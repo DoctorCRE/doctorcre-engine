@@ -108,10 +108,7 @@ async function answerTurn(
 			});
 			if (status !== 422) return;
 		}
-		await finishDocTurn(tx, owner, {
-			claim_id,
-			kind: creditsExhausted ? "queued" : "failed",
-		});
+		await finishDocTurn(tx, owner, { claim_id, kind: "failed" });
 	}).catch((error: unknown) => {
 		console.warn("Doc backup completion failed:", failureKind(error));
 	});

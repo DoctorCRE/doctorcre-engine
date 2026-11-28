@@ -129,7 +129,7 @@ The move from polling to the socket happens in this order, so a Mac is never sho
 
 When a turn is queued or requeued, or a mail judgment job is created, the engine asks the object for a timer at the time the backup may take it (decision 204), before the transaction commits. A failed timer request fails the save, so no work commits without a timer. A timer for work that rolled back finds nothing and stops. The object stores due times and keeps its one alarm at the earliest ([alarms](https://developers.cloudflare.com/durable-objects/api/alarms/)). When it fires, it calls `LiveDoor.due` with what is due and the Worker runs the backup dispatcher for that partner. The handler catches its own errors and sets the next alarm itself, because the platform retries a failing alarm only six times.
 
-- A claim sets a timer at its `claim_until`, so a Mac that stops mid-turn has its work taken back on time.
+- A claim sets a timer at its `claim_until`. When the timer fires, the engine fails an expired chat claim with "Doc lost this turn; ask again". The partner can select **Retry**. A runner can still reclaim an expired mail claim.
 - When the Mac's socket closes or its readiness turns unready while work waits, the object calls `LiveDoor.macGone` at once (from unit U9).
 - While prepaid credits are exhausted and work waits, the dispatcher tries one request a minute, as decision 204 allows today. It stops when no work waits.
 - The once-a-second flush and the `day` notice share the same table.
