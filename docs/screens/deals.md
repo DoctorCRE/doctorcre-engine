@@ -173,7 +173,7 @@ The owner approved this design on 2026-11-25, with every change it proposed. On 
 - [ ] The top bar reads "Deals / " and the deal's name. **Deals** returns to the board where the partner left it.
 - [ ] Tabs in order: Overview, Plan, Activity, Tours, Documents and Client portal.
 - [ ] The facts sit on the right when they fit beside the tabs and wrap to the left below the tabs when space runs out. In the muted tone: the client, the phase, the deal owner, then deal kind, deal reason and market, and the market agent on a national-account deal. The next critical date is not in the header; it is the first row of Overview. The client's name opens the client. The deal owner opens the choice of Joe or Dell. A deal with no market says "No market recorded".
-- [ ] A status line under the title shows the automatic move receipt and the signing date when either is available. It uses an ellipsis to keep the closed receipt and signing date on one line. Open the move receipt for its full text, including the call time when recorded. A signing date says "Lease signing expected Mar 5" or "Lease signed Mar 5" and opens Plan.
+- [ ] A status line under the title shows the automatic move receipt and the signing date when either is available. The closed receipt shows a short label. Open it for the date and any recorded call time. On narrow screens the signing button goes below the receipt. A signing date says "Lease signing expected Mar 5" or "Lease signed Mar 5" and opens Plan.
 - [ ] An automatic move offers **Undo** in the status line for 7 days from when the move was recorded. The receipt stays after Undo expires (owner ruling, 2026-11-24). If Undo would return the deal to Closed deals or Lost deals, the receipt explains why the deal stays in its current phase.
 
 ### Overview
@@ -213,7 +213,7 @@ The redesign removed Mark needs attention, deal watch settings (every deal is wa
 
 ### Plan
 
-Plan answers "when, and are we on pace". It draws the deal's checklist and steps in time, one row each under its phase, with what is recorded solid and what is expected dashed. The engine lays it out; see [Deal plan](../new-database.md#deal-plan). At 600px and wider, Plan fills the space below the tabs. The chart and the milestones list scroll inside their own columns, and the outer page stays in place.
+Plan answers "when, and are we on pace". It draws the deal's checklist and steps in time, one row each under its phase, with what is recorded solid and what is expected dashed. The engine lays it out; see [Deal plan](../new-database.md#deal-plan). At 760px and wider, Plan fills the space below the tabs with the chart and its side column. The chart and the milestones list scroll inside their own columns, and the outer page stays in place.
 
 - [ ] Plan is the second tab, after Overview. It appears when the deal read supplies a plan.
 - [ ] The left list has one row per to-do, step and critical date under its phase, each with a mark, its name and a date: a green check for finished, a filled ring for the to-do the deal is on, a dashed ring for expected, the owner's initial for a step, a diamond for a critical date, and a red **!** for a late step or anything at risk.
@@ -225,11 +225,11 @@ Plan answers "when, and are we on pace". It draws the deal's checklist and steps
 - [ ] Critical dates are diamonds on their days; a proposed one is hollow. A to-do expected to finish after a critical date it must beat turns its arrow red, and the date says "at risk".
 - [ ] Arrows follow the workflow's order with right-angle routes, and break around a label.
 - [ ] A deal sitting more than twice the typical length on its to-do shows no expected dates. Its row says how long it has sat.
-- [ ] Milestones lists the deal's critical dates soonest first, plus the expected lease signing; a click scrolls to it. Saved views are My steps, At risk and Next two weeks, each with its count, then Recorded only. Both, Dell and Joe choose whose steps show.
+- [ ] Milestones lists the deal's critical dates soonest first, plus the expected lease signing; a click scrolls to it. Saved views are My steps, At risk and Next two weeks, each with its count, then Recorded only. Both, Dell and Joe choose whose steps show. The same search, owner filters, saved views and Recorded only control stay visible in both layouts and keep their selections when the window resizes.
 - [ ] Pointing at a bar brightens it and its arrows, fades the rest, and a note gives its dates and where they come from.
 - [ ] Clicking a bar opens it beside the chart, in place of the milestones column. A step offers Mark done and Change date. A critical date offers Confirm or Mark done, and Drop. A to-do shows its facts and offers Set your own date.
 - [ ] Dragging a step's end moves its due date through the same save Home and Calendar use. Dragging an expected bar's end sets the partner's own date for that to-do on this deal, and what follows moves with it while dragging. A dashed outline keeps the old place and a label gives the new date.
-- [ ] Letting go saves. The footer says what changed, such as "Terms comparison: expected by Mon, Dec 14. What follows moved with it.", with **Undo**. **Reset to typical** clears the deal's own dates after one confirmation.
+- [ ] Letting go saves. Plan brings the deal status line into view after a save. The line says what changed, such as "Terms comparison: expected by Mon, Dec 14. What follows moved with it.", with **Undo**. **Reset to typical** clears the deal's own dates after confirmation in the deal status line. The same line holds the confirmation to mark or drop a critical date.
 - [ ] A critical date, a bar's start, a finished bar and a phase bar never drag. A drag cannot set a past day. Dragging works at Day and Week zoom only. With the keyboard, a focused bar's end moves a day with the arrow keys and a week with Shift. Enter saves and Esc cancels. A filtered row keeps its focused grip until the save settles. Focus goes to the saved row where it now appears. If the row leaves the view, focus goes to the next result, or to the last remaining row if there is no next result. When no results remain, focus goes to the Timeline region.
 - [ ] Either partner can drag either partner's step. A conflicting step edit says "This step changed. Review the latest version." and reloads. Undo restores a step date only while that save is still the latest version of the step.
 - [ ] **Typical lengths**, bottom left, opens the table of typical days per to-do. A partner edits any number there and it saves; no confirmation step. Once a to-do has five finished examples, the measured number shows beside it with **Use measured**, and nothing changes without that click.
@@ -277,7 +277,7 @@ Coming later: when the client last opened the site, once the engine records it. 
 
 - [ ] The page is one column and scrolls, with 16px text and 44px buttons. The deal name comes first, then the facts line, then the tabs, which wrap to fit the screen.
 - [ ] Critical dates are one row that scrolls sideways. The path is one row that scrolls sideways and opens on the current phase. Next steps, Latest activity, Ask Doc to, Invoice, People and Park deal follow.
-- [ ] Below 600px Plan is a list in date order. Each item shows its phase, name, owner when assigned, and dates. Items without dates appear last. Tapping an item opens it in the list with the same actions. The page scrolls normally. At 600px and wider Plan shows the chart.
+- [ ] Below 760px Plan is a list in date order. Each item shows its phase, name, owner when assigned, and dates. Items without dates appear last. Tapping an item opens it in the list with the same actions. The page scrolls normally. At 760px and wider Plan shows the chart and Milestones column.
 - [ ] A phase click opens the same question as a sheet from the bottom. An Activity row opens full screen with Back. Tours shows the tour first, with its stops and **Generate tour packet**, then the properties.
 
 ## Wiring
