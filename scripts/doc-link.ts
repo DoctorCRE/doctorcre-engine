@@ -112,7 +112,7 @@ function chatTask(
 	return {
 		input,
 		prompt,
-		allowTools: true,
+		allowTools: false,
 		chat: {
 			url: new URL("/api/engine/doc/mcp", config.engine).href,
 			claimId,
@@ -224,7 +224,7 @@ export function postDocLink(
 ) {
 	const headers = new Headers(init.headers);
 	headers.set("Authorization", `Bearer ${config.credential}`);
-	headers.set("Doc-Link-Prompt-Boundary", "1");
+	headers.set("Doc-Link-Prompt-Boundary", "2");
 	return fetch(new URL(`/api/engine/doc/link/${path}`, config.engine), {
 		...init,
 		method: "POST",
@@ -284,8 +284,7 @@ function linkBackend(
 	const backend = backends[name];
 	let policyError: string | undefined;
 	let models: DocModel[] = [];
-	async function mailAllowed() {
-		if (allowMailTools) return true;
+	async function canIsolate() {
 		let error: string | undefined;
 		if (name === "codex") {
 			if (await hasPolicyFiles(managedCodexPolicy ?? []))
@@ -297,7 +296,7 @@ function linkBackend(
 			error = backend.policyMessage;
 		}
 		if (error && error !== policyError)
-			console.error(`Mail judgment is paused. ${error}`);
+			console.error(`Doc tools are paused. ${error}`);
 		policyError = error;
 		return !error;
 	}
@@ -385,13 +384,16 @@ function linkBackend(
 			);
 	}
 	async function refresh(mail: boolean) {
-		const mailPolicy = mail && (await mailAllowed());
+		const isolated = await canIsolate();
+		const mailPolicy = mail && (allowMailTools || isolated);
+		if (!isolated) checks.chat = { status: null, checkAt: 0 };
 		if (!mailPolicy) checks.mail = { status: null, checkAt: 0 };
 		await Promise.all(
 			kinds
 				.filter(
 					(kind) =>
-						(kind === "chat" || mailPolicy) && now() >= checks[kind].checkAt,
+						(kind === "chat" ? isolated : mailPolicy) &&
+						now() >= checks[kind].checkAt,
 				)
 				.map(probe),
 		);
@@ -412,7 +414,7 @@ function linkBackend(
 		name,
 		refresh,
 		report,
-		mailAllowed,
+		canIsolate,
 		verifyPlan,
 		rememberBlocker,
 		checks,
@@ -485,18 +487,21 @@ export async function runDocLink(
 			: mailDriver;
 		if (
 			driver?.checks[kind].status !== "ready" ||
-			(!chat && !(await driver.mailAllowed()))
+			((chat || !allowMailTools) && !(await driver.canIsolate()))
 		)
 			continue;
 		const verified = await driver.verifyPlan(kind);
-		if ((!runWith && !verified) || (!chat && !(await driver.mailAllowed())))
+		if (
+			(!runWith && !verified) ||
+			((chat || !allowMailTools) && !(await driver.canIsolate()))
+		)
 			continue;
 		const expires = Date.parse(claim.claim_until);
 		const timeout = Math.min(45_000, expires - 15_000 - now());
 		if (!(timeout > 0)) continue;
 
 		const heartbeat = setInterval(async () => {
-			if (chat || (await driver.mailAllowed()))
+			if ((!chat && allowMailTools) || (await driver.canIsolate()))
 				void postDocLink(config, "claim", {}, fetch);
 		}, 10_000);
 		const task: ModelTask = chat
@@ -512,6 +517,7 @@ export async function runDocLink(
 			: { ...judgmentTask(claim), allowTools: allowMailTools };
 		if (task.chat)
 			task.beforePrompt = async () => {
+				if (!(await driver.canIsolate())) return false;
 				if (
 					driver.name === "codex" &&
 					task.chat &&

@@ -13,6 +13,12 @@ import {
 } from "./answer.ts";
 import type { JsonObject } from "./database.d.ts";
 import {
+	decideDocApproval,
+	pendingDocApprovals,
+	readDocGrants,
+	revokeDocGrant,
+} from "./doc-approval.ts";
+import {
 	confirmDocSave,
 	draftContext,
 	draftReference,
@@ -408,7 +414,14 @@ export function docRoutes() {
 					const { rows: turns } =
 						await sql<Turn>`select ${turnFields} ${turnInChat(id)}
 					order by t.position`.execute(tx);
-					return { conversation, turns };
+					const approvals = await pendingDocApprovals(tx, id);
+					return {
+						conversation,
+						turns: turns.map((turn) => {
+							const approval = approvals.get(turn.id);
+							return approval ? { ...turn, approval } : turn;
+						}),
+					};
 				}),
 			);
 		})
@@ -417,5 +430,10 @@ export function docRoutes() {
 			const result = await transact(c, (tx) => reserve(tx, request));
 			return c.json(result, result.turn.state === "answered" ? 200 : 202);
 		})
-		.post("/turns/:id/confirmation", userStamp, confirmDocSave);
+		.post("/turns/:id/confirmation", userStamp, confirmDocSave)
+		.post("/approvals/:id/decision", userStamp, decideDocApproval)
+		.get("/grants", async (c) =>
+			c.json({ grants: await transact(c, readDocGrants) }),
+		)
+		.post("/grants/:id/revoke", userStamp, revokeDocGrant);
 }

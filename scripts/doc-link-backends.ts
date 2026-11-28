@@ -179,7 +179,7 @@ async function runClaude(
 	}
 	let released = !task?.chat;
 	const result = await runCli(binary, args, timeout, {
-		...(allowTools ? { cwd: homedir() } : {}),
+		...(allowTools || task?.chat ? { cwd: homedir() } : {}),
 		input: task?.chat
 			? (child) =>
 					gateClaudeChat(child, task, () => {
@@ -375,6 +375,8 @@ const codexAuthConfig = [
 ];
 const codexIsolationConfig = [
 	"-c",
+	'approval_policy="never"',
+	"-c",
 	"project_doc_max_bytes=0",
 	"-c",
 	"skills.include_instructions=false",
@@ -470,6 +472,7 @@ function codexRequest<T>(
 	env: NodeJS.ProcessEnv,
 	request: { method: string; params: object },
 	schema: z.ZodType<T>,
+	config: readonly string[] = [],
 ): Promise<T | undefined> {
 	return new Promise((resolve) => {
 		const child = execFile(
@@ -478,6 +481,7 @@ function codexRequest<T>(
 				"app-server",
 				...codexAuthConfig,
 				...codexIsolationConfig,
+				...config,
 				"--listen",
 				"stdio://",
 			],
@@ -545,6 +549,7 @@ async function listCodexModels(binary: string) {
 			params: { limit: 32, includeHidden: false },
 		},
 		codexModels,
+		["-c", `model_catalog_json=${JSON.stringify(codexCatalog)}`],
 	);
 	return (
 		response?.result.data.flatMap((model) =>
@@ -691,7 +696,7 @@ async function runCodex(binary: string, timeout: number, task: ModelTask) {
 		return { kind: "startup_failed", reason: docMcpIssue } as const;
 	const outcome = codexOutcome(
 		await runCli(binary, [...args, "-"], timeout, {
-			cwd: task.allowTools ? homedir() : "/",
+			cwd: task.allowTools || task.chat ? homedir() : "/",
 			env,
 			input: task.input,
 		}),

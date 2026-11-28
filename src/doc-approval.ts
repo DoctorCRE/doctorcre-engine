@@ -1,0 +1,128 @@
+import type { Context } from "hono";
+import { sql, type Transaction } from "kysely";
+import { z } from "zod";
+import { Refusal } from "./answer.ts";
+import type { DB } from "./next-database.d.ts";
+import { answerNextSave, type NextSaveEnv } from "./next-door.ts";
+import { ACTING_USER } from "./next-save.ts";
+import { SaveRefusal } from "./save.ts";
+
+type ApprovalScope = {
+	id: string;
+	capability: "file_write" | "command_execution" | "external_change";
+	target: string;
+	limits: string;
+};
+
+export const docApprovalInstalled = async (tx: Transaction<DB>) =>
+	(
+		await sql<{ installed: boolean }>`
+		select to_regclass('next.doc_approval_request') is not null as installed
+	`.execute(tx)
+	).rows[0]?.installed;
+
+const liveClaim = sql<boolean>`t.state = 'working' and t.claim_id = a.claim_id
+	and t.claim_until > clock_timestamp() + interval '15 seconds'
+	and t.claim_state @> '{"prompt_released":true}'::jsonb`;
+
+export async function pendingDocApprovals(
+	tx: Transaction<DB>,
+	conversation: string,
+) {
+	if (!(await docApprovalInstalled(tx)))
+		return new Map<string, ApprovalScope>();
+	const { rows } = await sql<ApprovalScope & { turn_id: string }>`
+		select a.id, a.capability, a.target, a.limits, a.turn_id
+		from doc_approval_request a join doc_turn t on t.id = a.turn_id
+		where t.conversation_id = ${conversation} and a.decision is null and ${liveClaim}
+	`.execute(tx);
+	return new Map(rows.map(({ turn_id, ...approval }) => [turn_id, approval]));
+}
+
+export async function readDocGrants(tx: Transaction<DB>) {
+	if (!(await docApprovalInstalled(tx))) return [];
+	const { rows } = await sql<ApprovalScope>`
+		select a.id, a.capability, a.target, a.limits
+		from doc_grant g join doc_approval_request a using (id)
+		where g.revoked_at is null order by a.capability, a.target, a.id
+	`.execute(tx);
+	return rows;
+}
+
+const decisionRequest = z.strictObject({
+	idempotency_key: z.uuid(),
+	decision: z.enum(["approve", "deny"]),
+});
+const revokeRequest = z.strictObject({ idempotency_key: z.uuid() });
+
+function reject(status: 404 | 409 | 503, error: Refusal["error"]): never {
+	throw new SaveRefusal(new Refusal(status, error));
+}
+
+export function decideDocApproval(
+	c: Context<NextSaveEnv, "/approvals/:id/decision">,
+) {
+	const id = c.req.param("id");
+	return answerNextSave(
+		c,
+		"doc-approval-decision",
+		(body) => {
+			const request = decisionRequest.safeParse(body).data;
+			if (!z.uuid().safeParse(id).success) return new Refusal(404, "not_found");
+			return request
+				? { ...request, id }
+				: new Refusal(422, "invalid_field_value");
+		},
+		async (tx, { id, decision }) => {
+			if (!(await docApprovalInstalled(tx)))
+				reject(503, "doc_approval_unavailable");
+			const {
+				rows: [request],
+			} = await sql<{ decision: string | null }>`
+			select a.decision from doc_approval_request a
+			join doc_turn t on t.id = a.turn_id
+			where a.id = ${id}
+			for update of t, a
+		`.execute(tx);
+			if (!request) reject(404, "not_found");
+			if (request.decision) reject(409, "doc_approval_decided");
+
+			const { rows } = await sql`
+			update doc_approval_request a set decision = ${decision}
+			from doc_turn t where a.id = ${id} and t.id = a.turn_id and ${liveClaim}
+			returning a.id
+		`.execute(tx);
+			if (!rows.length) reject(409, "doc_approval_expired");
+			if (decision === "approve")
+				await sql`insert into doc_grant (id, owner_user_id) values (${id}, ${ACTING_USER})`.execute(
+					tx,
+				);
+			return { result: { id, decision } };
+		},
+	);
+}
+
+export function revokeDocGrant(c: Context<NextSaveEnv, "/grants/:id/revoke">) {
+	const id = c.req.param("id");
+	return answerNextSave(
+		c,
+		"doc-grant-revoke",
+		(body) => {
+			const request = revokeRequest.safeParse(body).data;
+			if (!z.uuid().safeParse(id).success) return new Refusal(404, "not_found");
+			return request
+				? { ...request, id }
+				: new Refusal(422, "invalid_field_value");
+		},
+		async (tx, { id }) => {
+			if (!(await docApprovalInstalled(tx)))
+				reject(503, "doc_approval_unavailable");
+			const { rows } = await sql`
+			update doc_grant set revoked_at = coalesce(revoked_at, clock_timestamp())
+			where id = ${id} returning id
+		`.execute(tx);
+			if (!rows.length) reject(404, "not_found");
+			return { result: { id } };
+		},
+	);
+}

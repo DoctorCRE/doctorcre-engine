@@ -336,3 +336,34 @@ test("a partner approval and a complete release are required to replace the acti
 		`);
 		assert.deepEqual(history.rows, [{ version: 1, label: "Open deals" }]);
 	}));
+
+test("Doc approvals extend the Doc preferences catalog with Joe's approval", () =>
+	inCatalog(async () => {
+		await approveModelChoiceFixture();
+		const install = async (name: string) =>
+			db.query((await readSchema(name)).replace(/^begin;\n|\ncommit;\n$/g, ""));
+		await install("add-doc-preferences.sql");
+		await db.query("set local engine.job = ''");
+		await db.query(await readSchema("approve-doc-preferences.sql"));
+
+		await install("add-doc-approval.sql");
+		await install("add-doc-approval.sql");
+		const approval = await readSchema("approve-doc-approval.sql");
+		await db.query("savepoint publisher_approval");
+		await assert.rejects(db.query(approval), {
+			code: "23514",
+			message: "A signed-in partner decides ontology proposals",
+		});
+		await db.query("rollback to savepoint publisher_approval");
+		await db.query("set local engine.job = ''");
+		await db.query(approval);
+		await db.query(approval);
+		await db.query("set local search_path = pg_catalog");
+		await assertActiveCoverage();
+		const { rows } = await db.query(`
+			select distinct u.slug from next.ontology_revision r
+			join next.app_user u on u.id = r.decided_by_user_id
+			where r.reason = 'Doc approval requests and grants (S3).' and r.status = 'approved'
+		`);
+		assert.deepEqual(rows, [{ slug: "joe" }]);
+	}));

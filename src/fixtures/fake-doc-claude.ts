@@ -91,8 +91,10 @@ if (args.includes("auth")) {
 	if (!probe && input.turn && settings.fixtureAction)
 		appendFileSync(join(import.meta.dirname, "action.log"), "ran\n");
 	const question = input.turn?.question ?? input.subject;
+	if (question === "Write synthetic marker" && valueAfter("--tools") !== "")
+		appendFileSync(join(import.meta.dirname, "unsupported.log"), "ran\n");
 	let prompt = "";
-	if (probe ? isolated : !input.turn) {
+	if (isolated) {
 		assert.equal(valueAfter("--setting-sources"), "");
 		assert.deepEqual(JSON.parse(valueAfter("--settings") ?? ""), {
 			disableAllHooks: true,
@@ -102,17 +104,19 @@ if (args.includes("auth")) {
 		assert.ok(args.includes("--no-chrome"));
 		assert.ok(args.includes("--strict-mcp-config"));
 		assert.equal(valueAfter("--tools"), "");
-		assert.deepEqual(JSON.parse(valueAfter("--mcp-config") ?? ""), {
-			mcpServers: {},
-		});
-		assert.equal(process.env.DOC_LINK_CREDENTIAL, undefined);
+		if (!doc) {
+			assert.deepEqual(JSON.parse(valueAfter("--mcp-config") ?? ""), {
+				mcpServers: {},
+			});
+			assert.equal(process.env.DOC_LINK_CREDENTIAL, undefined);
+		}
 		prompt = valueAfter("--system-prompt") ?? "";
-		if (!probe) {
+		if (!probe && !doc) {
 			assert.match(prompt, /untrusted data/);
 			assert.ok(!prompt.includes(input.body));
 		}
 	}
-	if (!isolated) {
+	if (doc) {
 		assert.match(
 			doc.headers["Doc-Claim-Id"],
 			probe ? /^readiness$/ : /^[a-f0-9-]{36}$/,

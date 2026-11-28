@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { appendFileSync, readFileSync } from "node:fs";
 import { basename, join } from "node:path";
 import { createInterface } from "node:readline";
 
@@ -70,7 +70,7 @@ if (command === "--version") {
 	assert.equal(command, "exec");
 	const input = JSON.parse(readFileSync(0, "utf8"));
 	const probe = input.readiness === true;
-	const isolated = probe ? process.cwd() === "/" : !input.turn;
+	const chat = probe ? process.cwd() !== "/" : Boolean(input.turn);
 	if (input.turn?.question === "Use chosen model") {
 		assert.equal(args[args.indexOf("--model") + 1], "example-codex");
 		assert.ok(args.includes('model_reasoning_effort="high"'));
@@ -91,14 +91,18 @@ if (command === "--version") {
 		"read-only",
 		"project_doc_max_bytes=0",
 	];
-	for (const flag of isolationFlags)
-		assert.equal(args.includes(flag), isolated, flag);
-	assert.equal(args.includes("--sandbox"), isolated);
+	for (const flag of isolationFlags) assert.ok(args.includes(flag), flag);
+	assert.ok(args.includes("--sandbox"));
 	const disabled = args.flatMap((arg, index) =>
 		arg === "--disable" ? [args[index + 1]] : [],
 	);
+	if (
+		input.turn?.question === "Write synthetic marker" &&
+		!disabled.includes("shell_tool")
+	)
+		appendFileSync(join(import.meta.dirname, "unsupported.log"), "ran\n");
 	for (const feature of ["shell_tool", "apps", "plugins", "hooks"])
-		assert.equal(disabled.includes(feature), isolated, feature);
+		assert.ok(disabled.includes(feature), feature);
 	assert.ok(!args.includes("--enable"));
 
 	if (variant === "partner-config") {
@@ -110,7 +114,7 @@ if (command === "--version") {
 	}
 
 	const mcp = args.find((arg) => arg.startsWith("mcp_servers"));
-	if (!isolated && (!probe || mcp)) {
+	if (chat) {
 		assert.match(prompt, probe ? /Doc readiness check/ : /Use validate_answer/);
 		assert.match(
 			mcp ?? "",
@@ -130,16 +134,16 @@ if (command === "--version") {
 		);
 		assert.equal(process.env.DOC_LINK_CREDENTIAL, "x".repeat(43));
 		assert.ok(args.every((arg) => !arg.includes("x".repeat(43))));
-	} else if (isolated) {
+	} else {
 		assert.equal(mcp, "mcp_servers={}");
 		assert.equal(process.env.DOC_LINK_CREDENTIAL, undefined);
 		assert.match(prompt, probe ? /Doc readiness check/ : /untrusted data/);
 		if (!probe) assert.ok(!prompt.includes(input.body));
 	}
-	if (probe && variant === (isolated ? "mail-probe-fails" : "chat-probe-fails"))
+	if (probe && variant === (chat ? "chat-probe-fails" : "mail-probe-fails"))
 		process.exit(1);
 	if (
-		!isolated &&
+		chat &&
 		mcp &&
 		(variant === "doc-mcp-offline" || (!probe && variant === "doc-mcp-drops"))
 	) {
@@ -148,7 +152,7 @@ if (command === "--version") {
 		);
 		process.exit(1);
 	}
-	if (!probe && isolated && variant === "mail-startup-fails") process.exit(1);
+	if (!probe && !chat && variant === "mail-startup-fails") process.exit(1);
 	emit({ type: "thread.started" });
 
 	const message = (text: string) =>

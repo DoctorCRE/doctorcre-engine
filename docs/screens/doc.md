@@ -71,6 +71,12 @@ The owner approved this design on 2026-11-25. Check each line on a signed-in app
 - [ ] Reloading an open chat brings back the saved conversation and each question's current state. Switching partners clears the previous partner's chat from the screen. A signed-out tab asks the partner to sign in again.
 - [ ] While the chats list or an open chat loads, the page says it is loading. If the read fails, it says the chats could not be loaded and offers **Retry**. An old `/doc-chats?id=…` or exact-turn link to an old conversation says "This older conversation wasn't kept" and offers **New chat**. An unknown new link says "Conversation unavailable".
 
+## Approve a Doc action
+
+- [ ] A pending action card shows the capability, exact target and limits. **Approve** saves a standing grant and **Deny** closes the card. If the claim is gone, the decision is refused with “Doc lost this turn; ask again”.
+- [ ] Settings lists the signed-in partner's active **Doc approvals** and lets them revoke each one.
+- [ ] Native write, command and external-change requests remain unavailable until their action bindings are defined and each driver can stop them before dispatch.
+
 ## Confirm a save
 
 - [ ] A proposal is one outlined card in the column. It names what it is and where it goes ("Next step on" and the record), the text to edit, the date, whose it is, and one save button. The partner can edit the note or next-step text, the next-step date, or the reply subject and body before saving. An unanswered or ambiguous choice shows no save button.

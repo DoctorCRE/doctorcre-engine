@@ -1,6 +1,7 @@
 import { type Context, Hono } from "hono";
 import type { Transaction } from "kysely";
 import { Refusal } from "./answer.ts";
+import { docApprovalInstalled } from "./doc-approval.ts";
 import {
 	type DocWorkReadiness,
 	docLinkBackends,
@@ -119,7 +120,18 @@ export function docLinkCredential(c: Context<WriterEnv>) {
 }
 
 function supportsPromptBoundary(c: Context<WriterEnv>) {
-	return c.req.header("Doc-Link-Prompt-Boundary") === "1";
+	const boundary = c.req.header("Doc-Link-Prompt-Boundary");
+	return boundary === "1" || boundary === "2";
+}
+
+async function requiresChatIsolation(
+	c: Context<WriterEnv>,
+	tx: Transaction<DB>,
+) {
+	return (
+		c.req.header("Doc-Link-Prompt-Boundary") !== "2" &&
+		(await docApprovalInstalled(tx))
+	);
 }
 
 async function withMac(
@@ -174,16 +186,21 @@ export function claimDocLink(c: Context<WriterEnv>) {
 				{ error: "invalid_catalog" },
 				{ status: 400, headers: noStore },
 			);
+		const isolationRequired = await requiresChatIsolation(c, tx);
 		const updateRequired =
-			!supportsPromptBoundary(c) &&
-			(readiness !== undefined || backend !== undefined);
+			isolationRequired ||
+			(!supportsPromptBoundary(c) &&
+				(readiness !== undefined || backend !== undefined));
 		const choice = report && (await readDocChoices(tx, owner));
 		const runWith =
-			choice && report && readyDocChoice(choice, report.providers);
+			!isolationRequired &&
+			choice &&
+			report &&
+			readyDocChoice(choice, report.providers);
 		if (report) await recordDocCatalog(tx, owner, report.providers);
 		const available: DocWorkReadiness | undefined = report
 			? {
-					chat: runWith ? "ready" : null,
+					chat: isolationRequired ? "signed_out" : runWith ? "ready" : null,
 					mail:
 						report.providers.find(({ provider }) => provider === backend)
 							?.mail_readiness ?? null,
@@ -236,7 +253,9 @@ export async function completeDocLink(c: Context<WriterEnv>) {
 		const fields = Object.keys(body).length;
 		if (kind === "started" && fields === 2 && supportsPromptBoundary(c))
 			return new Response(null, {
-				status: await startDocTurn(tx, owner, claim_id),
+				status: (await requiresChatIsolation(c, tx))
+					? 404
+					: await startDocTurn(tx, owner, claim_id),
 				headers: noStore,
 			});
 		if (kind === "judgment" && fields === 3 && Object.hasOwn(body, "outcome")) {

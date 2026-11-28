@@ -161,7 +161,7 @@ async function runLink(
 	for (const request of requests) {
 		assert.equal(request.method, "POST");
 		assert.equal(request.headers.get("Authorization"), `Bearer ${credential}`);
-		assert.equal(request.headers.get("Doc-Link-Prompt-Boundary"), "1");
+		assert.equal(request.headers.get("Doc-Link-Prompt-Boundary"), "2");
 		assert.equal(request.headers.get("Cookie"), null);
 		assert.equal(request.redirect, "error");
 		if (new URL(request.url).pathname.endsWith("/claim"))
@@ -290,12 +290,23 @@ test("Doc link runs a private Claude print session and submits only the final an
 	observed.args[promptIndex + 1] = "<fixed prompt>";
 	assert.deepEqual(observed.args, [
 		"--no-session-persistence",
+		"--setting-sources",
+		"",
+		"--settings",
+		'{"disableAllHooks":true,"disableClaudeAiConnectors":true}',
+		"--no-chrome",
+		"--disable-slash-commands",
+		"--strict-mcp-config",
+		"--permission-mode",
+		"dontAsk",
 		"-p",
 		"--output-format",
 		"stream-json",
 		"--verbose",
 		"--input-format",
 		"stream-json",
+		"--tools",
+		"",
 		"--mcp-config",
 		"<MCP config>",
 		"--allowedTools",
@@ -390,7 +401,7 @@ const managedSources = [
 ] satisfies [string, string, string | null][];
 
 for (const [source, name, contents] of managedSources) {
-	test(`Doc link offers chat-only polling when it finds ${source}`, async (t) => {
+	test(`Doc link leaves both queues available for backup when it finds ${source}`, async (t) => {
 		const directory = await mkdtemp(join(process.cwd(), ".scratch."));
 		const path = join(directory, name);
 		await mkdir(join(path, ".."), { recursive: true });
@@ -412,7 +423,7 @@ for (const [source, name, contents] of managedSources) {
 		});
 		const errors = t.mock.method(console, "error", () => {});
 		const requests = await runLink([status(401)], claude, directory);
-		assert.deepEqual(requests, [poll("ready", null)]);
+		assert.deepEqual(requests, [poll(null, null)]);
 		assert.equal(errors.mock.calls.length, 1);
 		assert.match(
 			String(errors.mock.calls[0]?.arguments[0]),
@@ -1160,27 +1171,23 @@ for (const [backend, policy] of [
 	["claude", "managed-settings.json"],
 	["codex", "requirements.toml"],
 ] as const) {
-	test(`Doc answers on ${backend} with managed settings and leaves mail available for backup`, async (t) => {
+	test(`Doc leaves both ${backend} queues available for backup when isolation is unavailable`, async (t) => {
 		await using directory = await mkdtempDisposable(
 			join(process.cwd(), ".scratch."),
 		);
 		await writeFile(join(directory.path, policy), "{}");
 		t.mock.method(console, "error", () => {});
 		const requests = await runLink(
-			[claimed("Question"), status(204)],
+			[status(204)],
 			backend === "codex" ? codex : claude,
 			directory.path,
 			backend,
 		);
-		assert.deepEqual(requests, [
-			poll("ready", null),
-			answered(firstClaim),
-			poll("ready", null),
-		]);
+		assert.deepEqual(requests, [poll(null, null), poll(null, null)]);
 	});
 }
 
-test("Codex offers chat only with a missing or altered mail catalog", async () => {
+test("Codex pauses when its isolation catalog is missing or altered", async () => {
 	await using directory = await mkdtempDisposable(
 		join(process.cwd(), ".scratch."),
 	);
@@ -1237,5 +1244,29 @@ for (const [question, reset] of [
 				poll("ready"),
 			],
 		);
+	});
+}
+
+for (const backend of ["claude", "codex"] as const) {
+	test(`${backend} cannot dispatch an unsupported native write`, async () => {
+		await using directory = await mkdtempDisposable(
+			join(process.cwd(), ".scratch."),
+		);
+		const binary = join(directory.path, "runner.ts");
+		await copyFile(backend === "claude" ? claude : codex, binary);
+		const requests = await runLink(
+			[claimed("Write synthetic marker"), status(204)],
+			binary,
+			join(directory.path, "managed"),
+			backend,
+		);
+		assert.deepEqual(requests, [
+			poll("ready"),
+			answered(firstClaim),
+			poll("ready"),
+		]);
+		await assert.rejects(readFile(join(directory.path, "unsupported.log")), {
+			code: "ENOENT",
+		});
 	});
 }
