@@ -19,7 +19,7 @@ setup:
     PGOPTIONS='-c search_path=next' psql -X -v ON_ERROR_STOP=1 -U postgres -h 127.0.0.1 -d engine_verify
     -c 'alter default privileges revoke execute on functions from public' -c 'create schema next'
     -f schema/next.sql -f schema/copy-attribution.sql &&
-    psql -X -v ON_ERROR_STOP=1 -U postgres -h 127.0.0.1 -d engine_verify -f schema/partner-auth.sql &&
+    psql -X -v ON_ERROR_STOP=1 -U postgres -h 127.0.0.1 -d engine_verify -f schema/partner-auth.sql -f schema/add-ontology.sql &&
     pg_ctlcluster 18 main stop
 start:
   command: >-
@@ -35,3 +35,10 @@ start:
 # Each value comes from FOREMAN_TEST_<NAME> on the Foreman host (FOREMAN_TEST_PARTNER_AUTH_SECRET here), a generated local value set there; production's is never used.
 secrets: [PARTNER_AUTH_SECRET]
 verify_skill: .claude/skills/verify-engine/SKILL.md
+mutation:
+  command: node .foreman/mutate.ts
+  sample_cap: 10
+production_check:
+  command: node .foreman/production-check.ts "$1" 80
+  not_deployed_exit: 3
+  timeout_seconds: 83

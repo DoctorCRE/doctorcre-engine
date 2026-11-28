@@ -3,6 +3,10 @@
 	"private": true,
 	"type": "module",
 	"knip": {
+		"entry": [
+			".foreman/mutate.ts",
+			".foreman/production-check.ts"
+		],
 		"ignoreBinaries": [
 			"psql"
 		]
