@@ -23,6 +23,7 @@ import {
 	type DocReadinessCode,
 	docLinkState,
 } from "./doc-link.ts";
+import { expireReleasedDocTurns } from "./doc-queue.ts";
 import { findDocRecords } from "./doc-reads.ts";
 import { failureKind } from "./failure.ts";
 import { nextTransaction } from "./next-connection.ts";
@@ -140,6 +141,7 @@ type Turn = Pick<
 	confirmation: JsonObject | null;
 	waiting_reason: string | null;
 	waiting_reason_code: DocReadinessCode | null;
+	failure_reason: string | null;
 	backend: DocLinkBackend | null;
 	draft_review: {
 		draft_id: string;
@@ -175,14 +177,15 @@ const turnLink = docLinkState(sql<string>`t.owner_user_id`);
 const turnFields = sql`t.id, to_jsonb(t.created_at) #>> '{}' as created_at, t.position, t.question, t.context, t.answer, t.idempotency_key,
 	case when t.state = 'answered' then coalesce(to_jsonb(t) ->> 'answered_by', 'mac') end as answered_by,
 	case when ${queued} then 'queued' else t.state end as state,
+	case when t.state = 'failed' then 'Doc lost this turn; ask again' end as failure_reason,
 	case when ${queued} then (
-		select case status
+		select coalesce(reason, case status
 			when 'not_set_up' then 'Doc isn''t set up on your Mac yet.'
 			when 'mac_off' then 'Doc answers when your Mac is on.'
 			when 'signed_out' then 'Sign in to Claude Code on your Mac.'
 			when 'plan_limited' then 'Doc is paused until your Claude plan resets.'
 			when 'ready' then 'Doc is waiting for a free slot on your Mac.'
-		end from ${turnLink} link
+		end) from ${turnLink} link
 	) end as waiting_reason,
 	case when ${queued} then (select readiness_code from ${turnLink} link) end as waiting_reason_code,
 	(select backend from ${turnLink} link) as backend,
@@ -355,6 +358,7 @@ function transact<T>(
 	if (!writer) return reject(503, "database_unavailable");
 	return nextTransaction(writer.connectionString, "save", async (tx) => {
 		await stampNextSave(tx, { user: c.get("partner").slug });
+		await expireReleasedDocTurns(tx, ACTING_USER);
 		return action(tx);
 	});
 }

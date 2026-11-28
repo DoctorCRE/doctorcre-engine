@@ -1,6 +1,7 @@
 import { type Context, Hono } from "hono";
 import type { Transaction } from "kysely";
 import {
+	type DocWorkReadiness,
 	docLinkBackends,
 	docLinkOwnerTransaction,
 	docLinkPresence,
@@ -13,6 +14,7 @@ import {
 } from "./doc-link.ts";
 import {
 	claimDocWork,
+	expireReleasedDocTurns,
 	finishDocJudgment,
 	finishDocTurn,
 	macRunner,
@@ -63,6 +65,10 @@ export function docLinkCredential(c: Context<WriterEnv>) {
 		?.match(/^Bearer ([A-Za-z0-9_-]{43})$/i)?.[1];
 }
 
+function supportsPromptBoundary(c: Context<WriterEnv>) {
+	return c.req.header("Doc-Link-Prompt-Boundary") === "1";
+}
+
 async function withMac(
 	c: Context<WriterEnv>,
 	run: (tx: Transaction<DB>, owner: string) => Promise<Response>,
@@ -106,17 +112,27 @@ export function claimDocLink(c: Context<WriterEnv>) {
 				{ error: "invalid_backend" },
 				{ status: 400, headers: noStore },
 			);
-		await recordDocPoll(tx, owner, readiness, backend);
+		const updateRequired =
+			!supportsPromptBoundary(c) &&
+			(readiness !== undefined || backend !== undefined);
+		const available: DocWorkReadiness | undefined = updateRequired
+			? { chat: "signed_out", mail: readiness?.mail ?? null }
+			: readiness;
+		await recordDocPoll(tx, owner, available, backend, updateRequired);
 		const asked = new Set(
 			c.req
 				.header("Doc-Link-Work")
 				?.split(",")
 				.map((token) => token.trim()),
 		);
-		const work =
-			readiness && (readiness.chat === "ready" || readiness.mail === "ready")
-				? await claimDocWork(tx, owner, macRunner(asked), readiness)
-				: null;
+		if (
+			!available ||
+			(available.chat !== "ready" && available.mail !== "ready")
+		) {
+			await expireReleasedDocTurns(tx, owner);
+			return new Response(null, { status: 204, headers: noStore });
+		}
+		const work = await claimDocWork(tx, owner, macRunner(asked), available);
 		return work
 			? Response.json(work, { headers: noStore })
 			: new Response(null, { status: 204, headers: noStore });
@@ -139,7 +155,7 @@ export async function completeDocLink(c: Context<WriterEnv>) {
 
 		const { claim_id, kind } = body;
 		const fields = Object.keys(body).length;
-		if (kind === "started" && fields === 2)
+		if (kind === "started" && fields === 2 && supportsPromptBoundary(c))
 			return new Response(null, {
 				status: await startDocTurn(tx, owner, claim_id),
 				headers: noStore,
@@ -156,7 +172,7 @@ export async function completeDocLink(c: Context<WriterEnv>) {
 							kind === "signed_out" ||
 							kind === "plan_limited") &&
 						fields === 2
-					? { claim_id, kind }
+					? { claim_id, kind: supportsPromptBoundary(c) ? kind : "failed" }
 					: null;
 		const status = result ? await finishDocTurn(tx, owner, result) : 400;
 		return new Response(null, { status, headers: noStore });

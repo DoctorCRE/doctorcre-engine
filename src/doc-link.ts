@@ -35,6 +35,7 @@ type DocLinkState = {
 	status: DocLinkStatus;
 	backend: DocLinkBackend | null;
 	readiness_code: DocReadinessCode;
+	reason: string | null;
 };
 
 export function docLinkState(
@@ -49,6 +50,10 @@ export function docLinkState(
 		when 'ready' then 'doc_ready'
 	end as readiness_code from (
 	select ${asText(sql.ref("issued_at"))} as issued_at, backend,
+		case when ${kind}::text = 'chat' and readiness is null
+			and readiness_by_kind ->> 'chat' = 'signed_out'
+			and last_seen_at >= statement_timestamp() - interval '30 seconds'
+			then 'Update Doc on this Mac' end as reason,
 		case
 			when owner_user_id is null then 'not_set_up'
 			when last_seen_at is null or last_seen_at < statement_timestamp() - interval '30 seconds' then 'mac_off'
@@ -101,12 +106,13 @@ export async function issueDocLink(tx: Transaction<DB>, owner: string) {
 }
 
 export async function docLinkPresence(tx: Transaction<DB>, owner: string) {
-	const link = await tx
+	const { reason, ...link } = await tx
 		.selectFrom(docLinkState(owner).as("link"))
 		.selectAll()
 		.executeTakeFirstOrThrow();
 	return {
 		...link,
+		...(reason && { reason }),
 		connected: link.status !== "not_set_up" && link.status !== "mac_off",
 	};
 }
@@ -159,6 +165,7 @@ export async function recordDocPoll(
 	owner: string,
 	readiness?: Partial<DocWorkReadiness>,
 	backend?: DocLinkBackend,
+	updateRequired = false,
 ) {
 	// A backend-only Codex poll reports a failed startup. Headerless legacy polls still refresh presence.
 	const unavailable = backend === "codex" && readiness === undefined;
@@ -169,11 +176,13 @@ export async function recordDocPoll(
 				'chat', coalesce(readiness, 'ready'), 'mail', coalesce(readiness, 'ready')
 			)) || ${JSON.stringify(readiness)}::jsonb`
 			: sql<Json | null>`readiness_by_kind`;
-	const chatReadiness = unavailable
-		? null
-		: readiness?.chat === undefined
-			? sql<DocLinkReadiness | null>`readiness`
-			: readiness.chat;
+	// A null legacy scalar with a signed-out chat record marks a Mac that needs an update.
+	const chatReadiness =
+		unavailable || updateRequired
+			? null
+			: readiness?.chat === undefined
+				? sql<DocLinkReadiness | null>`readiness`
+				: readiness.chat;
 	const presenceChanged = unavailable
 		? sql<boolean>`last_seen_at is not null`
 		: presenceDue;
@@ -191,6 +200,7 @@ export async function recordDocPoll(
 		.where("owner_user_id", "=", owner)
 		.where(
 			sql<boolean>`(${presenceChanged} or readiness_by_kind is distinct from ${nextReadiness}
+				or readiness is distinct from ${chatReadiness}
 				or backend is distinct from ${nextBackend})`,
 		)
 		.execute();
