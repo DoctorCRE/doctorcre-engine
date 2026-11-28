@@ -49,12 +49,13 @@ async function readRuns(response: Response) {
 
 async function check(commit: string, waitSeconds: number) {
 	const deadline = performance.now() + waitSeconds * 1_000;
+	let requestDeadline = deadline;
 	const compared = new Map<string, boolean>();
 	const get = (path: string) => {
 		const budget =
 			waitSeconds === 0
 				? 5_000
-				: Math.floor(Math.min(5_000, deadline - performance.now()));
+				: Math.ceil(Math.min(5_000, requestDeadline - performance.now()));
 		if (budget < 1) throw new Error("Deploy confirmation timed out");
 		return fetch(`${api}/${path}`, { signal: AbortSignal.timeout(budget) });
 	};
@@ -77,6 +78,9 @@ async function check(commit: string, waitSeconds: number) {
 		return contains;
 	};
 	for (;;) {
+		const finalSample = performance.now() >= deadline;
+		// Leave one second of the wrapper's grace period for the process to exit.
+		if (finalSample) requestDeadline = deadline + 4_000;
 		const runs = await readRuns(
 			await get(
 				"actions/workflows/deploy.yml/runs?branch=main&event=push&per_page=100",
@@ -111,10 +115,9 @@ async function check(commit: string, waitSeconds: number) {
 				return 1;
 			}
 		}
+		if (finalSample) break;
 		const remaining = deadline - performance.now();
-		if (remaining <= 0) break;
-		await delay(Math.min(10_000, remaining));
-		if (deadline - performance.now() < 1) break;
+		if (remaining > 0) await delay(Math.min(10_000, Math.ceil(remaining)));
 	}
 	console.log(`No successful deploy includes ${commit} yet`);
 	return 3;

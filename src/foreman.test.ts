@@ -192,6 +192,20 @@ test("invalid arguments leave deployment unconfirmed", () => {
 	assert.equal(production([], "invalid").status, 3);
 });
 
+test("a successful merge deploy that appears just before the deadline confirms", () => {
+	const result = production(
+		[
+			{
+				path: list,
+				body: deploys(run(target, 181, "success")),
+				visibleAfterMs: 181_000,
+			},
+		],
+		"190",
+	);
+	assert.equal(result.status, 0, result.stdout + result.stderr);
+});
+
 test("Foreman's contract allows two deploys and leaves time for the check to exit", async () => {
 	const contract = await readFile(
 		new URL("../.foreman/contract.yaml", import.meta.url),
