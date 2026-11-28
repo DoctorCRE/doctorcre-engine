@@ -23,12 +23,12 @@ The approved batch ends at S7. S8 and S9 remain proposed for the next batch. Eac
 
 The app is [doctorcre-app](https://github.com/jbookout/doctorcre-app). The coordinator names the companion app issues before the corresponding screen checks run.
 
-| Engine slice | Companion app work                                                                                                                                                                 |
-| ------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| S2           | Ask Doc model picker, choice save, attribution and first sourced Codex answer. Use the app issue called for in [#1507](https://github.com/DoctorCRE/doctorcre-engine/issues/1507). |
-| S3           | Approval cards in Ask Doc and grant revocation in Settings.                                                                                                                        |
-| S4           | Existing record picker and exact chips, plus the deal phase, owner and numbered fallback.                                                                                          |
-| S5 and S6    | Exact email handoff from Home and reply review, plus the exact draft or filing review link.                                                                                        |
-| S7           | Preference controls in Settings and the Ask Doc confirmation.                                                                                                                      |
+| Engine slice | Companion app work                                                                                                                                                                                                                                                          |
+| ------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| S2           | Ask Doc model picker, choice save, attribution and first sourced Codex answer. Use the app issue called for in [#1507](https://github.com/DoctorCRE/doctorcre-engine/issues/1507).                                                                                          |
+| S3           | Approval cards in Ask Doc and grant revocation in Settings.                                                                                                                                                                                                                 |
+| S4           | Existing record picker and exact chips, plus the deal phase, owner and numbered fallback.                                                                                                                                                                                   |
+| S5 and S6    | Exact email handoff from Home and reply review, plus the exact draft or filing review link.                                                                                                                                                                                 |
+| S7           | Preference controls in Settings and the Ask Doc confirmation. Show the default comparison as an ordinary answer table with one column per deal and exact source chips. Bring the planned typed table forward only if the ordinary answer fails the phone readability check. |
 
 Record the engine and app head SHAs deployed together to staging. The combined trace checks that pair. Review each repository's change against the same results.

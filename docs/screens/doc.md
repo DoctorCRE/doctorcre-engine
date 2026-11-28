@@ -18,7 +18,7 @@ The owner approved this design on 2026-11-25. Check each line on a signed-in app
 - [ ] The time stays visible beside the spinner or dot. On a phone, today uses a short time ("2:14p") and a prior year uses a short date ("11/12/25").
 - [ ] The **New chat** pencil sits at the top of the list. **Older chats** is a quiet last row that loads the next page, shown only when there is one.
 - [ ] The top bar reads "Ask Doc / " and the open chat's first question. The title shows once.
-- [ ] The conversation is one centered column 728px wide. The partner's question is a rounded box on the right, at most 80% of the column. Doc's answer is plain text on the page, with no box, and may use bold names and bullets.
+- [ ] The conversation is one centered column 728px wide. The partner's question is a rounded box on the right, at most 80% of the column. Doc's answer is on the page with no box and may use bold names and bullets. A default deal comparison uses an ordinary answer table with one column per deal and exact source chips. Bring the planned typed table forward only if the ordinary answer fails the phone readability check.
 - [ ] Under an answer, each record Doc used is a small chip with an icon for a deal, a person or an email. A chip opens that exact deal, lead, client, or mail review.
 - [ ] The typing box is one rounded card pinned to the bottom of the column. It starts one line tall and grows as the partner types. Inside, `@` sits on the left and the round **Send** button with an up arrow on the right. The paperclip joins `@` when [attaching a file](#coming-later) arrives.
 - [ ] Under the typing box, one small line says whether Doc can answer now. A green dot and "Doc is ready on your Mac" when it can, or the waiting wording when it cannot.
