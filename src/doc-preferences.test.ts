@@ -1,12 +1,13 @@
 import assert from "node:assert/strict";
 import { createHmac, randomBytes, randomUUID } from "node:crypto";
 import { test } from "node:test";
+import { z } from "zod";
 import { readOntologyCatalog } from "../scripts/ontology-catalog.ts";
-import { docLinkOwnerTransaction } from "./doc-link.ts";
+import { docLinkOwnerTransaction, issueDocLink } from "./doc-link.ts";
 import { claimDocWork, finishDocTurn } from "./doc-queue.ts";
 import { withPartnerAuth } from "./partner-auth.ts";
 import { copyTest, readSchema } from "./test-copy.ts";
-import { partnerApp } from "./worker.ts";
+import app, { partnerApp } from "./worker.ts";
 
 const appOrigin = "https://app.example.test";
 const path = "/api/engine/doc/preferences";
@@ -220,6 +221,129 @@ test("Doc preferences are shared or private by key and restore defaults on remov
 				assert.deepEqual(await claim(partner, "deal_comparison"), {
 					deal_comparison_format: "side_by_side_table",
 				});
+		},
+	);
+
+	await t.test(
+		"both partners compare the same two readable deals with the team layout",
+		async () => {
+			const { rows: deals } = await db.query<{ id: string; name: string }>(
+				`with stamp as (select set_config('engine.job', 'old_system', true))
+			insert into next.deal (name, owner_user_id)
+			select name, $1 from stamp cross join (values ('Example East'), ('Example West')) as sample(name)
+			returning id, name`,
+				[users.dell],
+			);
+			await edit(joe, "deal_comparison_format", "one_section_per_deal");
+			for (const partner of ["joe", "dell"] as const) {
+				const headers = partner === "joe" ? joe : dell;
+				const owner = users[partner];
+				const { credential } = await docLinkOwnerTransaction(
+					connectionString,
+					owner,
+					(tx) => issueDocLink(tx, owner),
+				);
+				const submitted = await ask(
+					headers,
+					"Compare the Example East and Example West deals.",
+				);
+				assert.equal(submitted.status, 202);
+				const { conversation_id } = await submitted.json<{
+					conversation_id: string;
+				}>();
+				const mac = (
+					path: string,
+					headers: Record<string, string>,
+					body?: object,
+				) =>
+					app.request(
+						`/api/engine/doc/${path}`,
+						{
+							method: "POST",
+							headers: { Authorization: `Bearer ${credential}`, ...headers },
+							...(body && { body: JSON.stringify(body) }),
+						},
+						{
+							DATABASE: { connectionString },
+							DATABASE_WRITER: { connectionString },
+						},
+					);
+				const polled = await mac("link/claim", {
+					"Doc-Link-Prompt-Boundary": "1",
+					"Doc-Link-Readiness": "ready",
+				});
+				assert.equal(polled.status, 200);
+				const work = await polled.json<{
+					claim_id: string;
+					preferences: { deal_comparison_format?: string };
+				}>();
+
+				const tool = async (name: string, args: object): Promise<unknown> => {
+					const response = await mac(
+						"mcp",
+						{
+							"Doc-Claim-Id": work.claim_id,
+							"Content-Type": "application/json",
+							Accept: "application/json, text/event-stream",
+						},
+						{
+							jsonrpc: "2.0",
+							id: 1,
+							method: "tools/call",
+							params: { name, arguments: args },
+						},
+					);
+					assert.equal(response.status, 200);
+					const { result } = await response.json<{
+						result: { isError?: boolean; content: { text: string }[] };
+					}>();
+					assert.ok(!result.isError, JSON.stringify(result));
+					return JSON.parse(result.content[0]?.text ?? "null");
+				};
+				const sources = [];
+				for (const deal of deals) {
+					const [match] = z
+						.array(z.object({ source: z.string() }))
+						.parse(await tool("find", { query: deal.id, kind: "deal" }));
+					assert.ok(match);
+					assert.ok(await tool("read", { source: match.source }));
+					sources.push(match.source);
+				}
+				const text =
+					work.preferences.deal_comparison_format === "one_section_per_deal"
+						? "## Example East\n\n## Example West"
+						: "| Example East | Example West |";
+				const completed = await mac(
+					"link/result",
+					{},
+					{
+						kind: "answered",
+						claim_id: work.claim_id,
+						answer: { kind: "answer", text, sources },
+					},
+				);
+				assert.equal(completed.status, 204);
+
+				const chat = await partnerApp.request(
+					`${appOrigin}/api/engine/doc/conversations/${conversation_id}`,
+					{ headers },
+					env,
+				);
+				assert.equal(chat.status, 200);
+				const { turns } = await chat.json<{
+					turns: {
+						answer: { text: string; sources: { ref: { id: string } }[] };
+					}[];
+				}>();
+				assert.equal(
+					turns[0]?.answer.text,
+					"## Example East\n\n## Example West",
+				);
+				assert.deepEqual(
+					turns[0]?.answer.sources.map(({ ref }) => ref.id),
+					deals.map(({ id }) => id),
+				);
+			}
 		},
 	);
 
