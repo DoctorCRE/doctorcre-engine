@@ -22,5 +22,5 @@ The role tells Doc to use DoctorCRE tools for app facts, resolve the exact recor
 | [Memory](memory.md)               | Team preferences and personal preferences                                 |
 | [Verification](verification.md)   | Hermetic tests, expected results, and staging checks                      |
 | [Decisions](decisions.md)         | Sources and reasons for the drawing                                       |
-| [Owner decisions](questions.md)   | Q1–Q7 as approved on 2026-11-28 and earlier rulings                       |
+| [Owner decisions](questions.md)   | Q1–Q16 as approved on 2026-11-28 and earlier rulings                      |
 | [Slices](slices.md)               | Build order, dependencies, and acceptance references                      |
