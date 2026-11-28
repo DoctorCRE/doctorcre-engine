@@ -52,7 +52,6 @@ async function claimDocTurn(
 			claim_state: initialClaim,
 		})
 		.where(eligible)
-		.where(sql<boolean>`not ${released}`)
 		.returning([
 			"id",
 			"conversation_id",
@@ -108,7 +107,7 @@ export function macRunner(asked: ReadonlySet<string>): MacRunner {
 	return `${macPrefix}${suffix || "judgment"}`;
 }
 
-export async function expireReleasedDocTurns(
+export async function expireDocTurns(
 	tx: Transaction<DB>,
 	owner: string | RawBuilder<string>,
 ) {
@@ -117,7 +116,6 @@ export async function expireReleasedDocTurns(
 		.set({ state: "failed", ...clearClaim })
 		.where("owner_user_id", "=", owner)
 		.where("state", "=", "working")
-		.where(released)
 		.where(sql<boolean>`not ${unexpired}`)
 		.execute();
 }
@@ -131,7 +129,7 @@ export async function claimDocWork(
 	await sql`select pg_advisory_xact_lock(hashtextextended(${`doc queue ${owner}`}, 0))`.execute(
 		tx,
 	);
-	await expireReleasedDocTurns(tx, owner);
+	await expireDocTurns(tx, owner);
 	const eligible = (queuedAt: RawBuilder<unknown>, kind: DocWorkKind) =>
 		runner === "backup" || runner === "backup_mail"
 			? sql`${queuedAt} <= statement_timestamp() - interval '2 minutes'
@@ -175,7 +173,7 @@ export async function claimDocWork(
 		}>`
 			with pending as (
 				select 'turn' as queue, null as kind, id, created_at, state, claim_id, claim_until,
-					(${eligible(turnQueuedAt, "chat")} and not ${released}) as eligible from doc_turn
+					(state = 'queued' and (${eligible(turnQueuedAt, "chat")})) as eligible from doc_turn
 				where owner_user_id = ${owner} and state in ('queued', 'working')
 				${mailQueue}
 			)
@@ -461,14 +459,7 @@ export async function saveDocJudgment(
 
 type DocResult = { claim_id: string } & (
 	| { kind: "answered"; answer: unknown; answered_by?: "backup" }
-	| {
-			kind:
-				| "failed"
-				| "startup_failed"
-				| "signed_out"
-				| "plan_limited"
-				| "unaccepted";
-	  }
+	| { kind: "failed" | "startup_failed" | "signed_out" | "plan_limited" }
 );
 
 export async function startDocTurn(
@@ -519,17 +510,15 @@ export async function finishDocTurn(
 		kind === "startup_failed" ||
 		kind === "signed_out" ||
 		kind === "plan_limited";
+	const state = blocked
+		? turn.claim_state.prompt_released
+			? "failed"
+			: "queued"
+		: kind;
 	const saved = await tx
 		.updateTable("doc_turn")
 		.set({
-			state:
-				kind === "unaccepted"
-					? "queued"
-					: blocked
-						? turn.claim_state.prompt_released
-							? "failed"
-							: "queued"
-						: kind,
+			state,
 			...clearClaim,
 			answer,
 			...(kind === "answered" &&

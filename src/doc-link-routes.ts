@@ -14,7 +14,7 @@ import {
 } from "./doc-link.ts";
 import {
 	claimDocWork,
-	expireReleasedDocTurns,
+	expireDocTurns,
 	finishDocJudgment,
 	finishDocTurn,
 	macRunner,
@@ -129,7 +129,7 @@ export function claimDocLink(c: Context<WriterEnv>) {
 			!available ||
 			(available.chat !== "ready" && available.mail !== "ready")
 		) {
-			await expireReleasedDocTurns(tx, owner);
+			await expireDocTurns(tx, owner);
 			return new Response(null, { status: 204, headers: noStore });
 		}
 		const work = await claimDocWork(tx, owner, macRunner(asked), available);
