@@ -547,22 +547,22 @@ test("backup skips a chat turn that the Mac is committing as failed", async (t) 
 });
 
 for (const queue of ["chat", "mail"] as const) {
-	test(`backup keeps the expired ${queue} claim when the Mac comes online after the row is locked`, async (t) => {
+	test(`backup leaves ${queue} work for the Mac if it comes online after the row is locked`, async (t) => {
 		const table = queue === "chat" ? "doc_turn" : "doc_judgment_job";
+		const credential = await issue(owner);
+		assert.equal((await poll(credential)).status, 204);
 		const { id } =
 			queue === "chat" ? (await askDoc()).turn : await queueMailJudgment();
-		const credential = await issue(owner);
-		const response = await poll(
-			credential,
-			"ready",
-			queue === "mail" ? "judgment" : undefined,
-		);
-		assert.equal(response.status, 200);
-		const { claim_id } = await response.json<{ claim_id: string }>();
-		await db.query(
-			`update ${table} set claim_until = '-infinity' where id = $1`,
-			[id],
-		);
+		let claim_id: string | null = null;
+		if (queue === "mail") {
+			const response = await poll(credential, "ready", "judgment");
+			assert.equal(response.status, 200);
+			({ claim_id } = await response.json<{ claim_id: string }>());
+			await db.query(
+				"update doc_judgment_job set claim_until = '-infinity' where id = $1",
+				[id],
+			);
+		}
 		await db.query(
 			"update doc_link set last_seen_at = now() - interval '1 minute' where owner_user_id = $1",
 			[owner],
@@ -623,7 +623,11 @@ for (const queue of ["chat", "mail"] as const) {
 		assert.deepEqual(
 			{ rows, calls: fetch.mock.callCount() },
 			{
-				rows: [{ state: "working", claim_id, claim_until: "-infinity" }],
+				rows: [
+					claim_id
+						? { state: "working", claim_id, claim_until: "-infinity" }
+						: { state: "queued", claim_id: null, claim_until: null },
+				],
 				calls: 0,
 			},
 		);
@@ -668,7 +672,7 @@ test("a backend-only Codex poll clears stale presence so backup can take fresh w
 	assert.equal((await chatTurn(conversation_id))?.answered_by, "backup");
 });
 
-test("backup waits for the ready Mac and an expired started backup turn cannot be taken over", async (t) => {
+test("backup waits for an active Mac and an expired backup claim cannot be taken over", async (t) => {
 	const { conversation_id, turn } = await askDoc();
 	const credential = await issue(owner);
 	assert.equal((await claim(credential)).turn.id, turn.id);
@@ -681,6 +685,14 @@ test("backup waits for the ready Mac and an expired started backup turn cannot b
 	assert.equal(fetch.mock.callCount(), 0);
 	assert.equal((await chatTurn(conversation_id))?.state, "working");
 	await expire(turn.id);
+	await tick();
+	assert.equal(fetch.mock.callCount(), 0);
+	assert.equal((await chatTurn(conversation_id))?.state, "failed");
+	assert.equal((await poll(credential, "signed_out")).status, 204);
+	await client()("/turns", 202, {
+		...question,
+		idempotency_key: turn.idempotency_key,
+	});
 	fetch.mock.mockImplementationOnce(async () => {
 		assert.equal((await poll(credential)).status, 204);
 		await expire(turn.id);
@@ -694,27 +706,29 @@ test("backup waits for the ready Mac and an expired started backup turn cannot b
 	assert.equal(saved.answer, null);
 });
 
-test("backup credit exhaustion leaves both partners' turns queued and sends one request each tick until recovery", async (t) => {
-	const partners = await Promise.all(
-		["joe", "dell"].map(async (user) => ({ user, ...(await askDoc(user)) })),
-	);
-	let depleted = true;
+test("backup credits stop the tick and claimed chats fail without resending", async (t) => {
+	const [first, second] = owner < other ? ["joe", "dell"] : ["dell", "joe"];
+	const failed = await askDoc(first);
+	const queued = await askDoc(second);
 	const fetch = t.mock.method(globalThis, "fetch", async () =>
-		depleted ? creditsExhausted() : reply(),
+		creditsExhausted(),
 	);
-	for (const expected of [1, 2]) {
-		await tick();
-		assert.equal(fetch.mock.callCount(), expected);
-		for (const { user, conversation_id, turn } of partners)
-			assert.deepEqual(await chatTurn(conversation_id, user), turn);
-	}
-	depleted = false;
 	await tick();
-	for (const { user, conversation_id } of partners)
-		assert.equal(
-			(await chatTurn(conversation_id, user))?.answered_by,
-			"backup",
-		);
+	assert.equal(fetch.mock.callCount(), 1);
+	assert.equal(
+		(await chatTurn(failed.conversation_id, first))?.state,
+		"failed",
+	);
+	assert.deepEqual(await chatTurn(queued.conversation_id, second), queued.turn);
+	await tick();
+	assert.equal(fetch.mock.callCount(), 2);
+	assert.equal(
+		(await chatTurn(queued.conversation_id, second))?.state,
+		"failed",
+	);
+	fetch.mock.mockImplementation(async () => reply());
+	await tick();
+	assert.equal(fetch.mock.callCount(), 2);
 });
 
 test("backup never resends a prompt after credits fail on a tool continuation", async (t) => {
@@ -771,7 +785,7 @@ for (const { name, response, otherState } of [
 		otherState: "answered",
 	},
 	{
-		name: "exhausted credits stop the tick even if the requeue hits a lock timeout",
+		name: "exhausted credits stop the tick even if saving the failure hits a lock timeout",
 		response: creditsExhausted,
 		otherState: "queued",
 	},
@@ -947,7 +961,7 @@ test("simultaneous first asks with the same key share a queued turn", async () =
 	assert.equal(first.turn.state, "queued");
 });
 
-test("ready polling claims the oldest turn and an expired claim is queued again", async () => {
+test("ready polling claims the oldest turn and moves on when it expires", async () => {
 	const send = client();
 	const credential = await issue(owner);
 	const ask = { ...question, idempotency_key: randomUUID() };
@@ -975,22 +989,23 @@ test("ready polling claims the oldest turn and an expired claim is queued again"
 	);
 	assert.equal((await send(chat, 200)).turns[0]?.state, "working");
 	await expire(turn.id);
-	assert.equal((await send(chat, 200)).turns[0]?.state, "queued");
-	assert.equal((await send("/turns", 202, ask)).turn.state, "queued");
 	const second = await claim(credential);
-	assert.equal(second.turn.id, turn.id);
-	assert.notEqual(second.claim_id, first.claim_id);
+	assert.equal(second.turn.id, next.turn.id);
+	assert.equal((await send(chat, 200)).turns[0]?.state, "failed");
 });
 
-test("reclaims the oldest turn when its claim expires during a poll", async () => {
+test("moves to the next turn when the active claim expires during a poll", async () => {
 	const send = client();
 	const credential = await issue(owner);
 	const oldest = await send("/turns", 202, {
 		...question,
 		idempotency_key: randomUUID(),
 	});
-	const original = await claim(credential);
-	await send("/turns", 202, { ...question, idempotency_key: randomUUID() });
+	assert.equal((await claim(credential)).turn.id, oldest.turn.id);
+	const next = await send("/turns", 202, {
+		...question,
+		idempotency_key: randomUUID(),
+	});
 	await db.query(
 		"update doc_turn set created_at = '2000-01-01', claim_until = 'infinity' where id = $1",
 		[oldest.turn.id],
@@ -1039,16 +1054,12 @@ test("reclaims the oldest turn when its claim expires during a poll", async () =
 	await db.query(`drop trigger hold_doc_turn_update on doc_turn;
 		drop function next.hold_doc_turn_update()`);
 	assert.ok([200, 204].includes(response.status));
-	const retried =
+	const work =
 		response.status === 204
 			? await claim(credential)
 			: await response.json<Claim>();
-	assert.equal(
-		retried.turn.id,
-		oldest.turn.id,
-		"the oldest turn keeps its place",
-	);
-	assert.notEqual(retried.claim_id, original.claim_id);
+	assert.equal(work.turn.id, next.turn.id);
+	assert.equal((await chatTurn(oldest.conversation_id))?.state, "failed");
 });
 
 test("presence-only polls keep the last readiness report visible", async () => {
@@ -1202,6 +1213,37 @@ test("a Mac without the prompt boundary gets mail work only and an update messag
 	assert.equal((await chatTurn(conversation_id))?.state, "failed");
 });
 
+test("a lost legacy Worker result ends the expired chat without a new claim", async () => {
+	const credential = await issue(owner);
+	const { conversation_id, turn } = await askDoc();
+	const legacyClaim = randomUUID();
+	await db.query(
+		`update doc_turn set state = 'working', claim_id = $2,
+			claim_until = clock_timestamp() + interval '60 seconds',
+			claim_state = '{"reads":0,"sources":{}}' where id = $1`,
+		[turn.id, legacyClaim],
+	);
+	await expire(turn.id);
+	assert.equal(
+		(await poll(credential, "ready", undefined, undefined, false)).status,
+		204,
+	);
+	const expired = await chatTurn(conversation_id);
+	const updatedPoll = await poll(credential);
+	assert.deepEqual(
+		{
+			state: expired?.state,
+			reason: expired?.failure_reason,
+			nextClaim: updatedPoll.status,
+		},
+		{
+			state: "failed",
+			reason: "Doc lost this turn; ask again",
+			nextClaim: 204,
+		},
+	);
+});
+
 for (const door of ["poll", "list", "read"]) {
 	test(`an expired started turn fails through ${door} with neither kind ready and backup off`, async () => {
 		const send = client();
@@ -1264,6 +1306,10 @@ test("a foreign, expired or replaced claim cannot finish a turn", async () => {
 	assert.equal((await complete(foreign, response)).status, 404);
 	await expire(turn.id);
 	assert.equal((await complete(credential, response)).status, 404);
+	await send("/turns", 202, {
+		...question,
+		idempotency_key: turn.idempotency_key,
+	});
 	const second = await claim(credential);
 	assert.equal((await complete(credential, response)).status, 404);
 	const completion = { ...response, claim_id: second.claim_id };
