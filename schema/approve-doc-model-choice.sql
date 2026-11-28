@@ -19,16 +19,17 @@ begin
 		where reason = 'Doc model choice (#1507)' and status = 'proposed'
 		and ((version = 1 and (key in ('doc_model_choice', 'doc_link_provider')
 			or key ~ '^[^:]+:next\.(doc_model_choice|doc_link_provider):'))
-			or (version = 2 and key = 'constraint:next.doc_turn:doc_turn_answered_by'));
+			or (version = 2 and key in ('constraint:next.doc_turn:doc_turn_answered_by', 'column:next.doc_turn:answered_by')));
 	get diagnostics approved_count = row_count;
-	if approved_count <> 61 then
-		raise check_violation using message = 'Model choice approval requires the 61 proposed catalog revisions';
+	if approved_count <> 64 then
+		raise check_violation using message = 'Model choice approval requires the 64 proposed catalog revisions';
 	end if;
 
 	insert into ontology_release_revision (release_key, kind, key, version)
 		select 'doc-model-choice-1', prior.kind, prior.key, prior.version
 		from ontology_release_revision prior
-		where prior.release_key = prior_release and not exists (
+		where prior.release_key = prior_release and prior.key <> 'required:next.doc_turn:answered_by'
+		and not exists (
 			select from ontology_revision r where (r.kind, r.key) = (prior.kind, prior.key)
 				and r.reason = 'Doc model choice (#1507)'
 		)

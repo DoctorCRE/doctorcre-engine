@@ -1,9 +1,13 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
+import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { mkdtempDisposable } from "node:fs/promises";
+import { join } from "node:path";
 import { after, afterEach, before, test } from "node:test";
 import { Hono } from "hono";
 import { type CompiledQuery, PostgresDriver, sql } from "kysely";
 import pg from "pg";
+import { prepareDocFileWrite } from "../scripts/doc-file-write.ts";
 import { docRoutes, recentDocTurns } from "./doc.ts";
 import { dispatchDocBackup } from "./doc-backup.ts";
 import {
@@ -11,7 +15,11 @@ import {
 	issueDocLink,
 	recordDocPoll,
 } from "./doc-link.ts";
-import { claimDocLink, completeDocLink } from "./doc-link-routes.ts";
+import {
+	approveDocLinkFileWrite,
+	claimDocLink,
+	completeDocLink,
+} from "./doc-link-routes.ts";
 import { docMcp } from "./doc-mcp.ts";
 import { finishDocJudgment, finishDocTurn } from "./doc-queue.ts";
 import { findDocRecords } from "./doc-reads.ts";
@@ -77,6 +85,8 @@ type Turn = {
 	draft_review: unknown;
 	waiting_reason: string | null;
 	waiting_reason_code: string | null;
+	waiting_provider: "claude" | "codex" | null;
+	waiting_resets_at: string | null;
 	failure_reason: string | null;
 	backend: "claude" | "codex" | null;
 	confirmation: unknown;
@@ -146,6 +156,7 @@ const mac = new Hono<{
 }>()
 	.post("/claim", claimDocLink)
 	.post("/result", completeDocLink)
+	.post("/file-write", approveDocLinkFileWrite)
 	.post("/mcp", docMcp);
 
 const issue = async (user: string) =>
@@ -684,7 +695,13 @@ test("a backend-only Codex poll clears stale presence so backup can take fresh w
 test("backup waits for an active Mac and an expired backup claim cannot be taken over", async (t) => {
 	const { conversation_id, turn } = await askDoc();
 	const credential = await issue(owner);
-	assert.equal((await claim(credential)).turn.id, turn.id);
+	const active = await claim(credential);
+	assert.equal(active.turn.id, turn.id);
+	assert.equal(
+		(await complete(credential, { claim_id: active.claim_id, kind: "started" }))
+			.status,
+		204,
+	);
 	await db.query(
 		"update doc_turn set created_at = clock_timestamp() - interval '2 minutes' where id = $1",
 		[turn.id],
@@ -715,29 +732,43 @@ test("backup waits for an active Mac and an expired backup claim cannot be taken
 	assert.equal(saved.answer, null);
 });
 
-test("backup credits stop the tick and claimed chats fail without resending", async (t) => {
+test("first-request backup credit refusal requeues the same turn and stops the tick", async (t) => {
 	const [first, second] = owner < other ? ["joe", "dell"] : ["dell", "joe"];
-	const failed = await askDoc(first);
+	const refused = await askDoc(first);
 	const queued = await askDoc(second);
+	const credential = await issue(first === "joe" ? owner : other);
+	await db.query(
+		"update doc_turn set requeued_at = '2000-01-01' where id = $1",
+		[refused.turn.id],
+	);
 	const fetch = t.mock.method(globalThis, "fetch", async () =>
 		creditsExhausted(),
 	);
 	await tick();
 	assert.equal(fetch.mock.callCount(), 1);
+	assert.deepEqual(await chatTurn(refused.conversation_id, first), {
+		...refused.turn,
+		waiting_reason: "Doc answers when your Mac is on.",
+		waiting_reason_code: "doc_mac_off",
+	});
 	assert.equal(
-		(await chatTurn(failed.conversation_id, first))?.state,
-		"failed",
+		(
+			await db.query(
+				"select from doc_turn where id = $1 and requeued_at > '2000-01-01' and claim_id is null",
+				[refused.turn.id],
+			)
+		).rowCount,
+		1,
 	);
 	assert.deepEqual(await chatTurn(queued.conversation_id, second), queued.turn);
-	await tick();
-	assert.equal(fetch.mock.callCount(), 2);
-	assert.equal(
-		(await chatTurn(queued.conversation_id, second))?.state,
-		"failed",
-	);
+	assert.equal((await claim(credential)).turn.id, refused.turn.id);
 	fetch.mock.mockImplementation(async () => reply());
 	await tick();
 	assert.equal(fetch.mock.callCount(), 2);
+	assert.equal(
+		(await chatTurn(queued.conversation_id, second))?.answered_by,
+		"backup",
+	);
 });
 
 test("backup never resends a prompt after credits fail on a tool continuation", async (t) => {
@@ -970,7 +1001,7 @@ test("simultaneous first asks with the same key share a queued turn", async () =
 	assert.equal(first.turn.state, "queued");
 });
 
-test("ready polling claims the oldest turn and moves on when it expires", async () => {
+test("ready polling reclaims the same turn after an abandoned pre-start lease", async () => {
 	const send = client();
 	const credential = await issue(owner);
 	const ask = { ...question, idempotency_key: randomUUID() };
@@ -999,8 +1030,14 @@ test("ready polling claims the oldest turn and moves on when it expires", async 
 	assert.equal((await send(chat, 200)).turns[0]?.state, "working");
 	await expire(turn.id);
 	const second = await claim(credential);
-	assert.equal(second.turn.id, next.turn.id);
-	assert.equal((await send(chat, 200)).turns[0]?.state, "failed");
+	assert.equal(second.turn.id, turn.id);
+	assert.notEqual(second.claim_id, first.claim_id);
+	assert.equal(
+		(await complete(credential, { claim_id: first.claim_id, kind: "started" }))
+			.status,
+		404,
+	);
+	assert.equal((await send(chat, 200)).turns[0]?.state, "working");
 });
 
 test("moves to the next turn when the active claim expires during a poll", async () => {
@@ -1010,7 +1047,17 @@ test("moves to the next turn when the active claim expires during a poll", async
 		...question,
 		idempotency_key: randomUUID(),
 	});
-	assert.equal((await claim(credential)).turn.id, oldest.turn.id);
+	const started = await claim(credential);
+	assert.equal(started.turn.id, oldest.turn.id);
+	assert.equal(
+		(
+			await complete(credential, {
+				claim_id: started.claim_id,
+				kind: "started",
+			})
+		).status,
+		204,
+	);
 	const next = await send("/turns", 202, {
 		...question,
 		idempotency_key: randomUUID(),
@@ -1205,7 +1252,7 @@ test("a Mac without the prompt boundary gets mail work only and an update messag
 	);
 	const queued = await chatTurn(conversation_id);
 	assert.equal(queued?.state, "queued");
-	assert.equal(queued?.waiting_reason_code, "doc_signed_out");
+	assert.equal(queued?.waiting_reason_code, "doc_unavailable");
 	assert.equal(queued?.waiting_reason, "Update Doc on this Mac");
 	const updated = await claim(credential);
 	assert.equal(updated.turn.id, turn.id);
@@ -2914,6 +2961,78 @@ for (const first of ["job", "doc"] as const) {
 const addApprovals = async () =>
 	db.query(await readSchema("add-doc-approval.sql"));
 
+test("chat waits for the reported startup blocker and excludes an isolated legacy poll", async (t) => {
+	await addApprovals();
+	const credential = await issue(owner);
+	await db.query(
+		"insert into doc_model_choice (owner_user_id, first_provider) values ($1, 'codex')",
+		[owner],
+	);
+	t.after(() =>
+		db.query("delete from doc_model_choice where owner_user_id = $1", [owner]),
+	);
+	const { conversation_id } = await askDoc();
+	const report = (
+		readiness: "ready" | "plan_limited" | null,
+		details: object = {},
+	) =>
+		mac.request(
+			"/claim",
+			{
+				method: "POST",
+				headers: {
+					Authorization: `Bearer ${credential}`,
+					"Doc-Link-Prompt-Boundary": "2",
+					"Doc-Link-Backend": "codex",
+				},
+				body: JSON.stringify({
+					providers: [
+						{
+							provider: "codex",
+							readiness,
+							mail_readiness: "ready",
+							resets_at: null,
+							models: [],
+							...details,
+						},
+					],
+				}),
+			},
+			{ DATABASE_WRITER: { connectionString } },
+		);
+	const reason = "Doc link needs a Mac without managed Codex settings.";
+	assert.equal(
+		(await report(null, { unavailable_reason: reason })).status,
+		204,
+	);
+	const paused = await chatTurn(conversation_id);
+	assert.equal(paused?.waiting_reason, reason);
+	assert.equal(paused?.waiting_reason_code, "doc_unavailable");
+	assert.equal(paused?.waiting_provider, "codex");
+	const resets_at = "2100-01-01T00:05:00+00:00";
+	assert.equal((await report("plan_limited", { resets_at })).status, 204);
+	const limited = await chatTurn(conversation_id);
+	assert.equal(limited?.waiting_provider, "codex");
+	assert.equal(limited?.waiting_resets_at, resets_at);
+
+	await db.query(
+		"update doc_link_provider set readiness = 'ready', resets_at = null where owner_user_id = $1",
+		[owner],
+	);
+	assert.equal(
+		(await poll(credential, "ready", undefined, "codex", "1")).status,
+		204,
+	);
+	assert.equal(
+		(await chatTurn(conversation_id))?.waiting_reason,
+		"Update Doc on this Mac",
+	);
+	const fetch = t.mock.method(globalThis, "fetch", async () => reply());
+	await tick();
+	assert.equal(fetch.mock.callCount(), 1);
+	assert.equal((await chatTurn(conversation_id))?.answered_by, "backup");
+});
+
 async function approvalFixture(turn: Turn, credential: string) {
 	const work = await claim(credential);
 	assert.equal(work.turn.id, turn.id);
@@ -2943,6 +3062,114 @@ async function approvalFixture(turn: Turn, credential: string) {
 	);
 	return { work, scope, path: `/approvals/${scope.id}/decision` as const };
 }
+
+test("an exact file approval admits only the bound action on the originating live claim", async () => {
+	await addApprovals();
+	const credential = await issue(owner);
+	const foreign = await issue(other);
+	const { conversation_id, turn } = await askDoc();
+	const work = await claim(credential);
+	await using scratch = await mkdtempDisposable(
+		join(process.cwd(), ".scratch."),
+	);
+	const target = join(scratch.path, "doc-marker.txt");
+	const gate = prepareDocFileWrite(target, Buffer.from("DOC-TRACE-OK"));
+	const request = {
+		kind: "request",
+		claim_id: work.claim_id,
+		...gate.action,
+	};
+	const file = (body: object, key = credential) =>
+		mac.request(
+			"/file-write",
+			{
+				method: "POST",
+				headers: {
+					Authorization: `Bearer ${key}`,
+					"Doc-Link-Prompt-Boundary": "2",
+					"Content-Type": "application/json",
+				},
+				body: JSON.stringify(body),
+			},
+			{ DATABASE_WRITER: { connectionString } },
+		);
+	assert.equal((await file(request)).status, 404);
+	assert.equal(
+		(await complete(credential, { claim_id: work.claim_id, kind: "started" }))
+			.status,
+		204,
+	);
+	assert.equal((await file(request, foreign)).status, 404);
+	const pending = await file(request);
+	assert.equal(pending.status, 201, await pending.clone().text());
+	const { id } = await pending.json<{ id: string }>();
+	const check = { ...request, kind: "check", id };
+	let writes = 0;
+	const dispatch = () =>
+		gate.dispatch(
+			async (action) => (await file({ ...check, ...action })).status === 204,
+			(path, contents) => {
+				writeFileSync(path, contents, { flag: "wx" });
+				writes++;
+			},
+		);
+	assert.equal(await dispatch(), false);
+	assert.equal(existsSync(target), false);
+	assert.deepEqual((await chatTurn(conversation_id))?.approval, {
+		id,
+		capability: "file_write",
+		target: request.target,
+		limits: "Later writes may replace the contents of this exact file.",
+		file_write: {
+			byte_count: 12,
+			sha256: request.binding.sha256,
+			text: "DOC-TRACE-OK",
+		},
+	});
+	const grant = `/approvals/${id}/decision` as const;
+	const decision = { idempotency_key: randomUUID(), decision: "approve" };
+	await client()(grant, 200, decision);
+	const changed = prepareDocFileWrite(target, Buffer.from("Changed bytes"));
+	assert.equal(
+		(
+			await file({
+				...check,
+				...changed.action,
+			})
+		).status,
+		404,
+	);
+	assert.equal(
+		(await file({ ...check, target: "/fixture/other.txt" })).status,
+		404,
+	);
+	assert.equal((await file(check, foreign)).status, 404);
+	assert.equal(await dispatch(), true);
+	assert.equal(readFileSync(target, "utf8"), "DOC-TRACE-OK");
+	assert.equal(await dispatch(), false);
+	assert.equal(writes, 1);
+	const later = prepareDocFileWrite(target, Buffer.from("Later contents"));
+	assert.equal(later.action.target, gate.action.target);
+	assert.equal((await file({ ...check, ...later.action })).status, 404);
+	const next = await file({ ...request, ...later.action });
+	assert.equal(next.status, 201);
+	const { id: nextId } = await next.json<{ id: string }>();
+	await client()(`/approvals/${nextId}/decision`, 200, {
+		idempotency_key: randomUUID(),
+		decision: "deny",
+	});
+	assert.equal(
+		(await file({ ...check, ...later.action, id: nextId })).status,
+		404,
+	);
+	await client()(`/grants/${id}/revoke`, 200, {
+		idempotency_key: randomUUID(),
+	});
+	assert.equal((await file(check)).status, 404);
+	await expire(turn.id);
+	assert.equal((await file(check)).status, 404);
+	assert.equal((await client()(grant, 200, decision)).replayed, true);
+});
 
 test("Doc grants belong to the deciding partner and can be revoked", async () => {
 	await addApprovals();

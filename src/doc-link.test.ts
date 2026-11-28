@@ -948,6 +948,23 @@ async function exerciseDocLink(
 				]);
 				const turn = await fetchClaim(capable);
 				assert.equal(turn.work.kind, "turn");
+				assert.equal(
+					(
+						await request(`${engineOrigin}${linkPath}/result`, {
+							method: "POST",
+							headers: {
+								Authorization: `Bearer ${credential}`,
+								"Content-Type": "application/json",
+								"Doc-Link-Prompt-Boundary": "1",
+							},
+							body: JSON.stringify({
+								claim_id: turn.claim_id,
+								kind: "started",
+							}),
+						})
+					).status,
+					204,
+				);
 				await db.query(
 					"update next.doc_turn set claim_until = 'infinity' where claim_id = $1",
 					[turn.claim_id],

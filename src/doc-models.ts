@@ -54,12 +54,17 @@ const providerReport = z
 		provider: docProvider,
 		readiness: docReadiness.nullable(),
 		mail_readiness: docReadiness.nullable().default(null),
+		unavailable_reason: z.string().trim().min(1).max(250).nullish(),
 		resets_at: docResetTime,
 		models: z.array(docModel).max(32),
 	})
 	.refine(
 		({ readiness, resets_at }) =>
 			resets_at === null || readiness === "plan_limited",
+	)
+	.refine(
+		({ readiness, unavailable_reason }) =>
+			!unavailable_reason || readiness === null,
 	);
 export type DocProviderReport = z.input<typeof providerReport>;
 export const docCatalogReport = z.strictObject({
@@ -111,15 +116,16 @@ export async function recordDocCatalog(
 		)
 		.execute();
 	await sql`
-		insert into doc_link_provider (owner_user_id, provider, readiness, mail_readiness, resets_at, models)
-		select ${owner}, p.provider, p.readiness, p.mail_readiness, p.resets_at, p.models
+		insert into doc_link_provider (owner_user_id, provider, readiness, mail_readiness, resets_at, models, unavailable_reason)
+		select ${owner}, p.provider, p.readiness, p.mail_readiness, p.resets_at, p.models, p.unavailable_reason
 		from jsonb_to_recordset(${JSON.stringify(catalog)}::jsonb)
-			as p(provider text, readiness text, mail_readiness text, resets_at timestamptz, models jsonb)
+			as p(provider text, readiness text, mail_readiness text, resets_at timestamptz, models jsonb, unavailable_reason text)
 		on conflict (owner_user_id, provider) do update set readiness = excluded.readiness,
 			mail_readiness = excluded.mail_readiness, resets_at = excluded.resets_at,
+			unavailable_reason = excluded.unavailable_reason,
 			models = excluded.models, checked_at = clock_timestamp()
-		where (doc_link_provider.readiness, doc_link_provider.mail_readiness, doc_link_provider.resets_at, doc_link_provider.models)
-			is distinct from (excluded.readiness, excluded.mail_readiness, excluded.resets_at, excluded.models)
+		where (doc_link_provider.readiness, doc_link_provider.mail_readiness, doc_link_provider.resets_at, doc_link_provider.models, doc_link_provider.unavailable_reason)
+			is distinct from (excluded.readiness, excluded.mail_readiness, excluded.resets_at, excluded.models, excluded.unavailable_reason)
 			or doc_link_provider.checked_at <= clock_timestamp() - interval '15 seconds'
 	`.execute(tx);
 }

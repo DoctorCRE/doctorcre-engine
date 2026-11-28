@@ -2,6 +2,7 @@ import type { Context } from "hono";
 import { sql, type Transaction } from "kysely";
 import { z } from "zod";
 import { Refusal } from "./answer.ts";
+import type { DocFileCommand } from "./doc-file-binding.ts";
 import type { DB } from "./next-database.d.ts";
 import { answerNextSave, type NextSaveEnv } from "./next-door.ts";
 import { ACTING_USER } from "./next-save.ts";
@@ -13,6 +14,9 @@ type ApprovalScope = {
 	target: string;
 	limits: string;
 };
+
+const fileWriteScope =
+	"Later writes may replace the contents of this exact file.";
 
 export const docApprovalInstalled = async (tx: Transaction<DB>) =>
 	(
@@ -31,12 +35,60 @@ export async function pendingDocApprovals(
 ) {
 	if (!(await docApprovalInstalled(tx)))
 		return new Map<string, ApprovalScope>();
-	const { rows } = await sql<ApprovalScope & { turn_id: string }>`
-		select a.id, a.capability, a.target, a.limits, a.turn_id
+	const { rows } = await sql<
+		ApprovalScope & {
+			turn_id: string;
+			file_write: Omit<DocFileCommand["binding"], "file"> | null;
+		}
+	>`
+		select a.id, a.capability, a.target, a.limits, a.turn_id, a.file_binding - 'file' as file_write
 		from doc_approval_request a join doc_turn t on t.id = a.turn_id
 		where t.conversation_id = ${conversation} and a.decision is null and ${liveClaim}
 	`.execute(tx);
-	return new Map(rows.map(({ turn_id, ...approval }) => [turn_id, approval]));
+	return new Map(
+		rows.map(({ turn_id, file_write, ...approval }) => [
+			turn_id,
+			{ ...approval, ...(file_write && { file_write }) },
+		]),
+	);
+}
+
+export async function docFileApproval(
+	tx: Transaction<DB>,
+	owner: string,
+	action: DocFileCommand,
+) {
+	if (!(await docApprovalInstalled(tx))) return;
+	const { kind, claim_id, target, binding } = action;
+	const liveTurn = sql`
+		select id, owner_user_id, claim_id, claim_until, claim_state, state from doc_turn
+		where owner_user_id = ${owner} and claim_id = ${claim_id}
+		for update
+	`;
+	if (kind === "request") {
+		const {
+			rows: [pending],
+		} = await sql<{ id: string }>`
+			with locked as (${liveTurn})
+			insert into doc_approval_request as a (owner_user_id, turn_id, claim_id, capability, target, limits, file_binding)
+			select t.owner_user_id, t.id, t.claim_id, 'file_write', ${target}, ${fileWriteScope}, ${JSON.stringify(binding)}::jsonb
+			from locked t where t.state = 'working' and t.claim_until > clock_timestamp() + interval '15 seconds'
+				and t.claim_state @> '{"prompt_released":true}'::jsonb
+			on conflict (turn_id, claim_id) where decision is null do nothing
+			returning a.id
+		`.execute(tx);
+		return pending;
+	}
+	const {
+		rows: [authorized],
+	} = await sql<{ id: string }>`
+		with locked as (${liveTurn})
+		select a.id from locked t join doc_approval_request a on a.turn_id = t.id
+			join doc_grant g on g.id = a.id and g.owner_user_id = t.owner_user_id
+		where a.id = ${action.id} and a.capability = 'file_write' and a.target = ${target}
+			and a.file_binding = ${JSON.stringify(binding)}::jsonb and g.revoked_at is null and ${liveClaim}
+	`.execute(tx);
+	return authorized;
 }
 
 export async function readDocGrants(tx: Transaction<DB>) {

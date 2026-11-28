@@ -22,7 +22,12 @@ export const docWorkReadiness = z.strictObject({
 export type DocWorkReadiness = z.infer<typeof docWorkReadiness>;
 export type DocWorkKind = keyof DocWorkReadiness;
 
-type DocLinkStatus = DocLinkReadiness | "not_set_up" | "mac_off";
+type DocLinkStatus =
+	| DocLinkReadiness
+	| "not_set_up"
+	| "mac_off"
+	| "unavailable";
+const updateRequiredReason = "Update Doc on this Mac";
 
 export const docLinkBackends = ["claude", "codex"] as const;
 export type DocLinkBackend = (typeof docLinkBackends)[number];
@@ -30,6 +35,7 @@ export type DocReadinessCode =
 	| "doc_not_set_up"
 	| "doc_mac_off"
 	| "doc_signed_out"
+	| "doc_unavailable"
 	| "doc_plan_limit"
 	| "doc_ready";
 type DocLinkState = {
@@ -46,23 +52,27 @@ export function docLinkState(
 	owner: string | RawBuilder<string>,
 	kind: DocWorkKind = "chat",
 ) {
+	const updateRequired = sql`${kind}::text = 'chat' and doc_link.readiness is null
+		and readiness_by_kind ->> 'chat' = 'signed_out'`;
 	return sql<DocLinkState>`(select link.*, case status
 		when 'not_set_up' then 'doc_not_set_up'
 		when 'mac_off' then 'doc_mac_off'
 		when 'signed_out' then 'doc_signed_out'
+		when 'unavailable' then 'doc_unavailable'
 		when 'plan_limited' then 'doc_plan_limit'
 		when 'ready' then 'doc_ready'
 	end as readiness_code from (
 	select ${asText(sql.ref("issued_at"))} as issued_at, backend,
 		coalesce(selected.provider, backend) as provider,
 		to_jsonb(selected.resets_at) #>> '{}' as resets_at,
-		case when ${kind}::text = 'chat' and selected.provider is null and doc_link.readiness is null
-			and readiness_by_kind ->> 'chat' = 'signed_out'
-			and last_seen_at >= statement_timestamp() - interval '30 seconds'
-			then 'Update Doc on this Mac' end as reason,
+		case when last_seen_at >= statement_timestamp() - interval '30 seconds' then
+			case when ${updateRequired} then ${updateRequiredReason}
+				when selected.readiness = 'unavailable' then selected.unavailable_reason end
+		end as reason,
 		case
 			when doc_link.owner_user_id is null then 'not_set_up'
 			when last_seen_at is null or last_seen_at < statement_timestamp() - interval '30 seconds' then 'mac_off'
+			when ${updateRequired} then 'unavailable'
 			when selected.provider is not null then selected.readiness
 			when readiness_by_kind is not null then coalesce(readiness_by_kind ->> ${kind}::text, 'mac_off')
 			else coalesce(doc_link.readiness, 'ready')
@@ -72,11 +82,12 @@ export function docLinkState(
 		left join doc_model_choice choice on choice.owner_user_id = partner.id and ${kind}::text = 'chat'
 		left join lateral (
 			select picks.provider,
-				coalesce(report.readiness, 'signed_out') as readiness,
-				report.resets_at
+				case when report.provider is null then 'signed_out'
+					else coalesce(report.readiness, 'unavailable') end as readiness,
+				report.resets_at, report.unavailable_reason
 			from (values (coalesce(choice.first_provider, 'claude'), 1), (choice.second_provider, 2)) picks(provider, position)
 			left join doc_link_provider report on report.owner_user_id = partner.id and report.provider = picks.provider
-			where ${kind}::text = 'chat' and picks.provider is not null
+			where ${kind}::text = 'chat' and picks.provider is not null and (${updateRequired}) is not true
 				and exists (select from doc_link_provider where owner_user_id = partner.id)
 			order by case report.readiness when 'ready' then 0 when 'plan_limited' then 1 else 2 end,
 				report.resets_at nulls last, picks.position
@@ -134,11 +145,19 @@ export async function docLinkPresence(tx: Transaction<DB>, owner: string) {
 		.selectFrom(docLinkState(owner).as("link"))
 		.selectAll()
 		.executeTakeFirstOrThrow();
+	const providers = await readDocCatalog(tx, owner);
 	return {
 		...link,
 		...(reason && { reason }),
 		connected: link.status !== "not_set_up" && link.status !== "mac_off",
-		providers: await readDocCatalog(tx, owner),
+		providers:
+			reason === updateRequiredReason
+				? providers.map((provider) => ({
+						...provider,
+						readiness: null,
+						resets_at: null,
+					}))
+				: providers,
 		choice: await readDocChoices(tx, owner),
 	};
 }

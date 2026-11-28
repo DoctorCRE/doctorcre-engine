@@ -139,13 +139,21 @@ test("Doc preferences are shared or private by key and restore defaults on remov
 	const claim = async (
 		partner: keyof typeof users,
 		workflow: "email_reply" | "deal_comparison" | "other",
+		explicitQuestion?: string,
+		conversation_id?: string,
 	) => {
-		const question = {
-			email_reply: "Draft a reply to this email.",
-			deal_comparison: "Compare these two deals.",
-			other: "What is the deal's next step?",
-		}[workflow];
-		const submitted = await ask(partner === "joe" ? joe : dell, question);
+		const question =
+			explicitQuestion ??
+			{
+				email_reply: "Draft a reply to this email.",
+				deal_comparison: "Compare these two deals.",
+				other: "What is the deal's next step?",
+			}[workflow];
+		const submitted = await doc(partner === "joe" ? joe : dell, "turns", {
+			idempotency_key: randomUUID(),
+			question,
+			...(conversation_id && { conversation_id }),
+		});
 		assert.equal(submitted.status, 202, await submitted.text());
 		return docLinkOwnerTransaction(
 			connectionString,
@@ -168,6 +176,163 @@ test("Doc preferences are shared or private by key and restore defaults on remov
 			},
 		);
 	};
+
+	await t.test(
+		"explicit replies load the saved length after clarification",
+		async () => {
+			await edit(joe, "draft_length", "detailed");
+			const unclear = await ask(joe, "Can you help with this email?");
+			assert.equal(unclear.status, 202);
+			const { conversation_id } = await unclear.json<{
+				conversation_id: string;
+			}>();
+			await docLinkOwnerTransaction(connectionString, users.joe, async (tx) => {
+				const work = await claimDocWork(tx, users.joe, "mac");
+				assert.equal(work?.kind, "turn");
+				assert.deepEqual(work.preferences, {});
+				assert.equal(
+					await finishDocTurn(tx, users.joe, {
+						claim_id: work.claim_id,
+						kind: "answered",
+						answer: {
+							kind: "clarification",
+							text: "Would you like a draft or a summary?",
+							sources: [],
+						},
+					}),
+					204,
+				);
+			});
+			assert.deepEqual(
+				await claim(
+					"joe",
+					"email_reply",
+					"Reply to this email saying Tuesday works.",
+					conversation_id,
+				),
+				{
+					draft_length: "detailed",
+				},
+			);
+			assert.deepEqual(await claim("joe", "deal_comparison"), {
+				deal_comparison_format: "side_by_side_table",
+			});
+		},
+	);
+
+	await t.test(
+		"a trusted pending draft supplies the revision workflow",
+		async () => {
+			await edit(joe, "draft_length", "detailed");
+			const mail = randomUUID();
+			const draft = randomUUID();
+			await db.query(`begin; set local engine.job = 'old_system';
+			insert into next.activity (id, kind, happened_at) values ('${mail}', 'email', now());
+			insert into next.email (activity_id, message_id, sender, subject, body)
+				values ('${mail}', '${mail}@example.test', 'sender@example.test', 'Tour', 'Can we meet?');
+			insert into next.email_mailbox values ('${mail}', '${users.joe}');
+			insert into next.activity_about (activity_id, party_id) values ('${mail}', '${users.joe}');
+			set local engine.job = 'mail_capture';
+			insert into next.reply_draft (id, email_activity_id, owner_user_id, proposed_by_job, evidence, subject, body)
+				values ('${draft}', '${mail}', '${users.joe}', 'mail_capture', 'Asked to meet', 'Re: Tour', 'Monday');
+			commit;`);
+			const question = "Make this friendlier";
+			assert.deepEqual(await claim("joe", "other", question), {});
+			const submitted = await doc(joe, "turns", {
+				idempotency_key: randomUUID(),
+				question,
+				context: { kind: "reply_draft", id: draft, version: 1 },
+			});
+			assert.equal(submitted.status, 202, await submitted.text());
+			const work = await docLinkOwnerTransaction(
+				connectionString,
+				users.joe,
+				(tx) => claimDocWork(tx, users.joe, "mac"),
+			);
+			assert.equal(work?.kind, "turn");
+			assert.deepEqual(work.preferences, { draft_length: "detailed" });
+		},
+	);
+
+	await t.test(
+		"both value-first requests finish with a reloadable card and leave the slot free",
+		async () => {
+			for (const [question, key, scope, label, value, valueLabel] of [
+				[
+					"Remember Detailed as my draft length",
+					"draft_length",
+					"personal",
+					"Draft length",
+					"detailed",
+					"Detailed",
+				],
+				[
+					"Remember One section per deal as the team's deal comparison format",
+					"deal_comparison_format",
+					"team",
+					"Deal comparison format",
+					"one_section_per_deal",
+					"One section per deal",
+				],
+			]) {
+				assert.ok(question && key);
+				const request = { idempotency_key: randomUUID(), question };
+				const pending = await doc(joe, "turns", request);
+				assert.equal(pending.status, 200, await pending.clone().text());
+				const { conversation_id, turn } = await pending.json<{
+					conversation_id: string;
+					turn: {
+						id: string;
+						state: string;
+						answered_by: string | null;
+						answer: { proposal: unknown };
+						confirmation: unknown;
+					};
+				}>();
+				assert.equal(turn.state, "answered");
+				assert.equal(turn.answered_by, null);
+				assert.equal(turn.confirmation, null);
+				assert.deepEqual(turn.answer.proposal, {
+					kind: "preference",
+					key,
+					scope,
+					label,
+					value,
+					value_label: valueLabel,
+				});
+				assert.equal((await read(joe, key)).saved, false);
+				const chat = await partnerApp.request(
+					`${appOrigin}/api/engine/doc/conversations/${conversation_id}`,
+					{ headers: joe },
+					env,
+				);
+				assert.equal(chat.status, 200);
+				assert.deepEqual((await chat.json<{ turns: unknown[] }>()).turns, [
+					turn,
+				]);
+				assert.equal(
+					await docLinkOwnerTransaction(connectionString, users.joe, (tx) =>
+						claimDocWork(tx, users.joe, "mac"),
+					),
+					null,
+				);
+				assert.deepEqual(await (await doc(joe, "turns", request)).json(), {
+					conversation_id,
+					turn,
+				});
+				const confirm = { idempotency_key: randomUUID(), edits: {} };
+				const suffix = `turns/${turn.id}/confirmation`;
+				assert.deepEqual(await (await doc(joe, suffix, confirm)).json(), {
+					result: { kind: "preference" },
+				});
+				assert.deepEqual(await (await doc(joe, suffix, confirm)).json(), {
+					replayed: true,
+					result: { kind: "preference" },
+				});
+				assert.equal((await read(joe, key)).value, value);
+			}
+		},
+	);
 
 	await t.test(
 		"the queue delivers only the relevant preference defaults",
@@ -234,8 +399,31 @@ test("Doc preferences are shared or private by key and restore defaults on remov
 			returning id, name`,
 				[users.dell],
 			);
-			await edit(joe, "deal_comparison_format", "one_section_per_deal");
-			for (const partner of ["joe", "dell"] as const) {
+			const comparisons = [
+				{
+					partner: "joe",
+					format: "side_by_side_table",
+					text: "| Example East | Example West |\n| --- | --- |\n| Deal owner: Dell | Deal owner: Dell |",
+				},
+				{
+					partner: "dell",
+					format: "side_by_side_table",
+					text: "| Example East | Example West |\n| --- | --- |\n| Deal owner: Dell | Deal owner: Dell |",
+				},
+				{
+					partner: "joe",
+					format: "one_section_per_deal",
+					text: "## Example East\n\n## Example West",
+				},
+				{
+					partner: "dell",
+					format: "one_section_per_deal",
+					text: "## Example East\n\n## Example West",
+				},
+			] as const;
+			for (const { partner, format, text } of comparisons) {
+				if (partner === "joe" && format === "one_section_per_deal")
+					await edit(joe, "deal_comparison_format", format);
 				const headers = partner === "joe" ? joe : dell;
 				const owner = users[partner];
 				const { credential } = await docLinkOwnerTransaction(
@@ -277,6 +465,7 @@ test("Doc preferences are shared or private by key and restore defaults on remov
 					claim_id: string;
 					preferences: { deal_comparison_format?: string };
 				}>();
+				assert.deepEqual(work.preferences, { deal_comparison_format: format });
 
 				const tool = async (name: string, args: object): Promise<unknown> => {
 					const response = await mac(
@@ -309,10 +498,6 @@ test("Doc preferences are shared or private by key and restore defaults on remov
 					assert.ok(await tool("read", { source: match.source }));
 					sources.push(match.source);
 				}
-				const text =
-					work.preferences.deal_comparison_format === "one_section_per_deal"
-						? "## Example East\n\n## Example West"
-						: "| Example East | Example West |";
 				const completed = await mac(
 					"link/result",
 					{},
@@ -335,10 +520,7 @@ test("Doc preferences are shared or private by key and restore defaults on remov
 						answer: { text: string; sources: { ref: { id: string } }[] };
 					}[];
 				}>();
-				assert.equal(
-					turns[0]?.answer.text,
-					"## Example East\n\n## Example West",
-				);
+				assert.equal(turns[0]?.answer.text, text);
 				assert.deepEqual(
 					turns[0]?.answer.sources.map(({ ref }) => ref.id),
 					deals.map(({ id }) => id),
@@ -395,10 +577,12 @@ test("Doc preferences are shared or private by key and restore defaults on remov
 			const { turn } = await pending.json<{
 				turn: {
 					id: string;
+					answered_by: string | null;
 					answer: { proposal: unknown };
 					confirmation: unknown;
 				};
 			}>();
+			assert.equal(turn.answered_by, null);
 			assert.deepEqual(turn.answer.proposal, {
 				kind: "preference",
 				key: "draft_length",

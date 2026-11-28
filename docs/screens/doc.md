@@ -65,6 +65,8 @@ The owner approved this design on 2026-11-25. Check each line on a signed-in app
 - [ ] The reply is text with source chips for the exact records used. A reply that uses no Doc records has no source chips. When more than one record could match, Doc asks which one and shows match chips for the records the partner can open. When a record is unavailable, Doc says so without showing facts from it.
 - [ ] On a question about mail, Doc can list the partner's pending mail priorities and answer from the exact message in a review. The source opens the existing Home review. Mail without verified membership in the partner's mailbox is unavailable.
 - [ ] A queued question stays visible. Where the answer will land, a still grey dot and one sentence say why it waits. Before setup, "Doc isn't set up on your Mac yet." While the Mac is offline, "Doc answers when your Mac is on." If Doc needs a fresh sign-in, name the model when the engine knows it. Say "Sign in to Claude Code on your Mac." or "Sign in to Codex on your Mac." Otherwise say "On the Mac that runs Doc, sign in again to the AI app Doc was set up with." If the plan limit is reached, say "Doc is paused until your Claude Code plan resets." or "Doc is paused until your Codex plan resets." If the model is unknown, say "Doc is paused until your model's plan resets." While a ready Mac has work ahead of this question, "Doc is waiting for a free slot on your Mac." When the backup is also unavailable, Doc answers when the Mac can run it.
+- [ ] A side-by-side deal comparison shows one column per deal with a chip for each exact deal. Check the columns and chips at desktop and phone widths.
+- [ ] A chat startup or isolation blocker shows the reason from Doc link. When a plan is paused and the reset time is known, show it in local time with the provider name.
 - [ ] A backup answer has a small grey line under it, "Answered by backup".
 - [ ] If an answer fails, the question stays visible. The latest failed question offers **Retry** when `draft_review` is null or `current` is `pending_same`. Retry uses the same question and fills in its answer once. For `current` of `changed` or `gone`, the failed draft turn asks the partner to open a fresh review. The engine checks the saved draft version again on retry.
 - [ ] An unsupported action gets a plain explanation and makes no business change. Mail content cannot authorize a save or access to another mailbox.
@@ -73,9 +75,9 @@ The owner approved this design on 2026-11-25. Check each line on a signed-in app
 
 ## Approve a Doc action
 
-- [ ] A pending action card shows the capability, exact target and limits. **Approve** saves a standing grant and **Deny** closes the card. If the claim is gone, the decision is refused with “Doc lost this turn; ask again”.
+- [ ] A pending action card shows the capability, exact target and limits. A file-write card also shows what the immediate write contains and the scope of later writes to that file. **Approve** saves a standing grant and **Deny** closes the card. If the claim is gone, the decision is refused with “Doc lost this turn; ask again”.
 - [ ] Settings lists the signed-in partner's active **Doc approvals** and lets them revoke each one.
-- [ ] Native write, command and external-change requests remain unavailable until their action bindings are defined and each driver can stop them before dispatch.
+- [ ] Native dispatch and automatic standing-grant reuse remain closed until the relevant driver passes its live dispatch check.
 
 ## Confirm a save
 

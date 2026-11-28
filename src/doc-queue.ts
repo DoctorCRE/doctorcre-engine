@@ -43,6 +43,7 @@ const judgmentStorage = sql<{ installed: boolean }>`
 async function claimDocTurn(
 	tx: Transaction<DB>,
 	eligible: RawBuilder<boolean>,
+	mac: boolean,
 	model?: { choice: DocChoices; run_with: DocChoice },
 ) {
 	const claim_id = crypto.randomUUID();
@@ -52,9 +53,11 @@ async function claimDocTurn(
 			state: "working",
 			claim_id,
 			claim_until: leaseEnd,
-			claim_state: model
-				? { ...initialClaim, provider: model.run_with.provider }
-				: initialClaim,
+			claim_state: {
+				...initialClaim,
+				...(mac && { prompt_released: false }),
+				...(model && { provider: model.run_with.provider }),
+			},
 		})
 		.where(eligible)
 		.returning([
@@ -125,7 +128,11 @@ export async function expireDocTurns(
 ) {
 	await tx
 		.updateTable("doc_turn")
-		.set({ state: "failed", ...clearClaim })
+		.set({
+			state: sql`case when claim_state @> '{"prompt_released":false}'::jsonb
+				then 'queued' else 'failed' end`,
+			...clearClaim,
+		})
 		.where("owner_user_id", "=", owner)
 		.where("state", "=", "working")
 		.where(sql<boolean>`not ${unexpired}`)
@@ -225,6 +232,7 @@ export async function claimDocWork(
 			const turn = await claimDocTurn(
 				tx,
 				stillEligible(turnQueuedAt, "chat"),
+				runner !== "backup",
 				model,
 			);
 			if (turn) return turn;
@@ -480,6 +488,7 @@ type DocResult = {
 	resets_at?: string | null;
 } & (
 	| { kind: "answered"; answer: unknown; answered_by?: "backup" }
+	| { kind: "backup_credit_refused" }
 	| { kind: "failed" | "startup_failed" | "signed_out" | "plan_limited" }
 );
 
@@ -533,10 +542,9 @@ export async function finishDocTurn(
 		kind === "startup_failed" ||
 		kind === "signed_out" ||
 		kind === "plan_limited";
-	const providerBlocked =
-		provider && (kind === "signed_out" || kind === "plan_limited");
 	const state =
-		blocked && !turn.claim_state.prompt_released
+		kind === "backup_credit_refused" ||
+		(blocked && !turn.claim_state.prompt_released)
 			? "queued"
 			: blocked
 				? "failed"
@@ -555,11 +563,12 @@ export async function finishDocTurn(
 		.where(unexpired)
 		.executeTakeFirst();
 	if (!saved.numUpdatedRows) return 404;
-	if (provider && providerBlocked)
+	if (provider && blocked)
 		await tx
 			.updateTable("doc_link_provider")
 			.set({
-				readiness: kind,
+				readiness: kind === "startup_failed" ? null : kind,
+				unavailable_reason: null,
 				resets_at: result.resets_at ?? null,
 				checked_at: sql`clock_timestamp()`,
 			})

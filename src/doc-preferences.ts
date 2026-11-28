@@ -74,13 +74,14 @@ export async function readDocClaimPreferences(
 		);
 	const reply =
 		/\b(?:reply|replies|email|emails|draft|drafts|response)\b/i.test(question);
-	const draftLength =
-		kind === "reply_draft" &&
-		/\b(?:make|keep)\b.*\b(?:short|shorter|longer|detailed)\b/i.test(question);
+	const directReply =
+		/^(?:(?:please|can you|could you|would you)\s+)*reply\s+(?:to|saying|with)\b/i.test(
+			question,
+		);
 	const workflow =
 		comparison && (kind === "deal" || /\bdeals?\b/i.test(question))
 			? "deal_comparison"
-			: draftLength || (draft && (kind === "reply_draft" || reply))
+			: kind === "reply_draft" || directReply || (draft && reply)
 				? "email_reply"
 				: "other";
 	return workflow !== "other" && (await preferenceStorage(tx))
@@ -89,8 +90,13 @@ export async function readDocClaimPreferences(
 }
 
 const preferenceName = "(draft length|deal comparison format)";
+const preferenceOwner = "(?:(?:my|our|the|the team['’]s) )?";
 const remember = new RegExp(
-	`^(?:please )?remember (?:that )?(?:(?:my|our|the) )?${preferenceName} (?:as |is |should be )?(.+)$`,
+	`^(?:please )?remember (?:that )?${preferenceOwner}${preferenceName} (?:as |is |should be )?(.+)$`,
+	"i",
+);
+const rememberValueFirst = new RegExp(
+	`^(?:please )?remember (.+) as ${preferenceOwner}${preferenceName}$`,
 	"i",
 );
 const forget = new RegExp(
@@ -116,16 +122,18 @@ export async function proposeDocPreference(
 ) {
 	const request = question.replace(/[.!]$/, "");
 	const named = remember.exec(request);
+	const valueFirst = rememberValueFirst.exec(request);
 	const removal = forget.exec(request);
 	const draft = preferDrafts.exec(request);
-	const name = named?.[1] ?? removal?.[1] ?? (draft && "draft length");
+	const name =
+		named?.[1] ?? valueFirst?.[2] ?? removal?.[1] ?? (draft && "draft length");
 	if (!name || !(await preferenceStorage(tx))) return null;
 
 	const preferences = await readDocPreferences(tx);
 	const definition = preferences.find(
 		({ label }) => label.toLowerCase() === name.toLowerCase(),
 	);
-	const choice = named?.[2] ?? draft?.[1];
+	const choice = named?.[2] ?? valueFirst?.[1] ?? draft?.[1];
 	const option = definition?.options.find(({ value, label }) =>
 		removal
 			? value === definition.default_value

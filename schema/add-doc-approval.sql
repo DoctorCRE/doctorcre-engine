@@ -15,6 +15,8 @@ create table if not exists doc_approval_request (
 	foreign key (turn_id, owner_user_id) references doc_turn (id, owner_user_id) on delete cascade
 );
 
+alter table doc_approval_request add column if not exists file_binding jsonb;
+
 create unique index if not exists doc_approval_one_pending
 	on doc_approval_request (turn_id, claim_id) where decision is null;
 
@@ -40,7 +42,8 @@ create policy doc_grant_owner on doc_grant to engine using (
 	and owner_user_id = nullif(current_setting('engine.user_id', true), '')::uuid
 );
 revoke all on doc_approval_request, doc_grant from public, engine_reader;
-grant select on doc_approval_request, doc_grant to engine;
+grant select, insert on doc_approval_request to engine;
+grant select on doc_grant to engine;
 grant update (decision) on doc_approval_request to engine;
 grant insert on doc_grant to engine;
 grant update (revoked_at) on doc_grant to engine;
@@ -65,6 +68,7 @@ begin
 {"kind":"column","object":"next.doc_approval_request","name":"capability","binding":{"type":"text","required":true}},
 {"kind":"column","object":"next.doc_approval_request","name":"claim_id","binding":{"type":"uuid","required":true}},
 {"kind":"column","object":"next.doc_approval_request","name":"decision","binding":{"type":"text","required":false}},
+{"kind":"column","object":"next.doc_approval_request","name":"file_binding","binding":{"type":"jsonb","required":false}},
 {"kind":"column","object":"next.doc_approval_request","name":"id","binding":{"type":"uuid","required":true}},
 {"kind":"column","object":"next.doc_approval_request","name":"limits","binding":{"type":"text","required":true}},
 {"kind":"column","object":"next.doc_approval_request","name":"owner_user_id","binding":{"type":"uuid","required":true}},
@@ -102,7 +106,7 @@ begin
 {"kind":"row_security","object":"next.doc_grant","name":"","binding":{"forced":false,"enabled":true}},
 {"kind":"table","object":"next.doc_approval_request","name":"","binding":{"identity":["id"]}},
 {"kind":"table","object":"next.doc_grant","name":"","binding":{"identity":["id"]}},
-{"kind":"table_privilege","object":"next.doc_approval_request","name":"engine","binding":{"privileges":["SELECT"]}},
+{"kind":"table_privilege","object":"next.doc_approval_request","name":"engine","binding":{"privileges":["INSERT","SELECT"]}},
 {"kind":"table_privilege","object":"next.doc_grant","name":"engine","binding":{"privileges":["INSERT","SELECT"]}},
 {"kind":"unique_index","object":"next.doc_approval_request","name":"doc_approval_one_pending","binding":{"definition":"CREATE UNIQUE INDEX doc_approval_one_pending ON next.doc_approval_request USING btree (turn_id, claim_id) WHERE (decision IS NULL)"}}
 	]$doc_approval_catalog$) as entry(kind text, object text, name text, binding jsonb);

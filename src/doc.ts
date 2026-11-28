@@ -185,7 +185,8 @@ const queued = sql`t.state = 'queued'`;
 
 const turnLink = docLinkState(sql<string>`t.owner_user_id`);
 const turnFields = sql`t.id, to_jsonb(t.created_at) #>> '{}' as created_at, t.position, t.question, t.context, t.answer, t.idempotency_key,
-	case when t.state = 'answered' then coalesce(to_jsonb(t) ->> 'answered_by', 'mac') end as answered_by,
+	case when t.state = 'answered' then case when to_jsonb(t) ? 'answered_by'
+		then to_jsonb(t) ->> 'answered_by' else 'mac' end end as answered_by,
 	t.state,
 	case when t.state = 'failed' then 'Doc lost this turn; ask again' end as failure_reason,
 	case when ${queued} then (
@@ -193,6 +194,7 @@ const turnFields = sql`t.id, to_jsonb(t.created_at) #>> '{}' as created_at, t.po
 			when 'not_set_up' then 'Doc isn''t set up on your Mac yet.'
 			when 'mac_off' then 'Doc answers when your Mac is on.'
 			when 'signed_out' then 'Sign in to Claude Code on your Mac.'
+			when 'unavailable' then 'Doc cannot start chat on your Mac right now.'
 			when 'plan_limited' then 'Doc is paused until your Claude plan resets.'
 			when 'ready' then 'Doc is waiting for a free slot on your Mac.'
 		end) from ${turnLink} link
@@ -355,9 +357,11 @@ async function reserve(tx: DocTransaction, { key, args }: Ask) {
 	const {
 		rows: [turn],
 	} = await sql<Turn>`insert into doc_turn as t
-		(conversation_id, owner_user_id, position, idempotency_key, request_hash, question, context, state, answer)
+		(conversation_id, owner_user_id, position, idempotency_key, request_hash, question, context, state, answer
+			${answer ? sql`, answered_by` : sql``})
 		values (${conversation_id}, ${ACTING_USER}, ${(latest?.position ?? 0) + 1}, ${key},
-			${request_hash}, ${args.question}, ${context}, ${answer ? "answered" : "queued"}, ${answer})
+			${request_hash}, ${args.question}, ${context}, ${answer ? "answered" : "queued"}, ${answer}
+			${answer ? sql`, null` : sql``})
 		returning ${turnFields}`.execute(tx);
 	if (!turn) throw new Error("Doc reservation returned no turn");
 	return { conversation_id, turn };

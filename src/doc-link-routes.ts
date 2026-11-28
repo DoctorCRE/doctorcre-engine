@@ -1,7 +1,8 @@
 import { type Context, Hono } from "hono";
 import type { Transaction } from "kysely";
 import { Refusal } from "./answer.ts";
-import { docApprovalInstalled } from "./doc-approval.ts";
+import { docApprovalInstalled, docFileApproval } from "./doc-approval.ts";
+import { docFileCommand } from "./doc-file-binding.ts";
 import {
 	type DocWorkReadiness,
 	docLinkBackends,
@@ -287,5 +288,21 @@ export async function completeDocLink(c: Context<WriterEnv>) {
 					: null;
 		const status = result ? await finishDocTurn(tx, owner, result) : 400;
 		return new Response(null, { status, headers: noStore });
+	});
+}
+
+export async function approveDocLinkFileWrite(c: Context<WriterEnv>) {
+	const command = docFileCommand.safeParse(
+		await c.req.json().catch(() => null),
+	).data;
+	return withMac(c, async (tx, owner) => {
+		if (!command) return new Response(null, { status: 400, headers: noStore });
+		if (c.req.header("Doc-Link-Prompt-Boundary") !== "2")
+			return new Response(null, { status: 404, headers: noStore });
+		const action = await docFileApproval(tx, owner, command);
+		if (!action) return new Response(null, { status: 404, headers: noStore });
+		return command.kind === "request"
+			? Response.json(action, { status: 201, headers: noStore })
+			: new Response(null, { status: 204, headers: noStore });
 	});
 }

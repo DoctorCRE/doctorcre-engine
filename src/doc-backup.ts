@@ -113,7 +113,13 @@ async function answerTurn(
 			});
 			if (status !== 422) return;
 		}
-		await finishDocTurn(tx, owner, { claim_id, kind: "failed" });
+		await finishDocTurn(tx, owner, {
+			claim_id,
+			kind:
+				result?.kind === "credits_exhausted" && result.beforeTools
+					? "backup_credit_refused"
+					: "failed",
+		});
 	}).catch((error: unknown) => {
 		console.warn("Doc backup completion failed:", failureKind(error));
 	});

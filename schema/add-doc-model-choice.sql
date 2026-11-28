@@ -28,6 +28,8 @@ create table if not exists doc_link_provider (
 	primary key (owner_user_id, provider)
 );
 
+alter table doc_link_provider add column if not exists unavailable_reason text;
+
 alter table doc_model_choice enable row level security;
 alter table doc_link_provider enable row level security;
 drop policy if exists doc_model_choice_owner on doc_model_choice;
@@ -44,11 +46,12 @@ revoke all on doc_model_choice, doc_link_provider from public, engine_reader;
 grant select, insert on doc_model_choice to engine;
 grant update (first_provider, first_model, first_effort, second_provider, second_model, second_effort, updated_at) on doc_model_choice to engine;
 grant select, insert, delete on doc_link_provider to engine;
-grant update (readiness, mail_readiness, resets_at, checked_at, models) on doc_link_provider to engine;
+grant update (readiness, mail_readiness, unavailable_reason, resets_at, checked_at, models) on doc_link_provider to engine;
 
 alter table doc_turn drop constraint if exists doc_turn_answered_by;
 update doc_turn set answered_by = 'claude' where answered_by = 'mac';
 alter table doc_turn alter column answered_by set default 'claude',
+	alter column answered_by drop not null,
 	add constraint doc_turn_answered_by check (answered_by in ('claude', 'codex', 'grok', 'gemini', 'backup'));
 
 -- This catalog delta uses the same projection as scripts/ontology-catalog.sql.
@@ -61,6 +64,8 @@ select * from jsonb_to_recordset($doc_model_catalog$[
 {"kind":"column","object":"next.doc_link_provider","name":"provider","binding":{"type": "text", "required": true}},
 {"kind":"column","object":"next.doc_link_provider","name":"readiness","binding":{"type": "text", "required": false}},
 {"kind":"column","object":"next.doc_link_provider","name":"resets_at","binding":{"type": "timestamp with time zone", "required": false}},
+{"kind":"column","object":"next.doc_link_provider","name":"unavailable_reason","binding":{"type":"text","required":false}},
+{"kind":"column","object":"next.doc_turn","name":"answered_by","binding":{"type":"text","required":false}},
 {"kind":"column","object":"next.doc_model_choice","name":"first_effort","binding":{"type": "text", "required": false}},
 {"kind":"column","object":"next.doc_model_choice","name":"first_model","binding":{"type": "text", "required": false}},
 {"kind":"column","object":"next.doc_model_choice","name":"first_provider","binding":{"type": "text", "required": true}},
@@ -75,6 +80,7 @@ select * from jsonb_to_recordset($doc_model_catalog$[
 {"kind":"column_privilege","object":"next.doc_link_provider","name":"models:engine","binding":{"role": "engine", "column": "models", "privileges": ["UPDATE"]}},
 {"kind":"column_privilege","object":"next.doc_link_provider","name":"readiness:engine","binding":{"role": "engine", "column": "readiness", "privileges": ["UPDATE"]}},
 {"kind":"column_privilege","object":"next.doc_link_provider","name":"resets_at:engine","binding":{"role": "engine", "column": "resets_at", "privileges": ["UPDATE"]}},
+{"kind":"column_privilege","object":"next.doc_link_provider","name":"unavailable_reason:engine","binding":{"role":"engine","column":"unavailable_reason","privileges":["UPDATE"]}},
 {"kind":"column_privilege","object":"next.doc_model_choice","name":"first_effort:engine","binding":{"role": "engine", "column": "first_effort", "privileges": ["UPDATE"]}},
 {"kind":"column_privilege","object":"next.doc_model_choice","name":"first_model:engine","binding":{"role": "engine", "column": "first_model", "privileges": ["UPDATE"]}},
 {"kind":"column_privilege","object":"next.doc_model_choice","name":"first_provider:engine","binding":{"role": "engine", "column": "first_provider", "privileges": ["UPDATE"]}},

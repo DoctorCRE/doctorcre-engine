@@ -2654,6 +2654,7 @@ const CHANGEABLE: Record<string, string[]> = {
 		"models",
 		"readiness",
 		"resets_at",
+		"unavailable_reason",
 	],
 	doc_model_choice: [
 		"first_effort",

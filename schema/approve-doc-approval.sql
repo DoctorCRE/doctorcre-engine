@@ -26,7 +26,7 @@ begin
 	insert into ontology_release_revision (release_key, kind, key, version)
 		select 'doc-approvals-s3', kind, key, version from approved;
 	get diagnostics approved_count = row_count;
-	if approved_count <> 43 then
+	if approved_count <> 44 then
 		raise check_violation using message = 'Doc approvals require the exact proposed catalog revisions';
 	end if;
 

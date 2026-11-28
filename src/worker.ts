@@ -48,6 +48,7 @@ import { type DealWatchEnv, dealWatch } from "./deals/watch.ts";
 import { workflowSuggestions } from "./deals/workflow-suggestions.ts";
 import { docRoutes } from "./doc.ts";
 import {
+	approveDocLinkFileWrite,
 	claimDocLink,
 	completeDocLink,
 	docLinkRoutes,
@@ -223,6 +224,11 @@ const docLinkBodyLimit = bodyLimit({
 });
 app.post("/api/engine/doc/link/claim", docLinkBodyLimit, claimDocLink);
 app.post("/api/engine/doc/link/result", docLinkBodyLimit, completeDocLink);
+app.post(
+	"/api/engine/doc/link/file-write",
+	docLinkBodyLimit,
+	approveDocLinkFileWrite,
+);
 app.all("/api/engine/doc/mcp", docLinkBodyLimit, docMcp);
 app.use("/api/engine/*", requireSession);
 app.route("/", partnerApi);

@@ -400,12 +400,16 @@ function linkBackend(
 	}
 
 	function report(): DocProviderReport {
-		const { resetsAt } = checks.chat;
+		const { resetsAt, status, reason } = checks.chat;
 		return {
 			provider: name,
-			readiness: checks.chat.status,
+			readiness: status,
 			mail_readiness: checks.mail.status,
 			resets_at: resetsAt ? new Date(resetsAt * 1_000).toISOString() : null,
+			...(status === null &&
+				(policyError || reason) && {
+					unavailable_reason: policyError ?? reason,
+				}),
 			models,
 		};
 	}
