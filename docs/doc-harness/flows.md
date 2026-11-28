@@ -83,6 +83,8 @@ flowchart TD
   Run -. fails .-> Exit
 ```
 
+For a file write, resolve the proposed target to the actual file before showing the card. Bind the pending action to that resolved file and the exact bytes. Show both the immediate write and the scope of later writes on the card. A standing grant covers the exact resolved target and permitted kind of write, including later writes with different bytes. At dispatch, resolve the target again and check it still identifies the approved file, the write is within the grant, and the pending action retains its approved bytes. Refuse dispatch if any check fails.
+
 Check every covered action before dispatch. A matching active grant allows the action without another prompt. Bind a new approval request to the partner, turn, claim and exact action. Show the scope in Ask Doc and let the grant owner revoke it in Settings. An approval writes a grant, and F4 still controls business saves and reply submission. Only the originating Mac can dispatch the pending action within its live claim and model window. A later claim cannot dispatch an action under the expired request or its approval. Returning a committed decision receipt still performs no dispatch. The first driver proof counts a synthetic side effect. It runs zero times while approval is pending or denied and exactly once for the exact action approved on its live claim. The same suite covers unsupported routes, grant revocation and old-claim replay. [Q1](questions.md#q1-standing-grant-scope) · [Q11](questions.md#q11-provider-fallback-and-retry)
 
 ## F7 Unattended mail
@@ -102,7 +104,7 @@ Queue summary, filing, split and introduction jobs under the existing intake rul
 
 ## F8 Prepaid backup
 
-When enabled, backup uses the same lease and result checks for eligible chat, summary or filing. It considers the readiness of that kind or the two-minute wait. A requeued chat starts a fresh wait. Mail uses creation time. Split and introduction stay on the Mac. Backup checks chat first, runs at most one item per partner per tick, and labels chat answers **Answered by backup**. A credit refusal on the first chat request requeues the turn for an eligible runner. A credit refusal after a tool call leaves a failed turn for the partner to retry. Keep purchases and automatic reload off. [Q12](questions.md#q12-prepaid-backup-credit-refusals) · [Shipped backup behavior before Q12](../new-database.md#doc-backup)
+When enabled, backup uses the same lease and result checks for eligible chat, summary or filing. It considers the readiness of that kind or the two-minute wait. A requeued chat starts a fresh wait. Mail uses creation time. Split and introduction stay on the Mac. Backup checks chat first, runs at most one item per partner per tick, and labels chat answers **Answered by backup**. A credit refusal on the first chat request requeues the turn for an eligible runner and records a fresh queue-wait timestamp. That timestamp and the test runner record of the refusal are the evidence for this run. Do not persist a separate attempt history until retrieval of earlier attempts is needed. A credit refusal after a tool call leaves a failed turn for the partner to retry. Keep purchases and automatic reload off. [Q12](questions.md#q12-prepaid-backup-credit-refusals) · [Shipped backup behavior before Q12](../new-database.md#doc-backup)
 
 ## F10 File or dismiss an exact email
 
