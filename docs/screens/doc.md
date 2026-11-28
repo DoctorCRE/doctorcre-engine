@@ -119,7 +119,7 @@ See [Send a new email from Doc](../new-database.md#send-a-new-email-from-doc).
 
 ## Choose who answers, watch it arrive, see it drawn
 
-These items are planned. On approval, the [Doc harness drawing](../doc-harness/setup.md#ask-doc-picker) supersedes the November 25 plan to put model choice in Settings. The [record picker](#what-each-control-does) still supplies deal, lead and client context. Each change takes effect when its unit ships. The engine side is [Planned Doc changes](../new-database.md#planned-doc-changes).
+These items are planned. The approved [Doc harness drawing](../doc-harness/setup.md#ask-doc-picker) puts model choice in Ask Doc. The [record picker](#what-each-control-does) still supplies deal, lead and client context. Each change takes effect when its unit ships. The engine side is [Planned Doc changes](../new-database.md#planned-doc-changes).
 
 - [ ] The partner picks a first choice and may pick a second. Each choice offers the models and effort levels its tool lists, with the tool's default first. Saving applies from the next question in every chat.
 - [ ] A chat started on one model continues on another with its earlier questions and answers.
