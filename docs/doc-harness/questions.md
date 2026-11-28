@@ -78,6 +78,30 @@ Approved as recommended on 2026-11-28. Keep S8 and S9 proposed for a later batch
 
 Approved as recommended on 2026-11-28. An exact historical definition remains available after replacement or retirement while current access allows it. Use changes to source or scope access to withhold historical evidence in the first release. A separate withdrawal action needs a further decision if that control is needed. [Approved definitions](../ontology/model.md#approved-definitions) · [Why Doc acted](flows.md#why-doc-acted-on-a-reply-draft)
 
+## Q17 Preference card state
+
+Approved as recommended on 2026-11-28. Finish the turn and release its slot when the typed preference card appears. Keep the card on reload and return the same saved result on confirmation retry. [F9](memory.md#f9-save-or-remove-a-preference)
+
+## Q18 Answering provider before an answer
+
+Approved as recommended on 2026-11-28. Return an explicit null before an answer and the actual answering provider after completion. Keep the picker defaults. [Picker](setup.md#ask-doc-picker)
+
+## Q19 Backup attempt evidence
+
+Approved as recommended on 2026-11-28. Use the fresh queue-wait timestamp and test runner's refusal record. Add durable attempt history when earlier attempts need to be retrieved. [F8](flows.md#f8-prepaid-backup)
+
+## Q20 File write approval
+
+Approved as recommended on 2026-11-28. Bind the pending action to the resolved file and exact bytes. A standing grant covers that exact target and permitted write, including later different contents. Show that scope and resolve and recheck the target at dispatch. [F6](flows.md#f6-approve-an-action)
+
+## Q21 Default comparison display
+
+Approved as recommended on 2026-11-28. Use an ordinary answer table with one column per deal and exact source chips. Check phone readability and bring the typed table forward only if it fails. [Verification](verification.md#existing-check)
+
+## Q22 Preference loading
+
+Approved as recommended on 2026-11-28. Load relevant preferences for explicit task wording or a trusted launch. For an unclear purpose, load them on the clarified request. Exclude draft length from comparison-only requests. [Preference rows](memory.md#preference-rows)
+
 ## Questions for the owner
 
 See [the ontology drawing](../ontology/README.md#questions-for-the-owner) for the open choices about the shared map and reply draft details.
