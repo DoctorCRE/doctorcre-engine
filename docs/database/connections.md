@@ -2,7 +2,7 @@
 
 A partner should be able to open a deal or a client and see which expected links still need work. The database can reject an incomplete save when the fact should already be known. When the fact can arrive later, the missing link appears on the record and in the partner's work. This drawing proposes the rules for [#1530](https://github.com/DoctorCRE/doctorcre-engine/issues/1530) and [#1529](https://github.com/DoctorCRE/doctorcre-engine/issues/1529). The owner questions below are part of the drawing review.
 
-The [ontology drawing](../ontology/README.md) makes the approved Postgres definitions the source for these relationship tables. Use this inventory as the seed for those rows. Once the [renderer](../ontology/model.md#check-the-schema-and-the-inventory) covers the approved inventory, generate the tables from the named publication and label the proposed section separately. Keep the owner decisions below as history.
+These checked-in tables are a verified snapshot of the approved drawing and the schema at [the inventory's approval commit](https://github.com/DoctorCRE/doctorcre-engine/commit/12cd129938c97952cebb0930b1bfcb5717427735). Verify live rows against the catalog and named reads for that commit. Verify planned rows against their approved drawings. At cutover the [inventory renderer](../ontology/model.md#publish-the-connection-inventory) will replace the tables with a link to the active publication. The owner decisions below are the historical record.
 
 ## Connections the database checks today
 
