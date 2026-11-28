@@ -18,6 +18,7 @@ import {
 	recordDocPoll,
 } from "./doc-link.ts";
 import type { DocChoice, DocChoices, DocProvider } from "./doc-models.ts";
+import { readDocClaimPreferences } from "./doc-preferences.ts";
 import { type DocClaimState, validateDocAnswer } from "./doc-tools.ts";
 import type { DB } from "./next-database.d.ts";
 
@@ -68,6 +69,11 @@ async function claimDocTurn(
 	if (!claimed) return null;
 	const { conversation_id, claim_until, ...turn } = claimed;
 	const history = await recentDocTurns(tx, conversation_id, turn.position);
+	const preferences = await readDocClaimPreferences(
+		tx,
+		turn.question,
+		turn.context,
+	);
 	return {
 		kind: "turn" as const,
 		claim_id,
@@ -75,6 +81,7 @@ async function claimDocTurn(
 		conversation_id,
 		turn,
 		history,
+		preferences,
 		...model,
 	};
 }

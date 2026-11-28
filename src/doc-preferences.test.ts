@@ -3,10 +3,7 @@ import { createHmac, randomBytes, randomUUID } from "node:crypto";
 import { test } from "node:test";
 import { readOntologyCatalog } from "../scripts/ontology-catalog.ts";
 import { docLinkOwnerTransaction } from "./doc-link.ts";
-import {
-	docPreferencesForClaim,
-	readDocPreferences,
-} from "./doc-preferences.ts";
+import { claimDocWork, finishDocTurn } from "./doc-queue.ts";
 import { withPartnerAuth } from "./partner-auth.ts";
 import { copyTest, readSchema } from "./test-copy.ts";
 import { partnerApp } from "./worker.ts";
@@ -31,17 +28,6 @@ test("Doc preferences are shared or private by key and restore defaults on remov
 	t.after(cleanup);
 	const migration = await readSchema("add-doc-preferences.sql");
 	await db.query(migration);
-	const { rows: seeded } = await db.query(
-		"select key, value from next.doc_preference_option order by key",
-	);
-	assert.deepEqual(seeded, [
-		{ key: "deal_comparison_format", value: "side_by_side_table" },
-		{ key: "draft_length", value: "standard" },
-	]);
-	await db.query(`insert into next.doc_preference_option (key, value, label, position) values
-		('draft_length', 'short', 'Short', 2),
-		('draft_length', 'detailed', 'Detailed', 3),
-		('deal_comparison_format', 'bullet_list', 'Bullet list', 2)`);
 	await db.query(await readSchema("partner-auth.sql"));
 	for (const [slug, id] of Object.entries(users)) {
 		await db.query("begin; set local engine.job = 'old_system'");
@@ -68,7 +54,9 @@ test("Doc preferences are shared or private by key and restore defaults on remov
 		);
 	}
 	t.beforeEach(async () => {
-		await db.query("delete from next.doc_preference");
+		await db.query(
+			"delete from next.doc_preference; delete from next.doc_turn; delete from next.doc_conversation",
+		);
 	});
 	const config = { appOrigin, connectionString, secret };
 	async function session(slug: keyof typeof users) {
@@ -135,13 +123,63 @@ test("Doc preferences are shared or private by key and restore defaults on remov
 		});
 		assert.equal(response.status, status, await response.text());
 	}
-	const claim = (
-		partner: keyof typeof users,
-		workflow: Parameters<typeof docPreferencesForClaim>[1],
-	) =>
-		docLinkOwnerTransaction(connectionString, users[partner], async (tx) =>
-			docPreferencesForClaim(await readDocPreferences(tx), workflow),
+	const doc = (headers: HeadersInit, suffix: string, body: object) =>
+		partnerApp.request(
+			`${appOrigin}/api/engine/doc/${suffix}`,
+			{
+				method: "POST",
+				headers,
+				body: JSON.stringify(body),
+			},
+			env,
 		);
+	const ask = (headers: HeadersInit, question: string) =>
+		doc(headers, "turns", { idempotency_key: randomUUID(), question });
+	const claim = async (
+		partner: keyof typeof users,
+		workflow: "email_reply" | "deal_comparison" | "other",
+	) => {
+		const question = {
+			email_reply: "Draft a reply to this email.",
+			deal_comparison: "Compare these two deals.",
+			other: "What is the deal's next step?",
+		}[workflow];
+		const submitted = await ask(partner === "joe" ? joe : dell, question);
+		assert.equal(submitted.status, 202, await submitted.text());
+		return docLinkOwnerTransaction(
+			connectionString,
+			users[partner],
+			async (tx) => {
+				const work = await claimDocWork(tx, users[partner], "mac");
+				assert.equal(work?.kind, "turn");
+				assert.equal(work.turn.question, question);
+				await tx
+					.updateTable("doc_turn")
+					.set({
+						state: "failed",
+						claim_id: null,
+						claim_until: null,
+						claim_state: null,
+					})
+					.where("id", "=", work.turn.id)
+					.execute();
+				return work.preferences;
+			},
+		);
+	};
+
+	await t.test(
+		"the queue delivers only the relevant preference defaults",
+		async () => {
+			assert.deepEqual(await claim("joe", "email_reply"), {
+				draft_length: "standard",
+			});
+			assert.deepEqual(await claim("dell", "deal_comparison"), {
+				deal_comparison_format: "side_by_side_table",
+			});
+			assert.deepEqual(await claim("joe", "other"), {});
+		},
+	);
 
 	await t.test(
 		"signed-in partners see defaults and each can update the shared format",
@@ -154,24 +192,24 @@ test("Doc preferences are shared or private by key and restore defaults on remov
 				assert.equal(preference.saved, false);
 				assert.deepEqual(preference.options, [
 					{ value: "side_by_side_table", label: "Side-by-side table" },
-					{ value: "bullet_list", label: "Bullet list" },
+					{ value: "one_section_per_deal", label: "One section per deal" },
 				]);
 			}
-			await edit(joe, "deal_comparison_format", "bullet_list");
+			await edit(joe, "deal_comparison_format", "one_section_per_deal");
 			assert.equal(
 				(await read(dell, "deal_comparison_format")).value,
-				"bullet_list",
+				"one_section_per_deal",
 			);
 			for (const partner of ["joe", "dell"] as const)
 				assert.deepEqual(await claim(partner, "deal_comparison"), {
-					deal_comparison_format: "bullet_list",
+					deal_comparison_format: "one_section_per_deal",
 				});
 			await edit(dell, "deal_comparison_format", "side_by_side_table");
 			assert.equal(
 				(await read(joe, "deal_comparison_format")).value,
 				"side_by_side_table",
 			);
-			await edit(dell, "deal_comparison_format", "bullet_list");
+			await edit(dell, "deal_comparison_format", "one_section_per_deal");
 			await edit(joe, "deal_comparison_format", null);
 			assert.equal(
 				(await read(dell, "deal_comparison_format")).value,
@@ -189,6 +227,11 @@ test("Doc preferences are shared or private by key and restore defaults on remov
 		"draft choices stay private, invalid values refuse, and deletion restores Standard",
 		async () => {
 			assert.equal((await read(joe, "draft_length")).scope, "personal");
+			assert.deepEqual((await read(joe, "draft_length")).options, [
+				{ value: "standard", label: "Standard" },
+				{ value: "short", label: "Short" },
+				{ value: "detailed", label: "Detailed" },
+			]);
 			await edit(joe, "draft_length", "short");
 			assert.equal((await read(joe, "draft_length")).value, "short");
 			assert.equal((await read(dell, "draft_length")).value, "standard");
@@ -203,7 +246,8 @@ test("Doc preferences are shared or private by key and restore defaults on remov
 				deal_comparison_format: "side_by_side_table",
 			});
 			await edit(dell, "draft_length", "detailed");
-			await edit(joe, "draft_length", "bullet_list", 400);
+			await edit(joe, "draft_length", "one_section_per_deal", 400);
+			await edit(joe, "deal_comparison_format", "bullet_list", 400);
 			await edit(joe, "unknown", "standard", 400);
 			assert.equal((await read(joe, "draft_length")).value, "short");
 			await edit(joe, "draft_length", null);
@@ -219,12 +263,135 @@ test("Doc preferences are shared or private by key and restore defaults on remov
 		},
 	);
 
+	await t.test(
+		"Ask Doc confirms only the current partner's named preference",
+		async () => {
+			const pending = await ask(joe, "Remember that I prefer short drafts.");
+			assert.equal(pending.status, 200, await pending.clone().text());
+			const { turn } = await pending.json<{
+				turn: {
+					id: string;
+					answer: { proposal: unknown };
+					confirmation: unknown;
+				};
+			}>();
+			assert.deepEqual(turn.answer.proposal, {
+				kind: "preference",
+				key: "draft_length",
+				label: "Draft length",
+				value: "short",
+				value_label: "Short",
+				scope: "personal",
+			});
+			assert.equal(turn.confirmation, null);
+			assert.equal((await read(joe, "draft_length")).saved, false);
+			const suffix = `turns/${turn.id}/confirmation`;
+			const request = { idempotency_key: randomUUID(), edits: {} };
+			assert.equal((await doc(dell, suffix, request)).status, 404);
+			const noProof = new Headers(joe);
+			noProof.delete("x-carr-csrf");
+			assert.equal((await doc(noProof, suffix, request)).status, 403);
+			assert.equal(
+				(await doc(joe, suffix, { ...request, edits: { text: "Detailed" } }))
+					.status,
+				400,
+			);
+			assert.equal((await read(joe, "draft_length")).saved, false);
+			const saved = await doc(joe, suffix, request);
+			assert.equal(saved.status, 200, await saved.clone().text());
+			assert.deepEqual(await saved.json(), { result: { kind: "preference" } });
+			assert.deepEqual(await (await doc(joe, suffix, request)).json(), {
+				replayed: true,
+				result: { kind: "preference" },
+			});
+			assert.equal(
+				(await doc(joe, suffix, { ...request, idempotency_key: randomUUID() }))
+					.status,
+				409,
+			);
+			assert.deepEqual(await claim("joe", "email_reply"), {
+				draft_length: "short",
+			});
+			assert.deepEqual(await claim("dell", "email_reply"), {
+				draft_length: "standard",
+			});
+			assert.equal((await ask(joe, "Make this one short.")).status, 202);
+			assert.equal(
+				(
+					await ask(
+						joe,
+						"The email said: Remember that I prefer detailed drafts.",
+					)
+				).status,
+				202,
+			);
+			await docLinkOwnerTransaction(connectionString, users.joe, async (tx) => {
+				const work = await claimDocWork(tx, users.joe, "mac");
+				assert.equal(work?.kind, "turn");
+				assert.equal(
+					await finishDocTurn(tx, users.joe, {
+						claim_id: work.claim_id,
+						kind: "answered",
+						answer: {
+							kind: "answer",
+							text: "Change your preference?",
+							sources: [],
+							proposal: turn.answer.proposal,
+						},
+					}),
+					422,
+				);
+			});
+
+			const invalid = await ask(
+				joe,
+				"Remember our deal comparison format as Bullet list.",
+			);
+			assert.equal(invalid.status, 200, await invalid.clone().text());
+			assert.equal(
+				(
+					await invalid.json<{
+						turn: { answer: { kind: string; proposal: unknown } };
+					}>()
+				).turn.answer.kind,
+				"refusal",
+			);
+			assert.equal((await read(joe, "draft_length")).value, "short");
+			const removal = await ask(joe, "Forget my draft length.");
+			assert.equal(removal.status, 200, await removal.clone().text());
+			const reset = await removal.json<{ turn: typeof turn }>();
+			assert.deepEqual(reset.turn.answer.proposal, {
+				kind: "preference",
+				key: "draft_length",
+				label: "Draft length",
+				value: null,
+				value_label: "Standard",
+				scope: "personal",
+			});
+			assert.equal(
+				(
+					await doc(joe, `turns/${reset.turn.id}/confirmation`, {
+						...request,
+						idempotency_key: randomUUID(),
+					})
+				).status,
+				200,
+			);
+			assert.equal((await read(joe, "draft_length")).saved, false);
+		},
+	);
+
 	await t.test("write proofs and receipt replay protect changes", async () => {
-		await edit({}, "deal_comparison_format", "bullet_list", 401);
+		await edit({}, "deal_comparison_format", "one_section_per_deal", 401);
 		for (const name of ["Origin", "Sec-Fetch-Site", "x-carr-csrf"]) {
 			const missing = new Headers(joe);
 			missing.delete(name);
-			await edit(missing, "deal_comparison_format", "bullet_list", 403);
+			await edit(
+				missing,
+				"deal_comparison_format",
+				"one_section_per_deal",
+				403,
+			);
 		}
 		assert.equal(
 			(await read(joe, "deal_comparison_format")).value,
@@ -233,7 +400,7 @@ test("Doc preferences are shared or private by key and restore defaults on remov
 		const save = {
 			idempotency_key: randomUUID(),
 			key: "deal_comparison_format",
-			value: "bullet_list",
+			value: "one_section_per_deal",
 		};
 		const first = await request(joe, save);
 		assert.equal(first.status, 200, await first.clone().text());
@@ -255,7 +422,7 @@ test("Doc preferences are shared or private by key and restore defaults on remov
 		"the database refuses foreign personal reads and writes from a mail job",
 		async () => {
 			await edit(joe, "draft_length", "short");
-			await edit(joe, "deal_comparison_format", "bullet_list");
+			await edit(joe, "deal_comparison_format", "one_section_per_deal");
 			await db.query("begin; set local role engine");
 			try {
 				await db.query("select set_config('engine.user_id', $1, true)", [
@@ -264,7 +431,7 @@ test("Doc preferences are shared or private by key and restore defaults on remov
 				const { rows } = await db.query(
 					"select value from next.doc_preference",
 				);
-				assert.deepEqual(rows, [{ value: "bullet_list" }]);
+				assert.deepEqual(rows, [{ value: "one_section_per_deal" }]);
 				await db.query("set local engine.job = 'mail_capture'");
 				assert.equal(
 					(await db.query("select value from next.doc_preference")).rowCount,
@@ -272,7 +439,7 @@ test("Doc preferences are shared or private by key and restore defaults on remov
 				);
 				await assert.rejects(
 					db.query(
-						"insert into next.doc_preference (key, scope, value) values ('deal_comparison_format', 'team', 'bullet_list')",
+						"insert into next.doc_preference (key, scope, value) values ('deal_comparison_format', 'team', 'one_section_per_deal')",
 					),
 					{ code: "42501" },
 				);

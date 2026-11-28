@@ -158,6 +158,35 @@ test("the published inventory matches the installed catalog in both directions",
 		await assertActiveCoverage();
 	}));
 
+test("Doc preferences extend the published model choice catalog", () =>
+	inCatalog(async () => {
+		const migration = await readSchema("add-doc-preferences.sql");
+		const approval = await readSchema("approve-doc-preferences.sql");
+		await db.query("savepoint before_preferences");
+		await db.query(migration.replace(/^begin;\n|\ncommit;\n$/g, ""));
+		await assert.rejects(db.query(approval), {
+			code: "23514",
+			message: "Publish the model choice successor before Doc preferences",
+		});
+		await db.query("rollback to savepoint before_preferences");
+		await approveModelChoiceFixture();
+		await db.query(migration.replace(/^begin;\n|\ncommit;\n$/g, ""));
+		await db.query("set local engine.job = ''");
+		await db.query(approval);
+		await db.query(approval);
+		await db.query("set local search_path = pg_catalog");
+		await assertActiveCoverage();
+		const { rows } = await db.query(`
+			select key, active, published_at is not null as published
+			from next.ontology_release order by key
+		`);
+		assert.deepEqual(rows, [
+			{ key: "doc-model-choice-1", active: false, published: true },
+			{ key: "doc-preferences-s7", active: true, published: true },
+			{ key: "open-deals-1", active: false, published: true },
+		]);
+	}));
+
 test("an approved successor can cover a new column without changing the original release", () =>
 	inCatalog(async () => {
 		await approveModelChoiceFixture();

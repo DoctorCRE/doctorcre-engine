@@ -2049,7 +2049,11 @@ The Settings routes use the signed-in partner session. `GET /api/engine/doc/pref
 
 `POST /api/engine/doc/preferences` takes `{ idempotency_key, key, value }` and returns `200 { ok: true }`. Use a listed option to save it or send null to delete the choice. A missing or invalid field leaves the choice untouched. Both partners can edit the shared format. Each partner can edit their own draft length. The normal partner write proofs and save receipts apply.
 
-The preference migration installs the key, option, and saved choice tables after the ontology tables. The database enforces the scope and validates saved and default values against the options for their key. The release for the new schema mappings starts inactive. [Preference migration](../schema/add-doc-preferences.sql) · [Approved preferences](doc-harness/questions.md#q7-preference-values-and-team-edits)
+Draft length offers Short, Standard and Detailed and defaults to Standard. Deal comparison format offers Side-by-side table and One section per deal and defaults to Side-by-side table. Doc gives each claim only the relevant preference, and the Mac and backup both take it as the default for that answer.
+
+A direct request in Ask Doc such as “Remember that I prefer short drafts”, “Remember our deal comparison format as One section per deal”, or “Forget my draft length” returns an answered turn with a pending preference card. The engine builds the card from the partner's current question and the registered options. Confirm it through `POST /api/engine/doc/turns/{id}/confirmation` with empty `edits`. The signed-in owner's save and the turn's confirmation receipt commit together. A different style requested for one answer applies to that answer.
+
+The preference migration installs the key, option, and saved choice tables after the ontology tables. The database enforces scope and validates saved and default values against the options for their key. Apply both model choice and preference additions. After Joe approves the exact migration hashes, run [model choice approval](../schema/approve-doc-model-choice.sql) followed by [preference approval](../schema/approve-doc-preferences.sql). The preference publication inherits the model choice catalog. [Preference migration](../schema/add-doc-preferences.sql) · [Approved preferences](doc-harness/questions.md#q7-preference-values-and-team-edits)
 
 ### Model reads and links
 
@@ -2121,7 +2125,7 @@ Do not roll the Worker back past the prompt boundary change while any chat turns
 
 #### Model choice
 
-Apply [the model choice migration](../schema/add-doc-model-choice.sql) after the Doc link, attribution, and ontology migrations. It adds the provider catalog and choices, maps historical `mac` values to `claude`, and keeps `backup` answers. The migration proposes the catalog mappings for an inactive successor to the existing ontology publication. Run [the approval migration](../schema/approve-doc-model-choice.sql) after the approving partner signs off on both file hashes. It approves the proposed model-choice revisions as that partner and publishes the successor.
+Apply [the model choice migration](../schema/add-doc-model-choice.sql) after the Doc link, attribution, and ontology migrations. It adds the provider catalog and choices, maps historical `mac` values to `claude`, and keeps `backup` answers. The migration proposes the catalog mappings for an inactive successor to the existing ontology publication. Run [the approval migration](../schema/approve-doc-model-choice.sql) after the approving partner signs off on the exact migration hashes. It approves the proposed model-choice revisions as that partner and publishes the successor. Publish the preference release after it.
 
 `next.doc_model_choice` keeps a first provider and an optional distinct second provider per account partner. Either can use a reported model and effort or the CLI defaults. A partner with no saved row uses Claude Code with its defaults. Rotating or revoking a link keeps those choices.
 

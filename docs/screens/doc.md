@@ -79,6 +79,8 @@ The owner approved this design on 2026-11-25. Check each line on a signed-in app
 - [ ] **Talk to Doc about this draft** in reply review opens Doc with the exact pending draft and its source email. Doc can propose a revised subject, body, or both. Edit the proposed text and choose **Save revision** to update that draft and return to its review. A newer revision or a draft that has left pending needs a fresh review. **Send reply** stays in reply review.
 - [ ] If a save fails, the edit stays visible and the message says what happened. A lost response offers **Retry** for the same save. A target or step that changed asks the partner to open the record or ask Doc again. Reloading after success shows the saved result once.
 
+- [ ] A direct request to remember or reset draft length or deal comparison format shows a pending card with the preference, the choice and its personal or team scope. **Save preference** commits the exact choice. **Reset preference** removes the saved choice so the key's default applies. Settings shows both controls and lets the partner save or reset them directly.
+
 ## Start Doc from a button
 
 One pattern serves every button that hands a job to Doc: **Build client website**, **Draft requirement email** and **Compare LOIs** on a deal, and **Reach out** on a lead. A new job adds one row to the [skill list](../new-database.md#doc-skill-sessions), not a new screen. What each skill does inside its session is not designed here. The engine parts are not built yet.

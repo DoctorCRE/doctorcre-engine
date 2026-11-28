@@ -76,6 +76,12 @@ const claimSchema = z.discriminatedUnion("kind", [
 		claim_id: z.uuid(),
 		claim_until: z.iso.datetime({ offset: true }),
 		run_with: docChoice.optional(),
+		preferences: z
+			.object({
+				draft_length: z.string().optional(),
+				deal_comparison_format: z.string().optional(),
+			})
+			.optional(),
 		turn: z.object({ question: z.string(), context: z.json().nullable() }),
 		history: z
 			.array(z.object({ question: z.string(), answer: z.json() }))
@@ -497,7 +503,11 @@ export async function runDocLink(
 			? chatTask(
 					config,
 					claim.claim_id,
-					JSON.stringify({ turn: claim.turn, history: claim.history }),
+					JSON.stringify({
+						turn: claim.turn,
+						history: claim.history,
+						preferences: claim.preferences,
+					}),
 				)
 			: { ...judgmentTask(claim), allowTools: allowMailTools };
 		if (task.chat)

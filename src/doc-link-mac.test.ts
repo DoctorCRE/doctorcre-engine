@@ -45,7 +45,10 @@ function claimed(
 	question: string,
 	claimId = firstClaim,
 	until = 120_000,
-	runWith?: import("./doc-models.ts").DocChoice,
+	options?: {
+		run_with?: import("./doc-models.ts").DocChoice;
+		preferences?: { draft_length?: string; deal_comparison_format?: string };
+	},
 ) {
 	return Response.json({
 		kind: "turn",
@@ -59,7 +62,7 @@ function claimed(
 			context,
 		},
 		history,
-		run_with: runWith,
+		...options,
 	});
 }
 
@@ -244,7 +247,12 @@ test("Doc link runs a private Claude print session and submits only the final an
 		}
 	});
 	const [claim, completion, next] = await runLink(
-		[claimed("Inspect"), status(204)],
+		[
+			claimed("Inspect", firstClaim, 120_000, {
+				preferences: { draft_length: "short" },
+			}),
+			status(204),
+		],
 		binary,
 		join(directory, "managed"),
 	);
@@ -307,6 +315,7 @@ test("Doc link runs a private Claude print session and submits only the final an
 	assert.deepEqual(observed.input, {
 		turn: { question: "Inspect", context },
 		history,
+		preferences: { draft_length: "short" },
 	});
 	assert.equal(observed.credential, credential);
 	assert.equal(observed.inheritedKey, undefined);
@@ -1136,7 +1145,10 @@ test("Doc reports both model catalogs and runs chat with the claimed provider an
 						],
 					},
 				]);
-				return claimed("Use chosen model", firstClaim, 120_000, runWith);
+				return claimed("Use chosen model", firstClaim, 120_000, {
+					run_with: runWith,
+					preferences: { deal_comparison_format: "one_section_per_deal" },
+				});
 			},
 		},
 	);

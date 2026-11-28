@@ -24,6 +24,7 @@ import {
 	docLinkState,
 } from "./doc-link.ts";
 import type { DocProvider } from "./doc-models.ts";
+import { proposeDocPreference } from "./doc-preferences.ts";
 import { expireDocTurns } from "./doc-queue.ts";
 import { findDocRecords } from "./doc-reads.ts";
 import { failureKind } from "./failure.ts";
@@ -344,12 +345,13 @@ async function reserve(tx: DocTransaction, { key, args }: Ask) {
 		};
 		context = bound;
 	}
+	const answer = await proposeDocPreference(tx, args.question);
 	const {
 		rows: [turn],
 	} = await sql<Turn>`insert into doc_turn as t
-		(conversation_id, owner_user_id, position, idempotency_key, request_hash, question, context, state)
+		(conversation_id, owner_user_id, position, idempotency_key, request_hash, question, context, state, answer)
 		values (${conversation_id}, ${ACTING_USER}, ${(latest?.position ?? 0) + 1}, ${key},
-			${request_hash}, ${args.question}, ${context}, 'queued')
+			${request_hash}, ${args.question}, ${context}, ${answer ? "answered" : "queued"}, ${answer})
 		returning ${turnFields}`.execute(tx);
 	if (!turn) throw new Error("Doc reservation returned no turn");
 	return { conversation_id, turn };

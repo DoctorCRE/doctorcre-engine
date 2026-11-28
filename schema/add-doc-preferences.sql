@@ -76,7 +76,10 @@ on conflict do nothing;
 
 insert into doc_preference_option (key, value, label, position) values
 	('draft_length', 'standard', 'Standard', 1),
-	('deal_comparison_format', 'side_by_side_table', 'Side-by-side table', 1)
+	('draft_length', 'short', 'Short', 2),
+	('draft_length', 'detailed', 'Detailed', 3),
+	('deal_comparison_format', 'side_by_side_table', 'Side-by-side table', 1),
+	('deal_comparison_format', 'one_section_per_deal', 'One section per deal', 2)
 on conflict do nothing;
 
 -- Catalog bindings generated from the installed preference tables by scripts/ontology-catalog.ts.
