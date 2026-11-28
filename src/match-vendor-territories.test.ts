@@ -8,12 +8,10 @@ const reviewedMarkets = {
 		"Destin",
 		"Miramar Beach",
 		"Niceville",
-		"Panama City",
 		"Panama City Beach",
 	],
 	"Ft Walton to Eastern Shore": [
 		"Crestview",
-		"Dothan",
 		"Eastern Shore",
 		"Fort Walton Beach",
 		"Gulf Breeze",
@@ -62,6 +60,7 @@ test("copied vendor territories gain their reviewed pieces once", async (t) => {
 		insert into role (slug, label) values ('vendor', 'Vendor');
 		insert into party_role (party_id, role) select id, 'vendor' from party;
 		insert into market (name) values
+			('Dothan'), ('Panama City'),
 			${[...new Set(Object.values(reviewedMarkets).flat())].map((name) => `('${name}')`)};
 		insert into territory (id, name)
 			select md5('old_system:vendor_territory:' || v.id)::uuid,
@@ -124,15 +123,22 @@ test("copied vendor territories gain their reviewed pieces once", async (t) => {
 			},
 		],
 	);
-	for (const [territory, markets] of Object.entries(reviewedMarkets)) {
-		assert.deepEqual(
-			first
-				.filter((piece) => piece.territory === territory)
-				.map((piece) => piece.market),
-			markets,
-			territory,
-		);
-	}
+	await t.test(
+		"each reviewed label maps to its exact market set on a clean copy",
+		() => {
+			assert.deepEqual(
+				Object.fromEntries(
+					Object.keys(reviewedMarkets).map((territory) => [
+						territory,
+						first
+							.filter((piece) => piece.territory === territory)
+							.map((piece) => piece.market),
+					]),
+				),
+				reviewedMarkets,
+			);
+		},
+	);
 	await db.query(match);
 	assert.deepEqual(await snapshot(), first);
 });
