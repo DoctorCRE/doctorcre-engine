@@ -49,12 +49,13 @@ async function readRuns(response: Response) {
 
 async function check(commit: string, waitSeconds: number) {
 	const deadline = performance.now() + waitSeconds * 1_000;
+	let requestDeadline = deadline;
 	const compared = new Map<string, boolean>();
 	const get = (path: string) => {
 		const budget =
 			waitSeconds === 0
 				? 5_000
-				: Math.floor(Math.min(5_000, deadline - performance.now()));
+				: Math.ceil(Math.min(5_000, requestDeadline - performance.now()));
 		if (budget < 1) throw new Error("Deploy confirmation timed out");
 		return fetch(`${api}/${path}`, { signal: AbortSignal.timeout(budget) });
 	};
@@ -77,6 +78,9 @@ async function check(commit: string, waitSeconds: number) {
 		return contains;
 	};
 	for (;;) {
+		const finalSample = performance.now() >= deadline;
+		// Leave one second of the wrapper's grace period for the process to exit.
+		if (finalSample) requestDeadline = deadline + 4_000;
 		const runs = await readRuns(
 			await get(
 				"actions/workflows/deploy.yml/runs?branch=main&event=push&per_page=100",
@@ -84,7 +88,20 @@ async function check(commit: string, waitSeconds: number) {
 		);
 		const completed = runs.findIndex((run) => run.status === "completed");
 		const deployed = runs[completed];
-		if (deployed) {
+		if (
+			deployed?.conclusion === "success" &&
+			(await includesCommit(deployed.head_sha))
+		) {
+			console.log(
+				`Deploy and live health check passed for ${deployed.head_sha}`,
+			);
+			return 0;
+		}
+		if (
+			(deployed?.conclusion === "failure" ||
+				deployed?.conclusion === "timed_out") &&
+			(await includesCommit(deployed.head_sha))
+		) {
 			const newer = runs.slice(0, completed);
 			const pending =
 				newer.some((run) => run.head_sha === commit) ||
@@ -92,30 +109,15 @@ async function check(commit: string, waitSeconds: number) {
 					await Promise.all(newer.map((run) => includesCommit(run.head_sha)))
 				).some(Boolean);
 			if (!pending) {
-				if (
-					deployed.conclusion === "success" &&
-					(await includesCommit(deployed.head_sha))
-				) {
-					console.log(
-						`Deploy and live health check passed for ${deployed.head_sha}`,
-					);
-					return 0;
-				}
-				if (
-					deployed.conclusion === "failure" ||
-					deployed.conclusion === "timed_out"
-				) {
-					console.error(
-						`Latest deploy for ${deployed.head_sha} concluded ${deployed.conclusion}`,
-					);
-					return 1;
-				}
+				console.error(
+					`Latest deploy for ${deployed.head_sha} concluded ${deployed.conclusion}`,
+				);
+				return 1;
 			}
 		}
+		if (finalSample) break;
 		const remaining = deadline - performance.now();
-		if (remaining <= 0) break;
-		await delay(Math.min(10_000, remaining));
-		if (deadline - performance.now() < 1) break;
+		if (remaining > 0) await delay(Math.min(10_000, Math.ceil(remaining)));
 	}
 	console.log(`No successful deploy includes ${commit} yet`);
 	return 3;
@@ -130,7 +132,7 @@ if (
 	!Number.isSafeInteger(Number(wait))
 ) {
 	console.error("Expected a full commit SHA and a wait in seconds");
-	process.exitCode = 1;
+	process.exitCode = 3;
 } else {
 	try {
 		process.exitCode = await check(commit, Number(wait));

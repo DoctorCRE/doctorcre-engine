@@ -27,7 +27,13 @@ const deploys = (...workflow_runs: ReturnType<typeof run>[]) => ({
 	workflow_runs,
 });
 
-type Reply = { path: string; body?: unknown; status?: number; offline?: true };
+type Reply = {
+	path: string;
+	body?: unknown;
+	status?: number;
+	offline?: true;
+	visibleAfterMs?: number;
+};
 
 function production(replies: Reply[], wait = "0") {
 	const preload = `
@@ -40,11 +46,13 @@ function production(replies: Reply[], wait = "0") {
 		const replies = ${JSON.stringify(replies)};
 		let unexpected = false;
 		globalThis.fetch = async (url) => {
-			const next = replies.shift();
+			const next = replies[0];
 			if (!next || !url.startsWith("https://api.github.com/repos/DoctorCRE/doctorcre-engine" + next.path)) {
 				unexpected = true;
 				throw new Error("Unexpected request: " + url);
 			}
+			if (now < next.visibleAfterMs) return Response.json({ workflow_runs: [] });
+			replies.shift();
 			if (next.offline) throw new TypeError("Network unavailable");
 			return Response.json(next.body ?? null, { status: next.status ?? 200 });
 		};
@@ -97,9 +105,39 @@ test("a failed newer deploy means a historical success no longer proves live hea
 			path: list,
 			body: deploys(run(later, 2, "failure"), run(target, 1, "success")),
 		},
+		{ path: compare(later), body: { status: "ahead" } },
 	]);
 	assert.equal(result.status, 1, result.stdout);
 	assert.match(result.stderr, /failure/);
+});
+
+test("a failed predecessor leaves a merge with no visible deploy unconfirmed", () => {
+	const result = production([
+		{ path: list, body: deploys(run(earlier, 1, "failure")) },
+		{ path: compare(earlier), body: { status: "behind" } },
+	]);
+	assert.equal(result.status, 3, result.stdout + result.stderr);
+});
+
+test("a failed deploy for the exact merge requests a revert", () => {
+	const result = production(
+		[
+			{ path: list, body: deploys(run(earlier, 1, "failure")) },
+			{ path: compare(earlier), body: { status: "behind" } },
+			{ path: list, body: deploys(run(target, 2, "failure")) },
+		],
+		"11",
+	);
+	assert.equal(result.status, 1, result.stdout + result.stderr);
+	assert.ok(result.stderr.includes(target));
+});
+
+test("an unavailable comparison leaves a failed deploy unconfirmed", () => {
+	const result = production([
+		{ path: list, body: deploys(run(later, 2, "failure")) },
+		{ path: compare(later), status: 404 },
+	]);
+	assert.equal(result.status, 3, result.stdout + result.stderr);
 });
 
 test("a restarted older workflow can put an older commit back in production", () => {
@@ -114,33 +152,84 @@ test("a restarted older workflow can put an older commit back in production", ()
 	assert.equal(result.status, 3, result.stdout + result.stderr);
 });
 
-test("a newer queued deploy keeps an older success unconfirmed", () => {
+test("a successful merge deploy confirms while a descendant is queued", () => {
 	const result = production([
 		{
 			path: list,
 			body: deploys(run(later, 2, null, "queued"), run(target, 1, "success")),
 		},
-		{ path: compare(later), body: { status: "ahead" } },
 	]);
-	assert.equal(result.status, 3, result.stdout + result.stderr);
+	assert.equal(result.status, 0, result.stdout + result.stderr);
 });
 
-for (const conclusion of ["success", "failure"]) {
-	test(`an unavailable queued deploy comparison leaves an older ${conclusion} unconfirmed`, () => {
-		const result = production([
+test("an unavailable queued deploy comparison leaves an older failure unconfirmed", () => {
+	const result = production([
+		{
+			path: list,
+			body: deploys(run(later, 2, null, "queued"), run(target, 1, "failure")),
+		},
+		{ path: compare(later), status: 404 },
+	]);
+	assert.equal(result.status, 3, result.stdout + result.stderr);
+	assert.match(result.stderr, /404/);
+});
+
+test("a successful descendant confirms while another deploy is queued", () => {
+	const result = production([
+		{
+			path: list,
+			body: deploys(
+				run("d".repeat(40), 3, null, "queued"),
+				run(later, 2, "success"),
+			),
+		},
+		{ path: compare(later), body: { status: "ahead" } },
+	]);
+	assert.equal(result.status, 0, result.stdout + result.stderr);
+});
+
+test("invalid arguments leave deployment unconfirmed", () => {
+	assert.equal(production([], "invalid").status, 3);
+});
+
+test("a successful merge deploy that appears just before the deadline confirms", () => {
+	const result = production(
+		[
 			{
 				path: list,
-				body: deploys(
-					run(later, 2, null, "queued"),
-					run(target, 1, conclusion),
-				),
+				body: deploys(run(target, 181, "success")),
+				visibleAfterMs: 181_000,
 			},
-			{ path: compare(later), status: 404 },
-		]);
-		assert.equal(result.status, 3, result.stdout + result.stderr);
-		assert.match(result.stderr, /404/);
-	});
-}
+		],
+		"190",
+	);
+	assert.equal(result.status, 0, result.stdout + result.stderr);
+});
+
+test("Foreman's contract allows two deploys and leaves time for the check to exit", async () => {
+	const contract = await readFile(
+		new URL("../.foreman/contract.yaml", import.meta.url),
+		"utf8",
+	);
+	const productionCheck = contract.split("\nproduction_check:\n")[1];
+	const wait = productionCheck?.match(
+		/command: node \.foreman\/production-check\.ts "\$1" (\d+)/u,
+	)?.[1];
+	const timeout = productionCheck?.match(/timeout_seconds: (\d+)/u)?.[1];
+	assert.ok(wait && timeout);
+	const result = production(
+		[
+			{
+				path: list,
+				body: deploys(run(target, 180, "success")),
+				visibleAfterMs: 180_000,
+			},
+		],
+		wait,
+	);
+	assert.equal(result.status, 0, result.stdout + result.stderr);
+	assert.ok(Number(timeout) >= Number(wait) + 5);
+});
 
 test("a later success can supersede a cancelled deploy", () => {
 	const cancelled = run(target, 2, "cancelled");
