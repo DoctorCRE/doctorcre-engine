@@ -30,11 +30,13 @@ function fakeMac(
 		signedIn = true,
 		subscriptionType = "pro",
 		engineStatus = 204,
+		bootout = "immediate",
 	}: {
 		installed?: boolean;
 		signedIn?: boolean;
 		subscriptionType?: string | null;
 		engineStatus?: number;
+		bootout?: "immediate" | "delayed" | "stuck";
 	} = {},
 ) {
 	const directory = mkdtempDisposableSync(join(process.cwd(), ".scratch."));
@@ -53,6 +55,7 @@ function fakeMac(
 		"link.json",
 	);
 	const loaded = join(scratch, "loaded");
+	const stopping = join(scratch, "stopping");
 	const rejectBootstrap = join(scratch, "reject-bootstrap");
 	const oldConfig = join(scratch, "old-config");
 	const oldAgent = join(scratch, "old-agent");
@@ -105,15 +108,27 @@ printf '%s\n' '/bin/cp "${claudeFixture}" "${claude}"'`,
 	command(
 		"launchctl",
 		`printf 'launchctl %s\n' "$*" >> "${commands}"
+finish_stop() {
+	if [ -f "${stopping}" ] && [ "${bootout}" = delayed ]; then
+		unlink "${stopping}" && unlink "${loaded}"
+	fi
+}
 case "$1" in
-	print) case "$2" in */${label}) test -f "${loaded}";; *) exit 0;; esac ;;
+	print)
+		case "$2" in
+			*/${label}) [ -f "${loaded}" ] || exit 113; finish_stop ;;
+			*) exit 0 ;;
+		esac ;;
 	enable) exit 0 ;;
-	bootout) unlink "${loaded}" ;;
+	bootout)
+		[ -f "${loaded}" ] || exit 3
+		if [ "${bootout}" = immediate ]; then unlink "${loaded}"; else : > "${stopping}"; fi ;;
 	bootstrap)
+		if [ -f "${loaded}" ]; then finish_stop; exit 5; fi
 		if [ -f "${rejectBootstrap}" ]; then
 			cmp -s "${config}" "${oldConfig}" && cmp -s "${agent}" "${oldAgent}" || exit 7
 		fi
-		[ ! -f "${loaded}" ] && [ "$3" = "${agent}" ] && : > "${loaded}" ;;
+		[ "$3" = "${agent}" ] && : > "${loaded}" ;;
 	*) exit 3 ;;
 esac`,
 	);
@@ -199,7 +214,10 @@ globalThis.fetch = async (url, init) => {
 		throw error;
 	}
 };
-await installDocLink(process.argv.slice(2), { plutil: ${JSON.stringify(join(bin, "plutil"))} });
+await installDocLink(process.argv.slice(2), {
+	plutil: ${JSON.stringify(join(bin, "plutil"))},
+	wait: async () => {},
+});
 if (fetchError) throw fetchError;
 if (polls) assert.equal(polls.length, 0);
 `,
@@ -389,6 +407,35 @@ test("switching to Claude from a fresh shell keeps the saved custom Codex home",
 		],
 		codex_home: codexDirectory,
 	});
+});
+
+test("Codex setup switches a running Doc link on the first try while launchd removes the old job", async (t) => {
+	const mac = fakeMac(t, { bootout: "delayed" });
+	assert.equal(mac.run().status, 0);
+	const result = mac.runCodex({ input: "" });
+	assert.equal(result.status, 0, result.stderr);
+	assert.equal(result.stdout.trim(), "Doc link is ready.");
+	const config = await readDocLinkConfig(mac.config);
+	assert.ok("default_backend" in config);
+	assert.equal(config.default_backend, "codex");
+	assert.ok(statSync(mac.loaded).isFile());
+});
+
+test("setup leaves the files alone if launchd cannot remove the old job", (t) => {
+	const mac = fakeMac(t, { bootout: "stuck" });
+	assert.equal(mac.run().status, 0);
+	const config = readFileSync(mac.config, "utf8");
+	const agent = readFileSync(mac.agent, "utf8");
+	const result = mac.runCodex();
+	assert.ifError(result.error);
+	assert.equal(result.status, 1, result.stderr);
+	assert.match(result.stderr, /Could not stop the existing Doc link/);
+	assert.equal(readFileSync(mac.config, "utf8"), config);
+	assert.equal(readFileSync(mac.agent, "utf8"), agent);
+	assert.equal(
+		readFileSync(mac.commands, "utf8").match(/launchctl bootstrap/g)?.length,
+		1,
+	);
 });
 
 test("a rejected new launch restores both files and reloads the working job", (t) => {
