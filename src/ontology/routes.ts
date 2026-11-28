@@ -89,7 +89,7 @@ export const ontologyReads = new Hono<DatabaseEnv>()
 		return answerNextRead(c, "read-open-deals", async (db) => {
 			const definition = await readDefinition(db);
 			return definition
-				? readOpenDeals(db, c.get("partner").slug, input.data, definition)
+				? readOpenDeals(db, input.data, definition)
 				: unavailable();
 		});
 	});

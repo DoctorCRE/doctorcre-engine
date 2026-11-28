@@ -4,8 +4,9 @@ import { PARTNERS } from "../clients/read.ts";
 import {
 	nextBoardQuery,
 	OPEN_BOARD_PHASES,
-	readNextBoard,
+	readLocalBoardHeadlineRows,
 } from "../deals/next-board.ts";
+import { ENDED_PHASES } from "../deals/shared.ts";
 import { readReviewDealCounts } from "../monday-review/read.ts";
 import type { DB } from "../next-database.d.ts";
 import { UUID } from "../uuid.ts";
@@ -41,12 +42,7 @@ const openPhases = new Set<string>([
 	"Closing",
 ]);
 
-async function countDeals(
-	db: Transaction<DB>,
-	partnerSlug: string,
-	scope: Scope,
-	week: string,
-) {
+async function countDeals(db: Transaction<DB>, scope: Scope, week: string) {
 	if (scope.surface === "home") return readReviewDealCounts(db, week);
 	if (scope.surface === "national_accounts") {
 		return nextBoardQuery(db, {
@@ -65,17 +61,12 @@ async function countDeals(
 			])
 			.executeTakeFirstOrThrow();
 	}
-	const { deals } = await readNextBoard(db, {
-		partner: partnerSlug,
-		workspace: "team",
-	});
+	const deals = await readLocalBoardHeadlineRows(db, scope.shortcut);
 	let count = 0;
 	let parked_count = 0;
 	for (const deal of deals) {
+		if (deal.phase && ENDED_PHASES.includes(deal.phase.toLowerCase())) continue;
 		if (scope.owner !== "all" && scope.owner !== deal.owner) continue;
-		if (scope.shortcut === "flagged" && !deal.attention?.reason?.trim())
-			continue;
-		if (scope.shortcut === "no-next-step" && !deal.next_step_required) continue;
 		if (deal.operating_state === "parked") parked_count++;
 		else if (deal.phase && openPhases.has(deal.phase)) count++;
 	}
@@ -86,7 +77,6 @@ export const openDealsRead = "open_deals.v1";
 
 export async function readOpenDeals(
 	db: Transaction<DB>,
-	partnerSlug: string,
 	scope: Scope,
 	definition: { revision: number; unit: "deals" },
 ) {
@@ -104,7 +94,7 @@ export async function readOpenDeals(
 		surface,
 		scope: normalizedScope,
 		business_day: day.today,
-		...(await countDeals(db, partnerSlug, scope, day.monday)),
+		...(await countDeals(db, scope, day.monday)),
 		unit: definition.unit,
 	};
 }

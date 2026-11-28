@@ -323,6 +323,9 @@ begin
 		raise check_violation using message = 'Publish an ontology release by activating it';
 	end if;
 	if new.active and not old.active then
+		if new.effective_on > (now() at time zone 'America/Chicago')::date then
+			raise check_violation using message = 'An ontology release can only be activated on or after its effective date';
+		end if;
 		if not exists (select from ontology_release_revision where release_key = new.key)
 			or exists (
 				select from ontology_release_revision member

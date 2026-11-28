@@ -213,3 +213,70 @@ test("both reads report unavailable when no definition is active", async () => {
 		);
 	}
 });
+
+test("Local Deals excludes a parked imported deal whose phase resolves to Closed", async () => {
+	await db.query(`
+		begin;
+		set local engine.job = 'old_system';
+		insert into phase (slug, label) values ('Closed', 'Example imported closed');
+		insert into imported_deal_board (deal_id, phase, phase_at)
+			values ('${id(13)}', 'Closed', '2020-01-02');
+		commit;
+	`);
+	try {
+		const [status, count] = await save(
+			joe,
+			`${countDoor}?surface=local_deals`,
+			{},
+			"GET",
+		);
+		assert.equal(status, 200);
+		assert.deepEqual([count.count, count.parked_count], [2, 0]);
+	} finally {
+		await db.query(`
+			begin;
+			set local engine.job = 'old_system';
+			delete from imported_deal_board where deal_id = '${id(13)}';
+			delete from phase where slug = 'Closed';
+			commit;
+		`);
+	}
+});
+
+test("a future release cannot replace the definition the partners can read today", async () => {
+	try {
+		await assert.rejects(
+			db.query(`
+			begin;
+			insert into ontology_release (key, effective_on) values ('future-release',
+				(now() at time zone 'America/Chicago')::date + 1);
+			insert into ontology_release_revision (release_key, kind, key, version)
+				select 'future-release', kind, key, version from ontology_release_revision where release_key = 'open-deals-1';
+			update ontology_release set active = false where key = 'open-deals-1';
+			update ontology_release set active = true where key = 'future-release';
+		`),
+			{ code: "23514" },
+		);
+	} finally {
+		await db.query("rollback");
+	}
+	const [definitionStatus, definition] = await save(
+		joe,
+		definitionDoor,
+		{},
+		"GET",
+	);
+	assert.equal(definitionStatus, 200);
+	assert.equal(definition.release, "open-deals-1");
+	const [countStatus, count] = await save(
+		dell,
+		`${countDoor}?surface=local_deals`,
+		{},
+		"GET",
+	);
+	assert.equal(countStatus, 200);
+	assert.deepEqual(
+		[count.revision, count.count, count.parked_count],
+		[1, 2, 1],
+	);
+});

@@ -423,6 +423,83 @@ const openActions = (about: RawBuilder<unknown>, clientStep = false) =>
 		order by s.due_on nulls last, s.id limit 3
 	) action)`;
 
+function shownOpenActions(
+	deal: { open_actions: OpenAction[]; client_actions: OpenAction[] },
+	clientDealCount: number | undefined,
+) {
+	return deal.open_actions.length === 0 && clientDealCount === 1
+		? deal.client_actions
+		: deal.open_actions;
+}
+
+export async function readLocalBoardHeadlineRows(
+	db: Transaction<DB>,
+	shortcut: "all" | "flagged" | "no-next-step",
+) {
+	const rows = nextBoardQuery(db, { workspace: "team", account: null })
+		.clearOrderBy()
+		.clearSelect()
+		.select(["owner", "phase", "operating_state"]);
+	if (shortcut === "no-next-step") {
+		const deals = await rows
+			.select([
+				"client_id",
+				openActions(sql`s.deal_id = board.id`).as("open_actions"),
+				openActions(sql`s.party_id = board.client_id`, true).as(
+					"client_actions",
+				),
+			])
+			.execute();
+		const byClient = Map.groupBy(deals, (deal) => deal.client_id);
+		return deals.filter(
+			(deal) =>
+				!shownOpenActions(deal, byClient.get(deal.client_id)?.length).some(
+					({ description }) => description.trim() !== "",
+				),
+		);
+	}
+	if (shortcut === "flagged") {
+		const deals = await rows
+			.select([
+				"id",
+				"attention",
+				"outcome",
+				"invoiced_on",
+				"kind",
+				"reason",
+				"renewal_lease_unrecorded",
+				"type",
+			])
+			.select((eb) =>
+				eb
+					.case()
+					.when(
+						eb.and([
+							eb("operating_state", "=", "active"),
+							eb("attention", "is", null),
+							hasForecastDate(eb.ref("board.id")),
+						]),
+					)
+					.then(
+						jsonBuildObject(
+							planFactsOf(db, eb.ref("board.id"), eb.ref("board.kind")),
+						),
+					)
+					.end()
+					.as("forecast_facts"),
+			)
+			.execute();
+		return deals.filter(({ attention, forecast_facts, ...deal }) => {
+			const flag = forecast_facts
+				? planForRead({ ...deal, ...forecast_facts, steps: [], attention })
+						.attention
+				: attention;
+			return Boolean(flag?.reason.trim());
+		});
+	}
+	return rows.execute();
+}
+
 export async function readNextBoard(db: Transaction<DB>, input: BoardInputs) {
 	const scope = {
 		workspace: input.workspace ?? "all",
@@ -555,11 +632,9 @@ export async function readNextBoard(db: Transaction<DB>, input: BoardInputs) {
 		schema_version: "local-deals-board.v2",
 		actor: input.partner,
 		deals: deals.map(({ client_actions, timeline_facts, ...deal }) => {
-			const open_actions = (
-				deal.open_actions.length === 0 &&
-				openDeals.get(deal.client_id)?.length === 1
-					? client_actions
-					: deal.open_actions
+			const open_actions = shownOpenActions(
+				{ open_actions: deal.open_actions, client_actions },
+				openDeals.get(deal.client_id)?.length,
 			).map(boardAction(names));
 			return {
 				...checkInNextStep(names)(deal),

@@ -1,10 +1,7 @@
 import assert from "node:assert/strict";
 import { after, before, test } from "node:test";
 import { isDeepStrictEqual } from "node:util";
-import {
-	catalogSeed,
-	readOntologyCatalog,
-} from "../../scripts/ontology-catalog.ts";
+import { readOntologyCatalog } from "../../scripts/ontology-catalog.ts";
 import { copyTest, readSchema } from "../test-copy.ts";
 
 const { db, setup, cleanup } = copyTest();
@@ -38,12 +35,17 @@ function expectedBinding({ kind, object, name, binding }: Catalog[number]) {
 	return binding;
 }
 
-async function coverageGaps() {
-	const catalog = await readOntologyCatalog(db);
-	const { rows: bindings } = await db.query<Catalog[number]>(`
+async function coverageGaps(
+	catalog?: Catalog,
+	releaseKey: string | null = null,
+) {
+	const objects = catalog ?? (await readOntologyCatalog(db));
+	const { rows: bindings } = await db.query<Catalog[number]>(
+		`
 		with members as (
 			select m.kind, m.key, m.version from next.ontology_release_revision m
-			join next.ontology_release r on r.key = m.release_key where r.active
+			join next.ontology_release r on r.key = m.release_key
+			where case when $1::text is null then r.active else r.key = $1 end
 		)
 		select 'table' as kind, s.storage_object as object, '' as name, jsonb_build_object('identity', s.identity_columns) as binding
 		from next.ontology_storage s join members m using (kind, key, version)
@@ -60,10 +62,12 @@ async function coverageGaps() {
 		union all
 		select split_part(r.key, ':', 1), r.owning_object, r.enforcement_object, r.binding
 		from next.ontology_rule r join members m using (kind, key, version)
-	`);
+	`,
+		[releaseKey],
+	);
 	const byBinding = new Map(bindings.map((row) => [catalogId(row), row]));
 	const gaps: string[] = [];
-	for (const object of catalog) {
+	for (const object of objects) {
 		const key = catalogId(object);
 		const bound = byBinding.get(key);
 		if (!bound) gaps.push(`Unmapped ${key}`);
@@ -84,11 +88,55 @@ async function inCatalog(run: () => Promise<void>) {
 	}
 }
 
-test("the published inventory matches the installed catalog in both directions", () =>
+async function assertActiveCoverage() {
+	assert.deepEqual(await coverageGaps(), []);
+}
+
+test("the first publication still matches its original catalog seed", () =>
 	inCatalog(async () => {
-		assert.deepEqual(await coverageGaps(), []);
 		const migration = await readSchema("add-ontology.sql");
-		assert.ok(migration.includes(catalogSeed(await readOntologyCatalog(db))));
+		const snapshot = migration.split("$ontology_catalog$")[1];
+		assert.ok(snapshot, "Missing the original catalog seed");
+		const seed: Catalog = JSON.parse(snapshot);
+		assert.deepEqual(await coverageGaps(seed, "open-deals-1"), []);
+	}));
+
+test("the published inventory matches the installed catalog in both directions", () =>
+	inCatalog(assertActiveCoverage));
+
+test("an approved successor can cover a new column without changing the original release", () =>
+	inCatalog(async () => {
+		await db.query(`
+			set local search_path = next, pg_temp;
+			set local engine.job = 'publisher';
+			insert into party (id, kind, name) values ('eeeeeeee-0000-4000-8000-000000000001', 'person', 'Example Partner');
+			insert into app_user (id, slug) values ('eeeeeeee-0000-4000-8000-000000000001', 'joe');
+			set local engine.job = ''; set local engine.user_id = 'eeeeeeee-0000-4000-8000-000000000001';
+			alter table deal add column example_column text;
+			insert into ontology_item values ('attribute', 'column:next.deal:example_column');
+			insert into ontology_revision (kind, key, version, label, definition, effective_on)
+				values ('attribute', 'column:next.deal:example_column', 1, 'Example column', 'Example definition.', '2026-11-28');
+			insert into ontology_attribute (key, version, owner_kind, owner_key, storage_object, source_field, value_type, empty_meaning)
+				values ('column:next.deal:example_column', 1, 'concept', 'deal', 'next.deal', 'example_column', 'text', 'No value is recorded.');
+			insert into ontology_source (kind, key, version, source_kind, reference)
+				values ('attribute', 'column:next.deal:example_column', 1, 'schema', 'next.deal.example_column');
+			update ontology_revision set status = 'proposed' where key = 'column:next.deal:example_column';
+			update ontology_revision set status = 'approved' where key = 'column:next.deal:example_column';
+			insert into ontology_release (key, effective_on) values ('successor', '2026-11-28');
+			insert into ontology_release_revision (release_key, kind, key, version)
+				select 'successor', kind, key, version from ontology_release_revision where release_key = 'open-deals-1';
+			insert into ontology_release_revision (release_key, kind, key, version)
+				values ('successor', 'attribute', 'column:next.deal:example_column', 1);
+			update ontology_release set active = false where key = 'open-deals-1';
+			update ontology_release set active = true where key = 'successor';
+			set local search_path = pg_catalog;
+		`);
+		await assertActiveCoverage();
+		const { rowCount } = await db.query(`
+			select from next.ontology_release_revision
+			where release_key = 'open-deals-1' and key = 'column:next.deal:example_column'
+		`);
+		assert.equal(rowCount, 0);
 	}));
 
 test("coverage reports exact new and stale table, column, foreign key, and constraint identities", () =>
