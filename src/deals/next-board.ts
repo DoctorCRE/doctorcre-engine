@@ -38,6 +38,16 @@ import {
 	openBoardDeal,
 } from "./shared.ts";
 
+export const OPEN_BOARD_PHASES = [
+	"pending",
+	"research",
+	"site_selection",
+	"negotiation",
+	"legal",
+	"due_diligence",
+	"closing",
+] as const;
+
 type BoardList = "open" | "closed" | "lost";
 // Keep this in step with sync_deal_open_name in schema/next.sql.
 export const isOpenBoardDeal = openBoardDeal(

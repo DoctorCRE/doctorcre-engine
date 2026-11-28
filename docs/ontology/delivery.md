@@ -12,6 +12,8 @@ Give both approaches the same schema version. Compare exact table and column map
 
 [Sakana Aquarium](https://sakana.ai/aquarium-release/) describes linking data and documents in place, controlling access and approval, and tracing a decision to its outcome. Apply those ideas through the engine's record paths, existing approvals and Doc receipts.
 
+Run `node scripts/ontology-catalog.ts` with `TEST_DATABASE_URL` pointing to a disposable local PostgreSQL database with the current schema installed. The output is the draft SQL for the physical catalog in the first migration. Review the mappings, relationships, and rule bindings before publishing. The normal database suite compares the installed schema with the active publication and reports each missing or stale identity.
+
 ## Build slices
 
 Land each ontology slice with the database slice it describes or in its immediate follow-up. The database work keeps its approved order. For tables already live, start with the shipped schema. For a new table, include its concept mapping with its database slice so the catalog check stays green. Add and publish the other reviewed definitions as their links, constraints, and reads become available. Each slice uses the existing check and synthetic staging run-through. The engine and any companion app change share the same expected results.

@@ -29,6 +29,7 @@
 | [Client websites](viewpoint-website.md)                     | Tables in this area and their foreign keys, including links to other areas. |
 | [Users and jobs](viewpoint-users-jobs.md)                   | Tables in this area and their foreign keys, including links to other areas. |
 | [Changes and preferences](viewpoint-changes-preferences.md) | Tables in this area and their foreign keys, including links to other areas. |
+| [Ontology](viewpoint-ontology.md)                           | Versioned record definitions and publications.                              |
 
 ## Tables
 
@@ -128,6 +129,18 @@
 | [next.offer](next.offer.md)                                                                 | 27      |         | BASE TABLE |
 | [next.offer_claim](next.offer_claim.md)                                                     | 10      |         | BASE TABLE |
 | [next.offer_document](next.offer_document.md)                                               | 7       |         | BASE TABLE |
+| [next.ontology_attribute](next.ontology_attribute.md)                                       | 10      |         | BASE TABLE |
+| [next.ontology_concept](next.ontology_concept.md)                                           | 4       |         | BASE TABLE |
+| [next.ontology_item](next.ontology_item.md)                                                 | 2       |         | BASE TABLE |
+| [next.ontology_metric](next.ontology_metric.md)                                             | 12      |         | BASE TABLE |
+| [next.ontology_relationship](next.ontology_relationship.md)                                 | 16      |         | BASE TABLE |
+| [next.ontology_release](next.ontology_release.md)                                           | 4       |         | BASE TABLE |
+| [next.ontology_release_revision](next.ontology_release_revision.md)                         | 5       |         | BASE TABLE |
+| [next.ontology_revision](next.ontology_revision.md)                                         | 16      |         | BASE TABLE |
+| [next.ontology_rule](next.ontology_rule.md)                                                 | 6       |         | BASE TABLE |
+| [next.ontology_source](next.ontology_source.md)                                             | 5       |         | BASE TABLE |
+| [next.ontology_storage](next.ontology_storage.md)                                           | 7       |         | BASE TABLE |
+| [next.ontology_synonym](next.ontology_synonym.md)                                           | 7       |         | BASE TABLE |
 | [next.outside_id](next.outside_id.md)                                                       | 9       |         | BASE TABLE |
 | [next.party](next.party.md)                                                                 | 12      |         | BASE TABLE |
 | [next.party_company](next.party_company.md)                                                 | 13      |         | BASE TABLE |
@@ -180,6 +193,7 @@
 | [next_partner.imported_change](next_partner.imported_change.md)                             | 12      |         | VIEW       |
 | [next_partner.lead_stage_move](next_partner.lead_stage_move.md)                             | 13      |         | VIEW       |
 | [next_partner.next_step](next_partner.next_step.md)                                         | 28      |         | VIEW       |
+| [next_partner.ontology_metric_definition](next_partner.ontology_metric_definition.md)       | 15      |         | VIEW       |
 | [next_partner.proposal](next_partner.proposal.md)                                           | 44      |         | VIEW       |
 
 ## Stored procedures and functions
@@ -443,6 +457,10 @@
 | next.offer_status_moves                       | trigger       |                                                                                                                                                              | FUNCTION |
 | next.offer_superseded_by_later_acceptance     | trigger       |                                                                                                                                                              | FUNCTION |
 | next.oid_dist                                 | oid           | oid, oid                                                                                                                                                     | FUNCTION |
+| next.ontology_draft_content                   | trigger       |                                                                                                                                                              | FUNCTION |
+| next.ontology_release_guard                   | trigger       |                                                                                                                                                              | FUNCTION |
+| next.ontology_release_membership_guard        | trigger       |                                                                                                                                                              | FUNCTION |
+| next.ontology_revision_guard                  | trigger       |                                                                                                                                                              | FUNCTION |
 | next.party_document_stored                    | trigger       |                                                                                                                                                              | FUNCTION |
 | next.party_name_saved_nonblank                | trigger       |                                                                                                                                                              | FUNCTION |
 | next.party_never_merged                       | trigger       |                                                                                                                                                              | FUNCTION |

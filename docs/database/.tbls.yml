@@ -249,3 +249,20 @@ viewpoints:
       - next.imported_change
       - next.save_receipt
       - next.user_preference
+  - id: ontology
+    name: Ontology
+    desc: Versioned record definitions and publications.
+    distance: 0
+    tables:
+      - next.ontology_attribute
+      - next.ontology_concept
+      - next.ontology_item
+      - next.ontology_metric
+      - next.ontology_relationship
+      - next.ontology_release
+      - next.ontology_release_revision
+      - next.ontology_revision
+      - next.ontology_rule
+      - next.ontology_source
+      - next.ontology_storage
+      - next.ontology_synonym

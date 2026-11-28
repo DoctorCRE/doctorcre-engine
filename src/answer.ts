@@ -345,6 +345,7 @@ export type Verb =
 	| "read-preferences"
 	| "read-prospects"
 	| "read-weekly-reviews"
+	| "read-open-deals"
 	| "read-reply-draft"
 	| "read-tour-stop-list"
 	| "read-typical-lengths"
