@@ -1,6 +1,6 @@
 # Playbooks
 
-A playbook describes one partner workflow. The examples below specify expected behavior for the first workflows. Runtime playbooks and guidance live only in the [knowledge store](https://github.com/DoctorCRE/doctorcre-engine/pull/1520).
+A playbook describes one partner workflow. The examples below specify expected behavior for the first workflows. Runtime playbooks and guidance live only in the [knowledge store](../knowledge/README.md).
 
 ## Read approved playbooks and guidance
 
