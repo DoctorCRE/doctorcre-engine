@@ -37,9 +37,14 @@ async function run(command: string, args: string[], env: NodeJS.ProcessEnv) {
 	};
 	stop.signal.addEventListener("abort", terminate, { once: true });
 	try {
-		const [status] = await once(child, "close");
+		const [status, signal] = await once(child, "close");
 		stop.signal.throwIfAborted();
-		if (status !== 0) throw new Error(`${command} ${args.join(" ")} failed`);
+		if (status !== 0) {
+			const outcome = signal
+				? `received ${signal}`
+				: `exited with status ${status}`;
+			throw new Error(`${command} ${args.join(" ")} ${outcome}`);
+		}
 	} finally {
 		stop.signal.removeEventListener("abort", terminate);
 	}
@@ -91,21 +96,16 @@ await withCheckDatabases(() =>
 			await withSnapshot(async (nextUrl, copySnapshot) => {
 				await loadNextSection(nextUrl);
 				await npmRun("types:next", { ...env, DATABASE_URL: nextUrl });
+				// Each TypeScript checker keeps its own type state.
+				await run("npm", ["run", "types", "--", "--checkers", "1"], env);
 				// Small runners can run more files while their tests wait for PostgreSQL.
 				const cpus = availableParallelism();
 				const concurrency = Math.max(cpus - 1, Math.min(2 * cpus, 6));
-				// Both commands must finish before the snapshots are dropped.
-				const results = await Promise.allSettled([
-					npmRun("types", env),
-					run(
-						process.execPath,
-						["--test", `--test-concurrency=${concurrency}`, "src/**/*.test.ts"],
-						{ ...env, TEST_COPY_SNAPSHOT: copySnapshot },
-					),
-				]);
-				for (const result of results) {
-					if (result.status === "rejected") throw result.reason;
-				}
+				await run(
+					process.execPath,
+					["--test", `--test-concurrency=${concurrency}`, "src/**/*.test.ts"],
+					{ ...env, TEST_COPY_SNAPSHOT: copySnapshot },
+				);
 			}, snapshot);
 		}, snapshot),
 	),
