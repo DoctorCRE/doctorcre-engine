@@ -60,8 +60,8 @@ A check opens roughly one connection per concurrent test file, plus sessions
 for tests that exercise concurrent writes.
 
 Each check restores `schema/business.sql` once, generates ignored `src/database.d.ts`
-with `kysely-codegen`, and runs TypeScript and tests in parallel once the database
-types are ready.
+with `kysely-codegen`, and runs one TypeScript checker before starting the tests.
+This limits how much memory each check needs when runners share a host.
 A test that needs its own database copies that restore, because one restore
 holds about 2,100 locks and many at once exhaust the server's lock table (#237).
 The check drops each test database when its tests finish. On SIGINT or SIGTERM,
