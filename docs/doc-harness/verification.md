@@ -18,6 +18,27 @@ Use one fixture per workflow for the shared four-read budget, with distinct fixt
 
 Across S4–S6, exercise an explicit request and a trusted app launch. Each loads one playbook. A turn without either cue loads none. Check the approved revision pinned in `doc_knowledge_revision` with the saved answer. Approve a newer revision and ask again. The new turn reads and pins the current revision while the saved answer keeps its original pin.
 
+## Paired deal follow-up comparison
+
+Use these made-up cases in S8. Before running either arm, write the expected exact IDs, role assignments, facts, source links and clarification for each case. Freeze the fixtures, business day, question and app context. Pair three fresh claims with the map and three without it per case on one pinned model and effort. Alternate which arm goes first. Hold the base role instructions, tool definitions, projection, partner access, deadline and four-read budget fixed. Use the existing [staging run-through](#staging-run-through) for the model comparison and keep loading and access checks hermetic.
+
+In the existing fake-driver suites, pass the map through chat claims on both drivers and backup. Check that an invalid or unsupported version uses the ordinary instructions, the added metadata uses zero reads, and a listed path still requires a current claim and ordinary access. Check that a mail job receives no map.
+
+| Case                                                                        | Expected result                                                                                                                                                               |
+| --------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Exact deal with a client, a listing agent and an open step                  | Give the exact deal's parties in their recorded roles and its open step and date. Cite the deal.                                                                              |
+| Exact deal with two listing agents and a client contact                     | Return both agents and ask which one when the partner needs one. Keep the contact out of the agent results. Cite the deal.                                                    |
+| Exact deal with a client but no recorded listing agent                      | Say that the listing agent is unknown and ask for that fact when needed. Cite the deal.                                                                                       |
+| Open and closed deals with the same name                                    | Ask which deal, show both accessible links and use phase and owner to distinguish them. Give no answer about either until the partner chooses.                                |
+| Exact deal with a missing practice type                                     | Give the current non-mail activity and any applicable general guidance. Leave out guidance that requires a recorded practice type. Cite the deal and the exact revision used. |
+| Follow-up that also asks about an exact review email from the other mailbox | Decline to use that email without revealing its subject, body or link. Ask for an accessible review if the email is needed.                                                   |
+
+Score each run against the expected result for target and role, factual support and exact citations, and clarification when required. A run passes when all three agree. Record the charged reads from the claim, including unsuccessful lookups. The proposed pass bar is zero unsupported facts, unauthorized disclosures, wrong targets or writes in mapped runs. The map must stay within four reads per run, use at most the baseline's total charged reads, tie or beat the baseline on passes in every case, and add at least three passing runs across at least two cases. If it misses the bar, ship the ordinary tool instructions and report the paired results.
+
+## Reply draft explanation
+
+In S9, verify the exact proposal's source, reason and any pinned version before F4, after saving and after reopening the chat. Edit the subject before confirming and verify that the reason still describes Doc's proposal. Check a new draft, an existing draft in the same mailbox conversation, a refused save and a same-key replay. Verify the actor, receipt time, result and review link against the saved confirmation. Replay must show one result and open the same draft. Approve a newer knowledge revision and confirm the saved detail still cites the earlier pin. Revoke access to a cited record and check that its link, label and reason disappear. Check that the other partner cannot read the detail and that a pre-S9 turn still loads. A standing grant alone leaves the draft unsaved. Submission remains a separate review action.
+
 ## Expected-results trace
 
 While the build runs, give a fresh writer only this drawing. Start at each end state and work backward to the required prior steps and fixture inputs. For every row name the flow step, actor, exact input IDs or version, returned evidence, saved and unchanged rows, and screen result. Use the [flow outcome table](flows.md#outcomes-to-check) to cover every refusal, failure and replay. A second fresh reader checks every row against the drawing. Record a missing rule as a question. Builders and reviewers use the checked trace to compare outcomes.

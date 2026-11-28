@@ -44,6 +44,24 @@ flowchart TD
 
 An answered turn can hold a proposal without a business save. The app sends the turn ID, a separate save key and any edits. The engine rechecks access and version, then commits the result, receipt and confirmation together. A note goes to Activity and the confirming partner owns a new step. A new reply starts at version 1. A revision changes only the subject or body. In reply review the partner checks recipients and uses **Send reply**. Submission freezes the approved values for delivery under [door 22](../new-database.md#22-reply-drafts-and-their-delivery).
 
+### Why Doc acted on a reply draft
+
+In F3, save a basis with the validated `reply_draft` proposal in `doc_turn.answer`. It contains one plain-text sentence, the exact source references by kind and ID, and the knowledge references by item ID and version. Require the proposal's target email in the source list. Check every source against the current claim's validated answer sources and every knowledge reference against the revisions F3 pins in `doc_knowledge_revision` in the same commit. Reject invalid references under F3's completion rules. The engine supplies source labels and links. The reason describes the proposed reply, even when the partner edits it before saving.
+
+In F4, display **Why Doc acted** as an expandable detail on the reply card and on its saved result when the partner reopens the chat. The detail shows these fields.
+
+| Field            | What the partner sees                                                                                                                                                                                                                                                                |
+| ---------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| **Action**       | Prepare a reply to the exact review email, linked by subject.                                                                                                                                                                                                                        |
+| **Records used** | The source email and other action source chips. Show the title and version for each pinned playbook or guidance revision used. Open available sources through their authorized links.                                                                                                |
+| **Doc's reason** | The saved sentence, such as “The broker asked for a tour time, and you supplied one.”                                                                                                                                                                                                |
+| **Confirmed by** | “Awaiting your confirmation” before F4 succeeds. After it succeeds, show the confirming partner's name and the time on the save receipt.                                                                                                                                             |
+| **Outcome**      | “Draft proposed”, “Draft saved”, or “Opened your saved draft. Doc's new wording was not saved.” A saved outcome links to the exact review from the receipt. A new draft shows its initial version, 1. A refused save shows the existing F4 message and keeps the proposal and edits. |
+
+Use `doc_turn.confirmation_key` to read the `doc-confirmation` receipt in `save_receipt`. Resolve the confirmed actor from the turn owner, whose signed-in confirmation committed the save. Take the time from the receipt's `created_at` and the outcome from its `result` values `id`, `existing` and `href`. Replay uses that receipt even if the draft later changes. F6 standing grants cover only Q1 actions. F4 confirmation supplies the actor and approval for this draft. Its outcome records preparation and saving. Reply review continues to show submission and delivery under door 22.
+
+Read the details through the signed-in partner's private turn. Check current access before showing each source, including the returned draft link. Replace a lost source with “Source unavailable” without its label, ID or link. If any action source becomes unavailable, replace the reason with “Reason unavailable”. Older proposals without a saved reason show the existing card and confirmation only.
+
 ## F5 Mac waiting and provider fallback
 
 Chat and mail each have a real CLI readiness probe with a plain reason when unavailable. Ask Doc uses the chat result. A sign-out or plan limit requeues the turn and lets the ready second choice claim it. Show the provider and reset time when known. Existing drivers recheck sign-in after 30 seconds and a plan limit without a reset after five minutes. [Picker](setup.md#ask-doc-picker)

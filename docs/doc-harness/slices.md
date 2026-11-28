@@ -12,6 +12,11 @@ Settle the engine base first. Open one issue per slice with its flow, acceptance
 | S6 File the exact email            | Workflows   | S5                                                | P3 and F10 load `email_filing` under F3 and use the exact filing review and preview. Prove only the partner's Home action records the decision.                                                                                                                                                                                                                                                                                                         |
 | S7 Remember preferences            | Preferences | None                                              | Use Q7 for keys, defaults, and team edits under F9. Prove shared comparison format and isolated draft-length claim input. Verify the defaults after delete. The combined trace checks P2 after S5 and S7.                                                                                                                                                                                                                                               |
 
+### Proposed slices for the shared map and reply draft
+
+- **S8 Compare deal follow-up with and without the map.** After S4, reuse the deal detail read for the two participant fields the comparison needs. Run the [paired cases](verification.md#paired-deal-follow-up-comparison) before exposing the map to partners. Keep the map only if it clears the approved pass bar.
+- **S9 Show why Doc prepared a reply draft.** After S5, keep the proposal's reason and action evidence on its existing turn. Use the signed-in turn read to show [Why Doc acted](flows.md#why-doc-acted-on-a-reply-draft) alongside its existing confirmation receipt. Pair the engine change with an Ask Doc app issue. S9 can ship independently of the comparison result.
+
 ## App prerequisites
 
 The app is [doctorcre-app](https://github.com/jbookout/doctorcre-app). The coordinator names the companion app issues before the corresponding screen checks run.
