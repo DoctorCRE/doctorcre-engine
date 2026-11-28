@@ -78,6 +78,7 @@ type Turn = {
 	draft_review: unknown;
 	waiting_reason: string | null;
 	waiting_reason_code: string | null;
+	failure_reason: string | null;
 	backend: "claude" | "codex" | null;
 	confirmation: unknown;
 };
@@ -152,6 +153,7 @@ const poll = async (
 	readiness: string | null = "ready",
 	work?: "judgment",
 	backend?: "claude" | "codex",
+	promptBoundary = true,
 ) =>
 	mac.request(
 		"/claim",
@@ -159,6 +161,7 @@ const poll = async (
 			method: "POST",
 			headers: {
 				Authorization: `Bearer ${credential}`,
+				...(promptBoundary && { "Doc-Link-Prompt-Boundary": "1" }),
 				...(readiness === null ? {} : { "Doc-Link-Readiness": readiness }),
 				...(work && { "Doc-Link-Work": work }),
 				...(backend && { "Doc-Link-Backend": backend }),
@@ -666,7 +669,7 @@ test("a backend-only Codex poll clears stale presence so backup can take fresh w
 	assert.equal((await chatTurn(conversation_id))?.answered_by, "backup");
 });
 
-test("backup waits for the ready Mac and a Mac takeover retains its answer", async (t) => {
+test("backup waits for the ready Mac and an expired started backup turn cannot be taken over", async (t) => {
 	const { conversation_id, turn } = await askDoc();
 	const credential = await issue(owner);
 	assert.equal((await claim(credential)).turn.id, turn.id);
@@ -679,24 +682,17 @@ test("backup waits for the ready Mac and a Mac takeover retains its answer", asy
 	assert.equal(fetch.mock.callCount(), 0);
 	assert.equal((await chatTurn(conversation_id))?.state, "working");
 	await expire(turn.id);
-	const macAnswer = { ...refusal, text: "The Mac answered." };
 	fetch.mock.mockImplementationOnce(async () => {
 		assert.equal((await poll(credential)).status, 204);
 		await expire(turn.id);
-		const { claim_id } = await claim(credential);
-		const response = await complete(credential, {
-			kind: "answered",
-			claim_id,
-			answer: macAnswer,
-		});
-		assert.equal(response.status, 204);
+		assert.equal((await poll(credential)).status, 204);
 		return reply();
 	});
 	await tick();
 	assert.equal(fetch.mock.callCount(), 1);
 	const saved = await chatTurn(conversation_id);
-	assert.deepEqual(saved?.answer, macAnswer);
-	assert.equal(saved.answered_by, "mac");
+	assert.equal(saved?.state, "failed");
+	assert.equal(saved.answer, null);
 });
 
 test("backup credit exhaustion leaves both partners' turns queued and sends one request each tick until recovery", async (t) => {
@@ -722,6 +718,32 @@ test("backup credit exhaustion leaves both partners' turns queued and sends one 
 		);
 });
 
+test("backup never resends a prompt after credits fail on a tool continuation", async (t) => {
+	const { conversation_id } = await askDoc();
+	let requests = 0;
+	t.mock.method(globalThis, "fetch", async () => {
+		requests++;
+		return requests === 1
+			? modelReply(
+					[
+						{
+							type: "tool_use",
+							id: "read-1",
+							name: "find",
+							input: { kind: "lead", query: "Example" },
+						},
+					],
+					"tool_use",
+				)
+			: creditsExhausted();
+	});
+	await tick();
+	assert.equal(requests, 2);
+	assert.equal((await chatTurn(conversation_id))?.state, "failed");
+	await tick();
+	assert.equal(requests, 2);
+});
+
 test("a failed backup answer leaves the other partner's turn free to finish", async (t) => {
 	const [first, second] = owner < other ? ["joe", "dell"] : ["dell", "joe"];
 	const failed = await askDoc(first);
@@ -745,7 +767,7 @@ test("a failed backup answer leaves the other partner's turn free to finish", as
 
 for (const { name, response, otherState } of [
 	{
-		name: "a backup completion lock timeout lets the other partner's turn finish",
+		name: "a backup completion lock timeout lets the other partner finish without replay",
 		response: reply,
 		otherState: "answered",
 	},
@@ -796,7 +818,13 @@ for (const { name, response, otherState } of [
 		await tick();
 		const recovered = await chatTurn(blocked.conversation_id, first);
 		assert.equal(recovered?.id, blocked.turn.id);
-		assert.equal(recovered.answered_by, "backup");
+		assert.equal(recovered.state, "failed");
+		assert.equal(recovered.answer, null);
+		assert.equal(
+			(await chatTurn(eligible.conversation_id, second))?.answered_by,
+			"backup",
+		);
+		assert.equal(fetch.mock.callCount(), 2);
 	});
 }
 
@@ -1119,19 +1147,105 @@ test("reports why a question waits and claims it when ready", async () => {
 	assert.equal((await current())?.backend, "codex");
 });
 
-const complete = (credential: string, body: object) =>
+const complete = (credential: string, body: object, promptBoundary = true) =>
 	mac.request(
 		"/result",
 		{
 			method: "POST",
 			headers: {
 				Authorization: `Bearer ${credential}`,
+				...(promptBoundary && { "Doc-Link-Prompt-Boundary": "1" }),
 				"Content-Type": "application/json",
 			},
 			body: JSON.stringify(body),
 		},
 		{ DATABASE_WRITER: { connectionString } },
 	);
+
+test("a Mac without the prompt boundary gets mail work only and an update message", async () => {
+	const credential = await issue(owner);
+	const { conversation_id, turn } = await askDoc();
+	await queueMailJudgment();
+	const response = await poll(credential, "ready", "judgment", "codex", false);
+	assert.equal(response.status, 200);
+	const job = await response.json<{ kind: string; claim_id: string }>();
+	assert.equal(job.kind, "email_summary");
+	assert.equal(
+		(
+			await complete(credential, {
+				kind: "judgment",
+				claim_id: job.claim_id,
+				outcome: { kind: "failed" },
+			})
+		).status,
+		204,
+	);
+	assert.equal(
+		(await poll(credential, "ready", "judgment", "codex", false)).status,
+		204,
+	);
+	const queued = await chatTurn(conversation_id);
+	assert.equal(queued?.state, "queued");
+	assert.equal(queued?.waiting_reason_code, "doc_signed_out");
+	assert.equal(queued?.waiting_reason, "Update Doc on this Mac");
+	const updated = await claim(credential);
+	assert.equal(updated.turn.id, turn.id);
+	assert.equal(
+		(
+			await complete(
+				credential,
+				{ claim_id: updated.claim_id, kind: "startup_failed" },
+				false,
+			)
+		).status,
+		204,
+	);
+	assert.equal((await chatTurn(conversation_id))?.state, "failed");
+});
+
+for (const door of ["poll", "list", "read"]) {
+	test(`an expired started turn fails through ${door} with neither kind ready and backup off`, async () => {
+		const send = client();
+		const credential = await issue(owner);
+		const ask = { ...question, idempotency_key: randomUUID() };
+		const { conversation_id, turn } = await send("/turns", 202, ask);
+		const claimed = await claim(credential);
+		assert.equal(
+			(
+				await complete(credential, {
+					claim_id: claimed.claim_id,
+					kind: "started",
+				})
+			).status,
+			204,
+		);
+		assert.equal((await poll(credential, "signed_out")).status, 204);
+		await expire(turn.id);
+		await tick({ ...backupEnv, DOC_BACKUP: "false" });
+		if (door === "poll")
+			assert.equal((await poll(credential, "signed_out")).status, 204);
+		if (door === "list") {
+			const { conversations } = await send(
+				`/conversations?ids=${conversation_id}`,
+				200,
+			);
+			assert.equal(conversations[0]?.state, null);
+		}
+		if (door === "read")
+			assert.equal((await chatTurn(conversation_id))?.state, "failed");
+		assert.equal(
+			(await db.query("select state from doc_turn where id = $1", [turn.id]))
+				.rows[0]?.state,
+			"failed",
+		);
+		const failed = await chatTurn(conversation_id);
+		assert.equal(failed?.state, "failed");
+		assert.equal(failed?.failure_reason, "Doc lost this turn; ask again");
+		assert.equal((await poll(credential, "ready")).status, 204);
+		assert.equal((await send("/turns", 202, ask)).turn.state, "queued");
+		assert.notEqual((await claim(credential)).claim_id, claimed.claim_id);
+	});
+}
 
 test("a foreign, expired or replaced claim cannot finish a turn", async () => {
 	const send = client();

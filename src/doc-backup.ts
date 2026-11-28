@@ -4,7 +4,12 @@ import { askDocBackup } from "./doc-backup-client.ts";
 import { judgmentTask } from "./doc-judgment-prompt.ts";
 import { docLinkOwnerTransaction } from "./doc-link.ts";
 import { docPrompt } from "./doc-prompt.ts";
-import { claimDocWork, finishDocTurn, saveDocJudgment } from "./doc-queue.ts";
+import {
+	claimDocWork,
+	finishDocTurn,
+	saveDocJudgment,
+	startDocTurn,
+} from "./doc-queue.ts";
 import { withDocTools } from "./doc-tool-session.ts";
 import { failureKind } from "./failure.ts";
 import { nextTransaction } from "./next-connection.ts";
@@ -79,6 +84,13 @@ async function answerTurn(
 		tools: (await client.listTools()).tools,
 		timeout,
 	}));
+	if (
+		session &&
+		(await backupOwnerTransaction(writer, owner, (tx) =>
+			startDocTurn(tx, owner, claim_id),
+		)) !== 204
+	)
+		return false;
 	const result =
 		session &&
 		(await askDocBackup({
@@ -110,7 +122,7 @@ async function answerTurn(
 		}
 		await finishDocTurn(tx, owner, {
 			claim_id,
-			kind: creditsExhausted ? "queued" : "failed",
+			kind: creditsExhausted && result.beforeModel ? "unaccepted" : "failed",
 		});
 	}).catch((error: unknown) => {
 		console.warn("Doc backup completion failed:", failureKind(error));
