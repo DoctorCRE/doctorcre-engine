@@ -96,7 +96,7 @@ Approved as recommended on 2026-11-28. Bind the pending action to the resolved f
 
 ## Q21 Default comparison display
 
-Approved as recommended on 2026-11-28. Use an ordinary answer table with one column per deal and exact source chips. Check phone readability and bring the typed table forward only if it fails. [Verification](verification.md#existing-check)
+Approved as recommended on 2026-11-28. Use an ordinary answer table with one column per deal and exact source chips. Check phone readability and bring the typed table forward only if it fails. [Verification](verification.md#staging-run-through)
 
 ## Q22 Preference loading
 
