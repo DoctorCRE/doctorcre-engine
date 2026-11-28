@@ -2,6 +2,37 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { copyTest, readSchema } from "./test-copy.ts";
 
+const reviewedMarkets = {
+	"Destin to PCB - Niceville based": [
+		"30A / Santa Rosa Beach",
+		"Destin",
+		"Miramar Beach",
+		"Niceville",
+		"Panama City",
+		"Panama City Beach",
+	],
+	"Ft Walton to Eastern Shore": [
+		"Crestview",
+		"Dothan",
+		"Eastern Shore",
+		"Fort Walton Beach",
+		"Gulf Breeze",
+		"Milton",
+		"Navarre",
+		"Niceville",
+		"Orange Beach / Gulf Shores",
+		"Pace",
+		"Pensacola",
+	],
+	"Lower Alabama": ["Eastern Shore", "Mobile", "Orange Beach / Gulf Shores"],
+	"Lower Alabama / Mobile": [
+		"Eastern Shore",
+		"Mobile",
+		"Orange Beach / Gulf Shores",
+	],
+	"FL Panhandle (assumed — confirm)": [],
+};
+
 test("copied vendor territories gain their reviewed pieces once", async (t) => {
 	const { db, setup, cleanup } = copyTest();
 	await setup();
@@ -24,12 +55,14 @@ test("copied vendor territories gain their reviewed pieces once", async (t) => {
 				('unknown', 'Example district'),
 				('drawn', 'Florida'),
 				('ended', 'Florida'),
-				('edited', 'Alabama')
+				('edited', 'Alabama'),
+				${Object.keys(reviewedMarkets).map((label) => `('${label}', '${label}')`)}
 			) fixture (key, territory);
 		insert into party (id, kind, name) select id, 'company', name from public.party;
 		insert into role (slug, label) values ('vendor', 'Vendor');
 		insert into party_role (party_id, role) select id, 'vendor' from party;
-		insert into market (name) values ('Fort Walton Beach'), ('Destin');
+		insert into market (name) values
+			${[...new Set(Object.values(reviewedMarkets).flat())].map((name) => `('${name}')`)};
 		insert into territory (id, name)
 			select md5('old_system:vendor_territory:' || v.id)::uuid,
 				case when v.id = md5('edited')::uuid then 'Florida' else v.territory end
@@ -46,8 +79,10 @@ test("copied vendor territories gain their reviewed pieces once", async (t) => {
 	const match = await readSchema("match-vendor-territories.sql");
 	const snapshot = async () =>
 		(
-			await db.query(`select p.id, territory_id, p.state_fips, m.name as market, p.changed_by_job, c.action
+			await db.query(`select p.id, p.territory_id, t.name as territory, p.state_fips,
+				m.name as market, p.changed_by_job, c.action
 				from territory_piece p left join market m on m.id = p.market_id
+				join territory t on t.id = p.territory_id
 				join change c on c.table_name = 'territory_piece' and c.record ->> 'id' = p.id::text
 				order by m.name nulls last, p.state_fips, p.id`)
 		).rows;
@@ -55,7 +90,9 @@ test("copied vendor territories gain their reviewed pieces once", async (t) => {
 	await db.query(match);
 	const first = await snapshot();
 	assert.deepEqual(
-		first.map(({ id, ...piece }) => piece),
+		first
+			.filter(({ territory }) => !Object.hasOwn(reviewedMarkets, territory))
+			.map(({ id, territory, ...piece }) => piece),
 		[
 			{
 				territory_id: "6f5d434f-a2d0-4c58-dd31-04c0ecf96c97",
@@ -87,6 +124,15 @@ test("copied vendor territories gain their reviewed pieces once", async (t) => {
 			},
 		],
 	);
+	for (const [territory, markets] of Object.entries(reviewedMarkets)) {
+		assert.deepEqual(
+			first
+				.filter((piece) => piece.territory === territory)
+				.map((piece) => piece.market),
+			markets,
+			territory,
+		);
+	}
 	await db.query(match);
 	assert.deepEqual(await snapshot(), first);
 });
