@@ -213,7 +213,7 @@ The redesign removed Mark needs attention, deal watch settings (every deal is wa
 
 ### Plan
 
-Plan answers "when, and are we on pace". It draws the deal's checklist and steps in time, one row each under its phase, with what is recorded solid and what is expected dashed. The engine lays it out; see [Deal plan](../new-database.md#deal-plan). At 760px and wider, Plan fills the space below the tabs with the chart and its side column. The chart and the milestones list scroll inside their own columns, and the outer page stays in place.
+Plan answers "when, and are we on pace". It draws the deal's checklist and steps in time, one row each under its phase, with what is recorded solid and what is expected dashed. The engine lays it out; see [Deal plan](../new-database.md#deal-plan). At 1280px and wider, Plan fills the space below the tabs with the chart and its side column. The chart and the milestones list scroll inside their own columns, and the outer page stays in place.
 
 - [ ] Plan is the second tab, after Overview. It appears when the deal read supplies a plan.
 - [ ] The left list has one row per to-do, step and critical date under its phase, each with a mark, its name and a date: a green check for finished, a filled ring for the to-do the deal is on, a dashed ring for expected, the owner's initial for a step, a diamond for a critical date, and a red **!** for a late step or anything at risk.
@@ -232,7 +232,7 @@ Plan answers "when, and are we on pace". It draws the deal's checklist and steps
 - [ ] Letting go saves. Plan brings the deal status line into view after a save. The line says what changed, such as "Terms comparison: expected by Mon, Dec 14. What follows moved with it.", with **Undo**. **Reset to typical** clears the deal's own dates after confirmation in the deal status line. The same line holds the confirmation to mark or drop a critical date.
 - [ ] A critical date, a bar's start, a finished bar and a phase bar never drag. A drag cannot set a past day. Dragging works at Day and Week zoom only. With the keyboard, a focused bar's end moves a day with the arrow keys and a week with Shift. Enter saves and Esc cancels. A filtered row keeps its focused grip until the save settles. Focus goes to the saved row where it now appears. If the row leaves the view, focus goes to the next result, or to the last remaining row if there is no next result. When no results remain, focus goes to the Timeline region.
 - [ ] Either partner can drag either partner's step. A conflicting step edit says "This step changed. Review the latest version." and reloads. Undo restores a step date only while that save is still the latest version of the step.
-- [ ] **Typical lengths**, bottom left, opens the table of typical days per to-do. A partner edits any number there and it saves; no confirmation step. Once a to-do has five finished examples, the measured number shows beside it with **Use measured**, and nothing changes without that click.
+- [ ] **Typical lengths** in the Plan toolbar opens the table of typical days per to-do. A partner edits any number there and it saves; no confirmation step. Once a to-do has five finished examples, the measured number shows beside it with **Use measured**, and nothing changes without that click.
 - [ ] Expected dates never show on Home or Calendar.
 
 ### Activity
@@ -277,7 +277,7 @@ Coming later: when the client last opened the site, once the engine records it. 
 
 - [ ] The page is one column and scrolls, with 16px text and 44px buttons. The deal name comes first, then the facts line, then the tabs, which wrap to fit the screen.
 - [ ] Critical dates are one row that scrolls sideways. The path is one row that scrolls sideways and opens on the current phase. Next steps, Latest activity, Ask Doc to, Invoice, People and Park deal follow.
-- [ ] Below 760px Plan is a list in date order. Each item shows its phase, name, owner when assigned, and dates. Items without dates appear last. Tapping an item opens it in the list with the same actions. The page scrolls normally. At 760px and wider Plan shows the chart and Milestones column.
+- [ ] Below 1280px Plan is a list in date order. Each item shows its phase, name, owner when assigned, and dates. Items without dates appear last. Tapping an item opens it in the list with the same actions. The page scrolls normally. At 1280px and wider Plan shows the chart and Milestones column.
 - [ ] A phase click opens the same question as a sheet from the bottom. An Activity row opens full screen with Back. Tours shows the tour first, with its stops and **Generate tour packet**, then the properties.
 
 ## Wiring
