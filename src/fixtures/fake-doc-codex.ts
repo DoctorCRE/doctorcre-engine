@@ -37,6 +37,21 @@ if (command === "--version") {
 	for await (const line of createInterface({ input: process.stdin })) {
 		const request = JSON.parse(line);
 		if (request.method === "initialize") emit({ id: 1, result: {} });
+		if (request.method === "model/list") {
+			emit({
+				id: 2,
+				result: {
+					data: [
+						{
+							model: "example-codex",
+							displayName: "Example Codex",
+							supportedReasoningEfforts: [{ reasoningEffort: "high" }],
+						},
+					],
+				},
+			});
+			break;
+		}
 		if (request.method === "account/read") {
 			emit({
 				id: 2,
@@ -56,6 +71,10 @@ if (command === "--version") {
 	const input = JSON.parse(readFileSync(0, "utf8"));
 	const probe = input.readiness === true;
 	const isolated = probe ? process.cwd() === "/" : !input.turn;
+	if (input.turn?.question === "Use chosen model") {
+		assert.equal(args[args.indexOf("--model") + 1], "example-codex");
+		assert.ok(args.includes('model_reasoning_effort="high"'));
+	}
 	const prompt =
 		args.find((arg) => arg.startsWith("developer_instructions=")) ?? "";
 	assert.ok(args.includes("--ephemeral"));

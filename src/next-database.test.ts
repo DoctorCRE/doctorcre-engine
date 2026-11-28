@@ -2648,6 +2648,22 @@ const CHANGEABLE: Record<string, string[]> = {
 		"readiness",
 		"readiness_by_kind",
 	],
+	doc_link_provider: [
+		"checked_at",
+		"mail_readiness",
+		"models",
+		"readiness",
+		"resets_at",
+	],
+	doc_model_choice: [
+		"first_effort",
+		"first_model",
+		"first_provider",
+		"second_effort",
+		"second_model",
+		"second_provider",
+		"updated_at",
+	],
 	doc_turn: [
 		"answer",
 		"answered_by",
@@ -2820,6 +2836,7 @@ const DEFAULTED: Record<string, string[]> = {
 const REMOVABLE = [
 	"tour_stop",
 	"doc_link",
+	"doc_link_provider",
 	"deal_client_website_attempt",
 	"deal_client_website_grant",
 	"deal_attention_alert",

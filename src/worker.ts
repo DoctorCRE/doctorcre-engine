@@ -216,11 +216,11 @@ partnerApi.route("/api/engine", replyDrafts);
 partnerApi.route("/api/engine", updateReads);
 partnerApi.route("/api/engine", preferenceSaves);
 
-app.post("/api/engine/doc/link/claim", claimDocLink);
 const docLinkBodyLimit = bodyLimit({
 	maxSize: 64 * 1024,
 	onError: (c) => c.body(null, 413, { "Cache-Control": "no-store" }),
 });
+app.post("/api/engine/doc/link/claim", docLinkBodyLimit, claimDocLink);
 app.post("/api/engine/doc/link/result", docLinkBodyLimit, completeDocLink);
 app.all("/api/engine/doc/mcp", docLinkBodyLimit, docMcp);
 app.use("/api/engine/*", requireSession);

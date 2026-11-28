@@ -2,15 +2,17 @@ import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
 import { type RawBuilder, sql, type Transaction } from "kysely";
 import { z } from "zod";
 import type { Json } from "./database.d.ts";
+import {
+	type DocProvider,
+	docReadiness,
+	readDocCatalog,
+	readDocChoices,
+} from "./doc-models.ts";
 import { nextTransaction } from "./next-connection.ts";
 import type { DB } from "./next-database.d.ts";
 import { asText } from "./reader.ts";
 
-export const docLinkReadiness = [
-	"ready",
-	"signed_out",
-	"plan_limited",
-] as const;
+export const docLinkReadiness = docReadiness.options;
 export type DocLinkReadiness = (typeof docLinkReadiness)[number];
 const readinessValue = z.enum(docLinkReadiness);
 export const docWorkReadiness = z.strictObject({
@@ -34,6 +36,8 @@ type DocLinkState = {
 	issued_at: string | null;
 	status: DocLinkStatus;
 	backend: DocLinkBackend | null;
+	provider: DocProvider | null;
+	resets_at: string | null;
 	readiness_code: DocReadinessCode;
 	reason: string | null;
 };
@@ -50,18 +54,34 @@ export function docLinkState(
 		when 'ready' then 'doc_ready'
 	end as readiness_code from (
 	select ${asText(sql.ref("issued_at"))} as issued_at, backend,
-		case when ${kind}::text = 'chat' and readiness is null
+		coalesce(selected.provider, backend) as provider,
+		to_jsonb(selected.resets_at) #>> '{}' as resets_at,
+		case when ${kind}::text = 'chat' and selected.provider is null and doc_link.readiness is null
 			and readiness_by_kind ->> 'chat' = 'signed_out'
 			and last_seen_at >= statement_timestamp() - interval '30 seconds'
 			then 'Update Doc on this Mac' end as reason,
 		case
-			when owner_user_id is null then 'not_set_up'
+			when doc_link.owner_user_id is null then 'not_set_up'
 			when last_seen_at is null or last_seen_at < statement_timestamp() - interval '30 seconds' then 'mac_off'
+			when selected.provider is not null then selected.readiness
 			when readiness_by_kind is not null then coalesce(readiness_by_kind ->> ${kind}::text, 'mac_off')
-			else coalesce(readiness, 'ready')
+			else coalesce(doc_link.readiness, 'ready')
 		end as status
 		from (select ${owner}::uuid as id) partner
-		left join doc_link on owner_user_id = partner.id) link)`;
+		left join doc_link on doc_link.owner_user_id = partner.id
+		left join doc_model_choice choice on choice.owner_user_id = partner.id and ${kind}::text = 'chat'
+		left join lateral (
+			select picks.provider,
+				coalesce(report.readiness, 'signed_out') as readiness,
+				report.resets_at
+			from (values (coalesce(choice.first_provider, 'claude'), 1), (choice.second_provider, 2)) picks(provider, position)
+			left join doc_link_provider report on report.owner_user_id = partner.id and report.provider = picks.provider
+			where ${kind}::text = 'chat' and picks.provider is not null
+				and exists (select from doc_link_provider where owner_user_id = partner.id)
+			order by case report.readiness when 'ready' then 0 when 'plan_limited' then 1 else 2 end,
+				report.resets_at nulls last, picks.position
+			limit 1
+		) selected on true) link)`;
 }
 
 const presenceDue = sql<boolean>`last_seen_at is null or last_seen_at <= clock_timestamp() - interval '15 seconds'`;
@@ -102,6 +122,10 @@ export async function issueDocLink(tx: Transaction<DB>, owner: string) {
 			}),
 		)
 		.execute();
+	await tx
+		.deleteFrom("doc_link_provider")
+		.where("owner_user_id", "=", owner)
+		.execute();
 	return { credential };
 }
 
@@ -114,6 +138,8 @@ export async function docLinkPresence(tx: Transaction<DB>, owner: string) {
 		...link,
 		...(reason && { reason }),
 		connected: link.status !== "not_set_up" && link.status !== "mac_off",
+		providers: await readDocCatalog(tx, owner),
+		choice: await readDocChoices(tx, owner),
 	};
 }
 

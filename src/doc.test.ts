@@ -54,7 +54,7 @@ before(async () => {
 afterEach(() =>
 	db.query(`begin; set local engine.job = 'old_system';
 		delete from reply_draft where confirmed_doc_turn_id is not null or proposed_by_job = 'mail_capture';
-		delete from doc_turn; delete from doc_conversation; truncate doc_link;
+		delete from doc_turn; delete from doc_conversation; truncate doc_link, doc_link_provider;
 		delete from doc_judgment_job;
 		commit;`),
 );
