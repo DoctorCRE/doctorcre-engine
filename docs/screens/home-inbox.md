@@ -5,7 +5,7 @@ Home answers three questions on one screen, left to right: what do I have to do,
 ## Layout
 
 - [ ] On a computer Home is three columns under the top bar. Left: **Reminders**. Middle: **Inbox**, with **In motion and waiting** under it. Right: **Today's meetings**, **Deals**, **Coming up** and **Leads**, top to bottom.
-- [ ] At 1280x640 and 1440x900, scroll inside a tile to see more rows. Every tile heading stays in view, and the columns and page stay fixed. At 1280x400 the main area can scroll.
+- [ ] On a computer with a window at least 1280 pixels wide and 640 pixels high, only tiles scroll. Every tile heading stays in view, and the columns and page stay fixed. At 1280x400 with touch, the main area can scroll.
 - [ ] A row shows up to two lines of its title and up to two lines of its reason. An ellipsis marks text that continues. Open the row to read the full text. The row's accessible name includes the full title and reason. The preview stays short enough to fit inside its tile and column.
 - [ ] The browser scrolls the focused control into view when you press Tab or Shift+Tab. Moving focus with `preventScroll` keeps the current scroll position.
 - [ ] At 1280x640 the Deals tile folds its attention list to one line ("5 need attention") and Coming up folds to one line ("4 dates in the next 14 days"). Each disclosure sits in its tile's sticky heading. Opening it keeps focus on the disclosure and scrolls the first row into view inside that tile. At 1440x900 both show their rows.
