@@ -326,6 +326,7 @@ export type Verb =
 	| "read-changes"
 	| "read-client-deals"
 	| "read-client-leases"
+	| "read-connections"
 	| "read-closing-anniversaries"
 	| "read-deal-document-text"
 	| "read-deal-email-thread"
