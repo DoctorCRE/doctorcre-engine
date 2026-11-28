@@ -7,6 +7,7 @@ import { sqlState } from "../failure.ts";
 import type { DB } from "../next-database.d.ts";
 import type { DatabaseEnv } from "../reader.ts";
 import { isOneOf } from "../request-shape.ts";
+import { readConnections } from "./connections.ts";
 import { openDealsRead, openDealsScope, readOpenDeals } from "./open-deals.ts";
 
 const metricDefinition = z.object({
@@ -64,6 +65,25 @@ export const ontologyReads = new Hono<DatabaseEnv>()
 		if (!isOneOf(PARTNERS, c.get("partner").slug))
 			return refuse(c, new Refusal(403, "AUTHORIZATION_REFUSED"));
 		await next();
+	})
+	.get("/ontology/connections", async (c) => {
+		const params = new URL(c.req.url).searchParams;
+		const error = checkFields(params, ["release"]);
+		if (error) return refuse(c, error);
+		const release = params.get("release") ?? undefined;
+		if (
+			params.getAll("release").length > 1 ||
+			(release !== undefined &&
+				(release.length === 0 || release.includes("\0")))
+		)
+			return refuse(c, new Refusal(400, "invalid_field_value"));
+		return answerNextRead(
+			c,
+			"read-connections",
+			async (db) =>
+				(await readConnections(db, release)) ??
+				new Refusal(release === undefined ? 503 : 404, "not_found"),
+		);
 	})
 	.get("/ontology/definitions/open_deals", async (c) => {
 		const error = checkFields(new URL(c.req.url).searchParams, []);
