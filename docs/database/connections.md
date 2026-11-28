@@ -2,6 +2,8 @@
 
 A partner should be able to open a deal or a client and see which expected links still need work. The database can reject an incomplete save when the fact should already be known. When the fact can arrive later, the missing link appears on the record and in the partner's work. This drawing proposes the rules for [#1530](https://github.com/DoctorCRE/doctorcre-engine/issues/1530) and [#1529](https://github.com/DoctorCRE/doctorcre-engine/issues/1529). The owner questions below are part of the drawing review.
 
+These checked-in tables are a verified snapshot of the approved drawing and the schema at [the inventory's approval commit](https://github.com/DoctorCRE/doctorcre-engine/commit/12cd129938c97952cebb0930b1bfcb5717427735). Verify live rows against the catalog and named reads for that commit. Verify planned rows against their approved drawings. At cutover the [inventory renderer](../ontology/model.md#publish-the-connection-inventory) will replace the tables with a link to the active publication. The owner decisions below are the historical record.
+
 ## Connections the database checks today
 
 One row is one link, including its full set of columns when the key spans columns. The rows follow the [database areas](tables/README.md). FK means foreign key. A condition can be a row check, a fixed generated value, or a database trigger. Optional means the link can be absent. An optional value still needs a valid target when supplied.

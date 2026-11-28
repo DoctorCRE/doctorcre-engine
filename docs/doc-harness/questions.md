@@ -41,3 +41,7 @@ Both partners may edit the shared row with the ordinary write proofs. Start with
 | --------------------------- | --------------------------------------------------------------------- |
 | Personal draft length       | **Standard**, a concise reply with enough detail to answer the email. |
 | Team deal comparison format | **Side-by-side table**, with one column per deal.                     |
+
+## Questions for the owner
+
+See [the ontology drawing](../ontology/README.md#questions-for-the-owner) for the open choices about the shared map and reply draft details.

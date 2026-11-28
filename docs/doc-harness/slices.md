@@ -12,6 +12,11 @@ Settle the engine base first. Open one issue per slice with its flow, acceptance
 | S6 File the exact email            | Workflows   | S5                                                | P3 and F10 load `email_filing` under F3 and use the exact filing review and preview. Prove only the partner's Home action records the decision.                                                                                                                                                                                                                                                                                                         |
 | S7 Remember preferences            | Preferences | None                                              | Use Q7 for keys, defaults, and team edits under F9. Prove shared comparison format and isolated draft-length claim input. Verify the defaults after delete. The combined trace checks P2 after S5 and S7.                                                                                                                                                                                                                                               |
 
+### Proposed slices for the ontology
+
+- **S8 Use approved deal paths in Doc.** After S4 and the shared reads in [ontology O4](../ontology/delivery.md#build-slices), load the current definitions and cite the revisions used. Run the [paired cases](verification.md#paired-deal-follow-up-comparison) before enabling the Doc integration.
+- **S9 Show why Doc prepared a reply draft.** After S5, keep the proposal's reason and evidence on its existing turn. Use the signed-in turn read to show [Why Doc acted](flows.md#why-doc-acted-on-a-reply-draft) alongside its existing confirmation. Pair the engine change with an Ask Doc app issue under [ontology O5](../ontology/delivery.md#build-slices).
+
 ## App prerequisites
 
 The app is [doctorcre-app](https://github.com/jbookout/doctorcre-app). The coordinator names the companion app issues before the corresponding screen checks run.
