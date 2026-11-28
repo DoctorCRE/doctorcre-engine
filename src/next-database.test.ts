@@ -1,10 +1,13 @@
 import assert from "node:assert/strict";
-import { randomUUID } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import { after, before, test } from "node:test";
 import { URL } from "node:url";
 import pg from "pg";
-import { asAdmin } from "../scripts/test-database.ts";
+import {
+	asAdmin,
+	dropTestDatabase,
+	testDatabaseName,
+} from "../scripts/test-database.ts";
 
 const id = (n: number) =>
 	`00000000-0000-4000-8000-${String(n).padStart(12, "0")}`;
@@ -512,7 +515,6 @@ const STAMPED = [
 	"client_research_fact",
 	"vendor_vertical",
 	"weekly_review",
-	"deal_star",
 	"vendor_loan_program",
 	"commission",
 	"commission_payment",
@@ -565,6 +567,7 @@ const STAMPED = [
 	"introduction",
 	"party_link",
 	"deal_phase_change",
+	"deal_plan_date",
 	"deal_property",
 	"deal_party",
 	"imported_deal_party",
@@ -2816,7 +2819,6 @@ const DEFAULTED: Record<string, string[]> = {
 };
 const REMOVABLE = [
 	"tour_stop",
-	"deal_star",
 	"doc_link",
 	"deal_client_website_attempt",
 	"deal_client_website_grant",
@@ -2890,7 +2892,7 @@ const url = process.env.TEST_DATABASE_URL;
 if (!url)
 	throw new Error("Run npm run check to restore the test database first");
 // Its own database, because this schema's trigger would change the count database.test.ts reads.
-const name = `engine_next_${randomUUID().replaceAll("-", "")}`;
+const name = testDatabaseName();
 const target = new URL(url);
 target.pathname = `/${name}`;
 // Every test works as the engine; only loading the schema needs its owner (role none).
@@ -2950,7 +2952,7 @@ before(async () => {
 
 after(async () => {
 	await db.end();
-	await asAdmin(`drop database "${name}" with (force)`);
+	await dropTestDatabase(name);
 });
 
 const SUBJECT = id(9000);
@@ -4424,6 +4426,7 @@ test("the engine adds, changes and removes only what its grants name, and emptie
 			changeable: CHANGEABLE[table] ?? null,
 			addable: ![
 				"deal_open_name",
+				"deal_plan_date",
 				"doc_judgment_destination",
 				"doc_judgment_job",
 				"email_summary",
@@ -4476,6 +4479,13 @@ test("the deal reader can form the website link but cannot read its password ver
 			{ code: "42501" },
 		);
 	}));
+
+test("the fresh schema has no deal star table", async () => {
+	const { rows } = await db.query(
+		"select to_regclass('next.deal_star') as table_name",
+	);
+	assert.deepEqual(rows, [{ table_name: null }]);
+});
 
 test("every table a user or a job changes records who changed it and when", async () => {
 	const { rows } = await db.query(
