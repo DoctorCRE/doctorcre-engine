@@ -31,12 +31,14 @@ function fakeMac(
 		subscriptionType = "pro",
 		engineStatus = 204,
 		bootout = "immediate",
+		registerRejectedJob = false,
 	}: {
 		installed?: boolean;
 		signedIn?: boolean;
 		subscriptionType?: string | null;
 		engineStatus?: number;
 		bootout?: "immediate" | "delayed" | "stuck";
+		registerRejectedJob?: boolean;
 	} = {},
 ) {
 	const directory = mkdtempDisposableSync(join(process.cwd(), ".scratch."));
@@ -125,10 +127,12 @@ case "$1" in
 		if [ "${bootout}" = immediate ]; then unlink "${loaded}"; else : > "${stopping}"; fi ;;
 	bootstrap)
 		if [ -f "${loaded}" ]; then finish_stop; exit 5; fi
-		if [ -f "${rejectBootstrap}" ]; then
-			cmp -s "${config}" "${oldConfig}" && cmp -s "${agent}" "${oldAgent}" || exit 7
+		if [ -f "${rejectBootstrap}" ] &&
+			{ ! cmp -s "${config}" "${oldConfig}" || ! cmp -s "${agent}" "${oldAgent}"; }; then
+			if [ "${registerRejectedJob}" = true ]; then cp "${agent}" "${loaded}"; fi
+			exit 7
 		fi
-		[ "$3" = "${agent}" ] && : > "${loaded}" ;;
+		[ "$3" = "${agent}" ] && cp "${agent}" "${loaded}" ;;
 	*) exit 3 ;;
 esac`,
 	);
@@ -438,8 +442,8 @@ test("setup leaves the files alone if launchd cannot remove the old job", (t) =>
 	);
 });
 
-test("a rejected new launch restores both files and reloads the working job", (t) => {
-	const mac = fakeMac(t);
+test("a rejected new launch restores both files and reloads the working job after delayed removal", (t) => {
+	const mac = fakeMac(t, { bootout: "delayed", registerRejectedJob: true });
 	assert.equal(mac.run().status, 0);
 	const config = readFileSync(mac.config, "utf8");
 	const agent = readFileSync(mac.agent, "utf8");
@@ -449,7 +453,7 @@ test("a rejected new launch restores both files and reloads the working job", (t
 	assert.match(result.stderr, /Could not start Doc link/);
 	assert.equal(readFileSync(mac.config, "utf8"), config);
 	assert.equal(readFileSync(mac.agent, "utf8"), agent);
-	assert.ok(statSync(mac.loaded).isFile());
+	assert.equal(readFileSync(mac.loaded, "utf8"), agent);
 });
 
 test("a failed switch leaves Doc signed out when the old credential is revoked", async (t) => {
