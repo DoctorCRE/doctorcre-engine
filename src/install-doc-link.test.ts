@@ -19,6 +19,7 @@ const firstCredential = "x".repeat(43);
 const secondCredential = "y".repeat(43);
 const label = "com.doctorcre.doc-link";
 const installer = new URL("../scripts/install-doc-link.ts", import.meta.url);
+const installerTimeoutMs = 60_000;
 const wrapper = fileURLToPath(
 	new URL("../scripts/install-doc-link.sh", import.meta.url),
 );
@@ -238,7 +239,17 @@ if (polls) assert.equal(polls.length, 0);
 			env: prepared.env,
 			input: prepared.input,
 			encoding: "utf8",
+			timeout: installerTimeoutMs,
+			killSignal: "SIGKILL",
 		});
+		if (
+			result.error &&
+			"code" in result.error &&
+			result.error.code === "ETIMEDOUT"
+		)
+			assert.fail(
+				`Doc link installer fixture timed out after ${installerTimeoutMs} ms`,
+			);
 		assert.ifError(result.error);
 		return result;
 	}
