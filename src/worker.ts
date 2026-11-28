@@ -53,6 +53,7 @@ import {
 	docLinkRoutes,
 } from "./doc-link-routes.ts";
 import { docMcp } from "./doc-mcp.ts";
+import { docPreferenceRoutes } from "./doc-preferences.ts";
 import { heldStepReviews } from "./held-steps.ts";
 import { homeDropReasons } from "./home-drop-reasons.ts";
 import { homeInbox } from "./home-inbox.ts";
@@ -229,6 +230,7 @@ partnerApp.route("/", partnerGoogle);
 partnerApp.get("/auth/session", requirePartnerSession, partnerSessionStatus);
 partnerApp.post("/auth/signout", requirePartnerSession, partnerSignOut);
 partnerApp.use("/api/engine/*", requirePartnerSession);
+partnerApp.route("/api/engine/doc", docPreferenceRoutes);
 partnerApp.route("/api/engine", actionLinks);
 partnerApp.route("/api/engine", activityDealAttribution);
 partnerApp.route("/api/engine", dealCallOutcomes);
