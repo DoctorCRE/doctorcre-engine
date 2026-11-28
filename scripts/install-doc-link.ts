@@ -19,6 +19,7 @@ import {
 import { homedir } from "node:os";
 import { dirname, isAbsolute, join, resolve } from "node:path";
 import { createInterface } from "node:readline";
+import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath, URL } from "node:url";
 import {
 	configuredBackends,
@@ -37,12 +38,14 @@ import {
 } from "./doc-link-backends.ts";
 
 const label = "com.doctorcre.doc-link";
+const launchctlServiceNotFound = 113;
 
 class SetupError extends Error {}
 
 type Setup =
 	| { kind: "claude"; origin: string }
 	| { kind: "codex"; origin: string; binary: string };
+type Wait = (milliseconds: number) => Promise<void>;
 
 function parseSetup(args: readonly string[]): Setup {
 	const [first, binary, origin] = args;
@@ -170,7 +173,18 @@ async function renderLaunchAgent(
 }
 
 function launchctl(...args: string[]) {
-	return spawnSync("launchctl", args, { stdio: "ignore" }).status === 0;
+	return spawnSync("launchctl", args, { stdio: "ignore" }).status;
+}
+
+async function stopLaunchAgent(service: string, wait: Wait) {
+	const bootoutRequested = launchctl("bootout", service) === 0;
+	// launchd can hold the service label after bootout returns.
+	for (let remaining = 40; ; remaining--) {
+		const status = launchctl("print", service);
+		if (status === launchctlServiceNotFound) return true;
+		if (status !== 0 || !bootoutRequested || remaining === 0) return false;
+		await wait(250);
+	}
 }
 
 function ignoreMissing(error: unknown): undefined {
@@ -274,7 +288,7 @@ async function readSetup(plutil: string, engine: string) {
 	const agentPath = join(agents, `${label}.plist`);
 	const domain = `gui/${process.getuid?.()}`;
 	const service = `${domain}/${label}`;
-	const wasRunning = launchctl("print", service);
+	const wasRunning = launchctl("print", service) === 0;
 	const [stored, agent] = await Promise.all([
 		readDocLinkConfigFile(configPath).catch(ignoreMissing),
 		readAgent(agentPath).catch(ignoreMissing),
@@ -334,6 +348,7 @@ async function restoreFile(
 async function restoreSetup(
 	snapshot: Awaited<ReturnType<typeof readSetup>>,
 	changed: boolean,
+	wait: Wait,
 ) {
 	// A code can be revoked while the partner enters its replacement.
 	const previous = snapshot.previousCredential;
@@ -345,9 +360,7 @@ async function restoreSetup(
 		);
 	if (!changed && !signedOut) return;
 
-	const stopped =
-		!launchctl("print", snapshot.service) ||
-		launchctl("bootout", snapshot.service);
+	const stopped = await stopLaunchAgent(snapshot.service, wait);
 	const restored = await Promise.allSettled([
 		restoreFile(snapshot.agentPath, snapshot.agent),
 		restoreFile(snapshot.configPath, signedOut ? undefined : snapshot.stored),
@@ -357,7 +370,7 @@ async function restoreSetup(
 		restored.some(({ status }) => status === "rejected") ||
 		(!signedOut &&
 			snapshot.wasRunning &&
-			!launchctl("bootstrap", snapshot.domain, snapshot.agentPath))
+			launchctl("bootstrap", snapshot.domain, snapshot.agentPath) !== 0)
 	)
 		throw new SetupError(
 			"Could not restore Doc link. Check your Library folder and run setup again.",
@@ -428,7 +441,11 @@ async function discoverBackend(
 	}
 }
 
-async function configureLink(args: readonly string[], plutil: string) {
+async function configureLink(
+	args: readonly string[],
+	plutil: string,
+	wait: Wait,
+) {
 	await using _lock = await takeSetupLock();
 	let snapshot: Awaited<ReturnType<typeof readSetup>> | undefined;
 	let changed = false;
@@ -471,7 +488,7 @@ async function configureLink(args: readonly string[], plutil: string) {
 				? home
 				: undefined;
 
-		if (!launchctl("print", domain))
+		if (launchctl("print", domain) !== 0)
 			throw new SetupError(
 				"Open Terminal under your macOS login and run setup again.",
 			);
@@ -510,7 +527,7 @@ async function configureLink(args: readonly string[], plutil: string) {
 			join(support, "link.log"),
 			codexDirectory,
 		);
-		if (snapshot.wasRunning && !launchctl("bootout", service))
+		if (snapshot.wasRunning && !(await stopLaunchAgent(service, wait)))
 			throw new SetupError(
 				"Could not stop the existing Doc link. Sign out of macOS and back in, then run setup again.",
 			);
@@ -518,24 +535,27 @@ async function configureLink(args: readonly string[], plutil: string) {
 		await replaceFile(agentPath, plist);
 		await replaceFile(configPath, `${JSON.stringify(config.data)}\n`);
 		if (
-			!launchctl("enable", service) ||
-			!launchctl("bootstrap", domain, agentPath)
+			launchctl("enable", service) !== 0 ||
+			launchctl("bootstrap", domain, agentPath) !== 0
 		)
 			throw new SetupError(
 				"Could not start Doc link. Check that your macOS login allows background items and run setup again.",
 			);
 	} catch (error) {
-		if (snapshot) await restoreSetup(snapshot, changed);
+		if (snapshot) await restoreSetup(snapshot, changed, wait);
 		throw error;
 	}
 }
 
 export async function installDocLink(
 	args: readonly string[],
-	{ plutil = "/usr/bin/plutil" } = {},
+	{
+		plutil = "/usr/bin/plutil",
+		wait = delay,
+	}: { plutil?: string; wait?: Wait } = {},
 ) {
 	try {
-		await configureLink(args, plutil);
+		await configureLink(args, plutil, wait);
 		process.stdout.write("Doc link is ready.\n");
 	} catch (error) {
 		const message =
