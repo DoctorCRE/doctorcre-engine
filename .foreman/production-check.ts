@@ -63,7 +63,6 @@ async function check(commit: string, waitSeconds: number) {
 		const cached = compared.get(head);
 		if (cached !== undefined) return cached;
 		const response = await get(`compare/${commit}...${head}`);
-		if (response.status === 404) return false;
 		if (!response.ok)
 			throw new Error(`GitHub compare returned HTTP ${response.status}`);
 		const body: unknown = await response.json();

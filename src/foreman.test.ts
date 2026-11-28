@@ -125,6 +125,23 @@ test("a newer queued deploy keeps an older success unconfirmed", () => {
 	assert.equal(result.status, 3, result.stdout + result.stderr);
 });
 
+for (const conclusion of ["success", "failure"]) {
+	test(`an unavailable queued deploy comparison leaves an older ${conclusion} unconfirmed`, () => {
+		const result = production([
+			{
+				path: list,
+				body: deploys(
+					run(later, 2, null, "queued"),
+					run(target, 1, conclusion),
+				),
+			},
+			{ path: compare(later), status: 404 },
+		]);
+		assert.equal(result.status, 3, result.stdout + result.stderr);
+		assert.match(result.stderr, /404/);
+	});
+}
+
 test("a later success can supersede a cancelled deploy", () => {
 	const cancelled = run(target, 2, "cancelled");
 	const olderSuccess = run(target, 1, "success");
