@@ -1,0 +1,183 @@
+import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { test } from "node:test";
+import { fileURLToPath, URL } from "node:url";
+
+const target = "a".repeat(40);
+const later = "b".repeat(40);
+const earlier = "c".repeat(40);
+const list = "/actions/workflows/deploy.yml/runs?";
+const compare = (head: string) => `/compare/${target}...${head}`;
+const run = (
+	head_sha: string,
+	sequence: number,
+	conclusion: string | null,
+	status = "completed",
+) => ({
+	head_sha,
+	status,
+	conclusion,
+	created_at: new Date(sequence * 1_000).toISOString(),
+	run_started_at: new Date(sequence * 1_000).toISOString(),
+});
+const deploys = (...workflow_runs: ReturnType<typeof run>[]) => ({
+	workflow_runs,
+});
+
+type Reply = { path: string; body?: unknown; status?: number; offline?: true };
+
+function production(replies: Reply[], wait = "0") {
+	const preload = `
+		import { createRequire, syncBuiltinESMExports } from "node:module";
+		const timers = createRequire(process.cwd() + "/test.js")("node:timers/promises");
+		let now = 0;
+		timers.setTimeout = async (ms) => { now += ms; };
+		syncBuiltinESMExports();
+		Object.defineProperty(globalThis, "performance", { value: { now: () => now } });
+		const replies = ${JSON.stringify(replies)};
+		let unexpected = false;
+		globalThis.fetch = async (url) => {
+			const next = replies.shift();
+			if (!next || !url.startsWith("https://api.github.com/repos/DoctorCRE/doctorcre-engine" + next.path)) {
+				unexpected = true;
+				throw new Error("Unexpected request: " + url);
+			}
+			if (next.offline) throw new TypeError("Network unavailable");
+			return Response.json(next.body ?? null, { status: next.status ?? 200 });
+		};
+		process.on("exit", () => {
+			if (unexpected || replies.length) process.exitCode = 99;
+		});
+	`;
+	const result = spawnSync(
+		process.execPath,
+		[
+			"--import",
+			`data:text/javascript,${encodeURIComponent(preload)}`,
+			fileURLToPath(
+				new URL("../.foreman/production-check.ts", import.meta.url),
+			),
+			target,
+			wait,
+		],
+		{ encoding: "utf8", timeout: 5_000 },
+	);
+	if (result.error) throw result.error;
+	return result;
+}
+
+test("Foreman cannot confirm deployment when GitHub rate-limits either request or the network fails", () => {
+	const cases: { replies: Reply[]; diagnostic: RegExp }[] = [
+		{ replies: [{ path: list, status: 403 }], diagnostic: /403/ },
+		{
+			replies: [
+				{ path: list, body: deploys(run(later, 2, "success")) },
+				{ path: compare(later), status: 429 },
+			],
+			diagnostic: /429/,
+		},
+		{
+			replies: [{ path: list, offline: true }],
+			diagnostic: /Network unavailable/,
+		},
+	];
+	for (const { replies, diagnostic } of cases) {
+		const result = production(replies);
+		assert.equal(result.status, 3, result.stderr);
+		assert.match(result.stderr, diagnostic);
+	}
+});
+
+test("a failed newer deploy means a historical success no longer proves live health", () => {
+	const result = production([
+		{
+			path: list,
+			body: deploys(run(later, 2, "failure"), run(target, 1, "success")),
+		},
+	]);
+	assert.equal(result.status, 1, result.stdout);
+	assert.match(result.stderr, /failure/);
+});
+
+test("a restarted older workflow can put an older commit back in production", () => {
+	const restarted = {
+		...run(earlier, 3, "success"),
+		created_at: new Date(0).toISOString(),
+	};
+	const result = production([
+		{ path: list, body: deploys(run(target, 2, "success"), restarted) },
+		{ path: compare(earlier), body: { status: "behind" } },
+	]);
+	assert.equal(result.status, 3, result.stdout + result.stderr);
+});
+
+test("a newer queued deploy keeps an older success unconfirmed", () => {
+	const result = production([
+		{
+			path: list,
+			body: deploys(run(later, 2, null, "queued"), run(target, 1, "success")),
+		},
+		{ path: compare(later), body: { status: "ahead" } },
+	]);
+	assert.equal(result.status, 3, result.stdout + result.stderr);
+});
+
+test("a later success can supersede a cancelled deploy", () => {
+	const cancelled = run(target, 2, "cancelled");
+	const olderSuccess = run(target, 1, "success");
+	const result = production(
+		[
+			{ path: list, body: deploys(cancelled, olderSuccess) },
+			{
+				path: list,
+				body: deploys(run(later, 3, "success"), cancelled, olderSuccess),
+			},
+			{ path: compare(later), body: { status: "ahead" } },
+		],
+		"11",
+	);
+	assert.equal(result.status, 0, result.stdout + result.stderr);
+});
+
+for (const signal of ["SIGTERM", "SIGINT"] as const) {
+	test(`a Foreman mutation restores the source on ${signal}`, async (t) => {
+		const cwd = await mkdtemp(join(tmpdir(), "engine-foreman-"));
+		t.after(() => rm(cwd, { recursive: true, force: true }));
+		await mkdir(join(cwd, "src"));
+		const file = join(cwd, "src/example.ts");
+		const original = "export function answer() {\n\treturn 42;\n}\n";
+		await writeFile(file, original);
+		await writeFile(
+			join(cwd, "src/example.test.ts"),
+			`
+			import { answer } from "./example.ts";
+			import { readFileSync, writeFileSync } from "node:fs";
+			if (answer() !== 42) {
+				writeFileSync("observed-mutation", readFileSync("src/example.ts"));
+				process.kill(process.ppid, ${JSON.stringify(signal)});
+			}
+		`,
+		);
+		const result = spawnSync(
+			process.execPath,
+			[fileURLToPath(new URL("../.foreman/mutate.ts", import.meta.url))],
+			{
+				cwd,
+				encoding: "utf8",
+				env: { ...process.env, NODE_OPTIONS: "--test-isolation=none" },
+				input: "src/example.ts:2\n",
+				timeout: 5_000,
+			},
+		);
+		if (result.error) throw result.error;
+		assert.match(
+			await readFile(join(cwd, "observed-mutation"), "utf8"),
+			/return undefined;/,
+		);
+		assert.equal(await readFile(file, "utf8"), original);
+		assert.equal(result.status, signal === "SIGINT" ? 130 : 143, result.stderr);
+	});
+}

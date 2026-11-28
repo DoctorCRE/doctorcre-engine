@@ -1,4 +1,4 @@
-import { spawnSync } from "node:child_process";
+import { execFile } from "node:child_process";
 import { createHash } from "node:crypto";
 import {
 	existsSync,
@@ -8,6 +8,28 @@ import {
 	writeFileSync,
 } from "node:fs";
 import { dirname, relative, resolve } from "node:path";
+
+const stop = new AbortController();
+let modified: { file: string; original: string } | undefined;
+
+function restoreSource() {
+	if (!modified) return;
+	writeFileSync(modified.file, modified.original);
+	modified = undefined;
+}
+
+function interrupt(exitCode: number) {
+	if (stop.signal.aborted) return;
+	try {
+		restoreSource();
+	} finally {
+		process.exitCode = exitCode;
+		stop.abort();
+	}
+}
+
+process.on("SIGINT", () => interrupt(130));
+process.on("SIGTERM", () => interrupt(143));
 
 function mutation(statement: string) {
 	const condition = /^if \((.+)\) \{$/u.exec(statement);
@@ -27,18 +49,25 @@ function testsFor(file: string, tests: string[]) {
 }
 
 function runTests(tests: string[]) {
-	const result = spawnSync(process.execPath, ["--test", ...tests], {
-		encoding: "utf8",
-		env: {
-			...process.env,
-			TEST_COPY_SNAPSHOT: process.env.TEST_COPY_SNAPSHOT ?? "engine_verify",
-		},
-		timeout: 60_000,
+	stop.signal.throwIfAborted();
+	return new Promise<{ passed: boolean; output: string }>((resolve, reject) => {
+		execFile(
+			process.execPath,
+			["--test", ...tests],
+			{
+				env: {
+					...process.env,
+					TEST_COPY_SNAPSHOT: process.env.TEST_COPY_SNAPSHOT ?? "engine_verify",
+				},
+				timeout: 60_000,
+				signal: stop.signal,
+			},
+			(error, stdout, stderr) => {
+				if (error && error.code !== 1) reject(error);
+				else resolve({ passed: !error, output: stdout + stderr });
+			},
+		);
 	});
-	if (result.error) throw result.error;
-	if (result.status !== 0 && result.status !== 1)
-		throw new Error(`Test runner ended with ${result.signal ?? result.status}`);
-	return result;
 }
 
 try {
@@ -46,6 +75,7 @@ try {
 	const tests = samples[0] ? globSync("src/**/*.test.ts") : [];
 	const baselines = new Set<string>();
 	for (const line of samples) {
+		stop.signal.throwIfAborted();
 		const [, file, number] =
 			/^(src\/[\w./-]+\.ts):([1-9]\d*)$/u.exec(line) ?? [];
 		if (
@@ -67,21 +97,24 @@ try {
 		const matching = testsFor(file, tests);
 		if (!matching.length) continue;
 		if (!baselines.has(file)) {
-			const baseline = runTests(matching);
-			if (baseline.status !== 0)
+			const baseline = await runTests(matching);
+			if (!baseline.passed)
 				throw new Error(
-					`Tests failed before mutating ${file}\n${baseline.stdout}${baseline.stderr}`,
+					`Tests failed before mutating ${file}\n${baseline.output}`,
 				);
 			baselines.add(file);
 		}
 		lines[index] = content.replace(statement, change.replacement);
 		let result: string;
+		stop.signal.throwIfAborted();
+		modified = { file, original };
 		try {
 			writeFileSync(file, lines.join("\n"));
-			result = runTests(matching).status === 0 ? "survived" : "killed";
+			result = (await runTests(matching)).passed ? "survived" : "killed";
 		} finally {
-			writeFileSync(file, original);
+			restoreSource();
 		}
+		stop.signal.throwIfAborted();
 		const digest = createHash("sha256")
 			.update(statement)
 			.digest("hex")
@@ -91,7 +124,9 @@ try {
 		);
 	}
 } catch (error) {
-	console.error(error);
-	// Foreman treats an unexecutable mutation command as an infrastructure error.
-	process.exitCode = 126;
+	if (!stop.signal.aborted) {
+		console.error(error);
+		// Foreman treats an unexecutable mutation command as an infrastructure error.
+		process.exitCode = 126;
+	}
 }
