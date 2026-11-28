@@ -123,6 +123,8 @@ test("removing call privacy puts audit text back and matches a fresh build", asy
 	const migration = await readSchema("remove-call-privacy.sql");
 	await db.query(migration);
 	await db.query(migration);
+	// The schema rewind also removed views installed after the call privacy migration.
+	await db.query(await readSchema("add-ontology.sql"));
 
 	assert.deepEqual(await stepQuote(db), [{ type: "string", quote }]);
 	assert.deepEqual(

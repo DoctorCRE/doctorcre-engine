@@ -621,8 +621,11 @@ flowchart LR
   a-users-jobs["Users and jobs"]
   a-changes-preferences["Changes and preferences"]
   a-users-jobs ---|10| a-changes-preferences
+  a-ontology["Ontology"]
+  a-users-jobs ---|5| a-ontology
   click a-users-jobs href "https://github.com/DoctorCRE/doctorcre-engine/blob/main/docs/database/tables/viewpoint-users-jobs.md"
   click a-changes-preferences href "https://github.com/DoctorCRE/doctorcre-engine/blob/main/docs/database/tables/viewpoint-changes-preferences.md"
+  click a-ontology href "https://github.com/DoctorCRE/doctorcre-engine/blob/main/docs/database/tables/viewpoint-ontology.md"
 ```
 
 <!-- End master drawing -->

@@ -290,7 +290,7 @@ Old reference ids, such as Salesforce ids and roster numbers, are kept in `outsi
 
 ## Running the copies
 
-Load `schema/next.sql`, then `schema/copy-attribution.sql` into the new schema. Then run each copy as the owner, in its own transaction with the new schema on `search_path`, in this order. Each copy finds what an earlier one made through `outside_id`, so a copy run too early lists its rows as waiting instead of copying them.
+Load `schema/next.sql`, then `schema/copy-attribution.sql` into the new schema. Apply [the ontology migration](../schema/add-ontology.sql) for the approved definitions. Then run each copy as the owner, in its own transaction with the new schema on `search_path`, in this order. Each copy finds what an earlier one made through `outside_id`, so a copy run too early lists its rows as waiting instead of copying them.
 
 1. `copy-parties.sql`: every other copy finds its people and companies, and the partners as users, through this map.
 2. `copy-markets.sql`, with `copy_market_county`: the deal copy matches a deal's market by name.

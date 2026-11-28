@@ -289,6 +289,22 @@ test("the Plan, Board, national account count and nightly Updates share forecast
 			});
 		},
 	);
+	await t.test(
+		"the local headline counts a deal flagged only by its forecast",
+		async () => {
+			await runSql(`begin; select set_config('engine.user_id', '${joeId}', true);
+			update client_brand set ended_on = '${today}' where location_id = '${client}';
+			commit;`);
+			const [status, count] = await save(
+				JOE,
+				"ontology/metrics/open_deals?surface=local_deals&shortcut=flagged",
+				{},
+				"GET",
+			);
+			assert.equal(status, 200);
+			assert.deepEqual([count.count, count.parked_count], [1, 0]);
+		},
+	);
 });
 
 test("quiet hours hold attention alerts until quiet_until across midnight and DST", async (t) => {

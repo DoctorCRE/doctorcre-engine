@@ -5,6 +5,7 @@ import { isCalendarDate } from "../calendar-date.ts";
 import {
 	checkInNextStep,
 	isOpenBoardDeal,
+	OPEN_BOARD_PHASES,
 	selectNextDeals,
 } from "../deals/next-board.ts";
 import { ENDED_PHASES } from "../deals/shared.ts";
@@ -19,16 +20,6 @@ export const isMonday = (day: unknown): day is string =>
 	!day.startsWith("0000") &&
 	new Date(`${day}T00:00:00Z`).getUTCDay() === 1;
 
-const boardPhases = [
-	"pending",
-	"research",
-	"site_selection",
-	"negotiation",
-	"legal",
-	"due_diligence",
-	"closing",
-];
-
 export function reviewVersion(
 	week: Expression<unknown>,
 	deal: Expression<unknown>,
@@ -40,19 +31,43 @@ export function reviewVersion(
 		where table_name = 'weekly_review' and (new_value @> ${target} or old_value @> ${target}))`;
 }
 
-function reviewItems(db: Transaction<DB>, week: string) {
-	const board = selectNextDeals(db)
+function reviewDealRows(db: Transaction<DB>) {
+	return selectNextDeals(db)
 		.where("c.party_id", "is not", null)
 		.select([
 			"d.created_at as arrived_at",
 			"p.happened_at as phase_at",
 			"p.changed_at as phase_saved_at",
 		]);
+}
+
+const weekEnd = (week: Expression<unknown>) =>
+	sql`((${week}::date + 7)::timestamp at time zone 'America/Chicago')`;
+
+export function readReviewDealCounts(db: Transaction<DB>, week: string) {
+	return db
+		.selectFrom(reviewDealRows(db).as("board"))
+		.where(isOpenBoardDeal)
+		.where("account_client_id", "is", null)
+		.where(sql<boolean>`arrived_at < ${weekEnd(sql.val(week))}`)
+		.select([
+			sql<number>`count(*) filter (where operating_state = 'active')::int`.as(
+				"count",
+			),
+			sql<number>`count(*) filter (where operating_state = 'parked')::int`.as(
+				"parked_count",
+			),
+		])
+		.executeTakeFirstOrThrow();
+}
+
+function reviewItems(db: Transaction<DB>, week: string) {
+	const board = reviewDealRows(db);
 	const prospects = prospectQuery(db, { includeDropped: true });
 	return sql`
 		with bounds as (
 			select day, day::timestamp at time zone 'America/Chicago' as starts_at,
-				(day + 7)::timestamp at time zone 'America/Chicago' as ends_at
+				${weekEnd(sql`day`)} as ends_at
 			from (select ${week}::date as day) week
 		), deal_items as (
 			select board.*, prior.monday_phase, w.starts_at, w.ends_at,
@@ -78,7 +93,7 @@ function reviewItems(db: Transaction<DB>, week: string) {
 			case when converted.party_id is not null then
 				case when converted.entered_at >= d.starts_at then 3 else 2 end
 				when d.operating_state = 'parked' then 4 when d.arrived_at >= d.starts_at then 3 else 1 end as section,
-			array_position(array[${sql.join(boardPhases)}]::text[], d.monday_phase) as phase_order,
+			array_position(array[${sql.join(OPEN_BOARD_PHASES)}]::text[], d.monday_phase) as phase_order,
 			to_jsonb(d) - array['id','arrived_at','phase_at','phase_saved_at','starts_at','ends_at',
 				'monday_phase','state','ended_this_week'] as fields
 		from deal_items d cross join bounds w
