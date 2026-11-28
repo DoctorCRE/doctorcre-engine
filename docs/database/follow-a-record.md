@@ -20,6 +20,11 @@ flowchart TD
     ALLC -->|"market_county.county_fips = property.county_fips"| MP["Properties in market"]
     MP -->|"offer.property_id"| OF["Offer round and rent"]
     M -.->|"knowledge_scope.market_id"| MS["Market observation scope"]
+    D -.->|"deal.market_id, market_city"| TOWN["Town in the market (market_city)"]
+    DP2 -.->|"property_market_city.property_id"| TC["Verified property town"]
+    TC -.->|"property_market_city.market_id, city"| TOWN
+    TOWN -.->|"knowledge_scope.market_id, market_city"| TS["Town observation scope"]
+    TS -.->|"knowledge_scope.item_id, version"| OBS
     MS -.->|"knowledge_scope.item_id, version"| OBS["Current approved observation revision"]
     OBS -.->|"knowledge_revision.item_id"| OI["Knowledge item: kind = market_observation"]
     DP2 -->|"lease.deal_id, property_id"| L["Lease"]
@@ -47,7 +52,7 @@ The example property’s county matches a county of the same market named by the
 
 For each item, live reads choose the highest approved or retirement version effective on the business day. A retirement or expired term contributes no live guidance; an older revision does not return. Drafts, proposals and superseded revisions do not supply the steps or guidance shown. The dentist’s practice type and lease deal can match approved guidance when all selectors on its scope match. Sources can cite records from another deal.
 
-Solid lines are built. Dotted lines are drawn in [#1520](https://github.com/DoctorCRE/doctorcre-engine/pull/1520), not built yet. A matching value is a selection, not a direct foreign key between the two records. Workflow selection also considers renewal and fallback rules. A scope can have several selectors; all named selectors on a row must match. General guidance can have no scope. Missing traits do not match named selectors. See [what people and jobs read](../knowledge/reads.md#open-the-deal-workflow).
+Solid lines are built. Dotted lines are proposals in the [knowledge drawing](../knowledge/tables.md) and [connection inventory](connections.md). A matching value is a selection, not a direct foreign key between the two records. Workflow selection also considers renewal and fallback rules. A scope can have several selectors; all named selectors on a row must match. General guidance can have no scope. Missing traits do not match named selectors. See [what people and jobs read](../knowledge/reads.md#open-the-deal-workflow).
 
 | Hop                                                                                                                                 | Status and source                                                                                                                                                                                               |
 | ----------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
