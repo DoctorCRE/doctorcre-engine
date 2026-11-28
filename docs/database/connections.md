@@ -2,6 +2,8 @@
 
 A partner should be able to open a deal or a client and see which expected links still need work. The database can reject an incomplete save when the fact should already be known. When the fact can arrive later, the missing link appears on the record and in the partner's work. This drawing proposes the rules for [#1530](https://github.com/DoctorCRE/doctorcre-engine/issues/1530) and [#1529](https://github.com/DoctorCRE/doctorcre-engine/issues/1529). The owner questions below are part of the drawing review.
 
+The [ontology drawing](../ontology/README.md) makes the approved Postgres definitions the source for these relationship tables. Use this inventory as the seed for those rows. Once the [renderer](../ontology/model.md#check-the-schema-and-the-inventory) covers the approved inventory, generate the tables from the named publication and label the proposed section separately. Keep the owner decisions below as history.
+
 ## Connections the database checks today
 
 One row is one link, including its full set of columns when the key spans columns. The rows follow the [database areas](tables/README.md). FK means foreign key. A condition can be a row check, a fixed generated value, or a database trigger. Optional means the link can be absent. An optional value still needs a valid target when supplied.
@@ -442,81 +444,3 @@ Flag a scope for review when a named selector on an exact deal stops matching th
 6. How should live lookups handle a retired town name? Remove it from new matching on its retirement date. Preserve the exact key for historical lookups. Route a lead with only a retired name to review if there is no current match. Decided 2026-11-28 by Joe, as recommended.
 7. Which playbook should Doc prefer when location and practice disagree in specificity? After exact deal and client, prefer practice type and stage, then town, market and deal kind. A general town playbook would otherwise win over practice-specific guidance. Decided 2026-11-28 by Joe, as recommended.
 8. What evidence places a completed deal and its listing agents in a town? Use verified closing properties, keep a record of the evidence and town at confirmation, and count a deal once per town with a verified closing. Attribute an agent to a town only with evidence for a completed property there. Keep unknown locations and agent attribution visible. Decided 2026-11-28 by Joe, as recommended.
-
-## Deal follow-up paths for Doc
-
-This [proposed excerpt](../doc-harness/tools.md#load-the-deal-follow-up-map) is the source for the map Doc reads. Each `from` and `to` names the direction Doc follows. A lookup starts with partner input. Cardinality counts visible results per starting record. It describes the read, including when links can be missing during capture. The inventory above gives the database requirements and when they apply.
-
-```json
-{
-	"version": "deal-follow-up.v1",
-	"paths": [
-		{
-			"name": "deal_match",
-			"from": "deal_query",
-			"to": "deal",
-			"selector": "Exact deal ID if supplied. For a name tie, ask before reading a match.",
-			"cardinality": "zero_or_more",
-			"tool": "find"
-		},
-		{
-			"name": "deal_owner",
-			"from": "deal",
-			"to": "app_user",
-			"selector": "deal.owner_user_id",
-			"cardinality": "one",
-			"tool": "read"
-		},
-		{
-			"name": "deal_client",
-			"from": "deal",
-			"to": "party",
-			"selector": "deal_party.deal_id, then party_id with role = client",
-			"cardinality": "zero_or_one",
-			"tool": "read"
-		},
-		{
-			"name": "deal_listing_agents",
-			"from": "deal",
-			"to": "party",
-			"selector": "deal_party.deal_id, then party_id with role = listing_agent. Keep all recorded matches. Ask if the partner needs one and several fit.",
-			"cardinality": "zero_or_more",
-			"tool": "read"
-		},
-		{
-			"name": "deal_open_steps",
-			"from": "deal",
-			"to": "next_step",
-			"selector": "next_step.deal_id with status = open",
-			"cardinality": "zero_or_more",
-			"tool": "read"
-		},
-		{
-			"name": "deal_recent_activity",
-			"from": "deal",
-			"to": "activity",
-			"selector": "activity_about.deal_id, then activity_id. Up to five recent non-email activities with summaries.",
-			"cardinality": "zero_or_more",
-			"tool": "read"
-		},
-		{
-			"name": "deal_follow_up_playbook",
-			"from": "deal",
-			"to": "knowledge_revision",
-			"selector": "Exact deal_id and topic = deal_follow_up. Use approved scope and tie rules. A trusted workflow cue is required.",
-			"cardinality": "zero_or_one",
-			"tool": "read_playbook"
-		},
-		{
-			"name": "deal_follow_up_guidance",
-			"from": "deal",
-			"to": "knowledge_revision",
-			"selector": "Exact deal_id and the topic relevant to the question. Use current approved scopes matched against recorded traits.",
-			"cardinality": "zero_or_more",
-			"tool": "read_guidance"
-		}
-	]
-}
-```
-
-The playbook and guidance paths use the [approved knowledge selectors](../knowledge/reads.md#ask-doc-or-suggest-the-next-to-do). For an exact reply, use [P2](../doc-harness/playbooks.md#p2-draft-or-revise-a-reply-to-one-exact-email) to resolve the mailbox activity. A link to a deal or participant gives no mail access.

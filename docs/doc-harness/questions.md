@@ -44,8 +44,4 @@ Both partners may edit the shared row with the ordinary write proofs. Start with
 
 ## Questions for the owner
 
-These choices belong to the [shared map and reply draft drawing](https://github.com/DoctorCRE/doctorcre-engine/issues/1532).
-
-1. Where should the first map apply? Start with P1 deal follow-up and the paths in the connection inventory. Keep exact email resolution in P2. Use the existing deal read for client and listing-agent details, and defer other workflows until this one passes the comparison.
-2. Where should a partner see why Doc prepared a reply? Put an expandable **Why Doc acted** detail on the private Ask Doc card and its saved result. Start with a new reply draft, including the case where an existing draft wins. Keep submission and delivery in reply review.
-3. What improvement earns the map a place? Use the [paired pass bar](verification.md#paired-deal-follow-up-comparison). Require three additional passes across at least two cases, with no access, evidence or target failures and no increase in charged reads.
+See [the ontology drawing](../ontology/README.md#questions-for-the-owner) for the open choices about the shared map and reply draft details.
