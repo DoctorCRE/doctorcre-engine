@@ -23,6 +23,10 @@ erDiagram
     practice_type o|--o{ knowledge_scope : matches
     practice_stage o|--o{ knowledge_scope : matches
     market o|--o{ knowledge_scope : matches
+    market_city o|--o{ knowledge_scope : narrows_to_town
+    market_city o|--o{ deal : target_town
+    market_city ||--o{ property_market_city : confirmed_town
+    property ||--o{ property_market_city : confirmed_for
     deal_kind o|--o{ knowledge_scope : matches
     party_role o|--o{ knowledge_scope : client
     deal o|--o{ knowledge_scope : matches
@@ -48,6 +52,24 @@ A revision's typed columns are `measure text?`, `unit text?`, `amount numeric?`,
 | Playbook, doctrine, lesson, workflow           | A playbook, doctrine item, or lesson requires notes. Lessons have reference status when sealed. The deal workflow has separate ordered step rows.                                                                                                                                                                                                                                                                                                                                       |
 
 For the first use, the measure and unit pairs are `space_per_operatory` (square feet per operatory), `asking_rent` (USD per square foot per year), `vacant_area` (square feet over surveyed square feet), `loan_amount` (USD), `loan_term` (months), `ltv` (fraction), and `minimum_dscr` (ratio). The database checks measure and unit pairs by item kind, required denominators, nonnegative amounts, positive whole months, vacancy numerator at most the surveyed area, and LTV within zero and one. Calculated vacancy is vacant area divided by surveyed area. A denominator is accepted only for the measure that calls for an observed denominator.
+
+### Market measures and town scope
+
+Add `market_city text?` to `knowledge_scope`. `knowledge_scope(market_id, market_city)` references `market_city(market_id, city)`. A named town requires a market. Include the town in the scope's uniqueness key and selector match. A market-wide scope has an empty town. A town scope matches the town of the deal or the town requested by the market read. An exact-deal selector and its named geography must match at save and approval. Keep a sealed scope when a correction makes it inapplicable. Review it through a new revision.
+
+| Measure                   | Unit                 | Value rule                                                                                     |
+| ------------------------- | -------------------- | ---------------------------------------------------------------------------------------------- |
+| `practice_count`          | `practice_locations` | Nonnegative whole number. A named `practice_type` is required                                  |
+| `population`              | `people`             | Nonnegative whole number                                                                       |
+| `households`              | `households`         | Nonnegative whole number                                                                       |
+| `median_household_income` | `usd`                | Nonnegative amount in the source release's US dollars                                          |
+| `age_band_population`     | `people`             | Nonnegative whole number and one `age_band` of `0_17`, `18_34`, `35_54`, `55_64`, or `65_plus` |
+
+These pairs extend the typed checks for `market_observation`. Require an amount and leave `upper_amount`, `denominator` and `denominator_unit` empty. Add `age_band text?` to `knowledge_revision` and require it only for `age_band_population`. At approval require exactly one scope with a market and an optional town. Allow `practice_type` on this scope only for `practice_count`, and require it there. Leave all other selectors empty for these five measures. A dated source names the publication or record, the matching geography, the observation period end as `observed_on`, and the counting method in the cited source or revision notes. At least one dated source is required and dated sources on that revision share the same observation date. Keep separate items when independent series or geographies must be read side by side. Successive releases in one series can use new revisions. A measured zero requires a source, like any other value.
+
+Use the existing town key for market geography. Add nullable `retired_on date` to `market_city`. Retain retired keys for existing references. Create a new key for a corrected town identity and keep the earlier one with its retirement date. Add nullable `deal.market_city` and a composite FK `(market_id, market_city)` to `market_city(market_id, city)`, with a row check requiring `market_id` when the town is set. A town newly set on an open deal or approved on a revision must be current.
+
+`property_market_city` stores one confirmed town per property and market. Its key is `(property_id, market_id)`. Require `property_id` referencing `property(id)` and `(market_id, city)` referencing `market_city(market_id, city)`. Require `source_locator`, `observed_on`, `last_checked_on`, `confirmed_address` and `confirmed_county_fips`. Require a nonblank source and finite dates ordered from observed to checked. At confirmation the database checks that the town is current, the confirmed address and county equal the property's current values, and the confirmed county belongs to the market in `market_county`. The reviewer confirms that the municipal source places the address in the named town. The read checks the same current geography when using the link. A later address or boundary correction leaves the stored confirmation visible for review. A new confirmation writes change history. [Connection inventory and freshness rules](../database/connections.md#recheck-knowledge-and-scopes)
 
 ### Topics and Doc playbooks
 
@@ -117,7 +139,7 @@ erDiagram
 
 ### Step placement and selectors
 
-Each workflow revision has one ordered `playbook_step` per to-do key. On a `knowledge_scope` owned by a workflow revision, `(item_id, version, todo_key)` must identify that revision's added placement. Leave `workflow_id`, `deal_kind`, and `market_id` empty on these rows. Require at least one practice type, practice stage, client, or deal selector.
+Each workflow revision has one ordered `playbook_step` per to-do key. On a `knowledge_scope` owned by a workflow revision, `(item_id, version, todo_key)` must identify that revision's added placement. Leave `workflow_id`, `deal_kind`, `market_id`, and `market_city` empty on these rows. Require at least one practice type, practice stage, client, or deal selector.
 
 The approval constraint checks the placements and their selectors together. Each addition needs at least one selector row. A common placement accepts none. All selectors in a row must match, and any matching row makes the addition appear once at its recorded position. A client or deal addition records its reason in the placement notes.
 
