@@ -6,6 +6,12 @@ import { join, resolve } from "node:path";
 import { createInterface } from "node:readline";
 import { fileURLToPath, URL } from "node:url";
 import { z } from "zod";
+import {
+	type DocChoice,
+	type DocModel,
+	docEffort,
+	docModel,
+} from "../src/doc-models.ts";
 
 export type LinkOutcome = (
 	| { kind: "answered"; answer: Record<string, unknown> }
@@ -26,6 +32,9 @@ export type ModelTask = {
 	allowTools: boolean;
 	chat?: { url: string; claimId: string; credential: string };
 	beforePrompt?: () => Promise<boolean>;
+	model?: DocChoice["model"];
+	effort?: DocChoice["effort"];
+	reportModels?: (models: DocModel[]) => void;
 };
 
 type Backend = {
@@ -38,6 +47,7 @@ type Backend = {
 	personalPlanMessage: string;
 	settingsMessage: string;
 	policyMessage: string;
+	models?: (binary: string) => Promise<DocModel[]>;
 };
 
 const docTools = [
@@ -162,6 +172,8 @@ async function runClaude(
 			"--system-prompt",
 			task.prompt,
 		);
+		if (task.model) args.push("--model", task.model);
+		if (task.effort) args.push("--effort", task.effort);
 	} else {
 		args.push("auth", "status");
 	}
@@ -202,12 +214,24 @@ const docMcpIssue =
 	"Doc could not connect to its tools. Check the engine connection, then rerun setup.";
 const mcpConnection = z.object({ name: z.string(), status: z.string() });
 const mcpConnections = z.array(mcpConnection);
+const claudeModels = z.array(
+	z.object({
+		value: z.string(),
+		displayName: z.string(),
+		supportedEffortLevels: z.array(z.string()).optional(),
+	}),
+);
 const controlReply = z.object({
 	type: z.literal("control_response"),
 	response: z.object({
 		request_id: z.string(),
 		subtype: z.string(),
-		response: z.object({ mcpServers: mcpConnections.optional() }).optional(),
+		response: z
+			.object({
+				mcpServers: mcpConnections.optional(),
+				models: z.unknown().optional(),
+			})
+			.optional(),
 	}),
 });
 
@@ -229,8 +253,20 @@ function gateClaudeChat(
 	const onLine = (line: string) => {
 		const response = controlReply.safeParse(readJson(line)).data?.response;
 		if (response?.request_id === "doc-init") {
-			if (response.subtype === "success") command("doc-mcp", "mcp_status");
-			else fail();
+			if (response.subtype === "success") {
+				const models = claudeModels.safeParse(response.response?.models).data;
+				if (models)
+					task.reportModels?.(
+						models.flatMap((model) =>
+							pickerModel(
+								model.value,
+								model.displayName,
+								model.supportedEffortLevels ?? [],
+							),
+						),
+					);
+				command("doc-mcp", "mcp_status");
+			} else fail();
 		}
 		if (response?.request_id !== "doc-mcp") return;
 		const status = response.response?.mcpServers?.find(
@@ -423,10 +459,18 @@ const personalChatGptPlan = z.enum([
 	"promax",
 ]);
 
-function codexPlan(
+function pickerModel(id: string, label: string, values: string[]): DocModel[] {
+	const efforts = docEffort.options.filter((effort) => values.includes(effort));
+	const model = docModel.safeParse({ id, label, efforts }).data;
+	return model ? [model] : [];
+}
+
+function codexRequest<T>(
 	binary: string,
 	env: NodeJS.ProcessEnv,
-): Promise<SignInStatus> {
+	request: { method: string; params: object },
+	schema: z.ZodType<T>,
+): Promise<T | undefined> {
 	return new Promise((resolve) => {
 		const child = execFile(
 			binary,
@@ -449,16 +493,9 @@ function codexPlan(
 		if (!child.stdout) return;
 		const lines = createInterface({ input: child.stdout });
 		lines.on("line", (line) => {
-			const response = codexAccount.safeParse(readJson(line)).data;
+			const response = schema.safeParse(readJson(line)).data;
 			if (!response) return;
-			const { account } = response.result;
-			resolve(
-				!account
-					? "signed_out"
-					: personalChatGptPlan.safeParse(account.planType).success
-						? "ready"
-						: "personal_plan_required",
-			);
+			resolve(response);
 			lines.close();
 			child.kill("SIGKILL");
 		});
@@ -476,13 +513,50 @@ function codexPlan(
 					JSON.stringify({ method: "initialized" }),
 					JSON.stringify({
 						id: 2,
-						method: "account/read",
-						params: { refreshToken: false },
+						...request,
 					}),
 					"",
 				].join("\n"),
 			);
 	});
+}
+
+const codexModels = z.object({
+	id: z.literal(2),
+	result: z.object({
+		data: z.array(
+			z.object({
+				model: z.string(),
+				displayName: z.string(),
+				supportedReasoningEfforts: z.array(
+					z.object({ reasoningEffort: z.string() }),
+				),
+			}),
+		),
+	}),
+});
+
+async function listCodexModels(binary: string) {
+	const response = await codexRequest(
+		binary,
+		codexEnvironment(),
+		{
+			method: "model/list",
+			params: { limit: 32, includeHidden: false },
+		},
+		codexModels,
+	);
+	return (
+		response?.result.data.flatMap((model) =>
+			pickerModel(
+				model.model,
+				model.displayName,
+				model.supportedReasoningEfforts.map(
+					({ reasoningEffort }) => reasoningEffort,
+				),
+			),
+		) ?? []
+	);
 }
 
 export async function checkCodexSignIn(
@@ -504,7 +578,21 @@ export async function checkCodexSignIn(
 	if (!status.ok) return undefined;
 	if (!lines.includes("Logged in using ChatGPT"))
 		return "personal_plan_required";
-	return codexPlan(binary, env);
+	const response = await codexRequest(
+		binary,
+		env,
+		{
+			method: "account/read",
+			params: { refreshToken: false },
+		},
+		codexAccount,
+	);
+	if (!response) return undefined;
+	const { account } = response.result;
+	if (!account) return "signed_out";
+	return personalChatGptPlan.safeParse(account.planType).success
+		? "ready"
+		: "personal_plan_required";
 }
 
 const codexMessage = z.object({
@@ -575,6 +663,9 @@ async function runCodex(binary: string, timeout: number, task: ModelTask) {
 		"-c",
 		`developer_instructions=${JSON.stringify(task.prompt)}`,
 	];
+	if (task.model) args.push("--model", task.model);
+	if (task.effort)
+		args.push("-c", `model_reasoning_effort=${JSON.stringify(task.effort)}`);
 	if (!task.allowTools)
 		args.push(
 			"--ignore-user-config",
@@ -631,6 +722,7 @@ export const backends = {
 			return status === "wrong_version" ? undefined : status;
 		},
 		run: runCodex,
+		models: listCodexModels,
 		personalPlanMessage: "Doc needs your own ChatGPT plan.",
 		settingsMessage:
 			"Codex could not check your settings. Fix or reset them, then rerun setup.",

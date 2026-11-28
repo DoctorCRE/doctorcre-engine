@@ -23,6 +23,7 @@ import {
 	type DocReadinessCode,
 	docLinkState,
 } from "./doc-link.ts";
+import type { DocProvider } from "./doc-models.ts";
 import { expireDocTurns } from "./doc-queue.ts";
 import { findDocRecords } from "./doc-reads.ts";
 import { failureKind } from "./failure.ts";
@@ -137,10 +138,12 @@ type Turn = Pick<
 	| "idempotency_key"
 > & {
 	state: "queued" | "working" | "failed" | "answered";
-	answered_by: "mac" | "backup" | null;
+	answered_by: DocProvider | "mac" | "backup" | null;
 	confirmation: JsonObject | null;
 	waiting_reason: string | null;
 	waiting_reason_code: DocReadinessCode | null;
+	waiting_provider: DocProvider | null;
+	waiting_resets_at: string | null;
 	failure_reason: string | null;
 	backend: DocLinkBackend | null;
 	draft_review: {
@@ -188,6 +191,8 @@ const turnFields = sql`t.id, to_jsonb(t.created_at) #>> '{}' as created_at, t.po
 		end) from ${turnLink} link
 	) end as waiting_reason,
 	case when ${queued} then (select readiness_code from ${turnLink} link) end as waiting_reason_code,
+	case when ${queued} then (select provider from ${turnLink} link) end as waiting_provider,
+	case when ${queued} then (select resets_at from ${turnLink} link where status = 'plan_limited') end as waiting_resets_at,
 	(select backend from ${turnLink} link) as backend,
 	(select answer -> 'result' from save_receipt where idempotency_key = t.confirmation_key) as confirmation,
 	case when t.context ->> 'kind' = 'reply_draft'

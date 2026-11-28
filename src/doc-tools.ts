@@ -52,6 +52,7 @@ export type DocClaimState = {
 	sources: Record<string, ClaimSource>;
 	returned_record?: true;
 	prompt_released?: true;
+	provider?: import("./doc-models.ts").DocProvider;
 	choices?: Source[];
 	failed?: true;
 };

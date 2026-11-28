@@ -4415,7 +4415,7 @@ create table doc_turn (
 	claim_until timestamptz,
 	claim_state jsonb,
 	answer jsonb check (jsonb_typeof(answer) = 'object'),
-	answered_by text not null default 'mac' constraint doc_turn_answered_by check (answered_by in ('mac', 'backup')),
+	answered_by text not null default 'claude' constraint doc_turn_answered_by check (answered_by in ('claude', 'codex', 'grok', 'gemini', 'backup')),
 	requeued_at timestamptz,
 	confirmation_key uuid unique references save_receipt (idempotency_key) deferrable initially deferred,
 	unique (conversation_id, position),
@@ -4490,6 +4490,47 @@ create policy doc_link_credential on doc_link for select to engine using (
 revoke all on doc_link from public, engine_reader;
 grant select, insert, delete on doc_link to engine;
 grant update (credential_hash, issued_at, last_seen_at, readiness, readiness_by_kind, backend) on doc_link to engine;
+
+create table doc_model_choice (
+	owner_user_id uuid primary key,
+	is_account_partner boolean generated always as (true) stored,
+	first_provider text not null check (first_provider in ('claude', 'codex', 'grok', 'gemini')),
+	first_model text check (first_model ~ '\S' and char_length(first_model) <= 100 and lower(btrim(first_model)) <> 'default'),
+	first_effort text check (first_effort in ('minimal', 'low', 'medium', 'high', 'xhigh', 'max')),
+	second_provider text check (second_provider in ('claude', 'codex', 'grok', 'gemini') and second_provider <> first_provider),
+	second_model text check (second_model ~ '\S' and char_length(second_model) <= 100 and lower(btrim(second_model)) <> 'default'),
+	second_effort text check (second_effort in ('minimal', 'low', 'medium', 'high', 'xhigh', 'max')),
+	updated_at timestamptz not null default now(),
+	check (second_provider is not null or num_nonnulls(second_model, second_effort) = 0),
+	foreign key (owner_user_id, is_account_partner) references app_user (id, is_account_partner)
+);
+
+create table doc_link_provider (
+	owner_user_id uuid not null references doc_link on delete cascade,
+	provider text not null check (provider in ('claude', 'codex', 'grok', 'gemini')),
+	readiness text check (readiness in ('ready', 'signed_out', 'plan_limited')),
+	mail_readiness text check (mail_readiness in ('ready', 'signed_out', 'plan_limited')),
+	resets_at timestamptz check (resets_at is null or readiness is not distinct from 'plan_limited'),
+	checked_at timestamptz not null default now(),
+	models jsonb not null check (jsonb_typeof(models) = 'array'),
+	primary key (owner_user_id, provider)
+);
+
+alter table doc_model_choice enable row level security;
+alter table doc_link_provider enable row level security;
+create policy doc_model_choice_owner on doc_model_choice to engine using (
+	owner_user_id = nullif(current_setting('engine.user_id', true), '')::uuid
+	and nullif(current_setting('engine.job', true), '') is null
+);
+create policy doc_link_provider_owner on doc_link_provider to engine using (
+	owner_user_id = nullif(current_setting('engine.user_id', true), '')::uuid
+	and nullif(current_setting('engine.job', true), '') is null
+);
+revoke all on doc_model_choice, doc_link_provider from public, engine_reader;
+grant select, insert on doc_model_choice to engine;
+grant update (first_provider, first_model, first_effort, second_provider, second_model, second_effort, updated_at) on doc_model_choice to engine;
+grant select, insert, delete on doc_link_provider to engine;
+grant update (readiness, mail_readiness, resets_at, checked_at, models) on doc_link_provider to engine;
 
 alter table reply_draft
 	add column confirmed_doc_turn_id uuid,

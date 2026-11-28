@@ -5,7 +5,12 @@ import { readOntologyCatalog } from "../../scripts/ontology-catalog.ts";
 import { copyTest, readSchema } from "../test-copy.ts";
 
 const { db, setup, cleanup } = copyTest();
-before(setup);
+before(async () => {
+	await setup();
+	const migration = await readSchema("add-doc-model-choice.sql");
+	await db.query(migration);
+	await db.query(migration);
+});
 after(cleanup);
 
 type Catalog = Awaited<ReturnType<typeof readOntologyCatalog>>;
@@ -92,6 +97,52 @@ async function assertActiveCoverage() {
 	assert.deepEqual(await coverageGaps(), []);
 }
 
+const modelChoiceReason = "Doc model choice (#1507)";
+
+async function provisionApprovalPartner() {
+	await db.query(`
+		set local search_path = next, pg_temp;
+		set local engine.job = 'publisher';
+		insert into party (id, kind, name) values ('eeeeeeee-0000-4000-8000-000000000001', 'person', 'Example Partner');
+		insert into app_user (id, slug) values ('eeeeeeee-0000-4000-8000-000000000001', 'joe');
+	`);
+}
+
+async function approveModelChoiceFixture() {
+	await provisionApprovalPartner();
+	await db.query("set local engine.job = ''");
+	const approval = await readSchema("approve-doc-model-choice.sql");
+	await db.query(approval);
+	await db.query(approval);
+	await db.query("set local search_path = pg_catalog");
+}
+
+test("the model choice migration can run twice and leaves the successor proposed", async () => {
+	const { rows } = await db.query(
+		`
+		select distinct r.status, l.active, l.published_at
+		from next.ontology_revision r cross join next.ontology_release l
+		where r.reason = $1 and l.key = 'doc-model-choice-1'
+	`,
+		[modelChoiceReason],
+	);
+	assert.deepEqual(rows, [
+		{ status: "proposed", active: false, published_at: null },
+	]);
+});
+
+test("the Publisher cannot approve the model choice successor", () =>
+	inCatalog(async () => {
+		await provisionApprovalPartner();
+		await assert.rejects(
+			db.query(await readSchema("approve-doc-model-choice.sql")),
+			{
+				code: "23514",
+				message: "A signed-in partner decides ontology proposals",
+			},
+		);
+	}));
+
 test("the first publication still matches its original catalog seed", () =>
 	inCatalog(async () => {
 		const migration = await readSchema("add-ontology.sql");
@@ -102,16 +153,16 @@ test("the first publication still matches its original catalog seed", () =>
 	}));
 
 test("the published inventory matches the installed catalog in both directions", () =>
-	inCatalog(assertActiveCoverage));
+	inCatalog(async () => {
+		await approveModelChoiceFixture();
+		await assertActiveCoverage();
+	}));
 
 test("an approved successor can cover a new column without changing the original release", () =>
 	inCatalog(async () => {
+		await approveModelChoiceFixture();
 		await db.query(`
 			set local search_path = next, pg_temp;
-			set local engine.job = 'publisher';
-			insert into party (id, kind, name) values ('eeeeeeee-0000-4000-8000-000000000001', 'person', 'Example Partner');
-			insert into app_user (id, slug) values ('eeeeeeee-0000-4000-8000-000000000001', 'joe');
-			set local engine.job = ''; set local engine.user_id = 'eeeeeeee-0000-4000-8000-000000000001';
 			alter table deal add column example_column text;
 			insert into ontology_item values ('attribute', 'column:next.deal:example_column');
 			insert into ontology_revision (kind, key, version, label, definition, effective_on)
@@ -124,10 +175,10 @@ test("an approved successor can cover a new column without changing the original
 			update ontology_revision set status = 'approved' where key = 'column:next.deal:example_column';
 			insert into ontology_release (key, effective_on) values ('successor', '2026-11-28');
 			insert into ontology_release_revision (release_key, kind, key, version)
-				select 'successor', kind, key, version from ontology_release_revision where release_key = 'open-deals-1';
+				select 'successor', kind, key, version from ontology_release_revision where release_key = 'doc-model-choice-1';
 			insert into ontology_release_revision (release_key, kind, key, version)
 				values ('successor', 'attribute', 'column:next.deal:example_column', 1);
-			update ontology_release set active = false where key = 'open-deals-1';
+			update ontology_release set active = false where key = 'doc-model-choice-1';
 			update ontology_release set active = true where key = 'successor';
 			set local search_path = pg_catalog;
 		`);
@@ -195,7 +246,7 @@ test("a partner approval and a complete release are required to replace the acti
 		await refuse(revise(3), "23514");
 		await db.query(revise(2));
 		await refuse(
-			"update ontology_revision set status = 'proposed' where version = 2",
+			"update ontology_revision set status = 'proposed' where key = 'open_deals' and version = 2",
 			"23514",
 		);
 		await db.query(`
@@ -205,14 +256,17 @@ test("a partner approval and a complete release are required to replace the acti
 				from ontology_metric where key = 'open_deals' and version = 1;
 			insert into ontology_source (kind, key, version, source_kind, reference)
 				values ('metric', 'open_deals', 2, 'read', 'open_deals.v1');
-			update ontology_revision set status = 'proposed' where version = 2;
+			update ontology_revision set status = 'proposed' where key = 'open_deals' and version = 2;
 			insert into ontology_release (key, effective_on) values ('example-release', '2026-11-28');
 		`);
 		const approve =
-			"update ontology_revision set status = 'approved' where version = 2";
+			"update ontology_revision set status = 'approved' where key = 'open_deals' and version = 2";
 		const pin = `insert into ontology_release_revision (release_key, kind, key, version)
 			values ('example-release', 'metric', 'open_deals', 2)`;
-		await refuse("delete from ontology_source where version = 2", "23514");
+		await refuse(
+			"delete from ontology_source where key = 'open_deals' and version = 2",
+			"23514",
+		);
 		await refuse(pin, "23503");
 		await refuse(approve, "23514");
 		await db.query(`

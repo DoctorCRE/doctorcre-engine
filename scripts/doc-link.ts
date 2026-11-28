@@ -8,11 +8,12 @@ import {
 	judgmentClaimSchema,
 	judgmentTask,
 } from "../src/doc-judgment-prompt.ts";
-import type {
-	DocLinkReadiness,
-	DocWorkKind,
-	DocWorkReadiness,
-} from "../src/doc-link.ts";
+import type { DocLinkReadiness, DocWorkKind } from "../src/doc-link.ts";
+import {
+	type DocModel,
+	type DocProviderReport,
+	docChoice,
+} from "../src/doc-models.ts";
 import { macDocPrompt } from "../src/doc-prompt.ts";
 import {
 	backends,
@@ -74,6 +75,7 @@ const claimSchema = z.discriminatedUnion("kind", [
 		kind: z.literal("turn"),
 		claim_id: z.uuid(),
 		claim_until: z.iso.datetime({ offset: true }),
+		run_with: docChoice.optional(),
 		turn: z.object({ question: z.string(), context: z.json().nullable() }),
 		history: z
 			.array(z.object({ question: z.string(), answer: z.json() }))
@@ -86,6 +88,7 @@ type ReadinessCheck = {
 	status: DocLinkReadiness | null;
 	reason?: string;
 	checkAt: number;
+	resetsAt?: number | undefined;
 };
 const retryReadinessAfter = 30_000;
 const checkReadyEvery = 300_000;
@@ -267,32 +270,14 @@ async function connectsToDocMcp(
 	}
 }
 
-export async function runDocLink(
+function linkBackend(
 	config: Config,
-	{
-		fetch,
-		now,
-		wait,
-		managedSettings,
-		managedCodexPolicy,
-		codexCatalog,
-	}: LinkRuntime = {
-		fetch: globalThis.fetch,
-		now: Date.now,
-		wait: () => delay(pollEvery),
-		managedSettings: macManagedSettingsPaths(),
-		managedCodexPolicy: macCodexPolicyPaths(),
-	},
+	{ backend: name, binary }: RegisteredBackend,
+	{ now, managedSettings, managedCodexPolicy, codexCatalog }: LinkRuntime,
 ) {
-	const registrations = configuredBackends(config);
-	const selected =
-		"default_backend" in config
-			? registrations.find(({ backend }) => backend === config.default_backend)
-			: registrations[0];
-	if (!selected) throw new Error("Choose a registered Doc link backend.");
-	const { backend: name, binary } = selected;
 	const backend = backends[name];
 	let policyError: string | undefined;
+	let models: DocModel[] = [];
 	async function mailAllowed() {
 		if (allowMailTools) return true;
 		let error: string | undefined;
@@ -352,6 +337,7 @@ export async function runDocLink(
 			remember(kind, {
 				status: "plan_limited",
 				reason: "The plan is at its usage limit.",
+				resetsAt: outcome.resetsAt,
 				checkAt:
 					outcome.resetsAt && outcome.resetsAt * 1_000 > now()
 						? outcome.resetsAt * 1_000
@@ -360,10 +346,17 @@ export async function runDocLink(
 	}
 	async function probe(kind: DocWorkKind) {
 		if (!(await verifyPlan(kind))) return;
+		if (kind === "chat" && "models" in backend)
+			models = await backend.models(binary);
 		const input = '{"readiness":true}';
 		const task =
 			kind === "chat"
-				? chatTask(config, "readiness", input, probePrompt)
+				? {
+						...chatTask(config, "readiness", input, probePrompt),
+						reportModels: (reported: DocModel[]) => {
+							models = reported.slice(0, 32);
+						},
+					}
 				: {
 						allowTools: allowMailTools,
 						prompt: probePrompt,
@@ -385,8 +378,8 @@ export async function runDocLink(
 					: outcome,
 			);
 	}
-	for (; ; await wait()) {
-		const mailPolicy = await mailAllowed();
+	async function refresh(mail: boolean) {
+		const mailPolicy = mail && (await mailAllowed());
 		if (!mailPolicy) checks.mail = { status: null, checkAt: 0 };
 		await Promise.all(
 			kinds
@@ -396,18 +389,81 @@ export async function runDocLink(
 				)
 				.map(probe),
 		);
-		const readiness: DocWorkReadiness = {
-			chat: checks.chat.status,
-			mail: checks.mail.status,
+	}
+
+	function report(): DocProviderReport {
+		const { resetsAt } = checks.chat;
+		return {
+			provider: name,
+			readiness: checks.chat.status,
+			mail_readiness: checks.mail.status,
+			resets_at: resetsAt ? new Date(resetsAt * 1_000).toISOString() : null,
+			models,
 		};
+	}
+
+	return {
+		name,
+		refresh,
+		report,
+		mailAllowed,
+		verifyPlan,
+		rememberBlocker,
+		checks,
+		run: (timeout: number, task: ModelTask) =>
+			backend.run(binary, timeout, task),
+	};
+}
+
+export async function runDocLink(
+	config: Config,
+	runtime: LinkRuntime = {
+		fetch: globalThis.fetch,
+		now: Date.now,
+		wait: () => delay(pollEvery),
+		managedSettings: macManagedSettingsPaths(),
+		managedCodexPolicy: macCodexPolicyPaths(),
+	},
+) {
+	const registrations = configuredBackends(config);
+	const selected =
+		"default_backend" in config
+			? registrations.find(({ backend }) => backend === config.default_backend)
+			: registrations[0];
+	if (!selected) throw new Error("Choose a registered Doc link backend.");
+	const { fetch, now, wait } = runtime;
+	const drivers = registrations.map((registration) =>
+		linkBackend(config, registration, runtime),
+	);
+	const mailDriver = drivers.find(({ name }) => name === selected.backend);
+	if (!mailDriver) throw new Error("Choose a registered Doc link backend.");
+	for (; ; await wait()) {
+		await Promise.all(
+			drivers.map((driver) => driver.refresh(driver === mailDriver)),
+		);
+		const mail = mailDriver.report();
 		const headers = new Headers({
-			"Doc-Link-Backend": name,
-			"Doc-Link-Work-Readiness": JSON.stringify(readiness),
+			"Content-Type": "application/json",
+			"Doc-Link-Backend": mailDriver.name,
+			"Doc-Link-Work-Readiness": JSON.stringify({
+				chat: mail.readiness,
+				mail: mail.mail_readiness,
+			}),
 		});
-		if (readiness.chat) headers.set("Doc-Link-Readiness", readiness.chat);
-		if (readiness.mail === "ready")
+		if (mail.readiness) headers.set("Doc-Link-Readiness", mail.readiness);
+		if (mail.mail_readiness === "ready")
 			headers.set("Doc-Link-Work", "judgment, email_split, introduction");
-		const poll = await postDocLink(config, "claim", { headers }, fetch);
+		const poll = await postDocLink(
+			config,
+			"claim",
+			{
+				headers,
+				body: JSON.stringify({
+					providers: drivers.map((driver) => driver.report()),
+				}),
+			},
+			fetch,
+		);
 		if (poll?.status === 401) return;
 		if (poll?.status !== 200) continue;
 
@@ -417,16 +473,24 @@ export async function runDocLink(
 		if (!claim) continue;
 		const chat = claim.kind === "turn";
 		const kind = chat ? "chat" : "mail";
-		if (readiness[kind] !== "ready" || (!chat && !(await mailAllowed())))
+		const runWith = chat ? claim.run_with : undefined;
+		const driver = runWith
+			? drivers.find(({ name }) => name === runWith.provider)
+			: mailDriver;
+		if (
+			driver?.checks[kind].status !== "ready" ||
+			(!chat && !(await driver.mailAllowed()))
+		)
 			continue;
-		if (!(await verifyPlan(kind)) || (!chat && !(await mailAllowed())))
+		const verified = await driver.verifyPlan(kind);
+		if ((!runWith && !verified) || (!chat && !(await driver.mailAllowed())))
 			continue;
 		const expires = Date.parse(claim.claim_until);
 		const timeout = Math.min(45_000, expires - 15_000 - now());
 		if (!(timeout > 0)) continue;
 
 		const heartbeat = setInterval(async () => {
-			if (chat || (await mailAllowed()))
+			if (chat || (await driver.mailAllowed()))
 				void postDocLink(config, "claim", {}, fetch);
 		}, 10_000);
 		const task: ModelTask = chat
@@ -439,7 +503,7 @@ export async function runDocLink(
 		if (task.chat)
 			task.beforePrompt = async () => {
 				if (
-					name === "codex" &&
+					driver.name === "codex" &&
 					task.chat &&
 					!(await connectsToDocMcp(task.chat, fetch))
 				)
@@ -455,13 +519,23 @@ export async function runDocLink(
 				);
 				return begun?.status === 204;
 			};
-		let outcome = await backend
-			.run(binary, timeout, task)
-			.finally(() => clearInterval(heartbeat));
-		rememberBlocker(kind, outcome);
+		if (runWith) {
+			task.model = runWith.model;
+			task.effort = runWith.effort;
+		}
+		const execute = async (): Promise<LinkOutcome> => {
+			if (!verified)
+				return driver.checks[kind].status === "signed_out"
+					? { kind: "signed_out" }
+					: { kind: "startup_failed" };
+			return driver.run(timeout, task);
+		};
+		let outcome = await execute().finally(() => clearInterval(heartbeat));
+		driver.rememberBlocker(kind, outcome);
 		const { claim_id } = claim;
 		while (now() < expires) {
 			const { kind } = outcome;
+			const attribution = runWith ? { provider: runWith.provider } : {};
 			const completion =
 				claim.kind !== "turn"
 					? {
@@ -473,8 +547,16 @@ export async function runDocLink(
 									: { kind },
 						}
 					: kind === "answered"
-						? { claim_id, kind, answer: outcome.answer }
-						: { claim_id, kind };
+						? { claim_id, kind, answer: outcome.answer, ...attribution }
+						: {
+								claim_id,
+								kind,
+								...attribution,
+								...(runWith &&
+									kind === "plan_limited" && {
+										resets_at: driver.report().resets_at,
+									}),
+							};
 			const result = await postDocLink(
 				config,
 				"result",

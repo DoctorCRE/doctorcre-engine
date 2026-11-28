@@ -58,7 +58,15 @@ if (args.includes("--input-format")) {
 									},
 								],
 							}
-						: {},
+						: {
+								models: [
+									{
+										value: "example-claude",
+										displayName: "Example Claude",
+										supportedEffortLevels: ["medium"],
+									},
+								],
+							},
 			},
 		});
 	}

@@ -79,7 +79,7 @@ async function json(response: Response) {
 
 before(async () => {
 	await setup();
-	await db.query("drop table next.doc_link");
+	await db.query("drop table next.doc_link cascade");
 	await db.query(await readSchema("partner-auth.sql"));
 	await db.query(`begin;
 		select set_config('engine.job', 'old_system', true);

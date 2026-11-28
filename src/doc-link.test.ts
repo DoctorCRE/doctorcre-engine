@@ -1,9 +1,11 @@
 import assert from "node:assert/strict";
 import { createHash, createHmac, randomBytes, randomUUID } from "node:crypto";
 import { type TestContext, test } from "node:test";
+import { z } from "zod";
 import { runDocLink } from "../scripts/doc-link.ts";
 import { backends } from "../scripts/doc-link-backends.ts";
 import { docLinkOwnerTransaction } from "./doc-link.ts";
+import type { DocProviderReport } from "./doc-models.ts";
 import { claimDocWork } from "./doc-queue.ts";
 import { withPartnerAuth } from "./partner-auth.ts";
 import { isArguments } from "./save-door.ts";
@@ -98,7 +100,7 @@ async function exerciseDocLink(
 			as $$ select timestamptz '${databaseTime}' $$`);
 		await db.query(`create role ${reader} login in role engine_reader;
 			create role ${writer} login in role engine;`);
-		await db.query("drop table next.doc_link");
+		await db.query("drop table next.doc_link cascade");
 		await db.query(await readSchema("partner-auth.sql"));
 		const first = await signIn("joe", appUserId);
 		const second = await signIn("dell", otherUserId);
@@ -145,13 +147,19 @@ async function exerciseDocLink(
 					"connected" in status &&
 					"status" in status &&
 					"readiness_code" in status &&
-					"backend" in status,
+					"backend" in status &&
+					"choice" in status &&
+					"providers" in status,
 			);
 			assert.deepEqual(Object.keys(status).sort(), [
 				"backend",
+				"choice",
 				"connected",
 				"issued_at",
+				"provider",
+				"providers",
 				"readiness_code",
+				"resets_at",
 				"status",
 			]);
 			return status;
@@ -171,12 +179,16 @@ async function exerciseDocLink(
 		const readinessMigration = await readSchema(
 			"add-doc-link-readiness-by-kind.sql",
 		);
+		const restoreProviderLink = () =>
+			db.query(`alter table next.doc_link_provider
+			add foreign key (owner_user_id) references next.doc_link on delete cascade`);
 		const { credential, status } = await (async () => {
 			if (scenario !== "journey") {
 				await db.query(await readSchema("add-doc-link.sql"));
 				await db.query(await readSchema("add-doc-link-readiness.sql"));
 				await db.query(await readSchema("add-doc-link-backend.sql"));
 				await db.query(readinessMigration);
+				await restoreProviderLink();
 				const credential = randomBytes(32).toString("base64url");
 				const hash = createHash("sha256").update(credential).digest("hex");
 				await db.query(
@@ -213,6 +225,7 @@ async function exerciseDocLink(
 			await db.query(await readSchema("add-doc-link-backend.sql"));
 			await db.query(readinessMigration);
 			await db.query(readinessMigration);
+			await restoreProviderLink();
 
 			assert.equal((await send({})).status, 401);
 			assert.equal((await send(first, "POST")).status, 403);
@@ -236,6 +249,13 @@ async function exerciseDocLink(
 				status: "not_set_up",
 				readiness_code: "doc_not_set_up",
 				backend: null,
+				provider: null,
+				providers: [],
+				resets_at: null,
+				choice: {
+					first: { provider: "claude", model: null, effort: null },
+					second: null,
+				},
 			});
 			const credential = await issue(first);
 			assert.equal((await presence(first)).status, "mac_off");
@@ -382,6 +402,13 @@ async function exerciseDocLink(
 				status: "not_set_up",
 				readiness_code: "doc_not_set_up",
 				backend: null,
+				provider: null,
+				providers: [],
+				resets_at: null,
+				choice: {
+					first: { provider: "claude", model: null, effort: null },
+					second: null,
+				},
 			});
 			assert.equal(
 				(await poll(credential, { "Doc-Link-Backend": "unknown" })).status,
@@ -405,6 +432,7 @@ async function exerciseDocLink(
 					status: readiness,
 					readiness_code: code,
 					backend,
+					provider: backend,
 				});
 			}
 			await db.query(
@@ -418,12 +446,293 @@ async function exerciseDocLink(
 				status: "mac_off",
 				readiness_code: "doc_mac_off",
 				backend: "claude",
+				provider: "claude",
 			});
 			assert.equal(
 				(await poll(credential, { "Doc-Link-Readiness": "ready" })).status,
 				204,
 			);
-			assert.deepEqual(await presence(first), { ...status, backend: "claude" });
+			assert.deepEqual(await presence(first), {
+				...status,
+				backend: "claude",
+				provider: "claude",
+			});
+
+			await t.test(
+				"saved chat choices select and credit the next claim, including plan fallback",
+				async () => {
+					const model = {
+						id: "example-codex",
+						label: "Example Codex",
+						efforts: ["high"],
+					} as const;
+					const providers: DocProviderReport[] = [
+						{
+							provider: "codex",
+							readiness: "ready",
+							mail_readiness: "ready",
+							resets_at: null,
+							models: [{ ...model, efforts: [...model.efforts] }],
+						},
+						{
+							provider: "claude",
+							readiness: "ready",
+							resets_at: null,
+							models: [],
+						},
+					];
+					const report = (list: DocProviderReport[] = providers) =>
+						request(`${engineOrigin}${linkPath}/claim`, {
+							method: "POST",
+							headers: {
+								...bearer,
+								"Doc-Link-Prompt-Boundary": "1",
+								"Doc-Link-Backend": "codex",
+								"Content-Type": "application/json",
+							},
+							body: JSON.stringify({ providers: list }),
+						});
+					const chosen = {
+						first: { provider: "codex", model: model.id, effort: "high" },
+						second: { provider: "claude", model: null, effort: null },
+					};
+					const save = (
+						choice: {
+							first: {
+								provider: string;
+								model: string | null;
+								effort: string | null;
+							};
+							second: typeof chosen.second;
+						},
+						headers: Record<string, string> = { ...first, ...proof },
+					) =>
+						request(`${appOrigin}${linkPath}/choice`, {
+							method: "POST",
+							headers: { ...headers, "Content-Type": "application/json" },
+							body: JSON.stringify({
+								idempotency_key: randomUUID(),
+								...choice,
+							}),
+						});
+					assert.equal((await report()).status, 204);
+					assert.equal((await save(chosen, first)).status, 403);
+					assert.equal(
+						(
+							await save({
+								...chosen,
+								first: { ...chosen.first, model: "unknown" },
+							})
+						).status,
+						422,
+					);
+					const saved = await save(chosen);
+					assert.equal(saved.status, 200);
+					assert.deepEqual(await saved.json(), { choice: chosen });
+					assert.deepEqual((await presence(first)).choice, chosen);
+					assert.deepEqual((await presence(second)).providers, []);
+
+					const ask = (question: {
+						question: string;
+						idempotency_key: string;
+						conversation_id?: string;
+					}) =>
+						request(`${appOrigin}/api/engine/doc/turns`, {
+							method: "POST",
+							headers: {
+								...first,
+								...proof,
+								"Content-Type": "application/json",
+							},
+							body: JSON.stringify(question),
+						});
+					const asked = await ask({
+						question: "How should I prepare?",
+						idempotency_key: randomUUID(),
+					});
+					assert.equal(asked.status, 202);
+					const { conversation_id, turn } = z
+						.object({
+							conversation_id: z.uuid(),
+							turn: z.object({ id: z.uuid() }),
+						})
+						.parse(await asked.json());
+					const claim = async (list?: DocProviderReport[]) => {
+						const response = await report(list);
+						assert.equal(response.status, 200);
+						return z
+							.object({
+								claim_id: z.uuid(),
+								choice: z.unknown(),
+								run_with: z.unknown(),
+								turn: z.object({ id: z.uuid() }),
+							})
+							.parse(await response.json());
+					};
+					const initial = await claim();
+					assert.deepEqual(initial.choice, chosen);
+					assert.deepEqual(initial.run_with, chosen.first);
+					assert.equal(
+						(
+							await result(bearer, engineOrigin, {
+								...completion,
+								claim_id: initial.claim_id,
+								provider: "claude",
+							})
+						).status,
+						422,
+					);
+					const reset = "2100-01-01T00:05:00+00:00";
+					assert.equal(
+						(
+							await result(bearer, engineOrigin, {
+								claim_id: initial.claim_id,
+								kind: "plan_limited",
+								provider: "codex",
+								resets_at: reset,
+							})
+						).status,
+						204,
+					);
+					const reported = (await presence(first)).providers;
+					assert.ok(Array.isArray(reported));
+					assert.equal(
+						reported.find((entry) => entry.provider === "codex")?.resets_at,
+						reset,
+					);
+					const fallback = await claim(
+						providers.map((provider) =>
+							provider.provider === "codex"
+								? { ...provider, readiness: "plan_limited", resets_at: reset }
+								: provider,
+						),
+					);
+					assert.notEqual(fallback.claim_id, initial.claim_id);
+					assert.equal(fallback.turn.id, turn.id);
+					assert.deepEqual(fallback.run_with, chosen.second);
+					assert.equal(
+						(
+							await result(bearer, engineOrigin, {
+								...completion,
+								claim_id: fallback.claim_id,
+								provider: "claude",
+							})
+						).status,
+						204,
+					);
+					const detail = await request(
+						`${appOrigin}/api/engine/doc/conversations/${conversation_id}`,
+						{ headers: first },
+					);
+					assert.equal(detail.status, 200);
+					const parsed = z
+						.object({ turns: z.array(z.object({ answered_by: z.string() })) })
+						.parse(await detail.json());
+					assert.equal(parsed.turns[0]?.answered_by, "claude");
+
+					const nextQuestion = {
+						conversation_id,
+						question: "What should I do next?",
+						idempotency_key: randomUUID(),
+					};
+					const askNext = () => ask(nextQuestion);
+					assert.equal((await askNext()).status, 202);
+					const next = await claim();
+					assert.deepEqual(next.run_with, chosen.first);
+					assert.equal(
+						(
+							await result(bearer, engineOrigin, {
+								claim_id: next.claim_id,
+								kind: "started",
+							})
+						).status,
+						204,
+					);
+					assert.equal(
+						(
+							await result(bearer, engineOrigin, {
+								claim_id: next.claim_id,
+								kind: "signed_out",
+								provider: "codex",
+							})
+						).status,
+						204,
+					);
+					const signedOut = providers.map((provider) =>
+						provider.provider === "codex"
+							? { ...provider, readiness: "signed_out" as const }
+							: provider,
+					);
+					assert.equal((await report(signedOut)).status, 204);
+					const failed = await request(
+						`${appOrigin}/api/engine/doc/conversations/${conversation_id}`,
+						{ headers: first },
+					);
+					const state = z
+						.object({ turns: z.array(z.object({ state: z.string() })) })
+						.parse(await failed.json());
+					assert.equal(state.turns.at(-1)?.state, "failed");
+					assert.equal((await askNext()).status, 202);
+					const retry = await claim(signedOut);
+					assert.notEqual(retry.claim_id, next.claim_id);
+					assert.equal(retry.turn.id, next.turn.id);
+					assert.deepEqual(retry.run_with, chosen.second);
+					assert.equal(
+						(
+							await result(bearer, engineOrigin, {
+								...completion,
+								claim_id: next.claim_id,
+								provider: "codex",
+							})
+						).status,
+						404,
+					);
+
+					assert.equal(
+						(
+							await result(bearer, engineOrigin, {
+								...completion,
+								claim_id: retry.claim_id,
+								provider: "claude",
+							})
+						).status,
+						204,
+					);
+					assert.equal(
+						(
+							await ask({
+								conversation_id,
+								question: "Is there anything else?",
+								idempotency_key: randomUUID(),
+							})
+						).status,
+						202,
+					);
+					const recovered = await claim();
+					assert.deepEqual(recovered.run_with, chosen.first);
+					assert.equal(
+						(
+							await result(bearer, engineOrigin, {
+								...completion,
+								claim_id: recovered.claim_id,
+								provider: "codex",
+							})
+						).status,
+						204,
+					);
+					const history = await request(
+						`${appOrigin}/api/engine/doc/conversations/${conversation_id}`,
+						{ headers: first },
+					);
+					const credits = z
+						.object({ turns: z.array(z.object({ answered_by: z.string() })) })
+						.parse(await history.json());
+					assert.deepEqual(
+						credits.turns.map(({ answered_by }) => answered_by),
+						["claude", "claude", "codex"],
+					);
+				},
+			);
 
 			return { credential, status };
 		})();
@@ -1036,7 +1345,11 @@ async function exerciseDocLink(
 			204,
 		);
 		assert.equal((await poll(otherCredential)).status, 401);
-		assert.deepEqual(await presence(first), { ...status, backend: "claude" });
+		assert.deepEqual(await presence(first), {
+			...status,
+			backend: "claude",
+			provider: "claude",
+		});
 
 		async function queueLinkRequests<First, Second>(
 			startFirst: () => Promise<First>,
@@ -1089,6 +1402,13 @@ async function exerciseDocLink(
 			status: "not_set_up",
 			readiness_code: "doc_not_set_up",
 			backend: null,
+			provider: null,
+			providers: [],
+			resets_at: null,
+			choice: {
+				first: { provider: "claude", model: null, effort: null },
+				second: null,
+			},
 		});
 
 		await runSubtest(
