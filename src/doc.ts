@@ -23,7 +23,7 @@ import {
 	type DocReadinessCode,
 	docLinkState,
 } from "./doc-link.ts";
-import { expireReleasedDocTurns } from "./doc-queue.ts";
+import { expireDocTurns } from "./doc-queue.ts";
 import { findDocRecords } from "./doc-reads.ts";
 import { failureKind } from "./failure.ts";
 import { nextTransaction } from "./next-connection.ts";
@@ -171,12 +171,12 @@ const conversations = sql`
 	cross join lateral (${latestTurn(sql`c.id`)}) latest
 	where c.owner_user_id = ${ACTING_USER}`;
 
-const queued = sql`(t.state = 'queued' or t.claim_until <= statement_timestamp())`;
+const queued = sql`t.state = 'queued'`;
 
 const turnLink = docLinkState(sql<string>`t.owner_user_id`);
 const turnFields = sql`t.id, to_jsonb(t.created_at) #>> '{}' as created_at, t.position, t.question, t.context, t.answer, t.idempotency_key,
 	case when t.state = 'answered' then coalesce(to_jsonb(t) ->> 'answered_by', 'mac') end as answered_by,
-	case when ${queued} then 'queued' else t.state end as state,
+	t.state,
 	case when t.state = 'failed' then 'Doc lost this turn; ask again' end as failure_reason,
 	case when ${queued} then (
 		select coalesce(reason, case status
@@ -358,7 +358,7 @@ function transact<T>(
 	if (!writer) return reject(503, "database_unavailable");
 	return nextTransaction(writer.connectionString, "save", async (tx) => {
 		await stampNextSave(tx, { user: c.get("partner").slug });
-		await expireReleasedDocTurns(tx, ACTING_USER);
+		await expireDocTurns(tx, ACTING_USER);
 		return action(tx);
 	});
 }

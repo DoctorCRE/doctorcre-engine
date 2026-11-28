@@ -672,15 +672,17 @@ async function exerciseDocLink(
 						assert.equal((await request).status, 204);
 					},
 				);
-				const reclaimed = await fetchClaim(capable);
-				assert.equal(reclaimed.work.kind, "turn");
-				assert.notEqual(reclaimed.claim_id, turn.claim_id);
-				await db.query(
-					"update next.doc_turn set state = 'failed', claim_id = null, claim_until = null, claim_state = null where claim_id = $1",
-					[reclaimed.claim_id],
-				);
-
 				const filing = await fetchClaim(capable);
+				assert.equal(filing.work.kind, "email_filing");
+				assert.deepEqual(
+					(
+						await db.query(
+							"select state, claim_id from next.doc_turn where owner_user_id = $1",
+							[appUserId],
+						)
+					).rows,
+					[{ state: "failed", claim_id: null }],
+				);
 				assert.deepEqual(filing.work.destinations, [deal]);
 				const fact = {
 					destination: deal,
