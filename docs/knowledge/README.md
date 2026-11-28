@@ -1,5 +1,7 @@
 # Industry and company knowledge
 
+See [Follow a record](../database/follow-a-record.md) for a client-to-knowledge example.
+
 The partners need one deal workflow they can use for every client. The deal page shows the common to-dos for the deal, any additions that apply to this practice, and the source and date behind the numbers they use. Ask Doc reads the same approved material. A partner can review and release a copy for the client.
 
 This is the proposed drawing for [#1519](https://github.com/DoctorCRE/doctorcre-engine/issues/1519). Build starts after the owner approves it and settles the [questions](questions.md). The first use is the existing deal workflow, with rules of thumb, market observations, and lender program terms attached to its to-dos. A lesson can help explain a choice. An approved rule takes its own revision and approval.
