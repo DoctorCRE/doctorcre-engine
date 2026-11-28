@@ -1,5 +1,7 @@
 # Database drawings
 
+Follow a made-up client through a deal and its knowledge in [Follow a record](follow-a-record.md).
+
 Each overview drawing shows an area and its links to areas listed later, so every connected pair appears once. The number on each line counts foreign keys. Each area page shows connections in small drawings and lists their exact tables and columns below.
 
 <!-- Begin master drawing -->
