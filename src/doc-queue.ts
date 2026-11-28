@@ -108,6 +108,20 @@ export function macRunner(asked: ReadonlySet<string>): MacRunner {
 	return `${macPrefix}${suffix || "judgment"}`;
 }
 
+export async function expireReleasedDocTurns(
+	tx: Transaction<DB>,
+	owner: string | RawBuilder<string>,
+) {
+	await tx
+		.updateTable("doc_turn")
+		.set({ state: "failed", ...clearClaim })
+		.where("owner_user_id", "=", owner)
+		.where("state", "=", "working")
+		.where(released)
+		.where(sql<boolean>`not ${unexpired}`)
+		.execute();
+}
+
 export async function claimDocWork(
 	tx: Transaction<DB>,
 	owner: string,
@@ -117,14 +131,7 @@ export async function claimDocWork(
 	await sql`select pg_advisory_xact_lock(hashtextextended(${`doc queue ${owner}`}, 0))`.execute(
 		tx,
 	);
-	await tx
-		.updateTable("doc_turn")
-		.set({ state: "failed", ...clearClaim })
-		.where("owner_user_id", "=", owner)
-		.where("state", "=", "working")
-		.where(released)
-		.where(sql<boolean>`not ${unexpired}`)
-		.execute();
+	await expireReleasedDocTurns(tx, owner);
 	const eligible = (queuedAt: RawBuilder<unknown>, kind: DocWorkKind) =>
 		runner === "backup" || runner === "backup_mail"
 			? sql`${queuedAt} <= statement_timestamp() - interval '2 minutes'
@@ -460,7 +467,7 @@ type DocResult = { claim_id: string } & (
 				| "startup_failed"
 				| "signed_out"
 				| "plan_limited"
-				| "queued";
+				| "unaccepted";
 	  }
 );
 
@@ -516,11 +523,13 @@ export async function finishDocTurn(
 		.updateTable("doc_turn")
 		.set({
 			state:
-				blocked || kind === "queued"
-					? turn.claim_state.prompt_released
-						? "failed"
-						: "queued"
-					: kind,
+				kind === "unaccepted"
+					? "queued"
+					: blocked
+						? turn.claim_state.prompt_released
+							? "failed"
+							: "queued"
+						: kind,
 			...clearClaim,
 			answer,
 			...(kind === "answered" &&

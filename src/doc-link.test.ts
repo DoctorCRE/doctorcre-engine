@@ -119,6 +119,7 @@ test("Doc link migration, private credentials and Mac polling", {
 				method: "POST",
 				headers: {
 					Authorization: `Bearer ${credential}`,
+					"Doc-Link-Prompt-Boundary": "1",
 					...headers,
 				},
 			});
@@ -283,7 +284,11 @@ test("Doc link migration, private credentials and Mac polling", {
 		) =>
 			request(`${origin}${linkPath}/result`, {
 				method: "POST",
-				headers: { "Content-Type": "application/json", ...headers },
+				headers: {
+					"Content-Type": "application/json",
+					"Doc-Link-Prompt-Boundary": "1",
+					...headers,
+				},
 				body: JSON.stringify(payload),
 			});
 		const bearer = { Authorization: `Bearer ${credential}` };

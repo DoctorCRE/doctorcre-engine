@@ -215,6 +215,7 @@ export function postDocLink(
 ) {
 	const headers = new Headers(init.headers);
 	headers.set("Authorization", `Bearer ${config.credential}`);
+	headers.set("Doc-Link-Prompt-Boundary", "1");
 	return fetch(new URL(`/api/engine/doc/link/${path}`, config.engine), {
 		...init,
 		method: "POST",
