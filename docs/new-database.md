@@ -1847,7 +1847,13 @@ The owner copy accepts an approved offline inventory and preserves the original 
 
 ### Doc skill sessions
 
-A button on a deal or lead starts a Doc session for one record and one skill, as [Doc](screens/doc.md#start-doc-from-a-button) describes. A typed list in engine code names each skill, `client_website`, `requirement_email`, `compare_lois` and `lead_outreach`, with its record kind, its chat title and the skill Doc runs. A session is a [Doc conversation](#doc-conversations-and-turns) tied to its record and skill, so the button reopens the same chat. The deal and lead reads give each skill's state: not started, working, waiting on the partner, or done on a date. A finished job or a question from Doc sends one update and one phone push through Updates. A file dropped in the session goes through the existing upload door to the record's documents, and Doc reads its extracted text. Not decided: the storage that ties a conversation to its record and skill, and what the other partner sees, since a Doc conversation is private to its owner.
+A button on a deal or lead opens a private Doc conversation for the signed-in partner, exact record and skill. A deal accepts `client_website`, `requirement_email` or `compare_lois`. A lead accepts `lead_outreach`. The other partner sees a filed result through the record's ordinary access rules.
+
+`GET /api/engine/doc/skill-sessions/{kind}/{id}/{skill}` reads the current partner's session for the exact next-schema record ID. `POST` at the same path takes `{ idempotency_key, rerun? }`. It starts the skill if needed, or reopens its chat. Set `rerun` to true with a new key to queue another turn in that chat. Replaying the key does not queue another turn.
+
+Both requests return `{ skill, title, record: { ref: { kind, id }, label, href }, conversation_id, state, completed_at }`. The session state is `not_started`, `working`, `waiting_on_you` or `done`. A queued or claimed turn shows `working`. A question or pending approval shows `waiting_on_you`. Only a verified result on the current turn shows `done` and its completion time. Claims and follow-ups in the chat carry the exact record and skill.
+
+[The skill-session migration](../schema/add-doc-skill-sessions.sql) binds each session to its owner's conversation and record. The record detail and verified result wiring follow the related slices in [Doc skills](doc-skills/README.md).
 
 ### Send a new email from Doc
 
