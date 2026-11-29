@@ -139,6 +139,14 @@ When a turn is queued or requeued, or a mail judgment job is created, the engine
 
 Only work whose cause is the clock keeps a clock: the `day` notice at midnight Central, claim expiry, the backup's grace period, the credit retry above, nightly and weekly jobs, the page clocks kept until every writer notifies, and the old system's `launchd` jobs that have no event to wait on. The build units name each one.
 
+## Rollout
+
+The first Durable Object migration only adds the class. The owner approves the exact head SHA before it merges. The deploy workflow compares migrations with the last successful deploy on main, so a failed run leaves migration changes pending. For a migration change, the workflow runs `wrangler deploy` on staging and waits for `/health` to report the deployed version before it deploys and checks production.
+
+If Foreman cannot confirm the deploy, it compares the production and staging migration lists in each commit through the target merge with the last successful deploy on main. A migration change or an unavailable comparison leaves production unconfirmed and blocks an automatic revert. If Foreman halts with `production_unconfirmed`, read the deploy run before retrying. After a failed direct deploy, turn the live channel setting off to restore polling, then fix forward.
+
+The workflow applies the configured triggers after each Worker's exact-version live check on every deploy. Direct deploys and Worker creation omit cron schedules until that check passes. When U9 removes the minute cron, set `triggers.crons` to `[]` in both environments to clear the deployed schedules.
+
 ## Testing
 
 Tests stay hermetic.
