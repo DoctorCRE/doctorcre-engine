@@ -10,6 +10,7 @@ before(async () => {
 	// These publication fixtures precede the knowledge store and practice type list.
 	await db.query(`
 		drop function next.workflow_steps_for_deal(uuid) cascade;
+		drop function next.draft_workflow_knowledge(text, jsonb, jsonb, jsonb, text[]);
 		drop function next.lock_county_mutation(), next.check_county_mutation(),
 			next.guard_deal_target_town(), next.merge_deal_town_agent(),
 			next.merge_lender_term_program(), next.settle_workflow_proposal(),
@@ -40,7 +41,7 @@ before(async () => {
 		alter table next.save_receipt drop column knowledge_item_id;
 		grant insert on next.save_receipt to engine;
 		alter table next.proposal drop column todo_key;
-		drop table next.knowledge_item, next.knowledge_revision, next.knowledge_source,
+		drop table next.knowledge_import_reconciliation, next.knowledge_item, next.knowledge_revision, next.knowledge_source,
 			next.knowledge_topic, next.knowledge_revision_topic, next.practice_stage, next.workflow,
 			next.todo, next.playbook_step, next.knowledge_scope cascade;
 		alter table next.client_vertical drop constraint client_vertical_listed_type;

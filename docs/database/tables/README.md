@@ -113,6 +113,7 @@
 | [next.invoice_email](next.invoice_email.md)                                                 | 22      |         | BASE TABLE |
 | [next.invoice_mailbox](next.invoice_mailbox.md)                                             | 5       |         | BASE TABLE |
 | [next.job](next.job.md)                                                                     | 2       |         | BASE TABLE |
+| [next.knowledge_import_reconciliation](next.knowledge_import_reconciliation.md)             | 3       |         | BASE TABLE |
 | [next.knowledge_item](next.knowledge_item.md)                                               | 8       |         | BASE TABLE |
 | [next.knowledge_revision](next.knowledge_revision.md)                                       | 25      |         | BASE TABLE |
 | [next.knowledge_revision_topic](next.knowledge_revision_topic.md)                           | 7       |         | BASE TABLE |
@@ -252,6 +253,7 @@
 | next.decide_proposal                          | trigger             |                                                                                                                                                                                                                             | FUNCTION |
 | next.decide_vendor_filing                     | trigger             |                                                                                                                                                                                                                             | FUNCTION |
 | next.document_filed_once                      | trigger             |                                                                                                                                                                                                                             | FUNCTION |
+| next.draft_workflow_knowledge                 | record              | kind text, revision jsonb, sources jsonb, scopes jsonb, topics text[]                                                                                                                                                       | FUNCTION |
 | next.email_about_a_record                     | trigger             |                                                                                                                                                                                                                             | FUNCTION |
 | next.email_without_message_id_once            | trigger             |                                                                                                                                                                                                                             | FUNCTION |
 | next.erase_change                             | void                | removed_change_id bigint, fields text[]                                                                                                                                                                                     | FUNCTION |

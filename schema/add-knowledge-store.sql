@@ -58,6 +58,13 @@ create table deal_town_history_agent (
 	primary key (history_id, party_id)
 );
 
+create table knowledge_import_reconciliation (
+	source_key text primary key check (source_key ~ '\S'),
+	source_fingerprint text not null check (source_fingerprint ~ '^[0-9a-f]{64}$'),
+	disposition text not null check (disposition in ('represented', 'archived', 'unresolved'))
+);
+revoke all on knowledge_import_reconciliation from public, engine, engine_reader;
+
 create table knowledge_item (
 	id uuid primary key default gen_random_uuid(),
 	kind text not null check (kind in ('workflow', 'playbook', 'rule_of_thumb', 'market_observation',
@@ -1536,6 +1543,47 @@ begin
 	perform set_config('engine.job', acting_job, true);
 end $$;
 
+insert into job (slug, label) values ('workflow_knowledge_draft', 'Workflow suggestions knowledge drafts');
+
+create function draft_workflow_knowledge(kind text, revision jsonb, sources jsonb, scopes jsonb, topics text[])
+returns table (item_id uuid, version integer)
+language plpgsql security definer as $$
+declare
+	saved_item uuid;
+	saved_version integer;
+begin
+	if current_setting('engine.job', true) is distinct from 'workflow_suggestions' or kind = 'workflow' then
+		raise exception 'Workflow knowledge draft unavailable' using errcode = 'insufficient_privilege';
+	end if;
+	if coalesce(jsonb_array_length(sources), 0) = 0 or exists (
+		select from jsonb_populate_recordset(null::knowledge_source, sources) s
+		where not knowledge_source_accessible(s.activity_id, s.document_id)
+	) then
+		raise exception 'Workflow knowledge draft needs shared sources' using errcode = 'check_violation';
+	end if;
+
+	perform set_config('engine.job', 'workflow_knowledge_draft', true);
+	insert into knowledge_item (kind) values (kind) returning id into saved_item;
+	insert into knowledge_revision as saved (item_id, title, notes, measure, unit, amount, upper_amount, denominator,
+		denominator_unit, age_band, vendor_party_id, loan_program, expires_on)
+	select saved_item, r.title, r.notes, r.measure, r.unit, r.amount, r.upper_amount, r.denominator,
+		r.denominator_unit, r.age_band, r.vendor_party_id, r.loan_program, r.expires_on
+	from jsonb_populate_record(null::knowledge_revision, revision) r
+	returning saved.version into saved_version;
+	insert into knowledge_source (item_id, version, locator, observed_on, document_id, activity_id, deal_id)
+	select saved_item, saved_version, s.locator, s.observed_on, s.document_id, s.activity_id, s.deal_id
+	from jsonb_populate_recordset(null::knowledge_source, sources) s;
+	insert into knowledge_scope (item_id, version, deal_kind, practice_type, practice_stage, market_id,
+		market_city, client_party_id, deal_id, workflow_id, todo_key)
+	select saved_item, saved_version, s.deal_kind, s.practice_type, s.practice_stage, s.market_id,
+		s.market_city, s.client_party_id, s.deal_id, s.workflow_id, s.todo_key
+	from jsonb_populate_recordset(null::knowledge_scope, scopes) s;
+	insert into knowledge_revision_topic (item_id, version, topic)
+	select saved_item, saved_version, topic from unnest(topics) topic;
+	perform set_config('engine.job', 'workflow_suggestions', true);
+	return query select saved_item, saved_version;
+end $$;
+
 do $$
 declare
 	routine regprocedure;
@@ -1546,6 +1594,7 @@ begin
 		'knowledge_owner_copy()'::regprocedure,
 		'guard_knowledge_revision()'::regprocedure, 'guard_knowledge_child()'::regprocedure,
 		'check_knowledge_revision()'::regprocedure,
+		'draft_workflow_knowledge(text,jsonb,jsonb,jsonb,text[])'::regprocedure,
 		'decide_knowledge_revision(uuid,integer,text,text,date,date)'::regprocedure,
 		'current_knowledge_revision(uuid,date)'::regprocedure, 'knowledge_source_accessible(uuid,uuid)'::regprocedure,
 		'workflow_baseline()'::regprocedure, 'guard_workflow()'::regprocedure,
@@ -1594,6 +1643,7 @@ grant execute on function knowledge_partner(), knowledge_business_day(), current
 grant execute on function confirm_deal_town(uuid,uuid,uuid,text,county_fips,date,timestamptz,text,text,uuid,jsonb) to engine;
 grant execute on function property_town_current(property_market_city), market_town_current(uuid,text)
 	to engine, engine_reader;
+grant execute on function draft_workflow_knowledge(text,jsonb,jsonb,jsonb,text[]) to engine;
 grant execute on function decide_knowledge_revision(uuid,integer,text,text,date,date) to engine;
 grant execute on function review_vendor_practice_type(uuid,text,text,text) to engine;
 grant execute on function complete_deal_todo(uuid,uuid,integer,text), reopen_deal_todo(uuid,text),

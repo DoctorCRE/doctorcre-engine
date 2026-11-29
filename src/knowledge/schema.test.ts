@@ -122,6 +122,98 @@ async function current(actor: pg.Client, item: string, day = CHECKED) {
 	return rows;
 }
 
+test("workflow suggestions can draft shared knowledge for partner review only", async () => {
+	const draftKnowledge = (actor: pg.Client, kind = "procedure") =>
+		actor.query<{ item_id: string; version: number }>(
+			"select * from draft_workflow_knowledge($1, $2, $3, '[]', array['deal_follow_up'])",
+			[
+				kind,
+				{
+					title: "Example suggestion",
+					notes: "Example draft notes",
+					status: "approved",
+					private_to_user_id: JOE,
+				},
+				JSON.stringify([{ locator: "Example shared source" }]),
+			],
+		);
+	for (const [role, job] of [
+		["engine", null],
+		["engine", "old_system"],
+		["engine", "workflow_knowledge_draft"],
+		["engine_reader", "workflow_suggestions"],
+	] as const) {
+		const actor = await as(JOE, role, job);
+		try {
+			await assert.rejects(draftKnowledge(actor), { code: "42501" });
+		} finally {
+			await actor.end();
+		}
+	}
+	const actor = await as("", "engine", "workflow_suggestions");
+	try {
+		const {
+			rows: [draft],
+		} = await draftKnowledge(actor);
+		assert.ok(draft);
+		assert.equal(draft.version, 1);
+		const item = draft.item_id;
+		assert.equal(
+			(await actor.query("select current_setting('engine.job') as job")).rows[0]
+				?.job,
+			"workflow_suggestions",
+		);
+		await assert.rejects(draftKnowledge(actor, "workflow"), { code: "42501" });
+		await assert.rejects(createItem(actor, "procedure", JOE), {
+			code: "42501",
+		});
+		await assert.rejects(decide(actor, item, 1, "draft", "proposed"), {
+			code: "P0002",
+		});
+		assert.equal(
+			(
+				await actor.query(
+					"update knowledge_revision set status = 'approved' where item_id = $1",
+					[item],
+				)
+			).rowCount,
+			0,
+		);
+		await asPartner(async (partner) => {
+			const { rows: review } = await partner.query(
+				`select status, private_to_user_id, r.changed_by_job, locator, topic
+				from knowledge_item i join knowledge_revision r on r.item_id = i.id
+				join knowledge_source using (item_id, version)
+				join knowledge_revision_topic using (item_id, version) where i.id = $1`,
+				[item],
+			);
+			assert.deepEqual(review, [
+				{
+					status: "draft",
+					private_to_user_id: null,
+					changed_by_job: "workflow_knowledge_draft",
+					locator: "Example shared source",
+					topic: "deal_follow_up",
+				},
+			]);
+			assert.deepEqual(await current(partner, item), []);
+			await decide(partner, item, 1, "draft", "proposed");
+			await assert.rejects(
+				decide(actor, item, 1, "proposed", "approved", CHECKED),
+				{
+					code: "P0002",
+				},
+			);
+			await decide(partner, item, 1, "proposed", "approved", CHECKED);
+			assert.deepEqual(await current(partner, item), [
+				{ version: 1, title: "Example suggestion", approved_by_user_id: JOE },
+			]);
+		});
+	} finally {
+		await actor.end();
+	}
+});
+
 test("an exact partner decision seals a sourced revision and takes effect on the Central day", () =>
 	asPartner(async (actor) => {
 		const item = await createItem(actor, "doctrine");
@@ -806,7 +898,7 @@ test("reviewed practice links preserve the vendor's source labels and reject inc
 		);
 	}));
 
-test("a shared revision supported only by one mailbox is omitted from the other partner's live read", () =>
+test("mailbox evidence is visible to its partner and refused on a job draft", () =>
 	asPartner(async (actor) => {
 		const activity = id(40);
 		await db.query(`
@@ -819,6 +911,28 @@ test("a shared revision supported only by one mailbox is omitted from the other 
 			insert into activity_about (activity_id, party_id) values ('${activity}', '${JOE}');
 			commit;
 		`);
+		const job = await as(JOE, "engine", "workflow_suggestions");
+		try {
+			await assert.rejects(
+				job.query(
+					`select draft_workflow_knowledge('doctrine', $1, $2, '[]',
+						array['deal_follow_up'])`,
+					[
+						{ title: "Example shared draft", notes: "Example notes" },
+						JSON.stringify([
+							{ locator: "Example source" },
+							{ activity_id: activity },
+						]),
+					],
+				),
+				{
+					code: "23514",
+					message: "Workflow knowledge draft needs shared sources",
+				},
+			);
+		} finally {
+			await job.end();
+		}
 		const item = await createItem(actor, "doctrine");
 		await draft(actor, { item, version: 1, title: "Example sourced doctrine" });
 		await actor.query("delete from knowledge_source where item_id = $1", [

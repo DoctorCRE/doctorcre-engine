@@ -2,6 +2,19 @@
 
 Each line shows a connection. The foreign keys below name the exact columns.
 
+### Knowledge import reconciliation
+
+```mermaid
+---
+config:
+  layout: elk
+  flowchart:
+    htmlLabels: false
+---
+flowchart LR
+  center["Knowledge import reconciliation"]
+```
+
 ### Knowledge item
 
 ```mermaid
@@ -216,6 +229,7 @@ Numbers count foreign keys between the two areas.
 
 ## Tables
 
+- [Knowledge import reconciliation](next.knowledge_import_reconciliation.md)
 - [Knowledge item](next.knowledge_item.md)
 - [Knowledge revision](next.knowledge_revision.md)
 - [Knowledge revision topic](next.knowledge_revision_topic.md)
