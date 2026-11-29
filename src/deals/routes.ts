@@ -21,6 +21,7 @@ import { readCaptureQueue } from "./capture-queue.ts";
 import { decodeCursor, readChanges } from "./changes.ts";
 import { readClientFit } from "./client-fit.ts";
 import { readDealDetail } from "./detail.ts";
+import { readDealPhaseHistory } from "./field-history.ts";
 import { readNextBoard } from "./next-board.ts";
 import {
 	readNextDealDetail,
@@ -30,6 +31,19 @@ import {
 import { lookupRefusal } from "./resolve.ts";
 
 export const dealSourceReads = new Hono<DatabaseEnv>()
+	.get("/deals/:deal/field-history/:field", async (c): Promise<Response> => {
+		const refused = checkFields(new URL(c.req.url).searchParams, []);
+		if (refused) return refuse(c, refused);
+		const { deal, field } = c.req.param();
+		if (!isUuid(deal) || field !== "phase")
+			return refuse(c, new Refusal(404, "not_found"));
+		return answerNextRead(
+			c,
+			"read-changes",
+			async (db) =>
+				(await readDealPhaseHistory(db, deal)) ?? new Refusal(404, "not_found"),
+		);
+	})
 	.get(
 		"/deals/:deal/documents/:document/text",
 		async (c): Promise<Response> => {
