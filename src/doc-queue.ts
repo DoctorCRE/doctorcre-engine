@@ -81,12 +81,6 @@ async function claimDocTurn(
 		turn,
 		history,
 		preference_details,
-		// Older Mac runners read the values from this map.
-		...(mac && {
-			preferences: Object.fromEntries(
-				preference_details.map(({ key, value }) => [key, value]),
-			),
-		}),
 		...model,
 	};
 }

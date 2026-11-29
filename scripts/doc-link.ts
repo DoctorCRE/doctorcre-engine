@@ -526,6 +526,7 @@ export async function runDocLink(
 					JSON.stringify({
 						turn: claim.turn,
 						history: claim.history,
+						// Remove the legacy map fallback after the engine from #1586 deploys.
 						preferences: claim.preference_details ?? claim.preferences,
 					}),
 				)
