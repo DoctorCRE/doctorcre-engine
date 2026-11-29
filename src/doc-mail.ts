@@ -1,13 +1,19 @@
 import { sql, type Transaction } from "kysely";
-import { filingReviewEvidence } from "./activity/filing-evidence.ts";
+import { jsonArrayFrom } from "kysely/helpers/postgres";
+import {
+	filingChoices,
+	filingReviewEvidence,
+	filingScope,
+} from "./activity/filing-evidence.ts";
 import { isoMillis } from "./answer.ts";
 import type { Source } from "./doc-reads.ts";
 import { readHomeEmailThread, senderLabel } from "./home-email-thread.ts";
 import {
 	findHomeEmailReviewItem,
+	mailFilingKinds,
 	readHomeMailPriorities,
-	readMailFilings,
 	readProposal,
+	visibleSuggestion,
 } from "./home-inbox-review.ts";
 import type { DB } from "./next-database.d.ts";
 
@@ -49,11 +55,7 @@ export async function readDocMailPriorities(
 	);
 }
 
-function readEmailFacts(
-	db: Transaction<DB>,
-	userId: string,
-	activityId: string,
-) {
+function exactEmail(db: Transaction<DB>, userId: string, activityId: string) {
 	return db
 		.selectFrom("email as e")
 		.innerJoin(
@@ -71,14 +73,7 @@ function readEmailFacts(
 			),
 			isoMillis(sql.ref("a.happened_at")).as("happened_at"),
 			sql<string>`left(e.body, 2000)`.as("body"),
-			sql<string | null>`(
-				select (array_agg(d.id))[1]
-				from activity_about about join deal d on d.id = about.deal_id
-				where about.activity_id = e.activity_id
-				having count(*) = 1
-			)`.as("deal_id"),
-		])
-		.executeTakeFirst();
+		]);
 }
 
 export async function readDocMail(
@@ -87,7 +82,16 @@ export async function readDocMail(
 	activityId: string,
 	showThread: boolean,
 ) {
-	const facts = await readEmailFacts(db, userId, activityId);
+	const facts = await exactEmail(db, userId, activityId)
+		.select(
+			sql<string | null>`(
+				select (array_agg(d.id))[1]
+				from activity_about about join deal d on d.id = about.deal_id
+				where about.activity_id = e.activity_id
+				having count(*) = 1
+			)`.as("deal_id"),
+		)
+		.executeTakeFirst();
 	if (!facts) return null;
 	const itemId = await findHomeEmailReviewItem(db, userId, activityId);
 	if (!itemId) return null;
@@ -112,11 +116,11 @@ export async function readDocMail(
 const filingSource = (
 	id: string,
 	activity_id: string,
-	label: string,
+	targetName?: string | null,
 ): FilingSource => ({
 	ref: { kind: "filing_review", id },
 	activity_id,
-	label,
+	label: targetName ? `File email to ${targetName}` : "Open filing review",
 	href: `/inbox/card/${encodeURIComponent(`suggestion:${id}`)}`,
 });
 
@@ -139,43 +143,50 @@ export async function readDocFiling(
 		if (!("reason_required" in preview)) return null;
 		return {
 			kind: "preview" as const,
-			record: filingSource(proposalId, activityId, "Open filing review"),
+			record: filingSource(proposalId, activityId),
 			proposal_id: proposalId,
 			deal_id: dealId,
 			...preview,
 		};
 	}
-	const facts = await readEmailFacts(db, userId, activityId);
+	const facts = await exactEmail(db, userId, activityId)
+		.select((eb) =>
+			jsonArrayFrom(
+				eb
+					.selectFrom("proposal as p")
+					.leftJoin("deal as d", "d.id", "p.deal_id")
+					.whereRef("p.activity_id", "=", "a.id")
+					.where("p.activity_kind", "=", "email")
+					.where("p.kind", "in", mailFilingKinds)
+					.where((where) =>
+						proposalId ? where("p.id", "=", proposalId) : where.and([]),
+					)
+					.where(visibleSuggestion(userId))
+					.select([
+						"p.id as proposal_id",
+						"p.status",
+						"p.kind",
+						"p.deal_id",
+						"p.evidence",
+						"d.name as target_name",
+						filingScope("p").as("scope"),
+					])
+					.orderBy(sql`coalesce(p.decided_at, p.created_at)`, "desc")
+					.orderBy("p.id"),
+			).as("filings"),
+		)
+		.executeTakeFirst();
 	if (!facts) return null;
-	const filings = proposalId
-		? []
-		: await readMailFilings(db, userId, activityId);
-	const ids = proposalId
-		? [proposalId]
-		: filings.filter(({ status }) => status === "pending").map(({ id }) => id);
-	const details = await Promise.all(
-		ids.map((id) => readProposal(db, userId, id, undefined, activityId)),
-	);
-	const reviews = details.flatMap((detail) => {
-		if (!("proposal_id" in detail)) return [];
-		const { proposal_id, deal_id, kind, target_name, evidence } = detail;
-		return [
-			{
-				proposal_id,
-				kind,
-				deal_id,
-				target_name,
-				evidence: evidence === filingReviewEvidence ? null : evidence,
-				filing_choices: "filing_choices" in detail ? detail.filing_choices : [],
-				record: filingSource(
-					proposal_id,
-					activityId,
-					target_name ? `File email to ${target_name}` : "Open filing review",
-				),
-			},
-		];
-	});
-	if (proposalId && reviews.length === 0) return null;
+	const { filings, body, ...message } = facts;
+	const reviews = filings
+		.filter(({ status }) => status === "pending")
+		.map(({ status, scope, evidence, ...review }) => ({
+			...review,
+			evidence: evidence === filingReviewEvidence ? null : evidence,
+			filing_choices: filingChoices(scope ?? "deal"),
+			record: filingSource(review.proposal_id, activityId, review.target_name),
+		}));
+	if (proposalId && !reviews.length) return null;
 	const latest = filings.find(({ status }) => status !== "pending")?.status;
 	const settled: FiledState =
 		latest === "dismissed" || latest === "accepted" || latest === "superseded"
@@ -184,19 +195,19 @@ export async function readDocFiling(
 	const existing = reviews.length
 		? undefined
 		: await findHomeEmailReviewItem(db, userId, activityId, true);
-	const { subject, sender, happened_at } = facts;
 	const record: MailSource = {
-		...mailSource(activityId, subject, existing),
-		...(!reviews.length && { happened_at, filing_state: settled }),
+		...mailSource(activityId, message.subject, existing),
+		...(!reviews.length && {
+			happened_at: message.happened_at,
+			filing_state: settled,
+		}),
 	};
 	return {
 		kind: "email" as const,
 		record,
 		status: reviews.length ? "pending" : settled,
-		subject,
-		sender,
-		happened_at,
-		...(reviews.length && { excerpt: facts.body }),
+		...message,
+		...(reviews.length && { excerpt: body }),
 		reviews,
 	};
 }

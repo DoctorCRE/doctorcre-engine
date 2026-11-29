@@ -1611,6 +1611,12 @@ test("filing resolves the exact pending review and previews the selected open de
 	const request = send(credential, await claim(owner));
 	const selection = { ...filing, proposal_id: pending };
 	const exact = await tool(request, "read_mail", selection);
+	assert.deepEqual(
+		exact.reviews,
+		choices.reviews.filter(
+			({ proposal_id }: { proposal_id: string }) => proposal_id === pending,
+		),
+	);
 	assert.equal(
 		exact.reviews[0].href,
 		`/inbox/card/${encodeURIComponent(`suggestion:${pending}`)}`,

@@ -205,15 +205,18 @@ export const visibleSuggestion = (
 	end
 `;
 
-export const visibleProposalDetail = (userId: string) => sql<boolean>`
+export const visibleProposalDetail = (
+	userId: string,
+	requireMailbox = false,
+) => sql<boolean>`
 	p.status = 'pending'
-	and ${sourceInMailbox(sql.ref("p.activity_id"), userId)}
+	and ${sourceInMailbox(sql.ref("p.activity_id"), userId, { requireMailbox })}
 	and case when p.kind = 'next_step_done'
 		then step.owner_party_id = ${userId}::uuid and step.status = 'open'
 		else ${visibleSuggestion(userId)} end
 `;
 
-const mailFilingKinds = ["file_to_deal", "possible_new_deal"];
+export const mailFilingKinds = ["file_to_deal", "possible_new_deal"];
 
 const mailFilingScope = (userId: string) => sql<string | null>`
 	coalesce(${filingScope("p")}, case when p.activity_kind = 'email'
@@ -222,29 +225,6 @@ const mailFilingScope = (userId: string) => sql<string | null>`
 		then 'deal' end)
 `;
 
-export async function readMailFilings(
-	db: Transaction<DB>,
-	userId: string,
-	activityId: string,
-) {
-	return db
-		.selectFrom("proposal as p")
-		.innerJoin("activity as a", "a.id", "p.activity_id")
-		.where("p.activity_id", "=", activityId)
-		.where("p.activity_kind", "=", "email")
-		.where("p.kind", "in", mailFilingKinds)
-		.where(
-			sourceInMailbox(sql.ref("p.activity_id"), userId, {
-				requireMailbox: true,
-			}),
-		)
-		.where(visibleSuggestion(userId))
-		.select(["p.id", "p.status"])
-		.orderBy(sql`coalesce(p.decided_at, p.created_at)`, "desc")
-		.orderBy("p.id")
-		.execute();
-}
-
 export async function readProposal(
 	db: Transaction<DB>,
 	userId: string,
@@ -252,43 +232,35 @@ export async function readProposal(
 	filingDealId?: string,
 	mailActivityId?: string,
 ) {
-	let visible = db
+	const visible = db
 		.selectFrom("proposal as p")
 		.leftJoin("activity as a", "a.id", "p.activity_id")
 		.leftJoin("next_step as step", "step.id", "p.next_step_id")
 		.where("p.id", "=", id)
-		.where(visibleProposalDetail(userId));
-	if (mailActivityId)
-		visible = visible
-			.where("p.activity_id", "=", mailActivityId)
-			.where("p.activity_kind", "=", "email")
-			.where("p.kind", "in", mailFilingKinds)
-			.where(
-				sourceInMailbox(sql.ref("p.activity_id"), userId, {
-					requireMailbox: true,
-				}),
-			);
+		.where(visibleProposalDetail(userId, mailActivityId !== undefined));
 	if (filingDealId) {
 		const preview = await visible
+			.innerJoin("email as e", "e.activity_id", "p.activity_id")
 			.innerJoin("deal as selected", (join) =>
 				join.on("selected.id", "=", filingDealId),
 			)
+			.where("p.activity_kind", "=", "email")
 			.where(mailFilingScope(userId), "in", ["deal", "both"])
+			.where((eb) =>
+				mailActivityId ? eb("p.activity_id", "=", mailActivityId) : eb.and([]),
+			)
 			.where(sql<boolean>`coalesce((
 				select phase from deal_phase_change where deal_id = selected.id
 				order by happened_at desc limit 1
 			), '') not in ('closed', 'dead')`)
-			.leftJoin("email as message", "message.activity_id", "p.activity_id")
 			.select([
 				"selected.name as deal_name",
-				sql<
-					string | null
-				>`coalesce(nullif(p.evidence, ${filingReviewEvidence}), left(message.body, 2000))`.as(
+				sql<string>`coalesce(nullif(p.evidence, ${filingReviewEvidence}), left(e.body, 2000))`.as(
 					"evidence",
 				),
-				sql<"another_deal" | "different_client" | null>`
-				deal_filing_reason(p.activity_id, selected.id)
-			`.as("reason"),
+				sql<
+					"another_deal" | "different_client" | null
+				>`deal_filing_reason(p.activity_id, selected.id)`.as("reason"),
 			])
 			.executeTakeFirst();
 		if (!preview) return new Refusal(404, "not_found");
@@ -298,13 +270,11 @@ export async function readProposal(
 			different_client:
 				"This deal's client isn't linked to this email. Explain why it belongs on this deal.",
 		};
+		const { reason, ...target } = preview;
 		return {
-			reason_required: preview.reason !== null,
-			hint: preview.reason ? hints[preview.reason] : null,
-			...(mailActivityId && {
-				deal_name: preview.deal_name,
-				evidence: preview.evidence,
-			}),
+			reason_required: reason !== null,
+			hint: reason ? hints[reason] : null,
+			...(mailActivityId && target),
 		};
 	}
 	const proposal = await visible
@@ -380,8 +350,6 @@ export async function readProposal(
 		.executeTakeFirst();
 	if (!proposal) return new Refusal(404, "not_found");
 	const { email_source_id, filing_scope, ...detail } = proposal;
-	if (mailActivityId)
-		return { ...detail, filing_choices: filingChoices(filing_scope) };
 	if (!email_source_id) return detail;
 	const { thread, sourceActivity, sourceSummary } = await readHomeEmailThread(
 		db,

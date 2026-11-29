@@ -28,3 +28,5 @@ Example. A review for a made-up broker's message asks for a tour time. Doc prepa
 ## P3 Exact-email filing comes next
 
 Read topic `email_filing` with `read_playbook` and use `read_guidance` when needed. Use [F10](flows.md#f10-file-or-dismiss-an-exact-email) to bind one authorized mailbox activity to one exact pending filing proposal. Read its evidence and destination choices. Ask the partner to choose a review or destination when needed. Link to the existing Home review. The partner makes the decision in Home, including when the chat request asks for dismissal. The Home action records the decision and settles pending filings of the same kind for the same deal in that mailbox conversation. [Q14](questions.md#q14-home-filing-siblings) The case with no pending review is in [Q5](questions.md#q5-filing-without-a-review).
+
+Doc shows the vendor category and opens Home’s existing vendor picker for the choice.

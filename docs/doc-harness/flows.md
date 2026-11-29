@@ -110,6 +110,8 @@ When enabled, backup uses the same lease and result checks for eligible chat, su
 
 Bind an authorized mailbox activity to the exact pending `proposal_id` from Home. If the partner gives only an email, find its visible pending filing cards and ask when several fit. Preview the selected open deal and any reason requirement. Link to that exact Home review. When there is no pending filing review, show the authorized subject, date and state. Link an existing exact destination only when the partner can open it. The filing action appears only on an eligible Home review. Only the signed-in partner's accept or dismiss action calls the decision door with its save key and required reason. Home settles pending siblings of the same filing kind for the same deal in the same mailbox conversation. Unrelated reviews stay pending. [Q14](questions.md#q14-home-filing-siblings) · [Door 21](../new-database.md#21-suggestions-stored-and-decided)
 
+An exact filing link uses the leading card’s waiting state, so a snoozed group opens read-only.
+
 ## Outcomes to check
 
 | Step and outcome                                                                         | What the partner sees                                                                                                                     | What is saved                                                                                                                                                             |
