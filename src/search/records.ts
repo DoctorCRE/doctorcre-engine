@@ -1,6 +1,13 @@
-import { type RawBuilder, sql, type Transaction } from "kysely";
+import {
+	type InferResult,
+	type RawBuilder,
+	sql,
+	type Transaction,
+} from "kysely";
+import { jsonArrayFrom } from "kysely/helpers/postgres";
 import { selectNextDeals } from "../deals/next-board.ts";
 import type { DB } from "../next-database.d.ts";
+import { matchingDealFiles } from "./next-find.ts";
 
 type DealLink = { id: string; name: string };
 type SearchRecords = {
@@ -14,6 +21,7 @@ type SearchRecords = {
 		deals: DealLink[];
 	}[];
 	deals: (DealLink & { phase: string | null; owner: string })[];
+	files: InferResult<ReturnType<typeof matchingDealFiles>>;
 };
 
 // Keep the domain labels in step with the email_address constraint.
@@ -46,6 +54,9 @@ export function searchRecordsQuery(db: Transaction<DB>, input: string) {
 	const bareDomain = Boolean(domain && !query.startsWith("@"));
 	const exactName = sql`lower(p.name) = ${lower}`;
 	const pattern = `%${query.replace(/[\\%_]/g, "\\$&")}%`;
+	const files = query
+		? jsonArrayFrom(matchingDealFiles(db, pattern))
+		: sql`'[]'::jsonb`;
 	const partyMatch = byEmail
 		? sql`p.id in (select party_id from party_email where ${addressMatch})
 			or (${bareDomain} and ${exactName})`
@@ -101,7 +112,7 @@ export function searchRecordsQuery(db: Transaction<DB>, input: string) {
 		), '[]') as parties, coalesce((
 			select jsonb_agg(to_jsonb(result) order by lower(result.name), result.id)
 			from (select id, name, phase, owner from (${deals}) current_deals) result
-		), '[]') as deals
+		), '[]') as deals, ${files} as files
 	`;
 }
 
