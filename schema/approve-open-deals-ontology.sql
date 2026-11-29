@@ -1,3 +1,4 @@
+-- Deploy the engine that supports both Home count revisions before publishing revision 2.
 -- Run after exact-version approval with engine.user_id set to the approving partner.
 begin;
 set local lock_timeout = '1s';

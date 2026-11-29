@@ -19,7 +19,7 @@ begin
 		select key, 2, read_key, grain_key, scope_inputs, time_inputs,
 			'Central business day. The Home parked count uses the Monday review week that contains that day.',
 			unit, empty_result, jsonb_set(scope_definitions, '{home}', to_jsonb(
-				'Counts local deals in the seven open phase columns for both partners, even when a column is collapsed. Active local deals without a board column remain in Monday review. Parked deals from the current review week have a separate count.'::text))
+				'Counts local deals in the seven open phase columns for both partners, even when a column is collapsed. Active local deals without a board column remain in Monday review. Parked deals that arrived before the end of the current Central Monday review week have a separate count.'::text))
 		from ontology_metric where key = 'open_deals' and version = 1;
 	insert into ontology_source (kind, key, version, source_kind, reference)
 		select kind, key, 2, source_kind, reference from ontology_source

@@ -32,6 +32,9 @@ export const openDealsScope = z.discriminatedUnion("surface", [
 
 type Scope = z.infer<typeof openDealsScope>;
 
+const openDealsRevision = z.literal([1, 2]);
+type OpenDealsRevision = z.infer<typeof openDealsRevision>;
+
 export const selectReviewDeals = (db: Transaction<DB>) =>
 	selectNextDeals(db)
 		.where("c.party_id", "is not", null)
@@ -40,23 +43,32 @@ export const selectReviewDeals = (db: Transaction<DB>) =>
 export const reviewWeekEnd = (week: Expression<unknown>) =>
 	sql`((${week}::date + 7)::timestamp at time zone 'America/Chicago')`;
 
-function readHomeDealCounts(db: Transaction<DB>, week: string) {
+function readHomeDealCounts(
+	db: Transaction<DB>,
+	week: string,
+	revision: OpenDealsRevision,
+) {
+	const arrivedBeforeWeekEnd = sql<boolean>`arrived_at < ${reviewWeekEnd(sql.val(week))}`;
+	const countsAsOpen =
+		revision === 1
+			? sql<boolean>`operating_state = 'active' and ${arrivedBeforeWeekEnd}`
+			: countsAsOpenDeal;
 	return db
 		.selectFrom(selectReviewDeals(db).as("board"))
 		.where(isOpenBoardDeal)
 		.where("account_client_id", "is", null)
 		.select([
-			sql<number>`count(*) filter (where ${countsAsOpenDeal})::int`.as("count"),
+			sql<number>`count(*) filter (where ${countsAsOpen})::int`.as("count"),
 			sql<number>`count(*) filter (where operating_state = 'parked'
-				and arrived_at < ${reviewWeekEnd(sql.val(week))})::int`.as(
-				"parked_count",
-			),
+				and ${arrivedBeforeWeekEnd})::int`.as("parked_count"),
 		])
 		.executeTakeFirstOrThrow();
 }
 
-async function countDeals(db: Transaction<DB>, scope: Scope, week: string) {
-	if (scope.surface === "home") return readHomeDealCounts(db, week);
+async function countBoardDeals(
+	db: Transaction<DB>,
+	scope: Exclude<Scope, { surface: "home" }>,
+) {
 	if (scope.surface === "national_accounts") {
 		return nextBoardQuery(db, {
 			workspace: "national_account",
@@ -90,7 +102,7 @@ const openDealsRead = "open_deals.v1";
 
 const metricDefinition = z.object({
 	key: z.literal("open_deals"),
-	revision: z.int().positive(),
+	revision: openDealsRevision,
 	label: z.string(),
 	definition: z.string(),
 	effective_on: z.iso.date(),
@@ -144,17 +156,21 @@ export async function readOpenDealsDay(db: Transaction<DB>) {
 export async function readOpenDeals(
 	db: Transaction<DB>,
 	scope: Scope,
-	definition: { revision: number; unit: "deals" },
+	definition: Pick<z.infer<typeof metricDefinition>, "revision" | "unit">,
 	day: Awaited<ReturnType<typeof readOpenDealsDay>>,
 ) {
 	const { surface, ...normalizedScope } = scope;
+	const counts =
+		scope.surface === "home"
+			? await readHomeDealCounts(db, day.monday, definition.revision)
+			: await countBoardDeals(db, scope);
 	return {
 		key: "open_deals",
 		revision: definition.revision,
 		surface,
 		scope: normalizedScope,
 		business_day: day.today,
-		...(await countDeals(db, scope, day.monday)),
+		...counts,
 		unit: definition.unit,
 	};
 }

@@ -30,6 +30,7 @@ async function reviewFixture(t: TestContext) {
 	const clientless = randomUUID();
 	const ended = randomUUID();
 	const afterWeek = randomUUID();
+	const parkedAfterWeek = randomUUID();
 
 	await db.query(`
 		begin;
@@ -64,7 +65,10 @@ async function reviewFixture(t: TestContext) {
 			('${ended}', 'Example ended', '${dellId}', '2026-11-01', null),
 			('${afterWeek}', 'Example after week', '${joeId}',
 				(date_trunc('week', now() at time zone 'America/Chicago') + interval '14 days')
-					at time zone 'America/Chicago', null);
+					at time zone 'America/Chicago', null),
+			('${parkedAfterWeek}', 'Example parked after week', '${joeId}',
+				(date_trunc('week', now() at time zone 'America/Chicago') + interval '14 days')
+					at time zone 'America/Chicago', 'client_paused');
 		insert into deal_party (deal_id, party_id, role)
 			select id, case when id = '${national}' then '${nationalLocation}'::uuid
 				else '${localClient}'::uuid end, 'client'
@@ -143,25 +147,28 @@ function assertReviewOrder(body: Record<string, unknown>, fixture: Fixture) {
 	);
 }
 
-test("Home and the board count only placed open local deals, and unplaced deals stay in Monday review", async (t) => {
+test("Home counts unplaced open local deals while revision 2 is still proposed", async (t) => {
+	const { db, save } = await reviewFixture(t);
+	await db.query(await readSchema("propose-open-deals-ontology.sql"));
+	const expected = { count: 2, parked_count: 1, unit: "deals", revision: 1 };
+	const [status, metric] = await save(joe, homeMetric, {}, "GET");
+	assert.equal(status, 200);
+	assert.partialDeepStrictEqual(metric, expected);
+	const review = await duringCurrentWeek(db, (week) => readReview(save, week));
+	assert.partialDeepStrictEqual(review, { open_deals: expected });
+});
+
+test("After publication Home and the board count only placed open local deals, and unplaced deals stay in Monday review", async (t) => {
 	const fixture = await reviewFixture(t);
 	const { db, request, save, joeId, placed, unplaced } = fixture;
 
-	const definitionPath = "ontology/definitions/open_deals";
 	await db.query(await readSchema("propose-open-deals-ontology.sql"));
-	const [originalStatus, original] = await save(joe, definitionPath, {}, "GET");
-	assert.equal(originalStatus, 200);
-	assert.partialDeepStrictEqual(original, {
-		revision: 1,
-		release: "open-deals-1",
-	});
-
 	await db.query(`set engine.user_id = '${joeId}'`);
 	await db.query(await readSchema("approve-open-deals-ontology.sql"));
 	await db.query("reset engine.user_id");
 	const [definitionStatus, definition] = await save(
 		joe,
-		definitionPath,
+		"ontology/definitions/open_deals",
 		{},
 		"GET",
 	);
@@ -174,6 +181,10 @@ test("Home and the board count only placed open local deals, and unplaced deals 
 	assert.match(
 		String(definition.scope_definitions.home),
 		/seven open phase columns/,
+	);
+	assert.match(
+		String(definition.scope_definitions.home),
+		/parked deals that arrived before the end of the current Central Monday review week/i,
 	);
 	const { rows: releases } = await db.query(`
 		select release_key, version, active, decided_by_user_id

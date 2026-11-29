@@ -108,7 +108,7 @@ test("Local Deals, Home and National Accounts reproduce their open and parked co
 			scope: { owner: "all", shortcut: "no-next-step" },
 			params: "&shortcut=no-next-step",
 		},
-		{ surface: "home", count: 2, parked: 1, scope: {}, params: "" },
+		{ surface: "home", count: 3, parked: 1, scope: {}, params: "" },
 		{
 			surface: "national_accounts",
 			count: 1,
