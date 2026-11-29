@@ -40,10 +40,8 @@ with note_list as (
   when a.summary is json array with unique keys and pg_input_is_valid(a.summary, 'jsonb') then a.summary::jsonb
   end as items
  from old_activity a
- where a.is_deal_note and not a.is_mail and (
-  a.summary is json array
-  or a.summary ~ $re$^\s*\[(?:\s*[{]|[^]]*,\s*[{]\s*['"]date['"]\s*:)$re$
- )
+ where a.is_deal_note and not a.is_mail
+  and a.summary ~ '^\s*\[' and a.summary !~ '^\s*\[[^]]*\]\('
 )
 select l.id, case when bool_and(case when jsonb_typeof(entry.item) = 'object' then
  coalesce(entry.date_label is not null and jsonb_typeof(entry.item -> 'text') = 'string'

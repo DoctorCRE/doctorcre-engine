@@ -566,9 +566,11 @@ test("rewrites dated deal-note lists only when every entry decodes", async (t) =
 	const verbatim = [
 		`[null, ${first}, ${second}]`,
 		`[${first}, [], ${second}]`,
+		`[[], ${first}`,
 		`[${first}, {"date": "2025-02-30", "text": "Invalid date"}]`,
 		`[${first}, {"date": "2025-02-02", "text": "Followed up", "extra": true}]`,
 		"[{'date':'2025-02-01','text':'First'}]",
+		"\t\n[[], {'date': '2025-02-01', 'text': 'First'}",
 		"[{'date':'2025-02-01','text':'First'}, {'date':'2025-02-02','text':'First line\nSecond line'}]",
 	];
 	const cases = [
@@ -581,6 +583,11 @@ test("rewrites dated deal-note lists only when every entry decodes", async (t) =
 		{
 			source: "[Updated 2025-02-01](https://example.com/notes)",
 			expected: "[Updated February 1, 2025](https://example.com/notes)",
+		},
+		{
+			source: "\t\n[Updated 2025-02-02](https://example.com/notes/2025-02-02)",
+			expected:
+				"\t\n[Updated February 2, 2025](https://example.com/notes/2025-02-02)",
 		},
 	];
 	for (const [index, { source }] of cases.entries()) {
