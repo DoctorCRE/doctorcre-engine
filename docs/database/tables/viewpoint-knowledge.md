@@ -49,20 +49,33 @@ flowchart LR
   center["Knowledge revision"]
   n0["Doc (area)"]
   center --- n0
-  n1["Knowledge item"]
+  n1["Home and calendar (area)"]
   center --- n1
-  n2["Knowledge revision topic"]
+  n2["Knowledge item"]
   center --- n2
-  n3["Knowledge scope"]
+  n3["Knowledge revision topic"]
   center --- n3
-  n4["Knowledge source"]
+  n4["Knowledge scope"]
   center --- n4
-  n5["Users and jobs (area)"]
+  n5["Knowledge source"]
   center --- n5
-  n6["Vendors and territories (area)"]
+  n6["Users and jobs (area)"]
   center --- n6
-  n7["Workflows (area)"]
+  n7["Vendors and territories (area)"]
   center --- n7
+```
+
+```mermaid
+---
+config:
+  layout: elk
+  flowchart:
+    htmlLabels: false
+---
+flowchart LR
+  center["Knowledge revision"]
+  n0["Workflows (area)"]
+  center --- n0
 ```
 
 ### Knowledge revision topic
@@ -177,6 +190,7 @@ flowchart LR
 | From table and columns                                                                          | To table and columns                                                            |
 | ----------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------- |
 | [doc_knowledge_revision](next.doc_knowledge_revision.md) (`item_id`, `version`)                 | [knowledge_revision](next.knowledge_revision.md) (`item_id`, `version`)         |
+| [home_mark](next.home_mark.md) (`knowledge_revision_id`)                                        | [knowledge_revision](next.knowledge_revision.md) (`home_review_id`)             |
 | [knowledge_item](next.knowledge_item.md) (`changed_by_user_id`)                                 | [app_user](next.app_user.md) (`id`)                                             |
 | [knowledge_item](next.knowledge_item.md) (`changed_for_user_id`)                                | [app_user](next.app_user.md) (`id`)                                             |
 | [knowledge_item](next.knowledge_item.md) (`private_to_user_id`, `owner_is_partner`)             | [app_user](next.app_user.md) (`id`, `is_account_partner`)                       |
@@ -229,7 +243,7 @@ flowchart LR
 
 Numbers count foreign keys between the two areas.
 
-[Activity](viewpoint-activity.md) (1) · [Changes and preferences](viewpoint-changes-preferences.md) (1) · [Clients](viewpoint-clients.md) (1) · [Deals](viewpoint-deals.md) (3) · [Doc](viewpoint-doc.md) (1) · [Documents](viewpoint-documents.md) (1) · [Relationships](viewpoint-relationships.md) (2) · [Users and jobs](viewpoint-users-jobs.md) (23) · [Vendors and territories](viewpoint-vendors-territories.md) (3) · [Workflows](viewpoint-workflows.md) (6)
+[Activity](viewpoint-activity.md) (1) · [Changes and preferences](viewpoint-changes-preferences.md) (1) · [Clients](viewpoint-clients.md) (1) · [Deals](viewpoint-deals.md) (3) · [Doc](viewpoint-doc.md) (1) · [Documents](viewpoint-documents.md) (1) · [Home and calendar](viewpoint-home-calendar.md) (1) · [Relationships](viewpoint-relationships.md) (2) · [Users and jobs](viewpoint-users-jobs.md) (23) · [Vendors and territories](viewpoint-vendors-territories.md) (3) · [Workflows](viewpoint-workflows.md) (6)
 
 ## Tables
 

@@ -20,9 +20,25 @@ before(async () => {
 			next.reopen_deal_todo(uuid, text), next.write_deal_todo_skip(uuid, text, text) cascade;
 		alter table next.deal drop column market_city cascade;
 		alter table next.market_city drop column retired_on cascade;
+		drop policy home_mark_knowledge_owner on next.home_mark;
+		alter table next.home_mark disable row level security;
+		alter table next.home_mark
+			alter column item_id set expression as (coalesce(next_step_id, call_follow_up_id, home_update_id, proposal_id, reply_draft_id)),
+			alter column item_kind set expression as (
+				case when next_step_id is not null then 'next_step'
+					when call_follow_up_id is not null then 'call_follow_up'
+					when home_update_id is not null then 'home_update'
+					when proposal_id is not null then 'proposal'
+					when reply_draft_id is not null then 'reply_draft' end);
+		alter table next.home_mark
+			drop column knowledge_revision_id, drop column town_confirmation_id,
+			drop constraint home_mark_drop_kind, drop constraint home_mark_knowledge_disposition,
+			add constraint home_mark_one_item check (num_nonnulls(next_step_id, call_follow_up_id, home_update_id, proposal_id, reply_draft_id) = 1),
+			add constraint home_mark_drop_kind check (disposition is distinct from 'dropped' or item_kind in ('call_follow_up', 'home_update', 'reply_draft'));
 		drop table next.deal_todo_progress, next.playbook_completion, next.playbook_override,
 			next.property_market_city, next.deal_town_history, next.deal_town_history_agent cascade;
 		drop function next.review_vendor_practice_type(uuid, text, text, text);
+		drop policy exclude_knowledge_change on next.change;
 		drop function next.knowledge_partner(), next.knowledge_business_day(),
 			next.knowledge_deal_geography_matches(uuid, uuid, text) cascade;
 		create constraint trigger deal_plan_date_workflow_todo after update of kind, reason on next.deal
@@ -36,7 +52,6 @@ before(async () => {
 		alter table next.vendor_vertical drop column practice_type;
 		grant insert on next.vendor_vertical to engine;
 		alter table next.change drop column coalesced_into;
-		drop policy exclude_knowledge_change on next.change;
 		alter table next.change disable row level security;
 		drop policy legacy_receipt on next.save_receipt;
 		alter table next.save_receipt disable row level security;

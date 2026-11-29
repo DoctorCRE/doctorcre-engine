@@ -34,6 +34,7 @@ CREATE VIEW change AS (
             WHEN (table_name = 'home_update'::text) THEN (EXISTS ( SELECT
                FROM next_partner.home_update u
               WHERE (u.id = ((c.record ->> 'id'::text))::uuid)))
+            WHEN ((table_name = 'home_mark'::text) AND ((record ->> 'item_kind'::text) = ANY (ARRAY['knowledge_revision'::text, 'town_confirmation'::text]))) THEN (((record ->> 'user_id'::text) = current_setting('engine.user_id'::text, true)) AND (NULLIF(current_setting('engine.job'::text, true), ''::text) IS NULL))
             ELSE (table_name <> ALL (ARRAY['knowledge_item'::text, 'knowledge_revision'::text, 'knowledge_source'::text, 'knowledge_topic'::text, 'knowledge_revision_topic'::text, 'knowledge_scope'::text, 'workflow'::text, 'todo'::text, 'playbook_step'::text, 'property_market_city'::text, 'deal_town_history'::text, 'deal_town_history_agent'::text, 'deal_todo_progress'::text, 'playbook_completion'::text, 'playbook_override'::text]))
         END
 )

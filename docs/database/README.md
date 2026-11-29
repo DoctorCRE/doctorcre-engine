@@ -168,12 +168,15 @@ flowchart LR
   a-vendors-territories ---|3| a-knowledge
   a-property["Property"]
   a-vendors-territories ---|2| a-property
+  a-home-calendar["Home and calendar"]
+  a-vendors-territories ---|1| a-home-calendar
   a-users-jobs["Users and jobs"]
   a-vendors-territories ---|33| a-users-jobs
   click a-vendors-territories href "https://github.com/DoctorCRE/doctorcre-engine/blob/main/docs/database/tables/viewpoint-vendors-territories.md"
   click a-deals href "https://github.com/DoctorCRE/doctorcre-engine/blob/main/docs/database/tables/viewpoint-deals.md"
   click a-knowledge href "https://github.com/DoctorCRE/doctorcre-engine/blob/main/docs/database/tables/viewpoint-knowledge.md"
   click a-property href "https://github.com/DoctorCRE/doctorcre-engine/blob/main/docs/database/tables/viewpoint-property.md"
+  click a-home-calendar href "https://github.com/DoctorCRE/doctorcre-engine/blob/main/docs/database/tables/viewpoint-home-calendar.md"
   click a-users-jobs href "https://github.com/DoctorCRE/doctorcre-engine/blob/main/docs/database/tables/viewpoint-users-jobs.md"
 ```
 
@@ -256,6 +259,8 @@ flowchart LR
   a-knowledge ---|1| a-documents
   a-activity["Activity"]
   a-knowledge ---|1| a-activity
+  a-home-calendar["Home and calendar"]
+  a-knowledge ---|1| a-home-calendar
   a-doc["Doc"]
   a-knowledge ---|1| a-doc
   a-users-jobs["Users and jobs"]
@@ -266,6 +271,7 @@ flowchart LR
   click a-workflows href "https://github.com/DoctorCRE/doctorcre-engine/blob/main/docs/database/tables/viewpoint-workflows.md"
   click a-documents href "https://github.com/DoctorCRE/doctorcre-engine/blob/main/docs/database/tables/viewpoint-documents.md"
   click a-activity href "https://github.com/DoctorCRE/doctorcre-engine/blob/main/docs/database/tables/viewpoint-activity.md"
+  click a-home-calendar href "https://github.com/DoctorCRE/doctorcre-engine/blob/main/docs/database/tables/viewpoint-home-calendar.md"
   click a-doc href "https://github.com/DoctorCRE/doctorcre-engine/blob/main/docs/database/tables/viewpoint-doc.md"
   click a-users-jobs href "https://github.com/DoctorCRE/doctorcre-engine/blob/main/docs/database/tables/viewpoint-users-jobs.md"
   click a-changes-preferences href "https://github.com/DoctorCRE/doctorcre-engine/blob/main/docs/database/tables/viewpoint-changes-preferences.md"

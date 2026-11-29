@@ -2839,7 +2839,7 @@ const STAMP_COLUMNS = [
 	"changed_for_user_id",
 ];
 const DEFAULTED: Record<string, string[]> = {
-	property_market_city: STAMP_COLUMNS,
+	property_market_city: [...STAMP_COLUMNS, "home_review_id"],
 	playbook_completion: [...STAMP_COLUMNS, "completed_at", "id"],
 	playbook_override: [...STAMP_COLUMNS, "client_role", "ended_at", "id"],
 	playbook_snapshot: [
@@ -2856,6 +2856,7 @@ const DEFAULTED: Record<string, string[]> = {
 		"approved_by_user_id",
 		"approver_is_partner",
 		...STAMP_COLUMNS,
+		"home_review_id",
 		"import_key",
 	],
 	knowledge_scope: [...STAMP_COLUMNS, "client_role", "id"],

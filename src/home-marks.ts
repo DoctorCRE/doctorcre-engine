@@ -4,6 +4,11 @@ import pg from "pg";
 import { Refusal } from "./answer.ts";
 import type { JsonObject } from "./database.d.ts";
 import { lockHomeReview } from "./home-inbox-review.ts";
+import {
+	isKnowledgeReviewKind,
+	type KnowledgeReviewKind,
+	knowledgeReviewSource,
+} from "./home-knowledge.ts";
 import type { DB } from "./next-database.d.ts";
 import { answerNextSave, type NextSaveEnv } from "./next-door.ts";
 import { ACTING_USER } from "./next-save.ts";
@@ -22,13 +27,16 @@ type ItemKind =
 	| "call_follow_up"
 	| "home_update"
 	| "proposal"
-	| "reply_draft";
+	| "reply_draft"
+	| KnowledgeReviewKind;
 const itemKinds = new Map<string, ItemKind>([
 	["next_action", "next_step"],
 	["capture_post_call_action", "call_follow_up"],
 	["notification", "home_update"],
 	["suggestion", "proposal"],
 	["reply_draft", "reply_draft"],
+	["knowledge_revision", "knowledge_revision"],
+	["town_confirmation", "town_confirmation"],
 ]);
 
 const isVersion = (value: unknown): value is string =>
@@ -48,6 +56,8 @@ const droppableKinds = new Set<ItemKind>([
 	"call_follow_up",
 	"home_update",
 	"reply_draft",
+	"knowledge_revision",
+	"town_confirmation",
 ]);
 const isParty = (value: unknown): value is "party" => value === "party";
 const shape = {
@@ -77,6 +87,8 @@ function parse(body: JsonObject) {
 	const needsReason = action === "set-waiting" || action === "drop";
 	const invalidAction =
 		(action === "drop" && !droppableKinds.has(item_kind)) ||
+		(isKnowledgeReviewKind(item_kind) &&
+			(action === "set-waiting" || action === "clear-waiting")) ||
 		((action === "done" || action === "undo_done") &&
 			item_kind !== "home_update");
 	const fields = [
@@ -128,6 +140,28 @@ async function lockItem(tx: Transaction<DB>, id: string, kind: ItemKind) {
 		done: boolean;
 		update_kind: string | null;
 	};
+	if (isKnowledgeReviewKind(kind)) {
+		// The review is derived, so there is no Home source row to lock.
+		await sql`select pg_advisory_xact_lock(hashtextextended(${id}, 0))`.execute(
+			tx,
+		);
+		const {
+			rows: [actor],
+		} = await sql<{
+			user_id: string | null;
+		}>`select knowledge_partner() as user_id`.execute(tx);
+		if (!actor?.user_id) return;
+		const source = await knowledgeReviewSource(tx, { kind, id });
+		return (
+			source && {
+				...source,
+				user_id: actor.user_id,
+				done: false,
+				update_kind: null,
+				mark_item_id: id,
+			}
+		);
+	}
 	if (kind === "proposal" || kind === "reply_draft") {
 		const {
 			rows: [actor],

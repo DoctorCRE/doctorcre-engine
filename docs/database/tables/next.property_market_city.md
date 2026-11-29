@@ -2,20 +2,21 @@
 
 ## Columns
 
-| Name                  | Type                     | Default | Nullable | Children | Parents                                 | Comment |
-| --------------------- | ------------------------ | ------- | -------- | -------- | --------------------------------------- | ------- |
-| changed_at            | timestamp with time zone |         | false    |          |                                         |         |
-| changed_by_job        | text                     |         | true     |          | [next.job](next.job.md)                 |         |
-| changed_by_user_id    | uuid                     |         | true     |          | [next.app_user](next.app_user.md)       |         |
-| changed_for_user_id   | uuid                     |         | true     |          | [next.app_user](next.app_user.md)       |         |
-| city                  | text                     |         | false    |          | [next.market_city](next.market_city.md) |         |
-| confirmed_address     | text                     |         | false    |          |                                         |         |
-| confirmed_county_fips | county_fips              |         | false    |          |                                         |         |
-| last_checked_on       | date                     |         | false    |          |                                         |         |
-| market_id             | uuid                     |         | false    |          | [next.market_city](next.market_city.md) |         |
-| observed_on           | date                     |         | false    |          |                                         |         |
-| property_id           | uuid                     |         | false    |          | [next.property](next.property.md)       |         |
-| source_locator        | text                     |         | false    |          |                                         |         |
+| Name                  | Type                     | Default           | Nullable | Children                            | Parents                                 | Comment |
+| --------------------- | ------------------------ | ----------------- | -------- | ----------------------------------- | --------------------------------------- | ------- |
+| changed_at            | timestamp with time zone |                   | false    |                                     |                                         |         |
+| changed_by_job        | text                     |                   | true     |                                     | [next.job](next.job.md)                 |         |
+| changed_by_user_id    | uuid                     |                   | true     |                                     | [next.app_user](next.app_user.md)       |         |
+| changed_for_user_id   | uuid                     |                   | true     |                                     | [next.app_user](next.app_user.md)       |         |
+| city                  | text                     |                   | false    |                                     | [next.market_city](next.market_city.md) |         |
+| confirmed_address     | text                     |                   | false    |                                     |                                         |         |
+| confirmed_county_fips | county_fips              |                   | false    |                                     |                                         |         |
+| home_review_id        | uuid                     | gen_random_uuid() | false    | [next.home_mark](next.home_mark.md) |                                         |         |
+| last_checked_on       | date                     |                   | false    |                                     |                                         |         |
+| market_id             | uuid                     |                   | false    |                                     | [next.market_city](next.market_city.md) |         |
+| observed_on           | date                     |                   | false    |                                     |                                         |         |
+| property_id           | uuid                     |                   | false    |                                     | [next.property](next.property.md)       |         |
+| source_locator        | text                     |                   | false    |                                     |                                         |         |
 
 ## Viewpoints
 
@@ -37,6 +38,8 @@
 | property_market_city_confirmed_address_check        | CHECK       | CHECK ((confirmed_address ~ '\S'::text))                                                                                             |
 | property_market_city_confirmed_address_not_null     | n           | NOT NULL confirmed_address                                                                                                           |
 | property_market_city_confirmed_county_fips_not_null | n           | NOT NULL confirmed_county_fips                                                                                                       |
+| property_market_city_home_review_id_key             | UNIQUE      | UNIQUE (home_review_id)                                                                                                              |
+| property_market_city_home_review_id_not_null        | n           | NOT NULL home_review_id                                                                                                              |
 | property_market_city_last_checked_on_check          | CHECK       | CHECK (isfinite(last_checked_on))                                                                                                    |
 | property_market_city_last_checked_on_not_null       | n           | NOT NULL last_checked_on                                                                                                             |
 | property_market_city_market_id_city_fkey            | FOREIGN KEY | FOREIGN KEY (market_id, city) REFERENCES market_city(market_id, city)                                                                |
@@ -51,9 +54,10 @@
 
 ## Indexes
 
-| Name                      | Definition                                                                                                      |
-| ------------------------- | --------------------------------------------------------------------------------------------------------------- |
-| property_market_city_pkey | CREATE UNIQUE INDEX property_market_city_pkey ON next.property_market_city USING btree (property_id, market_id) |
+| Name                                    | Definition                                                                                                            |
+| --------------------------------------- | --------------------------------------------------------------------------------------------------------------------- |
+| property_market_city_home_review_id_key | CREATE UNIQUE INDEX property_market_city_home_review_id_key ON next.property_market_city USING btree (home_review_id) |
+| property_market_city_pkey               | CREATE UNIQUE INDEX property_market_city_pkey ON next.property_market_city USING btree (property_id, market_id)       |
 
 ## Triggers
 

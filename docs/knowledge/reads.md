@@ -46,6 +46,8 @@ Review sources include `id`, `observed_on`, and their recorded locator or linked
 
 The new-schema `GET /vendors/{id}?contract=vendor-directory.v2` response adds `record.loan_program_details`. Its `programs` list has `loan_program` and `terms` for each named program. Terms contain item ID, version, title, measure, unit, amounts, dates, and accessible sources. Unresearched programs have an empty `terms` list. The same object carries vendor-wide `deals_chosen` and `deals_closed` from the distinct-deal track record.
 
+The `home-inbox.v6` dashboard returns stale knowledge in `inbox.items` or `waiting.items` while snoozed. Each row uses the existing notification display fields and includes `knowledge_review` with `kind`, `last_checked_on`, `due_on`, and `stale_reasons`. A `knowledge_revision` supplies `item_id` and `version`. A `town_confirmation` supplies `property_id`, `market_id`, `city`, and `source_locator`. The row's `review_path` is the exact engine read under `/api/engine`. Send its `item_id` and `base_version` to `POST /home/marks` to snooze, wake, or drop. Marks apply to the signed-in partner.
+
 ## Create or edit a partner draft
 
 | Door                                  | Request and answer                                                                                                                                                                                         |

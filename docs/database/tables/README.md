@@ -98,7 +98,7 @@
 | [next.email_mailbox](next.email_mailbox.md)                                                 | 6       |         | BASE TABLE |
 | [next.email_recipient](next.email_recipient.md)                                             | 8       |         | BASE TABLE |
 | [next.email_summary](next.email_summary.md)                                                 | 8       |         | BASE TABLE |
-| [next.home_mark](next.home_mark.md)                                                         | 18      |         | BASE TABLE |
+| [next.home_mark](next.home_mark.md)                                                         | 20      |         | BASE TABLE |
 | [next.home_next_step](next.home_next_step.md)                                               | 24      |         | VIEW       |
 | [next.home_update](next.home_update.md)                                                     | 15      |         | BASE TABLE |
 | [next.how_found](next.how_found.md)                                                         | 6       |         | BASE TABLE |
@@ -116,7 +116,7 @@
 | [next.job](next.job.md)                                                                     | 2       |         | BASE TABLE |
 | [next.knowledge_import_reconciliation](next.knowledge_import_reconciliation.md)             | 3       |         | BASE TABLE |
 | [next.knowledge_item](next.knowledge_item.md)                                               | 8       |         | BASE TABLE |
-| [next.knowledge_revision](next.knowledge_revision.md)                                       | 25      |         | BASE TABLE |
+| [next.knowledge_revision](next.knowledge_revision.md)                                       | 26      |         | BASE TABLE |
 | [next.knowledge_revision_topic](next.knowledge_revision_topic.md)                           | 7       |         | BASE TABLE |
 | [next.knowledge_scope](next.knowledge_scope.md)                                             | 17      |         | BASE TABLE |
 | [next.knowledge_source](next.knowledge_source.md)                                           | 12      |         | BASE TABLE |
@@ -182,7 +182,7 @@
 | [next.practice_stage](next.practice_stage.md)                                               | 6       |         | BASE TABLE |
 | [next.practice_type](next.practice_type.md)                                                 | 3       |         | BASE TABLE |
 | [next.property](next.property.md)                                                           | 15      |         | BASE TABLE |
-| [next.property_market_city](next.property_market_city.md)                                   | 12      |         | BASE TABLE |
+| [next.property_market_city](next.property_market_city.md)                                   | 13      |         | BASE TABLE |
 | [next.property_territory](next.property_territory.md)                                       | 2       |         | VIEW       |
 | [next.proposal](next.proposal.md)                                                           | 45      |         | BASE TABLE |
 | [next.relationship_level](next.relationship_level.md)                                       | 3       |         | BASE TABLE |
@@ -252,6 +252,7 @@
 | next.deal_parked_or_flagged_by_a_user         | trigger             |                                                                                                                                                                                                                             | FUNCTION |
 | next.deal_party_rejoins_after_leaving         | trigger             |                                                                                                                                                                                                                             | FUNCTION |
 | next.deal_renews_another_lease                | trigger             |                                                                                                                                                                                                                             | FUNCTION |
+| next.deal_todo_history                        | jsonb               | wanted_deal uuid                                                                                                                                                                                                            | FUNCTION |
 | next.decide_knowledge_revision                | knowledge_revision  | wanted_item uuid, wanted_version integer, expected_status text, result_status text, effective_day date DEFAULT NULL::date, checked_day date DEFAULT NULL::date                                                              | FUNCTION |
 | next.decide_proposal                          | trigger             |                                                                                                                                                                                                                             | FUNCTION |
 | next.decide_vendor_filing                     | trigger             |                                                                                                                                                                                                                             | FUNCTION |

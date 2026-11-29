@@ -148,6 +148,43 @@ create function knowledge_business_day() returns date
 language sql stable
 return (now() at time zone 'America/Chicago')::date;
 
+alter table knowledge_revision add column home_review_id uuid not null default gen_random_uuid() unique;
+alter table property_market_city add column home_review_id uuid not null default gen_random_uuid() unique;
+
+alter table home_mark
+	add column knowledge_revision_id uuid references knowledge_revision (home_review_id),
+	add column town_confirmation_id uuid references property_market_city (home_review_id);
+alter table home_mark
+	alter column item_id set expression as (coalesce(next_step_id, call_follow_up_id, home_update_id, proposal_id, reply_draft_id,
+		knowledge_revision_id, town_confirmation_id)),
+	alter column item_kind set expression as (
+		case when next_step_id is not null then 'next_step'
+			when call_follow_up_id is not null then 'call_follow_up'
+			when home_update_id is not null then 'home_update'
+			when proposal_id is not null then 'proposal'
+			when reply_draft_id is not null then 'reply_draft'
+			when knowledge_revision_id is not null then 'knowledge_revision'
+			when town_confirmation_id is not null then 'town_confirmation' end),
+	drop constraint home_mark_one_item,
+	drop constraint home_mark_drop_kind,
+	add constraint home_mark_one_item check (num_nonnulls(next_step_id, call_follow_up_id, home_update_id,
+		proposal_id, reply_draft_id, knowledge_revision_id, town_confirmation_id) = 1),
+	add constraint home_mark_drop_kind check (disposition is distinct from 'dropped' or item_kind in (
+		'call_follow_up', 'home_update', 'reply_draft', 'knowledge_revision', 'town_confirmation')),
+	add constraint home_mark_knowledge_disposition check (
+		item_kind not in ('knowledge_revision', 'town_confirmation') or waiting_on_party_id is null);
+alter table home_mark enable row level security;
+create policy home_mark_knowledge_owner on home_mark to engine, engine_reader using (
+	item_kind not in ('knowledge_revision', 'town_confirmation') or user_id = knowledge_partner()
+) with check (
+	item_kind not in ('knowledge_revision', 'town_confirmation') or user_id = knowledge_partner() and (
+		knowledge_revision_id is not null and exists (
+			select from knowledge_revision r where r.home_review_id = knowledge_revision_id)
+		or town_confirmation_id is not null and exists (
+			select from property_market_city t where t.home_review_id = town_confirmation_id)
+	)
+);
+
 create function valid_knowledge_amounts(metric text, quantity numeric, upper_quantity numeric, base_quantity numeric)
 returns boolean language sql immutable
 return (
@@ -612,6 +649,8 @@ create policy exclude_knowledge_change on change for select to engine using (
 	table_name not in ('knowledge_item', 'knowledge_revision', 'knowledge_source', 'knowledge_topic', 'knowledge_revision_topic',
 		'knowledge_scope', 'workflow', 'todo', 'playbook_step', 'property_market_city', 'deal_town_history', 'deal_town_history_agent',
 		'deal_todo_progress', 'playbook_completion', 'playbook_override')
+	and (table_name <> 'home_mark' or coalesce(record ->> 'item_kind', '') not in ('knowledge_revision', 'town_confirmation')
+		or record ->> 'user_id' = knowledge_partner()::text)
 );
 
 alter table save_receipt add column knowledge_item_id uuid references knowledge_item;
@@ -642,6 +681,9 @@ create or replace view next_partner.change with (security_barrier = true) as
 		where m.id = (c.record ->> 'id')::uuid and (m.activity_id is null or a.id is not null))
 	when c.table_name = 'home_update' then exists (
 		select from next_partner.home_update u where u.id = (c.record ->> 'id')::uuid)
+	when c.table_name = 'home_mark' and c.record ->> 'item_kind' in ('knowledge_revision', 'town_confirmation')
+		then c.record ->> 'user_id' = current_setting('engine.user_id', true)
+			and nullif(current_setting('engine.job', true), '') is null
 	else c.table_name not in ('knowledge_item', 'knowledge_revision', 'knowledge_source', 'knowledge_topic', 'knowledge_revision_topic',
 		'knowledge_scope', 'workflow', 'todo', 'playbook_step', 'property_market_city', 'deal_town_history', 'deal_town_history_agent',
 		'deal_todo_progress', 'playbook_completion', 'playbook_override') end;

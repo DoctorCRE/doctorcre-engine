@@ -49,7 +49,7 @@ function request(path: string, user: "joe" | "dell" = "joe", body?: object) {
 			method: body ? "POST" : "GET",
 			...(body && { body: JSON.stringify(body) }),
 		},
-		{ DIRECTORY_READ_SCHEMA: "next" },
+		{ DIRECTORY_READ_SCHEMA: "next", HOME_INBOX_READ_SCHEMA: "next" },
 	);
 }
 
@@ -374,6 +374,139 @@ test("stale review shows the Central due date, expiry, and source dates only for
 	assert.deepEqual(ended.stale_reasons, ["expired"]);
 });
 
+const homeReview = z.object({
+	item_id: z.string(),
+	title: z.string(),
+	base_version: z.string(),
+	review_path: z.string(),
+	knowledge_review: z.object({
+		last_checked_on: z.string(),
+		due_on: z.string(),
+		stale_reasons: z.array(z.string()),
+	}),
+});
+
+async function homeReviews(
+	user: "joe" | "dell",
+	tile: "inbox" | "waiting" = "inbox",
+) {
+	const { [tile]: group } = await read(
+		z.object({ [tile]: z.object({ items: z.array(z.unknown()) }) }),
+		await request("home/inbox?view=dashboard&contract=home-inbox.v6", user),
+	);
+	assert.ok(group);
+	return group.items.flatMap((item) => {
+		const review = homeReview.safeParse(item);
+		return review.success ? [review.data] : [];
+	});
+}
+
+test("Home reviews each accessible stale revision until it is reapproved", async () => {
+	const current = await term({
+		title: "Example old Home term",
+		state: "approved",
+	});
+	const draft = await term({
+		title: "Example private Home draft",
+		visibility: "private",
+		state: "draft",
+	});
+	const privateTerm = await term({
+		title: "Example private Home term",
+		visibility: "private",
+		state: "approved",
+	});
+	const path = `/knowledge/${current.item}/1`;
+	const rows = (await homeReviews("joe")).filter(
+		(row) => row.review_path === path,
+	);
+	assert.equal(rows.length, 1);
+	const [row] = rows;
+	assert.ok(row);
+	assert.equal(row.title, "Recheck Example old Home term");
+	assert.deepEqual(row.knowledge_review.stale_reasons, ["check_due"]);
+	for (const user of ["joe", "dell"] as const)
+		assert.ok(
+			!(await homeReviews(user)).some(({ review_path }) =>
+				review_path.includes(draft.item),
+			),
+		);
+	assert.ok(
+		(await homeReviews("joe")).some(({ review_path }) =>
+			review_path.includes(privateTerm.item),
+		),
+	);
+	assert.ok(
+		!(await homeReviews("dell")).some(({ review_path }) =>
+			review_path.includes(privateTerm.item),
+		),
+	);
+	assert.equal(
+		(await homeReviews("dell")).filter((row) => row.review_path === path)
+			.length,
+		1,
+	);
+
+	const mark = (
+		user: "joe" | "dell",
+		base_version: string,
+		action: string,
+		fields: object = {},
+	) =>
+		request("home/marks", user, {
+			idempotency_key: randomUUID(),
+			item_id: row.item_id,
+			base_version,
+			action,
+			...fields,
+		});
+	await answer(
+		await mark("joe", row.base_version, "snooze", {
+			until: new Date(Date.now() + 86_400_000).toISOString(),
+		}),
+	);
+	assert.ok(
+		!(await homeReviews("joe")).some(({ item_id }) => item_id === row.item_id),
+	);
+	const waiting = (await homeReviews("joe", "waiting")).find(
+		({ item_id }) => item_id === row.item_id,
+	);
+	assert.ok(waiting);
+	await answer(
+		await mark("joe", waiting.base_version, "drop", {
+			reason: "Example deferred review",
+		}),
+	);
+	assert.ok(
+		!(await homeReviews("joe", "waiting")).some(
+			({ item_id }) => item_id === row.item_id,
+		),
+	);
+	assert.ok(
+		(await read(listing, await request("knowledge/stale"))).revisions.some(
+			({ item_id }) => item_id === current.item,
+		),
+	);
+	assert.equal(
+		(await homeReviews("dell")).filter((row) => row.review_path === path)
+			.length,
+		1,
+	);
+
+	await term({
+		item: current.item,
+		version: 2,
+		state: "approved",
+		checked: 0,
+		title: "Example rechecked Home term",
+	});
+	assert.ok(
+		!(await homeReviews("dell")).some(({ review_path }) =>
+			review_path.includes(current.item),
+		),
+	);
+});
+
 test("a corrected deal scope and town confirmation appear in stale review", async () => {
 	const item = randomUUID();
 	const market = randomUUID();
@@ -426,6 +559,35 @@ test("a corrected deal scope and town confirmation appear in stale review", asyn
 	assert.deepEqual(town?.stale_reasons, ["geography_changed"]);
 	assert.equal(town?.last_checked_on, await businessDay());
 	assert.equal(town?.due_on, stale?.due_on);
+	const townRow = (await homeReviews("dell")).find(
+		({ title }) => title === "Recheck the town for Example Corrected Building",
+	);
+	assert.ok(townRow);
+	assert.deepEqual(townRow.knowledge_review.stale_reasons, [
+		"geography_changed",
+	]);
+	const exactTown = await read(
+		homeReview,
+		await request(townRow.review_path.slice(1), "dell"),
+	);
+	assert.equal(exactTown.item_id, townRow.item_id);
+	await db.query("begin");
+	try {
+		await db.query("select set_config('engine.user_id', $1, true)", [joe]);
+		await db.query(
+			"update property_market_city set confirmed_address = 'Example Corrected Building' where property_id = $1 and market_id = $2",
+			[property, market],
+		);
+		await db.query("commit");
+	} catch (error) {
+		await db.query("rollback");
+		throw error;
+	}
+	assert.ok(
+		!(await homeReviews("dell")).some(
+			({ item_id }) => item_id === townRow.item_id,
+		),
+	);
 });
 
 test("an ordinary save still keeps a legacy receipt and replays the original answer", async () => {

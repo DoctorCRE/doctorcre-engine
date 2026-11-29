@@ -202,6 +202,77 @@ function reviewRows(db: Transaction<DB>, filter?: URLSearchParams) {
 		`);
 }
 
+function staleRevisions(db: Transaction<DB>) {
+	return db
+		.selectFrom(reviewRows(db).as("review"))
+		.where("review.current", "=", true)
+		.where(sql<boolean>`cardinality(review.stale_reasons) > 0`);
+}
+
+type StaleTarget =
+	| { item_id: string; version: number }
+	| {
+			property_id: string;
+			market_id: string;
+			city: string;
+			source_locator: string;
+	  };
+
+const townDue = sql`t.last_checked_on + 365`;
+const townReasons = sql<string[]>`array_remove(array[
+	case when ${townDue} <= knowledge_business_day() then 'check_due' end,
+	case when not property_town_current(t) then 'geography_changed' end
+], null)`;
+
+function staleTowns(db: Transaction<DB>) {
+	return db.selectFrom("property_market_city as t").where(sql<boolean>`
+		${townDue} <= knowledge_business_day() or not property_town_current(t)
+	`);
+}
+
+export function staleKnowledgeSources(db: Transaction<DB>) {
+	const revisions = staleRevisions(db)
+		.innerJoin("knowledge_revision as r", (join) =>
+			join
+				.onRef("r.item_id", "=", "review.item_id")
+				.onRef("r.version", "=", "review.version"),
+		)
+		.select([
+			"r.home_review_id as id",
+			sql
+				.lit<"knowledge_revision" | "town_confirmation">("knowledge_revision")
+				.as("kind"),
+			sql<string>`r.version::text`.as("source_version"),
+			sql<string>`r.changed_at::text`.as("activity_at"),
+			"review.title",
+			"review.last_checked_on",
+			"review.due_on",
+			"review.stale_reasons",
+			sql<StaleTarget>`jsonb_build_object(
+				'item_id', r.item_id, 'version', r.version)`.as("target"),
+		]);
+	const towns = staleTowns(db)
+		.innerJoin("property as p", "p.id", "t.property_id")
+		.select([
+			"t.home_review_id as id",
+			sql
+				.lit<"knowledge_revision" | "town_confirmation">("town_confirmation")
+				.as("kind"),
+			sql<string>`(extract(epoch from t.changed_at) * 1000000)::bigint::text`.as(
+				"source_version",
+			),
+			sql<string>`t.changed_at::text`.as("activity_at"),
+			sql<string>`coalesce(p.name, p.address)`.as("title"),
+			sql<string>`t.last_checked_on::text`.as("last_checked_on"),
+			sql<string>`(${townDue})::text`.as("due_on"),
+			townReasons.as("stale_reasons"),
+			sql<StaleTarget>`jsonb_build_object(
+				'property_id', t.property_id, 'market_id', t.market_id, 'city', t.city,
+				'source_locator', t.source_locator)`.as("target"),
+		]);
+	return db.selectFrom(revisions.as("r")).selectAll().unionAll(towns);
+}
+
 const transitions = {
 	submit: { from: "draft", to: "proposed" },
 	reference: { from: "draft", to: "reference" },
@@ -243,28 +314,26 @@ export const knowledgeReview = new Hono<DatabaseEnv & NextSaveEnv>()
 		const invalid = checkFields(new URL(c.req.url).searchParams, []);
 		if (invalid) return refuse(c, invalid);
 		return answerNextRead(c, "read-knowledge", async (db) => ({
-			revisions: await db
-				.with("review", () => reviewRows(db))
-				.selectFrom("review")
-				.selectAll()
-				.where("current", "=", true)
-				.where(sql<boolean>`cardinality(stale_reasons) > 0`)
+			revisions: await staleRevisions(db)
+				.selectAll("review")
 				.orderBy("due_on")
 				.orderBy("item_id")
 				.execute(),
-			town_confirmations: (
-				await sql`
-				select t.property_id, t.market_id, t.city, t.source_locator,
-					t.observed_on::text, t.last_checked_on::text, (t.last_checked_on + 365)::text as due_on,
-					array_remove(array[
-						case when t.last_checked_on + 365 <= knowledge_business_day() then 'check_due' end,
-						case when not property_town_current(t) then 'geography_changed' end
-					], null) as stale_reasons
-				from property_market_city t
-				where t.last_checked_on + 365 <= knowledge_business_day() or not property_town_current(t)
-				order by t.last_checked_on, t.property_id, t.market_id
-			`.execute(db)
-			).rows,
+			town_confirmations: await staleTowns(db)
+				.select([
+					"t.property_id",
+					"t.market_id",
+					"t.city",
+					"t.source_locator",
+					sql<string>`t.observed_on::text`.as("observed_on"),
+					sql<string>`t.last_checked_on::text`.as("last_checked_on"),
+					sql<string>`(${townDue})::text`.as("due_on"),
+					townReasons.as("stale_reasons"),
+				])
+				.orderBy("t.last_checked_on")
+				.orderBy("t.property_id")
+				.orderBy("t.market_id")
+				.execute(),
 		}));
 	})
 	.get(revisionPath, async (c) => {

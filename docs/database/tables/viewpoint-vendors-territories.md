@@ -80,12 +80,14 @@ config:
 ---
 flowchart LR
   center["Property market city"]
-  n0["Market city"]
+  n0["Home and calendar (area)"]
   center --- n0
-  n1["Property (area)"]
+  n1["Market city"]
   center --- n1
-  n2["Users and jobs (area)"]
+  n2["Property (area)"]
   center --- n2
+  n3["Users and jobs (area)"]
+  center --- n3
 ```
 
 ### Party territory
@@ -209,6 +211,7 @@ flowchart LR
 | [deal](next.deal.md) (`market_id`)                                                   | [market](next.market.md) (`id`)                                                 |
 | [deal](next.deal.md) (`market_id`, `market_city`)                                    | [market_city](next.market_city.md) (`market_id`, `city`)                        |
 | [deal_town_history](next.deal_town_history.md) (`market_id`, `city`)                 | [market_city](next.market_city.md) (`market_id`, `city`)                        |
+| [home_mark](next.home_mark.md) (`town_confirmation_id`)                              | [property_market_city](next.property_market_city.md) (`home_review_id`)         |
 | [knowledge_revision](next.knowledge_revision.md) (`vendor_party_id`, `loan_program`) | [vendor_loan_program](next.vendor_loan_program.md) (`party_id`, `loan_program`) |
 | [knowledge_scope](next.knowledge_scope.md) (`market_id`)                             | [market](next.market.md) (`id`)                                                 |
 | [knowledge_scope](next.knowledge_scope.md) (`market_id`, `market_city`)              | [market_city](next.market_city.md) (`market_id`, `city`)                        |
@@ -263,7 +266,7 @@ flowchart LR
 
 Numbers count foreign keys between the two areas.
 
-[Clients](viewpoint-clients.md) (1) · [Deals](viewpoint-deals.md) (3) · [Knowledge](viewpoint-knowledge.md) (3) · [People](viewpoint-people.md) (1) · [Property](viewpoint-property.md) (2) · [Relationships](viewpoint-relationships.md) (2) · [Users and jobs](viewpoint-users-jobs.md) (33)
+[Clients](viewpoint-clients.md) (1) · [Deals](viewpoint-deals.md) (3) · [Home and calendar](viewpoint-home-calendar.md) (1) · [Knowledge](viewpoint-knowledge.md) (3) · [People](viewpoint-people.md) (1) · [Property](viewpoint-property.md) (2) · [Relationships](viewpoint-relationships.md) (2) · [Users and jobs](viewpoint-users-jobs.md) (33)
 
 ## Tables
 
