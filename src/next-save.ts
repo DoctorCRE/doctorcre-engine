@@ -15,6 +15,7 @@ export type NextSave = {
 	verb: string;
 	args: JsonObject;
 	knowledgeItemId?: string;
+	partnerReceipt?: true;
 };
 
 export type NextChange = (
@@ -55,12 +56,12 @@ export function runNextSave(
 			verb: save.verb,
 			request_hash,
 			answer,
-			...(save.knowledgeItemId && {
-				knowledge_item_id: save.knowledgeItemId,
+			...((save.knowledgeItemId || save.partnerReceipt) && {
+				knowledge_item_id: save.knowledgeItemId ?? null,
 				knowledge_user_id: ACTING_USER,
 			}),
 		});
-		if (save.knowledgeItemId) {
+		if (save.knowledgeItemId || save.partnerReceipt) {
 			const inserted = await receipt
 				.onConflict((conflict) =>
 					conflict.column("idempotency_key").doNothing(),

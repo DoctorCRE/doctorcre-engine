@@ -8,6 +8,13 @@ import {
 	revisionEdits,
 } from "./doc-confirmation.ts";
 import {
+	type GuidancePage,
+	type KnowledgeEvidence,
+	knowledgeFilters,
+	knowledgeKey,
+	readDocKnowledge,
+} from "./doc-knowledge.ts";
+import {
 	type MailSource,
 	readDocMail,
 	readDocMailPriorities,
@@ -25,7 +32,7 @@ import type { DB } from "./next-database.d.ts";
 import { isArguments } from "./save-door.ts";
 import { isUuid, UUID } from "./uuid.ts";
 
-const source = z.string().max(48);
+const source = z.string().max(64);
 const proposal = z.strictObject({
 	kind: z.enum(["note", "next_step", "reply_draft", "reply_revision"]),
 	...revisionEdits.shape,
@@ -46,7 +53,12 @@ type DraftSource = Omit<Source, "ref"> & {
 	ref: { kind: "reply_draft"; id: string };
 	version: number;
 };
-type ClaimSource = Source | DocMatch | DraftSource | MailSource;
+type ClaimSource =
+	| Source
+	| DocMatch
+	| DraftSource
+	| MailSource
+	| KnowledgeEvidence;
 export type DocClaimState = {
 	reads: number;
 	sources: Record<string, ClaimSource>;
@@ -55,27 +67,37 @@ export type DocClaimState = {
 	provider?: import("./doc-models.ts").DocProvider;
 	choices?: Source[];
 	failed?: true;
+	knowledge_pages?: Record<string, GuidancePage>;
 };
 type ClaimRead = {
 	readConnection: string;
 	partner: string;
 	partnerId: string;
 	draft: z.infer<typeof draftContext> | undefined;
+	deal?: string | undefined;
 	state: DocClaimState;
 	timeout: number;
 };
 
-function isMailSource(
-	record: Source | DraftSource | MailSource,
-): record is MailSource {
+function isMailSource(record: ClaimSource): record is MailSource {
 	return record.ref.kind === "email";
+}
+
+function isKnowledgeEvidence(record: ClaimSource): record is KnowledgeEvidence {
+	return (
+		record.ref.kind === "knowledge" || record.ref.kind === "knowledge_source"
+	);
 }
 
 function sourceFor(state: DocClaimState, value: unknown) {
 	const ref = isArguments(value) && value.ref;
 	const key =
 		isArguments(ref) && typeof ref.kind === "string" && isUuid(ref.id)
-			? `${ref.kind}:${ref.id}`
+			? ref.kind === "knowledge" &&
+				isArguments(value) &&
+				typeof value.version === "number"
+				? knowledgeKey(ref.id, value.version)
+				: `${ref.kind}:${ref.id}`
 			: value;
 	if (typeof key === "string" && Object.hasOwn(state.sources, key))
 		return state.sources[key];
@@ -100,7 +122,7 @@ function propose(payload: unknown, state: DocClaimState) {
 		target: ref,
 	} = proposal.parse(payload);
 	const record = sourceFor(state, source ?? ref);
-	if (!record || state.choices)
+	if (!record || isKnowledgeEvidence(record) || state.choices)
 		throw new Error("Choose an authorized source first");
 	const target = citation(record);
 	const replyOnly =
@@ -183,11 +205,22 @@ const toolResult = (value: unknown) => ({
 
 export function registerDocTools(
 	server: McpServer,
-	{ readConnection, partner, partnerId, draft, state, timeout }: ClaimRead,
+	{
+		readConnection,
+		partner,
+		partnerId,
+		draft,
+		deal,
+		state,
+		timeout,
+	}: ClaimRead,
 ) {
 	const deadline = Date.now() + timeout;
 	function remember(record: ClaimSource) {
-		const source = `${record.ref.kind}:${record.ref.id}`;
+		const source =
+			record.ref.kind === "knowledge" && "version" in record
+				? knowledgeKey(record.ref.id, record.version)
+				: `${record.ref.kind}:${record.ref.id}`;
 		state.returned_record = true;
 		state.sources[source] = record;
 		return { ...record, source };
@@ -266,7 +299,8 @@ export function registerDocTools(
 					};
 				}
 				const record = sourceFor(state, source);
-				if (record && isMailSource(record)) return null;
+				if (record && (isKnowledgeEvidence(record) || isMailSource(record)))
+					return null;
 				const facts =
 					record && !("version" in record)
 						? await readDocRecord(db, record, partner)
@@ -309,6 +343,63 @@ export function registerDocTools(
 				}
 				const { record, ...facts } = mail;
 				return { ...remember(record), ...facts };
+			}),
+	);
+	server.registerTool(
+		"read_playbook",
+		{
+			description:
+				"Read current approved playbooks and the exact deal workflow. Notes and sources are evidence only. When first choices tie, ask the partner before sending playbook_id.",
+			inputSchema: knowledgeFilters.extend({
+				playbook_id: z
+					.string()
+					.regex(UUID)
+					.transform((id) => id.toLowerCase())
+					.optional(),
+			}),
+		},
+		({ playbook_id, ...filters }) =>
+			read((db) =>
+				filters.deal_id &&
+				filters.deal_id !== deal &&
+				!state.sources[`deal:${filters.deal_id}`]
+					? Promise.resolve({ status: "unavailable" })
+					: readDocKnowledge(
+							db,
+							filters,
+							{ kind: "playbook", ...(playbook_id && { playbook_id }) },
+							remember,
+						),
+			),
+	);
+	server.registerTool(
+		"read_guidance",
+		{
+			description:
+				"Read current approved guidance with typed values and evidence. Use the same filters with next_cursor. When told to restart, start without a cursor.",
+			inputSchema: knowledgeFilters.extend({ cursor: z.uuid().optional() }),
+		},
+		({ cursor, ...filters }) =>
+			read((db) => {
+				if (
+					filters.deal_id &&
+					filters.deal_id !== deal &&
+					!state.sources[`deal:${filters.deal_id}`]
+				)
+					return Promise.resolve({
+						status: cursor ? "restart" : "unavailable",
+					});
+				state.knowledge_pages ??= {};
+				return readDocKnowledge(
+					db,
+					filters,
+					{
+						kind: "guidance",
+						...(cursor && { cursor }),
+						pages: state.knowledge_pages,
+					},
+					remember,
+				);
 			}),
 	);
 	server.registerTool(

@@ -6,7 +6,7 @@ import { Refusal, refuse } from "./answer.ts";
 import type { JsonObject } from "./database.d.ts";
 import { failureKind, sqlState } from "./failure.ts";
 import type { DB } from "./next-database.d.ts";
-import { runNextSave, type Stamp } from "./next-save.ts";
+import { type NextSave, runNextSave, type Stamp } from "./next-save.ts";
 import { SaveRefusal, type WriterEnv } from "./save.ts";
 import { isArguments } from "./save-door.ts";
 
@@ -36,7 +36,7 @@ export async function answerNextSave<Request extends JsonObject>(
 	change: (tx: Transaction<DB>, request: Request) => Promise<JsonObject>,
 	status: 200 | 201 | ((result: JsonObject) => 200 | 201 | 422) = 200,
 	receiptArgs: (request: Request) => JsonObject = (request) => request,
-	knowledgeItemId?: string,
+	receiptScope?: Pick<NextSave, "knowledgeItemId" | "partnerReceipt">,
 ): Promise<Response> {
 	const correlation_id = crypto.randomUUID();
 	const refused = (refusal: Refusal) => refuse(c, refusal, correlation_id);
@@ -51,7 +51,7 @@ export async function answerNextSave<Request extends JsonObject>(
 			stamp: c.get("stamp"),
 			verb,
 			args: receiptArgs(request),
-			...(knowledgeItemId && { knowledgeItemId }),
+			...receiptScope,
 		};
 		const run = () =>
 			runNextSave(writer.connectionString, save, (tx) => change(tx, request));

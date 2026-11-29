@@ -219,7 +219,14 @@ test("a partner filters pending lender terms, opens their named program and sour
 	};
 	await answer(await request(`${path}/decision`, "dell", approval));
 	const approved = await read(detailRead, await request(path, "dell"));
-	assert.equal(approved.revision.approved_by_user_id, dell);
+	assert.equal(approved.revision.approved_by, "dell");
+	assert.equal(approved.revision.changed_by, "dell");
+	for (const field of [
+		"approved_by_user_id",
+		"changed_by_user_id",
+		"private_to_user_id",
+	])
+		assert.equal(Object.hasOwn(approved.revision, field), false);
 	assert.equal(approved.revision.current, true);
 	const replay = await read(
 		replayRead,
@@ -443,4 +450,147 @@ test("an ordinary save still keeps a legacy receipt and replays the original ans
 	assert.deepEqual(receipt.rows, [
 		{ verb: "example-save", answer: { saved: true }, knowledge_item_id: null },
 	]);
+});
+
+test("either partner edits a shared draft into a new revision and stale drafts cannot be submitted", async () => {
+	const body = {
+		revision: { title: "Example playbook", notes: "Example original text" },
+		sources: [{ locator: "Example handbook" }],
+		scopes: [],
+		topics: ["email_reply"],
+	};
+	const args = { idempotency_key: randomUUID(), kind: "playbook", ...body };
+	const created = z
+		.object({ item_id: z.uuid(), version: z.literal(1) })
+		.parse(await answer(await request("knowledge/drafts", "joe", args), 201));
+	const path = `knowledge/${created.item_id}`;
+	const saved = await answer(
+		await request(`${path}/revisions`, "dell", {
+			...body,
+			idempotency_key: randomUUID(),
+			version: 1,
+			revision: { ...body.revision, notes: "Example edited text" },
+		}),
+		201,
+	);
+	assert.deepEqual(saved, { item_id: created.item_id, version: 2 });
+	const first = await read(detailRead, await request(`${path}/1`, "dell"));
+	const second = await read(detailRead, await request(`${path}/2`, "joe"));
+	assert.equal(first.revision.notes, "Example original text");
+	assert.equal(first.revision.changed_by, "joe");
+	assert.equal(second.revision.notes, "Example edited text");
+	assert.equal(second.revision.changed_by, "dell");
+	assert.equal(second.revision.current, false);
+	assert.partialDeepStrictEqual(
+		await answer(
+			await request(`${path}/revisions`, "joe", {
+				...body,
+				idempotency_key: randomUUID(),
+				version: 1,
+			}),
+			409,
+		),
+		{ error: "version_conflict" },
+	);
+	assert.partialDeepStrictEqual(
+		await answer(
+			await request(`${path}/1/decision`, "joe", {
+				decision: "submit",
+				idempotency_key: randomUUID(),
+			}),
+			409,
+		),
+		{ error: "version_conflict" },
+	);
+	assert.equal(
+		(
+			await door.save(
+				{ job: "workflow_suggestions", for_user: "joe" },
+				"knowledge/drafts",
+				args,
+			)
+		)[0],
+		404,
+	);
+	assert.equal(
+		(
+			await door.save(
+				{ job: "workflow_suggestions", for_user: "joe" },
+				`${path}/revisions`,
+				{
+					...body,
+					idempotency_key: randomUUID(),
+					version: 2,
+				},
+			)
+		)[0],
+		404,
+	);
+});
+
+test("a full replacement refuses hidden source rows and accepts the same revision when the editor can see them", async () => {
+	const email = randomUUID();
+	await db.query("begin");
+	try {
+		await db.query("set local engine.job = 'old_system'");
+		await db.query(
+			"insert into activity (id, kind, happened_at) values ($1, 'email', now())",
+			[email],
+		);
+		await db.query(
+			"insert into email (activity_id, message_id, sender, subject, body) values ($1, $2, 'sender@example.test', 'Example private source', 'Example body')",
+			[email, `${email}@example.test`],
+		);
+		await db.query(
+			"insert into activity_about (activity_id, deal_id) values ($1, '15191100-0000-4000-8000-000000000011')",
+			[email],
+		);
+		await db.query(
+			"insert into email_mailbox (activity_id, user_id) values ($1, $2)",
+			[email, joe],
+		);
+		await db.query("commit");
+	} catch (error) {
+		await db.query("rollback");
+		throw error;
+	}
+	const body = {
+		revision: { title: "Example sourced playbook", notes: "Example notes" },
+		sources: [{ activity_id: email }],
+		scopes: [],
+		topics: ["email_reply"],
+	};
+	const created = z.object({ item_id: z.uuid() }).parse(
+		await answer(
+			await request("knowledge/drafts", "joe", {
+				...body,
+				idempotency_key: randomUUID(),
+				kind: "playbook",
+			}),
+			201,
+		),
+	);
+	const path = `knowledge/${created.item_id}`;
+	const other = await read(detailRead, await request(`${path}/1`, "dell"));
+	assert.deepEqual(other.revision.sources, []);
+	assert.partialDeepStrictEqual(
+		await answer(
+			await request(`${path}/revisions`, "dell", {
+				...body,
+				sources: [{ locator: "Example replacement" }],
+				idempotency_key: randomUUID(),
+				version: 1,
+			}),
+			409,
+		),
+		{ error: "hidden_rows" },
+	);
+	await answer(
+		await request(`${path}/revisions`, "joe", {
+			...body,
+			idempotency_key: randomUUID(),
+			version: 1,
+		}),
+		201,
+	);
 });

@@ -65,6 +65,42 @@ flowchart LR
   center --- n4
 ```
 
+### Playbook snapshot
+
+```mermaid
+---
+config:
+  layout: elk
+  flowchart:
+    htmlLabels: false
+---
+flowchart LR
+  center["Playbook snapshot"]
+  n0["Deals (area)"]
+  center --- n0
+  n1["Playbook snapshot revision"]
+  center --- n1
+  n2["Users and jobs (area)"]
+  center --- n2
+```
+
+### Playbook snapshot revision
+
+```mermaid
+---
+config:
+  layout: elk
+  flowchart:
+    htmlLabels: false
+---
+flowchart LR
+  center["Playbook snapshot revision"]
+  n0["Knowledge (area)"]
+  center --- n0
+  n1["Playbook snapshot"]
+  center --- n1
+```
+
 ### Playbook step
 
 ```mermaid
@@ -162,6 +198,11 @@ flowchart LR
 | [playbook_override](next.playbook_override.md) (`item_id`, `version`)                     | [knowledge_revision](next.knowledge_revision.md) (`item_id`, `version`)       |
 | [playbook_override](next.playbook_override.md) (`client_party_id`, `client_role`)         | [party_role](next.party_role.md) (`party_id`, `role`)                         |
 | [playbook_override](next.playbook_override.md) (`todo_key`)                               | [todo](next.todo.md) (`key`)                                                  |
+| [playbook_snapshot](next.playbook_snapshot.md) (`prepared_by_user_id`)                    | [app_user](next.app_user.md) (`id`)                                           |
+| [playbook_snapshot](next.playbook_snapshot.md) (`released_by_user_id`)                    | [app_user](next.app_user.md) (`id`)                                           |
+| [playbook_snapshot](next.playbook_snapshot.md) (`deal_id`)                                | [deal](next.deal.md) (`id`)                                                   |
+| [playbook_snapshot_revision](next.playbook_snapshot_revision.md) (`item_id`, `version`)   | [knowledge_revision](next.knowledge_revision.md) (`item_id`, `version`)       |
+| [playbook_snapshot_revision](next.playbook_snapshot_revision.md) (`snapshot_id`)          | [playbook_snapshot](next.playbook_snapshot.md) (`id`)                         |
 | [playbook_step](next.playbook_step.md) (`changed_by_user_id`)                             | [app_user](next.app_user.md) (`id`)                                           |
 | [playbook_step](next.playbook_step.md) (`changed_for_user_id`)                            | [app_user](next.app_user.md) (`id`)                                           |
 | [playbook_step](next.playbook_step.md) (`changed_by_job`)                                 | [job](next.job.md) (`slug`)                                                   |
@@ -184,13 +225,15 @@ flowchart LR
 
 Numbers count foreign keys between the two areas.
 
-[Deals](viewpoint-deals.md) (6) · [Knowledge](viewpoint-knowledge.md) (5) · [Offers](viewpoint-offers.md) (1) · [Relationships](viewpoint-relationships.md) (1) · [Users and jobs](viewpoint-users-jobs.md) (18)
+[Deals](viewpoint-deals.md) (7) · [Knowledge](viewpoint-knowledge.md) (6) · [Offers](viewpoint-offers.md) (1) · [Relationships](viewpoint-relationships.md) (1) · [Users and jobs](viewpoint-users-jobs.md) (20)
 
 ## Tables
 
 - [Deal todo progress](next.deal_todo_progress.md)
 - [Playbook completion](next.playbook_completion.md)
 - [Playbook override](next.playbook_override.md)
+- [Playbook snapshot](next.playbook_snapshot.md)
+- [Playbook snapshot revision](next.playbook_snapshot_revision.md)
 - [Playbook step](next.playbook_step.md)
 - [Todo](next.todo.md)
 - [Workflow](next.workflow.md)

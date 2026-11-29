@@ -191,7 +191,7 @@ flowchart LR
   a-knowledge["Knowledge"]
   a-deals ---|3| a-knowledge
   a-workflows["Workflows"]
-  a-deals ---|6| a-workflows
+  a-deals ---|7| a-workflows
   a-imported-deals["Imported deals"]
   a-deals ---|9| a-imported-deals
   a-property["Property"]
@@ -251,11 +251,13 @@ config:
 flowchart LR
   a-knowledge["Knowledge"]
   a-workflows["Workflows"]
-  a-knowledge ---|5| a-workflows
+  a-knowledge ---|6| a-workflows
   a-documents["Documents"]
   a-knowledge ---|1| a-documents
   a-activity["Activity"]
   a-knowledge ---|1| a-activity
+  a-doc["Doc"]
+  a-knowledge ---|1| a-doc
   a-users-jobs["Users and jobs"]
   a-knowledge ---|23| a-users-jobs
   a-changes-preferences["Changes and preferences"]
@@ -264,6 +266,7 @@ flowchart LR
   click a-workflows href "https://github.com/DoctorCRE/doctorcre-engine/blob/main/docs/database/tables/viewpoint-workflows.md"
   click a-documents href "https://github.com/DoctorCRE/doctorcre-engine/blob/main/docs/database/tables/viewpoint-documents.md"
   click a-activity href "https://github.com/DoctorCRE/doctorcre-engine/blob/main/docs/database/tables/viewpoint-activity.md"
+  click a-doc href "https://github.com/DoctorCRE/doctorcre-engine/blob/main/docs/database/tables/viewpoint-doc.md"
   click a-users-jobs href "https://github.com/DoctorCRE/doctorcre-engine/blob/main/docs/database/tables/viewpoint-users-jobs.md"
   click a-changes-preferences href "https://github.com/DoctorCRE/doctorcre-engine/blob/main/docs/database/tables/viewpoint-changes-preferences.md"
 ```
@@ -282,7 +285,7 @@ flowchart LR
   a-offers["Offers"]
   a-workflows ---|1| a-offers
   a-users-jobs["Users and jobs"]
-  a-workflows ---|18| a-users-jobs
+  a-workflows ---|20| a-users-jobs
   click a-workflows href "https://github.com/DoctorCRE/doctorcre-engine/blob/main/docs/database/tables/viewpoint-workflows.md"
   click a-offers href "https://github.com/DoctorCRE/doctorcre-engine/blob/main/docs/database/tables/viewpoint-offers.md"
   click a-users-jobs href "https://github.com/DoctorCRE/doctorcre-engine/blob/main/docs/database/tables/viewpoint-users-jobs.md"

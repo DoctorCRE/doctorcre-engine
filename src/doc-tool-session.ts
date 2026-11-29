@@ -4,6 +4,8 @@ import type { Json } from "./database.d.ts";
 import { draftContext } from "./doc-confirmation.ts";
 import { type DocClaimState, registerDocTools } from "./doc-tools.ts";
 import type { DB } from "./next-database.d.ts";
+import { isArguments } from "./save-door.ts";
+import { isUuid } from "./uuid.ts";
 
 const available = sql<boolean>`claim_until > clock_timestamp() + interval '15 seconds'`;
 
@@ -41,6 +43,12 @@ export async function withDocTools<T>(
 		...turn,
 		partnerId: owner,
 		draft: draftContext.safeParse(turn.context).data,
+		deal:
+			isArguments(turn.context) &&
+			turn.context.kind === "deal" &&
+			isUuid(turn.context.id)
+				? turn.context.id
+				: undefined,
 		readConnection,
 	});
 	try {

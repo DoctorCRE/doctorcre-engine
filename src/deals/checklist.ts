@@ -141,6 +141,7 @@ type WorkflowStep = {
 	phase: string;
 	position: number;
 	label: string;
+	completion_mode: "evidence" | "partner_checked";
 	notes: string | null;
 	skipped: boolean;
 	skip_reason: string | null;
@@ -400,6 +401,7 @@ export function checklistOf(facts: Facts) {
 								? ("skipped" as const)
 								: item.status,
 						position: progress.position,
+						completion_mode: progress.completion_mode,
 						notes: progress.notes,
 						skip_reason: progress.skip_reason,
 						settled: progress.settled,

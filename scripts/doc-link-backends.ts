@@ -55,6 +55,8 @@ const docTools = [
 	"read",
 	"mail_priorities",
 	"read_mail",
+	"read_playbook",
+	"read_guidance",
 	"propose_save",
 	"validate_answer",
 ];

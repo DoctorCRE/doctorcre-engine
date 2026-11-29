@@ -130,7 +130,7 @@ if (command === "--version") {
 		);
 		assert.match(
 			mcp ?? "",
-			/enabled_tools=\["find","read","mail_priorities","read_mail","propose_save","validate_answer"\]/,
+			/enabled_tools=\["find","read","mail_priorities","read_mail","read_playbook","read_guidance","propose_save","validate_answer"\]/,
 		);
 		assert.equal(process.env.DOC_LINK_CREDENTIAL, "x".repeat(43));
 		assert.ok(args.every((arg) => !arg.includes("x".repeat(43))));

@@ -84,6 +84,7 @@
 | [next.doc_conversation](next.doc_conversation.md)                                           | 4       |         | BASE TABLE |
 | [next.doc_judgment_destination](next.doc_judgment_destination.md)                           | 6       |         | BASE TABLE |
 | [next.doc_judgment_job](next.doc_judgment_job.md)                                           | 13      |         | BASE TABLE |
+| [next.doc_knowledge_revision](next.doc_knowledge_revision.md)                               | 3       |         | BASE TABLE |
 | [next.doc_link](next.doc_link.md)                                                           | 8       |         | BASE TABLE |
 | [next.doc_link_provider](next.doc_link_provider.md)                                         | 8       |         | BASE TABLE |
 | [next.doc_model_choice](next.doc_model_choice.md)                                           | 9       |         | BASE TABLE |
@@ -171,6 +172,8 @@
 | [next.platform_metric](next.platform_metric.md)                                             | 3       |         | BASE TABLE |
 | [next.playbook_completion](next.playbook_completion.md)                                     | 10      |         | BASE TABLE |
 | [next.playbook_override](next.playbook_override.md)                                         | 15      |         | BASE TABLE |
+| [next.playbook_snapshot](next.playbook_snapshot.md)                                         | 8       |         | BASE TABLE |
+| [next.playbook_snapshot_revision](next.playbook_snapshot_revision.md)                       | 3       |         | BASE TABLE |
 | [next.playbook_step](next.playbook_step.md)                                                 | 12      |         | BASE TABLE |
 | [next.post](next.post.md)                                                                   | 15      |         | BASE TABLE |
 | [next.post_media](next.post_media.md)                                                       | 10      |         | BASE TABLE |
@@ -498,6 +501,7 @@
 | next.lock_county_markets                      | void                | markets uuid[]                                                                                                                                                                                                              | FUNCTION |
 | next.lock_county_mutation                     | trigger             |                                                                                                                                                                                                                             | FUNCTION |
 | next.lock_knowledge_scope_markets             | void                | wanted_item uuid                                                                                                                                                                                                            | FUNCTION |
+| next.lock_shared_knowledge_draft              | text                | wanted_item uuid, expected_version integer                                                                                                                                                                                  | FUNCTION |
 | next.lock_weekly_review                       | void                | week_of date, deal_id uuid, party_id uuid                                                                                                                                                                                   | FUNCTION |
 | next.mail_sender_vendors                      | uuid                | email_id uuid                                                                                                                                                                                                               | FUNCTION |
 | next.market_county_required                   | bool                | wanted_market uuid                                                                                                                                                                                                          | FUNCTION |
@@ -542,6 +546,7 @@
 | next.record_change                            | trigger             |                                                                                                                                                                                                                             | FUNCTION |
 | next.record_email_summary                     | email_summary       | email_id uuid, captured_hash text, writer_version text, result_status text, summary_text text, result_provenance jsonb, result_time timestamp with time zone                                                                | FUNCTION |
 | next.record_playbook_completion               | trigger             |                                                                                                                                                                                                                             | FUNCTION |
+| next.release_playbook_snapshot                | bool                | wanted_deal uuid, wanted_snapshot uuid, rendered text, rendered_hash text                                                                                                                                                   | FUNCTION |
 | next.reopen_deal_todo                         | void                | wanted_deal uuid, wanted_todo text                                                                                                                                                                                          | FUNCTION |
 | next.reply_draft_delivery                     | trigger             |                                                                                                                                                                                                                             | FUNCTION |
 | next.reply_draft_doc_origin                   | trigger             |                                                                                                                                                                                                                             | FUNCTION |

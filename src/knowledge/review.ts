@@ -66,11 +66,13 @@ function reviewRows(db: Transaction<DB>, filter?: URLSearchParams) {
 		.selectFrom("knowledge_revision as r")
 		.innerJoin("knowledge_item as i", "i.id", "r.item_id")
 		.leftJoin("workflow as w", "w.id", "r.item_id")
+		.leftJoin("app_user as editor", "editor.id", "r.changed_by_user_id")
+		.leftJoin("app_user as approver", "approver.id", "r.approved_by_user_id")
 		.select([
 			"r.item_id",
 			"r.version",
 			"i.kind",
-			"i.private_to_user_id",
+			sql<boolean>`i.private_to_user_id is not null`.as("private"),
 			"r.title",
 			"r.notes",
 			"r.status",
@@ -83,9 +85,9 @@ function reviewRows(db: Transaction<DB>, filter?: URLSearchParams) {
 			"r.age_band",
 			"r.vendor_party_id",
 			"r.loan_program",
-			"r.approved_by_user_id",
+			"approver.slug as approved_by",
 			"r.approved_at",
-			"r.changed_by_user_id",
+			"editor.slug as changed_by",
 			"r.changed_by_job",
 			"r.changed_at",
 			sql<string | null>`r.effective_on::text`.as("effective_on"),
@@ -127,6 +129,23 @@ function reviewRows(db: Transaction<DB>, filter?: URLSearchParams) {
 			], null) end`.as("stale_reasons"),
 		])
 		.select((eb) => [
+			jsonArrayFrom(
+				eb
+					.selectFrom("playbook_step as step")
+					.select([
+						"step.todo_key",
+						"step.phase",
+						"step.position",
+						"step.label",
+						"step.common",
+						"step.notes",
+					])
+					.whereRef("step.workflow_id", "=", "r.item_id")
+					.whereRef("step.version", "=", "r.version")
+					.orderBy(sql`array_position(array['pending', 'research', 'site_selection', 'negotiation',
+						'legal', 'due_diligence', 'closing', 'closed'], step.phase)`)
+					.orderBy("step.position"),
+			).as("steps"),
 			jsonArrayFrom(
 				knowledgeSources(db, eb.ref("r.item_id"), eb.ref("r.version")),
 			).as("sources"),
@@ -317,6 +336,6 @@ export const knowledgeReview = new Hono<DatabaseEnv & NextSaveEnv>()
 			},
 			200,
 			undefined,
-			key.item_id,
+			{ knowledgeItemId: key.item_id },
 		);
 	});

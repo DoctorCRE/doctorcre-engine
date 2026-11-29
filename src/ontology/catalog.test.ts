@@ -11,6 +11,8 @@ before(async () => {
 	await db.query(`
 		drop function next.workflow_steps_for_deal(uuid) cascade;
 		drop function next.draft_workflow_knowledge(text, jsonb, jsonb, jsonb, text[]);
+		drop function next.lock_shared_knowledge_draft(uuid, integer), next.release_playbook_snapshot(uuid, uuid, text, text);
+		drop table next.doc_knowledge_revision, next.playbook_snapshot_revision, next.playbook_snapshot;
 		drop function next.lock_county_mutation(), next.check_county_mutation(),
 			next.guard_deal_target_town(), next.merge_deal_town_agent(),
 			next.merge_lender_term_program(), next.settle_workflow_proposal(),

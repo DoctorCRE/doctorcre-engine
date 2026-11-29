@@ -93,6 +93,8 @@ viewpoints:
       - next.deal_todo_progress
       - next.playbook_completion
       - next.playbook_override
+      - next.playbook_snapshot
+      - next.playbook_snapshot_revision
       - next.playbook_step
       - next.todo
       - next.workflow
@@ -211,6 +213,7 @@ viewpoints:
       - next.doc_link_provider
       - next.doc_model_choice
       - next.doc_turn
+      - next.doc_knowledge_revision
   - id: invoices
     name: Invoices
     desc: Tables in this area and their foreign keys, including links to other areas.
