@@ -45,7 +45,7 @@ Every engine slice also updates the affected contract in `docs/new-database.md`,
 
 | Criterion | Observable result                                                                                            | Proof and expected evidence                                                                                                                                                                                                                             |
 | --------- | ------------------------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| D-D3      | Only signed-in approval can send the edited payload, and each confirmed copy files to the exact record once. | Use a fake mailbox with two recipients. Capture values before and after approval. Reproduce a lost response, a known-unsent copy and an uncertain copy. Check that Retry never resends sent or uncertain copies. Exercise the separate Home reply flow. |
+| D-D3      | Only signed-in approval can send the edited payload, and each confirmed copy files to the exact record once. | Use one Doc sender card with three recipient copies: one confirmed sent, one Pending and one proven not sent. Check each copy shows its own green check, orange clock or red x. Retry resends only the proven-unsent copy; the confirmed and Pending copies stay untouched. Capture values before and after approval, reproduce a lost response and exercise the separate Home reply flow. |
 
 ### Delivery boundary
 
@@ -58,7 +58,7 @@ Engine Foreman owns the signed-in approval, an intent for the exact new message 
 
 ### depends_on
 
-- Doc harness F4, D-D1, verified transport handoff and Q03 mixed-delivery display.
+- Doc harness F4, D-D1, verified transport handoff and [Home mail Q19](../home-mail/questions.md#q19-doc-sends-with-separate-recipient-copies) for per-copy display. Q03 remains open for shared-record visibility.
 
 ### Non-goals
 
