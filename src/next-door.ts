@@ -36,6 +36,7 @@ export async function answerNextSave<Request extends JsonObject>(
 	change: (tx: Transaction<DB>, request: Request) => Promise<JsonObject>,
 	status: 200 | 201 | ((result: JsonObject) => 200 | 201 | 422) = 200,
 	receiptArgs: (request: Request) => JsonObject = (request) => request,
+	knowledgeItemId?: string,
 ): Promise<Response> {
 	const correlation_id = crypto.randomUUID();
 	const refused = (refusal: Refusal) => refuse(c, refusal, correlation_id);
@@ -46,7 +47,12 @@ export async function answerNextSave<Request extends JsonObject>(
 	const writer = c.env.DATABASE_WRITER;
 	if (!writer) return refused(new Refusal(503, "database_unavailable"));
 	try {
-		const save = { stamp: c.get("stamp"), verb, args: receiptArgs(request) };
+		const save = {
+			stamp: c.get("stamp"),
+			verb,
+			args: receiptArgs(request),
+			...(knowledgeItemId && { knowledgeItemId }),
+		};
 		const run = () =>
 			runNextSave(writer.connectionString, save, (tx) => change(tx, request));
 		const result = await run().catch((error: unknown) => {

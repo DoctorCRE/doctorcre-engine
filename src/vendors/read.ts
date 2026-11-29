@@ -1,4 +1,5 @@
-import { type Kysely, sql, type Transaction } from "kysely";
+import { type Expression, type Kysely, sql, type Transaction } from "kysely";
+import { jsonArrayFrom, jsonObjectFrom } from "kysely/helpers/postgres";
 import {
 	BusinessRefusal,
 	type Contract,
@@ -14,6 +15,7 @@ import {
 	viewerIdOf,
 } from "../clients/read.ts";
 import type { DB } from "../database.d.ts";
+import { knowledgeSources } from "../knowledge/review.ts";
 import {
 	lastRecordedContacts,
 	VENDOR_RELATIONSHIPS,
@@ -341,6 +343,64 @@ const nextLoanPrograms = sql<
 	string[] | null
 >`(select array_agg(loan_program order by loan_program)
 	from vendor_loan_program where party_id = p.id)`;
+
+function loanProgramDetails(
+	db: Transaction<NextDB>,
+	vendor: Expression<string>,
+) {
+	return db
+		.selectFrom("vendor_track_record as track")
+		.where("track.party_id", "=", vendor)
+		.select([
+			sql<number>`track.deals_worked::int`.as("deals_chosen"),
+			sql<number>`track.deals_closed::int`.as("deals_closed"),
+		])
+		.select((eb) =>
+			jsonArrayFrom(
+				eb
+					.selectFrom("vendor_loan_program as program")
+					.select("program.loan_program")
+					.whereRef("program.party_id", "=", "track.party_id")
+					.orderBy("program.loan_program")
+					.select((programQuery) =>
+						jsonArrayFrom(
+							programQuery
+								.selectFrom("knowledge_revision as term")
+								.select([
+									"term.item_id",
+									"term.version",
+									"term.title",
+									"term.measure",
+									"term.unit",
+									sql<string>`term.amount::text`.as("amount"),
+									sql<string | null>`term.upper_amount::text`.as(
+										"upper_amount",
+									),
+									sql<string>`term.effective_on::text`.as("effective_on"),
+									sql<string>`term.last_checked_on::text`.as("last_checked_on"),
+									sql<string | null>`term.expires_on::text`.as("expires_on"),
+								])
+								.select((termQuery) =>
+									jsonArrayFrom(
+										knowledgeSources(
+											db,
+											termQuery.ref("term.item_id"),
+											termQuery.ref("term.version"),
+										),
+									).as("sources"),
+								)
+								.whereRef("term.vendor_party_id", "=", "program.party_id")
+								.whereRef("term.loan_program", "=", "program.loan_program")
+								.where(sql<boolean>`term.version = (
+					select r.version from current_knowledge_revision(term.item_id) r
+				)`)
+								.orderBy("term.measure")
+								.orderBy("term.item_id"),
+						).as("terms"),
+					),
+			).as("programs"),
+		);
+}
 const nextEmail = (party: ReturnType<typeof sql.ref>) =>
 	sql<string | null>`(select pe.address::text from party_email pe
 		where pe.party_id = ${party} order by pe.is_primary desc, pe.created_at, pe.id limit 1)`;
@@ -608,6 +668,13 @@ export async function readNextVendor(
 		])
 		.$if(Boolean(contract), (qb) =>
 			qb.select(nextLoanPrograms.as("loan_programs")),
+		)
+		.$if(contract === V2, (qb) =>
+			qb.select((eb) =>
+				jsonObjectFrom(loanProgramDetails(db, eb.ref("p.id"))).as(
+					"loan_program_details",
+				),
+			),
 		)
 		.executeTakeFirst();
 	if (!record) throw new BusinessRefusal({ error: "RECORD_NOT_FOUND" });

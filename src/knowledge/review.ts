@@ -1,0 +1,322 @@
+import { Hono } from "hono";
+import { type Expression, sql, type Transaction } from "kysely";
+import { jsonArrayFrom } from "kysely/helpers/postgres";
+import { answerNextRead, checkFields, Refusal, refuse } from "../answer.ts";
+import { isCalendarDate } from "../calendar-date.ts";
+import { sqlState } from "../failure.ts";
+import type { DB } from "../next-database.d.ts";
+import { answerNextSave, type NextSaveEnv } from "../next-door.ts";
+import type { DatabaseEnv } from "../reader.ts";
+import { fit, isStoredText, isUuid } from "../request-shape.ts";
+import { SaveRefusal } from "../save.ts";
+
+export function knowledgeSources(
+	db: Transaction<DB>,
+	item: Expression<string>,
+	version: Expression<number>,
+) {
+	return db
+		.selectFrom("knowledge_source as source")
+		.select([
+			"source.id",
+			"source.locator",
+			"source.document_id",
+			"source.activity_id",
+			"source.deal_id",
+			sql<string | null>`source.observed_on::text`.as("observed_on"),
+		])
+		.where("source.item_id", "=", item)
+		.where("source.version", "=", version)
+		.orderBy("source.observed_on", (ob) => ob.desc().nullsLast())
+		.orderBy("source.id");
+}
+
+const reviewInterval = sql`r.last_checked_on + case
+	when i.kind = 'lender_term' or r.measure in ('asking_rent', 'vacant_area') then 90
+	else 365 end`;
+const due = sql`least(${reviewInterval}, r.expires_on)`;
+
+const filters = [
+	"topic",
+	"kind",
+	"status",
+	"workflow_id",
+	"source_id",
+	"deal_kind",
+	"practice_type",
+	"practice_stage",
+] as const;
+type Filter = (typeof filters)[number];
+
+function reviewFilters(params: URLSearchParams) {
+	const invalid = checkFields(params, filters);
+	if (invalid) return invalid;
+	for (const field of filters) {
+		const values = params.getAll(field);
+		const valid = field.endsWith("_id") ? isUuid : isStoredText;
+		if (values.length > 1 || (values.length === 1 && !valid(values[0])))
+			return new Refusal(400, "invalid_field_value", { fields: [field] });
+	}
+	return params;
+}
+
+function reviewRows(db: Transaction<DB>, filter?: URLSearchParams) {
+	const value = (field: Filter) => filter?.get(field) ?? null;
+	return db
+		.selectFrom("knowledge_revision as r")
+		.innerJoin("knowledge_item as i", "i.id", "r.item_id")
+		.leftJoin("workflow as w", "w.id", "r.item_id")
+		.select([
+			"r.item_id",
+			"r.version",
+			"i.kind",
+			"i.private_to_user_id",
+			"r.title",
+			"r.notes",
+			"r.status",
+			"r.measure",
+			"r.unit",
+			"r.amount",
+			"r.upper_amount",
+			"r.denominator",
+			"r.denominator_unit",
+			"r.age_band",
+			"r.vendor_party_id",
+			"r.loan_program",
+			"r.approved_by_user_id",
+			"r.approved_at",
+			"r.changed_by_user_id",
+			"r.changed_by_job",
+			"r.changed_at",
+			sql<string | null>`r.effective_on::text`.as("effective_on"),
+			sql<string | null>`r.last_checked_on::text`.as("last_checked_on"),
+			sql<string | null>`r.expires_on::text`.as("expires_on"),
+			sql<boolean>`r.status = 'approved' and r.version is not distinct from (
+				select latest.version from knowledge_revision latest
+				where latest.item_id = r.item_id and latest.status in ('approved', 'retired')
+					and latest.effective_on <= knowledge_business_day()
+				order by latest.version desc limit 1
+			)`.as("current"),
+			sql<
+				string | null
+			>`case when r.status = 'approved' then (${due})::text end`.as("due_on"),
+			sql<
+				string[]
+			>`case when r.status <> 'approved' then '{}'::text[] else array_remove(array[
+				case when r.expires_on <= knowledge_business_day() then 'expired' end,
+				case when ${reviewInterval} <= knowledge_business_day() then 'check_due' end,
+				case when exists (select from knowledge_scope s where (s.item_id, s.version) = (r.item_id, r.version)
+					and s.market_city is not null and not market_town_current(s.market_id, s.market_city))
+					then 'town_retired' end,
+				case when exists (
+					select from knowledge_scope s join deal d on d.id = s.deal_id
+					where (s.item_id, s.version) = (r.item_id, r.version)
+					and (s.deal_kind is not null and d.kind is distinct from s.deal_kind
+						or not knowledge_deal_geography_matches(d.id, s.market_id, s.market_city)
+						or num_nonnulls(s.client_party_id, s.practice_type, s.practice_stage) > 0 and not exists (
+							select from deal_party dp
+							join party_role pr on (pr.party_id, pr.role) = (dp.party_id, 'client')
+							left join client_vertical cv on cv.party_id = dp.party_id
+							left join practice_type pt on pt.label = cv.vertical
+							where dp.deal_id = d.id and dp.role = 'client'
+								and (s.client_party_id is null or s.client_party_id = dp.party_id)
+								and (s.practice_type is null or s.practice_type = pt.slug)
+								and (s.practice_stage is null or s.practice_stage = pr.practice_stage)
+						))
+				) then 'deal_scope_changed' end
+			], null) end`.as("stale_reasons"),
+		])
+		.select((eb) => [
+			jsonArrayFrom(
+				knowledgeSources(db, eb.ref("r.item_id"), eb.ref("r.version")),
+			).as("sources"),
+			jsonArrayFrom(
+				eb
+					.selectFrom("knowledge_revision_topic as t")
+					.select("t.topic")
+					.whereRef("t.item_id", "=", "r.item_id")
+					.whereRef("t.version", "=", "r.version")
+					.orderBy("t.topic"),
+			).as("topics"),
+			jsonArrayFrom(
+				eb
+					.selectFrom("knowledge_scope as s")
+					.select([
+						"s.id",
+						"s.deal_kind",
+						"s.practice_type",
+						"s.practice_stage",
+						"s.market_id",
+						"s.market_city",
+						"s.client_party_id",
+						"s.deal_id",
+						"s.workflow_id",
+						"s.todo_key",
+					])
+					.whereRef("s.item_id", "=", "r.item_id")
+					.whereRef("s.version", "=", "r.version")
+					.orderBy("s.id"),
+			).as("scopes"),
+		])
+		.where(sql<boolean>`
+			(${value("kind")}::text is null or i.kind = ${value("kind")})
+			and (${value("status")}::text is null or r.status = ${value("status")})
+			and (${value("topic")}::text is null or exists (
+				select from knowledge_revision_topic t
+				where (t.item_id, t.version, t.topic) = (r.item_id, r.version, ${value("topic")})
+			))
+			and ((${value("source_id")}::uuid is null and r.status not in ('approved', 'retired')) or exists (
+				select from knowledge_source source where (source.item_id, source.version) = (r.item_id, r.version)
+					and (${value("source_id")}::uuid is null or source.id = ${value("source_id")}::uuid)
+			))
+			and ((${value("workflow_id")}::uuid is null or w.id = ${value("workflow_id")}::uuid)
+				and (${value("deal_kind")}::text is null or w.deal_kind = ${value("deal_kind")})
+				and ${value("practice_type")}::text is null and ${value("practice_stage")}::text is null
+				or exists (
+					select from knowledge_scope s where (s.item_id, s.version) = (r.item_id, r.version)
+						and (${value("workflow_id")}::uuid is null or coalesce(s.workflow_id, w.id) = ${value("workflow_id")}::uuid)
+						and (${value("deal_kind")}::text is null or coalesce(s.deal_kind, w.deal_kind) = ${value("deal_kind")})
+						and (${value("practice_type")}::text is null or s.practice_type = ${value("practice_type")})
+						and (${value("practice_stage")}::text is null or s.practice_stage = ${value("practice_stage")})
+				)
+			)
+		`);
+}
+
+const transitions = {
+	submit: { from: "draft", to: "proposed" },
+	reference: { from: "draft", to: "reference" },
+	approve: { from: "proposed", to: "approved" },
+	decline: { from: "proposed", to: "declined" },
+	retire: { from: "proposed", to: "retired" },
+} as const;
+const isDecision = (value: unknown): value is keyof typeof transitions =>
+	typeof value === "string" && Object.hasOwn(transitions, value);
+
+function revisionKey(item_id: string, rawVersion: string) {
+	const version = Number(rawVersion);
+	return isUuid(item_id) &&
+		/^[1-9]\d*$/.test(rawVersion) &&
+		version <= 2147483647
+		? { item_id, version }
+		: new Refusal(404, "not_found");
+}
+
+const isBusinessDate = (value: unknown): value is string =>
+	isCalendarDate(value) && !value.startsWith("0000-");
+const dates = { effective_on: isBusinessDate, last_checked_on: isBusinessDate };
+const decisionShape = { idempotency_key: isUuid, decision: isDecision };
+const revisionPath = "/knowledge/:item/:version";
+
+export const knowledgeReview = new Hono<DatabaseEnv & NextSaveEnv>()
+	.get("/knowledge", async (c) => {
+		const filter = reviewFilters(new URL(c.req.url).searchParams);
+		if (filter instanceof Refusal) return refuse(c, filter);
+		return answerNextRead(c, "read-knowledge", async (db) => ({
+			revisions: await reviewRows(db, filter)
+				.orderBy("r.title")
+				.orderBy("r.item_id")
+				.orderBy("r.version", "desc")
+				.execute(),
+		}));
+	})
+	.get("/knowledge/stale", async (c) => {
+		const invalid = checkFields(new URL(c.req.url).searchParams, []);
+		if (invalid) return refuse(c, invalid);
+		return answerNextRead(c, "read-knowledge", async (db) => ({
+			revisions: await db
+				.with("review", () => reviewRows(db))
+				.selectFrom("review")
+				.selectAll()
+				.where("current", "=", true)
+				.where(sql<boolean>`cardinality(stale_reasons) > 0`)
+				.orderBy("due_on")
+				.orderBy("item_id")
+				.execute(),
+			town_confirmations: (
+				await sql`
+				select t.property_id, t.market_id, t.city, t.source_locator,
+					t.observed_on::text, t.last_checked_on::text, (t.last_checked_on + 365)::text as due_on,
+					array_remove(array[
+						case when t.last_checked_on + 365 <= knowledge_business_day() then 'check_due' end,
+						case when not property_town_current(t) then 'geography_changed' end
+					], null) as stale_reasons
+				from property_market_city t
+				where t.last_checked_on + 365 <= knowledge_business_day() or not property_town_current(t)
+				order by t.last_checked_on, t.property_id, t.market_id
+			`.execute(db)
+			).rows,
+		}));
+	})
+	.get(revisionPath, async (c) => {
+		const key = revisionKey(c.req.param("item"), c.req.param("version"));
+		if (key instanceof Refusal) return refuse(c, key);
+		const invalid = checkFields(new URL(c.req.url).searchParams, []);
+		if (invalid) return refuse(c, invalid);
+		return answerNextRead(c, "read-knowledge", async (db) => {
+			const revision = await reviewRows(db)
+				.where("r.item_id", "=", key.item_id)
+				.where("r.version", "=", key.version)
+				.executeTakeFirst();
+			return revision ? { revision } : new Refusal(404, "not_found");
+		});
+	})
+	.post(`${revisionPath}/decision`, async (c) => {
+		if (!c.get("stamp")?.user)
+			return refuse(c, new Refusal(403, "AUTHORIZATION_REFUSED"));
+		const key = revisionKey(c.req.param("item"), c.req.param("version"));
+		if (key instanceof Refusal) return refuse(c, key);
+		return answerNextSave(
+			c,
+			"decide-knowledge-revision",
+			(body) => {
+				if (body.decision === "approve" || body.decision === "retire") {
+					const parsed = fit(body, { ...decisionShape, ...dates }, [
+						"idempotency_key",
+						"decision",
+						"effective_on",
+						"last_checked_on",
+					]);
+					return parsed instanceof Refusal ? parsed : { ...key, ...parsed };
+				}
+				const parsed = fit(body, decisionShape, [
+					"idempotency_key",
+					"decision",
+				]);
+				return parsed instanceof Refusal
+					? parsed
+					: {
+							...key,
+							...parsed,
+							effective_on: null,
+							last_checked_on: null,
+						};
+			},
+			async (tx, request) => {
+				const saved = await tx
+					.selectFrom("knowledge_revision")
+					.select("status")
+					.where("item_id", "=", request.item_id)
+					.where("version", "=", request.version)
+					.executeTakeFirst();
+				if (!saved) throw new SaveRefusal(new Refusal(404, "not_found"));
+				const { from, to } = transitions[request.decision];
+				const conflict = () =>
+					new SaveRefusal(new Refusal(409, "version_conflict"));
+				if (saved.status !== from) throw conflict();
+				await sql`select decide_knowledge_revision(
+				${request.item_id}::uuid, ${request.version}, ${from}, ${to},
+				${request.effective_on}::date, ${request.last_checked_on}::date
+			)`
+					.execute(tx)
+					.catch((error: unknown) => {
+						if (sqlState(error) === "P0002") throw conflict();
+						throw error;
+					});
+				return { ...key, status: to };
+			},
+			200,
+			undefined,
+			key.item_id,
+		);
+	});

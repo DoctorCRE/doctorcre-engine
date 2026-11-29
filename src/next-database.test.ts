@@ -2853,7 +2853,6 @@ const DEFAULTED: Record<string, string[]> = {
 	knowledge_scope: [...STAMP_COLUMNS, "client_role", "id"],
 	knowledge_source: [...STAMP_COLUMNS, "id"],
 	playbook_step: STAMP_COLUMNS,
-	save_receipt: ["knowledge_item_id"],
 	vendor_vertical: ["practice_type"],
 	email: [
 		"activity_kind",

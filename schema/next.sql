@@ -5338,6 +5338,14 @@ create policy legacy_receipt on save_receipt to engine, engine_reader using (kno
 revoke insert on save_receipt from engine;
 grant insert (idempotency_key, created_at, verb, request_hash, answer) on save_receipt to engine;
 
+alter table save_receipt add column knowledge_user_id uuid references app_user
+	check (knowledge_user_id is null or knowledge_item_id is not null);
+create policy knowledge_decision_receipt on save_receipt to engine using (
+	knowledge_user_id = knowledge_partner()
+	and exists (select from knowledge_item where id = knowledge_item_id)
+);
+grant insert (knowledge_item_id, knowledge_user_id) on save_receipt to engine;
+
 create function protect_knowledge_history() returns void
 language sql as $$
 create or replace view next_partner.change with (security_barrier = true) as
@@ -6474,7 +6482,8 @@ end $$;
 grant execute on function knowledge_partner(), knowledge_business_day(), current_knowledge_revision(uuid,date),
 	knowledge_source_accessible(uuid,uuid) to engine, engine_reader;
 grant execute on function confirm_deal_town(uuid,uuid,uuid,text,county_fips,date,timestamptz,text,text,uuid,jsonb) to engine;
-grant execute on function property_town_current(property_market_city), market_town_current(uuid,text)
+grant execute on function property_town_current(property_market_city), market_town_current(uuid,text),
+	knowledge_deal_geography_matches(uuid,uuid,text)
 	to engine, engine_reader;
 grant execute on function decide_knowledge_revision(uuid,integer,text,text,date,date) to engine;
 grant execute on function review_vendor_practice_type(uuid,text,text,text) to engine;

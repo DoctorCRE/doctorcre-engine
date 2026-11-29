@@ -185,7 +185,7 @@
 | [next.reply_draft](next.reply_draft.md)                                                     | 22      |         | BASE TABLE |
 | [next.reply_draft_document](next.reply_draft_document.md)                                   | 7       |         | BASE TABLE |
 | [next.role](next.role.md)                                                                   | 7       |         | BASE TABLE |
-| [next.save_receipt](next.save_receipt.md)                                                   | 6       |         | BASE TABLE |
+| [next.save_receipt](next.save_receipt.md)                                                   | 7       |         | BASE TABLE |
 | [next.social_account](next.social_account.md)                                               | 11      |         | BASE TABLE |
 | [next.social_sign_in](next.social_sign_in.md)                                               | 6       |         | BASE TABLE |
 | [next.space_need](next.space_need.md)                                                       | 19      |         | BASE TABLE |

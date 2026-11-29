@@ -31,7 +31,7 @@ before(async () => {
 		alter table next.change disable row level security;
 		drop policy legacy_receipt on next.save_receipt;
 		alter table next.save_receipt disable row level security;
-		alter table next.save_receipt drop column knowledge_item_id;
+		alter table next.save_receipt drop column knowledge_item_id, drop column knowledge_user_id;
 		grant insert on next.save_receipt to engine;
 		alter table next.proposal drop column todo_key;
 		drop table next.knowledge_item, next.knowledge_revision, next.knowledge_source,
