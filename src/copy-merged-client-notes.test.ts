@@ -167,6 +167,44 @@ test("the surviving client shows each distinct old note with its original author
 	);
 });
 
+test("a survivor note only replaces a matching note from the same legacy automation author", async () => {
+	const firstAuthor = id(30);
+	const secondAuthor = id(31);
+	const sameAuthorSource = id(32);
+	const differentAuthorSource = id(33);
+	await db.query("begin");
+	try {
+		await db.query(`select set_config('engine.job', 'old_system', true);
+			insert into public.actor (id, slug, kind, display_name) values
+				('${firstAuthor}', 'example-first-job', 'automation', 'Example First Job'),
+				('${secondAuthor}', 'example-second-job', 'automation', 'Example Second Job');
+			update public.client set notes = 'Imported note.', updated_by = '${firstAuthor}'
+			where id = '${canonical}';
+			insert into public.client (id, party_id, created_by, updated_by, updated_at, merged_into, notes)
+			select source.id, c.party_id, source.author, source.author, c.updated_at, c.id, c.notes
+			from public.client c cross join (values
+				('${sameAuthorSource}'::uuid, '${firstAuthor}'::uuid),
+				('${differentAuthorSource}'::uuid, '${secondAuthor}'::uuid)
+			) source(id, author) where c.id = '${canonical}';
+			insert into activity (id, kind, summary, happened_at)
+			select '${activityId(canonical)}', 'note', notes, updated_at from public.client where id = '${canonical}';
+			insert into activity_about (activity_id, party_id) values ('${activityId(canonical)}', '${other}');`);
+		await db.query(copy);
+		const { rows } = await db.query<{ id: string }>(
+			`select a.id from activity a
+			join activity_about l on l.activity_id = a.id
+			where l.party_id = $1 and a.summary = 'Imported note.' and a.changed_by_job = 'old_system'`,
+			[other],
+		);
+		assert.deepEqual(
+			rows.map(({ id: noteId }) => noteId).sort(),
+			[activityId(canonical), activityId(differentAuthorSource)].sort(),
+		);
+	} finally {
+		await db.query("rollback");
+	}
+});
+
 for (const [scenario, change, message] of [
 	[
 		"missing",
