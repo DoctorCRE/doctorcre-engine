@@ -60,6 +60,26 @@ Should an edited item keep its tick or clear it, and should a repeat copy the it
 
 Should reading clear an unanswered ask from Home or keep it there until Reply or Make it my step, and should notices cover only explicit partner assignments or automated assignments as well given the added Inbox traffic (recommend keep unresolved asks on Home and notify for explicit partner assignments only)? [HM20–HM21](flows.md#asks-and-assignments)
 
-## Q16 Did this send placement
+## Q16 Superseded on November 29, 2026
 
-Should **Did this send?** move the conversation to Inbox or keep it in In motion and waiting? I recommend Inbox because the mailbox owner has a decision to make. [HM10](flows.md#outlook-delivery)
+Joe replaced manual send confirmation with routine mailbox intake at about 4:30 PM Central.
+
+> wait so youre asking if i should confirm something sent every time you send something? hell no, just look for yourself during the routine intake scans and update that way
+>
+> that way instead of asking me if it sent you can just place a green checkmark when its confirmed. before its confirmed it can have an orange clock representing 'pending'
+>
+> a red x could show if the email failed to send
+
+[HM10](flows.md#outlook-delivery)
+
+## Q17 Exact send evidence
+
+What identity can the local Outlook sender and routine intake both verify for the same attempt, including after a lost response or a crash? Recommend proving a stable Outlook Sent item ID or Message-ID bound to the attempt on all local send paths. If that identity cannot be recovered, keep the send Pending. Identical content in the same dispatch window can come from an independent send. [HM10](flows.md#outlook-delivery)
+
+## Q18 Late or missing outcomes
+
+What definite evidence can mark an attempt Failed after the dispatch fence, and should a long-pending send get any follow-up? Recommend accepting an explicit Outlook failure tied to the exact attempt. Keep a missing or ambiguous item Pending regardless of elapsed time, avoid a new prompt, and offer **Send again** only when the evidence proves no send went out. [HM10](flows.md#outlook-delivery)
+
+## Q19 Doc sends with separate recipient copies
+
+How should a Doc new-email card summarize a send when recipients get separate copies and their outcomes differ? Recommend using the same intake outcomes per recipient, showing the marks alongside each copy on the card and in the filed message, and keeping the existing Retry control for copies with proven failure and no send. This needs a separate contract from the reply outbox. [Doc send](../screens/doc.md#approve-and-send)
