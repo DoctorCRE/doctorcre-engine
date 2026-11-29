@@ -1373,16 +1373,29 @@ begin atomic
 		'due_diligence', 'closing', 'closed'], p.phase), p.position;
 end;
 
+create function workflow_calendar_active() returns boolean
+language sql stable security definer
+begin atomic
+	select exists (select from pg_constraint where conrelid = 'proposal'::regclass
+		and conname = 'workflow_proposal_requires_key' and convalidated)
+	and (select count(*) = 4 from workflow w
+		where (w.deal_kind, w.selector) in (('lease', 'standard'), ('purchase', 'standard'),
+			('lease', 'renewal'), ('other', 'fallback'))
+			and exists (select from knowledge_revision r where r.item_id = w.id
+				and r.status = 'approved' and r.effective_on <= knowledge_business_day()));
+end;
+
 create function workflow_plan_for_deal(wanted_deal uuid) returns jsonb
 language sql stable security definer
 begin atomic
 	select jsonb_build_object(
 		'id', w.id, 'version', r.version, 'selector', w.selector, 'deal_kind', w.deal_kind,
-		'state', case when r.version is not null then 'current'
+		'state', case when not cutover.active then 'approval_pending'
+			when r.version is not null then 'current'
 			when exists (select from knowledge_revision past where past.item_id = w.id
 				and past.status in ('approved', 'retired') and past.effective_on <= knowledge_business_day())
 			then 'unavailable' else 'approval_pending' end,
-		'steps', (select coalesce(jsonb_agg(jsonb_build_object(
+		'steps', case when r.version is null then '[]'::jsonb else (select coalesce(jsonb_agg(jsonb_build_object(
 			'todo_key', s.todo_key, 'phase', s.phase, 'position', s.position, 'label', s.label,
 			'completion_mode', todo.completion_mode,
 			'notes', case when knowledge_partner() is not null then step.notes end,
@@ -1396,16 +1409,11 @@ begin atomic
 		join playbook_step step on (step.workflow_id, step.version, step.todo_key) =
 			(s.workflow_id, s.version, s.todo_key)
 		join todo on todo.key = s.todo_key
-		left join deal_todo_progress p on (p.deal_id, p.todo_key) = (wanted_deal, s.todo_key))
+		left join deal_todo_progress p on (p.deal_id, p.todo_key) = (wanted_deal, s.todo_key)) end
 	)
-	from workflow_for_deal(wanted_deal) w left join lateral current_knowledge_revision(w.id) r on true;
-end;
-
-create function workflow_calendar_active() returns boolean
-language sql stable security definer
-begin atomic
-	select exists (select from workflow w join knowledge_revision r on r.item_id = w.id
-		where r.status in ('approved', 'retired') and r.effective_on <= knowledge_business_day());
+	from workflow_for_deal(wanted_deal) w
+	cross join (select workflow_calendar_active() as active) cutover
+	left join lateral current_knowledge_revision(w.id) r on cutover.active;
 end;
 
 -- Keep the original date guard only while Plan is still using the old checklist.
@@ -1739,8 +1747,9 @@ begin
 		raise exception 'A direct partner must reopen the to-do' using errcode = 'check_violation';
 	end if;
 	perform from deal where id = wanted_deal for no key update;
-	update deal_todo_progress set completed_at = null
-	where (deal_id, todo_key) = (wanted_deal, wanted_todo) and completed_at is not null;
+	update deal_todo_progress set completed_at = null, skip_reason = null
+	where (deal_id, todo_key) = (wanted_deal, wanted_todo)
+		and (completed_at is not null or skip_reason is not null);
 end $$;
 
 create function write_deal_todo_skip(wanted_deal uuid, wanted_todo text, reason text) returns void
@@ -1768,8 +1777,9 @@ begin atomic
 	cross join lateral (select case
 		when c.new_value ->> 'skip_reason' is not null then 'skipped'
 		when c.new_value ->> 'completed_at' is not null then 'completed'
-		when c.old_value ->> 'completed_at' is not null
-			and c.new_value @> '{"completed_at":null}' then 'reopened'
+		when (c.old_value ->> 'completed_at' is not null and c.new_value @> '{"completed_at":null}')
+			or (c.old_value ->> 'skip_reason' is not null and c.new_value @> '{"skip_reason":null}')
+			then 'reopened'
 	end as action) event
 	where knowledge_partner() is not null and c.table_name = 'deal_todo_progress'
 		and c.record @> jsonb_build_object('deal_id', wanted_deal) and event.action is not null;

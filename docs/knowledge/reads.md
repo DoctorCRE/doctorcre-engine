@@ -81,6 +81,8 @@ Each call uses one existing Doc read slot. For each matched topic, `read_playboo
 
 Both tools return stable item IDs and versions and register accessible sources in the claim. Keep the pins for what was supplied to the answered turn. A later turn reads current revisions. An inaccessible or failed read reports unavailable. An empty match tells Doc it has no approved playbook or guidance for that request. The `evidence_label` identifies approved guidance, stale approved guidance, or an approved workflow. Cite the returned evidence keys in `validate_answer`. `scope_needs_review` flags an exact-deal scope that stopped matching.
 
+Exact-deal guidance includes an `overrides` list on each revision. An entry identifies the applicable `todo_key` and carries the resolved `amount`, `upper_amount`, `reason`, and `target` (`deal` or `client`). Its `evidence_label` is `partner_override`. The deal's override takes precedence over the client's. The revision retains its sourced value, evidence, and pin.
+
 ```mermaid
 sequenceDiagram
     participant P as Partner
@@ -137,6 +139,8 @@ flowchart TD
 Show the applicable to-do labels and approved shared typed guidance values in the agreed units. Omit revision and step notes, skips, overrides, internal locators, and private knowledge. The proposed copy leaves progress and dates in the partner view. The engine renders again from a consistent live read at release and compares the result and revision list with the prepared preview. A resumed export returns the same released bytes. A new client copy starts from the current live read.
 
 All three doors use a direct partner session under `/api/engine`. The renderer omits stale guidance. A release compares current content, exact revisions, and accessible source evidence with the saved preview.
+
+The new-schema exact deal read at `GET /api/engine/deals/{deal_id}` returns `client_copy.latest_released`. It is null when the partner can read no released copy for the deal. Otherwise it contains `snapshot_id`, `released_at` and `released_by` (the releasing partner's slug). Use the snapshot ID with the exact download door.
 
 | Door                                                             | Request and answer                                                                                                                              |
 | ---------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------- |

@@ -416,7 +416,7 @@ test("Home reviews each accessible stale revision until it is reapproved", async
 		visibility: "private",
 		state: "approved",
 	});
-	const path = `/knowledge/${current.item}/1`;
+	const path = `/api/engine/knowledge/${current.item}/1`;
 	const rows = (await homeReviews("joe")).filter(
 		(row) => row.review_path === path,
 	);
@@ -424,6 +424,11 @@ test("Home reviews each accessible stale revision until it is reapproved", async
 	const [row] = rows;
 	assert.ok(row);
 	assert.equal(row.title, "Recheck Example old Home term");
+	assert.equal(
+		(await read(detailRead, await request(row.review_path, "dell"))).revision
+			.item_id,
+		current.item,
+	);
 	assert.deepEqual(row.knowledge_review.stale_reasons, ["check_due"]);
 	for (const user of ["joe", "dell"] as const)
 		assert.ok(
@@ -509,13 +514,30 @@ test("Home reviews each accessible stale revision until it is reapproved", async
 
 test("a corrected deal scope and town confirmation appear in stale review", async () => {
 	const item = randomUUID();
+	const workflowScoped = randomUUID();
+	const todoScoped = randomUUID();
 	const market = randomUUID();
 	const property = randomUUID();
 	const deal = randomUUID();
+	const client = randomUUID();
 	await db.query(`
 		begin;
 		select set_config('engine.user_id', '${joe}', true);
 		insert into deal_kind (slug, label) values ('lease', 'Lease'), ('purchase', 'Purchase');
+		insert into phase (slug, label)
+		select phase, phase from unnest(array['pending', 'research', 'site_selection', 'negotiation',
+			'legal', 'due_diligence', 'closing']) phase;
+		select seed_knowledge_workflows();
+		insert into todo (key, completion_mode) values ('example_follow_up', 'partner_checked');
+		insert into playbook_step (workflow_id, version, todo_key, phase, position, label, common)
+		select id, 1, 'example_follow_up', 'research', 99, 'Example follow-up', false
+		from workflow where (deal_kind, selector) = ('lease', 'standard');
+		insert into practice_stage (slug, label) values ('starting', 'Starting');
+		insert into knowledge_scope (item_id, version, todo_key, practice_stage)
+		select id, 1, 'example_follow_up', 'starting'
+		from workflow where (deal_kind, selector) = ('lease', 'standard');
+		select decide_knowledge_revision(id, 1, 'draft', 'proposed') from workflow;
+		select decide_knowledge_revision(id, 1, 'proposed', 'approved', knowledge_business_day(), knowledge_business_day()) from workflow;
 		insert into market (id, name) values ('${market}', 'Example Metro');
 		insert into market_county (market_id, county_fips) values ('${market}', '01001');
 		insert into market_city (market_id, city) values ('${market}', 'Example Town');
@@ -525,6 +547,11 @@ test("a corrected deal scope and town confirmation appear in stale review", asyn
 		values ('${property}', '${market}', 'Example Town', 'Example Map', knowledge_business_day(),
 			knowledge_business_day(), 'Example Building', '01001');
 		insert into deal (id, name, kind, owner_user_id) values ('${deal}', 'Example Changed Deal', 'lease', '${joe}');
+		insert into how_found (slug, label) values ('referral', 'Referral');
+		insert into party (id, kind, name, how_found) values ('${client}', 'company', 'Example Practice', 'referral');
+		insert into role (slug, label) values ('client', 'Client');
+		insert into party_role (party_id, role, practice_stage) values ('${client}', 'client', 'starting');
+		insert into deal_party (deal_id, party_id, role) values ('${deal}', '${client}', 'client');
 		insert into knowledge_item (id, kind) values ('${item}', 'doctrine');
 		insert into knowledge_revision (item_id, title, notes) values ('${item}', 'Example scoped rule', 'Example notes');
 		insert into knowledge_scope (item_id, version, deal_id, deal_kind) values ('${item}', 1, '${deal}', 'lease');
@@ -532,6 +559,21 @@ test("a corrected deal scope and town confirmation appear in stale review", asyn
 		insert into knowledge_revision_topic values ('${item}', 1, 'deal_follow_up');
 		select decide_knowledge_revision('${item}', 1, 'draft', 'proposed');
 		select decide_knowledge_revision('${item}', 1, 'proposed', 'approved', knowledge_business_day(), knowledge_business_day());
+		insert into knowledge_item (id, kind) values ('${workflowScoped}', 'doctrine'), ('${todoScoped}', 'doctrine');
+		insert into knowledge_revision (item_id, title, notes)
+		values ('${workflowScoped}', 'Example workflow-scoped rule', 'Example notes'),
+			('${todoScoped}', 'Example to-do-scoped rule', 'Example notes');
+		insert into knowledge_scope (item_id, version, deal_id, workflow_id, todo_key)
+		select '${workflowScoped}'::uuid, 1, '${deal}'::uuid, id, 'representation'
+		from workflow where (deal_kind, selector) = ('lease', 'standard')
+		union all select '${todoScoped}'::uuid, 1, '${deal}'::uuid, null, 'example_follow_up';
+		insert into knowledge_source (item_id, version, locator)
+		values ('${workflowScoped}', 1, 'Example Rule'), ('${todoScoped}', 1, 'Example Rule');
+		insert into knowledge_revision_topic values
+			('${workflowScoped}', 1, 'deal_follow_up'), ('${todoScoped}', 1, 'deal_follow_up');
+		select decide_knowledge_revision(id, 1, 'draft', 'proposed') from knowledge_item where id in ('${workflowScoped}', '${todoScoped}');
+		select decide_knowledge_revision(id, 1, 'proposed', 'approved', knowledge_business_day(), knowledge_business_day())
+		from knowledge_item where id in ('${workflowScoped}', '${todoScoped}');
 		commit;
 	`);
 	const path = `${knowledge}/stale`;
@@ -547,6 +589,20 @@ test("a corrected deal scope and town confirmation appear in stale review", asyn
 
 	await db.query(`
 		select set_config('engine.user_id', '${joe}', true);
+		update party_role set practice_stage = null where party_id = '${client}' and role = 'client';
+	`);
+	const afterStageEdit = await read(staleRead, await request(path, "dell"));
+	assert.deepEqual(
+		afterStageEdit.revisions.find(({ item_id }) => item_id === todoScoped)
+			?.stale_reasons,
+		["deal_scope_changed"],
+	);
+	assert.ok(
+		!afterStageEdit.revisions.some(({ item_id }) => item_id === workflowScoped),
+	);
+
+	await db.query(`
+		select set_config('engine.user_id', '${joe}', true);
 		update deal set kind = 'purchase' where id = '${deal}';
 		update property set address = 'Example Corrected Building' where id = '${property}';
 	`);
@@ -556,6 +612,13 @@ test("a corrected deal scope and town confirmation appear in stale review", asyn
 		(town) => town.property_id === property,
 	);
 	assert.deepEqual(stale?.stale_reasons, ["deal_scope_changed"]);
+	for (const scoped of [workflowScoped, todoScoped]) {
+		assert.ok(!before.revisions.some(({ item_id }) => item_id === scoped));
+		assert.deepEqual(
+			after.revisions.find(({ item_id }) => item_id === scoped)?.stale_reasons,
+			["deal_scope_changed"],
+		);
+	}
 	assert.deepEqual(town?.stale_reasons, ["geography_changed"]);
 	assert.equal(town?.last_checked_on, await businessDay());
 	assert.equal(town?.due_on, stale?.due_on);
@@ -568,9 +631,20 @@ test("a corrected deal scope and town confirmation appear in stale review", asyn
 	]);
 	const exactTown = await read(
 		homeReview,
-		await request(townRow.review_path.slice(1), "dell"),
+		await request(townRow.review_path, "dell"),
 	);
 	assert.equal(exactTown.item_id, townRow.item_id);
+	assert.equal(
+		townRow.review_path,
+		`/api/engine/home/cards/${townRow.item_id}`,
+	);
+	const scopePath = `/api/engine/knowledge/${workflowScoped}/1`;
+	assert.equal(
+		(await homeReviews("dell")).filter(
+			({ review_path }) => review_path === scopePath,
+		).length,
+		1,
+	);
 	await db.query("begin");
 	try {
 		await db.query("select set_config('engine.user_id', $1, true)", [joe]);

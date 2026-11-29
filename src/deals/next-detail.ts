@@ -278,7 +278,29 @@ export async function readNextDealDetail(
 	deal: string,
 	userId?: string,
 ) {
-	const record = await nextDealDetailQuery(db, deal).executeTakeFirst();
+	const record = await nextDealDetailQuery(db, deal)
+		.select((eb) =>
+			jsonObjectFrom(
+				eb
+					.selectFrom("playbook_snapshot as snapshot")
+					.innerJoin(
+						"app_user as releaser",
+						"releaser.id",
+						"snapshot.released_by_user_id",
+					)
+					.select((eb) => [
+						"snapshot.id as snapshot_id",
+						eb.ref("snapshot.released_at").$notNull().as("released_at"),
+						"releaser.slug as released_by",
+					])
+					.whereRef("snapshot.deal_id", "=", "d.id")
+					.where("snapshot.released_at", "is not", null)
+					.orderBy("snapshot.released_at", "desc")
+					.orderBy("snapshot.id", "desc")
+					.limit(1),
+			).as("latest_released"),
+		)
+		.executeTakeFirst();
 	if (!record) return { error: "not_found" as const };
 	const {
 		today,
@@ -291,6 +313,7 @@ export async function readNextDealDetail(
 		todo_history,
 		workflow,
 		workflow_suggestions,
+		latest_released,
 		...detail
 	} = record;
 	const {
@@ -378,6 +401,12 @@ export async function readNextDealDetail(
 	return {
 		...checkInNextStep(names)(detail),
 		attention,
+		client_copy: {
+			latest_released: latest_released && {
+				...latest_released,
+				released_at: new Date(latest_released.released_at).toISOString(),
+			},
+		},
 		workflow_suggestions: workflow_suggestions
 			.filter(
 				({ todo_key }) => todo_key === null || todo_key === suggested?.todo,

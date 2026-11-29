@@ -1,7 +1,12 @@
 import { sql, type Transaction } from "kysely";
 import { z } from "zod";
 import { nextDealDetailQuery } from "./deals/next-detail.ts";
-import { planChecklist, workflowPlanOf } from "./deals/plan-read.ts";
+import {
+	planChecklist,
+	resolvedWorkflowOverride,
+	type WorkflowOverride,
+	workflowPlanOf,
+} from "./deals/plan-read.ts";
 import {
 	accessibleRevisionSources,
 	dealKnowledgeTraits,
@@ -37,6 +42,7 @@ type Revision = SourcedRevision & {
 	rank: number[];
 	vendor_party_id: string | null;
 	loan_program: string | null;
+	overrides: (WorkflowOverride & { todo_key: string })[];
 };
 type RevisionKey = Pick<Revision, "item_id" | "version">;
 export type KnowledgeEvidence = {
@@ -97,6 +103,17 @@ async function matchingRevisions(
 		and (s.todo_key is null or s.todo_key = any(${workflow?.steps.map(({ todo_key }) => todo_key) ?? []}::text[]))
 		and (s.market_city is null or market_town_current(s.market_id, s.market_city))
 		and knowledge_deal_geography_matches(traits.deal_id, s.market_id, s.market_city)`;
+	const overrides =
+		workflow && !playbook
+			? sql`(select coalesce(jsonb_agg(to_jsonb(exception) ||
+			jsonb_build_object('todo_key', placement.todo_key) order by placement.todo_key), '[]')
+			from (
+				select distinct s.todo_key from knowledge_scope s
+				where (s.item_id, s.version) = (r.item_id, r.version)
+					and s.todo_key is not null and ${matches}
+			) placement
+			cross join lateral (${resolvedWorkflowOverride(sql.ref("placement.todo_key"))}) exception)`
+			: sql`'[]'::jsonb`;
 	const { rows } = await sql<{
 		revision: Revision | null;
 		needs_review: boolean;
@@ -128,7 +145,7 @@ async function matchingRevisions(
 		) scope on true
 		cross join lateral (
 			select ${sourcedRevisionFields}, topics.topics, r.vendor_party_id, r.loan_program,
-				coalesce(scope.rank, array[0,0,0,0,0,0,0]) as rank
+				coalesce(scope.rank, array[0,0,0,0,0,0,0]) as rank, ${overrides} as overrides
 		) revision
 		where case when ${playbook} then i.kind = 'playbook'
 			else i.kind not in ('playbook', 'workflow', 'lesson') end
@@ -154,7 +171,7 @@ function evidenceFor({
 }
 
 function withEvidence(
-	{ rank: _rank, ...revision }: Revision,
+	{ rank: _rank, overrides: _overrides, ...revision }: Revision,
 	remember: (record: KnowledgeEvidence) => unknown,
 ) {
 	return {
@@ -286,7 +303,15 @@ export async function readDocKnowledge(
 				after: { item_id: last.item_id, version: last.version },
 			};
 		return {
-			guidance: visible.map((row) => withEvidence(row, remember)),
+			guidance: visible.map((row) => ({
+				...withEvidence(row, remember),
+				...(deal && {
+					overrides: row.overrides.map((override) => ({
+						...override,
+						evidence_label: "partner_override" as const,
+					})),
+				}),
+			})),
 			next_cursor,
 			scope_needs_review,
 		};

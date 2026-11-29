@@ -115,6 +115,11 @@ function reviewRows(db: Transaction<DB>, filter?: URLSearchParams) {
 					where (s.item_id, s.version) = (r.item_id, r.version)
 					and (s.deal_kind is not null and d.kind is distinct from s.deal_kind
 						or not knowledge_deal_geography_matches(d.id, s.market_id, s.market_city)
+						or num_nonnulls(s.workflow_id, s.todo_key) > 0 and not exists (
+							select from workflow_steps_for_deal(d.id) step
+							where (s.workflow_id is null or s.workflow_id = step.workflow_id)
+								and (s.todo_key is null or s.todo_key = step.todo_key)
+						)
 						or num_nonnulls(s.client_party_id, s.practice_type, s.practice_stage) > 0 and not exists (
 							select from deal_party dp
 							join party_role pr on (pr.party_id, pr.role) = (dp.party_id, 'client')

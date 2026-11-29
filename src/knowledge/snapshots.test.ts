@@ -3,6 +3,7 @@ import { randomUUID } from "node:crypto";
 import { after, before, test } from "node:test";
 import { z } from "zod";
 import { runNextSave } from "../next-save.ts";
+import { readSchema } from "../test-copy.ts";
 import { doorTest } from "../test-door.ts";
 
 const door = doorTest();
@@ -15,7 +16,6 @@ const client = randomUUID();
 const market = randomUUID();
 const versioned = z.object({ item_id: z.uuid(), version: z.number() });
 const preview = z.object({ snapshot_id: z.uuid(), content: z.string() });
-const partner = { user: "joe" };
 const snapshots = `deals/${deal}/playbook-snapshots`;
 
 before(async () => {
@@ -45,8 +45,31 @@ before(async () => {
 after(door.cleanup);
 
 const key = () => ({ idempotency_key: randomUUID() });
-const get = (path: string) =>
-	door.request(partner, path, { method: "GET" }, { DEALS_READ_SCHEMA: "next" });
+const get = (path: string, user = "joe") =>
+	door.request(
+		{ user },
+		path,
+		{ method: "GET" },
+		{ DEALS_READ_SCHEMA: "next" },
+	);
+
+async function clientCopy(dealId: string, user: string) {
+	const response = await get(`deals/${dealId}`, user);
+	assert.equal(response.status, 200);
+	return z
+		.object({
+			client_copy: z.object({
+				latest_released: z
+					.object({
+						snapshot_id: z.uuid(),
+						released_at: z.iso.datetime(),
+						released_by: z.string(),
+					})
+					.nullable(),
+			}),
+		})
+		.parse(await response.json()).client_copy;
+}
 async function post(
 	path: string,
 	request: object,
@@ -116,13 +139,18 @@ test("the worker mounts the S9 market read for partner sessions", async () => {
 });
 
 test("a client copy omits private, stale and internal material and keeps the exact release and its pins", async () => {
-	const {
-		rows: [workflow],
-	} = await db.query<{ id: string }>(
-		"select id from workflow where deal_kind = 'lease' and selector = 'standard'",
+	const { rows: workflows } = await db.query<{
+		id: string;
+		deal_kind: string;
+		selector: string;
+	}>("select id, deal_kind, selector from workflow");
+	const workflow = workflows.find(
+		({ deal_kind, selector }) =>
+			deal_kind === "lease" && selector === "standard",
 	);
 	assert.ok(workflow);
-	await approve(workflow.id, 1);
+	for (const { id } of workflows) await approve(id, 1);
+	await db.query(await readSchema("enforce-workflow-proposal-key.sql"));
 	preview.parse(await post(snapshots, key(), 201));
 	const { rows: placements } = await db.query(
 		"select todo_key, phase, position, label, common, notes from playbook_step where workflow_id = $1 and version = 1",
@@ -211,6 +239,7 @@ test("a client copy omits private, stale and internal material and keeps the exa
 		[deal, current],
 	);
 	const first = preview.parse(await post(snapshots, key(), 201));
+	assert.deepEqual(await clientCopy(deal, "dell"), { latest_released: null });
 	assert.match(first.content, /Check example client readiness/);
 	assert.match(first.content, /Space per operatory: 100 sq ft per operatory/);
 	assert.doesNotMatch(first.content, /Internal|700|800|900/);
@@ -305,6 +334,18 @@ test("a client copy omits private, stale and internal material and keeps the exa
 	const bytes = await beforeLaterEdit.arrayBuffer();
 	assert.equal(new TextDecoder().decode(bytes), released.content);
 	await rule(current, 3, 300);
+	const held = preview.parse(await post(snapshots, key(), 201));
+	const { latest_released } = await clientCopy(deal, "joe");
+	assert.ok(latest_released);
+	assert.equal(latest_released.snapshot_id, released.snapshot_id);
+	assert.equal(latest_released.released_by, "dell");
+	assert.deepEqual(await clientCopy(otherDeal, "dell"), {
+		latest_released: null,
+	});
+	await post(`${snapshots}/${held.snapshot_id}/release`, key(), 200);
+	assert.partialDeepStrictEqual(await clientCopy(deal, "dell"), {
+		latest_released: { snapshot_id: held.snapshot_id, released_by: "joe" },
+	});
 	const afterLaterEdit = await get(`${snapshots}/${released.snapshot_id}`);
 	assert.deepEqual(await afterLaterEdit.arrayBuffer(), bytes);
 	assert.deepEqual(

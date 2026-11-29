@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { test } from "node:test";
 import { nextPartnerRead } from "../next-connection.ts";
+import { readSchema } from "../test-copy.ts";
 import { doorTest } from "../test-door.ts";
 import { checklistOf } from "./checklist.ts";
 import { readNextBoard } from "./next-board.ts";
@@ -662,6 +663,7 @@ test("approved workflow and stable progress drive Overview, Plan, Timeline and s
 	const deal = randomUUID();
 	const comparison = randomUUID();
 	const unknown = randomUUID();
+	const stagedPurchase = randomUUID();
 	const property = randomUUID();
 	const oldLease = randomUUID();
 	const newLease = randomUUID();
@@ -691,11 +693,13 @@ test("approved workflow and stable progress drive Overview, Plan, Timeline and s
 		insert into deal (id, name, kind, owner_user_id) values
 			('${deal}', 'Example Lease', 'lease', '${joe}'),
 			('${comparison}', 'Example Comparison', 'lease', '${joe}'),
-			('${unknown}', 'Example Unknown', 'build_to_suit', '${joe}');
+			('${unknown}', 'Example Unknown', 'build_to_suit', '${joe}'),
+			('${stagedPurchase}', 'Example Staged Purchase', 'purchase', '${joe}');
 		insert into deal_party (deal_id, party_id, role)
 			select id, '${client}', 'client' from deal;
 		insert into deal_phase_change (deal_id, phase, happened_at) values
-			('${deal}', 'research', now()), ('${comparison}', 'pending', now()), ('${unknown}', 'pending', now());
+			('${deal}', 'research', now()), ('${comparison}', 'pending', now()),
+			('${unknown}', 'pending', now()), ('${stagedPurchase}', 'research', now());
 		insert into deal_property values ('${deal}', '${property}');
 		insert into lease (id, party_id, property_id, deal_id) values
 			('${oldLease}', '${client}', '${property}', null), ('${newLease}', '${client}', '${property}', '${deal}');
@@ -739,7 +743,50 @@ test("approved workflow and stable progress drive Overview, Plan, Timeline and s
 			[id, version],
 		);
 	};
-	for (const workflow of workflows) await approve(workflow.id, 1);
+	const suggest = async (dealId = deal) => {
+		const [status, body] = await save(
+			{ job: "workflow_suggestions" },
+			"deals/workflow-suggestions",
+			{ idempotency_key: randomUUID() },
+		);
+		assert.equal(status, 200, JSON.stringify(body));
+		const { rows } = await db.query<{ id: string; todo_key: string }>(
+			"select id, todo_key from proposal where deal_id = $1 and kind = 'workflow_step' and status = 'pending'",
+			[dealId],
+		);
+		return rows[0];
+	};
+	assert.equal((await suggest())?.todo_key, "representation");
+	await approve(lease.id, 1);
+	assert.equal((await detail()).checklist.workflow?.state, "approval_pending");
+	assert.equal((await suggest(stagedPurchase))?.todo_key, "representation");
+	const purchaseBeforeCutover = await detail(stagedPurchase);
+	assert.equal(
+		purchaseBeforeCutover.checklist.workflow?.state,
+		"approval_pending",
+	);
+	const [dateStatus, dateBody] = await save(
+		partner,
+		`deals/${stagedPurchase}/plan-dates`,
+		{
+			todo: "purchase_lease_analysis",
+			target_on: "2090-01-01",
+			base_version: purchaseBeforeCutover.plan.base_version,
+			idempotency_key: randomUUID(),
+		},
+	);
+	assert.equal(dateStatus, 200, JSON.stringify(dateBody));
+	for (const workflow of workflows)
+		if (workflow.id !== lease.id) await approve(workflow.id, 1);
+	assert.equal((await detail()).checklist.workflow?.state, "approval_pending");
+	await db.query(await readSchema("enforce-workflow-proposal-key.sql"));
+	assert.equal((await detail()).checklist.workflow?.state, "current");
+	const purchaseAfterCutover = await detail(stagedPurchase);
+	assert.equal(purchaseAfterCutover.checklist.workflow?.state, "current");
+	assert.equal(
+		purchaseAfterCutover.plan.own_dates.purchase_lease_analysis,
+		"2090-01-01",
+	);
 	assert.equal(
 		(await detail(unknown)).checklist.template_state,
 		"deal_type_unknown",
@@ -928,19 +975,6 @@ test("approved workflow and stable progress drive Overview, Plan, Timeline and s
 	});
 	assert.deepEqual((await detail(comparison)).plan.own_dates, {});
 
-	const suggest = async () => {
-		const [status, body] = await save(
-			{ job: "workflow_suggestions" },
-			"deals/workflow-suggestions",
-			{ idempotency_key: randomUUID() },
-		);
-		assert.equal(status, 200, JSON.stringify(body));
-		const { rows } = await db.query<{ id: string; todo_key: string }>(
-			"select id, todo_key from proposal where deal_id = $1 and kind = 'workflow_step' and status = 'pending'",
-			[deal],
-		);
-		return rows[0];
-	};
 	const dismiss = async (id: string) => {
 		const [status, body] = await save(partner, `proposals/${id}/decision`, {
 			idempotency_key: randomUUID(),

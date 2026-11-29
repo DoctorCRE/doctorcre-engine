@@ -7,10 +7,19 @@ import { nextPartnerRead } from "../next-connection.ts";
 import type { NextSaveEnv } from "../next-door.ts";
 import type { Stamp } from "../next-save.ts";
 import { isArguments } from "../save-door.ts";
+import { readSchema } from "../test-copy.ts";
 import { doorTest } from "../test-door.ts";
 import { workflowSaves } from "./workflow-routes.ts";
 
-const { db, setup, cleanup, writerUrl, readerUrl, request } = doorTest();
+const {
+	db,
+	setup,
+	cleanup,
+	writerUrl,
+	readerUrl,
+	request,
+	save: jobSave,
+} = doorTest();
 const id = (n: number) =>
 	`00000000-0000-4000-8000-${String(n).padStart(12, "0")}`;
 const joe = id(1);
@@ -19,6 +28,7 @@ const progressDeal = id(3);
 const refusalDeal = id(4);
 const guidance = id(5);
 const fallbackDeal = id(6);
+const skippedDeal = id(7);
 const overridePath = "/knowledge/workflow-overrides";
 
 let lease: string;
@@ -68,11 +78,17 @@ before(async () => {
 		set engine.job = '';
 		set engine.user_id = '${joe}';
 	`);
-	const workflows = await db.query<{ id: string; deal_kind: string }>(
-		"select id, deal_kind from workflow where selector = 'standard'",
-	);
+	const workflows = await db.query<{
+		id: string;
+		deal_kind: string;
+		selector: string;
+	}>("select id, deal_kind, selector from workflow");
 	for (const workflow of workflows.rows) await approve(workflow.id, 1);
-	const leaseWorkflow = workflows.rows.find((row) => row.deal_kind === "lease");
+	await db.query(await readSchema("enforce-workflow-proposal-key.sql"));
+	const leaseWorkflow = workflows.rows.find(
+		({ deal_kind, selector }) =>
+			deal_kind === "lease" && selector === "standard",
+	);
 	assert.ok(leaseWorkflow);
 	lease = leaseWorkflow.id;
 	await workflowDraft(2);
@@ -135,6 +151,72 @@ function save(path: string, body = {}, stamp: Stamp = partner) {
 		{ DATABASE_WRITER: { connectionString: writerUrl } },
 	);
 }
+
+test("reopening a skipped evidence to-do returns it to Plan and suggestions once", async () => {
+	await db.query(`
+		insert into deal (id, name, kind, owner_user_id) values
+			('${skippedDeal}', 'Example skipped deal', 'lease', '${joe}');
+		insert into deal_phase_change (deal_id, phase, happened_at)
+		values ('${skippedDeal}', 'research', now());
+		insert into typical_length (deal_kind, todo, days) values ('lease', 'representation', 7);
+	`);
+	const path = (action: string) =>
+		todoPath(skippedDeal, "representation", action);
+	const readPlan = async () => {
+		const detail = await nextPartnerRead(readerUrl, "joe", (tx) =>
+			readNextDealDetail(tx, skippedDeal),
+		);
+		assert.ok("plan" in detail);
+		const row = detail.plan.rows.find(({ id }) => id === "representation");
+		assert.ok(row?.kind === "todo");
+		return { row, history: detail.plan.todo_history };
+	};
+	assert.equal(
+		(await save(path("skip"), { reason: "Example waiver" })).status,
+		200,
+	);
+	assert.equal((await readPlan()).row.state, "skipped");
+	assert.equal((await save(path("reopen"))).status, 200);
+	assert.equal((await save(path("reopen"))).status, 200);
+	const { row, history } = await readPlan();
+	assert.equal(row.state, "current");
+	assert.ok(row.expected_to_on);
+	assert.deepEqual(
+		history.map(({ changed_at, ...action }) => {
+			assert.ok(Number.isFinite(Date.parse(changed_at)));
+			return action;
+		}),
+		[
+			{
+				todo_key: "representation",
+				action: "reopened",
+				actor: "joe",
+				reason: null,
+			},
+			{
+				todo_key: "representation",
+				action: "skipped",
+				actor: "joe",
+				reason: "Example waiver",
+			},
+		],
+	);
+	const [status] = await jobSave(
+		{ job: "workflow_suggestions" },
+		"deals/workflow-suggestions",
+		{ idempotency_key: randomUUID() },
+	);
+	assert.equal(status, 200);
+	assert.deepEqual(
+		(
+			await db.query(
+				"select todo_key from proposal where deal_id = $1 and status = 'pending'",
+				[skippedDeal],
+			)
+		).rows,
+		[{ todo_key: "representation" }],
+	);
+});
 
 const complete = (deal: string, todo: string, version: number) =>
 	save(todoPath(deal, todo, "complete"), { workflow_id: lease, version });

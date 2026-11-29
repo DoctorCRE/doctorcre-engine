@@ -283,6 +283,21 @@ export function boardTimeline(
 	};
 }
 
+export type WorkflowOverride = {
+	amount: string;
+	upper_amount: string | null;
+	reason: string;
+	target: "deal" | "client";
+};
+
+export const resolvedWorkflowOverride = (todo: Expression<string>) => sql`
+	select o.amount::text, o.upper_amount::text, o.reason,
+		case when o.deal_id is null then 'client' else 'deal' end as target
+	from playbook_override o where (o.item_id, o.version, o.todo_key) =
+		(r.item_id, r.version, ${todo})
+		and o.ended_at is null and (o.deal_id = traits.deal_id or o.client_party_id = traits.client_party_id)
+	order by (o.deal_id is not null) desc limit 1`;
+
 type Guidance = SourcedRevision & {
 	todo_key: string | null;
 	conditions: {
@@ -295,12 +310,7 @@ type Guidance = SourcedRevision & {
 		deal_id: string | null;
 		workflow_id: string | null;
 	}[];
-	override: {
-		amount: string;
-		upper_amount: string | null;
-		reason: string;
-		target: "deal" | "client";
-	} | null;
+	override: WorkflowOverride | null;
 	lender: {
 		party_id: string;
 		program: string;
@@ -317,7 +327,7 @@ export async function readWorkflowGuidance(
 	const { rows } = await sql<{ guidance: Guidance }>`
 		select to_jsonb(guidance) as guidance from (
 			select ${sourcedRevisionFields}, placement.todo_key, placement.conditions,
-				exception.value as override,
+				to_jsonb(exception) as override,
 				case when r.vendor_party_id is not null then jsonb_build_object(
 					'party_id', r.vendor_party_id, 'program', r.loan_program,
 					'chosen_deals', track.chosen, 'completed_deals', track.completed) end as lender
@@ -340,14 +350,7 @@ export async function readWorkflowGuidance(
 				select null, '[]' where i.kind = 'workflow' or not exists (
 					select from knowledge_scope s where (s.item_id, s.version) = (r.item_id, r.version))
 			) placement
-			left join lateral (
-				select jsonb_build_object('amount', o.amount::text, 'upper_amount', o.upper_amount::text,
-					'reason', o.reason, 'target', case when o.deal_id is null then 'client' else 'deal' end) as value
-				from playbook_override o where (o.item_id, o.version, o.todo_key) =
-					(r.item_id, r.version, placement.todo_key)
-					and o.ended_at is null and (o.deal_id = traits.deal_id or o.client_party_id = traits.client_party_id)
-				order by (o.deal_id is not null) desc limit 1
-			) exception on true
+			left join lateral (${resolvedWorkflowOverride(sql.ref("placement.todo_key"))}) exception on true
 			left join lateral (
 				select count(*) as chosen, count(*) filter (where
 					coalesce(imported.outcome = 'won', p.phase in ('closed', 'invoiced'), false)) as completed

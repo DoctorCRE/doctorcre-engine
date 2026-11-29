@@ -64,8 +64,7 @@ type SuggestionDeal = Awaited<
 >[number];
 
 export function workflowSuggestionStep(deal: SuggestionDeal) {
-	if (!deal.eligible || deal.workflow?.state === "approval_pending")
-		return null;
+	if (!deal.eligible) return null;
 	const checklist = planChecklist({ ...deal, critical_dates: [] });
 	return nextChecklistStep(
 		checklist.phases,

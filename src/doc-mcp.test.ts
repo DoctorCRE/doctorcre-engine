@@ -5,7 +5,7 @@ import { readNextDealDetail } from "./deals/next-detail.ts";
 import { docLinkOwnerTransaction, issueDocLink } from "./doc-link.ts";
 import { type DocClaimState, validateDocAnswer } from "./doc-tools.ts";
 import { nextPartnerRead } from "./next-connection.ts";
-import { copyTest } from "./test-copy.ts";
+import { copyTest, readSchema } from "./test-copy.ts";
 import worker from "./worker.ts";
 
 const { db, setup, cleanup, connectionString } = copyTest();
@@ -143,6 +143,34 @@ function send(credential: string, id: string, extra?: Record<string, string>) {
 }
 
 type ToolResult = { isError?: boolean; content: { text: string }[] };
+
+async function saveAnswer(
+	credential: string,
+	claimId: string,
+	answer: unknown,
+) {
+	const {
+		rows: [turn],
+	} = await db.query<{ id: string }>(
+		"select id from doc_turn where claim_id = $1",
+		[claimId],
+	);
+	assert.ok(turn);
+	const response = await worker.request(
+		"/api/engine/doc/link/result",
+		{
+			method: "POST",
+			headers: {
+				Authorization: `Bearer ${credential}`,
+				"Content-Type": "application/json",
+			},
+			body: JSON.stringify({ claim_id: claimId, kind: "answered", answer }),
+		},
+		env,
+	);
+	assert.equal(response.status, 204);
+	return turn.id;
+}
 
 async function tool(
 	request: ReturnType<typeof send>,
@@ -714,7 +742,13 @@ async function knowledgeRevision({
 	kind?: "playbook" | "doctrine" | "rule_of_thumb";
 	title: string;
 	topic?: string;
-	scope?: { deal?: string; kind?: string; practice?: string; market?: string };
+	scope?: {
+		deal?: string;
+		kind?: string;
+		practice?: string;
+		market?: string;
+		todo?: string;
+	};
 	activity?: string;
 	approved?: boolean;
 	age?: number;
@@ -749,8 +783,8 @@ async function knowledgeRevision({
 		if (scope)
 			await db.query(
 				`
-				insert into knowledge_scope (item_id, version, deal_id, deal_kind, practice_type, market_id)
-				values ($1, $2, $3, $4, $5, $6)
+				insert into knowledge_scope (item_id, version, deal_id, deal_kind, practice_type, market_id, todo_key)
+				values ($1, $2, $3, $4, $5, $6, $7)
 			`,
 				[
 					item,
@@ -759,6 +793,7 @@ async function knowledgeRevision({
 					scope.kind ?? null,
 					scope.practice ?? null,
 					scope.market ?? null,
+					scope.todo ?? null,
 				],
 			);
 		if (approved) {
@@ -837,6 +872,7 @@ test("an exact-email topic surfaces only accessible approved playbooks and asks 
 
 test("an authorized deal uses exact scope precedence and the app's typed workflow guidance", async () => {
 	const scopedDeal = randomUUID();
+	const otherDeal = randomUUID();
 	const market = randomUUID();
 	await db.query(`
 		begin;
@@ -848,7 +884,8 @@ test("an authorized deal uses exact scope precedence and the app's typed workflo
 		insert into market (id, name) values ('${market}', 'Example Doc market');
 		insert into market_county (market_id, county_fips) values ('${market}', '01001');
 		insert into deal (id, kind, market_id, name, owner_user_id)
-			values ('${scopedDeal}', 'lease', '${market}', 'Example scoped deal', '${owner}');
+			values ('${scopedDeal}', 'lease', '${market}', 'Example scoped deal', '${owner}'),
+				('${otherDeal}', 'lease', '${market}', 'Example comparison deal', '${owner}');
 		insert into deal_party (deal_id, party_id, role) values ('${scopedDeal}', '${client}', 'client');
 		insert into client_vertical (party_id, vertical) values ('${client}', 'Dental');
 		commit;
@@ -856,11 +893,12 @@ test("an authorized deal uses exact scope precedence and the app's typed workflo
 	await db.query(`
 		begin;
 		select set_config('engine.user_id', '${owner}', true);
-		select decide_knowledge_revision(id, 1, 'draft', 'proposed') from workflow where deal_kind = 'lease' and selector = 'standard';
+		select decide_knowledge_revision(id, 1, 'draft', 'proposed') from workflow;
 		select decide_knowledge_revision(id, 1, 'proposed', 'approved', knowledge_business_day(), knowledge_business_day())
-			from workflow where deal_kind = 'lease' and selector = 'standard';
+			from workflow;
 		commit;
 	`);
+	await db.query(await readSchema("enforce-workflow-proposal-key.sql"));
 	const preferred = await knowledgeRevision({
 		title: "Example dental playbook",
 		topic: "deal_workflow",
@@ -880,9 +918,17 @@ test("an authorized deal uses exact scope precedence and the app's typed workflo
 		title: "Example typed rule",
 		kind: "rule_of_thumb",
 		topic: "deal_workflow",
-		scope: { deal: scopedDeal },
+		scope: { todo: "representation" },
 		age: 365,
 	});
+	await db.query(`
+		begin;
+		select set_config('engine.user_id', '${owner}', true);
+		insert into playbook_override (todo_key, client_party_id, deal_id, item_id, version, amount, reason)
+		values ('representation', '${client}', null, '${guidance}', 1, 135, 'Example client reason'),
+			('representation', null, '${scopedDeal}', '${guidance}', 1, 145, 'Example deal reason');
+		commit;
+	`);
 	const { credential } = await issue(owner);
 	const id = await claim(owner);
 	const request = send(credential, id);
@@ -918,18 +964,71 @@ test("an authorized deal uses exact scope precedence and the app's typed workflo
 				unit: "square_feet_per_operatory",
 				evidence_label: "stale_approved_knowledge",
 				freshness: { stale: true },
+				sources: [{ locator: "Example manual" }],
+				overrides: [
+					{
+						todo_key: "representation",
+						amount: "145",
+						upper_amount: null,
+						reason: "Example deal reason",
+						target: "deal",
+						evidence_label: "partner_override",
+					},
+				],
 			},
 		],
 	});
+	const validated = await tool(request, "validate_answer", {
+		kind: "answer",
+		text: "The source says 123. The partner override is 145 for the recorded deal reason.",
+		sources: [reported.guidance[0].sources[0].evidence.source],
+	});
+	const turn = await saveAnswer(credential, id, validated);
+	const pins = await docLinkOwnerTransaction(connectionString, owner, (tx) =>
+		tx
+			.selectFrom("doc_knowledge_revision")
+			.select(["item_id", "version"])
+			.where("turn_id", "=", turn)
+			.execute(),
+	);
+	assert.deepEqual(
+		new Map(pins.map(({ item_id, version }) => [item_id, version])),
+		new Map([
+			[exact, 1],
+			[playbook.workflow.item_id, 1],
+			[guidance, 1],
+		]),
+	);
 	const detail = await nextPartnerRead(connectionString, "joe", (tx, userId) =>
 		readNextDealDetail(tx, scopedDeal, userId),
 	);
 	assert.ok(!("error" in detail));
-	assert.partialDeepStrictEqual(detail.checklist, {
-		reference_guidance: [
-			{ item_id: guidance, amount: "123", unit: "square_feet_per_operatory" },
-		],
+	assert.partialDeepStrictEqual(
+		detail.checklist.phases.find(({ id }) => id === "research")?.items[0],
+		{
+			id: "representation",
+			guidance: [
+				{ item_id: guidance, amount: "123", override: { amount: "145" } },
+			],
+		},
+	);
+	const comparison = await claim(owner);
+	await db.query(
+		"update doc_turn set context = jsonb_build_object('kind', 'deal', 'id', $2::uuid) where claim_id = $1",
+		[comparison, otherDeal],
+	);
+	const comparisonRead = await tool(
+		send(credential, comparison),
+		"read_guidance",
+		{
+			...filters,
+			deal_id: otherDeal,
+		},
+	);
+	assert.partialDeepStrictEqual(comparisonRead, {
+		guidance: [{ item_id: guidance, amount: "123" }],
 	});
+	assert.deepEqual(comparisonRead.guidance[0]?.overrides, []);
 	const traitsOnly = await tool(
 		send(credential, await claim(owner)),
 		"read_playbook",
@@ -1002,30 +1101,7 @@ test("guidance pages are claim and filter bound and answered turns keep their su
 		text: "Example guidance answer",
 		sources: [first.guidance[0].sources[0].evidence.source],
 	});
-	const {
-		rows: [turn],
-	} = await db.query<{ id: string }>(
-		"select id from doc_turn where claim_id = $1",
-		[id],
-	);
-	assert.ok(turn);
-	const complete = await worker.request(
-		"/api/engine/doc/link/result",
-		{
-			method: "POST",
-			headers: {
-				Authorization: `Bearer ${credential}`,
-				"Content-Type": "application/json",
-			},
-			body: JSON.stringify({
-				claim_id: id,
-				kind: "answered",
-				answer: validated,
-			}),
-		},
-		env,
-	);
-	assert.equal(complete.status, 204);
+	const turn = await saveAnswer(credential, id, validated);
 	const firstItem = items[0];
 	assert.ok(firstItem);
 	const pending = send(credential, await claim(owner));
@@ -1054,7 +1130,7 @@ test("guidance pages are claim and filter bound and answered turns keep their su
 		tx
 			.selectFrom("doc_knowledge_revision")
 			.select(["item_id", "version"])
-			.where("turn_id", "=", turn.id)
+			.where("turn_id", "=", turn)
 			.execute(),
 	);
 	assert.deepEqual(
@@ -1068,7 +1144,7 @@ test("guidance pages are claim and filter bound and answered turns keep their su
 			tx
 				.selectFrom("doc_knowledge_revision")
 				.select("item_id")
-				.where("turn_id", "=", turn.id)
+				.where("turn_id", "=", turn)
 				.execute(),
 	);
 	assert.deepEqual(privatePins, []);

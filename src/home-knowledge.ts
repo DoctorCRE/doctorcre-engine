@@ -112,8 +112,8 @@ export async function readHomeKnowledge(
 					? `/knowledge?item=${target.item_id}&version=${target.version}`
 					: `/knowledge?confirmation=${id}`,
 				review_path: revision
-					? `/knowledge/${target.item_id}/${target.version}`
-					: `/home/cards/${item_id}`,
+					? `/api/engine/knowledge/${target.item_id}/${target.version}`
+					: `/api/engine/home/cards/${item_id}`,
 				kind_label: "Update",
 				tile: "inbox",
 				due_on,
