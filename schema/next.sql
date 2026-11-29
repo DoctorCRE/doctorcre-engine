@@ -6397,6 +6397,45 @@ create trigger merge_lender_term_program before delete on vendor_loan_program
 alter table proposal add column todo_key text references todo(key)
 	check (todo_key is null or kind = 'workflow_step');
 
+alter table proposal
+	add column withdrawn_reason text,
+	drop constraint proposal_status_check,
+	drop constraint proposal_decision_whole,
+	add constraint proposal_status_check check (status in ('pending', 'accepted', 'dismissed', 'superseded', 'withdrawn')),
+	add constraint proposal_decision_whole check (
+		(status = 'pending' and decided_by_user_id is null and decided_at is null)
+		or (status in ('accepted', 'dismissed') and decided_by_user_id is not null and decided_at is not null)
+		or (status = 'superseded' and decided_at is not null and kind in ('file_to_deal', 'possible_new_deal'))
+		or (status = 'withdrawn' and kind = 'workflow_step' and todo_key is not null
+			and decided_by_user_id is null and decided_at is not null)),
+	add constraint proposal_withdrawn_reason check (
+		(status = 'withdrawn') = (withdrawn_reason is not null) and (withdrawn_reason is null or withdrawn_reason ~ '\S'));
+
+create or replace trigger decide_proposal before insert or update of status, filed_deal_id, filed_vendor_id, filing_reason, dismiss_reason on proposal
+	for each row when (new.status not in ('superseded', 'withdrawn') and new.filed_vendor_id is null) execute function decide_proposal();
+
+create function withdraw_workflow_suggestion() returns trigger
+language plpgsql as $$
+begin
+	if tg_op <> 'UPDATE' or old.status <> 'pending' or old.kind <> 'workflow_step' or old.todo_key is null
+		or current_setting('engine.job', true) is distinct from 'workflow_suggestions'
+		or nullif(current_setting('engine.user_id', true), '') is not null then
+		raise exception 'Only the workflow suggestions job can withdraw a pending keyed suggestion'
+			using errcode = 'check_violation', constraint = 'proposal_withdrawal_actor';
+	end if;
+	new.decided_at := clock_timestamp();
+	new.withdrawn_reason := 'To-do is no longer eligible for this deal';
+	return new;
+end $$;
+
+create trigger withdraw_workflow_suggestion before insert or update of status on proposal
+	for each row when (new.status = 'withdrawn') execute function withdraw_workflow_suggestion();
+
+create view workflow_suggestion as
+	select id, deal_id, todo_key, status, what, evidence, due_on, created_at
+	from proposal where kind = 'workflow_step';
+grant select on workflow_suggestion to engine, engine_reader;
+
 create function record_playbook_completion() returns trigger
 language plpgsql security definer as $$
 begin
@@ -6663,7 +6702,7 @@ begin
 		'check_county_mutation()'::regprocedure,
 		'record_playbook_completion()'::regprocedure, 'complete_deal_todo(uuid,uuid,integer,text)'::regprocedure,
 		'reopen_deal_todo(uuid,text)'::regprocedure, 'write_deal_todo_skip(uuid,text,text)'::regprocedure,
-		'deal_todo_history(uuid)'::regprocedure,
+		'deal_todo_history(uuid)'::regprocedure, 'withdraw_workflow_suggestion()'::regprocedure,
 		'settle_workflow_proposal()'::regprocedure, 'guard_playbook_override()'::regprocedure,
 		'merge_playbook_overrides(uuid,uuid)'::regprocedure, 'workflow_todo_suppressed(uuid,text)'::regprocedure,
 		'workflow_steps_for_deal(uuid)'::regprocedure, 'workflow_for_deal(uuid)'::regprocedure,

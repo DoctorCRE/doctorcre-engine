@@ -439,8 +439,14 @@ test("proposal reconciliation preserves decisions and refuses enforcement until 
 	`);
 	assert.deepEqual(await runWriter(id(11)), [
 		200,
-		{ proposed: 1, already_proposed: 2 },
+		{ proposed: 2, already_proposed: 1 },
 	]);
+	const reconciled = (await proposal()).rows.find(
+		(row) => row.id === ambiguous,
+	);
+	assert.equal(reconciled?.status, "withdrawn");
+	assert.equal(reconciled?.todo_key, "executed_comp");
+	assert.equal((await pendingKey(ambiguousDeal))?.todo_key, "loi_submission");
 	assert.equal(
 		(await pendingKey(afterEnforcement))?.todo_key,
 		"loi_submission",

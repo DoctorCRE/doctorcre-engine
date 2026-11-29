@@ -48,6 +48,7 @@ import {
 	workflowPlanOf,
 } from "./plan-read.ts";
 import { ENDED_PHASES } from "./shared.ts";
+import { readWorkflowSuggestionStep } from "./workflow-suggestion-read.ts";
 
 const HISTORY_CAP = 500;
 
@@ -157,15 +158,15 @@ export function nextDealDetailQuery(db: Transaction<DB>, deal: string) {
 			),
 			jsonArrayFrom(
 				eb
-					.selectFrom("proposal as suggestion")
+					.selectFrom("workflow_suggestion as suggestion")
 					.select((eb) => [
 						"suggestion.id as proposal_id",
+						"suggestion.todo_key",
 						"suggestion.what",
 						"suggestion.evidence",
 						asText(eb.ref("suggestion.due_on")).as("due_on"),
 					])
 					.whereRef("suggestion.deal_id", "=", "d.id")
-					.where("suggestion.kind", "=", "workflow_step")
 					.where("suggestion.status", "=", "pending")
 					.orderBy("suggestion.created_at")
 					.orderBy("suggestion.id"),
@@ -289,6 +290,7 @@ export async function readNextDealDetail(
 		plan_version,
 		todo_history,
 		workflow,
+		workflow_suggestions,
 		...detail
 	} = record;
 	const {
@@ -313,6 +315,11 @@ export async function readNextDealDetail(
 			!detail.outcome &&
 			!ENDED_PHASES.includes(detail.phase ?? ""),
 	);
+	const suggested = workflow_suggestions.some(
+		({ todo_key }) => todo_key !== null,
+	)
+		? await readWorkflowSuggestionStep(db, deal)
+		: null;
 	const guidance =
 		workflow?.state === "current"
 			? await readWorkflowGuidance(db, deal, workflow)
@@ -371,6 +378,11 @@ export async function readNextDealDetail(
 	return {
 		...checkInNextStep(names)(detail),
 		attention,
+		workflow_suggestions: workflow_suggestions
+			.filter(
+				({ todo_key }) => todo_key === null || todo_key === suggested?.todo,
+			)
+			.map(({ todo_key: _, ...proposal }) => proposal),
 		thread: detail.thread.map((note) => ({ ...note, text: named(note.text) })),
 		activities: detail.activities.map((activity) => ({
 			...activity,

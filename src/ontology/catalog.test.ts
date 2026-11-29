@@ -57,6 +57,17 @@ before(async () => {
 		alter table next.save_receipt disable row level security;
 		alter table next.save_receipt drop column knowledge_item_id, drop column knowledge_user_id;
 		grant insert on next.save_receipt to engine;
+		drop view next.workflow_suggestion;
+		drop trigger withdraw_workflow_suggestion on next.proposal;
+		drop function next.withdraw_workflow_suggestion();
+		create or replace trigger decide_proposal before insert or update of status, filed_deal_id, filed_vendor_id, filing_reason, dismiss_reason on next.proposal
+			for each row when (new.status <> 'superseded' and new.filed_vendor_id is null) execute function next.decide_proposal();
+		alter table next.proposal drop constraint proposal_status_check, drop constraint proposal_decision_whole, drop column withdrawn_reason,
+			add constraint proposal_status_check check (status in ('pending', 'accepted', 'dismissed', 'superseded')),
+			add constraint proposal_decision_whole check (
+				(status = 'pending' and decided_by_user_id is null and decided_at is null)
+				or (status in ('accepted', 'dismissed') and decided_by_user_id is not null and decided_at is not null)
+				or (status = 'superseded' and decided_at is not null and kind in ('file_to_deal', 'possible_new_deal')));
 		alter table next.proposal drop column todo_key;
 		drop table next.knowledge_import_reconciliation, next.knowledge_item, next.knowledge_revision, next.knowledge_source,
 			next.knowledge_topic, next.knowledge_revision_topic, next.practice_stage, next.workflow,

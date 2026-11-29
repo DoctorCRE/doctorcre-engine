@@ -174,6 +174,19 @@ flowchart LR
   center --- n3
 ```
 
+### Workflow suggestion
+
+```mermaid
+---
+config:
+  layout: elk
+  flowchart:
+    htmlLabels: false
+---
+flowchart LR
+  center["Workflow suggestion"]
+```
+
 ## Foreign keys
 
 | From table and columns                                                                    | To table and columns                                                          |
@@ -237,3 +250,4 @@ Numbers count foreign keys between the two areas.
 - [Playbook step](next.playbook_step.md)
 - [Todo](next.todo.md)
 - [Workflow](next.workflow.md)
+- [Workflow suggestion](next.workflow_suggestion.md)

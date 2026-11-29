@@ -11,6 +11,7 @@ import {
 	decidableCallProposal,
 	lockOpenDealStep,
 } from "./deals/call-review.ts";
+import { readWorkflowSuggestionStep } from "./deals/workflow-suggestion-read.ts";
 import {
 	decisionKey,
 	decisionSource,
@@ -421,6 +422,19 @@ export const proposalDecisions = new Hono<NextSaveEnv>().post(
 						status: p.status,
 						decided_by: p.decided_by_user_id,
 					});
+				if (p.kind === "workflow_step" && p.deal_id && p.todo_key) {
+					await tx
+						.selectFrom("deal")
+						.select("id")
+						.where("id", "=", p.deal_id)
+						.forUpdate()
+						.execute();
+					if (
+						(await readWorkflowSuggestionStep(tx, p.deal_id))?.todo !==
+						p.todo_key
+					)
+						return fail(409, "version_conflict");
+				}
 				const accepts = r.decision === "accept";
 				const filing = filingKinds.includes(p.kind);
 				if (

@@ -489,3 +489,111 @@ test("the workflow job saves one sourced draft for partner approval", async () =
 		},
 	]);
 });
+
+test("a keyed suggestion that becomes ineligible leaves pending reads and is retained as withdrawn", async () => {
+	const deal = randomUUID();
+	await db.query("begin");
+	try {
+		await db.query("select set_config('engine.user_id', $1, true)", [joe]);
+		await db.query(
+			"insert into deal (id, name, kind, owner_user_id) values ($1, 'Example Withdrawal', 'lease', $2)",
+			[deal, joe],
+		);
+		await db.query(
+			"insert into deal_phase_change (deal_id, happened_at, phase) values ($1, '2026-01-01T12:00:00Z', 'negotiation')",
+			[deal],
+		);
+		await db.query("commit");
+	} catch (error) {
+		await db.query("rollback");
+		throw error;
+	}
+	const pending = () =>
+		db.query<{ id: string; todo_key: string; what: string }>(
+			"select id, todo_key, what from proposal where deal_id = $1 and kind = 'workflow_step' and status = 'pending'",
+			[deal],
+		);
+	const suggestions = async () => {
+		const response = await request(
+			{ user: "joe" },
+			`deals/${deal}`,
+			{ method: "GET" },
+			{ DEALS_READ_SCHEMA: "next" },
+		);
+		assert.equal(response.status, 200);
+		const page: unknown = await response.json();
+		assert.ok(isArguments(page));
+		return page.workflow_suggestions;
+	};
+	const park = async (reason: string | null) => {
+		await db.query("begin");
+		try {
+			await db.query("select set_config('engine.user_id', $1, true)", [joe]);
+			await db.query("update deal set parking_reason = $2 where id = $1", [
+				deal,
+				reason,
+			]);
+			await db.query("commit");
+		} catch (error) {
+			await db.query("rollback");
+			throw error;
+		}
+	};
+
+	assert.equal((await run())[0], 200);
+	const [original] = (await pending()).rows;
+	assert.ok(original);
+	assert.equal(original.todo_key, "loi_submission");
+	assert.match(JSON.stringify(await suggestions()), new RegExp(original.id));
+	await park("client_paused");
+
+	assert.deepEqual(await suggestions(), []);
+	const [stale] = await save(
+		{ user: "joe" },
+		`proposals/${original.id}/decision`,
+		{
+			idempotency_key: randomUUID(),
+			decision: "accept",
+		},
+	);
+	assert.equal(stale, 409);
+	assert.equal((await run())[0], 200);
+	assert.deepEqual((await pending()).rows, []);
+	assert.deepEqual(await suggestions(), []);
+	const { rows } = await db.query(
+		`select status, what, withdrawn_reason, decided_at >= created_at as timed,
+			decided_by_user_id from proposal where id = $1`,
+		[original.id],
+	);
+	assert.deepEqual(rows, [
+		{
+			status: "withdrawn",
+			what: original.what,
+			withdrawn_reason: "To-do is no longer eligible for this deal",
+			timed: true,
+			decided_by_user_id: null,
+		},
+	]);
+	assert.equal(
+		(await db.query("select from next_step where id = $1", [original.id]))
+			.rowCount,
+		0,
+	);
+	assert.equal(
+		(
+			await db.query(
+				`select from change where table_name = 'proposal' and record = jsonb_build_object('id', $1::uuid)
+			and new_value ->> 'status' = 'withdrawn' and changed_by_job = 'workflow_suggestions'`,
+				[original.id],
+			)
+		).rowCount,
+		1,
+	);
+
+	await park(null);
+	assert.equal((await run())[0], 200);
+	const [replacement] = (await pending()).rows;
+	assert.ok(replacement);
+	assert.notEqual(replacement.id, original.id);
+	assert.equal(replacement.todo_key, original.todo_key);
+});

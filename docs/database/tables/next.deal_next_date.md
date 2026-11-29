@@ -33,7 +33,7 @@ CREATE VIEW deal_next_date AS (
 | Name                                | Columns | Comment | Type       |
 | ----------------------------------- | ------- | ------- | ---------- |
 | [next.next_step](next.next_step.md) | 28      |         | BASE TABLE |
-| [next.proposal](next.proposal.md)   | 45      |         | BASE TABLE |
+| [next.proposal](next.proposal.md)   | 46      |         | BASE TABLE |
 
 ---
 

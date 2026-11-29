@@ -98,6 +98,7 @@ viewpoints:
       - next.playbook_step
       - next.todo
       - next.workflow
+      - next.workflow_suggestion
   - id: imported-deals
     name: Imported deals
     desc: Tables in this area and their foreign keys, including links to other areas.

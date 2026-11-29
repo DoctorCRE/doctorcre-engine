@@ -110,7 +110,7 @@ CREATE VIEW proposal AS (
 
 | Name                              | Columns | Comment | Type       |
 | --------------------------------- | ------- | ------- | ---------- |
-| [next.proposal](next.proposal.md) | 45      |         | BASE TABLE |
+| [next.proposal](next.proposal.md) | 46      |         | BASE TABLE |
 
 ---
 

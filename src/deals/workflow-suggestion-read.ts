@@ -1,0 +1,91 @@
+import { sql, type Transaction } from "kysely";
+import { jsonArrayFrom, jsonObjectFrom } from "kysely/helpers/postgres";
+import type { DB } from "../next-database.d.ts";
+import { nextChecklistStep } from "./checklist.ts";
+import { isOpenBoardDeal, selectNextDealsWithFacts } from "./next-board.ts";
+import {
+	commissionsOf,
+	currentLeaseOf,
+	planChecklist,
+	workflowPlanOf,
+} from "./plan-read.ts";
+
+const eligibleDeal = sql<boolean>`
+	(${isOpenBoardDeal}) and operating_state = 'active'
+	and not exists (select from next_step s
+		where s.deal_id = board.id and s.status = 'open' and s.item_title is null)
+	and not exists (select from proposal p
+		where p.deal_id = board.id and p.status = 'pending' and p.kind = 'next_step')
+`;
+
+export function openWorkflowSuggestionDeals(db: Transaction<DB>) {
+	return db
+		.selectFrom(selectNextDealsWithFacts(db).as("board"))
+		.select("id")
+		.where(eligibleDeal);
+}
+
+export function workflowSuggestionDeals(db: Transaction<DB>, deals: string[]) {
+	return db
+		.selectFrom(
+			selectNextDealsWithFacts(db).where("d.id", "in", deals).as("board"),
+		)
+		.select((eb) => [
+			"id",
+			"phase",
+			"kind",
+			"reason",
+			"type",
+			"owner",
+			"renewal_lease_unrecorded",
+			"invoiced_on",
+			eligibleDeal.as("eligible"),
+			sql<string>`knowledge_business_day()::text`.as("today"),
+			workflowPlanOf(eb.ref("board.id")).as("workflow"),
+			jsonArrayFrom(commissionsOf(db, eb.ref("board.id"))).as("commissions"),
+			jsonObjectFrom(currentLeaseOf(db, eb.ref("board.id"))).as("lease"),
+			jsonArrayFrom(
+				db
+					.selectFrom("workflow_suggestion")
+					.select((eb) => [
+						eb.ref("id").$notNull().as("id"),
+						"todo_key",
+						"what",
+						"status",
+					])
+					.whereRef("deal_id", "=", eb.ref("board.id")),
+			).as("proposals"),
+		])
+		.orderBy("id");
+}
+
+type SuggestionDeal = Awaited<
+	ReturnType<ReturnType<typeof workflowSuggestionDeals>["execute"]>
+>[number];
+
+export function workflowSuggestionStep(deal: SuggestionDeal) {
+	if (!deal.eligible || deal.workflow?.state === "approval_pending")
+		return null;
+	const checklist = planChecklist({ ...deal, critical_dates: [] });
+	return nextChecklistStep(
+		checklist.phases,
+		deal.phase,
+		(item) =>
+			deal.workflow?.state !== "current" &&
+			deal.proposals.some(
+				(p) =>
+					(p.status === "accepted" || p.status === "dismissed") &&
+					(p.todo_key === null
+						? p.what === item.label
+						: p.todo_key === item.id),
+			),
+	);
+}
+
+export async function readWorkflowSuggestionStep(
+	db: Transaction<DB>,
+	dealId: string,
+) {
+	const deal = await workflowSuggestionDeals(db, [dealId]).executeTakeFirst();
+	return deal ? workflowSuggestionStep(deal) : null;
+}

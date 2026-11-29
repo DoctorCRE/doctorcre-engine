@@ -184,7 +184,7 @@
 | [next.property](next.property.md)                                                           | 15      |         | BASE TABLE |
 | [next.property_market_city](next.property_market_city.md)                                   | 13      |         | BASE TABLE |
 | [next.property_territory](next.property_territory.md)                                       | 2       |         | VIEW       |
-| [next.proposal](next.proposal.md)                                                           | 45      |         | BASE TABLE |
+| [next.proposal](next.proposal.md)                                                           | 46      |         | BASE TABLE |
 | [next.relationship_level](next.relationship_level.md)                                       | 3       |         | BASE TABLE |
 | [next.reply_draft](next.reply_draft.md)                                                     | 22      |         | BASE TABLE |
 | [next.reply_draft_document](next.reply_draft_document.md)                                   | 7       |         | BASE TABLE |
@@ -208,6 +208,7 @@
 | [next.vendor_vertical](next.vendor_vertical.md)                                             | 9       |         | BASE TABLE |
 | [next.weekly_review](next.weekly_review.md)                                                 | 10      |         | BASE TABLE |
 | [next.workflow](next.workflow.md)                                                           | 7       |         | BASE TABLE |
+| [next.workflow_suggestion](next.workflow_suggestion.md)                                     | 8       |         | VIEW       |
 | [next_partner.activity](next_partner.activity.md)                                           | 13      |         | VIEW       |
 | [next_partner.change](next_partner.change.md)                                               | 11      |         | VIEW       |
 | [next_partner.deal_imported_history](next_partner.deal_imported_history.md)                 | 2       |         | VIEW       |
@@ -572,6 +573,7 @@
 | next.validate_workflow_placements             | void                | wanted uuid, wanted_version integer                                                                                                                                                                                         | FUNCTION |
 | next.vendor_reason_not_recorded_only_imported | trigger             |                                                                                                                                                                                                                             | FUNCTION |
 | next.weekly_review_undo_by_partner            | trigger             |                                                                                                                                                                                                                             | FUNCTION |
+| next.withdraw_workflow_suggestion             | trigger             |                                                                                                                                                                                                                             | FUNCTION |
 | next.workflow_baseline                        | record              |                                                                                                                                                                                                                             | FUNCTION |
 | next.workflow_calendar_active                 | bool                |                                                                                                                                                                                                                             | FUNCTION |
 | next.workflow_for_deal                        | workflow            | wanted_deal uuid                                                                                                                                                                                                            | FUNCTION |

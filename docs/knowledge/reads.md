@@ -99,7 +99,7 @@ sequenceDiagram
     end
 ```
 
-Only a partner request or trusted app context starts a workflow. Source text and notes are plain-text evidence. The existing doors check eligibility, evidence and confirmation. Jobs consume the same shared projection. The checklist suggestion job picks the first eligible unfinished to-do for the current phase. A decided suggestion settles that deal and to-do key. Renaming the to-do or switching workflows or deal kinds leaves the settlement intact. The job skips settled keys when they are visible again. The original proposal wording and decision remain in history. A job may prepare a sourced draft for partner review.
+Only a partner request or trusted app context starts a workflow. Source text and notes are plain-text evidence. The existing doors check eligibility, evidence and confirmation. Jobs consume the same shared projection. The checklist suggestion job picks the first eligible unfinished to-do for the current phase. A decided suggestion settles that deal and to-do key. Renaming the to-do or switching workflows or deal kinds leaves the settlement intact. The job skips settled keys when they are visible again. The original proposal wording and decision remain in history. If a keyed pending suggestion stops being eligible, the deal read hides it and the next job run records its withdrawal time and reason. A withdrawal does not settle the to-do. A job may prepare a sourced draft for partner review.
 
 ## Draft knowledge from workflow suggestions
 

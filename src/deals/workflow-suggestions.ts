@@ -1,44 +1,19 @@
 import { Hono } from "hono";
 import { createMiddleware } from "hono/factory";
 import { sql, type Transaction } from "kysely";
-import { jsonArrayFrom, jsonObjectFrom } from "kysely/helpers/postgres";
 import { z } from "zod";
 import { Refusal, refuse } from "../answer.ts";
 import { isCalendarDate } from "../calendar-date.ts";
 import type { DB } from "../next-database.d.ts";
 import { answerNextSave, type NextSaveEnv } from "../next-door.ts";
 import { fit, isStoredText, isUuid } from "../request-shape.ts";
-import { nextChecklistStep } from "./checklist.ts";
-import { isOpenBoardDeal, selectNextDealsWithFacts } from "./next-board.ts";
 import {
-	commissionsOf,
-	currentLeaseOf,
-	planChecklist,
-	workflowPlanOf,
-} from "./plan-read.ts";
+	openWorkflowSuggestionDeals,
+	workflowSuggestionDeals,
+	workflowSuggestionStep,
+} from "./workflow-suggestion-read.ts";
 
 const JOB = "workflow_suggestions";
-
-function openDeals(db: Transaction<DB>, ids?: string[]) {
-	const board = selectNextDealsWithFacts(db);
-	return db
-		.selectFrom((ids ? board.where("d.id", "in", ids) : board).as("board"))
-		.where(isOpenBoardDeal)
-		.where("operating_state", "=", "active")
-		.where(
-			sql<boolean>`not exists (
-				select from next_step s
-				where s.deal_id = board.id and s.status = 'open' and s.item_title is null
-			)`,
-		)
-		.where(
-			sql<boolean>`not exists (
-				select from proposal p
-				where p.deal_id = board.id and p.status = 'pending' and p.kind = 'next_step'
-			)`,
-		)
-		.orderBy("id");
-}
 
 async function dueOn(
 	db: Transaction<DB>,
@@ -55,72 +30,47 @@ async function dueOn(
 }
 
 async function propose(db: Transaction<DB>) {
-	const ids = (await openDeals(db).select("id").execute()).map(({ id }) => id);
+	// A decision locks its proposal before the deal. Skip rows another decision already holds.
+	const { rows: pending } = await sql<{ id: string; deal_id: string }>`
+		select id, deal_id from proposal where kind = 'workflow_step' and status = 'pending'
+			and todo_key is not null order by id for update skip locked
+	`.execute(db);
+	const locked = new Set(pending.map(({ id }) => id));
+	const open = await openWorkflowSuggestionDeals(db).execute();
+	const ids = [
+		...new Set([
+			...pending.map(({ deal_id }) => deal_id),
+			...open.map(({ id }) => id),
+		]),
+	];
 	if (ids.length === 0) return { proposed: 0, already_proposed: 0 };
 	await sql`select id from deal where id = any(${ids}::uuid[]) order by id for update`.execute(
 		db,
 	);
-	const deals = await openDeals(db, ids)
-		.select((eb) => [
-			"id",
-			"phase",
-			"kind",
-			"reason",
-			"type",
-			"owner",
-			"renewal_lease_unrecorded",
-			"invoiced_on",
-			workflowPlanOf(eb.ref("board.id")).as("workflow"),
-			jsonArrayFrom(commissionsOf(db, eb.ref("board.id"))).as("commissions"),
-			jsonObjectFrom(currentLeaseOf(db, eb.ref("board.id"))).as("lease"),
-			jsonArrayFrom(
-				db
-					.selectFrom("proposal")
-					.select(["todo_key", "what", "status"])
-					.whereRef("deal_id", "=", eb.ref("board.id"))
-					.where("kind", "=", "workflow_step"),
-			).as("proposals"),
-		])
-		.execute();
-	const {
-		rows: [clock],
-	} = await sql<{ today: string }>`
-		select (now() at time zone 'America/Chicago')::date::text as today
-	`.execute(db);
-	if (!clock) throw new Error("Chicago today was not read");
+	const deals = await workflowSuggestionDeals(db, ids).execute();
 	let proposed = 0;
 	let already_proposed = 0;
 	for (const deal of deals) {
-		if (deal.workflow?.state === "approval_pending") continue;
-		const checklist = planChecklist({
-			...deal,
-			critical_dates: [],
-			today: clock.today,
-		});
-		const step = nextChecklistStep(
-			checklist.phases,
-			deal.phase,
-			(item) =>
-				deal.workflow?.state !== "current" &&
-				deal.proposals.some(
-					(p) =>
-						p.status !== "pending" &&
-						(p.todo_key === null
-							? p.what === item.label
-							: p.todo_key === item.id),
-				),
-		);
-		if (!step) continue;
-		// A decision may hold the proposal row while waiting for this deal lock.
-		if (deal.proposals.some(({ status }) => status === "pending")) {
-			already_proposed += 1;
-			continue;
+		const step = workflowSuggestionStep(deal);
+		const pending = deal.proposals.find(({ status }) => status === "pending");
+		if (pending) {
+			if (pending.todo_key === null || pending.todo_key === step?.todo) {
+				if (step) already_proposed += 1;
+				continue;
+			}
+			if (!locked.has(pending.id)) continue;
+			await db
+				.updateTable("proposal")
+				.set({ status: "withdrawn" })
+				.where("id", "=", pending.id)
+				.execute();
 		}
+		if (!step) continue;
 		const evidence = `From the checklist · ${step.label} is next in ${step.phaseLabel}`;
 		const inserted = await sql<{ id: string }>`
 			insert into proposal (kind, evidence, proposed_by_job, deal_id, what, todo_key, due_on)
 			values ('workflow_step', ${evidence}, ${JOB}, ${deal.id}::uuid, ${step.label},
-				${step.todo}, ${await dueOn(db, clock.today, deal.kind, step.todo)}::date)
+				${step.todo}, ${await dueOn(db, deal.today, deal.kind, step.todo)}::date)
 			on conflict (deal_id) where kind = 'workflow_step' and status = 'pending' do nothing
 			returning id
 		`.execute(db);
