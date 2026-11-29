@@ -1,9 +1,5 @@
 # Calendar
 
-- **For** both signed-in partners on a computer or phone.
-- **Must** show confirmed open critical dates from every active deal that is still open and both partners' open dated next steps on deals, buildings, parties with a vendor role, and people at one or more current vendor companies. Vendor roles qualify even when the party or one of the person's companies also has a lead role. A company link is current if its start is unknown or on or before today's Central date and its end is absent or after today.
-- **Must never** count resolved dates or steps, or present a failed read as an empty period.
-
 Calendar can show both partners' dated next steps, critical dates, Outlook meetings, and planned tours.
 Available items depend on the sign-in and data sources. With legacy sign-in and Deals routing off, Calendar shows only critical dates.
 
