@@ -1564,9 +1564,10 @@ test("reply preparation can distinguish two messages in a thread without foreign
 });
 test("Doc uses Home group eligibility and each review's exact activity", async (t) => {
 	type ReviewEmail = "earlier" | "later";
+	const partnerAddress = "example-partner@example.test";
 	const cases: {
 		name: string;
-		reviews: "single_filing" | "filings" | "drafts";
+		reviews: "single_filing" | "filings" | "drafts" | "sent_next_step";
 		leader: ReviewEmail;
 		section: "inbox" | "working" | "snoozed" | "waiting" | "absent";
 		priorities: ReviewEmail[];
@@ -1578,6 +1579,14 @@ test("Doc uses Home group eligibility and each review's exact activity", async (
 			leader: "earlier",
 			section: "inbox",
 			priorities: ["earlier"],
+			exact: ["earlier"],
+		},
+		{
+			name: "a sent email with an assigned next step opens by ID and stays out of priorities",
+			reviews: "sent_next_step",
+			leader: "earlier",
+			section: "inbox",
+			priorities: [],
 			exact: ["earlier"],
 		},
 		{
@@ -1661,6 +1670,7 @@ test("Doc uses Home group eligibility and each review's exact activity", async (
 				foreign: "2026-11-28T17:00:00.000Z",
 			};
 			const kind = scenario.reviews === "drafts" ? "reply_draft" : "suggestion";
+			const sentNextStep = scenario.reviews === "sent_next_step";
 			const itemId = (key: keyof typeof reviews) => `${kind}:${reviews[key]}`;
 			const href = (key: keyof typeof reviews) =>
 				`/inbox/card/${encodeURIComponent(itemId(key))}`;
@@ -1676,15 +1686,20 @@ test("Doc uses Home group eligibility and each review's exact activity", async (
 				delete from activity_about where activity_id in (${groupIds});
 				delete from email where activity_id in (${groupIds});
 				delete from activity where id in (${groupIds});
+				${sentNextStep ? `delete from party_email where party_id = '${owner}' and address = '${partnerAddress}';` : ""}
 				commit;`),
 				);
 			for (const key of ["earlier", "later", "foreign"] as const) {
 				const id = activities[key];
 				const mailbox = key === "foreign" ? other : owner;
+				const sender =
+					sentNextStep && key === "earlier"
+						? partnerAddress
+						: "host@example.test";
 				await db.query(`begin; set local engine.job = 'old_system';
 					insert into activity (id, kind, happened_at) values ('${id}', 'email', '${dates[key]}');
 					insert into email (activity_id, message_id, conversation_id, sender, sender_name, subject, body)
-						values ('${id}', '${id}@example.test', '${activities.earlier}', 'host@example.test', 'Example Host', '${messages[key].subject}', '${messages[key].body}');
+						values ('${id}', '${id}@example.test', '${activities.earlier}', '${sender}', 'Example Host', '${messages[key].subject}', '${messages[key].body}');
 					insert into email_mailbox (activity_id, user_id) values ('${id}', '${mailbox}');
 					insert into activity_about (activity_id, party_id) values ('${id}', '${client}');
 					commit;`);
@@ -1710,6 +1725,12 @@ test("Doc uses Home group eligibility and each review's exact activity", async (
 					set local engine.job = 'old_system';
 					insert into reply_draft (id, email_activity_id, owner_user_id, proposed_by_job, subject, body, evidence)
 						values ('${reviews[pending]}', '${activities[pending]}', '${owner}', 'old_system', 'Re: ${messages[pending].subject}', 'Thanks.', '${messages[pending].body}');
+					commit;`);
+			} else if (sentNextStep) {
+				await db.query(`begin; set local engine.job = 'old_system';
+					insert into party_email (party_id, address, label) values ('${owner}', '${partnerAddress}', 'work');
+					insert into proposal (id, kind, activity_id, activity_kind, deal_id, evidence, proposed_by_job, what, owner_party_id)
+						values ('${reviews.earlier}', 'next_step', '${activities.earlier}', 'email', '${deal}', '${messages.earlier.body}', 'old_system', 'Confirm the tour', '${owner}');
 					commit;`);
 			} else {
 				const keys =

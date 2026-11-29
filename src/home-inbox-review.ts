@@ -1126,17 +1126,14 @@ type DocMailGroup = Pick<ReviewMark, "snoozed_until" | "waiting_reason"> & {
 
 type DocMailReview = MailReview & { home_group: DocMailGroup | null };
 
-function selectDocMailPriorities(rows: DocMailReview[]) {
-	return rows
-		.filter(
-			({ home_group: group }) =>
-				group &&
-				!group.snoozed_until &&
-				!homeDisplayText(group.waiting_reason) &&
-				group.draft_status !== "approved" &&
-				!unconfirmedDelivery(group.failure_reason),
+function selectDocMailPriorities() {
+	return sql`
+		select pending_reviews.* from pending_reviews
+		join email e using (activity_id)
+		where not exists (
+			select from party_email pe join app_user u on u.id = pe.party_id where pe.address = e.sender
 		)
-		.slice(0, 10);
+	`;
 }
 
 function selectExactDocMailReviews(activityId: string) {
@@ -1164,7 +1161,7 @@ export async function readDocMailReviews(
 	);
 	const reviews = activityId
 		? selectExactDocMailReviews(activityId)
-		: sql`select * from pending_reviews`;
+		: selectDocMailPriorities();
 	const { rows } = await sql<DocMailReview>`
 		${groups}, mail_groups as (
 			select mail_group, snoozed_until, waiting_reason, status as draft_status, failure_reason
@@ -1194,9 +1191,6 @@ export async function readDocMailReviews(
 			join email e on e.activity_id = review.activity_id
 			join activity a on a.id = e.activity_id
 			join email_mailbox m on (m.activity_id, m.user_id) = (e.activity_id, ${userId}::uuid)
-			where not exists (
-				select from party_email pe join app_user u on u.id = pe.party_id where pe.address = e.sender
-			)
 		)
 		select item_id, suggestion, due_on, review_activity_id, review_happened_at, sender, subject,
 			to_jsonb(g) as home_group
@@ -1205,7 +1199,17 @@ export async function readDocMailReviews(
 		where position = 1
 		order by due_on nulls last, review_happened_at, item_id
 	`.execute(db);
-	return activityId ? rows : selectDocMailPriorities(rows);
+	if (activityId) return rows;
+	return rows
+		.filter(
+			({ home_group: group }) =>
+				group &&
+				!group.snoozed_until &&
+				!homeDisplayText(group.waiting_reason) &&
+				group.draft_status !== "approved" &&
+				!unconfirmedDelivery(group.failure_reason),
+		)
+		.slice(0, 10);
 }
 
 async function homeMailPriorityRows(
