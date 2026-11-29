@@ -1,0 +1,694 @@
+<!doctype html>
+<html lang="en" data-theme="light">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>DoctorCRE visual drawings</title>
+<style>
+:root {
+	color-scheme: light;
+	--page: #f3f1ec;
+	--panel: #fcfbf8;
+	--ink: #263135;
+	--quiet: #52636a;
+	--line: #d9dfdc;
+	--soft: #eef1ee;
+	--accent: #9c421c;
+	--good: #18684f;
+	--good-bg: #e5f3eb;
+	--bad: #a23539;
+	--bad-bg: #f9e8e6;
+	--blue: #4b648e;
+	--purple: #67588c;
+}
+[data-theme="dark"] {
+	color-scheme: dark;
+	--page: #161c20;
+	--panel: #20282d;
+	--ink: #edf0ee;
+	--quiet: #b1bdbf;
+	--line: #39464a;
+	--soft: #283338;
+	--accent: #f2a47b;
+	--good: #96d8b7;
+	--good-bg: #263e35;
+	--bad: #ffada6;
+	--bad-bg: #492d31;
+	--blue: #94ade0;
+	--purple: #baa8dc;
+}
+* {
+	box-sizing: border-box;
+}
+body {
+	margin: 0;
+	background: var(--page);
+	color: var(--ink);
+	font:
+		14px / 1.46 system-ui,
+		sans-serif;
+}
+a {
+	color: var(--blue);
+	text-underline-offset: 3px;
+}
+button,
+input,
+select {
+	font: inherit;
+	color: inherit;
+}
+button {
+	height: 32px;
+	padding: 0 11px;
+	background: var(--panel);
+	border: 1px solid var(--line);
+	border-radius: 6px;
+	cursor: pointer;
+}
+button:hover {
+	background: var(--soft);
+}
+button[aria-pressed="true"],
+kbd {
+	background: var(--soft);
+}
+:focus-visible {
+	outline: 2px solid var(--blue);
+	outline-offset: 2px;
+}
+input[type="search"] {
+	height: 32px;
+	padding: 0 10px;
+	border: 1px solid var(--line);
+	border-radius: 6px;
+	background: var(--panel);
+	min-width: 0;
+	max-width: 100%;
+}
+.top {
+	max-width: 1320px;
+	margin: auto;
+	padding: 38px 28px 24px;
+	display: flex;
+	justify-content: space-between;
+	align-items: center;
+	gap: 14px;
+}
+.brand {
+	font-size: 13px;
+	font-weight: 650;
+	display: flex;
+	align-items: center;
+	gap: 8px;
+}
+.crest {
+	height: 10px;
+	width: 10px;
+	background: var(--accent);
+	transform: rotate(45deg);
+	border-radius: 2px;
+}
+.top h1 {
+	font-size: 28px;
+	line-height: 1.15;
+	letter-spacing: -0.04em;
+	margin: 8px 0 0;
+}
+.canvas {
+	max-width: 1320px;
+	margin: auto;
+	padding: 0 28px 40px;
+	display: grid;
+	grid-template-columns: 1fr 1fr;
+	gap: 20px;
+}
+.sheet {
+	min-width: 0;
+	background: var(--panel);
+	border: 1px solid var(--line);
+	border-radius: 12px;
+	padding: 20px;
+}
+.wide {
+	grid-column: 1 / -1;
+}
+.bar {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: 10px;
+	flex-wrap: wrap;
+	padding-bottom: 13px;
+	border-bottom: 1px solid var(--line);
+	margin-bottom: 14px;
+}
+.bar h2 {
+	margin: 0;
+	letter-spacing: -0.02em;
+	font-size: 18px;
+}
+.route,
+.subtle,
+small {
+	color: var(--quiet);
+}
+.route {
+	font-size: 12px;
+	margin-bottom: 2px;
+}
+h3 {
+	font-size: 14px;
+	margin: 0 0 8px;
+}
+p {
+	margin: 0 0 10px;
+}
+p:last-child {
+	margin-bottom: 0;
+}
+.toolbar {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: 6px;
+}
+.toolbar strong {
+	margin-right: 4px;
+}
+.accent {
+	color: var(--accent);
+	font-weight: 650;
+}
+.note {
+	padding: 8px 10px;
+	margin: 8px 0;
+	background: var(--soft);
+	border-left: 3px solid var(--accent);
+	border-radius: 3px;
+}
+.note p {
+	margin: 0;
+}
+.notice-variants {
+	display: grid;
+	grid-template-columns: repeat(3, minmax(0, 1fr));
+	gap: 12px;
+}
+.tag {
+	display: inline-block;
+	padding: 2px 7px;
+	border-radius: 4px;
+	background: var(--soft);
+	font-size: 12px;
+	color: var(--quiet);
+}
+.good {
+	color: var(--good);
+}
+.bad {
+	color: var(--bad);
+}
+mark {
+	background: var(--bad-bg);
+	color: var(--ink);
+	padding-inline: 2px;
+	border-radius: 3px;
+}
+.doc-grid {
+	display: grid;
+	grid-template-columns: 1fr 1.1fr 1.1fr;
+	gap: 24px;
+	margin: 18px 0 10px;
+}
+.doc-grid > section {
+	min-width: 0;
+}
+table {
+	width: 100%;
+	border-collapse: collapse;
+	text-align: left;
+}
+th,
+td {
+	padding: 8px 8px 8px 0;
+	border-bottom: 1px solid var(--line);
+}
+th {
+	color: var(--quiet);
+	font-weight: 550;
+}
+.chart {
+	display: grid;
+	grid-template-columns: minmax(0, 1fr) auto;
+	gap: 7px 8px;
+}
+.chart .track {
+	height: 13px;
+	background: var(--soft);
+	border-radius: 4px;
+	overflow: hidden;
+}
+.track i {
+	display: block;
+	height: 100%;
+	background: var(--blue);
+}
+.chart .item {
+	display: grid;
+	grid-template-columns: 106px 1fr;
+	align-items: center;
+	gap: 8px;
+	font-size: 13px;
+}
+.flow {
+	display: flex;
+	align-items: center;
+	gap: 6px;
+	flex-wrap: wrap;
+}
+.node {
+	display: inline-block;
+	padding: 8px 10px;
+	border: 1px solid var(--line);
+	border-radius: 6px;
+	background: var(--soft);
+	font-size: 13px;
+}
+.node.chosen {
+	background: var(--good-bg);
+	color: var(--good);
+	border-color: var(--good);
+}
+.node.unknown {
+	border-style: dashed;
+}
+.arrow {
+	color: var(--quiet);
+	font-size: 18px;
+}
+.tree,
+.tree ul {
+	margin: 0;
+	padding: 0;
+	list-style: none;
+}
+.tree > li {
+	margin: 8px 0;
+}
+.tree ul {
+	margin-left: 15px;
+	padding-left: 14px;
+	border-left: 1px solid var(--line);
+}
+.rows > li {
+	padding: 8px 0;
+	border-bottom: 1px solid var(--line);
+}
+.tree ul li {
+	margin: 7px 0;
+	position: relative;
+}
+.tree ul li::before {
+	content: "";
+	width: 14px;
+	height: 1px;
+	left: -14px;
+	top: 18px;
+	position: absolute;
+	background: var(--line);
+}
+.tree .caption {
+	display: block;
+	margin: 8px 0 4px;
+}
+.stack {
+	box-shadow:
+		3px 3px 0 var(--panel),
+		4px 4px 0 var(--line),
+		7px 7px 0 var(--panel),
+		8px 8px 0 var(--line);
+	margin-bottom: 8px;
+}
+.stack-list[hidden] {
+	display: none;
+}
+.rows {
+	margin: 0;
+	padding: 0;
+	list-style: none;
+}
+.rows > li:last-child {
+	border-bottom: 0;
+}
+.rows button {
+	float: right;
+}
+.rows strong {
+	display: block;
+}
+.tree .node strong {
+	display: block;
+	color: var(--ink);
+}
+.row-layout {
+	display: flex;
+	gap: 10px;
+	align-items: center;
+	justify-content: space-between;
+}
+.row-layout[hidden] {
+	display: none;
+}
+.row-layout > * {
+	min-width: 0;
+}
+.row-layout button {
+	flex: none;
+}
+.choices {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 6px;
+	margin-bottom: 12px;
+}
+.shown-target {
+	border: 1px solid var(--line);
+	border-radius: 6px;
+	padding: 10px;
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: 8px;
+}
+.showcase-dialog {
+	max-width: min(440px, calc(100% - 32px));
+	background: var(--panel);
+	color: var(--ink);
+	border: 1px solid var(--line);
+	border-radius: 10px;
+	padding: 20px;
+}
+.showcase-dialog::backdrop {
+	background: #121a1c80;
+}
+.search-hit {
+	margin-top: 12px;
+	padding-left: 12px;
+	border-left: 2px solid var(--blue);
+}
+.search-hit p {
+	margin-bottom: 4px;
+}
+.radio-row {
+	display: flex;
+	gap: 5px 8px;
+	flex-wrap: wrap;
+}
+.badge {
+	padding: 4px 8px;
+	border: 1px solid var(--line);
+	border-radius: 20px;
+	font-size: 12px;
+	color: var(--good);
+	display: inline-flex;
+	align-items: center;
+	gap: 6px;
+}
+.badge::before {
+	content: "";
+	width: 7px;
+	height: 7px;
+	border-radius: 50%;
+	background: var(--good);
+}
+kbd {
+	font-size: 12px;
+	padding: 1px 4px;
+	border: 1px solid var(--line);
+	border-radius: 4px;
+}
+@media (max-width: 760px) {
+	#quick-add {
+		position: relative;
+		padding-bottom: 67px;
+	}
+	.quick-trigger {
+		position: absolute;
+		right: 13px;
+		bottom: 13px;
+	}
+	.quick-trigger kbd {
+		display: none;
+	}
+	body {
+		font-size: 16px;
+	}
+	.top {
+		padding: 22px 14px 14px;
+	}
+	.top h1 {
+		font-size: 22px;
+	}
+	.canvas {
+		grid-template-columns: 1fr;
+		padding: 0 12px 24px;
+		gap: 12px;
+	}
+	.sheet {
+		padding: 13px;
+	}
+	.bar {
+		gap: 6px;
+	}
+	.bar h2 {
+		font-size: 17px;
+	}
+	.notice-variants,
+	.doc-grid {
+		grid-template-columns: 1fr;
+		gap: 10px;
+	}
+	.doc-grid > section {
+		padding-top: 10px;
+		border-top: 1px solid var(--line);
+	}
+	button,
+	input[type="search"] {
+		height: 44px;
+	}
+	button {
+		padding-inline: 8px;
+	}
+	.stack {
+		max-width: 100%;
+	}
+	.row-layout {
+		gap: 5px;
+	}
+	.tag {
+		font-size: 12px;
+	}
+}
+</style>
+</head>
+<body>
+<header class="top">
+  <div><div class="brand"><span class="crest" aria-hidden="true"></span>DoctorCRE</div><h1>Visuals and app shortcuts</h1></div>
+  <button type="button" id="theme">Dark theme</button>
+</header>
+<main class="canvas">
+  <section id="coverage" class="sheet wide" aria-labelledby="coverage-title">
+    <header class="bar"><div><div class="route">Deals / Example Juniper Clinic / Plan</div><h2 id="coverage-title">When dates cannot be projected</h2></div></header>
+    <div class="notice-variants">
+      <div><h3>Kind has no durations</h3><div class="note"><p>No typical lengths for this deal kind.</p></div></div>
+      <div><h3>Deal kind missing</h3><div class="note"><p>Deal kind isn't recorded. Expected dates need a deal kind.</p></div></div>
+      <div><h3>Duration missing</h3><div class="note"><p>Expected dates stop at Lease draft to attorney. No typical length is recorded.</p></div></div>
+    </div>
+    <p class="subtle">Recorded · ◆ LOI expiry · Nov 30</p>
+  </section>
+
+  <section class="sheet" aria-labelledby="vendor-title" id="vendor">
+    <header class="bar"><div><div class="route">Vendors / Example Lantern Lending</div><h2 id="vendor-title">Relationships</h2></div><span class="tag">Core</span></header>
+    <ul class="tree">
+      <li><span class="node"><strong>Example Lantern Lending</strong>Relationship partner · Dell</span>
+        <ul>
+          <li><strong class="caption">We sent them</strong><span class="node">◯ Example Iris Clinic · Introduced</span></li>
+          <li><strong class="caption">Client brought in</strong><span class="node chosen">✓ <a href="#presence">Example Juniper Clinic lease</a> · Chosen</span></li>
+          <li><strong class="caption">On deals, source not recorded</strong><span class="node unknown">Example Wren Clinic lease</span></li>
+        </ul>
+      </li>
+    </ul>
+  </section>
+
+  <section class="sheet" aria-labelledby="client-title" id="client">
+    <header class="bar"><div><div class="route">Clients / Example Juniper Clinic</div><h2 id="client-title">Example Juniper Clinic lease</h2></div></header>
+    <ul class="tree">
+      <li><span class="node">Example Juniper Clinic</span>
+        <ul>
+          <li><span class="node chosen">✓ Example Ledger CPA · Chosen</span><small> Client brought in</small></li>
+          <li><span class="node">Dell · Deal owner</span>
+            <ul>
+              <li><span class="node chosen">✓ Example Lantern Lending · Chosen</span></li>
+              <li><button class="stack" id="fan" type="button" aria-controls="introduced" aria-expanded="false">◯ Example Cedar Lending · +1</button>
+                <ul id="introduced" class="stack-list" hidden><li>Example Cedar Lending · Introduced</li><li>Example Pine Lending · Introduced</li></ul>
+              </li>
+            </ul>
+          </li>
+        </ul>
+      </li>
+    </ul>
+  </section>
+
+  <section class="sheet wide" aria-labelledby="doc-title" id="doc">
+    <header class="bar"><div><div class="route">Ask Doc</div><h2 id="doc-title">Compare the suites on this deal</h2></div></header>
+    <p>Suite A is larger. Both suites have current measurements on file.</p>
+    <div class="doc-grid">
+      <section><h3>Recorded suite areas</h3><table><thead><tr><th scope="col">Suite</th><th scope="col">Area</th></tr></thead><tbody><tr><td><a href="#doc-sources">Suite A</a></td><td>2,400 sq ft</td></tr><tr><td><a href="#doc-sources">Suite B</a></td><td>1,800 sq ft</td></tr></tbody></table></section>
+      <section><h3>Area by suite</h3><div class="chart"><div class="item">Suite A <span class="track" aria-hidden="true"><i style="width:100%"></i></span></div><a href="#doc-sources">2,400 sq ft</a><div class="item">Suite B <span class="track" aria-hidden="true"><i style="width:75%"></i></span></div><a href="#doc-sources">1,800 sq ft</a></div></section>
+      <section><h3>What comes next</h3><div class="flow"><span class="node">Compare terms</span><span class="arrow">→</span><span class="node">Choose a suite</span><span class="arrow">→</span><span class="node">Review lease</span></div></section>
+    </div>
+    <p id="doc-sources" class="subtle">Sources · Example suites and lease workflow</p>
+  </section>
+
+  <section class="sheet" aria-labelledby="add-title" id="quick-add">
+    <header class="bar"><div><div class="route">Deals / Example Juniper Clinic</div><h2 id="add-title">Add a record</h2></div><div class="toolbar quick-trigger"><kbd>N</kbd><button type="button" aria-label="Add a record" id="focus-add">+</button></div></header>
+    <div class="choices">
+      <button type="button" data-add="Step" aria-pressed="false">Step</button><button type="button" data-add="Note" aria-pressed="true">Note</button><button type="button" data-add="Prospect" aria-pressed="false">Prospect</button><button type="button" data-add="Deal" aria-pressed="false">Deal</button><button type="button" data-add="Critical date" aria-pressed="false">Critical date</button>
+    </div>
+    <div class="shown-target"><div><small id="form-label">Add note to</small><br><strong id="form-target">Example Juniper Clinic lease</strong></div><button type="button" id="change-target">Change</button></div>
+  </section>
+
+  <section class="sheet" aria-labelledby="devices-title" id="devices">
+    <header class="bar"><div><div class="route">Settings</div><h2 id="devices-title">Sign-ins</h2></div></header>
+    <ul class="rows">
+      <li class="row-layout"><div><strong>Chrome on Mac</strong><small>This device · Active now</small></div></li>
+      <li class="row-layout" id="phone-session"><div><strong>Safari on iPhone</strong><small>Last used yesterday</small></div><button id="ask-signout" type="button">Sign out</button></li>
+    </ul>
+    <button id="ask-signout-all" type="button" style="margin-top:9px">Sign out everywhere else</button>
+    <small id="device-status" role="status"></small>
+  </section>
+
+  <section class="sheet" aria-labelledby="find-title" id="activity">
+    <header class="bar"><div><div class="route">Deals / Example Juniper Clinic / Activity</div><h2 id="find-title">Find in Activity</h2></div><span class="tag">1 of 2</span></header>
+    <div class="toolbar"><input type="search" aria-label="Find in Activity" value="allowance"><button type="button" id="next-match">Next match</button></div>
+    <div class="search-hit" aria-live="polite"><h3 id="match-title">Earlier email · Nov 4</h3><p id="match-body">The tenant improvement <mark>allowance</mark> is in the second draft.</p><small id="match-context">Earlier text expanded · Exact message</small></div>
+  </section>
+
+  <section class="sheet" aria-labelledby="presence-title" id="presence">
+    <header class="bar"><div><div class="route">Deals / Negotiating</div><h2 id="presence-title">Example Juniper Clinic lease</h2></div><span class="badge">Dell is here</span></header>
+    <div class="toolbar"><button type="button" aria-pressed="true">Overview</button><button type="button">Plan</button><button type="button">Activity</button></div>
+  </section>
+
+  <section class="sheet wide" aria-labelledby="bulk-title" id="selection">
+    <header class="bar"><div><div class="route">Leads / Unclaimed</div><h2 id="bulk-title">Selected leads</h2></div><div class="toolbar"><strong>3 selected</strong><button type="button">Claim</button><button type="button">Give to Dell</button><button type="button">Snooze</button></div></header>
+    <ul class="rows">
+      <li class="row-layout"><strong>Example North Clinic</strong><span class="tag good">Saved · Undo</span></li>
+      <li class="row-layout"><strong>Example East Clinic</strong><span class="tag bad">Changed · Review</span></li>
+      <li class="row-layout"><strong>Example West Clinic</strong><span class="tag">Check result</span></li>
+    </ul>
+    <div class="toolbar" style="margin-top:12px"><strong>Vendors</strong><button type="button">Set relationship</button><button type="button">Snooze</button></div>
+  </section>
+</main>
+
+<dialog class="showcase-dialog" id="confirm-device" aria-labelledby="confirm-text">
+  <form method="dialog"><h3 id="confirm-text">Sign out of Safari on iPhone?</h3><div class="toolbar"><button type="submit" value="cancel">Cancel</button><button type="submit" value="confirm">Sign out</button></div></form>
+</dialog>
+<script>
+const root = document.documentElement;
+const theme = document.querySelector("#theme");
+function setTheme(value) {
+	root.dataset.theme = value === "dark" ? "dark" : "light";
+	theme.textContent =
+		root.dataset.theme === "dark" ? "Light theme" : "Dark theme";
+}
+setTheme(new URLSearchParams(location.search).get("theme"));
+theme.addEventListener("click", () =>
+	setTheme(root.dataset.theme === "dark" ? "light" : "dark"),
+);
+
+const fan = document.querySelector("#fan");
+const introduced = document.querySelector("#introduced");
+fan.addEventListener("click", () => {
+	const expand = fan.getAttribute("aria-expanded") === "false";
+	fan.setAttribute("aria-expanded", String(expand));
+	fan.textContent = expand
+		? "Stack the 2 introduced"
+		: "◯ Example Cedar Lending · +1";
+	introduced.hidden = !expand;
+});
+
+const addButtons = [...document.querySelectorAll("[data-add]")];
+const target = document.querySelector("#form-target");
+const change = document.querySelector("#change-target");
+document
+	.querySelector("#focus-add")
+	.addEventListener("click", () =>
+		addButtons
+			.find((button) => button.getAttribute("aria-pressed") === "true")
+			?.focus(),
+	);
+for (const button of addButtons) {
+	button.addEventListener("click", () => {
+		for (const choice of addButtons) {
+			choice.setAttribute("aria-pressed", String(button === choice));
+		}
+		const kind = button.dataset.add;
+		const creates = kind === "Deal" || kind === "Prospect";
+		document.querySelector("#form-label").textContent = creates
+			? "Open form"
+			: `Add ${kind.toLowerCase()} to`;
+		target.textContent = creates
+			? `New ${kind.toLowerCase()}`
+			: "Example Juniper Clinic lease";
+		change.hidden = creates;
+	});
+}
+change.addEventListener("click", () => {
+	target.textContent = "Choose a record";
+});
+
+const dialog = document.querySelector("#confirm-device");
+for (const id of ["ask-signout", "ask-signout-all"]) {
+	document.getElementById(id).addEventListener("click", () => {
+		dialog.returnValue = "";
+		document.querySelector("#confirm-text").textContent =
+			id === "ask-signout"
+				? "Sign out of Safari on iPhone?"
+				: "Sign out of the 1 other device?";
+		dialog.showModal();
+	});
+}
+dialog.addEventListener("close", () => {
+	if (dialog.returnValue !== "confirm") return;
+	document.querySelector("#phone-session").hidden = true;
+	document.querySelector("#ask-signout-all").hidden = true;
+	document.querySelector("#device-status").textContent =
+		"Safari on iPhone signed out.";
+});
+
+const next = document.querySelector("#next-match");
+let first = true;
+next.addEventListener("click", () => {
+	first = !first;
+	document.querySelector("#activity .tag").textContent = first
+		? "1 of 2"
+		: "2 of 2";
+	document.querySelector("#match-title").textContent = first
+		? "Earlier email · Nov 4"
+		: "Call summary · Nov 6";
+	const body = document.querySelector("#match-body");
+	const term = document.createElement("mark");
+	term.textContent = "allowance";
+	body.replaceChildren(
+		first ? "The tenant improvement " : "Confirm the buildout ",
+		term,
+		first ? " is in the second draft." : " before circulating terms.",
+	);
+	document.querySelector("#match-context").textContent = first
+		? "Earlier text expanded · Exact message"
+		: "Exact call summary";
+});
+</script>
+</body>
+</html>

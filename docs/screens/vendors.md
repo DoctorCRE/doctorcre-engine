@@ -88,6 +88,8 @@ Vendors opens on a tile for each vendor category.
 
 Mail capture can save an unconfirmed introduction with source **Found in email**. The Relationships lists and counts include only confirmed introductions.
 
+The proposed [client introduction branch](../visuals/flows.md#v-02--show-who-brought-the-vendor) names a recorded client who brought the vendor to the deal. It uses the same chosen and introduced marks as the other branches.
+
 ## On a phone
 
 - [ ] One column, and the page scrolls. Text is 16px and every button is 44px.
@@ -95,6 +97,8 @@ Mail capture can save an unconfirmed introduction with source **Found in email**
 - [ ] Inside a category the territory tiles are one row that scrolls sideways, and so are the relationship counts.
 - [ ] Each vendor is two lines: the colored name and its relationship word, then the territory and the last contact.
 - [ ] A vendor's card opens full screen with the x at the top.
+
+The proposed [multi-record actions](../visuals/flows.md#g12--act-on-several-records) show outcomes for each selected vendor.
 
 ## What each control does
 
