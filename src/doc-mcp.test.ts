@@ -1561,13 +1561,11 @@ test("reply preparation can distinguish two messages in a thread without foreign
 	assert.ok(!JSON.stringify(message).includes(privateId));
 });
 test("filing resolves the exact pending review and previews the selected open deal", async (t) => {
-	const [activity, noReview, pending, sameEmail, foreign, settled] = Array.from(
-		{ length: 6 },
-		randomUUID,
-	);
+	const [activity, noReview, pending, sameEmail, foreign, settled, fallback] =
+		Array.from({ length: 7 }, randomUUID);
 	t.after(() =>
 		db.query(`begin; set local engine.job = 'old_system';
-		delete from proposal where id in ('${pending}', '${sameEmail}', '${foreign}', '${settled}');
+		delete from proposal where id in ('${pending}', '${sameEmail}', '${foreign}', '${settled}', '${fallback}');
 		delete from email_mailbox where activity_id in ('${activity}', '${noReview}');
 		delete from activity_about where activity_id in ('${activity}', '${noReview}');
 		delete from email where activity_id in ('${activity}', '${noReview}');
@@ -1706,6 +1704,7 @@ test("filing resolves the exact pending review and previews the selected open de
 	assert.equal(available.subject, "Sample update");
 	assert.equal(available.happened_at, "2026-03-02T16:00:00.000Z");
 	assert.equal(available.href, "");
+	assert.equal(available.excerpt, undefined);
 	assert.equal(
 		(await db.query("select from proposal where activity_id = $1", [noReview]))
 			.rowCount,
@@ -1732,5 +1731,24 @@ test("filing resolves the exact pending review and previews the selected open de
 			proposal_id: settled,
 		}),
 		null,
+	);
+	await t.test(
+		"fallback filing shows the exact message excerpt in place of the placeholder",
+		async () => {
+			await db.query(`begin; set local engine.job = 'mail_capture'; set local engine.user_id = '${owner}';
+			insert into proposal (id, kind, activity_id, activity_kind, evidence, proposed_by_job, filing_scope)
+			values ('${fallback}', 'possible_new_deal', '${noReview}', 'email', 'Needs filing review.', 'mail_capture', 'both');
+			commit;`);
+			const request = send(credential, await claim(owner));
+			const input = { ...filing, activity_id: noReview, proposal_id: fallback };
+			const discovered = await tool(request, "read_mail", input);
+			assert.equal(discovered.excerpt, "The tour is over.");
+			assert.equal(discovered.reviews[0].evidence, null);
+			const preview = await tool(request, "read_mail", {
+				...input,
+				deal_id: deal,
+			});
+			assert.equal(preview.evidence, "The tour is over.");
+		},
 	);
 });

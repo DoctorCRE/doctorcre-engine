@@ -1,4 +1,5 @@
 import { sql, type Transaction } from "kysely";
+import { filingReviewEvidence } from "./activity/filing-evidence.ts";
 import { isoMillis } from "./answer.ts";
 import type { Source } from "./doc-reads.ts";
 import { readHomeEmailThread, senderLabel } from "./home-email-thread.ts";
@@ -164,7 +165,7 @@ export async function readDocFiling(
 				kind,
 				deal_id,
 				target_name,
-				evidence,
+				evidence: evidence === filingReviewEvidence ? null : evidence,
 				filing_choices: "filing_choices" in detail ? detail.filing_choices : [],
 				record: filingSource(
 					proposal_id,
@@ -195,6 +196,7 @@ export async function readDocFiling(
 		subject,
 		sender,
 		happened_at,
+		...(reviews.length && { excerpt: facts.body }),
 		reviews,
 	};
 }

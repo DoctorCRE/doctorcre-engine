@@ -8,6 +8,7 @@ import { jsonObjectFrom } from "kysely/helpers/postgres";
 import { callFollowUpFor } from "./activity/call-recorder.ts";
 import {
 	filingChoices,
+	filingReviewEvidence,
 	filingReviewNeeded,
 	filingReviewTitle,
 	filingScope,
@@ -271,9 +272,14 @@ export async function readProposal(
 				select phase from deal_phase_change where deal_id = selected.id
 				order by happened_at desc limit 1
 			), '') not in ('closed', 'dead')`)
+			.leftJoin("email as message", "message.activity_id", "p.activity_id")
 			.select([
 				"selected.name as deal_name",
-				"p.evidence",
+				sql<
+					string | null
+				>`coalesce(nullif(p.evidence, ${filingReviewEvidence}), left(message.body, 2000))`.as(
+					"evidence",
+				),
 				sql<"another_deal" | "different_client" | null>`
 				deal_filing_reason(p.activity_id, selected.id)
 			`.as("reason"),
