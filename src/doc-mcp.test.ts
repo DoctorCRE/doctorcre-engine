@@ -1568,7 +1568,7 @@ test("Doc uses Home group eligibility and each review's exact activity", async (
 		name: string;
 		reviews: "single_filing" | "filings" | "drafts";
 		leader: ReviewEmail;
-		section: "inbox" | "working" | "snoozed" | "waiting";
+		section: "inbox" | "working" | "snoozed" | "waiting" | "absent";
 		priorities: ReviewEmail[];
 		exact: ReviewEmail[];
 	}[] = [
@@ -1603,6 +1603,14 @@ test("Doc uses Home group eligibility and each review's exact activity", async (
 			section: "working",
 			priorities: [],
 			exact: ["later"],
+		},
+		{
+			name: "a dropped newer draft leaves an exact pending draft without a Home group",
+			reviews: "drafts",
+			leader: "later",
+			section: "absent",
+			priorities: [],
+			exact: ["earlier"],
 		},
 		{
 			name: "a snoozed filing leader keeps its unmarked sibling out of priorities",
@@ -1656,8 +1664,10 @@ test("Doc uses Home group eligibility and each review's exact activity", async (
 			const itemId = (key: keyof typeof reviews) => `${kind}:${reviews[key]}`;
 			const href = (key: keyof typeof reviews) =>
 				`/inbox/card/${encodeURIComponent(itemId(key))}`;
-			t.after(() =>
-				db.query(`begin; set local engine.job = 'old_system';
+			// The dropped mark is final and stays until the test database is removed.
+			if (scenario.section !== "absent")
+				t.after(() =>
+					db.query(`begin; set local engine.job = 'old_system';
 				delete from home_mark where proposal_id in (select id from proposal where activity_id in (${groupIds}));
 				delete from proposal where activity_id in (${groupIds});
 				delete from reply_draft where email_activity_id in (${groupIds});
@@ -1667,7 +1677,7 @@ test("Doc uses Home group eligibility and each review's exact activity", async (
 				delete from email where activity_id in (${groupIds});
 				delete from activity where id in (${groupIds});
 				commit;`),
-			);
+				);
 			for (const key of ["earlier", "later", "foreign"] as const) {
 				const id = activities[key];
 				const mailbox = key === "foreign" ? other : owner;
@@ -1680,14 +1690,26 @@ test("Doc uses Home group eligibility and each review's exact activity", async (
 					commit;`);
 			}
 			if (scenario.reviews === "drafts") {
+				const { leader } = scenario;
+				const pending = leader === "earlier" ? "later" : "earlier";
 				await db.query(`begin; set local engine.job = 'old_system';
 					insert into reply_draft (id, email_activity_id, owner_user_id, proposed_by_job, subject, body, evidence)
-						values ('${reviews.earlier}', '${activities.earlier}', '${owner}', 'old_system', 'Re: Tour time', 'Thanks.', '${messages.earlier.body}');
+						values ('${reviews[leader]}', '${activities[leader]}', '${owner}', 'old_system', 'Re: ${messages[leader].subject}', 'Thanks.', '${messages[leader].body}');
 					select set_config('engine.job', '', true), set_config('engine.user_id', '${owner}', true);
-					update reply_draft set status = 'approved', to_address = 'host@example.test', cc_address = 'copy@example.test' where id = '${reviews.earlier}';
+					update reply_draft set status = 'approved', to_address = 'host@example.test', cc_address = 'copy@example.test' where id = '${reviews[leader]}';
+					${
+						scenario.section === "absent"
+							? `
+						set local engine.job = 'old_system';
+						update reply_draft set status = 'failed', failure_reason = 'attachment_missing' where id = '${reviews[leader]}';
+						set local engine.job = '';
+						insert into home_mark (user_id, reply_draft_id, disposition, drop_reason)
+							values ('${owner}', '${reviews[leader]}', 'dropped', 'Already handled');`
+							: ""
+					}
 					set local engine.job = 'old_system';
 					insert into reply_draft (id, email_activity_id, owner_user_id, proposed_by_job, subject, body, evidence)
-						values ('${reviews.later}', '${activities.later}', '${owner}', 'old_system', 'Re: Tour entrance', 'Thanks.', '${messages.later.body}');
+						values ('${reviews[pending]}', '${activities[pending]}', '${owner}', 'old_system', 'Re: ${messages[pending].subject}', 'Thanks.', '${messages[pending].body}');
 					commit;`);
 			} else {
 				const keys =
@@ -1717,12 +1739,18 @@ test("Doc uses Home group eligibility and each review's exact activity", async (
 					({ source_activity }) =>
 						source_activity && activityIds.includes(source_activity.id),
 				);
-				assert.equal(group.length, 1);
-				assert.partialDeepStrictEqual(group[0], {
-					item_id: itemId(scenario.leader),
-					section: scenario.section === "waiting" ? "inbox" : scenario.section,
-					waiting_reason: scenario.section === "waiting" ? "For review" : null,
-				});
+				if (scenario.section === "absent") {
+					assert.deepEqual(group, []);
+				} else {
+					assert.equal(group.length, 1);
+					assert.partialDeepStrictEqual(group[0], {
+						item_id: itemId(scenario.leader),
+						section:
+							scenario.section === "waiting" ? "inbox" : scenario.section,
+						waiting_reason:
+							scenario.section === "waiting" ? "For review" : null,
+					});
+				}
 				for (const key of scenario.exact) {
 					const [linked] = await readHomeReviewCards(tx, userId, null, true, {
 						kind,
@@ -1732,6 +1760,8 @@ test("Doc uses Home group eligibility and each review's exact activity", async (
 						linked?.item_id,
 						kind === "reply_draft" ? itemId(key) : itemId(scenario.leader),
 					);
+					if (kind === "reply_draft")
+						assert.equal(linked?.source_activity?.id, activities[key]);
 					assert.equal(
 						linked?.section,
 						kind === "reply_draft" || scenario.section === "waiting"
@@ -1781,7 +1811,7 @@ test("Doc uses Home group eligibility and each review's exact activity", async (
 						await tool(request, "read_mail", {
 							activity_id:
 								activities[
-									scenario.reviews === "drafts" ? "earlier" : "foreign"
+									scenario.reviews === "drafts" ? scenario.leader : "foreign"
 								],
 						}),
 						null,

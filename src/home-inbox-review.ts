@@ -1119,24 +1119,28 @@ type MailPriority = MailReview & {
 
 const mailPriorityKinds = sql`('next_step', 'file_to_deal', 'possible_new_deal', 'phase_move')`;
 
-type DocMailReview = MailReview &
-	Pick<ReviewMark, "snoozed_until" | "waiting_reason"> & {
-		draft_status: DraftStatus | null;
-		failure_reason: string | null;
-	};
+type DocMailGroup = Pick<ReviewMark, "snoozed_until" | "waiting_reason"> & {
+	draft_status: DraftStatus | null;
+	failure_reason: string | null;
+};
 
-function selectDocMailReviews(rows: DocMailReview[], activityId?: string) {
-	// Exact links can still open a waiting review.
-	if (activityId) return rows;
+type DocMailReview = MailReview & { home_group: DocMailGroup | null };
+
+function selectDocMailPriorities(rows: DocMailReview[]) {
 	return rows
 		.filter(
-			(group) =>
+			({ home_group: group }) =>
+				group &&
 				!group.snoozed_until &&
 				!homeDisplayText(group.waiting_reason) &&
 				group.draft_status !== "approved" &&
 				!unconfirmedDelivery(group.failure_reason),
 		)
 		.slice(0, 10);
+}
+
+function selectExactDocMailReviews(activityId: string) {
+	return sql`select * from pending_reviews where activity_id = ${activityId}::uuid`;
 }
 
 export async function readDocMailReviews(
@@ -1158,6 +1162,9 @@ export async function readDocMailReviews(
 		userId,
 		"proposal",
 	);
+	const reviews = activityId
+		? selectExactDocMailReviews(activityId)
+		: sql`select * from pending_reviews`;
 	const { rows } = await sql<DocMailReview>`
 		${groups}, mail_groups as (
 			select mail_group, snoozed_until, waiting_reason, status as draft_status, failure_reason
@@ -1177,28 +1184,28 @@ export async function readDocMailReviews(
 			join email e on e.activity_id = r.email_activity_id
 			where r.owner_user_id = ${userId}::uuid and r.status = 'pending'
 		), ranked as (
-			select g.*, review.item_id, review.suggestion, e.activity_id as review_activity_id,
+			select review.mail_group, review.item_id, review.suggestion, e.activity_id as review_activity_id,
 				a.happened_at as review_happened_at, ${senderLabel("e")} as sender,
 				coalesce(nullif(btrim(e.subject), ''), 'No subject') as subject,
 				min(review.due_on) over (partition by e.activity_id) as due_on,
 				row_number() over (partition by e.activity_id
 					order by review.is_draft desc, review.due_on nulls last, review.id) as position
-			from mail_groups g
-			join pending_reviews review using (mail_group)
+			from (${reviews}) review
 			join email e on e.activity_id = review.activity_id
 			join activity a on a.id = e.activity_id
 			join email_mailbox m on (m.activity_id, m.user_id) = (e.activity_id, ${userId}::uuid)
 			where not exists (
 				select from party_email pe join app_user u on u.id = pe.party_id where pe.address = e.sender
 			)
-			${activityId ? sql`and e.activity_id = ${activityId}::uuid` : sql``}
 		)
 		select item_id, suggestion, due_on, review_activity_id, review_happened_at, sender, subject,
-			snoozed_until, waiting_reason, draft_status, failure_reason
-		from ranked where position = 1
+			to_jsonb(g) as home_group
+		from ranked
+		left join mail_groups g using (mail_group)
+		where position = 1
 		order by due_on nulls last, review_happened_at, item_id
 	`.execute(db);
-	return selectDocMailReviews(rows, activityId);
+	return activityId ? rows : selectDocMailPriorities(rows);
 }
 
 async function homeMailPriorityRows(
