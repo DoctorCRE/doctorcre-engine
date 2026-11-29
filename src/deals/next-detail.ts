@@ -153,6 +153,7 @@ export function nextDealDetailQuery(db: Transaction<DB>, deal: string) {
 			correspondenceOf(eb.ref("d.id")).as("correspondence"),
 			jsonArrayFrom(criticalDatesOf(db, eb.ref("d.id"))).as("critical_dates"),
 			jsonArrayFrom(documentsOf(db, eb.ref("d.id"))).as("documents"),
+			jsonArrayFrom(offersOf(db, eb.ref("d.id"))).as("offers"),
 			jsonArrayFrom(emailFollowUpsOf(db, eb.ref("d.id"))).as(
 				"email_follow_ups",
 			),
@@ -567,6 +568,62 @@ const documentsOf = (db: Transaction<DB>, deal: Expression<string>) =>
 		.where("doc.deal_id", "=", deal)
 		.orderBy("doc.created_at", "desc")
 		.orderBy("doc.id");
+
+const offersOf = (db: Transaction<DB>, deal: Expression<string>) =>
+	db
+		.selectFrom("offer as o")
+		.select((eb) => [
+			"o.id",
+			"o.deal_id",
+			"o.property_id",
+			"o.round",
+			"o.answers_round",
+			"o.from_party_id",
+			"o.from_role",
+			"o.offered_at",
+			"o.expires_on",
+			"o.status",
+			eb.ref("o.rent_per_sf_yr").$castTo<number | null>().as("rent_per_sf_yr"),
+			eb.ref("o.nnn_per_sf_yr").$castTo<number | null>().as("nnn_per_sf_yr"),
+			"o.term_months",
+			eb.ref("o.ti_per_sf").$castTo<number | null>().as("ti_per_sf"),
+			eb
+				.ref("o.free_rent_months")
+				.$castTo<number | null>()
+				.as("free_rent_months"),
+			eb.ref("o.escalation_pct").$castTo<number | null>().as("escalation_pct"),
+			"o.commencement_on",
+			"o.commencement_days_after_delivery",
+			"o.other_terms",
+			"o.submarket_condition",
+			jsonArrayFrom(
+				eb
+					.selectFrom("offer_document as link")
+					.innerJoin("document as source", "source.id", "link.document_id")
+					.select(["source.id as document_id", "source.version"])
+					.whereRef("link.offer_id", "=", "o.id")
+					.whereRef("source.deal_id", "=", "o.deal_id")
+					.orderBy("source.name")
+					.orderBy("source.id"),
+			).as("documents"),
+			jsonArrayFrom(
+				eb
+					.selectFrom("offer_claim as claim")
+					.select((eb) => [
+						"claim.claim_type",
+						eb
+							.ref("claim.floor_rent_per_sf_yr")
+							.$castTo<number | null>()
+							.as("floor_rent_per_sf_yr"),
+						"claim.quote",
+						"claim.note",
+					])
+					.whereRef("claim.offer_id", "=", "o.id")
+					.orderBy("claim.claim_type"),
+			).as("claims"),
+		])
+		.where("o.deal_id", "=", deal)
+		.orderBy("o.round");
 
 const dealEmailFollowUpKinds = [
 	"next_step",
