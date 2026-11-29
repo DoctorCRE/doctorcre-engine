@@ -72,11 +72,7 @@ async function claimDocTurn(
 	if (!claimed) return null;
 	const { conversation_id, claim_until, ...turn } = claimed;
 	const history = await recentDocTurns(tx, conversation_id, turn.position);
-	const preferences = await readDocClaimPreferences(
-		tx,
-		turn.question,
-		turn.context,
-	);
+	const preference_details = await readDocClaimPreferences(tx);
 	return {
 		kind: "turn" as const,
 		claim_id,
@@ -84,7 +80,13 @@ async function claimDocTurn(
 		conversation_id,
 		turn,
 		history,
-		preferences,
+		preference_details,
+		// Older Mac runners read the values from this map.
+		...(mac && {
+			preferences: Object.fromEntries(
+				preference_details.map(({ key, value }) => [key, value]),
+			),
+		}),
 		...model,
 	};
 }

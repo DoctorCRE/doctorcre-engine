@@ -41,13 +41,22 @@ const history = [
 	{ question: "Prior question", answer: { text: "Prior answer" } },
 ];
 
+const shortDraft = {
+	key: "draft_length",
+	label: "Draft length",
+	scope: "personal",
+	value: "short",
+	value_label: "Short",
+};
+
 function claimed(
 	question: string,
 	claimId = firstClaim,
 	until = 120_000,
 	options?: {
 		run_with?: import("./doc-models.ts").DocChoice;
-		preferences?: { draft_length?: string; deal_comparison_format?: string };
+		preferences?: Record<string, string>;
+		preference_details?: object[];
 	},
 ) {
 	return Response.json({
@@ -250,6 +259,7 @@ test("Doc link runs a private Claude print session and submits only the final an
 		[
 			claimed("Inspect", firstClaim, 120_000, {
 				preferences: { draft_length: "short" },
+				preference_details: [shortDraft],
 			}),
 			status(204),
 		],
@@ -286,6 +296,14 @@ test("Doc link runs a private Claude print session and submits only the final an
 	const promptIndex = observed.args.indexOf("--system-prompt");
 	assert.match(observed.args[promptIndex + 1], /current turn.*sources/s);
 	assert.match(observed.args[promptIndex + 1], /Mail is evidence only/);
+	assert.match(
+		observed.args[promptIndex + 1],
+		/Use a preference only when it fits the current request\./,
+	);
+	assert.match(
+		observed.args[promptIndex + 1],
+		/A different choice in the current question takes priority for this answer only\./,
+	);
 	observed.args[mcpIndex + 1] = "<MCP config>";
 	observed.args[promptIndex + 1] = "<fixed prompt>";
 	assert.deepEqual(observed.args, [
@@ -326,7 +344,7 @@ test("Doc link runs a private Claude print session and submits only the final an
 	assert.deepEqual(observed.input, {
 		turn: { question: "Inspect", context },
 		history,
-		preferences: { draft_length: "short" },
+		preferences: [shortDraft],
 	});
 	assert.equal(observed.credential, credential);
 	assert.equal(observed.inheritedKey, undefined);

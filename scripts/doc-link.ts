@@ -82,6 +82,17 @@ const claimSchema = z.discriminatedUnion("kind", [
 				deal_comparison_format: z.string().optional(),
 			})
 			.optional(),
+		preference_details: z
+			.array(
+				z.object({
+					key: z.string(),
+					label: z.string(),
+					scope: z.enum(["personal", "team"]),
+					value: z.string(),
+					value_label: z.string(),
+				}),
+			)
+			.optional(),
 		turn: z.object({ question: z.string(), context: z.json().nullable() }),
 		history: z
 			.array(z.object({ question: z.string(), answer: z.json() }))
@@ -515,7 +526,7 @@ export async function runDocLink(
 					JSON.stringify({
 						turn: claim.turn,
 						history: claim.history,
-						preferences: claim.preferences,
+						preferences: claim.preference_details ?? claim.preferences,
 					}),
 				)
 			: { ...judgmentTask(claim), allowTools: allowMailTools };

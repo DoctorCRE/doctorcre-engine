@@ -456,3 +456,5 @@ Doc link requires an individual plan confirmed by `claude auth status`. It refus
 235\. **Client practice types come from one list (2026-11-28).** Amends 179. The database stores a healthcare flag on each practice type and requires recorded client practice types to use a listed label. The Clients read groups listed non-healthcare types under Other and leaves clients with no recorded type under Not set. The owner approves the list and mapping before approving the production migration and its separate ontology publication (#1561).
 
 **Doc file writes always show a preview (2026-11-28).** The owner ruled that the approval card shows a preview before a file write, including long or non-text files. Byte count and hash alone are not an approval option. File writes stay off until their slice is built with this rule (#1566).
+
+236\. **Doc judges which preferences fit (2026-11-29).** Every Doc turn claim includes the acting partner's visible preferences and their database labels. The Mac and backup models decide which preferences apply. A choice in the current question takes priority for that answer. [Preference rows](doc-harness/memory.md#preference-rows) (#1585).
