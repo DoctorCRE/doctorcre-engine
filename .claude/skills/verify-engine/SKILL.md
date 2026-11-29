@@ -5,7 +5,7 @@ description: Verify a DoctorCRE engine change offline with the engine's existing
 
 # Verify the DoctorCRE engine
 
-Run from the root of an isolated checkout at the head under test. Use only the commands below and the repo's existing tests. Do not add a launcher, harness, script or throwaway test.
+Run from the root of an isolated checkout at the head under test. Use only the commands below, the repo's existing tests, and the direct requests and SQL needed for Drive. Do not add a launcher, harness, script or throwaway test.
 
 ## Launch
 
@@ -70,7 +70,7 @@ console.log("signed in as", session?.actor);
 '
 ```
 
-It prints `signed in as { slug: 'joe', display: 'Example Partner' }`. Anything else is a failed sign-in. A change to a partner door is proved by its test, which drives `partnerApp` with a made-up `env` as `src/activity/deal-attribution.test.ts` does.
+It prints `signed in as { slug: 'joe', display: 'Example Partner' }`. Anything else is a failed sign-in.
 
 ## Drive
 
@@ -90,8 +90,47 @@ Read the pull request's diff and the issue it closes. Then:
    ```
 
 3. For a migration under `schema/`, confirm a test applies it to a database built the way production was and checks the result. Applying it twice must succeed when the file says it is safe to.
+4. If a plan criterion has proof kind `drive` and no test covers it, use `psql` to set up made-up state in the local `engine_verify` database. For example, call the `open_deals` request below and keep its 200 body. Then make its release unavailable in `engine_verify`:
 
-For each acceptance criterion in the issue, name the test and assertion that prove it. A passing test that does not touch the changed path is not coverage.
+   ```sh
+   psql -X -v ON_ERROR_STOP=1 postgres://postgres@127.0.0.1:5432/engine_verify -c "update next.ontology_release set active = false where key = 'open-deals-1'"
+   ```
+
+   Call it again. Expect HTTP 503 with error `unhandled_verb_failure` and verb `read-open-deals`. Restore the release:
+
+   ```sh
+   psql -X -v ON_ERROR_STOP=1 postgres://postgres@127.0.0.1:5432/engine_verify -c "update next.ontology_release set active = true where key = 'open-deals-1'"
+   ```
+
+   The next call returns HTTP 200 and the original body.
+
+   For a partner door, use an inline `node -e` request. The contract's port serves the default Worker entrypoint. Call `partnerApp.fetch`, which handles requests for the named `PartnerApp` entrypoint. Use the session file and the same origin, database, and secret as Sign in. Adapt the request and local bindings to the door.
+
+   ```sh
+   node --input-type=module -e '
+   import { readFileSync } from "node:fs";
+   import { partnerApp } from "./src/worker.ts";
+   const origin = "https://127.0.0.1:8787";
+   const database = { connectionString: "postgres://postgres@127.0.0.1:5432/engine_verify" };
+   const cookie = readFileSync("out/verify-session.txt", "utf8").trim().slice("Cookie: ".length);
+   const response = await partnerApp.fetch(
+     new Request(new URL(process.argv[1], origin), { headers: { Cookie: cookie } }),
+     { DATABASE: database, DATABASE_WRITER: database, PARTNER_AUTH_DATABASE: database,
+       PARTNER_APP_ORIGIN: origin, PARTNER_AUTH_SECRET: process.env.PARTNER_AUTH_SECRET },
+   );
+   console.log(response.status, await response.text());
+   ' /api/engine/ontology/definitions/open_deals
+   ```
+
+   For other doors, call the running Worker with the request the criterion needs.
+
+   ```sh
+   curl -sk -w '\nHTTP %{http_code}\n' https://127.0.0.1:8787/...
+   ```
+
+   Keep the HTTP status and response body as evidence. Restore or discard the made-up state after the request.
+
+For each acceptance criterion in the issue or plan, cite the test and assertion or the drive and observed result that prove it. A passing test that does not touch the changed path is not coverage.
 
 ## Not provable here
 
