@@ -33,7 +33,7 @@ import {
 import type { DocProvider } from "./doc-models.ts";
 import { proposeDocPreference } from "./doc-preferences.ts";
 import { expireDocTurns } from "./doc-queue.ts";
-import { findDocRecords } from "./doc-reads.ts";
+import { findDocRecords, readDocSkillRecord } from "./doc-reads.ts";
 import { failureKind } from "./failure.ts";
 import { nextTransaction } from "./next-connection.ts";
 import type { DB } from "./next-database.d.ts";
@@ -87,12 +87,32 @@ const askContext = z.union([
 	recordContext,
 ]);
 
+const docSkillContext = z.union([
+	z.strictObject({
+		kind: z.literal("deal"),
+		id: contextId,
+		skill: z.enum(["client_website", "requirement_email", "compare_lois"]),
+	}),
+	z.strictObject({
+		kind: z.literal("lead"),
+		id: contextId,
+		skill: z.literal("lead_outreach"),
+	}),
+]);
+type DocSkillContext = z.infer<typeof docSkillContext>;
+const skillTitles = {
+	client_website: "Build client website",
+	requirement_email: "Draft requirement email",
+	compare_lois: "Compare LOIs",
+	lead_outreach: "Reach out",
+} satisfies Record<DocSkillContext["skill"], string>;
+
 type Ask = {
 	key: string;
 	args: {
 		question: string;
 		conversation_id?: string;
-		context?: z.infer<typeof askContext>;
+		context?: z.infer<typeof askContext> | DocSkillContext;
 	};
 };
 
@@ -289,8 +309,16 @@ export async function recentDocTurns(
 	return rows.reverse();
 }
 
-async function reserve(tx: DocTransaction, { key, args }: Ask) {
-	const request_hash = sortedHash(args);
+async function reserve(
+	tx: DocTransaction,
+	{ key, args }: Ask,
+	{ skillLaunch = false } = {},
+) {
+	const request_hash = sortedHash(
+		skillLaunch
+			? { context: args.context, conversation_id: args.conversation_id }
+			: args,
+	);
 	await sql`select pg_advisory_xact_lock(hashtextextended(
 		'doc:' || ${ACTING_USER}::text || ':' || ${key}, 0))`.execute(tx);
 	const prior = await tx
@@ -322,7 +350,8 @@ async function reserve(tx: DocTransaction, { key, args }: Ask) {
 		} = await sql<Turn>`select ${turnFields} ${turnInChat(conversation_id)}
 			and t.id = ${prior.id}`.execute(tx);
 		if (!turn) return reject(404, "not_found");
-		if (turn.state !== "failed") return { conversation_id, turn };
+		if (turn.state !== "failed" || skillLaunch)
+			return { conversation_id, turn };
 		if (latest?.id !== turn.id) reject(409, "turn_superseded");
 		const bound = draftContext.safeParse(turn.context).data;
 		if (bound) await requirePendingDocDraft(tx, bound);
@@ -338,7 +367,10 @@ async function reserve(tx: DocTransaction, { key, args }: Ask) {
 	const requested = draftReference.safeParse(args.context).data;
 	const previous = draftContext.safeParse(latest?.context).data;
 	const ref = requested ?? previous;
-	let context = args.context ?? null;
+	const skill = docSkillContext.safeParse(latest?.context).data;
+	if (skill && args.context && !docSkillContext.safeParse(args.context).success)
+		reject(400, "invalid_field_value", ["context"]);
+	let context = args.context ?? skill ?? null;
 	if (ref) {
 		if (
 			latest &&
@@ -371,6 +403,120 @@ async function reserve(tx: DocTransaction, { key, args }: Ask) {
 		returning ${turnFields}`.execute(tx);
 	if (!turn) throw new Error("Doc reservation returned no turn");
 	return { conversation_id, turn };
+}
+
+type SkillStatus = {
+	conversation_id: string | null;
+	state: "not_started" | "working" | "waiting_on_you" | "done";
+	completed_at: string | null;
+};
+
+async function skillSessionStatus(
+	tx: DocTransaction,
+	context: DocSkillContext,
+) {
+	const {
+		rows: [row],
+	} = await sql<SkillStatus>`
+		select s.conversation_id,
+			case when t.state in ('queued', 'working') then 'working'
+				when t.answer ->> 'kind' = 'clarification'
+					or (t.confirmation_key is null and jsonb_typeof(t.answer -> 'proposal') = 'object')
+				then 'waiting_on_you'
+				when t.state = 'answered' and t.position = s.completed_position then 'done'
+				else 'not_started'
+			end as state,
+			case when t.state = 'answered' and t.position = s.completed_position
+				then to_jsonb(s.completed_at) #>> '{}' end as completed_at
+		from doc_skill_session s
+		join lateral (
+			select t.state, t.position, t.answer, t.confirmation_key
+			from doc_turn t where t.conversation_id = s.conversation_id
+				and t.owner_user_id = s.owner_user_id
+			order by t.position desc limit 1
+		) t on true
+		where s.owner_user_id = ${ACTING_USER} and s.skill = ${context.skill}
+			and ${sql.ref(context.kind === "deal" ? "s.deal_id" : "s.lead_id")} = ${context.id}
+	`.execute(tx);
+	return (
+		row ?? { conversation_id: null, state: "not_started", completed_at: null }
+	);
+}
+
+async function launchSkill(
+	tx: DocTransaction,
+	context: DocSkillContext,
+	launch: { key: string; rerun: boolean },
+) {
+	const { kind, id, skill } = context;
+	await sql`select pg_advisory_xact_lock(hashtextextended(
+		'doc-skill:' || ${ACTING_USER}::text || ':' || ${skill} || ':' || ${id}, 0))`.execute(
+		tx,
+	);
+	const current = await skillSessionStatus(tx, context);
+	if (current.conversation_id && !launch.rerun) return current;
+
+	const conversation_id =
+		current.conversation_id ??
+		(
+			await tx
+				.insertInto("doc_conversation")
+				.values({ owner_user_id: ACTING_USER })
+				.returning("id")
+				.executeTakeFirstOrThrow()
+		).id;
+	if (!current.conversation_id) {
+		await sql`insert into doc_skill_session (conversation_id, owner_user_id, skill, deal_id, lead_id)
+			values (${conversation_id}, ${ACTING_USER}, ${skill},
+				${kind === "deal" ? id : null}, ${kind === "lead" ? id : null})`.execute(
+			tx,
+		);
+	}
+	const question = `${skillTitles[skill]} for this ${kind}`;
+	await reserve(
+		tx,
+		{ key: launch.key, args: { question, conversation_id, context } },
+		{ skillLaunch: true },
+	);
+	return skillSessionStatus(tx, context);
+}
+
+async function skillSession(c: Context<DocEnv>, start: boolean) {
+	const parsed = docSkillContext.safeParse(c.req.param());
+	if (!parsed.success)
+		return reject(400, "invalid_field_value", ["skill", "kind", "id"]);
+	const context = parsed.data;
+	let launch: { key: string; rerun: boolean } | undefined;
+	if (start) {
+		const body: unknown = await c.req.json().catch(() => null);
+		if (!isArguments(body)) return reject(400, "invalid_json");
+		const extra = unregisteredFields(Object.keys(body), [
+			"idempotency_key",
+			"rerun",
+		]);
+		if (extra) throw new SaveRefusal(extra);
+		if (body.rerun !== undefined && typeof body.rerun !== "boolean")
+			return reject(400, "invalid_field_value", ["rerun"]);
+		launch = {
+			key: idempotencyKey(body).toLowerCase(),
+			rerun: body.rerun === true,
+		};
+	}
+	return c.json(
+		await transact(c, async (tx) => {
+			const record = await readDocSkillRecord(tx, context);
+			if (!record) return reject(404, "not_found");
+			const status = launch
+				? await launchSkill(tx, context, launch)
+				: await skillSessionStatus(tx, context);
+			return {
+				skill: context.skill,
+				title: `${skillTitles[context.skill]} for ${record.label}`,
+				record,
+				...status,
+			};
+		}),
+	);
 }
 
 function transact<T>(
@@ -435,6 +581,8 @@ export function docRoutes() {
 				}),
 			);
 		})
+		.get("/skill-sessions/:kind/:id/:skill", (c) => skillSession(c, false))
+		.post("/skill-sessions/:kind/:id/:skill", (c) => skillSession(c, true))
 		.post("/turns", async (c) => {
 			const request = await parseAsk(c);
 			const result = await transact(c, (tx) => reserve(tx, request));

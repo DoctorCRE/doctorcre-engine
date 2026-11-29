@@ -48,6 +48,11 @@ const refusal = {
 
 before(async () => {
 	await setup();
+	const skillSession = await db.query<{ relation: string | null }>(
+		"select to_regclass('next.doc_skill_session') as relation",
+	);
+	if (!skillSession.rows[0]?.relation)
+		await db.query(await readSchema("add-doc-skill-sessions.sql"));
 	await db.query(`begin; set local engine.job = 'old_system';
 		insert into party (id, kind, name) values
 			('${owner}', 'person', 'Example One'), ('${other}', 'person', 'Example Two'),
@@ -62,7 +67,7 @@ before(async () => {
 afterEach(() =>
 	db.query(`begin; set local engine.job = 'old_system';
 		delete from reply_draft where confirmed_doc_turn_id is not null or proposed_by_job = 'mail_capture';
-		delete from doc_turn; delete from doc_conversation; truncate doc_link, doc_link_provider;
+		delete from doc_skill_session; delete from doc_turn; delete from doc_conversation; truncate doc_link, doc_link_provider;
 		delete from doc_judgment_job;
 		commit;`),
 );
@@ -92,26 +97,37 @@ type Turn = {
 	confirmation: unknown;
 	approval?: unknown;
 };
+type SkillSession = {
+	skill: string;
+	title: string;
+	record: { ref: { kind: string; id: string }; label: string; href: string };
+	conversation_id: string | null;
+	state: string;
+	completed_at: string | null;
+};
+
 type Body<Path> = { error?: string } & (Path extends "/turns"
 	? { conversation_id: string; turn: Turn }
-	: Path extends `/records?${string}`
-		? { records: { ref: { kind: string; id: string }; label: string }[] }
-		: Path extends `/conversations/${string}`
-			? { conversation: Chat; turns: Turn[] }
-			: Path extends `/turns/${string}/confirmation`
-				? {
-						result: unknown;
-						replayed?: true;
-						next_step_id?: string;
-						href?: string;
-					}
-				: Path extends "/grants"
-					? { grants: unknown[] }
-					: Path extends
-								| `/approvals/${string}/decision`
-								| `/grants/${string}/revoke`
-						? { result: unknown; replayed?: true }
-						: { conversations: Chat[]; next_before: string | null });
+	: Path extends `/skill-sessions/${string}`
+		? SkillSession
+		: Path extends `/records?${string}`
+			? { records: { ref: { kind: string; id: string }; label: string }[] }
+			: Path extends `/conversations/${string}`
+				? { conversation: Chat; turns: Turn[] }
+				: Path extends `/turns/${string}/confirmation`
+					? {
+							result: unknown;
+							replayed?: true;
+							next_step_id?: string;
+							href?: string;
+						}
+					: Path extends "/grants"
+						? { grants: unknown[] }
+						: Path extends
+									| `/approvals/${string}/decision`
+									| `/grants/${string}/revoke`
+							? { result: unknown; replayed?: true }
+							: { conversations: Chat[]; next_before: string | null });
 
 function client(user = "joe", writer = connectionString) {
 	const api = docRoutes();
@@ -137,11 +153,10 @@ function client(user = "joe", writer = connectionString) {
 				HOME_INBOX_READ_SCHEMA: "next",
 			},
 		);
-		const result = await response.json<Body<Path>>();
-		if (typeof status === "number")
-			assert.equal(response.status, status, JSON.stringify(result));
-		else assert.ok(status.includes(response.status), JSON.stringify(result));
-		return result;
+		const raw = await response.text();
+		if (typeof status === "number") assert.equal(response.status, status, raw);
+		else assert.ok(status.includes(response.status), raw);
+		return JSON.parse(raw) as Body<Path>;
 	};
 }
 
@@ -1861,12 +1876,12 @@ test("the claim-state migration preserves old turns and enforces one queued or w
 	);
 });
 
-async function sharedDeal() {
+async function sharedDeal(name?: string) {
 	const id = randomUUID();
 	await db.query(
 		`with stamp as (select set_config('engine.job', 'old_system', true))
-		insert into deal (id, name, owner_user_id) select $1::uuid, $1::uuid::text, $2 from stamp`,
-		[id, other],
+		insert into deal (id, name, owner_user_id) select $1::uuid, $3, $2 from stamp`,
+		[id, other, name ?? id],
 	);
 	return { ref: { kind: "deal", id }, href: `/deals?deal=${id}` };
 }
@@ -1901,6 +1916,166 @@ async function exampleClient(name: string) {
 	);
 	return id;
 }
+
+test("Doc skill launches distinguish exact records and skills and keep sessions private", async () => {
+	const name = "Example Hazel";
+	const first = await sharedDeal(name);
+	const second = await sharedDeal();
+	await db.query(`with stamp as (select set_config('engine.job', 'old_system', true))
+		insert into phase (slug, label) select 'closed', 'Closed' from stamp on conflict do nothing`);
+	await db.query(
+		`with stamp as (select set_config('engine.job', 'old_system', true))
+		insert into deal_phase_change (deal_id, happened_at, phase)
+		select $1, '2026-11-28', 'closed' from stamp`,
+		[second.ref.id],
+	);
+	await db.query(
+		`with stamp as (select set_config('engine.job', 'old_system', true))
+		update deal set name = $2 from stamp where id = $1`,
+		[second.ref.id, name],
+	);
+	const lead = await exampleLead(name);
+	const send = client();
+	const partner = client("dell");
+	const path = `/skill-sessions/deal/${first.ref.id}/client_website` as const;
+	const idle = {
+		skill: "client_website",
+		title: "Build client website for Example Hazel",
+		record: { ...first, label: name },
+		conversation_id: null,
+		state: "not_started",
+		completed_at: null,
+	};
+	assert.deepEqual(await send(path, 200), idle);
+	const key = { idempotency_key: randomUUID() };
+	const [launched, duplicate] = await Promise.all([
+		send(path, 200, key),
+		send(path, 200, key),
+	]);
+	assert.ok(launched.conversation_id);
+	assert.deepEqual(launched, {
+		...idle,
+		conversation_id: launched.conversation_id,
+		state: "working",
+	});
+	assert.deepEqual(duplicate, launched);
+	assert.deepEqual(
+		await send(path, 200, { idempotency_key: randomUUID() }),
+		launched,
+	);
+
+	const otherSkill = await send(
+		`/skill-sessions/deal/${first.ref.id}/compare_lois`,
+		200,
+		{ idempotency_key: randomUUID() },
+	);
+	const otherDeal = await send(
+		`/skill-sessions/deal/${second.ref.id}/client_website`,
+		200,
+		{ idempotency_key: randomUUID() },
+	);
+	const otherKind = await send(
+		`/skill-sessions/lead/${lead.ref.id}/lead_outreach`,
+		200,
+		{ idempotency_key: randomUUID() },
+	);
+	assert.equal(
+		new Set([
+			launched.conversation_id,
+			otherSkill.conversation_id,
+			otherDeal.conversation_id,
+			otherKind.conversation_id,
+		]).size,
+		4,
+	);
+	assert.deepEqual(otherDeal.record, { ...second, label: name });
+	assert.deepEqual(otherKind.record, { ...lead, label: name });
+	await send(`/skill-sessions/lead/${lead.ref.id}/client_website`, 400, key);
+	await send(`/skill-sessions/deal/${lead.ref.id}/client_website`, 404, key);
+	assert.deepEqual(await partner(path, 200), idle);
+	await partner(`/conversations/${launched.conversation_id}`, 404);
+	assert.notEqual(
+		(await partner(path, 200, key)).conversation_id,
+		launched.conversation_id,
+	);
+});
+
+test("Doc skill status follows the exact claim and reruns in the same chat", async () => {
+	const send = client();
+	const deal = await sharedDeal("Example Linden");
+	const path = `/skill-sessions/deal/${deal.ref.id}/requirement_email` as const;
+	const key = { idempotency_key: randomUUID() };
+	const { conversation_id } = await send(path, 200, key);
+	const chat = `/conversations/${conversation_id}` as const;
+	const mac = await issue(owner);
+	const first = await claim(mac);
+	const context = { ...deal.ref, skill: "requirement_email" };
+	assert.deepEqual(first.turn.context, context);
+	assert.equal((await send(path, 200)).state, "working");
+	assert.equal(
+		(
+			await complete(mac, {
+				claim_id: first.claim_id,
+				kind: "answered",
+				answer: {
+					kind: "clarification",
+					text: "Who should receive it?",
+					sources: [],
+					proposal: null,
+				},
+			})
+		).status,
+		204,
+	);
+	assert.equal((await send(path, 200)).state, "waiting_on_you");
+	await send("/turns", 400, {
+		...question,
+		conversation_id,
+		context: { kind: "deal", id: randomUUID() },
+	});
+	await send("/turns", 202, { ...question, conversation_id });
+	const second = await claim(mac);
+	assert.deepEqual(second.turn.context, context);
+	assert.equal(
+		(
+			await complete(mac, {
+				claim_id: second.claim_id,
+				kind: "answered",
+				answer: {
+					kind: "answer",
+					text: "The result is ready.",
+					sources: [],
+					proposal: null,
+				},
+			})
+		).status,
+		204,
+	);
+	assert.notEqual((await send(path, 200)).state, "done");
+	await db.query(
+		"update doc_skill_session set completed_position = 2, completed_at = '2026-11-29T18:00:00Z' where conversation_id = $1",
+		[conversation_id],
+	);
+	const done = await send(path, 200);
+	assert.equal(done.state, "done");
+	assert.equal(
+		new Date(done.completed_at ?? "").toISOString(),
+		"2026-11-29T18:00:00.000Z",
+	);
+	assert.deepEqual(await send(path, 200, key), done);
+
+	const rerun = { idempotency_key: randomUUID(), rerun: true };
+	const again = await send(path, 200, rerun);
+	assert.equal(again.conversation_id, conversation_id);
+	assert.equal(again.state, "working");
+	assert.equal(again.completed_at, null);
+	assert.deepEqual(await send(path, 200, rerun), again);
+	const turns = (await send(chat, 200)).turns;
+	assert.deepEqual(
+		turns.map((turn) => turn.context),
+		[context, context, context],
+	);
+});
 
 test("a first question and follow-ups cite the exact records and ask which lead when names match", async () => {
 	const send = client();

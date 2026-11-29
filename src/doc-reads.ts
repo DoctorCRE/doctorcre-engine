@@ -7,7 +7,11 @@ import { checkInWording } from "./home-steps.ts";
 import { readNextLeadDetail } from "./leads/detail.ts";
 import type { DB } from "./next-database.d.ts";
 import { readOldRecordNames } from "./old-record-names.ts";
-import { partySearchDealIds, readSearchRecords } from "./search/records.ts";
+import {
+	partySearchDealIds,
+	readSearchRecords,
+	searchableLead,
+} from "./search/records.ts";
 
 type RecordKind = "deal" | "lead" | "client";
 export type Source<Kind extends RecordKind | "email" = RecordKind> = {
@@ -41,6 +45,28 @@ const match = (
 	href: recordLink[kind] + encodeURIComponent(key),
 	city,
 });
+
+export async function readDocSkillRecord(
+	db: Transaction<DB>,
+	{ kind, id }: { kind: "deal" | "lead"; id: string },
+): Promise<Source<"deal" | "lead"> | null> {
+	const {
+		rows: [record],
+	} = await (kind === "deal"
+		? sql<{
+				name: string;
+				key: string;
+			}>`select name, id::text as key from deal where id = ${id}`
+		: sql<{ name: string; key: string }>`select p.name, coalesce((
+			select min(value) from outside_id where party_id = p.id and source = 'old_system_lead'
+		), p.id::text) as key
+		from party p join party_role r on r.party_id = p.id
+		where p.id = ${id} and ${searchableLead}`
+	).execute(db);
+	if (!record) return null;
+	const { ref, label, href } = match(kind, id, record.name, record.key);
+	return { ref: { ...ref, kind }, label, href };
+}
 
 export async function findDocRecords(
 	db: Transaction<DB>,
