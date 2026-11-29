@@ -300,7 +300,7 @@ Load `schema/next.sql`, then `schema/copy-attribution.sql` into the new schema. 
 4. `copy-national-account-owners.sql`, with `copy_account_owner_date`: needs the national accounts and mapped human owners.
 5. `copy-client-brands.sql`, with `copy_client_brand_date`: needs the client locations and their brand companies. A person client without a reviewed date uses their first old deal's Chicago opening date.
 6. `copy-candidates-drafts.sql`: drafts and candidates find their leads and mailbox users.
-7. `copy-vendors.sql`, with `copy_vendor_ruling_reason` when reviewed: the deal copy finds the vendor roles.
+7. `copy-vendors.sql`, with `copy_vendor_ruling_reason` when reviewed: the deal copy finds the vendor roles. Then run `copy-reviewed-vendor-categories.sql` when reviewed categories are available.
 8. `copy-buildings.sql`: the only place today's spaces become suites, which the lease copy links.
 9. `copy-deals.sql`, then `copy-market-agent-sources.sql` and `copy-client-websites.sql`, each in its own transaction.
 10. `copy-vendors.sql` again: introductions and worked deals find their deals.
@@ -991,6 +991,8 @@ Keep the final report for correction in the old system. A deal waits whole for a
 ## Copying today's vendors
 
 `schema/copy-vendors.sql` copies today's vendors as "Vendors" above says. The owner runs it after the party copy and before the deal copy, which finds the vendor roles, and again after the deal copy, so introductions and worked deals find their deals. The practice runner sends the whole SQL file to PostgreSQL. Each run is its own transaction with `search_path` set to the new schema. It only reads today's tables, and ends with its `not_copied` list.
+
+After the vendor copy, the schema owner runs `schema/copy-reviewed-vendor-categories.sql` in its own transaction with `next` on `search_path`. Supply `pg_temp.copy_reviewed_vendor_category (old_id uuid primary key, category text not null)` with reviewed old vendor IDs and existing vendor category slugs. The transaction stops if a category or copied vendor is missing, or if multiple reviewed IDs resolve to one party. A rerun adds no existing role or history.
 
 - A vendor's party, found through the party copy's old-id map, takes the vendor role with the vendor's stage, level and target flag, and a role for its category. `outside_id` maps the vendor's old id to that record, so a second run copies only vendors it does not map yet. Its `vendor_ref` becomes an outside id under `old_system_ref`, as a party's `ref` does, unless another record holds it.
 - Each `vendor_category` row is a vendor category, with `gc` as contractor, beside the roles of `deal_vendor_assignment`. Each `vendor_stage` row but the nine original stages is a vendor stage. A role or stage already in the new database keeps its label.
