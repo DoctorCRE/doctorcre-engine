@@ -42,6 +42,12 @@ export async function readNextNetwork(db: Transaction<DB>) {
 		), nodes as (
 			select jsonb_build_object(
 				'id', 'party:' || p.id, 'record_id', p.id, 'name', p.name,
+				'city', p.city,
+				'company_name', (select company.name from party_company pc join party company on company.id = pc.company_id
+					where pc.person_id = p.id and (pc.started_on is null or pc.started_on <= current_date)
+						and (pc.ended_on is null or pc.ended_on > current_date)
+						and btrim(company.name, ${nameWhitespace}) <> ''
+					order by pc.started_on desc nulls last, company.id limit 1),
 				'kind', case when v.party_id is not null then 'vendor'
 					when cr.party_id is not null then 'client'
 					when l.party_id is not null then 'lead' else 'contact' end,
