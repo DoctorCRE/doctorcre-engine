@@ -1,7 +1,7 @@
 # Calendar
 
-Calendar shows both partners' dated next steps, critical dates, Outlook meetings, and planned tours.
-With legacy sign-in and Deals routing off, Calendar shows only critical dates.
+Calendar can show both partners' dated next steps, critical dates, Outlook meetings, and planned tours.
+Available items depend on the sign-in and data sources. With legacy sign-in and Deals routing off, Calendar shows only critical dates.
 
 ## What a partner sees and does
 
