@@ -44,7 +44,7 @@ The owner approved the timeline design on 2026-11-25, with every change it propo
 - [ ] Dragging a step's end there moves its due date, as on Plan.
 - [ ] On a phone the chart stays, with a narrow name column and no dragging. Deal names wrap to two lines. Opening the deal shows its full name.
 
-A Leases ending lane at the bottom waits until the first lease ending is recorded.
+A Leases ending lane at the bottom waits until the first lease ending is recorded. `GET /api/engine/leases-ending` supplies the next 24 months of Central expiration dates, with the tenant, property address and current version's option notices. **Renewing** opens the exact open renewal. Otherwise **Start renewal** preselects the tenant and keeps the source lease if the partner selects a successor client.
 
 ### Card
 
