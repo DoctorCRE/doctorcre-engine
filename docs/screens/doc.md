@@ -151,6 +151,8 @@ These items are planned. The approved [Doc harness drawing](../doc-harness/setup
 - [ ] A diagram is a flowchart or timeline drawn in the app's tones. A record it names appears as a source chip.
 - [ ] A visual fits the 728px column. A wide table or diagram scrolls sideways inside its own box, never the page. On a phone it fits the screen the same way.
 
+The proposed [visual answer flow](../visuals/flows.md#v-03--draw-an-answer-in-ask-doc) reuses the current claim validation and history.
+
 ## Coming later
 
 - **Attach a file.** The paperclip will attach a PDF or photo for Doc to read, shown as a chip in the typing box with an x to remove it. It needs a design in `docs/new-database.md` first.

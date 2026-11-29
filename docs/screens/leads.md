@@ -15,6 +15,8 @@
 - [ ] Territory is one line. It shows market counts and an optional map. On a computer, markets that do not fit on one line fold into a +N chip that shows the rest, and **Fewer** folds them again. A market name too long for the line truncates and shows its full name in the hover tip. Picking a market filters the board. The map opens on all 19 of the partners' markets, Mobile to Tallahassee and down the coast, on a computer and a phone. Each marker shows its lead count, from the same per-market counts as the market chips, which the Leads read serves; a lead counts when its city matches exactly one market name or listed town. With no city match, its county places it if exactly one market covers that county. Pinning leads placed only by county requires a map point for their assigned market. Markers that would touch merge, and clicking one zooms in. A marker for one place shows its name where there is room. A marker can open its lead or a chooser for that place. The board is the list of leads across markets.
 - [ ] Each lead has **Reach out**. It starts a [Doc session](doc.md#start-doc-from-a-button) that reads the lead's record and earlier contact, researches the person, asks a few questions and drafts an email the partner can edit. The email sends only on **Approve and send** and is saved to the lead. Leads has no Reasons to reach out strip, and Home has no “All reasons” link (owner, 2026-11-25).
 
+The proposed [multi-record actions](../visuals/flows.md#g12--act-on-several-records) show outcomes for each selected lead.
+
 ## Drawer
 
 - [ ] The lead's name opens its drawer with owner, stage, contact details, plans, timing, research, correspondence and stage history. Older correspondence and stage changes load on request.

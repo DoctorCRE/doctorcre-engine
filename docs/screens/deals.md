@@ -179,6 +179,8 @@ The owner approved this design on 2026-11-25, with every change it proposed. On 
 - [ ] A status line under the title shows the automatic move receipt and the signing date when either is available. The closed receipt shows a short label. Open it for the date and any recorded call time. On narrow screens the signing button goes below the receipt. A signing date says "Lease signing expected Mar 5" or "Lease signed Mar 5" and opens Plan.
 - [ ] An automatic move offers **Undo** in the status line for 7 days from when the move was recorded. The receipt stays after Undo expires (owner ruling, 2026-11-24). If Undo would return the deal to Closed deals or Lost deals, the receipt explains why the deal stays in its current phase.
 
+The proposed [partner presence label](../visuals/flows.md#g20--see-the-other-partner-on-this-deal) uses the signed-in live channel.
+
 ### Overview
 
 Overview answers four questions on one screen: which dates matter, where the deal stands, what happens next, and what Doc can take off the partner's hands.
@@ -240,6 +242,8 @@ Plan answers "when, and are we on pace". It draws the deal's checklist and steps
 - [ ] **Typical lengths** in the Plan toolbar opens the table of typical days per to-do. A partner edits any number there and it saves; no confirmation step. Once a to-do has five finished examples, the measured number shows beside it with **Use measured**, and nothing changes without that click.
 - [ ] Expected dates never show on Home or Calendar.
 
+The proposed [Plan timing coverage](../visuals/flows.md#v-012--compute-and-draw-the-existing-waterfall) adds a reason when an active deal cannot forecast. It uses the Plan's recorded facts and existing chart and date-list layouts.
+
 ### Activity
 
 - [ ] Activity is the deal's one history. On the left: the note box, the filters All, Emails, Notes, Calls and meetings, Documents and Changes, then every email, note, call, meeting, tour, document, phase move and change, newest first, under "This week", "Earlier in November" and earlier months. Each row says what happened in plain words, then who and when. Each thing shows once; a note with a matching event appears once.
@@ -247,6 +251,8 @@ Plan answers "when, and are we on pace". It draws the deal's checklist and steps
 - [ ] An email's sender is the name saved with the email, else the one contact who has that address, else the address. A meeting shows its title and time. An activity's open view shows its deal attribution: a link to the credited deal, or, when it is filed to several deals, a link to each candidate and zero credited activities. [Activity deal attribution](../new-database.md#activity-deal-attribution).
 - [ ] Changes use Overview's parking reason labels and note wording, and "Deal kind" and "Deal reason" as in Add deal, with "Not recorded" for an unknown value. A parking change with no note shows only the reason.
 - [ ] Copied history from the old system sits in the same list under its own dates. Each entry shows when it was recorded, the user or job, and what happened. Missing facts stay blank. A machine sign-in (`joe-local`, `dell-local`) reads as that partner. An entry by a machine sign-in or an old automation reads "Automatically". An owner with no name is left out, and the change itself still shows. An attachment already shown as a document appears once. Copied notes show their words and dates in readable form; empty notes and technical lines stay in the old system. Owner changes marked automatic are credited to the move.
+
+The proposed [Find in Activity](../visuals/flows.md#t3-33--find-within-a-deal) opens exact matches in older emails, notes and call summaries.
 
 ### Tours
 
