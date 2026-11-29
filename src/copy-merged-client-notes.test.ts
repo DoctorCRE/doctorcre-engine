@@ -13,6 +13,10 @@ const survivor = id(20);
 const canonical = id(21);
 const joe = id(1);
 const dell = id(2);
+const firstJob = id(30);
+const secondJob = id(31);
+const firstSource = id(32);
+const secondSource = id(33);
 
 function activityId(client: string) {
 	return createHash("md5")
@@ -27,7 +31,9 @@ before(async () => {
 		select set_config('engine.job', 'old_system', true);
 		insert into public.actor (id, slug, kind, display_name) values
 			('${joe}', 'joe', 'human', 'Example First Partner'),
-			('${dell}', 'dell', 'human', 'Example Second Partner');
+			('${dell}', 'dell', 'human', 'Example Second Partner'),
+			('${firstJob}', 'example-first-job', 'automation', 'Example First Job'),
+			('${secondJob}', 'example-second-job', 'automation', 'Example Second Job');
 		insert into public.contact_state (slug, label, contactable, sort) values ('active', 'Active', true, 1);
 		insert into public.party (id, kind, name, created_by, updated_by) values
 			('${keep}', 'org', 'Example Surviving Client', '${joe}', '${joe}'),
@@ -71,11 +77,22 @@ const notes = async () =>
 		order by a.happened_at, a.changed_by_user_id, a.id`)
 	).rows;
 
+async function copyNotesAdded() {
+	const result = await db.query<{ notes_added: string }>(copy);
+	assert.ok(Array.isArray(result));
+	const report = result.find(
+		(statement) => statement.rows[0]?.notes_added !== undefined,
+	);
+	assert.ok(report);
+	return Number(report.rows[0].notes_added);
+}
+
 async function runCopy() {
 	await db.query("begin");
 	try {
-		await db.query(copy);
+		const added = await copyNotesAdded();
 		await db.query("commit");
+		return added;
 	} catch (error) {
 		await db.query("rollback");
 		throw error;
@@ -83,7 +100,7 @@ async function runCopy() {
 }
 
 test("the surviving client shows each distinct old note with its original author and time", async () => {
-	await runCopy();
+	assert.equal(await runCopy(), 5);
 	assert.deepEqual(await notes(), [
 		{
 			id: activityId(survivor),
@@ -91,6 +108,20 @@ test("the surviving client shows each distinct old note with its original author
 			summary: "Existing note.",
 			author: joe,
 			happened_on: "2025-01-01",
+		},
+		{
+			id: activityId(id(22)),
+			party_id: keep,
+			summary: "Existing note.",
+			author: joe,
+			happened_on: "2025-01-01",
+		},
+		{
+			id: activityId(id(26)),
+			party_id: keep,
+			summary: "Visited on January 20, 2025.",
+			author: joe,
+			happened_on: "2025-02-01",
 		},
 		{
 			id: activityId(id(23)),
@@ -114,7 +145,6 @@ test("the surviving client shows each distinct old note with its original author
 			happened_on: "2025-02-02",
 		},
 	]);
-	assert.equal((await db.query("select * from activity")).rowCount, 4);
 	assert.equal((await db.query("select * from client")).rowCount, 2);
 	assert.equal((await db.query("select * from outside_id")).rowCount, 4);
 
@@ -145,6 +175,8 @@ test("the surviving client shows each distinct old note with its original author
 				},
 				{ summary: "Visited on January 20, 2025." },
 				{ summary: "Visited on January 20, 2025." },
+				{ summary: "Visited on January 20, 2025." },
+				{ summary: "Existing note." },
 				{ summary: "Existing note." },
 			],
 		},
@@ -156,7 +188,7 @@ test("the surviving client shows each distinct old note with its original author
 		commit;`);
 	const beforeRerun = await notes();
 	const history = (await db.query("select count(*) from change")).rows;
-	await runCopy();
+	assert.equal(await runCopy(), 0);
 	assert.deepEqual(await notes(), beforeRerun);
 	assert.deepEqual(
 		(await db.query("select count(*) from change")).rows,
@@ -174,98 +206,118 @@ function savedNote(oldClient: string, party: string) {
 		insert into activity_about (activity_id, party_id) values ('${activityId(oldClient)}', '${party}');`;
 }
 
-const firstJob = id(30);
-const secondJob = id(31);
-const firstSource = id(32);
-const secondSource = id(33);
-
-async function copyMatchingNotes({
-	savedAuthor,
-	sourceAuthors,
-	laterEditor,
-}: {
-	savedAuthor: string;
-	sourceAuthors: string[];
-	laterEditor: string | null;
-}) {
-	await db.query("begin");
-	try {
-		await db.query(`select set_config('engine.job', 'old_system', true);
-			insert into public.actor (id, slug, kind, display_name) values
-				('${firstJob}', 'example-first-job', 'automation', 'Example First Job'),
-				('${secondJob}', 'example-second-job', 'automation', 'Example Second Job');
-			alter table public.client disable trigger client_touch;
-			update public.client set notes = 'Imported note.', updated_by = '${savedAuthor}', updated_at = '2025-03-01'
-			where id = '${canonical}';
-			alter table public.client enable trigger client_touch;
-			${savedNote(canonical, other)}`);
-		await db.query(
-			`insert into public.client (id, party_id, created_by, updated_by, updated_at, merged_into, notes)
-			select source.id, $1, source.author, source.author, '2025-03-01', $2, 'Imported note.'
-			from unnest($3::uuid[], $4::uuid[]) source(id, author)`,
-			[
-				other,
-				canonical,
-				[firstSource, secondSource].slice(0, sourceAuthors.length),
-				sourceAuthors,
-			],
-		);
-		if (laterEditor) {
-			await db.query(
-				`update public.client set contact_label = 'Edited contact label', updated_by = $1 where id = $2`,
-				[laterEditor, canonical],
-			);
-		}
-		await db.query(copy);
-		const { rows } = await db.query<{ id: string }>(
-			`select a.id from activity a
-			join activity_about l on l.activity_id = a.id
-			where l.party_id = $1 and a.summary = 'Imported note.' order by a.id`,
-			[other],
-		);
-		return rows.map(({ id: noteId }) => noteId);
-	} finally {
-		await db.query("rollback");
-	}
+function sourceNotes(
+	notes: [client: string, author: string, mergedInto: string | null][],
+) {
+	const values = notes.map(
+		([client, author, mergedInto]) =>
+			`('${client}', '${other}', '${author}', '${author}', '2025-03-01',
+			${mergedInto ? `'${mergedInto}'` : "null"}, 'Imported note.')`,
+	);
+	return `insert into public.client (id, party_id, created_by, updated_by, updated_at, merged_into, notes)
+		values ${values.join(", ")};`;
 }
 
-test("a later survivor edit by another automation author does not drop a distinct note", async () => {
-	assert.deepEqual(
-		await copyMatchingNotes({
-			savedAuthor: firstJob,
-			sourceAuthors: [firstJob, secondJob],
-			laterEditor: secondJob,
-		}),
-		[canonical, firstSource, secondSource].map(activityId).sort(),
-	);
-});
+function survivorNote(author: string) {
+	return `alter table public.client disable trigger client_touch;
+		update public.client set notes = 'Imported note.', updated_by = '${author}', updated_at = '2025-03-01'
+		where id = '${canonical}';
+		alter table public.client enable trigger client_touch;
+		${savedNote(canonical, other)}`;
+}
 
-test("matching note text and time deduplicate by the saved author after survivor edits", async () => {
-	for (const { sourceAuthor, laterEditor, expected } of [
-		{ sourceAuthor: joe, laterEditor: null, expected: [canonical] },
-		{
-			sourceAuthor: dell,
-			laterEditor: null,
-			expected: [canonical, firstSource],
-		},
-		{ sourceAuthor: joe, laterEditor: dell, expected: [canonical] },
-		{
-			sourceAuthor: dell,
-			laterEditor: dell,
-			expected: [canonical, firstSource],
-		},
-	]) {
-		assert.deepEqual(
-			await copyMatchingNotes({
-				savedAuthor: joe,
-				sourceAuthors: [sourceAuthor],
-				laterEditor,
-			}),
-			expected.map(activityId).sort(),
-			`source author ${sourceAuthor}, later editor ${laterEditor}`,
-		);
-	}
-});
+for (const { scenario, prepare, expected } of [
+	{
+		scenario: "two merged sources have the same text, author and time",
+		prepare: sourceNotes([
+			[firstSource, joe, canonical],
+			[secondSource, joe, canonical],
+		]),
+		expected: [
+			[firstSource, joe],
+			[secondSource, joe],
+		],
+	},
+	{
+		scenario: "the survivor has a note with the same text, author and time",
+		prepare: survivorNote(joe) + sourceNotes([[firstSource, joe, canonical]]),
+		expected: [
+			[canonical, joe],
+			[firstSource, joe],
+		],
+	},
+	{
+		scenario: "the saved and merged notes share an automation job label",
+		prepare:
+			survivorNote(firstJob) +
+			sourceNotes([[firstSource, secondJob, canonical]]),
+		expected: [
+			[canonical, null],
+			[firstSource, null],
+		],
+	},
+	{
+		scenario: "a second automation author later edits the survivor",
+		prepare: `${survivorNote(firstJob)}
+			${sourceNotes([
+				[firstSource, firstJob, canonical],
+				[secondSource, secondJob, canonical],
+			])}
+			update public.client set contact_label = 'Edited contact label', updated_by = '${secondJob}'
+			where id = '${canonical}';`,
+		expected: [
+			[canonical, null],
+			[firstSource, null],
+			[secondSource, null],
+		],
+	},
+	{
+		scenario: "one legacy transaction edits a copied source and merges another",
+		prepare: `${sourceNotes([
+			[firstSource, joe, canonical],
+			[secondSource, joe, null],
+		])}
+			${savedNote(firstSource, other)}
+			update public.client set contact_label = 'Edited contact label', updated_by = '${dell}'
+			where id = '${firstSource}';
+			update public.client set merged_into = '${canonical}', updated_by = '${dell}'
+			where id = '${secondSource}';`,
+		expected: [
+			[firstSource, joe],
+			[secondSource, dell],
+		],
+	},
+] satisfies {
+	scenario: string;
+	prepare: string;
+	expected: [client: string, author: string | null][];
+}[]) {
+	test(`the copy keeps each source note when ${scenario}`, async () => {
+		await db.query("begin");
+		try {
+			await db.query(
+				`select set_config('engine.job', 'old_system', true); ${prepare}`,
+			);
+			await copyNotesAdded();
+			const { rows } = await db.query<{ id: string; author: string | null }>(
+				`select a.id, a.changed_by_user_id as author
+				from activity a join activity_about l on l.activity_id = a.id
+				where l.party_id = $1 and a.summary = 'Imported note.'`,
+				[other],
+			);
+			assert.deepEqual(
+				new Map(rows.map(({ id, author }) => [id, author])),
+				new Map(
+					expected.map(([client, author]) => [activityId(client), author]),
+				),
+			);
+			await db.query("discard temp");
+			assert.equal(await copyNotesAdded(), 0);
+		} finally {
+			await db.query("rollback");
+		}
+	});
+}
 
 for (const [scenario, change, message] of [
 	[

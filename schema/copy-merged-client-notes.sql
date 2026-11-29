@@ -15,7 +15,7 @@ with recursive source_note as (
 )
 select s.id as source_id, survivor.id as survivor_id, profile.party_id, party_map.party_id as mapped_party_id,
  md5('old_system:client:' || s.id || ':notes')::uuid as activity_id,
- s.updated_at as happened_at, s.author_id, s.summary, attribution.*
+ s.updated_at as happened_at, s.summary, attribution.*
 from source_note s
 left join chain c on c.source_id = s.id and c.target_id is null
 left join public.client survivor on survivor.id = c.path[cardinality(c.path)]
@@ -44,28 +44,16 @@ begin
  end loop;
 end $$;
 
-with distinct_note as (
- select distinct on (n.party_id, n.summary, n.happened_at, n.author_id) n.*
- from merged_client_note n
- order by n.party_id, n.summary, n.happened_at, n.author_id, n.source_id
-), added as (
+with added as (
  insert into activity (id, kind, happened_at, summary, changed_at, changed_by_user_id, changed_by_job, changed_for_user_id)
  select n.activity_id, 'note', n.happened_at, n.summary, n.happened_at, n.changed_by_user_id, n.changed_by_job, n.changed_for_user_id
- from distinct_note n
- where not exists (select from activity a where a.id = n.activity_id)
-  and not exists (
-   select from activity_about l join activity a on a.id = l.activity_id
-   where l.party_id = n.party_id and a.kind = 'note'
-    and a.summary = n.summary and a.happened_at = n.happened_at
-    -- The original copy stamps the note at its source time. Job labels can stand for several old actors.
-    and a.changed_at = a.happened_at and a.changed_by_user_id = n.author_id
-    and not exists (select from merged_client_note other where other.activity_id = a.id)
-  )
+ from merged_client_note n
+ on conflict (id) do nothing
  returning id
 ), linked as (
  insert into activity_about (activity_id, party_id, created_at, changed_at, changed_by_user_id, changed_by_job, changed_for_user_id)
  select a.id, n.party_id, n.happened_at, n.happened_at, n.changed_by_user_id, n.changed_by_job, n.changed_for_user_id
- from added a join distinct_note n on n.activity_id = a.id
+ from added a join merged_client_note n on n.activity_id = a.id
  returning activity_id
 )
 select count(*) as notes_added from linked;
