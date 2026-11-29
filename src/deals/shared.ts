@@ -33,9 +33,7 @@ export const boardClosedOn = sql<
 >`case when ${boardImportedHistory} then imported.closed_on
 	when p.phase = 'dead' then (p.happened_at at time zone 'America/Chicago')::date
 	else (last_close.happened_at at time zone 'America/Chicago')::date end`;
-export const boardInvoicedOn = sql<
-	string | null
->`(select invoiced_on from deal_invoiced where deal_id = d.id)`;
+export const boardInvoicedOn = sql<string | null>`invoiced.invoiced_on`;
 
 export const openBoardDeal = (
 	phase: Expression<unknown>,

@@ -130,6 +130,7 @@ export const selectDealState = (db: Transaction<DB>) =>
 		.selectFrom("deal as d")
 		.innerJoin("app_user as owner", "owner.id", "d.owner_user_id")
 		.leftJoin("imported_deal_board as imported", "imported.deal_id", "d.id")
+		.leftJoin("deal_invoiced as invoiced", "invoiced.deal_id", "d.id")
 		.leftJoinLateral(
 			(eb) =>
 				eb

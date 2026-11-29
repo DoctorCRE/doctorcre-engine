@@ -8,6 +8,7 @@ const joe = randomUUID();
 const dell = randomUUID();
 const brand = randomUUID();
 const parkedAfterClosing = randomUUID();
+const secondDentalDeal = randomUUID();
 const open = randomUUID();
 const past = randomUUID();
 const roster = randomUUID();
@@ -74,6 +75,7 @@ before(async () => {
 		insert into deal (id, name, owner_user_id) values
 			('${open}', 'Example National Deal', '${joe}'), ('${past}', 'Example Closed Deal', '${joe}'),
 			('${roster}', 'Example Dead Deal', '${joe}'), ('${dental}', 'Example Open Deal', '${joe}'),
+			('${secondDentalDeal}', 'Example Second Open Deal', '${joe}'),
 			('${other}', 'Example Unplaced Local Deal', '${joe}');
 		set local engine.user_id = '${joe}';
 		insert into deal (id, name, owner_user_id, parking_reason) values
@@ -83,10 +85,12 @@ before(async () => {
 		insert into deal_party (deal_id, party_id, role) values
 			('${open}', '${open}', 'client'), ('${past}', '${past}', 'client'), ('${roster}', '${roster}', 'client'),
 			('${dental}', '${dental}', 'client'), ('${other}', '${other}', 'client'),
+			('${secondDentalDeal}', '${dental}', 'client'),
 			('${vet}', '${vet}', 'client'), ('${unset}', '${unset}', 'client'), ('${parkedAfterClosing}', '${past}', 'client');
 		insert into deal_phase_change (deal_id, happened_at, phase) values
 			('${open}', '2026-01-01', 'unplaced'), ('${other}', '2026-01-01', 'unplaced'),
 			('${past}', '2026-01-01', 'closed'), ('${dental}', '2026-01-01', 'negotiation'),
+			('${secondDentalDeal}', '2026-01-02', 'negotiation'),
 			('${vet}', '2026-01-01', 'negotiation'), ('${unset}', '2026-01-01', 'negotiation'),
 			('${parkedAfterClosing}', '2026-01-02', 'negotiation');
 		insert into deal_phase_change (deal_id, happened_at, phase, reason) values
@@ -227,13 +231,15 @@ test("Client row status and deal links agree with the board", async () => {
 	}
 	assert.equal(rowOf(past).recorded_status, "past_client");
 	assert.deepEqual(rowOf(past).active_deals, []);
-	for (const { id, name } of [
+	assert.equal(rowOf(open).recorded_status, "active_deal");
+	assert.deepEqual(rowOf(open).active_deals, [
 		{ id: open, name: "Example National Deal" },
+	]);
+	assert.equal(rowOf(dental).recorded_status, "active_deal");
+	assert.deepEqual(rowOf(dental).active_deals, [
 		{ id: dental, name: "Example Open Deal" },
-	]) {
-		assert.equal(rowOf(id).recorded_status, "active_deal");
-		assert.deepEqual(rowOf(id).active_deals, [{ id, name }]);
-	}
+		{ id: secondDentalDeal, name: "Example Second Open Deal" },
+	]);
 });
 
 test("No deal yet lists the clients the tiles count there", async () => {

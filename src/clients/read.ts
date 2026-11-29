@@ -157,22 +157,23 @@ const oldActiveDeals = sql<ActiveDeal[]>`coalesce((
 		and d.phase not in ('closed', 'invoiced', 'dead')
 ), '[]'::jsonb)`;
 
-const openDealsForClient = (db: Transaction<NextDB>) =>
+const openDealsByClient = (db: Transaction<NextDB>) =>
 	db
-		.selectFrom(
-			selectNextDeals(db)
-				.whereRef("c.party_id", "=", sql.ref("client.party_id"))
-				.as("board"),
-		)
+		.selectFrom(selectNextDeals(db).as("board"))
 		.where(countsAsOpenDeal)
-		.select(["id", "name"]);
+		.groupBy("client_id")
+		.select([
+			"client_id",
+			sql<
+				ActiveDeal[]
+			>`jsonb_agg(jsonb_build_object('id', id, 'name', name) order by name, id)`.as(
+				"deals",
+			),
+		]);
 
-function nextActiveDeals(db: Transaction<NextDB>): RawBuilder<ActiveDeal[]> {
-	return sql`coalesce((
-		select jsonb_agg(jsonb_build_object('id', id, 'name', name) order by name, id)
-		from ${openDealsForClient(db).as("deals")}
-	), '[]'::jsonb)`;
-}
+const nextActiveDeals = sql<
+	ActiveDeal[]
+>`coalesce(open_deals.deals, '[]'::jsonb)`;
 
 const lastDealAt = sql<
 	string | null
@@ -471,9 +472,8 @@ const nextOrder = {
 	territory: sql`lower(p.city) nulls last, lower(p.name), client.party_id`,
 };
 
-const nextClientStatus = (db: Transaction<NextDB>) =>
-	sql<string>`case
-		when exists (${openDealsForClient(db)}) then 'active_deal'
+const nextClientStatus = sql<string>`case
+		when open_deals.client_id is not null then 'active_deal'
 		when exists (
 			select from deal_party dp join deal_phase_change pc using (deal_id)
 			where dp.party_id = client.party_id and dp.role = 'client' and pc.phase = 'closed'
@@ -481,12 +481,18 @@ const nextClientStatus = (db: Transaction<NextDB>) =>
 		else client.status
 	end`;
 
-const nextClients = (db: Transaction<NextDB>) =>
+const nextClients = (
+	db: Transaction<NextDB>,
+	openDeals = openDealsByClient(db),
+) =>
 	db
 		.selectFrom("client")
 		.innerJoin("party as p", "p.id", "client.party_id")
+		.leftJoinLateral(openDeals.as("open_deals"), (join) =>
+			join.onRef("open_deals.client_id", "=", "client.party_id"),
+		)
 		.innerJoinLateral(
-			db.selectNoFrom(nextClientStatus(db).as("status")).as("cs"),
+			db.selectNoFrom(nextClientStatus.as("status")).as("cs"),
 			(join) => join.onTrue(),
 		)
 		.leftJoin("client_type as ct", "ct.slug", "client.client_type")
@@ -701,7 +707,7 @@ export async function readNextClientList(
 		.executeTakeFirstOrThrow();
 	const rows = await nextClientRows(db, matching, viewerId)
 		.$if(query.contract === "vendor-directory.v2", (q) =>
-			q.select(nextActiveDeals(db).as("active_deals")),
+			q.select(nextActiveDeals.as("active_deals")),
 		)
 		.orderBy(nextOrder[query.sort])
 		.limit(PAGE_SIZE)
@@ -749,7 +755,12 @@ export async function readNextClient(
 		.select("party_id")
 		.where("source", "=", requestedUuid ? "old_system" : "old_system_ref")
 		.where("value", "=", requestedUuid?.toLowerCase() ?? id);
-	const record = await nextClientRows(db, nextClients(db), viewerId)
+	const openDeals = openDealsByClient(db).whereRef(
+		"client_id",
+		"=",
+		sql.ref("client.party_id"),
+	);
+	const record = await nextClientRows(db, nextClients(db, openDeals), viewerId)
 		.where((eb) =>
 			eb.or([
 				eb("client.party_id", "=", requestedUuid),
@@ -757,7 +768,7 @@ export async function readNextClient(
 			]),
 		)
 		.$if(contract === "vendor-directory.v2", (q) =>
-			q.select(nextActiveDeals(db).as("active_deals")),
+			q.select(nextActiveDeals.as("active_deals")),
 		)
 		.orderBy(sql`client.party_id = ${requestedUuid}::uuid`, "desc")
 		.leftJoin("active_do_not_contact as dnc", "dnc.party_id", "client.party_id")
