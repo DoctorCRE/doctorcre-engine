@@ -1,5 +1,6 @@
 -- Run after copy-parties.sql and copy-deals.sql, and before copy-lead-stage-moves.sql, in one owner transaction.
 -- Load copy-attribution.sql first and put the new schema on search_path. Only public is read.
+-- Optional pg_temp.copy_activity_scope (id uuid primary key) limits writes when it holds reviewed IDs.
 select set_config('engine.job', 'old_system', true), set_config('engine.user_id', '', true);
 alter table activity disable trigger stamp_change;
 alter table activity_about disable trigger stamp_change;
@@ -34,26 +35,20 @@ from public.activity where kind = 'note' and source = 'import' and summary = 'la
 create temp table old_link on commit drop as select * from copy_activity_link();
 
 create temp table dated_deal_note on commit drop as
-with dated_item(pattern) as (
- -- The old spreadsheet import wrote Python strings, with either quote around the text.
- values ($re$\{\s*'date'\s*:\s*'([^'\\]*)'\s*,\s*'text'\s*:\s*('[^'\\]*'|"[^"\\]*")\s*\}$re$)
-), note_list as (
+with note_list as (
  select a.id, case
-  when a.summary is json array with unique keys then a.summary::jsonb
-  when a.summary ~ ('^\s*\[\s*(?:' || p.pattern || '\s*,\s*)*' || p.pattern || '\s*\]\s*$')
-  then (select jsonb_agg(jsonb_build_object('date', r.parts[1],
-    'text', substr(r.parts[2], 2, length(r.parts[2]) - 2)) order by r.position)
-   from regexp_matches(a.summary, p.pattern, 'g') with ordinality r(parts, position))
+  when a.summary is json array with unique keys and pg_input_is_valid(a.summary, 'jsonb') then a.summary::jsonb
   end as items
- from old_activity a cross join dated_item p
- where a.is_deal_note and not a.is_mail and a.summary ~ '^\s*\[\s*[{]'
+ from old_activity a
+ where a.is_deal_note and not a.is_mail
+  and a.summary ~ '^\s*\[' and a.summary !~ '^\s*\[[^]]*\]\('
 )
 select l.id, case when bool_and(case when jsonb_typeof(entry.item) = 'object' then
  coalesce(entry.date_label is not null and jsonb_typeof(entry.item -> 'text') = 'string'
   and entry.item ->> 'text' ~ '\S' and entry.item - array['date', 'text'] = '{}'::jsonb, false)
  else false end)
  then string_agg(entry.date_label || E'\n' || (entry.item ->> 'text'), E'\n\n' order by entry.position)
- end as summary
+ end as decoded_summary
 from note_list l
 left join lateral (
  select item, position, case
@@ -70,11 +65,11 @@ group by l.id;
 create temp table mapped_activity on commit drop as
 select a.*, case when a.is_mail then null else m.kind end as kind,
  nullif(concat_ws(E'\n\n', case when m.keeps_word then k.label end,
-  case when dated.id is not null then dated.summary
+  case when dated.decoded_summary is not null then dated.decoded_summary
    when a.summary ~ '\S' and not (a.is_deal_note and a.summary ~ '^\s*\[\s*\]\s*$') then a.summary end,
   case when a.detail ~ '\S' and a.detail is not json object then a.detail end,
   case when a.owed ~ '\S' then E'Information still missing\n' || a.owed end), '') as text,
- dated.id is not null and dated.summary is null as unreadable_list,
+ dated.id is null or dated.decoded_summary is not null as format_text,
  exists (select from old_link l where l.id = a.id and (l.deal_id is not null or l.party_id is not null)) as is_about
 from old_activity a
 left join (values ('call', 'call', false), ('meeting', 'meeting', false), ('tour', 'meeting', false), ('note', 'note', false),
@@ -87,8 +82,7 @@ left join dated_deal_note dated on dated.id = a.id;
 insert into not_copied select a.id, f.field, f.value, f.reason from mapped_activity a cross join lateral (values
  ('kind', a.old_kind, 'kind_has_no_place', a.kind is null and not a.is_mail),
  ('activity', a.id::text, 'about_nothing_copied', a.kind is not null and not a.is_about),
- ('summary', null, 'unreadable_dated_note', a.unreadable_list),
- ('summary', null, 'empty_deal_note', a.kind = 'note' and a.is_deal_note and a.text is null and not a.unreadable_list),
+ ('summary', null, 'empty_deal_note', a.kind = 'note' and a.is_deal_note and a.text is null),
  ('detail', a.detail, 'structured_detail_not_copied', a.kind is not null and a.detail is json object),
  ('changed_for_user_id', null, 'agent_user_unknown', a.kind is not null and a.changed_by_job = 'agent' and a.changed_for_user_id is null)
 ) f(field, value, reason, listed) where f.listed;
@@ -96,10 +90,14 @@ insert into not_copied select l.id, l.field, l.value::text, replace(l.field, '_i
 from old_link l join mapped_activity a using (id)
 where a.kind is not null and l.deal_id is null and l.party_id is null;
 
+create temp table if not exists copy_activity_scope (id uuid primary key) on commit drop;
 create temp table ready_activity on commit drop as
-select * from mapped_activity where kind is not null and is_about and (not is_deal_note or text is not null);
+select * from mapped_activity
+where kind is not null and is_about and (not is_deal_note or text is not null)
+ and (not exists (select from pg_temp.copy_activity_scope) or id in (select id from pg_temp.copy_activity_scope));
 insert into activity (id, kind, happened_at, summary, reached, changed_by_user_id, changed_by_job, changed_for_user_id, changed_at)
-select id, kind, happened_at, copy_note_text(text, kind = 'note'), connected, changed_by_user_id, changed_by_job, changed_for_user_id, changed_at
+select id, kind, happened_at, case when format_text then copy_note_text(text, kind = 'note') else text end,
+ connected, changed_by_user_id, changed_by_job, changed_for_user_id, changed_at
 from ready_activity on conflict do nothing;
 -- Links are retried for activities copied earlier, so a record copied since then gains its link.
 insert into activity_about (activity_id, deal_id, party_id, created_at, changed_by_user_id, changed_by_job, changed_for_user_id, changed_at)

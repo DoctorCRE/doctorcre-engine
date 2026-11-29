@@ -53,7 +53,7 @@ What the assistant could not settle alone. The goal is zero.
 ## Deals
 
 - [ ] The title row reads **Deals** with **Board** on the right, and **Board** opens the Deals board.
-- [ ] One counts line under it reads "38 open · 4 parked · 6 national · 9 prospects". A count of zero is left out. The counts add up to the Monday review total, and the line opens the Deals board.
+- [ ] One counts line under it reads "38 open · 4 parked · 6 national · 9 prospects". A count of zero is left out. Use `review.open_deals.count` for the open local count. Active local deals without a board column stay in Monday review progress. The counts line opens the Deals board.
 - [ ] The seven phases follow, each with its count of open deals, in board column order. A phase opens the board at that column.
 - [ ] **Needs attention** lists by name the deals that carry the board's Needs attention badge, with the reason that badge shows, such as "A next step is late." Each name opens the deal page. See [Deal attention](../new-database.md#deal-attention).
 - [ ] "7 have no next step" counts the open deals whose list row says "No next step set" and opens that list on Missing next step. An undated step still counts as a step, and so does a client step the row shows.
@@ -62,7 +62,7 @@ What the assistant could not settle alone. The goal is zero.
 
 ## Coming up
 
-- [ ] Open critical dates on open deals from today through 14 days from today in Central time, both days included, soonest first. Each row reads "Fri, Nov 27 · Due diligence ends · Example Dental".
+- [ ] Open critical dates on active deals that are still open, from today through 14 days from today in Central time, both days included, soonest first. Each row reads "Fri, Nov 27 · Due diligence ends · Example Dental".
 - [ ] A row opens Calendar on that day. The dates match Calendar. See [Calendar](calendar.md).
 
 ## Leads

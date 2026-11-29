@@ -14,6 +14,8 @@
 
 | Entry          | Read                                                  | What it supplies                                                                                                                        |
 | -------------- | ----------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------- |
-| Search page    | `GET /find` with `x-doctorcre-search: search.v1`      | Matching people, companies, deals, and linked deals.                                                                                    |
+| Search page    | `GET /find` with `x-doctorcre-search: search.v1`      | Matching people, companies, deals, linked deals, and deal files.                                                                        |
 | Quick switcher | `GET /relationships?contract=relationship-network.v1` | Party IDs and destinations. The new schema includes the party's `city` and most recently started current `company_name`, when recorded. |
 | Quick switcher | Deals board and Home inbox                            | Task destinations. Both reads exclude cancelled steps.                                                                                  |
+
+On the new database, the signed-in Search read returns up to 15 filed deal documents in `files`. It matches part or all of the stored filename, ignoring case. Each result gives the filename and document ID as `name` and `id`, plus `deal_id` and `deal_name` for the deal page. Both partners can find files on either partner's deals.

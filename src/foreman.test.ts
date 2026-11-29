@@ -1,14 +1,18 @@
 import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
-import { once } from "node:events";
+import {
+	copyFileSync,
+	mkdirSync,
+	mkdtempDisposableSync,
+	realpathSync,
+	symlinkSync,
+} from "node:fs";
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
-import { createRequire, syncBuiltinESMExports } from "node:module";
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { after, mock, test as nodeTest } from "node:test";
+import { test } from "node:test";
 import { fileURLToPath, URL } from "node:url";
-import { isMainThread, parentPort, Worker } from "node:worker_threads";
 
 const target = "a".repeat(40);
 const later = "b".repeat(40);
@@ -95,149 +99,83 @@ const migrationRange = (config = stagingMigration) => [
 	{ path: configPath(target), text: config },
 ];
 
-const timers: typeof import("node:timers/promises") = createRequire(
-	import.meta.url,
-)("node:timers/promises");
-
-const productionScript = new URL(
-	"../.foreman/production-check.ts",
-	import.meta.url,
-);
-const test = isMainThread ? nodeTest : () => undefined;
-type Scenario = { replies: Reply[]; wait: string };
-let productionWorker: Worker | undefined;
-let invocation = 0;
-
-if (parentPort) {
-	const port = parentPort;
-	port.on("message", async (scenario: Scenario) => {
-		port.postMessage(await runProduction(scenario));
-	});
-} else {
-	after(async () => {
-		await productionWorker?.terminate();
-	});
-}
-
-async function production(replies: Reply[], wait = "0") {
-	productionWorker ??= new Worker(new URL(import.meta.url));
-	const worker = productionWorker;
-	// The CLI's mocked delays can keep its microtask queue busy past the deadline.
-	const signal = AbortSignal.timeout(5_000);
-	try {
-		const scenario: Scenario = { replies, wait };
-		worker.postMessage(scenario);
-		const [result]: Awaited<ReturnType<typeof runProduction>>[] = await once(
-			worker,
-			"message",
-			{ signal },
-		);
-		assert.ok(result);
-		return result;
-	} catch (error) {
-		productionWorker = undefined;
-		await worker.terminate();
-		if (signal.aborted)
-			throw new Error("Production check exceeded five seconds");
-		throw error;
-	}
-}
-
-function capture(stream: NodeJS.WriteStream, chunks: Buffer[]) {
-	mock.method(
-		stream,
-		"write",
-		(
-			chunk: string | Uint8Array,
-			encoding?: BufferEncoding | ((error?: Error | null) => void),
-			callback?: (error?: Error | null) => void,
-		) => {
-			chunks.push(
-				typeof chunk === "string"
-					? Buffer.from(
-							chunk,
-							typeof encoding === "string" ? encoding : undefined,
-						)
-					: Buffer.from(chunk),
-			);
-			const done = typeof encoding === "function" ? encoding : callback;
-			if (done) process.nextTick(done);
-			return true;
-		},
+function production(replies: Reply[], wait = "0", tempDirectory = tmpdir()) {
+	using checkout = mkdtempDisposableSync(
+		join(realpathSync(tempDirectory), "foreman-production-"),
 	);
-}
-
-async function runProduction({ replies, wait }: Scenario) {
-	const url = new URL(productionScript);
-	// Re-evaluate the CLI entry point and reuse Wrangler's module cache.
-	url.searchParams.set("case", String(++invocation));
-	const stdout: Buffer[] = [];
-	const stderr: Buffer[] = [];
-	const expected = [...replies];
-	const exited = Symbol("process.exit");
-	let unexpected: string | undefined;
-	let status: number | undefined;
-	let now = 0;
-
-	try {
-		capture(process.stdout, stdout);
-		capture(process.stderr, stderr);
-		mock.property(process, "argv", [
-			process.execPath,
-			url.pathname,
-			target,
-			wait,
-		]);
-		mock.method(process, "exit", (code: number) => {
-			status = code;
-			throw exited;
-		});
-		mock.method(performance, "now", () => now);
-		mock.method(timers, "setTimeout", async (ms: number) => {
-			now += ms;
-		});
+	const script = join(checkout.path, "production-check.mts");
+	copyFileSync(
+		new URL("../.foreman/production-check.ts", import.meta.url),
+		script,
+	);
+	const preload = `
+		import { createRequire, syncBuiltinESMExports } from "node:module";
+		const timers = createRequire(process.cwd() + "/test.js")("node:timers/promises");
+		let now = 0;
+		timers.setTimeout = async (ms) => { now += ms; };
 		syncBuiltinESMExports();
-		mock.method(globalThis, "fetch", async (request: unknown) => {
-			const next = expected[0];
-			if (
-				!next ||
-				request !==
-					`https://api.github.com/repos/DoctorCRE/doctorcre-engine${next.path}`
-			) {
-				unexpected = String(request);
-				throw new Error(`Unexpected request: ${unexpected}`);
+		Object.defineProperty(globalThis, "performance", { value: { now: () => now } });
+		const replies = ${JSON.stringify(replies)};
+		let unexpected = false;
+		globalThis.fetch = async (url) => {
+			const next = replies[0];
+			if (!next || url !== "https://api.github.com/repos/DoctorCRE/doctorcre-engine" + next.path) {
+				unexpected = true;
+				throw new Error("Unexpected request: " + url);
 			}
-			if (next.visibleAfterMs !== undefined && now < next.visibleAfterMs)
-				return Response.json({ workflow_runs: [] });
-			expected.shift();
+			if (now < next.visibleAfterMs) return Response.json({ workflow_runs: [] });
+			replies.shift();
 			if (next.offline) throw new TypeError("Network unavailable");
-			const init: ResponseInit = { status: next.status ?? 200 };
-			if (next.headers) init.headers = next.headers;
+			const init = { status: next.status ?? 200, headers: next.headers };
 			return next.text === undefined
 				? Response.json(next.body ?? null, init)
 				: new Response(next.text, init);
+		};
+		process.on("exit", () => {
+			if (unexpected || replies.length) process.exitCode = 99;
 		});
-		await import(url.href);
-	} catch (error) {
-		if (error !== exited) throw error;
-	} finally {
-		mock.reset();
-		syncBuiltinESMExports();
-	}
-	assert.equal(unexpected, undefined);
-	assert.deepEqual(expected, []);
-	assert.notEqual(status, undefined, "production check did not exit");
-	return {
-		status,
-		stdout: Buffer.concat(stdout).toString(),
-		stderr: Buffer.concat(stderr).toString(),
-	};
+	`;
+	const result = spawnSync(
+		"env",
+		[
+			"-i",
+			`PATH=${process.env.PATH ?? ""}`,
+			process.execPath,
+			"--permission",
+			`--allow-fs-read=${checkout.path}`,
+			"--import",
+			`data:text/javascript,${encodeURIComponent(preload)}`,
+			script,
+			target,
+			wait,
+		],
+		{
+			cwd: checkout.path,
+			encoding: "utf8",
+			timeout: 5_000,
+		},
+	);
+	if (result.error) throw result.error;
+	return result;
 }
 
-function assertForwardOnly(result: Awaited<ReturnType<typeof production>>) {
+function assertForwardOnly(result: ReturnType<typeof production>) {
 	assert.equal(result.status, 3, result.stdout + result.stderr);
 	assert.match(result.stderr, forwardOnly);
 }
+
+test("the isolated production check runs from a symlinked temp directory", () => {
+	using scratch = mkdtempDisposableSync(join(tmpdir(), "foreman-temp-"));
+	const symlink = join(scratch.path, "linked");
+	mkdirSync(join(scratch.path, "actual"));
+	symlinkSync("actual", symlink, "dir");
+	const result = production(
+		[{ path: list, body: deploys(run(target, 1, "success")) }],
+		"0",
+		symlink,
+	);
+	assert.equal(result.status, 0, result.stdout + result.stderr);
+});
 
 test("a stalled final TLS read exits within the wrapper grace", async () => {
 	const server = createServer();
@@ -259,7 +197,9 @@ test("a stalled final TLS read exits within the wrapper grace", async () => {
 		const child = spawn(process.execPath, [
 			"--import",
 			`data:text/javascript,${encodeURIComponent(preload)}`,
-			fileURLToPath(productionScript),
+			fileURLToPath(
+				new URL("../.foreman/production-check.ts", import.meta.url),
+			),
 			target,
 			"1",
 		]);
@@ -286,7 +226,7 @@ test("a stalled final TLS read exits within the wrapper grace", async () => {
 	}
 });
 
-test("Foreman cannot confirm deployment when GitHub rate-limits either request or the network fails", async () => {
+test("Foreman cannot confirm deployment when GitHub rate-limits either request or the network fails", () => {
 	const cases: { replies: Reply[]; diagnostic: RegExp }[] = [
 		{ replies: [{ path: list, status: 403 }], diagnostic: /403/ },
 		{
@@ -302,14 +242,14 @@ test("Foreman cannot confirm deployment when GitHub rate-limits either request o
 		},
 	];
 	for (const { replies, diagnostic } of cases) {
-		const result = await production(replies);
+		const result = production(replies);
 		assertForwardOnly(result);
 		assert.match(result.stderr, diagnostic);
 	}
 });
 
-test("transient GitHub failures are retried until a deploy succeeds", async () => {
-	const result = await production(
+test("transient GitHub failures are retried until a deploy succeeds", () => {
+	const result = production(
 		[
 			{ path: list, offline: true },
 			{ path: list, status: 503 },
@@ -320,8 +260,8 @@ test("transient GitHub failures are retried until a deploy succeeds", async () =
 	assert.equal(result.status, 0, result.stdout + result.stderr);
 });
 
-test("failed samples through the deadline leave deployment unconfirmed", async () => {
-	const result = await production(
+test("failed samples through the deadline leave deployment unconfirmed", () => {
+	const result = production(
 		[
 			{ path: list, offline: true },
 			{ path: list, body: { workflow_runs: "invalid" } },
@@ -332,8 +272,8 @@ test("failed samples through the deadline leave deployment unconfirmed", async (
 	assertForwardOnly(result);
 });
 
-test("a concluded failed deploy after an unusual comparison exits 1", async () => {
-	const result = await production(
+test("a concluded failed deploy after an unusual comparison exits 1", () => {
+	const result = production(
 		[
 			{ path: list, body: deploys(run(later, 1, "success")) },
 			{ path: compare(later), body: { status: "unknown" } },
@@ -345,8 +285,8 @@ test("a concluded failed deploy after an unusual comparison exits 1", async () =
 	assert.equal(result.status, 1, result.stdout + result.stderr);
 });
 
-test("a failed descendant leaves the target's successful deploy confirmed", async () => {
-	const result = await production([
+test("a failed descendant leaves the target's successful deploy confirmed", () => {
+	const result = production([
 		{
 			path: list,
 			body: deploys(run(later, 2, "failure"), run(target, 1, "success")),
@@ -357,8 +297,8 @@ test("a failed descendant leaves the target's successful deploy confirmed", asyn
 	assert.match(result.stdout, new RegExp(`passed for ${target}`, "u"));
 });
 
-test("a failed predecessor leaves a merge with no visible deploy unconfirmed", async () => {
-	const result = await production([
+test("a failed predecessor leaves a merge with no visible deploy unconfirmed", () => {
+	const result = production([
 		{ path: list, body: deploys(run(earlier, 1, "failure")) },
 		{ path: compare(earlier), body: { status: "behind" } },
 		successfulDeploys(deploys()),
@@ -366,8 +306,8 @@ test("a failed predecessor leaves a merge with no visible deploy unconfirmed", a
 	assertForwardOnly(result);
 });
 
-test("a failed deploy for the exact merge requests a revert", async () => {
-	const result = await production(
+test("a failed deploy for the exact merge requests a revert", () => {
+	const result = production(
 		[
 			{ path: list, body: deploys(run(earlier, 1, "failure")) },
 			{ path: compare(earlier), body: { status: "behind" } },
@@ -380,8 +320,8 @@ test("a failed deploy for the exact merge requests a revert", async () => {
 	assert.ok(result.stderr.includes(target));
 });
 
-test("a cancelled ordinary deploy halts without forward-only advice", async () => {
-	const result = await production([
+test("a cancelled ordinary deploy halts without forward-only advice", () => {
+	const result = production([
 		{
 			path: list,
 			body: deploys(run(target, 2, "cancelled"), run(earlier, 1, "success")),
@@ -392,7 +332,7 @@ test("a cancelled ordinary deploy halts without forward-only advice", async () =
 	assert.doesNotMatch(result.stderr, forwardOnly);
 });
 
-test("a failed or timed-out direct deploy calls for forward-only recovery", async () => {
+test("a failed or timed-out direct deploy calls for forward-only recovery", () => {
 	const productionMigration =
 		'{ "migrations": [{ "tag": "v1", "new_sqlite_classes": ["LiveChannel"] }], "env": { "staging": { "migrations": [] } } }';
 	for (const [conclusion, config] of [
@@ -400,7 +340,7 @@ test("a failed or timed-out direct deploy calls for forward-only recovery", asyn
 		["timed_out", stagingMigration],
 	] as const) {
 		const failedAttempt = { ...run(later, 2, conclusion), run_attempt: 2 };
-		const result = await production([
+		const result = production([
 			{ path: list, body: deploys(failedAttempt) },
 			{ path: compare(later), body: { status: "ahead" } },
 			...migrationRange(config),
@@ -409,8 +349,8 @@ test("a failed or timed-out direct deploy calls for forward-only recovery", asyn
 	}
 });
 
-test("the target's failed direct deploy calls for forward-only recovery after a descendant fails", async () => {
-	const result = await production([
+test("the target's failed direct deploy calls for forward-only recovery after a descendant fails", () => {
+	const result = production([
 		{
 			path: list,
 			body: deploys(run(later, 2, "failure"), run(target, 1, "failure")),
@@ -421,8 +361,8 @@ test("the target's failed direct deploy calls for forward-only recovery after a 
 	assertForwardOnly(result);
 });
 
-test("a descendant can apply a migration after the target stops in setup", async () => {
-	const result = await production([
+test("a descendant can apply a migration after the target stops in setup", () => {
+	const result = production([
 		{
 			path: list,
 			body: deploys(
@@ -438,8 +378,8 @@ test("a descendant can apply a migration after the target stops in setup", async
 	assertForwardOnly(result);
 });
 
-test("a retry that stops in setup can follow an attempt that applied a migration", async () => {
-	const result = await production([
+test("a retry that stops in setup can follow an attempt that applied a migration", () => {
+	const result = production([
 		{
 			path: list,
 			body: deploys(
@@ -452,8 +392,8 @@ test("a retry that stops in setup can follow an attempt that applied a migration
 	assertForwardOnly(result);
 });
 
-test("a cancelled descendant leaves a failed migration forward only", async () => {
-	const result = await production([
+test("a cancelled descendant leaves a failed migration forward only", () => {
+	const result = production([
 		{
 			path: list,
 			body: deploys(
@@ -467,8 +407,8 @@ test("a cancelled descendant leaves a failed migration forward only", async () =
 	assertForwardOnly(result);
 });
 
-test("a migration in an intermediate commit blocks a revert after the target removes it", async () => {
-	const result = await production([
+test("a migration in an intermediate commit blocks a revert after the target removes it", () => {
+	const result = production([
 		{ path: list, body: deploys(run(target, 2, "failure")) },
 		...baselineAndRange(middle, target),
 		{ path: configPath(target), text: unchangedConfig },
@@ -477,8 +417,8 @@ test("a migration in an intermediate commit blocks a revert after the target rem
 	assertForwardOnly(result);
 });
 
-test("a restarted success on a later results page sets the migration baseline", async () => {
-	const result = await production([
+test("a restarted success on a later results page sets the migration baseline", () => {
+	const result = production([
 		{ path: list, body: deploys(run(target, 4, "failure")) },
 		successfulDeploys(deploys(run(middle, 2, "success")), 1, true),
 		successfulDeploys(
@@ -495,7 +435,7 @@ test("a restarted success on a later results page sets the migration baseline", 
 	assert.equal(result.status, 1, result.stdout + result.stderr);
 });
 
-test("a missing baseline or unreadable config blocks a revert", async () => {
+test("a missing baseline or unreadable config blocks a revert", () => {
 	const cases: Reply[][] = [
 		[successfulDeploys(deploys())],
 		[...baselineAndRange(target), { path: configPath(target), status: 404 }],
@@ -503,18 +443,60 @@ test("a missing baseline or unreadable config blocks a revert", async () => {
 			...baselineAndRange(target),
 			{ path: configPath(target), text: "{ broken" },
 		],
+		[
+			...baselineAndRange(target),
+			{ path: configPath(target), text: '{ "migrations": [/* empty */,] }' },
+		],
 	];
 	for (const replies of cases)
 		assertForwardOnly(
-			await production([
+			production([
 				{ path: list, body: deploys(run(target, 2, "failure")) },
 				...replies,
 			]),
 		);
 });
 
-test("an incomplete commit range blocks a revert", async () => {
-	const result = await production([
+for (const [name, config, expectedExit] of [
+	["malformed migration list", '{"__proto__":{"migrations":{}}}', 3],
+	[
+		"empty migration lists",
+		'{"migrations":[],"env":{"staging":{"migrations":[]}}}',
+		1,
+	],
+	[
+		"migration under __proto__",
+		'{"__proto__":{"migrations":[{"tag":"v1","new_sqlite_classes":["LiveChannel"]}]}}',
+		3,
+	],
+] as const) {
+	test(`a failed deploy with ${name} exits ${expectedExit}`, () => {
+		const result = production([
+			{ path: list, body: deploys(run(target, 2, "failure")) },
+			...migrationRange(config),
+		]);
+		assert.equal(result.status, expectedExit, result.stdout + result.stderr);
+		if (expectedExit === 3) assert.match(result.stderr, forwardOnly);
+		else assert.doesNotMatch(result.stderr, forwardOnly);
+	});
+}
+
+test("JSONC syntax inside migration strings is preserved", () => {
+	const baseline = '{ "migrations": [{ "tag": "v1 // old,]" }] }';
+	const changed = '{ "migrations": [{ "tag": "v1 // new,]" }, /* tagged */] }';
+	assertForwardOnly(
+		production([
+			{ path: list, body: deploys(run(target, 2, "failure")) },
+			successfulDeploys(deploys(run(earlier, 1, "success"))),
+			comparedRange(target),
+			{ path: configPath(earlier), text: baseline },
+			{ path: configPath(target), text: changed },
+		]),
+	);
+});
+
+test("an incomplete commit range blocks a revert", () => {
+	const result = production([
 		{ path: list, body: deploys(run(target, 2, "failure")) },
 		successfulDeploys(deploys(run(earlier, 1, "success"))),
 		{
@@ -525,20 +507,20 @@ test("an incomplete commit range blocks a revert", async () => {
 	assertForwardOnly(result);
 });
 
-test("an unavailable comparison leaves a failed deploy unconfirmed", async () => {
-	const result = await production([
+test("an unavailable comparison leaves a failed deploy unconfirmed", () => {
+	const result = production([
 		{ path: list, body: deploys(run(later, 2, "failure")) },
 		{ path: compare(later), status: 404 },
 	]);
 	assertForwardOnly(result);
 });
 
-test("a restarted older workflow can put an older commit back in production", async () => {
+test("a restarted older workflow can put an older commit back in production", () => {
 	const restarted = {
 		...run(earlier, 3, "success"),
 		created_at: new Date(0).toISOString(),
 	};
-	const result = await production([
+	const result = production([
 		{ path: list, body: deploys(run(target, 2, "success"), restarted) },
 		{ path: compare(earlier), body: { status: "behind" } },
 		successfulDeploys(deploys(restarted, run(target, 2, "success"))),
@@ -550,8 +532,8 @@ test("a restarted older workflow can put an older commit back in production", as
 	assert.doesNotMatch(result.stderr, forwardOnly);
 });
 
-test("a successful merge deploy confirms while a descendant is queued", async () => {
-	const result = await production([
+test("a successful merge deploy confirms while a descendant is queued", () => {
+	const result = production([
 		{
 			path: list,
 			body: deploys(run(later, 2, null, "queued"), run(target, 1, "success")),
@@ -560,8 +542,8 @@ test("a successful merge deploy confirms while a descendant is queued", async ()
 	assert.equal(result.status, 0, result.stdout + result.stderr);
 });
 
-test("an unavailable queued deploy comparison leaves an older failure unconfirmed", async () => {
-	const result = await production([
+test("an unavailable queued deploy comparison leaves an older failure unconfirmed", () => {
+	const result = production([
 		{
 			path: list,
 			body: deploys(run(later, 2, null, "queued"), run(target, 1, "failure")),
@@ -572,8 +554,8 @@ test("an unavailable queued deploy comparison leaves an older failure unconfirme
 	assert.match(result.stderr, /404/);
 });
 
-test("a successful descendant confirms while another deploy is queued", async () => {
-	const result = await production([
+test("a successful descendant confirms while another deploy is queued", () => {
+	const result = production([
 		{
 			path: list,
 			body: deploys(
@@ -586,12 +568,12 @@ test("a successful descendant confirms while another deploy is queued", async ()
 	assert.equal(result.status, 0, result.stdout + result.stderr);
 });
 
-test("invalid arguments leave deployment unconfirmed", async () => {
-	assertForwardOnly(await production([], "invalid"));
+test("invalid arguments leave deployment unconfirmed", () => {
+	assertForwardOnly(production([], "invalid"));
 });
 
-test("a successful merge deploy that appears just before the deadline confirms", async () => {
-	const result = await production(
+test("a successful merge deploy that appears just before the deadline confirms", () => {
+	const result = production(
 		[
 			{
 				path: list,
@@ -615,7 +597,7 @@ test("Foreman's contract allows two deploys and leaves time for the check to exi
 	)?.[1];
 	const timeout = productionCheck?.match(/timeout_seconds: (\d+)/u)?.[1];
 	assert.ok(wait && timeout);
-	const result = await production(
+	const result = production(
 		[
 			{
 				path: list,
@@ -629,10 +611,10 @@ test("Foreman's contract allows two deploys and leaves time for the check to exi
 	assert.ok(Number(timeout) >= Number(wait) + 5);
 });
 
-test("a later success can supersede a cancelled deploy", async () => {
+test("a later success can supersede a cancelled deploy", () => {
 	const cancelled = run(target, 2, "cancelled");
 	const olderSuccess = run(target, 1, "success");
-	const result = await production(
+	const result = production(
 		[
 			{ path: list, body: deploys(cancelled, olderSuccess) },
 			{
