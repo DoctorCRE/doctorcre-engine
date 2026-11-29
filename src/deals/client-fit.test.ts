@@ -20,7 +20,7 @@ before(async () => {
 			values ('${id(2)}', 'org', 'Example Clinic', 'IL', '${id(1)}', '${id(1)}');
 		insert into public.client_status (slug, label) values ('engaged', 'Engaged') on conflict do nothing;
 		insert into public.client (id, party_id, status, vertical, created_by, updated_by)
-			values ('${id(3)}', '${id(2)}', 'engaged', 'Example Dental', '${id(1)}', '${id(1)}');
+			values ('${id(3)}', '${id(2)}', 'engaged', 'Dental', '${id(1)}', '${id(1)}');
 		insert into public.deal (name, client_id, deal_type, phase, outcome, closed_on, city, owner, created_by, updated_by)
 			select 'Example Copied Win ' || n, '${id(3)}', 'lease', 'closed', 'won',
 				case when n <= 5 then date '2024-06-01' end,
@@ -148,7 +148,7 @@ test("Client Fit keeps the five copied groups and counts the newly recorded wins
 		await response.json(),
 		fit([
 			...copied.map(({ id, name, city }) =>
-				profile(["Example Dental", city, "IL"], id, name, "2024-06-01"),
+				profile(["Dental", city, "IL"], id, name, "2024-06-01"),
 			),
 			newWin,
 			profile(

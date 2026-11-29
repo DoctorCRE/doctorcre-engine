@@ -1,4 +1,5 @@
 import { type Kysely, type RawBuilder, sql, type Transaction } from "kysely";
+import { Refusal } from "../answer.ts";
 import type { DB } from "../database.d.ts";
 import { isOpenBoardDeal, selectNextDeals } from "../deals/next-board.ts";
 import { failureKind } from "../failure.ts";
@@ -475,9 +476,13 @@ const nextClients = (db: Transaction<NextDB>) =>
 		)
 		.leftJoin("role as account_type", "account_type.slug", "account.role")
 		.leftJoin("client_vertical as v", "v.party_id", "client.party_id")
+		.leftJoin("practice_type as pt", "pt.label", "v.vertical")
 		.leftJoin("party as owner", "owner.id", "client.owner_user_id");
 
 type NextClients = ReturnType<typeof nextClients>;
+const practiceTypeTile = sql<
+	string | null
+>`case when pt.healthcare is false then 'Other' else pt.label end`;
 
 const nextClientRows = (
 	db: Transaction<NextDB>,
@@ -562,10 +567,10 @@ function matchingNextClients(
 	if (pipeline !== "any")
 		clients = clients.where(nextPipeline, "is", PIPELINE[pipeline]);
 	const { practice_type, national_account } = query;
-	if (practice_type === "") clients = clients.where("v.vertical", "is", null);
+	if (practice_type === "") clients = clients.where("pt.label", "is", null);
 	else if (practice_type !== undefined)
 		clients = clients.where(
-			sql`lower(v.vertical)`,
+			sql`lower(${practiceTypeTile})`,
 			"=",
 			practice_type.toLowerCase(),
 		);
@@ -601,18 +606,13 @@ const tile = ({ total, open_deal, past_client }: Mix) => ({
 	no_deal_yet: total - open_deal - past_client,
 });
 
-// Practice types are free text, so spellings that differ only in case share a tile.
 async function readTiles(db: Transaction<NextDB>, clients: NextClients) {
 	const types = await clients
-		.select([
-			sql<string | null>`mode() within group (order by v.vertical)`.as(
-				"practice_type",
-			),
-			...mix,
-		])
-		.groupBy(sql`lower(v.vertical)`)
+		.select([practiceTypeTile.as("practice_type"), ...mix])
+		.groupBy(practiceTypeTile)
+		.orderBy(sql`(${practiceTypeTile} = 'Other') asc nulls first`)
 		.orderBy("total", "desc")
-		.orderBy(sql`lower(v.vertical)`)
+		.orderBy(sql`lower(${practiceTypeTile})`)
 		.execute();
 	const accounts = await clients
 		.innerJoin(
@@ -643,12 +643,33 @@ async function readTiles(db: Transaction<NextDB>, clients: NextClients) {
 	};
 }
 
+export async function readPracticeTypes(db: Transaction<NextDB>) {
+	return {
+		practice_types: await db
+			.selectFrom("practice_type")
+			.select(["slug", "label", "healthcare"])
+			.orderBy("label")
+			.execute(),
+	};
+}
+
 export async function readNextClientList(
 	db: Transaction<NextDB>,
 	viewer: string,
 	query: ClientQuery,
 	stamp: Stamp,
 ) {
+	if (query.practice_type) {
+		const listed = await db
+			.selectFrom("practice_type")
+			.select("slug")
+			.where(sql`lower(label)`, "=", query.practice_type.toLowerCase())
+			.executeTakeFirst();
+		if (!listed)
+			return new Refusal(400, "invalid_field_value", {
+				fields: ["practice_type"],
+			});
+	}
 	const viewerId =
 		(await nextPartnerId(db, viewer).executeTakeFirst())?.id ?? null;
 	if (query.scope === "mine" && viewerId === null)

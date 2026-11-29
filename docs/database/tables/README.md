@@ -161,6 +161,7 @@
 | [next.post_media](next.post_media.md)                                                       | 10      |         | BASE TABLE |
 | [next.post_review](next.post_review.md)                                                     | 7       |         | BASE TABLE |
 | [next.post_text](next.post_text.md)                                                         | 8       |         | BASE TABLE |
+| [next.practice_type](next.practice_type.md)                                                 | 3       |         | BASE TABLE |
 | [next.property](next.property.md)                                                           | 15      |         | BASE TABLE |
 | [next.property_territory](next.property_territory.md)                                       | 2       |         | VIEW       |
 | [next.proposal](next.proposal.md)                                                           | 44      |         | BASE TABLE |
@@ -212,6 +213,7 @@
 | next.commission_adds_up                       | trigger       |                                                                                                                                                              | FUNCTION |
 | next.commission_ladder_holds                  | trigger       |                                                                                                                                                              | FUNCTION |
 | next.confirm_lead_client_link                 | trigger       |                                                                                                                                                              | FUNCTION |
+| next.copied_practice_type                     | text          | raw text                                                                                                                                                     | FUNCTION |
 | next.critical_date_transition                 | trigger       |                                                                                                                                                              | FUNCTION |
 | next.date_dist                                | int4          | date, date                                                                                                                                                   | FUNCTION |
 | next.deal_filing_reason                       | text          | email_id uuid, selected_deal_id uuid                                                                                                                         | FUNCTION |

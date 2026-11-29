@@ -106,10 +106,12 @@ config:
 ---
 flowchart LR
   center["Client vertical"]
-  n0["Relationships (area)"]
+  n0["Practice type"]
   center --- n0
-  n1["Users and jobs (area)"]
+  n1["Relationships (area)"]
   center --- n1
+  n2["Users and jobs (area)"]
+  center --- n2
 ```
 
 ### National account
@@ -150,6 +152,21 @@ flowchart LR
   center --- n1
 ```
 
+### Practice type
+
+```mermaid
+---
+config:
+  layout: elk
+  flowchart:
+    htmlLabels: false
+---
+flowchart LR
+  center["Practice type"]
+  n0["Client vertical"]
+  center --- n0
+```
+
 ## Foreign keys
 
 | From table and columns                                                                    | To table and columns                                      |
@@ -180,6 +197,7 @@ flowchart LR
 | [client_vertical](next.client_vertical.md) (`changed_for_user_id`)                        | [app_user](next.app_user.md) (`id`)                       |
 | [client_vertical](next.client_vertical.md) (`changed_by_job`)                             | [job](next.job.md) (`slug`)                               |
 | [client_vertical](next.client_vertical.md) (`party_id`, `role`)                           | [party_role](next.party_role.md) (`party_id`, `role`)     |
+| [client_vertical](next.client_vertical.md) (`vertical`)                                   | [practice_type](next.practice_type.md) (`label`)          |
 | [national_account](next.national_account.md) (`changed_by_user_id`)                       | [app_user](next.app_user.md) (`id`)                       |
 | [national_account](next.national_account.md) (`changed_for_user_id`)                      | [app_user](next.app_user.md) (`id`)                       |
 | [national_account](next.national_account.md) (`changed_by_job`)                           | [job](next.job.md) (`slug`)                               |
@@ -208,3 +226,4 @@ Numbers count foreign keys between the two areas.
 - [Client vertical](next.client_vertical.md)
 - [National account](next.national_account.md)
 - [National account owner](next.national_account_owner.md)
+- [Practice type](next.practice_type.md)

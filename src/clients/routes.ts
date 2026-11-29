@@ -1,4 +1,5 @@
 import { type Context, Hono } from "hono";
+import { Refusal, refuse } from "../answer.ts";
 import { nextPartnerRead } from "../next-connection.ts";
 import { type DatabaseEnv, type Reader, readSnapshot } from "../reader.ts";
 import { isOneOf } from "../request-shape.ts";
@@ -28,6 +29,7 @@ import {
 	readClientList,
 	readNextClient,
 	readNextClientList,
+	readPracticeTypes,
 	refusalOf,
 	type Stamp,
 } from "./read.ts";
@@ -158,7 +160,7 @@ function listQuery<D extends Dataset, Sort extends string>(
 	};
 }
 
-// Free text, like the territory; an empty value asks for clients with none.
+// An empty value asks for clients with no practice type.
 function practiceType(params: URLSearchParams) {
 	const given = params.get("practice_type");
 	if (given === null) return {};
@@ -242,13 +244,15 @@ async function answer(
 		if (!isOneOf(PARTNERS, viewer))
 			throw new BusinessRefusal({ error: "AUTHORIZATION_REFUSED" });
 		const stamp = stampOf(c);
-		return c.json(
+		const result =
 			typeof read === "function"
 				? await readSnapshot(database.connectionString, (db) => read(db, stamp))
 				: await nextPartnerRead(database.connectionString, viewer, (db) =>
 						read.next(db, stamp),
-					),
-		);
+					);
+		return result instanceof Refusal
+			? refuse(c, result, stamp.correlationId)
+			: c.json(result);
 	} catch (error) {
 		const refusal = refusalOf(error);
 		return c.json(refusal.body, refusal.status);
@@ -256,6 +260,13 @@ async function answer(
 }
 
 export const directory = new Hono<DirectoryEnv>();
+
+directory.get("/clients/practice-types", (c) =>
+	answer(c, (params, viewer) => {
+		checkFields(params, [], viewer);
+		return { next: readPracticeTypes };
+	}),
+);
 
 directory.get("/clients", (c) =>
 	answer(c, (params, viewer) => {

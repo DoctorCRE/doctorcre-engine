@@ -177,10 +177,73 @@ create table party_role (
 	constraint party_role_capabilities_on_vendor check (role = 'vendor' or num_nonnulls(offers, seeking) = 0)
 );
 
+create table practice_type (
+	slug text primary key,
+	label text not null unique check (label = regexp_replace(label, '^\s+|\s+$', '', 'g') and label ~ '\S'),
+	healthcare boolean not null
+);
+
+create unique index practice_type_label_casefold on practice_type (lower(label));
+
+insert into practice_type (slug, label, healthcare) values
+	('behavioral_health', 'Behavioral health', true),
+	('cardiology', 'Cardiology', true),
+	('chiropractic', 'Chiropractic', true),
+	('dental', 'Dental', true),
+	('dermatology', 'Dermatology', true),
+	('healthcare', 'Healthcare', true),
+	('nephrology', 'Nephrology', true),
+	('occupational_therapy', 'Occupational therapy', true),
+	('optometry', 'Optometry', true),
+	('oral_surgery', 'Oral surgery', true),
+	('orthodontics', 'Orthodontics', true),
+	('other', 'Other', false),
+	('physical_therapy', 'Physical therapy', true),
+	('primary_care', 'Primary care', true),
+	('urgent_care', 'Urgent care', true),
+	('veterinary', 'Veterinary', true),
+	('wound_care', 'Wound care', true);
+
+create function copied_practice_type(raw text) returns text
+language sql stable strict
+begin atomic
+	with normalized as (
+		select lower(regexp_replace(regexp_replace(raw, '^\s+|\s+$', '', 'g'), '\s+', ' ', 'g')) as name
+	), mapped as (
+		select case
+			when name in ('dentistry', 'dental (subtype tbd)', 'dental — endodontics',
+				'general dentist', 'general dentistry', 'pediatric dentistry') then 'dental'
+			when name = 'chiro' then 'chiropractic'
+			when name = 'cosmetic dermatology' then 'dermatology'
+			when name in ('direct primary care (family medicine)', 'family medicine') then 'primary care'
+			when name = 'interventional cardiology' then 'cardiology'
+			when name = 'mental health / counseling' then 'behavioral health'
+			when name = 'mobile wound care' then 'wound care'
+			when name = 'ortho' then 'orthodontics'
+			when name = 'phys therapy' then 'physical therapy'
+			when name = 'vet' then 'veterinary'
+			when name = 'medical' then 'healthcare'
+			when name in ('banking', 'fitness', 'special needs daycare', 'music education',
+				'industrial / wholesale distribution') then 'other'
+			-- Hash the exact normalized aliases that include private notes.
+			else case sha256(convert_to(name, 'UTF8'))
+				when '\x31337aefaf84c276aff0621de72174afa31ffa89493f3d5a85d9b2697af36b2f'::bytea then 'dental'
+				when '\x5ecc7438d0768f31094f2167cf386929fb59b5fc7ca871434c606e1083f516f6'::bytea then 'healthcare'
+				else nullif(name, 'other')
+			end
+		end as name
+		from normalized
+	)
+	select p.label from mapped join practice_type p on lower(p.label) = mapped.name;
+end;
+
+revoke execute on function copied_practice_type(text) from public;
+
 create table client_vertical (
 	party_id uuid primary key,
 	role text not null default 'client' check (role = 'client'),
 	vertical text not null check (vertical = regexp_replace(vertical, '^\s+|\s+$', '', 'g') and vertical ~ '\S'),
+	constraint client_vertical_listed_type foreign key (vertical) references practice_type (label),
 	subtype text check (subtype = regexp_replace(subtype, '^\s+|\s+$', '', 'g') and subtype ~ '\S'),
 	created_at timestamptz not null default now(),
 	foreign key (party_id, role) references party_role on update cascade
@@ -4253,7 +4316,7 @@ do $$ begin
 		grant select, insert on all tables in schema %1$I to engine', current_schema());
 end $$;
 -- Which metrics and formats a platform offers, and the relationship levels, are schema decisions.
-revoke insert on platform_metric, platform_format, relationship_level from engine;
+revoke insert on platform_metric, platform_format, relationship_level, practice_type from engine;
 -- Only the owner adds a user or a job, because every change is signed with one.
 revoke insert on app_user, job from engine;
 revoke insert on lead_source_sender from engine;

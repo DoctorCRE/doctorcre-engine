@@ -39,6 +39,7 @@ viewpoints:
       - next.client_vertical
       - next.national_account
       - next.national_account_owner
+      - next.practice_type
   - id: vendors-territories
     name: Vendors and territories
     desc: Tables in this area and their foreign keys, including links to other areas.

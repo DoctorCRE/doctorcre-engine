@@ -129,6 +129,7 @@ async function refuseUnknown(
 	tx: Transaction<DB>,
 	request: {
 		client_type?: string | null | undefined;
+		vertical?: string | null | undefined;
 		how_found?: string | null | undefined;
 		stage?: string | null | undefined;
 		categories?: string[] | null | undefined;
@@ -138,6 +139,8 @@ async function refuseUnknown(
 		select field from (values
 			('client_type', ${request.client_type ?? null}::text is null
 				or exists (select from client_type where slug = ${request.client_type ?? null})),
+			('vertical', ${request.vertical ?? null}::text is null
+				or exists (select from practice_type where label = ${request.vertical ?? null})),
 			-- Not recorded marks a copied record a partner has yet to ask about, so a partner never sends it.
 			('how_found', ${request.how_found ?? null}::text is null
 				or ${request.how_found ?? null} <> 'not_recorded'
@@ -243,7 +246,7 @@ async function addClient(tx: Transaction<DB>, request: NewClient) {
 		throw new SaveRefusal(
 			new Refusal(400, "missing_required", { fields: ["how_found"] }),
 		);
-	await refuseUnknown(tx, request);
+	await refuseUnknown(tx, { ...request, vertical: practice.vertical });
 	if (request.how_found)
 		await tx
 			.updateTable("party")
@@ -363,7 +366,7 @@ async function editClient(
 				? current.subtype
 				: null,
 	);
-	await refuseUnknown(tx, to);
+	await refuseUnknown(tx, { ...to, vertical: practice.vertical });
 	if (to.how_found)
 		await tx
 			.updateTable("party")

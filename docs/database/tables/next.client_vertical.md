@@ -2,17 +2,17 @@
 
 ## Columns
 
-| Name                | Type                     | Default        | Nullable | Children | Parents                               | Comment |
-| ------------------- | ------------------------ | -------------- | -------- | -------- | ------------------------------------- | ------- |
-| changed_at          | timestamp with time zone |                | false    |          |                                       |         |
-| changed_by_job      | text                     |                | true     |          | [next.job](next.job.md)               |         |
-| changed_by_user_id  | uuid                     |                | true     |          | [next.app_user](next.app_user.md)     |         |
-| changed_for_user_id | uuid                     |                | true     |          | [next.app_user](next.app_user.md)     |         |
-| created_at          | timestamp with time zone | now()          | false    |          |                                       |         |
-| party_id            | uuid                     |                | false    |          | [next.party_role](next.party_role.md) |         |
-| role                | text                     | 'client'::text | false    |          | [next.party_role](next.party_role.md) |         |
-| subtype             | text                     |                | true     |          |                                       |         |
-| vertical            | text                     |                | false    |          |                                       |         |
+| Name                | Type                     | Default        | Nullable | Children | Parents                                     | Comment |
+| ------------------- | ------------------------ | -------------- | -------- | -------- | ------------------------------------------- | ------- |
+| changed_at          | timestamp with time zone |                | false    |          |                                             |         |
+| changed_by_job      | text                     |                | true     |          | [next.job](next.job.md)                     |         |
+| changed_by_user_id  | uuid                     |                | true     |          | [next.app_user](next.app_user.md)           |         |
+| changed_for_user_id | uuid                     |                | true     |          | [next.app_user](next.app_user.md)           |         |
+| created_at          | timestamp with time zone | now()          | false    |          |                                             |         |
+| party_id            | uuid                     |                | false    |          | [next.party_role](next.party_role.md)       |         |
+| role                | text                     | 'client'::text | false    |          | [next.party_role](next.party_role.md)       |         |
+| subtype             | text                     |                | true     |          |                                             |         |
+| vertical            | text                     |                | false    |          | [next.practice_type](next.practice_type.md) |         |
 
 ## Viewpoints
 
@@ -30,6 +30,7 @@
 | client_vertical_changed_by_user_id_fkey    | FOREIGN KEY | FOREIGN KEY (changed_by_user_id) REFERENCES app_user(id)                                                                             |
 | client_vertical_changed_for_user_id_fkey   | FOREIGN KEY | FOREIGN KEY (changed_for_user_id) REFERENCES app_user(id)                                                                            |
 | client_vertical_created_at_not_null        | n           | NOT NULL created_at                                                                                                                  |
+| client_vertical_listed_type                | FOREIGN KEY | FOREIGN KEY (vertical) REFERENCES practice_type(label)                                                                               |
 | client_vertical_party_id_not_null          | n           | NOT NULL party_id                                                                                                                    |
 | client_vertical_party_id_role_fkey         | FOREIGN KEY | FOREIGN KEY (party_id, role) REFERENCES party_role(party_id, role) ON UPDATE CASCADE                                                 |
 | client_vertical_pkey                       | PRIMARY KEY | PRIMARY KEY (party_id)                                                                                                               |
