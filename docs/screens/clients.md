@@ -29,6 +29,7 @@ The owner approved this design on 2026-11-25. Check each line on a signed-in app
 
 - [ ] Clicking a row opens the client's card beside the table. The table stays, so the next client is one click away. The x closes the card. On a phone the card opens full screen.
 - [ ] Under **Deals**, each of the client's deals has its own diagram, open deals first. A client with no deals has no Deals section. The deal's name above a diagram opens the deal.
+- [ ] See and edit the client's practice type and stage on the card. **Client workflow** saves a value for matching deals or drafts a client-scoped to-do. A new to-do goes last in the selected phase. Adding the same to-do for another client reuses its position.
 - [ ] The card uses the glossary’s How found labels, including Not recorded. It shows clean North American phone numbers as `(202) 555-0100` and preserves other numbers and extensions. The card labels the owner.
 - [ ] Notes expand with More when there is more to read. The view omits file citations. Details opens the record reference. An old record code in a note, such as `C-013`, reads as that record's name and opens it; one that matches no record reads "an old record".
 - [ ] Recent activity starts with the newest few entries and expands with Show all. Each entry uses plain words without email addresses. An old record code such as `C-013` reads as that record's name. A recorded deal opens from the entry, and a saved email can be read from the entry.
