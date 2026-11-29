@@ -226,5 +226,19 @@ test("a client-made introduction is visible on a linked deal and leaves vendor r
 		chosen: false,
 		removable: true,
 	});
-	assert.deepEqual(await relationships(), before);
+	const after = await relationships();
+	assert.deepEqual(after.counts, before.counts);
+	assert.deepEqual(after, {
+		...before,
+		client_brought_in: [
+			...before.client_brought_in,
+			{
+				introduction_id: linked?.introductions[0].id,
+				client: { party_id: doctor, name: "Example Reed" },
+				deal: { id: doctorDeal, name: "Example Reed Office", open: true },
+				introduced_on: "2026-01-07",
+				chosen: false,
+			},
+		],
+	});
 });
