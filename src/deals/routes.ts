@@ -15,6 +15,12 @@ import {
 } from "../ontology/open-deals.ts";
 import { type DatabaseEnv, readSnapshot } from "../reader.ts";
 import { isUuid } from "../uuid.ts";
+import {
+	activityFindQuery,
+	decodeActivityFindCursor,
+	readDealActivityMatches,
+	readDealActivityMatchSource,
+} from "./activity-find.ts";
 import { readBoard, WORKSPACES } from "./board.ts";
 import { readCalendarDates, readNextCalendarDates } from "./calendar.ts";
 import { readCaptureQueue } from "./capture-queue.ts";
@@ -31,6 +37,56 @@ import {
 import { lookupRefusal } from "./resolve.ts";
 
 export const dealSourceReads = new Hono<DatabaseEnv>()
+	.get("/deals/:deal/activity/find", async (c): Promise<Response> => {
+		const params = new URL(c.req.url).searchParams;
+		const refused = checkFields(params, ["query", "cursor"]);
+		if (refused) return refuse(c, refused);
+		const deal = c.req.param("deal");
+		if (!isUuid(deal)) return refuse(c, new Refusal(404, "not_found"));
+		const [text, ...moreQueries] = params.getAll("query");
+		if (text === undefined)
+			return refuse(
+				c,
+				new Refusal(400, "missing_required", { fields: ["query"] }),
+			);
+		const query = activityFindQuery.safeParse(text);
+		if (!query.success || moreQueries.length)
+			return refuse(
+				c,
+				new Refusal(400, "invalid_field_value", { fields: ["query"] }),
+			);
+		const [after, ...moreCursors] = params.getAll("cursor");
+		const cursor = after === undefined ? null : decodeActivityFindCursor(after);
+		if (after !== undefined && (!cursor || moreCursors.length))
+			return refuse(
+				c,
+				new Refusal(400, "invalid_field_value", { fields: ["cursor"] }),
+			);
+		return answerNextRead(
+			c,
+			"find",
+			async (db, userId) =>
+				(await readDealActivityMatches(db, userId, {
+					deal,
+					query: query.data,
+					cursor,
+				})) ?? new Refusal(404, "not_found"),
+		);
+	})
+	.get("/deals/:deal/activity/:activity", async (c): Promise<Response> => {
+		const refused = checkFields(new URL(c.req.url).searchParams, []);
+		if (refused) return refuse(c, refused);
+		const { deal, activity } = c.req.param();
+		if (!isUuid(deal) || !isUuid(activity))
+			return refuse(c, new Refusal(404, "not_found"));
+		return answerNextRead(
+			c,
+			"get-deal-room",
+			async (db, userId) =>
+				(await readDealActivityMatchSource(db, userId, { deal, activity })) ??
+				new Refusal(404, "not_found"),
+		);
+	})
 	.get("/deals/:deal/field-history/:field", async (c): Promise<Response> => {
 		const refused = checkFields(new URL(c.req.url).searchParams, []);
 		if (refused) return refuse(c, refused);

@@ -1636,6 +1636,14 @@ The response is `{ schema_version: "compare-terms.v1", market?, use_type?, as_of
 - With several deals, the read returns `{ kind: "ambiguous", candidates: [{ id, name }, ...] }`, ordered by deal name and ID. None receives credit.
 - With no deal link or no matching activity, the read returns `404 not_found`. A signed-out request returns `401`.
 
+### Find in deal Activity
+
+`GET /api/engine/deals/{deal_id}/activity/find?query=allowance` searches the selected deal's filed activities as the signed-in partner. It trims the query, accepts 1 to 120 characters, and treats the text literally, ignoring case. It searches the displayed message and earlier text of emails in that partner's mailbox, plus current note bodies and call summaries. The result includes up to 20 occurrences in `{ matches, next_cursor }`. Results run newest first with activity ID and field breaking ties. Matches within a field run in text order. Pass a non-null `next_cursor` as `cursor` with the same query for the next page.
+
+A hit carries `{ activity_id, kind, happened_at, excerpt, match: { field, occurrence, offset, length, revision } }`. The email's `activity_id` is also the ID the filed conversation read accepts. `kind` is `email`, `note` or `call`. `field` is `message`, `earlier_text` or `summary`. `occurrence` counts from one in that field. `offset` counts Unicode code points from zero and `length` uses the same unit. The excerpt is plain text with up to 60 code points of context on either side.
+
+`GET /api/engine/deals/{deal_id}/activity/{activity_id}` retrieves the exact current item, even outside the ordinary Activity history window. It applies the same filing and mailbox checks and returns `{ activity_id, kind, happened_at, fields: [{ field, text, revision }] }`. The app compares the matching field's revision with the hit before focusing the saved offset. If the field has gone or its revision differs, the app opens the current text and reports that the match changed. A missing or inaccessible item returns `404 not_found`. A valid search with zero matches returns `{ matches: [], next_cursor: null }`.
+
 ### Call recorder context
 
 `GET /api/engine/call-context` reads the new database for a signed-in partner. Pass 1 to 50 distinct deal UUIDs as repeated `deal_id` query fields. A missing list, invalid UUID, duplicate UUID (ignoring case), or oversized batch returns `400 invalid_field_value`.

@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { after, before, test } from "node:test";
 import { nextPartnerRead } from "../next-connection.ts";
 import { doorTest } from "../test-door.ts";
+import worker from "../worker.ts";
 import {
 	activityFindQuery,
 	decodeActivityFindCursor,
@@ -225,4 +226,81 @@ test("the query is trimmed and bounded before reaching the search", () => {
 	for (const query of ["  ", "x".repeat(121), "before\0after"]) {
 		assert.equal(activityFindQuery.safeParse(query).success, false);
 	}
+});
+
+test("signed-in Activity Find mounts the scoped results and exact source reads", async () => {
+	const findPath = `deals/${deal}/activity/find`;
+	const sourcePath = (activity: string) => `deals/${deal}/activity/${activity}`;
+	const joe = { user: "joe" };
+	const found = await request(joe, `${findPath}?query=paginated%20missing`, {});
+	assert.equal(found.status, 200);
+	assert.deepEqual(await found.json(), { matches: [], next_cursor: null });
+	const first = await find("allowance");
+	assert.ok(first?.next_cursor);
+	const following = await request(
+		joe,
+		`${findPath}?query=allowance&cursor=${first.next_cursor}`,
+		{},
+	);
+	assert.equal(following.status, 200);
+	assert.deepEqual(
+		await following.json(),
+		await find("allowance", first.next_cursor),
+	);
+	const exact = await request(joe, sourcePath(older), {});
+	assert.equal(exact.status, 200);
+	assert.deepEqual(await exact.json(), await open(older));
+	for (const activity of [foreign, elsewhere, "invalid-id"]) {
+		const response = await request(joe, sourcePath(activity), {});
+		assert.equal(response.status, 404);
+		assert.partialDeepStrictEqual(await response.json(), {
+			error: "not_found",
+		});
+	}
+	assert.equal(
+		(await request(joe, findPath, { headers: { Cookie: "" } })).status,
+		401,
+	);
+});
+
+test("the Activity Find door refuses missing, repeated, overlong and invalid pagination arguments", async () => {
+	for (const [query, field, error] of [
+		["", "query", "missing_required"],
+		["?query=%20", "query", "invalid_field_value"],
+		["?query=one&query=two", "query", "invalid_field_value"],
+		[`?query=${"x".repeat(121)}`, "query", "invalid_field_value"],
+		["?query=one&cursor=invalid", "cursor", "invalid_field_value"],
+		["?query=one&cursor=&cursor=invalid", "cursor", "invalid_field_value"],
+	] as const) {
+		const response = await request(
+			{ user: "joe" },
+			`deals/${deal}/activity/find${query}`,
+			{},
+		);
+		assert.equal(response.status, 400);
+		assert.partialDeepStrictEqual(await response.json(), {
+			error,
+			fields: [field],
+		});
+	}
+});
+
+test("an unavailable search answers with a refusal rather than empty matches", async () => {
+	const response = await worker.request(
+		`https://engine.example.test/api/engine/deals/${deal}/activity/find?query=allowance`,
+		{ headers: { Cookie: "__Host-dealroom_session=example" } },
+		{
+			CARR: {
+				fetch: async () =>
+					Response.json({
+						actor: { slug: "joe", display: "Joe" },
+						csrf_token: "example",
+					}),
+			},
+		},
+	);
+	assert.equal(response.status, 503);
+	assert.partialDeepStrictEqual(await response.json(), {
+		error: "unhandled_verb_failure",
+	});
 });
