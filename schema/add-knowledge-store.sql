@@ -257,11 +257,17 @@ declare
 	prior_date date;
 begin
 	select kind into item_kind from knowledge_item where id = new.item_id;
-	if (item_kind in ('doctrine', 'playbook', 'lesson') or new.status = 'retired') and new.notes is null then
+	if (item_kind in ('doctrine', 'playbook', 'lesson', 'company_rule', 'procedure', 'rubric')
+		or new.status = 'retired') and new.notes is null then
 		raise exception 'Knowledge revision needs notes' using errcode = 'check_violation';
 	end if;
+	if item_kind = 'company_rule' and new.status in ('proposed', 'approved') and not exists (
+		select from knowledge_scope where (item_id, version) = (new.item_id, new.version)
+	) then
+		raise exception 'Company rule needs a scope' using errcode = 'check_violation';
+	end if;
 	if new.status in ('approved', 'retired') then
-		if item_kind not in ('doctrine', 'playbook', 'workflow', 'rule_of_thumb', 'market_observation', 'lender_term') then
+		if item_kind = 'lesson' then
 			raise exception 'Knowledge kind cannot be approved' using errcode = 'check_violation';
 		end if;
 		if not exists (select from knowledge_revision_topic where (item_id, version) = (new.item_id, new.version)) then

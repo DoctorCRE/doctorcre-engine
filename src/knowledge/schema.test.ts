@@ -1283,3 +1283,65 @@ test("a due deal requires market coverage at commit and can add its county in th
 		);
 		await actor.query("commit");
 	}));
+
+test("business judgment stays in history until a sourced procedure is approved", () =>
+	asPartner(async (actor) => {
+		const procedure = await createItem(actor, "procedure");
+		const lesson = await createItem(actor, "lesson");
+		const rule = await createItem(actor, "company_rule");
+		const note = "Example judgment";
+		await draft(actor, { item: procedure, version: 1, title: note });
+		await draft(actor, { item: lesson, version: 1, title: note, topic: false });
+		await draft(actor, { item: rule, version: 1, title: note });
+		await actor.query(
+			"insert into knowledge_scope (item_id, version, deal_kind) values ($1, 1, 'lease')",
+			[procedure],
+		);
+		await actor.query(
+			"insert into knowledge_source (item_id, version, deal_id) values ($1, 1, $2)",
+			[procedure, id(21)],
+		);
+		await decide(actor, lesson, 1, "draft", "reference");
+		await decide(actor, procedure, 1, "draft", "proposed");
+		await assert.rejects(decide(actor, rule, 1, "draft", "proposed"), {
+			code: "23514",
+		});
+		const ids = [procedure, lesson];
+		assert.deepEqual(
+			(
+				await actor.query(
+					"select item_id, status from knowledge_revision where item_id = any($1) order by status",
+					[ids],
+				)
+			).rows,
+			[
+				{ item_id: procedure, status: "proposed" },
+				{ item_id: lesson, status: "reference" },
+			],
+		);
+		assert.deepEqual(await current(actor, procedure), []);
+		assert.deepEqual(await current(actor, lesson), []);
+		await decide(actor, procedure, 1, "proposed", "approved", CHECKED);
+		assert.deepEqual(
+			(
+				await actor.query(
+					`select r.item_id, s.deal_kind, s.deal_id from unnest($1::uuid[]) item(id)
+			cross join lateral current_knowledge_revision(item.id) r
+			join knowledge_revision_topic t using (item_id, version)
+			join knowledge_scope s using (item_id, version)
+			where t.topic = 'deal_follow_up'`,
+					[ids],
+				)
+			).rows,
+			[{ item_id: procedure, deal_kind: "lease", deal_id: null }],
+		);
+		assert.equal(
+			(
+				await actor.query(
+					"select deal_id from knowledge_source where item_id = $1 and deal_id is not null",
+					[procedure],
+				)
+			).rows[0]?.deal_id,
+			id(21),
+		);
+	}));
