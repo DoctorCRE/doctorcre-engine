@@ -2,9 +2,9 @@ import { type Expression, sql, type Transaction } from "kysely";
 import { z } from "zod";
 import { PARTNERS } from "../clients/read.ts";
 import {
+	countsAsOpenDeal,
 	isOpenBoardDeal,
 	nextBoardQuery,
-	OPEN_BOARD_PHASES,
 	readLocalBoardHeadlineRows,
 	selectNextDeals,
 } from "../deals/next-board.ts";
@@ -31,17 +31,6 @@ export const openDealsScope = z.discriminatedUnion("surface", [
 ]);
 
 type Scope = z.infer<typeof openDealsScope>;
-// The board also accepts a stored phase that already matches its display value.
-const openPhases = new Set<string>([
-	...OPEN_BOARD_PHASES,
-	"On Deck",
-	"Research",
-	"Site selection",
-	"Negotiation",
-	"Legal",
-	"Diligence",
-	"Closing",
-]);
 
 export const selectReviewDeals = (db: Transaction<DB>) =>
 	selectNextDeals(db)
@@ -78,7 +67,7 @@ async function countDeals(db: Transaction<DB>, scope: Scope, week: string) {
 			.clearOrderBy()
 			.clearSelect()
 			.select([
-				sql<number>`count(*) filter (where operating_state = 'active')::int`.as(
+				sql<number>`count(*) filter (where ${countsAsOpenDeal})::int`.as(
 					"count",
 				),
 				sql<number>`count(*) filter (where operating_state = 'parked')::int`.as(
@@ -94,7 +83,7 @@ async function countDeals(db: Transaction<DB>, scope: Scope, week: string) {
 		if (deal.phase && ENDED_PHASES.includes(deal.phase.toLowerCase())) continue;
 		if (scope.owner !== "all" && scope.owner !== deal.owner) continue;
 		if (deal.operating_state === "parked") parked_count++;
-		else if (deal.phase && openPhases.has(deal.phase)) count++;
+		else if (deal.open) count++;
 	}
 	return { count, parked_count };
 }
