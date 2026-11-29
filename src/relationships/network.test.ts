@@ -231,6 +231,10 @@ test("the switched graph shows current owners and opens Home steps on new and co
 			('${newClient}', 'company', 'New Practice', 'referral'),
 			('${blankVendor}', 'company', ' ' || chr(9) || chr(65279), null);
 		update party set city = 'Example City' where id = '${person}';
+		insert into party_company (person_id, company_id, started_on, ended_on) values
+			('${person}', '${copied}', current_date - 60, current_date - 30),
+			('${person}', '${newClient}', current_date - 29, null),
+			('${person}', '${vendor}', current_date + 1, null);
 		insert into app_user (id, slug) values ('${ME}', 'joe'), ('${id(902)}', 'dell');
 		insert into outside_id (source, value, party_id) values
 			('old_system', '${copied}', '${copied}'),
@@ -301,7 +305,11 @@ test("the switched graph shows current owners and opens Home steps on new and co
 	assert.ok(Array.isArray(suggestions));
 	const node = (key: string) =>
 		nodes.filter(isArguments).find((row) => row.id === key);
-	assert.equal(node(`party:${person}`)?.kind, "contact");
+	assert.partialDeepStrictEqual(node(`party:${person}`), {
+		kind: "contact",
+		city: "Example City",
+		company_name: "New Practice",
+	});
 	assert.equal(node(`party:${newClient}`)?.kind, "client");
 	assert.equal(node(`party:${copied}`)?.owner, "dell");
 	assert.equal(node(`party:${copied}`)?.ref, "C-EX-2");
