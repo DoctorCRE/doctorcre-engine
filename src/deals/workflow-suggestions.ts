@@ -5,9 +5,14 @@ import { Refusal, refuse } from "../answer.ts";
 import type { DB } from "../next-database.d.ts";
 import { answerNextSave, type NextSaveEnv } from "../next-door.ts";
 import { fit, isUuid } from "../request-shape.ts";
-import { checklistOf, checklistType, nextChecklistStep } from "./checklist.ts";
+import { nextChecklistStep } from "./checklist.ts";
 import { isOpenBoardDeal, selectNextDealsWithFacts } from "./next-board.ts";
-import { currentLeaseOf } from "./plan-read.ts";
+import {
+	commissionsOf,
+	currentLeaseOf,
+	planChecklist,
+	workflowPlanOf,
+} from "./plan-read.ts";
 
 const JOB = "workflow_suggestions";
 
@@ -61,6 +66,9 @@ async function propose(db: Transaction<DB>) {
 			"type",
 			"owner",
 			"renewal_lease_unrecorded",
+			"invoiced_on",
+			workflowPlanOf(eb.ref("board.id")).as("workflow"),
+			jsonArrayFrom(commissionsOf(db, eb.ref("board.id"))).as("commissions"),
 			jsonObjectFrom(currentLeaseOf(db, eb.ref("board.id"))).as("lease"),
 			jsonArrayFrom(
 				db
@@ -80,28 +88,24 @@ async function propose(db: Transaction<DB>) {
 	let proposed = 0;
 	let already_proposed = 0;
 	for (const deal of deals) {
-		const checklist = checklistOf({
-			deal: {
-				id: deal.id,
-				owner: deal.owner,
-				type: checklistType(deal),
-				invoiced_on: null,
-			},
-			lease: deal.lease,
-			criticalDates: [],
-			templateCurrent: true,
-			commissions: [],
-			requests: [],
+		if (deal.workflow?.state === "approval_pending") continue;
+		const checklist = planChecklist({
+			...deal,
+			critical_dates: [],
 			today: clock.today,
 		});
-		const step = nextChecklistStep(checklist.phases, deal.phase, (item) =>
-			deal.proposals.some(
-				(p) =>
-					p.status !== "pending" &&
-					(p.todo_key === null
-						? p.what === item.label
-						: p.todo_key === item.id),
-			),
+		const step = nextChecklistStep(
+			checklist.phases,
+			deal.phase,
+			(item) =>
+				deal.workflow?.state !== "current" &&
+				deal.proposals.some(
+					(p) =>
+						p.status !== "pending" &&
+						(p.todo_key === null
+							? p.what === item.label
+							: p.todo_key === item.id),
+				),
 		);
 		if (!step) continue;
 		// A decision may hold the proposal row while waiting for this deal lock.

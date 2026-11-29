@@ -49,6 +49,7 @@ type Item = {
 	id: string;
 	label: string;
 	status: string;
+	skip_reason?: string | null;
 	finished_on: string | null;
 };
 type PlanFacts = {
@@ -103,6 +104,7 @@ type TodoRow =
 			expected_from_on: string | null;
 			expected_to_on: string | null;
 	  })
+	| (TodoBase & { state: "skipped"; skip_reason: string | null })
 	| (TodoBase & { state: "not_recorded" })
 	| (TodoBase & { state: "undated" });
 
@@ -147,13 +149,24 @@ export function planOf(facts: PlanFacts) {
 				label: item.label,
 				typical_days,
 			};
+			if (item.status === "skipped") {
+				chain.push({
+					...base,
+					state: "skipped",
+					skip_reason: item.skip_reason ?? null,
+				});
+				continue;
+			}
 			// A finished off-chain item sits on its own day. It must not move the next start.
 			if (OFF_CHAIN.has(item.id)) {
 				const moved = chain.find((entry) => entry.id === "move_in");
-				const movedOn =
-					item.id === "check_in_90_day" && !lost && moved?.state === "finished"
-						? moved.to_on
-						: null;
+				const expected = lost
+					? null
+					: item.id === "move_in"
+						? facts.own_dates?.move_in
+						: moved?.state === "finished" && moved.to_on
+							? forecastAfter(moved.to_on, CHECK_IN_DAYS)
+							: null;
 				if (FINISHED.has(item.status))
 					chain.push({
 						...base,
@@ -161,12 +174,12 @@ export function planOf(facts: PlanFacts) {
 						from_on: item.finished_on,
 						to_on: item.finished_on,
 					});
-				else if (movedOn)
+				else if (expected)
 					chain.push({
 						...base,
 						state: "expected",
 						expected_from_on: null,
-						expected_to_on: forecastAfter(movedOn, CHECK_IN_DAYS),
+						expected_to_on: expected,
 					});
 				else chain.push({ ...base, state: "undated" });
 			} else if (FINISHED.has(item.status)) {
@@ -234,7 +247,8 @@ export function planOf(facts: PlanFacts) {
 	}
 
 	const todos = chain.filter((row) => row.id !== BEFORE_RESEARCH);
-	const todo = (id: string) => todos.find((row) => row.id === id);
+	const todo = (id: string) =>
+		todos.find((row) => row.id === id && row.state !== "skipped");
 	const recordedOrExpectedEnd = (item: TodoRow | undefined) => {
 		if (item?.state === "finished") return item.to_on;
 		if (item?.state === "current" || item?.state === "expected")
