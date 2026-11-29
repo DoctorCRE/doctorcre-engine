@@ -6,7 +6,7 @@ description: Check strict next-step edits and idempotency receipts when changing
 # Strict next-step saves
 
 - `StrictVersion` checks that every committed strict edit uses the step version current at its write. A stale Undo could otherwise overwrite a save the partner never saw.
-- `ReceiptSafety` checks that a key commits at most once, a matching retry gets the original answer, and changed arguments get `key_reuse`. A retry after a lost response could otherwise appear to fail or report another request's result.
+- `ReceiptSafety` checks that a key commits at most once. For a request that completes with a receipt already present when it took the key lock, it checks that a matching retry gets the original answer and changed arguments get `key_reuse`. A retry after a lost response could otherwise appear to fail or report another request's result.
 
 ## Run
 
@@ -33,7 +33,7 @@ Use the disposable PostgreSQL 18 server and synthetic `engine_verify` snapshot f
 )
 ```
 
-A pass ends with TLC finding no error and all three product tests passing. The tests run the real SQL and save handlers. They exercise the strict date Undo, concurrent receipts and key reuse on the shared save layer, and lifecycle receipt replay after a newer change.
+A pass ends with TLC finding no error after exploring 1,460 distinct states and all three product tests passing. The tests run the real SQL and save handlers. They exercise the strict date Undo, concurrent receipts and key reuse on the shared save layer, and lifecycle receipt replay after a newer change.
 
 ## Match the model to the code
 
@@ -48,9 +48,9 @@ The model starts with one existing step and one read version. It explores four r
 
 ## Read a failure
 
-TLC prints the invariant name and the shortest trace it found. Use `phase`, `seenVersion`, `history`, `seenReceipt`, and `reply` to identify the payload and the transaction that won. If the code cannot take a step in the trace, correct the model. If the code can reach it, give the partner-visible outcome and the trace in save terms. Keep the property and file a product issue.
+TLC prints the invariant name and the shortest trace it found. Use `phase`, `seenVersion`, `history`, `receiptAtLock`, and `reply` to identify the payload and the transaction that won. `LockKey` captures `receiptAtLock` independently of `ReadReceipt`. If the code cannot take a step in the trace, correct the model. If the code can reach it, give the partner-visible outcome and the trace in save terms. Keep the property and file a product issue.
 
-On scratch variants, removing `strict_version` handling from `changeStep` lets the stale date Undo return `200`. Bypassing the replay return in `runNextSave` makes a retry fail despite an existing receipt. In the model, removing the exact-version comparison while retaining `crossed` breaks `StrictVersion`. Returning `version_conflict` for a matching receipt breaks `ReceiptSafety`. Verify that the checks catch the corresponding breaks and restore the variants.
+On scratch variants, removing `strict_version` handling from `changeStep` lets the stale date Undo return `200`. Bypassing the replay return in `runNextSave` makes a retry fail despite an existing receipt. In the model, removing the exact-version comparison while retaining `crossed` breaks `StrictVersion`. In `ReadReceipt`, replace `LET prior == receipt[Key(r)]` with `LET prior == NoReceipt`. TLC reports a `ReceiptSafety` violation when the matching retry returns `version_conflict` despite the committed receipt. Restore the lookup and confirm TLC passes.
 
 ## Keep it in step
 
