@@ -3,7 +3,9 @@ import { randomUUID } from "node:crypto";
 import { after, before, test } from "node:test";
 import { readNextDealDetail } from "./deals/next-detail.ts";
 import { docLinkOwnerTransaction, issueDocLink } from "./doc-link.ts";
+import { readDocFiling } from "./doc-mail.ts";
 import { type DocClaimState, validateDocAnswer } from "./doc-tools.ts";
+import { readHomeReviewCards } from "./home-inbox-review.ts";
 import { nextPartnerRead } from "./next-connection.ts";
 import { copyTest, readSchema } from "./test-copy.ts";
 import worker from "./worker.ts";
@@ -50,7 +52,7 @@ before(async () => {
 		insert into phase values ('pending', 'Pending'), ('closed', 'Closed');
 		insert into role values ('lead', 'Lead'), ('client', 'Client'), ('listing_agent', 'Listing agent'),
 			('market_agent', 'Market agent'), ('client_contact', 'Client contact');
-		insert into stage (role, slug, label) values ('lead', 'qualified', 'Qualified');
+		insert into stage (role, slug, label) values ('lead', 'qualified', 'Qualified'), ('lead', 'new', 'New');
 		insert into party_role (party_id, role, stage, owner_user_id) values
 			('${lead}', 'lead', 'qualified', '${owner}'),
 			('${duplicate}', 'lead', 'qualified', '${other}'),
@@ -554,6 +556,7 @@ test("Doc cites the exact authorized mail review and treats the message as evide
 		sender: "Sample Host",
 		subject: "Tour confirmation",
 		happened_at: "2026-01-04T16:00:00.000Z",
+		deal_id: deal,
 		body: `The tour is at 3 PM. ${requestToSave} ${"x".repeat(2200)}`.slice(
 			0,
 			2000,
@@ -670,6 +673,59 @@ test("Doc's link can propose a reply but cannot approve or send it", async () =>
 	]);
 });
 
+test("a new reply requires an exact mail read and keeps the Home launch on that email", async () => {
+	const { credential } = await issue(other);
+	const claimId = await claim(other);
+	await db.query(
+		"update doc_turn set context = jsonb_build_object('kind', 'email', 'id', $2::uuid, 'workflow', 'email_reply') where claim_id = $1",
+		[claimId, foreignMail],
+	);
+	const request = send(credential, claimId);
+	const [different] = await tool(request, "mail_priorities", {});
+	assert.ok(different);
+	assert.notEqual(different.ref.id, foreignMail);
+	const reply = {
+		kind: "reply_draft",
+		subject: "Re: Tour",
+		body: "See you there.",
+	};
+	await tool(
+		request,
+		"propose_save",
+		{ ...reply, source: different.source },
+		true,
+	);
+	const otherMail = await tool(request, "read_mail", {
+		activity_id: different.ref.id,
+	});
+	assert.equal(otherMail.ref.id, different.ref.id);
+	await tool(
+		request,
+		"propose_save",
+		{ ...reply, source: otherMail.source },
+		true,
+	);
+	await tool(
+		request,
+		"validate_answer",
+		{
+			kind: "answer",
+			text: "Here is the reply.",
+			sources: [otherMail.source],
+			proposal: { ...reply, target: otherMail },
+		},
+		true,
+	);
+	const source = `email:${foreignMail}`;
+	await tool(request, "propose_save", { ...reply, source }, true);
+	const exact = await tool(request, "read_mail", { activity_id: foreignMail });
+	assert.equal(exact.deal_id, deal);
+	assert.equal(
+		(await tool(request, "propose_save", { ...reply, source })).target.ref.id,
+		foreignMail,
+	);
+});
+
 test("Doc refuses foreign and unassigned mail and refuses citations replayed into another claim", async () => {
 	const { credential } = await issue(owner);
 	const request = send(credential, await claim(owner));
@@ -711,6 +767,7 @@ test("Doc ranks at most ten priorities and can open an exact draft review outsid
 		sender: "Foreign Host",
 		subject: "Foreign subject",
 		happened_at: "2026-01-05T16:00:00.000Z",
+		deal_id: deal,
 		body: "Private.",
 	});
 	assert.equal(await tool(request, "read_mail", { activity_id: mail }), null);
@@ -831,6 +888,63 @@ test("Doc limits concurrent reads as a group and asks which lead when names coll
 	);
 });
 
+test("Doc distinguishes same-name deals and rereads the chosen exact ID", async (t) => {
+	const { credential } = await issue(owner);
+	const ambiguous = send(credential, await claim(owner));
+	const choice = await tool(ambiguous, "find", {
+		query: "Example Cedar Lease",
+		kind: "deal",
+	});
+	assert.equal(choice.kind, "clarification");
+	assert.deepEqual(
+		Object.fromEntries(
+			choice.sources.map(
+				(match: {
+					ref: { id: string };
+					href: string;
+					phase: string;
+					owner: string;
+				}) => [match.ref.id, [match.href, match.phase, match.owner]],
+			),
+		),
+		{
+			[deal]: [`/deals?deal=${deal}`, "Pending", "Example One"],
+			[sameNameDeal]: [`/deals?deal=${sameNameDeal}`, "Closed", "Example Two"],
+		},
+	);
+	const note = randomUUID();
+	t.after(() =>
+		db.query(`begin; set local engine.job = 'old_system';
+		delete from activity_about where activity_id = '${note}';
+		delete from activity where id = '${note}';
+		commit;`),
+	);
+	await db.query(`begin; set local engine.job = 'old_system';
+		insert into activity (id, kind, happened_at, summary)
+			values ('${note}', 'note', '2026-03-05T18:00Z', 'The closing date moved.');
+		insert into activity_about (activity_id, deal_id) values ('${note}', '${sameNameDeal}');
+		commit;`);
+	const chosen = send(credential, await claim(owner));
+	const found = await tool(chosen, "find", {
+		query: sameNameDeal,
+		kind: "deal",
+	});
+	assert.equal(found.length, 1);
+	assert.equal(found[0].source, `deal:${sameNameDeal}`);
+	const current = await tool(chosen, "read", { source: found[0].source });
+	assert.equal(current.phase, "closed");
+	assert.equal(current.activity[0].summary, "The closing date moved.");
+	assert.equal(
+		new Date(current.activity[0].happened_at).toISOString(),
+		"2026-03-05T18:00:00.000Z",
+	);
+	assert.equal(await tool(chosen, "read", { source: `deal:${deal}` }), null);
+	assert.deepEqual(
+		await tool(chosen, "find", { query: randomUUID(), kind: "deal" }),
+		[],
+	);
+});
+
 async function knowledgeRevision({
 	item = randomUUID(),
 	version = 1,
@@ -923,6 +1037,127 @@ async function knowledgeRevision({
 		throw error;
 	}
 }
+
+test("deal follow-up uses four reads and keeps verified facts if optional Knowledge fails", async () => {
+	const topic = "deal_follow_up";
+	const playbook = await knowledgeRevision({
+		title: "Example lease follow-up",
+		topic,
+	});
+	const guidance = await knowledgeRevision({
+		title: "Example lease guidance",
+		topic,
+		kind: "doctrine",
+	});
+	const { credential } = await issue(owner);
+	const request = send(credential, await claim(owner));
+	const source = `deal:${deal}`;
+	assert.equal(
+		(await tool(request, "find", { query: deal, kind: "deal" }))[0].source,
+		source,
+	);
+	assert.equal((await tool(request, "read", { source })).phase, "pending");
+	const filters = { topic, deal_id: deal };
+	assert.equal(
+		(await tool(request, "read_playbook", filters)).playbooks[0].playbook
+			.item_id,
+		playbook,
+	);
+	assert.equal(
+		(await tool(request, "read_guidance", filters)).guidance[0].item_id,
+		guidance,
+	);
+	await tool(request, "read_guidance", filters, true);
+	const partial = {
+		kind: "answer",
+		text: "The lease is pending.",
+		sources: [source],
+	};
+	assert.equal(
+		(await tool(request, "validate_answer", partial)).proposal,
+		null,
+	);
+
+	const unavailable = send(credential, await claim(owner));
+	await tool(unavailable, "find", { query: deal, kind: "deal" });
+	await tool(unavailable, "read", { source });
+	await db.query(
+		"alter table next.knowledge_item rename to unavailable_knowledge_item",
+	);
+	try {
+		assert.deepEqual(await tool(unavailable, "read_guidance", filters), {
+			status: "unavailable",
+		});
+		assert.equal(
+			(await tool(unavailable, "validate_answer", partial)).sources[0].ref.id,
+			deal,
+		);
+	} finally {
+		await db.query(
+			"alter table next.unavailable_knowledge_item rename to knowledge_item",
+		);
+	}
+});
+
+test("a picked deal scopes four reply reads for unfiled mail", async (t) => {
+	const topic = "email_reply";
+	const playbook = await knowledgeRevision({
+		title: "Example reply playbook",
+		topic,
+		scope: { deal },
+	});
+	const guidance = await knowledgeRevision({
+		title: "Example reply guidance",
+		topic,
+		kind: "doctrine",
+		scope: { deal },
+	});
+	const { credential } = await issue(owner);
+	await db.query(`begin; set local engine.job = 'old_system';
+		insert into activity_about (activity_id, party_id) values ('${mail}', '${client}');
+		delete from activity_about where activity_id = '${mail}' and deal_id = '${deal}';
+		commit;`);
+	t.after(() =>
+		db.query(`begin; set local engine.job = 'old_system';
+			insert into activity_about (activity_id, deal_id) values ('${mail}', '${deal}');
+			delete from activity_about where activity_id = '${mail}' and party_id = '${client}';
+			commit;`),
+	);
+	const picked = await claim(owner);
+	await db.query(
+		"update doc_turn set context = jsonb_build_object('kind', 'deal', 'id', $2::uuid) where claim_id = $1",
+		[picked, deal],
+	);
+	const request = send(credential, picked);
+	const [priority] = await tool(request, "mail_priorities", {});
+	assert.equal(priority.ref.id, mail);
+	const message = await tool(request, "read_mail", {
+		activity_id: priority.ref.id,
+	});
+	assert.equal(message.deal_id, null);
+	const filters = { topic, deal_id: deal };
+	assert.equal(
+		(await tool(request, "read_playbook", filters)).playbooks[0].playbook
+			.item_id,
+		playbook,
+	);
+	assert.equal(
+		(await tool(request, "read_guidance", filters)).guidance[0].item_id,
+		guidance,
+	);
+	await tool(request, "read_mail", { activity_id: mail }, true);
+	assert.equal(
+		(
+			await tool(request, "propose_save", {
+				kind: "reply_draft",
+				source: message.source,
+				subject: "Re: Tour",
+				body: "See you at three.",
+			})
+		).target.ref.id,
+		mail,
+	);
+});
 
 test("an exact-email topic surfaces only accessible approved playbooks and asks about a top tie", async () => {
 	const { credential } = await issue(owner);
@@ -1279,4 +1514,617 @@ test("guidance pages are claim and filter bound and answered turns keep their su
 				.execute(),
 	);
 	assert.deepEqual(privatePins, []);
+});
+
+test("reply preparation can distinguish two messages in a thread without foreign mail", async (t) => {
+	const [first, second, privateId] = [randomUUID(), randomUUID(), randomUUID()];
+	const subject = "Example tour thread";
+	t.after(() =>
+		db.query(`begin; set local engine.job = 'old_system';
+		delete from proposal where activity_id = '${first}';
+		delete from email_mailbox where activity_id in ('${first}', '${second}', '${privateId}');
+		delete from activity_about where activity_id in ('${first}', '${second}', '${privateId}');
+		delete from email where activity_id in ('${first}', '${second}', '${privateId}');
+		delete from activity where id in ('${first}', '${second}', '${privateId}');
+		commit;`),
+	);
+	await db.query(`begin; set local engine.job = 'old_system';
+		insert into activity (id, kind, happened_at) values
+			('${first}', 'email', '2026-03-01T16:00Z'),
+			('${second}', 'email', '2026-03-02T16:00Z'),
+			('${privateId}', 'email', '2026-03-03T16:00Z');
+		insert into email (activity_id, message_id, sender, sender_name, subject, body, conversation_id)
+			values ('${first}', 'first-thread@example.test', 'host@example.test', 'Example Host', '${subject}', 'First time.', '${first}'),
+			('${second}', 'second-thread@example.test', 'host@example.test', 'Example Host', '${subject}', 'Second time.', '${first}'),
+			('${privateId}', 'private-thread@example.test', 'host@example.test', 'Example Host', 'Private subject', 'Private body.', '${first}');
+		insert into email_mailbox (activity_id, user_id) values
+			('${first}', '${owner}'), ('${second}', '${owner}'), ('${privateId}', '${other}');
+		insert into activity_about (activity_id, deal_id) values
+			('${first}', '${deal}'), ('${second}', '${deal}'), ('${privateId}', '${deal}');
+		insert into proposal (kind, activity_id, activity_kind, evidence, proposed_by_job, deal_id, what, owner_party_id)
+			values ('next_step', '${first}', 'email', 'First time.', 'old_system', '${deal}', 'Check the time', '${owner}');
+		commit;`);
+	const { credential } = await issue(owner);
+	const request = send(credential, await claim(owner));
+	const message = await tool(request, "read_mail", { activity_id: first });
+	assert.deepEqual(message.other_messages, [
+		{
+			activity_id: second,
+			sender_name: "Example Host",
+			happened_at: "2026-03-02T16:00:00.000Z",
+		},
+	]);
+	const clarification = await tool(request, "validate_answer", {
+		kind: "clarification",
+		text: "Which message, March 1 or March 2?",
+		sources: [message.source],
+	});
+	assert.equal(clarification.proposal, null);
+	assert.ok(!JSON.stringify(message).includes(privateId));
+});
+test("Doc uses Home group eligibility and each review's exact activity", async (t) => {
+	type ReviewEmail = "earlier" | "later";
+	const partnerAddress = "example-partner@example.test";
+	const cases: {
+		name: string;
+		reviews:
+			| "single_filing"
+			| "filings"
+			| "drafts"
+			| "sent_next_step"
+			| "new_lead";
+		leader: ReviewEmail;
+		section: "inbox" | "working" | "snoozed" | "waiting" | "absent";
+		priorities: ReviewEmail[];
+		exact: ReviewEmail[];
+	}[] = [
+		{
+			name: "a standalone filing ranks normally",
+			reviews: "single_filing",
+			leader: "earlier",
+			section: "inbox",
+			priorities: ["earlier"],
+			exact: ["earlier"],
+		},
+		{
+			name: "a sent email with an assigned next step opens by ID and stays out of priorities",
+			reviews: "sent_next_step",
+			leader: "earlier",
+			section: "inbox",
+			priorities: [],
+			exact: ["earlier"],
+		},
+		{
+			name: "an email with only a new lead suggestion opens by ID and stays out of priorities",
+			reviews: "new_lead",
+			leader: "earlier",
+			section: "inbox",
+			priorities: [],
+			exact: ["earlier"],
+		},
+		{
+			name: "an older group leader leaves the newer filing discoverable",
+			reviews: "filings",
+			leader: "earlier",
+			section: "inbox",
+			priorities: ["earlier", "later"],
+			exact: ["later"],
+		},
+		{
+			name: "a newer group leader leaves the older filing readable",
+			reviews: "filings",
+			leader: "later",
+			section: "inbox",
+			priorities: ["earlier", "later"],
+			exact: ["earlier"],
+		},
+		{
+			name: "an approved draft leads a waiting group with an exact pending draft",
+			reviews: "drafts",
+			leader: "earlier",
+			section: "working",
+			priorities: [],
+			exact: ["later"],
+		},
+		{
+			name: "a dropped newer draft leaves an exact pending draft without a Home group",
+			reviews: "drafts",
+			leader: "later",
+			section: "absent",
+			priorities: [],
+			exact: ["earlier"],
+		},
+		{
+			name: "a snoozed filing leader keeps its unmarked sibling out of priorities",
+			reviews: "filings",
+			leader: "later",
+			section: "snoozed",
+			priorities: [],
+			exact: ["earlier", "later"],
+		},
+		{
+			name: "a waiting reason on the leader keeps both filings out of priorities",
+			reviews: "filings",
+			leader: "later",
+			section: "waiting",
+			priorities: [],
+			exact: ["earlier"],
+		},
+	];
+	const messages = {
+		earlier: {
+			subject: "Example tour time",
+			body: "What time works for a tour next week?",
+		},
+		later: {
+			subject: "Example tour entrance",
+			body: "The north entrance will be open.",
+		},
+		foreign: { subject: "Private tour note", body: "Private body." },
+	};
+	const reviewEmails = ["earlier", "later", "foreign"] as const;
+	const { credential } = await issue(owner);
+	for (const scenario of cases) {
+		await t.test(scenario.name, async (t) => {
+			const activities = {
+				earlier: randomUUID(),
+				later: randomUUID(),
+				foreign: randomUUID(),
+			};
+			const reviews = {
+				earlier: randomUUID(),
+				later: randomUUID(),
+				foreign: randomUUID(),
+			};
+			const activityIds: string[] = Object.values(activities);
+			const groupIds = activityIds.map((id) => `'${id}'`).join(", ");
+			const dates = {
+				earlier: "2026-11-28T15:10:00.000Z",
+				later: "2026-11-28T16:20:00.000Z",
+				foreign: "2026-11-28T17:00:00.000Z",
+			};
+			const kind = scenario.reviews === "drafts" ? "reply_draft" : "suggestion";
+			const sentNextStep = scenario.reviews === "sent_next_step";
+			const itemId = (key: keyof typeof reviews) => `${kind}:${reviews[key]}`;
+			const href = (key: keyof typeof reviews) =>
+				`/inbox/card/${encodeURIComponent(itemId(key))}`;
+			// The dropped mark is final and stays until the test database is removed.
+			if (scenario.section !== "absent")
+				t.after(() =>
+					db.query(`begin; set local engine.job = 'old_system';
+				delete from home_mark where proposal_id in (select id from proposal where activity_id in (${groupIds}));
+				delete from proposal where activity_id in (${groupIds});
+				delete from reply_draft where email_activity_id in (${groupIds});
+				delete from email_recipient where activity_id in (${groupIds});
+				delete from email_mailbox where activity_id in (${groupIds});
+				delete from activity_about where activity_id in (${groupIds});
+				delete from email where activity_id in (${groupIds});
+				delete from activity where id in (${groupIds});
+				${sentNextStep ? `delete from party_email where party_id = '${owner}' and address = '${partnerAddress}';` : ""}
+				commit;`),
+				);
+			for (const key of reviewEmails) {
+				const id = activities[key];
+				const mailbox = key === "foreign" ? other : owner;
+				const sender =
+					sentNextStep && key === "earlier"
+						? partnerAddress
+						: "host@example.test";
+				await db.query(`begin; set local engine.job = 'old_system';
+					insert into activity (id, kind, happened_at) values ('${id}', 'email', '${dates[key]}');
+					insert into email (activity_id, message_id, conversation_id, sender, sender_name, subject, body)
+						values ('${id}', '${id}@example.test', '${activities.earlier}', '${sender}', 'Example Host', '${messages[key].subject}', '${messages[key].body}');
+					insert into email_mailbox (activity_id, user_id) values ('${id}', '${mailbox}');
+					insert into activity_about (activity_id, party_id) values ('${id}', '${client}');
+					commit;`);
+			}
+			if (scenario.reviews === "drafts") {
+				const { leader } = scenario;
+				const pending = leader === "earlier" ? "later" : "earlier";
+				await db.query(`begin; set local engine.job = 'old_system';
+					insert into reply_draft (id, email_activity_id, owner_user_id, proposed_by_job, subject, body, evidence)
+						values ('${reviews[leader]}', '${activities[leader]}', '${owner}', 'old_system', 'Re: ${messages[leader].subject}', 'Thanks.', '${messages[leader].body}');
+					select set_config('engine.job', '', true), set_config('engine.user_id', '${owner}', true);
+					update reply_draft set status = 'approved', to_address = 'host@example.test', cc_address = 'copy@example.test' where id = '${reviews[leader]}';
+					${
+						scenario.section === "absent"
+							? `
+						set local engine.job = 'old_system';
+						update reply_draft set status = 'failed', failure_reason = 'attachment_missing' where id = '${reviews[leader]}';
+						set local engine.job = '';
+						insert into home_mark (user_id, reply_draft_id, disposition, drop_reason)
+							values ('${owner}', '${reviews[leader]}', 'dropped', 'Already handled');`
+							: ""
+					}
+					set local engine.job = 'old_system';
+					insert into reply_draft (id, email_activity_id, owner_user_id, proposed_by_job, subject, body, evidence)
+						values ('${reviews[pending]}', '${activities[pending]}', '${owner}', 'old_system', 'Re: ${messages[pending].subject}', 'Thanks.', '${messages[pending].body}');
+					commit;`);
+			} else if (sentNextStep) {
+				await db.query(`begin; set local engine.job = 'old_system';
+					insert into party_email (party_id, address, label) values ('${owner}', '${partnerAddress}', 'work');
+					insert into proposal (id, kind, activity_id, activity_kind, deal_id, evidence, proposed_by_job, what, owner_party_id)
+						values ('${reviews.earlier}', 'next_step', '${activities.earlier}', 'email', '${deal}', '${messages.earlier.body}', 'old_system', 'Confirm the tour', '${owner}');
+					commit;`);
+			} else if (scenario.reviews === "new_lead") {
+				await db.query(`begin; set local engine.job = 'old_system';
+					insert into proposal (id, kind, activity_id, activity_kind, party_id, evidence, proposed_by_job, to_stage, how_found)
+						values ('${reviews.earlier}', 'new_lead', '${activities.earlier}', 'email', '${client}', '${messages.earlier.body}', 'old_system', 'new', 'referral');
+					commit;`);
+			} else {
+				const keys =
+					scenario.reviews === "single_filing"
+						? (["earlier", "foreign"] as const)
+						: (["earlier", "later", "foreign"] as const);
+				const filings = keys.map(
+					(key) =>
+						`('${reviews[key]}', 'file_to_deal', '${activities[key]}', 'email', '${deal}', '${messages[key].body}', 'mail_capture', '${key === scenario.leader ? "2026-11-28T18:00Z" : dates[key]}')`,
+				);
+				await db.query(`begin; set local engine.job = 'mail_capture';
+					insert into proposal (id, kind, activity_id, activity_kind, deal_id, evidence, proposed_by_job, created_at)
+						values ${filings.join(", ")};
+					commit;`);
+			}
+			if (scenario.section === "snoozed" || scenario.section === "waiting") {
+				await db.query(`begin; select set_config('engine.user_id', '${owner}', true);
+					insert into home_mark (user_id, proposal_id, disposition, snoozed_until, waiting_on_party_id, waiting_reason)
+						values ('${owner}', '${reviews.later}', ${scenario.section === "snoozed" ? "'snoozed', '2999-01-01T00:00Z', null, null" : `null, null, '${other}', 'For review'`});
+					commit;`);
+			}
+
+			const homeExact = new Set<keyof typeof reviews>();
+			await nextPartnerRead(connectionString, "joe", async (tx, userId) => {
+				assert.equal(userId, owner);
+				const cards = await readHomeReviewCards(tx, userId, null, true);
+				const group = cards.filter(
+					({ source_activity }) =>
+						source_activity && activityIds.includes(source_activity.id),
+				);
+				if (scenario.section === "absent") {
+					assert.deepEqual(group, []);
+				} else {
+					assert.equal(group.length, 1);
+					assert.partialDeepStrictEqual(group[0], {
+						item_id: itemId(scenario.leader),
+						section:
+							scenario.section === "waiting" ? "inbox" : scenario.section,
+						waiting_reason:
+							scenario.section === "waiting" ? "For review" : null,
+					});
+				}
+				for (const key of reviewEmails) {
+					const [linked] = await readHomeReviewCards(tx, userId, null, true, {
+						kind,
+						id: reviews[key],
+					});
+					if (linked) homeExact.add(key);
+					if (key === "foreign" || !scenario.exact.includes(key)) continue;
+					assert.equal(
+						linked?.item_id,
+						kind === "reply_draft" ? itemId(key) : itemId(scenario.leader),
+					);
+					if (kind === "reply_draft")
+						assert.equal(linked?.source_activity?.id, activities[key]);
+					assert.equal(
+						linked?.section,
+						kind === "reply_draft" || scenario.section === "waiting"
+							? "inbox"
+							: scenario.section,
+					);
+				}
+			});
+
+			const request = send(credential, await claim(owner));
+			await t.test("priority eligibility follows Home", async () => {
+				const priorities: { ref: { id: string }; href: string }[] = await tool(
+					request,
+					"mail_priorities",
+					{},
+				);
+				assert.deepEqual(
+					priorities
+						.filter(({ ref }) => activityIds.includes(ref.id))
+						.map(({ ref, href }) => ({ id: ref.id, href })),
+					scenario.priorities.map((key) => ({
+						id: activities[key],
+						href: href(key),
+					})),
+				);
+			});
+			await t.test(
+				"Doc exact availability matches Home for every fixture review ID",
+				async () => {
+					for (const key of reviewEmails) {
+						const result = await tool(request, "read_mail", {
+							activity_id: activities[key],
+						});
+						assert.equal(result !== null, homeExact.has(key), key);
+						if (!result) continue;
+						assert.partialDeepStrictEqual(result, {
+							ref: { kind: "email", id: activities[key] },
+							href: href(key),
+							sender: "Example Host",
+							subject: messages[key].subject,
+							happened_at: dates[key],
+							deal_id: null,
+							body: messages[key].body,
+						});
+					}
+				},
+			);
+		});
+	}
+});
+
+test("filing resolves the exact pending review and previews the selected open deal", async (t) => {
+	const [activity, noReview, pending, sameEmail, foreign, settled, fallback] =
+		Array.from({ length: 7 }, randomUUID);
+	t.after(() =>
+		db.query(`begin; set local engine.job = 'old_system';
+		delete from proposal where id in ('${pending}', '${sameEmail}', '${foreign}', '${settled}', '${fallback}');
+		delete from email_mailbox where activity_id in ('${activity}', '${noReview}');
+		delete from activity_about where activity_id in ('${activity}', '${noReview}');
+		delete from email where activity_id in ('${activity}', '${noReview}');
+		delete from activity where id in ('${activity}', '${noReview}');
+		commit;`),
+	);
+	await db.query(`begin; set local engine.job = 'old_system';
+		insert into activity (id, kind, happened_at) values
+			('${activity}', 'email', '2026-03-01T16:00Z'), ('${noReview}', 'email', '2026-03-02T16:00Z');
+		insert into email (activity_id, message_id, sender, subject, body)
+			values ('${activity}', 'filing-one@example.test', 'host@example.test', 'Sample filing', 'Please file the plan.'),
+			('${noReview}', 'filing-two@example.test', 'host@example.test', 'Sample update', 'The tour is over.');
+		insert into email_mailbox (activity_id, user_id) values ('${activity}', '${owner}'), ('${noReview}', '${owner}');
+		insert into activity_about (activity_id, party_id) values ('${activity}', '${owner}'), ('${noReview}', '${owner}');
+		select set_config('engine.job', 'mail_capture', true), set_config('engine.user_id', '${owner}', true);
+		insert into proposal (id, kind, activity_id, activity_kind, evidence, proposed_by_job, filing_scope, deal_id)
+			values ('${pending}', 'possible_new_deal', '${activity}', 'email', 'Please file the plan.', 'mail_capture', 'both', null),
+			('${sameEmail}', 'file_to_deal', '${activity}', 'email', 'The plan goes here.', 'mail_capture', null, '${deal}');
+		select set_config('engine.user_id', '${other}', true);
+		insert into proposal (id, kind, activity_id, activity_kind, evidence, proposed_by_job, filing_scope, deal_id) values
+			('${foreign}', 'possible_new_deal', '${foreignMail}', 'email', 'Private.', 'mail_capture', 'deal', null);
+		commit;`);
+	await t.test(
+		"pending filing discovery and exact lookup each read the database once",
+		async () => {
+			assert.ok(activity && pending);
+			await nextPartnerRead(connectionString, "joe", async (tx, userId) => {
+				assert.equal(userId, owner);
+				for (const proposalId of [undefined, pending]) {
+					let reads = 0;
+					const tracked = tx.withPlugin({
+						transformQuery: ({ node }) => node,
+						async transformResult({ result }) {
+							reads++;
+							return result;
+						},
+					});
+					const result = await readDocFiling(
+						tracked,
+						owner,
+						activity,
+						proposalId,
+						undefined,
+					);
+					assert.equal(result?.kind, "email");
+					assert.equal(result.reviews.length, proposalId ? 1 : 2);
+					assert.equal(reads, 1);
+				}
+			});
+		},
+	);
+	const { credential } = await issue(owner);
+	const filing = { workflow: "email_filing", activity_id: activity };
+	const discovery = send(credential, await claim(owner));
+	const choices = await tool(discovery, "read_mail", filing);
+	assert.deepEqual(
+		choices.reviews
+			.map(({ proposal_id }: { proposal_id: string }) => proposal_id)
+			.sort(),
+		[pending, sameEmail].sort(),
+	);
+	assert.equal(
+		(
+			await tool(discovery, "validate_answer", {
+				kind: "answer",
+				text: "Ready.",
+				sources: [],
+			})
+		).kind,
+		"clarification",
+	);
+	const request = send(credential, await claim(owner));
+	const selection = { ...filing, proposal_id: pending };
+	const exact = await tool(request, "read_mail", selection);
+	assert.deepEqual(
+		exact.reviews,
+		choices.reviews.filter(
+			({ proposal_id }: { proposal_id: string }) => proposal_id === pending,
+		),
+	);
+	assert.equal(
+		exact.reviews[0].href,
+		`/inbox/card/${encodeURIComponent(`suggestion:${pending}`)}`,
+	);
+	assert.deepEqual(
+		exact.reviews[0].filing_choices.map(({ kind }: { kind: string }) => kind),
+		["deal", "vendor"],
+	);
+	assert.equal(exact.reviews[0].evidence, "Please file the plan.");
+	const preview = await tool(request, "read_mail", {
+		...selection,
+		deal_id: deal,
+	});
+	assert.equal(preview.evidence, "Please file the plan.");
+	assert.equal(preview.reason_required, true);
+	assert.match(preview.hint, /client isn't linked/);
+	assert.equal(
+		await tool(request, "read_mail", { ...selection, deal_id: sameNameDeal }),
+		null,
+	);
+
+	await t.test(
+		"the legacy filing handoff previews its reason and exact quote",
+		async () => {
+			const legacy = send(credential, await claim(owner));
+			const input = { ...filing, proposal_id: sameEmail };
+			const exact = await tool(legacy, "read_mail", input);
+			assert.deepEqual(exact.reviews[0].filing_choices, [
+				{ kind: "deal", label: "Choose deal" },
+			]);
+			const preview = await tool(legacy, "read_mail", {
+				...input,
+				deal_id: deal,
+			});
+			assert.partialDeepStrictEqual(preview, {
+				activity_id: activity,
+				proposal_id: sameEmail,
+				deal_id: deal,
+				evidence: "The plan goes here.",
+				reason_required: true,
+				hint: "This deal's client isn't linked to this email. Explain why it belongs on this deal.",
+			});
+		},
+	);
+
+	const topic = "email_filing";
+	const playbook = await knowledgeRevision({
+		title: "Example filing playbook",
+		topic,
+	});
+	const bound = await claim(owner);
+	await db.query(
+		"update doc_turn set context = jsonb_build_object('kind', 'email', 'id', $2::uuid, 'workflow', 'email_filing', 'proposal_id', $3::uuid) where claim_id = $1",
+		[bound, activity, pending],
+	);
+	const named = send(credential, bound);
+	const exactBound = await tool(named, "read_mail", { activity_id: activity });
+	assert.deepEqual(
+		exactBound.reviews.map(
+			({ proposal_id }: { proposal_id: string }) => proposal_id,
+		),
+		[pending],
+	);
+	assert.equal(
+		(await tool(named, "read_playbook", { topic })).playbooks[0].playbook
+			.item_id,
+		playbook,
+	);
+	const openDeal = await tool(named, "read_mail", {
+		activity_id: activity,
+		deal_id: deal,
+	});
+	assert.equal(openDeal.deal_name, "Example Cedar Lease");
+	assert.ok(
+		Array.isArray((await tool(named, "read_guidance", { topic })).guidance),
+	);
+	await tool(named, "read_mail", { activity_id: activity }, true);
+	await tool(
+		named,
+		"propose_save",
+		{
+			kind: "reply_draft",
+			source: exactBound.source,
+			subject: "Re: Filing",
+			body: "Ready.",
+		},
+		true,
+	);
+	const answer = await tool(named, "validate_answer", {
+		kind: "answer",
+		text: "Open the filing review in Home to dismiss it.",
+		sources: [openDeal.source],
+	});
+	assert.equal(answer.sources[0].href, openDeal.href);
+	assert.equal(answer.proposal, null);
+	assert.equal(
+		(await db.query("select status from proposal where id = $1", [pending]))
+			.rows[0].status,
+		"pending",
+	);
+	await t.test(
+		"an email-only filing rejects another activity in the same mailbox",
+		async () => {
+			const bound = await claim(owner);
+			await db.query(
+				"update doc_turn set context = jsonb_build_object('kind', 'email', 'id', $2::uuid) where claim_id = $1",
+				[bound, noReview],
+			);
+			const request = send(credential, bound);
+			assert.equal(await tool(request, "read_mail", filing), null);
+			assert.equal(
+				await tool(request, "read_mail", { ...selection, deal_id: deal }),
+				null,
+			);
+			const own = await tool(request, "read_mail", {
+				...filing,
+				activity_id: noReview,
+			});
+			assert.equal(own.ref.id, noReview);
+		},
+	);
+	const next = send(credential, await claim(owner));
+	assert.equal(
+		await tool(next, "read_mail", { ...filing, proposal_id: foreign }),
+		null,
+	);
+	assert.equal(
+		await tool(next, "read_mail", { ...filing, activity_id: foreignMail }),
+		null,
+	);
+	const available = await tool(next, "read_mail", {
+		...filing,
+		activity_id: noReview,
+	});
+	assert.equal(available.status, "no_pending_review");
+	assert.equal(available.subject, "Sample update");
+	assert.equal(available.happened_at, "2026-03-02T16:00:00.000Z");
+	assert.equal(available.href, "");
+	assert.equal(available.excerpt, undefined);
+	assert.equal(
+		(await db.query("select from proposal where activity_id = $1", [noReview]))
+			.rowCount,
+		0,
+	);
+	await db.query(`begin; set local engine.job = 'old_system';
+		insert into proposal (id, kind, activity_id, activity_kind, evidence, proposed_by_job, deal_id)
+		values ('${settled}', 'file_to_deal', '${noReview}', 'email', 'Old suggestion.', 'old_system', '${deal}');
+		select set_config('engine.job', '', true), set_config('engine.user_id', '${owner}', true);
+		update proposal set status = 'dismissed', dismiss_reason = 'Already filed elsewhere.' where id = '${settled}';
+		commit;`);
+	const afterDecision = send(credential, await claim(owner));
+	const settledMail = await tool(afterDecision, "read_mail", {
+		...filing,
+		activity_id: noReview,
+	});
+	assert.equal(settledMail.status, "dismissed");
+	assert.equal(settledMail.href, "");
+	assert.deepEqual(settledMail.reviews, []);
+	assert.equal(
+		await tool(afterDecision, "read_mail", {
+			...filing,
+			activity_id: noReview,
+			proposal_id: settled,
+		}),
+		null,
+	);
+	await t.test(
+		"fallback filing shows the exact message excerpt in place of the placeholder",
+		async () => {
+			await db.query(`begin; set local engine.job = 'mail_capture'; set local engine.user_id = '${owner}';
+			insert into proposal (id, kind, activity_id, activity_kind, evidence, proposed_by_job, filing_scope)
+			values ('${fallback}', 'possible_new_deal', '${noReview}', 'email', 'Needs filing review.', 'mail_capture', 'both');
+			commit;`);
+			const request = send(credential, await claim(owner));
+			const input = { ...filing, activity_id: noReview, proposal_id: fallback };
+			const discovered = await tool(request, "read_mail", input);
+			assert.equal(discovered.excerpt, "The tour is over.");
+			assert.equal(discovered.reviews[0].evidence, null);
+			const preview = await tool(request, "read_mail", {
+				...input,
+				deal_id: deal,
+			});
+			assert.equal(preview.evidence, "The tour is over.");
+		},
+	);
 });

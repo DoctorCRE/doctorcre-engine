@@ -1464,6 +1464,44 @@ test("a blocker releases the active claim and an explicit failure stays retryabl
 	assert.equal((await send("/turns", 409, ask)).error, "turn_superseded");
 });
 
+for (const launch of [
+	{ kind: "deal", workflow: "deal_follow_up" },
+	{ kind: "email", workflow: "email_reply" },
+	{ kind: "email", workflow: "email_filing", proposal_id: randomUUID() },
+]) {
+	test(`a named ${launch.workflow} workflow survives replay, reload, claim and Retry`, async () => {
+		const send = client();
+		const context = { ...launch, id: randomUUID() };
+		const ask = { ...question, context };
+		const first = await send("/turns", 202, ask);
+		assert.deepEqual(first.turn.context, context);
+		const replay = await send("/turns", 202, ask);
+		assert.equal(replay.turn.id, first.turn.id);
+		const chat = await send(`/conversations/${first.conversation_id}`, 200);
+		assert.deepEqual(
+			chat.turns.map(({ context }) => context),
+			[context],
+		);
+
+		const { credential } = await docLinkOwnerTransaction(
+			connectionString,
+			owner,
+			(tx) => issueDocLink(tx, owner),
+		);
+		const work = await claim(credential);
+		assert.deepEqual(work.turn.context, context);
+		assert.equal(
+			(await complete(credential, { kind: "failed", claim_id: work.claim_id }))
+				.status,
+			204,
+		);
+		const retry = await send("/turns", 202, ask);
+		assert.equal(retry.turn.id, first.turn.id);
+		assert.equal(retry.turn.state, "queued");
+		assert.deepEqual((await claim(credential)).turn.context, context);
+	});
+}
+
 test("bounds questions and pages stable ties by conversation ID", async () => {
 	const send = client();
 	const prefix = "📋".repeat(4000);

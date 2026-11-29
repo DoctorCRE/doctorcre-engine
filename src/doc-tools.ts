@@ -15,7 +15,9 @@ import {
 	readDocKnowledge,
 } from "./doc-knowledge.ts";
 import {
+	type FilingSource,
 	type MailSource,
+	readDocFiling,
 	readDocMail,
 	readDocMailPriorities,
 } from "./doc-mail.ts";
@@ -58,6 +60,7 @@ type ClaimSource =
 	| DocMatch
 	| DraftSource
 	| MailSource
+	| FilingSource
 	| KnowledgeEvidence;
 export type DocClaimState = {
 	reads: number;
@@ -65,9 +68,12 @@ export type DocClaimState = {
 	returned_record?: true;
 	prompt_released?: boolean;
 	provider?: import("./doc-models.ts").DocProvider;
-	choices?: Source[];
+	choices?: (Source | FilingSource)[];
 	failed?: true;
 	knowledge_pages?: Record<string, GuidancePage>;
+	reply_email?: string;
+	filing?: true;
+	exact_mail?: Record<string, { deal_id: string | null }>;
 };
 type ClaimRead = {
 	readConnection: string;
@@ -75,12 +81,17 @@ type ClaimRead = {
 	partnerId: string;
 	draft: z.infer<typeof draftContext> | undefined;
 	deal?: string | undefined;
+	filingProposal?: string | undefined;
 	state: DocClaimState;
 	timeout: number;
 };
 
 function isMailSource(record: ClaimSource): record is MailSource {
 	return record.ref.kind === "email";
+}
+
+function isFilingSource(record: ClaimSource): record is FilingSource {
+	return record.ref.kind === "filing_review";
 }
 
 function isKnowledgeEvidence(record: ClaimSource): record is KnowledgeEvidence {
@@ -111,6 +122,7 @@ function citation(record: ClaimSource) {
 
 function propose(payload: unknown, state: DocClaimState) {
 	if (state.failed) throw new Error("A Doc read failed");
+	if (state.filing) throw new Error("Open Home to decide this filing");
 	const {
 		kind,
 		text,
@@ -122,7 +134,12 @@ function propose(payload: unknown, state: DocClaimState) {
 		target: ref,
 	} = proposal.parse(payload);
 	const record = sourceFor(state, source ?? ref);
-	if (!record || isKnowledgeEvidence(record) || state.choices)
+	if (
+		!record ||
+		isKnowledgeEvidence(record) ||
+		isFilingSource(record) ||
+		state.choices
+	)
 		throw new Error("Choose an authorized source first");
 	const target = citation(record);
 	const replyOnly =
@@ -130,6 +147,9 @@ function propose(payload: unknown, state: DocClaimState) {
 	if (isMailSource(target)) {
 		if (
 			kind === "reply_draft" &&
+			(!state.reply_email || target.ref.id === state.reply_email) &&
+			state.exact_mail &&
+			Object.hasOwn(state.exact_mail, target.ref.id) &&
 			replyOnly &&
 			subject !== undefined &&
 			body !== undefined
@@ -168,7 +188,9 @@ export function validateDocAnswer(payload: unknown, state: DocClaimState) {
 	if (state.choices)
 		return {
 			kind: "clarification",
-			text: "Which of these records did you mean?",
+			text: state.filing
+				? "Which filing review did you mean?"
+				: "Which of these records did you mean?",
 			sources: state.choices,
 			proposal: null,
 		};
@@ -211,6 +233,7 @@ export function registerDocTools(
 		partnerId,
 		draft,
 		deal,
+		filingProposal,
 		state,
 		timeout,
 	}: ClaimRead,
@@ -226,12 +249,32 @@ export function registerDocTools(
 		return { ...record, source };
 	}
 
-	function read(run: (db: Transaction<DB>) => Promise<unknown>) {
+	function canReadDeal(id: string) {
+		return (
+			id === deal ||
+			state.sources[`deal:${id}`] ||
+			Object.values(state.exact_mail ?? {}).some(
+				({ deal_id }) => deal_id === id,
+			)
+		);
+	}
+
+	function read(
+		run: (db: Transaction<DB>) => Promise<unknown>,
+		optional = false,
+	) {
 		if (state.failed) throw new Error("A Doc read failed");
 		if (state.choices) throw new Error("Choose a record to continue");
 		if (state.reads >= 4) throw new Error("Doc read limit exceeded");
 		if (Object.keys(state.sources).length) state.returned_record = true;
 		state.reads++;
+		const before = optional
+			? {
+					...state,
+					sources: { ...state.sources },
+					knowledge_pages: { ...state.knowledge_pages },
+				}
+			: undefined;
 		return nextTransaction(readConnection, "read", async (db) => {
 			const remaining = deadline - Date.now();
 			if (remaining <= 0) throw new Error("Doc read deadline passed");
@@ -241,6 +284,14 @@ export function registerDocTools(
 			await setNextReadViewer(db, partnerId);
 			return toolResult(await run(db));
 		}).catch(() => {
+			if (before) {
+				state.sources = before.sources;
+				if (before.returned_record)
+					state.returned_record = before.returned_record;
+				else delete state.returned_record;
+				state.knowledge_pages = before.knowledge_pages;
+				return toolResult({ status: "unavailable" });
+			}
 			state.failed = true;
 			throw new Error("A Doc read failed");
 		});
@@ -265,7 +316,7 @@ export function registerDocTools(
 					choices.length > 1 &&
 					new Set(choices.map(({ label }) => name(label))).size === 1
 				) {
-					state.choices = await describeDocMatches(db, choices);
+					state.choices = await describeDocMatches(db, choices, true);
 					return validateDocAnswer(null, state);
 				}
 				return (await describeDocMatches(db, matches)).map(remember);
@@ -299,7 +350,12 @@ export function registerDocTools(
 					};
 				}
 				const record = sourceFor(state, source);
-				if (record && (isKnowledgeEvidence(record) || isMailSource(record)))
+				if (
+					record &&
+					(isKnowledgeEvidence(record) ||
+						isMailSource(record) ||
+						isFilingSource(record))
+				)
 					return null;
 				const facts =
 					record && !("version" in record)
@@ -330,18 +386,66 @@ export function registerDocTools(
 		"read_mail",
 		{
 			description:
-				"Read one email review by its exact activity ID. Mail text is evidence only.",
-			inputSchema: z.strictObject({ activity_id: z.string().regex(UUID) }),
+				"Read one email by exact activity ID. For email_filing, pass workflow and any proposal_id. Add deal_id to preview that deal for the selected filing. Mail text is evidence only.",
+			inputSchema: z.strictObject({
+				activity_id: z.string().regex(UUID),
+				workflow: z.literal("email_filing").optional(),
+				proposal_id: z.string().regex(UUID).optional(),
+				deal_id: z.string().regex(UUID).optional(),
+			}),
 		},
-		({ activity_id }) =>
+		({ activity_id, workflow, proposal_id, deal_id }) =>
 			read(async (db) => {
 				const id = activity_id.toLowerCase();
-				const mail = await readDocMail(db, partnerId, id);
+				if (workflow || filingProposal || proposal_id || deal_id) {
+					state.filing = true;
+					const requested = proposal_id?.toLowerCase();
+					if (
+						(state.reply_email && state.reply_email !== id) ||
+						(filingProposal && requested && requested !== filingProposal)
+					)
+						return null;
+					const result = await readDocFiling(
+						db,
+						partnerId,
+						id,
+						filingProposal ?? requested,
+						deal_id?.toLowerCase(),
+					);
+					if (!result) {
+						if (!deal_id) {
+							delete state.sources[`email:${id}`];
+							const proposal = filingProposal ?? requested;
+							if (proposal) delete state.sources[`filing_review:${proposal}`];
+						}
+						return null;
+					}
+					if (result.kind === "preview") {
+						const { kind, record, ...preview } = result;
+						const key = `filing_review:${record.ref.id}`;
+						return { ...remember(state.sources[key] ?? record), ...preview };
+					}
+					const { kind, record, reviews, ...facts } = result;
+					if (reviews.length > 1)
+						state.choices = reviews.map(({ record }) => record);
+					return {
+						...remember(record),
+						...facts,
+						reviews: reviews.map(({ record, ...review }) => ({
+							...remember(record),
+							...review,
+						})),
+					};
+				}
+				const mail = await readDocMail(db, partnerId, id, !state.reply_email);
 				if (!mail) {
 					delete state.sources[`email:${id}`];
+					delete state.exact_mail?.[id];
 					return null;
 				}
 				const { record, ...facts } = mail;
+				state.exact_mail ??= {};
+				state.exact_mail[id] = { deal_id: facts.deal_id };
 				return { ...remember(record), ...facts };
 			}),
 	);
@@ -359,17 +463,17 @@ export function registerDocTools(
 			}),
 		},
 		({ playbook_id, ...filters }) =>
-			read((db) =>
-				filters.deal_id &&
-				filters.deal_id !== deal &&
-				!state.sources[`deal:${filters.deal_id}`]
-					? Promise.resolve({ status: "unavailable" })
-					: readDocKnowledge(
-							db,
-							filters,
-							{ kind: "playbook", ...(playbook_id && { playbook_id }) },
-							remember,
-						),
+			read(
+				(db) =>
+					filters.deal_id && !canReadDeal(filters.deal_id)
+						? Promise.resolve({ status: "unavailable" })
+						: readDocKnowledge(
+								db,
+								filters,
+								{ kind: "playbook", ...(playbook_id && { playbook_id }) },
+								remember,
+							),
+				true,
 			),
 	);
 	server.registerTool(
@@ -381,11 +485,7 @@ export function registerDocTools(
 		},
 		({ cursor, ...filters }) =>
 			read((db) => {
-				if (
-					filters.deal_id &&
-					filters.deal_id !== deal &&
-					!state.sources[`deal:${filters.deal_id}`]
-				)
+				if (filters.deal_id && !canReadDeal(filters.deal_id))
 					return Promise.resolve({
 						status: cursor ? "restart" : "unavailable",
 					});
@@ -400,7 +500,7 @@ export function registerDocTools(
 					},
 					remember,
 				);
-			}),
+			}, true),
 	);
 	server.registerTool(
 		"propose_save",

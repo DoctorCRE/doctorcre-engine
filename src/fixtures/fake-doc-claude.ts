@@ -27,7 +27,7 @@ const connectionFails = Boolean(
 );
 type FixtureInput = {
 	readiness?: boolean;
-	turn?: { question: string };
+	turn?: { question: string; context?: unknown };
 	subject?: string;
 	body: string;
 	candidates?: unknown[];
@@ -137,8 +137,21 @@ if (args.includes("auth")) {
 			],
 		});
 	}
+	const fixture =
+		doc && input.turn && new URL(doc.url).hostname === "127.0.0.1"
+			? await import("./fake-doc-codex.ts")
+			: undefined;
+	const traced = fixture?.fixtureWorkflow(input.turn);
 	if (probe) {
 		finished({ ready: true });
+	} else if (fixture && traced) {
+		finished(
+			await fixture.answerWorkflow(
+				traced,
+				doc.url,
+				doc.headers["Doc-Claim-Id"],
+			),
+		);
 	} else if (question === "Expired sign-in") {
 		emit({ type: "assistant", error: "authentication_failed" });
 		emit({ type: "result", subtype: "error_during_execution", is_error: true });

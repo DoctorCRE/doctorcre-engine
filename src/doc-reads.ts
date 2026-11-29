@@ -1,6 +1,7 @@
 import { sql, type Transaction } from "kysely";
 import { BusinessRefusal, readNextClient } from "./clients/read.ts";
 import type { JsonObject } from "./database.d.ts";
+import { selectNextDeals } from "./deals/next-board.ts";
 import { readNextDealDetail } from "./deals/next-detail.ts";
 import { checkInWording } from "./home-steps.ts";
 import { readNextLeadDetail } from "./leads/detail.ts";
@@ -15,7 +16,12 @@ export type Source<Kind extends RecordKind | "email" = RecordKind> = {
 	href: string;
 };
 
-export type DocMatch = Source & { city: string | null; deal_count?: number };
+export type DocMatch = Source & {
+	city: string | null;
+	deal_count?: number;
+	phase?: string | null;
+	owner?: string | null;
+};
 
 const recordLink = {
 	deal: "/deals?deal=",
@@ -60,21 +66,36 @@ export async function findDocRecords(
 export async function describeDocMatches(
 	db: Transaction<DB>,
 	choices: DocMatch[],
+	clarifying = false,
 ): Promise<DocMatch[]> {
+	const deals = clarifying
+		? choices.filter(({ ref }) => ref.kind === "deal").map(({ ref }) => ref.id)
+		: [];
+	const hints = deals.length
+		? await sql<{ id: string; phase: string | null; owner: string | null }>`
+			select d.id, coalesce(p.label, matches.phase) as phase, owner.name as owner
+			from (${selectNextDeals(db).where("d.id", "in", deals)}) matches
+			join deal d on d.id = matches.id
+			left join phase p on p.slug = matches.phase
+			left join party owner on owner.id = d.owner_user_id
+		`.execute(db)
+		: { rows: [] };
+	const dealHints = new Map(hints.rows.map(({ id, ...hint }) => [id, hint]));
 	const parties = choices
 		.filter(({ ref }) => ref.kind !== "deal")
 		.map(({ ref }) => ref.id);
-	if (!parties.length) return choices;
-	const { rows } = await sql<{ id: string; deal_count: number }>`
+	const { rows } = parties.length
+		? await sql<{ id: string; deal_count: number }>`
 		select id, (select count(distinct deal_id)::integer from (${partySearchDealIds(sql`matches.id`)}) deals) as deal_count
 		from (select distinct unnest(${parties}::uuid[]) as id) matches
-	`.execute(db);
+	`.execute(db)
+		: { rows: [] };
 	const counts = new Map(rows.map(({ id, deal_count }) => [id, deal_count]));
 	return choices.map((choice) => {
+		if (choice.ref.kind === "deal")
+			return { ...choice, ...dealHints.get(choice.ref.id) };
 		const count = counts.get(choice.ref.id);
-		return choice.ref.kind === "deal" || count === undefined
-			? choice
-			: { ...choice, deal_count: count };
+		return count === undefined ? choice : { ...choice, deal_count: count };
 	});
 }
 

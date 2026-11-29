@@ -19,7 +19,7 @@ The owner approved this design on 2026-11-25. Check each line on a signed-in app
 - [ ] The **New chat** pencil sits at the top of the list. **Older chats** is a quiet last row that loads the next page, shown only when there is one.
 - [ ] The top bar reads "Ask Doc / " and the open chat's first question. The title shows once.
 - [ ] The conversation is one centered column 728px wide. The partner's question is a rounded box on the right, at most 80% of the column. Doc's answer is on the page with no box and may use bold names and bullets. A default deal comparison uses an ordinary answer table with one column per deal and exact source chips. Bring the planned typed table forward only if the ordinary answer fails the phone readability check.
-- [ ] Under an answer, each record Doc used is a small chip with an icon for a deal, a person or an email. A chip opens that exact deal, lead, client, or mail review.
+- [ ] Under an answer, each record Doc used is a small chip with an icon for a deal, a person or an email. A chip opens the exact deal, lead, client, mail review or approved Knowledge revision. Same-name deal choices show the recorded phase and owner when available. Choices that still look alike are numbered in the order Doc found them.
 - [ ] The typing box is one rounded card pinned to the bottom of the column. It starts one line tall and grows as the partner types. Inside, `@` sits on the left and the round **Send** button with an up arrow on the right. The paperclip joins `@` when [attaching a file](#coming-later) arrives.
 - [ ] Under the typing box, one small line says whether Doc can answer now. A green dot and "Doc is ready on your Mac" when it can, or the waiting wording when it cannot.
 
@@ -31,7 +31,13 @@ The owner approved this design on 2026-11-25. Check each line on a signed-in app
 - [ ] The Doc status line is hidden while Doc is ready and shows when Doc cannot answer yet.
 - [ ] Text is 16px and every button is 44px. The question, source chips, save card and buttons fit without sideways scrolling.
 
+- [ ] **Draft a reply with Doc** on a Home email review opens Ask Doc for that exact message. If a request names only a thread with several possible messages, Doc asks which message. The partner edits the proposed reply before saving and sends it separately from the exact draft review.
+
+- [ ] **Ask Doc** on an eligible Home filing review carries the exact email and filing proposal. Doc can show the evidence, check a destination and link the exact review. Only the partner decides in Home. If no pending filing review exists, Doc shows the authorized subject, date and state, with a link when an exact destination is available.
+
 ## A new chat
+
+- [ ] **Ask Doc for an update** in Deal Overview opens the composer for that deal and names the deal follow-up workflow. An ordinary pick supplies only the subject.
 
 - [ ] **New chat** clears the typing box and starts an empty chat. The first send creates the conversation.
 - [ ] A new, empty chat shows the typing box centered under "What do you need?" with the hint "Ask about a deal, a lead, a client or your mail". After the first question the box docks at the bottom and its hint reads "Ask Doc". On a phone it sits just above the bottom menu.
