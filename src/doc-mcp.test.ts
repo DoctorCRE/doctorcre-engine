@@ -1687,6 +1687,27 @@ test("filing resolves the exact pending review and previews the selected open de
 			.rows[0].status,
 		"pending",
 	);
+	await t.test(
+		"an email-only filing rejects another activity in the same mailbox",
+		async () => {
+			const bound = await claim(owner);
+			await db.query(
+				"update doc_turn set context = jsonb_build_object('kind', 'email', 'id', $2::uuid) where claim_id = $1",
+				[bound, noReview],
+			);
+			const request = send(credential, bound);
+			assert.equal(await tool(request, "read_mail", filing), null);
+			assert.equal(
+				await tool(request, "read_mail", { ...selection, deal_id: deal }),
+				null,
+			);
+			const own = await tool(request, "read_mail", {
+				...filing,
+				activity_id: noReview,
+			});
+			assert.equal(own.ref.id, noReview);
+		},
+	);
 	const next = send(credential, await claim(owner));
 	assert.equal(
 		await tool(next, "read_mail", { ...filing, proposal_id: foreign }),

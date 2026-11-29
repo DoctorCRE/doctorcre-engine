@@ -81,7 +81,7 @@ type ClaimRead = {
 	partnerId: string;
 	draft: z.infer<typeof draftContext> | undefined;
 	deal?: string | undefined;
-	filing?: { email: string; proposal: string } | undefined;
+	filingProposal?: string | undefined;
 	state: DocClaimState;
 	timeout: number;
 };
@@ -233,7 +233,7 @@ export function registerDocTools(
 		partnerId,
 		draft,
 		deal,
-		filing,
+		filingProposal,
 		state,
 		timeout,
 	}: ClaimRead,
@@ -397,26 +397,25 @@ export function registerDocTools(
 		({ activity_id, workflow, proposal_id, deal_id }) =>
 			read(async (db) => {
 				const id = activity_id.toLowerCase();
-				if (workflow || filing || proposal_id || deal_id) {
+				if (workflow || filingProposal || proposal_id || deal_id) {
 					state.filing = true;
 					const requested = proposal_id?.toLowerCase();
 					if (
-						filing &&
-						(filing.email !== id ||
-							(requested && requested !== filing.proposal))
+						(state.reply_email && state.reply_email !== id) ||
+						(filingProposal && requested && requested !== filingProposal)
 					)
 						return null;
 					const result = await readDocFiling(
 						db,
 						partnerId,
 						id,
-						filing?.proposal ?? requested,
+						filingProposal ?? requested,
 						deal_id?.toLowerCase(),
 					);
 					if (!result) {
 						if (!deal_id) {
 							delete state.sources[`email:${id}`];
-							const proposal = filing?.proposal ?? requested;
+							const proposal = filingProposal ?? requested;
 							if (proposal) delete state.sources[`filing_review:${proposal}`];
 						}
 						return null;
