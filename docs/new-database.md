@@ -2678,6 +2678,12 @@ After owner approval, run [the one-time preference repair](../schema/repair-pref
 
 The app gets one list ordered by recorded time across engine and imported history. At the same timestamp, engine changes come first, then imported changes, with descending IDs within each history. The cursor resumes just after the last entry in this order, using its full recorded timestamp, history and ID. When no entries remain after that position, `next_before` is null, even if the last page has 50 entries.
 
+#### Filed by the assistant
+
+`GET /api/engine/updates/filings?day=YYYY-MM-DD` reads one Central day of automatic email filings to deals. An invalid, missing, or repeated `day` returns `400 invalid_field_value` with `fields: ["day"]`.
+
+The answer is `{ day, filings }`. Each entry contains `{ change_id, filed_at, activity_id, deal_id, deal_name, sender, sender_name, subject }`. The read uses email-to-deal link inserts that change history credits to `mail_capture`. It uses the filing time in change history and includes only emails in the signed-in partner's mailbox. The same filing appears once per partner even when both mailboxes hold the email. The newest filing comes first, with descending change IDs to break ties. `change_id` is a string, `filed_at` is an ISO UTC timestamp, and `sender_name` can be null.
+
 ### Deal watches and nightly checklist reminders
 
 CARR still owns watch settings and delivery. A new subscription sets a baseline quietly. The five-minute sweep groups pending changes and lease reminders, queues one in-app update for a subscriber, and records the queued changes so a retry does not repeat the batch. A filed reply can alert the subscriber whose mailbox received it. The CARR sweep continues to read old facts for copied records. The old sources are `migrations/1166_subject_watch_changes.sql:7` and `migrations/1167_subject_watch_delivery.sql:90`.
