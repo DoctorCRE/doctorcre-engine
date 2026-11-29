@@ -99,8 +99,11 @@ async function matchingRevisions(
 		: sql`select null::uuid as deal_id, ${deal_kind}::text as deal_kind,
 			null::uuid as client_party_id, ${practice_type}::text as practice_type, null::text as practice_stage`;
 	const matches = sql`${matchingKnowledgeTraits()}
-		and (s.workflow_id is null or s.workflow_id = ${workflow?.id ?? null}::uuid)
-		and (s.todo_key is null or s.todo_key = any(${workflow?.steps.map(({ todo_key }) => todo_key) ?? []}::text[]))
+		and (num_nonnulls(s.workflow_id, s.todo_key) = 0 or exists (
+			select from workflow_steps_for_deal(traits.deal_id) step
+			where (s.workflow_id is null or s.workflow_id = step.workflow_id)
+				and (s.todo_key is null or s.todo_key = step.todo_key)
+		))
 		and (s.market_city is null or market_town_current(s.market_id, s.market_city))
 		and knowledge_deal_geography_matches(traits.deal_id, s.market_id, s.market_city)`;
 	const overrides =

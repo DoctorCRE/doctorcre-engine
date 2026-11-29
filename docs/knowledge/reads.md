@@ -79,7 +79,7 @@ Each call uses one existing Doc read slot. For each matched topic, `read_playboo
 
 `read_guidance` returns up to ten distinct matching revisions per page. Order by first matching topic key, title, and item ID. A further page uses the returned `next_cursor` and the same filters. The cursor is opaque, tied to the current claim and filters, and advances past the last returned sort key. Recheck access on every page. If matching revisions or access change, tell Doc to restart the query. Only return a cursor when another page exists. Narrow the filters if the claim runs out of reads.
 
-Both tools return stable item IDs and versions and register accessible sources in the claim. Keep the pins for what was supplied to the answered turn. A later turn reads current revisions. An inaccessible or failed read reports unavailable. An empty match tells Doc it has no approved playbook or guidance for that request. The `evidence_label` identifies approved guidance, stale approved guidance, or an approved workflow. Cite the returned evidence keys in `validate_answer`. `scope_needs_review` flags an exact-deal scope that stopped matching.
+Both tools return stable item IDs and versions and register accessible sources in the claim. Keep the pins for what was supplied to the answered turn. A later turn reads current revisions. An inaccessible or failed read reports unavailable. An empty match tells Doc it has no approved playbook or guidance for that request. The `evidence_label` identifies approved guidance, stale approved guidance, or an approved workflow. Cite the returned evidence keys in `validate_answer`. `scope_needs_review` flags an exact-deal scope that stopped matching. Doc, Home and Knowledge use the applicable approved steps to match workflow and to-do selectors, including before proposal-key enforcement.
 
 Exact-deal guidance includes an `overrides` list on each revision. An entry identifies the applicable `todo_key` and carries the resolved `amount`, `upper_amount`, `reason`, and `target` (`deal` or `client`). Its `evidence_label` is `partner_override`. The deal's override takes precedence over the client's. The revision retains its sourced value, evidence, and pin.
 
@@ -141,6 +141,8 @@ Show the applicable to-do labels and approved shared typed guidance values in th
 All three doors use a direct partner session under `/api/engine`. The renderer omits stale guidance. A release compares current content, exact revisions, and accessible source evidence with the saved preview.
 
 The new-schema exact deal read at `GET /api/engine/deals/{deal_id}` returns `client_copy.latest_released`. It is null when the partner can read no released copy for the deal. Otherwise it contains `snapshot_id`, `released_at` and `released_by` (the releasing partner's slug). Use the snapshot ID with the exact download door.
+
+The same deal read returns `closing_market_id`, the market ID from the latest unsuperseded sealed closing that the market read accepts for that deal. It is null for an open deal or when no sealed closing qualifies.
 
 | Door                                                             | Request and answer                                                                                                                              |
 | ---------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------- |

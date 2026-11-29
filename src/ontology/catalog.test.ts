@@ -40,7 +40,8 @@ before(async () => {
 		drop function next.review_vendor_practice_type(uuid, text, text, text);
 		drop policy exclude_knowledge_change on next.change;
 		drop function next.knowledge_partner(), next.knowledge_business_day(),
-			next.knowledge_deal_geography_matches(uuid, uuid, text) cascade;
+			next.knowledge_deal_geography_matches(uuid, uuid, text), next.workflow_calendar_active() cascade;
+		revoke select (deal_id, phase, happened_at) on next_partner.deal_phase_change from engine;
 		create constraint trigger deal_plan_date_workflow_todo after update of kind, reason on next.deal
 			for each row when (old.kind is distinct from new.kind or old.reason is distinct from new.reason)
 			execute function next.check_deal_plan_todo();

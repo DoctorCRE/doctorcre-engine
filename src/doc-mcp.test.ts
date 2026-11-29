@@ -747,6 +747,7 @@ async function knowledgeRevision({
 		kind?: string;
 		practice?: string;
 		market?: string;
+		workflow?: string;
 		todo?: string;
 	};
 	activity?: string;
@@ -783,8 +784,8 @@ async function knowledgeRevision({
 		if (scope)
 			await db.query(
 				`
-				insert into knowledge_scope (item_id, version, deal_id, deal_kind, practice_type, market_id, todo_key)
-				values ($1, $2, $3, $4, $5, $6, $7)
+				insert into knowledge_scope (item_id, version, deal_id, deal_kind, practice_type, market_id, todo_key, workflow_id)
+				values ($1, $2, $3, $4, $5, $6, $7, $8)
 			`,
 				[
 					item,
@@ -794,6 +795,7 @@ async function knowledgeRevision({
 					scope.practice ?? null,
 					scope.market ?? null,
 					scope.todo ?? null,
+					scope.workflow ?? null,
 				],
 			);
 		if (approved) {
@@ -898,7 +900,12 @@ test("an authorized deal uses exact scope precedence and the app's typed workflo
 			from workflow;
 		commit;
 	`);
-	await db.query(await readSchema("enforce-workflow-proposal-key.sql"));
+	const {
+		rows: [leaseWorkflow],
+	} = await db.query<{ id: string }>(
+		"select id from workflow where (deal_kind, selector) = ('lease', 'standard')",
+	);
+	assert.ok(leaseWorkflow);
 	const preferred = await knowledgeRevision({
 		title: "Example dental playbook",
 		topic: "deal_workflow",
@@ -912,7 +919,11 @@ test("an authorized deal uses exact scope precedence and the app's typed workflo
 	const exact = await knowledgeRevision({
 		title: "Example exact deal playbook",
 		topic: "deal_workflow",
-		scope: { deal: scopedDeal },
+		scope: {
+			deal: scopedDeal,
+			workflow: leaseWorkflow.id,
+			todo: "representation",
+		},
 	});
 	const guidance = await knowledgeRevision({
 		title: "Example typed rule",
@@ -930,9 +941,24 @@ test("an authorized deal uses exact scope precedence and the app's typed workflo
 		commit;
 	`);
 	const { credential } = await issue(owner);
+	const stagedClaim = await claim(owner);
+	await db.query(
+		"update doc_turn set context = jsonb_build_object('kind', 'deal', 'id', $2::uuid) where claim_id = $1",
+		[stagedClaim, scopedDeal],
+	);
+	const filters = { deal_id: scopedDeal, topic: "deal_workflow" };
+	assert.partialDeepStrictEqual(
+		await tool(send(credential, stagedClaim), "read_playbook", filters),
+		{
+			playbooks: [{ playbook: { item_id: exact } }],
+			workflow_state: "approval_pending",
+			workflow: null,
+			scope_needs_review: false,
+		},
+	);
+	await db.query(await readSchema("enforce-workflow-proposal-key.sql"));
 	const id = await claim(owner);
 	const request = send(credential, id);
-	const filters = { deal_id: scopedDeal, topic: "deal_workflow" };
 	assert.deepEqual(await tool(request, "read_playbook", filters), {
 		status: "unavailable",
 	});

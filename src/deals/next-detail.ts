@@ -279,7 +279,14 @@ export async function readNextDealDetail(
 	userId?: string,
 ) {
 	const record = await nextDealDetailQuery(db, deal)
-		.select((eb) =>
+		.select((eb) => [
+			sql<
+				string | null
+			>`(select closing.market_id from knowledge_deal_closings(d.id) closing
+				order by closing.closed_on desc, closing.close_phase_at desc nulls last,
+					closing.confirmed_at desc, closing.id desc limit 1)`.as(
+				"closing_market_id",
+			),
 			jsonObjectFrom(
 				eb
 					.selectFrom("playbook_snapshot as snapshot")
@@ -299,7 +306,7 @@ export async function readNextDealDetail(
 					.orderBy("snapshot.id", "desc")
 					.limit(1),
 			).as("latest_released"),
-		)
+		])
 		.executeTakeFirst();
 	if (!record) return { error: "not_found" as const };
 	const {

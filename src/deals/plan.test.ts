@@ -765,22 +765,32 @@ test("approved workflow and stable progress drive Overview, Plan, Timeline and s
 		purchaseBeforeCutover.checklist.workflow?.state,
 		"approval_pending",
 	);
+	await db.query(await readSchema("enforce-workflow-proposal-key.sql"));
+	assert.equal((await detail()).checklist.workflow?.state, "current");
+	const unapprovedPurchase = await detail(stagedPurchase);
+	assert.equal(
+		unapprovedPurchase.checklist.workflow?.state,
+		"approval_pending",
+	);
+	assert.ok(
+		unapprovedPurchase.plan.rows.some(
+			({ id }) => id === "purchase_lease_analysis",
+		),
+	);
+	assert.equal((await suggest(stagedPurchase))?.todo_key, "representation");
 	const [dateStatus, dateBody] = await save(
 		partner,
 		`deals/${stagedPurchase}/plan-dates`,
 		{
 			todo: "purchase_lease_analysis",
 			target_on: "2090-01-01",
-			base_version: purchaseBeforeCutover.plan.base_version,
+			base_version: unapprovedPurchase.plan.base_version,
 			idempotency_key: randomUUID(),
 		},
 	);
 	assert.equal(dateStatus, 200, JSON.stringify(dateBody));
 	for (const workflow of workflows)
 		if (workflow.id !== lease.id) await approve(workflow.id, 1);
-	assert.equal((await detail()).checklist.workflow?.state, "approval_pending");
-	await db.query(await readSchema("enforce-workflow-proposal-key.sql"));
-	assert.equal((await detail()).checklist.workflow?.state, "current");
 	const purchaseAfterCutover = await detail(stagedPurchase);
 	assert.equal(purchaseAfterCutover.checklist.workflow?.state, "current");
 	assert.equal(

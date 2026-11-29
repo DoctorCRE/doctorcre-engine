@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { after, before, test } from "node:test";
 import { Hono } from "hono";
+import { readNextDealDetail } from "../deals/next-detail.ts";
 import { nextPartnerRead } from "../next-connection.ts";
 import type { DatabaseEnv } from "../reader.ts";
 import { doorTest } from "../test-door.ts";
@@ -334,4 +335,20 @@ test("deal geography separates inferred town, unresolved metro and sealed closin
 			.map(({ amount, historical }) => [amount, historical]),
 		[["125", true]],
 	);
+});
+
+test("deal detail links a closed deal to its sealed market", async () => {
+	const dealDetail = (id: string) =>
+		nextPartnerRead(readerUrl, "joe", (tx) => readNextDealDetail(tx, id));
+	const closedDetail = await dealDetail(closed);
+	assert.ok(!("error" in closedDetail));
+	assert.equal(closedDetail.closing_market_id, metro);
+	assert.equal(
+		(await read({ market_id: closedDetail.closing_market_id, deal_id: closed }))
+			?.market.id,
+		metro,
+	);
+	assert.partialDeepStrictEqual(await dealDetail(open), {
+		closing_market_id: null,
+	});
 });

@@ -949,23 +949,29 @@ return market_town_current(saved.market_id, saved.city)
 		and (c.market_id, c.county_fips) = (saved.market_id, saved.confirmed_county_fips)
 	);
 
+create function knowledge_deal_closings(wanted_deal uuid) returns setof deal_town_history
+language sql stable as $$
+	select h.* from deal_town_history h
+	join deal_open_name state on state.deal_id = h.deal_id
+	left join lateral (select p.phase, p.happened_at from next_partner.deal_phase_change p
+		where p.deal_id = h.deal_id order by p.happened_at desc limit 1) latest on true
+	left join imported_deal_board imported on imported.deal_id = h.deal_id
+		and imported.phase is not null and imported.phase_at is not distinct from latest.happened_at
+	where h.deal_id = wanted_deal and state.name_key is null
+		and coalesce(imported.phase, latest.phase) is distinct from 'dead'
+		and imported.outcome is distinct from 'lost'
+		and not exists (select from deal_town_history newer where newer.supersedes_id = h.id);
+$$;
+
 create function knowledge_deal_geography_matches(wanted_deal uuid, wanted_market uuid, wanted_city text)
 returns boolean language sql stable as $$
+	with closing as (select market_id, city from knowledge_deal_closings(wanted_deal))
 	select wanted_market is null or exists (
 		select from deal d join deal_open_name state on state.deal_id = d.id
-		left join lateral (select p.phase, p.happened_at from next_partner.deal_phase_change p
-			where p.deal_id = d.id order by p.happened_at desc limit 1) latest on true
-		left join imported_deal_board imported on imported.deal_id = d.id
-			and imported.phase is not null and imported.phase_at is not distinct from latest.happened_at
 		where d.id = wanted_deal and case
-			when state.name_key is null and coalesce(imported.phase, latest.phase) is distinct from 'dead'
-				and imported.outcome is distinct from 'lost' and exists (
-				select from deal_town_history h where h.deal_id = d.id
-			) then exists (
-				select from deal_town_history h where h.deal_id = d.id and h.market_id = wanted_market
-				and (wanted_city is null or h.city = wanted_city)
-				and not exists (select from deal_town_history newer where newer.supersedes_id = h.id)
-			)
+			when exists (select from closing) then exists (
+				select from closing h where h.market_id = wanted_market
+				and (wanted_city is null or h.city = wanted_city))
 			else d.market_id = wanted_market and (wanted_city is null or state.name_key is not null
 				and market_town_current(wanted_market, wanted_city)
 				and case when market_town_current(d.market_id, d.market_city) then d.market_city = wanted_city
@@ -1377,12 +1383,7 @@ create function workflow_calendar_active() returns boolean
 language sql stable security definer
 begin atomic
 	select exists (select from pg_constraint where conrelid = 'proposal'::regclass
-		and conname = 'workflow_proposal_requires_key' and convalidated)
-	and (select count(*) = 4 from workflow w
-		where (w.deal_kind, w.selector) in (('lease', 'standard'), ('purchase', 'standard'),
-			('lease', 'renewal'), ('other', 'fallback'))
-			and exists (select from knowledge_revision r where r.item_id = w.id
-				and r.status = 'approved' and r.effective_on <= knowledge_business_day()));
+		and conname = 'workflow_proposal_requires_key' and convalidated);
 end;
 
 create function workflow_plan_for_deal(wanted_deal uuid) returns jsonb
@@ -1416,14 +1417,15 @@ begin atomic
 	left join lateral current_knowledge_revision(w.id) r on cutover.active;
 end;
 
--- Keep the original date guard only while Plan is still using the old checklist.
+-- After reconciliation, saved dates no longer block a change of workflow.
 drop trigger deal_plan_date_workflow_todo on deal;
 drop trigger deal_plan_date_workflow_todo on deal_plan_date;
 create constraint trigger deal_plan_date_workflow_todo after update of kind, reason on deal
 	for each row when ((old.kind, old.reason) is distinct from (new.kind, new.reason)
 		and not workflow_calendar_active()) execute function check_deal_plan_todo();
 create constraint trigger deal_plan_date_workflow_todo after insert or update on deal_plan_date
-	for each row when (not workflow_calendar_active()) execute function check_deal_plan_todo();
+	for each row when ((workflow_plan_for_deal(new.deal_id) ->> 'state') is distinct from 'current')
+	execute function check_deal_plan_todo();
 
 create or replace function write_deal_plan_date(for_deal uuid, plan_todo text, end_on date) returns void
 language plpgsql security definer as $$
@@ -1431,7 +1433,7 @@ declare
 	active boolean;
 begin
 	perform from deal where id = for_deal for update;
-	active := workflow_calendar_active();
+	active := (workflow_plan_for_deal(for_deal) ->> 'state') is not distinct from 'current';
 	if plan_todo is null then
 		update deal_plan_date as d set target_on = null
 		where deal_id = for_deal and target_on is not null and (not active or exists (
@@ -1963,7 +1965,7 @@ begin
 		'valid_knowledge_amounts(text,numeric,numeric,numeric)'::regprocedure,
 		'check_knowledge_measure(text,knowledge_revision)'::regprocedure, 'valid_evidence_locators(text[])'::regprocedure,
 		'market_town_current(uuid,text)'::regprocedure, 'property_town_current(property_market_city)'::regprocedure,
-		'knowledge_deal_geography_matches(uuid,uuid,text)'::regprocedure,
+		'knowledge_deal_closings(uuid)'::regprocedure, 'knowledge_deal_geography_matches(uuid,uuid,text)'::regprocedure,
 		'check_knowledge_scope_approval(uuid,integer,text,text)'::regprocedure,
 		'guard_property_town()'::regprocedure, 'guard_deal_target_town()'::regprocedure,
 		'confirm_deal_town(uuid,uuid,uuid,text,county_fips,date,timestamptz,text,text,uuid,jsonb)'::regprocedure,
@@ -1998,9 +2000,10 @@ end $$;
 
 grant execute on function knowledge_partner(), knowledge_business_day(), current_knowledge_revision(uuid,date),
 	knowledge_source_accessible(uuid,uuid) to engine, engine_reader;
+grant select (deal_id, phase, happened_at) on next_partner.deal_phase_change to engine;
 grant execute on function confirm_deal_town(uuid,uuid,uuid,text,county_fips,date,timestamptz,text,text,uuid,jsonb) to engine;
 grant execute on function property_town_current(property_market_city), market_town_current(uuid,text),
-	knowledge_deal_geography_matches(uuid,uuid,text)
+	knowledge_deal_closings(uuid), knowledge_deal_geography_matches(uuid,uuid,text)
 	to engine, engine_reader;
 grant execute on function draft_workflow_knowledge(text,jsonb,jsonb,jsonb,text[]) to engine;
 grant execute on function decide_knowledge_revision(uuid,integer,text,text,date,date) to engine;
