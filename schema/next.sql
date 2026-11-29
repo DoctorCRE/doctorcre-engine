@@ -4306,6 +4306,19 @@ end;
 -- The party snapshot keeps its existing columns when a fresh schema is loaded too.
 alter table party add column county_fips county_fips references census_county;
 
+create function clear_party_county_on_city_change() returns trigger
+language plpgsql as $$
+begin
+	if old.city is distinct from new.city and old.county_fips = new.county_fips then
+		new.county_fips := null;
+	end if;
+	return new;
+end $$;
+revoke execute on function clear_party_county_on_city_change() from public;
+
+create trigger clear_party_county_on_city_change before update of city on party
+	for each row execute function clear_party_county_on_city_change();
+
 -- The engine's role. A login takes it with "grant engine to <login>"; the owner's own login is not the engine's concern.
 -- It reads everywhere, adds everywhere but app_user, job, merged_party, change, imported_change, imported_deal_history, imported_deal_party, imported_deal_owner, imported_deal_invoiced, imported_deal_board, platform_metric, platform_format and relationship_level, never empties a table, and changes or removes only what the grants below name.
 -- History (document, document_extraction, lease, lease_version, lease_option, critical_date, deal_phase_change, offer, offer_document, offer_claim, post and its text, media and reviews, measurement, social_sign_in, outside_id, change, imported_change, imported_deal_history, imported_deal_party, imported_deal_owner, imported_deal_invoiced, imported_deal_board) is never removed.

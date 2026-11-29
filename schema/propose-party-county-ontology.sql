@@ -33,7 +33,8 @@ begin
 {"kind":"required","object":"next.census_county","name":"state","binding":{"column":"state"}},
 {"kind":"table","object":"next.census_county","name":"","binding":{"identity":["county_fips"]}},
 {"kind":"table_privilege","object":"next.census_county","name":"engine","binding":{"privileges":["SELECT"]}},
-{"kind":"table_privilege","object":"next.census_county","name":"engine_reader","binding":{"privileges":["SELECT"]}}
+{"kind":"table_privilege","object":"next.census_county","name":"engine_reader","binding":{"privileges":["SELECT"]}},
+{"kind":"trigger","object":"next.party","name":"clear_party_county_on_city_change","binding":{"enabled":"O","definition":"CREATE TRIGGER clear_party_county_on_city_change BEFORE UPDATE OF city ON next.party FOR EACH ROW EXECUTE FUNCTION next.clear_party_county_on_city_change()"}}
 	]$party_county_catalog$) as entry(kind text, object text, name text, binding jsonb);
 
 	insert into ontology_item (kind, key)
@@ -45,6 +46,7 @@ begin
 		case kind
 			when 'table' then 'The Census list of counties, county equivalents and their state postal abbreviations.'
 			when 'foreign_key' then 'The recorded party county is verified against the Census list.'
+			when 'trigger' then 'A changed city clears the old county unless the save records a different county.'
 			else 'Catalog ' || replace(kind, '_', ' ') || ' for ' || object || '.'
 		end,
 		'Party county (#1370).', date '2026-11-29'

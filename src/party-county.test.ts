@@ -25,6 +25,8 @@ test("an existing schema can load and keep the Census county reference", async (
 	const { db, setup, cleanup } = copyTest();
 	await setup();
 	t.after(cleanup);
+	await db.query("drop trigger clear_party_county_on_city_change on party");
+	await db.query("drop function clear_party_county_on_city_change()");
 	await db.query("alter table party drop column county_fips");
 	await db.query("drop table if exists census_county");
 	const migration = await readSchema("add-party-county.sql");
@@ -59,6 +61,38 @@ test("an existing schema can load and keep the Census county reference", async (
 		).rows,
 		[{ county_fips: "01001" }],
 	);
+	assert.deepEqual(
+		(
+			await db.query(
+				"update party set city = 'Example Town' returning county_fips",
+			)
+		).rows,
+		[{ county_fips: null }],
+	);
+});
+
+test("a city change keeps only a different county supplied in the same update", async (t) => {
+	const { db, setup, cleanup } = copyTest();
+	await setup();
+	t.after(cleanup);
+	await db.query(await readSchema("seed-census-counties.sql"));
+	await db.query(`set engine.job = 'old_system';
+		insert into party (id, kind, name, city, county_fips)
+		values ('${partyId(1)}', 'person', 'Example Person', 'Example Town', '01001');`);
+	const changeCity = (city: string, county: string) =>
+		db.query<{ county_fips: string | null }>(
+			"update party set city = $1, county_fips = $2 where id = $3 returning county_fips",
+			[city, county, partyId(1)],
+		);
+	assert.deepEqual((await changeCity("Other Town", "01003")).rows, [
+		{ county_fips: "01003" },
+	]);
+	assert.deepEqual((await changeCity("Third Town", "01003")).rows, [
+		{ county_fips: null },
+	]);
+	assert.deepEqual((await changeCity("Third Town", "01003")).rows, [
+		{ county_fips: "01003" },
+	]);
 });
 
 test("the county backfill fills only unchanged, mapped locations with an exact county and state", async (t) => {
@@ -91,6 +125,27 @@ test("the county backfill fills only unchanged, mapped locations with an exact c
 		update party set city = 'Another Example Town' where id = '${partyId(2)}';
 		commit;`);
 	const backfill = await readSchema("backfill-party-counties.sql");
+	await db.query(`insert into census_county values
+		('12998', 'Baldwin County', 'FL'), ('12999', 'Baldwin County', 'FL')`);
+	try {
+		await assert.rejects(db.query(backfill), {
+			code: "23514",
+			detail: `${partyId(1)}: 12998, 12999`,
+		});
+	} finally {
+		await db.query("rollback");
+	}
+	assert.deepEqual(
+		(
+			await db.query("select county_fips from party where id = $1", [
+				partyId(6),
+			])
+		).rows,
+		[{ county_fips: null }],
+	);
+	await db.query(
+		"delete from census_county where county_fips in ('12998', '12999')",
+	);
 	await db.query(backfill);
 	await db.query(backfill);
 	assert.deepEqual(
