@@ -28,7 +28,6 @@ create table party (
 	kind text not null check (kind in ('person', 'company')),
 	name text not null,
 	city text check (city ~ '^\S' and city ~ '\S$'),
-	county_fips county_fips references census_county,
 	-- A person's is their individual NPI and a company's its organization NPI. A number is issued once, to one of them.
 	npi npi unique,
 	unique (id, kind)
@@ -4303,6 +4302,9 @@ begin atomic
 	)
 	from subject p;
 end;
+
+-- The party snapshot keeps its existing columns when a fresh schema is loaded too.
+alter table party add column county_fips county_fips references census_county;
 
 -- The engine's role. A login takes it with "grant engine to <login>"; the owner's own login is not the engine's concern.
 -- It reads everywhere, adds everywhere but app_user, job, merged_party, change, imported_change, imported_deal_history, imported_deal_party, imported_deal_owner, imported_deal_invoiced, imported_deal_board, platform_metric, platform_format and relationship_level, never empties a table, and changes or removes only what the grants below name.

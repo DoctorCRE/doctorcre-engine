@@ -25,7 +25,7 @@ test("an existing schema can load and keep the Census county reference", async (
 	const { db, setup, cleanup } = copyTest();
 	await setup();
 	t.after(cleanup);
-	await db.query("alter table party drop column county_fips cascade");
+	await db.query("alter table party drop column county_fips");
 	await db.query("drop table if exists census_county");
 	const migration = await readSchema("add-party-county.sql");
 	const seed = await readSchema("seed-census-counties.sql");

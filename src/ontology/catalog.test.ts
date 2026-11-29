@@ -7,8 +7,10 @@ import { copyTest, readSchema } from "../test-copy.ts";
 const { db, setup, cleanup } = copyTest();
 before(async () => {
 	await setup();
-	// These publication fixtures precede the knowledge store and practice type list.
+	// These publication fixtures precede party counties, the knowledge store and the practice type list.
 	await db.query(`
+		alter table next.party drop column county_fips;
+		drop table next.census_county;
 		drop function next.workflow_steps_for_deal(uuid) cascade;
 		drop function next.draft_workflow_knowledge(text, jsonb, jsonb, jsonb, text[]);
 		drop function next.lock_shared_knowledge_draft(uuid, integer), next.release_playbook_snapshot(uuid, uuid, text, text);
@@ -236,6 +238,35 @@ test("the published inventory matches the installed catalog in both directions",
 	inCatalog(async () => {
 		await approveModelChoiceFixture();
 		await assertActiveCoverage();
+	}));
+
+test("the party county mappings reach the inventory only after partner approval", () =>
+	inCatalog(async () => {
+		await installInTransaction("add-party-county.sql");
+		await approveModelChoiceFixture();
+		await installInTransaction("propose-party-county-ontology.sql");
+		await installInTransaction("propose-party-county-ontology.sql");
+		await db.query("set local search_path = pg_catalog");
+		const pendingGaps = await coverageGaps();
+		assert.equal(pendingGaps.length, 13);
+		const approval = await readSchema("approve-party-county-ontology.sql");
+		await db.query("savepoint publisher_approval");
+		await assert.rejects(db.query(approval), {
+			code: "23514",
+			message: "A signed-in partner decides ontology proposals",
+		});
+		await db.query("rollback to savepoint publisher_approval");
+		await db.query(
+			"set local engine.job = ''; set local engine.user_id = 'eeeeeeee-0000-4000-8000-000000000001'",
+		);
+		await db.query(approval);
+		await db.query(approval);
+		await db.query("set local search_path = pg_catalog");
+		await assertActiveCoverage();
+		assert.deepEqual(
+			await coverageGaps(undefined, "doc-model-choice-1"),
+			pendingGaps,
+		);
 	}));
 
 test("Doc preferences extend the published model choice catalog", () =>

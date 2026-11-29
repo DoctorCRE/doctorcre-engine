@@ -1121,6 +1121,8 @@ For an existing schema, apply [add-party-county.sql](../schema/add-party-county.
 
 After Joe approves the SHA-256 of [backfill-party-counties.sql](../schema/backfill-party-counties.sql), the database owner can run it on the seeded schema. It fills empty counties on directly mapped parties whose city still matches the old record. The old full county name and state postal abbreviation must match one reference row, ignoring case and surrounding spaces. The copy reports how many parties it filled. Derivation from the Census place-by-county file is a later slice.
 
+After the schema upgrade, [propose-party-county-ontology.sql](../schema/propose-party-county-ontology.sql) stages the county catalog definitions. Once a partner approves the exact revisions and files, [approve-party-county-ontology.sql](../schema/approve-party-county-ontology.sql) publishes them alongside the existing catalog as `party-county-1`. [Ontology approval procedure](ontology/delivery.md#approve-successor-definitions)
+
 The drawer's `plans` text omits old research tags. The read keeps the original note in `notes`, with old record codes named as on the deal page.
 
 `GET /api/engine/quiet-follow-ups` reads the new lead and active vendor roles and their current owners. It counts from the most recent linked email, call or meeting, or from the date the role was added when there is no recorded contact. Dates use the Central calendar day. A copied standalone lead follow-up date overrides the cadence until the step has a recorded update. An open step on the record or its linked client keeps the record off Quiet, including an edited copied step or a held or future step. Copied lead IDs and references still resolve to the same drawer. A lead without an owner stays unclaimed.
