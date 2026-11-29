@@ -1,3 +1,4 @@
+\set ON_ERROR_STOP on
 set search_path = next, pg_temp;
 set lock_timeout = '50ms';
 set statement_timeout = '250ms';
