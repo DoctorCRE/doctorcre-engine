@@ -25,11 +25,33 @@ If no server can start (no Docker image cached and no network), say so and repor
 
 ## Start
 
-Run the contract's `start.command` in its own terminal. It serves the Worker with `wrangler dev` over local HTTPS at `https://127.0.0.1:8787`, with Wrangler's self-signed certificate, and binds the three Hyperdrive databases to `engine_verify`. It needs `PARTNER_AUTH_SECRET` in the environment, a value generated for this run and never production's. The engine is up when the contract's health command exits 0:
+Start PostgreSQL as in the contract. The recipe starts `wrangler dev` over local HTTPS at `https://127.0.0.1:8787`, with Wrangler's self-signed certificate, and binds the three Hyperdrive databases to `engine_verify`. It needs `PARTNER_AUTH_SECRET` in the environment, a value generated for this run and never production's. The engine is up when the health request succeeds. Run the drive requests after health succeeds, then stop the recorded Worker PID. The loop waits at most five seconds before sending KILL; it does not wait indefinitely.
 
 ```sh
-curl -fsSk https://127.0.0.1:8787/health
+port=${PORT:-8787}
+CLOUDFLARE_INCLUDE_PROCESS_ENV=true \
+CLOUDFLARE_HYPERDRIVE_LOCAL_CONNECTION_STRING_DATABASE=postgres://postgres:trust@127.0.0.1:5432/engine_verify \
+CLOUDFLARE_HYPERDRIVE_LOCAL_CONNECTION_STRING_DATABASE_WRITER=postgres://postgres:trust@127.0.0.1:5432/engine_verify \
+CLOUDFLARE_HYPERDRIVE_LOCAL_CONNECTION_STRING_PARTNER_AUTH_DATABASE=postgres://postgres:trust@127.0.0.1:5432/engine_verify \
+node_modules/.bin/wrangler dev --local --ip 127.0.0.1 --port "$port" --local-protocol https --var PARTNER_APP_ORIGIN:https://127.0.0.1:8787 &
+pid=$!
+i=0
+until curl -fsSk "https://127.0.0.1:$port/health" || [ "$i" -ge 120 ]; do
+  sleep 1
+  i=$((i + 1))
+done
+kill -TERM "$pid"
+i=0
+while kill -0 "$pid" && [ "$i" -lt 5 ]; do
+  sleep 1
+  i=$((i + 1))
+done
+if kill -0 "$pid"; then
+  kill -KILL "$pid"
+fi
 ```
+
+Insert drive requests after the health loop. If health never succeeds, report the failed start and proceed to cleanup. Set `PORT` only when 8787 is occupied.
 
 The CARR service bindings and R2 are local stand-ins. Scheduled jobs do not fire on their own.
 
@@ -82,7 +104,7 @@ Read the pull request's diff and the issue it closes. Then:
    node --test src/<changed>.test.ts
    ```
 
-   Door tests drive `src/worker.ts`'s default export with a made-up `env`, as `src/compare-door.test.ts` does. Database and copy tests need the snapshots that only `npm run check` sets up; run alone, they stop or rebuild the schema slowly, which is not a failure of the change. Step 2 is their evidence.
+   Door tests drive `src/worker.ts`'s default export with a made-up `env`, as `src/compare-door.test.ts` does. Prove database and copy criteria from the full `npm run check` capture in step 2. Never run a database test file alone; it needs the snapshots the full check sets up.
 2. Run the full check, which CI runs and nothing else:
 
    ```sh
@@ -144,4 +166,4 @@ Captures are not redacted, so no capture, log excerpt or screenshot may show a s
 
 ## Cleanup
 
-Stop the start command with Ctrl-C in its terminal. Stop and remove only a PostgreSQL server you started, with its data volume. Leave any other listener alone.
+Stop the Worker as in Start. Stop and remove only a PostgreSQL server you started, with its data volume. Leave any other listener alone.
