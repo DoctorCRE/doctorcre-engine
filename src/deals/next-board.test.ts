@@ -563,6 +563,13 @@ test("a call follow-up on the board has the item id Home gives it", async () => 
 				tx,
 			);
 			const board = await readNextBoard(tx, { partner: "partner_one" });
+			const {
+				rows: [version],
+			} = await sql<{ id: number }>`select max(id)::float8 as id from change
+				where table_name = 'next_step' and record = jsonb_build_object('id', ${id(531)}::uuid)`.execute(
+				tx,
+			);
+			assert.ok(version);
 			assert.deepEqual(
 				board.deals.find((deal) => deal.id === id(37))?.open_actions,
 				[
@@ -570,6 +577,8 @@ test("a call follow-up on the board has the item id Home gives it", async () => 
 						id: id(531),
 						owner: "partner_one",
 						due_on: "2000-03-02",
+						seen_change_id: version.id,
+						date_writable: true,
 						item_id: `capture_post_call_action:${id(531)}`,
 						description: "Example send the call notes",
 					},
@@ -604,6 +613,29 @@ test("the board never lists a cancelled step", async () => {
 	);
 });
 
+test("List days in phase start at the latest Central entry", async () => {
+	const rollback = new Error("roll back example phase returns");
+	await assert.rejects(
+		nextTransaction(connectionString, "save", async (tx) => {
+			await stampNextSave(tx, { user: "partner_one" });
+			await sql`insert into deal_phase_change (deal_id, happened_at, phase) values
+				(${id(34)}, '2025-01-07T05:00:00Z', 'negotiation'),
+				(${id(34)}, '2025-01-08T05:00:00Z', 'touring'),
+				(${id(34)}, '2025-01-09T05:00:00Z', 'negotiation'),
+				(${id(34)}, '2025-01-10T05:00:00Z', 'negotiation')`.execute(tx);
+			const board = await readNextBoard(tx, { partner: "partner_one" });
+			const deal = board.deals.find((row) => row.id === id(34));
+			assert.equal(deal?.phase, "negotiation");
+			assert.partialDeepStrictEqual(deal?.phase_started_on, {
+				negotiation: "2025-01-06",
+			});
+			assert.partialDeepStrictEqual(deal, { phase_entered_on: "2025-01-08" });
+			throw rollback;
+		}),
+		rollback,
+	);
+});
+
 test("a deal with no step of its own shows its client's step, check-ins named, when it is the client's only open deal", async () => {
 	const rollback = new Error("roll back example client steps");
 	await assert.rejects(
@@ -622,6 +654,13 @@ test("a deal with no step of its own shows its client's step, check-ins named, w
 			const board = await readNextBoard(tx, { partner: "partner_one" });
 			const actions = (deal: number) =>
 				board.deals.find((row) => row.id === id(deal))?.open_actions;
+			const {
+				rows: [version],
+			} = await sql<{ id: number }>`select max(id)::float8 as id from change
+				where table_name = 'next_step' and record = jsonb_build_object('id', ${id(520)}::uuid)`.execute(
+				tx,
+			);
+			assert.ok(version);
 			assert.deepEqual(actions(34), [
 				{
 					id: id(520),
@@ -630,6 +669,8 @@ test("a deal with no step of its own shows its client's step, check-ins named, w
 					item_id: `next_action:${id(520)}`,
 					description: "Check in with Example Former Clinic (client)",
 					client_step: true,
+					seen_change_id: version.id,
+					date_writable: false,
 				},
 			]);
 			assert.deepEqual(actions(31), []);
