@@ -258,7 +258,6 @@ test("Doc link runs a private Claude print session and submits only the final an
 	const [claim, completion, next] = await runLink(
 		[
 			claimed("Inspect", firstClaim, 120_000, {
-				preferences: { draft_length: "short" },
 				preference_details: [shortDraft],
 			}),
 			status(204),
@@ -350,6 +349,26 @@ test("Doc link runs a private Claude print session and submits only the final an
 	assert.equal(observed.inheritedKey, undefined);
 	assert.equal(observed.user, "partner");
 	assert.equal(observed.logname, "partner");
+});
+
+test("Doc link uses the legacy preference map only when the list is absent", async () => {
+	const preferences = { draft_length: "short" };
+	for (const { claim, expected } of [
+		{ claim: { preferences }, expected: preferences },
+		{ claim: { preferences, preference_details: [] }, expected: [] },
+	]) {
+		const [, completion] = await link(
+			claimed("Inspect", firstClaim, 120_000, claim),
+			status(204),
+		);
+		const { answer } = z
+			.object({
+				kind: z.literal("answered"),
+				answer: z.object({ text: z.string() }),
+			})
+			.parse(completion?.body);
+		assert.deepEqual(JSON.parse(answer.text).input.preferences, expected);
+	}
 });
 
 for (const [name, settings, readiness, mailReadiness] of [

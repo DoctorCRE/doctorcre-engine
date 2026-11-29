@@ -457,6 +457,7 @@ test("Doc preferences are shared or private by key and restore defaults on remov
 					claim_id: string;
 					preference_details: unknown;
 				}>();
+				assert.equal(Object.hasOwn(work, "preferences"), false);
 				assert.deepEqual(work.preference_details, [
 					comparisonFormat(format),
 					draftLength("standard"),
