@@ -2,13 +2,15 @@ import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { after, before, test } from "node:test";
 import { Hono } from "hono";
+import { readNextDealDetail } from "../deals/next-detail.ts";
+import { nextPartnerRead } from "../next-connection.ts";
 import type { NextSaveEnv } from "../next-door.ts";
 import type { Stamp } from "../next-save.ts";
 import { isArguments } from "../save-door.ts";
 import { doorTest } from "../test-door.ts";
 import { workflowSaves } from "./workflow-routes.ts";
 
-const { db, setup, cleanup, writerUrl, request } = doorTest();
+const { db, setup, cleanup, writerUrl, readerUrl, request } = doorTest();
 const id = (n: number) =>
 	`00000000-0000-4000-8000-${String(n).padStart(12, "0")}`;
 const joe = id(1);
@@ -212,6 +214,39 @@ test("skip and completion follow stable keys across workflows and reopening reta
 			)
 		).rows,
 		[{ reason: "Example first waiver" }],
+	);
+
+	const detail = await nextPartnerRead(readerUrl, "joe", (tx) =>
+		readNextDealDetail(tx, progressDeal),
+	);
+	assert.ok("plan" in detail);
+	assert.deepEqual(
+		detail.plan.todo_history.map(({ changed_at, ...action }) => {
+			assert.ok(Number.isFinite(Date.parse(changed_at)));
+			return action;
+		}),
+		[
+			{ todo_key: "move_in", action: "reopened", actor: "joe", reason: null },
+			{ todo_key: "move_in", action: "completed", actor: "joe", reason: null },
+			{
+				todo_key: "executed_comp",
+				action: "completed",
+				actor: "joe",
+				reason: null,
+			},
+			{
+				todo_key: "representation",
+				action: "skipped",
+				actor: "joe",
+				reason: "Example waiver",
+			},
+			{
+				todo_key: "representation",
+				action: "skipped",
+				actor: "joe",
+				reason: "Example first waiver",
+			},
+		],
 	);
 });
 

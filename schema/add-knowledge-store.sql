@@ -1676,6 +1676,24 @@ begin
 	on conflict (deal_id, todo_key) do update set skip_reason = excluded.skip_reason;
 end $$;
 
+create function deal_todo_history(wanted_deal uuid) returns jsonb
+language sql stable security definer
+begin atomic
+	select coalesce(jsonb_agg(jsonb_build_object(
+		'todo_key', c.record ->> 'todo_key', 'action', event.action,
+		'actor', u.slug, 'changed_at', c.changed_at, 'reason', c.new_value ->> 'skip_reason'
+	) order by c.id desc), '[]')
+	from change c join app_user u on u.id = c.changed_by_user_id
+	cross join lateral (select case
+		when c.new_value ->> 'skip_reason' is not null then 'skipped'
+		when c.new_value ->> 'completed_at' is not null then 'completed'
+		when c.old_value ->> 'completed_at' is not null
+			and c.new_value @> '{"completed_at":null}' then 'reopened'
+	end as action) event
+	where knowledge_partner() is not null and c.table_name = 'deal_todo_progress'
+		and c.record @> jsonb_build_object('deal_id', wanted_deal) and event.action is not null;
+end;
+
 create function settle_workflow_proposal() returns trigger
 language plpgsql security definer as $$
 begin
@@ -1865,6 +1883,7 @@ begin
 		'check_county_mutation()'::regprocedure,
 		'record_playbook_completion()'::regprocedure, 'complete_deal_todo(uuid,uuid,integer,text)'::regprocedure,
 		'reopen_deal_todo(uuid,text)'::regprocedure, 'write_deal_todo_skip(uuid,text,text)'::regprocedure,
+		'deal_todo_history(uuid)'::regprocedure,
 		'settle_workflow_proposal()'::regprocedure, 'guard_playbook_override()'::regprocedure,
 		'merge_playbook_overrides(uuid,uuid)'::regprocedure, 'workflow_todo_suppressed(uuid,text)'::regprocedure,
 		'workflow_steps_for_deal(uuid)'::regprocedure, 'workflow_for_deal(uuid)'::regprocedure,
@@ -1897,6 +1916,7 @@ grant execute on function decide_knowledge_revision(uuid,integer,text,text,date,
 grant execute on function review_vendor_practice_type(uuid,text,text,text) to engine;
 grant execute on function complete_deal_todo(uuid,uuid,integer,text), reopen_deal_todo(uuid,text),
 	write_deal_todo_skip(uuid,text,text), workflow_todo_suppressed(uuid,text) to engine;
+grant execute on function deal_todo_history(uuid) to engine, engine_reader;
 grant execute on function workflow_steps_for_deal(uuid), workflow_plan_for_deal(uuid) to engine, engine_reader;
 grant execute on function workflow_calendar_active() to engine;
 grant execute on function knowledge_deal_geography_matches(uuid,uuid,text) to engine, engine_reader;

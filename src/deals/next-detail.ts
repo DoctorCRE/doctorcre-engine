@@ -51,6 +51,14 @@ import { ENDED_PHASES } from "./shared.ts";
 
 const HISTORY_CAP = 500;
 
+type TodoHistoryEntry = {
+	todo_key: string;
+	action: "completed" | "reopened" | "skipped";
+	actor: string;
+	changed_at: string;
+	reason: string | null;
+};
+
 type DealEvent = {
 	id: string;
 	activity_id: string | null;
@@ -119,6 +127,7 @@ export function nextDealDetailQuery(db: Transaction<DB>, deal: string) {
 			ownDatesOf(eb.ref("d.id")).as("own_dates"),
 			planVersionOf(eb.ref("d.id")).as("plan_version"),
 			workflowPlanOf(eb.ref("d.id")).as("workflow"),
+			sql<TodoHistoryEntry[]>`deal_todo_history(d.id)`.as("todo_history"),
 			jsonArrayFrom(
 				selectDealParties(db, eb.ref("d.id"))
 					.select(["dp.role", "p.name", "u.slug as actor", "dp.party_id"])
@@ -278,6 +287,7 @@ export async function readNextDealDetail(
 		typical_lengths,
 		own_dates,
 		plan_version,
+		todo_history,
 		workflow,
 		...detail
 	} = record;
@@ -413,6 +423,7 @@ export async function readNextDealDetail(
 						),
 					)
 				: own_dates,
+			todo_history,
 			base_version: plan_version,
 			...plan,
 			...(checklist.workflow && { workflow: checklist.workflow }),
