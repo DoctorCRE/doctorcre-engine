@@ -204,12 +204,17 @@ export async function readLeadBoard(db: Reader) {
 	return leadBoard(await leadsInBoardOrder(db));
 }
 
-// The city half of the deal copy's market rule; county matching waits for a lead county (#1370).
-// A city that names no market or town, or towns in more than one market, places the lead nowhere.
-const marketByCity = sql`select case when count(*) = 1
-	then jsonb_build_object('id', min(m.id::text), 'name', min(m.name)) end
-	from market m where lower(btrim(m.name)) = lower(btrim(p.city))
-		or exists (select from market_city c where c.market_id = m.id and lower(c.city) = lower(btrim(p.city)))`;
+const leadMarket = sql`select case when count(*) = 1
+	then jsonb_build_object('id', min(match.id::text), 'name', min(match.name)) end
+	from (
+		select m.id, m.name, 1 as priority from market m
+		where lower(btrim(m.name)) = lower(btrim(p.city))
+			or exists (select from market_city c where c.market_id = m.id and lower(c.city) = lower(btrim(p.city)))
+		union all
+		select m.id, m.name, 2 from market_county c join market m on m.id = c.market_id
+		where c.county_fips = p.county_fips
+		order by priority fetch first row with ties
+	) match`;
 
 export async function readNextLeadBoard(db: Transaction<NextDB>) {
 	const { rows } = await sql<Row<NextLead>>`
@@ -220,7 +225,7 @@ export async function readNextLeadBoard(db: Transaction<NextDB>) {
 				(select company.name from party_company pc join party company on company.id = pc.company_id
 					where pc.person_id = p.id and pc.ended_on is null
 					order by pc.started_on desc nulls last, company.id limit 1) as practice_name,
-				p.city, (${marketByCity}) as market,
+				p.city, (${leadMarket}) as market,
 				(select s.label from party_specialty ps join specialty s on s.slug = ps.specialty
 					where ps.person_id = p.id order by s.slug limit 1) as specialty,
 				r.created_at, r.changed_at as updated_at,

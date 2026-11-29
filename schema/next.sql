@@ -14,12 +14,21 @@ return (
 create domain npi as text
 	constraint npi_shape check (value ~ '^[0-9]{10}$' and npi_check_digit_holds(value));
 
+create domain county_fips as text constraint county_fips_shape check (value ~ '^[0-9]{5}$');
+
+create table census_county (
+	county_fips county_fips primary key,
+	name text not null,
+	state text not null check (state ~ '^[A-Z]{2}$')
+);
+
 create table party (
 	id uuid primary key default gen_random_uuid(),
 	created_at timestamptz not null default now(),
 	kind text not null check (kind in ('person', 'company')),
 	name text not null,
 	city text check (city ~ '^\S' and city ~ '\S$'),
+	county_fips county_fips references census_county,
 	-- A person's is their individual NPI and a company's its organization NPI. A number is issued once, to one of them.
 	npi npi unique,
 	unique (id, kind)
@@ -398,7 +407,6 @@ create table party_specialty (
 
 -- Census FIPS codes. A county's five digits begin with its state's two.
 create domain state_fips as text constraint state_fips_shape check (value ~ '^[0-9]{2}$');
-create domain county_fips as text constraint county_fips_shape check (value ~ '^[0-9]{5}$');
 create domain latitude as numeric(8, 6) constraint latitude_range check (value between -90 and 90);
 create domain longitude as numeric(9, 6) constraint longitude_range check (value between -180 and 180);
 
@@ -4321,6 +4329,7 @@ do $$ begin
 end $$;
 -- Which metrics and formats a platform offers, and the relationship levels, are schema decisions.
 revoke insert on platform_metric, platform_format, relationship_level, practice_type from engine;
+revoke insert on census_county from engine;
 -- Only the owner adds a user or a job, because every change is signed with one.
 revoke insert on app_user, job from engine;
 revoke insert on lead_source_sender from engine;
