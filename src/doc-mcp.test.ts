@@ -1626,6 +1626,7 @@ test("filing resolves the exact pending review and previews the selected open de
 		...selection,
 		deal_id: deal,
 	});
+	assert.equal(preview.evidence, "Please file the plan.");
 	assert.equal(preview.reason_required, true);
 	assert.match(preview.hint, /client isn't linked/);
 	assert.equal(

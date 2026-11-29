@@ -273,6 +273,7 @@ export async function readProposal(
 			), '') not in ('closed', 'dead')`)
 			.select([
 				"selected.name as deal_name",
+				"p.evidence",
 				sql<"another_deal" | "different_client" | null>`
 				deal_filing_reason(p.activity_id, selected.id)
 			`.as("reason"),
@@ -288,7 +289,10 @@ export async function readProposal(
 		return {
 			reason_required: preview.reason !== null,
 			hint: preview.reason ? hints[preview.reason] : null,
-			...(mailActivityId && { deal_name: preview.deal_name }),
+			...(mailActivityId && {
+				deal_name: preview.deal_name,
+				evidence: preview.evidence,
+			}),
 		};
 	}
 	const proposal = await visible
