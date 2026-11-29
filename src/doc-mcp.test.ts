@@ -5,6 +5,7 @@ import { readNextDealDetail } from "./deals/next-detail.ts";
 import { docLinkOwnerTransaction, issueDocLink } from "./doc-link.ts";
 import { readDocFiling } from "./doc-mail.ts";
 import { type DocClaimState, validateDocAnswer } from "./doc-tools.ts";
+import { readHomeReviewCards } from "./home-inbox-review.ts";
 import { nextPartnerRead } from "./next-connection.ts";
 import { copyTest, readSchema } from "./test-copy.ts";
 import worker from "./worker.ts";
@@ -1645,6 +1646,93 @@ test("Doc can review either email when the newer filing leads the Home group", a
 		);
 		assert.equal(
 			await tool(request, "read_mail", { activity_id: privateId }),
+			null,
+		);
+	});
+});
+
+test("Doc opens the newer pending draft when an approved draft leads Home", async (t) => {
+	const earlier = randomUUID();
+	const later = randomUUID();
+	const approved = randomUUID();
+	const pending = randomUUID();
+	t.after(() =>
+		db.query(`begin; set local engine.job = 'old_system';
+			delete from reply_draft where id in ('${approved}', '${pending}');
+			delete from email_mailbox where activity_id in ('${earlier}', '${later}');
+			delete from activity_about where activity_id in ('${earlier}', '${later}');
+			delete from email where activity_id in ('${earlier}', '${later}');
+			delete from activity where id in ('${earlier}', '${later}');
+			commit;`),
+	);
+	await db.query(`begin; set local engine.job = 'old_system';
+		insert into activity (id, kind, happened_at) values
+			('${earlier}', 'email', '2026-11-28T15:10Z'),
+			('${later}', 'email', '2026-11-28T16:20Z');
+		insert into email (activity_id, message_id, conversation_id, sender, subject, body)
+			values ('${earlier}', 'plan-first@example.test', '${earlier}', 'host@example.test', 'First plan', 'The first plan.'),
+			('${later}', 'plan-later@example.test', '${earlier}', 'host@example.test', 'Updated plan', 'The updated plan.');
+		insert into email_mailbox (activity_id, user_id) values ('${earlier}', '${owner}'), ('${later}', '${owner}');
+		insert into activity_about (activity_id, deal_id) values ('${earlier}', '${deal}'), ('${later}', '${deal}');
+		insert into reply_draft (id, email_activity_id, owner_user_id, proposed_by_job, subject, body, evidence)
+			values ('${approved}', '${earlier}', '${owner}', 'old_system', 'Re: First plan', 'Thanks.', 'The first plan.');
+		select set_config('engine.job', '', true), set_config('engine.user_id', '${owner}', true);
+		update reply_draft set status = 'approved', to_address = 'host@example.test',
+			cc_address = 'copy@example.test' where id = '${approved}';
+		set local engine.job = 'old_system';
+		insert into reply_draft (id, email_activity_id, owner_user_id, proposed_by_job, subject, body, evidence)
+			values ('${pending}', '${later}', '${owner}', 'old_system', 'Re: Updated plan', 'Thanks for the update.', 'The updated plan.');
+		commit;`);
+
+	await nextPartnerRead(connectionString, "joe", async (tx, userId) => {
+		assert.equal(userId, owner);
+		const cards = await readHomeReviewCards(tx, userId, null, true);
+		const group = cards.filter(
+			({ source_activity }) =>
+				source_activity?.id === earlier || source_activity?.id === later,
+		);
+		assert.deepEqual(
+			group.map(({ item_id }) => item_id),
+			[`reply_draft:${approved}`],
+		);
+		const linked = await readHomeReviewCards(tx, userId, null, true, {
+			kind: "reply_draft",
+			id: pending,
+		});
+		assert.partialDeepStrictEqual(linked[0], {
+			item_id: `reply_draft:${pending}`,
+			source_activity: { id: later },
+		});
+	});
+
+	const { credential } = await issue(owner);
+	const request = send(credential, await claim(owner));
+	const href = `/inbox/card/${encodeURIComponent(`reply_draft:${pending}`)}`;
+	await t.test(
+		"priorities include the pending draft's exact link",
+		async () => {
+			const priorities: { ref: { id: string }; href: string }[] = await tool(
+				request,
+				"mail_priorities",
+				{},
+			);
+			assert.deepEqual(
+				priorities
+					.filter(({ ref }) => ref.id === earlier || ref.id === later)
+					.map(({ ref, href }) => ({ id: ref.id, href })),
+				[{ id: later, href }],
+			);
+		},
+	);
+	await t.test("the exact email read opens the pending draft", async () => {
+		const result = await tool(request, "read_mail", { activity_id: later });
+		assert.partialDeepStrictEqual(result, {
+			ref: { kind: "email", id: later },
+			href,
+			body: "The updated plan.",
+		});
+		assert.equal(
+			await tool(request, "read_mail", { activity_id: earlier }),
 			null,
 		);
 	});
