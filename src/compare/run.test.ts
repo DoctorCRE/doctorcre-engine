@@ -248,7 +248,7 @@ test("a board count appearing between engine reads is unsettled", async () => {
 			? { ...board(), open_deals: { count: 2 } }
 			: answer(ask),
 	);
-	assert.equal(run.outcomes[0].result, "unsettled");
+	assert.equal(run.outcomes[0]?.result, "unsettled");
 });
 
 test("a failed request is counted and the run goes on", async () => {
