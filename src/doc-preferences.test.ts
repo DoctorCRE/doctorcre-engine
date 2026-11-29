@@ -5,6 +5,12 @@ import { z } from "zod";
 import { readOntologyCatalog } from "../scripts/ontology-catalog.ts";
 import { dispatchDocBackup } from "./doc-backup.ts";
 import { docLinkOwnerTransaction, issueDocLink } from "./doc-link.ts";
+import {
+	docActionAsks,
+	readDocActionPreferences,
+	setDocActionLock,
+	setDocActionPreference,
+} from "./doc-preferences.ts";
 import { claimDocWork, finishDocTurn } from "./doc-queue.ts";
 import { withPartnerAuth } from "./partner-auth.ts";
 import { copyTest, readSchema } from "./test-copy.ts";
@@ -837,5 +843,142 @@ test("Doc preferences are shared or private by key and restore defaults on remov
 				await db.query("set search_path = next");
 			}
 		},
+	);
+});
+
+test("Assistant action choices preserve current rules, obey owner locks and always ask before sending", async (t) => {
+	const { db, setup, cleanup, connectionString } = copyTest();
+	await setup();
+	t.after(cleanup);
+	const { rows } = await db.query<{ relation: string | null }>(
+		"select to_regclass('next.doc_action_policy') as relation",
+	);
+	if (!rows[0]?.relation)
+		await db.query(await readSchema("add-doc-action-preferences.sql"));
+	await db.query(`begin; set local engine.job = 'old_system';
+		insert into party (id, kind, name) values
+			('${users.joe}', 'person', 'Example One'), ('${users.dell}', 'person', 'Example Two');
+		insert into app_user (id, slug) values ('${users.joe}', 'joe'), ('${users.dell}', 'dell');
+		commit;`);
+	const as = <T>(
+		user: keyof typeof users,
+		run: Parameters<typeof docLinkOwnerTransaction<T>>[2],
+	) => docLinkOwnerTransaction(connectionString, users[user], run);
+	const rules = (user: keyof typeof users) =>
+		as(user, readDocActionPreferences);
+	const asks = (
+		user: keyof typeof users,
+		action: "filing" | "next_step" | "send_email",
+		currentRulesAsk: boolean,
+	) => as(user, (tx) => docActionAsks(tx, action, currentRulesAsk));
+	const filing = (choice: string | null) => ({ action_kind: "filing", choice });
+	const nextStep = { action_kind: "next_step", choice: "always_ask" };
+	for (const user of ["joe", "dell"] as const) {
+		assert.deepEqual(await rules(user), [
+			{
+				action_kind: "filing",
+				choice: "current_rules",
+				locked: false,
+				fixed: false,
+			},
+			{
+				action_kind: "next_step",
+				choice: "current_rules",
+				locked: false,
+				fixed: false,
+			},
+			{
+				action_kind: "send_email",
+				choice: "always_ask",
+				locked: false,
+				fixed: true,
+			},
+		]);
+		assert.equal(await asks(user, "filing", false), false);
+		assert.equal(await asks(user, "next_step", true), true);
+		assert.equal(await asks(user, "send_email", false), true);
+	}
+
+	assert.equal(
+		await as("dell", (tx) => setDocActionPreference(tx, filing("always_ask"))),
+		"saved",
+	);
+	assert.equal(
+		await as("joe", (tx) => setDocActionPreference(tx, nextStep)),
+		"saved",
+	);
+	assert.equal(
+		await as("joe", (tx) =>
+			setDocActionPreference(tx, filing("current_rules")),
+		),
+		"saved",
+	);
+	assert.equal(await asks("dell", "filing", false), true);
+	assert.equal(await asks("joe", "filing", false), false);
+	assert.equal(await asks("joe", "next_step", false), true);
+	assert.equal(await asks("dell", "next_step", false), false);
+	assert.equal(
+		await as("dell", (tx) => setDocActionLock(tx, filing("always_ask"))),
+		"forbidden",
+	);
+
+	assert.equal(
+		await as("joe", (tx) => setDocActionLock(tx, filing("always_ask"))),
+		"saved",
+	);
+	for (const user of ["joe", "dell"] as const) {
+		assert.deepEqual((await rules(user))[0], {
+			action_kind: "filing",
+			choice: "always_ask",
+			locked: true,
+			fixed: false,
+		});
+		assert.equal(await asks(user, "filing", false), true);
+		assert.equal(
+			await as(user, (tx) => setDocActionPreference(tx, filing(null))),
+			"locked",
+		);
+	}
+	assert.equal(
+		await as("dell", (tx) => setDocActionLock(tx, filing(null))),
+		"forbidden",
+	);
+	assert.equal(
+		await as("joe", (tx) => setDocActionLock(tx, filing(null))),
+		"saved",
+	);
+	assert.equal(await asks("dell", "filing", false), true);
+	assert.equal(await asks("joe", "filing", false), false);
+	assert.equal(
+		await as("dell", (tx) => setDocActionPreference(tx, filing("allow_all"))),
+		"invalid",
+	);
+	assert.equal(
+		await as("joe", (tx) =>
+			setDocActionLock(tx, {
+				action_kind: "send_email",
+				choice: "current_rules",
+			}),
+		),
+		"invalid",
+	);
+	await assert.rejects(
+		db.query(
+			"insert into doc_action_policy (action_kind) values ('send_email')",
+		),
+		{ code: "23514", constraint: "doc_action_policy_configurable" },
+	);
+	await assert.rejects(
+		db.query(
+			"update doc_action_policy set locked_choice = 'allow_all' where action_kind = 'filing'",
+		),
+		{ code: "23514", constraint: "doc_action_policy_choice" },
+	);
+	await assert.rejects(
+		db.query(
+			"update doc_action_preference set choice = 'allow_all' where owner_user_id = $1",
+			[users.dell],
+		),
+		{ code: "23514", constraint: "doc_action_preference_choice" },
 	);
 });

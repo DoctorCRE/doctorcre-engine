@@ -208,3 +208,97 @@ function saveDocPreference(c: Context<NextSaveEnv>) {
 export const docPreferenceRoutes = new Hono<PartnerSessionEnv & NextSaveEnv>()
 	.get("/preferences", listDocPreferences)
 	.post("/preferences", userStamp, saveDocPreference);
+
+const actionChoice = z.enum(["current_rules", "always_ask"]);
+const configurableAction = z.enum(["filing", "next_step"]);
+const actionEdit = z.strictObject({
+	action_kind: configurableAction,
+	choice: actionChoice.nullable(),
+});
+type ActionKind = z.infer<typeof configurableAction> | "send_email";
+type ActionPreference = {
+	action_kind: ActionKind;
+	choice: z.infer<typeof actionChoice>;
+	locked: boolean;
+	fixed: boolean;
+};
+const emailAction = {
+	action_kind: "send_email",
+	choice: "always_ask",
+	locked: false,
+	fixed: true,
+} satisfies ActionPreference;
+
+const effectiveDocActions = sql`
+	select a.action_kind, coalesce(a.locked_choice, p.choice, 'current_rules') as choice,
+		a.locked_choice is not null as locked, false as fixed
+	from doc_action_policy a left join doc_action_preference p on p.action_kind = a.action_kind
+		and p.owner_user_id = ${ACTING_USER}`;
+
+export async function readDocActionPreferences(tx: Transaction<DB>) {
+	const { rows } = await sql<ActionPreference>`
+		${effectiveDocActions} order by a.action_kind
+	`.execute(tx);
+	return [...rows, emailAction];
+}
+
+export async function docActionAsks(
+	tx: Transaction<DB>,
+	action: ActionKind,
+	currentRulesAsk: boolean,
+) {
+	if (action === "send_email" || currentRulesAsk) return true;
+	const {
+		rows: [policy],
+	} = await sql<ActionPreference>`
+		${effectiveDocActions} where a.action_kind = ${action}
+	`.execute(tx);
+	return policy?.choice !== "current_rules";
+}
+
+const lockActionWrites = (tx: Transaction<DB>, action: string) =>
+	sql`select pg_advisory_xact_lock(hashtextextended('doc-action:' || ${action}, 0))`.execute(
+		tx,
+	);
+
+export async function setDocActionPreference(
+	tx: Transaction<DB>,
+	input: unknown,
+) {
+	const parsed = actionEdit.safeParse(input);
+	if (!parsed.success) return "invalid";
+	const { action_kind, choice } = parsed.data;
+	await lockActionWrites(tx, action_kind);
+	const {
+		rows: [action],
+	} = await sql<ActionPreference>`
+		${effectiveDocActions} where a.action_kind = ${action_kind}
+	`.execute(tx);
+	if (!action) return "forbidden";
+	if (action.locked) return "locked";
+
+	if (choice === null) {
+		await sql`delete from doc_action_preference
+			where owner_user_id = ${ACTING_USER} and action_kind = ${action_kind}`.execute(
+			tx,
+		);
+	} else {
+		await sql`insert into doc_action_preference (owner_user_id, action_kind, choice)
+			values (${ACTING_USER}, ${action_kind}, ${choice})
+			on conflict (owner_user_id, action_kind) do update set choice = excluded.choice`.execute(
+			tx,
+		);
+	}
+	return "saved";
+}
+
+export async function setDocActionLock(tx: Transaction<DB>, input: unknown) {
+	const parsed = actionEdit.safeParse(input);
+	if (!parsed.success) return "invalid";
+	const { action_kind, choice } = parsed.data;
+	await lockActionWrites(tx, action_kind);
+	const { rows } =
+		await sql`update doc_action_policy set locked_choice = ${choice}
+		where action_kind = ${action_kind} returning action_kind`.execute(tx);
+	return rows.length ? "saved" : "forbidden";
+}
