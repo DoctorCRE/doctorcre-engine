@@ -99,6 +99,42 @@ test("Foreman cannot confirm deployment when GitHub rate-limits either request o
 	}
 });
 
+test("transient GitHub failures are retried until a deploy succeeds", () => {
+	const result = production(
+		[
+			{ path: list, offline: true },
+			{ path: list, status: 503 },
+			{ path: list, body: deploys(run(target, 1, "success")) },
+		],
+		"20",
+	);
+	assert.equal(result.status, 0, result.stdout + result.stderr);
+});
+
+test("failed samples through the deadline leave deployment unconfirmed", () => {
+	const result = production(
+		[
+			{ path: list, offline: true },
+			{ path: list, body: { workflow_runs: "invalid" } },
+			{ path: list, status: 503 },
+		],
+		"20",
+	);
+	assert.equal(result.status, 3, result.stdout + result.stderr);
+});
+
+test("a concluded failed deploy after an unusual comparison exits 1", () => {
+	const result = production(
+		[
+			{ path: list, body: deploys(run(later, 1, "success")) },
+			{ path: compare(later), body: { status: "unknown" } },
+			{ path: list, body: deploys(run(target, 2, "failure")) },
+		],
+		"10",
+	);
+	assert.equal(result.status, 1, result.stdout + result.stderr);
+});
+
 test("a failed newer deploy means a historical success no longer proves live health", () => {
 	const result = production([
 		{

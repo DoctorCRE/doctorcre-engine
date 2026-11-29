@@ -81,39 +81,43 @@ async function check(commit: string, waitSeconds: number) {
 		const finalSample = performance.now() >= deadline;
 		// Leave one second of the wrapper's grace period for the process to exit.
 		if (finalSample) requestDeadline = deadline + 4_000;
-		const runs = await readRuns(
-			await get(
-				"actions/workflows/deploy.yml/runs?branch=main&event=push&per_page=100",
-			),
-		);
-		const completed = runs.findIndex((run) => run.status === "completed");
-		const deployed = runs[completed];
-		if (
-			deployed?.conclusion === "success" &&
-			(await includesCommit(deployed.head_sha))
-		) {
-			console.log(
-				`Deploy and live health check passed for ${deployed.head_sha}`,
+		try {
+			const runs = await readRuns(
+				await get(
+					"actions/workflows/deploy.yml/runs?branch=main&event=push&per_page=100",
+				),
 			);
-			return 0;
-		}
-		if (
-			(deployed?.conclusion === "failure" ||
-				deployed?.conclusion === "timed_out") &&
-			(await includesCommit(deployed.head_sha))
-		) {
-			const newer = runs.slice(0, completed);
-			const pending =
-				newer.some((run) => run.head_sha === commit) ||
-				(
-					await Promise.all(newer.map((run) => includesCommit(run.head_sha)))
-				).some(Boolean);
-			if (!pending) {
-				console.error(
-					`Latest deploy for ${deployed.head_sha} concluded ${deployed.conclusion}`,
+			const completed = runs.findIndex((run) => run.status === "completed");
+			const deployed = runs[completed];
+			if (
+				deployed?.conclusion === "success" &&
+				(await includesCommit(deployed.head_sha))
+			) {
+				console.log(
+					`Deploy and live health check passed for ${deployed.head_sha}`,
 				);
-				return 1;
+				return 0;
 			}
+			if (
+				(deployed?.conclusion === "failure" ||
+					deployed?.conclusion === "timed_out") &&
+				(await includesCommit(deployed.head_sha))
+			) {
+				const newer = runs.slice(0, completed);
+				const pending =
+					newer.some((run) => run.head_sha === commit) ||
+					(
+						await Promise.all(newer.map((run) => includesCommit(run.head_sha)))
+					).some(Boolean);
+				if (!pending) {
+					console.error(
+						`Latest deploy for ${deployed.head_sha} concluded ${deployed.conclusion}`,
+					);
+					return 1;
+				}
+			}
+		} catch (error) {
+			console.error(error instanceof Error ? error.message : error);
 		}
 		if (finalSample) break;
 		const remaining = deadline - performance.now();
