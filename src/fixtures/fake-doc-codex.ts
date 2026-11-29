@@ -23,7 +23,42 @@ const workflowContext = z.union([
 		workflow: z.literal("email_filing"),
 		proposal_id: z.uuid(),
 	}),
+	target.extend({
+		kind: z.literal("reply_draft"),
+		version: z.number().int().positive(),
+	}),
 ]);
+const recordContext = target.extend({ kind: z.enum(["deal", "email"]) });
+
+export function fixtureWorkflow(turn?: {
+	question: string;
+	context?: unknown;
+}) {
+	if (!turn) return;
+	const bound = workflowContext.safeParse(turn.context);
+	if (bound.success) return bound.data;
+	const picked = recordContext.safeParse(turn.context).data;
+	if (!picked) return;
+	if (
+		picked.kind === "deal" &&
+		turn.question.startsWith("Prepare a reply to the November 28 email")
+	)
+		return {
+			...picked,
+			kind: "deal" as const,
+			workflow: "email_reply" as const,
+		};
+	if (
+		picked.kind === "email" &&
+		/^(Show the filing status|Open the filing decision)/.test(turn.question)
+	)
+		return {
+			...picked,
+			kind: "email" as const,
+			workflow: "email_filing" as const,
+			proposal_id: undefined,
+		};
+}
 const source = z.object({ source: z.string() });
 const evidence = z.object({ evidence: source });
 
@@ -88,15 +123,18 @@ function workflowTool(endpoint: string, claim: string) {
 }
 
 export async function answerWorkflow(
-	context: unknown,
+	turn: NonNullable<ReturnType<typeof fixtureWorkflow>>,
 	url: string,
 	claim: string,
 ) {
-	const turn = workflowContext.parse(context);
 	const tool = workflowTool(url, claim);
 	const sources: string[] = [];
-	const knowledge = async (deal_id?: string) => {
-		const filters = { topic: turn.workflow, ...(deal_id && { deal_id }) };
+	const knowledge = async (
+		topic: string,
+		deal_id?: string,
+		withGuidance = true,
+	) => {
+		const filters = { topic, ...(deal_id && { deal_id }) };
 		const playbook = z
 			.object({
 				workflow: evidence.nullish(),
@@ -105,6 +143,7 @@ export async function answerWorkflow(
 			.parse(await tool("read_playbook", filters));
 		const primary = playbook.playbooks[0]?.playbook ?? playbook.workflow;
 		if (primary) sources.push(primary.evidence.source);
+		if (!withGuidance) return;
 		const guidance = z
 			.object({
 				guidance: z.array(evidence).optional(),
@@ -118,7 +157,22 @@ export async function answerWorkflow(
 	};
 	let text: string;
 	let proposal: unknown;
-	if (turn.workflow === "deal_follow_up") {
+	if (turn.kind === "reply_draft") {
+		const draft = source
+			.extend({
+				version: z.literal(turn.version),
+				email: z.object({ body: z.string() }),
+			})
+			.parse(await tool("read", { source: `reply_draft:${turn.id}` }));
+		sources.push(draft.source);
+		await knowledge("email_reply", undefined, false);
+		proposal = await tool("propose_save", {
+			kind: "reply_revision",
+			source: draft.source,
+			body: "Does Thursday at 2 p.m. Central still work?",
+		});
+		text = "I prepared a revision to the pending reply.";
+	} else if (turn.workflow === "deal_follow_up") {
 		const [match] = z
 			.array(source)
 			.parse(await tool("find", { kind: "deal", query: turn.id }));
@@ -137,7 +191,7 @@ export async function answerWorkflow(
 			})
 			.parse(await tool("read", { source: match.source }));
 		sources.push(match.source);
-		const unavailable = await knowledge(turn.id);
+		const unavailable = await knowledge(turn.workflow, turn.id);
 		text = [
 			`${facts.name} is in ${facts.phase ?? "an unrecorded phase"} and ${facts.owner} owns it.`,
 			...facts.activity.map(
@@ -150,12 +204,35 @@ export async function answerWorkflow(
 			...(unavailable ? ["Optional guidance was unavailable."] : []),
 		].join(" ");
 	} else if (turn.workflow === "email_reply") {
-		await tool("mail_priorities", {});
+		const priorities = await tool("mail_priorities", {});
+		let activityId = turn.id;
+		if (turn.kind === "deal") {
+			const matches = z
+				.array(
+					z.object({
+						ref: z.object({ id: z.uuid() }),
+						subject: z.string(),
+						happened_at: z.string(),
+					}),
+				)
+				.parse(priorities)
+				.filter(
+					({ subject, happened_at }) =>
+						subject === "Tour time for Brindlewick" &&
+						happened_at === "2026-11-28T15:10:00.000Z",
+				);
+			const [match] = matches;
+			assert.ok(match && matches.length === 1);
+			activityId = match.ref.id;
+		}
 		const mail = source
 			.extend({ subject: z.string(), deal_id: z.uuid().nullable() })
-			.parse(await tool("read_mail", { activity_id: turn.id }));
+			.parse(await tool("read_mail", { activity_id: activityId }));
 		sources.push(mail.source);
-		await knowledge(mail.deal_id ?? undefined);
+		await knowledge(
+			turn.workflow,
+			mail.deal_id ?? (turn.kind === "deal" ? turn.id : undefined),
+		);
 		proposal = await tool("propose_save", {
 			kind: "reply_draft",
 			source: mail.source,
@@ -164,13 +241,18 @@ export async function answerWorkflow(
 		});
 		text = "I prepared a reply to the selected email.";
 	} else {
+		const { id: activity_id, workflow, proposal_id } = turn;
+		if (!proposal_id) await knowledge(workflow, undefined, false);
 		const filing = {
-			activity_id: turn.id,
-			workflow: turn.workflow,
-			proposal_id: turn.proposal_id,
+			activity_id,
+			workflow,
+			...(proposal_id && { proposal_id }),
 		};
 		const result = z
 			.object({
+				subject: z.string(),
+				happened_at: z.string(),
+				status: z.string(),
 				reviews: z.array(
 					source.extend({
 						proposal_id: z.uuid(),
@@ -179,22 +261,42 @@ export async function answerWorkflow(
 				),
 			})
 			.parse(await tool("read_mail", filing));
-		const review = result.reviews.find(
-			({ proposal_id }) => proposal_id === turn.proposal_id,
-		);
-		assert.ok(review);
-		sources.push(review.source);
-		await knowledge();
-		const preview = review.deal_id
-			? z
-					.object({ hint: z.string().nullable() })
-					.parse(
-						await tool("read_mail", { ...filing, deal_id: review.deal_id }),
-					)
-			: null;
-		text = ["Open the exact filing review in Home to decide.", preview?.hint]
-			.filter(Boolean)
-			.join(" ");
+		assert.ok(result.reviews.length <= 1);
+		const [review] = result.reviews;
+		if (proposal_id) {
+			assert.equal(review?.proposal_id, proposal_id);
+			await knowledge(workflow);
+		}
+		if (review) {
+			sources.push(review.source);
+			const preview = review.deal_id
+				? z
+						.object({
+							activity_id: z.literal(activity_id),
+							proposal_id: z.literal(review.proposal_id),
+							deal_id: z.literal(review.deal_id),
+							evidence: z.string(),
+							reason_required: z.boolean(),
+							hint: z.string().nullable(),
+						})
+						.parse(
+							await tool("read_mail", {
+								...filing,
+								proposal_id: review.proposal_id,
+								deal_id: review.deal_id,
+							}),
+						)
+				: null;
+			text = [
+				"Open the exact filing review in Home to decide.",
+				preview?.evidence,
+				preview?.hint,
+			]
+				.filter(Boolean)
+				.join(" ");
+		} else {
+			text = `${result.subject} arrived on ${result.happened_at.slice(0, 10)}. Filing status: ${result.status}.`;
+		}
 	}
 	return tool("validate_answer", {
 		kind: "answer",
@@ -320,7 +422,7 @@ if (import.meta.main && command === "--version") {
 	}
 
 	const mcp = args.find((arg) => arg.startsWith("mcp_servers"));
-	const traced = workflowContext.safeParse(input.turn?.context).success;
+	const traced = fixtureWorkflow(input.turn);
 	const loopback = /^mcp_servers\.doc=\{url="https?:\/\/127\.0\.0\.1:/.test(
 		mcp ?? "",
 	);
@@ -393,7 +495,7 @@ if (import.meta.main && command === "--version") {
 		const claim = mcp?.match(/"Doc-Claim-Id"="([^"]+)"/)?.[1];
 		const answer =
 			traced && endpoint && claim
-				? await answerWorkflow(input.turn.context, endpoint, claim)
+				? await answerWorkflow(traced, endpoint, claim)
 				: probe
 					? { ready: true }
 					: input.turn

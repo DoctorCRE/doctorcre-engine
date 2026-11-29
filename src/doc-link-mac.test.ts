@@ -71,11 +71,39 @@ for (const provider of ["claude", "codex"] as const) {
 			activity_id: traceEmail,
 			proposal_id: traceProposal,
 		};
+		const subject = "Tour time for Brindlewick";
+		const mail = { source: traceMailSource, subject, deal_id: null };
 		const reply = {
 			kind: "reply_draft",
 			source: traceMailSource,
-			subject: "Re: Example tour",
+			subject: `Re: ${subject}`,
 			body: "Thanks. Thursday at 2 p.m. Central works for the tour.",
+		};
+		const draft = "72000000-0000-4000-8000-000000000061";
+		const revision = {
+			kind: "reply_revision",
+			source: `reply_draft:${draft}`,
+			body: "Does Thursday at 2 p.m. Central still work?",
+		};
+		const discovered = {
+			subject,
+			happened_at: "2026-11-28T15:10:00.000Z",
+			status: "pending",
+			reviews: [
+				{
+					proposal_id: traceProposal,
+					source: traceFilingSource,
+					deal_id: context.id,
+				},
+			],
+		};
+		const preview = {
+			activity_id: traceEmail,
+			proposal_id: traceProposal,
+			deal_id: context.id,
+			evidence: "What time works for a tour next week?",
+			reason_required: true,
+			hint: "Give a reason in Home.",
 		};
 		const scenarios = [
 			{
@@ -106,21 +134,22 @@ for (const provider of ["claude", "codex"] as const) {
 				proposal: null,
 			},
 			{
-				launch: { kind: "email", id: traceEmail, workflow: "email_reply" },
+				launch: context,
+				question: `Prepare a reply to the November 28 email "${subject}".`,
 				reads: [
 					call("mail_priorities", {}, [
-						{ ref: { id: context.id } },
-						{ ref: { id: traceEmail } },
-					]),
-					call(
-						"read_mail",
-						{ activity_id: traceEmail },
 						{
-							source: traceMailSource,
-							subject: "Example tour",
-							deal_id: context.id,
+							ref: { id: context.id },
+							subject,
+							happened_at: "2026-11-27T15:10:00.000Z",
 						},
-					),
+						{
+							ref: { id: traceEmail },
+							subject,
+							happened_at: discovered.happened_at,
+						},
+					]),
+					call("read_mail", { activity_id: traceEmail }, mail),
 					playbook("email_reply", context.id),
 					call(
 						"read_guidance",
@@ -133,32 +162,59 @@ for (const provider of ["claude", "codex"] as const) {
 				proposal: reply,
 			},
 			{
-				launch: {
-					kind: "email",
-					id: traceEmail,
-					workflow: "email_filing",
-					proposal_id: traceProposal,
-				},
+				launch: { kind: "reply_draft", id: draft, version: 1 },
+				question: "Revise the pending reply.",
 				reads: [
-					call("read_mail", filing, {
-						reviews: [
-							{
-								proposal_id: traceProposal,
-								source: traceFilingSource,
-								deal_id: context.id,
-							},
-						],
-					}),
+					call(
+						"read",
+						{ source: revision.source },
+						{
+							source: revision.source,
+							version: 1,
+							email: { body: preview.evidence },
+						},
+					),
+					playbook("email_reply"),
+					call("propose_save", revision, revision),
+				],
+				sources: [revision.source, tracePlaybook],
+				proposal: revision,
+			},
+			{
+				launch: { kind: "email", id: traceEmail },
+				question: "Open the filing decision for the tour email.",
+				reads: [
 					playbook("email_filing"),
-					call("read_guidance", { topic: "email_filing" }, { guidance: [] }),
 					call(
 						"read_mail",
-						{ ...filing, deal_id: context.id },
-						{ reason_required: true, hint: "Give a reason in Home." },
+						{ workflow: filing.workflow, activity_id: traceEmail },
+						discovered,
+					),
+					call("read_mail", { ...filing, deal_id: context.id }, preview),
+				],
+				sources: [tracePlaybook, traceFilingSource],
+				proposal: null,
+				text: preview.evidence,
+			},
+			{
+				launch: { kind: "email", id: traceEmail },
+				question: "Show the filing status for this email.",
+				reads: [
+					playbook("email_filing"),
+					call(
+						"read_mail",
+						{ workflow: filing.workflow, activity_id: traceEmail },
+						{
+							subject: "Example update",
+							happened_at: "2026-11-26T21:00:00.000Z",
+							status: "dismissed",
+							reviews: [],
+						},
 					),
 				],
-				sources: [traceFilingSource, tracePlaybook],
+				sources: [tracePlaybook],
 				proposal: null,
+				text: "Filing status: dismissed.",
 			},
 		];
 		const packet = z.object({
@@ -190,6 +246,8 @@ for (const provider of ["claude", "codex"] as const) {
 				} else {
 					assert.equal(params.name, "validate_answer");
 					assert.deepEqual(params.arguments.sources, scenario.sources);
+					if (scenario.text)
+						assert.ok(String(params.arguments.text).includes(scenario.text));
 					assert.deepEqual(
 						params.arguments.proposal ?? null,
 						scenario.proposal,
@@ -222,7 +280,7 @@ for (const provider of ["claude", "codex"] as const) {
 				{
 					input: JSON.stringify({
 						turn: {
-							question: "Work with this exact record",
+							question: next.question ?? "Work with this exact record",
 							context: next.launch,
 						},
 					}),

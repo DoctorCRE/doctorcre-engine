@@ -27,7 +27,7 @@ const connectionFails = Boolean(
 );
 type FixtureInput = {
 	readiness?: boolean;
-	turn?: { question: string; context?: { workflow?: string } };
+	turn?: { question: string; context?: unknown };
 	subject?: string;
 	body: string;
 	candidates?: unknown[];
@@ -137,13 +137,17 @@ if (args.includes("auth")) {
 			],
 		});
 	}
+	const fixture =
+		doc && input.turn && new URL(doc.url).hostname === "127.0.0.1"
+			? await import("./fake-doc-codex.ts")
+			: undefined;
+	const traced = fixture?.fixtureWorkflow(input.turn);
 	if (probe) {
 		finished({ ready: true });
-	} else if (doc && input.turn?.context?.workflow) {
-		const { answerWorkflow } = await import("./fake-doc-codex.ts");
+	} else if (fixture && traced) {
 		finished(
-			await answerWorkflow(
-				input.turn.context,
+			await fixture.answerWorkflow(
+				traced,
 				doc.url,
 				doc.headers["Doc-Claim-Id"],
 			),

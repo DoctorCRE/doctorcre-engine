@@ -20,9 +20,18 @@ Use validate_answer. Return its answer as one JSON object with kind, text, sourc
 });
 
 test("Doc scopes a reply to an unfiled email through the picked or freshly resolved deal", () => {
-	assert.match(docPrompt, /For an unfiled email, use the deal picked for this turn/);
-	assert.match(docPrompt, /clearly refers to an earlier deal, resolve it again with find before using its ID/);
-	assert.match(docPrompt, /If the four reads are spent, use verified partial results and offer a narrower follow-up/);
+	assert.match(
+		docPrompt,
+		/For an unfiled email, use the deal picked for this turn/,
+	);
+	assert.match(
+		docPrompt,
+		/clearly refers to an earlier deal, resolve it again with find before using its ID/,
+	);
+	assert.match(
+		docPrompt,
+		/If the four reads are spent, use verified partial results and offer a narrower follow-up/,
+	);
 });
 
 test("Doc loads the reply playbook when revising a bound draft", () => {
