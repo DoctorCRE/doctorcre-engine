@@ -49,7 +49,13 @@ function readMigrations(text: string) {
 		/("(?:\\[\s\S]|[^"\\])*")|(?<=[^ \t\r\n,[{:])[ \t\r\n]*,(?=[ \t\r\n]*[}\]])/gu,
 		(_, string) => string ?? "",
 	);
-	const config = object(JSON.parse(json));
+	const config = object(
+		JSON.parse(json, (key, value: unknown) => {
+			// Wrangler's JSONC parser can read migration fields through this key.
+			assert(key !== "__proto__", "Ambiguous __proto__ key in Wrangler config");
+			return value;
+		}),
+	);
 	const env = config.env == null ? {} : object(config.env);
 	const staging = env.staging == null ? {} : object(env.staging);
 	const production = array(config.migrations ?? []);

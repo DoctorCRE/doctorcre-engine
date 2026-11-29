@@ -4,6 +4,7 @@ import {
 	copyFileSync,
 	mkdirSync,
 	mkdtempDisposableSync,
+	realpathSync,
 	symlinkSync,
 } from "node:fs";
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
@@ -100,7 +101,7 @@ const migrationRange = (config = stagingMigration) => [
 
 function production(replies: Reply[], wait = "0", tempDirectory = tmpdir()) {
 	using checkout = mkdtempDisposableSync(
-		join(tempDirectory, "foreman-production-"),
+		join(realpathSync(tempDirectory), "foreman-production-"),
 	);
 	const script = join(checkout.path, "production-check.mts");
 	copyFileSync(
