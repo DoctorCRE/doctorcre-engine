@@ -556,6 +556,48 @@ test("copies dated deal notes in order or preserves the complete stored text", a
 	}
 });
 
+test("rewrites dated deal-note lists only when every entry decodes", async () => {
+	const first = '{"date": "2025-02-01", "text": "Example note"}';
+	const second = '{"date": "2025-02-02", "text": "Followed up"}';
+	const unreadable = ["null", "[]", "None", '{"date": "2025-02-03"'].flatMap(
+		(entry) => [
+			`[${entry}, ${first}, ${second}]`,
+			`[${first}, ${entry}, ${second}]`,
+			`[${first}, ${second}, ${entry}]`,
+		],
+	);
+	const cases = [
+		...[`[[], ${first}`, ...unreadable].map((source) => ({
+			source,
+			expected: source,
+		})),
+		{
+			source: `[${first}, ${second}]`,
+			expected:
+				"February 1, 2025\nExample note\n\nFebruary 2, 2025\nFollowed up",
+		},
+	];
+	for (const [index, { source }] of cases.entries()) {
+		await db.query(
+			"insert into public.activity (id, kind, occurred_at, actor_id, deal_id, summary) values ($1, 'note', '2025-04-01', $2, $3, $4)",
+			[id(120 + index), id(1), id(30), source],
+		);
+	}
+	await run();
+	const { rows: copied } = await db.query<{ id: string; summary: string }>(
+		"select id, summary from activity where id between $1 and $2 order by id",
+		[id(120), id(120 + cases.length - 1)],
+	);
+	assert.equal(copied.length, cases.length);
+	for (const [index, { source, expected }] of cases.entries()) {
+		assert.deepEqual(
+			copied[index],
+			{ id: id(120 + index), summary: expected },
+			source,
+		);
+	}
+});
+
 test("keeps every written next step as a recorded note about its deal, making no next step", async () => {
 	await db.query(`begin; select set_config('engine.job', 'old_system', true);
  insert into public.deal (id, client_id, name, deal_type, phase, owner, created_by, updated_by)

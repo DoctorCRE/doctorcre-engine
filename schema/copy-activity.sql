@@ -47,17 +47,14 @@ with dated_item(pattern) as (
    from regexp_matches(a.summary, p.pattern, 'g') with ordinality r(parts, position))
   end as items
  from old_activity a cross join dated_item p
- where a.is_deal_note and not a.is_mail and (
-  a.summary is json array
-  or a.summary ~ $re$^\s*\[(?:\s*[{]|[^]]*,\s*[{]\s*['"]date['"]\s*:)$re$
- )
+ where a.is_deal_note and not a.is_mail and a.summary ~ '^\s*\['
 )
 select l.id, case when bool_and(case when jsonb_typeof(entry.item) = 'object' then
  coalesce(entry.date_label is not null and jsonb_typeof(entry.item -> 'text') = 'string'
   and entry.item ->> 'text' ~ '\S' and entry.item - array['date', 'text'] = '{}'::jsonb, false)
  else false end)
  then string_agg(entry.date_label || E'\n' || (entry.item ->> 'text'), E'\n\n' order by entry.position)
- end as summary
+ end as decoded_summary
 from note_list l
 left join lateral (
  select item, position, case
@@ -74,11 +71,11 @@ group by l.id;
 create temp table mapped_activity on commit drop as
 select a.*, case when a.is_mail then null else m.kind end as kind,
  nullif(concat_ws(E'\n\n', case when m.keeps_word then k.label end,
-  case when dated.summary is not null then dated.summary
+  case when dated.decoded_summary is not null then dated.decoded_summary
    when a.summary ~ '\S' and not (a.is_deal_note and a.summary ~ '^\s*\[\s*\]\s*$') then a.summary end,
   case when a.detail ~ '\S' and a.detail is not json object then a.detail end,
   case when a.owed ~ '\S' then E'Information still missing\n' || a.owed end), '') as text,
- dated.id is not null and dated.summary is null as keep_original_list,
+ dated.id is null or dated.decoded_summary is not null as format_text,
  exists (select from old_link l where l.id = a.id and (l.deal_id is not null or l.party_id is not null)) as is_about
 from old_activity a
 left join (values ('call', 'call', false), ('meeting', 'meeting', false), ('tour', 'meeting', false), ('note', 'note', false),
@@ -105,7 +102,7 @@ select * from mapped_activity
 where kind is not null and is_about and (not is_deal_note or text is not null)
  and (not exists (select from pg_temp.copy_activity_scope) or id in (select id from pg_temp.copy_activity_scope));
 insert into activity (id, kind, happened_at, summary, reached, changed_by_user_id, changed_by_job, changed_for_user_id, changed_at)
-select id, kind, happened_at, case when keep_original_list then text else copy_note_text(text, kind = 'note') end,
+select id, kind, happened_at, case when format_text then copy_note_text(text, kind = 'note') else text end,
  connected, changed_by_user_id, changed_by_job, changed_for_user_id, changed_at
 from ready_activity on conflict do nothing;
 -- Links are retried for activities copied earlier, so a record copied since then gains its link.
