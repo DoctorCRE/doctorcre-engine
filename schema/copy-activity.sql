@@ -47,7 +47,10 @@ with dated_item(pattern) as (
    from regexp_matches(a.summary, p.pattern, 'g') with ordinality r(parts, position))
   end as items
  from old_activity a cross join dated_item p
- where a.is_deal_note and not a.is_mail and a.summary ~ '^\s*\[\s*[{]'
+ where a.is_deal_note and not a.is_mail and (
+  a.summary is json array
+  or a.summary ~ $re$^\s*\[(?:\s*[{]|[^]]*,\s*[{]\s*['"]date['"]\s*:)$re$
+ )
 )
 select l.id, case when bool_and(case when jsonb_typeof(entry.item) = 'object' then
  coalesce(entry.date_label is not null and jsonb_typeof(entry.item -> 'text') = 'string'
