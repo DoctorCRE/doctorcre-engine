@@ -2,7 +2,7 @@
 
 - **For** both signed-in partners on a computer or phone.
 - **Must** show confirmed open critical dates from every open deal and both partners' open dated next steps on deals, buildings, parties with a vendor role, and people at one or more current vendor companies. Vendor roles qualify even when the party or one of the person's companies also has a lead role. A company link is current if its start is unknown or on or before today's Central date and its end is absent or after today.
-- **Must never** count resolved dates or steps, or present a failed read as an empty period.
+- **Must never** count resolved dates or steps, or present a failed dates read as an empty period.
 
 ## What a partner sees
 
@@ -19,7 +19,7 @@
   5. Reserved: a short assistant-written summary of the record's history. It is later engine work and is not shown yet.
 - [ ] Month cells show each entry's action as space allows. Week and Day cells add what it is for and the owner.
 - [ ] Late steps stay on their own due day. Today's list also starts with a Late group of every late step. Today's cell lists those late steps like any other entries, never as a bare count. Keep critical dates on their recorded day. Snoozed, held and dropped steps are excluded under the same rules as Today reminders.
-- [ ] Coming up lists up to five dates with items in the 14 days after today. It counts from today, not from the selected day. Each item follows the template without the day it sits under. Selecting a date opens its entries in the same panel.
+- [ ] Coming up lists up to five dates with items in the 14 days after today. It counts from today, not from the selected day. Each item shows its action, record and owner. It omits the item type and a step’s full instruction. Selecting a date opens its entries in the same panel.
 - [ ] An empty period says that it has no critical dates or next steps. The Updated time shows the last successful read. Refresh reads again. Month and week navigation reuse the items already read.
 - [ ] Proposals, including automation-added dates copied from the old Calendar, stay on their deal pages. Calendar lists a proposal after a partner confirms it if the deal is open.
 
@@ -27,6 +27,6 @@
 
 The app uses [the Calendar read](../new-database.md#calendar-read) with `deals-from-engine` on. The new-schema read includes `next_steps`. The app places each step on its `due_on` day and does not use `display_on`. Older engine versions and the legacy read can return just critical dates.
 
-Both partners' Outlook meetings and planned tours for the shown period come from [the Calendar meetings read](../new-database.md#calendar-meetings-read), one call for the displayed month, week or day. The tours read returns a planned date and stop count, with no start or end time. A partner's Outlook sync state, such as a missing, late or incomplete snapshot, is for whoever runs the system and never shows on a partner screen (owner, 2026-11-25). A failed meetings or tours read says so with Refresh.
+Both partners' Outlook meetings and planned tours for the shown period come from [the Calendar meetings read](../new-database.md#calendar-meetings-read), one call for the displayed month, week or day. The tours read returns a planned date and stop count, with no start or end time. A partner's Outlook sync state, such as a missing, late or incomplete snapshot, is for whoever runs the system and never shows on a partner screen (owner, 2026-11-25). A failed meetings request or unavailable tours section says so with Refresh. An unavailable partner meetings section is silently omitted and can leave the period looking empty.
 
 A 404 from the new read allows the app to use the board and individual deal reads while the engine and app are on different versions.
