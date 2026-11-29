@@ -242,6 +242,15 @@ test("a request whose two engine answers differ is unsettled and not compared", 
 	);
 });
 
+test("a board count appearing between engine reads is unsettled", async () => {
+	const { run } = await runWith((ask, call) =>
+		ask.read === "board" && call === 1
+			? { ...board(), open_deals: { count: 2 } }
+			: answer(ask),
+	);
+	assert.equal(run.outcomes[0].result, "unsettled");
+});
+
 test("a failed request is counted and the run goes on", async () => {
 	const { run, calls } = await runWith(answer, (ask) => {
 		if (ask.read === "deal" && ask.deal === d2) throw new Error("made-up body");

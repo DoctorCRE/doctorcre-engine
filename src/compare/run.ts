@@ -291,7 +291,7 @@ export async function compareDeals(
 			)
 				asked[ask.read]++;
 		}
-		const settled = compareAnswers(first, second, shape);
+		const settled = compareAnswers(first, second, { ...shape, newOnly: [] });
 		if (settled.differences.length + settled.capAmbiguous.length > 0) {
 			run.outcomes.push({ ask, result: "unsettled" });
 			continue;
