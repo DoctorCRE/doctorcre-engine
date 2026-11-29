@@ -115,6 +115,17 @@ before(async () => {
 				'deal_documents', 'example/third', 'application/pdf', repeat('c', 64), 100, 'Example drawing set');
 		insert into document (id, name, r2_key) values
 			('${unfiled}', 'Layout_50%.pdf', 'example/unfiled');
+		insert into document
+			(name, deal_id, kind, r2_bucket, r2_key, content_type, sha256, bytes)
+		select name, '${deal}', 'other', 'deal_documents', 'example/search/' || name,
+			'application/pdf', repeat('d', 64), 100
+		from (
+			values ('Plan 50%.pdf'), ('Plan 500.pdf'),
+				('Intake_form.pdf'), ('IntakeXform.pdf'),
+				('Brief' || chr(92) || 'draft.pdf'), ('Briefdraft.pdf')
+			union all
+			select 'Site Photo ' || n || '.pdf' from generate_series(1, 16) n
+		) as files(name);
 		insert into activity (id, kind, happened_at, summary) values
 			('${id(10)}', 'call', '2026-11-01T12:00:00Z', 'Discussed the site'),
 			('${id(11)}', 'email', '2026-11-02T12:00:00Z', null),
@@ -212,6 +223,29 @@ test("Global Search returns no files for blank queries or matches in file notes"
 		assert.deepStrictEqual(result.files, []);
 	}
 });
+
+test("Global Search returns at most 15 matching files", async () => {
+	const result = await searchRecords("site photo");
+	assert.ok(result && typeof result === "object" && "files" in result);
+	assert.ok(Array.isArray(result.files));
+	assert.equal(result.files.length, 15);
+});
+
+for (const { character, name } of [
+	{ character: "percent sign", name: "Plan 50%.pdf" },
+	{ character: "underscore", name: "Intake_form.pdf" },
+	{ character: "backslash", name: "Brief\\draft.pdf" },
+]) {
+	test(`Global Search matches a literal ${character} in a filename`, async () => {
+		const result = await searchRecords(name);
+		assert.ok(result && typeof result === "object" && "files" in result);
+		assert.ok(Array.isArray(result.files));
+		assert.deepStrictEqual(
+			result.files.map((file: { name: string }) => file.name),
+			[name],
+		);
+	});
+}
 
 test("Global Search returns a party once with its roles and openable deal matches", async () => {
 	assert.partialDeepStrictEqual(await searchRecords("Sample Practice"), {
