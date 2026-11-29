@@ -33,6 +33,8 @@ The owner approved this design on 2026-11-25. Check each line on a signed-in app
 
 - [ ] **Draft a reply with Doc** on a Home email review opens Ask Doc for that exact message. If a request names only a thread with several possible messages, Doc asks which message. The partner edits the proposed reply before saving and sends it separately from the exact draft review.
 
+- [ ] **Ask Doc** on an eligible Home filing review carries the exact email and filing proposal. Doc can show the evidence, check a destination and link the exact review. Only the partner decides in Home. If no pending filing review exists, Doc shows the authorized subject, date and state, with a link when an exact destination is available.
+
 ## A new chat
 
 - [ ] **Ask Doc for an update** in Deal Overview opens the composer for that deal and names the deal follow-up workflow. An ordinary pick supplies only the subject.

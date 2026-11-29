@@ -45,9 +45,18 @@ export async function withDocTools<T>(
 			: undefined;
 	if (context?.kind === "email" && isUuid(context.id))
 		turn.state.reply_email = context.id;
+	const filing =
+		context?.kind === "email" &&
+		context.workflow === "email_filing" &&
+		isUuid(context.id) &&
+		isUuid(context.proposal_id)
+			? { email: context.id, proposal: context.proposal_id }
+			: undefined;
+	if (filing) turn.state.filing = true;
 	registerDocTools(server, {
 		...turn,
 		partnerId: owner,
+		filing,
 		draft: draftContext.safeParse(turn.context).data,
 		deal:
 			isArguments(turn.context) &&

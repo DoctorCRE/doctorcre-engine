@@ -886,7 +886,7 @@ test("Doc limits concurrent reads as a group and asks which lead when names coll
 	);
 });
 
-test("Doc distinguishes same-name deals and rereads the chosen exact ID", async () => {
+test("Doc distinguishes same-name deals and rereads the chosen exact ID", async (t) => {
 	const { credential } = await issue(owner);
 	const ambiguous = send(credential, await claim(owner));
 	const choice = await tool(ambiguous, "find", {
@@ -910,6 +910,18 @@ test("Doc distinguishes same-name deals and rereads the chosen exact ID", async 
 			[sameNameDeal]: [`/deals?deal=${sameNameDeal}`, "Closed", "Example Two"],
 		},
 	);
+	const note = randomUUID();
+	t.after(() =>
+		db.query(`begin; set local engine.job = 'old_system';
+		delete from activity_about where activity_id = '${note}';
+		delete from activity where id = '${note}';
+		commit;`),
+	);
+	await db.query(`begin; set local engine.job = 'old_system';
+		insert into activity (id, kind, happened_at, summary)
+			values ('${note}', 'note', '2026-03-05T18:00Z', 'The closing date moved.');
+		insert into activity_about (activity_id, deal_id) values ('${note}', '${sameNameDeal}');
+		commit;`);
 	const chosen = send(credential, await claim(owner));
 	const found = await tool(chosen, "find", {
 		query: sameNameDeal,
@@ -917,9 +929,12 @@ test("Doc distinguishes same-name deals and rereads the chosen exact ID", async 
 	});
 	assert.equal(found.length, 1);
 	assert.equal(found[0].source, `deal:${sameNameDeal}`);
+	const current = await tool(chosen, "read", { source: found[0].source });
+	assert.equal(current.phase, "closed");
+	assert.equal(current.activity[0].summary, "The closing date moved.");
 	assert.equal(
-		(await tool(chosen, "read", { source: found[0].source })).phase,
-		"closed",
+		new Date(current.activity[0].happened_at).toISOString(),
+		"2026-03-05T18:00:00.000Z",
 	);
 	assert.equal(await tool(chosen, "read", { source: `deal:${deal}` }), null);
 	assert.deepEqual(
@@ -1529,4 +1544,177 @@ test("reply preparation can distinguish two messages in a thread without foreign
 	});
 	assert.equal(clarification.proposal, null);
 	assert.ok(!JSON.stringify(message).includes(privateId));
+});
+test("filing resolves the exact pending review and previews the selected open deal", async (t) => {
+	const [activity, noReview, pending, sameEmail, foreign, settled] = Array.from(
+		{ length: 6 },
+		randomUUID,
+	);
+	t.after(() =>
+		db.query(`begin; set local engine.job = 'old_system';
+		delete from proposal where id in ('${pending}', '${sameEmail}', '${foreign}', '${settled}');
+		delete from email_mailbox where activity_id in ('${activity}', '${noReview}');
+		delete from activity_about where activity_id in ('${activity}', '${noReview}');
+		delete from email where activity_id in ('${activity}', '${noReview}');
+		delete from activity where id in ('${activity}', '${noReview}');
+		commit;`),
+	);
+	await db.query(`begin; set local engine.job = 'old_system';
+		insert into activity (id, kind, happened_at) values
+			('${activity}', 'email', '2026-03-01T16:00Z'), ('${noReview}', 'email', '2026-03-02T16:00Z');
+		insert into email (activity_id, message_id, sender, subject, body)
+			values ('${activity}', 'filing-one@example.test', 'host@example.test', 'Sample filing', 'Please file the plan.'),
+			('${noReview}', 'filing-two@example.test', 'host@example.test', 'Sample update', 'The tour is over.');
+		insert into email_mailbox (activity_id, user_id) values ('${activity}', '${owner}'), ('${noReview}', '${owner}');
+		insert into activity_about (activity_id, party_id) values ('${activity}', '${owner}'), ('${noReview}', '${owner}');
+		select set_config('engine.job', 'mail_capture', true), set_config('engine.user_id', '${owner}', true);
+		insert into proposal (id, kind, activity_id, activity_kind, evidence, proposed_by_job, filing_scope, deal_id)
+			values ('${pending}', 'possible_new_deal', '${activity}', 'email', 'Please file the plan.', 'mail_capture', 'both', null),
+			('${sameEmail}', 'file_to_deal', '${activity}', 'email', 'The plan goes here.', 'mail_capture', null, '${deal}');
+		select set_config('engine.user_id', '${other}', true);
+		insert into proposal (id, kind, activity_id, activity_kind, evidence, proposed_by_job, filing_scope, deal_id) values
+			('${foreign}', 'possible_new_deal', '${foreignMail}', 'email', 'Private.', 'mail_capture', 'deal', null);
+		commit;`);
+	const { credential } = await issue(owner);
+	const filing = { workflow: "email_filing", activity_id: activity };
+	const discovery = send(credential, await claim(owner));
+	const choices = await tool(discovery, "read_mail", filing);
+	assert.deepEqual(
+		choices.reviews
+			.map(({ proposal_id }: { proposal_id: string }) => proposal_id)
+			.sort(),
+		[pending, sameEmail].sort(),
+	);
+	assert.equal(
+		(
+			await tool(discovery, "validate_answer", {
+				kind: "answer",
+				text: "Ready.",
+				sources: [],
+			})
+		).kind,
+		"clarification",
+	);
+	const request = send(credential, await claim(owner));
+	const selection = { ...filing, proposal_id: pending };
+	const exact = await tool(request, "read_mail", selection);
+	assert.equal(
+		exact.reviews[0].href,
+		`/inbox/card/${encodeURIComponent(`suggestion:${pending}`)}`,
+	);
+	assert.deepEqual(
+		exact.reviews[0].filing_choices.map(({ kind }: { kind: string }) => kind),
+		["deal", "vendor"],
+	);
+	assert.equal(exact.reviews[0].evidence, "Please file the plan.");
+	const preview = await tool(request, "read_mail", {
+		...selection,
+		deal_id: deal,
+	});
+	assert.equal(preview.reason_required, true);
+	assert.match(preview.hint, /client isn't linked/);
+	assert.equal(
+		await tool(request, "read_mail", { ...selection, deal_id: sameNameDeal }),
+		null,
+	);
+
+	const topic = "email_filing";
+	const playbook = await knowledgeRevision({
+		title: "Example filing playbook",
+		topic,
+	});
+	const bound = await claim(owner);
+	await db.query(
+		"update doc_turn set context = jsonb_build_object('kind', 'email', 'id', $2::uuid, 'workflow', 'email_filing', 'proposal_id', $3::uuid) where claim_id = $1",
+		[bound, activity, pending],
+	);
+	const named = send(credential, bound);
+	const exactBound = await tool(named, "read_mail", { activity_id: activity });
+	assert.deepEqual(
+		exactBound.reviews.map(
+			({ proposal_id }: { proposal_id: string }) => proposal_id,
+		),
+		[pending],
+	);
+	assert.equal(
+		(await tool(named, "read_playbook", { topic })).playbooks[0].playbook
+			.item_id,
+		playbook,
+	);
+	const openDeal = await tool(named, "read_mail", {
+		activity_id: activity,
+		deal_id: deal,
+	});
+	assert.equal(openDeal.deal_name, "Example Cedar Lease");
+	assert.ok(
+		Array.isArray((await tool(named, "read_guidance", { topic })).guidance),
+	);
+	await tool(named, "read_mail", { activity_id: activity }, true);
+	await tool(
+		named,
+		"propose_save",
+		{
+			kind: "reply_draft",
+			source: exactBound.source,
+			subject: "Re: Filing",
+			body: "Ready.",
+		},
+		true,
+	);
+	const answer = await tool(named, "validate_answer", {
+		kind: "answer",
+		text: "Open the filing review in Home to dismiss it.",
+		sources: [openDeal.source],
+	});
+	assert.equal(answer.sources[0].href, openDeal.href);
+	assert.equal(answer.proposal, null);
+	assert.equal(
+		(await db.query("select status from proposal where id = $1", [pending]))
+			.rows[0].status,
+		"pending",
+	);
+	const next = send(credential, await claim(owner));
+	assert.equal(
+		await tool(next, "read_mail", { ...filing, proposal_id: foreign }),
+		null,
+	);
+	assert.equal(
+		await tool(next, "read_mail", { ...filing, activity_id: foreignMail }),
+		null,
+	);
+	const available = await tool(next, "read_mail", {
+		...filing,
+		activity_id: noReview,
+	});
+	assert.equal(available.status, "no_pending_review");
+	assert.equal(available.subject, "Sample update");
+	assert.equal(available.happened_at, "2026-03-02T16:00:00.000Z");
+	assert.equal(available.href, "");
+	assert.equal(
+		(await db.query("select from proposal where activity_id = $1", [noReview]))
+			.rowCount,
+		0,
+	);
+	await db.query(`begin; set local engine.job = 'old_system';
+		insert into proposal (id, kind, activity_id, activity_kind, evidence, proposed_by_job, deal_id)
+		values ('${settled}', 'file_to_deal', '${noReview}', 'email', 'Old suggestion.', 'old_system', '${deal}');
+		select set_config('engine.job', '', true), set_config('engine.user_id', '${owner}', true);
+		update proposal set status = 'dismissed', dismiss_reason = 'Already filed elsewhere.' where id = '${settled}';
+		commit;`);
+	const afterDecision = send(credential, await claim(owner));
+	const settledMail = await tool(afterDecision, "read_mail", {
+		...filing,
+		activity_id: noReview,
+	});
+	assert.equal(settledMail.status, "dismissed");
+	assert.equal(settledMail.href, "");
+	assert.deepEqual(settledMail.reviews, []);
+	assert.equal(
+		await tool(afterDecision, "read_mail", {
+			...filing,
+			activity_id: noReview,
+			proposal_id: settled,
+		}),
+		null,
+	);
 });

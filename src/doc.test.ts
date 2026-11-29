@@ -1456,6 +1456,7 @@ test("a blocker releases the active claim and an explicit failure stays retryabl
 for (const launch of [
 	{ kind: "deal", workflow: "deal_follow_up" },
 	{ kind: "email", workflow: "email_reply" },
+	{ kind: "email", workflow: "email_filing", proposal_id: randomUUID() },
 ]) {
 	test(`a named ${launch.workflow} workflow survives replay, reload, claim and Retry`, async () => {
 		const send = client();

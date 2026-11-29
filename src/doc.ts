@@ -5,6 +5,7 @@ import {
 	sql,
 	type Transaction,
 } from "kysely";
+import { z } from "zod";
 import {
 	answerNextRead,
 	Refusal,
@@ -60,17 +61,38 @@ function reject(
 	throw new SaveRefusal(new Refusal(status, error, fields && { fields }));
 }
 
-type DealFollowUp = { kind: "deal"; id: string; workflow: "deal_follow_up" };
-type EmailReply = { kind: "email"; id: string; workflow: "email_reply" };
+const contextId = z
+	.string()
+	.refine(isUuid)
+	.transform((id) => id.toLowerCase());
+const recordContext = z.strictObject({
+	kind: z.enum(["deal", "lead", "client", "email"]),
+	id: contextId,
+});
+const askContext = z.union([
+	recordContext.extend({
+		kind: z.literal("deal"),
+		workflow: z.literal("deal_follow_up"),
+	}),
+	recordContext.extend({
+		kind: z.literal("email"),
+		workflow: z.literal("email_reply"),
+	}),
+	recordContext.extend({
+		kind: z.literal("email"),
+		workflow: z.literal("email_filing"),
+		proposal_id: contextId,
+	}),
+	draftReference.extend({ id: contextId }),
+	recordContext,
+]);
+
 type Ask = {
 	key: string;
 	args: {
 		question: string;
 		conversation_id?: string;
-		context?:
-			| { kind: string; id: string; version?: number }
-			| DealFollowUp
-			| EmailReply;
+		context?: z.infer<typeof askContext>;
 	};
 };
 
@@ -106,66 +128,9 @@ async function parseAsk(c: Context<DocEnv>): Promise<Ask> {
 		}),
 	};
 	if (context === undefined) return { key, args };
-	const draft = draftReference.safeParse(context);
-	if (draft.success)
-		return {
-			key,
-			args: {
-				...args,
-				context: { ...draft.data, id: draft.data.id.toLowerCase() },
-			},
-		};
-	if (
-		isArguments(context) &&
-		Object.keys(context).length === 3 &&
-		context.kind === "deal" &&
-		context.workflow === "deal_follow_up" &&
-		isUuid(context.id)
-	)
-		return {
-			key,
-			args: {
-				...args,
-				context: {
-					kind: context.kind,
-					id: context.id.toLowerCase(),
-					workflow: context.workflow,
-				},
-			},
-		};
-	if (
-		isArguments(context) &&
-		Object.keys(context).length === 3 &&
-		context.kind === "email" &&
-		context.workflow === "email_reply" &&
-		isUuid(context.id)
-	)
-		return {
-			key,
-			args: {
-				...args,
-				context: {
-					kind: context.kind,
-					id: context.id.toLowerCase(),
-					workflow: context.workflow,
-				},
-			},
-		};
-	if (
-		!isArguments(context) ||
-		Object.keys(context).length !== 2 ||
-		!isUuid(context.id) ||
-		typeof context.kind !== "string" ||
-		!["deal", "lead", "client", "email"].includes(context.kind)
-	)
-		return reject(400, "invalid_field_value", ["context"]);
-	return {
-		key,
-		args: {
-			...args,
-			context: { kind: context.kind, id: context.id.toLowerCase() },
-		},
-	};
+	const parsed = askContext.safeParse(context);
+	if (!parsed.success) return reject(400, "invalid_field_value", ["context"]);
+	return { key, args: { ...args, context: parsed.data } };
 }
 
 type Conversation = {

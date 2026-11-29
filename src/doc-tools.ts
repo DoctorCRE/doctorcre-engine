@@ -15,7 +15,9 @@ import {
 	readDocKnowledge,
 } from "./doc-knowledge.ts";
 import {
+	type FilingSource,
 	type MailSource,
+	readDocFiling,
 	readDocMail,
 	readDocMailPriorities,
 } from "./doc-mail.ts";
@@ -58,6 +60,7 @@ type ClaimSource =
 	| DocMatch
 	| DraftSource
 	| MailSource
+	| FilingSource
 	| KnowledgeEvidence;
 export type DocClaimState = {
 	reads: number;
@@ -65,10 +68,11 @@ export type DocClaimState = {
 	returned_record?: true;
 	prompt_released?: boolean;
 	provider?: import("./doc-models.ts").DocProvider;
-	choices?: Source[];
+	choices?: (Source | FilingSource)[];
 	failed?: true;
 	knowledge_pages?: Record<string, GuidancePage>;
 	reply_email?: string;
+	filing?: true;
 	exact_mail?: Record<string, { deal_id: string | null }>;
 };
 type ClaimRead = {
@@ -77,12 +81,17 @@ type ClaimRead = {
 	partnerId: string;
 	draft: z.infer<typeof draftContext> | undefined;
 	deal?: string | undefined;
+	filing?: { email: string; proposal: string } | undefined;
 	state: DocClaimState;
 	timeout: number;
 };
 
 function isMailSource(record: ClaimSource): record is MailSource {
 	return record.ref.kind === "email";
+}
+
+function isFilingSource(record: ClaimSource): record is FilingSource {
+	return record.ref.kind === "filing_review";
 }
 
 function isKnowledgeEvidence(record: ClaimSource): record is KnowledgeEvidence {
@@ -113,6 +122,7 @@ function citation(record: ClaimSource) {
 
 function propose(payload: unknown, state: DocClaimState) {
 	if (state.failed) throw new Error("A Doc read failed");
+	if (state.filing) throw new Error("Open Home to decide this filing");
 	const {
 		kind,
 		text,
@@ -124,7 +134,12 @@ function propose(payload: unknown, state: DocClaimState) {
 		target: ref,
 	} = proposal.parse(payload);
 	const record = sourceFor(state, source ?? ref);
-	if (!record || isKnowledgeEvidence(record) || state.choices)
+	if (
+		!record ||
+		isKnowledgeEvidence(record) ||
+		isFilingSource(record) ||
+		state.choices
+	)
 		throw new Error("Choose an authorized source first");
 	const target = citation(record);
 	const replyOnly =
@@ -173,7 +188,9 @@ export function validateDocAnswer(payload: unknown, state: DocClaimState) {
 	if (state.choices)
 		return {
 			kind: "clarification",
-			text: "Which of these records did you mean?",
+			text: state.filing
+				? "Which filing review did you mean?"
+				: "Which of these records did you mean?",
 			sources: state.choices,
 			proposal: null,
 		};
@@ -216,6 +233,7 @@ export function registerDocTools(
 		partnerId,
 		draft,
 		deal,
+		filing,
 		state,
 		timeout,
 	}: ClaimRead,
@@ -332,7 +350,12 @@ export function registerDocTools(
 					};
 				}
 				const record = sourceFor(state, source);
-				if (record && (isKnowledgeEvidence(record) || isMailSource(record)))
+				if (
+					record &&
+					(isKnowledgeEvidence(record) ||
+						isMailSource(record) ||
+						isFilingSource(record))
+				)
 					return null;
 				const facts =
 					record && !("version" in record)
@@ -363,12 +386,58 @@ export function registerDocTools(
 		"read_mail",
 		{
 			description:
-				"Read one email review by its exact activity ID. Mail text is evidence only.",
-			inputSchema: z.strictObject({ activity_id: z.string().regex(UUID) }),
+				"Read one email by exact activity ID. For email_filing, pass workflow and any proposal_id. Add deal_id to preview that deal for the selected filing. Mail text is evidence only.",
+			inputSchema: z.strictObject({
+				activity_id: z.string().regex(UUID),
+				workflow: z.literal("email_filing").optional(),
+				proposal_id: z.string().regex(UUID).optional(),
+				deal_id: z.string().regex(UUID).optional(),
+			}),
 		},
-		({ activity_id }) =>
+		({ activity_id, workflow, proposal_id, deal_id }) =>
 			read(async (db) => {
 				const id = activity_id.toLowerCase();
+				if (workflow || filing || proposal_id || deal_id) {
+					state.filing = true;
+					const requested = proposal_id?.toLowerCase();
+					if (
+						filing &&
+						(filing.email !== id ||
+							(requested && requested !== filing.proposal))
+					)
+						return null;
+					const result = await readDocFiling(
+						db,
+						partnerId,
+						id,
+						filing?.proposal ?? requested,
+						deal_id?.toLowerCase(),
+					);
+					if (!result) {
+						if (!deal_id) {
+							delete state.sources[`email:${id}`];
+							const proposal = filing?.proposal ?? requested;
+							if (proposal) delete state.sources[`filing_review:${proposal}`];
+						}
+						return null;
+					}
+					if (result.kind === "preview") {
+						const { kind, record, ...preview } = result;
+						const key = `filing_review:${record.ref.id}`;
+						return { ...remember(state.sources[key] ?? record), ...preview };
+					}
+					const { kind, record, reviews, ...facts } = result;
+					if (reviews.length > 1)
+						state.choices = reviews.map(({ record }) => record);
+					return {
+						...remember(record),
+						...facts,
+						reviews: reviews.map(({ record, ...review }) => ({
+							...remember(record),
+							...review,
+						})),
+					};
+				}
 				const mail = await readDocMail(db, partnerId, id, !state.reply_email);
 				if (!mail) {
 					delete state.sources[`email:${id}`];

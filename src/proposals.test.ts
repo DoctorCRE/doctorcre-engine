@@ -3,7 +3,7 @@ import { randomUUID } from "node:crypto";
 import { after, before, test } from "node:test";
 import { doorTest } from "./test-door.ts";
 
-const { db, setup, cleanup, save } = doorTest();
+const { db, setup, cleanup, save, request } = doorTest();
 const id = (n: number) =>
 	`00000000-0000-4000-8000-${String(n).padStart(12, "0")}`;
 const [USER, CLIENT, DEAL, EMAIL, OTHER, PARTNER, IMPORTED] = [
@@ -565,6 +565,98 @@ for (const { label, linked, related, dealId, hint } of [
 			);
 		}
 		assert.equal((await preview(ownerSlug))[0], 404);
+	});
+}
+
+for (const decision of ["accept", "dismiss"] as const) {
+	test(`an exact linked filing can ${decision} its sibling group without deciding unrelated reviews`, async () => {
+		const ids = [randomUUID(), randomUUID(), randomUUID()] as const;
+		const activities = [randomUUID(), randomUUID(), randomUUID()];
+		await db.query(`begin; set local engine.job = 'mail_capture';
+			select set_config('engine.user_id', '${USER}', true);
+			insert into activity (id, kind, happened_at) values
+				('${activities[0]}', 'email', '2026-03-01'),
+				('${activities[1]}', 'email', '2026-03-02'),
+				('${activities[2]}', 'email', '2026-03-03');
+			insert into email (activity_id, message_id, sender, subject, body, conversation_id)
+				select id, id || '@example.test', 'clinic@example.test', 'Example plans', 'Plan attached.',
+				case when id = '${activities[2]}' then id::text else '${activities[0]}' end
+				from activity where id in ('${activities[0]}', '${activities[1]}', '${activities[2]}');
+			insert into email_mailbox (activity_id, user_id) values
+				('${activities[0]}', '${USER}'), ('${activities[1]}', '${USER}'), ('${activities[2]}', '${USER}');
+			insert into activity_about (activity_id, party_id) values
+				('${activities[0]}', '${CLIENT}'), ('${activities[1]}', '${CLIENT}'), ('${activities[2]}', '${CLIENT}');
+			insert into proposal (id, kind, activity_id, activity_kind, evidence, proposed_by_job, deal_id, created_at) values
+				('${ids[0]}', 'file_to_deal', '${activities[0]}', 'email', 'Plan attached.', 'mail_capture', '${DEAL}', '2026-03-01'),
+				('${ids[1]}', 'file_to_deal', '${activities[1]}', 'email', 'Plan attached.', 'mail_capture', '${DEAL}', '2026-03-02'),
+				('${ids[2]}', 'file_to_deal', '${activities[2]}', 'email', 'Plan attached.', 'mail_capture', '${DEAL}', '2026-03-03');
+			commit;`);
+		const item = `suggestion:${ids[0]}`;
+		const linked = () =>
+			request(
+				{ user: "alex" },
+				`home/cards/${encodeURIComponent(item)}`,
+				{ method: "GET" },
+				{ HOME_INBOX_READ_SCHEMA: "next" },
+			);
+		const before = await linked();
+		assert.equal(before.status, 200);
+		assert.partialDeepStrictEqual(await before.json(), {
+			requested_item_id: item,
+			item_id: `suggestion:${ids[1]}`,
+		});
+		const key = randomUUID();
+		const target = decision === "accept" ? { deal_id: OTHER } : {};
+		if (decision === "accept") {
+			const [status, failure] = await decide(ids[0], target);
+			assert.equal(status, 422);
+			assert.equal(failure.rule, "proposal_filing_reason");
+		}
+		const command = {
+			idempotency_key: key,
+			decision,
+			...target,
+			reason: "Example filing correction.",
+		};
+		const [status, receipt] = await decide(ids[0], command);
+		assert.equal(status, 200);
+		assert.equal(receipt.proposal_id, ids[0]);
+		assert.deepEqual(await decide(ids[0], command), [
+			200,
+			{ ...receipt, replayed: true },
+		]);
+		assert.equal(
+			(await decide(ids[0], { ...command, idempotency_key: randomUUID() }))[1]
+				.error,
+			"already_decided",
+		);
+		const after = await linked();
+		assert.equal(after.status, 200);
+		assert.partialDeepStrictEqual(await after.json(), {
+			item_id: item,
+			state: decision === "accept" ? "done" : "dropped",
+		});
+		const settled = decision === "accept" ? "accepted" : "dismissed";
+		const { rows } = await db.query(
+			"select id, status from proposal where id = any($1::uuid[])",
+			[ids],
+		);
+		assert.deepEqual(
+			Object.fromEntries(rows.map(({ id, status }) => [id, status])),
+			{
+				[ids[0]]: settled,
+				[ids[1]]: settled,
+				[ids[2]]: "pending",
+			},
+		);
+		assert.equal(
+			(
+				await db.query("select from save_receipt where idempotency_key = $1", [
+					key,
+				])
+			).rowCount,
+			1,
+		);
 	});
 }
 

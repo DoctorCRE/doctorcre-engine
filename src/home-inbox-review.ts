@@ -212,33 +212,71 @@ export const visibleProposalDetail = (userId: string) => sql<boolean>`
 		else ${visibleSuggestion(userId)} end
 `;
 
+const mailFilingKinds = ["file_to_deal", "possible_new_deal"];
+
+export async function readMailFilings(
+	db: Transaction<DB>,
+	userId: string,
+	activityId: string,
+) {
+	return db
+		.selectFrom("proposal as p")
+		.innerJoin("activity as a", "a.id", "p.activity_id")
+		.where("p.activity_id", "=", activityId)
+		.where("p.activity_kind", "=", "email")
+		.where("p.kind", "in", mailFilingKinds)
+		.where(
+			sourceInMailbox(sql.ref("p.activity_id"), userId, {
+				requireMailbox: true,
+			}),
+		)
+		.where(visibleSuggestion(userId))
+		.select(["p.id", "p.status"])
+		.orderBy(sql`coalesce(p.decided_at, p.created_at)`, "desc")
+		.orderBy("p.id")
+		.execute();
+}
+
 export async function readProposal(
 	db: Transaction<DB>,
 	userId: string,
 	id: string,
 	filingDealId?: string,
+	mailActivityId?: string,
 ) {
-	const visible = db
+	let visible = db
 		.selectFrom("proposal as p")
 		.leftJoin("activity as a", "a.id", "p.activity_id")
 		.leftJoin("next_step as step", "step.id", "p.next_step_id")
 		.where("p.id", "=", id)
 		.where(visibleProposalDetail(userId));
+	if (mailActivityId)
+		visible = visible
+			.where("p.activity_id", "=", mailActivityId)
+			.where("p.activity_kind", "=", "email")
+			.where("p.kind", "in", mailFilingKinds)
+			.where(
+				sourceInMailbox(sql.ref("p.activity_id"), userId, {
+					requireMailbox: true,
+				}),
+			);
 	if (filingDealId) {
 		const preview = await visible
 			.innerJoin("deal as selected", (join) =>
 				join.on("selected.id", "=", filingDealId),
 			)
-			.where(filingScope("p"), "in", ["deal", "both"])
+			.where(sql<boolean>`(${filingScope("p")} in ('deal', 'both')
+				or (${Boolean(mailActivityId)} and ${filingScope("p")} is null))`)
 			.where(sql<boolean>`coalesce((
 				select phase from deal_phase_change where deal_id = selected.id
 				order by happened_at desc limit 1
 			), '') not in ('closed', 'dead')`)
-			.select(
+			.select([
+				"selected.name as deal_name",
 				sql<"another_deal" | "different_client" | null>`
 				deal_filing_reason(p.activity_id, selected.id)
 			`.as("reason"),
-			)
+			])
 			.executeTakeFirst();
 		if (!preview) return new Refusal(404, "not_found");
 		const hints = {
@@ -250,6 +288,7 @@ export async function readProposal(
 		return {
 			reason_required: preview.reason !== null,
 			hint: preview.reason ? hints[preview.reason] : null,
+			...(mailActivityId && { deal_name: preview.deal_name }),
 		};
 	}
 	const proposal = await visible
@@ -325,6 +364,8 @@ export async function readProposal(
 		.executeTakeFirst();
 	if (!proposal) return new Refusal(404, "not_found");
 	const { email_source_id, filing_scope, ...detail } = proposal;
+	if (mailActivityId)
+		return { ...detail, filing_choices: filingChoices(filing_scope) };
 	if (!email_source_id) return detail;
 	const { thread, sourceActivity, sourceSummary } = await readHomeEmailThread(
 		db,
@@ -493,6 +534,7 @@ export async function findHomeEmailReviewItem(
 	db: Transaction<DB>,
 	userId: string,
 	activityId: string,
+	exactOnly = false,
 ) {
 	const member = sql`jsonb_build_array(jsonb_build_object('activity_id', ${activityId}::uuid))`;
 	const {
@@ -507,7 +549,8 @@ export async function findHomeEmailReviewItem(
 			from suggestion_cards
 			where activity_kind = 'email' and (activity_id = ${activityId}::uuid or suggestions @> ${member})
 		)
-		select item_id from exact_reviews order by exact desc nulls last, position, item_id limit 1
+		select item_id from exact_reviews where exact or not ${exactOnly}
+		order by exact desc nulls last, position, item_id limit 1
 	`.execute(db);
 	return review?.item_id;
 }
