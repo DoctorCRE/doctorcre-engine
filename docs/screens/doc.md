@@ -122,8 +122,8 @@ A job that writes an email ends with one card in the chat. The requirement email
 - [ ] The card shows To, Subject and the body, each a plain text box the partner can type in. Under its top line it says where the email goes from and where it is saved, such as "Email from your CARR mailbox · saved to the lead when sent".
 - [ ] **Approve and send** is the one orange button. It sends exactly the text on the card from the signed-in partner's own mailbox. Nothing sends before that click.
 - [ ] **Ask Doc to revise** returns to the typing box. Doc rewrites the same card and keeps the partner's edits unless asked to change them.
-- [ ] After sending, the card becomes one line with a check, such as "Sent to Example Dental · saved to the lead". If sending fails it says "Couldn't send. Your draft is saved." and offers **Retry**.
-- [ ] A requirement email lists each broker on the To line, and each broker gets their own copy.
+- [ ] Each recipient gets their own copy. After approval, the card shows each copy with its own orange clock for **Pending**, green check for **Confirmed sent**, or red x for **Failed**. Routine mailbox intake confirms the exact copy, and its filed Activity message shows the same mark. [Send marks](../home-mail/flows.md#send-marks)
+- [ ] **Retry** applies only to the exact copy Outlook is proven never to have submitted. The draft stays available for that copy.
 
 See [Send a new email from Doc](../new-database.md#send-a-new-email-from-doc).
 

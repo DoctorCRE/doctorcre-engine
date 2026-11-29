@@ -1851,7 +1851,7 @@ A button on a deal or lead starts a Doc session for one record and one skill, as
 
 ### Send a new email from Doc
 
-**Approve and send** sends a new email, not a reply, from the signed-in partner's own mailbox, with exactly the recipients, subject and body on the card. Each recipient gets their own copy. Only the partner's click sends, under the [confirmed save](#confirmed-saves-and-receipts) rules, and the model has no route to send. The engine files the sent email to the deal or lead and answers sent or failed. A failed send keeps the draft for **Retry**. Not checked: how much of [reply delivery](#22-reply-drafts-and-their-delivery) and the 2026-11-21 change that lets Doc start a reply already covers this.
+**Approve and send** submits a new email from the signed-in partner's mailbox with the exact recipients, subject and body on the card. Each recipient gets their own copy. Only the partner's click sends, under the [confirmed save](#confirmed-saves-and-receipts) rules, and the model has no route to send. The engine records the [send outcome](home-mail/flows.md#send-marks) for each copy and carries it onto the exact email filed to the deal or lead. Keep the draft for **Retry** of an exact copy only when there is proof that Outlook never submitted it.
 
 ## Global Search and Recent Activity
 

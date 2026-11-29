@@ -74,12 +74,12 @@ Joe replaced manual send confirmation with routine mailbox intake at about 4:30 
 
 ## Q17 Exact send evidence
 
-What identity can the local Outlook sender and routine intake both verify for the same attempt, including after a lost response or a crash? Recommend proving a stable Outlook Sent item ID or Message-ID bound to the attempt on all local send paths. If that identity cannot be recovered, keep the send Pending. Identical content in the same dispatch window can come from an independent send. [HM10](flows.md#outlook-delivery)
+Decided by the coordinator on November 29, 2026. Before enabling each route, prove one durable attempt-to-item binding survives a crash at Send and is readable by routine intake. Reconcile whichever arrives first, the bound send record or the Sent capture. Recovery can use a capture already stored before the crash. An unresolved attempt stays Pending. [HM10](flows.md#outlook-delivery)
 
 ## Q18 Late or missing outcomes
 
-What definite evidence can mark an attempt Failed after the dispatch fence, and should a long-pending send get any follow-up? Recommend accepting an explicit Outlook failure tied to the exact attempt. Keep a missing or ambiguous item Pending regardless of elapsed time, avoid a new prompt, and offer **Send again** only when the evidence proves no send went out. [HM10](flows.md#outlook-delivery)
+Decided by the coordinator on November 29, 2026. Failed and **Send again** require proof that Outlook never submitted the exact attempt, including after the fence. Later delivery reports are separate evidence. Missing or ambiguous evidence leaves the attempt Pending regardless of elapsed time. [HM10](flows.md#outlook-delivery)
 
 ## Q19 Doc sends with separate recipient copies
 
-How should a Doc new-email card summarize a send when recipients get separate copies and their outcomes differ? Recommend using the same intake outcomes per recipient, showing the marks alongside each copy on the card and in the filed message, and keeping the existing Retry control for copies with proven failure and no send. This needs a separate contract from the reply outbox. [Doc send](../screens/doc.md#approve-and-send)
+Decided by the coordinator on November 29, 2026. Keep Doc's approval and one copy per recipient. Apply the same three outcomes and marks to each copy on the card and when filed. **Retry** applies only to the exact copy with proof of non-submission. [Doc send](../screens/doc.md#approve-and-send) · [T3-20 handoff](slices.md#slice-t3-20--stop-a-stale-reply-before-approval-and-send)
