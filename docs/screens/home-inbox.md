@@ -60,6 +60,8 @@ What the assistant could not settle alone. The goal is zero.
 - [ ] **Monday review** shows this week's progress, "31 of 47", and opens the review. When a deal closed or was lost or a prospect was dropped this week, it adds "includes 1 closed or lost and 2 dropped this week" so the total still holds.
 - [ ] Every number matches what the Deals board, Deals list and Monday review show at the same moment. See [Deals](deals.md).
 
+The engine's current Central-week `GET /api/engine/weekly-reviews?week_of=` response includes `open_deals`, the shared Home-scope count across both owners, with its separate parked count, unit, business day and exact active definition revision. If the definition is unavailable, this field reports `status: "unavailable"` without counts or a revision, while review items remain usable. Other weeks keep their items-only response. The app's use of this result is a separate follow-up. See the [review response](../new-database.md#prospects-and-the-monday-review) and [metric definition](../ontology/model.md#first-metric-definitions).
+
 ## Coming up
 
 - [ ] Open critical dates on open deals from today through 14 days from today in Central time, both days included, soonest first. Each row reads "Fri, Nov 27 · Due diligence ends · Example Dental".

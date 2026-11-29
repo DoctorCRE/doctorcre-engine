@@ -7,7 +7,7 @@ import {
 	readLocalBoardHeadlineRows,
 } from "../deals/next-board.ts";
 import { ENDED_PHASES } from "../deals/shared.ts";
-import { readReviewDealCounts } from "../monday-review/read.ts";
+import { readReviewDealCounts } from "../monday-review/deal-counts.ts";
 import type { DB } from "../next-database.d.ts";
 import { UUID } from "../uuid.ts";
 

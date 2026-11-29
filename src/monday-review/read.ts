@@ -1,6 +1,7 @@
 import { Hono } from "hono";
 import { type Expression, sql, type Transaction } from "kysely";
 import { answerNextRead, checkFields, Refusal, refuse } from "../answer.ts";
+import { attempt } from "../calendar/snapshot.ts";
 import { isCalendarDate } from "../calendar-date.ts";
 import {
 	checkInNextStep,
@@ -11,6 +12,8 @@ import {
 import { ENDED_PHASES } from "../deals/shared.ts";
 import type { DB } from "../next-database.d.ts";
 import { readOldRecordNames } from "../old-record-names.ts";
+import { readDefinition } from "../ontology/definition.ts";
+import { readOpenDeals } from "../ontology/open-deals.ts";
 import { type FollowUp, prospectQuery, titled } from "../prospects/read.ts";
 import type { DatabaseEnv } from "../reader.ts";
 
@@ -43,23 +46,6 @@ function reviewDealRows(db: Transaction<DB>) {
 
 const weekEnd = (week: Expression<unknown>) =>
 	sql`((${week}::date + 7)::timestamp at time zone 'America/Chicago')`;
-
-export function readReviewDealCounts(db: Transaction<DB>, week: string) {
-	return db
-		.selectFrom(reviewDealRows(db).as("board"))
-		.where(isOpenBoardDeal)
-		.where("account_client_id", "is", null)
-		.where(sql<boolean>`arrived_at < ${weekEnd(sql.val(week))}`)
-		.select([
-			sql<number>`count(*) filter (where operating_state = 'active')::int`.as(
-				"count",
-			),
-			sql<number>`count(*) filter (where operating_state = 'parked')::int`.as(
-				"parked_count",
-			),
-		])
-		.executeTakeFirstOrThrow();
-}
 
 function reviewItems(db: Transaction<DB>, week: string) {
 	const board = reviewDealRows(db);
@@ -160,12 +146,33 @@ async function readReview(db: Transaction<DB>, week: string) {
 				: item.follow_ups.map(({ what }) => what),
 		),
 	);
-	return {
+	const review = {
 		items: items.map((item) =>
 			"deal_id" in item
 				? checkInNextStep(names)(item)
 				: { ...item, follow_ups: item.follow_ups.map(titled(names)) },
 		),
+	};
+	const {
+		rows: [weekScope],
+	} = await sql<{ current: boolean }>`
+		select ${week}::date = date_trunc('week', now() at time zone 'America/Chicago')::date as current
+	`.execute(db);
+	if (!weekScope?.current) return review;
+	const metric = await attempt(db, async () => {
+		const definition = await readDefinition(db);
+		return definition
+			? readOpenDeals(db, { surface: "home" }, definition)
+			: null;
+	});
+	return {
+		...review,
+		open_deals: metric ?? {
+			key: "open_deals",
+			surface: "home",
+			scope: {},
+			status: "unavailable",
+		},
 	};
 }
 
