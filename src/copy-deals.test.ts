@@ -253,18 +253,16 @@ test("backfills both versions of copied phase reasons atomically and preserves d
 		alter table deal_phase_change enable trigger stamp_change;
 		commit;`);
 	const psql = promisify(execFile);
-	const apply = (file: string) =>
+	const psqlArgs = ["-XqAt", "-F", ",", "-v", "ON_ERROR_STOP=1"];
+	const migrate = () =>
 		psql("psql", [
-			"-XqAt",
-			"-F",
-			",",
-			"-v",
-			"ON_ERROR_STOP=1",
+			...psqlArgs,
 			"-f",
-			fileURLToPath(new URL(`../schema/${file}`, import.meta.url)),
+			fileURLToPath(
+				new URL("../schema/add-deal-phase-source-event.sql", import.meta.url),
+			),
 			connectionString,
 		]);
-	const migrate = () => apply("add-deal-phase-source-event.sql");
 	await migrate();
 	await db.query("drop index deal_phase_change_source_event");
 	const duplicate = `update deal_phase_change set source_event_id = '${id(111)}'
@@ -287,7 +285,10 @@ test("backfills both versions of copied phase reasons atomically and preserves d
 	await migrate();
 	assert.deepEqual(await sourceIndex(), rebuilt);
 
-	const backfill = () => apply("backfill-deal-phase-source-event.sql");
+	const backfillSql = await readSchema("backfill-deal-phase-source-event.sql");
+	// Keep client round trips outside the backfill's transaction budget.
+	const backfill = () =>
+		psql("psql", [...psqlArgs, "-c", backfillSql, connectionString]);
 	const phases = () =>
 		db.query(
 			`select deal_id, source_event_id, changed_at::text from deal_phase_change order by deal_id, happened_at`,

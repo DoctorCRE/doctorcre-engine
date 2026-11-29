@@ -1,0 +1,210 @@
+import assert from "node:assert/strict";
+import { join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { z } from "zod";
+import { runDocLink } from "../scripts/doc-link.ts";
+import { docCatalogReport } from "./doc-models.ts";
+
+export const credential = "x".repeat(43);
+export const engine = "https://engine.example.test";
+export const claude = fileURLToPath(
+	new URL("./fixtures/fake-doc-claude.ts", import.meta.url).href,
+);
+export const codex = fileURLToPath(
+	new URL("./fixtures/fake-doc-codex.ts", import.meta.url).href,
+);
+export const firstClaim = "8b97c249-aee2-46a1-9cfb-3c5b9f9d84b6";
+export const secondClaim = "876f42ed-1b39-4d13-a5c8-af599539907a";
+export const context = {
+	kind: "deal",
+	id: "c0a0d936-615b-45ec-924c-f61550a68354",
+};
+export const history = [
+	{ question: "Prior question", answer: { text: "Prior answer" } },
+];
+
+export function claimed(
+	question: string,
+	claimId = firstClaim,
+	until = 120_000,
+	options?: {
+		run_with?: import("./doc-models.ts").DocChoice;
+		preference_details?: object[];
+	},
+) {
+	return Response.json({
+		kind: "turn",
+		claim_id: claimId,
+		claim_until: new Date(until).toISOString(),
+		conversation_id: "c687fcb1-1872-4e5c-a2d2-078d1d937188",
+		turn: {
+			id: "17e83432-f8ab-46d8-b904-339734768ddd",
+			question,
+			position: 2,
+			context,
+		},
+		history,
+		preference_details: [],
+		...options,
+	});
+}
+
+export function summaryClaim(subject: string, until = 120_000) {
+	return Response.json({
+		kind: "email_summary",
+		claim_id: firstClaim,
+		claim_until: new Date(until).toISOString(),
+		activity_id: context.id,
+		subject,
+		body: "The tour is Thursday.",
+	});
+}
+
+export function splitClaim(body: string) {
+	return Response.json({
+		kind: "email_split",
+		claim_id: firstClaim,
+		claim_until: new Date(120_000).toISOString(),
+		activity_id: context.id,
+		subject: "Thursday",
+		body,
+	});
+}
+
+export const status = (code: number) => new Response(null, { status: code });
+
+type Reply = Response | "drop" | { reply: Response; now: number };
+
+export function managedSettingsIn(directory: string) {
+	return {
+		directory,
+		preferences: [join(directory, "com.anthropic.claudecode.plist")],
+		cache: join(directory, "remote-settings.json"),
+	};
+}
+
+export async function runLink(
+	replies: Reply[],
+	binary = claude,
+	directory?: string,
+	backend: "claude" | "codex" = "claude",
+	claimMcpAvailable = true,
+) {
+	let now = 60_000;
+	const maxWaits = replies.length;
+	let waits = 0;
+	const requests: Request[] = [];
+	await runDocLink(
+		backend === "claude"
+			? { engine, claude: binary, credential }
+			: { engine, backend, binary, credential },
+		{
+			...(directory
+				? {
+						managedSettings: managedSettingsIn(directory),
+						managedCodexPolicy: [join(directory, "requirements.toml")],
+					}
+				: {}),
+			now: () => now,
+			wait: async () => {
+				assert.ok(
+					++waits <= maxWaits,
+					"Doc link stopped consuming scripted replies",
+				);
+				now += 2_000;
+			},
+			async fetch(url, init) {
+				const request = new Request(url, init);
+				const path = new URL(request.url).pathname;
+				if (path.endsWith("/mcp"))
+					return claimMcpAvailable
+						? Response.json({
+								id: 1,
+								result: { serverInfo: { name: "doctorcre-doc" } },
+							})
+						: status(503);
+				if (
+					path.endsWith("/result") &&
+					z
+						.object({ kind: z.literal("started") })
+						.safeParse(await request.clone().json()).success
+				)
+					return status(204);
+				requests.push(request);
+				const reply = replies.shift();
+				if (reply === "drop") throw new TypeError("connection dropped");
+				if (reply instanceof Response) return reply;
+				if (!reply) return status(401);
+				now = reply.now;
+				return reply.reply;
+			},
+		},
+	);
+	assert.equal(replies.length, 0);
+	for (const request of requests) {
+		assert.equal(request.method, "POST");
+		assert.equal(request.headers.get("Authorization"), `Bearer ${credential}`);
+		assert.equal(request.headers.get("Doc-Link-Prompt-Boundary"), "3");
+		assert.equal(request.headers.get("Cookie"), null);
+		assert.equal(request.redirect, "error");
+		if (new URL(request.url).pathname.endsWith("/claim"))
+			assert.equal(request.headers.get("Doc-Link-Backend"), backend);
+	}
+	return Promise.all(
+		requests.map(async (request) => {
+			const body: unknown = request.body ? await request.json() : null;
+			const path = new URL(request.url).pathname;
+			if (path.endsWith("/claim")) {
+				const { providers } = docCatalogReport.parse(body);
+				assert.deepEqual(
+					providers.map(({ provider }) => provider),
+					[backend],
+				);
+			}
+			return {
+				path: new URL(request.url).pathname,
+				readiness: request.headers.get("Doc-Link-Readiness"),
+				mailReadiness:
+					JSON.parse(request.headers.get("Doc-Link-Work-Readiness") ?? "null")
+						?.mail ?? null,
+				work: request.headers.get("Doc-Link-Work"),
+				body: path.endsWith("/claim") ? null : body,
+			};
+		}),
+	);
+}
+
+export const link = (...replies: Reply[]) => runLink(replies);
+
+export const poll = (
+	readiness: string | null,
+	mailReadiness: string | null = readiness,
+) => ({
+	path: "/api/engine/doc/link/claim",
+	readiness,
+	mailReadiness,
+	work:
+		mailReadiness === "ready" ? "judgment, email_split, introduction" : null,
+	body: null,
+});
+export const result = (body: unknown) => ({
+	path: "/api/engine/doc/link/result",
+	readiness: null,
+	mailReadiness: null,
+	work: null,
+	body,
+});
+export const answered = (claimId: string) =>
+	result({
+		claim_id: claimId,
+		kind: "answered",
+		answer: {
+			kind: "answer",
+			text: "The requested record is open.",
+			sources: ["deal:example"],
+			proposal: null,
+		},
+	});
+
+export const judgment = (outcome: object) =>
+	result({ claim_id: firstClaim, kind: "judgment", outcome });

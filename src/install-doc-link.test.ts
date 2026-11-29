@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { spawn, spawnSync } from "node:child_process";
+import { execFile, spawn, spawnSync } from "node:child_process";
 import { once } from "node:events";
 import {
 	mkdirSync,
@@ -10,7 +10,7 @@ import {
 	writeFileSync,
 } from "node:fs";
 import { join } from "node:path";
-import { type TestContext, test } from "node:test";
+import { describe, type TestContext, test } from "node:test";
 import { fileURLToPath, URL } from "node:url";
 import { readDocLinkConfig, runDocLink } from "../scripts/doc-link.ts";
 
@@ -142,6 +142,7 @@ esac`,
 
 	const env = {
 		HOME: home,
+		NODE_COMPILE_CACHE: process.env.NODE_COMPILE_CACHE,
 		PATH: `${bin}:/usr/bin:/bin`,
 		POST_MEDIA_BUCKET: process.env.POST_MEDIA_BUCKET,
 		PARTNER_APP_ORIGIN: process.env.PARTNER_APP_ORIGIN,
@@ -234,24 +235,39 @@ if (polls) assert.equal(polls.length, 0);
 		};
 	}
 	function run(...args: Parameters<typeof prepareRun>) {
-		const prepared = prepareRun(...args);
-		const result = spawnSync(process.execPath, prepared.argv, {
-			env: prepared.env,
-			input: prepared.input,
-			encoding: "utf8",
-			timeout: installerTimeoutMs,
-			killSignal: "SIGKILL",
-		});
-		if (
-			result.error &&
-			"code" in result.error &&
-			result.error.code === "ETIMEDOUT"
-		)
-			assert.fail(
-				`Doc link installer fixture timed out after ${installerTimeoutMs} ms`,
-			);
-		assert.ifError(result.error);
-		return result;
+		const { argv, env, input } = prepareRun(...args);
+		return new Promise<{ status: number; stdout: string; stderr: string }>(
+			(resolve, reject) => {
+				const child = execFile(
+					process.execPath,
+					argv,
+					{
+						env,
+						timeout: installerTimeoutMs,
+						killSignal: "SIGKILL",
+					},
+					(error, stdout, stderr) => {
+						if (error?.killed) {
+							reject(
+								new Error(
+									`Doc link installer fixture timed out after ${installerTimeoutMs} ms`,
+									{ cause: error },
+								),
+							);
+							return;
+						}
+						const status = error ? error.code : 0;
+						if (typeof status !== "number") {
+							reject(error);
+							return;
+						}
+						resolve({ status, stdout, stderr });
+					},
+				);
+				child.stdin?.on("error", reject);
+				child.stdin?.end(input);
+			},
+		);
 	}
 	function start(...args: Parameters<typeof prepareRun>) {
 		const prepared = prepareRun(...args);
@@ -350,463 +366,470 @@ esac
 	};
 }
 
-test("Codex setup verifies the credential and loads the same job without using Claude", (t) => {
-	const mac = fakeMac(t, { installed: false });
-	mkdirSync(join(mac.home, ".claude"));
-	writeFileSync(join(mac.home, ".claude", "remote-settings.json"), "{}");
-	const result = mac.runCodex();
-	assert.equal(result.status, 0, result.stderr);
-	assert.equal(result.stdout.trim(), "Doc link is ready.");
-	assert.equal(statSync(mac.config).mode & 0o777, 0o600);
-	assert.deepEqual(JSON.parse(readFileSync(mac.config, "utf8")), {
-		engine,
-		credential: firstCredential,
-		default_backend: "codex",
-		backends: [{ backend: "codex", binary: mac.codex }],
-		codex_home: join(mac.home, ".codex"),
+describe("Doc Link setup", { concurrency: 3 }, () => {
+	test("Codex setup verifies the credential and loads the same job without using Claude", async (t) => {
+		const mac = fakeMac(t, { installed: false });
+		mkdirSync(join(mac.home, ".claude"));
+		writeFileSync(join(mac.home, ".claude", "remote-settings.json"), "{}");
+		const result = await mac.runCodex();
+		assert.equal(result.status, 0, result.stderr);
+		assert.equal(result.stdout.trim(), "Doc link is ready.");
+		assert.equal(statSync(mac.config).mode & 0o777, 0o600);
+		assert.deepEqual(JSON.parse(readFileSync(mac.config, "utf8")), {
+			engine,
+			credential: firstCredential,
+			default_backend: "codex",
+			backends: [{ backend: "codex", binary: mac.codex }],
+			codex_home: join(mac.home, ".codex"),
+		});
+		const commands = readFileSync(mac.commands, "utf8");
+		assert.match(
+			commands,
+			/codex app-server\n[\s\S]*engine credential checked\n[\s\S]*launchctl bootstrap/,
+		);
+		assert.doesNotMatch(commands, /claude|curl/);
 	});
-	const commands = readFileSync(mac.commands, "utf8");
-	assert.match(
-		commands,
-		/codex app-server\n[\s\S]*engine credential checked\n[\s\S]*launchctl bootstrap/,
-	);
-	assert.doesNotMatch(commands, /claude|curl/);
-});
 
-for (const defaultBackend of ["claude", "codex"] as const) {
-	test(`setup registers both signed-in CLIs with ${defaultBackend} as default`, async (t) => {
+	for (const defaultBackend of ["claude", "codex"] as const) {
+		test(`setup registers both signed-in CLIs with ${defaultBackend} as default`, async (t) => {
+			const mac = fakeMac(t);
+			const codexDirectory = join(mac.home, "Codex & tools");
+			const result = await mac.runCodex({
+				defaultBackend,
+				codexDirectory,
+			});
+			assert.equal(result.status, 0, result.stderr);
+			const codex =
+				defaultBackend === "claude" ? join(mac.bin, "codex") : mac.codex;
+			const entries = {
+				claude: { backend: "claude", binary: mac.claude },
+				codex: { backend: "codex", binary: codex },
+			};
+			assert.deepEqual(await readDocLinkConfig(mac.config), {
+				engine,
+				credential: firstCredential,
+				default_backend: defaultBackend,
+				backends: [
+					entries[defaultBackend],
+					entries[defaultBackend === "claude" ? "codex" : "claude"],
+				],
+				codex_home: codexDirectory,
+			});
+			const plist = readFileSync(mac.agent, "utf8");
+			assert.match(
+				plist,
+				/<key>CODEX_HOME<\/key>\s*<string>[^<]+\/Codex &amp; tools<\/string>/,
+			);
+			assert.ok(plist.includes(`<string>${mac.env.PATH}</string>`));
+		});
+	}
+
+	test("switching to Claude from a fresh shell keeps the saved custom Codex home", async (t) => {
 		const mac = fakeMac(t);
 		const codexDirectory = join(mac.home, "Codex & tools");
-		const result = mac.runCodex({
-			defaultBackend,
-			codexDirectory,
-		});
+		assert.equal((await mac.runCodex({ codexDirectory })).status, 0);
+		const result = await mac.run();
 		assert.equal(result.status, 0, result.stderr);
-		const codex =
-			defaultBackend === "claude" ? join(mac.bin, "codex") : mac.codex;
-		const entries = {
-			claude: { backend: "claude", binary: mac.claude },
-			codex: { backend: "codex", binary: codex },
-		};
 		assert.deepEqual(await readDocLinkConfig(mac.config), {
 			engine,
 			credential: firstCredential,
-			default_backend: defaultBackend,
+			default_backend: "claude",
 			backends: [
-				entries[defaultBackend],
-				entries[defaultBackend === "claude" ? "codex" : "claude"],
+				{ backend: "claude", binary: mac.claude },
+				{ backend: "codex", binary: mac.codex },
 			],
 			codex_home: codexDirectory,
 		});
-		const plist = readFileSync(mac.agent, "utf8");
-		assert.match(
-			plist,
-			/<key>CODEX_HOME<\/key>\s*<string>[^<]+\/Codex &amp; tools<\/string>/,
-		);
-		assert.ok(plist.includes(`<string>${mac.env.PATH}</string>`));
 	});
-}
 
-test("switching to Claude from a fresh shell keeps the saved custom Codex home", async (t) => {
-	const mac = fakeMac(t);
-	const codexDirectory = join(mac.home, "Codex & tools");
-	assert.equal(mac.runCodex({ codexDirectory }).status, 0);
-	const result = mac.run();
-	assert.equal(result.status, 0, result.stderr);
-	assert.deepEqual(await readDocLinkConfig(mac.config), {
-		engine,
-		credential: firstCredential,
-		default_backend: "claude",
-		backends: [
+	test("Codex setup switches a running Doc link on the first try while launchd removes the old job", async (t) => {
+		const mac = fakeMac(t, { bootout: "delayed" });
+		assert.equal((await mac.run()).status, 0);
+		const result = await mac.runCodex({ input: "" });
+		assert.equal(result.status, 0, result.stderr);
+		assert.equal(result.stdout.trim(), "Doc link is ready.");
+		const config = await readDocLinkConfig(mac.config);
+		assert.ok("default_backend" in config);
+		assert.equal(config.default_backend, "codex");
+		assert.ok(statSync(mac.loaded).isFile());
+	});
+
+	test("setup leaves the files alone if launchd cannot remove the old job", async (t) => {
+		const mac = fakeMac(t, { bootout: "stuck" });
+		assert.equal((await mac.run()).status, 0);
+		const config = readFileSync(mac.config, "utf8");
+		const agent = readFileSync(mac.agent, "utf8");
+		const result = await mac.runCodex();
+		assert.equal(result.status, 1, result.stderr);
+		assert.match(result.stderr, /Could not stop the existing Doc link/);
+		assert.equal(readFileSync(mac.config, "utf8"), config);
+		assert.equal(readFileSync(mac.agent, "utf8"), agent);
+		assert.equal(
+			readFileSync(mac.commands, "utf8").match(/launchctl bootstrap/g)?.length,
+			1,
+		);
+	});
+
+	test("a rejected new launch restores both files and reloads the working job after delayed removal", async (t) => {
+		const mac = fakeMac(t, { bootout: "delayed", registerRejectedJob: true });
+		assert.equal((await mac.run()).status, 0);
+		const config = readFileSync(mac.config, "utf8");
+		const agent = readFileSync(mac.agent, "utf8");
+		mac.rejectBootstrap(true);
+		const result = await mac.runCodex();
+		assert.equal(result.status, 1);
+		assert.match(result.stderr, /Could not start Doc link/);
+		assert.equal(readFileSync(mac.config, "utf8"), config);
+		assert.equal(readFileSync(mac.agent, "utf8"), agent);
+		assert.equal(readFileSync(mac.loaded, "utf8"), agent);
+	});
+
+	test("a failed switch leaves Doc signed out when the old credential is revoked", async (t) => {
+		const mac = fakeMac(t);
+		assert.equal((await mac.runCodex()).status, 0);
+		const agent = readFileSync(mac.agent, "utf8");
+		mac.rejectBootstrap(true);
+
+		const result = await mac.run(secondCredential, {
+			polls: [
+				[firstCredential, 204],
+				[firstCredential, 401],
+			],
+		});
+
+		assert.equal(result.status, 1);
+		assert.match(result.stderr, /Setup didn't finish; run it again/);
+		for (const path of [mac.config, mac.loaded])
+			assert.throws(() => statSync(path), { code: "ENOENT" });
+		assert.equal(readFileSync(mac.agent, "utf8"), agent);
+	});
+
+	test("switching a legacy Codex link preserves the home saved only in launchd", async (t) => {
+		const mac = fakeMac(t);
+		const codexDirectory = join(mac.home, "Codex & tools");
+		assert.equal((await mac.runCodex({ codexDirectory })).status, 0);
+		writeFileSync(
+			mac.config,
+			JSON.stringify({
+				engine,
+				backend: "codex",
+				binary: mac.codex,
+				credential: firstCredential,
+			}),
+		);
+
+		const result = await mac.run();
+
+		assert.equal(result.status, 0, result.stderr);
+		const config = await readDocLinkConfig(mac.config);
+		assert.ok("backends" in config);
+		assert.deepEqual(config.backends, [
 			{ backend: "claude", binary: mac.claude },
 			{ backend: "codex", binary: mac.codex },
-		],
-		codex_home: codexDirectory,
-	});
-});
-
-test("Codex setup switches a running Doc link on the first try while launchd removes the old job", async (t) => {
-	const mac = fakeMac(t, { bootout: "delayed" });
-	assert.equal(mac.run().status, 0);
-	const result = mac.runCodex({ input: "" });
-	assert.equal(result.status, 0, result.stderr);
-	assert.equal(result.stdout.trim(), "Doc link is ready.");
-	const config = await readDocLinkConfig(mac.config);
-	assert.ok("default_backend" in config);
-	assert.equal(config.default_backend, "codex");
-	assert.ok(statSync(mac.loaded).isFile());
-});
-
-test("setup leaves the files alone if launchd cannot remove the old job", (t) => {
-	const mac = fakeMac(t, { bootout: "stuck" });
-	assert.equal(mac.run().status, 0);
-	const config = readFileSync(mac.config, "utf8");
-	const agent = readFileSync(mac.agent, "utf8");
-	const result = mac.runCodex();
-	assert.equal(result.status, 1, result.stderr);
-	assert.match(result.stderr, /Could not stop the existing Doc link/);
-	assert.equal(readFileSync(mac.config, "utf8"), config);
-	assert.equal(readFileSync(mac.agent, "utf8"), agent);
-	assert.equal(
-		readFileSync(mac.commands, "utf8").match(/launchctl bootstrap/g)?.length,
-		1,
-	);
-});
-
-test("a rejected new launch restores both files and reloads the working job after delayed removal", (t) => {
-	const mac = fakeMac(t, { bootout: "delayed", registerRejectedJob: true });
-	assert.equal(mac.run().status, 0);
-	const config = readFileSync(mac.config, "utf8");
-	const agent = readFileSync(mac.agent, "utf8");
-	mac.rejectBootstrap(true);
-	const result = mac.runCodex();
-	assert.equal(result.status, 1);
-	assert.match(result.stderr, /Could not start Doc link/);
-	assert.equal(readFileSync(mac.config, "utf8"), config);
-	assert.equal(readFileSync(mac.agent, "utf8"), agent);
-	assert.equal(readFileSync(mac.loaded, "utf8"), agent);
-});
-
-test("a failed switch leaves Doc signed out when the old credential is revoked", async (t) => {
-	const mac = fakeMac(t);
-	assert.equal(mac.runCodex().status, 0);
-	const agent = readFileSync(mac.agent, "utf8");
-	mac.rejectBootstrap(true);
-
-	const result = mac.run(secondCredential, {
-		polls: [
-			[firstCredential, 204],
-			[firstCredential, 401],
-		],
-	});
-
-	assert.equal(result.status, 1);
-	assert.match(result.stderr, /Setup didn't finish; run it again/);
-	for (const path of [mac.config, mac.loaded])
-		assert.throws(() => statSync(path), { code: "ENOENT" });
-	assert.equal(readFileSync(mac.agent, "utf8"), agent);
-});
-
-test("switching a legacy Codex link preserves the home saved only in launchd", async (t) => {
-	const mac = fakeMac(t);
-	const codexDirectory = join(mac.home, "Codex & tools");
-	assert.equal(mac.runCodex({ codexDirectory }).status, 0);
-	writeFileSync(
-		mac.config,
-		JSON.stringify({
-			engine,
-			backend: "codex",
-			binary: mac.codex,
-			credential: firstCredential,
-		}),
-	);
-
-	const result = mac.run();
-
-	assert.equal(result.status, 0, result.stderr);
-	const config = await readDocLinkConfig(mac.config);
-	assert.ok("backends" in config);
-	assert.deepEqual(config.backends, [
-		{ backend: "claude", binary: mac.claude },
-		{ backend: "codex", binary: mac.codex },
-	]);
-	assert.equal(config.codex_home, codexDirectory);
-	assert.match(
-		readFileSync(mac.agent, "utf8"),
-		/<key>CODEX_HOME<\/key>\s*<string>[^<]+Codex &amp; tools<\/string>/,
-	);
-});
-
-test("a rejected first launch removes both new files", (t) => {
-	const mac = fakeMac(t);
-	mac.rejectBootstrap();
-	const result = mac.runCodex();
-	assert.equal(result.status, 1);
-	for (const path of [mac.config, mac.agent, mac.loaded])
-		assert.throws(() => statSync(path), { code: "ENOENT" });
-});
-
-test("an overlapping setup exits before touching the holder's snapshot or job", async (t) => {
-	const mac = fakeMac(t);
-	assert.equal(mac.run().status, 0);
-	const config = readFileSync(mac.config, "utf8");
-	const agent = readFileSync(mac.agent, "utf8");
-	const first = mac.start(secondCredential, {
-		args: ["https://other-engine.example.test"],
-		pauseAtPoll: true,
-	});
-	await Promise.race([
-		once(first.child, "message"),
-		first.done.then(({ stderr }) =>
-			assert.fail(`Setup exited before its validation poll. ${stderr}`),
-		),
-	]);
-	const before = readFileSync(mac.commands, "utf8");
-	try {
-		const second = mac.run(secondCredential);
-		assert.equal(second.status, 1, second.stderr);
-		assert.equal(
-			second.stderr.trim(),
-			"Doc setup is already running on this Mac",
+		]);
+		assert.equal(config.codex_home, codexDirectory);
+		assert.match(
+			readFileSync(mac.agent, "utf8"),
+			/<key>CODEX_HOME<\/key>\s*<string>[^<]+Codex &amp; tools<\/string>/,
 		);
-		assert.equal(readFileSync(mac.commands, "utf8"), before);
+	});
+
+	test("a rejected first launch removes both new files", async (t) => {
+		const mac = fakeMac(t);
+		mac.rejectBootstrap();
+		const result = await mac.runCodex();
+		assert.equal(result.status, 1);
+		for (const path of [mac.config, mac.agent, mac.loaded])
+			assert.throws(() => statSync(path), { code: "ENOENT" });
+	});
+
+	test("an overlapping setup exits before touching the holder's snapshot or job", async (t) => {
+		const mac = fakeMac(t);
+		assert.equal((await mac.run()).status, 0);
+		const config = readFileSync(mac.config, "utf8");
+		const agent = readFileSync(mac.agent, "utf8");
+		const first = mac.start(secondCredential, {
+			args: ["https://other-engine.example.test"],
+			pauseAtPoll: true,
+		});
+		await Promise.race([
+			once(first.child, "message"),
+			first.done.then(({ stderr }) =>
+				assert.fail(`Setup exited before its validation poll. ${stderr}`),
+			),
+		]);
+		const before = readFileSync(mac.commands, "utf8");
+		try {
+			const second = await mac.run(secondCredential);
+			assert.equal(second.status, 1, second.stderr);
+			assert.equal(
+				second.stderr.trim(),
+				"Doc setup is already running on this Mac",
+			);
+			assert.equal(readFileSync(mac.commands, "utf8"), before);
+			assert.equal(readFileSync(mac.config, "utf8"), config);
+			assert.equal(readFileSync(mac.agent, "utf8"), agent);
+			assert.ok(statSync(mac.loaded).isFile());
+			mac.rejectBootstrap(true);
+		} finally {
+			first.child.send("continue");
+		}
+		const result = await first.done;
+		assert.equal(result.status, 1, result.stderr);
+		assert.match(result.stderr, /Could not start Doc link/);
 		assert.equal(readFileSync(mac.config, "utf8"), config);
 		assert.equal(readFileSync(mac.agent, "utf8"), agent);
 		assert.ok(statSync(mac.loaded).isFile());
-		mac.rejectBootstrap(true);
-	} finally {
-		first.child.send("continue");
-	}
-	const result = await first.done;
-	assert.equal(result.status, 1, result.stderr);
-	assert.match(result.stderr, /Could not start Doc link/);
-	assert.equal(readFileSync(mac.config, "utf8"), config);
-	assert.equal(readFileSync(mac.agent, "utf8"), agent);
-	assert.ok(statSync(mac.loaded).isFile());
-	assert.throws(() => statSync(join(mac.home, ".doctorcre-doc-setup.lock")), {
-		code: "ENOENT",
+		assert.throws(() => statSync(join(mac.home, ".doctorcre-doc-setup.lock")), {
+			code: "ENOENT",
+		});
 	});
-});
 
-test("setup takes over a lock whose installer process has exited", (t) => {
-	const mac = fakeMac(t);
-	const exited = spawnSync(process.execPath, ["--version"]);
-	assert.equal(exited.status, 0);
-	assert.ok(exited.pid > 0);
-	const lock = join(mac.home, ".doctorcre-doc-setup.lock");
-	mkdirSync(lock);
-	writeFileSync(join(lock, `${exited.pid}-0000`), "");
-	const result = mac.run();
-	assert.equal(result.status, 0, result.stderr);
-	assert.ok(statSync(mac.loaded).isFile());
-	assert.throws(() => statSync(lock), { code: "ENOENT" });
-});
-
-test("Claude setup skips an optional signed-out Codex", async (t) => {
-	const mac = fakeMac(t);
-	const result = mac.runCodex({ defaultBackend: "claude", signedIn: false });
-	assert.equal(result.status, 0, result.stderr);
-	assert.deepEqual(await readDocLinkConfig(mac.config), {
-		engine,
-		credential: firstCredential,
-		default_backend: "claude",
-		backends: [{ backend: "claude", binary: mac.claude }],
-	});
-});
-
-for (const { name, options, message, expectedCommands } of [
-	{
-		name: "with a different CLI version",
-		options: { version: "codex-cli 0.173.0" },
-		message: /Codex CLI 0\.172\.0/,
-		expectedCommands: "codex --version\n",
-	},
-	{
-		name: "when signed out",
-		options: { signedIn: false },
-		message:
-			/CODEX_HOME=.*codex.* login -c 'cli_auth_credentials_store="auto"'/,
-		expectedCommands: "codex --version\ncodex login\n",
-	},
-	{
-		name: "with a team plan",
-		options: { plan: "team" },
-		message: /personal ChatGPT plan/,
-		expectedCommands: "codex --version\ncodex login\ncodex app-server\n",
-	},
-]) {
-	test(`Codex setup refuses ${name}`, (t) => {
+	test("setup takes over a lock whose installer process has exited", async (t) => {
 		const mac = fakeMac(t);
-		const result = mac.runCodex(options);
-		assert.equal(result.status, 1, result.stderr);
-		assert.match(result.stderr, message);
-		assert.equal(
-			readFileSync(mac.commands, "utf8").replace(
-				/^launchctl print [^\n]*\n/,
-				"",
-			),
-			expectedCommands,
-		);
-		assert.throws(() => statSync(mac.config), { code: "ENOENT" });
+		const exited = spawnSync(process.execPath, ["--version"]);
+		assert.equal(exited.status, 0);
+		assert.ok(exited.pid > 0);
+		const lock = join(mac.home, ".doctorcre-doc-setup.lock");
+		mkdirSync(lock);
+		writeFileSync(join(lock, `${exited.pid}-0000`), "");
+		const result = await mac.run();
+		assert.equal(result.status, 0, result.stderr);
+		assert.ok(statSync(mac.loaded).isFile());
+		assert.throws(() => statSync(lock), { code: "ENOENT" });
 	});
-}
 
-test("the setup command forwards the Codex flag and absolute path intact", (t) => {
-	const mac = fakeMac(t);
-	writeFileSync(
-		join(mac.bin, "node"),
-		`#!/bin/sh
+	test("Claude setup skips an optional signed-out Codex", async (t) => {
+		const mac = fakeMac(t);
+		const result = await mac.runCodex({
+			defaultBackend: "claude",
+			signedIn: false,
+		});
+		assert.equal(result.status, 0, result.stderr);
+		assert.deepEqual(await readDocLinkConfig(mac.config), {
+			engine,
+			credential: firstCredential,
+			default_backend: "claude",
+			backends: [{ backend: "claude", binary: mac.claude }],
+		});
+	});
+
+	for (const { name, options, message, expectedCommands } of [
+		{
+			name: "with a different CLI version",
+			options: { version: "codex-cli 0.173.0" },
+			message: /Codex CLI 0\.172\.0/,
+			expectedCommands: "codex --version\n",
+		},
+		{
+			name: "when signed out",
+			options: { signedIn: false },
+			message:
+				/CODEX_HOME=.*codex.* login -c 'cli_auth_credentials_store="auto"'/,
+			expectedCommands: "codex --version\ncodex login\n",
+		},
+		{
+			name: "with a team plan",
+			options: { plan: "team" },
+			message: /personal ChatGPT plan/,
+			expectedCommands: "codex --version\ncodex login\ncodex app-server\n",
+		},
+	]) {
+		test(`Codex setup refuses ${name}`, async (t) => {
+			const mac = fakeMac(t);
+			const result = await mac.runCodex(options);
+			assert.equal(result.status, 1, result.stderr);
+			assert.match(result.stderr, message);
+			assert.equal(
+				readFileSync(mac.commands, "utf8").replace(
+					/^launchctl print [^\n]*\n/,
+					"",
+				),
+				expectedCommands,
+			);
+			assert.throws(() => statSync(mac.config), { code: "ENOENT" });
+		});
+	}
+
+	test("the setup command forwards the Codex flag and absolute path intact", (t) => {
+		const mac = fakeMac(t);
+		writeFileSync(
+			join(mac.bin, "node"),
+			`#!/bin/sh
 if [ "$1" = --version ]; then
 	printf '%s\n' v26.0.0
 	exit 0
 fi
 printf '%s\n' "$@"
 `,
-		{ mode: 0o700 },
-	);
-	const args = ["--codex", mac.codex, engine];
-	const result = spawnSync("/bin/bash", [wrapper, ...args], {
-		env: mac.env,
-		encoding: "utf8",
+			{ mode: 0o700 },
+		);
+		const args = ["--codex", mac.codex, engine];
+		const result = spawnSync("/bin/bash", [wrapper, ...args], {
+			env: mac.env,
+			encoding: "utf8",
+		});
+		assert.equal(result.status, 0, result.stderr);
+		assert.equal(
+			result.stdout,
+			[fileURLToPath(installer), ...args, ""].join("\n"),
+		);
 	});
-	assert.equal(result.status, 0, result.stderr);
-	assert.equal(
-		result.stdout,
-		[fileURLToPath(installer), ...args, ""].join("\n"),
-	);
-});
 
-test("first setup installs official Claude Code and loads Doc link from private config", async (t) => {
-	const mac = fakeMac(t, { installed: false });
-	const result = mac.run();
-	assert.equal(result.status, 0, result.stderr);
-	assert.equal(result.stdout.trim(), "Doc link is ready.");
-	assert.equal(statSync(mac.config).mode & 0o777, 0o600);
-	assert.deepEqual(await readDocLinkConfig(mac.config), {
-		engine,
-		credential: firstCredential,
-		default_backend: "claude",
-		backends: [{ backend: "claude", binary: mac.claude }],
-	});
-	const plist = readFileSync(mac.agent, "utf8");
-	assert.ok(plist.includes(process.execPath));
-	assert.ok(plist.includes("Home &amp; files"));
-	assert.ok(plist.includes("doc-link.ts"));
-	assert.ok(plist.includes("link.json"));
-	assert.ok(plist.includes("link.log"));
-	const commands = readFileSync(mac.commands, "utf8");
-	assert.match(commands, /curl .* https:\/\/claude\.ai\/install\.sh/);
-	assert.match(
-		commands,
-		/engine credential checked\n[\s\S]*launchctl bootstrap gui\/\d+/,
-	);
-	assert.doesNotMatch(commands, /launchctl bootout/);
-});
-
-test("rerun prompts for a new credential when the engine refuses the saved one", async (t) => {
-	const mac = fakeMac(t);
-	assert.equal(mac.run().status, 0);
-	const result = mac.run(secondCredential, {
-		polls: [
-			[firstCredential, 401],
-			[secondCredential, 204],
-		],
-	});
-	assert.equal(result.status, 0, result.stderr);
-	assert.equal(
-		(await readDocLinkConfig(mac.config)).credential,
-		secondCredential,
-	);
-	const commands = readFileSync(mac.commands, "utf8");
-	assert.doesNotMatch(commands, /curl/);
-	assert.match(
-		commands,
-		/launchctl bootout gui\/\d+\/com\.doctorcre\.doc-link\n[\s\S]*launchctl bootstrap/,
-	);
-	assert.equal(commands.match(/launchctl bootstrap/g)?.length, 2);
-});
-
-test("switching to Codex keeps a verified legacy credential with no new input", async (t) => {
-	const mac = fakeMac(t);
-	assert.equal(mac.run().status, 0);
-	writeFileSync(
-		mac.config,
-		JSON.stringify({
-			engine: `${engine}/`,
-			claude: mac.claude,
+	test("first setup installs official Claude Code and loads Doc link from private config", async (t) => {
+		const mac = fakeMac(t, { installed: false });
+		const result = await mac.run();
+		assert.equal(result.status, 0, result.stderr);
+		assert.equal(result.stdout.trim(), "Doc link is ready.");
+		assert.equal(statSync(mac.config).mode & 0o777, 0o600);
+		assert.deepEqual(await readDocLinkConfig(mac.config), {
+			engine,
 			credential: firstCredential,
-		}),
-	);
-	const result = mac.runCodex({ input: "", polls: [[firstCredential, 204]] });
-	assert.equal(result.status, 0, result.stderr);
-	assert.deepEqual(await readDocLinkConfig(mac.config), {
-		engine,
-		credential: firstCredential,
-		default_backend: "codex",
-		codex_home: join(mac.home, ".codex"),
-		backends: [
-			{ backend: "codex", binary: mac.codex },
-			{ backend: "claude", binary: mac.claude },
-		],
+			default_backend: "claude",
+			backends: [{ backend: "claude", binary: mac.claude }],
+		});
+		const plist = readFileSync(mac.agent, "utf8");
+		assert.ok(plist.includes(process.execPath));
+		assert.ok(plist.includes("Home &amp; files"));
+		assert.ok(plist.includes("doc-link.ts"));
+		assert.ok(plist.includes("link.json"));
+		assert.ok(plist.includes("link.log"));
+		const commands = readFileSync(mac.commands, "utf8");
+		assert.match(commands, /curl .* https:\/\/claude\.ai\/install\.sh/);
+		assert.match(
+			commands,
+			/engine credential checked\n[\s\S]*launchctl bootstrap gui\/\d+/,
+		);
+		assert.doesNotMatch(commands, /launchctl bootout/);
 	});
-});
 
-for (const unavailableOrigin of [undefined, engine]) {
-	test(
-		unavailableOrigin
-			? "setup links to the new origin while the saved origin returns 503"
-			: "setup asks for a new credential when linking to a different engine origin",
-		async (t) => {
-			const mac = fakeMac(t);
-			assert.equal(mac.run().status, 0);
-			const otherEngine = "https://other-engine.example.test";
-			const result = mac.run(secondCredential, {
-				args: [otherEngine],
-				...(unavailableOrigin && { unavailableOrigin }),
-				polls: [[secondCredential, 204, otherEngine]],
-			});
-			assert.equal(result.status, 0, result.stderr);
-			assert.doesNotMatch(
-				readFileSync(mac.commands, "utf8"),
-				/unavailable origin contacted/,
-			);
-			assert.deepEqual(await readDocLinkConfig(mac.config), {
-				engine: otherEngine,
-				credential: secondCredential,
-				default_backend: "claude",
-				backends: [{ backend: "claude", binary: mac.claude }],
-			});
-		},
-	);
-}
+	test("rerun prompts for a new credential when the engine refuses the saved one", async (t) => {
+		const mac = fakeMac(t);
+		assert.equal((await mac.run()).status, 0);
+		const result = await mac.run(secondCredential, {
+			polls: [
+				[firstCredential, 401],
+				[secondCredential, 204],
+			],
+		});
+		assert.equal(result.status, 0, result.stderr);
+		assert.equal(
+			(await readDocLinkConfig(mac.config)).credential,
+			secondCredential,
+		);
+		const commands = readFileSync(mac.commands, "utf8");
+		assert.doesNotMatch(commands, /curl/);
+		assert.match(
+			commands,
+			/launchctl bootout gui\/\d+\/com\.doctorcre\.doc-link\n[\s\S]*launchctl bootstrap/,
+		);
+		assert.equal(commands.match(/launchctl bootstrap/g)?.length, 2);
+	});
 
-test("setup keeps the saved credential when the engine is unavailable", (t) => {
-	const mac = fakeMac(t);
-	assert.equal(mac.run().status, 0);
-	const before = readFileSync(mac.config, "utf8");
-	const result = mac.run("", { polls: [[firstCredential, 503]] });
-	assert.equal(result.status, 1);
-	assert.match(result.stderr, /HTTP 503/);
-	assert.equal(readFileSync(mac.config, "utf8"), before);
-});
+	test("switching to Codex keeps a verified legacy credential with no new input", async (t) => {
+		const mac = fakeMac(t);
+		assert.equal((await mac.run()).status, 0);
+		writeFileSync(
+			mac.config,
+			JSON.stringify({
+				engine: `${engine}/`,
+				claude: mac.claude,
+				credential: firstCredential,
+			}),
+		);
+		const result = await mac.runCodex({
+			input: "",
+			polls: [[firstCredential, 204]],
+		});
+		assert.equal(result.status, 0, result.stderr);
+		assert.deepEqual(await readDocLinkConfig(mac.config), {
+			engine,
+			credential: firstCredential,
+			default_backend: "codex",
+			codex_home: join(mac.home, ".codex"),
+			backends: [
+				{ backend: "codex", binary: mac.codex },
+				{ backend: "claude", binary: mac.claude },
+			],
+		});
+	});
 
-test("the setup command tells the partner to install Node 26 when it is missing or older", (t) => {
-	const mac = fakeMac(t);
-	const args = [wrapper, engine];
-	const options = {
-		env: { ...mac.env, PATH: mac.bin },
-		encoding: "utf8",
-	} as const;
-	for (const version of [undefined, "v25.0.0"]) {
-		if (version)
-			writeFileSync(
-				join(mac.bin, "node"),
-				`#!/bin/sh\nprintf '%s\\n' '${version}'\n`,
-				{ mode: 0o700 },
-			);
-		const result = spawnSync("/bin/bash", args, options);
-		assert.equal(result.status, 1);
-		assert.match(result.stderr, /Install Node\.js 26/);
+	for (const unavailableOrigin of [undefined, engine]) {
+		test(
+			unavailableOrigin
+				? "setup links to the new origin while the saved origin returns 503"
+				: "setup asks for a new credential when linking to a different engine origin",
+			async (t) => {
+				const mac = fakeMac(t);
+				assert.equal((await mac.run()).status, 0);
+				const otherEngine = "https://other-engine.example.test";
+				const result = await mac.run(secondCredential, {
+					args: [otherEngine],
+					...(unavailableOrigin && { unavailableOrigin }),
+					polls: [[secondCredential, 204, otherEngine]],
+				});
+				assert.equal(result.status, 0, result.stderr);
+				assert.doesNotMatch(
+					readFileSync(mac.commands, "utf8"),
+					/unavailable origin contacted/,
+				);
+				assert.deepEqual(await readDocLinkConfig(mac.config), {
+					engine: otherEngine,
+					credential: secondCredential,
+					default_backend: "claude",
+					backends: [{ backend: "claude", binary: mac.claude }],
+				});
+			},
+		);
 	}
-	assert.equal(readFileSync(mac.commands, "utf8"), "");
-});
 
-test("the setup command requires macOS", (t) => {
-	const mac = fakeMac(t);
-	writeFileSync(join(mac.bin, "uname"), "#!/bin/sh\nprintf '%s\\n' Linux\n");
-	const result = spawnSync("/bin/bash", [wrapper, engine], {
-		env: mac.env,
-		encoding: "utf8",
+	test("setup keeps the saved credential when the engine is unavailable", async (t) => {
+		const mac = fakeMac(t);
+		assert.equal((await mac.run()).status, 0);
+		const before = readFileSync(mac.config, "utf8");
+		const result = await mac.run("", { polls: [[firstCredential, 503]] });
+		assert.equal(result.status, 1);
+		assert.match(result.stderr, /HTTP 503/);
+		assert.equal(readFileSync(mac.config, "utf8"), before);
 	});
-	assert.equal(result.status, 1);
-	assert.match(result.stderr, /requires macOS/);
-});
 
-test("the setup command finds the installer with CDPATH set", (t) => {
-	const mac = fakeMac(t);
-	writeFileSync(
-		join(mac.bin, "node"),
-		`#!/bin/sh
+	test("the setup command tells the partner to install Node 26 when it is missing or older", (t) => {
+		const mac = fakeMac(t);
+		const args = [wrapper, engine];
+		const options = {
+			env: { ...mac.env, PATH: mac.bin },
+			encoding: "utf8",
+		} as const;
+		for (const version of [undefined, "v25.0.0"]) {
+			if (version)
+				writeFileSync(
+					join(mac.bin, "node"),
+					`#!/bin/sh\nprintf '%s\\n' '${version}'\n`,
+					{ mode: 0o700 },
+				);
+			const result = spawnSync("/bin/bash", args, options);
+			assert.equal(result.status, 1);
+			assert.match(result.stderr, /Install Node\.js 26/);
+		}
+		assert.equal(readFileSync(mac.commands, "utf8"), "");
+	});
+
+	test("the setup command requires macOS", (t) => {
+		const mac = fakeMac(t);
+		writeFileSync(join(mac.bin, "uname"), "#!/bin/sh\nprintf '%s\\n' Linux\n");
+		const result = spawnSync("/bin/bash", [wrapper, engine], {
+			env: mac.env,
+			encoding: "utf8",
+		});
+		assert.equal(result.status, 1);
+		assert.match(result.stderr, /requires macOS/);
+	});
+
+	test("the setup command finds the installer with CDPATH set", (t) => {
+		const mac = fakeMac(t);
+		writeFileSync(
+			join(mac.bin, "node"),
+			`#!/bin/sh
 if [ "$1" = "--version" ]; then
 	printf '%s\\n' v26.0.0
 	exit 0
@@ -814,116 +837,123 @@ fi
 [ "$#" -eq 2 ] && [ "$1" = ${JSON.stringify(fileURLToPath(installer))} ] &&
 	[ "$2" = ${JSON.stringify(engine)} ] && printf '%s\\n' 'Installer reached.'
 `,
-		{ mode: 0o700 },
-	);
-	const result = spawnSync(
-		"/bin/bash",
-		["scripts/install-doc-link.sh", engine],
-		{
-			env: { ...mac.env, CDPATH: "." },
-			encoding: "utf8",
-		},
-	);
-	assert.equal(result.status, 0, result.stderr);
-	assert.equal(result.stdout.trim(), "Installer reached.");
-});
+			{ mode: 0o700 },
+		);
+		const result = spawnSync(
+			"/bin/bash",
+			["scripts/install-doc-link.sh", engine],
+			{
+				env: { ...mac.env, CDPATH: "." },
+				encoding: "utf8",
+			},
+		);
+		assert.equal(result.status, 0, result.stderr);
+		assert.equal(result.stdout.trim(), "Installer reached.");
+	});
 
-test("setup tells a signed-out partner how to sign in and does not load the job", (t) => {
-	const mac = fakeMac(t, { signedIn: false });
-	const result = mac.run();
-	assert.equal(result.status, 1);
-	assert.match(result.stderr, /Run claude and sign in/);
-	assert.doesNotMatch(
-		readFileSync(mac.commands, "utf8"),
-		/launchctl bootstrap/,
-	);
-});
-
-test("managed Claude settings allow Claude chat setup", (t) => {
-	const mac = fakeMac(t, { installed: false });
-	mkdirSync(join(mac.home, ".claude"));
-	writeFileSync(join(mac.home, ".claude", "remote-settings.json"), "{}");
-	const result = mac.run();
-	assert.equal(result.status, 0, result.stderr);
-	assert.equal(result.stdout.trim(), "Doc link is ready.");
-});
-
-for (const subscriptionType of ["team", "enterprise"]) {
-	test(`setup refuses a ${subscriptionType} login even without a managed settings cache`, (t) => {
-		const mac = fakeMac(t, { subscriptionType });
-		const result = mac.run();
-		assert.equal(result.status, 1, result.stderr);
-		assert.match(result.stderr, /Doc needs your own Claude plan/);
+	test("setup tells a signed-out partner how to sign in and does not load the job", async (t) => {
+		const mac = fakeMac(t, { signedIn: false });
+		const result = await mac.run();
+		assert.equal(result.status, 1);
+		assert.match(result.stderr, /Run claude and sign in/);
 		assert.doesNotMatch(
 			readFileSync(mac.commands, "utf8"),
-			/launchctl (?:bootout|bootstrap)|engine/,
+			/launchctl bootstrap/,
 		);
 	});
-}
 
-test("Doc link offers neither kind without a verified Claude subscription", async (t) => {
-	const mac = fakeMac(t, { subscriptionType: null });
-	const errors = t.mock.method(console, "error", () => {});
-	const polls: Headers[] = [];
-	await runDocLink(
-		{ engine, claude: mac.claude, credential: firstCredential },
-		{
-			fetch: async (_url, init) => {
-				polls.push(new Headers(init?.headers));
-				return new Response(null, { status: 401 });
-			},
-			now: () => 0,
-			wait: async () => {
-				assert.fail("Doc should stop after a refused poll");
-			},
-		},
-	);
-	assert.equal(polls.length, 1);
-	assert.equal(polls[0]?.get("Doc-Link-Work"), null);
-	assert.deepEqual(JSON.parse(polls[0]?.get("Doc-Link-Work-Readiness") ?? ""), {
-		chat: "signed_out",
-		mail: "signed_out",
+	test("managed Claude settings allow Claude chat setup", async (t) => {
+		const mac = fakeMac(t, { installed: false });
+		mkdirSync(join(mac.home, ".claude"));
+		writeFileSync(join(mac.home, ".claude", "remote-settings.json"), "{}");
+		const result = await mac.run();
+		assert.equal(result.status, 0, result.stderr);
+		assert.equal(result.stdout.trim(), "Doc link is ready.");
 	});
-	assert.deepEqual(errors.mock.calls.map((call) => call.arguments[0]).sort(), [
-		"Doc chat: Doc needs your own Claude plan.",
-		"Doc mail: Doc needs your own Claude plan.",
-	]);
-});
 
-for (const engineStatus of [401, 403]) {
-	test(`setup reports a refused Doc link code on ${engineStatus} before loading the job`, (t) => {
-		const mac = fakeMac(t, { engineStatus });
-		const result = mac.run();
-		assert.equal(result.status, 1, result.stderr);
-		assert.equal(result.stdout, "");
-		assert.equal(
-			result.stderr.trim(),
-			"The Doc link code was refused. Make a new one in the app and run this again.",
-		);
-		const commands = readFileSync(mac.commands, "utf8");
-		assert.match(commands, /engine credential checked/);
-		assert.doesNotMatch(commands, /launchctl bootstrap/);
-		assert.throws(() => statSync(mac.config), { code: "ENOENT" });
-		assert.ok(!result.stderr.includes(firstCredential));
-	});
-}
-
-test("setup keeps credentials out of child arguments, output and the LaunchAgent", (t) => {
-	const mac = fakeMac(t);
-	const result = mac.run();
-	assert.equal(result.status, 0, result.stderr);
-	for (const output of [
-		result.stdout,
-		result.stderr,
-		readFileSync(mac.commands, "utf8"),
-		readFileSync(mac.agent, "utf8"),
-	]) {
-		assert.ok(!output.includes(firstCredential));
+	for (const subscriptionType of ["team", "enterprise"]) {
+		test(`setup refuses a ${subscriptionType} login even without a managed settings cache`, async (t) => {
+			const mac = fakeMac(t, { subscriptionType });
+			const result = await mac.run();
+			assert.equal(result.status, 1, result.stderr);
+			assert.match(result.stderr, /Doc needs your own Claude plan/);
+			assert.doesNotMatch(
+				readFileSync(mac.commands, "utf8"),
+				/launchctl (?:bootout|bootstrap)|engine/,
+			);
+		});
 	}
-	const invalid = mac.run(`invalid-${firstCredential}`, {
-		polls: [[firstCredential, 401]],
+
+	test("Doc link offers neither kind without a verified Claude subscription", async (t) => {
+		const mac = fakeMac(t, { subscriptionType: null });
+		const errors = t.mock.method(console, "error", () => {});
+		const polls: Headers[] = [];
+		await runDocLink(
+			{ engine, claude: mac.claude, credential: firstCredential },
+			{
+				fetch: async (_url, init) => {
+					polls.push(new Headers(init?.headers));
+					return new Response(null, { status: 401 });
+				},
+				now: () => 0,
+				wait: async () => {
+					assert.fail("Doc should stop after a refused poll");
+				},
+			},
+		);
+		assert.equal(polls.length, 1);
+		assert.equal(polls[0]?.get("Doc-Link-Work"), null);
+		assert.deepEqual(
+			JSON.parse(polls[0]?.get("Doc-Link-Work-Readiness") ?? ""),
+			{
+				chat: "signed_out",
+				mail: "signed_out",
+			},
+		);
+		assert.deepEqual(
+			errors.mock.calls.map((call) => call.arguments[0]).sort(),
+			[
+				"Doc chat: Doc needs your own Claude plan.",
+				"Doc mail: Doc needs your own Claude plan.",
+			],
+		);
 	});
-	assert.equal(invalid.status, 1);
-	assert.match(invalid.stderr, /Setup didn't finish; run it again/);
-	assert.ok(!invalid.stderr.includes(firstCredential));
+
+	for (const engineStatus of [401, 403]) {
+		test(`setup reports a refused Doc link code on ${engineStatus} before loading the job`, async (t) => {
+			const mac = fakeMac(t, { engineStatus });
+			const result = await mac.run();
+			assert.equal(result.status, 1, result.stderr);
+			assert.equal(result.stdout, "");
+			assert.equal(
+				result.stderr.trim(),
+				"The Doc link code was refused. Make a new one in the app and run this again.",
+			);
+			const commands = readFileSync(mac.commands, "utf8");
+			assert.match(commands, /engine credential checked/);
+			assert.doesNotMatch(commands, /launchctl bootstrap/);
+			assert.throws(() => statSync(mac.config), { code: "ENOENT" });
+			assert.ok(!result.stderr.includes(firstCredential));
+		});
+	}
+
+	test("setup keeps credentials out of child arguments, output and the LaunchAgent", async (t) => {
+		const mac = fakeMac(t);
+		const result = await mac.run();
+		assert.equal(result.status, 0, result.stderr);
+		for (const output of [
+			result.stdout,
+			result.stderr,
+			readFileSync(mac.commands, "utf8"),
+			readFileSync(mac.agent, "utf8"),
+		]) {
+			assert.ok(!output.includes(firstCredential));
+		}
+		const invalid = await mac.run(`invalid-${firstCredential}`, {
+			polls: [[firstCredential, 401]],
+		});
+		assert.equal(invalid.status, 1);
+		assert.match(invalid.stderr, /Setup didn't finish; run it again/);
+		assert.ok(!invalid.stderr.includes(firstCredential));
+	});
 });

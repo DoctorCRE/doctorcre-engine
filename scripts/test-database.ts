@@ -100,7 +100,8 @@ export async function withSnapshot(
 			`CREATE DATABASE "${name}" TEMPLATE "${template ?? "template0"}"`,
 			// The server's own zone must not shape a test; a non-UTC one makes a
 			// missing UTC pin fail on every server.
-			`ALTER DATABASE "${name}" SET TimeZone = 'America/Chicago'`,
+			`ALTER DATABASE "${name}" SET TimeZone = 'America/Chicago';
+			ALTER DATABASE "${name}" SET synchronous_commit = off`,
 		);
 		if (!template) await restore(url.href);
 		await run(url.href, name);

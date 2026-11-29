@@ -1,7 +1,8 @@
 import { spawn } from "node:child_process";
 import { once } from "node:events";
-import { readFile } from "node:fs/promises";
-import { availableParallelism } from "node:os";
+import { mkdtempDisposable, readFile } from "node:fs/promises";
+import { availableParallelism, tmpdir } from "node:os";
+import { join } from "node:path";
 import { URL } from "node:url";
 import pg from "pg";
 import {
@@ -100,11 +101,18 @@ await withCheckDatabases(() =>
 				await run("npm", ["run", "types", "--", "--checkers", "1"], env);
 				// Small runners can run more files while their tests wait for PostgreSQL.
 				const cpus = availableParallelism();
-				const concurrency = Math.max(cpus - 1, Math.min(2 * cpus, 6));
+				const concurrency = Math.max(cpus - 1, Math.min(2 * cpus, 8));
+				await using cache = await mkdtempDisposable(
+					join(tmpdir(), "doctorcre-test-"),
+				);
 				await run(
 					process.execPath,
 					["--test", `--test-concurrency=${concurrency}`, "src/**/*.test.ts"],
-					{ ...env, TEST_COPY_SNAPSHOT: copySnapshot },
+					{
+						...env,
+						NODE_COMPILE_CACHE: cache.path,
+						TEST_COPY_SNAPSHOT: copySnapshot,
+					},
 				);
 			}, snapshot);
 		}, snapshot),
