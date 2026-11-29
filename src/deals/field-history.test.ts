@@ -9,6 +9,10 @@ const [alex, blair, deal, emptyDeal, payment, invoice] = Array.from(
 	{ length: 6 },
 	() => randomUUID(),
 );
+const lostDeal = randomUUID();
+const copiedMoveDeal = randomUUID();
+const copiedEvent = randomUUID();
+const backdatedDeal = randomUUID();
 const alexSession = { user: "alex" };
 const callJob = { job: "call_capture", for_user: "alex" };
 const path = `deals/${deal}/field-history/phase`;
@@ -23,13 +27,25 @@ before(async () => {
 		insert into commission_tier (user_id, from_deal, partner_user_id, closing_share)
 			values ('${alex}', 1, '${blair}', 0.8);
 		insert into phase values ('research', 'Research'), ('negotiation', 'Negotiating'),
-			('closed', 'Closed');
+			('closed', 'Closed'), ('dead', 'Lost');
 		insert into deal (id, name, owner_user_id) values
-			('${deal}', 'Example Deal', '${alex}'), ('${emptyDeal}', 'Example Empty Deal', '${blair}');
+			('${deal}', 'Example Deal', '${alex}'), ('${emptyDeal}', 'Example Empty Deal', '${blair}'),
+			('${lostDeal}', 'Example Lost Deal', '${alex}'), ('${copiedMoveDeal}', 'Example Copied Move', '${alex}'),
+			('${backdatedDeal}', 'Example Backdated Deal', '${alex}');
 		alter table deal_phase_change disable trigger stamp_change;
 		insert into deal_phase_change (deal_id, happened_at, phase, changed_by_user_id, changed_at) values
 			('${deal}', '2026-01-01T18:00:00Z', 'research', '${alex}', '2026-01-02T12:34:56Z');
+		insert into deal_phase_change (deal_id, happened_at, phase, reason, changed_by_job, changed_at) values
+			('${lostDeal}', '2026-01-01T18:00:00Z', 'research', null, 'old_system', '2026-01-02T18:00:00Z'),
+			('${lostDeal}', '2026-01-03T18:00:00Z', 'dead', 'not recorded before this system', 'old_system', '2026-01-04T18:00:00Z'),
+			('${lostDeal}', '2026-01-05T18:00:00Z', 'negotiation', null, 'old_system', '2026-01-06T18:00:00Z'),
+			('${lostDeal}', '2026-01-07T18:00:00Z', 'dead', 'not recorded before this system', 'old_system', '2026-01-07T18:00:00Z'),
+			('${copiedMoveDeal}', '2026-01-02T18:00:00Z', 'negotiation', null, 'old_system', '2026-01-03T18:00:00Z'),
+			('${backdatedDeal}', '2026-01-02T18:00:00Z', 'negotiation', null, 'old_system', '2026-01-03T18:00:00Z'),
+			('${backdatedDeal}', '2026-01-01T18:00:00Z', 'research', null, 'old_system', '2026-01-05T18:00:00Z');
 		alter table deal_phase_change enable trigger stamp_change;
+		insert into imported_automatic_phase_move (source_event_id, deal_id, happened_at, prior_phase, reason)
+			values ('${copiedEvent}', '${copiedMoveDeal}', '2026-01-02T18:00:00Z', 'research', 'Example terms discussed');
 		insert into commission (deal_id, gross) values ('${deal}', 1000);
 		insert into commission_payment (id, deal_id, amount) values ('${payment}', '${deal}', 1000);
 		insert into invoice_email (id, evidence_ref, sender, deal_name, occurred_at, email_date)
@@ -149,4 +165,52 @@ test("phase history distinguishes a deal with no history from an unknown deal or
 	assert.equal((await get(`deals/bad-id/field-history/phase`)).status, 404);
 	assert.equal((await get(`deals/${deal}/field-history/owner`)).status, 404);
 	assert.equal((await get(`${path}?deal_id=${emptyDeal}`)).status, 400);
+});
+
+async function phaseHistoryOf(id: string) {
+	const response = await request(
+		alexSession,
+		`deals/${id}/field-history/phase`,
+		{
+			method: "GET",
+		},
+	);
+	assert.equal(response.status, 200);
+	const body: unknown = await response.json();
+	assert.ok(isArguments(body) && Array.isArray(body.changes));
+	assert.ok(body.changes.every(isArguments));
+	return body.changes;
+}
+
+test("phase history includes a recorded loss and omits a loss copied without a move", async () => {
+	const changes = await phaseHistoryOf(lostDeal);
+	assert.deepEqual(
+		changes.map(({ phase, changed_at }) => [phase, changed_at]),
+		[
+			["negotiation", "2026-01-06T18:00:00.000Z"],
+			["dead", "2026-01-04T18:00:00.000Z"],
+			["research", "2026-01-02T18:00:00.000Z"],
+		],
+	);
+});
+
+test("phase history keeps a copied automatic move's recorded prior phase and source event", async () => {
+	const changes = await phaseHistoryOf(copiedMoveDeal);
+	assert.equal(changes.length, 1);
+	assert.partialDeepStrictEqual(changes[0], {
+		phase: "negotiation",
+		prior_phase: "research",
+		source: { kind: "copied", id: copiedEvent },
+	});
+});
+
+test("phase history orders backdated moves by their recorded save times", async () => {
+	const changes = await phaseHistoryOf(backdatedDeal);
+	assert.deepEqual(
+		changes.map(({ phase, changed_at }) => [phase, changed_at]),
+		[
+			["research", "2026-01-05T18:00:00.000Z"],
+			["negotiation", "2026-01-03T18:00:00.000Z"],
+		],
+	);
 });
