@@ -131,7 +131,7 @@ async function exerciseDocLink(
 				method: "POST",
 				headers: {
 					Authorization: `Bearer ${credential}`,
-					"Doc-Link-Prompt-Boundary": "1",
+					"Doc-Link-Prompt-Boundary": "3",
 					...headers,
 				},
 			});
@@ -338,7 +338,7 @@ async function exerciseDocLink(
 					method: "POST",
 					headers: {
 						"Content-Type": "application/json",
-						"Doc-Link-Prompt-Boundary": "1",
+						"Doc-Link-Prompt-Boundary": "3",
 						...headers,
 					},
 					body: JSON.stringify(payload),
@@ -486,7 +486,7 @@ async function exerciseDocLink(
 							method: "POST",
 							headers: {
 								...bearer,
-								"Doc-Link-Prompt-Boundary": "1",
+								"Doc-Link-Prompt-Boundary": "3",
 								"Doc-Link-Backend": "codex",
 								"Content-Type": "application/json",
 							},
@@ -955,7 +955,7 @@ async function exerciseDocLink(
 							headers: {
 								Authorization: `Bearer ${credential}`,
 								"Content-Type": "application/json",
-								"Doc-Link-Prompt-Boundary": "1",
+								"Doc-Link-Prompt-Boundary": "3",
 							},
 							body: JSON.stringify({
 								claim_id: turn.claim_id,
@@ -1054,7 +1054,7 @@ async function exerciseDocLink(
 						headers: {
 							Authorization: `Bearer ${credential}`,
 							"Content-Type": "application/json",
-							"Doc-Link-Prompt-Boundary": "1",
+							"Doc-Link-Prompt-Boundary": "3",
 						},
 						body: JSON.stringify({ claim_id, kind }),
 					});

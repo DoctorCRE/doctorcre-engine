@@ -55,7 +55,6 @@ function claimed(
 	until = 120_000,
 	options?: {
 		run_with?: import("./doc-models.ts").DocChoice;
-		preferences?: Record<string, string>;
 		preference_details?: object[];
 	},
 ) {
@@ -71,6 +70,7 @@ function claimed(
 			context,
 		},
 		history,
+		preference_details: [],
 		...options,
 	});
 }
@@ -170,7 +170,7 @@ async function runLink(
 	for (const request of requests) {
 		assert.equal(request.method, "POST");
 		assert.equal(request.headers.get("Authorization"), `Bearer ${credential}`);
-		assert.equal(request.headers.get("Doc-Link-Prompt-Boundary"), "2");
+		assert.equal(request.headers.get("Doc-Link-Prompt-Boundary"), "3");
 		assert.equal(request.headers.get("Cookie"), null);
 		assert.equal(request.redirect, "error");
 		if (new URL(request.url).pathname.endsWith("/claim"))
@@ -349,26 +349,6 @@ test("Doc link runs a private Claude print session and submits only the final an
 	assert.equal(observed.inheritedKey, undefined);
 	assert.equal(observed.user, "partner");
 	assert.equal(observed.logname, "partner");
-});
-
-test("Doc link uses the legacy preference map only when the list is absent", async () => {
-	const preferences = { draft_length: "short" };
-	for (const { claim, expected } of [
-		{ claim: { preferences }, expected: preferences },
-		{ claim: { preferences, preference_details: [] }, expected: [] },
-	]) {
-		const [, completion] = await link(
-			claimed("Inspect", firstClaim, 120_000, claim),
-			status(204),
-		);
-		const { answer } = z
-			.object({
-				kind: z.literal("answered"),
-				answer: z.object({ text: z.string() }),
-			})
-			.parse(completion?.body);
-		assert.deepEqual(JSON.parse(answer.text).input.preferences, expected);
-	}
 });
 
 for (const [name, settings, readiness, mailReadiness] of [
@@ -1195,7 +1175,15 @@ test("Doc reports both model catalogs and runs chat with the claimed provider an
 				]);
 				return claimed("Use chosen model", firstClaim, 120_000, {
 					run_with: runWith,
-					preferences: { deal_comparison_format: "one_section_per_deal" },
+					preference_details: [
+						{
+							key: "deal_comparison_format",
+							label: "Deal comparison format",
+							scope: "team",
+							value: "one_section_per_deal",
+							value_label: "One section per deal",
+						},
+					],
 				});
 			},
 		},

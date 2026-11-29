@@ -14,7 +14,7 @@ import {
 	type DocProviderReport,
 	docChoice,
 } from "../src/doc-models.ts";
-import { macDocPrompt } from "../src/doc-prompt.ts";
+import { docLinkPromptBoundary, macDocPrompt } from "../src/doc-prompt.ts";
 import {
 	backends,
 	codexHome,
@@ -76,23 +76,15 @@ const claimSchema = z.discriminatedUnion("kind", [
 		claim_id: z.uuid(),
 		claim_until: z.iso.datetime({ offset: true }),
 		run_with: docChoice.optional(),
-		preferences: z
-			.object({
-				draft_length: z.string().optional(),
-				deal_comparison_format: z.string().optional(),
-			})
-			.optional(),
-		preference_details: z
-			.array(
-				z.object({
-					key: z.string(),
-					label: z.string(),
-					scope: z.enum(["personal", "team"]),
-					value: z.string(),
-					value_label: z.string(),
-				}),
-			)
-			.optional(),
+		preference_details: z.array(
+			z.object({
+				key: z.string(),
+				label: z.string(),
+				scope: z.enum(["personal", "team"]),
+				value: z.string(),
+				value_label: z.string(),
+			}),
+		),
 		turn: z.object({ question: z.string(), context: z.json().nullable() }),
 		history: z
 			.array(z.object({ question: z.string(), answer: z.json() }))
@@ -235,7 +227,7 @@ export function postDocLink(
 ) {
 	const headers = new Headers(init.headers);
 	headers.set("Authorization", `Bearer ${config.credential}`);
-	headers.set("Doc-Link-Prompt-Boundary", "2");
+	headers.set("Doc-Link-Prompt-Boundary", docLinkPromptBoundary);
 	return fetch(new URL(`/api/engine/doc/link/${path}`, config.engine), {
 		...init,
 		method: "POST",
@@ -526,8 +518,7 @@ export async function runDocLink(
 					JSON.stringify({
 						turn: claim.turn,
 						history: claim.history,
-						// Remove the legacy map fallback after the engine from #1586 deploys.
-						preferences: claim.preference_details ?? claim.preferences,
+						preferences: claim.preference_details,
 					}),
 				)
 			: { ...judgmentTask(claim), allowTools: allowMailTools };

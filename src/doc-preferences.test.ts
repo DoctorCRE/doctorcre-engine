@@ -448,10 +448,38 @@ test("Doc preferences are shared or private by key and restore defaults on remov
 							DATABASE_WRITER: { connectionString },
 						},
 					);
-				const polled = await mac("link/claim", {
-					"Doc-Link-Prompt-Boundary": "1",
-					"Doc-Link-Readiness": "ready",
-				});
+				const poll = (boundary: string) =>
+					mac(
+						"link/claim",
+						{
+							"Doc-Link-Prompt-Boundary": boundary,
+							"Doc-Link-Backend": "claude",
+						},
+						{
+							providers: [
+								{
+									provider: "claude",
+									readiness: "ready",
+									mail_readiness: "ready",
+									resets_at: null,
+									models: [],
+								},
+							],
+						},
+					);
+				assert.equal((await poll("2")).status, 204);
+				const waiting = await partnerApp.request(
+					`${appOrigin}/api/engine/doc/conversations/${conversation_id}`,
+					{ headers },
+					env,
+				);
+				assert.equal(waiting.status, 200);
+				const queued = await waiting.json<{
+					turns: { state: string; waiting_reason: string }[];
+				}>();
+				assert.equal(queued.turns[0]?.state, "queued");
+				assert.equal(queued.turns[0]?.waiting_reason, "Update Doc on this Mac");
+				const polled = await poll("3");
 				assert.equal(polled.status, 200);
 				const work = await polled.json<{
 					claim_id: string;
@@ -500,6 +528,7 @@ test("Doc preferences are shared or private by key and restore defaults on remov
 					{
 						kind: "answered",
 						claim_id: work.claim_id,
+						provider: "claude",
 						answer: { kind: "answer", text, sources },
 					},
 				);

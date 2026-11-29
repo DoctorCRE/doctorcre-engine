@@ -179,7 +179,7 @@ const poll = async (
 			headers: {
 				Authorization: `Bearer ${credential}`,
 				...(promptBoundary && {
-					"Doc-Link-Prompt-Boundary": promptBoundary === "1" ? "1" : "2",
+					"Doc-Link-Prompt-Boundary": promptBoundary === "1" ? "1" : "3",
 				}),
 				...(readiness === null ? {} : { "Doc-Link-Readiness": readiness }),
 				...(work && { "Doc-Link-Work": work }),
@@ -1220,7 +1220,7 @@ const complete = (credential: string, body: object, promptBoundary = true) =>
 			method: "POST",
 			headers: {
 				Authorization: `Bearer ${credential}`,
-				...(promptBoundary && { "Doc-Link-Prompt-Boundary": "2" }),
+				...(promptBoundary && { "Doc-Link-Prompt-Boundary": "3" }),
 				"Content-Type": "application/json",
 			},
 			body: JSON.stringify(body),
@@ -2982,7 +2982,7 @@ test("chat waits for the reported startup blocker and excludes an isolated legac
 				method: "POST",
 				headers: {
 					Authorization: `Bearer ${credential}`,
-					"Doc-Link-Prompt-Boundary": "2",
+					"Doc-Link-Prompt-Boundary": "3",
 					"Doc-Link-Backend": "codex",
 				},
 				body: JSON.stringify({
@@ -3086,7 +3086,7 @@ test("an exact file approval admits only the bound action on the originating liv
 				method: "POST",
 				headers: {
 					Authorization: `Bearer ${key}`,
-					"Doc-Link-Prompt-Boundary": "2",
+					"Doc-Link-Prompt-Boundary": "3",
 					"Content-Type": "application/json",
 				},
 				body: JSON.stringify(body),
