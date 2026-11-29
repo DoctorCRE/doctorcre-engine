@@ -1119,58 +1119,86 @@ type MailPriority = MailReview & {
 
 const mailPriorityKinds = sql`('next_step', 'file_to_deal', 'possible_new_deal', 'phase_move')`;
 
-async function readExactPendingMailReviews(
+type DocMailReview = MailReview &
+	Pick<ReviewMark, "snoozed_until" | "waiting_reason"> & {
+		draft_status: DraftStatus | null;
+		failure_reason: string | null;
+	};
+
+function selectDocMailReviews(rows: DocMailReview[], activityId?: string) {
+	// Exact links can still open a waiting review.
+	if (activityId) return rows;
+	return rows
+		.filter(
+			(group) =>
+				!group.snoozed_until &&
+				!homeDisplayText(group.waiting_reason) &&
+				group.draft_status !== "approved" &&
+				!unconfirmedDelivery(group.failure_reason),
+		)
+		.slice(0, 10);
+}
+
+export async function readDocMailReviews(
 	db: Transaction<DB>,
 	userId: string,
-	limit: number,
 	activityId?: string,
 ) {
-	const { rows } = await sql<MailReview>`
-		with pending_reviews as (
-			select id, 'proposal' as item_kind, 'suggestion:' || id as item_id,
-				activity_id, due_on, suggestion_title as suggestion
-			from (${visibleSuggestions(userId, undefined)}) visible
+	const groups = homeReviewGroups(userId, {
+		dashboard: true,
+		emailActivityIds: activityId ? [activityId] : undefined,
+	});
+	const drafts = markedReviews(
+		sql<Draft>`select * from draft_cards where status <> 'sent'`,
+		userId,
+		"reply_draft",
+	);
+	const suggestions = markedReviews(
+		sql<Suggestion>`select * from suggestion_cards where activity_kind = 'email' and kind <> 'email_lead'`,
+		userId,
+		"proposal",
+	);
+	const { rows } = await sql<DocMailReview>`
+		${groups}, mail_groups as (
+			select mail_group, snoozed_until, waiting_reason, status as draft_status, failure_reason
+			from (${drafts}) draft
+			union all
+			select mail_group, snoozed_until, waiting_reason, null, fallback_reply_draft->>'failure_reason'
+			from (${suggestions}) suggestion
+		), pending_reviews as (
+			select id, 'suggestion:' || id as item_id, mail_group,
+				activity_id, due_on, suggestion_title as suggestion, false as is_draft
+			from visible_suggestions
 			where status = 'pending' and activity_kind = 'email' and kind in ${mailPriorityKinds}
 			union all
-			select id, 'reply_draft', 'reply_draft:' || id,
-				email_activity_id, null, 'Review reply draft'
-			from reply_draft where owner_user_id = ${userId}::uuid and status = 'pending'
+			select r.id, 'reply_draft:' || r.id, ${mailGroup},
+				r.email_activity_id, null, 'Review reply draft', true
+			from reply_draft r
+			join email e on e.activity_id = r.email_activity_id
+			where r.owner_user_id = ${userId}::uuid and r.status = 'pending'
 		), ranked as (
-			select review.item_id, review.suggestion, e.activity_id as review_activity_id,
+			select g.*, review.item_id, review.suggestion, e.activity_id as review_activity_id,
 				a.happened_at as review_happened_at, ${senderLabel("e")} as sender,
 				coalesce(nullif(btrim(e.subject), ''), 'No subject') as subject,
 				min(review.due_on) over (partition by e.activity_id) as due_on,
 				row_number() over (partition by e.activity_id
-					order by (review.item_kind = 'reply_draft') desc, review.due_on nulls last, review.id) as position
-			from pending_reviews review
+					order by review.is_draft desc, review.due_on nulls last, review.id) as position
+			from mail_groups g
+			join pending_reviews review using (mail_group)
 			join email e on e.activity_id = review.activity_id
 			join activity a on a.id = e.activity_id
 			join email_mailbox m on (m.activity_id, m.user_id) = (e.activity_id, ${userId}::uuid)
 			where not exists (
 				select from party_email pe join app_user u on u.id = pe.party_id where pe.address = e.sender
 			)
-			and not exists (
-				select from home_mark mark
-				where (mark.user_id, mark.item_kind, mark.item_id) = (m.user_id, review.item_kind, review.id)
-					and mark.snoozed_until > now()
-			)
 			${activityId ? sql`and e.activity_id = ${activityId}::uuid` : sql``}
 		)
-		select item_id, suggestion, due_on, review_activity_id, review_happened_at, sender, subject
+		select item_id, suggestion, due_on, review_activity_id, review_happened_at, sender, subject,
+			snoozed_until, waiting_reason, draft_status, failure_reason
 		from ranked where position = 1
 		order by due_on nulls last, review_happened_at, item_id
-		limit ${limit}
 	`.execute(db);
-	return rows;
-}
-
-export async function findHomeEmailReviewItem(
-	db: Transaction<DB>,
-	userId: string,
-	activityId: string,
-) {
-	const [review] = await readExactPendingMailReviews(db, userId, 1, activityId);
-	return review?.item_id;
+	return selectDocMailReviews(rows, activityId);
 }
 
 async function homeMailPriorityRows(
@@ -1246,11 +1274,9 @@ async function homeMailPriorityRows(
 export async function readHomeMailPriorities(
 	db: Transaction<DB>,
 	userId: string,
-	{ limit = 25, requireMailbox = false } = {},
 ) {
-	const rows = requireMailbox
-		? await readExactPendingMailReviews(db, userId, limit + 1)
-		: await homeMailPriorityRows(db, userId, limit + 1);
+	const limit = 25;
+	const rows = await homeMailPriorityRows(db, userId, limit + 1);
 	return {
 		ok: true,
 		schema_version: "home-mail-priorities.v1",

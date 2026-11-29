@@ -1562,180 +1562,234 @@ test("reply preparation can distinguish two messages in a thread without foreign
 	assert.equal(clarification.proposal, null);
 	assert.ok(!JSON.stringify(message).includes(privateId));
 });
-test("Doc can review either email when the newer filing leads the Home group", async (t) => {
-	const [earlier, later, privateId, earlierReview, laterReview, privateReview] =
-		Array.from({ length: 6 }, randomUUID);
-	const messages = `'${earlier}', '${later}', '${privateId}'`;
-	const subject = "Example tour time";
-	const body = "What time works for a tour next week?";
-	const href = `/inbox/card/${encodeURIComponent(`suggestion:${earlierReview}`)}`;
-	t.after(() =>
-		db.query(`begin; set local engine.job = 'old_system';
-			delete from proposal where activity_id in (${messages});
-			delete from email_recipient where activity_id in (${messages});
-			delete from email_mailbox where activity_id in (${messages});
-			delete from activity_about where activity_id in (${messages});
-			delete from email where activity_id in (${messages});
-			delete from activity where id in (${messages});
-			commit;`),
-	);
-	await db.query(`begin; set local engine.job = 'old_system';
-		insert into activity (id, kind, happened_at) values
-			('${earlier}', 'email', '2026-11-28T15:10Z'),
-			('${later}', 'email', '2026-11-28T16:20Z'),
-			('${privateId}', 'email', '2026-11-28T17:00Z');
-		insert into email (activity_id, message_id, conversation_id, sender, sender_name, subject, body)
-			values ('${earlier}', 'time@example.test', '${earlier}', 'host@example.test', 'Example Host', '${subject}', '${body}'),
-			('${later}', 'entrance@example.test', '${earlier}', 'host@example.test', 'Example Host', 'Example tour entrance', 'The north entrance will be open.'),
-			('${privateId}', 'other@example.test', '${earlier}', 'host@example.test', 'Example Host', 'Private tour note', 'Private body.');
-		insert into email_mailbox (activity_id, user_id) values
-			('${earlier}', '${owner}'), ('${later}', '${owner}'), ('${privateId}', '${other}');
-		insert into activity_about (activity_id, party_id) values
-			('${earlier}', '${client}'), ('${later}', '${client}'), ('${privateId}', '${other}');
-		insert into email_recipient (activity_id, position, address, kind) values ('${earlier}', 0, 'recipient@example.test', 'to');
-		set local engine.job = 'mail_capture';
-		insert into proposal (id, kind, activity_id, activity_kind, deal_id, evidence, proposed_by_job, created_at)
-			values ('${earlierReview}', 'file_to_deal', '${earlier}', 'email', '${deal}', '${body}', 'mail_capture', '2026-11-28T16:30Z'),
-			('${laterReview}', 'file_to_deal', '${later}', 'email', '${deal}', 'The north entrance will be open.', 'mail_capture', '2026-11-28T16:35Z'),
-			('${privateReview}', 'file_to_deal', '${privateId}', 'email', '${deal}', 'Private body.', 'mail_capture', '2026-11-28T17:05Z');
-		commit;`);
+test("Doc uses Home group eligibility and each review's exact activity", async (t) => {
+	type ReviewEmail = "earlier" | "later";
+	const cases: {
+		name: string;
+		reviews: "single_filing" | "filings" | "drafts";
+		leader: ReviewEmail;
+		section: "inbox" | "working" | "snoozed" | "waiting";
+		priorities: ReviewEmail[];
+		exact: ReviewEmail[];
+	}[] = [
+		{
+			name: "a standalone filing ranks normally",
+			reviews: "single_filing",
+			leader: "earlier",
+			section: "inbox",
+			priorities: ["earlier"],
+			exact: ["earlier"],
+		},
+		{
+			name: "an older group leader leaves the newer filing discoverable",
+			reviews: "filings",
+			leader: "earlier",
+			section: "inbox",
+			priorities: ["earlier", "later"],
+			exact: ["later"],
+		},
+		{
+			name: "a newer group leader leaves the older filing readable",
+			reviews: "filings",
+			leader: "later",
+			section: "inbox",
+			priorities: ["earlier", "later"],
+			exact: ["earlier"],
+		},
+		{
+			name: "an approved draft leads a waiting group with an exact pending draft",
+			reviews: "drafts",
+			leader: "earlier",
+			section: "working",
+			priorities: [],
+			exact: ["later"],
+		},
+		{
+			name: "a snoozed filing leader keeps its unmarked sibling out of priorities",
+			reviews: "filings",
+			leader: "later",
+			section: "snoozed",
+			priorities: [],
+			exact: ["earlier", "later"],
+		},
+		{
+			name: "a waiting reason on the leader keeps both filings out of priorities",
+			reviews: "filings",
+			leader: "later",
+			section: "waiting",
+			priorities: [],
+			exact: ["earlier"],
+		},
+	];
+	const messages = {
+		earlier: {
+			subject: "Example tour time",
+			body: "What time works for a tour next week?",
+		},
+		later: {
+			subject: "Example tour entrance",
+			body: "The north entrance will be open.",
+		},
+		foreign: { subject: "Private tour note", body: "Private body." },
+	};
 	const { credential } = await issue(owner);
-	const request = send(credential, await claim(owner));
-	await t.test(
-		"priorities rank each review email and link to its own proposal",
-		async () => {
-			const priorities = await tool(request, "mail_priorities", {});
-			assert.deepEqual(
-				priorities.map(({ ref }: { ref: { id: string } }) => ref.id),
-				[mail, earlier, later],
+	for (const scenario of cases) {
+		await t.test(scenario.name, async (t) => {
+			const activities = {
+				earlier: randomUUID(),
+				later: randomUUID(),
+				foreign: randomUUID(),
+			};
+			const reviews = {
+				earlier: randomUUID(),
+				later: randomUUID(),
+				foreign: randomUUID(),
+			};
+			const activityIds: string[] = Object.values(activities);
+			const groupIds = activityIds.map((id) => `'${id}'`).join(", ");
+			const dates = {
+				earlier: "2026-11-28T15:10:00.000Z",
+				later: "2026-11-28T16:20:00.000Z",
+				foreign: "2026-11-28T17:00:00.000Z",
+			};
+			const kind = scenario.reviews === "drafts" ? "reply_draft" : "suggestion";
+			const itemId = (key: keyof typeof reviews) => `${kind}:${reviews[key]}`;
+			const href = (key: keyof typeof reviews) =>
+				`/inbox/card/${encodeURIComponent(itemId(key))}`;
+			t.after(() =>
+				db.query(`begin; set local engine.job = 'old_system';
+				delete from home_mark where proposal_id in (select id from proposal where activity_id in (${groupIds}));
+				delete from proposal where activity_id in (${groupIds});
+				delete from reply_draft where email_activity_id in (${groupIds});
+				delete from email_recipient where activity_id in (${groupIds});
+				delete from email_mailbox where activity_id in (${groupIds});
+				delete from activity_about where activity_id in (${groupIds});
+				delete from email where activity_id in (${groupIds});
+				delete from activity where id in (${groupIds});
+				commit;`),
 			);
-			assert.deepEqual(priorities[1], {
-				ref: { kind: "email", id: earlier },
-				source: `email:${earlier}`,
-				label: subject,
-				href,
-				sender: "Example Host",
-				subject,
-				happened_at: "2026-11-28T15:10:00.000Z",
-				suggestion: "File email to Example Cedar Lease",
-				due_on: null,
+			for (const key of ["earlier", "later", "foreign"] as const) {
+				const id = activities[key];
+				const mailbox = key === "foreign" ? other : owner;
+				await db.query(`begin; set local engine.job = 'old_system';
+					insert into activity (id, kind, happened_at) values ('${id}', 'email', '${dates[key]}');
+					insert into email (activity_id, message_id, conversation_id, sender, sender_name, subject, body)
+						values ('${id}', '${id}@example.test', '${activities.earlier}', 'host@example.test', 'Example Host', '${messages[key].subject}', '${messages[key].body}');
+					insert into email_mailbox (activity_id, user_id) values ('${id}', '${mailbox}');
+					insert into activity_about (activity_id, party_id) values ('${id}', '${client}');
+					commit;`);
+			}
+			if (scenario.reviews === "drafts") {
+				await db.query(`begin; set local engine.job = 'old_system';
+					insert into reply_draft (id, email_activity_id, owner_user_id, proposed_by_job, subject, body, evidence)
+						values ('${reviews.earlier}', '${activities.earlier}', '${owner}', 'old_system', 'Re: Tour time', 'Thanks.', '${messages.earlier.body}');
+					select set_config('engine.job', '', true), set_config('engine.user_id', '${owner}', true);
+					update reply_draft set status = 'approved', to_address = 'host@example.test', cc_address = 'copy@example.test' where id = '${reviews.earlier}';
+					set local engine.job = 'old_system';
+					insert into reply_draft (id, email_activity_id, owner_user_id, proposed_by_job, subject, body, evidence)
+						values ('${reviews.later}', '${activities.later}', '${owner}', 'old_system', 'Re: Tour entrance', 'Thanks.', '${messages.later.body}');
+					commit;`);
+			} else {
+				const keys =
+					scenario.reviews === "single_filing"
+						? (["earlier", "foreign"] as const)
+						: (["earlier", "later", "foreign"] as const);
+				const filings = keys.map(
+					(key) =>
+						`('${reviews[key]}', 'file_to_deal', '${activities[key]}', 'email', '${deal}', '${messages[key].body}', 'mail_capture', '${key === scenario.leader ? "2026-11-28T18:00Z" : dates[key]}')`,
+				);
+				await db.query(`begin; set local engine.job = 'mail_capture';
+					insert into proposal (id, kind, activity_id, activity_kind, deal_id, evidence, proposed_by_job, created_at)
+						values ${filings.join(", ")};
+					commit;`);
+			}
+			if (scenario.section === "snoozed" || scenario.section === "waiting") {
+				await db.query(`begin; select set_config('engine.user_id', '${owner}', true);
+					insert into home_mark (user_id, proposal_id, disposition, snoozed_until, waiting_on_party_id, waiting_reason)
+						values ('${owner}', '${reviews.later}', ${scenario.section === "snoozed" ? "'snoozed', '2999-01-01T00:00Z', null, null" : `null, null, '${other}', 'For review'`});
+					commit;`);
+			}
+
+			await nextPartnerRead(connectionString, "joe", async (tx, userId) => {
+				assert.equal(userId, owner);
+				const cards = await readHomeReviewCards(tx, userId, null, true);
+				const group = cards.filter(
+					({ source_activity }) =>
+						source_activity && activityIds.includes(source_activity.id),
+				);
+				assert.equal(group.length, 1);
+				assert.partialDeepStrictEqual(group[0], {
+					item_id: itemId(scenario.leader),
+					section: scenario.section === "waiting" ? "inbox" : scenario.section,
+					waiting_reason: scenario.section === "waiting" ? "For review" : null,
+				});
+				for (const key of scenario.exact) {
+					const [linked] = await readHomeReviewCards(tx, userId, null, true, {
+						kind,
+						id: reviews[key],
+					});
+					assert.equal(
+						linked?.item_id,
+						kind === "reply_draft" ? itemId(key) : itemId(scenario.leader),
+					);
+					assert.equal(
+						linked?.section,
+						kind === "reply_draft" || scenario.section === "waiting"
+							? "inbox"
+							: scenario.section,
+					);
+				}
 			});
-		},
-	);
-	await t.test("the earlier email reads through its exact review", async () => {
-		assert.deepEqual(
-			await tool(request, "read_mail", { activity_id: earlier }),
-			{
-				ref: { kind: "email", id: earlier },
-				source: `email:${earlier}`,
-				label: subject,
-				href,
-				sender: "Example Host",
-				subject,
-				happened_at: "2026-11-28T15:10:00.000Z",
-				deal_id: null,
-				body,
-				other_messages: [
-					{
-						activity_id: later,
-						sender_name: "Example Host",
-						happened_at: "2026-11-28T16:20:00.000Z",
-					},
-				],
-			},
-		);
-		assert.equal(
-			await tool(request, "read_mail", { activity_id: privateId }),
-			null,
-		);
-	});
-});
 
-test("Doc opens the newer pending draft when an approved draft leads Home", async (t) => {
-	const earlier = randomUUID();
-	const later = randomUUID();
-	const approved = randomUUID();
-	const pending = randomUUID();
-	t.after(() =>
-		db.query(`begin; set local engine.job = 'old_system';
-			delete from reply_draft where id in ('${approved}', '${pending}');
-			delete from email_mailbox where activity_id in ('${earlier}', '${later}');
-			delete from activity_about where activity_id in ('${earlier}', '${later}');
-			delete from email where activity_id in ('${earlier}', '${later}');
-			delete from activity where id in ('${earlier}', '${later}');
-			commit;`),
-	);
-	await db.query(`begin; set local engine.job = 'old_system';
-		insert into activity (id, kind, happened_at) values
-			('${earlier}', 'email', '2026-11-28T15:10Z'),
-			('${later}', 'email', '2026-11-28T16:20Z');
-		insert into email (activity_id, message_id, conversation_id, sender, subject, body)
-			values ('${earlier}', 'plan-first@example.test', '${earlier}', 'host@example.test', 'First plan', 'The first plan.'),
-			('${later}', 'plan-later@example.test', '${earlier}', 'host@example.test', 'Updated plan', 'The updated plan.');
-		insert into email_mailbox (activity_id, user_id) values ('${earlier}', '${owner}'), ('${later}', '${owner}');
-		insert into activity_about (activity_id, deal_id) values ('${earlier}', '${deal}'), ('${later}', '${deal}');
-		insert into reply_draft (id, email_activity_id, owner_user_id, proposed_by_job, subject, body, evidence)
-			values ('${approved}', '${earlier}', '${owner}', 'old_system', 'Re: First plan', 'Thanks.', 'The first plan.');
-		select set_config('engine.job', '', true), set_config('engine.user_id', '${owner}', true);
-		update reply_draft set status = 'approved', to_address = 'host@example.test',
-			cc_address = 'copy@example.test' where id = '${approved}';
-		set local engine.job = 'old_system';
-		insert into reply_draft (id, email_activity_id, owner_user_id, proposed_by_job, subject, body, evidence)
-			values ('${pending}', '${later}', '${owner}', 'old_system', 'Re: Updated plan', 'Thanks for the update.', 'The updated plan.');
-		commit;`);
-
-	await nextPartnerRead(connectionString, "joe", async (tx, userId) => {
-		assert.equal(userId, owner);
-		const cards = await readHomeReviewCards(tx, userId, null, true);
-		const group = cards.filter(
-			({ source_activity }) =>
-				source_activity?.id === earlier || source_activity?.id === later,
-		);
-		assert.deepEqual(
-			group.map(({ item_id }) => item_id),
-			[`reply_draft:${approved}`],
-		);
-		const linked = await readHomeReviewCards(tx, userId, null, true, {
-			kind: "reply_draft",
-			id: pending,
-		});
-		assert.partialDeepStrictEqual(linked[0], {
-			item_id: `reply_draft:${pending}`,
-			source_activity: { id: later },
-		});
-	});
-
-	const { credential } = await issue(owner);
-	const request = send(credential, await claim(owner));
-	const href = `/inbox/card/${encodeURIComponent(`reply_draft:${pending}`)}`;
-	await t.test(
-		"priorities include the pending draft's exact link",
-		async () => {
-			const priorities: { ref: { id: string }; href: string }[] = await tool(
-				request,
-				"mail_priorities",
-				{},
+			const request = send(credential, await claim(owner));
+			await t.test("priority eligibility follows Home", async () => {
+				const priorities: { ref: { id: string }; href: string }[] = await tool(
+					request,
+					"mail_priorities",
+					{},
+				);
+				assert.deepEqual(
+					priorities
+						.filter(({ ref }) => activityIds.includes(ref.id))
+						.map(({ ref, href }) => ({ id: ref.id, href })),
+					scenario.priorities.map((key) => ({
+						id: activities[key],
+						href: href(key),
+					})),
+				);
+			});
+			await t.test(
+				"exact reads keep the message and review identity",
+				async () => {
+					for (const key of scenario.exact) {
+						assert.partialDeepStrictEqual(
+							await tool(request, "read_mail", {
+								activity_id: activities[key],
+							}),
+							{
+								ref: { kind: "email", id: activities[key] },
+								href: href(key),
+								sender: "Example Host",
+								subject: messages[key].subject,
+								happened_at: dates[key],
+								deal_id: null,
+								body: messages[key].body,
+							},
+						);
+					}
+					assert.equal(
+						await tool(request, "read_mail", {
+							activity_id:
+								activities[
+									scenario.reviews === "drafts" ? "earlier" : "foreign"
+								],
+						}),
+						null,
+					);
+				},
 			);
-			assert.deepEqual(
-				priorities
-					.filter(({ ref }) => ref.id === earlier || ref.id === later)
-					.map(({ ref, href }) => ({ id: ref.id, href })),
-				[{ id: later, href }],
-			);
-		},
-	);
-	await t.test("the exact email read opens the pending draft", async () => {
-		const result = await tool(request, "read_mail", { activity_id: later });
-		assert.partialDeepStrictEqual(result, {
-			ref: { kind: "email", id: later },
-			href,
-			body: "The updated plan.",
 		});
-		assert.equal(
-			await tool(request, "read_mail", { activity_id: earlier }),
-			null,
-		);
-	});
+	}
 });
 
 test("filing resolves the exact pending review and previews the selected open deal", async (t) => {

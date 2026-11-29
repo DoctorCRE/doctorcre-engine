@@ -9,9 +9,8 @@ import { isoMillis } from "./answer.ts";
 import type { Source } from "./doc-reads.ts";
 import { readHomeEmailThread, senderLabel } from "./home-email-thread.ts";
 import {
-	findHomeEmailReviewItem,
 	mailFilingKinds,
-	readHomeMailPriorities,
+	readDocMailReviews,
 	readProposal,
 	visibleSuggestion,
 } from "./home-inbox-review.ts";
@@ -39,16 +38,21 @@ export async function readDocMailPriorities(
 	db: Transaction<DB>,
 	userId: string,
 ) {
-	const { items } = await readHomeMailPriorities(db, userId, {
-		limit: 10,
-		requireMailbox: true,
-	});
+	const items = await readDocMailReviews(db, userId);
 	return items.map(
-		({ item_id, source_activity, sender, subject, suggestion, due_on }) => ({
-			record: mailSource(source_activity.id, subject, item_id),
+		({
+			item_id,
+			review_activity_id,
+			review_happened_at,
 			sender,
 			subject,
-			happened_at: source_activity.happened_at,
+			suggestion,
+			due_on,
+		}) => ({
+			record: mailSource(review_activity_id, subject, item_id),
+			sender,
+			subject,
+			happened_at: new Date(review_happened_at).toISOString(),
 			suggestion,
 			due_on,
 		}),
@@ -93,8 +97,8 @@ export async function readDocMail(
 		)
 		.executeTakeFirst();
 	if (!facts) return null;
-	const itemId = await findHomeEmailReviewItem(db, userId, activityId);
-	if (!itemId) return null;
+	const [review] = await readDocMailReviews(db, userId, activityId);
+	if (!review) return null;
 	const related = showThread
 		? await readHomeEmailThread(db, userId, activityId)
 		: null;
@@ -107,7 +111,7 @@ export async function readDocMail(
 			happened_at,
 		}));
 	return {
-		record: mailSource(activityId, facts.subject, itemId),
+		record: mailSource(activityId, facts.subject, review.item_id),
 		...facts,
 		...(otherMessages?.length && { other_messages: otherMessages }),
 	};
@@ -192,11 +196,11 @@ export async function readDocFiling(
 		latest === "dismissed" || latest === "accepted" || latest === "superseded"
 			? latest
 			: "no_pending_review";
-	const existing = reviews.length
-		? undefined
-		: await findHomeEmailReviewItem(db, userId, activityId);
+	const [existing] = reviews.length
+		? []
+		: await readDocMailReviews(db, userId, activityId);
 	const record: MailSource = {
-		...mailSource(activityId, message.subject, existing),
+		...mailSource(activityId, message.subject, existing?.item_id),
 		...(!reviews.length && {
 			happened_at: message.happened_at,
 			filing_state: settled,
