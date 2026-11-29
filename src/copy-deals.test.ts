@@ -22,6 +22,7 @@ before(async () => {
 	await setup();
 	await db.query(`begin; select set_config('engine.job', 'old_system', true);
  insert into public.actor (id, slug, kind, display_name) values ('${id(1)}', 'partner_one', 'human', 'Example User');
+ insert into public.actor (id, slug, kind, display_name) values ('${id(7)}', 'example-importer', 'system', 'Example Importer');
  insert into party (id, kind, name) values ('${id(1)}', 'person', 'Example User'), ('${id(2)}', 'company', 'Example Client'),
  ('${id(4)}', 'person', 'Example Agent'), ('${id(5)}', 'person', 'Example Other');
  insert into app_user (id, slug) values ('${id(1)}', 'user-${id(1)}');
@@ -48,7 +49,7 @@ before(async () => {
  update public.deal set won_value = 0 where id = '${id(21)}';
  update public.deal set owner = null where id in ('${id(22)}', '${id(23)}');
  update public.deal set phase = 'closed', invoiced_on = '2025-03-01' where id = '${id(23)}';
- update public.deal set outcome = 'lost' where id = '${id(28)}';
+ update public.deal set outcome = 'lost' where id in ('${id(27)}', '${id(28)}');
  update public.deal set city = 'Example Market', won_value = 1234 where id = '${id(10)}';
  insert into public.deal_participant (id, deal_id, actor_id, role, set_by) values ('${id(80)}', '${id(23)}', '${id(1)}', 'lead', '${id(1)}');
  insert into public.deal_participant (deal_id, party_id, role, set_by) values
@@ -71,7 +72,10 @@ before(async () => {
  ('${id(104)}', '${id(26)}', 1, 'tenant', '2025-01-01', '2025-01-01', '${id(1)}');
  insert into public.event (id, subject_type, subject_id, field, new_value, occurred_at, recorded_at, actor_id, verb, cause) values
  ('${id(110)}', 'deal', '${id(10)}', 'phase', '{"phase":"negotiation"}', '2025-01-02', '2025-01-02', '${id(1)}', 'update-deal', 'human_stated'),
- ('${id(111)}', 'deal', '${id(10)}', 'phase', '{"phase":"closed"}', '2025-02-02', '2025-02-04', '${id(1)}', 'update-deal', 'human_stated');
+ ('${id(111)}', 'deal', '${id(10)}', 'phase', '{"phase":"closed"}', '2025-02-02', '2025-02-04', '${id(1)}', 'update-deal', 'human_stated'),
+ ('${id(112)}', 'deal', '${id(27)}', 'phase', '{"phase":"negotiation"}', '2025-01-02', '2025-01-02', '${id(1)}', 'update-deal', 'human_stated'),
+ ('${id(113)}', 'deal', '${id(28)}', 'phase', '{"phase":"negotiation"}', '2025-01-02', '2025-01-02', '${id(1)}', 'update-deal', 'human_stated'),
+ ('${id(114)}', 'deal', '${id(27)}', 'outcome', '{"outcome":"lost"}', '2025-02-01', '2025-02-01', '${id(7)}', 'update-deal', 'system');
  insert into public.negotiation_claim_type (slug, label, falsifiable, reversal_test, sort) values ('example', 'Example claim', true, 'Example evidence', 1);
  insert into public.negotiation_claim (id, round_id, claim_type, created_by) values ('${id(120)}', '${id(100)}', 'example', '${id(1)}'), ('${id(121)}', '${id(102)}', 'example', '${id(1)}');
  update public.negotiation_round set rate_amount = 2, rate_basis = 'usd_sf_mo', term_months = 60, ti_amount = 20, ti_basis = 'usd_sf', free_rent_months = 2, note = 'Example original terms' where id = '${id(100)}';
@@ -172,7 +176,7 @@ test("phase events retain effective dates, save times and actors; without them t
 	);
 	assert.deepEqual(
 		await rows(`select p.phase, p.reason, b.outcome, b.closed_on
-			from deal_phase_change p join imported_deal_board b using (deal_id) where p.deal_id = '${id(28)}'`),
+			from deal_phase_change p join imported_deal_board b using (deal_id) where p.deal_id = '${id(28)}' and p.phase = 'dead'`),
 		[
 			{
 				phase: "dead",
@@ -183,6 +187,132 @@ test("phase events retain effective dates, save times and actors; without them t
 		],
 	);
 });
+test("copies the source event only for recorded phases, including a recorded loss", async () => {
+	assert.deepEqual(
+		await rows(`select phase, source_event_id from deal_phase_change
+			where deal_id in ('${id(11)}', '${id(27)}', '${id(28)}') order by deal_id, happened_at`),
+		[
+			{ phase: "negotiation", source_event_id: null },
+			{ phase: "negotiation", source_event_id: id(112) },
+			{ phase: "dead", source_event_id: id(114) },
+			{ phase: "negotiation", source_event_id: id(113) },
+			{ phase: "dead", source_event_id: null },
+		],
+	);
+});
+
+test("a copied phase event with a changed effective date is listed instead of copied twice", async () => {
+	await db.query("begin");
+	try {
+		await db.query(
+			"update public.event set occurred_at = '2025-03-01' where id = $1",
+			[id(114)],
+		);
+		assert.ok(
+			(await run()).some(
+				(row) =>
+					row.old_id === id(114) && row.reason === "existing_phase_conflict",
+			),
+		);
+		assert.deepEqual(
+			await rows(
+				`select happened_at::text from deal_phase_change where source_event_id = '${id(114)}'`,
+			),
+			[{ happened_at: "2025-02-01 00:00:00+00" }],
+		);
+	} finally {
+		await db.query("rollback");
+	}
+});
+
+test("backfills existing phase sources atomically and keeps copied dates and history", async (t) => {
+	const { db, setup, cleanup } = copyTest();
+	await setup();
+	t.after(cleanup);
+	await db.query(`begin;
+		select set_config('engine.job', 'old_system', true);
+		alter table deal_phase_change drop column if exists source_event_id;
+		insert into public.actor (id, slug, kind, display_name) values ('${id(1)}', 'example-importer', 'system', 'Example Importer');
+		insert into party (id, kind, name) values ('${id(1)}', 'person', 'Example User');
+		insert into app_user (id, slug) values ('${id(1)}', 'user-${id(1)}');
+		insert into deal (id, name, owner_user_id) values
+			('${id(10)}', 'Example recorded loss', '${id(1)}'), ('${id(11)}', 'Example placeholder', '${id(1)}');
+		insert into phase values ('dead', 'Dead');
+		insert into public.event (id, subject_type, subject_id, field, new_value, occurred_at, recorded_at, actor_id, verb, cause, human_quote) values
+			('${id(110)}', 'deal', '${id(10)}', 'outcome', '{"outcome":"lost"}', '2025-02-01', '2025-02-01', '${id(1)}', 'update-deal', 'system', 'Example reason'),
+			('${id(111)}', 'deal', '${id(11)}', 'outcome', '{"outcome":"lost"}', '2025-02-01', '2025-02-01', '${id(1)}', 'update-deal', 'system', 'Example reason');
+		alter table deal_phase_change disable trigger stamp_change;
+		insert into deal_phase_change (deal_id, happened_at, phase, reason, changed_by_job, changed_at) values
+			('${id(10)}', '2025-02-01', 'dead', 'Example reason', 'old_system', '2025-02-01'),
+			('${id(11)}', '2025-02-01', 'dead', 'Example reason', 'old_system', '2025-02-01'),
+			('${id(11)}', '2025-03-01', 'dead', 'not recorded before this system', 'old_system', '2025-03-01');
+		alter table deal_phase_change enable trigger stamp_change;
+		commit;`);
+	const migration = await readSchema("add-deal-phase-source-event.sql");
+	await db.query(migration);
+	await db.query(migration);
+
+	const backfill = await readSchema("backfill-deal-phase-source-event.sql");
+	const phases = () =>
+		db.query(
+			`select deal_id, source_event_id, changed_at::text from deal_phase_change order by deal_id, happened_at`,
+		);
+	const history = () =>
+		db.query(
+			"select * from change where table_name = 'deal_phase_change' order by id",
+		);
+	const before = (await phases()).rows;
+	const beforeHistory = (await history()).rows;
+	await db.query(`insert into public.event (id, subject_type, subject_id, field, new_value, occurred_at, recorded_at, actor_id, verb, cause, human_quote) values
+		('${id(112)}', 'deal', '${id(11)}', 'outcome', '{"outcome":"lost"}', '2025-02-01', '2025-02-01', '${id(1)}', 'update-deal', 'system', 'Example reason');`);
+	try {
+		await assert.rejects(db.query(backfill), /ambiguous deal phase source/);
+	} finally {
+		await db.query("rollback");
+	}
+	assert.deepEqual((await phases()).rows, before);
+	assert.deepEqual((await history()).rows, beforeHistory);
+	await db.query("delete from public.event where id = $1", [id(112)]);
+
+	for (const updated of [2, 0]) {
+		const result = await db.query(backfill);
+		assert.ok(Array.isArray(result));
+		assert.deepEqual(result.at(-2)?.rows, [
+			{ updated, with_source: 2, without_source: 1 },
+		]);
+	}
+	assert.deepEqual(
+		(await phases()).rows,
+		before.map((phase, i) => ({
+			...phase,
+			source_event_id: i < 2 ? id(110 + i) : null,
+		})),
+	);
+	assert.deepEqual((await history()).rows, beforeHistory);
+	assert.deepEqual(
+		(
+			await db.query(
+				`select count(*)::int as exposed
+				from jsonb_array_elements(everything_about_deal($1) -> 'phases') as p
+				where p ? 'source_event_id'`,
+				[id(10)],
+			)
+		).rows,
+		[{ exposed: 0 }],
+	);
+	try {
+		await assert.rejects(
+			db.query(`begin; select set_config('engine.job', 'old_system', true);
+				update deal_phase_change set source_event_id = '${id(111)}'
+				where deal_id = '${id(11)}' and happened_at = '2025-03-01';
+				commit;`),
+			{ code: "23505", constraint: "deal_phase_change_source_event" },
+		);
+	} finally {
+		await db.query("rollback");
+	}
+});
+
 test("an invoiced deal keeps today's invoiced date without a commission", async () => {
 	assert.deepEqual(
 		await rows("select deal_id, invoiced_on::text from deal_invoiced"),
