@@ -8,9 +8,15 @@ const id = (n: number) =>
 const copy = await readSchema("copy-activity.sql");
 const { db, setup, cleanup } = copyTest();
 const rows = async (sql: string) => (await db.query(sql)).rows;
-const run = async (): Promise<pg.QueryResultRow[]> => {
+const run = async (onlyId?: string): Promise<pg.QueryResultRow[]> => {
 	await db.query("begin");
 	try {
+		if (onlyId) {
+			await db.query(
+				"create temp table copy_activity_scope (id uuid primary key) on commit drop",
+			);
+			await db.query("insert into copy_activity_scope values ($1)", [onlyId]);
+		}
 		const results = await db.query(copy);
 		assert.ok(Array.isArray(results));
 		await db.query("commit");
@@ -482,15 +488,22 @@ test("keeps what is still missing under its label after the summary and detail, 
 	);
 });
 
-test("copies readable dated notes and lists empty or unreadable notes by ID", async () => {
+test("copies dated deal notes in order or preserves the complete stored text", async () => {
 	const notes = [
-		"[{'date': '2025-02-01', 'text': 'Sent the survey'}, {'date': '2025-02-03', 'text': \"We're ready\"}, {'date': 'mid March 2025', 'text': 'Followed up'}]",
+		JSON.stringify([
+			{ date: "2025-02-03", text: "We're ready, right?" },
+			{ date: "2025-02-01", text: "Sent the survey" },
+			{ date: "mid March 2025", text: "Followed up" },
+		]),
 		'[{"date": "2025-03-04", "text": "Received terms"}]',
-		"[{'date': '2025-02-01', 'text': 'Sent the survey'}, {'date': '2025-02",
+		"[{'date': '2025-02-01', 'text': 'Sent on 2025-02-01'}, {'date': '2025-02",
 		"[]",
 		'[{"date": "2025-02-01", "text": "Sent the survey"}, {"date": "2025-02-30", "text": "Not a real day"}]',
 		'[{"date": "2025-02-01", "text": "Sent the survey"}, null]',
-	];
+		'[{"date": "2025-03-04", "text": "An escaped \\u0000 character"}]',
+		'[null, {"date": "2025-02-01", "text": "Example note"}]',
+		"[None, {'date': '2025-02-01', 'text': 'Example note'}",
+	] as const;
 	for (const [index, note] of notes.entries()) {
 		await db.query(
 			"insert into public.activity (id, kind, occurred_at, actor_id, deal_id, summary) values ($1, 'note', '2025-04-01', $2, $3, $4)",
@@ -499,40 +512,103 @@ test("copies readable dated notes and lists empty or unreadable notes by ID", as
 	}
 	await db.query(
 		"insert into public.deal_note (id, deal_id, kind, text, actor_id) values ($1, $2, 'note', $3, $4)",
-		[id(106), id(30), "\t\n", id(1)],
+		[id(109), id(30), "\t\n", id(1)],
 	);
 	const copied = async () =>
 		(
 			await db.query(
-				"select a.id, a.summary, b.deal_id from activity a join activity_about b on b.activity_id = a.id where a.id between $1 and $2 order by a.id",
-				[id(100), id(106)],
+				`select a.id, a.summary, b.deal_id, a.happened_at::text, a.changed_by_user_id
+				 from activity a join activity_about b on b.activity_id = a.id
+				 where a.id between $1 and $2 order by a.id`,
+				[id(100), id(109)],
 			)
 		).rows;
-	const expected = [
-		{
-			id: id(100),
-			summary:
-				"February 1, 2025\nSent the survey\n\nFebruary 3, 2025\nWe're ready\n\nmid March 2025\nFollowed up",
-			deal_id: id(30),
-		},
-		{ id: id(101), summary: "March 4, 2025\nReceived terms", deal_id: id(30) },
+	const expectedNotes: [number, string][] = [
+		[
+			100,
+			"February 3, 2025\nWe're ready, right?\n\nFebruary 1, 2025\nSent the survey\n\nmid March 2025\nFollowed up",
+		],
+		[101, "March 4, 2025\nReceived terms"],
+		[102, notes[2]],
+		[104, notes[4]],
+		[105, notes[5]],
+		[106, notes[6]],
+		[107, notes[7]],
+		[108, notes[8]],
 	];
-	const listed = [
-		"02 summary unreadable_dated_note",
-		"03 summary empty_deal_note",
-		"04 summary unreadable_dated_note",
-		"05 summary unreadable_dated_note",
-		"06 summary empty_deal_note",
-	];
+	const expected = expectedNotes.map(([n, summary]) => ({
+		id: id(n),
+		summary,
+		deal_id: id(30),
+		happened_at: "2025-04-01 00:00:00+00",
+		changed_by_user_id: id(1),
+	}));
+	await run(id(102));
+	assert.deepEqual(
+		await copied(),
+		expected.filter((note) => note.id === id(102)),
+	);
 	for (const _ of [1, 2]) {
 		const report = await run();
 		assert.deepEqual(
 			reasons(
-				report.filter(({ old_id }) => old_id >= id(100) && old_id <= id(106)),
+				report.filter(({ old_id }) => old_id >= id(100) && old_id <= id(109)),
 			),
-			listed,
+			["03 summary empty_deal_note", "09 summary empty_deal_note"],
 		);
 		assert.deepEqual(await copied(), expected);
+	}
+});
+
+test("rewrites dated deal-note lists only when every entry decodes", async (t) => {
+	const first = '{"date": "2025-02-01", "text": "Example note"}';
+	const second = '{"date": "2025-02-02", "text": "Followed up"}';
+	const verbatim = [
+		`[null, ${first}, ${second}]`,
+		`[${first}, [], ${second}]`,
+		`[[], ${first}`,
+		`[${first}, {"date": "2025-02-30", "text": "Invalid date"}]`,
+		`[${first}, {"date": "2025-02-02", "text": "Followed up", "extra": true}]`,
+		"[{'date':'2025-02-01','text':'First'}]",
+		"\t\n[[], {'date': '2025-02-01', 'text': 'First'}",
+		"[{'date':'2025-02-01','text':'First'}, {'date':'2025-02-02','text':'First line\nSecond line'}]",
+	];
+	const cases = [
+		...verbatim.map((source) => ({ source, expected: source })),
+		{
+			source: `[${first}, ${second}]`,
+			expected:
+				"February 1, 2025\nExample note\n\nFebruary 2, 2025\nFollowed up",
+		},
+		{
+			source: "[Updated 2025-02-01](https://example.com/notes)",
+			expected: "[Updated February 1, 2025](https://example.com/notes)",
+		},
+		{
+			source: "\t\n[Updated 2025-02-02](https://example.com/notes/2025-02-02)",
+			expected:
+				"\t\n[Updated February 2, 2025](https://example.com/notes/2025-02-02)",
+		},
+	];
+	for (const [index, { source }] of cases.entries()) {
+		await db.query(
+			"insert into public.activity (id, kind, occurred_at, actor_id, deal_id, summary) values ($1, 'note', '2025-04-01', $2, $3, $4)",
+			[id(120 + index), id(1), id(30), source],
+		);
+	}
+	await run();
+	const { rows: copied } = await db.query<{ id: string; summary: string }>(
+		"select id, summary from activity where id between $1 and $2 order by id",
+		[id(120), id(120 + cases.length - 1)],
+	);
+	assert.equal(copied.length, cases.length);
+	for (const [index, { source, expected }] of cases.entries()) {
+		await t.test(source, () => {
+			assert.deepEqual(copied[index], {
+				id: id(120 + index),
+				summary: expected,
+			});
+		});
 	}
 });
 

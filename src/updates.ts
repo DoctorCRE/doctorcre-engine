@@ -1,6 +1,7 @@
 import { Hono } from "hono";
 import { type RawBuilder, sql, type Transaction } from "kysely";
-import { answerNextRead, Refusal } from "./answer.ts";
+import { answerNextRead, Refusal, refuse } from "./answer.ts";
+import { isCalendarDate } from "./calendar-date.ts";
 import type { JsonObject } from "./database.d.ts";
 import {
 	homeUpdateAvailable,
@@ -33,6 +34,41 @@ const unreadCount = async (db: Transaction<DB>, user: RawBuilder<string>) => {
 async function readUpdates(db: Transaction<DB>, userId: string) {
 	const updates = await readHomeUpdates(db, userId, LIMIT, "updates");
 	return { ...(await unreadCount(db, sql`${userId}::uuid`)), updates };
+}
+
+type Filing = {
+	change_id: string;
+	filed_at: string;
+	activity_id: string;
+	deal_id: string;
+	deal_name: string;
+	sender: string;
+	sender_name: string | null;
+	subject: string;
+};
+
+async function readFilings(db: Transaction<DB>, userId: string, day: string) {
+	const { rows } = await sql<Filing>`
+		select c.id::text as change_id, c.changed_at as filed_at,
+			e.activity_id, d.id as deal_id, d.name as deal_name,
+			e.sender, e.sender_name, e.subject
+		from change c
+		join email e on e.activity_id = (c.record ->> 'activity_id')::uuid
+		join email_mailbox m on m.activity_id = e.activity_id and m.user_id = ${userId}
+		join deal d on d.id = (c.record ->> 'deal_id')::uuid
+		where c.table_name = 'activity_about' and c.action = 'insert'
+			and c.changed_by_job = 'mail_capture'
+			and c.changed_at >= (${day}::date::timestamp at time zone 'America/Chicago')
+			and c.changed_at < ((${day}::date + 1)::timestamp at time zone 'America/Chicago')
+		order by c.changed_at desc, c.id desc
+	`.execute(db);
+	return {
+		day,
+		filings: rows.map((row) => ({
+			...row,
+			filed_at: new Date(row.filed_at).toISOString(),
+		})),
+	};
 }
 
 const isUpdateIds = (value: unknown): value is string[] =>
@@ -85,9 +121,19 @@ async function markRead(
 	};
 }
 
-export const updates = new Hono<DatabaseEnv>().get("/updates", (c) =>
-	answerNextRead(c, "read-updates", readUpdates),
-);
+export const updates = new Hono<DatabaseEnv>()
+	.get("/updates", (c) => answerNextRead(c, "read-updates", readUpdates))
+	.get("/updates/filings", async (c) => {
+		const [day, ...extra] = c.req.queries("day") ?? [];
+		if (!isCalendarDate(day) || day < "0001-01-01" || extra.length)
+			return refuse(
+				c,
+				new Refusal(400, "invalid_field_value", { fields: ["day"] }),
+			);
+		return answerNextRead(c, "read-updates", (db, userId) =>
+			readFilings(db, userId, day),
+		);
+	});
 
 export const updateReads = new Hono<NextSaveEnv>().post("/updates/read", (c) =>
 	answerNextSave(c, "mark-updates-read", parseRead, markRead),

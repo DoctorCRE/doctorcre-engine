@@ -5,6 +5,7 @@ viewpoints:
     desc: Tables in this area and their foreign keys, including links to other areas.
     distance: 0
     tables:
+      - next.census_county
       - next.do_not_contact
       - next.merged_party
       - next.outside_id

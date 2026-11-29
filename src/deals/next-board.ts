@@ -441,11 +441,26 @@ const openActions = (about: RawBuilder<unknown>, clientStep = false) =>
 		order by s.due_on nulls last, s.id limit 3
 	) action)`;
 
+type ClientDeal = { client_id: string | null; operating_state: string | null };
+
+// Each client's deals share a workspace and account, so the scoped rows hold all its open deals.
+const openDealsByClient = (deals: ClientDeal[]) =>
+	Map.groupBy(
+		deals.filter((deal) => deal.operating_state === "active"),
+		(deal) => deal.client_id,
+	);
+
 function shownOpenActions(
-	deal: { open_actions: OpenAction[]; client_actions: OpenAction[] },
+	deal: {
+		operating_state: ClientDeal["operating_state"];
+		open_actions: OpenAction[];
+		client_actions: OpenAction[];
+	},
 	clientDealCount: number | undefined,
 ) {
-	return deal.open_actions.length === 0 && clientDealCount === 1
+	return deal.operating_state === "active" &&
+		deal.open_actions.length === 0 &&
+		clientDealCount === 1
 		? deal.client_actions
 		: deal.open_actions;
 }
@@ -468,7 +483,7 @@ export async function readLocalBoardHeadlineRows(
 				),
 			])
 			.execute();
-		const byClient = Map.groupBy(deals, (deal) => deal.client_id);
+		const byClient = openDealsByClient(deals);
 		return deals.filter(
 			(deal) =>
 				!shownOpenActions(deal, byClient.get(deal.client_id)?.length).some(
@@ -558,8 +573,7 @@ export async function readNextBoard(db: Transaction<DB>, input: BoardInputs) {
 			) latest)`.as("last_step"),
 		])
 		.execute();
-	// A client's deals share its workspace and account, so the scoped list holds all its open deals.
-	const openDeals = Map.groupBy(deals, (deal) => deal.client_id);
+	const openDeals = openDealsByClient(deals);
 	const closed_deals = await readNextBoardDeals(db, scope, "closed");
 	const lost_deals = await readNextBoardDeals(db, scope, "lost");
 	const names = await readOldRecordNames(db, [
@@ -651,7 +665,11 @@ export async function readNextBoard(db: Transaction<DB>, input: BoardInputs) {
 		actor: input.partner,
 		deals: deals.map(({ client_actions, timeline_facts, ...deal }) => {
 			const open_actions = shownOpenActions(
-				{ open_actions: deal.open_actions, client_actions },
+				{
+					operating_state: deal.operating_state,
+					open_actions: deal.open_actions,
+					client_actions,
+				},
 				openDeals.get(deal.client_id)?.length,
 			).map(boardAction(names));
 			return {

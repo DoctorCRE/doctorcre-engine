@@ -196,20 +196,43 @@ for (const startingPhase of [null, "research"]) {
 				.map(({ old_value, new_value }) => [old_value, new_value]);
 		};
 
-		const beforeFirst = await watchWatermark();
+		const firstMoveAt = "2000-01-02T00:00:00Z";
+		const secondMoveAt = "2000-01-03T00:00:00Z";
+		const savedAt = [firstMoveAt, secondMoveAt, "2000-01-04T00:00:00Z"];
 		await move(startingPhase, "touring");
-		const afterFirst = await watchWatermark();
 		await move("touring", "negotiation");
 		await move("negotiation", "touring");
+		// Every move uses the same effective day, but the watch filters by save time.
+		await db.query(
+			`with history as (
+				select id, row_number() over (order by id) as position
+				from change
+				where table_name = 'deal_phase_change' and record ->> 'deal_id' = $1
+			)
+			update change c set changed_at = ($2::timestamptz[])[history.position]
+			from history where c.id = history.id`,
+			[
+				watchedDeal,
+				startingPhase ? ["2000-01-01T00:00:00Z", ...savedAt] : savedAt,
+			],
+		);
 		const laterMoves = [
 			["touring", "negotiation"],
 			["negotiation", "touring"],
 		];
-		assert.deepEqual(await phaseMoves(beforeFirst), [
+		assert.deepEqual(await phaseMoves(firstMoveAt), [
 			[startingPhase, "touring"],
 			...laterMoves,
 		]);
-		assert.deepEqual(await phaseMoves(afterFirst), laterMoves);
+		assert.deepEqual(await phaseMoves(secondMoveAt), laterMoves);
+
+		await db.query(
+			`update change set changed_at = case when changed_at = $2 then $3 else $2 end
+			where table_name = 'deal_phase_change' and record ->> 'deal_id' = $1
+			and changed_at in ($2, $3)`,
+			[watchedDeal, secondMoveAt, savedAt[2]],
+		);
+		assert.deepEqual(await phaseMoves(secondMoveAt), laterMoves.toReversed());
 	});
 }
 

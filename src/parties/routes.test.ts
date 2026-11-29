@@ -291,6 +291,27 @@ test("an edit changes what the partner saw and refuses what changed since", asyn
 	);
 });
 
+test("editing a party's city clears its county when the saved city changes", async () => {
+	const party = randomUUID();
+	await db.query(`begin; set local engine.job = 'old_system';
+		insert into census_county values ('01999', 'Example County', 'AL');
+		insert into party (id, kind, name, city, county_fips)
+		values ('${party}', 'person', 'Example County Edit', 'Old Town', '01999');
+		commit;`);
+	const editCity = (city: string) =>
+		save(joe, `parties/${party}`, {
+			...key(),
+			city: { from: "Old Town", to: city },
+		});
+	const county = async () =>
+		(await db.query("select county_fips from party where id = $1", [party]))
+			.rows;
+	assert.equal((await editCity(" Old Town "))[0], 200);
+	assert.deepEqual(await county(), [{ county_fips: "01999" }]);
+	assert.equal((await editCity("New Town"))[0], 200);
+	assert.deepEqual(await county(), [{ county_fips: null }]);
+});
+
 test("an email or phone sent unchanged keeps its row", async () => {
 	const party = randomUUID();
 	await db.query(`begin; set local engine.job = 'old_system';
