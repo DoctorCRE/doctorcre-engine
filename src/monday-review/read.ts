@@ -6,13 +6,14 @@ import {
 	checkInNextStep,
 	isOpenBoardDeal,
 	OPEN_BOARD_PHASES,
-	selectNextDeals,
 } from "../deals/next-board.ts";
 import { ENDED_PHASES } from "../deals/shared.ts";
 import type { DB } from "../next-database.d.ts";
 import { readOldRecordNames } from "../old-record-names.ts";
+import { readOpenDeals, readOpenDealsDay } from "../ontology/open-deals.ts";
 import { type FollowUp, prospectQuery, titled } from "../prospects/read.ts";
 import type { DatabaseEnv } from "../reader.ts";
+import { reviewDealRows, weekEnd } from "./deals.ts";
 
 export const isMonday = (day: unknown): day is string =>
 	isCalendarDate(day) &&
@@ -29,36 +30,6 @@ export function reviewVersion(
 		'deal_id', ${deal}::uuid, 'party_id', ${prospect}::uuid))`;
 	return sql<number>`(select coalesce(max(id), 0)::float8 from change
 		where table_name = 'weekly_review' and (new_value @> ${target} or old_value @> ${target}))`;
-}
-
-function reviewDealRows(db: Transaction<DB>) {
-	return selectNextDeals(db)
-		.where("c.party_id", "is not", null)
-		.select([
-			"d.created_at as arrived_at",
-			"p.happened_at as phase_at",
-			"p.changed_at as phase_saved_at",
-		]);
-}
-
-const weekEnd = (week: Expression<unknown>) =>
-	sql`((${week}::date + 7)::timestamp at time zone 'America/Chicago')`;
-
-export function readReviewDealCounts(db: Transaction<DB>, week: string) {
-	return db
-		.selectFrom(reviewDealRows(db).as("board"))
-		.where(isOpenBoardDeal)
-		.where("account_client_id", "is", null)
-		.where(sql<boolean>`arrived_at < ${weekEnd(sql.val(week))}`)
-		.select([
-			sql<number>`count(*) filter (where operating_state = 'active')::int`.as(
-				"count",
-			),
-			sql<number>`count(*) filter (where operating_state = 'parked')::int`.as(
-				"parked_count",
-			),
-		])
-		.executeTakeFirstOrThrow();
 }
 
 function reviewItems(db: Transaction<DB>, week: string) {
@@ -181,8 +152,12 @@ export const mondayReviewReads = new Hono<DatabaseEnv>().get(
 				c,
 				new Refusal(400, "invalid_field_value", { fields: ["week_of"] }),
 			);
-		return answerNextRead(c, "read-weekly-reviews", (db) =>
-			readReview(db, week),
-		);
+		return answerNextRead(c, "read-weekly-reviews", async (db) => {
+			const review = await readReview(db, week);
+			const day = await readOpenDealsDay(db);
+			if (week !== day.monday) return review;
+			const openDeals = await readOpenDeals(db, { surface: "home" }, day);
+			return { ...review, open_deals: openDeals ?? { status: "unavailable" } };
+		});
 	},
 );
