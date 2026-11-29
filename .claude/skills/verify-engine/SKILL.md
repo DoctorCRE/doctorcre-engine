@@ -25,33 +25,59 @@ If no server can start (no Docker image cached and no network), say so and repor
 
 ## Start
 
-Start PostgreSQL as in the contract. The recipe starts `wrangler dev` over local HTTPS at `https://127.0.0.1:8787`, with Wrangler's self-signed certificate, and binds the three Hyperdrive databases to `engine_verify`. It needs `PARTNER_AUTH_SECRET` in the environment, a value generated for this run and never production's. The engine is up when the health request succeeds. Run the drive requests after health succeeds, then stop the recorded Worker PID. The loop waits at most five seconds before sending KILL; it does not wait indefinitely.
+Start PostgreSQL as in the contract. Export a fresh local `PARTNER_AUTH_SECRET` for the run. Insert the drive requests at the comment and run the whole block under `sh`. Set `PORT` only when 8787 is occupied. The block uses Perl's `setsid` on macOS and Foreman to give Wrangler and its children their own process group.
 
 ```sh
-port=${PORT:-8787}
-CLOUDFLARE_INCLUDE_PROCESS_ENV=true \
-CLOUDFLARE_HYPERDRIVE_LOCAL_CONNECTION_STRING_DATABASE=postgres://postgres:trust@127.0.0.1:5432/engine_verify \
-CLOUDFLARE_HYPERDRIVE_LOCAL_CONNECTION_STRING_DATABASE_WRITER=postgres://postgres:trust@127.0.0.1:5432/engine_verify \
-CLOUDFLARE_HYPERDRIVE_LOCAL_CONNECTION_STRING_PARTNER_AUTH_DATABASE=postgres://postgres:trust@127.0.0.1:5432/engine_verify \
-node_modules/.bin/wrangler dev --local --ip 127.0.0.1 --port "$port" --local-protocol https --var PARTNER_APP_ORIGIN:https://127.0.0.1:8787 &
-pid=$!
-i=0
-until curl -fsSk "https://127.0.0.1:$port/health" || [ "$i" -ge 120 ]; do
-  sleep 1
-  i=$((i + 1))
-done
-kill -TERM "$pid"
-i=0
-while kill -0 "$pid" && [ "$i" -lt 5 ]; do
-  sleep 1
-  i=$((i + 1))
-done
-if kill -0 "$pid"; then
-  kill -KILL "$pid"
-fi
+(
+  set +m
+  port=${PORT:-8787}
+  health="https://127.0.0.1:$port/health"
+  probe() { curl -q --noproxy '*' --max-time 1 -ks "$@" "$health"; }
+  port_closed() {
+    status=0
+    probe -o /dev/null || status=$?
+    [ "$status" -eq 7 ]
+  }
+  stop_worker() {
+    kill -TERM "-$pid" 2>/dev/null || kill -TERM "$pid" 2>/dev/null || :
+    for second in 1 2 3 4 5; do
+      kill -0 "-$pid" 2>/dev/null || break
+      sleep 1
+    done
+    kill -KILL "-$pid" 2>/dev/null || :
+    for attempt in 1 2 3; do
+      port_closed && return 0
+      sleep 1
+    done
+    printf 'Worker port %s did not close\n' "$port" >&2
+    exit 1
+  }
+  port_closed || { printf 'Worker port %s is unavailable\n' "$port" >&2; exit 1; }
+  database=postgres://postgres:trust@127.0.0.1:5432/engine_verify
+  CLOUDFLARE_INCLUDE_PROCESS_ENV=true \
+  CLOUDFLARE_HYPERDRIVE_LOCAL_CONNECTION_STRING_DATABASE="$database" \
+  CLOUDFLARE_HYPERDRIVE_LOCAL_CONNECTION_STRING_DATABASE_WRITER="$database" \
+  CLOUDFLARE_HYPERDRIVE_LOCAL_CONNECTION_STRING_PARTNER_AUTH_DATABASE="$database" \
+  perl -MPOSIX -e 'POSIX::setsid() > 0 or die "setsid: $!"; exec @ARGV or die "exec: $!"' \
+    node_modules/.bin/wrangler dev --local --ip 127.0.0.1 --port "$port" --local-protocol https \
+    --var PARTNER_APP_ORIGIN:https://127.0.0.1:8787 &
+  pid=$!
+  trap 'stop_worker' 0
+  trap 'exit 1' HUP INT TERM
+  attempt=1
+  until probe -f; do
+    if [ "$attempt" -eq 60 ]; then
+      printf 'Worker health check failed on port %s\n' "$port" >&2
+      exit 1
+    fi
+    sleep 1
+    attempt=$((attempt + 1))
+  done
+  # Run the drive requests here.
+)
 ```
 
-Insert drive requests after the health loop. If health never succeeds, report the failed start and proceed to cleanup. Set `PORT` only when 8787 is occupied.
+Each health request has one second to complete. If all 60 attempts fail, the block skips the drive and stops the process group. Cleanup gives TERM up to five seconds before KILL and requires curl to report that it could not connect to the loopback port (exit 7).
 
 The CARR service bindings and R2 are local stand-ins. Scheduled jobs do not fire on their own.
 
