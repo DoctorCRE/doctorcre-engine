@@ -270,6 +270,8 @@ function parseCursor(before: string | undefined): Cursor | null | Refusal {
 }
 
 async function readChanges(db: Transaction<DB>, before: Cursor | null) {
+	// Both the displayed time and the cursor use PostgreSQL's timestamp text.
+	await sql`set local datestyle to 'ISO, YMD'`.execute(db);
 	const native = await readNative(db, before);
 	const imported = await readImported(db, before);
 	// The stable sort keeps engine rows first at a tie and each source in its SQL order.
