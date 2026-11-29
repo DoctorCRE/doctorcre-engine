@@ -74,14 +74,14 @@ export async function readDocClaimPreferences(
 		);
 	const reply =
 		/\b(?:reply|replies|email|emails|draft|drafts|response)\b/i.test(question);
-	const directReply =
-		/^(?:(?:please|can you|could you|would you)\s+)*reply\s+(?:to|saying|with)\b/i.test(
+	const replyRequest =
+		/^(?:(?:please,?|(?:can|could|would|will)\s+you)\s+)*(?:reply|respond|write\s+back|draft)\b/i.test(
 			question,
 		);
 	const workflow =
 		comparison && (kind === "deal" || /\bdeals?\b/i.test(question))
 			? "deal_comparison"
-			: kind === "reply_draft" || directReply || (draft && reply)
+			: kind === "reply_draft" || replyRequest || (draft && reply)
 				? "email_reply"
 				: "other";
 	return workflow !== "other" && (await preferenceStorage(tx))

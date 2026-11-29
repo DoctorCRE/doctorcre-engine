@@ -221,6 +221,26 @@ test("Doc preferences are shared or private by key and restore defaults on remov
 	);
 
 	await t.test(
+		"explicit reply requests load the saved draft length",
+		async () => {
+			await edit(joe, "draft_length", "detailed");
+			for (const question of [
+				"Please reply: Tuesday works.",
+				"Reply promptly and confirm Tuesday.",
+				"Respond that Tuesday works.",
+				"Could you please write back and confirm Tuesday?",
+				"Would you draft a response confirming Tuesday?",
+			]) {
+				assert.deepEqual(
+					await claim("joe", "email_reply", question),
+					{ draft_length: "detailed" },
+					question,
+				);
+			}
+		},
+	);
+
+	await t.test(
 		"a trusted pending draft supplies the revision workflow",
 		async () => {
 			await edit(joe, "draft_length", "detailed");
