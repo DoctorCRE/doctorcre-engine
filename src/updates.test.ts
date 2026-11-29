@@ -15,6 +15,13 @@ const newer = randomUUID();
 const read = randomUUID();
 const dropped = randomUUID();
 const theirs = randomUUID();
+const atMidnight = randomUUID();
+const shared = randomUUID();
+const previousDay = randomUUID();
+const nextDay = randomUUID();
+const filedByPartner = randomUUID();
+const copied = randomUUID();
+const note = randomUUID();
 
 before(async () => {
 	await setup();
@@ -31,6 +38,38 @@ before(async () => {
 			('${theirs}', '${other}', '${deal}', 'Not for Alex', 'other/item', '2001-02-05', '2001-01-05T15:00Z', null);
 		insert into home_mark (user_id, home_update_id, disposition, drop_reason)
 			values ('${owner}', '${dropped}', 'dropped', 'Handled elsewhere');
+		insert into activity (id, kind, happened_at)
+		select id, 'email', '2026-03-01T15:00Z'
+		from unnest(array['${atMidnight}', '${shared}', '${previousDay}', '${nextDay}', '${filedByPartner}', '${copied}']::uuid[]) id;
+		insert into email (activity_id, message_id, sender, sender_name, subject, body)
+		select id, id::text, 'sender@example.test', 'Casey Example', 'Survey', 'Survey attached.'
+		from activity where kind = 'email';
+		insert into email_mailbox (activity_id, user_id)
+		select activity_id, '${owner}' from email;
+		insert into email_mailbox (activity_id, user_id) values ('${shared}', '${other}');
+		insert into activity_about (activity_id, party_id)
+		select activity_id, '${owner}' from email;
+		insert into activity_about (activity_id, deal_id) values ('${copied}', '${deal}');
+		select set_config('engine.job', '', true), set_config('engine.user_id', '${owner}', true);
+		insert into activity_about (activity_id, deal_id) values ('${filedByPartner}', '${deal}');
+		select set_config('engine.job', 'mail_capture', true);
+		insert into activity (id, kind, happened_at) values ('${note}', 'note', '2026-03-01T15:00Z');
+		insert into activity_about (activity_id, deal_id)
+		select id, '${deal}' from unnest(array['${atMidnight}', '${shared}', '${previousDay}', '${nextDay}', '${note}']::uuid[]) id;
+		set constraints all immediate;
+		alter table change disable trigger stamp_change;
+		update change c set changed_at = f.filed_at::timestamptz
+		from (values
+			('${previousDay}', '2026-03-08T05:59:59.999999Z'),
+			('${atMidnight}', '2026-03-08T06:00:00Z'),
+			('${shared}', '2026-03-09T04:59:59.999999Z'),
+			('${nextDay}', '2026-03-09T05:00:00Z'),
+			('${filedByPartner}', '2026-03-08T15:00:00Z'),
+			('${copied}', '2026-03-08T15:00:00Z'),
+			('${note}', '2026-03-08T15:00:00Z')
+		) f(activity_id, filed_at)
+		where c.table_name = 'activity_about' and c.record ->> 'activity_id' = f.activity_id;
+		alter table change enable trigger stamp_change;
 		commit;`);
 });
 after(cleanup);
@@ -72,6 +111,58 @@ test("Updates lists the partner's own updates newest first with read state", asy
 		(await list(blair)).updates.map((update) => update.source_id),
 		[theirs],
 	);
+});
+
+test("Automatic deal filings follow the selected Central day and the partner's mailbox", async () => {
+	const path = "updates/filings?day=2026-03-08";
+	const [status, answer] = await save(alex, path, {}, "GET");
+	assert.equal(status, 200);
+	assert.equal(answer.day, "2026-03-08");
+	assert.ok(Array.isArray(answer.filings));
+	const filings = answer.filings.filter(isArguments);
+	assert.deepEqual(
+		filings.map((filing) => filing.activity_id),
+		[shared, atMidnight],
+	);
+	assert.partialDeepStrictEqual(filings[1], {
+		filed_at: "2026-03-08T06:00:00.000Z",
+		deal_id: deal,
+		deal_name: "Example Dental",
+		sender: "sender@example.test",
+		sender_name: "Casey Example",
+		subject: "Survey",
+	});
+	assert.match(String(filings[1]?.change_id), /^\d+$/);
+	assert.equal(new Set(filings.map((filing) => filing.change_id)).size, 2);
+	assert.deepEqual(await save(blair, path, {}, "GET"), [
+		200,
+		{ day: "2026-03-08", filings: [filings[0]] },
+	]);
+});
+
+test("Filing review returns an empty valid day and refuses invalid days", async () => {
+	assert.deepEqual(
+		await save(alex, "updates/filings?day=2026-02-28", {}, "GET"),
+		[200, { day: "2026-02-28", filings: [] }],
+	);
+	for (const query of [
+		"",
+		"?day=2026-02-29",
+		"?day=0000-01-01",
+		"?day=2026-03-08&day=2026-03-09",
+	]) {
+		const [status, answer] = await save(
+			alex,
+			`updates/filings${query}`,
+			{},
+			"GET",
+		);
+		assert.equal(status, 400);
+		assert.partialDeepStrictEqual(answer, {
+			error: "invalid_field_value",
+			fields: ["day"],
+		});
+	}
 });
 
 test("Marking updates read is idempotent and keeps the first read time", async () => {

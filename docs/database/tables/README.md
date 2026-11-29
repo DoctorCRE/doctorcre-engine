@@ -45,6 +45,7 @@
 | [next.calendar_agenda](next.calendar_agenda.md)                                             | 7       |         | BASE TABLE |
 | [next.calendar_review_dismissal](next.calendar_review_dismissal.md)                         | 7       |         | BASE TABLE |
 | [next.candidate](next.candidate.md)                                                         | 17      |         | BASE TABLE |
+| [next.census_county](next.census_county.md)                                                 | 3       |         | BASE TABLE |
 | [next.change](next.change.md)                                                               | 13      |         | BASE TABLE |
 | [next.claim_type](next.claim_type.md)                                                       | 6       |         | BASE TABLE |
 | [next.client](next.client.md)                                                               | 10      |         | BASE TABLE |
@@ -157,7 +158,7 @@
 | [next.ontology_storage](next.ontology_storage.md)                                           | 7       |         | BASE TABLE |
 | [next.ontology_synonym](next.ontology_synonym.md)                                           | 7       |         | BASE TABLE |
 | [next.outside_id](next.outside_id.md)                                                       | 9       |         | BASE TABLE |
-| [next.party](next.party.md)                                                                 | 12      |         | BASE TABLE |
+| [next.party](next.party.md)                                                                 | 13      |         | BASE TABLE |
 | [next.party_company](next.party_company.md)                                                 | 13      |         | BASE TABLE |
 | [next.party_document](next.party_document.md)                                               | 7       |         | BASE TABLE |
 | [next.party_email](next.party_email.md)                                                     | 10      |         | BASE TABLE |

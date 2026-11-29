@@ -14,6 +14,14 @@ return (
 create domain npi as text
 	constraint npi_shape check (value ~ '^[0-9]{10}$' and npi_check_digit_holds(value));
 
+create domain county_fips as text constraint county_fips_shape check (value ~ '^[0-9]{5}$');
+
+create table census_county (
+	county_fips county_fips primary key,
+	name text not null,
+	state text not null check (state ~ '^[A-Z]{2}$')
+);
+
 create table party (
 	id uuid primary key default gen_random_uuid(),
 	created_at timestamptz not null default now(),
@@ -398,7 +406,6 @@ create table party_specialty (
 
 -- Census FIPS codes. A county's five digits begin with its state's two.
 create domain state_fips as text constraint state_fips_shape check (value ~ '^[0-9]{2}$');
-create domain county_fips as text constraint county_fips_shape check (value ~ '^[0-9]{5}$');
 create domain latitude as numeric(8, 6) constraint latitude_range check (value between -90 and 90);
 create domain longitude as numeric(9, 6) constraint longitude_range check (value between -180 and 180);
 
@@ -4296,6 +4303,22 @@ begin atomic
 	from subject p;
 end;
 
+-- The party snapshot keeps its existing columns when a fresh schema is loaded too.
+alter table party add column county_fips county_fips references census_county;
+
+create function clear_party_county_on_city_change() returns trigger
+language plpgsql as $$
+begin
+	if old.city is distinct from new.city and old.county_fips = new.county_fips then
+		new.county_fips := null;
+	end if;
+	return new;
+end $$;
+revoke execute on function clear_party_county_on_city_change() from public;
+
+create trigger clear_party_county_on_city_change before update of city on party
+	for each row execute function clear_party_county_on_city_change();
+
 -- The engine's role. A login takes it with "grant engine to <login>"; the owner's own login is not the engine's concern.
 -- It reads everywhere, adds everywhere but app_user, job, merged_party, change, imported_change, imported_deal_history, imported_deal_party, imported_deal_owner, imported_deal_invoiced, imported_deal_board, platform_metric, platform_format and relationship_level, never empties a table, and changes or removes only what the grants below name.
 -- History (document, document_extraction, lease, lease_version, lease_option, critical_date, deal_phase_change, offer, offer_document, offer_claim, post and its text, media and reviews, measurement, social_sign_in, outside_id, change, imported_change, imported_deal_history, imported_deal_party, imported_deal_owner, imported_deal_invoiced, imported_deal_board) is never removed.
@@ -4321,6 +4344,7 @@ do $$ begin
 end $$;
 -- Which metrics and formats a platform offers, and the relationship levels, are schema decisions.
 revoke insert on platform_metric, platform_format, relationship_level, practice_type from engine;
+revoke insert on census_county from engine;
 -- Only the owner adds a user or a job, because every change is signed with one.
 revoke insert on app_user, job from engine;
 revoke insert on lead_source_sender from engine;
