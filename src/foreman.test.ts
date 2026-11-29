@@ -1,5 +1,12 @@
 import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
+import {
+	copyFileSync,
+	mkdirSync,
+	mkdtempDisposableSync,
+	realpathSync,
+	symlinkSync,
+} from "node:fs";
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
@@ -92,7 +99,15 @@ const migrationRange = (config = stagingMigration) => [
 	{ path: configPath(target), text: config },
 ];
 
-function production(replies: Reply[], wait = "0") {
+function production(replies: Reply[], wait = "0", tempDirectory = tmpdir()) {
+	using checkout = mkdtempDisposableSync(
+		join(realpathSync(tempDirectory), "foreman-production-"),
+	);
+	const script = join(checkout.path, "production-check.mts");
+	copyFileSync(
+		new URL("../.foreman/production-check.ts", import.meta.url),
+		script,
+	);
 	const preload = `
 		import { createRequire, syncBuiltinESMExports } from "node:module";
 		const timers = createRequire(process.cwd() + "/test.js")("node:timers/promises");
@@ -121,17 +136,24 @@ function production(replies: Reply[], wait = "0") {
 		});
 	`;
 	const result = spawnSync(
-		process.execPath,
+		"env",
 		[
+			"-i",
+			`PATH=${process.env.PATH ?? ""}`,
+			process.execPath,
+			"--permission",
+			`--allow-fs-read=${checkout.path}`,
 			"--import",
 			`data:text/javascript,${encodeURIComponent(preload)}`,
-			fileURLToPath(
-				new URL("../.foreman/production-check.ts", import.meta.url),
-			),
+			script,
 			target,
 			wait,
 		],
-		{ encoding: "utf8", timeout: 5_000 },
+		{
+			cwd: checkout.path,
+			encoding: "utf8",
+			timeout: 5_000,
+		},
 	);
 	if (result.error) throw result.error;
 	return result;
@@ -141,6 +163,19 @@ function assertForwardOnly(result: ReturnType<typeof production>) {
 	assert.equal(result.status, 3, result.stdout + result.stderr);
 	assert.match(result.stderr, forwardOnly);
 }
+
+test("the isolated production check runs from a symlinked temp directory", () => {
+	using scratch = mkdtempDisposableSync(join(tmpdir(), "foreman-temp-"));
+	const symlink = join(scratch.path, "linked");
+	mkdirSync(join(scratch.path, "actual"));
+	symlinkSync("actual", symlink, "dir");
+	const result = production(
+		[{ path: list, body: deploys(run(target, 1, "success")) }],
+		"0",
+		symlink,
+	);
+	assert.equal(result.status, 0, result.stdout + result.stderr);
+});
 
 test("a stalled final TLS read exits within the wrapper grace", async () => {
 	const server = createServer();
@@ -408,6 +443,10 @@ test("a missing baseline or unreadable config blocks a revert", () => {
 			...baselineAndRange(target),
 			{ path: configPath(target), text: "{ broken" },
 		],
+		[
+			...baselineAndRange(target),
+			{ path: configPath(target), text: '{ "migrations": [/* empty */,] }' },
+		],
 	];
 	for (const replies of cases)
 		assertForwardOnly(
@@ -416,6 +455,44 @@ test("a missing baseline or unreadable config blocks a revert", () => {
 				...replies,
 			]),
 		);
+});
+
+for (const [name, config, expectedExit] of [
+	["malformed migration list", '{"__proto__":{"migrations":{}}}', 3],
+	[
+		"empty migration lists",
+		'{"migrations":[],"env":{"staging":{"migrations":[]}}}',
+		1,
+	],
+	[
+		"migration under __proto__",
+		'{"__proto__":{"migrations":[{"tag":"v1","new_sqlite_classes":["LiveChannel"]}]}}',
+		3,
+	],
+] as const) {
+	test(`a failed deploy with ${name} exits ${expectedExit}`, () => {
+		const result = production([
+			{ path: list, body: deploys(run(target, 2, "failure")) },
+			...migrationRange(config),
+		]);
+		assert.equal(result.status, expectedExit, result.stdout + result.stderr);
+		if (expectedExit === 3) assert.match(result.stderr, forwardOnly);
+		else assert.doesNotMatch(result.stderr, forwardOnly);
+	});
+}
+
+test("JSONC syntax inside migration strings is preserved", () => {
+	const baseline = '{ "migrations": [{ "tag": "v1 // old,]" }] }';
+	const changed = '{ "migrations": [{ "tag": "v1 // new,]" }, /* tagged */] }';
+	assertForwardOnly(
+		production([
+			{ path: list, body: deploys(run(target, 2, "failure")) },
+			successfulDeploys(deploys(run(earlier, 1, "success"))),
+			comparedRange(target),
+			{ path: configPath(earlier), text: baseline },
+			{ path: configPath(target), text: changed },
+		]),
+	);
 });
 
 test("an incomplete commit range blocks a revert", () => {
