@@ -64,6 +64,7 @@ import { invoiceJobs, invoiceUndo } from "./invoice-application.ts";
 import { invoiceEvidence } from "./invoice-evidence.ts";
 import { invoicePayment } from "./invoice-payment.ts";
 import { invoices } from "./invoices.ts";
+import { workflowSaves } from "./knowledge/workflow-routes.ts";
 import { leadChanges } from "./leads/changes.ts";
 import { leadEmailIntake } from "./leads/email-intake.ts";
 import { leads } from "./leads/routes.ts";
@@ -217,6 +218,7 @@ partnerApi.route("/api/engine", dealDocuments);
 partnerApi.route("/api/engine", replyDrafts);
 partnerApi.route("/api/engine", updateReads);
 partnerApi.route("/api/engine", preferenceSaves);
+partnerApi.route("/api/engine", workflowSaves);
 
 const docLinkBodyLimit = bodyLimit({
 	maxSize: 64 * 1024,
