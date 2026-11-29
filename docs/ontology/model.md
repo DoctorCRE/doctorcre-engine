@@ -33,7 +33,7 @@ The signed-in app opens the active definition with `GET /api/engine/ontology/def
 | `home`              | Uses the current Central Monday review week.                                                                  |
 | `national_accounts` | `account_client_id` selects one account. Omit it to count all current national accounts.                      |
 
-Both reads report unavailable when the active definition cannot be read. Existing board and Home calls switch to the shared count in O3.
+Both standalone reads report unavailable when the active definition cannot be read. The signed-in [Monday review](../new-database.md#prospects-and-the-monday-review) includes the same Home-scope metric in `open_deals` for the current Central week. If the definition is unavailable, `open_deals` reports `{ status: "unavailable" }` and the review still returns its items and marks. Reviews for other weeks return only `items`.
 
 `open_deals` counts the records in the current headline for the requested surface. Return the key, revision, surface, normalized scope, Central business day, integer count, and unit `deals`. An empty scope returns zero. For each surface the read reproduces today's headline on the same records. When a read is unavailable, show it as unavailable. [Home Deals tile](../screens/home-inbox.md#deals) · [Deal board](../screens/deals.md#deal-board)
 
