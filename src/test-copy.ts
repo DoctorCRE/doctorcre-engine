@@ -26,9 +26,10 @@ export function copyTest() {
 		const template = process.env.TEST_COPY_SNAPSHOT;
 		assert.ok(template, "Run npm run check");
 		await asAdmin(
-			`create database "${name}" template "${template}"`,
+			`create database "${name}" template "${template}" strategy file_copy`,
 			// Compiling the copy queries costs more than running them on small fixtures.
-			`alter database "${name}" set jit = off`,
+			`alter database "${name}" set jit = off;
+			alter database "${name}" set synchronous_commit = off`,
 		);
 		await db.connect();
 	};

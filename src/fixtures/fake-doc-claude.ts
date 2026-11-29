@@ -141,7 +141,7 @@ if (args.includes("auth")) {
 		doc && input.turn && new URL(doc.url).hostname === "127.0.0.1"
 			? await import("./fake-doc-codex.ts")
 			: undefined;
-	const traced = fixture?.fixtureWorkflow(input.turn);
+	const traced = await fixture?.fixtureWorkflow(input.turn);
 	if (probe) {
 		finished({ ready: true });
 	} else if (fixture && traced) {

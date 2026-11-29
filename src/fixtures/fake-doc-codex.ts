@@ -1,40 +1,37 @@
 #!/usr/bin/env node
 import assert from "node:assert/strict";
 import { appendFileSync, readFileSync } from "node:fs";
-import { request as httpRequest } from "node:http";
-import { request as httpsRequest } from "node:https";
 import { basename, dirname, join } from "node:path";
 import { createInterface } from "node:readline";
 import { URL } from "node:url";
-import { z } from "zod";
 
-const target = z.object({ id: z.uuid() });
-const workflowContext = z.union([
-	target.extend({
-		kind: z.literal("deal"),
-		workflow: z.literal("deal_follow_up"),
-	}),
-	target.extend({
-		kind: z.literal("email"),
-		workflow: z.literal("email_reply"),
-	}),
-	target.extend({
-		kind: z.literal("email"),
-		workflow: z.literal("email_filing"),
-		proposal_id: z.uuid(),
-	}),
-	target.extend({
-		kind: z.literal("reply_draft"),
-		version: z.number().int().positive(),
-	}),
-]);
-const recordContext = target.extend({ kind: z.enum(["deal", "email"]) });
-
-export function fixtureWorkflow(turn?: {
+export async function fixtureWorkflow(turn?: {
 	question: string;
 	context?: unknown;
 }) {
-	if (!turn) return;
+	if (!turn?.context) return;
+	const { z } = await import("zod");
+	const target = z.object({ id: z.uuid() });
+	const workflowContext = z.union([
+		target.extend({
+			kind: z.literal("deal"),
+			workflow: z.literal("deal_follow_up"),
+		}),
+		target.extend({
+			kind: z.literal("email"),
+			workflow: z.literal("email_reply"),
+		}),
+		target.extend({
+			kind: z.literal("email"),
+			workflow: z.literal("email_filing"),
+			proposal_id: z.uuid(),
+		}),
+		target.extend({
+			kind: z.literal("reply_draft"),
+			version: z.number().int().positive(),
+		}),
+	]);
+	const recordContext = target.extend({ kind: z.enum(["deal", "email"]) });
 	const bound = workflowContext.safeParse(turn.context);
 	if (bound.success) return bound.data;
 	const picked = recordContext.safeParse(turn.context).data;
@@ -59,10 +56,7 @@ export function fixtureWorkflow(turn?: {
 			proposal_id: undefined,
 		};
 }
-const source = z.object({ source: z.string() });
-const evidence = z.object({ evidence: source });
-
-function workflowTool(endpoint: string, claim: string) {
+async function workflowTool(endpoint: string, claim: string) {
 	const url = new URL(endpoint);
 	assert.equal(url.hostname, "127.0.0.1");
 	assert.equal(url.pathname, "/api/engine/doc/mcp");
@@ -71,9 +65,10 @@ function workflowTool(endpoint: string, claim: string) {
 	assert.match(credential ?? "", /^[A-Za-z0-9_-]{43}$/);
 	const tls = url.protocol === "https:";
 	assert.ok(tls || url.protocol === "http:");
-	const request = tls ? httpsRequest : httpRequest;
+	const { request } = await (tls ? import("node:https") : import("node:http"));
 	const ca =
 		tls && readFileSync(join(dirname(process.argv[1] ?? "."), "engine-ca.pem"));
+	const { z } = await import("zod");
 	const envelope = z.object({
 		result: z.object({
 			isError: z.literal(false).optional(),
@@ -123,11 +118,14 @@ function workflowTool(endpoint: string, claim: string) {
 }
 
 export async function answerWorkflow(
-	turn: NonNullable<ReturnType<typeof fixtureWorkflow>>,
+	turn: NonNullable<Awaited<ReturnType<typeof fixtureWorkflow>>>,
 	url: string,
 	claim: string,
 ) {
-	const tool = workflowTool(url, claim);
+	const tool = await workflowTool(url, claim);
+	const { z } = await import("zod");
+	const source = z.object({ source: z.string() });
+	const evidence = z.object({ evidence: source });
 	const sources: string[] = [];
 	const knowledge = async (
 		topic: string,
@@ -422,7 +420,7 @@ if (import.meta.main && command === "--version") {
 	}
 
 	const mcp = args.find((arg) => arg.startsWith("mcp_servers"));
-	const traced = fixtureWorkflow(input.turn);
+	const traced = await fixtureWorkflow(input.turn);
 	const loopback = /^mcp_servers\.doc=\{url="https?:\/\/127\.0\.0\.1:/.test(
 		mcp ?? "",
 	);
