@@ -66,6 +66,16 @@ sequenceDiagram
 
 Only a partner request or trusted app context starts a workflow. Source text and notes are plain-text evidence. The existing doors check eligibility, evidence and confirmation. Jobs consume the same shared projection. The checklist suggestion job picks the first eligible unfinished to-do for the current phase. A decided suggestion settles that deal and to-do key. Renaming the to-do or switching workflows or deal kinds leaves the settlement intact. The job skips settled keys when they are visible again. The original proposal wording and decision remain in history. A job may prepare a sourced draft for partner review.
 
+## Draft knowledge from workflow suggestions
+
+`POST /jobs/deals/workflow-suggestions/knowledge-drafts` requires the Studio job identity `workflow_suggestions`. The request requires `idempotency_key`, `kind`, `revision`, `sources`, `scopes`, and `topics`.
+
+Use a [knowledge kind](tables.md#practice-traits-and-knowledge) eligible for job drafts. The request uses the revision, source, and scope fields accepted by `draft_workflow_knowledge`. Include at least one shared source and use stored topic keys. Pass an empty `scopes` array when the draft is general.
+
+The door returns HTTP 201 with `item_id` and `version`. Replaying the same request with the same key returns those values with `replayed: true`. Reusing the key with a changed request returns HTTP 409.
+
+The job stamps the shared draft as `workflow_knowledge_draft`. Partners find it in Knowledge review. Live reads use the revision once a partner approves it and its effective date arrives.
+
 ## Open everything about a market
 
 `everything_about_market(market_id, market_city?, deal_id?)` returns the market, current county and town keys, observations, deals, parties by role, and rents. It takes an exact market ID and optionally the exact `market_city.city` key. Return SQL null for an unknown or inaccessible key. An explicit retired key reads historical deals, verified agents, rents with sealed geography, and dated observation history. It supplies no current town guidance. Keep every list as `[]` when empty. Apply deal, source and revision access before listing or counting rows. Doc uses only sources its authorized claim can cite.
