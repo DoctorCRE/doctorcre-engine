@@ -12,8 +12,10 @@ The drawing uses the coordinator's recommended answers below. The first use is s
 
 The build needs the owner's choice of starting to-dos where the current code has no workflow, the first practice type and stage labels, and the first source material to approve. List those private source keys in the offline import review. Record approved design choices in [Decisions](../decisions.md).
 
-Implementation questions remain open.
+## Implementation answers
 
-- Should reviewed closing locators use a typed source contract? Today the confirming partner reviews the source for the exact property, and SQL checks the closing identity and the recorded listing-agent role.
-- Does a source key that creates no revision need a durable database mapping? The private reconciliation output keeps its original key, locator, and fingerprint.
-- Which job may prepare shared knowledge drafts, and under which task identity? The knowledge job write is blocked until that policy is approved.
+The owner approved all three answers on 2026-11-28.
+
+- The existing deal workflow suggestions job may prepare shared drafts only for partner review. The draft records the separate `workflow_knowledge_draft` identity. A partner must approve it before live use.
+- The confirming partner verifies the exact property. SQL checks the recorded Closed event or the reviewed import key, and checks the listing-agent role. The current proof uses the partner's reviewed locator as evidence text.
+- The database retains the represented, archived, and unresolved keys, their outcomes, and their immutable source fingerprints. The copy verifies them on replay. The input and detailed report stay private.

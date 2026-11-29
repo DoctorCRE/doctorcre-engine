@@ -27,8 +27,10 @@ cross join lateral jsonb_to_recordset(input.document) as entry(
 
 create temporary table knowledge_copy_report on commit drop as
 select i.*, 'knowledge:' || to_jsonb(source_key)::text || ':' as key_prefix,
+	encode(sha256(convert_to(jsonb_build_array(source_locator, source_record)::text, 'UTF8')), 'hex')
+		as source_fingerprint,
 	encode(sha256(convert_to(jsonb_build_array(source_locator, source_record, destinations)::text, 'UTF8')), 'hex')
-		as source_fingerprint
+		as copy_fingerprint
 from pg_temp.knowledge_inventory i;
 
 create temporary table knowledge_copy_target (
@@ -52,9 +54,15 @@ do $$ begin
 		select from pg_temp.knowledge_copy_report i join knowledge_revision r
 			on starts_with(r.import_key, i.key_prefix)
 		where i.disposition <> 'copied'
-			or not starts_with(r.import_key, i.key_prefix || i.source_fingerprint || ':')
+			or not starts_with(r.import_key, i.key_prefix || i.copy_fingerprint || ':')
 	) then
 		raise exception 'Source content changed under a copied knowledge key' using errcode = 'check_violation';
+	end if;
+	if exists (
+		select from pg_temp.knowledge_copy_report i join knowledge_import_reconciliation r using (source_key)
+		where r.source_fingerprint <> i.source_fingerprint
+	) then
+		raise exception 'Source content changed under a reconciled knowledge key' using errcode = 'check_violation';
 	end if;
 end $$;
 
@@ -97,7 +105,7 @@ begin
 					denominator_unit text, age_band text, vendor_party_id uuid, loan_program text, expires_on date
 				)
 			loop
-				destination_key := i.key_prefix || i.source_fingerprint || ':' || to_jsonb(d.child_key)::text;
+				destination_key := i.key_prefix || i.copy_fingerprint || ':' || to_jsonb(d.child_key)::text;
 				historical := coalesce(d.historical, false) or d.kind = 'lesson';
 				select item_id, version into saved_item, saved_version
 				from knowledge_revision where import_key = destination_key;
@@ -163,6 +171,15 @@ begin
 	end loop;
 end $$;
 
+insert into knowledge_import_reconciliation as saved (source_key, source_fingerprint, disposition)
+select source_key, source_fingerprint, disposition from pg_temp.knowledge_copy_report
+where disposition <> 'copied'
+on conflict (source_key) do update set disposition = excluded.disposition
+where saved.disposition <> excluded.disposition;
+
+delete from knowledge_import_reconciliation saved using pg_temp.knowledge_copy_report report
+where saved.source_key = report.source_key and report.disposition = 'copied';
+
 update knowledge_revision r set status = 'reference'
 from pg_temp.knowledge_copy_target t where (r.item_id, r.version) = (t.item_id, t.version)
 	and t.copied and t.historical;
@@ -176,7 +193,9 @@ alter table knowledge_revision_topic enable trigger stamp_change;
 select disposition, count(*)::integer as source_count
 from pg_temp.knowledge_copy_report group by disposition order by disposition;
 
-select i.source_key, i.source_locator, i.source_fingerprint, i.disposition, i.reason,
+select i.source_key, i.source_locator,
+	case when i.disposition = 'copied' then i.copy_fingerprint else i.source_fingerprint end as source_fingerprint,
+	i.disposition, i.reason,
 	t.child_key, coalesce(t.item_id, i.represented_item_id) as item_id,
 	coalesce(t.version, i.represented_version) as version, coalesce(t.copied, false) as copied
 from pg_temp.knowledge_copy_report i left join pg_temp.knowledge_copy_target t using (source_key)

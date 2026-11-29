@@ -77,6 +77,7 @@ viewpoints:
     desc: Sourced knowledge, revisions, and applicability.
     distance: 0
     tables:
+      - next.knowledge_import_reconciliation
       - next.knowledge_item
       - next.knowledge_revision
       - next.knowledge_revision_topic
