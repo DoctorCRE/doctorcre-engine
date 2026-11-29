@@ -20,7 +20,13 @@ before(async () => {
 		drop table next.deal_todo_progress, next.playbook_completion, next.playbook_override,
 			next.property_market_city, next.deal_town_history, next.deal_town_history_agent cascade;
 		drop function next.review_vendor_practice_type(uuid, text, text, text);
-		drop function next.knowledge_partner(), next.knowledge_business_day() cascade;
+		drop function next.knowledge_partner(), next.knowledge_business_day(),
+			next.knowledge_deal_geography_matches(uuid, uuid, text) cascade;
+		create constraint trigger deal_plan_date_workflow_todo after update of kind, reason on next.deal
+			for each row when (old.kind is distinct from new.kind or old.reason is distinct from new.reason)
+			execute function next.check_deal_plan_todo();
+		create constraint trigger deal_plan_date_workflow_todo after insert or update on next.deal_plan_date
+			for each row execute function next.check_deal_plan_todo();
 		drop trigger merge_knowledge_client on next.party_role;
 		drop trigger merge_vendor_practice_type on next.vendor_vertical;
 		alter table next.party_role drop column practice_stage;

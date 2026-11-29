@@ -663,12 +663,16 @@ return market_town_current(saved.market_id, saved.city)
 	);
 
 create function knowledge_deal_geography_matches(wanted_deal uuid, wanted_market uuid, wanted_city text)
-returns boolean language sql stable
-begin atomic
+returns boolean language sql stable as $$
 	select wanted_market is null or exists (
 		select from deal d join deal_open_name state on state.deal_id = d.id
+		left join lateral (select p.phase, p.happened_at from next_partner.deal_phase_change p
+			where p.deal_id = d.id order by p.happened_at desc limit 1) latest on true
+		left join imported_deal_board imported on imported.deal_id = d.id
+			and imported.phase is not null and imported.phase_at is not distinct from latest.happened_at
 		where d.id = wanted_deal and case
-			when state.name_key is null and exists (
+			when state.name_key is null and coalesce(imported.phase, latest.phase) is distinct from 'dead'
+				and imported.outcome is distinct from 'lost' and exists (
 				select from deal_town_history h where h.deal_id = d.id
 			) then exists (
 				select from deal_town_history h where h.deal_id = d.id and h.market_id = wanted_market
@@ -677,7 +681,7 @@ begin atomic
 			)
 			else d.market_id = wanted_market and (wanted_city is null or state.name_key is not null
 				and market_town_current(wanted_market, wanted_city)
-				and case when d.market_city is not null then d.market_city = wanted_city
+				and case when market_town_current(d.market_id, d.market_city) then d.market_city = wanted_city
 					else exists (select from deal_property p where p.deal_id = d.id)
 						and not exists (
 							select from deal_property p where p.deal_id = d.id and not exists (
@@ -688,7 +692,7 @@ begin atomic
 				end)
 		end
 	);
-end;
+$$;
 
 create function check_knowledge_scope_approval(wanted_item uuid, wanted_version integer, metric text, item_kind text)
 returns void language plpgsql as $$
@@ -1034,6 +1038,23 @@ end $$;
 create trigger merge_vendor_practice_type before delete on vendor_vertical
 	for each row execute function merge_vendor_practice_type();
 
+create function workflow_for_deal(wanted_deal uuid) returns setof workflow
+language sql stable
+begin atomic
+	select w.* from deal d
+	cross join lateral (select case
+		when d.renews_lease_id is not null then 'lease'
+		when d.kind in ('lease', 'purchase') then d.kind
+		when d.kind is null and d.reason in ('start_up', 'relocation', 'expansion', 'additional_office') then 'lease'
+		else 'other' end as kind) selected
+	join workflow w on w.deal_kind = selected.kind and w.selector = case
+		when d.renews_lease_id is not null then 'renewal'
+		when selected.kind = 'other' then 'fallback'
+		else 'standard' end
+	where d.id = wanted_deal and (knowledge_partner() is not null
+		or current_setting('engine.job', true) in ('workflow_suggestions', 'attention_alerts'));
+end;
+
 create function workflow_steps_for_deal(wanted_deal uuid)
 returns table (workflow_id uuid, version integer, selector text, template_state text,
 	phase text, "position" integer, todo_key text, label text)
@@ -1043,21 +1064,12 @@ begin atomic
 		select d.id, w.id as workflow_id, w.selector, client.party_id as client_id,
 			pt.slug as practice_type, role.practice_stage
 		from deal d
+		cross join lateral workflow_for_deal(d.id) w
 		left join deal_party client on client.deal_id = d.id and client.role = 'client'
 		left join party_role role on role.party_id = client.party_id and role.role = 'client'
 		left join client_vertical cv on cv.party_id = client.party_id
 		left join practice_type pt on pt.label = cv.vertical
-		cross join lateral (select case
-			when d.renews_lease_id is not null then 'lease'
-			when d.kind in ('lease', 'purchase') then d.kind
-			when d.kind is null and d.reason in ('start_up', 'relocation', 'expansion', 'additional_office') then 'lease'
-			else 'other' end as kind) selected
-		join workflow w on w.deal_kind = selected.kind and w.selector = case
-			when d.renews_lease_id is not null then 'renewal'
-			when selected.kind = 'other' then 'fallback'
-			else 'standard' end
-		where d.id = wanted_deal and (knowledge_partner() is not null
-			or current_setting('engine.job', true) = 'workflow_suggestions')
+		where d.id = wanted_deal
 	)
 	select s.workflow_id, r.version, s.selector,
 		case when s.selector = 'fallback' then 'deal_type_unknown' else 'current' end,
@@ -1073,6 +1085,72 @@ begin atomic
 	order by array_position(array['pending', 'research', 'site_selection', 'negotiation', 'legal',
 		'due_diligence', 'closing', 'closed'], p.phase), p.position;
 end;
+
+create function workflow_plan_for_deal(wanted_deal uuid) returns jsonb
+language sql stable security definer
+begin atomic
+	select jsonb_build_object(
+		'id', w.id, 'version', r.version, 'selector', w.selector, 'deal_kind', w.deal_kind,
+		'state', case when r.version is not null then 'current'
+			when exists (select from knowledge_revision past where past.item_id = w.id
+				and past.status in ('approved', 'retired') and past.effective_on <= knowledge_business_day())
+			then 'unavailable' else 'approval_pending' end,
+		'steps', (select coalesce(jsonb_agg(jsonb_build_object(
+			'todo_key', s.todo_key, 'phase', s.phase, 'position', s.position, 'label', s.label,
+			'notes', case when knowledge_partner() is not null then step.notes end,
+			'skipped', p.skip_reason is not null,
+			'skip_reason', case when knowledge_partner() is not null then p.skip_reason end,
+			'finished_on', (p.completed_at at time zone 'America/Chicago')::date,
+			'settled', coalesce(p.settled, false))
+			order by array_position(array['pending', 'research', 'site_selection', 'negotiation', 'legal',
+				'due_diligence', 'closing', 'closed'], s.phase), s.position), '[]')
+		from workflow_steps_for_deal(wanted_deal) s
+		join playbook_step step on (step.workflow_id, step.version, step.todo_key) =
+			(s.workflow_id, s.version, s.todo_key)
+		left join deal_todo_progress p on (p.deal_id, p.todo_key) = (wanted_deal, s.todo_key))
+	)
+	from workflow_for_deal(wanted_deal) w left join lateral current_knowledge_revision(w.id) r on true;
+end;
+
+create function workflow_calendar_active() returns boolean
+language sql stable security definer
+begin atomic
+	select exists (select from workflow w join knowledge_revision r on r.item_id = w.id
+		where r.status in ('approved', 'retired') and r.effective_on <= knowledge_business_day());
+end;
+
+-- Keep the original date guard only while Plan is still using the old checklist.
+drop trigger deal_plan_date_workflow_todo on deal;
+drop trigger deal_plan_date_workflow_todo on deal_plan_date;
+create constraint trigger deal_plan_date_workflow_todo after update of kind, reason on deal
+	for each row when ((old.kind, old.reason) is distinct from (new.kind, new.reason)
+		and not workflow_calendar_active()) execute function check_deal_plan_todo();
+create constraint trigger deal_plan_date_workflow_todo after insert or update on deal_plan_date
+	for each row when (not workflow_calendar_active()) execute function check_deal_plan_todo();
+
+create or replace function write_deal_plan_date(for_deal uuid, plan_todo text, end_on date) returns void
+language plpgsql security definer as $$
+declare
+	active boolean;
+begin
+	perform from deal where id = for_deal for update;
+	active := workflow_calendar_active();
+	if plan_todo is null then
+		update deal_plan_date as d set target_on = null
+		where deal_id = for_deal and target_on is not null and (not active or exists (
+			select from workflow_steps_for_deal(for_deal) s where s.todo_key = d.todo));
+	else
+		if active and not exists (
+			select from workflow_steps_for_deal(for_deal) s where s.todo_key = plan_todo
+		) then
+			raise exception 'A plan date belongs to a to-do in the current approved workflow'
+				using errcode = 'check_violation', constraint = 'deal_plan_date_workflow_todo';
+		end if;
+		insert into deal_plan_date (deal_id, todo, target_on) values (for_deal, plan_todo, end_on)
+		on conflict (deal_id, todo) do update set target_on = excluded.target_on
+		where deal_plan_date.target_on is distinct from excluded.target_on;
+	end if;
+end $$;
 
 create function lock_county_markets(markets uuid[]) returns void language plpgsql as $$
 begin
@@ -1500,7 +1578,9 @@ begin
 		'reopen_deal_todo(uuid,text)'::regprocedure, 'write_deal_todo_skip(uuid,text,text)'::regprocedure,
 		'settle_workflow_proposal()'::regprocedure, 'guard_playbook_override()'::regprocedure,
 		'merge_playbook_overrides(uuid,uuid)'::regprocedure, 'workflow_todo_suppressed(uuid,text)'::regprocedure,
-		'workflow_steps_for_deal(uuid)'::regprocedure] loop
+		'workflow_steps_for_deal(uuid)'::regprocedure, 'workflow_for_deal(uuid)'::regprocedure,
+		'workflow_plan_for_deal(uuid)'::regprocedure, 'workflow_calendar_active()'::regprocedure,
+		'write_deal_plan_date(uuid,text,date)'::regprocedure] loop
 		execute format('alter function %s set search_path = pg_catalog, %I, pg_temp', routine, current_schema());
 		execute format('revoke execute on function %s from public', routine);
 	end loop;
@@ -1527,7 +1607,9 @@ grant execute on function decide_knowledge_revision(uuid,integer,text,text,date,
 grant execute on function review_vendor_practice_type(uuid,text,text,text) to engine;
 grant execute on function complete_deal_todo(uuid,uuid,integer,text), reopen_deal_todo(uuid,text),
 	write_deal_todo_skip(uuid,text,text), workflow_todo_suppressed(uuid,text) to engine;
-grant execute on function workflow_steps_for_deal(uuid) to engine, engine_reader;
+grant execute on function workflow_steps_for_deal(uuid), workflow_plan_for_deal(uuid) to engine, engine_reader;
+grant execute on function workflow_calendar_active() to engine;
+grant execute on function knowledge_deal_geography_matches(uuid,uuid,text) to engine, engine_reader;
 
 alter table typical_length add foreign key (todo) references todo(key);
 alter table deal_plan_date add foreign key (todo) references todo(key) deferrable initially deferred;
