@@ -184,4 +184,10 @@ do $$ begin
 	end if;
 end $$;
 
+do $$ begin
+	if to_regprocedure('next.protect_knowledge_history()') is not null then
+		perform next.protect_knowledge_history();
+	end if;
+end $$;
+
 commit;

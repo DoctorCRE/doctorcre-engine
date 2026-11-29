@@ -48,6 +48,7 @@ viewpoints:
       - next.market
       - next.market_city
       - next.market_county
+      - next.property_market_city
       - next.party_territory
       - next.party_territory_review
       - next.territory
@@ -65,6 +66,8 @@ viewpoints:
       - next.deal_party
       - next.deal_phase_change
       - next.deal_plan_date
+      - next.deal_town_history
+      - next.deal_town_history_agent
       - next.deal_reason
       - next.phase
       - next.stage

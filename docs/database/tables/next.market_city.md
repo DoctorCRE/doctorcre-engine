@@ -2,15 +2,16 @@
 
 ## Columns
 
-| Name                | Type                     | Default | Nullable | Children | Parents                           | Comment |
-| ------------------- | ------------------------ | ------- | -------- | -------- | --------------------------------- | ------- |
-| changed_at          | timestamp with time zone |         | false    |          |                                   |         |
-| changed_by_job      | text                     |         | true     |          | [next.job](next.job.md)           |         |
-| changed_by_user_id  | uuid                     |         | true     |          | [next.app_user](next.app_user.md) |         |
-| changed_for_user_id | uuid                     |         | true     |          | [next.app_user](next.app_user.md) |         |
-| city                | text                     |         | false    |          |                                   |         |
-| created_at          | timestamp with time zone | now()   | false    |          |                                   |         |
-| market_id           | uuid                     |         | false    |          | [next.market](next.market.md)     |         |
+| Name                | Type                     | Default | Nullable | Children                                                                                                                                                                                | Parents                           | Comment |
+| ------------------- | ------------------------ | ------- | -------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------- | ------- |
+| changed_at          | timestamp with time zone |         | false    |                                                                                                                                                                                         |                                   |         |
+| changed_by_job      | text                     |         | true     |                                                                                                                                                                                         | [next.job](next.job.md)           |         |
+| changed_by_user_id  | uuid                     |         | true     |                                                                                                                                                                                         | [next.app_user](next.app_user.md) |         |
+| changed_for_user_id | uuid                     |         | true     |                                                                                                                                                                                         | [next.app_user](next.app_user.md) |         |
+| city                | text                     |         | false    | [next.deal](next.deal.md) [next.deal_town_history](next.deal_town_history.md) [next.knowledge_scope](next.knowledge_scope.md) [next.property_market_city](next.property_market_city.md) |                                   |         |
+| created_at          | timestamp with time zone | now()   | false    |                                                                                                                                                                                         |                                   |         |
+| market_id           | uuid                     |         | false    | [next.deal](next.deal.md) [next.deal_town_history](next.deal_town_history.md) [next.knowledge_scope](next.knowledge_scope.md) [next.property_market_city](next.property_market_city.md) | [next.market](next.market.md)     |         |
+| retired_on          | date                     |         | true     |                                                                                                                                                                                         |                                   |         |
 
 ## Viewpoints
 
@@ -33,6 +34,7 @@
 | market_city_market_id_fkey             | FOREIGN KEY | FOREIGN KEY (market_id) REFERENCES market(id)                                                                                        |
 | market_city_market_id_not_null         | n           | NOT NULL market_id                                                                                                                   |
 | market_city_pkey                       | PRIMARY KEY | PRIMARY KEY (market_id, city)                                                                                                        |
+| market_city_retired_on_check           | CHECK       | CHECK (isfinite(retired_on))                                                                                                         |
 
 ## Indexes
 
@@ -43,10 +45,11 @@
 
 ## Triggers
 
-| Name          | Definition                                                                                                                                         |
-| ------------- | -------------------------------------------------------------------------------------------------------------------------------------------------- |
-| record_change | CREATE TRIGGER record_change AFTER INSERT OR DELETE OR UPDATE ON next.market_city FOR EACH ROW EXECUTE FUNCTION record_change('market_id', 'city') |
-| stamp_change  | CREATE TRIGGER stamp_change BEFORE INSERT OR UPDATE ON next.market_city FOR EACH ROW EXECUTE FUNCTION stamp_change()                               |
+| Name                 | Definition                                                                                                                                         |
+| -------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------- |
+| lock_county_mutation | CREATE TRIGGER lock_county_mutation BEFORE UPDATE OF retired_on ON next.market_city FOR EACH ROW EXECUTE FUNCTION lock_county_mutation()           |
+| record_change        | CREATE TRIGGER record_change AFTER INSERT OR DELETE OR UPDATE ON next.market_city FOR EACH ROW EXECUTE FUNCTION record_change('market_id', 'city') |
+| stamp_change         | CREATE TRIGGER stamp_change BEFORE INSERT OR UPDATE ON next.market_city FOR EACH ROW EXECUTE FUNCTION stamp_change()                               |
 
 ---
 

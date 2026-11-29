@@ -771,3 +771,321 @@ test("a shared revision supported only by one mailbox is omitted from the other 
 			await teammate.end();
 		}
 	}));
+
+test("market observations keep measured vacancy and refuse invalid scope, unit, and denominator", () =>
+	asPartner(async (actor) => {
+		await actor.query(`
+			insert into market (id, name) values ('${id(50)}', 'Example Metro');
+			insert into market_county (market_id, county_fips) values ('${id(50)}', '01001');
+			insert into market_city (market_id, city) values ('${id(50)}', 'Example Town');
+		`);
+		const item = await createItem(actor, "market_observation");
+		const metric = `insert into knowledge_revision (item_id, title, measure, unit, amount, denominator, denominator_unit)
+			values ($1, 'Example vacancy', 'vacant_area', $2, 2000, $3, 'square_feet')`;
+		await assert.rejects(actor.query(metric, [item, "square_feet", 0]), {
+			code: "23514",
+		});
+		await assert.rejects(actor.query(metric, [item, "usd", 10000]), {
+			code: "23514",
+		});
+		await actor.query(metric, [item, "square_feet", 10000]);
+		await actor.query(
+			`insert into knowledge_revision_topic values ($1, 1, 'deal_follow_up')`,
+			[item],
+		);
+		await actor.query(
+			`insert into knowledge_source (item_id, version, locator, observed_on)
+			values ($1, 1, 'Example market survey', ${CHECKED})`,
+			[item],
+		);
+
+		const approve = async () => {
+			await actor.query("begin");
+			try {
+				await decide(actor, item, 1, "draft", "proposed");
+				await decide(actor, item, 1, "proposed", "approved", CHECKED);
+				await actor.query("commit");
+			} catch (error) {
+				await actor.query("rollback");
+				throw error;
+			}
+		};
+		await assert.rejects(approve(), { code: "23514" });
+		await actor.query(
+			`insert into knowledge_scope (item_id, version, practice_stage)
+			values ($1, 1, 'starting')`,
+			[item],
+		);
+		await assert.rejects(approve(), { code: "23514" });
+		await actor.query("delete from knowledge_scope where item_id = $1", [item]);
+		await actor.query(
+			`insert into knowledge_scope (item_id, version, market_id, market_city)
+			values ($1, 1, $2, 'Example Town')`,
+			[item, id(50)],
+		);
+		await approve();
+		const { rows } = await actor.query(
+			`select amount / denominator = 0.2 as vacancy
+			from current_knowledge_revision($1, ${CHECKED})`,
+			[item],
+		);
+		assert.deepEqual(rows, [{ vacancy: true }]);
+		await assert.rejects(
+			actor.query("delete from market_county where market_id = $1", [id(50)]),
+			{ code: "23514" },
+		);
+	}));
+
+test("town verification follows current property geography while reviewed closing evidence stays sealed", () =>
+	asPartner(async (actor) => {
+		const market = id(51);
+		const property = id(52);
+		const deal = id(53);
+		const original = id(54);
+		const survivor = id(55);
+		await actor.query(`
+			insert into market (id, name) values ('${market}', 'Example Closing Metro');
+			insert into market_city (market_id, city) values ('${market}', 'Example Closing Town');
+			insert into market_county (market_id, county_fips) values ('${market}', '01001');
+			insert into property (id, address, county_fips) values ('${property}', 'Example Building', '01001');
+			insert into deal (id, name, kind, market_id, owner_user_id)
+			values ('${deal}', 'Example Closing', 'lease', '${market}', '${JOE}');
+			insert into party (id, kind, name) values
+				('${original}', 'person', 'Example Original Agent'), ('${survivor}', 'person', 'Example Surviving Agent');
+			insert into deal_party (deal_id, party_id, role) values
+				('${deal}', '${original}', 'listing_agent'), ('${deal}', '${survivor}', 'listing_agent');
+			insert into deal_phase_change (deal_id, happened_at, phase) values
+				('${deal}', '2000-01-01T12:00:00Z', 'research'), ('${deal}', '2000-01-02T12:00:00Z', 'closed');
+		`);
+		const town = `insert into property_market_city (property_id, market_id, city, source_locator, observed_on,
+			last_checked_on, confirmed_address, confirmed_county_fips)
+			values ($1, $2, 'Example Closing Town', 'Example Review', ${CHECKED}, ${CHECKED}, $3, '01001')`;
+		await assert.rejects(
+			actor.query(town, [property, market, "Wrong Building"]),
+			{ code: "23514" },
+		);
+		await actor.query(town, [property, market, "Example Building"]);
+		const confirm = `select confirm_deal_town($1, $2, $3, 'Example Closing Town', '01001', ${TOMORROW},
+			$4, null, 'Example Reviewed Closing', $5, $6) as id`;
+		const agents = JSON.stringify([
+			{
+				party_id: original,
+				evidence_locators: ["Example Loc A", "Example Loc B"],
+			},
+			{
+				party_id: survivor,
+				evidence_locators: ["Example Loc B", "Example Loc C"],
+			},
+		]);
+		const closeAt = "2000-01-02T12:00:00Z";
+		await assert.rejects(
+			actor.query(confirm, [
+				deal,
+				property,
+				market,
+				"2000-01-01T12:00:00Z",
+				null,
+				agents,
+			]),
+			{ code: "23514" },
+		);
+		await assert.rejects(
+			actor.query(confirm, [
+				deal,
+				property,
+				market,
+				closeAt,
+				null,
+				JSON.stringify([{ party_id: JOE, evidence_locators: ["Example Loc"] }]),
+			]),
+			{ code: "23514" },
+		);
+		const result = await actor.query<{ id: string }>(confirm, [
+			deal,
+			property,
+			market,
+			closeAt,
+			null,
+			agents,
+		]);
+		const history = result.rows[0]?.id;
+		assert.ok(history);
+		await assert.rejects(
+			actor.query(
+				"update deal_town_history set evidence_locator = 'Replacement' where id = $1",
+				[history],
+			),
+			{ code: "42501" },
+		);
+		await actor.query(
+			"update property set address = 'Example Corrected Building' where id = $1",
+			[property],
+		);
+		assert.deepEqual(
+			(
+				await actor.query(
+					"select property_town_current(t) as current from property_market_city t where property_id = $1",
+					[property],
+				)
+			).rows,
+			[{ current: false }],
+		);
+		await actor.query(
+			"update market_city set retired_on = knowledge_business_day() where market_id = $1",
+			[market],
+		);
+		await actor.query(
+			"insert into deal_phase_change (deal_id, happened_at, phase) values ($1, '2000-01-03T12:00:00Z', 'research')",
+			[deal],
+		);
+		await actor.query("select merge_party($1, $2)", [original, survivor]);
+		assert.deepEqual(
+			(
+				await actor.query(
+					"select party_id, evidence_locators from deal_town_history_agent where history_id = $1",
+					[history],
+				)
+			).rows,
+			[
+				{
+					party_id: survivor,
+					evidence_locators: [
+						"Example Loc A",
+						"Example Loc B",
+						"Example Loc C",
+					],
+				},
+			],
+		);
+		assert.equal(
+			(
+				await db.query(
+					`select from change where table_name = 'deal_town_history_agent' and action = 'delete'
+				and merge_of = $1 and coalesced_into = jsonb_build_object('history_id', $2::uuid, 'party_id', $3::uuid)`,
+					[original, history, survivor],
+				)
+			).rowCount,
+			1,
+		);
+		await actor.query(confirm, [
+			deal,
+			property,
+			market,
+			closeAt,
+			history,
+			"[]",
+		]);
+		await assert.rejects(
+			actor.query(confirm, [deal, property, market, closeAt, history, "[]"]),
+			{ code: "23505" },
+		);
+		assert.equal(
+			(
+				await actor.query("select from deal_town_history where deal_id = $1", [
+					deal,
+				])
+			).rowCount,
+			2,
+		);
+	}));
+
+test("a future observation cannot become effective after concurrent removal of the last county", () =>
+	asPartner(async (actor) => {
+		const market = id(56);
+		await actor.query(`
+			insert into market (id, name) values ('${market}', 'Example Future Metro');
+			insert into market_county (market_id, county_fips) values ('${market}', '01001');
+		`);
+		const item = await createItem(actor, "market_observation");
+		await actor.query(
+			"insert into knowledge_revision (item_id, title, measure, unit, amount) values ($1, 'Example population', 'population', 'people', 0)",
+			[item],
+		);
+		await actor.query(
+			"insert into knowledge_scope (item_id, version, market_id) values ($1, 1, $2)",
+			[item, market],
+		);
+		await actor.query(
+			"insert into knowledge_source (item_id, version, locator, observed_on) values ($1, 1, 'Example Publication', date '2000-01-01')",
+			[item],
+		);
+		await actor.query(
+			"insert into knowledge_revision_topic (item_id, version, topic) values ($1, 1, 'deal_follow_up')",
+			[item],
+		);
+		await decide(actor, item, 1, "draft", "proposed");
+		const countyEditor = await as(DELL, "engine");
+		try {
+			await countyEditor.query("begin");
+			await countyEditor.query(
+				"delete from market_county where market_id = $1",
+				[market],
+			);
+			const approval = assert.rejects(
+				decide(
+					actor,
+					item,
+					1,
+					"proposed",
+					"approved",
+					"knowledge_business_day() + 1",
+				),
+				{ code: "23514" },
+			);
+			await countyEditor.query("commit");
+			await approval;
+		} finally {
+			await countyEditor.end();
+		}
+		assert.deepEqual(
+			await current(actor, item, "knowledge_business_day() + 1"),
+			[],
+		);
+	}));
+
+test("a sealed lender term follows its named program through a vendor merge", () =>
+	asPartner(async (actor) => {
+		const duplicate = id(57);
+		const survivor = id(58);
+		await actor.query(`
+			insert into party (id, kind, name) values
+				('${duplicate}', 'company', 'Example Lender Before Merge'), ('${survivor}', 'company', 'Example Lender After Merge');
+			insert into party_role (party_id, role) values ('${duplicate}', 'vendor'), ('${survivor}', 'vendor');
+			insert into vendor_loan_program (party_id, loan_program) values
+				('${duplicate}', 'Example Program'), ('${survivor}', 'Example Program');
+		`);
+		const item = await createItem(actor, "lender_term", JOE);
+		const term = `insert into knowledge_revision (item_id, title, measure, unit, amount, vendor_party_id, loan_program)
+			values ($1, 'Example loan ceiling', 'loan_amount', 'usd', 100000, $2, $3)`;
+		await assert.rejects(
+			actor.query(term, [item, duplicate, "Unknown Program"]),
+			{ code: "23503" },
+		);
+		await actor.query(term, [item, duplicate, "Example Program"]);
+		await actor.query(
+			`insert into knowledge_revision_topic values ($1, 1, 'deal_follow_up')`,
+			[item],
+		);
+		await actor.query(
+			`insert into knowledge_source (item_id, version, locator)
+			values ($1, 1, 'Example Lender Sheet')`,
+			[item],
+		);
+		await decide(actor, item, 1, "draft", "proposed");
+		await decide(actor, item, 1, "proposed", "approved", CHECKED);
+		const teammate = await as(DELL, "engine");
+		try {
+			await teammate.query("select merge_party($1, $2)", [duplicate, survivor]);
+		} finally {
+			await teammate.end();
+		}
+		assert.deepEqual(
+			(
+				await actor.query(
+					"select vendor_party_id, loan_program from current_knowledge_revision($1)",
+					[item],
+				)
+			).rows,
+			[{ vendor_party_id: survivor, loan_program: "Example Program" }],
+		);
+	}));

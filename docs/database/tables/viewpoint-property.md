@@ -80,15 +80,15 @@ flowchart LR
   center --- n1
   n2["Deal property"]
   center --- n2
-  n3["Home and calendar (area)"]
+  n3["Deals (area)"]
   center --- n3
-  n4["Leases (area)"]
+  n4["Home and calendar (area)"]
   center --- n4
-  n5["Offers (area)"]
+  n5["Leases (area)"]
   center --- n5
-  n6["Suite"]
+  n6["Offers (area)"]
   center --- n6
-  n7["Tours (area)"]
+  n7["Suite"]
   center --- n7
 ```
 
@@ -101,8 +101,12 @@ config:
 ---
 flowchart LR
   center["Property"]
-  n0["Users and jobs (area)"]
+  n0["Tours (area)"]
   center --- n0
+  n1["Users and jobs (area)"]
+  center --- n1
+  n2["Vendors and territories (area)"]
+  center --- n2
 ```
 
 ### Space need
@@ -160,6 +164,7 @@ flowchart LR
 | [deal_property](next.deal_property.md) (`deal_id`)                       | [deal](next.deal.md) (`id`)                                       |
 | [deal_property](next.deal_property.md) (`changed_by_job`)                | [job](next.job.md) (`slug`)                                       |
 | [deal_property](next.deal_property.md) (`property_id`)                   | [property](next.property.md) (`id`)                               |
+| [deal_town_history](next.deal_town_history.md) (`property_id`)           | [property](next.property.md) (`id`)                               |
 | [home_update](next.home_update.md) (`property_id`)                       | [property](next.property.md) (`id`)                               |
 | [lease](next.lease.md) (`deal_id`, `property_id`)                        | [deal_property](next.deal_property.md) (`deal_id`, `property_id`) |
 | [lease](next.lease.md) (`property_id`)                                   | [property](next.property.md) (`id`)                               |
@@ -174,6 +179,7 @@ flowchart LR
 | [property](next.property.md) (`changed_by_user_id`)                      | [app_user](next.app_user.md) (`id`)                               |
 | [property](next.property.md) (`changed_for_user_id`)                     | [app_user](next.app_user.md) (`id`)                               |
 | [property](next.property.md) (`changed_by_job`)                          | [job](next.job.md) (`slug`)                                       |
+| [property_market_city](next.property_market_city.md) (`property_id`)     | [property](next.property.md) (`id`)                               |
 | [proposal](next.proposal.md) (`property_id`)                             | [property](next.property.md) (`id`)                               |
 | [space_need](next.space_need.md) (`changed_by_user_id`)                  | [app_user](next.app_user.md) (`id`)                               |
 | [space_need](next.space_need.md) (`changed_for_user_id`)                 | [app_user](next.app_user.md) (`id`)                               |
@@ -191,7 +197,7 @@ flowchart LR
 
 Numbers count foreign keys between the two areas.
 
-[Activity](viewpoint-activity.md) (2) · [Deals](viewpoint-deals.md) (2) · [Home and calendar](viewpoint-home-calendar.md) (1) · [Leases](viewpoint-leases.md) (3) · [Marketing posts](viewpoint-marketing-posts.md) (1) · [Marketing review](viewpoint-marketing-review.md) (1) · [Offers](viewpoint-offers.md) (2) · [People](viewpoint-people.md) (1) · [Relationships](viewpoint-relationships.md) (1) · [Tours](viewpoint-tours.md) (1) · [Users and jobs](viewpoint-users-jobs.md) (18) · [Vendors and territories](viewpoint-vendors-territories.md) (1)
+[Activity](viewpoint-activity.md) (2) · [Deals](viewpoint-deals.md) (3) · [Home and calendar](viewpoint-home-calendar.md) (1) · [Leases](viewpoint-leases.md) (3) · [Marketing posts](viewpoint-marketing-posts.md) (1) · [Marketing review](viewpoint-marketing-review.md) (1) · [Offers](viewpoint-offers.md) (2) · [People](viewpoint-people.md) (1) · [Relationships](viewpoint-relationships.md) (1) · [Tours](viewpoint-tours.md) (1) · [Users and jobs](viewpoint-users-jobs.md) (18) · [Vendors and territories](viewpoint-vendors-territories.md) (2)
 
 ## Tables
 

@@ -4963,6 +4963,63 @@ grant select on next_partner.activity, next_partner.next_step, next_partner.deal
 grant select on next_partner.home_update to engine;
 
 -- Knowledge store. Keep this section in step with add-knowledge-store.sql.
+alter table market_city add column retired_on date check (isfinite(retired_on));
+grant update (retired_on) on market_city to engine;
+alter table deal add column market_city text,
+	add foreign key (market_id, market_city) references market_city (market_id, city),
+	add check (market_city is null or market_id is not null);
+grant update (market_city) on deal to engine;
+
+create table property_market_city (
+	property_id uuid not null references property,
+	market_id uuid not null,
+	city text not null,
+	source_locator text not null check (source_locator ~ '\S'),
+	observed_on date not null check (isfinite(observed_on)),
+	last_checked_on date not null check (isfinite(last_checked_on)),
+	confirmed_address text not null check (confirmed_address ~ '\S'),
+	confirmed_county_fips county_fips not null,
+	primary key (property_id, market_id),
+	foreign key (market_id, city) references market_city (market_id, city),
+	check (observed_on <= last_checked_on)
+);
+
+create table deal_town_history (
+	id uuid primary key default gen_random_uuid(),
+	deal_id uuid not null references deal,
+	property_id uuid not null references property,
+	market_id uuid not null,
+	city text not null,
+	confirmed_county_fips county_fips not null,
+	closed_on date not null check (isfinite(closed_on)),
+	close_phase_at timestamptz,
+	import_key text check (import_key ~ '\S'),
+	evidence_locator text not null check (evidence_locator ~ '\S'),
+	confirmed_by_user_id uuid not null,
+	confirmer_is_partner boolean generated always as (true) stored,
+	confirmed_at timestamptz not null default statement_timestamp(),
+	supersedes_id uuid unique references deal_town_history,
+	foreign key (confirmed_by_user_id, confirmer_is_partner) references app_user (id, is_account_partner),
+	foreign key (market_id, city) references market_city (market_id, city),
+	foreign key (deal_id, close_phase_at) references deal_phase_change (deal_id, happened_at),
+	check (num_nonnulls(close_phase_at, import_key) = 1)
+);
+create unique index deal_town_history_original on deal_town_history
+	(deal_id, property_id, close_phase_at, import_key) nulls not distinct where supersedes_id is null;
+
+create function valid_evidence_locators(locators text[]) returns boolean
+language sql immutable
+return cardinality(locators) > 0 and not exists (
+	select from unnest(locators) locator where locator is null or locator !~ '\S'
+);
+
+create table deal_town_history_agent (
+	history_id uuid not null references deal_town_history,
+	party_id uuid not null references party,
+	evidence_locators text[] not null check (valid_evidence_locators(evidence_locators)),
+	primary key (history_id, party_id)
+);
+
 create table knowledge_item (
 	id uuid primary key default gen_random_uuid(),
 	kind text not null check (kind in ('workflow', 'playbook', 'rule_of_thumb', 'market_observation',
@@ -4986,6 +5043,17 @@ create table knowledge_revision (
 	approved_at timestamptz check (isfinite(approved_at)),
 	approver_is_partner boolean generated always as (true) stored,
 	import_key text unique check (import_key ~ '\S'),
+	measure text,
+	unit text,
+	amount numeric,
+	upper_amount numeric,
+	denominator numeric,
+	denominator_unit text,
+	age_band text,
+	vendor_party_id uuid,
+	loan_program text,
+	expires_on date check (isfinite(expires_on)),
+	foreign key (vendor_party_id, loan_program) references vendor_loan_program match full on update cascade,
 	primary key (item_id, version),
 	foreign key (approved_by_user_id, approver_is_partner) references app_user (id, is_account_partner),
 	check (case when status in ('approved', 'retired') then
@@ -5035,6 +5103,57 @@ create function knowledge_business_day() returns date
 language sql stable
 return (now() at time zone 'America/Chicago')::date;
 
+create function valid_knowledge_amounts(metric text, quantity numeric, upper_quantity numeric, base_quantity numeric)
+returns boolean language sql immutable
+return (
+	quantity >= 0 and quantity < 'Infinity'::numeric
+	and (upper_quantity is null or (upper_quantity > quantity and upper_quantity < 'Infinity'::numeric))
+	and (metric not in ('practice_count', 'population', 'households', 'median_household_income', 'age_band_population')
+		or upper_quantity is null)
+	and (metric not in ('practice_count', 'population', 'households', 'age_band_population', 'loan_term')
+		or quantity = trunc(quantity) and (upper_quantity is null or upper_quantity = trunc(upper_quantity)))
+	and (metric <> 'loan_term' or quantity > 0)
+	and (metric <> 'ltv' or coalesce(upper_quantity, quantity) <= 1)
+	and case when metric = 'vacant_area' then
+		base_quantity > 0 and base_quantity < 'Infinity'::numeric
+			and coalesce(upper_quantity, quantity) <= base_quantity
+		else base_quantity is null end
+);
+
+create function check_knowledge_measure(item_kind text, r knowledge_revision) returns void
+language plpgsql as $$
+begin
+	if item_kind not in ('rule_of_thumb', 'market_observation', 'lender_term') then
+		if num_nonnulls(r.measure, r.unit, r.amount, r.upper_amount, r.denominator, r.denominator_unit,
+			r.age_band, r.vendor_party_id, r.loan_program, r.expires_on) = 0 then
+			return;
+		end if;
+	elsif r.amount is not null and valid_knowledge_amounts(r.measure, r.amount, r.upper_amount, r.denominator)
+		and (r.measure = 'age_band_population' and r.age_band in ('0_17','18_34','35_54','55_64','65_plus')
+			or r.measure <> 'age_band_population' and r.age_band is null)
+		and (r.measure = 'vacant_area' and r.denominator_unit = 'square_feet'
+			or r.measure <> 'vacant_area' and r.denominator_unit is null)
+		and (case item_kind
+			when 'rule_of_thumb' then
+				(r.measure, r.unit) = ('space_per_operatory', 'square_feet_per_operatory')
+				and num_nonnulls(r.vendor_party_id, r.loan_program, r.expires_on) = 0
+			when 'market_observation' then
+				(r.measure, r.unit) in (('asking_rent', 'usd_per_square_foot_per_year'),
+					('vacant_area', 'square_feet'), ('practice_count', 'practice_locations'),
+					('population', 'people'), ('households', 'households'),
+					('median_household_income', 'usd'), ('age_band_population', 'people'))
+				and num_nonnulls(r.vendor_party_id, r.loan_program, r.expires_on) = 0
+			when 'lender_term' then
+				(r.measure, r.unit) in (('loan_amount', 'usd'), ('loan_term', 'months'),
+					('ltv', 'fraction'), ('minimum_dscr', 'ratio'))
+				and num_nonnulls(r.vendor_party_id, r.loan_program) = 2
+				and (r.expires_on is null or r.effective_on is null or r.expires_on > r.effective_on)
+			end) then
+		return;
+	end if;
+	raise exception 'Knowledge measure, unit, or value is invalid' using errcode = 'check_violation';
+end $$;
+
 create function guard_knowledge_revision() returns trigger
 language plpgsql security definer as $$
 declare
@@ -5043,8 +5162,18 @@ declare
 	latest integer;
 begin
 	select * into item from knowledge_item where id = new.item_id for update;
+	if tg_op = 'UPDATE' and new.vendor_party_id is distinct from old.vendor_party_id
+		and new.vendor_party_id = merge_survivor(old.vendor_party_id)
+		and (to_jsonb(new) - array['vendor_party_id', 'approver_is_partner']) =
+			(to_jsonb(old) - array['vendor_party_id', 'approver_is_partner']) then
+		return new;
+	end if;
 	if not found or (item.private_to_user_id is not null and item.private_to_user_id is distinct from partner) then
 		raise exception 'Knowledge item unavailable' using errcode = 'no_data_found';
+	end if;
+	perform check_knowledge_measure(item.kind, new);
+	if tg_op = 'UPDATE' and new.status in ('approved', 'retired') then
+		perform lock_knowledge_scope_markets(new.item_id);
 	end if;
 	select max(version) into latest from knowledge_revision where item_id = new.item_id;
 	if tg_op = 'INSERT' then
@@ -5062,7 +5191,10 @@ begin
 		or old.status not in ('draft', 'proposed') then
 		raise exception 'Knowledge revision is sealed or stale' using errcode = 'check_violation';
 	end if;
-	if old.status = 'proposed' and (new.title, new.notes) is distinct from (old.title, old.notes) then
+	if old.status = 'proposed' and (new.title, new.notes, new.measure, new.unit, new.amount, new.upper_amount, new.denominator,
+		new.denominator_unit, new.age_band, new.vendor_party_id, new.loan_program, new.expires_on)
+		is distinct from (old.title, old.notes, old.measure, old.unit, old.amount, old.upper_amount,
+			old.denominator, old.denominator_unit, old.age_band, old.vendor_party_id, old.loan_program, old.expires_on) then
 		raise exception 'Knowledge proposal content is sealed' using errcode = 'check_violation';
 	end if;
 	if new.status <> old.status and (partner is null or not (
@@ -5091,7 +5223,7 @@ begin
 		raise exception 'Knowledge revision needs notes' using errcode = 'check_violation';
 	end if;
 	if new.status in ('approved', 'retired') then
-		if item_kind not in ('doctrine', 'playbook', 'workflow') then
+		if item_kind not in ('doctrine', 'playbook', 'workflow', 'rule_of_thumb', 'market_observation', 'lender_term') then
 			raise exception 'Knowledge kind cannot be approved' using errcode = 'check_violation';
 		end if;
 		if not exists (select from knowledge_revision_topic where (item_id, version) = (new.item_id, new.version)) then
@@ -5102,6 +5234,12 @@ begin
 			or exists (select from knowledge_source where (item_id, version) = (new.item_id, new.version)
 				and observed_on > new.last_checked_on) then
 			raise exception 'Knowledge revision needs a source checked by approval' using errcode = 'check_violation';
+		end if;
+		if new.status = 'approved' then
+			perform check_knowledge_scope_approval(new.item_id, new.version, new.measure, item_kind);
+		end if;
+		if item_kind = 'market_observation' then
+			perform check_observation_counties(new.item_id);
 		end if;
 		select max(effective_on) into prior_date from knowledge_revision
 		where item_id = new.item_id and version < new.version and status in ('approved', 'retired');
@@ -5162,7 +5300,7 @@ language sql stable as $$
 		select r.* from knowledge_revision r
 		where r.item_id = wanted_item and r.status in ('approved', 'retired') and r.effective_on <= on_day
 		order by r.version desc limit 1
-	) current_revision where status = 'approved' and exists (
+	) current_revision where status = 'approved' and (expires_on is null or on_day < expires_on) and exists (
 		select from knowledge_source source where (source.item_id, source.version) =
 			(current_revision.item_id, current_revision.version)
 			and knowledge_source_accessible(source.activity_id, source.document_id)
@@ -5172,7 +5310,7 @@ $$;
 alter table change enable row level security;
 create policy exclude_knowledge_change on change for select to engine using (
 	table_name not in ('knowledge_item', 'knowledge_revision', 'knowledge_source', 'knowledge_topic', 'knowledge_revision_topic',
-		'knowledge_scope', 'workflow', 'todo', 'playbook_step')
+		'knowledge_scope', 'workflow', 'todo', 'playbook_step', 'property_market_city', 'deal_town_history', 'deal_town_history_agent')
 );
 
 alter table save_receipt add column knowledge_item_id uuid references knowledge_item;
@@ -5196,7 +5334,7 @@ create or replace view next_partner.change with (security_barrier = true) as
 	when c.table_name = 'home_update' then exists (
 		select from next_partner.home_update u where u.id = (c.record ->> 'id')::uuid)
 	else c.table_name not in ('knowledge_item', 'knowledge_revision', 'knowledge_source', 'knowledge_topic', 'knowledge_revision_topic',
-		'knowledge_scope', 'workflow', 'todo', 'playbook_step') end;
+		'knowledge_scope', 'workflow', 'todo', 'playbook_step', 'property_market_city', 'deal_town_history', 'deal_town_history_agent') end;
 $$;
 
 do $$ begin
@@ -5246,6 +5384,7 @@ create table knowledge_scope (
 	practice_type text references practice_type,
 	practice_stage text references practice_stage,
 	market_id uuid references market,
+	market_city text,
 	client_party_id uuid,
 	client_role text generated always as ('client') stored,
 	deal_id uuid references deal,
@@ -5253,9 +5392,11 @@ create table knowledge_scope (
 	todo_key text references todo,
 	foreign key (item_id, version) references knowledge_revision,
 	foreign key (client_party_id, client_role) references party_role deferrable initially deferred,
+	foreign key (market_id, market_city) references market_city (market_id, city),
+	check (market_city is null or market_id is not null),
 	check (num_nonnulls(deal_kind, practice_type, practice_stage, market_id, client_party_id,
 		deal_id, workflow_id, todo_key) > 0),
-	unique nulls not distinct (item_id, version, deal_kind, practice_type, practice_stage, market_id,
+	unique nulls not distinct (item_id, version, deal_kind, practice_type, practice_stage, market_id, market_city,
 		client_party_id, deal_id, workflow_id, todo_key)
 );
 create index knowledge_scope_client on knowledge_scope (client_party_id) where client_party_id is not null;
@@ -5396,9 +5537,96 @@ begin
 	return new;
 end $$;
 
+create function market_town_current(wanted_market uuid, wanted_city text) returns boolean
+language sql stable
+return exists (
+	select from market_city town where (town.market_id, town.city) = (wanted_market, wanted_city)
+	and (town.retired_on is null or town.retired_on > knowledge_business_day())
+);
+
+create function property_town_current(saved property_market_city) returns boolean
+language sql stable
+return market_town_current(saved.market_id, saved.city)
+	and exists (
+		select from property p join market_county c on c.county_fips = p.county_fips
+		where p.id = saved.property_id and p.address = saved.confirmed_address
+		and (c.market_id, c.county_fips) = (saved.market_id, saved.confirmed_county_fips)
+	);
+
+create function knowledge_deal_geography_matches(wanted_deal uuid, wanted_market uuid, wanted_city text)
+returns boolean language sql stable
+begin atomic
+	select wanted_market is null or exists (
+		select from deal d join deal_open_name state on state.deal_id = d.id
+		where d.id = wanted_deal and case
+			when state.name_key is null and exists (
+				select from deal_town_history h where h.deal_id = d.id
+			) then exists (
+				select from deal_town_history h where h.deal_id = d.id and h.market_id = wanted_market
+				and (wanted_city is null or h.city = wanted_city)
+				and not exists (select from deal_town_history newer where newer.supersedes_id = h.id)
+			)
+			else d.market_id = wanted_market and (wanted_city is null or state.name_key is not null
+				and market_town_current(wanted_market, wanted_city)
+				and case when d.market_city is not null then d.market_city = wanted_city
+					else exists (select from deal_property p where p.deal_id = d.id)
+						and not exists (
+							select from deal_property p where p.deal_id = d.id and not exists (
+								select from property_market_city t where t.property_id = p.property_id
+								and (t.market_id, t.city) = (wanted_market, wanted_city) and property_town_current(t)
+							)
+						)
+				end)
+		end
+	);
+end;
+
+create function check_knowledge_scope_approval(wanted_item uuid, wanted_version integer, metric text, item_kind text)
+returns void language plpgsql as $$
+begin
+	if exists (
+		select from knowledge_scope s where (s.item_id, s.version) = (wanted_item, wanted_version)
+		and (s.market_city is not null and not market_town_current(s.market_id, s.market_city)
+			or s.deal_id is not null and not knowledge_deal_geography_matches(s.deal_id, s.market_id, s.market_city))
+	) then
+		raise exception 'Knowledge scope requires matching current geography' using errcode = 'check_violation';
+	end if;
+	if item_kind <> 'market_observation' then return; end if;
+	if not exists (
+		select from knowledge_scope where (item_id, version) = (wanted_item, wanted_version) and market_id is not null
+	) or exists (
+		select from knowledge_scope where (item_id, version) = (wanted_item, wanted_version) and market_id is null
+	) or not exists (
+		select from knowledge_source where (item_id, version) = (wanted_item, wanted_version) and observed_on is not null
+	) then
+		raise exception 'Market observation requires only market scopes and a dated source' using errcode = 'check_violation';
+	end if;
+	if metric in ('practice_count', 'population', 'households', 'median_household_income', 'age_band_population')
+		and (
+			(select count(*) from knowledge_scope where (item_id, version) = (wanted_item, wanted_version)) <> 1
+			or exists (
+				select from knowledge_scope where (item_id, version) = (wanted_item, wanted_version)
+				and ((practice_type is not null) <> (metric = 'practice_count') or
+					num_nonnulls(deal_kind, practice_stage, client_party_id, deal_id, workflow_id, todo_key) > 0)
+			)
+			or (select count(distinct observed_on) from knowledge_source
+				where (item_id, version) = (wanted_item, wanted_version)) <> 1
+		) then
+		raise exception 'Market measure requires one geography, its own category, and one observation date'
+			using errcode = 'check_violation';
+	end if;
+end $$;
+
 create function guard_knowledge_scope() returns trigger
 language plpgsql security definer as $$
 begin
+	if new.deal_id is not null and not knowledge_deal_geography_matches(new.deal_id, new.market_id, new.market_city) then
+		-- A merge changes only the client, even if later corrections made the geography stale.
+		if tg_op <> 'UPDATE' or merge_survivor(old.client_party_id) is distinct from new.client_party_id
+			or new.client_party_id is null then
+			raise exception 'Knowledge scope geography does not match the deal' using errcode = 'check_violation';
+		end if;
+	end if;
 	if new.deal_id is not null and (
 		new.client_party_id is not null and not exists (select from deal_party
 			where deal_id = new.deal_id and role = 'client' and party_id = new.client_party_id)
@@ -5512,9 +5740,9 @@ begin
 	update deal_party set party_id = survivor where party_id = old.party_id and role = 'client';
 	for link in
 		select d.id as discarded, s.id as retained from knowledge_scope d join knowledge_scope s
-		on (d.item_id, d.version, d.deal_kind, d.practice_type, d.practice_stage, d.market_id,
+		on (d.item_id, d.version, d.deal_kind, d.practice_type, d.practice_stage, d.market_id, d.market_city,
 			d.deal_id, d.workflow_id, d.todo_key) is not distinct from
-			(s.item_id, s.version, s.deal_kind, s.practice_type, s.practice_stage, s.market_id,
+			(s.item_id, s.version, s.deal_kind, s.practice_type, s.practice_stage, s.market_id, s.market_city,
 			s.deal_id, s.workflow_id, s.todo_key)
 		where d.client_party_id = old.party_id and s.client_party_id = survivor
 	loop
@@ -5550,7 +5778,8 @@ begin
 	foreach tbl in array array['knowledge_item'::regclass, 'knowledge_revision'::regclass,
 		'knowledge_source'::regclass, 'knowledge_topic'::regclass, 'knowledge_revision_topic'::regclass,
 		'practice_stage'::regclass, 'workflow'::regclass, 'todo'::regclass,
-		'playbook_step'::regclass, 'knowledge_scope'::regclass] loop
+		'playbook_step'::regclass, 'knowledge_scope'::regclass, 'property_market_city'::regclass,
+		'deal_town_history'::regclass, 'deal_town_history_agent'::regclass] loop
 		execute format('alter table %1$s
 			add changed_by_user_id uuid references app_user,
 			add changed_by_job text references job,
@@ -5570,6 +5799,15 @@ begin
 			create policy knowledge_owner on %1$s to %2$I using (true)', tbl, current_user);
 	end loop;
 end $$;
+
+create policy property_town_partner on property_market_city to engine, engine_reader using (knowledge_partner() is not null);
+create policy closing_town_partner on deal_town_history for select to engine, engine_reader using (knowledge_partner() is not null);
+create policy closing_agent_partner on deal_town_history_agent for select to engine, engine_reader using (knowledge_partner() is not null);
+grant select on property_market_city, deal_town_history, deal_town_history_agent to engine, engine_reader;
+grant insert (property_id, market_id, city, source_locator, observed_on, last_checked_on, confirmed_address,
+	confirmed_county_fips) on property_market_city to engine;
+grant update (city, source_locator, observed_on, last_checked_on, confirmed_address, confirmed_county_fips)
+	on property_market_city to engine;
 
 create policy knowledge_partner_access on knowledge_item to engine, engine_reader using (
 	knowledge_partner() is not null and (private_to_user_id is null or private_to_user_id = knowledge_partner())
@@ -5593,8 +5831,12 @@ create policy knowledge_partner_access on knowledge_revision_topic to engine, en
 
 grant select on knowledge_item, knowledge_revision, knowledge_source, knowledge_topic, knowledge_revision_topic to engine, engine_reader;
 grant insert (kind, private_to_user_id) on knowledge_item to engine;
-grant insert (item_id, version, title, notes, status, effective_on, last_checked_on) on knowledge_revision to engine;
-grant update (title, notes, status, effective_on, last_checked_on) on knowledge_revision to engine;
+grant insert (item_id, version, title, notes, status, effective_on, last_checked_on,
+	measure, unit, amount, upper_amount, denominator, denominator_unit, age_band, vendor_party_id, loan_program,
+	expires_on) on knowledge_revision to engine;
+grant update (title, notes, status, effective_on, last_checked_on,
+	measure, unit, amount, upper_amount, denominator, denominator_unit, age_band, vendor_party_id, loan_program,
+	expires_on) on knowledge_revision to engine;
 grant insert (item_id, version, observed_on, locator, document_id, activity_id, deal_id) on knowledge_source to engine;
 grant update (observed_on, locator, document_id, activity_id, deal_id) on knowledge_source to engine;
 grant insert, delete on knowledge_revision_topic to engine;
@@ -5612,9 +5854,9 @@ create policy knowledge_partner_access on playbook_step to engine, engine_reader
 );
 
 grant select on practice_stage, workflow, todo, playbook_step, knowledge_scope to engine, engine_reader;
-grant insert (item_id, version, deal_kind, practice_type, practice_stage, market_id, client_party_id,
+grant insert (item_id, version, deal_kind, practice_type, practice_stage, market_id, market_city, client_party_id,
 	deal_id, workflow_id, todo_key) on knowledge_scope to engine;
-grant update (deal_kind, practice_type, practice_stage, market_id, client_party_id,
+grant update (deal_kind, practice_type, practice_stage, market_id, market_city, client_party_id,
 	deal_id, workflow_id, todo_key) on knowledge_scope to engine;
 grant insert (workflow_id, version, todo_key, phase, position, label, common, notes) on playbook_step to engine;
 grant update (phase, position, label, common, notes) on playbook_step to engine;
@@ -5710,6 +5952,212 @@ begin atomic
 		'due_diligence', 'closing', 'closed'], p.phase), p.position;
 end;
 
+create function lock_county_markets(markets uuid[]) returns void language plpgsql as $$
+begin
+	perform from market where id = any(markets) order by id for no key update;
+end $$;
+
+create function lock_knowledge_scope_markets(wanted_item uuid) returns void language sql
+begin atomic
+	select lock_county_markets(array(
+		select distinct market_id from knowledge_scope where item_id = wanted_item and market_id is not null
+	));
+end;
+
+create function current_and_future_observation_markets(wanted_item uuid default null) returns setof uuid
+language sql stable
+begin atomic
+	with timeline as (
+		select r.*, lead(effective_on) over (partition by r.item_id order by r.version) as next_day
+		from knowledge_revision r join knowledge_item i on i.id = r.item_id and i.kind = 'market_observation'
+		where r.status in ('approved', 'retired') and (wanted_item is null or r.item_id = wanted_item)
+	)
+	select distinct s.market_id
+	from timeline r join knowledge_scope s using (item_id, version)
+	where r.status = 'approved' and (r.next_day is null or r.next_day > greatest(r.effective_on, knowledge_business_day()));
+end;
+
+create function market_county_required(wanted_market uuid) returns boolean language sql stable
+begin atomic
+	select exists (select from current_and_future_observation_markets() m where m = wanted_market)
+		or exists (
+			select from deal d join deal_open_name state on state.deal_id = d.id and state.name_key is not null
+			left join lateral (
+				select phase, happened_at from deal_phase_change where deal_id = d.id order by happened_at desc limit 1
+			) latest on true
+			left join imported_deal_board b on b.deal_id = d.id and b.phase_at is not distinct from latest.happened_at
+			where d.market_id = wanted_market and coalesce(b.phase, latest.phase) in
+				('site_selection', 'touring', 'negotiation', 'legal', 'due_diligence', 'closing')
+		);
+end;
+
+create function check_observation_counties(wanted_item uuid) returns void language plpgsql as $$
+begin
+	if exists (select from current_and_future_observation_markets(wanted_item) m
+		where not exists (select from market_county where market_id = m)) then
+		raise exception 'A current or future market observation needs a market county' using errcode = 'check_violation';
+	end if;
+end $$;
+
+create function lock_county_mutation() returns trigger language plpgsql security definer as $$
+declare
+	previous uuid;
+	following uuid;
+begin
+	if tg_table_name in ('market_county', 'market_city', 'deal') then
+		if tg_op <> 'INSERT' then previous := old.market_id; end if;
+		if tg_op <> 'DELETE' then following := new.market_id; end if;
+	else
+		if tg_op <> 'INSERT' then select market_id into previous from deal where id = old.deal_id; end if;
+		if tg_op <> 'DELETE' then select market_id into following from deal where id = new.deal_id; end if;
+	end if;
+	perform lock_county_markets(array[previous, following]);
+	return case when tg_op = 'DELETE' then old else new end;
+end $$;
+
+create function check_county_mutation() returns trigger language plpgsql security definer as $$
+declare
+	wanted_market uuid;
+begin
+	if tg_table_name = 'market_county' then
+		wanted_market := old.market_id;
+	elsif tg_table_name = 'deal' then
+		select market_id into wanted_market from deal where id = new.id;
+	else
+		select market_id into wanted_market from deal where id = case when tg_op = 'DELETE' then old.deal_id else new.deal_id end;
+	end if;
+	if wanted_market is not null and not exists (select from market_county where market_id = wanted_market)
+		and market_county_required(wanted_market) then
+		raise exception 'A market with a due deal or live observation needs a county' using errcode = 'check_violation';
+	end if;
+	return null;
+end $$;
+
+create trigger lock_county_mutation before insert or update or delete on market_county
+	for each row execute function lock_county_mutation();
+create constraint trigger check_county_mutation after update or delete on market_county
+	deferrable initially deferred for each row execute function check_county_mutation();
+create trigger lock_county_mutation before update of retired_on on market_city
+	for each row execute function lock_county_mutation();
+create trigger lock_county_mutation before insert or update of market_id on deal
+	for each row execute function lock_county_mutation();
+create constraint trigger check_county_mutation after insert or update of market_id on deal
+	deferrable initially deferred for each row execute function check_county_mutation();
+create trigger lock_county_mutation before insert or update or delete on deal_phase_change
+	for each row execute function lock_county_mutation();
+create constraint trigger check_county_mutation after insert or update or delete on deal_phase_change
+	deferrable initially deferred for each row execute function check_county_mutation();
+create trigger lock_county_mutation before update of invoiced_on or delete on commission_payment
+	for each row when (old.invoiced_on is not null) execute function lock_county_mutation();
+create constraint trigger check_county_mutation after update of invoiced_on or delete on commission_payment
+	deferrable initially deferred for each row when (old.invoiced_on is not null) execute function check_county_mutation();
+
+create function guard_deal_target_town() returns trigger language plpgsql security definer as $$
+begin
+	if new.market_city is not null and not market_town_current(new.market_id, new.market_city) then
+		raise exception 'Select a current target town in the deal market' using errcode = 'check_violation';
+	end if;
+	return new;
+end $$;
+create trigger target_town_current before insert or update of market_id, market_city on deal
+	for each row execute function guard_deal_target_town();
+
+create function guard_property_town() returns trigger language plpgsql security definer as $$
+begin
+	perform lock_county_markets(array[new.market_id]);
+	perform from property where id = new.property_id for share;
+	if knowledge_partner() is null or not property_town_current(new) then
+		raise exception 'A partner must confirm the property address, county and current town'
+			using errcode = 'check_violation';
+	end if;
+	return new;
+end $$;
+create trigger guard_property_town before insert or update on property_market_city
+	for each row execute function guard_property_town();
+
+create function confirm_deal_town(wanted_deal uuid, wanted_property uuid, wanted_market uuid,
+	town text, county county_fips, closed_day date, phase_at timestamptz, reviewed_import_key text,
+	source text, prior_confirmation uuid, agents jsonb)
+returns uuid language plpgsql security definer as $$
+declare
+	partner uuid := knowledge_partner();
+	saved uuid;
+begin
+	if partner is null or (phase_at is not null and not exists (
+		select from deal_phase_change where deal_id = wanted_deal and happened_at = phase_at and phase = 'closed'
+	)) then
+		raise exception 'A partner and verified closing identity are required' using errcode = 'check_violation';
+	end if;
+	if prior_confirmation is not null and not exists (
+		select from deal_town_history h where id = prior_confirmation and
+			(h.deal_id, h.property_id, h.close_phase_at, h.import_key) is not distinct from
+			(wanted_deal, wanted_property, phase_at, reviewed_import_key)
+	) then
+		raise exception 'A correction must name the same closing and property' using errcode = 'check_violation';
+	end if;
+	insert into deal_town_history (deal_id, property_id, market_id, city, confirmed_county_fips, closed_on,
+		close_phase_at, import_key, evidence_locator, confirmed_by_user_id, supersedes_id)
+	values (wanted_deal, wanted_property, wanted_market, town, county, closed_day, phase_at, reviewed_import_key,
+		source, partner, prior_confirmation) returning id into saved;
+
+	insert into deal_town_history_agent (history_id, party_id, evidence_locators)
+	select saved, a.party_id, a.evidence_locators
+	from jsonb_to_recordset(agents) as a(party_id uuid, evidence_locators text[]);
+	if exists (
+		select from deal_town_history_agent a where a.history_id = saved
+		and not exists (
+			select from deal_party p where (p.deal_id, p.party_id, p.role) = (wanted_deal, a.party_id, 'listing_agent')
+		) and not exists (
+			select from imported_deal_party p
+			where (p.deal_id, p.party_id, p.role) = (wanted_deal, a.party_id, 'listing_agent')
+			and tstzrange(p.started_at, p.ended_at) @> coalesce(phase_at, closed_day::timestamp at time zone 'America/Chicago')
+		)
+	) then
+		raise exception 'Closing evidence must identify a recorded listing agent' using errcode = 'check_violation';
+	end if;
+	return saved;
+end $$;
+
+create function merge_deal_town_agent() returns trigger language plpgsql as $$
+declare
+	survivor uuid := new.survivor_id;
+	link deal_town_history_agent;
+begin
+	perform from deal_town_history_agent where party_id in (new.id, survivor)
+		order by history_id, party_id for update;
+	for link in select * from deal_town_history_agent where party_id = new.id loop
+		update deal_town_history_agent set evidence_locators = array(
+			select distinct locator from unnest(evidence_locators || link.evidence_locators) locator order by locator
+		) where (history_id, party_id) = (link.history_id, survivor);
+		if found then
+			delete from deal_town_history_agent where (history_id, party_id) = (link.history_id, new.id);
+			update change set coalesced_into = jsonb_build_object('history_id', link.history_id, 'party_id', survivor)
+			where table_name = 'deal_town_history_agent' and action = 'delete' and merge_of = new.id
+				and record = jsonb_build_object('history_id', link.history_id, 'party_id', new.id);
+		else
+			update deal_town_history_agent set party_id = survivor
+			where (history_id, party_id) = (link.history_id, new.id);
+		end if;
+	end loop;
+	return null;
+end $$;
+create trigger merge_deal_town_agent after insert on merged_party
+	for each row execute function merge_deal_town_agent();
+
+create function merge_lender_term_program() returns trigger language plpgsql as $$
+declare
+	survivor uuid := merge_survivor(old.party_id);
+begin
+	if survivor is not null and exists (select from vendor_loan_program
+		where party_id = survivor and loan_program = old.loan_program) then
+		update knowledge_revision set vendor_party_id = survivor
+		where (vendor_party_id, loan_program) = (old.party_id, old.loan_program);
+	end if;
+	return old;
+end $$;
+create trigger merge_lender_term_program before delete on vendor_loan_program
+	for each row execute function merge_lender_term_program();
+
 create function seed_knowledge_workflows() returns void
 language plpgsql as $$
 declare
@@ -5763,12 +6211,25 @@ begin
 		'check_workflow_approval()'::regprocedure, 'merge_knowledge_client()'::regprocedure,
 		'recheck_merged_knowledge_client()'::regprocedure, 'seed_knowledge_workflows()'::regprocedure,
 		'review_vendor_practice_type(uuid,text,text,text)'::regprocedure, 'merge_vendor_practice_type()'::regprocedure,
+		'valid_knowledge_amounts(text,numeric,numeric,numeric)'::regprocedure,
+		'check_knowledge_measure(text,knowledge_revision)'::regprocedure, 'valid_evidence_locators(text[])'::regprocedure,
+		'market_town_current(uuid,text)'::regprocedure, 'property_town_current(property_market_city)'::regprocedure,
+		'knowledge_deal_geography_matches(uuid,uuid,text)'::regprocedure,
+		'check_knowledge_scope_approval(uuid,integer,text,text)'::regprocedure,
+		'guard_property_town()'::regprocedure, 'guard_deal_target_town()'::regprocedure,
+		'confirm_deal_town(uuid,uuid,uuid,text,county_fips,date,timestamptz,text,text,uuid,jsonb)'::regprocedure,
+		'merge_deal_town_agent()'::regprocedure, 'merge_lender_term_program()'::regprocedure,
+		'lock_county_markets(uuid[])'::regprocedure, 'lock_knowledge_scope_markets(uuid)'::regprocedure,
+		'current_and_future_observation_markets(uuid)'::regprocedure, 'market_county_required(uuid)'::regprocedure,
+		'check_observation_counties(uuid)'::regprocedure, 'lock_county_mutation()'::regprocedure,
+		'check_county_mutation()'::regprocedure,
 		'workflow_steps_for_deal(uuid)'::regprocedure] loop
 		execute format('alter function %s set search_path = pg_catalog, %I, pg_temp', routine, current_schema());
 		execute format('revoke execute on function %s from public', routine);
 	end loop;
 	perform set_config('engine.user_id', '', true);
 	perform set_config('engine.job', 'old_system', true);
+	insert into role (slug, label) values ('listing_agent', 'Listing agent') on conflict do nothing;
 	insert into knowledge_topic (slug, label) values ('deal_workflow', 'Deal workflow'), ('deal_follow_up', 'Deal follow-up'),
 		('email_reply', 'Email reply'), ('email_filing', 'Email filing');
 	insert into todo (key, completion_mode)
@@ -5782,6 +6243,9 @@ end $$;
 
 grant execute on function knowledge_partner(), knowledge_business_day(), current_knowledge_revision(uuid,date),
 	knowledge_source_accessible(uuid,uuid) to engine, engine_reader;
+grant execute on function confirm_deal_town(uuid,uuid,uuid,text,county_fips,date,timestamptz,text,text,uuid,jsonb) to engine;
+grant execute on function property_town_current(property_market_city), market_town_current(uuid,text)
+	to engine, engine_reader;
 grant execute on function decide_knowledge_revision(uuid,integer,text,text,date,date) to engine;
 grant execute on function review_vendor_practice_type(uuid,text,text,text) to engine;
 grant execute on function workflow_steps_for_deal(uuid) to engine, engine_reader;
