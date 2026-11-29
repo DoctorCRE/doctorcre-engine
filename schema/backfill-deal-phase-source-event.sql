@@ -1,9 +1,11 @@
-begin;
-set local lock_timeout = '1s';
+set transaction_timeout = '900ms';
+begin isolation level repeatable read;
+set local lock_timeout = '50ms';
+set local statement_timeout = '500ms';
+set local idle_in_transaction_session_timeout = '250ms';
 set local search_path = next, pg_temp;
-lock table deal_phase_change in access exclusive mode;
 
--- Use the same event and reason rules as copy-deals.sql. Count same-time events before comparing their values.
+-- Count same-time events before comparing values. Copies before #817 kept whitespace-only reasons.
 create temp table phase_source_match on commit drop as
 with old_phase as (
 	select e.id, e.subject_id as deal_id, e.occurred_at as happened_at, e.recorded_at as changed_at,
@@ -12,6 +14,7 @@ with old_phase as (
 			case when e.agent_rationale ~ '\S' then e.agent_rationale end,
 			case when d.outcome = 'lost' and (e.field = 'outcome' or e.new_value ->> 'phase' = 'dead')
 				then 'not recorded before this system' end) as reason,
+		coalesce(nullif(e.human_quote, ''), nullif(e.agent_rationale, '')) as earlier_reason,
 		a.*, count(*) over (partition by e.subject_id, e.occurred_at) as same_time_events
 	from public.event e join deal_phase_change c on (c.deal_id, c.happened_at) = (e.subject_id, e.occurred_at)
 	left join public.deal d on d.id = e.subject_id
@@ -29,7 +32,8 @@ select p.deal_id, p.happened_at, p.id as source_event_id,
 		as ambiguous
 from old_phase p join deal_phase_change c using (deal_id, happened_at)
 left join imported_automatic_phase_move r using (deal_id, happened_at)
-where (p.phase, p.reason) is not distinct from (c.phase, c.reason);
+where p.phase = c.phase
+	and (c.reason is not distinct from p.reason or c.reason is not distinct from p.earlier_reason);
 
 do $$
 declare
@@ -39,15 +43,10 @@ begin
 	if ambiguous_rows > 0 then
 		raise exception 'ambiguous deal phase source for % rows', ambiguous_rows;
 	end if;
-	if exists (select from phase_source_match) then
-		-- Restoring evidence leaves the original stamp and history alone, and the phase itself did not move.
-		alter table deal_phase_change disable trigger stamp_change, disable trigger record_change,
-			disable trigger zz_lock_county_mutation;
-		update deal_phase_change c set source_event_id = m.source_event_id
-		from phase_source_match m where (c.deal_id, c.happened_at) = (m.deal_id, m.happened_at);
-		alter table deal_phase_change enable trigger stamp_change, enable trigger record_change,
-			enable trigger zz_lock_county_mutation;
-	end if;
+	perform from deal_phase_change c join phase_source_match m using (deal_id, happened_at)
+	order by c.deal_id, c.happened_at for no key update of c nowait;
+	update deal_phase_change c set source_event_id = m.source_event_id
+	from phase_source_match m where (c.deal_id, c.happened_at) = (m.deal_id, m.happened_at);
 end $$;
 
 select (select count(*)::int from phase_source_match) as updated,
@@ -55,3 +54,4 @@ select (select count(*)::int from phase_source_match) as updated,
 from deal_phase_change;
 
 commit;
+reset transaction_timeout;

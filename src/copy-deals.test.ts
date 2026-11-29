@@ -1,5 +1,8 @@
 import assert from "node:assert/strict";
+import { execFile } from "node:child_process";
 import { after, before, test } from "node:test";
+import { fileURLToPath, URL } from "node:url";
+import { promisify } from "node:util";
 import type pg from "pg";
 import { copyTest, readSchema } from "./test-copy.ts";
 
@@ -225,8 +228,8 @@ test("a copied phase event with a changed effective date is listed instead of co
 	}
 });
 
-test("backfills existing phase sources atomically and keeps copied dates and history", async (t) => {
-	const { db, setup, cleanup } = copyTest();
+test("backfills both versions of copied phase reasons atomically and preserves dates and history", async (t) => {
+	const { db, setup, cleanup, connectionString } = copyTest();
 	await setup();
 	t.after(cleanup);
 	await db.query(`begin;
@@ -239,20 +242,51 @@ test("backfills existing phase sources atomically and keeps copied dates and his
 			('${id(10)}', 'Example recorded loss', '${id(1)}'), ('${id(11)}', 'Example placeholder', '${id(1)}');
 		insert into phase values ('dead', 'Dead');
 		insert into public.event (id, subject_type, subject_id, field, new_value, occurred_at, recorded_at, actor_id, verb, cause, human_quote) values
-			('${id(110)}', 'deal', '${id(10)}', 'outcome', '{"outcome":"lost"}', '2025-02-01', '2025-02-01', '${id(1)}', 'update-deal', 'system', 'Example reason'),
+			('${id(110)}', 'deal', '${id(10)}', 'outcome', '{"outcome":"lost"}', '2025-02-01', '2025-02-01', '${id(1)}', 'update-deal', 'system', '   '),
 			('${id(111)}', 'deal', '${id(11)}', 'outcome', '{"outcome":"lost"}', '2025-02-01', '2025-02-01', '${id(1)}', 'update-deal', 'system', 'Example reason');
 		alter table deal_phase_change disable trigger stamp_change;
 		insert into deal_phase_change (deal_id, happened_at, phase, reason, changed_by_job, changed_at) values
-			('${id(10)}', '2025-02-01', 'dead', 'Example reason', 'old_system', '2025-02-01'),
+			('${id(10)}', '2025-02-01', 'dead', '   ', 'old_system', '2025-02-01'),
 			('${id(11)}', '2025-02-01', 'dead', 'Example reason', 'old_system', '2025-02-01'),
 			('${id(11)}', '2025-03-01', 'dead', 'not recorded before this system', 'old_system', '2025-03-01');
 		alter table deal_phase_change enable trigger stamp_change;
 		commit;`);
-	const migration = await readSchema("add-deal-phase-source-event.sql");
-	await db.query(migration);
-	await db.query(migration);
+	const psql = promisify(execFile);
+	const apply = (file: string) =>
+		psql("psql", [
+			"-XqAt",
+			"-F",
+			",",
+			"-v",
+			"ON_ERROR_STOP=1",
+			"-f",
+			fileURLToPath(new URL(`../schema/${file}`, import.meta.url)),
+			connectionString,
+		]);
+	const migrate = () => apply("add-deal-phase-source-event.sql");
+	await migrate();
+	await db.query("drop index deal_phase_change_source_event");
+	const duplicate = `update deal_phase_change set source_event_id = '${id(111)}'
+		where deal_id = '${id(11)}'`;
+	await db.query(duplicate);
+	await assert.rejects(
+		db.query(`create unique index concurrently deal_phase_change_source_event
+			on deal_phase_change (deal_id, source_event_id) where source_event_id is not null`),
+		{ code: "23505" },
+	);
+	await db.query("update deal_phase_change set source_event_id = null");
+	await migrate();
+	const sourceIndex = async () =>
+		(
+			await db.query(`select indexrelid, indisvalid from pg_index
+			where indexrelid = 'deal_phase_change_source_event'::regclass`)
+		).rows;
+	const rebuilt = await sourceIndex();
+	assert.equal(rebuilt[0]?.indisvalid, true);
+	await migrate();
+	assert.deepEqual(await sourceIndex(), rebuilt);
 
-	const backfill = await readSchema("backfill-deal-phase-source-event.sql");
+	const backfill = () => apply("backfill-deal-phase-source-event.sql");
 	const phases = () =>
 		db.query(
 			`select deal_id, source_event_id, changed_at::text from deal_phase_change order by deal_id, happened_at`,
@@ -265,22 +299,28 @@ test("backfills existing phase sources atomically and keeps copied dates and his
 	const beforeHistory = (await history()).rows;
 	await db.query(`insert into public.event (id, subject_type, subject_id, field, new_value, occurred_at, recorded_at, actor_id, verb, cause, human_quote) values
 		('${id(112)}', 'deal', '${id(11)}', 'outcome', '{"outcome":"lost"}', '2025-02-01', '2025-02-01', '${id(1)}', 'update-deal', 'system', 'Example reason');`);
-	try {
-		await assert.rejects(db.query(backfill), /ambiguous deal phase source/);
-	} finally {
-		await db.query("rollback");
-	}
+	await assert.rejects(backfill(), /ambiguous deal phase source/);
 	assert.deepEqual((await phases()).rows, before);
 	assert.deepEqual((await history()).rows, beforeHistory);
 	await db.query("delete from public.event where id = $1", [id(112)]);
 
-	for (const updated of [2, 0]) {
-		const result = await db.query(backfill);
-		assert.ok(Array.isArray(result));
-		assert.deepEqual(result.at(-2)?.rows, [
-			{ updated, with_source: 2, without_source: 1 },
-		]);
+	await db.query(`begin; select from deal_phase_change
+		where deal_id = '${id(11)}' and happened_at = '2025-02-01' for update`);
+	try {
+		await assert.rejects(backfill(), /could not obtain lock on row/);
+	} finally {
+		await db.query("rollback");
 	}
+	assert.deepEqual((await phases()).rows, before);
+	await db.query(`begin; select set_config('engine.job', 'old_system', true);
+		insert into deal_phase_change (deal_id, happened_at, phase, reason)
+		values ('${id(10)}', '2025-04-01', 'dead', 'Example concurrent save')`);
+	try {
+		assert.equal((await backfill()).stdout.trim(), "2,2,1");
+	} finally {
+		await db.query("rollback");
+	}
+	assert.equal((await backfill()).stdout.trim(), "0,2,1");
 	assert.deepEqual(
 		(await phases()).rows,
 		before.map((phase, i) => ({

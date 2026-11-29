@@ -1,10 +1,10 @@
-begin;
-set local lock_timeout = '1s';
-set local search_path = next, pg_temp;
+\set ON_ERROR_STOP on
 
-alter table deal_phase_change add column if not exists source_event_id uuid;
-create unique index if not exists deal_phase_change_source_event on deal_phase_change (deal_id, source_event_id)
-	where source_event_id is not null;
+set search_path = next, pg_temp;
+set lock_timeout = '50ms';
+set statement_timeout = '250ms';
+set idle_in_transaction_session_timeout = '250ms';
+set transaction_timeout = '500ms';
 
 -- Keep the existing deal read's phase payload while the history read adopts the source separately.
 create or replace function everything_about_deal(wanted uuid) returns jsonb
@@ -91,4 +91,34 @@ begin atomic
 	where d.id = wanted;
 end;
 
-commit;
+-- Provenance-only updates preserve stamps, history and the current phase.
+do $$
+declare
+	phase_fields constant text := 'deal_id, happened_at, phase, reason, call_activity_id, call_move_id,
+		changed_by_user_id, changed_by_job, changed_for_user_id, changed_at';
+begin
+	if not exists (select from pg_attribute where attrelid = 'deal_phase_change'::regclass
+		and attname = 'source_event_id' and not attisdropped) then
+		alter table deal_phase_change add column source_event_id uuid;
+	end if;
+	if exists (select from pg_trigger where tgrelid = 'deal_phase_change'::regclass
+		and tgname = 'stamp_change' and tgattr = ''::int2vector) then
+		execute format('create or replace trigger stamp_change before insert or update of %s on deal_phase_change
+			for each row execute function stamp_change()', phase_fields);
+		execute format('create or replace trigger record_change after insert or update of %s or delete on deal_phase_change
+			for each row execute function record_change(''deal_id'', ''happened_at'')', phase_fields);
+		execute format('create or replace trigger zz_lock_county_mutation after insert or update of %s or delete on deal_phase_change
+			for each row execute function lock_county_mutation()', phase_fields);
+	end if;
+end $$;
+
+reset transaction_timeout;
+set statement_timeout = '15s';
+
+select 'drop index concurrently next.deal_phase_change_source_event'
+from pg_index
+where indexrelid = to_regclass('next.deal_phase_change_source_event') and not indisvalid
+\gexec
+
+create unique index concurrently if not exists deal_phase_change_source_event
+	on deal_phase_change (deal_id, source_event_id) where source_event_id is not null;
