@@ -5,7 +5,7 @@ on:
 permissions: {}
 concurrency:
   group: deploy
-  cancel-in-progress: false
+  queue: max
 defaults:
   run:
     shell: bash
@@ -21,16 +21,49 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          fetch-depth: 0
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version-file: .node-version
           cache: npm
       - run: npm ci
+      - name: Compare deployment settings
+        id: settings
+        env:
+          BEFORE: ${{ github.event.before }}
+        run: |
+          git show "$BEFORE:wrangler.jsonc" > "$RUNNER_TEMP/before.jsonc"
+          node --input-type=module - "$RUNNER_TEMP/before.jsonc" wrangler.jsonc <<'NODE' >> "$GITHUB_OUTPUT"
+          import { isDeepStrictEqual } from "node:util";
+          import { experimental_readRawConfig } from "wrangler";
+
+          const [before, after] = process.argv.slice(2).map((config) =>
+            experimental_readRawConfig({ config }).rawConfig
+          );
+          const staged = (config, key) => config.env?.staging?.[key] ?? config[key];
+          const migration =
+            !isDeepStrictEqual(before.migrations ?? [], after.migrations ?? []) ||
+            !isDeepStrictEqual(staged(before, "migrations") ?? [], staged(after, "migrations") ?? []);
+          console.log(`migration=${migration}`);
+
+          for (const [name, previous, current] of [
+            ["staging", staged(before, "triggers"), staged(after, "triggers")],
+            ["production", before.triggers, after.triggers],
+          ]) {
+            if (previous?.crons?.length && current?.crons === undefined) {
+              throw new Error(`Set triggers.crons to [] to clear the ${name} schedule`);
+            }
+            console.log(`${name}_triggers=${!isDeepStrictEqual(previous ?? {}, current ?? {})}`);
+          }
+          NODE
       - name: Deploy to staging, then production
         timeout-minutes: 20
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          MIGRATION: ${{ steps.settings.outputs.migration }}
+          STAGING_TRIGGERS: ${{ steps.settings.outputs.staging_triggers }}
+          PRODUCTION_TRIGGERS: ${{ steps.settings.outputs.production_triggers }}
         run: |
           log() { echo "$1" | tee -a "$RUNNER_TEMP/deploy.log"; }
           hide() { sed -E 's#[a-z0-9.-]+\.workers\.dev#<hidden>.workers.dev#g'; }
@@ -99,8 +132,39 @@ jobs:
             healthy "$live" "$version" "$tries" || roll_back "live check failed"
             log "$name: live check passed"
           }
-          ship staging doctorcre-engine-staging
-          ship "" doctorcre-engine
+          direct_deploy() {
+            local name=$2 out="$RUNNER_TEMP/$2-deploy.jsonl" version host
+            log "$name: direct deploy (migration)"
+            WRANGLER_OUTPUT_FILE_PATH=$out npx wrangler deploy --env "$1" --name "$name" 2>&1 | hide
+            version=$(jq -er 'select(.type == "deploy") | .version_id' "$out")
+            host=$(jq -er --arg name "$name" '
+              select(.type == "deploy") | .targets[] | sub("^https://"; "") |
+              select(startswith($name + ".") and endswith(".workers.dev"))
+            ' "$out")
+            echo "::add-mask::$host"
+            if ! healthy "https://$host" "$version" 60; then
+              log "$name: live check failed for $version after migration. Recovery is forward only."
+              return 1
+            fi
+            log "$name: live check passed for $version"
+          }
+          deploy_triggers() {
+            log "$2: deploying changed triggers"
+            npx wrangler triggers deploy --env "$1" --name "$2" 2>&1 | hide
+          }
+          if [ "$MIGRATION" = true ]; then
+            direct_deploy staging doctorcre-engine-staging
+            direct_deploy "" doctorcre-engine
+          else
+            ship staging doctorcre-engine-staging
+            if [ "$STAGING_TRIGGERS" = true ]; then
+              deploy_triggers staging doctorcre-engine-staging
+            fi
+            ship "" doctorcre-engine
+            if [ "$PRODUCTION_TRIGGERS" = true ]; then
+              deploy_triggers "" doctorcre-engine
+            fi
+          fi
       - name: Open an issue
         if: failure()
         env:

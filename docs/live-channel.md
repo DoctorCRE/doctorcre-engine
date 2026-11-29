@@ -139,6 +139,12 @@ When a turn is queued or requeued, or a mail judgment job is created, the engine
 
 Only work whose cause is the clock keeps a clock: the `day` notice at midnight Central, claim expiry, the backup's grace period, the credit retry above, nightly and weekly jobs, the page clocks kept until every writer notifies, and the old system's `launchd` jobs that have no event to wait on. The build units name each one.
 
+## Rollout
+
+The first Durable Object migration only adds the class. The owner approves the exact head SHA before it merges. The deploy workflow runs `wrangler deploy` on staging and waits for `/health` to report the deployed version before it deploys and checks production. Recovery moves forward from the migration. The live channel starts off, and turning it off restores polling.
+
+When U9 removes the minute cron, set `triggers.crons` to `[]` in both environments to clear the deployed schedules. The deploy workflow applies the changed triggers after each Worker passes its live check.
+
 ## Testing
 
 Tests stay hermetic.
