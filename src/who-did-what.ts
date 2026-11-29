@@ -3,8 +3,8 @@ import { sql, type Transaction } from "kysely";
 import { answerNextRead, Refusal } from "./answer.ts";
 import { dealStepUrl } from "./home-steps.ts";
 import type { DB } from "./next-database.d.ts";
-import { asText, type DatabaseEnv } from "./reader.ts";
-import { isInstant, isUuid } from "./request-shape.ts";
+import type { DatabaseEnv } from "./reader.ts";
+import { isUuid } from "./request-shape.ts";
 
 const PAGE = 50;
 
@@ -178,7 +178,7 @@ async function readNative(db: Transaction<DB>, before: Cursor | null) {
 			: sql`c.changed_at < ${before.changed_at}::timestamptz`
 		: sql`true`;
 	const { rows } = await sql<HistoryRow>`
-		select 'change' as source, c.id::text as key, ${asText(sql.ref("c.changed_at"))} as changed_at,
+		select 'change' as source, c.id::text as key, c.changed_at,
 			(extract(epoch from c.changed_at) * 1000000)::int8 as micros, ${who("c")},
 			coalesce(d.id, s.deal_id) as deal_id, s.party_id, s.id as step_id,
 			coalesce(d.name, sd.name, sp.name) as record, coalesce(c.new_value ->> 'what', s.what) as step,
@@ -211,7 +211,7 @@ async function readImported(db: Transaction<DB>, before: Cursor | null) {
 			: sql`i.changed_at <= ${before.changed_at}::timestamptz`
 		: sql`true`;
 	const { rows } = await sql<HistoryRow>`
-		select 'imported' as source, i.id::text as key, ${asText(sql.ref("i.changed_at"))} as changed_at,
+		select 'imported' as source, i.id::text as key, i.changed_at,
 			(extract(epoch from i.changed_at) * 1000000)::int8 as micros, ${who("i")},
 			coalesce(d.id, about.deal_id) as deal_id, p.id as party_id, null as step_id,
 			coalesce(d.name, ad.name, p.name) as record, null as step, i.table_name, null as action, i.field,
@@ -237,10 +237,25 @@ async function readImported(db: Transaction<DB>, before: Cursor | null) {
 	return rows;
 }
 
+// Keep PostgreSQL's UTC text for the cutoff and validate its date without rounding its time.
+function isCursorTimestamp(value: string | undefined): value is string {
+	const match = value?.match(
+		/^((?!0000-)\d{4,6})(-\d{2}-\d{2}) (?:[01]\d|2[0-3]):[0-5]\d:[0-5]\d(?:\.\d{1,6})?\+00$/,
+	);
+	if (!match) return false;
+	const [, year = "", monthDay = ""] = match;
+	const isoYear = year.length === 4 ? year : `+${year.padStart(6, "0")}`;
+	const isoDay = `${isoYear}${monthDay}`;
+	const date = new Date(`${isoDay}T00:00:00Z`);
+	return (
+		Number.isFinite(date.getTime()) && date.toISOString().startsWith(isoDay)
+	);
+}
+
 function parseCursor(before: string | undefined): Cursor | null | Refusal {
 	if (before === undefined) return null;
 	const [changed_at, source, key, ...extra] = before.split("_");
-	if (extra.length === 0 && isInstant(changed_at)) {
+	if (extra.length === 0 && isCursorTimestamp(changed_at)) {
 		if (source === "imported" && isUuid(key))
 			return { changed_at, source, key };
 		if (
