@@ -1,10 +1,8 @@
 import assert from "node:assert/strict";
 import { after, before, test } from "node:test";
-import { nextPartnerRead } from "../next-connection.ts";
 import { doorTest } from "../test-door.ts";
-import { readNextDealDocumentText } from "./next-detail.ts";
 
-const { db, setup, cleanup, readerUrl, request } = doorTest();
+const { db, setup, cleanup, request } = doorTest();
 const id = (n: number) =>
 	`00000000-0000-4000-8000-${String(n).padStart(12, "0")}`;
 const deal = id(10);
@@ -73,19 +71,28 @@ const binding = { DEALS_READ_SCHEMA: "next" };
 const read = (dealId: string, documentId: string, caller = partner) =>
 	request(caller, `deals/${dealId}/documents/${documentId}/text`, {}, binding);
 
-const extractionDetails = (
+const extractionDetails = async (
 	document: string,
 	id: string | null,
 	caller = partner,
 	dealId = deal,
-) =>
-	nextPartnerRead(readerUrl, caller.user, (tx) =>
-		readNextDealDocumentText(tx, {
-			deal: dealId,
-			document,
-			extraction: { id },
-		}),
+) => {
+	const query = id === null ? "include_extraction=true" : `extraction_id=${id}`;
+	const response = await request(
+		caller,
+		`deals/${dealId}/documents/${document}/text?${query}`,
+		{},
+		binding,
 	);
+	if (response.status === 404) {
+		assert.partialDeepStrictEqual(await response.json(), {
+			error: "not_found",
+		});
+		return null;
+	}
+	assert.equal(response.status, 200);
+	return response.json();
+};
 
 test("both partners can pin the newest extraction and reopen an earlier one", async () => {
 	for (const caller of [partner, { user: "casey" }]) {
@@ -179,4 +186,31 @@ test("a session without deal page access cannot read a deal's document text", as
 		error: "unauthenticated",
 	});
 	assert.equal((await read(deal, id(20))).status, 200);
+});
+
+test("the exact extraction read requires a provisioned partner", async () => {
+	const response = await request(
+		{ user: "unprovisioned" },
+		`deals/${deal}/documents/${id(25)}/text?extraction_id=${earlierExtraction}`,
+		{},
+		binding,
+	);
+	assert.equal(response.status, 422);
+	assert.partialDeepStrictEqual(await response.json(), {
+		error: "unauthenticated",
+	});
+});
+
+test("a request cannot name more than one extraction", async () => {
+	const response = await request(
+		partner,
+		`deals/${deal}/documents/${id(25)}/text?extraction_id=${earlierExtraction}&extraction_id=${newestExtraction}`,
+		{},
+		binding,
+	);
+	assert.equal(response.status, 400);
+	assert.partialDeepStrictEqual(await response.json(), {
+		error: "invalid_field_value",
+		fields: ["extraction_id"],
+	});
 });

@@ -64,17 +64,41 @@ export const dealSourceReads = new Hono<DatabaseEnv>()
 	.get(
 		"/deals/:deal/documents/:document/text",
 		async (c): Promise<Response> => {
-			const refused = checkFields(new URL(c.req.url).searchParams, []);
+			const params = new URL(c.req.url).searchParams;
+			const refused = checkFields(
+				params,
+				["include_extraction", "extraction_id"],
+				{
+					vocabularies: { include_extraction: ["true"] },
+				},
+			);
 			if (refused) return refuse(c, refused);
+			const [extractionId = null, ...more] = params.getAll("extraction_id");
+			if (more.length)
+				return refuse(
+					c,
+					new Refusal(400, "invalid_field_value", {
+						fields: ["extraction_id"],
+					}),
+				);
 			const { deal, document } = c.req.param();
-			if (!isUuid(deal) || !isUuid(document))
+			if (
+				!isUuid(deal) ||
+				!isUuid(document) ||
+				(extractionId !== null && !isUuid(extractionId))
+			)
 				return refuse(c, new Refusal(404, "not_found"));
+			const includeExtraction =
+				params.has("include_extraction") || extractionId !== null;
 			return answerNextRead(
 				c,
 				"read-deal-document-text",
 				async (db) =>
-					(await readNextDealDocumentText(db, { deal, document })) ??
-					new Refusal(404, "not_found"),
+					(await readNextDealDocumentText(db, {
+						deal,
+						document,
+						...(includeExtraction && { extraction: { id: extractionId } }),
+					})) ?? new Refusal(404, "not_found"),
 			);
 		},
 	)

@@ -410,6 +410,8 @@ A direct user may classify a filed `other` document as a real kind once. That up
 
 The signed-in partner read `GET /api/engine/deals/{dealId}/documents/{documentId}/text` takes the deal and document UUIDs from the deal page. It returns `{ "pages": [...] }` in page order, including blank pages. It picks the newest `produced` attempt by `extracted_at`, with the greatest attempt ID breaking ties. A file without a produced attempt returns `{ "pages": [] }`, including files with only `no_text`, `unavailable`, or `receipt_only` attempts. The read uses the deal page's visibility rules. An unknown deal or document, or a document filed to a different deal, returns `404 not_found`.
 
+Add `?include_extraction=true` to get `{ document_id, content_hash, extraction_id, pages }` for that same read. The hash is the SHA-256 of the stored bytes. When no attempt produced text, the response gives the file's ID and hash, `extraction_id: null` and an empty `pages` array. To reopen an earlier extraction, pass `?extraction_id=<UUID>`. The read returns the same fields for that exact attempt. A missing attempt, one from another file version, or one that produced no text returns `404 not_found`.
+
 Moving today's rows across:
 
 - Finalized `ops.deal_deliverable` rows supply filenames, object keys, MIME types, byte counts, hashes and dates. Upload grants, expiry, visibility and unfinished uploads stay behind. Load LOI, counter, lease, amendment, invoice and other before copying. Copy known generated files using the reviewed template-to-kind mapping. Use `other` and list the file for classification when no kind is known.
