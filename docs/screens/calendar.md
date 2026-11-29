@@ -11,7 +11,7 @@
 - [ ] Day view is an hour-by-hour timeline, like Outlook's day view. Timed meetings sit at their Central start time, with their height set by their length. Overlapping meetings sit side by side. Next steps, critical dates, planned tours and all-day meetings sit in a band at the top (owner, 2026-11-24). Planned tours have a date but no time.
 - [ ] Items without a date show as a chip, such as "3 without a date". It opens their list in the Calendar panel.
 - [ ] Select any displayed in-month day, empty or not, or an item to see that day's list in the Calendar sheet. A click anywhere on a day opens it, and an empty day says “No events scheduled.” (owner, 2026-11-25). The sheet opens beside the grid on wide screens and at the bottom of the screen on phones.
-- [ ] Every entry follows one template, in this order (owner, 2026-11-25):
+- [ ] Every entry in the day's list follows one template, in this order (owner, 2026-11-25):
   1. What it is and who owns it: “Next step”, “Critical date”, “Meeting” or “Tour”, then “Joe”, “Dell” or “Joe and Dell”.
   2. What to do: the step title, the date kind, the meeting title, or the tour's stops. A step title follows the Home step title rule in [Home inbox](home-inbox.md#every-item). The full instruction follows when the wording differs.
   3. What it is for, linked: “Deal”, “Vendor” or “Building” and its name. A meeting names its matched deals, or else the matched person or company, and leaves this line out when nothing matches. A building step with no single open deal names the building without a link.
