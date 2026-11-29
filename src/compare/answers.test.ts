@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { compareAnswers } from "./answers.ts";
-import { clientFitShape } from "./deals-shapes.ts";
+import { boardShape, clientFitShape } from "./deals-shapes.ts";
 import {
 	activityShape,
 	clientListShape,
@@ -918,5 +918,19 @@ test("vendor meeting openings compare only inside the day both reads share", () 
 	]);
 	assert.deepEqual(paths(evening, unpadded), [
 		"pages[].calendar.scheduling.items[].end",
+	]);
+});
+
+test("the new board count does not differ when the records match", () => {
+	const old = board([deal(d1)]);
+	const next = { ...old, open_deals: { count: 1 } };
+	assert.deepEqual(compareAnswers(old, next, boardShape).differences, []);
+});
+
+test("a different missing board field is still reported", () => {
+	const old = board([deal(d1)]);
+	const next = { ...old, open_deals: { count: 1 }, other: true };
+	assert.deepEqual(compareAnswers(old, next, boardShape).differences, [
+		{ path: "other", records: [], kind: "missing in old" },
 	]);
 });

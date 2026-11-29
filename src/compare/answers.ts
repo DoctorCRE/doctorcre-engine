@@ -16,6 +16,7 @@ type Rows = {
 export type ReadShape = {
 	rows: Record<string, Rows>;
 	opaque?: readonly string[];
+	newOnly?: readonly string[];
 	// The time the answer was made, or a random id: its value may differ, its
 	// format may not.
 	clocks?: readonly string[];
@@ -233,6 +234,7 @@ export function compareAnswers(old: unknown, next: unknown, shape: ReadShape) {
 	const tiedRowsReordered: Place[] = [];
 	const full: (Cap & { path: string })[] = [];
 	const opaque = new Set(shape.opaque);
+	const newOnly = new Set(shape.newOnly);
 	const clocks = new Set(shape.clocks);
 	const windows = new Set(shape.windows);
 
@@ -252,9 +254,9 @@ export function compareAnswers(old: unknown, next: unknown, shape: ReadShape) {
 				if (clocks.has(child) && sameFormat(a[key], b[key])) continue;
 				if (!Object.hasOwn(b, key))
 					differences.push({ path: child, records, kind: "missing in new" });
-				else if (!Object.hasOwn(a, key))
+				else if (!Object.hasOwn(a, key) && !newOnly.has(child))
 					differences.push({ path: child, records, kind: "missing in old" });
-				else walk(a[key], b[key], child, records);
+				else if (Object.hasOwn(a, key)) walk(a[key], b[key], child, records);
 			}
 			const moved = movedKey(a, b);
 			if (moved !== undefined)
