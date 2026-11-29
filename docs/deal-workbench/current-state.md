@@ -1,9 +1,9 @@
 # Reconcile the starting commits
 
-The November 29 queue snapshot predates these mains. This reconciliation reads the exact commits below. It covers partner entry points, the storage and access contracts they use, and any older behavior a test fixture could mask. It makes no claim about deployment or data completeness.
+The November 29 queue snapshot predates these mains. This reconciliation reads the exact commits below. It covers partner entry points, the storage and access contracts they use, and any older behavior a test fixture could mask. Deployment and data completeness are separate checks.
 
 - Engine `7ee5c7fdbc87e197289e5522336f7a3e205f7a8e` includes Doc's deal update, reply and filing work and copied deal phase source events. The Graphify map at `e0816087` identified the read path. Git checks the newer commit. The old CARR map located the predecessor behavior for deal reads and negotiation. File-level checks below use the engine and app mains.
-- App `b26fc96edafda702cddf9b4b2a0dcf5845ed4d86` includes the List phase grouping, polished Deals page, Calendar phone change and app Foreman setup. [List grouping](https://github.com/DoctorCRE/doctorcre-app/pull/1779)
+- App `14bc49d294c82bd447199307096ad20e50b4fbd5` includes the List grouping and polish from the previous pin `b26fc96edafda702cddf9b4b2a0dcf5845ed4d86` plus the Ask Doc launch and review work. [List grouping](https://github.com/DoctorCRE/doctorcre-app/pull/1779) · [App #1796](https://github.com/DoctorCRE/doctorcre-app/pull/1796)
 - The earlier right-click menu issue covered Deals and Home. Its closure leaves the directory extension in G09. [App issue 1380](https://github.com/DoctorCRE/doctorcre-app/issues/1380)
 
 All 26 units retain work. No unit is fully done on these bases. A shipped portion stays in its current owner or test path. The drawing carries forward narrower existing behavior where an idea extends it. The owner still needs to approve the drawing, outstanding questions, and any recommended change to the base.
@@ -39,9 +39,23 @@ All 26 units retain work. No unit is fully done on these bases. A shipped portio
 | G15 · Gr8r 15                            | Updates keeps per-partner rows and read state. The morning summary time and schedule are absent from today's Settings.                                                                                                      | Keep current delivery and Home counts. Add an opt-in schedule and deduplicated delivery.                                                                                      |
 | G18 · Gr8r 18                            | Directory already opens a card beside the table and uses a phone drawer. The current card handling has no common expand and return contract.                                                                                | Keep per-kind record reads. Use one approved page-aware route contract for expand and return.                                                                                 |
 
-## Project from code
+## App changes since the first pin
 
-Run from the engine root with an app clone in `APP` that has fetched the app pin. The first 26 rows select one code anchor per unit on the pinned mains. The remaining rows check supporting facts that affect the disposition. The command prints the observed state and source location and exits with failure for drift. An absent anchor is evidence about that selected file at that commit. Inspect full route and save chains using the table above before building.
+App #1796 changed seven paths between the two pins. Keep each behavior when mounting this batch. The current engine includes the companion work in `e0816087` (engine #1623).
+
+| Path                                                                                               | Change and disposition                                                                                                                                                                                   |
+| -------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `js/pipeline.js`                                                                                   | Keep **Ask Doc for an update** on the engine Overview, with the exact deal and `workflow=deal_follow_up`. Deals preserves the launch in new Overview and panel mounts.                                   |
+| `src/ui/doc-chat.tsx`                                                                              | Keep typed `deal_follow_up`, `email_reply` and `email_filing` contexts, proposal-ID-specific filing launches and source labels/links. Documents adds the exact clause context when it receives the file. |
+| `src/ui/home/inbox.tsx`                                                                            | Keep exact filing review reconstruction when it shares a conversation with a reply.                                                                                                                      |
+| `src/ui/home/review-card.tsx`                                                                      | Keep the exact proposal/email filing link and the reply launch based on the review's source email.                                                                                                       |
+| `test/deal-overview.browser.ts`, `test/doc-chat.browser.ts`, `test/home-sections-browser.test.mjs` | Keep the launched context, answer/source and Home review regression coverage.                                                                                                                            |
+
+None of these changes delivers a clause selection, a lead-triggered new draft, or D-D3 approval and new mail. Retain all 26 slices.
+
+## Source inventory
+
+Run the Bash block from the engine root with an app clone in `APP` that has the pinned app commit. It reads this file unless `DRAWING` supplies another copy. The first 26 rows select one code anchor per unit on the pinned mains. The remaining rows check supporting facts that affect the disposition. The command checks the exact ordered probe IDs, then reports every path and result and fails on any drift. An absent anchor is evidence about that selected file at that commit. Use [mounted routes](#mounted-routes-at-the-pins) and [the response projection](verification.md#verify-the-response-projection) to check behavior at the paired build heads.
 
 ```text
 D-board|app|present|js/pipeline.js|collapsedColumns: new Set
@@ -79,21 +93,50 @@ T3-06/table|engine|present|schema/next.sql|^create table offer \(
 G09/mount|app|absent|js/workspace-business.js|bindCardQuickMenu
 G09/leads|app|absent|js/leads-workspace-app.js|bindCardQuickMenu
 G10/search|app|present|src/ui/deal-documents.tsx|Search loaded documents
+Doc/deal-update|app|present|js/pipeline.js|workflow=deal_follow_up
+Doc/turn-context|app|present|src/ui/doc-chat.tsx|context: z.union.*dealFollowUp.*emailReply.*emailFiling
+Doc/exact-filing|app|present|src/ui/home/inbox.tsx|value.requested_item_id === key && !ref
+Doc/reply-launch|app|present|src/ui/home/review-card.tsx|workflow: "email_reply"
+Doc/filing-launch|app|present|src/ui/home/review-card.tsx|proposal: proposal.id
 ```
 
 ````sh
 engine_base=7ee5c7fdbc87e197289e5522336f7a3e205f7a8e
-app_base=b26fc96edafda702cddf9b4b2a0dcf5845ed4d86
+app_base=14bc49d294c82bd447199307096ad20e50b4fbd5
+: "${APP:?set APP to the app clone}"
+drawing=${DRAWING:-docs/deal-workbench/current-state.md}
+expected_ids='D-board D-list D-owner D-tours D-packet T-leases T-more T3-02 T3-03 T3-06 T3-09 T3-13 T3-14 T3-15 T3-24 T3-27 T3-28 T3-32 T3-34 T3-35 G02 G05 G09 G10 G15 G18 D-board/drop D-owner/app T-leases/save T3-02/source T3-06/legacy T3-06/table G09/mount G09/leads G10/search Doc/deal-update Doc/turn-context Doc/exact-filing Doc/reply-launch Doc/filing-launch'
+probes=$(awk '
+  /^```text$/ { fences++; in_probe=1; next }
+  in_probe && /^```$/ { in_probe=0; closes++; next }
+  in_probe { print }
+  END { if (fences != 1 || closes != 1 || in_probe) exit 1 }
+' "$drawing") || { printf '%s\n' 'Expected one closed probe table'; exit 1; }
+actual_ids=$(printf '%s\n' "$probes" | cut -d '|' -f1 | paste -sd ' ' -)
+if [ -z "$probes" ] || [ "$actual_ids" != "$expected_ids" ]; then
+  printf '%s\n' 'Probe IDs missing, duplicated, extra or reordered'
+  exit 1
+fi
+
 failed=0
+count=0
 while IFS='|' read -r unit repo expected path pattern; do
-  root=. commit=$engine_base
-  if [ "$repo" = app ]; then root=$APP commit=$app_base; fi
-  if ! git -C "$root" cat-file -e "$commit:$path"; then
-    printf '%s missing source file %s\n' "$unit" "$path"
+  count=$((count + 1))
+  case $repo in
+    engine) root=. commit=$engine_base ;;
+    app) root=$APP commit=$app_base ;;
+    *) printf '%s invalid repo %s\n' "$unit" "$repo"; failed=1; continue ;;
+  esac
+  case $expected in
+    present|absent) ;;
+    *) printf '%s invalid expectation %s\n' "$unit" "$expected"; failed=1; continue ;;
+  esac
+  if [ -z "$path" ] || [ -z "$pattern" ] || ! git -C "$root" cat-file -e "$commit:$path"; then
+    printf '%s missing probe input or source file %s\n' "$unit" "$path"
     failed=1
     continue
   fi
-  if lines=$(git -C "$root" grep -n -E -e "$pattern" "$commit" -- "$path"); then
+  if git -C "$root" grep -q -E -e "$pattern" "$commit" -- "$path"; then
     actual=present
   elif [ "$?" -eq 1 ]; then
     actual=absent
@@ -101,14 +144,28 @@ while IFS='|' read -r unit repo expected path pattern; do
     actual=error
   fi
   printf '%s %s (expected %s) %s\n' "$unit" "$actual" "$expected" "$path"
-  if [ "$actual" = present ]; then
-    printf '%s\n' "$lines" | cut -d: -f2,3 | head -3
-  fi
   if [ "$actual" != "$expected" ]; then failed=1; fi
-done < <(sed -n '/^```text$/,/^```$/p' docs/deal-workbench/current-state.md | sed '1d;$d')
-test "$failed" -eq 0
+done <<< "$probes"
+printf '%s probes ran\n' "$count"
+test "$count" -eq 40 && test "$failed" -eq 0
 ````
 
-Change T3-06's expectation to `present` for a negative control. The check should flag the missing current projection even though the typed table and the legacy fixture exist. The same comparison after implementation should assert the approved partner output and should use a response test for forms, values, and access. Before dispatch rerun on the actual lane bases and record any new differences here.
+Run three negative controls using `DRAWING` and a modified copy. Changing the T3-06 expectation from `absent` to `present` fails on the current output. Deleting the probe fence fails before running probes. Dropping a single probe row while retaining the fence fails the ID check. Rerun the inventory on actual lane bases before dispatch.
 
-The 26 unit probes and nine supporting probes matched the stated expectations. The negative control failed on T3-06 as expected.
+## Mounted routes at the pins
+
+Paths below live under `/api/engine` unless marked otherwise. The engine mounts the partner routes in `src/worker.ts`; app `src/worker.js` forwards signed-in calls and gates switched surfaces. The app also maps its existing Deals board/detail RPC names to the first two GET routes. A route accepting a path does not prove the desired shape.
+
+| Current entry                                                                                           | Input and output evidence                                                                                                                                                                                                        | Shape the build must prove                                                                                                                                                 |
+| ------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `GET /deals` and `POST /next-steps/:step/changes`                                                       | Board takes workspace and optional account ID. Next board emits `open_actions` with ID, due date and borrowed marker. Step save requires `idempotency_key`, `seen_change_id` and the requested field. Supports `strict_version`. | Read date, exact step ID, writability and seen version together. Forward the exact strict save body.                                                                       |
+| `GET /deals/:deal` and `POST /deals/:deal/changes`                                                      | Detail takes the deal path ID. Next detail exposes Plan, checklist and documents, with no typed offers. Deal changes take `idempotency_key`, `seen_change_id` and editable fields or phase.                                      | T3-06 typed rounds, exact source documents and claims. T3-03 uses its own Restore and Undo receipts and existing deal validation.                                          |
+| `GET /deals/:deal/tours`, `GET /deals/:deal/tours/:tour` and matching POSTs                             | Current saves accept `planned_on`, optional notes, ordered stops and a key, plus a revision on edit. Reply is `{ id, revision }`. Detail reads plan and stops. App gates Tours separately.                                       | Read and save planned start time and approved stop-time inputs. Return the entire print snapshot with the committed revision.                                              |
+| `GET /clients/:client/leases`, `POST /deals`                                                            | The read returns exact tenant leases with `lease_id`, `address`, `expiration_on` and `renewed_by`. Add deal accepts the exact `renews_lease_id` with a renewal reason.                                                           | Timeline's separate signed-in read includes every approved row fact and the open renewal. The existing create path accepts the exact source lease with a successor client. |
+| `POST /proposals/:id/decision`                                                                          | Exact proposal, decision and key, with optional `edits` holding `what`, `due_on`, `owner_party_id`. Response gives status and created record ID.                                                                                 | Select a current eligible partner by exact ID. Preserve accept/refusal behavior.                                                                                           |
+| `GET /documents/:id` and `GET /deals/:deal/documents/:document/text`                                    | Bytes use an exact file ID with attachment disposition. Text uses both record IDs and returns extracted pages with version identity if available.                                                                                | G10 and T3-15 use the exact version and current record/source access for preview and clause targeting.                                                                     |
+| `GET /updates/changes`, `POST /updates/read`, `POST /deals/:deal/phase/undo`                            | Updates change feed and delivery marks have their own state. Automatic phase Undo uses exact phase event and version with a key.                                                                                                 | T3-02 adds signed-in record snapshot/acknowledgment. T3-03 adds a history source/restore receipt and an exact Undo receipt. These use distinct record-level contracts.     |
+| `POST /doc/turns`, `POST /doc/turns/:id/confirmation`, Home reply review                                | Turns take question, idempotency key and typed context. The result identifies the conversation and turn. Confirmation uses the exact turn and a separate key for the existing proposed save.                                     | A validated clause selection or exact deal/lead context, owner-bound draft/revision and review link. D-D3 adds new outgoing submission and delivery receipt.               |
+| `POST /jobs/leads/email-intake`, phase save, `GET /calendar/critical-dates` and `GET/POST /preferences` | Intake commits lead and source IDs under the job/acting partner. Critical dates are read under the Deals schema switch. Preferences read versioned quiet hours and push opt-in.                                                  | Durable event and run IDs, exact critical date warning occurrence, partner schedule and stable sender key. Existing preferences and switches still apply.                  |
+
+The 26 unit probes and 14 supporting probes match the pinned mains. The missing fence, dropped row and inverted T3-06 expectation each fail.

@@ -36,7 +36,7 @@ List folding, deal population, and phase save rules.
 
 ## D-list · Group and edit Deals List
 
-**Repo and lane.** App, Engine only for missing read facts. Deals, Foreman if needed.
+**Repo and lane.** Engine and App. Foreman supplies the action read, Deals mounts it and Records checks proxy forwarding.
 
 ### Drawn steps
 
@@ -44,14 +44,15 @@ Implement [D-list and DW-01, DW-02, DW-05](flows.md#deals-board-list-and-creatio
 
 ### Acceptance and proofs
 
-| Criterion | Observable result                                                              | Proof and expected evidence                                                                                                                                                                                                                                                 |
-| --------- | ------------------------------------------------------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| D-list    | Grouping changes presentation only. Inline saves name the exact owner or step. | Group the same records four ways, including two same-name clients and a row with no market. Toggle a column. Edit an owner and the exact visible writable step. Refuse a stale edit without modifying another step. Run the List browser suite at desktop and phone widths. |
+| Criterion | Observable result                                                              | Proof and expected evidence                                                                                                                                                                                                                                                                                                                                                                                   |
+| --------- | ------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| D-list    | Grouping changes presentation only. Inline saves name the exact owner or step. | Group the same records four ways, including two same-name clients and a row with no market. Toggle a column. Edit an owner and the exact visible writable step. Prove exact action version and writability for a deal step and a borrowed step. Verify one strict update and a stale refusal after a concurrent edit. Never update a substitute step. Run the List browser suite at desktop and phone widths. |
 
 ### Files
 
 - App. `js/pipeline.js`, `js/pipeline-model.js`, `css/pipeline.css`, `pipeline.html`, `test/deals-list.browser.ts`.
-- Engine, Foreman. `src/deals/next-board.ts`, `src/deals/next-board.test.ts` if the approved columns need a read extension.
+- Engine, Foreman. `src/deals/next-board.ts`, `src/deals/next-board.test.ts`.
+- App, Records. Verify existing `src/worker.js` forwarding in `test/worker-check.test.mjs`.
 
 ### Depends on
 
@@ -78,11 +79,11 @@ Implement [D-owner and DW-01, DW-02](flows.md#deals-board-list-and-creation).
 ### Files
 
 - App. `js/pipeline.js`, `src/ui/deal-suggestion-email.ts`, `test/deal-next-steps.browser.ts`.
-- Engine, Foreman. `src/deals/routes.ts`, `src/deals/routes.test.ts` only if Q03 approves a new read.
+- Engine, Foreman. `src/deals/routes.ts`, `src/deals/routes.test.ts` only if the existing signed-in response has no eligible partner IDs.
 
 ### Depends on
 
-Doc harness file handoff. [Q03](questions.md#q03-partner-choices).
+Doc harness file handoff. Proposal decision and eligibility in [door 21](../new-database.md#L2458-L2459).
 
 ### Non-goals
 
@@ -98,14 +99,15 @@ Implement [D-tours and DW-01, DW-02](flows.md#tours-and-plan).
 
 ### Acceptance and proofs
 
-| Criterion | Observable result                                                                | Proof and expected evidence                                                                                                                                                                          |
-| --------- | -------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| D-tours   | The site order feeds selectable properties. A tour reloads with its saved stops. | Seed website and linked-deal properties in different orders. Pick two from the website, rearrange and save. Reopen as the other partner. Check absent site, lost access, search, and stale revision. |
+| Criterion | Observable result                                                                | Proof and expected evidence                                                                                                                                                                                                                                                                |
+| --------- | -------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| D-tours   | The site order feeds selectable properties. A tour reloads with its saved stops. | Seed website and linked-deal properties in different orders. Pick two from the website, rearrange and save. Reopen as the other partner. Check that start time survives save, replay and reopen. Check an old plan with unknown time, absent site, lost access, search and stale revision. |
 
 ### Files
 
 - App. `js/pipeline.js`, `src/ui/deal-tour-plans.ts`, `test/deal-tours-browser.test.mjs`.
-- Engine, Foreman. `src/deals/tours.ts`, `src/deals/tours.test.ts`, `docs/new-database.md`. Any website storage belongs to its prerequisite design.
+- Engine, Foreman. `src/deals/tours.ts`, `src/deals/tours.test.ts`, `schema/next.sql`, `schema/add-tour-planning-time.sql`, `docs/new-database.md`. Website storage stays with its prerequisite design.
+- App, Records. `src/worker.js` and `test/worker-check.test.mjs` for any new published feed route under the existing tour gate.
 
 ### Depends on
 
@@ -125,9 +127,9 @@ Implement [D-packet and DW-02](flows.md#tours-and-plan).
 
 ### Acceptance and proofs
 
-| Criterion | Observable result                                                       | Proof and expected evidence                                                                                                                                           |
-| --------- | ----------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| D-packet  | The saved stop order appears in the printable cover and property pages. | Generate a packet from a saved two-stop plan. Check cover, one page per property, order, missing optional facts, and that a refused save prevents opening the packet. |
+| Criterion | Observable result                                                       | Proof and expected evidence                                                                                                                                                                                                                |
+| --------- | ----------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| D-packet  | The saved stop order appears in the printable cover and property pages. | Generate a packet from a saved two-stop plan. Check date, stop times, order and one page per property. Let the other partner immediately edit the tour and verify the packet renders the original receipt. A refused save opens no packet. |
 
 ### Files
 
@@ -135,7 +137,7 @@ Implement [D-packet and DW-02](flows.md#tours-and-plan).
 
 ### Depends on
 
-D-tours. [Q05](questions.md#q05-packet-facts).
+Foreman’s D-tours save receipt and the Deals tour editor. [Q05](questions.md#q05-packet-facts).
 
 ### Non-goals
 
@@ -151,18 +153,19 @@ Implement [T-leases and DW-01, DW-02, DW-05](flows.md#tours-and-plan).
 
 ### Acceptance and proofs
 
-| Criterion | Observable result                                                        | Proof and expected evidence                                                                                                                                                                                           |
-| --------- | ------------------------------------------------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| T-leases  | The lane shows eligible dates. Starting renewal carries the exact lease. | Seed current, superseded, and out-of-window leases. Confirm the window and option dates. Open Add deal from the row, verify the exact lease ID on confirmed save, and check empty, stale, and existing renewal cases. |
+| Criterion | Observable result                                                        | Proof and expected evidence                                                                                                                                                                                                                                                                |
+| --------- | ------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| T-leases  | The lane shows eligible dates. Starting renewal carries the exact lease. | Seed current, superseded, and out-of-window leases. Verify Central limits and client, address, expiration, every current-version notice and the latest open renewal. Include lost and won siblings. Confirm Add deal writes the exact source lease for the original or a successor client. |
 
 ### Files
 
 - App. `src/ui/deal-plan.tsx`, `js/deal-timeline.js`, `js/pipeline.js`, `src/ui/deal-prospects.tsx`, `src/ui/prospect-management.tsx`, `test/deal-timeline-browser.test.mjs`.
 - Engine, Foreman. `src/deals/client-leases.ts`, `src/deals/client-leases.test.ts`, `docs/new-database.md`.
+- App, Records. `src/worker.js` and `test/worker-check.test.mjs` for the signed-in Timeline lease read and the separate save switch.
 
 ### Depends on
 
-Useful recorded leases confirmed by the coordinator. [Q06](questions.md#q06-lease-window-and-renewal) for renewal and eligibility.
+Useful recorded leases confirmed by the coordinator. [Q06](questions.md#q06-lease-window-and-renewal) for action placement with an open renewal.
 
 ### Non-goals
 
@@ -204,18 +207,19 @@ Implement [T3-02 and DW-01, DW-04](flows.md#history-and-shared-record-controls).
 
 ### Acceptance and proofs
 
-| Criterion | Observable result                                             | Proof and expected evidence                                                                                                                                                                                                         |
-| --------- | ------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| T3-02     | Each partner sees changes after their own acknowledged visit. | Open as both partners. Save a change, establish or advance one visit, and verify only that partner's boundary advances. A later change stays visible after an older snapshot is acknowledged. A restricted source stays restricted. |
+| Criterion | Observable result                                             | Proof and expected evidence                                                                                                                                                                                                                                                                                                                      |
+| --------- | ------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| T3-02     | Each partner sees changes after their own acknowledged visit. | Open as both partners. Save a change, establish or advance one visit, and verify only that partner's boundary advances. Commit a lower-ID change after a higher-ID snapshot was read. Acknowledge two snapshots out of order and replay one. Verify the unseen late commit remains and marks only advance. A restricted source stays restricted. |
 
 ### Files
 
-- App. `src/ui/record-panel.ts`, `js/workspace-business.js`, `js/leads-workspace-app.js`, `src/ui/deal-overview-side.ts`, `test/page-panels-line-up.browser.ts`.
+- App, Records. `src/ui/record-panel.ts`, `js/workspace-business.js`, `js/leads-workspace-app.js`, `src/worker.js`, `test/worker-check.test.mjs`, `test/page-panels-line-up.browser.ts`.
+- App, Deals. `src/ui/deal-overview-side.ts` and `js/pipeline.js` mount the same summary contract.
 - Engine, Foreman. `src/who-did-what.ts`, `src/deals/routes.ts`, `src/worker.ts`, `schema/next.sql`, `schema/add-record-seen.sql`, `src/who-did-what.test.ts`, `docs/new-database.md`. Storage paths depend on Q08.
 
 ### Depends on
 
-T3-01 field history, approved page-aware panel, and both G18 mounts for integrated panel verification. [Q08](questions.md#q08-since-your-last-visit).
+Foreman can deliver the history contract after T3-01 without the app mounts. Records and Deals take their G18 mount heads and the pinned engine fixture before integrated acceptance. [Q08](questions.md#q08-since-your-last-visit).
 
 ### Non-goals
 
@@ -231,13 +235,14 @@ Implement [T3-03 and DW-01, DW-02](flows.md#history-and-shared-record-controls).
 
 ### Acceptance and proofs
 
-| Criterion | Observable result                                       | Proof and expected evidence                                                                                                                                                                                                       |
-| --------- | ------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| T3-03     | Restore and Undo write new history for eligible values. | Compare a known earlier value and a partial old payload with today's deal. Restore one allowed field, then Undo. Try a concurrent change and excluded offer and merge cases. Verify the exact history and zero writes on refusal. |
+| Criterion | Observable result                                       | Proof and expected evidence                                                                                                                                                                                                                                                                                                                        |
+| --------- | ------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| T3-03     | Restore and Undo write new history for eligible values. | Compare a known earlier value and a partial old payload with today's deal. Restore known fields atomically, replay and Undo by restore receipt. After a same-field intervening edit, refuse Undo even if the value returned to the restored value. Accept Undo after an unrelated edit. Verify source and actor stamps and zero writes on refusal. |
 
 ### Files
 
-- App. `src/ui/deal-activity.ts`, `js/pipeline.js`, `test/deal-activity.browser.ts`.
+- App, Deals. `src/ui/deal-activity.ts`, `js/pipeline.js`, `test/deal-activity.browser.ts`.
+- App, Records. `src/worker.js` and `test/worker-check.test.mjs` for authenticated Restore and Undo forwarding under the Deals save switch.
 - Engine, Foreman. `src/deals/routes.ts`, `src/deals/next-change.ts`, `src/deals/next-change.test.ts`, `src/seen-change.ts`, `docs/new-database.md`.
 
 ### Depends on
@@ -269,7 +274,7 @@ Implement [T3-06 and DW-01, DW-03](flows.md#documents).
 
 ### Depends on
 
-Shared Documents design. Use G10's document view for integrated acceptance. [Q17](questions.md#q17-round-comparisons).
+Foreman delivers the read independently. Documents mounts it after G10 and pins the engine response fixture for integrated acceptance. [Q17](questions.md#q17-round-comparisons).
 
 ### Non-goals
 
@@ -350,7 +355,7 @@ Implement [T3-14 and DW-03, DW-06](flows.md#documents).
 
 ### Depends on
 
-T3-06. D-D3 for the draft handoff. [Q18](questions.md#q18-offer-calculation).
+T3-06 mounted on G10. Documents owns the editor and Doc adapter in `src/ui/doc-chat.tsx` if needed after file release. Records owns bundle/proxy changes and worker test for a new route. D-D3 supplies draft review and send. [Q18](questions.md#q18-offer-calculation).
 
 ### Non-goals
 
@@ -366,18 +371,20 @@ Implement [T3-15 and DW-01, DW-03, DW-06](flows.md#documents).
 
 ### Acceptance and proofs
 
-| Criterion | Observable result                                                     | Proof and expected evidence                                                                                                                                                                                                                   |
-| --------- | --------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| T3-15     | Comments stay on the exact version and can produce one pending email. | Add two comments on distinct clauses. File a note and check Activity citation. Open a newer version and verify both comments retain the original quote. Verify exact comments and recipient in the pending draft and no send before approval. |
+| Criterion | Observable result                                                     | Proof and expected evidence                                                                                                                                                                                                                                                                                                                                               |
+| --------- | --------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| T3-15     | Comments stay on the exact version and can produce one pending email. | Add two comments on distinct clauses. File a note and check Activity citation. Open a newer version and verify both comments retain the original quote. Verify Ask Doc gets the exact authorized range. Check mismatched version, private source and revoked access. Verify exact comments, recipient and mailbox in the pending draft and zero dispatch before approval. |
 
 ### Files
 
-- App. `src/ui/deal-document-text-viewer.tsx`, `src/ui/deal-documents.tsx`, `src/ui/deal-activity.ts`, `src/ui/doc-chat.tsx` if D-D3 requires a mount, `test/deal-document-text-browser.browser.ts`.
-- Engine, Foreman. `src/deals/document-comments.ts`, `src/deals/document-comments.test.ts`, `src/deals/routes.ts`, `schema/next.sql`, `schema/add-deal-document-comments.sql`, `docs/new-database.md`. Save and schema paths depend on Q19.
+- App, Documents. `src/ui/deal-document-text-viewer.tsx`, `src/ui/deal-documents.tsx`, `src/ui/doc-chat.tsx`, `test/deal-document-text-browser.browser.ts`, `test/doc-chat.browser.ts`.
+- App, Deals. `src/ui/deal-activity.ts` and `test/deal-activity.browser.ts` for the Activity citation.
+- App, Records. `src/worker.js` and `test/worker-check.test.mjs` for the comment door and existing Doc proxy.
+- Engine, Foreman. `src/deals/document-comments.ts`, `src/deals/document-comments.test.ts`, `src/deals/routes.ts`, `schema/next.sql`, `schema/add-deal-document-comments.sql`, `src/doc.ts`, `src/doc-tools.ts`, `src/doc.test.ts`, `src/deals/document-text.test.ts`, `docs/new-database.md`. Save and schema paths depend on Q19.
 
 ### Depends on
 
-Doc harness, shared Documents design, G10, and D-D3 before sending. [Q19](questions.md#q19-clause-comments).
+Released Doc files and G10 viewer. D-D1 for linked skill sessions and D-D3 for outgoing draft review and sending. [Q19](questions.md#q19-clause-comments).
 
 ### Non-goals
 
@@ -403,7 +410,7 @@ Implement [T3-24 and DW-01](flows.md#history-and-shared-record-controls).
 
 ### Depends on
 
-Doc harness and Leads county file handoffs. Coordinate the Deals adapter with D-list. [Q12](questions.md#q12-saved-views).
+Doc harness and Leads county file handoffs. Records owns `scripts/ui-bundle.mjs` and directory adapters. Deals mounts the List adapter after the D-list grouping work.
 
 ### Non-goals
 
@@ -419,18 +426,20 @@ Implement [T3-27 and DW-06, DW-08](flows.md#workflow-dates-and-notifications).
 
 ### Acceptance and proofs
 
-| Criterion | Observable result                                                   | Proof and expected evidence                                                                                                                                                                                     |
-| --------- | ------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| T3-27     | A qualifying committed event creates one traceable, reviewable run. | Commit one qualifying phase change and one qualifying lead arrival. Replay each and roll back another. Verify one matching run per event, exact partner routing, and a reviewable draft with no automatic send. |
+| Criterion | Observable result                                                   | Proof and expected evidence                                                                                                                                                                                                                                                                                         |
+| --------- | ------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| T3-27     | A qualifying committed event creates one traceable, reviewable run. | Commit one qualifying phase change and one qualifying lead arrival. Replay each, roll back another and interrupt after commit before dispatch. Process an uncertain sender result. Verify one run and one stable draft or result per matching event, exact deal or lead and mailbox routing, and no automatic send. |
 
 ### Files
 
-- App. `settings.html`, `src/ui/workflow-trigger-settings.tsx`, `js/pipeline.js`, `js/leads-workspace-app.js`, `test/workflow-triggers.browser.ts`.
+- App, Dates. `settings.html`, `src/ui/workflow-trigger-settings.tsx`, `test/workflow-triggers.browser.ts`.
+- App, Deals. `js/pipeline.js`, `test/deal-overview.browser.ts`.
+- App, Records. `js/leads-workspace-app.js`, `test/leads-first-screen.browser.ts`, `src/worker.js`, `test/worker-check.test.mjs`, `scripts/ui-bundle.mjs` for lead run, proxy and bundle.
 - Engine, Foreman. `src/deals/workflow-suggestions.ts`, `src/deals/next-change.ts`, `src/leads/email-intake.ts`, `src/doc-workflow-triggers.ts`, `src/doc-workflow-triggers.test.ts`, `src/worker.ts`, `schema/next.sql`, `schema/add-workflow-triggers.sql`, `docs/new-database.md`. Job and storage paths depend on Q20.
 
 ### Depends on
 
-Doc harness and Leads county file handoffs. Approved workflow rules, then the outgoing approval contract for sending. [Q20](questions.md#q20-workflow-triggers).
+Doc harness and Leads county file handoffs. Q20 pins producers and workflow revisions. D-D1 and D-D3 supply session and outgoing review contracts. [Q20](questions.md#q20-workflow-triggers).
 
 ### Non-goals
 
@@ -536,7 +545,7 @@ Implement [T3-35 and DW-02](flows.md#history-and-shared-record-controls).
 
 ### Depends on
 
-Doc harness and Leads county file handoffs. [Q13](questions.md#q13-bullets).
+Doc harness and Leads county file handoffs. Records owns the shared helper, its directory adapter and any bundle registration in `scripts/ui-bundle.mjs`. Deals owns the pipeline adapter.
 
 ### Non-goals
 
@@ -552,18 +561,19 @@ Implement [G02 and DW-05, DW-08](flows.md#workflow-dates-and-notifications).
 
 ### Acceptance and proofs
 
-| Criterion | Observable result                                                  | Proof and expected evidence                                                                                                                                                                                            |
-| --------- | ------------------------------------------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| G02       | A confirmed date produces one eligible warning on its Central day. | Exercise all initial offsets on deterministic Central dates including a clock change, a rerun, reassignment, resolution, and opted-out delivery. Verify one reminder and at most one eligible push for the occurrence. |
+| Criterion | Observable result                                                  | Proof and expected evidence                                                                                                                                                                                                                                                    |
+| --------- | ------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| G02       | A confirmed date produces one eligible warning on its Central day. | Exercise all initial offsets on deterministic Central dates including a clock change, a rerun, reassignment, resolution, and opted-out delivery. Seed two same-day critical dates. Verify distinct reminders and eligible pushes and replay either one without duplicating it. |
 
 ### Files
 
-- App. `settings.html`, `src/ui/date-reminder-settings.tsx`, `src/ui/home/home.tsx` conditional on the current row adapter, `js/calendar.js`, `test/calendar-dated-days.browser.ts`, `test/home-reminders-title.browser.ts`, `test/date-reminder-settings.browser.ts`.
+- App, Records. `src/worker.js`, `test/worker-check.test.mjs`, `scripts/ui-bundle.mjs` for any new settings route and entry.
+- App, Dates. `settings.html`, `src/ui/date-reminder-settings.tsx`, `src/ui/home/home.tsx` conditional on the current row adapter, `js/calendar.js`, `test/calendar-dated-days.browser.ts`, `test/home-reminders-title.browser.ts`, `test/date-reminder-settings.browser.ts`.
 - Engine, Foreman. `src/deals/calendar.ts`, `src/deals/calendar.test.ts`, `src/home-inbox.ts`, `src/home-inbox.test.ts`, `src/updates.ts`, `src/preferences.ts`, `src/deals/date-warnings.ts`, `src/deals/date-warnings.test.ts`, `src/worker.ts`, `wrangler.jsonc` if the approved scheduler requires it, `schema/next.sql`, `schema/add-contract-date-warnings.sql`, `docs/new-database.md`.
 
 ### Depends on
 
-Doc harness, Calendar/Today, approved push sender, and [Q23](questions.md#q23-contract-warnings). Any new storage uses exact-file production approval.
+Doc harness, Calendar/Today, approved push sender for phone delivery, and [Q23](questions.md#q23-contract-warnings). Any new storage uses exact-file production approval.
 
 ### Non-goals
 
@@ -589,7 +599,7 @@ Implement [G05 and DW-05](flows.md#workflow-dates-and-notifications).
 
 ### Depends on
 
-Doc harness, and Calendar/Today file handoff. [Q22](questions.md#q22-typed-dates).
+Doc harness and Calendar/Today file handoffs. Dates supplies the control and parser. Records owns `scripts/ui-bundle.mjs` and directory/Leads adapters. Deals owns pipeline and deal-room adapters. [Q22](questions.md#q22-typed-dates).
 
 ### Non-goals
 
@@ -669,7 +679,7 @@ Implement [G15 and DW-05, DW-08](flows.md#workflow-dates-and-notifications).
 
 ### Depends on
 
-Approved sender. G02 only if contract warnings are included. [Q24](questions.md#q24-morning-digest).
+Approved sender and G02 warning read. Early release without warnings requires Q24 approval. Records owns any settings proxy and bundle registration. [Q24](questions.md#q24-morning-digest).
 
 ### Non-goals
 
@@ -691,7 +701,8 @@ Implement [G18 and DW-01, DW-02, DW-04](flows.md#history-and-shared-record-contr
 
 ### Files
 
-- App. `src/ui/record-panel.ts`, `js/app-shell.js`, `js/workspace-business.js`, `js/leads-workspace-app.js`, `js/pipeline.js`, `test/page-panels-line-up.browser.ts`.
+- App, Records. `src/ui/record-panel.ts`, `js/app-shell.js`, `js/workspace-business.js`, `js/leads-workspace-app.js`, `scripts/ui-bundle.mjs`, `test/page-panels-line-up.browser.ts`.
+- App, Deals. `js/pipeline.js` and `test/deal-overview.browser.ts` take the shared panel head and mount Deals.
 
 ### Depends on
 
