@@ -143,7 +143,7 @@ Only work whose cause is the clock keeps a clock: the `day` notice at midnight C
 
 The first Durable Object migration only adds the class. The owner approves the exact head SHA before it merges. The deploy workflow compares migrations with the last successful deploy on main, so a failed run leaves migration changes pending. For a migration change, the workflow runs `wrangler deploy` on staging and waits for `/health` to report the deployed version before it deploys and checks production.
 
-If Foreman halts with `production_unconfirmed` after a direct-deploy merge, read the deploy run before retrying. After a failed direct deploy, turn the live channel setting off to restore polling, then fix forward.
+If Foreman cannot confirm the deploy, it compares the production and staging migration lists in each commit through the target merge with the last successful deploy on main. A migration change or an unavailable comparison leaves production unconfirmed and blocks an automatic revert. If Foreman halts with `production_unconfirmed`, read the deploy run before retrying. After a failed direct deploy, turn the live channel setting off to restore polling, then fix forward.
 
 The workflow applies the configured triggers after each Worker's exact-version live check on every deploy. Direct deploys and Worker creation omit cron schedules until that check passes. When U9 removes the minute cron, set `triggers.crons` to `[]` in both environments to clear the deployed schedules.
 
