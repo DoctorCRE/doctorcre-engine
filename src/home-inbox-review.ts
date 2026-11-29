@@ -1124,31 +1124,11 @@ type DocMailGroup = Pick<ReviewMark, "snoozed_until" | "waiting_reason"> & {
 	failure_reason: string | null;
 };
 
-type DocMailReview = MailReview & { home_group: DocMailGroup | null };
-
-function selectDocMailPriorities() {
-	return sql`
-		select pending_reviews.* from pending_reviews
-		join email e using (activity_id)
-		where not exists (
-			select from party_email pe join app_user u on u.id = pe.party_id where pe.address = e.sender
-		)
-	`;
-}
-
-function selectExactDocMailReviews(activityId: string) {
-	return sql`select * from pending_reviews where activity_id = ${activityId}::uuid`;
-}
-
-export async function readDocMailReviews(
+export async function readDocPriorityReviews(
 	db: Transaction<DB>,
 	userId: string,
-	activityId?: string,
 ) {
-	const groups = homeReviewGroups(userId, {
-		dashboard: true,
-		emailActivityIds: activityId ? [activityId] : undefined,
-	});
+	const groups = homeReviewGroups(userId, { dashboard: true });
 	const drafts = markedReviews(
 		sql<Draft>`select * from draft_cards where status <> 'sent'`,
 		userId,
@@ -1159,10 +1139,7 @@ export async function readDocMailReviews(
 		userId,
 		"proposal",
 	);
-	const reviews = activityId
-		? selectExactDocMailReviews(activityId)
-		: selectDocMailPriorities();
-	const { rows } = await sql<DocMailReview>`
+	const { rows } = await sql<MailReview & { home_group: DocMailGroup }>`
 		${groups}, mail_groups as (
 			select mail_group, snoozed_until, waiting_reason, status as draft_status, failure_reason
 			from (${drafts}) draft
@@ -1187,23 +1164,24 @@ export async function readDocMailReviews(
 				min(review.due_on) over (partition by e.activity_id) as due_on,
 				row_number() over (partition by e.activity_id
 					order by review.is_draft desc, review.due_on nulls last, review.id) as position
-			from (${reviews}) review
+			from pending_reviews review
 			join email e on e.activity_id = review.activity_id
 			join activity a on a.id = e.activity_id
 			join email_mailbox m on (m.activity_id, m.user_id) = (e.activity_id, ${userId}::uuid)
+			where not exists (
+				select from party_email pe join app_user u on u.id = pe.party_id where pe.address = e.sender
+			)
 		)
 		select item_id, suggestion, due_on, review_activity_id, review_happened_at, sender, subject,
 			to_jsonb(g) as home_group
 		from ranked
-		left join mail_groups g using (mail_group)
+		join mail_groups g using (mail_group)
 		where position = 1
 		order by due_on nulls last, review_happened_at, item_id
 	`.execute(db);
-	if (activityId) return rows;
 	return rows
 		.filter(
 			({ home_group: group }) =>
-				group &&
 				!group.snoozed_until &&
 				!homeDisplayText(group.waiting_reason) &&
 				group.draft_status !== "approved" &&

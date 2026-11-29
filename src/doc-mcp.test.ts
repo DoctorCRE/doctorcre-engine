@@ -52,7 +52,7 @@ before(async () => {
 		insert into phase values ('pending', 'Pending'), ('closed', 'Closed');
 		insert into role values ('lead', 'Lead'), ('client', 'Client'), ('listing_agent', 'Listing agent'),
 			('market_agent', 'Market agent'), ('client_contact', 'Client contact');
-		insert into stage (role, slug, label) values ('lead', 'qualified', 'Qualified');
+		insert into stage (role, slug, label) values ('lead', 'qualified', 'Qualified'), ('lead', 'new', 'New');
 		insert into party_role (party_id, role, stage, owner_user_id) values
 			('${lead}', 'lead', 'qualified', '${owner}'),
 			('${duplicate}', 'lead', 'qualified', '${other}'),
@@ -1567,7 +1567,12 @@ test("Doc uses Home group eligibility and each review's exact activity", async (
 	const partnerAddress = "example-partner@example.test";
 	const cases: {
 		name: string;
-		reviews: "single_filing" | "filings" | "drafts" | "sent_next_step";
+		reviews:
+			| "single_filing"
+			| "filings"
+			| "drafts"
+			| "sent_next_step"
+			| "new_lead";
 		leader: ReviewEmail;
 		section: "inbox" | "working" | "snoozed" | "waiting" | "absent";
 		priorities: ReviewEmail[];
@@ -1584,6 +1589,14 @@ test("Doc uses Home group eligibility and each review's exact activity", async (
 		{
 			name: "a sent email with an assigned next step opens by ID and stays out of priorities",
 			reviews: "sent_next_step",
+			leader: "earlier",
+			section: "inbox",
+			priorities: [],
+			exact: ["earlier"],
+		},
+		{
+			name: "an email with only a new lead suggestion opens by ID and stays out of priorities",
+			reviews: "new_lead",
 			leader: "earlier",
 			section: "inbox",
 			priorities: [],
@@ -1649,6 +1662,7 @@ test("Doc uses Home group eligibility and each review's exact activity", async (
 		},
 		foreign: { subject: "Private tour note", body: "Private body." },
 	};
+	const reviewEmails = ["earlier", "later", "foreign"] as const;
 	const { credential } = await issue(owner);
 	for (const scenario of cases) {
 		await t.test(scenario.name, async (t) => {
@@ -1689,7 +1703,7 @@ test("Doc uses Home group eligibility and each review's exact activity", async (
 				${sentNextStep ? `delete from party_email where party_id = '${owner}' and address = '${partnerAddress}';` : ""}
 				commit;`),
 				);
-			for (const key of ["earlier", "later", "foreign"] as const) {
+			for (const key of reviewEmails) {
 				const id = activities[key];
 				const mailbox = key === "foreign" ? other : owner;
 				const sender =
@@ -1732,6 +1746,11 @@ test("Doc uses Home group eligibility and each review's exact activity", async (
 					insert into proposal (id, kind, activity_id, activity_kind, deal_id, evidence, proposed_by_job, what, owner_party_id)
 						values ('${reviews.earlier}', 'next_step', '${activities.earlier}', 'email', '${deal}', '${messages.earlier.body}', 'old_system', 'Confirm the tour', '${owner}');
 					commit;`);
+			} else if (scenario.reviews === "new_lead") {
+				await db.query(`begin; set local engine.job = 'old_system';
+					insert into proposal (id, kind, activity_id, activity_kind, party_id, evidence, proposed_by_job, to_stage, how_found)
+						values ('${reviews.earlier}', 'new_lead', '${activities.earlier}', 'email', '${client}', '${messages.earlier.body}', 'old_system', 'new', 'referral');
+					commit;`);
 			} else {
 				const keys =
 					scenario.reviews === "single_filing"
@@ -1753,6 +1772,7 @@ test("Doc uses Home group eligibility and each review's exact activity", async (
 					commit;`);
 			}
 
+			const homeExact = new Set<keyof typeof reviews>();
 			await nextPartnerRead(connectionString, "joe", async (tx, userId) => {
 				assert.equal(userId, owner);
 				const cards = await readHomeReviewCards(tx, userId, null, true);
@@ -1772,11 +1792,13 @@ test("Doc uses Home group eligibility and each review's exact activity", async (
 							scenario.section === "waiting" ? "For review" : null,
 					});
 				}
-				for (const key of scenario.exact) {
+				for (const key of reviewEmails) {
 					const [linked] = await readHomeReviewCards(tx, userId, null, true, {
 						kind,
 						id: reviews[key],
 					});
+					if (linked) homeExact.add(key);
+					if (key === "foreign" || !scenario.exact.includes(key)) continue;
 					assert.equal(
 						linked?.item_id,
 						kind === "reply_draft" ? itemId(key) : itemId(scenario.leader),
@@ -1810,33 +1832,24 @@ test("Doc uses Home group eligibility and each review's exact activity", async (
 				);
 			});
 			await t.test(
-				"exact reads keep the message and review identity",
+				"Doc exact availability matches Home for every fixture review ID",
 				async () => {
-					for (const key of scenario.exact) {
-						assert.partialDeepStrictEqual(
-							await tool(request, "read_mail", {
-								activity_id: activities[key],
-							}),
-							{
-								ref: { kind: "email", id: activities[key] },
-								href: href(key),
-								sender: "Example Host",
-								subject: messages[key].subject,
-								happened_at: dates[key],
-								deal_id: null,
-								body: messages[key].body,
-							},
-						);
+					for (const key of reviewEmails) {
+						const result = await tool(request, "read_mail", {
+							activity_id: activities[key],
+						});
+						assert.equal(result !== null, homeExact.has(key), key);
+						if (!result) continue;
+						assert.partialDeepStrictEqual(result, {
+							ref: { kind: "email", id: activities[key] },
+							href: href(key),
+							sender: "Example Host",
+							subject: messages[key].subject,
+							happened_at: dates[key],
+							deal_id: null,
+							body: messages[key].body,
+						});
 					}
-					assert.equal(
-						await tool(request, "read_mail", {
-							activity_id:
-								activities[
-									scenario.reviews === "drafts" ? scenario.leader : "foreign"
-								],
-						}),
-						null,
-					);
 				},
 			);
 		});

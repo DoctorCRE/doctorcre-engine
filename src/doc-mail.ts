@@ -9,8 +9,10 @@ import { isoMillis } from "./answer.ts";
 import type { Source } from "./doc-reads.ts";
 import { readHomeEmailThread, senderLabel } from "./home-email-thread.ts";
 import {
+	type HomeReviewLink,
 	mailFilingKinds,
-	readDocMailReviews,
+	readDocPriorityReviews,
+	readHomeReviewCards,
 	readProposal,
 	visibleSuggestion,
 } from "./home-inbox-review.ts";
@@ -38,7 +40,7 @@ export async function readDocMailPriorities(
 	db: Transaction<DB>,
 	userId: string,
 ) {
-	const items = await readDocMailReviews(db, userId);
+	const items = await readDocPriorityReviews(db, userId);
 	return items.map(
 		({
 			item_id,
@@ -80,6 +82,25 @@ function exactEmail(db: Transaction<DB>, userId: string, activityId: string) {
 		]);
 }
 
+async function readMailReviewLink(
+	db: Transaction<DB>,
+	userId: string,
+	activityId: string,
+) {
+	const { rows } = await sql<HomeReviewLink>`
+		select 'reply_draft' as kind, id, status = 'pending' as pending_draft, null::date as due_on
+		from reply_draft where email_activity_id = ${activityId}::uuid
+		union all
+		select 'suggestion', id, false, due_on from proposal where activity_id = ${activityId}::uuid
+		order by pending_draft desc, due_on nulls last, id
+	`.execute(db);
+	for (const link of rows) {
+		const [card] = await readHomeReviewCards(db, userId, null, true, link);
+		// The grouped card can have a different ID from the requested review.
+		if (card) return `${link.kind}:${link.id}`;
+	}
+}
+
 export async function readDocMail(
 	db: Transaction<DB>,
 	userId: string,
@@ -97,8 +118,8 @@ export async function readDocMail(
 		)
 		.executeTakeFirst();
 	if (!facts) return null;
-	const [review] = await readDocMailReviews(db, userId, activityId);
-	if (!review) return null;
+	const itemId = await readMailReviewLink(db, userId, activityId);
+	if (!itemId) return null;
 	const related = showThread
 		? await readHomeEmailThread(db, userId, activityId)
 		: null;
@@ -111,7 +132,7 @@ export async function readDocMail(
 			happened_at,
 		}));
 	return {
-		record: mailSource(activityId, facts.subject, review.item_id),
+		record: mailSource(activityId, facts.subject, itemId),
 		...facts,
 		...(otherMessages?.length && { other_messages: otherMessages }),
 	};
@@ -196,11 +217,11 @@ export async function readDocFiling(
 		latest === "dismissed" || latest === "accepted" || latest === "superseded"
 			? latest
 			: "no_pending_review";
-	const [existing] = reviews.length
-		? []
-		: await readDocMailReviews(db, userId, activityId);
+	const itemId = reviews.length
+		? undefined
+		: await readMailReviewLink(db, userId, activityId);
 	const record: MailSource = {
-		...mailSource(activityId, message.subject, existing?.item_id),
+		...mailSource(activityId, message.subject, itemId),
 		...(!reviews.length && {
 			happened_at: message.happened_at,
 			filing_state: settled,
