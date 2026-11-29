@@ -275,6 +275,59 @@ test("refuse a stale timed revision without changing the newer plan", async () =
 	});
 });
 
+test("without a published site both partners can search a linked property and save it", async () => {
+	const linkedProperty = randomUUID();
+	await db.query(`begin; set local engine.job = 'old_system';
+		insert into property (id, address, name) values ('${linkedProperty}', '40 Fictional Lane', 'Sample Arcade');
+		insert into deal_property (deal_id, property_id) values ('${otherDeal}', '${linkedProperty}');
+		commit;`);
+	const propertyChoice = {
+		id: linkedProperty,
+		address: "40 Fictional Lane",
+		name: "Sample Arcade",
+	};
+	for (const caller of [owner, partner]) {
+		const response = await request(
+			caller,
+			`deals/${otherDeal}`,
+			{ method: "GET" },
+			{ DEALS_READ_SCHEMA: "next" },
+		);
+		assert.equal(response.status, 200);
+		assert.partialDeepStrictEqual(await response.json(), {
+			client_portal_url: null,
+			properties: [propertyChoice],
+		});
+		assert.deepEqual(
+			await save(caller, "properties/search?query=arcade", {}, "GET"),
+			[200, { properties: [propertyChoice] }],
+		);
+	}
+	const [status, created] = await save(owner, otherPath, {
+		...key(),
+		planned_on: fields.planned_on,
+		planned_start_time: null,
+		stops: [{ property_id: linkedProperty }],
+	});
+	assert.equal(status, 201);
+	assert.partialDeepStrictEqual(created, {
+		planned_start_time: null,
+		stops: [
+			{
+				property_id: linkedProperty,
+				position: 1,
+				address: propertyChoice.address,
+				name: propertyChoice.name,
+				planned_start_time: null,
+			},
+		],
+	});
+	assert.partialDeepStrictEqual(
+		(await save(partner, `${otherPath}/${created.id}`, {}, "GET"))[1],
+		created,
+	);
+});
+
 test("accept only Central HH:MM planning times on the plan and either kind of stop", async () => {
 	const valid = {
 		...fields,
