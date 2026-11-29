@@ -633,11 +633,13 @@ Introducing a new business action just to fill a menu.
 
 ## G10 · Scan and preview deal files
 
-**Repo and lane.** App and Engine. Documents and Foreman, with Records for app proxy wiring.
+**Repo and lane.** App and Engine. Documents owns the viewer. Deals owns the deal-page mount. Foreman owns the engine read. Records owns the app proxy and bundle wiring.
 
 ### Drawn steps
 
 Implement [G10 and DW-01, DW-03](flows.md#documents).
+
+Deals replaces the engine-rendered filed list and its text dialog with the G10 list and viewer in `#workspace-documents`. Mount when Documents opens on a deal served from `next`, even when saves are off. Give the viewer the exact deal ID and authorized files from the signed-in deal detail. Use the signed-in byte and extraction reads for the selected file. Keep the upload form under `next_deal_saves` and refresh the viewer from the deal detail after a filing. Dispose of the viewer when the deal closes or changes. The legacy detail path keeps its existing `mountDealDocuments` call with `state.client`. [Engine list](https://github.com/DoctorCRE/doctorcre-app/blob/14bc49d294c82bd447199307096ad20e50b4fbd5/js/pipeline.js#L2092) · [Engine text dialog](https://github.com/DoctorCRE/doctorcre-app/blob/14bc49d294c82bd447199307096ad20e50b4fbd5/js/pipeline.js#L1740-L1806) · [Tab load](https://github.com/DoctorCRE/doctorcre-app/blob/14bc49d294c82bd447199307096ad20e50b4fbd5/js/pipeline.js#L1618) · [Document mounts and lifecycle](https://github.com/DoctorCRE/doctorcre-app/blob/14bc49d294c82bd447199307096ad20e50b4fbd5/js/pipeline.js#L2509-L2545)
 
 ### Acceptance and proofs
 
@@ -645,15 +647,18 @@ Implement [G10 and DW-01, DW-03](flows.md#documents).
 | --------- | ------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | G10       | Files are scannable and open their authorized, exact version. | Seed versions, multiple pages of results, disallowed bytes, and two kinds. Verify kind count scope, name search, two views, exact inline preview and source access, upload progress, and session expiry. Read the newest produced extraction with its ID, then fetch an earlier extraction by exact ID. Test current access, no produced text, a wrong-document extraction and the existing pages-only response. Keep current duplicate tests. |
 
+On the paired app and engine heads, seed a next-schema deal with more authorized files than the first page can show. Sign in, open the deal through Deals, and open **Documents**. Verify that G10 renders and that the kind counts include later-page files. Open a later-page document, select a clause in the mounted viewer, and verify the selection carries the expected document ID, content hash, extraction ID, page, UTF-16 range, and exact quote for T3-15. Repeat with saves off and check that the viewer still opens while upload is unavailable.
+
 ### Files
 
-- App. `src/ui/deal-documents.tsx`, `src/ui/deal-document-upload.tsx`, `css/deal-documents.css`, `test/deal-documents-browser.test.mjs`, `test/deal-documents-loaded-search-browser.test.mjs`.
+- App, Documents. `src/ui/deal-documents.tsx`, `src/ui/deal-document-upload.tsx`, `css/deal-documents.css`, `test/deal-documents-browser.test.mjs`, `test/deal-documents-loaded-search-browser.test.mjs`.
+- App, Deals. `js/pipeline.js` mounts the G10 viewer on the next-schema deal page and owns the signed-in walk with the coordinator.
 - Engine, Foreman. `src/attachments.ts`, `src/attachments.test.ts`, `src/deals/next-detail.ts`, `src/deals/next-detail-files-and-mail.test.ts`, `src/deals/routes.ts`, `src/deals/document-text.test.ts`, `docs/new-database.md` for the extraction contract. Byte changes depend on the approved preview formats.
 - App, Records. `src/worker.js` and `test/worker-check.test.mjs` for the extraction read through the proxy.
 
 ### Depends on
 
-Shared Documents design. Sync the existing file list and viewer with the owner of T3-05. [Q16](questions.md#q16-documents).
+Shared Documents design and the T3-05 file handoff. Deals takes the Documents viewer and Records wiring heads and pins the Foreman extraction read before the walk. [Q16](questions.md#q16-documents).
 
 ### Non-goals
 
