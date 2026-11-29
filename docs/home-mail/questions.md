@@ -30,15 +30,15 @@ Should incomplete capture hold release or show a warning and let the partner pro
 
 ## Q8 Email quote
 
-Should quoting start with one contiguous selection and an inline chip or support multiple messages and an expanded quote list, given the extra space and access checks (recommend one selection per chip within the existing composer limit)? [HM11](flows.md#mail-decisions)
+Should each composer accept one contiguous quote from one message or several quotes with an expanded list, given the extra space and access checks (recommend one quote and one inline chip per composer)? [HM11](flows.md#mail-decisions)
 
 ## Q9 Proposed dates
 
-Should the Calendar count include proposals in one total, exclude them or show a separate subtotal, given the space it takes in a narrow header (recommend one total for all visible entries on narrow screens and a proposal label on each row)? [HM13](flows.md#calendar-today-and-updates)
+Should Calendar count all visible entries in one total at every width or show a separate proposal count, given the space in the header (recommend one total at every width with proposals included)? [HM13](flows.md#calendar-today-and-updates)
 
 ## Q10 Calendar step actions
 
-Should otherwise editable held, unowned or checklist steps be movable too, given that moving them can change a date without changing who is responsible or why work is held (recommend the ordinary editable step set first)? [HM14–HM15](flows.md#calendar-today-and-updates)
+Should Calendar allow moving additional kinds beyond the current editable Calendar rows, given the extra eligibility and save rules (recommend starting with the full current editable set)? [HM14–HM15](flows.md#calendar-today-and-updates)
 
 ## Q11 Calendar List scope and order
 
@@ -46,11 +46,11 @@ In Both, should unassigned steps and non-deal rows share an Other group or have 
 
 ## Q12 Updates kinds and marks
 
-Should shared history gain unread marks, should Mark all cover the selected tab or all personal updates, and should Client portal wait for a producer or add specific client events now, given the extra storage and agreed event rules (recommend existing marks, all eligible personal updates and a portal tab marked unavailable until its producer is agreed)? [HM17](flows.md#updates-tabs)
+Should Your partner show an unread count, should Mark all cover the selected tab or all eligible personal updates, and should Client portal show as unavailable or wait offscreen until its events are agreed, given the extra tracking and event work (recommend no history unread count, Mark all for all eligible personal updates, and an unavailable portal tab without a count)? [HM17](flows.md#updates-tabs)
 
 ## Q13 Repeat and Undo
 
-Should repeat dates follow the original due day or completion day, how should month ends, leap day and undated steps behave, should direct Undo retire an untouched successor or leave it alone, and should checklist items repeat too, given cadence drift and the risk of discarding later work (recommend the next future occurrence on the original cadence, cap short months at month end, require a due date, undo only with an untouched successor, and start with ordinary steps)? [HM18](flows.md#repeat-completion)
+Should repeats follow the original cadence or completion day, should checklist steps repeat, and should Undo retire an untouched successor or leave both steps as saved, given cadence drift and the risk of discarding later work (recommend ordinary dated steps on the original cadence, month-end and leap-day handling from HM18, and direct or automatic Undo only with an untouched successor)? [HM18](flows.md#repeat-completion)
 
 ## Q14 Step item edits
 
