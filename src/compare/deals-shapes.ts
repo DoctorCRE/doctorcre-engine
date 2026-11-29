@@ -4,6 +4,7 @@ const vendors = strict("party_id");
 const items = strict("id");
 
 export const boardShape = {
+	newOnly: ["open_deals"],
 	rows: {
 		"deals[]": { id: "id", sortedBy: ["attention", "next_date", "name"] },
 		"deals[].vendors[]": vendors,
