@@ -6,7 +6,13 @@ import {
 	Refusal,
 	refuse,
 } from "../answer.ts";
+import { attempt } from "../calendar/snapshot.ts";
 import { failureKind } from "../failure.ts";
+import {
+	readOpenDeals,
+	readOpenDealsDay,
+	readOpenDealsDefinition,
+} from "../ontology/open-deals.ts";
 import { type DatabaseEnv, readSnapshot } from "../reader.ts";
 import { isUuid } from "../uuid.ts";
 import { readBoard, WORKSPACES } from "./board.ts";
@@ -74,9 +80,23 @@ deals.get("/deals", async (c): Promise<Response> => {
 		workspace: WORKSPACES.find((workspace) => workspace === given) ?? "all",
 		account_client_id: params.get("account_client_id"),
 	};
-	return c.env.DEALS_READ_SCHEMA === "next"
-		? answerNextRead(c, "deal-room-board", (db) => readNextBoard(db, input))
-		: answer(c, "deal-room-board", (db) => readBoard(db, input));
+	if (c.env.DEALS_READ_SCHEMA !== "next")
+		return answer(c, "deal-room-board", (db) => readBoard(db, input));
+	return answerNextRead(c, "deal-room-board", async (db) => {
+		const board = await readNextBoard(db, input);
+		if (input.workspace !== "team") return board;
+
+		const definition = await attempt(db, () => readOpenDealsDefinition(db));
+		const open_deals = definition
+			? await readOpenDeals(
+					db,
+					{ surface: "local_deals", owner: "all", shortcut: "all" },
+					definition,
+					await readOpenDealsDay(db),
+				)
+			: { status: "unavailable" };
+		return { ...board, open_deals };
+	});
 });
 
 deals.get("/calendar/critical-dates", async (c): Promise<Response> => {
