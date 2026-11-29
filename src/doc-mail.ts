@@ -1,7 +1,7 @@
 import { sql, type Transaction } from "kysely";
 import { isoMillis } from "./answer.ts";
 import type { Source } from "./doc-reads.ts";
-import { senderLabel } from "./home-email-thread.ts";
+import { readHomeEmailThread, senderLabel } from "./home-email-thread.ts";
 import {
 	findHomeEmailReviewItem,
 	readHomeMailPriorities,
@@ -42,6 +42,7 @@ export async function readDocMail(
 	db: Transaction<DB>,
 	userId: string,
 	activityId: string,
+	showThread: boolean,
 ) {
 	const facts = await db
 		.selectFrom("email as e")
@@ -60,10 +61,31 @@ export async function readDocMail(
 			),
 			isoMillis(sql.ref("a.happened_at")).as("happened_at"),
 			sql<string>`left(e.body, 2000)`.as("body"),
+			sql<string | null>`(
+				select (array_agg(d.id))[1]
+				from activity_about about join deal d on d.id = about.deal_id
+				where about.activity_id = e.activity_id
+				having count(*) = 1
+			)`.as("deal_id"),
 		])
 		.executeTakeFirst();
 	if (!facts) return null;
 	const itemId = await findHomeEmailReviewItem(db, userId, activityId);
 	if (!itemId) return null;
-	return { record: mailSource(activityId, facts.subject, itemId), ...facts };
+	const related = showThread
+		? await readHomeEmailThread(db, userId, activityId)
+		: null;
+	const otherMessages = related?.thread
+		.filter(({ activity_id }) => activity_id !== related.sourceActivity?.id)
+		.slice(-10)
+		.map(({ activity_id, sender_name, happened_at }) => ({
+			activity_id,
+			sender_name,
+			happened_at,
+		}));
+	return {
+		record: mailSource(activityId, facts.subject, itemId),
+		...facts,
+		...(otherMessages?.length && { other_messages: otherMessages }),
+	};
 }

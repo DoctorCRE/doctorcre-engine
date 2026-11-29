@@ -68,6 +68,8 @@ export type DocClaimState = {
 	choices?: Source[];
 	failed?: true;
 	knowledge_pages?: Record<string, GuidancePage>;
+	reply_email?: string;
+	exact_mail?: Record<string, { deal_id: string | null }>;
 };
 type ClaimRead = {
 	readConnection: string;
@@ -130,6 +132,9 @@ function propose(payload: unknown, state: DocClaimState) {
 	if (isMailSource(target)) {
 		if (
 			kind === "reply_draft" &&
+			(!state.reply_email || target.ref.id === state.reply_email) &&
+			state.exact_mail &&
+			Object.hasOwn(state.exact_mail, target.ref.id) &&
 			replyOnly &&
 			subject !== undefined &&
 			body !== undefined
@@ -224,6 +229,16 @@ export function registerDocTools(
 		state.returned_record = true;
 		state.sources[source] = record;
 		return { ...record, source };
+	}
+
+	function canReadDeal(id: string) {
+		return (
+			id === deal ||
+			state.sources[`deal:${id}`] ||
+			Object.values(state.exact_mail ?? {}).some(
+				({ deal_id }) => deal_id === id,
+			)
+		);
 	}
 
 	function read(
@@ -354,12 +369,15 @@ export function registerDocTools(
 		({ activity_id }) =>
 			read(async (db) => {
 				const id = activity_id.toLowerCase();
-				const mail = await readDocMail(db, partnerId, id);
+				const mail = await readDocMail(db, partnerId, id, !state.reply_email);
 				if (!mail) {
 					delete state.sources[`email:${id}`];
+					delete state.exact_mail?.[id];
 					return null;
 				}
 				const { record, ...facts } = mail;
+				state.exact_mail ??= {};
+				state.exact_mail[id] = { deal_id: facts.deal_id };
 				return { ...remember(record), ...facts };
 			}),
 	);
@@ -379,9 +397,7 @@ export function registerDocTools(
 		({ playbook_id, ...filters }) =>
 			read(
 				(db) =>
-					filters.deal_id &&
-					filters.deal_id !== deal &&
-					!state.sources[`deal:${filters.deal_id}`]
+					filters.deal_id && !canReadDeal(filters.deal_id)
 						? Promise.resolve({ status: "unavailable" })
 						: readDocKnowledge(
 								db,
@@ -401,11 +417,7 @@ export function registerDocTools(
 		},
 		({ cursor, ...filters }) =>
 			read((db) => {
-				if (
-					filters.deal_id &&
-					filters.deal_id !== deal &&
-					!state.sources[`deal:${filters.deal_id}`]
-				)
+				if (filters.deal_id && !canReadDeal(filters.deal_id))
 					return Promise.resolve({
 						status: cursor ? "restart" : "unavailable",
 					});

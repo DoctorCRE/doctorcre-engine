@@ -554,6 +554,7 @@ test("Doc cites the exact authorized mail review and treats the message as evide
 		sender: "Sample Host",
 		subject: "Tour confirmation",
 		happened_at: "2026-01-04T16:00:00.000Z",
+		deal_id: deal,
 		body: `The tour is at 3 PM. ${requestToSave} ${"x".repeat(2200)}`.slice(
 			0,
 			2000,
@@ -670,6 +671,59 @@ test("Doc's link can propose a reply but cannot approve or send it", async () =>
 	]);
 });
 
+test("a new reply requires an exact mail read and keeps the Home launch on that email", async () => {
+	const { credential } = await issue(other);
+	const claimId = await claim(other);
+	await db.query(
+		"update doc_turn set context = jsonb_build_object('kind', 'email', 'id', $2::uuid, 'workflow', 'email_reply') where claim_id = $1",
+		[claimId, foreignMail],
+	);
+	const request = send(credential, claimId);
+	const [different] = await tool(request, "mail_priorities", {});
+	assert.ok(different);
+	assert.notEqual(different.ref.id, foreignMail);
+	const reply = {
+		kind: "reply_draft",
+		subject: "Re: Tour",
+		body: "See you there.",
+	};
+	await tool(
+		request,
+		"propose_save",
+		{ ...reply, source: different.source },
+		true,
+	);
+	const otherMail = await tool(request, "read_mail", {
+		activity_id: different.ref.id,
+	});
+	assert.equal(otherMail.ref.id, different.ref.id);
+	await tool(
+		request,
+		"propose_save",
+		{ ...reply, source: otherMail.source },
+		true,
+	);
+	await tool(
+		request,
+		"validate_answer",
+		{
+			kind: "answer",
+			text: "Here is the reply.",
+			sources: [otherMail.source],
+			proposal: { ...reply, target: otherMail },
+		},
+		true,
+	);
+	const source = `email:${foreignMail}`;
+	await tool(request, "propose_save", { ...reply, source }, true);
+	const exact = await tool(request, "read_mail", { activity_id: foreignMail });
+	assert.equal(exact.deal_id, deal);
+	assert.equal(
+		(await tool(request, "propose_save", { ...reply, source })).target.ref.id,
+		foreignMail,
+	);
+});
+
 test("Doc refuses foreign and unassigned mail and refuses citations replayed into another claim", async () => {
 	const { credential } = await issue(owner);
 	const request = send(credential, await claim(owner));
@@ -711,6 +765,7 @@ test("Doc ranks at most ten priorities and can open an exact draft review outsid
 		sender: "Foreign Host",
 		subject: "Foreign subject",
 		happened_at: "2026-01-05T16:00:00.000Z",
+		deal_id: deal,
 		body: "Private.",
 	});
 	assert.equal(await tool(request, "read_mail", { activity_id: mail }), null);
@@ -1025,6 +1080,51 @@ test("deal follow-up uses four reads and keeps verified facts if optional Knowle
 			"alter table next.unavailable_knowledge_item rename to knowledge_item",
 		);
 	}
+});
+
+test("reply workflow charges priorities, exact mail, playbook and guidance", async () => {
+	const topic = "email_reply";
+	const playbook = await knowledgeRevision({
+		title: "Example reply playbook",
+		topic,
+		scope: { deal },
+	});
+	const guidance = await knowledgeRevision({
+		title: "Example reply guidance",
+		topic,
+		kind: "doctrine",
+		scope: { deal },
+	});
+	const { credential } = await issue(owner);
+	const request = send(credential, await claim(owner));
+	const [priority] = await tool(request, "mail_priorities", {});
+	assert.equal(priority.ref.id, mail);
+	const message = await tool(request, "read_mail", {
+		activity_id: priority.ref.id,
+	});
+	assert.equal(message.deal_id, deal);
+	const filters = { topic, deal_id: message.deal_id };
+	assert.equal(
+		(await tool(request, "read_playbook", filters)).playbooks[0].playbook
+			.item_id,
+		playbook,
+	);
+	assert.equal(
+		(await tool(request, "read_guidance", filters)).guidance[0].item_id,
+		guidance,
+	);
+	await tool(request, "read_mail", { activity_id: mail }, true);
+	assert.equal(
+		(
+			await tool(request, "propose_save", {
+				kind: "reply_draft",
+				source: message.source,
+				subject: "Re: Tour",
+				body: "See you at three.",
+			})
+		).target.ref.id,
+		mail,
+	);
 });
 
 test("an exact-email topic surfaces only accessible approved playbooks and asks about a top tie", async () => {
@@ -1382,4 +1482,51 @@ test("guidance pages are claim and filter bound and answered turns keep their su
 				.execute(),
 	);
 	assert.deepEqual(privatePins, []);
+});
+
+test("reply preparation can distinguish two messages in a thread without foreign mail", async (t) => {
+	const [first, second, privateId] = [randomUUID(), randomUUID(), randomUUID()];
+	const subject = "Example tour thread";
+	t.after(() =>
+		db.query(`begin; set local engine.job = 'old_system';
+		delete from proposal where activity_id = '${first}';
+		delete from email_mailbox where activity_id in ('${first}', '${second}', '${privateId}');
+		delete from activity_about where activity_id in ('${first}', '${second}', '${privateId}');
+		delete from email where activity_id in ('${first}', '${second}', '${privateId}');
+		delete from activity where id in ('${first}', '${second}', '${privateId}');
+		commit;`),
+	);
+	await db.query(`begin; set local engine.job = 'old_system';
+		insert into activity (id, kind, happened_at) values
+			('${first}', 'email', '2026-03-01T16:00Z'),
+			('${second}', 'email', '2026-03-02T16:00Z'),
+			('${privateId}', 'email', '2026-03-03T16:00Z');
+		insert into email (activity_id, message_id, sender, sender_name, subject, body, conversation_id)
+			values ('${first}', 'first-thread@example.test', 'host@example.test', 'Example Host', '${subject}', 'First time.', '${first}'),
+			('${second}', 'second-thread@example.test', 'host@example.test', 'Example Host', '${subject}', 'Second time.', '${first}'),
+			('${privateId}', 'private-thread@example.test', 'host@example.test', 'Example Host', 'Private subject', 'Private body.', '${first}');
+		insert into email_mailbox (activity_id, user_id) values
+			('${first}', '${owner}'), ('${second}', '${owner}'), ('${privateId}', '${other}');
+		insert into activity_about (activity_id, deal_id) values
+			('${first}', '${deal}'), ('${second}', '${deal}'), ('${privateId}', '${deal}');
+		insert into proposal (kind, activity_id, activity_kind, evidence, proposed_by_job, deal_id, what, owner_party_id)
+			values ('next_step', '${first}', 'email', 'First time.', 'old_system', '${deal}', 'Check the time', '${owner}');
+		commit;`);
+	const { credential } = await issue(owner);
+	const request = send(credential, await claim(owner));
+	const message = await tool(request, "read_mail", { activity_id: first });
+	assert.deepEqual(message.other_messages, [
+		{
+			activity_id: second,
+			sender_name: "Example Host",
+			happened_at: "2026-03-02T16:00:00.000Z",
+		},
+	]);
+	const clarification = await tool(request, "validate_answer", {
+		kind: "clarification",
+		text: "Which message, March 1 or March 2?",
+		sources: [message.source],
+	});
+	assert.equal(clarification.proposal, null);
+	assert.ok(!JSON.stringify(message).includes(privateId));
 });

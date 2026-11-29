@@ -61,12 +61,16 @@ function reject(
 }
 
 type DealFollowUp = { kind: "deal"; id: string; workflow: "deal_follow_up" };
+type EmailReply = { kind: "email"; id: string; workflow: "email_reply" };
 type Ask = {
 	key: string;
 	args: {
 		question: string;
 		conversation_id?: string;
-		context?: { kind: string; id: string; version?: number } | DealFollowUp;
+		context?:
+			| { kind: string; id: string; version?: number }
+			| DealFollowUp
+			| EmailReply;
 	};
 };
 
@@ -116,6 +120,24 @@ async function parseAsk(c: Context<DocEnv>): Promise<Ask> {
 		Object.keys(context).length === 3 &&
 		context.kind === "deal" &&
 		context.workflow === "deal_follow_up" &&
+		isUuid(context.id)
+	)
+		return {
+			key,
+			args: {
+				...args,
+				context: {
+					kind: context.kind,
+					id: context.id.toLowerCase(),
+					workflow: context.workflow,
+				},
+			},
+		};
+	if (
+		isArguments(context) &&
+		Object.keys(context).length === 3 &&
+		context.kind === "email" &&
+		context.workflow === "email_reply" &&
 		isUuid(context.id)
 	)
 		return {

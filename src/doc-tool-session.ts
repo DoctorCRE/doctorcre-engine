@@ -39,6 +39,12 @@ export async function withDocTools<T>(
 	const { McpServer } = await import("@modelcontextprotocol/sdk/server/mcp.js");
 	const server = new McpServer({ name: "doctorcre-doc", version: "1.0.0" });
 	const { reads } = turn.state;
+	const context =
+		isArguments(turn.context) && isUuid(turn.context.id)
+			? turn.context
+			: undefined;
+	if (context?.kind === "email" && isUuid(context.id))
+		turn.state.reply_email = context.id;
 	registerDocTools(server, {
 		...turn,
 		partnerId: owner,

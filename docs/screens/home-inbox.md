@@ -2,6 +2,8 @@
 
 Home answers three questions on one screen, left to right: what do I have to do, what needs my answer, and how do the day and the deals stand. Check each line on a computer and a phone against a practice copy. The examples use made-up names.
 
+A Home email suggestion can offer **Draft a reply with Doc** for the message that prompted it. Ask Doc opens with the exact email. The existing draft review remains where the partner sends a saved reply.
+
 ## Layout
 
 - [ ] On a computer Home is three columns under the top bar. Left: **Reminders**. Middle: **Inbox**, with **In motion and waiting** under it. Right: **Today's meetings**, **Deals**, **Coming up** and **Leads**, top to bottom.

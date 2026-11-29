@@ -31,6 +31,8 @@ The owner approved this design on 2026-11-25. Check each line on a signed-in app
 - [ ] The Doc status line is hidden while Doc is ready and shows when Doc cannot answer yet.
 - [ ] Text is 16px and every button is 44px. The question, source chips, save card and buttons fit without sideways scrolling.
 
+- [ ] **Draft a reply with Doc** on a Home email review opens Ask Doc for that exact message. If a request names only a thread with several possible messages, Doc asks which message. The partner edits the proposed reply before saving and sends it separately from the exact draft review.
+
 ## A new chat
 
 - [ ] **Ask Doc for an update** in Deal Overview opens the composer for that deal and names the deal follow-up workflow. An ordinary pick supplies only the subject.
