@@ -56,6 +56,23 @@ export const isOpenBoardDeal = openBoardDeal(
 	sql`closed_on`,
 	sql`invoiced_on`,
 );
+
+// Local Deals counts only deals placed in a column. National Accounts counts every eligible active deal.
+const localBoardPhases = [
+	...OPEN_BOARD_PHASES,
+	"On Deck",
+	"Research",
+	"Site selection",
+	"Negotiation",
+	"Legal",
+	"Diligence",
+	"Closing",
+];
+export const countsAsOpenDeal = sql<boolean>`
+	client_id is not null and ${isOpenBoardDeal} and operating_state = 'active'
+	and (account_client_id is not null or coalesce(phase in (${sql.join(localBoardPhases)}), false))
+`;
+
 // Today's board groups by brand and owner as they stand on the partners' calendar day.
 const covers = (
 	from: Expression<string>,
@@ -113,6 +130,7 @@ export const selectDealState = (db: Transaction<DB>) =>
 		.selectFrom("deal as d")
 		.innerJoin("app_user as owner", "owner.id", "d.owner_user_id")
 		.leftJoin("imported_deal_board as imported", "imported.deal_id", "d.id")
+		.leftJoin("deal_invoiced as invoiced", "invoiced.deal_id", "d.id")
 		.leftJoinLateral(
 			(eb) =>
 				eb
@@ -439,7 +457,7 @@ export async function readLocalBoardHeadlineRows(
 	const rows = nextBoardQuery(db, { workspace: "team", account: null })
 		.clearOrderBy()
 		.clearSelect()
-		.select(["owner", "phase", "operating_state"]);
+		.select(["owner", "phase", "operating_state", countsAsOpenDeal.as("open")]);
 	if (shortcut === "no-next-step") {
 		const deals = await rows
 			.select([
@@ -575,7 +593,7 @@ export async function readNextBoard(db: Transaction<DB>, input: BoardInputs) {
 				where ch.table_name = 'national_account_owner' and ch.record = jsonb_build_object('id', o.id)) as base_version,
 			(select min(value) from outside_id where party_id = na.party_id
 				and source = 'old_system_ref' and value like 'C-%' having count(*) = 1) as account_client_ref,
-			count(b.id) filter (where b.operating_state = 'active')::int as open_deals,
+			count(b.id) filter (where ${countsAsOpenDeal})::int as open_deals,
 			count(b.id) filter (where b.operating_state = 'parked')::int as parked_deals,
 			count(b.id) filter (where b.operating_state = 'active' and b.attention is not null)::int as attention_deals,
 			count(b.id) filter (where b.operating_state = 'active' and exists (

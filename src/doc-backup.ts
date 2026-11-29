@@ -53,7 +53,7 @@ function parseAnswer(text: string): unknown {
 async function answerTurn(
 	{ apiKey, model, reader, writer }: BackupConfig,
 	owner: string,
-	{ claim_id, turn, history, preferences }: TurnClaim,
+	{ claim_id, turn, history, preference_details: preferences }: TurnClaim,
 ) {
 	const { Client } = await import("@modelcontextprotocol/sdk/client/index.js");
 	const { InMemoryTransport } = await import(

@@ -95,7 +95,18 @@ async function recordFacts(
 				.select("party.name as owner")
 				.where("deal.id", "=", id)
 				.executeTakeFirstOrThrow();
-			return { owner, phase: deal.phase };
+			const { client_id, client_name, participants } = deal;
+			return {
+				owner,
+				phase: deal.phase,
+				client:
+					client_id !== null && client_name !== null
+						? { id: client_id, name: client_name }
+						: null,
+				listing_agents: participants
+					.filter(({ role }) => role === "listing_agent")
+					.map(({ party_id, name }) => ({ id: party_id, name })),
+			};
 		}
 		case "lead": {
 			const lead = await readNextLeadDetail(db, id, {

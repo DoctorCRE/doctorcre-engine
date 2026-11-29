@@ -171,6 +171,31 @@ test("a party that is not a client is not found, and a client with no deals has 
 	assert.deepEqual(await response.json(), { deals: [] });
 });
 
+test("the client's open diagrams come before parked and unplaced deals", async () => {
+	const parked = randomUUID();
+	const unplaced = randomUUID();
+	await db.query(`begin; select set_config('engine.user_id', '${joe}', true);
+		insert into deal (id, name, owner_user_id, parking_reason) values
+			('${parked}', 'Example A Parked Suite', '${joe}', 'client_paused'),
+			('${unplaced}', 'Example B Unplaced Suite', '${joe}', null);
+		insert into deal_party (deal_id, party_id, role) values
+			('${parked}', '${other}', 'client'), ('${unplaced}', '${other}', 'client');
+		insert into deal_phase_change (deal_id, happened_at, phase) values
+			('${parked}', '2026-01-01', 'negotiation'), ('${otherDeal}', '2026-01-01', 'negotiation');
+		commit;`);
+	const response = await read(other);
+	assert.equal(response.status, 200, await response.clone().text());
+	const { deals }: { deals: ClientDeal[] } = await response.json();
+	assert.deepEqual(
+		deals.map(({ id, open }) => ({ id, open })),
+		[
+			{ id: otherDeal, open: true },
+			{ id: parked, open: false },
+			{ id: unplaced, open: false },
+		],
+	);
+});
+
 test("a client-made introduction is visible on a linked deal and leaves vendor relationship counts alone", async () => {
 	const joe = { user: "joe" };
 	const relationships = () =>

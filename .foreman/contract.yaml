@@ -36,7 +36,7 @@ start:
 secrets: [PARTNER_AUTH_SECRET]
 verify_skill: .claude/skills/verify-engine/SKILL.md
 mutation:
-  command: node .foreman/mutate.ts
+  command: bash .foreman/mutate.sh
   sample_cap: 10
 production_check:
   command: node .foreman/production-check.ts "$1" 190

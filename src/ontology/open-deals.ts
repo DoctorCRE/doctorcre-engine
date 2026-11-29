@@ -1,13 +1,14 @@
-import { sql, type Transaction } from "kysely";
+import { type Expression, sql, type Transaction } from "kysely";
 import { z } from "zod";
 import { PARTNERS } from "../clients/read.ts";
 import {
+	countsAsOpenDeal,
+	isOpenBoardDeal,
 	nextBoardQuery,
-	OPEN_BOARD_PHASES,
 	readLocalBoardHeadlineRows,
+	selectNextDeals,
 } from "../deals/next-board.ts";
 import { ENDED_PHASES } from "../deals/shared.ts";
-import { readReviewDealCounts } from "../monday-review/read.ts";
 import type { DB } from "../next-database.d.ts";
 import { UUID } from "../uuid.ts";
 
@@ -30,20 +31,34 @@ export const openDealsScope = z.discriminatedUnion("surface", [
 ]);
 
 type Scope = z.infer<typeof openDealsScope>;
-// The board also accepts a stored phase that already matches its display value.
-const openPhases = new Set<string>([
-	...OPEN_BOARD_PHASES,
-	"On Deck",
-	"Research",
-	"Site selection",
-	"Negotiation",
-	"Legal",
-	"Diligence",
-	"Closing",
-]);
+
+export const selectReviewDeals = (db: Transaction<DB>) =>
+	selectNextDeals(db)
+		.where("c.party_id", "is not", null)
+		.select("d.created_at as arrived_at");
+
+export const reviewWeekEnd = (week: Expression<unknown>) =>
+	sql`((${week}::date + 7)::timestamp at time zone 'America/Chicago')`;
+
+function readHomeDealCounts(db: Transaction<DB>, week: string) {
+	return db
+		.selectFrom(selectReviewDeals(db).as("board"))
+		.where(isOpenBoardDeal)
+		.where("account_client_id", "is", null)
+		.where(sql<boolean>`arrived_at < ${reviewWeekEnd(sql.val(week))}`)
+		.select([
+			sql<number>`count(*) filter (where operating_state = 'active')::int`.as(
+				"count",
+			),
+			sql<number>`count(*) filter (where operating_state = 'parked')::int`.as(
+				"parked_count",
+			),
+		])
+		.executeTakeFirstOrThrow();
+}
 
 async function countDeals(db: Transaction<DB>, scope: Scope, week: string) {
-	if (scope.surface === "home") return readReviewDealCounts(db, week);
+	if (scope.surface === "home") return readHomeDealCounts(db, week);
 	if (scope.surface === "national_accounts") {
 		return nextBoardQuery(db, {
 			workspace: "national_account",
@@ -52,7 +67,7 @@ async function countDeals(db: Transaction<DB>, scope: Scope, week: string) {
 			.clearOrderBy()
 			.clearSelect()
 			.select([
-				sql<number>`count(*) filter (where operating_state = 'active')::int`.as(
+				sql<number>`count(*) filter (where ${countsAsOpenDeal})::int`.as(
 					"count",
 				),
 				sql<number>`count(*) filter (where operating_state = 'parked')::int`.as(
@@ -68,18 +83,56 @@ async function countDeals(db: Transaction<DB>, scope: Scope, week: string) {
 		if (deal.phase && ENDED_PHASES.includes(deal.phase.toLowerCase())) continue;
 		if (scope.owner !== "all" && scope.owner !== deal.owner) continue;
 		if (deal.operating_state === "parked") parked_count++;
-		else if (deal.phase && openPhases.has(deal.phase)) count++;
+		else if (deal.open) count++;
 	}
 	return { count, parked_count };
 }
 
-export const openDealsRead = "open_deals.v1";
+const openDealsRead = "open_deals.v1";
 
-export async function readOpenDeals(
-	db: Transaction<DB>,
-	scope: Scope,
-	definition: { revision: number; unit: "deals" },
-) {
+const metricDefinition = z.object({
+	key: z.literal("open_deals"),
+	revision: z.int().positive(),
+	label: z.string(),
+	definition: z.string(),
+	effective_on: z.iso.date(),
+	release: z.string(),
+	read_key: z.literal(openDealsRead),
+	grain_key: z.string(),
+	scope_inputs: z.array(z.string()),
+	time_inputs: z.array(z.string()),
+	date_basis: z.string(),
+	unit: z.literal("deals"),
+	empty_result: z.literal(0),
+	scope_definitions: z.object({
+		local_deals: z.string(),
+		home: z.string(),
+		national_accounts: z.string(),
+	}),
+	sources: z
+		.array(
+			z.object({
+				kind: z.enum(["schema", "read", "decision"]),
+				reference: z.string(),
+			}),
+		)
+		.min(1),
+});
+
+export async function readOpenDealsDefinition(db: Transaction<DB>) {
+	const {
+		rows: [definition],
+	} = await sql<unknown>`
+		select key, revision, label, definition, effective_on::text, release,
+			read_key, grain_key, scope_inputs, time_inputs, date_basis,
+			unit, empty_result, scope_definitions, sources
+		from next_partner.ontology_metric_definition where key = 'open_deals'
+	`.execute(db);
+	const result = metricDefinition.safeParse(definition);
+	return result.success ? result.data : null;
+}
+
+export async function readOpenDealsDay(db: Transaction<DB>) {
 	const {
 		rows: [day],
 	} = await sql<{ today: string; monday: string }>`
@@ -87,6 +140,15 @@ export async function readOpenDeals(
 		from (select (now() at time zone 'America/Chicago')::date as today) d
 	`.execute(db);
 	if (!day) throw new Error("Business day unavailable");
+	return day;
+}
+
+export async function readOpenDeals(
+	db: Transaction<DB>,
+	scope: Scope,
+	definition: { revision: number; unit: "deals" },
+	day: Awaited<ReturnType<typeof readOpenDealsDay>>,
+) {
 	const { surface, ...normalizedScope } = scope;
 	return {
 		key: "open_deals",

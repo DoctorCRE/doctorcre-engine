@@ -11,14 +11,8 @@ import type { PartnerSessionEnv } from "./partner-session.ts";
 import { fit, isUuid, orNull } from "./request-shape.ts";
 import { SaveRefusal, type WriterEnv } from "./save.ts";
 
-const workflowKeys = {
-	email_reply: "draft_length",
-	deal_comparison: "deal_comparison_format",
-} as const;
-
-type PreferenceKey = (typeof workflowKeys)[keyof typeof workflowKeys];
 type DocPreference = {
-	key: PreferenceKey;
+	key: z.infer<typeof preferenceProposal>["key"];
 	label: string;
 	scope: "personal" | "team";
 	value: string;
@@ -41,17 +35,6 @@ async function readDocPreferences(tx: Transaction<DB>) {
 	return rows;
 }
 
-function docPreferencesForClaim(
-	preferences: readonly Pick<DocPreference, "key" | "value">[],
-	workflow: keyof typeof workflowKeys | "other",
-): Partial<Record<PreferenceKey, string>> {
-	if (workflow === "other") return {};
-	const preference = preferences.find(
-		({ key }) => key === workflowKeys[workflow],
-	);
-	return preference ? { [preference.key]: preference.value } : {};
-}
-
 async function preferenceStorage(tx: Transaction<DB>) {
 	const {
 		rows: [storage],
@@ -61,32 +44,23 @@ async function preferenceStorage(tx: Transaction<DB>) {
 	return storage?.installed;
 }
 
-export async function readDocClaimPreferences(
-	tx: Transaction<DB>,
-	question: string,
-	context: unknown,
-) {
-	const kind = z.object({ kind: z.string() }).safeParse(context).data?.kind;
-	const comparison = /\b(?:compare|comparison|versus|vs\.?)\b/i.test(question);
-	const draft =
-		/\b(?:draft|write|compose|revise|rewrite|edit|shorten|expand)\b/i.test(
-			question,
-		);
-	const reply =
-		/\b(?:reply|replies|email|emails|draft|drafts|response)\b/i.test(question);
-	const replyRequest =
-		/^(?:(?:please,?|(?:can|could|would|will)\s+you)\s+)*(?:reply|respond|write\s+back|draft)\b/i.test(
-			question,
-		);
-	const workflow =
-		comparison && (kind === "deal" || /\bdeals?\b/i.test(question))
-			? "deal_comparison"
-			: kind === "reply_draft" || replyRequest || (draft && reply)
-				? "email_reply"
-				: "other";
-	return workflow !== "other" && (await preferenceStorage(tx))
-		? docPreferencesForClaim(await readDocPreferences(tx), workflow)
-		: {};
+export async function readDocClaimPreferences(tx: Transaction<DB>) {
+	if (!(await preferenceStorage(tx))) return [];
+	const { rows } = await sql<{
+		key: string;
+		label: string;
+		scope: DocPreference["scope"];
+		value: string;
+		value_label: string;
+	}>`
+		select k.key, k.label, k.scope, o.value, o.label as value_label
+		from doc_preference_key k left join doc_preference p on p.key = k.key
+			and (p.owner_user_id is null or p.owner_user_id = ${ACTING_USER})
+		join doc_preference_option o on o.key = k.key
+			and o.value = coalesce(p.value, k.default_value)
+		order by k.key
+	`.execute(tx);
+	return rows;
 }
 
 const preferenceName = "(draft length|deal comparison format)";

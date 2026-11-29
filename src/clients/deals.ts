@@ -2,7 +2,7 @@ import { Hono } from "hono";
 import { sql, type Transaction } from "kysely";
 import { clientLinkedParties } from "../activity/next-read.ts";
 import { answerNextRead, checkFields, Refusal, refuse } from "../answer.ts";
-import { isOpenBoardDeal, selectNextDeals } from "../deals/next-board.ts";
+import { countsAsOpenDeal, selectNextDeals } from "../deals/next-board.ts";
 import { homeDay } from "../home-steps.ts";
 import type { DB } from "../next-database.d.ts";
 import type { DatabaseEnv } from "../reader.ts";
@@ -93,7 +93,7 @@ async function readClientDeals(db: Transaction<DB>, client: string) {
 		.as("deals");
 	const { rows } = await sql<ClientDeal>`
 		select deals.id, deals.name, deals.client_id, deals.client_name, deals.phase, ph.label as phase_label,
-			${isOpenBoardDeal} as open, deals.closed_on, deals.owner,
+			${countsAsOpenDeal} as open, deals.closed_on, deals.owner,
 			${vendors} as vendors, ${introductions} as introductions
 		from ${deals}
 		left join phase ph on ph.slug = deals.phase

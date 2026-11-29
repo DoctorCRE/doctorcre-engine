@@ -12,6 +12,12 @@ const { db, setup, cleanup, connectionString } = copyTest();
 const owner = randomUUID();
 const other = randomUUID();
 const deal = randomUUID();
+const sameNameDeal = randomUUID();
+const dealWithoutRoles = randomUUID();
+const listingAgent = randomUUID();
+const secondListingAgent = randomUUID();
+const sameNameContact = randomUUID();
+const otherDealAgent = randomUUID();
 const lead = randomUUID();
 const duplicate = randomUUID();
 const copiedLead = randomUUID();
@@ -35,10 +41,15 @@ before(async () => {
 			('${owner}', 'person', 'Example One', null, null), ('${other}', 'person', 'Example Two', null, null),
 			('${lead}', 'person', 'Example Juniper', 'Sample North', 'referral'),
 			('${duplicate}', 'person', 'Example Juniper', 'Sample South', 'referral'),
-			('${client}', 'company', 'Example Elm Clinic', null, 'referral');
+			('${client}', 'company', 'Example Elm Clinic', null, 'referral'),
+			('${listingAgent}', 'person', 'Example Alder Broker', null, null),
+			('${secondListingAgent}', 'person', 'Example Birch Broker', null, null),
+			('${sameNameContact}', 'person', 'Example Alder Broker', null, null),
+			('${otherDealAgent}', 'person', 'Example Maple Broker', null, null);
 		insert into app_user (id, slug) values ('${owner}', 'joe'), ('${other}', 'dell');
-		insert into phase values ('pending', 'Pending');
-		insert into role values ('lead', 'Lead'), ('client', 'Client');
+		insert into phase values ('pending', 'Pending'), ('closed', 'Closed');
+		insert into role values ('lead', 'Lead'), ('client', 'Client'), ('listing_agent', 'Listing agent'),
+			('market_agent', 'Market agent'), ('client_contact', 'Client contact');
 		insert into stage (role, slug, label) values ('lead', 'qualified', 'Qualified');
 		insert into party_role (party_id, role, stage, owner_user_id) values
 			('${lead}', 'lead', 'qualified', '${owner}'),
@@ -47,8 +58,22 @@ before(async () => {
 		insert into client (party_id, owner_user_id) values ('${client}', '${other}');
 		insert into outside_id (source, value, party_id) values ('old_system_lead', '${copiedLead}', '${lead}'),
 			('old_system_ref', 'C-0933', '${client}');
-		insert into deal (id, name, owner_user_id) values ('${deal}', 'Example Cedar Lease', '${owner}');
-		insert into deal_phase_change (deal_id, happened_at, phase) values ('${deal}', '2026-01-01', 'pending');
+		insert into deal (id, name, owner_user_id) values
+			('${deal}', 'Example Cedar Lease', '${owner}'),
+			('${sameNameDeal}', 'Example Cedar Lease', '${other}'),
+			('${dealWithoutRoles}', 'Example Spruce Lease', '${owner}');
+		insert into deal_phase_change (deal_id, happened_at, phase) values
+			('${deal}', '2026-01-01', 'pending'),
+			('${sameNameDeal}', '2025-12-01', 'closed'),
+			('${dealWithoutRoles}', '2026-01-01', 'pending');
+		insert into deal_party (deal_id, party_id, role) values
+			('${deal}', '${client}', 'client'),
+			('${deal}', '${listingAgent}', 'listing_agent'),
+			('${deal}', '${listingAgent}', 'market_agent'),
+			('${deal}', '${secondListingAgent}', 'listing_agent'),
+			('${deal}', '${sameNameContact}', 'client_contact'),
+			('${sameNameDeal}', '${otherDealAgent}', 'listing_agent'),
+			('${dealWithoutRoles}', '${sameNameContact}', 'client_contact');
 		insert into next_step (deal_id, what, owner_party_id, due_on) values
 			('${deal}', 'Review the floor plan', '${owner}', '2026-12-14'),
 			('${deal}', 'Periodic touch — C-0933. 90-day landlord cadence.', '${other}', '2026-12-21');
@@ -418,6 +443,86 @@ test("Doc reads shared records, validates citations and proposes a save without 
 	assert.equal(
 		(await db.query("select idempotency_key from save_receipt")).rowCount,
 		0,
+	);
+});
+
+test("Doc reads the recorded client and listing agents for the exact deal", async () => {
+	const { credential } = await issue(other);
+	const request = send(credential, await claim(other));
+	const matches = await tool(request, "find", { query: deal, kind: "deal" });
+	assert.equal(matches.length, 1);
+	const [{ ref, source }] = matches;
+	assert.deepEqual(ref, { kind: "deal", id: deal });
+	assert.ok(source);
+
+	const facts = await tool(request, "read", { source });
+	assert.equal(facts.owner, "Example One");
+	assert.equal(facts.phase, "pending");
+	assert.deepEqual(facts.next_steps[0], {
+		what: "Review the floor plan",
+		owner: "Example One",
+		due_on: "2026-12-14",
+	});
+	assert.deepEqual(
+		facts.activity.map(
+			({ kind, summary }: { kind: string; summary: string }) => ({
+				kind,
+				summary,
+			}),
+		),
+		[{ kind: "note", summary: "The west entrance needs a ramp." }],
+	);
+
+	const answer = await tool(request, "validate_answer", {
+		kind: "answer",
+		text: "Example Elm Clinic is the client.",
+		sources: [source],
+	});
+	assert.deepEqual(answer.sources, [
+		{ ref, label: "Example Cedar Lease", href: `/deals?deal=${deal}` },
+	]);
+	for (let remaining = 2; remaining > 0; remaining--) {
+		assert.equal((await tool(request, "read", { source })).phase, "pending");
+	}
+	assert.match(
+		await tool(request, "read", { source }, true),
+		/Doc read limit exceeded/,
+	);
+
+	const next = send(credential, await claim(other));
+	assert.equal(await tool(next, "read", { source }), null);
+
+	const listingAgents: { id: string; name: string }[] | undefined =
+		facts.listing_agents;
+	assert.deepEqual(
+		{
+			client: facts.client,
+			listing_agents: listingAgents?.toSorted((a, b) =>
+				a.name.localeCompare(b.name),
+			),
+		},
+		{
+			client: { id: client, name: "Example Elm Clinic" },
+			listing_agents: [
+				{ id: listingAgent, name: "Example Alder Broker" },
+				{ id: secondListingAgent, name: "Example Birch Broker" },
+			],
+		},
+	);
+});
+
+test("Doc reads empty client and listing-agent facts on a visible deal without those roles", async () => {
+	const { credential } = await issue(owner);
+	const request = send(credential, await claim(owner));
+	const [{ source }] = await tool(request, "find", {
+		query: dealWithoutRoles,
+		kind: "deal",
+	});
+	const facts = await tool(request, "read", { source });
+	assert.equal(facts.name, "Example Spruce Lease");
+	assert.deepEqual(
+		{ client: facts.client, listing_agents: facts.listing_agents },
+		{ client: null, listing_agents: [] },
 	);
 });
 

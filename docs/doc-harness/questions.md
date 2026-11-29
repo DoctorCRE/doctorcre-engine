@@ -100,7 +100,7 @@ Approved as recommended on 2026-11-28. Use an ordinary answer table with one col
 
 ## Q22 Preference loading
 
-Approved as recommended on 2026-11-28. Load relevant preferences for explicit task wording or a trusted launch. For an unclear purpose, load them on the clarified request. Exclude draft length from comparison-only requests. [Preference rows](memory.md#preference-rows)
+Updated on 2026-11-29. The owner ruled that Doc judges relevance. Each turn claim loads all the acting partner's visible preferences. [Preference rows](memory.md#preference-rows)
 
 ## Questions for the owner
 

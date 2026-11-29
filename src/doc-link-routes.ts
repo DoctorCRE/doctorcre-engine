@@ -26,6 +26,7 @@ import {
 	recordDocCatalog,
 	saveDocChoices,
 } from "./doc-models.ts";
+import { docLinkPromptBoundary } from "./doc-prompt.ts";
 import {
 	claimDocWork,
 	expireDocTurns,
@@ -120,19 +121,12 @@ export function docLinkCredential(c: Context<WriterEnv>) {
 		?.match(/^Bearer ([A-Za-z0-9_-]{43})$/i)?.[1];
 }
 
-function supportsPromptBoundary(c: Context<WriterEnv>) {
-	const boundary = c.req.header("Doc-Link-Prompt-Boundary");
-	return boundary === "1" || boundary === "2";
+function supportsIsolatedPrompt(boundary: string | undefined) {
+	return boundary === "2" || boundary === docLinkPromptBoundary;
 }
 
-async function requiresChatIsolation(
-	c: Context<WriterEnv>,
-	tx: Transaction<DB>,
-) {
-	return (
-		c.req.header("Doc-Link-Prompt-Boundary") !== "2" &&
-		(await docApprovalInstalled(tx))
-	);
+function supportsPromptBoundary(boundary: string | undefined) {
+	return boundary === "1" || supportsIsolatedPrompt(boundary);
 }
 
 async function withMac(
@@ -182,26 +176,23 @@ export function claimDocLink(c: Context<WriterEnv>) {
 		const report = body
 			? docCatalogReport.safeParse(parseReadiness(body)).data
 			: undefined;
-		if (body && (!report || !supportsPromptBoundary(c)))
+		const boundary = c.req.header("Doc-Link-Prompt-Boundary");
+		if (body && (!report || !supportsPromptBoundary(boundary)))
 			return Response.json(
 				{ error: "invalid_catalog" },
 				{ status: 400, headers: noStore },
 			);
-		const isolationRequired = await requiresChatIsolation(c, tx);
-		const updateRequired =
-			isolationRequired ||
-			(!supportsPromptBoundary(c) &&
-				(readiness !== undefined || backend !== undefined));
+		const updateRequired = boundary !== docLinkPromptBoundary;
 		const choice = report && (await readDocChoices(tx, owner));
 		const runWith =
-			!isolationRequired &&
+			!updateRequired &&
 			choice &&
 			report &&
 			readyDocChoice(choice, report.providers);
 		if (report) await recordDocCatalog(tx, owner, report.providers);
 		const available: DocWorkReadiness | undefined = report
 			? {
-					chat: isolationRequired ? "signed_out" : runWith ? "ready" : null,
+					chat: updateRequired ? "signed_out" : runWith ? "ready" : null,
 					mail:
 						report.providers.find(({ provider }) => provider === backend)
 							?.mail_readiness ?? null,
@@ -252,11 +243,13 @@ export async function completeDocLink(c: Context<WriterEnv>) {
 
 		const { claim_id, kind } = body;
 		const fields = Object.keys(body).length;
-		if (kind === "started" && fields === 2 && supportsPromptBoundary(c))
+		const boundary = c.req.header("Doc-Link-Prompt-Boundary");
+		if (kind === "started" && fields === 2 && supportsPromptBoundary(boundary))
 			return new Response(null, {
-				status: (await requiresChatIsolation(c, tx))
-					? 404
-					: await startDocTurn(tx, owner, claim_id),
+				status:
+					!supportsIsolatedPrompt(boundary) && (await docApprovalInstalled(tx))
+						? 404
+						: await startDocTurn(tx, owner, claim_id),
 				headers: noStore,
 			});
 		if (kind === "judgment" && fields === 3 && Object.hasOwn(body, "outcome")) {
@@ -281,7 +274,7 @@ export async function completeDocLink(c: Context<WriterEnv>) {
 								docResetTime.safeParse(resets_at).success))
 					? {
 							claim_id,
-							kind: supportsPromptBoundary(c) ? kind : "failed",
+							kind: supportsPromptBoundary(boundary) ? kind : "failed",
 							...attribution,
 							resets_at: typeof resets_at === "string" ? resets_at : null,
 						}
@@ -297,7 +290,7 @@ export async function approveDocLinkFileWrite(c: Context<WriterEnv>) {
 	).data;
 	return withMac(c, async (tx, owner) => {
 		if (!command) return new Response(null, { status: 400, headers: noStore });
-		if (c.req.header("Doc-Link-Prompt-Boundary") !== "2")
+		if (!supportsIsolatedPrompt(c.req.header("Doc-Link-Prompt-Boundary")))
 			return new Response(null, { status: 404, headers: noStore });
 		const action = await docFileApproval(tx, owner, command);
 		if (!action) return new Response(null, { status: 404, headers: noStore });

@@ -74,9 +74,15 @@ if (command === "--version") {
 	if (input.turn?.question === "Use chosen model") {
 		assert.equal(args[args.indexOf("--model") + 1], "example-codex");
 		assert.ok(args.includes('model_reasoning_effort="high"'));
-		assert.deepEqual(input.preferences, {
-			deal_comparison_format: "one_section_per_deal",
-		});
+		assert.deepEqual(input.preferences, [
+			{
+				key: "deal_comparison_format",
+				label: "Deal comparison format",
+				scope: "team",
+				value: "one_section_per_deal",
+				value_label: "One section per deal",
+			},
+		]);
 	}
 	const prompt =
 		args.find((arg) => arg.startsWith("developer_instructions=")) ?? "";
