@@ -1,0 +1,834 @@
+begin;
+set local search_path = next, pg_temp;
+
+create table knowledge_item (
+	id uuid primary key default gen_random_uuid(),
+	kind text not null check (kind in ('workflow', 'playbook', 'rule_of_thumb', 'market_observation',
+		'lender_term', 'company_rule', 'doctrine', 'procedure', 'rubric', 'lesson')),
+	private_to_user_id uuid,
+	owner_is_partner boolean generated always as (true) stored,
+	foreign key (private_to_user_id, owner_is_partner) references app_user (id, is_account_partner),
+	check (kind <> 'workflow' or private_to_user_id is null)
+);
+
+create table knowledge_revision (
+	item_id uuid not null references knowledge_item,
+	version integer not null check (version > 0),
+	title text not null check (title ~ '\S'),
+	notes text check (notes ~ '\S'),
+	status text not null default 'draft'
+		check (status in ('draft', 'proposed', 'approved', 'declined', 'retired', 'reference')),
+	effective_on date check (isfinite(effective_on)),
+	last_checked_on date check (isfinite(last_checked_on)),
+	approved_by_user_id uuid,
+	approved_at timestamptz check (isfinite(approved_at)),
+	approver_is_partner boolean generated always as (true) stored,
+	import_key text unique check (import_key ~ '\S'),
+	primary key (item_id, version),
+	foreign key (approved_by_user_id, approver_is_partner) references app_user (id, is_account_partner),
+	check (case when status in ('approved', 'retired') then
+		num_nonnulls(effective_on, last_checked_on, approved_by_user_id, approved_at) = 4
+		else num_nonnulls(approved_by_user_id, approved_at) = 0 end)
+);
+
+create unique index knowledge_revision_one_pending on knowledge_revision (item_id)
+	where status in ('draft', 'proposed');
+
+create table knowledge_source (
+	id uuid primary key default gen_random_uuid(),
+	item_id uuid not null,
+	version integer not null,
+	observed_on date check (isfinite(observed_on)),
+	locator text check (locator ~ '\S'),
+	document_id uuid references document,
+	activity_id uuid references activity,
+	deal_id uuid references deal,
+	foreign key (item_id, version) references knowledge_revision,
+	check (num_nonnulls(locator, document_id, activity_id, deal_id) = 1),
+	unique nulls not distinct (item_id, version, locator, document_id, activity_id, deal_id)
+);
+
+create table knowledge_topic (
+	slug text primary key check (slug ~ '^[a-z][a-z0-9_]*$'),
+	label text not null unique check (label ~ '\S')
+);
+
+create table knowledge_revision_topic (
+	item_id uuid not null,
+	version integer not null,
+	topic text not null references knowledge_topic,
+	primary key (item_id, version, topic),
+	foreign key (item_id, version) references knowledge_revision
+);
+
+create function knowledge_partner() returns uuid
+language sql stable
+return (
+	select id from app_user
+	where id = nullif(current_setting('engine.user_id', true), '')::uuid and is_account_partner
+		and nullif(current_setting('engine.job', true), '') is null
+);
+
+create function knowledge_business_day() returns date
+language sql stable
+return (now() at time zone 'America/Chicago')::date;
+
+create function guard_knowledge_revision() returns trigger
+language plpgsql security definer as $$
+declare
+	partner uuid := knowledge_partner();
+	item knowledge_item;
+	latest integer;
+begin
+	select * into item from knowledge_item where id = new.item_id for update;
+	if not found or (item.private_to_user_id is not null and item.private_to_user_id is distinct from partner) then
+		raise exception 'Knowledge item unavailable' using errcode = 'no_data_found';
+	end if;
+	select max(version) into latest from knowledge_revision where item_id = new.item_id;
+	if tg_op = 'INSERT' then
+		if new.status <> 'draft' or (new.version is not null and new.version <> coalesce(latest, 0) + 1) then
+			raise exception 'Knowledge revisions start as the next draft' using errcode = 'check_violation';
+		end if;
+		new.version := coalesce(latest, 0) + 1;
+		new.approved_by_user_id := null;
+		new.approved_at := null;
+		return new;
+	end if;
+
+	if (new.item_id, new.version, new.import_key) is distinct from (old.item_id, old.version, old.import_key)
+		or old.version <> latest
+		or old.status not in ('draft', 'proposed') then
+		raise exception 'Knowledge revision is sealed or stale' using errcode = 'check_violation';
+	end if;
+	if old.status = 'proposed' and (new.title, new.notes) is distinct from (old.title, old.notes) then
+		raise exception 'Knowledge proposal content is sealed' using errcode = 'check_violation';
+	end if;
+	if new.status <> old.status and (partner is null or not (
+		old.status = 'draft' and ((item.kind = 'lesson' and new.status = 'reference')
+			or (item.kind <> 'lesson' and new.status = 'proposed'))
+		or old.status = 'proposed' and (new.status in ('approved', 'declined')
+			or (new.status = 'retired' and item.kind <> 'workflow'))
+	)) or (old.status = 'proposed' and new.status = 'proposed') then
+		raise exception 'Knowledge transition requires an eligible revision and a direct partner'
+			using errcode = 'check_violation';
+	end if;
+
+	new.approved_by_user_id := case when new.status in ('approved', 'retired') then partner end;
+	new.approved_at := case when new.status in ('approved', 'retired') then statement_timestamp() end;
+	return new;
+end $$;
+
+create function check_knowledge_revision() returns trigger
+language plpgsql security definer as $$
+declare
+	item_kind text;
+	prior_date date;
+begin
+	select kind into item_kind from knowledge_item where id = new.item_id;
+	if (item_kind in ('doctrine', 'playbook', 'lesson') or new.status = 'retired') and new.notes is null then
+		raise exception 'Knowledge revision needs notes' using errcode = 'check_violation';
+	end if;
+	if new.status in ('approved', 'retired') then
+		if item_kind not in ('doctrine', 'playbook', 'workflow') then
+			raise exception 'Knowledge kind cannot be approved' using errcode = 'check_violation';
+		end if;
+		if not exists (select from knowledge_revision_topic where (item_id, version) = (new.item_id, new.version)) then
+			raise exception 'Knowledge revision needs a topic' using errcode = 'check_violation';
+		end if;
+		if new.last_checked_on > (new.approved_at at time zone 'America/Chicago')::date
+			or not exists (select from knowledge_source where (item_id, version) = (new.item_id, new.version))
+			or exists (select from knowledge_source where (item_id, version) = (new.item_id, new.version)
+				and observed_on > new.last_checked_on) then
+			raise exception 'Knowledge revision needs a source checked by approval' using errcode = 'check_violation';
+		end if;
+		select max(effective_on) into prior_date from knowledge_revision
+		where item_id = new.item_id and version < new.version and status in ('approved', 'retired');
+		if new.effective_on < prior_date or (new.status = 'retired' and prior_date is null) then
+			raise exception 'Knowledge effective dates must follow the revision chain' using errcode = 'check_violation';
+		end if;
+	end if;
+	return null;
+end $$;
+
+create trigger guard_knowledge_revision before insert or update on knowledge_revision
+	for each row execute function guard_knowledge_revision();
+create constraint trigger check_knowledge_revision after update on knowledge_revision
+	deferrable initially deferred for each row when (old.status is distinct from new.status)
+	execute function check_knowledge_revision();
+create function decide_knowledge_revision(wanted_item uuid, wanted_version integer, expected_status text,
+	result_status text, effective_day date default null, checked_day date default null)
+returns knowledge_revision
+language plpgsql as $$
+declare
+	saved knowledge_revision;
+begin
+	if knowledge_partner() is null or result_status not in ('proposed', 'reference', 'approved', 'declined', 'retired') then
+		raise exception 'Knowledge revision unavailable' using errcode = 'no_data_found';
+	end if;
+	update knowledge_revision
+	set status = result_status, effective_on = effective_day, last_checked_on = checked_day
+	where (item_id, version, status) = (wanted_item, wanted_version, expected_status)
+	returning * into saved;
+	if not found then
+		raise exception 'Knowledge revision unavailable' using errcode = 'no_data_found';
+	end if;
+	return saved;
+end $$;
+
+create function knowledge_source_accessible(source_activity uuid, source_document uuid) returns boolean
+language sql stable
+begin atomic
+	select (source_activity is null or not exists (select from email where activity_id = source_activity)
+		or exists (select from email_mailbox where activity_id = source_activity and user_id = knowledge_partner()))
+	and (source_document is null or exists (
+		select from document d where d.id = source_document and (
+			d.deal_id is not null or exists (select from party_document pd where pd.document_id = d.id)
+			or not exists (select from email_document ed where ed.document_id = d.id)
+				and not exists (select from reply_draft_document dd where dd.document_id = d.id)
+			or exists (select from email_document ed join email_mailbox m on m.activity_id = ed.email_activity_id
+				where ed.document_id = d.id and m.user_id = knowledge_partner())
+			or exists (select from reply_draft_document dd join reply_draft r on r.id = dd.reply_draft_id
+				where dd.document_id = d.id and r.owner_user_id = knowledge_partner())
+		)
+	));
+end;
+
+create function current_knowledge_revision(wanted_item uuid, on_day date default knowledge_business_day())
+returns setof knowledge_revision
+language sql stable as $$
+	select current_revision.* from (
+		select r.* from knowledge_revision r
+		where r.item_id = wanted_item and r.status in ('approved', 'retired') and r.effective_on <= on_day
+		order by r.version desc limit 1
+	) current_revision where status = 'approved' and exists (
+		select from knowledge_source source where (source.item_id, source.version) =
+			(current_revision.item_id, current_revision.version)
+			and knowledge_source_accessible(source.activity_id, source.document_id)
+	);
+$$;
+
+alter table change enable row level security;
+create policy exclude_knowledge_change on change for select to engine using (
+	table_name not in ('knowledge_item', 'knowledge_revision', 'knowledge_source', 'knowledge_topic', 'knowledge_revision_topic',
+		'knowledge_scope', 'workflow', 'todo', 'playbook_step')
+);
+
+alter table save_receipt add column knowledge_item_id uuid references knowledge_item;
+alter table save_receipt enable row level security;
+create policy legacy_receipt on save_receipt to engine, engine_reader using (knowledge_item_id is null);
+revoke insert on save_receipt from engine;
+grant insert (idempotency_key, created_at, verb, request_hash, answer) on save_receipt to engine;
+
+create function protect_knowledge_history() returns void
+language sql as $$
+create or replace view next_partner.change with (security_barrier = true) as
+	select c.id, c.table_name, c.record, c.action,
+		case when c.table_name = 'home_update' then c.old_value - 'what' else c.old_value end as old_value,
+		case when c.table_name = 'home_update' then c.new_value - 'what' else c.new_value end as new_value,
+		c.merge_of, c.changed_by_user_id, c.changed_by_job, c.changed_for_user_id, c.changed_at
+	from change c
+	where case
+	when c.table_name = 'lead_stage_move' then exists (
+		select from lead_stage_move m left join next_partner.activity a on a.id = m.activity_id
+		where m.id = (c.record ->> 'id')::uuid and (m.activity_id is null or a.id is not null))
+	when c.table_name = 'home_update' then exists (
+		select from next_partner.home_update u where u.id = (c.record ->> 'id')::uuid)
+	else c.table_name not in ('knowledge_item', 'knowledge_revision', 'knowledge_source', 'knowledge_topic', 'knowledge_revision_topic',
+		'knowledge_scope', 'workflow', 'todo', 'playbook_step') end;
+$$;
+
+do $$ begin
+	execute format('alter function protect_knowledge_history() set search_path = pg_catalog, %I, pg_temp', current_schema());
+end $$;
+revoke execute on function protect_knowledge_history() from public;
+select protect_knowledge_history();
+
+create table practice_stage (
+	slug text primary key check (slug ~ '^[a-z][a-z0-9_]*$'),
+	label text not null unique check (label ~ '\S')
+);
+
+create table workflow (
+	id uuid primary key references knowledge_item,
+	deal_kind text not null references deal_kind,
+	selector text not null check (selector in ('standard', 'renewal', 'fallback')),
+	unique (deal_kind, selector),
+	check ((selector <> 'renewal' or deal_kind = 'lease') and (selector <> 'fallback' or deal_kind = 'other'))
+);
+
+create table todo (
+	key text primary key check (key ~ '^[a-z][a-z0-9_]*$'),
+	completion_mode text not null check (completion_mode in ('evidence', 'partner_checked', 'timing_only'))
+);
+
+create table playbook_step (
+	workflow_id uuid not null references workflow,
+	version integer not null,
+	todo_key text not null references todo,
+	phase text not null references phase check (phase in
+		('pending', 'research', 'site_selection', 'negotiation', 'legal', 'due_diligence', 'closing', 'closed')),
+	position integer not null check (position > 0),
+	label text not null check (label ~ '\S'),
+	common boolean not null,
+	notes text check (notes ~ '\S'),
+	primary key (workflow_id, version, todo_key),
+	unique (workflow_id, version, phase, position) deferrable initially deferred,
+	foreign key (workflow_id, version) references knowledge_revision
+);
+
+create table knowledge_scope (
+	id uuid primary key default gen_random_uuid(),
+	item_id uuid not null,
+	version integer not null,
+	deal_kind text references deal_kind,
+	practice_type text references practice_type,
+	practice_stage text references practice_stage,
+	market_id uuid references market,
+	client_party_id uuid,
+	client_role text generated always as ('client') stored,
+	deal_id uuid references deal,
+	workflow_id uuid references workflow,
+	todo_key text references todo,
+	foreign key (item_id, version) references knowledge_revision,
+	foreign key (client_party_id, client_role) references party_role deferrable initially deferred,
+	check (num_nonnulls(deal_kind, practice_type, practice_stage, market_id, client_party_id,
+		deal_id, workflow_id, todo_key) > 0),
+	unique nulls not distinct (item_id, version, deal_kind, practice_type, practice_stage, market_id,
+		client_party_id, deal_id, workflow_id, todo_key)
+);
+create index knowledge_scope_client on knowledge_scope (client_party_id) where client_party_id is not null;
+
+alter table change add column coalesced_into jsonb
+	check (coalesced_into is null or (action = 'delete' and merge_of is not null));
+
+create function workflow_baseline()
+returns table (todo_key text, phase text, label text, templates text[], completion_mode text, placement integer)
+language sql immutable
+begin atomic
+	select * from (values
+		('representation', 'research', 'Signed representation agreement', array['lease', 'purchase', 'renewal', 'fallback']::text[], 'evidence', 1),
+		('requirements', 'research', 'Completed intake and requirements', array['lease', 'purchase', 'renewal', 'fallback']::text[], 'evidence', 2),
+		('current_lease_abstraction', 'research', 'Current lease abstraction', array['renewal']::text[], 'evidence', 3),
+		('purchase_lease_analysis', 'research', 'Purchase versus lease analysis', array['purchase']::text[], 'evidence', 4),
+		('financing_prework', 'research', 'Lender and financing pre-work', array['purchase']::text[], 'evidence', 5),
+		('market_survey', 'site_selection', 'Market survey and alternatives', array['lease', 'purchase', 'renewal', 'fallback']::text[], 'evidence', 1),
+		('tour_notes', 'site_selection', 'Tours and tour notes', array['lease', 'purchase']::text[], 'evidence', 2),
+		('renewal_analysis', 'site_selection', 'Renewal versus relocation analysis', array['renewal']::text[], 'evidence', 3),
+		('loi_submission', 'negotiation', 'RFP / LOI versions and submission', array['lease', 'purchase', 'renewal', 'fallback']::text[], 'evidence', 1),
+		('loi_grid', 'negotiation', 'Live terms comparison and counters', array['lease', 'purchase', 'renewal', 'fallback']::text[], 'evidence', 2),
+		('business_terms', 'negotiation', 'Agreed business terms', array['lease', 'purchase', 'renewal', 'fallback']::text[], 'evidence', 3),
+		('contract_draft', 'legal', 'Lease / PSA draft to attorney', array['lease', 'purchase', 'renewal', 'fallback']::text[], 'evidence', 1),
+		('attorney_comments', 'legal', 'Attorney review and comments', array['lease', 'purchase', 'renewal', 'fallback']::text[], 'evidence', 2),
+		('legal_review', 'legal', 'Healthcare lease review', array['lease', 'renewal']::text[], 'evidence', 3),
+		('ti_scope', 'legal', 'TI scope and bids versus allowance', array['lease', 'renewal']::text[], 'evidence', 4),
+		('earnest_money', 'legal', 'Earnest money / escrow', array['purchase']::text[], 'evidence', 5),
+		('title_commitment', 'legal', 'Title commitment and review', array['purchase']::text[], 'evidence', 6),
+		('inspections', 'legal', 'Client inspections and objections', array['purchase']::text[], 'evidence', 7),
+		('survey', 'legal', 'ALTA survey', array['purchase']::text[], 'evidence', 8),
+		('environmental', 'legal', 'Environmental review and Phase I / II as needed', array['purchase']::text[], 'evidence', 9),
+		('insurance_restrictions', 'legal', 'Insurance, restrictions and seller documents', array['purchase']::text[], 'evidence', 10),
+		('appraisal', 'legal', 'Appraisal', array['purchase']::text[], 'evidence', 11),
+		('financing_commitment', 'legal', 'Financing commitment', array['purchase']::text[], 'evidence', 12),
+		('critical_dates_document', 'legal', 'Attorney critical dates document', array['purchase']::text[], 'evidence', 13),
+		('commission_agreement', 'legal', 'Seller commission agreement', array['purchase']::text[], 'evidence', 14),
+		('feasibility', 'legal', 'Soil and site feasibility', array[]::text[], 'evidence', 15),
+		('entitlements', 'legal', 'Plans, utilities and city approvals', array[]::text[], 'evidence', 16),
+		('executed_lease', 'closing', 'Executed lease / amendment', array['lease', 'renewal']::text[], 'evidence', 1),
+		('purchase_close', 'closing', 'Purchase closing and executed documents', array['purchase']::text[], 'evidence', 2),
+		('commencement_letter', 'closing', 'Commencement letter and possession dates', array['lease', 'renewal']::text[], 'evidence', 3),
+		('executed_comp', 'closing', 'Executed comp', array['lease', 'purchase', 'renewal', 'fallback']::text[], 'partner_checked', 4),
+		('expiration_recorded', 'closing', 'Lease expiration for renewal', array['lease', 'renewal']::text[], 'evidence', 5),
+		('entity_structure', 'closing', 'Entity / lease-back structure for CPA', array['purchase']::text[], 'evidence', 6),
+		('move_in', 'closing', 'Move-in', array['lease']::text[], 'partner_checked', 7),
+		('check_in_90_day', 'closing', '90-day check-in', array['lease']::text[], 'partner_checked', 8),
+		('invoice_recorded', 'closed', 'Invoice', array['lease', 'purchase', 'renewal', 'fallback']::text[], 'evidence', 1),
+		('commission_received', 'closed', 'Commission received', array['lease', 'purchase', 'renewal', 'fallback']::text[], 'evidence', 2)
+	) baseline;
+end;
+
+create function guard_workflow() returns trigger
+language plpgsql as $$
+begin
+	if tg_op <> 'INSERT' or not exists (select from knowledge_item where id = new.id and kind = 'workflow') then
+		raise exception 'Workflow selector identity stays fixed' using errcode = 'check_violation';
+	end if;
+	return new;
+end $$;
+
+create function guard_todo() returns trigger
+language plpgsql as $$
+begin
+	raise exception 'To-do key and completion mode stay fixed' using errcode = 'check_violation';
+end $$;
+
+create trigger guard_workflow before insert or update or delete on workflow
+	for each row execute function guard_workflow();
+create trigger guard_todo before update or delete on todo
+	for each row execute function guard_todo();
+
+create function merge_survivor(duplicate uuid) returns uuid
+language sql stable
+begin atomic
+	select survivor_id from merged_party where id = duplicate
+		and id = nullif(current_setting('engine.merge', true), '')::uuid and created_at = now();
+end;
+
+create function guard_knowledge_child() returns trigger
+language plpgsql security definer as $$
+declare
+	item knowledge_item;
+	parent_id uuid;
+	parent_version integer;
+	retained_client uuid;
+begin
+	if tg_table_name = 'playbook_step' then
+		parent_id := case when tg_op = 'INSERT' then new.workflow_id else old.workflow_id end;
+	else
+		parent_id := case when tg_op = 'INSERT' then new.item_id else old.item_id end;
+	end if;
+	parent_version := case when tg_op = 'INSERT' then new.version else old.version end;
+
+	select * into item from knowledge_item where id = parent_id for update;
+	if not found then
+		raise exception 'Knowledge draft unavailable' using errcode = 'no_data_found';
+	end if;
+	if tg_table_name = 'knowledge_scope' and tg_op <> 'INSERT' then
+		retained_client := merge_survivor(old.client_party_id);
+		if retained_client is not null and (tg_op = 'DELETE' or (
+			new.client_party_id = retained_client
+			and to_jsonb(new) - array['client_party_id', 'client_role'] = to_jsonb(old) - array['client_party_id', 'client_role']
+		)) then
+			return case when tg_op = 'DELETE' then old else new end;
+		end if;
+	end if;
+	if (item.private_to_user_id is not null and item.private_to_user_id is distinct from knowledge_partner())
+		or not exists (select from knowledge_revision where (item_id, version, status) = (parent_id, parent_version, 'draft')) then
+		raise exception 'Knowledge draft unavailable' using errcode = 'no_data_found';
+	end if;
+	if tg_op = 'UPDATE' then
+		if tg_table_name = 'playbook_step' then
+			if new.workflow_id <> parent_id then
+				raise exception 'Knowledge step stays on its workflow' using errcode = 'check_violation';
+			end if;
+		elsif new.item_id <> parent_id then
+			raise exception 'Knowledge child stays on its item' using errcode = 'check_violation';
+		end if;
+		if new.version <> parent_version then
+			raise exception 'Knowledge child stays on its version' using errcode = 'check_violation';
+		end if;
+	end if;
+	return case when tg_op = 'DELETE' then old else new end;
+end $$;
+
+create trigger guard_knowledge_child before insert or update or delete on knowledge_source
+	for each row execute function guard_knowledge_child();
+create trigger guard_knowledge_child before insert or update or delete on knowledge_revision_topic
+	for each row execute function guard_knowledge_child();
+
+create function guard_workflow_placement() returns trigger
+language plpgsql as $$
+begin
+	if exists (select from todo where key = new.todo_key and completion_mode = 'timing_only') then
+		raise exception 'Timing-only to-dos cannot be workflow steps' using errcode = 'check_violation';
+	end if;
+	return new;
+end $$;
+
+create function guard_knowledge_scope() returns trigger
+language plpgsql security definer as $$
+begin
+	if new.deal_id is not null and (
+		new.client_party_id is not null and not exists (select from deal_party
+			where deal_id = new.deal_id and role = 'client' and party_id = new.client_party_id)
+		or new.deal_kind is not null and not exists (select from deal where id = new.deal_id and kind = new.deal_kind)
+	) then
+		raise exception 'Knowledge scope selectors do not match the deal' using errcode = 'check_violation';
+	end if;
+	if exists (select from workflow w where w.id = new.item_id) and (
+		num_nonnulls(new.workflow_id, new.deal_kind, new.market_id) <> 0
+		or num_nonnulls(new.practice_type, new.practice_stage, new.client_party_id, new.deal_id) = 0
+		or not exists (select from playbook_step s where (s.workflow_id, s.version, s.todo_key) =
+			(new.item_id, new.version, new.todo_key) and not s.common)
+	) then
+		raise exception 'Workflow scope must select an added placement' using errcode = 'check_violation';
+	end if;
+	return new;
+end $$;
+
+create trigger guard_knowledge_child before insert or update or delete on playbook_step
+	for each row execute function guard_knowledge_child();
+create trigger guard_workflow_placement before insert or update of todo_key on playbook_step
+	for each row execute function guard_workflow_placement();
+create trigger guard_knowledge_child before insert or update or delete on knowledge_scope
+	for each row execute function guard_knowledge_child();
+create trigger guard_knowledge_scope before insert or update on knowledge_scope
+	for each row execute function guard_knowledge_scope();
+
+create function validate_workflow_placements(wanted uuid, wanted_version integer) returns void
+language plpgsql as $$
+begin
+	if exists (
+		select from playbook_step step
+		where (step.workflow_id, step.version) = (wanted, wanted_version)
+			and (step.common = exists (
+				select from knowledge_scope s where (s.item_id, s.version, s.todo_key) =
+					(wanted, wanted_version, step.todo_key)
+			) or step.notes is null and exists (
+				select from knowledge_scope s where (s.item_id, s.version, s.todo_key) =
+					(wanted, wanted_version, step.todo_key) and num_nonnulls(s.client_party_id, s.deal_id) > 0
+			))
+	) or exists (
+		select from knowledge_scope s where (s.item_id, s.version) = (wanted, wanted_version)
+			and not exists (select from playbook_step p where (p.workflow_id, p.version, p.todo_key) =
+				(wanted, wanted_version, s.todo_key) and not p.common)
+	) then
+		raise exception 'Workflow additions need matching selectors and client or deal additions need a reason'
+			using errcode = 'check_violation';
+	end if;
+end $$;
+
+create function check_workflow_approval() returns trigger
+language plpgsql security definer as $$
+declare
+	template text;
+	prior_version integer;
+begin
+	if not exists (select from knowledge_item where id = new.item_id and kind = 'workflow') then return null; end if;
+	select case when selector = 'standard' then deal_kind else selector end into template
+	from workflow where id = new.item_id;
+	if not found then
+		raise exception 'Workflow revision needs a selector' using errcode = 'check_violation';
+	end if;
+	perform validate_workflow_placements(new.item_id, new.version);
+	select max(version) into prior_version from knowledge_revision
+	where item_id = new.item_id and version < new.version and status = 'approved';
+	if not exists (select from playbook_step where (workflow_id, version) = (new.item_id, new.version) and common)
+		or exists (
+			select todo_key from workflow_baseline() where prior_version is null and template = any(templates)
+			union
+			select todo_key from playbook_step where (workflow_id, version) = (new.item_id, prior_version) and common
+			except
+			select todo_key from playbook_step where (workflow_id, version) = (new.item_id, new.version) and common
+		) then
+		raise exception 'Workflow approval keeps every common to-do' using errcode = 'check_violation';
+	end if;
+	return null;
+end $$;
+
+create constraint trigger check_workflow_approval after update on knowledge_revision deferrable initially deferred
+	for each row when (old.status is distinct from new.status and new.status = 'approved')
+	execute function check_workflow_approval();
+
+create function merge_knowledge_client() returns trigger
+language plpgsql as $$
+declare
+	survivor uuid;
+	link record;
+begin
+	if not pg_has_role((select relowner from pg_class where oid = tg_relid), 'USAGE') then
+		return case when tg_op = 'DELETE' then old else new end;
+	end if;
+	survivor := merge_survivor(old.party_id);
+	if survivor is null then
+		return case when tg_op = 'DELETE' then old else new end;
+	end if;
+	perform from party_role where party_id = survivor and role = 'client' for update;
+	if tg_op = 'DELETE' then
+		if exists (select from party_role where party_id = survivor and role = 'client'
+			and practice_stage <> old.practice_stage) then
+			raise exception 'Settle the different practice stages before merging'
+				using errcode = 'check_violation', constraint = 'merge_party_practice_stages';
+		end if;
+		update party_role set practice_stage = old.practice_stage
+		where party_id = survivor and role = 'client' and practice_stage is null and old.practice_stage is not null;
+	end if;
+	if not exists (select from knowledge_scope where client_party_id = old.party_id) then
+		return case when tg_op = 'DELETE' then old else new end;
+	end if;
+	perform from knowledge_scope where client_party_id in (old.party_id, survivor) order by id for update;
+	-- A scope naming both the client and the deal must see the deal's survivor first.
+	update deal_party set party_id = survivor where party_id = old.party_id and role = 'client';
+	for link in
+		select d.id as discarded, s.id as retained from knowledge_scope d join knowledge_scope s
+		on (d.item_id, d.version, d.deal_kind, d.practice_type, d.practice_stage, d.market_id,
+			d.deal_id, d.workflow_id, d.todo_key) is not distinct from
+			(s.item_id, s.version, s.deal_kind, s.practice_type, s.practice_stage, s.market_id,
+			s.deal_id, s.workflow_id, s.todo_key)
+		where d.client_party_id = old.party_id and s.client_party_id = survivor
+	loop
+		delete from knowledge_scope where id = link.discarded;
+		update change set coalesced_into = jsonb_build_object('id', link.retained)
+		where table_name = 'knowledge_scope' and action = 'delete' and merge_of = old.party_id
+			and record = jsonb_build_object('id', link.discarded);
+	end loop;
+	update knowledge_scope set client_party_id = survivor where client_party_id = old.party_id;
+	return case when tg_op = 'DELETE' then old else new end;
+end $$;
+
+create function recheck_merged_knowledge_client() returns trigger
+language plpgsql security definer as $$
+begin
+	if exists (select from workflow where id = old.item_id)
+		and exists (select from knowledge_revision where (item_id, version, status) = (old.item_id, old.version, 'approved')) then
+		perform validate_workflow_placements(old.item_id, old.version);
+	end if;
+	return null;
+end $$;
+
+create trigger merge_knowledge_client before update of party_id or delete on party_role
+	for each row when (old.role = 'client') execute function merge_knowledge_client();
+create constraint trigger recheck_merged_knowledge_client after update or delete on knowledge_scope
+	deferrable initially deferred for each row execute function recheck_merged_knowledge_client();
+
+do $$
+declare
+	tbl regclass;
+	keys text;
+begin
+	foreach tbl in array array['knowledge_item'::regclass, 'knowledge_revision'::regclass,
+		'knowledge_source'::regclass, 'knowledge_topic'::regclass, 'knowledge_revision_topic'::regclass,
+		'practice_stage'::regclass, 'workflow'::regclass, 'todo'::regclass,
+		'playbook_step'::regclass, 'knowledge_scope'::regclass] loop
+		execute format('alter table %1$s
+			add changed_by_user_id uuid references app_user,
+			add changed_by_job text references job,
+			add changed_for_user_id uuid references app_user,
+			add changed_at timestamptz not null,
+			add constraint %2$I check (num_nonnulls(changed_by_user_id, changed_by_job) = 1
+				and (changed_by_job is not null or changed_for_user_id is null));
+			create trigger stamp_change before insert or update on %1$s
+				for each row execute function stamp_change()', tbl, (select relname from pg_class where oid = tbl) || '_changed_by_a_user_or_a_job');
+		select string_agg(quote_literal(a.attname), ', ' order by k.pos) into keys
+		from pg_index i cross join lateral unnest(i.indkey) with ordinality k(attnum, pos)
+		join pg_attribute a on a.attrelid = i.indrelid and a.attnum = k.attnum
+		where i.indrelid = tbl and i.indisprimary;
+		execute format('create trigger record_change after insert or update or delete on %s
+			for each row execute function record_change(%s)', tbl, keys);
+		execute format('alter table %1$s enable row level security; alter table %1$s force row level security;
+			create policy knowledge_owner on %1$s to %2$I using (true)', tbl, current_user);
+	end loop;
+end $$;
+
+create policy knowledge_partner_access on knowledge_item to engine, engine_reader using (
+	knowledge_partner() is not null and (private_to_user_id is null or private_to_user_id = knowledge_partner())
+);
+create policy knowledge_partner_access on knowledge_topic for select to engine, engine_reader using (
+	knowledge_partner() is not null
+);
+create policy knowledge_partner_access on knowledge_revision to engine, engine_reader using (
+	exists (select from knowledge_item i where i.id = item_id)
+);
+create policy knowledge_partner_access on knowledge_source to engine, engine_reader using (
+	exists (select from knowledge_revision r where (r.item_id, r.version) = (knowledge_source.item_id, knowledge_source.version))
+);
+create policy knowledge_source_record_access on knowledge_source as restrictive for select to engine, engine_reader using (
+	knowledge_source_accessible(activity_id, document_id)
+);
+create policy knowledge_partner_access on knowledge_revision_topic to engine, engine_reader using (
+	exists (select from knowledge_revision r where (r.item_id, r.version) =
+		(knowledge_revision_topic.item_id, knowledge_revision_topic.version))
+);
+
+grant select on knowledge_item, knowledge_revision, knowledge_source, knowledge_topic, knowledge_revision_topic to engine, engine_reader;
+grant insert (kind, private_to_user_id) on knowledge_item to engine;
+grant insert (item_id, version, title, notes, status, effective_on, last_checked_on) on knowledge_revision to engine;
+grant update (title, notes, status, effective_on, last_checked_on) on knowledge_revision to engine;
+grant insert (item_id, version, observed_on, locator, document_id, activity_id, deal_id) on knowledge_source to engine;
+grant update (observed_on, locator, document_id, activity_id, deal_id) on knowledge_source to engine;
+grant insert, delete on knowledge_revision_topic to engine;
+grant delete on knowledge_source to engine;
+
+create policy knowledge_workflow_seeded on knowledge_item as restrictive for insert to engine with check (kind <> 'workflow');
+create policy knowledge_partner_access on todo for select to engine, engine_reader using (knowledge_partner() is not null);
+create policy knowledge_partner_access on workflow for select to engine, engine_reader using (knowledge_partner() is not null);
+create policy knowledge_partner_access on practice_stage for select to engine, engine_reader using (knowledge_partner() is not null);
+create policy knowledge_partner_access on knowledge_scope to engine, engine_reader using (
+	exists (select from knowledge_revision r where (r.item_id, r.version) = (knowledge_scope.item_id, knowledge_scope.version))
+);
+create policy knowledge_partner_access on playbook_step to engine, engine_reader using (
+	exists (select from knowledge_revision r where (r.item_id, r.version) = (playbook_step.workflow_id, playbook_step.version))
+);
+
+grant select on practice_stage, workflow, todo, playbook_step, knowledge_scope to engine, engine_reader;
+grant insert (item_id, version, deal_kind, practice_type, practice_stage, market_id, client_party_id,
+	deal_id, workflow_id, todo_key) on knowledge_scope to engine;
+grant update (deal_kind, practice_type, practice_stage, market_id, client_party_id,
+	deal_id, workflow_id, todo_key) on knowledge_scope to engine;
+grant insert (workflow_id, version, todo_key, phase, position, label, common, notes) on playbook_step to engine;
+grant update (phase, position, label, common, notes) on playbook_step to engine;
+grant delete on playbook_step, knowledge_scope to engine;
+
+alter table party_role add column practice_stage text references practice_stage
+	check (practice_stage is null or role = 'client');
+grant update (practice_stage) on party_role to engine;
+
+alter table vendor_vertical add column practice_type text references practice_type;
+revoke insert on vendor_vertical from engine;
+grant insert (party_id, role, vertical, created_at, changed_by_user_id, changed_by_job, changed_for_user_id, changed_at)
+	on vendor_vertical to engine;
+
+create function review_vendor_practice_type(vendor uuid, recorded_label text, expected_key text, reviewed_key text)
+returns vendor_vertical
+language plpgsql security definer as $$
+declare
+	saved vendor_vertical;
+begin
+	if knowledge_partner() is null then
+		raise exception 'A partner reviews vendor practice labels' using errcode = 'insufficient_privilege';
+	end if;
+	update vendor_vertical set practice_type = reviewed_key
+	where (party_id, vertical) = (vendor, recorded_label) and practice_type is not distinct from expected_key
+	returning * into saved;
+	if not found then
+		raise exception 'Vendor practice label unavailable or changed' using errcode = 'no_data_found';
+	end if;
+	return saved;
+end $$;
+
+create function merge_vendor_practice_type() returns trigger
+language plpgsql as $$
+declare
+	survivor uuid;
+	kept_key text;
+begin
+	if not pg_has_role((select relowner from pg_class where oid = tg_relid), 'USAGE') then return old; end if;
+	survivor := merge_survivor(old.party_id);
+	if survivor is null or old.practice_type is null then return old; end if;
+	select practice_type into kept_key from vendor_vertical
+	where (party_id, vertical) = (survivor, old.vertical) for update;
+	if kept_key <> old.practice_type then
+		raise exception 'Settle the different reviewed vendor practice types before merging'
+			using errcode = 'check_violation', constraint = 'merge_party_vendor_practice_types';
+	end if;
+	update vendor_vertical set practice_type = old.practice_type
+	where (party_id, vertical) = (survivor, old.vertical) and practice_type is null;
+	return old;
+end $$;
+
+create trigger merge_vendor_practice_type before delete on vendor_vertical
+	for each row execute function merge_vendor_practice_type();
+
+create function workflow_steps_for_deal(wanted_deal uuid)
+returns table (workflow_id uuid, version integer, selector text, template_state text,
+	phase text, "position" integer, todo_key text, label text)
+language sql stable security definer
+begin atomic
+	with subject as (
+		select d.id, w.id as workflow_id, w.selector, client.party_id as client_id,
+			pt.slug as practice_type, role.practice_stage
+		from deal d
+		left join deal_party client on client.deal_id = d.id and client.role = 'client'
+		left join party_role role on role.party_id = client.party_id and role.role = 'client'
+		left join client_vertical cv on cv.party_id = client.party_id
+		left join practice_type pt on pt.label = cv.vertical
+		cross join lateral (select case
+			when d.renews_lease_id is not null then 'lease'
+			when d.kind in ('lease', 'purchase') then d.kind
+			when d.kind is null and d.reason in ('start_up', 'relocation', 'expansion', 'additional_office') then 'lease'
+			else 'other' end as kind) selected
+		join workflow w on w.deal_kind = selected.kind and w.selector = case
+			when d.renews_lease_id is not null then 'renewal'
+			when selected.kind = 'other' then 'fallback'
+			else 'standard' end
+		where d.id = wanted_deal and (knowledge_partner() is not null
+			or current_setting('engine.job', true) = 'workflow_suggestions')
+	)
+	select s.workflow_id, r.version, s.selector,
+		case when s.selector = 'fallback' then 'deal_type_unknown' else 'current' end,
+		p.phase, p.position, p.todo_key, p.label
+	from subject s cross join lateral current_knowledge_revision(s.workflow_id) r
+	join playbook_step p on (p.workflow_id, p.version) = (s.workflow_id, r.version)
+	where p.common or exists (select from knowledge_scope scope
+		where (scope.item_id, scope.version, scope.todo_key) = (p.workflow_id, p.version, p.todo_key)
+			and (scope.client_party_id is null or scope.client_party_id = s.client_id)
+			and (scope.deal_id is null or scope.deal_id = s.id)
+			and (scope.practice_type is null or scope.practice_type = s.practice_type)
+			and (scope.practice_stage is null or scope.practice_stage = s.practice_stage))
+	order by array_position(array['pending', 'research', 'site_selection', 'negotiation', 'legal',
+		'due_diligence', 'closing', 'closed'], p.phase), p.position;
+end;
+
+create function seed_knowledge_workflows() returns void
+language plpgsql as $$
+declare
+	seed record;
+	new_id uuid;
+	actor text := coalesce(current_setting('engine.user_id', true), '');
+	acting_job text := coalesce(current_setting('engine.job', true), '');
+begin
+	lock table workflow in share row exclusive mode;
+	perform set_config('engine.user_id', '', true);
+	perform set_config('engine.job', 'old_system', true);
+	for seed in
+		select candidate.* from (values
+			('lease', 'standard', 'lease', 'Standard lease workflow'),
+			('purchase', 'standard', 'purchase', 'Standard purchase workflow'),
+			('lease', 'renewal', 'renewal', 'Recorded lease renewal workflow'),
+			('other', 'fallback', 'fallback', 'Fallback deal workflow')
+		) candidate (kind, selector, template, title)
+		join deal_kind k on k.slug = candidate.kind
+		where not exists (select from workflow w where (w.deal_kind, w.selector) = (candidate.kind, candidate.selector))
+	loop
+		insert into knowledge_item (kind) values ('workflow') returning id into new_id;
+		insert into workflow (id, deal_kind, selector) values (new_id, seed.kind, seed.selector);
+		insert into knowledge_revision (item_id, title) values (new_id, seed.title);
+		insert into knowledge_revision_topic (item_id, version, topic)
+		values (new_id, 1, 'deal_workflow'), (new_id, 1, 'deal_follow_up');
+		insert into knowledge_source (item_id, version, locator)
+		values (new_id, 1, 'DoctorCRE/doctorcre-engine@ef5d20882d0f5b3aecd40bcdcf9c30c636f0dc17:src/deals/checklist.ts');
+		insert into playbook_step (workflow_id, version, todo_key, phase, position, label, common)
+		select new_id, 1, todo_key, phase, row_number() over (partition by phase order by placement), label, true
+		from workflow_baseline() where seed.template = any(templates);
+	end loop;
+	perform set_config('engine.user_id', actor, true);
+	perform set_config('engine.job', acting_job, true);
+end $$;
+
+do $$
+declare
+	routine regprocedure;
+	actor text := coalesce(current_setting('engine.user_id', true), '');
+	acting_job text := coalesce(current_setting('engine.job', true), '');
+begin
+	foreach routine in array array['knowledge_partner()'::regprocedure, 'knowledge_business_day()'::regprocedure,
+		'guard_knowledge_revision()'::regprocedure, 'guard_knowledge_child()'::regprocedure,
+		'check_knowledge_revision()'::regprocedure,
+		'decide_knowledge_revision(uuid,integer,text,text,date,date)'::regprocedure,
+		'current_knowledge_revision(uuid,date)'::regprocedure, 'knowledge_source_accessible(uuid,uuid)'::regprocedure,
+		'workflow_baseline()'::regprocedure, 'guard_workflow()'::regprocedure,
+		'guard_todo()'::regprocedure, 'merge_survivor(uuid)'::regprocedure, 'guard_workflow_placement()'::regprocedure,
+		'guard_knowledge_scope()'::regprocedure, 'validate_workflow_placements(uuid,integer)'::regprocedure,
+		'check_workflow_approval()'::regprocedure, 'merge_knowledge_client()'::regprocedure,
+		'recheck_merged_knowledge_client()'::regprocedure, 'seed_knowledge_workflows()'::regprocedure,
+		'review_vendor_practice_type(uuid,text,text,text)'::regprocedure, 'merge_vendor_practice_type()'::regprocedure,
+		'workflow_steps_for_deal(uuid)'::regprocedure] loop
+		execute format('alter function %s set search_path = pg_catalog, %I, pg_temp', routine, current_schema());
+		execute format('revoke execute on function %s from public', routine);
+	end loop;
+	perform set_config('engine.user_id', '', true);
+	perform set_config('engine.job', 'old_system', true);
+	insert into knowledge_topic (slug, label) values ('deal_workflow', 'Deal workflow'), ('deal_follow_up', 'Deal follow-up'),
+		('email_reply', 'Email reply'), ('email_filing', 'Email filing');
+	insert into todo (key, completion_mode)
+	select todo_key, completion_mode from workflow_baseline()
+	union select 'before_research', 'timing_only'
+	union select todo, 'timing_only' from typical_length t
+		where t.todo not in (select todo_key from workflow_baseline());
+	perform set_config('engine.user_id', actor, true);
+	perform set_config('engine.job', acting_job, true);
+end $$;
+
+grant execute on function knowledge_partner(), knowledge_business_day(), current_knowledge_revision(uuid,date),
+	knowledge_source_accessible(uuid,uuid) to engine, engine_reader;
+grant execute on function decide_knowledge_revision(uuid,integer,text,text,date,date) to engine;
+grant execute on function review_vendor_practice_type(uuid,text,text,text) to engine;
+grant execute on function workflow_steps_for_deal(uuid) to engine, engine_reader;
+
+alter table typical_length add foreign key (todo) references todo(key);
+alter table deal_plan_date add foreign key (todo) references todo(key) deferrable initially deferred;
+alter table proposal add column todo_key text references todo(key)
+	check (todo_key is null or kind = 'workflow_step');
+
+select seed_knowledge_workflows();
+
+commit;

@@ -1,0 +1,773 @@
+import assert from "node:assert/strict";
+import { after, before, test } from "node:test";
+import pg from "pg";
+import { checklistOf, checklistType } from "../deals/checklist.ts";
+import { copyTest, readSchema } from "../test-copy.ts";
+
+const { db, setup, cleanup, connectionString } = copyTest();
+const JOE = "15190000-0000-4000-8000-000000000001";
+const DELL = "15190000-0000-4000-8000-000000000002";
+const MISSING = "15190000-0000-4000-8000-000000000003";
+const CHECKED = "date '2000-01-01'";
+const TOMORROW = `${CHECKED} + 1`;
+const AFTER = `${CHECKED} + 2`;
+
+before(async () => {
+	await setup();
+	await db.query(`
+		begin;
+		set local engine.job = 'old_system';
+		insert into party (id, kind, name) values
+			('${JOE}', 'person', 'Example Partner One'), ('${DELL}', 'person', 'Example Partner Two');
+		insert into app_user (id, slug) values ('${JOE}', 'joe'), ('${DELL}', 'dell');
+		commit;
+	`);
+	await seedWorkflows();
+	await seedDeals();
+});
+after(cleanup);
+
+async function as(
+	user: string,
+	role: "engine" | "engine_reader",
+	job: string | null = null,
+) {
+	const actor = new pg.Client({
+		connectionString,
+		options: "-c search_path=next,pg_temp",
+	});
+	await actor.connect();
+	await actor.query(`set role ${role}`);
+	await actor.query(
+		"select set_config('engine.user_id', $1, false), set_config('engine.job', $2, false)",
+		[user, job ?? ""],
+	);
+	return actor;
+}
+
+async function asPartner(run: (actor: pg.Client) => Promise<void>) {
+	const actor = await as(JOE, "engine");
+	try {
+		await run(actor);
+	} finally {
+		await actor.end();
+	}
+}
+
+async function createItem(
+	actor: pg.Client,
+	kind: string,
+	owner: string | null = null,
+) {
+	const { rows } = await actor.query<{ id: string }>(
+		"insert into knowledge_item (kind, private_to_user_id) values ($1, $2) returning id",
+		[kind, owner],
+	);
+	assert.ok(rows[0]);
+	return rows[0].id;
+}
+
+async function draft(
+	actor: pg.Client,
+	{
+		item,
+		version,
+		title,
+		locator = "Example source",
+		topic = true,
+	}: {
+		item: string;
+		version: number;
+		title: string;
+		locator?: string;
+		topic?: boolean;
+	},
+) {
+	const { rows } = await actor.query<{ version: number }>(
+		"insert into knowledge_revision (item_id, title, notes) values ($1, $2, 'Example notes') returning version",
+		[item, title],
+	);
+	assert.equal(rows[0]?.version, version);
+	await actor.query(
+		"insert into knowledge_source (item_id, version, locator) values ($1, $2, $3)",
+		[item, version, locator],
+	);
+	if (topic)
+		await actor.query(
+			"insert into knowledge_revision_topic (item_id, version, topic) values ($1, $2, 'deal_follow_up')",
+			[item, version],
+		);
+}
+
+function decide(
+	actor: pg.Client,
+	item: string,
+	version: number,
+	expected: string,
+	result: string,
+	day = "null",
+) {
+	return actor.query(
+		`select * from decide_knowledge_revision($1, $2, $3, $4, ${day},
+			case when $4 in ('approved', 'retired') then ${CHECKED} end)`,
+		[item, version, expected, result],
+	);
+}
+
+async function current(actor: pg.Client, item: string, day = CHECKED) {
+	const { rows } = await actor.query(
+		`select version, title, approved_by_user_id from current_knowledge_revision($1, ${day})`,
+		[item],
+	);
+	return rows;
+}
+
+test("an exact partner decision seals a sourced revision and takes effect on the Central day", () =>
+	asPartner(async (actor) => {
+		const item = await createItem(actor, "doctrine");
+		await draft(actor, { item, version: 1, title: "Example first" });
+		await decide(actor, item, 1, "draft", "proposed");
+		await decide(actor, item, 1, "proposed", "approved", CHECKED);
+		await draft(actor, { item, version: 2, title: "Example second" });
+		const first = [
+			{ version: 1, title: "Example first", approved_by_user_id: JOE },
+		];
+		assert.deepEqual(await current(actor, item), first);
+		await decide(actor, item, 2, "draft", "proposed");
+		for (const edit of [
+			"update knowledge_source set locator = 'Replaced' where item_id = $1 and version = 2",
+			"delete from knowledge_revision_topic where item_id = $1 and version = 2",
+			"insert into knowledge_source (item_id, version, locator) values ($1, 2, 'New source')",
+		])
+			await assert.rejects(actor.query(edit, [item]), { code: "P0002" });
+		await assert.rejects(
+			actor.query(
+				"update knowledge_revision set title = 'Replaced' where item_id = $1 and version = 2",
+				[item],
+			),
+			{ code: "23514" },
+		);
+
+		const teammate = await as(DELL, "engine");
+		try {
+			const outcomes = await Promise.allSettled([
+				decide(actor, item, 2, "proposed", "approved", TOMORROW),
+				decide(teammate, item, 2, "proposed", "approved", TOMORROW),
+			]);
+			assert.equal(
+				outcomes.filter((outcome) => outcome.status === "fulfilled").length,
+				1,
+			);
+			const winner = outcomes[0]?.status === "fulfilled" ? JOE : DELL;
+			assert.deepEqual(await current(actor, item), first);
+			const second = [
+				{ version: 2, title: "Example second", approved_by_user_id: winner },
+			];
+			assert.deepEqual(await current(actor, item, TOMORROW), second);
+			await draft(actor, { item, version: 3, title: "Example retirement" });
+			await decide(actor, item, 3, "draft", "proposed");
+			await assert.rejects(
+				decide(actor, item, 3, "proposed", "retired", CHECKED),
+				{ code: "23514" },
+			);
+			await decide(actor, item, 3, "proposed", "retired", AFTER);
+			assert.deepEqual(await current(actor, item, TOMORROW), second);
+			assert.deepEqual(await current(actor, item, AFTER), []);
+		} finally {
+			await teammate.end();
+		}
+	}));
+
+test("missing topic or checked source, lesson approval, and job-as-partner decisions fail", () =>
+	asPartner(async (actor) => {
+		const incomplete = await createItem(actor, "doctrine");
+		await draft(actor, {
+			item: incomplete,
+			version: 1,
+			title: "Example without a topic",
+			topic: false,
+		});
+		await decide(actor, incomplete, 1, "draft", "proposed");
+		await assert.rejects(
+			actor.query(
+				`update knowledge_revision set status = 'approved', effective_on = ${CHECKED},
+				last_checked_on = ${CHECKED} where item_id = $1`,
+				[incomplete],
+			),
+			{ code: "23514", message: "Knowledge revision needs a topic" },
+		);
+		await assert.rejects(
+			decide(actor, incomplete, 1, "proposed", "approved", CHECKED),
+			{ code: "23514" },
+		);
+		assert.deepEqual(await current(actor, incomplete), []);
+
+		const item = await createItem(actor, "doctrine");
+		await draft(actor, { item, version: 1, title: "Example future source" });
+		await actor.query(
+			`update knowledge_source set observed_on = ${TOMORROW} where item_id = $1`,
+			[item],
+		);
+		await decide(actor, item, 1, "draft", "proposed");
+		await assert.rejects(
+			decide(actor, item, 1, "proposed", "approved", CHECKED),
+			{
+				code: "23514",
+				message: "Knowledge revision needs a source checked by approval",
+			},
+		);
+		const job = await as(JOE, "engine", "workflow_suggestions");
+		try {
+			await assert.rejects(
+				decide(job, item, 1, "proposed", "approved", CHECKED),
+				{ code: "P0002" },
+			);
+			assert.equal(
+				(
+					await job.query(
+						"update knowledge_revision set status = 'approved' where item_id = $1",
+						[item],
+					)
+				).rowCount,
+				0,
+			);
+			await assert.rejects(createItem(job, "doctrine"), { code: "42501" });
+		} finally {
+			await job.end();
+		}
+
+		const lesson = await createItem(actor, "lesson");
+		await draft(actor, { item: lesson, version: 1, title: "Example lesson" });
+		await assert.rejects(
+			decide(actor, lesson, 1, "draft", "approved", CHECKED),
+			{ code: "23514" },
+		);
+		await assert.rejects(
+			actor.query(
+				"update knowledge_revision set status = 'proposed' where item_id = $1",
+				[lesson],
+			),
+			{ code: "23514" },
+		);
+		await decide(actor, lesson, 1, "draft", "reference");
+		assert.deepEqual(await current(actor, lesson), []);
+	}));
+
+test("private revisions and their children are visible only to their owner", () =>
+	asPartner(async (actor) => {
+		const teammate = await as(DELL, "engine");
+		const teammateReader = await as(DELL, "engine_reader");
+		const job = await as(JOE, "engine", "workflow_suggestions");
+		try {
+			const joeItem = await createItem(actor, "doctrine", JOE);
+			const dellItem = await createItem(teammate, "doctrine", DELL);
+			const shared = await createItem(actor, "doctrine");
+			for (const [user, item, title] of [
+				[actor, joeItem, "Example private one"],
+				[teammate, dellItem, "Example private two"],
+				[actor, shared, "Example shared"],
+			] as const) {
+				await draft(user, {
+					item,
+					version: 1,
+					title,
+					locator: `${title} source`,
+				});
+				await user.query(
+					"insert into knowledge_scope (item_id, version, practice_type) values ($1, 1, 'dental')",
+					[item],
+				);
+				await decide(user, item, 1, "draft", "proposed");
+				await decide(user, item, 1, "proposed", "approved", CHECKED);
+			}
+			for (const [viewer, visible] of [
+				[actor, ["Example private one", "Example shared"]],
+				[teammate, ["Example private two", "Example shared"]],
+				[teammateReader, ["Example private two", "Example shared"]],
+				[job, []],
+			] as const) {
+				const { rows } = await viewer.query<{ title: string }>(
+					"select title from knowledge_revision where item_id = any($1::uuid[]) order by title",
+					[[joeItem, dellItem, shared]],
+				);
+				assert.deepEqual(
+					rows.map(({ title }) => title),
+					visible,
+				);
+			}
+			for (const id of [joeItem, MISSING]) {
+				for (const viewer of [teammate, teammateReader, job]) {
+					assert.deepEqual(await current(viewer, id), []);
+					for (const table of [
+						"knowledge_revision_topic",
+						"knowledge_source",
+						"knowledge_scope",
+					])
+						assert.deepEqual(
+							(
+								await viewer.query(
+									`select * from ${table} where item_id = $1`,
+									[id],
+								)
+							).rows,
+							[],
+						);
+				}
+				await assert.rejects(
+					teammate.query(
+						"insert into knowledge_source (item_id, version, locator) values ($1, 1, 'Example attempted lookup')",
+						[id],
+					),
+					{ code: "P0002", message: "Knowledge draft unavailable" },
+				);
+				await assert.rejects(decide(teammate, id, 1, "proposed", "declined"), {
+					code: "P0002",
+				});
+			}
+
+			for (const reader of [actor, teammate, job]) {
+				const raw = await reader.query(
+					"select from change where table_name like 'knowledge_%'",
+				);
+				assert.equal(raw.rowCount, 0);
+			}
+			const projected = await teammateReader.query(
+				"select from next_partner.change where table_name like 'knowledge_%'",
+			);
+			assert.equal(projected.rowCount, 0);
+			await db.query(
+				"insert into save_receipt (idempotency_key, verb, request_hash, answer, knowledge_item_id) values ($1, 'example', 'example', $2, $3)",
+				[joeItem, { item: joeItem, title: "Example private one" }, joeItem],
+			);
+			for (const viewer of [actor, teammate, teammateReader, job]) {
+				const receipt = await viewer.query(
+					"select answer from save_receipt where idempotency_key = $1",
+					[joeItem],
+				);
+				assert.equal(receipt.rowCount, 0);
+			}
+		} finally {
+			await Promise.all([teammate.end(), teammateReader.end(), job.end()]);
+		}
+	}));
+
+async function seedWorkflows() {
+	await db.query(`
+		begin;
+		set local engine.job = 'old_system';
+		insert into role (slug, label) values ('client', 'Client'), ('vendor', 'Vendor');
+		insert into how_found (slug, label) values ('referral', 'Referral');
+		insert into phase (slug, label)
+		select phase, phase from unnest(array['pending', 'research', 'site_selection', 'negotiation',
+			'legal', 'due_diligence', 'closing', 'closed']) phase;
+		insert into deal_kind (slug, label) values ('lease', 'Lease'), ('purchase', 'Purchase'),
+			('other', 'Other'), ('build_to_suit', 'Build to suit');
+		insert into deal_reason (slug, label) values ('renewal', 'Renewal');
+		insert into practice_stage (slug, label) values ('starting', 'Starting'), ('established', 'Established');
+		select seed_knowledge_workflows();
+		select seed_knowledge_workflows();
+		commit;
+	`);
+}
+
+function legacySteps(type: string | null) {
+	return checklistOf({
+		deal: { id: "", owner: null, type, invoiced_on: null },
+		lease: null,
+		criticalDates: [],
+		templateCurrent: true,
+		commissions: [],
+		requests: [],
+		today: "2026-01-01",
+	}).phases.flatMap(({ id: phase, items }) =>
+		items.map(({ id: todo_key, label }) => ({ phase, todo_key, label })),
+	);
+}
+
+type Placement = ReturnType<typeof legacySteps>[number];
+const placements = async (actor: pg.Client, deal: string) =>
+	(
+		await actor.query<Placement>(
+			"select phase, todo_key, label from workflow_steps_for_deal($1)",
+			[deal],
+		)
+	).rows;
+const id = (n: number) =>
+	`15190000-0000-4000-8000-${String(n).padStart(12, "0")}`;
+
+async function seedDeals() {
+	await db.query(`
+		begin;
+		set local engine.job = 'old_system';
+		insert into party (id, kind, name, how_found) values
+			('${id(10)}', 'company', 'Example client one', 'referral'),
+			('${id(11)}', 'company', 'Example client two', 'referral'),
+			('${id(12)}', 'company', 'Example client three', 'referral'),
+			('${id(13)}', 'company', 'Example vendor', 'referral');
+		insert into party_role (party_id, role, practice_stage) values
+			('${id(10)}', 'client', 'starting'),
+			('${id(11)}', 'client', 'starting'),
+			('${id(12)}', 'client', 'established'),
+			('${id(13)}', 'vendor', null);
+		insert into client_vertical (party_id, vertical) values
+			('${id(10)}', 'Dental'), ('${id(12)}', 'Dental');
+		insert into vendor_vertical (party_id, vertical) values
+			('${id(13)}', 'Example dental label'), ('${id(13)}', 'Example unmatched label');
+		insert into property (id, address) values ('${id(15)}', '100 Example Way');
+		insert into lease (id, property_id, party_id) values ('${id(16)}', '${id(15)}', '${id(10)}');
+		insert into deal (id, name, kind, reason, renews_lease_id, owner_user_id) values
+			('${id(20)}', 'Example standard lease', 'lease', null, null, '${JOE}'),
+			('${id(21)}', 'Example standard purchase', 'purchase', null, null, '${JOE}'),
+			('${id(22)}', 'Example recorded renewal', 'lease', 'renewal', '${id(16)}', '${JOE}'),
+			('${id(23)}', 'Example imported renewal', 'lease', null, null, '${JOE}'),
+			('${id(24)}', 'Example fallback', 'build_to_suit', null, null, '${JOE}'),
+			('${id(25)}', 'Example second client lease', 'lease', null, null, '${JOE}'),
+			('${id(26)}', 'Example third client lease', 'lease', null, null, '${JOE}');
+		insert into imported_deal_board (deal_id, renewal_lease_unrecorded) values ('${id(23)}', true);
+		insert into deal_party (deal_id, party_id, role) values
+			('${id(20)}', '${id(10)}', 'client'),
+			('${id(25)}', '${id(11)}', 'client'),
+			('${id(26)}', '${id(12)}', 'client');
+		commit;
+	`);
+}
+
+async function copyWorkflowDraft(
+	actor: pg.Client,
+	workflow: string,
+	version: number,
+) {
+	await draft(actor, {
+		item: workflow,
+		version,
+		title: "Example revised workflow",
+	});
+	await actor.query(
+		`
+		insert into playbook_step (workflow_id, version, todo_key, phase, position, label, common)
+		select workflow_id, $2, todo_key, phase, position, label, common
+		from playbook_step where workflow_id = $1 and version = 1
+	`,
+		[workflow, version],
+	);
+}
+
+test("approved workflow drafts match the old checklist order and keep every stored timing key", () =>
+	asPartner(async (actor) => {
+		const { rows } = await actor.query<{
+			id: string;
+			deal_kind: string;
+			selector: string;
+			status: string;
+		}>(
+			"select w.id, w.deal_kind, w.selector, r.status from workflow w join knowledge_revision r on r.item_id = w.id",
+		);
+		assert.equal(rows.length, 4);
+		for (const workflow of rows) {
+			assert.equal(workflow.status, "draft");
+			await decide(actor, workflow.id, 1, "draft", "proposed");
+			await decide(actor, workflow.id, 1, "proposed", "approved", CHECKED);
+		}
+		for (const [deal, type] of [
+			[id(20), "lease"],
+			[id(21), "purchase"],
+			[id(22), "renewal"],
+			[
+				id(23),
+				checklistType({
+					renewal_lease_unrecorded: true,
+					kind: "lease",
+					type: "renewal",
+					reason: "renewal",
+				}),
+			],
+			[id(24), null],
+		] as const)
+			assert.deepEqual(await placements(actor, deal), legacySteps(type));
+		assert.equal((await placements(actor, id(24))).length, 11);
+		assert.equal(
+			(
+				await actor.query(
+					"select distinct template_state from workflow_steps_for_deal($1)",
+					[id(24)],
+				)
+			).rows[0]?.template_state,
+			"deal_type_unknown",
+		);
+
+		const job = await as(JOE, "engine", "workflow_suggestions");
+		const unrelatedJob = await as(JOE, "engine", "agent");
+		try {
+			assert.deepEqual(await placements(job, id(20)), legacySteps("lease"));
+			assert.deepEqual(await placements(unrelatedJob, id(20)), []);
+		} finally {
+			await Promise.all([job.end(), unrelatedJob.end()]);
+		}
+
+		const timing = await db.query<{ todo: string }>(
+			"select todo from typical_length",
+		);
+		assert.ok(timing.rowCount === 0);
+		await db.query(await readSchema("seed-typical-lengths.sql"));
+		const missing = await actor.query(
+			"select t.todo from typical_length t left join todo on key = t.todo where key is null",
+		);
+		assert.equal(missing.rowCount, 0);
+		assert.equal(
+			(
+				await actor.query(
+					"select completion_mode from todo where key = 'before_research'",
+				)
+			).rows[0]?.completion_mode,
+			"timing_only",
+		);
+
+		const lease = rows.find(
+			(row) => row.deal_kind === "lease" && row.selector === "standard",
+		)?.id;
+		const purchase = rows.find((row) => row.deal_kind === "purchase")?.id;
+		assert.ok(lease && purchase);
+		await copyWorkflowDraft(actor, lease, 2);
+		await assert.rejects(
+			actor.query(
+				"insert into playbook_step (workflow_id, version, todo_key, phase, position, label, common) values ($1, 2, 'before_research', 'research', 99, 'Timing', true)",
+				[lease],
+			),
+			{ code: "23514" },
+		);
+		await actor.query(
+			`
+			insert into playbook_step (workflow_id, version, todo_key, phase, position, label, common, notes)
+			values ($1, 2, 'feasibility', 'research', 99, 'Example sourced addition', false, 'Example client reason')
+		`,
+			[lease],
+		);
+		await actor.query(
+			`
+			insert into knowledge_scope (item_id, version, todo_key, client_party_id, practice_stage)
+			values ($1, 2, 'feasibility', $2, 'starting'), ($1, 2, 'feasibility', $3, 'starting')
+		`,
+			[lease, id(10), id(11)],
+		);
+		await actor.query(
+			`
+			insert into knowledge_scope (item_id, version, todo_key, client_party_id, deal_id, practice_type)
+			values ($1, 2, 'feasibility', $2, $3, 'dental')
+		`,
+			[lease, id(10), id(20)],
+		);
+		await assert.rejects(
+			actor.query(
+				`
+			insert into knowledge_scope (item_id, version, todo_key, client_party_id, deal_id)
+			values ($1, 2, 'feasibility', $2, $3)
+		`,
+				[lease, id(11), id(20)],
+			),
+			{ code: "23514" },
+		);
+		await decide(actor, lease, 2, "draft", "proposed");
+		await decide(actor, lease, 2, "proposed", "approved", CHECKED);
+		for (const deal of [id(20), id(25)])
+			assert.equal(
+				(await placements(actor, deal)).filter(
+					(p) => p.todo_key === "feasibility",
+				).length,
+				1,
+			);
+		assert.deepEqual(await placements(actor, id(26)), legacySteps("lease"));
+
+		const savedScopes = await actor.query<{
+			id: string;
+			client_party_id: string;
+		}>(
+			`
+			select id, client_party_id from knowledge_scope where item_id = $1 and deal_id is null
+		`,
+			[lease],
+		);
+		const discarded = savedScopes.rows.find(
+			(scope) => scope.client_party_id === id(10),
+		)?.id;
+		const kept = savedScopes.rows.find(
+			(scope) => scope.client_party_id === id(11),
+		)?.id;
+		assert.ok(discarded && kept);
+		await actor.query("select merge_party($1, $2)", [id(10), id(11)]);
+		assert.deepEqual(
+			(
+				await actor.query(
+					"select id from knowledge_scope where item_id = $1 and deal_id is null",
+					[lease],
+				)
+			).rows,
+			[{ id: kept }],
+		);
+		assert.equal(
+			(await placements(actor, id(20))).filter(
+				(p) => p.todo_key === "feasibility",
+			).length,
+			1,
+		);
+		assert.deepEqual(
+			(
+				await db.query(
+					`
+			select record, coalesced_into, old_value->>'client_party_id' as old_client, merge_of
+			from change where table_name = 'knowledge_scope' and action = 'delete' and merge_of = $1
+		`,
+					[id(10)],
+				)
+			).rows,
+			[
+				{
+					record: { id: discarded },
+					coalesced_into: { id: kept },
+					old_client: id(10),
+					merge_of: id(10),
+				},
+			],
+		);
+
+		await copyWorkflowDraft(actor, lease, 3);
+		await actor.query(
+			"delete from playbook_step where workflow_id = $1 and version = 3 and todo_key = 'representation'",
+			[lease],
+		);
+		await decide(actor, lease, 3, "draft", "proposed");
+		await assert.rejects(
+			decide(actor, lease, 3, "proposed", "approved", CHECKED),
+			{ code: "23514", message: "Workflow approval keeps every common to-do" },
+		);
+		await copyWorkflowDraft(actor, purchase, 2);
+		await actor.query(
+			"update playbook_step set common = false where workflow_id = $1 and version = 2 and todo_key = 'representation'",
+			[purchase],
+		);
+		await actor.query(
+			"insert into knowledge_scope (item_id, version, todo_key, practice_type) values ($1, 2, 'representation', 'dental')",
+			[purchase],
+		);
+		await decide(actor, purchase, 2, "draft", "proposed");
+		await assert.rejects(
+			actor.query(
+				`update knowledge_revision set status = 'approved', effective_on = ${CHECKED},
+				last_checked_on = ${CHECKED} where item_id = $1 and version = 2`,
+				[purchase],
+			),
+			{ code: "23514", message: "Workflow approval keeps every common to-do" },
+		);
+		assert.deepEqual(await placements(actor, id(21)), legacySteps("purchase"));
+	}));
+
+test("reviewed practice links preserve the vendor's source labels and reject incompatible merges", () =>
+	asPartner(async (actor) => {
+		const review =
+			"select vertical, practice_type from review_vendor_practice_type($1, $2, $3, $4)";
+		const label = "Example dental label";
+		await assert.rejects(
+			actor.query(review, [id(13), label, null, "unlisted"]),
+			{ code: "23503" },
+		);
+		assert.deepEqual(
+			(await actor.query(review, [id(13), label, null, "dental"])).rows,
+			[{ vertical: label, practice_type: "dental" }],
+		);
+		await assert.rejects(actor.query(review, [id(13), label, null, "other"]), {
+			code: "P0002",
+		});
+		assert.deepEqual(
+			(
+				await actor.query(
+					"select vertical, practice_type from vendor_vertical where party_id = $1 order by vertical",
+					[id(13)],
+				)
+			).rows,
+			[
+				{ vertical: label, practice_type: "dental" },
+				{ vertical: "Example unmatched label", practice_type: null },
+			],
+		);
+		await assert.rejects(
+			actor.query(
+				"update party_role set practice_stage = 'starting' where party_id = $1 and role = 'vendor'",
+				[id(13)],
+			),
+			{ code: "23514" },
+		);
+		const duplicate = id(14);
+		await actor.query(
+			"insert into party (id, kind, name, how_found) values ($1, 'company', 'Example duplicate', 'referral')",
+			[duplicate],
+		);
+		await actor.query(
+			"insert into party_role (party_id, role, practice_stage) values ($1, 'client', 'starting')",
+			[duplicate],
+		);
+		await actor.query(
+			"insert into client_vertical (party_id, vertical) values ($1, 'Orthodontics')",
+			[duplicate],
+		);
+		await assert.rejects(
+			actor.query("select merge_party($1, $2)", [duplicate, id(12)]),
+			{ constraint: "merge_party_client_verticals" },
+		);
+		await actor.query("delete from client_vertical where party_id = $1", [
+			duplicate,
+		]);
+		await assert.rejects(
+			actor.query("select merge_party($1, $2)", [duplicate, id(12)]),
+			{ constraint: "merge_party_practice_stages" },
+		);
+		assert.equal(
+			(
+				await actor.query(
+					"select practice_stage from party_role where party_id = $1",
+					[duplicate],
+				)
+			).rows[0]?.practice_stage,
+			"starting",
+		);
+	}));
+
+test("a shared revision supported only by one mailbox is omitted from the other partner's live read", () =>
+	asPartner(async (actor) => {
+		const activity = id(40);
+		await db.query(`
+			begin;
+			set local engine.job = 'old_system';
+			insert into activity (id, kind, happened_at) values ('${activity}', 'email', '2000-01-01T12:00:00Z');
+			insert into email (activity_id, message_id, sender, subject, body)
+			values ('${activity}', '<example-source@example.com>', 'example@example.com', 'Example source', 'Example body');
+			insert into email_mailbox (activity_id, user_id) values ('${activity}', '${JOE}');
+			insert into activity_about (activity_id, party_id) values ('${activity}', '${JOE}');
+			commit;
+		`);
+		const item = await createItem(actor, "doctrine");
+		await draft(actor, { item, version: 1, title: "Example sourced doctrine" });
+		await actor.query("delete from knowledge_source where item_id = $1", [
+			item,
+		]);
+		await actor.query(
+			"insert into knowledge_source (item_id, version, activity_id) values ($1, 1, $2)",
+			[item, activity],
+		);
+		await decide(actor, item, 1, "draft", "proposed");
+		await decide(actor, item, 1, "proposed", "approved", CHECKED);
+		const teammate = await as(DELL, "engine_reader");
+		try {
+			assert.equal((await current(actor, item)).length, 1);
+			assert.deepEqual(await current(teammate, item), []);
+			assert.equal(
+				(
+					await teammate.query(
+						"select activity_id from knowledge_source where item_id = $1",
+						[item],
+					)
+				).rowCount,
+				0,
+			);
+		} finally {
+			await teammate.end();
+		}
+	}));

@@ -15,16 +15,18 @@ flowchart LR
   center["Market"]
   n0["Deals (area)"]
   center --- n0
-  n1["Market city"]
+  n1["Knowledge (area)"]
   center --- n1
-  n2["Market county"]
+  n2["Market city"]
   center --- n2
-  n3["Property (area)"]
+  n3["Market county"]
   center --- n3
-  n4["Territory piece"]
+  n4["Property (area)"]
   center --- n4
-  n5["Users and jobs (area)"]
+  n5["Territory piece"]
   center --- n5
+  n6["Users and jobs (area)"]
+  center --- n6
 ```
 
 ### Market city
@@ -165,10 +167,12 @@ config:
 ---
 flowchart LR
   center["Vendor vertical"]
-  n0["Relationships (area)"]
+  n0["Clients (area)"]
   center --- n0
-  n1["Users and jobs (area)"]
+  n1["Relationships (area)"]
   center --- n1
+  n2["Users and jobs (area)"]
+  center --- n2
 ```
 
 ## Foreign keys
@@ -176,6 +180,7 @@ flowchart LR
 | From table and columns                                                            | To table and columns                                  |
 | --------------------------------------------------------------------------------- | ----------------------------------------------------- |
 | [deal](next.deal.md) (`market_id`)                                                | [market](next.market.md) (`id`)                       |
+| [knowledge_scope](next.knowledge_scope.md) (`market_id`)                          | [market](next.market.md) (`id`)                       |
 | [market](next.market.md) (`changed_by_user_id`)                                   | [app_user](next.app_user.md) (`id`)                   |
 | [market](next.market.md) (`changed_for_user_id`)                                  | [app_user](next.app_user.md) (`id`)                   |
 | [market](next.market.md) (`changed_by_job`)                                       | [job](next.job.md) (`slug`)                           |
@@ -216,12 +221,13 @@ flowchart LR
 | [vendor_vertical](next.vendor_vertical.md) (`changed_for_user_id`)                | [app_user](next.app_user.md) (`id`)                   |
 | [vendor_vertical](next.vendor_vertical.md) (`changed_by_job`)                     | [job](next.job.md) (`slug`)                           |
 | [vendor_vertical](next.vendor_vertical.md) (`party_id`, `role`)                   | [party_role](next.party_role.md) (`party_id`, `role`) |
+| [vendor_vertical](next.vendor_vertical.md) (`practice_type`)                      | [practice_type](next.practice_type.md) (`slug`)       |
 
 ## Connects to
 
 Numbers count foreign keys between the two areas.
 
-[Deals](viewpoint-deals.md) (1) · [People](viewpoint-people.md) (1) · [Property](viewpoint-property.md) (1) · [Relationships](viewpoint-relationships.md) (2) · [Users and jobs](viewpoint-users-jobs.md) (30)
+[Clients](viewpoint-clients.md) (1) · [Deals](viewpoint-deals.md) (1) · [Knowledge](viewpoint-knowledge.md) (1) · [People](viewpoint-people.md) (1) · [Property](viewpoint-property.md) (1) · [Relationships](viewpoint-relationships.md) (2) · [Users and jobs](viewpoint-users-jobs.md) (30)
 
 ## Tables
 

@@ -2,11 +2,11 @@
 
 ## Columns
 
-| Name       | Type    | Default | Nullable | Children                                        | Parents | Comment |
-| ---------- | ------- | ------- | -------- | ----------------------------------------------- | ------- | ------- |
-| healthcare | boolean |         | false    |                                                 |         |         |
-| label      | text    |         | false    | [next.client_vertical](next.client_vertical.md) |         |         |
-| slug       | text    |         | false    |                                                 |         |         |
+| Name       | Type    | Default | Nullable | Children                                                                                        | Parents | Comment |
+| ---------- | ------- | ------- | -------- | ----------------------------------------------------------------------------------------------- | ------- | ------- |
+| healthcare | boolean |         | false    |                                                                                                 |         |         |
+| label      | text    |         | false    | [next.client_vertical](next.client_vertical.md)                                                 |         |         |
+| slug       | text    |         | false    | [next.knowledge_scope](next.knowledge_scope.md) [next.vendor_vertical](next.vendor_vertical.md) |         |         |
 
 ## Viewpoints
 
@@ -16,14 +16,14 @@
 
 ## Constraints
 
-| Name                              | Type        | Definition                                                                                                  |
-| --------------------------------- | ----------- | ----------------------------------------------------------------------------------------------------------- |
-| practice_type_healthcare_not_null | n           | NOT NULL healthcare                                                                                         |
-| practice_type_label_check         | CHECK       | CHECK (((label = regexp_replace(label, '^\s+\|\s+$'::text, ''::text, 'g'::text)) AND (label ~ '\S'::text))) |
-| practice_type_label_key           | UNIQUE      | UNIQUE (label)                                                                                              |
-| practice_type_label_not_null      | n           | NOT NULL label                                                                                              |
-| practice_type_pkey                | PRIMARY KEY | PRIMARY KEY (slug)                                                                                          |
-| practice_type_slug_not_null       | n           | NOT NULL slug                                                                                               |
+| Name                              | Type        | Definition                                   |
+| --------------------------------- | ----------- | -------------------------------------------- |
+| practice_type_healthcare_not_null | n           | NOT NULL healthcare                          |
+| practice_type_label_check         | CHECK       | CHECK (((label = regexp_replace(label, '^\s+ | \s+$'::text, ''::text, 'g'::text)) AND (label ~ '\S'::text))) |
+| practice_type_label_key           | UNIQUE      | UNIQUE (label)                               |
+| practice_type_label_not_null      | n           | NOT NULL label                               |
+| practice_type_pkey                | PRIMARY KEY | PRIMARY KEY (slug)                           |
+| practice_type_slug_not_null       | n           | NOT NULL slug                                |
 
 ## Indexes
 

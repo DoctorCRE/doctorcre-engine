@@ -95,6 +95,8 @@ flowchart LR
   a-relationships ---|2| a-vendors-territories
   a-deals["Deals"]
   a-relationships ---|6| a-deals
+  a-knowledge["Knowledge"]
+  a-relationships ---|2| a-knowledge
   a-imported-deals["Imported deals"]
   a-relationships ---|1| a-imported-deals
   a-property["Property"]
@@ -113,6 +115,7 @@ flowchart LR
   click a-clients href "https://github.com/DoctorCRE/doctorcre-engine/blob/main/docs/database/tables/viewpoint-clients.md"
   click a-vendors-territories href "https://github.com/DoctorCRE/doctorcre-engine/blob/main/docs/database/tables/viewpoint-vendors-territories.md"
   click a-deals href "https://github.com/DoctorCRE/doctorcre-engine/blob/main/docs/database/tables/viewpoint-deals.md"
+  click a-knowledge href "https://github.com/DoctorCRE/doctorcre-engine/blob/main/docs/database/tables/viewpoint-knowledge.md"
   click a-imported-deals href "https://github.com/DoctorCRE/doctorcre-engine/blob/main/docs/database/tables/viewpoint-imported-deals.md"
   click a-property href "https://github.com/DoctorCRE/doctorcre-engine/blob/main/docs/database/tables/viewpoint-property.md"
   click a-offers href "https://github.com/DoctorCRE/doctorcre-engine/blob/main/docs/database/tables/viewpoint-offers.md"
@@ -133,9 +136,15 @@ config:
 ---
 flowchart LR
   a-clients["Clients"]
+  a-vendors-territories["Vendors and territories"]
+  a-clients ---|1| a-vendors-territories
+  a-knowledge["Knowledge"]
+  a-clients ---|1| a-knowledge
   a-users-jobs["Users and jobs"]
   a-clients ---|26| a-users-jobs
   click a-clients href "https://github.com/DoctorCRE/doctorcre-engine/blob/main/docs/database/tables/viewpoint-clients.md"
+  click a-vendors-territories href "https://github.com/DoctorCRE/doctorcre-engine/blob/main/docs/database/tables/viewpoint-vendors-territories.md"
+  click a-knowledge href "https://github.com/DoctorCRE/doctorcre-engine/blob/main/docs/database/tables/viewpoint-knowledge.md"
   click a-users-jobs href "https://github.com/DoctorCRE/doctorcre-engine/blob/main/docs/database/tables/viewpoint-users-jobs.md"
 ```
 
@@ -152,12 +161,15 @@ flowchart LR
   a-vendors-territories["Vendors and territories"]
   a-deals["Deals"]
   a-vendors-territories ---|1| a-deals
+  a-knowledge["Knowledge"]
+  a-vendors-territories ---|1| a-knowledge
   a-property["Property"]
   a-vendors-territories ---|1| a-property
   a-users-jobs["Users and jobs"]
   a-vendors-territories ---|30| a-users-jobs
   click a-vendors-territories href "https://github.com/DoctorCRE/doctorcre-engine/blob/main/docs/database/tables/viewpoint-vendors-territories.md"
   click a-deals href "https://github.com/DoctorCRE/doctorcre-engine/blob/main/docs/database/tables/viewpoint-deals.md"
+  click a-knowledge href "https://github.com/DoctorCRE/doctorcre-engine/blob/main/docs/database/tables/viewpoint-knowledge.md"
   click a-property href "https://github.com/DoctorCRE/doctorcre-engine/blob/main/docs/database/tables/viewpoint-property.md"
   click a-users-jobs href "https://github.com/DoctorCRE/doctorcre-engine/blob/main/docs/database/tables/viewpoint-users-jobs.md"
 ```
@@ -173,6 +185,10 @@ config:
 ---
 flowchart LR
   a-deals["Deals"]
+  a-knowledge["Knowledge"]
+  a-deals ---|3| a-knowledge
+  a-workflows["Workflows"]
+  a-deals ---|4| a-workflows
   a-imported-deals["Imported deals"]
   a-deals ---|9| a-imported-deals
   a-property["Property"]
@@ -202,6 +218,8 @@ flowchart LR
   a-users-jobs["Users and jobs"]
   a-deals ---|29| a-users-jobs
   click a-deals href "https://github.com/DoctorCRE/doctorcre-engine/blob/main/docs/database/tables/viewpoint-deals.md"
+  click a-knowledge href "https://github.com/DoctorCRE/doctorcre-engine/blob/main/docs/database/tables/viewpoint-knowledge.md"
+  click a-workflows href "https://github.com/DoctorCRE/doctorcre-engine/blob/main/docs/database/tables/viewpoint-workflows.md"
   click a-imported-deals href "https://github.com/DoctorCRE/doctorcre-engine/blob/main/docs/database/tables/viewpoint-imported-deals.md"
   click a-property href "https://github.com/DoctorCRE/doctorcre-engine/blob/main/docs/database/tables/viewpoint-property.md"
   click a-leases href "https://github.com/DoctorCRE/doctorcre-engine/blob/main/docs/database/tables/viewpoint-leases.md"
@@ -215,6 +233,55 @@ flowchart LR
   click a-invoices href "https://github.com/DoctorCRE/doctorcre-engine/blob/main/docs/database/tables/viewpoint-invoices.md"
   click a-tours href "https://github.com/DoctorCRE/doctorcre-engine/blob/main/docs/database/tables/viewpoint-tours.md"
   click a-website href "https://github.com/DoctorCRE/doctorcre-engine/blob/main/docs/database/tables/viewpoint-website.md"
+  click a-users-jobs href "https://github.com/DoctorCRE/doctorcre-engine/blob/main/docs/database/tables/viewpoint-users-jobs.md"
+```
+
+### Knowledge
+
+```mermaid
+---
+config:
+  layout: elk
+  flowchart:
+    htmlLabels: false
+---
+flowchart LR
+  a-knowledge["Knowledge"]
+  a-workflows["Workflows"]
+  a-knowledge ---|4| a-workflows
+  a-documents["Documents"]
+  a-knowledge ---|1| a-documents
+  a-activity["Activity"]
+  a-knowledge ---|1| a-activity
+  a-users-jobs["Users and jobs"]
+  a-knowledge ---|23| a-users-jobs
+  a-changes-preferences["Changes and preferences"]
+  a-knowledge ---|1| a-changes-preferences
+  click a-knowledge href "https://github.com/DoctorCRE/doctorcre-engine/blob/main/docs/database/tables/viewpoint-knowledge.md"
+  click a-workflows href "https://github.com/DoctorCRE/doctorcre-engine/blob/main/docs/database/tables/viewpoint-workflows.md"
+  click a-documents href "https://github.com/DoctorCRE/doctorcre-engine/blob/main/docs/database/tables/viewpoint-documents.md"
+  click a-activity href "https://github.com/DoctorCRE/doctorcre-engine/blob/main/docs/database/tables/viewpoint-activity.md"
+  click a-users-jobs href "https://github.com/DoctorCRE/doctorcre-engine/blob/main/docs/database/tables/viewpoint-users-jobs.md"
+  click a-changes-preferences href "https://github.com/DoctorCRE/doctorcre-engine/blob/main/docs/database/tables/viewpoint-changes-preferences.md"
+```
+
+### Workflows
+
+```mermaid
+---
+config:
+  layout: elk
+  flowchart:
+    htmlLabels: false
+---
+flowchart LR
+  a-workflows["Workflows"]
+  a-offers["Offers"]
+  a-workflows ---|1| a-offers
+  a-users-jobs["Users and jobs"]
+  a-workflows ---|9| a-users-jobs
+  click a-workflows href "https://github.com/DoctorCRE/doctorcre-engine/blob/main/docs/database/tables/viewpoint-workflows.md"
+  click a-offers href "https://github.com/DoctorCRE/doctorcre-engine/blob/main/docs/database/tables/viewpoint-offers.md"
   click a-users-jobs href "https://github.com/DoctorCRE/doctorcre-engine/blob/main/docs/database/tables/viewpoint-users-jobs.md"
 ```
 

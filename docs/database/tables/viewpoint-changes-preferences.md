@@ -49,6 +49,8 @@ flowchart LR
   center["Save receipt"]
   n0["Doc (area)"]
   center --- n0
+  n1["Knowledge (area)"]
+  center --- n1
 ```
 
 ### User preference
@@ -79,6 +81,7 @@ flowchart LR
 | [imported_change](next.imported_change.md) (`changed_for_user_id`) | [app_user](next.app_user.md) (`id`)                      |
 | [imported_change](next.imported_change.md) (`changed_by_job`)      | [job](next.job.md) (`slug`)                              |
 | [invoice_email](next.invoice_email.md) (`payment_change_id`)       | [change](next.change.md) (`id`)                          |
+| [save_receipt](next.save_receipt.md) (`knowledge_item_id`)         | [knowledge_item](next.knowledge_item.md) (`id`)          |
 | [user_preference](next.user_preference.md) (`changed_by_user_id`)  | [app_user](next.app_user.md) (`id`)                      |
 | [user_preference](next.user_preference.md) (`changed_for_user_id`) | [app_user](next.app_user.md) (`id`)                      |
 | [user_preference](next.user_preference.md) (`user_id`)             | [app_user](next.app_user.md) (`id`)                      |
@@ -88,7 +91,7 @@ flowchart LR
 
 Numbers count foreign keys between the two areas.
 
-[Doc](viewpoint-doc.md) (1) · [Invoices](viewpoint-invoices.md) (1) · [People](viewpoint-people.md) (1) · [Users and jobs](viewpoint-users-jobs.md) (10)
+[Doc](viewpoint-doc.md) (1) · [Invoices](viewpoint-invoices.md) (1) · [Knowledge](viewpoint-knowledge.md) (1) · [People](viewpoint-people.md) (1) · [Users and jobs](viewpoint-users-jobs.md) (10)
 
 ## Tables
 

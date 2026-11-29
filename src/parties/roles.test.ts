@@ -20,6 +20,7 @@ before(async () => {
 		insert into role (slug, label, category_of) values ('client', 'Client', null), ('vendor', 'Vendor', null),
 			('lender', 'Lender', 'vendor'), ('contractor', 'Contractor', 'vendor');
 		insert into stage (role, slug, label) values ('vendor', 'prospect', 'Prospect'), ('vendor', 'working', 'Working');
+		insert into practice_stage (slug, label) values ('starting', 'Starting'), ('established', 'Established');
 		insert into how_found (slug, label) values ('referral', 'Referral'), ('not_recorded', 'Not recorded');
 		insert into client_type (slug, label) values ('independent', 'Independent'), ('dso', 'DSO');
 		insert into party (id, kind, name, how_found) values
@@ -53,6 +54,8 @@ test("a client is added over a record with its status, type, practice type and o
 		how_found: "referral",
 		vertical: "Dental",
 		subtype: "Pediatric",
+		practice_type: "dental",
+		practice_stage: null,
 		owner: "joe",
 	});
 	assert.deepEqual(await save(joe, "clients", args), [
@@ -173,11 +176,11 @@ test("a client edit changes what the partner saw and refuses what changed since"
 	const practiceType = async (fields: object) => {
 		const [code, client] = await edit(fields);
 		assert.equal(code, 200, JSON.stringify(client));
-		return [client.vertical, client.subtype];
+		return [client.vertical, client.subtype, client.practice_type];
 	};
 	assert.deepEqual(
 		await practiceType({ subtype: { from: null, to: "Pediatric" } }),
-		["Dental", "Pediatric"],
+		["Dental", "Pediatric", "dental"],
 	);
 	const written = () =>
 		db.query("select xmin::text from client_vertical where party_id = $1", [
@@ -195,21 +198,50 @@ test("a client edit changes what the partner saw and refuses what changed since"
 	assert.deepEqual((await written()).rows, before);
 	assert.deepEqual(
 		await practiceType({ vertical: { from: "Dental", to: " Dental " } }),
-		["Dental", "Pediatric"],
+		["Dental", "Pediatric", "dental"],
 	);
 	assert.deepEqual((await written()).rows, before);
 	assert.deepEqual(
 		await practiceType({ vertical: { from: "Dental", to: "Orthodontics" } }),
-		["Orthodontics", null],
+		["Orthodontics", null, "orthodontics"],
 	);
 	assert.deepEqual(
 		await practiceType({ subtype: { from: null, to: "Adult" } }),
-		["Orthodontics", "Adult"],
+		["Orthodontics", "Adult", "orthodontics"],
 	);
 	assert.deepEqual(
 		await practiceType({ vertical: { from: "Orthodontics", to: null } }),
-		[null, null],
+		[null, null, null],
 	);
+	const [stageStatus, stageSaved] = await edit({
+		practice_stage: { from: null, to: "starting" },
+	});
+	assert.equal(stageStatus, 200, JSON.stringify(stageSaved));
+	assert.partialDeepStrictEqual(stageSaved, {
+		practice_type: null,
+		practice_stage: "starting",
+	});
+	const [unknownStage, stageRefusal] = await edit({
+		practice_stage: { from: "starting", to: "unlisted" },
+	});
+	assert.equal(unknownStage, 400);
+	assert.deepEqual(stageRefusal.fields, ["practice_stage"]);
+	const [matched, matchedClient] = await edit({
+		vertical: { from: null, to: "Dental" },
+	});
+	assert.equal(matched, 200, JSON.stringify(matchedClient));
+	assert.partialDeepStrictEqual(matchedClient, {
+		practice_type: "dental",
+		practice_stage: "starting",
+	});
+	const [clearedType, clearedClient] = await edit({
+		vertical: { from: "Dental", to: null },
+	});
+	assert.equal(clearedType, 200, JSON.stringify(clearedClient));
+	assert.partialDeepStrictEqual(clearedClient, {
+		practice_type: null,
+		practice_stage: "starting",
+	});
 	const [cleared, clearedRefusal] = await edit({
 		status: { from: "paused", to: null },
 		how_found: { from: "referral", to: "referral" },

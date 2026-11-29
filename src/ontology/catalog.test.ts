@@ -7,8 +7,27 @@ import { copyTest, readSchema } from "../test-copy.ts";
 const { db, setup, cleanup } = copyTest();
 before(async () => {
 	await setup();
-	// The earlier releases predate the practice type list.
+	// These publication fixtures precede the knowledge store and practice type list.
 	await db.query(`
+		drop function next.workflow_steps_for_deal(uuid);
+		drop function next.review_vendor_practice_type(uuid, text, text, text);
+		drop function next.knowledge_partner(), next.knowledge_business_day() cascade;
+		drop trigger merge_knowledge_client on next.party_role;
+		drop trigger merge_vendor_practice_type on next.vendor_vertical;
+		alter table next.party_role drop column practice_stage;
+		alter table next.vendor_vertical drop column practice_type;
+		grant insert on next.vendor_vertical to engine;
+		alter table next.change drop column coalesced_into;
+		drop policy exclude_knowledge_change on next.change;
+		alter table next.change disable row level security;
+		drop policy legacy_receipt on next.save_receipt;
+		alter table next.save_receipt disable row level security;
+		alter table next.save_receipt drop column knowledge_item_id;
+		grant insert on next.save_receipt to engine;
+		alter table next.proposal drop column todo_key;
+		drop table next.knowledge_item, next.knowledge_revision, next.knowledge_source,
+			next.knowledge_topic, next.knowledge_revision_topic, next.practice_stage, next.workflow,
+			next.todo, next.playbook_step, next.knowledge_scope cascade;
 		alter table next.client_vertical drop constraint client_vertical_listed_type;
 		drop function next.copied_practice_type(text);
 		drop table next.practice_type;

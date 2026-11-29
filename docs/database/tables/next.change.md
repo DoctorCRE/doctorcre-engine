@@ -9,6 +9,7 @@
 | changed_by_job      | text                     |         | true     |                                             | [next.job](next.job.md)                   |         |
 | changed_by_user_id  | uuid                     |         | true     |                                             | [next.app_user](next.app_user.md)         |         |
 | changed_for_user_id | uuid                     |         | true     |                                             | [next.app_user](next.app_user.md)         |         |
+| coalesced_into      | jsonb                    |         | true     |                                             |                                           |         |
 | id                  | bigint                   |         | false    | [next.invoice_email](next.invoice_email.md) |                                           |         |
 | merge_of            | uuid                     |         | true     |                                             | [next.merged_party](next.merged_party.md) |         |
 | new_value           | jsonb                    |         | true     |                                             |                                           |         |
@@ -33,6 +34,7 @@
 | change_changed_by_job_fkey        | FOREIGN KEY | FOREIGN KEY (changed_by_job) REFERENCES job(slug)                                                                                    |
 | change_changed_by_user_id_fkey    | FOREIGN KEY | FOREIGN KEY (changed_by_user_id) REFERENCES app_user(id) DEFERRABLE INITIALLY DEFERRED                                               |
 | change_changed_for_user_id_fkey   | FOREIGN KEY | FOREIGN KEY (changed_for_user_id) REFERENCES app_user(id)                                                                            |
+| change_check                      | CHECK       | CHECK (((coalesced_into IS NULL) OR ((action = 'delete'::text) AND (merge_of IS NOT NULL))))                                         |
 | change_id_not_null                | n           | NOT NULL id                                                                                                                          |
 | change_merge_of_fkey              | FOREIGN KEY | FOREIGN KEY (merge_of) REFERENCES merged_party(id)                                                                                   |
 | change_pkey                       | PRIMARY KEY | PRIMARY KEY (id)                                                                                                                     |

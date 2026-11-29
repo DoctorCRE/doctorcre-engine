@@ -27,6 +27,7 @@ const CLIENT = {
 	how_found: isStoredText,
 	vertical: isStoredText,
 	subtype: isStoredText,
+	practice_stage: isStoredText,
 };
 const isSlugs: Check<string[]> = (value): value is string[] =>
 	Array.isArray(value) && value.every(isStoredText);
@@ -61,7 +62,13 @@ export const clientRead = (tx: Transaction<DB>, party_id: string) =>
 	tx
 		.selectFrom("client as c")
 		.innerJoin("party as p", "p.id", "c.party_id")
+		.innerJoin("party_role as role", (join) =>
+			join
+				.onRef("role.party_id", "=", "c.party_id")
+				.on("role.role", "=", "client"),
+		)
 		.leftJoin("client_vertical as v", "v.party_id", "c.party_id")
+		.leftJoin("practice_type as pt", "pt.label", "v.vertical")
 		.leftJoin("app_user as owner", "owner.id", "c.owner_user_id")
 		.select([
 			"c.party_id",
@@ -70,6 +77,8 @@ export const clientRead = (tx: Transaction<DB>, party_id: string) =>
 			"p.how_found",
 			"v.vertical",
 			"v.subtype",
+			"pt.slug as practice_type",
+			"role.practice_stage",
 			"owner.slug as owner",
 		])
 		.where("c.party_id", "=", party_id)
@@ -130,6 +139,7 @@ async function refuseUnknown(
 	request: {
 		client_type?: string | null | undefined;
 		vertical?: string | null | undefined;
+		practice_stage?: string | null | undefined;
 		how_found?: string | null | undefined;
 		stage?: string | null | undefined;
 		categories?: string[] | null | undefined;
@@ -145,6 +155,8 @@ async function refuseUnknown(
 			('how_found', ${request.how_found ?? null}::text is null
 				or ${request.how_found ?? null} <> 'not_recorded'
 				and exists (select from how_found where slug = ${request.how_found ?? null})),
+			('practice_stage', ${request.practice_stage ?? null}::text is null
+				or exists (select from practice_stage where slug = ${request.practice_stage ?? null})),
 			('stage', ${request.stage ?? null}::text is null
 				or exists (select from stage where role = 'vendor' and slug = ${request.stage ?? null})),
 			('categories', (select count(*) from role where category_of = 'vendor'
@@ -246,7 +258,12 @@ async function addClient(tx: Transaction<DB>, request: NewClient) {
 		throw new SaveRefusal(
 			new Refusal(400, "missing_required", { fields: ["how_found"] }),
 		);
-	await refuseUnknown(tx, { ...request, vertical: practice.vertical });
+	const practiceStage = trimmed(request.practice_stage);
+	await refuseUnknown(tx, {
+		...request,
+		vertical: practice.vertical,
+		practice_stage: practiceStage,
+	});
 	if (request.how_found)
 		await tx
 			.updateTable("party")
@@ -271,6 +288,13 @@ async function addClient(tx: Transaction<DB>, request: NewClient) {
 			changed_at: sql<string>`now()`,
 		})
 		.execute();
+	if (practiceStage !== null)
+		await tx
+			.updateTable("party_role")
+			.set({ practice_stage: practiceStage })
+			.where("party_id", "=", party_id)
+			.where("role", "=", "client")
+			.execute();
 	await setPractice(tx, party_id, practice);
 	return savedClient(tx, party_id);
 }
@@ -366,7 +390,15 @@ async function editClient(
 				? current.subtype
 				: null,
 	);
-	await refuseUnknown(tx, { ...to, vertical: practice.vertical });
+	const practiceStage =
+		"practice_stage" in to
+			? trimmed(to.practice_stage)
+			: current.practice_stage;
+	await refuseUnknown(tx, {
+		...to,
+		vertical: practice.vertical,
+		practice_stage: practiceStage,
+	});
 	if (to.how_found)
 		await tx
 			.updateTable("party")
@@ -381,6 +413,13 @@ async function editClient(
 				...("client_type" in to && { client_type: to.client_type ?? null }),
 			})
 			.where("party_id", "=", party_id)
+			.execute();
+	if (practiceStage !== current.practice_stage)
+		await tx
+			.updateTable("party_role")
+			.set({ practice_stage: practiceStage })
+			.where("party_id", "=", party_id)
+			.where("role", "=", "client")
 			.execute();
 	if (
 		practice.vertical !== current.vertical ||

@@ -95,6 +95,19 @@ flowchart LR
   center --- n7
 ```
 
+```mermaid
+---
+config:
+  layout: elk
+  flowchart:
+    htmlLabels: false
+---
+flowchart LR
+  center["Proposal"]
+  n0["Workflows (area)"]
+  center --- n0
+```
+
 ## Foreign keys
 
 | From table and columns                                           | To table and columns                                                 |
@@ -141,12 +154,13 @@ flowchart LR
 | [proposal](next.proposal.md) (`property_id`)                     | [property](next.property.md) (`id`)                                  |
 | [proposal](next.proposal.md) (`lead_role`, `from_stage`)         | [stage](next.stage.md) (`role`, `slug`)                              |
 | [proposal](next.proposal.md) (`lead_role`, `to_stage`)           | [stage](next.stage.md) (`role`, `slug`)                              |
+| [proposal](next.proposal.md) (`todo_key`)                        | [todo](next.todo.md) (`key`)                                         |
 
 ## Connects to
 
 Numbers count foreign keys between the two areas.
 
-[Activity](viewpoint-activity.md) (6) · [Deals](viewpoint-deals.md) (7) · [Documents](viewpoint-documents.md) (1) · [Home and calendar](viewpoint-home-calendar.md) (1) · [Leads](viewpoint-leads.md) (1) · [Leases](viewpoint-leases.md) (2) · [People](viewpoint-people.md) (3) · [Property](viewpoint-property.md) (2) · [Relationships](viewpoint-relationships.md) (2) · [Users and jobs](viewpoint-users-jobs.md) (14)
+[Activity](viewpoint-activity.md) (6) · [Deals](viewpoint-deals.md) (7) · [Documents](viewpoint-documents.md) (1) · [Home and calendar](viewpoint-home-calendar.md) (1) · [Leads](viewpoint-leads.md) (1) · [Leases](viewpoint-leases.md) (2) · [People](viewpoint-people.md) (3) · [Property](viewpoint-property.md) (2) · [Relationships](viewpoint-relationships.md) (2) · [Users and jobs](viewpoint-users-jobs.md) (14) · [Workflows](viewpoint-workflows.md) (1)
 
 ## Tables
 

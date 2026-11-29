@@ -52,9 +52,9 @@ flowchart LR
   center --- n4
   n5["Invoices (area)"]
   center --- n5
-  n6["Leases (area)"]
+  n6["Knowledge (area)"]
   center --- n6
-  n7["Offers (area)"]
+  n7["Leases (area)"]
   center --- n7
 ```
 
@@ -67,18 +67,20 @@ config:
 ---
 flowchart LR
   center["Deal"]
-  n0["People (area)"]
+  n0["Offers (area)"]
   center --- n0
-  n1["Property (area)"]
+  n1["People (area)"]
   center --- n1
-  n2["Relationships (area)"]
+  n2["Property (area)"]
   center --- n2
-  n3["Tours (area)"]
+  n3["Relationships (area)"]
   center --- n3
-  n4["Users and jobs (area)"]
+  n4["Tours (area)"]
   center --- n4
-  n5["Vendors and territories (area)"]
+  n5["Users and jobs (area)"]
   center --- n5
+  n6["Vendors and territories (area)"]
+  center --- n6
 ```
 
 ### Deal kind
@@ -94,10 +96,14 @@ flowchart LR
   center["Deal kind"]
   n0["Deal"]
   center --- n0
-  n1["Typical length"]
+  n1["Knowledge (area)"]
   center --- n1
-  n2["Users and jobs (area)"]
+  n2["Typical length"]
   center --- n2
+  n3["Users and jobs (area)"]
+  center --- n3
+  n4["Workflows (area)"]
+  center --- n4
 ```
 
 ### Deal open name
@@ -180,6 +186,8 @@ flowchart LR
   center --- n0
   n1["Users and jobs (area)"]
   center --- n1
+  n2["Workflows (area)"]
+  center --- n2
 ```
 
 ### Deal reason
@@ -218,6 +226,8 @@ flowchart LR
   center --- n2
   n3["Users and jobs (area)"]
   center --- n3
+  n4["Workflows (area)"]
+  center --- n4
 ```
 
 ### Stage
@@ -256,6 +266,8 @@ flowchart LR
   center --- n0
   n1["Users and jobs (area)"]
   center --- n1
+  n2["Workflows (area)"]
+  center --- n2
 ```
 
 ## Foreign keys
@@ -298,6 +310,7 @@ flowchart LR
 | [deal_plan_date](next.deal_plan_date.md) (`changed_for_user_id`)                                  | [app_user](next.app_user.md) (`id`)                                       |
 | [deal_plan_date](next.deal_plan_date.md) (`deal_id`)                                              | [deal](next.deal.md) (`id`)                                               |
 | [deal_plan_date](next.deal_plan_date.md) (`changed_by_job`)                                       | [job](next.job.md) (`slug`)                                               |
+| [deal_plan_date](next.deal_plan_date.md) (`todo`)                                                 | [todo](next.todo.md) (`key`)                                              |
 | [deal_property](next.deal_property.md) (`deal_id`)                                                | [deal](next.deal.md) (`id`)                                               |
 | [deal_reason](next.deal_reason.md) (`changed_by_user_id`)                                         | [app_user](next.app_user.md) (`id`)                                       |
 | [deal_reason](next.deal_reason.md) (`changed_for_user_id`)                                        | [app_user](next.app_user.md) (`id`)                                       |
@@ -319,6 +332,9 @@ flowchart LR
 | [invoice_email](next.invoice_email.md) (`deal_id`)                                                | [deal](next.deal.md) (`id`)                                               |
 | [invoice_email](next.invoice_email.md) (`deal_id`, `applied_phase_at`)                            | [deal_phase_change](next.deal_phase_change.md) (`deal_id`, `happened_at`) |
 | [invoice_email](next.invoice_email.md) (`deal_id`, `prior_phase_at`)                              | [deal_phase_change](next.deal_phase_change.md) (`deal_id`, `happened_at`) |
+| [knowledge_scope](next.knowledge_scope.md) (`deal_id`)                                            | [deal](next.deal.md) (`id`)                                               |
+| [knowledge_scope](next.knowledge_scope.md) (`deal_kind`)                                          | [deal_kind](next.deal_kind.md) (`slug`)                                   |
+| [knowledge_source](next.knowledge_source.md) (`deal_id`)                                          | [deal](next.deal.md) (`id`)                                               |
 | [lead_stage_move](next.lead_stage_move.md) (`role`, `from_stage`)                                 | [stage](next.stage.md) (`role`, `slug`)                                   |
 | [lead_stage_move](next.lead_stage_move.md) (`role`, `to_stage`)                                   | [stage](next.stage.md) (`role`, `slug`)                                   |
 | [lease](next.lease.md) (`deal_id`)                                                                | [deal](next.deal.md) (`id`)                                               |
@@ -330,6 +346,7 @@ flowchart LR
 | [phase](next.phase.md) (`changed_by_user_id`)                                                     | [app_user](next.app_user.md) (`id`)                                       |
 | [phase](next.phase.md) (`changed_for_user_id`)                                                    | [app_user](next.app_user.md) (`id`)                                       |
 | [phase](next.phase.md) (`changed_by_job`)                                                         | [job](next.job.md) (`slug`)                                               |
+| [playbook_step](next.playbook_step.md) (`phase`)                                                  | [phase](next.phase.md) (`slug`)                                           |
 | [proposal](next.proposal.md) (`deal_id`)                                                          | [deal](next.deal.md) (`id`)                                               |
 | [proposal](next.proposal.md) (`filed_deal_id`)                                                    | [deal](next.deal.md) (`id`)                                               |
 | [proposal](next.proposal.md) (`from_phase`)                                                       | [phase](next.phase.md) (`slug`)                                           |
@@ -346,13 +363,15 @@ flowchart LR
 | [typical_length](next.typical_length.md) (`changed_for_user_id`)                                  | [app_user](next.app_user.md) (`id`)                                       |
 | [typical_length](next.typical_length.md) (`deal_kind`)                                            | [deal_kind](next.deal_kind.md) (`slug`)                                   |
 | [typical_length](next.typical_length.md) (`changed_by_job`)                                       | [job](next.job.md) (`slug`)                                               |
+| [typical_length](next.typical_length.md) (`todo`)                                                 | [todo](next.todo.md) (`key`)                                              |
 | [weekly_review](next.weekly_review.md) (`deal_id`)                                                | [deal](next.deal.md) (`id`)                                               |
+| [workflow](next.workflow.md) (`deal_kind`)                                                        | [deal_kind](next.deal_kind.md) (`slug`)                                   |
 
 ## Connects to
 
 Numbers count foreign keys between the two areas.
 
-[Activity](viewpoint-activity.md) (5) · [Client websites](viewpoint-website.md) (1) · [Commissions](viewpoint-commissions.md) (1) · [Doc](viewpoint-doc.md) (1) · [Documents](viewpoint-documents.md) (1) · [Home and calendar](viewpoint-home-calendar.md) (2) · [Imported deals](viewpoint-imported-deals.md) (9) · [Invoices](viewpoint-invoices.md) (3) · [Leads](viewpoint-leads.md) (2) · [Leases](viewpoint-leases.md) (4) · [Offers](viewpoint-offers.md) (7) · [People](viewpoint-people.md) (2) · [Property](viewpoint-property.md) (2) · [Relationships](viewpoint-relationships.md) (6) · [Tours](viewpoint-tours.md) (1) · [Users and jobs](viewpoint-users-jobs.md) (29) · [Vendors and territories](viewpoint-vendors-territories.md) (1)
+[Activity](viewpoint-activity.md) (5) · [Client websites](viewpoint-website.md) (1) · [Commissions](viewpoint-commissions.md) (1) · [Doc](viewpoint-doc.md) (1) · [Documents](viewpoint-documents.md) (1) · [Home and calendar](viewpoint-home-calendar.md) (2) · [Imported deals](viewpoint-imported-deals.md) (9) · [Invoices](viewpoint-invoices.md) (3) · [Knowledge](viewpoint-knowledge.md) (3) · [Leads](viewpoint-leads.md) (2) · [Leases](viewpoint-leases.md) (4) · [Offers](viewpoint-offers.md) (7) · [People](viewpoint-people.md) (2) · [Property](viewpoint-property.md) (2) · [Relationships](viewpoint-relationships.md) (6) · [Tours](viewpoint-tours.md) (1) · [Users and jobs](viewpoint-users-jobs.md) (29) · [Vendors and territories](viewpoint-vendors-territories.md) (1) · [Workflows](viewpoint-workflows.md) (4)
 
 ## Tables
 

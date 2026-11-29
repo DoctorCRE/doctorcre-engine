@@ -2,16 +2,17 @@
 
 ## Columns
 
-| Name                | Type                     | Default        | Nullable | Children | Parents                               | Comment |
-| ------------------- | ------------------------ | -------------- | -------- | -------- | ------------------------------------- | ------- |
-| changed_at          | timestamp with time zone |                | false    |          |                                       |         |
-| changed_by_job      | text                     |                | true     |          | [next.job](next.job.md)               |         |
-| changed_by_user_id  | uuid                     |                | true     |          | [next.app_user](next.app_user.md)     |         |
-| changed_for_user_id | uuid                     |                | true     |          | [next.app_user](next.app_user.md)     |         |
-| created_at          | timestamp with time zone | now()          | false    |          |                                       |         |
-| party_id            | uuid                     |                | false    |          | [next.party_role](next.party_role.md) |         |
-| role                | text                     | 'vendor'::text | false    |          | [next.party_role](next.party_role.md) |         |
-| vertical            | text                     |                | false    |          |                                       |         |
+| Name                | Type                     | Default        | Nullable | Children | Parents                                     | Comment |
+| ------------------- | ------------------------ | -------------- | -------- | -------- | ------------------------------------------- | ------- |
+| changed_at          | timestamp with time zone |                | false    |          |                                             |         |
+| changed_by_job      | text                     |                | true     |          | [next.job](next.job.md)                     |         |
+| changed_by_user_id  | uuid                     |                | true     |          | [next.app_user](next.app_user.md)           |         |
+| changed_for_user_id | uuid                     |                | true     |          | [next.app_user](next.app_user.md)           |         |
+| created_at          | timestamp with time zone | now()          | false    |          |                                             |         |
+| party_id            | uuid                     |                | false    |          | [next.party_role](next.party_role.md)       |         |
+| practice_type       | text                     |                | true     |          | [next.practice_type](next.practice_type.md) |         |
+| role                | text                     | 'vendor'::text | false    |          | [next.party_role](next.party_role.md)       |         |
+| vertical            | text                     |                | false    |          |                                             |         |
 
 ## Viewpoints
 
@@ -32,6 +33,7 @@
 | vendor_vertical_party_id_not_null          | n           | NOT NULL party_id                                                                                                                    |
 | vendor_vertical_party_id_role_fkey         | FOREIGN KEY | FOREIGN KEY (party_id, role) REFERENCES party_role(party_id, role) ON UPDATE CASCADE                                                 |
 | vendor_vertical_pkey                       | PRIMARY KEY | PRIMARY KEY (party_id, vertical)                                                                                                     |
+| vendor_vertical_practice_type_fkey         | FOREIGN KEY | FOREIGN KEY (practice_type) REFERENCES practice_type(slug)                                                                           |
 | vendor_vertical_role_check                 | CHECK       | CHECK ((role = 'vendor'::text))                                                                                                      |
 | vendor_vertical_role_not_null              | n           | NOT NULL role                                                                                                                        |
 | vendor_vertical_vertical_check             | CHECK       | CHECK (((vertical = regexp_replace(vertical, '^\s+                                                                                   | \s+$'::text, ''::text, 'g'::text)) AND (vertical ~ '\S'::text))) |
@@ -45,10 +47,11 @@
 
 ## Triggers
 
-| Name          | Definition                                                                                                                                                |
-| ------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| record_change | CREATE TRIGGER record_change AFTER INSERT OR DELETE OR UPDATE ON next.vendor_vertical FOR EACH ROW EXECUTE FUNCTION record_change('party_id', 'vertical') |
-| stamp_change  | CREATE TRIGGER stamp_change BEFORE INSERT OR UPDATE ON next.vendor_vertical FOR EACH ROW EXECUTE FUNCTION stamp_change()                                  |
+| Name                       | Definition                                                                                                                                                |
+| -------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| merge_vendor_practice_type | CREATE TRIGGER merge_vendor_practice_type BEFORE DELETE ON next.vendor_vertical FOR EACH ROW EXECUTE FUNCTION merge_vendor_practice_type()                |
+| record_change              | CREATE TRIGGER record_change AFTER INSERT OR DELETE OR UPDATE ON next.vendor_vertical FOR EACH ROW EXECUTE FUNCTION record_change('party_id', 'vertical') |
+| stamp_change               | CREATE TRIGGER stamp_change BEFORE INSERT OR UPDATE ON next.vendor_vertical FOR EACH ROW EXECUTE FUNCTION stamp_change()                                  |
 
 ---
 

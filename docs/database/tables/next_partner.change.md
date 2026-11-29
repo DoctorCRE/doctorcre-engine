@@ -34,7 +34,7 @@ CREATE VIEW change AS (
             WHEN (table_name = 'home_update'::text) THEN (EXISTS ( SELECT
                FROM next_partner.home_update u
               WHERE (u.id = ((c.record ->> 'id'::text))::uuid)))
-            ELSE true
+            ELSE (table_name <> ALL (ARRAY['knowledge_item'::text, 'knowledge_revision'::text, 'knowledge_source'::text, 'knowledge_topic'::text, 'knowledge_revision_topic'::text, 'knowledge_scope'::text, 'workflow'::text, 'todo'::text, 'playbook_step'::text]))
         END
 )
 ```
@@ -61,7 +61,7 @@ CREATE VIEW change AS (
 
 | Name                                                    | Columns | Comment | Type       |
 | ------------------------------------------------------- | ------- | ------- | ---------- |
-| [next.change](next.change.md)                           | 11      |         | BASE TABLE |
+| [next.change](next.change.md)                           | 12      |         | BASE TABLE |
 | [next.lead_stage_move](next.lead_stage_move.md)         | 13      |         | BASE TABLE |
 | [next_partner.activity](next_partner.activity.md)       | 13      |         | VIEW       |
 | [next_partner.home_update](next_partner.home_update.md) | 15      |         | VIEW       |
