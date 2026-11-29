@@ -2,20 +2,20 @@
 
 ## Columns
 
-| Name                | Type                     | Default | Nullable | Children | Parents                                                                                 | Comment |
-| ------------------- | ------------------------ | ------- | -------- | -------- | --------------------------------------------------------------------------------------- | ------- |
-| changed_at          | timestamp with time zone |         | false    |          |                                                                                         |         |
-| changed_by_job      | text                     |         | true     |          | [next.job](next.job.md)                                                                 |         |
-| changed_by_user_id  | uuid                     |         | true     |          | [next.app_user](next.app_user.md)                                                       |         |
-| changed_for_user_id | uuid                     |         | true     |          | [next.app_user](next.app_user.md)                                                       |         |
-| common              | boolean                  |         | false    |          |                                                                                         |         |
-| label               | text                     |         | false    |          |                                                                                         |         |
-| notes               | text                     |         | true     |          |                                                                                         |         |
-| phase               | text                     |         | false    |          | [next.phase](next.phase.md)                                                             |         |
-| position            | integer                  |         | false    |          |                                                                                         |         |
-| todo_key            | text                     |         | false    |          | [next.todo](next.todo.md)                                                               |         |
-| version             | integer                  |         | false    |          | [next.knowledge_revision](next.knowledge_revision.md)                                   |         |
-| workflow_id         | uuid                     |         | false    |          | [next.knowledge_revision](next.knowledge_revision.md) [next.workflow](next.workflow.md) |         |
+| Name                | Type                     | Default | Nullable | Children                                                | Parents                                                                                 | Comment |
+| ------------------- | ------------------------ | ------- | -------- | ------------------------------------------------------- | --------------------------------------------------------------------------------------- | ------- |
+| changed_at          | timestamp with time zone |         | false    |                                                         |                                                                                         |         |
+| changed_by_job      | text                     |         | true     |                                                         | [next.job](next.job.md)                                                                 |         |
+| changed_by_user_id  | uuid                     |         | true     |                                                         | [next.app_user](next.app_user.md)                                                       |         |
+| changed_for_user_id | uuid                     |         | true     |                                                         | [next.app_user](next.app_user.md)                                                       |         |
+| common              | boolean                  |         | false    |                                                         |                                                                                         |         |
+| label               | text                     |         | false    |                                                         |                                                                                         |         |
+| notes               | text                     |         | true     |                                                         |                                                                                         |         |
+| phase               | text                     |         | false    |                                                         | [next.phase](next.phase.md)                                                             |         |
+| position            | integer                  |         | false    |                                                         |                                                                                         |         |
+| todo_key            | text                     |         | false    | [next.playbook_completion](next.playbook_completion.md) | [next.todo](next.todo.md)                                                               |         |
+| version             | integer                  |         | false    | [next.playbook_completion](next.playbook_completion.md) | [next.knowledge_revision](next.knowledge_revision.md)                                   |         |
+| workflow_id         | uuid                     |         | false    | [next.playbook_completion](next.playbook_completion.md) | [next.knowledge_revision](next.knowledge_revision.md) [next.workflow](next.workflow.md) |         |
 
 ## Viewpoints
 

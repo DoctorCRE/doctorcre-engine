@@ -25,6 +25,7 @@ before(async () => {
 		insert into party (id, kind, name, how_found) values ('${CLIENT}', 'company', 'Example Clinic', 'referral');
 		insert into party_role (party_id, role) values ('${CLIENT}', 'client');
 		insert into market (id, name) values ('${MARKET}', 'Example Market');
+		insert into market_county (market_id, county_fips) values ('${MARKET}', '01001');
 		insert into property (id, address) values ('${PROPERTY}', '100 Example Way');
 		insert into lease (id, party_id, property_id) values ('${LEASE}', '${CLIENT}', '${PROPERTY}');
 		insert into deal_kind values ('lease', 'Lease');

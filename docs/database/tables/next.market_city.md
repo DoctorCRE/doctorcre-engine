@@ -45,11 +45,11 @@
 
 ## Triggers
 
-| Name                 | Definition                                                                                                                                         |
-| -------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------- |
-| lock_county_mutation | CREATE TRIGGER lock_county_mutation BEFORE UPDATE OF retired_on ON next.market_city FOR EACH ROW EXECUTE FUNCTION lock_county_mutation()           |
-| record_change        | CREATE TRIGGER record_change AFTER INSERT OR DELETE OR UPDATE ON next.market_city FOR EACH ROW EXECUTE FUNCTION record_change('market_id', 'city') |
-| stamp_change         | CREATE TRIGGER stamp_change BEFORE INSERT OR UPDATE ON next.market_city FOR EACH ROW EXECUTE FUNCTION stamp_change()                               |
+| Name                 | Definition                                                                                                                                                                                       |
+| -------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| lock_county_mutation | CREATE TRIGGER lock_county_mutation BEFORE UPDATE OF retired_on ON next.market_city FOR EACH ROW WHEN ((old.retired_on IS DISTINCT FROM new.retired_on)) EXECUTE FUNCTION lock_county_mutation() |
+| record_change        | CREATE TRIGGER record_change AFTER INSERT OR DELETE OR UPDATE ON next.market_city FOR EACH ROW EXECUTE FUNCTION record_change('market_id', 'city')                                               |
+| stamp_change         | CREATE TRIGGER stamp_change BEFORE INSERT OR UPDATE ON next.market_city FOR EACH ROW EXECUTE FUNCTION stamp_change()                                                                             |
 
 ---
 

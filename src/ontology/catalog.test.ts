@@ -9,7 +9,16 @@ before(async () => {
 	await setup();
 	// These publication fixtures precede the knowledge store and practice type list.
 	await db.query(`
-		drop function next.workflow_steps_for_deal(uuid);
+		drop function next.workflow_steps_for_deal(uuid) cascade;
+		drop function next.lock_county_mutation(), next.check_county_mutation(),
+			next.guard_deal_target_town(), next.merge_deal_town_agent(),
+			next.merge_lender_term_program(), next.settle_workflow_proposal(),
+			next.confirm_deal_town(uuid, uuid, uuid, text, next.county_fips, date, timestamptz, text, text, uuid, jsonb),
+			next.reopen_deal_todo(uuid, text), next.write_deal_todo_skip(uuid, text, text) cascade;
+		alter table next.deal drop column market_city cascade;
+		alter table next.market_city drop column retired_on cascade;
+		drop table next.deal_todo_progress, next.playbook_completion, next.playbook_override,
+			next.property_market_city, next.deal_town_history, next.deal_town_history_agent cascade;
 		drop function next.review_vendor_practice_type(uuid, text, text, text);
 		drop function next.knowledge_partner(), next.knowledge_business_day() cascade;
 		drop trigger merge_knowledge_client on next.party_role;

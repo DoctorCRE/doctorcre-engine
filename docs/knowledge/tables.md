@@ -161,6 +161,8 @@ At S9 cutover, remove the hard-coded `deal_plan_date_workflow_todo` triggers on 
 
 A database trigger locks the deal and checks that a manual completion is for an applicable, currently approved `playbook_step` and a stable `todo` with mode `partner_checked`. It saves progress and its history row in one transaction. Reopening clears completion on the progress row and keeps the history. Evidence-backed to-dos keep their existing record checks. Timing-only keys cannot appear in `playbook_step`.
 
+The SQL save doors are `write_deal_todo_skip(deal, todo, reason)`, `complete_deal_todo(deal, workflow, version, todo)`, and `reopen_deal_todo(deal, todo)`. A keyed proposal decision settles the same progress row. The workflow suggestion job can check suppression through `workflow_todo_suppressed(deal, todo)` for a currently visible step.
+
 ### Merge client links
 
 A duplicate client merge carries the reviewed practice type and stage to the survivor. Conflicting reviewed types, stages, or live override values require a partner decision. Use the existing owner-owned merge transaction and its `merge_of` audit marker.

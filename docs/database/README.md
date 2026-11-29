@@ -25,7 +25,7 @@ flowchart LR
   a-vendors-territories["Vendors and territories"]
   a-people ---|1| a-vendors-territories
   a-deals["Deals"]
-  a-people ---|2| a-deals
+  a-people ---|3| a-deals
   a-imported-deals["Imported deals"]
   a-people ---|1| a-imported-deals
   a-property["Property"]
@@ -97,6 +97,8 @@ flowchart LR
   a-relationships ---|6| a-deals
   a-knowledge["Knowledge"]
   a-relationships ---|2| a-knowledge
+  a-workflows["Workflows"]
+  a-relationships ---|1| a-workflows
   a-imported-deals["Imported deals"]
   a-relationships ---|1| a-imported-deals
   a-property["Property"]
@@ -116,6 +118,7 @@ flowchart LR
   click a-vendors-territories href "https://github.com/DoctorCRE/doctorcre-engine/blob/main/docs/database/tables/viewpoint-vendors-territories.md"
   click a-deals href "https://github.com/DoctorCRE/doctorcre-engine/blob/main/docs/database/tables/viewpoint-deals.md"
   click a-knowledge href "https://github.com/DoctorCRE/doctorcre-engine/blob/main/docs/database/tables/viewpoint-knowledge.md"
+  click a-workflows href "https://github.com/DoctorCRE/doctorcre-engine/blob/main/docs/database/tables/viewpoint-workflows.md"
   click a-imported-deals href "https://github.com/DoctorCRE/doctorcre-engine/blob/main/docs/database/tables/viewpoint-imported-deals.md"
   click a-property href "https://github.com/DoctorCRE/doctorcre-engine/blob/main/docs/database/tables/viewpoint-property.md"
   click a-offers href "https://github.com/DoctorCRE/doctorcre-engine/blob/main/docs/database/tables/viewpoint-offers.md"
@@ -160,13 +163,13 @@ config:
 flowchart LR
   a-vendors-territories["Vendors and territories"]
   a-deals["Deals"]
-  a-vendors-territories ---|1| a-deals
+  a-vendors-territories ---|3| a-deals
   a-knowledge["Knowledge"]
-  a-vendors-territories ---|1| a-knowledge
+  a-vendors-territories ---|3| a-knowledge
   a-property["Property"]
-  a-vendors-territories ---|1| a-property
+  a-vendors-territories ---|2| a-property
   a-users-jobs["Users and jobs"]
-  a-vendors-territories ---|30| a-users-jobs
+  a-vendors-territories ---|33| a-users-jobs
   click a-vendors-territories href "https://github.com/DoctorCRE/doctorcre-engine/blob/main/docs/database/tables/viewpoint-vendors-territories.md"
   click a-deals href "https://github.com/DoctorCRE/doctorcre-engine/blob/main/docs/database/tables/viewpoint-deals.md"
   click a-knowledge href "https://github.com/DoctorCRE/doctorcre-engine/blob/main/docs/database/tables/viewpoint-knowledge.md"
@@ -188,11 +191,11 @@ flowchart LR
   a-knowledge["Knowledge"]
   a-deals ---|3| a-knowledge
   a-workflows["Workflows"]
-  a-deals ---|4| a-workflows
+  a-deals ---|6| a-workflows
   a-imported-deals["Imported deals"]
   a-deals ---|9| a-imported-deals
   a-property["Property"]
-  a-deals ---|2| a-property
+  a-deals ---|3| a-property
   a-leases["Leases"]
   a-deals ---|4| a-leases
   a-offers["Offers"]
@@ -216,7 +219,7 @@ flowchart LR
   a-website["Client websites"]
   a-deals ---|1| a-website
   a-users-jobs["Users and jobs"]
-  a-deals ---|29| a-users-jobs
+  a-deals ---|36| a-users-jobs
   click a-deals href "https://github.com/DoctorCRE/doctorcre-engine/blob/main/docs/database/tables/viewpoint-deals.md"
   click a-knowledge href "https://github.com/DoctorCRE/doctorcre-engine/blob/main/docs/database/tables/viewpoint-knowledge.md"
   click a-workflows href "https://github.com/DoctorCRE/doctorcre-engine/blob/main/docs/database/tables/viewpoint-workflows.md"
@@ -248,7 +251,7 @@ config:
 flowchart LR
   a-knowledge["Knowledge"]
   a-workflows["Workflows"]
-  a-knowledge ---|4| a-workflows
+  a-knowledge ---|5| a-workflows
   a-documents["Documents"]
   a-knowledge ---|1| a-documents
   a-activity["Activity"]
@@ -279,7 +282,7 @@ flowchart LR
   a-offers["Offers"]
   a-workflows ---|1| a-offers
   a-users-jobs["Users and jobs"]
-  a-workflows ---|9| a-users-jobs
+  a-workflows ---|18| a-users-jobs
   click a-workflows href "https://github.com/DoctorCRE/doctorcre-engine/blob/main/docs/database/tables/viewpoint-workflows.md"
   click a-offers href "https://github.com/DoctorCRE/doctorcre-engine/blob/main/docs/database/tables/viewpoint-offers.md"
   click a-users-jobs href "https://github.com/DoctorCRE/doctorcre-engine/blob/main/docs/database/tables/viewpoint-users-jobs.md"

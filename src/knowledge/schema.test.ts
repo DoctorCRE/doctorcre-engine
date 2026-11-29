@@ -530,6 +530,13 @@ test("approved workflow drafts match the old checklist order and keep every stor
 		await copyWorkflowDraft(actor, lease, 2);
 		await assert.rejects(
 			actor.query(
+				"insert into playbook_completion (deal_id, workflow_id, version, todo_key) values ($1, $2, 2, 'move_in')",
+				[id(20), lease],
+			),
+			{ code: "23514" },
+		);
+		await assert.rejects(
+			actor.query(
 				"insert into playbook_step (workflow_id, version, todo_key, phase, position, label, common) values ($1, 2, 'before_research', 'research', 99, 'Timing', true)",
 				[lease],
 			),
@@ -568,6 +575,7 @@ test("approved workflow drafts match the old checklist order and keep every stor
 		);
 		await decide(actor, lease, 2, "draft", "proposed");
 		await decide(actor, lease, 2, "proposed", "approved", CHECKED);
+		await checkProgress(actor, id(20), lease);
 		for (const deal of [id(20), id(25)])
 			assert.equal(
 				(await placements(actor, deal)).filter(
@@ -659,6 +667,74 @@ test("approved workflow drafts match the old checklist order and keep every stor
 		);
 		assert.deepEqual(await placements(actor, id(21)), legacySteps("purchase"));
 	}));
+
+async function checkProgress(actor: pg.Client, deal: string, lease: string) {
+	const record =
+		"insert into playbook_completion (deal_id, workflow_id, version, todo_key) values ($1, $2, $3, $4)";
+	await assert.rejects(actor.query(record, [deal, lease, 1, "move_in"]), {
+		code: "23514",
+	});
+	await assert.rejects(
+		actor.query(record, [deal, lease, 2, "representation"]),
+		{ code: "23514" },
+	);
+	await assert.rejects(actor.query(record, [id(21), lease, 2, "move_in"]), {
+		code: "23514",
+	});
+	await assert.rejects(
+		actor.query("select write_deal_todo_skip($1, 'executed_comp', '   ')", [
+			deal,
+		]),
+		{ code: "23514" },
+	);
+	await actor.query(
+		"select write_deal_todo_skip($1, 'executed_comp', 'Example skip')",
+		[deal],
+	);
+	await actor.query("select complete_deal_todo($1, $2, 2, 'move_in')", [
+		deal,
+		lease,
+	]);
+
+	const progress = () =>
+		actor.query(
+			"select todo_key, skip_reason, completed_at is not null as done from deal_todo_progress where deal_id = $1 order by todo_key",
+			[deal],
+		);
+	await actor.query("update deal set kind = 'purchase' where id = $1", [deal]);
+	assert.equal(
+		(await placements(actor, deal)).some((p) => p.todo_key === "move_in"),
+		false,
+	);
+	assert.deepEqual((await progress()).rows, [
+		{ todo_key: "executed_comp", skip_reason: "Example skip", done: false },
+		{ todo_key: "move_in", skip_reason: null, done: true },
+	]);
+	await actor.query("update deal set kind = 'lease' where id = $1", [deal]);
+	assert.equal(
+		(await placements(actor, deal)).some((p) => p.todo_key === "move_in"),
+		true,
+	);
+	assert.equal((await progress()).rows[1]?.done, true);
+	await assert.rejects(
+		actor.query(
+			"update deal_todo_progress set completed_at = null where deal_id = $1",
+			[deal],
+		),
+		{ code: "42501" },
+	);
+	await actor.query("select reopen_deal_todo($1, 'move_in')", [deal]);
+	assert.equal((await progress()).rows[1]?.done, false);
+	assert.deepEqual(
+		(
+			await actor.query(
+				"select workflow_id, version from playbook_completion where deal_id = $1 and todo_key = 'move_in'",
+				[deal],
+			)
+		).rows,
+		[{ workflow_id: lease, version: 2 }],
+	);
+}
 
 test("reviewed practice links preserve the vendor's source labels and reject incompatible merges", () =>
 	asPartner(async (actor) => {
@@ -844,6 +920,7 @@ test("town verification follows current property geography while reviewed closin
 		const original = id(54);
 		const survivor = id(55);
 		await actor.query(`
+			insert into role (slug, label) values ('listing_agent', 'Listing agent');
 			insert into market (id, name) values ('${market}', 'Example Closing Metro');
 			insert into market_city (market_id, city) values ('${market}', 'Example Closing Town');
 			insert into market_county (market_id, county_fips) values ('${market}', '01001');
@@ -1088,4 +1165,121 @@ test("a sealed lender term follows its named program through a vendor merge", ()
 			).rows,
 			[{ vendor_party_id: survivor, loan_program: "Example Program" }],
 		);
+	}));
+
+test("overrides keep their exact approved revision and proposal decisions settle the stable key", () =>
+	asPartner(async (actor) => {
+		const item = await createItem(actor, "rule_of_thumb");
+		const metric = `insert into knowledge_revision (item_id, title, measure, unit, amount)
+			values ($1, 'Example space', 'space_per_operatory', 'square_feet_per_operatory', 100)`;
+		const override = `insert into playbook_override (todo_key, deal_id, item_id, version, amount, reason)
+			values ('executed_comp', $1, $2, 1, $3, 'Example adjustment')`;
+		await actor.query(metric, [item]);
+		await assert.rejects(actor.query(override, [id(24), item, 125]), {
+			code: "23514",
+		});
+		await actor.query(
+			"insert into knowledge_revision_topic values ($1, 1, 'deal_follow_up')",
+			[item],
+		);
+		await actor.query(
+			"insert into knowledge_source (item_id, version, locator) values ($1, 1, 'Example Research')",
+			[item],
+		);
+		await decide(actor, item, 1, "draft", "proposed");
+		await decide(actor, item, 1, "proposed", "approved", CHECKED);
+		await assert.rejects(actor.query(override, [id(24), item, -10]), {
+			code: "23514",
+		});
+		await actor.query(override, [id(24), item, 125]);
+		await actor.query(metric, [item]);
+		await actor.query(
+			"insert into knowledge_revision_topic values ($1, 2, 'deal_follow_up')",
+			[item],
+		);
+		await actor.query(
+			"insert into knowledge_source (item_id, version, locator) values ($1, 2, 'Example Updated Research')",
+			[item],
+		);
+		await decide(actor, item, 2, "draft", "proposed");
+		await decide(actor, item, 2, "proposed", "approved", CHECKED);
+		assert.deepEqual(
+			(
+				await actor.query(
+					"select version, amount from playbook_override where item_id = $1",
+					[item],
+				)
+			).rows,
+			[{ version: 1, amount: "125" }],
+		);
+
+		const job = await as(JOE, "engine", "workflow_suggestions");
+		try {
+			const proposal = await job.query<{ id: string }>(
+				`insert into proposal (kind, evidence, proposed_by_job, deal_id, what, todo_key)
+				values ('workflow_step', 'Example phase', 'workflow_suggestions', $1, 'Example pending to-do', 'executed_comp')
+				returning id`,
+				[id(24)],
+			);
+			assert.ok(proposal.rows[0]);
+			await actor.query(
+				"update proposal set status = 'dismissed' where id = $1",
+				[proposal.rows[0].id],
+			);
+			assert.deepEqual(
+				(
+					await actor.query(
+						"select todo_key, settled from deal_todo_progress where deal_id = $1",
+						[id(24)],
+					)
+				).rows,
+				[{ todo_key: "executed_comp", settled: true }],
+			);
+			assert.equal(
+				(
+					await job.query("select from deal_todo_progress where deal_id = $1", [
+						id(24),
+					])
+				).rowCount,
+				0,
+			);
+		} finally {
+			await job.end();
+		}
+	}));
+
+test("a due deal requires market coverage at commit and can add its county in the same save", () =>
+	asPartner(async (actor) => {
+		const market = id(59);
+		const deal = id(60);
+		await actor.query(`
+			insert into market (id, name) values ('${market}', 'Example New Metro');
+			insert into deal (id, name, owner_user_id, market_id)
+			values ('${deal}', 'Example Active Search', '${JOE}', '${market}');
+		`);
+		const due =
+			"insert into deal_phase_change (deal_id, happened_at, phase) values ($1, '2000-01-01T12:00Z', 'site_selection')";
+		await actor.query("begin");
+		await actor.query(due, [deal]);
+		await assert.rejects(actor.query("commit"), { code: "23514" });
+		await actor.query("begin");
+		await actor.query(due, [deal]);
+		await actor.query(
+			"insert into market_county (market_id, county_fips) values ($1, '01001')",
+			[market],
+		);
+		await actor.query("commit");
+		await assert.rejects(
+			actor.query("delete from market_county where market_id = $1", [market]),
+			{ code: "23514" },
+		);
+		await actor.query("begin");
+		await actor.query("delete from market_county where market_id = $1", [
+			market,
+		]);
+		await actor.query(
+			"insert into market_county (market_id, county_fips) values ($1, '01003')",
+			[market],
+		);
+		await actor.query("commit");
 	}));

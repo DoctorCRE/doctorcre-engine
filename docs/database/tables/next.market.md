@@ -20,19 +20,20 @@
 
 ## Constraints
 
-| Name                              | Type        | Definition                                                                                                                           |
-| --------------------------------- | ----------- | ------------------------------------------------------------------------------------------------------------------------------------ |
-| market_changed_at_not_null        | n           | NOT NULL changed_at                                                                                                                  |
-| market_changed_by_a_user_or_a_job | CHECK       | CHECK (((num_nonnulls(changed_by_user_id, changed_by_job) = 1) AND ((changed_by_job IS NOT NULL) OR (changed_for_user_id IS NULL)))) |
-| market_changed_by_job_fkey        | FOREIGN KEY | FOREIGN KEY (changed_by_job) REFERENCES job(slug)                                                                                    |
-| market_changed_by_user_id_fkey    | FOREIGN KEY | FOREIGN KEY (changed_by_user_id) REFERENCES app_user(id)                                                                             |
-| market_changed_for_user_id_fkey   | FOREIGN KEY | FOREIGN KEY (changed_for_user_id) REFERENCES app_user(id)                                                                            |
-| market_created_at_not_null        | n           | NOT NULL created_at                                                                                                                  |
-| market_id_not_null                | n           | NOT NULL id                                                                                                                          |
-| market_name_check                 | CHECK       | CHECK ((name ~ '\S'::text))                                                                                                          |
-| market_name_key                   | UNIQUE      | UNIQUE (name)                                                                                                                        |
-| market_name_not_null              | n           | NOT NULL name                                                                                                                        |
-| market_pkey                       | PRIMARY KEY | PRIMARY KEY (id)                                                                                                                     |
+| Name                              | Type        | Definition                                                                                                                                                                    |
+| --------------------------------- | ----------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| check_county_mutation             | TRIGGER     | CREATE CONSTRAINT TRIGGER check_county_mutation AFTER UPDATE OF created_at ON next.market DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION check_county_mutation() |
+| market_changed_at_not_null        | n           | NOT NULL changed_at                                                                                                                                                           |
+| market_changed_by_a_user_or_a_job | CHECK       | CHECK (((num_nonnulls(changed_by_user_id, changed_by_job) = 1) AND ((changed_by_job IS NOT NULL) OR (changed_for_user_id IS NULL))))                                          |
+| market_changed_by_job_fkey        | FOREIGN KEY | FOREIGN KEY (changed_by_job) REFERENCES job(slug)                                                                                                                             |
+| market_changed_by_user_id_fkey    | FOREIGN KEY | FOREIGN KEY (changed_by_user_id) REFERENCES app_user(id)                                                                                                                      |
+| market_changed_for_user_id_fkey   | FOREIGN KEY | FOREIGN KEY (changed_for_user_id) REFERENCES app_user(id)                                                                                                                     |
+| market_created_at_not_null        | n           | NOT NULL created_at                                                                                                                                                           |
+| market_id_not_null                | n           | NOT NULL id                                                                                                                                                                   |
+| market_name_check                 | CHECK       | CHECK ((name ~ '\S'::text))                                                                                                                                                   |
+| market_name_key                   | UNIQUE      | UNIQUE (name)                                                                                                                                                                 |
+| market_name_not_null              | n           | NOT NULL name                                                                                                                                                                 |
+| market_pkey                       | PRIMARY KEY | PRIMARY KEY (id)                                                                                                                                                              |
 
 ## Indexes
 
@@ -43,10 +44,11 @@
 
 ## Triggers
 
-| Name          | Definition                                                                                                                     |
-| ------------- | ------------------------------------------------------------------------------------------------------------------------------ |
-| record_change | CREATE TRIGGER record_change AFTER INSERT OR DELETE OR UPDATE ON next.market FOR EACH ROW EXECUTE FUNCTION record_change('id') |
-| stamp_change  | CREATE TRIGGER stamp_change BEFORE INSERT OR UPDATE ON next.market FOR EACH ROW EXECUTE FUNCTION stamp_change()                |
+| Name                  | Definition                                                                                                                                                                    |
+| --------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| check_county_mutation | CREATE CONSTRAINT TRIGGER check_county_mutation AFTER UPDATE OF created_at ON next.market DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION check_county_mutation() |
+| record_change         | CREATE TRIGGER record_change AFTER INSERT OR DELETE OR UPDATE ON next.market FOR EACH ROW EXECUTE FUNCTION record_change('id')                                                |
+| stamp_change          | CREATE TRIGGER stamp_change BEFORE INSERT OR UPDATE ON next.market FOR EACH ROW EXECUTE FUNCTION stamp_change()                                                               |
 
 ---
 

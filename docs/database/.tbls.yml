@@ -89,6 +89,9 @@ viewpoints:
     desc: Workflow selectors, ordered placements, and stable to-do keys.
     distance: 0
     tables:
+      - next.deal_todo_progress
+      - next.playbook_completion
+      - next.playbook_override
       - next.playbook_step
       - next.todo
       - next.workflow

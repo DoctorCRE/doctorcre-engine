@@ -200,6 +200,7 @@ flowchart LR
 | [knowledge_topic](next.knowledge_topic.md) (`changed_for_user_id`)                              | [app_user](next.app_user.md) (`id`)                                             |
 | [knowledge_topic](next.knowledge_topic.md) (`changed_by_job`)                                   | [job](next.job.md) (`slug`)                                                     |
 | [party_role](next.party_role.md) (`practice_stage`)                                             | [practice_stage](next.practice_stage.md) (`slug`)                               |
+| [playbook_override](next.playbook_override.md) (`item_id`, `version`)                           | [knowledge_revision](next.knowledge_revision.md) (`item_id`, `version`)         |
 | [playbook_step](next.playbook_step.md) (`workflow_id`, `version`)                               | [knowledge_revision](next.knowledge_revision.md) (`item_id`, `version`)         |
 | [practice_stage](next.practice_stage.md) (`changed_by_user_id`)                                 | [app_user](next.app_user.md) (`id`)                                             |
 | [practice_stage](next.practice_stage.md) (`changed_for_user_id`)                                | [app_user](next.app_user.md) (`id`)                                             |
@@ -211,7 +212,7 @@ flowchart LR
 
 Numbers count foreign keys between the two areas.
 
-[Activity](viewpoint-activity.md) (1) · [Changes and preferences](viewpoint-changes-preferences.md) (1) · [Clients](viewpoint-clients.md) (1) · [Deals](viewpoint-deals.md) (3) · [Documents](viewpoint-documents.md) (1) · [Relationships](viewpoint-relationships.md) (2) · [Users and jobs](viewpoint-users-jobs.md) (23) · [Vendors and territories](viewpoint-vendors-territories.md) (3) · [Workflows](viewpoint-workflows.md) (4)
+[Activity](viewpoint-activity.md) (1) · [Changes and preferences](viewpoint-changes-preferences.md) (1) · [Clients](viewpoint-clients.md) (1) · [Deals](viewpoint-deals.md) (3) · [Documents](viewpoint-documents.md) (1) · [Relationships](viewpoint-relationships.md) (2) · [Users and jobs](viewpoint-users-jobs.md) (23) · [Vendors and territories](viewpoint-vendors-territories.md) (3) · [Workflows](viewpoint-workflows.md) (5)
 
 ## Tables
 

@@ -348,7 +348,8 @@ $$;
 alter table change enable row level security;
 create policy exclude_knowledge_change on change for select to engine using (
 	table_name not in ('knowledge_item', 'knowledge_revision', 'knowledge_source', 'knowledge_topic', 'knowledge_revision_topic',
-		'knowledge_scope', 'workflow', 'todo', 'playbook_step', 'property_market_city', 'deal_town_history', 'deal_town_history_agent')
+		'knowledge_scope', 'workflow', 'todo', 'playbook_step', 'property_market_city', 'deal_town_history', 'deal_town_history_agent',
+		'deal_todo_progress', 'playbook_completion', 'playbook_override')
 );
 
 alter table save_receipt add column knowledge_item_id uuid references knowledge_item;
@@ -372,7 +373,8 @@ create or replace view next_partner.change with (security_barrier = true) as
 	when c.table_name = 'home_update' then exists (
 		select from next_partner.home_update u where u.id = (c.record ->> 'id')::uuid)
 	else c.table_name not in ('knowledge_item', 'knowledge_revision', 'knowledge_source', 'knowledge_topic', 'knowledge_revision_topic',
-		'knowledge_scope', 'workflow', 'todo', 'playbook_step', 'property_market_city', 'deal_town_history', 'deal_town_history_agent') end;
+		'knowledge_scope', 'workflow', 'todo', 'playbook_step', 'property_market_city', 'deal_town_history', 'deal_town_history_agent',
+		'deal_todo_progress', 'playbook_completion', 'playbook_override') end;
 $$;
 
 do $$ begin
@@ -438,6 +440,46 @@ create table knowledge_scope (
 		client_party_id, deal_id, workflow_id, todo_key)
 );
 create index knowledge_scope_client on knowledge_scope (client_party_id) where client_party_id is not null;
+
+create table deal_todo_progress (
+	deal_id uuid not null references deal,
+	todo_key text not null references todo (key),
+	settled boolean not null default false,
+	skip_reason text check (skip_reason ~ '\S'),
+	completed_at timestamptz check (isfinite(completed_at)),
+	primary key (deal_id, todo_key)
+);
+
+create table playbook_completion (
+	id uuid primary key default gen_random_uuid(),
+	deal_id uuid not null,
+	workflow_id uuid not null,
+	version integer not null,
+	todo_key text not null,
+	completed_at timestamptz not null check (isfinite(completed_at)),
+	foreign key (deal_id, todo_key) references deal_todo_progress,
+	foreign key (workflow_id, version, todo_key) references playbook_step
+);
+
+create table playbook_override (
+	id uuid primary key default gen_random_uuid(),
+	todo_key text not null references todo (key),
+	client_party_id uuid,
+	client_role text generated always as ('client') stored,
+	deal_id uuid references deal,
+	item_id uuid not null,
+	version integer not null,
+	amount numeric not null,
+	upper_amount numeric,
+	reason text not null check (reason ~ '\S'),
+	ended_at timestamptz check (isfinite(ended_at)),
+	foreign key (item_id, version) references knowledge_revision,
+	foreign key (client_party_id, client_role) references party_role deferrable initially deferred,
+	check (num_nonnulls(client_party_id, deal_id) = 1)
+);
+create unique index playbook_override_one_live
+	on playbook_override (todo_key, client_party_id, deal_id, item_id, version) nulls not distinct where ended_at is null;
+create index playbook_override_client on playbook_override (client_party_id) where client_party_id is not null;
 
 alter table change add column coalesced_into jsonb
 	check (coalesced_into is null or (action = 'delete' and merge_of is not null));
@@ -770,6 +812,7 @@ begin
 		update party_role set practice_stage = old.practice_stage
 		where party_id = survivor and role = 'client' and practice_stage is null and old.practice_stage is not null;
 	end if;
+	perform merge_playbook_overrides(old.party_id, survivor);
 	if not exists (select from knowledge_scope where client_party_id = old.party_id) then
 		return case when tg_op = 'DELETE' then old else new end;
 	end if;
@@ -817,7 +860,8 @@ begin
 		'knowledge_source'::regclass, 'knowledge_topic'::regclass, 'knowledge_revision_topic'::regclass,
 		'practice_stage'::regclass, 'workflow'::regclass, 'todo'::regclass,
 		'playbook_step'::regclass, 'knowledge_scope'::regclass, 'property_market_city'::regclass,
-		'deal_town_history'::regclass, 'deal_town_history_agent'::regclass] loop
+		'deal_town_history'::regclass, 'deal_town_history_agent'::regclass, 'deal_todo_progress'::regclass,
+		'playbook_completion'::regclass, 'playbook_override'::regclass] loop
 		execute format('alter table %1$s
 			add changed_by_user_id uuid references app_user,
 			add changed_by_job text references job,
@@ -837,6 +881,17 @@ begin
 			create policy knowledge_owner on %1$s to %2$I using (true)', tbl, current_user);
 	end loop;
 end $$;
+
+create policy progress_partner on deal_todo_progress for select to engine, engine_reader using (knowledge_partner() is not null);
+create policy completion_partner on playbook_completion to engine, engine_reader using (knowledge_partner() is not null);
+create policy override_partner on playbook_override to engine, engine_reader using (
+	exists (select from knowledge_revision r where (r.item_id, r.version) = (playbook_override.item_id, playbook_override.version))
+);
+grant select on deal_todo_progress, playbook_completion, playbook_override to engine, engine_reader;
+grant insert (deal_id, workflow_id, version, todo_key) on playbook_completion to engine;
+grant insert (todo_key, client_party_id, deal_id, item_id, version, amount, upper_amount, reason)
+	on playbook_override to engine;
+grant update (ended_at) on playbook_override to engine;
 
 create policy property_town_partner on property_market_city to engine, engine_reader using (knowledge_partner() is not null);
 create policy closing_town_partner on deal_town_history for select to engine, engine_reader using (knowledge_partner() is not null);
@@ -993,6 +1048,8 @@ end;
 create function lock_county_markets(markets uuid[]) returns void language plpgsql as $$
 begin
 	perform from market where id = any(markets) order by id for no key update;
+	-- Advance the row version for concurrent snapshot transactions and defer the check on the market.
+	update market set created_at = created_at where id = any(markets);
 end $$;
 
 create function lock_knowledge_scope_markets(wanted_item uuid) returns void language sql
@@ -1041,54 +1098,50 @@ create function lock_county_mutation() returns trigger language plpgsql security
 declare
 	previous uuid;
 	following uuid;
+	previous_deal uuid;
+	following_deal uuid;
 begin
+	if tg_table_name = 'deal' then
+		perform from deal_open_name where deal_id = new.id for update;
+	end if;
 	if tg_table_name in ('market_county', 'market_city', 'deal') then
 		if tg_op <> 'INSERT' then previous := old.market_id; end if;
 		if tg_op <> 'DELETE' then following := new.market_id; end if;
 	else
-		if tg_op <> 'INSERT' then select market_id into previous from deal where id = old.deal_id; end if;
-		if tg_op <> 'DELETE' then select market_id into following from deal where id = new.deal_id; end if;
+		if tg_op <> 'INSERT' then previous_deal := old.deal_id; end if;
+		if tg_op <> 'DELETE' then following_deal := new.deal_id; end if;
+		perform from deal_open_name where deal_id in (previous_deal, following_deal) order by deal_id for update;
+		select market_id into previous from deal where id = previous_deal;
+		select market_id into following from deal where id = following_deal;
 	end if;
 	perform lock_county_markets(array[previous, following]);
 	return case when tg_op = 'DELETE' then old else new end;
 end $$;
 
 create function check_county_mutation() returns trigger language plpgsql security definer as $$
-declare
-	wanted_market uuid;
 begin
-	if tg_table_name = 'market_county' then
-		wanted_market := old.market_id;
-	elsif tg_table_name = 'deal' then
-		select market_id into wanted_market from deal where id = new.id;
-	else
-		select market_id into wanted_market from deal where id = case when tg_op = 'DELETE' then old.deal_id else new.deal_id end;
-	end if;
-	if wanted_market is not null and not exists (select from market_county where market_id = wanted_market)
-		and market_county_required(wanted_market) then
+	if not exists (select from market_county where market_id = new.id)
+		and market_county_required(new.id) then
 		raise exception 'A market with a due deal or live observation needs a county' using errcode = 'check_violation';
 	end if;
 	return null;
 end $$;
 
-create trigger lock_county_mutation before insert or update or delete on market_county
-	for each row execute function lock_county_mutation();
-create constraint trigger check_county_mutation after update or delete on market_county
+create constraint trigger check_county_mutation after update of created_at on market
 	deferrable initially deferred for each row execute function check_county_mutation();
+create trigger lock_county_mutation before update or delete on market_county
+	for each row execute function lock_county_mutation();
 create trigger lock_county_mutation before update of retired_on on market_city
+	for each row when (old.retired_on is distinct from new.retired_on) execute function lock_county_mutation();
+create trigger zz_lock_county_deal_insert after insert on deal
+	for each row when (new.market_id is not null) execute function lock_county_mutation();
+create trigger zz_lock_county_mutation after update of market_id, market_city on deal
+	for each row when ((old.market_id, old.market_city) is distinct from (new.market_id, new.market_city))
+	execute function lock_county_mutation();
+create trigger zz_lock_county_mutation after insert or update or delete on deal_phase_change
 	for each row execute function lock_county_mutation();
-create trigger lock_county_mutation before insert or update of market_id on deal
-	for each row execute function lock_county_mutation();
-create constraint trigger check_county_mutation after insert or update of market_id on deal
-	deferrable initially deferred for each row execute function check_county_mutation();
-create trigger lock_county_mutation before insert or update or delete on deal_phase_change
-	for each row execute function lock_county_mutation();
-create constraint trigger check_county_mutation after insert or update or delete on deal_phase_change
-	deferrable initially deferred for each row execute function check_county_mutation();
-create trigger lock_county_mutation before update of invoiced_on or delete on commission_payment
+create trigger zz_lock_county_mutation after update of invoiced_on or delete on commission_payment
 	for each row when (old.invoiced_on is not null) execute function lock_county_mutation();
-create constraint trigger check_county_mutation after update of invoiced_on or delete on commission_payment
-	deferrable initially deferred for each row when (old.invoiced_on is not null) execute function check_county_mutation();
 
 create function guard_deal_target_town() returns trigger language plpgsql security definer as $$
 begin
@@ -1097,7 +1150,7 @@ begin
 	end if;
 	return new;
 end $$;
-create trigger target_town_current before insert or update of market_id, market_city on deal
+create trigger zz_target_town_current after insert or update of market_id, market_city on deal
 	for each row execute function guard_deal_target_town();
 
 create function guard_property_town() returns trigger language plpgsql security definer as $$
@@ -1184,8 +1237,10 @@ create trigger merge_deal_town_agent after insert on merged_party
 
 create function merge_lender_term_program() returns trigger language plpgsql as $$
 declare
-	survivor uuid := merge_survivor(old.party_id);
+	survivor uuid;
 begin
+	if not pg_has_role((select relowner from pg_class where oid = tg_relid), 'USAGE') then return old; end if;
+	survivor := merge_survivor(old.party_id);
 	if survivor is not null and exists (select from vendor_loan_program
 		where party_id = survivor and loan_program = old.loan_program) then
 		update knowledge_revision set vendor_party_id = survivor
@@ -1195,6 +1250,147 @@ begin
 end $$;
 create trigger merge_lender_term_program before delete on vendor_loan_program
 	for each row execute function merge_lender_term_program();
+
+alter table proposal add column todo_key text references todo(key)
+	check (todo_key is null or kind = 'workflow_step');
+
+create function record_playbook_completion() returns trigger
+language plpgsql security definer as $$
+begin
+	perform from deal where id = new.deal_id for no key update;
+	perform from knowledge_item where id = new.workflow_id for share;
+	if knowledge_partner() is null or not exists (
+		select from workflow_steps_for_deal(new.deal_id) step join todo t on t.key = step.todo_key
+		where (step.workflow_id, step.version, step.todo_key) = (new.workflow_id, new.version, new.todo_key)
+		and t.completion_mode = 'partner_checked'
+	) then
+		raise exception 'Completion requires a current, applicable partner-checked to-do'
+			using errcode = 'check_violation';
+	end if;
+	new.completed_at := statement_timestamp();
+	insert into deal_todo_progress (deal_id, todo_key, completed_at)
+	values (new.deal_id, new.todo_key, new.completed_at)
+	on conflict (deal_id, todo_key) do update set completed_at = excluded.completed_at
+	where deal_todo_progress.completed_at is null;
+	if not found then
+		raise exception 'Reopen the to-do before recording a new completion'
+			using errcode = 'check_violation';
+	end if;
+	return new;
+end $$;
+create trigger record_playbook_completion before insert on playbook_completion
+	for each row execute function record_playbook_completion();
+
+create function complete_deal_todo(wanted_deal uuid, wanted_workflow uuid, wanted_version integer, wanted_todo text)
+returns playbook_completion language sql
+begin atomic
+	insert into playbook_completion (deal_id, workflow_id, version, todo_key)
+	values (wanted_deal, wanted_workflow, wanted_version, wanted_todo) returning *;
+end;
+
+create function reopen_deal_todo(wanted_deal uuid, wanted_todo text) returns void
+language plpgsql security definer as $$
+begin
+	if knowledge_partner() is null then
+		raise exception 'A direct partner must reopen the to-do' using errcode = 'check_violation';
+	end if;
+	perform from deal where id = wanted_deal for no key update;
+	update deal_todo_progress set completed_at = null
+	where (deal_id, todo_key) = (wanted_deal, wanted_todo) and completed_at is not null;
+end $$;
+
+create function write_deal_todo_skip(wanted_deal uuid, wanted_todo text, reason text) returns void
+language plpgsql security definer as $$
+begin
+	perform from deal where id = wanted_deal for no key update;
+	if knowledge_partner() is null or not exists (
+		select from workflow_steps_for_deal(wanted_deal) w where w.todo_key = wanted_todo
+	) then
+		raise exception 'A direct partner must skip an applicable to-do' using errcode = 'check_violation';
+	end if;
+	insert into deal_todo_progress (deal_id, todo_key, skip_reason)
+	values (wanted_deal, wanted_todo, reason)
+	on conflict (deal_id, todo_key) do update set skip_reason = excluded.skip_reason;
+end $$;
+
+create function settle_workflow_proposal() returns trigger
+language plpgsql security definer as $$
+begin
+	perform from deal where id = new.deal_id for no key update;
+	insert into deal_todo_progress (deal_id, todo_key, settled)
+	values (new.deal_id, new.todo_key, true)
+	on conflict (deal_id, todo_key) do update set settled = true where not deal_todo_progress.settled;
+	return null;
+end $$;
+create trigger settle_workflow_proposal after update of status on proposal
+	for each row when (old.status = 'pending' and new.status in ('accepted', 'dismissed') and new.todo_key is not null)
+	execute function settle_workflow_proposal();
+
+create function guard_playbook_override() returns trigger
+language plpgsql security definer as $$
+begin
+	if tg_op = 'UPDATE' and new.client_party_id = merge_survivor(old.client_party_id)
+		and (to_jsonb(new) - array['client_party_id', 'client_role']) =
+			(to_jsonb(old) - array['client_party_id', 'client_role']) then
+		return new;
+	end if;
+	if knowledge_partner() is null then
+		raise exception 'A direct partner must change the override' using errcode = 'check_violation';
+	end if;
+	if tg_op = 'UPDATE' then
+		if old.ended_at is not null or new.ended_at is null then
+			raise exception 'An override can only be ended' using errcode = 'check_violation';
+		end if;
+		new.ended_at := statement_timestamp();
+		return new;
+	end if;
+	if new.ended_at is not null or not exists (
+		select from current_knowledge_revision(new.item_id) r join knowledge_item i on i.id = r.item_id
+		where (i.private_to_user_id is null or i.private_to_user_id = knowledge_partner()) and r.version = new.version and r.measure is not null
+		and valid_knowledge_amounts(r.measure, new.amount, new.upper_amount, r.denominator)
+	) or not exists (select from todo where key = new.todo_key and completion_mode <> 'timing_only') then
+		raise exception 'An override must pin an approved quantitative revision and valid values'
+			using errcode = 'check_violation';
+	end if;
+	return new;
+end $$;
+create trigger guard_playbook_override before insert or update on playbook_override
+	for each row execute function guard_playbook_override();
+
+create function merge_playbook_overrides(duplicate uuid, survivor uuid) returns void
+language plpgsql as $$
+declare
+	link record;
+begin
+	perform from playbook_override where client_party_id in (duplicate, survivor) order by id for update;
+	for link in
+		select d.id as discarded, s.id as retained,
+			(d.amount, d.upper_amount, d.reason) is distinct from (s.amount, s.upper_amount, s.reason) as conflict
+		from playbook_override d join playbook_override s using (todo_key, item_id, version)
+		where d.client_party_id = duplicate and s.client_party_id = survivor
+			and d.ended_at is null and s.ended_at is null
+	loop
+		if link.conflict then
+			raise exception 'Settle the different client override values before merging' using errcode = 'check_violation';
+		end if;
+		delete from playbook_override where id = link.discarded;
+		update change set coalesced_into = jsonb_build_object('id', link.retained)
+		where table_name = 'playbook_override' and action = 'delete' and merge_of = duplicate
+			and record = jsonb_build_object('id', link.discarded);
+	end loop;
+	update playbook_override set client_party_id = survivor where client_party_id = duplicate;
+end $$;
+
+create function workflow_todo_suppressed(wanted_deal uuid, wanted_todo text) returns boolean
+language sql stable security definer
+begin atomic
+	select exists (
+		select from deal_todo_progress p
+		where (p.deal_id, p.todo_key) = (wanted_deal, wanted_todo)
+			and (p.settled or p.skip_reason is not null or p.completed_at is not null)
+			and exists (select from workflow_steps_for_deal(wanted_deal) s where s.todo_key = wanted_todo)
+	);
+end;
 
 create function seed_knowledge_workflows() returns void
 language plpgsql as $$
@@ -1261,13 +1457,16 @@ begin
 		'current_and_future_observation_markets(uuid)'::regprocedure, 'market_county_required(uuid)'::regprocedure,
 		'check_observation_counties(uuid)'::regprocedure, 'lock_county_mutation()'::regprocedure,
 		'check_county_mutation()'::regprocedure,
+		'record_playbook_completion()'::regprocedure, 'complete_deal_todo(uuid,uuid,integer,text)'::regprocedure,
+		'reopen_deal_todo(uuid,text)'::regprocedure, 'write_deal_todo_skip(uuid,text,text)'::regprocedure,
+		'settle_workflow_proposal()'::regprocedure, 'guard_playbook_override()'::regprocedure,
+		'merge_playbook_overrides(uuid,uuid)'::regprocedure, 'workflow_todo_suppressed(uuid,text)'::regprocedure,
 		'workflow_steps_for_deal(uuid)'::regprocedure] loop
 		execute format('alter function %s set search_path = pg_catalog, %I, pg_temp', routine, current_schema());
 		execute format('revoke execute on function %s from public', routine);
 	end loop;
 	perform set_config('engine.user_id', '', true);
 	perform set_config('engine.job', 'old_system', true);
-	insert into role (slug, label) values ('listing_agent', 'Listing agent') on conflict do nothing;
 	insert into knowledge_topic (slug, label) values ('deal_workflow', 'Deal workflow'), ('deal_follow_up', 'Deal follow-up'),
 		('email_reply', 'Email reply'), ('email_filing', 'Email filing');
 	insert into todo (key, completion_mode)
@@ -1286,13 +1485,12 @@ grant execute on function property_town_current(property_market_city), market_to
 	to engine, engine_reader;
 grant execute on function decide_knowledge_revision(uuid,integer,text,text,date,date) to engine;
 grant execute on function review_vendor_practice_type(uuid,text,text,text) to engine;
+grant execute on function complete_deal_todo(uuid,uuid,integer,text), reopen_deal_todo(uuid,text),
+	write_deal_todo_skip(uuid,text,text), workflow_todo_suppressed(uuid,text) to engine;
 grant execute on function workflow_steps_for_deal(uuid) to engine, engine_reader;
 
 alter table typical_length add foreign key (todo) references todo(key);
 alter table deal_plan_date add foreign key (todo) references todo(key) deferrable initially deferred;
-alter table proposal add column todo_key text references todo(key)
-	check (todo_key is null or kind = 'workflow_step');
-
 select seed_knowledge_workflows();
 
 commit;
