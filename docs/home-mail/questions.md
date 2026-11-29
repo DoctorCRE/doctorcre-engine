@@ -60,6 +60,26 @@ Should an edited item keep its tick or clear it, and should a repeat copy the it
 
 Should reading clear an unanswered ask from Home or keep it there until Reply or Make it my step, and should notices cover only explicit partner assignments or automated assignments as well given the added Inbox traffic (recommend keep unresolved asks on Home and notify for explicit partner assignments only)? [HM20–HM21](flows.md#asks-and-assignments)
 
-## Q16 Did this send placement
+## Q16 Superseded on November 29, 2026
 
-Should **Did this send?** move the conversation to Inbox or keep it in In motion and waiting? I recommend Inbox because the mailbox owner has a decision to make. [HM10](flows.md#outlook-delivery)
+Joe replaced manual send confirmation with routine mailbox intake at about 4:30 PM Central.
+
+> wait so youre asking if i should confirm something sent every time you send something? hell no, just look for yourself during the routine intake scans and update that way
+>
+> that way instead of asking me if it sent you can just place a green checkmark when its confirmed. before its confirmed it can have an orange clock representing 'pending'
+>
+> a red x could show if the email failed to send
+
+[HM10](flows.md#outlook-delivery)
+
+## Q17 Exact send evidence
+
+Decided by the coordinator on November 29, 2026. Before enabling each route, prove one durable attempt-to-item binding survives a crash at Send and is readable by routine intake. Reconcile whichever arrives first, the bound send record or the Sent capture. Recovery can use a capture already stored before the crash. An unresolved attempt stays Pending. [HM10](flows.md#outlook-delivery)
+
+## Q18 Late or missing outcomes
+
+Decided by the coordinator on November 29, 2026. Failed and **Send again** require proof that Outlook never submitted the exact attempt, including after the fence. Later delivery reports are separate evidence. Missing or ambiguous evidence leaves the attempt Pending regardless of elapsed time. [HM10](flows.md#outlook-delivery)
+
+## Q19 Doc sends with separate recipient copies
+
+Decided by the coordinator on November 29, 2026. Keep Doc's approval and one copy per recipient. Apply the same three outcomes and marks to each copy on the card and when filed. **Retry** applies only to the exact copy with proof of non-submission. [Doc send](../screens/doc.md#approve-and-send) · [T3-20 handoff](slices.md#slice-t3-20--stop-a-stale-reply-before-approval-and-send)
