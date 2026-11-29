@@ -194,7 +194,7 @@ export async function readDocFiling(
 			: "no_pending_review";
 	const existing = reviews.length
 		? undefined
-		: await findHomeEmailReviewItem(db, userId, activityId, true);
+		: await findHomeEmailReviewItem(db, userId, activityId);
 	const record: MailSource = {
 		...mailSource(activityId, message.subject, existing),
 		...(!reviews.length && {

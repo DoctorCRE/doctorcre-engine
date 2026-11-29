@@ -1906,7 +1906,7 @@ Some copied steps lack a verified origin, and some completed steps lack a known 
 
 ### Mail priorities
 
-The redesigned Home does not call this read. The Doc mail lookup still uses it.
+The redesigned Home does not call this read. Doc's mail lookup uses the same eligibility and ranking, with one row per exact review email and a ten-row limit. Each Doc row requires mailbox membership and links to the proposal or draft for that email, even when another message leads the Home conversation.
 
 `GET /api/engine/home/mail-priorities` uses the same Home switch, signed-in partner and read-only database role. It takes no query parameters. It ranks pending inbound email filing, possible deals, next steps, phase moves and reply drafts that appear on Home. A snoozed card stays off the list until it returns to the inbox.
 

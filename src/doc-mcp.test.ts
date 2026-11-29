@@ -1561,6 +1561,95 @@ test("reply preparation can distinguish two messages in a thread without foreign
 	assert.equal(clarification.proposal, null);
 	assert.ok(!JSON.stringify(message).includes(privateId));
 });
+test("Doc can review either email when the newer filing leads the Home group", async (t) => {
+	const [earlier, later, privateId, earlierReview, laterReview, privateReview] =
+		Array.from({ length: 6 }, randomUUID);
+	const messages = `'${earlier}', '${later}', '${privateId}'`;
+	const subject = "Example tour time";
+	const body = "What time works for a tour next week?";
+	const href = `/inbox/card/${encodeURIComponent(`suggestion:${earlierReview}`)}`;
+	t.after(() =>
+		db.query(`begin; set local engine.job = 'old_system';
+			delete from proposal where activity_id in (${messages});
+			delete from email_recipient where activity_id in (${messages});
+			delete from email_mailbox where activity_id in (${messages});
+			delete from activity_about where activity_id in (${messages});
+			delete from email where activity_id in (${messages});
+			delete from activity where id in (${messages});
+			commit;`),
+	);
+	await db.query(`begin; set local engine.job = 'old_system';
+		insert into activity (id, kind, happened_at) values
+			('${earlier}', 'email', '2026-11-28T15:10Z'),
+			('${later}', 'email', '2026-11-28T16:20Z'),
+			('${privateId}', 'email', '2026-11-28T17:00Z');
+		insert into email (activity_id, message_id, conversation_id, sender, sender_name, subject, body)
+			values ('${earlier}', 'time@example.test', '${earlier}', 'host@example.test', 'Example Host', '${subject}', '${body}'),
+			('${later}', 'entrance@example.test', '${earlier}', 'host@example.test', 'Example Host', 'Example tour entrance', 'The north entrance will be open.'),
+			('${privateId}', 'other@example.test', '${earlier}', 'host@example.test', 'Example Host', 'Private tour note', 'Private body.');
+		insert into email_mailbox (activity_id, user_id) values
+			('${earlier}', '${owner}'), ('${later}', '${owner}'), ('${privateId}', '${other}');
+		insert into activity_about (activity_id, party_id) values
+			('${earlier}', '${client}'), ('${later}', '${client}'), ('${privateId}', '${other}');
+		insert into email_recipient (activity_id, position, address, kind) values ('${earlier}', 0, 'recipient@example.test', 'to');
+		set local engine.job = 'mail_capture';
+		insert into proposal (id, kind, activity_id, activity_kind, deal_id, evidence, proposed_by_job, created_at)
+			values ('${earlierReview}', 'file_to_deal', '${earlier}', 'email', '${deal}', '${body}', 'mail_capture', '2026-11-28T16:30Z'),
+			('${laterReview}', 'file_to_deal', '${later}', 'email', '${deal}', 'The north entrance will be open.', 'mail_capture', '2026-11-28T16:35Z'),
+			('${privateReview}', 'file_to_deal', '${privateId}', 'email', '${deal}', 'Private body.', 'mail_capture', '2026-11-28T17:05Z');
+		commit;`);
+	const { credential } = await issue(owner);
+	const request = send(credential, await claim(owner));
+	await t.test(
+		"priorities rank each review email and link to its own proposal",
+		async () => {
+			const priorities = await tool(request, "mail_priorities", {});
+			assert.deepEqual(
+				priorities.map(({ ref }: { ref: { id: string } }) => ref.id),
+				[mail, earlier, later],
+			);
+			assert.deepEqual(priorities[1], {
+				ref: { kind: "email", id: earlier },
+				source: `email:${earlier}`,
+				label: subject,
+				href,
+				sender: "Example Host",
+				subject,
+				happened_at: "2026-11-28T15:10:00.000Z",
+				suggestion: "File email to Example Cedar Lease",
+				due_on: null,
+			});
+		},
+	);
+	await t.test("the earlier email reads through its exact review", async () => {
+		assert.deepEqual(
+			await tool(request, "read_mail", { activity_id: earlier }),
+			{
+				ref: { kind: "email", id: earlier },
+				source: `email:${earlier}`,
+				label: subject,
+				href,
+				sender: "Example Host",
+				subject,
+				happened_at: "2026-11-28T15:10:00.000Z",
+				deal_id: null,
+				body,
+				other_messages: [
+					{
+						activity_id: later,
+						sender_name: "Example Host",
+						happened_at: "2026-11-28T16:20:00.000Z",
+					},
+				],
+			},
+		);
+		assert.equal(
+			await tool(request, "read_mail", { activity_id: privateId }),
+			null,
+		);
+	});
+});
+
 test("filing resolves the exact pending review and previews the selected open deal", async (t) => {
 	const [activity, noReview, pending, sameEmail, foreign, settled, fallback] =
 		Array.from({ length: 7 }, randomUUID);

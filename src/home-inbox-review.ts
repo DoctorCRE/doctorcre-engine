@@ -366,14 +366,11 @@ export async function readProposal(
 	};
 }
 
-function suggestionRows(
+function visibleSuggestions(
 	userId: string,
-	forMail: boolean,
-	dashboard: boolean,
-	mailGroups?: RawBuilder<unknown>,
+	mailGroups: RawBuilder<unknown> | undefined,
 ) {
 	return sql`
-		with visible as (
 			select p.id, p.kind, p.status, a.id as activity_id,
 				case when lead_email.activity_id is not null then 'email' else coalesce(a.kind, p.activity_kind) end as activity_kind,
 				p.created_at as activity_at, p.due_on,
@@ -457,7 +454,12 @@ function suggestionRows(
 					where pe.address = candidate.source_row->>'address'
 					having count(*) = 1 and bool_or(u.is_account_partner)
 				))
-		), grouped as (
+	`;
+}
+
+function suggestionRows(dashboard: boolean) {
+	return sql`
+		with grouped as (
 			select visible.*,
 				first_value(group_activity_id) over latest_source as latest_activity_id,
 				row_number() over same_source as position,
@@ -465,9 +467,9 @@ function suggestionRows(
 				array_agg(id) over all_members as member_ids,
 				array_agg(id) filter (where status = 'pending' and kind <> 'email_lead') over all_members as pending_member_ids,
 				md5(string_agg(id::text, ':') filter (where status = 'pending') over all_members) as source_version,
-				jsonb_agg(${forMail ? sql`reference || jsonb_build_object('suggestion_title', suggestion_title, 'due_on', due_on)` : sql`reference`})
+				jsonb_agg(reference)
 					filter (where status = 'pending' and decision_position = 1 ${dashboard ? sql`and kind <> 'email_lead'` : sql``}) over all_members as suggestions
-			from visible
+			from visible_suggestions visible
 			window source_group as (partition by activity_kind, source_key), latest_source as (source_group order by (status = 'pending') desc, group_source_at desc, group_activity_id desc),
 			same_source as (source_group order by (status = 'pending') desc, (kind = 'email_lead'), activity_at desc, id),
 			all_members as (same_source rows between unbounded preceding and unbounded following)
@@ -479,12 +481,10 @@ function suggestionRows(
 function homeReviewGroups(
 	userId: string,
 	{
-		forMail = false,
 		dashboard = false,
 		emailActivityIds,
 		draftId,
 	}: {
-		forMail?: boolean;
 		dashboard?: boolean;
 		emailActivityIds?: string[] | undefined;
 		draftId?: string | undefined;
@@ -495,7 +495,8 @@ function homeReviewGroups(
 		sql`select ${mailGroup} from email e where e.activity_id = any(${emailActivityIds}::uuid[])`;
 	return sql`
 		with draft_groups as (${draftRows(userId, mailGroups, draftId)}),
-		suggestion_groups as (${suggestionRows(userId, forMail, dashboard, mailGroups)}),
+		visible_suggestions as (${visibleSuggestions(userId, mailGroups)}),
+		suggestion_groups as (${suggestionRows(dashboard)}),
 		draft_cards as (
 			select d.*, greatest(d.draft_change_id, s.suggestion_change_id) as source_change_id,
 				s.suggestions, s.member_ids, s.pending_member_ids, s.due_on, coalesce(s.late_target, false) as late_target
@@ -518,23 +519,22 @@ export async function findHomeEmailReviewItem(
 	db: Transaction<DB>,
 	userId: string,
 	activityId: string,
-	exactOnly = false,
 ) {
-	const member = sql`jsonb_build_array(jsonb_build_object('activity_id', ${activityId}::uuid))`;
 	const {
 		rows: [review],
 	} = await sql<{ item_id: string }>`
-		${homeReviewGroups(userId)}, exact_reviews as (
-			select 'reply_draft:' || id as item_id, email_activity_id = ${activityId}::uuid as exact, 0 as position
+		${homeReviewGroups(userId, { emailActivityIds: [activityId] })}, exact_reviews as (
+			select 'reply_draft:' || id as item_id, 0 as position, null::timestamptz as proposed_at
 			from draft_cards
-			where email_activity_id = ${activityId}::uuid or suggestions @> ${member}
+			where email_activity_id = ${activityId}::uuid
 			union all
-			select 'suggestion:' || id, activity_id = ${activityId}::uuid, 1
-			from suggestion_cards
-			where activity_kind = 'email' and (activity_id = ${activityId}::uuid or suggestions @> ${member})
+			select 'suggestion:' || id, 1, activity_at
+			from visible_suggestions
+			where activity_id = ${activityId}::uuid and activity_kind = 'email'
+				and status = 'pending' and kind <> 'email_lead'
 		)
-		select item_id from exact_reviews where exact or not ${exactOnly}
-		order by exact desc nulls last, position, item_id limit 1
+		select item_id from exact_reviews
+		order by position, proposed_at desc, item_id limit 1
 	`.execute(db);
 	return review?.item_id;
 }
@@ -1154,24 +1154,30 @@ export async function readHomeMailPriorities(
 		"reply_draft",
 	);
 	const { rows } = await sql<MailPriority>`
-		${homeReviewGroups(userId, { forMail: true })}, marked_drafts as (${drafts}),
+		${homeReviewGroups(userId)}, marked_drafts as (${drafts}),
 		cards as (
-			select case when draft.id is not null then 'reply_draft:' || draft.id
-					else 'suggestion:' || card.id end as item_id,
+			select coalesce('reply_draft:' || review_draft.id,
+					'suggestion:' || ${requireMailbox ? sql`ref.id` : sql`card.id`}) as item_id,
 				coalesce(draft.source_change_id, standalone.source_change_id) as source_change_id,
 				case when draft.id is not null then draft.mark_version else standalone.mark_version end as mark_version,
 				coalesce(draft.email_activity_id, card.latest_activity_id) as title_activity_id,
-				case when draft.id is null then ref.id end as proposal_id, draft.id as reply_draft_id,
-				case when draft.id is not null then 'reply_draft' else ref.kind end as kind,
-				ref.activity_id, coalesce(draft.email_activity_id, ref.activity_id) as review_activity_id,
+				case when review_draft.id is null then ref.id end as proposal_id,
+				review_draft.id as reply_draft_id,
+				case when review_draft.id is not null then 'reply_draft' else ref.kind end as kind,
+				ref.activity_id, coalesce(review_draft.email_activity_id, ref.activity_id) as review_activity_id,
 				ref.due_on,
-				case when draft.id is not null then 'Review reply draft' else ref.suggestion_title end as suggestion
+				case when review_draft.id is not null then 'Review reply draft' else ref.suggestion_title end as suggestion
 			from suggestion_groups card
+			join visible_suggestions ref using (activity_kind, source_key)
 			left join marked_drafts draft on draft.mail_group = card.mail_group and draft.status = 'pending'
 			left join (${suggestions}) standalone on standalone.id = card.id
-			cross join lateral jsonb_to_recordset(card.suggestions)
-				ref(id uuid, kind text, activity_id uuid, due_on date, suggestion_title text)
+			left join lateral (
+				select draft.id, draft.email_activity_id
+				${requireMailbox ? sql`where draft.email_activity_id = ref.activity_id` : sql``}
+			) review_draft on true
 			where card.activity_kind = 'email'
+				and ref.status = 'pending'
+				${requireMailbox ? sql`` : sql`and ref.decision_position = 1`}
 				and case when draft.id is not null then draft.snoozed_until is null
 					else standalone.snoozed_until is null end
 				and ref.kind in ('next_step', 'file_to_deal', 'possible_new_deal', 'phase_move')
@@ -1185,7 +1191,11 @@ export async function readHomeMailPriorities(
 				${senderLabel("title_email")} as sender,
 				coalesce(nullif(btrim(title_email.subject), ''), 'No subject') as subject,
 				row_number() over (
-					partition by e.conversation_id, case when e.conversation_id is null then e.activity_id end
+					partition by ${
+						requireMailbox
+							? sql`cards.review_activity_id`
+							: sql`e.conversation_id, case when e.conversation_id is null then e.activity_id end`
+					}
 					order by cards.due_on nulls last, a.happened_at, coalesce(cards.proposal_id, cards.reply_draft_id)
 				) as position
 			from cards
