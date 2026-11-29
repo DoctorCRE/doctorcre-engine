@@ -7,6 +7,12 @@ import { copyTest, readSchema } from "../test-copy.ts";
 const { db, setup, cleanup } = copyTest();
 before(async () => {
 	await setup();
+	// The earlier releases predate the practice type list.
+	await db.query(`
+		alter table next.client_vertical drop constraint client_vertical_listed_type;
+		drop function next.copied_practice_type(text);
+		drop table next.practice_type;
+	`);
 	const migration = await readSchema("add-doc-model-choice.sql");
 	await db.query(migration);
 	await db.query(migration);
@@ -115,6 +121,10 @@ async function approveModelChoiceFixture() {
 	await db.query(approval);
 	await db.query(approval);
 	await db.query("set local search_path = pg_catalog");
+}
+
+async function installInTransaction(name: string) {
+	await db.query((await readSchema(name)).replace(/^begin;$|^commit;$/gm, ""));
 }
 
 test("the model choice migration can run twice and leaves the successor proposed", async () => {
@@ -340,14 +350,12 @@ test("a partner approval and a complete release are required to replace the acti
 test("Doc approvals extend the Doc preferences catalog with Joe's approval", () =>
 	inCatalog(async () => {
 		await approveModelChoiceFixture();
-		const install = async (name: string) =>
-			db.query((await readSchema(name)).replace(/^begin;\n|\ncommit;\n$/g, ""));
-		await install("add-doc-preferences.sql");
+		await installInTransaction("add-doc-preferences.sql");
 		await db.query("set local engine.job = ''");
 		await db.query(await readSchema("approve-doc-preferences.sql"));
 
-		await install("add-doc-approval.sql");
-		await install("add-doc-approval.sql");
+		await installInTransaction("add-doc-approval.sql");
+		await installInTransaction("add-doc-approval.sql");
 		const approval = await readSchema("approve-doc-approval.sql");
 		await db.query("savepoint publisher_approval");
 		await assert.rejects(db.query(approval), {
@@ -366,4 +374,64 @@ test("Doc approvals extend the Doc preferences catalog with Joe's approval", () 
 			where r.reason = 'Doc approval requests and grants (S3).' and r.status = 'approved'
 		`);
 		assert.deepEqual(rows, [{ slug: "joe" }]);
+	}));
+
+test("practice types fold old values and publish their catalog only after approval", () =>
+	inCatalog(async () => {
+		await approveModelChoiceFixture();
+		await installInTransaction("add-doc-preferences.sql");
+		await db.query("set local engine.job = ''");
+		await db.query(await readSchema("approve-doc-preferences.sql"));
+		await installInTransaction("add-doc-approval.sql");
+		await db.query("set local engine.job = ''");
+		await db.query(await readSchema("approve-doc-approval.sql"));
+		const dental = "eeeeeeee-0000-4000-8000-000000000002";
+		const unset = "eeeeeeee-0000-4000-8000-000000000003";
+		await db.query(`
+			set local search_path = next, pg_temp;
+			set local engine.job = 'old_system';
+			insert into role (slug, label) values ('client', 'Client');
+			insert into party (id, kind, name) values
+				('${dental}', 'company', 'Example Dental Office'),
+				('${unset}', 'company', 'Example Unclassified Office');
+			insert into party_role (party_id, role) values ('${dental}', 'client'), ('${unset}', 'client');
+			insert into client_vertical (party_id, vertical, subtype) values
+				('${dental}', 'dEnTiStRy', 'Example subtype'),
+				('${unset}', 'Example unlisted type', 'Example subtype');
+		`);
+		await installInTransaction("add-client-practice-types.sql");
+		assert.deepEqual(
+			(
+				await db.query(
+					"select party_id, vertical, subtype from next.client_vertical",
+				)
+			).rows,
+			[{ party_id: dental, vertical: "Dental", subtype: "Example subtype" }],
+		);
+		const releaseState = () =>
+			db.query(`
+				select l.active, r.status, u.slug as decided_by
+				from next.ontology_release l
+				cross join next.ontology_revision r
+				left join next.app_user u on r.decided_by_user_id = u.id
+				where l.key = 'client-practice-types-1' and r.key = 'practice_type'
+			`);
+		assert.deepEqual((await releaseState()).rows, [
+			{ active: false, status: "proposed", decided_by: null },
+		]);
+		const approval = await readSchema("approve-client-practice-types.sql");
+		await db.query("savepoint publisher_approval");
+		await assert.rejects(db.query(approval), {
+			code: "23514",
+			message: "A signed-in partner decides ontology proposals",
+		});
+		await db.query("rollback to savepoint publisher_approval");
+		await db.query("set local engine.job = ''");
+		await db.query(approval);
+		await db.query(approval);
+		assert.deepEqual((await releaseState()).rows, [
+			{ active: true, status: "approved", decided_by: "joe" },
+		]);
+		await db.query("set local search_path = pg_catalog");
+		await assertActiveCoverage();
 	}));

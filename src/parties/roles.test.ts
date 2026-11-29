@@ -91,6 +91,15 @@ test("a client needs how they were found when the record has none, and known cho
 	});
 	assert.equal(unknown, 400);
 	assert.deepEqual(named.fields, ["client_type"]);
+	const [invalidPractice, practiceRefusal] = await add({
+		how_found: "referral",
+		vertical: "Example unlisted type",
+	});
+	assert.equal(invalidPractice, 400);
+	assert.partialDeepStrictEqual(practiceRefusal, {
+		error: "invalid_field_value",
+		fields: ["vertical"],
+	});
 	const [subtypeOnly, subtypeRefusal] = await add({
 		how_found: "referral",
 		client_type: "spa",
@@ -159,6 +168,15 @@ test("a client edit changes what the partner saw and refuses what changed since"
 			practice,
 		]);
 	const before = (await written()).rows;
+	const [unknownPractice, practiceRefusal] = await edit({
+		vertical: { from: "Dental", to: "Dentistry" },
+	});
+	assert.equal(unknownPractice, 400);
+	assert.partialDeepStrictEqual(practiceRefusal, {
+		error: "invalid_field_value",
+		fields: ["vertical"],
+	});
+	assert.deepEqual((await written()).rows, before);
 	assert.deepEqual(
 		await practiceType({ vertical: { from: "Dental", to: " Dental " } }),
 		["Dental", "Pediatric"],

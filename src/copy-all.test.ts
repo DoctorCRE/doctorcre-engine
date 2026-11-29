@@ -112,10 +112,10 @@ update public.party set npi = '9000000015' where id = '${id(10)}';
 insert into public.client_type (slug, label) values ('national_account', 'Example account');
 insert into public.client_status (slug, label) values ('active_deal', 'Example active deal');
 insert into public.client (id, party_id, status, client_type, acquisition_source, owner_id, created_by, updated_by, created_at, updated_at, vertical, subtype) values
- ('${id(20)}', '${id(10)}', 'active_deal', null, 'Example referral', '${id(2)}', '${id(1)}', '${id(1)}', '2024-01-01', '2024-02-01', E'\t Example practice \n', ' Example subtype '),
+ ('${id(20)}', '${id(10)}', 'active_deal', null, 'Example referral', '${id(2)}', '${id(1)}', '${id(1)}', '2024-01-01', '2024-02-01', E'\t dEnTiStRy \n', ' Example subtype '),
  ('${id(23)}', '${id(16)}', 'active_deal', 'national_account', 'Example referral', null, '${id(1)}', '${id(1)}', '2024-01-06', '2024-02-06', null, null);
 insert into public.client (id, party_id, created_by, updated_by, merged_into, vertical)
- values ('${id(25)}', '${id(10)}', '${id(1)}', '${id(1)}', '${id(20)}', 'Example practice');
+ values ('${id(25)}', '${id(10)}', '${id(1)}', '${id(1)}', '${id(20)}', 'Dental');
 insert into public.record_flag (id, subject_type, subject_id, kind, value, source, observed_at, expires_on, created_by) values
  ('${id(150)}', 'client', '${id(25)}', 'research_note', '{"found":true,"finding":"Example finding","evidence":{"pages":[1,2]}}',
   'https://example.test/research', '2025-01-06', '2027-01-06', '${id(1)}'),
@@ -508,7 +508,7 @@ test("client research keeps named facts and follows the surviving client with it
 		[
 			{
 				party_id: id(10),
-				vertical: "Example practice",
+				vertical: "Dental",
 				subtype: "Example subtype",
 				created_at: "2024-01-01",
 				changed_at: "2024-02-01",
@@ -601,7 +601,7 @@ test("conflicting practice types wait without replacing a copied value", async (
 	await db.query("begin");
 	try {
 		await db.query(
-			`update public.client set vertical = 'Example conflicting practice' where id = '${id(25)}'`,
+			`update public.client set vertical = 'Optometry' where id = '${id(25)}'`,
 		);
 		const result = await db.query(await readSchema("copy-client-research.sql"));
 		assert.ok(Array.isArray(result));
@@ -617,7 +617,7 @@ test("conflicting practice types wait without replacing a copied value", async (
 			],
 		);
 		assert.deepEqual(await rows("select vertical from client_vertical"), [
-			{ vertical: "Example practice" },
+			{ vertical: "Dental" },
 		]);
 	} finally {
 		await db.query("rollback");
@@ -643,7 +643,7 @@ test("conflicting source subtypes are listed while the shared practice type copi
 		);
 		assert.deepEqual(
 			await rows("select vertical, subtype from client_vertical"),
-			[{ vertical: "Example practice", subtype: null }],
+			[{ vertical: "Dental", subtype: null }],
 		);
 	} finally {
 		await db.query("rollback");

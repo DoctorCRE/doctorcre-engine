@@ -475,9 +475,13 @@ const nextClients = (db: Transaction<NextDB>) =>
 		)
 		.leftJoin("role as account_type", "account_type.slug", "account.role")
 		.leftJoin("client_vertical as v", "v.party_id", "client.party_id")
+		.leftJoin("practice_type as pt", "pt.label", "v.vertical")
 		.leftJoin("party as owner", "owner.id", "client.owner_user_id");
 
 type NextClients = ReturnType<typeof nextClients>;
+const practiceTypeTile = sql<
+	string | null
+>`case when pt.healthcare is false then 'Other' else pt.label end`;
 
 const nextClientRows = (
 	db: Transaction<NextDB>,
@@ -562,10 +566,10 @@ function matchingNextClients(
 	if (pipeline !== "any")
 		clients = clients.where(nextPipeline, "is", PIPELINE[pipeline]);
 	const { practice_type, national_account } = query;
-	if (practice_type === "") clients = clients.where("v.vertical", "is", null);
+	if (practice_type === "") clients = clients.where("pt.label", "is", null);
 	else if (practice_type !== undefined)
 		clients = clients.where(
-			sql`lower(v.vertical)`,
+			sql`lower(${practiceTypeTile})`,
 			"=",
 			practice_type.toLowerCase(),
 		);
@@ -601,18 +605,13 @@ const tile = ({ total, open_deal, past_client }: Mix) => ({
 	no_deal_yet: total - open_deal - past_client,
 });
 
-// Practice types are free text, so spellings that differ only in case share a tile.
 async function readTiles(db: Transaction<NextDB>, clients: NextClients) {
 	const types = await clients
-		.select([
-			sql<string | null>`mode() within group (order by v.vertical)`.as(
-				"practice_type",
-			),
-			...mix,
-		])
-		.groupBy(sql`lower(v.vertical)`)
+		.select([practiceTypeTile.as("practice_type"), ...mix])
+		.groupBy(practiceTypeTile)
+		.orderBy(sql`(${practiceTypeTile} = 'Other') asc nulls first`)
 		.orderBy("total", "desc")
-		.orderBy(sql`lower(v.vertical)`)
+		.orderBy(sql`lower(${practiceTypeTile})`)
 		.execute();
 	const accounts = await clients
 		.innerJoin(
@@ -640,6 +639,16 @@ async function readTiles(db: Transaction<NextDB>, clients: NextClients) {
 			practice_type === null ? [] : [{ practice_type, ...tile(counts) }],
 		),
 		not_set: tile(types.find((row) => row.practice_type === null) ?? NONE),
+	};
+}
+
+export async function readPracticeTypes(db: Transaction<NextDB>) {
+	return {
+		practice_types: await db
+			.selectFrom("practice_type")
+			.select(["slug", "label", "healthcare"])
+			.orderBy("label")
+			.execute(),
 	};
 }
 

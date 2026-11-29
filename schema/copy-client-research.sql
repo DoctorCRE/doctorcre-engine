@@ -18,7 +18,8 @@ join party_role p on p.party_id = o.party_id and p.role = 'client'
 where c.merged_into is null;
 
 create temp table old_client_vertical on commit drop as
-select c.id, p.party_id, regexp_replace(c.vertical, '^\s+|\s+$', '', 'g') as vertical,
+select c.id, p.party_id, regexp_replace(c.vertical, '^\s+|\s+$', '', 'g') as raw_vertical,
+ copied_practice_type(c.vertical) as vertical,
  nullif(regexp_replace(c.subtype, '^\s+|\s+$', '', 'g'), '') as subtype,
  c.merged_into, c.created_at, c.updated_at, coalesce(c.updated_by, c.created_by) as author
 from public.client c left join old_client_role p on p.old_id = c.id
@@ -28,17 +29,17 @@ insert into not_copied
 select v.id, 'vertical', r.reason from old_client_vertical v
 cross join lateral (values
  ('client_role_not_copied', v.party_id is null),
- ('blank_vertical', coalesce(v.vertical, '') = ''),
+ ('blank_vertical', coalesce(v.raw_vertical, '') = ''),
+ ('unlisted_practice_type', v.raw_vertical <> '' and v.vertical is null),
  ('conflicting_verticals', exists (select from old_client_vertical other
-  where other.party_id = v.party_id and other.vertical <> '' and other.vertical <> v.vertical)
-  and v.vertical <> ''),
+  where other.party_id = v.party_id and other.vertical <> v.vertical)),
  ('existing_vertical_differs', exists (select from client_vertical held
   where held.party_id = v.party_id and held.vertical <> v.vertical))
 ) r(reason, refused) where r.refused;
 
 create temp table old_client_subtype on commit drop as
 select party_id, vertical, min(subtype) as subtype, count(distinct subtype) as subtype_count
-from old_client_vertical where party_id is not null and vertical <> '' and subtype is not null
+from old_client_vertical where party_id is not null and vertical is not null and subtype is not null
 group by party_id, vertical;
 
 insert into not_copied

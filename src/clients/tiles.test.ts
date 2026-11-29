@@ -7,9 +7,8 @@ const { db, setup, cleanup, request } = doorTest();
 const joe = randomUUID();
 const dell = randomUUID();
 const brand = randomUUID();
-const [open, past, roster, lower, vet, unset] = Array.from({ length: 6 }, () =>
-	randomUUID(),
-);
+const [open, past, roster, dental, vet, unset, other, nonHealthcare] =
+	Array.from({ length: 8 }, () => randomUUID());
 type Mix = {
 	total: number;
 	open_deal: number;
@@ -31,8 +30,18 @@ const mix = (total: number, open_deal = 0, past_client = 0): Mix => ({
 
 before(async () => {
 	await setup();
-	const clients = [open, past, roster, lower, vet, unset];
+	const clients = [
+		open,
+		past,
+		roster,
+		dental,
+		vet,
+		unset,
+		other,
+		nonHealthcare,
+	];
 	await db.query(`begin; select set_config('engine.job', 'old_system', true);
+		insert into practice_type values ('example_finance', 'Example finance', false);
 		insert into phase values ('negotiation', 'Negotiation'), ('closed', 'Closed'), ('dead', 'Dead');
 		insert into role values ('client', 'Client'), ('national_account', 'National account');
 		insert into how_found values ('referral', 'Referral');
@@ -50,7 +59,8 @@ before(async () => {
 			${clients.map((id) => `('${id}', '${id === vet ? dell : joe}')`).join(", ")};
 		insert into client_vertical (party_id, vertical) values
 			('${open}', 'Dental'), ('${past}', 'Dental'), ('${roster}', 'Dental'),
-			('${lower}', 'dental'), ('${vet}', 'Veterinary');
+			('${dental}', 'Dental'), ('${vet}', 'Veterinary'), ('${other}', 'Other'),
+			('${nonHealthcare}', 'Example finance');
 		insert into client_brand (location_id, brand_id, started_on) values
 			('${open}', '${brand}', '2020-01-01'), ('${vet}', '${brand}', '2020-01-01');
 		insert into deal (id, name, owner_user_id) values
@@ -62,7 +72,7 @@ before(async () => {
 			('${open}', '2026-01-01', 'negotiation'), ('${past}', '2026-01-01', 'closed');
 		insert into deal_phase_change (deal_id, happened_at, phase, reason) values
 			('${roster}', '2026-01-01', 'dead', 'Example reason');
-		update party set city = 'Example Bay' where id = '${lower}';
+		update party set city = 'Example Bay' where id = '${dental}';
 		update party set city = 'Example Acres' where id = '${past}';
 		commit;`);
 });
@@ -86,14 +96,37 @@ const read = async (query: string) => {
 test("Clients counts a tile per practice type, most clients first, with Not set apart", async () => {
 	const { tiles } = await read("tiles=true");
 	assert.deepEqual(tiles, {
-		all: mix(6, 1, 1),
+		all: mix(8, 1, 1),
 		national_accounts: { accounts: 1, ...mix(2, 1) },
 		practice_types: [
 			{ practice_type: "Dental", ...mix(4, 1, 1) },
 			{ practice_type: "Veterinary", ...mix(1) },
+			{ practice_type: "Other", ...mix(2) },
 		],
 		not_set: mix(1),
 	});
+});
+
+test("The practice type choices include healthcare flags and types with no clients", async () => {
+	const response = await request({ user: "joe" }, "clients/practice-types", {
+		method: "GET",
+	});
+	assert.equal(response.status, 200);
+	const { practice_types } = (await response.json()) as {
+		practice_types: { slug: string; label: string; healthcare: boolean }[];
+	};
+	assert.deepEqual(
+		practice_types.find(({ slug }) => slug === "wound_care"),
+		{ slug: "wound_care", label: "Wound care", healthcare: true },
+	);
+	assert.deepEqual(
+		practice_types.find(({ slug }) => slug === "other"),
+		{
+			slug: "other",
+			label: "Other",
+			healthcare: false,
+		},
+	);
 });
 
 test("Joe or Dell recounts every tile", async () => {
@@ -115,7 +148,11 @@ test("A tile's filter lists its clients", async () => {
 		(await read(query)).rows.map(({ id }) => id).sort();
 	assert.deepEqual(
 		await ids("practice_type=DENTAL"),
-		[open, past, roster, lower].sort(),
+		[open, past, roster, dental].sort(),
+	);
+	assert.deepEqual(
+		await ids("practice_type=Other"),
+		[other, nonHealthcare].sort(),
 	);
 	assert.deepEqual(await ids("practice_type="), [unset]);
 	assert.deepEqual(await ids("national_account=any"), [open, vet].sort());
@@ -130,7 +167,7 @@ test("No deal yet lists the clients the tiles count there, a dead-only deal incl
 	const { rows, total } = await read(
 		"practice_type=Dental&status=no_deal_yet&tiles=true",
 	);
-	assert.deepEqual(rows.map(({ id }) => id).sort(), [roster, lower].sort());
+	assert.deepEqual(rows.map(({ id }) => id).sort(), [roster, dental].sort());
 	assert.equal(
 		total,
 		(await read("practice_type=Dental&tiles=true")).tiles.all.no_deal_yet,
@@ -142,11 +179,11 @@ test("Clients sort by status, owner and territory", async () => {
 		(await read(`sort=${sort}`)).rows.map(({ id }) => id);
 	assert.deepEqual((await order("status")).slice(0, 2), [open, past]);
 	assert.deepEqual(
-		(await order("owner")).slice(0, 5).sort(),
-		[open, past, roster, lower, unset].sort(),
+		(await order("owner")).slice(0, -1).sort(),
+		[open, past, roster, dental, unset, other, nonHealthcare].sort(),
 	);
 	assert.equal((await order("owner")).at(-1), vet);
-	assert.deepEqual((await order("territory")).slice(0, 2), [past, lower]);
+	assert.deepEqual((await order("territory")).slice(0, 2), [past, dental]);
 });
 
 test("The old-table read refuses the tile filters", async () => {

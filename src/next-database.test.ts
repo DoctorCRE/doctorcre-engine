@@ -4463,6 +4463,7 @@ test("the engine adds, changes and removes only what its grants name, and emptie
 				"change",
 				"platform_metric",
 				"platform_format",
+				"practice_type",
 				"relationship_level",
 			].includes(table),
 			defaulted: DEFAULTED[table] ?? null,
@@ -6748,10 +6749,11 @@ const CLIENT_REFUSALS: Case[] = [
 	[`insert into client (party_id, role) values ('${AGENT}', 'listing_agent')`, "client_role_check"],
 	[`insert into client_vertical (party_id, vertical) values ('${CLIENT}', ' ')`, "client_vertical_vertical_check"],
 	[`insert into client_vertical (party_id, vertical) values ('${CLIENT}', ' Example')`, "client_vertical_vertical_check"],
-	[`insert into client_vertical (party_id, vertical, subtype) values ('${CLIENT}', 'Example', ' ')`, "client_vertical_subtype_check"],
-	[`insert into client_vertical (party_id, vertical) values ('${CLIENT}', 'Example A'), ('${CLIENT}', 'Example B')`, "client_vertical_pkey"],
-	[`insert into client_vertical (party_id, vertical) values ('${AGENT}', 'Example')`, "client_vertical_party_id_role_fkey"],
-	[`insert into client_vertical (party_id, role, vertical) values ('${AGENT}', 'listing_agent', 'Example')`, "client_vertical_role_check"],
+	[`insert into client_vertical (party_id, vertical) values ('${CLIENT}', 'Example unlisted type')`, "client_vertical_listed_type"],
+	[`insert into client_vertical (party_id, vertical, subtype) values ('${CLIENT}', 'Dental', ' ')`, "client_vertical_subtype_check"],
+	[`insert into client_vertical (party_id, vertical) values ('${CLIENT}', 'Dental'), ('${CLIENT}', 'Optometry')`, "client_vertical_pkey"],
+	[`insert into client_vertical (party_id, vertical) values ('${AGENT}', 'Dental')`, "client_vertical_party_id_role_fkey"],
+	[`insert into client_vertical (party_id, role, vertical) values ('${AGENT}', 'listing_agent', 'Dental')`, "client_vertical_role_check"],
 	[newResearch({ party_id: AGENT }), "client_research_party_id_role_fkey"],
 	[newResearch({ party_id: AGENT, role: "listing_agent" }), "client_research_role_check"],
 	[newResearch({ kind: " " }), "client_research_kind_check"],
@@ -6835,7 +6837,7 @@ test("a merge carries client research and fills a missing subtype on a shared pr
 			update party set how_found = 'referral' where id = '${NEXT_BRAND}';
 			insert into party_role (party_id, role) values ('${NEXT_BRAND}', 'client');
 			insert into client_vertical (party_id, vertical, subtype) values
-				('${CLIENT}', 'Example practice', 'Example subtype'), ('${NEXT_BRAND}', 'Example practice', null);
+				('${CLIENT}', 'Dental', 'Example subtype'), ('${NEXT_BRAND}', 'Dental', null);
 			${newResearch()};
 			insert into client_research_fact values ('${RESEARCH}', 'finding', 'true');
 			select merge_party('${CLIENT}', '${NEXT_BRAND}')`);
@@ -6848,7 +6850,7 @@ test("a merge carries client research and fills a missing subtype on a shared pr
 			[
 				{
 					party_id: NEXT_BRAND,
-					vertical: "Example practice",
+					vertical: "Dental",
 					subtype: "Example subtype",
 				},
 			],
@@ -6869,7 +6871,7 @@ test("a merge refuses different client practice types by name", async () => {
 			update party set how_found = 'referral' where id = '${NEXT_BRAND}';
 			insert into party_role (party_id, role) values ('${NEXT_BRAND}', 'client');
 			insert into client_vertical (party_id, vertical) values
-				('${CLIENT}', 'Example practice'), ('${NEXT_BRAND}', 'Example different practice')`);
+				('${CLIENT}', 'Dental'), ('${NEXT_BRAND}', 'Optometry')`);
 		await assert.rejects(
 			db.query(`select merge_party('${CLIENT}', '${NEXT_BRAND}')`),
 			{ code: "23514", constraint: "merge_party_client_verticals" },
@@ -6883,8 +6885,8 @@ test("a merge refuses different subtypes of the same practice type", async () =>
 			update party set how_found = 'referral' where id = '${NEXT_BRAND}';
 			insert into party_role (party_id, role) values ('${NEXT_BRAND}', 'client');
 			insert into client_vertical (party_id, vertical, subtype) values
-				('${CLIENT}', 'Example practice', 'First subtype'),
-				('${NEXT_BRAND}', 'Example practice', 'Second subtype')`);
+				('${CLIENT}', 'Dental', 'First subtype'),
+				('${NEXT_BRAND}', 'Dental', 'Second subtype')`);
 		await assert.rejects(
 			db.query(`select merge_party('${CLIENT}', '${NEXT_BRAND}')`),
 			expected("merge_party_client_verticals"),
