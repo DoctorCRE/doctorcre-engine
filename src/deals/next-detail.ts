@@ -234,25 +234,46 @@ export function nextDealDetailQuery(db: Transaction<DB>, deal: string) {
 
 export async function readNextDealDocumentText(
 	db: Transaction<DB>,
-	{ deal, document }: { deal: string; document: string },
+	{
+		deal,
+		document,
+		extraction,
+	}: { deal: string; document: string; extraction?: { id: string | null } },
 ) {
+	const extractionId = extraction?.id ?? null;
 	const file = await nextDealDetailQuery(db, deal)
 		.clearSelect()
 		.innerJoin("document as doc", "doc.deal_id", "d.id")
 		.where("doc.id", "=", document)
-		.select((eb) =>
-			eb
-				.selectFrom("document_extraction as extraction")
-				.select("extraction.pages")
-				.whereRef("extraction.document_id", "=", "doc.id")
-				.where("extraction.status", "=", "produced")
-				.orderBy("extraction.extracted_at", "desc")
-				.orderBy("extraction.id", "desc")
-				.limit(1)
-				.as("pages"),
+		.leftJoinLateral(
+			(eb) => {
+				const produced = eb
+					.selectFrom("document_extraction as text")
+					.select(["text.id", "text.pages"])
+					.whereRef("text.document_id", "=", "doc.id")
+					.where("text.status", "=", "produced")
+					.orderBy("text.extracted_at", "desc")
+					.orderBy("text.id", "desc")
+					.limit(1);
+				return (
+					extractionId === null
+						? produced
+						: produced.where("text.id", "=", extractionId)
+				).as("selected");
+			},
+			(join) => join.onTrue(),
 		)
+		.select((eb) => [
+			"doc.id as document_id",
+			eb.ref("doc.sha256").$notNull().as("content_hash"),
+			"selected.id as extraction_id",
+			"selected.pages",
+		])
 		.executeTakeFirst();
-	return file ? { pages: file.pages ?? [] } : null;
+	if (!file || (extractionId !== null && file.extraction_id === null))
+		return null;
+	const pages = file.pages ?? [];
+	return extraction ? { ...file, pages } : { pages };
 }
 
 // The conversation of an email filed to the deal, as Home shows it to the same partner.
