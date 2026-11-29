@@ -1,39 +1,60 @@
-import { mkdtempDisposable, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
+import assert from "node:assert/strict";
 import { setTimeout as delay } from "node:timers/promises";
 import { isDeepStrictEqual } from "node:util";
-import { z } from "zod";
 
 const api = "https://api.github.com/repos/DoctorCRE/doctorcre-engine";
 const deployRuns =
 	"actions/workflows/deploy.yml/runs?branch=main&event=push&per_page=100";
 const shaPattern = /^[a-f0-9]{40}$/u;
-const sha = z.string().regex(shaPattern);
-const runsResponse = z.object({
-	workflow_runs: z.array(
-		z.object({
-			head_sha: sha,
-			status: z.string(),
-			conclusion: z.string().nullable(),
-			created_at: z.string(),
-			run_started_at: z.string().nullable(),
-		}),
-	),
-});
-const compareStatus = z.object({
-	status: z.enum(["ahead", "identical", "behind", "diverged"]),
-});
-const commitRange = compareStatus.extend({
-	ahead_by: z.number().int().nonnegative(),
-	commits: z.array(z.object({ sha })),
-});
-const migrationList = z.object({ migrations: z.array(z.unknown()).nullish() });
-const migrationConfig = migrationList.extend({
-	env: z.object({ staging: migrationList.nullish() }).nullish(),
-});
 
 type Get = (path: string, accept?: string) => Promise<Response>;
+
+function isSha(value: unknown): value is string {
+	return typeof value === "string" && shaPattern.test(value);
+}
+
+function isObject(value: unknown): value is Record<string, unknown> {
+	return value !== null && typeof value === "object" && !Array.isArray(value);
+}
+
+function object(value: unknown): Record<string, unknown> {
+	assert(isObject(value), "Expected a JSON object");
+	return value;
+}
+
+function array(value: unknown): unknown[] {
+	assert(Array.isArray(value), "Expected a JSON array");
+	return value;
+}
+
+function readComparison(value: unknown) {
+	const { status, ahead_by, commits } = object(value);
+	assert(
+		status === "ahead" ||
+			status === "identical" ||
+			status === "behind" ||
+			status === "diverged",
+		"Invalid GitHub comparison status",
+	);
+	return { status, ahead_by, commits };
+}
+
+function readMigrations(text: string) {
+	// Keep quoted strings intact while removing JSONC comments and trailing commas.
+	const withoutComments = text.replace(
+		/("(?:\\[\s\S]|[^"\\])*")|\/\*[\s\S]*?\*\/|\/\/[^\r\n]*/gu,
+		(_, string) => string ?? " ",
+	);
+	const json = withoutComments.replace(
+		/("(?:\\[\s\S]|[^"\\])*")|(?<=[^ \t\r\n,[{:])[ \t\r\n]*,(?=[ \t\r\n]*[}\]])/gu,
+		(_, string) => string ?? "",
+	);
+	const config = object(JSON.parse(json));
+	const env = config.env == null ? {} : object(config.env);
+	const staging = env.staging == null ? {} : object(env.staging);
+	const production = array(config.migrations ?? []);
+	return [production, array(staging.migrations ?? production)];
+}
 
 function printForwardOnly() {
 	console.error(
@@ -42,11 +63,23 @@ function printForwardOnly() {
 }
 
 async function readRuns(response: Response) {
-	return runsResponse.parse(await response.json()).workflow_runs;
+	return array(object(await response.json()).workflow_runs).map((value) => {
+		const { head_sha, status, conclusion, created_at, run_started_at } =
+			object(value);
+		assert(
+			isSha(head_sha) &&
+				typeof status === "string" &&
+				(conclusion === null || typeof conclusion === "string") &&
+				typeof created_at === "string" &&
+				(run_started_at === null || typeof run_started_at === "string"),
+			"Invalid GitHub deploy run",
+		);
+		return { head_sha, status, conclusion, created_at, run_started_at };
+	});
 }
 
 async function lastSuccessfulHead(get: Get) {
-	let latest: z.infer<typeof runsResponse>["workflow_runs"][number] | undefined;
+	let latest: Awaited<ReturnType<typeof readRuns>>[number] | undefined;
 	for (let page = 1; ; page++) {
 		const response = await get(`${deployRuns}&status=success&page=${page}`);
 		for (const run of await readRuns(response)) {
@@ -65,35 +98,30 @@ async function lastSuccessfulHead(get: Get) {
 async function hasMigration(get: Get, target: string) {
 	const base = await lastSuccessfulHead(get);
 	const comparison = await get(`compare/${base}...${target}`);
-	const range = commitRange.parse(await comparison.json());
+	const range = readComparison(await comparison.json());
+	const commits = array(range.commits).map((commit) => {
+		const { sha } = object(commit);
+		assert(isSha(sha), "Invalid GitHub comparison commit");
+		return sha;
+	});
 	if (
 		range.status !== "ahead" ||
-		range.ahead_by !== range.commits.length ||
-		range.commits.at(-1)?.sha !== target
+		range.ahead_by !== commits.length ||
+		commits.at(-1) !== target
 	)
 		throw new Error(
 			"Could not verify the commit range since the last successful deploy",
 		);
 
-	const { experimental_readRawConfig } = await import("wrangler");
-	await using scratch = await mkdtempDisposable(
-		join(tmpdir(), "foreman-config-"),
-	);
-	const config = join(scratch.path, "wrangler.jsonc");
 	const migrations = async (commit: string) => {
 		const response = await get(
 			`contents/wrangler.jsonc?ref=${commit}`,
 			"application/vnd.github.raw+json",
 		);
-		await writeFile(config, await response.text());
-		const raw = migrationConfig.parse(
-			experimental_readRawConfig({ config }).rawConfig,
-		);
-		const production = raw.migrations ?? [];
-		return [production, raw.env?.staging?.migrations ?? production];
+		return readMigrations(await response.text());
 	};
 	const baseline = await migrations(base);
-	for (const { sha } of range.commits.toReversed()) {
+	for (const sha of commits.toReversed()) {
 		if (!isDeepStrictEqual(baseline, await migrations(sha))) return true;
 	}
 	return false;
@@ -122,7 +150,7 @@ async function check(commit: string, waitSeconds: number) {
 		const cached = compared.get(head);
 		if (cached !== undefined) return cached;
 		const response = await get(`compare/${commit}...${head}`);
-		const { status } = compareStatus.parse(await response.json());
+		const { status } = readComparison(await response.json());
 		const contains = status === "ahead" || status === "identical";
 		compared.set(head, contains);
 		return contains;
@@ -192,8 +220,7 @@ async function check(commit: string, waitSeconds: number) {
 
 const [, , commit, wait] = process.argv;
 if (
-	!commit ||
-	!shaPattern.test(commit) ||
+	!isSha(commit) ||
 	!wait ||
 	!/^\d+$/u.test(wait) ||
 	!Number.isSafeInteger(Number(wait))

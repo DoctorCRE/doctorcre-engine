@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
+import { copyFileSync, mkdtempDisposableSync } from "node:fs";
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
@@ -93,6 +94,12 @@ const migrationRange = (config = stagingMigration) => [
 ];
 
 function production(replies: Reply[], wait = "0") {
+	using checkout = mkdtempDisposableSync(join(tmpdir(), "foreman-production-"));
+	const script = join(checkout.path, "production-check.mts");
+	copyFileSync(
+		new URL("../.foreman/production-check.ts", import.meta.url),
+		script,
+	);
 	const preload = `
 		import { createRequire, syncBuiltinESMExports } from "node:module";
 		const timers = createRequire(process.cwd() + "/test.js")("node:timers/promises");
@@ -121,17 +128,24 @@ function production(replies: Reply[], wait = "0") {
 		});
 	`;
 	const result = spawnSync(
-		process.execPath,
+		"env",
 		[
+			"-i",
+			`PATH=${process.env.PATH ?? ""}`,
+			process.execPath,
+			"--permission",
+			`--allow-fs-read=${checkout.path}`,
 			"--import",
 			`data:text/javascript,${encodeURIComponent(preload)}`,
-			fileURLToPath(
-				new URL("../.foreman/production-check.ts", import.meta.url),
-			),
+			script,
 			target,
 			wait,
 		],
-		{ encoding: "utf8", timeout: 5_000 },
+		{
+			cwd: checkout.path,
+			encoding: "utf8",
+			timeout: 5_000,
+		},
 	);
 	if (result.error) throw result.error;
 	return result;
@@ -408,6 +422,10 @@ test("a missing baseline or unreadable config blocks a revert", () => {
 			...baselineAndRange(target),
 			{ path: configPath(target), text: "{ broken" },
 		],
+		[
+			...baselineAndRange(target),
+			{ path: configPath(target), text: '{ "migrations": [/* empty */,] }' },
+		],
 	];
 	for (const replies of cases)
 		assertForwardOnly(
@@ -416,6 +434,20 @@ test("a missing baseline or unreadable config blocks a revert", () => {
 				...replies,
 			]),
 		);
+});
+
+test("JSONC syntax inside migration strings is preserved", () => {
+	const baseline = '{ "migrations": [{ "tag": "v1 // old,]" }] }';
+	const changed = '{ "migrations": [{ "tag": "v1 // new,]" }, /* tagged */] }';
+	assertForwardOnly(
+		production([
+			{ path: list, body: deploys(run(target, 2, "failure")) },
+			successfulDeploys(deploys(run(earlier, 1, "success"))),
+			comparedRange(target),
+			{ path: configPath(earlier), text: baseline },
+			{ path: configPath(target), text: changed },
+		]),
+	);
 });
 
 test("an incomplete commit range blocks a revert", () => {
