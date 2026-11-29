@@ -44,7 +44,15 @@ async function save(tx: Transaction<DB>, request: Request) {
 	if (!deal) throw new SaveRefusal(new Refusal(404, "not_found"));
 	const detail = await readNextDealDetail(tx, deal_id);
 	if ("error" in detail) throw new SaveRefusal(new Refusal(404, "not_found"));
-	const { plan } = detail;
+	const { plan, checklist } = detail;
+	if (
+		todo &&
+		checklist.workflow?.state === "current" &&
+		!checklist.phases.some((phase) =>
+			phase.items.some((item) => item.id === todo),
+		)
+	)
+		throw new SaveRefusal(bad("todo"));
 	if (base_version !== plan.base_version)
 		throw new SaveRefusal(
 			new Refusal(409, "version_conflict", {
@@ -69,15 +77,19 @@ async function save(tx: Transaction<DB>, request: Request) {
 			])
 			.executeTakeFirstOrThrow();
 		const row = plan.rows.find((item) => item.id === todo);
-		if (
-			!undo &&
-			(target_on < today ||
-				row?.kind !== "todo" ||
-				row.state !== "expected" ||
-				!row.expected_from_on ||
-				target_on < row.expected_from_on ||
-				!row.expected_to_on)
-		)
+		const movingIn =
+			checklist.workflow?.state === "current" &&
+			todo === "move_in" &&
+			detail.outcome !== "lost" &&
+			row?.kind === "todo" &&
+			(row.state === "undated" || row.state === "expected");
+		const onForecast =
+			row?.kind === "todo" &&
+			row.state === "expected" &&
+			row.expected_from_on &&
+			target_on >= row.expected_from_on &&
+			row.expected_to_on;
+		if (!undo && (target_on < today || (!movingIn && !onForecast)))
 			throw new SaveRefusal(bad("target_on"));
 	}
 	if (!todo || target_on !== previous_on)

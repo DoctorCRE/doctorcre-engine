@@ -2,16 +2,16 @@
 
 ## Columns
 
-| Name                | Type                     | Default        | Nullable | Children | Parents                               | Comment |
-| ------------------- | ------------------------ | -------------- | -------- | -------- | ------------------------------------- | ------- |
-| changed_at          | timestamp with time zone |                | false    |          |                                       |         |
-| changed_by_job      | text                     |                | true     |          | [next.job](next.job.md)               |         |
-| changed_by_user_id  | uuid                     |                | true     |          | [next.app_user](next.app_user.md)     |         |
-| changed_for_user_id | uuid                     |                | true     |          | [next.app_user](next.app_user.md)     |         |
-| created_at          | timestamp with time zone | now()          | false    |          |                                       |         |
-| loan_program        | text                     |                | false    |          |                                       |         |
-| party_id            | uuid                     |                | false    |          | [next.party_role](next.party_role.md) |         |
-| role                | text                     | 'vendor'::text | false    |          | [next.party_role](next.party_role.md) |         |
+| Name                | Type                     | Default        | Nullable | Children                                              | Parents                               | Comment |
+| ------------------- | ------------------------ | -------------- | -------- | ----------------------------------------------------- | ------------------------------------- | ------- |
+| changed_at          | timestamp with time zone |                | false    |                                                       |                                       |         |
+| changed_by_job      | text                     |                | true     |                                                       | [next.job](next.job.md)               |         |
+| changed_by_user_id  | uuid                     |                | true     |                                                       | [next.app_user](next.app_user.md)     |         |
+| changed_for_user_id | uuid                     |                | true     |                                                       | [next.app_user](next.app_user.md)     |         |
+| created_at          | timestamp with time zone | now()          | false    |                                                       |                                       |         |
+| loan_program        | text                     |                | false    | [next.knowledge_revision](next.knowledge_revision.md) |                                       |         |
+| party_id            | uuid                     |                | false    | [next.knowledge_revision](next.knowledge_revision.md) | [next.party_role](next.party_role.md) |         |
+| role                | text                     | 'vendor'::text | false    |                                                       | [next.party_role](next.party_role.md) |         |
 
 ## Viewpoints
 
@@ -45,10 +45,11 @@
 
 ## Triggers
 
-| Name          | Definition                                                                                                                                                        |
-| ------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| record_change | CREATE TRIGGER record_change AFTER INSERT OR DELETE OR UPDATE ON next.vendor_loan_program FOR EACH ROW EXECUTE FUNCTION record_change('party_id', 'loan_program') |
-| stamp_change  | CREATE TRIGGER stamp_change BEFORE INSERT OR UPDATE ON next.vendor_loan_program FOR EACH ROW EXECUTE FUNCTION stamp_change()                                      |
+| Name                      | Definition                                                                                                                                                        |
+| ------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| merge_lender_term_program | CREATE TRIGGER merge_lender_term_program BEFORE DELETE ON next.vendor_loan_program FOR EACH ROW EXECUTE FUNCTION merge_lender_term_program()                      |
+| record_change             | CREATE TRIGGER record_change AFTER INSERT OR DELETE OR UPDATE ON next.vendor_loan_program FOR EACH ROW EXECUTE FUNCTION record_change('party_id', 'loan_program') |
+| stamp_change              | CREATE TRIGGER stamp_change BEFORE INSERT OR UPDATE ON next.vendor_loan_program FOR EACH ROW EXECUTE FUNCTION stamp_change()                                      |
 
 ---
 

@@ -41,13 +41,24 @@ import {
 	phaseSpansOf,
 	planForRead,
 	planVersionOf,
+	readWorkflowGuidance,
 	seededWithoutMove,
 	stepsOf,
 	typicalLengthsOf,
+	workflowPlanOf,
 } from "./plan-read.ts";
 import { ENDED_PHASES } from "./shared.ts";
+import { readWorkflowSuggestionStep } from "./workflow-suggestion-read.ts";
 
 const HISTORY_CAP = 500;
+
+type TodoHistoryEntry = {
+	todo_key: string;
+	action: "completed" | "reopened" | "skipped";
+	actor: string;
+	changed_at: string;
+	reason: string | null;
+};
 
 type DealEvent = {
 	id: string;
@@ -116,6 +127,8 @@ export function nextDealDetailQuery(db: Transaction<DB>, deal: string) {
 			typicalLengthsOf(eb.ref("d.kind")).as("typical_lengths"),
 			ownDatesOf(eb.ref("d.id")).as("own_dates"),
 			planVersionOf(eb.ref("d.id")).as("plan_version"),
+			workflowPlanOf(eb.ref("d.id")).as("workflow"),
+			sql<TodoHistoryEntry[]>`deal_todo_history(d.id)`.as("todo_history"),
 			jsonArrayFrom(
 				selectDealParties(db, eb.ref("d.id"))
 					.select(["dp.role", "p.name", "u.slug as actor", "dp.party_id"])
@@ -145,15 +158,15 @@ export function nextDealDetailQuery(db: Transaction<DB>, deal: string) {
 			),
 			jsonArrayFrom(
 				eb
-					.selectFrom("proposal as suggestion")
+					.selectFrom("workflow_suggestion as suggestion")
 					.select((eb) => [
 						"suggestion.id as proposal_id",
+						"suggestion.todo_key",
 						"suggestion.what",
 						"suggestion.evidence",
 						asText(eb.ref("suggestion.due_on")).as("due_on"),
 					])
 					.whereRef("suggestion.deal_id", "=", "d.id")
-					.where("suggestion.kind", "=", "workflow_step")
 					.where("suggestion.status", "=", "pending")
 					.orderBy("suggestion.created_at")
 					.orderBy("suggestion.id"),
@@ -265,7 +278,36 @@ export async function readNextDealDetail(
 	deal: string,
 	userId?: string,
 ) {
-	const record = await nextDealDetailQuery(db, deal).executeTakeFirst();
+	const record = await nextDealDetailQuery(db, deal)
+		.select((eb) => [
+			sql<
+				string | null
+			>`(select closing.market_id from knowledge_deal_closings(d.id) closing
+				order by closing.closed_on desc, closing.close_phase_at desc nulls last,
+					closing.confirmed_at desc, closing.id desc limit 1)`.as(
+				"closing_market_id",
+			),
+			jsonObjectFrom(
+				eb
+					.selectFrom("playbook_snapshot as snapshot")
+					.innerJoin(
+						"app_user as releaser",
+						"releaser.id",
+						"snapshot.released_by_user_id",
+					)
+					.select((eb) => [
+						"snapshot.id as snapshot_id",
+						eb.ref("snapshot.released_at").$notNull().as("released_at"),
+						"releaser.slug as released_by",
+					])
+					.whereRef("snapshot.deal_id", "=", "d.id")
+					.where("snapshot.released_at", "is not", null)
+					.orderBy("snapshot.released_at", "desc")
+					.orderBy("snapshot.id", "desc")
+					.limit(1),
+			).as("latest_released"),
+		])
+		.executeTakeFirst();
 	if (!record) return { error: "not_found" as const };
 	const {
 		today,
@@ -275,6 +317,10 @@ export async function readNextDealDetail(
 		typical_lengths,
 		own_dates,
 		plan_version,
+		todo_history,
+		workflow,
+		workflow_suggestions,
+		latest_released,
 		...detail
 	} = record;
 	const {
@@ -291,6 +337,7 @@ export async function readNextDealDetail(
 			lengths: typical_lengths,
 			own_dates,
 			today,
+			workflow,
 		},
 		detail.operating_state === "active" &&
 			!detail.closed_on &&
@@ -298,6 +345,39 @@ export async function readNextDealDetail(
 			!detail.outcome &&
 			!ENDED_PHASES.includes(detail.phase ?? ""),
 	);
+	const suggested = workflow_suggestions.some(
+		({ todo_key }) => todo_key !== null,
+	)
+		? await readWorkflowSuggestionStep(db, deal)
+		: null;
+	const guidance =
+		workflow?.state === "current"
+			? await readWorkflowGuidance(db, deal, workflow)
+			: [];
+	const guidanceByTodo = Map.groupBy(guidance, ({ todo_key }) => todo_key);
+	const references = guidanceByTodo.get(null) ?? [];
+	const workflowRevision = references.find(({ kind }) => kind === "workflow");
+	const workflowChecklist =
+		workflowRevision && checklist.workflow
+			? {
+					...checklist,
+					workflow: {
+						...checklist.workflow,
+						notes: workflowRevision.notes,
+						sources: workflowRevision.sources,
+					},
+					reference_guidance: references.filter(
+						({ kind }) => kind !== "workflow",
+					),
+					phases: checklist.phases.map((phase) => ({
+						...phase,
+						items: phase.items.map((item) => ({
+							...item,
+							guidance: guidanceByTodo.get(item.id) ?? [],
+						})),
+					})),
+				}
+			: checklist;
 	const emailActivityIds = [
 		...new Set(email_follow_ups.map(({ email }) => email.activity_id)),
 	];
@@ -328,6 +408,17 @@ export async function readNextDealDetail(
 	return {
 		...checkInNextStep(names)(detail),
 		attention,
+		client_copy: {
+			latest_released: latest_released && {
+				...latest_released,
+				released_at: new Date(latest_released.released_at).toISOString(),
+			},
+		},
+		workflow_suggestions: workflow_suggestions
+			.filter(
+				({ todo_key }) => todo_key === null || todo_key === suggested?.todo,
+			)
+			.map(({ todo_key: _, ...proposal }) => proposal),
 		thread: detail.thread.map((note) => ({ ...note, text: named(note.text) })),
 		activities: detail.activities.map((activity) => ({
 			...activity,
@@ -363,14 +454,28 @@ export async function readNextDealDetail(
 			}),
 		),
 		critical_dates: labeledDates,
-		checklist,
+		checklist: workflowChecklist,
 		invoice: invoiceOf({
 			type: checklistType(detail),
 			lease_executed_on: detail.lease?.executed_on ?? null,
 			closed_on: detail.closed_on,
 			payments: commissions,
 		}),
-		plan: { own_dates, base_version: plan_version, ...plan },
+		plan: {
+			own_dates: workflow
+				? Object.fromEntries(
+						checklist.phases.flatMap((phase) =>
+							phase.items.flatMap(({ id }) =>
+								own_dates[id] ? [[id, own_dates[id]]] : [],
+							),
+						),
+					)
+				: own_dates,
+			todo_history,
+			base_version: plan_version,
+			...plan,
+			...(checklist.workflow && { workflow: checklist.workflow }),
+		},
 	};
 }
 

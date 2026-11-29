@@ -10,7 +10,13 @@ export type Stamp =
 	| { user: string; job?: never }
 	| { job: string; for_user?: string; user?: never };
 
-export type NextSave = { stamp: Stamp; verb: string; args: JsonObject };
+export type NextSave = {
+	stamp: Stamp;
+	verb: string;
+	args: JsonObject;
+	knowledgeItemId?: string;
+	partnerReceipt?: true;
+};
 
 export type NextChange = (
 	tx: Transaction<DB>,
@@ -45,10 +51,27 @@ export function runNextSave(
 			return { replayed: true, ...prior.answer };
 		}
 		const answer = await change(tx, save.args);
-		await tx
-			.insertInto("save_receipt")
-			.values({ idempotency_key: key, verb: save.verb, request_hash, answer })
-			.execute();
+		const receipt = tx.insertInto("save_receipt").values({
+			idempotency_key: key,
+			verb: save.verb,
+			request_hash,
+			answer,
+			...((save.knowledgeItemId || save.partnerReceipt) && {
+				knowledge_item_id: save.knowledgeItemId ?? null,
+				knowledge_user_id: ACTING_USER,
+			}),
+		});
+		if (save.knowledgeItemId || save.partnerReceipt) {
+			const inserted = await receipt
+				.onConflict((conflict) =>
+					conflict.column("idempotency_key").doNothing(),
+				)
+				.executeTakeFirst();
+			if (!inserted.numInsertedOrUpdatedRows)
+				throw new SaveRefusal(new Refusal(409, "key_reuse"));
+		} else {
+			await receipt.execute();
+		}
 		return answer;
 	});
 }

@@ -795,6 +795,7 @@ test("shared addresses stay unknown in both queued mail and its thread", async (
 test("the queue uses work domains, company clients and the deal market", async () => {
 	await db.query(`begin; select set_config('engine.job', 'old_system', true);
  insert into market (id, name) values ('${id(40)}', 'Example Metro');
+ insert into market_county (market_id, county_fips) values ('${id(40)}', '01001');
  update deal set market_id = '${id(40)}' where id = '${DEAL}';
  insert into party (id, kind, name) values ('${id(41)}', 'person', 'Morgan Example');
  insert into party_email (party_id, address, label) values ('${USER}', 'alex@public.test', 'personal'), ('${id(41)}', 'morgan@public.test', 'work');

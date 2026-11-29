@@ -41,10 +41,11 @@
 
 ## Triggers
 
-| Name          | Definition                                                                                                                           |
-| ------------- | ------------------------------------------------------------------------------------------------------------------------------------ |
-| record_change | CREATE TRIGGER record_change AFTER INSERT OR DELETE OR UPDATE ON next.merged_party FOR EACH ROW EXECUTE FUNCTION record_change('id') |
-| stamp_change  | CREATE TRIGGER stamp_change BEFORE INSERT OR UPDATE ON next.merged_party FOR EACH ROW EXECUTE FUNCTION stamp_change()                |
+| Name                  | Definition                                                                                                                           |
+| --------------------- | ------------------------------------------------------------------------------------------------------------------------------------ |
+| merge_deal_town_agent | CREATE TRIGGER merge_deal_town_agent AFTER INSERT ON next.merged_party FOR EACH ROW EXECUTE FUNCTION merge_deal_town_agent()         |
+| record_change         | CREATE TRIGGER record_change AFTER INSERT OR DELETE OR UPDATE ON next.merged_party FOR EACH ROW EXECUTE FUNCTION record_change('id') |
+| stamp_change          | CREATE TRIGGER stamp_change BEFORE INSERT OR UPDATE ON next.merged_party FOR EACH ROW EXECUTE FUNCTION stamp_change()                |
 
 ---
 

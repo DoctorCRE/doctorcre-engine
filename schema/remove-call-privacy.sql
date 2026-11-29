@@ -177,4 +177,11 @@ grant select on next_partner.activity, next_partner.next_step, next_partner.deal
 	next_partner.deal_imported_history, next_partner.deal_next_date to engine_reader;
 grant select on next_partner.home_update to engine;
 
+-- A replay rebuilds the partner view without dropping later knowledge protections.
+do $$ begin
+	if to_regprocedure('next.protect_knowledge_history()') is not null then
+		perform next.protect_knowledge_history();
+	end if;
+end $$;
+
 commit;

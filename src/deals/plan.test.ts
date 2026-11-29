@@ -1,6 +1,12 @@
 import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
 import { test } from "node:test";
+import { nextPartnerRead } from "../next-connection.ts";
+import { readSchema } from "../test-copy.ts";
+import { doorTest } from "../test-door.ts";
 import { checklistOf } from "./checklist.ts";
+import { readNextBoard } from "./next-board.ts";
+import { readNextDealDetail } from "./next-detail.ts";
 import { forecastAttention, planOf } from "./plan.ts";
 
 type Facts = Parameters<typeof planOf>[0];
@@ -646,4 +652,487 @@ test("forecast attention starts the first day the current phase overruns enough 
 			concrete,
 		);
 	}
+});
+
+test("approved workflow and stable progress drive Overview, Plan, Timeline and suggestions", async (t) => {
+	const { db, setup, cleanup, readerUrl, save, request } = doorTest();
+	await setup();
+	t.after(cleanup);
+	const joe = randomUUID();
+	const client = randomUUID();
+	const deal = randomUUID();
+	const comparison = randomUUID();
+	const unknown = randomUUID();
+	const stagedPurchase = randomUUID();
+	const stagedReset = randomUUID();
+	const property = randomUUID();
+	const oldLease = randomUUID();
+	const newLease = randomUUID();
+	const document = randomUUID();
+	const guidance = randomUUID();
+	const partner = { user: "joe" };
+
+	await db.query(`
+		set engine.job = 'old_system';
+		insert into role values ('client', 'Client');
+		insert into how_found values ('referral', 'Referral');
+		insert into phase (slug, label)
+			select phase, phase from unnest(array['pending', 'research', 'site_selection', 'negotiation',
+				'legal', 'due_diligence', 'closing', 'closed']) phase;
+		insert into deal_kind values ('lease', 'Lease'), ('purchase', 'Purchase'),
+			('other', 'Other'), ('build_to_suit', 'Build to suit');
+		insert into deal_reason values ('renewal', 'Renewal');
+		select seed_knowledge_workflows();
+		insert into todo (key, completion_mode) values ('example_readiness', 'partner_checked');
+		insert into typical_length (deal_kind, todo, days)
+			select kind.slug, todo.key, 2 from deal_kind kind cross join todo;
+		insert into party (id, kind, name, how_found) values
+			('${joe}', 'person', 'Example Joe', null), ('${client}', 'company', 'Example Practice', 'referral');
+		insert into app_user (id, slug) values ('${joe}', 'joe');
+		insert into party_role (party_id, role) values ('${client}', 'client');
+		insert into property (id, address) values ('${property}', 'Example Suite');
+		insert into deal (id, name, kind, owner_user_id) values
+			('${deal}', 'Example Lease', 'lease', '${joe}'),
+			('${comparison}', 'Example Comparison', 'lease', '${joe}'),
+			('${unknown}', 'Example Unknown', 'build_to_suit', '${joe}'),
+			('${stagedPurchase}', 'Example Staged Purchase', 'purchase', '${joe}'),
+			('${stagedReset}', 'Example Staged Reset', 'lease', '${joe}');
+		insert into deal_party (deal_id, party_id, role)
+			select id, '${client}', 'client' from deal;
+		insert into deal_phase_change (deal_id, phase, happened_at) values
+			('${deal}', 'research', now()), ('${comparison}', 'pending', now()),
+			('${unknown}', 'pending', now()), ('${stagedPurchase}', 'research', now()),
+			('${stagedReset}', 'research', now());
+		insert into deal_property values ('${deal}', '${property}');
+		insert into lease (id, party_id, property_id, deal_id) values
+			('${oldLease}', '${client}', '${property}', null), ('${newLease}', '${client}', '${property}', '${deal}');
+		insert into document (id, name, r2_key) values ('${document}', 'Example signed lease', 'example-signed-lease');
+		insert into lease_version (lease_id, version, document_id, executed_on, expiration_on)
+			values ('${newLease}', 1, '${document}', date '2000-01-15', date '2099-01-01');
+		set engine.job = '';
+		set engine.user_id = '${joe}';
+	`);
+	const detail = async (id: string = deal) => {
+		const page = await nextPartnerRead(readerUrl, "joe", (tx) =>
+			readNextDealDetail(tx, id),
+		);
+		assert.ok(!("error" in page));
+		return page;
+	};
+	const initial = await detail();
+	assert.equal(initial.checklist.template_state, "approval_pending");
+	assert.ok(initial.plan.rows.some((row) => row.id === "move_in"));
+	assert.equal(
+		(await detail(unknown)).checklist.workflow?.state,
+		"approval_pending",
+	);
+
+	const { rows: workflows } = await db.query<{
+		id: string;
+		selector: string;
+		deal_kind: string;
+	}>("select id, selector, deal_kind from workflow");
+	const lease = workflows.find(
+		(w) => w.selector === "standard" && w.deal_kind === "lease",
+	);
+	assert.ok(lease);
+	const approve = async (id: string, version: number) => {
+		await db.query(
+			"select decide_knowledge_revision($1, $2, 'draft', 'proposed', null, null)",
+			[id, version],
+		);
+		await db.query(
+			"select decide_knowledge_revision($1, $2, 'proposed', 'approved', '2000-01-01', '2000-01-01')",
+			[id, version],
+		);
+	};
+	const suggest = async (dealId = deal) => {
+		const [status, body] = await save(
+			{ job: "workflow_suggestions" },
+			"deals/workflow-suggestions",
+			{ idempotency_key: randomUUID() },
+		);
+		assert.equal(status, 200, JSON.stringify(body));
+		const { rows } = await db.query<{ id: string; todo_key: string }>(
+			"select id, todo_key from proposal where deal_id = $1 and kind = 'workflow_step' and status = 'pending'",
+			[dealId],
+		);
+		return rows[0];
+	};
+	assert.equal((await suggest())?.todo_key, "representation");
+	await approve(lease.id, 1);
+	assert.equal((await detail()).checklist.workflow?.state, "approval_pending");
+	assert.equal((await suggest(stagedPurchase))?.todo_key, "representation");
+	const purchaseBeforeCutover = await detail(stagedPurchase);
+	assert.equal(
+		purchaseBeforeCutover.checklist.workflow?.state,
+		"approval_pending",
+	);
+	await db.query(await readSchema("enforce-workflow-proposal-key.sql"));
+	assert.equal((await detail()).checklist.workflow?.state, "current");
+	await t.test(
+		"Reset keeps a lease date hidden by the pending purchase workflow",
+		async () => {
+			const switchKind = (kind: "lease" | "purchase") =>
+				db.query("update deal set kind = $2 where id = $1", [
+					stagedReset,
+					kind,
+				]);
+			const saveDate = async (fields: Record<string, string>) => {
+				const [status, body] = await save(
+					partner,
+					`deals/${stagedReset}/plan-dates`,
+					{
+						...fields,
+						base_version: (await detail(stagedReset)).plan.base_version,
+						idempotency_key: randomUUID(),
+					},
+				);
+				assert.equal(status, 200, JSON.stringify(body));
+			};
+			assert.equal(
+				(await detail(stagedReset)).checklist.workflow?.state,
+				"current",
+			);
+			await saveDate({ todo: "move_in", target_on: "2090-02-01" });
+			await switchKind("purchase");
+			assert.equal(
+				(await detail(stagedReset)).checklist.workflow?.state,
+				"approval_pending",
+			);
+			await saveDate({
+				todo: "purchase_lease_analysis",
+				target_on: "2090-03-01",
+			});
+			assert.deepEqual((await detail(stagedReset)).plan.own_dates, {
+				purchase_lease_analysis: "2090-03-01",
+			});
+			await saveDate({});
+			assert.deepEqual((await detail(stagedReset)).plan.own_dates, {});
+			await switchKind("lease");
+			assert.deepEqual((await detail(stagedReset)).plan.own_dates, {
+				move_in: "2090-02-01",
+			});
+			const { rows: history } = await db.query(
+				`select new_value->>'target_on' as target from change where table_name = 'deal_plan_date'
+			and record = jsonb_build_object('deal_id', $1::uuid, 'todo', 'move_in')`,
+				[stagedReset],
+			);
+			assert.deepEqual(history, [{ target: "2090-02-01" }]);
+		},
+	);
+	const unapprovedPurchase = await detail(stagedPurchase);
+	assert.equal(
+		unapprovedPurchase.checklist.workflow?.state,
+		"approval_pending",
+	);
+	assert.ok(
+		unapprovedPurchase.plan.rows.some(
+			({ id }) => id === "purchase_lease_analysis",
+		),
+	);
+	assert.equal((await suggest(stagedPurchase))?.todo_key, "representation");
+	const [dateStatus, dateBody] = await save(
+		partner,
+		`deals/${stagedPurchase}/plan-dates`,
+		{
+			todo: "purchase_lease_analysis",
+			target_on: "2090-01-01",
+			base_version: unapprovedPurchase.plan.base_version,
+			idempotency_key: randomUUID(),
+		},
+	);
+	assert.equal(dateStatus, 200, JSON.stringify(dateBody));
+	for (const workflow of workflows)
+		if (workflow.id !== lease.id) await approve(workflow.id, 1);
+	const purchaseAfterCutover = await detail(stagedPurchase);
+	assert.equal(purchaseAfterCutover.checklist.workflow?.state, "current");
+	assert.equal(
+		purchaseAfterCutover.plan.own_dates.purchase_lease_analysis,
+		"2090-01-01",
+	);
+	assert.equal(
+		(await detail(unknown)).checklist.template_state,
+		"deal_type_unknown",
+	);
+	const draftVersion = async (version: number) => {
+		await db.query(
+			"insert into knowledge_revision (item_id, title) values ($1, 'Example revised workflow')",
+			[lease.id],
+		);
+		await db.query(
+			"insert into knowledge_revision_topic (item_id, version, topic) values ($1, $2, 'deal_workflow')",
+			[lease.id, version],
+		);
+		await db.query(
+			"insert into knowledge_source (item_id, version, locator) values ($1, $2, 'Example workflow source')",
+			[lease.id, version],
+		);
+		await db.query(
+			`insert into playbook_step (workflow_id, version, todo_key, phase, position, label, common)
+			select workflow_id, $2, todo_key, phase, position, label, common from playbook_step
+			where workflow_id = $1 and version = 1`,
+			[lease.id, version],
+		);
+	};
+	await draftVersion(2);
+	await db.query(
+		`insert into playbook_step (workflow_id, version, todo_key, phase, position, label, common, notes)
+		values ($1, 2, 'example_readiness', 'research', 99, 'Example readiness', false, 'Example condition')`,
+		[lease.id],
+	);
+	await db.query(
+		`insert into knowledge_scope (item_id, version, todo_key, deal_id)
+		values ($1, 2, 'example_readiness', $2)`,
+		[lease.id, deal],
+	);
+	await approve(lease.id, 2);
+	await db.query(
+		"select write_deal_todo_skip($1, 'requirements', 'Example waiver')",
+		[deal],
+	);
+
+	await db.query(
+		"insert into knowledge_item (id, kind) values ($1, 'rule_of_thumb')",
+		[guidance],
+	);
+	await db.query(
+		`insert into knowledge_revision (item_id, title, measure, unit, amount)
+		values ($1, 'Example guidance', 'space_per_operatory', 'square_feet_per_operatory', 100)`,
+		[guidance],
+	);
+	await db.query(
+		"insert into knowledge_revision_topic (item_id, version, topic) values ($1, 1, 'deal_workflow')",
+		[guidance],
+	);
+	await db.query(
+		"insert into knowledge_scope (item_id, version, todo_key) values ($1, 1, 'representation')",
+		[guidance],
+	);
+	await db.query(
+		"insert into knowledge_source (item_id, version, locator) values ($1, 1, 'Example dimension source')",
+		[guidance],
+	);
+	await approve(guidance, 1);
+	await db.query(
+		`insert into playbook_override (todo_key, client_party_id, deal_id, item_id, version, amount, reason) values
+		('representation', $1, null, $2, 1, 105, 'Example client reason'),
+		('representation', null, $3, $2, 1, 110, 'Example deal reason')`,
+		[client, guidance, deal],
+	);
+
+	const first = await detail();
+	const research = first.checklist.phases.find(
+		(phase) => phase.id === "research",
+	);
+	assert.deepEqual(
+		research?.items.map(({ id, status, skip_reason }) => [
+			id,
+			status,
+			skip_reason,
+		]),
+		[
+			["representation", "not_recorded", null],
+			["requirements", "skipped", "Example waiver"],
+			["example_readiness", "not_recorded", null],
+		],
+	);
+	const signing = first.checklist.phases
+		.flatMap(({ items }) => items)
+		.find(({ id }) => id === "executed_lease");
+	assert.equal(signing?.finished_on, "2000-01-15");
+	assert.equal(signing?.status, "complete");
+	assert.partialDeepStrictEqual(
+		first.plan.rows.find(({ id }) => id === "requirements"),
+		{
+			state: "skipped",
+			skip_reason: "Example waiver",
+		},
+	);
+	assert.ok(
+		first.plan.arrows.every(
+			({ from, to }) => from !== "requirements" && to !== "requirements",
+		),
+	);
+	assert.equal(first.plan.workflow?.version, 2);
+	assert.partialDeepStrictEqual(research?.items[0], {
+		guidance: [
+			{
+				item_id: guidance,
+				version: 1,
+				amount: "100",
+				override: {
+					amount: "110",
+					upper_amount: null,
+					reason: "Example deal reason",
+					target: "deal",
+				},
+			},
+		],
+	});
+	assert.partialDeepStrictEqual(
+		(await detail(comparison)).checklist.phases.find(
+			({ id }) => id === "research",
+		)?.items[0],
+		{
+			guidance: [{ override: { amount: "105", target: "client" } }],
+		},
+	);
+	const timeline = await nextPartnerRead(
+		readerUrl,
+		"joe",
+		async (tx) =>
+			(
+				await readNextBoard(tx, {
+					partner: "joe",
+					workspace: "all",
+					account_client_id: null,
+				})
+			).deals.find(({ id }) => id === deal)?.timeline,
+	);
+	assert.equal(timeline?.workflow?.version, 2);
+	assert.deepEqual(
+		timeline?.rows.filter((row) => row.kind === "todo").map(({ id }) => id),
+		["representation", "requirements", "example_readiness"],
+	);
+
+	const date = async (days: number) => {
+		const {
+			rows: [row],
+		} = await db.query<{ target: string }>(
+			"select (knowledge_business_day() + $1::int)::text as target",
+			[days],
+		);
+		assert.ok(row);
+		return row.target;
+	};
+	const put = async (id: string, fields: object) =>
+		save(partner, `deals/${id}/plan-dates`, {
+			...fields,
+			base_version: (await detail(id)).plan.base_version,
+			idempotency_key: randomUUID(),
+		});
+	const additionTarget = await date(45);
+	const moveTarget = await date(120);
+	assert.equal(
+		(
+			await put(deal, { todo: "example_readiness", target_on: additionTarget })
+		)[0],
+		200,
+	);
+	assert.equal(
+		(
+			await put(comparison, {
+				todo: "example_readiness",
+				target_on: additionTarget,
+			})
+		)[0],
+		400,
+	);
+	assert.equal(
+		(await put(deal, { todo: "move_in", target_on: moveTarget }))[0],
+		200,
+	);
+	assert.deepEqual((await detail()).plan.own_dates, {
+		example_readiness: additionTarget,
+		move_in: moveTarget,
+	});
+	assert.deepEqual((await detail(comparison)).plan.own_dates, {});
+
+	const dismiss = async (id: string) => {
+		const [status, body] = await save(partner, `proposals/${id}/decision`, {
+			idempotency_key: randomUUID(),
+			decision: "dismiss",
+		});
+		assert.equal(status, 200, JSON.stringify(body));
+	};
+	const proposal = await suggest();
+	assert.equal(proposal?.todo_key, "representation");
+	assert.ok(proposal);
+	await dismiss(proposal.id);
+
+	await db.query(
+		"update deal set reason = 'renewal', renews_lease_id = $2 where id = $1",
+		[deal, oldLease],
+	);
+	assert.equal((await detail()).checklist.workflow?.selector, "renewal");
+	assert.deepEqual((await detail()).plan.own_dates, {});
+	const renewal = await suggest();
+	assert.equal(renewal?.todo_key, "current_lease_abstraction");
+	assert.ok(renewal);
+	await dismiss(renewal.id);
+	await db.query(
+		"update deal set reason = null, renews_lease_id = null where id = $1",
+		[deal],
+	);
+	assert.equal((await detail()).plan.own_dates.move_in, moveTarget);
+
+	await db.query("update deal set kind = 'purchase' where id = $1", [deal]);
+	assert.deepEqual((await detail()).plan.own_dates, {});
+	assert.equal((await put(deal, {}))[0], 200);
+	const purchase = await suggest();
+	assert.equal(purchase?.todo_key, "purchase_lease_analysis");
+	assert.ok(purchase);
+	await dismiss(purchase.id);
+	await db.query("update deal set kind = 'lease' where id = $1", [deal]);
+	assert.deepEqual((await detail()).plan.own_dates, {
+		example_readiness: additionTarget,
+		move_in: moveTarget,
+	});
+
+	await draftVersion(3);
+	await db.query(
+		"update playbook_step set label = 'Example renamed representation' where workflow_id = $1 and version = 3 and todo_key = 'representation'",
+		[lease.id],
+	);
+	await approve(lease.id, 3);
+	assert.partialDeepStrictEqual(
+		(await detail()).checklist.phases.find(({ id }) => id === "research")
+			?.items[0],
+		{
+			id: "representation",
+			label: "Example renamed representation",
+			settled: true,
+		},
+	);
+	assert.equal(await suggest(), undefined);
+	const { rows: history } = await db.query(
+		`select new_value->>'target_on' as target from change where table_name = 'deal_plan_date'
+		and record = jsonb_build_object('deal_id', $1::uuid, 'todo', 'move_in')`,
+		[deal],
+	);
+	assert.deepEqual(history, [{ target: moveTarget }]);
+	await db.query(
+		"select write_deal_todo_skip($1, 'move_in', 'Example temporary waiver')",
+		[deal],
+	);
+	await db.query("select complete_deal_todo($1, $2, 3, 'move_in')", [
+		deal,
+		lease.id,
+	]);
+	const moveIn = async () =>
+		(await detail()).checklist.phases
+			.flatMap(({ items }) => items)
+			.find(({ id }) => id === "move_in");
+	assert.partialDeepStrictEqual(await moveIn(), {
+		status: "complete",
+		skip_reason: "Example temporary waiver",
+	});
+	await db.query("update deal set kind = 'purchase' where id = $1", [deal]);
+	assert.equal(await moveIn(), undefined);
+	await db.query("update deal set kind = 'lease' where id = $1", [deal]);
+	assert.partialDeepStrictEqual(await moveIn(), {
+		status: "complete",
+		skip_reason: "Example temporary waiver",
+	});
+	await db.query(
+		"revoke execute on function workflow_plan_for_deal(uuid) from engine_reader",
+	);
+	const failed = await request(
+		partner,
+		`deals/${deal}`,
+		{ method: "GET" },
+		{ DEALS_READ_SCHEMA: "next" },
+	);
+	assert.equal(failed.status, 500);
 });

@@ -1763,6 +1763,7 @@ test("the claim-state migration preserves old turns and enforces one queued or w
 	await old.setup();
 	t.after(old.cleanup);
 	await old.db.query(`alter table reply_draft drop constraint reply_draft_confirmed_doc_turn_owner_fkey;
+		drop table doc_knowledge_revision;
 		drop table doc_turn, doc_conversation`);
 	await old.db.query(await readSchema("add-doc-conversations.sql"));
 	const partner = randomUUID();

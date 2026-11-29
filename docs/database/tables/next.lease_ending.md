@@ -74,7 +74,7 @@ CREATE VIEW lease_ending AS (
 | Name                                        | Columns | Comment | Type       |
 | ------------------------------------------- | ------- | ------- | ---------- |
 | [next.current_lease](next.current_lease.md) | 23      |         | VIEW       |
-| [next.deal](next.deal.md)                   | 19      |         | BASE TABLE |
+| [next.deal](next.deal.md)                   | 20      |         | BASE TABLE |
 | [next.lease](next.lease.md)                 | 10      |         | BASE TABLE |
 | [next.lease_version](next.lease_version.md) | 24      |         | BASE TABLE |
 

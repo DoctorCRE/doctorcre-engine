@@ -165,6 +165,10 @@ flowchart LR
   center["Practice type"]
   n0["Client vertical"]
   center --- n0
+  n1["Knowledge (area)"]
+  center --- n1
+  n2["Vendors and territories (area)"]
+  center --- n2
 ```
 
 ## Foreign keys
@@ -198,6 +202,7 @@ flowchart LR
 | [client_vertical](next.client_vertical.md) (`changed_by_job`)                             | [job](next.job.md) (`slug`)                               |
 | [client_vertical](next.client_vertical.md) (`party_id`, `role`)                           | [party_role](next.party_role.md) (`party_id`, `role`)     |
 | [client_vertical](next.client_vertical.md) (`vertical`)                                   | [practice_type](next.practice_type.md) (`label`)          |
+| [knowledge_scope](next.knowledge_scope.md) (`practice_type`)                              | [practice_type](next.practice_type.md) (`slug`)           |
 | [national_account](next.national_account.md) (`changed_by_user_id`)                       | [app_user](next.app_user.md) (`id`)                       |
 | [national_account](next.national_account.md) (`changed_for_user_id`)                      | [app_user](next.app_user.md) (`id`)                       |
 | [national_account](next.national_account.md) (`changed_by_job`)                           | [job](next.job.md) (`slug`)                               |
@@ -209,12 +214,13 @@ flowchart LR
 | [national_account_owner](next.national_account_owner.md) (`changed_by_job`)               | [job](next.job.md) (`slug`)                               |
 | [national_account_owner](next.national_account_owner.md) (`account_id`)                   | [national_account](next.national_account.md) (`party_id`) |
 | [party_role](next.party_role.md) (`lead_client_id`)                                       | [client](next.client.md) (`party_id`)                     |
+| [vendor_vertical](next.vendor_vertical.md) (`practice_type`)                              | [practice_type](next.practice_type.md) (`slug`)           |
 
 ## Connects to
 
 Numbers count foreign keys between the two areas.
 
-[People](viewpoint-people.md) (2) · [Relationships](viewpoint-relationships.md) (5) · [Users and jobs](viewpoint-users-jobs.md) (26)
+[Knowledge](viewpoint-knowledge.md) (1) · [People](viewpoint-people.md) (2) · [Relationships](viewpoint-relationships.md) (5) · [Users and jobs](viewpoint-users-jobs.md) (26) · [Vendors and territories](viewpoint-vendors-territories.md) (1)
 
 ## Tables
 

@@ -1,11 +1,16 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { after, before, test } from "node:test";
+import { Hono } from "hono";
+import { everythingAboutMarket } from "../knowledge/market.ts";
+import { nextPartnerRead } from "../next-connection.ts";
+import type { NextSaveEnv } from "../next-door.ts";
 import { isArguments } from "../save-door.ts";
 import { doorTest } from "../test-door.ts";
 import { nextChecklistStep } from "./checklist.ts";
+import { workflowSuggestions } from "./workflow-suggestions.ts";
 
-const { db, setup, cleanup, save, request } = doorTest();
+const { db, setup, cleanup, save, request, readerUrl } = doorTest();
 const id = (n: number) =>
 	`00000000-0000-4000-8000-${String(n).padStart(12, "0")}`;
 const [
@@ -304,4 +309,291 @@ test("Accept saves the clicking partner's step, and a decided to-do is never pro
 		commit;`);
 	assert.deepEqual(await run(), [200, { proposed: 1, already_proposed: 0 }]);
 	assert.equal(await pendingWhat(lease), counters);
+});
+
+test("the keyed writer preserves old pending proposals and uses stable keys for new decisions", async () => {
+	const oldPendingDeal = id(18);
+	const keyedDeal = id(19);
+	const legacyDecisionDeal = id(20);
+	const unworkedDeal = id(21);
+	const oldPending = id(22);
+	const keyedDecision = id(23);
+	const oldDecision = id(24);
+	await db.query(`begin;
+		set local engine.job = 'old_system';
+		set local engine.user_id = '';
+		insert into deal (id, name, kind, owner_user_id) values
+			('${oldPendingDeal}', 'Example Old Pending', 'lease', '${joe}'),
+			('${keyedDeal}', 'Example Renamed To-do', 'lease', '${joe}'),
+			('${legacyDecisionDeal}', 'Example Old Decision', 'lease', '${joe}'),
+			('${unworkedDeal}', 'Example New Work', 'lease', '${joe}');
+		insert into deal_phase_change (deal_id, happened_at, phase)
+		select id, '2026-01-01T12:00:00Z', 'negotiation'
+		from deal where id in ('${oldPendingDeal}', '${keyedDeal}', '${legacyDecisionDeal}', '${unworkedDeal}');
+		set local engine.job = 'workflow_suggestions';
+		insert into proposal (id, kind, evidence, proposed_by_job, deal_id, what, todo_key) values
+			('${oldPending}', 'workflow_step', 'Example old pending', 'workflow_suggestions',
+				'${oldPendingDeal}', 'Example old wording', null),
+			('${keyedDecision}', 'workflow_step', 'Example renamed to-do', 'workflow_suggestions',
+				'${keyedDeal}', 'Example previous wording', 'loi_submission'),
+			('${oldDecision}', 'workflow_step', 'Example old decision', 'workflow_suggestions',
+				'${legacyDecisionDeal}', '${what}', null);
+		set local engine.job = '';
+		set local engine.user_id = '${joe}';
+		update proposal set status = 'dismissed' where id in ('${keyedDecision}', '${oldDecision}');
+		commit;`);
+	assert.equal((await run())[0], 200);
+	const { rows } = await db.query(
+		`select deal_id, status, what, todo_key from proposal
+		where deal_id = any($1::uuid[]) order by deal_id, status`,
+		[[oldPendingDeal, keyedDeal, legacyDecisionDeal, unworkedDeal]],
+	);
+	assert.deepEqual(rows, [
+		{
+			deal_id: oldPendingDeal,
+			status: "pending",
+			what: "Example old wording",
+			todo_key: null,
+		},
+		{
+			deal_id: keyedDeal,
+			status: "dismissed",
+			what: "Example previous wording",
+			todo_key: "loi_submission",
+		},
+		{
+			deal_id: keyedDeal,
+			status: "pending",
+			what: counters,
+			todo_key: "loi_grid",
+		},
+		{ deal_id: legacyDecisionDeal, status: "dismissed", what, todo_key: null },
+		{
+			deal_id: legacyDecisionDeal,
+			status: "pending",
+			what: counters,
+			todo_key: "loi_grid",
+		},
+		{
+			deal_id: unworkedDeal,
+			status: "pending",
+			what,
+			todo_key: "loi_submission",
+		},
+	]);
+});
+
+test("the workflow job saves one sourced draft for partner approval", async () => {
+	const market = randomUUID();
+	await db.query(`
+		begin;
+		set local engine.job = 'old_system';
+		insert into market (id, name) values ('${market}', 'Example Draft Metro');
+		insert into market_county (market_id, county_fips) values ('${market}', '01001');
+		commit;
+	`);
+	const path = "deals/workflow-suggestions/knowledge-drafts";
+	const title = "Example asking rent for review";
+	const draft = {
+		idempotency_key: randomUUID(),
+		kind: "market_observation",
+		revision: {
+			title,
+			measure: "asking_rent",
+			unit: "usd_per_square_foot_per_year",
+			amount: 27,
+		},
+		sources: [
+			{ locator: "Example survey for review", observed_on: "2000-01-01" },
+		],
+		scopes: [{ market_id: market }],
+		topics: ["deal_workflow"],
+	};
+
+	const partnerOnly = new Hono<NextSaveEnv>();
+	partnerOnly.use(async (c, next) => {
+		c.set("stamp", { user: "joe" });
+		await next();
+	});
+	partnerOnly.route("/", workflowSuggestions);
+	assert.equal(
+		(
+			await partnerOnly.request(`/${path}`, {
+				method: "POST",
+				body: JSON.stringify(draft),
+			})
+		).status,
+		403,
+	);
+	assert.equal((await save({ job: "nightly_checklist" }, path, draft))[0], 403);
+	for (const invalid of [
+		{ ...draft, idempotency_key: undefined },
+		{ ...draft, kind: "workflow" },
+		{ ...draft, sources: [] },
+		{ ...draft, revision: { ...draft.revision, status: "approved" } },
+	]) {
+		assert.equal((await save(job, path, invalid))[0], 400);
+	}
+	assert.equal(
+		(await save(job, path, { ...draft, topics: ["example_missing_topic"] }))[0],
+		422,
+	);
+	const [status, saved] = await save(job, path, draft);
+	assert.equal(status, 201, JSON.stringify(saved));
+	assert.equal(saved.version, 1);
+	assert.equal(typeof saved.item_id, "string");
+	assert.deepEqual(await save(job, path, draft), [
+		201,
+		{ replayed: true, ...saved },
+	]);
+	assert.deepEqual(
+		(
+			await save(job, path, {
+				...draft,
+				revision: { ...draft.revision, amount: 29 },
+			})
+		).slice(0, 1),
+		[409],
+	);
+
+	const observationRead = () =>
+		nextPartnerRead(readerUrl, "joe", (tx) =>
+			everythingAboutMarket(tx, { market_id: market }),
+		);
+	assert.deepEqual((await observationRead())?.observations, []);
+	const { rows } = await db.query(
+		`select item_id, version, status, changed_by_job from knowledge_revision where title = $1`,
+		[title],
+	);
+	assert.deepEqual(rows, [
+		{ ...saved, status: "draft", changed_by_job: "workflow_knowledge_draft" },
+	]);
+
+	await db.query("select set_config('engine.user_id', $1, false)", [joe]);
+	const decide = (from: string, to: string) =>
+		db.query(
+			`select decide_knowledge_revision($1, 1, $2, $3,
+			case when $3 = 'approved' then date '2000-01-01' end,
+			case when $3 = 'approved' then date '2000-01-01' end)`,
+			[saved.item_id, from, to],
+		);
+	await decide("draft", "proposed");
+	assert.deepEqual((await observationRead())?.observations, []);
+	await decide("proposed", "approved");
+	assert.partialDeepStrictEqual((await observationRead())?.observations, [
+		{
+			item_id: saved.item_id,
+			version: 1,
+			title,
+			amount: "27",
+		},
+	]);
+});
+
+test("a keyed suggestion that becomes ineligible leaves pending reads and is retained as withdrawn", async () => {
+	const deal = randomUUID();
+	await db.query("begin");
+	try {
+		await db.query("select set_config('engine.user_id', $1, true)", [joe]);
+		await db.query(
+			"insert into deal (id, name, kind, owner_user_id) values ($1, 'Example Withdrawal', 'lease', $2)",
+			[deal, joe],
+		);
+		await db.query(
+			"insert into deal_phase_change (deal_id, happened_at, phase) values ($1, '2026-01-01T12:00:00Z', 'negotiation')",
+			[deal],
+		);
+		await db.query("commit");
+	} catch (error) {
+		await db.query("rollback");
+		throw error;
+	}
+	const pending = () =>
+		db.query<{ id: string; todo_key: string; what: string }>(
+			"select id, todo_key, what from proposal where deal_id = $1 and kind = 'workflow_step' and status = 'pending'",
+			[deal],
+		);
+	const suggestions = async () => {
+		const response = await request(
+			{ user: "joe" },
+			`deals/${deal}`,
+			{ method: "GET" },
+			{ DEALS_READ_SCHEMA: "next" },
+		);
+		assert.equal(response.status, 200);
+		const page: unknown = await response.json();
+		assert.ok(isArguments(page));
+		return page.workflow_suggestions;
+	};
+	const park = async (reason: string | null) => {
+		await db.query("begin");
+		try {
+			await db.query("select set_config('engine.user_id', $1, true)", [joe]);
+			await db.query("update deal set parking_reason = $2 where id = $1", [
+				deal,
+				reason,
+			]);
+			await db.query("commit");
+		} catch (error) {
+			await db.query("rollback");
+			throw error;
+		}
+	};
+
+	assert.equal((await run())[0], 200);
+	const [original] = (await pending()).rows;
+	assert.ok(original);
+	assert.equal(original.todo_key, "loi_submission");
+	assert.match(JSON.stringify(await suggestions()), new RegExp(original.id));
+	await park("client_paused");
+
+	assert.deepEqual(await suggestions(), []);
+	const [stale] = await save(
+		{ user: "joe" },
+		`proposals/${original.id}/decision`,
+		{
+			idempotency_key: randomUUID(),
+			decision: "accept",
+		},
+	);
+	assert.equal(stale, 409);
+	assert.equal((await run())[0], 200);
+	assert.deepEqual((await pending()).rows, []);
+	assert.deepEqual(await suggestions(), []);
+	const { rows } = await db.query(
+		`select status, what, withdrawn_reason, decided_at >= created_at as timed,
+			decided_by_user_id from proposal where id = $1`,
+		[original.id],
+	);
+	assert.deepEqual(rows, [
+		{
+			status: "withdrawn",
+			what: original.what,
+			withdrawn_reason: "To-do is no longer eligible for this deal",
+			timed: true,
+			decided_by_user_id: null,
+		},
+	]);
+	assert.equal(
+		(await db.query("select from next_step where id = $1", [original.id]))
+			.rowCount,
+		0,
+	);
+	assert.equal(
+		(
+			await db.query(
+				`select from change where table_name = 'proposal' and record = jsonb_build_object('id', $1::uuid)
+			and new_value ->> 'status' = 'withdrawn' and changed_by_job = 'workflow_suggestions'`,
+				[original.id],
+			)
+		).rowCount,
+		1,
+	);
+
+	await park(null);
+	assert.equal((await run())[0], 200);
+	const [replacement] = (await pending()).rows;
+	assert.ok(replacement);
+	assert.notEqual(replacement.id, original.id);
+	assert.equal(replacement.todo_key, original.todo_key);
 });

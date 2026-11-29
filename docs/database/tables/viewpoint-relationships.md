@@ -99,11 +99,11 @@ flowchart LR
   center --- n3
   n4["Introduction"]
   center --- n4
-  n5["Leads (area)"]
+  n5["Knowledge (area)"]
   center --- n5
-  n6["People (area)"]
+  n6["Leads (area)"]
   center --- n6
-  n7["Property (area)"]
+  n7["People (area)"]
   center --- n7
 ```
 
@@ -116,14 +116,18 @@ config:
 ---
 flowchart LR
   center["Party role"]
-  n0["Relationship level"]
+  n0["Property (area)"]
   center --- n0
-  n1["Role"]
+  n1["Relationship level"]
   center --- n1
-  n2["Users and jobs (area)"]
+  n2["Role"]
   center --- n2
-  n3["Vendors and territories (area)"]
+  n3["Users and jobs (area)"]
   center --- n3
+  n4["Vendors and territories (area)"]
+  center --- n4
+  n5["Workflows (area)"]
+  center --- n5
 ```
 
 ### Party specialty
@@ -225,6 +229,7 @@ flowchart LR
 | [introduction](next.introduction.md) (`changed_by_job`)                                      | [job](next.job.md) (`slug`)                                      |
 | [introduction](next.introduction.md) (`introduced_party_id`)                                 | [party](next.party.md) (`id`)                                    |
 | [introduction](next.introduction.md) (`vendor_id`, `vendor_role`)                            | [party_role](next.party_role.md) (`party_id`, `role`)            |
+| [knowledge_scope](next.knowledge_scope.md) (`client_party_id`, `client_role`)                | [party_role](next.party_role.md) (`party_id`, `role`)            |
 | [lead_contact_draft](next.lead_contact_draft.md) (`party_id`, `role`)                        | [party_role](next.party_role.md) (`party_id`, `role`)            |
 | [lead_email_source](next.lead_email_source.md) (`party_id`, `lead_role`)                     | [party_role](next.party_role.md) (`party_id`, `role`)            |
 | [lead_stage_move](next.lead_stage_move.md) (`party_id`, `role`)                              | [party_role](next.party_role.md) (`party_id`, `role`)            |
@@ -243,6 +248,7 @@ flowchart LR
 | [party_role](next.party_role.md) (`changed_by_job`)                                          | [job](next.job.md) (`slug`)                                      |
 | [party_role](next.party_role.md) (`lane`)                                                    | [lead_lane](next.lead_lane.md) (`slug`)                          |
 | [party_role](next.party_role.md) (`party_id`)                                                | [party](next.party.md) (`id`)                                    |
+| [party_role](next.party_role.md) (`practice_stage`)                                          | [practice_stage](next.practice_stage.md) (`slug`)                |
 | [party_role](next.party_role.md) (`relationship_level`)                                      | [relationship_level](next.relationship_level.md) (`level`)       |
 | [party_role](next.party_role.md) (`role`)                                                    | [role](next.role.md) (`slug`)                                    |
 | [party_role](next.party_role.md) (`role`, `stage`)                                           | [stage](next.stage.md) (`role`, `slug`)                          |
@@ -251,6 +257,7 @@ flowchart LR
 | [party_specialty](next.party_specialty.md) (`changed_by_job`)                                | [job](next.job.md) (`slug`)                                      |
 | [party_specialty](next.party_specialty.md) (`person_id`, `person_kind`)                      | [party](next.party.md) (`id`, `kind`)                            |
 | [party_specialty](next.party_specialty.md) (`specialty`)                                     | [specialty](next.specialty.md) (`slug`)                          |
+| [playbook_override](next.playbook_override.md) (`client_party_id`, `client_role`)            | [party_role](next.party_role.md) (`party_id`, `role`)            |
 | [proposal](next.proposal.md) (`how_found`)                                                   | [how_found](next.how_found.md) (`slug`)                          |
 | [role](next.role.md) (`changed_by_user_id`)                                                  | [app_user](next.app_user.md) (`id`)                              |
 | [role](next.role.md) (`changed_for_user_id`)                                                 | [app_user](next.app_user.md) (`id`)                              |
@@ -268,7 +275,7 @@ flowchart LR
 
 Numbers count foreign keys between the two areas.
 
-[Clients](viewpoint-clients.md) (5) · [Deals](viewpoint-deals.md) (6) · [Doc](viewpoint-doc.md) (2) · [Home and calendar](viewpoint-home-calendar.md) (1) · [Imported deals](viewpoint-imported-deals.md) (1) · [Leads](viewpoint-leads.md) (5) · [Offers](viewpoint-offers.md) (2) · [People](viewpoint-people.md) (6) · [Property](viewpoint-property.md) (1) · [Users and jobs](viewpoint-users-jobs.md) (26) · [Vendors and territories](viewpoint-vendors-territories.md) (2)
+[Clients](viewpoint-clients.md) (5) · [Deals](viewpoint-deals.md) (6) · [Doc](viewpoint-doc.md) (2) · [Home and calendar](viewpoint-home-calendar.md) (1) · [Imported deals](viewpoint-imported-deals.md) (1) · [Knowledge](viewpoint-knowledge.md) (2) · [Leads](viewpoint-leads.md) (5) · [Offers](viewpoint-offers.md) (2) · [People](viewpoint-people.md) (6) · [Property](viewpoint-property.md) (1) · [Users and jobs](viewpoint-users-jobs.md) (26) · [Vendors and territories](viewpoint-vendors-territories.md) (2) · [Workflows](viewpoint-workflows.md) (1)
 
 ## Tables
 

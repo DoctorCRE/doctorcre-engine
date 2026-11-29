@@ -19,6 +19,7 @@ import {
 	readCompletionReviews,
 	readHomeUpdates,
 } from "./home-inbox-reviews-updates.ts";
+import { isKnowledgeReviewKind, readHomeKnowledge } from "./home-knowledge.ts";
 import {
 	type HomeStep,
 	type HomeStepTarget,
@@ -413,6 +414,7 @@ async function readHomeInbox(
 		...steps,
 		...updates,
 		...(await readHomeReviewCards(db, userId, limit, dashboard)),
+		...(view === "home-inbox.v6" ? await readHomeKnowledge(db, userId) : []),
 	].sort(
 		(a, b) =>
 			Number(a.source_state === "done") - Number(b.source_state === "done") ||
@@ -479,9 +481,14 @@ homeInbox.get("/home/inbox", (c) => {
 
 homeInbox.get("/home/cards/:item_id", (c) => {
 	if (c.env.HOME_INBOX_READ_SCHEMA !== "next") return c.notFound();
-	const [kind, id, extra] = c.req.param("item_id").toLowerCase().split(":");
+	const [kind = "", id, extra] = c.req
+		.param("item_id")
+		.toLowerCase()
+		.split(":");
 	if (
-		(kind !== "reply_draft" && kind !== "suggestion") ||
+		(kind !== "reply_draft" &&
+			kind !== "suggestion" &&
+			!isKnowledgeReviewKind(kind)) ||
 		!isUuid(id) ||
 		extra !== undefined
 	)
@@ -489,6 +496,12 @@ homeInbox.get("/home/cards/:item_id", (c) => {
 	const refused = checkFields(new URL(c.req.url).searchParams, []);
 	if (refused) return refuse(c, refused);
 	return answerNextRead(c, "read-home-card", async (db, userId) => {
+		if (isKnowledgeReviewKind(kind)) {
+			const [card] = await readHomeKnowledge(db, userId, { kind, id });
+			return card
+				? dashboardCard(card, await readHomeDay(db))
+				: new Refusal(404, "not_found");
+		}
 		const link: HomeReviewLink = { kind, id };
 		const [card] = await readHomeReviewCards(db, userId, null, true, link);
 		if (!card) return readHomeReviewDisposition(db, userId, link);

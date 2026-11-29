@@ -495,6 +495,11 @@ const nextClients = (
 			db.selectNoFrom(nextClientStatus.as("status")).as("cs"),
 			(join) => join.onTrue(),
 		)
+		.innerJoin("party_role as client_role", (join) =>
+			join
+				.onRef("client_role.party_id", "=", "client.party_id")
+				.on("client_role.role", "=", "client"),
+		)
 		.leftJoin("client_type as ct", "ct.slug", "client.client_type")
 		.leftJoin("party_role as account", (join) =>
 			join
@@ -671,13 +676,19 @@ async function readTiles(db: Transaction<NextDB>, clients: NextClients) {
 }
 
 export async function readPracticeTypes(db: Transaction<NextDB>) {
-	return {
-		practice_types: await db
+	const [practice_types, practice_stages] = await Promise.all([
+		db
 			.selectFrom("practice_type")
 			.select(["slug", "label", "healthcare"])
 			.orderBy("label")
 			.execute(),
-	};
+		db
+			.selectFrom("practice_stage")
+			.select(["slug", "label"])
+			.orderBy("label")
+			.execute(),
+	]);
+	return { practice_types, practice_stages };
 }
 
 export async function readNextClientList(
@@ -806,6 +817,8 @@ export async function readNextClient(
 			sql<null>`null`.as("contact_state_cadence"),
 			sql<null>`null`.as("recorded_status_note"),
 			"v.subtype",
+			"pt.slug as practice_type",
+			"client_role.practice_stage",
 			"p.how_found as acquisition_source",
 			"p.how_found_detail as acquisition_detail",
 			sql<null>`null`.as("contact_label"),

@@ -64,6 +64,11 @@ import { invoiceJobs, invoiceUndo } from "./invoice-application.ts";
 import { invoiceEvidence } from "./invoice-evidence.ts";
 import { invoicePayment } from "./invoice-payment.ts";
 import { invoices } from "./invoices.ts";
+import { knowledgeDrafts } from "./knowledge/drafts.ts";
+import { marketKnowledge } from "./knowledge/market.ts";
+import { knowledgeReview } from "./knowledge/review.ts";
+import { playbookSnapshots } from "./knowledge/snapshots.ts";
+import { workflowSaves } from "./knowledge/workflow-routes.ts";
 import { leadChanges } from "./leads/changes.ts";
 import { leadEmailIntake } from "./leads/email-intake.ts";
 import { leads } from "./leads/routes.ts";
@@ -174,6 +179,7 @@ const partnerApi = new Hono<WorkerEnv>();
 partnerApi.use("/api/engine/*", userStamp);
 partnerApi.route("/api/engine", dealTours);
 partnerApi.route("/api/engine", dealSourceReads);
+partnerApi.route("/api/engine", playbookSnapshots);
 partnerApi.route("/api/engine", engine);
 partnerApi.route("/api/engine", dealCallContext);
 partnerApi.route("/api/engine", leadChanges);
@@ -217,6 +223,10 @@ partnerApi.route("/api/engine", dealDocuments);
 partnerApi.route("/api/engine", replyDrafts);
 partnerApi.route("/api/engine", updateReads);
 partnerApi.route("/api/engine", preferenceSaves);
+partnerApi.route("/api/engine", workflowSaves);
+partnerApi.route("/api/engine", knowledgeReview);
+partnerApi.route("/api/engine", knowledgeDrafts);
+partnerApi.route("/api/engine", marketKnowledge);
 
 const docLinkBodyLimit = bodyLimit({
 	maxSize: 64 * 1024,

@@ -7,8 +7,72 @@ import { copyTest, readSchema } from "../test-copy.ts";
 const { db, setup, cleanup } = copyTest();
 before(async () => {
 	await setup();
-	// The earlier releases predate the practice type list.
+	// These publication fixtures precede the knowledge store and practice type list.
 	await db.query(`
+		drop function next.workflow_steps_for_deal(uuid) cascade;
+		drop function next.draft_workflow_knowledge(text, jsonb, jsonb, jsonb, text[]);
+		drop function next.lock_shared_knowledge_draft(uuid, integer), next.release_playbook_snapshot(uuid, uuid, text, text);
+		drop table next.doc_knowledge_revision, next.playbook_snapshot_revision, next.playbook_snapshot;
+		drop function next.lock_county_mutation(), next.check_county_mutation(),
+			next.guard_deal_target_town(), next.merge_deal_town_agent(),
+			next.merge_lender_term_program(), next.settle_workflow_proposal(),
+			next.confirm_deal_town(uuid, uuid, uuid, text, next.county_fips, date, timestamptz, text, text, uuid, jsonb),
+			next.reopen_deal_todo(uuid, text), next.write_deal_todo_skip(uuid, text, text) cascade;
+		alter table next.deal drop column market_city cascade;
+		alter table next.market_city drop column retired_on cascade;
+		drop policy home_mark_knowledge_owner on next.home_mark;
+		alter table next.home_mark disable row level security;
+		alter table next.home_mark
+			alter column item_id set expression as (coalesce(next_step_id, call_follow_up_id, home_update_id, proposal_id, reply_draft_id)),
+			alter column item_kind set expression as (
+				case when next_step_id is not null then 'next_step'
+					when call_follow_up_id is not null then 'call_follow_up'
+					when home_update_id is not null then 'home_update'
+					when proposal_id is not null then 'proposal'
+					when reply_draft_id is not null then 'reply_draft' end);
+		alter table next.home_mark
+			drop column knowledge_revision_id, drop column town_confirmation_id,
+			drop constraint home_mark_drop_kind, drop constraint home_mark_knowledge_disposition,
+			add constraint home_mark_one_item check (num_nonnulls(next_step_id, call_follow_up_id, home_update_id, proposal_id, reply_draft_id) = 1),
+			add constraint home_mark_drop_kind check (disposition is distinct from 'dropped' or item_kind in ('call_follow_up', 'home_update', 'reply_draft'));
+		drop table next.deal_todo_progress, next.playbook_completion, next.playbook_override,
+			next.property_market_city, next.deal_town_history, next.deal_town_history_agent cascade;
+		drop function next.review_vendor_practice_type(uuid, text, text, text);
+		drop policy exclude_knowledge_change on next.change;
+		drop function next.knowledge_partner(), next.knowledge_business_day(),
+			next.knowledge_deal_geography_matches(uuid, uuid, text), next.workflow_calendar_active() cascade;
+		revoke select (deal_id, phase, happened_at) on next_partner.deal_phase_change from engine;
+		create constraint trigger deal_plan_date_workflow_todo after update of kind, reason on next.deal
+			for each row when (old.kind is distinct from new.kind or old.reason is distinct from new.reason)
+			execute function next.check_deal_plan_todo();
+		create constraint trigger deal_plan_date_workflow_todo after insert or update on next.deal_plan_date
+			for each row execute function next.check_deal_plan_todo();
+		drop trigger merge_knowledge_client on next.party_role;
+		drop trigger merge_vendor_practice_type on next.vendor_vertical;
+		alter table next.party_role drop column practice_stage;
+		alter table next.vendor_vertical drop column practice_type;
+		grant insert on next.vendor_vertical to engine;
+		alter table next.change drop column coalesced_into;
+		alter table next.change disable row level security;
+		drop policy legacy_receipt on next.save_receipt;
+		alter table next.save_receipt disable row level security;
+		alter table next.save_receipt drop column knowledge_item_id, drop column knowledge_user_id;
+		grant insert on next.save_receipt to engine;
+		drop view next.workflow_suggestion;
+		drop trigger withdraw_workflow_suggestion on next.proposal;
+		drop function next.withdraw_workflow_suggestion();
+		create or replace trigger decide_proposal before insert or update of status, filed_deal_id, filed_vendor_id, filing_reason, dismiss_reason on next.proposal
+			for each row when (new.status <> 'superseded' and new.filed_vendor_id is null) execute function next.decide_proposal();
+		alter table next.proposal drop constraint proposal_status_check, drop constraint proposal_decision_whole, drop column withdrawn_reason,
+			add constraint proposal_status_check check (status in ('pending', 'accepted', 'dismissed', 'superseded')),
+			add constraint proposal_decision_whole check (
+				(status = 'pending' and decided_by_user_id is null and decided_at is null)
+				or (status in ('accepted', 'dismissed') and decided_by_user_id is not null and decided_at is not null)
+				or (status = 'superseded' and decided_at is not null and kind in ('file_to_deal', 'possible_new_deal')));
+		alter table next.proposal drop column todo_key;
+		drop table next.knowledge_import_reconciliation, next.knowledge_item, next.knowledge_revision, next.knowledge_source,
+			next.knowledge_topic, next.knowledge_revision_topic, next.practice_stage, next.workflow,
+			next.todo, next.playbook_step, next.knowledge_scope cascade;
 		alter table next.client_vertical drop constraint client_vertical_listed_type;
 		drop function next.copied_practice_type(text);
 		drop table next.practice_type;
@@ -50,7 +114,13 @@ async function coverageGaps(
 	catalog?: Catalog,
 	releaseKey: string | null = null,
 ) {
-	const objects = catalog ?? (await readOntologyCatalog(db));
+	// The historical publication predates the knowledge store's deal history index.
+	const objects =
+		catalog ??
+		(await readOntologyCatalog(db)).filter(
+			({ object, name }) =>
+				object !== "next.change" || name !== "deal_party_deal_id",
+		);
 	const { rows: bindings } = await db.query<Catalog[number]>(
 		`
 		with members as (

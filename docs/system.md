@@ -101,6 +101,8 @@ Quiet leads and quiet vendor follow-ups use the new schema when `leads-from-engi
 
 The deal page's checklist and progress use the new schema with `DEALS_READ_SCHEMA=next`. See § "Deals reads for the app".
 
+The knowledge store keeps sourced workflow drafts, typed observations and lender terms, and reviewed closing geography in `next`. The checklist and suggestion job use their current definitions until the knowledge read cutover. [Knowledge store](knowledge/README.md)
+
 ## Who owns which records
 
 - Until the switch, the old system owns every old table. The engine saves deal fields, notes, next steps, overdue holds and closings into them, and changes no schema there (decision 1).
@@ -205,6 +207,7 @@ The owner's open questions live on one list, "What we need from you" on the road
 | Global Search screen                                     | [Search](screens/search.md)                                                                                                         |
 | Doc screen and engine contract                           | [Doc](screens/doc.md) and [Doc conversations and turns](new-database.md#doc-conversations-and-turns)                                |
 | Doc harness drawing                                      | [Doc harness](doc-harness/README.md)                                                                                                |
+| Knowledge screen                                         | [Knowledge](screens/knowledge.md)                                                                                                   |
 | Industry and company knowledge drawing                   | [Deal workflow and sourced knowledge](knowledge/README.md)                                                                          |
 | Prospects lane and Monday review                         | `docs/screens/deals.md` § "Prospects" and § "Monday review"; § "Prospects and the Monday review"                                    |
 

@@ -559,6 +559,22 @@ export async function finishDocTurn(
 		.where(unexpired)
 		.executeTakeFirst();
 	if (!saved.numUpdatedRows) return 404;
+	if (state === "answered") {
+		const revisions = Object.values(turn.claim_state.sources).flatMap(
+			(source) =>
+				source.ref.kind === "knowledge" && "version" in source
+					? [
+							{
+								turn_id: turn.id,
+								item_id: source.ref.id,
+								version: source.version,
+							},
+						]
+					: [],
+		);
+		if (revisions.length)
+			await tx.insertInto("doc_knowledge_revision").values(revisions).execute();
+	}
 	if (provider && blocked)
 		await tx
 			.updateTable("doc_link_provider")

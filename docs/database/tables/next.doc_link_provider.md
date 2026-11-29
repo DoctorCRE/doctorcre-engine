@@ -2,15 +2,16 @@
 
 ## Columns
 
-| Name           | Type                     | Default | Nullable | Children | Parents                           | Comment |
-| -------------- | ------------------------ | ------- | -------- | -------- | --------------------------------- | ------- |
-| checked_at     | timestamp with time zone | now()   | false    |          |                                   |         |
-| mail_readiness | text                     |         | true     |          |                                   |         |
-| models         | jsonb                    |         | false    |          |                                   |         |
-| owner_user_id  | uuid                     |         | false    |          | [next.doc_link](next.doc_link.md) |         |
-| provider       | text                     |         | false    |          |                                   |         |
-| readiness      | text                     |         | true     |          |                                   |         |
-| resets_at      | timestamp with time zone |         | true     |          |                                   |         |
+| Name               | Type                     | Default | Nullable | Children | Parents                           | Comment |
+| ------------------ | ------------------------ | ------- | -------- | -------- | --------------------------------- | ------- |
+| checked_at         | timestamp with time zone | now()   | false    |          |                                   |         |
+| mail_readiness     | text                     |         | true     |          |                                   |         |
+| models             | jsonb                    |         | false    |          |                                   |         |
+| owner_user_id      | uuid                     |         | false    |          | [next.doc_link](next.doc_link.md) |         |
+| provider           | text                     |         | false    |          |                                   |         |
+| readiness          | text                     |         | true     |          |                                   |         |
+| resets_at          | timestamp with time zone |         | true     |          |                                   |         |
+| unavailable_reason | text                     |         | true     |          |                                   |         |
 
 ## Viewpoints
 

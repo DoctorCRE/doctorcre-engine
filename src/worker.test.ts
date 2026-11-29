@@ -43,6 +43,23 @@ test("the former presence route returns not found", async () => {
 	);
 });
 
+test("the workflow saves run behind the partner session", async () => {
+	const deal = "00000000-0000-4000-8000-000000000001";
+	for (const path of [
+		`deals/${deal}/workflow/todos/example/skip`,
+		`deals/${deal}/workflow/todos/example/complete`,
+		`deals/${deal}/workflow/todos/example/reopen`,
+		"knowledge/workflow-overrides",
+	]) {
+		const signedOut = await ask(path, "POST", {
+			CARR: { fetch: async () => new Response(null, { status: 401 }) },
+		});
+		assert.equal(signedOut.status, 401, path);
+		const signedIn = await ask(path, "POST");
+		assert.equal(signedIn.status, 400, path);
+	}
+});
+
 test("the former vendor market route returns not found", async () => {
 	const response = await ask("vendor-markets?market=%3C%2Fmarket%3E");
 	assert.deepEqual(

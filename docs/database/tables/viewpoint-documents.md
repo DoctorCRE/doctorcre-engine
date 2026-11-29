@@ -22,11 +22,11 @@ flowchart LR
   center --- n3
   n4["Email (area)"]
   center --- n4
-  n5["Leases (area)"]
+  n5["Knowledge (area)"]
   center --- n5
-  n6["Marketing posts (area)"]
+  n6["Leases (area)"]
   center --- n6
-  n7["Offers (area)"]
+  n7["Marketing posts (area)"]
   center --- n7
 ```
 
@@ -39,10 +39,12 @@ config:
 ---
 flowchart LR
   center["Document"]
-  n0["Party document"]
+  n0["Offers (area)"]
   center --- n0
-  n1["Users and jobs (area)"]
+  n1["Party document"]
   center --- n1
+  n2["Users and jobs (area)"]
+  center --- n2
 ```
 
 ### Document extraction
@@ -117,6 +119,7 @@ flowchart LR
 | [document_kind](next.document_kind.md) (`changed_for_user_id`)                        | [app_user](next.app_user.md) (`id`)                               |
 | [document_kind](next.document_kind.md) (`changed_by_job`)                             | [job](next.job.md) (`slug`)                                       |
 | [email_document](next.email_document.md) (`document_id`)                              | [document](next.document.md) (`id`)                               |
+| [knowledge_source](next.knowledge_source.md) (`document_id`)                          | [document](next.document.md) (`id`)                               |
 | [lease_version](next.lease_version.md) (`document_id`)                                | [document](next.document.md) (`id`)                               |
 | [offer_document](next.offer_document.md) (`document_id`)                              | [document](next.document.md) (`id`)                               |
 | [party_document](next.party_document.md) (`changed_by_user_id`)                       | [app_user](next.app_user.md) (`id`)                               |
@@ -131,7 +134,7 @@ flowchart LR
 
 Numbers count foreign keys between the two areas.
 
-[Deals](viewpoint-deals.md) (1) · [Email](viewpoint-email.md) (2) · [Leases](viewpoint-leases.md) (2) · [Marketing posts](viewpoint-marketing-posts.md) (1) · [Offers](viewpoint-offers.md) (1) · [People](viewpoint-people.md) (1) · [Users and jobs](viewpoint-users-jobs.md) (12)
+[Deals](viewpoint-deals.md) (1) · [Email](viewpoint-email.md) (2) · [Knowledge](viewpoint-knowledge.md) (1) · [Leases](viewpoint-leases.md) (2) · [Marketing posts](viewpoint-marketing-posts.md) (1) · [Offers](viewpoint-offers.md) (1) · [People](viewpoint-people.md) (1) · [Users and jobs](viewpoint-users-jobs.md) (12)
 
 ## Tables
 

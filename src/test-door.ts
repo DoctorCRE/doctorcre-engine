@@ -74,7 +74,12 @@ export function doorTest() {
 	): Promise<Response> => {
 		const user = "user" in caller ? caller.user : undefined;
 		const response = await worker.request(
-			`https://engine.example.test/${user ? "api/engine" : "jobs"}/${path}`,
+			new URL(
+				path.startsWith("/")
+					? path
+					: `/${user ? "api/engine" : "jobs"}/${path}`,
+				"https://engine.example.test",
+			).href,
 			{
 				...init,
 				headers: { ...(await headers(caller)), ...init.headers },

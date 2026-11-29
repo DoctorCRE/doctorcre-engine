@@ -2,13 +2,15 @@
 
 ## Columns
 
-| Name            | Type                     | Default | Nullable | Children                          | Parents | Comment |
-| --------------- | ------------------------ | ------- | -------- | --------------------------------- | ------- | ------- |
-| answer          | jsonb                    |         | false    |                                   |         |         |
-| created_at      | timestamp with time zone | now()   | false    |                                   |         |         |
-| idempotency_key | uuid                     |         | false    | [next.doc_turn](next.doc_turn.md) |         |         |
-| request_hash    | text                     |         | false    |                                   |         |         |
-| verb            | text                     |         | false    |                                   |         |         |
+| Name              | Type                     | Default | Nullable | Children                          | Parents                                       | Comment |
+| ----------------- | ------------------------ | ------- | -------- | --------------------------------- | --------------------------------------------- | ------- |
+| answer            | jsonb                    |         | false    |                                   |                                               |         |
+| created_at        | timestamp with time zone | now()   | false    |                                   |                                               |         |
+| idempotency_key   | uuid                     |         | false    | [next.doc_turn](next.doc_turn.md) |                                               |         |
+| knowledge_item_id | uuid                     |         | true     |                                   | [next.knowledge_item](next.knowledge_item.md) |         |
+| knowledge_user_id | uuid                     |         | true     |                                   | [next.app_user](next.app_user.md)             |         |
+| request_hash      | text                     |         | false    |                                   |                                               |         |
+| verb              | text                     |         | false    |                                   |                                               |         |
 
 ## Viewpoints
 
@@ -18,15 +20,17 @@
 
 ## Constraints
 
-| Name                                  | Type        | Definition                                      |
-| ------------------------------------- | ----------- | ----------------------------------------------- |
-| save_receipt_answer_check             | CHECK       | CHECK ((jsonb_typeof(answer) = 'object'::text)) |
-| save_receipt_answer_not_null          | n           | NOT NULL answer                                 |
-| save_receipt_created_at_not_null      | n           | NOT NULL created_at                             |
-| save_receipt_idempotency_key_not_null | n           | NOT NULL idempotency_key                        |
-| save_receipt_pkey                     | PRIMARY KEY | PRIMARY KEY (idempotency_key)                   |
-| save_receipt_request_hash_not_null    | n           | NOT NULL request_hash                           |
-| save_receipt_verb_not_null            | n           | NOT NULL verb                                   |
+| Name                                  | Type        | Definition                                                    |
+| ------------------------------------- | ----------- | ------------------------------------------------------------- |
+| save_receipt_answer_check             | CHECK       | CHECK ((jsonb_typeof(answer) = 'object'::text))               |
+| save_receipt_answer_not_null          | n           | NOT NULL answer                                               |
+| save_receipt_created_at_not_null      | n           | NOT NULL created_at                                           |
+| save_receipt_idempotency_key_not_null | n           | NOT NULL idempotency_key                                      |
+| save_receipt_knowledge_item_id_fkey   | FOREIGN KEY | FOREIGN KEY (knowledge_item_id) REFERENCES knowledge_item(id) |
+| save_receipt_knowledge_user_id_fkey   | FOREIGN KEY | FOREIGN KEY (knowledge_user_id) REFERENCES app_user(id)       |
+| save_receipt_pkey                     | PRIMARY KEY | PRIMARY KEY (idempotency_key)                                 |
+| save_receipt_request_hash_not_null    | n           | NOT NULL request_hash                                         |
+| save_receipt_verb_not_null            | n           | NOT NULL verb                                                 |
 
 ## Indexes
 

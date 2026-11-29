@@ -10,7 +10,7 @@
 | changed_for_user_id | uuid                     |         | true     |          | [next.app_user](next.app_user.md)   |         |
 | days                | integer                  |         | false    |          |                                     |         |
 | deal_kind           | text                     |         | false    |          | [next.deal_kind](next.deal_kind.md) |         |
-| todo                | text                     |         | false    |          |                                     |         |
+| todo                | text                     |         | false    |          | [next.todo](next.todo.md)           |         |
 
 ## Viewpoints
 
@@ -33,6 +33,7 @@
 | typical_length_deal_kind_not_null         | n           | NOT NULL deal_kind                                                                                                                   |
 | typical_length_pkey                       | PRIMARY KEY | PRIMARY KEY (deal_kind, todo)                                                                                                        |
 | typical_length_todo_check                 | CHECK       | CHECK ((todo ~ '^[a-z][a-z0-9_]*$'::text))                                                                                           |
+| typical_length_todo_fkey                  | FOREIGN KEY | FOREIGN KEY (todo) REFERENCES todo(key)                                                                                              |
 | typical_length_todo_not_null              | n           | NOT NULL todo                                                                                                                        |
 
 ## Indexes
