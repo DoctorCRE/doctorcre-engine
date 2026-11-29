@@ -55,13 +55,10 @@ with distinct_note as (
  where not exists (select from activity a where a.id = n.activity_id)
   and not exists (
    select from activity_about l join activity a on a.id = l.activity_id
-   left join public.client survivor on survivor.id = n.survivor_id
-    and a.id = md5('old_system:client:' || survivor.id || ':notes')::uuid
    where l.party_id = n.party_id and a.kind = 'note'
     and a.summary = n.summary and a.happened_at = n.happened_at
-    and coalesce(survivor.updated_by, survivor.created_by, a.changed_by_user_id) = n.author_id
-    and (a.changed_by_user_id, a.changed_by_job, a.changed_for_user_id)
-     is not distinct from (n.changed_by_user_id, n.changed_by_job, n.changed_for_user_id)
+    -- The original copy stamps the note at its source time. Job labels can stand for several old actors.
+    and a.changed_at = a.happened_at and a.changed_by_user_id = n.author_id
     and not exists (select from merged_client_note other where other.activity_id = a.id)
   )
  returning id

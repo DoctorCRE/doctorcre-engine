@@ -55,10 +55,7 @@ before(async () => {
 		insert into outside_id (source, value, party_id) values
 			('old_system', '${keep}', '${keep}'), ('old_system', '${survivor}', '${keep}'),
 			('old_system', '${other}', '${other}'), ('old_system', '${canonical}', '${other}');
-		select set_config('engine.job', '', true), set_config('engine.user_id', '${joe}', true);
-		insert into activity (id, kind, summary, happened_at) values
-			('${activityId(survivor)}', 'note', 'Existing note.', '2025-01-01');
-		insert into activity_about (activity_id, party_id) values ('${activityId(survivor)}', '${keep}');
+		${savedNote(survivor, keep)}
 		commit;`);
 });
 after(async () => {
@@ -167,41 +164,106 @@ test("the surviving client shows each distinct old note with its original author
 	);
 });
 
-test("a survivor note only replaces a matching note from the same legacy automation author", async () => {
-	const firstAuthor = id(30);
-	const secondAuthor = id(31);
-	const sameAuthorSource = id(32);
-	const differentAuthorSource = id(33);
+function savedNote(oldClient: string, party: string) {
+	return `alter table activity disable trigger stamp_change;
+		insert into activity (id, kind, summary, happened_at, changed_at, changed_by_user_id, changed_by_job, changed_for_user_id)
+		select '${activityId(oldClient)}', 'note', copy_note_text(c.notes), c.updated_at, c.updated_at, attribution.*
+		from public.client c cross join lateral copy_attribution('client', c.id, c.updated_by) attribution
+		where c.id = '${oldClient}';
+		alter table activity enable trigger stamp_change;
+		insert into activity_about (activity_id, party_id) values ('${activityId(oldClient)}', '${party}');`;
+}
+
+const firstJob = id(30);
+const secondJob = id(31);
+const firstSource = id(32);
+const secondSource = id(33);
+
+async function copyMatchingNotes({
+	savedAuthor,
+	sourceAuthors,
+	laterEditor,
+}: {
+	savedAuthor: string;
+	sourceAuthors: string[];
+	laterEditor: string | null;
+}) {
 	await db.query("begin");
 	try {
 		await db.query(`select set_config('engine.job', 'old_system', true);
 			insert into public.actor (id, slug, kind, display_name) values
-				('${firstAuthor}', 'example-first-job', 'automation', 'Example First Job'),
-				('${secondAuthor}', 'example-second-job', 'automation', 'Example Second Job');
-			update public.client set notes = 'Imported note.', updated_by = '${firstAuthor}'
+				('${firstJob}', 'example-first-job', 'automation', 'Example First Job'),
+				('${secondJob}', 'example-second-job', 'automation', 'Example Second Job');
+			alter table public.client disable trigger client_touch;
+			update public.client set notes = 'Imported note.', updated_by = '${savedAuthor}', updated_at = '2025-03-01'
 			where id = '${canonical}';
-			insert into public.client (id, party_id, created_by, updated_by, updated_at, merged_into, notes)
-			select source.id, c.party_id, source.author, source.author, c.updated_at, c.id, c.notes
-			from public.client c cross join (values
-				('${sameAuthorSource}'::uuid, '${firstAuthor}'::uuid),
-				('${differentAuthorSource}'::uuid, '${secondAuthor}'::uuid)
-			) source(id, author) where c.id = '${canonical}';
-			insert into activity (id, kind, summary, happened_at)
-			select '${activityId(canonical)}', 'note', notes, updated_at from public.client where id = '${canonical}';
-			insert into activity_about (activity_id, party_id) values ('${activityId(canonical)}', '${other}');`);
+			alter table public.client enable trigger client_touch;
+			${savedNote(canonical, other)}`);
+		await db.query(
+			`insert into public.client (id, party_id, created_by, updated_by, updated_at, merged_into, notes)
+			select source.id, $1, source.author, source.author, '2025-03-01', $2, 'Imported note.'
+			from unnest($3::uuid[], $4::uuid[]) source(id, author)`,
+			[
+				other,
+				canonical,
+				[firstSource, secondSource].slice(0, sourceAuthors.length),
+				sourceAuthors,
+			],
+		);
+		if (laterEditor) {
+			await db.query(
+				`update public.client set contact_label = 'Edited contact label', updated_by = $1 where id = $2`,
+				[laterEditor, canonical],
+			);
+		}
 		await db.query(copy);
 		const { rows } = await db.query<{ id: string }>(
 			`select a.id from activity a
 			join activity_about l on l.activity_id = a.id
-			where l.party_id = $1 and a.summary = 'Imported note.' and a.changed_by_job = 'old_system'`,
+			where l.party_id = $1 and a.summary = 'Imported note.' order by a.id`,
 			[other],
 		);
-		assert.deepEqual(
-			rows.map(({ id: noteId }) => noteId).sort(),
-			[activityId(canonical), activityId(differentAuthorSource)].sort(),
-		);
+		return rows.map(({ id: noteId }) => noteId);
 	} finally {
 		await db.query("rollback");
+	}
+}
+
+test("a later survivor edit by another automation author does not drop a distinct note", async () => {
+	assert.deepEqual(
+		await copyMatchingNotes({
+			savedAuthor: firstJob,
+			sourceAuthors: [firstJob, secondJob],
+			laterEditor: secondJob,
+		}),
+		[canonical, firstSource, secondSource].map(activityId).sort(),
+	);
+});
+
+test("matching note text and time deduplicate by the saved author after survivor edits", async () => {
+	for (const { sourceAuthor, laterEditor, expected } of [
+		{ sourceAuthor: joe, laterEditor: null, expected: [canonical] },
+		{
+			sourceAuthor: dell,
+			laterEditor: null,
+			expected: [canonical, firstSource],
+		},
+		{ sourceAuthor: joe, laterEditor: dell, expected: [canonical] },
+		{
+			sourceAuthor: dell,
+			laterEditor: dell,
+			expected: [canonical, firstSource],
+		},
+	]) {
+		assert.deepEqual(
+			await copyMatchingNotes({
+				savedAuthor: joe,
+				sourceAuthors: [sourceAuthor],
+				laterEditor,
+			}),
+			expected.map(activityId).sort(),
+			`source author ${sourceAuthor}, later editor ${laterEditor}`,
+		);
 	}
 });
 
