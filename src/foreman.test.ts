@@ -1,13 +1,14 @@
 import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
+import { once } from "node:events";
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { createRequire, syncBuiltinESMExports } from "node:module";
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { mock, test } from "node:test";
+import { after, mock, test as nodeTest } from "node:test";
 import { fileURLToPath, URL } from "node:url";
-import { format } from "node:util";
+import { isMainThread, parentPort, Worker } from "node:worker_threads";
 
 const target = "a".repeat(40);
 const later = "b".repeat(40);
@@ -102,14 +103,76 @@ const productionScript = new URL(
 	"../.foreman/production-check.ts",
 	import.meta.url,
 );
+const test = isMainThread ? nodeTest : () => undefined;
+type Scenario = { replies: Reply[]; wait: string };
+let productionWorker: Worker | undefined;
 let invocation = 0;
 
+if (parentPort) {
+	const port = parentPort;
+	port.on("message", async (scenario: Scenario) => {
+		port.postMessage(await runProduction(scenario));
+	});
+} else {
+	after(async () => {
+		await productionWorker?.terminate();
+	});
+}
+
 async function production(replies: Reply[], wait = "0") {
+	productionWorker ??= new Worker(new URL(import.meta.url));
+	const worker = productionWorker;
+	// The CLI's mocked delays can keep its microtask queue busy past the deadline.
+	const signal = AbortSignal.timeout(5_000);
+	try {
+		const scenario: Scenario = { replies, wait };
+		worker.postMessage(scenario);
+		const [result]: Awaited<ReturnType<typeof runProduction>>[] = await once(
+			worker,
+			"message",
+			{ signal },
+		);
+		assert.ok(result);
+		return result;
+	} catch (error) {
+		productionWorker = undefined;
+		await worker.terminate();
+		if (signal.aborted)
+			throw new Error("Production check exceeded five seconds");
+		throw error;
+	}
+}
+
+function capture(stream: NodeJS.WriteStream, chunks: Buffer[]) {
+	mock.method(
+		stream,
+		"write",
+		(
+			chunk: string | Uint8Array,
+			encoding?: BufferEncoding | ((error?: Error | null) => void),
+			callback?: (error?: Error | null) => void,
+		) => {
+			chunks.push(
+				typeof chunk === "string"
+					? Buffer.from(
+							chunk,
+							typeof encoding === "string" ? encoding : undefined,
+						)
+					: Buffer.from(chunk),
+			);
+			const done = typeof encoding === "function" ? encoding : callback;
+			if (done) process.nextTick(done);
+			return true;
+		},
+	);
+}
+
+async function runProduction({ replies, wait }: Scenario) {
 	const url = new URL(productionScript);
 	// Re-evaluate the CLI entry point and reuse Wrangler's module cache.
 	url.searchParams.set("case", String(++invocation));
-	const stdout: string[] = [];
-	const stderr: string[] = [];
+	const stdout: Buffer[] = [];
+	const stderr: Buffer[] = [];
 	const expected = [...replies];
 	const exited = Symbol("process.exit");
 	let unexpected: string | undefined;
@@ -117,6 +180,8 @@ async function production(replies: Reply[], wait = "0") {
 	let now = 0;
 
 	try {
+		capture(process.stdout, stdout);
+		capture(process.stderr, stderr);
 		mock.property(process, "argv", [
 			process.execPath,
 			url.pathname,
@@ -127,12 +192,6 @@ async function production(replies: Reply[], wait = "0") {
 			status = code;
 			throw exited;
 		});
-		mock.method(console, "log", (...args: unknown[]) =>
-			stdout.push(format(...args)),
-		);
-		mock.method(console, "error", (...args: unknown[]) =>
-			stderr.push(format(...args)),
-		);
 		mock.method(performance, "now", () => now);
 		mock.method(timers, "setTimeout", async (ms: number) => {
 			now += ms;
@@ -168,7 +227,11 @@ async function production(replies: Reply[], wait = "0") {
 	assert.equal(unexpected, undefined);
 	assert.deepEqual(expected, []);
 	assert.notEqual(status, undefined, "production check did not exit");
-	return { status, stdout: stdout.join("\n"), stderr: stderr.join("\n") };
+	return {
+		status,
+		stdout: Buffer.concat(stdout).toString(),
+		stderr: Buffer.concat(stderr).toString(),
+	};
 }
 
 function assertForwardOnly(result: Awaited<ReturnType<typeof production>>) {
