@@ -1,4 +1,5 @@
 import { Hono } from "hono";
+import { sql } from "kysely";
 import {
 	answer,
 	answerNextRead,
@@ -31,6 +32,22 @@ import {
 import { lookupRefusal } from "./resolve.ts";
 
 export const dealSourceReads = new Hono<DatabaseEnv>()
+	.get("/deals/step-owners", async (c): Promise<Response> => {
+		const refused = checkFields(new URL(c.req.url).searchParams, []);
+		if (refused) return refuse(c, refused);
+		return answerNextRead(c, "read-proposal", (db) =>
+			db
+				.selectFrom("app_user")
+				.select([
+					"id as owner_party_id",
+					"slug",
+					sql<string>`initcap(slug)`.as("label"),
+				])
+				.where("is_account_partner", "=", true)
+				.orderBy("slug")
+				.execute(),
+		);
+	})
 	.get("/deals/:deal/field-history/:field", async (c): Promise<Response> => {
 		const refused = checkFields(new URL(c.req.url).searchParams, []);
 		if (refused) return refuse(c, refused);
