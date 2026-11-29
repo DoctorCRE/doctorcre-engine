@@ -35,6 +35,12 @@ const migrationConfig = migrationList.extend({
 
 type Get = (path: string, accept?: string) => Promise<Response>;
 
+function printForwardOnly() {
+	console.error(
+		"Recovery is forward only: do not revert; turn the live channel setting off and fix forward.",
+	);
+}
+
 async function readRuns(response: Response) {
 	return runsResponse.parse(await response.json()).workflow_runs;
 }
@@ -166,11 +172,15 @@ async function check(commit: string, waitSeconds: number) {
 					console.error(
 						`Latest deploy for ${deployed?.head_sha} concluded ${deployed?.conclusion}`,
 					);
-				if (await hasMigration(get, commit)) return 3;
+				if (await hasMigration(get, commit)) {
+					printForwardOnly();
+					return 3;
+				}
 				if (failed) return 1;
 			}
 		} catch (error) {
 			console.error(error instanceof Error ? error.message : error);
+			if (finalSample) printForwardOnly();
 		}
 		if (finalSample) break;
 		const remaining = deadline - performance.now();
@@ -181,7 +191,6 @@ async function check(commit: string, waitSeconds: number) {
 }
 
 const [, , commit, wait] = process.argv;
-let verdict = 3;
 if (
 	!commit ||
 	!shaPattern.test(commit) ||
@@ -190,11 +199,7 @@ if (
 	!Number.isSafeInteger(Number(wait))
 ) {
 	console.error("Expected a full commit SHA and a wait in seconds");
-} else {
-	verdict = await check(commit, Number(wait));
+	printForwardOnly();
+	process.exit(3);
 }
-if (verdict === 3)
-	console.error(
-		"Recovery is forward only: do not revert; turn the live channel setting off and fix forward.",
-	);
-process.exit(verdict);
+process.exit(await check(commit, Number(wait)));

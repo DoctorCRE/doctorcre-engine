@@ -285,6 +285,18 @@ test("a failed deploy for the exact merge requests a revert", () => {
 	assert.ok(result.stderr.includes(target));
 });
 
+test("a cancelled ordinary deploy halts without forward-only advice", () => {
+	const result = production([
+		{
+			path: list,
+			body: deploys(run(target, 2, "cancelled"), run(earlier, 1, "success")),
+		},
+		...ordinaryRange(),
+	]);
+	assert.equal(result.status, 3, result.stdout + result.stderr);
+	assert.doesNotMatch(result.stderr, forwardOnly);
+});
+
 test("a failed or timed-out direct deploy calls for forward-only recovery", () => {
 	const productionMigration =
 		'{ "migrations": [{ "tag": "v1", "new_sqlite_classes": ["LiveChannel"] }], "env": { "staging": { "migrations": [] } } }';
@@ -439,7 +451,8 @@ test("a restarted older workflow can put an older commit back in production", ()
 		{ path: configPath(earlier), text: unchangedConfig },
 		{ path: configPath(target), text: unchangedConfig },
 	]);
-	assertForwardOnly(result);
+	assert.equal(result.status, 3, result.stdout + result.stderr);
+	assert.doesNotMatch(result.stderr, forwardOnly);
 });
 
 test("a successful merge deploy confirms while a descendant is queued", () => {
