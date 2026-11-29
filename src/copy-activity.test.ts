@@ -490,7 +490,11 @@ test("keeps what is still missing under its label after the summary and detail, 
 
 test("copies dated deal notes in order or preserves the complete stored text", async () => {
 	const notes = [
-		"[{'date': '2025-02-03', 'text': \"We're ready, right?\"}, {'date': '2025-02-01', 'text': 'Sent the survey'}, {'date': 'mid March 2025', 'text': 'Followed up'}]",
+		JSON.stringify([
+			{ date: "2025-02-03", text: "We're ready, right?" },
+			{ date: "2025-02-01", text: "Sent the survey" },
+			{ date: "mid March 2025", text: "Followed up" },
+		]),
 		'[{"date": "2025-03-04", "text": "Received terms"}]',
 		"[{'date': '2025-02-01', 'text': 'Sent on 2025-02-01'}, {'date': '2025-02",
 		"[]",
@@ -556,25 +560,27 @@ test("copies dated deal notes in order or preserves the complete stored text", a
 	}
 });
 
-test("rewrites dated deal-note lists only when every entry decodes", async () => {
+test("rewrites dated deal-note lists only when every entry decodes", async (t) => {
 	const first = '{"date": "2025-02-01", "text": "Example note"}';
 	const second = '{"date": "2025-02-02", "text": "Followed up"}';
-	const unreadable = ["null", "[]", "None", '{"date": "2025-02-03"'].flatMap(
-		(entry) => [
-			`[${entry}, ${first}, ${second}]`,
-			`[${first}, ${entry}, ${second}]`,
-			`[${first}, ${second}, ${entry}]`,
-		],
-	);
+	const verbatim = [
+		`[null, ${first}, ${second}]`,
+		`[${first}, [], ${second}]`,
+		`[${first}, {"date": "2025-02-30", "text": "Invalid date"}]`,
+		`[${first}, {"date": "2025-02-02", "text": "Followed up", "extra": true}]`,
+		"[{'date':'2025-02-01','text':'First'}]",
+		"[{'date':'2025-02-01','text':'First'}, {'date':'2025-02-02','text':'First line\nSecond line'}]",
+	];
 	const cases = [
-		...[`[[], ${first}`, ...unreadable].map((source) => ({
-			source,
-			expected: source,
-		})),
+		...verbatim.map((source) => ({ source, expected: source })),
 		{
 			source: `[${first}, ${second}]`,
 			expected:
 				"February 1, 2025\nExample note\n\nFebruary 2, 2025\nFollowed up",
+		},
+		{
+			source: "[Updated 2025-02-01](https://example.com/notes)",
+			expected: "[Updated February 1, 2025](https://example.com/notes)",
 		},
 	];
 	for (const [index, { source }] of cases.entries()) {
@@ -590,11 +596,12 @@ test("rewrites dated deal-note lists only when every entry decodes", async () =>
 	);
 	assert.equal(copied.length, cases.length);
 	for (const [index, { source, expected }] of cases.entries()) {
-		assert.deepEqual(
-			copied[index],
-			{ id: id(120 + index), summary: expected },
-			source,
-		);
+		await t.test(source, () => {
+			assert.deepEqual(copied[index], {
+				id: id(120 + index),
+				summary: expected,
+			});
+		});
 	}
 });
 

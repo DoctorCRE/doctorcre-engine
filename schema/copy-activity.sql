@@ -35,19 +35,15 @@ from public.activity where kind = 'note' and source = 'import' and summary = 'la
 create temp table old_link on commit drop as select * from copy_activity_link();
 
 create temp table dated_deal_note on commit drop as
-with dated_item(pattern) as (
- -- The old spreadsheet import wrote Python strings, with either quote around the text.
- values ($re$\{\s*'date'\s*:\s*'([^'\\]*)'\s*,\s*'text'\s*:\s*('[^'\\]*'|"[^"\\]*")\s*\}$re$)
-), note_list as (
+with note_list as (
  select a.id, case
   when a.summary is json array with unique keys and pg_input_is_valid(a.summary, 'jsonb') then a.summary::jsonb
-  when a.summary ~ ('^\s*\[\s*(?:' || p.pattern || '\s*,\s*)*' || p.pattern || '\s*\]\s*$')
-  then (select jsonb_agg(jsonb_build_object('date', r.parts[1],
-    'text', substr(r.parts[2], 2, length(r.parts[2]) - 2)) order by r.position)
-   from regexp_matches(a.summary, p.pattern, 'g') with ordinality r(parts, position))
   end as items
- from old_activity a cross join dated_item p
- where a.is_deal_note and not a.is_mail and a.summary ~ '^\s*\['
+ from old_activity a
+ where a.is_deal_note and not a.is_mail and (
+  a.summary is json array
+  or a.summary ~ $re$^\s*\[(?:\s*[{]|[^]]*,\s*[{]\s*['"]date['"]\s*:)$re$
+ )
 )
 select l.id, case when bool_and(case when jsonb_typeof(entry.item) = 'object' then
  coalesce(entry.date_label is not null and jsonb_typeof(entry.item -> 'text') = 'string'
