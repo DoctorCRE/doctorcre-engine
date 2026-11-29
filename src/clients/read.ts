@@ -1,7 +1,7 @@
 import { type Kysely, type RawBuilder, sql, type Transaction } from "kysely";
 import { Refusal } from "../answer.ts";
 import type { DB } from "../database.d.ts";
-import { isOpenBoardDeal, selectNextDeals } from "../deals/next-board.ts";
+import { countsAsOpenDeal, selectNextDeals } from "../deals/next-board.ts";
 import { failureKind } from "../failure.ts";
 import type { DB as NextDB } from "../next-database.d.ts";
 import {
@@ -157,13 +157,20 @@ const oldActiveDeals = sql<ActiveDeal[]>`coalesce((
 		and d.phase not in ('closed', 'invoiced', 'dead')
 ), '[]'::jsonb)`;
 
+const openDealsForClient = (db: Transaction<NextDB>) =>
+	db
+		.selectFrom(
+			selectNextDeals(db)
+				.whereRef("c.party_id", "=", sql.ref("client.party_id"))
+				.as("board"),
+		)
+		.where(countsAsOpenDeal)
+		.select(["id", "name"]);
+
 function nextActiveDeals(db: Transaction<NextDB>): RawBuilder<ActiveDeal[]> {
-	const deals = selectNextDeals(db)
-		.whereRef("c.party_id", "=", sql.ref("client.party_id"))
-		.as("deals");
 	return sql`coalesce((
 		select jsonb_agg(jsonb_build_object('id', id, 'name', name) order by name, id)
-		from ${deals} where ${isOpenBoardDeal}
+		from ${openDealsForClient(db).as("deals")}
 	), '[]'::jsonb)`;
 }
 
@@ -184,6 +191,7 @@ const ORDER = {
 
 const nextClientDataset = {
 	...DATASETS.clients,
+	source_ref: "client+party+deal+deal_party+deal_phase_change+client_type",
 	note: "Status reflects the client's deals and their recorded relationship status.",
 };
 
@@ -463,11 +471,24 @@ const nextOrder = {
 	territory: sql`lower(p.city) nulls last, lower(p.name), client.party_id`,
 };
 
+const nextClientStatus = (db: Transaction<NextDB>) =>
+	sql<string>`case
+		when exists (${openDealsForClient(db)}) then 'active_deal'
+		when exists (
+			select from deal_party dp join deal_phase_change pc using (deal_id)
+			where dp.party_id = client.party_id and dp.role = 'client' and pc.phase = 'closed'
+		) then 'past_client'
+		else client.status
+	end`;
+
 const nextClients = (db: Transaction<NextDB>) =>
 	db
 		.selectFrom("client")
 		.innerJoin("party as p", "p.id", "client.party_id")
-		.innerJoin("client_status as cs", "cs.party_id", "client.party_id")
+		.innerJoinLateral(
+			db.selectNoFrom(nextClientStatus(db).as("status")).as("cs"),
+			(join) => join.onTrue(),
+		)
 		.leftJoin("client_type as ct", "ct.slug", "client.client_type")
 		.leftJoin("party_role as account", (join) =>
 			join
