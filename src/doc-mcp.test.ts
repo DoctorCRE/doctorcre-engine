@@ -286,6 +286,36 @@ test("the engine speaks MCP only to the link credential and its current private 
 	assert.equal((await send(credential, current)("tools/list")).status, 401);
 });
 
+test("Doc reads keep the claim's remaining time limit", async () => {
+	const { credential } = await issue(owner);
+	const id = await claim(owner);
+	await db.query(
+		"update doc_turn set claim_until = clock_timestamp() + interval '30 seconds' where claim_id = $1",
+		[id],
+	);
+	const {
+		rows: [view],
+	} = await db.query<{ definition: string }>(
+		"select pg_get_viewdef('next_partner.deal_phase_change'::regclass) as definition",
+	);
+	assert.ok(view);
+	const definition = view.definition.replace(/;\s*$/, "");
+	await db.query(`create or replace view next_partner.deal_phase_change as
+		select * from (${definition}) phases
+		where current_setting('transaction_timeout')::interval > interval '0 seconds'
+		and current_setting('transaction_timeout')::interval <= interval '15 seconds'`);
+	try {
+		const request = send(credential, id);
+		const found = await tool(request, "find", { query: deal, kind: "deal" });
+		const facts = await tool(request, "read", { source: found[0].source });
+		assert.equal(facts.phase, "pending");
+	} finally {
+		await db.query(
+			`create or replace view next_partner.deal_phase_change as ${definition}`,
+		);
+	}
+});
+
 test("Doc readiness connects over MCP without exposing any tools or claim", async () => {
 	const { credential } = await issue(owner);
 	assert.equal((await send("", "readiness")("tools/list")).status, 401);
