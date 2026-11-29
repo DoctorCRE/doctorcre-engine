@@ -2661,7 +2661,7 @@ After owner approval, run [the one-time preference repair](../schema/repair-pref
 - Who is the user's name. A job gives its slug and the app names it, as it does on notes and the timeline, so the assistant's work reads "Written by the assistant" (#1281).
 - Left out: rows the copy itself wrote as `old_system`, old changes the old system's own automations made (imported as `old_system`; they stay on the deal timeline, decision 213), old changes credited to a partner whose recorded cause is one of the old system's automatic causes, because its jobs also ran under a partner's sign-in (decision 216), changes to fields no partner reads about (stamps, parking times, holds), records since removed, and each partner's own settings, Home marks, updates, drafts and Doc conversations.
 
-The app gets one list and one cursor. The two histories are merged by time, because imported history is not always older: a copy rerun before the switch brings in old events dated after engine saves. `next_before` holds where each history stopped, change history by its id, which grows with time, so that read follows its primary key without a new index, and imported history by its time.
+Both histories share one order, newest first at the database's full timestamp precision. At the same timestamp, engine changes come before imported changes, and each history lists higher IDs first. The displayed `changed_at` shows milliseconds. The returned `next_before` holds the last entry's full timestamp, history, and ID so the next page starts immediately after it in that shared order.
 
 ### Deal watches and nightly checklist reminders
 

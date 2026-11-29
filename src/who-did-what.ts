@@ -3,8 +3,8 @@ import { sql, type Transaction } from "kysely";
 import { answerNextRead, Refusal } from "./answer.ts";
 import { dealStepUrl } from "./home-steps.ts";
 import type { DB } from "./next-database.d.ts";
-import type { DatabaseEnv } from "./reader.ts";
-import { isUuid } from "./request-shape.ts";
+import { asText, type DatabaseEnv } from "./reader.ts";
+import { isInstant, isUuid } from "./request-shape.ts";
 
 const PAGE = 50;
 
@@ -43,11 +43,8 @@ type HistoryRow = {
 	market: string | null;
 };
 
-// Each source resumes after the last row it gave. Native history pages by its id, which grows with time.
-type Cursor = { change: number; imported: string | null };
-const TOP: Cursor = { change: Number.MAX_SAFE_INTEGER, imported: null };
-// No imported row has the nil id, so nothing reads after it.
-const SPENT = "00000000-0000-0000-0000-000000000000";
+type Cursor = Pick<HistoryRow, "changed_at" | "source" | "key">;
+const BIGINT_MAX = 9223372036854775807n;
 
 const money = new Intl.NumberFormat("en-US", {
 	style: "currency",
@@ -174,9 +171,14 @@ const who = (stamp: string) =>
 const readable = (fields: [string, unknown][]) =>
 	sql.val(fields.map(([field]) => field));
 
-async function readNative(db: Transaction<DB>, before: number) {
+async function readNative(db: Transaction<DB>, before: Cursor | null) {
+	const cutoff = before
+		? before.source === "change"
+			? sql`(c.changed_at, c.id) < (${before.changed_at}::timestamptz, ${before.key}::bigint)`
+			: sql`c.changed_at < ${before.changed_at}::timestamptz`
+		: sql`true`;
 	const { rows } = await sql<HistoryRow>`
-		select 'change' as source, c.id::text as key, c.changed_at,
+		select 'change' as source, c.id::text as key, ${asText(sql.ref("c.changed_at"))} as changed_at,
 			(extract(epoch from c.changed_at) * 1000000)::int8 as micros, ${who("c")},
 			coalesce(d.id, s.deal_id) as deal_id, s.party_id, s.id as step_id,
 			coalesce(d.name, sd.name, sp.name) as record, coalesce(c.new_value ->> 'what', s.what) as step,
@@ -190,21 +192,26 @@ async function readNative(db: Transaction<DB>, before: number) {
 		left join next_step s on c.table_name = 'next_step' and s.id = (c.record ->> 'id')::uuid
 		left join deal sd on sd.id = s.deal_id
 		left join party sp on sp.id = s.party_id
-		where c.id < ${before}
+		where ${cutoff}
 			-- A copy's own history records copying, not anyone's work.
 			and c.changed_by_job is distinct from 'old_system'
 			and coalesce(d.id, sd.id, sp.id) is not null
 			and (c.table_name = 'deal_phase_change' and c.action = 'insert'
 				or c.table_name = 'deal' and (c.action = 'insert' or c.new_value ?| ${readable(dealEdits)}::text[])
 				or c.table_name = 'next_step' and (c.action = 'insert' or c.new_value ?| ${readable(stepEdits)}::text[]))
-		order by c.id desc limit ${PAGE + 1}
+		order by c.changed_at desc, c.id desc limit ${PAGE + 1}
 	`.execute(db);
 	return rows;
 }
 
-async function readImported(db: Transaction<DB>, after: string | null) {
+async function readImported(db: Transaction<DB>, before: Cursor | null) {
+	const cutoff = before
+		? before.source === "imported"
+			? sql`(i.changed_at, i.id) < (${before.changed_at}::timestamptz, ${before.key}::uuid)`
+			: sql`i.changed_at <= ${before.changed_at}::timestamptz`
+		: sql`true`;
 	const { rows } = await sql<HistoryRow>`
-		select 'imported' as source, i.id::text as key, i.changed_at,
+		select 'imported' as source, i.id::text as key, ${asText(sql.ref("i.changed_at"))} as changed_at,
 			(extract(epoch from i.changed_at) * 1000000)::int8 as micros, ${who("i")},
 			coalesce(d.id, about.deal_id) as deal_id, p.id as party_id, null as step_id,
 			coalesce(d.name, ad.name, p.name) as record, null as step, i.table_name, null as action, i.field,
@@ -218,8 +225,7 @@ async function readImported(db: Transaction<DB>, after: string | null) {
 		left join party p on d.id is null and about.deal_id is null
 			and p.id = coalesce((i.record ->> 'party_id')::uuid, case when i.table_name = 'party'
 				then (i.record ->> 'id')::uuid end, about.party_id)
-		where (${after}::uuid is null or (i.changed_at, i.id)
-				< (select changed_at, id from imported_change where id = ${after}::uuid))
+		where ${cutoff}
 			-- The old system's own automations moved ownership in bulk; that history stays on the deal timeline.
 			and i.changed_by_job is distinct from 'old_system'
 			-- Old jobs also ran under a partner's sign-in, so their cause, not the sign-in, says who did it.
@@ -231,27 +237,31 @@ async function readImported(db: Transaction<DB>, after: string | null) {
 	return rows;
 }
 
-function parseCursor(before: string | undefined): Cursor | Refusal {
-	if (before === undefined) return TOP;
-	const [change = "", imported = ""] = before.split("_");
-	return /^\d+$/.test(change) && (imported === "top" || isUuid(imported))
-		? { change: Number(change), imported: imported === "top" ? null : imported }
-		: new Refusal(400, "invalid_field_value", { fields: ["before"] });
+function parseCursor(before: string | undefined): Cursor | null | Refusal {
+	if (before === undefined) return null;
+	const [changed_at, source, key, ...extra] = before.split("_");
+	if (extra.length === 0 && isInstant(changed_at)) {
+		if (source === "imported" && isUuid(key))
+			return { changed_at, source, key };
+		if (
+			source === "change" &&
+			key !== undefined &&
+			/^\d{1,19}$/.test(key) &&
+			BigInt(key) <= BIGINT_MAX
+		)
+			return { changed_at, source, key };
+	}
+	return new Refusal(400, "invalid_field_value", { fields: ["before"] });
 }
 
-async function readChanges(db: Transaction<DB>, cursor: Cursor) {
-	const native = await readNative(db, cursor.change);
-	const imported = await readImported(db, cursor.imported);
+async function readChanges(db: Transaction<DB>, before: Cursor | null) {
+	const native = await readNative(db, before);
+	const imported = await readImported(db, before);
+	// The stable sort keeps engine rows first at a tie and each source in its SQL order.
 	const page = [...native, ...imported]
 		.sort((a, b) => Number(BigInt(b.micros) - BigInt(a.micros)))
 		.slice(0, PAGE);
-	const last = (rows: HistoryRow[]) =>
-		rows.findLast((row) => page.includes(row))?.key;
-	const next = {
-		change: last(native) ?? (native.length ? cursor.change : 0),
-		imported:
-			last(imported) ?? (imported.length ? (cursor.imported ?? "top") : SPENT),
-	};
+	const last = page.at(-1);
 	return {
 		changes: page.map((row) => ({
 			id: `${row.source}:${row.key}`,
@@ -263,8 +273,8 @@ async function readChanges(db: Transaction<DB>, cursor: Cursor) {
 			open_url: openUrl(row),
 		})),
 		next_before:
-			native.length + imported.length > PAGE
-				? `${next.change}_${next.imported}`
+			last && native.length + imported.length > PAGE
+				? `${last.changed_at}_${last.source}_${last.key}`
 				: null,
 	};
 }

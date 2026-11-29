@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
-import { after, before, test } from "node:test";
+import { after, before, type TestContext, test } from "node:test";
 import { isArguments } from "./save-door.ts";
 import { doorTest } from "./test-door.ts";
 
@@ -106,10 +106,10 @@ after(cleanup);
 
 type Change = Record<string, unknown>;
 
-async function page(caller: typeof joe, before?: string) {
+async function page(caller: typeof joe, before?: string, read = request) {
 	const query =
 		before === undefined ? "" : `?before=${encodeURIComponent(before)}`;
-	const response = await request(caller, `updates/changes${query}`, {
+	const response = await read(caller, `updates/changes${query}`, {
 		method: "GET",
 	});
 	assert.equal(response.status, 200);
@@ -117,7 +117,8 @@ async function page(caller: typeof joe, before?: string) {
 	assert.ok(isArguments(body) && Array.isArray(body.changes));
 	const next = body.next_before;
 	assert.ok(next === null || typeof next === "string");
-	return { changes: body.changes.filter(isArguments), next };
+	assert.ok(body.changes.every(isArguments));
+	return { changes: body.changes, next };
 }
 
 async function everything(caller: typeof joe) {
@@ -217,4 +218,113 @@ test("A malformed cursor is refused", async () => {
 		method: "GET",
 	});
 	assert.equal(response.status, 400);
+});
+
+async function pagingFixture(t: TestContext, engineTimes: readonly string[]) {
+	const fixture = doorTest();
+	await fixture.setup();
+	t.after(fixture.cleanup);
+	await fixture.db.query(`begin;
+		-- Check foreign keys immediately so the stamp trigger can be restored.
+		set constraints all immediate;
+		select set_config('engine.job', 'old_system', true);
+		insert into party (id, kind, name) values ('${alex}', 'person', 'Alex Example');
+		insert into app_user (id, slug) values ('${alex}', '${joe.user}');
+		insert into deal (id, name, owner_user_id) values ('${deal}', 'Example Dental', '${alex}');
+		alter table change disable trigger stamp_change;
+		insert into change (id, table_name, record, action, old_value, new_value, changed_by_user_id, changed_at)
+			overriding system value
+			select 1000 + n, 'deal', '{"id":"${deal}"}', 'update', '{"closed_value":1}', '{"closed_value":2}', '${alex}', changed_at
+			from unnest('{${engineTimes}}'::timestamptz[]) with ordinality history(changed_at, n);
+		alter table change enable trigger stamp_change;
+		commit;`);
+	const addImported = (changedAt: string, ...ids: string[]) =>
+		fixture.db.query(`begin;
+			alter table imported_change disable trigger stamp_imported_change;
+			insert into imported_change (id, table_name, record, old_value_absent, new_value_absent, field, source_event, changed_by_user_id, changed_at)
+			select id, 'deal', '{"id":"${deal}"}', false, false, 'closed_value',
+				jsonb_build_object('id', id, 'verb', 'update-deal', 'cause', 'human_stated', 'actor_id', 'example'),
+				'${alex}', '${changedAt}'
+			from unnest('{${ids}}'::uuid[]) id;
+			alter table imported_change enable trigger stamp_imported_change;
+			commit;`);
+	return {
+		read: (before?: string) => page(joe, before, fixture.request),
+		addImported,
+	};
+}
+
+const descendingEngineIds = (first: number, last: number) =>
+	Array.from(
+		{ length: first - last + 1 },
+		(_, index) => `change:${first - index}`,
+	);
+
+test("Updates pages by timestamp across both histories and keeps ties in order", async (t) => {
+	const tiedAt = "2001-01-01T15:00:00Z";
+	const middle = "00000000-0000-4000-8000-000000000003";
+	const tiedLow = "00000000-0000-4000-8000-000000000001";
+	const tiedHigh = "00000000-0000-4000-8000-000000000002";
+	const { read, addImported } = await pagingFixture(t, [
+		"2001-01-01T15:04:00Z", // 1001
+		...Array<string>(23).fill("2001-01-01T15:03:00Z"), // 1002–1024
+		...Array<string>(23).fill("2001-01-01T15:01:00Z"), // 1025–1047
+		tiedAt, // 1048
+		tiedAt, // 1049
+		...Array<string>(5).fill("2001-01-01T14:59:00Z"), // 1050–1054
+	]);
+	await addImported("2001-01-01T15:02:00Z", middle);
+	await addImported(tiedAt, tiedLow, tiedHigh);
+
+	const first = await read();
+	assert.ok(first.next);
+	const second = await read(first.next);
+	assert.deepEqual(
+		first.changes.map(({ id }) => id),
+		[
+			"change:1001",
+			...descendingEngineIds(1024, 1002),
+			`imported:${middle}`,
+			...descendingEngineIds(1047, 1025),
+			"change:1049",
+			"change:1048",
+		],
+	);
+	assert.deepEqual(
+		second.changes.map(({ id }) => id),
+		[
+			`imported:${tiedHigh}`,
+			`imported:${tiedLow}`,
+			...descendingEngineIds(1054, 1050),
+		],
+	);
+	assert.equal(second.next, null);
+});
+
+test("Updates resumes within a millisecond after a newer import arrives", async (t) => {
+	const olderImport = "00000000-0000-4000-8000-000000000001";
+	const newImport = "00000000-0000-4000-8000-000000000002";
+	const { read, addImported } = await pagingFixture(t, [
+		"2001-01-01T15:01:00.123900Z", // 1001
+		...Array<string>(49).fill("2001-01-01T15:02:00Z"), // 1002–1050
+		"2001-01-01T15:01:00.123100Z", // 1051
+	]);
+	await addImported("2001-01-01T15:00:00Z", olderImport);
+
+	const first = await read();
+	assert.deepEqual(
+		first.changes.map(({ id }) => id),
+		[...descendingEngineIds(1050, 1002), "change:1001"],
+	);
+	assert.ok(first.next);
+	await addImported("2001-01-01T15:03:00Z", newImport);
+	const second = await read(first.next);
+	assert.equal((await read()).changes[0]?.id, `imported:${newImport}`);
+	assert.deepEqual(
+		second.changes.map(({ id }) => id),
+		["change:1051", `imported:${olderImport}`],
+	);
+	assert.equal(second.next, null);
+	assert.equal(first.changes.at(-1)?.changed_at, "2001-01-01T15:01:00.123Z");
+	assert.equal(second.changes[0]?.changed_at, first.changes.at(-1)?.changed_at);
 });
