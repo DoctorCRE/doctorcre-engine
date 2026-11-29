@@ -99,6 +99,10 @@ async function check(commit: string, waitSeconds: number) {
 		if (budget < 1) throw new Error("Deploy confirmation timed out");
 		return fetch(`${api}/${path}`, { signal: AbortSignal.timeout(budget) });
 	};
+	const ranDirect = async (run: DeployRun) =>
+		ranDirectDeploy(
+			await get(`actions/runs/${run.id}/attempts/${run.run_attempt}/jobs`),
+		);
 	const includesCommit = async (head: string) => {
 		if (commit === head) return true;
 		const cached = compared.get(head);
@@ -143,6 +147,13 @@ async function check(commit: string, waitSeconds: number) {
 					deployed?.conclusion === "timed_out") &&
 				(await includesCommit(deployed.head_sha))
 			) {
+				const targetDeploy = runs.find(
+					(run) => run.head_sha === commit && run.status === "completed",
+				);
+				if (targetDeploy?.conclusion === "success") {
+					console.log(`Deploy and live health check passed for ${commit}`);
+					return 0;
+				}
 				const newer = runs.slice(0, completed);
 				const pending =
 					newer.some((run) => run.head_sha === commit) ||
@@ -153,14 +164,14 @@ async function check(commit: string, waitSeconds: number) {
 					console.error(
 						`Latest deploy for ${deployed.head_sha} concluded ${deployed.conclusion}`,
 					);
-					const direct = await ranDirectDeploy(
-						await get(
-							`actions/runs/${deployed.id}/attempts/${deployed.run_attempt}/jobs`,
-						),
-					);
-					if (direct) {
+					if (
+						(targetDeploy &&
+							targetDeploy !== deployed &&
+							(await ranDirect(targetDeploy))) ||
+						(await ranDirect(deployed))
+					) {
 						console.error(
-							"Recovery is forward only. Do not revert. Turn the live channel setting off and fix forward.",
+							"Recovery is forward only: do not revert; turn the live channel setting off and fix forward.",
 						);
 						return 3;
 					}

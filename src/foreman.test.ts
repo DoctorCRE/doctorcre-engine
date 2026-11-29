@@ -194,17 +194,16 @@ test("a concluded failed deploy after an unusual comparison exits 1", () => {
 	assert.equal(result.status, 1, result.stdout + result.stderr);
 });
 
-test("a failed newer deploy means a historical success no longer proves live health", () => {
+test("a failed descendant leaves the target's successful deploy confirmed", () => {
 	const result = production([
 		{
 			path: list,
 			body: deploys(run(later, 2, "failure"), run(target, 1, "success")),
 		},
 		{ path: compare(later), body: { status: "ahead" } },
-		deployJobs(2, "skipped"),
 	]);
-	assert.equal(result.status, 1, result.stdout);
-	assert.match(result.stderr, /failure/);
+	assert.equal(result.status, 0, result.stdout + result.stderr);
+	assert.match(result.stdout, new RegExp(`passed for ${target}`, "u"));
 });
 
 test("a failed predecessor leaves a merge with no visible deploy unconfirmed", () => {
@@ -239,11 +238,23 @@ test("a failed or timed-out direct deploy calls for forward-only recovery", () =
 		]);
 		assert.equal(result.status, 3, result.stdout + result.stderr);
 		assert.match(result.stderr, /forward only.*do not revert/i);
-		assert.match(
-			result.stderr,
-			/turn the live channel setting off and fix forward/i,
-		);
 	}
+});
+
+test("the target's failed direct deploy calls for forward-only recovery after a descendant fails", () => {
+	const result = production([
+		{
+			path: list,
+			body: deploys(run(later, 2, "failure"), run(target, 1, "failure")),
+		},
+		{ path: compare(later), body: { status: "ahead" } },
+		deployJobs(1, "failure"),
+	]);
+	assert.equal(result.status, 3, result.stdout + result.stderr);
+	assert.match(
+		result.stderr,
+		/forward only: do not revert; turn the live channel setting off and fix forward/u,
+	);
 });
 
 test("unavailable deploy steps leave a failed deploy unconfirmed", () => {

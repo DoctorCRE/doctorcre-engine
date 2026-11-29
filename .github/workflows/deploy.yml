@@ -28,7 +28,7 @@ jobs:
           node-version-file: .node-version
           cache: npm
       - run: npm ci
-      - name: Compare deployment settings
+      - name: Compare Durable Object migrations
         id: settings
         env:
           GH_TOKEN: ${{ github.token }}
@@ -39,14 +39,10 @@ jobs:
           if [[ "$before" =~ ^[a-f0-9]{40}$ ]] &&
              (git cat-file -e "$before^{commit}" || git fetch --no-tags origin "$before") &&
              git show "$before:wrangler.jsonc" > "$RUNNER_TEMP/before.jsonc"; then
-            echo "Comparing settings with successful deploy $before"
+            echo "Comparing migrations with successful deploy $before"
           else
-            echo "No available successful deploy config. Deploying directly and applying triggers."
-            {
-              echo "migration=true"
-              echo "staging_triggers=true"
-              echo "production_triggers=true"
-            } >> "$GITHUB_OUTPUT"
+            echo "No available successful deploy config. Deploying directly."
+            echo "migration=true" >> "$GITHUB_OUTPUT"
             exit 0
           fi
           node --input-type=module - "$RUNNER_TEMP/before.jsonc" wrangler.jsonc <<'NODE' >> "$GITHUB_OUTPUT"
@@ -56,21 +52,11 @@ jobs:
           const [before, after] = process.argv.slice(2).map((config) =>
             experimental_readRawConfig({ config }).rawConfig
           );
-          const staged = (config, key) => config.env?.staging?.[key] ?? config[key];
+          const stagingMigrations = (config) => config.env?.staging?.migrations ?? config.migrations ?? [];
           const migration =
             !isDeepStrictEqual(before.migrations ?? [], after.migrations ?? []) ||
-            !isDeepStrictEqual(staged(before, "migrations") ?? [], staged(after, "migrations") ?? []);
+            !isDeepStrictEqual(stagingMigrations(before), stagingMigrations(after));
           console.log(`migration=${migration}`);
-
-          for (const [name, previous, current] of [
-            ["staging", staged(before, "triggers"), staged(after, "triggers")],
-            ["production", before.triggers, after.triggers],
-          ]) {
-            if (previous?.crons?.length && current?.crons === undefined) {
-              throw new Error(`Set triggers.crons to [] to clear the ${name} schedule`);
-            }
-            console.log(`${name}_triggers=${!isDeepStrictEqual(previous ?? {}, current ?? {})}`);
-          }
           NODE
       - name: Deploy Durable Object migrations
         if: steps.settings.outputs.migration == 'true'
@@ -79,8 +65,6 @@ jobs:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
           MIGRATION: ${{ steps.settings.outputs.migration }}
-          STAGING_TRIGGERS: ${{ steps.settings.outputs.staging_triggers }}
-          PRODUCTION_TRIGGERS: ${{ steps.settings.outputs.production_triggers }}
         run: &deploy_script |
           log() { echo "$1" | tee -a "$RUNNER_TEMP/deploy.log"; }
           hide() { sed -E 's#[a-z0-9.-]+\.workers\.dev#<hidden>.workers.dev#g'; }
@@ -114,6 +98,22 @@ jobs:
               sleep 10
             done
           }
+          deploy_without_crons() {
+            if [ -z "${deploy_config:-}" ]; then
+              # Keep relative paths and leave crons alone until the live check passes.
+              deploy_config=$(mktemp "$PWD/.deploy.XXXXXX.jsonc")
+              trap 'rm -- "$deploy_config"' EXIT
+              node --input-type=module <<'NODE' > "$deploy_config"
+          import { experimental_readRawConfig } from "wrangler";
+
+          const { rawConfig } = experimental_readRawConfig({ config: "wrangler.jsonc" });
+          delete rawConfig.triggers?.crons;
+          delete rawConfig.env?.staging?.triggers?.crons;
+          console.log(JSON.stringify(rawConfig));
+          NODE
+            fi
+            npx wrangler deploy "$@" --config "$deploy_config" 2>&1 | hide
+          }
           ship() {
             local name=$2 out="$RUNNER_TEMP/$2.jsonl" before version="" preview live host tries=12
             local cfg=(--env "$1" --name "$2")
@@ -124,7 +124,7 @@ jobs:
                 return 1
               fi
               log "$name: no live version yet, so a plain deploy creates the Worker first"
-              npx wrangler deploy "${cfg[@]}" 2>&1 | hide
+              deploy_without_crons "${cfg[@]}"
               before=$(live_version "${cfg[@]}")
               tries=60
             fi
@@ -152,8 +152,7 @@ jobs:
           direct_deploy() {
             local name=$2 out="$RUNNER_TEMP/$2-deploy.jsonl" version host
             log "$name: direct deploy (migration)"
-            WRANGLER_OUTPUT_FILE_PATH=$out npx wrangler deploy --env "$1" --name "$name" \
-              --config "$migration_config" 2>&1 | hide
+            WRANGLER_OUTPUT_FILE_PATH=$out deploy_without_crons --env "$1" --name "$name"
             version=$(jq -er 'select(.type == "deploy") | .version_id' "$out")
             host=$(jq -er --arg name "$name" '
               select(.type == "deploy") | .targets[] | sub("^https://"; "") |
@@ -167,32 +166,17 @@ jobs:
             log "$name: live check passed for $version"
           }
           deploy_triggers() {
-            log "$2: deploying changed triggers"
+            log "$2: deploying configured triggers"
             npx wrangler triggers deploy --env "$1" --name "$2" 2>&1 | hide
           }
           deploy_worker=ship
           if [ "$MIGRATION" = true ]; then
             deploy_worker=direct_deploy
-            # Keep relative paths and omit crons so Wrangler leaves the live schedules alone.
-            migration_config=$(mktemp "$PWD/.migration.XXXXXX.jsonc")
-            trap 'rm -- "$migration_config"' EXIT
-            node --input-type=module <<'NODE' > "$migration_config"
-          import { experimental_readRawConfig } from "wrangler";
-
-          const { rawConfig } = experimental_readRawConfig({ config: "wrangler.jsonc" });
-          delete rawConfig.triggers?.crons;
-          delete rawConfig.env?.staging?.triggers?.crons;
-          console.log(JSON.stringify(rawConfig));
-          NODE
           fi
           "$deploy_worker" staging doctorcre-engine-staging
-          if [ "$STAGING_TRIGGERS" = true ]; then
-            deploy_triggers staging doctorcre-engine-staging
-          fi
+          deploy_triggers staging doctorcre-engine-staging
           "$deploy_worker" "" doctorcre-engine
-          if [ "$PRODUCTION_TRIGGERS" = true ]; then
-            deploy_triggers "" doctorcre-engine
-          fi
+          deploy_triggers "" doctorcre-engine
       - name: Deploy to staging, then production
         if: steps.settings.outputs.migration == 'false'
         timeout-minutes: 20
