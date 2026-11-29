@@ -485,3 +485,5 @@ Doc link requires an individual plan confirmed by `claude auth status`. It refus
 248\. **Keep notes from merged clients (2026-11-29).** Reconciliation copies note activities and links them to the surviving client, whose name stays unchanged. Adding old client IDs as aliases is a separate owner decision (#1607).
 
 249\. **Reviewed vendor categories add roles (2026-11-29).** Evidence-backed corrections add an existing category role to the copied vendor. The generic vendor role keeps its relationship facts. The old-system job records each added role. [Copying vendors](new-database.md#copying-todays-vendors) (#1609).
+
+250\. **Copied deal phases keep their source event (coordinator ruling, 2026-11-29).** Each copied phase backed by an old-system event keeps its UUID on the phase row. A placeholder keeps an empty source ID. The backfill requires a unique match to the recorded event and its saved facts before changing any row. [Copying today's deals](new-database.md#copying-todays-deals) (#1626).

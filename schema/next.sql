@@ -3810,6 +3810,10 @@ end $$;
 
 
 
+alter table deal_phase_change add column source_event_id uuid;
+create unique index deal_phase_change_source_event on deal_phase_change (deal_id, source_event_id)
+	where source_event_id is not null;
+
 alter table deal_phase_change add constraint deal_phase_change_call_source check (
 	num_nonnulls(call_activity_id, call_move_id) = case when changed_by_job = 'call_capture' then 2 else 0 end);
 
@@ -4089,7 +4093,7 @@ begin atomic
 	select jsonb_build_object(
 		'deal', to_jsonb(d),
 		'phases', (
-			select coalesce(jsonb_agg(to_jsonb(c) - array['deal_id', 'call_activity_id', 'call_kind', 'call_move_id']
+			select coalesce(jsonb_agg(to_jsonb(c) - array['deal_id', 'call_activity_id', 'call_kind', 'call_move_id', 'source_event_id']
 				order by c.happened_at), '[]')
 			from deal_phase_change c
 			where c.deal_id = d.id
