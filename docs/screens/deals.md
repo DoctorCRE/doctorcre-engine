@@ -193,6 +193,8 @@ Overview answers four questions on one screen: which dates matter, where the dea
 
 #### Next steps
 
+- [ ] **Ask Doc for an update** opens the existing Ask Doc composer for this exact deal and starts the deal follow-up workflow. The partner sends the question from the composer.
+
 - [ ] Needs attention is one amber line at the top of Next steps. The line is the reason the deal read returns, such as "A next step is late." It shows only when that read gives a reason. No partner sets or clears it. When an open deal gains a new reason, its deal owner gets one update in Updates; a staying reason does not repeat, and one that clears and returns later alerts again. See [Deal attention](../new-database.md#deal-attention).
 - [ ] Open lists each open step with whose it is, when it is due, how late, and who set it and when, and a circle that marks it done. Titles follow the [Home step title rule](home-inbox.md#every-item). Each distinct open wording appears once; when both partners have it, both owners show beneath it with their own due dates and circles. A Home row for one of the steps opens here with that step in view.
 - [ ] Either partner can mark any open step done, including the other partner's. The circle uses Home's Mark done save (door 18, end by step ID) with the version shown, and is keyboard reachable with a 44px touch target. If the step changed or was already finished, the page says "This step changed. Review the latest version." and reloads the deal.

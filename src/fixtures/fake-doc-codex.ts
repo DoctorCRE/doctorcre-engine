@@ -1,19 +1,321 @@
 #!/usr/bin/env node
 import assert from "node:assert/strict";
 import { appendFileSync, readFileSync } from "node:fs";
-import { basename, join } from "node:path";
+import { request as httpRequest } from "node:http";
+import { request as httpsRequest } from "node:https";
+import { basename, dirname, join } from "node:path";
 import { createInterface } from "node:readline";
+import { URL } from "node:url";
+import { z } from "zod";
+
+const target = z.object({ id: z.uuid() });
+const workflowContext = z.union([
+	target.extend({
+		kind: z.literal("deal"),
+		workflow: z.literal("deal_follow_up"),
+	}),
+	target.extend({
+		kind: z.literal("email"),
+		workflow: z.literal("email_reply"),
+	}),
+	target.extend({
+		kind: z.literal("email"),
+		workflow: z.literal("email_filing"),
+		proposal_id: z.uuid(),
+	}),
+	target.extend({
+		kind: z.literal("reply_draft"),
+		version: z.number().int().positive(),
+	}),
+]);
+const recordContext = target.extend({ kind: z.enum(["deal", "email"]) });
+
+export function fixtureWorkflow(turn?: {
+	question: string;
+	context?: unknown;
+}) {
+	if (!turn) return;
+	const bound = workflowContext.safeParse(turn.context);
+	if (bound.success) return bound.data;
+	const picked = recordContext.safeParse(turn.context).data;
+	if (!picked) return;
+	if (
+		picked.kind === "deal" &&
+		turn.question.startsWith("Prepare a reply to the November 28 email")
+	)
+		return {
+			...picked,
+			kind: "deal" as const,
+			workflow: "email_reply" as const,
+		};
+	if (
+		picked.kind === "email" &&
+		/^(Show the filing status|Open the filing decision)/.test(turn.question)
+	)
+		return {
+			...picked,
+			kind: "email" as const,
+			workflow: "email_filing" as const,
+			proposal_id: undefined,
+		};
+}
+const source = z.object({ source: z.string() });
+const evidence = z.object({ evidence: source });
+
+function workflowTool(endpoint: string, claim: string) {
+	const url = new URL(endpoint);
+	assert.equal(url.hostname, "127.0.0.1");
+	assert.equal(url.pathname, "/api/engine/doc/mcp");
+	assert.match(claim, /^[a-f0-9-]{36}$/);
+	const credential = process.env.DOC_LINK_CREDENTIAL;
+	assert.match(credential ?? "", /^[A-Za-z0-9_-]{43}$/);
+	const tls = url.protocol === "https:";
+	assert.ok(tls || url.protocol === "http:");
+	const request = tls ? httpsRequest : httpRequest;
+	const ca =
+		tls && readFileSync(join(dirname(process.argv[1] ?? "."), "engine-ca.pem"));
+	const envelope = z.object({
+		result: z.object({
+			isError: z.literal(false).optional(),
+			content: z.array(z.object({ text: z.string() })).min(1),
+		}),
+	});
+	return async (name: string, args: object): Promise<unknown> => {
+		const body = JSON.stringify({
+			jsonrpc: "2.0",
+			id: 1,
+			method: "tools/call",
+			params: { name, arguments: args },
+		});
+		const payload: unknown = await new Promise((resolve, reject) => {
+			const call = request(
+				url,
+				{
+					method: "POST",
+					...(ca && { ca }),
+					headers: {
+						Authorization: `Bearer ${credential}`,
+						"Doc-Claim-Id": claim,
+						"Content-Type": "application/json",
+						"Content-Length": Buffer.byteLength(body),
+						Accept: "application/json, text/event-stream",
+					},
+				},
+				async (response) => {
+					try {
+						assert.equal(response.statusCode, 200, name);
+						response.setEncoding("utf8");
+						let text = "";
+						for await (const chunk of response) text += chunk;
+						resolve(JSON.parse(text));
+					} catch (error) {
+						reject(error);
+					}
+				},
+			);
+			call.on("error", reject);
+			call.end(body);
+		});
+		const [result] = envelope.parse(payload).result.content;
+		assert.ok(result, name);
+		return JSON.parse(result.text);
+	};
+}
+
+export async function answerWorkflow(
+	turn: NonNullable<ReturnType<typeof fixtureWorkflow>>,
+	url: string,
+	claim: string,
+) {
+	const tool = workflowTool(url, claim);
+	const sources: string[] = [];
+	const knowledge = async (
+		topic: string,
+		deal_id?: string,
+		withGuidance = true,
+	) => {
+		const filters = { topic, ...(deal_id && { deal_id }) };
+		const playbook = z
+			.object({
+				workflow: evidence.nullish(),
+				playbooks: z.array(z.object({ playbook: evidence.optional() })),
+			})
+			.parse(await tool("read_playbook", filters));
+		const primary = playbook.playbooks[0]?.playbook ?? playbook.workflow;
+		if (primary) sources.push(primary.evidence.source);
+		if (!withGuidance) return;
+		const guidance = z
+			.object({
+				guidance: z.array(evidence).optional(),
+				status: z.string().optional(),
+			})
+			.parse(await tool("read_guidance", filters));
+		sources.push(
+			...(guidance.guidance ?? []).map(({ evidence }) => evidence.source),
+		);
+		return guidance.status === "unavailable";
+	};
+	let text: string;
+	let proposal: unknown;
+	if (turn.kind === "reply_draft") {
+		const draft = source
+			.extend({
+				version: z.literal(turn.version),
+				email: z.object({ body: z.string() }),
+			})
+			.parse(await tool("read", { source: `reply_draft:${turn.id}` }));
+		sources.push(draft.source);
+		await knowledge("email_reply", undefined, false);
+		proposal = await tool("propose_save", {
+			kind: "reply_revision",
+			source: draft.source,
+			body: "Does Thursday at 2 p.m. Central still work?",
+		});
+		text = "I prepared a revision to the pending reply.";
+	} else if (turn.workflow === "deal_follow_up") {
+		const [match] = z
+			.array(source)
+			.parse(await tool("find", { kind: "deal", query: turn.id }));
+		assert.ok(match);
+		const facts = z
+			.object({
+				name: z.string(),
+				phase: z.string().nullable(),
+				owner: z.string(),
+				next_steps: z.array(
+					z.object({ what: z.string(), due_on: z.string().nullable() }),
+				),
+				activity: z.array(
+					z.object({ summary: z.string(), happened_at: z.string() }),
+				),
+			})
+			.parse(await tool("read", { source: match.source }));
+		sources.push(match.source);
+		const unavailable = await knowledge(turn.workflow, turn.id);
+		text = [
+			`${facts.name} is in ${facts.phase ?? "an unrecorded phase"} and ${facts.owner} owns it.`,
+			...facts.activity.map(
+				({ summary, happened_at }) =>
+					`${happened_at.slice(0, 10)} · ${summary}`,
+			),
+			...facts.next_steps.map(({ what, due_on }) =>
+				due_on ? `${what} by ${due_on}.` : what,
+			),
+			...(unavailable ? ["Optional guidance was unavailable."] : []),
+		].join(" ");
+	} else if (turn.workflow === "email_reply") {
+		const priorities = await tool("mail_priorities", {});
+		let activityId = turn.id;
+		if (turn.kind === "deal") {
+			const matches = z
+				.array(
+					z.object({
+						ref: z.object({ id: z.uuid() }),
+						subject: z.string(),
+						happened_at: z.string(),
+					}),
+				)
+				.parse(priorities)
+				.filter(
+					({ subject, happened_at }) =>
+						subject === "Tour time for Brindlewick" &&
+						happened_at === "2026-11-28T15:10:00.000Z",
+				);
+			const [match] = matches;
+			assert.ok(match && matches.length === 1);
+			activityId = match.ref.id;
+		}
+		const mail = source
+			.extend({ subject: z.string(), deal_id: z.uuid().nullable() })
+			.parse(await tool("read_mail", { activity_id: activityId }));
+		sources.push(mail.source);
+		await knowledge(
+			turn.workflow,
+			mail.deal_id ?? (turn.kind === "deal" ? turn.id : undefined),
+		);
+		proposal = await tool("propose_save", {
+			kind: "reply_draft",
+			source: mail.source,
+			subject: `Re: ${mail.subject}`,
+			body: "Thanks. Thursday at 2 p.m. Central works for the tour.",
+		});
+		text = "I prepared a reply to the selected email.";
+	} else {
+		const { id: activity_id, workflow, proposal_id } = turn;
+		if (!proposal_id) await knowledge(workflow, undefined, false);
+		const filing = {
+			activity_id,
+			workflow,
+			...(proposal_id && { proposal_id }),
+		};
+		const result = z
+			.object({
+				subject: z.string(),
+				happened_at: z.string(),
+				status: z.string(),
+				reviews: z.array(
+					source.extend({
+						proposal_id: z.uuid(),
+						deal_id: z.uuid().nullable(),
+					}),
+				),
+			})
+			.parse(await tool("read_mail", filing));
+		assert.ok(result.reviews.length <= 1);
+		const [review] = result.reviews;
+		if (proposal_id) {
+			assert.equal(review?.proposal_id, proposal_id);
+			await knowledge(workflow);
+		}
+		if (review) {
+			sources.push(review.source);
+			const preview = review.deal_id
+				? z
+						.object({
+							activity_id: z.literal(activity_id),
+							proposal_id: z.literal(review.proposal_id),
+							deal_id: z.literal(review.deal_id),
+							evidence: z.string(),
+							reason_required: z.boolean(),
+							hint: z.string().nullable(),
+						})
+						.parse(
+							await tool("read_mail", {
+								...filing,
+								proposal_id: review.proposal_id,
+								deal_id: review.deal_id,
+							}),
+						)
+				: null;
+			text = [
+				"Open the exact filing review in Home to decide.",
+				preview?.evidence,
+				preview?.hint,
+			]
+				.filter(Boolean)
+				.join(" ");
+		} else {
+			text = `${result.subject} arrived on ${result.happened_at.slice(0, 10)}. Filing status: ${result.status}.`;
+		}
+	}
+	return tool("validate_answer", {
+		kind: "answer",
+		text,
+		sources,
+		...(proposal !== undefined && { proposal }),
+	});
+}
 
 const [command, ...args] = process.argv.slice(2);
 const emit = (event: unknown) =>
 	process.stdout.write(`${JSON.stringify(event)}\n`);
 const variant = basename(process.argv[1] ?? "");
 
-if (command === "--version") {
+if (import.meta.main && command === "--version") {
 	console.log(
 		variant === "unsupported" ? "codex-cli 9.0.0" : "codex-cli 0.172.0",
 	);
-} else if (command === "login") {
+} else if (import.meta.main && command === "login") {
 	assert.equal(args[0], "status");
 	assert.equal(process.env.DOC_LINK_CREDENTIAL, undefined);
 	assert.equal(process.env.OPENAI_API_KEY, undefined);
@@ -32,7 +334,7 @@ if (command === "--version") {
 				: "Logged in using ChatGPT",
 	);
 	process.exitCode = variant === "signed-out" ? 1 : 0;
-} else if (command === "app-server") {
+} else if (import.meta.main && command === "app-server") {
 	assert.equal(process.env.DOC_LINK_CREDENTIAL, undefined);
 	for await (const line of createInterface({ input: process.stdin })) {
 		const request = JSON.parse(line);
@@ -66,7 +368,7 @@ if (command === "--version") {
 			break;
 		}
 	}
-} else {
+} else if (import.meta.main) {
 	assert.equal(command, "exec");
 	const input = JSON.parse(readFileSync(0, "utf8"));
 	const probe = input.readiness === true;
@@ -120,25 +422,33 @@ if (command === "--version") {
 	}
 
 	const mcp = args.find((arg) => arg.startsWith("mcp_servers"));
+	const traced = fixtureWorkflow(input.turn);
+	const loopback = /^mcp_servers\.doc=\{url="https?:\/\/127\.0\.0\.1:/.test(
+		mcp ?? "",
+	);
 	if (chat) {
 		assert.match(prompt, probe ? /Doc readiness check/ : /Use validate_answer/);
-		assert.match(
-			mcp ?? "",
-			/^mcp_servers\.doc=\{url="https:\/\/engine\.example\.test\/api\/engine\/doc\/mcp"/,
-		);
+		if (!loopback)
+			assert.match(
+				mcp ?? "",
+				/^mcp_servers\.doc=\{url="https:\/\/engine\.example\.test\/api\/engine\/doc\/mcp"/,
+			);
 		assert.match(mcp ?? "", /bearer_token_env_var="DOC_LINK_CREDENTIAL"/);
 		assert.match(mcp ?? "", /required=true/);
 		assert.match(
 			mcp ?? "",
 			probe
 				? /"Doc-Claim-Id"="readiness"/
-				: /"Doc-Claim-Id"="8b97c249-aee2-46a1-9cfb-3c5b9f9d84b6"/,
+				: loopback
+					? /"Doc-Claim-Id"="[a-f0-9-]{36}"/
+					: /"Doc-Claim-Id"="8b97c249-aee2-46a1-9cfb-3c5b9f9d84b6"/,
 		);
 		assert.match(
 			mcp ?? "",
 			/enabled_tools=\["find","read","mail_priorities","read_mail","read_playbook","read_guidance","propose_save","validate_answer"\]/,
 		);
-		assert.equal(process.env.DOC_LINK_CREDENTIAL, "x".repeat(43));
+		if (!loopback)
+			assert.equal(process.env.DOC_LINK_CREDENTIAL, "x".repeat(43));
 		assert.ok(args.every((arg) => !arg.includes("x".repeat(43))));
 	} else {
 		assert.equal(mcp, "mcp_servers={}");
@@ -181,30 +491,39 @@ if (command === "--version") {
 		process.exitCode = 1;
 	} else {
 		message(JSON.stringify({ ignored: "intermediate" }));
-		const answer = probe
-			? { ready: true }
-			: input.turn
-				? {
-						kind: "answer",
-						text: "The requested record is open.",
-						sources: ["deal:example"],
-						proposal: null,
-					}
-				: input.destinations
-					? {
-							facts: [
-								{
-									destination: input.destinations[0],
-									text: input.body,
-									quote: input.body,
-								},
-							],
-						}
-					: input.candidates
-						? { introductions: [] }
-						: prompt.includes("List the paragraphs")
-							? { authored: input.body.split("\n\n") }
-							: { summary: input.body, action_title: null, quote: input.body };
+		const endpoint = mcp?.match(/url="([^"]+)"/)?.[1];
+		const claim = mcp?.match(/"Doc-Claim-Id"="([^"]+)"/)?.[1];
+		const answer =
+			traced && endpoint && claim
+				? await answerWorkflow(traced, endpoint, claim)
+				: probe
+					? { ready: true }
+					: input.turn
+						? {
+								kind: "answer",
+								text: "The requested record is open.",
+								sources: ["deal:example"],
+								proposal: null,
+							}
+						: input.destinations
+							? {
+									facts: [
+										{
+											destination: input.destinations[0],
+											text: input.body,
+											quote: input.body,
+										},
+									],
+								}
+							: input.candidates
+								? { introductions: [] }
+								: prompt.includes("List the paragraphs")
+									? { authored: input.body.split("\n\n") }
+									: {
+											summary: input.body,
+											action_title: null,
+											quote: input.body,
+										};
 		message(
 			input.turn?.question === "Invalid format"
 				? "not JSON"
