@@ -1,6 +1,6 @@
 import { Hono } from "hono";
 import { sql, type Transaction } from "kysely";
-import { jsonObjectFrom } from "kysely/helpers/postgres";
+import { jsonArrayFrom, jsonObjectFrom } from "kysely/helpers/postgres";
 import { Refusal, refuse } from "../answer.ts";
 import type { DB } from "../next-database.d.ts";
 import { answerNextSave, type NextSaveEnv } from "../next-door.ts";
@@ -62,11 +62,13 @@ async function propose(db: Transaction<DB>) {
 			"owner",
 			"renewal_lease_unrecorded",
 			jsonObjectFrom(currentLeaseOf(db, eb.ref("board.id"))).as("lease"),
-			// A decided suggestion settles its to-do: the checklist keeps no per-deal done state.
-			sql<string[]>`array(
-				select what from proposal
-				where deal_id = board.id and kind = 'workflow_step' and status <> 'pending'
-			)`.as("settled"),
+			jsonArrayFrom(
+				db
+					.selectFrom("proposal")
+					.select(["todo_key", "what", "status"])
+					.whereRef("deal_id", "=", eb.ref("board.id"))
+					.where("kind", "=", "workflow_step"),
+			).as("proposals"),
 		])
 		.execute();
 	const {
@@ -92,17 +94,26 @@ async function propose(db: Transaction<DB>) {
 			requests: [],
 			today: clock.today,
 		});
-		const step = nextChecklistStep(
-			checklist.phases,
-			deal.phase,
-			new Set(deal.settled),
+		const step = nextChecklistStep(checklist.phases, deal.phase, (item) =>
+			deal.proposals.some(
+				(p) =>
+					p.status !== "pending" &&
+					(p.todo_key === null
+						? p.what === item.label
+						: p.todo_key === item.id),
+			),
 		);
 		if (!step) continue;
+		// A decision may hold the proposal row while waiting for this deal lock.
+		if (deal.proposals.some(({ status }) => status === "pending")) {
+			already_proposed += 1;
+			continue;
+		}
 		const evidence = `From the checklist · ${step.label} is next in ${step.phaseLabel}`;
 		const inserted = await sql<{ id: string }>`
-			insert into proposal (kind, evidence, proposed_by_job, deal_id, what, due_on)
+			insert into proposal (kind, evidence, proposed_by_job, deal_id, what, todo_key, due_on)
 			values ('workflow_step', ${evidence}, ${JOB}, ${deal.id}::uuid, ${step.label},
-				${await dueOn(db, clock.today, deal.kind, step.todo)}::date)
+				${step.todo}, ${await dueOn(db, clock.today, deal.kind, step.todo)}::date)
 			on conflict (deal_id) where kind = 'workflow_step' and status = 'pending' do nothing
 			returning id
 		`.execute(db);

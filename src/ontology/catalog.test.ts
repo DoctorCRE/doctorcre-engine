@@ -7,8 +7,37 @@ import { copyTest, readSchema } from "../test-copy.ts";
 const { db, setup, cleanup } = copyTest();
 before(async () => {
 	await setup();
-	// The earlier releases predate the practice type list.
+	// These publication fixtures precede the knowledge store and practice type list.
 	await db.query(`
+		drop function next.workflow_steps_for_deal(uuid) cascade;
+		drop function next.draft_workflow_knowledge(text, jsonb, jsonb, jsonb, text[]);
+		drop function next.lock_county_mutation(), next.check_county_mutation(),
+			next.guard_deal_target_town(), next.merge_deal_town_agent(),
+			next.merge_lender_term_program(), next.settle_workflow_proposal(),
+			next.confirm_deal_town(uuid, uuid, uuid, text, next.county_fips, date, timestamptz, text, text, uuid, jsonb),
+			next.reopen_deal_todo(uuid, text), next.write_deal_todo_skip(uuid, text, text) cascade;
+		alter table next.deal drop column market_city cascade;
+		alter table next.market_city drop column retired_on cascade;
+		drop table next.deal_todo_progress, next.playbook_completion, next.playbook_override,
+			next.property_market_city, next.deal_town_history, next.deal_town_history_agent cascade;
+		drop function next.review_vendor_practice_type(uuid, text, text, text);
+		drop function next.knowledge_partner(), next.knowledge_business_day() cascade;
+		drop trigger merge_knowledge_client on next.party_role;
+		drop trigger merge_vendor_practice_type on next.vendor_vertical;
+		alter table next.party_role drop column practice_stage;
+		alter table next.vendor_vertical drop column practice_type;
+		grant insert on next.vendor_vertical to engine;
+		alter table next.change drop column coalesced_into;
+		drop policy exclude_knowledge_change on next.change;
+		alter table next.change disable row level security;
+		drop policy legacy_receipt on next.save_receipt;
+		alter table next.save_receipt disable row level security;
+		alter table next.save_receipt drop column knowledge_item_id;
+		grant insert on next.save_receipt to engine;
+		alter table next.proposal drop column todo_key;
+		drop table next.knowledge_import_reconciliation, next.knowledge_item, next.knowledge_revision, next.knowledge_source,
+			next.knowledge_topic, next.knowledge_revision_topic, next.practice_stage, next.workflow,
+			next.todo, next.playbook_step, next.knowledge_scope cascade;
 		alter table next.client_vertical drop constraint client_vertical_listed_type;
 		drop function next.copied_practice_type(text);
 		drop table next.practice_type;
@@ -50,7 +79,13 @@ async function coverageGaps(
 	catalog?: Catalog,
 	releaseKey: string | null = null,
 ) {
-	const objects = catalog ?? (await readOntologyCatalog(db));
+	// The historical publication predates the knowledge store's deal history index.
+	const objects =
+		catalog ??
+		(await readOntologyCatalog(db)).filter(
+			({ object, name }) =>
+				object !== "next.change" || name !== "deal_party_deal_id",
+		);
 	const { rows: bindings } = await db.query<Catalog[number]>(
 		`
 		with members as (

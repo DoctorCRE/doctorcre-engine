@@ -602,6 +602,22 @@ const STAMPED = [
 	"post_media",
 	"post_review",
 	"measurement",
+	"deal_todo_progress",
+	"deal_town_history",
+	"deal_town_history_agent",
+	"playbook_completion",
+	"playbook_override",
+	"property_market_city",
+	"knowledge_item",
+	"knowledge_revision",
+	"knowledge_revision_topic",
+	"knowledge_scope",
+	"knowledge_source",
+	"knowledge_topic",
+	"practice_stage",
+	"workflow",
+	"todo",
+	"playbook_step",
 	"change",
 ];
 const newAddress = (row: Record<string, string>) =>
@@ -2564,6 +2580,52 @@ const OWNER_RULES: Record<string, Case[]> = {
 };
 // What the engine may change; every other column, and every row of history, stays as stored.
 const CHANGEABLE: Record<string, string[]> = {
+	knowledge_revision: [
+		"age_band",
+		"amount",
+		"denominator",
+		"denominator_unit",
+		"effective_on",
+		"expires_on",
+		"last_checked_on",
+		"loan_program",
+		"measure",
+		"notes",
+		"status",
+		"title",
+		"unit",
+		"upper_amount",
+		"vendor_party_id",
+	],
+	playbook_override: ["ended_at"],
+	property_market_city: [
+		"city",
+		"confirmed_address",
+		"confirmed_county_fips",
+		"last_checked_on",
+		"observed_on",
+		"source_locator",
+	],
+	market_city: ["retired_on"],
+	knowledge_scope: [
+		"client_party_id",
+		"deal_id",
+		"deal_kind",
+		"market_city",
+		"market_id",
+		"practice_stage",
+		"practice_type",
+		"todo_key",
+		"workflow_id",
+	],
+	knowledge_source: [
+		"activity_id",
+		"deal_id",
+		"document_id",
+		"locator",
+		"observed_on",
+	],
+	playbook_step: ["common", "label", "notes", "phase", "position"],
 	tour_plan: ["cancelled_at", "completed_activity_id", "notes", "planned_on"],
 	deal_client_website_attempt: ["failed_attempts", "window_started_at"],
 	calendar_agenda: ["observed_at", "snapshot"],
@@ -2689,6 +2751,7 @@ const CHANGEABLE: Record<string, string[]> = {
 		"needs_attention",
 		"offers",
 		"owner_user_id",
+		"practice_stage",
 		"refers_business",
 		"relationship_level",
 		"relationship_origin",
@@ -2723,6 +2786,7 @@ const CHANGEABLE: Record<string, string[]> = {
 	deal: [
 		"closed_value",
 		"kind",
+		"market_city",
 		"market_id",
 		"name",
 		"needs_attention",
@@ -2768,7 +2832,29 @@ const CHANGEABLE: Record<string, string[]> = {
 	post: ["platform_post_id", "published_at", "reason", "status"],
 };
 // Columns the engine leaves to their default when it adds a row.
+const STAMP_COLUMNS = [
+	"changed_at",
+	"changed_by_job",
+	"changed_by_user_id",
+	"changed_for_user_id",
+];
 const DEFAULTED: Record<string, string[]> = {
+	property_market_city: STAMP_COLUMNS,
+	playbook_completion: [...STAMP_COLUMNS, "completed_at", "id"],
+	playbook_override: [...STAMP_COLUMNS, "client_role", "ended_at", "id"],
+	knowledge_item: [...STAMP_COLUMNS, "id", "owner_is_partner"],
+	knowledge_revision: [
+		"approved_at",
+		"approved_by_user_id",
+		"approver_is_partner",
+		...STAMP_COLUMNS,
+		"import_key",
+	],
+	knowledge_scope: [...STAMP_COLUMNS, "client_role", "id"],
+	knowledge_source: [...STAMP_COLUMNS, "id"],
+	playbook_step: STAMP_COLUMNS,
+	save_receipt: ["knowledge_item_id"],
+	vendor_vertical: ["practice_type"],
 	email: [
 		"activity_kind",
 		"authored",
@@ -2858,6 +2944,10 @@ const REMOVABLE = [
 	"email",
 	"commission_tier",
 	"weekly_review",
+	"knowledge_revision_topic",
+	"knowledge_scope",
+	"knowledge_source",
+	"playbook_step",
 ];
 
 // Each case runs in a transaction it rolls back, so a broken rule leaves nothing behind.
@@ -3022,7 +3112,7 @@ test("a person with no links returns every empty list; a missing id returns null
 			history: unstamped(
 				(
 					await db.query(
-						"select to_jsonb(c) as entry from change c where table_name = 'party' and record = jsonb_build_object('id', $1::uuid)",
+						"select to_jsonb(c) - 'deal_party_deal_id' as entry from change c where table_name = 'party' and record = jsonb_build_object('id', $1::uuid)",
 						[SUBJECT],
 					)
 				).rows.map((row) => row.entry),
@@ -3053,7 +3143,7 @@ test("party history keeps complete native and imported rows in time and id order
 						`insert into change
 				(id, table_name, record, action, old_value, new_value, changed_by_job, changed_at)
 				overriding system value values ($1, 'party', $2, 'update', '{"name":"Example Before"}',
-				'{"name":"Example After"}', 'old_system', $3) returning to_jsonb(change) as entry`,
+				'{"name":"Example After"}', 'old_system', $3) returning to_jsonb(change) - 'deal_party_deal_id' as entry`,
 						[n, { id: SUBJECT }, `2026-01-0${day}T00:00:00Z`],
 					)
 				).rows[0].entry,
@@ -3112,7 +3202,7 @@ test("party history follows every merged duplicate, including an earlier merge, 
 			select merge_party('${id(9411)}', '${id(9410)}');
 			select merge_party('${id(9410)}', '${SUBJECT}')`);
 		const expected = (
-			await db.query(`select to_jsonb(c) as entry from change c where table_name = 'party'
+			await db.query(`select to_jsonb(c) - 'deal_party_deal_id' as entry from change c where table_name = 'party'
 			and record in ('{"id":"${SUBJECT}"}', '{"id":"${id(9410)}"}', '{"id":"${id(9411)}"}')
 			order by id`)
 		).rows.map((row) => row.entry);
@@ -3142,17 +3232,24 @@ test("a party without recorded history returns both empty history lists", () =>
 		assert.deepEqual(result.imported_history, []);
 	}));
 
-test("party change lookup uses the table and record index", () =>
+test("party history uses the audit index under row security", () =>
 	rolledBack(async () => {
 		await db.query("set local enable_seqscan = off");
-		const { rows } = await db.query(
-			`explain select * from change
-			where table_name = 'party' and record = jsonb_build_object('id', $1::uuid)`,
-			[SUBJECT],
-		);
-		const plan = rows.map((row) => row["QUERY PLAN"]).join("\n");
+		const explain = async () =>
+			(
+				await db.query(
+					`explain select * from change
+					where table_name = 'party' and record = $1::jsonb`,
+					[JSON.stringify({ id: SUBJECT })],
+				)
+			).rows
+				.map((row) => row["QUERY PLAN"])
+				.join("\n");
+		const plan = await explain();
 		assert.match(plan, /change_record/);
-		assert.match(plan, /Index Cond:.*table_name.*record/);
+		assert.match(plan, /Index Cond:.*table_name/);
+		await db.query("set local role none");
+		assert.match(await explain(), /Index Cond:.*table_name.*record/);
 	}));
 
 test("party emails put primary first and exclude another person's addresses", async () => {
@@ -3927,8 +4024,8 @@ test("vendor verticals and loan programs sort by name and exclude another vendor
 			('${COMPANY}', 'Example term loan'), ('${COMPANY}', 'Example equipment loan'), ('${VENDOR}', 'Example other loan')`);
 		const vendor = await readParty(COMPANY);
 		assert.deepEqual(vendor.vendor_verticals, [
-			{ vertical: "Appraisal" },
-			{ vertical: "Lending" },
+			{ vertical: "Appraisal", practice_type: null },
+			{ vertical: "Lending", practice_type: null },
 		]);
 		assert.deepEqual(vendor.vendor_loan_programs, [
 			{ loan_program: "Example equipment loan" },
@@ -4041,6 +4138,7 @@ test("everything about the LOI deal comes back in one read, each list in order",
 			owner_user_id: USER,
 			renews_lease_id: null,
 			market_id: BAY,
+			market_city: null,
 			closed_value: null,
 			parking_reason: null,
 			parking_note: null,
@@ -4305,7 +4403,7 @@ test("a deal's history keeps complete native and imported rows in time and id or
 				await db.query(
 					`insert into change (id, table_name, record, action, old_value, changed_by_job, changed_at)
 					overriding system value values ($1, $2, $3, 'delete', '{"example":true}', 'old_system', $4)
-					returning to_jsonb(change) as entry`,
+					returning to_jsonb(change) - 'deal_party_deal_id' as entry`,
 					[n, table, record, `2026-01-0${day}T00:00:00Z`],
 				)
 			).rows[0].entry;
@@ -4377,6 +4475,7 @@ test("a native owner handoff and a native removal show in the deal's history", (
 			[
 				{
 					table_name: "deal",
+					coalesced_into: null,
 					record: { id: DEAL },
 					action: "update",
 					old_value: { owner_user_id: USER },
@@ -4384,6 +4483,7 @@ test("a native owner handoff and a native removal show in the deal's history", (
 				},
 				{
 					table_name: "deal_party",
+					coalesced_into: null,
 					record: lender,
 					action: "insert",
 					old_value: null,
@@ -4391,6 +4491,7 @@ test("a native owner handoff and a native removal show in the deal's history", (
 				},
 				{
 					table_name: "deal_party",
+					coalesced_into: null,
 					record: lender,
 					action: "delete",
 					old_value: { ...lender, client_role: null },
@@ -4409,9 +4510,14 @@ test("a deal's people history lookup uses its own index", () =>
 			from generate_series(1, 5000) n;
 			analyze change;
 			set local role engine`);
+		assert.equal(
+			(await db.query("select row_security_active('next.change') as active"))
+				.rows[0].active,
+			true,
+		);
 		const { rows } = await db.query<{ "QUERY PLAN": string }>(
 			`explain (costs off) select * from change
-			where table_name = 'deal_party' and (record ->> 'deal_id')::uuid = $1`,
+			where table_name = 'deal_party' and deal_party_deal_id = $1`,
 			[DEAL],
 		);
 		assert.match(
@@ -4451,6 +4557,9 @@ test("the engine adds, changes and removes only what its grants name, and emptie
 			addable: ![
 				"deal_open_name",
 				"deal_plan_date",
+				"deal_todo_progress",
+				"deal_town_history",
+				"deal_town_history_agent",
 				"doc_judgment_destination",
 				"doc_judgment_job",
 				"email_summary",
@@ -4471,6 +4580,11 @@ test("the engine adds, changes and removes only what its grants name, and emptie
 				"platform_format",
 				"practice_type",
 				"relationship_level",
+				"knowledge_import_reconciliation",
+				"knowledge_topic",
+				"practice_stage",
+				"todo",
+				"workflow",
 			].includes(table),
 			defaulted: DEFAULTED[table] ?? null,
 			removable: REMOVABLE.includes(table),
@@ -4630,6 +4744,7 @@ test("each insert, update and delete leaves history: the record, its fields from
 					reason: null,
 					owner_user_id: USER,
 					market_id: null,
+					market_city: null,
 					closed_value: null,
 					renews_lease_id: null,
 					parking_reason: null,
@@ -5774,6 +5889,7 @@ const MERGE_KEYS = [
 	"app_user_pkey",
 	"building_ownership_property_id_party_id_kind_started_on_key",
 	"deal_party_pkey",
+	"deal_town_history_agent_pkey",
 	"do_not_contact_pkey",
 	"lead_contact_draft_party_id_key",
 	"lead_email_attention_pkey",

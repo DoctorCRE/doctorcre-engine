@@ -127,6 +127,7 @@ before(async () => {
 	await db.query(`begin;
 		select set_config('engine.job', 'old_system', true);
 		insert into market (id, name) values ('${id(91)}', 'Example West'), ('${id(92)}', 'Example East');
+		insert into market_county (market_id, county_fips) values ('${id(91)}', '01001'), ('${id(92)}', '01001');
 		commit;`);
 	for (const [file, input = ""] of COPIES) {
 		await db.query(

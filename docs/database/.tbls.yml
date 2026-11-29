@@ -48,6 +48,7 @@ viewpoints:
       - next.market
       - next.market_city
       - next.market_county
+      - next.property_market_city
       - next.party_territory
       - next.party_territory_review
       - next.territory
@@ -65,10 +66,36 @@ viewpoints:
       - next.deal_party
       - next.deal_phase_change
       - next.deal_plan_date
+      - next.deal_town_history
+      - next.deal_town_history_agent
       - next.deal_reason
       - next.phase
       - next.stage
       - next.typical_length
+  - id: knowledge
+    name: Knowledge
+    desc: Sourced knowledge, revisions, and applicability.
+    distance: 0
+    tables:
+      - next.knowledge_import_reconciliation
+      - next.knowledge_item
+      - next.knowledge_revision
+      - next.knowledge_revision_topic
+      - next.knowledge_scope
+      - next.knowledge_source
+      - next.knowledge_topic
+      - next.practice_stage
+  - id: workflows
+    name: Workflows
+    desc: Workflow selectors, ordered placements, and stable to-do keys.
+    distance: 0
+    tables:
+      - next.deal_todo_progress
+      - next.playbook_completion
+      - next.playbook_override
+      - next.playbook_step
+      - next.todo
+      - next.workflow
   - id: imported-deals
     name: Imported deals
     desc: Tables in this area and their foreign keys, including links to other areas.

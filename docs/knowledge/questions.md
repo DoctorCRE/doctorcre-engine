@@ -11,3 +11,11 @@ The drawing uses the coordinator's recommended answers below. The first use is s
 | 7. Which practice traits and starting content should ship? | Use reviewed keys for recorded practice types and stages. Start with the current next-database checklist variants, an unconditional fallback, and the seven measures in the [table drawing](tables.md#practice-traits-and-knowledge). Reconcile each deal kind and timing key before cutover. | Approve a wider vocabulary or new workflow variants before import. Supply the ordered common to-dos for any new variant. |
 
 The build needs the owner's choice of starting to-dos where the current code has no workflow, the first practice type and stage labels, and the first source material to approve. List those private source keys in the offline import review. Record approved design choices in [Decisions](../decisions.md).
+
+## Implementation answers
+
+The owner approved all three answers on 2026-11-28.
+
+- The existing deal workflow suggestions job may prepare shared drafts only for partner review. The draft records the separate `workflow_knowledge_draft` identity. A partner must approve it before live use.
+- The confirming partner verifies the exact property. SQL checks the recorded Closed event or the reviewed import key, and checks the listing-agent role. The current proof uses the partner's reviewed locator as evidence text.
+- The database retains the represented, archived, and unresolved keys, their outcomes, and their immutable source fingerprints. The copy verifies them on replay. The input and detailed report stay private.

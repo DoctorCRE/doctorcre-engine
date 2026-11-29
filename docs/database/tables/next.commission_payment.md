@@ -60,6 +60,7 @@
 | sync_deal_open_name_on_invoice         | CREATE TRIGGER sync_deal_open_name_on_invoice AFTER INSERT ON next.commission_payment FOR EACH ROW WHEN ((new.invoiced_on IS NOT NULL)) EXECUTE FUNCTION sync_deal_open_name('deal_id')                                            |
 | sync_deal_open_name_on_invoice_change  | CREATE TRIGGER sync_deal_open_name_on_invoice_change AFTER UPDATE OF invoiced_on ON next.commission_payment FOR EACH ROW WHEN ((old.invoiced_on IS DISTINCT FROM new.invoiced_on)) EXECUTE FUNCTION sync_deal_open_name('deal_id') |
 | sync_deal_open_name_on_invoice_removal | CREATE TRIGGER sync_deal_open_name_on_invoice_removal AFTER DELETE ON next.commission_payment FOR EACH ROW WHEN ((old.invoiced_on IS NOT NULL)) EXECUTE FUNCTION sync_deal_open_name('deal_id')                                    |
+| zz_lock_county_mutation                | CREATE TRIGGER zz_lock_county_mutation AFTER DELETE OR UPDATE OF invoiced_on ON next.commission_payment FOR EACH ROW WHEN ((old.invoiced_on IS NOT NULL)) EXECUTE FUNCTION lock_county_mutation()                                  |
 
 ---
 

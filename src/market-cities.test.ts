@@ -10,7 +10,7 @@ test("an existing schema gains market towns, and the seed lists them only for ma
 	const { db, setup, cleanup } = copyTest();
 	await setup();
 	t.after(cleanup);
-	await db.query("drop table market_city");
+	await db.query("drop table market_city cascade");
 	const migration = await readSchema("add-market-cities.sql");
 	const seed = await readSchema("seed-market-cities.sql");
 	await db.query(migration);

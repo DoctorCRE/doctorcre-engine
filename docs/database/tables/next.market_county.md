@@ -41,10 +41,11 @@
 
 ## Triggers
 
-| Name          | Definition                                                                                                                                                  |
-| ------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| record_change | CREATE TRIGGER record_change AFTER INSERT OR DELETE OR UPDATE ON next.market_county FOR EACH ROW EXECUTE FUNCTION record_change('market_id', 'county_fips') |
-| stamp_change  | CREATE TRIGGER stamp_change BEFORE INSERT OR UPDATE ON next.market_county FOR EACH ROW EXECUTE FUNCTION stamp_change()                                      |
+| Name                 | Definition                                                                                                                                                  |
+| -------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| lock_county_mutation | CREATE TRIGGER lock_county_mutation BEFORE DELETE OR UPDATE ON next.market_county FOR EACH ROW EXECUTE FUNCTION lock_county_mutation()                      |
+| record_change        | CREATE TRIGGER record_change AFTER INSERT OR DELETE OR UPDATE ON next.market_county FOR EACH ROW EXECUTE FUNCTION record_change('market_id', 'county_fips') |
+| stamp_change         | CREATE TRIGGER stamp_change BEFORE INSERT OR UPDATE ON next.market_county FOR EACH ROW EXECUTE FUNCTION stamp_change()                                      |
 
 ---
 

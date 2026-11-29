@@ -19,15 +19,15 @@ flowchart LR
   center --- n1
   n2["Email (area)"]
   center --- n2
-  n3["Leads (area)"]
+  n3["Knowledge (area)"]
   center --- n3
-  n4["Next step"]
+  n4["Leads (area)"]
   center --- n4
-  n5["Offers (area)"]
+  n5["Next step"]
   center --- n5
-  n6["People (area)"]
+  n6["Offers (area)"]
   center --- n6
-  n7["Tours (area)"]
+  n7["People (area)"]
   center --- n7
 ```
 
@@ -40,8 +40,10 @@ config:
 ---
 flowchart LR
   center["Activity"]
-  n0["Users and jobs (area)"]
+  n0["Tours (area)"]
   center --- n0
+  n1["Users and jobs (area)"]
+  center --- n1
 ```
 
 ### Activity about
@@ -156,6 +158,7 @@ flowchart LR
 | [email](next.email.md) (`activity_id`, `activity_kind`)                             | [activity](next.activity.md) (`id`, `kind`)                          |
 | [home_mark](next.home_mark.md) (`call_follow_up_id`)                                | [next_step](next.next_step.md) (`home_call_follow_up_id`)            |
 | [home_mark](next.home_mark.md) (`next_step_id`)                                     | [next_step](next.next_step.md) (`home_step_id`)                      |
+| [knowledge_source](next.knowledge_source.md) (`activity_id`)                        | [activity](next.activity.md) (`id`)                                  |
 | [lead_email_source](next.lead_email_source.md) (`activity_id`, `party_id`)          | [activity_about](next.activity_about.md) (`activity_id`, `party_id`) |
 | [lead_stage_move](next.lead_stage_move.md) (`activity_id`)                          | [activity](next.activity.md) (`id`)                                  |
 | [lead_stage_move](next.lead_stage_move.md) (`activity_id`, `party_id`)              | [activity_about](next.activity_about.md) (`activity_id`, `party_id`) |
@@ -182,7 +185,7 @@ flowchart LR
 
 Numbers count foreign keys between the two areas.
 
-[Deals](viewpoint-deals.md) (5) · [Email](viewpoint-email.md) (1) · [Home and calendar](viewpoint-home-calendar.md) (2) · [Leads](viewpoint-leads.md) (3) · [Offers](viewpoint-offers.md) (6) · [People](viewpoint-people.md) (5) · [Property](viewpoint-property.md) (2) · [Tours](viewpoint-tours.md) (2) · [Users and jobs](viewpoint-users-jobs.md) (12)
+[Deals](viewpoint-deals.md) (5) · [Email](viewpoint-email.md) (1) · [Home and calendar](viewpoint-home-calendar.md) (2) · [Knowledge](viewpoint-knowledge.md) (1) · [Leads](viewpoint-leads.md) (3) · [Offers](viewpoint-offers.md) (6) · [People](viewpoint-people.md) (5) · [Property](viewpoint-property.md) (2) · [Tours](viewpoint-tours.md) (2) · [Users and jobs](viewpoint-users-jobs.md) (12)
 
 ## Tables
 

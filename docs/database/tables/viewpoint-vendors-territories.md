@@ -15,16 +15,18 @@ flowchart LR
   center["Market"]
   n0["Deals (area)"]
   center --- n0
-  n1["Market city"]
+  n1["Knowledge (area)"]
   center --- n1
-  n2["Market county"]
+  n2["Market city"]
   center --- n2
-  n3["Property (area)"]
+  n3["Market county"]
   center --- n3
-  n4["Territory piece"]
+  n4["Property (area)"]
   center --- n4
-  n5["Users and jobs (area)"]
+  n5["Territory piece"]
   center --- n5
+  n6["Users and jobs (area)"]
+  center --- n6
 ```
 
 ### Market city
@@ -38,10 +40,16 @@ config:
 ---
 flowchart LR
   center["Market city"]
-  n0["Market"]
+  n0["Deals (area)"]
   center --- n0
-  n1["Users and jobs (area)"]
+  n1["Knowledge (area)"]
   center --- n1
+  n2["Market"]
+  center --- n2
+  n3["Property market city"]
+  center --- n3
+  n4["Users and jobs (area)"]
+  center --- n4
 ```
 
 ### Market county
@@ -59,6 +67,25 @@ flowchart LR
   center --- n0
   n1["Users and jobs (area)"]
   center --- n1
+```
+
+### Property market city
+
+```mermaid
+---
+config:
+  layout: elk
+  flowchart:
+    htmlLabels: false
+---
+flowchart LR
+  center["Property market city"]
+  n0["Market city"]
+  center --- n0
+  n1["Property (area)"]
+  center --- n1
+  n2["Users and jobs (area)"]
+  center --- n2
 ```
 
 ### Party territory
@@ -148,10 +175,12 @@ config:
 ---
 flowchart LR
   center["Vendor loan program"]
-  n0["Relationships (area)"]
+  n0["Knowledge (area)"]
   center --- n0
-  n1["Users and jobs (area)"]
+  n1["Relationships (area)"]
   center --- n1
+  n2["Users and jobs (area)"]
+  center --- n2
 ```
 
 ### Vendor vertical
@@ -165,69 +194,83 @@ config:
 ---
 flowchart LR
   center["Vendor vertical"]
-  n0["Relationships (area)"]
+  n0["Clients (area)"]
   center --- n0
-  n1["Users and jobs (area)"]
+  n1["Relationships (area)"]
   center --- n1
+  n2["Users and jobs (area)"]
+  center --- n2
 ```
 
 ## Foreign keys
 
-| From table and columns                                                            | To table and columns                                  |
-| --------------------------------------------------------------------------------- | ----------------------------------------------------- |
-| [deal](next.deal.md) (`market_id`)                                                | [market](next.market.md) (`id`)                       |
-| [market](next.market.md) (`changed_by_user_id`)                                   | [app_user](next.app_user.md) (`id`)                   |
-| [market](next.market.md) (`changed_for_user_id`)                                  | [app_user](next.app_user.md) (`id`)                   |
-| [market](next.market.md) (`changed_by_job`)                                       | [job](next.job.md) (`slug`)                           |
-| [market_city](next.market_city.md) (`changed_by_user_id`)                         | [app_user](next.app_user.md) (`id`)                   |
-| [market_city](next.market_city.md) (`changed_for_user_id`)                        | [app_user](next.app_user.md) (`id`)                   |
-| [market_city](next.market_city.md) (`changed_by_job`)                             | [job](next.job.md) (`slug`)                           |
-| [market_city](next.market_city.md) (`market_id`)                                  | [market](next.market.md) (`id`)                       |
-| [market_county](next.market_county.md) (`changed_by_user_id`)                     | [app_user](next.app_user.md) (`id`)                   |
-| [market_county](next.market_county.md) (`changed_for_user_id`)                    | [app_user](next.app_user.md) (`id`)                   |
-| [market_county](next.market_county.md) (`changed_by_job`)                         | [job](next.job.md) (`slug`)                           |
-| [market_county](next.market_county.md) (`market_id`)                              | [market](next.market.md) (`id`)                       |
-| [party_territory](next.party_territory.md) (`changed_by_user_id`)                 | [app_user](next.app_user.md) (`id`)                   |
-| [party_territory](next.party_territory.md) (`changed_for_user_id`)                | [app_user](next.app_user.md) (`id`)                   |
-| [party_territory](next.party_territory.md) (`changed_by_job`)                     | [job](next.job.md) (`slug`)                           |
-| [party_territory](next.party_territory.md) (`party_id`)                           | [party](next.party.md) (`id`)                         |
-| [party_territory](next.party_territory.md) (`territory_id`)                       | [territory](next.territory.md) (`id`)                 |
-| [party_territory_review](next.party_territory_review.md) (`changed_by_user_id`)   | [app_user](next.app_user.md) (`id`)                   |
-| [party_territory_review](next.party_territory_review.md) (`changed_for_user_id`)  | [app_user](next.app_user.md) (`id`)                   |
-| [party_territory_review](next.party_territory_review.md) (`reviewed_by_user_id`)  | [app_user](next.app_user.md) (`id`)                   |
-| [party_territory_review](next.party_territory_review.md) (`reviewed_for_user_id`) | [app_user](next.app_user.md) (`id`)                   |
-| [party_territory_review](next.party_territory_review.md) (`changed_by_job`)       | [job](next.job.md) (`slug`)                           |
-| [party_territory_review](next.party_territory_review.md) (`reviewed_by_job`)      | [job](next.job.md) (`slug`)                           |
-| [party_territory_review](next.party_territory_review.md) (`party_territory_id`)   | [party_territory](next.party_territory.md) (`id`)     |
-| [space_need](next.space_need.md) (`market_id`)                                    | [market](next.market.md) (`id`)                       |
-| [territory](next.territory.md) (`changed_by_user_id`)                             | [app_user](next.app_user.md) (`id`)                   |
-| [territory](next.territory.md) (`changed_for_user_id`)                            | [app_user](next.app_user.md) (`id`)                   |
-| [territory](next.territory.md) (`changed_by_job`)                                 | [job](next.job.md) (`slug`)                           |
-| [territory_piece](next.territory_piece.md) (`changed_by_user_id`)                 | [app_user](next.app_user.md) (`id`)                   |
-| [territory_piece](next.territory_piece.md) (`changed_for_user_id`)                | [app_user](next.app_user.md) (`id`)                   |
-| [territory_piece](next.territory_piece.md) (`changed_by_job`)                     | [job](next.job.md) (`slug`)                           |
-| [territory_piece](next.territory_piece.md) (`market_id`)                          | [market](next.market.md) (`id`)                       |
-| [territory_piece](next.territory_piece.md) (`territory_id`)                       | [territory](next.territory.md) (`id`)                 |
-| [vendor_loan_program](next.vendor_loan_program.md) (`changed_by_user_id`)         | [app_user](next.app_user.md) (`id`)                   |
-| [vendor_loan_program](next.vendor_loan_program.md) (`changed_for_user_id`)        | [app_user](next.app_user.md) (`id`)                   |
-| [vendor_loan_program](next.vendor_loan_program.md) (`changed_by_job`)             | [job](next.job.md) (`slug`)                           |
-| [vendor_loan_program](next.vendor_loan_program.md) (`party_id`, `role`)           | [party_role](next.party_role.md) (`party_id`, `role`) |
-| [vendor_vertical](next.vendor_vertical.md) (`changed_by_user_id`)                 | [app_user](next.app_user.md) (`id`)                   |
-| [vendor_vertical](next.vendor_vertical.md) (`changed_for_user_id`)                | [app_user](next.app_user.md) (`id`)                   |
-| [vendor_vertical](next.vendor_vertical.md) (`changed_by_job`)                     | [job](next.job.md) (`slug`)                           |
-| [vendor_vertical](next.vendor_vertical.md) (`party_id`, `role`)                   | [party_role](next.party_role.md) (`party_id`, `role`) |
+| From table and columns                                                               | To table and columns                                                            |
+| ------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------- |
+| [deal](next.deal.md) (`market_id`)                                                   | [market](next.market.md) (`id`)                                                 |
+| [deal](next.deal.md) (`market_id`, `market_city`)                                    | [market_city](next.market_city.md) (`market_id`, `city`)                        |
+| [deal_town_history](next.deal_town_history.md) (`market_id`, `city`)                 | [market_city](next.market_city.md) (`market_id`, `city`)                        |
+| [knowledge_revision](next.knowledge_revision.md) (`vendor_party_id`, `loan_program`) | [vendor_loan_program](next.vendor_loan_program.md) (`party_id`, `loan_program`) |
+| [knowledge_scope](next.knowledge_scope.md) (`market_id`)                             | [market](next.market.md) (`id`)                                                 |
+| [knowledge_scope](next.knowledge_scope.md) (`market_id`, `market_city`)              | [market_city](next.market_city.md) (`market_id`, `city`)                        |
+| [market](next.market.md) (`changed_by_user_id`)                                      | [app_user](next.app_user.md) (`id`)                                             |
+| [market](next.market.md) (`changed_for_user_id`)                                     | [app_user](next.app_user.md) (`id`)                                             |
+| [market](next.market.md) (`changed_by_job`)                                          | [job](next.job.md) (`slug`)                                                     |
+| [market_city](next.market_city.md) (`changed_by_user_id`)                            | [app_user](next.app_user.md) (`id`)                                             |
+| [market_city](next.market_city.md) (`changed_for_user_id`)                           | [app_user](next.app_user.md) (`id`)                                             |
+| [market_city](next.market_city.md) (`changed_by_job`)                                | [job](next.job.md) (`slug`)                                                     |
+| [market_city](next.market_city.md) (`market_id`)                                     | [market](next.market.md) (`id`)                                                 |
+| [market_county](next.market_county.md) (`changed_by_user_id`)                        | [app_user](next.app_user.md) (`id`)                                             |
+| [market_county](next.market_county.md) (`changed_for_user_id`)                       | [app_user](next.app_user.md) (`id`)                                             |
+| [market_county](next.market_county.md) (`changed_by_job`)                            | [job](next.job.md) (`slug`)                                                     |
+| [market_county](next.market_county.md) (`market_id`)                                 | [market](next.market.md) (`id`)                                                 |
+| [party_territory](next.party_territory.md) (`changed_by_user_id`)                    | [app_user](next.app_user.md) (`id`)                                             |
+| [party_territory](next.party_territory.md) (`changed_for_user_id`)                   | [app_user](next.app_user.md) (`id`)                                             |
+| [party_territory](next.party_territory.md) (`changed_by_job`)                        | [job](next.job.md) (`slug`)                                                     |
+| [party_territory](next.party_territory.md) (`party_id`)                              | [party](next.party.md) (`id`)                                                   |
+| [party_territory](next.party_territory.md) (`territory_id`)                          | [territory](next.territory.md) (`id`)                                           |
+| [party_territory_review](next.party_territory_review.md) (`changed_by_user_id`)      | [app_user](next.app_user.md) (`id`)                                             |
+| [party_territory_review](next.party_territory_review.md) (`changed_for_user_id`)     | [app_user](next.app_user.md) (`id`)                                             |
+| [party_territory_review](next.party_territory_review.md) (`reviewed_by_user_id`)     | [app_user](next.app_user.md) (`id`)                                             |
+| [party_territory_review](next.party_territory_review.md) (`reviewed_for_user_id`)    | [app_user](next.app_user.md) (`id`)                                             |
+| [party_territory_review](next.party_territory_review.md) (`changed_by_job`)          | [job](next.job.md) (`slug`)                                                     |
+| [party_territory_review](next.party_territory_review.md) (`reviewed_by_job`)         | [job](next.job.md) (`slug`)                                                     |
+| [party_territory_review](next.party_territory_review.md) (`party_territory_id`)      | [party_territory](next.party_territory.md) (`id`)                               |
+| [property_market_city](next.property_market_city.md) (`changed_by_user_id`)          | [app_user](next.app_user.md) (`id`)                                             |
+| [property_market_city](next.property_market_city.md) (`changed_for_user_id`)         | [app_user](next.app_user.md) (`id`)                                             |
+| [property_market_city](next.property_market_city.md) (`changed_by_job`)              | [job](next.job.md) (`slug`)                                                     |
+| [property_market_city](next.property_market_city.md) (`market_id`, `city`)           | [market_city](next.market_city.md) (`market_id`, `city`)                        |
+| [property_market_city](next.property_market_city.md) (`property_id`)                 | [property](next.property.md) (`id`)                                             |
+| [space_need](next.space_need.md) (`market_id`)                                       | [market](next.market.md) (`id`)                                                 |
+| [territory](next.territory.md) (`changed_by_user_id`)                                | [app_user](next.app_user.md) (`id`)                                             |
+| [territory](next.territory.md) (`changed_for_user_id`)                               | [app_user](next.app_user.md) (`id`)                                             |
+| [territory](next.territory.md) (`changed_by_job`)                                    | [job](next.job.md) (`slug`)                                                     |
+| [territory_piece](next.territory_piece.md) (`changed_by_user_id`)                    | [app_user](next.app_user.md) (`id`)                                             |
+| [territory_piece](next.territory_piece.md) (`changed_for_user_id`)                   | [app_user](next.app_user.md) (`id`)                                             |
+| [territory_piece](next.territory_piece.md) (`changed_by_job`)                        | [job](next.job.md) (`slug`)                                                     |
+| [territory_piece](next.territory_piece.md) (`market_id`)                             | [market](next.market.md) (`id`)                                                 |
+| [territory_piece](next.territory_piece.md) (`territory_id`)                          | [territory](next.territory.md) (`id`)                                           |
+| [vendor_loan_program](next.vendor_loan_program.md) (`changed_by_user_id`)            | [app_user](next.app_user.md) (`id`)                                             |
+| [vendor_loan_program](next.vendor_loan_program.md) (`changed_for_user_id`)           | [app_user](next.app_user.md) (`id`)                                             |
+| [vendor_loan_program](next.vendor_loan_program.md) (`changed_by_job`)                | [job](next.job.md) (`slug`)                                                     |
+| [vendor_loan_program](next.vendor_loan_program.md) (`party_id`, `role`)              | [party_role](next.party_role.md) (`party_id`, `role`)                           |
+| [vendor_vertical](next.vendor_vertical.md) (`changed_by_user_id`)                    | [app_user](next.app_user.md) (`id`)                                             |
+| [vendor_vertical](next.vendor_vertical.md) (`changed_for_user_id`)                   | [app_user](next.app_user.md) (`id`)                                             |
+| [vendor_vertical](next.vendor_vertical.md) (`changed_by_job`)                        | [job](next.job.md) (`slug`)                                                     |
+| [vendor_vertical](next.vendor_vertical.md) (`party_id`, `role`)                      | [party_role](next.party_role.md) (`party_id`, `role`)                           |
+| [vendor_vertical](next.vendor_vertical.md) (`practice_type`)                         | [practice_type](next.practice_type.md) (`slug`)                                 |
 
 ## Connects to
 
 Numbers count foreign keys between the two areas.
 
-[Deals](viewpoint-deals.md) (1) · [People](viewpoint-people.md) (1) · [Property](viewpoint-property.md) (1) · [Relationships](viewpoint-relationships.md) (2) · [Users and jobs](viewpoint-users-jobs.md) (30)
+[Clients](viewpoint-clients.md) (1) · [Deals](viewpoint-deals.md) (3) · [Knowledge](viewpoint-knowledge.md) (3) · [People](viewpoint-people.md) (1) · [Property](viewpoint-property.md) (2) · [Relationships](viewpoint-relationships.md) (2) · [Users and jobs](viewpoint-users-jobs.md) (33)
 
 ## Tables
 
 - [Market](next.market.md)
 - [Market city](next.market_city.md)
 - [Market county](next.market_county.md)
+- [Property market city](next.property_market_city.md)
 - [Party territory](next.party_territory.md)
 - [Party territory review](next.party_territory_review.md)
 - [Territory](next.territory.md)
