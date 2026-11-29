@@ -74,9 +74,10 @@ Vendors opens on a tile for each vendor category.
 - [ ] Open a named loan program for approved terms, sources, and distinct deals chosen and closed. A program without research says “No sourced terms yet.” **Propose term edit** opens [Knowledge](knowledge.md).
 - [ ] **Relationships** starts with four counts: **Sent us**, **We sent them**, **Chosen**, and **Knows**.
 - [ ] Relationships comes from the engine's one read of the vendor's relationships (`GET /api/engine/vendors/{id}/relationships`, [new-database.md](../new-database.md#vendors-redesign-reads)).
-- [ ] The vendor is the top box. Named groups hang under it: **Relationship partner** (Joe or Dell), **Sent us**, **We sent them**, **On deals, source not recorded** as a dashed line, **Knows** with a diamond, and **Can introduce us to** with a dashed ring.
+- [ ] The vendor is the top box. Named groups hang under it: **Relationship partner** (Joe or Dell), **Sent us**, **We sent them**, **Client brought in**, **On deals, source not recorded** as a dashed line, **Knows** with a diamond, and **Can introduce us to** with a dashed ring.
 - [ ] **Sent us** shows each client the vendor referred. Green with a check names the deal the referral became, such as "Voss Dental, first office · Deal closed". Gray with an open ring says "No deal yet".
 - [ ] **We sent them** shows each client a partner introduced to this vendor. Green with a check is **Chosen** on that deal. Gray with an open ring is **Introduced**.
+- [ ] **Client brought in** names the client who introduced the vendor and links to the recorded deal. Use the same **Chosen** and **Introduced** marks. The **Chosen** count above the diagram counts team introductions.
 - [ ] **On deals, source not recorded** shows deals the vendor worked where nobody wrote down who brought them. Those hang from a dashed line.
 - [ ] **Knows** shows people and companies the vendor knows, each with a diamond. **Can introduce us to** shows an offer that has not happened yet, each with a dashed ring.
 - [ ] Names on diagrams stay plain. The green is on the box and its check.
