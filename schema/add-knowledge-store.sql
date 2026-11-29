@@ -1133,7 +1133,9 @@ begin
 		if tg_op <> 'INSERT' then previous_deal := old.deal_id; end if;
 		if tg_op <> 'DELETE' then following_deal := new.deal_id; end if;
 		perform from deal_open_name where deal_id in (previous_deal, following_deal) order by deal_id for update;
-		update deal_open_name set name_key = name_key where deal_id in (previous_deal, following_deal);
+		if tg_table_name = 'deal_phase_change' then
+			update deal_open_name set name_key = name_key where deal_id in (previous_deal, following_deal);
+		end if;
 		select market_id into previous from deal where id = previous_deal;
 		select market_id into following from deal where id = following_deal;
 	end if;
