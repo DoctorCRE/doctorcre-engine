@@ -53,6 +53,12 @@ Use the existing `x-carr-csrf` header name during the move. Every partner write,
 
 The Studio and assistant keep their [jobs door](new-database.md#what-every-door-shares) with its existing Access service token and audience. The audience and credentials for intake and comparison stay separate as today.
 
+## Connect Claude through the app origin
+
+The engine Worker serves the protected MCP resource on its public HTTPS origin. The authorization issuer is the app HTTPS origin. The app forwards the issuer discovery, authorize, token and revocation routes through `PartnerApp`. Token and revocation requests use the OAuth proof for their endpoint. Browser consent and connector management use the app's session and write proofs.
+
+The OAuth request resumes on the app after Google returns to the existing `/auth/callback/google`. Its local return path carries a single-use browser-bound continuation. The app session stays host-only. Once the partner consents, the issuer sends the authorization code to the registered Claude callback. MCP bearer tokens authorize only that environment's resource and have no authority at ordinary app or job routes. The app enforces its engine Google session on the consent and save review pages before the connector can go live. [Connect from Claude](own-claude.md#c1-connect)
+
 ## Rehearsal records on staging
 
 Apply [the rehearsal setup](../schema/staging-sign-in-fixtures.sql) to the staging Neon branch as the migration owner. Apply it again after refreshing the branch. The Worker serves the rehearsal job only when `ENGINE_ENVIRONMENT` is `staging`.
