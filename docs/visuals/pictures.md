@@ -4,7 +4,7 @@ All names, dates and records shown are synthetic. The [interactive control mocku
 
 ## What main renders
 
-Both deals below use the same synthetic facts. The upper result resolves the 19 stored defaults through `lease`. The second result supplies a missing kind and the duration lookup returns an empty map. The desktop chart uses the app's existing Month view for the lease. Phone uses the already-approved date list.
+Both deals below use the same shortened synthetic checklist for the gallery. The full checklist and release dates are in [Verification](verification.md#synthetic-release-trace). The upper result resolves the 19 stored defaults through `lease`. The second result supplies a missing kind and the duration lookup returns an empty map. The desktop chart uses the app's existing Month view for the lease. Phone uses the already-approved date list.
 
 | Projection          | 1440 px                                                       | 390 px                                                       |
 | ------------------- | ------------------------------------------------------------- | ------------------------------------------------------------ |
@@ -24,4 +24,4 @@ Today is orange. The confirmed LOI expiry diamond keeps its recorded date. The r
 | Dark  | [Gallery](pictures/controls-1440-dark.png)  | [Gallery](pictures/controls-390-dark.png)  |
 | Light | [Gallery](pictures/controls-1440-light.png) | [Gallery](pictures/controls-390-light.png) |
 
-The gallery shows V-01 timing notices, V-02's client-made introduction branch and its existing client-side counterpart, and V-03's three sourced answer blocks. The controls below those drawings show G08 contextual add, G21 sign-ins, T3-33 exact match, G20 presence, and G12 individual save outcomes. The exact user flows and exits are in [Flows](flows.md).
+The gallery shows V-01 timing notices, V-02's client-made introduction branch and its existing client-side counterpart, and V-03's three sourced answer blocks. The controls below those drawings show G08 contextual add, G21 sign-ins, T3-33 exact match, G20 presence, and G12 individual save outcomes. The G12 controls depict the state after each action's save and Undo are available. The exact user flows and exits are in [Flows](flows.md).

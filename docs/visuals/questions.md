@@ -1,5 +1,5 @@
 # Owner decisions
 
-- **Q1 · V-01.** I recommend keeping genuine purchase, land and Other deals on recorded dates until they have their own reviewed lengths, since borrowing lease lengths would give dates sooner at the cost of unreliable forecasts.
-- **Q2 · V-01.** I recommend applying the proven kinds first and leaving ambiguous kinds unchanged, since a manual pass over every unresolved deal before applying would delay the clear cases.
-- **Q3 · G12.** I recommend shipping Claim and Set relationship when their individual saves and Undo are ready, since waiting for Give to and Snooze would delay actions the partners can already use.
+- **Q1 · V-01.** Which non-lease kind should get reviewed step lengths first, and what lengths should it use if we start with purchase as I recommend while land and Other stay on recorded dates?
+- **Q2 · V-01.** Should we apply proven deal-kind corrections first as I recommend, so clear cases can forecast where lengths exist while ambiguous records wait for review?
+- **Q3 · G12.** Should we release eligible Claim and Set relationship once their saves and Undo are ready as I recommend, so partners can use them while Give to and Snooze wait for their own Undo?
