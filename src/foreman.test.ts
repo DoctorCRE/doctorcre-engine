@@ -12,12 +12,25 @@ const later = "b".repeat(40);
 const earlier = "c".repeat(40);
 const list = "/actions/workflows/deploy.yml/runs?";
 const compare = (head: string) => `/compare/${target}...${head}`;
+const deployJobs = (id: number, conclusion: string, attempt = 1) => ({
+	path: `/actions/runs/${id}/attempts/${attempt}/jobs`,
+	body: {
+		jobs: [
+			{
+				name: "deploy",
+				steps: [{ name: "Deploy Durable Object migrations", conclusion }],
+			},
+		],
+	},
+});
 const run = (
 	head_sha: string,
 	sequence: number,
 	conclusion: string | null,
 	status = "completed",
 ) => ({
+	id: sequence,
+	run_attempt: 1,
 	head_sha,
 	status,
 	conclusion,
@@ -174,6 +187,7 @@ test("a concluded failed deploy after an unusual comparison exits 1", () => {
 			{ path: list, body: deploys(run(later, 1, "success")) },
 			{ path: compare(later), body: { status: "unknown" } },
 			{ path: list, body: deploys(run(target, 2, "failure")) },
+			deployJobs(2, "skipped"),
 		],
 		"10",
 	);
@@ -187,6 +201,7 @@ test("a failed newer deploy means a historical success no longer proves live hea
 			body: deploys(run(later, 2, "failure"), run(target, 1, "success")),
 		},
 		{ path: compare(later), body: { status: "ahead" } },
+		deployJobs(2, "skipped"),
 	]);
 	assert.equal(result.status, 1, result.stdout);
 	assert.match(result.stderr, /failure/);
@@ -206,11 +221,38 @@ test("a failed deploy for the exact merge requests a revert", () => {
 			{ path: list, body: deploys(run(earlier, 1, "failure")) },
 			{ path: compare(earlier), body: { status: "behind" } },
 			{ path: list, body: deploys(run(target, 2, "failure")) },
+			deployJobs(2, "skipped"),
 		],
 		"11",
 	);
 	assert.equal(result.status, 1, result.stdout + result.stderr);
 	assert.ok(result.stderr.includes(target));
+});
+
+test("a failed or timed-out direct deploy calls for forward-only recovery", () => {
+	for (const conclusion of ["failure", "timed_out"]) {
+		const failedAttempt = { ...run(later, 2, conclusion), run_attempt: 2 };
+		const result = production([
+			{ path: list, body: deploys(failedAttempt) },
+			{ path: compare(later), body: { status: "ahead" } },
+			deployJobs(2, "failure", 2),
+		]);
+		assert.equal(result.status, 3, result.stdout + result.stderr);
+		assert.match(result.stderr, /forward only.*do not revert/i);
+		assert.match(
+			result.stderr,
+			/turn the live channel setting off and fix forward/i,
+		);
+	}
+});
+
+test("unavailable deploy steps leave a failed deploy unconfirmed", () => {
+	const result = production([
+		{ path: list, body: deploys(run(target, 2, "failure")) },
+		{ path: deployJobs(2, "skipped").path, status: 403 },
+	]);
+	assert.equal(result.status, 3, result.stdout + result.stderr);
+	assert.match(result.stderr, /403/);
 });
 
 test("an unavailable comparison leaves a failed deploy unconfirmed", () => {

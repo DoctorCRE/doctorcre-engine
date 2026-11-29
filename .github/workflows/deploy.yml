@@ -15,6 +15,7 @@ jobs:
     timeout-minutes: 25
     environment: production
     permissions:
+      actions: read
       contents: read
       issues: write
     steps:
@@ -30,9 +31,24 @@ jobs:
       - name: Compare deployment settings
         id: settings
         env:
-          BEFORE: ${{ github.event.before }}
+          GH_TOKEN: ${{ github.token }}
         run: |
-          git show "$BEFORE:wrangler.jsonc" > "$RUNNER_TEMP/before.jsonc"
+          before=$(gh api --paginate --slurp \
+            "repos/$GITHUB_REPOSITORY/actions/workflows/deploy.yml/runs?branch=main&event=push&status=success&per_page=100" |
+            jq -r '[.[].workflow_runs[]] | max_by(.run_started_at) | .head_sha // empty')
+          if [[ "$before" =~ ^[a-f0-9]{40}$ ]] &&
+             (git cat-file -e "$before^{commit}" || git fetch --no-tags origin "$before") &&
+             git show "$before:wrangler.jsonc" > "$RUNNER_TEMP/before.jsonc"; then
+            echo "Comparing settings with successful deploy $before"
+          else
+            echo "No available successful deploy config. Deploying directly and applying triggers."
+            {
+              echo "migration=true"
+              echo "staging_triggers=true"
+              echo "production_triggers=true"
+            } >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
           node --input-type=module - "$RUNNER_TEMP/before.jsonc" wrangler.jsonc <<'NODE' >> "$GITHUB_OUTPUT"
           import { isDeepStrictEqual } from "node:util";
           import { experimental_readRawConfig } from "wrangler";
@@ -56,15 +72,16 @@ jobs:
             console.log(`${name}_triggers=${!isDeepStrictEqual(previous ?? {}, current ?? {})}`);
           }
           NODE
-      - name: Deploy to staging, then production
+      - name: Deploy Durable Object migrations
+        if: steps.settings.outputs.migration == 'true'
         timeout-minutes: 20
-        env:
+        env: &deploy_env
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
           MIGRATION: ${{ steps.settings.outputs.migration }}
           STAGING_TRIGGERS: ${{ steps.settings.outputs.staging_triggers }}
           PRODUCTION_TRIGGERS: ${{ steps.settings.outputs.production_triggers }}
-        run: |
+        run: &deploy_script |
           log() { echo "$1" | tee -a "$RUNNER_TEMP/deploy.log"; }
           hide() { sed -E 's#[a-z0-9.-]+\.workers\.dev#<hidden>.workers.dev#g'; }
           live_version() {
@@ -135,7 +152,8 @@ jobs:
           direct_deploy() {
             local name=$2 out="$RUNNER_TEMP/$2-deploy.jsonl" version host
             log "$name: direct deploy (migration)"
-            WRANGLER_OUTPUT_FILE_PATH=$out npx wrangler deploy --env "$1" --name "$name" 2>&1 | hide
+            WRANGLER_OUTPUT_FILE_PATH=$out npx wrangler deploy --env "$1" --name "$name" \
+              --config "$migration_config" 2>&1 | hide
             version=$(jq -er 'select(.type == "deploy") | .version_id' "$out")
             host=$(jq -er --arg name "$name" '
               select(.type == "deploy") | .targets[] | sub("^https://"; "") |
@@ -143,7 +161,7 @@ jobs:
             ' "$out")
             echo "::add-mask::$host"
             if ! healthy "https://$host" "$version" 60; then
-              log "$name: live check failed for $version after migration. Recovery is forward only."
+              log "$name: live check failed for $version after migration"
               return 1
             fi
             log "$name: live check passed for $version"
@@ -152,19 +170,34 @@ jobs:
             log "$2: deploying changed triggers"
             npx wrangler triggers deploy --env "$1" --name "$2" 2>&1 | hide
           }
+          deploy_worker=ship
           if [ "$MIGRATION" = true ]; then
-            direct_deploy staging doctorcre-engine-staging
-            direct_deploy "" doctorcre-engine
-          else
-            ship staging doctorcre-engine-staging
-            if [ "$STAGING_TRIGGERS" = true ]; then
-              deploy_triggers staging doctorcre-engine-staging
-            fi
-            ship "" doctorcre-engine
-            if [ "$PRODUCTION_TRIGGERS" = true ]; then
-              deploy_triggers "" doctorcre-engine
-            fi
+            deploy_worker=direct_deploy
+            # Keep relative paths and omit crons so Wrangler leaves the live schedules alone.
+            migration_config=$(mktemp "$PWD/.migration.XXXXXX.jsonc")
+            trap 'rm -- "$migration_config"' EXIT
+            node --input-type=module <<'NODE' > "$migration_config"
+          import { experimental_readRawConfig } from "wrangler";
+
+          const { rawConfig } = experimental_readRawConfig({ config: "wrangler.jsonc" });
+          delete rawConfig.triggers?.crons;
+          delete rawConfig.env?.staging?.triggers?.crons;
+          console.log(JSON.stringify(rawConfig));
+          NODE
           fi
+          "$deploy_worker" staging doctorcre-engine-staging
+          if [ "$STAGING_TRIGGERS" = true ]; then
+            deploy_triggers staging doctorcre-engine-staging
+          fi
+          "$deploy_worker" "" doctorcre-engine
+          if [ "$PRODUCTION_TRIGGERS" = true ]; then
+            deploy_triggers "" doctorcre-engine
+          fi
+      - name: Deploy to staging, then production
+        if: steps.settings.outputs.migration == 'false'
+        timeout-minutes: 20
+        env: *deploy_env
+        run: *deploy_script
       - name: Open an issue
         if: failure()
         env:
@@ -182,6 +215,10 @@ jobs:
             cat "$RUNNER_TEMP/deploy.log" 2>/dev/null || echo "It stopped before any Worker changed."
             echo '```'
             echo
+            if grep -qs 'direct deploy (migration)' "$RUNNER_TEMP/deploy.log"; then
+              echo "Recovery is forward only. Do not revert. Turn the live channel setting off and fix forward."
+              echo
+            fi
             echo "Run: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
           } > "$RUNNER_TEMP/issue.md"
           gh issue create --repo "$GITHUB_REPOSITORY" --title "$title" --body-file "$RUNNER_TEMP/issue.md"

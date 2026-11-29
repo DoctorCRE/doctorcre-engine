@@ -4,6 +4,8 @@ const api = "https://api.github.com/repos/DoctorCRE/doctorcre-engine";
 const shaPattern = /^[a-f0-9]{40}$/u;
 
 type DeployRun = {
+	id: number;
+	run_attempt: number;
 	head_sha: string;
 	status: string;
 	conclusion: string | null;
@@ -15,6 +17,12 @@ function isRun(run: unknown): run is DeployRun {
 	return (
 		typeof run === "object" &&
 		run !== null &&
+		"id" in run &&
+		typeof run.id === "number" &&
+		Number.isSafeInteger(run.id) &&
+		"run_attempt" in run &&
+		typeof run.run_attempt === "number" &&
+		Number.isSafeInteger(run.run_attempt) &&
 		"head_sha" in run &&
 		typeof run.head_sha === "string" &&
 		shaPattern.test(run.head_sha) &&
@@ -44,6 +52,38 @@ async function readRuns(response: Response) {
 		(right.run_started_at ?? right.created_at).localeCompare(
 			left.run_started_at ?? left.created_at,
 		),
+	);
+}
+
+async function ranDirectDeploy(response: Response) {
+	if (!response.ok)
+		throw new Error(`GitHub deploy jobs returned HTTP ${response.status}`);
+	const body: unknown = await response.json();
+	const jobs =
+		typeof body === "object" && body !== null && "jobs" in body
+			? body.jobs
+			: undefined;
+	const deploy = Array.isArray(jobs)
+		? jobs.find(
+				(job: unknown) =>
+					typeof job === "object" &&
+					job !== null &&
+					"name" in job &&
+					job.name === "deploy",
+			)
+		: undefined;
+	if (!deploy || !("steps" in deploy) || !Array.isArray(deploy.steps))
+		throw new Error("GitHub returned no deploy steps for this attempt");
+	const migration = deploy.steps.find(
+		(step: unknown) =>
+			typeof step === "object" &&
+			step !== null &&
+			"name" in step &&
+			step.name === "Deploy Durable Object migrations",
+	);
+	return (
+		migration !== undefined &&
+		(!("conclusion" in migration) || migration.conclusion !== "skipped")
 	);
 }
 
@@ -113,6 +153,17 @@ async function check(commit: string, waitSeconds: number) {
 					console.error(
 						`Latest deploy for ${deployed.head_sha} concluded ${deployed.conclusion}`,
 					);
+					const direct = await ranDirectDeploy(
+						await get(
+							`actions/runs/${deployed.id}/attempts/${deployed.run_attempt}/jobs`,
+						),
+					);
+					if (direct) {
+						console.error(
+							"Recovery is forward only. Do not revert. Turn the live channel setting off and fix forward.",
+						);
+						return 3;
+					}
 					return 1;
 				}
 			}
