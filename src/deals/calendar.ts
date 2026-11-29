@@ -52,6 +52,7 @@ export async function readCalendarDates(db: Reader) {
 			"cd.kind",
 		])
 		.select((eb) => asText(eb.ref("cd.due_on")).as("due_on"))
+		.where("d.operating_state", "=", "active")
 		.where("cd.status", "=", "open")
 		.distinct()
 		.orderBy("due_on")
@@ -75,7 +76,8 @@ export async function readNextCalendarDates(
 		return new Refusal(403, "AUTHORIZATION_REFUSED");
 	const deals = db
 		.selectFrom(selectNextDeals(db).as("board"))
-		.where(isOpenBoardDeal);
+		.where(isOpenBoardDeal)
+		.where("operating_state", "=", "active");
 	const rows = await db
 		.selectFrom(deals.select(["id", "name", "owner"]).as("d"))
 		.innerJoin("critical_date as cd", "cd.deal_id", "d.id")

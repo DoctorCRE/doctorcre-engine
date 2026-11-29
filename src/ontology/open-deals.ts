@@ -45,12 +45,10 @@ function readHomeDealCounts(db: Transaction<DB>, week: string) {
 		.selectFrom(selectReviewDeals(db).as("board"))
 		.where(isOpenBoardDeal)
 		.where("account_client_id", "is", null)
-		.where(sql<boolean>`arrived_at < ${reviewWeekEnd(sql.val(week))}`)
 		.select([
-			sql<number>`count(*) filter (where operating_state = 'active')::int`.as(
-				"count",
-			),
-			sql<number>`count(*) filter (where operating_state = 'parked')::int`.as(
+			sql<number>`count(*) filter (where ${countsAsOpenDeal})::int`.as("count"),
+			sql<number>`count(*) filter (where operating_state = 'parked'
+				and arrived_at < ${reviewWeekEnd(sql.val(week))})::int`.as(
 				"parked_count",
 			),
 		])

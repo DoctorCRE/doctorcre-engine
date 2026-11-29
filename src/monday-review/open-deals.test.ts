@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { type TestContext, test } from "node:test";
 import { isArguments } from "../save-door.ts";
+import { readSchema } from "../test-copy.ts";
 import { doorTest } from "../test-door.ts";
 
 const joe = { user: "joe" };
@@ -10,7 +11,7 @@ const homeMetric = "ontology/metrics/open_deals?surface=home";
 const definitionView = "next_partner.ontology_metric_definition";
 
 async function reviewFixture(t: TestContext) {
-	const { db, setup, cleanup, save } = doorTest();
+	const { db, setup, cleanup, request, save } = doorTest();
 	await setup();
 	t.after(async () => {
 		await db.query("rollback");
@@ -37,7 +38,7 @@ async function reviewFixture(t: TestContext) {
 			('national_account', 'National account');
 		insert into how_found (slug, label) values ('referral', 'Referral');
 		insert into phase (slug, label) values ('pending', 'Prospective Client'),
-			('research', 'Research'), ('unplaced', 'Example unplaced'), ('closed', 'Closed');
+			('research', 'Research'), ('closed', 'Closed');
 		insert into party (id, kind, name, how_found) values
 			('${joeId}', 'person', 'Example Partner One', null),
 			('${dellId}', 'person', 'Example Partner Two', null),
@@ -72,14 +73,14 @@ async function reviewFixture(t: TestContext) {
 			values ('${clientless}', '${localClient}', 'client_contact');
 		alter table deal_phase_change disable trigger stamp_change;
 		insert into deal_phase_change (deal_id, phase, happened_at, changed_at, changed_by_user_id)
-			select id, case id when '${placed}' then 'research' when '${unplaced}' then 'unplaced'
+			select id, case id when '${placed}' then 'research'
 				when '${ended}' then 'closed' else 'pending' end, created_at, created_at, '${joeId}'
-			from deal;
+			from deal where id not in ('${unplaced}', '${afterWeek}');
 		alter table deal_phase_change enable trigger stamp_change;
 		commit;
 	`);
 
-	return { db, save, joeId, placed, unplaced, parked, national };
+	return { db, request, save, joeId, placed, unplaced, parked, national };
 }
 
 type Fixture = Awaited<ReturnType<typeof reviewFixture>>;
@@ -136,42 +137,66 @@ function assertReviewOrder(body: Record<string, unknown>, fixture: Fixture) {
 		[
 			[national, "open", "national_account", "active", "dell", "pending"],
 			[placed, "open", "team", "active", "joe", "research"],
-			[unplaced, "open", "team", "active", "dell", "unplaced"],
+			[unplaced, "open", "team", "active", "dell", null],
 			[parked, "open", "team", "parked", "joe", "pending"],
 		],
 	);
 }
 
-test("the Central review cutoff preserves history and both partners get the shared current open deal metric", async (t) => {
+test("Home and the board count only placed open local deals, and unplaced deals stay in Monday review", async (t) => {
 	const fixture = await reviewFixture(t);
-	const { db, save, joeId, placed, unplaced } = fixture;
+	const { db, request, save, joeId, placed, unplaced } = fixture;
 
-	await db.query(`
-		begin;
-		set local engine.user_id = '${joeId}';
-		insert into ontology_revision (kind, key, version, label, definition, effective_on, reason)
-			select kind, key, 2, label, definition, effective_on, 'Example updated definition'
-			from ontology_revision where kind = 'metric' and key = 'open_deals' and version = 1;
-		insert into ontology_metric (key, version, read_key, grain_key, scope_inputs, time_inputs,
-			date_basis, unit, empty_result, scope_definitions)
-			select key, 2, read_key, grain_key, scope_inputs, time_inputs,
-				date_basis, unit, empty_result, scope_definitions
-			from ontology_metric where key = 'open_deals' and version = 1;
-		insert into ontology_source (kind, key, version, source_kind, reference)
-			select kind, key, 2, source_kind, reference from ontology_source
-			where kind = 'metric' and key = 'open_deals' and version = 1;
-		update ontology_revision set status = 'proposed'
-			where kind = 'metric' and key = 'open_deals' and version = 2;
-		update ontology_revision set status = 'approved'
-			where kind = 'metric' and key = 'open_deals' and version = 2;
-		insert into ontology_release (key, effective_on)
-			select 'example-open-deals-2', effective_on from ontology_release where key = 'open-deals-1';
-		insert into ontology_release_revision (release_key, kind, key, version) values
-			('example-open-deals-2', 'concept', 'deal', 1), ('example-open-deals-2', 'metric', 'open_deals', 2);
-		update ontology_release set active = false where key = 'open-deals-1';
-		update ontology_release set active = true where key = 'example-open-deals-2';
-		commit;
+	const definitionPath = "ontology/definitions/open_deals";
+	await db.query(await readSchema("propose-open-deals-ontology.sql"));
+	const [originalStatus, original] = await save(joe, definitionPath, {}, "GET");
+	assert.equal(originalStatus, 200);
+	assert.partialDeepStrictEqual(original, {
+		revision: 1,
+		release: "open-deals-1",
+	});
+
+	await db.query(`set engine.user_id = '${joeId}'`);
+	await db.query(await readSchema("approve-open-deals-ontology.sql"));
+	await db.query("reset engine.user_id");
+	const [definitionStatus, definition] = await save(
+		joe,
+		definitionPath,
+		{},
+		"GET",
+	);
+	assert.equal(definitionStatus, 200);
+	assert.partialDeepStrictEqual(definition, {
+		revision: 2,
+		release: "open-deals-2",
+	});
+	assert.ok(isArguments(definition.scope_definitions));
+	assert.match(
+		String(definition.scope_definitions.home),
+		/seven open phase columns/,
+	);
+	const { rows: releases } = await db.query(`
+		select release_key, version, active, decided_by_user_id
+		from ontology_release_revision
+		join ontology_revision using (kind, key, version)
+		join ontology_release on ontology_release.key = release_key
+		where kind = 'metric' and ontology_revision.key = 'open_deals'
+		order by version
 	`);
+	assert.deepEqual(releases, [
+		{
+			release_key: "open-deals-1",
+			version: 1,
+			active: false,
+			decided_by_user_id: null,
+		},
+		{
+			release_key: "open-deals-2",
+			version: 2,
+			active: true,
+			decided_by_user_id: joeId,
+		},
+	]);
 
 	const historical = await readReview(save, "2026-11-09");
 	assert.deepEqual(Object.keys(historical), ["items"]);
@@ -206,12 +231,22 @@ test("the Central review cutoff preserves history and both partners get the shar
 	assert.deepEqual(
 		{ count, parked_count, unit, revision },
 		{
-			count: 2,
+			count: 1,
 			parked_count: 1,
 			unit: "deals",
 			revision: 2,
 		},
 	);
+	const board = await request(
+		joe,
+		"deals?workspace=team",
+		{ method: "GET" },
+		{ DEALS_READ_SCHEMA: "next" },
+	);
+	assert.equal(board.status, 200);
+	assert.partialDeepStrictEqual(await board.json(), {
+		open_deals: { count, unit, revision },
+	});
 	for (const review of reviews) assertReviewOrder(review, fixture);
 	for (const [index, review] of reviews.entries()) {
 		assert.partialDeepStrictEqual(
