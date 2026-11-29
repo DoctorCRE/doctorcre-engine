@@ -1,15 +1,18 @@
 import assert from "node:assert/strict";
 import { once } from "node:events";
-import { mock, test } from "node:test";
+import { mock, type TestContext, test } from "node:test";
 import { Kysely, PostgresDialect, sql } from "kysely";
 import pg from "pg";
 import { withSnapshot } from "../../scripts/test-database.ts";
 import type { DB } from "../database.d.ts";
+import { nextPartnerRead } from "../next-connection.ts";
 import { readSnapshot } from "../reader.ts";
+import { doorTest } from "../test-door.ts";
 import worker from "../worker.ts";
 import { readBoard } from "./board.ts";
 import { readCaptureQueue } from "./capture-queue.ts";
 import { readDealDetail } from "./detail.ts";
+import { readNextBoard } from "./next-board.ts";
 
 const cookie = "__Host-dealroom_session=made-up-session";
 // biome-ignore lint/suspicious/noExplicitAny: test bodies are read loosely
@@ -536,4 +539,561 @@ test("a failed read answers a fixed body and logs no input", async () => {
 	} finally {
 		warnings.mock.restore();
 	}
+});
+
+const boardId = (n: number) =>
+	`00000000-0000-4000-8000-${String(n).padStart(12, "0")}`;
+const joeId = boardId(1);
+const dellId = boardId(2);
+const localClient = boardId(3);
+const nationalLocation = boardId(4);
+const nationalAccount = boardId(5);
+const joeDeal = boardId(10);
+const dellDeal = boardId(11);
+const unplaced = boardId(12);
+const parked = boardId(13);
+const national = boardId(14);
+const contactOnly = boardId(15);
+const closed = boardId(16);
+const step = boardId(17);
+const arrived = boardId(18);
+const lost = boardId(19);
+const otherLocation = boardId(20);
+const otherAccount = boardId(21);
+const otherNational = boardId(22);
+const nationalClosed = boardId(23);
+const nationalLost = boardId(24);
+const teamDeals = [joeDeal, dellDeal, unplaced, parked];
+const teamBoard = "deals?workspace=team";
+const localMetric =
+	"ontology/metrics/open_deals?surface=local_deals&owner=all&shortcut=all";
+const metricView = "next_partner.ontology_metric_definition";
+const boardKeys = [
+	"accounts",
+	"actor",
+	"closed_deals",
+	"deals",
+	"lost_deals",
+	"open_session",
+	"schema_version",
+];
+
+async function dealsBoardFixture(t: TestContext) {
+	const fixture = doorTest();
+	const { db, request } = fixture;
+	await fixture.setup();
+	t.after(async () => {
+		await db.query("rollback");
+		await fixture.cleanup();
+	});
+
+	await db.query(`
+		begin;
+		set local engine.job = 'old_system';
+		insert into role values ('client', 'Client'), ('client_contact', 'Client contact'),
+			('national_account', 'National account');
+		insert into how_found (slug, label) values ('referral', 'Referral');
+		insert into phase (slug, label) values ('pending', 'Prospective Client'),
+			('research', 'Research'), ('unplaced', 'Example unplaced'),
+			('closed', 'Closed'), ('dead', 'Lost');
+		insert into party (id, kind, name, how_found) values
+			('${joeId}', 'person', 'Example Partner One', null),
+			('${dellId}', 'person', 'Example Partner Two', null),
+			('${localClient}', 'company', 'Example Local Client', 'referral'),
+			('${nationalLocation}', 'company', 'Example National Location', 'referral'),
+			('${nationalAccount}', 'company', 'Example National Account', null),
+			('${boardId(6)}', 'person', 'Example Client Contact', null);
+		insert into app_user (id, slug) values ('${joeId}', 'joe'), ('${dellId}', 'dell');
+		set local engine.job = '';
+		set local engine.user_id = '${joeId}';
+		insert into party_role (party_id, role) values
+			('${localClient}', 'client'), ('${nationalLocation}', 'client'),
+			('${nationalAccount}', 'national_account');
+		insert into client (party_id) values ('${localClient}'), ('${nationalLocation}');
+		insert into national_account (party_id) values ('${nationalAccount}');
+		insert into client_brand (location_id, brand_id, started_on)
+			values ('${nationalLocation}', '${nationalAccount}', '2020-01-01');
+		insert into deal (id, name, owner_user_id, created_at, parking_reason) values
+			('${joeDeal}', 'Example first local deal', '${joeId}', '2020-01-01', null),
+			('${dellDeal}', 'Example second local deal', '${dellId}', '2020-01-01', null),
+			('${unplaced}', 'Example unplaced deal', '${joeId}', '2020-01-01', null),
+			('${parked}', 'Example parked deal', '${joeId}', '2020-01-01', 'client_paused'),
+			('${national}', 'Example national deal', '${dellId}', '2020-01-01', null),
+			('${contactOnly}', 'Example contact-only deal', '${joeId}', '2020-01-01', null),
+			('${closed}', 'Example closed deal', '${dellId}', '2020-01-01', null);
+		insert into deal_party (deal_id, party_id, role)
+			select id, case when id = '${national}' then '${nationalLocation}'::uuid
+				else '${localClient}'::uuid end, 'client'
+			from deal where id <> '${contactOnly}';
+		insert into deal_party (deal_id, party_id, role)
+			values ('${contactOnly}', '${boardId(6)}', 'client_contact');
+		insert into deal_phase_change (deal_id, phase, happened_at)
+			select id, case id when '${joeDeal}' then 'research' when '${unplaced}' then 'unplaced'
+				when '${closed}' then 'closed' else 'pending' end, '2020-01-02 12:00Z' from deal;
+		insert into next_step (id, deal_id, owner_party_id, what)
+			values ('${step}', '${joeDeal}', '${joeId}', 'Example request the survey');
+		commit;
+	`);
+
+	const get = async (path: string, user = "joe") => {
+		const response = await request(
+			{ user },
+			path,
+			{ method: "GET" },
+			{
+				DEALS_READ_SCHEMA: "next",
+			},
+		);
+		const body = await json(response);
+		assert.equal(response.status, 200, JSON.stringify(body));
+		return body;
+	};
+	return { ...fixture, get };
+}
+
+const publishOpenDealsRevisionTwo = `
+	insert into ontology_revision (kind, key, version, label, definition, effective_on, reason)
+		select kind, key, 2, label, definition, effective_on, 'Example definition revision'
+		from ontology_revision where kind = 'metric' and key = 'open_deals' and version = 1;
+	insert into ontology_metric (key, version, read_key, grain_key, scope_inputs, time_inputs,
+		date_basis, unit, empty_result, scope_definitions)
+		select key, 2, read_key, grain_key, scope_inputs, time_inputs, date_basis,
+			unit, empty_result, scope_definitions
+		from ontology_metric where key = 'open_deals' and version = 1;
+	insert into ontology_source (kind, key, version, source_kind, reference)
+		select kind, key, 2, source_kind, reference from ontology_source
+		where kind = 'metric' and key = 'open_deals' and version = 1;
+	update ontology_revision set status = 'proposed'
+		where kind = 'metric' and key = 'open_deals' and version = 2;
+	update ontology_revision set status = 'approved'
+		where kind = 'metric' and key = 'open_deals' and version = 2;
+	insert into ontology_release (key, effective_on)
+		select 'example-open-deals-2', effective_on from ontology_release where key = 'open-deals-1';
+	insert into ontology_release_revision (release_key, kind, key, version) values
+		('example-open-deals-2', 'concept', 'deal', 1), ('example-open-deals-2', 'metric', 'open_deals', 2);
+	update ontology_release set active = false where key = 'open-deals-1';
+	update ontology_release set active = true where key = 'example-open-deals-2';
+`;
+
+function boardInventory(board: {
+	deals: { id: string }[];
+	closed_deals: { id: string }[];
+	lost_deals: { id: string }[];
+	accounts: unknown;
+}) {
+	return {
+		open: board.deals.map(({ id }) => id).sort(),
+		closed: board.closed_deals.map(({ id }) => id).sort(),
+		lost: board.lost_deals.map(({ id }) => id).sort(),
+		accounts: board.accounts,
+	};
+}
+
+function accountCard(account_client_id: string, account_name: string) {
+	return {
+		account_client_id,
+		account_name,
+		account_owner: null,
+		base_version: 0,
+		account_client_ref: null,
+		open_deals: 1,
+		parked_deals: 0,
+		attention_deals: 1,
+		overdue_deals: 0,
+		stale_deals: 1,
+	};
+}
+
+const nationalCard = accountCard(nationalAccount, "Example National Account");
+
+test("both partners get the published Local Deals count with the team board rows", async (t) => {
+	const { db, get } = await dealsBoardFixture(t);
+	await db.query(`
+		begin;
+		set local engine.user_id = '${joeId}';
+		${publishOpenDealsRevisionTwo}
+		commit;
+	`);
+	const centralDay = async () =>
+		(
+			await db.query<{ day: string }>(
+				"select (now() at time zone 'America/Chicago')::date::text as day",
+			)
+		).rows[0]?.day;
+
+	for (const user of ["joe", "dell"]) {
+		let day = await centralDay();
+		let board = await get(teamBoard, user);
+		let metric = await get(localMetric, user);
+		const after = await centralDay();
+		// A request on each side of midnight would compare different business days.
+		if (day !== after) {
+			day = after;
+			board = await get(teamBoard, user);
+			metric = await get(localMetric, user);
+		}
+		assert.deepEqual(
+			metric,
+			{
+				key: "open_deals",
+				surface: "local_deals",
+				scope: { owner: "all", shortcut: "all" },
+				business_day: day,
+				count: 2,
+				parked_count: 1,
+				unit: "deals",
+				revision: 2,
+			},
+			user,
+		);
+		assert.equal(board.actor, user);
+		assert.deepEqual(
+			boardInventory(board),
+			{
+				open: teamDeals,
+				closed: [closed],
+				lost: [],
+				accounts: [nationalCard],
+			},
+			user,
+		);
+		assert.partialDeepStrictEqual(board, {
+			deals: [
+				{
+					id: joeDeal,
+					owner: "joe",
+					open_actions: [
+						{
+							id: step,
+							owner: "joe",
+							item_id: `next_action:${step}`,
+							description: "Example request the survey",
+							due_on: null,
+						},
+					],
+					next_step_required: false,
+				},
+			],
+		});
+		assert.deepEqual(board.open_deals, metric, user);
+	}
+});
+
+test("the board and metric use one PostgreSQL snapshot across a concurrent publication", async (t) => {
+	const { db, get, readerUrl } = await dealsBoardFixture(t);
+	const reader = new URL(readerUrl).username;
+	const query = pg.Client.prototype.query;
+	type TransactionState = {
+		pid: number;
+		virtualxid: string;
+		isolation: string;
+		read_only: string;
+	};
+	const reads: { fields: string[]; transaction: TransactionState }[] = [];
+	const observe = async (client: pg.Client, args: unknown[]) => {
+		const result: pg.QueryResult = await Reflect.apply(query, client, args);
+		if (result.command !== "SELECT") return result;
+		const probe: pg.QueryResult<TransactionState> = await Reflect.apply(
+			query,
+			client,
+			[
+				`
+			select pg_backend_pid() as pid, virtualxid,
+				current_setting('transaction_isolation') as isolation,
+				current_setting('transaction_read_only') as read_only
+			from pg_locks where locktype = 'virtualxid' and granted and pid = pg_backend_pid()
+		`,
+			],
+		);
+		const [transaction] = probe.rows;
+		assert.ok(transaction);
+		reads.push({ fields: result.fields.map(({ name }) => name), transaction });
+
+		// The first real SELECT has taken the reader's snapshot. Hold its result
+		// until an independent connection commits the row and release together.
+		if (reads.length === 1) {
+			await db.query(`
+				begin;
+				set local engine.user_id = '${joeId}';
+				insert into deal (id, name, owner_user_id, created_at)
+					values ('${arrived}', 'Example newly eligible deal', '${joeId}', '2020-01-01');
+				insert into deal_party (deal_id, party_id, role)
+					values ('${arrived}', '${localClient}', 'client');
+				insert into deal_phase_change (deal_id, phase, happened_at)
+					values ('${arrived}', 'research', '2020-01-02 12:00Z');
+				${publishOpenDealsRevisionTwo}
+				commit;
+			`);
+		}
+		return result;
+	};
+	const observer = t.mock.method(
+		pg.Client.prototype,
+		"query",
+		function (this: pg.Client, ...args: unknown[]) {
+			return this.user === reader
+				? observe(this, args)
+				: Reflect.apply(query, this, args);
+		},
+	);
+
+	let before: Awaited<ReturnType<typeof get>>;
+	try {
+		before = await get(teamBoard);
+	} finally {
+		observer.mock.restore();
+	}
+	const after = await get(teamBoard);
+	const priorRows = {
+		open: teamDeals,
+		closed: [closed],
+		lost: [],
+		accounts: [nationalCard],
+	};
+	assert.deepEqual(boardInventory(before), priorRows);
+	assert.deepEqual(boardInventory(after), {
+		...priorRows,
+		open: [...teamDeals, arrived],
+	});
+	const { transaction } = reads[0] ?? {};
+	assert.ok(transaction?.virtualxid);
+	assert.equal(transaction.isolation, "repeatable read");
+	assert.equal(transaction.read_only, "on");
+	for (const read of reads) assert.deepEqual(read.transaction, transaction);
+	assert.ok(
+		reads.some(
+			({ fields }) => fields.includes("open_actions") && fields.includes("id"),
+		),
+		"PostgreSQL read the open board rows",
+	);
+	assert.ok(
+		reads.some(
+			({ fields }) =>
+				fields.includes("revision") && fields.includes("scope_definitions"),
+		),
+		"PostgreSQL did not read the active open-deals definition",
+	);
+	assert.ok(
+		reads.some(
+			({ fields }) =>
+				["owner", "phase", "operating_state"].every((field) =>
+					fields.includes(field),
+				) && !fields.includes("id"),
+		),
+		"PostgreSQL did not read the Local Deals headline rows",
+	);
+	assert.partialDeepStrictEqual(before.open_deals, { count: 2, revision: 1 });
+	assert.partialDeepStrictEqual(after.open_deals, { count: 3, revision: 2 });
+});
+
+const unavailableDefinitions = [
+	{
+		reason: "the definition view is absent",
+		change: `drop view ${metricView}`,
+		code: "42P01",
+	},
+	{
+		reason: "the reader is denied SELECT on the definition view",
+		change: `revoke select on ${metricView} from engine_reader`,
+		code: "42501",
+	},
+	{
+		reason: "no open-deals definition is active",
+		change:
+			"update ontology_release set active = false where key = 'open-deals-1'",
+		code: null,
+	},
+];
+
+for (const { reason, change, code } of unavailableDefinitions) {
+	test(`the team board keeps all rows and cards when ${reason}`, async (t) => {
+		const { db, get } = await dealsBoardFixture(t);
+		await db.query(`
+			begin;
+			set local engine.user_id = '${joeId}';
+			insert into deal (id, name, owner_user_id)
+				values ('${lost}', 'Example lost deal', '${dellId}');
+			insert into deal_party (deal_id, party_id, role) values ('${lost}', '${localClient}', 'client');
+			insert into deal_phase_change (deal_id, phase, happened_at, reason)
+				values ('${lost}', 'dead', '2020-01-02 12:00Z', 'Example no longer looking');
+			commit;
+		`);
+		const healthy = await get(teamBoard);
+		assert.deepEqual(boardInventory(healthy), {
+			open: teamDeals,
+			closed: [closed],
+			lost: [lost],
+			accounts: [nationalCard],
+		});
+		await db.query(change);
+		await db.query("begin; set local role engine_reader");
+		try {
+			const definition = db.query(
+				`select revision from ${metricView} where key = 'open_deals'`,
+			);
+			if (code) await assert.rejects(definition, { code });
+			else assert.deepEqual((await definition).rows, []);
+		} finally {
+			await db.query("rollback");
+		}
+		const degraded = await get(teamBoard);
+		assert.deepEqual(boardInventory(degraded), boardInventory(healthy));
+		assert.deepEqual(degraded.open_deals, { status: "unavailable" });
+		assert.partialDeepStrictEqual(healthy.open_deals, {
+			count: 2,
+			parked_count: 1,
+			revision: 1,
+		});
+	});
+}
+
+test("only the next-schema team board adds the metric across the signed-in workspace reads", async (t) => {
+	const { db, get, connectionString, readerUrl } = await dealsBoardFixture(t);
+	await db.query(`
+		begin;
+		set local engine.user_id = '${joeId}';
+		insert into party (id, kind, name, how_found) values
+			('${otherLocation}', 'company', 'Example Other Location', 'referral'),
+			('${otherAccount}', 'company', 'Example Other Account', null);
+		insert into party_role (party_id, role) values
+			('${otherLocation}', 'client'), ('${otherAccount}', 'national_account');
+		insert into client (party_id) values ('${otherLocation}');
+		insert into national_account (party_id) values ('${otherAccount}');
+		insert into client_brand (location_id, brand_id, started_on)
+			values ('${otherLocation}', '${otherAccount}', '2020-01-01');
+		insert into deal (id, name, owner_user_id, created_at)
+			values ('${otherNational}', 'Example other national deal', '${dellId}', '2020-01-01'),
+				('${nationalClosed}', 'Example national closed deal', '${dellId}', '2020-01-01'),
+				('${nationalLost}', 'Example national lost deal', '${dellId}', '2020-01-01');
+		insert into deal_party (deal_id, party_id, role) values
+			('${otherNational}', '${otherLocation}', 'client'),
+			('${nationalClosed}', '${otherLocation}', 'client'),
+			('${nationalLost}', '${otherLocation}', 'client');
+		insert into deal_phase_change (deal_id, phase, happened_at, reason) values
+			('${otherNational}', 'pending', '2020-01-02 12:00Z', null),
+			('${nationalClosed}', 'closed', '2020-01-02 12:00Z', null),
+			('${nationalLost}', 'dead', '2020-01-02 12:00Z', 'Example no longer looking');
+
+		insert into public.actor (id, slug, kind, display_name)
+			values ('${joeId}', 'joe', 'human', 'Example Partner One');
+		insert into public.contact_state (slug, label, contactable, sort)
+			values ('active', 'Example active', true, 1);
+		insert into public.client_type (slug, label) values ('national_account', 'Example account');
+		insert into public.party (id, kind, name, org_id, created_by, updated_by) values
+			('${localClient}', 'org', 'Example Legacy Client', null, '${joeId}', '${joeId}'),
+			('${nationalAccount}', 'org', 'Example Legacy Account', null, '${joeId}', '${joeId}'),
+			('${nationalLocation}', 'org', 'Example Legacy Location', '${nationalAccount}', '${joeId}', '${joeId}');
+		insert into public.client (id, party_id, client_type, created_by, updated_by) values
+			('${localClient}', '${localClient}', null, '${joeId}', '${joeId}'),
+			('${nationalAccount}', '${nationalAccount}', 'national_account', '${joeId}', '${joeId}'),
+			('${nationalLocation}', '${nationalLocation}', null, '${joeId}', '${joeId}');
+		insert into public.deal_type_ref (slug, label, sort) values ('lease', 'Example lease', 1);
+		insert into public.deal_phase (slug, label) values ('research', 'Example research');
+		insert into public.deal (id, name, client_id, deal_type, phase, owner, created_by, updated_by) values
+			('${joeDeal}', 'Example legacy local deal', '${localClient}', 'lease', 'research', 'joe', '${joeId}', '${joeId}'),
+			('${national}', 'Example legacy national deal', '${nationalLocation}', 'lease', 'research', 'joe', '${joeId}', '${joeId}');
+		commit;
+	`);
+
+	const legacy = async (path: string) => {
+		const response = await worker.request(
+			`https://engine.example.test/api/engine/${path}`,
+			{ headers: { Cookie: cookie } },
+			{ CARR: signedIn("joe"), DATABASE: { connectionString } },
+		);
+		assert.equal(response.status, 200);
+		return json(response);
+	};
+	const plain = (value: unknown) => JSON.parse(JSON.stringify(value));
+	for (const [path, workspace, open] of [
+		["deals", "all", [joeDeal, national]],
+		["deals?workspace=all", "all", [joeDeal, national]],
+		[teamBoard, "team", [joeDeal]],
+		["deals?workspace=national_account", "national_account", [national]],
+	] as const) {
+		const board = await legacy(path);
+		assert.deepEqual(Object.keys(board).sort(), boardKeys, path);
+		assert.deepEqual(boardInventory(board).open, open, path);
+		assert.deepEqual(
+			board,
+			plain(
+				await readSnapshot(connectionString, (tx) =>
+					readBoard(tx, { partner: "joe", workspace }),
+				),
+			),
+		);
+	}
+
+	const accounts = [
+		nationalCard,
+		accountCard(otherAccount, "Example Other Account"),
+	];
+	const defaultBoard = await get("deals");
+	const allBoard = await get("deals?workspace=all");
+	assert.deepEqual(defaultBoard, allBoard);
+	for (const [
+		board,
+		workspace,
+		account_client_id,
+		open,
+		closedIds,
+		lostIds,
+	] of [
+		[
+			allBoard,
+			"all",
+			null,
+			[...teamDeals, national, otherNational],
+			[closed, nationalClosed],
+			[nationalLost],
+		],
+		[
+			await get("deals?workspace=national_account"),
+			"national_account",
+			null,
+			[national, otherNational],
+			[nationalClosed],
+			[nationalLost],
+		],
+		[
+			await get(
+				`deals?workspace=national_account&account_client_id=${nationalAccount}`,
+			),
+			"national_account",
+			nationalAccount,
+			[national],
+			[],
+			[],
+		],
+	] as const) {
+		assert.deepEqual(Object.keys(board).sort(), boardKeys);
+		assert.deepEqual(boardInventory(board), {
+			open,
+			closed: closedIds,
+			lost: lostIds,
+			accounts,
+		});
+		assert.deepEqual(
+			board,
+			plain(
+				await nextPartnerRead(readerUrl, "joe", (tx) =>
+					readNextBoard(tx, { partner: "joe", workspace, account_client_id }),
+				),
+			),
+		);
+	}
+
+	const { open_deals, ...team } = await get(teamBoard);
+	assert.deepEqual(Object.keys(team).sort(), boardKeys);
+	assert.deepEqual(boardInventory(team), {
+		open: teamDeals,
+		closed: [closed],
+		lost: [],
+		accounts,
+	});
+	assert.partialDeepStrictEqual(open_deals, {
+		count: 2,
+		parked_count: 1,
+		revision: 1,
+	});
 });
