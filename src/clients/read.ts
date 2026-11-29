@@ -1,4 +1,5 @@
 import { type Kysely, type RawBuilder, sql, type Transaction } from "kysely";
+import { Refusal } from "../answer.ts";
 import type { DB } from "../database.d.ts";
 import { isOpenBoardDeal, selectNextDeals } from "../deals/next-board.ts";
 import { failureKind } from "../failure.ts";
@@ -658,6 +659,17 @@ export async function readNextClientList(
 	query: ClientQuery,
 	stamp: Stamp,
 ) {
+	if (query.practice_type) {
+		const listed = await db
+			.selectFrom("practice_type")
+			.select("slug")
+			.where(sql`lower(label)`, "=", query.practice_type.toLowerCase())
+			.executeTakeFirst();
+		if (!listed)
+			return new Refusal(400, "invalid_field_value", {
+				fields: ["practice_type"],
+			});
+	}
 	const viewerId =
 		(await nextPartnerId(db, viewer).executeTakeFirst())?.id ?? null;
 	if (query.scope === "mine" && viewerId === null)

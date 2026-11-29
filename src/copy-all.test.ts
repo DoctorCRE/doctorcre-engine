@@ -597,6 +597,19 @@ test("a practice type copied before subtypes were supported picks up its subtype
 	}
 });
 
+test("an unmapped copy leaves the client without a practice type", async () => {
+	await db.query("begin");
+	try {
+		await db.query(`set local engine.job = 'old_system';
+			delete from client_vertical where party_id = '${id(10)}';
+			update public.client set vertical = 'Example education' where id in ('${id(20)}', '${id(25)}');`);
+		await db.query(await readSchema("copy-client-research.sql"));
+		assert.deepEqual(await rows("select vertical from client_vertical"), []);
+	} finally {
+		await db.query("rollback");
+	}
+});
+
 test("conflicting practice types wait without replacing a copied value", async () => {
 	await db.query("begin");
 	try {

@@ -212,8 +212,7 @@ begin atomic
 	), mapped as (
 		select case
 			when name in ('dentistry', 'dental (subtype tbd)', 'dental — endodontics',
-				'general dentist', 'general dentistry', 'pediatric dentistry')
-				or name like 'general dentistry group (%' then 'dental'
+				'general dentist', 'general dentistry', 'pediatric dentistry') then 'dental'
 			when name = 'chiro' then 'chiropractic'
 			when name = 'cosmetic dermatology' then 'dermatology'
 			when name in ('direct primary care (family medicine)', 'family medicine') then 'primary care'
@@ -224,9 +223,14 @@ begin atomic
 			when name = 'phys therapy' then 'physical therapy'
 			when name = 'vet' then 'veterinary'
 			when name = 'medical' then 'healthcare'
-			when name in ('banking', 'fitness', 'special needs daycare')
-				or name like '% education' or name like 'industrial / % distribution' then 'other'
-			else name
+			when name in ('banking', 'fitness', 'special needs daycare', 'music education',
+				'industrial / wholesale distribution') then 'other'
+			-- Hash the exact normalized aliases that include private notes.
+			else case sha256(convert_to(name, 'UTF8'))
+				when '\x31337aefaf84c276aff0621de72174afa31ffa89493f3d5a85d9b2697af36b2f'::bytea then 'dental'
+				when '\x5ecc7438d0768f31094f2167cf386929fb59b5fc7ca871434c606e1083f516f6'::bytea then 'healthcare'
+				else nullif(name, 'other')
+			end
 		end as name
 		from normalized
 	)

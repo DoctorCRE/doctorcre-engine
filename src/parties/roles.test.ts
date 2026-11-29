@@ -124,8 +124,24 @@ test("a client needs how they were found when the record has none, and known cho
 });
 
 test("a client edit changes what the partner saw and refuses what changed since", async () => {
+	const clientId = randomUUID();
+	await db.query(
+		`begin; set local engine.job = 'old_system';
+			insert into party (id, kind, name, how_found)
+				values ('${clientId}', 'company', 'Example Orthodontic Office', 'referral');
+			commit;`,
+	);
+	const [created, client] = await save(joe, "clients", {
+		...key(),
+		party_id: clientId,
+		status: "engaged",
+		client_type: "independent",
+		vertical: "Dental",
+		subtype: "Pediatric",
+	});
+	assert.equal(created, 201, JSON.stringify(client));
 	const edit = (fields: object, caller = joe) =>
-		save(caller, `clients/${practice}`, { ...key(), ...fields });
+		save(caller, `clients/${clientId}`, { ...key(), ...fields });
 	const [status, edited] = await edit({
 		status: { from: "engaged", to: "paused" },
 		client_type: { from: "independent", to: "dso" },
@@ -165,7 +181,7 @@ test("a client edit changes what the partner saw and refuses what changed since"
 	);
 	const written = () =>
 		db.query("select xmin::text from client_vertical where party_id = $1", [
-			practice,
+			clientId,
 		]);
 	const before = (await written()).rows;
 	const [unknownPractice, practiceRefusal] = await edit({

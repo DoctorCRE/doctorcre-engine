@@ -40,8 +40,7 @@ begin atomic
 	), mapped as (
 		select case
 			when name in ('dentistry', 'dental (subtype tbd)', 'dental — endodontics',
-				'general dentist', 'general dentistry', 'pediatric dentistry')
-				or name like 'general dentistry group (%' then 'dental'
+				'general dentist', 'general dentistry', 'pediatric dentistry') then 'dental'
 			when name = 'chiro' then 'chiropractic'
 			when name = 'cosmetic dermatology' then 'dermatology'
 			when name in ('direct primary care (family medicine)', 'family medicine') then 'primary care'
@@ -52,9 +51,14 @@ begin atomic
 			when name = 'phys therapy' then 'physical therapy'
 			when name = 'vet' then 'veterinary'
 			when name = 'medical' then 'healthcare'
-			when name in ('banking', 'fitness', 'special needs daycare')
-				or name like '% education' or name like 'industrial / % distribution' then 'other'
-			else name
+			when name in ('banking', 'fitness', 'special needs daycare', 'music education',
+				'industrial / wholesale distribution') then 'other'
+			-- Hash the exact normalized aliases that include private notes.
+			else case sha256(convert_to(name, 'UTF8'))
+				when '\x31337aefaf84c276aff0621de72174afa31ffa89493f3d5a85d9b2697af36b2f'::bytea then 'dental'
+				when '\x5ecc7438d0768f31094f2167cf386929fb59b5fc7ca871434c606e1083f516f6'::bytea then 'healthcare'
+				else nullif(name, 'other')
+			end
 		end as name
 		from normalized
 	)
@@ -69,15 +73,14 @@ insert into job (slug, label) values ('client_practice_type_cleanup', 'Client pr
 set local engine.job = 'client_practice_type_cleanup';
 set local engine.user_id = '';
 
+delete from client_vertical where copied_practice_type(vertical) is null;
+
 with mapped as materialized (
 	select party_id, copied_practice_type(vertical) as label from client_vertical
 )
 update client_vertical v set vertical = mapped.label
 from mapped
 where v.party_id = mapped.party_id and mapped.label is not null and v.vertical <> mapped.label;
-
-delete from client_vertical v
-where not exists (select from practice_type p where p.label = v.vertical);
 
 alter table client_vertical add constraint client_vertical_listed_type
 	foreign key (vertical) references practice_type (label);

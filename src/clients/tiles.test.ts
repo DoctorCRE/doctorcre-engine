@@ -155,12 +155,29 @@ test("A tile's filter lists its clients", async () => {
 		[other, nonHealthcare].sort(),
 	);
 	assert.deepEqual(await ids("practice_type="), [unset]);
+	assert.deepEqual(await ids("practice_type=Wound+care"), []);
 	assert.deepEqual(await ids("national_account=any"), [open, vet].sort());
 	assert.deepEqual(
 		await ids(`national_account=${brand.toUpperCase()}`),
 		[open, vet].sort(),
 	);
 	assert.deepEqual(await ids(`national_account=${randomUUID()}`), []);
+});
+
+test("A signed-in partner gets a field error for an unlisted practice type", async () => {
+	const correlationId = randomUUID();
+	const response = await request(
+		{ user: "joe" },
+		"clients?practice_type=Example+unlisted+type",
+		{ method: "GET", headers: { "x-correlation-id": correlationId } },
+		{ DIRECTORY_READ_SCHEMA: "next" },
+	);
+	assert.equal(response.status, 400);
+	assert.partialDeepStrictEqual(await response.json(), {
+		error: "invalid_field_value",
+		fields: ["practice_type"],
+		correlation_id: correlationId,
+	});
 });
 
 test("No deal yet lists the clients the tiles count there, a dead-only deal included", async () => {

@@ -387,26 +387,32 @@ test("practice types fold old values and publish their catalog only after approv
 		await db.query(await readSchema("approve-doc-approval.sql"));
 		const dental = "eeeeeeee-0000-4000-8000-000000000002";
 		const unset = "eeeeeeee-0000-4000-8000-000000000003";
+		const other = "eeeeeeee-0000-4000-8000-000000000004";
 		await db.query(`
 			set local search_path = next, pg_temp;
 			set local engine.job = 'old_system';
 			insert into role (slug, label) values ('client', 'Client');
 			insert into party (id, kind, name) values
 				('${dental}', 'company', 'Example Dental Office'),
-				('${unset}', 'company', 'Example Unclassified Office');
-			insert into party_role (party_id, role) values ('${dental}', 'client'), ('${unset}', 'client');
+				('${unset}', 'company', 'Example Unclassified Office'),
+				('${other}', 'company', 'Example Fitness Studio');
+			insert into party_role (party_id, role) values ('${dental}', 'client'), ('${unset}', 'client'), ('${other}', 'client');
 			insert into client_vertical (party_id, vertical, subtype) values
 				('${dental}', 'dEnTiStRy', 'Example subtype'),
-				('${unset}', 'Example unlisted type', 'Example subtype');
+				('${unset}', 'Example education', 'Example subtype'),
+				('${other}', 'Fitness', null);
 		`);
 		await installInTransaction("add-client-practice-types.sql");
 		assert.deepEqual(
 			(
 				await db.query(
-					"select party_id, vertical, subtype from next.client_vertical",
+					"select party_id, vertical, subtype from next.client_vertical order by party_id",
 				)
 			).rows,
-			[{ party_id: dental, vertical: "Dental", subtype: "Example subtype" }],
+			[
+				{ party_id: dental, vertical: "Dental", subtype: "Example subtype" },
+				{ party_id: other, vertical: "Other", subtype: null },
+			],
 		);
 		const releaseState = () =>
 			db.query(`

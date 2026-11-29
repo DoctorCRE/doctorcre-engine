@@ -1,4 +1,5 @@
 import { type Context, Hono } from "hono";
+import { Refusal, refuse } from "../answer.ts";
 import { nextPartnerRead } from "../next-connection.ts";
 import { type DatabaseEnv, type Reader, readSnapshot } from "../reader.ts";
 import { isOneOf } from "../request-shape.ts";
@@ -243,13 +244,15 @@ async function answer(
 		if (!isOneOf(PARTNERS, viewer))
 			throw new BusinessRefusal({ error: "AUTHORIZATION_REFUSED" });
 		const stamp = stampOf(c);
-		return c.json(
+		const result =
 			typeof read === "function"
 				? await readSnapshot(database.connectionString, (db) => read(db, stamp))
 				: await nextPartnerRead(database.connectionString, viewer, (db) =>
 						read.next(db, stamp),
-					),
-		);
+					);
+		return result instanceof Refusal
+			? refuse(c, result, stamp.correlationId)
+			: c.json(result);
 	} catch (error) {
 		const refusal = refusalOf(error);
 		return c.json(refusal.body, refusal.status);
