@@ -59,3 +59,7 @@ Should an edited item keep its tick or clear it, and should a repeat copy the it
 ## Q15 Ask and assignment
 
 Should reading clear an unanswered ask from Home or keep it there until Reply or Make it my step, and should notices cover only explicit partner assignments or automated assignments as well given the added Inbox traffic (recommend keep unresolved asks on Home and notify for explicit partner assignments only)? [HM20–HM21](flows.md#asks-and-assignments)
+
+## Q16 Did this send placement
+
+Should **Did this send?** move the conversation to Inbox or keep it in In motion and waiting? I recommend Inbox because the mailbox owner has a decision to make. [HM10](flows.md#outlook-delivery)
