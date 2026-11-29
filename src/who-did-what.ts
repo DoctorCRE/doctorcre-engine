@@ -173,14 +173,21 @@ const readable = (fields: [string, unknown][]) =>
 const microseconds = (column: string) =>
 	sql`(extract(epoch from ${sql.ref(column)}) * 1000000)::int8`;
 
+function cursorTimestamp(micros: string) {
+	// Julian day zero is PostgreSQL's earliest finite timestamp.
+	if (BigInt(micros) < -210866803200000000n)
+		return sql`'-infinity'::timestamptz`;
+	return sql`((timestamp 'epoch' + ${`${micros} microseconds`}::interval) at time zone 'UTC')`;
+}
+
 async function readNative(db: Transaction<DB>, cursor: Cursor | null) {
 	const micros = microseconds("c.changed_at");
 	const before =
 		cursor === null
 			? sql`true`
 			: cursor.source === "change"
-				? sql`(${micros}, c.id) < (${cursor.micros}::int8, ${cursor.key}::int8)`
-				: sql`${micros} < ${cursor.micros}::int8`;
+				? sql`(c.changed_at, c.id) < (${cursorTimestamp(cursor.micros)}, ${cursor.key}::int8)`
+				: sql`c.changed_at < ${cursorTimestamp(cursor.micros)}`;
 	const { rows } = await sql<HistoryRow>`
 		select 'change' as source, c.id::text as key, c.changed_at,
 			${micros} as micros, ${who("c")},
@@ -214,8 +221,8 @@ async function readImported(db: Transaction<DB>, cursor: Cursor | null) {
 		cursor === null
 			? sql`true`
 			: cursor.source === "imported"
-				? sql`(${micros}, i.id) < (${cursor.micros}::int8, ${cursor.key}::uuid)`
-				: sql`${micros} <= ${cursor.micros}::int8`;
+				? sql`(i.changed_at, i.id) < (${cursorTimestamp(cursor.micros)}, ${cursor.key}::uuid)`
+				: sql`i.changed_at <= ${cursorTimestamp(cursor.micros)}`;
 	const { rows } = await sql<HistoryRow>`
 		select 'imported' as source, i.id::text as key, i.changed_at,
 			${micros} as micros, ${who("i")},
