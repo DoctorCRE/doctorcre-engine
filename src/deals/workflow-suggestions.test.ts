@@ -1,11 +1,16 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { after, before, test } from "node:test";
+import { Hono } from "hono";
+import { everythingAboutMarket } from "../knowledge/market.ts";
+import { nextPartnerRead } from "../next-connection.ts";
+import type { NextSaveEnv } from "../next-door.ts";
 import { isArguments } from "../save-door.ts";
 import { doorTest } from "../test-door.ts";
 import { nextChecklistStep } from "./checklist.ts";
+import { workflowSuggestions } from "./workflow-suggestions.ts";
 
-const { db, setup, cleanup, save, request } = doorTest();
+const { db, setup, cleanup, save, request, readerUrl } = doorTest();
 const id = (n: number) =>
 	`00000000-0000-4000-8000-${String(n).padStart(12, "0")}`;
 const [
@@ -374,6 +379,113 @@ test("the keyed writer preserves old pending proposals and uses stable keys for 
 			status: "pending",
 			what,
 			todo_key: "loi_submission",
+		},
+	]);
+});
+
+test("the workflow job saves one sourced draft for partner approval", async () => {
+	const market = randomUUID();
+	await db.query(`
+		begin;
+		set local engine.job = 'old_system';
+		insert into market (id, name) values ('${market}', 'Example Draft Metro');
+		insert into market_county (market_id, county_fips) values ('${market}', '01001');
+		commit;
+	`);
+	const path = "deals/workflow-suggestions/knowledge-drafts";
+	const title = "Example asking rent for review";
+	const draft = {
+		idempotency_key: randomUUID(),
+		kind: "market_observation",
+		revision: {
+			title,
+			measure: "asking_rent",
+			unit: "usd_per_square_foot_per_year",
+			amount: 27,
+		},
+		sources: [
+			{ locator: "Example survey for review", observed_on: "2000-01-01" },
+		],
+		scopes: [{ market_id: market }],
+		topics: ["deal_workflow"],
+	};
+
+	const partnerOnly = new Hono<NextSaveEnv>();
+	partnerOnly.use(async (c, next) => {
+		c.set("stamp", { user: "joe" });
+		await next();
+	});
+	partnerOnly.route("/", workflowSuggestions);
+	assert.equal(
+		(
+			await partnerOnly.request(`/${path}`, {
+				method: "POST",
+				body: JSON.stringify(draft),
+			})
+		).status,
+		403,
+	);
+	assert.equal((await save({ job: "nightly_checklist" }, path, draft))[0], 403);
+	for (const invalid of [
+		{ ...draft, idempotency_key: undefined },
+		{ ...draft, kind: "workflow" },
+		{ ...draft, sources: [] },
+		{ ...draft, revision: { ...draft.revision, status: "approved" } },
+	]) {
+		assert.equal((await save(job, path, invalid))[0], 400);
+	}
+	assert.equal(
+		(await save(job, path, { ...draft, topics: ["example_missing_topic"] }))[0],
+		422,
+	);
+	const [status, saved] = await save(job, path, draft);
+	assert.equal(status, 201, JSON.stringify(saved));
+	assert.equal(saved.version, 1);
+	assert.equal(typeof saved.item_id, "string");
+	assert.deepEqual(await save(job, path, draft), [
+		201,
+		{ replayed: true, ...saved },
+	]);
+	assert.deepEqual(
+		(
+			await save(job, path, {
+				...draft,
+				revision: { ...draft.revision, amount: 29 },
+			})
+		).slice(0, 1),
+		[409],
+	);
+
+	const observationRead = () =>
+		nextPartnerRead(readerUrl, "joe", (tx) =>
+			everythingAboutMarket(tx, { market_id: market }),
+		);
+	assert.deepEqual((await observationRead())?.observations, []);
+	const { rows } = await db.query(
+		`select item_id, version, status, changed_by_job from knowledge_revision where title = $1`,
+		[title],
+	);
+	assert.deepEqual(rows, [
+		{ ...saved, status: "draft", changed_by_job: "workflow_knowledge_draft" },
+	]);
+
+	await db.query("select set_config('engine.user_id', $1, false)", [joe]);
+	const decide = (from: string, to: string) =>
+		db.query(
+			`select decide_knowledge_revision($1, 1, $2, $3,
+			case when $3 = 'approved' then date '2000-01-01' end,
+			case when $3 = 'approved' then date '2000-01-01' end)`,
+			[saved.item_id, from, to],
+		);
+	await decide("draft", "proposed");
+	assert.deepEqual((await observationRead())?.observations, []);
+	await decide("proposed", "approved");
+	assert.partialDeepStrictEqual((await observationRead())?.observations, [
+		{
+			item_id: saved.item_id,
+			version: 1,
+			title,
+			amount: "27",
 		},
 	]);
 });

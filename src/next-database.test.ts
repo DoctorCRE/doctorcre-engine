@@ -4568,6 +4568,7 @@ test("the engine adds, changes and removes only what its grants name, and emptie
 				"platform_format",
 				"practice_type",
 				"relationship_level",
+				"knowledge_import_reconciliation",
 				"knowledge_topic",
 				"practice_stage",
 				"todo",

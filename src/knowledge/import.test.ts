@@ -157,6 +157,26 @@ test("the reviewed inventory accounts for every key, preserves attribution and r
 		report.every((entry) => /^[0-9a-f]{64}$/.test(entry.source_fingerprint)),
 		true,
 	);
+	const reconciliation = () =>
+		db.query(
+			"select * from knowledge_import_reconciliation order by source_key",
+		);
+	const reconciled = report
+		.filter((entry) => entry.disposition !== "copied")
+		.map(({ source_key, source_fingerprint, disposition }) => ({
+			source_key,
+			source_fingerprint,
+			disposition,
+		}));
+	assert.deepEqual((await reconciliation()).rows, reconciled);
+	for (const role of ["engine", "engine_reader"]) {
+		await db.query(`set role ${role}`);
+		try {
+			await assert.rejects(reconciliation(), { code: "42501" });
+		} finally {
+			await db.query("reset role");
+		}
+	}
 
 	const imported = () =>
 		db.query(
@@ -207,6 +227,7 @@ test("the reviewed inventory accounts for every key, preserves attribution and r
 		report.map((entry) => ({ ...entry, copied: false })),
 	);
 	assert.deepEqual((await imported()).rows, beforeReplay);
+	assert.deepEqual((await reconciliation()).rows, reconciled);
 	assert.equal(
 		(
 			await db.query(
@@ -234,6 +255,43 @@ test("the reviewed inventory accounts for every key, preserves attribution and r
 	});
 	await db.query("rollback");
 	assert.deepEqual((await imported()).rows, beforeReplay);
+	for (const index of [4, 5, 6, 7]) {
+		const path = [String(index), "source_record", "original"];
+		await db.query(
+			"update knowledge_inventory_input set document = jsonb_set($1::jsonb, $2, '\"changed\"')",
+			[JSON.stringify(fixture), path],
+		);
+		await assert.rejects(runCopy(), {
+			code: "23514",
+			message: "Source content changed under a reconciled knowledge key",
+		});
+		assert.deepEqual((await reconciliation()).rows, reconciled);
+		assert.deepEqual((await imported()).rows, beforeReplay);
+	}
+
+	const corrected = fixture.map((entry) =>
+		entry.source_key === fixtureRow("owner").source_key
+			? {
+					...entry,
+					destinations: [{ ...guidance, child_key: "reviewed-owner" }],
+				}
+			: entry,
+	);
+	await db.query("update knowledge_inventory_input set document = $1", [
+		JSON.stringify(corrected),
+	]);
+	const resolved = await runCopy();
+	assert.equal(resolved.report.filter((entry) => entry.copied).length, 1);
+	assert.deepEqual(
+		(await reconciliation()).rows,
+		reconciled.filter(
+			({ source_key }) => source_key !== fixtureRow("owner").source_key,
+		),
+	);
+	assert.equal(
+		(await runCopy()).report.some((entry) => entry.copied),
+		false,
+	);
 });
 
 test("proposal reconciliation preserves decisions and refuses enforcement until ambiguous keys are reviewed", async () => {
