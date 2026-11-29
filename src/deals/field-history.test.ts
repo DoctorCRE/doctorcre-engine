@@ -10,6 +10,9 @@ const [alex, blair, deal, emptyDeal, payment, invoice] = Array.from(
 	() => randomUUID(),
 );
 const lostDeal = randomUUID();
+const placeholderLossDeal = randomUUID();
+const priorPhaseEvent = randomUUID();
+const lossEvent = randomUUID();
 const copiedMoveDeal = randomUUID();
 const copiedEvent = randomUUID();
 const backdatedDeal = randomUUID();
@@ -30,19 +33,20 @@ before(async () => {
 			('closed', 'Closed'), ('dead', 'Lost');
 		insert into deal (id, name, owner_user_id) values
 			('${deal}', 'Example Deal', '${alex}'), ('${emptyDeal}', 'Example Empty Deal', '${blair}'),
-			('${lostDeal}', 'Example Lost Deal', '${alex}'), ('${copiedMoveDeal}', 'Example Copied Move', '${alex}'),
+			('${lostDeal}', 'Example Recorded Loss', '${alex}'), ('${placeholderLossDeal}', 'Example Placeholder Loss', '${alex}'),
+			('${copiedMoveDeal}', 'Example Copied Move', '${alex}'),
 			('${backdatedDeal}', 'Example Backdated Deal', '${alex}');
 		alter table deal_phase_change disable trigger stamp_change;
 		insert into deal_phase_change (deal_id, happened_at, phase, changed_by_user_id, changed_at) values
 			('${deal}', '2026-01-01T18:00:00Z', 'research', '${alex}', '2026-01-02T12:34:56Z');
-		insert into deal_phase_change (deal_id, happened_at, phase, reason, changed_by_job, changed_at) values
-			('${lostDeal}', '2026-01-01T18:00:00Z', 'research', null, 'old_system', '2026-01-02T18:00:00Z'),
-			('${lostDeal}', '2026-01-03T18:00:00Z', 'dead', 'not recorded before this system', 'old_system', '2026-01-04T18:00:00Z'),
-			('${lostDeal}', '2026-01-05T18:00:00Z', 'negotiation', null, 'old_system', '2026-01-06T18:00:00Z'),
-			('${lostDeal}', '2026-01-07T18:00:00Z', 'dead', 'not recorded before this system', 'old_system', '2026-01-07T18:00:00Z'),
-			('${copiedMoveDeal}', '2026-01-02T18:00:00Z', 'negotiation', null, 'old_system', '2026-01-03T18:00:00Z'),
-			('${backdatedDeal}', '2026-01-02T18:00:00Z', 'negotiation', null, 'old_system', '2026-01-03T18:00:00Z'),
-			('${backdatedDeal}', '2026-01-01T18:00:00Z', 'research', null, 'old_system', '2026-01-05T18:00:00Z');
+		insert into deal_phase_change (deal_id, happened_at, phase, reason, changed_by_job, changed_at, source_event_id) values
+			('${lostDeal}', '2026-01-01T18:00:00Z', 'negotiation', null, 'old_system', '2026-01-02T18:00:00Z', '${priorPhaseEvent}'),
+			('${lostDeal}', '2026-01-03T18:00:00Z', 'dead', 'not recorded before this system', 'old_system', '2026-01-03T18:00:00Z', '${lossEvent}'),
+			('${placeholderLossDeal}', '2026-01-01T18:00:00Z', 'negotiation', null, 'old_system', '2026-01-02T18:00:00Z', '${randomUUID()}'),
+			('${placeholderLossDeal}', '2026-01-03T18:00:00Z', 'dead', 'not recorded before this system', 'old_system', '2026-01-03T18:00:00Z', null),
+			('${copiedMoveDeal}', '2026-01-02T18:00:00Z', 'negotiation', null, 'old_system', '2026-01-03T18:00:00Z', '${copiedEvent}'),
+			('${backdatedDeal}', '2026-01-02T18:00:00Z', 'negotiation', null, 'old_system', '2026-01-03T18:00:00Z', '${randomUUID()}'),
+			('${backdatedDeal}', '2026-01-01T18:00:00Z', 'research', null, 'old_system', '2026-01-05T18:00:00Z', '${randomUUID()}');
 		alter table deal_phase_change enable trigger stamp_change;
 		insert into imported_automatic_phase_move (source_event_id, deal_id, happened_at, prior_phase, reason)
 			values ('${copiedEvent}', '${copiedMoveDeal}', '2026-01-02T18:00:00Z', 'research', 'Example terms discussed');
@@ -182,15 +186,27 @@ async function phaseHistoryOf(id: string) {
 	return body.changes;
 }
 
-test("phase history includes a recorded loss and omits a loss copied without a move", async () => {
+test("phase history includes a copied loss with a recorded source event", async () => {
 	const changes = await phaseHistoryOf(lostDeal);
 	assert.deepEqual(
-		changes.map(({ phase, changed_at }) => [phase, changed_at]),
+		changes.map(({ prior_phase, phase, changed_at }) => [
+			prior_phase,
+			phase,
+			changed_at,
+		]),
 		[
-			["negotiation", "2026-01-06T18:00:00.000Z"],
-			["dead", "2026-01-04T18:00:00.000Z"],
-			["research", "2026-01-02T18:00:00.000Z"],
+			["negotiation", "dead", "2026-01-03T18:00:00.000Z"],
+			[null, "negotiation", "2026-01-02T18:00:00.000Z"],
 		],
+	);
+	assert.deepEqual(changes[0]?.source, { kind: "copied", id: lossEvent });
+});
+
+test("phase history omits a copied loss with no source event", async () => {
+	const changes = await phaseHistoryOf(placeholderLossDeal);
+	assert.deepEqual(
+		changes.map(({ phase }) => phase),
+		["negotiation"],
 	);
 });
 

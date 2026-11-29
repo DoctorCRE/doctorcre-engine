@@ -29,8 +29,8 @@ export async function readDealPhaseHistory(
 				${isoMillis(sql.ref("p.changed_at"))} as changed_at,
 				author.name as who, p.changed_by_job as job,
 				case
-					when copied.source_event_id is not null then
-						jsonb_build_object('kind', 'copied', 'id', copied.source_event_id)
+					when p.source_event_id is not null then
+						jsonb_build_object('kind', 'copied', 'id', p.source_event_id)
 					when p.call_activity_id is not null then
 						jsonb_build_object('kind', 'call', 'id', p.call_activity_id)
 					when invoice.id is not null then
@@ -51,11 +51,7 @@ export async function readDealPhaseHistory(
 				having count(*) = 1
 			) invoice on true
 			where coalesce(copied.prior_phase, p.prior_phase) is distinct from p.phase
-				-- The copy can seed a phase or loss from the deal's last update without a move.
-				and (copied.source_event_id is not null or not (
-					p.changed_by_job is not distinct from 'old_system' and p.happened_at = p.changed_at
-					and (p.prior_phase is null or (p.phase = 'dead' and p.reason = 'not recorded before this system'))
-				))
+				and (p.source_event_id is not null or p.changed_by_job is distinct from 'old_system')
 			order by p.changed_at desc, c.id desc
 		)`)} as changes
 		from deal d where d.id = ${dealId}

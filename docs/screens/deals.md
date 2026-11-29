@@ -306,7 +306,7 @@ What draws each deal page part from the engine. App files are in `DoctorCRE/doct
 
 Either partner can call `GET /api/engine/deals/{id}/field-history/phase`. The response has `deal_id`, `field: "phase"` and `changes`. Moves appear by recorded save time, newest first, as in Deals Activity. Each entry gives the `change_id` as a string, `prior_phase` (null when unknown), the new `phase`, and `changed_at` as the recorded save time in UTC. `who` gives the partner's name or `job` gives the job that saved the move.
 
-`source` gives `{ kind: "copied", id }` for the source event on a copied automatic move receipt. The receipt also supplies `prior_phase`. Other moves can give `{ kind: "call", id }` for a recorded call or `{ kind: "invoice_email", id }` for a recorded invoice email on a close. `source` is null when no source is recorded. The read omits copied phases and losses that have no recorded move. A deal with no recorded moves returns an empty `changes` array. An unknown deal or field returns `404`. The deal page will use this read in a later unit.
+Copied phase changes, including losses, appear when the phase row carries a legacy source event ID. `source` gives `{ kind: "copied", id }` for that event. A copied automatic move receipt supplies `prior_phase` when available. Other moves can give `{ kind: "call", id }` for a recorded call or `{ kind: "invoice_email", id }` for a recorded invoice email on a close. `source` is null when no source is recorded. A deal with no recorded moves returns an empty `changes` array. An unknown deal or field returns `404`. The deal page will use this read in a later unit.
 
 ## Questions for the owner
 

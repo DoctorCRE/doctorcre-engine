@@ -103,7 +103,7 @@ async function catalog(db: pg.Client) {
 	};
 }
 
-test("removing call privacy puts audit text back and matches a fresh build", async () => {
+test("removing call privacy and adding the phase source matches a fresh build", async () => {
 	const { db } = migrated;
 	assert.deepEqual(
 		(
@@ -144,5 +144,20 @@ test("removing call privacy puts audit text back and matches a fresh build", asy
 		).rows,
 		[{ owner: joe }],
 	);
+	const phaseView = "next_partner.deal_phase_change";
+	const previousColumns = await columns(db, phaseView);
+	assert.ok(!previousColumns.some(({ name }) => name === "source_event_id"));
+	const phaseSource = await readSchema("add-partner-phase-source-event.sql");
+	await db.query(phaseSource);
+	await db.query(phaseSource);
+	assert.deepEqual(await columns(db, phaseView), [
+		...previousColumns,
+		{ name: "source_event_id", type: "uuid" },
+	]);
+	const { rows } = await db.query(`
+		select has_column_privilege('engine_reader', 'next_partner.deal_phase_change', 'source_event_id', 'select') as can_read_view,
+			has_column_privilege('engine_reader', 'next.deal_phase_change', 'source_event_id', 'select') as can_read_table
+	`);
+	assert.deepEqual(rows, [{ can_read_view: true, can_read_table: false }]);
 	assert.deepEqual(await catalog(db), await catalog(fresh.db));
 });
