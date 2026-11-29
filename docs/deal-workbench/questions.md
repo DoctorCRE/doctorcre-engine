@@ -52,7 +52,7 @@ Should **Use the same team?** include the latest eligible prior deal even when i
 
 ## Q16 Documents
 
-Should kind counts cover all filed documents and preview PDF and images first, as recommended, or should counts describe only loaded files or previews launch with more formats, which gives partial totals or requires additional renderers?
+Should in-app preview roll out to PDF and images first, as recommended to limit the initial work, or wait for more formats so more files can open inline at launch?
 
 ## Q17 Round comparisons
 
@@ -84,4 +84,4 @@ Should schedule edits apply to future occurrences and missed days go unsent, as 
 
 ## Q24 Morning digest
 
-Should the digest wait for the contract-warning line and skip delivery if quiet hours push it past the morning, as recommended, or launch with counts and deliver late, which ships sooner but can omit warnings or send an outdated summary?
+May the digest launch before contract warnings are ready, how late may it arrive after quiet hours, and what should its one warning line show when several are due, with a joint launch, a noon Central cutoff, and a count for multiple warnings recommended to keep the summary current and brief?

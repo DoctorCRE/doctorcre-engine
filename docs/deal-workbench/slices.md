@@ -36,7 +36,7 @@ List folding, deal population, and phase save rules.
 
 ## D-list · Group and edit Deals List
 
-**Repo and lane.** Engine and App. Foreman supplies the action read, Deals mounts it and Records checks proxy forwarding.
+**Repo and lane.** Engine and App. Foreman owns the versioned action read and locked save. Deals owns the List controls. Records owns the List save switch in the app proxy.
 
 ### Drawn steps
 
@@ -44,15 +44,15 @@ Implement [D-list and DW-01, DW-02, DW-05](flows.md#deals-board-list-and-creatio
 
 ### Acceptance and proofs
 
-| Criterion | Observable result                                                              | Proof and expected evidence                                                                                                                                                                                                                                                                                                                                                                                   |
-| --------- | ------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| D-list    | Grouping changes presentation only. Inline saves name the exact owner or step. | Group the same records four ways, including two same-name clients and a row with no market. Toggle a column. Edit an owner and the exact visible writable step. Prove exact action version and writability for a deal step and a borrowed step. Verify one strict update and a stale refusal after a concurrent edit. Never update a substitute step. Run the List browser suite at desktop and phone widths. |
+| Criterion | Observable result                                                              | Proof and expected evidence                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                      |
+| --------- | ------------------------------------------------------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| D-list    | Grouping changes presentation only. Inline saves name the exact owner or step. | Group the same records four ways, including two same-name clients and a row with no market. Toggle a column. Edit an owner and the exact visible writable step. Prove exact action version and writability for a deal step and a borrowed step. Verify an open step at version `0` saves and an ended step at its current version refuses. Race an end against a List save and prove the lock guards the write. Verify stale and disabled-switch refusals leave the original and replacement steps untouched. Exercise an existing caller without the open-state opt-in. Run the List browser suite at desktop and phone widths. |
 
 ### Files
 
 - App. `js/pipeline.js`, `js/pipeline-model.js`, `css/pipeline.css`, `pipeline.html`, `test/deals-list.browser.ts`.
-- Engine, Foreman. `src/deals/next-board.ts`, `src/deals/next-board.test.ts`.
-- App, Records. Verify existing `src/worker.js` forwarding in `test/worker-check.test.mjs`.
+- Engine, Foreman. `src/deals/next-board.ts`, `src/deals/next-board.test.ts`, `src/next-steps.ts`, `src/next-steps.test.ts`.
+- App, Records. `src/worker.js` and `test/worker-check.test.mjs` for List date forwarding and each switch-off refusal.
 
 ### Depends on
 
@@ -363,7 +363,7 @@ Saving what-if state or sending an outgoing email from Documents.
 
 ## T3-15 · Mark a clause and prepare one email
 
-**Repo and lane.** Engine and App. Foreman, Documents and Deals.
+**Repo and lane.** Engine and App. Foreman, Documents, Deals and Records.
 
 ### Drawn steps
 
@@ -371,20 +371,20 @@ Implement [T3-15 and DW-01, DW-03, DW-06](flows.md#documents).
 
 ### Acceptance and proofs
 
-| Criterion | Observable result                                                     | Proof and expected evidence                                                                                                                                                                                                                                                                                                                                               |
-| --------- | --------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| T3-15     | Comments stay on the exact version and can produce one pending email. | Add two comments on distinct clauses. File a note and check Activity citation. Open a newer version and verify both comments retain the original quote. Verify Ask Doc gets the exact authorized range. Check mismatched version, private source and revoked access. Verify exact comments, recipient and mailbox in the pending draft and zero dispatch before approval. |
+| Criterion | Observable result                                                        | Proof and expected evidence                                                                                                                                                                                                                                                                                                                                                                                                                                                                                    |
+| --------- | ------------------------------------------------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| T3-15     | Comments stay on the exact extraction and can produce one pending email. | Add two comments on distinct clauses. File a note and check Activity citation. Produce a second extraction of the same PDF with shifted text and verify both comments reopen the original extraction. Pass a range over an astral character and verify Ask Doc gets the exact quote. Reject a mismatched extraction or range, including a surrogate pair split. Check private sources and revoked access. Verify exact comments, recipient and mailbox in the pending draft and zero dispatch before approval. |
 
 ### Files
 
 - App, Documents. `src/ui/deal-document-text-viewer.tsx`, `src/ui/deal-documents.tsx`, `src/ui/doc-chat.tsx`, `test/deal-document-text-browser.browser.ts`, `test/doc-chat.browser.ts`.
 - App, Deals. `src/ui/deal-activity.ts` and `test/deal-activity.browser.ts` for the Activity citation.
 - App, Records. `src/worker.js` and `test/worker-check.test.mjs` for the comment door and existing Doc proxy.
-- Engine, Foreman. `src/deals/document-comments.ts`, `src/deals/document-comments.test.ts`, `src/deals/routes.ts`, `schema/next.sql`, `schema/add-deal-document-comments.sql`, `src/doc.ts`, `src/doc-tools.ts`, `src/doc.test.ts`, `src/deals/document-text.test.ts`, `docs/new-database.md`. Save and schema paths depend on Q19.
+- Engine, Foreman. `src/deals/document-comments.ts`, `src/deals/document-comments.test.ts`, `src/deals/routes.ts`, `schema/next.sql`, `schema/add-deal-document-comments.sql`, `src/doc.ts`, `src/doc-tools.ts`, `src/doc.test.ts`, `docs/new-database.md`. Save and schema paths depend on Q19.
 
 ### Depends on
 
-Released Doc files and G10 viewer. D-D1 for linked skill sessions and D-D3 for outgoing draft review and sending. [Q19](questions.md#q19-clause-comments).
+Released Doc files and the G10 viewer and exact-extraction read. D-D1 for linked skill sessions and D-D3 for outgoing draft review and sending. [Q19](questions.md#q19-clause-comments).
 
 ### Non-goals
 
@@ -426,9 +426,9 @@ Implement [T3-27 and DW-06, DW-08](flows.md#workflow-dates-and-notifications).
 
 ### Acceptance and proofs
 
-| Criterion | Observable result                                                   | Proof and expected evidence                                                                                                                                                                                                                                                                                         |
-| --------- | ------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| T3-27     | A qualifying committed event creates one traceable, reviewable run. | Commit one qualifying phase change and one qualifying lead arrival. Replay each, roll back another and interrupt after commit before dispatch. Process an uncertain sender result. Verify one run and one stable draft or result per matching event, exact deal or lead and mailbox routing, and no automatic send. |
+| Criterion | Observable result                                                                                 | Proof and expected evidence                                                                                                                                                                                                                                                                                                                                                                            |
+| --------- | ------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| T3-27     | A qualifying committed event creates one traceable, reviewable run per matching rule and partner. | Commit a phase change matching two distinct rules at revision 1 for the same partner and verify both run once. Replay the event and create neither run again. Also commit and replay a qualifying lead arrival, roll back another event, interrupt after commit, and handle an uncertain sender result. Verify each run keeps one draft or result, exact target and mailbox, and awaits send approval. |
 
 ### Files
 
@@ -633,7 +633,7 @@ Introducing a new business action just to fill a menu.
 
 ## G10 · Scan and preview deal files
 
-**Repo and lane.** App and Engine if preview or source reads are required. Documents and Foreman if needed.
+**Repo and lane.** App and Engine. Documents and Foreman, with Records for app proxy wiring.
 
 ### Drawn steps
 
@@ -641,14 +641,15 @@ Implement [G10 and DW-01, DW-03](flows.md#documents).
 
 ### Acceptance and proofs
 
-| Criterion | Observable result                                             | Proof and expected evidence                                                                                                                                                                                                                     |
-| --------- | ------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| G10       | Files are scannable and open their authorized, exact version. | Seed versions, multiple pages of results, disallowed bytes, and two kinds. Verify kind count scope, name search, two views, exact inline preview and source access, upload progress, and session expiry. Keep current text and duplicate tests. |
+| Criterion | Observable result                                             | Proof and expected evidence                                                                                                                                                                                                                                                                                                                                                                                                                    |
+| --------- | ------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| G10       | Files are scannable and open their authorized, exact version. | Seed versions, multiple pages of results, disallowed bytes, and two kinds. Verify kind count scope, name search, two views, exact inline preview and source access, upload progress, and session expiry. Read the newest produced extraction with its ID, then fetch an earlier extraction by exact ID. Test current access, no produced text, a wrong-document extraction and the existing pages-only response. Keep current duplicate tests. |
 
 ### Files
 
 - App. `src/ui/deal-documents.tsx`, `src/ui/deal-document-upload.tsx`, `css/deal-documents.css`, `test/deal-documents-browser.test.mjs`, `test/deal-documents-loaded-search-browser.test.mjs`.
-- Engine, Foreman. `src/attachments.ts`, `src/attachments.test.ts`, `src/deals/next-detail.ts`, `src/deals/next-detail-files-and-mail.test.ts`, `docs/new-database.md` if the approved read changes.
+- Engine, Foreman. `src/attachments.ts`, `src/attachments.test.ts`, `src/deals/next-detail.ts`, `src/deals/next-detail-files-and-mail.test.ts`, `src/deals/routes.ts`, `src/deals/document-text.test.ts`, `docs/new-database.md` for the extraction contract. Byte changes depend on the approved preview formats.
+- App, Records. `src/worker.js` and `test/worker-check.test.mjs` for the extraction read through the proxy.
 
 ### Depends on
 
