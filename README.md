@@ -54,10 +54,11 @@ For a single check on an existing local throwaway server, `TEST_DATABASE_URL`
 defaults to `postgres://postgres@127.0.0.1:5432/postgres`.
 The loader accepts only loopback hosts without URL query parameters, creates a
 random database, and drops it in `finally`. Never point it at a server with
-business data. On small machines, the check runs up to six test files at once,
+business data. On small machines, the check runs up to eight test files at once,
 with at most two per CPU. It keeps Node's default when that permits more files.
 A check opens roughly one connection per concurrent test file, plus sessions
-for tests that exercise concurrent writes.
+for tests that exercise concurrent writes. Its isolated test processes share
+a temporary Node compile cache, which the check removes after the tests finish.
 
 Each check restores `schema/business.sql` once, generates ignored `src/database.d.ts`
 with `kysely-codegen`, and runs one TypeScript checker before starting the tests.
