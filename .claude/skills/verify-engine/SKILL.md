@@ -90,7 +90,19 @@ Read the pull request's diff and the issue it closes. Then:
    ```
 
 3. For a migration under `schema/`, confirm a test applies it to a database built the way production was and checks the result. Applying it twice must succeed when the file says it is safe to.
-4. If a plan criterion has proof kind `drive` and no test covers it, use `psql` to set up made-up state in the local `engine_verify` database. For example, make the current metric definition unavailable.
+4. If a plan criterion has proof kind `drive` and no test covers it, use `psql` to set up made-up state in the local `engine_verify` database. For example, call the `open_deals` request below and keep its 200 body. Then make its release unavailable in `engine_verify`:
+
+   ```sh
+   psql -X -v ON_ERROR_STOP=1 postgres://postgres@127.0.0.1:5432/engine_verify -c "update next.ontology_release set active = false where key = 'open-deals-1'"
+   ```
+
+   Call it again. Expect HTTP 503 with error `unhandled_verb_failure` and verb `read-open-deals`. Restore the release:
+
+   ```sh
+   psql -X -v ON_ERROR_STOP=1 postgres://postgres@127.0.0.1:5432/engine_verify -c "update next.ontology_release set active = true where key = 'open-deals-1'"
+   ```
+
+   The next call returns HTTP 200 and the original body.
 
    For a partner door, use an inline `node -e` request. The contract's port serves the default Worker entrypoint. Call `partnerApp.fetch`, which handles requests for the named `PartnerApp` entrypoint. Use the session file and the same origin, database, and secret as Sign in. Adapt the request and local bindings to the door.
 
