@@ -1111,15 +1111,13 @@ test("a picked deal scopes four reply reads for unfiled mail", async (t) => {
 		scope: { deal },
 	});
 	const { credential } = await issue(owner);
-	await db.query(
-		"delete from activity_about where activity_id = $1 and deal_id = $2",
-		[mail, deal],
-	);
+	await db.query(`begin; set local engine.job = 'old_system';
+		delete from activity_about where activity_id = '${mail}' and deal_id = '${deal}';
+		commit;`);
 	t.after(() =>
-		db.query(
-			"insert into activity_about (activity_id, deal_id) values ($1, $2)",
-			[mail, deal],
-		),
+		db.query(`begin; set local engine.job = 'old_system';
+			insert into activity_about (activity_id, deal_id) values ('${mail}', '${deal}');
+			commit;`),
 	);
 	const picked = await claim(owner);
 	await db.query(
