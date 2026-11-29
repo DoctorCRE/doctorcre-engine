@@ -12,7 +12,7 @@
 
 **Example and recommendation.** Put the eight rows on the right once. For a recent email and call about tour timing, use their saved summaries where permitted, with the same dates and exact Activity links. Keep the note box, next steps, Ask Doc work, Invoice, People, and other deal controls in the main view. This replaces the old placement with one list and keeps its non-mail events. A separate summary would give email more room at the cost of two lists and a new rule for what each shows. [Deal Overview](README.md#deal-overview) · [Latest activity and deal controls](../screens/deals.md#the-rest-of-overview)
 
-Use the existing order and deduplication for the eight rows. Each row shows what happened, who when known, and when. Use saved summaries or the existing event title. For out-of-mailbox email show the allowed sender, subject, and time without using its text or summary. A recent deal with no events says **No activity yet**. A failed read offers Retry. The app reuses recorded summaries and does not ask Doc to generate one when the panel opens. [Deal Activity](../screens/deals.md#activity)
+Use the existing order and deduplication for the eight rows. Each row shows what happened, who when known, and when. Use saved summaries or the existing event title. For filed email, use the [SP-B deal communication read](slices.md#sp-b-deal-communication-read) for the subject and authorized summary. Open the exact email body in the app's existing thread view. A recent deal with no events says **No activity yet**. A failed read offers Retry. [Deal Activity](../screens/deals.md#activity)
 
 ## SP-Q03 Leaving an edit
 

@@ -35,7 +35,7 @@ Return beside  →   Same client card, same Dental table, same position
 Close          →   Same Dental table, focus on Example Dental
 ```
 
-On a phone **Open beside** uses a full-screen drawer. **Open as page** uses the record page, with **Return beside** when you came from the drawer. Calendar's day list sits below the grid on a phone.
+On a phone **Open beside** uses a full-screen drawer. **Open as page** uses the record page, with **Return beside** when you came from the drawer. Calendar's day list opens in a bottom sheet on a phone.
 
 | Page                              | Contents                                               |
 | --------------------------------- | ------------------------------------------------------ |
