@@ -11,3 +11,9 @@ The drawing uses the coordinator's recommended answers below. The first use is s
 | 7. Which practice traits and starting content should ship? | Use reviewed keys for recorded practice types and stages. Start with the current next-database checklist variants, an unconditional fallback, and the seven measures in the [table drawing](tables.md#practice-traits-and-knowledge). Reconcile each deal kind and timing key before cutover. | Approve a wider vocabulary or new workflow variants before import. Supply the ordered common to-dos for any new variant. |
 
 The build needs the owner's choice of starting to-dos where the current code has no workflow, the first practice type and stage labels, and the first source material to approve. List those private source keys in the offline import review. Record approved design choices in [Decisions](../decisions.md).
+
+Implementation questions remain open.
+
+- Should reviewed closing locators use a typed source contract? Today the confirming partner reviews the source for the exact property, and SQL checks the closing identity and the recorded listing-agent role.
+- Does a source key that creates no revision need a durable database mapping? The private reconciliation output keeps its original key, locator, and fingerprint.
+- Which job may prepare shared knowledge drafts, and under which task identity? The knowledge job write is blocked until that policy is approved.

@@ -5154,10 +5154,18 @@ begin
 	raise exception 'Knowledge measure, unit, or value is invalid' using errcode = 'check_violation';
 end $$;
 
+create function knowledge_owner_copy() returns boolean
+language sql stable
+return current_setting('engine.job', true) is not distinct from 'old_system' and pg_has_role(
+	coalesce(nullif(current_setting('role', true), 'none'), session_user::text)::name,
+	(select relowner from pg_class where oid = 'knowledge_revision'::regclass), 'USAGE'
+);
+
 create function guard_knowledge_revision() returns trigger
 language plpgsql security definer as $$
 declare
 	partner uuid := knowledge_partner();
+	copying boolean := new.import_key is not null and knowledge_owner_copy();
 	item knowledge_item;
 	latest integer;
 begin
@@ -5168,7 +5176,8 @@ begin
 			(to_jsonb(old) - array['vendor_party_id', 'approver_is_partner']) then
 		return new;
 	end if;
-	if not found or (item.private_to_user_id is not null and item.private_to_user_id is distinct from partner) then
+	if not found or (item.private_to_user_id is not null and item.private_to_user_id is distinct from partner
+		and not copying) then
 		raise exception 'Knowledge item unavailable' using errcode = 'no_data_found';
 	end if;
 	perform check_knowledge_measure(item.kind, new);
@@ -5196,6 +5205,9 @@ begin
 		is distinct from (old.title, old.notes, old.measure, old.unit, old.amount, old.upper_amount,
 			old.denominator, old.denominator_unit, old.age_band, old.vendor_party_id, old.loan_program, old.expires_on) then
 		raise exception 'Knowledge proposal content is sealed' using errcode = 'check_violation';
+	end if;
+	if copying and old.status = 'draft' and new.status = 'reference' then
+		return new;
 	end if;
 	if new.status <> old.status and (partner is null or not (
 		old.status = 'draft' and ((item.kind = 'lesson' and new.status = 'reference')
@@ -5552,8 +5564,11 @@ begin
 			return case when tg_op = 'DELETE' then old else new end;
 		end if;
 	end if;
-	if (item.private_to_user_id is not null and item.private_to_user_id is distinct from knowledge_partner())
-		or not exists (select from knowledge_revision where (item_id, version, status) = (parent_id, parent_version, 'draft')) then
+	if not exists (
+		select from knowledge_revision where (item_id, version, status) = (parent_id, parent_version, 'draft')
+		and (item.private_to_user_id is null or item.private_to_user_id = knowledge_partner()
+			or import_key is not null and knowledge_owner_copy())
+	) then
 		raise exception 'Knowledge draft unavailable' using errcode = 'no_data_found';
 	end if;
 	if tg_op = 'UPDATE' then
@@ -6070,7 +6085,8 @@ declare
 	following_deal uuid;
 begin
 	if tg_table_name = 'deal' then
-		perform from deal_open_name where deal_id = new.id for update;
+		-- A phase writer using an earlier snapshot must retry after the market changes.
+		update deal_open_name set name_key = name_key where deal_id = new.id;
 	end if;
 	if tg_table_name in ('market_county', 'market_city', 'deal') then
 		if tg_op <> 'INSERT' then previous := old.market_id; end if;
@@ -6079,6 +6095,7 @@ begin
 		if tg_op <> 'INSERT' then previous_deal := old.deal_id; end if;
 		if tg_op <> 'DELETE' then following_deal := new.deal_id; end if;
 		perform from deal_open_name where deal_id in (previous_deal, following_deal) order by deal_id for update;
+		update deal_open_name set name_key = name_key where deal_id in (previous_deal, following_deal);
 		select market_id into previous from deal where id = previous_deal;
 		select market_id into following from deal where id = following_deal;
 	end if;
@@ -6140,6 +6157,7 @@ create function confirm_deal_town(wanted_deal uuid, wanted_property uuid, wanted
 returns uuid language plpgsql security definer as $$
 declare
 	partner uuid := knowledge_partner();
+	closed_at timestamptz := coalesce(phase_at, closed_day::timestamp at time zone 'America/Chicago');
 	saved uuid;
 begin
 	if partner is null or (phase_at is not null and not exists (
@@ -6160,7 +6178,7 @@ begin
 		source, partner, prior_confirmation) returning id into saved;
 
 	insert into deal_town_history_agent (history_id, party_id, evidence_locators)
-	select saved, a.party_id, a.evidence_locators
+	select saved, a.party_id, array(select distinct locator from unnest(a.evidence_locators) locator order by locator)
 	from jsonb_to_recordset(agents) as a(party_id uuid, evidence_locators text[]);
 	if exists (
 		select from deal_town_history_agent a where a.history_id = saved
@@ -6169,7 +6187,11 @@ begin
 		) and not exists (
 			select from imported_deal_party p
 			where (p.deal_id, p.party_id, p.role) = (wanted_deal, a.party_id, 'listing_agent')
-			and tstzrange(p.started_at, p.ended_at) @> coalesce(phase_at, closed_day::timestamp at time zone 'America/Chicago')
+			and tstzrange(p.started_at, p.ended_at) @> closed_at
+		) and not exists (
+			select from change c where c.table_name = 'deal_party' and c.action = 'delete'
+			and c.record = jsonb_build_object('deal_id', wanted_deal, 'party_id', a.party_id, 'role', 'listing_agent')
+			and (c.old_value ->> 'created_at')::timestamptz <= closed_at and closed_at < c.changed_at
 		)
 	) then
 		raise exception 'Closing evidence must identify a recorded listing agent' using errcode = 'check_violation';
@@ -6403,6 +6425,7 @@ declare
 	acting_job text := coalesce(current_setting('engine.job', true), '');
 begin
 	foreach routine in array array['knowledge_partner()'::regprocedure, 'knowledge_business_day()'::regprocedure,
+		'knowledge_owner_copy()'::regprocedure,
 		'guard_knowledge_revision()'::regprocedure, 'guard_knowledge_child()'::regprocedure,
 		'check_knowledge_revision()'::regprocedure,
 		'decide_knowledge_revision(uuid,integer,text,text,date,date)'::regprocedure,
