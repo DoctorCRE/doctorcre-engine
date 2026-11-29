@@ -16,6 +16,7 @@ const client = id(4);
 const open = id(10);
 const other = id(11);
 const closed = id(12);
+const parked = id(13);
 const date = id(20);
 const otherDate = id(21);
 const closedDate = id(22);
@@ -23,6 +24,7 @@ const done = id(23);
 const automation = id(5);
 const automatedDate = id(24);
 const pastDate = id(25);
+const parkedDate = id(26);
 const supplier = id(43);
 const movers = id(44);
 const lead = id(45);
@@ -56,10 +58,15 @@ before(async () => {
 			('${open}', '${client}', 'Example lease', 'lease', 'research', 'alex', '${alex}', '${alex}'),
 			('${other}', '${client}', 'Example expansion', 'lease', 'research', 'casey', '${casey}', '${casey}'),
 			('${closed}', '${client}', 'Example closed lease', 'lease', 'closed', 'alex', '${alex}', '${alex}');
+		insert into public.deal (id, client_id, name, deal_type, phase, owner, created_by, updated_by,
+			operating_state, parking_reason, parked_at, parked_by) values
+			('${parked}', '${client}', 'Example parked lease', 'lease', 'research', 'alex', '${alex}', '${alex}',
+				'parked', 'client_paused', '2026-01-01', '${alex}');
 		insert into public.critical_date (id, deal_id, kind, due_on, status, source, created_by) values
 			('${date}', '${open}', 'loi_expiry', '2030-01-15', 'open', 'Example offer', '${alex}'),
 			('${otherDate}', '${other}', 'option_window', '2030-02-01', 'open', 'Example option', '${casey}'),
 			('${closedDate}', '${closed}', 'lease_end', '2030-03-01', 'open', 'Example lease', '${alex}'),
+			('${parkedDate}', '${parked}', 'lease_end', '2030-02-02', 'open', 'Example lease', '${alex}'),
 			('${done}', '${open}', 'rent_start', '2030-01-01', 'cleared', 'Example lease', '${alex}'),
 			('${automatedDate}', '${open}', 'due_diligence', '2030-02-10', 'open', 'Example checklist', '${automation}'),
 			('${pastDate}', '${open}', 'lease commencement', '2001-01-05', 'open', 'Example lease', '${alex}');
@@ -101,9 +108,14 @@ before(async () => {
 			('${open}', 'Example lease', 'lease', '${alex}'),
 			('${other}', 'Example expansion', 'lease', '${casey}'),
 			('${closed}', 'Example closed lease', 'lease', '${alex}');
+		select set_config('engine.user_id', '${alex}', true);
+		insert into deal (id, name, kind, owner_user_id, parking_reason)
+			values ('${parked}', 'Example parked lease', 'lease', '${alex}', 'client_paused');
+		select set_config('engine.user_id', '', true);
 		insert into deal_phase_change (deal_id, happened_at, phase)
 			values ('${open}', '2026-01-01', 'research'), ('${other}', '2026-01-01', 'research'),
-			('${closed}', '2026-01-01', 'research'), ('${closed}', '2026-01-02', 'closed');
+			('${closed}', '2026-01-01', 'research'), ('${closed}', '2026-01-02', 'closed'),
+			('${parked}', '2026-01-01', 'research');
 		insert into next_step (id, deal_id, party_id, owner_party_id, what, due_on, hold_until, resolution)
 		values
 			('${id(31)}', '${open}', null, '${alex}', '**Send revised offer**. Before sending, check the suite number.', '2001-01-12', null, null),
@@ -170,7 +182,7 @@ test("the Calendar read requires a session", async () => {
 });
 
 for (const schema of [undefined, "next"]) {
-	test(`both partners see open dates from open deals in the ${schema ?? "old"} schema`, async () => {
+	test(`both partners see open critical dates without parked deals in the ${schema ?? "old"} schema`, async () => {
 		for (const [oldSlug, newSlug] of [
 			["alex", "joe"],
 			["casey", "dell"],

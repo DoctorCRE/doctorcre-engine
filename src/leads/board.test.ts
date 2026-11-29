@@ -3,7 +3,7 @@ import { after, before, describe, test } from "node:test";
 import { sql } from "kysely";
 import { nextTransaction } from "../next-connection.ts";
 import type { Reader } from "../reader.ts";
-import { copyTest } from "../test-copy.ts";
+import { copyTest, readSchema } from "../test-copy.ts";
 import { withRollback } from "../test-rollback.ts";
 import { readLeadBoard, readNextLeadBoard } from "./board.ts";
 
@@ -715,7 +715,7 @@ test("bad timing on any lead, then the first lead past 500 findings or activitie
 		});
 	}));
 
-describe("the new Leads read places a lead in a market by its city or town", () => {
+describe("the new Leads read places a lead in a market", () => {
 	const copy = copyTest();
 	const read = async () => {
 		const answer = await nextTransaction(copy.connectionString, "read", (tx) =>
@@ -732,6 +732,7 @@ describe("the new Leads read places a lead in a market by its city or town", () 
 	// Every market, city and lead name is made up.
 	before(async () => {
 		await copy.setup();
+		await copy.db.query(await readSchema("seed-census-counties.sql"));
 		await copy.db.query(`begin; select set_config('engine.job', 'old_system', true);
 			insert into how_found (slug, label) values ('referral', 'Referral');
 			insert into role (slug, label) values ('lead', 'Lead');
@@ -742,6 +743,8 @@ describe("the new Leads read places a lead in a market by its city or town", () 
 				('${uuid(906)}', 'Example Shore');
 			insert into market_city (market_id, city) values ('${uuid(905)}', 'Sandy Point'),
 				('${uuid(905)}', 'Shell Harbor'), ('${uuid(905)}', 'Dune Example'), ('${uuid(906)}', 'Dune Example');
+			insert into market_county (market_id, county_fips) values ('${uuid(905)}', '01001'),
+				('${uuid(905)}', '01003'), ('${uuid(906)}', '01003');
 			insert into party (id, kind, name, city, how_found) values
 				('${uuid(911)}', 'person', 'Example City Match', 'Example Bay', 'referral'),
 				('${uuid(912)}', 'person', 'Example Case Match', 'example bay', 'referral'),
@@ -751,15 +754,26 @@ describe("the new Leads read places a lead in a market by its city or town", () 
 				('${uuid(916)}', 'person', 'Example Town Match', 'Sandy Point', 'referral'),
 				('${uuid(917)}', 'person', 'Example Town Case', 'shell harbor', 'referral'),
 				('${uuid(918)}', 'person', 'Example Shared Town', 'Dune Example', 'referral');
+			update party set county_fips = '01001' where id in ('${uuid(911)}', '${uuid(913)}');
+			insert into party (id, kind, name, city, county_fips, how_found) values
+				('${uuid(919)}', 'person', 'Example County Match', 'Other Example Town', '01001', 'referral'),
+				('${uuid(920)}', 'person', 'Example County Without City', null, '01001', 'referral'),
+				('${uuid(921)}', 'person', 'Example Shared County', null, '01003', 'referral'),
+				('${uuid(922)}', 'person', 'Example Outside County', null, '01005', 'referral');
 			insert into party_role (party_id, role, stage)
 				select id, 'lead', 'new' from party where name like 'Example %';
 			commit;`);
 	});
 	after(copy.cleanup);
 
-	test("a city naming one market places the lead there and counts it", async () => {
+	test("a city naming one market wins over a different county market", async () => {
 		assert.deepEqual(await marketOf(911), bay);
 		assert.deepEqual(await marketOf(912), bay);
+	});
+
+	test("county places and counts leads when the city matches no market", async () => {
+		assert.deepEqual(await marketOf(919), sandy);
+		assert.deepEqual(await marketOf(920), sandy);
 		assert.deepEqual(
 			(await read()).market_counts.toSorted((a, b) => a.id.localeCompare(b.id)),
 			[
@@ -767,10 +781,15 @@ describe("the new Leads read places a lead in a market by its city or town", () 
 				{ id: uuid(902), name: "Twin Falls Example", count: 0 },
 				{ id: uuid(903), name: "TWIN FALLS EXAMPLE", count: 0 },
 				{ id: uuid(904), name: "Empty Harbor Example", count: 0 },
-				{ ...sandy, count: 2 },
+				{ ...sandy, count: 4 },
 				{ id: uuid(906), name: "Example Shore", count: 0 },
 			],
 		);
+	});
+
+	test("a county shared by markets or outside every market places no lead", async () => {
+		assert.equal(await marketOf(921), null);
+		assert.equal(await marketOf(922), null);
 	});
 
 	test("a town listed in a market places the lead there", async () => {
@@ -782,7 +801,7 @@ describe("the new Leads read places a lead in a market by its city or town", () 
 		assert.equal(await marketOf(918), null);
 	});
 
-	test("a city naming more than one market places the lead nowhere", async () => {
+	test("a city naming more than one market stays ambiguous with a county", async () => {
 		assert.equal(await marketOf(913), null);
 	});
 

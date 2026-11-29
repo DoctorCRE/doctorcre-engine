@@ -1,90 +1,180 @@
+import assert from "node:assert/strict";
 import { setTimeout as delay } from "node:timers/promises";
+import { isDeepStrictEqual } from "node:util";
 
 const api = "https://api.github.com/repos/DoctorCRE/doctorcre-engine";
+const deployRuns =
+	"actions/workflows/deploy.yml/runs?branch=main&event=push&per_page=100";
 const shaPattern = /^[a-f0-9]{40}$/u;
 
-type DeployRun = {
-	head_sha: string;
-	status: string;
-	conclusion: string | null;
-	created_at: string;
-	run_started_at: string | null;
-};
+type Get = (path: string, accept?: string) => Promise<Response>;
 
-function isRun(run: unknown): run is DeployRun {
-	return (
-		typeof run === "object" &&
-		run !== null &&
-		"head_sha" in run &&
-		typeof run.head_sha === "string" &&
-		shaPattern.test(run.head_sha) &&
-		"status" in run &&
-		typeof run.status === "string" &&
-		"conclusion" in run &&
-		(typeof run.conclusion === "string" || run.conclusion === null) &&
-		"created_at" in run &&
-		typeof run.created_at === "string" &&
-		"run_started_at" in run &&
-		(typeof run.run_started_at === "string" || run.run_started_at === null)
+function isSha(value: unknown): value is string {
+	return typeof value === "string" && shaPattern.test(value);
+}
+
+function isObject(value: unknown): value is Record<string, unknown> {
+	return value !== null && typeof value === "object" && !Array.isArray(value);
+}
+
+function object(value: unknown): Record<string, unknown> {
+	assert(isObject(value), "Expected a JSON object");
+	return value;
+}
+
+function array(value: unknown): unknown[] {
+	assert(Array.isArray(value), "Expected a JSON array");
+	return value;
+}
+
+function readComparison(value: unknown) {
+	const { status, ahead_by, commits } = object(value);
+	assert(
+		status === "ahead" ||
+			status === "identical" ||
+			status === "behind" ||
+			status === "diverged",
+		"Invalid GitHub comparison status",
+	);
+	return { status, ahead_by, commits };
+}
+
+function readMigrations(text: string) {
+	// Keep quoted strings intact while removing JSONC comments and trailing commas.
+	const withoutComments = text.replace(
+		/("(?:\\[\s\S]|[^"\\])*")|\/\*[\s\S]*?\*\/|\/\/[^\r\n]*/gu,
+		(_, string) => string ?? " ",
+	);
+	const json = withoutComments.replace(
+		/("(?:\\[\s\S]|[^"\\])*")|(?<=[^ \t\r\n,[{:])[ \t\r\n]*,(?=[ \t\r\n]*[}\]])/gu,
+		(_, string) => string ?? "",
+	);
+	const config = object(
+		JSON.parse(json, (key, value: unknown) => {
+			// Wrangler's JSONC parser can read migration fields through this key.
+			assert(key !== "__proto__", "Ambiguous __proto__ key in Wrangler config");
+			return value;
+		}),
+	);
+	const env = config.env == null ? {} : object(config.env);
+	const staging = env.staging == null ? {} : object(env.staging);
+	const production = array(config.migrations ?? []);
+	return [production, array(staging.migrations ?? production)];
+}
+
+function printForwardOnly() {
+	console.error(
+		"Recovery is forward only: do not revert; turn the live channel setting off and fix forward.",
 	);
 }
 
 async function readRuns(response: Response) {
-	if (!response.ok)
-		throw new Error(`GitHub deploy runs returned HTTP ${response.status}`);
-	const body: unknown = await response.json();
-	const runs =
-		typeof body === "object" && body !== null && "workflow_runs" in body
-			? body.workflow_runs
-			: undefined;
-	if (!Array.isArray(runs) || !runs.every(isRun))
-		throw new Error("GitHub returned an invalid deploy run list");
-	// GitHub lists runs by creation time, including runs restarted later.
-	return runs.sort((left, right) =>
-		(right.run_started_at ?? right.created_at).localeCompare(
-			left.run_started_at ?? left.created_at,
-		),
-	);
+	return array(object(await response.json()).workflow_runs).map((value) => {
+		const { head_sha, status, conclusion, created_at, run_started_at } =
+			object(value);
+		assert(
+			isSha(head_sha) &&
+				typeof status === "string" &&
+				(conclusion === null || typeof conclusion === "string") &&
+				typeof created_at === "string" &&
+				(run_started_at === null || typeof run_started_at === "string"),
+			"Invalid GitHub deploy run",
+		);
+		return { head_sha, status, conclusion, created_at, run_started_at };
+	});
+}
+
+async function lastSuccessfulHead(get: Get) {
+	let latest: Awaited<ReturnType<typeof readRuns>>[number] | undefined;
+	for (let page = 1; ; page++) {
+		const response = await get(`${deployRuns}&status=success&page=${page}`);
+		for (const run of await readRuns(response)) {
+			if (
+				!latest ||
+				(run.run_started_at ?? "") >= (latest.run_started_at ?? "")
+			)
+				latest = run;
+		}
+		if (!response.headers.get("link")?.includes('rel="next"')) break;
+	}
+	if (!latest) throw new Error("No successful deploy config found");
+	return latest.head_sha;
+}
+
+async function hasMigration(get: Get, target: string) {
+	const base = await lastSuccessfulHead(get);
+	const comparison = await get(`compare/${base}...${target}`);
+	const range = readComparison(await comparison.json());
+	const commits = array(range.commits).map((commit) => {
+		const { sha } = object(commit);
+		assert(isSha(sha), "Invalid GitHub comparison commit");
+		return sha;
+	});
+	if (
+		range.status !== "ahead" ||
+		range.ahead_by !== commits.length ||
+		commits.at(-1) !== target
+	)
+		throw new Error(
+			"Could not verify the commit range since the last successful deploy",
+		);
+
+	const migrations = async (commit: string) => {
+		const response = await get(
+			`contents/wrangler.jsonc?ref=${commit}`,
+			"application/vnd.github.raw+json",
+		);
+		return readMigrations(await response.text());
+	};
+	const baseline = await migrations(base);
+	for (const sha of commits.toReversed()) {
+		if (!isDeepStrictEqual(baseline, await migrations(sha))) return true;
+	}
+	return false;
 }
 
 async function check(commit: string, waitSeconds: number) {
 	const deadline = performance.now() + waitSeconds * 1_000;
 	let requestDeadline = deadline;
 	const compared = new Map<string, boolean>();
-	const get = (path: string) => {
+	const get: Get = async (path, accept) => {
 		const budget =
 			waitSeconds === 0
 				? 5_000
 				: Math.ceil(Math.min(5_000, requestDeadline - performance.now()));
 		if (budget < 1) throw new Error("Deploy confirmation timed out");
-		return fetch(`${api}/${path}`, { signal: AbortSignal.timeout(budget) });
+		const response = await fetch(`${api}/${path}`, {
+			headers: { Accept: accept ?? "application/vnd.github+json" },
+			signal: AbortSignal.timeout(budget),
+		});
+		if (!response.ok)
+			throw new Error(`GitHub ${path} returned HTTP ${response.status}`);
+		return response;
 	};
 	const includesCommit = async (head: string) => {
 		if (commit === head) return true;
 		const cached = compared.get(head);
 		if (cached !== undefined) return cached;
 		const response = await get(`compare/${commit}...${head}`);
-		if (!response.ok)
-			throw new Error(`GitHub compare returned HTTP ${response.status}`);
-		const body: unknown = await response.json();
-		const status =
-			typeof body === "object" && body !== null && "status" in body
-				? body.status
-				: undefined;
+		const { status } = readComparison(await response.json());
 		const contains = status === "ahead" || status === "identical";
-		if (!contains && status !== "behind" && status !== "diverged")
-			throw new Error("GitHub returned an unknown compare status");
 		compared.set(head, contains);
 		return contains;
 	};
+	const confirm = (head: string) => {
+		console.log(`Deploy and live health check passed for ${head}`);
+		return 0;
+	};
+
 	for (;;) {
 		const finalSample = performance.now() >= deadline;
 		// Leave one second of the wrapper's grace period for the process to exit.
 		if (finalSample) requestDeadline = deadline + 4_000;
 		try {
-			const runs = await readRuns(
-				await get(
-					"actions/workflows/deploy.yml/runs?branch=main&event=push&per_page=100",
+			const runs = await readRuns(await get(deployRuns));
+			runs.sort((left, right) =>
+				(right.run_started_at ?? right.created_at).localeCompare(
+					left.run_started_at ?? left.created_at,
 				),
 			);
 			const completed = runs.findIndex((run) => run.status === "completed");
@@ -92,32 +182,39 @@ async function check(commit: string, waitSeconds: number) {
 			if (
 				deployed?.conclusion === "success" &&
 				(await includesCommit(deployed.head_sha))
-			) {
-				console.log(
-					`Deploy and live health check passed for ${deployed.head_sha}`,
-				);
-				return 0;
-			}
+			)
+				return confirm(deployed.head_sha);
+			let failed = false;
 			if (
 				(deployed?.conclusion === "failure" ||
 					deployed?.conclusion === "timed_out") &&
 				(await includesCommit(deployed.head_sha))
 			) {
+				const targetDeploy = runs.find(
+					(run) => run.head_sha === commit && run.status === "completed",
+				);
+				if (targetDeploy?.conclusion === "success") return confirm(commit);
 				const newer = runs.slice(0, completed);
-				const pending =
-					newer.some((run) => run.head_sha === commit) ||
-					(
+				failed =
+					!newer.some((run) => run.head_sha === commit) &&
+					!(
 						await Promise.all(newer.map((run) => includesCommit(run.head_sha)))
 					).some(Boolean);
-				if (!pending) {
+			}
+			if (failed || finalSample) {
+				if (failed)
 					console.error(
-						`Latest deploy for ${deployed.head_sha} concluded ${deployed.conclusion}`,
+						`Latest deploy for ${deployed?.head_sha} concluded ${deployed?.conclusion}`,
 					);
-					return 1;
+				if (await hasMigration(get, commit)) {
+					printForwardOnly();
+					return 3;
 				}
+				if (failed) return 1;
 			}
 		} catch (error) {
 			console.error(error instanceof Error ? error.message : error);
+			if (finalSample) printForwardOnly();
 		}
 		if (finalSample) break;
 		const remaining = deadline - performance.now();
@@ -128,23 +225,14 @@ async function check(commit: string, waitSeconds: number) {
 }
 
 const [, , commit, wait] = process.argv;
-let verdict = 3;
 if (
-	!commit ||
-	!shaPattern.test(commit) ||
+	!isSha(commit) ||
 	!wait ||
 	!/^\d+$/u.test(wait) ||
 	!Number.isSafeInteger(Number(wait))
 ) {
 	console.error("Expected a full commit SHA and a wait in seconds");
-	verdict = 3;
-} else {
-	try {
-		verdict = await check(commit, Number(wait));
-	} catch (error) {
-		console.error(error instanceof Error ? error.message : error);
-		verdict = 3;
-	}
+	printForwardOnly();
+	process.exit(3);
 }
-
-process.exit(verdict);
+process.exit(await check(commit, Number(wait)));

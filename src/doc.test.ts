@@ -468,39 +468,50 @@ test("backup skips a filing job that the Mac is committing as failed", async (t)
 		reply({ facts: [] }),
 	);
 
-	await db.query("begin");
-	const pending: Promise<unknown>[] = [];
-	try {
-		await db.query("select pg_advisory_xact_lock(hashtextextended($1, 0))", [
-			`email ${job.activity}@example.test`,
-		]);
-		const completion = docLinkOwnerTransaction(
-			connectionString,
-			owner,
-			async (tx) => {
-				// Keep the lease valid only inside the Mac's transaction to model expiry without a timer.
-				await tx
-					.updateTable("doc_judgment_job")
-					.set({ claim_until: "infinity" })
-					.where("id", "=", job.id)
-					.execute();
-				assert.equal(
-					await finishDocJudgment(tx, owner, claim_id, { kind: "failed" }),
-					204,
-				);
-			},
-		);
-		pending.push(completion);
-		void completion.catch(() => {});
-		const macPid = await waitForBlockedTransaction(db, undefined, "advisory");
-		const dispatch = tick();
-		pending.push(dispatch);
-		void dispatch.catch(() => {});
-		await waitForBlockedTransaction(db, macPid);
-	} finally {
-		await db.query("rollback");
-		await Promise.all(pending);
-	}
+	const completeOnMac = () =>
+		docLinkOwnerTransaction(connectionString, owner, async (tx) => {
+			// Keep the lease valid only inside the Mac's transaction to model expiry without a timer.
+			await tx
+				.updateTable("doc_judgment_job")
+				.set({ claim_until: "infinity" })
+				.where("id", "=", job.id)
+				.execute();
+			assert.equal(
+				await finishDocJudgment(tx, owner, claim_id, { kind: "failed" }),
+				204,
+			);
+		});
+	let macCompleted = false;
+	const acquireConnection = PostgresDriver.prototype.acquireConnection;
+	t.mock.method(
+		PostgresDriver.prototype,
+		"acquireConnection",
+		async function (this: PostgresDriver) {
+			const connection = await acquireConnection.call(this);
+			const executeQuery = connection.executeQuery.bind(connection);
+			t.mock.method(
+				connection,
+				"executeQuery",
+				async <Row>(query: CompiledQuery) => {
+					if (
+						query.sql.endsWith(" for no key update") &&
+						query.parameters.includes(job.id)
+					) {
+						// Commit after candidate selection so backup must recheck the stale claim.
+						await completeOnMac();
+						macCompleted = true;
+					}
+					return executeQuery<Row>(query);
+				},
+			);
+			return connection;
+		},
+	);
+	await tick();
+	assert.ok(
+		macCompleted,
+		"Backup selected the expired claim before Mac completion",
+	);
 	const { rows } = await db.query<{ state: string }>(
 		"select state from doc_judgment_job where id = $1",
 		[job.id],

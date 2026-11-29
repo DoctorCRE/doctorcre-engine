@@ -6,7 +6,11 @@ import { stampNextSave } from "../next-save.ts";
 import { readSnapshot } from "../reader.ts";
 import { copyTest, readSchema } from "../test-copy.ts";
 import { readBoard, type Scope } from "./board.ts";
-import { readNextBoard, readNextBoardDeals } from "./next-board.ts";
+import {
+	readLocalBoardHeadlineRows,
+	readNextBoard,
+	readNextBoardDeals,
+} from "./next-board.ts";
 import { readNextDealDetail } from "./next-detail.ts";
 
 const id = (n: number) =>
@@ -649,6 +653,50 @@ test("a deal with no step of its own shows its client's step, check-ins named, w
 				"a deal with no shown step has no next step",
 			);
 			assert.ok(board.deals.every((deal) => !("client_actions" in deal)));
+			throw rollback;
+		}),
+		rollback,
+	);
+});
+
+test("a parked sibling leaves the sole open deal's client step visible on the List and counted by the missing-step shortcut", async () => {
+	const rollback = new Error("roll back example parked sibling");
+	await assert.rejects(
+		nextTransaction(connectionString, "save", async (tx) => {
+			await stampNextSave(tx, { user: "partner_one" });
+			const input = { partner: "partner_one" };
+			const before = await readNextBoard(tx, input);
+			const client = before.deals.find((deal) => deal.id === id(34))?.client_id;
+			assert.ok(client);
+			await sql`insert into deal_phase_change (deal_id, happened_at, phase)
+				values (${id(34)}, '2025-01-07', 'negotiation')`.execute(tx);
+			await sql`insert into deal (id, name, owner_user_id, parking_reason)
+				values (${id(530)}, 'Example parked sibling', ${id(1)}, 'client_paused')`.execute(
+				tx,
+			);
+			await sql`insert into deal_party (deal_id, party_id, role)
+				values (${id(530)}, ${client}, 'client')`.execute(tx);
+			const missingBefore = await readLocalBoardHeadlineRows(
+				tx,
+				"no-next-step",
+			);
+			await sql`insert into next_step (id, party_id, owner_party_id, what)
+				values (${id(531)}, ${client}, ${id(1)}, 'Example confirm the plans')`.execute(
+				tx,
+			);
+
+			const { deals } = await readNextBoard(tx, input);
+			const active = deals.find((deal) => deal.id === id(34));
+			const parked = deals.find((deal) => deal.id === id(530));
+			assert.equal(active?.open_actions[0]?.id, id(531));
+			assert.equal(active?.open_actions[0]?.client_step, true);
+			assert.equal(active?.next_step_required, false);
+			assert.deepEqual(parked?.open_actions, []);
+			const missingAfter = await readLocalBoardHeadlineRows(tx, "no-next-step");
+			assert.equal(
+				missingAfter.filter((deal) => deal.open).length,
+				missingBefore.filter((deal) => deal.open).length - 1,
+			);
 			throw rollback;
 		}),
 		rollback,
