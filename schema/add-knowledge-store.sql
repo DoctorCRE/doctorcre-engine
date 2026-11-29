@@ -1430,17 +1430,28 @@ create constraint trigger deal_plan_date_workflow_todo after insert or update on
 create or replace function write_deal_plan_date(for_deal uuid, plan_todo text, end_on date) returns void
 language plpgsql security definer as $$
 declare
-	active boolean;
+	selected_plan jsonb;
 begin
 	perform from deal where id = for_deal for update;
-	active := (workflow_plan_for_deal(for_deal) ->> 'state') is not distinct from 'current';
+	selected_plan := workflow_plan_for_deal(for_deal);
 	if plan_todo is null then
-		update deal_plan_date as d set target_on = null
-		where deal_id = for_deal and target_on is not null and (not active or exists (
-			select from workflow_steps_for_deal(for_deal) s where s.todo_key = d.todo));
+		update deal_plan_date set target_on = null
+		where deal_id = for_deal and target_on is not null and todo in (
+			select step ->> 'todo_key' from jsonb_array_elements(selected_plan -> 'steps') step
+			union all
+			select b.todo_key from deal d cross join workflow_baseline() b
+			cross join lateral (select case
+				when d.reason = 'renewal' then 'renewal'
+				when coalesce(d.kind, d.reason) in ('lease', 'start_up', 'relocation', 'expansion', 'additional_office') then 'lease'
+				when d.kind in ('purchase', 'land') then d.kind
+				else 'fallback' end as template) legacy
+			where d.id = for_deal and coalesce(selected_plan ->> 'state', 'approval_pending') = 'approval_pending'
+				and (case legacy.template when 'land' then 'purchase' else legacy.template end = any(b.templates)
+					or (legacy.template = 'land' and b.todo_key in ('feasibility', 'entitlements')))
+		);
 	else
-		if active and not exists (
-			select from workflow_steps_for_deal(for_deal) s where s.todo_key = plan_todo
+		if selected_plan ->> 'state' = 'current' and not exists (
+			select from jsonb_array_elements(selected_plan -> 'steps') step where step ->> 'todo_key' = plan_todo
 		) then
 			raise exception 'A plan date belongs to a to-do in the current approved workflow'
 				using errcode = 'check_violation', constraint = 'deal_plan_date_workflow_todo';

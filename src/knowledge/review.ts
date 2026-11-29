@@ -348,6 +348,10 @@ export const knowledgeReview = new Hono<DatabaseEnv & NextSaveEnv>()
 		if (invalid) return refuse(c, invalid);
 		return answerNextRead(c, "read-knowledge", async (db) => {
 			const revision = await reviewRows(db)
+				.select(
+					sql<number>`(select max(latest.version) from knowledge_revision latest
+					where latest.item_id = r.item_id)`.as("latest_version"),
+				)
 				.where("r.item_id", "=", key.item_id)
 				.where("r.version", "=", key.version)
 				.executeTakeFirst();

@@ -664,6 +664,7 @@ test("approved workflow and stable progress drive Overview, Plan, Timeline and s
 	const comparison = randomUUID();
 	const unknown = randomUUID();
 	const stagedPurchase = randomUUID();
+	const stagedReset = randomUUID();
 	const property = randomUUID();
 	const oldLease = randomUUID();
 	const newLease = randomUUID();
@@ -694,12 +695,14 @@ test("approved workflow and stable progress drive Overview, Plan, Timeline and s
 			('${deal}', 'Example Lease', 'lease', '${joe}'),
 			('${comparison}', 'Example Comparison', 'lease', '${joe}'),
 			('${unknown}', 'Example Unknown', 'build_to_suit', '${joe}'),
-			('${stagedPurchase}', 'Example Staged Purchase', 'purchase', '${joe}');
+			('${stagedPurchase}', 'Example Staged Purchase', 'purchase', '${joe}'),
+			('${stagedReset}', 'Example Staged Reset', 'lease', '${joe}');
 		insert into deal_party (deal_id, party_id, role)
 			select id, '${client}', 'client' from deal;
 		insert into deal_phase_change (deal_id, phase, happened_at) values
 			('${deal}', 'research', now()), ('${comparison}', 'pending', now()),
-			('${unknown}', 'pending', now()), ('${stagedPurchase}', 'research', now());
+			('${unknown}', 'pending', now()), ('${stagedPurchase}', 'research', now()),
+			('${stagedReset}', 'research', now());
 		insert into deal_property values ('${deal}', '${property}');
 		insert into lease (id, party_id, property_id, deal_id) values
 			('${oldLease}', '${client}', '${property}', null), ('${newLease}', '${client}', '${property}', '${deal}');
@@ -767,6 +770,57 @@ test("approved workflow and stable progress drive Overview, Plan, Timeline and s
 	);
 	await db.query(await readSchema("enforce-workflow-proposal-key.sql"));
 	assert.equal((await detail()).checklist.workflow?.state, "current");
+	await t.test(
+		"Reset keeps a lease date hidden by the pending purchase workflow",
+		async () => {
+			const switchKind = (kind: "lease" | "purchase") =>
+				db.query("update deal set kind = $2 where id = $1", [
+					stagedReset,
+					kind,
+				]);
+			const saveDate = async (fields: Record<string, string>) => {
+				const [status, body] = await save(
+					partner,
+					`deals/${stagedReset}/plan-dates`,
+					{
+						...fields,
+						base_version: (await detail(stagedReset)).plan.base_version,
+						idempotency_key: randomUUID(),
+					},
+				);
+				assert.equal(status, 200, JSON.stringify(body));
+			};
+			assert.equal(
+				(await detail(stagedReset)).checklist.workflow?.state,
+				"current",
+			);
+			await saveDate({ todo: "move_in", target_on: "2090-02-01" });
+			await switchKind("purchase");
+			assert.equal(
+				(await detail(stagedReset)).checklist.workflow?.state,
+				"approval_pending",
+			);
+			await saveDate({
+				todo: "purchase_lease_analysis",
+				target_on: "2090-03-01",
+			});
+			assert.deepEqual((await detail(stagedReset)).plan.own_dates, {
+				purchase_lease_analysis: "2090-03-01",
+			});
+			await saveDate({});
+			assert.deepEqual((await detail(stagedReset)).plan.own_dates, {});
+			await switchKind("lease");
+			assert.deepEqual((await detail(stagedReset)).plan.own_dates, {
+				move_in: "2090-02-01",
+			});
+			const { rows: history } = await db.query(
+				`select new_value->>'target_on' as target from change where table_name = 'deal_plan_date'
+			and record = jsonb_build_object('deal_id', $1::uuid, 'todo', 'move_in')`,
+				[stagedReset],
+			);
+			assert.deepEqual(history, [{ target: "2090-02-01" }]);
+		},
+	);
 	const unapprovedPurchase = await detail(stagedPurchase);
 	assert.equal(
 		unapprovedPurchase.checklist.workflow?.state,

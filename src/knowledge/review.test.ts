@@ -87,7 +87,9 @@ const staleRead = listing.extend({
 		}),
 	),
 });
-const detailRead = z.object({ revision });
+const detailRead = z.object({
+	revision: revision.extend({ latest_version: z.number().int() }),
+});
 const replayRead = z.object({ replayed: z.literal(true) });
 const vendorRead = z.object({
 	record: z.object({
@@ -248,7 +250,7 @@ test("a partner filters pending lender terms, opens their named program and sour
 		}),
 	);
 	const live = await read(detailRead, await request(path));
-	assert.deepEqual(live, approved);
+	assert.deepEqual(live.revision, { ...approved.revision, latest_version: 3 });
 	const card = await read(
 		vendorRead,
 		await request(`vendors/${vendor}?contract=vendor-directory.v2`, "dell"),
@@ -712,6 +714,8 @@ test("either partner edits a shared draft into a new revision and stale drafts c
 	assert.deepEqual(saved, { item_id: created.item_id, version: 2 });
 	const first = await read(detailRead, await request(`${path}/1`, "dell"));
 	const second = await read(detailRead, await request(`${path}/2`, "joe"));
+	assert.equal(first.revision.latest_version, 2);
+	assert.equal(second.revision.latest_version, 2);
 	assert.equal(first.revision.notes, "Example original text");
 	assert.equal(first.revision.changed_by, "joe");
 	assert.equal(second.revision.notes, "Example edited text");
@@ -829,4 +833,22 @@ test("a full replacement refuses hidden source rows and accepts the same revisio
 		}),
 		201,
 	);
+	await answer(
+		await request(`${path}/2/decision`, "joe", {
+			idempotency_key: randomUUID(),
+			decision: "submit",
+		}),
+	);
+	const today = await businessDay();
+	await answer(
+		await request(`${path}/2/decision`, "joe", {
+			idempotency_key: randomUUID(),
+			decision: "approve",
+			effective_on: today,
+			last_checked_on: today,
+		}),
+	);
+	const earlier = await read(detailRead, await request(`${path}/1`, "dell"));
+	assert.equal(earlier.revision.latest_version, 2);
+	await answer(await request(`${path}/2`, "dell"), 404);
 });
