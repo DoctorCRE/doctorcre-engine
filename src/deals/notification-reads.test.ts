@@ -225,6 +225,14 @@ for (const startingPhase of [null, "research"]) {
 			...laterMoves,
 		]);
 		assert.deepEqual(await phaseMoves(secondMoveAt), laterMoves);
+
+		await db.query(
+			`update change set changed_at = case when changed_at = $2 then $3 else $2 end
+			where table_name = 'deal_phase_change' and record ->> 'deal_id' = $1
+			and changed_at in ($2, $3)`,
+			[watchedDeal, secondMoveAt, savedAt[2]],
+		);
+		assert.deepEqual(await phaseMoves(secondMoveAt), laterMoves.toReversed());
 	});
 }
 
