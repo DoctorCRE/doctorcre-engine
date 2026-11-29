@@ -106,10 +106,10 @@ after(cleanup);
 
 type Change = Record<string, unknown>;
 
-async function page(caller: typeof joe, before?: string) {
+async function page(caller: typeof joe, before?: string, read = request) {
 	const query =
 		before === undefined ? "" : `?before=${encodeURIComponent(before)}`;
-	const response = await request(caller, `updates/changes${query}`, {
+	const response = await read(caller, `updates/changes${query}`, {
 		method: "GET",
 	});
 	assert.equal(response.status, 200);
@@ -217,4 +217,77 @@ test("A malformed cursor is refused", async () => {
 		method: "GET",
 	});
 	assert.equal(response.status, 400);
+});
+
+test("Who did what follows recorded time across pages when engine IDs disagree", async (t) => {
+	const feed = doorTest();
+	await feed.setup();
+	t.after(async () => {
+		await feed.db.query("rollback");
+		await feed.cleanup();
+	});
+	const lowerImportId = "00000000-0000-4000-8000-000000001001";
+	const higherImportId = "00000000-0000-4000-8000-000000001002";
+	const newestImport = "00000000-0000-4000-8000-000000001003";
+	const boundary = "2001-01-05T15:00:00.123456Z";
+	// The first older engine rows are one microsecond behind the boundary.
+	await feed.db.query(`begin;
+		select set_config('engine.job', 'old_system', true);
+		insert into party (id, kind, name) values ('${alex}', 'person', 'Alex Example');
+		insert into app_user (id, slug) values ('${alex}', '${joe.user}');
+		insert into deal (id, name, owner_user_id) values ('${deal}', 'Example Dental', '${alex}');
+		set constraints all immediate;
+		alter table change disable trigger stamp_change;
+		insert into change (id, table_name, record, action, old_value, new_value, changed_by_user_id, changed_at)
+		overriding system value
+		select id, 'deal', '{"id":"${deal}"}', 'update', jsonb_build_object('closed_value', id - 1),
+			jsonb_build_object('closed_value', id), '${alex}', case
+				when id = 1001 then '2001-01-05T15:00:03Z'::timestamptz
+				when id <= 1047 then '2001-01-05T15:00:01Z'::timestamptz
+				when id <= 1050 then '${boundary}'::timestamptz
+				else '2001-01-05T15:00:00.123455Z'::timestamptz
+			end
+		from generate_series(1001, 1055) id;
+		alter table change enable trigger stamp_change;
+		alter table imported_change disable trigger stamp_imported_change;
+		insert into imported_change (id, table_name, record, old_value_absent, new_value_absent, field, source_event, changed_by_user_id, changed_at)
+		select id, 'deal', '{"id":"${deal}"}', false, false, 'closed_value',
+			jsonb_build_object('id', id, 'verb', 'update-deal', 'cause', 'human_stated', 'actor_id', 'example'),
+			'${alex}', changed_at
+		from (values
+			('${lowerImportId}'::uuid, '${boundary}'::timestamptz),
+			('${higherImportId}'::uuid, '${boundary}'::timestamptz),
+			('${newestImport}'::uuid, '2001-01-05T15:00:02Z'::timestamptz)) v(id, changed_at);
+		alter table imported_change enable trigger stamp_imported_change;
+		commit;`);
+
+	const first = await page(joe, undefined, feed.request);
+	assert.ok(first.next);
+	const second = await page(joe, first.next, feed.request);
+	const firstIds = [
+		"change:1001",
+		`imported:${newestImport}`,
+		...Array.from({ length: 46 }, (_, index) => `change:${1047 - index}`),
+		"change:1050",
+		"change:1049",
+	];
+	const secondIds = [
+		"change:1048",
+		`imported:${higherImportId}`,
+		`imported:${lowerImportId}`,
+		"change:1055",
+		"change:1054",
+		"change:1053",
+		"change:1052",
+		"change:1051",
+	];
+	assert.deepEqual(
+		first.changes.map((change) => change.id),
+		firstIds,
+	);
+	assert.deepEqual(
+		second.changes.map((change) => change.id),
+		secondIds,
+	);
+	assert.equal(second.next, null);
 });
