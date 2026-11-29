@@ -45,7 +45,7 @@
 | [next.calendar_agenda](next.calendar_agenda.md)                                             | 7       |         | BASE TABLE |
 | [next.calendar_review_dismissal](next.calendar_review_dismissal.md)                         | 7       |         | BASE TABLE |
 | [next.candidate](next.candidate.md)                                                         | 17      |         | BASE TABLE |
-| [next.change](next.change.md)                                                               | 12      |         | BASE TABLE |
+| [next.change](next.change.md)                                                               | 13      |         | BASE TABLE |
 | [next.claim_type](next.claim_type.md)                                                       | 6       |         | BASE TABLE |
 | [next.client](next.client.md)                                                               | 10      |         | BASE TABLE |
 | [next.client_brand](next.client_brand.md)                                                   | 11      |         | BASE TABLE |

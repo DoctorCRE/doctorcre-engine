@@ -79,7 +79,13 @@ async function coverageGaps(
 	catalog?: Catalog,
 	releaseKey: string | null = null,
 ) {
-	const objects = catalog ?? (await readOntologyCatalog(db));
+	// The historical publication predates the knowledge store's deal history index.
+	const objects =
+		catalog ??
+		(await readOntologyCatalog(db)).filter(
+			({ object, name }) =>
+				object !== "next.change" || name !== "deal_party_deal_id",
+		);
 	const { rows: bindings } = await db.query<Catalog[number]>(
 		`
 		with members as (

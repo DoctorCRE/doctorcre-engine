@@ -3112,7 +3112,7 @@ test("a person with no links returns every empty list; a missing id returns null
 			history: unstamped(
 				(
 					await db.query(
-						"select to_jsonb(c) as entry from change c where table_name = 'party' and record = jsonb_build_object('id', $1::uuid)",
+						"select to_jsonb(c) - 'deal_party_deal_id' as entry from change c where table_name = 'party' and record = jsonb_build_object('id', $1::uuid)",
 						[SUBJECT],
 					)
 				).rows.map((row) => row.entry),
@@ -3143,7 +3143,7 @@ test("party history keeps complete native and imported rows in time and id order
 						`insert into change
 				(id, table_name, record, action, old_value, new_value, changed_by_job, changed_at)
 				overriding system value values ($1, 'party', $2, 'update', '{"name":"Example Before"}',
-				'{"name":"Example After"}', 'old_system', $3) returning to_jsonb(change) as entry`,
+				'{"name":"Example After"}', 'old_system', $3) returning to_jsonb(change) - 'deal_party_deal_id' as entry`,
 						[n, { id: SUBJECT }, `2026-01-0${day}T00:00:00Z`],
 					)
 				).rows[0].entry,
@@ -3202,7 +3202,7 @@ test("party history follows every merged duplicate, including an earlier merge, 
 			select merge_party('${id(9411)}', '${id(9410)}');
 			select merge_party('${id(9410)}', '${SUBJECT}')`);
 		const expected = (
-			await db.query(`select to_jsonb(c) as entry from change c where table_name = 'party'
+			await db.query(`select to_jsonb(c) - 'deal_party_deal_id' as entry from change c where table_name = 'party'
 			and record in ('{"id":"${SUBJECT}"}', '{"id":"${id(9410)}"}', '{"id":"${id(9411)}"}')
 			order by id`)
 		).rows.map((row) => row.entry);
@@ -4403,7 +4403,7 @@ test("a deal's history keeps complete native and imported rows in time and id or
 				await db.query(
 					`insert into change (id, table_name, record, action, old_value, changed_by_job, changed_at)
 					overriding system value values ($1, $2, $3, 'delete', '{"example":true}', 'old_system', $4)
-					returning to_jsonb(change) as entry`,
+					returning to_jsonb(change) - 'deal_party_deal_id' as entry`,
 					[n, table, record, `2026-01-0${day}T00:00:00Z`],
 				)
 			).rows[0].entry;
@@ -4503,15 +4503,26 @@ test("a native owner handoff and a native removal show in the deal's history", (
 
 test("a deal's people history lookup uses its own index", () =>
 	rolledBack(async () => {
-		await db.query("set local enable_seqscan = off");
-		const { rows } = await db.query(
-			`explain select * from change
-			where table_name = 'deal_party' and (record ->> 'deal_id')::uuid = $1`,
+		// Give the planner enough changes on other deals to make the deal ID selective.
+		await db.query(`set local role none;
+			insert into change (id, table_name, record, action) overriding system value
+			select -n, 'deal_party', jsonb_build_object('deal_id', md5(n::text)::uuid), 'delete'
+			from generate_series(1, 5000) n;
+			analyze change;
+			set local role engine`);
+		assert.equal(
+			(await db.query("select row_security_active('next.change') as active"))
+				.rows[0].active,
+			true,
+		);
+		const { rows } = await db.query<{ "QUERY PLAN": string }>(
+			`explain (costs off) select * from change
+			where table_name = 'deal_party' and deal_party_deal_id = $1`,
 			[DEAL],
 		);
 		assert.match(
 			rows.map((row) => row["QUERY PLAN"]).join("\n"),
-			/change_deal_party/,
+			/\bchange_deal_party\b.*\n\s+Index Cond:.*deal_id/,
 		);
 	}));
 

@@ -3734,7 +3734,6 @@ create table change (
 );
 
 create index change_record on change (table_name, record);
-create index change_deal_party on change (((record ->> 'deal_id')::uuid)) where table_name = 'deal_party';
 
 alter table invoice_email add foreign key (payment_change_id) references change;
 create index change_payment_invoice_date on change (record, id desc)
@@ -4072,6 +4071,11 @@ create table save_receipt (
 	answer jsonb not null check (jsonb_typeof(answer) = 'object')
 );
 
+-- The stored UUID lets the deal history lookup use the index with row security active.
+alter table change add column deal_party_deal_id uuid generated always as
+	(case when table_name = 'deal_party' then (record ->> 'deal_id')::uuid end) stored;
+create index change_deal_party on change (deal_party_deal_id) where table_name = 'deal_party';
+
 create function everything_about_deal(wanted uuid) returns jsonb
 language sql stable
 begin atomic
@@ -4140,10 +4144,10 @@ begin atomic
 			where o.deal_id = d.id
 		),
 		'history', (
-			select coalesce(jsonb_agg(to_jsonb(c) order by c.changed_at, c.id), '[]')
+			select coalesce(jsonb_agg(to_jsonb(c) - 'deal_party_deal_id' order by c.changed_at, c.id), '[]')
 			from change c
 			where c.table_name = 'deal' and c.record = jsonb_build_object('id', d.id)
-				or c.table_name = 'deal_party' and (c.record ->> 'deal_id')::uuid = d.id
+				or c.table_name = 'deal_party' and c.deal_party_deal_id = d.id
 		),
 		'imported_deal_history', coalesce((select events from deal_imported_history h where h.deal_id = d.id), '[]'),
 		'imported_history', (
@@ -4170,7 +4174,7 @@ begin atomic
 	select jsonb_build_object(
 		'party', to_jsonb(p),
 		'history', (
-			select coalesce(jsonb_agg(to_jsonb(c) order by c.changed_at, c.id), '[]')
+			select coalesce(jsonb_agg(to_jsonb(c) - 'deal_party_deal_id' order by c.changed_at, c.id), '[]')
 			from change c join records r on r.record = c.record where c.table_name = 'party'
 		),
 		'imported_history', (
