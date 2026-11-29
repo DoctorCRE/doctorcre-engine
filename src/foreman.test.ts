@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
-import { spawnSync } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
@@ -76,6 +77,50 @@ function production(replies: Reply[], wait = "0") {
 	if (result.error) throw result.error;
 	return result;
 }
+
+test("a stalled final TLS read exits within the wrapper grace", async () => {
+	const server = createServer();
+	const sockets = new Set<import("node:net").Socket>();
+	server.on("connection", (socket) => {
+		sockets.add(socket);
+		socket.on("close", () => sockets.delete(socket));
+	});
+	await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+	const address = server.address();
+	assert.ok(address && typeof address !== "string");
+	const preload = `
+		let calls = 0;
+		Object.defineProperty(globalThis, "performance", { value: { now: () => calls++ === 0 ? 0 : 1000 } });
+		const realFetch = globalThis.fetch;
+		globalThis.fetch = (url, options) => realFetch("https://127.0.0.1:${address.port}", options);
+	`;
+	try {
+		const child = spawn(process.execPath, [
+			"--import",
+			`data:text/javascript,${encodeURIComponent(preload)}`,
+			fileURLToPath(
+				new URL("../.foreman/production-check.ts", import.meta.url),
+			),
+			target,
+			"1",
+		]);
+		const timer = setTimeout(() => child.kill(), 5_000);
+		const [code, signal] = await new Promise<
+			[number | null, NodeJS.Signals | null]
+		>((resolve, reject) => {
+			child.on("error", reject);
+			child.on("exit", (code, signal) => resolve([code, signal]));
+		});
+		clearTimeout(timer);
+		assert.equal(signal, null, "child exceeded the five-second grace");
+		assert.equal(code, 3);
+	} finally {
+		for (const socket of sockets) socket.destroy();
+		await new Promise<void>((resolve, reject) =>
+			server.close((error) => (error ? reject(error) : resolve())),
+		);
+	}
+});
 
 test("Foreman cannot confirm deployment when GitHub rate-limits either request or the network fails", () => {
 	const cases: { replies: Reply[]; diagnostic: RegExp }[] = [

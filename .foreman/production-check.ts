@@ -128,6 +128,7 @@ async function check(commit: string, waitSeconds: number) {
 }
 
 const [, , commit, wait] = process.argv;
+let verdict = 3;
 if (
 	!commit ||
 	!shaPattern.test(commit) ||
@@ -136,12 +137,14 @@ if (
 	!Number.isSafeInteger(Number(wait))
 ) {
 	console.error("Expected a full commit SHA and a wait in seconds");
-	process.exitCode = 3;
+	verdict = 3;
 } else {
 	try {
-		process.exitCode = await check(commit, Number(wait));
+		verdict = await check(commit, Number(wait));
 	} catch (error) {
 		console.error(error instanceof Error ? error.message : error);
-		process.exitCode = 3;
+		verdict = 3;
 	}
 }
+
+process.exit(verdict);
