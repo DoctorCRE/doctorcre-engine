@@ -3,6 +3,7 @@ import { randomUUID } from "node:crypto";
 import { after, before, test } from "node:test";
 import { readNextDealDetail } from "./deals/next-detail.ts";
 import { docLinkOwnerTransaction, issueDocLink } from "./doc-link.ts";
+import { readDocFiling } from "./doc-mail.ts";
 import { type DocClaimState, validateDocAnswer } from "./doc-tools.ts";
 import { nextPartnerRead } from "./next-connection.ts";
 import { copyTest, readSchema } from "./test-copy.ts";
@@ -1588,6 +1589,35 @@ test("filing resolves the exact pending review and previews the selected open de
 		insert into proposal (id, kind, activity_id, activity_kind, evidence, proposed_by_job, filing_scope, deal_id) values
 			('${foreign}', 'possible_new_deal', '${foreignMail}', 'email', 'Private.', 'mail_capture', 'deal', null);
 		commit;`);
+	await t.test(
+		"pending filing discovery and exact lookup each read the database once",
+		async () => {
+			assert.ok(activity && pending);
+			await nextPartnerRead(connectionString, "joe", async (tx, userId) => {
+				assert.equal(userId, owner);
+				for (const proposalId of [undefined, pending]) {
+					let reads = 0;
+					const tracked = tx.withPlugin({
+						transformQuery: ({ node }) => node,
+						async transformResult({ result }) {
+							reads++;
+							return result;
+						},
+					});
+					const result = await readDocFiling(
+						tracked,
+						owner,
+						activity,
+						proposalId,
+						undefined,
+					);
+					assert.equal(result?.kind, "email");
+					assert.equal(result.reviews.length, proposalId ? 1 : 2);
+					assert.equal(reads, 1);
+				}
+			});
+		},
+	);
 	const { credential } = await issue(owner);
 	const filing = { workflow: "email_filing", activity_id: activity };
 	const discovery = send(credential, await claim(owner));
