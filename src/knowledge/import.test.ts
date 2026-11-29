@@ -1,8 +1,9 @@
 import assert from "node:assert/strict";
 import { after, before, test } from "node:test";
-import { copyTest, readSchema } from "../test-copy.ts";
+import { readSchema } from "../test-copy.ts";
+import { doorTest } from "../test-door.ts";
 
-const { db, setup, cleanup } = copyTest();
+const { db, setup, cleanup, save } = doorTest();
 const id = (n: number) =>
 	`15190008-0000-4000-8000-${String(n).padStart(12, "0")}`;
 const partner = id(1);
@@ -239,7 +240,6 @@ test("proposal reconciliation preserves decisions and refuses enforcement until 
 	const reconcile = await readSchema("enforce-workflow-proposal-key.sql");
 	const mapped = id(4);
 	const ambiguous = id(5);
-	const keyed = id(6);
 	const ambiguousDeal = id(7);
 	const keyedDeal = id(8);
 	const baseline = (
@@ -256,15 +256,19 @@ test("proposal reconciliation preserves decisions and refuses enforcement until 
 	await db.query(`
 		begin;
 		set local engine.job = 'old_system';
-		insert into deal (id, name, owner_user_id) values
-			('${ambiguousDeal}', 'Example ambiguous deal', '${partner}'),
-			('${keyedDeal}', 'Example keyed deal', '${partner}');
+		insert into deal_kind (slug, label) values ('lease', 'Lease');
+		insert into phase (slug, label) values ('negotiation', 'Negotiating');
+		insert into deal (id, name, kind, owner_user_id) values
+			('${ambiguousDeal}', 'Example ambiguous deal', 'lease', '${partner}'),
+			('${keyedDeal}', 'Example keyed deal', 'lease', '${partner}');
+		insert into deal_phase_change (deal_id, happened_at, phase) values
+			('${ambiguousDeal}', '2000-01-01T12:00Z', 'negotiation'),
+			('${keyedDeal}', '2000-01-01T12:00Z', 'negotiation');
 		set local engine.job = 'workflow_suggestions';
 		set local role engine;
 		insert into proposal (id, kind, evidence, proposed_by_job, deal_id, what, todo_key) values
 			('${mapped}', 'workflow_step', 'Example evidence', 'workflow_suggestions', '${deal}', 'Signed representation agreement', null),
-			('${ambiguous}', 'workflow_step', 'Example evidence', 'workflow_suggestions', '${ambiguousDeal}', 'Example ambiguous wording', null),
-			('${keyed}', 'workflow_step', 'Example evidence', 'workflow_suggestions', '${keyedDeal}', 'Example keyed wording', 'executed_comp');
+			('${ambiguous}', 'workflow_step', 'Example evidence', 'workflow_suggestions', '${ambiguousDeal}', 'Example ambiguous wording', null);
 		commit;
 		begin;
 		set local engine.user_id = '${partner}';
@@ -272,6 +276,29 @@ test("proposal reconciliation preserves decisions and refuses enforcement until 
 		update proposal set status = 'dismissed' where id = '${mapped}';
 		commit;
 	`);
+	const runWriter = (request: string) =>
+		save({ job: "workflow_suggestions" }, "deals/workflow-suggestions", {
+			idempotency_key: request,
+		});
+	const pendingKey = async (dealId: string) =>
+		(
+			await db.query<{ id: string; todo_key: string | null }>(
+				"select id, todo_key from proposal where deal_id = $1 and kind = 'workflow_step' and status = 'pending'",
+				[dealId],
+			)
+		).rows[0];
+	assert.deepEqual(await runWriter(id(9)), [
+		200,
+		{ proposed: 1, already_proposed: 1 },
+	]);
+	assert.deepEqual(await pendingKey(ambiguousDeal), {
+		id: ambiguous,
+		todo_key: null,
+	});
+	const actual = await pendingKey(keyedDeal);
+	assert.ok(actual);
+	assert.equal(actual.todo_key, "loi_submission");
+	const keyed = actual.id;
 	const proposal = () =>
 		db.query(
 			"select id, status, what, decided_by_user_id, decided_at, todo_key from proposal where id = any($1) order by id",
@@ -315,7 +342,9 @@ test("proposal reconciliation preserves decisions and refuses enforcement until 
 		(await proposal()).rows,
 		beforeMapping.map((row) => ({
 			...row,
-			todo_key: row.id === mapped ? "representation" : "executed_comp",
+			todo_key:
+				row.todo_key ??
+				(row.id === mapped ? "representation" : "executed_comp"),
 		})),
 	);
 	assert.deepEqual(
@@ -339,4 +368,23 @@ test("proposal reconciliation preserves decisions and refuses enforcement until 
 		{ constraint: "workflow_proposal_requires_key" },
 	);
 	await db.query("rollback");
+
+	const afterEnforcement = id(10);
+	await db.query(`
+		begin;
+		set local engine.job = 'old_system';
+		insert into deal (id, name, kind, owner_user_id)
+		values ('${afterEnforcement}', 'Example after enforcement', 'lease', '${partner}');
+		insert into deal_phase_change (deal_id, happened_at, phase)
+		values ('${afterEnforcement}', '2000-01-01T12:00Z', 'negotiation');
+		commit;
+	`);
+	assert.deepEqual(await runWriter(id(11)), [
+		200,
+		{ proposed: 1, already_proposed: 2 },
+	]);
+	assert.equal(
+		(await pendingKey(afterEnforcement))?.todo_key,
+		"loi_submission",
+	);
 });
