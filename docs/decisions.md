@@ -485,3 +485,5 @@ Doc link requires an individual plan confirmed by `claude auth status`. It refus
 248\. **Keep notes from merged clients (2026-11-29).** Reconciliation copies note activities and links them to the surviving client, whose name stays unchanged. Adding old client IDs as aliases is a separate owner decision (#1607).
 
 249\. **Reviewed vendor categories add roles (2026-11-29).** Evidence-backed corrections add an existing category role to the copied vendor. The generic vendor role keeps its relationship facts. The old-system job records each added role. [Copying vendors](new-database.md#copying-todays-vendors) (#1609).
+
+250\. **Both partners can ask and save from their own Claude (owner, 2026-11-29).** The engine connector uses the existing Google partner sign-in and shows each partner the records they can see in the app. Saves use existing engine doors and require the same business confirmations and applicable standing approvals as Ask Doc. Verify the replacement in claude.ai and Claude Code before retiring CARR's connector. [Ask from your own Claude](own-claude.md) (#1628).

@@ -143,6 +143,8 @@ The switch-day plan used this order:
 
 The old nightly checklist reminder step is off because old checklists stopped updating when saves moved. The replacement reads and queues reminders through the engine when the Studio caller switches to it (carr-system #3271). Deal attention alerts (`POST /jobs/deals/attention-alerts`) also run once a day from `carr-system`'s nightly run behind a separate Studio switch that stays off until [the deal attention alerts migration](../schema/add-deal-attention-alerts.sql) is applied. Deal watch settings and delivery stay in CARR. `ENGINE_DEAL_WATCH_CHANGES` in the old API is off until switch day; when true, it adds engine deal changes to the watch sweep. [Deal watches and nightly checklist reminders](new-database.md#deal-watches-and-nightly-checklist-reminders).
 
+Before retiring CARR's connector, land and verify the replacement for both partners in claude.ai and Claude Code. The replacement uses the existing partner reads and approved save doors. Step 13 covers selected assistant saves through jobs. [Ask from your own Claude](own-claude.md#before-retiring-the-old-connector)
+
 ## Going back
 
 Turning a switch off sends requests back to the old side. It does not copy back what the new schema saved after the switch flipped, so those saves would be missing from the old side. Today only the Deals read pair has a written way back, before any new saves: § "Deals reads for the app".
@@ -157,6 +159,7 @@ The owner's open questions live on one list, "What we need from you" on the road
 | -------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------- |
 | Words to use on screens and in code                      | `docs/glossary.md`                                                                                                                  |
 | Partner sign-in, sessions, and page gates                | [Partner sign-in](sign-in.md)                                                                                                       |
+| Deal questions and saves from your own Claude            | [Ask from your own Claude](own-claude.md)                                                                                           |
 | Lasting decisions, numbered                              | `docs/decisions.md`                                                                                                                 |
 | Running the check, local database, comparing old and new | `README.md`                                                                                                                         |
 | Database tables and foreign key drawings                 | [Database drawings](database/README.md)                                                                                             |
