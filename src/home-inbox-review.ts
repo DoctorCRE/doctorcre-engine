@@ -215,6 +215,13 @@ export const visibleProposalDetail = (userId: string) => sql<boolean>`
 
 const mailFilingKinds = ["file_to_deal", "possible_new_deal"];
 
+const mailFilingScope = (userId: string) => sql<string | null>`
+	coalesce(${filingScope("p")}, case when p.activity_kind = 'email'
+		and p.kind in (${sql.join(mailFilingKinds)})
+		and ${sourceInMailbox(sql.ref("p.activity_id"), userId, { requireMailbox: true })}
+		then 'deal' end)
+`;
+
 export async function readMailFilings(
 	db: Transaction<DB>,
 	userId: string,
@@ -266,8 +273,7 @@ export async function readProposal(
 			.innerJoin("deal as selected", (join) =>
 				join.on("selected.id", "=", filingDealId),
 			)
-			.where(sql<boolean>`(${filingScope("p")} in ('deal', 'both')
-				or (${Boolean(mailActivityId)} and ${filingScope("p")} is null))`)
+			.where(mailFilingScope(userId), "in", ["deal", "both"])
 			.where(sql<boolean>`coalesce((
 				select phase from deal_phase_change where deal_id = selected.id
 				order by happened_at desc limit 1
@@ -324,7 +330,7 @@ export async function readProposal(
 			"p.reason",
 		])
 		.select((eb) => [
-			filingScope("p").as("filing_scope"),
+			mailFilingScope(userId).as("filing_scope"),
 			"p.evidence",
 			sql<
 				string | null

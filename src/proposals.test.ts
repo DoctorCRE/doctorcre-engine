@@ -490,7 +490,7 @@ test("a phase quote is derived at storage and refuses a stale acceptance", async
 	);
 });
 
-for (const { label, linked, related, dealId, hint } of [
+for (const { label, linked, related, dealId, hint, legacy } of [
 	{
 		label: "an email filed to another deal",
 		linked: true,
@@ -504,6 +504,14 @@ for (const { label, linked, related, dealId, hint } of [
 		related: false,
 		dealId: DEAL,
 		hint: /client isn't linked to this email/,
+	},
+	{
+		label: "a legacy filing without the deal's client",
+		linked: false,
+		related: false,
+		dealId: DEAL,
+		hint: /client isn't linked to this email/,
+		legacy: true,
 	},
 	{
 		label: "an unfiled email about the deal's client",
@@ -529,8 +537,9 @@ for (const { label, linked, related, dealId, hint } of [
 			insert into email_mailbox (activity_id, user_id) values ('${email}', '${owner}');
 			insert into activity_about (activity_id, party_id) values ('${email}', '${related ? CLIENT : IMPORTED}');
 			${linked ? `insert into activity_about (activity_id, deal_id) values ('${email}', '${OTHER}');` : ""}
-			insert into proposal (id, kind, activity_id, activity_kind, evidence, proposed_by_job, filing_scope)
-			values ('${proposal}', 'possible_new_deal', '${email}', 'email', 'Review the tour.', 'mail_capture', 'deal');
+			insert into proposal (id, kind, activity_id, activity_kind, evidence, proposed_by_job, filing_scope, deal_id)
+			values ('${proposal}', '${legacy ? "file_to_deal" : "possible_new_deal"}', '${email}', 'email',
+				'Review the tour.', 'mail_capture', ${legacy ? "null" : "'deal'"}, ${legacy ? `'${dealId}'` : "null"});
 			commit;`);
 		const preview = (user: string) =>
 			save({ user }, `proposals/${proposal}?deal_id=${dealId}`, {}, "GET");
@@ -539,6 +548,18 @@ for (const { label, linked, related, dealId, hint } of [
 		assert.equal(result.reason_required, Boolean(hint));
 		if (hint) assert.match(String(result.hint), hint);
 		else assert.equal(result.hint, null);
+		if (legacy) {
+			const [detailStatus, detail] = await save(
+				{ user: ownerSlug },
+				`proposals/${proposal}`,
+				{},
+				"GET",
+			);
+			assert.equal(detailStatus, 200);
+			assert.deepEqual(detail.filing_choices, [
+				{ kind: "deal", label: "Choose deal" },
+			]);
+		}
 		const [otherStatus, otherResult] = await preview("casey");
 		assert.equal(otherStatus, 404);
 		assert.equal(otherResult.error, "not_found");

@@ -1632,6 +1632,30 @@ test("filing resolves the exact pending review and previews the selected open de
 		null,
 	);
 
+	await t.test(
+		"the legacy filing handoff previews its reason and exact quote",
+		async () => {
+			const legacy = send(credential, await claim(owner));
+			const input = { ...filing, proposal_id: sameEmail };
+			const exact = await tool(legacy, "read_mail", input);
+			assert.deepEqual(exact.reviews[0].filing_choices, [
+				{ kind: "deal", label: "Choose deal" },
+			]);
+			const preview = await tool(legacy, "read_mail", {
+				...input,
+				deal_id: deal,
+			});
+			assert.partialDeepStrictEqual(preview, {
+				activity_id: activity,
+				proposal_id: sameEmail,
+				deal_id: deal,
+				evidence: "The plan goes here.",
+				reason_required: true,
+				hint: "This deal's client isn't linked to this email. Explain why it belongs on this deal.",
+			});
+		},
+	);
+
 	const topic = "email_filing";
 	const playbook = await knowledgeRevision({
 		title: "Example filing playbook",
