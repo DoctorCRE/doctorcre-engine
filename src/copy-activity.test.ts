@@ -497,6 +497,8 @@ test("copies dated deal notes in order or preserves the complete stored text", a
 		'[{"date": "2025-02-01", "text": "Sent the survey"}, {"date": "2025-02-30", "text": "Not a real day"}]',
 		'[{"date": "2025-02-01", "text": "Sent the survey"}, null]',
 		'[{"date": "2025-03-04", "text": "An escaped \\u0000 character"}]',
+		'[null, {"date": "2025-02-01", "text": "Example note"}]',
+		"[None, {'date': '2025-02-01', 'text': 'Example note'}",
 	] as const;
 	for (const [index, note] of notes.entries()) {
 		await db.query(
@@ -506,7 +508,7 @@ test("copies dated deal notes in order or preserves the complete stored text", a
 	}
 	await db.query(
 		"insert into public.deal_note (id, deal_id, kind, text, actor_id) values ($1, $2, 'note', $3, $4)",
-		[id(107), id(30), "\t\n", id(1)],
+		[id(109), id(30), "\t\n", id(1)],
 	);
 	const copied = async () =>
 		(
@@ -514,7 +516,7 @@ test("copies dated deal notes in order or preserves the complete stored text", a
 				`select a.id, a.summary, b.deal_id, a.happened_at::text, a.changed_by_user_id
 				 from activity a join activity_about b on b.activity_id = a.id
 				 where a.id between $1 and $2 order by a.id`,
-				[id(100), id(107)],
+				[id(100), id(109)],
 			)
 		).rows;
 	const expectedNotes: [number, string][] = [
@@ -527,6 +529,8 @@ test("copies dated deal notes in order or preserves the complete stored text", a
 		[104, notes[4]],
 		[105, notes[5]],
 		[106, notes[6]],
+		[107, notes[7]],
+		[108, notes[8]],
 	];
 	const expected = expectedNotes.map(([n, summary]) => ({
 		id: id(n),
@@ -544,9 +548,9 @@ test("copies dated deal notes in order or preserves the complete stored text", a
 		const report = await run();
 		assert.deepEqual(
 			reasons(
-				report.filter(({ old_id }) => old_id >= id(100) && old_id <= id(107)),
+				report.filter(({ old_id }) => old_id >= id(100) && old_id <= id(109)),
 			),
-			["03 summary empty_deal_note", "07 summary empty_deal_note"],
+			["03 summary empty_deal_note", "09 summary empty_deal_note"],
 		);
 		assert.deepEqual(await copied(), expected);
 	}
