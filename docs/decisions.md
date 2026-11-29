@@ -455,4 +455,6 @@ Doc link requires an individual plan confirmed by `claude auth status`. It refus
 
 235\. **Client practice types come from one list (2026-11-28).** Amends 179. The database stores a healthcare flag on each practice type and requires recorded client practice types to use a listed label. The Clients read groups listed non-healthcare types under Other and leaves clients with no recorded type under Not set. The owner approves the list and mapping before approving the production migration and its separate ontology publication (#1561).
 
+**Doc file writes always show a preview (2026-11-28).** The owner ruled that the approval card shows a preview before a file write, including long or non-text files. Byte count and hash alone are not an approval option. File writes stay off until their slice is built with this rule (#1566).
+
 236\. **Knowledge uses the client practice type already recorded (2026-11-28).** Joe approved deriving the knowledge match from the same listed client label FK that the Clients screen uses. Subtype edits preserve the match. Changing or clearing the type changes or clears its key. Vendor text stays free-form and may carry a reviewed key. A client can record a practice stage before setting a type. [Practice traits](knowledge/tables.md#practice-traits-and-knowledge) (#1519).
