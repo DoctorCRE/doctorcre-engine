@@ -305,3 +305,75 @@ test("Accept saves the clicking partner's step, and a decided to-do is never pro
 	assert.deepEqual(await run(), [200, { proposed: 1, already_proposed: 0 }]);
 	assert.equal(await pendingWhat(lease), counters);
 });
+
+test("the keyed writer preserves old pending proposals and uses stable keys for new decisions", async () => {
+	const oldPendingDeal = id(18);
+	const keyedDeal = id(19);
+	const legacyDecisionDeal = id(20);
+	const unworkedDeal = id(21);
+	const oldPending = id(22);
+	const keyedDecision = id(23);
+	const oldDecision = id(24);
+	await db.query(`begin;
+		set local engine.job = 'old_system';
+		set local engine.user_id = '';
+		insert into deal (id, name, kind, owner_user_id) values
+			('${oldPendingDeal}', 'Example Old Pending', 'lease', '${joe}'),
+			('${keyedDeal}', 'Example Renamed To-do', 'lease', '${joe}'),
+			('${legacyDecisionDeal}', 'Example Old Decision', 'lease', '${joe}'),
+			('${unworkedDeal}', 'Example New Work', 'lease', '${joe}');
+		insert into deal_phase_change (deal_id, happened_at, phase)
+		select id, '2026-01-01T12:00:00Z', 'negotiation'
+		from deal where id in ('${oldPendingDeal}', '${keyedDeal}', '${legacyDecisionDeal}', '${unworkedDeal}');
+		set local engine.job = 'workflow_suggestions';
+		insert into proposal (id, kind, evidence, proposed_by_job, deal_id, what, todo_key) values
+			('${oldPending}', 'workflow_step', 'Example old pending', 'workflow_suggestions',
+				'${oldPendingDeal}', 'Example old wording', null),
+			('${keyedDecision}', 'workflow_step', 'Example renamed to-do', 'workflow_suggestions',
+				'${keyedDeal}', 'Example previous wording', 'loi_submission'),
+			('${oldDecision}', 'workflow_step', 'Example old decision', 'workflow_suggestions',
+				'${legacyDecisionDeal}', '${what}', null);
+		set local engine.job = '';
+		set local engine.user_id = '${joe}';
+		update proposal set status = 'dismissed' where id in ('${keyedDecision}', '${oldDecision}');
+		commit;`);
+	assert.equal((await run())[0], 200);
+	const { rows } = await db.query(
+		`select deal_id, status, what, todo_key from proposal
+		where deal_id = any($1::uuid[]) order by deal_id, status`,
+		[[oldPendingDeal, keyedDeal, legacyDecisionDeal, unworkedDeal]],
+	);
+	assert.deepEqual(rows, [
+		{
+			deal_id: oldPendingDeal,
+			status: "pending",
+			what: "Example old wording",
+			todo_key: null,
+		},
+		{
+			deal_id: keyedDeal,
+			status: "dismissed",
+			what: "Example previous wording",
+			todo_key: "loi_submission",
+		},
+		{
+			deal_id: keyedDeal,
+			status: "pending",
+			what: counters,
+			todo_key: "loi_grid",
+		},
+		{ deal_id: legacyDecisionDeal, status: "dismissed", what, todo_key: null },
+		{
+			deal_id: legacyDecisionDeal,
+			status: "pending",
+			what: counters,
+			todo_key: "loi_grid",
+		},
+		{
+			deal_id: unworkedDeal,
+			status: "pending",
+			what,
+			todo_key: "loi_submission",
+		},
+	]);
+});

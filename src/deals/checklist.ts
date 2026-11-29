@@ -369,14 +369,14 @@ export function nextChecklistStep(
 		items: { id: string; label: string; status: Status }[];
 	}[],
 	phaseId: string | null,
-	settled: ReadonlySet<string> = new Set(),
+	isSettled: (item: { id: string; label: string }) => boolean = () => false,
 ) {
 	const phase = phases.find((item) => item.id === phaseId);
 	const next = phase?.items.find(
 		(item) =>
 			!item.id.startsWith("critical-date:") &&
 			!FINISHED_CHECKLIST.has(item.status) &&
-			!settled.has(item.label),
+			!isSettled(item),
 	);
 	return next && phase
 		? { todo: next.id, label: next.label, phaseLabel: phase.label }
