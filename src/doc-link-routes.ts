@@ -1,5 +1,8 @@
 import { type Context, Hono } from "hono";
 import type { Transaction } from "kysely";
+import { Refusal } from "./answer.ts";
+import { docApprovalInstalled, docFileApproval } from "./doc-approval.ts";
+import { docFileCommand } from "./doc-file-binding.ts";
 import {
 	type DocWorkReadiness,
 	docLinkBackends,
@@ -13,6 +16,17 @@ import {
 	withDocLink,
 } from "./doc-link.ts";
 import {
+	type DocChoices,
+	docCatalogReport,
+	docChoices,
+	docProvider,
+	docResetTime,
+	readDocChoices,
+	readyDocChoice,
+	recordDocCatalog,
+	saveDocChoices,
+} from "./doc-models.ts";
+import {
 	claimDocWork,
 	expireDocTurns,
 	finishDocJudgment,
@@ -21,8 +35,10 @@ import {
 	startDocTurn,
 } from "./doc-queue.ts";
 import type { DB } from "./next-database.d.ts";
+import { answerNextSave, type NextSaveEnv, userStamp } from "./next-door.ts";
+import { ACTING_USER } from "./next-save.ts";
 import type { PartnerSessionEnv } from "./partner-session.ts";
-import type { WriterEnv } from "./save.ts";
+import { SaveRefusal, type WriterEnv } from "./save.ts";
 import { isArguments } from "./save-door.ts";
 import { isUuid } from "./uuid.ts";
 
@@ -49,9 +65,48 @@ function manageLink<T>(
 	);
 }
 
+function saveLinkChoice(c: Context<NextSaveEnv>) {
+	return answerNextSave<DocChoices & { idempotency_key: string }>(
+		c,
+		"doc-model-choice",
+		(body) => {
+			const { first, second, idempotency_key, ...extra } = body;
+			if (!isUuid(idempotency_key))
+				return new Refusal(400, "invalid_idempotency_key", {
+					fields: ["idempotency_key"],
+				});
+			const parsed = docChoices.safeParse({ first, second });
+			if (!parsed.success || Object.keys(extra).length) {
+				const fields = parsed.success
+					? Object.keys(extra)
+					: [
+							...new Set(
+								parsed.error.issues.map(({ path }) => String(path[0])),
+							),
+						];
+				return new Refusal(422, "invalid_field_value", { fields });
+			}
+			return {
+				idempotency_key: idempotency_key.toLowerCase(),
+				...parsed.data,
+			};
+		},
+		async (tx, { first, second }) => {
+			const choice = { first, second };
+			const fields = await saveDocChoices(tx, ACTING_USER, choice);
+			if (fields.length)
+				throw new SaveRefusal(
+					new Refusal(422, "invalid_field_value", { fields }),
+				);
+			return { choice };
+		},
+	);
+}
+
 export const docLinkRoutes = new Hono<DocLinkEnv>()
 	.onError(unavailable)
 	.get("/link", async (c) => c.json(await manageLink(c, docLinkPresence)))
+	.post("/link/choice", userStamp, saveLinkChoice)
 	.post("/link", async (c) => c.json(await manageLink(c, issueDocLink), 201))
 	.post("/link/revoke", async (c) => {
 		await manageLink(c, revokeDocLink);
@@ -66,7 +121,18 @@ export function docLinkCredential(c: Context<WriterEnv>) {
 }
 
 function supportsPromptBoundary(c: Context<WriterEnv>) {
-	return c.req.header("Doc-Link-Prompt-Boundary") === "1";
+	const boundary = c.req.header("Doc-Link-Prompt-Boundary");
+	return boundary === "1" || boundary === "2";
+}
+
+async function requiresChatIsolation(
+	c: Context<WriterEnv>,
+	tx: Transaction<DB>,
+) {
+	return (
+		c.req.header("Doc-Link-Prompt-Boundary") !== "2" &&
+		(await docApprovalInstalled(tx))
+	);
 }
 
 async function withMac(
@@ -112,12 +178,37 @@ export function claimDocLink(c: Context<WriterEnv>) {
 				{ error: "invalid_backend" },
 				{ status: 400, headers: noStore },
 			);
+		const body = await c.req.text();
+		const report = body
+			? docCatalogReport.safeParse(parseReadiness(body)).data
+			: undefined;
+		if (body && (!report || !supportsPromptBoundary(c)))
+			return Response.json(
+				{ error: "invalid_catalog" },
+				{ status: 400, headers: noStore },
+			);
+		const isolationRequired = await requiresChatIsolation(c, tx);
 		const updateRequired =
-			!supportsPromptBoundary(c) &&
-			(readiness !== undefined || backend !== undefined);
-		const available: DocWorkReadiness | undefined = updateRequired
-			? { chat: "signed_out", mail: readiness?.mail ?? null }
-			: readiness;
+			isolationRequired ||
+			(!supportsPromptBoundary(c) &&
+				(readiness !== undefined || backend !== undefined));
+		const choice = report && (await readDocChoices(tx, owner));
+		const runWith =
+			!isolationRequired &&
+			choice &&
+			report &&
+			readyDocChoice(choice, report.providers);
+		if (report) await recordDocCatalog(tx, owner, report.providers);
+		const available: DocWorkReadiness | undefined = report
+			? {
+					chat: isolationRequired ? "signed_out" : runWith ? "ready" : null,
+					mail:
+						report.providers.find(({ provider }) => provider === backend)
+							?.mail_readiness ?? null,
+				}
+			: updateRequired
+				? { chat: "signed_out", mail: readiness?.mail ?? null }
+				: readiness;
 		await recordDocPoll(tx, owner, available, backend, updateRequired);
 		const asked = new Set(
 			c.req
@@ -132,7 +223,13 @@ export function claimDocLink(c: Context<WriterEnv>) {
 			await expireDocTurns(tx, owner);
 			return new Response(null, { status: 204, headers: noStore });
 		}
-		const work = await claimDocWork(tx, owner, macRunner(asked), available);
+		const work = await claimDocWork(
+			tx,
+			owner,
+			macRunner(asked),
+			available,
+			choice && runWith ? { choice, run_with: runWith } : undefined,
+		);
 		return work
 			? Response.json(work, { headers: noStore })
 			: new Response(null, { status: 204, headers: noStore });
@@ -157,24 +254,55 @@ export async function completeDocLink(c: Context<WriterEnv>) {
 		const fields = Object.keys(body).length;
 		if (kind === "started" && fields === 2 && supportsPromptBoundary(c))
 			return new Response(null, {
-				status: await startDocTurn(tx, owner, claim_id),
+				status: (await requiresChatIsolation(c, tx))
+					? 404
+					: await startDocTurn(tx, owner, claim_id),
 				headers: noStore,
 			});
 		if (kind === "judgment" && fields === 3 && Object.hasOwn(body, "outcome")) {
 			const status = await finishDocJudgment(tx, owner, claim_id, body.outcome);
 			return new Response(null, { status, headers: noStore });
 		}
+		const { provider: rawProvider, resets_at } = body;
+		const provider = docProvider.safeParse(rawProvider).data;
+		const resultFields = fields - Number(provider !== undefined);
+		const attribution = provider ? { provider } : {};
 		const result: Parameters<typeof finishDocTurn>[2] | null =
-			kind === "answered" && fields === 3 && Object.hasOwn(body, "answer")
-				? { claim_id, kind, answer: body.answer }
+			kind === "answered" && resultFields === 3 && Object.hasOwn(body, "answer")
+				? { claim_id, kind, answer: body.answer, ...attribution }
 				: (kind === "failed" ||
 							kind === "startup_failed" ||
 							kind === "signed_out" ||
 							kind === "plan_limited") &&
-						fields === 2
-					? { claim_id, kind: supportsPromptBoundary(c) ? kind : "failed" }
+						(resultFields === 2 ||
+							(kind === "plan_limited" &&
+								provider &&
+								resultFields === 3 &&
+								docResetTime.safeParse(resets_at).success))
+					? {
+							claim_id,
+							kind: supportsPromptBoundary(c) ? kind : "failed",
+							...attribution,
+							resets_at: typeof resets_at === "string" ? resets_at : null,
+						}
 					: null;
 		const status = result ? await finishDocTurn(tx, owner, result) : 400;
 		return new Response(null, { status, headers: noStore });
+	});
+}
+
+export async function approveDocLinkFileWrite(c: Context<WriterEnv>) {
+	const command = docFileCommand.safeParse(
+		await c.req.json().catch(() => null),
+	).data;
+	return withMac(c, async (tx, owner) => {
+		if (!command) return new Response(null, { status: 400, headers: noStore });
+		if (c.req.header("Doc-Link-Prompt-Boundary") !== "2")
+			return new Response(null, { status: 404, headers: noStore });
+		const action = await docFileApproval(tx, owner, command);
+		if (!action) return new Response(null, { status: 404, headers: noStore });
+		return command.kind === "request"
+			? Response.json(action, { status: 201, headers: noStore })
+			: new Response(null, { status: 204, headers: noStore });
 	});
 }

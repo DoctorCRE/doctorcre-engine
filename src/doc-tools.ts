@@ -51,7 +51,8 @@ export type DocClaimState = {
 	reads: number;
 	sources: Record<string, ClaimSource>;
 	returned_record?: true;
-	prompt_released?: true;
+	prompt_released?: boolean;
+	provider?: import("./doc-models.ts").DocProvider;
 	choices?: Source[];
 	failed?: true;
 };

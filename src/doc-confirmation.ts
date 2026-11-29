@@ -3,6 +3,7 @@ import { type Expression, sql, type Transaction } from "kysely";
 import { z } from "zod";
 import { Refusal } from "./answer.ts";
 import type { Json, JsonObject } from "./database.d.ts";
+import { preferenceAnswer, writeDocPreference } from "./doc-preferences.ts";
 import {
 	docRecordEdits,
 	readDocEdits,
@@ -148,6 +149,12 @@ export function confirmDocSave(c: Context<NextSaveEnv>) {
 				await markConfirmed();
 				return { result };
 			};
+			const preference = preferenceAnswer.safeParse(turn.answer).data?.proposal;
+			if (preference) {
+				readDocEdits(z.strictObject({}), edits);
+				await writeDocPreference(tx, preference);
+				return confirm({ kind: preference.kind });
+			}
 			const proposal = replyAnswer.safeParse(turn.answer).data?.proposal;
 			if (!proposal)
 				return confirm(

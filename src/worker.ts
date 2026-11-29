@@ -48,11 +48,13 @@ import { type DealWatchEnv, dealWatch } from "./deals/watch.ts";
 import { workflowSuggestions } from "./deals/workflow-suggestions.ts";
 import { docRoutes } from "./doc.ts";
 import {
+	approveDocLinkFileWrite,
 	claimDocLink,
 	completeDocLink,
 	docLinkRoutes,
 } from "./doc-link-routes.ts";
 import { docMcp } from "./doc-mcp.ts";
+import { docPreferenceRoutes } from "./doc-preferences.ts";
 import { heldStepReviews } from "./held-steps.ts";
 import { homeDropReasons } from "./home-drop-reasons.ts";
 import { homeInbox } from "./home-inbox.ts";
@@ -216,12 +218,17 @@ partnerApi.route("/api/engine", replyDrafts);
 partnerApi.route("/api/engine", updateReads);
 partnerApi.route("/api/engine", preferenceSaves);
 
-app.post("/api/engine/doc/link/claim", claimDocLink);
 const docLinkBodyLimit = bodyLimit({
 	maxSize: 64 * 1024,
 	onError: (c) => c.body(null, 413, { "Cache-Control": "no-store" }),
 });
+app.post("/api/engine/doc/link/claim", docLinkBodyLimit, claimDocLink);
 app.post("/api/engine/doc/link/result", docLinkBodyLimit, completeDocLink);
+app.post(
+	"/api/engine/doc/link/file-write",
+	docLinkBodyLimit,
+	approveDocLinkFileWrite,
+);
 app.all("/api/engine/doc/mcp", docLinkBodyLimit, docMcp);
 app.use("/api/engine/*", requireSession);
 app.route("/", partnerApi);
@@ -229,6 +236,7 @@ partnerApp.route("/", partnerGoogle);
 partnerApp.get("/auth/session", requirePartnerSession, partnerSessionStatus);
 partnerApp.post("/auth/signout", requirePartnerSession, partnerSignOut);
 partnerApp.use("/api/engine/*", requirePartnerSession);
+partnerApp.route("/api/engine/doc", docPreferenceRoutes);
 partnerApp.route("/api/engine", actionLinks);
 partnerApp.route("/api/engine", activityDealAttribution);
 partnerApp.route("/api/engine", dealCallOutcomes);

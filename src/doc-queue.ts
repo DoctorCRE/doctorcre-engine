@@ -17,6 +17,8 @@ import {
 	docLinkState,
 	recordDocPoll,
 } from "./doc-link.ts";
+import type { DocChoice, DocChoices, DocProvider } from "./doc-models.ts";
+import { readDocClaimPreferences } from "./doc-preferences.ts";
 import { type DocClaimState, validateDocAnswer } from "./doc-tools.ts";
 import type { DB } from "./next-database.d.ts";
 
@@ -41,6 +43,8 @@ const judgmentStorage = sql<{ installed: boolean }>`
 async function claimDocTurn(
 	tx: Transaction<DB>,
 	eligible: RawBuilder<boolean>,
+	mac: boolean,
+	model?: { choice: DocChoices; run_with: DocChoice },
 ) {
 	const claim_id = crypto.randomUUID();
 	const claimed = await tx
@@ -49,7 +53,11 @@ async function claimDocTurn(
 			state: "working",
 			claim_id,
 			claim_until: leaseEnd,
-			claim_state: initialClaim,
+			claim_state: {
+				...initialClaim,
+				...(mac && { prompt_released: false }),
+				...(model && { provider: model.run_with.provider }),
+			},
 		})
 		.where(eligible)
 		.returning([
@@ -64,6 +72,11 @@ async function claimDocTurn(
 	if (!claimed) return null;
 	const { conversation_id, claim_until, ...turn } = claimed;
 	const history = await recentDocTurns(tx, conversation_id, turn.position);
+	const preferences = await readDocClaimPreferences(
+		tx,
+		turn.question,
+		turn.context,
+	);
 	return {
 		kind: "turn" as const,
 		claim_id,
@@ -71,6 +84,8 @@ async function claimDocTurn(
 		conversation_id,
 		turn,
 		history,
+		preferences,
+		...model,
 	};
 }
 
@@ -113,7 +128,11 @@ export async function expireDocTurns(
 ) {
 	await tx
 		.updateTable("doc_turn")
-		.set({ state: "failed", ...clearClaim })
+		.set({
+			state: sql`case when claim_state @> '{"prompt_released":false}'::jsonb
+				then 'queued' else 'failed' end`,
+			...clearClaim,
+		})
 		.where("owner_user_id", "=", owner)
 		.where("state", "=", "working")
 		.where(sql<boolean>`not ${unexpired}`)
@@ -125,6 +144,7 @@ export async function claimDocWork(
 	owner: string,
 	runner: MacRunner | "backup" | "backup_mail",
 	readiness?: DocWorkReadiness,
+	model?: { choice: DocChoices; run_with: DocChoice },
 ) {
 	await sql`select pg_advisory_xact_lock(hashtextextended(${`doc queue ${owner}`}, 0))`.execute(
 		tx,
@@ -209,7 +229,12 @@ export async function claimDocWork(
 			and (${eligible(queuedAt, kind)})
 		`;
 		if (candidate.queue === "turn") {
-			const turn = await claimDocTurn(tx, stillEligible(turnQueuedAt, "chat"));
+			const turn = await claimDocTurn(
+				tx,
+				stillEligible(turnQueuedAt, "chat"),
+				runner !== "backup",
+				model,
+			);
 			if (turn) return turn;
 			continue;
 		}
@@ -457,8 +482,13 @@ export async function saveDocJudgment(
 	return 204;
 }
 
-type DocResult = { claim_id: string } & (
+type DocResult = {
+	claim_id: string;
+	provider?: DocProvider;
+	resets_at?: string | null;
+} & (
 	| { kind: "answered"; answer: unknown; answered_by?: "backup" }
+	| { kind: "backup_credit_refused" }
 	| { kind: "failed" | "startup_failed" | "signed_out" | "plan_limited" }
 );
 
@@ -497,6 +527,8 @@ export async function finishDocTurn(
 		select id, claim_state from locked where ${unexpired}
 	`.execute(tx);
 	if (!turn) return 404;
+	const { provider } = turn.claim_state;
+	if (provider !== result.provider) return 422;
 
 	let answer = null;
 	if (kind === "answered") {
@@ -510,26 +542,40 @@ export async function finishDocTurn(
 		kind === "startup_failed" ||
 		kind === "signed_out" ||
 		kind === "plan_limited";
-	const state = blocked
-		? turn.claim_state.prompt_released
-			? "failed"
-			: "queued"
-		: kind;
+	const state =
+		kind === "backup_credit_refused" ||
+		(blocked && !turn.claim_state.prompt_released)
+			? "queued"
+			: blocked
+				? "failed"
+				: kind;
+	const answeredBy = kind === "answered" && (result.answered_by ?? provider);
 	const saved = await tx
 		.updateTable("doc_turn")
 		.set({
 			state,
 			...clearClaim,
 			answer,
-			...(kind === "answered" &&
-				result.answered_by && { answered_by: result.answered_by }),
+			...(answeredBy && { answered_by: answeredBy }),
 		})
 		.where("id", "=", turn.id)
 		.where("owner_user_id", "=", owner)
 		.where(unexpired)
 		.executeTakeFirst();
 	if (!saved.numUpdatedRows) return 404;
-	if (blocked)
+	if (provider && blocked)
+		await tx
+			.updateTable("doc_link_provider")
+			.set({
+				readiness: kind === "startup_failed" ? null : kind,
+				unavailable_reason: null,
+				resets_at: result.resets_at ?? null,
+				checked_at: sql`clock_timestamp()`,
+			})
+			.where("owner_user_id", "=", owner)
+			.where("provider", "=", provider)
+			.execute();
+	else if (blocked && !provider)
 		await recordDocPoll(tx, owner, {
 			chat: kind === "startup_failed" ? null : kind,
 		});

@@ -180,6 +180,8 @@ viewpoints:
       - next.doc_judgment_destination
       - next.doc_judgment_job
       - next.doc_link
+      - next.doc_link_provider
+      - next.doc_model_choice
       - next.doc_turn
   - id: invoices
     name: Invoices

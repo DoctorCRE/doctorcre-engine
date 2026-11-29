@@ -53,7 +53,7 @@ function parseAnswer(text: string): unknown {
 async function answerTurn(
 	{ apiKey, model, reader, writer }: BackupConfig,
 	owner: string,
-	{ claim_id, turn, history }: TurnClaim,
+	{ claim_id, turn, history, preferences }: TurnClaim,
 ) {
 	const { Client } = await import("@modelcontextprotocol/sdk/client/index.js");
 	const { InMemoryTransport } = await import(
@@ -85,7 +85,12 @@ async function answerTurn(
 			apiKey,
 			model,
 			system: backupPrompt,
-			messages: [{ role: "user", content: JSON.stringify({ turn, history }) }],
+			messages: [
+				{
+					role: "user",
+					content: JSON.stringify({ turn, history, preferences }),
+				},
+			],
 			tools: session.tools,
 			timeoutMs: session.timeout - (performance.now() - start),
 			async runTool({ name, arguments: args }, signal) {
@@ -108,7 +113,13 @@ async function answerTurn(
 			});
 			if (status !== 422) return;
 		}
-		await finishDocTurn(tx, owner, { claim_id, kind: "failed" });
+		await finishDocTurn(tx, owner, {
+			claim_id,
+			kind:
+				result?.kind === "credits_exhausted" && result.beforeTools
+					? "backup_credit_refused"
+					: "failed",
+		});
 	}).catch((error: unknown) => {
 		console.warn("Doc backup completion failed:", failureKind(error));
 	});

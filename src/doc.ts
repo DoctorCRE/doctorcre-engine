@@ -13,6 +13,12 @@ import {
 } from "./answer.ts";
 import type { JsonObject } from "./database.d.ts";
 import {
+	decideDocApproval,
+	pendingDocApprovals,
+	readDocGrants,
+	revokeDocGrant,
+} from "./doc-approval.ts";
+import {
 	confirmDocSave,
 	draftContext,
 	draftReference,
@@ -23,6 +29,8 @@ import {
 	type DocReadinessCode,
 	docLinkState,
 } from "./doc-link.ts";
+import type { DocProvider } from "./doc-models.ts";
+import { proposeDocPreference } from "./doc-preferences.ts";
 import { expireDocTurns } from "./doc-queue.ts";
 import { findDocRecords } from "./doc-reads.ts";
 import { failureKind } from "./failure.ts";
@@ -137,10 +145,12 @@ type Turn = Pick<
 	| "idempotency_key"
 > & {
 	state: "queued" | "working" | "failed" | "answered";
-	answered_by: "mac" | "backup" | null;
+	answered_by: DocProvider | "mac" | "backup" | null;
 	confirmation: JsonObject | null;
 	waiting_reason: string | null;
 	waiting_reason_code: DocReadinessCode | null;
+	waiting_provider: DocProvider | null;
+	waiting_resets_at: string | null;
 	failure_reason: string | null;
 	backend: DocLinkBackend | null;
 	draft_review: {
@@ -175,7 +185,8 @@ const queued = sql`t.state = 'queued'`;
 
 const turnLink = docLinkState(sql<string>`t.owner_user_id`);
 const turnFields = sql`t.id, to_jsonb(t.created_at) #>> '{}' as created_at, t.position, t.question, t.context, t.answer, t.idempotency_key,
-	case when t.state = 'answered' then coalesce(to_jsonb(t) ->> 'answered_by', 'mac') end as answered_by,
+	case when t.state = 'answered' then case when to_jsonb(t) ? 'answered_by'
+		then to_jsonb(t) ->> 'answered_by' else 'mac' end end as answered_by,
 	t.state,
 	case when t.state = 'failed' then 'Doc lost this turn; ask again' end as failure_reason,
 	case when ${queued} then (
@@ -183,11 +194,14 @@ const turnFields = sql`t.id, to_jsonb(t.created_at) #>> '{}' as created_at, t.po
 			when 'not_set_up' then 'Doc isn''t set up on your Mac yet.'
 			when 'mac_off' then 'Doc answers when your Mac is on.'
 			when 'signed_out' then 'Sign in to Claude Code on your Mac.'
+			when 'unavailable' then 'Doc cannot start chat on your Mac right now.'
 			when 'plan_limited' then 'Doc is paused until your Claude plan resets.'
 			when 'ready' then 'Doc is waiting for a free slot on your Mac.'
 		end) from ${turnLink} link
 	) end as waiting_reason,
 	case when ${queued} then (select readiness_code from ${turnLink} link) end as waiting_reason_code,
+	case when ${queued} then (select provider from ${turnLink} link) end as waiting_provider,
+	case when ${queued} then (select resets_at from ${turnLink} link where status = 'plan_limited') end as waiting_resets_at,
 	(select backend from ${turnLink} link) as backend,
 	(select answer -> 'result' from save_receipt where idempotency_key = t.confirmation_key) as confirmation,
 	case when t.context ->> 'kind' = 'reply_draft'
@@ -339,12 +353,15 @@ async function reserve(tx: DocTransaction, { key, args }: Ask) {
 		};
 		context = bound;
 	}
+	const answer = await proposeDocPreference(tx, args.question);
 	const {
 		rows: [turn],
 	} = await sql<Turn>`insert into doc_turn as t
-		(conversation_id, owner_user_id, position, idempotency_key, request_hash, question, context, state)
+		(conversation_id, owner_user_id, position, idempotency_key, request_hash, question, context, state, answer
+			${answer ? sql`, answered_by` : sql``})
 		values (${conversation_id}, ${ACTING_USER}, ${(latest?.position ?? 0) + 1}, ${key},
-			${request_hash}, ${args.question}, ${context}, 'queued')
+			${request_hash}, ${args.question}, ${context}, ${answer ? "answered" : "queued"}, ${answer}
+			${answer ? sql`, null` : sql``})
 		returning ${turnFields}`.execute(tx);
 	if (!turn) throw new Error("Doc reservation returned no turn");
 	return { conversation_id, turn };
@@ -401,7 +418,14 @@ export function docRoutes() {
 					const { rows: turns } =
 						await sql<Turn>`select ${turnFields} ${turnInChat(id)}
 					order by t.position`.execute(tx);
-					return { conversation, turns };
+					const approvals = await pendingDocApprovals(tx, id);
+					return {
+						conversation,
+						turns: turns.map((turn) => {
+							const approval = approvals.get(turn.id);
+							return approval ? { ...turn, approval } : turn;
+						}),
+					};
 				}),
 			);
 		})
@@ -410,5 +434,10 @@ export function docRoutes() {
 			const result = await transact(c, (tx) => reserve(tx, request));
 			return c.json(result, result.turn.state === "answered" ? 200 : 202);
 		})
-		.post("/turns/:id/confirmation", userStamp, confirmDocSave);
+		.post("/turns/:id/confirmation", userStamp, confirmDocSave)
+		.post("/approvals/:id/decision", userStamp, decideDocApproval)
+		.get("/grants", async (c) =>
+			c.json({ grants: await transact(c, readDocGrants) }),
+		)
+		.post("/grants/:id/revoke", userStamp, revokeDocGrant);
 }

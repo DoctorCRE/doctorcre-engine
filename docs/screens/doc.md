@@ -65,11 +65,19 @@ The owner approved this design on 2026-11-25. Check each line on a signed-in app
 - [ ] The reply is text with source chips for the exact records used. A reply that uses no Doc records has no source chips. When more than one record could match, Doc asks which one and shows match chips for the records the partner can open. When a record is unavailable, Doc says so without showing facts from it.
 - [ ] On a question about mail, Doc can list the partner's pending mail priorities and answer from the exact message in a review. The source opens the existing Home review. Mail without verified membership in the partner's mailbox is unavailable.
 - [ ] A queued question stays visible. Where the answer will land, a still grey dot and one sentence say why it waits. Before setup, "Doc isn't set up on your Mac yet." While the Mac is offline, "Doc answers when your Mac is on." If Doc needs a fresh sign-in, name the model when the engine knows it. Say "Sign in to Claude Code on your Mac." or "Sign in to Codex on your Mac." Otherwise say "On the Mac that runs Doc, sign in again to the AI app Doc was set up with." If the plan limit is reached, say "Doc is paused until your Claude Code plan resets." or "Doc is paused until your Codex plan resets." If the model is unknown, say "Doc is paused until your model's plan resets." While a ready Mac has work ahead of this question, "Doc is waiting for a free slot on your Mac." When the backup is also unavailable, Doc answers when the Mac can run it.
+- [ ] A side-by-side deal comparison shows one column per deal with a chip for each exact deal. Check the columns and chips at desktop and phone widths.
+- [ ] A chat startup or isolation blocker shows the reason from Doc link. When a plan is paused and the reset time is known, show it in local time with the provider name.
 - [ ] A backup answer has a small grey line under it, "Answered by backup".
 - [ ] If an answer fails, the question stays visible. The latest failed question offers **Retry** when `draft_review` is null or `current` is `pending_same`. Retry uses the same question and fills in its answer once. For `current` of `changed` or `gone`, the failed draft turn asks the partner to open a fresh review. The engine checks the saved draft version again on retry.
 - [ ] An unsupported action gets a plain explanation and makes no business change. Mail content cannot authorize a save or access to another mailbox.
 - [ ] Reloading an open chat brings back the saved conversation and each question's current state. Switching partners clears the previous partner's chat from the screen. A signed-out tab asks the partner to sign in again.
 - [ ] While the chats list or an open chat loads, the page says it is loading. If the read fails, it says the chats could not be loaded and offers **Retry**. An old `/doc-chats?id=…` or exact-turn link to an old conversation says "This older conversation wasn't kept" and offers **New chat**. An unknown new link says "Conversation unavailable".
+
+## Approve a Doc action
+
+- [ ] A pending action card shows the capability, exact target and limits. A file-write card also shows what the immediate write contains and the scope of later writes to that file. **Approve** saves a standing grant and **Deny** closes the card. If the claim is gone, the decision is refused with “Doc lost this turn; ask again”.
+- [ ] Settings lists the signed-in partner's active **Doc approvals** and lets them revoke each one.
+- [ ] Native dispatch and automatic standing-grant reuse remain closed until the relevant driver passes its live dispatch check.
 
 ## Confirm a save
 
@@ -78,6 +86,8 @@ The owner approved this design on 2026-11-25. Check each line on a signed-in app
 - [ ] **Save draft and open review** opens the review for the exact new draft, even if another reply leads the conversation card on Home. A draft already on the email, or a pending draft answering another email in the same conversation and mailbox, keeps its saved text, and Doc's new wording is not used. Doc then stays on the chat and shows "Opened your saved draft. Doc's new wording wasn't used." with an **Open reply review** link to that draft. The partner reviews and submits mail in that review.
 - [ ] **Talk to Doc about this draft** in reply review opens Doc with the exact pending draft and its source email. Doc can propose a revised subject, body, or both. Edit the proposed text and choose **Save revision** to update that draft and return to its review. A newer revision or a draft that has left pending needs a fresh review. **Send reply** stays in reply review.
 - [ ] If a save fails, the edit stays visible and the message says what happened. A lost response offers **Retry** for the same save. A target or step that changed asks the partner to open the record or ask Doc again. Reloading after success shows the saved result once.
+
+- [ ] A direct request to remember or reset draft length or deal comparison format shows a pending card with the preference, the choice and its personal or team scope. **Save preference** commits the exact choice. **Reset preference** removes the saved choice so the key's default applies. Settings shows both controls and lets the partner save or reset them directly.
 
 ## Start Doc from a button
 

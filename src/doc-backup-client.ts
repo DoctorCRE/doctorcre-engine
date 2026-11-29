@@ -32,7 +32,7 @@ type BackupRequest = {
 
 type BackupResult =
 	| { kind: "answer"; text: string; toolCalls: ToolCall[] }
-	| { kind: "credits_exhausted" }
+	| { kind: "credits_exhausted"; beforeTools: boolean }
 	| { kind: "failed"; reason: string };
 
 const textBlock = z.object({ type: z.literal("text"), text: z.string() });
@@ -130,7 +130,10 @@ async function exchange(
 					error.status === 400 &&
 					creditErrorSchema.safeParse(error.error).success
 				) {
-					return { kind: "credits_exhausted" };
+					return {
+						kind: "credits_exhausted",
+						beforeTools: toolCalls.length === 0,
+					};
 				}
 				return failed(`Claude returned HTTP ${error.status}`);
 			}

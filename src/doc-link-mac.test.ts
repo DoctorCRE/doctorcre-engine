@@ -21,6 +21,7 @@ import {
 	readDocLinkConfig,
 	runDocLink,
 } from "../scripts/doc-link.ts";
+import { docCatalogReport } from "./doc-models.ts";
 
 beforeEach(() => mock.timers.enable({ apis: ["setInterval"] }));
 afterEach(() => mock.timers.reset());
@@ -40,7 +41,15 @@ const history = [
 	{ question: "Prior question", answer: { text: "Prior answer" } },
 ];
 
-function claimed(question: string, claimId = firstClaim, until = 120_000) {
+function claimed(
+	question: string,
+	claimId = firstClaim,
+	until = 120_000,
+	options?: {
+		run_with?: import("./doc-models.ts").DocChoice;
+		preferences?: { draft_length?: string; deal_comparison_format?: string };
+	},
+) {
 	return Response.json({
 		kind: "turn",
 		claim_id: claimId,
@@ -53,6 +62,7 @@ function claimed(question: string, claimId = firstClaim, until = 120_000) {
 			context,
 		},
 		history,
+		...options,
 	});
 }
 
@@ -151,22 +161,33 @@ async function runLink(
 	for (const request of requests) {
 		assert.equal(request.method, "POST");
 		assert.equal(request.headers.get("Authorization"), `Bearer ${credential}`);
-		assert.equal(request.headers.get("Doc-Link-Prompt-Boundary"), "1");
+		assert.equal(request.headers.get("Doc-Link-Prompt-Boundary"), "2");
 		assert.equal(request.headers.get("Cookie"), null);
 		assert.equal(request.redirect, "error");
 		if (new URL(request.url).pathname.endsWith("/claim"))
 			assert.equal(request.headers.get("Doc-Link-Backend"), backend);
 	}
 	return Promise.all(
-		requests.map(async (request) => ({
-			path: new URL(request.url).pathname,
-			readiness: request.headers.get("Doc-Link-Readiness"),
-			mailReadiness:
-				JSON.parse(request.headers.get("Doc-Link-Work-Readiness") ?? "null")
-					?.mail ?? null,
-			work: request.headers.get("Doc-Link-Work"),
-			body: request.body ? await request.json() : null,
-		})),
+		requests.map(async (request) => {
+			const body: unknown = request.body ? await request.json() : null;
+			const path = new URL(request.url).pathname;
+			if (path.endsWith("/claim")) {
+				const { providers } = docCatalogReport.parse(body);
+				assert.deepEqual(
+					providers.map(({ provider }) => provider),
+					[backend],
+				);
+			}
+			return {
+				path: new URL(request.url).pathname,
+				readiness: request.headers.get("Doc-Link-Readiness"),
+				mailReadiness:
+					JSON.parse(request.headers.get("Doc-Link-Work-Readiness") ?? "null")
+						?.mail ?? null,
+				work: request.headers.get("Doc-Link-Work"),
+				body: path.endsWith("/claim") ? null : body,
+			};
+		}),
 	);
 }
 
@@ -226,7 +247,12 @@ test("Doc link runs a private Claude print session and submits only the final an
 		}
 	});
 	const [claim, completion, next] = await runLink(
-		[claimed("Inspect"), status(204)],
+		[
+			claimed("Inspect", firstClaim, 120_000, {
+				preferences: { draft_length: "short" },
+			}),
+			status(204),
+		],
 		binary,
 		join(directory, "managed"),
 	);
@@ -264,12 +290,23 @@ test("Doc link runs a private Claude print session and submits only the final an
 	observed.args[promptIndex + 1] = "<fixed prompt>";
 	assert.deepEqual(observed.args, [
 		"--no-session-persistence",
+		"--setting-sources",
+		"",
+		"--settings",
+		'{"disableAllHooks":true,"disableClaudeAiConnectors":true}',
+		"--no-chrome",
+		"--disable-slash-commands",
+		"--strict-mcp-config",
+		"--permission-mode",
+		"dontAsk",
 		"-p",
 		"--output-format",
 		"stream-json",
 		"--verbose",
 		"--input-format",
 		"stream-json",
+		"--tools",
+		"",
 		"--mcp-config",
 		"<MCP config>",
 		"--allowedTools",
@@ -289,6 +326,7 @@ test("Doc link runs a private Claude print session and submits only the final an
 	assert.deepEqual(observed.input, {
 		turn: { question: "Inspect", context },
 		history,
+		preferences: { draft_length: "short" },
 	});
 	assert.equal(observed.credential, credential);
 	assert.equal(observed.inheritedKey, undefined);
@@ -363,7 +401,7 @@ const managedSources = [
 ] satisfies [string, string, string | null][];
 
 for (const [source, name, contents] of managedSources) {
-	test(`Doc link offers chat-only polling when it finds ${source}`, async (t) => {
+	test(`Doc link leaves both queues available for backup when it finds ${source}`, async (t) => {
 		const directory = await mkdtemp(join(process.cwd(), ".scratch."));
 		const path = join(directory, name);
 		await mkdir(join(path, ".."), { recursive: true });
@@ -385,7 +423,7 @@ for (const [source, name, contents] of managedSources) {
 		});
 		const errors = t.mock.method(console, "error", () => {});
 		const requests = await runLink([status(401)], claude, directory);
-		assert.deepEqual(requests, [poll("ready", null)]);
+		assert.deepEqual(requests, [poll(null, null)]);
 		assert.equal(errors.mock.calls.length, 1);
 		assert.match(
 			String(errors.mock.calls[0]?.arguments[0]),
@@ -1050,55 +1088,106 @@ test("Codex config needs an absolute binary path", async () => {
 	);
 });
 
-test("Doc link runs the registered default even when it is listed second", async () => {
+test("Doc reports both model catalogs and runs chat with the claimed provider and effort", async () => {
+	const runWith = {
+		provider: "codex",
+		model: "example-codex",
+		effort: "high",
+	} as const;
+	let polls = 0;
+	let credited: unknown;
 	await runDocLink(
 		{
 			engine,
 			credential,
-			default_backend: "codex",
+			default_backend: "claude",
 			backends: [
-				{ backend: "claude", binary: claude },
 				{ backend: "codex", binary: codex },
+				{ backend: "claude", binary: claude },
 			],
 		},
 		{
 			now: () => 60_000,
-			wait: async () => assert.fail("Did not stop after the poll"),
-			fetch: async (_url, init) => {
-				const headers = new Headers(init?.headers);
-				assert.equal(headers.get("Doc-Link-Backend"), "codex");
-				assert.equal(headers.get("Doc-Link-Readiness"), "ready");
-				return status(401);
+			wait: async () => {},
+			async fetch(url, init) {
+				const request = new Request(url, init);
+				const path = new URL(request.url).pathname;
+				if (path.endsWith("/mcp"))
+					return Response.json({
+						id: 1,
+						result: { serverInfo: { name: "doctorcre-doc" } },
+					});
+				const body: unknown = await request.json();
+				if (path.endsWith("/result")) {
+					const data = z
+						.object({ kind: z.string(), provider: z.string().optional() })
+						.parse(body);
+					if (data.kind === "answered") credited = data.provider;
+					return status(204);
+				}
+				if (polls++) return status(401);
+				assert.equal(request.headers.get("Doc-Link-Backend"), "claude");
+				const { providers } = docCatalogReport.parse(body);
+				assert.deepEqual(providers, [
+					{
+						provider: "codex",
+						readiness: "ready",
+						mail_readiness: null,
+						resets_at: null,
+						models: [
+							{
+								id: "example-codex",
+								label: "Example Codex",
+								efforts: ["high"],
+							},
+						],
+					},
+					{
+						provider: "claude",
+						readiness: "ready",
+						mail_readiness: "ready",
+						resets_at: null,
+						models: [
+							{
+								id: "example-claude",
+								label: "Example Claude",
+								efforts: ["medium"],
+							},
+						],
+					},
+				]);
+				return claimed("Use chosen model", firstClaim, 120_000, {
+					run_with: runWith,
+					preferences: { deal_comparison_format: "one_section_per_deal" },
+				});
 			},
 		},
 	);
+	assert.equal(polls, 2);
+	assert.equal(credited, "codex");
 });
 
 for (const [backend, policy] of [
 	["claude", "managed-settings.json"],
 	["codex", "requirements.toml"],
 ] as const) {
-	test(`Doc answers on ${backend} with managed settings and leaves mail available for backup`, async (t) => {
+	test(`Doc leaves both ${backend} queues available for backup when isolation is unavailable`, async (t) => {
 		await using directory = await mkdtempDisposable(
 			join(process.cwd(), ".scratch."),
 		);
 		await writeFile(join(directory.path, policy), "{}");
 		t.mock.method(console, "error", () => {});
 		const requests = await runLink(
-			[claimed("Question"), status(204)],
+			[status(204)],
 			backend === "codex" ? codex : claude,
 			directory.path,
 			backend,
 		);
-		assert.deepEqual(requests, [
-			poll("ready", null),
-			answered(firstClaim),
-			poll("ready", null),
-		]);
+		assert.deepEqual(requests, [poll(null, null), poll(null, null)]);
 	});
 }
 
-test("Codex offers chat only with a missing or altered mail catalog", async () => {
+test("Codex pauses when its isolation catalog is missing or altered", async () => {
 	await using directory = await mkdtempDisposable(
 		join(process.cwd(), ".scratch."),
 	);
@@ -1155,5 +1244,29 @@ for (const [question, reset] of [
 				poll("ready"),
 			],
 		);
+	});
+}
+
+for (const backend of ["claude", "codex"] as const) {
+	test(`${backend} cannot dispatch an unsupported native write`, async () => {
+		await using directory = await mkdtempDisposable(
+			join(process.cwd(), ".scratch."),
+		);
+		const binary = join(directory.path, "runner.ts");
+		await copyFile(backend === "claude" ? claude : codex, binary);
+		const requests = await runLink(
+			[claimed("Write synthetic marker"), status(204)],
+			binary,
+			join(directory.path, "managed"),
+			backend,
+		);
+		assert.deepEqual(requests, [
+			poll("ready"),
+			answered(firstClaim),
+			poll("ready"),
+		]);
+		await assert.rejects(readFile(join(directory.path, "unsupported.log")), {
+			code: "ENOENT",
+		});
 	});
 }
