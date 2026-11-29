@@ -1,6 +1,9 @@
 import assert from "node:assert/strict";
+import { execFile } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { after, before, test } from "node:test";
+import { fileURLToPath, URL } from "node:url";
+import { promisify } from "node:util";
 import type pg from "pg";
 import { copyTest, readSchema } from "./test-copy.ts";
 
@@ -147,9 +150,23 @@ test("removing call privacy and adding the phase source matches a fresh build", 
 	const phaseView = "next_partner.deal_phase_change";
 	const previousColumns = await columns(db, phaseView);
 	assert.ok(!previousColumns.some(({ name }) => name === "source_event_id"));
-	const phaseSource = await readSchema("add-partner-phase-source-event.sql");
-	await db.query(phaseSource);
-	await db.query(phaseSource);
+	const psql = promisify(execFile);
+	const applyPhaseSource = () =>
+		psql("psql", [
+			"-X",
+			"-v",
+			"ON_ERROR_STOP=1",
+			"-f",
+			fileURLToPath(
+				new URL(
+					"../schema/add-partner-phase-source-event.sql",
+					import.meta.url,
+				),
+			),
+			migrated.connectionString,
+		]);
+	await applyPhaseSource();
+	await applyPhaseSource();
 	assert.deepEqual(await columns(db, phaseView), [
 		...previousColumns,
 		{ name: "source_event_id", type: "uuid" },
