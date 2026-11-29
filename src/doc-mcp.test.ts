@@ -1112,11 +1112,13 @@ test("a picked deal scopes four reply reads for unfiled mail", async (t) => {
 	});
 	const { credential } = await issue(owner);
 	await db.query(`begin; set local engine.job = 'old_system';
+		insert into activity_about (activity_id, party_id) values ('${mail}', '${client}');
 		delete from activity_about where activity_id = '${mail}' and deal_id = '${deal}';
 		commit;`);
 	t.after(() =>
 		db.query(`begin; set local engine.job = 'old_system';
 			insert into activity_about (activity_id, deal_id) values ('${mail}', '${deal}');
+			delete from activity_about where activity_id = '${mail}' and party_id = '${client}';
 			commit;`),
 	);
 	const picked = await claim(owner);
