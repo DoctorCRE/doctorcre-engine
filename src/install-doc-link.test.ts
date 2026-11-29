@@ -256,11 +256,12 @@ if (polls) assert.equal(polls.length, 0);
 							);
 							return;
 						}
-						if (error && typeof error.code !== "number") {
+						const status = error ? error.code : 0;
+						if (typeof status !== "number") {
 							reject(error);
 							return;
 						}
-						resolve({ status: error?.code ?? 0, stdout, stderr });
+						resolve({ status, stdout, stderr });
 					},
 				);
 				child.stdin?.on("error", reject);
