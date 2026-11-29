@@ -300,6 +300,12 @@ What draws each deal page part from the engine. App files are in `DoctorCRE/doct
 | People                               | `src/ui/deal-overview-side.ts` (`dealPeopleHtml`)                                                                                            | `GET /api/engine/deals/{id}` `client_id`, `client_name`, `participants`: every party by role in the order client, client contact, vendors, referring agent, listing side; partners skipped                                                                       | `deal_party`, `party`, `party_role`                                                                                                            |
 | One-screen fit                       | `css/deal-overview.css`, `src/ui/scroll-thumb.ts`                                                                                            | none                                                                                                                                                                                                                                                             | none                                                                                                                                           |
 
+### Phase history read
+
+Either partner can call `GET /api/engine/deals/{id}/field-history/phase`. The response has `deal_id`, `field: "phase"` and `changes`. Moves are ordered by when each phase took effect, newest first. Each entry gives the `change_id` as a string, `prior_phase` (null for the first phase), the new `phase`, and `changed_at` as the recorded save time in UTC. `who` gives the partner's name or `job` gives the job that saved the move.
+
+`source` gives `{ kind: "call", id }` for a recorded source call or `{ kind: "invoice_email", id }` for the recorded invoice email on a close. It is null when neither source is recorded. A copied phase needs recorded move evidence to appear. A deal with no recorded moves returns an empty `changes` array. An unknown deal or field returns `404`. The deal page will use this read in a later unit.
+
 ## Questions for the owner
 
 1. Answered on 2026-11-18 (#728). The new database keeps each deal's client website registration.
