@@ -201,6 +201,12 @@ for (const startingPhase of [null, "research"]) {
 		const afterFirst = await watchWatermark();
 		await move("touring", "negotiation");
 		await move("negotiation", "touring");
+		await db.query(
+			`update change set changed_at = ($2::timestamptz + interval '1 microsecond')
+			where table_name = 'deal_phase_change' and record ->> 'deal_id' = $1
+			and new_value ->> 'phase' = 'research'`,
+			[watchedDeal, afterFirst],
+		);
 		const laterMoves = [
 			["touring", "negotiation"],
 			["negotiation", "touring"],

@@ -496,6 +496,7 @@ test("backup skips a filing job that the Mac is committing as failed", async (t)
 		const dispatch = tick();
 		pending.push(dispatch);
 		void dispatch.catch(() => {});
+		await dispatch;
 		await waitForBlockedTransaction(db, macPid);
 	} finally {
 		await db.query("rollback");
