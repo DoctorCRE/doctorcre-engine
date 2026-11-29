@@ -4,7 +4,7 @@ The engine will move to a new, cleanly connected database in one planned step, a
 
 ## Records
 
-- **`party`**: every person and company, once, each with its own id. `kind` is `person` or `company`. A person's `npi` is their individual NPI, and a company's its organization NPI. `how_found` says how a lead or client was found.
+- **`party`**: every person and company, once, each with its own id. `kind` is `person` or `company`. A person's `npi` is their individual NPI, and a company's its organization NPI. `how_found` says how a lead or client was found. `county_fips`, when known, names the county of the party's own location.
 - **`merged_party`**: what a merged-away duplicate leaves behind: its old id and the record it became. Nothing lists or shows it.
 - **`app_user`**: each person who uses the system, today the two partners, one row each with their person's id and the `slug` they sign in under. `user` is a reserved word in PostgreSQL. A user still shows on timelines and deals as their person. Each user's facts will be columns here, or a child table keyed by the user, as they come.
 - **`user_preference`**: a user's own settings and notification choices: their time zone, quiet hours and whether notifications reach their devices.
@@ -25,6 +25,7 @@ The engine will move to a new, cleanly connected database in one planned step, a
 - **`relationship_level`**: the four levels of how well the team knows a vendor, from 0, Prospective, to 3, Core.
 - **`introduction`**: one introduction between a vendor and the team, or a client bringing a vendor to their deal.
 - **`property`**: a building, by address, with its county and its point on the map once geocoded, and its name, class, type, year built and stories when known.
+- **`census_county`**: the 2020 Census county and county-equivalent codes, names and state postal abbreviations. These reference rows carry no change stamps.
 - **`market`**: a named market, such as a metro area, by the counties it covers (`market_county`) and, for a market named for an area, the towns inside it (`market_city`).
 - **`territory`**: the area someone serves, as a set of `territory_piece` rows.
 - **`deal`**: one piece of brokerage work, with its kind, its reason, its deal owner, its market, its closed value, why it is parked, if it is, with who parked it and when, and whether it needs attention.
@@ -150,7 +151,7 @@ Each rule has a test in `src/next-database.test.ts` that fails without it. The t
 38. A person or company is marked do not contact once, with a reason that is never blank and never changes. Its optional until-date may change; outreach reads active_do_not_contact, which includes a stop through that date and an indefinite stop forever.
 39. An outside id is for exactly one person, company, deal or email, is stored once per source, and the engine never rewrites or removes one. A merge moves it to the survivor. Its source is a lower-case name, and its value has no space around it.
 40. A territory piece is exactly one of a whole state, a named market, or a distance of more than zero miles from a base point, and a territory holds each piece once.
-41. A state is a two-digit and a county a five-digit Census FIPS code. A latitude is between -90 and 90 and a longitude between -180 and 180, and a property has both or neither.
+41. A state is a two-digit and a county a five-digit Census FIPS code. A party's county code must also exist in `census_county`. A latitude is between -90 and 90 and a longitude between -180 and 180, and a property has both or neither.
 42. A market's name is never blank and is used once, and a market holds each county once. A market lists each town once, ignoring case, by a nonblank name without surrounding spaces. A territory's name is never blank.
 43. Someone serves a territory that exists, ends no earlier than they started, and is linked once per start date.
 44. A merge joins two different people or two different companies, neither merged away. It never merges a user away, and never two records that each hold an NPI.
@@ -224,7 +225,7 @@ Two people adding different links to one deal at the same time both keep theirs,
 
 `schema/next.sql` defines `engine`, the role the engine will use on this database. A login takes it with `grant engine to <login>`. The engine connects with `role=engine` set, or as a login created in SQL. A role made in the Neon console belongs to `neon_superuser`, and its own rights would bypass these grants. Loading the schema refuses an existing `engine` role that is a member of any role, is a superuser, bypasses row security, or can create roles or databases or replicate.
 
-The role reads rows in every table, adds rows in every table except `app_user`, `job`, `merged_party`, `change`, `imported_change`, `email_summary`, `platform_metric`, `platform_format` and `relationship_level`, and empties none. A social account it adds has no `engine_publishes_from`, so removing an account and adding it back cannot set one. A text version and a review it adds take the stamp's time, the clock's, which no statement sets. It removes rows only outside history, and changes only these columns:
+The role reads rows in every table, adds rows in every table except `app_user`, `job`, `merged_party`, `change`, `imported_change`, `email_summary`, `platform_metric`, `platform_format`, `relationship_level` and `census_county`, and empties none. A social account it adds has no `engine_publishes_from`, so removing an account and adding it back cannot set one. A text version and a review it adds take the stamp's time, the clock's, which no statement sets. It removes rows only outside history, and changes only these columns:
 
 - a role's, a stage's, a phase's, a deal kind's, a deal reason's, a specialty's, a how-found's or a claim type's label, and a typical length's days;
 - a vendor role's stage, relationship level, relationship partner, disposition, reason and target, a lead role's stage, owner and Needs attention flag, an introduction's date, deal and note, and a knows or can-introduce link's dates and note;
@@ -344,7 +345,7 @@ The website copy uses the deal and client maps to preserve each registration's n
 - Today's `record_source` rows for a party, vendor, lead or client become outside ids of the record it became, and each party's `ref` one under `old_system_ref`. A source is lower-cased, with `_` for each run of anything but letters and digits, so `vendors.xlsx` becomes `vendors_xlsx`. A `dup_candidate` row only hints at a duplicate, so it is listed. So is a row for another kind of record, a row whose record is not copied, a source that folds to `old_system` or `old_system_ref`, which the copy keeps for itself, and an id another record already holds. Rows for deals, activity, events and loop items are left to the copies of those records.
 - A person's company and title become a `party_company` row, with no dates, at the record the company became. A title comes from the survivor first, then its duplicates, and a title beats none. A company's own `org_id` is the national account it belongs to, which has no place until national accounts are designed, so it is listed. So are a company that is not copied or is a person, with the title held there, a title without a company, and a duplicate's other title at the same company.
 - The live source party supplies `city`. The copy trims it and stores null for a missing or blank city. The report lists any recorded city that differs from the destination.
-- `state`, `county`, `contact_state_cadence` and `notes_path` have no place yet, so each value is listed (#271).
+- The party copy lists `state`, `county`, `contact_state_cadence` and `notes_path` for review (#271). The separate [county backfill](#leads-reads-for-the-app) uses old county and state text to fill `party.county_fips`.
 
 ## Clients, brands and national accounts
 
@@ -1114,7 +1115,15 @@ When a role moves to a different party and arrives as a lead, the board, drawer 
 
 The score and old prospect engagement fields are empty. Timing events and research findings are empty lists. The legacy Undo control is absent.
 
-Each board lead carries `market`, the `id` and `name` of the one market whose name or one of whose `market_city` towns matches its city, ignoring case and surrounding spaces, or null when its city matches no market or more than one. A market named for an area, such as Eastern Shore, places leads only by its towns. This is the city half of the market rule; matching by county waits until a lead has a county (#1370). `market_counts` lists every market by name with its `id` and the `count` of board leads placed in it, zero included.
+Each board lead carries `market`, with the matched market's `id` and `name` or null. It matches the lead's city to market names and `market_city` towns, ignoring case and surrounding spaces. If there are no city matches, it uses the party's county code to match `market_county`. Either step places the lead only when it matches exactly one market. `market_counts` lists every market by name with its `id` and the `count` of board leads placed in it, zero included. The response's legacy `state` and `county` fields are null.
+
+For an existing schema, apply [add-party-county.sql](../schema/add-party-county.sql) before deploying this read. Load [seed-census-counties.sql](../schema/seed-census-counties.sql) after the upgrade or a fresh load of `next.sql`. It takes the two digits of `STATEFP` and three digits of `COUNTYFP` from the pipe-delimited reference file and keeps the published `COUNTYNAME` and `STATE`. [2020 Census national county reference file](https://www2.census.gov/geo/docs/reference/codes2020/national_county2020.txt)
+
+A city change clears the old county even if the save repeats that code. A save can supply a different county with the new city. The party has no state column, so the trigger checks city changes only.
+
+After Joe approves the SHA-256 of [backfill-party-counties.sql](../schema/backfill-party-counties.sql), the database owner can run it on the seeded schema. It fills empty counties on directly mapped parties whose city still matches the old record. The old full county name and state postal abbreviation must match one reference row, ignoring case and surrounding spaces. If any eligible party matches several reference rows, the backfill rolls back and lists each ambiguous party ID and its matching codes. A successful run reports how many parties it filled. Derivation from the Census place-by-county file is a later slice.
+
+After the schema upgrade, [propose-party-county-ontology.sql](../schema/propose-party-county-ontology.sql) stages the county catalog definitions. Once a partner approves the exact revisions and files, [approve-party-county-ontology.sql](../schema/approve-party-county-ontology.sql) publishes them alongside the existing catalog as `party-county-1`. The approval requires all 14 specified kind, key, and version combinations. [Ontology approval procedure](ontology/delivery.md#approve-successor-definitions)
 
 The drawer's `plans` text omits old research tags. The read keeps the original note in `notes`, with old record codes named as on the deal page.
 
