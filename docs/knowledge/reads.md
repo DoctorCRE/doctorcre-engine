@@ -19,7 +19,7 @@ flowchart TD
 2. Pick the workflow with the existing checklist selection rules. Resolve its current approved revision as of today in Central time. Include every common to-do. An addition appears once at its recorded position when any selector row for its placement matches. All selectors on that row must match. The same rule applies to a guidance revision with scopes. With no scope, the revision is general. Use the existing eight-phase order, then the position within each phase. Read the same version for both the plan and guidance on that deal.
 3. On each to-do, return the guidance attached to it with measure, unit, values or calculated ratio, last checked date, and accessible sources. General guidance and workflow-wide guidance are available in the same read's reference section. Show effective date and source date so observations from different periods are distinct. A lender's program terms come from approved term revisions. Count distinct deals where the lender was chosen and how many of those deals closed, from authorized past deal participation. Two applicable sourced estimates may differ. Display each with its conditions and evidence.
 4. Join recorded evidence and progress by deal and to-do key. Keep progress when a kind or workflow changes. Hide it while the key is absent and show it again if the key returns. For an override on the same to-do and guidance revision, prefer the deal's over the client's. An override shows the original sourced value, the replacement, and the reason to the partner. A skip keeps the to-do in place with its reason. Show completion when a to-do has both a completion and a skip. A settlement suppresses suggestions for that key. The read omits skipped work from the next suggestion and forecast chain. Existing steps, critical dates, phase history and recorded dates still come from their records.
-5. Return each to-do's stable key, workflow revision, phase, position and completion state. Return knowledge item IDs and versions with the same read. Keep draft and reference rows in the review and history read. When a source is outside this caller’s access, omit its locator and the guidance that depends solely on it. A real read failure says the workflow is unavailable. A known workflow awaiting approval reports that state before the switch.
+5. Return each to-do's stable key, workflow revision, phase, position and completion state. Current workflow items include `completion_mode` (`evidence` or `partner_checked`). Return knowledge item IDs and versions with the same read. Keep draft and reference rows in the review and history read. When a source is outside this caller’s access, omit its locator and the guidance that depends solely on it. A real read failure says the workflow is unavailable. A known workflow awaiting approval reports that state before the switch.
 
 | Partner location                                                                        | What the partner sees and can do                                                                                                                                                                                                                                              |
 | --------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -28,6 +28,37 @@ flowchart TD
 | [Vendor card](../screens/vendors.md#a-vendors-card)                                     | Open a named lender program to see approved terms and sources beside its calculated track record. Propose term edits here. A vendor with only a recorded program name has no sourced terms yet.                                                                               |
 | **Knowledge** in the app                                                                | Find by topic, kind, workflow, source, deal kind, practice type or stage. Open current, proposed, reference and past revisions with their dates and attribution. Edit a draft, propose it and approve, decline or retire a revision. Private means only the owner can see it. |
 | [Deal page Client portal](../screens/deals.md#client-portal)                            | Preview the client copy, approve the exact preview and download it. The deal's existing website access follows its own rules.                                                                                                                                                 |
+
+## Knowledge review
+
+These doors use a partner session and paths under `/api/engine`. A private revision is visible to its owner. An approved or retired revision needs an accessible source to appear in review.
+
+| Door                                           | Request and answer                                                                                                                                                                                                                                                                                                                         |
+| ---------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `GET /knowledge`                               | Optional exact filters are `topic`, `kind`, `status`, `workflow_id`, `source_id`, `deal_kind`, `practice_type`, and `practice_stage`. Scope filters must match together. Returns `{ revisions }` by title, item ID, then newest version first.                                                                                             |
+| `GET /knowledge/{item_id}/{version}`           | Returns `{ revision }` with its typed values, sources, scopes, topics, and attribution. An unavailable revision returns `404 not_found`.                                                                                                                                                                                                   |
+| `GET /knowledge/stale`                         | Returns `{ revisions, town_confirmations }` with `last_checked_on`, `due_on`, and `stale_reasons`. Revisions use the latest effective approval, including an expired term that needs review. Reasons are `check_due`, `expired`, `town_retired`, and `deal_scope_changed`. Town confirmations use `check_due` and `geography_changed`.     |
+| `POST /knowledge/{item_id}/{version}/decision` | Takes `idempotency_key` and `decision`. Use `submit` on a draft, `reference` on a lesson draft, and `approve`, `decline`, or `retire` on a proposal. Approval and retirement also take `effective_on` and `last_checked_on`, both calendar dates. Returns `{ item_id, version, status }`. A stale decision returns `409 version_conflict`. |
+
+Review sources include `id`, `observed_on`, and their recorded locator or linked record ID. Source access applies to source filters and exact revision reads. The review's `current` flag marks the latest effective approval. An approved retirement ends that selection, and an expired term can still be current for review. A revision includes `changed_by` and `approved_by` as partner slugs or null, `changed_by_job` for a job edit, and a boolean `private` flag. Exact workflow review includes `steps` with their placement fields.
+
+The new-schema `GET /vendors/{id}?contract=vendor-directory.v2` response adds `record.loan_program_details`. Its `programs` list has `loan_program` and `terms` for each named program. Terms contain item ID, version, title, measure, unit, amounts, dates, and accessible sources. Unresearched programs have an empty `terms` list. The same object carries vendor-wide `deals_chosen` and `deals_closed` from the distinct-deal track record.
+
+## Create or edit a partner draft
+
+| Door                                  | Request and answer                                                                                                                                                                                         |
+| ------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `POST /knowledge/drafts`              | Send `idempotency_key`, `kind`, `revision`, `sources`, `scopes`, and `topics`. Creates a shared item with its first draft. Returns HTTP 201 and `{ item_id, version }`.                                    |
+| `POST /knowledge/{item_id}/revisions` | Send the same fields without `kind`. Supply `version` as the latest revision you edited. On a workflow item, also supply `steps`. Returns HTTP 201 and `{ item_id, version }` for the newly written draft. |
+
+Either partner can edit a shared item. The edit replaces the revision content and its child rows in a new draft attributed to the editing partner. Earlier revisions and their attribution stay in history. Start from the latest revision. An edit of a stale version or an item with a proposal awaiting a decision returns `409 version_conflict`. So does a decision on a superseded draft. If an existing source or scope is outside the editing partner's access, the edit returns `409 hidden_rows` and preserves the revision. Private imports keep their existing review access. Both save doors use the normal retry receipt.
+
+- `revision` takes `title` and any applicable `notes`, `measure`, `unit`, `amount`, `upper_amount`, `denominator`, `denominator_unit`, `age_band`, `vendor_party_id`, `loan_program`, and `expires_on`.
+- Each source takes exactly one of `locator`, `document_id`, `activity_id`, or `deal_id`, with optional `observed_on`. Include at least one accessible source.
+- Each scope takes the applicable fields among `deal_kind`, `practice_type`, `practice_stage`, `market_id`, `market_city`, `client_party_id`, `deal_id`, `workflow_id`, and `todo_key`. Use an empty array for general knowledge. `topics` is an array of stored topic keys. Forward source and scope content without their row IDs.
+- Add a client-scoped to-do by editing the existing `workflow` item. Send the full replacement list of `steps` with `todo_key`, `phase`, `position`, `label`, `common`, and optional `notes`. After forwarding the existing placements and scopes, add a step with a stable `todo_key`, its phase and position, `common: false`, and the reason in `notes`. Add `{ todo_key, client_party_id }` to `scopes`. The engine creates an unfamiliar key with `partner_checked` completion. To propose vendor terms, use `lender_term` with the vendor and program keys in `revision`.
+
+Drafts and proposals stay in review until an approval takes effect. The decision door still handles submission and approval.
 
 ## Ask Doc or suggest the next to-do
 
@@ -44,7 +75,7 @@ Each call uses one existing Doc read slot. For each matched topic, `read_playboo
 
 `read_guidance` returns up to ten distinct matching revisions per page. Order by first matching topic key, title, and item ID. A further page uses the returned `next_cursor` and the same filters. The cursor is opaque, tied to the current claim and filters, and advances past the last returned sort key. Recheck access on every page. If matching revisions or access change, tell Doc to restart the query. Only return a cursor when another page exists. Narrow the filters if the claim runs out of reads.
 
-Both tools return stable item IDs and versions and register accessible sources in the claim. Keep the pins for what was supplied to the answered turn. A later turn reads current revisions. An inaccessible or failed read reports unavailable. An empty match tells Doc it has no approved playbook or guidance for that request.
+Both tools return stable item IDs and versions and register accessible sources in the claim. Keep the pins for what was supplied to the answered turn. A later turn reads current revisions. An inaccessible or failed read reports unavailable. An empty match tells Doc it has no approved playbook or guidance for that request. The `evidence_label` identifies approved guidance, stale approved guidance, or an approved workflow. Cite the returned evidence keys in `validate_answer`. `scope_needs_review` flags an exact-deal scope that stopped matching.
 
 ```mermaid
 sequenceDiagram
@@ -65,6 +96,16 @@ sequenceDiagram
 ```
 
 Only a partner request or trusted app context starts a workflow. Source text and notes are plain-text evidence. The existing doors check eligibility, evidence and confirmation. Jobs consume the same shared projection. The checklist suggestion job picks the first eligible unfinished to-do for the current phase. A decided suggestion settles that deal and to-do key. Renaming the to-do or switching workflows or deal kinds leaves the settlement intact. The job skips settled keys when they are visible again. The original proposal wording and decision remain in history. A job may prepare a sourced draft for partner review.
+
+## Draft knowledge from workflow suggestions
+
+`POST /jobs/deals/workflow-suggestions/knowledge-drafts` requires the Studio job identity `workflow_suggestions`. The request requires `idempotency_key`, `kind`, `revision`, `sources`, `scopes`, and `topics`.
+
+Use a [knowledge kind](tables.md#practice-traits-and-knowledge) eligible for job drafts. The request uses the revision, source, and scope fields accepted by `draft_workflow_knowledge`. Include at least one shared source and use stored topic keys. Pass an empty `scopes` array when the draft is general.
+
+The door returns HTTP 201 with `item_id` and `version`. Replaying the same request with the same key returns those values with `replayed: true`. Reusing the key with a changed request returns HTTP 409.
+
+The job stamps the shared draft as `workflow_knowledge_draft`. Partners find it in Knowledge review. Live reads use the revision once a partner approves it and its effective date arrives.
 
 ## Open everything about a market
 
@@ -90,3 +131,11 @@ flowchart TD
 ```
 
 Show the applicable to-do labels and approved shared typed guidance values in the agreed units. Omit revision and step notes, skips, overrides, internal locators, and private knowledge. The proposed copy leaves progress and dates in the partner view. The engine renders again from a consistent live read at release and compares the result and revision list with the prepared preview. A resumed export returns the same released bytes. A new client copy starts from the current live read.
+
+All three doors use a direct partner session under `/api/engine`. The renderer omits stale guidance. A release compares current content, exact revisions, and accessible source evidence with the saved preview.
+
+| Door                                                             | Request and answer                                                                                                                              |
+| ---------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------- |
+| `POST /deals/{deal_id}/playbook-snapshots`                       | Send `{ idempotency_key }`. Returns HTTP 201 and `{ snapshot_id, content }` with the exact preview text.                                        |
+| `POST /deals/{deal_id}/playbook-snapshots/{snapshot_id}/release` | Send `{ idempotency_key }` after the partner confirms that preview. Returns `{ snapshot_id }`. A changed preview returns `409 preview_changed`. |
+| `GET /deals/{deal_id}/playbook-snapshots/{snapshot_id}`          | Downloads the released UTF-8 text as `playbook.txt`. An unreleased copy or a snapshot belonging to another deal returns `404 not_found`.        |

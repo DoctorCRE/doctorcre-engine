@@ -123,8 +123,27 @@ flowchart LR
   center --- n0
   n1["Doc conversation"]
   center --- n1
-  n2["Email (area)"]
+  n2["Doc knowledge revision"]
   center --- n2
+  n3["Email (area)"]
+  center --- n3
+```
+
+### Doc knowledge revision
+
+```mermaid
+---
+config:
+  layout: elk
+  flowchart:
+    htmlLabels: false
+---
+flowchart LR
+  center["Doc knowledge revision"]
+  n0["Doc turn"]
+  center --- n0
+  n1["Knowledge (area)"]
+  center --- n1
 ```
 
 ## Foreign keys
@@ -139,6 +158,8 @@ flowchart LR
 | [doc_judgment_job](next.doc_judgment_job.md) (`owner_user_id`, `is_account_partner`)      | [app_user](next.app_user.md) (`id`, `is_account_partner`)                           |
 | [doc_judgment_job](next.doc_judgment_job.md) (`id`, `first_destination`)                  | [doc_judgment_destination](next.doc_judgment_destination.md) (`job_id`, `position`) |
 | [doc_judgment_job](next.doc_judgment_job.md) (`activity_id`, `owner_user_id`)             | [email_mailbox](next.email_mailbox.md) (`activity_id`, `user_id`)                   |
+| [doc_knowledge_revision](next.doc_knowledge_revision.md) (`turn_id`)                      | [doc_turn](next.doc_turn.md) (`id`)                                                 |
+| [doc_knowledge_revision](next.doc_knowledge_revision.md) (`item_id`, `version`)           | [knowledge_revision](next.knowledge_revision.md) (`item_id`, `version`)             |
 | [doc_link](next.doc_link.md) (`owner_user_id`, `is_account_partner`)                      | [app_user](next.app_user.md) (`id`, `is_account_partner`)                           |
 | [doc_link_provider](next.doc_link_provider.md) (`owner_user_id`)                          | [doc_link](next.doc_link.md) (`owner_user_id`)                                      |
 | [doc_model_choice](next.doc_model_choice.md) (`owner_user_id`, `is_account_partner`)      | [app_user](next.app_user.md) (`id`, `is_account_partner`)                           |
@@ -151,7 +172,7 @@ flowchart LR
 
 Numbers count foreign keys between the two areas.
 
-[Changes and preferences](viewpoint-changes-preferences.md) (1) · [Deals](viewpoint-deals.md) (1) · [Email](viewpoint-email.md) (2) · [People](viewpoint-people.md) (1) · [Relationships](viewpoint-relationships.md) (2) · [Users and jobs](viewpoint-users-jobs.md) (4)
+[Changes and preferences](viewpoint-changes-preferences.md) (1) · [Deals](viewpoint-deals.md) (1) · [Email](viewpoint-email.md) (2) · [Knowledge](viewpoint-knowledge.md) (1) · [People](viewpoint-people.md) (1) · [Relationships](viewpoint-relationships.md) (2) · [Users and jobs](viewpoint-users-jobs.md) (4)
 
 ## Tables
 
@@ -162,3 +183,4 @@ Numbers count foreign keys between the two areas.
 - [Doc link provider](next.doc_link_provider.md)
 - [Doc model choice](next.doc_model_choice.md)
 - [Doc turn](next.doc_turn.md)
+- [Doc knowledge revision](next.doc_knowledge_revision.md)

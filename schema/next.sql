@@ -5072,8 +5072,8 @@ create table knowledge_revision (
 		else num_nonnulls(approved_by_user_id, approved_at) = 0 end)
 );
 
-create unique index knowledge_revision_one_pending on knowledge_revision (item_id)
-	where status in ('draft', 'proposed');
+create unique index knowledge_revision_one_proposal on knowledge_revision (item_id)
+	where status = 'proposed';
 
 create table knowledge_source (
 	id uuid primary key default gen_random_uuid(),
@@ -5195,10 +5195,16 @@ begin
 	if tg_op = 'UPDATE' and new.status in ('approved', 'retired') then
 		perform lock_knowledge_scope_markets(new.item_id);
 	end if;
-	select max(version) into latest from knowledge_revision where item_id = new.item_id;
+	select version into latest from knowledge_revision where item_id = new.item_id order by version desc limit 1;
 	if tg_op = 'INSERT' then
 		if new.status <> 'draft' or (new.version is not null and new.version <> coalesce(latest, 0) + 1) then
 			raise exception 'Knowledge revisions start as the next draft' using errcode = 'check_violation';
+		end if;
+		if exists (
+			select from knowledge_revision where (item_id, version) = (new.item_id, latest)
+				and (status = 'proposed' or status = 'draft' and partner is null)
+		) then
+			raise exception 'Knowledge item already has a pending revision' using errcode = 'unique_violation';
 		end if;
 		new.version := coalesce(latest, 0) + 1;
 		new.approved_by_user_id := null;
@@ -5206,8 +5212,10 @@ begin
 		return new;
 	end if;
 
+	if old.version <> latest then
+		raise exception 'Knowledge revision is stale' using errcode = 'no_data_found';
+	end if;
 	if (new.item_id, new.version, new.import_key) is distinct from (old.item_id, old.version, old.import_key)
-		or old.version <> latest
 		or old.status not in ('draft', 'proposed') then
 		raise exception 'Knowledge revision is sealed or stale' using errcode = 'check_violation';
 	end if;
@@ -5297,6 +5305,7 @@ begin
 	update knowledge_revision
 	set status = result_status, effective_on = effective_day, last_checked_on = checked_day
 	where (item_id, version, status) = (wanted_item, wanted_version, expected_status)
+		and version = (select max(r.version) from knowledge_revision r where r.item_id = wanted_item)
 	returning * into saved;
 	if not found then
 		raise exception 'Knowledge revision unavailable' using errcode = 'no_data_found';
@@ -5348,6 +5357,14 @@ alter table save_receipt enable row level security;
 create policy legacy_receipt on save_receipt to engine, engine_reader using (knowledge_item_id is null);
 revoke insert on save_receipt from engine;
 grant insert (idempotency_key, created_at, verb, request_hash, answer) on save_receipt to engine;
+
+alter table save_receipt add column knowledge_user_id uuid references app_user;
+alter policy legacy_receipt on save_receipt using (knowledge_item_id is null and knowledge_user_id is null);
+create policy knowledge_decision_receipt on save_receipt to engine using (
+	knowledge_user_id = knowledge_partner()
+	and (knowledge_item_id is null or exists (select from knowledge_item where id = knowledge_item_id))
+);
+grant insert (knowledge_item_id, knowledge_user_id) on save_receipt to engine;
 
 create function protect_knowledge_history() returns void
 language sql as $$
@@ -5577,6 +5594,7 @@ begin
 	end if;
 	if not exists (
 		select from knowledge_revision where (item_id, version, status) = (parent_id, parent_version, 'draft')
+		and version = (select max(r.version) from knowledge_revision r where r.item_id = parent_id)
 		and (item.private_to_user_id is null or item.private_to_user_id = knowledge_partner()
 			or import_key is not null and knowledge_owner_copy())
 	) then
@@ -5628,12 +5646,16 @@ return market_town_current(saved.market_id, saved.city)
 	);
 
 create function knowledge_deal_geography_matches(wanted_deal uuid, wanted_market uuid, wanted_city text)
-returns boolean language sql stable
-begin atomic
+returns boolean language sql stable as $$
 	select wanted_market is null or exists (
 		select from deal d join deal_open_name state on state.deal_id = d.id
+		left join lateral (select p.phase, p.happened_at from next_partner.deal_phase_change p
+			where p.deal_id = d.id order by p.happened_at desc limit 1) latest on true
+		left join imported_deal_board imported on imported.deal_id = d.id
+			and imported.phase is not null and imported.phase_at is not distinct from latest.happened_at
 		where d.id = wanted_deal and case
-			when state.name_key is null and exists (
+			when state.name_key is null and coalesce(imported.phase, latest.phase) is distinct from 'dead'
+				and imported.outcome is distinct from 'lost' and exists (
 				select from deal_town_history h where h.deal_id = d.id
 			) then exists (
 				select from deal_town_history h where h.deal_id = d.id and h.market_id = wanted_market
@@ -5642,7 +5664,7 @@ begin atomic
 			)
 			else d.market_id = wanted_market and (wanted_city is null or state.name_key is not null
 				and market_town_current(wanted_market, wanted_city)
-				and case when d.market_city is not null then d.market_city = wanted_city
+				and case when market_town_current(d.market_id, d.market_city) then d.market_city = wanted_city
 					else exists (select from deal_property p where p.deal_id = d.id)
 						and not exists (
 							select from deal_property p where p.deal_id = d.id and not exists (
@@ -5653,7 +5675,7 @@ begin atomic
 				end)
 		end
 	);
-end;
+$$;
 
 create function check_knowledge_scope_approval(wanted_item uuid, wanted_version integer, metric text, item_kind text)
 returns void language plpgsql as $$
@@ -5999,6 +6021,23 @@ end $$;
 create trigger merge_vendor_practice_type before delete on vendor_vertical
 	for each row execute function merge_vendor_practice_type();
 
+create function workflow_for_deal(wanted_deal uuid) returns setof workflow
+language sql stable
+begin atomic
+	select w.* from deal d
+	cross join lateral (select case
+		when d.renews_lease_id is not null then 'lease'
+		when d.kind in ('lease', 'purchase') then d.kind
+		when d.kind is null and d.reason in ('start_up', 'relocation', 'expansion', 'additional_office') then 'lease'
+		else 'other' end as kind) selected
+	join workflow w on w.deal_kind = selected.kind and w.selector = case
+		when d.renews_lease_id is not null then 'renewal'
+		when selected.kind = 'other' then 'fallback'
+		else 'standard' end
+	where d.id = wanted_deal and (knowledge_partner() is not null
+		or current_setting('engine.job', true) in ('workflow_suggestions', 'attention_alerts'));
+end;
+
 create function workflow_steps_for_deal(wanted_deal uuid)
 returns table (workflow_id uuid, version integer, selector text, template_state text,
 	phase text, "position" integer, todo_key text, label text)
@@ -6008,21 +6047,12 @@ begin atomic
 		select d.id, w.id as workflow_id, w.selector, client.party_id as client_id,
 			pt.slug as practice_type, role.practice_stage
 		from deal d
+		cross join lateral workflow_for_deal(d.id) w
 		left join deal_party client on client.deal_id = d.id and client.role = 'client'
 		left join party_role role on role.party_id = client.party_id and role.role = 'client'
 		left join client_vertical cv on cv.party_id = client.party_id
 		left join practice_type pt on pt.label = cv.vertical
-		cross join lateral (select case
-			when d.renews_lease_id is not null then 'lease'
-			when d.kind in ('lease', 'purchase') then d.kind
-			when d.kind is null and d.reason in ('start_up', 'relocation', 'expansion', 'additional_office') then 'lease'
-			else 'other' end as kind) selected
-		join workflow w on w.deal_kind = selected.kind and w.selector = case
-			when d.renews_lease_id is not null then 'renewal'
-			when selected.kind = 'other' then 'fallback'
-			else 'standard' end
-		where d.id = wanted_deal and (knowledge_partner() is not null
-			or current_setting('engine.job', true) = 'workflow_suggestions')
+		where d.id = wanted_deal
 	)
 	select s.workflow_id, r.version, s.selector,
 		case when s.selector = 'fallback' then 'deal_type_unknown' else 'current' end,
@@ -6038,6 +6068,74 @@ begin atomic
 	order by array_position(array['pending', 'research', 'site_selection', 'negotiation', 'legal',
 		'due_diligence', 'closing', 'closed'], p.phase), p.position;
 end;
+
+create function workflow_plan_for_deal(wanted_deal uuid) returns jsonb
+language sql stable security definer
+begin atomic
+	select jsonb_build_object(
+		'id', w.id, 'version', r.version, 'selector', w.selector, 'deal_kind', w.deal_kind,
+		'state', case when r.version is not null then 'current'
+			when exists (select from knowledge_revision past where past.item_id = w.id
+				and past.status in ('approved', 'retired') and past.effective_on <= knowledge_business_day())
+			then 'unavailable' else 'approval_pending' end,
+		'steps', (select coalesce(jsonb_agg(jsonb_build_object(
+			'todo_key', s.todo_key, 'phase', s.phase, 'position', s.position, 'label', s.label,
+			'completion_mode', todo.completion_mode,
+			'notes', case when knowledge_partner() is not null then step.notes end,
+			'skipped', p.skip_reason is not null,
+			'skip_reason', case when knowledge_partner() is not null then p.skip_reason end,
+			'finished_on', (p.completed_at at time zone 'America/Chicago')::date,
+			'settled', coalesce(p.settled, false))
+			order by array_position(array['pending', 'research', 'site_selection', 'negotiation', 'legal',
+				'due_diligence', 'closing', 'closed'], s.phase), s.position), '[]')
+		from workflow_steps_for_deal(wanted_deal) s
+		join playbook_step step on (step.workflow_id, step.version, step.todo_key) =
+			(s.workflow_id, s.version, s.todo_key)
+		join todo on todo.key = s.todo_key
+		left join deal_todo_progress p on (p.deal_id, p.todo_key) = (wanted_deal, s.todo_key))
+	)
+	from workflow_for_deal(wanted_deal) w left join lateral current_knowledge_revision(w.id) r on true;
+end;
+
+create function workflow_calendar_active() returns boolean
+language sql stable security definer
+begin atomic
+	select exists (select from workflow w join knowledge_revision r on r.item_id = w.id
+		where r.status in ('approved', 'retired') and r.effective_on <= knowledge_business_day());
+end;
+
+-- Keep the original date guard only while Plan is still using the old checklist.
+drop trigger deal_plan_date_workflow_todo on deal;
+drop trigger deal_plan_date_workflow_todo on deal_plan_date;
+create constraint trigger deal_plan_date_workflow_todo after update of kind, reason on deal
+	for each row when ((old.kind, old.reason) is distinct from (new.kind, new.reason)
+		and not workflow_calendar_active()) execute function check_deal_plan_todo();
+create constraint trigger deal_plan_date_workflow_todo after insert or update on deal_plan_date
+	for each row when (not workflow_calendar_active()) execute function check_deal_plan_todo();
+
+create or replace function write_deal_plan_date(for_deal uuid, plan_todo text, end_on date) returns void
+language plpgsql security definer as $$
+declare
+	active boolean;
+begin
+	perform from deal where id = for_deal for update;
+	active := workflow_calendar_active();
+	if plan_todo is null then
+		update deal_plan_date as d set target_on = null
+		where deal_id = for_deal and target_on is not null and (not active or exists (
+			select from workflow_steps_for_deal(for_deal) s where s.todo_key = d.todo));
+	else
+		if active and not exists (
+			select from workflow_steps_for_deal(for_deal) s where s.todo_key = plan_todo
+		) then
+			raise exception 'A plan date belongs to a to-do in the current approved workflow'
+				using errcode = 'check_violation', constraint = 'deal_plan_date_workflow_todo';
+		end if;
+		insert into deal_plan_date (deal_id, todo, target_on) values (for_deal, plan_todo, end_on)
+		on conflict (deal_id, todo) do update set target_on = excluded.target_on
+		where deal_plan_date.target_on is distinct from excluded.target_on;
+	end if;
+end $$;
 
 create function lock_county_markets(markets uuid[]) returns void language plpgsql as $$
 begin
@@ -6507,7 +6605,9 @@ begin
 		'reopen_deal_todo(uuid,text)'::regprocedure, 'write_deal_todo_skip(uuid,text,text)'::regprocedure,
 		'settle_workflow_proposal()'::regprocedure, 'guard_playbook_override()'::regprocedure,
 		'merge_playbook_overrides(uuid,uuid)'::regprocedure, 'workflow_todo_suppressed(uuid,text)'::regprocedure,
-		'workflow_steps_for_deal(uuid)'::regprocedure] loop
+		'workflow_steps_for_deal(uuid)'::regprocedure, 'workflow_for_deal(uuid)'::regprocedure,
+		'workflow_plan_for_deal(uuid)'::regprocedure, 'workflow_calendar_active()'::regprocedure,
+		'write_deal_plan_date(uuid,text,date)'::regprocedure] loop
 		execute format('alter function %s set search_path = pg_catalog, %I, pg_temp', routine, current_schema());
 		execute format('revoke execute on function %s from public', routine);
 	end loop;
@@ -6527,15 +6627,140 @@ end $$;
 grant execute on function knowledge_partner(), knowledge_business_day(), current_knowledge_revision(uuid,date),
 	knowledge_source_accessible(uuid,uuid) to engine, engine_reader;
 grant execute on function confirm_deal_town(uuid,uuid,uuid,text,county_fips,date,timestamptz,text,text,uuid,jsonb) to engine;
-grant execute on function property_town_current(property_market_city), market_town_current(uuid,text)
+grant execute on function property_town_current(property_market_city), market_town_current(uuid,text),
+	knowledge_deal_geography_matches(uuid,uuid,text)
 	to engine, engine_reader;
 grant execute on function draft_workflow_knowledge(text,jsonb,jsonb,jsonb,text[]) to engine;
 grant execute on function decide_knowledge_revision(uuid,integer,text,text,date,date) to engine;
 grant execute on function review_vendor_practice_type(uuid,text,text,text) to engine;
 grant execute on function complete_deal_todo(uuid,uuid,integer,text), reopen_deal_todo(uuid,text),
 	write_deal_todo_skip(uuid,text,text), workflow_todo_suppressed(uuid,text) to engine;
-grant execute on function workflow_steps_for_deal(uuid) to engine, engine_reader;
+grant execute on function workflow_steps_for_deal(uuid), workflow_plan_for_deal(uuid) to engine, engine_reader;
+grant execute on function workflow_calendar_active() to engine;
+grant execute on function knowledge_deal_geography_matches(uuid,uuid,text) to engine, engine_reader;
 
 alter table typical_length add foreign key (todo) references todo(key);
 alter table deal_plan_date add foreign key (todo) references todo(key) deferrable initially deferred;
 select seed_knowledge_workflows();
+
+create function lock_shared_knowledge_draft(wanted_item uuid, expected_version integer)
+returns text
+language plpgsql security definer set search_path = pg_catalog, next, pg_temp as $$
+declare
+	item_kind text;
+	latest knowledge_revision;
+begin
+	if knowledge_partner() is null then return null; end if;
+	select kind into item_kind from knowledge_item
+	where id = wanted_item and private_to_user_id is null for update;
+	if not found then return null; end if;
+	select * into latest from knowledge_revision where item_id = wanted_item order by version desc limit 1;
+	if latest.version is distinct from expected_version or latest.status = 'proposed' then
+		raise exception 'Knowledge revision is stale or already proposed' using errcode = 'no_data_found';
+	end if;
+	if exists (
+		select from knowledge_source s where (s.item_id, s.version) = (wanted_item, expected_version)
+			and not knowledge_source_accessible(s.activity_id, s.document_id)
+	) then
+		raise exception 'Knowledge revision has hidden rows' using errcode = '42501';
+	end if;
+	return item_kind;
+end $$;
+revoke all on function lock_shared_knowledge_draft(uuid,integer) from public;
+grant execute on function lock_shared_knowledge_draft(uuid,integer) to engine;
+
+-- Partner-authored workflow drafts can introduce manual to-dos.
+create policy partner_checked_todo_insert on todo for insert to engine with check (
+	knowledge_partner() is not null and completion_mode = 'partner_checked'
+);
+grant insert (key, completion_mode) on todo to engine;
+
+create table doc_knowledge_revision (
+	turn_id uuid not null references doc_turn on delete cascade,
+	item_id uuid not null,
+	version integer not null,
+	primary key (turn_id, item_id, version),
+	foreign key (item_id, version) references knowledge_revision
+);
+create index doc_knowledge_revision_evidence on doc_knowledge_revision (item_id, version);
+alter table doc_knowledge_revision enable row level security;
+create policy doc_knowledge_owner on doc_knowledge_revision to engine using (
+	exists (select from doc_turn t where t.id = turn_id and t.state = 'answered')
+	and exists (select from knowledge_revision r where (r.item_id, r.version) =
+		(doc_knowledge_revision.item_id, doc_knowledge_revision.version) and r.status = 'approved')
+);
+grant select, insert on doc_knowledge_revision to engine;
+
+create table playbook_snapshot (
+	id uuid primary key default gen_random_uuid(),
+	deal_id uuid not null references deal,
+	prepared_by_user_id uuid not null default knowledge_partner() references app_user,
+	prepared_at timestamptz not null default statement_timestamp(),
+	content text not null check (content <> ''),
+	input_hash text not null check (input_hash ~ '^[a-f0-9]{64}$'),
+	released_by_user_id uuid references app_user,
+	released_at timestamptz,
+	check ((released_at is null) = (released_by_user_id is null) and released_at >= prepared_at)
+);
+create index playbook_snapshot_deal on playbook_snapshot (deal_id);
+
+create table playbook_snapshot_revision (
+	snapshot_id uuid not null references playbook_snapshot,
+	item_id uuid not null,
+	version integer not null,
+	primary key (snapshot_id, item_id, version),
+	foreign key (item_id, version) references knowledge_revision
+);
+create index playbook_snapshot_revision_evidence on playbook_snapshot_revision (item_id, version);
+
+alter table playbook_snapshot enable row level security;
+alter table playbook_snapshot_revision enable row level security;
+create policy snapshot_partner_read on playbook_snapshot for select to engine, engine_reader using (
+	knowledge_partner() is not null and exists (select from deal d where d.id = deal_id)
+);
+create policy snapshot_partner_prepare on playbook_snapshot for insert to engine with check (
+	prepared_by_user_id = knowledge_partner() and released_at is null
+	and exists (select from deal d where d.id = deal_id)
+);
+create policy snapshot_pin_read on playbook_snapshot_revision for select to engine using (
+	exists (select from playbook_snapshot p where p.id = snapshot_id)
+);
+create policy snapshot_pin_prepare on playbook_snapshot_revision for insert to engine with check (
+	exists (select from playbook_snapshot p where p.id = snapshot_id and p.released_at is null
+		and p.prepared_by_user_id = knowledge_partner() and p.xmin = pg_current_xact_id()::xid)
+	and exists (select from knowledge_item i
+		cross join lateral current_knowledge_revision(i.id) r
+		where i.private_to_user_id is null and (r.item_id, r.version) =
+			(playbook_snapshot_revision.item_id, playbook_snapshot_revision.version))
+);
+grant select on playbook_snapshot to engine, engine_reader;
+grant insert (deal_id, content, input_hash) on playbook_snapshot to engine;
+grant select, insert on playbook_snapshot_revision to engine;
+
+create function release_playbook_snapshot(wanted_deal uuid, wanted_snapshot uuid, rendered text, rendered_hash text)
+returns boolean
+language plpgsql security definer set search_path = pg_catalog, next, pg_temp as $$
+declare
+	saved playbook_snapshot;
+	partner uuid := knowledge_partner();
+begin
+	if partner is null then return false; end if;
+	select * into saved from playbook_snapshot where (id, deal_id) = (wanted_snapshot, wanted_deal) for update;
+	if not found or saved.content is distinct from rendered or saved.input_hash is distinct from rendered_hash
+		or not exists (select from playbook_snapshot_revision where snapshot_id = saved.id)
+		or exists (
+			select from playbook_snapshot_revision p join knowledge_item i on i.id = p.item_id
+			where p.snapshot_id = saved.id and (i.private_to_user_id is not null or not exists (
+				select from current_knowledge_revision(i.id) r where r.version = p.version
+					and (i.kind = 'workflow' or least(r.expires_on, r.last_checked_on +
+						case when r.measure in ('asking_rent', 'vacant_area') or i.kind = 'lender_term'
+							then 90 else 365 end) > knowledge_business_day())
+			))
+		) then return false;
+	end if;
+	update playbook_snapshot set released_by_user_id = partner, released_at = statement_timestamp()
+	where id = saved.id and released_at is null;
+	return true;
+end $$;
+revoke all on function release_playbook_snapshot(uuid,uuid,text,text) from public;
+grant execute on function release_playbook_snapshot(uuid,uuid,text,text) to engine;

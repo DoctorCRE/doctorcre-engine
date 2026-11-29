@@ -11,6 +11,8 @@ before(async () => {
 	await db.query(`
 		drop function next.workflow_steps_for_deal(uuid) cascade;
 		drop function next.draft_workflow_knowledge(text, jsonb, jsonb, jsonb, text[]);
+		drop function next.lock_shared_knowledge_draft(uuid, integer), next.release_playbook_snapshot(uuid, uuid, text, text);
+		drop table next.doc_knowledge_revision, next.playbook_snapshot_revision, next.playbook_snapshot;
 		drop function next.lock_county_mutation(), next.check_county_mutation(),
 			next.guard_deal_target_town(), next.merge_deal_town_agent(),
 			next.merge_lender_term_program(), next.settle_workflow_proposal(),
@@ -21,7 +23,13 @@ before(async () => {
 		drop table next.deal_todo_progress, next.playbook_completion, next.playbook_override,
 			next.property_market_city, next.deal_town_history, next.deal_town_history_agent cascade;
 		drop function next.review_vendor_practice_type(uuid, text, text, text);
-		drop function next.knowledge_partner(), next.knowledge_business_day() cascade;
+		drop function next.knowledge_partner(), next.knowledge_business_day(),
+			next.knowledge_deal_geography_matches(uuid, uuid, text) cascade;
+		create constraint trigger deal_plan_date_workflow_todo after update of kind, reason on next.deal
+			for each row when (old.kind is distinct from new.kind or old.reason is distinct from new.reason)
+			execute function next.check_deal_plan_todo();
+		create constraint trigger deal_plan_date_workflow_todo after insert or update on next.deal_plan_date
+			for each row execute function next.check_deal_plan_todo();
 		drop trigger merge_knowledge_client on next.party_role;
 		drop trigger merge_vendor_practice_type on next.vendor_vertical;
 		alter table next.party_role drop column practice_stage;
@@ -32,7 +40,7 @@ before(async () => {
 		alter table next.change disable row level security;
 		drop policy legacy_receipt on next.save_receipt;
 		alter table next.save_receipt disable row level security;
-		alter table next.save_receipt drop column knowledge_item_id;
+		alter table next.save_receipt drop column knowledge_item_id, drop column knowledge_user_id;
 		grant insert on next.save_receipt to engine;
 		alter table next.proposal drop column todo_key;
 		drop table next.knowledge_import_reconciliation, next.knowledge_item, next.knowledge_revision, next.knowledge_source,

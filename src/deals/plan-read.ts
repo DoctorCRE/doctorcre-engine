@@ -1,9 +1,21 @@
 import { type Expression, sql, type Transaction } from "kysely";
 import { jsonArrayFrom, jsonObjectFrom } from "kysely/helpers/postgres";
+import {
+	accessibleRevisionSources,
+	dealKnowledgeTraits,
+	matchingKnowledgeTraits,
+	type SourcedRevision,
+	sourcedRevisionFields,
+} from "../knowledge/market.ts";
 import type { DB } from "../next-database.d.ts";
 import { asText } from "../reader.ts";
 import { selectStepsWithOrigin } from "../step-origin.ts";
-import { checklistOf, checklistType, criticalDateLabel } from "./checklist.ts";
+import {
+	checklistOf,
+	checklistType,
+	criticalDateLabel,
+	type WorkflowPlan,
+} from "./checklist.ts";
 import { forecastAttention, forecastDateKinds, planOf } from "./plan.ts";
 
 const chicagoDay = (instant: Expression<unknown>) =>
@@ -138,12 +150,16 @@ export const stepsOf = (db: Transaction<DB>, deal: Expression<string>) =>
 		.orderBy("s.created_at")
 		.orderBy("s.id");
 
+export const workflowPlanOf = (deal: Expression<string>) =>
+	sql<WorkflowPlan | null>`workflow_plan_for_deal(${deal})`;
+
 export const planFactsOf = (
 	db: Transaction<DB>,
 	deal: Expression<string>,
 	kind: Expression<string | null>,
 ) => ({
 	today: chicagoDay(sql`now()`).$notNull(),
+	workflow: workflowPlanOf(deal),
 	lease: jsonObjectFrom(currentLeaseOf(db, deal)),
 	commissions: jsonArrayFrom(commissionsOf(db, deal)),
 	critical_dates: jsonArrayFrom(criticalDatesOf(db, deal)),
@@ -165,9 +181,10 @@ type ChecklistFacts = Parameters<typeof checklistType>[0] & {
 	critical_dates: (Parameters<typeof checklistOf>[0]["criticalDates"][number] &
 		Omit<Parameters<typeof planOf>[0]["critical_dates"][number], "label">)[];
 	today: string;
+	workflow?: WorkflowPlan | null;
 };
 
-const planChecklist = (facts: ChecklistFacts) =>
+export const planChecklist = (facts: ChecklistFacts) =>
 	checklistOf({
 		deal: {
 			id: facts.id,
@@ -178,6 +195,7 @@ const planChecklist = (facts: ChecklistFacts) =>
 		lease: facts.lease,
 		criticalDates: facts.critical_dates,
 		templateCurrent: true,
+		workflow: facts.workflow ?? null,
 		commissions: facts.commissions,
 		requests: [],
 		today: facts.today,
@@ -239,6 +257,13 @@ export function boardTimeline(
 	return {
 		attention,
 		timeline: {
+			...(facts.workflow && {
+				workflow: {
+					id: facts.workflow.id,
+					version: facts.workflow.version,
+					state: facts.workflow.state,
+				},
+			}),
 			phase_spans: plan.phases,
 			expected_signing_on: plan.expected_signing_on,
 			signing_recorded: plan.rows.some(
@@ -256,4 +281,90 @@ export function boardTimeline(
 			),
 		},
 	};
+}
+
+type Guidance = SourcedRevision & {
+	todo_key: string | null;
+	conditions: {
+		deal_kind: string | null;
+		practice_type: string | null;
+		practice_stage: string | null;
+		market_id: string | null;
+		market_city: string | null;
+		client_party_id: string | null;
+		deal_id: string | null;
+		workflow_id: string | null;
+	}[];
+	override: {
+		amount: string;
+		upper_amount: string | null;
+		reason: string;
+		target: "deal" | "client";
+	} | null;
+	lender: {
+		party_id: string;
+		program: string;
+		chosen_deals: number;
+		completed_deals: number;
+	} | null;
+};
+
+export async function readWorkflowGuidance(
+	db: Transaction<DB>,
+	deal: string,
+	workflow: Extract<WorkflowPlan, { state: "current" }>,
+) {
+	const { rows } = await sql<{ guidance: Guidance }>`
+		select to_jsonb(guidance) as guidance from (
+			select ${sourcedRevisionFields}, placement.todo_key, placement.conditions,
+				exception.value as override,
+				case when r.vendor_party_id is not null then jsonb_build_object(
+					'party_id', r.vendor_party_id, 'program', r.loan_program,
+					'chosen_deals', track.chosen, 'completed_deals', track.completed) end as lender
+			from knowledge_item i
+			cross join lateral current_knowledge_revision(i.id) r
+			cross join lateral (${accessibleRevisionSources}) source
+			cross join lateral (${dealKnowledgeTraits(sql.val(deal))}) traits
+			cross join lateral (
+				select s.todo_key, jsonb_agg(to_jsonb(s) - array['id', 'item_id', 'version', 'todo_key',
+					'client_role', 'changed_by_user_id', 'changed_by_job', 'changed_for_user_id',
+					'created_at', 'changed_at'] order by s.id) as conditions
+				from knowledge_scope s where (s.item_id, s.version) = (r.item_id, r.version)
+					and i.kind <> 'workflow' and ${matchingKnowledgeTraits()}
+					and (s.workflow_id is null or s.workflow_id = ${workflow.id}::uuid)
+					and (s.todo_key is null or s.todo_key = any(${workflow.steps.map((step) => step.todo_key)}::text[]))
+					and (s.market_city is null or market_town_current(s.market_id, s.market_city))
+					and knowledge_deal_geography_matches(traits.deal_id, s.market_id, s.market_city)
+				group by s.todo_key
+				union all
+				select null, '[]' where i.kind = 'workflow' or not exists (
+					select from knowledge_scope s where (s.item_id, s.version) = (r.item_id, r.version))
+			) placement
+			left join lateral (
+				select jsonb_build_object('amount', o.amount::text, 'upper_amount', o.upper_amount::text,
+					'reason', o.reason, 'target', case when o.deal_id is null then 'client' else 'deal' end) as value
+				from playbook_override o where (o.item_id, o.version, o.todo_key) =
+					(r.item_id, r.version, placement.todo_key)
+					and o.ended_at is null and (o.deal_id = traits.deal_id or o.client_party_id = traits.client_party_id)
+				order by (o.deal_id is not null) desc limit 1
+			) exception on true
+			left join lateral (
+				select count(*) as chosen, count(*) filter (where
+					coalesce(imported.outcome = 'won', p.phase in ('closed', 'invoiced'), false)) as completed
+				from (
+					select dp.deal_id from deal_party dp where dp.role = 'lender' and dp.party_id = r.vendor_party_id
+					union
+					select dp.deal_id from imported_deal_party dp where dp.role = 'lender' and dp.party_id = r.vendor_party_id
+				) chosen join deal d on d.id = chosen.deal_id
+				left join lateral (select phase, happened_at from deal_phase_change where deal_id = d.id
+					order by happened_at desc limit 1) p on true
+				left join imported_deal_board imported on imported.deal_id = d.id and imported.phase is not null
+					and imported.phase_at is not distinct from p.happened_at
+			) track on r.vendor_party_id is not null
+			where i.kind not in ('lesson', 'playbook')
+				and (i.kind <> 'workflow' or i.id = ${workflow.id}::uuid)
+		) guidance
+		order by guidance.title, guidance.item_id, guidance.todo_key nulls first
+	`.execute(db);
+	return rows.map(({ guidance }) => guidance);
 }

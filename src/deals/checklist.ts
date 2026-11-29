@@ -7,6 +7,7 @@ export type DealType = "lease" | "renewal" | "purchase" | "land";
 type Status =
 	| "not_recorded"
 	| "complete"
+	| "skipped"
 	| "received"
 	| "upcoming"
 	| "due"
@@ -135,6 +136,28 @@ const NOT_DOCUMENTS = new Set([
 ]);
 
 type Request = Awaited<ReturnType<typeof requestsOf>>[number];
+type WorkflowStep = {
+	todo_key: string;
+	phase: string;
+	position: number;
+	label: string;
+	completion_mode: "evidence" | "partner_checked";
+	notes: string | null;
+	skipped: boolean;
+	skip_reason: string | null;
+	finished_on: string | null;
+	settled: boolean;
+};
+
+export type WorkflowPlan = {
+	id: string;
+	selector: "standard" | "renewal" | "fallback";
+	deal_kind: "lease" | "purchase" | "other";
+} & (
+	| { state: "current"; version: number; steps: WorkflowStep[] }
+	| { state: "approval_pending" | "unavailable"; version: null; steps: [] }
+);
+
 type Item = {
 	id: string;
 	label: string;
@@ -146,6 +169,10 @@ type Item = {
 	document_type: string | null;
 	source: Source | RecordSource;
 	request?: Request;
+	position?: number;
+	notes?: string | null;
+	skip_reason?: string | null;
+	settled?: boolean;
 };
 type Deal = {
 	id: string;
@@ -170,6 +197,7 @@ type Facts = {
 		status: string | null;
 	}[];
 	templateCurrent: boolean;
+	workflow?: WorkflowPlan | null;
 	commissions: {
 		status: string;
 		received_on: string | null;
@@ -292,48 +320,97 @@ function criticalDateItems({ deal, criticalDates, today }: Facts): Item[] {
 }
 
 export function checklistOf(facts: Facts) {
-	const type = dealTypeOf(facts.deal.type);
-	const { templateCurrent } = facts;
+	const { templateCurrent, workflow } = facts;
+	const current = workflow?.state === "current" ? workflow : null;
+	const type = current
+		? current.selector === "fallback"
+			? null
+			: current.selector === "renewal"
+				? "renewal"
+				: dealTypeOf(current.deal_kind)
+		: dealTypeOf(facts.deal.type);
 	const head = {
 		schema_version: "deal-checklist.v1",
 		template_state: !templateCurrent
 			? "source_changed"
-			: type
-				? "current"
-				: "deal_type_unknown",
+			: workflow?.state === "unavailable" ||
+					(workflow?.state === "approval_pending" && type !== null)
+				? workflow.state
+				: type
+					? "current"
+					: "deal_type_unknown",
 		deal_type: type,
-		sources: SOURCES,
+		sources: current ? [] : SOURCES,
 		observed_on: facts.today,
+		...(workflow && {
+			workflow: {
+				id: workflow.id,
+				version: workflow.version,
+				selector: workflow.selector,
+				state: workflow.state,
+			},
+		}),
 	};
 	const evidence = evidenceOf(facts);
 	const requests = new Map(facts.requests.map((r) => [r.row_key, r]));
-	const phases = (templateCurrent ? PHASES : []).map(({ id, label, rows }) => ({
-		id,
-		label,
-		items: [
-			...rows
-				.filter(([, , types]) => !types || (type && types.includes(type)))
-				.map(([itemId, itemLabel, , source]) =>
-					settle(
-						{
-							id: itemId,
-							label: itemLabel,
-							status: "not_recorded",
-							due_on: null,
-							evidence_ref: null,
-							finished_on: null,
-							owner: facts.deal.owner || null,
-							document_type: NOT_DOCUMENTS.has(itemId) ? null : itemId,
-							source,
-						},
-						evidence.get(itemId),
-						requests.get(itemId),
-						facts.today,
-					),
-				),
-			...(id === "legal" ? criticalDateItems(facts) : []),
-		],
-	}));
+	const phases = (
+		templateCurrent && workflow?.state !== "unavailable" ? PHASES : []
+	).map(({ id, label, rows }) => {
+		const sources = new Map(rows.map(([key, , , source]) => [key, source]));
+		const steps: (
+			| WorkflowStep
+			| { todo_key: string; label: string; position?: never }
+		)[] = current
+			? current.steps.filter((step) => step.phase === id)
+			: rows.flatMap(([todo_key, label, types]) =>
+					!types || (type && types.includes(type)) ? [{ todo_key, label }] : [],
+				);
+		const items = steps.map((step) => {
+			const { todo_key: key, label } = step;
+			const progress = step.position === undefined ? null : step;
+			const finished =
+				evidence.get(key) ??
+				(progress?.finished_on
+					? {
+							evidence_ref: "Partner checked",
+							finished_on: progress.finished_on,
+						}
+					: undefined);
+			const item = settle(
+				{
+					id: key,
+					label,
+					status: "not_recorded",
+					due_on: null,
+					evidence_ref: null,
+					finished_on: null,
+					owner: facts.deal.owner || null,
+					document_type:
+						sources.has(key) && !NOT_DOCUMENTS.has(key) ? key : null,
+					source: sources.get(key) ?? recordedBy("complete-deal-todo"),
+				},
+				finished,
+				requests.get(key),
+				facts.today,
+			);
+			return progress
+				? {
+						...item,
+						status:
+							progress.skipped && !FINISHED_CHECKLIST.has(item.status)
+								? ("skipped" as const)
+								: item.status,
+						position: progress.position,
+						completion_mode: progress.completion_mode,
+						notes: progress.notes,
+						skip_reason: progress.skip_reason,
+						settled: progress.settled,
+					}
+				: item;
+		});
+		if (id === "legal") items.push(...criticalDateItems(facts));
+		return { id, label, items };
+	});
 	const due_items = phases
 		.flatMap((phase) => phase.items)
 		.filter((item) => item.status === "due" || item.status === "overdue")
@@ -366,7 +443,7 @@ export function nextChecklistStep(
 	phases: {
 		id: string;
 		label: string;
-		items: { id: string; label: string; status: Status }[];
+		items: { id: string; label: string; status: Status; settled?: boolean }[];
 	}[],
 	phaseId: string | null,
 	isSettled: (item: { id: string; label: string }) => boolean = () => false,
@@ -376,6 +453,8 @@ export function nextChecklistStep(
 		(item) =>
 			!item.id.startsWith("critical-date:") &&
 			!FINISHED_CHECKLIST.has(item.status) &&
+			item.status !== "skipped" &&
+			!item.settled &&
 			!isSettled(item),
 	);
 	return next && phase

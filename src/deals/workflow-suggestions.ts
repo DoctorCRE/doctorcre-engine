@@ -1,13 +1,21 @@
 import { Hono } from "hono";
+import { createMiddleware } from "hono/factory";
 import { sql, type Transaction } from "kysely";
 import { jsonArrayFrom, jsonObjectFrom } from "kysely/helpers/postgres";
+import { z } from "zod";
 import { Refusal, refuse } from "../answer.ts";
+import { isCalendarDate } from "../calendar-date.ts";
 import type { DB } from "../next-database.d.ts";
 import { answerNextSave, type NextSaveEnv } from "../next-door.ts";
-import { fit, isUuid } from "../request-shape.ts";
-import { checklistOf, checklistType, nextChecklistStep } from "./checklist.ts";
+import { fit, isStoredText, isUuid } from "../request-shape.ts";
+import { nextChecklistStep } from "./checklist.ts";
 import { isOpenBoardDeal, selectNextDealsWithFacts } from "./next-board.ts";
-import { currentLeaseOf } from "./plan-read.ts";
+import {
+	commissionsOf,
+	currentLeaseOf,
+	planChecklist,
+	workflowPlanOf,
+} from "./plan-read.ts";
 
 const JOB = "workflow_suggestions";
 
@@ -61,6 +69,9 @@ async function propose(db: Transaction<DB>) {
 			"type",
 			"owner",
 			"renewal_lease_unrecorded",
+			"invoiced_on",
+			workflowPlanOf(eb.ref("board.id")).as("workflow"),
+			jsonArrayFrom(commissionsOf(db, eb.ref("board.id"))).as("commissions"),
 			jsonObjectFrom(currentLeaseOf(db, eb.ref("board.id"))).as("lease"),
 			jsonArrayFrom(
 				db
@@ -80,28 +91,24 @@ async function propose(db: Transaction<DB>) {
 	let proposed = 0;
 	let already_proposed = 0;
 	for (const deal of deals) {
-		const checklist = checklistOf({
-			deal: {
-				id: deal.id,
-				owner: deal.owner,
-				type: checklistType(deal),
-				invoiced_on: null,
-			},
-			lease: deal.lease,
-			criticalDates: [],
-			templateCurrent: true,
-			commissions: [],
-			requests: [],
+		if (deal.workflow?.state === "approval_pending") continue;
+		const checklist = planChecklist({
+			...deal,
+			critical_dates: [],
 			today: clock.today,
 		});
-		const step = nextChecklistStep(checklist.phases, deal.phase, (item) =>
-			deal.proposals.some(
-				(p) =>
-					p.status !== "pending" &&
-					(p.todo_key === null
-						? p.what === item.label
-						: p.todo_key === item.id),
-			),
+		const step = nextChecklistStep(
+			checklist.phases,
+			deal.phase,
+			(item) =>
+				deal.workflow?.state !== "current" &&
+				deal.proposals.some(
+					(p) =>
+						p.status !== "pending" &&
+						(p.todo_key === null
+							? p.what === item.label
+							: p.todo_key === item.id),
+				),
 		);
 		if (!step) continue;
 		// A decision may hold the proposal row while waiting for this deal lock.
@@ -123,16 +130,109 @@ async function propose(db: Transaction<DB>) {
 	return { proposed, already_proposed };
 }
 
-export const workflowSuggestions = new Hono<NextSaveEnv>().post(
-	"/deals/workflow-suggestions",
-	async (c) => {
-		if (c.get("stamp").job !== JOB)
-			return refuse(c, new Refusal(403, "unknown_job"));
-		return answerNextSave(
+const draftText = z.string().refine(isStoredText);
+const draftDate = z
+	.string()
+	.refine((value) => isCalendarDate(value) && !value.startsWith("0000"));
+const draftId = z.string().refine(isUuid);
+const draftSource = z
+	.strictObject({
+		locator: draftText.nullish(),
+		observed_on: draftDate.nullish(),
+		document_id: draftId.nullish(),
+		activity_id: draftId.nullish(),
+		deal_id: draftId.nullish(),
+	})
+	.refine(
+		({ locator, document_id, activity_id, deal_id }) =>
+			[locator, document_id, activity_id, deal_id].filter(Boolean).length === 1,
+	);
+const draftScope = z.strictObject({
+	deal_kind: draftText.nullish(),
+	practice_type: draftText.nullish(),
+	practice_stage: draftText.nullish(),
+	market_id: draftId.nullish(),
+	market_city: draftText.nullish(),
+	client_party_id: draftId.nullish(),
+	deal_id: draftId.nullish(),
+	workflow_id: draftId.nullish(),
+	todo_key: draftText.nullish(),
+});
+const knowledgeDraft = z.strictObject({
+	idempotency_key: draftId,
+	kind: z.enum([
+		"playbook",
+		"rule_of_thumb",
+		"market_observation",
+		"lender_term",
+		"company_rule",
+		"doctrine",
+		"procedure",
+		"rubric",
+		"lesson",
+	]),
+	revision: z.strictObject({
+		title: draftText,
+		notes: draftText.nullish(),
+		measure: draftText.nullish(),
+		unit: draftText.nullish(),
+		amount: z.number().nullish(),
+		upper_amount: z.number().nullish(),
+		denominator: z.number().nullish(),
+		denominator_unit: draftText.nullish(),
+		age_band: draftText.nullish(),
+		vendor_party_id: draftId.nullish(),
+		loan_program: draftText.nullish(),
+		expires_on: draftDate.nullish(),
+	}),
+	sources: z.array(draftSource).min(1),
+	scopes: z.array(draftScope),
+	topics: z
+		.array(z.string().regex(/^[a-z][a-z0-9_]*$/))
+		.refine((topics) => new Set(topics).size === topics.length),
+});
+
+async function draftKnowledge(
+	db: Transaction<DB>,
+	{ kind, revision, sources, scopes, topics }: z.infer<typeof knowledgeDraft>,
+) {
+	const {
+		rows: [saved],
+	} = await sql<{ item_id: string; version: number }>`
+		select item_id, version from draft_workflow_knowledge(
+			${kind}, ${JSON.stringify(revision)}::jsonb, ${JSON.stringify(sources)}::jsonb,
+			${JSON.stringify(scopes)}::jsonb, ${topics}::text[])
+	`.execute(db);
+	if (!saved) throw new Error("Knowledge draft was not saved");
+	return saved;
+}
+
+const workflowJob = createMiddleware<NextSaveEnv>(async (c, next) => {
+	if (c.get("stamp")?.job !== JOB)
+		return refuse(c, new Refusal(403, "unknown_job"));
+	await next();
+});
+
+export const workflowSuggestions = new Hono<NextSaveEnv>()
+	.post("/deals/workflow-suggestions", workflowJob, (c) =>
+		answerNextSave(
 			c,
 			"propose-workflow-suggestions",
 			(body) => fit(body, { idempotency_key: isUuid }, ["idempotency_key"]),
 			propose,
-		);
-	},
-);
+		),
+	)
+	.post("/deals/workflow-suggestions/knowledge-drafts", workflowJob, (c) =>
+		answerNextSave(
+			c,
+			"draft-workflow-knowledge",
+			(body) => {
+				const parsed = knowledgeDraft.safeParse(body);
+				return parsed.success
+					? parsed.data
+					: new Refusal(400, "invalid_field_value");
+			},
+			draftKnowledge,
+			201,
+		),
+	);

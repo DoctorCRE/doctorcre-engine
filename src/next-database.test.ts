@@ -2842,6 +2842,14 @@ const DEFAULTED: Record<string, string[]> = {
 	property_market_city: STAMP_COLUMNS,
 	playbook_completion: [...STAMP_COLUMNS, "completed_at", "id"],
 	playbook_override: [...STAMP_COLUMNS, "client_role", "ended_at", "id"],
+	playbook_snapshot: [
+		"id",
+		"prepared_at",
+		"prepared_by_user_id",
+		"released_at",
+		"released_by_user_id",
+	],
+	todo: STAMP_COLUMNS,
 	knowledge_item: [...STAMP_COLUMNS, "id", "owner_is_partner"],
 	knowledge_revision: [
 		"approved_at",
@@ -2853,7 +2861,6 @@ const DEFAULTED: Record<string, string[]> = {
 	knowledge_scope: [...STAMP_COLUMNS, "client_role", "id"],
 	knowledge_source: [...STAMP_COLUMNS, "id"],
 	playbook_step: STAMP_COLUMNS,
-	save_receipt: ["knowledge_item_id"],
 	vendor_vertical: ["practice_type"],
 	email: [
 		"activity_kind",
@@ -4583,7 +4590,6 @@ test("the engine adds, changes and removes only what its grants name, and emptie
 				"knowledge_import_reconciliation",
 				"knowledge_topic",
 				"practice_stage",
-				"todo",
 				"workflow",
 			].includes(table),
 			defaulted: DEFAULTED[table] ?? null,

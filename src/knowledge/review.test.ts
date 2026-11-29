@@ -1,0 +1,596 @@
+import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
+import { after, before, test } from "node:test";
+import { z } from "zod";
+import { runNextSave } from "../next-save.ts";
+import { doorTest } from "../test-door.ts";
+
+const door = doorTest();
+const { db, setup, cleanup, writerUrl } = door;
+const joe = "15191100-0000-4000-8000-000000000001";
+const dell = "15191100-0000-4000-8000-000000000002";
+const vendor = "15191100-0000-4000-8000-000000000003";
+
+before(async () => {
+	await setup();
+	await db.query(`
+		begin;
+		set local engine.job = 'old_system';
+		insert into party (id, kind, name) values
+			('${joe}', 'person', 'Example One'), ('${dell}', 'person', 'Example Two'),
+			('${vendor}', 'company', 'Example Lender');
+		insert into app_user (id, slug) values ('${joe}', 'joe'), ('${dell}', 'dell');
+		insert into role (slug, label, category_of) values
+			('vendor', 'Vendor', null), ('lender', 'Lender', 'vendor');
+		insert into party_role (party_id, role) values ('${vendor}', 'vendor'), ('${vendor}', 'lender');
+		insert into vendor_loan_program (party_id, loan_program) values
+			('${vendor}', 'Example Program'), ('${vendor}', 'Unresearched Program');
+		insert into phase (slug, label) values ('closed', 'Closed');
+		insert into deal (id, name, owner_user_id, created_at) values
+			('15191100-0000-4000-8000-000000000010', 'Example Closed Deal', '${joe}', now() - interval '2 days'),
+			('15191100-0000-4000-8000-000000000011', 'Example Open Deal', '${joe}', now() - interval '2 days');
+		insert into deal_phase_change (deal_id, happened_at, phase)
+		values ('15191100-0000-4000-8000-000000000010', now() - interval '1 day', 'closed');
+		insert into deal_party (deal_id, party_id, role) values
+			('15191100-0000-4000-8000-000000000010', '${vendor}', 'lender'),
+			('15191100-0000-4000-8000-000000000010', '${vendor}', 'vendor'),
+			('15191100-0000-4000-8000-000000000011', '${vendor}', 'lender');
+		commit;
+	`);
+});
+
+after(cleanup);
+
+function request(path: string, user: "joe" | "dell" = "joe", body?: object) {
+	return door.request(
+		{ user },
+		path,
+		{
+			method: body ? "POST" : "GET",
+			...(body && { body: JSON.stringify(body) }),
+		},
+		{ DIRECTORY_READ_SCHEMA: "next" },
+	);
+}
+
+const knowledge = "knowledge";
+
+async function answer(response: Response, status = 200) {
+	const body = await response.json();
+	assert.equal(response.status, status, JSON.stringify(body));
+	return body;
+}
+
+const source = z.looseObject({
+	locator: z.string().nullable(),
+	observed_on: z.string().nullable(),
+});
+const versioned = z.looseObject({
+	item_id: z.string(),
+	version: z.number(),
+	sources: z.array(source),
+});
+const revision = versioned.extend({
+	status: z.string(),
+	last_checked_on: z.string().nullable(),
+	due_on: z.string().nullable(),
+	stale_reasons: z.array(z.string()),
+});
+const listing = z.object({ revisions: z.array(revision) });
+const staleRead = listing.extend({
+	town_confirmations: z.array(
+		z.object({
+			property_id: z.string(),
+			last_checked_on: z.string(),
+			due_on: z.string(),
+			stale_reasons: z.array(z.string()),
+		}),
+	),
+});
+const detailRead = z.object({ revision });
+const replayRead = z.object({ replayed: z.literal(true) });
+const vendorRead = z.object({
+	record: z.object({
+		loan_program_details: z.object({
+			programs: z.array(
+				z.object({ loan_program: z.string(), terms: z.array(versioned) }),
+			),
+			deals_chosen: z.number(),
+			deals_closed: z.number(),
+		}),
+	}),
+});
+
+async function read<T>(shape: z.ZodType<T>, response: Response) {
+	return shape.parse(await answer(response));
+}
+
+async function term({
+	item = randomUUID(),
+	version = 1,
+	title,
+	visibility,
+	state = "proposed",
+	checked = 100,
+	expires = null,
+}: {
+	item?: string;
+	version?: number;
+	title: string;
+	visibility?: "private";
+	state?: "draft" | "proposed" | "approved";
+	checked?: number;
+	expires?: number | null;
+}) {
+	await db.query("begin");
+	try {
+		await db.query("select set_config('engine.user_id', $1, true)", [joe]);
+		if (version === 1)
+			await db.query(
+				"insert into knowledge_item (id, kind, private_to_user_id) values ($1, 'lender_term', $2)",
+				[item, visibility ? joe : null],
+			);
+		await db.query("set local role engine");
+		await db.query(
+			`insert into knowledge_revision
+			(item_id, title, measure, unit, amount, vendor_party_id, loan_program, expires_on)
+			values ($1, $2, 'loan_amount', 'usd', $3, $4, 'Example Program', knowledge_business_day() + $5::integer)`,
+			[item, title, version * 100000, vendor, expires],
+		);
+		await db.query(
+			`insert into knowledge_source (item_id, version, locator, observed_on)
+			values ($1, $2, 'Example Lender Sheet', knowledge_business_day() - 200)`,
+			[item, version],
+		);
+		await db.query(
+			"insert into knowledge_scope (item_id, version, practice_type) values ($1, $2, 'dental')",
+			[item, version],
+		);
+		await db.query(
+			"insert into knowledge_revision_topic values ($1, $2, 'deal_follow_up')",
+			[item, version],
+		);
+		if (state !== "draft")
+			await db.query(
+				"select decide_knowledge_revision($1, $2, 'draft', 'proposed')",
+				[item, version],
+			);
+		if (state === "approved")
+			await db.query(
+				`select decide_knowledge_revision($1, $2, 'proposed', 'approved',
+				knowledge_business_day() - 20, knowledge_business_day() - $3::integer)`,
+				[item, version, checked],
+			);
+		await db.query("commit");
+	} catch (error) {
+		await db.query("rollback");
+		throw error;
+	}
+	return { item };
+}
+
+async function businessDay() {
+	const {
+		rows: [day],
+	} = await db.query<{ today: string }>(
+		"select knowledge_business_day()::text as today",
+	);
+	assert.ok(day);
+	return day.today;
+}
+
+test("a partner filters pending lender terms, opens their named program and source, and approves the exact version", async () => {
+	const { item } = await term({
+		title: "Example loan limit before",
+		state: "approved",
+	});
+	await term({ item, version: 2, title: "Example loan limit after" });
+	const { revisions } = await read(
+		listing,
+		await request(
+			`${knowledge}?practice_type=dental&kind=lender_term&status=proposed`,
+			"dell",
+		),
+	);
+	assert.ok(revisions.some((row) => row.item_id === item && row.version === 2));
+	const wrongType = await read(
+		listing,
+		await request(
+			`${knowledge}?practice_type=healthcare&kind=lender_term&status=proposed`,
+			"dell",
+		),
+	);
+	assert.deepEqual(wrongType.revisions, []);
+	const path = `${knowledge}/${item}/2`;
+	const detail = await read(detailRead, await request(path, "dell"));
+	assert.equal(detail.revision.loan_program, "Example Program");
+	assert.equal(detail.revision.vendor_party_id, vendor);
+	assert.deepEqual(
+		detail.revision.sources.map((source) => source.locator),
+		["Example Lender Sheet"],
+	);
+
+	const today = await businessDay();
+	const approval = {
+		idempotency_key: randomUUID(),
+		decision: "approve",
+		effective_on: today,
+		last_checked_on: today,
+	};
+	await answer(await request(`${path}/decision`, "dell", approval));
+	const approved = await read(detailRead, await request(path, "dell"));
+	assert.equal(approved.revision.approved_by, "dell");
+	assert.equal(approved.revision.changed_by, "dell");
+	for (const field of [
+		"approved_by_user_id",
+		"changed_by_user_id",
+		"private_to_user_id",
+	])
+		assert.equal(Object.hasOwn(approved.revision, field), false);
+	assert.equal(approved.revision.current, true);
+	const replay = await read(
+		replayRead,
+		await request(`${path}/decision`, "dell", approval),
+	);
+	assert.equal(replay.replayed, true);
+	await answer(
+		await request(`${path}/decision`, "joe", {
+			idempotency_key: randomUUID(),
+			decision: "decline",
+		}),
+		409,
+	);
+	await term({ item, version: 3, title: "Example declined loan limit" });
+	await answer(
+		await request(`${knowledge}/${item}/3/decision`, "joe", {
+			idempotency_key: randomUUID(),
+			decision: "decline",
+		}),
+	);
+	const live = await read(detailRead, await request(path));
+	assert.deepEqual(live, approved);
+	const card = await read(
+		vendorRead,
+		await request(`vendors/${vendor}?contract=vendor-directory.v2`, "dell"),
+	);
+	const { programs, deals_chosen, deals_closed } =
+		card.record.loan_program_details;
+	assert.equal(deals_chosen, 2);
+	assert.equal(deals_closed, 1);
+	assert.deepEqual(programs[1], {
+		loan_program: "Unresearched Program",
+		terms: [],
+	});
+	const researched = programs[0];
+	assert.ok(researched);
+	const activeTerms = researched.terms.filter((row) => row.item_id === item);
+	assert.equal(activeTerms.length, 1);
+	assert.equal(activeTerms[0]?.version, 2);
+	assert.deepEqual(activeTerms[0]?.sources, approved.revision.sources);
+});
+
+test("private drafts, sources, and decision receipts stay with the owner", async () => {
+	const { item } = await term({
+		title: "Example private draft",
+		visibility: "private",
+		state: "draft",
+	});
+	const path = `${knowledge}/${item}/1`;
+	const own = await read(detailRead, await request(path));
+	assert.equal(own.revision.status, "draft");
+	const other = await read(
+		listing,
+		await request(`${knowledge}?status=draft`, "dell"),
+	);
+	assert.ok(other.revisions.every((row) => row.item_id !== item));
+	await answer(await request(path, "dell"), 404);
+	await answer(
+		await request(`${path}/decision`, "dell", {
+			idempotency_key: randomUUID(),
+			decision: "submit",
+		}),
+		404,
+	);
+	const key = randomUUID();
+	await answer(
+		await request(`${path}/decision`, "joe", {
+			idempotency_key: key,
+			decision: "submit",
+		}),
+	);
+	const replay = await read(
+		replayRead,
+		await request(`${path}/decision`, "joe", {
+			idempotency_key: key,
+			decision: "submit",
+		}),
+	);
+	assert.equal(replay.replayed, true);
+	const receipt = await db.query(
+		"select knowledge_item_id, knowledge_user_id from save_receipt where idempotency_key = $1",
+		[key],
+	);
+	assert.deepEqual(receipt.rows, [
+		{ knowledge_item_id: item, knowledge_user_id: joe },
+	]);
+	await answer(
+		await door.request(
+			{ job: "workflow_suggestions", for_user: "joe" },
+			`knowledge/${item}/1/decision`,
+			{ method: "POST" },
+		),
+		404,
+	);
+	await db.query("begin");
+	try {
+		await db.query("set local role engine");
+		await db.query("select set_config('engine.user_id', $1, true)", [dell]);
+		assert.equal(
+			(
+				await db.query(
+					"select * from save_receipt where idempotency_key = $1",
+					[key],
+				)
+			).rowCount,
+			0,
+		);
+	} finally {
+		await db.query("rollback");
+	}
+});
+
+test("stale review shows the Central due date, expiry, and source dates only for accessible current revisions", async () => {
+	const old = await term({ title: "Example old loan term", state: "approved" });
+	const expired = await term({
+		title: "Example expired loan term",
+		state: "approved",
+		checked: 30,
+		expires: 0,
+	});
+	const hidden = await term({
+		title: "Example private old term",
+		visibility: "private",
+		state: "approved",
+	});
+	const {
+		rows: [dates],
+	} = await db.query<{ checked: string; due: string; observed: string }>(
+		"select (knowledge_business_day() - 100)::text as checked, (knowledge_business_day() - 10)::text as due, (knowledge_business_day() - 200)::text as observed",
+	);
+	const { revisions } = await read(
+		listing,
+		await request(`${knowledge}/stale`, "dell"),
+	);
+	assert.ok(revisions.every((row) => row.item_id !== hidden.item));
+	const timedOut = revisions.find((row) => row.item_id === old.item);
+	assert.ok(timedOut && dates);
+	assert.equal(timedOut.last_checked_on, dates.checked);
+	assert.equal(timedOut.due_on, dates.due);
+	assert.deepEqual(timedOut.stale_reasons, ["check_due"]);
+	assert.equal(timedOut.sources[0]?.observed_on, dates.observed);
+	const ended = revisions.find((row) => row.item_id === expired.item);
+	assert.ok(ended);
+	assert.equal(ended.due_on, await businessDay());
+	assert.deepEqual(ended.stale_reasons, ["expired"]);
+});
+
+test("a corrected deal scope and town confirmation appear in stale review", async () => {
+	const item = randomUUID();
+	const market = randomUUID();
+	const property = randomUUID();
+	const deal = randomUUID();
+	await db.query(`
+		begin;
+		select set_config('engine.user_id', '${joe}', true);
+		insert into deal_kind (slug, label) values ('lease', 'Lease'), ('purchase', 'Purchase');
+		insert into market (id, name) values ('${market}', 'Example Metro');
+		insert into market_county (market_id, county_fips) values ('${market}', '01001');
+		insert into market_city (market_id, city) values ('${market}', 'Example Town');
+		insert into property (id, address, county_fips) values ('${property}', 'Example Building', '01001');
+		insert into property_market_city (property_id, market_id, city, source_locator, observed_on,
+			last_checked_on, confirmed_address, confirmed_county_fips)
+		values ('${property}', '${market}', 'Example Town', 'Example Map', knowledge_business_day(),
+			knowledge_business_day(), 'Example Building', '01001');
+		insert into deal (id, name, kind, owner_user_id) values ('${deal}', 'Example Changed Deal', 'lease', '${joe}');
+		insert into knowledge_item (id, kind) values ('${item}', 'doctrine');
+		insert into knowledge_revision (item_id, title, notes) values ('${item}', 'Example scoped rule', 'Example notes');
+		insert into knowledge_scope (item_id, version, deal_id, deal_kind) values ('${item}', 1, '${deal}', 'lease');
+		insert into knowledge_source (item_id, version, locator) values ('${item}', 1, 'Example Rule');
+		insert into knowledge_revision_topic values ('${item}', 1, 'deal_follow_up');
+		select decide_knowledge_revision('${item}', 1, 'draft', 'proposed');
+		select decide_knowledge_revision('${item}', 1, 'proposed', 'approved', knowledge_business_day(), knowledge_business_day());
+		commit;
+	`);
+	const path = `${knowledge}/stale`;
+	const before = await read(staleRead, await request(path, "dell"));
+	assert.equal(
+		before.revisions.some((row) => row.item_id === item),
+		false,
+	);
+	assert.equal(
+		before.town_confirmations.some((town) => town.property_id === property),
+		false,
+	);
+
+	await db.query(`
+		select set_config('engine.user_id', '${joe}', true);
+		update deal set kind = 'purchase' where id = '${deal}';
+		update property set address = 'Example Corrected Building' where id = '${property}';
+	`);
+	const after = await read(staleRead, await request(path, "dell"));
+	const stale = after.revisions.find((row) => row.item_id === item);
+	const town = after.town_confirmations.find(
+		(town) => town.property_id === property,
+	);
+	assert.deepEqual(stale?.stale_reasons, ["deal_scope_changed"]);
+	assert.deepEqual(town?.stale_reasons, ["geography_changed"]);
+	assert.equal(town?.last_checked_on, await businessDay());
+	assert.equal(town?.due_on, stale?.due_on);
+});
+
+test("an ordinary save still keeps a legacy receipt and replays the original answer", async () => {
+	const key = randomUUID();
+	const save = {
+		stamp: { user: "joe" },
+		verb: "example-save",
+		args: { idempotency_key: key },
+	};
+	assert.deepEqual(
+		await runNextSave(writerUrl, save, async () => ({ saved: true })),
+		{ saved: true },
+	);
+	assert.deepEqual(
+		await runNextSave(writerUrl, save, async () => ({ saved: false })),
+		{ saved: true, replayed: true },
+	);
+	const receipt = await db.query(
+		"select verb, answer, knowledge_item_id from save_receipt where idempotency_key = $1",
+		[key],
+	);
+	assert.deepEqual(receipt.rows, [
+		{ verb: "example-save", answer: { saved: true }, knowledge_item_id: null },
+	]);
+});
+
+test("either partner edits a shared draft into a new revision and stale drafts cannot be submitted", async () => {
+	const body = {
+		revision: { title: "Example playbook", notes: "Example original text" },
+		sources: [{ locator: "Example handbook" }],
+		scopes: [],
+		topics: ["email_reply"],
+	};
+	const args = { idempotency_key: randomUUID(), kind: "playbook", ...body };
+	const created = z
+		.object({ item_id: z.uuid(), version: z.literal(1) })
+		.parse(await answer(await request("knowledge/drafts", "joe", args), 201));
+	const path = `knowledge/${created.item_id}`;
+	const saved = await answer(
+		await request(`${path}/revisions`, "dell", {
+			...body,
+			idempotency_key: randomUUID(),
+			version: 1,
+			revision: { ...body.revision, notes: "Example edited text" },
+		}),
+		201,
+	);
+	assert.deepEqual(saved, { item_id: created.item_id, version: 2 });
+	const first = await read(detailRead, await request(`${path}/1`, "dell"));
+	const second = await read(detailRead, await request(`${path}/2`, "joe"));
+	assert.equal(first.revision.notes, "Example original text");
+	assert.equal(first.revision.changed_by, "joe");
+	assert.equal(second.revision.notes, "Example edited text");
+	assert.equal(second.revision.changed_by, "dell");
+	assert.equal(second.revision.current, false);
+	assert.partialDeepStrictEqual(
+		await answer(
+			await request(`${path}/revisions`, "joe", {
+				...body,
+				idempotency_key: randomUUID(),
+				version: 1,
+			}),
+			409,
+		),
+		{ error: "version_conflict" },
+	);
+	assert.partialDeepStrictEqual(
+		await answer(
+			await request(`${path}/1/decision`, "joe", {
+				decision: "submit",
+				idempotency_key: randomUUID(),
+			}),
+			409,
+		),
+		{ error: "version_conflict" },
+	);
+	assert.equal(
+		(
+			await door.save(
+				{ job: "workflow_suggestions", for_user: "joe" },
+				"knowledge/drafts",
+				args,
+			)
+		)[0],
+		404,
+	);
+	assert.equal(
+		(
+			await door.save(
+				{ job: "workflow_suggestions", for_user: "joe" },
+				`${path}/revisions`,
+				{
+					...body,
+					idempotency_key: randomUUID(),
+					version: 2,
+				},
+			)
+		)[0],
+		404,
+	);
+});
+
+test("a full replacement refuses hidden source rows and accepts the same revision when the editor can see them", async () => {
+	const email = randomUUID();
+	await db.query("begin");
+	try {
+		await db.query("set local engine.job = 'old_system'");
+		await db.query(
+			"insert into activity (id, kind, happened_at) values ($1, 'email', now())",
+			[email],
+		);
+		await db.query(
+			"insert into email (activity_id, message_id, sender, subject, body) values ($1, $2, 'sender@example.test', 'Example private source', 'Example body')",
+			[email, `${email}@example.test`],
+		);
+		await db.query(
+			"insert into activity_about (activity_id, deal_id) values ($1, '15191100-0000-4000-8000-000000000011')",
+			[email],
+		);
+		await db.query(
+			"insert into email_mailbox (activity_id, user_id) values ($1, $2)",
+			[email, joe],
+		);
+		await db.query("commit");
+	} catch (error) {
+		await db.query("rollback");
+		throw error;
+	}
+	const body = {
+		revision: { title: "Example sourced playbook", notes: "Example notes" },
+		sources: [{ activity_id: email }],
+		scopes: [],
+		topics: ["email_reply"],
+	};
+	const created = z.object({ item_id: z.uuid() }).parse(
+		await answer(
+			await request("knowledge/drafts", "joe", {
+				...body,
+				idempotency_key: randomUUID(),
+				kind: "playbook",
+			}),
+			201,
+		),
+	);
+	const path = `knowledge/${created.item_id}`;
+	const other = await read(detailRead, await request(`${path}/1`, "dell"));
+	assert.deepEqual(other.revision.sources, []);
+	assert.partialDeepStrictEqual(
+		await answer(
+			await request(`${path}/revisions`, "dell", {
+				...body,
+				sources: [{ locator: "Example replacement" }],
+				idempotency_key: randomUUID(),
+				version: 1,
+			}),
+			409,
+		),
+		{ error: "hidden_rows" },
+	);
+	await answer(
+		await request(`${path}/revisions`, "joe", {
+			...body,
+			idempotency_key: randomUUID(),
+			version: 1,
+		}),
+		201,
+	);
+});

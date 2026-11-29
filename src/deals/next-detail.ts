@@ -41,9 +41,11 @@ import {
 	phaseSpansOf,
 	planForRead,
 	planVersionOf,
+	readWorkflowGuidance,
 	seededWithoutMove,
 	stepsOf,
 	typicalLengthsOf,
+	workflowPlanOf,
 } from "./plan-read.ts";
 import { ENDED_PHASES } from "./shared.ts";
 
@@ -116,6 +118,7 @@ export function nextDealDetailQuery(db: Transaction<DB>, deal: string) {
 			typicalLengthsOf(eb.ref("d.kind")).as("typical_lengths"),
 			ownDatesOf(eb.ref("d.id")).as("own_dates"),
 			planVersionOf(eb.ref("d.id")).as("plan_version"),
+			workflowPlanOf(eb.ref("d.id")).as("workflow"),
 			jsonArrayFrom(
 				selectDealParties(db, eb.ref("d.id"))
 					.select(["dp.role", "p.name", "u.slug as actor", "dp.party_id"])
@@ -275,6 +278,7 @@ export async function readNextDealDetail(
 		typical_lengths,
 		own_dates,
 		plan_version,
+		workflow,
 		...detail
 	} = record;
 	const {
@@ -291,6 +295,7 @@ export async function readNextDealDetail(
 			lengths: typical_lengths,
 			own_dates,
 			today,
+			workflow,
 		},
 		detail.operating_state === "active" &&
 			!detail.closed_on &&
@@ -298,6 +303,34 @@ export async function readNextDealDetail(
 			!detail.outcome &&
 			!ENDED_PHASES.includes(detail.phase ?? ""),
 	);
+	const guidance =
+		workflow?.state === "current"
+			? await readWorkflowGuidance(db, deal, workflow)
+			: [];
+	const guidanceByTodo = Map.groupBy(guidance, ({ todo_key }) => todo_key);
+	const references = guidanceByTodo.get(null) ?? [];
+	const workflowRevision = references.find(({ kind }) => kind === "workflow");
+	const workflowChecklist =
+		workflowRevision && checklist.workflow
+			? {
+					...checklist,
+					workflow: {
+						...checklist.workflow,
+						notes: workflowRevision.notes,
+						sources: workflowRevision.sources,
+					},
+					reference_guidance: references.filter(
+						({ kind }) => kind !== "workflow",
+					),
+					phases: checklist.phases.map((phase) => ({
+						...phase,
+						items: phase.items.map((item) => ({
+							...item,
+							guidance: guidanceByTodo.get(item.id) ?? [],
+						})),
+					})),
+				}
+			: checklist;
 	const emailActivityIds = [
 		...new Set(email_follow_ups.map(({ email }) => email.activity_id)),
 	];
@@ -363,14 +396,27 @@ export async function readNextDealDetail(
 			}),
 		),
 		critical_dates: labeledDates,
-		checklist,
+		checklist: workflowChecklist,
 		invoice: invoiceOf({
 			type: checklistType(detail),
 			lease_executed_on: detail.lease?.executed_on ?? null,
 			closed_on: detail.closed_on,
 			payments: commissions,
 		}),
-		plan: { own_dates, base_version: plan_version, ...plan },
+		plan: {
+			own_dates: workflow
+				? Object.fromEntries(
+						checklist.phases.flatMap((phase) =>
+							phase.items.flatMap(({ id }) =>
+								own_dates[id] ? [[id, own_dates[id]]] : [],
+							),
+						),
+					)
+				: own_dates,
+			base_version: plan_version,
+			...plan,
+			...(checklist.workflow && { workflow: checklist.workflow }),
+		},
 	};
 }
 
