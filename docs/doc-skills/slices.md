@@ -27,7 +27,7 @@ Every engine slice also updates the affected contract in `docs/new-database.md`,
 
 ### depends_on
 
-- Doc harness, Leads county (engine #1605), app #1791 handoff where it touches the same files, Q01 and Q07 session and runner contract.
+- Doc harness, Leads county (engine #1605), landed app #1796, and Q01 for visibility and deliberate reruns.
 
 ### Non-goals
 
@@ -47,6 +47,10 @@ Every engine slice also updates the affected contract in `docs/new-database.md`,
 | --------- | ------------------------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | D-D3      | Only signed-in approval can send the edited payload, and each confirmed copy files to the exact record once. | Use a fake mailbox with two recipients. Capture values before and after approval. Reproduce a lost response, a known-unsent copy and an uncertain copy. Check that Retry never resends sent or uncertain copies. Exercise the separate Home reply flow. |
 
+### Delivery boundary
+
+Engine Foreman owns the signed-in approval, an intent for the exact new message and its authorized mailbox delivery handoff. Verify the existing CARR sender's support for a new message, stable per-recipient identity and Sent-folder evidence before choosing the adapter. Record the adapter owner, repository and agreed interface before dispatch. Existing Home reply and filing-review contracts remain in their own approved path. Exercise them against app #1796.
+
 ### Files
 
 - Engine `src/doc-confirmation.ts`, `src/doc.ts`, `src/reply-drafts.ts`, `src/doc.test.ts`, `src/reply-drafts.test.ts`, `schema/add-doc-new-email.sql`.
@@ -54,7 +58,7 @@ Every engine slice also updates the affected contract in `docs/new-database.md`,
 
 ### depends_on
 
-- Doc harness F4, D-D1, Q02 and Q03 delivery contract.
+- Doc harness F4, D-D1, verified transport handoff and Q03 mixed-delivery display.
 
 ### Non-goals
 
@@ -74,13 +78,17 @@ Every engine slice also updates the affected contract in `docs/new-database.md`,
 | --------- | --------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------- |
 | D-D5      | Each committed question and result gives one owner Update and one eligible push. Reload opens the exact target. | Commit and replay one question and one result. Check both partners. Exercise quiet hours and disabled push with existing delivery fixtures. |
 
+### Delivery boundary
+
+Engine Foreman produces one durable Update at the Doc queue commit boundary and owns the handoff to existing delivery. The pinned CARR Worker schedules `scheduledPushOutbox` in `mcp-server/src/index.js`. Its `mcp-server/src/web-push-outbox.ts` drains `ops.web_push_transport`, whose preflight applies opt-in and quiet hours. This is a consumer, and the checked SQL migration enables no admission producer. Trace or agree the admission interface for engine events with the publisher owner before implementation. Prove one eligible event reaches the publisher and that replay cannot send twice.
+
 ### Files
 
 - Engine `src/doc-queue.ts`, `src/updates.ts`, `src/updates.test.ts`, `src/home-inbox-reviews-updates.ts`.
 
 ### depends_on
 
-- Doc harness, D-D1, Q04 publisher and foreground behavior.
+- Doc harness, D-D1, verified publisher admission handoff and Q04 foreground behavior.
 
 ### Non-goals
 
@@ -100,6 +108,10 @@ Every engine slice also updates the affected contract in `docs/new-database.md`,
 | --------- | ------------------------------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------- |
 | D-D6      | A drop files once under the exact record, shows the exact document chip and gives Doc its ordered extracted pages. | Drop a synthetic PDF into each eligible skill record type. Try a replay, foreign document ID and unsupported input. |
 
+### Record doors
+
+Use the existing signed-in deal file upload and filing sequence. The engine draws the same authorized sequence for leads: upload the bytes by hash, file their metadata to the exact lead, return its document ID and allow the current Doc claim to read the extracted text for that exact version. Include both record Documents reads in the proof. A chip can be removed while its filed copy remains available on the record.
+
 ### Files
 
 - Engine `src/attachments.ts`, `src/attachments.test.ts`, `src/deals/routes.ts`, `src/leads/routes.ts`, `src/doc-tools.ts`, `src/doc-mcp.test.ts`.
@@ -107,7 +119,7 @@ Every engine slice also updates the affected contract in `docs/new-database.md`,
 
 ### depends_on
 
-- D-D1, Q05 lead and extraction contract, coordinated file ownership with Doc-file.
+- D-D1, Q05 for any lead deferral, scan scope or deletion of a filed copy, coordinated file ownership with Doc-file.
 
 ### Non-goals
 
@@ -141,7 +153,7 @@ Every engine slice also updates the affected contract in `docs/new-database.md`,
 
 ## Slice D-D8 · Give Doc four record skills
 
-**Repository and owner** Doc link and partner-owned skills.
+**Repository and owner** Engine (Foreman), partner-owned skills.
 
 ### Drawn steps
 
@@ -149,11 +161,23 @@ Every engine slice also updates the affected contract in `docs/new-database.md`,
 
 ### Acceptance and proofs
 
-| Criterion | Observable result                                                                       | Proof and expected evidence                                                                                                                                                                             |
-| --------- | --------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| D-D8      | Each skill uses known facts first and returns its approved result for the exact record. | Run four synthetic inputs. Check the website property question and deal link, requirement facts and missing-recipient question, filed LOI sheet with source versions, and editable lead outreach draft. |
+| Criterion             | Observable result                                                                             | Proof and expected evidence                                                                                                                                                                                                    |
+| --------------------- | --------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| D-D8 reads and drafts | Each skill reads the exact record first and asks only for what is missing.                    | Run all four skills with synthetic records and inspect the claim inputs. Check website property questions, requirement recipient questions, exact filed LOI versions and the editable outreach draft.                          |
+| D-D8 results          | The verified website link and filed sheet resolve on the exact deal. Email goes through D-D3. | Fake the authorized publisher. Confirm, replay and read back the exact portal and `document_id`. Deny or change the target or bytes and check zero writes. Cover absence of publication and failed filing before showing done. |
+| D-D8 native writes    | Long and non-text native writes get an exact preview and scoped approval.                     | Use a long fixture and a sheet or site asset. Check the preview and refusal for changed bytes, changed target or an expired claim.                                                                                             |
+
+### Engine tools, result saves and publication
+
+The Mac skill owner inventories the available installs and maintains skill content. Engine Foreman owns the typed skill tool surface and result verification. Inventory each skill's inputs, source reads, output bytes and format, and actual runner capabilities before adding a tool. Reuse authorized engine reads from D-D1 and D-D6 and send through D-D3 for both email skills.
+
+- **Website.** The skill proposes the exact deal, site and payload for approval. After the partner confirms, engine confirmation code invokes the existing registration operation under the signed-in partner’s authority in `src/deals/client-website.ts` and verifies the result on the current deal read. An existing site update keeps its registered identity. The share Worker owns serving site assets and access through [ClientWebsiteAccess](../new-database.md#open-a-client-website). The [current deployment](../system.md#the-switch-plan) uses a private share Worker version and asset deployment. The old CARR `set-client-publication` verb edits an item in an authorized deal projection and does not deploy the site. Engine Foreman must trace the installed site's actual publication caller, publisher, allowed target and outcome with the skill owner before wiring any publish action. Q07 gates new client-visible publication. Mark the website result done only after authorized publication and the deal link both verify.
+- **LOI sheet.** After the partner confirms the exact deal, file bytes and metadata, the engine uses the same authorization and storage as signed-in `PUT /api/engine/files/{sha256}` and `POST /api/engine/deals/{id}/documents`. Upload bytes first, then file `sha256`, name, kind, optional superseded document ID and the retry key. Return and link the exact `document_id` from that save and verify it in Documents.
+- **Native writes.** The Mac applies [harness F6](../doc-harness/flows.md#f6-approve-an-action) before any native write. Preview the immediate content even for a long or non-text LOI sheet or website asset; a byte count and hash alone are insufficient. Bind the approved bytes to the resolved target, display the scope of any later grant, and recheck both before dispatch. Business filing and portal registration still go through signed-in confirmation.
 
 ### Files
+
+- Engine `src/doc-tools.ts`, `src/doc-reads.ts`, `src/doc-confirmation.ts`, `src/deals/client-website.ts`, `src/attachments.ts`, `scripts/doc-link.ts`, `src/doc-mcp.test.ts`, `src/doc.test.ts`, `src/attachments.test.ts` and `src/doc-link-mac.test.ts` for any new tool, confirmation adapter or F6 support these flows need.
 
 - Partner-owned skills. Exact installed skill and test paths are an output of the Q07 inventory. Mac lane owns these paths once pinned.
 
@@ -175,9 +199,9 @@ Every engine slice also updates the affected contract in `docs/new-database.md`,
 
 ### Acceptance and proofs
 
-| Criterion  | Observable result                                                                                      | Proof and expected evidence                                                                                                                                                                       |
-| ---------- | ------------------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| V-outreach | The vendor card shows the right action or contact state. Only permitted mail appears in Conversations. | Use four vendor fixtures for eligible, several contacts, missing address and Do not contact. Change a restriction after drafting and verify dispatch refuses. Approve and file a permitted draft. |
+| Criterion  | Observable result                                                                                                                         | Proof and expected evidence                                                                                                                                                                                                                                                                                                                           |
+| ---------- | ----------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| V-outreach | The authorized vendor read drives the same launch and skill status button, and approved mail appears in the exact vendor’s Conversations. | Check idle, working, needs input and dated done on that vendor read and card. Reload and reopen the same chat from each active state. Use eligible, multiple-contact, missing-address and Do not contact fixtures. Add a restriction after drafting and check dispatch refuses. Approve one permitted draft and verify its exact Conversations entry. |
 
 ### Files
 
@@ -193,32 +217,35 @@ Every engine slice also updates the affected contract in `docs/new-database.md`,
 
 - Bulk vendor mail or a different relationship redesign.
 
-## Slice Doc-stop · Stop a running Doc question
+## Slice Doc-stop · Show Doc’s live answer and let the partner stop it
 
 **Repository and owner** Engine (Foreman), App.
 
 ### Drawn steps
 
-- [Flows](flows.md) Doc-stop.1.
+- [Flows](flows.md) Doc-stop.1–Doc-stop.5. Includes the [one waiting question](../new-database.md#the-next-question) contract needed for cancellation.
 
 ### Acceptance and proofs
 
-| Criterion | Observable result                                                                         | Proof and expected evidence                                                                                                                      |
-| --------- | ----------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------ |
-| Doc-stop  | Stop settles queued and working turns. Late results cannot publish an answer or proposal. | Stop both kinds, replay cancel, expire a requested lease and post a stale Mac result. Check Stopped after reload and 409 after a completed turn. |
+| Criterion         | Observable result                                                                                                                                                         | Proof and expected evidence                                                                                                                                                                                                                                                                                                                                                                         |
+| ----------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Doc-stop.1 and .3 | Owner Stop settles queued immediately and working on acknowledgement or expiry. Replay returns the cancelled turn. A terminal cancelled row has no answer or claim state. | Test signed-in write proofs and foreign refusal, queued Stop and replay, HTTPS cancellation acknowledgement and requested expiry. Assert cleared claim fields and **Stopped** after reload. Exercise both race winners: committed answer first returns `409 turn_finished`; accepted cancel first rejects late answer or proposal. Test failed-turn conflict and expired or replaced claim results. |
+| Doc-stop.2        | Live text replaces the working line and is replaced by the validated answer.                                                                                              | Drive a slow fake runner and check Bearer progress, engine-derived step, the 8,000-character cap, nullable progress on the authorized working read, and `404` for missing, foreign and expired claims. Submit partial markup and prove the app shows plain text with no links, sources, visuals or proposal until final validation.                                                                 |
+| Doc-stop.4        | One waiting question can be edited or removed and a successor starts when the turn ahead ends.                                                                            | Queue one waiting question and reject another. Edit it, then Remove and verify immediate cancellation, replay and omission from the chat. In separate runs settle the turn ahead by answer, failure and cancellation and verify atomic promotion with fresh queue time.                                                                                                                             |
+| Doc-stop.5        | Saved progress and cancel state invalidate only the owner’s tabs and claimable work wakes only the owner’s Mac.                                                           | Use two owner tabs, the other partner and both fake Mac sockets. Verify the owner tabs re-read the ordinary door after progress and settlement. Verify a promoted successor wakes only the owner’s Mac to claim over HTTPS. Check the running Mac stops on the progress reply and sends the cancellation result.                                                                                    |
 
 ### Files
 
-- Engine `src/doc.ts`, `src/doc-queue.ts`, `src/doc-link-routes.ts`, `src/doc-backup.ts`, `scripts/doc-link.ts`, `scripts/doc-link-backends.ts`, `src/doc.test.ts`, `src/doc-link.test.ts`, `src/doc-link-mac.test.ts`, `schema/add-doc-stop.sql`.
+- Engine `src/doc.ts`, `src/doc-queue.ts`, `src/worker.ts`, `src/doc-link-routes.ts`, `src/doc-backup.ts`, `scripts/doc-link.ts`, `scripts/doc-link-backends.ts`, `src/doc.test.ts`, `src/doc-link.test.ts`, `src/doc-link-mac.test.ts`, `schema/add-doc-stop.sql`. Foreman extends the U5 queue publisher and its tests on the landed U5 head.
 - App `src/ui/doc-chat.tsx`, `test/doc-chat.browser.ts`.
 
 ### depends_on
 
-- Doc harness, Q09 interruption and in-flight effects.
+- Doc harness, then the [Foreman #1378 U5](https://github.com/DoctorCRE/doctorcre-engine/issues/1378) queue publisher before progress and cancel notices are added. The app uses the signed-in Doc read for both polling and the U16 tab invalidation. Retire the Ask Doc answer poll through U16 after the extended notices are available. Prove socket claim wakeup with the U6/U8 Mac path. Running cancellation uses HTTPS throughout. Q09 affects only any additional UI or backup interruption beyond this contract.
 
 ### Non-goals
 
-- Streaming final answers or an extra pending ordinary turn.
+- Token streaming on the final-answer door, a second waiting question, or discretionary backup-specific interruption.
 
 ## Slice Doc-file · Attach a PDF or photo to a question
 
@@ -241,7 +268,7 @@ Every engine slice also updates the affected contract in `docs/new-database.md`,
 
 ### depends_on
 
-- Doc harness, Q06 attachment contract, coordinated file ownership with D-D6.
+- Doc harness, Q06 retention, processors and exposure, plus the claim-scoped `read_attachment` storage and read design, coordinated file ownership with D-D6.
 
 ### Non-goals
 
@@ -257,9 +284,9 @@ Every engine slice also updates the affected contract in `docs/new-database.md`,
 
 ### Acceptance and proofs
 
-| Criterion | Observable result                                                                              | Proof and expected evidence                                                                                                                                                      |
-| --------- | ---------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| T3-08     | The schedule catches up under the approved rule and each run delivers once to its chosen chat. | Use a controlled clock and fake runner. Cover recurrence, one-time jobs, repeated ticks, Mac recovery, Pause, Edit and Run now. Check the last-run read and Home line dismissal. |
+| Criterion | Observable result                                                                              | Proof and expected evidence                                                                                                                                                                                                                |
+| --------- | ---------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| T3-08     | The schedule catches up under the approved rule and each run delivers once to its chosen chat. | Use a controlled clock and fake runner. Cover recurrence, one-time jobs, repeated ticks, Mac recovery, Pause, Edit and Run now. Check both chat destination choices, the last-run read, claim preferences and Home line dismissal on open. |
 
 ### Files
 
@@ -284,9 +311,9 @@ Every engine slice also updates the affected contract in `docs/new-database.md`,
 
 ### Acceptance and proofs
 
-| Criterion | Observable result                                                                             | Proof and expected evidence                                                                                                                                           |
-| --------- | --------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| T3-10     | Each selected and edited line gets its own outcome and receipt. Skipped lines stay untouched. | Untick one line, edit another, approve and force a dependent failure. Replay and check committed values once. Exercise Undo after success and after a competing edit. |
+| Criterion | Observable result                                                                                  | Proof and expected evidence                                                                                                                                                                                                                                                                                                                                 |
+| --------- | -------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| T3-10     | One approval applies the edited selection in order. Each applied line has its own key and receipt. | Propose a new deal, client contact, three LOI dates and a requirement email draft. Edit a line, untick a line and approve once. Bind dependent saves to the exact created deal. Force a dependent failure, replay, and check changed values once. Verify supported Undo, including after a competing edit. The draft still needs separate approval to send. |
 
 ### Files
 
@@ -311,22 +338,22 @@ Every engine slice also updates the affected contract in `docs/new-database.md`,
 
 ### Acceptance and proofs
 
-| Criterion | Observable result                                                                                | Proof and expected evidence                                                                                                                      |
-| --------- | ------------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------ |
-| T3-11     | Each lead gets its own queued position, state and exact result link within the agreed Mac limit. | Run five exact lead jobs on a fake Mac. Check owner isolation, ordinary chat availability, child replay and Cmd+Enter opening an empty composer. |
+| Criterion | Observable result                                                                            | Proof and expected evidence                                                                                                                                                                                                                                                                                                                                                  |
+| --------- | -------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| T3-11     | Parallel child jobs report their positions and outcomes and save results to their own leads. | Run five synthetic lead jobs on a fake Mac, including two same-name leads. Read back each result and link from its exact lead, reopen beside the parent chat, and check another lead has none. Replay a child and check one result per child. Check second-partner isolation, ordinary chat availability, visible claim preferences and Cmd+Enter opening an empty composer. |
 
 ### Files
 
-- Engine `src/doc.ts`, `src/doc-queue.ts`, `src/doc-link-routes.ts`, `scripts/doc-link.ts`, `src/doc-link.test.ts`, `src/doc.test.ts`, `schema/add-doc-child-jobs.sql`.
+- Engine `src/doc.ts`, `src/doc-queue.ts`, `src/doc-link-routes.ts`, `src/leads/detail.ts`, `scripts/doc-link.ts`, `src/doc-link.test.ts`, `src/doc.test.ts`, `schema/add-doc-child-jobs.sql`.
 - App `src/ui/doc-chat.tsx`, `js/leads-workspace-app.js`, `test/doc-chat.browser.ts`, `test/leads-workspace.test.mjs`.
 
 ### depends_on
 
-- Doc harness, Leads county, D-D1 and D-D8 lead result contract, Q12 queue ownership and limits.
+- Doc harness, Leads county, D-D1 and D-D8 exact lead context and authorized reads, and Q12 capacity, fairness and retry or cancel behavior.
 
 ### Non-goals
 
-- Removing the one-pending rule for ordinary questions or widening business-write permissions.
+- Changing the active and waiting limits for ordinary questions or widening business-write permissions.
 
 ## Slice T3-17 · Compare two picked records
 
@@ -338,9 +365,10 @@ Every engine slice also updates the affected contract in `docs/new-database.md`,
 
 ### Acceptance and proofs
 
-| Criterion | Observable result                                                                                      | Proof and expected evidence                                                                                                                   |
-| --------- | ------------------------------------------------------------------------------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------- |
-| T3-17     | A turn carries two exact picks and cites both authorized records. Stored single-pick turns still open. | Pick same-name records in an existing chat. Check the ask, claim and links. Exercise duplicate and inaccessible picks and reload an old turn. |
+| Criterion         | Observable result                                                                                      | Proof and expected evidence                                                                                                                                                                                                                                                                                                                                                  |
+| ----------------- | ------------------------------------------------------------------------------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| T3-17 exact picks | A turn carries two exact picks and cites both authorized records. Stored single-pick turns still open. | Pick same-name records in an existing chat. Check the ask, claim and exact links. Exercise lost access according to Q13 and reload a legacy single-pick turn.                                                                                                                                                                                                                |
+| T3-17 layouts     | Both saved layouts work and an explicit one-time request overrides the saved format.                   | Use both partners and the same two accessible deals under each team setting. Check the claim includes all visible team and personal preferences and excludes the other partner’s private row. Render both formats at phone width. Ask in different words and test a one-turn override; check the next turn uses the saved setting and irrelevant draft length has no effect. |
 
 ### Files
 
@@ -353,7 +381,7 @@ Every engine slice also updates the affected contract in `docs/new-database.md`,
 
 ### Non-goals
 
-- Replacing the model's answer table without the existing phone readability test.
+- Bringing forward the typed table before the existing phone readability check shows it is needed.
 
 ## Slice T3-19 · Show per-action assistant choices
 
@@ -365,9 +393,9 @@ Every engine slice also updates the affected contract in `docs/new-database.md`,
 
 ### Acceptance and proofs
 
-| Criterion | Observable result                                                                 | Proof and expected evidence                                                                                                                           |
-| --------- | --------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------- |
-| T3-19     | Settings shows effective per-action choices and owner locks. Sending always asks. | Use two partners. Check defaults, override, lock, denied change and job read-back. Approve a native action grant and verify it cannot dispatch email. |
+| Criterion | Observable result                                                                 | Proof and expected evidence                                                                                                                                                                                                              |
+| --------- | --------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| T3-19     | Settings shows effective per-action choices and owner locks. Sending always asks. | Use two partners. Check filing and next-step defaults, override, lock for both partners, denied change and job read-back independently of model preference selection. Approve a native action grant and verify it cannot dispatch email. |
 
 ### Files
 
@@ -376,7 +404,7 @@ Every engine slice also updates the affected contract in `docs/new-database.md`,
 
 ### depends_on
 
-- Doc harness, Q14 action list, defaults and locks.
+- Doc harness, Q14 for any additional autonomy.
 
 ### Non-goals
 
@@ -411,7 +439,7 @@ Every engine slice also updates the affected contract in `docs/new-database.md`,
 
 ## Slice T3-29 · Walk through a deal before a call
 
-**Repository and owner** Engine (Foreman), App.
+**Repository and owner** Engine (Foreman), App, partner-owned Catch me up skill.
 
 ### Drawn steps
 
@@ -419,18 +447,19 @@ Every engine slice also updates the affected contract in `docs/new-database.md`,
 
 ### Acceptance and proofs
 
-| Criterion | Observable result                                                                   | Proof and expected evidence                                                                                                                      |
-| --------- | ----------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------ |
-| T3-29     | The panel shows the four sourced stops and opens Ask about this with exact context. | Start on a deal with a last offer and overdue work. Add activity and verify Rewrite. Open another deal and check the previous context stays out. |
+| Criterion | Observable result                                                                   | Proof and expected evidence                                                                                                                                                                                                                           |
+| --------- | ----------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| T3-29     | The panel shows the four sourced stops and opens Ask about this with exact context. | Run the skill on a deal with a last offer and overdue work. Reload the exact saved tour, open the exact context from each stop, add activity and verify Rewrite. Verify the tour had visible claim preferences and another deal never gets this tour. |
 
 ### Files
 
-- Engine `src/doc.ts`, `src/doc-tools.ts`, `src/doc.test.ts`, `src/deals/next-detail.ts`.
+- Engine `src/doc.ts`, `src/doc-tools.ts`, `src/doc-reads.ts`, `src/doc-queue.ts`, `src/doc.test.ts`, `src/deals/next-detail.ts` for the exact-deal claim, evidence and tour save/read-back.
 - App `src/ui/deal-overview-side.ts`, `test/deal-overview-side.test.ts`, `test/deal-overview.browser.ts`.
+- Mac lane owns the Catch me up skill and its fixture test. Pin the installed paths during skill inventory.
 
 ### depends_on
 
-- Page-aware panel, Doc harness, Q16 saved tour and freshness.
+- Page-aware panel, Doc harness, D-D8 skill tool boundary and Q16 visibility and freshness.
 
 ### Non-goals
 
@@ -446,9 +475,9 @@ Every engine slice also updates the affected contract in `docs/new-database.md`,
 
 ### Acceptance and proofs
 
-| Criterion | Observable result                                                                                   | Proof and expected evidence                                                                                                                                 |
-| --------- | --------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| T3-30a    | Recall fills the empty composer without sending. Historical edit follows the approved history rule. | Press Up arrow in empty and filled composers. Edit an earlier turn with later activity and a confirmed save, then verify history, receipt and record state. |
+| Criterion | Observable result                                                                                                 | Proof and expected evidence                                                                                                                                 |
+| --------- | ----------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| T3-30a    | Recall fills the empty composer without sending. Historical edit returns the active chat to the earlier question. | Press Up arrow in empty and filled composers. Edit an earlier turn with later activity and a confirmed save, then verify history, receipt and record state. |
 
 ### Files
 
@@ -457,7 +486,7 @@ Every engine slice also updates the affected contract in `docs/new-database.md`,
 
 ### depends_on
 
-- Doc harness, Q17 for historical edits, recall can proceed independently once its local behavior is settled.
+- Doc harness, Q17 for historical edits, text recall can proceed independently.
 
 ### Non-goals
 
@@ -473,9 +502,9 @@ Every engine slice also updates the affected contract in `docs/new-database.md`,
 
 ### Acceptance and proofs
 
-| Criterion | Observable result                                                                               | Proof and expected evidence                                                                                      |
-| --------- | ----------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------- |
-| T3-30b    | Both answers show independently attributed sources. A failed second result preserves the first. | Use two fake choices with the same question and approved context. Inspect separate claims, then fail the second. |
+| Criterion | Observable result                                                                               | Proof and expected evidence                                                                                                                                                                                         |
+| --------- | ----------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| T3-30b    | Both answers show independently attributed sources. A failed second result preserves the first. | Use two fake choices with the same question and approved context. Inspect separate claims with all visible preferences scoped to the acting partner. Fail the second and check the first answer and sources remain. |
 
 ### Files
 
