@@ -985,7 +985,7 @@ test("an authorized deal uses exact scope precedence and the app's typed workflo
 		begin;
 		set local engine.job = 'old_system';
 		insert into phase (slug, label)
-			select p, p from unnest(array['research', 'site_selection', 'negotiation', 'legal', 'due_diligence', 'closing', 'closed']) p;
+			select p, p from unnest(array['research', 'site_selection', 'negotiation', 'legal', 'due_diligence', 'closing']) p;
 		insert into deal_kind (slug, label) values ('lease', 'Lease'), ('purchase', 'Purchase'), ('other', 'Other');
 		select seed_knowledge_workflows();
 		insert into market (id, name) values ('${market}', 'Example Doc market');
