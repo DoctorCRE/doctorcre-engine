@@ -295,7 +295,7 @@ Load `schema/next.sql`, then `schema/copy-attribution.sql` into the new schema. 
 
 1. `copy-parties.sql`: every other copy finds its people and companies, and the partners as users, through this map.
 2. `copy-markets.sql`, with `copy_market_county`: the deal copy matches a deal's market by name.
-3. `copy-leads-clients.sql`, with `copy_how_found`: the deal copy needs each client's role. Then run `copy-client-research.sql` in its own transaction.
+3. `copy-leads-clients.sql`, with `copy_how_found`: the deal copy needs each client's role. Then run `copy-client-research.sql` and `copy-merged-client-notes.sql`, each in its own transaction.
 4. `copy-national-account-owners.sql`, with `copy_account_owner_date`: needs the national accounts and mapped human owners.
 5. `copy-client-brands.sql`, with `copy_client_brand_date`: needs the client locations and their brand companies. A person client without a reviewed date uses their first old deal's Chicago opening date.
 6. `copy-candidates-drafts.sql`: drafts and candidates find their leads and mailbox users.
@@ -1135,6 +1135,8 @@ On an existing `next` schema, apply `schema/add-market-cities.sql` as the schema
 ## Copying today's leads and clients
 
 Run `schema/copy-leads-clients.sql` as the owner, after the party copy and attribution helper, in a separate transaction with the new schema on `search_path`. Run this copy before `copy-deals.sql`, or rerun the deals copy afterward so it can attach client roles. It only reads `public`. It copies roles, client profiles and national accounts, working details, notes, next actions and reference numbers. Existing old-system role maps keep a repeat run from changing copied records. Merged party ids resolve through `outside_id`; merged client rows are listed and skipped.
+
+After that copy, run `schema/copy-merged-client-notes.sql` as the owner in its own transaction with the new schema on `search_path`. It follows merge chains to the surviving client and stops if the client and party maps disagree, the destination is missing, or an existing activity points elsewhere. Distinct notes appear in Recent activity with the source's last-update time and attribution; each new activity ID comes from the old client ID. Notes with the same rendered text, time and author on the same client are deduplicated. A rerun keeps existing activities, including edits.
 
 Before running the file, create this temporary source mapping in the same transaction. Fill it with reviewed exact old values. The file seeds the approved how-found choices, including event. For an additional choice, add its `how_found` row first.
 
