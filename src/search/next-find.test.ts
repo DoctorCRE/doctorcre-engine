@@ -29,6 +29,12 @@ const domainName = id(19);
 const clientRoleOnly = id(20);
 const sameName = [id(21), id(22)];
 const privateCall = id(23);
+const [file, sameFile, unfiled, differentFile] = [
+	id(24),
+	id(25),
+	id(26),
+	id(27),
+];
 const search = (query: string) =>
 	get("find", query, { SEARCH_READ_SCHEMA: "next" });
 const recent = (query: string, ref?: string, user = "joe") =>
@@ -97,6 +103,18 @@ before(async () => {
 		insert into party (kind, name)
 			select 'person', 'Synthetic Query Plan ' || n from generate_series(1, 25) n;
 		update deal set owner_user_id = '${dell}' where id = '${copied}';
+		insert into document_kind (slug, label) values ('other', 'Other');
+		insert into document
+			(id, name, deal_id, kind, r2_bucket, r2_key, content_type, sha256, bytes, note)
+		values
+			('${file}', 'Layout_50%.pdf', '${deal}', 'other',
+				'deal_documents', 'example/first', 'application/pdf', repeat('a', 64), 100, null),
+			('${sameFile}', 'Layout_50%.pdf', '${copied}', 'other',
+				'deal_documents', 'example/second', 'application/pdf', repeat('b', 64), 100, null),
+			('${differentFile}', 'LayoutX500.pdf', '${deal}', 'other',
+				'deal_documents', 'example/third', 'application/pdf', repeat('c', 64), 100, 'Example drawing set');
+		insert into document (id, name, r2_key) values
+			('${unfiled}', 'Layout_50%.pdf', 'example/unfiled');
 		insert into activity (id, kind, happened_at, summary) values
 			('${id(10)}', 'call', '2026-11-01T12:00:00Z', 'Discussed the site'),
 			('${id(11)}', 'email', '2026-11-02T12:00:00Z', null),
@@ -139,10 +157,61 @@ async function get(
 	return body;
 }
 
-const searchRecords = (query: string) =>
-	get("find", query, { SEARCH_READ_SCHEMA: "next" }, undefined, {
-		"x-doctorcre-search": "search.v1",
+const searchRecords = (query: string, user = "joe") =>
+	get(
+		"find",
+		query,
+		{ SEARCH_READ_SCHEMA: "next" },
+		undefined,
+		{ "x-doctorcre-search": "search.v1" },
+		user,
+	);
+
+test("Global Search finds filed names across both partners' deals", async () => {
+	const expected = [
+		{
+			id: file,
+			name: "Layout_50%.pdf",
+			deal_id: deal,
+			deal_name: "Orchard Clinic Lease",
+		},
+		{
+			id: sameFile,
+			name: "Layout_50%.pdf",
+			deal_id: copied,
+			deal_name: "Maple Lease",
+		},
+	];
+	for (const user of ["joe", "dell"]) {
+		assert.deepStrictEqual(await searchRecords(" LAYOUT_50% ", user), {
+			schema_version: "search.v1",
+			parties: [],
+			deals: [],
+			files: expected,
+		});
+	}
+	assert.deepStrictEqual(await searchRecords("layoutx500.pdf"), {
+		schema_version: "search.v1",
+		parties: [],
+		deals: [],
+		files: [
+			{
+				id: differentFile,
+				name: "LayoutX500.pdf",
+				deal_id: deal,
+				deal_name: "Orchard Clinic Lease",
+			},
+		],
 	});
+});
+
+test("Global Search returns no files for blank queries or matches in file notes", async () => {
+	for (const query of ["  ", "Example drawing set"]) {
+		const result = await searchRecords(query);
+		assert.ok(result && typeof result === "object" && "files" in result);
+		assert.deepStrictEqual(result.files, []);
+	}
+});
 
 test("Global Search returns a party once with its roles and openable deal matches", async () => {
 	assert.partialDeepStrictEqual(await searchRecords("Sample Practice"), {
@@ -246,6 +315,7 @@ test("Global Search finds stored domains with single-letter final labels without
 				},
 			],
 			deals: [],
+			files: [],
 		});
 	}
 });
@@ -262,6 +332,7 @@ test("Global Search finds an exact dotted name when the query has no at sign", a
 		schema_version: "search.v1",
 		parties: [],
 		deals: [],
+		files: [],
 	});
 });
 
@@ -280,6 +351,7 @@ test("Global Search offers the Clients directory only for parties with a directo
 			},
 		],
 		deals: [],
+		files: [],
 	});
 });
 

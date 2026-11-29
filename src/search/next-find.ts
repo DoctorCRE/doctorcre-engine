@@ -83,6 +83,16 @@ export const matchingDealSubjects = (db: Transaction<DB>, query: string) =>
 		])
 		.execute();
 
+export const matchingDealFiles = (db: Transaction<DB>, pattern: string) =>
+	db
+		.selectFrom("document as doc")
+		.innerJoin("deal as d", "d.id", "doc.deal_id")
+		.select(["doc.id", "doc.name", "d.id as deal_id", "d.name as deal_name"])
+		.where("doc.name", "ilike", pattern)
+		.orderBy(sql`lower(doc.name)`)
+		.orderBy("doc.id")
+		.limit(15);
+
 const searchDeals = (db: Transaction<DB>) =>
 	db
 		.selectFrom(selectNextDeals(db).as("deals"))
