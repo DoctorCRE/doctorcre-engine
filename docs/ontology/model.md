@@ -30,7 +30,7 @@ The signed-in app opens the active definition with `GET /api/engine/ontology/def
 | Surface             | Optional inputs                                                                                               |
 | ------------------- | ------------------------------------------------------------------------------------------------------------- |
 | `local_deals`       | `owner` is `all`, `joe`, or `dell`. `shortcut` is `all`, `flagged`, or `no-next-step`. Both default to `all`. |
-| `home`              | All owners and shortcuts. Uses the rule for the active published revision.                                     |
+| `home`              | All owners and shortcuts. Uses the rule for the active published revision.                                    |
 | `national_accounts` | `account_client_id` selects one account. Omit it to count all current national accounts.                      |
 
 Both standalone reads report unavailable when the active definition cannot be read. The signed-in [Monday review](../new-database.md#prospects-and-the-monday-review) includes the same Home-scope metric in `open_deals` for the current Central week. If the definition is unavailable, `open_deals` reports `{ status: "unavailable" }` and the review still returns its items and marks. Reviews for other weeks return only `items`.
