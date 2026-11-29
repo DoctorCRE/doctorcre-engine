@@ -1097,7 +1097,7 @@ test("deal follow-up uses four reads and keeps verified facts if optional Knowle
 	}
 });
 
-test("reply workflow charges priorities, exact mail, playbook and guidance", async () => {
+test("a picked deal scopes four reply reads for unfiled mail", async (t) => {
 	const topic = "email_reply";
 	const playbook = await knowledgeRevision({
 		title: "Example reply playbook",
@@ -1111,14 +1111,29 @@ test("reply workflow charges priorities, exact mail, playbook and guidance", asy
 		scope: { deal },
 	});
 	const { credential } = await issue(owner);
-	const request = send(credential, await claim(owner));
+	await db.query(
+		"delete from activity_about where activity_id = $1 and deal_id = $2",
+		[mail, deal],
+	);
+	t.after(() =>
+		db.query(
+			"insert into activity_about (activity_id, deal_id) values ($1, $2)",
+			[mail, deal],
+		),
+	);
+	const picked = await claim(owner);
+	await db.query(
+		"update doc_turn set context = jsonb_build_object('kind', 'deal', 'id', $2::uuid) where claim_id = $1",
+		[picked, deal],
+	);
+	const request = send(credential, picked);
 	const [priority] = await tool(request, "mail_priorities", {});
 	assert.equal(priority.ref.id, mail);
 	const message = await tool(request, "read_mail", {
 		activity_id: priority.ref.id,
 	});
-	assert.equal(message.deal_id, deal);
-	const filters = { topic, deal_id: message.deal_id };
+	assert.equal(message.deal_id, null);
+	const filters = { topic, deal_id: deal };
 	assert.equal(
 		(await tool(request, "read_playbook", filters)).playbooks[0].playbook
 			.item_id,
