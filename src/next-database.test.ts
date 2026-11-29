@@ -4402,15 +4402,21 @@ test("a native owner handoff and a native removal show in the deal's history", (
 
 test("a deal's people history lookup uses its own index", () =>
 	rolledBack(async () => {
-		await db.query("set local enable_seqscan = off");
-		const { rows } = await db.query(
-			`explain select * from change
+		// Give the planner enough changes on other deals to make the deal ID selective.
+		await db.query(`set local role none;
+			insert into change (id, table_name, record, action) overriding system value
+			select -n, 'deal_party', jsonb_build_object('deal_id', md5(n::text)::uuid), 'delete'
+			from generate_series(1, 5000) n;
+			analyze change;
+			set local role engine`);
+		const { rows } = await db.query<{ "QUERY PLAN": string }>(
+			`explain (costs off) select * from change
 			where table_name = 'deal_party' and (record ->> 'deal_id')::uuid = $1`,
 			[DEAL],
 		);
 		assert.match(
 			rows.map((row) => row["QUERY PLAN"]).join("\n"),
-			/change_deal_party/,
+			/\bchange_deal_party\b.*\n\s+Index Cond:.*deal_id/,
 		);
 	}));
 
