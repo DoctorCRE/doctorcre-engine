@@ -60,12 +60,13 @@ function reject(
 	throw new SaveRefusal(new Refusal(status, error, fields && { fields }));
 }
 
+type DealFollowUp = { kind: "deal"; id: string; workflow: "deal_follow_up" };
 type Ask = {
 	key: string;
 	args: {
 		question: string;
 		conversation_id?: string;
-		context?: { kind: string; id: string; version?: number };
+		context?: { kind: string; id: string; version?: number } | DealFollowUp;
 	};
 };
 
@@ -108,6 +109,24 @@ async function parseAsk(c: Context<DocEnv>): Promise<Ask> {
 			args: {
 				...args,
 				context: { ...draft.data, id: draft.data.id.toLowerCase() },
+			},
+		};
+	if (
+		isArguments(context) &&
+		Object.keys(context).length === 3 &&
+		context.kind === "deal" &&
+		context.workflow === "deal_follow_up" &&
+		isUuid(context.id)
+	)
+		return {
+			key,
+			args: {
+				...args,
+				context: {
+					kind: context.kind,
+					id: context.id.toLowerCase(),
+					workflow: context.workflow,
+				},
 			},
 		};
 	if (

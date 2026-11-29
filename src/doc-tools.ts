@@ -226,12 +226,22 @@ export function registerDocTools(
 		return { ...record, source };
 	}
 
-	function read(run: (db: Transaction<DB>) => Promise<unknown>) {
+	function read(
+		run: (db: Transaction<DB>) => Promise<unknown>,
+		optional = false,
+	) {
 		if (state.failed) throw new Error("A Doc read failed");
 		if (state.choices) throw new Error("Choose a record to continue");
 		if (state.reads >= 4) throw new Error("Doc read limit exceeded");
 		if (Object.keys(state.sources).length) state.returned_record = true;
 		state.reads++;
+		const before = optional
+			? {
+					...state,
+					sources: { ...state.sources },
+					knowledge_pages: { ...state.knowledge_pages },
+				}
+			: undefined;
 		return nextTransaction(readConnection, "read", async (db) => {
 			const remaining = deadline - Date.now();
 			if (remaining <= 0) throw new Error("Doc read deadline passed");
@@ -241,6 +251,14 @@ export function registerDocTools(
 			await setNextReadViewer(db, partnerId);
 			return toolResult(await run(db));
 		}).catch(() => {
+			if (before) {
+				state.sources = before.sources;
+				if (before.returned_record)
+					state.returned_record = before.returned_record;
+				else delete state.returned_record;
+				state.knowledge_pages = before.knowledge_pages;
+				return toolResult({ status: "unavailable" });
+			}
 			state.failed = true;
 			throw new Error("A Doc read failed");
 		});
@@ -265,7 +283,7 @@ export function registerDocTools(
 					choices.length > 1 &&
 					new Set(choices.map(({ label }) => name(label))).size === 1
 				) {
-					state.choices = await describeDocMatches(db, choices);
+					state.choices = await describeDocMatches(db, choices, true);
 					return validateDocAnswer(null, state);
 				}
 				return (await describeDocMatches(db, matches)).map(remember);
@@ -359,17 +377,19 @@ export function registerDocTools(
 			}),
 		},
 		({ playbook_id, ...filters }) =>
-			read((db) =>
-				filters.deal_id &&
-				filters.deal_id !== deal &&
-				!state.sources[`deal:${filters.deal_id}`]
-					? Promise.resolve({ status: "unavailable" })
-					: readDocKnowledge(
-							db,
-							filters,
-							{ kind: "playbook", ...(playbook_id && { playbook_id }) },
-							remember,
-						),
+			read(
+				(db) =>
+					filters.deal_id &&
+					filters.deal_id !== deal &&
+					!state.sources[`deal:${filters.deal_id}`]
+						? Promise.resolve({ status: "unavailable" })
+						: readDocKnowledge(
+								db,
+								filters,
+								{ kind: "playbook", ...(playbook_id && { playbook_id }) },
+								remember,
+							),
+				true,
 			),
 	);
 	server.registerTool(
@@ -400,7 +420,7 @@ export function registerDocTools(
 					},
 					remember,
 				);
-			}),
+			}, true),
 	);
 	server.registerTool(
 		"propose_save",

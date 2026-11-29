@@ -831,6 +831,48 @@ test("Doc limits concurrent reads as a group and asks which lead when names coll
 	);
 });
 
+test("Doc distinguishes same-name deals and rereads the chosen exact ID", async () => {
+	const { credential } = await issue(owner);
+	const ambiguous = send(credential, await claim(owner));
+	const choice = await tool(ambiguous, "find", {
+		query: "Example Cedar Lease",
+		kind: "deal",
+	});
+	assert.equal(choice.kind, "clarification");
+	assert.deepEqual(
+		Object.fromEntries(
+			choice.sources.map(
+				(match: {
+					ref: { id: string };
+					href: string;
+					phase: string;
+					owner: string;
+				}) => [match.ref.id, [match.href, match.phase, match.owner]],
+			),
+		),
+		{
+			[deal]: [`/deals?deal=${deal}`, "Pending", "Example One"],
+			[sameNameDeal]: [`/deals?deal=${sameNameDeal}`, "Closed", "Example Two"],
+		},
+	);
+	const chosen = send(credential, await claim(owner));
+	const found = await tool(chosen, "find", {
+		query: sameNameDeal,
+		kind: "deal",
+	});
+	assert.equal(found.length, 1);
+	assert.equal(found[0].source, `deal:${sameNameDeal}`);
+	assert.equal(
+		(await tool(chosen, "read", { source: found[0].source })).phase,
+		"closed",
+	);
+	assert.equal(await tool(chosen, "read", { source: `deal:${deal}` }), null);
+	assert.deepEqual(
+		await tool(chosen, "find", { query: randomUUID(), kind: "deal" }),
+		[],
+	);
+});
+
 async function knowledgeRevision({
 	item = randomUUID(),
 	version = 1,
@@ -923,6 +965,67 @@ async function knowledgeRevision({
 		throw error;
 	}
 }
+
+test("deal follow-up uses four reads and keeps verified facts if optional Knowledge fails", async () => {
+	const topic = "deal_follow_up";
+	const playbook = await knowledgeRevision({
+		title: "Example lease follow-up",
+		topic,
+	});
+	const guidance = await knowledgeRevision({
+		title: "Example lease guidance",
+		topic,
+		kind: "doctrine",
+	});
+	const { credential } = await issue(owner);
+	const request = send(credential, await claim(owner));
+	const source = `deal:${deal}`;
+	assert.equal(
+		(await tool(request, "find", { query: deal, kind: "deal" }))[0].source,
+		source,
+	);
+	assert.equal((await tool(request, "read", { source })).phase, "pending");
+	const filters = { topic, deal_id: deal };
+	assert.equal(
+		(await tool(request, "read_playbook", filters)).playbooks[0].playbook
+			.item_id,
+		playbook,
+	);
+	assert.equal(
+		(await tool(request, "read_guidance", filters)).guidance[0].item_id,
+		guidance,
+	);
+	await tool(request, "read_guidance", filters, true);
+	const partial = {
+		kind: "answer",
+		text: "The lease is pending.",
+		sources: [source],
+	};
+	assert.equal(
+		(await tool(request, "validate_answer", partial)).proposal,
+		null,
+	);
+
+	const unavailable = send(credential, await claim(owner));
+	await tool(unavailable, "find", { query: deal, kind: "deal" });
+	await tool(unavailable, "read", { source });
+	await db.query(
+		"alter table next.knowledge_item rename to unavailable_knowledge_item",
+	);
+	try {
+		assert.deepEqual(await tool(unavailable, "read_guidance", filters), {
+			status: "unavailable",
+		});
+		assert.equal(
+			(await tool(unavailable, "validate_answer", partial)).sources[0].ref.id,
+			deal,
+		);
+	} finally {
+		await db.query(
+			"alter table next.unavailable_knowledge_item rename to knowledge_item",
+		);
+	}
+});
 
 test("an exact-email topic surfaces only accessible approved playbooks and asks about a top tie", async () => {
 	const { credential } = await issue(owner);
