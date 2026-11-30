@@ -98,6 +98,7 @@ type ClaimSource =
 	| KnowledgeEvidence;
 export type DocClaimState = {
 	reads: number;
+	step?: string;
 	sources: Record<string, ClaimSource>;
 	returned_record?: true;
 	prompt_released?: boolean;
@@ -390,6 +391,8 @@ export function registerDocTools(
 					state.choices = await describeDocMatches(db, choices, true);
 					return validateDocAnswer(null, state);
 				}
+				if (choices.length === 1 && choices[0])
+					state.step = `Looking up ${choices[0].label}`;
 				return (await describeDocMatches(db, matches)).map(remember);
 			}),
 	);
@@ -418,8 +421,10 @@ export function registerDocTools(
 						.orderBy("a.id", "desc")
 						.limit(5)
 						.execute();
+					const resolved = vendorOutreachSource(record);
+					state.step = `Looking up ${resolved.label}`;
 					return {
-						...remember(vendorOutreachSource(record)),
+						...remember(resolved),
 						...vendorOutreachReadiness(record),
 						activity,
 					};
@@ -436,6 +441,7 @@ export function registerDocTools(
 						href: draftHref(draft.id),
 						version: draft.version,
 					};
+					state.step = `Looking up ${target.label}`;
 					return {
 						...remember(target),
 						draft: { subject: row.subject, body: row.body },
@@ -463,8 +469,9 @@ export function registerDocTools(
 				if (!facts) {
 					delete state.sources[source];
 					if (pick) state.comparison_unavailable = true;
-				} else if (pick && record) {
-					remember(record);
+				} else if (record) {
+					state.step = `Looking up ${record.label}`;
+					if (pick) remember(record);
 				}
 				return facts;
 			}),

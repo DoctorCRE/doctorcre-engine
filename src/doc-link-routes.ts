@@ -33,6 +33,7 @@ import {
 	finishDocJudgment,
 	finishDocTurn,
 	macRunner,
+	saveDocProgress,
 	startDocTurn,
 } from "./doc-queue.ts";
 import type { DB } from "./next-database.d.ts";
@@ -235,6 +236,25 @@ function parseReadiness(value: string): unknown {
 	}
 }
 
+export async function progressDocLink(c: Context<WriterEnv>) {
+	const body: unknown = await c.req.json().catch(() => null);
+	return withMac(c, async (tx, owner) => {
+		if (
+			!isArguments(body) ||
+			!isUuid(body.claim_id) ||
+			typeof body.text !== "string" ||
+			body.text.includes("\0") ||
+			!body.text.isWellFormed() ||
+			Object.keys(body).length !== 2
+		)
+			return new Response(null, { status: 400, headers: noStore });
+		const progress = await saveDocProgress(tx, owner, body.claim_id, body.text);
+		return progress
+			? Response.json(progress, { headers: noStore })
+			: new Response(null, { status: 404, headers: noStore });
+	});
+}
+
 export async function completeDocLink(c: Context<WriterEnv>) {
 	const body: unknown = await c.req.json().catch(() => null);
 	return withMac(c, async (tx, owner) => {
@@ -243,6 +263,11 @@ export async function completeDocLink(c: Context<WriterEnv>) {
 
 		const { claim_id, kind } = body;
 		const fields = Object.keys(body).length;
+		if (kind === "cancelled" && fields === 2)
+			return new Response(null, {
+				status: await finishDocTurn(tx, owner, { claim_id, kind }),
+				headers: noStore,
+			});
 		const boundary = c.req.header("Doc-Link-Prompt-Boundary");
 		if (kind === "started" && fields === 2 && supportsPromptBoundary(boundary))
 			return new Response(null, {

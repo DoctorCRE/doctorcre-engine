@@ -10,6 +10,7 @@ import { join } from "node:path";
 import { afterEach, beforeEach, mock, test } from "node:test";
 import { z } from "zod";
 import { readDocLinkConfig, runDocLink } from "../scripts/doc-link.ts";
+import { backends } from "../scripts/doc-link-backends.ts";
 import { docCatalogReport, secondOpinionChoice } from "./doc-models.ts";
 import {
 	answered,
@@ -46,6 +47,75 @@ test("Codex never submits a partial turn as an answer", async () => {
 		],
 	);
 });
+
+for (const backend of ["claude", "codex"] as const) {
+	test(`Doc-stop reports ${backend} answer text and interrupts the child`, {
+		timeout: 5_000,
+	}, async () => {
+		await using directory = await mkdtempDisposable(
+			join(process.cwd(), ".scratch."),
+		);
+		const binary = join(directory.path, "runner.mjs");
+		const delta = (text: string) => ({
+			type: "stream_event",
+			parent_tool_use_id: null,
+			event: {
+				type: "content_block_delta",
+				delta: { type: "text_delta", text },
+			},
+		});
+		const events =
+			backend === "claude"
+				? [
+						{ type: "stream_event", event: { type: "message_start" } },
+						delta('{"kind":"answer","text":"Read'),
+						{ ...delta("hidden"), parent_tool_use_id: "nested-tool" },
+						delta('y\\nnow","sources":["placeholder"],"proposal":null}'),
+					]
+				: [
+						{ type: "thread.started" },
+						{
+							type: "item.completed",
+							item: { type: "reasoning", text: '{"text":"hidden"}' },
+						},
+						{
+							type: "item.completed",
+							item: {
+								type: "agent_message",
+								text: '{"kind":"answer","text":"Ready\\nnow","sources":[],"proposal":null}',
+							},
+						},
+					];
+		await writeFile(
+			binary,
+			[
+				"#!/usr/bin/env node",
+				'import { writeSync } from "node:fs";',
+				`for (const event of ${JSON.stringify(events)}) writeSync(1, JSON.stringify(event) + "\\n");`,
+				"Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0);",
+			].join("\n"),
+			{ mode: 0o700 },
+		);
+		const controller = new AbortController();
+		const shown: string[] = [];
+		const outcome = await backends[backend].run(binary, 8_000, {
+			input: "",
+			prompt: "",
+			allowTools: false,
+			signal: controller.signal,
+			onProgress(text) {
+				shown.push(text);
+				if (text === "Ready\nnow") controller.abort();
+			},
+		});
+		assert.equal(controller.signal.aborted, true);
+		assert.deepEqual(
+			shown,
+			backend === "claude" ? ["Read", "Ready\nnow"] : ["Ready\nnow"],
+		);
+		assert.notEqual(outcome.kind, "answered");
+	});
+}
 
 for (const [question, kind] of [
 	["Expired sign-in", "signed_out"],

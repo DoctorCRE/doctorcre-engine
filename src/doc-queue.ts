@@ -32,6 +32,7 @@ const clearJudgmentClaim = {
 const initialClaim = { reads: 0, sources: {} } satisfies DocClaimState;
 const unexpired = sql<boolean>`claim_until > clock_timestamp()`;
 const released = sql<boolean>`coalesce(claim_state @> '{"prompt_released":true}'::jsonb, false)`;
+const cancelRequested = sql<boolean>`claim_state @> '{"cancel_requested":true}'::jsonb`;
 const leaseEnd = sql<string>`clock_timestamp() + interval '60 seconds'`;
 const claimUntilText = sql<string>`to_jsonb(claim_until) #>> '{}'`.as(
 	"claim_until",
@@ -119,21 +120,64 @@ export function macRunner(asked: ReadonlySet<string>): MacRunner {
 	return `${macPrefix}${suffix || "judgment"}`;
 }
 
-export async function expireDocTurns(
+type Owner = string | RawBuilder<string>;
+
+export async function lockDocQueue(tx: Transaction<DB>, owner: Owner) {
+	await sql`select pg_advisory_xact_lock(hashtextextended('doc queue ' || ${owner}::uuid::text, 0))`.execute(
+		tx,
+	);
+}
+
+async function promoteWaiting(
 	tx: Transaction<DB>,
-	owner: string | RawBuilder<string>,
+	owner: Owner,
+	conversations: string[],
 ) {
+	if (!conversations.length) return;
 	await tx
 		.updateTable("doc_turn")
+		.set({ state: "queued" })
+		.where("owner_user_id", "=", owner)
+		.where("conversation_id", "in", conversations)
+		.where("state", "=", "waiting")
+		.execute();
+}
+
+const expiredTurns = (owner: Owner) => sql<boolean>`
+	owner_user_id = ${owner} and state = 'working' and not ${unexpired}
+`;
+
+export async function expireDocTurns(tx: Transaction<DB>, owner: Owner) {
+	const expired = await tx
+		.selectFrom("doc_turn")
+		.select("id")
+		.where(expiredTurns(owner))
+		.limit(1)
+		.executeTakeFirst();
+	if (!expired) return;
+	await lockDocQueue(tx, owner);
+	await settleExpiredDocTurns(tx, owner);
+}
+
+async function settleExpiredDocTurns(tx: Transaction<DB>, owner: Owner) {
+	const settled = await tx
+		.updateTable("doc_turn")
 		.set({
-			state: sql`case when claim_state @> '{"prompt_released":false}'::jsonb
+			state: sql`case when ${cancelRequested} then 'cancelled'
+				when claim_state @> '{"prompt_released":false}'::jsonb
 				then 'queued' else 'failed' end`,
 			...clearClaim,
 		})
-		.where("owner_user_id", "=", owner)
-		.where("state", "=", "working")
-		.where(sql<boolean>`not ${unexpired}`)
+		.where(expiredTurns(owner))
+		.returning(["conversation_id", "state"])
 		.execute();
+	await promoteWaiting(
+		tx,
+		owner,
+		settled
+			.filter(({ state }) => state !== "queued")
+			.map(({ conversation_id }) => conversation_id),
+	);
 }
 
 export async function claimDocWork(
@@ -143,10 +187,8 @@ export async function claimDocWork(
 	readiness?: DocWorkReadiness,
 	model?: { choice: DocChoices; run_with: DocChoice },
 ) {
-	await sql`select pg_advisory_xact_lock(hashtextextended(${`doc queue ${owner}`}, 0))`.execute(
-		tx,
-	);
-	await expireDocTurns(tx, owner);
+	await lockDocQueue(tx, owner);
+	await settleExpiredDocTurns(tx, owner);
 	const eligible = (queuedAt: RawBuilder<unknown>, kind: DocWorkKind) =>
 		runner === "backup" || runner === "backup_mail"
 			? sql`${queuedAt} <= statement_timestamp() - interval '2 minutes'
@@ -485,7 +527,7 @@ type DocResult = {
 	resets_at?: string | null;
 } & (
 	| { kind: "answered"; answer: unknown; answered_by?: "backup" }
-	| { kind: "backup_credit_refused" }
+	| { kind: "backup_credit_refused" | "cancelled" }
 	| { kind: "failed" | "startup_failed" | "signed_out" | "plan_limited" }
 );
 
@@ -500,11 +542,80 @@ export async function startDocTurn(
 		.where("claim_id", "=", claimId)
 		.where("owner_user_id", "=", owner)
 		.where("state", "=", "working")
+		.where(sql<boolean>`not ${cancelRequested}`)
 		.where(
 			sql<boolean>`not ${released} and claim_until > clock_timestamp() + interval '15 seconds'`,
 		)
 		.executeTakeFirst();
 	return saved.numUpdatedRows ? 204 : 404;
+}
+
+export async function stopDocTurn(
+	tx: Transaction<DB>,
+	owner: Owner,
+	id: string,
+) {
+	const turn = await tx
+		.selectFrom("doc_turn")
+		.select(["state", "conversation_id"])
+		.where("id", "=", id)
+		.where("owner_user_id", "=", owner)
+		.forNoKeyUpdate()
+		.executeTakeFirst();
+	if (!turn) return "not_found";
+	switch (turn.state) {
+		case "answered":
+		case "failed":
+			return "turn_finished";
+		case "cancelled":
+			return "ok";
+		case "working":
+			await tx
+				.updateTable("doc_turn")
+				.set({
+					claim_state: sql`claim_state || '{"cancel_requested":true}'::jsonb`,
+				})
+				.where("id", "=", id)
+				.where("owner_user_id", "=", owner)
+				.where(sql<boolean>`not ${cancelRequested}`)
+				.execute();
+			return "ok";
+	}
+	await tx
+		.updateTable("doc_turn")
+		.set({
+			state: "cancelled",
+			...clearClaim,
+			cancelled_while_waiting: turn.state === "waiting",
+		})
+		.where("id", "=", id)
+		.where("owner_user_id", "=", owner)
+		.execute();
+	if (turn.state === "queued")
+		await promoteWaiting(tx, owner, [turn.conversation_id]);
+	return "ok";
+}
+
+export async function saveDocProgress(
+	tx: Transaction<DB>,
+	owner: string,
+	claimId: string,
+	text: string,
+) {
+	return tx
+		.updateTable("doc_turn")
+		.set({
+			claim_state: sql`case when ${cancelRequested} then claim_state
+			else claim_state || jsonb_build_object('progress', jsonb_build_object(
+				'text', left(${text}::text, 8000), 'step', claim_state ->> 'step'
+			)) end`,
+		})
+		.where("owner_user_id", "=", owner)
+		.where("claim_id", "=", claimId)
+		.where("state", "=", "working")
+		.where(unexpired)
+		.returning(sql<boolean>`coalesce(${cancelRequested}, false)`.as("cancel"))
+		.executeTakeFirst();
 }
 
 export async function finishDocTurn(
@@ -513,19 +624,28 @@ export async function finishDocTurn(
 	result: DocResult,
 ) {
 	const { kind, claim_id } = result;
+	await lockDocQueue(tx, owner);
 	const {
 		rows: [turn],
-	} = await sql<{ id: string; claim_state: DocClaimState; context: unknown }>`
+	} = await sql<{
+		id: string;
+		conversation_id: string;
+		claim_state: DocClaimState;
+		context: unknown;
+		cancel_requested: boolean | null;
+	}>`
 		with locked as (
-			select id, claim_state, claim_until, context from doc_turn
+			select id, conversation_id, claim_state, claim_until, context from doc_turn
 			where owner_user_id = ${owner} and claim_id = ${claim_id} and state = 'working'
 			for update
 		)
-		select id, claim_state, context from locked where ${unexpired}
+		select id, conversation_id, claim_state, context, ${cancelRequested} as cancel_requested
+		from locked where ${unexpired}
 	`.execute(tx);
 	if (!turn) return 404;
+	if ((kind === "cancelled") !== Boolean(turn.cancel_requested)) return 404;
 	const { provider } = turn.claim_state;
-	if (provider !== result.provider) return 422;
+	if (kind !== "cancelled" && provider !== result.provider) return 422;
 
 	let answer = null;
 	if (kind === "answered") {
@@ -562,6 +682,8 @@ export async function finishDocTurn(
 		.where(unexpired)
 		.executeTakeFirst();
 	if (!saved.numUpdatedRows) return 404;
+	if (state !== "queued")
+		await promoteWaiting(tx, owner, [turn.conversation_id]);
 	if (state === "answered") {
 		const revisions = Object.values(turn.claim_state.sources).flatMap(
 			(source) =>

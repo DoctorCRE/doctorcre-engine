@@ -33,7 +33,7 @@ import {
 } from "./doc-link.ts";
 import type { DocProvider } from "./doc-models.ts";
 import { proposeDocPreference } from "./doc-preferences.ts";
-import { expireDocTurns } from "./doc-queue.ts";
+import { expireDocTurns, lockDocQueue, stopDocTurn } from "./doc-queue.ts";
 import {
 	comparisonContext,
 	findDocRecords,
@@ -71,6 +71,15 @@ function reject(
 	fields?: string[],
 ): never {
 	throw new SaveRefusal(new Refusal(status, error, fields && { fields }));
+}
+
+class DocTurnConflict extends Error {
+	readonly code: "turn_waiting" | "turn_started" | "turn_finished";
+
+	constructor(code: DocTurnConflict["code"]) {
+		super(code);
+		this.code = code;
+	}
 }
 
 const contextId = z
@@ -141,6 +150,19 @@ type HistoricalEdit = {
 	review_token?: string;
 };
 
+function docQuestion(value: unknown) {
+	if (value === undefined) return reject(400, "missing_required", ["question"]);
+	const question = typeof value === "string" ? value.trim() : "";
+	if (
+		!question ||
+		[...question].length > 4000 ||
+		question.includes("\0") ||
+		!question.isWellFormed()
+	)
+		return reject(400, "invalid_field_value", ["question"]);
+	return question;
+}
+
 async function parseAsk(
 	c: Context<DocEnv>,
 	edit?: { conversation: string; turn: string },
@@ -155,17 +177,7 @@ async function parseAsk(
 	]);
 	if (extra) throw new SaveRefusal(extra);
 	const key = idempotencyKey(body).toLowerCase();
-	if (body.question === undefined)
-		return reject(400, "missing_required", ["question"]);
-	const question =
-		typeof body.question === "string" ? body.question.trim() : "";
-	if (
-		!question ||
-		[...question].length > 4000 ||
-		question.includes("\0") ||
-		!question.isWellFormed()
-	)
-		return reject(400, "invalid_field_value", ["question"]);
+	const question = docQuestion(body.question);
 	const { context, review_token } = body;
 	const conversation_id = edit?.conversation ?? body.conversation_id;
 	if (
@@ -218,6 +230,7 @@ type Turn = Pick<
 	waiting_provider: DocProvider | null;
 	waiting_resets_at: string | null;
 	failure_reason: string | null;
+	progress: { text: string; step: string | null } | null;
 	backend: DocLinkBackend | null;
 	draft_review: {
 		draft_id: string;
@@ -279,6 +292,7 @@ const turnFields = sql`t.id, to_jsonb(t.created_at) #>> '{}' as created_at, t.po
 	case when t.state = 'answered' then case when to_jsonb(t) ? 'answered_by'
 		then to_jsonb(t) ->> 'answered_by' else 'mac' end end as answered_by,
 	t.state,
+	case when t.state = 'working' then t.claim_state -> 'progress' end as progress,
 	case when t.state = 'failed' then 'Doc lost this turn; ask again' end as failure_reason,
 	case when ${queued} then (
 		select coalesce(reason, case status
@@ -464,6 +478,7 @@ async function reserve(
 	{ key, args, edit }: Ask,
 	{ skillLaunch = false } = {},
 ) {
+	await lockDocQueue(tx, ACTING_USER);
 	const request_hash = sortedHash(
 		skillLaunch
 			? { context: args.context, conversation_id: args.conversation_id }
@@ -521,12 +536,10 @@ async function reserve(
 		return { conversation_id, turn: queued.rows[0] };
 	}
 
-	if (
-		latest?.state === "working" ||
-		latest?.state === "queued" ||
-		latest?.state === "waiting"
-	)
+	const active = latest?.state === "working" || latest?.state === "queued";
+	if (skillLaunch && (active || latest?.state === "waiting"))
 		reject(409, "turn_in_progress");
+	if (latest?.state === "waiting") throw new DocTurnConflict("turn_waiting");
 	if (args.context?.kind === "comparison") {
 		for (const pick of args.context.records) {
 			if (!(await readDocRecordPick(tx, pick))) reject(404, "not_found");
@@ -560,7 +573,8 @@ async function reserve(
 		};
 		context = bound;
 	}
-	const answer = await proposeDocPreference(tx, args.question);
+	const answer = active ? null : await proposeDocPreference(tx, args.question);
+	const state = active ? "waiting" : answer ? "answered" : "queued";
 	const position =
 		fork?.anchor.position ??
 		sql`(
@@ -573,7 +587,7 @@ async function reserve(
 		(conversation_id, owner_user_id, position, idempotency_key, request_hash, question, context, state, answer
 			${answer ? sql`, answered_by` : sql``})
 		values (${conversation_id}, ${ACTING_USER}, ${position}, ${key},
-			${request_hash}, ${args.question}, ${context}, ${answer ? "answered" : "queued"}, ${answer}
+			${request_hash}, ${args.question}, ${context}, ${state}, ${answer}
 			${answer ? sql`, null` : sql``})
 		returning ${turnFields}`.execute(tx);
 	if (!turn) throw new Error("Doc reservation returned no turn");
@@ -595,7 +609,7 @@ async function skillSessionStatus(
 		rows: [row],
 	} = await sql<SkillStatus>`
 		select s.conversation_id,
-			case when t.state in ('queued', 'working') then 'working'
+			case when t.state in ('queued', 'working', 'waiting') then 'working'
 				when t.answer ->> 'kind' = 'clarification'
 					or (t.confirmation_key is null and jsonb_typeof(t.answer -> 'proposal') = 'object')
 				then 'waiting_on_you'
@@ -608,7 +622,7 @@ async function skillSessionStatus(
 		join lateral (
 			select t.state, t.position, t.answer, t.confirmation_key
 			from doc_turn t where t.conversation_id = s.conversation_id
-				and t.owner_user_id = s.owner_user_id
+				and t.owner_user_id = s.owner_user_id and not t.cancelled_while_waiting
 			order by t.position desc limit 1
 		) t on true
 		where s.owner_user_id = ${ACTING_USER} and s.skill = ${context.skill}
@@ -759,9 +773,58 @@ function transact<T>(
 	});
 }
 
+async function changeTurn(
+	c: Context<DocEnv>,
+	id: string,
+	action: "cancel" | "question",
+) {
+	if (!isUuid(id)) return reject(404, "not_found");
+	const body: unknown = await c.req.json().catch(() => null);
+	if (!isArguments(body)) return reject(400, "invalid_json");
+	const extra = unregisteredFields(
+		Object.keys(body),
+		action === "question" ? ["question"] : [],
+	);
+	if (extra) throw new SaveRefusal(extra);
+	const question =
+		action === "question" ? docQuestion(body.question) : undefined;
+	const turn = await transact(
+		c,
+		async (tx) => {
+			await lockDocQueue(tx, ACTING_USER);
+			const target = sql`t.id = ${id} and t.owner_user_id = ${ACTING_USER}`;
+			if (question !== undefined) {
+				const {
+					rows: [current],
+				} = await sql<Pick<Turn, "state">>`select t.state
+				from doc_turn t where ${target}`.execute(tx);
+				if (!current) return reject(404, "not_found");
+				if (current.state !== "waiting")
+					throw new DocTurnConflict("turn_started");
+				await sql`update doc_turn as t set question = ${question} where ${target}`.execute(
+					tx,
+				);
+			} else {
+				const status = await stopDocTurn(tx, ACTING_USER, id);
+				if (status === "not_found") return reject(404, "not_found");
+				if (status === "turn_finished") throw new DocTurnConflict(status);
+			}
+			const {
+				rows: [saved],
+			} = await sql<Turn>`select ${turnFields}
+			from doc_turn t where ${target}`.execute(tx);
+			return saved ?? reject(404, "not_found");
+		},
+		{ expire: false },
+	);
+	return c.json({ turn });
+}
+
 export function docRoutes() {
 	return new Hono<DocEnv>()
 		.onError((error, c) => {
+			if (error instanceof DocTurnConflict)
+				return c.json({ error: error.code }, 409);
 			if (error instanceof SaveRefusal) return refuse(c, error.refusal);
 			console.warn("Doc database operation failed:", failureKind(error));
 			return refuse(c, new Refusal(503, "database_unavailable"));
@@ -831,6 +894,12 @@ export function docRoutes() {
 			const result = await transact(c, (tx) => reserve(tx, request));
 			return c.json(result, result.turn.state === "answered" ? 200 : 202);
 		})
+		.post("/turns/:id/cancel", (c) =>
+			changeTurn(c, c.req.param("id"), "cancel"),
+		)
+		.post("/turns/:id/question", (c) =>
+			changeTurn(c, c.req.param("id"), "question"),
+		)
 		.post("/conversations/:id/turns/:turn/edit", async (c) => {
 			const { id: conversation, turn } = c.req.param();
 			if (!isUuid(conversation) || !isUuid(turn))

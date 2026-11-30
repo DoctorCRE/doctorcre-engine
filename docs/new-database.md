@@ -2082,7 +2082,7 @@ All columns below are required unless marked nullable. The engine assigns IDs, t
 
 A turn holds one partner question and at most one Doc answer, so the caller never supplies a role. Positions start at 1. The first ask reserves the key and creates the conversation and turn in one transaction. Later asks lock the conversation to assign the next position. Serialize the owner and key before lookup and reservation, using the writer's transaction lock convention. The stored hash covers the normalized request, including whether the conversation ID was omitted. The turn is the ask receipt. Same-key replay returns the same IDs and the current state. A different request with that key returns `409 key_reuse`.
 
-The engine saves a new turn as `queued`. The engine commits the claim and changes the turn to `working` before the Mac or backup starts the model. Keep the 45-second model and read deadline inside the 60-second claim. Repeating the same key returns the saved turn. A different key for a chat with a queued or working turn returns `409 turn_in_progress`. An unclaimed turn keeps its place in the queue. An expired chat claim fails on the next app read or poll, even if the engine never recorded the prompt boundary. Only the current, unexpired claim can finish a turn. Retrying the latest failed question puts the same turn back in the queue.
+The engine queues a new turn when the chat has no active or waiting turn. The engine commits the claim and changes the turn to `working` before the Mac or backup starts the model. Keep the 45-second model and read deadline inside the 60-second claim. Repeating the same key returns the saved turn. While a turn is queued or working, the chat can hold one waiting question. An expired claim is processed on the next app read or poll. A claim with an accepted Stop settles to cancelled. Otherwise a claim that never released its prompt can be requeued, and a released claim fails. Only the current, unexpired claim can finish a turn. Retrying the latest failed question puts the same turn back in the queue.
 
 ### Partner calls
 
@@ -2093,7 +2093,7 @@ All paths below begin `/api/engine/doc`. UUIDs identify conversations, turns, an
 | `GET /conversations`, optional `before` conversation ID | `200 { conversations: [{ id, title, created_at, last_message_at, state }], next_before }`. Up to 30, newest message first, in descending `(last_message_at, id)` order. `title` is the first 80 characters of the first question. `next_before` is the last listed ID if older chats remain, otherwise null. |
 | `GET /conversations/{id}`                               | `200 { conversation, turns, forked_from }`. `conversation` has the same fields as the list entry. `turns` are in `position` order. For a branch, `forked_from` gives the source `conversation_id` and `turn_id` from the edit URL and the new `revised_turn_id`. For an original conversation, it is null.   |
 | `GET /records?query=`                                   | `200 { records: [{ ref, label, href, city }] }`. Search deals, leads and clients through the same new-database read Doc uses. The query is nonblank and at most 200 characters. Returns up to 10 matches.                                                                                                    |
-| `POST /turns`                                           | Send `{ idempotency_key, question, conversation_id?, context? }`. Omit `conversation_id` to start a chat. `200 { conversation_id, turn }` for an answered turn and `202` while queued or working. The conversation read shows a saved failure. Retry sends the original fields and key.                      |
+| `POST /turns`                                           | Send `{ idempotency_key, question, conversation_id?, context? }`. Omit `conversation_id` to start a chat. `200 { conversation_id, turn }` for an answered turn and `202` while queued, working, or waiting. The conversation read shows a saved failure. Retry sends the original fields and key.            |
 | `POST /turns/{id}/confirmation`                         | Send `{ idempotency_key, edits }` with a separate UUID for this save. The engine uses the stored proposal's kind and target. `200 { result }` gives the receipt. The reply-draft result also carries `existing`, true for an unchanged draft.                                                                |
 
 To start a draft chat, send `context: { kind: "reply_draft", id, version }` with the exact draft ID and the version shown in review. The engine verifies pending status and joins the draft's owner and email to their mailbox row, then stores the context with `activity_id` and `mailbox_user_id`. An unknown or foreign draft returns 404. A follow-up can omit context to keep the same draft and take its current pending version. Send a different draft in a new chat.
@@ -2359,21 +2359,21 @@ Confirmation, confirmation replay, and `GET /api/engine/doc/conversations/{id}` 
 
 An applied line that supports Undo also includes `undo: { idempotency_key }`. The partner sends that object to `POST /api/engine/doc/turns/{id}/confirmation/{line_id}/undo`. A successful response is `200 { result: { kind: "save_plan_undo", line_id, id, deal_id, href } }`. The same Undo replays with `replayed: true`. A competing change returns `409 version_conflict`. The conversation looks up the partner's Undo receipt and adds `undone: true` to each reverted line.
 
+### Live answer and Stop
+
+The runner posts `POST /api/engine/doc/link/progress` with the Bearer credential about once a second while a turn runs, sending `{ claim_id, text }` with the answer text so far, at most 8,000 characters. The engine keeps it in `claim_state` and never in a business table. The engine sets the current step itself from its own tool route, such as "Looking up" and the record label a `find` or `read` resolved, never from model text. Each returned turn adds nullable `progress: { text, step }` while working. Partial text is unvalidated. The app shows it as plain text, with no links, visuals or proposal, and the finished answer replaces it. A missing, foreign or expired claim returns `404`.
+
+The progress answer is `200 { cancel }`. `POST /api/engine/doc/turns/{id}/cancel` takes `{}` with the write proofs. A queued or waiting turn becomes `cancelled` at once. A working turn records the request in `claim_state`, the next progress answer says `cancel: true`, and the runner stops the tool and posts `{ claim_id, kind: "cancelled" }` to `/api/engine/doc/link/result`. The engine refuses answers and new proposals after it accepts cancellation. A working turn whose claim expires with a cancel request becomes `cancelled`, not queued. The door answers `200 { turn }`, again for an already cancelled turn. An answered or failed turn returns `409 turn_finished`. The database allows `cancelled`, and a cancelled turn has no claim fields or answer.
+
+### The next question
+
+`POST /turns` while the chat has a queued or working turn saves the new turn as `waiting`. A second partial unique index allows one `waiting` turn per chat, and another ask returns `409 turn_waiting`. When the turn ahead is answered, fails or is cancelled, the same transaction moves the waiting turn to `queued` with a fresh queue time. `POST /api/engine/doc/turns/{id}/question` takes `{ question }` and changes a waiting turn's text. Any other state returns `409 turn_started`. The conversation read leaves out a turn cancelled while waiting.
+
 ### Planned Doc changes
 
 The approved [Doc harness drawing](doc-harness/README.md) governs the first build's model picker, chat approvals and reuse of the current chat and mail readiness probes. The details below record the earlier plans.
 
 These changes build on decisions 218 to 220. The behavior above holds until each unit lands.
-
-#### Live answer and Stop
-
-The runner posts `POST /api/engine/doc/link/progress` with the Bearer credential about once a second while a turn runs, sending `{ claim_id, text }` with the answer text so far, at most 8,000 characters. The engine keeps it in `claim_state` and never in a business table. The engine sets the current step itself from its own tool route, such as "Looking up" and the record label a `find` or `read` resolved, never from model text. Each returned turn adds nullable `progress: { text, step }` while working. Partial text is unvalidated. The app shows it as plain text, with no links, visuals or proposal, and the finished answer replaces it. A missing, foreign or expired claim returns `404`.
-
-The progress answer is `200 { cancel }`. `POST /api/engine/doc/turns/{id}/cancel` takes `{}` with the write proofs. A queued or waiting turn becomes `cancelled` at once. A working turn records the request in `claim_state`, the next progress answer says `cancel: true`, and the runner stops the tool and posts `{ claim_id, kind: "cancelled" }`. A working turn whose claim expires with a cancel request becomes `cancelled`, not queued. The door answers `200 { turn }`, again for an already cancelled turn. An answered or failed turn returns `409 turn_finished`. The database allows `cancelled`, and a cancelled turn has no claim fields or answer.
-
-#### The next question
-
-`POST /turns` while the chat has a queued or working turn saves the new turn as `waiting`. A second partial unique index allows one `waiting` turn per chat, and another ask returns `409 turn_waiting`. When the turn ahead is answered, fails or is cancelled, the same transaction moves the waiting turn to `queued` with a fresh queue time. `POST /api/engine/doc/turns/{id}/question` takes `{ question }` and changes a waiting turn's text. Any other state returns `409 turn_started`. The conversation read leaves out a turn cancelled while waiting.
 
 #### Suggestions
 

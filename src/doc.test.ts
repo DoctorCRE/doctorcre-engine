@@ -20,6 +20,7 @@ import {
 	approveDocLinkFileWrite,
 	claimDocLink,
 	completeDocLink,
+	progressDocLink,
 } from "./doc-link-routes.ts";
 import { docMcp } from "./doc-mcp.ts";
 import { finishDocJudgment, finishDocTurn } from "./doc-queue.ts";
@@ -93,6 +94,7 @@ type Turn = {
 	failure_reason: string | null;
 	backend: "claude" | "codex" | null;
 	confirmation: unknown;
+	progress: { text: string; step: string | null } | null;
 	approval?: unknown;
 };
 type SkillSession = {
@@ -143,7 +145,11 @@ type Body<Path> = {
 										| `/grants/${string}/revoke`
 										| `/turns/${string}/confirmation/${string}/undo`
 								? { result: unknown; replayed?: true }
-								: { conversations: Chat[]; next_before: string | null });
+								: Path extends
+											| `/turns/${string}/cancel`
+											| `/turns/${string}/question`
+									? { turn: Turn }
+									: { conversations: Chat[]; next_before: string | null });
 
 function client(user = "joe", writer = connectionString) {
 	const api = docRoutes();
@@ -188,6 +194,7 @@ const mac = new Hono<{
 }>()
 	.post("/claim", claimDocLink)
 	.post("/result", completeDocLink)
+	.post("/progress", progressDocLink)
 	.post("/file-write", approveDocLinkFileWrite)
 	.post("/mcp", docMcp);
 
@@ -595,7 +602,7 @@ test("backup skips a chat turn that the Mac is committing as failed", async (t) 
 		const macPid = await failed.promise;
 		dispatch = tick();
 		void dispatch.catch(() => {});
-		await waitForBlockedTransaction(db, macPid);
+		await waitForBlockedTransaction(db, macPid, "advisory");
 	} finally {
 		commit.resolve();
 		await Promise.all([completion, dispatch]);
@@ -987,16 +994,6 @@ test("keeps a question and its key while a Mac has never connected", async () =>
 			})
 		).error,
 		"key_reuse",
-	);
-	assert.equal(
-		(
-			await send("/turns", 409, {
-				...ask,
-				idempotency_key: randomUUID(),
-				conversation_id: created.conversation_id,
-			})
-		).error,
-		"turn_in_progress",
 	);
 	assert.equal((await client("dell")(chat, 404)).error, "not_found");
 });
@@ -4440,6 +4437,9 @@ test("an exact file approval admits only the bound action on the originating liv
 		(await file({ ...check, ...later.action, id: nextId })).status,
 		404,
 	);
+	await client()(`/turns/${turn.id}/cancel`, 200, {});
+	assert.equal((await file(check)).status, 404);
+	assert.equal((await file(request)).status, 404);
 	await client()(`/grants/${id}/revoke`, 200, {
 		idempotency_key: randomUUID(),
 	});
@@ -4518,14 +4518,21 @@ test("Denying a Doc action closes its card without a grant", async () => {
 	assert.equal((await chatTurn(conversation_id))?.approval, undefined);
 });
 
-for (const expiry of ["model window", "lease", "replaced claim"] as const) {
-	test(`A first approval after Doc loses its ${expiry} saves no decision`, async () => {
+for (const expiry of [
+	"model window",
+	"lease",
+	"replaced claim",
+	"accepted Stop",
+] as const) {
+	test(`A first approval after ${expiry} saves no decision`, async () => {
 		await addApprovals();
 		const credential = await issue(owner);
 		const { turn, conversation_id } = await askDoc();
 		const { path, scope, work } = await approvalFixture(turn, credential);
 		const send = client();
-		if (expiry === "model window")
+		if (expiry === "accepted Stop")
+			await send(`/turns/${turn.id}/cancel`, 200, {});
+		else if (expiry === "model window")
 			await db.query(
 				"update doc_turn set claim_until = now() + interval '10 seconds' where id = $1",
 				[turn.id],
@@ -4564,7 +4571,9 @@ for (const expiry of ["model window", "lease", "replaced claim"] as const) {
 			);
 		assert.equal(
 			(await chatTurn(conversation_id))?.state,
-			expiry === "replaced claim" ? "working" : "failed",
+			expiry === "replaced claim" || expiry === "accepted Stop"
+				? "working"
+				: "failed",
 		);
 	});
 }
@@ -5127,3 +5136,204 @@ test("Doc share storage binds the chat owner and recipient and closes access on 
 	const original = await client()(path, 200);
 	assert.equal(original.turns[0]?.id, origin.turn.id);
 });
+
+const followUp = (conversation_id: string) => ({
+	conversation_id,
+	idempotency_key: randomUUID(),
+	question: "Check the next record.",
+});
+
+test("Doc-stop queues one editable question and removes it from reloads", async () => {
+	const send = client();
+	const foreign = client("dell");
+	const first = await askDoc();
+	const chat = `/conversations/${first.conversation_id}` as const;
+	const ask = followUp(first.conversation_id);
+	const replies = await Promise.all([
+		send("/turns", [202, 409], ask),
+		send("/turns", [202, 409], followUp(first.conversation_id)),
+	]);
+	assert.equal(
+		replies.filter(({ error }) => error === "turn_waiting").length,
+		1,
+	);
+	assert.deepEqual(
+		replies.find(({ error }) => error),
+		{ error: "turn_waiting" },
+	);
+	const waiting = replies.find(({ turn }) => turn)?.turn;
+	assert.ok(waiting);
+	assert.equal(waiting.state, "waiting");
+	assert.equal(waiting.progress, null);
+	const edit = `/turns/${waiting.id}/question` as const;
+	const remove = `/turns/${waiting.id}/cancel` as const;
+	const changed = { question: "Check the earlier record." };
+	await foreign(edit, 404, changed);
+	await foreign(remove, 404, {});
+	assert.deepEqual((await send(chat, 200)).turns, [first.turn, waiting]);
+	assert.equal(
+		(await send(edit, 200, changed)).turn.question,
+		changed.question,
+	);
+	const removed = (await send(remove, 200, {})).turn;
+	assert.equal(removed.state, "cancelled");
+	assert.deepEqual((await send(remove, 200, {})).turn, removed);
+	assert.deepEqual((await send(chat, 200)).turns, [first.turn]);
+	assert.equal(
+		(await send("/turns", 202, followUp(first.conversation_id))).turn.state,
+		"waiting",
+	);
+});
+
+for (const outcome of [
+	"answered",
+	"failed",
+	"queued Stop",
+	"working Stop",
+	"expired Stop",
+] as const) {
+	test(`Doc-stop promotes a successor after ${outcome}`, async () => {
+		const send = client();
+		const foreign = client("dell");
+		const credential = await issue(owner);
+		const first = await askDoc();
+		const chat = `/conversations/${first.conversation_id}` as const;
+		const cancel = `/turns/${first.turn.id}/cancel` as const;
+		const work =
+			outcome === "queued Stop" ? undefined : await claim(credential);
+		const waiting = (await send("/turns", 202, followUp(first.conversation_id)))
+			.turn;
+		assert.equal(waiting.state, "waiting");
+		await db.query(
+			"update doc_turn set created_at = '2000-01-01' where id = $1",
+			[waiting.id],
+		);
+		await foreign(cancel, 404, {});
+		const prior = (await send(chat, 200)).turns[0];
+		assert.equal(prior?.state, work ? "working" : "queued");
+		const lateAnswer = {
+			claim_id: work?.claim_id,
+			kind: "answered",
+			answer: refusal,
+		};
+		if (outcome === "answered" || outcome === "failed") {
+			const partial = await mac.request(
+				"/progress",
+				{
+					method: "POST",
+					headers: { Authorization: `Bearer ${credential}` },
+					body: JSON.stringify({
+						claim_id: work?.claim_id,
+						text: "Still checking.",
+					}),
+				},
+				{ DATABASE_WRITER: { connectionString } },
+			);
+			assert.equal(partial.status, 200);
+			assert.deepEqual((await send(chat, 200)).turns[0]?.progress, {
+				text: "Still checking.",
+				step: null,
+			});
+			assert.equal(
+				(
+					await complete(
+						credential,
+						outcome === "answered"
+							? lateAnswer
+							: { claim_id: work?.claim_id, kind: outcome },
+					)
+				).status,
+				204,
+			);
+			assert.deepEqual(await send(cancel, 409, {}), { error: "turn_finished" });
+			const settled = (await send(chat, 200)).turns[0];
+			assert.equal(settled?.state, outcome);
+			assert.equal(settled.progress, null);
+			assert.deepEqual(settled.answer, outcome === "answered" ? refusal : null);
+		} else if (outcome === "queued Stop") {
+			assert.equal((await send(cancel, 200, {})).turn.state, "cancelled");
+		} else {
+			const accepted = (await send(cancel, 200, {})).turn;
+			assert.equal(accepted.state, "working");
+			assert.deepEqual((await send(cancel, 200, {})).turn, accepted);
+			assert.equal((await complete(credential, lateAnswer)).status, 404);
+			const proposal = await mac.request(
+				"/mcp",
+				{
+					method: "POST",
+					headers: {
+						Authorization: `Bearer ${credential}`,
+						"Doc-Claim-Id": work?.claim_id ?? "",
+						"Content-Type": "application/json",
+						Accept: "application/json, text/event-stream",
+					},
+					body: JSON.stringify({
+						jsonrpc: "2.0",
+						id: 1,
+						method: "tools/call",
+						params: {
+							name: "propose_save",
+							arguments: { kind: "note", text: "Late note" },
+						},
+					}),
+				},
+				{
+					DATABASE_WRITER: { connectionString },
+					DATABASE: { connectionString },
+				},
+			);
+			assert.equal(proposal.status, 404);
+			assert.equal((await send(chat, 200)).turns[1]?.state, "waiting");
+			const ack = { claim_id: work?.claim_id, kind: "cancelled" };
+			if (outcome === "expired Stop") {
+				await expire(first.turn.id);
+				assert.equal((await complete(credential, ack)).status, 404);
+				await send(chat, 200);
+			} else {
+				assert.equal((await complete(credential, ack)).status, 204);
+				assert.equal((await complete(credential, ack)).status, 404);
+			}
+		}
+
+		if (outcome.endsWith("Stop")) {
+			const stopped = (await send(chat, 200)).turns[0];
+			assert.equal(stopped?.state, "cancelled");
+			assert.equal(stopped.answer, null);
+			assert.equal(stopped.progress, null);
+			assert.deepEqual((await send(cancel, 200, {})).turn, stopped);
+		}
+		assert.deepEqual(
+			(
+				await db.query(
+					`select old.state, old.claim_id, old.claim_until, old.claim_state,
+				next.state as successor, next.requeued_at > (next.created_at + interval '1 day') as fresh
+			from doc_turn old cross join doc_turn next where old.id = $1 and next.id = $2`,
+					[first.turn.id, waiting.id],
+				)
+			).rows,
+			[
+				{
+					state: outcome.endsWith("Stop") ? "cancelled" : outcome,
+					claim_id: null,
+					claim_until: null,
+					claim_state: null,
+					successor: "queued",
+					fresh: true,
+				},
+			],
+		);
+		assert.deepEqual(
+			await send(`/turns/${waiting.id}/question`, 409, {
+				question: "Too late.",
+			}),
+			{
+				error: "turn_started",
+			},
+		);
+		const successor = await claim(credential);
+		assert.equal(successor.turn.id, waiting.id);
+		assert.equal(successor.turn.question, waiting.question);
+		if (work)
+			assert.equal((await complete(credential, lateAnswer)).status, 404);
+	});
+}

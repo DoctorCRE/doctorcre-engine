@@ -411,6 +411,7 @@ test("Doc link runs a private Claude print session and submits only the final an
 		"mcp__doc__find,mcp__doc__read,mcp__doc__mail_priorities,mcp__doc__read_document_text,mcp__doc__read_mail,mcp__doc__read_playbook,mcp__doc__read_guidance,mcp__doc__propose_save,mcp__doc__validate_answer",
 		"--system-prompt",
 		"<fixed prompt>",
+		"--include-partial-messages",
 	]);
 	const authCalls = (await readFile(authArgsPath, "utf8"))
 		.trim()
@@ -975,3 +976,65 @@ for (const backend of ["claude", "codex"] as const) {
 		]);
 	});
 }
+
+test("Doc-stop interrupts a running Mac turn and acknowledges over HTTPS", async (t) => {
+	const updates: unknown[] = [];
+	const completions: unknown[] = [];
+	let polled = false;
+	t.mock.method(backends.claude, "signIn", async () => "ready");
+	t.mock.method(
+		backends.claude,
+		"run",
+		async (
+			...[, , task]: Parameters<typeof backends.claude.run>
+		): Promise<LinkOutcome> => {
+			if (task.input === '{"readiness":true}')
+				return { kind: "answered", answer: { ready: true } };
+			assert.ok(task.signal);
+			assert.ok(task.onProgress);
+			assert.equal(await task.beforePrompt?.(), true);
+			task.onProgress("The partial answer");
+			const interrupted = new Promise<void>((done) => {
+				task.signal?.addEventListener("abort", () => done(), { once: true });
+			});
+			mock.timers.tick(1000);
+			await interrupted;
+			return { kind: "failed" };
+		},
+	);
+	await runDocLink(
+		{ engine, claude, credential },
+		{
+			now: () => 60_000,
+			wait: async () => {},
+			async fetch(url, init) {
+				const request = new Request(url, init);
+				const path = new URL(request.url).pathname;
+				if (path.endsWith("/claim")) {
+					if (polled) return status(401);
+					polled = true;
+					return claimed("Question");
+				}
+				assert.equal(
+					request.headers.get("Authorization"),
+					`Bearer ${credential}`,
+				);
+				const body: unknown = await request.json();
+				if (path.endsWith("/progress")) {
+					updates.push(body);
+					return Response.json({ cancel: true });
+				}
+				assert.ok(path.endsWith("/result"));
+				completions.push(body);
+				return status(204);
+			},
+		},
+	);
+	assert.deepEqual(updates, [
+		{ claim_id: firstClaim, text: "The partial answer" },
+	]);
+	assert.deepEqual(completions, [
+		{ claim_id: firstClaim, kind: "started" },
+		{ claim_id: firstClaim, kind: "cancelled" },
+	]);
+});

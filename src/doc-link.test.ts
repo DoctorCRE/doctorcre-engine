@@ -35,7 +35,7 @@ async function runSubtest(
 
 async function exerciseDocLink(
 	t: TestContext,
-	scenario: "journey" | "polling" | "judgment",
+	scenario: "journey" | "polling" | "judgment" | "stop",
 ) {
 	const { db, setup, cleanup, connectionString } = copyTest();
 	const reader = `doc_read_${randomUUID().replaceAll("-", "")}`;
@@ -182,6 +182,115 @@ async function exerciseDocLink(
 		const restoreProviderLink = () =>
 			db.query(`alter table next.doc_link_provider
 			add foreign key (owner_user_id) references next.doc_link on delete cascade`);
+		if (scenario === "stop") {
+			await db.query(await readSchema("add-doc-link.sql"));
+			await db.query(await readSchema("add-doc-link-readiness.sql"));
+			await db.query(await readSchema("add-doc-link-backend.sql"));
+			await db.query(readinessMigration);
+			await restoreProviderLink();
+			const credential = await issue(first);
+			const foreign = await issue(second);
+			const chat = randomUUID();
+			const turn = randomUUID();
+			const claim_id = randomUUID();
+			const deal = randomUUID();
+			await db.query(
+				`with stamp as (select set_config('engine.job', 'old_system', true))
+				insert into next.deal (id, name, owner_user_id)
+				select $1, 'Example Clinic', $2 from stamp`,
+				[deal, appUserId],
+			);
+			await db.query(
+				`with conversation as (
+					insert into next.doc_conversation (id, owner_user_id) values ($1, $2) returning id
+				)
+				insert into next.doc_turn (id, conversation_id, owner_user_id, position, idempotency_key,
+					request_hash, question, state, claim_id, claim_until, claim_state)
+				select $3, id, $2, 1, gen_random_uuid(), 'fixture', 'Check a record', 'working', $4,
+					clock_timestamp() + interval '60 seconds', '{"reads":0,"sources":{},"prompt_released":true}' from conversation`,
+				[chat, appUserId, turn, claim_id],
+			);
+			const doc = `${appOrigin}/api/engine/doc`;
+			const read = async () => {
+				const response = await request(`${doc}/conversations/${chat}`, {
+					headers: first,
+				});
+				assert.equal(response.status, 200);
+				return (
+					await response.json<{
+						turns: { state: string; progress: unknown; answer: unknown }[];
+					}>()
+				).turns[0];
+			};
+			const stop = (headers: Record<string, string>) =>
+				request(`${doc}/turns/${turn}/cancel`, {
+					method: "POST",
+					headers,
+					body: "{}",
+				});
+			const text = `<b>[Example](https://example.test)</b>${"🦷".repeat(8_000)}`;
+			const progress = (token: string, body: object = { claim_id, text }) =>
+				request(`${engineOrigin}${linkPath}/progress`, {
+					method: "POST",
+					headers: {
+						Authorization: `Bearer ${token}`,
+						"Content-Type": "application/json",
+					},
+					body: JSON.stringify(body),
+				});
+			assert.equal((await read())?.progress, null);
+			assert.equal((await progress("", { claim_id, text })).status, 401);
+			assert.equal((await progress(foreign)).status, 404);
+			assert.equal(
+				(await progress(credential, { claim_id: randomUUID(), text })).status,
+				404,
+			);
+			assert.equal((await read())?.progress, null);
+			const found = await request(`${engineOrigin}/api/engine/doc/mcp`, {
+				method: "POST",
+				headers: {
+					Authorization: `Bearer ${credential}`,
+					"Doc-Claim-Id": claim_id,
+					"Content-Type": "application/json",
+					Accept: "application/json, text/event-stream",
+				},
+				body: JSON.stringify({
+					jsonrpc: "2.0",
+					id: 1,
+					method: "tools/call",
+					params: { name: "find", arguments: { query: deal, kind: "deal" } },
+				}),
+			});
+			assert.equal(found.status, 200);
+			const response = await progress(credential);
+			assert.equal(response.status, 200);
+			assert.deepEqual(await response.json(), { cancel: false });
+			assert.deepEqual((await read())?.progress, {
+				text: [...text].slice(0, 8000).join(""),
+				step: "Looking up Example Clinic",
+			});
+			assert.equal((await read())?.answer, null);
+			assert.equal((await stop({})).status, 401);
+			assert.equal((await stop(first)).status, 403);
+			assert.equal((await stop({ ...second, ...proof })).status, 404);
+			assert.deepEqual(await (await progress(credential)).json(), {
+				cancel: false,
+			});
+			assert.equal((await stop({ ...first, ...proof })).status, 200);
+			assert.deepEqual(await (await progress(credential)).json(), {
+				cancel: true,
+			});
+			await db.query(
+				"update next.doc_turn set claim_until = '-infinity' where id = $1",
+				[turn],
+			);
+			assert.equal((await progress(credential)).status, 404);
+			const stopped = await read();
+			assert.equal(stopped?.state, "cancelled");
+			assert.equal(stopped.progress, null);
+			assert.equal(stopped.answer, null);
+			return;
+		}
 		const { credential, status } = await (async () => {
 			if (scenario !== "journey") {
 				await db.query(await readSchema("add-doc-link.sql"));
@@ -1479,6 +1588,6 @@ async function exerciseDocLink(
 	}
 }
 
-for (const scenario of ["journey", "polling", "judgment"] as const) {
+for (const scenario of ["journey", "polling", "judgment", "stop"] as const) {
 	test(`Doc link ${scenario}`, (t) => exerciseDocLink(t, scenario));
 }

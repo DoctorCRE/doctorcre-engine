@@ -35,6 +35,8 @@ export type ModelTask = {
 	model?: DocChoice["model"];
 	effort?: DocChoice["effort"];
 	reportModels?: (models: DocModel[]) => void;
+	signal?: AbortSignal;
+	onProgress?: (text: string) => void;
 };
 
 type Backend = {
@@ -88,20 +90,33 @@ function runCli(
 		input,
 		env,
 		cwd,
+		signal,
+		onLine,
 	}: {
 		input?: string | ((child: ChildProcess) => void) | undefined;
 		env: NodeJS.ProcessEnv;
 		cwd?: string;
+		signal?: AbortSignal;
+		onLine?: (line: string) => void;
 	},
 ) {
 	return new Promise<CliResult>((resolve) => {
 		const child = execFile(
 			binary,
 			args,
-			{ cwd, env, timeout, killSignal: "SIGKILL", maxBuffer: 2 * 1024 * 1024 },
+			{
+				cwd,
+				env,
+				timeout,
+				signal,
+				killSignal: "SIGKILL",
+				maxBuffer: 2 * 1024 * 1024,
+			},
 			(error, stdout, stderr) => resolve({ ok: !error, stdout, stderr }),
 		);
 		child.stdin?.on("error", () => {});
+		if (onLine && child.stdout)
+			createInterface({ input: child.stdout }).on("line", onLine);
 		if (typeof input === "function") input(child);
 		else child.stdin?.end(input);
 	});
@@ -123,6 +138,50 @@ const rateLimit = z.object({
 	status: z.literal("rejected"),
 	resetsAt: z.number().optional(),
 });
+
+function partialAnswer(json: string) {
+	const complete = fields.safeParse(readJson(json)).data?.text;
+	if (typeof complete === "string") return complete;
+	// Match only the leading answer text field, skipping the kind when it arrives first.
+	const prefix =
+		/^\s*\{\s*(?:"kind"\s*:\s*"(?:answer|clarification|refusal)"\s*,\s*)?"text"\s*:\s*"/.exec(
+			json,
+		);
+	if (!prefix) return;
+	const escaped = /^(?:[^"\\]|\\(?:["\\/bfnrt]|u[0-9a-fA-F]{4}))*/.exec(
+		json.slice(prefix[0].length),
+	)?.[0];
+	if (escaped) {
+		const decoded = readJson(`"${escaped}"`);
+		if (typeof decoded === "string") return decoded;
+	}
+}
+
+const claudeStream = z.object({
+	type: z.literal("stream_event"),
+	parent_tool_use_id: z.null().optional(),
+	event: z.discriminatedUnion("type", [
+		z.object({ type: z.literal("message_start") }),
+		z.object({
+			type: z.literal("content_block_delta"),
+			delta: z.object({ type: z.literal("text_delta"), text: z.string() }),
+		}),
+	]),
+});
+
+function claudeProgress(report: (text: string) => void) {
+	let raw = "";
+	return (line: string) => {
+		const event = claudeStream.safeParse(readJson(line)).data?.event;
+		if (!event) return;
+		if (event.type === "message_start") raw = "";
+		else {
+			raw = (raw + event.delta.text).slice(0, 100_000);
+			const text = partialAnswer(raw);
+			if (text !== undefined) report(text);
+		}
+	};
+}
 
 async function runClaude(
 	binary: string,
@@ -177,11 +236,14 @@ async function runClaude(
 		);
 		if (task.model) args.push("--model", task.model);
 		if (task.effort) args.push("--effort", task.effort);
+		if (task.onProgress) args.push("--include-partial-messages");
 	} else {
 		args.push("auth", "status");
 	}
 	let released = !task?.chat;
 	const result = await runCli(binary, args, timeout, {
+		...(task?.signal && { signal: task.signal }),
+		...(task?.onProgress && { onLine: claudeProgress(task.onProgress) }),
 		...(allowTools || task?.chat ? { cwd: homedir() } : {}),
 		input: task?.chat
 			? (child) =>
@@ -658,6 +720,17 @@ function codexOutcome({ ok, stdout, stderr }: CliResult): LinkOutcome {
 	return { kind: !ok && !started ? "startup_failed" : "failed" };
 }
 
+function codexProgress(report: (text: string) => void) {
+	return (line: string) => {
+		const event = fields.safeParse(readJson(line)).data;
+		if (event?.type !== "item.completed" && event?.type !== "item.updated")
+			return;
+		const message = codexMessage.safeParse(event.item).data;
+		const text = message && partialAnswer(message.text);
+		if (text !== undefined) report(text);
+	};
+}
+
 async function runCodex(binary: string, timeout: number, task: ModelTask) {
 	const env = codexEnvironment();
 	const args = [
@@ -702,6 +775,8 @@ async function runCodex(binary: string, timeout: number, task: ModelTask) {
 			cwd: task.allowTools || task.chat ? homedir() : "/",
 			env,
 			input: task.input,
+			...(task.signal && { signal: task.signal }),
+			...(task.onProgress && { onLine: codexProgress(task.onProgress) }),
 		}),
 	);
 	if (task.beforePrompt && outcome.kind === "startup_failed")

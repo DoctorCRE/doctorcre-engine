@@ -52,6 +52,7 @@ import {
 	claimDocLink,
 	completeDocLink,
 	docLinkRoutes,
+	progressDocLink,
 } from "./doc-link-routes.ts";
 import { docMcp } from "./doc-mcp.ts";
 import { docPreferenceRoutes } from "./doc-preferences.ts";
@@ -234,6 +235,7 @@ const docLinkBodyLimit = bodyLimit({
 });
 app.post("/api/engine/doc/link/claim", docLinkBodyLimit, claimDocLink);
 app.post("/api/engine/doc/link/result", docLinkBodyLimit, completeDocLink);
+app.post("/api/engine/doc/link/progress", docLinkBodyLimit, progressDocLink);
 app.post(
 	"/api/engine/doc/link/file-write",
 	docLinkBodyLimit,

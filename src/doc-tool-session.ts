@@ -33,7 +33,7 @@ export async function withDocTools<T>(
 	)
 	select claim_state as state, slug as partner, context,
 		least(45000, ceil(extract(epoch from claim_until - clock_timestamp()) * 1000) - 15000)::int as timeout
-	from locked where ${available}
+	from locked where ${available} and not (claim_state @> '{"cancel_requested":true}'::jsonb)
 `.execute(tx);
 	if (!turn || turn.timeout <= 0) return;
 	// Load the SDK after Wrangler's bundled Zod constructors have initialized.

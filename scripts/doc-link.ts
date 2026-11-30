@@ -221,7 +221,7 @@ type LinkRuntime = {
 
 export function postDocLink(
 	config: Config,
-	path: "claim" | "result",
+	path: "claim" | "result" | "progress",
 	init: RequestInit = {},
 	fetch = globalThis.fetch,
 ) {
@@ -235,6 +235,50 @@ export function postDocLink(
 		redirect: "error",
 		signal: AbortSignal.timeout(10_000),
 	}).catch(() => undefined);
+}
+
+function watchDocProgress(
+	config: Config,
+	claim_id: string,
+	fetch: LinkRuntime["fetch"],
+) {
+	const controller = new AbortController();
+	let text = "";
+	let pending: Promise<void> | undefined;
+	const timer = setInterval(() => {
+		if (pending || controller.signal.aborted) return;
+		pending = postDocLink(
+			config,
+			"progress",
+			{
+				headers: { "Content-Type": "application/json" },
+				body: JSON.stringify({ claim_id, text }),
+			},
+			fetch,
+		)
+			.then(async (response) => {
+				if (!response?.ok) return;
+				const progress = z
+					.object({ cancel: z.boolean() })
+					.safeParse(await response.json().catch(() => null)).data;
+				if (progress?.cancel) controller.abort();
+			})
+			.finally(() => {
+				pending = undefined;
+			});
+	}, 1_000);
+	return {
+		signal: controller.signal,
+		onProgress(value: string) {
+			text = [...value.replaceAll("\0", "").toWellFormed()]
+				.slice(0, 8_000)
+				.join("");
+		},
+		async stop() {
+			clearInterval(timer);
+			await pending;
+		},
+	};
 }
 
 async function connectsToDocMcp(
@@ -511,16 +555,25 @@ export async function runDocLink(
 			if ((!chat && allowMailTools) || (await driver.canIsolate()))
 				void postDocLink(config, "claim", {}, fetch);
 		}, 10_000);
+		const progress = chat
+			? watchDocProgress(config, claim.claim_id, fetch)
+			: undefined;
 		const task: ModelTask = chat
-			? chatTask(
-					config,
-					claim.claim_id,
-					JSON.stringify({
-						turn: claim.turn,
-						history: claim.history,
-						preferences: claim.preference_details,
+			? {
+					...chatTask(
+						config,
+						claim.claim_id,
+						JSON.stringify({
+							turn: claim.turn,
+							history: claim.history,
+							preferences: claim.preference_details,
+						}),
+					),
+					...(progress && {
+						signal: progress.signal,
+						onProgress: progress.onProgress,
 					}),
-				)
+				}
 			: { ...judgmentTask(claim), allowTools: allowMailTools };
 		if (task.chat)
 			task.beforePrompt = async () => {
@@ -553,8 +606,12 @@ export async function runDocLink(
 					: { kind: "startup_failed" };
 			return driver.run(timeout, task);
 		};
-		let outcome = await execute().finally(() => clearInterval(heartbeat));
-		driver.rememberBlocker(kind, outcome);
+		let outcome = await execute().finally(async () => {
+			clearInterval(heartbeat);
+			await progress?.stop();
+		});
+		const cancelled = progress?.signal.aborted;
+		if (!cancelled) driver.rememberBlocker(kind, outcome);
 		const { claim_id } = claim;
 		while (now() < expires) {
 			const { kind } = outcome;
@@ -569,17 +626,19 @@ export async function runDocLink(
 									? { kind, result: outcome.answer }
 									: { kind },
 						}
-					: kind === "answered"
-						? { claim_id, kind, answer: outcome.answer, ...attribution }
-						: {
-								claim_id,
-								kind,
-								...attribution,
-								...(runWith &&
-									kind === "plan_limited" && {
-										resets_at: driver.report().resets_at,
-									}),
-							};
+					: cancelled
+						? { claim_id, kind: "cancelled" }
+						: kind === "answered"
+							? { claim_id, kind, answer: outcome.answer, ...attribution }
+							: {
+									claim_id,
+									kind,
+									...attribution,
+									...(runWith &&
+										kind === "plan_limited" && {
+											resets_at: driver.report().resets_at,
+										}),
+								};
 			const result = await postDocLink(
 				config,
 				"result",
