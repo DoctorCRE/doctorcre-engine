@@ -1,4 +1,4 @@
-# merge1696
+# diagram1696
 
 ## Viewpoints
 
@@ -84,6 +84,7 @@
 | [next.do_not_contact](next.do_not_contact.md)                                               | 8       |         | BASE TABLE |
 | [next.doc_chat_share](next.doc_chat_share.md)                                               | 9       |         | BASE TABLE |
 | [next.doc_conversation](next.doc_conversation.md)                                           | 6       |         | BASE TABLE |
+| [next.doc_email_draft](next.doc_email_draft.md)                                             | 10      |         | BASE TABLE |
 | [next.doc_judgment_destination](next.doc_judgment_destination.md)                           | 6       |         | BASE TABLE |
 | [next.doc_judgment_job](next.doc_judgment_job.md)                                           | 13      |         | BASE TABLE |
 | [next.doc_knowledge_revision](next.doc_knowledge_revision.md)                               | 3       |         | BASE TABLE |
@@ -193,7 +194,7 @@
 | [next.relationship_level](next.relationship_level.md)                                       | 3       |         | BASE TABLE |
 | [next.reply_draft](next.reply_draft.md)                                                     | 22      |         | BASE TABLE |
 | [next.reply_draft_document](next.reply_draft_document.md)                                   | 7       |         | BASE TABLE |
-| [next.reply_draft_release](next.reply_draft_release.md)                                     | 20      |         | BASE TABLE |
+| [next.reply_draft_release](next.reply_draft_release.md)                                     | 24      |         | BASE TABLE |
 | [next.reply_draft_review_basis](next.reply_draft_review_basis.md)                           | 3       |         | BASE TABLE |
 | [next.reply_draft_sent_capture](next.reply_draft_sent_capture.md)                           | 6       |         | BASE TABLE |
 | [next.role](next.role.md)                                                                   | 7       |         | BASE TABLE |
@@ -269,6 +270,8 @@
 | next.decide_knowledge_revision                | knowledge_revision  | wanted_item uuid, wanted_version integer, expected_status text, result_status text, effective_day date DEFAULT NULL::date, checked_day date DEFAULT NULL::date                                                              | FUNCTION |
 | next.decide_proposal                          | trigger             |                                                                                                                                                                                                                             | FUNCTION |
 | next.decide_vendor_filing                     | trigger             |                                                                                                                                                                                                                             | FUNCTION |
+| next.doc_email_approval_copies                | trigger             |                                                                                                                                                                                                                             | FUNCTION |
+| next.doc_email_destination                    | bool                | draft doc_email_draft                                                                                                                                                                                                       | FUNCTION |
 | next.doc_share_visible_turns                  | jsonb               | history jsonb, recipient uuid                                                                                                                                                                                               | FUNCTION |
 | next.document_filed_once                      | trigger             |                                                                                                                                                                                                                             | FUNCTION |
 | next.draft_workflow_knowledge                 | record              | kind text, revision jsonb, sources jsonb, scopes jsonb, topics text[]                                                                                                                                                       | FUNCTION |
@@ -278,6 +281,7 @@
 | next.erase_change                             | void                | removed_change_id bigint, fields text[]                                                                                                                                                                                     | FUNCTION |
 | next.everything_about_deal                    | jsonb               | wanted uuid                                                                                                                                                                                                                 | FUNCTION |
 | next.everything_about_party                   | jsonb               | wanted uuid                                                                                                                                                                                                                 | FUNCTION |
+| next.file_doc_email_copy                      | trigger             |                                                                                                                                                                                                                             | FUNCTION |
 | next.float4_dist                              | float4              | real, real                                                                                                                                                                                                                  | FUNCTION |
 | next.float8_dist                              | float8              | double precision, double precision                                                                                                                                                                                          | FUNCTION |
 | next.gbt_bit_compress                         | internal            | internal                                                                                                                                                                                                                    | FUNCTION |
@@ -501,6 +505,8 @@
 | next.invoice_name                             | text                | value text                                                                                                                                                                                                                  | FUNCTION |
 | next.is_time_zone                             | bool                | zone text                                                                                                                                                                                                                   | FUNCTION |
 | next.keep_call_recorder                       | trigger             |                                                                                                                                                                                                                             | FUNCTION |
+| next.keep_doc_email_draft                     | trigger             |                                                                                                                                                                                                                             | FUNCTION |
+| next.keep_doc_email_release                   | trigger             |                                                                                                                                                                                                                             | FUNCTION |
 | next.keep_lead_document_scope                 | trigger             |                                                                                                                                                                                                                             | FUNCTION |
 | next.keep_recorded_introduction               | trigger             |                                                                                                                                                                                                                             | FUNCTION |
 | next.keep_reply_draft_release_facts           | trigger             |                                                                                                                                                                                                                             | FUNCTION |

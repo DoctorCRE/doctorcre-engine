@@ -1455,6 +1455,12 @@ commit;`);
 			);
 			await db.query(migration);
 			await db.query(migration);
+			await db.query(
+				(await readSchema("add-doc-new-email.sql")).replace(
+					/^begin;$|^commit;$/gm,
+					"",
+				),
+			);
 			assert.deepEqual((await constraints()).rows, rows);
 			const old = await db.query(
 				`
@@ -1475,4 +1481,26 @@ commit;`);
 			await db.query("rollback");
 		}
 	});
+});
+
+test("the Doc email producer queue is separate and restricted to mailbox capture", async () => {
+	assert.deepEqual(await save(job, "doc-email-releases", {}, "GET"), [
+		200,
+		{ releases: [], next_cursor: null },
+	]);
+	assert.equal(
+		(
+			await save(
+				{ job: "old_system", for_user: "alex" },
+				"doc-email-releases",
+				{},
+				"GET",
+			)
+		)[0],
+		403,
+	);
+	assert.equal(
+		(await save({ user: "alex" }, "doc-email-releases", {}, "GET"))[0],
+		404,
+	);
 });

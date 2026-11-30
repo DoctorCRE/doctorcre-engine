@@ -7,7 +7,10 @@ import { after, afterEach, before, test } from "node:test";
 import { Hono } from "hono";
 import { type CompiledQuery, PostgresDriver, sql } from "kysely";
 import pg from "pg";
+import { z } from "zod";
 import { prepareDocFileWrite } from "../scripts/doc-file-write.ts";
+import { activityDoor } from "./activity/next-record.ts";
+import { readNextDealDetail } from "./deals/next-detail.ts";
 import { dealParticipants } from "./deals/participants.ts";
 import { docRoutes, recentDocTurns } from "./doc.ts";
 import { dispatchDocBackup } from "./doc-backup.ts";
@@ -64,6 +67,7 @@ before(async () => {
 });
 afterEach(() =>
 	db.query(`begin; set local engine.job = 'old_system';
+		delete from reply_draft_release where doc_email_draft_id is not null; delete from doc_email_draft;
 		delete from reply_draft where confirmed_doc_turn_id is not null or proposed_by_job = 'mail_capture';
 		set constraints doc_conversation_forked_from_turn deferred;
 		delete from doc_skill_session; delete from doc_turn; delete from doc_conversation; truncate doc_link, doc_link_provider;
@@ -103,6 +107,7 @@ type Turn = {
 	confirmation: unknown;
 	progress: { text: string; step: string | null } | null;
 	approval?: unknown;
+	email_draft?: unknown;
 };
 type TourStop = {
 	kind: string;
@@ -2029,6 +2034,7 @@ test("the claim-state migration preserves old turns and enforces one queued or w
 	t.after(old.cleanup);
 	await old.db.query(`alter table reply_draft drop constraint reply_draft_confirmed_doc_turn_owner_fkey;
 		drop function vendor_outreach_session(uuid);
+		drop table doc_email_draft cascade;
 		drop table doc_knowledge_revision, doc_skill_session, doc_chat_share;
 		drop table doc_turn, doc_conversation`);
 	await old.db.query(await readSchema("add-doc-conversations.sql"));
@@ -2613,7 +2619,7 @@ test("Catch me up saves a private sourced tour, binds each ask, and offers Rewri
 	});
 });
 
-async function exampleOutreachVendor() {
+async function exampleOutreachVendor(address = "second@example.test") {
 	const [vendor, held, free, outsider] = [
 		randomUUID(),
 		randomUUID(),
@@ -2629,7 +2635,7 @@ async function exampleOutreachVendor() {
 		insert into party_company (person_id, company_id) values
 			('${held}', '${vendor}'), ('${free}', '${vendor}');
 		insert into party_email (party_id, address, label) values
-			('${held}', 'first@example.test', 'work'), ('${free}', 'second@example.test', 'work'),
+			('${held}', 'first@example.test', 'work'), ('${free}', '${address}', 'work'),
 			('${outsider}', 'outsider@example.test', 'work');
 		commit;`);
 	return { vendor, held, free, outsider };
@@ -4400,7 +4406,8 @@ async function replyEmail(conversation: string | null = null, partner = owner) {
 
 const jobDrafts = new Hono<NextSaveEnv>()
 	.use("*", jobStamp)
-	.route("/", replyJobs);
+	.route("/", replyJobs)
+	.route("/", activityDoor);
 async function storeJobDraft(activity_id: string) {
 	const response = await jobDrafts.request(
 		"/reply-drafts",
@@ -6929,3 +6936,498 @@ for (const outcome of [
 			assert.equal((await complete(credential, lateAnswer)).status, 404);
 	});
 }
+
+const docEmailValues = {
+	recipients: ["one@example.test", "two@example.test", "three@example.test"],
+	subject: "Edited subject",
+	body: "Edited body",
+};
+
+const docEmailCard = z.object({
+	id: z.uuid(),
+	version: z.number(),
+	recipients: z.array(z.string()),
+	subject: z.string(),
+	body: z.string(),
+	copies: z.array(
+		z.object({
+			draft_id: z.uuid(),
+			version: z.number(),
+			recipient: z.string(),
+			outcome: z.string(),
+			attempt_id: z.uuid().nullable(),
+			email_activity_id: z.uuid().nullable(),
+			retry_eligible: z.boolean(),
+			failure_reason: z.string().nullable(),
+			refusal_reason: z.string().nullable(),
+		}),
+	),
+});
+
+async function newDocEmail(
+	send: ReturnType<typeof client>,
+	target: { kind: string; id: string; skill: string },
+) {
+	const { conversation_id } = await send(
+		`/skill-sessions/${target.kind}/${target.id}/${target.skill}` as const,
+		200,
+		{ idempotency_key: randomUUID() },
+	);
+	assert.ok(conversation_id);
+	const credential = await issue(owner);
+	const { claim_id, turn } = await claim(credential);
+	const call = await mac.request(
+		"/mcp",
+		{
+			method: "POST",
+			headers: {
+				Authorization: `Bearer ${credential}`,
+				"Doc-Claim-Id": claim_id,
+				"Content-Type": "application/json",
+				Accept: "application/json, text/event-stream",
+			},
+			body: JSON.stringify({
+				jsonrpc: "2.0",
+				id: 1,
+				method: "tools/call",
+				params: {
+					name: "read",
+					arguments: { source: `${target.kind}:${target.id}` },
+				},
+			}),
+		},
+		{ DATABASE_WRITER: { connectionString }, DATABASE: { connectionString } },
+	);
+	assert.equal(call.status, 200);
+	const result = await complete(credential, {
+		claim_id,
+		kind: "answered",
+		answer: {
+			kind: "answer",
+			text: "Review this draft.",
+			sources: [`${target.kind}:${target.id}`],
+			proposal: {
+				kind: "new_email",
+				source: `${target.kind}:${target.id}`,
+				recipients: ["initial@example.test"],
+				subject: "Initial subject",
+				body: "Initial body",
+			},
+		},
+	});
+	assert.equal(result.status, 204, await result.text());
+	const path = `/email-drafts/${turn.id}` as const;
+	const read = async () => docEmailCard.parse(await send(path, 200));
+	return { conversation_id, credential, path, read, id: turn.id };
+}
+
+async function docEmailJob(
+	path: string,
+	status: number,
+	args?: object,
+	mailbox = "joe",
+) {
+	const response = await jobDrafts.request(
+		path,
+		{
+			method: args ? "POST" : "GET",
+			headers: { "Engine-Job": "mail_capture", "Engine-For-User": mailbox },
+			...(args && {
+				body: JSON.stringify({ idempotency_key: randomUUID(), ...args }),
+			}),
+		},
+		{ DATABASE_WRITER: { connectionString }, DATABASE: { connectionString } },
+	);
+	const body = await response.json<Record<string, unknown>>();
+	assert.equal(response.status, status, JSON.stringify(body));
+	return body;
+}
+
+for (const captureFirst of [true, false]) {
+	test(`Doc email retains edits and reconciles exact copies ${captureFirst ? "capture first" : "binding first"}`, async () => {
+		const send = client();
+		const deal = await sharedDeal(`Example Draft Destination ${captureFirst}`);
+		const { path, read, conversation_id, credential, id } = await newDocEmail(
+			send,
+			{
+				...deal.ref,
+				skill: "requirement_email",
+			},
+		);
+		const first = await read();
+		assert.equal(first.version, 1);
+		assert.deepEqual(first.copies, []);
+		if (captureFirst) {
+			await db.query("begin; set local role engine");
+			try {
+				await db.query("select set_config('engine.user_id', $1, true)", [
+					owner,
+				]);
+				await db.query(
+					"update doc_email_draft set version = version + 1, approval_id = $2 where id = $1",
+					[id, randomUUID()],
+				);
+				await assert.rejects(
+					db.query("set constraints doc_email_approval_copies immediate"),
+					{
+						constraint: "doc_email_approval_copies",
+					},
+				);
+			} finally {
+				await db.query("rollback");
+			}
+		}
+		const edited = docEmailCard.parse(
+			await send(`${path}/edit`, 200, {
+				idempotency_key: randomUUID(),
+				version: first.version,
+				...docEmailValues,
+			}),
+		);
+		await send("/turns", 202, {
+			idempotency_key: randomUUID(),
+			conversation_id,
+			question: "Change only the subject.",
+			context: {
+				...deal.ref,
+				skill: "requirement_email",
+				email_revision: {
+					draft_id: id,
+					version: edited.version,
+					fields: ["subject"],
+				},
+			},
+		});
+		const revision = await claim(credential);
+		assert.partialDeepStrictEqual(revision.turn.context, {
+			email_revision: { ...docEmailValues },
+		});
+		const revisedSubject = "Revised subject";
+		const answer = (proposal: object) =>
+			complete(credential, {
+				claim_id: revision.claim_id,
+				kind: "answered",
+				answer: {
+					kind: "answer",
+					text: "I revised the subject.",
+					sources: [],
+					proposal,
+				},
+			});
+		assert.equal(
+			(
+				await answer({
+					kind: "new_email_revision",
+					subject: revisedSubject,
+					body: "Overwrite",
+				})
+			).status,
+			422,
+		);
+		assert.equal(
+			(await answer({ kind: "new_email_revision", subject: revisedSubject }))
+				.status,
+			204,
+		);
+		let revised = await read();
+		assert.partialDeepStrictEqual(revised, {
+			...docEmailValues,
+			subject: revisedSubject,
+		});
+		assert.equal(revised.version, edited.version + 1);
+		if (captureFirst) {
+			await send("/turns", 202, {
+				idempotency_key: randomUUID(),
+				conversation_id,
+				question: "Revise the subject again.",
+				context: {
+					...deal.ref,
+					skill: "requirement_email",
+					email_revision: {
+						draft_id: id,
+						version: revised.version,
+						fields: ["subject"],
+					},
+				},
+			});
+			const oldRevision = await claim(credential);
+			revised = docEmailCard.parse(
+				await send(`${path}/edit`, 200, {
+					idempotency_key: randomUUID(),
+					version: revised.version,
+					body: docEmailValues.body,
+				}),
+			);
+			const result = await complete(credential, {
+				claim_id: oldRevision.claim_id,
+				kind: "answered",
+				answer: {
+					kind: "answer",
+					text: "Old revision",
+					sources: [],
+					proposal: { kind: "new_email_revision", subject: "Stale subject" },
+				},
+			});
+			assert.equal(result.status, 204);
+			assert.deepEqual(await read(), revised);
+		}
+
+		assert.deepEqual(
+			(await docEmailJob("/doc-email-releases", 200)).releases,
+			[],
+		);
+
+		const approval = {
+			idempotency_key: randomUUID(),
+			version: revised.version,
+			...docEmailValues,
+			subject: revisedSubject,
+		};
+		await client("dell")(path, 404);
+		await client("dell")(`${path}/approval`, 404, approval);
+		await send(`${path}/approval`, 409, {
+			...approval,
+			version: edited.version,
+		});
+		const approved = docEmailCard.parse(
+			await send(`${path}/approval`, 200, approval),
+		);
+		assert.partialDeepStrictEqual(
+			await send(`${path}/approval`, 200, approval),
+			approved,
+		);
+		assert.deepEqual(
+			approved.copies.map(({ recipient, outcome }) => [recipient, outcome]),
+			docEmailValues.recipients.map((recipient) => [recipient, "pending"]),
+		);
+		assert.deepEqual(
+			(await docEmailJob("/reply-draft-releases", 200)).releases,
+			[],
+		);
+		assert.equal(
+			z
+				.array(z.unknown())
+				.parse((await docEmailJob("/doc-email-releases", 200)).releases).length,
+			3,
+		);
+
+		const [confirmed, pending, failed] = approved.copies;
+		assert.ok(confirmed && pending && failed);
+		const prepare = async (copy: typeof confirmed) => {
+			const base = `/reply-drafts/${copy.draft_id}`;
+			const { version } = copy;
+			const lease = await docEmailJob(`${base}/claim`, 200, { version });
+			assert.partialDeepStrictEqual(lease.manifest, {
+				kind: "doc_new_email",
+				to: copy.recipient,
+				subject: revisedSubject,
+				body: docEmailValues.body,
+				mailbox_user_id: owner,
+				approval_id: approval.idempotency_key,
+			});
+			const attempt_id = randomUUID();
+			const args = {
+				version,
+				attempt_id,
+				claim_token: lease.claim_token,
+				manifest_sha256: lease.manifest_sha256,
+			};
+			return { base, version, attempt_id, args };
+		};
+		const one = await prepare(confirmed);
+		assert.equal(
+			(await docEmailJob(`${one.base}/dispatch`, 200, one.args)).granted,
+			true,
+		);
+		assert.equal(
+			(await docEmailJob(`${one.base}/dispatch`, 200, one.args)).granted,
+			false,
+		);
+		const binding_id = randomUUID();
+		const bind = () =>
+			docEmailJob(`${one.base}/binding`, 200, {
+				version: one.version,
+				attempt_id: one.attempt_id,
+				binding_id,
+			});
+		const capture = (binding: string | null, mailbox = "joe") =>
+			docEmailJob(
+				"/activities",
+				201,
+				{
+					kind: "email",
+					happened_at: "2026-01-01T12:00:00Z",
+					about: binding && mailbox === "joe" ? [] : [{ deal_id: deal.ref.id }],
+					email: {
+						message_id: `<${randomUUID()}@example.test>`,
+						sender: "sender@example.test",
+						subject: revisedSubject,
+						body: docEmailValues.body,
+						recipients: [{ address: confirmed.recipient, kind: "to" }],
+						sent_capture: {
+							sent_item_id: randomUUID(),
+							binding_id: binding,
+							sent_at: "2026-01-01T12:00:00Z",
+						},
+					},
+				},
+				mailbox,
+			);
+		await capture(null);
+		await capture(binding_id, "dell");
+		assert.equal((await read()).copies[0]?.outcome, "pending");
+		if (!captureFirst) await bind();
+		const captureResult = await capture(binding_id);
+		const activity = z.uuid().parse(captureResult.activity_id);
+		if (captureFirst) {
+			assert.equal((await read()).copies[0]?.outcome, "pending");
+			await bind();
+		}
+		assert.deepEqual(
+			(
+				await db.query(
+					"select deal_id from activity_about where activity_id = $1",
+					[activity],
+				)
+			).rows,
+			[{ deal_id: deal.ref.id }],
+		);
+		const readFiledOnDeal = (mailbox: string) =>
+			nextTransaction(connectionString, "read", async (tx) => {
+				await sql`select set_config('engine.user_id', ${mailbox}, true)`.execute(
+					tx,
+				);
+				const page = await readNextDealDetail(tx, deal.ref.id, mailbox);
+				assert.ok("correspondence" in page);
+				return page.correspondence.find(
+					({ activity_id }) => activity_id === activity,
+				);
+			});
+		assert.partialDeepStrictEqual(await readFiledOnDeal(owner), {
+			send_outcome: {
+				outcome: "confirmed_sent",
+				draft_id: confirmed.draft_id,
+				email_activity_id: activity,
+			},
+		});
+		const shared = await readFiledOnDeal(other);
+		assert.ok(shared);
+		assert.equal(Object.hasOwn(shared, "send_outcome"), false);
+		await client("dell")(`/conversations/${conversation_id}`, 404);
+
+		const two = await prepare(pending);
+		await docEmailJob(`${two.base}/dispatch`, 200, two.args);
+		await docEmailJob(`${two.base}/failure`, 200, {
+			version: two.version,
+			attempt_id: two.attempt_id,
+			kind: "delivery_report",
+		});
+		const three = await prepare(failed);
+		if (!captureFirst)
+			await docEmailJob(`${three.base}/dispatch`, 200, three.args);
+		const failure = {
+			...three.args,
+			kind: "not_submitted",
+			reason: "Example transport abort",
+			failed_at: "2026-01-01T12:00:00Z",
+		};
+		const { manifest_sha256: _digest, ...proof } = failure;
+		await docEmailJob(`${three.base}/failure`, 200, proof);
+		const visible = await send(`/conversations/${conversation_id}`, 200);
+		const finished = docEmailCard.parse(visible.turns[0]?.email_draft);
+		assert.deepEqual(
+			finished.copies.map((copy) => [
+				copy.outcome,
+				copy.retry_eligible,
+				copy.email_activity_id,
+			]),
+			[
+				["confirmed_sent", false, activity],
+				["pending", false, null],
+				["failed", true, null],
+			],
+		);
+		const retry = {
+			idempotency_key: randomUUID(),
+			version: three.version,
+			previous_attempt_id: three.attempt_id,
+			attempt_id: randomUUID(),
+		};
+		await send(`${three.base}/retry`, 200, retry);
+		await send(`${three.base}/retry`, 200, {
+			...retry,
+			idempotency_key: randomUUID(),
+		});
+		await docEmailJob(`${three.base}/failure`, 409, proof);
+		assert.deepEqual(
+			(await read()).copies.map(({ outcome, attempt_id }) => [
+				outcome,
+				attempt_id,
+			]),
+			[
+				["confirmed_sent", one.attempt_id],
+				["pending", two.attempt_id],
+				["pending", retry.attempt_id],
+			],
+		);
+		await capture(binding_id);
+		assert.partialDeepStrictEqual((await read()).copies[0], {
+			outcome: "pending",
+			retry_eligible: false,
+			email_activity_id: null,
+		});
+		assert.equal(await readFiledOnDeal(other), undefined);
+	});
+}
+
+test("the Doc email fence refuses a changed destination or a new contact hold", async () => {
+	const send = client();
+	for (const reason of ["destination_unavailable", "recipient_blocked"]) {
+		const address = `${randomUUID()}@example.test`;
+		const { vendor, free } = await exampleOutreachVendor(address);
+		const { read, path } = await newDocEmail(send, {
+			kind: "vendor",
+			id: vendor,
+			skill: "vendor_outreach",
+		});
+		const draft = await read();
+		const approved = docEmailCard.parse(
+			await send(`${path}/approval`, 200, {
+				idempotency_key: randomUUID(),
+				version: draft.version,
+				subject: draft.subject,
+				body: draft.body,
+				recipients: [address],
+			}),
+		);
+		const copy = approved.copies[0];
+		assert.ok(copy);
+		const base = `/reply-drafts/${copy.draft_id}`;
+		const { version } = copy;
+		const lease = await docEmailJob(`${base}/claim`, 200, { version });
+		if (reason === "recipient_blocked")
+			await db.query(
+				`with stamp as (select set_config('engine.job', 'old_system', true))
+				insert into do_not_contact (party_id, reason) select $1, 'Example new hold' from stamp`,
+				[free],
+			);
+		else
+			await db.query("delete from doc_skill_session where vendor_id = $1", [
+				vendor,
+			]);
+		const refusal = await docEmailJob(`${base}/dispatch`, 409, {
+			version,
+			claim_token: lease.claim_token,
+			manifest_sha256: lease.manifest_sha256,
+			attempt_id: randomUUID(),
+		});
+		assert.equal(refusal.reason, reason);
+		assert.partialDeepStrictEqual((await read()).copies[0], {
+			outcome: "failed",
+			retry_eligible: true,
+			failure_reason:
+				reason === "recipient_blocked" ? "Example new hold" : reason,
+			refusal_reason: reason,
+		});
+	}
+});

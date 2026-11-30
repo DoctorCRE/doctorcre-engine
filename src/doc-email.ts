@@ -1,0 +1,436 @@
+import type { Context } from "hono";
+import { sql, type Transaction } from "kysely";
+import { z } from "zod";
+import { Refusal } from "./answer.ts";
+import type { JsonObject } from "./database.d.ts";
+import { type SendOutcome, sendOutcome } from "./home-email-thread.ts";
+import type { DB } from "./next-database.d.ts";
+import { answerNextSave, type NextSaveEnv } from "./next-door.ts";
+import { ACTING_USER } from "./next-save.ts";
+import { isStoredText } from "./request-shape.ts";
+import { SaveRefusal, sortedHash } from "./save.ts";
+import { isUuid } from "./uuid.ts";
+import { readVendorOutreach, vendorOutreachReadiness } from "./vendors/read.ts";
+
+const uuid = z
+	.string()
+	.refine(isUuid)
+	.transform((value) => value.toLowerCase());
+const version = z.int().positive().max(2147483647);
+const address = z
+	.string()
+	.regex(
+		/^[a-z0-9.!#$%&'*+/=?^_`{|}~-]+@(?:[a-z0-9](?:[a-z0-9-]*[a-z0-9])?\.)+[a-z0-9-]*[a-z]$/,
+	);
+const text = z
+	.string()
+	.refine((value) => isStoredText(value) && value.isWellFormed());
+const values = z.strictObject({
+	recipients: z
+		.array(address)
+		.min(1)
+		.max(50)
+		.refine((list) => new Set(list).size === list.length),
+	subject: text.refine((value) => [...value].length <= 998),
+	body: text,
+});
+const edits = values.partial().refine((value) => Object.keys(value).length > 0);
+const emailField = z.enum(["recipients", "subject", "body"]);
+const docEmailRevision = z.strictObject({
+	draft_id: uuid,
+	version,
+	fields: z
+		.array(emailField)
+		.min(1)
+		.max(3)
+		.refine((list) => new Set(list).size === list.length),
+});
+type Revision = z.infer<typeof docEmailRevision>;
+export const docEmailSkill = z.discriminatedUnion("kind", [
+	z.object({
+		kind: z.literal("deal"),
+		id: uuid,
+		skill: z.literal("requirement_email"),
+	}),
+	z.object({
+		kind: z.literal("lead"),
+		id: uuid,
+		skill: z.literal("lead_outreach"),
+	}),
+	z.object({
+		kind: z.literal("vendor"),
+		id: uuid,
+		skill: z.literal("vendor_outreach"),
+	}),
+]);
+export const docEmailContext = docEmailSkill.and(
+	z.object({ email_revision: docEmailRevision }),
+);
+
+const newEmail = values.extend({
+	kind: z.literal("new_email"),
+	source: z.string().optional(),
+	target: z.unknown().optional(),
+});
+const reviseEmail = edits.safeExtend({ kind: z.literal("new_email_revision") });
+const targetRef = z.object({
+	kind: z.enum(["deal", "lead", "vendor"]),
+	id: uuid,
+});
+const storedNewEmail = newEmail.omit({ source: true, target: true }).extend({
+	target: z.object({ ref: targetRef, label: z.string(), href: z.string() }),
+});
+export function validateDocEmail(
+	payload: unknown,
+	context: unknown,
+	source: (key: unknown) => unknown,
+) {
+	const update = reviseEmail.safeParse(payload).data;
+	if (update) {
+		const revision = docEmailContext.safeParse(context).data?.email_revision;
+		const { kind, ...changes } = update;
+		if (
+			revision &&
+			Object.keys(changes).length &&
+			Object.keys(changes).every((key) =>
+				revision.fields.some((field) => field === key),
+			)
+		)
+			return { kind, ...changes };
+	} else {
+		const proposal = newEmail.safeParse(payload).data;
+		const skill = docEmailSkill.safeParse(context).data;
+		if (proposal && skill && !docEmailContext.safeParse(context).success) {
+			const { source: key, target: candidate, ...content } = proposal;
+			const target = storedNewEmail.shape.target.safeParse(
+				source(key ?? candidate),
+			).data;
+			if (target?.ref.kind === skill.kind && target.ref.id === skill.id)
+				return { ...content, target };
+		}
+	}
+	throw new Error(
+		"A Doc email requires its exact skill or the requested revision fields",
+	);
+}
+
+const fail = (
+	status: 404 | 409,
+	error: Refusal["error"],
+	details?: JsonObject,
+): never => {
+	throw new SaveRefusal(new Refusal(status, error, details));
+};
+
+async function draftRow(tx: Transaction<DB>, id: string) {
+	return tx
+		.selectFrom("doc_email_draft")
+		.selectAll()
+		.select(sql<string[]>`recipients::text[]`.as("recipients"))
+		.where("id", "=", id)
+		.where("owner_user_id", "=", ACTING_USER)
+		.executeTakeFirst();
+}
+export type DocEmailDraft = NonNullable<Awaited<ReturnType<typeof draftRow>>>;
+
+const exactVersion = (draft: DocEmailDraft, wanted: number) => {
+	if (draft.version !== wanted)
+		fail(409, "version_conflict", { version: draft.version });
+	if (draft.approval_id) fail(409, "draft_changed", { version: draft.version });
+};
+
+async function lockDraft(tx: Transaction<DB>, id: string) {
+	await sql`select pg_advisory_xact_lock(hashtextextended(${`Doc email draft ${id}`}, 0))`.execute(
+		tx,
+	);
+	const draft = await draftRow(tx, id);
+	return draft ?? fail(404, "not_found");
+}
+
+export async function requireDocEmailRevision(
+	tx: Transaction<DB>,
+	revision: Revision,
+	conversation: string,
+) {
+	const draft = await lockDraft(tx, revision.draft_id);
+	if (draft.conversation_id !== conversation) fail(404, "not_found");
+	exactVersion(draft, revision.version);
+	return draft;
+}
+
+export async function docEmailRevisionInput(
+	tx: Transaction<DB>,
+	revision: Revision,
+) {
+	const draft = await draftRow(tx, revision.draft_id);
+	if (!draft || draft.approval_id || draft.version !== revision.version)
+		return revision;
+	const { recipients, subject, body } = draft;
+	return { ...revision, recipients, subject, body };
+}
+
+export async function saveDocEmailResult(
+	tx: Transaction<DB>,
+	turn: { id: string; conversation_id: string; context: unknown },
+	payload: unknown,
+) {
+	const proposal = storedNewEmail.safeParse(payload).data;
+	if (!proposal) return;
+	const {
+		target: { ref },
+		recipients,
+		subject,
+		body,
+	} = proposal;
+	await tx
+		.insertInto("doc_email_draft")
+		.values({
+			id: turn.id,
+			owner_user_id: ACTING_USER,
+			conversation_id: turn.conversation_id,
+			target_kind: ref.kind,
+			target_id: ref.id,
+			recipients,
+			subject,
+			body,
+		})
+		.execute();
+}
+
+export async function applyDocEmailRevision(
+	tx: Transaction<DB>,
+	turn: { conversation_id: string; context: unknown },
+	payload: unknown,
+) {
+	const proposal = reviseEmail.safeParse(payload).data;
+	if (!proposal) return true;
+	const context = docEmailContext.safeParse(turn.context).data;
+	if (!context) return false;
+	const draft = await requireDocEmailRevision(
+		tx,
+		context.email_revision,
+		turn.conversation_id,
+	).catch((error: unknown) => {
+		if (error instanceof SaveRefusal) return null;
+		throw error;
+	});
+	if (!draft) return false;
+	const { kind: _kind, ...changes } = proposal;
+	await tx
+		.updateTable("doc_email_draft")
+		.set({ ...changes, version: draft.version + 1 })
+		.where("id", "=", draft.id)
+		.execute();
+	return true;
+}
+
+type Copy = SendOutcome & { recipient: string; refusal_reason: string | null };
+type Card = Omit<DocEmailDraft, "owner_user_id" | "approval_id"> & {
+	mailbox_user_id: string;
+	approved: boolean;
+	copies: Copy[];
+};
+export async function readDocEmailCards(
+	tx: Transaction<DB>,
+	turnIds: string[],
+) {
+	if (!turnIds.length) return new Map<string, Card>();
+	const { rows } = await sql<Card>`
+		select d.id, d.conversation_id, d.owner_user_id as mailbox_user_id,
+			d.target_kind, d.target_id, d.recipients::text[], d.subject, d.body, d.version,
+			d.approval_id is not null as approved,
+			coalesce((
+				select jsonb_agg(${sendOutcome()} || jsonb_build_object(
+					'recipient', recipient.address, 'refusal_reason', release.doc_refusal_reason)
+					order by recipient.position)
+				from unnest(d.recipients) with ordinality recipient(address, position)
+				join lateral (
+					select * from reply_draft_release r
+					where r.doc_email_draft_id = d.id and r.manifest ->> 'to' = recipient.address
+					order by r.approved_revision desc limit 1
+				) release on true
+			), '[]'::jsonb) as copies
+		from doc_email_draft d
+		where d.id = any(${turnIds}::uuid[]) and d.owner_user_id = ${ACTING_USER}
+	`.execute(tx);
+	return new Map(rows.map((row) => [row.id, row]));
+}
+
+export async function readDocEmailCard(tx: Transaction<DB>, id: string) {
+	return (await readDocEmailCards(tx, [id])).get(id) ?? fail(404, "not_found");
+}
+
+export async function checkDocEmailDestination(
+	tx: Transaction<DB>,
+	draft: DocEmailDraft,
+	recipients: string[],
+) {
+	const {
+		rows: [destination],
+	} = await sql<{ live: boolean }>`
+		select doc_email_destination(d) as live from doc_email_draft d where id = ${draft.id}
+	`.execute(tx);
+	if (!destination?.live) return { reason: "destination_unavailable" };
+	if (draft.target_kind === "vendor") {
+		const vendor = await readVendorOutreach(tx, draft.target_id);
+		if (!vendor) return { reason: "destination_unavailable" };
+		const { eligible_contacts } = vendorOutreachReadiness(vendor);
+		if (
+			recipients.some(
+				(address) => !eligible_contacts.some(({ email }) => email === address),
+			)
+		)
+			return {
+				reason: "recipient_blocked",
+				hold_reason:
+					vendor.firm_hold ??
+					vendor.contacts.find(
+						({ email, hold_reason }) =>
+							hold_reason && recipients.includes(email),
+					)?.hold_reason ??
+					null,
+			};
+	}
+	const {
+		rows: [held],
+	} = await sql<{ reason: string }>`
+		with parties as (
+			select party_id from party_email where address = any(${recipients}::text[])
+			union select ${draft.target_id}::uuid where ${draft.target_kind} <> 'deal'
+		)
+		select h.reason from active_do_not_contact h where h.party_id in (
+			select party_id from parties
+			union select company_id from party_company link join parties p on p.party_id = link.person_id
+			where (started_on is null or started_on <= current_date) and (ended_on is null or ended_on > current_date)
+		) order by h.party_id limit 1
+	`.execute(tx);
+	return held
+		? { reason: "recipient_blocked", hold_reason: held.reason }
+		: null;
+}
+
+export async function freezeDocEmailCopy(
+	tx: Transaction<DB>,
+	draft: DocEmailDraft,
+	copy: { id: string; version: number; recipient: string },
+	retry?: { attempt_id: string; previous_attempt_id: string },
+) {
+	const manifest = {
+		kind: "doc_new_email",
+		draft_id: copy.id,
+		approved_revision: copy.version,
+		doc_email_draft_id: draft.id,
+		mailbox_user_id: draft.owner_user_id,
+		approval_id: draft.approval_id,
+		target_kind: draft.target_kind,
+		target_id: draft.target_id,
+		subject: draft.subject,
+		body: draft.body,
+		to: copy.recipient,
+		cc: "",
+		attachments: [],
+	};
+	const manifest_sha256 = sortedHash(manifest);
+	await tx
+		.insertInto("reply_draft_release")
+		.values({
+			draft_id: copy.id,
+			approved_revision: copy.version,
+			doc_email_draft_id: draft.id,
+			mailbox_user_id: draft.owner_user_id,
+			manifest,
+			manifest_sha256,
+			...retry,
+		})
+		.execute();
+	return {
+		draft_id: copy.id,
+		version: copy.version,
+		manifest_sha256,
+		...retry,
+	};
+}
+
+export async function lockDocEmailCopy(tx: Transaction<DB>, id: string) {
+	const latest = () =>
+		tx
+			.selectFrom("reply_draft_release")
+			.select([
+				"doc_email_draft_id",
+				"approved_revision",
+				sql<string>`manifest ->> 'to'`.as("recipient"),
+			])
+			.where("draft_id", "=", id)
+			.where("doc_email_draft_id", "is not", null)
+			.orderBy("approved_revision", "desc")
+			.executeTakeFirst();
+	const first = await latest();
+	if (!first?.doc_email_draft_id) return undefined;
+	const doc = await lockDraft(tx, first.doc_email_draft_id);
+	const copy = await latest();
+	if (!copy) return undefined;
+	return {
+		id,
+		revision: copy.approved_revision,
+		owner_user_id: doc.owner_user_id,
+		doc,
+		recipient: copy.recipient,
+	};
+}
+
+const change = z.strictObject({ idempotency_key: uuid, version });
+
+export function changeDocEmail(action: "edit" | "approve") {
+	return (c: Context<NextSaveEnv>) =>
+		answerNextSave(
+			c,
+			`doc-email-${action}`,
+			(body) => {
+				const id = uuid.safeParse(c.req.param("id")).data;
+				if (!id) return new Refusal(404, "not_found");
+				const { idempotency_key, version, ...fields } = body;
+				const args = change.safeParse({ idempotency_key, version });
+				const content = (action === "approve" ? values : edits).safeParse(
+					fields,
+				);
+				return args.success && content.success
+					? { id, ...args.data, ...content.data }
+					: new Refusal(400, "invalid_field_value");
+			},
+			async (tx, { id, idempotency_key, version, ...content }) => {
+				const draft = await lockDraft(tx, id);
+				exactVersion(draft, version);
+				if (action === "approve") {
+					const refusal = await checkDocEmailDestination(
+						tx,
+						draft,
+						content.recipients ?? draft.recipients,
+					);
+					if (refusal) fail(409, "draft_changed", { ...refusal, version });
+				}
+				const saved = await tx
+					.updateTable("doc_email_draft")
+					.set({
+						...content,
+						version: version + 1,
+						...(action === "approve" && { approval_id: idempotency_key }),
+					})
+					.where("id", "=", draft.id)
+					.returningAll()
+					.returning(sql<string[]>`recipients::text[]`.as("recipients"))
+					.executeTakeFirstOrThrow();
+				if (saved.approval_id) {
+					for (const recipient of saved.recipients)
+						await freezeDocEmailCopy(tx, saved, {
+							id: crypto.randomUUID(),
+							version: saved.version,
+							recipient,
+						});
+				}
+				return readDocEmailCard(tx, id);
+			},
+			200,
+			undefined,
+			{ partnerReceipt: true },
+		);
+}

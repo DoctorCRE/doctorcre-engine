@@ -227,6 +227,9 @@ const sharingContext = z.union([
 		workflow: z.literal("email_reply"),
 	}),
 ]);
+const privateEmailProposal = z.object({
+	proposal: z.object({ kind: z.enum(["new_email", "new_email_revision"]) }),
+});
 const shareAnswer = z.object({
 	kind: z.enum(["answer", "clarification", "refusal"]),
 	text: z.string(),
@@ -243,6 +246,8 @@ type ShareTurn = {
 };
 
 export function prepareDocShareTurn(turn: ShareTurn) {
+	if (privateEmailProposal.safeParse(turn.answer).success)
+		return { evidence: null, view: null };
 	const answer = shareAnswer.safeParse(turn.answer).data;
 	const captured = z.array(shareRef).safeParse(turn.share_sources).data;
 	const context = sharingContext.safeParse(turn.context).data;

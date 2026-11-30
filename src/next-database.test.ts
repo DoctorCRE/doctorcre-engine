@@ -2700,6 +2700,7 @@ const CHANGEABLE: Record<string, string[]> = {
 		"claim_expires_at",
 		"claim_token",
 		"dispatched_at",
+		"doc_refusal_reason",
 		"failed_at",
 		"failure_reason",
 		"outcome",
@@ -2712,6 +2713,7 @@ const CHANGEABLE: Record<string, string[]> = {
 	role: ["label"],
 	do_not_contact: ["until_date"],
 	doc_chat_share: ["revoked_at"],
+	doc_email_draft: ["approval_id", "body", "recipients", "subject", "version"],
 	doc_conversation: ["owner_user_id"],
 	doc_judgment_job: [
 		"claim_id",
@@ -2868,6 +2870,7 @@ const STAMP_COLUMNS = [
 	"changed_for_user_id",
 ];
 const DEFAULTED: Record<string, string[]> = {
+	doc_email_draft: ["approval_id", "version"],
 	doc_chat_share: ["created_at", "is_account_partner", "revoked_at"],
 	lead_document: ["previous_version"],
 	doc_skill_session: [
@@ -2883,9 +2886,12 @@ const DEFAULTED: Record<string, string[]> = {
 		"claim_token",
 		"confirmed_at",
 		"dispatched_at",
+		"doc_filing_added",
+		"doc_refusal_reason",
 		"email_activity_id",
 		"failed_at",
 		"failure_reason",
+		"home_draft_id",
 		"outcome",
 		"ready_at",
 		"review_required_at",

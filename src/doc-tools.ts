@@ -8,6 +8,7 @@ import {
 	readDocDraft,
 	revisionEdits,
 } from "./doc-confirmation.ts";
+import { docEmailSkill, validateDocEmail } from "./doc-email.ts";
 import {
 	type GuidancePage,
 	type KnowledgeEvidence,
@@ -245,7 +246,10 @@ const proposal = z.strictObject({
 		"reply_draft",
 		"reply_revision",
 		"save_plan",
+		"new_email",
+		"new_email_revision",
 	]),
+	recipients: z.array(z.string()).optional(),
 	...revisionEdits.shape,
 	lines: docPlanInputLines.optional(),
 	source: source.optional(),
@@ -474,12 +478,17 @@ function validateVisuals(payload: unknown, state: DocClaimState) {
 	});
 }
 
-function propose(payload: unknown, state: DocClaimState) {
+function propose(payload: unknown, state: DocClaimState, context: unknown) {
 	if (state.failed) throw new Error("A Doc read failed");
 	if (state.filing) throw new Error("Open Home to decide this filing");
 	if (state.choices) throw new Error("Choose an authorized source first");
 	if (isArguments(payload) && payload.kind === "save_plan")
 		return normalizeDocSavePlan(payload, (value) => sourceFor(state, value));
+	if (
+		isArguments(payload) &&
+		(payload.kind === "new_email" || payload.kind === "new_email_revision")
+	)
+		return validateDocEmail(payload, context, (key) => sourceFor(state, key));
 	const {
 		kind,
 		text,
@@ -488,10 +497,12 @@ function propose(payload: unknown, state: DocClaimState) {
 		subject,
 		body,
 		lines,
+		recipients,
 		source,
 		target: ref,
 	} = proposal.parse(payload);
-	if (lines !== undefined) throw new Error("Invalid save proposal");
+	if (lines !== undefined || recipients !== undefined)
+		throw new Error("Invalid save proposal");
 	const record = sourceFor(state, source ?? ref);
 	if (
 		!record ||
@@ -548,6 +559,7 @@ export function validateDocAnswer(
 	state: DocClaimState,
 	tourDeal?: string,
 	readOnly = false,
+	context?: unknown,
 ) {
 	if (
 		readOnly &&
@@ -607,7 +619,8 @@ export function validateDocAnswer(
 	if (
 		kind === "answer" &&
 		!cited.length &&
-		(proposal != null ||
+		((proposal != null &&
+			!(isArguments(proposal) && proposal.kind === "new_email_revision")) ||
 			state.returned_record ||
 			Object.keys(state.sources).length > 0)
 	)
@@ -626,7 +639,9 @@ export function validateDocAnswer(
 		text,
 		sources: kind === "clarification" ? unique : unique.map(citation),
 		proposal:
-			kind === "answer" && proposal != null ? propose(proposal, state) : null,
+			kind === "answer" && proposal != null
+				? propose(proposal, state, context)
+				: null,
 		...(savedStops && { stops: savedStops }),
 		...(validatedVisuals !== undefined && { visuals: validatedVisuals }),
 	};
@@ -652,6 +667,7 @@ export function registerDocTools(
 	}: ClaimRead,
 ) {
 	const deadline = timeout === null ? null : Date.now() + timeout;
+	const emailSkill = docEmailSkill.safeParse(context).data;
 	const tour = catchUpContext.safeParse(context).data;
 	const tourAsk = boundTourAskContext.safeParse(context).data;
 	const readOnly =
@@ -781,7 +797,7 @@ export function registerDocTools(
 		"read",
 		{
 			description:
-				"Read a source returned by find, an exact comparison pick, or the exact deal:<id> for Catch me up, vendor:<id>, or reply_draft:<id> from turn context.",
+				"Read a source returned by find, an exact comparison pick, or the exact deal:<id> for Catch me up, vendor:<id>, or reply_draft:<id> from turn context. For a new email use the exact skill record from turn context.",
 			inputSchema: z.strictObject({ source }),
 		},
 		({ source }) =>
@@ -836,9 +852,15 @@ export function registerDocTools(
 						email: row.email,
 					};
 				}
-				const pick = state.comparison?.find(
-					({ kind, id }) => source === `${kind}:${id}`,
-				);
+				const emailPick =
+					emailSkill &&
+					emailSkill.kind !== "vendor" &&
+					source === `${emailSkill.kind}:${emailSkill.id}`
+						? emailSkill
+						: undefined;
+				const pick =
+					emailPick ??
+					state.comparison?.find(({ kind, id }) => source === `${kind}:${id}`);
 				const record = pick
 					? await readDocRecordPick(db, pick)
 					: sourceFor(state, source);
@@ -856,7 +878,7 @@ export function registerDocTools(
 						: null;
 				if (!facts) {
 					delete state.sources[source];
-					if (pick) state.comparison_unavailable = true;
+					if (pick && pick !== emailPick) state.comparison_unavailable = true;
 				} else if (record) {
 					state.step = `Looking up ${record.label}`;
 					if (pick) remember(record);
@@ -1035,12 +1057,13 @@ export function registerDocTools(
 		"propose_save",
 		{
 			description:
-				"Propose a note, next step, reply_draft, reply_revision, or save_plan for partner confirmation. For a save_plan pass ordered lines with unique line_id values. A new_deal line takes a client source and fields {name, owner, phase, kind?, reason?}. A client_contact line takes an exact person from a lead or client source as contact. A critical_date line takes fields {kind, due_on, source, note?}. For client_contact and critical_date, target is a deal source or {line_id} of an earlier new_deal. Use source keys from your current claim. Put only these three non-mail action kinds in a plan.",
+				"Propose a note, next step, reply_draft, reply_revision, or save_plan for partner confirmation. Use new_email with the exact skill source, recipients, subject and body. Use new_email_revision with only the fields requested for that revision. For a save_plan pass ordered lines with unique line_id values. A new_deal line takes a client source and fields {name, owner, phase, kind?, reason?}. A client_contact line takes an exact person from a lead or client source as contact. A critical_date line takes fields {kind, due_on, source, note?}. For client_contact and critical_date, target is a deal source or {line_id} of an earlier new_deal. Use source keys from your current claim. Put only these three non-mail action kinds in a plan.",
 			inputSchema: proposal.omit({ target: true }),
 		},
 		(args) =>
 			toolResult(
-				hideMailAnswerReviewLinks({ proposal: propose(args, state) }).proposal,
+				hideMailAnswerReviewLinks({ proposal: propose(args, state, context) })
+					.proposal,
 			),
 	);
 	server.registerTool(
@@ -1055,7 +1078,7 @@ export function registerDocTools(
 			try {
 				return toolResult(
 					hideMailAnswerReviewLinks(
-						validateDocAnswer(args, state, tour?.id, readOnly),
+						validateDocAnswer(args, state, tour?.id, readOnly, context),
 					),
 				);
 			} catch (error) {

@@ -11,6 +11,12 @@ import {
 } from "./activity/introduction-judgment.ts";
 import type { JsonObject } from "./database.d.ts";
 import { recentDocTurns } from "./doc.ts";
+import {
+	applyDocEmailRevision,
+	docEmailContext,
+	docEmailRevisionInput,
+	saveDocEmailResult,
+} from "./doc-email.ts";
 import type { judgmentClaimSchema } from "./doc-judgment-prompt.ts";
 import {
 	type DocWorkKind,
@@ -102,6 +108,19 @@ async function claimDocTurn(
 		? []
 		: await recentDocTurns(tx, conversation_id, turn.position);
 	const preference_details = await readDocClaimPreferences(tx);
+	const revision = docEmailContext.safeParse(turn.context).data;
+	const input = revision
+		? {
+				...turn,
+				context: {
+					...revision,
+					email_revision: await docEmailRevisionInput(
+						tx,
+						revision.email_revision,
+					),
+				},
+			}
+		: turn;
 	return {
 		kind: "turn" as const,
 		claim_id,
@@ -116,7 +135,7 @@ async function claimDocTurn(
 							"Give an independent informational answer using current reads. Do not propose or make a save.",
 					},
 				}
-			: turn,
+			: input,
 		history,
 		preference_details,
 		...model,
@@ -744,6 +763,7 @@ export async function finishDocTurn(
 	if (kind !== "cancelled" && provider !== result.provider) return 422;
 
 	let answer: JsonObject | RawBuilder<JsonObject> | null = null;
+	let proposal: unknown;
 	if (kind === "answered") {
 		const comparison = comparisonContext.safeParse(turn.context).data;
 		if (comparison) turn.claim_state.comparison = comparison.records;
@@ -754,7 +774,9 @@ export async function finishDocTurn(
 				turn.claim_state,
 				tour?.id,
 				turn.read_only,
+				turn.context,
 			);
+			proposal = validated.proposal;
 			const attributed = run_with
 				? { ...validated, answered_model: run_with }
 				: validated;
@@ -796,6 +818,21 @@ export async function finishDocTurn(
 	if (state !== "queued")
 		await promoteWaiting(tx, owner, [turn.conversation_id]);
 	if (state === "answered") {
+		await saveDocEmailResult(tx, turn, proposal);
+		if (!(await applyDocEmailRevision(tx, turn, proposal)))
+			await tx
+				.updateTable("doc_turn")
+				.set({
+					answer: {
+						kind: "answer",
+						text: "The email draft changed. Reopen the card to revise its current version.",
+						sources: [],
+						proposal: null,
+						...(run_with && { answered_model: run_with }),
+					},
+				})
+				.where("id", "=", turn.id)
+				.execute();
 		const revisions = Object.values(turn.claim_state.sources).flatMap(
 			(source) =>
 				source.ref.kind === "knowledge" && "version" in source

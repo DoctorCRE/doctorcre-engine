@@ -27,6 +27,13 @@ import {
 	undoDocSave,
 } from "./doc-confirmation.ts";
 import {
+	changeDocEmail,
+	docEmailContext,
+	readDocEmailCard,
+	readDocEmailCards,
+	requireDocEmailRevision,
+} from "./doc-email.ts";
+import {
 	type DocLinkBackend,
 	type DocReadinessCode,
 	docLinkPresence,
@@ -137,6 +144,7 @@ const documents = z
 	.min(1)
 	.max(40);
 const turnSkillContext = z.union([
+	docEmailContext,
 	docSkillContext,
 	dealDocumentSkill.extend({ documents }),
 	leadDocumentSkill.extend({ documents }),
@@ -667,6 +675,9 @@ async function reserve(
 		if (latest?.id !== turn.id) reject(409, "turn_superseded");
 		const bound = draftContext.safeParse(turn.context).data;
 		if (bound) await requirePendingDocDraft(tx, bound);
+		const revision = docEmailContext.safeParse(turn.context).data
+			?.email_revision;
+		if (revision) await requireDocEmailRevision(tx, revision, conversation_id);
 		const queued = await sql<Turn>`update doc_turn as t set state = 'queued'
 			where id = ${turn.id} and owner_user_id = ${ACTING_USER}
 			returning ${turnFields}`.execute(tx);
@@ -714,6 +725,11 @@ async function reserve(
 		id: skill.id,
 		skill: skill.skill,
 	};
+	const revision = docEmailContext.safeParse(args.context).data?.email_revision;
+	if (revision) {
+		if (!skill || fork) reject(404, "not_found");
+		await requireDocEmailRevision(tx, revision, conversation_id);
+	}
 	let context = args.context ?? inheritedSkill ?? null;
 	if (ref) {
 		if (
@@ -752,7 +768,8 @@ async function reserve(
 				},
 			}
 		: context;
-	const answer = active ? null : await proposeDocPreference(tx, args.question);
+	const answer =
+		active || revision ? null : await proposeDocPreference(tx, args.question);
 	const state = active ? "waiting" : answer ? "answered" : "queued";
 	const position =
 		fork?.anchor.position ??
@@ -1295,17 +1312,35 @@ export function docRoutes() {
 						tx,
 					);
 					const approvals = await pendingDocApprovals(tx, id);
+					const emailDrafts = await readDocEmailCards(
+						tx,
+						turns.map((turn) => turn.id),
+					);
 					return {
 						conversation,
 						forked_from,
 						turns: turns.map((turn) => {
 							const approval = approvals.get(turn.id);
-							return approval ? { ...turn, approval } : turn;
+							const email_draft = emailDrafts.get(turn.id);
+							return {
+								...turn,
+								...(approval && { approval }),
+								...(email_draft && { email_draft }),
+							};
 						}),
 					};
 				}),
 			);
 		})
+		.get("/email-drafts/:id", async (c) => {
+			const id = c.req.param("id");
+			if (!isUuid(id)) return reject(404, "not_found");
+			return c.json(
+				await transact(c, (tx) => readDocEmailCard(tx, id), { expire: false }),
+			);
+		})
+		.post("/email-drafts/:id/edit", userStamp, changeDocEmail("edit"))
+		.post("/email-drafts/:id/approval", userStamp, changeDocEmail("approve"))
 		.get("/conversations/:id/shares", (c) => shareList(c, c.req.param("id")))
 		.get("/shares", (c) => shareList(c))
 		.post("/conversations/:id/shares/preview", (c) =>

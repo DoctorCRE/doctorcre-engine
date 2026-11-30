@@ -4,6 +4,11 @@ import { sql, type Transaction } from "kysely";
 import { jsonArrayFrom, jsonObjectFrom } from "kysely/helpers/postgres";
 import { answerNextRead, isoMillis, Refusal, refuse } from "./answer.ts";
 import type { JsonObject } from "./database.d.ts";
+import {
+	checkDocEmailDestination,
+	freezeDocEmailCopy,
+	lockDocEmailCopy,
+} from "./doc-email.ts";
 import { sqlState } from "./failure.ts";
 import {
 	draftSendOutcome,
@@ -634,13 +639,26 @@ export const replyJobs = new Hono<NextSaveEnv>()
 	});
 
 replyJobs
-	.get("/reply-draft-releases", listReleases)
+	.get("/reply-draft-releases", (c) => listReleases(c, false))
+	.get("/doc-email-releases", (c) => listReleases(c, true))
 	.post("/reply-drafts/:id/claim", claimRelease)
 	.post("/reply-drafts/:id/dispatch", dispatchRelease)
 	.post("/reply-drafts/:id/binding", bindRelease)
 	.post("/reply-drafts/:id/failure", failRelease);
 
 type LockedDraft = Awaited<ReturnType<typeof locked>>;
+type ReleaseDraft =
+	| LockedDraft
+	| NonNullable<Awaited<ReturnType<typeof lockDocEmailCopy>>>;
+
+async function lockManagedDraft(
+	tx: Transaction<DB>,
+	c: Context<NextSaveEnv>,
+	id: string,
+) {
+	await owner(tx, c);
+	return (await lockDocEmailCopy(tx, id)) ?? locked(tx, c, id);
+}
 const draftChanged = (version: number, reason?: string) =>
 	new Refusal(409, "draft_changed", { version, ...(reason && { reason }) });
 
@@ -774,7 +792,7 @@ async function checkReview(
 	};
 }
 
-function currentRelease(tx: Transaction<DB>, draft: LockedDraft) {
+function currentRelease(tx: Transaction<DB>, draft: ReleaseDraft) {
 	return tx
 		.selectFrom("reply_draft_release")
 		.selectAll()
@@ -800,7 +818,7 @@ function hasManagedRelease(tx: Transaction<DB>, draftId: string) {
 
 async function requireRelease(
 	tx: Transaction<DB>,
-	draft: LockedDraft,
+	draft: ReleaseDraft,
 	version: number,
 ) {
 	if (draft.revision !== version) fail(draftChanged(draft.revision));
@@ -809,7 +827,7 @@ async function requireRelease(
 	return release;
 }
 
-function changeRelease(tx: Transaction<DB>, draft: LockedDraft) {
+function changeRelease(tx: Transaction<DB>, draft: ReleaseDraft) {
 	return tx
 		.updateTable("reply_draft_release")
 		.where("draft_id", "=", draft.id)
@@ -926,7 +944,7 @@ function saveRetry(c: Context<NextSaveEnv>) {
 				["attempt_id", "previous_attempt_id"],
 			),
 		async (tx, request) => {
-			const draft = await locked(tx, c, request.draft_id);
+			const draft = await lockManagedDraft(tx, c, request.draft_id);
 			const successor = await tx
 				.selectFrom("reply_draft_release")
 				.select([
@@ -953,10 +971,36 @@ function saveRetry(c: Context<NextSaveEnv>) {
 			const release = await requireRelease(tx, draft, request.version);
 			if (
 				release.outcome !== "failed" ||
-				release.attempt_id !== request.previous_attempt_id ||
-				draft.to_address === null ||
-				draft.cc_address === null
+				release.attempt_id !== request.previous_attempt_id
 			)
+				return fail(draftChanged(draft.revision));
+			if ("doc" in draft) {
+				const refusal = await checkDocEmailDestination(tx, draft.doc, [
+					draft.recipient,
+				]);
+				if (refusal)
+					return fail(
+						new Refusal(409, "draft_changed", {
+							version: draft.revision,
+							...refusal,
+						}),
+					);
+				const copy = await freezeDocEmailCopy(
+					tx,
+					draft.doc,
+					{
+						id: draft.id,
+						version: draft.revision + 1,
+						recipient: draft.recipient,
+					},
+					{
+						attempt_id: request.attempt_id,
+						previous_attempt_id: request.previous_attempt_id,
+					},
+				);
+				return { ...copy, status: "approved", sha256: digest(draft.doc) };
+			}
+			if (draft.to_address === null || draft.cc_address === null)
 				return fail(draftChanged(draft.revision));
 			const review = await checkReview(tx, draft, request.review_activity_id);
 			if (review instanceof Refusal) return fail(review);
@@ -994,7 +1038,7 @@ function claimRelease(c: Context<NextSaveEnv>) {
 		"reply-release-claim",
 		(body) => releaseRequest(c, body, {}, []),
 		async (tx, request) => {
-			const draft = await locked(tx, c, request.draft_id);
+			const draft = await lockManagedDraft(tx, c, request.draft_id);
 			const release = await requireRelease(tx, draft, request.version);
 			if (!waitingRelease(release) || release.lease_live)
 				return fail(draftChanged(draft.revision));
@@ -1037,7 +1081,7 @@ async function dispatchRelease(c: Context<NextSaveEnv>) {
 			"save",
 			async (tx) => {
 				await stampNextSave(tx, c.get("stamp"));
-				const draft = await locked(tx, c, request.draft_id);
+				const draft = await lockManagedDraft(tx, c, request.draft_id);
 				const release = await requireRelease(tx, draft, request.version);
 				if (
 					release.manifest_sha256 !== request.manifest_sha256 ||
@@ -1053,17 +1097,38 @@ async function dispatchRelease(c: Context<NextSaveEnv>) {
 				if (release.dispatched_at) return { ...receipt, granted: false };
 				if (!waitingRelease(release) || !release.lease_live)
 					return draftChanged(draft.revision);
-				const review = await checkReview(tx, draft);
-				if (review instanceof Refusal) {
-					// Commit the closed release before returning current review evidence.
-					await changeRelease(tx, draft)
-						.set({
-							review_required_at: sql<string>`clock_timestamp()`,
-							claim_token: null,
-							claim_expires_at: null,
-						})
-						.execute();
-					return review;
+				if ("doc" in draft) {
+					const refusal = await checkDocEmailDestination(tx, draft.doc, [
+						draft.recipient,
+					]);
+					if (refusal) {
+						await changeRelease(tx, draft)
+							.set({
+								attempt_id: request.attempt_id,
+								outcome: "failed",
+								failure_reason: refusal.hold_reason ?? refusal.reason,
+								doc_refusal_reason: refusal.reason,
+								failed_at: sql<string>`clock_timestamp()`,
+							})
+							.execute();
+						return new Refusal(409, "draft_changed", {
+							version: draft.revision,
+							...refusal,
+						});
+					}
+				} else {
+					const review = await checkReview(tx, draft);
+					if (review instanceof Refusal) {
+						// Commit the closed release before returning current review evidence.
+						await changeRelease(tx, draft)
+							.set({
+								review_required_at: sql<string>`clock_timestamp()`,
+								claim_token: null,
+								claim_expires_at: null,
+							})
+							.execute();
+						return review;
+					}
 				}
 				const fenced = await changeRelease(tx, draft)
 					.set({
@@ -1099,7 +1164,7 @@ function bindRelease(c: Context<NextSaveEnv>) {
 				["attempt_id", "binding_id"],
 			),
 		async (tx, request) => {
-			const draft = await locked(tx, c, request.draft_id);
+			const draft = await lockManagedDraft(tx, c, request.draft_id);
 			await mailboxLock(tx, draft.owner_user_id);
 			const release = await requireRelease(tx, draft, request.version);
 			if (
@@ -1152,7 +1217,7 @@ function failRelease(c: Context<NextSaveEnv>) {
 				],
 			),
 		async (tx, request) => {
-			const draft = await locked(tx, c, request.draft_id);
+			const draft = await lockManagedDraft(tx, c, request.draft_id);
 			await mailboxLock(tx, draft.owner_user_id);
 			const release = await requireRelease(tx, draft, request.version);
 			const exactAttempt = release.attempt_id === request.attempt_id;
@@ -1188,7 +1253,7 @@ function failRelease(c: Context<NextSaveEnv>) {
 	);
 }
 
-async function listReleases(c: Context<NextSaveEnv>) {
+async function listReleases(c: Context<NextSaveEnv>, doc: boolean) {
 	const { after } = c.req.query();
 	if (after !== undefined && !isUuid(after))
 		return refuse(
@@ -1204,10 +1269,31 @@ async function listReleases(c: Context<NextSaveEnv>) {
 				await setNextReadViewer(tx, user.id);
 				const rows = await tx
 					.selectFrom("reply_draft_release as r")
-					.innerJoin("reply_draft as d", (join) =>
-						join
-							.onRef("d.id", "=", "r.draft_id")
-							.onRef("d.revision", "=", "r.approved_revision"),
+					.where((eb) =>
+						doc
+							? eb.and([
+									eb("r.doc_email_draft_id", "is not", null),
+									eb.not(
+										eb.exists(
+											eb
+												.selectFrom("reply_draft_release as newer")
+												.select("newer.draft_id")
+												.whereRef("newer.draft_id", "=", "r.draft_id")
+												.whereRef(
+													"newer.approved_revision",
+													">",
+													"r.approved_revision",
+												),
+										),
+									),
+								])
+							: eb.exists(
+									eb
+										.selectFrom("reply_draft as d")
+										.select("d.id")
+										.whereRef("d.id", "=", "r.home_draft_id")
+										.whereRef("d.revision", "=", "r.approved_revision"),
+								),
 					)
 					.select(["r.draft_id", "r.approved_revision as version"])
 					.where("r.mailbox_user_id", "=", user.id)

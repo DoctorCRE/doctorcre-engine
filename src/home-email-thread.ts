@@ -39,7 +39,7 @@ export type SendOutcome = {
 	retry_eligible: boolean;
 };
 
-const sendOutcome = (
+export const sendOutcome = (
 	draftId = sql.ref("release.draft_id"),
 	version = sql.ref("release.approved_revision"),
 ) => sql<SendOutcome>`jsonb_build_object(

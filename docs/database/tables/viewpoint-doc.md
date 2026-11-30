@@ -33,12 +33,35 @@ flowchart LR
   n0["Doc chat share"]
   center --- n0
   center --- center
-  n2["Doc skill session"]
+  n2["Doc email draft"]
   center --- n2
-  n3["Doc turn"]
+  n3["Doc skill session"]
   center --- n3
-  n4["Users and jobs (area)"]
+  n4["Doc turn"]
   center --- n4
+  n5["Users and jobs (area)"]
+  center --- n5
+```
+
+### Doc email draft
+
+```mermaid
+---
+config:
+  layout: elk
+  flowchart:
+    htmlLabels: false
+---
+flowchart LR
+  center["Doc email draft"]
+  n0["Changes and preferences (area)"]
+  center --- n0
+  n1["Doc conversation"]
+  center --- n1
+  n2["Doc turn"]
+  center --- n2
+  n3["Email (area)"]
+  center --- n3
 ```
 
 ### Doc judgment destination
@@ -166,12 +189,14 @@ flowchart LR
   center --- n0
   n1["Doc conversation"]
   center --- n1
-  n2["Doc knowledge revision"]
+  n2["Doc email draft"]
   center --- n2
-  n3["Doc skill session"]
+  n3["Doc knowledge revision"]
   center --- n3
-  n4["Email (area)"]
+  n4["Doc skill session"]
   center --- n4
+  n5["Email (area)"]
+  center --- n5
 ```
 
 ### Doc knowledge revision
@@ -200,6 +225,9 @@ flowchart LR
 | [doc_conversation](next.doc_conversation.md) (`owner_user_id`, `is_account_partner`)          | [app_user](next.app_user.md) (`id`, `is_account_partner`)                           |
 | [doc_conversation](next.doc_conversation.md) (`forked_from_conversation_id`, `owner_user_id`) | [doc_conversation](next.doc_conversation.md) (`id`, `owner_user_id`)                |
 | [doc_conversation](next.doc_conversation.md) (`forked_from_turn_id`, `owner_user_id`)         | [doc_turn](next.doc_turn.md) (`id`, `owner_user_id`)                                |
+| [doc_email_draft](next.doc_email_draft.md) (`conversation_id`, `owner_user_id`)               | [doc_conversation](next.doc_conversation.md) (`id`, `owner_user_id`)                |
+| [doc_email_draft](next.doc_email_draft.md) (`id`, `owner_user_id`)                            | [doc_turn](next.doc_turn.md) (`id`, `owner_user_id`)                                |
+| [doc_email_draft](next.doc_email_draft.md) (`approval_id`)                                    | [save_receipt](next.save_receipt.md) (`idempotency_key`)                            |
 | [doc_judgment_destination](next.doc_judgment_destination.md) (`deal_id`)                      | [deal](next.deal.md) (`id`)                                                         |
 | [doc_judgment_destination](next.doc_judgment_destination.md) (`job_id`, `job_kind`)           | [doc_judgment_job](next.doc_judgment_job.md) (`id`, `kind`)                         |
 | [doc_judgment_destination](next.doc_judgment_destination.md) (`vendor_id`)                    | [party](next.party.md) (`id`)                                                       |
@@ -221,17 +249,19 @@ flowchart LR
 | [doc_turn](next.doc_turn.md) (`confirmation_key`)                                             | [save_receipt](next.save_receipt.md) (`idempotency_key`)                            |
 | [introduction](next.introduction.md) (`source_job_id`)                                        | [doc_judgment_job](next.doc_judgment_job.md) (`id`)                                 |
 | [reply_draft](next.reply_draft.md) (`confirmed_doc_turn_id`, `owner_user_id`)                 | [doc_turn](next.doc_turn.md) (`id`, `owner_user_id`)                                |
+| [reply_draft_release](next.reply_draft_release.md) (`doc_email_draft_id`, `mailbox_user_id`)  | [doc_email_draft](next.doc_email_draft.md) (`id`, `owner_user_id`)                  |
 
 ## Connects to
 
 Numbers count foreign keys between the two areas.
 
-[Changes and preferences](viewpoint-changes-preferences.md) (1) · [Deals](viewpoint-deals.md) (2) · [Email](viewpoint-email.md) (2) · [Knowledge](viewpoint-knowledge.md) (1) · [People](viewpoint-people.md) (1) · [Relationships](viewpoint-relationships.md) (4) · [Users and jobs](viewpoint-users-jobs.md) (5)
+[Changes and preferences](viewpoint-changes-preferences.md) (2) · [Deals](viewpoint-deals.md) (2) · [Email](viewpoint-email.md) (3) · [Knowledge](viewpoint-knowledge.md) (1) · [People](viewpoint-people.md) (1) · [Relationships](viewpoint-relationships.md) (4) · [Users and jobs](viewpoint-users-jobs.md) (5)
 
 ## Tables
 
 - [Doc chat share](next.doc_chat_share.md)
 - [Doc conversation](next.doc_conversation.md)
+- [Doc email draft](next.doc_email_draft.md)
 - [Doc judgment destination](next.doc_judgment_destination.md)
 - [Doc judgment job](next.doc_judgment_job.md)
 - [Doc link](next.doc_link.md)

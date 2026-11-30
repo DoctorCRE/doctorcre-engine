@@ -216,6 +216,7 @@ viewpoints:
     tables:
       - next.doc_chat_share
       - next.doc_conversation
+      - next.doc_email_draft
       - next.doc_judgment_destination
       - next.doc_judgment_job
       - next.doc_link

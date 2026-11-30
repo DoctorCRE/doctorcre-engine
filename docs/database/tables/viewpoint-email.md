@@ -177,10 +177,12 @@ config:
 ---
 flowchart LR
   center["Reply draft release"]
-  n0["Email mailbox"]
+  n0["Doc (area)"]
   center --- n0
-  n1["Reply draft"]
+  n1["Email mailbox"]
   center --- n1
+  n2["Reply draft"]
+  center --- n2
   center --- center
 ```
 
@@ -220,56 +222,57 @@ flowchart LR
 
 ## Foreign keys
 
-| From table and columns                                                                                | To table and columns                                              |
-| ----------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------- |
-| [doc_judgment_job](next.doc_judgment_job.md) (`activity_id`, `owner_user_id`)                         | [email_mailbox](next.email_mailbox.md) (`activity_id`, `user_id`) |
-| [email](next.email.md) (`activity_id`, `activity_kind`)                                               | [activity](next.activity.md) (`id`, `kind`)                       |
-| [email](next.email.md) (`changed_by_user_id`)                                                         | [app_user](next.app_user.md) (`id`)                               |
-| [email](next.email.md) (`changed_for_user_id`)                                                        | [app_user](next.app_user.md) (`id`)                               |
-| [email](next.email.md) (`changed_by_job`)                                                             | [job](next.job.md) (`slug`)                                       |
-| [email_document](next.email_document.md) (`changed_by_user_id`)                                       | [app_user](next.app_user.md) (`id`)                               |
-| [email_document](next.email_document.md) (`changed_for_user_id`)                                      | [app_user](next.app_user.md) (`id`)                               |
-| [email_document](next.email_document.md) (`document_id`)                                              | [document](next.document.md) (`id`)                               |
-| [email_document](next.email_document.md) (`email_activity_id`)                                        | [email](next.email.md) (`activity_id`)                            |
-| [email_document](next.email_document.md) (`changed_by_job`)                                           | [job](next.job.md) (`slug`)                                       |
-| [email_mailbox](next.email_mailbox.md) (`changed_by_user_id`)                                         | [app_user](next.app_user.md) (`id`)                               |
-| [email_mailbox](next.email_mailbox.md) (`changed_for_user_id`)                                        | [app_user](next.app_user.md) (`id`)                               |
-| [email_mailbox](next.email_mailbox.md) (`user_id`)                                                    | [app_user](next.app_user.md) (`id`)                               |
-| [email_mailbox](next.email_mailbox.md) (`activity_id`)                                                | [email](next.email.md) (`activity_id`)                            |
-| [email_mailbox](next.email_mailbox.md) (`changed_by_job`)                                             | [job](next.job.md) (`slug`)                                       |
-| [email_recipient](next.email_recipient.md) (`changed_by_user_id`)                                     | [app_user](next.app_user.md) (`id`)                               |
-| [email_recipient](next.email_recipient.md) (`changed_for_user_id`)                                    | [app_user](next.app_user.md) (`id`)                               |
-| [email_recipient](next.email_recipient.md) (`activity_id`)                                            | [email](next.email.md) (`activity_id`)                            |
-| [email_recipient](next.email_recipient.md) (`changed_by_job`)                                         | [job](next.job.md) (`slug`)                                       |
-| [email_summary](next.email_summary.md) (`activity_id`)                                                | [email](next.email.md) (`activity_id`)                            |
-| [home_mark](next.home_mark.md) (`reply_draft_id`, `user_id`)                                          | [reply_draft](next.reply_draft.md) (`id`, `owner_user_id`)        |
-| [lead_email_source](next.lead_email_source.md) (`activity_id`, `mailbox_user_id`)                     | [email_mailbox](next.email_mailbox.md) (`activity_id`, `user_id`) |
-| [outside_id](next.outside_id.md) (`email_activity_id`)                                                | [email](next.email.md) (`activity_id`)                            |
-| [reply_draft](next.reply_draft.md) (`changed_by_user_id`)                                             | [app_user](next.app_user.md) (`id`)                               |
-| [reply_draft](next.reply_draft.md) (`changed_for_user_id`)                                            | [app_user](next.app_user.md) (`id`)                               |
-| [reply_draft](next.reply_draft.md) (`owner_user_id`)                                                  | [app_user](next.app_user.md) (`id`)                               |
-| [reply_draft](next.reply_draft.md) (`confirmed_doc_turn_id`, `owner_user_id`)                         | [doc_turn](next.doc_turn.md) (`id`, `owner_user_id`)              |
-| [reply_draft](next.reply_draft.md) (`email_activity_id`)                                              | [email](next.email.md) (`activity_id`)                            |
-| [reply_draft](next.reply_draft.md) (`changed_by_job`)                                                 | [job](next.job.md) (`slug`)                                       |
-| [reply_draft](next.reply_draft.md) (`proposed_by_job`)                                                | [job](next.job.md) (`slug`)                                       |
-| [reply_draft_document](next.reply_draft_document.md) (`changed_by_user_id`)                           | [app_user](next.app_user.md) (`id`)                               |
-| [reply_draft_document](next.reply_draft_document.md) (`changed_for_user_id`)                          | [app_user](next.app_user.md) (`id`)                               |
-| [reply_draft_document](next.reply_draft_document.md) (`document_id`)                                  | [document](next.document.md) (`id`)                               |
-| [reply_draft_document](next.reply_draft_document.md) (`changed_by_job`)                               | [job](next.job.md) (`slug`)                                       |
-| [reply_draft_document](next.reply_draft_document.md) (`reply_draft_id`)                               | [reply_draft](next.reply_draft.md) (`id`)                         |
-| [reply_draft_release](next.reply_draft_release.md) (`email_activity_id`, `mailbox_user_id`)           | [email_mailbox](next.email_mailbox.md) (`activity_id`, `user_id`) |
-| [reply_draft_release](next.reply_draft_release.md) (`draft_id`, `mailbox_user_id`)                    | [reply_draft](next.reply_draft.md) (`id`, `owner_user_id`)        |
-| [reply_draft_release](next.reply_draft_release.md) (`previous_attempt_id`)                            | [reply_draft_release](next.reply_draft_release.md) (`attempt_id`) |
-| [reply_draft_review_basis](next.reply_draft_review_basis.md) (`review_activity_id`)                   | [email](next.email.md) (`activity_id`)                            |
-| [reply_draft_review_basis](next.reply_draft_review_basis.md) (`draft_id`)                             | [reply_draft](next.reply_draft.md) (`id`)                         |
-| [reply_draft_sent_capture](next.reply_draft_sent_capture.md) (`mailbox_user_id`)                      | [app_user](next.app_user.md) (`id`)                               |
-| [reply_draft_sent_capture](next.reply_draft_sent_capture.md) (`email_activity_id`, `mailbox_user_id`) | [email_mailbox](next.email_mailbox.md) (`activity_id`, `user_id`) |
+| From table and columns                                                                                | To table and columns                                               |
+| ----------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------ |
+| [doc_judgment_job](next.doc_judgment_job.md) (`activity_id`, `owner_user_id`)                         | [email_mailbox](next.email_mailbox.md) (`activity_id`, `user_id`)  |
+| [email](next.email.md) (`activity_id`, `activity_kind`)                                               | [activity](next.activity.md) (`id`, `kind`)                        |
+| [email](next.email.md) (`changed_by_user_id`)                                                         | [app_user](next.app_user.md) (`id`)                                |
+| [email](next.email.md) (`changed_for_user_id`)                                                        | [app_user](next.app_user.md) (`id`)                                |
+| [email](next.email.md) (`changed_by_job`)                                                             | [job](next.job.md) (`slug`)                                        |
+| [email_document](next.email_document.md) (`changed_by_user_id`)                                       | [app_user](next.app_user.md) (`id`)                                |
+| [email_document](next.email_document.md) (`changed_for_user_id`)                                      | [app_user](next.app_user.md) (`id`)                                |
+| [email_document](next.email_document.md) (`document_id`)                                              | [document](next.document.md) (`id`)                                |
+| [email_document](next.email_document.md) (`email_activity_id`)                                        | [email](next.email.md) (`activity_id`)                             |
+| [email_document](next.email_document.md) (`changed_by_job`)                                           | [job](next.job.md) (`slug`)                                        |
+| [email_mailbox](next.email_mailbox.md) (`changed_by_user_id`)                                         | [app_user](next.app_user.md) (`id`)                                |
+| [email_mailbox](next.email_mailbox.md) (`changed_for_user_id`)                                        | [app_user](next.app_user.md) (`id`)                                |
+| [email_mailbox](next.email_mailbox.md) (`user_id`)                                                    | [app_user](next.app_user.md) (`id`)                                |
+| [email_mailbox](next.email_mailbox.md) (`activity_id`)                                                | [email](next.email.md) (`activity_id`)                             |
+| [email_mailbox](next.email_mailbox.md) (`changed_by_job`)                                             | [job](next.job.md) (`slug`)                                        |
+| [email_recipient](next.email_recipient.md) (`changed_by_user_id`)                                     | [app_user](next.app_user.md) (`id`)                                |
+| [email_recipient](next.email_recipient.md) (`changed_for_user_id`)                                    | [app_user](next.app_user.md) (`id`)                                |
+| [email_recipient](next.email_recipient.md) (`activity_id`)                                            | [email](next.email.md) (`activity_id`)                             |
+| [email_recipient](next.email_recipient.md) (`changed_by_job`)                                         | [job](next.job.md) (`slug`)                                        |
+| [email_summary](next.email_summary.md) (`activity_id`)                                                | [email](next.email.md) (`activity_id`)                             |
+| [home_mark](next.home_mark.md) (`reply_draft_id`, `user_id`)                                          | [reply_draft](next.reply_draft.md) (`id`, `owner_user_id`)         |
+| [lead_email_source](next.lead_email_source.md) (`activity_id`, `mailbox_user_id`)                     | [email_mailbox](next.email_mailbox.md) (`activity_id`, `user_id`)  |
+| [outside_id](next.outside_id.md) (`email_activity_id`)                                                | [email](next.email.md) (`activity_id`)                             |
+| [reply_draft](next.reply_draft.md) (`changed_by_user_id`)                                             | [app_user](next.app_user.md) (`id`)                                |
+| [reply_draft](next.reply_draft.md) (`changed_for_user_id`)                                            | [app_user](next.app_user.md) (`id`)                                |
+| [reply_draft](next.reply_draft.md) (`owner_user_id`)                                                  | [app_user](next.app_user.md) (`id`)                                |
+| [reply_draft](next.reply_draft.md) (`confirmed_doc_turn_id`, `owner_user_id`)                         | [doc_turn](next.doc_turn.md) (`id`, `owner_user_id`)               |
+| [reply_draft](next.reply_draft.md) (`email_activity_id`)                                              | [email](next.email.md) (`activity_id`)                             |
+| [reply_draft](next.reply_draft.md) (`changed_by_job`)                                                 | [job](next.job.md) (`slug`)                                        |
+| [reply_draft](next.reply_draft.md) (`proposed_by_job`)                                                | [job](next.job.md) (`slug`)                                        |
+| [reply_draft_document](next.reply_draft_document.md) (`changed_by_user_id`)                           | [app_user](next.app_user.md) (`id`)                                |
+| [reply_draft_document](next.reply_draft_document.md) (`changed_for_user_id`)                          | [app_user](next.app_user.md) (`id`)                                |
+| [reply_draft_document](next.reply_draft_document.md) (`document_id`)                                  | [document](next.document.md) (`id`)                                |
+| [reply_draft_document](next.reply_draft_document.md) (`changed_by_job`)                               | [job](next.job.md) (`slug`)                                        |
+| [reply_draft_document](next.reply_draft_document.md) (`reply_draft_id`)                               | [reply_draft](next.reply_draft.md) (`id`)                          |
+| [reply_draft_release](next.reply_draft_release.md) (`doc_email_draft_id`, `mailbox_user_id`)          | [doc_email_draft](next.doc_email_draft.md) (`id`, `owner_user_id`) |
+| [reply_draft_release](next.reply_draft_release.md) (`email_activity_id`, `mailbox_user_id`)           | [email_mailbox](next.email_mailbox.md) (`activity_id`, `user_id`)  |
+| [reply_draft_release](next.reply_draft_release.md) (`home_draft_id`, `mailbox_user_id`)               | [reply_draft](next.reply_draft.md) (`id`, `owner_user_id`)         |
+| [reply_draft_release](next.reply_draft_release.md) (`previous_attempt_id`)                            | [reply_draft_release](next.reply_draft_release.md) (`attempt_id`)  |
+| [reply_draft_review_basis](next.reply_draft_review_basis.md) (`review_activity_id`)                   | [email](next.email.md) (`activity_id`)                             |
+| [reply_draft_review_basis](next.reply_draft_review_basis.md) (`draft_id`)                             | [reply_draft](next.reply_draft.md) (`id`)                          |
+| [reply_draft_sent_capture](next.reply_draft_sent_capture.md) (`mailbox_user_id`)                      | [app_user](next.app_user.md) (`id`)                                |
+| [reply_draft_sent_capture](next.reply_draft_sent_capture.md) (`email_activity_id`, `mailbox_user_id`) | [email_mailbox](next.email_mailbox.md) (`activity_id`, `user_id`)  |
 
 ## Connects to
 
 Numbers count foreign keys between the two areas.
 
-[Activity](viewpoint-activity.md) (1) · [Doc](viewpoint-doc.md) (2) · [Documents](viewpoint-documents.md) (2) · [Home and calendar](viewpoint-home-calendar.md) (1) · [Leads](viewpoint-leads.md) (1) · [People](viewpoint-people.md) (1) · [Users and jobs](viewpoint-users-jobs.md) (22)
+[Activity](viewpoint-activity.md) (1) · [Doc](viewpoint-doc.md) (3) · [Documents](viewpoint-documents.md) (2) · [Home and calendar](viewpoint-home-calendar.md) (1) · [Leads](viewpoint-leads.md) (1) · [People](viewpoint-people.md) (1) · [Users and jobs](viewpoint-users-jobs.md) (22)
 
 ## Tables
 
