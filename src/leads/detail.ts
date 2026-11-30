@@ -282,9 +282,9 @@ export async function readNextLeadDetail(
 			"occurred_at",
 		)
 	).rows;
-	const board = await readNextLeadBoard(db);
+	const board = await readNextLeadBoard(db, { partyId: opened?.id ?? null });
 	if ("error" in board) return board;
-	const lead = board.leads.find((l) => l.party_id === opened?.id);
+	const [lead] = board.leads;
 	if (!opened || !lead) return { ...board, detail: null };
 	const note_entries = await db
 		.selectFrom("activity_about as link")
