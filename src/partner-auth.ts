@@ -9,6 +9,7 @@ import { PostgresDialect } from "kysely";
 import pg from "pg";
 
 const SESSION_SECONDS = 30 * 24 * 60 * 60;
+const LAST_SEEN_REFRESH_MS = 5 * 60 * 1000;
 export const SESSION_COOKIE = "__Host-doctorcre_session";
 
 type PartnerAuthConfig = {
@@ -128,6 +129,12 @@ function partnerAuth(
 				origin: { type: "string", input: false },
 				csrfToken: { type: "string", input: false },
 				googleAuthenticatedAt: { type: "date", input: false },
+				lastSeenAt: {
+					type: "date",
+					fieldName: "last_seen_at",
+					input: false,
+					required: false,
+				},
 			},
 		},
 		databaseHooks: {
@@ -152,6 +159,7 @@ function partnerAuth(
 								origin: appOrigin,
 								csrfToken: crypto.randomUUID(),
 								googleAuthenticatedAt: session.createdAt,
+								lastSeenAt: session.createdAt,
 							},
 						};
 					},
@@ -238,7 +246,118 @@ async function resolveSession(
 		csrfToken: session.csrfToken,
 		googleAuthenticatedAt: session.googleAuthenticatedAt,
 		expiresAt: session.expiresAt,
+		lastSeenAt: session.lastSeenAt ?? null,
 	};
+}
+
+export type PartnerSession = NonNullable<
+	Awaited<ReturnType<typeof resolveSession>>
+>;
+
+async function noteSessionUse(
+	pool: pg.Pool,
+	{ id, lastSeenAt }: Pick<PartnerSession, "id" | "lastSeenAt">,
+) {
+	const now = new Date();
+	const cutoff = new Date(now.getTime() - LAST_SEEN_REFRESH_MS);
+	if (lastSeenAt && lastSeenAt > cutoff) return;
+	await pool.query(
+		`update doctorcre_auth.session set last_seen_at = $2
+		 where id = $1 and "expiresAt" > $2
+		   and (last_seen_at is null or last_seen_at <= $3)`,
+		[id, now, cutoff],
+	);
+}
+
+const browsers: ReadonlyArray<readonly [RegExp, string]> = [
+	[/\bEdg(?:A|iOS)?\//, "Edge"],
+	[/\b(?:Firefox|FxiOS)\//, "Firefox"],
+	[/\b(?:Chrome|CriOS)\//, "Chrome"],
+	[/\bVersion\/.*\bSafari\//, "Safari"],
+];
+const devices: ReadonlyArray<readonly [RegExp, string]> = [
+	[/\biPhone\b/, "iPhone"],
+	[/\biPad\b/, "iPad"],
+	[/\bAndroid\b/, "Android"],
+	[/\bWindows\b/, "Windows"],
+	[/\bMacintosh\b/, "Mac"],
+	[/\bCrOS\b/, "Chromebook"],
+	[/\bLinux\b/, "Linux"],
+];
+
+function deviceLabel(userAgent: string | null) {
+	const agent = userAgent ?? "";
+	const browser = browsers.find(([pattern]) => pattern.test(agent))?.[1];
+	const device = devices.find(([pattern]) => pattern.test(agent))?.[1];
+	if (browser && device) return `${browser} on ${device}`;
+	return browser ?? device ?? "Unknown device";
+}
+
+type SessionListRow = {
+	id: string;
+	user_agent: string | null;
+	last_seen_at: Date | null;
+	signed_in_at: Date;
+	current: boolean;
+};
+
+async function listSessions(pool: pg.Pool, origin: string, currentId: string) {
+	const { rows } = await pool.query<SessionListRow>(
+		`select listed.id, listed."userAgent" as user_agent, listed.last_seen_at,
+		        listed."createdAt" as signed_in_at, listed.id = caller.id as current
+		 from doctorcre_auth.session caller
+		 join doctorcre_auth.session listed
+		   on listed."userId" = caller."userId" and listed.origin = caller.origin
+		 where caller.id = $1 and caller.origin = $2
+		   and caller."expiresAt" > $3 and listed."expiresAt" > $3
+		 order by listed.last_seen_at desc nulls last, listed."createdAt" desc, listed.id`,
+		[currentId, origin, new Date()],
+	);
+	return rows.map(
+		({ id, user_agent, last_seen_at, signed_in_at, current }) => ({
+			id,
+			label: deviceLabel(user_agent),
+			last_seen_at: last_seen_at?.toISOString() ?? null,
+			signed_in_at: signed_in_at.toISOString(),
+			current,
+		}),
+	);
+}
+
+async function revokeChosenSession(
+	pool: pg.Pool,
+	origin: string,
+	currentId: string,
+	chosenId: string,
+) {
+	const { rows } = await pool.query<{ refused: boolean }>(
+		`with chosen as (
+		     select target.id,
+		            target."userId" = caller."userId" and target.origin = caller.origin as owned
+		     from doctorcre_auth.session target cross join doctorcre_auth.session caller
+		     where target.id = $2 and caller.id = $1 and caller.origin = $3
+		       and caller."expiresAt" > $4
+		 ), revoked as (
+		     delete from doctorcre_auth.session where id in (select id from chosen where owned)
+		 )
+		 select exists (select from chosen where not owned) as refused`,
+		[currentId, chosenId, origin, new Date()],
+	);
+	return rows[0]?.refused === true ? "refused" : "revoked";
+}
+
+async function revokeOtherSessions(
+	pool: pg.Pool,
+	origin: string,
+	currentId: string,
+) {
+	await pool.query(
+		`delete from doctorcre_auth.session target using doctorcre_auth.session caller
+		 where caller.id = $1 and caller.origin = $2 and caller."expiresAt" > $3
+		   and target."userId" = caller."userId" and target.origin = caller.origin
+		   and target.id <> caller.id`,
+		[currentId, origin, new Date()],
+	);
 }
 
 export async function withPartnerAuth<T>(
@@ -255,6 +374,13 @@ export async function withPartnerAuth<T>(
 		completeGoogle: (
 			request: Request,
 		) => Promise<{ response: Response; reauthReturn?: string }>;
+		noteSessionUse: (session: PartnerSession) => Promise<void>;
+		listSessions: (currentId: string) => ReturnType<typeof listSessions>;
+		revokeChosenSession: (
+			currentId: string,
+			chosenId: string,
+		) => ReturnType<typeof revokeChosenSession>;
+		revokeOtherSessions: (currentId: string) => Promise<void>;
 		revokeSession: (id: string) => Promise<void>;
 	}) => Promise<T>,
 ): Promise<T> {
@@ -291,6 +417,13 @@ export async function withPartnerAuth<T>(
 					throw new Error("Partner session store unavailable");
 				}
 			},
+			noteSessionUse: (session) => noteSessionUse(pool, session),
+			listSessions: (currentId) =>
+				listSessions(pool, config.appOrigin, currentId),
+			revokeChosenSession: (currentId, chosenId) =>
+				revokeChosenSession(pool, config.appOrigin, currentId, chosenId),
+			revokeOtherSessions: (currentId) =>
+				revokeOtherSessions(pool, config.appOrigin, currentId),
 			startGoogle: (callbackURL, sessionId) => {
 				flow.startingSessionId = sessionId;
 				return auth.api.signInSocial({

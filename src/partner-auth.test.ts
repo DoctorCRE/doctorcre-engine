@@ -109,6 +109,60 @@ test("partner sessions in PostgreSQL", async (t) => {
 		t.beforeEach((sub) =>
 			sub.mock.timers.enable({ apis: ["Date"], now: issuedAt }),
 		);
+
+		await t.test(
+			"last-use migration preserves sessions and matches fresh schema",
+			async () => {
+				const upgrade = await readSchema("add-partner-session-last-seen.sql");
+				const column = async () =>
+					(
+						await db.query(`
+					select format_type(atttypid, atttypmod) as type,
+					       not attnotnull as nullable, atthasdef as has_default, attacl::text as grants
+					from pg_attribute
+					where attrelid = 'doctorcre_auth.session'::regclass
+					  and attname = 'last_seen_at' and not attisdropped
+				`)
+					).rows;
+				const fresh = await column();
+				assert.partialDeepStrictEqual(fresh, [
+					{
+						type: "timestamp with time zone",
+						nullable: true,
+						has_default: false,
+					},
+				]);
+				const session = await issue(first.id);
+				const row = async () =>
+					(
+						await db.query<{ session: Record<string, unknown> }>(
+							"select to_jsonb(s) as session from doctorcre_auth.session s where id = $1",
+							[session.id],
+						)
+					).rows;
+				try {
+					await db.query(
+						"alter table doctorcre_auth.session drop column last_seen_at",
+					);
+					const [legacy] = await row();
+					assert.ok(legacy);
+					for (let attempt = 0; attempt < 2; attempt++) {
+						await db.query(upgrade);
+						assert.deepEqual(await column(), fresh);
+						assert.deepEqual(await row(), [
+							{
+								session: { ...legacy.session, last_seen_at: null },
+							},
+						]);
+					}
+				} finally {
+					await db.query("rollback");
+					await db.query("delete from doctorcre_auth.session where id = $1", [
+						session.id,
+					]);
+				}
+			},
+		);
 		await t.test(
 			"Google sign-in through the named app binding",
 			async (sub) => {
@@ -427,9 +481,9 @@ test("partner sessions in PostgreSQL", async (t) => {
 					"reauth refreshes the same session for exactly ten minutes and refuses replay",
 					async (reauth) => {
 						const { browser } = await staleSession(reauth);
-						const original = await resolve(browser);
 						const sessions = await count();
 						await assertFreshness(browser, true);
+						const original = await resolve(browser);
 						const flow = await start(path, browser);
 						const refreshed = await complete(flow, "verified", browser);
 						assert.equal(refreshed.status, 302);
@@ -517,6 +571,7 @@ test("partner sessions in PostgreSQL", async (t) => {
 					csrfToken: resolved.csrfToken,
 					googleAuthenticatedAt: issuedAt,
 					expiresAt,
+					lastSeenAt: issuedAt,
 				});
 			}
 			const elsewhere = "https://other.example.test";
@@ -636,14 +691,17 @@ test("partner sessions in PostgreSQL", async (t) => {
 				"Engine-Job": "agent",
 				"X-Forwarded-User": second.slug,
 			};
-			const browserSession = async (partner = first) => {
-				const session = await issue(partner.id);
+			const browserSession = async (partner = first, origin = appOrigin) => {
+				const session = await issue(partner.id, origin);
 				const headers = sessionHeaders(session.token);
 				for (const [name, value] of Object.entries(forged))
 					headers.set(name, value);
-				const stored = await resolve(headers);
+				const stored = await withPartnerAuth(
+					{ ...config, appOrigin: origin },
+					({ resolveSession }) => resolveSession({ origin, headers }),
+				);
 				assert.ok(stored);
-				return { headers, csrfToken: stored.csrfToken };
+				return { id: session.id, headers, csrfToken: stored.csrfToken };
 			};
 			const request = (
 				path: string,
@@ -686,6 +744,192 @@ test("partner sessions in PostgreSQL", async (t) => {
 				binding.fetch(
 					new Request(`${appOrigin}/auth/signout`, { method: "POST", headers }),
 				);
+
+			const sessionsPath = "/auth/sessions";
+			const elsewhere = "https://other.example.test";
+			await routes.test(
+				"lists active sign-ins for this partner and app origin",
+				async (sub) => {
+					check(await read(sessionsPath, {}), 401);
+					const expired = await browserSession();
+					sub.mock.timers.setTime(expiresAt.getTime() + 1);
+					const signedIn = new Date();
+					const older = await browserSession();
+					await browserSession(second);
+					await browserSession(first, elsewhere);
+					sub.mock.timers.tick(60_000);
+					const current = await browserSession();
+					const legacy = await browserSession();
+					const currentSignIn = new Date();
+					await db.query(
+						`update doctorcre_auth.session
+					 set "userAgent" = $2, "ipAddress" = '192.0.2.1' where id = $1`,
+						[
+							current.id,
+							"Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) Version/18.0 Safari/604.1",
+						],
+					);
+					await db.query(
+						'update doctorcre_auth.session set "userAgent" = $2 where id = $1',
+						[
+							older.id,
+							"Mozilla/5.0 (Android 15; Mobile; rv:128.0) Gecko/128.0 Firefox/128.0",
+						],
+					);
+					await db.query(
+						"update doctorcre_auth.session set last_seen_at = null where id = $1",
+						[legacy.id],
+					);
+
+					const listed = await read(sessionsPath, current.headers);
+					check(listed, 200);
+					assert.deepEqual(await listed.json(), {
+						sessions: [
+							{
+								id: current.id,
+								label: "Safari on iPhone",
+								last_seen_at: currentSignIn.toISOString(),
+								signed_in_at: currentSignIn.toISOString(),
+								current: true,
+							},
+							{
+								id: older.id,
+								label: "Firefox on Android",
+								last_seen_at: signedIn.toISOString(),
+								signed_in_at: signedIn.toISOString(),
+								current: false,
+							},
+							{
+								id: legacy.id,
+								label: "Unknown device",
+								last_seen_at: null,
+								signed_in_at: currentSignIn.toISOString(),
+								current: false,
+							},
+						],
+					});
+					check(await read(sessionsPath, current.headers, elsewhere), 401);
+					check(await read(sessionsPath, expired.headers), 401);
+					assert.equal(
+						(await publicRead(sessionsPath, current.headers)).status,
+						404,
+					);
+				},
+			);
+
+			await routes.test(
+				"bounds last use and keeps it separate from freshness and expiry",
+				async (sub) => {
+					const current = await browserSession();
+					const stored = async () =>
+						(
+							await db.query(
+								'select last_seen_at, "googleAuthenticatedAt", "expiresAt", "updatedAt" from doctorcre_auth.session where id = $1',
+								[current.id],
+							)
+						).rows[0];
+					const initial = {
+						last_seen_at: issuedAt,
+						googleAuthenticatedAt: issuedAt,
+						expiresAt,
+						updatedAt: issuedAt,
+					};
+					check(await read(sessionsPath, current.headers), 200);
+					assert.deepEqual(await stored(), initial);
+					sub.mock.timers.tick(299_999);
+					check(await read(whoamiPath, current.headers), 200);
+					assert.deepEqual(await stored(), initial);
+					sub.mock.timers.tick(1);
+					check(await save(current.headers), 403);
+					assert.deepEqual(await stored(), initial);
+					check(await save(proofs(current.headers, current.csrfToken)), 201);
+					assert.deepEqual(await stored(), {
+						...initial,
+						last_seen_at: new Date(),
+					});
+					await db.query(
+						"update doctorcre_auth.session set last_seen_at = null where id = $1",
+						[current.id],
+					);
+					sub.mock.timers.tick(300_000);
+					const status = await read(statusPath, current.headers);
+					check(status, 200);
+					assert.partialDeepStrictEqual(await status.json(), {
+						reauth_required: true,
+					});
+					assert.deepEqual(await stored(), {
+						...initial,
+						last_seen_at: new Date(),
+					});
+					sub.mock.timers.setTime(expiresAt.getTime());
+					check(await read(sessionsPath, current.headers), 401);
+				},
+			);
+
+			await routes.test(
+				"revokes only chosen sign-ins with proof and allows safe retries",
+				async () => {
+					const current = await browserSession();
+					const chosen = await browserSession();
+					const sibling = await browserSession();
+					const foreign = await browserSession(second);
+					const crossOrigin = await browserSession(first, elsewhere);
+					const crossOriginBinding = bind({
+						...env,
+						PARTNER_APP_ORIGIN: elsewhere,
+					});
+					const revoke = (path: string, headers: Headers, origin = appOrigin) =>
+						binding.fetch(
+							new Request(origin + sessionsPath + path, {
+								method: "POST",
+								headers,
+							}),
+						);
+					const one = `/${encodeURIComponent(chosen.id)}/revoke`;
+					const others = "/revoke-others";
+					const proved = proofs(current.headers, current.csrfToken);
+					for (const path of [one, others]) {
+						check(await revoke(path, new Headers()), 401);
+						check(await revoke(path, proved, elsewhere), 401);
+						for (const [header, wrong] of Object.entries({
+							Origin: elsewhere,
+							"Sec-Fetch-Site": "same-site",
+							"x-carr-csrf": chosen.csrfToken,
+						})) {
+							const invalid = new Headers(proved);
+							invalid.delete(header);
+							check(await revoke(path, invalid), 403);
+							invalid.set(header, wrong);
+							check(await revoke(path, invalid), 403);
+						}
+						check(await read(whoamiPath, chosen.headers), 200);
+						check(await read(whoamiPath, sibling.headers), 200);
+					}
+					for (const { id } of [foreign, crossOrigin]) {
+						check(
+							await revoke(`/${encodeURIComponent(id)}/revoke`, proved),
+							404,
+						);
+					}
+					check(await revoke(one, proved), 204);
+					check(await revoke(one, proved), 204);
+					check(await read(whoamiPath, chosen.headers), 401);
+					check(await save(proofs(chosen.headers, chosen.csrfToken)), 401);
+					check(await read(whoamiPath, sibling.headers), 200);
+					check(await revoke(others, proved), 204);
+					check(await revoke(others, proved), 204);
+					check(await read(whoamiPath, sibling.headers), 401);
+					check(await save(proofs(sibling.headers, sibling.csrfToken)), 401);
+					check(await read(whoamiPath, current.headers), 200);
+					check(await read(whoamiPath, foreign.headers), 200);
+					check(
+						await crossOriginBinding.fetch(
+							request(whoamiPath, crossOrigin.headers, elsewhere),
+						),
+						200,
+					);
+				},
+			);
 
 			for (const partner of [first, second]) {
 				await routes.test(`reads and saves as ${partner.display}`, async () => {

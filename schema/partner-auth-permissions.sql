@@ -27,7 +27,8 @@ with outside_auth as (
 	join allowed_table_access using (table_name)
 	join table_privileges using (privilege) where applies_to_columns
 	union all
-	values ('session', 'googleAuthenticatedAt', 'UPDATE'), ('session', 'updatedAt', 'UPDATE')
+	values ('session', 'googleAuthenticatedAt', 'UPDATE'), ('session', 'updatedAt', 'UPDATE'),
+	       ('session', 'last_seen_at', 'UPDATE')
 	union all
 	-- Linking a partner's first Google account inserts every column but the password.
 	select table_name, column_name, 'INSERT' from auth_columns
