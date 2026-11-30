@@ -18,7 +18,11 @@ with outside_auth as (
 	values ('user', 'SELECT'), ('account', 'SELECT'), ('partner', 'SELECT'),
 	       ('session', 'SELECT'), ('session', 'INSERT'), ('session', 'DELETE'),
 	       ('verification', 'SELECT'), ('verification', 'INSERT'),
-	       ('verification', 'UPDATE'), ('verification', 'DELETE')
+	       ('verification', 'UPDATE'), ('verification', 'DELETE'),
+	       ('claude_continuation', 'SELECT'), ('claude_continuation', 'INSERT'), ('claude_continuation', 'DELETE'),
+	       ('claude_code', 'SELECT'), ('claude_code', 'INSERT'), ('claude_code', 'DELETE'),
+	       ('claude_grant', 'SELECT'), ('claude_grant', 'INSERT'),
+	       ('claude_token', 'SELECT'), ('claude_token', 'INSERT')
 ), allowed_auth_access (table_name, column_name, privilege) as (
 	select table_name, null::text, privilege from allowed_table_access
 	union all
@@ -28,7 +32,9 @@ with outside_auth as (
 	join table_privileges using (privilege) where applies_to_columns
 	union all
 	values ('session', 'googleAuthenticatedAt', 'UPDATE'), ('session', 'updatedAt', 'UPDATE'),
-	       ('session', 'last_seen_at', 'UPDATE')
+	       ('session', 'last_seen_at', 'UPDATE'),
+	       ('claude_continuation', 'partner_id', 'UPDATE'), ('claude_continuation', 'session_id', 'UPDATE'),
+	       ('claude_grant', 'revoked_at', 'UPDATE'), ('claude_token', 'spent_at', 'UPDATE')
 	union all
 	-- Linking a partner's first Google account inserts every column but the password.
 	select table_name, column_name, 'INSERT' from auth_columns
