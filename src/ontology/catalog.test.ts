@@ -20,6 +20,10 @@ before(async () => {
 			execute 'create view next_partner.deal_next_date as ' || deal_date_view;
 		end $$;
 		grant select on next_partner.next_step, next_partner.deal_next_date to engine_reader;
+		drop view next_partner.next_step_items;
+		drop trigger set_next_step_items on next.next_step;
+		alter table next.next_step drop column step_items;
+		drop function next.sync_next_step_items(), next.step_items_from_bullets(jsonb, jsonb);
 		drop trigger set_next_step_repeat_anchor on next.next_step;
 		create or replace trigger next_step_default_owner before insert on next.next_step
 			for each row when (new.owner_party_id is null) execute function next.next_step_default_owner();

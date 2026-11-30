@@ -1096,6 +1096,7 @@ test("a request missing or misnaming its arguments, or naming no known step, is 
 				"due_on",
 				"hold_until",
 				"item_bullets",
+				"step_items",
 				"repeat_cadence",
 			],
 		],
@@ -1708,6 +1709,296 @@ test("the PG18 repeat migration reapplies twice on populated schema without chan
 		});
 		assert.deepEqual(await snapshot(), before);
 	}
+});
+
+async function readDealStep(caller: Caller, deal: string, step: unknown) {
+	const response = await request(
+		caller,
+		`deals/${deal}`,
+		{ method: "GET" },
+		{ DEALS_READ_SCHEMA: "next" },
+	);
+	assert.equal(response.status, 200);
+	const page: unknown = await response.json();
+	assert.ok(isArguments(page) && Array.isArray(page.next_actions));
+	const row = page.next_actions
+		.filter(isArguments)
+		.find((action) => action.id === step);
+	assert.ok(
+		row && Array.isArray(row.step_items) && row.step_items.every(isArguments),
+	);
+	return { row, items: row.step_items };
+}
+
+test("uppercase step and item UUIDs use the current version and replay the same progress receipt", async () => {
+	const caller = { user: "alex" };
+	const deal = randomUUID();
+	const step = "00000000-0000-4000-8000-0000000000ab";
+	const item = {
+		id: "00000000-0000-4000-8000-0000000000cd",
+		bullet: "Check the suite",
+		completed_at: "2025-01-01T12:00:00+00:00",
+		completed_by_user_id: ALEX,
+	};
+	await db.query(`begin; select set_config('engine.job', 'old_system', true);
+		insert into deal (id, name, owner_user_id) values ('${deal}', 'Example UUID deal', '${ALEX}');
+		insert into next_step (id, deal_id, what, item_title, source_ref)
+		values ('${step}', '${deal}', 'Review the suite', 'Suite review', 'example:copy');
+		update next_step set step_items = '${JSON.stringify([item])}' where id = '${step}';
+		commit;`);
+
+	const checked = await readDealStep(caller, deal, step);
+	assert.deepEqual(checked.items, [item]);
+	const version = checked.row.change_id;
+	assert.ok(typeof version === "number" && version > 0);
+	const uppercasePath = `next-steps/${step.toUpperCase()}/items/${item.id.toUpperCase()}/progress`;
+	const args = { idempotency_key: randomUUID(), completed: false };
+	const [stale, conflict] = await save(caller, uppercasePath, {
+		...args,
+		base_version: 0,
+	});
+	assert.equal(stale, 409);
+	assert.partialDeepStrictEqual(conflict, {
+		error: "version_conflict",
+		current_version: version,
+	});
+	const preserved = await readDealStep(caller, deal, step);
+	assert.deepEqual(preserved.items, [item]);
+	assert.equal(preserved.row.change_id, version);
+
+	const edit = { ...args, base_version: version };
+	const [saved, receipt] = await save(caller, uppercasePath, edit);
+	assert.equal(saved, 200);
+	const cleared = await readDealStep(caller, deal, step);
+	assert.deepEqual(cleared.items, [
+		{ ...item, completed_at: null, completed_by_user_id: null },
+	]);
+	const change = cleared.row.change_id;
+	assert.ok(typeof change === "number" && change > version);
+	assert.deepEqual(receipt, {
+		next_step_id: step,
+		item_id: item.id,
+		change_id: change,
+	});
+	assert.deepEqual(
+		await save(caller, `next-steps/${step}/items/${item.id}/progress`, edit),
+		[200, { ...receipt, replayed: true }],
+	);
+});
+
+test("a step item edit replays when the item UUID changes case", async () => {
+	const step = await newStep();
+	const item = {
+		id: "00000000-0000-4000-8000-0000000000cd",
+		bullet: "Check the suite",
+		completed_at: null,
+		completed_by_user_id: null,
+	};
+	await db.query(`begin; select set_config('engine.job', 'old_system', true);
+		update next_step set step_items = '${JSON.stringify([item])}' where id = '${step}';
+		commit;`);
+
+	const args = {
+		idempotency_key: randomUUID(),
+		seen_change_id: await seen(step),
+	};
+	const edit = { id: item.id, bullet: "Check access to the suite" };
+	const [saved, receipt] = await act(step, "changes", {
+		...args,
+		step_items: [{ ...edit, id: edit.id.toUpperCase() }],
+	});
+	assert.equal(saved, 200, JSON.stringify(receipt));
+	assert.deepEqual(
+		await act(step, "changes", { ...args, step_items: [edit] }),
+		[200, { ...receipt, replayed: true }],
+	);
+});
+
+test("exact step items keep their progress through edits, races and repeat completion", async () => {
+	const caller = { user: "alex" };
+	const stepId = await newStep({
+		what: "Review the plan.\nSend the update.",
+		due_on: "2001-01-31",
+		repeat_cadence: "every_month",
+	});
+	const { deal_id: deal } = (
+		await db.query("select deal_id from next_step where id = $1", [stepId])
+	).rows[0];
+	const bullets = ["Check the suite", "Check the suite", FACTS[1]];
+	await db.query(`begin; select set_config('engine.job', 'old_system', true);
+		update next_step set item_bullets = '${JSON.stringify(bullets)}' where id = '${stepId}'; commit;`);
+	const readStep = (step: unknown) => readDealStep(caller, deal, step);
+	const initial = await readStep(stepId);
+	const [first, second, fact] = initial.items;
+	assert.ok(first && second && fact);
+	assert.equal(initial.row.description, "Review the plan.\nSend the update.");
+	assert.deepEqual(initial.row.bullets, bullets);
+	assert.deepEqual(
+		initial.items.map((item) => item.bullet),
+		bullets,
+	);
+	assert.equal(new Set(initial.items.map((item) => item.id)).size, 3);
+	assert.deepEqual(initial.row.item_progress, { completed: 0, total: 3 });
+
+	const progress = (
+		item: unknown,
+		base_version: unknown,
+		completed: boolean,
+		key = randomUUID(),
+	) =>
+		save(caller, `next-steps/${stepId}/items/${item}/progress`, {
+			idempotency_key: key,
+			base_version,
+			completed,
+		});
+	const key = randomUUID();
+	const [ticked, receipt] = await progress(
+		second.id,
+		initial.row.change_id,
+		true,
+		key,
+	);
+	assert.equal(ticked, 200);
+	assert.equal(receipt.change_id, await seen(stepId));
+	assert.deepEqual(
+		await progress(second.id, initial.row.change_id, true, key),
+		[200, { ...receipt, replayed: true }],
+	);
+	const [stale, conflict] = await progress(
+		first.id,
+		initial.row.change_id,
+		true,
+	);
+	assert.equal(stale, 409);
+	assert.partialDeepStrictEqual(conflict, {
+		error: "version_conflict",
+		current_version: receipt.change_id,
+	});
+	const checked = await readStep(stepId);
+	assert.deepEqual(checked.row.item_progress, { completed: 1, total: 3 });
+	assert.equal(checked.items[0]?.completed_at, null);
+	assert.equal(checked.items[1]?.completed_by_user_id, ALEX);
+	assert.equal(typeof checked.items[1]?.completed_at, "string");
+
+	const [edited, edit] = await act(stepId, "changes", {
+		seen_change_id: checked.row.change_id,
+		step_items: [
+			{ id: second.id, bullet: "Check access to the suite" },
+			{ id: fact.id, bullet: fact.bullet },
+			{ id: first.id, bullet: first.bullet },
+			{ bullet: first.bullet },
+		],
+	});
+	assert.equal(edited, 200);
+	const reordered = await readStep(stepId);
+	assert.deepEqual(reordered.items.map((item) => item.id).slice(0, 3), [
+		second.id,
+		fact.id,
+		first.id,
+	]);
+	assert.deepEqual(reordered.items[0], {
+		...checked.items[1],
+		bullet: "Check access to the suite",
+	});
+	assert.deepEqual(reordered.items[1]?.bullet, FACTS[1]);
+	assert.deepEqual(
+		reordered.row.bullets,
+		reordered.items.map((item) => item.bullet),
+	);
+	assert.equal(new Set(reordered.items.map((item) => item.id)).size, 4);
+	assert.equal(reordered.items[3]?.completed_at, null);
+	assert.equal((await progress(randomUUID(), edit.change_id, true))[0], 404);
+	assert.equal(
+		(
+			await act(stepId, "changes", {
+				seen_change_id: checked.row.change_id,
+				step_items: [],
+			})
+		)[0],
+		409,
+	);
+	assert.equal(
+		(
+			await act(stepId, "changes", {
+				seen_change_id: edit.change_id,
+				step_items: [
+					{ id: second.id, bullet: "One" },
+					{ id: second.id, bullet: "Two" },
+				],
+			})
+		)[0],
+		400,
+	);
+
+	const races = await Promise.all([
+		progress(first.id, edit.change_id, true),
+		progress(fact.id, edit.change_id, true),
+	]);
+	assert.deepEqual(races.map(([status]) => status).sort(), [200, 409]);
+	const afterRace = await readStep(stepId);
+	assert.deepEqual(afterRace.row.item_progress, { completed: 2, total: 4 });
+	const winner = races[0][0] === 200 ? first : fact;
+	assert.equal(
+		afterRace.items.find((item) => item.id === winner.id)?.completed_by_user_id,
+		ALEX,
+	);
+	const [unticked] = await progress(second.id, await seen(stepId), false);
+	assert.equal(unticked, 200);
+	const unchecked = await readStep(stepId);
+	assert.equal(unchecked.items[0]?.completed_at, null);
+	assert.equal(unchecked.items[0]?.completed_by_user_id, null);
+	for (const item of unchecked.items.filter(
+		(item) => item.completed_at === null,
+	)) {
+		assert.equal((await progress(item.id, await seen(stepId), true))[0], 200);
+	}
+	const allChecked = await readStep(stepId);
+	assert.equal(allChecked.row.status, "open");
+	assert.deepEqual(allChecked.row.item_progress, { completed: 4, total: 4 });
+
+	const activity = randomUUID();
+	await db.query(`begin; select set_config('engine.job', 'old_system', true);
+		insert into activity (id, kind, happened_at, summary)
+		values ('${activity}', 'note', '2025-01-01', 'The example work was finished.');
+		insert into activity_about (activity_id, deal_id) values ('${activity}', '${deal}'); commit;`);
+	const [proposed, proposal] = await save(
+		{ job: "agent", for_user: "alex" },
+		"proposals",
+		{
+			idempotency_key: randomUUID(),
+			kind: "next_step_done",
+			activity_id: activity,
+			deal_id: deal,
+			next_step_id: stepId,
+			evidence: "The example work was finished.",
+		},
+	);
+	assert.equal(proposed, 201, JSON.stringify(proposal));
+	const [done, completed] = await save(
+		caller,
+		`proposals/${proposal.proposal_id}/decision`,
+		{
+			idempotency_key: randomUUID(),
+			decision: "accept",
+		},
+	);
+	assert.equal(done, 200);
+	assert.ok(isArguments(completed.successor));
+	const successor = await readStep(completed.successor.next_step_id);
+	assert.deepEqual(successor.row.bullets, allChecked.row.bullets);
+	assert.deepEqual(successor.row.item_progress, { completed: 0, total: 4 });
+	assert.ok(
+		successor.items.every(
+			(item) =>
+				item.completed_at === null && item.completed_by_user_id === null,
+		),
+	);
+	const oldIds = new Set(allChecked.items.map((item) => item.id));
+	assert.ok(successor.items.every((item) => !oldIds.has(item.id)));
+	const original = await readStep(stepId);
+	assert.equal(original.row.status, "done");
+	assert.deepEqual(original.items, allChecked.items);
+	assert.equal((await progress(first.id, await seen(stepId), false))[0], 409);
 });
 
 test("Home and the deal reload the saved repeat and its exact Activity line", async () => {

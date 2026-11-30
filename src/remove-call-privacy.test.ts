@@ -168,6 +168,7 @@ test("removing call privacy and adding the phase source matches a fresh build", 
 	await applyPhaseSource();
 	await applyPhaseSource();
 	await db.query(await readSchema("add-next-step-repeat.sql"));
+	await db.query(await readSchema("add-step-item-progress.sql"));
 	assert.deepEqual(await columns(db, phaseView), [
 		...previousColumns,
 		{ name: "source_event_id", type: "uuid" },

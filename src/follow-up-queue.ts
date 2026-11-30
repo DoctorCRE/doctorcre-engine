@@ -228,9 +228,11 @@ export async function finishFollowUp(
 			.execute();
 		return null;
 	}
-	// Capture can take a foreign-key lock on the deal after locking the conversation.
-	if (outcome.kind === "answered")
+	if (outcome.kind === "answered") {
+		// Draft saves lock their scope before updating pending rows. Capture locks before linking deals.
+		await lockDraftConversation(tx, claim);
 		await lockReplyReviewConversation(tx, claim.activity_id);
+	}
 	await sql`select from deal where id = ${claim.follow_up_deal_id} for update`.execute(
 		tx,
 	);
@@ -250,7 +252,6 @@ export async function finishFollowUp(
 
 	let result = null;
 	if (outcome.kind === "answered") {
-		await lockDraftConversation(tx, claim);
 		await sql`
 			select from email e join activity a on a.id = e.activity_id
 			where e.activity_id = ${claim.activity_id}

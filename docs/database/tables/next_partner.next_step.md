@@ -82,7 +82,7 @@ CREATE VIEW next_step AS (
 
 | Name                                | Columns | Comment | Type       |
 | ----------------------------------- | ------- | ------- | ---------- |
-| [next.next_step](next.next_step.md) | 31      |         | BASE TABLE |
+| [next.next_step](next.next_step.md) | 32      |         | BASE TABLE |
 
 ---
 

@@ -1,7 +1,7 @@
 import { sql, type Transaction } from "kysely";
 import { isOpenBoardDeal, selectNextDeals } from "./deals/next-board.ts";
 import { shortHomeTitle, stripHomeTitlePrefixes } from "./home-title.ts";
-import type { DB } from "./next-database.d.ts";
+import type { DB, Json } from "./next-database.d.ts";
 import {
 	isOldRecordCode,
 	nameOldRecords,
@@ -64,6 +64,24 @@ export type HomeStep = StepWording & {
 	call_at: string | null;
 	call_contact: string | null;
 };
+
+export type StepItem = {
+	id: string;
+	bullet: Json;
+} & (
+	| { completed_at: string; completed_by_user_id: string }
+	| { completed_at: null; completed_by_user_id: null }
+);
+
+export function stepItemFields(step_items: StepItem[]) {
+	return {
+		step_items,
+		item_progress: {
+			completed: step_items.filter((item) => item.completed_at !== null).length,
+			total: step_items.length,
+		},
+	};
+}
 
 type StepEvidence = {
 	call_quote: string | null;
