@@ -15,6 +15,7 @@ import {
 	evidenceRef,
 	type ProposalAction,
 	proposalAction,
+	stepProofs,
 } from "./actions.ts";
 import {
 	type Audience,
@@ -27,7 +28,7 @@ const evidenceItem = z.object({
 	...evidenceRef.shape,
 	label: z.string(),
 });
-const storedReview = z.object({
+export const storedReview = z.object({
 	action: proposalAction,
 	evidence: z.array(evidenceItem).min(1).max(5),
 	step_evidence: z
@@ -35,7 +36,7 @@ const storedReview = z.object({
 		.max(2),
 });
 const uuid = z.string().regex(UUID);
-const receiptAnswer = z.object({
+export const receiptAnswer = z.object({
 	result: z.discriminatedUnion("kind", [
 		z.object({
 			kind: z.enum(["activity", "next_step", "critical_date", "payment"]),
@@ -56,7 +57,7 @@ const receiptAnswer = z.object({
 		}),
 	]),
 });
-type Result = z.infer<typeof receiptAnswer>["result"];
+export type Result = z.infer<typeof receiptAnswer>["result"];
 
 const resultKind = {
 	add_deal_note: "activity",
@@ -89,22 +90,7 @@ function effects(action: ProposalAction) {
 	}
 }
 
-function stepIds(action: ProposalAction) {
-	switch (action.kind) {
-		case "set_next_step":
-			return [action.seen_current_step, action.seen_call_follow_up].flatMap(
-				(step) => (step ? [step.next_step_id] : []),
-			);
-		case "complete_deal_actions":
-			return [action.ordinary_step, ...action.post_call_actions].flatMap(
-				(step) => (step ? [step.next_step_id] : []),
-			);
-		default:
-			return [];
-	}
-}
-
-async function visibleRecords(
+export async function visibleRecords(
 	db: Transaction<DB>,
 	userId: string,
 	{ action, evidence, step_evidence }: z.infer<typeof storedReview>,
@@ -124,7 +110,9 @@ async function visibleRecords(
 	const refs = [...evidence, ...step_evidence];
 	const ids = (kind: EvidenceRef["kind"]) =>
 		refs.filter((entry) => entry.kind === kind).map(({ id }) => id);
-	const reviewedSteps = stepIds(action);
+	const reviewedSteps = (stepProofs(action) ?? []).flatMap((step) =>
+		step ? [step.next_step_id] : [],
+	);
 	if (
 		reviewedSteps.length !== step_evidence.length ||
 		reviewedSteps.some((id) => !step_evidence.some((step) => step.id === id))
@@ -187,6 +175,32 @@ async function visibleRecords(
 						({ commission_id }) => commission_id === action.commission_id,
 					)
 				: undefined,
+	};
+}
+
+export function savedProjection(
+	proposal_id: string,
+	origin: string,
+	confirmedAt: string | null,
+	action: ProposalAction | undefined,
+	result: Result | undefined,
+	visible: boolean,
+) {
+	return {
+		status: "saved" as const,
+		proposal_id,
+		...(confirmedAt && { confirmed_at: new Date(confirmedAt).toISOString() }),
+		...(visible &&
+			action &&
+			result?.kind === resultKind[action.kind] && {
+				result: {
+					...result,
+					href:
+						result.kind === "payment"
+							? `${origin}/invoices`
+							: dealLink(origin, action.deal_id),
+				},
+			}),
 	};
 }
 
@@ -268,23 +282,16 @@ export async function readProposalReview({
 		));
 	const invoiceHref = `${target.issuer}/invoices`;
 	if (row.status === "saved") {
-		const action = stored.data?.action;
 		return {
-			...terminal("saved"),
-			...(row.confirmed_at && {
-				confirmed_at: new Date(row.confirmed_at).toISOString(),
-			}),
-			...(visible &&
-				action &&
-				result?.kind === resultKind[action.kind] && {
-					result: {
-						...result,
-						href:
-							result.kind === "payment"
-								? invoiceHref
-								: dealLink(target.issuer, action.deal_id),
-					},
-				}),
+			...savedProjection(
+				proposal_id,
+				target.issuer,
+				row.confirmed_at,
+				stored.data?.action,
+				result,
+				Boolean(visible),
+			),
+			can_decide: false as const,
 		};
 	}
 

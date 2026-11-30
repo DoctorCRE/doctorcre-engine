@@ -74,6 +74,25 @@ const envelope = z.strictObject({
 
 export type EvidenceRef = z.infer<typeof evidenceRef>;
 export type ProposalAction = z.infer<typeof proposalAction>;
+export function stepProofs(action: ProposalAction) {
+	switch (action.kind) {
+		case "set_next_step":
+			return [action.seen_current_step, action.seen_call_follow_up] as const;
+		case "complete_deal_actions": {
+			const proof = (step: typeof action.ordinary_step) =>
+				step && {
+					next_step_id: step.next_step_id,
+					change_id: step.base_version,
+				};
+			return [
+				proof(action.ordinary_step),
+				proof(action.post_call_actions[0] ?? null),
+			] as const;
+		}
+	}
+	return null;
+}
+
 export const proposalTool = {
 	name: "propose_save",
 	description:

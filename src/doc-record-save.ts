@@ -76,6 +76,25 @@ async function lockTarget(
 	return kind === "deal" ? { deal_id: id } : { party_id: id };
 }
 
+export async function saveDocNote(
+	tx: Transaction<DB>,
+	ref: z.infer<typeof target>["ref"],
+	text: string,
+	idempotency_key: string,
+) {
+	const subject = await lockTarget(tx, ref);
+	const { activity_id } = await recordActivity(tx, {
+		idempotency_key,
+		kind: "note",
+		about: [subject],
+		summary: text,
+		from_party_id: null,
+		reached: null,
+		email: null,
+	});
+	return activity_id;
+}
+
 export async function saveDocRecord(
 	tx: Transaction<DB>,
 	answer: unknown,
@@ -88,20 +107,17 @@ export async function saveDocRecord(
 		kind,
 		target: { ref, href },
 	} = proposal;
-	const subject = await lockTarget(tx, ref);
 	if (kind === "note") {
 		const { text } = readDocEdits(noteEdits, edits);
-		const { activity_id } = await recordActivity(tx, {
+		const id = await saveDocNote(
+			tx,
+			ref,
+			text ?? proposal.text,
 			idempotency_key,
-			kind,
-			about: [subject],
-			summary: text ?? proposal.text,
-			from_party_id: null,
-			reached: null,
-			email: null,
-		});
-		return { kind, id: activity_id, href };
+		);
+		return { kind, id, href };
 	}
+	const subject = await lockTarget(tx, ref);
 	const { what, due_on } = readDocEdits(stepEdits, edits);
 	try {
 		const { next_step_id } = await createStep(tx, {

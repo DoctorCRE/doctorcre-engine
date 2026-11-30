@@ -9,16 +9,11 @@ import {
 } from "../next-connection.ts";
 import type { DB } from "../next-database.d.ts";
 import { sortedHash } from "../save.ts";
-import {
-	type EvidenceRef,
-	type ProposalAction,
-	parseProposal,
-} from "./actions.ts";
+import { type EvidenceRef, parseProposal, stepProofs } from "./actions.ts";
 import { type Audience, digest } from "./grants.ts";
 import { claudeDeal, claudeDealSteps, dealLink } from "./reads.ts";
 
 type Input = Exclude<ReturnType<typeof parseProposal>, { code: string }>;
-type StepProof = { next_step_id: string; version: number };
 type Evidence = EvidenceRef & { label: string; href: string };
 type ProposalRow = Pick<
 	Selectable<DB["claude_proposal"]>,
@@ -30,28 +25,6 @@ type EvidenceReview =
 const error = (code: string) => ({ status: "error", code });
 const label = (text: string, fallback: string) =>
 	Array.from(text.trim()).slice(0, 240).join("") || fallback;
-
-function stepProofs(action: ProposalAction) {
-	switch (action.kind) {
-		case "set_next_step": {
-			const proof = (step: typeof action.seen_current_step): StepProof | null =>
-				step && { next_step_id: step.next_step_id, version: step.change_id };
-			return [
-				proof(action.seen_current_step),
-				proof(action.seen_call_follow_up),
-			];
-		}
-		case "complete_deal_actions": {
-			const proof = (step: typeof action.ordinary_step): StepProof | null =>
-				step && { next_step_id: step.next_step_id, version: step.base_version };
-			return [
-				proof(action.ordinary_step),
-				proof(action.post_call_actions[0] ?? null),
-			];
-		}
-	}
-	return null;
-}
 
 async function reviewEvidence(
 	db: Transaction<DB>,
@@ -106,7 +79,7 @@ async function reviewEvidence(
 					const step = current[index];
 					return proof
 						? step?.id !== proof.next_step_id ||
-								Number(step.change_id ?? 0) !== proof.version
+								Number(step.change_id ?? 0) !== proof.change_id
 						: step !== undefined;
 				})
 			)

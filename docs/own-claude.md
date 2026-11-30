@@ -58,6 +58,12 @@ A pending review returns HTTP 200 with `{status: "pending", proposal_id, can_dec
 
 An owner receives HTTP 200 with `{status, proposal_id, can_decide: false}` when the status is `expired`, `revoked`, `unavailable`, `denied`, `stale`, `refused` or `saved`. A saved review includes `confirmed_at` from the partner-owned save receipt when present. It includes `result: {kind, id, href}` while the result, target and all evidence remain accessible. Result kinds are `activity`, `next_step`, `complete_deal_actions`, `critical_date` and `payment` for the corresponding actions in the save contract. Deal completion also returns `result.completed` with the completed step IDs and change IDs. The GET leaves proposal, receipt and business records unchanged.
 
+### Engine decision
+
+The app posts `{proposal_id, decision, save_key}` to `/api/engine/claude/decision` on the `PartnerApp` binding. The route requires the partner session and write proofs. It returns HTTP 400 for an invalid body, 401 for a missing session, 403 for failed write proofs, 404 for an unknown or foreign proposal, and 409 `key_reuse` for a different save key.
+
+The decision returns HTTP 200 with `{status, proposal_id}`. A saved response includes `confirmed_at` and the same result shape as the review read. Confirm replay and Decline after a save both check the original grant and current read access. A withdrawn or expired grant returns `revoked`. Loss of access to the target, evidence or result leaves a saved response with its confirmation time and omits the result. A stale or refused decision can include a reason and link to the deal when the partner still has access.
+
 ## Reads that still need a replacement
 
 - The old live pipeline call review session. The app has Monday review.

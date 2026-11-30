@@ -10,7 +10,9 @@ before(async () => {
 	// Rewind the current database to the schema the historical publications describe.
 	await db.query(`
 		drop table next.claude_proposal;
-		drop function next.guard_claude_proposal(), next.lock_claude_proposal_grant(text, text, text);
+		drop function next.guard_claude_proposal(), next.lock_claude_proposal_grant(text, text, text),
+			next.lock_claude_decision_grant(uuid, uuid, text, text);
+		alter table next.next_step drop column completion_outcome;
 		do $$
 		declare
 			step_view text := regexp_replace(pg_get_viewdef('next_partner.next_step'),
@@ -31,6 +33,7 @@ before(async () => {
 			for each row when (new.owner_party_id is null) execute function next.next_step_default_owner();
 		alter table next.next_step drop column repeat_cadence, drop column repeat_anchor_on, drop column repeat_predecessor_id;
 		drop function next.set_next_step_repeat_anchor(), next.complete_next_step(uuid, timestamptz, text),
+			next.complete_next_step(uuid, timestamptz, text, text),
 			next.next_step_repeat_due(date, date, text);
 		drop table next.follow_up_dispatch;
 		drop policy doc_judgment_follow_up_queue on next.doc_judgment_job;

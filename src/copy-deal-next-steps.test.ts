@@ -892,8 +892,12 @@ test("the kind upgrade matches the fresh schema and backfills only eligible miss
 		(id, candidate_id, deal_id, owner_id, description, accepted_by, status, completed_at)
 		values ('${id(507)}', '${id(407)}', '${id(10)}', '${id(1)}', 'Example ended action', '${id(1)}', 'done', '2025-03-05')`);
 	const migration = await readSchema("add-deal-next-step-kinds.sql");
+	const completionMigration = await readSchema(
+		"add-deal-step-completion-outcome.sql",
+	);
 	for (let attempt = 0; attempt < 2; attempt++) {
 		await db.query(migration);
+		await db.query(completionMigration);
 		assert.deepEqual(await definitions(), fresh);
 	}
 	const script = fileURLToPath(

@@ -31,49 +31,55 @@ export function runNextSave(
 	save: NextSave,
 	change: NextChange,
 ): Promise<JsonObject> {
+	return nextTransaction(connectionString, "save", async (tx) => {
+		await stampNextSave(tx, save.stamp);
+		return saveNextChange(tx, save, change);
+	});
+}
+
+export async function saveNextChange(
+	tx: Transaction<DB>,
+	save: NextSave,
+	change: NextChange,
+): Promise<JsonObject> {
 	const key = idempotencyKey(save.args);
 	const { idempotency_key: _key, ...args } = save.args;
 	const request_hash = sortedHash({ verb: save.verb, stamp: save.stamp, args });
-	return nextTransaction(connectionString, "save", async (tx) => {
-		await stampNextSave(tx, save.stamp);
-		await sql`select pg_advisory_xact_lock(hashtextextended(${key}, 0))`.execute(
-			tx,
-		);
-		const prior = await tx
-			.selectFrom("save_receipt")
-			.select(["request_hash", "answer"])
-			.where("idempotency_key", "=", key)
-			.$narrowType<{ answer: JsonObject }>()
-			.executeTakeFirst();
-		if (prior) {
-			if (prior.request_hash !== request_hash)
-				throw new SaveRefusal(new Refusal(409, "key_reuse"));
-			return { replayed: true, ...prior.answer };
-		}
-		const answer = await change(tx, save.args);
-		const receipt = tx.insertInto("save_receipt").values({
-			idempotency_key: key,
-			verb: save.verb,
-			request_hash,
-			answer,
-			...((save.knowledgeItemId || save.partnerReceipt) && {
-				knowledge_item_id: save.knowledgeItemId ?? null,
-				knowledge_user_id: ACTING_USER,
-			}),
-		});
-		if (save.knowledgeItemId || save.partnerReceipt) {
-			const inserted = await receipt
-				.onConflict((conflict) =>
-					conflict.column("idempotency_key").doNothing(),
-				)
-				.executeTakeFirst();
-			if (!inserted.numInsertedOrUpdatedRows)
-				throw new SaveRefusal(new Refusal(409, "key_reuse"));
-		} else {
-			await receipt.execute();
-		}
-		return answer;
+	await sql`select pg_advisory_xact_lock(hashtextextended(${key}, 0))`.execute(
+		tx,
+	);
+	const prior = await tx
+		.selectFrom("save_receipt")
+		.select(["request_hash", "answer"])
+		.where("idempotency_key", "=", key)
+		.$narrowType<{ answer: JsonObject }>()
+		.executeTakeFirst();
+	if (prior) {
+		if (prior.request_hash !== request_hash)
+			throw new SaveRefusal(new Refusal(409, "key_reuse"));
+		return { replayed: true, ...prior.answer };
+	}
+	const answer = await change(tx, save.args);
+	const receipt = tx.insertInto("save_receipt").values({
+		idempotency_key: key,
+		verb: save.verb,
+		request_hash,
+		answer,
+		...((save.knowledgeItemId || save.partnerReceipt) && {
+			knowledge_item_id: save.knowledgeItemId ?? null,
+			knowledge_user_id: ACTING_USER,
+		}),
 	});
+	if (save.knowledgeItemId || save.partnerReceipt) {
+		const inserted = await receipt
+			.onConflict((conflict) => conflict.column("idempotency_key").doNothing())
+			.executeTakeFirst();
+		if (!inserted.numInsertedOrUpdatedRows)
+			throw new SaveRefusal(new Refusal(409, "key_reuse"));
+	} else {
+		await receipt.execute();
+	}
+	return answer;
 }
 
 export async function stampNextSave(tx: Transaction<DB>, stamp: Stamp) {

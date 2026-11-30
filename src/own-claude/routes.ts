@@ -10,6 +10,7 @@ import {
 import { hasWriteProof } from "../session.ts";
 import { isUuid } from "../uuid.ts";
 import { proposalTool } from "./actions.ts";
+import { decideProposal, decisionRequest } from "./decision.ts";
 import {
 	type Audience,
 	accessGrant,
@@ -144,6 +145,25 @@ claudeApp.get(
 		return review
 			? Response.json(review, { headers })
 			: Response.json({ error: "unavailable" }, { status: 404, headers });
+	}),
+);
+
+claudeApp.post(
+	"/api/engine/claude/decision",
+	requirePartnerSession,
+	requestLimit,
+	appRoute(["POST"], async (c, target) => {
+		const input = decisionRequest.safeParse(
+			await c.req.json().catch(() => undefined),
+		);
+		if (!input.success) return invalid();
+		const { body, status } = await decideProposal(input.data, {
+			target,
+			session: c.get("partnerSession"),
+			reader: c.env.DATABASE?.connectionString,
+			writer: c.env.DATABASE_WRITER?.connectionString,
+		});
+		return Response.json(body, { status, headers });
 	}),
 );
 
