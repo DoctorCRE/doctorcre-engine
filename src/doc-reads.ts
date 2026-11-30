@@ -1,4 +1,5 @@
 import { sql, type Transaction } from "kysely";
+import { z } from "zod";
 import { BusinessRefusal, readNextClient } from "./clients/read.ts";
 import type { JsonObject } from "./database.d.ts";
 import { selectNextDeals } from "./deals/next-board.ts";
@@ -12,8 +13,28 @@ import {
 	readSearchRecords,
 	searchableLead,
 } from "./search/records.ts";
+import { isUuid } from "./uuid.ts";
 
-type RecordKind = "deal" | "lead" | "client";
+const recordKind = z.enum(["deal", "lead", "client"]);
+type RecordKind = z.infer<typeof recordKind>;
+const comparisonPick = z.strictObject({
+	kind: recordKind,
+	id: z
+		.string()
+		.refine(isUuid)
+		.transform((id) => id.toLowerCase()),
+});
+export const comparisonContext = z
+	.strictObject({
+		kind: z.literal("comparison"),
+		records: z.tuple([comparisonPick, comparisonPick]),
+	})
+	.refine(
+		({ records: [first, second] }) =>
+			first.kind === second.kind && first.id !== second.id,
+	);
+export type ComparisonPicks = z.infer<typeof comparisonContext>["records"];
+
 export type Source<Kind extends RecordKind | "email" = RecordKind> = {
 	ref: { kind: Kind; id: string };
 	label: string;
@@ -46,26 +67,26 @@ const match = (
 	city,
 });
 
-export async function readDocSkillRecord(
+export async function readDocRecordPick(
 	db: Transaction<DB>,
-	{ kind, id }: { kind: "deal" | "lead"; id: string },
-): Promise<Source<"deal" | "lead"> | null> {
-	const {
-		rows: [record],
-	} = await (kind === "deal"
-		? sql<{
-				name: string;
-				key: string;
-			}>`select name, id::text as key from deal where id = ${id}`
-		: sql<{ name: string; key: string }>`select p.name, coalesce((
+	{ kind, id }: { kind: RecordKind; id: string },
+): Promise<Source | null> {
+	const queries = {
+		deal: sql`select name, id::text as key from deal where id = ${id}`,
+		client: sql`select p.name, p.id::text as key
+			from party p join client c on c.party_id = p.id where p.id = ${id}`,
+		lead: sql`select p.name, coalesce((
 			select min(value) from outside_id where party_id = p.id and source = 'old_system_lead'
 		), p.id::text) as key
 		from party p join party_role r on r.party_id = p.id
-		where p.id = ${id} and ${searchableLead}`
-	).execute(db);
+		where p.id = ${id} and ${searchableLead}`,
+	};
+	const {
+		rows: [record],
+	} = await sql<{ name: string; key: string }>`${queries[kind]}`.execute(db);
 	if (!record) return null;
 	const { ref, label, href } = match(kind, id, record.name, record.key);
-	return { ref: { ...ref, kind }, label, href };
+	return { ref, label, href };
 }
 
 export async function findDocRecords(

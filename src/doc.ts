@@ -33,7 +33,11 @@ import {
 import type { DocProvider } from "./doc-models.ts";
 import { proposeDocPreference } from "./doc-preferences.ts";
 import { expireDocTurns } from "./doc-queue.ts";
-import { findDocRecords, readDocSkillRecord } from "./doc-reads.ts";
+import {
+	comparisonContext,
+	findDocRecords,
+	readDocRecordPick,
+} from "./doc-reads.ts";
 import { failureKind } from "./failure.ts";
 import { nextTransaction } from "./next-connection.ts";
 import type { DB } from "./next-database.d.ts";
@@ -84,6 +88,7 @@ const askContext = z.union([
 		proposal_id: contextId,
 	}),
 	draftReference.extend({ id: contextId }),
+	comparisonContext,
 	recordContext,
 ]);
 
@@ -364,6 +369,11 @@ async function reserve(
 
 	if (latest?.state === "working" || latest?.state === "queued")
 		reject(409, "turn_in_progress");
+	if (args.context?.kind === "comparison") {
+		for (const pick of args.context.records) {
+			if (!(await readDocRecordPick(tx, pick))) reject(404, "not_found");
+		}
+	}
 	const requested = draftReference.safeParse(args.context).data;
 	const previous = draftContext.safeParse(latest?.context).data;
 	const ref = requested ?? previous;
@@ -504,7 +514,7 @@ async function skillSession(c: Context<DocEnv>, start: boolean) {
 	}
 	return c.json(
 		await transact(c, async (tx) => {
-			const record = await readDocSkillRecord(tx, context);
+			const record = await readDocRecordPick(tx, context);
 			if (!record) return reject(404, "not_found");
 			const status = launch
 				? await launchSkill(tx, context, launch)

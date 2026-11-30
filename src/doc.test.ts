@@ -1561,6 +1561,66 @@ test("bounds questions and pages stable ties by conversation ID", async () => {
 	assert.equal(conversation.title, "📋".repeat(80));
 });
 
+test("Doc comparison queues two exact same-kind picks and preserves old single picks", async () => {
+	const send = client();
+	const credential = await issue(owner);
+	const first = await sharedDeal("Example Birch Clinic");
+	await db.query(`begin; set local engine.job = 'old_system';
+		insert into phase (slug, label) values ('closed', 'Closed') on conflict do nothing;
+		insert into deal_phase_change (deal_id, happened_at, phase)
+			values ('${first.ref.id}', '2026-01-01', 'closed');
+		commit;`);
+	const second = await sharedDeal("Example Birch Clinic");
+	const legacy = await send("/turns", 202, {
+		...question,
+		idempotency_key: randomUUID(),
+		context: first.ref,
+	});
+	const oldClaim = await claim(credential);
+	assert.deepEqual(oldClaim.turn.context, first.ref);
+	assert.equal(
+		(
+			await complete(credential, {
+				kind: "failed",
+				claim_id: oldClaim.claim_id,
+			})
+		).status,
+		204,
+	);
+	const ask = {
+		idempotency_key: randomUUID(),
+		conversation_id: legacy.conversation_id,
+		question: "Compare these in one section per deal just this time.",
+	};
+	for (const records of [
+		[first.ref, { ...first.ref, id: first.ref.id.toUpperCase() }],
+		[first.ref, { ...second.ref, kind: "lead" }],
+	]) {
+		await send("/turns", 400, {
+			...ask,
+			context: { kind: "comparison", records },
+		});
+	}
+	await send("/turns", 404, {
+		...ask,
+		context: {
+			kind: "comparison",
+			records: [first.ref, { kind: "deal", id: randomUUID() }],
+		},
+	});
+	const context = { kind: "comparison", records: [first.ref, second.ref] };
+	const reserved = await send("/turns", 202, { ...ask, context });
+	assert.deepEqual(reserved.turn.context, context);
+	const current = await claim(credential);
+	assert.deepEqual(current.turn.context, context);
+	assert.equal(current.turn.question, ask.question);
+	const chat = await send(`/conversations/${legacy.conversation_id}`, 200);
+	assert.deepEqual(
+		chat.turns.map((turn) => turn.context),
+		[first.ref, context],
+	);
+});
+
 test("lists chats by their newest message and marks busy or waiting chats", async () => {
 	const [working, waiting, idle] = [randomUUID(), randomUUID(), randomUUID()];
 	const proposal = {

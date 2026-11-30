@@ -135,15 +135,15 @@ const issue = (user: string) =>
 		issueDocLink(tx, user),
 	);
 
-async function claim(user: string) {
+async function claim(user: string, context: object | null = null) {
 	const id = randomUUID();
 	await db.query(
 		`with chat as (insert into doc_conversation (owner_user_id) values ($1) returning id)
 		insert into doc_turn (conversation_id, owner_user_id, position, idempotency_key, request_hash,
-			question, state, claim_id, claim_until, claim_state)
-		select id, $1, 1, gen_random_uuid(), 'example', 'Sample', 'working', $2,
+			question, context, state, claim_id, claim_until, claim_state)
+		select id, $1, 1, gen_random_uuid(), 'example', 'Sample', $3, 'working', $2,
 			clock_timestamp() + interval '60 seconds', '{"reads":0,"sources":{}}' from chat`,
-		[user, id],
+		[user, id, context],
 	);
 	return id;
 }
@@ -905,6 +905,84 @@ test("Doc finds a lead by the copied ID from its link in a new claim", async () 
 		kind: "lead",
 	});
 	assert.deepEqual(next, first);
+});
+
+test("Doc comparison rereads both exact picks and validates both source links", async () => {
+	const { credential } = await issue(owner);
+	const records = [deal, sameNameDeal].map((id) => ({ kind: "deal", id }));
+	const id = await claim(owner, { kind: "comparison", records });
+	const request = send(credential, id);
+	const keys = records.map(({ id }) => `deal:${id}`);
+	assert.equal(
+		(await tool(request, "read", { source: keys[0] })).phase,
+		"pending",
+	);
+	assert.equal(
+		await tool(request, "read", { source: `deal:${dealWithoutRoles}` }),
+		null,
+	);
+	assert.equal(
+		(await tool(request, "read", { source: keys[1] })).phase,
+		"closed",
+	);
+	const answer = {
+		kind: "answer",
+		text: "One is pending and one is closed.",
+		sources: keys,
+	};
+	await tool(
+		request,
+		"validate_answer",
+		{ ...answer, sources: keys.slice(0, 1) },
+		true,
+	);
+	const validated = await tool(request, "validate_answer", answer);
+	assert.deepEqual(
+		validated.sources,
+		records.map((ref) => ({
+			ref,
+			label: "Example Cedar Lease",
+			href: `/deals?deal=${ref.id}`,
+		})),
+	);
+	const turn = await saveAnswer(credential, id, answer);
+	const {
+		rows: [saved],
+	} = await db.query("select answer from doc_turn where id = $1", [turn]);
+	assert.deepEqual(saved?.answer, validated);
+});
+
+test("Doc comparison asks for a replacement when a picked lead is no longer visible", async () => {
+	const dropped = randomUUID();
+	await db.query(`begin; set local engine.job = 'old_system';
+		insert into party (id, kind, name, how_found) values ('${dropped}', 'person', 'Example Fern', 'referral');
+		insert into party_role (party_id, role, stage) values ('${dropped}', 'lead', 'qualified');
+		commit;`);
+	const { credential } = await issue(owner);
+	const records = [lead, dropped].map((id) => ({ kind: "lead", id }));
+	const id = await claim(owner, { kind: "comparison", records });
+	const request = send(credential, id);
+	await db.query(`begin; set local engine.job = 'old_system';
+		delete from party_role where party_id = '${dropped}' and role = 'lead';
+		commit;`);
+	assert.equal(
+		await tool(request, "read", { source: `lead:${dropped}` }),
+		null,
+	);
+	const answer = {
+		kind: "answer",
+		text: "These leads are a match.",
+		sources: [],
+	};
+	const validated = await tool(request, "validate_answer", answer);
+	assert.equal(validated.kind, "clarification");
+	assert.match(validated.text, /pick a replacement/i);
+	assert.deepEqual(validated.sources, []);
+	const turn = await saveAnswer(credential, id, answer);
+	const {
+		rows: [saved],
+	} = await db.query("select answer from doc_turn where id = $1", [turn]);
+	assert.deepEqual(saved?.answer, validated);
 });
 
 test("Doc limits concurrent reads as a group and asks which lead when names collide", async () => {

@@ -22,10 +22,12 @@ import {
 	readDocMailPriorities,
 } from "./doc-mail.ts";
 import {
+	type ComparisonPicks,
 	type DocMatch,
 	describeDocMatches,
 	findDocRecords,
 	readDocRecord,
+	readDocRecordPick,
 	type Source,
 } from "./doc-reads.ts";
 import { docDueOn, docText as text } from "./doc-record-save.ts";
@@ -74,6 +76,8 @@ export type DocClaimState = {
 	reply_email?: string;
 	filing?: true;
 	exact_mail?: Record<string, { deal_id: string | null }>;
+	comparison?: ComparisonPicks;
+	comparison_unavailable?: true;
 };
 type ClaimRead = {
 	readConnection: string;
@@ -185,6 +189,13 @@ function propose(payload: unknown, state: DocClaimState) {
 
 export function validateDocAnswer(payload: unknown, state: DocClaimState) {
 	if (state.failed) throw new Error("A Doc read failed");
+	if (state.comparison_unavailable)
+		return {
+			kind: "clarification",
+			text: "A picked record is unavailable. Pick a replacement to compare.",
+			sources: [],
+			proposal: null,
+		};
 	if (state.choices)
 		return {
 			kind: "clarification",
@@ -212,6 +223,14 @@ export function validateDocAnswer(payload: unknown, state: DocClaimState) {
 	)
 		throw new Error("Doc record answer has no sources");
 	const unique = [...new Set(cited)];
+	if (
+		kind === "answer" &&
+		state.comparison?.some(
+			({ kind, id }) =>
+				!unique.some(({ ref }) => ref.kind === kind && ref.id === id),
+		)
+	)
+		throw new Error("A comparison needs both picked sources");
 	return {
 		kind,
 		text,
@@ -326,7 +345,7 @@ export function registerDocTools(
 		"read",
 		{
 			description:
-				"Read a source returned by find or the bound reply_draft:<id> from turn context.",
+				"Read a source returned by find, an exact comparison pick, or the bound reply_draft:<id> from turn context.",
 			inputSchema: z.strictObject({ source }),
 		},
 		({ source }) =>
@@ -349,7 +368,12 @@ export function registerDocTools(
 						email: row.email,
 					};
 				}
-				const record = sourceFor(state, source);
+				const pick = state.comparison?.find(
+					({ kind, id }) => source === `${kind}:${id}`,
+				);
+				const record = pick
+					? await readDocRecordPick(db, pick)
+					: sourceFor(state, source);
 				if (
 					record &&
 					(isKnowledgeEvidence(record) ||
@@ -361,7 +385,12 @@ export function registerDocTools(
 					record && !("version" in record)
 						? await readDocRecord(db, record, partner)
 						: null;
-				if (!facts) delete state.sources[source];
+				if (!facts) {
+					delete state.sources[source];
+					if (pick) state.comparison_unavailable = true;
+				} else if (pick && record) {
+					remember(record);
+				}
 				return facts;
 			}),
 	);
