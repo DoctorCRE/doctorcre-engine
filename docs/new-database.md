@@ -2034,7 +2034,7 @@ The Vendors directory (`GET /api/engine/vendors`) and drawer (`GET /api/engine/v
 
 The list and drawer show live vendors and their current relationship partner. Copied vendors open by their old UUID, their party UUID or their copied `V-*` ref. The drawer returns the requested UUID as `id` for UUID lookups and the party UUID for ref lookups, and always answers `party_id`, the party UUID the party and vendor saves take. Intro notes show the copied intro text. Other notes appear in Conversations.
 
-Track record counts come from `vendor_track_record`. A deal counts even when its work date is unknown. The first and last work dates use participation saved through the new system. A dated introduction that led to a deal can also set the Last deal date. The old coverage verification timestamp, manual override and rating edit version return null.
+The directory and drawer calculate track record counts per vendor. Worked deals are distinct deals with a vendor role, even when the work date is unknown. Closed and dead counts use each worked deal’s latest phase. Referred deals are distinct deals from confirmed introductions made by the vendor. The first and last work dates use participation saved through the new system. A dated introduction that led to a deal can also set the Last deal date. The old coverage verification timestamp, manual override and rating edit version return null.
 
 **Later.** The copy leaves vendor work dates unknown. Preserving them needs a design decision about a nullable participation date or a field for its source.
 
