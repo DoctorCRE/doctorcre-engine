@@ -973,6 +973,39 @@ test("a street and city qualify a notice and reuse email already stored by Messa
 	);
 });
 
+test("lead intake accepts formatted phones and city-only CRE inquiries with email", async () => {
+	const formattedPhone = notice(
+		"formatted-phone",
+		{ email: undefined, phone: "(512) 555-0199" },
+		"Call Dr. Sample at (512) 555-0199 about dental space.",
+	);
+	const phoneResult = await intake({
+		...formattedPhone,
+		evidence: formattedPhone.email.body,
+	});
+	assert.equal(phoneResult.status, 201);
+
+	const cityOnly = notice(
+		"city-only-cre",
+		{
+			email: "city-only-cre@example.test",
+			city: "Austin",
+			street_address: undefined,
+		},
+		"Looking for 3,000 SF dental space in Austin. Reach me at city-only-cre@example.test",
+	);
+	const cityResult = await intake({
+		...cityOnly,
+		evidence: cityOnly.email.body,
+	});
+	assert.equal(cityResult.status, 201);
+	await assertRows(
+		1,
+		`select from party p join lead_email_source s on s.party_id = p.id where s.activity_id = $1 and p.city = 'Austin'`,
+		cityResult.body.activity_id,
+	);
+});
+
 test("ineligible email leaves evidence only", async (t) => {
 	const { rowCount: proposals } = await db.query("select from proposal");
 	const internal = notice("internal");

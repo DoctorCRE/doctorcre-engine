@@ -628,6 +628,24 @@ test("a later success can supersede a cancelled deploy", () => {
 	assert.equal(result.status, 0, result.stdout + result.stderr);
 });
 
+test("Foreman production check skips wrangler.jsonc fetches when compare files omit it", () => {
+	const result = production([
+		{ path: list, body: deploys(run(target, 1, "failure")) },
+		successfulDeploys(deploys(run(earlier, 1, "success"))),
+		{
+			path: baselineComparison,
+			body: {
+				status: "ahead",
+				ahead_by: 1,
+				commits: [{ sha: target }],
+				files: [{ filename: "src/worker.ts" }],
+			},
+		},
+	]);
+	assert.equal(result.status, 1, result.stdout + result.stderr);
+	assert.doesNotMatch(result.stdout + result.stderr, forwardOnly);
+});
+
 for (const signal of ["SIGTERM", "SIGINT"] as const) {
 	test(`a Foreman mutation restores the source on ${signal}`, async (t) => {
 		const cwd = await mkdtemp(join(tmpdir(), "engine-foreman-"));

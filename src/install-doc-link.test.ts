@@ -616,9 +616,9 @@ describe("Doc Link setup", { concurrency: 3 }, () => {
 
 	for (const { name, options, message, expectedCommands } of [
 		{
-			name: "with a different CLI version",
-			options: { version: "codex-cli 0.173.0" },
-			message: /Codex CLI 0\.172\.0/,
+			name: "with an older CLI version",
+			options: { version: "codex-cli 0.171.0" },
+			message: /Codex CLI 0\.172\.0 or newer/,
 			expectedCommands: "codex --version\n",
 		},
 		{

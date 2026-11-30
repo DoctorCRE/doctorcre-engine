@@ -88,6 +88,56 @@ function quotesFact(evidence: string, fact: string) {
 	);
 }
 
+function normalizePhone(
+	phone: string,
+): { e164: string; digits: string } | undefined {
+	const trimmed = phone.trim();
+	const rawDigits = trimmed.replace(/\D/g, "");
+	if (rawDigits.length < 7 || rawDigits.length > 15) return undefined;
+	if (trimmed.startsWith("+")) {
+		const digits = rawDigits.replace(/^1(?=\d{10}$)/, "");
+		return { e164: `+${rawDigits}`, digits };
+	}
+	if (rawDigits.length === 10)
+		return { e164: `+1${rawDigits}`, digits: rawDigits };
+	if (rawDigits.length === 11 && rawDigits.startsWith("1"))
+		return { e164: `+${rawDigits}`, digits: rawDigits.slice(1) };
+	return { e164: `+${rawDigits}`, digits: rawDigits };
+}
+
+function bodyHasPhone(body: string, digits: string): boolean {
+	const word = /\w/;
+	for (let start = 0; start < body.length; start++) {
+		if (body[start] !== digits[0]) continue;
+		if (start > 0 && word.test(body[start - 1] ?? "")) continue;
+		let di = 0;
+		let i = start;
+		while (i < body.length && di < digits.length) {
+			const ch = body[i] ?? "";
+			if (ch === digits[di]) {
+				di++;
+				i++;
+			} else if (
+				ch === " " ||
+				ch === "(" ||
+				ch === ")" ||
+				ch === "." ||
+				ch === "-"
+			) {
+				i++;
+			} else {
+				break;
+			}
+		}
+		if (
+			di === digits.length &&
+			(i === body.length || !word.test(body[i] ?? ""))
+		)
+			return true;
+	}
+	return false;
+}
+
 function identified(
 	{ kind, evidence, prospect }: IntakeFacts,
 	source: Pick<Intake["email"], "sender" | "sender_name" | "body">,
@@ -111,29 +161,29 @@ function identified(
 		const tokens = body.match(/[\p{L}\p{M}\p{N}.!#$%&'*+/=?^_`{|}~@-]+/gu);
 		if (!tokens?.some((token) => token.replace(/\.+$/, "") === email)) return;
 	}
-	const digits = phone?.replace(/^\+1(?=\d{10}$)|^\+/, "");
-	if (
-		digits &&
-		(!/^\d+$/.test(digits) ||
-			!new RegExp(`\\b${[...digits].join("[ ().-]*")}\\b`).test(body))
-	)
-		return;
-	if (
-		(street_address || city) &&
-		!(
-			street_address &&
-			city &&
-			quotesFact(evidence, street_address) &&
-			quotesFact(evidence, city)
+	let normalizedPhone: string | undefined;
+	if (phone !== undefined) {
+		const parsed = normalizePhone(phone);
+		if (!parsed || !bodyHasPhone(body, parsed.digits)) return;
+		normalizedPhone = parsed.e164;
+	}
+	if (street_address) {
+		if (
+			!city ||
+			!quotesFact(evidence, street_address) ||
+			!quotesFact(evidence, city)
 		)
-	)
+			return;
+	} else if (city && !quotesFact(evidence, city)) {
 		return;
-	if (!email && !phone && !street_address) return;
+	}
+	if (!email && !normalizedPhone && !street_address) return;
 	return {
 		...prospect,
 		kind: prospect.kind,
 		name,
 		email,
+		...(normalizedPhone ? { phone: normalizedPhone } : {}),
 		street_address: street_address?.trim(),
 		city: city?.trim(),
 		evidence,

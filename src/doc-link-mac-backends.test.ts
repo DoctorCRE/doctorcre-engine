@@ -10,6 +10,10 @@ import { join } from "node:path";
 import { afterEach, beforeEach, mock, test } from "node:test";
 import { z } from "zod";
 import { readDocLinkConfig, runDocLink } from "../scripts/doc-link.ts";
+import {
+	codexReset,
+	isCodexCatalogValid,
+} from "../scripts/doc-link-backends.ts";
 import { docCatalogReport } from "./doc-models.ts";
 import {
 	answered,
@@ -445,3 +449,49 @@ for (const backend of ["claude", "codex"] as const) {
 		});
 	});
 }
+
+test("codexReset rolls past-midnight same-day reset times to the next UTC day", () => {
+	const now = Date.UTC(2026, 10, 29, 23, 45, 0);
+	const reset = codexReset(
+		"You've hit your usage limit. Please try again at 12:30 AM.",
+		now,
+	);
+	assert.equal(reset, Date.UTC(2026, 10, 30, 0, 30, 0) / 1_000);
+});
+
+test("isCodexCatalogValid accepts isolated multi-model catalogs and rejects shell-enabled models", async () => {
+	await using directory = await mkdtempDisposable(
+		join(process.cwd(), ".scratch."),
+	);
+	const valid = join(directory.path, "valid.json");
+	await writeFile(
+		valid,
+		JSON.stringify({
+			models: [
+				{
+					slug: "gpt-6.2-sol",
+					shell_type: "disabled",
+					apply_patch_tool_type: null,
+					experimental_supported_tools: [],
+				},
+			],
+		}),
+	);
+	assert.equal(await isCodexCatalogValid(valid), true);
+
+	const unsafe = join(directory.path, "unsafe.json");
+	await writeFile(
+		unsafe,
+		JSON.stringify({
+			models: [
+				{
+					slug: "gpt-6.2-sol",
+					shell_type: "bash",
+					apply_patch_tool_type: null,
+					experimental_supported_tools: [],
+				},
+			],
+		}),
+	);
+	assert.equal(await isCodexCatalogValid(unsafe), false);
+});

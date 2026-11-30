@@ -311,7 +311,7 @@ const variant = basename(process.argv[1] ?? "");
 
 if (import.meta.main && command === "--version") {
 	console.log(
-		variant === "unsupported" ? "codex-cli 9.0.0" : "codex-cli 0.172.0",
+		variant === "unsupported" ? "codex-cli 0.171.0" : "codex-cli 0.172.0",
 	);
 } else if (import.meta.main && command === "login") {
 	assert.equal(args[0], "status");

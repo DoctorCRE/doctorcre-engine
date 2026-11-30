@@ -229,7 +229,7 @@ partnerApi.route("/api/engine", knowledgeDrafts);
 partnerApi.route("/api/engine", marketKnowledge);
 
 const docLinkBodyLimit = bodyLimit({
-	maxSize: 64 * 1024,
+	maxSize: 512 * 1024,
 	onError: (c) => c.body(null, 413, { "Cache-Control": "no-store" }),
 });
 app.post("/api/engine/doc/link/claim", docLinkBodyLimit, claimDocLink);
