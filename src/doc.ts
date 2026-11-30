@@ -247,6 +247,12 @@ async function parseAsk(
 	if (context === undefined) return request;
 	const parsed = askContext.safeParse(context);
 	if (!parsed.success) return reject(400, "invalid_field_value", ["context"]);
+	if (
+		"email_revision" in parsed.data &&
+		isArguments(context) &&
+		Object.keys(context).some((field) => !Object.hasOwn(parsed.data, field))
+	)
+		return reject(400, "invalid_field_value", ["context"]);
 	return { ...request, args: { ...args, context: parsed.data } };
 }
 
@@ -705,7 +711,6 @@ async function reserve(
 		: { rows: [latest] };
 	const previousTurn = fork?.anchor ?? previousAsk;
 	const previous = draftContext.safeParse(previousTurn?.context).data;
-	const ref = requested ?? previous;
 	const previousRevision = docEmailContext.safeParse(
 		previousTurn?.context,
 	).data;
@@ -740,6 +745,7 @@ async function reserve(
 		skill: skill.skill,
 	};
 	let context = args.context ?? inheritedSkill ?? null;
+	const ref = requested ?? (planRevision ? undefined : previous);
 	if (ref) {
 		if (
 			previousTurn &&

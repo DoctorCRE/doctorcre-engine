@@ -3194,7 +3194,7 @@ async function exampleSavePlan() {
 	return { proposal, client, person };
 }
 
-test("Doc opens an editable requirement draft from an approved save plan", async () => {
+test("Doc opens and revises an approved plan's requirement draft in a reply-linked chat", async () => {
 	const { proposal: setup, client: company, person } = await exampleSavePlan();
 	const draftLine = {
 		line_id: "requirement",
@@ -3208,9 +3208,11 @@ test("Doc opens an editable requirement draft from an approved save plan", async
 	};
 	const proposal = { ...setup, lines: [...setup.lines, draftLine] };
 	const send = client();
+	const replyId = await storeJobDraft(await replyEmail());
 	const ask = await send("/turns", 202, {
 		idempotency_key: randomUUID(),
 		question: "Set up the example deal and its LOI dates.",
+		context: { kind: "reply_draft", id: replyId, version: 1 },
 	});
 	const credential = await issue(owner);
 	const { claim_id } = await claim(credential);
@@ -3413,7 +3415,23 @@ test("Doc opens an editable requirement draft from an approved save plan", async
 		...revise,
 		context: { ...revise.context, id: decoy.ref.id },
 	});
-	await send("/turns", 202, revise);
+	await client("dell")("/turns", 404, revise);
+	const stale = await send("/turns", 409, {
+		...revise,
+		context: {
+			...revise.context,
+			email_revision: { ...revise.context.email_revision, version: 1 },
+		},
+	});
+	assert.equal(stale.error, "version_conflict");
+	const queued = await send("/turns", 202, revise);
+	assert.equal(queued.conversation_id, ask.conversation_id);
+	assert.deepEqual(queued.turn.context, revise.context);
+	await send("/turns", 400, {
+		...revise,
+		idempotency_key: randomUUID(),
+		context: { ...revise.context, version: 1 },
+	});
 	const revision = await claim(credential);
 	assert.partialDeepStrictEqual(revision.turn.context, {
 		email_revision: { ...docEmailValues, subject: saved.subject },
