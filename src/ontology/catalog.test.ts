@@ -7,8 +7,10 @@ import { copyTest, readSchema } from "../test-copy.ts";
 const { db, setup, cleanup } = copyTest();
 before(async () => {
 	await setup();
-	// These publication fixtures precede party counties, the knowledge store and the practice type list.
+	// Recreate the schema these historical publications were reviewed against.
 	await db.query(`
+		alter table next.tour_plan drop column planned_start_time;
+		alter table next.tour_stop drop column planned_start_time;
 		drop trigger clear_party_county_on_city_change on next.party;
 		drop function next.clear_party_county_on_city_change();
 		alter table next.party drop column county_fips;
