@@ -1,6 +1,9 @@
 import assert from "node:assert/strict";
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
+import { readFile } from "node:fs/promises";
 import { after, before, test } from "node:test";
+import { URL } from "node:url";
+import { sql } from "kysely";
 import { readNextDealDetail } from "./deals/next-detail.ts";
 import { docLinkOwnerTransaction, issueDocLink } from "./doc-link.ts";
 import { readDocFiling } from "./doc-mail.ts";
@@ -284,6 +287,86 @@ test("the engine speaks MCP only to the link credential and its current private 
 	const current = await claim(owner);
 	await issue(owner);
 	assert.equal((await send(credential, current)("tools/list")).status, 401);
+});
+
+test("Doc-file input stays bound to the current owner and attachment claim", async () => {
+	const {
+		rows: [storage],
+	} = await db.query<{ installed: boolean }>(
+		"select to_regclass('next.doc_turn_attachment') is not null as installed",
+	);
+	if (!storage?.installed)
+		await db.query(await readSchema("add-doc-attachments.sql"));
+	const active = await claim(owner);
+	const wrongTurn = await claim(owner);
+	const foreign = await claim(other);
+	const fixtures = [
+		{ id: randomUUID(), kind: "pdf", name: "doc-question.pdf" },
+		{ id: randomUUID(), kind: "photo", name: "doc-question.png" },
+	];
+	const insert = (id: string, kind: string, user: string) =>
+		db.query(
+			`insert into doc_turn_attachment (id, turn_id, owner_user_id, kind, expires_at)
+			select $1, id, $3, $2, clock_timestamp() + interval '1 minute' from doc_turn
+			where claim_id = $4`,
+			[id, kind, user, active],
+		);
+	for (const { id, kind } of fixtures) await insert(id, kind, owner);
+	await assert.rejects(insert(randomUUID(), "pdf", other), {
+		code: "23503",
+		constraint: "doc_turn_attachment_turn",
+	});
+	await assert.rejects(insert(randomUUID(), "script", owner), {
+		code: "23514",
+	});
+
+	const visible = (user: string, id?: string) =>
+		docLinkOwnerTransaction(connectionString, user, async (tx) => {
+			if (id)
+				await sql`select set_config('engine.doc_attachment_claim', ${id}, true)`.execute(
+					tx,
+				);
+			const { rows } = await sql<{ id: string; kind: string }>`
+				select id, kind from doc_turn_attachment where id in (${sql.join(fixtures.map(({ id }) => id))})
+				order by kind
+			`.execute(tx);
+			return rows;
+		});
+	assert.deepEqual(
+		await visible(owner, active),
+		fixtures.map(({ id, kind }) => ({ id, kind })),
+	);
+	assert.deepEqual(await visible(other, active), []);
+	assert.deepEqual(await visible(other, foreign), []);
+	assert.deepEqual(await visible(owner, wrongTurn), []);
+	assert.deepEqual(await visible(owner), []);
+
+	const [pdf, photo] = await Promise.all(
+		fixtures.map(({ name }) =>
+			readFile(new URL(`./fixtures/${name}`, import.meta.url)),
+		),
+	);
+	assert.ok(pdf && photo);
+	assert.ok(pdf.includes(Buffer.from("The sample suite has a blue door.")));
+	assert.equal(
+		createHash("sha256").update(photo).digest("hex"),
+		"d6999907ed880fe1400d3602b1843382fde5aaee0dffd94a338290b9a48180e0",
+	);
+
+	await db.query(
+		"update doc_turn_attachment set expires_at = '-infinity' where kind = 'pdf'",
+	);
+	assert.deepEqual(
+		await visible(owner, active),
+		fixtures
+			.filter(({ kind }) => kind === "photo")
+			.map(({ id, kind }) => ({ id, kind })),
+	);
+	await db.query(
+		"update doc_turn set claim_until = clock_timestamp() + interval '5 seconds' where claim_id = $1",
+		[active],
+	);
+	assert.deepEqual(await visible(owner, active), []);
 });
 
 test("Doc readiness connects over MCP without exposing any tools or claim", async () => {
