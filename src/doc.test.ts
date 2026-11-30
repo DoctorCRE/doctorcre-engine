@@ -3194,9 +3194,21 @@ async function exampleSavePlan() {
 	return { proposal, client, person };
 }
 
-test("Doc accepts a claimed save plan with exact sources and earlier results", async () => {
-	const { proposal, client: company, person } = await exampleSavePlan();
-	const ask = await client()("/turns", 202, {
+test("Doc opens an editable requirement draft from an approved save plan", async () => {
+	const { proposal: setup, client: company, person } = await exampleSavePlan();
+	const draftLine = {
+		line_id: "requirement",
+		kind: "requirement_email",
+		target: { line_id: "deal" },
+		fields: {
+			recipients: ["initial@example.test"],
+			subject: "Initial subject",
+			body: "Initial body",
+		},
+	};
+	const proposal = { ...setup, lines: [...setup.lines, draftLine] };
+	const send = client();
+	const ask = await send("/turns", 202, {
 		idempotency_key: randomUUID(),
 		question: "Set up the example deal and its LOI dates.",
 	});
@@ -3248,6 +3260,15 @@ test("Doc accepts a claimed save plan with exact sources and earlier results", a
 		).status,
 		422,
 	);
+	assert.equal(
+		(
+			await finish({
+				...proposal,
+				lines: [...proposal.lines, { ...draftLine, line_id: "second-mail" }],
+			})
+		).status,
+		422,
+	);
 	const tool = await mac.request(
 		"/mcp",
 		{
@@ -3278,12 +3299,183 @@ test("Doc accepts a claimed save plan with exact sources and earlier results", a
 		{ DATABASE_WRITER: { connectionString }, DATABASE: { connectionString } },
 	);
 	assert.equal(tool.status, 200);
-	const { result } = await tool.json<{
-		result: { content: { text: string }[] };
+	const { result: toolResult } = await tool.json<{
+		result: { isError?: boolean; content: { text: string }[] };
 	}>();
-	const offered = JSON.parse(result.content[0]?.text ?? "null");
+	assert.ok(
+		!toolResult.isError,
+		toolResult.content[0]?.text ?? "Expected a save plan",
+	);
+	const offered = JSON.parse(toolResult.content[0]?.text ?? "null");
 	assert.deepEqual(offered, proposal);
 	assert.equal((await finish(offered)).status, 204);
+	const preview = await send(sharePreview(ask.conversation_id), 200, {
+		recipient_user_id: other,
+	});
+	assert.deepEqual(preview.turns, []);
+	assert.equal(preview.withheld_turn_count, 1);
+	const draftPath = `/email-drafts/${ask.turn.id}` as const;
+	await send(draftPath, 404);
+	const approvalPath = `/turns/${ask.turn.id}/confirmation` as const;
+	const approval = {
+		idempotency_key: randomUUID(),
+		edits: {
+			lines: [
+				{ line_id: draftLine.line_id, edits: docEmailValues },
+				{ line_id: "expiry" },
+				{ line_id: "contact" },
+				{ line_id: "deal" },
+			],
+		},
+	};
+	await send(approvalPath, 400, {
+		...approval,
+		edits: {
+			lines: [
+				{ line_id: draftLine.line_id, edits: { target: draftLine.target } },
+			],
+		},
+	});
+	const { result } = await send(approvalPath, 200, approval);
+	const lines = (result as PlanReceipt).lines;
+	assert.deepEqual(
+		lines.map(({ status }) => status),
+		["applied", "applied", "applied", "skipped", "skipped", "applied"],
+	);
+	const dealId = lines[0]?.result?.id;
+	assert.ok(dealId);
+	assert.equal(lines[1]?.result?.deal_id, dealId);
+	assert.equal(lines[2]?.result?.deal_id, dealId);
+	assert.deepEqual(lines.at(-1)?.result, {
+		kind: "requirement_email",
+		id: ask.turn.id,
+		deal_id: dealId,
+		href: `/api/engine/doc${draftPath}`,
+	});
+	assert.equal(lines.at(-1)?.undo, undefined);
+	const card = await send(draftPath, 200);
+	assert.partialDeepStrictEqual(card, {
+		id: ask.turn.id,
+		conversation_id: ask.conversation_id,
+		target_kind: "deal",
+		target_id: dealId,
+		mailbox_user_id: owner,
+		approved: false,
+		version: 1,
+		...docEmailValues,
+		copies: [],
+	});
+	assert.deepEqual(
+		(await docEmailJob("/doc-email-releases", 200)).releases,
+		[],
+	);
+	assert.deepEqual(await send(approvalPath, 200, approval), {
+		result,
+		replayed: true,
+	});
+	assert.deepEqual(
+		(await docEmailJob("/doc-email-releases", 200)).releases,
+		[],
+	);
+	const chat = await send(`/conversations/${ask.conversation_id}`, 200);
+	assert.deepEqual(chat.turns[0]?.email_draft, card);
+	assert.deepEqual(chat.turns[0]?.confirmation, result);
+	const saved = docEmailCard.parse(
+		await send(`${draftPath}/edit`, 200, {
+			idempotency_key: randomUUID(),
+			version: 1,
+			subject: "Final subject",
+		}),
+	);
+	assert.equal(saved.version, 2);
+	assert.equal(saved.subject, "Final subject");
+	assert.deepEqual(
+		(await docEmailJob("/doc-email-releases", 200)).releases,
+		[],
+	);
+	const revise = {
+		idempotency_key: randomUUID(),
+		conversation_id: ask.conversation_id,
+		question: "Change only the draft subject.",
+		context: {
+			kind: "deal",
+			skill: "requirement_email",
+			id: dealId,
+			email_revision: {
+				draft_id: ask.turn.id,
+				version: saved.version,
+				fields: ["subject"],
+			},
+		},
+	};
+	const decoy = await sharedDeal();
+	await send("/turns", 404, {
+		...revise,
+		context: { ...revise.context, id: decoy.ref.id },
+	});
+	await send("/turns", 202, revise);
+	const revision = await claim(credential);
+	assert.partialDeepStrictEqual(revision.turn.context, {
+		email_revision: { ...docEmailValues, subject: saved.subject },
+	});
+	const revisedSubject = "Revised requirements";
+	const revised = await complete(credential, {
+		claim_id: revision.claim_id,
+		kind: "answered",
+		answer: {
+			kind: "answer",
+			text: "I revised the subject.",
+			sources: [],
+			proposal: { kind: "new_email_revision", subject: revisedSubject },
+		},
+	});
+	assert.equal(revised.status, 204, await revised.text());
+	assert.partialDeepStrictEqual(await send(draftPath, 200), {
+		...docEmailValues,
+		subject: revisedSubject,
+		version: 3,
+		copies: [],
+	});
+	assert.deepEqual(
+		(await docEmailJob("/doc-email-releases", 200)).releases,
+		[],
+	);
+	const sendApproval = {
+		...docEmailValues,
+		subject: revisedSubject,
+		idempotency_key: randomUUID(),
+		version: 3,
+	};
+	await client("dell")(`${draftPath}/approval`, 404, sendApproval);
+	const approved = docEmailCard.parse(
+		await send(`${draftPath}/approval`, 200, sendApproval),
+	);
+	const [copy] = approved.copies;
+	assert.ok(copy);
+	const releasePath = `/reply-drafts/${copy.draft_id}`;
+	const lease = await docEmailJob(`${releasePath}/claim`, 200, {
+		version: copy.version,
+	});
+	assert.partialDeepStrictEqual(lease.manifest, {
+		kind: "doc_new_email",
+		doc_email_draft_id: ask.turn.id,
+		target_kind: "deal",
+		target_id: dealId,
+		to: copy.recipient,
+		subject: revisedSubject,
+		body: docEmailValues.body,
+	});
+	assert.equal(
+		(
+			await docEmailJob(`${releasePath}/dispatch`, 200, {
+				version: copy.version,
+				attempt_id: randomUUID(),
+				claim_token: lease.claim_token,
+				manifest_sha256: lease.manifest_sha256,
+			})
+		).granted,
+		true,
+	);
 	assert.deepEqual(
 		(await client()(`/conversations/${ask.conversation_id}`, 200)).turns[0]
 			?.answer,
@@ -3719,9 +3911,16 @@ test("Doc keeps earlier receipts and stops after a save fails", async () => {
 		href: `/clients?record=${personId}`,
 		label: "Example Existing Contact",
 	};
-	const { path } = await answeredProposal({
+	const draft = {
+		line_id: "requirement",
+		kind: "requirement_email",
+		target: { line_id: "deal" },
+		fields: docEmailValues,
+	};
+	const lines = [...proposal.lines, draft];
+	const { id, path } = await answeredProposal({
 		...proposal,
-		lines: proposal.lines.map((line) =>
+		lines: lines.map((line) =>
 			line.line_id === "contact" || line.line_id === "review"
 				? {
 						line_id: line.line_id,
@@ -3734,11 +3933,12 @@ test("Doc keeps earlier receipts and stops after a save fails", async () => {
 	});
 	const approve = {
 		idempotency_key: randomUUID(),
-		edits: { lines: proposal.lines.map(({ line_id }) => ({ line_id })) },
+		edits: { lines: lines.map(({ line_id }) => ({ line_id })) },
 	};
 	const send = client();
 	const saved = await send(path, 200, approve);
 	const result = saved.result as PlanReceipt;
+	await send(`/email-drafts/${id}`, 404);
 	assert.deepEqual(
 		result.lines.map(({ line_id, status, error }) => [line_id, status, error]),
 		[
@@ -3747,6 +3947,7 @@ test("Doc keeps earlier receipts and stops after a save fails", async () => {
 			["expiry", "applied", undefined],
 			["review", "failed", "database_refused_the_statement"],
 			["signing", "blocked", undefined],
+			["requirement", "blocked", undefined],
 		],
 	);
 	assert.deepEqual(await send(path, 200, approve), {

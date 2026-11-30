@@ -1057,7 +1057,7 @@ export function registerDocTools(
 		"propose_save",
 		{
 			description:
-				"Propose a note, next step, reply_draft, reply_revision, or save_plan for partner confirmation. Use new_email with the exact skill source, recipients, subject and body. Use new_email_revision with only the fields requested for that revision. For a save_plan pass ordered lines with unique line_id values. A new_deal line takes a client source and fields {name, owner, phase, kind?, reason?}. A client_contact line takes an exact person from a lead or client source as contact. A critical_date line takes fields {kind, due_on, source, note?}. For client_contact and critical_date, target is a deal source or {line_id} of an earlier new_deal. Use source keys from your current claim. Put only these three non-mail action kinds in a plan.",
+				"Propose a note, next step, reply_draft, reply_revision, or save_plan for partner confirmation. Use new_email with the exact skill source, recipients, subject and body. Use new_email_revision with only the fields requested for that revision. For a save_plan pass ordered lines with unique line_id values. A new_deal line takes a client source and fields {name, owner, phase, kind?, reason?}. A client_contact line takes an exact person from a lead, client, or company contact source as contact. A critical_date line takes fields {kind, due_on, source, note?}. A plan may include one requirement_email line with fields {recipients, subject, body}. For client_contact, critical_date, and requirement_email, target is a deal source or {line_id} of an earlier new_deal. Use source keys from your current claim. The requirement_email line creates a separate draft review on confirmation.",
 			inputSchema: proposal.omit({ target: true }),
 		},
 		(args) =>

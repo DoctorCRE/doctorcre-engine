@@ -675,8 +675,7 @@ async function reserve(
 		if (latest?.id !== turn.id) reject(409, "turn_superseded");
 		const bound = draftContext.safeParse(turn.context).data;
 		if (bound) await requirePendingDocDraft(tx, bound);
-		const revision = docEmailContext.safeParse(turn.context).data
-			?.email_revision;
+		const revision = docEmailContext.safeParse(turn.context).data;
 		if (revision) await requireDocEmailRevision(tx, revision, conversation_id);
 		const queued = await sql<Turn>`update doc_turn as t set state = 'queued'
 			where id = ${turn.id} and owner_user_id = ${ACTING_USER}
@@ -707,12 +706,27 @@ async function reserve(
 	const previousTurn = fork?.anchor ?? previousAsk;
 	const previous = draftContext.safeParse(previousTurn?.context).data;
 	const ref = requested ?? previous;
-	const skill = turnSkillContext.safeParse(previousTurn?.context).data;
+	const previousRevision = docEmailContext.safeParse(
+		previousTurn?.context,
+	).data;
+	const skill = previousRevision
+		? (await skillSessionStatus(tx, previousRevision)).conversation_id ===
+			conversation_id
+			? previousRevision
+			: undefined
+		: turnSkillContext.safeParse(previousTurn?.context).data;
 	const requestedSkill =
 		args.context && "skill" in args.context ? args.context : undefined;
+	const revision = docEmailContext.safeParse(args.context).data;
+	if (revision && fork) reject(404, "not_found");
+	const revisionDraft = revision
+		? await requireDocEmailRevision(tx, revision, conversation_id)
+		: undefined;
+	const planRevision = Boolean(revisionDraft?.plan_line_key);
 	if (
 		args.context &&
 		!skillLaunch &&
+		!planRevision &&
 		(skill || requestedSkill) &&
 		(!skill ||
 			requestedSkill?.kind !== skill.kind ||
@@ -725,11 +739,6 @@ async function reserve(
 		id: skill.id,
 		skill: skill.skill,
 	};
-	const revision = docEmailContext.safeParse(args.context).data?.email_revision;
-	if (revision) {
-		if (!skill || fork) reject(404, "not_found");
-		await requireDocEmailRevision(tx, revision, conversation_id);
-	}
 	let context = args.context ?? inheritedSkill ?? null;
 	if (ref) {
 		if (

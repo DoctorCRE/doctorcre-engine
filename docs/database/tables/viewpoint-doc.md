@@ -228,6 +228,7 @@ flowchart LR
 | [doc_email_draft](next.doc_email_draft.md) (`conversation_id`, `owner_user_id`)               | [doc_conversation](next.doc_conversation.md) (`id`, `owner_user_id`)                |
 | [doc_email_draft](next.doc_email_draft.md) (`id`, `owner_user_id`)                            | [doc_turn](next.doc_turn.md) (`id`, `owner_user_id`)                                |
 | [doc_email_draft](next.doc_email_draft.md) (`approval_id`)                                    | [save_receipt](next.save_receipt.md) (`idempotency_key`)                            |
+| [doc_email_draft](next.doc_email_draft.md) (`plan_line_key`)                                  | [save_receipt](next.save_receipt.md) (`idempotency_key`)                            |
 | [doc_judgment_destination](next.doc_judgment_destination.md) (`deal_id`)                      | [deal](next.deal.md) (`id`)                                                         |
 | [doc_judgment_destination](next.doc_judgment_destination.md) (`job_id`, `job_kind`)           | [doc_judgment_job](next.doc_judgment_job.md) (`id`, `kind`)                         |
 | [doc_judgment_destination](next.doc_judgment_destination.md) (`vendor_id`)                    | [party](next.party.md) (`id`)                                                       |
@@ -255,7 +256,7 @@ flowchart LR
 
 Numbers count foreign keys between the two areas.
 
-[Changes and preferences](viewpoint-changes-preferences.md) (2) · [Deals](viewpoint-deals.md) (2) · [Email](viewpoint-email.md) (3) · [Knowledge](viewpoint-knowledge.md) (1) · [People](viewpoint-people.md) (1) · [Relationships](viewpoint-relationships.md) (4) · [Users and jobs](viewpoint-users-jobs.md) (5)
+[Changes and preferences](viewpoint-changes-preferences.md) (3) · [Deals](viewpoint-deals.md) (2) · [Email](viewpoint-email.md) (3) · [Knowledge](viewpoint-knowledge.md) (1) · [People](viewpoint-people.md) (1) · [Relationships](viewpoint-relationships.md) (4) · [Users and jobs](viewpoint-users-jobs.md) (5)
 
 ## Tables
 

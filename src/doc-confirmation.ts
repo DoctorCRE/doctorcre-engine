@@ -138,10 +138,11 @@ export function confirmDocSave(c: Context<NextSaveEnv>) {
 			} = await sql<{
 				answer: Json;
 				context: Json;
+				conversation_id: string;
 				owner_user_id: string;
 				confirmation_key: string | null;
 			}>`
-				select answer, context, owner_user_id, confirmation_key from doc_turn
+				select answer, context, conversation_id, owner_user_id, confirmation_key from doc_turn
 				where id = ${turn_id} and owner_user_id = ${ACTING_USER} for update
 			`.execute(tx);
 			if (!turn) return fail(404, "not_found");
@@ -155,7 +156,15 @@ export function confirmDocSave(c: Context<NextSaveEnv>) {
 				return { result };
 			};
 			const plan = docSavePlanAnswer.safeParse(turn.answer).data?.proposal;
-			if (plan) return confirm(await saveDocPlan(tx, plan, edits));
+			if (plan) {
+				await markConfirmed();
+				const result = await saveDocPlan(tx, plan, edits, {
+					id: turn_id,
+					conversation_id: turn.conversation_id,
+					confirmation_key: idempotency_key,
+				});
+				return { result };
+			}
 			const preference = preferenceAnswer.safeParse(turn.answer).data?.proposal;
 			if (preference) {
 				readDocEdits(z.strictObject({}), edits);

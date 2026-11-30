@@ -25,7 +25,7 @@ const address = z
 const text = z
 	.string()
 	.refine((value) => isStoredText(value) && value.isWellFormed());
-const values = z.strictObject({
+export const docEmailValues = z.strictObject({
 	recipients: z
 		.array(address)
 		.min(1)
@@ -34,7 +34,9 @@ const values = z.strictObject({
 	subject: text.refine((value) => [...value].length <= 998),
 	body: text,
 });
-const edits = values.partial().refine((value) => Object.keys(value).length > 0);
+const edits = docEmailValues
+	.partial()
+	.refine((value) => Object.keys(value).length > 0);
 const emailField = z.enum(["recipients", "subject", "body"]);
 const docEmailRevision = z.strictObject({
 	draft_id: uuid,
@@ -67,7 +69,7 @@ export const docEmailContext = docEmailSkill.and(
 	z.object({ email_revision: docEmailRevision }),
 );
 
-const newEmail = values.extend({
+const newEmail = docEmailValues.extend({
 	kind: z.literal("new_email"),
 	source: z.string().optional(),
 	target: z.unknown().optional(),
@@ -149,11 +151,17 @@ async function lockDraft(tx: Transaction<DB>, id: string) {
 
 export async function requireDocEmailRevision(
 	tx: Transaction<DB>,
-	revision: Revision,
+	context: z.infer<typeof docEmailContext>,
 	conversation: string,
 ) {
+	const revision = context.email_revision;
 	const draft = await lockDraft(tx, revision.draft_id);
-	if (draft.conversation_id !== conversation) fail(404, "not_found");
+	if (
+		draft.conversation_id !== conversation ||
+		draft.target_kind !== context.kind ||
+		draft.target_id !== context.id
+	)
+		fail(404, "not_found");
 	exactVersion(draft, revision.version);
 	return draft;
 }
@@ -171,28 +179,36 @@ export async function docEmailRevisionInput(
 
 export async function saveDocEmailResult(
 	tx: Transaction<DB>,
-	turn: { id: string; conversation_id: string; context: unknown },
+	turn: { id: string; conversation_id: string },
 	payload: unknown,
 ) {
 	const proposal = storedNewEmail.safeParse(payload).data;
 	if (!proposal) return;
 	const {
 		target: { ref },
-		recipients,
-		subject,
-		body,
+		kind: _kind,
+		...fields
 	} = proposal;
+	await createDocEmailDraft(tx, turn, ref, fields);
+}
+
+export async function createDocEmailDraft(
+	tx: Transaction<DB>,
+	turn: { id: string; conversation_id: string },
+	target: z.infer<typeof targetRef>,
+	fields: z.infer<typeof docEmailValues>,
+	planLineKey?: string,
+) {
 	await tx
 		.insertInto("doc_email_draft")
 		.values({
 			id: turn.id,
 			owner_user_id: ACTING_USER,
 			conversation_id: turn.conversation_id,
-			target_kind: ref.kind,
-			target_id: ref.id,
-			recipients,
-			subject,
-			body,
+			target_kind: target.kind,
+			target_id: target.id,
+			...fields,
+			...(planLineKey && { plan_line_key: planLineKey }),
 		})
 		.execute();
 }
@@ -208,7 +224,7 @@ export async function applyDocEmailRevision(
 	if (!context) return false;
 	const draft = await requireDocEmailRevision(
 		tx,
-		context.email_revision,
+		context,
 		turn.conversation_id,
 	).catch((error: unknown) => {
 		if (error instanceof SaveRefusal) return null;
@@ -225,7 +241,10 @@ export async function applyDocEmailRevision(
 }
 
 type Copy = SendOutcome & { recipient: string; refusal_reason: string | null };
-type Card = Omit<DocEmailDraft, "owner_user_id" | "approval_id"> & {
+type Card = Omit<
+	DocEmailDraft,
+	"owner_user_id" | "approval_id" | "plan_line_key"
+> & {
 	mailbox_user_id: string;
 	approved: boolean;
 	copies: Copy[];
@@ -390,9 +409,9 @@ export function changeDocEmail(action: "edit" | "approve") {
 				if (!id) return new Refusal(404, "not_found");
 				const { idempotency_key, version, ...fields } = body;
 				const args = change.safeParse({ idempotency_key, version });
-				const content = (action === "approve" ? values : edits).safeParse(
-					fields,
-				);
+				const content = (
+					action === "approve" ? docEmailValues : edits
+				).safeParse(fields);
 				return args.success && content.success
 					? { id, ...args.data, ...content.data }
 					: new Refusal(400, "invalid_field_value");

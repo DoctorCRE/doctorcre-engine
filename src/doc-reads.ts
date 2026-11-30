@@ -228,7 +228,21 @@ const sharingContext = z.union([
 	}),
 ]);
 const privateEmailProposal = z.object({
-	proposal: z.object({ kind: z.enum(["new_email", "new_email_revision"]) }),
+	proposal: z.union([
+		z.object({ kind: z.enum(["new_email", "new_email_revision"]) }),
+		z.object({
+			kind: z.literal("save_plan"),
+			lines: z
+				.array(z.unknown())
+				.refine((lines) =>
+					lines.some(
+						(line) =>
+							z.object({ kind: z.literal("requirement_email") }).safeParse(line)
+								.success,
+					),
+				),
+		}),
+	]),
 });
 const shareAnswer = z.object({
 	kind: z.enum(["answer", "clarification", "refusal"]),

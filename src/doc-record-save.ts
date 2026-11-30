@@ -7,6 +7,7 @@ import { isCalendarDate } from "./calendar-date.ts";
 import { addCriticalDate, decideDate } from "./deals/critical-dates.ts";
 import { addDeal, dealOpeningPhaseRefusal } from "./deals/next-change.ts";
 import { addDealParty, removeDealParty } from "./deals/participants.ts";
+import { createDocEmailDraft, docEmailValues } from "./doc-email.ts";
 import { selectDocClientContacts } from "./doc-reads.ts";
 import { sqlState } from "./failure.ts";
 import type { DB } from "./next-database.d.ts";
@@ -184,10 +185,16 @@ const criticalDate = line.extend({
 	target: dealTarget,
 	fields: dateFields,
 });
+const requirementEmail = line.extend({
+	kind: z.literal("requirement_email"),
+	target: dealTarget,
+	fields: docEmailValues,
+});
 const planLine = z.discriminatedUnion("kind", [
 	newDeal,
 	clientContact,
 	criticalDate,
+	requirementEmail,
 ]);
 type PlanLine = z.infer<typeof planLine>;
 const maxPlanLines = 40;
@@ -198,8 +205,13 @@ const plan = z
 	})
 	.refine(({ lines }) => {
 		const earlier = new Map<string, PlanLine["kind"]>();
+		let hasDraft = false;
 		for (const line of lines) {
 			if (earlier.has(line.line_id)) return false;
+			if (line.kind === "requirement_email") {
+				if (hasDraft) return false;
+				hasDraft = true;
+			}
 			if (
 				"target" in line &&
 				"line_id" in line.target &&
@@ -222,6 +234,7 @@ export const docPlanInputLines = z
 			newDeal.extend({ client: sourceInput }),
 			clientContact.extend({ target: targetInput, contact: sourceInput }),
 			criticalDate.extend({ target: targetInput }),
+			requirementEmail.extend({ target: targetInput }),
 		]),
 	)
 	.min(1)
@@ -287,6 +300,17 @@ function editedPlanLines(lines: PlanLine[], edits: unknown) {
 							fields: readDocEdits(dateFields, { ...line.fields, ...edits }),
 						},
 					];
+				case "requirement_email":
+					return [
+						line_id,
+						{
+							...line,
+							fields: readDocEdits(docEmailValues, {
+								...line.fields,
+								...edits,
+							}),
+						},
+					];
 				case "client_contact":
 					readDocEdits(z.strictObject({}), edits);
 					return [line_id, line];
@@ -323,11 +347,14 @@ async function planRevision(
 		.executeTakeFirst();
 }
 
+type CreatedDeal = { id: string; key: string };
+
 async function applyPlanLine(
 	tx: Transaction<DB>,
 	line: PlanLine,
 	key: string,
-	created: ReadonlyMap<string, string>,
+	created: ReadonlyMap<string, CreatedDeal>,
+	turnId: string,
 ) {
 	const { kind } = line;
 	if (kind === "new_deal") {
@@ -359,12 +386,21 @@ async function applyPlanLine(
 			},
 		};
 	}
-	const deal_id =
-		"line_id" in line.target
-			? created.get(line.target.line_id)
-			: line.target.ref.id;
+	const dependency =
+		"line_id" in line.target ? created.get(line.target.line_id) : undefined;
+	const deal_id = "ref" in line.target ? line.target.ref.id : dependency?.id;
 	if (!deal_id) throw new SaveRefusal(new Refusal(409, "target_changed"));
 	await lockTarget(tx, { kind: "deal", id: deal_id });
+	if (kind === "requirement_email")
+		return {
+			result: {
+				kind,
+				id: turnId,
+				deal_id,
+				href: `/api/engine/doc/email-drafts/${turnId}`,
+			},
+			dependencyKey: dependency?.key,
+		};
 	let result: { id: string } & (
 		| { kind: "client_contact"; contact_label: string }
 		| { kind: "critical_date"; fields: z.infer<typeof dateFields> }
@@ -429,9 +465,10 @@ export async function saveDocPlan(
 	tx: Transaction<DB>,
 	proposal: z.infer<typeof plan>,
 	edits: unknown,
+	turn: { id: string; conversation_id: string; confirmation_key: string },
 ) {
 	const selected = editedPlanLines(proposal.lines, edits);
-	const created = new Map<string, string>();
+	const created = new Map<string, CreatedDeal>();
 	const lines = [];
 	let failed = false;
 	for (const { line_id } of proposal.lines) {
@@ -444,11 +481,12 @@ export async function saveDocPlan(
 		// A refused save can issue several statements before PostgreSQL rejects it.
 		await sql`savepoint doc_plan_line`.execute(tx);
 		try {
-			const { result, undo } = await applyPlanLine(
+			const { result, undo, dependencyKey } = await applyPlanLine(
 				tx,
 				line,
 				idempotency_key,
 				created,
+				turn.id,
 			);
 			await tx
 				.insertInto("save_receipt")
@@ -457,10 +495,28 @@ export async function saveDocPlan(
 					verb: "doc-save-plan-line",
 					request_hash: sortedHash({ line, deal_id: result.deal_id }),
 					knowledge_user_id: ACTING_USER,
-					answer: { result, undo: undo ?? null },
+					answer: {
+						result,
+						undo: undo ?? null,
+						confirmation_key: turn.confirmation_key,
+						line_id,
+						...(line.kind === "requirement_email" && {
+							draft_fields: line.fields,
+							dependency_key: dependencyKey ?? null,
+						}),
+					},
 				})
 				.execute();
-			if (result.kind === "new_deal") created.set(line_id, result.deal_id);
+			if (line.kind === "requirement_email")
+				await createDocEmailDraft(
+					tx,
+					turn,
+					{ kind: "deal", id: result.deal_id },
+					line.fields,
+					idempotency_key,
+				);
+			if (result.kind === "new_deal")
+				created.set(line_id, { id: result.deal_id, key: idempotency_key });
 			lines.push({
 				line_id,
 				status: "applied",
