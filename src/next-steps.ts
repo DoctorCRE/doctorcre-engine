@@ -446,6 +446,15 @@ async function changeStep(
 		seen_change_id,
 		keys,
 	);
+	if (
+		strict_version &&
+		step.repeat_cadence &&
+		keys.length === 1 &&
+		fields.due_on
+	)
+		await sql`select set_config('engine.next_step_date_version', ${String(seen_change_id)}, true)`.execute(
+			tx,
+		);
 	await saveOpenStep(
 		tx,
 		{

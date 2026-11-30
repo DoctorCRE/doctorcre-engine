@@ -1498,9 +1498,11 @@ function sentMail(messageId: string, capture: object = {}) {
 async function fencedReply(
 	name: string,
 	attempt: (typeof sendOutcomes.attempts)["confirmed"],
+	to = replyTo,
+	sourceAbout = {},
 ) {
 	const source = await viaJob(
-		mail(`${name}-source`, { conversation_id: `${name}-thread` }),
+		mail(`${name}-source`, { conversation_id: `${name}-thread` }, sourceAbout),
 	);
 	assert.equal(source.status, 201, JSON.stringify(source.body));
 	const draft = await jobRequest(
@@ -1519,7 +1521,7 @@ async function fencedReply(
 	const approved = await appRequest(`${path}/submission`, {
 		idempotency_key: randomUUID(),
 		version: 1,
-		to: replyTo,
+		to,
 		cc: replyCc,
 		document_ids: [],
 		delivery_contract: "managed",
@@ -1552,11 +1554,15 @@ async function fencedReply(
 			});
 			assert.equal(bound.status, 200, JSON.stringify(bound.body));
 		},
-		async release() {
+		async detail() {
 			const detail = await appRequest(path);
 			assert.equal(detail.status, 200, JSON.stringify(detail.body));
-			assert.partialDeepStrictEqual(detail.body.release, { attempt_id });
-			return detail.body.release;
+			return detail.body;
+		},
+		async release() {
+			const { release } = await this.detail();
+			assert.partialDeepStrictEqual(release, { attempt_id });
+			return release;
 		},
 	};
 }
@@ -1568,6 +1574,147 @@ const pendingSent = {
 	confirmed_at: null,
 	email_activity_id: null,
 };
+
+test("a bound Sent capture confirms a managed lead reply without a filing target", async () => {
+	const lead = randomUUID();
+	await db.query(`begin; set local engine.job = 'old_system';
+		insert into party (id, kind, name, how_found) values ('${lead}', 'person', 'Example Lead', 'inbound');
+		insert into party_role (party_id, role, stage, owner_user_id) values ('${lead}', 'lead', 'new', '${JOE}'); commit`);
+	const to = "unmatched@example.test";
+	const reply = await fencedReply(
+		"unfiled-sent",
+		{ ...sendOutcomes.attempts.confirmed, attempt_id: randomUUID() },
+		to,
+		{ about: [{ party_id: lead }] },
+	);
+	const capture = {
+		...exactSent,
+		binding_id: "unfiled-sent-binding",
+		sent_item_id: "unfiled-sent-item",
+	};
+	await reply.bind(capture.binding_id);
+	const request = sentMail("unfiled-sent", {
+		conversation_id: "unfiled-sent-thread",
+		recipients: [{ address: to, kind: "to" }],
+	});
+	await refused(viaJob(request), 422, "about_nothing");
+	await refused(
+		viaJob(
+			{ ...request, email: { ...request.email, sent_capture: capture } },
+			otherMailbox,
+		),
+		422,
+		"about_nothing",
+	);
+	assert.partialDeepStrictEqual(await reply.release(), pendingSent);
+
+	const exact = {
+		...request,
+		email: { ...request.email, sent_capture: capture },
+	};
+	const observed = await viaJob(exact);
+	assert.equal(observed.status, 201, JSON.stringify(observed.body));
+	assert.partialDeepStrictEqual(observed.body, {
+		activity_id: null,
+		about: [],
+	});
+	assert.partialDeepStrictEqual(await reply.release(), {
+		outcome: "confirmed_sent",
+		sent_item_id: capture.sent_item_id,
+		email_activity_id: null,
+	});
+	assert.deepEqual((await viaJob(exact)).body, {
+		...observed.body,
+		replayed: true,
+	});
+
+	const filed = await viaJob({
+		...exact,
+		idempotency_key: randomUUID(),
+		about: [{ party_id: lead }],
+	});
+	assert.equal(filed.status, 201, JSON.stringify(filed.body));
+	assert.equal(typeof filed.body.activity_id, "string");
+	assert.partialDeepStrictEqual(await reply.release(), {
+		outcome: "confirmed_sent",
+		sent_item_id: capture.sent_item_id,
+		email_activity_id: filed.body.activity_id,
+	});
+});
+
+test("draft detail keeps a grouped stored split when the exact Sent copy is unsplit", async () => {
+	const name = "sent-split";
+	const reply = await fencedReply(name, {
+		...sendOutcomes.attempts.confirmed,
+		attempt_id: randomUUID(),
+	});
+	const capture = {
+		...exactSent,
+		binding_id: "sent-split-binding",
+		sent_item_id: "sent-split-item",
+	};
+	await reply.bind(capture.binding_id);
+	const splitCopy = randomUUID();
+	const authored = "The example reply.";
+	const folded = "Earlier quoted mail.";
+	const body = `${authored}\n\n${folded}`;
+	await db.query("begin");
+	try {
+		await db.query("set local engine.job = 'old_system'");
+		await db.query(
+			"insert into activity (id, kind, happened_at) values ($1, 'email', '2026-11-02T15:00:00Z')",
+			[splitCopy],
+		);
+		await db.query(
+			`insert into email (activity_id, conversation_id, sender, subject, body, authored, history, imported)
+			values ($1, $2, 'joe@example.com', $3, $4, $5, $6, true)`,
+			[splitCopy, `${name}-thread`, replyText.subject, body, authored, folded],
+		);
+		await db.query(
+			"insert into activity_about (activity_id, party_id) values ($1, $2)",
+			[splitCopy, CASEY],
+		);
+		await db.query(
+			"insert into email_mailbox (activity_id, user_id) values ($1, $2)",
+			[splitCopy, JOE],
+		);
+		await db.query("commit");
+	} catch (error) {
+		await db.query("rollback");
+		throw error;
+	}
+	const request = sentMail(name, { conversation_id: `${name}-thread`, body });
+	const file = await viaJob(request);
+	assert.equal(file.status, 201, JSON.stringify(file.body));
+	const filedId = file.body.activity_id;
+	const before = (await reply.detail()).thread;
+	assert.ok(Array.isArray(before));
+	assert.partialDeepStrictEqual(
+		before.find((message) => message.activity_id === splitCopy),
+		{
+			body: authored,
+			folded,
+		},
+	);
+
+	const observed = await viaJob({
+		...request,
+		idempotency_key: randomUUID(),
+		email: { ...request.email, sent_capture: capture },
+	});
+	assert.equal(observed.status, 201, JSON.stringify(observed.body));
+	const after = (await reply.detail()).thread;
+	assert.ok(Array.isArray(after));
+	assert.equal(after.length, before.length);
+	assert.partialDeepStrictEqual(
+		after.find((message) => message.activity_id === filedId),
+		{
+			body: authored,
+			folded,
+			send_outcome: { outcome: "confirmed_sent", email_activity_id: filedId },
+		},
+	);
+});
 
 test("Sent capture on a bound reply joins the existing canonical email and replays once", async () => {
 	const reply = await fencedReply(

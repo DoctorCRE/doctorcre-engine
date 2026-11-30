@@ -390,6 +390,15 @@ export async function recordEmailCapture(
 	return mailboxAdded;
 }
 
+class UnfiledEmail extends SaveRefusal {
+	readonly unmatched: string[];
+
+	constructor(unmatched: string[]) {
+		super(new Refusal(422, "about_nothing"));
+		this.unmatched = unmatched;
+	}
+}
+
 export async function recordEmail(
 	tx: Transaction<DB>,
 	activity: ActivityFields,
@@ -410,6 +419,9 @@ export async function recordEmail(
 		.select(["address", "party_id", "app_user.id as user_id"])
 		.where("address", "in", addresses)
 		.execute();
+	const unmatched = addresses.filter(
+		(given) => !owners.some((owner) => owner.address === given),
+	);
 	const about: About[] = [
 		...owners.flatMap(({ party_id, user_id }) =>
 			user_id ? [] : [{ party_id }],
@@ -435,8 +447,7 @@ export async function recordEmail(
 		autoFile && stored
 			? await eligibleMailLinks(tx, stored.activity_id, about)
 			: about;
-	if (!stored && !links.length)
-		throw new SaveRefusal(new Refusal(422, "about_nothing"));
+	if (!stored && !links.length) throw new UnfiledEmail(unmatched);
 	const [from, another] = owners.filter((owner) => owner.address === sender);
 	const from_party_id =
 		activity.from_party_id ?? (another ? null : (from?.party_id ?? null));
@@ -448,12 +459,7 @@ export async function recordEmail(
 		split: email.split,
 		created: !stored,
 	});
-	if (sent_capture) {
-		const { sent_item_id, binding_id, sent_at } = sent_capture;
-		await sql`select next.record_reply_sent_capture(
-			${ACTING_USER}, ${sent_item_id}, ${binding_id}, ${sent_at}, ${activity_id}
-		)`.execute(tx);
-	}
+	if (sent_capture) await recordSentCapture(tx, sent_capture, activity_id);
 	const filedAbout = await linkActivity(tx, activity_id, links);
 	if (autoFile && mailboxAdded) {
 		const {
@@ -488,10 +494,30 @@ export async function recordEmail(
 		activity_id,
 		existing: stored !== undefined,
 		about: filedAbout,
-		unmatched: addresses.filter(
-			(given) => !owners.some((owner) => owner.address === given),
-		),
+		unmatched,
 	};
+}
+
+async function recordSentCapture(
+	tx: Transaction<DB>,
+	{ sent_item_id, binding_id, sent_at }: SentCapture,
+	activity_id: string | null,
+) {
+	if (binding_id === null) return false;
+	if (activity_id === null) {
+		await sql`select next.lock_reply_sent_mailbox(${ACTING_USER})`.execute(tx);
+		const release = await tx
+			.selectFrom("reply_draft_release")
+			.select("draft_id")
+			.where("mailbox_user_id", "=", ACTING_USER)
+			.where("binding_id", "=", binding_id)
+			.executeTakeFirst();
+		if (!release) return false;
+	}
+	await sql`select next.record_reply_sent_capture(
+		${ACTING_USER}, ${sent_item_id}, ${binding_id}, ${sent_at}, ${activity_id}
+	)`.execute(tx);
+	return true;
 }
 
 export async function recordActivity(
@@ -587,13 +613,30 @@ export const activityDoor = new Hono<
 			c,
 			"record-activity",
 			(body) => parseActivity(body, c.get("stamp")),
-			(tx, activity) =>
-				recordActivity(
-					tx,
-					activity,
-					c.get("stamp").job === "mail_capture",
-					c.env.EMAIL_FILING_JUDGMENT === "true",
-				),
+			async (tx, activity) => {
+				try {
+					return await recordActivity(
+						tx,
+						activity,
+						c.get("stamp").job === "mail_capture",
+						c.env.EMAIL_FILING_JUDGMENT === "true",
+					);
+				} catch (error) {
+					const capture = activity.email?.sent_capture;
+					if (
+						!(error instanceof UnfiledEmail) ||
+						!capture ||
+						!(await recordSentCapture(tx, capture, null))
+					)
+						throw error;
+					return {
+						activity_id: null,
+						existing: false,
+						about: [],
+						unmatched: error.unmatched,
+					};
+				}
+			},
 			201,
 		),
 	)

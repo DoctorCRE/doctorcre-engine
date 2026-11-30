@@ -1441,6 +1441,47 @@ for (const [repeat_cadence, due_on, completions] of [
 	});
 }
 
+for (const undo of [true, false]) {
+	test(`Calendar ${undo ? "Undo restores" : "move resets"} the monthly repeat anchor`, async () => {
+		const first = await newStep({
+			due_on: "2031-01-31",
+			repeat_cadence: "every_month",
+		});
+		const [completed, receipt] = await act(first, "end", {
+			resolution: "done",
+			done_at: "2031-01-31T12:00:00Z",
+		});
+		assert.equal(completed, 200);
+		assert.ok(isArguments(receipt.successor));
+		assert.equal(receipt.successor.due_on, "2031-02-28");
+		const step = String(receipt.successor.next_step_id);
+		const [moved, move] = await act(step, "changes", {
+			seen_change_id: await seen(step),
+			strict_version: true,
+			require_open: true,
+			due_on: "2031-02-15",
+		});
+		assert.equal(moved, 200);
+		if (undo) {
+			const [restored] = await act(step, "changes", {
+				seen_change_id: move.change_id,
+				strict_version: true,
+				require_open: true,
+				due_on: "2031-02-28",
+			});
+			assert.equal(restored, 200);
+		}
+		const [ended, next] = await act(step, "end", {
+			resolution: "done",
+			done_at: "2031-02-28T12:00:00Z",
+		});
+		assert.equal(ended, 200);
+		assert.partialDeepStrictEqual(next, {
+			successor: { due_on: undo ? "2031-03-31" : "2031-03-15" },
+		});
+	});
+}
+
 test("subject completion requires the observed repeat occurrence, races safely and replays", async () => {
 	const next_step_id = await newStep({
 		due_on: "2032-02-29",

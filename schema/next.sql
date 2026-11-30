@@ -7264,13 +7264,23 @@ create unique index if not exists next_step_repeat_one_successor on next_step (r
 
 create or replace function set_next_step_repeat_anchor() returns trigger
 language plpgsql as $$
+declare
+	prior_anchor date;
 begin
 	if new.repeat_cadence is null then
 		new.repeat_anchor_on := null;
 	elsif tg_op = 'INSERT' then
 		new.repeat_anchor_on := coalesce(new.repeat_anchor_on, new.due_on);
 	elsif new.due_on is distinct from old.due_on or new.repeat_cadence is distinct from old.repeat_cadence then
-		new.repeat_anchor_on := new.due_on;
+		if new.repeat_cadence is not distinct from old.repeat_cadence then
+			select coalesce((old_value->>'repeat_anchor_on')::date, old.repeat_anchor_on) into prior_anchor
+			from change where id = nullif(current_setting('engine.next_step_date_version', true), '')::bigint
+				and table_name = 'next_step' and record = jsonb_build_object('id', old.id)
+				and action = 'update' and not (old_value ? 'repeat_cadence')
+				and (old_value->>'due_on')::date = new.due_on
+				and (new_value->>'due_on')::date = old.due_on;
+		end if;
+		new.repeat_anchor_on := coalesce(prior_anchor, new.due_on);
 	end if;
 	return new;
 end $$;

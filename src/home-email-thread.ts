@@ -174,7 +174,10 @@ function groupThreadRows(
 		}
 		return { row, match };
 	});
-	const groups = new Map<string, { display: ThreadRow; order: number }>();
+	const groups = new Map<
+		string,
+		{ display: ThreadRow; order: number; split?: ThreadRow }
+	>();
 	let sourceKey: string | undefined;
 	for (const [order, { row, match }] of matchedRows.entries()) {
 		const id = row.message_id ?? (match ? uniqueIdsByMatch.get(match) : null);
@@ -186,7 +189,11 @@ function groupThreadRows(
 		if (row.activity_id === sourceId) sourceKey = key;
 		const group = groups.get(key);
 		if (!group) {
-			groups.set(key, { display: row, order });
+			groups.set(key, {
+				display: row,
+				order,
+				...(row.authored !== null && { split: row }),
+			});
 			continue;
 		}
 
@@ -194,6 +201,8 @@ function groupThreadRows(
 		const displayFiled = outcomes.has(group.display.activity_id);
 		const hasSplit = row.authored !== null;
 		const displayHasSplit = group.display.authored !== null;
+		if (hasSplit && (!group.split || row.activity_id < group.split.activity_id))
+			group.split = row;
 		if (
 			filed !== displayFiled
 				? filed
@@ -236,14 +245,15 @@ export async function readHomeEmailThread(
 		rows.map((row) => row.activity_id),
 	);
 	const { groups, source } = groupThreadRows(rows, sourceId, outcomes);
-	const thread = groups.map(({ display }) => {
+	const thread = groups.map(({ display, split }) => {
 		const send_outcome = outcomes.get(display.activity_id);
+		const text = display.authored === null && split ? split : display;
 		return {
 			activity_id: display.activity_id,
 			sender_name: display.partner_name ?? display.sender_name,
 			happened_at: display.happened_at,
-			body: display.authored ?? display.body,
-			folded: display.folded,
+			body: text.authored ?? text.body,
+			folded: text.folded,
 			...(send_outcome && { send_outcome }),
 		};
 	});
