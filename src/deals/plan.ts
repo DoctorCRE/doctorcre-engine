@@ -53,6 +53,7 @@ type Item = {
 	finished_on: string | null;
 };
 type PlanFacts = {
+	kind: string | null;
 	phase: string | null;
 	outcome: string | null;
 	checklist: { phases: { id: string; items: Item[] }[] };
@@ -108,8 +109,13 @@ type TodoRow =
 	| (TodoBase & { state: "not_recorded" })
 	| (TodoBase & { state: "undated" });
 
+type ForecastGap =
+	| { reason: "kind_not_recorded" }
+	| { reason: "no_typical_lengths" }
+	| { reason: "missing_todo_length"; todo_key: string; label: string };
+
 export function planOf(facts: PlanFacts) {
-	const { today, lengths } = facts;
+	const { kind, today, lengths } = facts;
 	const current = phaseOf(facts.phase);
 	const at = rankOf(current);
 	const lost = facts.outcome === "lost";
@@ -118,7 +124,14 @@ export function planOf(facts: PlanFacts) {
 	const items = new Map<Phase, Item[]>([
 		[
 			"pending",
-			[{ id: BEFORE_RESEARCH, label: "", status: "", finished_on: null }],
+			[
+				{
+					id: BEFORE_RESEARCH,
+					label: "Before Research begins",
+					status: "",
+					finished_on: null,
+				},
+			],
 		],
 	]);
 	for (const { id, items: phaseItems } of facts.checklist.phases) {
@@ -130,8 +143,12 @@ export function planOf(facts: PlanFacts) {
 			]);
 	}
 
+	let gap: ForecastGap | null = null;
+	if (kind === null) gap = { reason: "kind_not_recorded" };
+	else if (!Object.keys(lengths).length) gap = { reason: "no_typical_lengths" };
+
 	// The expected end of the chain so far; null once nothing ahead can be expected.
-	let cursor = current && !lost ? today : null;
+	let cursor = current && !lost && !gap ? today : null;
 	let lastFinish: string | null = null;
 	let onCurrent = false;
 	let stale: { phase: Phase; days: number } | null = null;
@@ -159,27 +176,12 @@ export function planOf(facts: PlanFacts) {
 			}
 			// A finished off-chain item sits on its own day. It must not move the next start.
 			if (OFF_CHAIN.has(item.id)) {
-				const moved = chain.find((entry) => entry.id === "move_in");
-				const expected = lost
-					? null
-					: item.id === "move_in"
-						? facts.own_dates?.move_in
-						: moved?.state === "finished" && moved.to_on
-							? forecastAfter(moved.to_on, CHECK_IN_DAYS)
-							: null;
 				if (FINISHED.has(item.status))
 					chain.push({
 						...base,
 						state: "finished",
 						from_on: item.finished_on,
 						to_on: item.finished_on,
-					});
-				else if (expected)
-					chain.push({
-						...base,
-						state: "expected",
-						expected_from_on: null,
-						expected_to_on: expected,
 					});
 				else chain.push({ ...base, state: "undated" });
 			} else if (FINISHED.has(item.status)) {
@@ -227,6 +229,12 @@ export function planOf(facts: PlanFacts) {
 				});
 			} else {
 				if (rank === at && !onCurrent) onCurrent = true;
+				if (cursor && typical_days === null)
+					gap = {
+						reason: "missing_todo_length",
+						todo_key: item.id,
+						label: item.label,
+					};
 				cursor = null;
 				chain.push({
 					...base,
@@ -246,7 +254,26 @@ export function planOf(facts: PlanFacts) {
 		});
 	}
 
-	const todos = chain.filter((row) => row.id !== BEFORE_RESEARCH);
+	const moveIn = chain.find((row) => row.id === "move_in");
+	const todos = chain
+		.filter((row) => row.id !== BEFORE_RESEARCH)
+		.map((row): TodoRow => {
+			if (gap || stale || lost || row.state !== "undated") return row;
+			const target =
+				row.id === "move_in"
+					? facts.own_dates?.move_in
+					: moveIn?.state === "finished" && moveIn.to_on
+						? forecastAfter(moveIn.to_on, CHECK_IN_DAYS)
+						: null;
+			return target
+				? {
+						...row,
+						state: "expected",
+						expected_from_on: null,
+						expected_to_on: target,
+					}
+				: row;
+		});
 	const todo = (id: string) =>
 		todos.find((row) => row.id === id && row.state !== "skipped");
 	const recordedOrExpectedEnd = (item: TodoRow | undefined) => {
@@ -315,6 +342,7 @@ export function planOf(facts: PlanFacts) {
 		arrows,
 		expected_signing_on: stale ? null : recordedOrExpectedEnd(signing),
 		stale,
+		forecast_gap: stale || facts.outcome || current === "closed" ? null : gap,
 	};
 }
 
