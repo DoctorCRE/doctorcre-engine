@@ -1419,8 +1419,9 @@ test("vendor outreach gives one result on Sent and keeps dated Done through a se
 	]);
 	await assert.rejects(
 		db.query(
-			`insert into home_update (user_id, vendor_id, doc_conversation_id, doc_turn_id, event_key, kind, what)
-			values ($1, $2, $3, $4, $4, 'doc_skill_result', 'Example result')`,
+			`with stamp as (select set_config('engine.user_id', $1::uuid::text, true))
+			insert into home_update (user_id, vendor_id, doc_conversation_id, doc_turn_id, event_key, kind, what)
+			select $1, $2, $3, $4, $4, 'doc_skill_result', 'Example result' from stamp`,
 			[owner, vendor, conversation_id, standing.turn.id],
 		),
 		{ code: "23514", constraint: "home_update_doc_event" },
