@@ -2,6 +2,7 @@ import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { sql, type Transaction } from "kysely";
 import type { Json } from "./database.d.ts";
 import { draftContext } from "./doc-confirmation.ts";
+import { comparisonContext } from "./doc-reads.ts";
 import { type DocClaimState, registerDocTools } from "./doc-tools.ts";
 import type { DB } from "./next-database.d.ts";
 import { isArguments } from "./save-door.ts";
@@ -38,7 +39,11 @@ export async function withDocTools<T>(
 	// Load the SDK after Wrangler's bundled Zod constructors have initialized.
 	const { McpServer } = await import("@modelcontextprotocol/sdk/server/mcp.js");
 	const server = new McpServer({ name: "doctorcre-doc", version: "1.0.0" });
-	const { reads } = turn.state;
+	const { comparison, reads } = turn.state;
+	if (!comparison) {
+		const picked = comparisonContext.safeParse(turn.context).data;
+		if (picked) turn.state.comparison = picked.records;
+	}
 	const context =
 		isArguments(turn.context) && isUuid(turn.context.id)
 			? turn.context
@@ -67,7 +72,7 @@ export async function withDocTools<T>(
 	});
 	try {
 		const result = await run(server, turn.timeout);
-		if (turn.state.reads !== reads) {
+		if (turn.state.reads !== reads || turn.state.comparison !== comparison) {
 			const saved = await tx
 				.updateTable("doc_turn")
 				.set({ claim_state: turn.state })
