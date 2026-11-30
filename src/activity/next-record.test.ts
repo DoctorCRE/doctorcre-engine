@@ -1006,14 +1006,33 @@ test("lead intake accepts formatted phones and city-only CRE inquiries with emai
 	);
 });
 
+test("lead intake creates a lead from a phone after an international number and a sentence break", async () => {
+	const phone = "+15125550149";
+	const result = await intake(
+		notice(
+			"intake-phone-after-international-sentence",
+			{ email: undefined, phone },
+			"+33 44 20 7946 0958. (512) 555-0149",
+		),
+	);
+	assert.equal(result.status, 201);
+	await assertRows(
+		1,
+		`select from lead_email_source s join party_phone p using (party_id)
+			where s.activity_id = $1 and p.number = $2 and s.prospect->>'phone' = $2`,
+		result.body.activity_id,
+		phone,
+	);
+});
+
 test("lead intake matches complete phone numbers and stores their E.164 form", async (t) => {
 	for (const [name, phone, contact, e164] of [
 		["domestic", "(512) 555.0146", "+1 512-555-0146", "+15125550146"],
 		[
 			"country code and area code",
-			"+1 (512) 555-0149",
-			"+1 (512) 555-0149",
-			"+15125550149",
+			"+1 (512) 555-0158",
+			"+1 (512) 555-0158",
+			"+15125550158",
 		],
 		[
 			"international",
@@ -1037,22 +1056,22 @@ test("lead intake matches complete phone numbers and stores their E.164 form", a
 		["x", "512-555-0148x123", "(512) 555-0148 ext. 123", "+15125550148"],
 		[
 			"extension",
-			"512-555-0149 ext. 12",
-			"512-555-0149 ext 204",
-			"+15125550149",
+			"512-555-0158 ext. 12",
+			"512-555-0158 ext 204",
+			"+15125550158",
 		],
 		[
 			"sentence boundary",
-			"+15125550149",
-			"(512) 555-0149. 3,000 SF needed",
-			"+15125550149",
+			"+15125550158",
+			"(512) 555-0158. 3,000 SF needed",
+			"+15125550158",
 		],
 		["line break", "+15125550150", "512-555-0150.\n3,000 SF", "+15125550150"],
 		["double space", "+15125550151", "512-555-0151  3,000 SF", "+15125550151"],
 		["comma", "+15125550152", "512-555-0152, 3,000 SF", "+15125550152"],
 		["semicolon", "+15125550153", "512-555-0153; 3,000 SF", "+15125550153"],
 		["room number", "+15125550154", "Room 12 (512) 555-0154", "+15125550154"],
-		["dots", "512.555.0149", "512.555.0149", "+15125550149"],
+		["dots", "512.555.0158", "512.555.0158", "+15125550158"],
 		[
 			"two spaces after area code",
 			"+15125550157",
@@ -1064,9 +1083,9 @@ test("lead intake matches complete phone numbers and stores their E.164 form", a
 		["no separators", "+15125550157", "5125550157", "+15125550157"],
 		[
 			"country code without plus",
-			"+15125550149",
-			"1-512-555-0149",
-			"+15125550149",
+			"+15125550158",
+			"1-512-555-0158",
+			"+15125550158",
 		],
 	]) {
 		await t.test(name, async () => {
@@ -1112,6 +1131,7 @@ test("lead intake leaves only evidence for invalid phones and phone fragments", 
 			"+44 (512) 555-0149",
 		],
 		["international fragment", "+442079460958", "+33 44 20 7946 0958"],
+		["dotted international fragment", "+442079460958", "+33 44.20.7946.0958"],
 		[
 			"international fragment with parenthesized prefix",
 			"+442079460958",

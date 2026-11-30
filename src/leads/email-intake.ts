@@ -112,7 +112,7 @@ function bodyHasPhone(body: string, e164: string) {
 	const right = String.raw`(?![\p{L}\d_]|(?:[ \t]*-[ \t]*|\.)\d)`;
 	// Skip the entire plus-prefixed run when the proposed phone does not match at its start.
 	const phoneOrInternationalRun = new RegExp(
-		String.raw`${left}(${prefix}\(?${digits}${phoneExtension}${right})|\+\(?\d[\d \t().-]*`,
+		String.raw`${left}(${prefix}\(?${digits}${phoneExtension}${right})|\+\(?\d(?:${separator}\d)*${phoneExtension}`,
 		"giu",
 	);
 	for (const match of body.matchAll(phoneOrInternationalRun)) {
