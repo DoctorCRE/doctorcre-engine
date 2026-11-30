@@ -209,6 +209,90 @@ const recordLink = {
 	contact: "/relationships?node=party:",
 };
 
+const shareRef = z.object({ kind: z.string(), id: exactId });
+const sharingContext = z.union([
+	comparisonContext,
+	z.strictObject({
+		kind: z.enum(["deal", "lead", "client", "email"]),
+		id: exactId,
+	}),
+	z.strictObject({
+		kind: z.literal("deal"),
+		id: exactId,
+		workflow: z.literal("deal_follow_up"),
+	}),
+	z.strictObject({
+		kind: z.literal("email"),
+		id: exactId,
+		workflow: z.literal("email_reply"),
+	}),
+]);
+const shareAnswer = z.object({
+	kind: z.enum(["answer", "clarification", "refusal"]),
+	text: z.string(),
+	sources: z.array(z.object({ ref: shareRef, label: z.string() })),
+});
+
+type ShareTurn = {
+	id: string;
+	created_at: string;
+	question: string;
+	answer: unknown;
+	context: unknown;
+	share_sources: unknown;
+};
+
+export function prepareDocShareTurn(turn: ShareTurn) {
+	const answer = shareAnswer.safeParse(turn.answer).data;
+	const captured = z.array(shareRef).safeParse(turn.share_sources).data;
+	const context = sharingContext.safeParse(turn.context).data;
+	if (!answer || !captured || (turn.context !== null && !context))
+		return { evidence: null, view: null };
+	const selected = !context
+		? []
+		: "records" in context
+			? context.records
+			: [context];
+	const sources = answer.sources.map(({ ref, label }) => {
+		const kind = sharedRecordKind.safeParse(ref.kind).data;
+		return { ref, label, href: kind ? recordLink[kind] + ref.id : "" };
+	});
+	return {
+		evidence: [
+			...captured,
+			...selected.map(({ kind, id }) => ({ kind, id })),
+			...sources.map(({ ref }) => ref),
+		],
+		view: {
+			id: turn.id,
+			created_at: turn.created_at,
+			question: turn.question,
+			answer: { kind: answer.kind, text: answer.text, sources, proposal: null },
+		},
+	};
+}
+
+const sharedRecordKind = z.enum(["deal", "lead", "client", "contact"]);
+const projectedShareTurn = z.object({
+	evidence: z.array(shareRef),
+	view: z.object({
+		id: exactId,
+		created_at: z.string(),
+		question: z.string(),
+		answer: shareAnswer.extend({
+			sources: z.array(
+				shareAnswer.shape.sources.element.extend({ href: z.string() }),
+			),
+			proposal: z.null(),
+		}),
+	}),
+});
+
+export const projectedShare = z.object({
+	turns: z.array(projectedShareTurn),
+	withheld_turn_count: z.number().int().nonnegative(),
+});
+
 const match = (
 	kind: RecordSourceKind,
 	id: string,

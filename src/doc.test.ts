@@ -130,6 +130,39 @@ type SkillSession = {
 	} | null;
 };
 
+type SharedChatView = {
+	review_token: string;
+	read_only: true;
+	withheld_turn_count: number;
+	turns: {
+		id: string;
+		question: string;
+		answer: { kind: string; text: string; sources: object[]; proposal: null };
+	}[];
+};
+
+type ShareBody<Path> = Path extends "/shares"
+	? { shares: { share_id: string; created_at: string }[] }
+	: Path extends `/conversations/${string}/shares`
+		? {
+				recipients: { id: string; name: string }[];
+				shares: {
+					share_id: string;
+					recipient_user_id: string;
+					created_at: string;
+				}[];
+				share_id: string;
+			}
+		: Path extends `/shares/${string}/continue`
+			? { conversation_id: string }
+			: Path extends `/shares/${string}/revoke`
+				? { share_id: string; revoked_at: string }
+				: Path extends
+							| `/conversations/${string}/shares/preview`
+							| `/shares/${string}`
+					? SharedChatView
+					: object;
+
 type Body<Path> = {
 	error?: string;
 } & (Path extends `/conversations/${string}/turns/${string}/edit`
@@ -203,7 +236,7 @@ function client(user = "joe", writer = connectionString) {
 		const raw = await response.text();
 		if (typeof status === "number") assert.equal(response.status, status, raw);
 		else assert.ok(status.includes(response.status), raw);
-		return JSON.parse(raw) as Body<Path>;
+		return JSON.parse(raw) as Body<Path> & ShareBody<Path>;
 	};
 }
 
@@ -1996,7 +2029,7 @@ test("the claim-state migration preserves old turns and enforces one queued or w
 	t.after(old.cleanup);
 	await old.db.query(`alter table reply_draft drop constraint reply_draft_confirmed_doc_turn_owner_fkey;
 		drop function vendor_outreach_session(uuid);
-		drop table doc_knowledge_revision, doc_skill_session;
+		drop table doc_knowledge_revision, doc_skill_session, doc_chat_share;
 		drop table doc_turn, doc_conversation`);
 	await old.db.query(await readSchema("add-doc-conversations.sql"));
 	const partner = randomUUID();
@@ -6149,6 +6182,14 @@ test("Doc share storage binds the chat owner and recipient and closes access on 
 	assert.deepEqual(await view(owner), [{ id: share, revoked: false }]);
 	assert.deepEqual(await view(other), [{ id: share, revoked: false }]);
 	assert.deepEqual(await view(nonPartner), []);
+	await assert.rejects(
+		docLinkOwnerTransaction(connectionString, other, (tx) =>
+			sql`select approved_history from doc_chat_share where id = ${share}`.execute(
+				tx,
+			),
+		),
+		{ code: "42501" },
+	);
 	await client("dell")(path, 404);
 	assert.deepEqual(await revoke(other), []);
 	assert.deepEqual(await revoke(owner), [{ id: share }]);
@@ -6158,6 +6199,289 @@ test("Doc share storage binds the chat owner and recipient and closes access on 
 	await client("dell")(path, 404);
 	const original = await client()(path, 200);
 	assert.equal(original.turns[0]?.id, origin.turn.id);
+});
+
+const sharePreview = (chat: string) =>
+	`${chatPath(chat)}/shares/preview` as const;
+const shareCreate = (chat: string) => `${chatPath(chat)}/shares` as const;
+const sharePath = (id: string) => `/shares/${id}` as const;
+
+async function shareFixture(name: string) {
+	const deal = {
+		...(await sharedDeal(name)),
+		label: "Example Deal",
+	};
+	const mail = await replyEmail();
+	const email = {
+		ref: { kind: "email", id: mail },
+		label: "Example mail",
+		href: "/inbox/card/example",
+	};
+	const send = client();
+	const recipient = client("dell");
+	const first = await send("/turns", 202, {
+		question: "Review the deal",
+		idempotency_key: randomUUID(),
+	});
+	const chat = first.conversation_id;
+	const finish = (id: string, answer: object, evidence: object[]) =>
+		db
+			.query(
+				`update doc_turn set state = 'working', claim_id = gen_random_uuid(),
+			claim_until = now() + interval '1 minute',
+			claim_state = jsonb_build_object('reads', $2::int, 'sources', $3::jsonb)
+			where id = $1`,
+				[
+					id,
+					evidence.length,
+					Object.fromEntries(evidence.map((source, i) => [i, source])),
+				],
+			)
+			.then(() =>
+				db.query(
+					`update doc_turn set state = 'answered', claim_id = null, claim_until = null,
+			claim_state = null, answer = $2 where id = $1`,
+					[id, answer],
+				),
+			);
+	const dealAnswer = {
+		kind: "answer",
+		text: "The example deal is ready.",
+		sources: [deal],
+		proposal: { kind: "note", target: deal, text: "Example note" },
+	};
+	await finish(first.turn.id, dealAnswer, [deal]);
+	const receiptKey = randomUUID();
+	await send(`/turns/${first.turn.id}/confirmation`, 200, {
+		idempotency_key: receiptKey,
+		edits: {},
+	});
+	const { turn: second } = await send("/turns", 202, {
+		conversation_id: chat,
+		question: "What did the email say?",
+		idempotency_key: randomUUID(),
+		context: { kind: "email", workflow: "email_reply", id: mail },
+	});
+	const mailText =
+		"A private example detail embedded in ordinary answer prose.";
+	await finish(
+		second.id,
+		{
+			kind: "answer",
+			text: mailText,
+			sources: [email],
+			proposal: null,
+		},
+		[email],
+	);
+	const { turn: third } = await send("/turns", 202, {
+		conversation_id: chat,
+		question: "Review that deal and today's mail",
+		idempotency_key: randomUUID(),
+	});
+	await finish(
+		third.id,
+		{
+			kind: "answer",
+			text: mailText,
+			sources: [deal],
+			proposal: null,
+		},
+		[deal, email],
+	);
+
+	const preview = () =>
+		send(sharePreview(chat), 200, { recipient_user_id: other });
+	const create = async () => {
+		const { review_token } = await preview();
+		return send(shareCreate(chat), 201, {
+			recipient_user_id: other,
+			review_token,
+		});
+	};
+	const receipts = async () =>
+		(
+			await db.query("select * from save_receipt where idempotency_key = $1", [
+				receiptKey,
+			])
+		).rows;
+	return {
+		send,
+		recipient,
+		chat,
+		deal,
+		mail,
+		first: first.turn,
+		second,
+		third,
+		mailText,
+		preview,
+		create,
+		receipts,
+	};
+}
+
+test("Doc share preview withholds whole private turns and strips actions from the approved copy", async () => {
+	const {
+		send,
+		recipient,
+		chat,
+		first,
+		second,
+		third,
+		mailText,
+		preview,
+		create,
+	} = await shareFixture("Example Preview Deal");
+	const view = await preview();
+	await recipient(sharePreview(chat), 404, { recipient_user_id: owner });
+	assert.deepEqual(
+		view.turns.map(({ id }) => id),
+		[first.id],
+	);
+	assert.equal(view.withheld_turn_count, 2);
+	for (const hidden of [
+		second.question,
+		third.question,
+		mailText,
+		"Example note",
+	])
+		assert.ok(!JSON.stringify(view).includes(hidden));
+	assert.deepEqual(view.turns[0]?.answer, {
+		kind: "answer",
+		text: "The example deal is ready.",
+		sources: view.turns[0]?.answer.sources,
+		proposal: null,
+	});
+	const { share_id } = await create();
+	const active = await recipient(sharePath(share_id), 200);
+	assert.deepEqual(active.turns, view.turns);
+	const outgoing = await send(shareCreate(chat), 200);
+	assert.deepEqual(outgoing.recipients, [{ id: other, name: "Example Two" }]);
+	assert.deepEqual(
+		outgoing.shares.map((share) => share.share_id),
+		[share_id],
+	);
+	const incoming = await recipient("/shares", 200);
+	assert.deepEqual(
+		incoming.shares.map((share) => share.share_id),
+		[share_id],
+	);
+	assert.equal(active.read_only, true);
+	await recipient(chatPath(chat), 404);
+	await client("former_partner")(sharePath(share_id), 404);
+	await recipient(`/turns/${first.id}/confirmation`, 404, {
+		idempotency_key: randomUUID(),
+		edits: {},
+	});
+	await send(shareCreate(chat), 409, {
+		recipient_user_id: other,
+		review_token: "0".repeat(64),
+	});
+});
+
+test("Doc active share drops newly inaccessible turns and rejects stale continuation", async () => {
+	const { recipient, mail, first, second, third, mailText, create } =
+		await shareFixture("Example Live Share Deal");
+	await db.query(
+		`with stamp as (select set_config('engine.job', 'old_system', true))
+		insert into email_mailbox select $1::uuid, $2::uuid from stamp`,
+		[mail, other],
+	);
+	const { share_id } = await create();
+	const path = sharePath(share_id);
+	const viewed = await recipient(path, 200);
+	assert.deepEqual(
+		viewed.turns.map(({ id }) => id),
+		[first.id, second.id, third.id],
+	);
+	assert.ok(JSON.stringify(viewed).includes(mailText));
+	await db.query(
+		`with stamp as (select set_config('engine.job', 'old_system', true))
+		delete from email_mailbox using stamp where activity_id = $1 and user_id = $2`,
+		[mail, other],
+	);
+	await recipient(`${path}/continue`, 409, {
+		review_token: viewed.review_token,
+	});
+	const fresh = await recipient(path, 200);
+	assert.deepEqual(
+		fresh.turns.map(({ id }) => id),
+		[first.id],
+	);
+	assert.ok(!JSON.stringify(fresh).includes(mailText));
+	assert.ok(!JSON.stringify(fresh).includes(mail));
+});
+
+test("Doc independent continuation preserves approved history and leaves original and receipts untouched on revoke", async () => {
+	const { send, recipient, chat, deal, first, create, receipts } =
+		await shareFixture("Example Continuation Deal");
+	const original = await send(chatPath(chat), 200);
+	const originalReceipts = await receipts();
+	assert.equal(originalReceipts.length, 1);
+	const { share_id } = await create();
+	const path = sharePath(share_id);
+	const { review_token } = await recipient(path, 200);
+	await recipient(`${path}/continue`, 422, {
+		review_token,
+		attachments: [randomUUID()],
+	});
+	const { conversation_id } = await recipient(`${path}/continue`, 201, {
+		review_token,
+	});
+	assert.notEqual(conversation_id, chat);
+	const copied = await recipient(chatPath(conversation_id), 200);
+	assert.equal(copied.forked_from, null);
+	assert.equal(copied.turns.length, 1);
+	assert.notEqual(copied.turns[0]?.id, first.id);
+	assert.equal(copied.turns[0]?.question, first.question);
+	assert.equal(copied.turns[0]?.confirmation, null);
+	await send(chatPath(conversation_id), 404);
+	const credential = await issue(other);
+	const { turn } = await recipient("/turns", 202, {
+		conversation_id,
+		question: "What changed on the example deal?",
+		idempotency_key: randomUUID(),
+	});
+	const claimed = await claim(credential);
+	assert.equal(claimed.turn.id, turn.id);
+	assert.deepEqual(claimed.history, [
+		{
+			question: first.question,
+			answer: copied.turns[0]?.answer,
+		},
+	]);
+	const ownAnswer = {
+		kind: "answer",
+		text: "An independent example note.",
+		sources: [deal],
+		proposal: { kind: "note", target: deal, text: "Independent note" },
+	};
+	await db.query(
+		`update doc_turn set state = 'answered', claim_id = null, claim_until = null,
+		claim_state = null, answer = $2 where id = $1`,
+		[turn.id, ownAnswer],
+	);
+	const ownKey = randomUUID();
+	const ownSave = await recipient(`/turns/${turn.id}/confirmation`, 200, {
+		idempotency_key: ownKey,
+		edits: {},
+	});
+	const beforeRevoke = await recipient(chatPath(conversation_id), 200);
+	assert.deepEqual(beforeRevoke.turns[1]?.confirmation, ownSave.result);
+	await recipient(`${path}/revoke`, 404, {});
+	const revoked = await send(`${path}/revoke`, 200, {});
+	assert.deepEqual(await send(`${path}/revoke`, 200, {}), revoked);
+	assert.deepEqual((await recipient("/shares", 200)).shares, []);
+	assert.deepEqual((await send(shareCreate(chat), 200)).shares, []);
+	await recipient(path, 404);
+	await recipient(`${path}/continue`, 404, { review_token });
+	assert.deepEqual(
+		await recipient(chatPath(conversation_id), 200),
+		beforeRevoke,
+	);
+	assert.deepEqual(await send(chatPath(chat), 200), original);
+	assert.deepEqual(await receipts(), originalReceipts);
 });
 
 const followUp = (conversation_id: string) => ({

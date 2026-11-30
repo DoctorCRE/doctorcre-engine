@@ -2,6 +2,23 @@
 
 Each line shows a connection. The foreign keys below name the exact columns.
 
+### Doc chat share
+
+```mermaid
+---
+config:
+  layout: elk
+  flowchart:
+    htmlLabels: false
+---
+flowchart LR
+  center["Doc chat share"]
+  n0["Doc conversation"]
+  center --- n0
+  n1["Users and jobs (area)"]
+  center --- n1
+```
+
 ### Doc conversation
 
 ```mermaid
@@ -13,13 +30,15 @@ config:
 ---
 flowchart LR
   center["Doc conversation"]
+  n0["Doc chat share"]
+  center --- n0
   center --- center
-  n1["Doc skill session"]
-  center --- n1
-  n2["Doc turn"]
+  n2["Doc skill session"]
   center --- n2
-  n3["Users and jobs (area)"]
+  n3["Doc turn"]
   center --- n3
+  n4["Users and jobs (area)"]
+  center --- n4
 ```
 
 ### Doc judgment destination
@@ -176,6 +195,8 @@ flowchart LR
 
 | From table and columns                                                                        | To table and columns                                                                |
 | --------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------- |
+| [doc_chat_share](next.doc_chat_share.md) (`recipient_user_id`, `is_account_partner`)          | [app_user](next.app_user.md) (`id`, `is_account_partner`)                           |
+| [doc_chat_share](next.doc_chat_share.md) (`conversation_id`, `owner_user_id`)                 | [doc_conversation](next.doc_conversation.md) (`id`, `owner_user_id`)                |
 | [doc_conversation](next.doc_conversation.md) (`owner_user_id`, `is_account_partner`)          | [app_user](next.app_user.md) (`id`, `is_account_partner`)                           |
 | [doc_conversation](next.doc_conversation.md) (`forked_from_conversation_id`, `owner_user_id`) | [doc_conversation](next.doc_conversation.md) (`id`, `owner_user_id`)                |
 | [doc_conversation](next.doc_conversation.md) (`forked_from_turn_id`, `owner_user_id`)         | [doc_turn](next.doc_turn.md) (`id`, `owner_user_id`)                                |
@@ -205,10 +226,11 @@ flowchart LR
 
 Numbers count foreign keys between the two areas.
 
-[Changes and preferences](viewpoint-changes-preferences.md) (1) · [Deals](viewpoint-deals.md) (2) · [Email](viewpoint-email.md) (2) · [Knowledge](viewpoint-knowledge.md) (1) · [People](viewpoint-people.md) (1) · [Relationships](viewpoint-relationships.md) (4) · [Users and jobs](viewpoint-users-jobs.md) (4)
+[Changes and preferences](viewpoint-changes-preferences.md) (1) · [Deals](viewpoint-deals.md) (2) · [Email](viewpoint-email.md) (2) · [Knowledge](viewpoint-knowledge.md) (1) · [People](viewpoint-people.md) (1) · [Relationships](viewpoint-relationships.md) (4) · [Users and jobs](viewpoint-users-jobs.md) (5)
 
 ## Tables
 
+- [Doc chat share](next.doc_chat_share.md)
 - [Doc conversation](next.doc_conversation.md)
 - [Doc judgment destination](next.doc_judgment_destination.md)
 - [Doc judgment job](next.doc_judgment_job.md)

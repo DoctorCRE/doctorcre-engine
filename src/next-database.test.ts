@@ -2700,6 +2700,7 @@ const CHANGEABLE: Record<string, string[]> = {
 	commission_tier: ["closing_share"],
 	role: ["label"],
 	do_not_contact: ["until_date"],
+	doc_chat_share: ["revoked_at"],
 	doc_conversation: ["owner_user_id"],
 	doc_judgment_job: [
 		"claim_id",
@@ -2848,6 +2849,7 @@ const STAMP_COLUMNS = [
 	"changed_for_user_id",
 ];
 const DEFAULTED: Record<string, string[]> = {
+	doc_chat_share: ["created_at", "is_account_partner", "revoked_at"],
 	lead_document: ["previous_version"],
 	doc_skill_session: [
 		"completed_at",

@@ -87,6 +87,18 @@ The owner approved this design on 2026-11-25. Check each line on a signed-in app
 - [ ] **Edit from here** on a finished question loads it for revision. Sending opens the new branch at the revised question. It shows the earlier questions and answers. The chats list and the branch's source link reopen the previous version, including its later answers and saved receipts.
 - [ ] When Doc is still working on a later question, or a later question is queued or waiting, show those questions and ask the partner before retiring them. If the work changes while the partner reviews it, show the current list and ask again. Prior confirmed business saves stay in place.
 
+### Share a read-only copy
+
+- [ ] **Share with partner** opens a preview for the exact conversation and recipient. Show the approved questions, answers and source chips, and the count of withheld turns. The owner approves the preview before creating the copy. Ask the owner to review text they typed or pasted as well.
+- [ ] The recipient opens the copy from their shared chats. A copy shows completed, approved history in order. It has no composer, save, Undo, retry, edit, second opinion, file open, or approval controls. Show a source with an empty `href` as a plain label. Render only source-chip links and keep links in chat prose inactive.
+- [ ] **Continue in my own chat** opens a new conversation owned by the recipient. It carries the currently approved questions and answers only. The recipient can ask new questions there under their own access. The owner's chat and saved business receipts stay private.
+- [ ] On a fresh read, a turn whose sources the recipient can no longer access disappears along with the later history that could rely on it. If continuation returns `409 version_conflict`, fetch the copy again so the recipient can review what's available now. If no turns remain, disable continuation.
+- [ ] The owner can revoke each copy from **Share with partner**. On `404 not_found`, close the copy with "Shared conversation unavailable." A continuation that already started keeps its own history.
+
+Use `GET /conversations/{id}/shares` to load eligible recipients and active outgoing copies, then `POST /conversations/{id}/shares/preview` with `{ recipient_user_id }`. Preview returns `200 { read_only, turns, withheld_turn_count, review_token }`. Create with `POST /conversations/{id}/shares` and `{ recipient_user_id, review_token }`, returning `201 { share_id }`. A `409 version_conflict` asks the owner to preview again.
+
+Use `GET /shares` for incoming copy IDs and `GET /shares/{share_id}` for the current read-only view. Continue with that view's `review_token` as the sole field in `POST /shares/{share_id}/continue`. On `201 { conversation_id }`, open the new chat. Revoke with `POST /shares/{share_id}/revoke` and `{}`, returning `200 { share_id, revoked_at }`. All paths begin `/api/engine/doc`. See the [engine response shapes and rules](../new-database.md#shared-doc-chat-copies).
+
 ## Approve a Doc action
 
 - [ ] A pending action card shows the capability, exact target and limits. A file-write card also shows what the immediate write contains and the scope of later writes to that file. **Approve** saves a standing grant and **Deny** closes the card. If the claim is gone, the decision is refused with “Doc lost this turn; ask again”.

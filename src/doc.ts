@@ -45,6 +45,8 @@ import {
 	comparisonContext,
 	describeDocMatches,
 	findDocRecords,
+	prepareDocShareTurn,
+	projectedShare,
 	readDocRecordPick,
 	readSavedDealTour,
 	tourAskContext,
@@ -952,6 +954,212 @@ function transact<T>(
 	});
 }
 
+const shareRecipient = z.strictObject({ recipient_user_id: contextId });
+const shareReview = z.strictObject({
+	review_token: z.string().regex(/^[a-f0-9]{64}$/),
+});
+const createShare = shareRecipient.extend(shareReview.shape);
+
+async function shareRequest<T>(c: Context<DocEnv>, shape: z.ZodType<T>) {
+	const body: unknown = await c.req.json().catch(() => null);
+	if (!isArguments(body)) return reject(400, "invalid_json");
+	const parsed = shape.safeParse(body);
+	if (!parsed.success)
+		return reject(
+			422,
+			"invalid_field_value",
+			parsed.error.issues
+				.map(({ path }) => path.join("."))
+				.filter(Boolean)
+				.concat(
+					parsed.error.issues.flatMap((issue) =>
+						issue.code === "unrecognized_keys" ? issue.keys : [],
+					),
+				),
+		);
+	return parsed.data;
+}
+
+function shareView(
+	id: string,
+	recipient: string | null,
+	{ turns: projected, withheld_turn_count }: z.infer<typeof projectedShare>,
+) {
+	const turns = projected.map(({ view }) => view);
+	return {
+		read_only: true as const,
+		turns,
+		withheld_turn_count,
+		review_token: sortedHash({
+			id: id.toLowerCase(),
+			recipient,
+			turns,
+			withheld_turn_count,
+		}),
+	};
+}
+
+async function shareList(c: Context<DocEnv>, conversation?: string) {
+	if (conversation !== undefined && !isUuid(conversation))
+		return reject(404, "not_found");
+	return c.json(
+		await transact(
+			c,
+			async (tx) => {
+				if (conversation === undefined) {
+					const { rows: shares } = await sql<{
+						share_id: string;
+						created_at: string;
+					}>`
+				select id as share_id, to_jsonb(created_at) #>> '{}' as created_at
+				from doc_chat_share where recipient_user_id = ${ACTING_USER} and revoked_at is null
+				order by created_at desc, id desc`.execute(tx);
+					return { shares };
+				}
+				await lockChat(tx, conversation);
+				const [{ rows: recipients }, { rows: shares }] = [
+					await sql<{ id: string; name: string }>`
+				select u.id, p.name from app_user u join party p on p.id = u.id
+				where u.is_account_partner and u.id <> ${ACTING_USER} order by p.name, u.id`.execute(
+						tx,
+					),
+					await sql<{
+						share_id: string;
+						recipient_user_id: string;
+						created_at: string;
+					}>`
+				select id as share_id, recipient_user_id, to_jsonb(created_at) #>> '{}' as created_at
+				from doc_chat_share where conversation_id = ${conversation}
+					and owner_user_id = ${ACTING_USER} and revoked_at is null
+				order by created_at desc, id desc`.execute(tx),
+				];
+				return { recipients, shares };
+			},
+			{ expire: false },
+		),
+	);
+}
+
+async function previewOrCreateShare(
+	c: Context<DocEnv>,
+	id: string,
+	create: boolean,
+) {
+	if (!isUuid(id)) return reject(404, "not_found");
+	const request = create
+		? await shareRequest(c, createShare)
+		: await shareRequest(c, shareRecipient);
+	return transact(
+		c,
+		async (tx) => {
+			await lockChat(tx, id);
+			const recipient = await tx
+				.selectFrom("app_user")
+				.select("id")
+				.where("id", "=", request.recipient_user_id)
+				.where("id", "<>", ACTING_USER)
+				.where("is_account_partner", "=", true)
+				.executeTakeFirst();
+			if (!recipient)
+				return reject(422, "invalid_field_value", ["recipient_user_id"]);
+			const { rows } = await sql<
+				Parameters<typeof prepareDocShareTurn>[0]
+			>`${branchHistory(id)}
+			select t.id, to_jsonb(t.created_at) #>> '{}' as created_at, t.question,
+				t.answer, t.context, t.share_sources ${turnsOnBranch}
+			and t.state = 'answered' order by t.position`.execute(tx);
+			const history = JSON.stringify(rows.map(prepareDocShareTurn));
+			const {
+				rows: [projection],
+			} = await sql`
+			select turns, ${rows.length}::integer - jsonb_array_length(turns) as withheld_turn_count
+			from doc_share_visible_turns(${history}::jsonb, ${recipient.id}::uuid) as turns
+		`.execute(tx);
+			const approved = projectedShare.parse(projection);
+			const view = shareView(id, recipient.id, approved);
+			if (!("review_token" in request)) return c.json(view);
+			if (request.review_token !== view.review_token)
+				return reject(409, "version_conflict");
+			if (!approved.turns.length)
+				return reject(422, "invalid_field_value", ["review_token"]);
+			const {
+				rows: [share],
+			} = await sql<{ share_id: string }>`
+			insert into doc_chat_share (conversation_id, owner_user_id, recipient_user_id,
+				approved_history, withheld_turn_count)
+			values (${id}, ${ACTING_USER}, ${recipient.id}, ${JSON.stringify(approved.turns)}::jsonb,
+				${approved.withheld_turn_count})
+			returning id as share_id
+		`.execute(tx);
+			if (!share) throw new Error("Doc chat share insert returned no row");
+			return c.json(share, 201);
+		},
+		{ expire: false },
+	);
+}
+
+async function readOrContinueShare(
+	c: Context<DocEnv>,
+	id: string,
+	continuation: boolean,
+) {
+	if (!isUuid(id)) return reject(404, "not_found");
+	const request = continuation && (await shareRequest(c, shareReview));
+	return transact(
+		c,
+		async (tx) => {
+			const {
+				rows: [share],
+			} = await sql`select * from read_doc_chat_share(${id}::uuid)`.execute(tx);
+			if (!share) return reject(404, "not_found");
+			const approved = projectedShare.parse(share);
+			const view = shareView(id, null, approved);
+			if (!request) return c.json(view);
+			if (request.review_token !== view.review_token || !approved.turns.length)
+				return reject(409, "version_conflict");
+			const { id: conversation_id } = await tx
+				.insertInto("doc_conversation")
+				.values({ owner_user_id: ACTING_USER })
+				.returning("id")
+				.executeTakeFirstOrThrow();
+			await sql`
+			insert into doc_turn (conversation_id, owner_user_id, position, idempotency_key,
+				request_hash, question, state, answer, share_sources, answered_by)
+			select ${conversation_id}, ${ACTING_USER}, position, gen_random_uuid(),
+				${view.review_token}, turn #>> '{view,question}', 'answered',
+				turn #> '{view,answer}', turn -> 'evidence', null
+			from jsonb_array_elements(${JSON.stringify(approved.turns)}::jsonb)
+				with ordinality as history(turn, position)
+		`.execute(tx);
+			return c.json({ conversation_id }, 201);
+		},
+		{ expire: false },
+	);
+}
+
+async function revokeShare(c: Context<DocEnv>, id: string) {
+	if (!isUuid(id)) return reject(404, "not_found");
+	await shareRequest(c, z.strictObject({}));
+	const share = await transact(
+		c,
+		async (tx) => {
+			await sql`update doc_chat_share set revoked_at = clock_timestamp()
+			where id = ${id} and owner_user_id = ${ACTING_USER} and revoked_at is null`.execute(
+				tx,
+			);
+			const {
+				rows: [share],
+			} = await sql<{ share_id: string; revoked_at: string }>`
+			select id as share_id, to_jsonb(revoked_at) #>> '{}' as revoked_at from doc_chat_share
+			where id = ${id} and owner_user_id = ${ACTING_USER}`.execute(tx);
+			if (!share) return reject(404, "not_found");
+			return share;
+		},
+		{ expire: false },
+	);
+	return c.json(share);
+}
+
 type WaitingAsk = Pick<
 	Selectable<DB["doc_turn"]>,
 	"conversation_id" | "context" | "question" | "request_hash"
@@ -1094,6 +1302,19 @@ export function docRoutes() {
 				}),
 			);
 		})
+		.get("/conversations/:id/shares", (c) => shareList(c, c.req.param("id")))
+		.get("/shares", (c) => shareList(c))
+		.post("/conversations/:id/shares/preview", (c) =>
+			previewOrCreateShare(c, c.req.param("id"), false),
+		)
+		.post("/conversations/:id/shares", (c) =>
+			previewOrCreateShare(c, c.req.param("id"), true),
+		)
+		.get("/shares/:id", (c) => readOrContinueShare(c, c.req.param("id"), false))
+		.post("/shares/:id/continue", (c) =>
+			readOrContinueShare(c, c.req.param("id"), true),
+		)
+		.post("/shares/:id/revoke", (c) => revokeShare(c, c.req.param("id")))
 		.get("/skill-sessions/:kind/:id/:skill", (c) => skillSession(c, false))
 		.post("/skill-sessions/:kind/:id/:skill", (c) => skillSession(c, true))
 		.post("/skill-sessions/vendor/:id/vendor_outreach/recipient", (c) =>
