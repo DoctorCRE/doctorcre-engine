@@ -17,11 +17,12 @@ import {
 } from "./doc-link.ts";
 import {
 	type DocChoices,
+	defaultDocChoices,
 	docCatalogReport,
 	docChoices,
 	docProvider,
 	docResetTime,
-	readDocChoices,
+	readSavedDocChoices,
 	readyDocChoice,
 	recordDocCatalog,
 	saveDocChoices,
@@ -183,19 +184,20 @@ export function claimDocLink(c: Context<WriterEnv>) {
 				{ status: 400, headers: noStore },
 			);
 		const updateRequired = boundary !== docLinkPromptBoundary;
-		const choice = report && (await readDocChoices(tx, owner));
+		const savedChoice = report && (await readSavedDocChoices(tx, owner));
+		const choice = savedChoice ?? defaultDocChoices;
 		const runWith =
-			!updateRequired &&
-			choice &&
-			report &&
-			readyDocChoice(choice, report.providers);
+			!updateRequired && report && readyDocChoice(choice, report.providers);
+		const mail = report?.providers.find(({ provider }) => provider === backend);
+		const mailRunWith =
+			!updateRequired && savedChoice && mail
+				? readyDocChoice(savedChoice, [mail], "mail_readiness")
+				: null;
 		if (report) await recordDocCatalog(tx, owner, report.providers);
 		const available: DocWorkReadiness | undefined = report
 			? {
 					chat: updateRequired ? "signed_out" : runWith ? "ready" : null,
-					mail:
-						report.providers.find(({ provider }) => provider === backend)
-							?.mail_readiness ?? null,
+					mail: mail?.mail_readiness ?? null,
 				}
 			: updateRequired
 				? { chat: "signed_out", mail: readiness?.mail ?? null }
@@ -214,13 +216,10 @@ export function claimDocLink(c: Context<WriterEnv>) {
 			await expireDocTurns(tx, owner);
 			return new Response(null, { status: 204, headers: noStore });
 		}
-		const work = await claimDocWork(
-			tx,
-			owner,
-			macRunner(asked),
-			available,
-			choice && runWith ? { choice, run_with: runWith } : undefined,
-		);
+		const work = await claimDocWork(tx, owner, macRunner(asked), available, {
+			chat: runWith ? { choice, run_with: runWith } : undefined,
+			mail: mailRunWith,
+		});
 		return work
 			? Response.json(work, { headers: noStore })
 			: new Response(null, { status: 204, headers: noStore });

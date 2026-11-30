@@ -1006,6 +1006,63 @@ test("lead intake accepts formatted phones and city-only CRE inquiries with emai
 	);
 });
 
+test("lead intake matches complete phone numbers and stores their E.164 form", async (t) => {
+	for (const [name, phone, contact, e164] of [
+		["domestic", "(512) 555.0146", "+1 512-555-0146", "+15125550146"],
+		[
+			"international",
+			"+44 (20) 7946 0958",
+			"+44 20 7946-0958",
+			"+442079460958",
+		],
+		["ext", "(512) 555-0147 ext. 123", "512-555-0147 x123", "+15125550147"],
+		["x", "512-555-0148x123", "(512) 555-0148 ext. 123", "+15125550148"],
+	]) {
+		await t.test(name, async () => {
+			const result = await intake(
+				notice(`intake-phone-${name}`, { email: undefined, phone }, contact),
+			);
+			assert.equal(result.status, 201);
+			await assertRows(
+				1,
+				"select from lead_email_source where activity_id = $1 and prospect->>'phone' = $2",
+				result.body.activity_id,
+				e164,
+			);
+		});
+	}
+});
+
+test("lead intake leaves only evidence for invalid phones and phone fragments", async (t) => {
+	for (const [name, phone, contact] of [
+		["letters", "bad5125550149", "512-555-0149"],
+		["short", "555-12", "555-12"],
+		["hyphen-suffix", "(512) 555-0149", "512-555-0149-44"],
+		["digit-suffix", "(512) 555-0149", "512555014944"],
+		["word-prefix", "(512) 555-0149", "case512-555-0149"],
+		["word-suffix", "(512) 555-0149", "512-555-0149case"],
+		["hyphen-prefix", "(512) 555-0149", "44-512-555-0149"],
+		["international-prefix", "(512) 555-0149", "+44 512-555-0149"],
+	]) {
+		await t.test(name, async () => {
+			const request = notice(
+				`intake-phone-${name}`,
+				{ email: undefined, phone },
+				contact,
+			);
+			const result = await intake(request);
+			assert.equal(result.status, 422);
+			assert.equal(result.body.error, "lead_email_not_eligible");
+			await assertRows(
+				1,
+				`select from lead_email_evidence where message_id = $1
+					and not exists (select from email where message_id = $1)`,
+				request.email.message_id,
+			);
+		});
+	}
+});
+
 test("ineligible email leaves evidence only", async (t) => {
 	const { rowCount: proposals } = await db.query("select from proposal");
 	const internal = notice("internal");

@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { introductionContext } from "./activity/introduction-judgment.ts";
+import { docChoice } from "./doc-models.ts";
 import { UUID } from "./uuid.ts";
 
 const mailClaim = z.object({
@@ -8,6 +9,7 @@ const mailClaim = z.object({
 	activity_id: z.string().regex(UUID),
 	subject: z.string(),
 	body: z.string(),
+	run_with: docChoice.optional(),
 });
 
 export const judgmentClaimSchema = z.discriminatedUnion("kind", [

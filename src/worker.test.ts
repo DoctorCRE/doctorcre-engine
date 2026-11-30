@@ -10,6 +10,21 @@ test("an unknown path answers the old not-found body", async () => {
 	);
 });
 
+test("Doc link accepts request bodies up to 512 KiB before authentication", async () => {
+	for (const [bytes, status] of [
+		[65_537, 401],
+		[524_288, 401],
+		[524_289, 413],
+	] as const) {
+		const response = await app.request("/api/engine/doc/link/claim", {
+			method: "POST",
+			headers: { "Content-Type": "application/json" },
+			body: JSON.stringify("a".repeat(bytes - 2)),
+		});
+		assert.equal(response.status, status, `${bytes} bytes`);
+	}
+});
+
 const ORIGIN = "https://app.example.test";
 const signedIn = {
 	CARR: {

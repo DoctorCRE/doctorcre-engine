@@ -88,50 +88,31 @@ function quotesFact(evidence: string, fact: string) {
 	);
 }
 
-function normalizePhone(
-	phone: string,
-): { e164: string; digits: string } | undefined {
-	const trimmed = phone.trim();
-	const rawDigits = trimmed.replace(/\D/g, "");
-	if (rawDigits.length < 7 || rawDigits.length > 15) return undefined;
-	if (trimmed.startsWith("+")) {
-		const digits = rawDigits.replace(/^1(?=\d{10}$)/, "");
-		return { e164: `+${rawDigits}`, digits };
-	}
-	if (rawDigits.length === 10)
-		return { e164: `+1${rawDigits}`, digits: rawDigits };
-	if (rawDigits.length === 11 && rawDigits.startsWith("1"))
-		return { e164: `+${rawDigits}`, digits: rawDigits.slice(1) };
-	return { e164: `+${rawDigits}`, digits: rawDigits };
+const phoneToken =
+	/(\+?\(?\d+(?:[(). \t-]+\d+)*\)?)(?:[ \t]*(?:ext\.?|x)[ \t]*\d+)?/gi;
+const phoneWord = /[\w+]/;
+
+function e164Phone(number: string) {
+	const digits = number.replace(/\D/g, "");
+	if (digits.length < 7 || digits.length > 15) return undefined;
+	const prefix = digits.length === 10 && !number.startsWith("+") ? "+1" : "+";
+	return prefix + digits;
 }
 
-function bodyHasPhone(body: string, digits: string): boolean {
-	const word = /\w/;
-	for (let start = 0; start < body.length; start++) {
-		if (body[start] !== digits[0]) continue;
-		if (start > 0 && word.test(body[start - 1] ?? "")) continue;
-		let di = 0;
-		let i = start;
-		while (i < body.length && di < digits.length) {
-			const ch = body[i] ?? "";
-			if (ch === digits[di]) {
-				di++;
-				i++;
-			} else if (
-				ch === " " ||
-				ch === "(" ||
-				ch === ")" ||
-				ch === "." ||
-				ch === "-"
-			) {
-				i++;
-			} else {
-				break;
-			}
-		}
+function proposedPhone(value: string) {
+	const trimmed = value.trim();
+	const [match] = trimmed.matchAll(phoneToken);
+	return match?.[0] === trimmed && match[1] ? e164Phone(match[1]) : undefined;
+}
+
+function bodyHasPhone(body: string, phone: string) {
+	for (const match of body.matchAll(phoneToken)) {
+		const [token, number] = match;
 		if (
-			di === digits.length &&
-			(i === body.length || !word.test(body[i] ?? ""))
+			number &&
+			!phoneWord.test(body[match.index - 1] ?? "") &&
+			!phoneWord.test(body[match.index + token.length] ?? "") &&
+			e164Phone(number) === phone
 		)
 			return true;
 	}
@@ -163,9 +144,8 @@ function identified(
 	}
 	let normalizedPhone: string | undefined;
 	if (phone !== undefined) {
-		const parsed = normalizePhone(phone);
-		if (!parsed || !bodyHasPhone(body, parsed.digits)) return;
-		normalizedPhone = parsed.e164;
+		normalizedPhone = proposedPhone(phone);
+		if (!normalizedPhone || !bodyHasPhone(body, normalizedPhone)) return;
 	}
 	if (street_address) {
 		if (

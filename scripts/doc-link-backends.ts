@@ -579,7 +579,10 @@ function parseSemver(text: string): [number, number, number] | undefined {
 }
 
 function isSupportedCodexVersion(stdout: string) {
-	const match = /^codex-cli (\d+\.\d+\.\d+)$/.exec(stdout.trim());
+	const match =
+		/^codex-cli (\d+\.\d+\.\d+)(?:\+[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?$/.exec(
+			stdout.trim(),
+		);
 	if (!match?.[1]) return false;
 	const actual = parseSemver(match[1]);
 	const minimum = parseSemver(codexVersion);

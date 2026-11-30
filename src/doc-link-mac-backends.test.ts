@@ -459,39 +459,45 @@ test("codexReset rolls past-midnight same-day reset times to the next UTC day", 
 	assert.equal(reset, Date.UTC(2026, 10, 30, 0, 30, 0) / 1_000);
 });
 
-test("isCodexCatalogValid accepts isolated multi-model catalogs and rejects shell-enabled models", async () => {
+test("Codex catalog validation checks the isolation of every model", async () => {
 	await using directory = await mkdtempDisposable(
 		join(process.cwd(), ".scratch."),
 	);
-	const valid = join(directory.path, "valid.json");
-	await writeFile(
-		valid,
-		JSON.stringify({
-			models: [
-				{
-					slug: "gpt-6.2-sol",
-					shell_type: "disabled",
-					apply_patch_tool_type: null,
-					experimental_supported_tools: [],
-				},
-			],
-		}),
-	);
-	assert.equal(await isCodexCatalogValid(valid), true);
+	const path = join(directory.path, "models.json");
+	const defaults = {
+		supported_reasoning_levels: [{ effort: "low", description: "Fast" }],
+		default_reasoning_level: "low",
+		shell_type: "disabled",
+		apply_patch_tool_type: null,
+		experimental_supported_tools: [],
+		visibility: "list",
+		supported_in_api: true,
+		priority: 0,
+		support_verbosity: false,
+		truncation_policy: { mode: "tokens", limit: 10_000 },
+	};
+	const first = {
+		...defaults,
+		slug: "fixture-chat",
+		display_name: "Fixture Chat",
+	};
+	const second = {
+		...defaults,
+		slug: "fixture-mail",
+		display_name: "Fixture Mail",
+	};
+	await writeFile(path, JSON.stringify({ models: [first, second] }));
+	assert.equal(await isCodexCatalogValid(path), true);
 
-	const unsafe = join(directory.path, "unsafe.json");
-	await writeFile(
-		unsafe,
-		JSON.stringify({
-			models: [
-				{
-					slug: "gpt-6.2-sol",
-					shell_type: "bash",
-					apply_patch_tool_type: null,
-					experimental_supported_tools: [],
-				},
-			],
-		}),
-	);
-	assert.equal(await isCodexCatalogValid(unsafe), false);
+	for (const [field, value] of [
+		["shell_type", "shell_command"],
+		["apply_patch_tool_type", "freeform"],
+		["experimental_supported_tools", ["example_tool"]],
+	] as const) {
+		await writeFile(
+			path,
+			JSON.stringify({ models: [first, { ...second, [field]: value }] }),
+		);
+		assert.equal(await isCodexCatalogValid(path), false, field);
+	}
 });

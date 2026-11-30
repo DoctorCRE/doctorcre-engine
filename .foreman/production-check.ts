@@ -120,7 +120,9 @@ async function hasMigration(get: Get, target: string) {
 		);
 
 	const files = range.files;
+	// The compare file list only shows the net change across the range.
 	if (
+		commits.length === 1 &&
 		Array.isArray(files) &&
 		files.length < 300 &&
 		files.every(
@@ -128,25 +130,22 @@ async function hasMigration(get: Get, target: string) {
 				typeof file === "object" &&
 				file !== null &&
 				"filename" in file &&
-				typeof file.filename === "string",
-		) &&
-		!files.some(
-			(file) => (file as { filename: string }).filename === "wrangler.jsonc",
+				typeof file.filename === "string" &&
+				file.filename !== "wrangler.jsonc" &&
+				!(
+					"previous_filename" in file &&
+					file.previous_filename === "wrangler.jsonc"
+				),
 		)
 	)
 		return false;
 
-	const migrationCache = new Map<string, ReturnType<typeof readMigrations>>();
 	const migrations = async (commit: string) => {
-		const cached = migrationCache.get(commit);
-		if (cached !== undefined) return cached;
 		const response = await get(
 			`contents/wrangler.jsonc?ref=${commit}`,
 			"application/vnd.github.raw+json",
 		);
-		const parsed = readMigrations(await response.text());
-		migrationCache.set(commit, parsed);
-		return parsed;
+		return readMigrations(await response.text());
 	};
 	const baseline = await migrations(base);
 	for (const sha of commits.toReversed()) {
