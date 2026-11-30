@@ -6,13 +6,16 @@ import {
 	Refusal,
 	refuse,
 } from "../answer.ts";
+import { documentTextRequest } from "../attachments.ts";
 import type { DatabaseEnv } from "../reader.ts";
+import { isUuid } from "../uuid.ts";
 import { readLeadBoard, readNextLeadBoard } from "./board.ts";
 import { readLeadCounts } from "./counts.ts";
 import {
 	historyCursors,
 	readLeadDetail,
 	readNextLeadDetail,
+	readNextLeadDocumentText,
 } from "./detail.ts";
 import { DEFAULT_CADENCE, readQuietFollowUps } from "./quiet-follow-ups.ts";
 import { readReasonsToReachOut } from "./reasons-to-reach-out.ts";
@@ -59,6 +62,24 @@ leads.get("/leads", async (c) => {
 			? new Refusal(422, "unhandled_verb_failure")
 			: board;
 	});
+});
+
+leads.get("/leads/:lead/documents/:document/text", async (c) => {
+	const args = documentTextRequest(new URL(c.req.url).searchParams);
+	if (args instanceof Refusal) return refuse(c, args);
+	const { lead, document } = c.req.param();
+	if (!isUuid(lead) || !isUuid(document))
+		return refuse(c, new Refusal(404, "not_found"));
+	return answerNextRead(
+		c,
+		"lead-board",
+		async (db) =>
+			(await readNextLeadDocumentText(db, {
+				lead,
+				document,
+				...(args.extraction && { extraction: args.extraction }),
+			})) ?? new Refusal(404, "not_found"),
+	);
 });
 
 leads.get("/leads/counts", async (c) => {

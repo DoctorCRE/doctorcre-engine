@@ -37,7 +37,7 @@ flowchart LR
   a-commissions["Commissions"]
   a-people ---|1| a-commissions
   a-documents["Documents"]
-  a-people ---|1| a-documents
+  a-people ---|2| a-documents
   a-email["Email"]
   a-people ---|1| a-email
   a-leads["Leads"]

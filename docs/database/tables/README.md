@@ -92,7 +92,7 @@
 | [next.doc_skill_session](next.doc_skill_session.md)                                         | 10      |         | BASE TABLE |
 | [next.doc_turn](next.doc_turn.md)                                                           | 18      |         | BASE TABLE |
 | [next.document](next.document.md)                                                           | 18      |         | BASE TABLE |
-| [next.document_extraction](next.document_extraction.md)                                     | 16      |         | BASE TABLE |
+| [next.document_extraction](next.document_extraction.md)                                     | 17      |         | BASE TABLE |
 | [next.document_kind](next.document_kind.md)                                                 | 6       |         | BASE TABLE |
 | [next.email](next.email.md)                                                                 | 15      |         | BASE TABLE |
 | [next.email_current_summary](next.email_current_summary.md)                                 | 7       |         | VIEW       |
@@ -124,6 +124,7 @@
 | [next.knowledge_source](next.knowledge_source.md)                                           | 12      |         | BASE TABLE |
 | [next.knowledge_topic](next.knowledge_topic.md)                                             | 6       |         | BASE TABLE |
 | [next.lead_contact_draft](next.lead_contact_draft.md)                                       | 17      |         | BASE TABLE |
+| [next.lead_document](next.lead_document.md)                                                 | 6       |         | BASE TABLE |
 | [next.lead_email_attention](next.lead_email_attention.md)                                   | 6       |         | BASE TABLE |
 | [next.lead_email_evidence](next.lead_email_evidence.md)                                     | 5       |         | BASE TABLE |
 | [next.lead_email_source](next.lead_email_source.md)                                         | 6       |         | BASE TABLE |
@@ -490,6 +491,7 @@
 | next.invoice_name                             | text                | value text                                                                                                                                                                                                                  | FUNCTION |
 | next.is_time_zone                             | bool                | zone text                                                                                                                                                                                                                   | FUNCTION |
 | next.keep_call_recorder                       | trigger             |                                                                                                                                                                                                                             | FUNCTION |
+| next.keep_lead_document_scope                 | trigger             |                                                                                                                                                                                                                             | FUNCTION |
 | next.keep_recorded_introduction               | trigger             |                                                                                                                                                                                                                             | FUNCTION |
 | next.knowledge_business_day                   | date                |                                                                                                                                                                                                                             | FUNCTION |
 | next.knowledge_deal_closings                  | deal_town_history   | wanted_deal uuid                                                                                                                                                                                                            | FUNCTION |
@@ -498,6 +500,7 @@
 | next.knowledge_partner                        | uuid                |                                                                                                                                                                                                                             | FUNCTION |
 | next.knowledge_source_accessible              | bool                | source_activity uuid, source_document uuid                                                                                                                                                                                  | FUNCTION |
 | next.lead_contact_draft_review                | trigger             |                                                                                                                                                                                                                             | FUNCTION |
+| next.lead_document_stored                     | trigger             |                                                                                                                                                                                                                             | FUNCTION |
 | next.lead_email_attention_change              | trigger             |                                                                                                                                                                                                                             | FUNCTION |
 | next.lead_flagged_by_a_user                   | trigger             |                                                                                                                                                                                                                             | FUNCTION |
 | next.lead_or_client_how_found                 | trigger             |                                                                                                                                                                                                                             | FUNCTION |

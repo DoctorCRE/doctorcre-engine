@@ -2847,6 +2847,7 @@ const STAMP_COLUMNS = [
 	"changed_for_user_id",
 ];
 const DEFAULTED: Record<string, string[]> = {
+	lead_document: ["previous_version"],
 	doc_skill_session: [
 		"completed_at",
 		"completed_position",
@@ -5916,6 +5917,7 @@ const MERGE_KEYS = [
 	"deal_town_history_agent_pkey",
 	"do_not_contact_pkey",
 	"lead_contact_draft_party_id_key",
+	"lead_document_document_id_lead_id_kind_version_key",
 	"lead_email_attention_pkey",
 	"lead_email_source_activity_id_party_id_key",
 	"lead_stage_move_party_id_from_stage_to_stage_activity_id_key",

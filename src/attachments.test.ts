@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { createHash, randomUUID } from "node:crypto";
 import { after, before, type TestContext, test } from "node:test";
+import { copyTest, readSchema } from "./test-copy.ts";
 import { doorTest } from "./test-door.ts";
 
 Object.assign(globalThis, {
@@ -109,7 +110,10 @@ before(async () => {
 	insert into email (activity_id, message_id, sender, subject, body) values ('${id(4)}', 'Example@example.test', 'sender@example.test', 'Example', 'Example body'), ('${id(5)}', 'Second@example.test', 'sender@example.test', 'Second', 'Second body');
 	insert into activity_about (activity_id, deal_id) values ('${id(4)}', '${id(2)}'), ('${id(5)}', '${id(2)}'); commit;`);
 });
-after(cleanup);
+after(async () => {
+	await db.query("rollback");
+	await cleanup();
+});
 
 const fileToDeal = (
 	sha256: string,
@@ -209,6 +213,128 @@ test("a signed-in partner files an upload and sees both versions on the deal", a
 			],
 		});
 	}
+});
+
+test("a skill chat files once on its exact record and leaves the file in Documents", async (t) => {
+	const lead = id(70);
+	const dealChat = id(71);
+	const leadChat = id(72);
+	await db.query(`begin; set local engine.job = 'old_system';
+		insert into how_found values ('referral', 'Referral');
+		insert into party (id, kind, name, how_found) values ('${lead}', 'person', 'Example Lead', 'referral'),
+			('${id(73)}', 'person', 'Example Partner', null), ('${id(74)}', 'person', 'Other Example Partner', null);
+		insert into app_user (id, slug) values ('${id(73)}', 'joe'), ('${id(74)}', 'dell');
+		insert into role values ('lead', 'Lead');
+		insert into stage (role, slug, label) values ('lead', 'new', 'New');
+		insert into party_role (party_id, role, stage) values ('${lead}', 'lead', 'new');
+		insert into doc_conversation (id, owner_user_id) values ('${dealChat}', '${id(73)}'), ('${leadChat}', '${id(73)}');
+		insert into doc_skill_session (conversation_id, owner_user_id, skill, deal_id, lead_id) values
+			('${dealChat}', '${id(73)}', 'compare_lois', '${id(2)}', null),
+			('${leadChat}', '${id(73)}', 'lead_outreach', null, '${lead}');
+		commit;`);
+	const sha256 = await uploadDealFile(t, "A file for a Doc skill");
+	const name = "Sample skill file.pdf";
+	for (const [record, conversation, wrong] of [
+		["deals", dealChat, leadChat],
+		["leads", leadChat, dealChat],
+	] as const) {
+		const target = record === "deals" ? id(2) : lead;
+		const file = (
+			conversation_id: string,
+			user = "joe",
+			changes: object = {},
+		) =>
+			request(
+				{ user },
+				`${record}/${target}/documents`,
+				{
+					method: "POST",
+					body: JSON.stringify({
+						idempotency_key: key,
+						sha256,
+						name,
+						kind: "other",
+						conversation_id,
+						...changes,
+					}),
+				},
+				bindings,
+			);
+		const key = randomUUID();
+		await assertRefusal(await file(wrong), "not_found", 404);
+		await assertRefusal(await file(conversation, "dell"), "not_found", 404);
+		const first = await file(conversation);
+		assert.equal(first.status, 201);
+		const receipt = await json(first);
+		assert.partialDeepStrictEqual(receipt, {
+			name,
+			sha256,
+			kind: "other",
+			supersedes_id: null,
+			filed_by: "joe",
+		});
+		const replay = await file(conversation);
+		assert.equal(replay.status, 200);
+		assert.deepEqual(await json(replay), { ...receipt, replayed: true });
+
+		assert.equal(typeof receipt.document_id, "string");
+		const download = await request(
+			{ user: "dell" },
+			`documents/${receipt.document_id}`,
+			{},
+			bindings,
+		);
+		assert.equal(download.status, 200);
+		assert.match(await download.text(), /A file for a Doc skill/);
+
+		const expected = [{ id: receipt.document_id, version: 1 }];
+		if (record === "leads") {
+			const newHash = await uploadDealFile(t, "A revised lead file");
+			const replacement = await file(conversation, "joe", {
+				idempotency_key: randomUUID(),
+				sha256: newHash,
+				supersedes_id: receipt.document_id,
+			});
+			assert.equal(replacement.status, 201);
+			const revised = await json(replacement);
+			assert.partialDeepStrictEqual(revised, {
+				lead_id: lead,
+				supersedes_id: receipt.document_id,
+			});
+			expected.unshift({ id: revised.document_id, version: 2 });
+		}
+
+		// Removing the App chip is local to the composer. The record still serves the same file.
+		const detail = await request(
+			{ user: "dell" },
+			record === "deals"
+				? `deals/${target}`
+				: `leads?workspace=leads&lead_id=${target}`,
+			{},
+			{ DEALS_READ_SCHEMA: "next", LEADS_READ_SCHEMA: "next" },
+		);
+		assert.equal(detail.status, 200);
+		const body = await json(detail);
+		const recordDetail = record === "deals" ? body : body.detail;
+		assert.ok(
+			recordDetail &&
+				typeof recordDetail === "object" &&
+				"documents" in recordDetail,
+		);
+		const documents: unknown = recordDetail.documents;
+		assert.ok(Array.isArray(documents));
+		assert.deepEqual(
+			documents
+				.filter((doc) => doc.name === name)
+				.map(({ id, version }) => ({ id, version })),
+			expected,
+		);
+	}
+	const { rows } = await db.query(
+		"select count(*)::int as count from document where sha256 = $1",
+		[sha256],
+	);
+	assert.deepEqual(rows, [{ count: 2 }]);
 });
 
 test("signed-in filing checks the existing hash before checking replacement lineage", async (t) => {
@@ -595,4 +721,84 @@ test("files upload, attach and open through door 20", async (t) => {
 			});
 		},
 	);
+});
+
+test("the populated lead document migration runs twice and matches fresh storage", async () => {
+	const prior = copyTest();
+	await prior.setup();
+	try {
+		const migration = await readSchema("add-lead-documents.sql");
+		await prior.db.query(`
+			alter table document_extraction drop column lead_document_id, alter column deal_id set not null;
+			drop trigger keep_lead_document_scope on document;
+			drop table lead_document;
+			drop function lead_document_stored(), keep_lead_document_scope();
+			begin; set local engine.job = 'old_system';
+			insert into party (id, kind, name) values ('${id(80)}', 'person', 'Example Partner');
+			insert into app_user (id, slug) values ('${id(80)}', 'sample-partner');
+			insert into deal (id, name, owner_user_id) values ('${id(81)}', 'Example Deal', '${id(80)}');
+			insert into document_kind values ('other', 'Other');
+			insert into document (id, deal_id, name, kind, r2_key, content_type, sha256, bytes)
+			values ('${id(82)}', '${id(81)}', 'Example.pdf', 'other', 'example/file', 'application/pdf', repeat('a', 64), 20);
+			insert into document_extraction
+				(id, document_id, deal_id, extracted_at, method, extractor_version, text_format_version, status, pages)
+			values ('${id(83)}', '${id(82)}', '${id(81)}', now(), 'text_layer', 'v1', 'page-text.v1', 'produced', array['Example text']);
+			commit;`);
+		await prior.db.query(migration);
+		await prior.db.query(migration);
+		const catalog = (database: typeof db) =>
+			database.query(`
+				with relations as (
+					select oid, relname, relacl from pg_class
+					where oid in ('next.lead_document'::regclass, 'next.document'::regclass, 'next.document_extraction'::regclass)
+				)
+				select relname, 'table' as name, relacl::text as definition from relations
+				union all
+				select r.relname, a.attname, concat_ws(':', format_type(a.atttypid, a.atttypmod), a.attnotnull,
+					a.attgenerated, pg_get_expr(d.adbin, d.adrelid), a.attacl)
+				from relations r join pg_attribute a on a.attrelid = r.oid
+				left join pg_attrdef d on d.adrelid = a.attrelid and d.adnum = a.attnum
+				where a.attnum > 0 and not a.attisdropped
+				union all
+				select r.relname, c.conname, pg_get_constraintdef(c.oid)
+				from relations r join pg_constraint c on c.conrelid = r.oid
+				union all
+				select r.relname, t.tgname, pg_get_triggerdef(t.oid)
+				from relations r join pg_trigger t on t.tgrelid = r.oid where not t.tgisinternal
+				union all
+				select r.relname, c.relname, pg_get_indexdef(i.indexrelid)
+				from relations r join pg_index i on i.indrelid = r.oid join pg_class c on c.oid = i.indexrelid
+				order by 1, 2, 3`);
+		assert.deepEqual((await catalog(prior.db)).rows, (await catalog(db)).rows);
+		const { rows } = await prior.db.query(
+			"select document_id, deal_id, lead_document_id, pages from document_extraction where id = $1",
+			[id(83)],
+		);
+		assert.deepEqual(rows, [
+			{
+				document_id: id(82),
+				deal_id: id(81),
+				lead_document_id: null,
+				pages: ["Example text"],
+			},
+		]);
+		const { rows: grants } = await prior.db.query(`
+			select has_table_privilege('engine_reader', 'next.lead_document', 'select') as reader_reads,
+				has_any_column_privilege('engine_reader', 'next.lead_document', 'insert') as reader_writes,
+				has_column_privilege('engine', 'next.lead_document', 'lead_id', 'insert') as writer_inserts,
+				has_any_column_privilege('engine', 'next.lead_document', 'update') as writer_updates,
+				has_table_privilege('engine', 'next.lead_document', 'delete') as writer_deletes`);
+		assert.deepEqual(grants, [
+			{
+				reader_reads: true,
+				reader_writes: false,
+				writer_inserts: true,
+				writer_updates: false,
+				writer_deletes: false,
+			},
+		]);
+	} finally {
+		await prior.db.query("rollback");
+		await prior.cleanup();
+	}
 });

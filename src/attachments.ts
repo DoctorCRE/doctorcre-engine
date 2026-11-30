@@ -1,10 +1,10 @@
 import { type Context, Hono } from "hono";
 import { sql, type Transaction } from "kysely";
-import { Refusal, refuse } from "./answer.ts";
+import { checkFields, Refusal, refuse } from "./answer.ts";
 import { nextTransaction } from "./next-connection.ts";
 import type { DB } from "./next-database.d.ts";
 import { answerNextSave, type NextSaveEnv } from "./next-door.ts";
-import { stampNextSave } from "./next-save.ts";
+import { ACTING_USER, stampNextSave } from "./next-save.ts";
 import { storeFile } from "./post-media.ts";
 import { asText } from "./reader.ts";
 import {
@@ -15,6 +15,7 @@ import {
 	optional,
 } from "./request-shape.ts";
 import { SaveRefusal } from "./save.ts";
+import { searchableLead } from "./search/records.ts";
 
 type Bucket = Parameters<typeof storeFile>[0] & {
 	get(key: string): Promise<{ body: ReadableStream<Uint8Array> } | null>;
@@ -32,13 +33,37 @@ const ATTACHMENT = {
 	deal_id: isUuid,
 	kind: isText,
 };
-const DEAL_DOCUMENT = {
+const FILE_DOCUMENT = {
 	idempotency_key: isUuid,
 	sha256: isHash,
 	name: isStoredText,
 	kind: isStoredText,
 	supersedes_id: optional(isUuid),
+	conversation_id: optional(isUuid),
 };
+
+export function documentTextRequest(params: URLSearchParams) {
+	const refused = checkFields(params, ["include_extraction", "extraction_id"], {
+		vocabularies: { include_extraction: ["true"] },
+	});
+	if (refused) return refused;
+	const [id = null, ...more] = params.getAll("extraction_id");
+	if (more.length)
+		return new Refusal(400, "invalid_field_value", {
+			fields: ["extraction_id"],
+		});
+	if (id !== null && !isUuid(id)) return new Refusal(404, "not_found");
+	return {
+		extraction:
+			params.has("include_extraction") || id !== null ? { id } : undefined,
+	};
+}
+
+function lockFileHash(tx: Transaction<DB>, sha256: string) {
+	return sql`select pg_advisory_xact_lock(hashtextextended(${sha256}, 0))`.execute(
+		tx,
+	);
+}
 
 async function lockedDealFiles(
 	tx: Transaction<DB>,
@@ -51,9 +76,7 @@ async function lockedDealFiles(
 		.where("id", "=", dealId)
 		.executeTakeFirst();
 	if (!deal) throw new SaveRefusal(new Refusal(404, "not_found"));
-	await sql`select pg_advisory_xact_lock(hashtextextended(${sha256}, 0))`.execute(
-		tx,
-	);
+	await lockFileHash(tx, sha256);
 	return tx
 		.selectFrom("document")
 		.where("deal_id", "=", dealId)
@@ -75,12 +98,18 @@ const filingFields = [
 	asText(sql.ref("created_at")).$notNull().as("filed_at"),
 ] as const;
 
-type DealFile = { deal_id: string; sha256: string; name: string; kind: string };
+type StoredFile = { sha256: string; name: string };
+type DealVersion = {
+	deal_id: string;
+	kind: string;
+	supersedes_id?: string | null;
+	version?: number;
+};
 
-async function insertDealFile(
+async function insertStoredFile(
 	tx: Transaction<DB>,
 	bucket: Bucket,
-	fields: DealFile & { supersedes_id?: string | null; version?: number },
+	fields: StoredFile & (DealVersion | { deal_id?: never }),
 ) {
 	const key = `sha256/${fields.sha256}`;
 	const file = await bucket.head(key);
@@ -187,9 +216,22 @@ attachmentFiles.get("/documents/:id", async (c) => {
 	if (!isUuid(id)) return refuse(c, new Refusal(404, "not_found"));
 	const document = await asCaller(c, (tx) =>
 		tx
-			.selectFrom("document")
-			.select(["r2_bucket", "r2_key", "content_type", "name"])
-			.where("id", "=", id)
+			.selectFrom("document as doc")
+			.leftJoin("lead_document as filed", "filed.document_id", "doc.id")
+			.select(["doc.r2_bucket", "doc.r2_key", "doc.content_type", "doc.name"])
+			.where("doc.id", "=", id)
+			.where((eb) =>
+				eb.or([
+					eb("filed.document_id", "is", null),
+					eb.exists(
+						eb
+							.selectFrom("party_role as r")
+							.select("r.party_id")
+							.whereRef("r.party_id", "=", "filed.lead_id")
+							.where(searchableLead),
+					),
+				]),
+			)
 			.executeTakeFirst(),
 	);
 	if (!document) return refuse(c, new Refusal(404, "not_found"));
@@ -240,7 +282,7 @@ export const attachments = new Hono<AttachmentEnv>().post("/attachments", (c) =>
 			const prior = await filed.select("id as document_id").executeTakeFirst();
 			const { document_id } =
 				prior ??
-				(await insertDealFile(tx, bucket, { name, sha256, deal_id, kind }));
+				(await insertStoredFile(tx, bucket, { name, sha256, deal_id, kind }));
 			if (email)
 				await sql`insert into email_document (email_activity_id, document_id)
 					values (${email.activity_id}, ${document_id}) on conflict do nothing`.execute(
@@ -252,76 +294,217 @@ export const attachments = new Hono<AttachmentEnv>().post("/attachments", (c) =>
 	),
 );
 
-export const dealDocuments = new Hono<AttachmentEnv>().post(
-	"/deals/:id/documents",
-	async (c) => {
-		const deal_id = c.req.param("id");
-		if (!isUuid(deal_id)) return refuse(c, new Refusal(404, "not_found"));
-		let status: 200 | 201 = 200;
-		return answerNextSave(
-			c,
-			"file_deal_document",
-			(body) => {
-				const request = fit(body, DEAL_DOCUMENT, [
-					"idempotency_key",
-					"sha256",
-					"name",
-					"kind",
-				]);
-				return request instanceof Refusal ? request : { ...request, deal_id };
-			},
-			async (tx, { name, kind, sha256, supersedes_id, deal_id }) => {
-				const filed = await lockedDealFiles(tx, deal_id, sha256);
-				const knownKind = await tx
-					.selectFrom("document_kind")
-					.select("slug")
-					.where("slug", "=", kind)
-					.executeTakeFirst();
-				if (!knownKind)
-					throw new SaveRefusal(
-						new Refusal(400, "invalid_field_value", { fields: ["kind"] }),
-					);
-				const prior = await filed.select(filingFields).executeTakeFirst();
-				if (
-					prior &&
-					(prior.name !== name ||
-						prior.kind !== kind ||
-						prior.supersedes_id !== (supersedes_id?.toLowerCase() ?? null))
-				)
-					throw new SaveRefusal(
-						new Refusal(409, "already_filed", {
-							document_id: prior.document_id,
-						}),
-					);
-				let document = prior;
-				if (!document) {
-					const bucket = c.env.DEAL_DOCUMENTS;
-					if (!bucket)
-						throw new SaveRefusal(new Refusal(503, "database_unavailable"));
-					const version = supersedes_id
-						? await replacementVersion(tx, deal_id, kind, supersedes_id)
-						: 1;
-					document = await insertDealFile(tx, bucket, {
-						name,
-						kind,
-						sha256,
-						deal_id,
-						supersedes_id: supersedes_id ?? null,
-						version,
-					});
-					status = 201;
-				}
-				const { changed_by_user_id, changed_by_job, ...receipt } = document;
-				const partner = changed_by_user_id
-					? await tx
-							.selectFrom("app_user")
-							.select("slug")
-							.where("id", "=", changed_by_user_id)
-							.executeTakeFirstOrThrow()
-					: undefined;
-				return { ...receipt, filed_by: partner?.slug ?? changed_by_job };
-			},
-			() => status,
-		);
+type Filing = StoredFile & { kind: string; supersedes_id?: string };
+type RecordFile = { kind: "deal" | "lead"; id: string };
+
+async function verifySkillChat(
+	tx: Transaction<DB>,
+	record: RecordFile,
+	conversationId: string,
+) {
+	const session = await tx
+		.selectFrom("doc_skill_session")
+		.select("conversation_id")
+		.where("conversation_id", "=", conversationId)
+		.where("owner_user_id", "=", ACTING_USER)
+		.where(record.kind === "deal" ? "deal_id" : "lead_id", "=", record.id)
+		.executeTakeFirst();
+	if (!session) throw new SaveRefusal(new Refusal(404, "not_found"));
+	if (record.kind === "lead") {
+		const available = await tx
+			.selectFrom("party_role as r")
+			.select("r.party_id")
+			.where("r.party_id", "=", record.id)
+			.where(searchableLead)
+			.executeTakeFirst();
+		if (!available) throw new SaveRefusal(new Refusal(404, "not_found"));
+	}
+}
+
+function matchFiling(
+	prior: {
+		document_id: string;
+		name: string;
+		kind: string | null;
+		supersedes_id: string | null;
 	},
-);
+	request: Filing,
+) {
+	if (
+		prior.name !== request.name ||
+		prior.kind !== request.kind ||
+		prior.supersedes_id !== (request.supersedes_id?.toLowerCase() ?? null)
+	)
+		throw new SaveRefusal(
+			new Refusal(409, "already_filed", { document_id: prior.document_id }),
+		);
+}
+
+function documentBucket(c: Context<AttachmentEnv>) {
+	const bucket = c.env.DEAL_DOCUMENTS;
+	if (!bucket) throw new SaveRefusal(new Refusal(503, "database_unavailable"));
+	return bucket;
+}
+
+async function verifyDocumentKind(tx: Transaction<DB>, kind: string) {
+	const knownKind = await tx
+		.selectFrom("document_kind")
+		.select("slug")
+		.where("slug", "=", kind)
+		.executeTakeFirst();
+	if (!knownKind)
+		throw new SaveRefusal(
+			new Refusal(400, "invalid_field_value", { fields: ["kind"] }),
+		);
+}
+
+async function fileDealVersion(
+	tx: Transaction<DB>,
+	c: Context<AttachmentEnv>,
+	deal_id: string,
+	request: Filing,
+) {
+	const { name, kind, sha256, supersedes_id } = request;
+	const filed = await lockedDealFiles(tx, deal_id, sha256);
+	await verifyDocumentKind(tx, kind);
+	const prior = await filed.select(filingFields).executeTakeFirst();
+	if (prior) {
+		matchFiling(prior, request);
+		return { document: prior, created: false };
+	}
+	const bucket = documentBucket(c);
+	const version = supersedes_id
+		? await replacementVersion(tx, deal_id, kind, supersedes_id)
+		: 1;
+	const document = await insertStoredFile(tx, bucket, {
+		name,
+		kind,
+		sha256,
+		deal_id,
+		supersedes_id: supersedes_id ?? null,
+		version,
+	});
+	return { document, created: true };
+}
+
+async function fileLeadVersion(
+	tx: Transaction<DB>,
+	c: Context<AttachmentEnv>,
+	lead_id: string,
+	request: Filing,
+) {
+	const { name, kind, sha256, supersedes_id } = request;
+	await lockFileHash(tx, sha256);
+	await verifyDocumentKind(tx, kind);
+	const prior = await tx
+		.selectFrom("lead_document as filed")
+		.innerJoin("document as doc", "doc.id", "filed.document_id")
+		.select([
+			"filed.document_id",
+			"filed.lead_id",
+			"filed.kind",
+			"filed.supersedes_id",
+			"doc.name",
+			"doc.sha256",
+			"doc.changed_by_user_id",
+			"doc.changed_by_job",
+			asText(sql.ref("doc.created_at")).$notNull().as("filed_at"),
+		])
+		.where("filed.lead_id", "=", lead_id)
+		.where("doc.sha256", "=", sha256)
+		.orderBy("doc.created_at")
+		.orderBy("doc.id")
+		.executeTakeFirst();
+	if (prior) {
+		matchFiling(prior, request);
+		return { document: prior, created: false };
+	}
+	let version = 1;
+	if (supersedes_id) {
+		const predecessor = await tx
+			.selectFrom("lead_document")
+			.select(["kind", "version"])
+			.where("lead_id", "=", lead_id)
+			.where("document_id", "=", supersedes_id)
+			.executeTakeFirst();
+		if (!predecessor)
+			throw new SaveRefusal(new Refusal(409, "predecessor_not_found"));
+		if (predecessor.kind !== kind)
+			throw new SaveRefusal(new Refusal(409, "predecessor_kind_differs"));
+		version = predecessor.version + 1;
+	}
+	const { deal_id: _deal, ...stored } = await insertStoredFile(
+		tx,
+		documentBucket(c),
+		{ name, sha256 },
+	);
+	const linked = await tx
+		.insertInto("lead_document")
+		.values({
+			document_id: stored.document_id,
+			lead_id,
+			kind,
+			version,
+			supersedes_id: supersedes_id ?? null,
+		})
+		.onConflict((conflict) => conflict.column("supersedes_id").doNothing())
+		.returning("supersedes_id")
+		.executeTakeFirst();
+	if (!linked) throw new SaveRefusal(new Refusal(409, "predecessor_replaced"));
+	return { document: { ...stored, lead_id, kind, ...linked }, created: true };
+}
+
+async function fileDocument(
+	c: Context<AttachmentEnv>,
+	record: RecordFile,
+): Promise<Response> {
+	if (!isUuid(record.id)) return refuse(c, new Refusal(404, "not_found"));
+	const required = ["idempotency_key", "sha256", "name", "kind"] as const;
+	let status: 200 | 201 = 200;
+	return answerNextSave(
+		c,
+		record.kind === "deal" ? "file_deal_document" : "file_lead_document",
+		(body) => {
+			const request = fit(
+				body,
+				FILE_DOCUMENT,
+				record.kind === "lead" ? [...required, "conversation_id"] : required,
+			);
+			return request instanceof Refusal
+				? request
+				: {
+						...request,
+						...(record.kind === "deal"
+							? { deal_id: record.id }
+							: { lead_id: record.id }),
+					};
+		},
+		async (tx, request) => {
+			if (request.conversation_id)
+				await verifySkillChat(tx, record, request.conversation_id);
+			const { document, created } =
+				record.kind === "deal"
+					? await fileDealVersion(tx, c, record.id, request)
+					: await fileLeadVersion(tx, c, record.id, request);
+			if (created) status = 201;
+			const { changed_by_user_id, changed_by_job, ...receipt } = document;
+			const partner = changed_by_user_id
+				? await tx
+						.selectFrom("app_user")
+						.select("slug")
+						.where("id", "=", changed_by_user_id)
+						.executeTakeFirstOrThrow()
+				: undefined;
+			return { ...receipt, filed_by: partner?.slug ?? changed_by_job };
+		},
+		() => status,
+	);
+}
+
+export const dealDocuments = new Hono<AttachmentEnv>()
+	.post("/deals/:id/documents", (c) =>
+		fileDocument(c, { kind: "deal", id: c.req.param("id") }),
+	)
+	.post("/leads/:id/documents", (c) =>
+		fileDocument(c, { kind: "lead", id: c.req.param("id") }),
+	);

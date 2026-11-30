@@ -271,6 +271,7 @@ test("the engine speaks MCP only to the link credential and its current private 
 			"find",
 			"read",
 			"mail_priorities",
+			"read_document_text",
 			"read_mail",
 			"read_playbook",
 			"read_guidance",
@@ -417,6 +418,154 @@ test("Doc reads keep the claim's remaining time limit", async (t) => {
 		await db.query(`${original.clock};
 			create or replace view next_partner.deal_phase_change as ${definition}`);
 	}
+});
+
+test("a current skill claim reads earlier extracted pages and refuses other records and claims", async () => {
+	const first = randomUUID();
+	const successor = randomUUID();
+	const unextracted = randomUUID();
+	const earlier = randomUUID();
+	const newer = randomUUID();
+	await db.query(`begin; set local engine.job = 'old_system';
+		insert into document_kind values ('other', 'Other') on conflict do nothing;
+		insert into document (id, deal_id, name, r2_key, content_type, sha256, bytes, kind) values
+			('${first}', '${deal}', 'First.pdf', 'sample/mcp-v1', 'application/pdf', repeat('a', 64), 12, 'other'),
+			('${unextracted}', '${deal}', 'Scan.png', 'sample/scan-mcp', 'image/png', repeat('d', 64), 12, 'other');
+		insert into document (id, deal_id, name, r2_key, content_type, sha256, bytes, kind, version, supersedes_id)
+		values ('${successor}', '${deal}', 'Second.pdf', 'sample/mcp-v2', 'application/pdf', repeat('b', 64), 12, 'other', 2, '${first}');
+		insert into document_extraction
+			(id, document_id, deal_id, extracted_at, method, extractor_version, text_format_version, status, pages)
+		values
+			('${earlier}', '${first}', '${deal}', '2026-02-01', 'text_layer', 'v1', 'page-text.v1', 'produced', array['Earlier', '', 'Page three']),
+			(gen_random_uuid(), '${first}', '${deal}', '2026-02-02', 'text_layer', 'v2', 'page-text.v1', 'produced', array['Later extraction of first file']),
+			('${newer}', '${successor}', '${deal}', '2026-02-03', 'text_layer', 'v1', 'page-text.v1', 'produced', array['New file version']);
+		commit;`);
+	const { credential } = await issue(owner);
+	const foreign = await issue(other);
+	const args = { document_id: first, extraction_id: earlier };
+	const name = "read_document_text";
+	const current = await claim(owner, {
+		kind: "deal",
+		id: deal,
+		skill: "compare_lois",
+	});
+	const open = send(credential, current);
+	assert.deepEqual(await tool(open, name, args), {
+		document_id: first,
+		content_hash: "a".repeat(64),
+		extraction_id: earlier,
+		pages: ["Earlier", "", "Page three"],
+	});
+	assert.equal(await tool(open, name, { ...args, extraction_id: newer }), null);
+	assert.deepEqual(
+		await tool(open, name, { document_id: unextracted, extraction_id: null }),
+		{
+			document_id: unextracted,
+			content_hash: "d".repeat(64),
+			extraction_id: null,
+			pages: [],
+		},
+	);
+	const foreignClaim = await claim(other, {
+		kind: "deal",
+		id: deal,
+		skill: "compare_lois",
+	});
+	assert.equal(
+		(
+			await send(credential, foreignClaim)("tools/call", {
+				name,
+				arguments: args,
+			})
+		).status,
+		404,
+	);
+	assert.equal(
+		(
+			await send(foreign.credential, current)("tools/call", {
+				name,
+				arguments: args,
+			})
+		).status,
+		404,
+	);
+	const unrelated = await claim(owner, {
+		kind: "deal",
+		id: sameNameDeal,
+		skill: "compare_lois",
+	});
+	assert.equal(await tool(send(credential, unrelated), name, args), null);
+	assert.equal(
+		await tool(
+			send(credential, await claim(owner, { kind: "deal", id: deal })),
+			name,
+			args,
+		),
+		null,
+	);
+	await db.query(
+		"update doc_turn set claim_until = '-infinity' where claim_id = $1",
+		[current],
+	);
+	assert.equal(
+		(await open("tools/call", { name, arguments: args })).status,
+		404,
+	);
+});
+
+test("a lead skill claim must still have access to its exact lead", async () => {
+	const target = randomUUID();
+	const document = randomUUID();
+	const extraction = randomUUID();
+	await db.query(`begin; set local engine.job = 'old_system';
+		insert into party (id, kind, name, how_found) values ('${target}', 'person', 'Example File Lead', 'referral');
+		insert into party_role (party_id, role, stage) values ('${target}', 'lead', 'qualified');
+		insert into document_kind values ('other', 'Other') on conflict do nothing;
+		insert into document (id, name, r2_bucket, r2_key, content_type, sha256, bytes)
+			values ('${document}', 'Example lead.pdf', 'deal_documents', 'sample/lead-doc', 'application/pdf', repeat('a', 64), 12);
+		insert into lead_document (document_id, lead_id, kind) values ('${document}', '${target}', 'other');
+		insert into document_extraction (id, document_id, extracted_at, method, extractor_version, text_format_version, status, pages)
+			values ('${extraction}', '${document}', now(), 'text_layer', 'v1', 'page-text.v1', 'produced', array['Lead page']);
+		commit;`);
+	const { credential } = await issue(owner);
+	const current = await claim(owner, {
+		kind: "lead",
+		id: target,
+		skill: "lead_outreach",
+	});
+	const wrong = await claim(owner, {
+		kind: "lead",
+		id: duplicate,
+		skill: "lead_outreach",
+	});
+	const name = "read_document_text";
+	const args = { document_id: document, extraction_id: extraction };
+	assert.equal(await tool(send(credential, wrong), name, args), null);
+	const open = send(credential, current);
+	assert.deepEqual(await tool(open, name, args), {
+		document_id: document,
+		content_hash: "a".repeat(64),
+		extraction_id: extraction,
+		pages: ["Lead page"],
+	});
+	assert.deepEqual(await tool(open, name, { ...args, extraction_id: null }), {
+		document_id: document,
+		content_hash: "a".repeat(64),
+		extraction_id: null,
+		pages: [],
+	});
+	await db.query(`begin; set local engine.job = 'old_system';
+		delete from party_role where party_id = '${target}' and role = 'lead'; commit;`);
+	assert.equal(await tool(open, name, args), null);
+	assert.equal(
+		(
+			await db.query(
+				"select document_id from lead_document where document_id = $1",
+				[document],
+			)
+		).rowCount,
+		1,
+	);
 });
 
 test("Doc readiness connects over MCP without exposing any tools or claim", async () => {

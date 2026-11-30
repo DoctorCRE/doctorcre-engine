@@ -54,6 +54,7 @@ const docTools = [
 	"find",
 	"read",
 	"mail_priorities",
+	"read_document_text",
 	"read_mail",
 	"read_playbook",
 	"read_guidance",

@@ -273,7 +273,7 @@ See [Planned tours on a deal](../new-database.md#planned-tours-on-a-deal).
 
 - [ ] Documents show every file on the deal and open it on click for either partner. When old uploads contain identical bytes, the earliest filing appears once. Different files with the same name and kind show their version numbers in filed order.
 - [ ] Adding a document uses a drop zone. A partner drops a file on it, clicks it, or reaches it by keyboard and presses Enter or Space. It takes one file at a time and shows the chosen file's name before upload.
-- [ ] Either partner can open a document's extracted text. Pages appear in order, with blank pages in their original positions. If the file has no usable extracted text, the view says so. See the [deal document text read](../new-database.md#deal-files-and-extracted-text).
+- [ ] Either partner can open a document's extracted text. Pages appear in order, with blank pages in their original positions. If the file has no usable extracted text, the view says so. A chip in a deal's Doc skill opens the filed version even after a replacement is added. Removing the chip leaves the version here. See the [deal document text read](../new-database.md#deal-files-and-extracted-text).
 - [ ] Show sourced terms lists each lease term found in the deal's documents, with its document, pages and quoted text. Approve, Correct and Reject each take a reason. Terms waiting on a partner also show under Suggested on Overview.
 
 ### Client portal

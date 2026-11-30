@@ -9,6 +9,10 @@ before(async () => {
 	await setup();
 	// Recreate the schema these historical publications were reviewed against.
 	await db.query(`
+		alter table next.document_extraction drop column lead_document_id, alter column deal_id set not null;
+		drop table next.lead_document;
+		drop trigger keep_lead_document_scope on next.document;
+		drop function next.lead_document_stored(), next.keep_lead_document_scope();
 		drop function next.vendor_outreach_session(uuid);
 		drop table next.doc_skill_session;
 		alter table next.doc_conversation drop column forked_from_turn_id, drop column forked_from_conversation_id;

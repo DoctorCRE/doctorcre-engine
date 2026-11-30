@@ -158,6 +158,7 @@ viewpoints:
       - next.document
       - next.document_extraction
       - next.document_kind
+      - next.lead_document
       - next.party_document
   - id: email
     name: Email

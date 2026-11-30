@@ -6,7 +6,8 @@ import {
 	readOldRecordNames,
 	recordLinks,
 } from "../old-record-names.ts";
-import { inJsonbOrder, type Reader } from "../reader.ts";
+import { asText, inJsonbOrder, type Reader } from "../reader.ts";
+import { searchableLead } from "../search/records.ts";
 import { UUID } from "../uuid.ts";
 import { readLeadBoard, readNextLeadBoard } from "./board.ts";
 
@@ -270,6 +271,57 @@ export async function readLeadDetail(
 	};
 }
 
+const filedLeadDocuments = (db: Transaction<NextDB>, lead: string) =>
+	db
+		.selectFrom("lead_document as filed")
+		.innerJoin("document as doc", "doc.id", "filed.document_id")
+		.where("filed.lead_id", "=", lead);
+
+export async function readNextLeadDocumentText(
+	db: Transaction<NextDB>,
+	{
+		lead,
+		document,
+		extraction,
+	}: { lead: string; document: string; extraction?: { id: string | null } },
+) {
+	const extractionId = extraction?.id ?? null;
+	const file = await filedLeadDocuments(db, lead)
+		.innerJoin("party_role as r", "r.party_id", "filed.lead_id")
+		.where(searchableLead)
+		.where("doc.id", "=", document)
+		.leftJoinLateral(
+			(eb) => {
+				const produced = eb
+					.selectFrom("document_extraction as text")
+					.select(["text.id", "text.pages"])
+					.whereRef("text.document_id", "=", "doc.id")
+					.where("text.deal_id", "is", null)
+					.where("text.status", "=", "produced")
+					.orderBy("text.extracted_at", "desc")
+					.orderBy("text.id", "desc")
+					.limit(1);
+				return (
+					extractionId === null
+						? produced
+						: produced.where("text.id", "=", extractionId)
+				).as("selected");
+			},
+			(join) => join.onTrue(),
+		)
+		.select((eb) => [
+			"doc.id as document_id",
+			eb.ref("doc.sha256").$notNull().as("content_hash"),
+			"selected.id as extraction_id",
+			"selected.pages",
+		])
+		.executeTakeFirst();
+	if (!file || (extractionId !== null && file.extraction_id === null))
+		return null;
+	const pages = file.pages ?? [];
+	return extraction ? { ...file, pages } : { pages };
+}
+
 export async function readNextLeadDetail(
 	db: Transaction<NextDB>,
 	leadId: string,
@@ -288,6 +340,24 @@ export async function readNextLeadDetail(
 	const lead = board.leads.find((l) => l.party_id === opened?.id);
 	if (!opened || !lead) return { ...board, detail: null };
 	const names = await readOldRecordNames(db, [opened.fields.notes]);
+	const documents = await filedLeadDocuments(db, opened.id)
+		.innerJoin("party_role as r", "r.party_id", "filed.lead_id")
+		.where(searchableLead)
+		.leftJoin("app_user as by", "by.id", "doc.changed_by_user_id")
+		.select((eb) => [
+			"doc.id",
+			"doc.name",
+			"filed.kind",
+			"doc.note",
+			"filed.version",
+			"doc.content_type",
+			eb.ref("doc.bytes").$castTo<number>().as("bytes"),
+			eb.fn.coalesce("by.slug", "doc.changed_by_job").as("actor"),
+			asText(eb.ref("doc.created_at")).as("prepared_at"),
+		])
+		.orderBy("doc.created_at", "desc")
+		.orderBy("doc.id")
+		.execute();
 	const detail = openLead(
 		{ ...lead, id: leadId },
 		{
@@ -299,6 +369,7 @@ export async function readNextLeadDetail(
 		...board,
 		detail: {
 			...detail,
+			documents,
 			record_links: recordLinks(names),
 			plans: (detail.notes ?? "")
 				.replace(

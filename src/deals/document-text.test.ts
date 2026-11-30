@@ -214,3 +214,84 @@ test("a request cannot name more than one extraction", async () => {
 		fields: ["extraction_id"],
 	});
 });
+
+test("a lead's signed-in viewer reads the chip's exact file and extraction", async () => {
+	const lead = id(41);
+	const otherLead = id(42);
+	const first = id(43);
+	const successor = id(44);
+	const unextracted = id(45);
+	const exact = id(46);
+	const newer = id(47);
+	await db.query(`begin; set local engine.job = 'old_system';
+		insert into role values ('lead', 'Lead');
+		insert into stage (role, slug, label) values ('lead', 'new', 'New');
+		insert into how_found values ('referral', 'Referral');
+		insert into party (id, kind, name, how_found) values
+			('${lead}', 'person', 'Example Lead', 'referral'), ('${otherLead}', 'person', 'Other Example Lead', 'referral');
+		insert into party_role (party_id, role, stage) values
+			('${lead}', 'lead', 'new'), ('${otherLead}', 'lead', 'new');
+		insert into document (id, name, r2_bucket, r2_key, content_type, sha256, bytes) values
+			('${first}', 'First.pdf', 'deal_documents', 'sample/v1', 'application/pdf', repeat('a', 64), 12),
+			('${successor}', 'Second.pdf', 'deal_documents', 'sample/v2', 'application/pdf', repeat('b', 64), 12),
+			('${unextracted}', 'Scan.png', 'deal_documents', 'sample/scan', 'image/png', repeat('c', 64), 12);
+		insert into lead_document (document_id, lead_id, kind) values
+			('${first}', '${lead}', 'other'), ('${unextracted}', '${lead}', 'other');
+		insert into lead_document (document_id, lead_id, kind, version, supersedes_id)
+		values ('${successor}', '${lead}', 'other', 2, '${first}');
+		insert into document_extraction
+			(id, document_id, extracted_at, method, extractor_version, text_format_version, status, pages)
+		values
+			('${exact}', '${first}', '2026-02-01', 'text_layer', 'v1', 'page-text.v1', 'produced', array['Earlier', '', 'Page three']),
+			(gen_random_uuid(), '${first}', '2026-02-02', 'text_layer', 'v2', 'page-text.v1', 'produced', array['Later extraction of first file']),
+			('${newer}', '${successor}', '2026-02-03', 'text_layer', 'v1', 'page-text.v1', 'produced', array['New file version']);
+		commit;`);
+	const open = (
+		record: string,
+		doc: string,
+		extraction?: string,
+		caller = { user: "casey" },
+	) =>
+		request(
+			caller,
+			`leads/${record}/documents/${doc}/text?${extraction ? `extraction_id=${extraction}` : "include_extraction=true"}`,
+			{},
+			{ LEADS_READ_SCHEMA: "next" },
+		);
+	const response = await open(lead, first, exact);
+	assert.equal(response.status, 200);
+	assert.deepEqual(await response.json(), {
+		document_id: first,
+		content_hash: "a".repeat(64),
+		extraction_id: exact,
+		pages: ["Earlier", "", "Page three"],
+	});
+	assert.equal((await open(lead, first, newer)).status, 404);
+	assert.equal((await open(otherLead, first, exact)).status, 404);
+	assert.equal(
+		(await open(lead, first, exact, { user: "unprovisioned" })).status,
+		422,
+	);
+	assert.deepEqual(await (await open(lead, unextracted)).json(), {
+		document_id: unextracted,
+		content_hash: "c".repeat(64),
+		extraction_id: null,
+		pages: [],
+	});
+	await assert.rejects(
+		db.query(`begin; set local engine.job = 'old_system';
+		update document set deal_id = '${deal}', kind = 'other' where id = '${first}'`),
+		{ constraint: "lead_document_keeps_record" },
+	);
+	await db.query("rollback");
+	assert.equal((await open(lead, first, exact)).status, 200);
+	await db.query(`begin; set local engine.job = 'old_system';
+		select merge_party('${lead}', '${otherLead}'); commit;`);
+	assert.equal((await open(lead, first, exact)).status, 404);
+	assert.deepEqual(await (await open(otherLead, successor, newer)).json(), {
+		document_id: successor,
+		content_hash: "b".repeat(64),
+		extraction_id: newer,
+		pages: ["New file version"],
+	});
+});
