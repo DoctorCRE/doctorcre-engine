@@ -40,8 +40,13 @@ export async function withDocTools<T>(
 	const { McpServer } = await import("@modelcontextprotocol/sdk/server/mcp.js");
 	const server = new McpServer({ name: "doctorcre-doc", version: "1.0.0" });
 	const { comparison, reads } = turn.state;
+	const {
+		second_opinion_of: _originalTurn,
+		opinion_model: _opinionModel,
+		...sourceContext
+	} = isArguments(turn.context) ? turn.context : {};
 	if (!comparison) {
-		const picked = comparisonContext.safeParse(turn.context).data;
+		const picked = comparisonContext.safeParse(sourceContext).data;
 		if (picked) turn.state.comparison = picked.records;
 	}
 	const context =
@@ -61,7 +66,7 @@ export async function withDocTools<T>(
 		...turn,
 		partnerId: owner,
 		filingProposal,
-		draft: draftContext.safeParse(turn.context).data,
+		draft: draftContext.safeParse(sourceContext).data,
 		vendor:
 			context?.kind === "vendor" &&
 			context.skill === "vendor_outreach" &&

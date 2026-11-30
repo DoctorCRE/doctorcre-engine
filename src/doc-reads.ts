@@ -7,6 +7,7 @@ import {
 	nextDealDetailQuery,
 	readNextDealDetail,
 } from "./deals/next-detail.ts";
+import { docChoice } from "./doc-models.ts";
 import { checkInWording } from "./home-steps.ts";
 import { readNextLeadDetail } from "./leads/detail.ts";
 import type { DB } from "./next-database.d.ts";
@@ -70,9 +71,16 @@ const tourStop = z.strictObject({
 	),
 });
 const savedTourStops = z.array(tourStop);
-export const boundTourAskContext = tourAskContext.extend({
-	tour_evidence: tourStop,
-});
+const opinionMetadata = {
+	second_opinion_of: exactId,
+	opinion_model: docChoice,
+};
+// Opinions can read the exact tour deal without generating or reusing saved stops.
+export const boundTourAskContext = z.union([
+	tourAskContext.extend({ tour_evidence: tourStop }),
+	tourAskContext.extend(opinionMetadata),
+	catchUpContext.extend(opinionMetadata),
+]);
 
 export async function readSavedDealTour(
 	db: Transaction<DB>,

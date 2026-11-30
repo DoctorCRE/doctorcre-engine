@@ -4766,6 +4766,126 @@ async function opinionMailRead(
 	} | null;
 }
 
+test("second opinion reads the same exact pending reply draft", async () => {
+	const credential = await issue(owner);
+	const id = await storeJobDraft(await replyEmail());
+	const send = client();
+	const { turn } = await send("/turns", 202, {
+		...question,
+		context: { kind: "reply_draft", id, version: 1 },
+	});
+	const source = `reply_draft:${id}`;
+	const readDraft = async (claim_id: string) => {
+		const result = await opinionTool(credential, claim_id, "read", { source });
+		assert.ok(!result.isError, JSON.stringify(result));
+		return JSON.parse(result.content[0]?.text ?? "null");
+	};
+	const first = await claimOpinion(credential);
+	const draft = await readDraft(first.claim_id);
+	assert.partialDeepStrictEqual(draft, {
+		ref: { kind: "reply_draft", id },
+		source,
+		version: 1,
+		draft: { subject: "Re: Automatic plan", body: "The job's reply." },
+	});
+	assert.equal(
+		(
+			await complete(credential, {
+				claim_id: first.claim_id,
+				kind: "answered",
+				provider: first.run_with.provider,
+				answer: { kind: "answer", text: "Example review", sources: [source] },
+			})
+		).status,
+		204,
+	);
+	const opinion = await send(`/turns/${turn.id}/second-opinion`, 202, {
+		idempotency_key: randomUUID(),
+		model: secondOpinion,
+	});
+	const second = await claimOpinion(credential);
+	assert.equal(second.turn.id, opinion.turn.id);
+	assert.deepEqual(await readDraft(second.claim_id), draft);
+});
+
+test("second opinions read the exact tour deal and leave the saved tour in place", async () => {
+	const credential = await issue(owner);
+	const { ref } = await sharedDeal();
+	const send = client();
+	const path = `/skill-sessions/deal/${ref.id}/catch_me_up` as const;
+	const source = `deal:${ref.id}`;
+	const readDeal = async (claim_id: string) => {
+		const result = await opinionTool(credential, claim_id, "read", { source });
+		assert.ok(!result.isError, JSON.stringify(result));
+		const facts = JSON.parse(result.content[0]?.text ?? "null");
+		assert.partialDeepStrictEqual(facts, { ref, source });
+		return facts;
+	};
+	const answer = {
+		kind: "answer",
+		text: "Example deal review",
+		sources: [source],
+	};
+	const finish = async (
+		claim: Awaited<ReturnType<typeof claimOpinion>>,
+		payload: object,
+	) => {
+		assert.equal(
+			(
+				await complete(credential, {
+					claim_id: claim.claim_id,
+					kind: "answered",
+					provider: claim.run_with.provider,
+					answer: payload,
+				})
+			).status,
+			204,
+		);
+	};
+	const checkOpinion = async (turnId: string, facts: unknown) => {
+		await send(`/turns/${turnId}/second-opinion`, 202, {
+			idempotency_key: randomUUID(),
+			model: secondOpinion,
+		});
+		const opinion = await claimOpinion(credential);
+		assert.deepEqual(await readDeal(opinion.claim_id), facts);
+		const result = await opinionTool(
+			credential,
+			opinion.claim_id,
+			"validate_answer",
+			answer,
+		);
+		assert.ok(!result.isError, JSON.stringify(result));
+		await finish(opinion, answer);
+	};
+
+	await send(path, 200, { idempotency_key: randomUUID() });
+	const first = await claimOpinion(credential);
+	const facts = await readDeal(first.claim_id);
+	const stops = ["status", "last_offer", "late_work", "look_closely"].map(
+		(kind) => ({
+			kind,
+			text: `Example ${kind}`,
+			sources: [source],
+		}),
+	);
+	await finish(first, { ...answer, stops });
+	const { tour } = await send(path, 200);
+	const stop = tour?.stops[0];
+	assert.ok(stop);
+	await checkOpinion(first.turn.id, facts);
+
+	await send("/turns", 202, {
+		...question,
+		context: stop.ask_about_this,
+	});
+	const followUp = await claimOpinion(credential);
+	assert.deepEqual(await readDeal(followUp.claim_id), facts);
+	await finish(followUp, answer);
+	await checkOpinion(followUp.turn.id, facts);
+	assert.deepEqual((await send(path, 200)).tour, tour);
+});
+
 const exampleWrite = { kind: "note", text: "Example note" };
 for (const [field, value] of Object.entries({
 	action: exampleWrite,
