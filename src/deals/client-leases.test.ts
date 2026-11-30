@@ -23,6 +23,7 @@ const importedLostDeal = randomUUID();
 const wonDeal = randomUUID();
 const search = "parties/search?query=EXAMPLE&role=client";
 const leases = (client: string) => `clients/${client}/leases`;
+const endingLeases = "leases-ending";
 
 before(async () => {
 	await setup();
@@ -143,8 +144,148 @@ test("the lease picker skips lost renewals and still names a closed won renewal"
 	]);
 });
 
+test("Timeline lease endings use Central bounds, current notices and the exact open renewal", async (t) => {
+	const tenant = randomUUID();
+	const startsWindow = randomUUID();
+	const endsWindow = randomUUID();
+	const justBefore = randomUUID();
+	const justAfter = randomUUID();
+	const superseded = randomUUID();
+	const successorLease = randomUUID();
+	const signedRenewal = randomUUID();
+	const priorVersion = randomUUID();
+	const currentVersion = randomUUID();
+	const upperVersion = randomUUID();
+	const laterWon = randomUUID();
+	const laterLost = randomUUID();
+	const copiedLoss = randomUUID();
+	const upperWon = randomUUID();
+	const [earlierTie, latestOpen] = [randomUUID(), randomUUID()].sort();
+	await db.query(`begin;
+		set local engine.job = 'old_system';
+		insert into party (id, kind, name, how_found)
+		values ('${tenant}', 'company', 'Timeline Tenant Fixture', 'referral');
+		insert into party_role (party_id, role) values ('${tenant}', 'client');
+		insert into lease (id, party_id, property_id)
+		select id, '${tenant}', '${property}' from unnest(array[
+			'${startsWindow}', '${endsWindow}', '${justBefore}', '${justAfter}', '${superseded}'
+		]::uuid[]) id;
+		insert into lease_version (id, lease_id, version, document_id, expiration_on) values
+			('${priorVersion}', '${startsWindow}', 1, '${document}', '2028-02-28'),
+			('${currentVersion}', '${startsWindow}', 2, '${document}', '2028-02-29'),
+			('${upperVersion}', '${endsWindow}', 1, '${document}', '2030-02-28'),
+			(gen_random_uuid(), '${justBefore}', 1, '${document}', '2028-02-28'),
+			(gen_random_uuid(), '${justAfter}', 1, '${document}', '2030-03-01'),
+			(gen_random_uuid(), '${superseded}', 1, '${document}', '2028-06-01');
+		insert into lease_option (lease_version_id, number, kind, notice_on, terms) values
+			('${priorVersion}', 1, 'renewal', '2027-08-01', 'Example old notice'),
+			('${currentVersion}', 2, 'renewal', '2027-09-01', 'Example other renewal notice'),
+			('${currentVersion}', 1, 'expansion', '2027-11-01', 'Example expansion notice');
+		insert into deal (id, name, owner_user_id, reason, renews_lease_id, created_at) values
+			('${earlierTie}', 'Example Tied Open Renewal', '${partner}', 'renewal', '${startsWindow}', '2026-01-01'),
+			('${latestOpen}', 'Example Latest Open Renewal', '${partner}', 'renewal', '${startsWindow}', '2026-01-01'),
+			('${laterWon}', 'Example Newer Won Renewal', '${partner}', 'renewal', '${startsWindow}', '2026-02-01'),
+			('${laterLost}', 'Example Newer Lost Renewal', '${partner}', 'renewal', '${startsWindow}', '2026-03-01'),
+			('${copiedLoss}', 'Example Newer Copied Loss', '${partner}', 'renewal', '${startsWindow}', '2026-04-01'),
+			('${upperWon}', 'Example Only Won Renewal', '${partner}', 'renewal', '${endsWindow}', '2026-05-01'),
+			('${signedRenewal}', 'Example Renewal With A Signed Lease', '${partner}', 'renewal', '${superseded}', '2026-05-01');
+		insert into deal_phase_change (deal_id, happened_at, phase, reason) values
+			('${latestOpen}', '2026-01-02', 'research', null),
+			('${laterWon}', '2026-02-02', 'closed', null),
+			('${laterLost}', '2026-03-02', 'dead', 'Example tenant withdrew'),
+			('${copiedLoss}', '2026-04-02', 'research', null),
+			('${upperWon}', '2026-05-02', 'closed', null);
+		insert into imported_deal_board (deal_id, phase, phase_at, outcome)
+		values ('${copiedLoss}', 'research', '2026-04-02', 'lost');
+		insert into deal_party (deal_id, party_id, role) values ('${signedRenewal}', '${tenant}', 'client');
+		insert into deal_property (deal_id, property_id) values ('${signedRenewal}', '${property}');
+		insert into lease (id, party_id, property_id, deal_id)
+		values ('${successorLease}', '${tenant}', '${property}', '${signedRenewal}');
+		insert into lease_version (lease_id, version, document_id, expiration_on)
+		values ('${successorLease}', 1, '${document}', '2035-06-01');
+		commit;`);
+	t.mock.timers.enable({
+		apis: ["Date"],
+		now: Date.parse("2028-03-01T05:59:59Z"),
+	});
+	const expected = {
+		tenant_party_id: tenant,
+		tenant_name: "Timeline Tenant Fixture",
+		property_id: property,
+		property_name: null,
+		address: "10 Example Road",
+	};
+	const upper = {
+		...expected,
+		lease_id: endsWindow,
+		lease_version_id: upperVersion,
+		expiration_on: "2030-02-28",
+		option_notice_days: [],
+		renewed_by: null,
+	};
+	assert.deepEqual(await save(user, endingLeases, {}, "GET"), [
+		200,
+		[
+			{
+				...expected,
+				lease_id: startsWindow,
+				lease_version_id: currentVersion,
+				expiration_on: "2028-02-29",
+				option_notice_days: ["2027-11-01", "2027-09-01"],
+				renewed_by: {
+					deal_id: latestOpen,
+					name: "Example Latest Open Renewal",
+				},
+			},
+			upper,
+		],
+	]);
+	t.mock.timers.setTime(Date.parse("2028-03-01T06:00:00Z"));
+	assert.partialDeepStrictEqual(await save(user, endingLeases, {}, "GET"), [
+		200,
+		[upper, { lease_id: justAfter, expiration_on: "2030-03-01" }],
+	]);
+	const renewal = {
+		idempotency_key: randomUUID(),
+		client_id: person,
+		renews_lease_id: endsWindow,
+		name: "Example Successor Tenant Renewal",
+		owner: user.user,
+		phase: "research",
+		reason: "renewal",
+	};
+	const [created, receipt] = await save(user, "deals", renewal);
+	assert.equal(created, 201, JSON.stringify(receipt));
+	assert.deepEqual(
+		(
+			await db.query(
+				`select d.renews_lease_id, dp.party_id as client_id
+		from deal d join deal_party dp on dp.deal_id = d.id and dp.role = 'client'
+		where d.id = $1`,
+				[receipt.deal_id],
+			)
+		).rows,
+		[{ renews_lease_id: endsWindow, client_id: person }],
+	);
+	assert.partialDeepStrictEqual(
+		await save(user, "deals", {
+			...renewal,
+			idempotency_key: randomUUID(),
+			renews_lease_id: randomUUID(),
+			name: "Example Unavailable Source Renewal",
+		}),
+		[
+			422,
+			{
+				error: "database_refused_the_statement",
+				rule: "deal_renews_lease_id_fkey",
+			},
+		],
+	);
+});
+
 test("requires sign-in and checks lookup arguments", async () => {
-	for (const path of [search, leases(person)]) {
+	for (const path of [search, leases(person), endingLeases]) {
 		const response = await request(user, path, {
 			method: "GET",
 			headers: { Cookie: "" },
@@ -155,6 +296,7 @@ test("requires sign-in and checks lookup arguments", async () => {
 		"parties/search?query=Example&role=vendor",
 		`${search}&role=client`,
 		`${leases(person)}?lease_id=${unrelatedLease}`,
+		`${endingLeases}?as_of=2028-02-29`,
 	]) {
 		assert.equal((await request(user, path, { method: "GET" })).status, 400);
 	}
