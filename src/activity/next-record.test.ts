@@ -1027,6 +1027,12 @@ test("lead intake matches complete phone numbers and stores their E.164 form", a
 			"+44 20 7946 0958",
 			"+442079460958",
 		],
+		[
+			"international after another number",
+			"+442079460958",
+			"+33 44 20 7946 0958 or +44 20 7946 0958",
+			"+442079460958",
+		],
 		["ext", "(512) 555-0147 ext. 123", "512-555-0147 x123", "+15125550147"],
 		["x", "512-555-0148x123", "(512) 555-0148 ext. 123", "+15125550148"],
 		[
@@ -1089,18 +1095,32 @@ test("lead intake leaves only evidence for invalid phones and phone fragments", 
 		["short", "555-12", "555-12"],
 		["long", "+1234567890123456", "+1234567890123456"],
 		["hyphen-suffix", "(512) 555-0149", "512-555-0149-44"],
+		["space after hyphen suffix", "+15125550147", "512-555-0147- 44"],
+		["spaced hyphen suffix", "+15125550147", "512-555-0147 - 44"],
 		["dot-suffix", "(512) 555-0149", "(512) 555-0149.44"],
 		["digit-suffix", "(512) 555-0149", "51255501491"],
 		["digit-prefix", "(512) 555-0149", "95125550149"],
 		["word-prefix", "(512) 555-0149", "case512-555-0149"],
 		["word-suffix", "(512) 555-0149", "512-555-0149abc"],
 		["hyphen-prefix", "(512) 555-0149", "9-512-555-0149"],
+		["spaced hyphen prefix", "+15125550147", "9 - 512-555-0147"],
 		["dot-prefix", "(512) 555-0149", "9.512-555-0149"],
 		["international-prefix", "+15125550149", "+44 512-555-0149"],
 		[
 			"international-prefix before area code",
 			"+15125550149",
 			"+44 (512) 555-0149",
+		],
+		["international fragment", "+442079460958", "+33 44 20 7946 0958"],
+		[
+			"international fragment with parenthesized prefix",
+			"+442079460958",
+			"+(33) 44 20 7946 0958",
+		],
+		[
+			"domestic fragment with country code",
+			"+15125550145",
+			"+44 1 (512) 555-0145",
 		],
 		["different number", "+15125550149", "512-555-0150"],
 	]) {
@@ -1110,6 +1130,8 @@ test("lead intake leaves only evidence for invalid phones and phone fragments", 
 				{ email: undefined, phone },
 				contact,
 			);
+			const leads = "select from party_role where role = 'lead'";
+			const before = await db.query(leads);
 			const result = await intake(request);
 			assert.equal(result.status, 422);
 			assert.equal(result.body.error, "lead_email_not_eligible");
@@ -1119,6 +1141,7 @@ test("lead intake leaves only evidence for invalid phones and phone fragments", 
 					and not exists (select from email where message_id = $1)`,
 				request.email.message_id,
 			);
+			assert.equal((await db.query(leads)).rowCount, before.rowCount);
 		});
 	}
 });

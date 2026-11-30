@@ -108,13 +108,17 @@ function bodyHasPhone(body: string, e164: string) {
 	const separator = String.raw`(?:[ \t()-]+|\.)?`;
 	const digits = (domestic ?? e164.slice(1)).split("").join(separator);
 	const prefix = domestic ? String.raw`(?:\+?1${separator})?` : String.raw`\+?`;
-	const left = String.raw`(?<![\p{L}\d_+]\(?)(?<!\d[.-]\(?)`;
-	const foreign = domestic ? String.raw`(?<!\+\d+[ \t().-]+)` : "";
-	const right = String.raw`(?!\d|[.-]\d|[\p{L}_])`;
-	return new RegExp(
-		String.raw`(?=${prefix}\(?${digits}${phoneExtension}${right})${left}${foreign}`,
-		"iu",
-	).test(body);
+	const left = String.raw`(?=[+\d(])(?<![\p{L}\d_+]\(?)(?<!\d(?:[ \t]*-[ \t]*|\.)\(?)`;
+	const right = String.raw`(?![\p{L}\d_]|(?:[ \t]*-[ \t]*|\.)\d)`;
+	// Skip the entire plus-prefixed run when the proposed phone does not match at its start.
+	const phoneOrInternationalRun = new RegExp(
+		String.raw`${left}(${prefix}\(?${digits}${phoneExtension}${right})|\+\(?\d[\d \t().-]*`,
+		"giu",
+	);
+	for (const match of body.matchAll(phoneOrInternationalRun)) {
+		if (match[1]) return true;
+	}
+	return false;
 }
 
 function identified(
