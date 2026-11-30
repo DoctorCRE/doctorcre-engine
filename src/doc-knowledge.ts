@@ -192,13 +192,11 @@ function rememberSources(
 	remember: (record: KnowledgeEvidence) => unknown,
 ) {
 	const { href } = evidenceFor(revision);
-	return revision.sources.map((source) => ({
+	return revision.sources.map((source, index) => ({
 		...source,
 		evidence: remember({
 			ref: { kind: "knowledge_source", id: source.id },
-			label: source.observed_on
-				? `${revision.title} · source from ${source.observed_on}`
-				: `${revision.title} · source`,
+			label: `${revision.title} · source${revision.sources.length > 1 ? ` ${index + 1}` : ""}${source.observed_on ? ` from ${source.observed_on}` : ""}`,
 			href,
 		}),
 	}));

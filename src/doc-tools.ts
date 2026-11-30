@@ -44,6 +44,105 @@ const visualTitle = z.string().min(1).max(80);
 const chartUnit = z.enum(["usd", "sqft", "percent", "days"]).nullable();
 const month = /^\d{4}-(?:0[1-9]|1[0-2])$/;
 const day = z.iso.date();
+const diagramText = /(?:[^"()[\]{}|;#<>`\p{Cc}]+|"[^"<>`\p{Cc}]+")/u.source;
+const diagramLabel = new RegExp(`^${diagramText}$`, "u");
+const nodeId =
+	/(?!(?:end|subgraph|flowchart|graph|default|linkStyle|class|interpolate|_self|_blank|_parent|_top)\b)[a-zA-Z0-9_]+(?:-[a-zA-Z0-9_]+)*/
+		.source;
+const square = `${/\[(?![/\\])/.source}${diagramText}\\]`;
+const nodeShapes = [
+	[/\((?!-)/.source, /\)/.source],
+	[/\{/.source, /\}/.source],
+	[/\(\(/.source, /\)\)/.source],
+	[/\(\(\(/.source, /\)\)\)/.source],
+	[/\(-/.source, /-\)/.source],
+	[/\{\{/.source, /\}\}/.source],
+	[/\(\[/.source, /\]\)/.source],
+	[/\[\[/.source, /\]\]/.source],
+	[/\[\(/.source, /\)\]/.source],
+	[/\[\//.source, /\/\]/.source],
+	[/\[\//.source, /\\\]/.source],
+	[/\[\\/.source, /\/\]/.source],
+	[/\[\\/.source, /\\\]/.source],
+]
+	.map(([open, close]) => `${open}${diagramText}${close}`)
+	.join("|");
+const node = `${nodeId}(?:${square}|${nodeShapes})?`;
+const edge = `${/(?:-->|---(?![ox])|-\.->|==>)/.source}(?:[ \\t]*\\|${diagramText}\\|)?`;
+const flowStatement = new RegExp(
+	`^${node}(?:[ \\t]*${edge}[ \\t]*${node})*$`,
+	"u",
+);
+const subgraph = new RegExp(
+	`^subgraph[ \\t]+${nodeId}(?:[ \\t]*${square})?$`,
+	"u",
+);
+
+function validFlowchart(lines: string[]) {
+	const groups: number[] = [];
+	let statements = 0;
+	for (const line of lines) {
+		const statement = line.endsWith(";") ? line.slice(0, -1).trimEnd() : line;
+		if (groups.length && /^direction[ \t]+(?:TD|TB|BT|LR|RL)$/.test(statement))
+			continue;
+		if (subgraph.test(statement)) groups.push(statements);
+		else if (statement === "end") {
+			const openedAt = groups.pop();
+			if (openedAt === undefined || openedAt === statements) return false;
+		} else if (flowStatement.test(statement)) statements++;
+		else return false;
+	}
+	return statements > 0 && groups.length === 0;
+}
+
+function validTimeline(lines: string[]) {
+	let period = false;
+	let hasEvents = false;
+	for (const line of lines) {
+		const heading = /^(title|section)[ \t]+(.+)$/i.exec(line);
+		if (heading?.[2]) {
+			if (!diagramLabel.test(heading[2])) return false;
+			if (heading[1]?.toLowerCase() === "section") {
+				if (heading[2].includes(":")) return false;
+				period = false;
+			}
+			continue;
+		}
+		const [time, ...events] = line.split(/:[ \t]+/).map((part) => part.trim());
+		if (time)
+			period =
+				diagramLabel.test(time) &&
+				!time.includes(":") &&
+				!/^acc(?:Title|Descr)$/i.test(time);
+		if (
+			!period ||
+			!events.length ||
+			!events.every((event) => diagramLabel.test(event) && !event.includes(":"))
+		)
+			return false;
+		hasEvents = true;
+	}
+	return hasEvents;
+}
+
+function validMermaid(mermaid: string) {
+	if (
+		/\b(?:click|href|style|classDef)\b|%%\{|<|[a-z][\w+.-]*:\/\/|\b(?:blob|data|file|javascript|mailto|sms|tel):/i.test(
+			mermaid,
+		)
+	)
+		return false;
+	const [header, ...body] = mermaid.split(/\r?\n/);
+	const lines = body
+		.map((line) => line.trim())
+		.filter((line) => line && !line.startsWith("%%"));
+	if (header === "timeline") return validTimeline(lines);
+	return (
+		(header === "flowchart TD" || header === "flowchart LR") &&
+		validFlowchart(lines)
+	);
+}
+
 const visual = z.discriminatedUnion("kind", [
 	z.strictObject({
 		kind: z.literal("table"),
@@ -80,16 +179,7 @@ const visual = z.discriminatedUnion("kind", [
 	z.strictObject({
 		kind: z.literal("diagram"),
 		title: visualTitle,
-		mermaid: z
-			.string()
-			.max(2000)
-			.refine(
-				(mermaid) =>
-					/^(?:flowchart (?:TD|LR)|timeline)\r?\n/.test(mermaid) &&
-					!/\b(?:click|href|style|classDef)\b|%%\{|<|[a-z][\w+.-]*:\/\/|\b(?:blob|data|file|javascript|mailto|sms|tel):/i.test(
-						mermaid,
-					),
-			),
+		mermaid: z.string().max(2000).pipe(z.string().refine(validMermaid)),
 		sources: z.array(visualSource),
 	}),
 ]);
@@ -215,17 +305,20 @@ function validateVisuals(payload: unknown, state: DocClaimState) {
 	}
 
 	function resolve(value: z.infer<typeof visualSource>, path: string) {
-		const record = sourceFor(state, value);
-		const link = visualCitation.safeParse(
-			record ? { label: record.label, href: record.href } : value,
-		);
-		if (!link.success) throw new DocVisualRefusal(path);
-		const { label, href } = link.data;
+		if (typeof value === "string") {
+			const record = sourceFor(state, value);
+			const link =
+				record &&
+				visualCitation.safeParse({ label: record.label, href: record.href });
+			if (!link?.success) throw new DocVisualRefusal(path);
+			return { key: value, link: link.data };
+		}
+		const { label, href } = value;
 		const matches = Object.entries(state.sources).filter(
 			([, candidate]) => candidate.label === label && candidate.href === href,
 		);
 		if (matches.length !== 1 || !matches[0]) throw new DocVisualRefusal(path);
-		return { key: matches[0][0], link: link.data };
+		return { key: matches[0][0], link: value };
 	}
 
 	function resolveSources(

@@ -11,6 +11,14 @@ import { claimDocWork } from "./doc-queue.ts";
 import { withPartnerAuth } from "./partner-auth.ts";
 import { isArguments } from "./save-door.ts";
 import { copyTest, readSchema } from "./test-copy.ts";
+import {
+	claimed,
+	codex,
+	firstClaim,
+	status,
+	credential as testCredential,
+	engine as testEngine,
+} from "./test-doc-link.ts";
 import { blockedBy } from "./test-lock.ts";
 import worker, { partnerApp, type WorkerEnv } from "./worker.ts";
 
@@ -474,6 +482,7 @@ async function exerciseDocLink(
 							"visuals.1.points.0.value",
 						],
 						...[
+							"flowchart TD\nA[Review",
 							"flowchart TD\nA-->B\n%%{init: {}}%%",
 							'flowchart LR\nA-->B\nclick A "https://example.test"',
 							"timeline\n2026 : href",
@@ -1855,3 +1864,54 @@ async function exerciseDocLink(
 for (const scenario of ["journey", "polling", "judgment"] as const) {
 	test(`Doc link ${scenario}`, (t) => exerciseDocLink(t, scenario));
 }
+
+test("Codex does not run a correction when its MCP preflight exhausts the original budget", async () => {
+	let now = 60_000;
+	let polls = 0;
+	let preflights = 0;
+	let answers = 0;
+	await runDocLink(
+		{
+			engine: testEngine,
+			credential: testCredential,
+			backend: "codex",
+			binary: codex,
+		},
+		{
+			now: () => now,
+			managedCodexPolicy: [],
+			wait: async () => {},
+			async fetch(url, init) {
+				const request = new Request(url, init);
+				const path = new URL(request.url).pathname;
+				if (path.endsWith("/mcp")) {
+					if (
+						request.headers.get("Doc-Claim-Id") === firstClaim &&
+						++preflights === 2
+					)
+						now = 105_000;
+					return Response.json({
+						id: 1,
+						result: { serverInfo: { name: "doctorcre-doc" } },
+					});
+				}
+				if (path.endsWith("/claim"))
+					return polls++ === 0 ? claimed("Compare the suites") : status(401);
+				assert.equal(path, `${linkPath}/result`);
+				const { kind } = z
+					.object({ kind: z.string() })
+					.parse(await request.json());
+				if (kind === "started") return status(204);
+				assert.equal(kind, "answered");
+				if (++answers > 1) return status(204);
+				now = 104_000;
+				return Response.json(
+					{ status: 422, fields: ["visuals.1.mermaid"] },
+					{ status: 422 },
+				);
+			},
+		},
+	);
+	assert.equal(preflights, 2);
+	assert.equal(answers, 1, "the correction must not run past the deadline");
+});

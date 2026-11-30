@@ -605,11 +605,13 @@ export async function runDocLink(
 					visualRefusal.safeParse(await result.json().catch(() => undefined))
 						.data;
 				if (refusal) {
-					const remaining = startedAt + timeout - now();
+					const remainingTime = () => startedAt + timeout - now();
+					const remaining = remainingTime();
 					if (remaining <= 0) break;
 					const correction = { fields: refusal.fields, answer: outcome.answer };
 					outcome = await driver.run(remaining, {
 						...task,
+						remainingTime,
 						input: JSON.stringify({ ...turnInput, correction }),
 					});
 					driver.rememberBlocker("chat", outcome);

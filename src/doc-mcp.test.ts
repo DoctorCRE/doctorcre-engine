@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { after, before, test } from "node:test";
+import { z } from "zod";
 import { readNextDealDetail } from "./deals/next-detail.ts";
 import { docLinkOwnerTransaction, issueDocLink } from "./doc-link.ts";
 import { readDocFiling } from "./doc-mail.ts";
@@ -569,6 +570,21 @@ test("Doc validates visual evidence and identifies the failing block without con
 			"visuals.1.points.1.label",
 		],
 		...[
+			"flowchart TD\nA[Review",
+			'flowchart TD\nA["Review] --> B',
+			"flowchart TD\nA[/Review]",
+			"flowchart TD\nA(-Review)",
+			"flowchart TD\nA -x-> B",
+			"flowchart TD\nA -->|Review B",
+			"flowchart LR\nA -->",
+			"flowchart TD\nsubgraph Review\nA --> B",
+			"flowchart TD\nA --> B\nend",
+			"flowchart TD\nsubgraph Review\nend",
+			"flowchart TD\n   ",
+			"timeline\ntitle Review",
+			"timeline\n: Review lease",
+			"timeline\n2026 :",
+			"timeline\naccTitle : Review lease",
 			"flowchart TD\nA-->B\n%%{init: {}}%%",
 			'flowchart LR\nA-->B\nclick A "https://example.test"',
 			"timeline\n2026 : href",
@@ -587,9 +603,9 @@ test("Doc validates visual evidence and identifies the failing block without con
 	}
 
 	const diagrams = [
-		"flowchart TD\nA-->B",
-		"flowchart LR\nA-->B",
-		diagram.mermaid,
+		'flowchart TD\nA["Review lease (draft)"] -->|Ready| B{Choose} --> C(Tour)',
+		"flowchart LR\nsubgraph Review [Lease review]\nA-->B\nend\nReview-->C",
+		"timeline\ntitle Lease\nsection 2026\n2026 : Qualify lead : Review lease\n  : Plan tour",
 	].map((mermaid) => ({ ...diagram, mermaid }));
 	const corrected = await tool(request, "validate_answer", {
 		...answer,
@@ -1196,7 +1212,7 @@ async function knowledgeRevision({
 	}
 }
 
-test("Doc charts a precise guidance amount in its recorded unit", async () => {
+test("Doc charts a precise guidance amount and round-trips sources on the same revision", async () => {
 	const item = randomUUID();
 	const market = randomUUID();
 	const marketDeal = randomUUID();
@@ -1215,7 +1231,10 @@ test("Doc charts a precise guidance amount in its recorded unit", async () => {
 			values ('${item}', 'Example recorded income', 'median_household_income', 'usd', 43210.50);
 		insert into knowledge_scope (item_id, version, market_id) values ('${item}', 1, '${market}');
 		insert into knowledge_source (item_id, version, locator, observed_on)
-			values ('${item}', 1, 'Example research', knowledge_business_day());
+			values ('${item}', 1, 'Example research', knowledge_business_day()),
+				('${item}', 1, 'Example survey', knowledge_business_day()),
+				('${item}', 1, 'Example report', null),
+				('${item}', 1, 'Example bulletin', null);
 		insert into knowledge_revision_topic values ('${item}', 1, 'doc_visual_test');
 		select decide_knowledge_revision('${item}', 1, 'draft', 'proposed');
 		select decide_knowledge_revision('${item}', 1, 'proposed', 'approved', knowledge_business_day(), knowledge_business_day());
@@ -1245,13 +1264,55 @@ test("Doc charts a precise guidance amount in its recorded unit", async () => {
 		text: "The example median was recorded.",
 		sources: [source],
 	};
+	const evidence = z
+		.array(
+			z.object({
+				evidence: z.object({
+					source: z.string(),
+					label: z.string(),
+					href: z.string(),
+				}),
+			}),
+		)
+		.parse(fact.sources);
+	assert.equal(evidence.length, 4);
+	const keys = evidence.map(({ evidence }) => evidence.source);
+	const links = evidence.map(({ evidence: { label, href } }) => ({
+		label,
+		href,
+	}));
+	const table = {
+		kind: "table",
+		title: "Evidence",
+		columns: ["Source", "Revision"],
+		rows: keys.map((source) => [
+			{ text: "Example source", source },
+			{ text: "1" },
+		]),
+	};
+	const count = {
+		...chart,
+		title: "Sources on this revision",
+		unit: null,
+		points: [{ label: "Example market", value: 4, sources: keys }],
+	};
 	const checked = await tool(request, "validate_answer", {
 		...answer,
-		visuals: [chart],
+		visuals: [chart, table, count],
 	});
+	assert.equal(new Set(links.map((link) => JSON.stringify(link))).size, 4);
 	assert.deepEqual(checked.visuals, [
 		{ ...chart, points: [{ ...chart.points[0], sources: [{ label, href }] }] },
+		{
+			...table,
+			rows: links.map((source) => [
+				{ text: "Example source", source },
+				{ text: "1" },
+			]),
+		},
+		{ ...count, points: [{ ...count.points[0], sources: links }] },
 	]);
+	assert.deepEqual(await tool(request, "validate_answer", checked), checked);
 	assert.deepEqual(
 		JSON.parse(
 			await tool(

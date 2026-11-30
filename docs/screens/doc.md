@@ -147,7 +147,7 @@ These items are planned. The approved [Doc harness drawing](../doc-harness/setup
 - [ ] Up to three suggestion chips sit under an answer, such as "Draft a reply to the landlord". Tapping one fills the typing box and sends nothing.
 - [ ] When a visual explains better than text, the final answer shows up to three ordered visual blocks under its text. Each has a title of 1 to 80 characters. The same order, values and source links appear when the partner reopens the answer.
 - [ ] A table has 2 to 6 columns and 1 to 20 rows. A cell has up to 120 characters and can link to its source.
-- [ ] A chart is bars or a date-ordered line with 1 to 24 labelled points. The list under the chart gives the exact values and their source links.
+- [ ] A chart is bars or a date-ordered line with 1 to 24 labelled points. Hovering or tapping a bar or point shows its value and the records it came from, and each record opens. The list under the chart also gives the exact values and their source links.
 - [ ] A diagram is a top-down or left-to-right flowchart or a timeline. Its text equivalent and source links remain available when the diagram cannot be drawn.
 - [ ] A visual fits the 728px column. A wide table or diagram scrolls sideways inside its own box, never the page. On a phone it fits the screen the same way.
 
