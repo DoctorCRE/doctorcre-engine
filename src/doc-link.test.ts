@@ -2090,3 +2090,214 @@ test("the Mac runs an exact lead child without MCP and reports the result for it
 		},
 	]);
 });
+
+test("Doc link claim projects authorized email quote context and withholds it when mailbox membership is removed", async () => {
+	const { db, setup, cleanup, connectionString } = copyTest();
+	const reader = `doc_quote_read_${randomUUID().replaceAll("-", "")}`;
+	const writer = `doc_quote_write_${randomUUID().replaceAll("-", "")}`;
+	await setup();
+	const secret = randomBytes(32).toString("hex");
+	const appUserId = randomUUID();
+	try {
+		const databaseTime = "2100-01-01 00:00:00+00";
+		await db.query(`create or replace function pg_catalog.clock_timestamp()
+			returns timestamptz language sql volatile
+			as $$ select timestamptz '${databaseTime}' $$;
+			create or replace function pg_catalog.statement_timestamp()
+			returns timestamptz language sql stable
+			as $$ select timestamptz '${databaseTime}' $$`);
+		await db.query(`create role ${reader} login in role engine_reader;
+			create role ${writer} login in role engine;`);
+		await db.query(await readSchema("partner-auth.sql"));
+		await db.query("begin");
+		await db.query("select set_config('engine.user_id', $1, true)", [
+			appUserId,
+		]);
+		await db.query(
+			"insert into next.party (id, kind, name) values ($1, 'person', 'Example Partner')",
+			[appUserId],
+		);
+		await db.query("insert into next.app_user (id, slug) values ($1, 'joe')", [
+			appUserId,
+		]);
+		await db.query("commit");
+		await db.query(
+			`insert into doctorcre_auth."user"
+				(id, partner_user_id, name, email, "emailVerified", "createdAt", "updatedAt")
+				values ('joe', $1, 'Example Partner', 'joe@example.test', true, now(), now())`,
+			[appUserId],
+		);
+		await db.query(
+			`insert into doctorcre_auth.account
+				(id, "userId", "providerId", "accountId", "createdAt", "updatedAt")
+				values ('joe', 'joe', 'google', 'joe', now(), now())`,
+		);
+		const { id, token } = await withPartnerAuth(
+			{ appOrigin, connectionString, secret },
+			async ({ auth }) =>
+				(await auth.$context).internalAdapter.createSession("joe"),
+		);
+		const {
+			rows: [session],
+		} = await db.query<{ csrfToken: string }>(
+			'select "csrfToken" from doctorcre_auth.session where id = $1',
+			[id],
+		);
+		assert.ok(session);
+		const signature = createHmac("sha256", secret)
+			.update(token)
+			.digest("base64");
+		const partnerHeaders = {
+			Cookie: `__Host-doctorcre_session=${encodeURIComponent(`${token}.${signature}`)}`,
+			"x-carr-csrf": session.csrfToken,
+			...proof,
+		};
+		const readDatabase = new URL(connectionString);
+		readDatabase.username = reader;
+		const writeDatabase = new URL(connectionString);
+		writeDatabase.username = writer;
+		const env = {
+			DATABASE: { connectionString: readDatabase.href },
+			DATABASE_WRITER: { connectionString: writeDatabase.href },
+			PARTNER_AUTH_DATABASE: { connectionString },
+			PARTNER_APP_ORIGIN: appOrigin,
+			PARTNER_AUTH_SECRET: secret,
+		} satisfies Partial<WorkerEnv["Bindings"]>;
+
+		const dealId = randomUUID();
+		const emailId = randomUUID();
+		const secretQuote = "Escrow deposit due within five business days.";
+		await db.query(
+			`with stamp as (select set_config('engine.job', 'old_system', true)),
+			d as (insert into deal (id, name, owner_user_id) select $1::uuid, 'Example Quote Link Deal', $2::uuid from stamp returning id),
+			a as (insert into activity (id, kind, happened_at) select $3::uuid, 'email', '2026-01-05T16:00:00Z'::timestamptz from stamp returning id),
+			mail as (insert into email (activity_id, message_id, sender, sender_name, subject, body)
+				select id, id || '@example.test', 'broker@example.test', 'Example Broker', 'Escrow Update', $4 from a returning activity_id),
+			mailbox as (insert into email_mailbox select activity_id, $2::uuid from mail)
+			insert into activity_about (activity_id, deal_id) select mail.activity_id, d.id from mail, d`,
+			[dealId, appUserId, emailId, `Opening line. ${secretQuote} Closing.`],
+		);
+
+		const issued = await partnerApp.request(
+			`${appOrigin}${linkPath}`,
+			{ method: "POST", headers: partnerHeaders },
+			env,
+		);
+		assert.equal(issued.status, 201);
+		const { credential } = await issued.json<{ credential: string }>();
+
+		const postTurn = async (question: string) => {
+			const response = await partnerApp.request(
+				`${appOrigin}/api/engine/doc/turns`,
+				{
+					method: "POST",
+					headers: { ...partnerHeaders, "Content-Type": "application/json" },
+					body: JSON.stringify({
+						idempotency_key: randomUUID(),
+						question,
+						context: {
+							kind: "email",
+							id: emailId,
+							quote: secretQuote,
+							deal_id: dealId,
+						},
+					}),
+				},
+				env,
+			);
+			assert.equal(response.status, 202, await response.clone().text());
+			return response.json<{ conversation_id: string; turn: { id: string } }>();
+		};
+
+		const firstTurn = await postTurn("Confirm the escrow window.");
+		const secondTurn = await postTurn("Check after revocation.");
+
+		const claimTurn = async () => {
+			const response = await worker.request(
+				`${engineOrigin}${linkPath}/claim`,
+				{
+					method: "POST",
+					headers: {
+						Authorization: `Bearer ${credential}`,
+						"Doc-Link-Prompt-Boundary": "3",
+						"Doc-Link-Readiness": "ready",
+					},
+				},
+				env,
+			);
+			assert.equal(response.status, 200, await response.clone().text());
+			return response.json<{
+				claim_id: string;
+				turn: { id: string; question: string; context: unknown };
+			}>();
+		};
+
+		const authorizedClaim = await claimTurn();
+		assert.equal(authorizedClaim.turn.id, firstTurn.turn.id);
+		assert.equal(authorizedClaim.turn.question, "Confirm the escrow window.");
+		assert.deepEqual(authorizedClaim.turn.context, {
+			kind: "email",
+			id: emailId,
+			quote: secretQuote,
+			deal_id: dealId,
+			source: {
+				ref: { kind: "email", id: emailId },
+				label: "Escrow Update",
+				href: "",
+				sender: "Example Broker",
+				happened_at: "2026-01-05T16:00:00.000Z",
+			},
+		});
+
+		const done = await worker.request(
+			`${engineOrigin}${linkPath}/result`,
+			{
+				method: "POST",
+				headers: {
+					Authorization: `Bearer ${credential}`,
+					"Doc-Link-Prompt-Boundary": "3",
+					"Content-Type": "application/json",
+				},
+				body: JSON.stringify({
+					claim_id: authorizedClaim.claim_id,
+					kind: "answered",
+					answer: {
+						kind: "refusal",
+						text: "Done.",
+						sources: [],
+						proposal: null,
+					},
+				}),
+			},
+			env,
+		);
+		assert.equal(done.status, 204);
+
+		await db.query(
+			`with stamp as (select set_config('engine.job', 'old_system', true))
+			delete from email_mailbox using stamp where user_id = $1 and activity_id = $2`,
+			[appUserId, emailId],
+		);
+
+		const revokedClaim = await claimTurn();
+		assert.equal(revokedClaim.turn.id, secondTurn.turn.id);
+		assert.equal(revokedClaim.turn.question, "Check after revocation.");
+		assert.deepEqual(revokedClaim.turn.context, {
+			kind: "email",
+			unavailable: true,
+		});
+		const rawClaim = JSON.stringify(revokedClaim);
+		for (const forbidden of [
+			secretQuote,
+			emailId,
+			dealId,
+			"/deals?deal=",
+			"Escrow Update",
+			"Example Broker",
+		]) {
+			assert.ok(!rawClaim.includes(forbidden), `Leaked ${forbidden}`);
+		}
+	} finally {
+		await cleanup();
+	}
+});
