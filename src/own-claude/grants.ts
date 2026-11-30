@@ -9,7 +9,7 @@ export const claudeScopes = [
 	"mcp:propose",
 	"offline_access",
 ] as const;
-type Scope = (typeof claudeScopes)[number];
+export type Scope = (typeof claudeScopes)[number];
 export type Audience = { issuer: string; resource: string };
 type Authorization = {
 	partner_id: string;

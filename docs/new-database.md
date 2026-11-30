@@ -2085,6 +2085,12 @@ The route requires a signed-in partner and accepts no query parameters. Invalid 
 
 The response is `{ thread }`, with the same message fields and mailbox rules as the deal email read. When the source email is outside the partner's mailbox, the response is `200` with `{ thread: [] }`. Otherwise, the thread shows only the partner's mailbox copies.
 
+## Own Claude proposals
+
+Apply [the proposal migration](../schema/add-own-claude-proposals.sql) after installing [Own Claude OAuth](../schema/add-own-claude-oauth.sql) in the same database. `claude_proposal` keeps one request per originating grant. It binds the partner and environment to the exact action and its version proofs, the resolved evidence, the selected steps, a stable save key, and a 30-minute deadline. A retry keeps its original request binding after expiry.
+
+The engine writer locks the live grant through `lock_claude_proposal_grant` before reading or creating a proposal. Revocation takes the same row lock. The insert trigger checks the grant's partner, audience, scope and eligibility. The writer resolves evidence through the regular partner read transaction. The proposal table limits access to its owner and permits changes only to the status. The regular reader and the auth role have no proposal table grant. Proposal creation leaves business records, save receipts and Ask Doc turns untouched. [Own Claude review flow](own-claude.md#propose-and-confirm-a-save)
+
 ## Doc conversations and turns
 
 The [Doc screen](screens/doc.md) calls `/api/engine/doc/*` on the app's origin through the current [partner session door](sign-in.md#serve-pages-and-partner-calls-through-the-app). Each call from the app resolves the signed-in partner. The app's POSTs require the partner write proofs. Doc responses use `Cache-Control: no-store`. Only the app route serves partner chat and confirmation calls. The engine owns the tables in `next`, and Doc starts with empty history. Apply [the Doc storage migration](../schema/add-doc-conversations.sql) to an existing `next` before enabling these routes.

@@ -91,14 +91,18 @@ function nextInvoiceEntries(db: Transaction<DB>) {
 		]);
 }
 
+export function dealInvoicePayments(db: Transaction<DB>, dealId: string) {
+	return nextInvoiceEntries(db)
+		.where("d.id", "=", dealId)
+		.where("p.invoiced_on", "is not", null);
+}
+
 export function readUnpaidDealPayments(
 	db: Transaction<DB>,
 	dealId: string,
 	limit: number,
 ) {
-	return nextInvoiceEntries(db)
-		.where("d.id", "=", dealId)
-		.where("p.invoiced_on", "is not", null)
+	return dealInvoicePayments(db, dealId)
 		.where("p.received_on", "is", null)
 		.orderBy("p.invoiced_on")
 		.orderBy("p.id")

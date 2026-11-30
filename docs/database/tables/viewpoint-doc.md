@@ -2,6 +2,21 @@
 
 Each line shows a connection. The foreign keys below name the exact columns.
 
+### Claude proposal
+
+```mermaid
+---
+config:
+  layout: elk
+  flowchart:
+    htmlLabels: false
+---
+flowchart LR
+  center["Claude proposal"]
+  n0["Users and jobs (area)"]
+  center --- n0
+```
+
 ### Doc conversation
 
 ```mermaid
@@ -165,6 +180,7 @@ flowchart LR
 
 | From table and columns                                                                    | To table and columns                                                                |
 | ----------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------- |
+| [claude_proposal](next.claude_proposal.md) (`owner_user_id`, `owner_is_partner`)          | [app_user](next.app_user.md) (`id`, `is_account_partner`)                           |
 | [doc_conversation](next.doc_conversation.md) (`owner_user_id`, `is_account_partner`)      | [app_user](next.app_user.md) (`id`, `is_account_partner`)                           |
 | [doc_judgment_destination](next.doc_judgment_destination.md) (`deal_id`)                  | [deal](next.deal.md) (`id`)                                                         |
 | [doc_judgment_destination](next.doc_judgment_destination.md) (`job_id`, `job_kind`)       | [doc_judgment_job](next.doc_judgment_job.md) (`id`, `kind`)                         |
@@ -188,10 +204,11 @@ flowchart LR
 
 Numbers count foreign keys between the two areas.
 
-[Changes and preferences](viewpoint-changes-preferences.md) (1) · [Deals](viewpoint-deals.md) (2) · [Email](viewpoint-email.md) (2) · [Knowledge](viewpoint-knowledge.md) (1) · [People](viewpoint-people.md) (1) · [Relationships](viewpoint-relationships.md) (2) · [Users and jobs](viewpoint-users-jobs.md) (4)
+[Changes and preferences](viewpoint-changes-preferences.md) (1) · [Deals](viewpoint-deals.md) (2) · [Email](viewpoint-email.md) (2) · [Knowledge](viewpoint-knowledge.md) (1) · [People](viewpoint-people.md) (1) · [Relationships](viewpoint-relationships.md) (2) · [Users and jobs](viewpoint-users-jobs.md) (5)
 
 ## Tables
 
+- [Claude proposal](next.claude_proposal.md)
 - [Doc conversation](next.doc_conversation.md)
 - [Doc judgment destination](next.doc_judgment_destination.md)
 - [Doc judgment job](next.doc_judgment_job.md)

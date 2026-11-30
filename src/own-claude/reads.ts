@@ -52,7 +52,7 @@ const page = <T>(rows: T[], limit: number) => ({
 
 const appLink = (origin: string, path: string, key: string, id: string) =>
 	`${origin}/${path}?${new URLSearchParams({ [key]: id })}`;
-const dealLink = (origin: string, id: string) =>
+export const dealLink = (origin: string, id: string) =>
 	appLink(origin, "deals", "deal", id);
 
 type Named = { id: string; name: string };
@@ -178,20 +178,30 @@ async function dealBoard(
 	});
 }
 
+export const claudeDeal = (db: Transaction<DB>, id: string) =>
+	db
+		.selectFrom(selectNextDeals(db).where("d.id", "=", id).as("deal"))
+		.select(boardFields)
+		.executeTakeFirst();
+
+export const claudeDealSteps = (
+	db: Transaction<DB>,
+	dealId: string,
+	userId: string,
+) =>
+	stepsOf(db, sql.val(dealId))
+		.where("s.owner_party_id", "=", userId)
+		.where("s.item_title", "is", null);
+
 async function getDeal(
 	{ db, origin, userId }: Viewer,
 	{ deal_id }: z.infer<typeof detailInput>,
 ) {
-	const deal = await db
-		.selectFrom(selectNextDeals(db).where("d.id", "=", deal_id).as("deal"))
-		.select(boardFields)
-		.executeTakeFirst();
+	const deal = await claudeDeal(db, deal_id);
 	if (!deal) return notFound;
 	const id = sql.val(deal.id);
-	const steps = await stepsOf(db, id)
-		.where("s.owner_party_id", "=", userId)
+	const steps = await claudeDealSteps(db, deal.id, userId)
 		.where("s.status", "=", "open")
-		.where("s.item_title", "is", null)
 		.execute();
 	const action = ({
 		id,
@@ -314,6 +324,13 @@ async function recentActivity(
 }
 
 type Result = Record<string, unknown>;
+
+export function toolResult(result: Result) {
+	return {
+		structuredContent: result,
+		content: [{ type: "text" as const, text: JSON.stringify(result) }],
+	};
+}
 type ReadTool = {
 	inputSchema: { type: "object"; [key: string]: unknown };
 	parse: (input: unknown) => ((viewer: Viewer) => Promise<Result>) | undefined;
@@ -405,8 +422,5 @@ export async function callReadTool(
 			result = error("unavailable");
 		}
 	}
-	return {
-		structuredContent: result,
-		content: [{ type: "text" as const, text: JSON.stringify(result) }],
-	};
+	return toolResult(result);
 }

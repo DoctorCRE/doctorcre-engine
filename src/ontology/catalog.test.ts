@@ -9,6 +9,8 @@ before(async () => {
 	await setup();
 	// Rewind the current database to the schema the historical publications describe.
 	await db.query(`
+		drop table next.claude_proposal;
+		drop function next.guard_claude_proposal(), next.lock_claude_proposal_grant(text, text, text);
 		do $$
 		declare
 			step_view text := regexp_replace(pg_get_viewdef('next_partner.next_step'),

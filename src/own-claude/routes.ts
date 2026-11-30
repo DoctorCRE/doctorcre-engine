@@ -9,6 +9,7 @@ import {
 } from "../partner-session.ts";
 import { hasWriteProof } from "../session.ts";
 import { isUuid } from "../uuid.ts";
+import { proposalTool } from "./actions.ts";
 import {
 	type Audience,
 	accessGrant,
@@ -20,6 +21,7 @@ import {
 	revokeConnection,
 	revokeToken,
 	rotateRefresh,
+	type Scope,
 	withClaudeStore,
 } from "./grants.ts";
 import {
@@ -38,13 +40,18 @@ import {
 	tokenRequest,
 } from "./oauth.ts";
 
-import { callReadTool, readTools } from "./reads.ts";
+import { proposeSave } from "./proposals.ts";
+import { callReadTool, readTools, toolResult } from "./reads.ts";
 
 export type OwnClaudeEnv = PartnerSessionEnv & {
-	Bindings: ClaudeBindings & { DATABASE?: { connectionString: string } };
+	Bindings: ClaudeBindings & {
+		DATABASE?: { connectionString: string };
+		DATABASE_WRITER?: { connectionString: string };
+	};
 	Variables: {
-		claudeViewer: { id: string; slug: string };
-		claudeIssuer: string;
+		claudeViewer: NonNullable<Awaited<ReturnType<typeof accessGrant>>>;
+		claudeAudience: Audience;
+		claudeToken: string;
 	};
 };
 type Route = Context<OwnClaudeEnv>;
@@ -327,32 +334,38 @@ claudeResource.get(metadataPath, (c) => {
 	);
 });
 
+function challenge(
+	target: Audience,
+	status: 401 | 403,
+	scope: Scope = "mcp:read",
+) {
+	return new Response(null, {
+		status,
+		headers: {
+			...headers,
+			"WWW-Authenticate":
+				`Bearer resource_metadata="${new URL(metadataPath, target.resource)}"` +
+				(status === 403
+					? `, error="insufficient_scope", scope="${scope}"`
+					: ""),
+		},
+	});
+}
+
 claudeResource.all("/mcp", async (c, next) => {
 	const target = resourceAudience(c);
 	if (!target) return c.notFound();
-	const challenge = (status: 401 | 403) =>
-		new Response(null, {
-			status,
-			headers: {
-				...headers,
-				"WWW-Authenticate":
-					`Bearer resource_metadata="${new URL(metadataPath, target.resource)}"` +
-					(status === 403
-						? ', error="insufficient_scope", scope="mcp:read"'
-						: ""),
-			},
-		});
 	const token = /^Bearer ([A-Za-z0-9_-]{43})$/i.exec(
 		c.req.header("Authorization") ?? "",
 	)?.[1];
-	if (!token) return challenge(401);
+	if (!token) return challenge(target, 401);
 	try {
 		const grant = await store(c, (db) => accessGrant(db, target, token));
-		if (!grant) return challenge(401);
-		if (!grant.scopes.includes("mcp:read")) return challenge(403);
+		if (!grant) return challenge(target, 401);
 		if (c.req.header("Origin") !== undefined) return c.body(null, 403, headers);
 		c.set("claudeViewer", grant);
-		c.set("claudeIssuer", target.issuer);
+		c.set("claudeAudience", target);
+		c.set("claudeToken", token);
 		await next();
 	} catch {
 		return unavailable();
@@ -366,8 +379,12 @@ claudeResource.all(
 		onError: (c) => c.body(null, 413, headers),
 	}),
 	async (c) => {
+		const target = c.get("claudeAudience");
+		const viewer = c.get("claudeViewer");
 		if (c.req.method !== "POST")
-			return c.body(null, 405, { ...headers, Allow: "POST" });
+			return viewer.scopes.includes("mcp:read")
+				? c.body(null, 405, { ...headers, Allow: "POST" })
+				: challenge(target, 403);
 		const [
 			{ Server },
 			{ CallToolRequestSchema, isJSONRPCRequest, ListToolsRequestSchema },
@@ -377,20 +394,54 @@ claudeResource.all(
 			import("@modelcontextprotocol/sdk/types.js"),
 			import("@modelcontextprotocol/sdk/server/webStandardStreamableHttp.js"),
 		]);
+		const body: unknown = await c.req.raw
+			.clone()
+			.json()
+			.catch(() => undefined);
+		for (const message of Array.isArray(body) ? body : [body]) {
+			const scope =
+				isJSONRPCRequest(message) &&
+				message.method === "tools/call" &&
+				message.params?.name === proposalTool.name
+					? "mcp:propose"
+					: "mcp:read";
+			if (!viewer.scopes.includes(scope)) return challenge(target, 403, scope);
+		}
+
 		const server = new Server(
 			{ name: "doctorcre", version: "1.0.0" },
 			{ capabilities: { tools: {} } },
 		);
 		server.setRequestHandler(ListToolsRequestSchema, () => ({
-			tools: readTools,
+			tools: viewer.scopes.includes("mcp:propose")
+				? [...readTools, proposalTool]
+				: readTools,
 		}));
-		server.setRequestHandler(CallToolRequestSchema, ({ params }) =>
-			callReadTool(params.name, params.arguments, {
-				origin: c.get("claudeIssuer"),
-				connectionString: c.env.DATABASE?.connectionString,
-				partner: c.get("claudeViewer"),
-			}),
-		);
+		let lostGrant: 401 | 403 | undefined;
+		server.setRequestHandler(CallToolRequestSchema, async ({ params }) => {
+			if (params.name !== proposalTool.name)
+				return callReadTool(params.name, params.arguments, {
+					origin: target.issuer,
+					connectionString: c.env.DATABASE?.connectionString,
+					partner: viewer,
+				});
+			try {
+				const outcome = await proposeSave(
+					target,
+					c.get("claudeToken"),
+					{
+						reader: c.env.DATABASE?.connectionString,
+						writer: c.env.DATABASE_WRITER?.connectionString,
+					},
+					params.arguments,
+				);
+				if (outcome.result) return toolResult(outcome.result);
+				if ("challenge" in outcome) lostGrant = outcome.challenge;
+			} catch {
+				return toolResult({ status: "error", code: "unavailable" });
+			}
+			return toolResult({ status: "error", code: "unavailable" });
+		});
 		const transport = new WebStandardStreamableHTTPServerTransport({
 			enableJsonResponse: true,
 		});
@@ -404,7 +455,7 @@ claudeResource.all(
 						args !== undefined &&
 						(args === null || typeof args !== "object" || Array.isArray(args))
 					) {
-						// The SDK requires a record before the strict reader schemas can reject it.
+						// The SDK requires a record before the tool can return invalid_input.
 						message = {
 							...message,
 							params: { ...message.params, arguments: { "": null } },
@@ -413,7 +464,10 @@ claudeResource.all(
 				}
 				dispatch?.(message, extra);
 			};
-			const response = await transport.handleRequest(c.req.raw);
+			const response = await transport.handleRequest(c.req.raw, {
+				parsedBody: body,
+			});
+			if (lostGrant) return challenge(target, lostGrant, "mcp:propose");
 			response.headers.set("Cache-Control", "no-store");
 			return response;
 		} catch {

@@ -2580,6 +2580,7 @@ const OWNER_RULES: Record<string, Case[]> = {
 };
 // What the engine may change; every other column, and every row of history, stays as stored.
 const CHANGEABLE: Record<string, string[]> = {
+	claude_proposal: ["status"],
 	knowledge_revision: [
 		"age_band",
 		"amount",
@@ -2868,6 +2869,14 @@ const STAMP_COLUMNS = [
 	"changed_for_user_id",
 ];
 const DEFAULTED: Record<string, string[]> = {
+	claude_proposal: [
+		"created_at",
+		"expires_at",
+		"id",
+		"owner_is_partner",
+		"save_key",
+		"status",
+	],
 	doc_judgment_job: [
 		"claim_id",
 		"claim_source_hash",
