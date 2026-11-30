@@ -1,8 +1,10 @@
 import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
 import { after, before, test } from "node:test";
 import { nextTransaction } from "../next-connection.ts";
 import { isArguments } from "../save-door.ts";
 import { copyTest, readSchema } from "../test-copy.ts";
+import { doorTest } from "../test-door.ts";
 import worker from "../worker.ts";
 import { readNextCalendarDates } from "./calendar.ts";
 
@@ -237,15 +239,19 @@ for (const schema of [undefined, "next"]) {
 				const confirmed = critical_dates
 					.filter(isArguments)
 					.filter(({ status }) => status === "confirmed")
-					.map(({ status, ...row }) => row);
+					.map(({ status, movable, ...row }) => row);
 				assert.deepEqual(confirmed, confirmedDates);
 			}
 			assert.deepEqual(
 				critical_dates,
 				switched
 					? [
-							...confirmedDates.map((row) => ({ ...row, status: "confirmed" })),
-							{ ...proposal, status: "proposed" },
+							...confirmedDates.map((row) => ({
+								...row,
+								status: "confirmed",
+								movable: false,
+							})),
+							{ ...proposal, status: "proposed", movable: false },
 						]
 					: [...confirmedDates, proposal],
 			);
@@ -253,7 +259,7 @@ for (const schema of [undefined, "next"]) {
 	});
 }
 
-test("Calendar includes both a dual-role vendor and a contact at separate lead and vendor companies", async () => {
+test("Calendar includes Lead steps while keeping existing Vendor links", async () => {
 	const body = await nextTransaction(connectionString, "read", (tx) =>
 		readNextCalendarDates(tx, alex, "2001-01-15T18:00:00Z"),
 	);
@@ -269,7 +275,7 @@ test("Calendar includes both a dual-role vendor and a contact at separate lead a
 		links.get(id(49)),
 		`/relationships?node=party:${vendorContact}&step=${id(49)}`,
 	);
-	assert.equal(links.has(id(41)), false);
+	assert.equal(links.get(id(41)), `/leads?lead=${lead}`);
 	assert.equal(links.has(id(50)), false);
 });
 
@@ -299,7 +305,19 @@ test("both partners see overdue steps on the request day and upcoming steps on t
 			readNextCalendarDates(tx, partner, now),
 		);
 		assert.ok("next_steps" in body);
-		assert.deepEqual(body.next_steps, [
+		const leadStep = body.next_steps.find((step) => step.id === id(41));
+		assert.equal(leadStep?.record_kind, "lead");
+		assert.equal(leadStep?.due_on, "2001-01-10");
+		assert.equal(leadStep?.display_on, today);
+		const existing = body.next_steps
+			.filter((step) => step.id !== id(41))
+			.map(({ change_id, movable, record_id, ...entry }) => {
+				assert.ok(Number.isSafeInteger(change_id));
+				assert.equal(movable, true);
+				assert.ok(record_id);
+				return entry;
+			});
+		assert.deepEqual(existing, [
 			{
 				id: id(31),
 				what: "Send revised offer. Before sending, check the suite number.",
@@ -400,7 +418,7 @@ test("Calendar and Today still show dated steps when open steps have infinite du
 				]);
 				assert.deepEqual(
 					rowIds(calendar.next_steps),
-					[31, 42, 39, 49, 40, 55, 32].map(id),
+					[41, 31, 42, 39, 49, 40, 55, 32].map(id),
 				);
 			},
 		);
@@ -421,5 +439,145 @@ test("Calendar and Today still show dated steps when open steps have infinite du
 			delete from next_step where id in ('${id(37)}', '${id(38)}');
 			commit;
 		`);
+	}
+});
+
+test("Calendar can add, move and undo the exact version of a Deal, Lead or Vendor step", async (t) => {
+	const { db, setup, cleanup, request, save } = doorTest();
+	await setup();
+	t.after(cleanup);
+	await db.query(`begin;
+		select set_config('engine.job', 'old_system', true);
+		insert into party (id, kind, name) values ('${alex}', 'person', 'Alex Example'),
+			('${supplier}', 'company', 'Example Vendor');
+		insert into how_found (slug, label) values ('referral', 'Referral');
+		insert into party (id, kind, name, how_found) values ('${lead}', 'company', 'Example Lead', 'referral');
+		insert into app_user (id, slug) values ('${alex}', 'joe');
+		insert into deal (id, name, owner_user_id) values ('${open}', 'Example Deal', '${alex}');
+		insert into role (slug, label) values ('lead', 'Lead'), ('vendor', 'Vendor');
+		insert into stage (role, slug, label) values ('lead', 'new', 'New');
+		insert into party_role (party_id, role, stage) values
+			('${lead}', 'lead', 'new'), ('${supplier}', 'vendor', null);
+		commit;`);
+	const partner = { user: "joe" };
+	async function readStep(stepId: string) {
+		const response = await request(
+			partner,
+			"calendar/critical-dates",
+			{},
+			{
+				DEALS_READ_SCHEMA: "next",
+			},
+		);
+		assert.equal(response.status, 200);
+		const body: unknown = await response.json();
+		assert.ok(isArguments(body) && Array.isArray(body.next_steps));
+		const step = body.next_steps
+			.filter(isArguments)
+			.find(({ id }) => id === stepId);
+		assert.ok(step, `Calendar shows step ${stepId}`);
+		const { display_on, days_late, ...saved } = step;
+		return saved;
+	}
+	const create = (target: object, due_on: string) =>
+		save(partner, "next-steps", {
+			...target,
+			due_on,
+			what: "Example step",
+			idempotency_key: randomUUID(),
+		});
+	for (const [kind, recordId, target] of [
+		["deal", open, { deal_id: open }],
+		["lead", lead, { party_id: lead }],
+		["vendor", supplier, { party_id: supplier }],
+	] as const) {
+		await t.test(kind, async () => {
+			const firstDay = "2030-02-01";
+			const movedDay = "2030-02-02";
+			const newerDay = "2030-02-03";
+			const [created, added] = await create(target, firstDay);
+			assert.equal(created, 201);
+			const stepId = added.next_step_id;
+			assert.ok(typeof stepId === "string");
+			const initial = await readStep(stepId);
+			assert.ok(typeof added.change_id === "number" && added.change_id > 0);
+			assert.deepEqual(
+				[
+					initial.record_kind,
+					initial.record_id,
+					initial.change_id,
+					initial.movable,
+					initial.due_on,
+				],
+				[kind, recordId, added.change_id, true, firstDay],
+			);
+			const move = (due_on: string, seen_change_id: unknown) =>
+				save(partner, `next-steps/${stepId}/changes`, {
+					idempotency_key: randomUUID(),
+					due_on,
+					seen_change_id,
+					strict_version: true,
+				});
+			const [unchanged, sameDay] = await move(firstDay, initial.change_id);
+			assert.deepEqual(
+				[unchanged, sameDay.change_id],
+				[200, initial.change_id],
+			);
+			const [duplicate, conflict] = await create(target, newerDay);
+			assert.deepEqual(
+				[duplicate, conflict.error, conflict.next_step_id],
+				[409, "open_step_exists", stepId],
+			);
+			assert.deepEqual(await readStep(stepId), initial);
+
+			const [moved, movedReceipt] = await move(movedDay, initial.change_id);
+			assert.equal(moved, 200);
+			assert.notEqual(movedReceipt.change_id, initial.change_id);
+			const movedStep = await readStep(stepId);
+			assert.deepEqual(
+				[movedStep.due_on, movedStep.change_id],
+				[movedDay, movedReceipt.change_id],
+			);
+			const [undone, undoReceipt] = await move(
+				firstDay,
+				movedReceipt.change_id,
+			);
+			assert.equal(undone, 200);
+			const undoneStep = await readStep(stepId);
+			assert.deepEqual(
+				[undoneStep.due_on, undoneStep.change_id],
+				[firstDay, undoReceipt.change_id],
+			);
+			const [newer, newerReceipt] = await move(newerDay, undoneStep.change_id);
+			assert.equal(newer, 200);
+			const [stale, refusal] = await move(firstDay, movedReceipt.change_id);
+			assert.deepEqual(
+				[stale, refusal.error, refusal.current_version],
+				[409, "version_conflict", newerReceipt.change_id],
+			);
+			const [edited, edit] = await save(
+				partner,
+				`next-steps/${stepId}/changes`,
+				{
+					idempotency_key: randomUUID(),
+					what: "Updated example step",
+					seen_change_id: newerReceipt.change_id,
+				},
+			);
+			assert.equal(edited, 200);
+			const [staleAfterEdit, afterEdit] = await move(
+				firstDay,
+				newerReceipt.change_id,
+			);
+			assert.deepEqual(
+				[staleAfterEdit, afterEdit.error, afterEdit.current_version],
+				[409, "version_conflict", edit.change_id],
+			);
+			const final = await readStep(stepId);
+			assert.deepEqual(
+				[final.due_on, final.change_id],
+				[newerDay, edit.change_id],
+			);
+		});
 	}
 });

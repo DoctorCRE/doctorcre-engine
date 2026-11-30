@@ -23,5 +23,26 @@ dates on the deal. Home Coming up and Calendar List use confirmed dates.
 With `DEALS_READ_SCHEMA=next`, `GET /api/engine/calendar/critical-dates` returns
 `calendar-critical-dates.v1`. Each critical date has `id`, `deal_id`, `deal_name`,
 `owner`, `kind`, `due_on`, `done: false`, and `status` set to `proposed` or
-`confirmed`. The response includes each eligible date once, ordered by `due_on`
-and then `id`. The legacy response retains its existing fields.
+`confirmed`. Both statuses have `movable: false`. The response includes each
+eligible date once, ordered by `due_on` and then `id`. The legacy response
+retains its existing fields.
+
+## Next steps
+
+The switched response includes `next_steps` for dated open steps on deals,
+leads, vendors, and buildings. Each row has the exact step `id`, its `record_kind`
+and `record_id`, the saved Central `due_on`, and `movable: true`. `change_id` is
+the latest numeric step change ID, or `0` when the step has no history.
+For Lead steps, `open_url` opens the lead by party ID or opens its Prospects
+follow-up when the record is in that lane.
+
+To move a step, send its `id` in the save path and its `change_id` as
+`seen_change_id` with `strict_version: true`. Calendar skips the save when the
+selected day equals `due_on`. Undo uses the move's returned `change_id` and the
+original day. On `409 version_conflict`, reread the step to show its current
+date. [Door 18](../new-database.md#18-next-steps)
+
+To add a step on a day, use Door 18 with `deal_id` for a deal or `party_id` for
+a lead or vendor and the selected `due_on`. On `409 open_step_exists`, the
+existing step keeps its date. After a successful add, reread Calendar using the
+returned `next_step_id` to identify the new row.
