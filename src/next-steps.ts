@@ -13,6 +13,7 @@ import {
 	type AskTarget,
 	savePartnerAsk,
 } from "./home-inbox-reviews-updates.ts";
+import type { StepItem } from "./home-steps.ts";
 import type { DB } from "./next-database.d.ts";
 import { answerNextSave, type NextSaveEnv } from "./next-door.ts";
 import { ACTING_USER, type Stamp, userId } from "./next-save.ts";
@@ -66,9 +67,16 @@ const FACT = {
 	text: isText,
 };
 type Bullet = string | Fitted<typeof FACT>;
+const isBullet: Check<Bullet> = (value): value is Bullet =>
+	isText(value) || fitting(FACT)(value);
 const isBullets: Check<Bullet[]> = (value): value is Bullet[] =>
-	Array.isArray(value) &&
-	value.every((bullet) => isText(bullet) || fitting(FACT)(bullet));
+	Array.isArray(value) && value.every(isBullet);
+
+const STEP_ITEM = { id: optional(isUuid), bullet: isBullet };
+const isStepItems: Check<Fitted<typeof STEP_ITEM>[]> = (
+	value,
+): value is Fitted<typeof STEP_ITEM>[] =>
+	Array.isArray(value) && value.every(fitting(STEP_ITEM));
 
 // The database checks the rest: an item only on a deal, a reason only for a cancel.
 const REPEAT_CADENCES = [
@@ -121,6 +129,7 @@ const STEP_CHANGES = {
 	undo_move: optional(isBoolean),
 	...STEP_FIELDS,
 	item_bullets: optional(isBullets),
+	step_items: optional(isStepItems),
 };
 const STEP_CHANGED = [
 	"what",
@@ -128,6 +137,7 @@ const STEP_CHANGED = [
 	"due_on",
 	"hold_until",
 	"item_bullets",
+	"step_items",
 	"repeat_cadence",
 ] as const;
 
@@ -144,6 +154,12 @@ const STEP_END = {
 	resolution: isResolution,
 	done_at: optional(isInstant),
 	reason: optional(isText),
+};
+
+const ITEM_PROGRESS = {
+	idempotency_key: isUuid,
+	base_version: isChangeId,
+	completed: isBoolean,
 };
 
 const STEP_UNDO = { idempotency_key: isUuid, change_id: isChangeId };
@@ -407,12 +423,33 @@ async function lockStep(tx: Transaction<DB>, id: string) {
 			"item_title",
 			"repeat_cadence",
 			"repeat_predecessor_id",
+			sql<StepItem[]>`step_items`.as("step_items"),
 		])
 		.where("id", "=", id)
 		.forUpdate()
 		.executeTakeFirst();
 	if (!step) throw new SaveRefusal(new Refusal(404, "not_found"));
 	return step;
+}
+
+function editStepItems(items: StepItem[], edits: Fitted<typeof STEP_ITEM>[]) {
+	const current = new Map(items.map((item) => [item.id, item]));
+	return edits.map(({ id, bullet }): StepItem => {
+		if (id === undefined)
+			return {
+				id: crypto.randomUUID(),
+				bullet,
+				completed_at: null,
+				completed_by_user_id: null,
+			};
+		const item = current.get(id);
+		if (!item)
+			throw new SaveRefusal(
+				new Refusal(400, "invalid_field_value", { fields: ["step_items"] }),
+			);
+		current.delete(id);
+		return { ...item, bullet };
+	});
 }
 
 async function changeStep(
@@ -428,19 +465,31 @@ async function changeStep(
 		require_open,
 		undo_move,
 		item_bullets,
+		step_items,
 		...fields
 	} = request;
-	const changes =
-		item_bullets === undefined
-			? fields
-			: { ...fields, item_bullets: JSON.stringify(item_bullets) };
+	if (step_items && item_bullets)
+		throw new SaveRefusal(
+			new Refusal(400, "invalid_field_value", {
+				fields: ["step_items", "item_bullets"],
+			}),
+		);
+	if (step_items && !stamp.user)
+		throw new SaveRefusal(new Refusal(403, "user_decides"));
 	const step = await lockStep(tx, next_step_id);
-	if (require_open && step.status !== "open")
+	if ((require_open || step_items) && step.status !== "open")
 		throw new SaveRefusal(
 			new Refusal(409, "step_ended", { status: step.status }),
 		);
-	if (strict_version)
+	if (strict_version || step_items)
 		await checkStepVersion(tx, next_step_id, seen_change_id, false);
+	const changes = {
+		...fields,
+		...(item_bullets && { item_bullets: JSON.stringify(item_bullets) }),
+		...(step_items && {
+			step_items: JSON.stringify(editStepItems(step.step_items, step_items)),
+		}),
+	};
 	const keys = Object.keys(changes);
 	const unseen = await unseenChanges(
 		tx,
@@ -516,6 +565,51 @@ async function checkStepVersion(
 		throw new SaveRefusal(
 			new Refusal(409, "version_conflict", { current_version }),
 		);
+}
+
+async function setItemProgress(
+	tx: Transaction<DB>,
+	{
+		next_step_id,
+		item_id,
+		base_version,
+		completed,
+	}: StepRequest<typeof ITEM_PROGRESS> & { item_id: string },
+	stamp: Stamp,
+) {
+	if (!stamp.user) throw new SaveRefusal(new Refusal(403, "user_decides"));
+	const step = await lockStep(tx, next_step_id);
+	await checkStepVersion(tx, next_step_id, base_version, false);
+	if (step.status !== "open")
+		throw new SaveRefusal(
+			new Refusal(409, "step_ended", { status: step.status }),
+		);
+	const item = step.step_items.find(({ id }) => id === item_id);
+	if (!item) throw new SaveRefusal(new Refusal(404, "not_found"));
+	if ((item.completed_at !== null) === completed)
+		return { next_step_id, item_id, change_id: base_version };
+
+	const completion = completed
+		? await tx
+				.selectNoFrom([
+					ACTING_USER.as("completed_by_user_id"),
+					sql<string>`to_jsonb(now())`.as("completed_at"),
+				])
+				.executeTakeFirstOrThrow()
+		: { completed_by_user_id: null, completed_at: null };
+	const step_items = step.step_items.map((candidate) =>
+		candidate.id === item_id ? { ...candidate, ...completion } : candidate,
+	);
+	await tx
+		.updateTable("next_step")
+		.set({ step_items: JSON.stringify(step_items) })
+		.where("id", "=", next_step_id)
+		.execute();
+	return {
+		next_step_id,
+		item_id,
+		change_id: await latestChange(tx, "next_step", next_step_id),
+	};
 }
 
 async function takeStep(
@@ -887,7 +981,7 @@ async function reopenLockedStep(
 const stepSave =
 	<Request extends JsonObject>(
 		verb: string,
-		parse: (body: JsonObject) => Refusal | Request,
+		parse: (body: JsonObject, c: Context<NextSaveEnv>) => Refusal | Request,
 		change: (
 			tx: Transaction<DB>,
 			request: Request & { next_step_id: string },
@@ -901,10 +995,10 @@ const stepSave =
 			verb,
 			(body) => {
 				if (!isUuid(next_step_id)) return new Refusal(404, "not_found");
-				const request = parse(body);
+				const request = parse(body, c);
 				return request instanceof Refusal
 					? request
-					: { ...request, next_step_id };
+					: { ...request, next_step_id: next_step_id.toLowerCase() };
 			},
 			(tx, request) => change(tx, request, c.get("stamp")),
 		);
@@ -960,16 +1054,46 @@ export const nextSteps = new Hono<NextSaveEnv>()
 		"/next-steps/:step/changes",
 		stepSave(
 			"next-step-changes",
-			(body) =>
-				fit(
+			(body) => {
+				const request = fit(
 					body,
 					STEP_CHANGES,
 					body.require_open === true || body.undo_move === true
 						? ["idempotency_key", "seen_change_id", "strict_version"]
 						: ["idempotency_key", "seen_change_id"],
 					STEP_CHANGED,
-				),
+				);
+				if (request instanceof Refusal || request.step_items === undefined)
+					return request;
+				return {
+					...request,
+					step_items: request.step_items.map((item) =>
+						item.id === undefined
+							? item
+							: { ...item, id: item.id.toLowerCase() },
+					),
+				};
+			},
 			changeStep,
+		),
+	)
+	.post(
+		"/next-steps/:step/items/:item/progress",
+		stepSave(
+			"next-step-item-progress",
+			(body, c) => {
+				const id = c.req.param("item");
+				if (!isUuid(id)) return new Refusal(404, "not_found");
+				const request = fit(body, ITEM_PROGRESS, [
+					"idempotency_key",
+					"base_version",
+					"completed",
+				]);
+				return request instanceof Refusal
+					? request
+					: { ...request, item_id: id.toLowerCase() };
+			},
+			setItemProgress,
 		),
 	)
 	.post(

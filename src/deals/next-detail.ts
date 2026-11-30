@@ -18,7 +18,7 @@ import {
 	savedEmailAction,
 } from "../home-email-title.ts";
 import { readHomeReviewCards } from "../home-inbox-review.ts";
-import { stepCopy } from "../home-steps.ts";
+import { type StepItem, stepCopy, stepItemFields } from "../home-steps.ts";
 import type { DB, JsonObject, JsonValue } from "../next-database.d.ts";
 import {
 	nameOldRecords,
@@ -123,9 +123,18 @@ export function nextDealDetailQuery(db: Transaction<DB>, deal: string) {
 					.orderBy("p.address")
 					.orderBy("p.id"),
 			).as("properties"),
-			jsonArrayFrom(stepsOf(db, eb.ref("d.id")).select("s.repeat_cadence")).as(
-				"next_actions",
-			),
+			jsonArrayFrom(
+				stepsOf(db, eb.ref("d.id"))
+					.innerJoin(
+						sql<{
+							id: string;
+							step_items: StepItem[];
+						}>`next_partner.next_step_items`.as("items"),
+						"items.id",
+						"s.id",
+					)
+					.select(["s.repeat_cadence", "items.step_items"]),
+			).as("next_actions"),
 			phaseSpansOf(eb.ref("d.id")).as("phase_spans"),
 			typicalLengthsOf(eb.ref("d.kind")).as("typical_lengths"),
 			ownDatesOf(eb.ref("d.id")).as("own_dates"),
@@ -472,6 +481,7 @@ export async function readNextDealDetail(
 			);
 			return {
 				...step,
+				...stepItemFields(step.step_items),
 				display_title: title,
 				display_instruction: instruction,
 			};
