@@ -1,0 +1,329 @@
+import assert from "node:assert/strict";
+import { type TestContext, test } from "node:test";
+import { sql, type Transaction } from "kysely";
+import { dispatchDocBackup } from "./doc-backup.ts";
+import { claimFollowUp, finishFollowUp } from "./follow-up-queue.ts";
+import { nextTransaction } from "./next-connection.ts";
+import type { DB } from "./next-database.d.ts";
+import { doorTest } from "./test-door.ts";
+import {
+	followUpAnswer,
+	followUpBindings,
+	openAiReply,
+	quietDeal,
+	quietEmail,
+} from "./test-follow-up.ts";
+
+async function fixture(t: TestContext) {
+	const door = doorTest();
+	await door.setup();
+	t.after(door.cleanup);
+	const {
+		rows: [owner],
+	} = await door.db.query<{ id: string }>(
+		`with stamp as (select set_config('engine.job', 'old_system', true)),
+		p as (insert into party (kind, name) select 'person', 'Joe Example' from stamp returning id)
+		insert into app_user (id, slug) select id, 'joe' from p returning id`,
+	);
+	assert.ok(owner);
+	const deal = await quietDeal(door.db, owner.id);
+	const sweep = async () => {
+		const [status, body] = await door.save(
+			{ job: "attention_alerts" },
+			"deals/attention-alerts",
+			{
+				idempotency_key: crypto.randomUUID(),
+			},
+		);
+		assert.equal(status, 200, JSON.stringify(body));
+	};
+	const tick = () =>
+		dispatchDocBackup({
+			...followUpBindings(door.connectionString),
+			DOC_BACKUP: "true",
+			DOC_BACKUP_API_KEY: "fixture-claude",
+			DOC_BACKUP_MODEL: "fixture-claude-model",
+			DATABASE: { connectionString: door.connectionString },
+		});
+	const state = async (activity: string) => {
+		const {
+			rows: [row],
+		} = await door.db.query(
+			"select state, result from doc_judgment_job where kind = 'follow_up_draft' and activity_id = $1",
+			[activity],
+		);
+		return row;
+	};
+	return { ...door, owner: owner.id, deal, sweep, tick, state };
+}
+
+test("a follow-up rate limit delays later ticks without pausing the prepaid project", async (t) => {
+	const { db, deal, owner, sweep, tick, state } = await fixture(t);
+	const mail = await quietEmail(db, deal, owner, "Example retry");
+	await sweep();
+	const fetch = t.mock.method(globalThis, "fetch", async () => openAiReply());
+	fetch.mock.mockImplementationOnce(async () =>
+		Response.json(
+			{ error: { code: "rate_limit_exceeded" } },
+			{
+				status: 429,
+				headers: { "Retry-After": "600" },
+			},
+		),
+	);
+	await tick();
+	assert.equal(fetch.mock.callCount(), 1);
+	assert.deepEqual(await state(mail), { state: "queued", result: null });
+	await tick();
+	assert.equal(fetch.mock.callCount(), 1);
+	assert.deepEqual(
+		(await db.query("select paused from follow_up_dispatch")).rows,
+		[{ paused: false }],
+	);
+	await db.query(
+		"update follow_up_dispatch set retry_at = clock_timestamp() - interval '1 second'",
+	);
+	await tick();
+	assert.equal(fetch.mock.callCount(), 2);
+	assert.equal((await state(mail))?.state, "answered");
+});
+
+test("credit exhaustion preserves the warning and blocks the prepaid lane across ticks", async (t) => {
+	const { db, deal, owner, sweep, tick, state } = await fixture(t);
+	const first = await quietEmail(db, deal, owner, "Example quota");
+	await sweep();
+	const fetch = t.mock.method(globalThis, "fetch", async () => openAiReply());
+	fetch.mock.mockImplementationOnce(async () =>
+		Response.json(
+			{ error: { type: "insufficient_quota", code: "insufficient_quota" } },
+			{ status: 429 },
+		),
+	);
+	await tick();
+	assert.equal(fetch.mock.callCount(), 1);
+	assert.deepEqual(await state(first), { state: "failed", result: null });
+	assert.equal(
+		(
+			await db.query("select from deal_attention_alert where deal_id = $1", [
+				deal,
+			])
+		).rowCount,
+		1,
+	);
+	const other = await quietEmail(db, deal, owner, "Example after quota");
+	await sweep();
+	await tick();
+	await tick();
+	assert.equal(fetch.mock.callCount(), 1);
+	assert.deepEqual(await state(other), { state: "queued", result: null });
+	assert.equal((await db.query("select from reply_draft")).rowCount, 0);
+	await db.query("update follow_up_dispatch set paused = false");
+	await tick();
+	assert.equal(fetch.mock.callCount(), 2);
+	assert.equal((await state(other))?.state, "answered");
+});
+
+for (const [name, result] of [
+	[
+		"a quote absent from the evidence",
+		{ ...followUpAnswer, quote: "An invented quote" },
+	],
+	[
+		"model-supplied recipients",
+		{ ...followUpAnswer, to: "wrong@example.test" },
+	],
+] as const) {
+	test(`a follow-up rejects ${name}`, async (t) => {
+		const { db, deal, owner, sweep, tick, state } = await fixture(t);
+		const mail = await quietEmail(db, deal, owner, null);
+		await sweep();
+		const fetch = t.mock.method(globalThis, "fetch", async () =>
+			openAiReply(result),
+		);
+		await tick();
+		assert.equal(fetch.mock.callCount(), 1);
+		assert.deepEqual(await state(mail), { state: "failed", result: null });
+		assert.equal((await db.query("select from reply_draft")).rowCount, 0);
+	});
+}
+
+test("expired leases are reclaimed, a stale result cannot save, and one live result replays", async (t) => {
+	const { db, deal, owner, sweep, connectionString } = await fixture(t);
+	const mail = await quietEmail(db, deal, owner, null);
+	await sweep();
+	const run = <T>(operation: (tx: Transaction<DB>) => Promise<T>) =>
+		nextTransaction(connectionString, "save", async (tx) => {
+			await sql`set local engine.job = 'follow_up_draft'`.execute(tx);
+			return operation(tx);
+		});
+	const stale = await run(claimFollowUp);
+	assert.ok(stale);
+	assert.equal(await run(claimFollowUp), null);
+	await db.query(
+		"update doc_judgment_job set claim_until = '-infinity' where id = $1",
+		[stale.id],
+	);
+	const current = await run(claimFollowUp);
+	assert.ok(current);
+	assert.equal(current.id, stale.id);
+	assert.notEqual(current.claim_id, stale.claim_id);
+	const outcome = { kind: "answered", reply: followUpAnswer } as const;
+	assert.equal(await run((tx) => finishFollowUp(tx, stale, outcome)), null);
+	assert.equal((await db.query("select from reply_draft")).rowCount, 0);
+	const saved = await run((tx) => finishFollowUp(tx, current, outcome));
+	assert.ok(saved);
+	assert.deepEqual(
+		await run((tx) => finishFollowUp(tx, current, outcome)),
+		saved,
+	);
+	assert.deepEqual(
+		(
+			await db.query(
+				`select email_activity_id, owner_user_id, changed_for_user_id, changed_by_job,
+			status, evidence, to_address, revision from reply_draft where id = $1`,
+				[saved.draft_id],
+			)
+		).rows,
+		[
+			{
+				email_activity_id: mail,
+				owner_user_id: owner,
+				changed_for_user_id: owner,
+				changed_by_job: "follow_up_draft",
+				status: "pending",
+				evidence: followUpAnswer.quote,
+				to_address: null,
+				revision: 1,
+			},
+		],
+	);
+	assert.equal((await db.query("select from reply_draft_release")).rowCount, 0);
+});
+
+type Fixture = Awaited<ReturnType<typeof fixture>>;
+
+for (const [name, change] of [
+	[
+		"the deal gets a later answer",
+		async ({ db, deal, owner }: Fixture) => {
+			await db.query(
+				`with stamp as (select set_config('engine.job', 'old_system', true))
+			insert into party_email (party_id, address, label, is_primary)
+			select $1, 'partner@example.test', 'work', true from stamp`,
+				[owner],
+			);
+			await quietEmail(db, deal, owner, "Different thread", {
+				age: 0,
+				sender: "partner@example.test",
+			});
+		},
+	],
+	[
+		"the deal changes owner",
+		async ({ db, deal }: Fixture) => {
+			await db.query(
+				`with stamp as (select set_config('engine.job', 'old_system', true)),
+			p as (insert into party (kind, name) select 'person', 'Dell Example' from stamp returning id),
+			u as (insert into app_user (id, slug) select id, 'dell' from p returning id)
+			update deal set owner_user_id = u.id from u where deal.id = $1`,
+				[deal],
+			);
+		},
+	],
+	[
+		"the mailbox removes access",
+		async ({ db, owner }: Fixture, activity: string) => {
+			await db.query(
+				`with stamp as (select set_config('engine.job', 'old_system', true))
+				delete from email_mailbox using stamp where activity_id = $1 and user_id = $2`,
+				[activity, owner],
+			);
+		},
+	],
+	[
+		"the source text changes",
+		async ({ db }: Fixture, activity: string) => {
+			await db.query(
+				`with stamp as (select set_config('engine.job', 'old_system', true))
+				update email set body = body || ' An added sentence.' from stamp where activity_id = $1`,
+				[activity],
+			);
+		},
+	],
+] as const) {
+	test(`a live follow-up saves no draft when ${name}`, async (t) => {
+		const f = await fixture(t);
+		const mail = await quietEmail(f.db, f.deal, f.owner, null);
+		await f.sweep();
+		const fetch = t.mock.method(globalThis, "fetch", async () => {
+			await change(f, mail);
+			return openAiReply();
+		});
+		await f.tick();
+		assert.equal(fetch.mock.callCount(), 1);
+		await fetch.mock.calls[0]?.result;
+		assert.equal((await f.db.query("select from reply_draft")).rowCount, 0);
+		const final = await f.state(mail);
+		assert.deepEqual(
+			final,
+			name === "the mailbox removes access"
+				? undefined
+				: { state: "failed", result: null },
+		);
+	});
+}
+
+test("overlapping scheduled ticks make only one prepaid request", async (t) => {
+	const { db, deal, owner, sweep, tick, state } = await fixture(t);
+	const mail = await quietEmail(db, deal, owner, null);
+	await sweep();
+	const started = Promise.withResolvers<void>();
+	const release = Promise.withResolvers<Response>();
+	const fetch = t.mock.method(globalThis, "fetch", async (_target: unknown) =>
+		openAiReply(),
+	);
+	fetch.mock.mockImplementationOnce(async (target: unknown) => {
+		started.resolve();
+		assert.equal(String(target), "https://api.openai.com/v1/chat/completions");
+		return release.promise;
+	});
+	const first = tick();
+	try {
+		await Promise.race([started.promise, first]);
+		assert.equal(fetch.mock.callCount(), 1);
+		await tick();
+		assert.equal(fetch.mock.callCount(), 1);
+	} finally {
+		release.resolve(openAiReply());
+		await first;
+	}
+	assert.equal((await state(mail))?.state, "answered");
+});
+
+test("the database guards follow-up deduplication and job-lane access", async (t) => {
+	const { db, deal, owner, sweep } = await fixture(t);
+	const mail = await quietEmail(db, deal, owner, null);
+	await sweep();
+	const enqueue = `insert into doc_judgment_job
+		(owner_user_id, activity_id, kind, idempotency_key, follow_up_deal_id)
+		values ($1, $2, $3, gen_random_uuid(), $4)`;
+	await assert.rejects(
+		db.query(enqueue, [owner, mail, "follow_up_draft", deal]),
+		{ code: "23505", constraint: "doc_judgment_job_one_follow_up" },
+	);
+	await db.query("begin; set local role engine");
+	try {
+		await db.query("select set_config('engine.user_id', $1, true)", [owner]);
+		assert.equal((await db.query("select from doc_judgment_job")).rowCount, 0);
+		assert.equal(
+			(await db.query("select from follow_up_dispatch")).rowCount,
+			0,
+		);
+		await assert.rejects(
+			db.query(enqueue, [owner, mail, "email_summary", null]),
+			{ code: "42501" },
+		);
+	} finally {
+		await db.query("rollback");
+	}
+});

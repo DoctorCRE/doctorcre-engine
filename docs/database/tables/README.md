@@ -84,7 +84,7 @@
 | [next.do_not_contact](next.do_not_contact.md)                                               | 8       |         | BASE TABLE |
 | [next.doc_conversation](next.doc_conversation.md)                                           | 4       |         | BASE TABLE |
 | [next.doc_judgment_destination](next.doc_judgment_destination.md)                           | 6       |         | BASE TABLE |
-| [next.doc_judgment_job](next.doc_judgment_job.md)                                           | 13      |         | BASE TABLE |
+| [next.doc_judgment_job](next.doc_judgment_job.md)                                           | 14      |         | BASE TABLE |
 | [next.doc_knowledge_revision](next.doc_knowledge_revision.md)                               | 3       |         | BASE TABLE |
 | [next.doc_link](next.doc_link.md)                                                           | 8       |         | BASE TABLE |
 | [next.doc_link_provider](next.doc_link_provider.md)                                         | 8       |         | BASE TABLE |
@@ -99,6 +99,7 @@
 | [next.email_mailbox](next.email_mailbox.md)                                                 | 6       |         | BASE TABLE |
 | [next.email_recipient](next.email_recipient.md)                                             | 8       |         | BASE TABLE |
 | [next.email_summary](next.email_summary.md)                                                 | 8       |         | BASE TABLE |
+| [next.follow_up_dispatch](next.follow_up_dispatch.md)                                       | 3       |         | BASE TABLE |
 | [next.home_mark](next.home_mark.md)                                                         | 20      |         | BASE TABLE |
 | [next.home_next_step](next.home_next_step.md)                                               | 24      |         | VIEW       |
 | [next.home_update](next.home_update.md)                                                     | 15      |         | BASE TABLE |

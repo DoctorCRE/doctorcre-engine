@@ -8,17 +8,19 @@ import { claimDocWork, finishDocTurn, saveDocJudgment } from "./doc-queue.ts";
 import { withDocTools } from "./doc-tool-session.ts";
 import { DocVisualRefusal } from "./doc-tools.ts";
 import { failureKind } from "./failure.ts";
+import {
+	dispatchFollowUp,
+	type FollowUpOpenAiBindings,
+} from "./follow-up-openai.ts";
 import { nextTransaction } from "./next-connection.ts";
 import type { WriterEnv } from "./save.ts";
 
-export type DocBackupBindings = Pick<
-	WriterEnv["Bindings"],
-	"DATABASE" | "DATABASE_WRITER"
-> & {
-	DOC_BACKUP?: string;
-	DOC_BACKUP_API_KEY?: string;
-	DOC_BACKUP_MODEL?: string;
-};
+export type DocBackupBindings = Pick<WriterEnv["Bindings"], "DATABASE"> &
+	FollowUpOpenAiBindings & {
+		DOC_BACKUP?: string;
+		DOC_BACKUP_API_KEY?: string;
+		DOC_BACKUP_MODEL?: string;
+	};
 
 type Claim = NonNullable<Awaited<ReturnType<typeof claimDocWork>>>;
 type TurnClaim = Extract<Claim, { kind: "turn" }>;
@@ -188,7 +190,7 @@ async function answerMail(
 	return creditsExhausted;
 }
 
-export async function dispatchDocBackup(env: DocBackupBindings) {
+async function dispatchClaudeBackup(env: DocBackupBindings) {
 	const {
 		DOC_BACKUP_API_KEY: apiKey,
 		DOC_BACKUP_MODEL: model,
@@ -235,4 +237,18 @@ export async function dispatchDocBackup(env: DocBackupBindings) {
 			}
 		}
 	}
+}
+
+export async function dispatchDocBackup(env: DocBackupBindings) {
+	const [claude, followUp] = await Promise.allSettled([
+		dispatchClaudeBackup(env),
+		dispatchFollowUp(env),
+	]);
+	if (claude.status === "rejected")
+		console.warn("Doc backup dispatch failed:", failureKind(claude.reason));
+	if (followUp.status === "rejected")
+		console.warn(
+			"Follow-up draft dispatch failed:",
+			failureKind(followUp.reason),
+		);
 }

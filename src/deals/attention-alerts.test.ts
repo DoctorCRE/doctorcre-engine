@@ -8,6 +8,7 @@ import { nextTransaction } from "../next-connection.ts";
 import { isArguments } from "../save-door.ts";
 import { copyTest, readSchema } from "../test-copy.ts";
 import { doorTest } from "../test-door.ts";
+import { quietDeal, quietEmail } from "../test-follow-up.ts";
 import { sweepDealAttentionAlerts } from "./attention-alerts.ts";
 import { readNextBoard } from "./next-board.ts";
 import { readNextDealDetail } from "./next-detail.ts";
@@ -541,3 +542,47 @@ for (const migrated of [false, true]) {
 		},
 	);
 }
+
+test("quiet inbound sources queue once per owner and source independently of the board warning", async (t) => {
+	const { db, joeId, dellId, sweep } = await setupFixture(t);
+	for (const [owner, other] of [
+		[joeId, dellId],
+		[dellId, joeId],
+	] as const) {
+		const deal = await quietDeal(db, owner);
+		const thread = randomUUID();
+		await quietEmail(db, deal, owner, thread, { age: 15 });
+		const newest = await quietEmail(db, deal, owner, thread, { age: 14 });
+		await quietEmail(db, deal, other, randomUUID());
+		await db.query(
+			"with stamp as (select set_config('engine.job', 'old_system', true)) insert into party_email (party_id, address, label, is_primary) select $1, $2, 'work', true from stamp",
+			[owner, `${owner}@example.test`],
+		);
+		await quietEmail(db, deal, owner, randomUUID(), {
+			sender: `${owner}@example.test`,
+		});
+		const answered = await quietEmail(db, deal, owner, null, { age: 20 });
+		await quietEmail(db, deal, owner, "An unrelated thread", {
+			age: 19,
+			sender: `${owner}@example.test`,
+		});
+		const queued = async () =>
+			(
+				await db.query(
+					"select activity_id from doc_judgment_job where kind = 'follow_up_draft' and owner_user_id = $1 order by activity_id",
+					[owner],
+				)
+			).rows.map(({ activity_id }) => activity_id);
+		for (const [status] of await Promise.all([sweep(), sweep()]))
+			assert.equal(status, 200);
+		assert.deepEqual(await queued(), [newest]);
+		assert.ok(!(await queued()).includes(answered));
+		const exact = await quietEmail(db, deal, owner, null);
+		assert.deepEqual((await sweep())[1], {
+			alerted: 0,
+			unchanged: owner === joeId ? 1 : 2,
+			cleared: 0,
+		});
+		assert.deepEqual(await queued(), [newest, exact].sort());
+	}
+});
