@@ -1,4 +1,4 @@
-import { sql, type Transaction } from "kysely";
+import { type RawBuilder, sql, type Transaction } from "kysely";
 import { Refusal } from "./answer.ts";
 import { isOpenBoardDeal, selectNextDeals } from "./deals/next-board.ts";
 import {
@@ -179,7 +179,24 @@ type HomeUpdate = DealNotice & {
 	snoozed_until: string | null;
 	waiting_reason: string | null;
 	read_at: string | null;
+	page_time: string;
 };
+
+type UpdateKind = HomeUpdate["kind"];
+export type UpdatePosition = { time: string; id: string };
+type UpdatePage = { before?: UpdatePosition | undefined; unreadOnly?: boolean };
+
+function afterUpdatePosition(alias: "u" | "a", before?: UpdatePosition) {
+	if (!before) return sql``;
+	const time = sql.ref(`${alias}.created_at`);
+	const id = sql.ref(`${alias}.id`);
+	return sql`and (${time} < ${before.time}::timestamptz
+		or (${time} = ${before.time}::timestamptz and ${id} > ${before.id}::uuid))`;
+}
+
+function updatePageTime(alias: "u" | "a") {
+	return sql`to_char(${sql.ref(`${alias}.created_at`)} at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"')`;
+}
 
 const viewFilters = {
 	inbox: sql`and u.read_at is null`,
@@ -207,6 +224,19 @@ export function homeUpdateAvailable(db: Transaction<DB>) {
 					and changed_by_job = 'nightly_checklist')
 			)
 		))`;
+}
+
+export function homeUpdateScope(
+	db: Transaction<DB>,
+	user: RawBuilder<string>,
+	kind?: UpdateKind,
+) {
+	return sql`u.user_id = ${user}
+		and ${homeUpdateAvailable(db)}
+		and not exists (select from home_mark m
+			where (m.user_id, m.item_kind, m.item_id) = (u.user_id, 'home_update', u.id)
+				and m.disposition = 'dropped')
+		${kind ? sql`and u.kind = ${kind}` : sql``}`;
 }
 
 function updateText(update: HomeUpdate) {
@@ -237,6 +267,7 @@ export async function readHomeUpdates(
 	limit: number | null,
 	view: keyof typeof viewFilters,
 	today = homeDay,
+	page: UpdatePage & { kind?: UpdateKind | undefined } = {},
 ) {
 	const { rows } = await sql<HomeUpdate>`
 		select u.id, u.deal_id, d.name as deal_name, u.kind, u.what as title, u.due_on,
@@ -247,7 +278,7 @@ export async function readHomeUpdates(
 			coalesce(update_change.id, 0)::text as source_version,
 			coalesce(mark_change.id, 0)::text as mark_version,
 			case when m.snoozed_until > now() then m.snoozed_until end as snoozed_until,
-			m.waiting_reason, u.read_at
+			m.waiting_reason, u.read_at, ${updatePageTime("u")} as page_time
 		from next_partner.home_update u
 		join deal d on d.id = u.deal_id
 		left join next_partner.next_step item on item.deal_id = u.deal_id
@@ -276,10 +307,10 @@ export async function readHomeUpdates(
 			where table_name = 'home_mark'
 				and record = jsonb_build_object('user_id', u.user_id, 'item_kind', 'home_update', 'item_id', u.id)
 		) mark_change
-		where u.user_id = ${userId}::uuid
-			and ${homeUpdateAvailable(db)}
-			and m.disposition is distinct from 'dropped'
+		where ${homeUpdateScope(db, sql`${userId}::uuid`, page.kind)}
 			${viewFilters[view]}
+			${page.unreadOnly ? sql`and u.read_at is null` : sql``}
+			${afterUpdatePosition("u", page.before)}
 		order by u.created_at desc, u.id
 		limit ${limit}
 	`.execute(db);
@@ -314,6 +345,7 @@ export async function readHomeUpdates(
 			...(view === "updates" && {
 				unseen: !update.read_at,
 				read_at: update.read_at && new Date(update.read_at).toISOString(),
+				page_time: update.page_time,
 			}),
 		};
 	});
@@ -395,6 +427,7 @@ type PartnerAskRow = {
 	result_step_id: string | null;
 	result_step_change_id: string | null;
 	created_at: string;
+	page_time: string;
 	record_name: string;
 	title: string;
 };
@@ -403,6 +436,26 @@ const availableAsk = sql`not exists (
 	select from home_mark m where m.user_id = a.recipient_id and m.item_id = a.step_id
 		and m.item_kind in ('next_step', 'call_follow_up') and m.disposition = 'dropped'
 )`;
+
+function askScope(user: RawBuilder<string>) {
+	return sql`a.recipient_id = ${user} and ${availableAsk}`;
+}
+
+export async function unreadAskCount(db: Transaction<DB>, userId: string) {
+	const count = await sql<{ count: number }>`
+		select count(*)::int as count from partner_ask a
+		where ${askScope(sql`${userId}::uuid`)} and a.first_read_at is null
+	`.execute(db);
+	return count.rows[0]?.count ?? 0;
+}
+
+export async function markPartnerAsksRead(tx: Transaction<DB>) {
+	const result = await sql`
+		update partner_ask a set first_read_at = now()
+		where ${askScope(ACTING_USER)} and a.first_read_at is null and a.created_at <= now()
+	`.execute(tx);
+	return Number(result.numAffectedRows ?? 0);
+}
 
 function askDestination(target: AskTarget, result: AskSource | AskResolution) {
 	const url =
@@ -499,10 +552,15 @@ function askCard(row: PartnerAskRow) {
 export async function readPartnerAsks(
 	db: Transaction<DB>,
 	userId: string,
-	{ home, id, limit }: { home?: boolean; id?: string; limit?: number | null },
+	{
+		home,
+		id,
+		limit,
+		page,
+	}: { home?: boolean; id?: string; limit?: number | null; page?: UpdatePage },
 ) {
 	const { rows } = await sql<PartnerAskRow>`
-		select a.*, coalesce(a.deal_id, a.party_id) as target_id,
+		select a.*, ${updatePageTime("a")} as page_time, coalesce(a.deal_id, a.party_id) as target_id,
 			coalesce(d.name, p.name) as record_name,
 			coalesce(nullif(btrim(n.summary), ''), s.what, 'Partner ask') as title
 		from partner_ask a
@@ -510,14 +568,18 @@ export async function readPartnerAsks(
 		left join next_step s on s.id = a.step_id
 		left join deal d on d.id = a.deal_id
 		left join party p on p.id = a.party_id
-		where a.recipient_id = ${userId}
-			and ${availableAsk}
+		where ${askScope(sql`${userId}::uuid`)}
 			${id ? sql`and a.id = ${id}` : sql``}
 			${home ? sql`and a.resolved_at is null and (a.note_id is not null or a.first_read_at is null)` : sql``}
+			${page?.unreadOnly ? sql`and a.first_read_at is null` : sql``}
+			${afterUpdatePosition("a", page?.before)}
 		order by a.created_at desc, a.id
 		limit ${limit ?? null}
 	`.execute(db);
-	return rows.map(askCard);
+	return rows.map((row) => ({
+		...askCard(row),
+		...(page && { page_time: row.page_time }),
+	}));
 }
 
 export async function lockPartnerAsk(tx: Transaction<DB>, id: string) {
@@ -528,7 +590,7 @@ export async function lockPartnerAsk(tx: Transaction<DB>, id: string) {
 	>`
 		select a.target_kind, coalesce(a.deal_id, a.party_id) as target_id, a.note_id, a.resolved_at
 		from partner_ask a
-		where a.id = ${id} and a.recipient_id = ${ACTING_USER} and ${availableAsk}
+		where a.id = ${id} and ${askScope(ACTING_USER)}
 		for no key update of a
 	`.execute(tx);
 	if (!ask) throw new SaveRefusal(new Refusal(404, "not_found"));

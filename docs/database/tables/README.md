@@ -207,6 +207,7 @@
 | [next.tour_plan](next.tour_plan.md)                                                         | 13      |         | BASE TABLE |
 | [next.tour_stop](next.tour_stop.md)                                                         | 8       |         | BASE TABLE |
 | [next.typical_length](next.typical_length.md)                                               | 7       |         | BASE TABLE |
+| [next.updates_filing_check](next.updates_filing_check.md)                                   | 3       |         | BASE TABLE |
 | [next.user_preference](next.user_preference.md)                                             | 10      |         | BASE TABLE |
 | [next.vendor_loan_program](next.vendor_loan_program.md)                                     | 8       |         | BASE TABLE |
 | [next.vendor_track_record](next.vendor_track_record.md)                                     | 6       |         | VIEW       |

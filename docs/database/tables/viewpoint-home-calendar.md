@@ -105,6 +105,23 @@ flowchart LR
   center --- n4
 ```
 
+### Updates filing check
+
+```mermaid
+---
+config:
+  layout: elk
+  flowchart:
+    htmlLabels: false
+---
+flowchart LR
+  center["Updates filing check"]
+  n0["Changes and preferences (area)"]
+  center --- n0
+  n1["Users and jobs (area)"]
+  center --- n1
+```
+
 ### Weekly review
 
 ```mermaid
@@ -170,6 +187,8 @@ flowchart LR
 | [partner_ask](next.partner_ask.md) (`step_id`, `party_id`)                             | [next_step](next.next_step.md) (`id`, `party_id`)                       |
 | [partner_ask](next.partner_ask.md) (`party_id`)                                        | [party](next.party.md) (`id`)                                           |
 | [partner_ask](next.partner_ask.md) (`party_id`, `target_kind`)                         | [party_role](next.party_role.md) (`party_id`, `role`)                   |
+| [updates_filing_check](next.updates_filing_check.md) (`user_id`)                       | [app_user](next.app_user.md) (`id`)                                     |
+| [updates_filing_check](next.updates_filing_check.md) (`change_id`)                     | [change](next.change.md) (`id`)                                         |
 | [weekly_review](next.weekly_review.md) (`changed_by_user_id`)                          | [app_user](next.app_user.md) (`id`)                                     |
 | [weekly_review](next.weekly_review.md) (`changed_by_user_id`, `reviewer_is_partner`)   | [app_user](next.app_user.md) (`id`, `is_account_partner`)               |
 | [weekly_review](next.weekly_review.md) (`changed_for_user_id`)                         | [app_user](next.app_user.md) (`id`)                                     |
@@ -181,7 +200,7 @@ flowchart LR
 
 Numbers count foreign keys between the two areas.
 
-[Activity](viewpoint-activity.md) (12) · [Changes and preferences](viewpoint-changes-preferences.md) (2) · [Deals](viewpoint-deals.md) (2) · [Email](viewpoint-email.md) (1) · [Knowledge](viewpoint-knowledge.md) (1) · [Offers](viewpoint-offers.md) (1) · [People](viewpoint-people.md) (2) · [Property](viewpoint-property.md) (1) · [Relationships](viewpoint-relationships.md) (2) · [Users and jobs](viewpoint-users-jobs.md) (22) · [Vendors and territories](viewpoint-vendors-territories.md) (1)
+[Activity](viewpoint-activity.md) (12) · [Changes and preferences](viewpoint-changes-preferences.md) (3) · [Deals](viewpoint-deals.md) (2) · [Email](viewpoint-email.md) (1) · [Knowledge](viewpoint-knowledge.md) (1) · [Offers](viewpoint-offers.md) (1) · [People](viewpoint-people.md) (2) · [Property](viewpoint-property.md) (1) · [Relationships](viewpoint-relationships.md) (2) · [Users and jobs](viewpoint-users-jobs.md) (23) · [Vendors and territories](viewpoint-vendors-territories.md) (1)
 
 ## Tables
 
@@ -190,4 +209,5 @@ Numbers count foreign keys between the two areas.
 - [Home mark](next.home_mark.md)
 - [Home update](next.home_update.md)
 - [Partner ask](next.partner_ask.md)
+- [Updates filing check](next.updates_filing_check.md)
 - [Weekly review](next.weekly_review.md)

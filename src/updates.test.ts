@@ -1,10 +1,10 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
-import { after, before, test } from "node:test";
+import { afterEach, beforeEach, test } from "node:test";
 import { isArguments } from "./save-door.ts";
 import { doorTest } from "./test-door.ts";
 
-const { db, setup, cleanup, request, save } = doorTest();
+let fixture: ReturnType<typeof doorTest>;
 const owner = randomUUID();
 const other = randomUUID();
 const deal = randomUUID();
@@ -23,9 +23,10 @@ const filedByPartner = randomUUID();
 const copied = randomUUID();
 const note = randomUUID();
 
-before(async () => {
-	await setup();
-	await db.query(`begin;
+beforeEach(async () => {
+	fixture = doorTest();
+	await fixture.setup();
+	await fixture.db.query(`begin;
 		select set_config('engine.job', 'old_system', true);
 		insert into party (id, kind, name) values ('${owner}', 'person', 'Alex Example'), ('${other}', 'person', 'Blair Example');
 		insert into app_user (id, slug) values ('${owner}', '${alex.user}'), ('${other}', '${blair.user}');
@@ -72,15 +73,21 @@ before(async () => {
 		alter table change enable trigger stamp_change;
 		commit;`);
 });
-after(cleanup);
+afterEach(async () => {
+	await fixture.db.query("rollback");
+	await fixture.cleanup();
+});
 
-async function list(caller: typeof alex) {
-	const response = await request(caller, "updates", { method: "GET" });
+async function list(caller: typeof alex, query = "") {
+	const response = await fixture.request(caller, `updates${query}`, {
+		method: "GET",
+	});
 	assert.equal(response.status, 200);
 	const body: unknown = await response.json();
 	assert.ok(isArguments(body) && Array.isArray(body.updates));
 	return {
 		unread_count: body.unread_count,
+		next_before: body.next_before,
 		updates: body.updates.filter(isArguments),
 	};
 }
@@ -115,7 +122,7 @@ test("Updates lists the partner's own updates newest first with read state", asy
 
 test("Automatic deal filings follow the selected Central day and the partner's mailbox", async () => {
 	const path = "updates/filings?day=2026-03-08";
-	const [status, answer] = await save(alex, path, {}, "GET");
+	const [status, answer] = await fixture.save(alex, path, {}, "GET");
 	assert.equal(status, 200);
 	assert.equal(answer.day, "2026-03-08");
 	assert.ok(Array.isArray(answer.filings));
@@ -134,16 +141,21 @@ test("Automatic deal filings follow the selected Central day and the partner's m
 	});
 	assert.match(String(filings[1]?.change_id), /^\d+$/);
 	assert.equal(new Set(filings.map((filing) => filing.change_id)).size, 2);
-	assert.deepEqual(await save(blair, path, {}, "GET"), [
+	assert.deepEqual(await fixture.save(blair, path, {}, "GET"), [
 		200,
-		{ day: "2026-03-08", filings: [filings[0]] },
+		{
+			day: "2026-03-08",
+			checked_count: 0,
+			total_count: 1,
+			filings: [filings[0]],
+		},
 	]);
 });
 
 test("Filing review returns an empty valid day and refuses invalid days", async () => {
 	assert.deepEqual(
-		await save(alex, "updates/filings?day=2026-02-28", {}, "GET"),
-		[200, { day: "2026-02-28", filings: [] }],
+		await fixture.save(alex, "updates/filings?day=2026-02-28", {}, "GET"),
+		[200, { day: "2026-02-28", checked_count: 0, total_count: 0, filings: [] }],
 	);
 	for (const query of [
 		"",
@@ -151,7 +163,7 @@ test("Filing review returns an empty valid day and refuses invalid days", async 
 		"?day=0000-01-01",
 		"?day=2026-03-08&day=2026-03-09",
 	]) {
-		const [status, answer] = await save(
+		const [status, answer] = await fixture.save(
 			alex,
 			`updates/filings${query}`,
 			{},
@@ -167,7 +179,7 @@ test("Filing review returns an empty valid day and refuses invalid days", async 
 
 test("Marking updates read is idempotent and keeps the first read time", async () => {
 	const idempotency_key = randomUUID();
-	const [status, answer] = await save(alex, "updates/read", {
+	const [status, answer] = await fixture.save(alex, "updates/read", {
 		idempotency_key,
 		update_ids: [older, read],
 	});
@@ -180,12 +192,12 @@ test("Marking updates read is idempotent and keeps the first read time", async (
 	assert.equal(times.get(read), "2001-01-02T16:00:00.000Z");
 	assert.ok(typeof times.get(older) === "string");
 
-	const [, replay] = await save(alex, "updates/read", {
+	const [, replay] = await fixture.save(alex, "updates/read", {
 		idempotency_key,
 		update_ids: [read, older],
 	});
 	assert.equal(replay.replayed, true);
-	const [again, fresh] = await save(alex, "updates/read", {
+	const [again, fresh] = await fixture.save(alex, "updates/read", {
 		idempotency_key: randomUUID(),
 		update_ids: [older],
 	});
@@ -195,19 +207,355 @@ test("Marking updates read is idempotent and keeps the first read time", async (
 });
 
 test("A partner cannot mark another partner's update read", async () => {
-	const [status, answer] = await save(alex, "updates/read", {
+	const [status, answer] = await fixture.save(alex, "updates/read", {
 		idempotency_key: randomUUID(),
 		update_ids: [newer, theirs],
 	});
 	assert.equal(status, 404);
 	assert.equal(answer.error, "not_found");
-	const { rows } = await db.query(
+	const { rows } = await fixture.db.query(
 		`select id from home_update where id in ('${newer}', '${theirs}') and read_at is not null`,
 	);
 	assert.deepEqual(rows, []);
-	const [invalid] = await save(alex, "updates/read", {
+	const [invalid] = await fixture.save(alex, "updates/read", {
 		idempotency_key: randomUUID(),
 		update_ids: [],
 	});
 	assert.equal(invalid, 400);
+});
+
+test("Tour feedback pages across an exact timestamp tie and Mark all respects scope and cutoff", async () => {
+	const building = randomUUID();
+	const latest = randomUUID();
+	const late = randomUUID();
+	const attention = randomUUID();
+	const unavailable = randomUUID();
+	const held = randomUUID();
+	const alreadyRead = randomUUID();
+	await fixture.db.query(`begin;
+		select set_config('engine.job', 'old_system', true);
+		insert into property (id, address) values ('${building}', '100 Example Way');
+		insert into home_update (user_id, deal_id, kind, what, created_at)
+		select '${owner}', '${deal}', 'tour_feedback', 'Feedback', '2002-01-01T15:00:00.123456Z'
+		from generate_series(1, 105);
+		insert into home_update (id, user_id, deal_id, kind, what, property_id, created_at, read_at, held_until) values
+			('${latest}', '${owner}', '${deal}', 'tour_feedback', 'Tour comments', '${building}', '2002-01-02T15:00Z', null, null),
+			('${alreadyRead}', '${owner}', '${deal}', 'tour_feedback', 'Previously seen', null, '2002-01-02T15:00Z', '2002-01-02T16:00Z', null),
+			('${unavailable}', '${owner}', '${deal}', 'tour_feedback', 'Dropped', null, '2002-01-02T15:00Z', null, null),
+			('${held}', '${owner}', '${deal}', 'tour_feedback', 'Held', null, '2002-01-02T15:00Z', null, '2099-01-01T00:00Z'),
+			('${late}', '${owner}', '${deal}', 'tour_feedback', 'After cutoff', null, '2099-01-01T00:00Z', null, null),
+			('${attention}', '${owner}', '${deal}', 'update', 'Deal attention', null, '2002-01-03T15:00Z', null, null);
+		insert into home_mark (user_id, home_update_id, disposition, drop_reason)
+			values ('${owner}', '${unavailable}', 'dropped', 'Handled elsewhere');
+		commit;`);
+
+	const tab = "?tab=tour_feedback&unread_only=true";
+	const first = await list(alex, tab);
+	assert.equal(first.unread_count, 107);
+	assert.equal(first.updates.length, 100);
+	assert.equal(typeof first.next_before, "string");
+	const second = await list(
+		alex,
+		`${tab}&before=${encodeURIComponent(String(first.next_before))}`,
+	);
+	assert.equal(second.unread_count, 107);
+	assert.equal(second.next_before, null);
+	assert.equal(second.updates.length, 7);
+	const [wrongScope] = await fixture.save(
+		alex,
+		`updates?tab=asks&unread_only=true&before=${encodeURIComponent(String(first.next_before))}`,
+		{},
+		"GET",
+	);
+	assert.equal(wrongScope, 400);
+	const all = [...first.updates, ...second.updates];
+	assert.equal(new Set(all.map((row) => row.source_id)).size, 107);
+	assert.ok(
+		all.every((row) => row.kind === "tour_feedback" && row.read_at === null),
+	);
+	assert.partialDeepStrictEqual(
+		all.find((row) => row.source_id === latest),
+		{
+			deal_id: deal,
+			property_id: building,
+			open_url: `/deals?deal=${deal}&property=${building}`,
+		},
+	);
+	assert.ok(
+		(await list(alex)).updates.some((row) => row.source_id === attention),
+	);
+	assert.deepEqual(
+		await fixture.save(alex, "updates?tab=client_portal", {}, "GET"),
+		[200, { available: false }],
+	);
+
+	const payload = { idempotency_key: randomUUID(), tab: "tour_feedback" };
+	const [status, receipt] = await fixture.save(
+		alex,
+		"updates/read-all",
+		payload,
+	);
+	assert.equal(status, 200);
+	assert.equal(receipt.marked_count, 106);
+	assert.equal(typeof receipt.cutoff, "string");
+	assert.deepEqual(
+		(await list(alex, tab)).updates.map((row) => row.source_id),
+		[late],
+	);
+	assert.deepEqual(await fixture.save(alex, "updates/read-all", payload), [
+		200,
+		{ ...receipt, replayed: true },
+	]);
+	const { rows } = await fixture.db.query(
+		`select id, read_at::text from home_update where id = any($1::uuid[])`,
+		[[alreadyRead, unavailable, held, attention, theirs]],
+	);
+	const readTimes = new Map(rows.map((row) => [row.id, row.read_at]));
+	assert.equal(readTimes.get(alreadyRead), "2002-01-02 16:00:00+00");
+	for (const id of [unavailable, held, attention, theirs])
+		assert.equal(readTimes.get(id), null);
+
+	const [allStatus, markAll] = await fixture.save(alex, "updates/read-all", {
+		idempotency_key: randomUUID(),
+	});
+	assert.equal(allStatus, 200);
+	assert.ok(Number(markAll.marked_count) > 0);
+	assert.deepEqual(
+		(await list(alex, "?unread_only=true")).updates.map((row) => row.source_id),
+		[late],
+	);
+});
+
+test("Asks read for the recipient by notice ID and retain the exact source and resolution", async () => {
+	const target = { kind: "deal", id: deal };
+	const [noteStatus, ask] = await fixture.save(alex, "activities", {
+		idempotency_key: randomUUID(),
+		kind: "note",
+		summary: "Check the survey",
+		target,
+		addressed_partner_id: other,
+	});
+	assert.equal(noteStatus, 201);
+	const [stepStatus, step] = await fixture.save(alex, "next-steps", {
+		idempotency_key: randomUUID(),
+		deal_id: deal,
+		what: "Review the assignment",
+		owner_party_id: other,
+	});
+	assert.equal(stepStatus, 201);
+	const [counterpartStatus, counterpartAsk] = await fixture.save(
+		blair,
+		"activities",
+		{
+			idempotency_key: randomUUID(),
+			kind: "note",
+			summary: "Confirm the survey",
+			target,
+			addressed_partner_id: owner,
+		},
+	);
+	assert.equal(counterpartStatus, 201);
+	assert.equal((await list(alex, "?tab=asks")).unread_count, 1);
+	const inbox = await list(blair, "?tab=asks");
+	assert.equal(inbox.unread_count, 2);
+	assert.partialDeepStrictEqual(
+		inbox.updates.find((row) => row.source_id === ask.partner_ask_id),
+		{
+			open_url: `/deals?deal=${deal}&activity=${ask.activity_id}`,
+			partner_ask: {
+				id: ask.partner_ask_id,
+				first_read_at: null,
+				resolution: null,
+			},
+		},
+	);
+	assert.partialDeepStrictEqual(
+		inbox.updates.find((row) => row.source_id === step.partner_ask_id),
+		{
+			partner_ask: {
+				id: step.partner_ask_id,
+				destination: { target, next_step_id: step.next_step_id },
+			},
+		},
+	);
+	const [marked, markReceipt] = await fixture.save(blair, "updates/read-all", {
+		idempotency_key: randomUUID(),
+		tab: "asks",
+	});
+	assert.equal(marked, 200);
+	assert.equal(markReceipt.marked_count, 2);
+	assert.deepEqual(
+		(await list(blair, "?tab=asks&unread_only=true")).updates,
+		[],
+	);
+	assert.deepEqual(
+		(await list(alex, "?tab=asks&unread_only=true")).updates.map(
+			(row) => row.source_id,
+		),
+		[counterpartAsk.partner_ask_id],
+	);
+	const readAsks = await list(blair, "?tab=asks");
+	assert.equal(readAsks.unread_count, 0);
+	assert.equal(
+		readAsks.updates.find((row) => row.source_id === step.partner_ask_id)
+			?.section,
+		"done",
+	);
+	const addressed = readAsks.updates.find(
+		(row) => row.source_id === ask.partner_ask_id,
+	);
+	assert.ok(isArguments(addressed?.partner_ask));
+	assert.equal(addressed?.section, "inbox");
+	assert.equal(addressed.partner_ask.first_read_at, markReceipt.cutoff);
+	const [replied, reply] = await fixture.save(
+		blair,
+		`home/partner-asks/${ask.partner_ask_id}/reply`,
+		{
+			idempotency_key: randomUUID(),
+			target,
+			summary: "The survey is current",
+		},
+	);
+	assert.equal(replied, 200);
+	assert.equal(reply.first_read_at, markReceipt.cutoff);
+	assert.partialDeepStrictEqual(
+		(await list(blair, "?tab=asks")).updates.find(
+			(row) => row.source_id === ask.partner_ask_id,
+		),
+		{
+			section: "done",
+			partner_ask: {
+				resolution: reply.resolution,
+				destination: reply.destination,
+			},
+		},
+	);
+});
+
+test("Ask counts and bulk reads skip dropped assignments across pages", async () => {
+	const call = randomUUID();
+	const step = randomUUID();
+	const droppedNotice = randomUUID();
+	await fixture.db.query(`begin;
+		select set_config('engine.job', 'old_system', true);
+		insert into activity (id, kind, happened_at, call_owner_user_id)
+			values ('${call}', 'call', '2002-01-01T00:00Z', '${other}');
+		insert into activity_about (activity_id, deal_id) values ('${call}', '${deal}');
+		insert into next_step (id, what, owner_party_id, deal_id, call_activity_id, call_evidence_quote)
+			values ('${step}', 'Review the assignment', '${other}', '${deal}', '${call}', 'Review the survey');
+		insert into partner_ask (id, author_id, recipient_id, target_kind, deal_id, step_id, assignment_change_id)
+			select '${droppedNotice}', '${owner}', '${other}', 'deal', '${deal}', '${step}', id
+			from change where table_name = 'next_step' and record = jsonb_build_object('id', '${step}'::uuid)
+				and action = 'insert';
+		insert into home_mark (user_id, call_follow_up_id, disposition, drop_reason)
+			values ('${other}', '${step}', 'dropped', 'Handled elsewhere');
+		with notes as (
+			insert into activity (kind, happened_at, summary)
+				select 'note', '2002-01-01T00:00Z', 'Confirm the survey'
+				from generate_series(1, 101) returning id
+		), links as (
+			insert into activity_about (activity_id, deal_id)
+				select id, '${deal}' from notes returning activity_id
+		)
+		insert into partner_ask (id, created_at, author_id, recipient_id, target_kind, deal_id, note_id)
+			select gen_random_uuid(), '2002-01-01T00:00:00.123456Z', '${owner}', '${other}', 'deal', '${deal}', activity_id
+			from links;
+		commit;`);
+	const query = "?tab=asks&unread_only=true";
+	const first = await list(blair, query);
+	assert.equal(first.unread_count, 101);
+	assert.equal(first.updates.length, 100);
+	assert.equal(typeof first.next_before, "string");
+	const last = await list(
+		blair,
+		`${query}&before=${encodeURIComponent(String(first.next_before))}`,
+	);
+	assert.equal(last.unread_count, 101);
+	assert.equal(last.updates.length, 1);
+	assert.equal(last.next_before, null);
+	assert.ok(
+		[...first.updates, ...last.updates].every(
+			(row) => row.source_id !== droppedNotice,
+		),
+	);
+	const [marked, receipt] = await fixture.save(blair, "updates/read-all", {
+		idempotency_key: randomUUID(),
+	});
+	assert.equal(marked, 200);
+	assert.equal(receipt.marked_count, 102);
+	assert.deepEqual((await list(blair, query)).updates, []);
+	const dropped = await fixture.db.query(
+		"select first_read_at from partner_ask where id = $1",
+		[droppedNotice],
+	);
+	assert.equal(dropped.rows[0]?.first_read_at, null);
+});
+
+test("Filing checks are private, replay the first timestamp and require current mailbox access", async () => {
+	const path = "updates/filings?day=2026-03-08";
+	const [, initial] = await fixture.save(alex, path, {}, "GET");
+	assert.ok(Array.isArray(initial.filings));
+	const filings = initial.filings.filter(isArguments);
+	const both = filings.find((row) => row.activity_id === shared);
+	const mine = filings.find((row) => row.activity_id === atMidnight);
+	assert.ok(both && mine);
+	assert.equal(both.open_url, `/deals?deal=${deal}&email=${shared}`);
+	const review = await fixture.request(
+		alex,
+		`deals/${deal}/emails/${shared}`,
+		{ method: "GET" },
+		{ DEALS_READ_SCHEMA: "next" },
+	);
+	assert.equal(review.status, 200);
+	const refused = await fixture.request(
+		blair,
+		`deals/${deal}/emails/${atMidnight}`,
+		{ method: "GET" },
+		{ DEALS_READ_SCHEMA: "next" },
+	);
+	assert.equal(refused.status, 200);
+	assert.deepEqual(await refused.json(), { thread: [] });
+	assert.equal(both.checked_at, null);
+	const check = `updates/filings/${both.change_id}/check`;
+	const [status, checked] = await fixture.save(alex, check, {});
+	assert.equal(status, 200);
+	assert.equal(checked.change_id, both.change_id);
+	assert.equal(typeof checked.checked_at, "string");
+	assert.deepEqual(await fixture.save(alex, check, {}), [200, checked]);
+
+	const [, reviewedDay] = await fixture.save(alex, path, {}, "GET");
+	assert.partialDeepStrictEqual(reviewedDay, {
+		checked_count: 1,
+		total_count: 2,
+		filings: [{ ...both, checked_at: checked.checked_at }, mine],
+	});
+	const [, otherDay] = await fixture.save(blair, path, {}, "GET");
+	assert.partialDeepStrictEqual(otherDay, {
+		checked_count: 0,
+		total_count: 1,
+		filings: [both],
+	});
+	assert.equal(
+		(
+			await fixture.save(blair, `updates/filings/${mine.change_id}/check`, {})
+		)[0],
+		404,
+	);
+	assert.equal((await list(alex)).unread_count, 2);
+	const [readStatus] = await fixture.save(alex, "updates/read", {
+		idempotency_key: randomUUID(),
+		update_ids: [newer],
+	});
+	assert.equal(readStatus, 200);
+	assert.deepEqual((await fixture.save(alex, path, {}, "GET"))[1], reviewedDay);
+	assert.equal((await list(alex)).unread_count, 1);
+	await fixture.db.query(`begin; select set_config('engine.job', 'old_system', true);
+		delete from email_mailbox where (activity_id, user_id) = ('${shared}', '${owner}'); commit;`);
+	assert.equal((await fixture.save(alex, check, {}))[0], 404);
+	const [, afterLoss] = await fixture.save(alex, path, {}, "GET");
+	assert.partialDeepStrictEqual(afterLoss, {
+		checked_count: 0,
+		total_count: 1,
+		filings: [mine],
+	});
 });

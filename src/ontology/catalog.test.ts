@@ -27,6 +27,7 @@ before(async () => {
 		drop function next.set_next_step_repeat_anchor(), next.complete_next_step(uuid, timestamptz, text),
 			next.next_step_repeat_due(date, date, text);
 		drop table next.partner_ask;
+		drop table next.updates_filing_check;
 		drop index next.next_step_id_party_id;
 		drop trigger email_reply_review_lock on next.email;
 		drop table next.reply_draft_sent_capture, next.reply_draft_release, next.reply_draft_review_basis;

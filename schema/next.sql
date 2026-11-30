@@ -7342,3 +7342,20 @@ create or replace view next_partner.next_step as
 		s.property_id, s.resolution, s.resolution_event_id, s.resolved_at, s.source_ref,
 		s.status, s.what, s.call_evidence_quote, s.resolution_reason, s.repeat_cadence, s.repeat_predecessor_id
 	from next_step s;
+
+-- Filing checks. Keep this section in step with add-updates-filing-checks.sql.
+create table updates_filing_check (
+	change_id bigint not null references change,
+	user_id uuid not null references app_user,
+	checked_at timestamptz not null default now(),
+	primary key (change_id, user_id)
+);
+
+alter table updates_filing_check enable row level security;
+create policy updates_filing_check_partner on updates_filing_check for select to engine, engine_reader
+	using (user_id = knowledge_partner());
+create policy updates_filing_check_write on updates_filing_check for insert to engine
+	with check (user_id = knowledge_partner());
+
+grant select on updates_filing_check to engine, engine_reader;
+grant insert (change_id, user_id) on updates_filing_check to engine;

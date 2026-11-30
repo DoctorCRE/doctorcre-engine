@@ -2858,6 +2858,7 @@ const STAMP_COLUMNS = [
 	"changed_for_user_id",
 ];
 const DEFAULTED: Record<string, string[]> = {
+	updates_filing_check: ["checked_at"],
 	reply_draft_release: [
 		"binding_id",
 		"claim_expires_at",

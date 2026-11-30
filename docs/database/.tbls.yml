@@ -206,6 +206,7 @@ viewpoints:
       - next.home_mark
       - next.home_update
       - next.partner_ask
+      - next.updates_filing_check
       - next.weekly_review
   - id: doc
     name: Doc
