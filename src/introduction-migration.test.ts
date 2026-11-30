@@ -54,8 +54,10 @@ test("the introduction migration requires email splits and restores the fresh sc
 	await db.query("rollback");
 	await db.query(split);
 	await db.query(introduction);
-	assert.deepEqual(await catalog(), fresh);
+	const first = await catalog();
 	await db.query(introduction);
+	assert.deepEqual(await catalog(), first);
+	await db.query(await readSchema("add-follow-up-draft-job.sql"));
 	assert.deepEqual(await catalog(), fresh);
 });
 

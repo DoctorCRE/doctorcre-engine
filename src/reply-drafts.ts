@@ -7,6 +7,7 @@ import type { JsonObject } from "./database.d.ts";
 import { sqlState } from "./failure.ts";
 import {
 	draftSendOutcome,
+	lockReplyReviewConversation,
 	readHomeEmailThread,
 	senderLabel,
 	sourceInMailbox,
@@ -128,7 +129,7 @@ async function locked(
 
 type DraftEmail = { activity_id: string; owner_user_id: string };
 
-async function lockDraftConversation(
+export async function lockDraftConversation(
 	tx: Transaction<DB>,
 	{ activity_id, owner_user_id }: DraftEmail,
 ) {
@@ -148,12 +149,15 @@ export async function storeReplyDraft(
 	tx: Transaction<DB>,
 	source: DraftEmail,
 	reply: { subject: string; body: string } & (
-		| { proposed_by_job: "mail_capture"; evidence: string }
+		| { proposed_by_job: "mail_capture" | "follow_up_draft"; evidence: string }
 		| { confirmed_doc_turn_id: string }
 	),
 ) {
 	const { activity_id, owner_user_id } = source;
 	const conversation = await lockDraftConversation(tx, source);
+	const canReuseConversationDraft =
+		!("proposed_by_job" in reply) ||
+		reply.proposed_by_job !== "follow_up_draft";
 	let evidence: string;
 	if ("evidence" in reply) evidence = reply.evidence;
 	else {
@@ -179,9 +183,9 @@ export async function storeReplyDraft(
 		join activity a on a.id = e.activity_id
 		where d.owner_user_id = ${owner_user_id}
 		and (d.email_activity_id = ${activity_id} or (
-			e.conversation_id = ${conversation} and d.status = 'pending'
+			${canReuseConversationDraft} and e.conversation_id = ${conversation} and d.status = 'pending'
 			and ${sourceInMailbox(sql.ref("d.email_activity_id"), owner_user_id, { requireMailbox: true })}
-			and (${"confirmed_doc_turn_id" in reply} or d.confirmed_doc_turn_id is not null)
+			and (${!("proposed_by_job" in reply)} or d.confirmed_doc_turn_id is not null)
 		))
 		order by (d.email_activity_id = ${activity_id}) desc, a.happened_at desc, a.id desc
 		limit 1
@@ -207,7 +211,11 @@ export async function storeReplyDraft(
 			review_happened_at: observed.happened_at,
 		})
 		.execute();
-	if ("proposed_by_job" in reply && conversation)
+	if (
+		"proposed_by_job" in reply &&
+		reply.proposed_by_job === "mail_capture" &&
+		conversation
+	)
 		await dismissOlderDrafts(tx, owner_user_id, conversation);
 	return { ...draft, existing: false };
 }
@@ -736,8 +744,7 @@ async function checkReview(
 	draft: LockedDraft,
 	refreshed?: string,
 ) {
-	await sql`select lock_reply_review_conversation(conversation_id) from email
-		where activity_id = ${draft.email_activity_id}`.execute(tx);
+	await lockReplyReviewConversation(tx, draft.email_activity_id);
 	const evidence = await replyEvidence(tx, draft.id);
 	const {
 		conversation_id,

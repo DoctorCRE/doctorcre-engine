@@ -30,6 +30,22 @@ before(async () => {
 		alter table next.next_step drop column repeat_cadence, drop column repeat_anchor_on, drop column repeat_predecessor_id;
 		drop function next.set_next_step_repeat_anchor(), next.complete_next_step(uuid, timestamptz, text),
 			next.next_step_repeat_due(date, date, text);
+		drop table next.follow_up_dispatch;
+		drop policy doc_judgment_follow_up_queue on next.doc_judgment_job;
+		drop policy doc_judgment_follow_up_read on next.doc_judgment_job;
+		drop policy doc_judgment_follow_up_worker on next.doc_judgment_job;
+		drop policy doc_judgment_insert_scope on next.doc_judgment_job;
+		alter policy doc_judgment_owner on next.doc_judgment_job to engine using (
+			owner_user_id = nullif(current_setting('engine.user_id', true), '')::uuid
+			and nullif(current_setting('engine.job', true), '') is null
+		);
+		revoke insert (owner_user_id, activity_id, idempotency_key, kind, follow_up_deal_id)
+			on next.doc_judgment_job from engine;
+		drop index next.doc_judgment_job_one_follow_up;
+		alter table next.doc_judgment_job drop column follow_up_deal_id,
+			drop constraint doc_judgment_job_kind_check,
+			add constraint doc_judgment_job_kind_check
+				check (kind in ('email_summary', 'email_filing', 'email_split', 'introduction'));
 		drop table next.partner_ask;
 		drop table next.updates_filing_check;
 		drop index next.next_step_id_party_id;

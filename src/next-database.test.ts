@@ -2712,6 +2712,7 @@ const CHANGEABLE: Record<string, string[]> = {
 	role: ["label"],
 	do_not_contact: ["until_date"],
 	doc_conversation: ["owner_user_id"],
+	follow_up_dispatch: ["paused", "retry_at"],
 	doc_judgment_job: [
 		"claim_id",
 		"claim_source_hash",
@@ -2865,6 +2866,17 @@ const STAMP_COLUMNS = [
 	"changed_for_user_id",
 ];
 const DEFAULTED: Record<string, string[]> = {
+	doc_judgment_job: [
+		"claim_id",
+		"claim_source_hash",
+		"claim_until",
+		"created_at",
+		"first_destination",
+		"id",
+		"is_account_partner",
+		"result",
+		"state",
+	],
 	updates_filing_check: ["checked_at"],
 	reply_draft_release: [
 		"binding_id",
@@ -4633,7 +4645,7 @@ test("the engine adds, changes and removes only what its grants name, and emptie
 				"deal_town_history",
 				"deal_town_history_agent",
 				"doc_judgment_destination",
-				"doc_judgment_job",
+				"follow_up_dispatch",
 				"email_summary",
 				"invoice_mailbox",
 				"imported_automatic_phase_move",

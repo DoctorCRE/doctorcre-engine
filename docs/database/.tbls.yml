@@ -216,6 +216,7 @@ viewpoints:
       - next.doc_conversation
       - next.doc_judgment_destination
       - next.doc_judgment_job
+      - next.follow_up_dispatch
       - next.doc_link
       - next.doc_link_provider
       - next.doc_model_choice
