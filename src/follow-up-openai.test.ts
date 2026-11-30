@@ -57,6 +57,16 @@ async function fixture(t: TestContext) {
 	return { ...door, owner: owner.id, deal, sweep, tick, state };
 }
 
+type Fixture = Awaited<ReturnType<typeof fixture>>;
+
+async function revokeMailbox({ db, owner }: Fixture, activity: string) {
+	await db.query(
+		`with stamp as (select set_config('engine.job', 'old_system', true))
+		delete from email_mailbox using stamp where activity_id = $1 and user_id = $2`,
+		[activity, owner],
+	);
+}
+
 test("a follow-up rate limit delays later ticks without pausing the prepaid project", async (t) => {
 	const { db, deal, owner, sweep, tick, state } = await fixture(t);
 	const mail = await quietEmail(db, deal, owner, "Example retry");
@@ -123,6 +133,79 @@ test("credit exhaustion preserves the warning and blocks the prepaid lane across
 	assert.equal((await state(other))?.state, "answered");
 });
 
+test("credit exhaustion pauses the prepaid lane after the mailbox deletes the claimed job", async (t) => {
+	const f = await fixture(t);
+	const first = await quietEmail(f.db, f.deal, f.owner, "Revoked mailbox copy");
+	await f.sweep();
+	const other = await quietEmail(
+		f.db,
+		f.deal,
+		f.owner,
+		"Remaining mailbox copy",
+	);
+	await f.sweep();
+	const fetch = t.mock.method(globalThis, "fetch", async () => openAiReply());
+	fetch.mock.mockImplementationOnce(async () => {
+		await revokeMailbox(f, first);
+		await f.tick();
+		return Response.json(
+			{ error: { code: "insufficient_quota" } },
+			{ status: 429 },
+		);
+	});
+
+	await f.tick();
+	assert.equal(fetch.mock.callCount(), 1);
+	assert.equal(await f.state(first), undefined);
+	await f.tick();
+	assert.equal(fetch.mock.callCount(), 1);
+	assert.deepEqual(await f.state(other), { state: "queued", result: null });
+	await f.db.query("update follow_up_dispatch set paused = false");
+	await f.tick();
+	assert.equal(fetch.mock.callCount(), 2);
+	assert.equal((await f.state(other))?.state, "answered");
+});
+
+test("a queued follow-up skips an older email when another deal gets newer mail in the same conversation", async (t) => {
+	const { db, deal, owner, sweep, tick, state } = await fixture(t);
+	const otherDeal = await quietDeal(db, owner);
+	const older = await quietEmail(db, deal, owner, "Cross-deal conversation");
+	await sweep();
+	await quietEmail(db, otherDeal, owner, "Cross-deal conversation", { age: 0 });
+	const fetch = t.mock.method(globalThis, "fetch", async () => openAiReply());
+
+	await tick();
+	assert.equal(fetch.mock.callCount(), 0);
+	assert.deepEqual(await state(older), { state: "failed", result: null });
+});
+
+test("a live follow-up saves only the latest mailbox email across deals", async (t) => {
+	const { db, deal, owner, sweep, tick, state } = await fixture(t);
+	const otherDeal = await quietDeal(db, owner);
+	const older = await quietEmail(db, deal, owner, "Cross-deal conversation");
+	await sweep();
+	let newer: string | undefined;
+	const fetch = t.mock.method(globalThis, "fetch", async () => openAiReply());
+	fetch.mock.mockImplementationOnce(async () => {
+		newer = await quietEmail(db, otherDeal, owner, "Cross-deal conversation", {
+			age: 6,
+		});
+		await sweep();
+		return openAiReply();
+	});
+
+	await tick();
+	assert.ok(newer);
+	assert.deepEqual(await state(older), { state: "failed", result: null });
+	assert.equal((await db.query("select from reply_draft")).rowCount, 0);
+	await tick();
+	assert.equal(fetch.mock.callCount(), 2);
+	assert.deepEqual(
+		(await db.query("select email_activity_id from reply_draft")).rows,
+		[{ email_activity_id: newer }],
+	);
+});
+
 for (const [name, result] of [
 	[
 		"a quote absent from the evidence",
@@ -163,11 +246,17 @@ test("expired leases are reclaimed, a stale result cannot save, and one live res
 		"update doc_judgment_job set claim_until = '-infinity' where id = $1",
 		[stale.id],
 	);
+	await db.query("update follow_up_dispatch set retry_at = '-infinity'");
 	const current = await run(claimFollowUp);
 	assert.ok(current);
 	assert.equal(current.id, stale.id);
 	assert.notEqual(current.claim_id, stale.claim_id);
 	const outcome = { kind: "answered", reply: followUpAnswer } as const;
+	await run((tx) => finishFollowUp(tx, stale, { kind: "credits_exhausted" }));
+	assert.deepEqual(
+		(await db.query("select paused from follow_up_dispatch")).rows,
+		[{ paused: false }],
+	);
 	assert.equal(await run((tx) => finishFollowUp(tx, stale, outcome)), null);
 	assert.equal((await db.query("select from reply_draft")).rowCount, 0);
 	const saved = await run((tx) => finishFollowUp(tx, current, outcome));
@@ -200,8 +289,6 @@ test("expired leases are reclaimed, a stale result cannot save, and one live res
 	assert.equal((await db.query("select from reply_draft_release")).rowCount, 0);
 });
 
-type Fixture = Awaited<ReturnType<typeof fixture>>;
-
 for (const [name, change] of [
 	[
 		"the deal gets a later answer",
@@ -230,16 +317,7 @@ for (const [name, change] of [
 			);
 		},
 	],
-	[
-		"the mailbox removes access",
-		async ({ db, owner }: Fixture, activity: string) => {
-			await db.query(
-				`with stamp as (select set_config('engine.job', 'old_system', true))
-				delete from email_mailbox using stamp where activity_id = $1 and user_id = $2`,
-				[activity, owner],
-			);
-		},
-	],
+	["the mailbox removes access", revokeMailbox],
 	[
 		"the source text changes",
 		async ({ db }: Fixture, activity: string) => {

@@ -42,6 +42,13 @@ function quietSources(tx: Tx, dealIds?: string[]) {
 		.where(sql<boolean>`exists (
 			select from email_mailbox m where m.activity_id = quiet.activity_id and m.user_id = d.owner_user_id
 		)`)
+		.where(sql<boolean>`not exists (
+			select from email e
+			join email_mailbox m on m.activity_id = e.activity_id and m.user_id = d.owner_user_id
+			join activity a on a.id = e.activity_id
+			where e.conversation_id = quiet.conversation_id
+				and (a.happened_at, a.id) > (quiet.happened_at, quiet.activity_id)
+		)`)
 		.$if(dealIds !== undefined, (query) =>
 			query.where(sql<boolean>`d.id = any(${dealIds}::uuid[])`),
 		);
@@ -154,7 +161,13 @@ export async function claimFollowUp(tx: Tx) {
 			})
 			.returning(sql<string>`claim_until::text`.as("claim_until"))
 			.executeTakeFirstOrThrow();
-		return { ...job, input, claim_id, claim_until };
+		// Reserve the lane even if mailbox revocation deletes the job.
+		const { dispatch_version } = await tx
+			.updateTable("follow_up_dispatch")
+			.set({ retry_at: claim_until })
+			.returning(sql<string>`xmin::text`.as("dispatch_version"))
+			.executeTakeFirstOrThrow();
+		return { ...job, input, claim_id, claim_until, dispatch_version };
 	}
 }
 
@@ -188,25 +201,30 @@ export async function finishFollowUp(
 	outcome: FollowUpOutcome,
 ) {
 	const job = tx.updateTable("doc_judgment_job").where("id", "=", claim.id);
+	// The row version distinguishes the active reservation from a later provider retry time.
+	const dispatch = await tx
+		.updateTable("follow_up_dispatch")
+		.where(
+			sql<boolean>`xmin::text = ${claim.dispatch_version} and retry_at > clock_timestamp()`,
+		)
+		.set({
+			retry_at:
+				outcome.kind === "rate_limit"
+					? (outcome.retryAt?.toISOString() ?? null)
+					: null,
+			paused: sql`paused or ${outcome.kind === "credits_exhausted"}`,
+		})
+		.executeTakeFirst();
 	if (outcome.kind === "rate_limit" || outcome.kind === "credits_exhausted") {
-		await sql`select from follow_up_dispatch for update`.execute(tx);
-		const saved = await job
+		if (!dispatch.numUpdatedRows) return null;
+		await job
 			.where("claim_id", "=", claim.claim_id)
 			.where(liveLease)
 			.set({
 				state: outcome.kind === "rate_limit" ? "queued" : "failed",
 				...clearLease,
 			})
-			.executeTakeFirst();
-		if (!saved.numUpdatedRows) return null;
-		if (outcome.kind === "rate_limit")
-			await sql`update follow_up_dispatch set retry_at = ${outcome.retryAt}`.execute(
-				tx,
-			);
-		else
-			await sql`update follow_up_dispatch set paused = true, retry_at = null`.execute(
-				tx,
-			);
+			.execute();
 		return null;
 	}
 	await sql`select from deal where id = ${claim.follow_up_deal_id} for update`.execute(
