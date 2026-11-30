@@ -1,6 +1,6 @@
 import { spawn } from "node:child_process";
 import { once } from "node:events";
-import { globSync } from "node:fs";
+import { globSync, statSync } from "node:fs";
 import { mkdtempDisposable, readFile } from "node:fs/promises";
 import { availableParallelism, tmpdir } from "node:os";
 import { join } from "node:path";
@@ -107,7 +107,11 @@ await withCheckDatabases(() =>
 					join(tmpdir(), "doctorcre-test-"),
 				);
 				const mode = process.argv[2];
-				const allTests = globSync("src/**/*.test.ts").sort();
+				// Start the larger suites early so they run alongside the smaller ones.
+				const allTests = globSync("src/**/*.test.ts")
+					.map((file) => ({ file, bytes: statSync(file).size }))
+					.sort((a, b) => b.bytes - a.bytes)
+					.map(({ file }) => file);
 				const selectedTests =
 					mode === "--migration"
 						? allTests.filter((file) => file.startsWith("src/copy-"))

@@ -226,30 +226,33 @@ type Body<Path> = {
 									? { turn: Turn }
 									: { conversations: Chat[]; next_before: string | null });
 
+const docApi = docRoutes();
+type DocApiEnv = typeof docApi extends Hono<infer Env> ? Env : never;
+const docApp = new Hono<DocApiEnv & { Bindings: { partnerSlug: string } }>();
+docApp.use("*", async (c, next) => {
+	c.set("partner", { slug: c.env.partnerSlug, display: "Example Partner" });
+	await next();
+});
+docApp.route("/", docApi);
+docApp.route("/", homeInbox);
+docApp.use("/reply-drafts/*", userStamp).route("/", replyDrafts);
+docApp
+	.use("/deals/*", userStamp)
+	.route("/", dealParticipants)
+	.route("/", openClientWebsite);
+
 function docClientRequest(
 	user = "joe",
 	writer = connectionString,
 	bindings: object = {},
 ) {
-	const api = docRoutes();
-	const app = new Hono<typeof api extends Hono<infer Env> ? Env : never>();
-	app.use("*", async (c, next) => {
-		c.set("partner", { slug: user, display: "Example Partner" });
-		await next();
-	});
-	app.route("/", api);
-	app.route("/", homeInbox);
-	app.use("/reply-drafts/*", userStamp).route("/", replyDrafts);
-	app
-		.use("/deals/*", userStamp)
-		.route("/", dealParticipants)
-		.route("/", openClientWebsite);
 	return (path: string, body?: object, method = "POST") =>
-		app.request(path, body && { method, body: JSON.stringify(body) }, {
+		docApp.request(path, body && { method, body: JSON.stringify(body) }, {
 			DATABASE_WRITER: { connectionString: writer },
 			DATABASE: { connectionString },
 			HOME_INBOX_READ_SCHEMA: "next",
 			...bindings,
+			partnerSlug: user,
 		});
 }
 function client(

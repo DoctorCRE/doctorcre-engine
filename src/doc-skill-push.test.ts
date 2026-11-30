@@ -31,16 +31,29 @@ test("Doc skill push leaves eligible events unreserved without a sink", async ()
 			[owner],
 		);
 		assert.deepEqual(rows, [{ event_key: turn.turn_id, reserved_at: null }]);
-		const delivered: string[] = [];
+		const delivered: unknown[] = [];
 		await dispatchDocSkillPush({
 			...bindings,
 			DOC_SKILL_PUSH: {
 				deliver: async (event) => {
-					delivered.push(event.event_key);
+					delivered.push(event);
 				},
 			},
 		});
-		assert.deepEqual(delivered, [turn.turn_id]);
+		assert.deepEqual(delivered, [
+			{
+				user_id: owner,
+				event_key: turn.turn_id,
+				kind: "doc_skill_result",
+				title: "Doc's result is ready",
+				open_url: `/doc-chats?chat=${turn.conversation_id}&turn=${turn.turn_id}`,
+				doc_skill: {
+					target: turn.target,
+					conversation_id: turn.conversation_id,
+					turn_id: turn.turn_id,
+				},
+			},
+		]);
 	} finally {
 		await fixture.db.query("rollback");
 		await fixture.cleanup();

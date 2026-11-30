@@ -34,12 +34,7 @@ function parseRef(ref: string): ActionRef | null {
 	const identity = Buffer.from(encoded, "base64url").toString("utf8");
 	if (`al1_${Buffer.from(identity).toString("base64url")}` !== ref) return null;
 	const [kind, id = "", ...fields] = identity.split(":");
-	if (
-		kind === "ds" &&
-		fields.length === 0 &&
-		id.length === 36 &&
-		eventKey.test(id)
-	)
+	if (kind === "ds" && fields.length === 0 && eventKey.test(id))
 		return { kind, id };
 	if (!legacyId.test(id)) return null;
 	if (kind === "ld" && fields.length === 0) return { kind, id };

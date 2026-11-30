@@ -218,7 +218,9 @@ test("a Doc skill link opens the same question or result as the owner's Updates 
 		assert.deepEqual(await response.json(), { kind: "doc_skill", path });
 		const updates = await request(`updates?kind=doc_skill_${kind}`);
 		assert.equal(updates.status, 200);
-		assert.ok(JSON.stringify(await updates.json()).includes(path));
+		assert.partialDeepStrictEqual(await updates.json(), {
+			updates: [{ open_url: path }],
+		});
 		assert.deepEqual(await unavailable(reference, dellCookie), missing);
 		assert.deepEqual(
 			await unavailable(ref(`ds:${turn.turn_id}:extra`)),
