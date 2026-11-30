@@ -8,7 +8,7 @@ import type { DB } from "../next-database.d.ts";
 import { isArguments } from "../save-door.ts";
 import { doorTest } from "../test-door.ts";
 import worker from "../worker.ts";
-import { readNextVendorList } from "./read.ts";
+import { readNextVendor, readNextVendorList } from "./read.ts";
 
 const id = (n: number) =>
 	`00000000-0000-4000-8000-${String(n).padStart(12, "0")}`;
@@ -155,7 +155,28 @@ test("the vendor card reads eligible contacts, effective holds and only the view
 	}
 });
 
-test("the All vendors market list reads the drawer revisions in one audit pass", async (t) => {
+type PlanNode = {
+	"Node Type": string;
+	"Relation Name"?: string;
+	Filter?: string;
+	"Index Cond"?: string;
+	"Recheck Cond"?: string;
+	"Actual Loops": number;
+	"Shared Hit Blocks": number;
+	"Shared Read Blocks": number;
+	Plans?: PlanNode[];
+};
+
+function planNodes(plan: PlanNode): PlanNode[] {
+	return [plan, ...(plan.Plans ?? []).flatMap(planNodes)];
+}
+
+function objects(value: unknown) {
+	assert.ok(Array.isArray(value) && value.every(isArguments));
+	return value;
+}
+
+test("the Vendors list and drawer keep the same revisions and activity", async (t) => {
 	const door = doorTest();
 	await door.setup();
 	t.after(() => door.cleanup());
@@ -182,6 +203,15 @@ test("the All vendors market list reads the drawer revisions in one audit pass",
 		id(899),
 		id(901),
 	] as const;
+	const [core, attributed, olderContact, email, tiedCall, note] = [
+		id(26),
+		id(27),
+		id(28),
+		id(1002),
+		id(1001),
+		id(1003),
+	] as const;
+
 	await door.db.query(`
 		select set_config('engine.user_id', '${joe}', true);
 		insert into party (id, kind, name) values ('${joe}', 'person', 'Example Partner');
@@ -202,6 +232,34 @@ test("the All vendors market list reads the drawer revisions in one audit pass",
 		insert into party_role (party_id, role) values
 			('${removedCategory}', 'category_1'), ('${duplicate}', 'vendor'),
 			('${duplicate}', 'category_2'), ('${duplicateWithoutMove}', 'vendor');
+		update party_role set relationship_level = 3 where party_id = '${core}' and role = 'vendor';
+		update party_role set created_at = now() - interval '180 days'
+			where party_id in ('${id(29)}', '${id(30)}') and role = 'vendor';
+		insert into phase (slug, label) values ('closed', 'Closed');
+		insert into deal (id, name, owner_user_id)
+			select id, 'Example Deal ' || name, '${joe}'
+			from party where id between '${id(1)}' and '${id(40)}';
+		insert into deal_phase_change (deal_id, happened_at, phase)
+			select id, '2026-02-01', 'closed' from deal;
+		insert into deal_party (deal_id, party_id, role, created_at)
+			select id, id, 'vendor', case when id = '${id(40)}'
+				then '2026-01-02'::timestamptz else '2026-01-01'::timestamptz end from deal;
+		insert into activity (id, kind, happened_at, from_party_id, summary)
+			select party_id, 'call', '2026-02-01 12:00Z', party_id, 'Example ordinary call'
+			from party_role where role = 'vendor' and party_id < '${duplicate}';
+		insert into activity (id, kind, happened_at, from_party_id, summary) values
+			('${email}', 'email', '2026-02-02 02:00Z', '${core}', ''),
+			('${tiedCall}', 'call', '2026-02-02 02:00Z', '${core}', 'Example tied call'),
+			('${note}', 'note', '2026-02-03 12:00Z', '${core}', null),
+			('${id(1004)}', 'call', now() - interval '1 day', '${id(29)}', 'Example sender-only call');
+		insert into email (activity_id, message_id, sender, subject, body)
+			values ('${email}', 'example-message', 'example@example.test', 'Example subject', 'Example body');
+		insert into activity_about (activity_id, party_id) values
+			('${email}', '${core}'), ('${email}', '${attributed}'), ('${id(1004)}', '${id(30)}');
+		insert into activity (kind, happened_at, from_party_id, summary)
+			select 'note', '2026-02-03 12:00Z', '${olderContact}', 'Example newer note'
+			from generate_series(1, 20);
+		analyze;
 		delete from change where table_name = 'party_role'
 			and record = jsonb_build_object('party_id', '${withoutHistory}'::uuid, 'role', 'vendor');
 	`);
@@ -282,8 +340,89 @@ test("the All vendors market list reads the drawer revisions in one audit pass",
 	);
 
 	await t.test(
-		"the protected audit scan runs once for 317 vendors and 22 vendor roles",
+		"each page keeps contact dates and deduplicated recent entries",
 		async () => {
+			const list = "?contract=vendor-directory.v1&sort=relationship";
+			const first = await getNext(list);
+			const second = await getNext(`${list}&page=2`);
+			assert.equal(first.total, 317);
+			assert.equal(second.total, 317);
+			const firstRows = objects(first.rows);
+			const secondRows = objects(second.rows);
+			assert.deepEqual(
+				firstRows.map((row) => row.id),
+				[core, ...Array.from({ length: 24 }, (_, i) => id(i + 2))],
+			);
+			assert.deepEqual(
+				secondRows.map((row) => row.id),
+				Array.from({ length: 25 }, (_, i) => id(i + 27)),
+			);
+			const [coreRow] = firstRows;
+			const [attributedRow, olderContactRow, senderOnly, filed] = secondRows;
+			assert.ok(
+				coreRow && attributedRow && olderContactRow && senderOnly && filed,
+			);
+			for (const row of [coreRow, attributedRow, olderContactRow]) {
+				const { record } = await getNext(
+					`/${row.id}?contract=vendor-directory.v1`,
+				);
+				assert.partialDeepStrictEqual(record, {
+					revision: row.revision,
+					last_touch: row.last_touch,
+					relationship: row.relationship,
+				});
+			}
+			const emailEntry = {
+				id: email,
+				kind: "email",
+				when: "2026-02-02T02:00:00+00:00",
+				summary: "Example subject",
+				detail: null,
+			};
+			assert.equal(coreRow.last_touch, "2026-02-01");
+			assert.ok(isArguments(coreRow.relationship));
+			assert.equal(coreRow.relationship.last_contacted_at, emailEntry.when);
+			assert.equal(coreRow.relationship.last_contact_note, "Example subject");
+			const coreEntries = objects(coreRow.relationship.recent_entries);
+			assert.deepEqual(
+				coreEntries.map((entry) => entry.id),
+				[note, email, tiedCall, core],
+			);
+			assert.deepEqual(coreEntries[1], emailEntry);
+
+			assert.ok(
+				isArguments(attributedRow.relationship) &&
+					isArguments(olderContactRow.relationship),
+			);
+			assert.deepEqual(
+				objects(attributedRow.relationship.recent_entries)[0],
+				emailEntry,
+			);
+			assert.equal(
+				olderContactRow.relationship.last_contact_note,
+				"Example ordinary call",
+			);
+			const newerNotes = objects(olderContactRow.relationship.recent_entries);
+			assert.equal(newerNotes.length, 20);
+			assert.ok(newerNotes.every((entry) => entry.kind === "note"));
+			assert.equal(senderOnly.last_touch, filed.last_touch);
+			assert.equal(senderOnly.quiet, true);
+			assert.equal(filed.quiet, false);
+
+			const lastDeal = await getNext(
+				"?contract=vendor-directory.v1&sort=last_deal_desc",
+			);
+			assert.ok(Array.isArray(lastDeal.rows));
+			assert.partialDeepStrictEqual(lastDeal.rows[0], {
+				id: id(40),
+				last_deal_at: "2026-01-02T00:00:00+00:00",
+			});
+		},
+	);
+
+	await t.test(
+		"the protected plans batch list activity and scope drawer audit and phase work",
+		async (t) => {
 			const queries: { sql: string; parameters: readonly unknown[] }[] = [];
 			const pool = new pg.Pool({ connectionString: door.readerUrl });
 			const db = new Kysely<DB>({
@@ -314,12 +453,11 @@ test("the All vendors market list reads the drawer revisions in one audit pass",
 							{
 								dataset: "vendors",
 								contract: "vendor-directory.v1",
-								markets: true,
 								scope: "team",
 								q: null,
 								owner: "all",
 								territory: null,
-								sort: "name",
+								sort: "relationship",
 								page: 1,
 								page_size: PAGE_SIZE,
 								category: null,
@@ -328,25 +466,86 @@ test("the All vendors market list reads the drawer revisions in one audit pass",
 							},
 							{ observedAt: new Date(0), correlationId: "example" },
 						);
-						assert.equal(listed.rows.length, 317);
-						assert.equal(queries.length, 1);
-						const [query] = queries;
-						assert.ok(query);
-						const { rows } = await tx.executeQuery<{ "QUERY PLAN": string }>(
-							CompiledQuery.raw(
-								`explain (analyze, costs off, timing off, summary off) ${query.sql}`,
-								[...query.parameters],
-							),
+						assert.equal(listed.rows.length, PAGE_SIZE);
+						const drawer = await readNextVendor(
+							tx,
+							"joe",
+							duplicate,
+							"vendor-directory.v1",
+							{ observedAt: new Date(0), correlationId: "example" },
 						);
-						const auditLoops = rows
-							.map(
-								(row) =>
-									row["QUERY PLAN"].match(
-										/\bon change c\w*\b.*\bloops=(\d+)\)/,
-									)?.[1],
-							)
-							.filter((loops) => loops !== undefined);
-						assert.deepEqual(auditLoops, ["1"]);
+						assert.equal(drawer.record.party_id, survivor);
+						assert.equal(queries.length, 2);
+						const plans = [];
+						for (const query of [...queries]) {
+							const { rows } = await tx.executeQuery<{
+								"QUERY PLAN": { Plan: PlanNode }[];
+							}>(
+								CompiledQuery.raw(
+									`explain (analyze, buffers, format json, timing off) ${query.sql}`,
+									[...query.parameters],
+								),
+							);
+							const plan = rows[0]?.["QUERY PLAN"][0]?.Plan;
+							assert.ok(plan);
+							plans.push(plan);
+						}
+						const [listPlan, drawerPlan] = plans;
+						assert.ok(listPlan && drawerPlan);
+						const scans = (plan: PlanNode, relation: string) =>
+							planNodes(plan).filter(
+								(node) => node["Relation Name"] === relation,
+							);
+						const activity = scans(listPlan, "activity");
+						const roleAudit = (plan: PlanNode) =>
+							scans(plan, "change").filter((node) =>
+								[node.Filter, node["Index Cond"], node["Recheck Cond"]].some(
+									(condition) =>
+										condition?.includes("table_name = 'party_role'"),
+								),
+							);
+						const listAudit = roleAudit(listPlan);
+						const audit = roleAudit(drawerPlan);
+						const listPhase = scans(listPlan, "deal_phase_change");
+						const phase = scans(drawerPlan, "deal_phase_change");
+						for (const [label, plan, nodes] of [
+							["list activity", listPlan, activity],
+							["list audit", listPlan, listAudit],
+							["list phase", listPlan, listPhase],
+							["drawer audit", drawerPlan, audit],
+							["drawer phase", drawerPlan, phase],
+						] as const) {
+							assert.ok(nodes.length, label);
+							t.diagnostic(
+								`${label} scan loops ${nodes.map((node) => node["Actual Loops"]).join(", ")}; statement buffers ${plan["Shared Hit Blocks"] + plan["Shared Read Blocks"]}`,
+							);
+						}
+						assert.ok(
+							activity.every(
+								(node) =>
+									node["Node Type"].includes("Index") ||
+									node["Actual Loops"] <= 1,
+							),
+							"activity rescan for every matching vendor",
+						);
+						assert.deepEqual(
+							listAudit.map((node) => node["Actual Loops"]),
+							[1],
+						);
+						assert.deepEqual(
+							audit.map((node) => node["Actual Loops"]),
+							[1],
+						);
+						assert.equal(
+							listPhase.reduce((sum, node) => sum + node["Actual Loops"], 0),
+							PAGE_SIZE,
+							"list reads deal counts for vendors outside the page",
+						);
+						assert.equal(
+							phase.reduce((sum, node) => sum + node["Actual Loops"], 0),
+							1,
+							"drawer reads phases for other vendors",
+						);
 					});
 			} finally {
 				await db.destroy();
@@ -628,6 +827,8 @@ test("the vendor list answers the old JSON for its rows, facets, filters and leg
 			...kept
 		} = row(2, "", {});
 		assert.deepEqual(Object.keys(legacy.rows[0]), Object.keys(kept));
+
+		assert.deepEqual(await ids("sort=last_deal_desc"), [id(2), id(1), id(3)]);
 
 		assert.deepEqual(await ids("sort=territory"), [id(1), id(3), id(2)]);
 		assert.deepEqual(await ids("territory=Austin"), [id(1)]);
