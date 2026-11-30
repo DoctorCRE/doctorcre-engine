@@ -49,6 +49,7 @@ import {
 	workflowPlanOf,
 } from "./plan-read.ts";
 import { ENDED_PHASES } from "./shared.ts";
+import { dealEmailSummary } from "./side-panel-comm.ts";
 import { readWorkflowSuggestionStep } from "./workflow-suggestion-read.ts";
 
 const HISTORY_CAP = 500;
@@ -91,6 +92,7 @@ type Correspondence = {
 			sender: string;
 			sender_name: string | null;
 			subject: string;
+			summary: string | null;
 	  }
 	| {
 			kind: "meeting";
@@ -99,7 +101,11 @@ type Correspondence = {
 	  }
 );
 
-export function nextDealDetailQuery(db: Transaction<DB>, deal: string) {
+export function nextDealDetailQuery(
+	db: Transaction<DB>,
+	deal: string,
+	userId?: string,
+) {
 	return selectNextDealsWithFacts(db)
 		.select((eb) => [
 			sql.lit("deal-timeline.v1").as("schema_version"),
@@ -162,7 +168,7 @@ export function nextDealDetailQuery(db: Transaction<DB>, deal: string) {
 						asText(eb.ref("a.happened_at")).as("created_at"),
 					]),
 			).as("thread"),
-			correspondenceOf(eb.ref("d.id")).as("correspondence"),
+			correspondenceOf(eb.ref("d.id"), userId).as("correspondence"),
 			jsonArrayFrom(criticalDatesOf(db, eb.ref("d.id"))).as("critical_dates"),
 			jsonArrayFrom(documentsOf(db, eb.ref("d.id"))).as("documents"),
 			jsonArrayFrom(offersOf(db, eb.ref("d.id"))).as("offers"),
@@ -312,7 +318,7 @@ export async function readNextDealDetail(
 	deal: string,
 	userId?: string,
 ) {
-	const record = await nextDealDetailQuery(db, deal)
+	const record = await nextDealDetailQuery(db, deal, userId)
 		.select((eb) => [
 			sql<
 				string | null
@@ -526,7 +532,10 @@ export async function readNextDealDetail(
 	};
 }
 
-const correspondenceOf = (deal: Expression<string>) => sql<Correspondence[]>`(
+const correspondenceOf = (
+	deal: Expression<string>,
+	userId: string | undefined,
+) => sql<Correspondence[]>`(
 	select coalesce(jsonb_agg(
 		jsonb_build_object('activity_id', a.id, 'kind', a.kind, 'happened_at', a.happened_at)
 		|| case when a.kind = 'meeting' then jsonb_build_object('title',
@@ -538,7 +547,8 @@ const correspondenceOf = (deal: Expression<string>) => sql<Correspondence[]>`(
 				from activity_about visited join property p on p.id = visited.property_id
 				where visited.activity_id = a.id having count(*) > 0
 			), '{}')
-		else jsonb_build_object('sender', e.sender, 'sender_name', ${senderLabel("e", false)}, 'subject', e.subject)
+		else jsonb_build_object('sender', e.sender, 'sender_name', ${senderLabel("e", false)}, 'subject', e.subject,
+			'summary', ${dealEmailSummary(sql.ref("e.activity_id"), userId)})
 		end
 		order by a.happened_at desc, a.id desc
 	), '[]')

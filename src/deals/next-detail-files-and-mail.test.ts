@@ -2,10 +2,10 @@ import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { after, before, test } from "node:test";
 import { sql } from "kysely";
-import { nextTransaction } from "../next-connection.ts";
+import { nextPartnerRead, nextTransaction } from "../next-connection.ts";
 import { isArguments } from "../save-door.ts";
 import { doorTest } from "../test-door.ts";
-import { nextDealDetailQuery } from "./next-detail.ts";
+import { nextDealDetailQuery, readNextDealDetail } from "./next-detail.ts";
 
 const { db, readerUrl, setup, cleanup, request, save } = doorTest();
 const id = (n: number) =>
@@ -328,6 +328,106 @@ test("deal follow-ups use the leading Home decision when the source email is uns
 	}
 });
 
+test("filed correspondence shows saved summaries only to mailbox members without pending follow-ups", async () => {
+	const deal = id(810);
+	const tour = id(811);
+	const plan = id(812);
+	const unsummarized = id(813);
+	await db.query(`begin;
+		set local engine.job = 'old_system';
+		insert into deal (id, name, kind, owner_user_id)
+			values ('${deal}', 'Example tour deal', 'lease', '${id(1)}');
+		insert into deal_phase_change (deal_id, happened_at, phase)
+			values ('${deal}', '2026-01-01', 'research');
+		insert into activity (id, kind, happened_at) values
+			('${tour}', 'email', '2026-01-10T16:00:00Z'),
+			('${plan}', 'email', '2026-01-11T16:00:00Z'),
+			('${unsummarized}', 'email', '2026-01-12T16:00:00Z');
+		insert into email (activity_id, message_id, sender, sender_name, subject, body) values
+			('${tour}', 'tour@example.test', 'pat@example.test', 'Pat Example', 'Example tour times', 'Tuesday works.'),
+			('${plan}', 'new-plan@example.test', 'sam@example.test', null, 'Example revised plan', 'Here is the revision.'),
+			('${unsummarized}', 'update@example.test', 'pat@example.test', 'Pat Example', 'Example update', 'See you then.');
+		insert into activity_about (activity_id, deal_id) values
+			('${tour}', '${deal}'), ('${plan}', '${deal}'), ('${unsummarized}', '${deal}');
+		insert into email_mailbox (activity_id, user_id) values
+			('${tour}', '${id(1)}'), ('${plan}', '${id(2)}'),
+			('${unsummarized}', '${id(1)}'), ('${unsummarized}', '${id(2)}');
+		insert into email_summary (activity_id, source_activity_id, source_hash, generator_version, status, text, provenance, recorded_at)
+			values ('${tour}', '${tour}', 'sha256:' || repeat('a', 64), 'example.v1', 'available',
+				'Pat is available Tuesday.', '{}', '2026-01-11'),
+			('${plan}', '${plan}', 'sha256:' || repeat('b', 64), 'example.v1', 'available',
+				'Sam sent a revised plan.', '{}', '2026-01-12');
+		commit;`);
+	const metadata = [
+		{
+			activity_id: unsummarized,
+			kind: "email",
+			happened_at: "2026-01-12T16:00:00+00:00",
+			sender: "pat@example.test",
+			sender_name: "Pat Example",
+			subject: "Example update",
+		},
+		{
+			activity_id: plan,
+			kind: "email",
+			happened_at: "2026-01-11T16:00:00+00:00",
+			sender: "sam@example.test",
+			sender_name: null,
+			subject: "Example revised plan",
+		},
+		{
+			activity_id: tour,
+			kind: "email",
+			happened_at: "2026-01-10T16:00:00+00:00",
+			sender: "pat@example.test",
+			sender_name: "Pat Example",
+			subject: "Example tour times",
+		},
+	];
+	for (const { caller, summaries } of [
+		{ caller: alex, summaries: [null, null, "Pat is available Tuesday."] },
+		{ caller: casey, summaries: [null, "Sam sent a revised plan.", null] },
+	]) {
+		const page = await detail(caller, deal);
+		assert.ok("correspondence" in page && "email_follow_ups" in page);
+		assert.deepEqual(page.email_follow_ups, []);
+		assert.deepEqual(
+			page.correspondence,
+			metadata.map((entry, index) => ({ ...entry, summary: summaries[index] })),
+			caller.user,
+		);
+	}
+	const unattributed = await nextPartnerRead(readerUrl, alex.user, (tx) =>
+		readNextDealDetail(tx, deal),
+	);
+	assert.ok("correspondence" in unattributed);
+	assert.deepEqual(
+		unattributed.correspondence,
+		metadata.map((entry) => ({ ...entry, summary: null })),
+	);
+});
+
+test("the deal read refuses an unknown deal or an unrecognized partner", async () => {
+	for (const { caller, deal, status, error } of [
+		{ caller: alex, deal: id(899), status: 404, error: "not_found" },
+		{
+			caller: { user: "example-outsider" },
+			deal: dealId,
+			status: 422,
+			error: "unauthenticated",
+		},
+	]) {
+		const response = await request(
+			caller,
+			`deals/${deal}`,
+			{ method: "GET" },
+			bindings,
+		);
+		assert.equal(response.status, status);
+		assert.partialDeepStrictEqual(await response.json(), { error });
+	}
+});
+
 test("both partners see individual correspondence and can decide email suggestions", async () => {
 	const expected = [
 		{
@@ -337,6 +437,7 @@ test("both partners see individual correspondence and can decide email suggestio
 			sender: "sam@example.test",
 			sender_name: null,
 			subject: "Example layout reply",
+			summary: null,
 		},
 		{
 			activity_id: id(23),
@@ -351,12 +452,20 @@ test("both partners see individual correspondence and can decide email suggestio
 			sender: "pat@example.test",
 			sender_name: "Pat Example",
 			subject: "Re: Example plan request",
+			summary: null,
 		},
 	];
 	for (const caller of [alex, casey]) {
 		const page = await detail(caller);
 		assert.ok("correspondence" in page);
-		assert.deepEqual(page.correspondence, expected);
+		assert.deepEqual(
+			page.correspondence,
+			expected.map((entry) =>
+				caller === alex && entry.activity_id === id(20)
+					? { ...entry, summary: "Pat asked for the floor plan." }
+					: entry,
+			),
+		);
 		assert.ok(
 			"email_follow_ups" in page && Array.isArray(page.email_follow_ups),
 		);
