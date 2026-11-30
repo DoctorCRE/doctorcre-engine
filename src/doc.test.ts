@@ -4620,6 +4620,74 @@ test("A Doc action grant leaves an exact reply pending and requires separate con
 	});
 });
 
+test("the Doc-stop migration can run twice on saved turns and restores the fresh schema and grants", async (t) => {
+	const prior = copyTest();
+	await prior.setup();
+	t.after(prior.cleanup);
+	const catalog = () =>
+		prior.db.query<{ name: string; definition: string }>(`
+			select attname as name,
+				concat_ws(':', format_type(atttypid, atttypmod), attnotnull,
+					pg_get_expr(adbin, adrelid), attacl) as definition
+			from pg_attribute left join pg_attrdef on adrelid = attrelid and adnum = attnum
+			where attrelid = 'doc_turn'::regclass and attnum > 0 and not attisdropped
+			union all
+			select conname, pg_get_constraintdef(oid) from pg_constraint
+			where conrelid = 'doc_turn'::regclass
+			union all
+			select indexname, indexdef from pg_indexes where schemaname = 'next' and tablename = 'doc_turn'
+			union all
+			select proname, concat_ws(':', pg_get_functiondef(oid), proacl) from pg_proc
+			where oid = 'check_doc_waiting_question()'::regprocedure
+			union all
+			select tgname, pg_get_triggerdef(oid) from pg_trigger
+			where tgrelid = 'doc_turn'::regclass and not tgisinternal
+			order by name, definition
+		`);
+	const fresh = (await catalog()).rows;
+	await prior.db.query(`
+		revoke update (question, request_hash) on doc_turn from engine;
+		drop function vendor_outreach_session(uuid);
+		drop trigger check_doc_waiting_question on doc_turn;
+		drop function check_doc_waiting_question();
+		drop index doc_turn_one_waiting;
+		alter table doc_turn
+			drop constraint doc_turn_progress,
+			drop column cancelled_while_waiting,
+			drop constraint doc_turn_claim_state,
+			add constraint doc_turn_claim_state check (
+				(state = 'working' and claim_id is not null and claim_until is not null
+					and answer is null and claim_state is not null and jsonb_typeof(claim_state) = 'object')
+				or (state in ('queued', 'failed', 'answered') and claim_id is null and claim_until is null
+					and claim_state is null and ((state = 'answered') = (answer is not null)))
+			);
+	`);
+	await prior.db.query(`begin; set local engine.job = 'old_system';
+		insert into party (id, kind, name) values ('${owner}', 'person', 'Example Partner');
+		insert into app_user (id, slug) values ('${owner}', 'joe');
+		with chat as (insert into doc_conversation (owner_user_id) values ('${owner}') returning id)
+		insert into doc_turn (conversation_id, owner_user_id, position, idempotency_key, request_hash, question, state, answer)
+		select id, '${owner}', 1, gen_random_uuid(), 'example', 'Example answered question', 'answered', '{"kind":"answer"}'
+		from chat;
+		commit;`);
+	const savedTurns = () =>
+		prior.db.query<{ turn: unknown }>(
+			"select to_jsonb(doc_turn) - 'cancelled_while_waiting' as turn from doc_turn",
+		);
+	const original = (await savedTurns()).rows;
+	const migration = await readSchema("add-doc-stop.sql");
+	await prior.db.query(migration);
+	await prior.db.query(migration);
+	assert.deepEqual((await catalog()).rows, fresh);
+	assert.deepEqual((await savedTurns()).rows, original);
+
+	// The first Doc-stop version granted question updates but left request_hash read-only.
+	await prior.db.query("revoke update (request_hash) on doc_turn from engine");
+	await prior.db.query(migration);
+	assert.deepEqual((await catalog()).rows, fresh);
+	assert.deepEqual((await savedTurns()).rows, original);
+});
+
 test("Doc-stop storage keeps one editable waiting turn and clears cancelled claims", async () => {
 	const {
 		rows: [storage],

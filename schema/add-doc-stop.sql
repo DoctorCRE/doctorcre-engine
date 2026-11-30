@@ -3,8 +3,10 @@ set local lock_timeout = '1s';
 set local search_path = next, pg_temp;
 
 alter table doc_turn
-	add column cancelled_while_waiting boolean not null default false,
-	drop constraint doc_turn_claim_state,
+	add column if not exists cancelled_while_waiting boolean not null default false,
+	drop constraint if exists doc_turn_claim_state,
+	drop constraint if exists doc_turn_cancelled_while_waiting,
+	drop constraint if exists doc_turn_progress,
 	add constraint doc_turn_claim_state check (
 		(state = 'working' and claim_id is not null and claim_until is not null
 			and answer is null and claim_state is not null and jsonb_typeof(claim_state) = 'object')
@@ -23,9 +25,9 @@ alter table doc_turn
 		)
 	);
 
-create unique index doc_turn_one_waiting on doc_turn (conversation_id) where state = 'waiting';
+create unique index if not exists doc_turn_one_waiting on doc_turn (conversation_id) where state = 'waiting';
 
-create function check_doc_waiting_question() returns trigger language plpgsql as $$
+create or replace function check_doc_waiting_question() returns trigger language plpgsql as $$
 begin
 	if old.state <> 'waiting' or new.state <> 'waiting' then
 		raise check_violation using constraint = 'doc_turn_waiting_question',
@@ -35,6 +37,7 @@ begin
 end;
 $$;
 revoke all on function check_doc_waiting_question() from public;
+drop trigger if exists check_doc_waiting_question on doc_turn;
 create trigger check_doc_waiting_question before update of question on doc_turn
 	for each row when (old.question is distinct from new.question)
 	execute function check_doc_waiting_question();
