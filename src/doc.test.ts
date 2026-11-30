@@ -3741,3 +3741,67 @@ test("Doc-stop storage keeps one editable waiting turn and clears cancelled clai
 	assert.equal(next.turn.id, successor);
 	assert.notEqual(next.claim_id, work.claim_id);
 });
+
+test("Doc share storage binds the chat owner and recipient and closes access on revoke", async () => {
+	const {
+		rows: [storage],
+	} = await db.query<{ installed: boolean }>(
+		"select to_regclass('next.doc_chat_share') is not null as installed",
+	);
+	if (!storage?.installed)
+		await db.query(await readSchema("add-doc-shared-chats.sql"));
+	const question = "Use the private mail details I mentioned earlier.";
+	const origin = await client()("/turns", 202, {
+		question,
+		idempotency_key: randomUUID(),
+	});
+	const share = randomUUID();
+	const path = `/conversations/${origin.conversation_id}` as const;
+	const insertShare = (id: string, actor: string, from: string, to: string) =>
+		docLinkOwnerTransaction(connectionString, actor, (tx) =>
+			sql`insert into doc_chat_share (id, conversation_id, owner_user_id, recipient_user_id)
+				values (${id}, ${origin.conversation_id}, ${from}, ${to})`.execute(tx),
+		);
+	await assert.rejects(insertShare(randomUUID(), other, owner, other), {
+		code: "42501",
+	});
+	await assert.rejects(insertShare(randomUUID(), other, other, owner), {
+		code: "23503",
+		constraint: "doc_chat_share_owner_chat",
+	});
+	await assert.rejects(insertShare(randomUUID(), owner, owner, nonPartner), {
+		code: "23503",
+		constraint: "doc_chat_share_recipient",
+	});
+	await assert.rejects(insertShare(randomUUID(), owner, owner, owner), {
+		code: "23514",
+	});
+	await insertShare(share, owner, owner, other);
+
+	const view = (actor: string) =>
+		docLinkOwnerTransaction(connectionString, actor, async (tx) => {
+			const { rows } = await sql<{ id: string; revoked: boolean }>`
+				select id, revoked_at is not null as revoked from doc_chat_share where id = ${share}
+			`.execute(tx);
+			return rows;
+		});
+	const revoke = (actor: string) =>
+		docLinkOwnerTransaction(connectionString, actor, async (tx) => {
+			const { rows } =
+				await sql`update doc_chat_share set revoked_at = clock_timestamp()
+				where id = ${share} returning id`.execute(tx);
+			return rows;
+		});
+	assert.deepEqual(await view(owner), [{ id: share, revoked: false }]);
+	assert.deepEqual(await view(other), [{ id: share, revoked: false }]);
+	assert.deepEqual(await view(nonPartner), []);
+	await client("dell")(path, 404);
+	assert.deepEqual(await revoke(other), []);
+	assert.deepEqual(await revoke(owner), [{ id: share }]);
+	assert.deepEqual(await revoke(owner), []);
+	assert.deepEqual(await view(other), []);
+	assert.deepEqual(await view(owner), [{ id: share, revoked: true }]);
+	await client("dell")(path, 404);
+	const original = await client()(path, 200);
+	assert.equal(original.turns[0]?.id, origin.turn.id);
+});
