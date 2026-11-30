@@ -59,6 +59,159 @@ const fail = (refusal: Refusal): never => {
 	throw new SaveRefusal(refusal);
 };
 
+type SendAttemptIdentity = {
+	attempt_id: string;
+	draft_id: string;
+	approved_revision: number;
+	mailbox_user_id: string;
+};
+
+type SentCapture = {
+	mailbox_user_id: string;
+	binding_id: string | null;
+	sent_item_id: string;
+	sent_at: string | null;
+	email_activity_id: string | null;
+};
+
+type SendOutcome =
+	| { status: "pending" }
+	| ({ status: "confirmed_sent"; confirmed_at: string } & Pick<
+			SentCapture,
+			"sent_item_id" | "sent_at" | "email_activity_id"
+	  >)
+	| { status: "failed"; reason: string; failed_at: string };
+
+export type SendAttempt = SendAttemptIdentity & { outcome: SendOutcome };
+
+const sameSendAttempt = (a: SendAttemptIdentity, b: SendAttemptIdentity) =>
+	a.attempt_id === b.attempt_id &&
+	a.draft_id === b.draft_id &&
+	a.approved_revision === b.approved_revision &&
+	a.mailbox_user_id === b.mailbox_user_id;
+
+export function reconcileSendOutcomes(
+	attempts: readonly SendAttempt[],
+	{
+		bindings,
+		captures,
+		confirmed_at,
+	}: {
+		bindings: readonly (SendAttemptIdentity & { binding_id: string })[];
+		captures: readonly SentCapture[];
+		confirmed_at: string;
+	},
+): SendAttempt[] {
+	return attempts.map((attempt) => {
+		const { outcome, mailbox_user_id } = attempt;
+		const mailboxCaptures = captures.filter(
+			(capture) => capture.mailbox_user_id === mailbox_user_id,
+		);
+		if (outcome.status === "failed") return attempt;
+		if (outcome.status === "confirmed_sent") {
+			if (outcome.email_activity_id !== null) return attempt;
+			const [filed, ...others] = mailboxCaptures.filter(
+				(capture) => capture.sent_item_id === outcome.sent_item_id,
+			);
+			if (!filed || others.length || filed.email_activity_id === null)
+				return attempt;
+			return {
+				...attempt,
+				outcome: { ...outcome, email_activity_id: filed.email_activity_id },
+			};
+		}
+		const [binding, ...otherBindings] = bindings.filter((candidate) =>
+			sameSendAttempt(candidate, attempt),
+		);
+		if (!binding || otherBindings.length) return attempt;
+		if (
+			bindings.some(
+				(candidate) =>
+					candidate !== binding &&
+					candidate.mailbox_user_id === mailbox_user_id &&
+					candidate.binding_id === binding.binding_id,
+			)
+		)
+			return attempt;
+		const [match, ...others] = mailboxCaptures.filter(
+			(capture) => capture.binding_id === binding.binding_id,
+		);
+		if (!match || others.length) return attempt;
+		if (
+			mailboxCaptures.some(
+				(capture) =>
+					capture !== match && capture.sent_item_id === match.sent_item_id,
+			)
+		)
+			return attempt;
+		if (
+			attempts.some(
+				(candidate) =>
+					candidate.mailbox_user_id === mailbox_user_id &&
+					candidate.outcome.status === "confirmed_sent" &&
+					candidate.outcome.sent_item_id === match.sent_item_id,
+			)
+		)
+			return attempt;
+		const { sent_item_id, sent_at, email_activity_id } = match;
+		return {
+			...attempt,
+			outcome: {
+				status: "confirmed_sent",
+				sent_item_id,
+				sent_at,
+				confirmed_at,
+				email_activity_id,
+			},
+		};
+	});
+}
+
+export function recordSendFailure(
+	attempts: readonly SendAttempt[],
+	evidence: SendAttemptIdentity &
+		(
+			| { kind: "not_submitted"; reason: string; failed_at: string }
+			| { kind: "delivery_report" }
+		),
+): readonly SendAttempt[] {
+	if (evidence.kind !== "not_submitted") return attempts;
+	const { reason, failed_at } = evidence;
+	return attempts.map((attempt) =>
+		attempt.outcome.status === "pending" && sameSendAttempt(attempt, evidence)
+			? { ...attempt, outcome: { status: "failed", reason, failed_at } }
+			: attempt,
+	);
+}
+
+export function retrySendCopy(
+	currentAttempts: readonly SendAttempt[],
+	{
+		actor_user_id,
+		previous_attempt_id,
+		attempt_id,
+	}: {
+		actor_user_id: string;
+		previous_attempt_id: string;
+		attempt_id: string;
+	},
+): readonly SendAttempt[] {
+	if (currentAttempts.some((attempt) => attempt.attempt_id === attempt_id))
+		return currentAttempts;
+	return currentAttempts.map((attempt) =>
+		attempt.attempt_id === previous_attempt_id &&
+		attempt.mailbox_user_id === actor_user_id &&
+		attempt.outcome.status === "failed"
+			? {
+					...attempt,
+					attempt_id,
+					approved_revision: attempt.approved_revision + 1,
+					outcome: { status: "pending" },
+				}
+			: attempt,
+	);
+}
+
 export function changePendingDraft(
 	tx: Transaction<DB>,
 	draft: { id: string; revision: number; status: string },
