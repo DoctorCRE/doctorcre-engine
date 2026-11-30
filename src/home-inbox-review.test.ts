@@ -2327,3 +2327,58 @@ test("Mail priorities caps inbound groups at 25 and skips snoozed cards and part
 	assert.equal(status, 200);
 	await priorities(2, false);
 });
+
+test("Home shows the fixed time for a waiting reply and returns it to review after Cancel", async () => {
+	const user = { user: "scheduled-example" };
+	const owner = id(73);
+	const activity = id(74);
+	const draft = id(75);
+	await db.query(`begin; set local engine.job = 'old_system';
+		insert into party (id, kind, name) values ('${owner}', 'person', 'Example Scheduler');
+		insert into app_user (id, slug) values ('${owner}', '${user.user}');
+		insert into activity (id, kind, happened_at) values ('${activity}', 'email', now());
+		insert into email (activity_id, message_id, conversation_id, sender, subject, body)
+			values ('${activity}', '<schedule@example.test>', 'Schedule fixture', 'sender@example.test', 'Plan', 'Please send the plan.');
+		insert into email_mailbox values ('${activity}', '${owner}');
+		insert into activity_about (activity_id, deal_id) values ('${activity}', '${deal}');
+		insert into reply_draft (id, email_activity_id, owner_user_id, proposed_by_job, subject, body, evidence)
+			values ('${draft}', '${activity}', '${owner}', 'old_system', 'Plan', 'Here it is.', 'Please send the plan.');
+		commit;`);
+	const scheduled_for = "2099-07-06T13:00:00.000Z";
+	const path = `reply-drafts/${draft}`;
+	const send = await save(user, `${path}/submission`, {
+		idempotency_key: randomUUID(),
+		version: 1,
+		delivery_contract: "managed",
+		document_ids: [],
+		subject: "Plan",
+		body: "Here it is.",
+		to: "sender@example.test",
+		cc: "copy@example.test",
+		scheduled_for,
+	});
+	assert.equal(send[0], 200);
+	const waiting = (await dashboard(user.user)).waiting.find(
+		(card) => card.reply_draft_id === draft,
+	);
+	assert.partialDeepStrictEqual(waiting, {
+		scheduled_for,
+		primary_action: "Review reply",
+		title: "Reply to sender@example.test about Example Dental is scheduled",
+		waiting_reason: "Scheduled to send",
+		send_outcome: { outcome: "pending" },
+	});
+	const cancel = await save(user, `${path}/cancel`, {
+		idempotency_key: randomUUID(),
+		version: 2,
+	});
+	assert.equal(cancel[0], 200);
+	const cards = await dashboard(user.user);
+	assert.ok(!cards.waiting.some((card) => card.reply_draft_id === draft));
+	const pending = cards.reminders.find((card) => card.reply_draft_id === draft);
+	assert.partialDeepStrictEqual(pending, {
+		source_version: "3",
+		primary_action: "Review reply",
+	});
+	assert.ok(!Object.hasOwn(pending ?? {}, "scheduled_for"));
+});

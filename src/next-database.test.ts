@@ -2697,6 +2697,7 @@ const CHANGEABLE: Record<string, string[]> = {
 	reply_draft_release: [
 		"attempt_id",
 		"binding_id",
+		"cancelled_at",
 		"claim_expires_at",
 		"claim_token",
 		"dispatched_at",
@@ -2704,6 +2705,7 @@ const CHANGEABLE: Record<string, string[]> = {
 		"failed_at",
 		"failure_reason",
 		"outcome",
+		"ready_at",
 		"review_required_at",
 	],
 	commission: ["closing_share", "expected", "gross"],
@@ -2905,6 +2907,7 @@ const DEFAULTED: Record<string, string[]> = {
 	updates_filing_check: ["checked_at"],
 	reply_draft_release: [
 		"binding_id",
+		"cancelled_at",
 		"claim_expires_at",
 		"claim_token",
 		"confirmed_at",
@@ -2916,7 +2919,6 @@ const DEFAULTED: Record<string, string[]> = {
 		"failure_reason",
 		"home_draft_id",
 		"outcome",
-		"ready_at",
 		"review_required_at",
 		"sent_at",
 		"sent_item_id",
