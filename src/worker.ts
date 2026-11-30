@@ -108,6 +108,7 @@ import { search } from "./search/routes.ts";
 import { requireSession } from "./session.ts";
 import { type SignInFixtureEnv, signInFixtures } from "./sign-in-fixtures.ts";
 import { updateReads, updates } from "./updates.ts";
+import { vendorEmailThread } from "./vendors/email-thread.ts";
 import { vendorMeetings } from "./vendors/meeting-routes.ts";
 import { vendorRelationships } from "./vendors/relationships.ts";
 import { vendorSummary } from "./vendors/summary.ts";
@@ -174,6 +175,7 @@ const engine = new Hono<WorkerEnv>()
 	.route("/", updates)
 	.route("/", changes)
 	.route("/", preferences)
+	.route("/", vendorEmailThread)
 	.route("/", vendorMeetings)
 	.route("/", vendorSummary)
 	.route("/", vendorRelationships);
