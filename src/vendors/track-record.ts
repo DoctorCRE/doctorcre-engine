@@ -99,7 +99,7 @@ left join ${associations} e on e.party_id = v.party_id)`;
 // A deal_party role `r` puts its party on the deal as a vendor, in a category or none.
 export const isVendorRole = sql<boolean>`'vendor' in (r.slug, r.category_of)`;
 
-const nextVendorActivity = sql`(a.from_party_id = p.id or exists (
+export const nextVendorActivity = sql`(a.from_party_id = p.id or exists (
 	select from activity_about aa where aa.activity_id = a.id and aa.party_id = p.id))`;
 
 // Join laterally beside vendor party `p` and `vendor_track_record vtr`.

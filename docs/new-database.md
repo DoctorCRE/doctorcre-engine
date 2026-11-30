@@ -2075,6 +2075,14 @@ The [Vendors](screens/vendors.md) redesign the owner approved on 2026-11-25 uses
 
 Each summary count also answers `markets` as `[{ id, name, count }]` in name order, with one entry per covered market and one count per vendor in it. `elsewhere` counts vendors with a current territory and no covered markets, including typed territories without pieces. `no_territory` counts vendors without a current territory. The reads include memberships with no end date or one on or after today in Central time. Matching typed territories to markets requires the owner's approval of the reviewed file.
 
+### Vendor email thread
+
+`GET /api/engine/vendors/{id}/emails/{email}` opens the thread for a filed email, even when the email is older than the vendor card's recent entries. Use the vendor's party UUID and the email's activity UUID. The email must come from that vendor or be filed to that vendor in `activity_about`.
+
+The route requires a signed-in partner and accepts no query parameters. Invalid UUIDs, missing or merged vendors, parties without the vendor role, and activities without an email filed to the vendor return `404 not_found`.
+
+The response is `{ thread }`, with the same message fields and mailbox rules as the deal email read. When the source email is outside the partner's mailbox, the response is `200` with `{ thread: [] }`. Otherwise, the thread shows only the partner's mailbox copies.
+
 ## Doc conversations and turns
 
 The [Doc screen](screens/doc.md) calls `/api/engine/doc/*` on the app's origin through the current [partner session door](sign-in.md#serve-pages-and-partner-calls-through-the-app). Each call from the app resolves the signed-in partner. The app's POSTs require the partner write proofs. Doc responses use `Cache-Control: no-store`. Only the app route serves partner chat and confirmation calls. The engine owns the tables in `next`, and Doc starts with empty history. Apply [the Doc storage migration](../schema/add-doc-conversations.sql) to an existing `next` before enabling these routes.

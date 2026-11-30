@@ -74,6 +74,7 @@ Vendors opens on a tile for each vendor category.
 
 - [ ] **Edit** and **Link to someone** work as before.
 - [ ] Then the next step, Contacts & offices, Conversations, Relationships, Partnership (deals worked and referred, offers, seeking) and Where.
+- [ ] Conversations can open a filed email by activity ID, including an email older than the recent entries on the card. The thread shows messages from the signed-in partner's mailbox. [Vendor email read](../new-database.md#vendor-email-thread)
 - [ ] The step editor offers Every week, Every 2 weeks, Every month, Every quarter and Every year for an ordinary dated step. The exact step read returns the saved cadence, due date and change ID. Completion keeps the wording, owner and record on the next occurrence and records its date in Activity.
 - [ ] Open a named loan program for approved terms, sources, and distinct deals chosen and closed. A program without research says “No sourced terms yet.” **Propose term edit** opens [Knowledge](knowledge.md).
 - [ ] **Relationships** starts with four counts: **Sent us**, **We sent them**, **Chosen**, and **Knows**.

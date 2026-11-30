@@ -169,6 +169,15 @@ test("the engine answers its own routes as the named partner", async () => {
 	assert.match(await refused.text(), /"value_not_in_declared_vocabulary"/);
 });
 
+test("the comparison door does not serve vendor email threads", async () => {
+	const { env } = oldSide();
+	const response = await ask(
+		"dell/engine/vendors/00000000-0000-4000-8000-000000000010/emails/00000000-0000-4000-8000-000000000020",
+		env,
+	);
+	assert.equal(response.status, 404);
+});
+
 test("a tool read reaches the old door as a fresh JSON-RPC call", async () => {
 	const { asked, env } = oldSide();
 	const args = { workspace: "made-up", limit: 25 };
