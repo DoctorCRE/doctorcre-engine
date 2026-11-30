@@ -1,4 +1,10 @@
-import { type Expression, type Kysely, sql, type Transaction } from "kysely";
+import {
+	type Expression,
+	type Kysely,
+	type RawBuilder,
+	sql,
+	type Transaction,
+} from "kysely";
 import { jsonArrayFrom, jsonObjectFrom } from "kysely/helpers/postgres";
 import {
 	BusinessRefusal,
@@ -578,10 +584,25 @@ const liveNextVendors = (db: Transaction<NextDB>) =>
 		.leftJoinLateral(nextVendorCategory.as("cat"), (join) => join.onTrue())
 		.where("pr.role", "=", "vendor");
 
+// Like vendorRevision, only role changes that move to the survivor count from a duplicate.
+const vendorListRevisions = sql<{ party_id: string; revision: string }>`(
+	select coalesce(m.survivor_id::text, c.record->>'party_id') as party_id,
+		max(c.id)::text as revision
+	from change c
+	join role r on r.slug = c.record->>'role'
+	left join merged_party m on m.id::text = c.record->>'party_id'
+		and c.new_value->>'party_id' = m.survivor_id::text
+	where c.table_name = 'party_role'
+		and (r.slug = 'vendor' or r.category_of = 'vendor')
+		and c.record = jsonb_build_object('party_id', c.record->>'party_id', 'role', r.slug)
+	group by 1
+)`;
+
 function nextVendorRows(
 	vendors: ReturnType<typeof liveNextVendors>,
 	ownerId: string | null,
 	contract: Contract | null | undefined,
+	revision: RawBuilder<string>,
 ) {
 	return vendors
 		.innerJoinLateral(nextTrackRecordFacts.as("vr"), (join) => join.onTrue())
@@ -589,7 +610,7 @@ function nextVendorRows(
 			"p.id",
 			"p.name",
 			"p.city",
-			vendorRevision(eb.ref("p.id")).as("revision"),
+			revision.as("revision"),
 			nextRef.as("ref"),
 			nextPartyKind.as("party_kind"),
 			sql<null>`null`.as("state"),
@@ -667,7 +688,14 @@ export async function readNextVendorList(
 		.select(sql<number>`count(*)::int`.as("total"))
 		.executeTakeFirstOrThrow();
 	const pageSize = whole ? Math.max(total, 1) : PAGE_SIZE;
-	const rows = await nextVendorRows(matching, ownerId, query.contract)
+	const rows = await nextVendorRows(
+		matching.leftJoin(vendorListRevisions.as("revision"), (join) =>
+			join.on(sql<boolean>`revision.party_id = p.id::text`),
+		),
+		ownerId,
+		query.contract,
+		sql<string>`coalesce(revision.revision, '0')`,
+	)
 		.$if(Boolean(query.contract), (qb) =>
 			qb.select([
 				nextVertical.as("vertical"),
@@ -741,7 +769,12 @@ export async function readNextVendor(
 	const source = requestedUuid ? "old_system" : "old_system_ref";
 	const value = requestedUuid?.toLowerCase() ?? id;
 	const ownerId = await nextViewerId(db, viewer);
-	const record = await nextVendorRows(liveNextVendors(db), ownerId, contract)
+	const record = await nextVendorRows(
+		liveNextVendors(db),
+		ownerId,
+		contract,
+		vendorRevision(sql.ref("p.id")),
+	)
 		// Kysely joins raw SQL to the other conditions as is, so its ors need their own parentheses.
 		.where(sql<boolean>`(p.id = ${requestedUuid}::uuid
 			or p.id = (select party_id from outside_id where source = ${source} and value = ${value})

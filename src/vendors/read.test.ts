@@ -1,9 +1,14 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { CompiledQuery, Kysely, PostgresDialect, sql } from "kysely";
 import pg from "pg";
 import { withSnapshot } from "../../scripts/test-database.ts";
+import { PAGE_SIZE } from "../clients/read.ts";
+import type { DB } from "../next-database.d.ts";
+import { isArguments } from "../save-door.ts";
 import { doorTest } from "../test-door.ts";
 import worker from "../worker.ts";
+import { readNextVendorList } from "./read.ts";
 
 const id = (n: number) =>
 	`00000000-0000-4000-8000-${String(n).padStart(12, "0")}`;
@@ -148,6 +153,206 @@ test("the vendor card reads eligible contacts, effective holds and only the view
 	} finally {
 		await door.cleanup();
 	}
+});
+
+test("the All vendors market list reads the drawer revisions in one audit pass", async (t) => {
+	const door = doorTest();
+	await door.setup();
+	t.after(() => door.cleanup());
+	const [
+		renamed,
+		edited,
+		survivor,
+		withoutHistory,
+		removedCategory,
+		mergeWithoutMove,
+		unedited,
+		duplicate,
+		duplicateWithoutMove,
+		joe,
+	] = [
+		id(1),
+		id(2),
+		id(3),
+		id(4),
+		id(5),
+		id(6),
+		id(7),
+		id(898),
+		id(899),
+		id(901),
+	] as const;
+	await door.db.query(`
+		select set_config('engine.user_id', '${joe}', true);
+		insert into party (id, kind, name) values ('${joe}', 'person', 'Example Partner');
+		insert into app_user (id, slug) values ('${joe}', 'joe');
+		insert into role (slug, label) values ('vendor', 'Vendor'), ('contact', 'Contact');
+		insert into role (slug, label, category_of)
+			select 'category_' || n, 'Example category ' || n, 'vendor'
+			from generate_series(1, 21) n;
+		insert into party (id, kind, name)
+			select ('00000000-0000-4000-8000-' || lpad(n::text, 12, '0'))::uuid,
+				'person', 'Example Vendor ' || lpad(n::text, 3, '0')
+			from generate_series(1, 317) n;
+		insert into party_role (party_id, role)
+			select id, 'vendor' from party where id <> '${joe}';
+		insert into party (id, kind, name) values
+			('${duplicate}', 'person', 'Example Duplicate'),
+			('${duplicateWithoutMove}', 'person', 'Example Other Duplicate');
+		insert into party_role (party_id, role) values
+			('${removedCategory}', 'category_1'), ('${duplicate}', 'vendor'),
+			('${duplicate}', 'category_2'), ('${duplicateWithoutMove}', 'vendor');
+		delete from change where table_name = 'party_role'
+			and record = jsonb_build_object('party_id', '${withoutHistory}'::uuid, 'role', 'vendor');
+	`);
+	const getNext = async (path: string) => {
+		const response = await door.request(
+			{ user: "joe" },
+			`vendors${path}`,
+			{ method: "GET" },
+			{ DIRECTORY_READ_SCHEMA: "next" },
+		);
+		assert.equal(response.status, 200);
+		const body: unknown = await response.json();
+		assert.ok(isArguments(body));
+		return body;
+	};
+	const revisionOf = (row: unknown) => {
+		assert.ok(isArguments(row) && typeof row.revision === "string");
+		return row.revision;
+	};
+	const drawerRevision = async (partyId: string) =>
+		revisionOf(
+			(await getNext(`/${partyId}?contract=vendor-directory.v1`)).record,
+		);
+
+	const beforeRename = await drawerRevision(renamed);
+	const beforeEdit = await drawerRevision(edited);
+	const beforeDelete = await drawerRevision(removedCategory);
+	const beforeMerge = await drawerRevision(survivor);
+	const beforeMergeWithoutMove = await drawerRevision(mergeWithoutMove);
+	await door.db.query(`
+		select set_config('engine.user_id', '${joe}', true);
+		update party set name = 'Example Vendor Renamed' where id = '${renamed}';
+		update party_role set offers = 'Example services'
+			where party_id = '${edited}' and role = 'vendor';
+		delete from party_role where party_id = '${removedCategory}' and role = 'category_1';
+		select merge_party('${duplicate}', '${survivor}');
+		insert into party_role (party_id, role) values ('${survivor}', 'contact');
+		select merge_party('${duplicateWithoutMove}', '${mergeWithoutMove}');
+	`);
+
+	await t.test(
+		"the list matches the drawer through edits, merges and missing history",
+		async () => {
+			const afterEdit = await drawerRevision(edited);
+			const afterCategoryDelete = await drawerRevision(removedCategory);
+			const afterMerge = await drawerRevision(survivor);
+			assert.notEqual(afterEdit, beforeEdit);
+			assert.notEqual(afterCategoryDelete, beforeDelete);
+			assert.notEqual(afterMerge, beforeMerge);
+			assert.equal(await drawerRevision(duplicate), afterMerge);
+
+			const { rows, total } = await getNext(
+				"?markets=true&contract=vendor-directory.v1&sort=name",
+			);
+			assert.equal(total, 317);
+			assert.ok(Array.isArray(rows));
+			assert.equal(rows.length, total);
+			assert.partialDeepStrictEqual(rows[0], { id: edited, markets: [] });
+			for (const [partyId, revision] of [
+				[renamed, beforeRename],
+				[edited, afterEdit],
+				[removedCategory, afterCategoryDelete],
+				[survivor, afterMerge],
+				[mergeWithoutMove, beforeMergeWithoutMove],
+				[withoutHistory, "0"],
+				[unedited, await drawerRevision(unedited)],
+			] as const) {
+				assert.equal(await drawerRevision(partyId), revision, partyId);
+				assert.equal(
+					revisionOf(
+						rows.find((row) => isArguments(row) && row.id === partyId),
+					),
+					revision,
+					partyId,
+				);
+			}
+		},
+	);
+
+	await t.test(
+		"the protected audit scan runs once for 317 vendors and 22 vendor roles",
+		async () => {
+			const queries: { sql: string; parameters: readonly unknown[] }[] = [];
+			const pool = new pg.Pool({ connectionString: door.readerUrl });
+			const db = new Kysely<DB>({
+				dialect: new PostgresDialect({ pool }),
+				log: (event) => {
+					if (
+						event.level === "query" &&
+						event.query.sql.includes(' as "revision"')
+					)
+						queries.push(event.query);
+				},
+			});
+			try {
+				await db
+					.transaction()
+					.setAccessMode("read only")
+					.execute(async (tx) => {
+						await sql`set local role engine_reader`.execute(tx);
+						await sql`set local search_path = next_partner, next, pg_temp`.execute(
+							tx,
+						);
+						await sql`select set_config('engine.user_id', ${joe}, true)`.execute(
+							tx,
+						);
+						const listed = await readNextVendorList(
+							tx,
+							"joe",
+							{
+								dataset: "vendors",
+								contract: "vendor-directory.v1",
+								markets: true,
+								scope: "team",
+								q: null,
+								owner: "all",
+								territory: null,
+								sort: "name",
+								page: 1,
+								page_size: PAGE_SIZE,
+								category: null,
+								stage: null,
+								disposition: null,
+							},
+							{ observedAt: new Date(0), correlationId: "example" },
+						);
+						assert.equal(listed.rows.length, 317);
+						assert.equal(queries.length, 1);
+						const [query] = queries;
+						assert.ok(query);
+						const { rows } = await tx.executeQuery<{ "QUERY PLAN": string }>(
+							CompiledQuery.raw(
+								`explain (analyze, costs off, timing off, summary off) ${query.sql}`,
+								[...query.parameters],
+							),
+						);
+						const auditLoops = rows
+							.map(
+								(row) =>
+									row["QUERY PLAN"].match(
+										/\bon change c\w*\b.*\bloops=(\d+)\)/,
+									)?.[1],
+							)
+							.filter((loops) => loops !== undefined);
+						assert.deepEqual(auditLoops, ["1"]);
+					});
+			} finally {
+				await db.destroy();
+			}
+		},
+	);
 });
 
 // No server listens there, so a query that parses is refused as unavailable.
