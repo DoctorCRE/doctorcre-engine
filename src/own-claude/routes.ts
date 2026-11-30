@@ -44,6 +44,14 @@ import {
 import { proposeSave } from "./proposals.ts";
 import { callReadTool, readTools, toolResult } from "./reads.ts";
 import { readProposalReview } from "./review.ts";
+import { proposalError, saveStatus, statusTool } from "./status.ts";
+
+const proposalTools = [
+	{ tool: proposalTool, invoke: proposeSave },
+	{ tool: statusTool, invoke: saveStatus },
+];
+const proposalHandler = (name: unknown) =>
+	proposalTools.find(({ tool }) => tool.name === name);
 
 export type OwnClaudeEnv = PartnerSessionEnv & {
 	Bindings: ClaudeBindings & {
@@ -444,10 +452,9 @@ claudeResource.all(
 			.catch(() => undefined);
 		for (const message of Array.isArray(body) ? body : [body]) {
 			if (isJSONRPCRequest(message) && message.method === "tools/call") {
-				const scope =
-					message.params?.name === proposalTool.name
-						? "mcp:propose"
-						: "mcp:read";
+				const scope = proposalHandler(message.params?.name)
+					? "mcp:propose"
+					: "mcp:read";
 				if (!viewer.scopes.includes(scope))
 					return challenge(target, 403, scope);
 			} else if (!canRead && !canPropose) {
@@ -462,19 +469,20 @@ claudeResource.all(
 		server.setRequestHandler(ListToolsRequestSchema, () => ({
 			tools: [
 				...(canRead ? readTools : []),
-				...(canPropose ? [proposalTool] : []),
+				...(canPropose ? proposalTools.map(({ tool }) => tool) : []),
 			],
 		}));
 		let lostGrant: 401 | 403 | undefined;
 		server.setRequestHandler(CallToolRequestSchema, async ({ params }) => {
-			if (params.name !== proposalTool.name)
+			const handler = proposalHandler(params.name);
+			if (!handler)
 				return callReadTool(params.name, params.arguments, {
 					origin: target.issuer,
 					connectionString: c.env.DATABASE?.connectionString,
 					partner: viewer,
 				});
 			try {
-				const outcome = await proposeSave(
+				const outcome = await handler.invoke(
 					target,
 					c.get("claudeToken"),
 					{
@@ -483,12 +491,12 @@ claudeResource.all(
 					},
 					params.arguments,
 				);
-				if (outcome.result) return toolResult(outcome.result);
-				if ("challenge" in outcome) lostGrant = outcome.challenge;
+				if ("result" in outcome) return toolResult(outcome.result);
+				lostGrant = outcome.challenge;
 			} catch {
-				return toolResult({ status: "error", code: "unavailable" });
+				return toolResult(proposalError("unavailable"));
 			}
-			return toolResult({ status: "error", code: "unavailable" });
+			return toolResult(proposalError("unavailable"));
 		});
 		const transport = new WebStandardStreamableHTTPServerTransport({
 			enableJsonResponse: true,

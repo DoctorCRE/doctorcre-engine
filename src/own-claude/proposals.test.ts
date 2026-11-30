@@ -472,7 +472,7 @@ test("Own Claude saves exact proposals under the originating live grant", async 
 			const { result } = toolList.parse(await listed.json());
 			assert.deepEqual(
 				result.tools.map(({ name }) => name),
-				["propose_save"],
+				["propose_save", "save_status"],
 			);
 			assert.equal(
 				(await invoke(proposal(), proposeOnly.access)).status,

@@ -1,28 +1,26 @@
-import { type Selectable, sql, type Transaction } from "kysely";
+import { sql, type Transaction } from "kysely";
 import { criticalDateLabel } from "../deals/checklist.ts";
 import { criticalDatesOf } from "../deals/plan-read.ts";
 import { dealInvoicePayments } from "../invoices.ts";
-import {
-	nextPartnerRead,
-	nextTransaction,
-	setNextReadViewer,
-} from "../next-connection.ts";
+import { nextPartnerRead } from "../next-connection.ts";
 import type { DB } from "../next-database.d.ts";
 import { sortedHash } from "../save.ts";
 import { type EvidenceRef, parseProposal, stepProofs } from "./actions.ts";
-import { type Audience, digest } from "./grants.ts";
+import type { Audience } from "./grants.ts";
 import { claudeDeal, claudeDealSteps, dealLink } from "./reads.ts";
+import {
+	grantProposals,
+	pendingProjection,
+	projectProposal,
+	proposalError,
+	withProposalGrant,
+} from "./status.ts";
 
 type Input = Exclude<ReturnType<typeof parseProposal>, { code: string }>;
 type Evidence = EvidenceRef & { label: string; href: string };
-type ProposalRow = Pick<
-	Selectable<DB["claude_proposal"]>,
-	"id" | "status" | "expires_at" | "request_hash"
->;
 type EvidenceReview =
 	| { code: "not_found" | "stale" }
 	| { resolved: Evidence[]; stepEvidence: Evidence[] };
-const error = (code: string) => ({ status: "error", code });
 const label = (text: string, fallback: string) =>
 	Array.from(text.trim()).slice(0, 240).join("") || fallback;
 
@@ -141,19 +139,6 @@ async function reviewEvidence(
 	return { resolved, stepEvidence };
 }
 
-function projection(row: ProposalRow, origin: string) {
-	const proposal_id = row.id;
-	if (row.status !== "pending") return { status: row.status, proposal_id };
-	const deadline = new Date(row.expires_at);
-	if (deadline <= new Date()) return { status: "expired", proposal_id };
-	return {
-		status: "pending",
-		proposal_id,
-		review_url: `${origin}/claude/review/${row.id}`,
-		expires_at: deadline.toISOString(),
-	};
-}
-
 export function proposeSave(
 	target: Audience,
 	token: string,
@@ -163,44 +148,20 @@ export function proposeSave(
 	}: { reader: string | undefined; writer: string | undefined },
 	args: unknown,
 ) {
-	if (!writer) return Promise.resolve({ result: error("unavailable") });
-	return nextTransaction(writer, "save", async (tx) => {
-		const {
-			rows: [grant],
-		} = await sql<{
-			owner_user_id: string;
-			grant_id: string;
-			slug: string;
-			has_scope: boolean;
-		}>`select * from lock_claude_proposal_grant(${digest(token)}, ${target.issuer}, ${target.resource})`.execute(
-			tx,
-		);
-		if (!grant) return { challenge: 401 as const };
-		if (!grant.has_scope) return { challenge: 403 as const };
+	return withProposalGrant(target, token, writer, async (tx, grant) => {
 		const input = parseProposal(args);
-		if ("code" in input) return { result: error(input.code) };
+		if ("code" in input) return proposalError(input.code);
 		const { request_id, action, evidence } = input;
 		const hash = sortedHash({ action, evidence });
 
-		await setNextReadViewer(tx, grant.owner_user_id);
-		await sql`select set_config('engine.claude_grant_id', ${grant.grant_id}, true)`.execute(
-			tx,
-		);
-		const {
-			rows: [prior],
-		} = await sql<ProposalRow>`
-			select id, status, expires_at, request_hash from claude_proposal
-			where grant_id = ${grant.grant_id} and request_id = ${request_id}`.execute(
-			tx,
-		);
+		const prior = await grantProposals(tx, target, grant)
+			.where("p.request_id", "=", request_id)
+			.executeTakeFirst();
 		if (prior)
-			return {
-				result:
-					prior.request_hash === hash
-						? projection(prior, target.issuer)
-						: error("key_reuse"),
-			};
-		if (!reader) return { result: error("unavailable") };
+			return prior.request_hash === hash
+				? projectProposal(prior, target.issuer, reader, grant)
+				: proposalError("key_reuse");
+		if (!reader) return proposalError("unavailable");
 		const proof = await nextPartnerRead<EvidenceReview>(
 			reader,
 			grant.slug,
@@ -209,19 +170,23 @@ export function proposeSave(
 					? reviewEvidence(db, userId, target.issuer, input)
 					: { code: "not_found" },
 		);
-		if ("code" in proof) return { result: error(proof.code) };
+		if ("code" in proof) return proposalError(proof.code);
+
+		await sql`select set_config('engine.claude_grant_id', ${grant.grant_id}, true)`.execute(
+			tx,
+		);
 
 		const {
 			rows: [saved],
-		} = await sql<ProposalRow>`
+		} = await sql<{ id: string; expires_at: string }>`
 			insert into claude_proposal
 			 (owner_user_id, grant_id, issuer, resource, request_id, request_hash,
 			  deal_id, action, evidence, step_evidence)
 			 values (${grant.owner_user_id}, ${grant.grant_id}, ${target.issuer}, ${target.resource},
 				${request_id}, ${hash}, ${action.deal_id}, ${JSON.stringify(action)}::jsonb,
 				${JSON.stringify(proof.resolved)}::jsonb, ${JSON.stringify(proof.stepEvidence)}::jsonb)
-			 returning id, status, expires_at, request_hash`.execute(tx);
+			 returning id, expires_at`.execute(tx);
 		if (!saved) throw new Error("Proposal was not stored");
-		return { result: projection(saved, target.issuer) };
+		return pendingProjection(saved, target.issuer);
 	});
 }
