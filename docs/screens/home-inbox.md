@@ -7,7 +7,7 @@ A Home email suggestion can offer **Draft a reply with Doc** for the message tha
 ## Layout
 
 - [ ] A compact single-row utility bar shows **Home** and today's Central date on the left. On the right are **Cover Dell** or **Cover Joe**, **Ask Doc: Catch me up**, and **+ Add**. There is no greeting filler. Cover mode shows its banner and **Return to my Home**.
-- [ ] The top strip has three tiles: **Today's Schedule**, **Critical Dates · 14d**, and **Pipeline Pulse**. Schedule shows meetings and tours with quick context. Critical Dates shows upcoming dates with urgency badges. Pipeline Pulse counts active deals, deals needing attention, new leads and replies sent today.
+- [ ] The top strip has three tiles: **Today's Schedule**, **Critical Dates · 14d**, and **Pipeline Pulse**. Schedule shows meetings and tours with quick context. Critical Dates shows upcoming dates with urgency badges. Pipeline Pulse counts active deals, deals needing attention and new leads. **Sent today** shows unavailable (—) until the engine supplies a canonical sent-today count. Do not estimate it from conversation rows, which can omit confirmed sends or collapse multiple replies in one thread.
 - [ ] Below the strip, the left side holds **Action Queue**. Its **All**, **Replies**, **From Dell** or **From Joe**, and **Doc** filters narrow the queue. Selecting a reply, partner ask or Doc suggestion shows an inline preview and decision bar for the available actions.
 - [ ] The right side holds **Your Moves**, grouped into overdue, today and undated steps, and **Deals Needing Attention**. **In motion and waiting** sits below Action Queue in the left side. A step's checkbox completes it. A quiet deal or a deal missing a next step opens in the shared record side panel beside Home.
 - [ ] At 1280x640 and 1440x900, Home remains usable in light and dark themes. At 390x844 in light and dark themes, the strip and workspace stack into one scrolling column in their reading order. Touch text is 16px and touch targets are 44px.
@@ -61,7 +61,7 @@ What the assistant could not settle alone. The goal is zero.
 - [ ] **Deals Needing Attention** lists quiet deals and deals missing a next step by name, with the reason each appears. Each name opens the deal in the shared record side panel beside Home. See [Deal attention](../new-database.md#deal-attention).
 - [ ] "7 have no next step" counts the open deals whose list row says "No next step set" and opens that list on Missing next step. An undated step still counts as a step, and so does a client step the row shows.
 - [ ] On the Deals board, **Monday review** shows this week's progress, "31 of 47", and opens the review. When a deal closed or was lost or a prospect was dropped this week, it adds "includes 1 closed or lost and 2 dropped this week" so the total still holds.
-- [ ] Every number matches what the Deals board, Deals list and Monday review show at the same moment. See [Deals](deals.md).
+- [ ] The Pipeline Pulse deals needing attention count matches the **Deals Needing Attention** list: quiet deals or active deals missing a next step. Other Deals counts match the Deals board, Deals list and Monday review at the same moment. See [Deals](deals.md).
 
 <a id="coming-up"></a>
 
