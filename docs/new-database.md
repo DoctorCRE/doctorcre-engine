@@ -2316,6 +2316,14 @@ Doc's `find` tool with `kind: "all"` can find a person at a client company by na
 
 The response is `200 { result: { kind: "save_plan", lines } }`. Each line has its `line_id` and `status`. An `applied` line includes `idempotency_key` and `result: { kind, id, deal_id, href }`. The result's `id` names the new deal, the linked person, or the critical date. A `failed` line includes `error`. Later selected lines are `blocked`, and unchecked lines are `skipped`. Earlier saves and their receipts commit together with the plan result. Retrying the exact approval with the same key returns that result with `replayed: true`. A requirement email has its own review.
 
+Each applied line's `result` also includes the display values captured when the line was saved.
+
+- `new_deal` includes `fields` with the committed `name`, `owner`, and `phase`. It includes `kind` and `reason` when set.
+- `client_contact` includes `contact_label` from the resolved contact source.
+- `critical_date` includes `fields` with the committed `kind`, `due_on`, and `source`. It includes `note` when set.
+
+Confirmation, confirmation replay, and `GET /api/engine/doc/conversations/{id}` return these values from the receipt. Older receipts can omit `fields` and `contact_label`.
+
 An applied line that supports Undo also includes `undo: { idempotency_key }`. The partner sends that object to `POST /api/engine/doc/turns/{id}/confirmation/{line_id}/undo`. A successful response is `200 { result: { kind: "save_plan_undo", line_id, id, deal_id, href } }`. The same Undo replays with `replayed: true`. A competing change returns `409 version_conflict`. The conversation looks up the partner's Undo receipt and adds `undone: true` to each reverted line.
 
 ### Planned Doc changes

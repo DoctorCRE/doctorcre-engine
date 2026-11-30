@@ -2713,6 +2713,7 @@ test("Doc finds a company contact by name and ID, then links and undoes the exac
 		id: personId,
 		deal_id: target.ref.id,
 		href: target.href,
+		contact_label: name,
 	});
 	const linked = () =>
 		db.query(
@@ -2889,6 +2890,100 @@ test("Doc approves an edited selection in plan order, receipts each save and rep
 		).rowCount,
 		0,
 	);
+});
+
+test("Doc reads back committed display fields after editing a save plan", async () => {
+	const { proposal, client: company } = await exampleSavePlan();
+	const { path, conversation_id } = await answeredProposal(proposal);
+	const send = client();
+	const name = `Example Edited ${company.ref.id}`;
+	const approval = {
+		idempotency_key: randomUUID(),
+		edits: {
+			lines: [
+				{ line_id: "deal", edits: { name } },
+				{ line_id: "contact" },
+				{
+					line_id: "expiry",
+					edits: { kind: "due_diligence", due_on: "2027-02-23" },
+				},
+			],
+		},
+	};
+	const saved = await send(path, 200, approval);
+	const chat = await send(`/conversations/${conversation_id}`, 200);
+	assert.partialDeepStrictEqual(chat.turns[0]?.confirmation, {
+		kind: "save_plan",
+		lines: [
+			{
+				line_id: "deal",
+				status: "applied",
+				result: {
+					kind: "new_deal",
+					fields: { name, owner: "joe", phase: "research" },
+				},
+			},
+			{
+				line_id: "contact",
+				status: "applied",
+				result: {
+					kind: "client_contact",
+					contact_label: "Example Plan Contact",
+				},
+			},
+			{
+				line_id: "expiry",
+				status: "applied",
+				result: {
+					kind: "critical_date",
+					fields: {
+						kind: "due_diligence",
+						due_on: "2027-02-23",
+						source: "Example LOI",
+						note: "expiry",
+					},
+				},
+			},
+		],
+	});
+	assert.deepEqual(chat.turns[0]?.confirmation, saved.result);
+	assert.deepEqual(await send(path, 200, approval), {
+		...saved,
+		replayed: true,
+	});
+});
+
+test("Doc reloads an older save plan receipt without display fields", async () => {
+	const { proposal, person } = await exampleSavePlan();
+	const { id, conversation_id } = await answeredProposal(proposal);
+	const key = randomUUID();
+	const deal_id = randomUUID();
+	const result = {
+		kind: "save_plan",
+		lines: [
+			{
+				line_id: "contact",
+				status: "applied",
+				idempotency_key: randomUUID(),
+				result: {
+					kind: "client_contact",
+					id: person.ref.id,
+					deal_id,
+					href: `/deals?deal=${deal_id}`,
+				},
+			},
+		],
+	};
+	await db.query(
+		`with receipt as (
+			insert into save_receipt (idempotency_key, verb, request_hash, answer, knowledge_user_id)
+			values ($1, 'doc-confirmation', 'example', $2, $3) returning idempotency_key
+		)
+		update doc_turn set confirmation_key = receipt.idempotency_key from receipt where id = $4`,
+		[key, { result }, owner, id],
+	);
+	const chat = await client()(`/conversations/${conversation_id}`, 200);
+	assert.deepEqual(chat.turns[0]?.confirmation, result);
 });
 
 test("Doc keeps earlier receipts and stops after a save fails", async () => {

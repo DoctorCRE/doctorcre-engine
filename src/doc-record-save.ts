@@ -355,6 +355,7 @@ async function applyPlanLine(
 				id: deal_id,
 				deal_id,
 				href: dealHref(deal_id),
+				fields: { ...fields, ...(kind && { kind }), ...(reason && { reason }) },
 			},
 		};
 	}
@@ -364,7 +365,10 @@ async function applyPlanLine(
 			: line.target.ref.id;
 	if (!deal_id) throw new SaveRefusal(new Refusal(409, "target_changed"));
 	await lockTarget(tx, { kind: "deal", id: deal_id });
-	let id: string;
+	let result: { id: string } & (
+		| { kind: "client_contact"; contact_label: string }
+		| { kind: "critical_date"; fields: z.infer<typeof dateFields> }
+	);
 	let change: Awaited<ReturnType<typeof planRevision>>;
 	if (kind === "client_contact") {
 		const { kind: sourceKind, id: personId } = line.contact.ref;
@@ -392,23 +396,28 @@ async function applyPlanLine(
 			party_id: person.id,
 			role: kind,
 		});
-		id = party.party_id;
+		result = { kind, id: party.party_id, contact_label: line.contact.label };
 		change = await planRevision(tx, "deal_party", party);
 	} else {
+		const { note, ...fields } = line.fields;
 		const date = await addCriticalDate(tx, {
-			...line.fields,
-			note: line.fields.note ?? null,
+			...fields,
+			note: note ?? null,
 			deal_id,
 		});
-		id = date.critical_date_id;
-		change = await planRevision(tx, "critical_date", { id });
+		result = {
+			kind,
+			id: date.critical_date_id,
+			fields: { ...fields, ...(note && { note }) },
+		};
+		change = await planRevision(tx, "critical_date", { id: result.id });
 	}
 	if (!change) throw new Error("Doc save produced no change");
 	return {
-		result: { kind, id, deal_id, href: dealHref(deal_id) },
+		result: { ...result, deal_id, href: dealHref(deal_id) },
 		undo: {
 			kind,
-			id,
+			id: result.id,
 			deal_id,
 			change_id: change.id,
 			idempotency_key: crypto.randomUUID(),
