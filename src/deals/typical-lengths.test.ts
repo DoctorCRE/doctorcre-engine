@@ -596,7 +596,7 @@ test("workflow changes and incompatible plan dates cannot both commit across sna
 		);
 	const stamp = (client: pg.Client) =>
 		client.query(
-			"select changed_at::text, changed_by_user_id, changed_by_job from deal where id = $1",
+			"select extract(epoch from changed_at) as changed_at_epoch, changed_by_user_id, changed_by_job from deal where id = $1",
 			[deal],
 		);
 	for (const isolation of [
