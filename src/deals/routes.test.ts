@@ -1160,3 +1160,66 @@ test("only the next-schema team board adds the metric across the signed-in works
 		revision: 1,
 	});
 });
+
+test("signed-in Calendar List scopes cursors and rereads the exact typed source for Open beside", async (t) => {
+	const { db, request, save } = await dealsBoardFixture(t);
+	const sourceId = step;
+	await db.query(`begin;
+		set local engine.user_id = '${joeId}';
+		update next_step set due_on = '2099-06-01' where id = '${sourceId}';
+		insert into critical_date (id, deal_id, kind, due_on, source)
+		values ('${sourceId}', '${joeDeal}', 'other', '2099-06-01', 'Example contract');
+		update critical_date set status = 'open' where id = '${sourceId}';
+		commit;`);
+	const path = "calendar/list";
+	const caller = { user: "joe" };
+	const get = (query = "") => save(caller, path + query, {}, "GET");
+	assert.equal(
+		(await request(caller, path, { headers: { Cookie: "" } })).status,
+		401,
+	);
+	for (const query of [
+		"owner=wrong",
+		"group=time&group=deal",
+		"cursor=broken",
+		"limit=0",
+		"source=next_step:wrong",
+		"unexpected=1",
+	]) {
+		assert.equal((await get(`?${query}`))[0], 400, query);
+	}
+
+	const [status, first] = await get("?owner=joe&group=deal&limit=1");
+	assert.equal(status, 200);
+	assert.equal(first.schema_version, "calendar-list.v1");
+	assert.ok(typeof first.next_cursor === "string");
+	const cursor = first.next_cursor;
+	for (const query of ["owner=dell&group=deal", "owner=joe&group=time"]) {
+		assert.partialDeepStrictEqual(await get(`?${query}&cursor=${cursor}`), [
+			409,
+			{ error: "invalid_field_value", reason: "cursor_scope_changed" },
+		]);
+	}
+	const [freshStatus, fresh] = await get("?owner=joe&group=deal&limit=1");
+	assert.equal(freshStatus, 200);
+	assert.deepEqual(fresh.items, first.items);
+
+	for (const kind of ["next_step", "critical_date"]) {
+		const source = `${kind}:${sourceId}`;
+		const [exactStatus, exact] = await get(`?source=${source}`);
+		assert.equal(exactStatus, 200);
+		assert.deepEqual(exact.next_cursor, null);
+		assert.partialDeepStrictEqual(exact.items, [
+			{
+				id: sourceId,
+				source_kind: kind,
+				record_kind: "deal",
+				record_id: joeDeal,
+				beside: `deal:${joeDeal}`,
+				beside_source: source,
+			},
+		]);
+		assert.equal((await get(`?owner=dell&source=${source}`))[0], 404);
+		assert.equal((await get(`?cursor=${cursor}&source=${source}`))[0], 400);
+	}
+});

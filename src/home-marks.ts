@@ -1,9 +1,19 @@
 import { Hono } from "hono";
 import { sql, type Transaction } from "kysely";
 import pg from "pg";
-import { Refusal } from "./answer.ts";
+import { recordActivity } from "./activity/next-record.ts";
+import { Refusal, refuse } from "./answer.ts";
+import { isCalendarDate } from "./calendar-date.ts";
 import type { JsonObject } from "./database.d.ts";
 import { lockHomeReview } from "./home-inbox-review.ts";
+import {
+	type AskResolution,
+	askRecord,
+	isAskTarget,
+	lockPartnerAsk,
+	readPartnerAsks,
+	writeAskReadTime,
+} from "./home-inbox-reviews-updates.ts";
 import {
 	isKnowledgeReviewKind,
 	type KnowledgeReviewKind,
@@ -12,10 +22,12 @@ import {
 import type { DB } from "./next-database.d.ts";
 import { answerNextSave, type NextSaveEnv } from "./next-door.ts";
 import { ACTING_USER } from "./next-save.ts";
+import { createStep } from "./next-steps.ts";
 import {
 	fit,
 	fitting,
 	isInstant,
+	isStoredText,
 	isText,
 	isUuid,
 	optional,
@@ -357,6 +369,129 @@ async function saveMark(tx: Transaction<DB>, request: MarkRequest) {
 	};
 }
 
-export const homeMarks = new Hono<NextSaveEnv>().post("/home/marks", (c) =>
-	answerNextSave(c, "save-home-mark", parse, saveMark),
-);
+const askReadShape = { idempotency_key: isUuid };
+const askReplyShape = {
+	...askReadShape,
+	target: isAskTarget,
+	summary: isStoredText,
+};
+const askStepShape = {
+	...askReadShape,
+	target: isAskTarget,
+	what: isStoredText,
+	due_on: isCalendarDate,
+};
+
+function parseAskAction(
+	body: JsonObject,
+	action: "read" | "reply" | "make-step",
+	notice_id: string,
+) {
+	if (action === "read") {
+		const request = fit(body, askReadShape, ["idempotency_key"]);
+		return request instanceof Refusal
+			? request
+			: { ...request, action, notice_id };
+	}
+	if (action === "reply") {
+		const request = fit(body, askReplyShape, [
+			"idempotency_key",
+			"target",
+			"summary",
+		]);
+		return request instanceof Refusal
+			? request
+			: { ...request, action, notice_id };
+	}
+	const request = fit(body, askStepShape, [
+		"idempotency_key",
+		"target",
+		"what",
+		"due_on",
+	]);
+	return request instanceof Refusal
+		? request
+		: { ...request, action, notice_id };
+}
+
+type AskRequest = Exclude<ReturnType<typeof parseAskAction>, Refusal>;
+
+async function saveAskAction(tx: Transaction<DB>, request: AskRequest) {
+	const id = request.notice_id.toLowerCase();
+	const ask = await lockPartnerAsk(tx, id);
+	if (request.action === "read") return writeAskReadTime(tx, id);
+	if (
+		!ask.note_id ||
+		ask.target_kind !== request.target.kind ||
+		ask.target_id !== request.target.id.toLowerCase()
+	)
+		throw new SaveRefusal(new Refusal(404, "not_found"));
+	if (ask.resolved_at) {
+		const { user_id } = await tx
+			.selectNoFrom(ACTING_USER.as("user_id"))
+			.executeTakeFirstOrThrow();
+		const [card] = await readPartnerAsks(tx, user_id, { id });
+		if (!card) throw new Error("Locked partner ask could not be read");
+		const { first_read_at, resolution, destination } = card.partner_ask;
+		throw new SaveRefusal(
+			new Refusal(409, "already_decided", {
+				hint: "This ask has already been resolved.",
+				notice_id: id,
+				first_read_at,
+				resolution,
+				destination,
+			}),
+		);
+	}
+	const target = { kind: ask.target_kind, id: ask.target_id };
+	const record = askRecord(target);
+	let resolution: AskResolution;
+	if (request.action === "reply") {
+		const { activity_id } = await recordActivity(tx, {
+			kind: "note",
+			summary: request.summary,
+			idempotency_key: request.idempotency_key,
+			about: [record],
+			from_party_id: null,
+			reached: null,
+			email: null,
+		});
+		resolution = { kind: "reply", activity_id };
+	} else {
+		const { next_step_id, change_id } = await createStep(tx, {
+			...record,
+			what: request.what,
+			due_on: request.due_on,
+		});
+		if (change_id === null)
+			throw new Error("Step resolution has no recorded change");
+		resolution = { kind: "step", next_step_id, change_id };
+	}
+	return writeAskReadTime(tx, id, { resolution, target });
+}
+
+export const homeMarks = new Hono<NextSaveEnv>()
+	.post("/home/marks", async (c) => {
+		if (c.req.query("cover") !== undefined)
+			return refuse(c, new Refusal(403, "AUTHORIZATION_REFUSED"));
+		return answerNextSave(c, "save-home-mark", parse, saveMark);
+	})
+	.post("/home/partner-asks/:notice_id/:action", async (c) => {
+		if (c.req.query("cover") !== undefined)
+			return refuse(c, new Refusal(403, "AUTHORIZATION_REFUSED"));
+		const { notice_id, action } = c.req.param();
+		if (
+			!isUuid(notice_id) ||
+			(action !== "read" && action !== "reply" && action !== "make-step")
+		)
+			return refuse(c, new Refusal(404, "not_found"));
+		return answerNextSave(
+			c,
+			`partner-ask-${action}`,
+			(body) => parseAskAction(body, action, notice_id),
+			saveAskAction,
+			200,
+			undefined,
+			{ partnerReceipt: true },
+		);
+	});

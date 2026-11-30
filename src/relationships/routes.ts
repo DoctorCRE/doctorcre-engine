@@ -1,4 +1,5 @@
 import { Hono } from "hono";
+import { sql } from "kysely";
 import { BusinessRefusal, PARTNERS, refusalOf } from "../clients/read.ts";
 import { checkInWording } from "../home-steps.ts";
 import { nextPartnerRead } from "../next-connection.ts";
@@ -27,18 +28,55 @@ relationships.get("/relationships", async (c) => {
 			throw new BusinessRefusal({ error: "AUTHORIZATION_REFUSED" });
 		const fromNext = c.env.RELATIONSHIPS_READ_SCHEMA === "next";
 		const step = params.get("step");
+		const activity = params.get("activity");
+		const focus = step ?? activity;
 		if (
 			params.get("contract") !== CONTRACT ||
-			[...params].length !== (step === null ? 1 : 2) ||
-			(step !== null && (!fromNext || !isUuid(step)))
+			[...params].length !== (focus === null ? 1 : 2) ||
+			(focus !== null && (!fromNext || !isUuid(focus)))
 		)
 			throw new BusinessRefusal({ error: "QUERY_INVALID" });
 		if (fromNext) {
 			return await nextPartnerRead(
 				database.connectionString,
 				partner,
-				async (db) => {
+				async (db, userId) => {
 					const snapshot = await readNextNetwork(db);
+					const focusedActivity =
+						activity !== null && userId
+							? await db
+									.selectFrom("activity as a")
+									.innerJoin(
+										"activity_about as link",
+										"link.activity_id",
+										"a.id",
+									)
+									.leftJoin("party as author", (join) =>
+										join.on((eb) =>
+											eb(
+												"author.id",
+												"=",
+												eb.fn.coalesce(
+													"a.from_party_id",
+													"a.changed_by_user_id",
+												),
+											),
+										),
+									)
+									.select([
+										"a.id",
+										"a.kind",
+										"a.summary",
+										"a.happened_at as occurred_at",
+										"author.name as author_name",
+										"link.party_id",
+									])
+									.where("a.id", "=", activity)
+									.where("a.kind", "=", "note")
+									.where("link.party_id", "is not", null)
+									.orderBy("link.party_id")
+									.executeTakeFirst()
+							: undefined;
 					const focusedStep =
 						step === null
 							? undefined
@@ -48,7 +86,18 @@ relationships.get("/relationships", async (c) => {
 										"owner.id",
 										"s.owner_party_id",
 									)
-									.select(["s.id", "s.party_id", "s.what", "s.status"])
+									.select([
+										"s.id",
+										"s.party_id",
+										"s.what",
+										"s.status",
+										"s.due_on",
+										"s.repeat_cadence",
+										sql<number>`coalesce((select max(c.id) from change c where c.table_name = 'next_step'
+											and c.record = jsonb_build_object('id', s.id)), 0)::float8`.as(
+											"change_id",
+										),
+									])
 									.where("s.id", "=", step)
 									.where("owner.slug", "=", partner)
 									.where("s.party_id", "is not", null)
@@ -60,6 +109,9 @@ relationships.get("/relationships", async (c) => {
 					return c.json({
 						...projectNetwork(snapshot, new Date()),
 						can_request_introductions: false,
+						...(activity !== null && {
+							focused_activity: focusedActivity ?? null,
+						}),
 						...(step !== null && {
 							focused_step: focusedStep
 								? {

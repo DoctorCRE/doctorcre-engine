@@ -21,10 +21,62 @@ export function senderLabel(
 export function sourceInMailbox(
 	source: Expression<string | null>,
 	userId: string | Expression<string>,
-	{ requireMailbox = false } = {},
+	{
+		requireMailbox = false,
+	}: { requireMailbox?: boolean | Expression<boolean> } = {},
 ) {
 	return sql<boolean>`coalesce((select bool_or(user_id = ${userId}::uuid)
-		from email_mailbox where activity_id = ${source}), ${!requireMailbox})`;
+		from email_mailbox where activity_id = ${source}), not (${requireMailbox}))`;
+}
+
+export type SendOutcome = {
+	outcome: "pending" | "confirmed_sent" | "failed";
+	draft_id: string;
+	version: number;
+	attempt_id: string | null;
+	email_activity_id: string | null;
+	failure_reason: string | null;
+	retry_eligible: boolean;
+};
+
+const sendOutcome = (
+	draftId = sql.ref("release.draft_id"),
+	version = sql.ref("release.approved_revision"),
+) => sql<SendOutcome>`jsonb_build_object(
+	'outcome', coalesce(release.outcome, 'pending'),
+	'draft_id', ${draftId}, 'version', ${version},
+	'attempt_id', release.attempt_id, 'email_activity_id', release.email_activity_id,
+	'failure_reason', release.failure_reason,
+	'retry_eligible', coalesce(release.outcome = 'failed', false))`;
+
+export const draftSendOutcome = sql<SendOutcome | null>`case
+	when release.review_required_at is not null then null
+	when release.draft_id is not null
+		or r.status = 'sent'
+		or (r.status = 'failed' and r.failure_reason ~ '^unconfirmed_after_[0-9]+$')
+	then ${sendOutcome(sql.ref("r.id"), sql.ref("r.revision"))}
+end`;
+
+export async function readFiledSendOutcomes(
+	db: Transaction<DB>,
+	activityIds: string[],
+) {
+	if (!activityIds.length) return new Map<string, SendOutcome>();
+	const { rows } = await sql<{
+		activity_id: string;
+		send_outcome: SendOutcome;
+	}>`
+		select release.email_activity_id as activity_id, jsonb_agg(${sendOutcome()}) -> 0 as send_outcome
+		from reply_draft_release release
+		where release.mailbox_user_id = nullif(current_setting('engine.user_id', true), '')::uuid
+			and release.outcome = 'confirmed_sent'
+			and release.email_activity_id = any(${activityIds}::uuid[])
+		group by release.email_activity_id
+		having count(*) = 1
+	`.execute(db);
+	return new Map(
+		rows.map(({ activity_id, send_outcome }) => [activity_id, send_outcome]),
+	);
 }
 
 export function displayedEarlierEmailText(history: Expression<string | null>) {
@@ -104,7 +156,11 @@ function messageMatchKey(row: ThreadRow) {
 	]);
 }
 
-function groupThreadRows(rows: ThreadRow[], sourceId: string) {
+function groupThreadRows(
+	rows: ThreadRow[],
+	sourceId: string,
+	outcomes: Map<string, SendOutcome>,
+) {
 	const uniqueIdsByMatch = new Map<string, string | null>();
 	const matchedRows = rows.map((row) => {
 		const match = messageMatchKey(row);
@@ -118,7 +174,10 @@ function groupThreadRows(rows: ThreadRow[], sourceId: string) {
 		}
 		return { row, match };
 	});
-	const groups = new Map<string, { display: ThreadRow; order: number }>();
+	const groups = new Map<
+		string,
+		{ display: ThreadRow; order: number; split?: ThreadRow }
+	>();
 	let sourceKey: string | undefined;
 	for (const [order, { row, match }] of matchedRows.entries()) {
 		const id = row.message_id ?? (match ? uniqueIdsByMatch.get(match) : null);
@@ -130,16 +189,26 @@ function groupThreadRows(rows: ThreadRow[], sourceId: string) {
 		if (row.activity_id === sourceId) sourceKey = key;
 		const group = groups.get(key);
 		if (!group) {
-			groups.set(key, { display: row, order });
+			groups.set(key, {
+				display: row,
+				order,
+				...(row.authored !== null && { split: row }),
+			});
 			continue;
 		}
 
+		const filed = outcomes.has(row.activity_id);
+		const displayFiled = outcomes.has(group.display.activity_id);
 		const hasSplit = row.authored !== null;
 		const displayHasSplit = group.display.authored !== null;
+		if (hasSplit && (!group.split || row.activity_id < group.split.activity_id))
+			group.split = row;
 		if (
-			(hasSplit && !displayHasSplit) ||
-			(hasSplit === displayHasSplit &&
-				row.activity_id < group.display.activity_id)
+			filed !== displayFiled
+				? filed
+				: (hasSplit && !displayHasSplit) ||
+					(hasSplit === displayHasSplit &&
+						row.activity_id < group.display.activity_id)
 		) {
 			group.display = row;
 			group.order = order;
@@ -171,14 +240,23 @@ export async function readHomeEmailThread(
 		where source.activity_id = ${sourceId}::uuid
 		order by a.happened_at, a.id
 	`.execute(db);
-	const { groups, source } = groupThreadRows(rows, sourceId);
-	const thread = groups.map(({ display }) => ({
-		activity_id: display.activity_id,
-		sender_name: display.partner_name ?? display.sender_name,
-		happened_at: display.happened_at,
-		body: display.authored ?? display.body,
-		folded: display.folded,
-	}));
+	const outcomes = await readFiledSendOutcomes(
+		db,
+		rows.map((row) => row.activity_id),
+	);
+	const { groups, source } = groupThreadRows(rows, sourceId, outcomes);
+	const thread = groups.map(({ display, split }) => {
+		const send_outcome = outcomes.get(display.activity_id);
+		const text = display.authored === null && split ? split : display;
+		return {
+			activity_id: display.activity_id,
+			sender_name: display.partner_name ?? display.sender_name,
+			happened_at: display.happened_at,
+			body: text.authored ?? text.body,
+			folded: text.folded,
+			...(send_outcome && { send_outcome }),
+		};
+	});
 	const sourceActivity = source && {
 		id: source.activity_id,
 		kind: "email",

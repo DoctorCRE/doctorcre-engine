@@ -2,6 +2,9 @@ import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { after, before, mock, test } from "node:test";
 import { exportJWK, generateKeyPair, SignJWT } from "jose";
+import sendOutcomes from "../fixtures/home-mail-send-outcomes.json" with {
+	type: "json",
+};
 import { copyTest, readSchema } from "../test-copy.ts";
 import app from "../worker.ts";
 
@@ -9,7 +12,13 @@ const { db, setup, cleanup, connectionString } = copyTest();
 const writer = `activity_door_${randomUUID().replaceAll("-", "")}`;
 const id = (n: number) =>
 	`00000000-0000-4000-8000-${String(n).padStart(12, "0")}`;
-const [JOE, CASEY, DEAL, MISSING, DELL] = [id(1), id(2), id(3), id(4), id(5)];
+const [JOE, CASEY, DEAL, MISSING, DELL] = [
+	sendOutcomes.capture.mailbox_user_id,
+	id(2),
+	id(3),
+	id(4),
+	id(1101),
+];
 const ORIGIN = "https://engine.example.test";
 const TEAM = "https://example.cloudflareaccess.com";
 const access = await generateKeyPair("RS256", { extractable: true });
@@ -38,10 +47,15 @@ after(async () => {
 });
 
 type Answer = { status: number; body: Record<string, unknown> };
-async function ask(path: string, body: object | undefined, headers: object) {
+async function ask(
+	path: string,
+	body: object | undefined,
+	headers: object,
+	user = "joe",
+) {
 	const url = new URL(connectionString);
 	url.username = writer;
-	const session = { actor: { slug: "joe", display: "Joe" }, csrf_token: "x" };
+	const session = { actor: { slug: user, display: user }, csrf_token: "x" };
 	const response = await app.request(
 		`${ORIGIN}${path}`,
 		{
@@ -75,13 +89,19 @@ async function jobRequest(path: string, body: object | undefined, job: object) {
 }
 const viaJob = (body: object, job: object = MAIL_CAPTURE, path = "") =>
 	jobRequest(`activities${path}`, body, job);
-const viaApp = (body: object) =>
-	ask("/api/engine/activities", body, {
-		Cookie: "__Host-dealroom_session=made-up",
-		Origin: ORIGIN,
-		"Sec-Fetch-Site": "same-origin",
-		"x-carr-csrf": "x",
-	});
+const appRequest = (path: string, body?: object, user?: string) =>
+	ask(
+		`/api/engine/${path}`,
+		body,
+		{
+			Cookie: "__Host-dealroom_session=made-up",
+			Origin: ORIGIN,
+			"Sec-Fetch-Site": "same-origin",
+			"x-carr-csrf": "x",
+		},
+		user,
+	);
+const viaApp = (body: object) => appRequest("activities", body);
 async function refused(
 	asked: Promise<Answer>,
 	status: number,
@@ -1457,6 +1477,463 @@ test("a job names itself and a partner the engine knows", async () => {
 
 const otherMailbox = { ...MAIL_CAPTURE, "Engine-For-User": "dell" };
 
+const { sent_item_id, binding_id, sent_at } = sendOutcomes.capture;
+const exactSent = { sent_item_id, binding_id, sent_at };
+const replyText = { subject: "Re: Example", body: "Example reply" };
+const replyTo = "casey@example.com";
+const replyCc = "dell@example.test";
+
+function sentMail(messageId: string, capture: object = {}) {
+	return mail(messageId, {
+		sender: "joe@example.com",
+		recipients: [
+			{ address: replyTo, kind: "to" },
+			{ address: replyCc, kind: "cc" },
+		],
+		...replyText,
+		...capture,
+	});
+}
+
+async function fencedReply(
+	name: string,
+	attempt: (typeof sendOutcomes.attempts)["confirmed"],
+	to = replyTo,
+	sourceAbout = {},
+) {
+	const source = await viaJob(
+		mail(`${name}-source`, { conversation_id: `${name}-thread` }, sourceAbout),
+	);
+	assert.equal(source.status, 201, JSON.stringify(source.body));
+	const draft = await jobRequest(
+		"reply-drafts",
+		{
+			idempotency_key: randomUUID(),
+			activity_id: source.body.activity_id,
+			evidence: "Asked for a reply",
+			...replyText,
+		},
+		MAIL_CAPTURE,
+	);
+	assert.equal(draft.status, 201, JSON.stringify(draft.body));
+	assert.equal(typeof draft.body.draft_id, "string");
+	const path = `reply-drafts/${draft.body.draft_id}`;
+	const approved = await appRequest(`${path}/submission`, {
+		idempotency_key: randomUUID(),
+		version: 1,
+		to,
+		cc: replyCc,
+		document_ids: [],
+		delivery_contract: "managed",
+		...replyText,
+	});
+	const version = attempt.approved_revision;
+	assert.equal(approved.status, 200, JSON.stringify(approved.body));
+	assert.equal(approved.body.version, version);
+	const releaseJob = (action: string, fields = {}) =>
+		jobRequest(
+			`${path}/${action}`,
+			{ idempotency_key: randomUUID(), version, ...fields },
+			MAIL_CAPTURE,
+		);
+	const lease = await releaseJob("claim");
+	assert.equal(lease.status, 200, JSON.stringify(lease.body));
+	const { attempt_id } = attempt;
+	const dispatch = await releaseJob("dispatch", {
+		claim_token: lease.body.claim_token,
+		manifest_sha256: approved.body.manifest_sha256,
+		attempt_id,
+	});
+	assert.equal(dispatch.status, 200, JSON.stringify(dispatch.body));
+	assert.equal(dispatch.body.granted, true);
+	return {
+		async bind(bindingId: string) {
+			const bound = await releaseJob("binding", {
+				attempt_id,
+				binding_id: bindingId,
+			});
+			assert.equal(bound.status, 200, JSON.stringify(bound.body));
+		},
+		async detail() {
+			const detail = await appRequest(path);
+			assert.equal(detail.status, 200, JSON.stringify(detail.body));
+			return detail.body;
+		},
+		async release() {
+			const { release } = await this.detail();
+			assert.partialDeepStrictEqual(release, { attempt_id });
+			return release;
+		},
+	};
+}
+
+const pendingSent = {
+	outcome: "pending",
+	sent_item_id: null,
+	sent_at: null,
+	confirmed_at: null,
+	email_activity_id: null,
+};
+
+for (const bindingFirst of [true, false]) {
+	test(`Sent capture ${bindingFirst ? "after" : "before"} binding confirms a managed lead reply without a filing target`, async () => {
+		const lead = randomUUID();
+		await db.query(`begin; set local engine.job = 'old_system';
+		insert into party (id, kind, name, how_found) values ('${lead}', 'person', 'Example Lead', 'inbound');
+		insert into party_role (party_id, role, stage, owner_user_id) values ('${lead}', 'lead', 'new', '${JOE}'); commit`);
+		const to = "unmatched@example.test";
+		const name = bindingFirst ? "unfiled-bound-first" : "unfiled-capture-first";
+		const reply = await fencedReply(
+			name,
+			{ ...sendOutcomes.attempts.confirmed, attempt_id: randomUUID() },
+			to,
+			{ about: [{ party_id: lead }] },
+		);
+		const capture = {
+			...exactSent,
+			binding_id: `${name}-binding`,
+			sent_item_id: `${name}-item`,
+		};
+		if (bindingFirst) await reply.bind(capture.binding_id);
+		const request = sentMail(name, {
+			conversation_id: `${name}-thread`,
+			recipients: [{ address: to, kind: "to" }],
+		});
+		await refused(viaJob(request), 422, "about_nothing");
+		await refused(
+			viaJob(
+				{ ...request, email: { ...request.email, sent_capture: capture } },
+				otherMailbox,
+			),
+			422,
+			"about_nothing",
+		);
+		assert.partialDeepStrictEqual(await reply.release(), pendingSent);
+
+		const exact = {
+			...request,
+			email: { ...request.email, sent_capture: capture },
+		};
+		await refused(
+			viaJob(
+				sentMail(`${name}-unrelated`, {
+					recipients: [{ address: "unrelated@example.test", kind: "to" }],
+					sent_capture: {
+						...capture,
+						binding_id: `${name}-unrelated-binding`,
+						sent_item_id: `${name}-unrelated-item`,
+					},
+				}),
+			),
+			422,
+			"about_nothing",
+		);
+		const observed = await viaJob(exact);
+		assert.equal(observed.status, 201, JSON.stringify(observed.body));
+		assert.partialDeepStrictEqual(observed.body, {
+			activity_id: null,
+			about: [],
+		});
+		if (!bindingFirst) {
+			assert.partialDeepStrictEqual(await reply.release(), pendingSent);
+			await reply.bind(capture.binding_id);
+		}
+		assert.partialDeepStrictEqual(await reply.release(), {
+			outcome: "confirmed_sent",
+			sent_item_id: capture.sent_item_id,
+			email_activity_id: null,
+		});
+		assert.deepEqual((await viaJob(exact)).body, {
+			...observed.body,
+			replayed: true,
+		});
+
+		const filed = await viaJob({
+			...exact,
+			idempotency_key: randomUUID(),
+			about: [{ party_id: lead }],
+		});
+		assert.equal(filed.status, 201, JSON.stringify(filed.body));
+		assert.equal(typeof filed.body.activity_id, "string");
+		assert.partialDeepStrictEqual(await reply.release(), {
+			outcome: "confirmed_sent",
+			sent_item_id: capture.sent_item_id,
+			email_activity_id: filed.body.activity_id,
+		});
+	});
+}
+
+test("draft detail keeps a grouped stored split when the exact Sent copy is unsplit", async () => {
+	const name = "sent-split";
+	const reply = await fencedReply(name, {
+		...sendOutcomes.attempts.confirmed,
+		attempt_id: randomUUID(),
+	});
+	const capture = {
+		...exactSent,
+		binding_id: "sent-split-binding",
+		sent_item_id: "sent-split-item",
+	};
+	await reply.bind(capture.binding_id);
+	const splitCopy = randomUUID();
+	const authored = "The example reply.";
+	const folded = "Earlier quoted mail.";
+	const body = `${authored}\n\n${folded}`;
+	await db.query("begin");
+	try {
+		await db.query("set local engine.job = 'old_system'");
+		await db.query(
+			"insert into activity (id, kind, happened_at) values ($1, 'email', '2026-11-02T15:00:00Z')",
+			[splitCopy],
+		);
+		await db.query(
+			`insert into email (activity_id, conversation_id, sender, subject, body, authored, history, imported)
+			values ($1, $2, 'joe@example.com', $3, $4, $5, $6, true)`,
+			[splitCopy, `${name}-thread`, replyText.subject, body, authored, folded],
+		);
+		await db.query(
+			"insert into activity_about (activity_id, party_id) values ($1, $2)",
+			[splitCopy, CASEY],
+		);
+		await db.query(
+			"insert into email_mailbox (activity_id, user_id) values ($1, $2)",
+			[splitCopy, JOE],
+		);
+		await db.query("commit");
+	} catch (error) {
+		await db.query("rollback");
+		throw error;
+	}
+	const request = sentMail(name, { conversation_id: `${name}-thread`, body });
+	const file = await viaJob(request);
+	assert.equal(file.status, 201, JSON.stringify(file.body));
+	const filedId = file.body.activity_id;
+	const before = (await reply.detail()).thread;
+	assert.ok(Array.isArray(before));
+	assert.partialDeepStrictEqual(
+		before.find((message) => message.activity_id === splitCopy),
+		{
+			body: authored,
+			folded,
+		},
+	);
+
+	const observed = await viaJob({
+		...request,
+		idempotency_key: randomUUID(),
+		email: { ...request.email, sent_capture: capture },
+	});
+	assert.equal(observed.status, 201, JSON.stringify(observed.body));
+	const after = (await reply.detail()).thread;
+	assert.ok(Array.isArray(after));
+	assert.equal(after.length, before.length);
+	assert.partialDeepStrictEqual(
+		after.find((message) => message.activity_id === filedId),
+		{
+			body: authored,
+			folded,
+			send_outcome: { outcome: "confirmed_sent", email_activity_id: filedId },
+		},
+	);
+});
+
+test("Sent capture on a bound reply joins the existing canonical email and replays once", async () => {
+	const reply = await fencedReply(
+		"binding-first",
+		sendOutcomes.attempts.confirmed,
+	);
+	await reply.bind(exactSent.binding_id);
+	const original = sentMail("sent-before-evidence");
+	const filed = await viaJob(original);
+	assert.equal(filed.status, 201, JSON.stringify(filed.body));
+	const { activity_id } = filed.body;
+	assert.equal(typeof activity_id, "string");
+	assert.partialDeepStrictEqual(await reply.release(), pendingSent);
+
+	const email = { ...original.email, sent_capture: exactSent };
+	await refused(viaJob({ ...original, email }), 409, "key_reuse");
+	const capture = { ...original, email, idempotency_key: randomUUID() };
+	const observed = await viaJob(capture);
+	assert.equal(observed.status, 201, JSON.stringify(observed.body));
+	assert.partialDeepStrictEqual(observed.body, { activity_id, existing: true });
+	const confirmed = await reply.release();
+	assert.partialDeepStrictEqual(confirmed, {
+		outcome: "confirmed_sent",
+		sent_item_id: exactSent.sent_item_id,
+		sent_at: null,
+		email_activity_id: activity_id,
+	});
+	assert.ok(
+		confirmed && typeof confirmed === "object" && "confirmed_at" in confirmed,
+	);
+	assert.ok(typeof confirmed.confirmed_at === "string");
+	assert.ok(Number.isFinite(Date.parse(confirmed.confirmed_at)));
+
+	assert.deepEqual((await viaJob(capture)).body, {
+		...observed.body,
+		replayed: true,
+	});
+	const duplicate = await viaJob({ ...capture, idempotency_key: randomUUID() });
+	assert.equal(duplicate.status, 201, JSON.stringify(duplicate.body));
+	assert.deepEqual(duplicate.body, observed.body);
+	assert.deepEqual(await reply.release(), confirmed);
+
+	const competing = await viaJob(
+		sentMail("competing-sent-item", {
+			sent_capture: {
+				...exactSent,
+				sent_item_id: `${exactSent.sent_item_id}-competing`,
+			},
+		}),
+	);
+	assert.equal(competing.status, 201, JSON.stringify(competing.body));
+	assert.partialDeepStrictEqual(await reply.release(), pendingSent);
+});
+
+test("Sent capture before binding recovers the new canonical email", async () => {
+	const reply = await fencedReply(
+		"capture-first",
+		sendOutcomes.attempts.pending,
+	);
+	const capture = {
+		sent_item_id: `${exactSent.sent_item_id}-early`,
+		binding_id: `${exactSent.binding_id}-early`,
+		sent_at: "2026-11-03T07:00:00+15:59",
+	};
+	const observed = await viaJob(
+		sentMail("sent-before-binding", { sent_capture: capture }),
+	);
+	assert.equal(observed.status, 201, JSON.stringify(observed.body));
+	assert.equal(observed.body.existing, false);
+	assert.equal(typeof observed.body.activity_id, "string");
+	assert.partialDeepStrictEqual(await reply.release(), pendingSent);
+
+	await reply.bind(capture.binding_id);
+	const confirmed = await reply.release();
+	assert.partialDeepStrictEqual(confirmed, {
+		outcome: "confirmed_sent",
+		sent_item_id: capture.sent_item_id,
+		sent_at: "2026-11-02T15:01:00+00:00",
+		email_activity_id: observed.body.activity_id,
+	});
+	assert.ok(
+		confirmed && typeof confirmed === "object" && "confirmed_at" in confirmed,
+	);
+	assert.ok(typeof confirmed.confirmed_at === "string");
+	assert.ok(Number.isFinite(Date.parse(confirmed.confirmed_at)));
+});
+
+test("Sent capture ignores same-content lookalikes and a foreign mailbox's binding", async () => {
+	const reply = await fencedReply("lookalike", sendOutcomes.attempts.failed);
+	const capture = {
+		...exactSent,
+		sent_item_id: `${exactSent.sent_item_id}-lookalike`,
+		binding_id: `${exactSent.binding_id}-lookalike`,
+	};
+	await reply.bind(capture.binding_id);
+	for (const [request, mailbox] of [
+		[
+			sentMail("lookalike-unbound", {
+				sent_capture: { ...capture, binding_id: null },
+			}),
+			MAIL_CAPTURE,
+		],
+		[sentMail("lookalike-no-capture"), MAIL_CAPTURE],
+		[sentMail("lookalike-foreign", { sent_capture: capture }), otherMailbox],
+	] as const) {
+		const observed = await viaJob(request, mailbox);
+		assert.equal(observed.status, 201, JSON.stringify(observed.body));
+		assert.partialDeepStrictEqual(await reply.release(), pendingSent);
+	}
+});
+
+test("Sent capture is refused outside a mailbox-stamped mail capture email", async () => {
+	const request = sentMail("wrong-sent-caller", { sent_capture: exactSent });
+	const invalid = ["email"];
+	await refused(viaApp(request), 400, "invalid_field_value", {
+		fields: invalid,
+	});
+	await refused(
+		viaJob(request, { ...MAIL_CAPTURE, "Engine-Job": "agent" }),
+		400,
+		"invalid_field_value",
+		{ fields: invalid },
+	);
+	await refused(
+		viaJob(request, { "Engine-Job": "mail_capture" }),
+		400,
+		"invalid_field_value",
+		{ fields: invalid },
+	);
+	await refused(viaJob({ ...request, ...note() }), 400, "invalid_field_value", {
+		fields: invalid,
+	});
+});
+
+test("Sent capture requires each exact wire field with its declared type", async () => {
+	for (const sent_capture of [
+		null,
+		[],
+		{ ...exactSent, sent_item_id: undefined },
+		{ ...exactSent, sent_item_id: null },
+		{ ...exactSent, sent_item_id: "" },
+		{ ...exactSent, sent_item_id: " padded" },
+		{ ...exactSent, sent_item_id: "item\0" },
+		{ ...exactSent, binding_id: undefined },
+		{ ...exactSent, binding_id: 42 },
+		{ ...exactSent, binding_id: " " },
+		{ ...exactSent, binding_id: "binding " },
+		{ ...exactSent, binding_id: "binding\0" },
+		{ ...exactSent, sent_at: undefined },
+		{ ...exactSent, sent_at: 42 },
+		{ ...exactSent, sent_at: "2026-11-02T15:00:00" },
+		{ ...exactSent, email_activity_id: sendOutcomes.capture.email_activity_id },
+	]) {
+		await refused(
+			viaJob(sentMail("invalid-sent-capture", { sent_capture })),
+			400,
+			"invalid_field_value",
+			{ fields: ["email"] },
+		);
+	}
+});
+
+for (const instant of [
+	"2026-11-02T15:00:00+16:00",
+	"2026-11-02T15:00:00-16:00",
+	"0000-01-01T00:00:00Z",
+	"2026-02-30T00:00:00Z",
+]) {
+	for (const field of ["sent_at", "happened_at"]) {
+		test(`mail capture rejects ${field} of ${instant} without saving`, async () => {
+			const label = `invalid-${field}-${instant}`;
+			const request = sentMail(label, {
+				sent_capture: {
+					...exactSent,
+					sent_item_id: label,
+					sent_at: field === "sent_at" ? instant : exactSent.sent_at,
+				},
+			});
+			await refused(
+				viaJob({
+					...request,
+					summary: label,
+					happened_at: field === "happened_at" ? instant : request.happened_at,
+				}),
+				400,
+				"invalid_field_value",
+				{ fields: [field === "sent_at" ? "email" : field] },
+			);
+			await assertRows(
+				0,
+				`select from activity where summary = $1
+				 union all select from reply_draft_sent_capture where sent_item_id = $1`,
+				label,
+			);
+		});
+	}
+}
+
 test("a calendar review saves one meeting per partner and replays each request", async () => {
 	const calendar_review_key = "0123456789abcdef";
 	const meeting = note({
@@ -1924,4 +2401,109 @@ test("filed mail pages by id without an age limit and only for its mailbox", asy
 		403,
 	);
 	assert.equal((await ask("/jobs/filed-emails", undefined, {})).status, 401);
+});
+
+test("partner asks require a confirmed mention on the exact shared record", async () => {
+	const lead = randomUUID();
+	const vendor = randomUUID();
+	await db.query(`begin;
+		select set_config('engine.job', 'old_system', true);
+		insert into role (slug, label) values ('vendor', 'Vendor') on conflict do nothing;
+		insert into app_user (id, slug) values ('${CASEY}', 'casey');
+		insert into party (id, kind, name, how_found) values
+			('${lead}', 'company', 'Example Lead', 'inbound'),
+			('${vendor}', 'company', 'Example Vendor', 'inbound');
+		insert into party_role (party_id, role, stage) values
+			('${lead}', 'lead', 'new'), ('${vendor}', 'vendor', null);
+		commit;`);
+	for (const { target, about } of [
+		{ target: { kind: "deal", id: DEAL }, about: [{ deal_id: DEAL }] },
+		{ target: { kind: "lead", id: lead }, about: [{ party_id: lead }] },
+		{ target: { kind: "vendor", id: vendor }, about: [{ party_id: vendor }] },
+	]) {
+		const pasted = await viaApp(
+			note({ about, target, summary: "@Dell please check" }),
+		);
+		assert.equal(pasted.status, 201);
+		assert.equal(pasted.body.partner_ask_id, undefined);
+		const input = note({
+			about,
+			target,
+			summary: "@Dell please check",
+			addressed_partner_id: DELL,
+		});
+		const { status, body } = await viaApp(input);
+		assert.equal(status, 201);
+		assert.equal(typeof body.partner_ask_id, "string");
+		assert.deepEqual(await viaApp(input), {
+			status,
+			body: { replayed: true, ...body },
+		});
+		const { rows } = await db.query(
+			`select a.id, a.note_id, a.target_kind, coalesce(a.deal_id, a.party_id) as target_id,
+				a.author_id, a.recipient_id, n.changed_by_user_id
+			from partner_ask a join activity n on n.id = a.note_id
+			where coalesce(a.deal_id, a.party_id) = $1`,
+			[target.id],
+		);
+		assert.deepEqual(rows, [
+			{
+				id: body.partner_ask_id,
+				note_id: body.activity_id,
+				target_kind: target.kind,
+				target_id: target.id,
+				author_id: JOE,
+				recipient_id: DELL,
+				changed_by_user_id: JOE,
+			},
+		]);
+		const saved = await db.query(
+			`select count(*)::int as count from activity_about b join activity a on a.id = b.activity_id
+			where coalesce(b.deal_id, b.party_id) = $1 and a.summary = $2`,
+			[target.id, "@Dell please check"],
+		);
+		assert.equal(saved.rows[0].count, 2);
+	}
+	const wrong = note({
+		summary: "Refused example",
+		target: { kind: "vendor", id: lead },
+		about: [{ party_id: lead }],
+		addressed_partner_id: DELL,
+	});
+	await refused(viaApp(wrong), 404, "not_found");
+	await refused(
+		appRequest(
+			"activities",
+			{ ...wrong, target: { kind: "lead", id: lead } },
+			"casey",
+		),
+		403,
+		"AUTHORIZATION_REFUSED",
+	);
+	await refused(
+		viaApp({ ...wrong, target: { kind: "deal", id: DEAL } }),
+		400,
+		"invalid_field_value",
+		{ fields: ["about"] },
+	);
+	await refused(
+		viaJob({ ...wrong, target: { kind: "lead", id: lead } }),
+		403,
+		"AUTHORIZATION_REFUSED",
+	);
+	await refused(
+		viaApp({
+			...wrong,
+			target: { kind: "lead", id: lead },
+			addressed_partner_id: JOE,
+		}),
+		400,
+		"invalid_field_value",
+		{ fields: ["addressed_partner_id"] },
+	);
+	assert.equal(
+		(await db.query("select from activity where summary = 'Refused example'"))
+			.rowCount,
+		0,
+	);
 });

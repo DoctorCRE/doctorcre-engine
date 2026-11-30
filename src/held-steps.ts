@@ -7,7 +7,7 @@ import { nextTransaction } from "./next-connection.ts";
 import type { DB } from "./next-database.d.ts";
 import type { NextSaveEnv } from "./next-door.ts";
 import { ACTING_USER, stampNextSave } from "./next-save.ts";
-import { automaticResolutions } from "./next-steps.ts";
+import { automaticResolutions, repeatUndoEligible } from "./next-steps.ts";
 import { type OldRecordNames, readOldRecordNames } from "./old-record-names.ts";
 import { SaveRefusal } from "./save.ts";
 
@@ -53,6 +53,7 @@ async function recentAutomaticResolutions(tx: Transaction<DB>) {
 				"d.name as deal_name",
 			])
 			.where("h.changed_at", ">=", sql<string>`now() - interval '7 days'`)
+			.where(repeatUndoEligible)
 			.where(({ not, exists, selectFrom }) =>
 				not(
 					exists(
@@ -62,7 +63,10 @@ async function recentAutomaticResolutions(tx: Transaction<DB>) {
 							.whereRef("open_step.owner_party_id", "=", "s.owner_party_id")
 							.where("open_step.status", "=", "open")
 							.where("open_step.item_title", "is", null)
-							.where("open_step.property_id", "is", null),
+							.where("open_step.property_id", "is", null)
+							.where(
+								sql<boolean>`open_step.repeat_predecessor_id is distinct from s.id`,
+							),
 					),
 				),
 			)

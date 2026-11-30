@@ -235,6 +235,7 @@ flowchart LR
 | [lead_stage_move](next.lead_stage_move.md) (`party_id`, `role`)                              | [party_role](next.party_role.md) (`party_id`, `role`)            |
 | [national_account](next.national_account.md) (`party_id`, `role`)                            | [party_role](next.party_role.md) (`party_id`, `role`)            |
 | [offer_claim](next.offer_claim.md) (`claim_type`)                                            | [claim_type](next.claim_type.md) (`slug`)                        |
+| [partner_ask](next.partner_ask.md) (`party_id`, `target_kind`)                               | [party_role](next.party_role.md) (`party_id`, `role`)            |
 | [party](next.party.md) (`how_found`)                                                         | [how_found](next.how_found.md) (`slug`)                          |
 | [party_link](next.party_link.md) (`changed_by_user_id`)                                      | [app_user](next.app_user.md) (`id`)                              |
 | [party_link](next.party_link.md) (`changed_for_user_id`)                                     | [app_user](next.app_user.md) (`id`)                              |
@@ -275,7 +276,7 @@ flowchart LR
 
 Numbers count foreign keys between the two areas.
 
-[Clients](viewpoint-clients.md) (5) · [Deals](viewpoint-deals.md) (6) · [Doc](viewpoint-doc.md) (2) · [Home and calendar](viewpoint-home-calendar.md) (1) · [Imported deals](viewpoint-imported-deals.md) (1) · [Knowledge](viewpoint-knowledge.md) (2) · [Leads](viewpoint-leads.md) (5) · [Offers](viewpoint-offers.md) (2) · [People](viewpoint-people.md) (6) · [Property](viewpoint-property.md) (1) · [Users and jobs](viewpoint-users-jobs.md) (26) · [Vendors and territories](viewpoint-vendors-territories.md) (2) · [Workflows](viewpoint-workflows.md) (1)
+[Clients](viewpoint-clients.md) (5) · [Deals](viewpoint-deals.md) (6) · [Doc](viewpoint-doc.md) (2) · [Home and calendar](viewpoint-home-calendar.md) (2) · [Imported deals](viewpoint-imported-deals.md) (1) · [Knowledge](viewpoint-knowledge.md) (2) · [Leads](viewpoint-leads.md) (5) · [Offers](viewpoint-offers.md) (2) · [People](viewpoint-people.md) (6) · [Property](viewpoint-property.md) (1) · [Users and jobs](viewpoint-users-jobs.md) (26) · [Vendors and territories](viewpoint-vendors-territories.md) (2) · [Workflows](viewpoint-workflows.md) (1)
 
 ## Tables
 

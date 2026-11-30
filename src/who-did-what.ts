@@ -180,7 +180,17 @@ function cursorTimestamp(micros: string) {
 	return sql`((timestamp 'epoch' + ${`${micros} microseconds`}::interval) at time zone 'UTC')`;
 }
 
-async function readNative(db: Transaction<DB>, cursor: Cursor | null) {
+const byPartner = (alias: "c" | "i", counterpart: string | undefined) =>
+	counterpart === undefined
+		? sql`true`
+		: sql`${sql.ref(`${alias}.changed_by_user_id`)} = ${counterpart}::uuid
+			and ${sql.ref(`${alias}.changed_by_job`)} is null`;
+
+async function readNative(
+	db: Transaction<DB>,
+	cursor: Cursor | null,
+	counterpart?: string,
+) {
 	const micros = microseconds("c.changed_at");
 	const before =
 		cursor === null
@@ -203,7 +213,7 @@ async function readNative(db: Transaction<DB>, cursor: Cursor | null) {
 		left join next_step s on c.table_name = 'next_step' and s.id = (c.record ->> 'id')::uuid
 		left join deal sd on sd.id = s.deal_id
 		left join party sp on sp.id = s.party_id
-		where ${before}
+		where ${before} and ${byPartner("c", counterpart)}
 			-- A copy's own history records copying, not anyone's work.
 			and c.changed_by_job is distinct from 'old_system'
 			and coalesce(d.id, sd.id, sp.id) is not null
@@ -215,7 +225,11 @@ async function readNative(db: Transaction<DB>, cursor: Cursor | null) {
 	return rows;
 }
 
-async function readImported(db: Transaction<DB>, cursor: Cursor | null) {
+async function readImported(
+	db: Transaction<DB>,
+	cursor: Cursor | null,
+	counterpart?: string,
+) {
 	const micros = microseconds("i.changed_at");
 	const before =
 		cursor === null
@@ -238,7 +252,7 @@ async function readImported(db: Transaction<DB>, cursor: Cursor | null) {
 		left join party p on d.id is null and about.deal_id is null
 			and p.id = coalesce((i.record ->> 'party_id')::uuid, case when i.table_name = 'party'
 				then (i.record ->> 'id')::uuid end, about.party_id)
-		where ${before}
+		where ${before} and ${byPartner("i", counterpart)}
 			-- The old system's own automations moved ownership in bulk; that history stays on the deal timeline.
 			and i.changed_by_job is distinct from 'old_system'
 			-- Old jobs also ran under a partner's sign-in, so their cause, not the sign-in, says who did it.
@@ -256,10 +270,17 @@ function isInt8(text: string) {
 	return BigInt.asIntN(64, value) === value;
 }
 
-function parseCursor(before: string | undefined): Cursor | Refusal | null {
+function parseCursor(
+	before: string | undefined,
+	partnerScope: boolean,
+): Cursor | Refusal | null {
 	if (before === undefined) return null;
-	const [micros = "", source, key = "", extra] = before.split("_");
+	const scoped = before.startsWith("partner_");
+	const [micros = "", source, key = "", extra] = (
+		scoped ? before.slice("partner_".length) : before
+	).split("_");
 	if (
+		scoped === partnerScope &&
 		extra === undefined &&
 		isInt8(micros) &&
 		((source === "change" && isInt8(key)) ||
@@ -269,9 +290,30 @@ function parseCursor(before: string | undefined): Cursor | Refusal | null {
 	return new Refusal(400, "invalid_field_value", { fields: ["before"] });
 }
 
-async function readChanges(db: Transaction<DB>, cursor: Cursor | null) {
-	const native = await readNative(db, cursor);
-	const imported = await readImported(db, cursor);
+async function readChanges(
+	db: Transaction<DB>,
+	cursor: Cursor | null,
+	viewer?: string,
+) {
+	const counterpart =
+		viewer === undefined
+			? undefined
+			: await db
+					.selectFrom("app_user as other")
+					.innerJoin(
+						"app_user as viewer",
+						"viewer.is_account_partner",
+						"other.is_account_partner",
+					)
+					.select("other.id")
+					.where("viewer.id", "=", viewer)
+					.where("other.is_account_partner", "=", true)
+					.where("other.id", "<>", viewer)
+					.executeTakeFirst();
+	if (viewer !== undefined && !counterpart)
+		return { changes: [], next_before: null };
+	const native = await readNative(db, cursor, counterpart?.id);
+	const imported = await readImported(db, cursor, counterpart?.id);
 	// A stable sort keeps engine rows first on ties and preserves each query's ID order.
 	const page = [...native, ...imported]
 		.sort((a, b) => Number(BigInt(b.micros) - BigInt(a.micros)))
@@ -289,16 +331,19 @@ async function readChanges(db: Transaction<DB>, cursor: Cursor | null) {
 		})),
 		next_before:
 			last && native.length + imported.length > PAGE
-				? `${last.micros}_${last.source}_${last.key}`
+				? `${counterpart ? "partner_" : ""}${last.micros}_${last.source}_${last.key}`
 				: null,
 	};
 }
 
 export const changes = new Hono<DatabaseEnv>().get("/updates/changes", (c) => {
-	const cursor = parseCursor(c.req.query("before"));
-	return answerNextRead(c, "read-changes", (db) =>
-		cursor instanceof Refusal
-			? Promise.resolve(cursor)
-			: readChanges(db, cursor),
-	);
+	const scope = c.req.query("scope");
+	return answerNextRead(c, "read-changes", async (db, viewer) => {
+		if (scope !== undefined && scope !== "partner")
+			return new Refusal(400, "invalid_field_value", { fields: ["scope"] });
+		const cursor = parseCursor(c.req.query("before"), scope === "partner");
+		return cursor instanceof Refusal
+			? cursor
+			: readChanges(db, cursor, scope === "partner" ? viewer : undefined);
+	});
 });

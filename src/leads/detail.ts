@@ -1,5 +1,6 @@
 import { type RawBuilder, sql, type Transaction } from "kysely";
 import { isCalendarDate } from "../calendar-date.ts";
+import { readFiledSendOutcomes } from "../home-email-thread.ts";
 import type { DB as NextDB } from "../next-database.d.ts";
 import {
 	nameOldRecords,
@@ -196,9 +197,7 @@ const nextDetail = (leadId: string) => ({
 		(select concat(number, ' x' || extension) from party_phone
 			where party_id = r.party_id and is_primary) as phone,
 		(select address from party_email where party_id = r.party_id and is_primary) as email,
-		(select a.summary from activity_about link join activity a on a.id = link.activity_id
-			where link.party_id = r.party_id and a.kind = 'note' and a.summary is not null
-			order by a.happened_at desc, a.id desc limit 1) as notes
+		null::text as notes
 	from party_role r where r.role = 'lead' and r.party_id = coalesce(
 		(select party_id from outside_id where source = 'old_system_lead' and value = ${leadId}),
 		${leadId}::uuid)`,
@@ -287,18 +286,57 @@ export async function readNextLeadDetail(
 	if ("error" in board) return board;
 	const lead = board.leads.find((l) => l.party_id === opened?.id);
 	if (!opened || !lead) return { ...board, detail: null };
-	const names = await readOldRecordNames(db, [opened.fields.notes]);
+	const note_entries = await db
+		.selectFrom("activity_about as link")
+		.innerJoin("activity as a", "a.id", "link.activity_id")
+		.leftJoin("party as author", (join) =>
+			join.on((eb) =>
+				eb(
+					"author.id",
+					"=",
+					eb.fn.coalesce("a.from_party_id", "a.changed_by_user_id"),
+				),
+			),
+		)
+		.select([
+			"a.id",
+			"a.summary",
+			"a.happened_at as occurred_at",
+			"author.name as author_name",
+		])
+		.where("link.party_id", "=", opened.id)
+		.where("a.kind", "=", "note")
+		.orderBy("a.happened_at", "desc")
+		.orderBy("a.id", "desc")
+		.execute();
+	const notes =
+		note_entries.find(({ summary }) => summary !== null)?.summary ?? null;
+	const names = await readOldRecordNames(db, [notes]);
+	const { correspondence, source_email } = opened.fields;
+	const sendOutcomes = await readFiledSendOutcomes(db, [
+		...correspondence
+			.filter(({ kind }) => kind === "email")
+			.map(({ id }) => id),
+		...(source_email ? [source_email.id] : []),
+	]);
+	const marked = (entry: Correspondence) => {
+		const send_outcome = sendOutcomes.get(entry.id);
+		return send_outcome ? { ...entry, send_outcome } : entry;
+	};
 	const detail = openLead(
 		{ ...lead, id: leadId },
 		{
 			...opened.fields,
-			notes: opened.fields.notes && nameOldRecords(opened.fields.notes, names),
+			correspondence: correspondence.map(marked),
+			source_email: source_email && marked(source_email),
+			notes: notes && nameOldRecords(notes, names),
 		},
 	);
 	return {
 		...board,
 		detail: {
 			...detail,
+			note_entries,
 			record_links: recordLinks(names),
 			plans: (detail.notes ?? "")
 				.replace(

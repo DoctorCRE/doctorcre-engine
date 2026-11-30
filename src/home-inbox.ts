@@ -8,6 +8,7 @@ import {
 	type Verb,
 } from "./answer.ts";
 import { isCalendarDate } from "./calendar-date.ts";
+import { draftSendOutcome, type SendOutcome } from "./home-email-thread.ts";
 import {
 	type HomeReviewLink,
 	readHomeMailPriorities,
@@ -18,6 +19,7 @@ import {
 	completionReviewCard,
 	readCompletionReviews,
 	readHomeUpdates,
+	readPartnerAsks,
 } from "./home-inbox-reviews-updates.ts";
 import { isKnowledgeReviewKind, readHomeKnowledge } from "./home-knowledge.ts";
 import {
@@ -36,6 +38,7 @@ import {
 	stepTargetFields,
 } from "./home-steps.ts";
 import type { DB } from "./next-database.d.ts";
+import { ordinarySharedStep, repeatUndoEligible } from "./next-steps.ts";
 import { type OldRecordNames, readOldRecordNames } from "./old-record-names.ts";
 import type { DatabaseEnv } from "./reader.ts";
 import { isUuid } from "./request-shape.ts";
@@ -54,6 +57,7 @@ interface Step extends HomeStep, HomeStepTarget {
 	snoozed_until: string | null;
 	waiting_reason: string | null;
 	step_version: string;
+	repeat_cadence: string | null;
 	undo_completion: boolean;
 	mark_version: string | null;
 	call_follow_up: boolean;
@@ -71,6 +75,7 @@ function stepRows(
 	userId: string,
 	dashboard: boolean,
 	today: typeof homeDay,
+	cover?: { stepId?: string },
 ) {
 	return sql<Step>`
 		-- One pass over step history; the protected view cannot use the record index per step.
@@ -80,7 +85,7 @@ function stepRows(
 		)
 		select s.id, s.what, s.item_title, s.source_ref, s.status, s.deal_id, s.party_id, s.property_id,
 			${stepTargetFields(db, today)},
-			s.due_on, s.created_at, setter.name as set_by,
+			s.due_on, s.repeat_cadence, s.created_at, setter.name as set_by,
 			coalesce(s.done_at, s.changed_at) as activity_at, s.done_at as completed_at,
 			case when s.hold_until > ${today}
 				then s.hold_until::timestamp at time zone 'America/Chicago' end as hold_until,
@@ -90,6 +95,7 @@ function stepRows(
 			coalesce(s.status = 'done' and step_change.changed_by_user_id = s.owner_party_id
 				and step_change.old_value @> '{"resolution":null}'
 				and step_change.new_value @> '{"resolution":"done"}'
+				and ${repeatUndoEligible}
 				and not exists (
 					select from proposal p where p.next_step_id = s.id and p.kind = 'next_step_done'
 						and p.status = 'accepted' and p.decided_at = s.done_at
@@ -106,6 +112,7 @@ function stepRows(
 		left join party contact on c.id is not null and contact.id = coalesce(s.call_contact_party_id, c.from_party_id)
 		left join proposal accepted on accepted.id = s.id and accepted.kind = 'next_step'
 			and accepted.status = 'accepted'
+			${cover ? sql`and accepted.activity_kind in ('call', 'meeting')` : sql``}
 		left join activity source on source.id = accepted.activity_id
 		left join (
 			select distinct on (step_id) step_id, changed_by_user_id from step_history
@@ -113,6 +120,7 @@ function stepRows(
 		) origin on origin.step_id = s.id::text
 		left join party setter on setter.id = origin.changed_by_user_id
 		left join home_mark m on m.user_id = ${userId}::uuid
+			and ${cover === undefined}
 			and m.item_id = s.id
 			and m.item_kind = case when s.call_activity_id is null then 'next_step' else 'call_follow_up' end
 		left join (
@@ -124,8 +132,10 @@ function stepRows(
 			from change where table_name = 'home_mark'
 				and record = jsonb_build_object('user_id', s.owner_party_id, 'item_id', s.id,
 					'item_kind', case when s.call_activity_id is null then 'next_step' else 'call_follow_up' end)
-		) mark_change on true
+		) mark_change on ${cover === undefined}
 		where s.owner_party_id = ${userId}::uuid
+			${cover ? sql`and ${ordinarySharedStep}` : sql``}
+			${cover?.stepId ? sql`and s.id = ${cover.stepId}` : sql``}
 			and m.disposition is distinct from 'dropped'
 			and (s.status = 'open' ${
 				dashboard
@@ -161,6 +171,7 @@ function copyKeys(step: Step, reviewed: boolean) {
 		step.source_ref,
 		step.what,
 		step.due_on,
+		step.repeat_cadence,
 		step.snoozed_until,
 		step.hold_until,
 		step.waiting_reason,
@@ -251,6 +262,7 @@ function stepCard(copies: Copies, names: OldRecordNames, tile: HomeTile) {
 		completed_at,
 		hold_until,
 		due_on: step.due_on,
+		...(step.repeat_cadence && { repeat_cadence: step.repeat_cadence }),
 		snoozed_until,
 		disposition,
 		section,
@@ -330,16 +342,19 @@ function homeCardTiming<Item extends HomeCardTiming>(
 	return { card, card_id, reason, days_late };
 }
 
-function dashboardCard<Item extends HomeCardTiming>(item: Item, today: string) {
+function dashboardCard<
+	Item extends HomeCardTiming & { primary_action?: string | null },
+>(item: Item, today: string) {
 	const { card, card_id, reason, days_late } = homeCardTiming(item, today);
+	const { primary_action, ...details } = card;
 	const returns_at =
 		[card.snoozed_until, card.hold_until]
 			.filter((at) => at !== null)
 			.sort()
 			.at(-1) ?? null;
 	return {
-		...card,
-		...(reason && { primary_action: null }),
+		...details,
+		primary_action: reason ? null : primary_action,
 		card_id,
 		waiting_reason: reason,
 		returns_at,
@@ -360,6 +375,180 @@ const homeViews: Partial<Record<string, { view: HomeView; verb: Verb }>> = {
 };
 
 const group = <Card>(items: Card[]) => ({ count: items.length, items });
+
+function coveredPartner(db: Transaction<DB>, actorId: string) {
+	return db
+		.selectFrom("app_user as u")
+		.innerJoin("party as p", "p.id", "u.id")
+		.select(["u.id as user_id", "p.name"])
+		.where("u.is_account_partner", "=", true)
+		.where("u.id", "!=", actorId)
+		.where((eb) =>
+			eb.exists(
+				eb
+					.selectFrom("app_user")
+					.select("id")
+					.where("id", "=", actorId)
+					.where("is_account_partner", "=", true),
+			),
+		)
+		.executeTakeFirst();
+}
+
+async function readCoveredCards(
+	db: Transaction<DB>,
+	ownerId: string,
+	now: string,
+	cover: { stepId?: string },
+) {
+	const day = homeDayAt(sql`${now}::timestamptz`);
+	const today = await readHomeDay(db, day);
+	const { rows } = await stepRows(db, ownerId, true, day, cover).execute(db);
+	const steps = rows.filter((step) => homeStepEligible(step, today));
+	const names = await readOldRecordNames(
+		db,
+		steps.map(({ what }) => what),
+	);
+	return groupCopies(steps, () => false).map((copies) => {
+		const [step] = copies;
+		return dashboardCard(
+			{
+				...stepCard(copies, names, "reminders"),
+				primary_action: "Take this",
+				late_target: ["deal", "vendor"].includes(homeStepTarget(step)),
+			},
+			today,
+		);
+	});
+}
+
+async function readCoveredHome(
+	db: Transaction<DB>,
+	actorId: string,
+	now: string,
+) {
+	const cover = await coveredPartner(db, actorId);
+	if (!cover) return new Refusal(404, "not_found");
+	const cards = await readCoveredCards(db, cover.user_id, now, {});
+	return {
+		ok: true,
+		schema_version: "home-inbox.v6",
+		cover,
+		home_mark_drop: false,
+		home_proposal_drop: false,
+		reminders: group(cards.filter((card) => !card.waiting_reason)),
+		inbox: group([]),
+		waiting: group(cards.filter((card) => card.waiting_reason)),
+	};
+}
+
+async function readHomeMailCards(
+	db: Transaction<DB>,
+	userId: string,
+	limit: number | null,
+	dashboard: boolean,
+	link?: HomeReviewLink,
+) {
+	const cards = await readHomeReviewCards(db, userId, limit, dashboard, link);
+	const draftIds = cards.flatMap((card) => {
+		if ("reply_draft_id" in card) return [card.reply_draft_id];
+		return card.fallback_reply_draft ? [card.fallback_reply_draft.id] : [];
+	});
+	if (!draftIds.length) return cards;
+	const deliveries = await db
+		.selectFrom("reply_draft as r")
+		.leftJoin("reply_draft_release as release", (join) =>
+			join
+				.onRef("release.draft_id", "=", "r.id")
+				.onRef("release.approved_revision", "=", "r.revision"),
+		)
+		.select([
+			"r.id",
+			"r.email_activity_id as source_activity_id",
+			"release.confirmed_at",
+			"release.review_required_at",
+			draftSendOutcome.as("send_outcome"),
+		])
+		.where("r.owner_user_id", "=", userId)
+		.where("r.id", "in", draftIds)
+		.execute();
+	const byDraft = new Map(
+		deliveries.map((delivery) => [delivery.id, delivery]),
+	);
+	return cards.flatMap<
+		(typeof cards)[number] & {
+			send_outcome?: SendOutcome;
+			review_required?: boolean;
+		}
+	>((card) => {
+		if (!("reply_draft_id" in card)) {
+			const fallback = card.fallback_reply_draft;
+			const delivery = fallback && byDraft.get(fallback.id);
+			if (
+				!fallback ||
+				!delivery ||
+				(!delivery.send_outcome && !delivery.review_required_at)
+			)
+				return [card];
+			return [
+				{
+					...card,
+					fallback_reply_draft: {
+						...fallback,
+						source_activity_id: delivery.source_activity_id,
+						...(delivery.send_outcome && {
+							send_outcome: delivery.send_outcome,
+						}),
+						...(delivery.review_required_at && { review_required: true }),
+					},
+				},
+			];
+		}
+		const delivery = byDraft.get(card.reply_draft_id);
+		if (delivery?.review_required_at)
+			return [
+				{
+					...card,
+					review_required: true,
+					source_state: "needs_attention",
+					section: card.disposition,
+					primary_action: "Review reply",
+				},
+			];
+		const send_outcome = delivery?.send_outcome;
+		if (!send_outcome) return [card];
+		switch (send_outcome.outcome) {
+			case "confirmed_sent":
+				return dashboard && !link
+					? []
+					: [
+							{
+								...card,
+								send_outcome,
+								source_state: "done",
+								section: "done",
+								completed_at: delivery?.confirmed_at
+									? new Date(delivery.confirmed_at).toISOString()
+									: null,
+							},
+						];
+			case "failed":
+				return [
+					{
+						...card,
+						send_outcome,
+						source_state: "failed",
+						section: card.disposition,
+						primary_action: "Review delivery",
+						failure_reason: send_outcome.failure_reason,
+						why: send_outcome.failure_reason ?? card.why,
+					},
+				];
+			default:
+				return [{ ...card, send_outcome }];
+		}
+	});
+}
 
 async function readHomeInbox(
 	db: Transaction<DB>,
@@ -413,7 +602,8 @@ async function readHomeInbox(
 	const items = [
 		...steps,
 		...updates,
-		...(await readHomeReviewCards(db, userId, limit, dashboard)),
+		...(await readPartnerAsks(db, userId, { home: true, limit })),
+		...(await readHomeMailCards(db, userId, limit, dashboard)),
 		...(view === "home-inbox.v6" ? await readHomeKnowledge(db, userId) : []),
 	].sort(
 		(a, b) =>
@@ -463,8 +653,12 @@ export const homeInbox = new Hono<
 homeInbox.get("/home/inbox", (c) => {
 	if (c.env.HOME_INBOX_READ_SCHEMA !== "next") return c.notFound();
 	const params = new URL(c.req.url).searchParams;
-	const refused = checkFields(params, ["view", "contract"], {
-		vocabularies: { view: ["dashboard"], contract: ["home-inbox.v6"] },
+	const refused = checkFields(params, ["view", "contract", "cover"], {
+		vocabularies: {
+			view: ["dashboard"],
+			contract: ["home-inbox.v6"],
+			cover: ["other"],
+		},
 	});
 	if (refused) return refuse(c, refused);
 	const view = homeViews[`${params.get("view")}:${params.get("contract")}`];
@@ -474,6 +668,16 @@ homeInbox.get("/home/inbox", (c) => {
 			new Refusal(400, "invalid_field_value", { fields: ["contract"] }),
 		);
 	const now = new Date().toISOString();
+	if (params.has("cover")) {
+		if (view.view !== "home-inbox.v6")
+			return refuse(
+				c,
+				new Refusal(400, "invalid_field_value", { fields: ["cover"] }),
+			);
+		return answerNextRead(c, view.verb, (db, userId) =>
+			readCoveredHome(db, userId, now),
+		);
+	}
 	return answerNextRead(c, view.verb, (db, userId) =>
 		readHomeInbox(db, userId, view.view, now),
 	);
@@ -485,17 +689,40 @@ homeInbox.get("/home/cards/:item_id", (c) => {
 		.param("item_id")
 		.toLowerCase()
 		.split(":");
+	const params = new URL(c.req.url).searchParams;
+	if (params.has("cover")) {
+		const refused = checkFields(params, ["cover"], {
+			vocabularies: { cover: ["other"] },
+		});
+		if (refused) return refuse(c, refused);
+		if (kind !== "next_action" || !isUuid(id) || extra !== undefined)
+			return refuse(c, new Refusal(404, "not_found"));
+		const now = new Date().toISOString();
+		return answerNextRead(c, "read-home-card", async (db, userId) => {
+			const cover = await coveredPartner(db, userId);
+			if (!cover) return new Refusal(404, "not_found");
+			const [card] = await readCoveredCards(db, cover.user_id, now, {
+				stepId: id,
+			});
+			return card ?? new Refusal(404, "not_found");
+		});
+	}
 	if (
 		(kind !== "reply_draft" &&
 			kind !== "suggestion" &&
+			kind !== "partner_ask" &&
 			!isKnowledgeReviewKind(kind)) ||
 		!isUuid(id) ||
 		extra !== undefined
 	)
 		return refuse(c, new Refusal(404, "not_found"));
-	const refused = checkFields(new URL(c.req.url).searchParams, []);
+	const refused = checkFields(params, []);
 	if (refused) return refuse(c, refused);
 	return answerNextRead(c, "read-home-card", async (db, userId) => {
+		if (kind === "partner_ask") {
+			const [card] = await readPartnerAsks(db, userId, { id });
+			return card ?? new Refusal(404, "not_found");
+		}
 		if (isKnowledgeReviewKind(kind)) {
 			const [card] = await readHomeKnowledge(db, userId, { kind, id });
 			return card
@@ -503,7 +730,7 @@ homeInbox.get("/home/cards/:item_id", (c) => {
 				: new Refusal(404, "not_found");
 		}
 		const link: HomeReviewLink = { kind, id };
-		const [card] = await readHomeReviewCards(db, userId, null, true, link);
+		const [card] = await readHomeMailCards(db, userId, null, true, link);
 		if (!card) return readHomeReviewDisposition(db, userId, link);
 		const requested_item_id = `${kind}:${id}`;
 		return {

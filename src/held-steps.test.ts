@@ -23,7 +23,7 @@ before(async () => {
 after(cleanup);
 
 async function fixture(
-	kind: "note" | "call",
+	kind: "note" | "call" | "meeting",
 	current = true,
 	what = "Send the survey",
 ) {
@@ -573,5 +573,228 @@ test("undo checks for intervening edits even when the wording changes back", asy
 	assert.deepEqual(
 		[status, refusal.error],
 		[409, "automatic_resolution_changed"],
+	);
+});
+
+async function repeatingFixture(
+	kind: "note" | "call" | "meeting" = "note",
+	due_on = "2092-01-31",
+) {
+	const source = await fixture(kind);
+	const [status] = await save(
+		alex,
+		`next-steps/${source.next_step_id}/changes`,
+		{
+			idempotency_key: randomUUID(),
+			seen_change_id: await stepChange(source.next_step_id),
+			due_on,
+			repeat_cadence: "every_month",
+		},
+	);
+	assert.equal(status, 200);
+	return source;
+}
+
+test("the owner's automatic review identifies the original completion and retires the exact successor", async () => {
+	const { next_step_id } = await repeatingFixture();
+	const [status, receipt] = await end(next_step_id);
+	assert.equal(status, 200);
+	const [, own] = await home(alex);
+	const [, other] = await home(blair);
+	assert.ok(
+		Array.isArray(own.automatic_resolutions) &&
+			Array.isArray(other.automatic_resolutions),
+	);
+	assert.ok(
+		own.automatic_resolutions.some(
+			(r) =>
+				r.next_step_id === next_step_id && r.change_id === receipt.change_id,
+		),
+	);
+	assert.ok(
+		!other.automatic_resolutions.some((r) => r.next_step_id === next_step_id),
+	);
+	assert.equal((await undo(next_step_id, receipt.change_id, blair))[0], 409);
+	assert.equal(
+		(await undo(next_step_id, Number(receipt.change_id) - 1))[0],
+		409,
+	);
+	assert.ok(
+		typeof receipt.successor === "object" &&
+			receipt.successor &&
+			"next_step_id" in receipt.successor,
+	);
+	const successor = receipt.successor.next_step_id;
+	assert.equal((await undo(next_step_id, receipt.change_id))[0], 200);
+	assert.deepEqual(
+		(
+			await db.query(
+				"select status from next_step where id in ($1, $2) order by status",
+				[next_step_id, successor],
+			)
+		).rows,
+		[{ status: "expired" }, { status: "open" }],
+	);
+	const [, refreshed] = await home(alex);
+	assert.ok(Array.isArray(refreshed.automatic_resolutions));
+	assert.ok(
+		!refreshed.automatic_resolutions.some(
+			(r) => r.next_step_id === next_step_id,
+		),
+	);
+});
+
+for (const use of ["edit", "complete", "replace"] as const) {
+	test(`automatic Undo refuses after successor ${use}`, async () => {
+		const { deal_id, next_step_id } = await repeatingFixture();
+		const [status, receipt] = await end(next_step_id);
+		assert.equal(status, 200);
+		assert.ok(
+			typeof receipt.successor === "object" &&
+				receipt.successor &&
+				"next_step_id" in receipt.successor,
+		);
+		const successor = String(receipt.successor.next_step_id);
+		if (use === "edit") {
+			assert.equal(
+				(
+					await save(alex, `next-steps/${successor}/changes`, {
+						idempotency_key: randomUUID(),
+						seen_change_id: await stepChange(successor),
+						what: "A revised step",
+					})
+				)[0],
+				200,
+			);
+		} else if (use === "complete") {
+			assert.equal((await end(successor))[0], 200);
+		} else {
+			assert.equal(
+				(
+					await save(alex, "next-steps", {
+						idempotency_key: randomUUID(),
+						deal_id,
+						what: "An unrelated replacement",
+						replaces: "current",
+						seen_current_step: {
+							next_step_id: successor,
+							change_id: await stepChange(successor),
+						},
+					})
+				)[0],
+				201,
+			);
+		}
+		const [, review] = await home(alex);
+		assert.ok(Array.isArray(review.automatic_resolutions));
+		assert.ok(
+			!review.automatic_resolutions.some(
+				(r) => r.next_step_id === next_step_id,
+			),
+		);
+		assert.equal((await undo(next_step_id, receipt.change_id))[0], 409);
+	});
+}
+
+for (const kind of ["note", "call", "meeting"] as const) {
+	test(`accepting a ${kind} completion repeats once and cannot be undone`, async () => {
+		const source = await repeatingFixture(kind, "2001-02-01");
+		const [stored, p] = await hold(source);
+		assert.equal(stored, 201);
+		const key = randomUUID();
+		const [status, receipt] = await decide(p.proposal_id, "accept", alex, key);
+		assert.equal(status, 200);
+		assert.ok(
+			typeof receipt.successor === "object" &&
+				receipt.successor &&
+				"next_step_id" in receipt.successor,
+		);
+		assert.deepEqual(await decide(p.proposal_id, "accept", alex, key), [
+			200,
+			{ ...receipt, replayed: true },
+		]);
+		assert.equal(
+			(
+				await save(alex, `next-steps/${source.next_step_id}/reopen`, {
+					idempotency_key: randomUUID(),
+					base_version: await stepChange(source.next_step_id),
+				})
+			)[0],
+			409,
+		);
+		assert.equal(
+			(
+				await db.query("select from activity_about where deal_id = $1", [
+					source.deal_id,
+				])
+			).rowCount,
+			2,
+		);
+	});
+}
+
+test("a proposal racing a direct end creates one repeating occurrence and one Activity line", async () => {
+	const source = await repeatingFixture("note", "2001-02-01");
+	const [stored, p] = await hold(source);
+	assert.equal(stored, 201);
+	const version = await stepChange(source.next_step_id);
+	const results = await Promise.all([
+		decide(p.proposal_id, "accept"),
+		save(alex, `next-steps/${source.next_step_id}/end`, {
+			idempotency_key: randomUUID(),
+			base_version: version,
+			resolution: "done",
+		}),
+	]);
+	assert.equal(results.filter(([status]) => status === 200).length, 1);
+	assert.ok(results.every(([status]) => [200, 409, 422].includes(status)));
+	assert.equal(
+		(
+			await db.query("select from next_step where repeat_predecessor_id = $1", [
+				source.next_step_id,
+			])
+		).rowCount,
+		1,
+	);
+	assert.equal(
+		(
+			await db.query("select from activity_about where deal_id = $1", [
+				source.deal_id,
+			])
+		).rowCount,
+		2,
+	);
+});
+
+test("dismissing a hold leaves the repeating occurrence open and creates no Activity line", async () => {
+	const source = await repeatingFixture("note", "2001-02-01");
+	const [stored, p] = await hold(source);
+	assert.equal(stored, 201);
+	const [status, receipt] = await decide(p.proposal_id, "dismiss");
+	assert.equal(status, 200);
+	assert.equal(receipt.successor, undefined);
+	assert.deepEqual(
+		(
+			await db.query("select status from next_step where id = $1", [
+				source.next_step_id,
+			])
+		).rows,
+		[{ status: "open" }],
+	);
+	assert.equal(
+		(
+			await db.query("select from next_step where repeat_predecessor_id = $1", [
+				source.next_step_id,
+			])
+		).rowCount,
+		0,
+	);
+	assert.equal(
+		(
+			await db.query("select from activity_about where deal_id = $1", [
+				source.deal_id,
+			])
+		).rowCount,
+		1,
 	);
 });

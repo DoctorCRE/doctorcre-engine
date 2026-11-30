@@ -74,6 +74,7 @@ Vendors opens on a tile for each vendor category.
 
 - [ ] **Edit** and **Link to someone** work as before.
 - [ ] Then the next step, Contacts & offices, Conversations, Relationships, Partnership (deals worked and referred, offers, seeking) and Where.
+- [ ] The step editor offers Every week, Every 2 weeks, Every month, Every quarter and Every year for an ordinary dated step. The exact step read returns the saved cadence, due date and change ID. Completion keeps the wording, owner and record on the next occurrence and records its date in Activity.
 - [ ] Open a named loan program for approved terms, sources, and distinct deals chosen and closed. A program without research says “No sourced terms yet.” **Propose term edit** opens [Knowledge](knowledge.md).
 - [ ] **Relationships** starts with four counts: **Sent us**, **We sent them**, **Chosen**, and **Knows**.
 - [ ] Relationships comes from the engine's one read of the vendor's relationships (`GET /api/engine/vendors/{id}/relationships`, [new-database.md](../new-database.md#vendors-redesign-reads)).
@@ -91,6 +92,8 @@ Vendors opens on a tile for each vendor category.
 - [ ] A section with nothing to show is not drawn. A vendor with no deal history and no note has no Partnership block. A deal count of zero is hidden, because the engine sends zero when no deal history is recorded.
 
 Mail capture can save an unconfirmed introduction with source **Found in email**. The Relationships lists and counts include only confirmed introductions.
+
+For a partner ask's exact note on the Relationships page, call `GET /api/engine/relationships?contract=relationship-network.v1&activity=<uuid>`. The response includes `focused_activity` with `id`, `party_id`, `kind`, `summary`, `occurred_at`, and `author_name`, or `null` when the note is unavailable. Send one focus parameter, `activity` for a note or `step` for a next step.
 
 The proposed [client introduction branch](../visuals/flows.md#v-02--show-who-brought-the-vendor) names a recorded client who brought the vendor to the deal. It uses the same chosen and introduced marks as the other branches.
 

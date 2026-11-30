@@ -4,23 +4,30 @@ import { sql, type Transaction } from "kysely";
 import { jsonArrayFrom, jsonObjectFrom } from "kysely/helpers/postgres";
 import { answerNextRead, isoMillis, Refusal, refuse } from "./answer.ts";
 import type { JsonObject } from "./database.d.ts";
+import { sqlState } from "./failure.ts";
 import {
+	draftSendOutcome,
 	readHomeEmailThread,
 	senderLabel,
 	sourceInMailbox,
 } from "./home-email-thread.ts";
-import { nextTransaction } from "./next-connection.ts";
+import { nextTransaction, setNextReadViewer } from "./next-connection.ts";
 import type { DB } from "./next-database.d.ts";
 import { answerNextSave, type NextSaveEnv } from "./next-door.ts";
+import { stampNextSave } from "./next-save.ts";
 import {
+	type Fitted,
 	fit,
 	isChangeId,
 	isInstant,
+	isStoredText,
 	isText,
 	isUuid,
 	optional,
+	type Shape,
 } from "./request-shape.ts";
-import { SaveRefusal } from "./save.ts";
+import { SaveRefusal, sortedHash } from "./save.ts";
+import { isArguments } from "./save-door.ts";
 
 const text = { subject: isText, body: isText };
 export const replacedDraftReason =
@@ -35,16 +42,19 @@ const create = {
 const submission = {
 	to: isText,
 	cc: isText,
+	delivery_contract: optional((v: unknown): v is "managed" => v === "managed"),
+	review_activity_id: optional(isUuid),
 	...draftVersion,
 	...text,
 	document_ids: (v: unknown): v is string[] =>
 		Array.isArray(v) && v.every(isUuid),
 };
+const isDigest = (v: unknown): v is string =>
+	typeof v === "string" && /^[a-f0-9]{64}$/.test(v);
 const delivery = {
 	idempotency_key: isUuid,
 	version: isChangeId,
-	sha256: (v: unknown): v is string =>
-		typeof v === "string" && /^[a-f0-9]{64}$/.test(v),
+	sha256: isDigest,
 	status: (v: unknown): v is "sent" | "failed" =>
 		v === "sent" || v === "failed",
 	sent_item_id: optional(isText),
@@ -188,6 +198,15 @@ export async function storeReplyDraft(
 		})
 		.returning(["id", "revision"])
 		.executeTakeFirstOrThrow();
+	const observed = await replyEvidence(tx, draft.id);
+	await tx
+		.insertInto("reply_draft_review_basis")
+		.values({
+			draft_id: draft.id,
+			review_activity_id: observed.activity_id,
+			review_happened_at: observed.happened_at,
+		})
+		.execute();
 	if ("proposed_by_job" in reply && conversation)
 		await dismissOlderDrafts(tx, owner_user_id, conversation);
 	return { ...draft, existing: false };
@@ -277,6 +296,13 @@ export const replyDrafts = new Hono<NextSaveEnv>().post(
 			},
 			async (tx, request) => {
 				const draft = await locked(tx, c, request.draft_id);
+				if (request.delivery_contract === "managed")
+					return approveRelease(tx, draft, request);
+				if (
+					request.review_activity_id ||
+					(await hasManagedRelease(tx, draft.id))
+				)
+					fail(draftChanged(draft.revision));
 				if (draft.status === "dismissed")
 					fail(new Refusal(409, "draft_changed", { version: draft.revision }));
 				if (draft.revision !== request.version)
@@ -330,7 +356,13 @@ replyDrafts
 			const draft = await db
 				.selectFrom("reply_draft as r")
 				.innerJoin("email as e", "e.activity_id", "r.email_activity_id")
+				.leftJoin("reply_draft_release as release", (join) =>
+					join
+						.onRef("release.draft_id", "=", "r.id")
+						.onRef("release.approved_revision", "=", "r.revision"),
+				)
 				.select([
+					draftSendOutcome.as("send_outcome"),
 					"r.id as draft_id",
 					"r.owner_user_id",
 					"r.email_activity_id",
@@ -351,7 +383,9 @@ replyDrafts
 					) else r.cc_address end`.as("cc"),
 				])
 				.select((eb) => [
-					sourceInMailbox(eb.ref("e.activity_id"), userId).as("source_visible"),
+					sourceInMailbox(eb.ref("e.activity_id"), userId, {
+						requireMailbox: sql<boolean>`release.draft_id is not null`,
+					}).as("source_visible"),
 					jsonObjectFrom(
 						eb
 							.selectFrom("activity as a")
@@ -368,6 +402,24 @@ replyDrafts
 								isoMillis(source.ref("a.happened_at")).as("happened_at"),
 							),
 					).as("source_activity"),
+					jsonObjectFrom(
+						eb
+							.selectFrom("reply_draft_release as release")
+							.whereRef("release.draft_id", "=", "r.id")
+							.whereRef("release.approved_revision", "=", "r.revision")
+							.select([
+								"attempt_id",
+								"outcome",
+								"ready_at",
+								"review_required_at",
+								"failure_reason",
+								"failed_at",
+								"sent_item_id",
+								"sent_at",
+								"confirmed_at",
+								"email_activity_id",
+							]),
+					).as("release"),
 					jsonArrayFrom(
 						eb
 							.selectFrom("reply_draft_document as attachment")
@@ -380,8 +432,14 @@ replyDrafts
 				.where("r.id", "=", id)
 				.executeTakeFirst();
 			if (!draft) return new Refusal(404, "not_found");
-			const { owner_user_id, email_activity_id, source_visible, ...detail } =
-				draft;
+			const {
+				owner_user_id,
+				email_activity_id,
+				source_visible,
+				release,
+				send_outcome,
+				...detail
+			} = draft;
 			if (owner_user_id !== userId)
 				return new Refusal(403, "not_mailbox_owner");
 			if (!source_visible) return new Refusal(404, "not_found");
@@ -392,13 +450,18 @@ replyDrafts
 			);
 			return {
 				...detail,
+				...(release && { release }),
+				...(send_outcome && { send_outcome }),
+				...(release?.review_required_at &&
+					(await readClosedReview(db, id, email_activity_id))),
 				source_activity: sourceActivity ?? detail.source_activity,
 				thread,
 			};
 		});
 	})
 	.post("/reply-drafts/:id/edit", (c) => savePendingDraft(c, "edit"))
-	.post("/reply-drafts/:id/dismissal", (c) => savePendingDraft(c, "dismissal"));
+	.post("/reply-drafts/:id/dismissal", (c) => savePendingDraft(c, "dismissal"))
+	.post("/reply-drafts/:id/retry", (c) => saveRetry(c));
 
 export const replyJobs = new Hono<NextSaveEnv>()
 	.post("/reply-drafts", async (c) => {
@@ -461,6 +524,7 @@ export const replyJobs = new Hono<NextSaveEnv>()
 				const draft = await locked(tx, c, request.draft_id);
 				if (
 					draft.revision !== request.version ||
+					(await hasManagedRelease(tx, draft.id)) ||
 					digest(draft) !== request.sha256 ||
 					!["approved", "failed", "sent"].includes(draft.status)
 				)
@@ -508,6 +572,7 @@ export const replyJobs = new Hono<NextSaveEnv>()
 			return c.json(
 				await nextTransaction(reader.connectionString, "read", async (tx) => {
 					const user = await owner(tx, c);
+					await setNextReadViewer(tx, user.id);
 					let query = tx
 						.selectFrom("reply_draft")
 						.selectAll()
@@ -521,7 +586,16 @@ export const replyJobs = new Hono<NextSaveEnv>()
 							).as("documents"),
 						)
 						.where("owner_user_id", "=", user.id)
-						.where("status", "=", unconfirmed ? "failed" : "approved");
+						.where("status", "=", unconfirmed ? "failed" : "approved")
+						.where(({ not, exists, selectFrom }) =>
+							not(
+								exists(
+									selectFrom("reply_draft_release")
+										.select("draft_id")
+										.whereRef("draft_id", "=", "reply_draft.id"),
+								),
+							),
+						);
 					if (unconfirmed)
 						query = query.where(
 							sql<boolean>`failure_reason ~ '^unconfirmed_after_[0-9]+$'`,
@@ -558,3 +632,610 @@ export const replyJobs = new Hono<NextSaveEnv>()
 			);
 		}
 	});
+
+replyJobs
+	.get("/reply-draft-releases", listReleases)
+	.post("/reply-drafts/:id/claim", claimRelease)
+	.post("/reply-drafts/:id/dispatch", dispatchRelease)
+	.post("/reply-drafts/:id/binding", bindRelease)
+	.post("/reply-drafts/:id/failure", failRelease);
+
+type LockedDraft = Awaited<ReturnType<typeof locked>>;
+const draftChanged = (version: number, reason?: string) =>
+	new Refusal(409, "draft_changed", { version, ...(reason && { reason }) });
+
+async function replyEvidence(
+	tx: Transaction<DB>,
+	draftId: string,
+	basis: "observed" | "release" = "observed",
+) {
+	const observed = basis === "observed";
+	const {
+		rows: [evidence],
+	} = await sql<{
+		conversation_id: string | null;
+		source_visible: boolean;
+		source_happened_at: string;
+		same_conversation: boolean;
+		activity_id: string | null;
+		happened_at: string | null;
+		after_source: boolean | null;
+		newer: boolean | null;
+		visible: boolean | null;
+		body: string | null;
+	}>`
+		select source.conversation_id, a.happened_at::text as source_happened_at,
+			${sourceInMailbox(sql.ref("source.activity_id"), sql.ref("d.owner_user_id"), { requireMailbox: true })} as source_visible,
+			(r.draft_id is null or source.conversation_id = r.manifest ->> 'conversation_id') as same_conversation,
+			reply.id as activity_id, reply.happened_at::text,
+			reply.after_source, reply.newer, reply.visible, reply.body
+		from reply_draft d
+		join email source on source.activity_id = d.email_activity_id
+		join activity a on a.id = source.activity_id
+		${observed ? sql`left join reply_draft_review_basis basis on basis.draft_id = d.id` : sql``}
+		left join reply_draft_release r on r.draft_id = d.id and r.approved_revision = d.revision
+		left join lateral (
+			select observed.id, observed.happened_at, access.visible, case when access.visible then e.body end as body,
+				(observed.happened_at, observed.id) > (a.happened_at, a.id) as after_source,
+				(observed.happened_at, observed.id) > (a.happened_at, a.id) and
+				(observed.happened_at, observed.id) > (
+					coalesce((r.manifest ->> 'review_happened_at')::timestamptz, ${observed ? sql.ref("basis.review_happened_at") : null}::timestamptz, a.happened_at),
+					coalesce((r.manifest ->> 'review_activity_id')::uuid, ${observed ? sql.ref("basis.review_activity_id") : null}::uuid, a.id)
+				) as newer
+			from email e join activity observed on observed.id = e.activity_id
+			cross join lateral (
+				select ${sourceInMailbox(sql.ref("e.activity_id"), sql.ref("d.owner_user_id"), { requireMailbox: true })} as visible
+			) access
+			where e.conversation_id = source.conversation_id and exists (
+				select from party_email pe join app_user u on u.id = pe.party_id
+				where pe.address = e.sender and u.is_account_partner and u.id <> d.owner_user_id
+			)
+			order by observed.happened_at desc, observed.id desc
+			limit 1
+		) reply on true
+		where d.id = ${draftId}
+	`.execute(tx);
+	if (!evidence) throw new Error("Reply draft source missing");
+	return evidence;
+}
+
+async function readClosedReview(
+	db: Transaction<DB>,
+	draftId: string,
+	sourceId: string,
+) {
+	const evidence = await replyEvidence(db, draftId, "release");
+	const review_required = true;
+	if (!evidence.conversation_id || !evidence.source_visible)
+		return {
+			review_required,
+			review_block: { reason: "review_evidence_unavailable" },
+		};
+	if (!evidence.after_source)
+		return { review_required, review_activity_id: sourceId };
+	const exact = evidence.visible && {
+		review_activity_id: evidence.activity_id,
+	};
+	return {
+		review_required,
+		...exact,
+		...((evidence.newer || !evidence.visible) &&
+			evidence.happened_at && {
+				review_block: {
+					reason: "newer_partner_reply",
+					review_happened_at: new Date(evidence.happened_at).toISOString(),
+					...exact,
+					...(evidence.visible && { review_body: evidence.body }),
+				},
+			}),
+	};
+}
+
+async function checkReview(
+	tx: Transaction<DB>,
+	draft: LockedDraft,
+	refreshed?: string,
+) {
+	await sql`select lock_reply_review_conversation(conversation_id) from email
+		where activity_id = ${draft.email_activity_id}`.execute(tx);
+	const evidence = await replyEvidence(tx, draft.id);
+	const {
+		conversation_id,
+		activity_id,
+		happened_at,
+		source_visible,
+		same_conversation,
+	} = evidence;
+	if (!conversation_id || !source_visible || (!same_conversation && !refreshed))
+		return draftChanged(draft.revision, "review_evidence_unavailable");
+	const exactReview = evidence.after_source
+		? activity_id
+		: draft.email_activity_id;
+	if (
+		(evidence.after_source && !evidence.visible) ||
+		((evidence.newer || refreshed !== undefined) && refreshed !== exactReview)
+	)
+		return new Refusal(409, "draft_changed", {
+			version: draft.revision,
+			reason: "newer_partner_reply",
+			review_activity_id: activity_id,
+			review_happened_at: happened_at,
+			...(evidence.visible && { review_body: evidence.body }),
+		});
+	return {
+		conversation_id,
+		review_activity_id:
+			evidence.after_source || refreshed !== undefined ? exactReview : null,
+		review_happened_at: evidence.after_source
+			? happened_at
+			: refreshed === undefined
+				? null
+				: evidence.source_happened_at,
+	};
+}
+
+function currentRelease(tx: Transaction<DB>, draft: LockedDraft) {
+	return tx
+		.selectFrom("reply_draft_release")
+		.selectAll()
+		.select([
+			sql<boolean>`ready_at <= clock_timestamp()`.as("due"),
+			sql<boolean>`coalesce(claim_expires_at > clock_timestamp(), false)`.as(
+				"lease_live",
+			),
+		])
+		.where("draft_id", "=", draft.id)
+		.where("approved_revision", "=", draft.revision)
+		.executeTakeFirst();
+}
+
+function hasManagedRelease(tx: Transaction<DB>, draftId: string) {
+	return tx
+		.selectFrom("reply_draft_release")
+		.select("draft_id")
+		.where("draft_id", "=", draftId)
+		.limit(1)
+		.executeTakeFirst();
+}
+
+async function requireRelease(
+	tx: Transaction<DB>,
+	draft: LockedDraft,
+	version: number,
+) {
+	if (draft.revision !== version) fail(draftChanged(draft.revision));
+	const release = await currentRelease(tx, draft);
+	if (!release) return fail(draftChanged(draft.revision));
+	return release;
+}
+
+function changeRelease(tx: Transaction<DB>, draft: LockedDraft) {
+	return tx
+		.updateTable("reply_draft_release")
+		.where("draft_id", "=", draft.id)
+		.where("approved_revision", "=", draft.revision);
+}
+
+async function freezeRelease(
+	tx: Transaction<DB>,
+	draft: LockedDraft,
+	values: { subject: string; body: string; to: string; cc: string },
+	review: Exclude<Awaited<ReturnType<typeof checkReview>>, Refusal>,
+	retry?: { attempt_id: string; previous_attempt_id: string },
+) {
+	const { subject, body, to, cc } = values;
+	const approved = await tx
+		.updateTable("reply_draft")
+		.set({
+			status: "approved",
+			subject,
+			body,
+			to_address: to,
+			cc_address: cc,
+			failure_reason: null,
+		})
+		.where("id", "=", draft.id)
+		.returning(["revision", "to_address", "cc_address"])
+		.executeTakeFirstOrThrow();
+	const manifest = {
+		draft_id: draft.id,
+		approved_revision: approved.revision,
+		mailbox_user_id: draft.owner_user_id,
+		source_activity_id: draft.email_activity_id,
+		...review,
+		subject,
+		body,
+		to: approved.to_address,
+		cc: approved.cc_address,
+		attachments: [],
+	};
+	const manifest_sha256 = sortedHash(manifest);
+	await tx
+		.insertInto("reply_draft_release")
+		.values({
+			draft_id: draft.id,
+			approved_revision: approved.revision,
+			mailbox_user_id: draft.owner_user_id,
+			manifest,
+			manifest_sha256,
+			...retry,
+		})
+		.execute();
+	return {
+		draft_id: draft.id,
+		version: approved.revision,
+		sha256: digest(values),
+		manifest_sha256,
+		status: "approved",
+		...(retry && { attempt_id: retry.attempt_id }),
+	};
+}
+
+async function approveRelease(
+	tx: Transaction<DB>,
+	draft: LockedDraft,
+	request: Fitted<typeof submission>,
+) {
+	if (draft.revision !== request.version)
+		fail(new Refusal(409, "version_conflict", { version: draft.revision }));
+	const release = await currentRelease(tx, draft);
+	if (
+		draft.status !== "pending" &&
+		(!release?.review_required_at || !request.review_activity_id)
+	)
+		fail(draftChanged(draft.revision));
+	if (request.document_ids.length)
+		fail(new Refusal(422, "invalid_field_value", { fields: ["document_ids"] }));
+	const review = await checkReview(tx, draft, request.review_activity_id);
+	if (review instanceof Refusal) return fail(review);
+	return freezeRelease(tx, draft, request, review);
+}
+
+function releaseRequest<S extends Shape>(
+	c: Context<NextSaveEnv>,
+	body: JsonObject,
+	shape: S,
+	required: readonly (keyof (S & typeof draftVersion) & string)[],
+) {
+	const draft_id = c.req.param("id");
+	if (!isUuid(draft_id)) return new Refusal(404, "not_found");
+	const parsed = fit(body, { ...shape, ...draftVersion }, [
+		"idempotency_key",
+		"version",
+		...required,
+	]);
+	return parsed instanceof Refusal ? parsed : { ...parsed, draft_id };
+}
+
+const mailboxLock = (tx: Transaction<DB>, mailbox: string) =>
+	sql`select lock_reply_sent_mailbox(${mailbox}::uuid)`.execute(tx);
+
+function saveRetry(c: Context<NextSaveEnv>) {
+	return answerNextSave(
+		c,
+		"reply-release-retry",
+		(body) =>
+			releaseRequest(
+				c,
+				body,
+				{
+					attempt_id: isUuid,
+					previous_attempt_id: isUuid,
+					review_activity_id: optional(isUuid),
+				},
+				["attempt_id", "previous_attempt_id"],
+			),
+		async (tx, request) => {
+			const draft = await locked(tx, c, request.draft_id);
+			const successor = await tx
+				.selectFrom("reply_draft_release")
+				.select([
+					"approved_revision as version",
+					"attempt_id",
+					"manifest_sha256",
+					sql<string>`manifest ->> 'subject'`.as("subject"),
+					sql<string>`manifest ->> 'body'`.as("body"),
+				])
+				.where("draft_id", "=", draft.id)
+				.where("approved_revision", "=", request.version + 1)
+				.where("previous_attempt_id", "=", request.previous_attempt_id)
+				.executeTakeFirst();
+			if (successor) {
+				const { subject, body, ...receipt } = successor;
+				return {
+					draft_id: draft.id,
+					status: "approved",
+					sha256: digest({ subject, body }),
+					...receipt,
+				};
+			}
+
+			const release = await requireRelease(tx, draft, request.version);
+			if (
+				release.outcome !== "failed" ||
+				release.attempt_id !== request.previous_attempt_id ||
+				draft.to_address === null ||
+				draft.cc_address === null
+			)
+				return fail(draftChanged(draft.revision));
+			const review = await checkReview(tx, draft, request.review_activity_id);
+			if (review instanceof Refusal) return fail(review);
+			return freezeRelease(
+				tx,
+				draft,
+				{
+					subject: draft.subject,
+					body: draft.body,
+					to: draft.to_address,
+					cc: draft.cc_address,
+				},
+				review,
+				{
+					attempt_id: request.attempt_id,
+					previous_attempt_id: request.previous_attempt_id,
+				},
+			);
+		},
+	);
+}
+
+function waitingRelease(release: Awaited<ReturnType<typeof requireRelease>>) {
+	return (
+		release.outcome === "pending" &&
+		release.due &&
+		!release.dispatched_at &&
+		!release.review_required_at
+	);
+}
+
+function claimRelease(c: Context<NextSaveEnv>) {
+	return answerNextSave(
+		c,
+		"reply-release-claim",
+		(body) => releaseRequest(c, body, {}, []),
+		async (tx, request) => {
+			const draft = await locked(tx, c, request.draft_id);
+			const release = await requireRelease(tx, draft, request.version);
+			if (!waitingRelease(release) || release.lease_live)
+				return fail(draftChanged(draft.revision));
+			const lease = await changeRelease(tx, draft)
+				.set({
+					claim_token: crypto.randomUUID(),
+					claim_expires_at: sql<string>`clock_timestamp() + interval '5 minutes'`,
+				})
+				.returning(["claim_token", "claim_expires_at"])
+				.executeTakeFirstOrThrow();
+			return {
+				...lease,
+				manifest: release.manifest,
+				manifest_sha256: release.manifest_sha256,
+				attempt_id: release.attempt_id,
+			};
+		},
+	);
+}
+
+async function dispatchRelease(c: Context<NextSaveEnv>) {
+	const body: unknown = await c.req.json().catch(() => undefined);
+	if (!isArguments(body)) return refuse(c, new Refusal(400, "invalid_json"));
+	const request = releaseRequest(
+		c,
+		body,
+		{
+			claim_token: isUuid,
+			attempt_id: isUuid,
+			manifest_sha256: isDigest,
+		},
+		["claim_token", "attempt_id", "manifest_sha256"],
+	);
+	if (request instanceof Refusal) return refuse(c, request);
+	const writer = c.env.DATABASE_WRITER;
+	if (!writer) return refuse(c, new Refusal(503, "database_unavailable"));
+	try {
+		const result = await nextTransaction(
+			writer.connectionString,
+			"save",
+			async (tx) => {
+				await stampNextSave(tx, c.get("stamp"));
+				const draft = await locked(tx, c, request.draft_id);
+				const release = await requireRelease(tx, draft, request.version);
+				if (
+					release.manifest_sha256 !== request.manifest_sha256 ||
+					release.claim_token !== request.claim_token ||
+					(release.attempt_id && release.attempt_id !== request.attempt_id)
+				)
+					return draftChanged(draft.revision);
+				const receipt = {
+					draft_id: draft.id,
+					version: draft.revision,
+					attempt_id: request.attempt_id,
+				};
+				if (release.dispatched_at) return { ...receipt, granted: false };
+				if (!waitingRelease(release) || !release.lease_live)
+					return draftChanged(draft.revision);
+				const review = await checkReview(tx, draft);
+				if (review instanceof Refusal) {
+					// Commit the closed release before returning current review evidence.
+					await changeRelease(tx, draft)
+						.set({
+							review_required_at: sql<string>`clock_timestamp()`,
+							claim_token: null,
+							claim_expires_at: null,
+						})
+						.execute();
+					return review;
+				}
+				const fenced = await changeRelease(tx, draft)
+					.set({
+						attempt_id: request.attempt_id,
+						dispatched_at: sql<string>`clock_timestamp()`,
+					})
+					.where("claim_expires_at", ">", sql<string>`clock_timestamp()`)
+					.returning("attempt_id")
+					.executeTakeFirst();
+				return fenced
+					? { ...receipt, granted: true }
+					: draftChanged(draft.revision);
+			},
+		);
+		return result instanceof Refusal ? refuse(c, result) : c.json(result);
+	} catch (error) {
+		if (error instanceof SaveRefusal) return refuse(c, error.refusal);
+		if (sqlState(error) === "23505")
+			return refuse(c, draftChanged(request.version));
+		return refuse(c, new Refusal(503, "database_unavailable"));
+	}
+}
+
+function bindRelease(c: Context<NextSaveEnv>) {
+	return answerNextSave(
+		c,
+		"reply-release-binding",
+		(body) =>
+			releaseRequest(
+				c,
+				body,
+				{ attempt_id: isUuid, binding_id: isStoredText },
+				["attempt_id", "binding_id"],
+			),
+		async (tx, request) => {
+			const draft = await locked(tx, c, request.draft_id);
+			await mailboxLock(tx, draft.owner_user_id);
+			const release = await requireRelease(tx, draft, request.version);
+			if (
+				!release.dispatched_at ||
+				release.attempt_id !== request.attempt_id ||
+				(release.binding_id !== null &&
+					release.binding_id !== request.binding_id) ||
+				(release.binding_id === null && release.outcome !== "pending")
+			)
+				return fail(draftChanged(draft.revision));
+			if (!release.binding_id)
+				await changeRelease(tx, draft)
+					.set({ binding_id: request.binding_id })
+					.execute();
+			await sql`select reconcile_reply_sent_capture(${draft.owner_user_id}::uuid, ${request.binding_id})`.execute(
+				tx,
+			);
+			return {
+				draft_id: draft.id,
+				version: draft.revision,
+				attempt_id: request.attempt_id,
+				binding_id: request.binding_id,
+			};
+		},
+	);
+}
+
+function failRelease(c: Context<NextSaveEnv>) {
+	return answerNextSave(
+		c,
+		"reply-release-failure",
+		(body) =>
+			releaseRequest(
+				c,
+				body,
+				{
+					attempt_id: isUuid,
+					kind: (v: unknown): v is "not_submitted" | "delivery_report" =>
+						v === "not_submitted" || v === "delivery_report",
+					reason: optional(isStoredText),
+					failed_at: optional(isInstant),
+					claim_token: optional(isUuid),
+				},
+				[
+					"attempt_id",
+					"kind",
+					...(body.kind === "not_submitted"
+						? (["reason", "failed_at"] as const)
+						: []),
+				],
+			),
+		async (tx, request) => {
+			const draft = await locked(tx, c, request.draft_id);
+			await mailboxLock(tx, draft.owner_user_id);
+			const release = await requireRelease(tx, draft, request.version);
+			const exactAttempt = release.attempt_id === request.attempt_id;
+			const exactClaim =
+				!release.dispatched_at &&
+				waitingRelease(release) &&
+				release.lease_live &&
+				release.claim_token === request.claim_token &&
+				(release.attempt_id === null || exactAttempt);
+			const receipt = {
+				draft_id: draft.id,
+				version: draft.revision,
+				attempt_id: request.attempt_id,
+			};
+			if (request.kind === "delivery_report" && exactAttempt)
+				return { ...receipt, outcome: release.outcome };
+			if (
+				request.kind !== "not_submitted" ||
+				release.outcome !== "pending" ||
+				(!(release.dispatched_at && exactAttempt) && !exactClaim)
+			)
+				return fail(draftChanged(draft.revision));
+			await changeRelease(tx, draft)
+				.set({
+					attempt_id: request.attempt_id,
+					outcome: "failed",
+					failure_reason: request.reason,
+					failed_at: request.failed_at,
+				})
+				.execute();
+			return { ...receipt, outcome: "failed" };
+		},
+	);
+}
+
+async function listReleases(c: Context<NextSaveEnv>) {
+	const { after } = c.req.query();
+	if (after !== undefined && !isUuid(after))
+		return refuse(
+			c,
+			new Refusal(400, "invalid_field_value", { fields: ["after"] }),
+		);
+	const reader = c.env.DATABASE;
+	if (!reader) return refuse(c, new Refusal(503, "database_unavailable"));
+	try {
+		return c.json(
+			await nextTransaction(reader.connectionString, "read", async (tx) => {
+				const user = await owner(tx, c);
+				await setNextReadViewer(tx, user.id);
+				const rows = await tx
+					.selectFrom("reply_draft_release as r")
+					.innerJoin("reply_draft as d", (join) =>
+						join
+							.onRef("d.id", "=", "r.draft_id")
+							.onRef("d.revision", "=", "r.approved_revision"),
+					)
+					.select(["r.draft_id", "r.approved_revision as version"])
+					.where("r.mailbox_user_id", "=", user.id)
+					.where("r.outcome", "=", "pending")
+					.where("r.ready_at", "<=", sql<string>`clock_timestamp()`)
+					.where("r.dispatched_at", "is", null)
+					.where("r.review_required_at", "is", null)
+					.where(
+						sql<boolean>`coalesce(r.claim_expires_at <= clock_timestamp(), true)`,
+					)
+					.$if(after !== undefined, (q) =>
+						q.where("r.draft_id", ">", after ?? ""),
+					)
+					.orderBy("r.draft_id")
+					.limit(101)
+					.execute();
+				return {
+					releases: rows.slice(0, 100),
+					next_cursor: rows.length === 101 ? rows[99]?.draft_id : null,
+				};
+			}),
+		);
+	} catch (error) {
+		return refuse(
+			c,
+			error instanceof SaveRefusal
+				? error.refusal
+				: new Refusal(503, "database_unavailable"),
+		);
+	}
+}

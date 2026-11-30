@@ -23,7 +23,12 @@ import {
 	readDealActivityMatchSource,
 } from "./activity-find.ts";
 import { readBoard, WORKSPACES } from "./board.ts";
-import { readCalendarDates, readNextCalendarDates } from "./calendar.ts";
+import {
+	parseCalendarList,
+	readCalendarDates,
+	readCalendarList,
+	readNextCalendarDates,
+} from "./calendar.ts";
 import { readCaptureQueue } from "./capture-queue.ts";
 import { decodeCursor, readChanges } from "./changes.ts";
 import { readClientFit } from "./client-fit.ts";
@@ -38,6 +43,13 @@ import {
 import { lookupRefusal } from "./resolve.ts";
 
 export const dealSourceReads = new Hono<DatabaseEnv>()
+	.get("/calendar/list", async (c): Promise<Response> => {
+		const input = parseCalendarList(new URL(c.req.url).searchParams);
+		if (input instanceof Refusal) return refuse(c, input);
+		return answerNextRead(c, "calendar-critical-dates", (db, userId) =>
+			readCalendarList(db, userId, input),
+		);
+	})
 	.get("/deals/step-owners", async (c): Promise<Response> => {
 		const refused = checkFields(new URL(c.req.url).searchParams, []);
 		if (refused) return refuse(c, refused);

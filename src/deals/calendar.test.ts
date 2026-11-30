@@ -1,10 +1,16 @@
 import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
 import { after, before, test } from "node:test";
 import { nextTransaction } from "../next-connection.ts";
 import { isArguments } from "../save-door.ts";
 import { copyTest, readSchema } from "../test-copy.ts";
+import { doorTest } from "../test-door.ts";
 import worker from "../worker.ts";
-import { readNextCalendarDates } from "./calendar.ts";
+import {
+	parseCalendarList,
+	readCalendarList,
+	readNextCalendarDates,
+} from "./calendar.ts";
 
 const { db, connectionString, setup, cleanup } = copyTest();
 const id = (n: number) =>
@@ -68,7 +74,7 @@ before(async () => {
 			('${closedDate}', '${closed}', 'lease_end', '2030-03-01', 'open', 'Example lease', '${alex}'),
 			('${parkedDate}', '${parked}', 'lease_end', '2030-02-02', 'open', 'Example lease', '${alex}'),
 			('${done}', '${open}', 'rent_start', '2030-01-01', 'cleared', 'Example lease', '${alex}'),
-			('${automatedDate}', '${open}', 'due_diligence', '2030-02-10', 'open', 'Example checklist', '${automation}'),
+			('${automatedDate}', '${open}', 'due_diligence', '2030-02-01', 'open', 'Example checklist', '${automation}'),
 			('${pastDate}', '${open}', 'lease commencement', '2001-01-05', 'open', 'Example lease', '${alex}');
 		insert into public.event (subject_type, subject_id, field, new_value, occurred_at, actor_id, verb, cause)
 			values ('deal', '${open}', 'status', '{"critical_date_id":"${done}","status":"cleared","reason":"Example payment"}',
@@ -165,7 +171,7 @@ const get = (
 		{ headers: partner ? { Cookie: "__Host-dealroom_session=example" } : {} },
 		{
 			DEALS_READ_SCHEMA: schema,
-			HOME_INBOX_READ_SCHEMA: schema,
+			HOME_INBOX_READ_SCHEMA: path === "home/today" ? schema : undefined,
 			DATABASE: { connectionString },
 			CARR: {
 				fetch: async () =>
@@ -182,71 +188,82 @@ test("the Calendar read requires a session", async () => {
 });
 
 for (const schema of [undefined, "next"]) {
-	test(`both partners see open critical dates without parked deals in the ${schema ?? "old"} schema`, async () => {
+	const switched = schema === "next";
+	test(`both partners see the exact critical dates on the ${switched ? "switched" : "legacy"} Calendar route`, async () => {
 		for (const [oldSlug, newSlug] of [
 			["alex", "joe"],
 			["casey", "dell"],
 		]) {
-			const partner = schema === "next" ? newSlug : oldSlug;
+			const partner = switched ? newSlug : oldSlug;
 			const response = await get(schema, partner);
 			assert.equal(response.status, 200);
 			const body = await response.json();
-			assert.ok(isArguments(body));
+			assert.ok(isArguments(body) && Array.isArray(body.critical_dates));
 			const { schema_version, critical_dates } = body;
-			assert.deepEqual(
-				{ schema_version, critical_dates },
+			const confirmedDates = [
 				{
-					schema_version: "calendar-critical-dates.v1",
-					critical_dates: [
-						{
-							id: pastDate,
-							deal_id: open,
-							deal_name: "Example lease",
-							owner: schema === "next" ? "joe" : "alex",
-							kind: "Lease commencement",
-							due_on: "2001-01-05",
-							done: false,
-						},
-						{
-							id: date,
-							deal_id: open,
-							deal_name: "Example lease",
-							owner: schema === "next" ? "joe" : "alex",
-							kind: "LOI expiry",
-							due_on: "2030-01-15",
-							done: false,
-						},
-						{
-							id: otherDate,
-							deal_id: other,
-							deal_name: "Example expansion",
-							owner: schema === "next" ? "dell" : "casey",
-							kind: "Option notice",
-							due_on: "2030-02-01",
-							done: false,
-						},
-						// The copy waits for a partner to confirm an automation-authored date.
-						...(schema === "next"
-							? []
-							: [
-									{
-										id: automatedDate,
-										deal_id: open,
-										deal_name: "Example lease",
-										owner: "alex",
-										kind: "Due diligence",
-										due_on: "2030-02-10",
-										done: false,
-									},
-								]),
-					],
+					id: pastDate,
+					deal_id: open,
+					deal_name: "Example lease",
+					owner: switched ? "joe" : "alex",
+					kind: "Lease commencement",
+					due_on: "2001-01-05",
+					done: false,
 				},
+				{
+					id: date,
+					deal_id: open,
+					deal_name: "Example lease",
+					owner: switched ? "joe" : "alex",
+					kind: "LOI expiry",
+					due_on: "2030-01-15",
+					done: false,
+				},
+				{
+					id: otherDate,
+					deal_id: other,
+					deal_name: "Example expansion",
+					owner: switched ? "dell" : "casey",
+					kind: "Option notice",
+					due_on: "2030-02-01",
+					done: false,
+				},
+			];
+			const proposal = {
+				id: automatedDate,
+				deal_id: open,
+				deal_name: "Example lease",
+				owner: switched ? "joe" : "alex",
+				kind: "Due diligence",
+				due_on: "2030-02-01",
+				done: false,
+			};
+			assert.equal(schema_version, "calendar-critical-dates.v1");
+			if (switched) {
+				const confirmed = critical_dates
+					.filter(isArguments)
+					.filter(({ status }) => status === "confirmed")
+					.map(({ status, movable, ...row }) => row);
+				assert.deepEqual(confirmed, confirmedDates);
+			}
+			assert.deepEqual(
+				critical_dates,
+				switched
+					? [
+							...confirmedDates.map((row) => ({
+								...row,
+								status: "confirmed",
+								movable: false,
+							})),
+							{ ...proposal, status: "proposed", movable: false },
+						]
+					: [...confirmedDates, proposal],
 			);
 		}
 	});
 }
 
-test("Calendar includes both a dual-role vendor and a contact at separate lead and vendor companies", async () => {
+test("Calendar includes Lead steps while keeping existing Vendor links", async () => {
 	const body = await nextTransaction(connectionString, "read", (tx) =>
 		readNextCalendarDates(tx, alex, "2001-01-15T18:00:00Z"),
 	);
@@ -262,7 +279,7 @@ test("Calendar includes both a dual-role vendor and a contact at separate lead a
 		links.get(id(49)),
 		`/relationships?node=party:${vendorContact}&step=${id(49)}`,
 	);
-	assert.equal(links.has(id(41)), false);
+	assert.equal(links.get(id(41)), `/leads?lead=${lead}`);
 	assert.equal(links.has(id(50)), false);
 });
 
@@ -292,7 +309,19 @@ test("both partners see overdue steps on the request day and upcoming steps on t
 			readNextCalendarDates(tx, partner, now),
 		);
 		assert.ok("next_steps" in body);
-		assert.deepEqual(body.next_steps, [
+		const leadStep = body.next_steps.find((step) => step.id === id(41));
+		assert.equal(leadStep?.record_kind, "lead");
+		assert.equal(leadStep?.due_on, "2001-01-10");
+		assert.equal(leadStep?.display_on, today);
+		const existing = body.next_steps
+			.filter((step) => step.id !== id(41))
+			.map(({ change_id, movable, record_id, ...entry }) => {
+				assert.ok(Number.isSafeInteger(change_id));
+				assert.equal(movable, true);
+				assert.ok(record_id);
+				return entry;
+			});
+		assert.deepEqual(existing, [
 			{
 				id: id(31),
 				what: "Send revised offer. Before sending, check the suite number.",
@@ -389,10 +418,11 @@ test("Calendar and Today still show dated steps when open steps have infinite du
 					pastDate,
 					date,
 					otherDate,
+					automatedDate,
 				]);
 				assert.deepEqual(
 					rowIds(calendar.next_steps),
-					[31, 42, 39, 49, 40, 55, 32].map(id),
+					[41, 31, 42, 39, 49, 40, 55, 32].map(id),
 				);
 			},
 		);
@@ -414,4 +444,286 @@ test("Calendar and Today still show dated steps when open steps have infinite du
 			commit;
 		`);
 	}
+});
+
+test("Calendar can add, move and undo the exact version of a Deal, Lead or Vendor step", async (t) => {
+	const { db, setup, cleanup, request, save } = doorTest();
+	await setup();
+	t.after(cleanup);
+	await db.query(`begin;
+		select set_config('engine.job', 'old_system', true);
+		insert into party (id, kind, name) values ('${alex}', 'person', 'Alex Example'),
+			('${supplier}', 'company', 'Example Vendor');
+		insert into how_found (slug, label) values ('referral', 'Referral');
+		insert into party (id, kind, name, how_found) values ('${lead}', 'company', 'Example Lead', 'referral');
+		insert into app_user (id, slug) values ('${alex}', 'joe');
+		insert into deal (id, name, owner_user_id) values ('${open}', 'Example Deal', '${alex}');
+		insert into role (slug, label) values ('lead', 'Lead'), ('vendor', 'Vendor');
+		insert into stage (role, slug, label) values ('lead', 'new', 'New');
+		insert into party_role (party_id, role, stage) values
+			('${lead}', 'lead', 'new'), ('${supplier}', 'vendor', null);
+		commit;`);
+	const partner = { user: "joe" };
+	async function readStep(stepId: string) {
+		const response = await request(
+			partner,
+			"calendar/critical-dates",
+			{},
+			{
+				DEALS_READ_SCHEMA: "next",
+			},
+		);
+		assert.equal(response.status, 200);
+		const body: unknown = await response.json();
+		assert.ok(isArguments(body) && Array.isArray(body.next_steps));
+		const step = body.next_steps
+			.filter(isArguments)
+			.find(({ id }) => id === stepId);
+		assert.ok(step, `Calendar shows step ${stepId}`);
+		const { display_on, days_late, ...saved } = step;
+		return saved;
+	}
+	const create = (target: object, due_on: string) =>
+		save(partner, "next-steps", {
+			...target,
+			due_on,
+			what: "Example step",
+			idempotency_key: randomUUID(),
+		});
+	for (const [kind, recordId, target] of [
+		["deal", open, { deal_id: open }],
+		["lead", lead, { party_id: lead }],
+		["vendor", supplier, { party_id: supplier }],
+	] as const) {
+		await t.test(kind, async () => {
+			const firstDay = "2030-02-01";
+			const movedDay = "2030-02-02";
+			const newerDay = "2030-02-03";
+			const [created, added] = await create(target, firstDay);
+			assert.equal(created, 201);
+			const stepId = added.next_step_id;
+			assert.ok(typeof stepId === "string");
+			const initial = await readStep(stepId);
+			assert.ok(typeof added.change_id === "number" && added.change_id > 0);
+			assert.deepEqual(
+				[
+					initial.record_kind,
+					initial.record_id,
+					initial.change_id,
+					initial.movable,
+					initial.due_on,
+				],
+				[kind, recordId, added.change_id, true, firstDay],
+			);
+			const move = (due_on: string, seen_change_id: unknown) =>
+				save(partner, `next-steps/${stepId}/changes`, {
+					idempotency_key: randomUUID(),
+					due_on,
+					seen_change_id,
+					strict_version: true,
+				});
+			const [unchanged, sameDay] = await move(firstDay, initial.change_id);
+			assert.deepEqual(
+				[unchanged, sameDay.change_id],
+				[200, initial.change_id],
+			);
+			const [duplicate, conflict] = await create(target, newerDay);
+			assert.deepEqual(
+				[duplicate, conflict.error, conflict.next_step_id],
+				[409, "open_step_exists", stepId],
+			);
+			assert.deepEqual(await readStep(stepId), initial);
+
+			const [moved, movedReceipt] = await move(movedDay, initial.change_id);
+			assert.equal(moved, 200);
+			assert.notEqual(movedReceipt.change_id, initial.change_id);
+			const movedStep = await readStep(stepId);
+			assert.deepEqual(
+				[movedStep.due_on, movedStep.change_id],
+				[movedDay, movedReceipt.change_id],
+			);
+			const [undone, undoReceipt] = await move(
+				firstDay,
+				movedReceipt.change_id,
+			);
+			assert.equal(undone, 200);
+			const undoneStep = await readStep(stepId);
+			assert.deepEqual(
+				[undoneStep.due_on, undoneStep.change_id],
+				[firstDay, undoReceipt.change_id],
+			);
+			const [newer, newerReceipt] = await move(newerDay, undoneStep.change_id);
+			assert.equal(newer, 200);
+			const [stale, refusal] = await move(firstDay, movedReceipt.change_id);
+			assert.deepEqual(
+				[stale, refusal.error, refusal.current_version],
+				[409, "version_conflict", newerReceipt.change_id],
+			);
+			const [edited, edit] = await save(
+				partner,
+				`next-steps/${stepId}/changes`,
+				{
+					idempotency_key: randomUUID(),
+					what: "Updated example step",
+					seen_change_id: newerReceipt.change_id,
+				},
+			);
+			assert.equal(edited, 200);
+			const [staleAfterEdit, afterEdit] = await move(
+				firstDay,
+				newerReceipt.change_id,
+			);
+			assert.deepEqual(
+				[staleAfterEdit, afterEdit.error, afterEdit.current_version],
+				[409, "version_conflict", edit.change_id],
+			);
+			const final = await readStep(stepId);
+			assert.deepEqual(
+				[final.due_on, final.change_id],
+				[newerDay, edit.change_id],
+			);
+		});
+	}
+});
+
+test("Calendar List pages every eligible typed row in either order across Central midnight", async (t) => {
+	const fixture = copyTest();
+	await fixture.setup();
+	t.after(fixture.cleanup);
+	await fixture.db.query(`begin;
+		set local engine.job = 'old_system';
+		insert into party (id, kind, name) values
+			('${alex}', 'person', 'Example First Partner'),
+			('${casey}', 'person', 'Example Second Partner'),
+			('${supplier}', 'company', 'Example Supply');
+		insert into app_user (id, slug) values ('${alex}', 'joe'), ('${casey}', 'dell');
+		insert into role (slug, label) values ('vendor', 'Vendor');
+		insert into party_role (party_id, role) values ('${supplier}', 'vendor');
+		insert into deal_kind (slug, label) values ('lease', 'Lease');
+		insert into phase (slug, label) values ('research', 'Research');
+		insert into deal (id, name, kind, owner_user_id) values ('${open}', 'Example Lease', 'lease', '${alex}');
+		insert into deal_phase_change (deal_id, happened_at, phase) values ('${open}', '2029-01-01', 'research');
+		insert into next_step (id, deal_id, party_id, owner_party_id, what, due_on, hold_until, resolution)
+		values
+			('${id(100)}', '${open}', null, '${alex}', 'Held step', '2030-01-14', '2030-02-01', null),
+			('${id(101)}', '${open}', null, '${casey}', 'Due today', '2030-01-15', null, null),
+			('${id(103)}', '${open}', null, null, 'Unassigned step', null, null, null),
+			('${id(104)}', null, '${supplier}', '${alex}', 'Vendor step', '2030-01-23', null, null),
+			('${id(109)}', '${open}', null, '${alex}', 'Finished step', '2030-01-15', null, 'done');
+		insert into next_step (id, deal_id, owner_party_id, item_title, item_bullets, source_ref, what, due_on)
+		values
+			('${id(99)}', '${open}', '${alex}', 'First tied step', '[]', 'example-first', 'Follow up', '2030-01-15'),
+			('${id(102)}', '${open}', '${alex}', 'Second tied step', '[]', 'example-second', 'Follow up', '2030-01-15');
+		insert into critical_date (id, deal_id, kind, due_on, source) values
+			('${id(98)}', '${open}', 'other', '2030-01-15', 'Example contract'),
+			('${id(101)}', '${open}', 'loi_expiry', '2030-01-15', 'Example contract'),
+			('${id(105)}', '${open}', 'other', '2030-01-18', 'Example contract'),
+			('${id(106)}', '${open}', 'other', '2030-01-28', 'Example contract'),
+			('${id(107)}', '${open}', 'other', '2030-01-14', 'Example contract'),
+			('${id(108)}', '${open}', 'other', '2030-01-15', 'Example proposal');
+		set local engine.job = '';
+		set local engine.user_id = '${alex}';
+		update critical_date set status = 'open' where id <> '${id(108)}';
+		commit;`);
+
+	const midnight = "2030-01-15T06:00:00Z";
+	const read = (params: string, now = midnight) => {
+		const input = parseCalendarList(new URLSearchParams(params));
+		assert.ok(!("status" in input));
+		return nextTransaction(fixture.connectionString, "read", (tx) =>
+			readCalendarList(tx, alex, input, now),
+		);
+	};
+	const item = (kind: string, n: number, label: string) => [kind, id(n), label];
+	const step = (n: number, label: string) => item("next_step", n, label);
+	const critical = (n: number, label: string) =>
+		item("critical_date", n, label);
+
+	for (const group of ["time", "deal"]) {
+		const rows = [];
+		let params = `owner=both&group=${group}&limit=2`;
+		let pageCount = 0;
+		for (;;) {
+			const page = await read(params);
+			assert.ok("items" in page);
+			assert.equal(page.as_of, "2030-01-15");
+			assert.ok(page.items.length <= 2);
+			rows.push(...page.items);
+			pageCount++;
+			if (!page.next_cursor) break;
+			assert.ok(pageCount < 8, "the cursor advances on every page");
+			params = `owner=both&group=${group}&limit=2&cursor=${page.next_cursor}`;
+		}
+		assert.equal(pageCount, 5);
+		const label = group === "time" ? "Today" : "Example Lease";
+		assert.deepEqual(
+			rows.map((row) => [row.source_kind, row.id, row.group_label]),
+			[
+				step(100, group === "time" ? "Late" : label),
+				critical(98, label),
+				critical(101, label),
+				step(99, label),
+				step(101, label),
+				step(102, label),
+				critical(105, group === "time" ? "This week" : label),
+				...(group === "time"
+					? [
+							step(104, "Next week"),
+							critical(106, "Later"),
+							step(103, "No date"),
+						]
+					: [
+							critical(106, label),
+							step(103, "Unassigned"),
+							step(104, "Other records"),
+						]),
+			],
+		);
+		assert.equal(
+			rows.find((row) => row.id === id(100))?.hold_until,
+			"2030-02-01",
+		);
+		assert.deepEqual(
+			rows
+				.filter((row) => row.id === id(101))
+				.map(({ beside, beside_source }) => [beside, beside_source]),
+			[
+				[`deal:${open}`, `critical_date:${id(101)}`],
+				[`deal:${open}`, `next_step:${id(101)}`],
+			],
+		);
+		assert.equal(
+			rows.find((row) => row.id === id(104))?.beside,
+			`vendor:${supplier}`,
+		);
+	}
+
+	for (const [owner, expected] of [
+		["joe", [100, 98, 101, 99, 102, 105, 104, 106]],
+		["dell", [101]],
+	] as const) {
+		const page = await read(`owner=${owner}`);
+		assert.ok("items" in page);
+		assert.deepEqual(
+			page.items.map((row) => row.id),
+			expected.map(id),
+		);
+		assert.ok(page.items.every((row) => row.owner === owner));
+	}
+
+	const justBeforeMidnight = "2030-01-15T05:59:59.999Z";
+	const beforeMidnight = await read("limit=2", justBeforeMidnight);
+	assert.ok("items" in beforeMidnight && beforeMidnight.next_cursor);
+	assert.equal(beforeMidnight.as_of, "2030-01-14");
+	assert.deepEqual(
+		beforeMidnight.items.map(({ source_kind, id, group_label }) => [
+			source_kind,
+			id,
+			group_label,
+		]),
+		[critical(107, "Today"), step(100, "Today")],
+	);
+	const stale = await read(`cursor=${beforeMidnight.next_cursor}`);
+	assert.ok("status" in stale);
+	assert.equal(stale.status, 409);
 });
