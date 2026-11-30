@@ -872,6 +872,7 @@ commit;`);
 
 	test("a capture gap after approval closes dispatch until explicit renewal", async () => {
 		const d = await managedDraft(236);
+		await managedMail(id(234), "ManagedThread236", "dell@example.test");
 		const approved = await managedRelease(d);
 		const [, lease] = await releaseJob(d, "claim", { version: 2 });
 		await db.query(`begin; set local engine.job = 'old_system';
@@ -902,6 +903,15 @@ commit;`);
 			body: "Reviewed reply",
 		});
 		assert.equal(renewed.version, 3);
+		const [claimStatus, newLease] = await releaseJob(d, "claim", {
+			version: 3,
+		});
+		assert.equal(claimStatus, 200);
+		assert.partialDeepStrictEqual(newLease.manifest, {
+			source_activity_id: id(236),
+			review_activity_id: id(236),
+			review_happened_at: "2026-01-02 12:00:00+00",
+		});
 		const [, read] = await save(managedOwner, `reply-drafts/${d}`, {}, "GET");
 		assert.partialDeepStrictEqual(read, {
 			body: "Reviewed reply",

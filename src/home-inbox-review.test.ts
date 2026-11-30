@@ -235,7 +235,6 @@ test("linked reviews show only the recorded disposition once finished", async ()
 			"Replaced by a newer reply draft in this conversation",
 		],
 		[`reply_draft:${id(23)}`, "dropped", "I already replied"],
-		[`reply_draft:${id(24)}`, "done"],
 		[`suggestion:${id(35)}`, "dropped"],
 		[`suggestion:${id(36)}`, "done"],
 	] as const) {
@@ -273,7 +272,7 @@ test("another partner's linked reviews look the same as an unknown item", async 
 	}
 });
 
-test("dashboard sends approved drafts to waiting, failed deliveries to reminders, and sent drafts to history", async () => {
+test("dashboard sends approved and heuristic sends to waiting and failed deliveries to reminders", async () => {
 	const { reminders, waiting } = await dashboard();
 	assert.partialDeepStrictEqual(
 		waiting.find((card) => card.reply_draft_id === id(25)),
@@ -286,10 +285,10 @@ test("dashboard sends approved drafts to waiting, failed deliveries to reminders
 		reminders.find((card) => card.reply_draft_id === id(26))?.primary_action,
 		"Review delivery",
 	);
-	assert.ok(
-		[...reminders, ...waiting].every(
-			(card) => card.reply_draft_id !== id(24) && !("thread" in card),
-		),
+	assert.ok([...reminders, ...waiting].every((card) => !("thread" in card)));
+	assert.equal(
+		waiting.find((card) => card.reply_draft_id === id(24))?.section,
+		"working",
 	);
 });
 
@@ -485,6 +484,7 @@ test("Home shows only its partner's active drafts and one per known conversation
 	);
 	assert.deepEqual(drafts.map((card) => card.reply_draft_id).sort(), [
 		id(21),
+		id(24),
 		id(25),
 		id(26),
 	]);
@@ -534,25 +534,35 @@ test("Home explains a failed reply without changing its recorded delivery code",
 	);
 });
 
-test("Home shows a sent draft once in Done at the recorded send time", async () => {
-	const {
-		rows: [draft],
-	} = await db.query<{ sent_at: Date }>(
-		"select sent_at from reply_draft where id = $1",
-		[id(24)],
-	);
-	assert.ok(draft);
-	const done = (await inbox()).filter((card) => card.source_state === "done");
-	assert.partialDeepStrictEqual(done, [
-		{
-			item_id: `reply_draft:${id(24)}`,
-			reply_draft_status: "sent",
-			primary_action: null,
-			disposition: "inbox",
-			section: "done",
-			completed_at: draft.sent_at.toISOString(),
+test("Home list and exact card keep a legacy heuristic send pending", async (t) => {
+	const draft = id(24);
+	const item_id = `reply_draft:${draft}`;
+	const expected = {
+		item_id,
+		source_state: "working",
+		section: "working",
+		completed_at: null,
+		primary_action: null,
+		send_outcome: {
+			outcome: "pending",
+			draft_id: draft,
+			version: 2,
+			attempt_id: null,
+			email_activity_id: null,
+			failure_reason: null,
+			retry_eligible: false,
 		},
-	]);
+	};
+	await t.test("list", async () => {
+		const cards = (await inbox()).filter((card) => card.item_id === item_id);
+		assert.equal(cards.length, 1);
+		assert.partialDeepStrictEqual(cards[0], expected);
+	});
+	await t.test("exact card", async () => {
+		const response = await linkedCard(item_id);
+		assert.equal(response.status, 200);
+		assert.partialDeepStrictEqual(await response.json(), expected);
+	});
 });
 
 for (const item_id of [`suggestion:${id(32)}`, `reply_draft:${id(21)}`]) {
@@ -2213,13 +2223,12 @@ test("Home falls back to suggestions and keeps delivery feedback on their card",
 		"status = 'sent', sent_at = now(), sent_item_id = 'example-draft-sent'",
 	);
 	const suggestion = await thread();
-	assert.ok(suggestion && !("fallback_reply_draft" in suggestion));
-	assert.equal(suggestion.item_id, `suggestion:${id(60)}`);
-	assert.deepEqual(
-		(await cards())
-			.filter((card) => card.source_state === "done")
-			.map((card) => card.item_id),
-		[`reply_draft:${draft}`],
+	assert.partialDeepStrictEqual(suggestion, {
+		item_id: `suggestion:${id(60)}`,
+		fallback_reply_draft: { id: draft, send_outcome: { outcome: "pending" } },
+	});
+	assert.ok(
+		!(await cards()).some((card) => card.item_id === `reply_draft:${draft}`),
 	);
 
 	const [dismissed] = await save(user, `proposals/${id(60)}/decision`, {

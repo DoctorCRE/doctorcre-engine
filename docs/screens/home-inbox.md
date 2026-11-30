@@ -131,6 +131,8 @@ Use the existing step saves in door 18, suggestion decisions in door 21, reply d
 
 The Home Inbox and exact Home card put `send_outcome` on a draft's own row. When a different decision leads the conversation, read `fallback_reply_draft.send_outcome` on that draft, with `fallback_reply_draft.source_activity_id` for the email the draft answers. The leading email keeps its own state. A release closed for review uses `review_required: true` on the same draft row or fallback. In the open thread, a message has `send_outcome` only at the exact filed outgoing `thread[].activity_id`. The cover read has no mail or send outcome data.
 
+A legacy heuristic receipt keeps `send_outcome.outcome` at `pending`, with no completion time or retry action. When the draft has its own row, it appears in **In motion and waiting**.
+
 ## Covering the other partner's Home
 
 - [ ] Name whose Home is open and offer a return to your own. Cover lasts for this visit. The signed-in partner stays the actor.

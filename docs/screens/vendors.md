@@ -88,6 +88,8 @@ Vendors opens on a tile for each vendor category.
 
 Mail capture can save an unconfirmed introduction with source **Found in email**. The Relationships lists and counts include only confirmed introductions.
 
+For a partner ask's exact note on the Relationships page, call `GET /api/engine/relationships?contract=relationship-network.v1&activity=<uuid>`. The response includes `focused_activity` with `id`, `party_id`, `kind`, `summary`, `occurred_at`, and `author_name`, or `null` when the note is unavailable. Send one focus parameter, `activity` for a note or `step` for a next step.
+
 The proposed [client introduction branch](../visuals/flows.md#v-02--show-who-brought-the-vendor) names a recorded client who brought the vendor to the deal. It uses the same chosen and introduced marks as the other branches.
 
 ## On a phone

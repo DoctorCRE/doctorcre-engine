@@ -193,7 +193,7 @@ test("the network answers GET and an empty HEAD from the database", () =>
 		);
 	}));
 
-test("the switched graph shows current owners and opens Home steps on new and copied parties", async (t) => {
+test("the switched graph shows current owners and opens Home steps and notes", async (t) => {
 	const { db, setup, cleanup, request } = doorTest();
 	await setup();
 	t.after(async () => {
@@ -210,6 +210,7 @@ test("the switched graph shows current owners and opens Home steps on new and co
 	const blankDeal = id(816);
 	const personStep = id(818);
 	const copiedStep = id(819);
+	const note = id(821);
 	const clientId = id(302);
 	await db.query(`begin;
 		select set_config('engine.job', 'old_system', true);
@@ -282,6 +283,12 @@ test("the switched graph shows current owners and opens Home steps on new and co
 		insert into activity (id, kind, happened_at, summary) values
 			('${id(820)}', 'meeting', '2026-01-04', 'Talked about the new contact');
 		insert into activity_about (activity_id, party_id) values ('${id(820)}', '${person}');
+		insert into activity (id, kind, happened_at, summary, from_party_id) values
+			('${note}', 'note', '2026-01-02', 'Review the earlier vendor note', '${ME}'),
+			('${id(822)}', 'note', '2026-01-03', 'Newer vendor note', '${ME}'),
+			('${id(823)}', 'note', '2026-01-04', 'Deal-only note', '${ME}');
+		insert into activity_about (activity_id, party_id) values ('${note}', '${vendor}'), ('${id(822)}', '${vendor}');
+		insert into activity_about (activity_id, deal_id) values ('${id(823)}', '${deal}');
 		insert into proposal (id, kind, party_id, activity_id, activity_kind, owner_party_id, what, evidence, proposed_by_job)
 			values ('${personStep}', 'next_step', '${person}', '${id(820)}', 'meeting', '${ME}', 'Call the new contact', 'Follow up after the meeting', 'old_system');
 		set local engine.job = '';
@@ -458,4 +465,37 @@ test("the switched graph shows current owners and opens Home steps on new and co
 		set_from: null,
 	});
 	assert.equal(await focused("dell", personStep), null);
+	assert.equal(snapshot.focused_activity, undefined);
+	const focusActivity = (activity: string, user = "dell") =>
+		request(
+			{ user },
+			`relationships?contract=relationship-network.v1&activity=${activity}`,
+			{ method: "GET" },
+			{ RELATIONSHIPS_READ_SCHEMA: "next" },
+		);
+	const response = await focusActivity(note);
+	assert.equal(response.status, 200);
+	const page: unknown = await response.json();
+	assert.ok(isArguments(page) && isArguments(page.focused_activity));
+	assert.partialDeepStrictEqual(page.focused_activity, {
+		id: note,
+		party_id: vendor,
+		kind: "note",
+		summary: "Review the earlier vendor note",
+		author_name: "Example Partner",
+	});
+	assert.equal(
+		new Date(String(page.focused_activity.occurred_at)).toISOString(),
+		"2026-01-02T00:00:00.000Z",
+	);
+	for (const unavailable of [id(820), id(823), id(824)]) {
+		const response = await focusActivity(unavailable);
+		assert.equal(response.status, 200);
+		assert.partialDeepStrictEqual(await response.json(), {
+			focused_activity: null,
+		});
+	}
+	assert.equal((await focusActivity("invalid")).status, 400);
+	assert.equal((await focusActivity(`${note}&step=${personStep}`)).status, 400);
+	assert.equal((await focusActivity(note, "example")).status, 403);
 });

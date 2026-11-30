@@ -225,6 +225,62 @@ test("an opened lead orders a non-ASCII field by its bytes", () =>
 		assert.deepEqual(merged, await keysAsJsonbPrints(tx, merged));
 	}));
 
+test("Lead detail returns the older shared note by ID alongside the latest note", async (t) => {
+	const { db, setup, cleanup, request } = doorTest();
+	await setup();
+	t.after(async () => {
+		await db.query("rollback");
+		await cleanup();
+	});
+	const [joe, dell, lead, source, reply, unrelated] = Array.from(
+		{ length: 6 },
+		randomUUID,
+	);
+	await db.query(`begin;
+		set local engine.job = 'old_system';
+		insert into party (id, kind, name) values ('${joe}', 'person', 'Example Joe'),
+			('${dell}', 'person', 'Example Dell'), ('${lead}', 'company', 'Example Lead');
+		insert into app_user (id, slug) values ('${joe}', 'joe'), ('${dell}', 'dell');
+		insert into how_found (slug, label) values ('sample', 'Example');
+		update party set how_found = 'sample' where id = '${lead}';
+		insert into role (slug, label) values ('lead', 'Lead');
+		insert into stage (role, slug, label) values ('lead', 'new', 'New');
+		insert into party_role (party_id, role, stage) values ('${lead}', 'lead', 'new');
+		insert into activity (id, kind, happened_at, summary, from_party_id)
+			values ('${source}', 'note', '2026-01-01', 'Original question', '${joe}'),
+				('${unrelated}', 'note', '2026-01-03', 'Unrelated note', '${joe}');
+		insert into activity_about (activity_id, party_id) values ('${source}', '${lead}'), ('${unrelated}', '${joe}');
+		set local engine.job = '';
+		set local engine.user_id = '${dell}';
+		insert into activity (id, kind, happened_at, summary) values ('${reply}', 'note', '2026-01-02', 'Shared reply');
+		insert into activity_about (activity_id, party_id) values ('${reply}', '${lead}');
+		commit;`);
+	const response = await request(
+		{ user: "joe" },
+		`leads?workspace=leads&lead_id=${lead}`,
+		{ method: "GET" },
+		{ LEADS_READ_SCHEMA: "next" },
+	);
+	assert.equal(response.status, 200);
+	const page: unknown = await response.json();
+	assert.ok(isArguments(page) && isArguments(page.detail));
+	assert.partialDeepStrictEqual(page.detail, {
+		notes: "Shared reply",
+		correspondence: [],
+		note_entries: [
+			{ id: reply, summary: "Shared reply", author_name: "Example Dell" },
+			{ id: source, summary: "Original question", author_name: "Example Joe" },
+		],
+	});
+	assert.ok(Array.isArray(page.detail.note_entries));
+	assert.deepEqual(
+		page.detail.note_entries
+			.filter(isArguments)
+			.map((note) => new Date(String(note.occurred_at)).toISOString()),
+		["2026-01-02T00:00:00.000Z", "2026-01-01T00:00:00.000Z"],
+	);
+});
+
 test("Lead Activity marks only the exact outgoing email for its sending partner", async () => {
 	const { db, setup, cleanup, request, save } = doorTest();
 	await setup();

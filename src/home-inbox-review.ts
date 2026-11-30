@@ -68,6 +68,7 @@ type Draft = ReviewRow &
 		due_on: string | null;
 		late_target: boolean;
 		sent_at: string | null;
+		sent_confirmed: boolean;
 		failure_reason: string | null;
 		email_activity_id: string;
 		email_at: string;
@@ -101,7 +102,7 @@ type Suggestion = ReviewRow &
 		fallback_reply_draft: {
 			id: string;
 			version: string;
-			status: "approved" | "failed";
+			status: "approved" | "failed" | "sent";
 			failure_reason: string | null;
 		} | null;
 		suggestions: SuggestionReference[];
@@ -135,7 +136,7 @@ function draftRows(
 ) {
 	return sql`
 		with drafts as (
-			select r.id, r.status, r.sent_at, r.failure_reason, r.revision::text as source_version,
+			select r.id, r.status, r.sent_at, delivery.sent_confirmed, r.failure_reason, r.revision::text as source_version,
 				(select coalesce(max(id), 0) from change where table_name = 'reply_draft'
 					and record = jsonb_build_object('id', r.id)) as draft_change_id,
 				${mailGroup} as mail_group, 'email:' || md5(${mailGroup}) as mail_card_id,
@@ -148,14 +149,15 @@ function draftRows(
 				coalesce(d.name, ${senderLabel("e")}) as context_label,
 				'/deals?deal=' || d.id as open_url,
 				row_number() over (
-					partition by (r.status = 'sent'), e.conversation_id,
-						case when e.conversation_id is null or r.status = 'sent' then e.activity_id end
-					order by (release.outcome is not distinct from 'confirmed_sent'), (r.status = 'approved') desc,
+					partition by delivery.sent_confirmed, e.conversation_id,
+						case when e.conversation_id is null or delivery.sent_confirmed then e.activity_id end
+					order by (release.outcome is not distinct from 'confirmed_sent'), (r.status = 'sent'), (r.status = 'approved') desc,
 						a.happened_at desc, a.id desc
 				) as position
 			from reply_draft r
 			left join reply_draft_release release on release.draft_id = r.id
 				and release.approved_revision = r.revision
+			cross join lateral (select r.status = 'sent' and release.outcome is not distinct from 'confirmed_sent' as sent_confirmed) delivery
 			join email e on e.activity_id = r.email_activity_id
 			join activity a on a.id = e.activity_id
 			left join deal d on d.id = (
@@ -172,7 +174,7 @@ function draftRows(
 				})}
 				and (
 					r.status in ('pending', 'approved', 'failed')
-					or r.sent_at >= now() - interval '7 days'
+					or (r.status = 'sent' and (not delivery.sent_confirmed or r.sent_at >= now() - interval '7 days'))
 				)
 		)
 		-- A replaced or dropped draft keeps its rank so an older draft in the same conversation stays hidden.
@@ -506,15 +508,15 @@ function homeReviewGroups(
 			select d.*, greatest(d.draft_change_id, s.suggestion_change_id) as source_change_id,
 				s.suggestions, s.member_ids, s.pending_member_ids, s.due_on, coalesce(s.late_target, false) as late_target
 			from draft_groups d
-			left join suggestion_groups s on s.mail_group = d.mail_group and d.status <> 'sent'
-			where d.status in ('pending', 'sent') or s.id is null
+			left join suggestion_groups s on s.mail_group = d.mail_group and not d.sent_confirmed
+			where d.status = 'pending' or s.id is null
 				${dashboard ? sql`or s.kind = 'email_lead'` : sql``}
 		), suggestion_cards as (
 			select s.*, greatest(s.suggestion_change_id, d.draft_change_id) as source_change_id,
 				case when d.id is not null then jsonb_build_object('id', d.id, 'version', d.source_version,
 					'status', d.status, 'failure_reason', d.failure_reason) end as fallback_reply_draft
 			from suggestion_groups s
-			left join draft_groups d on d.mail_group = s.mail_group and d.status <> 'sent'
+			left join draft_groups d on d.mail_group = s.mail_group and not d.sent_confirmed
 			where d.status is distinct from 'pending'
 		)
 	`;
@@ -535,7 +537,7 @@ function draftCards(
 		select card.*, ${summaryFields} from draft_cards card
 		${cardSummary("card.email_activity_id")}
 		${filter ? sql`where ${filter}` : sql``}
-		order by (status = 'sent'), activity_at desc, id limit ${limit}
+		order by sent_confirmed, activity_at desc, id limit ${limit}
 	`;
 }
 
@@ -850,6 +852,10 @@ function deliveryWhy(reason: string | null) {
 }
 
 function draftReviewText(draft: Draft & ReviewMark, dashboard: boolean) {
+	const status =
+		draft.status === "sent" && !draft.sent_confirmed
+			? "approved"
+			: draft.status;
 	const sender = homeDisplayText(draft.email_sender);
 	const target = draft.deal_id ? homeDisplayText(draft.context_label) : "";
 	const source = sender ? `Email from ${sender}` : "Email";
@@ -871,7 +877,7 @@ function draftReviewText(draft: Draft & ReviewMark, dashboard: boolean) {
 		title:
 			(draft.status === "pending" &&
 				savedEmailTitle(draft.email_action_title)) ||
-			homeTitle(`reply_${draft.status}`, sender, target),
+			homeTitle(`reply_${status}`, sender, target),
 		why: draft.status === "failed" ? deliveryWhy(draft.failure_reason) : why,
 		primary_action: draft.snoozed_until ? null : action,
 	};
@@ -923,7 +929,7 @@ export async function readHomeReviewCards(
 		"proposal",
 	).execute(db);
 	const draftRows = dashboard
-		? drafts.rows.filter(({ status }) => status !== "sent")
+		? drafts.rows.filter(({ sent_confirmed }) => !sent_confirmed)
 		: drafts.rows;
 	const suggestionRows = dashboard
 		? suggestions.rows.filter(({ kind }) => kind !== "email_lead")
@@ -934,15 +940,16 @@ export async function readHomeReviewCards(
 				draft,
 				"reply_draft",
 				"email_proposal",
-				draft.status === "sent"
+				draft.sent_confirmed
 					? "done"
 					: draft.status === "approved" ||
+							draft.status === "sent" ||
 							(dashboard && unconfirmedDelivery(draft.failure_reason))
 						? "working"
 						: draft.status === "failed"
 							? "failed"
 							: "needs_attention",
-				draft.sent_at,
+				draft.sent_confirmed ? draft.sent_at : null,
 			),
 			...draftReviewText(draft, dashboard),
 			late_target:
@@ -1031,6 +1038,11 @@ export async function readHomeReviewDisposition(
 	if (kind === "reply_draft") {
 		const draft = await db
 			.selectFrom("reply_draft as r")
+			.leftJoin("reply_draft_release as release", (join) =>
+				join
+					.onRef("release.draft_id", "=", "r.id")
+					.onRef("release.approved_revision", "=", "r.revision"),
+			)
 			.leftJoin("home_mark as m", (join) =>
 				join
 					.onRef("m.reply_draft_id", "=", "r.id")
@@ -1041,13 +1053,19 @@ export async function readHomeReviewDisposition(
 				"r.status",
 				"r.dismiss_reason",
 				"m.drop_reason",
+				"release.outcome",
 				repliedFromOutlook.as("replied"),
 			])
 			.where("r.id", "=", id)
 			.where("r.owner_user_id", "=", userId)
-			.where(sourceInMailbox(sql.ref("r.email_activity_id"), userId))
+			.where(
+				sourceInMailbox(sql.ref("r.email_activity_id"), userId, {
+					requireMailbox: sql<boolean>`release.draft_id is not null`,
+				}),
+			)
 			.executeTakeFirst();
-		if (draft?.status === "sent") return { item_id, state: "done" };
+		if (draft?.status === "sent" && draft.outcome === "confirmed_sent")
+			return { item_id, state: "done" };
 		if (draft?.drop_reason)
 			return { item_id, state: "dropped", reason: draft.drop_reason };
 		if (draft?.replied) return { item_id, state: "replaced" };

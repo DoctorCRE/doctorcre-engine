@@ -655,6 +655,7 @@ async function replyEvidence(
 	} = await sql<{
 		conversation_id: string | null;
 		source_visible: boolean;
+		source_happened_at: string;
 		same_conversation: boolean;
 		activity_id: string | null;
 		happened_at: string | null;
@@ -663,7 +664,7 @@ async function replyEvidence(
 		visible: boolean | null;
 		body: string | null;
 	}>`
-		select source.conversation_id,
+		select source.conversation_id, a.happened_at::text as source_happened_at,
 			${sourceInMailbox(sql.ref("source.activity_id"), sql.ref("d.owner_user_id"), { requireMailbox: true })} as source_visible,
 			(r.draft_id is null or source.conversation_id = r.manifest ->> 'conversation_id') as same_conversation,
 			reply.id as activity_id, reply.happened_at::text,
@@ -763,8 +764,13 @@ async function checkReview(
 		});
 	return {
 		conversation_id,
-		review_activity_id: activity_id,
-		review_happened_at: happened_at,
+		review_activity_id:
+			evidence.after_source || refreshed !== undefined ? exactReview : null,
+		review_happened_at: evidence.after_source
+			? happened_at
+			: refreshed === undefined
+				? null
+				: evidence.source_happened_at,
 	};
 }
 
