@@ -9,8 +9,8 @@ A Home email suggestion can offer **Draft a reply with Doc** for the message tha
 - [ ] A compact single-row utility bar shows **Home** and today's Central date on the left. On the right are **Cover Dell** or **Cover Joe**, **Ask Doc: Catch me up**, and **+ Add**. There is no greeting filler. Cover mode shows its banner and **Return to my Home**.
 - [ ] The top strip has three tiles: **Today's Schedule**, **Critical Dates · 14d**, and **Pipeline Pulse**. Schedule shows meetings and tours with quick context. Critical Dates shows upcoming dates with urgency badges. Pipeline Pulse counts active deals, deals needing attention, new leads and replies sent today.
 - [ ] Below the strip, the left side holds **Action Queue**. Its **All**, **Replies**, **From Dell** or **From Joe**, and **Doc** filters narrow the queue. Selecting a reply, partner ask or Doc suggestion shows an inline preview and decision bar for the available actions.
-- [ ] The right side holds **Your Moves**, grouped into overdue, today and undated steps, and **Deals Needing Attention**. A step's checkbox completes it. A quiet deal or a deal missing a next step opens in the shared record side panel beside Home.
-- [ ] At 1280x640 and 1440x900, Home remains usable in light and dark themes. At 390x844 the strip and workspace stack into one scrolling column in their reading order. Touch text is 16px and touch targets are 44px.
+- [ ] The right side holds **Your Moves**, grouped into overdue, today and undated steps, and **Deals Needing Attention**. **In motion and waiting** sits below Action Queue in the left side. A step's checkbox completes it. A quiet deal or a deal missing a next step opens in the shared record side panel beside Home.
+- [ ] At 1280x640 and 1440x900, Home remains usable in light and dark themes. At 390x844 in light and dark themes, the strip and workspace stack into one scrolling column in their reading order. Touch text is 16px and touch targets are 44px.
 - [ ] A row shows up to two lines of its title and up to two lines of its reason. An ellipsis marks text that continues. Open the row to read the full text. Its accessible name includes the full title and reason.
 - [ ] The browser scrolls the focused control into view when you press Tab or Shift+Tab. Moving focus with `preventScroll` keeps the current scroll position.
 - [ ] Home has no permanent right panel, hero, greeting, explainer text, Mail priorities, Refresh inbox, Search inbox, **Done today** or **Earlier completions**. Finished work stays openable from its record's history with any Undo still available there.
@@ -35,7 +35,7 @@ What the assistant could not settle alone. The goal is zero.
 
 - [ ] Action Queue holds every decision in [What opens and what finishes it](#what-opens-and-what-finishes-it) that is not a step to do: a reply draft or failed delivery, suggestions from a call, meeting or email, a step that may be done, a lease fact, a tour comment or shortlist change, a meeting outcome, and a stale knowledge review. An outstanding meeting outcome from an earlier day is here too.
 - [ ] Each row says the decision ("Send your reply to Dr. Lane") and the fact needed to make it ("Draft says Thursday at 2:00 works").
-- [ ] Selecting a row shows its inline preview and available decisions. Open the exact item for full evidence. There is no Review button.
+- [ ] Clicking, tapping or pressing Enter on a row shows its inline preview and available decisions. A separate **Open item** action opens the exact item for full evidence. Record links open the exact record. There is no Review button.
 
 ## In motion and waiting
 
@@ -51,15 +51,19 @@ What the assistant could not settle alone. The goal is zero.
 
   Full details for ended meetings depend on the Outlook publisher sending their calendar rows. While it sends only a review for an ended meeting, the tile can show the title and times from that review. [Outlook publisher change](https://github.com/DoctorCRE/carr-system/issues/3265)
 
+<a id="deals"></a>
+
 ## Pipeline Pulse and Deals Needing Attention
 
 - [ ] Pipeline Pulse links to the relevant Deals board and Leads views.
 - [ ] The Deals board counts line reads "38 open · 4 parked · 6 national · 9 prospects". A count of zero is left out. Use `review.open_deals.count` for the open local count. Active local deals without a board column stay in Monday review progress. The counts line opens the Deals board.
 - [ ] On the Deals board the seven phases appear, each with its count of open deals, in board column order. A phase opens the board at that column.
-- [ ] **Needs attention** lists by name the deals that carry the board's Needs attention badge, with the reason that badge shows, such as "A next step is late." Each name opens the deal in the shared record side panel beside Home. See [Deal attention](../new-database.md#deal-attention).
+- [ ] **Deals Needing Attention** lists quiet deals and deals missing a next step by name, with the reason each appears. Each name opens the deal in the shared record side panel beside Home. See [Deal attention](../new-database.md#deal-attention).
 - [ ] "7 have no next step" counts the open deals whose list row says "No next step set" and opens that list on Missing next step. An undated step still counts as a step, and so does a client step the row shows.
 - [ ] On the Deals board, **Monday review** shows this week's progress, "31 of 47", and opens the review. When a deal closed or was lost or a prospect was dropped this week, it adds "includes 1 closed or lost and 2 dropped this week" so the total still holds.
 - [ ] Every number matches what the Deals board, Deals list and Monday review show at the same moment. See [Deals](deals.md).
+
+<a id="coming-up"></a>
 
 ## Critical Dates · 14d
 
@@ -89,7 +93,7 @@ What the assistant could not settle alone. The goal is zero.
 - [ ] A repeating step shows its repeat mark from the saved cadence. Completing it opens the next dated occurrence. Undo of a direct completion is available while the successor is open and untouched. An eligible automatic deal-step completion appears in the owner's review for seven days, also requiring an open and untouched successor. The review sends the original completed step's ID and job completion change ID to Undo. A successful Undo reopens the original and removes the review on refresh.
 - [ ] Mail sent by either partner never asks either partner which deal or vendor it belongs to, whichever mailbox it is in. It is still queued for automatic filing. A partner's addresses are their stored contact addresses.
 - [ ] A row shows its due date once. The why line does not repeat it.
-- [ ] Click or press Enter on a row to open the exact email, record, or review beside the list. Dates use Central time and read as words. Keep internal codes, schedule offsets, status prefixes, raw timestamps, and Markdown out of display text when it can be cleaned up reliably. Preserve the saved evidence.
+- [ ] Click, tap or press Enter on an Action Queue row to show its inline preview and decision bar. Use **Open item** for the exact email or review beside Home; record links open the exact record. Other rows open their item beside the list. Dates use Central time and read as words. Keep internal codes, schedule offsets, status prefixes, raw timestamps, and Markdown out of display text when it can be cleaned up reliably. Preserve the saved evidence.
 - [ ] Put the action that finishes or opens the review in the same place on every row. Offer **Snooze** and **Drop** where supported, on a Your Moves row on hover or focus and inside the open item. An Action Queue row offers **Snooze** and **Drop** on hover or focus, always reachable on touch, without opening the item. Snooze sets a return time. Snooze offers **Tomorrow** (the next day at 8:00 AM Central), **Next week** (the coming Monday at 8:00 AM Central) and a month calendar. Every future date can be clicked, and the snooze saves to 8:00 AM that day. Drop requires a reason. It offers up to five one-tap reasons above a text box: the reasons this partner used most when dropping that kind of item, most-used first, topped up with starter reasons ([drop reasons](../new-database.md#drop-reasons)). Tapping a reason saves the drop with that reason; a typed reason saves as typed and counts toward later choices. If the reasons read fails, only the text box shows, with no error text. **Reject** with a reason finishes a lease fact review. Home has no Hide or set-waiting-person control.
 - [ ] A successful finish removes the row immediately. Finishes elsewhere take effect on the next refresh. Show a temporary Undo after a save that supports it. Undo brings back the exact row. Once a reply is sent or a suggestion is decided, the action is final.
 - [ ] Your Moves uses a checkbox to complete each step. Home has no batch snooze. Each row snoozes on its own.
