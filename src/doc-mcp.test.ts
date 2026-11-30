@@ -332,6 +332,11 @@ test("Doc-file input stays bound to the current owner and attachment claim", asy
 			`.execute(tx);
 			return rows;
 		});
+	assert.deepEqual(await visible(owner, active), []);
+	await db.query(
+		"update doc_turn_attachment set claim_id = $1 where id = any($2::uuid[])",
+		[active, fixtures.map(({ id }) => id)],
+	);
 	assert.deepEqual(
 		await visible(owner, active),
 		fixtures.map(({ id, kind }) => ({ id, kind })),
@@ -367,6 +372,13 @@ test("Doc-file input stays bound to the current owner and attachment claim", asy
 		[active],
 	);
 	assert.deepEqual(await visible(owner, active), []);
+	const replacement = randomUUID();
+	await db.query(
+		`update doc_turn set claim_id = $2, claim_until = clock_timestamp() + interval '60 seconds'
+		where claim_id = $1`,
+		[active, replacement],
+	);
+	assert.deepEqual(await visible(owner, replacement), []);
 });
 
 test("Doc readiness connects over MCP without exposing any tools or claim", async () => {

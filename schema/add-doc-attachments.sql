@@ -8,6 +8,7 @@ create table doc_turn_attachment (
 	owner_user_id uuid not null,
 	kind text not null check (kind in ('pdf', 'photo')),
 	expires_at timestamptz not null,
+	claim_id uuid,
 	constraint doc_turn_attachment_turn foreign key (turn_id, owner_user_id)
 		references doc_turn (id, owner_user_id) on delete cascade
 );
@@ -25,6 +26,7 @@ create policy doc_turn_attachment_read on doc_turn_attachment for select to engi
 	and exists (
 		select from doc_turn t where t.id = turn_id and t.owner_user_id = doc_turn_attachment.owner_user_id
 			and t.state = 'working' and t.claim_until > clock_timestamp() + interval '15 seconds'
+			and t.claim_id = doc_turn_attachment.claim_id
 			and t.claim_id::text = current_setting('engine.doc_attachment_claim', true)
 	)
 );
