@@ -1,7 +1,11 @@
 import { lstatSync, realpathSync, statSync } from "node:fs";
 import { basename, dirname, join, resolve } from "node:path";
 import { isDeepStrictEqual } from "node:util";
-import { type DocFileAction, docFileBytes } from "../src/doc-file-binding.ts";
+import {
+	type DocFileAction,
+	docFileBytes,
+	docPreviewMaxBytes,
+} from "../src/doc-file-binding.ts";
 
 function resolveTarget(path: string) {
 	const requested = resolve(path);
@@ -37,25 +41,31 @@ function bindFileWrite(path: string, bytes: Uint8Array): DocFileAction {
 }
 
 function exactText(bytes: Uint8Array) {
-	if (bytes.byteLength > 1024) return;
 	try {
 		const text = new TextDecoder("utf-8", {
 			fatal: true,
 			ignoreBOM: true,
 		}).decode(bytes);
-		if (text.length <= 256 && !text.includes("\0")) return text;
+		if (!text.includes("\0")) return text;
 	} catch {
 		return;
 	}
 }
 
 export function prepareDocFileWrite(path: string, contents: Uint8Array) {
+	if (contents.byteLength > docPreviewMaxBytes)
+		throw new Error("This file is too large to preview for Doc approval.");
 	const bytes = Uint8Array.from(contents);
 	const bound = bindFileWrite(path, bytes);
 	const text = exactText(bytes);
 	const approval = {
 		target: bound.target,
-		binding: { ...bound.binding, ...(text === undefined ? {} : { text }) },
+		binding: {
+			...bound.binding,
+			...(text === undefined
+				? { base64: Buffer.from(bytes).toString("base64") }
+				: { text }),
+		},
 	};
 	let dispatched = false;
 	return {

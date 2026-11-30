@@ -56,6 +56,7 @@ import {
 } from "./doc-link-routes.ts";
 import { docMcp } from "./doc-mcp.ts";
 import { docPreferenceRoutes } from "./doc-preferences.ts";
+import type { DocSkillBindings } from "./doc-skill-results.ts";
 import { heldStepReviews } from "./held-steps.ts";
 import { homeDropReasons } from "./home-drop-reasons.ts";
 import { homeInbox } from "./home-inbox.ts";
@@ -120,7 +121,9 @@ export type WorkerEnv = NextSaveEnv &
 	DealWatchEnv &
 	SignInFixtureEnv &
 	IntakeEnv & {
-		Bindings: { CF_VERSION_METADATA: { id: string; tag?: string } };
+		Bindings: DocSkillBindings & {
+			CF_VERSION_METADATA: { id: string; tag?: string };
+		};
 	};
 
 let startedAt: string | undefined;

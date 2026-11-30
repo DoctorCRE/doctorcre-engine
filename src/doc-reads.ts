@@ -8,6 +8,7 @@ import {
 	readNextDealDetail,
 } from "./deals/next-detail.ts";
 import { docChoice } from "./doc-models.ts";
+import type { RecordSkill } from "./doc-skill-results.ts";
 import { checkInWording } from "./home-steps.ts";
 import { readNextLeadDetail } from "./leads/detail.ts";
 import type { DB } from "./next-database.d.ts";
@@ -244,6 +245,12 @@ const privateEmailProposal = z.object({
 		}),
 	]),
 });
+const recordSkillAnswer = z.union([
+	z.object({ artifact: z.object({ kind: z.literal("website_preview") }) }),
+	z.object({
+		proposal: z.object({ kind: z.enum(["website_publish", "loi_comparison"]) }),
+	}),
+]);
 const shareAnswer = z.object({
 	kind: z.enum(["answer", "clarification", "refusal"]),
 	text: z.string(),
@@ -260,7 +267,10 @@ type ShareTurn = {
 };
 
 export function prepareDocShareTurn(turn: ShareTurn) {
-	if (privateEmailProposal.safeParse(turn.answer).success)
+	if (
+		recordSkillAnswer.safeParse(turn.answer).success ||
+		privateEmailProposal.safeParse(turn.answer).success
+	)
 		return { evidence: null, view: null };
 	const answer = shareAnswer.safeParse(turn.answer).data;
 	const captured = z.array(shareRef).safeParse(turn.share_sources).data;
@@ -437,6 +447,7 @@ async function recordFacts(
 	db: Transaction<DB>,
 	source: Source,
 	partner: string,
+	skill?: RecordSkill["skill"],
 ) {
 	const { kind, id } = source.ref;
 	switch (kind) {
@@ -444,13 +455,58 @@ async function recordFacts(
 			const deal = await readNextDealDetail(db, id);
 			if ("error" in deal) return null;
 			// The deal detail's owner is a sign-in name; Doc names people as leads and clients do.
-			const { owner } = await db
+			const { owner, market } = await db
 				.selectFrom("deal")
 				.innerJoin("party", "party.id", "deal.owner_user_id")
-				.select("party.name as owner")
+				.leftJoin("market", "market.id", "deal.market_id")
+				.select(["party.name as owner", "market.name as market"])
 				.where("deal.id", "=", id)
 				.executeTakeFirstOrThrow();
 			const { client_id, client_name, participants } = deal;
+			const requirements =
+				skill === "client_website" || skill === "requirement_email"
+					? await db
+							.selectFrom("space_need as n")
+							.leftJoin("market as m", "m.id", "n.market_id")
+							.select([
+								"n.name",
+								"n.min_sf",
+								"n.max_sf",
+								"n.space_type",
+								"n.max_rate_sf_yr",
+								"n.must_haves",
+								"m.name as market",
+							])
+							.where("n.deal_id", "=", id)
+							.orderBy("n.created_at")
+							.orderBy("n.id")
+							.execute()
+					: undefined;
+			const documents =
+				skill === "compare_lois" || skill === "client_website"
+					? await db
+							.selectFrom("document as d")
+							.select([
+								"d.id as document_id",
+								"d.name",
+								"d.kind",
+								"d.version",
+								"d.sha256",
+								"d.supersedes_id",
+								sql<string | null>`(select e.id from document_extraction e
+						where e.document_id = d.id and e.deal_id = d.deal_id and e.status = 'produced'
+						order by e.extracted_at desc, e.id desc limit 1)`.as(
+									"extraction_id",
+								),
+							])
+							.where("d.deal_id", "=", id)
+							.$if(skill === "compare_lois", (query) =>
+								query.where("d.kind", "=", "loi"),
+							)
+							.orderBy("d.created_at", "desc")
+							.orderBy("d.id")
+							.execute()
+					: undefined;
 			return {
 				owner,
 				phase: deal.phase,
@@ -458,6 +514,21 @@ async function recordFacts(
 					client_id !== null && client_name !== null
 						? { id: client_id, name: client_name }
 						: null,
+				...(requirements && {
+					requirements,
+					market,
+					critical_dates: deal.critical_dates.map(
+						({ kind, due_on, status }) => ({ kind, due_on, status }),
+					),
+					market_agents: participants
+						.filter(({ role }) => role === "market_agent")
+						.map(({ party_id, name }) => ({ party_id, name })),
+				}),
+				...(documents && { documents }),
+				...(skill === "client_website" && {
+					properties: deal.properties,
+					client_portal_url: deal.client_portal_url,
+				}),
 				listing_agents: participants
 					.filter(({ role }) => role === "listing_agent")
 					.map(({ party_id, name }) => ({ id: party_id, name })),
@@ -473,6 +544,19 @@ async function recordFacts(
 			return {
 				owner: lead.detail.owner_label ?? null,
 				stage: lead.detail.stage_label ?? lead.detail.stage,
+				...(skill === "lead_outreach" && {
+					email: lead.detail.email,
+					contact: lead.detail.reachability,
+					recent_contact: lead.detail.correspondence
+						.slice(0, 5)
+						.map(({ id, kind, occurred_at, summary, connected }) => ({
+							id,
+							kind,
+							occurred_at,
+							summary,
+							connected,
+						})),
+				}),
 			};
 		}
 		case "client": {
@@ -505,8 +589,9 @@ export async function readDocRecord(
 	db: Transaction<DB>,
 	source: Source,
 	partner: string,
+	skill?: RecordSkill["skill"],
 ) {
-	const facts = await recordFacts(db, source, partner);
+	const facts = await recordFacts(db, source, partner, skill);
 	if (!facts) return null;
 	const { kind, id } = source.ref;
 	const target = kind === "deal" ? "deal_id" : "party_id";

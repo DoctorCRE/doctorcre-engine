@@ -18,6 +18,7 @@ import { afterEach, beforeEach, mock, test } from "node:test";
 import { z } from "zod";
 import {
 	hasManagedPolicy,
+	postDocLink,
 	readDocLinkConfig,
 	runDocLink,
 } from "../scripts/doc-link.ts";
@@ -1067,3 +1068,76 @@ for (const correcting of [false, true]) {
 		]);
 	});
 }
+
+test("a native write previews complete long text and exact binary bytes before dispatch", async () => {
+	const approvalId = "72000000-0000-4000-8000-000000000071";
+	const { prepareDocFileWrite } = await import("../scripts/doc-file-write.ts");
+	await using scratch = await mkdtempDisposable(
+		join(process.cwd(), ".scratch."),
+	);
+	for (const [name, bytes, preview] of [
+		[
+			"site.html",
+			Buffer.from("<p>Example property</p>".repeat(400)),
+			{ text: "<p>Example property</p>".repeat(400) },
+		],
+		[
+			"comparison.xlsx",
+			Buffer.from([0x50, 0x4b, 3, 4, 0x00, 0xff]),
+			{ base64: "UEsDBAD/" },
+		],
+	] as const) {
+		const target = join(scratch.path, name);
+		const gate = prepareDocFileWrite(target, bytes);
+		assert.partialDeepStrictEqual(gate.action.binding, preview);
+		assert.equal(
+			await gate.dispatch(
+				async () => false,
+				() => assert.fail("denied write"),
+			),
+			false,
+		);
+		let written: Uint8Array | undefined;
+		assert.equal(
+			await gate.dispatch(
+				async (action) => {
+					const response = await postDocLink(
+						{ engine, credential, claude },
+						"file-write",
+						{
+							body: JSON.stringify({
+								kind: "check",
+								id: approvalId,
+								claim_id: firstClaim,
+								...action,
+							}),
+						},
+						async (url, request) => {
+							assert.equal(
+								String(url),
+								`${engine}/api/engine/doc/link/file-write`,
+							);
+							assert.equal(
+								new Headers(request?.headers).get("Authorization"),
+								`Bearer ${credential}`,
+							);
+							assert.partialDeepStrictEqual(JSON.parse(String(request?.body)), {
+								kind: "check",
+								id: approvalId,
+								claim_id: firstClaim,
+								binding: preview,
+							});
+							return new Response(null, { status: 204 });
+						},
+					);
+					return response?.status === 204;
+				},
+				(_, contents) => {
+					written = contents;
+				},
+			),
+			true,
+		);
+		assert.deepEqual(Buffer.from(written ?? []), bytes);
+	}
+});

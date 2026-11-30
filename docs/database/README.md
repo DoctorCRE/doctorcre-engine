@@ -4,6 +4,8 @@ Follow a made-up client through a deal and its knowledge in [Follow a record](fo
 
 See the [connection inventory](connections.md) for the links each record needs and when the database checks them.
 
+Doc skill artifact references live in [Doc turn](tables/next.doc_turn.md). The private bucket stores their bytes. Approved publications and filings use the existing [save receipt](tables/next.save_receipt.md). [Record skill results](../new-database.md#record-skill-results)
+
 Each overview drawing shows an area and its links to areas listed later, so every connected pair appears once. The number on each line counts foreign keys. Each area page shows connections in small drawings and lists their exact tables and columns below.
 
 <!-- Begin master drawing -->

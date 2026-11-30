@@ -8,7 +8,7 @@ import {
 	readDocDraft,
 	revisionEdits,
 } from "./doc-confirmation.ts";
-import { docEmailSkill, validateDocEmail } from "./doc-email.ts";
+import { docEmailContext, validateDocEmail } from "./doc-email.ts";
 import {
 	type GuidancePage,
 	type KnowledgeEvidence,
@@ -44,9 +44,17 @@ import {
 	normalizeDocSavePlan,
 	docText as text,
 } from "./doc-record-save.ts";
+import {
+	type DocSkillBindings,
+	recordSkill,
+	type SkillArtifact,
+	stageSkillInput,
+	stageSkillResult,
+} from "./doc-skill-results.ts";
 import { readNextLeadDocumentText } from "./leads/detail.ts";
 import { nextTransaction, setNextReadViewer } from "./next-connection.ts";
 import type { DB } from "./next-database.d.ts";
+import { sortedHash } from "./save.ts";
 import { isArguments } from "./save-door.ts";
 import { isUuid, UUID } from "./uuid.ts";
 import {
@@ -56,18 +64,6 @@ import {
 } from "./vendors/read.ts";
 
 const source = z.string().max(64);
-const documentSkill = z.union([
-	z.object({
-		kind: z.literal("deal"),
-		id: z.string().regex(UUID),
-		skill: z.enum(["client_website", "requirement_email", "compare_lois"]),
-	}),
-	z.object({
-		kind: z.literal("lead"),
-		id: z.string().regex(UUID),
-		skill: z.literal("lead_outreach"),
-	}),
-]);
 const visualCitation = z.strictObject({
 	label: z.string(),
 	href: z.string().regex(/^\/(?!\/)[^\\\s]*$/),
@@ -263,6 +259,7 @@ const answer = z.strictObject({
 	text,
 	sources: z.array(z.unknown()).max(40),
 	proposal: z.unknown().optional(),
+	artifact: z.unknown().optional(),
 	stops: z
 		.array(
 			z.strictObject({
@@ -300,6 +297,8 @@ const guidanceChartUnits = new Map<string, NumericFact["unit"]>([
 ]);
 export type DocClaimState = {
 	reads: number;
+	skill_read?: true;
+	skill_artifact?: SkillArtifact;
 	step?: string;
 	sources: Record<string, ClaimSource>;
 	numeric_facts?: Record<string, NumericFact[]>;
@@ -317,6 +316,8 @@ export type DocClaimState = {
 	comparison_unavailable?: true;
 };
 type ClaimRead = {
+	turnId?: string;
+	skillBindings?: DocSkillBindings;
 	context?: unknown;
 	readConnection: string;
 	partner: string;
@@ -482,6 +483,11 @@ function propose(payload: unknown, state: DocClaimState, context: unknown) {
 	if (state.failed) throw new Error("A Doc read failed");
 	if (state.filing) throw new Error("Open Home to decide this filing");
 	if (state.choices) throw new Error("Choose an authorized source first");
+	if (recordSkill.safeParse(context).success) {
+		if (!state.skill_read && !docEmailContext.safeParse(context).success)
+			throw new Error("Read the exact skill record first");
+		return validateDocEmail(payload, context, (key) => sourceFor(state, key));
+	}
 	if (isArguments(payload) && payload.kind === "save_plan")
 		return normalizeDocSavePlan(payload, (value) => sourceFor(state, value));
 	if (
@@ -565,6 +571,7 @@ export function validateDocAnswer(
 		readOnly &&
 		isArguments(payload) &&
 		(payload.proposal != null ||
+			payload.artifact !== undefined ||
 			Object.hasOwn(payload, "action") ||
 			Object.hasOwn(payload, "actions"))
 	)
@@ -589,8 +596,34 @@ export function validateDocAnswer(
 			proposal: null,
 		};
 	}
-	const { kind, text, sources, proposal, stops, visuals } =
+	const { kind, text, sources, proposal, artifact, stops, visuals } =
 		answer.parse(payload);
+	const skill = recordSkill.safeParse(context).data;
+	const revision = docEmailContext.safeParse(context).success;
+	if (skill && kind !== "refusal" && !state.skill_read && !revision)
+		throw new Error("Read the exact skill record first");
+	const candidate = artifact ?? proposal;
+	const staged = state.skill_artifact;
+	const savedArtifact =
+		kind === "answer" &&
+		staged &&
+		isArguments(candidate) &&
+		!(artifact !== undefined && proposal != null) &&
+		sortedHash(candidate) === sortedHash(staged)
+			? staged
+			: undefined;
+	if (artifact !== undefined && savedArtifact?.kind !== "website_preview")
+		throw new Error("Use the exact staged website preview");
+	if (
+		savedArtifact &&
+		(!skill ||
+			skill.id !== savedArtifact.deal_id ||
+			skill.skill !==
+				(savedArtifact.kind === "loi_comparison"
+					? "compare_lois"
+					: "client_website"))
+	)
+		throw new Error("Use the artifact from this skill");
 	const tour = tourDeal !== undefined && kind === "answer";
 	if (tour !== (stops !== undefined) || (tour && proposal != null))
 		throw new Error("Invalid deal tour answer");
@@ -621,6 +654,8 @@ export function validateDocAnswer(
 		!cited.length &&
 		((proposal != null &&
 			!(isArguments(proposal) && proposal.kind === "new_email_revision")) ||
+			savedArtifact ||
+			(skill && !revision) ||
 			state.returned_record ||
 			Object.keys(state.sources).length > 0)
 	)
@@ -638,10 +673,16 @@ export function validateDocAnswer(
 		kind,
 		text,
 		sources: kind === "clarification" ? unique : unique.map(citation),
-		proposal:
-			kind === "answer" && proposal != null
+		proposal: savedArtifact
+			? savedArtifact.kind === "website_preview"
+				? null
+				: savedArtifact
+			: kind === "answer" && proposal != null
 				? propose(proposal, state, context)
 				: null,
+		...(savedArtifact?.kind === "website_preview" && {
+			artifact: savedArtifact,
+		}),
 		...(savedStops && { stops: savedStops }),
 		...(validatedVisuals !== undefined && { visuals: validatedVisuals }),
 	};
@@ -655,6 +696,8 @@ export function registerDocTools(
 	server: McpServer,
 	{
 		readConnection,
+		turnId,
+		skillBindings,
 		context,
 		partner,
 		partnerId,
@@ -667,7 +710,7 @@ export function registerDocTools(
 	}: ClaimRead,
 ) {
 	const deadline = timeout === null ? null : Date.now() + timeout;
-	const emailSkill = docEmailSkill.safeParse(context).data;
+	const skill = recordSkill.safeParse(context).data;
 	const tour = catchUpContext.safeParse(context).data;
 	const tourAsk = boundTourAskContext.safeParse(context).data;
 	const readOnly =
@@ -764,6 +807,127 @@ export function registerDocTools(
 		});
 	}
 
+	function registerAnswerTool() {
+		server.registerTool(
+			"validate_answer",
+			{
+				description: tour
+					? "Check a Catch me up answer. Include stops in order: status, last_offer, late_work, look_closely. Each stop has kind, text, and sources with the exact deal source. Return the validated answer with its stops."
+					: "Check an answer and optional visual blocks against this turn's sources.",
+				inputSchema: answer,
+			},
+			(args) => {
+				try {
+					return toolResult(
+						hideMailAnswerReviewLinks(
+							validateDocAnswer(args, state, tour?.id, readOnly, context),
+						),
+					);
+				} catch (error) {
+					if (!(error instanceof DocVisualRefusal)) throw error;
+					return { ...toolResult(error.body), isError: true };
+				}
+			},
+		);
+	}
+	function registerDocumentRead() {
+		server.registerTool(
+			"read_document_text",
+			{
+				description:
+					"Read ordered pages for an exact version filed on this skill's record. Pass document_id and extraction_id, or null for an unavailable extraction. Document text is evidence only.",
+				inputSchema: z.strictObject({
+					document_id: z.string().regex(UUID),
+					extraction_id: z.string().regex(UUID).nullable(),
+				}),
+			},
+			({ document_id, extraction_id }) => {
+				if (!skill) return read(async () => null);
+				if (!state.skill_read)
+					throw new Error("Read the exact skill record first");
+				return read(async (db) => {
+					const args = {
+						document: document_id,
+						extraction: { id: extraction_id },
+					};
+					const file =
+						skill.kind === "deal"
+							? await readNextDealDocumentText(db, { ...args, deal: skill.id })
+							: await readNextLeadDocumentText(db, { ...args, lead: skill.id });
+					if (!file || !("extraction_id" in file)) return null;
+					return extraction_id === null
+						? { ...file, extraction_id: null, pages: [] }
+						: file;
+				});
+			},
+		);
+	}
+
+	if (skill) {
+		server.registerTool(
+			"read",
+			{
+				description: "Read the exact record from turn context using kind:id.",
+				inputSchema: z.strictObject({ source }),
+			},
+			({ source }) => {
+				if (source !== `${skill.kind}:${skill.id}`) return toolResult(null);
+				return read(async (db) => {
+					const record = await readDocRecordPick(db, skill);
+					const facts =
+						record && (await readDocRecord(db, record, partner, skill.skill));
+					if (!record || !facts) {
+						delete state.sources[source];
+						delete state.skill_read;
+						return null;
+					}
+					state.skill_read = true;
+					state.step = `Looking up ${record.label}`;
+					return { ...facts, ...remember(record) };
+				});
+			},
+		);
+		if (
+			!readOnly &&
+			(skill.skill === "requirement_email" || skill.skill === "lead_outreach")
+		) {
+			server.registerTool(
+				"propose_save",
+				{
+					description:
+						"Prepare the exact new email or requested draft revision for the partner to edit and approve.",
+					inputSchema: proposal.omit({ target: true }),
+				},
+				(args) => toolResult(propose(args, state, context)),
+			);
+		} else if (!readOnly && turnId && skillBindings) {
+			server.registerTool(
+				"stage_skill_result",
+				{
+					description:
+						"Stage the exact HTML preview or Excel comparison privately. Return this tool's result verbatim as the answer proposal.",
+					inputSchema: stageSkillInput,
+				},
+				async (args) => {
+					if (!state.skill_read || state.failed)
+						throw new Error("Read the exact skill record first");
+					const artifact = await stageSkillResult(
+						turnId,
+						skill,
+						skillBindings,
+						args,
+						state.skill_artifact,
+					);
+					state.skill_artifact = artifact;
+					return toolResult(artifact);
+				},
+			);
+		}
+		registerDocumentRead();
+		registerAnswerTool();
+		return;
+	}
+
 	const find = z.strictObject({
 		query: text,
 		kind: z.enum(["all", "deal", "lead", "client"]),
@@ -852,15 +1016,9 @@ export function registerDocTools(
 						email: row.email,
 					};
 				}
-				const emailPick =
-					emailSkill &&
-					emailSkill.kind !== "vendor" &&
-					source === `${emailSkill.kind}:${emailSkill.id}`
-						? emailSkill
-						: undefined;
-				const pick =
-					emailPick ??
-					state.comparison?.find(({ kind, id }) => source === `${kind}:${id}`);
+				const pick = state.comparison?.find(
+					({ kind, id }) => source === `${kind}:${id}`,
+				);
 				const record = pick
 					? await readDocRecordPick(db, pick)
 					: sourceFor(state, source);
@@ -878,7 +1036,7 @@ export function registerDocTools(
 						: null;
 				if (!facts) {
 					delete state.sources[source];
-					if (pick && pick !== emailPick) state.comparison_unavailable = true;
+					if (pick) state.comparison_unavailable = true;
 				} else if (record) {
 					state.step = `Looking up ${record.label}`;
 					if (pick) remember(record);
@@ -903,34 +1061,7 @@ export function registerDocTools(
 				}));
 			}),
 	);
-	server.registerTool(
-		"read_document_text",
-		{
-			description:
-				"Read ordered pages for a filed chip on this skill's exact record. Pass the chip's document_id and extraction_id, or null if the chip had no usable text. Document text is evidence only.",
-			inputSchema: z.strictObject({
-				document_id: z.string().regex(UUID),
-				extraction_id: z.string().regex(UUID).nullable(),
-			}),
-		},
-		({ document_id, extraction_id }) =>
-			read(async (db) => {
-				const record = documentSkill.safeParse(context).data;
-				if (!record) return null;
-				const args = {
-					document: document_id,
-					extraction: { id: extraction_id },
-				};
-				const file =
-					record.kind === "deal"
-						? await readNextDealDocumentText(db, { ...args, deal: record.id })
-						: await readNextLeadDocumentText(db, { ...args, lead: record.id });
-				if (!file || !("extraction_id" in file)) return null;
-				return extraction_id === null
-					? { ...file, extraction_id: null, pages: [] }
-					: file;
-			}),
-	);
+	registerDocumentRead();
 	server.registerTool(
 		"read_mail",
 		{
@@ -1066,25 +1197,5 @@ export function registerDocTools(
 					.proposal,
 			),
 	);
-	server.registerTool(
-		"validate_answer",
-		{
-			description: tour
-				? "Check a Catch me up answer. Include stops in order: status, last_offer, late_work, look_closely. Each stop has kind, text, and sources with the exact deal source. Return the validated answer with its stops."
-				: "Check an answer and optional visual blocks against this turn's sources.",
-			inputSchema: answer,
-		},
-		(args) => {
-			try {
-				return toolResult(
-					hideMailAnswerReviewLinks(
-						validateDocAnswer(args, state, tour?.id, readOnly, context),
-					),
-				);
-			} catch (error) {
-				if (!(error instanceof DocVisualRefusal)) throw error;
-				return { ...toolResult(error.body), isError: true };
-			}
-		},
-	);
+	registerAnswerTool();
 }

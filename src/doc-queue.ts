@@ -784,7 +784,10 @@ export async function finishDocTurn(
 				"stops" in validated
 					? sql<JsonObject>`${JSON.stringify(attributed)}::jsonb ||
 					jsonb_build_object('tour_saved_at', clock_timestamp())`
-					: attributed;
+					: "artifact" in validated
+						? sql<JsonObject>`${JSON.stringify(attributed)}::jsonb ||
+							jsonb_build_object('skill_preview_saved_at', clock_timestamp())`
+						: attributed;
 		} catch (error) {
 			if (error instanceof DocVisualRefusal) throw error;
 			return 422;

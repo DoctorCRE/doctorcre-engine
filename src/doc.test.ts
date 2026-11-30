@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { mkdtempDisposable } from "node:fs/promises";
 import { join } from "node:path";
@@ -10,6 +10,7 @@ import pg from "pg";
 import { z } from "zod";
 import { prepareDocFileWrite } from "../scripts/doc-file-write.ts";
 import { activityDoor } from "./activity/next-record.ts";
+import { openClientWebsite } from "./deals/client-website-access.ts";
 import { readNextDealDetail } from "./deals/next-detail.ts";
 import { dealParticipants } from "./deals/participants.ts";
 import { docRoutes, recentDocTurns } from "./doc.ts";
@@ -29,6 +30,7 @@ import { docMcp } from "./doc-mcp.ts";
 import { finishDocJudgment, finishDocTurn } from "./doc-queue.ts";
 import { findDocRecords } from "./doc-reads.ts";
 import { homeInbox } from "./home-inbox.ts";
+import { readNextLeadDetail } from "./leads/detail.ts";
 import { nextTransaction } from "./next-connection.ts";
 import type { DB as NextDB } from "./next-database.d.ts";
 import { jobStamp, type NextSaveEnv, userStamp } from "./next-door.ts";
@@ -213,7 +215,11 @@ type Body<Path> = {
 									? { turn: Turn }
 									: { conversations: Chat[]; next_before: string | null });
 
-function client(user = "joe", writer = connectionString) {
+function docClientRequest(
+	user = "joe",
+	writer = connectionString,
+	bindings: object = {},
+) {
 	const api = docRoutes();
 	const app = new Hono<typeof api extends Hono<infer Env> ? Env : never>();
 	app.use("*", async (c, next) => {
@@ -223,21 +229,30 @@ function client(user = "joe", writer = connectionString) {
 	app.route("/", api);
 	app.route("/", homeInbox);
 	app.use("/reply-drafts/*", userStamp).route("/", replyDrafts);
-	app.use("/deals/*", userStamp).route("/", dealParticipants);
+	app
+		.use("/deals/*", userStamp)
+		.route("/", dealParticipants)
+		.route("/", openClientWebsite);
+	return (path: string, body?: object) =>
+		app.request(path, body && { method: "POST", body: JSON.stringify(body) }, {
+			DATABASE_WRITER: { connectionString: writer },
+			DATABASE: { connectionString },
+			HOME_INBOX_READ_SCHEMA: "next",
+			...bindings,
+		});
+}
+function client(
+	user = "joe",
+	writer = connectionString,
+	bindings: object = {},
+) {
+	const request = docClientRequest(user, writer, bindings);
 	return async <Path extends string>(
 		path: Path,
 		status: number | number[],
 		body?: object,
 	) => {
-		const response = await app.request(
-			path,
-			body && { method: "POST", body: JSON.stringify(body) },
-			{
-				DATABASE_WRITER: { connectionString: writer },
-				DATABASE: { connectionString },
-				HOME_INBOX_READ_SCHEMA: "next",
-			},
-		);
+		const response = await request(path, body);
 		const raw = await response.text();
 		if (typeof status === "number") assert.equal(response.status, status, raw);
 		else assert.ok(status.includes(response.status), raw);
@@ -2218,8 +2233,10 @@ test("Doc skill status follows the exact claim and reruns in the same chat", asy
 	const mac = await issue(owner);
 	const first = await claim(mac);
 	const context = { ...deal.ref, skill: "requirement_email" };
+	const source = `deal:${deal.ref.id}`;
 	assert.deepEqual(first.turn.context, context);
 	assert.equal((await send(path, 200)).state, "working");
+	await skillTool(mac, first.claim_id, "read", { source });
 	assert.equal(
 		(
 			await complete(mac, {
@@ -2244,6 +2261,7 @@ test("Doc skill status follows the exact claim and reruns in the same chat", asy
 	await send("/turns", 202, { ...question, conversation_id });
 	const second = await claim(mac);
 	assert.deepEqual(second.turn.context, context);
+	await skillTool(mac, second.claim_id, "read", { source });
 	assert.equal(
 		(
 			await complete(mac, {
@@ -2252,7 +2270,7 @@ test("Doc skill status follows the exact claim and reruns in the same chat", asy
 				answer: {
 					kind: "answer",
 					text: "The result is ready.",
-					sources: [],
+					sources: [source],
 					proposal: null,
 				},
 			})
@@ -5589,6 +5607,17 @@ test("an exact file approval admits only the bound action on the originating liv
 		204,
 	);
 	assert.equal((await file(request, foreign)).status, 404);
+	const { text: _text, ...digestOnly } = request.binding;
+	assert.equal((await file({ ...request, binding: digestOnly })).status, 400);
+	assert.equal(
+		(
+			await file({
+				...request,
+				binding: { ...request.binding, text: "Changed preview" },
+			})
+		).status,
+		400,
+	);
 	const pending = await file(request);
 	assert.equal(pending.status, 201, await pending.clone().text());
 	const { id } = await pending.json<{ id: string }>();
@@ -5637,12 +5666,20 @@ test("an exact file approval admits only the bound action on the originating liv
 	assert.equal(readFileSync(target, "utf8"), "DOC-TRACE-OK");
 	assert.equal(await dispatch(), false);
 	assert.equal(writes, 1);
-	const later = prepareDocFileWrite(target, Buffer.from("Later contents"));
+	const binary = Buffer.from([0x50, 0x4b, 3, 4, 0, 0xff]);
+	const later = prepareDocFileWrite(target, binary);
 	assert.equal(later.action.target, gate.action.target);
 	assert.equal((await file({ ...check, ...later.action })).status, 404);
 	const next = await file({ ...request, ...later.action });
 	assert.equal(next.status, 201);
 	const { id: nextId } = await next.json<{ id: string }>();
+	assert.partialDeepStrictEqual((await chatTurn(conversation_id))?.approval, {
+		id: nextId,
+		file_write: {
+			base64: binary.toString("base64"),
+			byte_count: binary.length,
+		},
+	});
 	await client()(`/approvals/${nextId}/decision`, 200, {
 		idempotency_key: randomUUID(),
 		decision: "deny",
@@ -5651,6 +5688,16 @@ test("an exact file approval admits only the bound action on the originating liv
 		(await file({ ...check, ...later.action, id: nextId })).status,
 		404,
 	);
+	await db.query(
+		"update doc_turn set claim_until = clock_timestamp() + interval '10 seconds' where id = $1",
+		[turn.id],
+	);
+	assert.equal((await file(check)).status, 404);
+	await db.query(
+		"update doc_turn set claim_until = clock_timestamp() + interval '60 seconds' where id = $1",
+		[turn.id],
+	);
+	assert.equal((await file(check)).status, 204);
 	await client()(`/turns/${turn.id}/cancel`, 200, {});
 	assert.equal((await file(check)).status, 404);
 	assert.equal((await file(request)).status, 404);
@@ -7648,5 +7695,441 @@ test("the Doc email fence refuses a changed destination or a new contact hold", 
 				reason === "recipient_blocked" ? "Example new hold" : reason,
 			refusal_reason: reason,
 		});
+	}
+});
+
+async function skillTool(
+	credential: string,
+	claim_id: string,
+	name: string,
+	args: object,
+	bindings: object = {},
+) {
+	const response = await mac.request(
+		"/mcp",
+		{
+			method: "POST",
+			headers: {
+				Authorization: `Bearer ${credential}`,
+				"Doc-Claim-Id": claim_id,
+				"Content-Type": "application/json",
+				Accept: "application/json, text/event-stream",
+			},
+			body: JSON.stringify({
+				jsonrpc: "2.0",
+				id: 1,
+				method: "tools/call",
+				params: { name, arguments: args },
+			}),
+		},
+		{
+			DATABASE_WRITER: { connectionString },
+			DATABASE: { connectionString },
+			...bindings,
+		},
+	);
+	assert.equal(response.status, 200);
+	const { result } = await response.json<{
+		result: { isError?: boolean; content: { text: string }[] };
+	}>();
+	assert.ok(!result.isError, JSON.stringify(result));
+	return z.json().parse(JSON.parse(result.content[0]?.text ?? "null"));
+}
+
+test("Doc website privately previews or publishes only the verified authorized deployment", async (t) => {
+	const deal = (await sharedDeal("Example Portal Deal")).ref.id;
+	const clientId = await exampleClient("Example Portal Client");
+	await db.query(`begin; set local engine.job = 'old_system';
+		insert into deal_party (deal_id, party_id, role) values ('${deal}', '${clientId}', 'client');
+		commit;`);
+	const credential = await issue(owner);
+	const objects = new Map<string, Uint8Array>();
+	const bucket = {
+		async put(key: string, bytes: Uint8Array) {
+			objects.set(key, Uint8Array.from(bytes));
+			return {};
+		},
+		async get(key: string) {
+			const bytes = objects.get(key);
+			return bytes ? { body: new Response(Buffer.from(bytes)).body } : null;
+		},
+	};
+	const slug = "example-portal";
+	const canonical_url = `https://share.doctorcre.com/${slug}`;
+	type Target = {
+		deal_id: string;
+		slug: string;
+		sha256: string;
+		confirmation_key: string;
+	};
+	type Receipt = Target & { canonical_url: string; version_id: string };
+	let failure:
+		| "publish"
+		| "receipt"
+		| "served"
+		| "lost"
+		| "register"
+		| undefined;
+	let publishCalls = 0;
+	let servedReads = 0;
+	const deployments = new Map<string, Receipt>();
+	let current: Receipt | undefined;
+	const publisher = {
+		async allows(target: Target) {
+			return target.deal_id === deal && target.slug === slug;
+		},
+		async publish(target: Target, bytes: Uint8Array) {
+			++publishCalls;
+			assert.equal(
+				createHash("sha256").update(bytes).digest("hex"),
+				target.sha256,
+			);
+			if (failure === "publish") throw new Error("Example publish failure");
+			if (failure === "receipt")
+				return {
+					...target,
+					canonical_url: "https://other.example.test",
+					version_id: "mismatch",
+				};
+			if (failure === "served")
+				return { ...target, canonical_url, version_id: "unserved" };
+			const existing = deployments.get(target.confirmation_key);
+			if (existing) return existing;
+			const receipt = { ...target, canonical_url, version_id: randomUUID() };
+			deployments.set(target.confirmation_key, receipt);
+			current = receipt;
+			if (failure === "lost")
+				throw new Error("Example lost publisher response");
+			return receipt;
+		},
+		async read() {
+			++servedReads;
+			if (failure === "register" && servedReads % 2 === 0)
+				throw new Error("Example registration read failure");
+			return current;
+		},
+	};
+	const baseBindings = {
+		DEAL_DOCUMENTS: bucket,
+		CLIENT_WEBSITE_ORIGIN: "https://share.doctorcre.com",
+	};
+	const publishing = { ...baseBindings, CLIENT_WEBSITE_PUBLISHER: publisher };
+	const session = `/skill-sessions/deal/${deal}/client_website` as const;
+	const stage = async (html: string, withPublisher: boolean) => {
+		const bindings = withPublisher ? publishing : baseBindings;
+		const send = client("joe", connectionString, bindings);
+		const { conversation_id } = await send(session, 200, {
+			idempotency_key: randomUUID(),
+			rerun: true,
+		});
+		const { claim_id, turn } = await claim(credential);
+		const source = `deal:${deal}`;
+		await skillTool(credential, claim_id, "read", { source }, bindings);
+		const artifact = await skillTool(
+			credential,
+			claim_id,
+			"stage_skill_result",
+			{
+				kind: "website_preview",
+				slug,
+				content_base64: Buffer.from(html).toString("base64"),
+			},
+			bindings,
+		);
+		const proposal = z
+			.object({
+				kind: z.string(),
+				sha256: z.string(),
+				preview_href: z.string(),
+			})
+			.parse(artifact);
+		assert.equal(
+			proposal.kind,
+			withPublisher ? "website_publish" : "website_preview",
+		);
+		const reply = await complete(credential, {
+			claim_id,
+			kind: "answered",
+			answer: {
+				kind: "answer",
+				text: "The preview is ready.",
+				sources: [source],
+				proposal: artifact,
+			},
+		});
+		assert.equal(reply.status, 204, await reply.text());
+		return { send, turn, proposal, conversation_id };
+	};
+	const portal = () =>
+		nextTransaction(connectionString, "read", async (tx) => {
+			const record = await readNextDealDetail(tx, deal);
+			assert.ok("client_portal_url" in record);
+			return record.client_portal_url;
+		});
+	const privateOnly = await stage("<h1>Private example</h1>", false);
+	assert.equal((await privateOnly.send(session, 200)).state, "done");
+	const chat = await privateOnly.send(
+		`/conversations/${privateOnly.conversation_id}`,
+		200,
+	);
+	assert.partialDeepStrictEqual(chat.turns[0]?.answer, {
+		artifact: privateOnly.proposal,
+		proposal: null,
+	});
+	const previewPath = privateOnly.proposal.preview_href.replace(
+		"/api/engine/doc",
+		"",
+	);
+	const preview = await docClientRequest(
+		"joe",
+		connectionString,
+		baseBindings,
+	)(previewPath);
+	assert.equal(preview.status, 200);
+	assert.equal(await preview.text(), "<h1>Private example</h1>");
+	assert.match(
+		preview.headers.get("Content-Security-Policy") ?? "",
+		/^sandbox;/,
+	);
+	assert.equal(
+		(
+			await docClientRequest(
+				"dell",
+				connectionString,
+				baseBindings,
+			)(previewPath)
+		).status,
+		404,
+	);
+
+	const approvalFor = (sha256: string) => ({
+		idempotency_key: randomUUID(),
+		edits: {
+			kind: "website_publish",
+			deal_id: deal,
+			sha256,
+			slug,
+			password: "synthetic-password",
+		},
+	});
+	await client("joe", connectionString, publishing)(
+		`/turns/${privateOnly.turn.id}/confirmation`,
+		409,
+		approvalFor(privateOnly.proposal.sha256),
+	);
+	assert.equal(publishCalls, 0);
+	assert.equal(await portal(), null);
+
+	const first = await stage("<h1>First example</h1>", true);
+	const confirm = (body: object, status: number) =>
+		first.send(`/turns/${first.turn.id}/confirmation`, status, body);
+	const approval = approvalFor(first.proposal.sha256);
+	assert.equal(await portal(), null);
+	await confirm(
+		{ ...approval, edits: { ...approval.edits, deal_id: randomUUID() } },
+		409,
+	);
+	await confirm(
+		{ ...approval, edits: { ...approval.edits, sha256: "e".repeat(64) } },
+		409,
+	);
+	await confirm(
+		{ ...approval, edits: { ...approval.edits, slug: "foreign-slug" } },
+		409,
+	);
+	assert.equal(publishCalls, 0);
+	for (const mode of ["publish", "receipt", "served"] as const) {
+		failure = mode;
+		const readsBefore = servedReads;
+		await confirm(approval, 503);
+		if (mode === "receipt") assert.equal(servedReads, readsBefore);
+		assert.equal(await portal(), null);
+		assert.equal(deployments.size, 0);
+	}
+	failure = "lost";
+	await confirm(approval, 503);
+	assert.equal(await portal(), null);
+	assert.equal(deployments.size, 1);
+	const committed = await confirm(approval, 200);
+	assert.partialDeepStrictEqual(committed.result, {
+		kind: "website_publish",
+		deal_id: deal,
+		client_portal_url: canonical_url,
+		open_href: `/api/engine/deals/${deal}/client-website/open`,
+	});
+	assert.equal(await portal(), canonical_url);
+	const opened = await first.send(
+		`/deals/${deal}/client-website/open`,
+		200,
+		{},
+	);
+	assert.equal(
+		new URL(z.object({ url: z.string() }).parse(opened).url).pathname,
+		`/${slug}/`,
+	);
+	assert.equal(deployments.size, 1);
+	const attempts = publishCalls;
+	assert.deepEqual(await confirm(approval, 200), {
+		...committed,
+		replayed: true,
+	});
+	assert.equal(publishCalls, attempts);
+	const registrations = () =>
+		db
+			.query("select slug from deal_client_website where deal_id = $1", [deal])
+			.then(({ rows }) => rows);
+	assert.deepEqual(await registrations(), [{ slug }]);
+
+	const update = await stage("<h1>Updated example</h1>", true);
+	const updateApproval = approvalFor(update.proposal.sha256);
+	const updatePath = `/turns/${update.turn.id}/confirmation` as const;
+	failure = "publish";
+	const prior = current;
+	await update.send(updatePath, 503, updateApproval);
+	assert.equal(await portal(), canonical_url);
+	assert.deepEqual(current, prior);
+	assert.equal(deployments.size, 1);
+	await t.test(
+		"resume from the verified receipt and replay a lost registration response",
+		async () => {
+			failure = "register";
+			servedReads = 0;
+			await update.send(updatePath, 503, updateApproval);
+			assert.equal(deployments.size, 2);
+			const beforeReplay = publishCalls;
+			failure = undefined;
+			const transport = async () => {
+				const saved = await docClientRequest(
+					"joe",
+					connectionString,
+					publishing,
+				)(updatePath, updateApproval);
+				assert.equal(saved.status, 200);
+				throw new Error("Example lost registration response");
+			};
+			await assert.rejects(transport(), /lost registration response/);
+			const replay = await update.send(updatePath, 200, updateApproval);
+			assert.partialDeepStrictEqual(replay, {
+				replayed: true,
+				result: { deal_id: deal, client_portal_url: canonical_url },
+			});
+			assert.equal(publishCalls, beforeReplay);
+			assert.equal(deployments.size, 2);
+			assert.deepEqual(await registrations(), [{ slug }]);
+		},
+	);
+});
+
+test("both record skills file the edited D-D3 email only on the exact named record", async () => {
+	const send = client();
+	const deal = await sharedDeal("Example Exact Email");
+	const dealNeighbor = { ref: { kind: "deal", id: randomUUID() } };
+	await db.query(`begin; set local engine.job = 'old_system';
+		insert into phase values ('closed', 'Closed') on conflict do nothing;
+		insert into deal (id, name, owner_user_id) values ('${dealNeighbor.ref.id}', 'Example Exact Email', '${other}');
+		insert into deal_phase_change (deal_id, happened_at, phase) values ('${dealNeighbor.ref.id}', '2026-01-01', 'closed');
+		commit;`);
+	const lead = await exampleLead("Example Exact Outreach", "person");
+	const leadNeighbor = await exampleLead("Example Exact Outreach", "person");
+	for (const [target, neighbor, skill, field] of [
+		[deal.ref, dealNeighbor.ref, "requirement_email", "deal_id"],
+		[lead.ref, leadNeighbor.ref, "lead_outreach", "party_id"],
+	] as const) {
+		const { path, read } = await newDocEmail(send, { ...target, skill });
+		const version = (await read()).version;
+		const values = {
+			recipients: [`${skill}@example.test`],
+			subject: `Edited ${skill}`,
+			body: "Edited synthetic content.",
+		};
+		const approval = { idempotency_key: randomUUID(), version, ...values };
+		const approved = docEmailCard.parse(
+			await send(`${path}/approval`, 200, approval),
+		);
+		assert.partialDeepStrictEqual(approved, values);
+		assert.partialDeepStrictEqual(
+			await send(`${path}/approval`, 200, approval),
+			{ ...approved, replayed: true },
+		);
+		const copy = approved.copies[0];
+		assert.ok(copy);
+		const base = `/reply-drafts/${copy.draft_id}`;
+		const lease = await docEmailJob(`${base}/claim`, 200, {
+			version: copy.version,
+		});
+		assert.partialDeepStrictEqual(lease.manifest, {
+			to: values.recipients[0],
+			subject: values.subject,
+			body: values.body,
+		});
+		const attempt_id = randomUUID();
+		const binding_id = randomUUID();
+		await docEmailJob(`${base}/dispatch`, 200, {
+			version: copy.version,
+			attempt_id,
+			claim_token: lease.claim_token,
+			manifest_sha256: lease.manifest_sha256,
+		});
+		await docEmailJob(`${base}/binding`, 200, {
+			version: copy.version,
+			attempt_id,
+			binding_id,
+		});
+		const intake = await docEmailJob("/activities", 201, {
+			kind: "email",
+			happened_at: "2026-01-01T12:00:00Z",
+			about: [],
+			email: {
+				message_id: `<${randomUUID()}@example.test>`,
+				sender: "sender@example.test",
+				subject: values.subject,
+				body: values.body,
+				recipients: [{ kind: "to", address: values.recipients[0] }],
+				sent_capture: {
+					sent_item_id: randomUUID(),
+					binding_id,
+					sent_at: "2026-01-01T12:00:00Z",
+				},
+			},
+		});
+		const id = z.uuid().parse(intake.activity_id);
+		assert.deepEqual(
+			(
+				await db.query(
+					"select deal_id, party_id from activity_about where activity_id = $1",
+					[id],
+				)
+			).rows,
+			[{ deal_id: null, party_id: null, [field]: target.id }],
+		);
+		const getActivity = (record: typeof target) =>
+			nextTransaction(connectionString, "read", async (tx) => {
+				await sql`select set_config('engine.user_id', ${owner}, true)`.execute(
+					tx,
+				);
+				if (record.kind === "deal") {
+					const page = await readNextDealDetail(tx, record.id, owner);
+					assert.ok("correspondence" in page);
+					return page.correspondence.find(
+						({ activity_id }) => activity_id === id,
+					);
+				}
+				const page = await readNextLeadDetail(tx, record.id, {
+					correspondence: null,
+					stageHistory: null,
+				});
+				assert.ok("detail" in page && page.detail);
+				return page.detail.correspondence.find((entry) => entry.id === id);
+			});
+		assert.ok(await getActivity(target));
+		assert.equal(await getActivity(neighbor), undefined);
+		assert.partialDeepStrictEqual((await read()).copies[0], {
+			outcome: "confirmed_sent",
+			email_activity_id: id,
+		});
+		await send(
+			`/skill-sessions/${target.kind}/${target.id}/${skill}`,
+			200,
+		).then((result) => assert.equal(result.state, "done"));
 	}
 });

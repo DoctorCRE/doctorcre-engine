@@ -48,7 +48,7 @@ const docEmailRevision = z.strictObject({
 		.refine((list) => new Set(list).size === list.length),
 });
 type Revision = z.infer<typeof docEmailRevision>;
-export const docEmailSkill = z.discriminatedUnion("kind", [
+const docEmailSkill = z.discriminatedUnion("kind", [
 	z.object({
 		kind: z.literal("deal"),
 		id: uuid,

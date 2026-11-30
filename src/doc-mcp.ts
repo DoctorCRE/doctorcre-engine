@@ -2,11 +2,14 @@ import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import type { Context } from "hono";
 import { withDocLink } from "./doc-link.ts";
 import { docLinkCredential } from "./doc-link-routes.ts";
+import type { DocSkillBindings } from "./doc-skill-results.ts";
 import { withDocTools } from "./doc-tool-session.ts";
 import type { WriterEnv } from "./save.ts";
 import { isUuid } from "./uuid.ts";
 
-export async function docMcp(c: Context<WriterEnv>) {
+export async function docMcp(
+	c: Context<WriterEnv & { Bindings: DocSkillBindings }>,
+) {
 	c.header("Cache-Control", "no-store");
 	if (c.req.header("Origin") !== undefined) return c.body(null, 403);
 	const unauthorized = () =>
@@ -62,6 +65,7 @@ export async function docMcp(c: Context<WriterEnv>) {
 						claim,
 						reader.connectionString,
 						reply,
+						c.env,
 					)) ?? c.body(null, 404)
 				);
 			},

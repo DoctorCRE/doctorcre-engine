@@ -225,7 +225,7 @@ type LinkRuntime = {
 
 export function postDocLink(
 	config: Config,
-	path: "claim" | "result" | "progress",
+	path: "claim" | "result" | "progress" | "file-write",
 	init: RequestInit = {},
 	fetch = globalThis.fetch,
 ) {

@@ -59,6 +59,10 @@ import {
 	readSavedDealTour,
 	tourAskContext,
 } from "./doc-reads.ts";
+import {
+	type DocSkillBindings,
+	openDocSkillArtifact,
+} from "./doc-skill-results.ts";
 import { failureKind } from "./failure.ts";
 import { nextTransaction } from "./next-connection.ts";
 import type { DB } from "./next-database.d.ts";
@@ -83,7 +87,9 @@ import {
 	vendorOutreachSource,
 } from "./vendors/read.ts";
 
-type DocEnv = WriterEnv & PartnerSessionEnv & DatabaseEnv;
+type DocEnv = WriterEnv &
+	PartnerSessionEnv &
+	DatabaseEnv & { Bindings: DocSkillBindings };
 type DocTransaction = Transaction<DB>;
 
 function reject(
@@ -821,24 +827,44 @@ async function skillSessionStatus(
 	} = await sql<SkillStatus>`
 		select s.conversation_id,
 			case when t.state in ('queued', 'working', 'waiting') then 'working'
+				when t.state = 'answered' and completed.at is not null then 'done'
 				when t.answer ->> 'kind' = 'clarification'
 					or (t.confirmation_key is null and jsonb_typeof(t.answer -> 'proposal') = 'object')
 				then 'waiting_on_you'
-				when t.state = 'answered' and
-					(t.position = s.completed_position or t.answer ? 'tour_saved_at') then 'done'
 				else 'not_started'
 			end as state,
-			case when t.state = 'answered' then coalesce(t.answer ->> 'tour_saved_at',
-				case when t.position = s.completed_position then to_jsonb(s.completed_at) #>> '{}' end)
-			end as completed_at
+			case when t.state = 'answered' then completed.at end as completed_at
 		from doc_skill_session s
 		join lateral (
-			select t.state, t.position, t.answer, t.confirmation_key
+			select t.id, t.state, t.position, t.answer, t.context, t.confirmation_key
 			from doc_turn t where t.conversation_id = s.conversation_id
 				and t.owner_user_id = s.owner_user_id and not t.cancelled_while_waiting
 				and not coalesce(t.context ? 'second_opinion_of', false)
 			order by t.position desc limit 1
 		) t on true
+		left join save_receipt receipt on receipt.idempotency_key = t.confirmation_key
+			and receipt.answer #>> '{result,kind}' in ('loi_comparison', 'website_publish')
+		left join lateral (
+			select max(copy.confirmed_at) as confirmed_at
+			from doc_email_draft draft
+			cross join lateral (
+				select distinct on (r.manifest ->> 'to') r.confirmed_at, r.outcome
+				from reply_draft_release r where r.doc_email_draft_id = draft.id
+				order by r.manifest ->> 'to', r.approved_revision desc
+			) copy
+			where s.skill in ('requirement_email', 'lead_outreach')
+				and draft.owner_user_id = s.owner_user_id and draft.conversation_id = s.conversation_id
+				and draft.target_id = coalesce(s.deal_id, s.lead_id)
+				and (draft.id = t.id or draft.id::text = t.context #>> '{email_revision,draft_id}')
+			having bool_and(copy.outcome = 'confirmed_sent')
+		) emailed on true
+		cross join lateral (select coalesce(
+			t.answer ->> 'tour_saved_at',
+			t.answer ->> 'skill_preview_saved_at',
+			to_jsonb(receipt.created_at) #>> '{}',
+			to_jsonb(emailed.confirmed_at) #>> '{}',
+			case when t.position = s.completed_position then to_jsonb(s.completed_at) #>> '{}' end
+		) as at) completed
 		where s.owner_user_id = ${ACTING_USER} and s.skill = ${context.skill}
 			and ${sql.ref(context.kind === "deal" ? "s.deal_id" : "s.lead_id")} = ${context.id}
 	`.execute(tx);
@@ -1399,6 +1425,7 @@ export function docRoutes() {
 			});
 			return c.json(result, result.turn.state === "answered" ? 200 : 202);
 		})
+		.get("/turns/:id/skill-artifact/:sha256", userStamp, openDocSkillArtifact)
 		.post("/turns/:id/confirmation", userStamp, confirmDocSave)
 		.post("/turns/:id/confirmation/:line/undo", userStamp, undoDocSave)
 		.post("/approvals/:id/decision", userStamp, decideDocApproval)

@@ -149,7 +149,12 @@ async function claim(user: string, context: object | null = null) {
 	return id;
 }
 
-function send(credential: string, id: string, extra?: Record<string, string>) {
+function send(
+	credential: string,
+	id: string,
+	extra?: Record<string, string>,
+	bindings: object = {},
+) {
 	return (method: string, params?: object, rpcId: number | null = 7) =>
 		worker.request(
 			route,
@@ -169,7 +174,7 @@ function send(credential: string, id: string, extra?: Record<string, string>) {
 					...(rpcId !== null && { id: rpcId }),
 				}),
 			},
-			env,
+			{ ...env, ...bindings },
 		);
 }
 
@@ -427,18 +432,19 @@ test("a current skill claim reads earlier extracted pages and refuses other reco
 	const unextracted = randomUUID();
 	const earlier = randomUUID();
 	const newer = randomUUID();
+	const latestFirst = randomUUID();
 	await db.query(`begin; set local engine.job = 'old_system';
-		insert into document_kind values ('other', 'Other') on conflict do nothing;
+		insert into document_kind values ('loi', 'LOI') on conflict do nothing;
 		insert into document (id, deal_id, name, r2_key, content_type, sha256, bytes, kind) values
-			('${first}', '${deal}', 'First.pdf', 'sample/mcp-v1', 'application/pdf', repeat('a', 64), 12, 'other'),
-			('${unextracted}', '${deal}', 'Scan.png', 'sample/scan-mcp', 'image/png', repeat('d', 64), 12, 'other');
+			('${first}', '${deal}', 'First.pdf', 'sample/mcp-v1', 'application/pdf', repeat('a', 64), 12, 'loi'),
+			('${unextracted}', '${deal}', 'Scan.png', 'sample/scan-mcp', 'image/png', repeat('d', 64), 12, 'loi');
 		insert into document (id, deal_id, name, r2_key, content_type, sha256, bytes, kind, version, supersedes_id)
-		values ('${successor}', '${deal}', 'Second.pdf', 'sample/mcp-v2', 'application/pdf', repeat('b', 64), 12, 'other', 2, '${first}');
+		values ('${successor}', '${deal}', 'Second.pdf', 'sample/mcp-v2', 'application/pdf', repeat('b', 64), 12, 'loi', 2, '${first}');
 		insert into document_extraction
 			(id, document_id, deal_id, extracted_at, method, extractor_version, text_format_version, status, pages)
 		values
 			('${earlier}', '${first}', '${deal}', '2026-02-01', 'text_layer', 'v1', 'page-text.v1', 'produced', array['Earlier', '', 'Page three']),
-			(gen_random_uuid(), '${first}', '${deal}', '2026-02-02', 'text_layer', 'v2', 'page-text.v1', 'produced', array['Later extraction of first file']),
+			('${latestFirst}', '${first}', '${deal}', '2026-02-02', 'text_layer', 'v2', 'page-text.v1', 'produced', array['Later extraction of first file']),
 			('${newer}', '${successor}', '${deal}', '2026-02-03', 'text_layer', 'v1', 'page-text.v1', 'produced', array['New file version']);
 		commit;`);
 	const { credential } = await issue(owner);
@@ -452,6 +458,38 @@ test("a current skill claim reads earlier extracted pages and refuses other reco
 		documents: [{ ...args, name: "First.pdf" }],
 	});
 	const open = send(credential, current);
+	await tool(open, name, args, true);
+	const facts = await tool(open, "read", { source: `deal:${deal}` });
+	const documents = z
+		.object({
+			documents: z.array(
+				z.object({
+					document_id: z.uuid(),
+					version: z.number(),
+					extraction_id: z.uuid().nullable(),
+					supersedes_id: z.uuid().nullable(),
+				}),
+			),
+		})
+		.parse(facts).documents;
+	assert.deepEqual(
+		documents.find(({ document_id }) => document_id === first),
+		{
+			document_id: first,
+			version: 1,
+			extraction_id: latestFirst,
+			supersedes_id: null,
+		},
+	);
+	assert.deepEqual(
+		documents.find(({ document_id }) => document_id === successor),
+		{
+			document_id: successor,
+			version: 2,
+			extraction_id: newer,
+			supersedes_id: first,
+		},
+	);
 	assert.deepEqual(await tool(open, name, args), {
 		document_id: first,
 		content_hash: "a".repeat(64),
@@ -495,6 +533,9 @@ test("a current skill claim reads earlier extracted pages and refuses other reco
 		kind: "deal",
 		id: sameNameDeal,
 		skill: "compare_lois",
+	});
+	await tool(send(credential, unrelated), "read", {
+		source: `deal:${sameNameDeal}`,
 	});
 	assert.equal(await tool(send(credential, unrelated), name, args), null);
 	assert.equal(
@@ -542,8 +583,10 @@ test("a lead skill claim must still have access to its exact lead", async () => 
 	});
 	const name = "read_document_text";
 	const args = { document_id: document, extraction_id: extraction };
+	await tool(send(credential, wrong), "read", { source: `lead:${duplicate}` });
 	assert.equal(await tool(send(credential, wrong), name, args), null);
 	const open = send(credential, current);
+	await tool(open, "read", { source: `lead:${target}` });
 	assert.deepEqual(await tool(open, name, args), {
 		document_id: document,
 		content_hash: "a".repeat(64),
@@ -2759,5 +2802,144 @@ test("filing resolves the exact pending review and previews the selected open de
 			});
 			assert.equal(preview.evidence, "The tour is over.");
 		},
+	);
+});
+
+test("each record skill starts from its exact bound record with a minimal tool surface", async () => {
+	const { credential } = await issue(owner);
+	for (const [kind, id, neighbor, skill, wanted] of [
+		[
+			"deal",
+			deal,
+			sameNameDeal,
+			"client_website",
+			["read", "read_document_text", "stage_skill_result", "validate_answer"],
+		],
+		[
+			"deal",
+			deal,
+			sameNameDeal,
+			"requirement_email",
+			["read", "read_document_text", "propose_save", "validate_answer"],
+		],
+		[
+			"deal",
+			deal,
+			sameNameDeal,
+			"compare_lois",
+			["read", "read_document_text", "stage_skill_result", "validate_answer"],
+		],
+		[
+			"lead",
+			duplicate,
+			lead,
+			"lead_outreach",
+			["read", "read_document_text", "propose_save", "validate_answer"],
+		],
+	] as const) {
+		const current = await claim(owner, { kind, id, skill });
+		const request = send(credential, current);
+		const listed = await request("tools/list");
+		const { result } = await listed.json<{
+			result: { tools: { name: string }[] };
+		}>();
+		assert.deepEqual(
+			result.tools.map(({ name }) => name).sort(),
+			[...wanted].sort(),
+		);
+		const source = `${kind}:${id}`;
+		const clarify = {
+			kind: "clarification",
+			text: "Which example input should I use?",
+			sources: [],
+		};
+		await tool(request, "validate_answer", clarify, true);
+		assert.equal(
+			await tool(request, "read", { source: `${kind}:${neighbor}` }),
+			null,
+		);
+		assert.partialDeepStrictEqual(await tool(request, "read", { source }), {
+			ref: { kind, id },
+			source,
+		});
+		assert.partialDeepStrictEqual(
+			await tool(request, "validate_answer", clarify),
+			{ kind: "clarification" },
+		);
+	}
+});
+
+test("a LOI skill stages a workbook privately and can return only the exact staged result", async () => {
+	const bytes = await readFile(
+		new URL("./fixtures/example-loi-comparison.xlsx", import.meta.url),
+	);
+	const sha256 = createHash("sha256").update(bytes).digest("hex");
+	const { credential } = await issue(owner);
+	const id = await claim(owner, {
+		kind: "deal",
+		id: deal,
+		skill: "compare_lois",
+	});
+	const staged = new Map<string, Uint8Array>();
+	let writes = 0;
+	const request = send(credential, id, undefined, {
+		DEAL_DOCUMENTS: {
+			async put(key: string, bytes: Uint8Array) {
+				++writes;
+				staged.set(key, Uint8Array.from(bytes));
+				return {};
+			},
+		},
+	});
+	const args = {
+		kind: "loi_comparison",
+		content_base64: bytes.toString("base64"),
+		name: "Example comparison.xlsx",
+		document_kind: "other",
+	};
+	const name = "stage_skill_result";
+	await tool(request, name, args, true);
+	assert.equal(staged.size, 0);
+	const source = `deal:${deal}`;
+	await tool(request, "read", { source });
+	await tool(request, name, { ...args, deal_id: sameNameDeal }, true);
+	await tool(
+		request,
+		name,
+		{ ...args, content_base64: Buffer.from("Example text").toString("base64") },
+		true,
+	);
+	assert.equal(staged.size, 0);
+	const proposal = await tool(request, name, args);
+	assert.deepEqual(await tool(request, name, args), proposal);
+	await tool(request, name, { ...args, name: "Different proposal.xlsx" }, true);
+	assert.equal(writes, 1);
+	assert.partialDeepStrictEqual(proposal, {
+		deal_id: deal,
+		sha256,
+		name: args.name,
+	});
+	assert.equal(staged.size, 1);
+	assert.deepEqual(Buffer.from(staged.values().next().value ?? []), bytes);
+	const answer = {
+		kind: "answer",
+		text: "Review the comparison.",
+		sources: [source],
+	};
+	await tool(
+		request,
+		"validate_answer",
+		{ ...answer, proposal: { ...proposal, deal_id: sameNameDeal } },
+		true,
+	);
+	await tool(
+		request,
+		"validate_answer",
+		{ ...answer, proposal: { ...proposal, name: "Changed name.xlsx" } },
+		true,
+	);
+	assert.partialDeepStrictEqual(
+		await tool(request, "validate_answer", { ...answer, proposal }),
+		{ proposal },
 	);
 });

@@ -101,7 +101,7 @@ Use `GET /shares` for incoming copy IDs and `GET /shares/{share_id}` for the cur
 
 ## Approve a Doc action
 
-- [ ] A pending action card shows the capability, exact target and limits. A file-write card also shows what the immediate write contains and the scope of later writes to that file. **Approve** saves a standing grant and **Deny** closes the card. If the claim is gone, the decision is refused with “Doc lost this turn; ask again”.
+- [ ] A pending action card shows the capability, exact target and limits. A file-write card shows the complete text or offers the exact binary file for review. It also shows the scope of later writes to that file. **Approve** saves a standing grant and **Deny** closes the card. If the claim is gone, the decision is refused with “Doc lost this turn; ask again”.
 - [ ] Settings lists the signed-in partner's active **Doc approvals** and lets them revoke each one.
 - [ ] Native dispatch and automatic standing-grant reuse remain closed until the relevant driver passes its live dispatch check.
 
@@ -133,15 +133,17 @@ From a **Catch me up** stop on Deal Overview, **Ask about this** opens the compo
 - [ ] A long job runs on its own. Doc says "You will get a notification when it is ready, or sooner if I have a question." The partner can leave.
 - [ ] When the job finishes or Doc has a question, the partner gets an app update and a phone push, such as "Client website ready for Example Dental" or "Doc has a question about Example Dental's website". It opens the result or the chat.
 - [ ] From then on the button shows the job's state, such as "Building client website · Started 2:14 PM", "Doc has a question · Answer", then "Update client website · Built Nov 9". Clicking it reopens the same chat.
-- [ ] The result is saved to the record: the website on the deal, the comparison sheet in the deal's Documents, or the sent email in the deal's or lead's Activity.
+- [ ] A private website preview opens inside its Doc chat. Where publication is enabled, **Publish** confirms the exact deal, site and preview. Only a verified publication updates the deal's portal link. A failed update leaves the prior site available.
+- [ ] Open the exact comparison workbook before confirming its filing on the deal. When filing succeeds, Doc opens that document. If filing fails, the confirmation stays available.
+- [ ] Requirement email files in Deal Activity and outreach email files in Lead Activity after the approved copies are confirmed as sent.
 
-| Button                                                   | Where                               | Doc first checks                                                    | Doc asks for                                                                       | Result                                                |
-| -------------------------------------------------------- | ----------------------------------- | ------------------------------------------------------------------- | ---------------------------------------------------------------------------------- | ----------------------------------------------------- |
-| **Build client website**, then **Update client website** | Deal Overview, Client portal, Tours | Client, market, size, use, must-haves from calls and notes          | Which properties (MLS reports dropped in, or links), what to show, what to feature | The site, linked on the deal                          |
-| **Draft requirement email**                              | Deal Overview                       | Requirements, market, timing, brokers already on the deal           | Anything missing, and who it goes to                                               | An email, approved and sent                           |
-| **Compare LOIs**                                         | Deal Overview                       | Every LOI filed on the deal                                         | Missing LOIs, dropped in                                                           | A comparison sheet in the deal's Documents            |
-| **Reach out**                                            | Each lead                           | The lead's record and earlier contact, then research on the person  | A few questions                                                                    | An email, approved and sent, saved to the lead        |
-| **Draft email**                                          | Vendor card                         | The exact vendor, relationship history, eligible contacts and holds | The purpose and, when several contacts qualify, who should receive it              | An approved email saved in the vendor's Conversations |
+| Button                                                   | Where                               | Doc first checks                                                    | Doc asks for                                                                       | Result                                                  |
+| -------------------------------------------------------- | ----------------------------------- | ------------------------------------------------------------------- | ---------------------------------------------------------------------------------- | ------------------------------------------------------- |
+| **Build client website**, then **Update client website** | Deal Overview, Client portal, Tours | Client, market, size, use, must-haves from calls and notes          | Which properties (MLS reports dropped in, or links), what to show, what to feature | A private preview or a verified site linked on the deal |
+| **Draft requirement email**                              | Deal Overview                       | Requirements, market, timing, brokers already on the deal           | Anything missing, and who it goes to                                               | An email, approved and sent                             |
+| **Compare LOIs**                                         | Deal Overview                       | Every LOI filed on the deal                                         | Missing LOIs, dropped in                                                           | A comparison sheet in the deal's Documents              |
+| **Reach out**                                            | Each lead                           | The lead's record and earlier contact                               | A few questions                                                                    | An email, approved and sent, saved to the lead          |
+| **Draft email**                                          | Vendor card                         | The exact vendor, relationship history, eligible contacts and holds | The purpose and, when several contacts qualify, who should receive it              | An approved email saved in the vendor's Conversations   |
 
 ### Approve and send
 

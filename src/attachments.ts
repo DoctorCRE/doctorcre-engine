@@ -175,11 +175,12 @@ async function asCaller<T>(
 	});
 }
 
-function encodeFilename(name: string) {
-	return encodeURIComponent(name).replace(
+export function documentDisposition(name: string) {
+	const filename = encodeURIComponent(name).replace(
 		/['()*]/g,
 		(character) => `%${character.charCodeAt(0).toString(16).toUpperCase()}`,
 	);
+	return `attachment; filename*=UTF-8''${filename}`;
 }
 
 export const attachmentFiles = new Hono<AttachmentEnv>();
@@ -245,7 +246,7 @@ attachmentFiles.get("/documents/:id", async (c) => {
 	return new Response(file.body, {
 		headers: {
 			"Content-Type": document.content_type ?? "application/octet-stream",
-			"Content-Disposition": `attachment; filename*=UTF-8''${encodeFilename(document.name)}`,
+			"Content-Disposition": documentDisposition(document.name),
 			"X-Content-Type-Options": "nosniff",
 			"Cache-Control": "private, no-store",
 		},
@@ -358,9 +359,9 @@ async function verifyDocumentKind(tx: Transaction<DB>, kind: string) {
 		);
 }
 
-async function fileDealVersion(
+export async function fileDealVersion(
 	tx: Transaction<DB>,
-	c: Context<AttachmentEnv>,
+	getBucket: () => Bucket,
 	deal_id: string,
 	request: Filing,
 ) {
@@ -372,7 +373,7 @@ async function fileDealVersion(
 		matchFiling(prior, request);
 		return { document: prior, created: false };
 	}
-	const bucket = documentBucket(c);
+	const bucket = getBucket();
 	const version = supersedes_id
 		? await replacementVersion(tx, deal_id, kind, supersedes_id)
 		: 1;
@@ -484,7 +485,12 @@ async function fileDocument(
 				await verifySkillChat(tx, record, request.conversation_id);
 			const { document, created } =
 				record.kind === "deal"
-					? await fileDealVersion(tx, c, record.id, request)
+					? await fileDealVersion(
+							tx,
+							() => documentBucket(c),
+							record.id,
+							request,
+						)
 					: await fileLeadVersion(tx, c, record.id, request);
 			if (created) status = 201;
 			const { changed_by_user_id, changed_by_job, ...receipt } = document;

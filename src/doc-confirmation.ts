@@ -14,6 +14,12 @@ import {
 	saveDocRecord,
 	undoDocPlanLine,
 } from "./doc-record-save.ts";
+import {
+	type DocSkillBindings,
+	fileDocSkillSheet,
+	publishDocSkillWebsite,
+	skillEdits,
+} from "./doc-skill-results.ts";
 import type { DB } from "./next-database.d.ts";
 import { answerNextSave, type NextSaveEnv } from "./next-door.ts";
 import { ACTING_USER } from "./next-save.ts";
@@ -110,14 +116,33 @@ const fail = (status: 404 | 409, error: Refusal["error"]): never => {
 	throw new SaveRefusal(new Refusal(status, error));
 };
 
-const editsSchema = z.union([revisionEdits, docRecordEdits, docSavePlanEdits]);
+const editsSchema = z.union([
+	revisionEdits,
+	docRecordEdits,
+	docSavePlanEdits,
+	skillEdits,
+]);
 const confirmation = {
 	idempotency_key: isUuid,
 	edits: (value: unknown): value is z.infer<typeof editsSchema> =>
 		editsSchema.safeParse(value).success,
 };
 
-export function confirmDocSave(c: Context<NextSaveEnv>) {
+export async function confirmDocSave(
+	c: Context<NextSaveEnv & { Bindings: DocSkillBindings }>,
+) {
+	const body = await c.req.json().catch(() => undefined);
+	const id = c.req.param("id");
+	const parsed = z
+		.strictObject({ idempotency_key: uuid, edits: skillEdits })
+		.safeParse(body).data;
+	if (isUuid(id) && parsed?.edits.kind === "website_publish")
+		return publishDocSkillWebsite(
+			c,
+			id.toLowerCase(),
+			parsed.idempotency_key.toLowerCase(),
+			parsed.edits,
+		);
 	return answerNextSave(
 		c,
 		"doc-confirmation",
@@ -155,6 +180,9 @@ export function confirmDocSave(c: Context<NextSaveEnv>) {
 				await markConfirmed();
 				return { result };
 			};
+			const skill = skillEdits.safeParse(edits).data;
+			if (skill?.kind === "loi_comparison")
+				return confirm(await fileDocSkillSheet(tx, c.env, turn_id, skill));
 			const plan = docSavePlanAnswer.safeParse(turn.answer).data?.proposal;
 			if (plan) {
 				await markConfirmed();

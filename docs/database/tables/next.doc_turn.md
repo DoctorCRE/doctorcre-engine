@@ -1,5 +1,7 @@
 # next.doc_turn
 
+A live skill stores its read and staged artifact reference in `claim_state`. Once the result settles, `answer` holds the private preview or proposal. `confirmation_key` links a completed filing or registration to its receipt. [Record skill results](../../new-database.md#record-skill-results)
+
 ## Columns
 
 | Name                    | Type                     | Default           | Nullable | Children                                                                                                                                                                                                | Parents                                           | Comment |

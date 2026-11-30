@@ -1,6 +1,10 @@
 import assert from "node:assert/strict";
 import { createHash, randomUUID } from "node:crypto";
+import { readFile } from "node:fs/promises";
 import { after, before, type TestContext, test } from "node:test";
+import { URL } from "node:url";
+import { Hono } from "hono";
+import { docRoutes } from "./doc.ts";
 import { copyTest, readSchema } from "./test-copy.ts";
 import { doorTest } from "./test-door.ts";
 
@@ -12,7 +16,7 @@ Object.assign(globalThis, {
 	},
 });
 
-const { db, setup, cleanup, request } = doorTest();
+const { db, setup, cleanup, request, writerUrl } = doorTest();
 const id = (n: number) =>
 	`00000000-0000-4000-8000-${String(n).padStart(12, "0")}`;
 const json = async (response: Response): Promise<Record<string, unknown>> => {
@@ -801,4 +805,172 @@ test("the populated lead document migration runs twice and matches fresh storage
 		await prior.db.query("rollback");
 		await prior.cleanup();
 	}
+});
+
+test("a Doc sheet confirmation files the exact private bytes once and opens the signed-in document", async () => {
+	const deal: string = randomUUID();
+	const chat = randomUUID();
+	const turn = randomUUID();
+	const bytes = await readFile(
+		new URL("./fixtures/example-loi-comparison.xlsx", import.meta.url),
+	);
+	const sha256 = createHash("sha256").update(bytes).digest("hex");
+	const preview_href = `/api/engine/doc/turns/${turn}/skill-artifact/${sha256}`;
+	const proposal = {
+		kind: "loi_comparison",
+		deal_id: deal,
+		sha256,
+		name: "Comparison.xlsx",
+		document_kind: "lease",
+		preview_href,
+	};
+	const actor = { user: "joe" };
+	await db.query(`begin; set local engine.job = 'old_system';
+		insert into party (id, kind, name) values ('${id(73)}', 'person', 'Example Partner') on conflict do nothing;
+		insert into app_user (id, slug) values ('${id(73)}', 'joe') on conflict do nothing;
+		insert into deal (id, name, owner_user_id) values ('${deal}', 'Example LOI Deal', '${id(73)}');
+		commit;`);
+	await db.query(
+		"insert into doc_conversation (id, owner_user_id) values ($1, $2)",
+		[chat, id(73)],
+	);
+	await db.query(
+		"insert into doc_skill_session (conversation_id, owner_user_id, skill, deal_id) values ($1, $2, 'compare_lois', $3)",
+		[chat, id(73), deal],
+	);
+	await db.query(
+		`insert into doc_turn
+		(id, conversation_id, owner_user_id, position, idempotency_key, request_hash, question, context, state, answer)
+		values ($1, $2, $3, 1, gen_random_uuid(), 'example', 'Compare these LOIs', $4, 'answered', $5)`,
+		[
+			turn,
+			chat,
+			id(73),
+			{ kind: "deal", id: deal, skill: "compare_lois" },
+			{ kind: "answer", text: "Review the sheet.", sources: [], proposal },
+		],
+	);
+	const stagedKey = `doc-skills/${turn}/${sha256}`;
+	files.set(stagedKey, {
+		data: bytes,
+		httpMetadata: {
+			contentType:
+				"application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+		},
+	});
+	const staged = files.get(stagedKey);
+	assert.ok(staged);
+	const approval = {
+		idempotency_key: randomUUID(),
+		edits: { kind: proposal.kind, deal_id: deal, sha256 },
+	};
+	const routes = docRoutes();
+	const doc = new Hono<typeof routes extends Hono<infer Env> ? Env : never>();
+	doc.use("*", async (c, next) => {
+		const slug = c.req.header("Test-Partner") ?? actor.user;
+		c.set("partner", { slug, display: "Example Partner" });
+		await next();
+	});
+	doc.route("/api/engine/doc", routes);
+	const call = (path: string, init?: RequestInit, storage = bucket) =>
+		doc.request(path, init, {
+			DATABASE_WRITER: { connectionString: writerUrl },
+			DATABASE: { connectionString: writerUrl },
+			DEAL_DOCUMENTS: storage,
+		});
+	const confirm = (body = approval, storage = bucket) =>
+		call(
+			`/api/engine/doc/turns/${turn}/confirmation`,
+			{
+				method: "POST",
+				body: JSON.stringify(body),
+			},
+			storage,
+		);
+	const status = async () =>
+		json(
+			await call(`/api/engine/doc/skill-sessions/deal/${deal}/compare_lois`),
+		);
+	const publishedKey = `sha256/${sha256}`;
+	assert.equal((await status()).state, "waiting_on_you");
+	const deniedPreview = await call(preview_href, {
+		headers: { "Test-Partner": "casey" },
+	});
+	assert.equal(deniedPreview.status, 404);
+	const preview = await call(preview_href);
+	assert.equal(preview.status, 200);
+	assert.deepEqual(Buffer.from(await preview.arrayBuffer()), bytes);
+	assert.equal(
+		preview.headers.get("Content-Disposition"),
+		"attachment; filename*=UTF-8''Comparison.xlsx",
+	);
+	assert.equal(files.has(publishedKey), false);
+
+	assert.equal(
+		(
+			await confirm({
+				...approval,
+				edits: { ...approval.edits, deal_id: id(3) },
+			})
+		).status,
+		409,
+	);
+	assert.equal(
+		(
+			await confirm({
+				...approval,
+				edits: { ...approval.edits, sha256: "f".repeat(64) },
+			})
+		).status,
+		409,
+	);
+	staged.data = Buffer.from("changed staging bytes");
+	assert.equal((await confirm()).status, 409);
+	assert.equal(files.has(publishedKey), false);
+	assert.equal((await status()).state, "waiting_on_you");
+	staged.data = bytes;
+	const unavailableFile = {
+		...bucket,
+		head: (key: string) =>
+			key === publishedKey ? Promise.resolve(null) : bucket.head(key),
+	};
+	await assertRefusal(
+		await confirm(approval, unavailableFile),
+		"file_not_uploaded",
+	);
+	assert.equal((await status()).state, "waiting_on_you");
+	assert.equal(
+		(await db.query("select id from document where sha256 = $1", [sha256]))
+			.rowCount,
+		0,
+	);
+	const saved = await confirm();
+	assert.equal(saved.status, 200, await saved.clone().text());
+	const { result } = await saved.json<{
+		result: { document_id: string; href: string };
+	}>();
+	assert.equal(result.href, `/api/engine/documents/${result.document_id}`);
+	assert.deepEqual(await json(await confirm()), { result, replayed: true });
+	assert.deepEqual(
+		(
+			await db.query("select id, deal_id from document where sha256 = $1", [
+				sha256,
+			])
+		).rows,
+		[{ id: result.document_id, deal_id: deal }],
+	);
+	const detail = await request(
+		actor,
+		`deals/${deal}`,
+		{},
+		{ ...bindings, DEALS_READ_SCHEMA: "next" },
+	);
+	assert.equal(detail.status, 200);
+	assert.partialDeepStrictEqual(await json(detail), {
+		documents: [{ id: result.document_id, name: proposal.name }],
+	});
+	const opened = await request(actor, result.href, {}, bindings);
+	assert.equal(opened.status, 200);
+	assert.deepEqual(Buffer.from(await opened.arrayBuffer()), bytes);
+	assert.equal((await status()).state, "done");
 });
