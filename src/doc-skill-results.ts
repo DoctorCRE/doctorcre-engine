@@ -169,7 +169,7 @@ export async function stageSkillResult(
 	};
 	let result: SkillArtifact;
 	if (input.kind === "loi_comparison") {
-		if (!isCompleteWorkbook(bytes))
+		if (!(await isCompleteWorkbook(bytes)))
 			throw new Error("Use a complete Excel workbook for the comparison");
 		const { name, document_kind, supersedes_id } = input;
 		result = {
@@ -322,7 +322,7 @@ export async function fileDocSkillSheet(
 	const { proposal } = await requireApproval(tx, turn, edits);
 	if (proposal.kind !== "loi_comparison") return fail(409, "no_proposal");
 	const { bucket, bytes } = await readArtifact(env, turn, proposal.sha256);
-	if (!isCompleteWorkbook(bytes)) return fail(409, "invalid_workbook");
+	if (!(await isCompleteWorkbook(bytes))) return fail(409, "invalid_workbook");
 	const stored = await storeFile(
 		bucket,
 		proposal.sha256,

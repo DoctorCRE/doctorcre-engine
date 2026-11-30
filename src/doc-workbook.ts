@@ -1,3 +1,5 @@
+import { crc32 } from "node:zlib";
+
 const endSignature = 0x06054b50;
 const centralSignature = 0x02014b50;
 const localSignature = 0x04034b50;
@@ -5,6 +7,19 @@ const descriptorSignature = 0x08074b50;
 const endSize = 22;
 const centralSize = 46;
 const localSize = 30;
+const maxExpandedSize = 16 * 1024 * 1024;
+const maxWorkbookXmlSize = 1024 * 1024;
+const inflateChunkSize = 4 * 1024;
+
+type WorkbookEntry = {
+	start: number;
+	end: number;
+	payload: Buffer;
+	stored: boolean;
+	expanded: number;
+	crc: number;
+	xml: boolean;
+};
 
 function directoryEnd(bytes: Buffer) {
 	const earliest = Math.max(0, bytes.length - endSize - 0xffff);
@@ -18,7 +33,139 @@ function directoryEnd(bytes: Buffer) {
 	return -1;
 }
 
-export function isCompleteWorkbook(bytes: Buffer) {
+const xmlName = /[:\p{L}_][:\p{L}\p{N}_.\p{M}·-]*/u.source;
+const xmlSpace = /[ \t\r\n]/.source;
+
+function isWorkbookXml(bytes: Buffer) {
+	const encoding =
+		bytes[0] === 0xfe && bytes[1] === 0xff
+			? "utf-16be"
+			: bytes[0] === 0xff && bytes[1] === 0xfe
+				? "utf-16le"
+				: "utf-8";
+	const xml = new TextDecoder(encoding, {
+		fatal: true,
+		ignoreBOM: false,
+	}).decode(bytes);
+	const declaration =
+		/<\?xml[ \t\r\n]+version\s*=\s*(?:"1\.0"|'1\.0')(?:\s+encoding\s*=\s*(?:"[\w.-]+"|'[\w.-]+'))?(?:\s+standalone\s*=\s*(?:"(?:yes|no)"|'(?:yes|no)'))?\s*\?>/y;
+	declaration.test(xml);
+	const markup = new RegExp(
+		[
+			/<!--.*?-->|<!\[CDATA\[.*?\]\]>/.source,
+			`<\\?(?![Xx][Mm][Ll](?:${xmlSpace}|\\?))${xmlName}(?:${xmlSpace}.*?)?\\?>`,
+			`</(?<close>${xmlName})${xmlSpace}*>`,
+			`<(?<open>${xmlName})`,
+			/[^<]+/.source,
+		].join("|"),
+		"suy",
+	);
+	const attribute = new RegExp(
+		`${xmlSpace}+(?<name>${xmlName})${xmlSpace}*=${xmlSpace}*(?:"[^"<]*"|'[^'<]*')`,
+		"uy",
+	);
+	const tagEnd = new RegExp(`${xmlSpace}*/?>`, "y");
+	const invalidReference =
+		/&(?!(?:amp|lt|gt|apos|quot|#[0-9]+|#x[0-9a-fA-F]+);)/;
+	const elements: string[] = [];
+	let hasRoot = false;
+	for (
+		let offset = declaration.lastIndex;
+		offset < xml.length;
+		offset = markup.lastIndex
+	) {
+		markup.lastIndex = offset;
+		const token = markup.exec(xml);
+		if (!token) return false;
+
+		const { open, close } = token.groups ?? {};
+		if (open) {
+			if (elements.length === 0) {
+				if (hasRoot) return false;
+				hasRoot = true;
+			}
+			const attributes = new Set<string>();
+			tagEnd.lastIndex = markup.lastIndex;
+			for (;;) {
+				const end = tagEnd.exec(xml);
+				if (end) {
+					if (!end[0].endsWith("/>")) elements.push(open);
+					markup.lastIndex = tagEnd.lastIndex;
+					break;
+				}
+				attribute.lastIndex = markup.lastIndex;
+				const match = attribute.exec(xml);
+				const name = match?.groups?.name;
+				if (
+					!match ||
+					!name ||
+					attributes.has(name) ||
+					invalidReference.test(match[0])
+				)
+					return false;
+				attributes.add(name);
+				markup.lastIndex = tagEnd.lastIndex = attribute.lastIndex;
+			}
+		} else if (close) {
+			if (elements.pop() !== close) return false;
+		} else if (token[0].startsWith("<!--")) {
+			if (token[0].slice(4, -3).includes("--") || token[0].endsWith("--->"))
+				return false;
+		} else if (token[0].startsWith("<![CDATA[")) {
+			if (elements.length === 0) return false;
+		} else if (!token[0].startsWith("<?")) {
+			if (elements.length === 0 && /[^ \t\r\n]/.test(token[0])) return false;
+			if (token[0].includes("]]>") || invalidReference.test(token[0]))
+				return false;
+		}
+	}
+	return hasRoot && elements.length === 0;
+}
+
+async function validPayload(entry: WorkbookEntry) {
+	try {
+		const { payload, expanded, crc, xml } = entry;
+		if (entry.stored)
+			return crc32(payload) === crc && (!xml || isWorkbookXml(payload));
+
+		let offset = 0;
+		// Bound the input to each inflate step as well as the total output.
+		const reader = new ReadableStream<Uint8Array>({
+			pull(controller) {
+				const end = Math.min(offset + inflateChunkSize, payload.length);
+				controller.enqueue(payload.subarray(offset, end));
+				offset = end;
+				if (offset === payload.length) controller.close();
+			},
+		})
+			.pipeThrough(new DecompressionStream("deflate-raw"))
+			.getReader();
+
+		const xmlBytes = xml ? Buffer.alloc(expanded) : undefined;
+		let length = 0;
+		let checksum = 0;
+		for (;;) {
+			const { done, value } = await reader.read();
+			if (done) break;
+			if (length + value.byteLength > expanded) {
+				await reader.cancel();
+				return false;
+			}
+			checksum = crc32(value, checksum);
+			xmlBytes?.set(value, length);
+			length += value.byteLength;
+		}
+		return (
+			length === expanded &&
+			checksum === crc &&
+			(!xmlBytes || isWorkbookXml(xmlBytes))
+		);
+	} catch {
+		return false;
+	}
+}
+
+export async function isCompleteWorkbook(bytes: Buffer) {
 	const end = directoryEnd(bytes);
 	if (end < 0 || bytes.readUInt32LE(end + 4) !== 0) return false;
 
@@ -37,7 +184,8 @@ export function isCompleteWorkbook(bytes: Buffer) {
 		"_rels/.rels",
 		"xl/workbook.xml",
 	]);
-	const ranges: { start: number; end: number }[] = [];
+	const ranges: WorkbookEntry[] = [];
+	let totalExpanded = 0;
 	let entry = directory;
 	for (let index = 0; index < count; index++) {
 		if (
@@ -51,6 +199,7 @@ export function isCompleteWorkbook(bytes: Buffer) {
 		const crc = bytes.readUInt32LE(entry + 16);
 		const compressed = bytes.readUInt32LE(entry + 20);
 		const expanded = bytes.readUInt32LE(entry + 24);
+		totalExpanded += expanded;
 		const nameLength = bytes.readUInt16LE(entry + 28);
 		const nameStart = entry + centralSize;
 		const nameEnd = nameStart + nameLength;
@@ -64,7 +213,7 @@ export function isCompleteWorkbook(bytes: Buffer) {
 			(flags & ~0x080e) !== 0 ||
 			(method !== 0 && method !== 8) ||
 			(method === 0 && compressed !== expanded) ||
-			expanded === 0xffffffff ||
+			totalExpanded > maxExpandedSize ||
 			local + localSize > directory ||
 			bytes.readUInt32LE(local) !== localSignature ||
 			bytes.readUInt16LE(local + 6) !== flags ||
@@ -106,8 +255,17 @@ export function isCompleteWorkbook(bytes: Buffer) {
 		const name = bytes.toString("latin1", nameStart, nameEnd);
 		if (names.has(name)) return false;
 		names.add(name);
-		if (expanded > 0) required.delete(name);
-		ranges.push({ start: local, end: dataEnd });
+		const xml = required.delete(name);
+		if (xml && (expanded === 0 || expanded > maxWorkbookXmlSize)) return false;
+		ranges.push({
+			start: local,
+			end: dataEnd,
+			payload: bytes.subarray(data, data + compressed),
+			stored: method === 0,
+			expanded,
+			crc,
+			xml,
+		});
 		entry = next;
 	}
 
@@ -116,5 +274,10 @@ export function isCompleteWorkbook(bytes: Buffer) {
 		if (range.start !== cursor) return false;
 		cursor = range.end;
 	}
-	return entry === end && cursor === directory && required.size === 0;
+	if (entry !== end || cursor !== directory || required.size !== 0)
+		return false;
+	for (const range of ranges) {
+		if (!(await validPayload(range))) return false;
+	}
+	return true;
 }

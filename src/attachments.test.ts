@@ -1007,50 +1007,62 @@ test("a Doc sheet confirmation files the exact private bytes once and opens the 
 	assert.equal((await status()).state, "done");
 });
 
-test("a truncated XLSX is rejected at both staging and filing", async () => {
-	const bytes = (
-		await readFile(
-			new URL("./fixtures/example-loi-comparison.xlsx", import.meta.url),
-		)
-	).subarray(0, 477);
-	const { deal, turn, stagedKey, confirm, publishedKey } =
-		await docSheetFixture(bytes, "Example Truncated LOI Deal");
-	// The saved proposal and digest represent bytes staged by an older engine.
-	const filing = await confirm();
-	const writes: string[] = [];
-	const staging = stageSkillResult(
-		turn,
-		{ kind: "deal", id: deal, skill: "compare_lois" },
-		{
-			DEAL_DOCUMENTS: {
-				...bucket,
-				async put(key: string) {
-					writes.push(key);
-					return {};
+for (const [problem, damage] of [
+	["truncated archive", (bytes: Buffer) => bytes.subarray(0, 477)],
+	[
+		"corrupted compressed payload",
+		(bytes: Buffer) => {
+			// Flip a sheet1.xml payload bit that changes the CRC without breaking inflate.
+			bytes.writeUInt8(bytes.readUInt8(939) ^ 1, 939);
+			return bytes;
+		},
+	],
+] as const) {
+	test(`an XLSX with a ${problem} is rejected at both staging and filing`, async () => {
+		const bytes = damage(
+			await readFile(
+				new URL("./fixtures/example-loi-comparison.xlsx", import.meta.url),
+			),
+		);
+		const { deal, turn, stagedKey, confirm, publishedKey } =
+			await docSheetFixture(bytes, `Example LOI Deal with a ${problem}`);
+		// The saved proposal and digest represent bytes staged by an older engine.
+		const filing = await confirm();
+		const writes: string[] = [];
+		const staging = stageSkillResult(
+			turn,
+			{ kind: "deal", id: deal, skill: "compare_lois" },
+			{
+				DEAL_DOCUMENTS: {
+					...bucket,
+					async put(key: string) {
+						writes.push(key);
+						return {};
+					},
 				},
 			},
-		},
-		{
-			kind: "loi_comparison",
-			name: "Example truncated.xlsx",
-			document_kind: "lease",
-			content_base64: bytes.toString("base64"),
-		},
-		undefined,
-	);
-	try {
-		const checks = await Promise.allSettled([
-			assert.rejects(staging, /complete Excel workbook/),
-			assertRefusal(filing, "invalid_workbook"),
-		]);
-		const failures = checks.flatMap((check) =>
-			check.status === "rejected" ? [String(check.reason)] : [],
+			{
+				kind: "loi_comparison",
+				name: "Example invalid.xlsx",
+				document_kind: "lease",
+				content_base64: bytes.toString("base64"),
+			},
+			undefined,
 		);
-		assert.deepEqual(failures, []);
-		assert.deepEqual(writes, []);
-		assert.equal(files.has(publishedKey), false);
-	} finally {
-		files.delete(stagedKey);
-		files.delete(publishedKey);
-	}
-});
+		try {
+			const checks = await Promise.allSettled([
+				assert.rejects(staging, /complete Excel workbook/),
+				assertRefusal(filing, "invalid_workbook"),
+			]);
+			const failures = checks.flatMap((check) =>
+				check.status === "rejected" ? [String(check.reason)] : [],
+			);
+			assert.deepEqual(failures, []);
+			assert.deepEqual(writes, []);
+			assert.equal(files.has(publishedKey), false);
+		} finally {
+			files.delete(stagedKey);
+			files.delete(publishedKey);
+		}
+	});
+}
