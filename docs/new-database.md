@@ -1868,13 +1868,21 @@ The owner copy accepts an approved offline inventory and preserves the original 
 
 ### Doc skill sessions
 
-A button on a deal or lead opens a private Doc conversation for the signed-in partner, exact record and skill. A deal accepts `client_website`, `requirement_email` or `compare_lois`. A lead accepts `lead_outreach`. The other partner sees a filed result through the record's ordinary access rules.
+A button on a deal or lead opens a private Doc conversation for the signed-in partner, exact record and skill. A deal accepts `client_website`, `requirement_email`, `compare_lois`, or `catch_me_up`. A lead accepts `lead_outreach`. The other partner sees a filed result through the record's ordinary access rules.
 
 `GET /api/engine/doc/skill-sessions/{kind}/{id}/{skill}` reads the current partner's session for the exact next-schema record ID. `POST` at the same path takes `{ idempotency_key, rerun? }`. It starts the skill if needed, or reopens its chat. Set `rerun` to true with a new key to queue another turn in that chat. Replaying the key does not queue another turn.
 
 Both requests return `{ skill, title, record: { ref: { kind, id }, label, href }, conversation_id, state, completed_at }`. The session state is `not_started`, `working`, `waiting_on_you` or `done`. A queued or claimed turn shows `working`. A question or pending approval shows `waiting_on_you`. Only a verified result on the current turn shows `done` and its completion time. Claims and follow-ups in the chat carry the exact record and skill.
 
 [The skill-session migration](../schema/add-doc-skill-sessions.sql) binds each session to its owner's conversation and record. The record detail and verified result wiring follow the related slices in [Doc skills](doc-skills/README.md).
+
+**Record picker.** Deal matches from `GET /api/engine/doc/records?query=…` include `phase` and `owner` as display labels or null. Two deals can have the same name and no city. Their `ref.id` values identify the exact picks.
+
+**Catch me up.** The `/api/engine/doc/skill-sessions/deal/{id}/catch_me_up` GET and POST responses add `tour`. It is null until the signed-in partner saves a tour. A saved tour contains `turn_id`, `saved_at`, `rewrite_suggested`, and four `stops` in order: `status`, `last_offer`, `late_work`, and `look_closely`. Each stop carries `kind`, `text`, exact deal `sources`, and `ask_about_this`. A new activity link to that deal after `saved_at` sets `rewrite_suggested`. A rerun keeps the existing tour available until a new tour succeeds.
+
+The claim carries `{ kind: "deal", id, skill: "catch_me_up" }` and the partner's visible team and personal preferences. The claim reads `deal:{id}` with `read` to get the current phase, owner, operating state, last offer, overdue work, and recent activity. A successful result adds `stops` to the normal answer. Each stop cites the exact deal source from the claim. The engine timestamps the result and reads back the latest successful tour from the partner's private session. [Catch me up migration](../schema/add-doc-deal-tours.sql)
+
+`ask_about_this` is a context for a new `POST /api/engine/doc/turns` question. It carries `{ kind: "deal", id, tour_turn_id, tour_stop }`. The engine resolves that exact saved stop for the acting partner and supplies its text and source chips as `tour_evidence` on the follow-up turn.
 
 **Vendor outreach.** The new-schema vendor detail read at `GET /api/engine/vendors/{id}` includes `record.outreach` with `readiness`, `hold_reason`, `eligible_contacts`, `state`, `conversation_id`, and `completed_at`. Pass `record.party_id` to Doc. This is the exact vendor's current party ID, including when the detail read opened through a copied ID or reference.
 

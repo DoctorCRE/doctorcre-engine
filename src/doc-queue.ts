@@ -9,6 +9,7 @@ import {
 	saveIntroductions,
 	validateIntroductions,
 } from "./activity/introduction-judgment.ts";
+import type { JsonObject } from "./database.d.ts";
 import { recentDocTurns } from "./doc.ts";
 import type { judgmentClaimSchema } from "./doc-judgment-prompt.ts";
 import {
@@ -22,7 +23,7 @@ import {
 	proposeDocPreference,
 	readDocClaimPreferences,
 } from "./doc-preferences.ts";
-import { comparisonContext } from "./doc-reads.ts";
+import { catchUpContext, comparisonContext } from "./doc-reads.ts";
 import { type DocClaimState, validateDocAnswer } from "./doc-tools.ts";
 import type { DB } from "./next-database.d.ts";
 
@@ -662,12 +663,22 @@ export async function finishDocTurn(
 	const { provider } = turn.claim_state;
 	if (kind !== "cancelled" && provider !== result.provider) return 422;
 
-	let answer = null;
+	let answer: JsonObject | RawBuilder<JsonObject> | null = null;
 	if (kind === "answered") {
 		const comparison = comparisonContext.safeParse(turn.context).data;
 		if (comparison) turn.claim_state.comparison = comparison.records;
 		try {
-			answer = validateDocAnswer(result.answer, turn.claim_state);
+			const tour = catchUpContext.safeParse(turn.context).data;
+			const validated = validateDocAnswer(
+				result.answer,
+				turn.claim_state,
+				tour?.id,
+			);
+			answer =
+				"stops" in validated
+					? sql<JsonObject>`${JSON.stringify(validated)}::jsonb ||
+					jsonb_build_object('tour_saved_at', clock_timestamp())`
+					: validated;
 		} catch {
 			return 422;
 		}

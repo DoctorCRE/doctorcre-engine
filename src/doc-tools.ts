@@ -23,13 +23,17 @@ import {
 	readDocMailPriorities,
 } from "./doc-mail.ts";
 import {
+	boundTourAskContext,
 	type ComparisonPicks,
+	catchUpContext,
 	type DocMatch,
 	describeDocMatches,
 	findDocRecords,
+	readCatchUpDeal,
 	readDocRecord,
 	readDocRecordPick,
 	type Source,
+	tourStopKind,
 } from "./doc-reads.ts";
 import {
 	docDueOn,
@@ -82,6 +86,16 @@ const answer = z.strictObject({
 	text,
 	sources: z.array(z.unknown()).max(40),
 	proposal: z.unknown().optional(),
+	stops: z
+		.array(
+			z.strictObject({
+				kind: tourStopKind,
+				text,
+				sources: z.array(z.unknown()).length(1),
+			}),
+		)
+		.length(tourStopKind.options.length)
+		.optional(),
 });
 
 type DraftSource = Omit<Source, "ref"> & {
@@ -234,7 +248,11 @@ function propose(payload: unknown, state: DocClaimState) {
 	throw new Error("Invalid save proposal");
 }
 
-export function validateDocAnswer(payload: unknown, state: DocClaimState) {
+export function validateDocAnswer(
+	payload: unknown,
+	state: DocClaimState,
+	tourDeal?: string,
+) {
 	if (state.failed) throw new Error("A Doc read failed");
 	if (state.comparison_unavailable)
 		return {
@@ -252,7 +270,20 @@ export function validateDocAnswer(payload: unknown, state: DocClaimState) {
 			sources: state.choices,
 			proposal: null,
 		};
-	const { kind, text, sources, proposal } = answer.parse(payload);
+	const { kind, text, sources, proposal, stops } = answer.parse(payload);
+	const tour = tourDeal !== undefined && kind === "answer";
+	if (tour !== (stops !== undefined) || (tour && proposal != null))
+		throw new Error("Invalid deal tour answer");
+	const savedStops = stops?.map((stop, index) => {
+		const record = sourceFor(state, stop.sources[0]);
+		if (
+			stop.kind !== tourStopKind.options[index] ||
+			record?.ref.kind !== "deal" ||
+			record.ref.id !== tourDeal
+		)
+			throw new Error("Deal tour stops need the exact deal source in order");
+		return { ...stop, sources: [citation(record)] };
+	});
 	const cited =
 		kind === "refusal"
 			? []
@@ -284,6 +315,7 @@ export function validateDocAnswer(payload: unknown, state: DocClaimState) {
 		sources: kind === "clarification" ? unique : unique.map(citation),
 		proposal:
 			kind === "answer" && proposal != null ? propose(proposal, state) : null,
+		...(savedStops && { stops: savedStops }),
 	};
 }
 
@@ -307,6 +339,8 @@ export function registerDocTools(
 	}: ClaimRead,
 ) {
 	const deadline = timeout === null ? null : Date.now() + timeout;
+	const tour = catchUpContext.safeParse(context).data;
+	const tourAsk = boundTourAskContext.safeParse(context).data;
 	function remember(record: ClaimSource) {
 		const source =
 			record.ref.kind === "knowledge" && "version" in record
@@ -400,11 +434,18 @@ export function registerDocTools(
 		"read",
 		{
 			description:
-				"Read a source returned by find, an exact comparison pick, or the exact vendor:<id> or reply_draft:<id> from turn context.",
+				"Read a source returned by find, an exact comparison pick, or the exact deal:<id> for Catch me up, vendor:<id>, or reply_draft:<id> from turn context.",
 			inputSchema: z.strictObject({ source }),
 		},
 		({ source }) =>
 			read(async (db) => {
+				const tourDeal = tour ?? tourAsk;
+				if (tourDeal && source === `deal:${tourDeal.id}`) {
+					const record = await readDocRecordPick(db, tourDeal);
+					const facts = record && (await readCatchUpDeal(db, tourDeal.id));
+					if (!record || !facts) return null;
+					return { ...remember(record), ...facts };
+				}
 				if (vendor && source === `vendor:${vendor}`) {
 					const record = await readVendorOutreach(db, vendor);
 					if (!record) {
@@ -653,9 +694,11 @@ export function registerDocTools(
 	server.registerTool(
 		"validate_answer",
 		{
-			description: "Check an answer against this turn's sources.",
+			description: tour
+				? "Check a Catch me up answer. Include stops in order: status, last_offer, late_work, look_closely. Each stop has kind, text, and sources with the exact deal source. Return the validated answer with its stops."
+				: "Check an answer against this turn's sources.",
 			inputSchema: answer,
 		},
-		(args) => toolResult(validateDocAnswer(args, state)),
+		(args) => toolResult(validateDocAnswer(args, state, tour?.id)),
 	);
 }

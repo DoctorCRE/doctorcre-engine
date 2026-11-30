@@ -3,10 +3,14 @@ import { z } from "zod";
 import { BusinessRefusal, readNextClient } from "./clients/read.ts";
 import type { JsonObject } from "./database.d.ts";
 import { selectNextDeals } from "./deals/next-board.ts";
-import { readNextDealDetail } from "./deals/next-detail.ts";
+import {
+	nextDealDetailQuery,
+	readNextDealDetail,
+} from "./deals/next-detail.ts";
 import { checkInWording } from "./home-steps.ts";
 import { readNextLeadDetail } from "./leads/detail.ts";
 import type { DB } from "./next-database.d.ts";
+import { ACTING_USER } from "./next-save.ts";
 import { readOldRecordNames } from "./old-record-names.ts";
 import {
 	partySearchDealIds,
@@ -35,6 +39,139 @@ export const comparisonContext = z
 			first.kind === second.kind && first.id !== second.id,
 	);
 export type ComparisonPicks = z.infer<typeof comparisonContext>["records"];
+
+const exactId = comparisonPick.shape.id;
+export const catchUpContext = z.strictObject({
+	kind: z.literal("deal"),
+	id: exactId,
+	skill: z.literal("catch_me_up"),
+});
+export const tourStopKind = z.enum([
+	"status",
+	"last_offer",
+	"late_work",
+	"look_closely",
+]);
+export const tourAskContext = z.strictObject({
+	kind: z.literal("deal"),
+	id: exactId,
+	tour_turn_id: exactId,
+	tour_stop: tourStopKind,
+});
+const tourStop = z.strictObject({
+	kind: tourStopKind,
+	text: z.string(),
+	sources: z.array(
+		z.strictObject({
+			ref: z.strictObject({ kind: z.literal("deal"), id: exactId }),
+			label: z.string(),
+			href: z.string(),
+		}),
+	),
+});
+const savedTourStops = z.array(tourStop);
+export const boundTourAskContext = tourAskContext.extend({
+	tour_evidence: tourStop,
+});
+
+export async function readSavedDealTour(
+	db: Transaction<DB>,
+	deal: string,
+	turn?: string,
+) {
+	const {
+		rows: [saved],
+	} = await sql<{
+		turn_id: string;
+		saved_at: string;
+		stops: unknown;
+		rewrite_suggested: boolean;
+	}>`
+		select t.id as turn_id, t.answer ->> 'tour_saved_at' as saved_at,
+			t.answer -> 'stops' as stops,
+			exists (select from activity_about a where a.deal_id = s.deal_id
+				and a.created_at > (t.answer ->> 'tour_saved_at')::timestamptz) as rewrite_suggested
+		from doc_skill_session s
+		join doc_turn t on t.conversation_id = s.conversation_id and t.owner_user_id = s.owner_user_id
+		where s.owner_user_id = ${ACTING_USER} and s.deal_id = ${deal} and s.skill = 'catch_me_up'
+			and t.state = 'answered' and t.answer ? 'tour_saved_at'
+			${turn ? sql`and t.id = ${turn}` : sql``}
+		order by t.position desc limit 1
+	`.execute(db);
+	if (!saved) return null;
+	return {
+		...saved,
+		stops: savedTourStops.parse(saved.stops).map((stop) => ({
+			...stop,
+			ask_about_this: {
+				kind: "deal" as const,
+				id: deal,
+				tour_turn_id: saved.turn_id,
+				tour_stop: stop.kind,
+			},
+		})),
+	};
+}
+
+export async function readCatchUpDeal(db: Transaction<DB>, id: string) {
+	const deal = await db
+		.selectFrom(nextDealDetailQuery(db, id).as("detail"))
+		.select([
+			"phase",
+			"owner",
+			"operating_state",
+			"next_actions",
+			"offers",
+			"thread",
+			"activities",
+			"correspondence",
+			"today",
+		])
+		.executeTakeFirst();
+	if (!deal) return null;
+	const {
+		phase,
+		owner,
+		operating_state,
+		next_actions,
+		offers,
+		thread,
+		activities,
+		correspondence,
+		today,
+	} = deal;
+	return {
+		phase,
+		owner,
+		operating_state,
+		last_offer: offers.at(-1) ?? null,
+		late_work: next_actions.filter(
+			({ status, due_on, hold_until }) =>
+				status === "open" &&
+				due_on !== null &&
+				due_on < today &&
+				(hold_until === null || hold_until <= today),
+		),
+		activity: [
+			...thread.slice(0, 5).map(({ created_at, text }) => ({
+				happened_at: created_at,
+				summary: text,
+			})),
+			...activities.slice(0, 5).map(({ occurred_at, summary }) => ({
+				happened_at: occurred_at,
+				summary,
+			})),
+			...correspondence
+				.filter((entry) => entry.kind === "email")
+				.slice(0, 5)
+				.map(({ happened_at, subject }) => ({ happened_at, summary: subject })),
+		]
+			.sort(
+				(a, b) => +new Date(b.happened_at ?? 0) - +new Date(a.happened_at ?? 0),
+			)
+			.slice(0, 5),
+	};
+}
 
 export type Source<Kind extends RecordSourceKind | "email" = RecordSourceKind> =
 	{
@@ -145,6 +282,7 @@ export async function describeDocMatches(
 	db: Transaction<DB>,
 	choices: DocMatch[],
 	clarifying = false,
+	{ includePartyCounts = true } = {},
 ): Promise<DocMatch[]> {
 	const deals = clarifying
 		? choices.filter(({ ref }) => ref.kind === "deal").map(({ ref }) => ref.id)
@@ -159,9 +297,9 @@ export async function describeDocMatches(
 		`.execute(db)
 		: { rows: [] };
 	const dealHints = new Map(hints.rows.map(({ id, ...hint }) => [id, hint]));
-	const parties = choices
-		.filter(({ ref }) => ref.kind !== "deal")
-		.map(({ ref }) => ref.id);
+	const parties = includePartyCounts
+		? choices.filter(({ ref }) => ref.kind !== "deal").map(({ ref }) => ref.id)
+		: [];
 	const { rows } = parties.length
 		? await sql<{ id: string; deal_count: number }>`
 		select id, (select count(distinct deal_id)::integer from (${partySearchDealIds(sql`matches.id`)}) deals) as deal_count

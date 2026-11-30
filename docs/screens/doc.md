@@ -65,7 +65,7 @@ The owner approved this design on 2026-11-25. Check each line on a signed-in app
 - [ ] **Send**, **New chat** and **Recent chats** are icon buttons with those names for screen readers and on hover: a round up-arrow for **Send**, a pencil-on-square for **New chat**, and the chats list toggle for **Recent chats**.
 - [ ] The character count is hidden until the question reaches 3,500 characters, and turns red past the 4,000 limit.
 - [ ] A picked deal, lead or client goes with the next question, even in an existing chat. The partner can remove the pick before sending. A question launched from an invoice or email review starts with that record already supplied. A draft review chat stays on its pending draft.
-- [ ] When S4 ships, same-name deal chips show recorded phase and owner when available. If those facts leave chips indistinguishable, number the remaining matches in the order returned and ask the partner to open the exact linked records before choosing. Missing fields stay blank. [Doc clarification](../doc-harness/flows.md#f2-clarify)
+- [ ] Same-name deal chips in the record picker show recorded phase and owner when available. If those facts leave chips indistinguishable, number the remaining matches in the order returned and ask the partner to open the exact linked records before choosing. Missing fields stay blank. [Doc clarification](../doc-harness/flows.md#f2-clarify)
 
 ## Ask a question
 
@@ -110,6 +110,8 @@ The owner approved this design on 2026-11-25. Check each line on a signed-in app
 ## Start Doc from a button
 
 One pattern serves every button that hands a job to Doc. Deals offer **Build client website**, **Draft requirement email**, and **Compare LOIs**. Leads offer **Reach out**. Vendors offer **Draft email**. Each opens the partner's own session for that record and skill. [Skill sessions](../new-database.md#doc-skill-sessions)
+
+From a **Catch me up** stop on Deal Overview, **Ask about this** opens the composer with that exact deal and saved stop. The partner sends the question from the composer. [Catch me up](deals.md#overview)
 
 - [ ] The button sits on the record and starts with a verb that says what Doc will do.
 - [ ] Clicking it opens Ask Doc in a new chat named for the job and the record, such as "Ask Doc / Client website for Example Dental". The chat's first line says where it started, such as "Started from Example Dental, second office · Client website". The record's name opens the record.

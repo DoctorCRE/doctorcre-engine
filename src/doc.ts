@@ -35,9 +35,13 @@ import type { DocProvider } from "./doc-models.ts";
 import { proposeDocPreference } from "./doc-preferences.ts";
 import { expireDocTurns, lockDocQueue, stopDocTurn } from "./doc-queue.ts";
 import {
+	catchUpContext,
 	comparisonContext,
+	describeDocMatches,
 	findDocRecords,
 	readDocRecordPick,
+	readSavedDealTour,
+	tourAskContext,
 } from "./doc-reads.ts";
 import { failureKind } from "./failure.ts";
 import { nextTransaction } from "./next-connection.ts";
@@ -106,10 +110,12 @@ const askContext = z.union([
 	}),
 	draftReference.extend({ id: contextId }),
 	comparisonContext,
+	tourAskContext,
 	recordContext,
 ]);
 
 const docSkillContext = z.union([
+	catchUpContext,
 	z.strictObject({
 		kind: z.literal("deal"),
 		id: contextId,
@@ -128,6 +134,7 @@ const docSkillContext = z.union([
 ]);
 type DocSkillContext = z.infer<typeof docSkillContext>;
 const skillTitles = {
+	catch_me_up: "Catch me up",
 	client_website: "Build client website",
 	requirement_email: "Draft requirement email",
 	compare_lois: "Compare LOIs",
@@ -573,6 +580,23 @@ async function reserve(
 		};
 		context = bound;
 	}
+	const tourAsk = tourAskContext.safeParse(context).data;
+	const stop = tourAsk
+		? (
+				await readSavedDealTour(tx, tourAsk.id, tourAsk.tour_turn_id)
+			)?.stops.find(({ kind }) => kind === tourAsk.tour_stop)
+		: undefined;
+	if (tourAsk && !stop) reject(404, "not_found");
+	const boundContext = stop
+		? {
+				...stop.ask_about_this,
+				tour_evidence: {
+					kind: stop.kind,
+					text: stop.text,
+					sources: stop.sources,
+				},
+			}
+		: context;
 	const answer = active ? null : await proposeDocPreference(tx, args.question);
 	const state = active ? "waiting" : answer ? "answered" : "queued";
 	const position =
@@ -587,7 +611,7 @@ async function reserve(
 		(conversation_id, owner_user_id, position, idempotency_key, request_hash, question, context, state, answer
 			${answer ? sql`, answered_by` : sql``})
 		values (${conversation_id}, ${ACTING_USER}, ${position}, ${key},
-			${request_hash}, ${args.question}, ${context}, ${state}, ${answer}
+			${request_hash}, ${args.question}, ${boundContext}, ${state}, ${answer}
 			${answer ? sql`, null` : sql``})
 		returning ${turnFields}`.execute(tx);
 	if (!turn) throw new Error("Doc reservation returned no turn");
@@ -613,11 +637,13 @@ async function skillSessionStatus(
 				when t.answer ->> 'kind' = 'clarification'
 					or (t.confirmation_key is null and jsonb_typeof(t.answer -> 'proposal') = 'object')
 				then 'waiting_on_you'
-				when t.state = 'answered' and t.position = s.completed_position then 'done'
+				when t.state = 'answered' and
+					(t.position = s.completed_position or t.answer ? 'tour_saved_at') then 'done'
 				else 'not_started'
 			end as state,
-			case when t.state = 'answered' and t.position = s.completed_position
-				then to_jsonb(s.completed_at) #>> '{}' end as completed_at
+			case when t.state = 'answered' then coalesce(t.answer ->> 'tour_saved_at',
+				case when t.position = s.completed_position then to_jsonb(s.completed_at) #>> '{}' end)
+			end as completed_at
 		from doc_skill_session s
 		join lateral (
 			select t.state, t.position, t.answer, t.confirmation_key
@@ -728,6 +754,9 @@ async function skillSession(c: Context<DocEnv>, start: boolean) {
 				title: `${skillTitles[context.skill]} for ${record.label}`,
 				record,
 				...status,
+				...(context.skill === "catch_me_up" && {
+					tour: await readSavedDealTour(tx, context.id),
+				}),
 			};
 		}),
 	);
@@ -860,9 +889,14 @@ export function docRoutes() {
 			if (!query) return reject(400, "missing_required", ["query"]);
 			if ([...query].length > 200 || query.includes("\0"))
 				return reject(400, "invalid_field_value", ["query"]);
-			return answerNextRead(c, "find", async (tx) => ({
-				records: await findDocRecords(tx, query, "all"),
-			}));
+			return answerNextRead(c, "find", async (tx) => {
+				const matches = await findDocRecords(tx, query, "all");
+				return {
+					records: await describeDocMatches(tx, matches, true, {
+						includePartyCounts: false,
+					}),
+				};
+			});
 		})
 		.get("/conversations", async (c) =>
 			c.json(

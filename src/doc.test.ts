@@ -98,6 +98,17 @@ type Turn = {
 	progress: { text: string; step: string | null } | null;
 	approval?: unknown;
 };
+type TourStop = {
+	kind: string;
+	text: string;
+	sources: object[];
+	ask_about_this: {
+		kind: "deal";
+		id: string;
+		tour_turn_id: string;
+		tour_stop: string;
+	};
+};
 type SkillSession = {
 	skill: string;
 	title: string;
@@ -105,6 +116,12 @@ type SkillSession = {
 	conversation_id: string | null;
 	state: string;
 	completed_at: string | null;
+	tour?: {
+		turn_id: string;
+		saved_at: string;
+		rewrite_suggested: boolean;
+		stops: TourStop[];
+	} | null;
 };
 
 type Body<Path> = {
@@ -1639,6 +1656,43 @@ test("Doc comparison queues two exact same-kind picks and preserves old single p
 	);
 });
 
+test("the Doc record picker distinguishes same-name deals without cities", async () => {
+	const name = "Example Oak Clinic";
+	const first = await sharedDeal(name);
+	const second = await sharedDeal();
+	await db.query(`begin; set local engine.job = 'old_system';
+		insert into phase (slug, label) values ('closed', 'Closed'), ('research', 'Research') on conflict do nothing;
+		insert into deal_phase_change (deal_id, happened_at, phase)
+			values ('${first.ref.id}', '2026-01-01', 'closed'), ('${second.ref.id}', '2026-01-01', 'research');
+		update deal set name = '${name}', owner_user_id = '${owner}' where id = '${second.ref.id}';
+		commit;`);
+	const { records } = await client()(
+		"/records?query=Example%20Oak%20Clinic",
+		200,
+	);
+	assert.equal(records.length, 2);
+	assert.deepEqual(
+		records.find(({ ref }) => ref.id === first.ref.id),
+		{
+			...first,
+			label: name,
+			city: null,
+			phase: "Closed",
+			owner: "Example Two",
+		},
+	);
+	assert.deepEqual(
+		records.find(({ ref }) => ref.id === second.ref.id),
+		{
+			...second,
+			label: name,
+			city: null,
+			phase: "Research",
+			owner: "Example One",
+		},
+	);
+});
+
 test("Doc rejects a comparison answer with no sources before any tool call", async () => {
 	const send = client();
 	const credential = await issue(owner);
@@ -2186,6 +2240,228 @@ test("Doc skill status follows the exact claim and reruns in the same chat", asy
 	);
 });
 
+test("Catch me up saves a private sourced tour, binds each ask, and offers Rewrite on new deal activity", async (t) => {
+	const deal = await sharedDeal("Example Call Prep Clinic");
+	const differentDeal = await sharedDeal();
+	const clientId = await exampleClient("Example Maple Group");
+	const property = randomUUID();
+	const offer = randomUUID();
+	const lateStep = randomUUID();
+	await db.query(`begin; set local engine.job = 'old_system';
+		insert into property (id, address) values ('${property}', '22 Example Way');
+		insert into deal_property (deal_id, property_id) values ('${deal.ref.id}', '${property}');
+		insert into deal_party (deal_id, party_id, role) values ('${deal.ref.id}', '${clientId}', 'client');
+		insert into offer (id, deal_id, property_id, round, from_party_id, from_role, offered_at, rent_per_sf_yr)
+			values ('${offer}', '${deal.ref.id}', '${property}', 1, '${clientId}', 'client', '2026-01-01', 24);
+		insert into next_step (id, deal_id, what, owner_party_id, due_on)
+			values ('${lateStep}', '${deal.ref.id}', 'Review the offer', '${owner}', '2026-01-02');
+		commit;`);
+	const path = `/skill-sessions/deal/${deal.ref.id}/catch_me_up` as const;
+	const otherPath =
+		`/skill-sessions/deal/${differentDeal.ref.id}/catch_me_up` as const;
+	const source = `deal:${deal.ref.id}`;
+	const joe = client();
+	const dell = client("dell");
+	const joeLink = await issue(owner);
+	const dellLink = await issue(other);
+	const kinds = ["status", "last_offer", "late_work", "look_closely"];
+	await db.query(`insert into doc_preference (key, scope, owner_user_id, value, changed_by_user_id) values
+		('draft_length', 'personal', '${owner}', 'short', '${owner}'),
+		('draft_length', 'personal', '${other}', 'detailed', '${other}'),
+		('deal_comparison_format', 'team', null, 'one_section_per_deal', '${owner}')`);
+	t.after(() => db.query("delete from doc_preference"));
+	const addNote = (id: string, summary: string) =>
+		db.query(
+			`with stamp as (select set_config('engine.job', 'old_system', true)), note as (
+			insert into activity (kind, happened_at, summary)
+			select 'note', '2026-01-01', $2 from stamp returning id
+		)
+		insert into activity_about (activity_id, deal_id, created_at)
+		select id, $1, clock_timestamp() from note`,
+			[id, summary],
+		);
+	const useTool = async (
+		credential: string,
+		claimId: string,
+		name: string,
+		args: object,
+	) => {
+		const response = await mac.request(
+			"/mcp",
+			{
+				method: "POST",
+				headers: {
+					Authorization: `Bearer ${credential}`,
+					"Doc-Claim-Id": claimId,
+					"Content-Type": "application/json",
+					Accept: "application/json, text/event-stream",
+				},
+				body: JSON.stringify({
+					jsonrpc: "2.0",
+					id: 1,
+					method: "tools/call",
+					params: { name, arguments: args },
+				}),
+			},
+			{ DATABASE_WRITER: { connectionString }, DATABASE: { connectionString } },
+		);
+		assert.equal(response.status, 200);
+		const { result } = await response.json<{
+			result: { isError?: boolean; content: { text: string }[] };
+		}>();
+		assert.ok(!result.isError, JSON.stringify(result));
+		return JSON.parse(result.content[0]?.text ?? "null");
+	};
+	const save = async (
+		send: typeof joe,
+		credential: string,
+		wording: string,
+		rerun = false,
+	) => {
+		const launching = await send(path, 200, {
+			idempotency_key: randomUUID(),
+			rerun,
+		});
+		const work = await claim(credential);
+		assert.deepEqual(work.turn.context, { ...deal.ref, skill: "catch_me_up" });
+		assert.partialDeepStrictEqual(work, {
+			preference_details: [
+				{
+					key: "deal_comparison_format",
+					scope: "team",
+					value: "one_section_per_deal",
+				},
+				{
+					key: "draft_length",
+					scope: "personal",
+					value: credential === joeLink ? "short" : "detailed",
+				},
+			],
+		});
+		if (rerun) assert.equal(launching.tour?.rewrite_suggested, true);
+		const read = (source: string) =>
+			useTool(credential, work.claim_id, "read", { source });
+		assert.equal(await read(`deal:${differentDeal.ref.id}`), null);
+		assert.partialDeepStrictEqual(await read(source), {
+			ref: deal.ref,
+			last_offer: { id: offer, round: 1 },
+			late_work: [{ id: lateStep, description: "Review the offer" }],
+		});
+		const stops = kinds.map((kind) => ({
+			kind,
+			text: `${wording} ${kind}`,
+			sources: [source],
+		}));
+		const answer = { kind: "answer", text: wording, sources: [source], stops };
+		const finish = (answer: object) =>
+			complete(credential, {
+				kind: "answered",
+				claim_id: work.claim_id,
+				answer,
+			});
+		assert.equal(
+			(await finish({ ...answer, stops: stops.slice(1) })).status,
+			422,
+		);
+		assert.equal(
+			(
+				await finish({
+					...answer,
+					stops: stops.map((stop) => ({ ...stop, sources: ["unread"] })),
+				})
+			).status,
+			422,
+		);
+		const validated = await useTool(
+			credential,
+			work.claim_id,
+			"validate_answer",
+			answer,
+		);
+		assert.equal((await finish(validated)).status, 204);
+		const saved = await send(path, 200);
+		assert.equal(saved.conversation_id, launching.conversation_id);
+		assert.equal(saved.state, "done");
+		const tour = saved.tour;
+		assert.ok(tour);
+		assert.equal(tour.turn_id, work.turn.id);
+		assert.equal(saved.completed_at, tour.saved_at);
+		assert.equal(tour.rewrite_suggested, false);
+		assert.deepEqual(
+			tour.stops,
+			stops.map(({ kind, text }) => ({
+				kind,
+				text,
+				sources: [{ ...deal, label: "Example Call Prep Clinic" }],
+				ask_about_this: {
+					...deal.ref,
+					tour_turn_id: work.turn.id,
+					tour_stop: kind,
+				},
+			})),
+		);
+		return tour;
+	};
+
+	const first = await save(joe, joeLink, "First partner's tour");
+	assert.equal((await dell(path, 200)).tour, null);
+	await db.query(`alter table doc_skill_session disable row level security;
+		alter table doc_turn disable row level security`);
+	try {
+		assert.equal((await dell(path, 200)).tour, null);
+	} finally {
+		await db.query(`alter table doc_skill_session enable row level security;
+			alter table doc_turn enable row level security`);
+	}
+	await dell("/turns", 404, {
+		...question,
+		idempotency_key: randomUUID(),
+		context: first.stops[0]?.ask_about_this,
+	});
+	const second = await save(dell, dellLink, "Second partner's tour");
+	assert.deepEqual((await joe(path, 200)).tour, first);
+	assert.deepEqual((await dell(path, 200)).tour, second);
+	for (const send of [joe, dell])
+		assert.equal((await send(otherPath, 200)).tour, null);
+	for (const stop of first.stops) {
+		assert.ok(stop);
+		const ask = await joe("/turns", 202, {
+			...question,
+			idempotency_key: randomUUID(),
+			context: stop.ask_about_this,
+		});
+		const work = await claim(joeLink);
+		const { ask_about_this, kind, ...evidence } = stop;
+		assert.deepEqual(work.turn.context, {
+			...ask_about_this,
+			tour_evidence: { kind, ...evidence },
+		});
+		assert.equal(work.turn.id, ask.turn.id);
+		assert.equal(
+			(await complete(joeLink, { kind: "failed", claim_id: work.claim_id }))
+				.status,
+			204,
+		);
+	}
+	await joe("/turns", 404, {
+		...question,
+		idempotency_key: randomUUID(),
+		context: { ...first.stops[0]?.ask_about_this, id: differentDeal.ref.id },
+	});
+	await addNote(differentDeal.ref.id, "Activity on a different deal");
+	assert.equal((await joe(path, 200)).tour?.rewrite_suggested, false);
+	await addNote(deal.ref.id, "Newly filed activity on this deal");
+	assert.equal((await joe(path, 200)).tour?.rewrite_suggested, true);
+	assert.equal((await dell(path, 200)).tour?.rewrite_suggested, true);
+	const refresh = await save(joe, joeLink, "Rewritten tour", true);
+	assert.notEqual(refresh.turn_id, first.turn_id);
+	assert.deepEqual((await joe(path, 200)).tour, refresh);
+	assert.deepEqual((await dell(path, 200)).tour, {
+		...second,
+		rewrite_suggested: true,
+	});
+});
+
 async function exampleOutreachVendor() {
 	const [vendor, held, free, outsider] = [
 		randomUUID(),
@@ -2376,7 +2652,7 @@ test("the outreach claim reads only its exact vendor and current eligible addres
 	);
 });
 
-test("the vendor outreach migration preserves a completed Doc session and matches fresh storage", async () => {
+test("Doc vendor and deal tour migrations preserve saved sessions and match fresh storage on rerun", async () => {
 	const prior = copyTest();
 	await prior.setup();
 	try {
@@ -2399,7 +2675,7 @@ test("the vendor outreach migration preserves a completed Doc session and matche
 		await prior.db.query(migration);
 		await prior.db.query(migration);
 		const catalog = (database: typeof db) =>
-			database.query(`
+			database.query<{ name: string; definition: string }>(`
 			select a.attname as name,
 				concat_ws(':', format_type(a.atttypid, a.atttypmod), a.attnotnull,
 					pg_get_expr(d.adbin, d.adrelid), a.attacl) as definition
@@ -2412,11 +2688,25 @@ test("the vendor outreach migration preserves a completed Doc session and matche
 			select policyname, concat_ws(':', roles, qual, with_check) from pg_policies
 			where schemaname = 'next' and tablename = 'doc_skill_session'
 			union all
+			select relname, concat_ws(':', relacl, relrowsecurity) from pg_class
+			where oid = 'next.doc_skill_session'::regclass
+			union all
 			select proname, concat_ws(':', pg_get_functiondef(oid), proacl) from pg_proc
 			where oid = 'next.vendor_outreach_session(uuid)'::regprocedure
 			order by name, definition
 		`);
-		assert.deepEqual((await catalog(prior.db)).rows, (await catalog(db)).rows);
+		const fresh = (await catalog(db)).rows;
+		assert.deepEqual(
+			(await catalog(prior.db)).rows,
+			fresh.map((entry) =>
+				entry.name === "doc_skill_session_record"
+					? {
+							...entry,
+							definition: entry.definition.replace(", 'catch_me_up'::text", ""),
+						}
+					: entry,
+			),
+		);
 		const { rows } = await prior.db.query(`
 			select conversation_id, deal_id, vendor_id, completed_position, completed_at::text
 			from doc_skill_session
@@ -2430,6 +2720,22 @@ test("the vendor outreach migration preserves a completed Doc session and matche
 				completed_at: "2026-11-29 18:00:00+00",
 			},
 		]);
+		const tourMigration = await readSchema("add-doc-deal-tours.sql");
+		await prior.db.query(tourMigration);
+		assert.deepEqual((await catalog(prior.db)).rows, fresh);
+		await prior.db.query(`with chat as (
+			insert into doc_conversation (owner_user_id) values ('${partner}') returning id
+		)
+		insert into doc_skill_session (conversation_id, owner_user_id, skill, deal_id)
+			select id, '${partner}', 'catch_me_up', '${deal}' from chat`);
+		const sessions = () =>
+			prior.db.query(
+				"select * from doc_skill_session order by conversation_id",
+			);
+		const populated = (await sessions()).rows;
+		await prior.db.query(tourMigration);
+		assert.deepEqual((await catalog(prior.db)).rows, fresh);
+		assert.deepEqual((await sessions()).rows, populated);
 		for (const database of [db, prior.db]) {
 			const {
 				rows: [access],
