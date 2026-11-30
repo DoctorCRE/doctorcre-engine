@@ -2862,6 +2862,7 @@ const CHANGEABLE: Record<string, string[]> = {
 		"waiting_reason",
 	],
 	home_update: ["read_at"],
+	doc_skill_push_event: ["reserved_at"],
 	deal_attention_alert: ["alerted_at", "owner_user_id", "reason"],
 	document: ["bytes", "content_type", "deal_id", "kind", "name", "sha256"],
 	document_kind: ["label"],

@@ -2,9 +2,10 @@ import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { after, before, test } from "node:test";
 import { isArguments } from "./save-door.ts";
+import { workingDocTurn } from "./test-doc-skill-update.ts";
 import { doorTest } from "./test-door.ts";
 
-const { db, setup, cleanup, request, save } = doorTest();
+const { db, setup, cleanup, request, save, writerUrl } = doorTest();
 const owner = randomUUID();
 const other = randomUUID();
 const alex = { user: "joe" };
@@ -851,4 +852,55 @@ test("partner asks follow their shared record through a party merge", async () =
 			source: { kind: "assignment", next_step_id: step.next_step_id },
 		},
 	});
+});
+
+test("Home Inbox opens each exact Doc skill event for its owner until read", async () => {
+	const events = [];
+	for (const kind of ["deal", "lead", "vendor"] as const) {
+		for (const event of ["question", "result"] as const) {
+			const turn = await workingDocTurn(db, writerUrl, owner, kind);
+			assert.equal(await turn.finish(event), 204);
+			events.push({ turn, event });
+		}
+	}
+	const cards = (await inboxItems(alex)).filter(({ kind }) =>
+		String(kind).startsWith("doc_skill_"),
+	);
+	assert.equal(cards.length, 6);
+	for (const { turn, event } of events) {
+		const open_url = `/doc-chats?chat=${turn.conversation_id}&turn=${turn.turn_id}`;
+		const card = cards.find((row) => row.open_url === open_url);
+		assert.partialDeepStrictEqual(card, {
+			kind: `doc_skill_${event}`,
+			tile: "inbox",
+			open_url,
+			unseen: true,
+			doc_skill: {
+				target: turn.target,
+				conversation_id: turn.conversation_id,
+				turn_id: turn.turn_id,
+			},
+		});
+	}
+	assert.equal(
+		(await inboxItems(blair)).some(({ kind }) =>
+			String(kind).startsWith("doc_skill_"),
+		),
+		false,
+	);
+	assert.equal(
+		(
+			await save(alex, "updates/read", {
+				idempotency_key: randomUUID(),
+				update_ids: cards.map(({ source_id }) => source_id),
+			})
+		)[0],
+		200,
+	);
+	assert.equal(
+		(await inboxItems(alex)).some(({ kind }) =>
+			String(kind).startsWith("doc_skill_"),
+		),
+		false,
+	);
 });

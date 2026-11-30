@@ -4,6 +4,10 @@ import {
 	verifyWebsitePassword,
 } from "./deals/client-website-access.ts";
 import { type DocBackupBindings, dispatchDocBackup } from "./doc-backup.ts";
+import {
+	type DocSkillPushBindings,
+	dispatchDocSkillPush,
+} from "./doc-skill-push.ts";
 import { failureKind } from "./failure.ts";
 import type { WriterEnv } from "./save.ts";
 import worker, {
@@ -13,9 +17,17 @@ import worker, {
 } from "./worker.ts";
 
 export default Object.assign(worker, {
-	scheduled(controller: ScheduledController, env: DocBackupBindings) {
+	scheduled(
+		controller: ScheduledController,
+		env: DocBackupBindings & DocSkillPushBindings,
+	) {
 		controller.noRetry();
-		return dispatchDocBackup(env);
+		return Promise.all([
+			dispatchDocBackup(env),
+			dispatchDocSkillPush(env).catch((error: unknown) => {
+				console.warn("Doc skill push dispatch failed:", failureKind(error));
+			}),
+		]);
 	},
 });
 

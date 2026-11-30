@@ -2060,6 +2060,7 @@ test("the claim-state migration preserves old turns and enforces one queued or w
 		drop function vendor_outreach_session(uuid);
 		drop table doc_email_draft cascade;
 		drop table doc_knowledge_revision, doc_skill_session, doc_chat_share;
+		alter table home_update drop constraint home_update_doc_child, drop constraint home_update_doc_turn;
 		drop table doc_child_job, doc_turn, doc_conversation`);
 	await old.db.query(await readSchema("add-doc-conversations.sql"));
 	const partner = randomUUID();
@@ -8418,6 +8419,35 @@ test("five Doc child jobs keep their queue, question and results bound to the ex
 			(await complete(credential, ready(second.claim_id, 2))).status,
 			204,
 		);
+
+	assert.equal((await complete(credential, question)).status, 204);
+	assert.deepEqual(
+		(
+			await db.query(
+				`select kind, user_id, lead_id, doc_turn_id, doc_child_job_id, event_key
+			from home_update where doc_conversation_id = $1 order by kind`,
+				[parent.conversation_id],
+			)
+		).rows,
+		[
+			{
+				kind: "doc_skill_question",
+				user_id: owner,
+				lead_id: leads[0],
+				doc_turn_id: parent.turn.id,
+				doc_child_job_id: first.job.id,
+				event_key: first.claim_id,
+			},
+			{
+				kind: "doc_skill_result",
+				user_id: owner,
+				lead_id: leads[1],
+				doc_turn_id: parent.turn.id,
+				doc_child_job_id: second.job.id,
+				event_key: second.claim_id,
+			},
+		],
+	);
 
 	const chat = z
 		.object({ child_jobs: queued })

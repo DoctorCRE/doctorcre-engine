@@ -39,6 +39,10 @@ import {
 } from "./doc-preferences.ts";
 import { catchUpContext, comparisonContext } from "./doc-reads.ts";
 import {
+	type DocSkillUpdateKind,
+	saveDocSkillUpdate,
+} from "./doc-skill-updates.ts";
+import {
 	type DocClaimState,
 	DocVisualRefusal,
 	validateDocAnswer,
@@ -800,6 +804,7 @@ export async function finishDocTurn(
 
 	let answer: JsonObject | RawBuilder<JsonObject> | null = null;
 	let proposal: unknown;
+	let update: DocSkillUpdateKind | undefined;
 	if (kind === "answered") {
 		const comparison = comparisonContext.safeParse(turn.context).data;
 		if (comparison) turn.claim_state.comparison = comparison.records;
@@ -813,6 +818,10 @@ export async function finishDocTurn(
 				turn.context,
 			);
 			proposal = validated.proposal;
+			if (!turn.read_only) {
+				if (validated.kind === "clarification") update = "doc_skill_question";
+				if (validated.kind === "answer") update = "doc_skill_result";
+			}
 			const attributed = run_with
 				? { ...validated, answered_model: run_with }
 				: validated;
@@ -858,7 +867,8 @@ export async function finishDocTurn(
 		await promoteWaiting(tx, owner, [turn.conversation_id]);
 	if (state === "answered") {
 		await saveDocEmailResult(tx, turn, proposal);
-		if (!(await applyDocEmailRevision(tx, turn, proposal)))
+		const current = await applyDocEmailRevision(tx, turn, proposal);
+		if (!current)
 			await tx
 				.updateTable("doc_turn")
 				.set({
@@ -872,6 +882,8 @@ export async function finishDocTurn(
 				})
 				.where("id", "=", turn.id)
 				.execute();
+		if (current && update)
+			await saveDocSkillUpdate(tx, update, { turn_id: turn.id, owner });
 		const revisions = Object.values(turn.claim_state.sources).flatMap(
 			(source) =>
 				source.ref.kind === "knowledge" && "version" in source

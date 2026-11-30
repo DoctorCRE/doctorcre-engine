@@ -1,4 +1,4 @@
-# schema_docs
+# doc_fresh
 
 ## Viewpoints
 
@@ -92,6 +92,7 @@
 | [next.doc_link](next.doc_link.md)                                                           | 8       |         | BASE TABLE |
 | [next.doc_link_provider](next.doc_link_provider.md)                                         | 8       |         | BASE TABLE |
 | [next.doc_model_choice](next.doc_model_choice.md)                                           | 9       |         | BASE TABLE |
+| [next.doc_skill_push_event](next.doc_skill_push_event.md)                                   | 3       |         | BASE TABLE |
 | [next.doc_skill_session](next.doc_skill_session.md)                                         | 10      |         | BASE TABLE |
 | [next.doc_turn](next.doc_turn.md)                                                           | 19      |         | BASE TABLE |
 | [next.document](next.document.md)                                                           | 18      |         | BASE TABLE |
@@ -106,7 +107,7 @@
 | [next.follow_up_dispatch](next.follow_up_dispatch.md)                                       | 3       |         | BASE TABLE |
 | [next.home_mark](next.home_mark.md)                                                         | 20      |         | BASE TABLE |
 | [next.home_next_step](next.home_next_step.md)                                               | 24      |         | VIEW       |
-| [next.home_update](next.home_update.md)                                                     | 15      |         | BASE TABLE |
+| [next.home_update](next.home_update.md)                                                     | 23      |         | BASE TABLE |
 | [next.how_found](next.how_found.md)                                                         | 6       |         | BASE TABLE |
 | [next.idea](next.idea.md)                                                                   | 9       |         | BASE TABLE |
 | [next.imported_automatic_phase_move](next.imported_automatic_phase_move.md)                 | 5       |         | BASE TABLE |
@@ -226,7 +227,7 @@
 | [next_partner.deal_imported_history](next_partner.deal_imported_history.md)                 | 2       |         | VIEW       |
 | [next_partner.deal_next_date](next_partner.deal_next_date.md)                               | 2       |         | VIEW       |
 | [next_partner.deal_phase_change](next_partner.deal_phase_change.md)                         | 12      |         | VIEW       |
-| [next_partner.home_update](next_partner.home_update.md)                                     | 15      |         | VIEW       |
+| [next_partner.home_update](next_partner.home_update.md)                                     | 23      |         | VIEW       |
 | [next_partner.imported_automatic_phase_move](next_partner.imported_automatic_phase_move.md) | 5       |         | VIEW       |
 | [next_partner.imported_change](next_partner.imported_change.md)                             | 12      |         | VIEW       |
 | [next_partner.lead_stage_move](next_partner.lead_stage_move.md)                             | 13      |         | VIEW       |
@@ -240,6 +241,7 @@
 | Name                                          | ReturnType          | Arguments                                                                                                                                                                                                                   | Type     |
 | --------------------------------------------- | ------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------- |
 | next.activity_entry                           | jsonb               | a activity                                                                                                                                                                                                                  | FUNCTION |
+| next.admit_doc_skill_push                     | trigger             |                                                                                                                                                                                                                             | FUNCTION |
 | next.apply_lead_stage_move                    | trigger             |                                                                                                                                                                                                                             | FUNCTION |
 | next.calendar_agenda_monotonic                | trigger             |                                                                                                                                                                                                                             | FUNCTION |
 | next.candidate_review                         | trigger             |                                                                                                                                                                                                                             | FUNCTION |
@@ -261,6 +263,18 @@
 | next.confirm_deal_town                        | uuid                | wanted_deal uuid, wanted_property uuid, wanted_market uuid, town text, county county_fips, closed_day date, phase_at timestamp with time zone, reviewed_import_key text, source text, prior_confirmation uuid, agents jsonb | FUNCTION |
 | next.confirm_lead_client_link                 | trigger             |                                                                                                                                                                                                                             | FUNCTION |
 | next.copied_practice_type                     | text                | raw text                                                                                                                                                                                                                    | FUNCTION |
+| next.copy_action_end                          | record              |                                                                                                                                                                                                                             | FUNCTION |
+| next.copy_activity_event                      | record              |                                                                                                                                                                                                                             | FUNCTION |
+| next.copy_activity_link                       | record              |                                                                                                                                                                                                                             | FUNCTION |
+| next.copy_attribution                         | record              | old_type text, old_id uuid, author_id uuid, old_field text DEFAULT NULL::text                                                                                                                                               | FUNCTION |
+| next.copy_automation_note_step                | bool                | value text, creator uuid                                                                                                                                                                                                    | FUNCTION |
+| next.copy_capture_summary                     | record              | capture_session_id uuid, is_logged boolean                                                                                                                                                                                  | FUNCTION |
+| next.copy_email_mailboxes                     | record              |                                                                                                                                                                                                                             | FUNCTION |
+| next.copy_event_attribution                   | record              | author_id uuid, event_id uuid                                                                                                                                                                                               | FUNCTION |
+| next.copy_next_step_event                     | record              |                                                                                                                                                                                                                             | FUNCTION |
+| next.copy_note_text                           | text                | value text, render_phases boolean DEFAULT true                                                                                                                                                                              | FUNCTION |
+| next.copy_outside_id                          | record              | source_system text, external_key text                                                                                                                                                                                       | FUNCTION |
+| next.copy_unspecified_market                  | bool                | value text                                                                                                                                                                                                                  | FUNCTION |
 | next.critical_date_transition                 | trigger             |                                                                                                                                                                                                                             | FUNCTION |
 | next.current_and_future_observation_markets   | uuid                | wanted_item uuid DEFAULT NULL::uuid                                                                                                                                                                                         | FUNCTION |
 | next.current_knowledge_revision               | knowledge_revision  | wanted_item uuid, on_day date DEFAULT knowledge_business_day()                                                                                                                                                              | FUNCTION |

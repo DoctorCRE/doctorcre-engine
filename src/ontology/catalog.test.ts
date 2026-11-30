@@ -9,6 +9,35 @@ before(async () => {
 	await setup();
 	// Rewind the current database to the schema the historical publications describe.
 	await db.query(`
+		drop trigger admit_doc_skill_push on next.home_update;
+		drop function next.admit_doc_skill_push();
+		drop table next.doc_skill_push_event;
+		drop policy home_update_engine on next.home_update;
+		alter table next.home_update disable row level security;
+		do $$
+		declare
+			change_view text := pg_get_viewdef('next_partner.change');
+		begin
+			drop view next_partner.change, next_partner.home_update;
+			alter table next.home_update
+				drop column lead_id, drop column vendor_id, drop column doc_conversation_id,
+				drop column doc_turn_id, drop column doc_child_job_id, drop column event_key,
+				drop column lead_role, drop column vendor_role,
+				alter column deal_id set not null,
+				drop constraint home_update_kind_check,
+				add constraint home_update_kind_check check (kind in ('update', 'tour_feedback'));
+			create view next_partner.home_update with (security_barrier = true) as
+				select visible.* from next.home_update u left join next.next_step s on s.deal_id = u.deal_id
+					and 'deal-item:' || s.id = u.checklist_item_ref
+				cross join lateral jsonb_populate_record(u, jsonb_build_object('what',
+					case when u.checklist_item_ref like 'deal-item:%' and s.id is null
+						then 'A deal checklist item is due. Open the deal checklist for details.'
+						else u.what end)) visible
+				where u.user_id = nullif(current_setting('engine.user_id', true), '')::uuid;
+			execute 'create view next_partner.change with (security_barrier = true) as ' || change_view;
+		end $$;
+		grant select on next_partner.home_update to engine, engine_reader;
+		grant select on next_partner.change to engine_reader;
 		drop table next.doc_child_job;
 		drop index next.doc_turn_child_parent;
 		drop table next.doc_email_draft cascade;

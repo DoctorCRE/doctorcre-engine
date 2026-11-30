@@ -218,6 +218,7 @@ viewpoints:
       - next.doc_child_job
       - next.doc_conversation
       - next.doc_email_draft
+      - next.doc_skill_push_event
       - next.doc_judgment_destination
       - next.doc_judgment_job
       - next.follow_up_dispatch

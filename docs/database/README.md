@@ -110,7 +110,7 @@ flowchart LR
   a-leads["Leads"]
   a-relationships ---|5| a-leads
   a-home-calendar["Home and calendar"]
-  a-relationships ---|2| a-home-calendar
+  a-relationships ---|4| a-home-calendar
   a-doc["Doc"]
   a-relationships ---|4| a-doc
   a-users-jobs["Users and jobs"]
@@ -532,11 +532,14 @@ config:
 ---
 flowchart LR
   a-home-calendar["Home and calendar"]
+  a-doc["Doc"]
+  a-home-calendar ---|3| a-doc
   a-users-jobs["Users and jobs"]
   a-home-calendar ---|23| a-users-jobs
   a-changes-preferences["Changes and preferences"]
   a-home-calendar ---|3| a-changes-preferences
   click a-home-calendar href "https://github.com/DoctorCRE/doctorcre-engine/blob/main/docs/database/tables/viewpoint-home-calendar.md"
+  click a-doc href "https://github.com/DoctorCRE/doctorcre-engine/blob/main/docs/database/tables/viewpoint-doc.md"
   click a-users-jobs href "https://github.com/DoctorCRE/doctorcre-engine/blob/main/docs/database/tables/viewpoint-users-jobs.md"
   click a-changes-preferences href "https://github.com/DoctorCRE/doctorcre-engine/blob/main/docs/database/tables/viewpoint-changes-preferences.md"
 ```

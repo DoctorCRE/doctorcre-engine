@@ -1,7 +1,10 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { afterEach, beforeEach, test } from "node:test";
+import { Hono } from "hono";
+import { docRoutes } from "./doc.ts";
 import { isArguments } from "./save-door.ts";
+import { workingDocTurn } from "./test-doc-skill-update.ts";
 import { doorTest } from "./test-door.ts";
 
 let fixture: ReturnType<typeof doorTest>;
@@ -558,4 +561,200 @@ test("Filing checks are private, replay the first timestamp and require current 
 		total_count: 1,
 		filings: [mine],
 	});
+});
+
+test("Doc skill questions and results give only their owner exact, readable Updates", async () => {
+	const seen = [];
+	for (const kind of ["deal", "lead", "vendor"] as const) {
+		for (const event of ["question", "result"] as const) {
+			const turn = await workingDocTurn(
+				fixture.db,
+				fixture.writerUrl,
+				owner,
+				kind,
+			);
+			assert.equal(await turn.finish(event), 204);
+			assert.equal(await turn.finish(event), 404);
+			seen.push({ turn, event });
+		}
+	}
+	const ordinary = await workingDocTurn(fixture.db, fixture.writerUrl, owner);
+	assert.equal(await ordinary.finish("result"), 204);
+	const rolledBack = await workingDocTurn(
+		fixture.db,
+		fixture.writerUrl,
+		owner,
+		"lead",
+	);
+	await assert.rejects(
+		rolledBack.finish("question", true),
+		/after settlement 204/,
+	);
+	const { updates, unread_count } = await list(alex);
+	assert.equal(unread_count, 8);
+	const skillUpdates = updates.filter(({ kind }) =>
+		String(kind).startsWith("doc_skill_"),
+	);
+	assert.equal(skillUpdates.length, 6);
+	for (const { turn, event } of seen) {
+		const card = skillUpdates.find(({ open_url }) =>
+			String(open_url).endsWith(`&turn=${turn.turn_id}`),
+		);
+		assert.partialDeepStrictEqual(card, {
+			kind: `doc_skill_${event}`,
+			context_label: turn.label,
+			open_url: `/doc-chats?chat=${turn.conversation_id}&turn=${turn.turn_id}`,
+			doc_skill: {
+				target: turn.target,
+				conversation_id: turn.conversation_id,
+				turn_id: turn.turn_id,
+			},
+			unseen: true,
+			read_at: null,
+		});
+	}
+	const update_ids = skillUpdates.map(({ source_id }) => source_id);
+	assert.deepEqual(
+		(await list(blair)).updates.map(({ source_id }) => source_id),
+		[theirs],
+	);
+	assert.equal(
+		(
+			await fixture.save(blair, "updates/read", {
+				idempotency_key: randomUUID(),
+				update_ids,
+			})
+		)[0],
+		404,
+	);
+	assert.deepEqual(
+		await fixture.db
+			.query(`begin; set local role engine_reader;
+			set local engine.user_id = '${other}';
+			select id from next_partner.home_update where kind like 'doc_skill_%'; commit`)
+			.then((results) => Array.isArray(results) && results[3]?.rows),
+		[],
+	);
+	const [status, answer] = await fixture.save(alex, "updates/read", {
+		idempotency_key: randomUUID(),
+		update_ids,
+	});
+	assert.equal(status, 200);
+	assert.equal(answer.unread_count, 2);
+	assert.equal((await list(alex, "?unread_only=true")).updates.length, 2);
+	assert.equal(
+		(await list(alex)).updates.filter(({ read_at }) => read_at !== null).length,
+		7,
+	);
+});
+
+test("Doc push delivers committed events once and applies Central quiet hours and opt-in", async () => {
+	const normal = await workingDocTurn(
+		fixture.db,
+		fixture.writerUrl,
+		owner,
+		"deal",
+	);
+	const quiet = await workingDocTurn(
+		fixture.db,
+		fixture.writerUrl,
+		owner,
+		"vendor",
+	);
+	const disabled = await workingDocTurn(
+		fixture.db,
+		fixture.writerUrl,
+		other,
+		"lead",
+	);
+	const aborted = await workingDocTurn(
+		fixture.db,
+		fixture.writerUrl,
+		owner,
+		"lead",
+	);
+	const ordinary = await workingDocTurn(fixture.db, fixture.writerUrl, owner);
+	assert.equal(await normal.finish("question"), 204);
+	assert.equal(await normal.finish("question"), 404);
+	assert.equal(await quiet.finish("result"), 204);
+	assert.equal(await disabled.finish("result"), 204);
+	await assert.rejects(aborted.finish("result", true), /after settlement 204/);
+	assert.equal(await ordinary.finish("result"), 204);
+	assert.equal(
+		(await fixture.db.query("select event_key from doc_skill_push_event"))
+			.rowCount,
+		3,
+	);
+	await fixture.db.query(`begin; set local engine.job = 'old_system';
+		insert into user_preference (user_id, time_zone, quiet_from, quiet_until, push_to_device)
+		values ('${owner}', 'America/Chicago', '22:00', '07:00', true),
+			('${other}', 'UTC', null, null, false);
+		commit;`);
+	const doc = docRoutes();
+	const open = new Hono<typeof doc extends Hono<infer Env> ? Env : never>()
+		.use("*", async (c, next) => {
+			c.set("partner", { slug: alex.user, display: "Alex Example" });
+			await next();
+		})
+		.route("/", doc);
+	assert.equal(
+		(
+			await open.request(
+				`/conversations/${normal.conversation_id}`,
+				undefined,
+				{
+					DATABASE_WRITER: { connectionString: fixture.writerUrl },
+				},
+			)
+		).status,
+		200,
+	);
+	const { dispatchDocSkillPush } = await import("./doc-skill-push.ts");
+	const delivered: unknown[] = [];
+	const dispatch = (time: string) =>
+		dispatchDocSkillPush(
+			{
+				DATABASE_WRITER: { connectionString: fixture.writerUrl },
+				DOC_SKILL_PUSH: {
+					deliver: async (event) => {
+						delivered.push(event);
+					},
+				},
+			},
+			new Date(time),
+		);
+	await dispatch("2026-03-01T12:59:00Z");
+	assert.equal(delivered.length, 0);
+	await Promise.all([
+		dispatch("2026-03-01T13:00:00Z"),
+		dispatch("2026-03-01T13:00:00Z"),
+	]);
+	await fixture.db.query(`begin; set local engine.job = 'old_system';
+		update user_preference set push_to_device = true where user_id = '${other}'; commit;`);
+	await dispatch("2026-03-01T13:00:00Z");
+	assert.equal(delivered.length, 2);
+	assert.ok(
+		delivered.some((event) => {
+			return (
+				isArguments(event) &&
+				event.event_key === normal.turn_id &&
+				event.user_id === owner &&
+				event.kind === "doc_skill_question" &&
+				event.open_url ===
+					`/doc-chats?chat=${normal.conversation_id}&turn=${normal.turn_id}`
+			);
+		}),
+	);
+	assert.ok(
+		delivered.some((event) => {
+			return (
+				isArguments(event) &&
+				event.event_key === quiet.turn_id &&
+				event.user_id === owner &&
+				event.kind === "doc_skill_result" &&
+				event.open_url ===
+					`/doc-chats?chat=${quiet.conversation_id}&turn=${quiet.turn_id}`
+			);
+		}),
+	);
 });

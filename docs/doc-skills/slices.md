@@ -80,19 +80,19 @@ Engine Foreman owns the signed-in approval, an intent for the exact new message 
 
 ### Delivery boundary
 
-Engine Foreman produces one durable Update at the Doc queue commit boundary and owns the handoff to existing delivery. The pinned CARR Worker schedules `scheduledPushOutbox` in `mcp-server/src/index.js`. Its `mcp-server/src/web-push-outbox.ts` drains `ops.web_push_transport`, whose preflight applies opt-in and quiet hours. This is a consumer, and the checked SQL migration enables no admission producer. Trace or agree the admission interface for engine events with the publisher owner before implementation. Prove one eligible event reaches the publisher and that replay cannot send twice.
+The Engine admits one owner Update and one push event in the same transaction as Doc settles the question or result. The delivery runner checks opt-in and quiet hours, including when the chat is open, and passes eligible events to an injected sink. [Doc skill updates](../new-database.md#doc-skill-updates)
 
 ### Files
 
-- Engine `src/doc-queue.ts`, `src/updates.ts`, `src/updates.test.ts`, `src/home-inbox-reviews-updates.ts`.
+- Engine `src/doc-queue.ts`, `src/doc-child-jobs.ts`, `src/doc-skill-push.ts`, `src/updates.ts`, and `src/home-inbox-reviews-updates.ts`.
 
 ### depends_on
 
-- Doc harness, D-D1, verified publisher admission handoff and Q04 foreground behavior.
+- Doc harness, D-D1, and Q04 foreground behavior.
 
 ### Non-goals
 
-- Standing job notification semantics and new push infrastructure.
+- Standing job notification semantics and push provider network calls.
 
 ## Slice D-D6 · File a document from a skill chat
 

@@ -14,6 +14,7 @@ import type {
 import type { DocChoice, DocChoices } from "./doc-models.ts";
 import { readDocClaimPreferences } from "./doc-preferences.ts";
 import { readDocRecord, readDocRecordPick } from "./doc-reads.ts";
+import { saveDocSkillUpdate } from "./doc-skill-updates.ts";
 import { nextTransaction, setNextReadViewer } from "./next-connection.ts";
 import type { DB } from "./next-database.d.ts";
 import { ACTING_USER } from "./next-save.ts";
@@ -423,5 +424,14 @@ export async function finishChildJob(
 		})
 		.returning("id")
 		.executeTakeFirst();
-	return changed && authorized ? 204 : 404;
+	if (!changed || !authorized) return 404;
+	if (outcome.kind !== "failed")
+		await saveDocSkillUpdate(
+			tx,
+			outcome.kind === "needs_answer"
+				? "doc_skill_question"
+				: "doc_skill_result",
+			{ child_id: job.id, owner },
+		);
+	return 204;
 }
