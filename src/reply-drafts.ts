@@ -1236,7 +1236,26 @@ async function changeSchedule(
 			const review = await checkReview(tx, draft);
 			if (review instanceof Refusal) {
 				await closeForReview(tx, draft);
-				return { state: "review_required", version: draft.revision };
+				const refusal = {
+					state: "review_required",
+					status: review.status,
+					error: review.error,
+					version: draft.revision,
+				};
+				const {
+					reason,
+					review_activity_id: blocked_activity_id,
+					review_happened_at: blocked_at,
+				} = review.extra;
+				if (reason === "review_evidence_unavailable")
+					return { ...refusal, reason };
+				if (
+					reason !== "newer_partner_reply" ||
+					!isUuid(blocked_activity_id) ||
+					typeof blocked_at !== "string"
+				)
+					throw new Error("Blocking reply metadata missing");
+				return { ...refusal, reason, blocked_activity_id, blocked_at };
 			}
 			if (!release.due)
 				await changeRelease(tx, draft)
@@ -1249,27 +1268,35 @@ async function changeSchedule(
 	const result: unknown = await response.clone().json();
 	if (!isArguments(result) || result.state !== "review_required")
 		return response;
-	const draftId = c.req.param("id");
-	if (!isUuid(draftId)) return refuse(c, new Refusal(404, "not_found"));
+	const { version, reason, blocked_activity_id, blocked_at } = result;
+	if (!isChangeId(version))
+		return refuse(c, new Refusal(503, "database_unavailable"));
+	if (reason !== "newer_partner_reply")
+		return refuse(c, draftChanged(version, "review_evidence_unavailable"));
+	if (!isUuid(blocked_activity_id) || typeof blocked_at !== "string")
+		return refuse(c, draftChanged(version, reason));
+	const happenedAt = new Date(blocked_at);
+	if (!Number.isFinite(happenedAt.getTime()))
+		return refuse(c, draftChanged(version, reason));
 	return answerNextRead(c, "read-reply-draft", async (db, userId) => {
-		const draft = await db
-			.selectFrom("reply_draft")
-			.select(["id", "email_activity_id", "revision"])
-			.where("id", "=", draftId)
-			.where("owner_user_id", "=", userId)
+		const reply = await db
+			.selectFrom("email")
+			.select("body as review_body")
+			.where("activity_id", "=", blocked_activity_id)
+			.where(
+				sourceInMailbox(sql.ref("email.activity_id"), userId, {
+					requireMailbox: true,
+				}),
+			)
 			.executeTakeFirst();
-		if (!draft) return new Refusal(404, "not_found");
-		const { review_block } = await readClosedReview(
-			db,
-			draft.id,
-			draft.email_activity_id,
-		);
-		const version =
-			result.version ??
-			(isArguments(result.review) ? result.review.version : undefined);
 		return new Refusal(409, "draft_changed", {
-			version: isChangeId(version) ? version : draft.revision,
-			...(review_block ?? { reason: "review_evidence_unavailable" }),
+			version,
+			reason,
+			...(reply && {
+				review_activity_id: blocked_activity_id,
+				review_happened_at: happenedAt.toISOString(),
+				...reply,
+			}),
 		});
 	});
 }

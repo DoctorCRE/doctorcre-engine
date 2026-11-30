@@ -661,13 +661,14 @@ commit;`);
 		conversation: string | null,
 		sender = "doctor@example.test",
 		visible = true,
+		happenedAt = "2026-01-02T12:00:00Z",
 	) {
 		await db.query("begin");
 		try {
 			await db.query("select set_config('engine.job', 'old_system', true)");
 			await db.query(
-				"insert into activity (id, kind, happened_at) values ($1, 'email', '2026-01-02T12:00:00Z')",
-				[activity],
+				"insert into activity (id, kind, happened_at) values ($1, 'email', $2)",
+				[activity, happenedAt],
 			);
 			await db.query(
 				"insert into email (activity_id, message_id, conversation_id, sender, subject, body) values ($1, $2, $3, $4, 'Example', 'Exact reply')",
@@ -927,10 +928,16 @@ commit;`);
 		}
 	});
 
-	test("Send now replays only currently visible review evidence", async () => {
+	test("Send now replays only the original reply while its mailbox access holds", async () => {
 		const d = await managedDraft(330);
 		await managedRelease(d, { scheduled_for });
-		await managedMail(id(331), "ManagedThread330", "dell@example.test");
+		await managedMail(
+			id(331),
+			"ManagedThread330",
+			"dell@example.test",
+			true,
+			"2026-01-02T12:00:00.000123Z",
+		);
 		const path = `reply-drafts/${d}`;
 		const action = { idempotency_key: randomUUID(), version: 2 };
 		const [status, first] = await save(
@@ -939,35 +946,67 @@ commit;`);
 			action,
 		);
 		assert.equal(status, 409);
-		assert.partialDeepStrictEqual(first, {
+		const original = {
+			version: 2,
 			reason: "newer_partner_reply",
 			review_activity_id: id(331),
 			review_body: "Exact reply",
-		});
+			review_happened_at: "2026-01-02T12:00:00.000Z",
+		};
+		assert.partialDeepStrictEqual(first, original);
+
+		await managedMail(
+			id(339),
+			"ManagedThread330",
+			"dell@example.test",
+			true,
+			"2026-01-02T12:00:01Z",
+		);
+		const [visibleStatus, visible] = await save(
+			managedOwner,
+			`${path}/send-now`,
+			action,
+		);
+		assert.equal(visibleStatus, 409);
+		assert.partialDeepStrictEqual(visible, original);
+
 		await db.query(`begin; set local engine.job = 'old_system';
 			delete from email_mailbox where activity_id = '${id(331)}'; commit;`);
 
 		const [, detail] = await save(managedOwner, path, {}, "GET");
-		assert.ok(isArguments(detail.review_block));
+		assert.partialDeepStrictEqual(detail, {
+			review_block: { review_activity_id: id(339) },
+		});
 		const [replayed, refusal] = await save(
 			managedOwner,
 			`${path}/send-now`,
 			action,
 		);
 		assert.equal(replayed, 409);
-		assert.equal(refusal.reason, detail.review_block.reason);
-		assert.deepEqual(
-			[refusal.review_body, refusal.review_activity_id],
-			[detail.review_block.review_body, detail.review_block.review_activity_id],
-		);
+		assert.partialDeepStrictEqual(refusal, {
+			version: 2,
+			reason: "newer_partner_reply",
+		});
 		assert.equal(refusal.review_body, undefined);
 		assert.equal(refusal.review_activity_id, undefined);
+		assert.equal(refusal.review_happened_at, undefined);
 		const { rows } = await db.query(
 			"select answer from save_receipt where idempotency_key = $1",
 			[action.idempotency_key],
 		);
-		assert.equal(rows.length, 1);
-		assert.doesNotMatch(JSON.stringify(rows), /review_body|review_activity_id/);
+		assert.deepEqual(rows, [
+			{
+				answer: {
+					state: "review_required",
+					status: 409,
+					error: "draft_changed",
+					version: 2,
+					reason: "newer_partner_reply",
+					blocked_activity_id: id(331),
+					blocked_at: "2026-01-02 12:00:00.000123+00",
+				},
+			},
+		]);
 	});
 
 	test("Send now and its replay withhold review evidence after a conversation correction", async () => {
@@ -995,6 +1034,42 @@ commit;`);
 			assert.equal(refusal.review_body, undefined);
 			assert.equal(refusal.review_happened_at, undefined);
 		}
+	});
+
+	test("Send now replays the original evidence gap after a later approval", async () => {
+		const d = await managedDraft(337);
+		assert.equal((await managedRelease(d, { scheduled_for })).version, 2);
+		await db.query(`begin; set local engine.job = 'old_system';
+			update email set conversation_id = 'ReplacementThread337' where activity_id = '${id(337)}'; commit;`);
+
+		const path = `reply-drafts/${d}/send-now`;
+		const action = { idempotency_key: randomUUID(), version: 2 };
+		const [firstStatus, first] = await save(managedOwner, path, action);
+		assert.equal(firstStatus, 409);
+		assert.partialDeepStrictEqual(first, {
+			error: "draft_changed",
+			reason: "review_evidence_unavailable",
+			version: 2,
+		});
+
+		const renewed = await managedRelease(d, {
+			version: 2,
+			review_activity_id: id(337),
+			scheduled_for,
+		});
+		assert.equal(renewed.version, 3);
+		await managedMail(id(338), "ReplacementThread337", "dell@example.test");
+
+		const [status, replay] = await save(managedOwner, path, action);
+		assert.equal(status, 409);
+		assert.partialDeepStrictEqual(replay, {
+			error: "draft_changed",
+			reason: "review_evidence_unavailable",
+			version: 2,
+		});
+		assert.equal(replay.review_activity_id, undefined);
+		assert.equal(replay.review_body, undefined);
+		assert.equal(replay.review_happened_at, undefined);
 	});
 
 	test("a due reply fails before dispatch when claim finds an inaccessible attachment", async () => {
