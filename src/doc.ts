@@ -320,6 +320,7 @@ type Turn = Pick<
 	| "created_at"
 	| "position"
 	| "question"
+	| "has_question_files"
 	| "context"
 	| "answer"
 	| "idempotency_key"
@@ -393,6 +394,7 @@ const queued = sql`t.state = 'queued'`;
 
 const turnLink = docLinkState(sql<string>`t.owner_user_id`);
 const turnFields = sql`t.id, to_jsonb(t.created_at) #>> '{}' as created_at, t.position, t.question,
+	t.has_question_files,
 	case when t.context ? 'second_opinion_of'
 		then nullif(t.context - 'second_opinion_of' - 'opinion_model', '{}'::jsonb)
 		else t.context end as context,

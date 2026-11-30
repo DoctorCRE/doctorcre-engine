@@ -97,6 +97,7 @@ type Chat = {
 type Turn = {
 	id: string;
 	question: string;
+	has_question_files: boolean;
 	idempotency_key: string;
 	state: string;
 	position: number;
@@ -6683,6 +6684,10 @@ test("Doc share preview withholds whole private turns and strips actions from th
 	const { share_id } = await create();
 	const active = await recipient(sharePath(share_id), 200);
 	assert.deepEqual(active.turns, view.turns);
+	assert.equal(
+		Object.hasOwn(active.turns[0] ?? {}, "has_question_files"),
+		false,
+	);
 	const outgoing = await send(shareCreate(chat), 200);
 	assert.deepEqual(outgoing.recipients, [{ id: other, name: "Example Two" }]);
 	assert.deepEqual(
@@ -8963,6 +8968,11 @@ test("question attachments reach only the live answering Mac through HTTP and MC
 		turn: Turn;
 		conversation_id: string;
 	}>();
+	assert.equal(turn.has_question_files, true);
+	const chat = chatPath(conversation_id);
+	const reloaded = await client()(chat, 200);
+	assert.equal(reloaded.turns[0]?.has_question_files, true);
+	await client("dell")(chat, 404);
 	assert.equal(files.size, 2);
 	assert.equal((await upload(form())).status, 202);
 	assert.equal(files.size, 2);
@@ -9102,11 +9112,17 @@ test("question attachments reach only the live answering Mac through HTTP and MC
 	assert.equal((await fetchBytes(file.id, headers())).status, 404);
 	assert.equal((await tool(file.id)).status, 404);
 
-	await client()("/turns", 202, {
+	const plain = await client()("/turns", 202, {
 		...question,
 		idempotency_key: randomUUID(),
 		conversation_id,
 	});
+	assert.equal(plain.turn.has_question_files, false);
+	const history = await client()(chat, 200);
+	assert.deepEqual(
+		history.turns.map((turn) => turn.has_question_files),
+		[true, false],
+	);
 	const later = await claim(credential);
 	assert.equal(
 		(await complete(credential, { kind: "started", claim_id: later.claim_id }))
