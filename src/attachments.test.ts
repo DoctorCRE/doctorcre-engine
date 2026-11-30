@@ -1017,9 +1017,26 @@ for (const [problem, damage] of [
 			return bytes;
 		},
 	],
+	[
+		"NUL byte in workbook XML",
+		() =>
+			readFile(
+				new URL("./fixtures/example-loi-comparison-nul.xlsx", import.meta.url),
+			),
+	],
+	[
+		"mismatched closing tag in content types XML",
+		() =>
+			readFile(
+				new URL(
+					"./fixtures/example-loi-comparison-malformed.xlsx",
+					import.meta.url,
+				),
+			),
+	],
 ] as const) {
 	test(`an XLSX with a ${problem} is rejected at both staging and filing`, async () => {
-		const bytes = damage(
+		const bytes = await damage(
 			await readFile(
 				new URL("./fixtures/example-loi-comparison.xlsx", import.meta.url),
 			),

@@ -1,4 +1,5 @@
 import { crc32 } from "node:zlib";
+import { XMLValidator } from "fast-xml-parser";
 
 const endSignature = 0x06054b50;
 const centralSignature = 0x02014b50;
@@ -33,93 +34,16 @@ function directoryEnd(bytes: Buffer) {
 	return -1;
 }
 
-const xmlName = /[:\p{L}_][:\p{L}\p{N}_.\p{M}·-]*/u.source;
-const xmlSpace = /[ \t\r\n]/.source;
-
 function isWorkbookXml(bytes: Buffer) {
-	const encoding =
-		bytes[0] === 0xfe && bytes[1] === 0xff
-			? "utf-16be"
-			: bytes[0] === 0xff && bytes[1] === 0xfe
-				? "utf-16le"
-				: "utf-8";
-	const xml = new TextDecoder(encoding, {
+	const xml = new TextDecoder("utf-8", {
 		fatal: true,
 		ignoreBOM: false,
 	}).decode(bytes);
-	const declaration =
-		/<\?xml[ \t\r\n]+version\s*=\s*(?:"1\.0"|'1\.0')(?:\s+encoding\s*=\s*(?:"[\w.-]+"|'[\w.-]+'))?(?:\s+standalone\s*=\s*(?:"(?:yes|no)"|'(?:yes|no)'))?\s*\?>/y;
-	declaration.test(xml);
-	const markup = new RegExp(
-		[
-			/<!--.*?-->|<!\[CDATA\[.*?\]\]>/.source,
-			`<\\?(?![Xx][Mm][Ll](?:${xmlSpace}|\\?))${xmlName}(?:${xmlSpace}.*?)?\\?>`,
-			`</(?<close>${xmlName})${xmlSpace}*>`,
-			`<(?<open>${xmlName})`,
-			/[^<]+/.source,
-		].join("|"),
-		"suy",
+	return (
+		// biome-ignore lint/suspicious/noControlCharactersInRegex: XMLValidator accepts XML 1.0 forbidden characters.
+		!/[\u0000-\u0008\u000B\u000C\u000E-\u001F\uFFFE\uFFFF]/u.test(xml) &&
+		XMLValidator.validate(xml, { allowBooleanAttributes: false }) === true
 	);
-	const attribute = new RegExp(
-		`${xmlSpace}+(?<name>${xmlName})${xmlSpace}*=${xmlSpace}*(?:"[^"<]*"|'[^'<]*')`,
-		"uy",
-	);
-	const tagEnd = new RegExp(`${xmlSpace}*/?>`, "y");
-	const invalidReference =
-		/&(?!(?:amp|lt|gt|apos|quot|#[0-9]+|#x[0-9a-fA-F]+);)/;
-	const elements: string[] = [];
-	let hasRoot = false;
-	for (
-		let offset = declaration.lastIndex;
-		offset < xml.length;
-		offset = markup.lastIndex
-	) {
-		markup.lastIndex = offset;
-		const token = markup.exec(xml);
-		if (!token) return false;
-
-		const { open, close } = token.groups ?? {};
-		if (open) {
-			if (elements.length === 0) {
-				if (hasRoot) return false;
-				hasRoot = true;
-			}
-			const attributes = new Set<string>();
-			tagEnd.lastIndex = markup.lastIndex;
-			for (;;) {
-				const end = tagEnd.exec(xml);
-				if (end) {
-					if (!end[0].endsWith("/>")) elements.push(open);
-					markup.lastIndex = tagEnd.lastIndex;
-					break;
-				}
-				attribute.lastIndex = markup.lastIndex;
-				const match = attribute.exec(xml);
-				const name = match?.groups?.name;
-				if (
-					!match ||
-					!name ||
-					attributes.has(name) ||
-					invalidReference.test(match[0])
-				)
-					return false;
-				attributes.add(name);
-				markup.lastIndex = tagEnd.lastIndex = attribute.lastIndex;
-			}
-		} else if (close) {
-			if (elements.pop() !== close) return false;
-		} else if (token[0].startsWith("<!--")) {
-			if (token[0].slice(4, -3).includes("--") || token[0].endsWith("--->"))
-				return false;
-		} else if (token[0].startsWith("<![CDATA[")) {
-			if (elements.length === 0) return false;
-		} else if (!token[0].startsWith("<?")) {
-			if (elements.length === 0 && /[^ \t\r\n]/.test(token[0])) return false;
-			if (token[0].includes("]]>") || invalidReference.test(token[0]))
-				return false;
-		}
-	}
-	return hasRoot && elements.length === 0;
 }
 
 async function validPayload(entry: WorkbookEntry) {
