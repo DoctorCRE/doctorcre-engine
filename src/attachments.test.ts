@@ -912,6 +912,7 @@ test("a Doc sheet confirmation files the exact private bytes once and opens the 
 		new URL("./fixtures/example-loi-comparison.xlsx", import.meta.url),
 	);
 	const {
+		turn,
 		actor,
 		deal,
 		sha256,
@@ -924,6 +925,14 @@ test("a Doc sheet confirmation files the exact private bytes once and opens the 
 		status,
 		publishedKey,
 	} = await docSheetFixture(bytes, "Example LOI Deal");
+	const events = () =>
+		db
+			.query(
+				"select kind from home_update join doc_skill_push_event using (user_id, event_key) where doc_turn_id = $1",
+				[turn],
+			)
+			.then(({ rows }) => rows);
+	assert.deepEqual(await events(), []);
 	assert.equal((await status()).state, "waiting_on_you");
 	const deniedPreview = await call(preview_href, {
 		headers: { "Test-Partner": "casey" },
@@ -1004,6 +1013,7 @@ test("a Doc sheet confirmation files the exact private bytes once and opens the 
 	const opened = await request(actor, result.href, {}, bindings);
 	assert.equal(opened.status, 200);
 	assert.deepEqual(Buffer.from(await opened.arrayBuffer()), bytes);
+	assert.deepEqual(await events(), [{ kind: "doc_skill_result" }]);
 	const completed = await status();
 	assert.equal(completed.state, "done");
 	const session = await db.query(
@@ -1019,6 +1029,19 @@ test("a Doc sheet confirmation files the exact private bytes once and opens the 
 });
 
 for (const [problem, damage] of [
+	...(["missing-sheet", "malformed-sheet", "unrelated-xml"] as const).map(
+		(problem) =>
+			[
+				problem,
+				() =>
+					readFile(
+						new URL(
+							`./fixtures/example-loi-comparison-${problem}.xlsx`,
+							import.meta.url,
+						),
+					),
+			] as const,
+	),
 	["truncated archive", (bytes: Buffer) => bytes.subarray(0, 477)],
 	[
 		"corrupted compressed payload",

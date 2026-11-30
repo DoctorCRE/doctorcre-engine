@@ -29,6 +29,10 @@ $$;
 
 grant insert (vendor_id) on doc_skill_session to engine;
 
+alter table doc_skill_session
+	alter constraint doc_skill_session_lead deferrable initially immediate,
+	alter constraint doc_skill_session_vendor deferrable initially immediate;
+
 create or replace function vendor_outreach_session(wanted_vendor uuid)
 returns table (conversation_id uuid, state text, completed_at text)
 language sql stable security definer
@@ -49,6 +53,7 @@ begin atomic
 		from doc_turn t
 		where t.conversation_id = s.conversation_id and t.owner_user_id = s.owner_user_id
 			and not t.cancelled_while_waiting
+			and not coalesce(t.context ? 'second_opinion_of', false)
 		order by t.position desc limit 1
 	) t on true
 	where s.vendor_id = wanted_vendor and s.skill = 'vendor_outreach'

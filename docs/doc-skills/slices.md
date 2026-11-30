@@ -92,6 +92,8 @@ The runner leaves events pending until the CARR push admission service is bound 
 
 - Doc harness, D-D1, and Q04 foreground behavior.
 
+An answered proposal waits for its outcome. The matching Update and eligible push are admitted in the transaction that files the workbook, verifies and registers the published website, or reconciles all recipient copies against Sent. A completed answer with no pending proposal can admit its result when the answer is saved.
+
 ### Non-goals
 
 - Standing job notification semantics and push provider network calls.
@@ -403,6 +405,12 @@ The Mac skill owner inventories the available installs and maintains skill conte
 | Criterion | Observable result                                                                 | Proof and expected evidence                                                                                                                                                                                                              |
 | --------- | --------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | T3-19     | Settings shows effective per-action choices and owner locks. Sending always asks. | Use two partners. Check filing and next-step defaults, override, lock for both partners, denied change and job read-back independently of model preference selection. Approve a native action grant and verify it cannot dispatch email. |
+
+### Settings API
+
+`GET /api/engine/doc/action-preferences` returns `{ preferences }` with each action's effective choice, lock and fixed status. `POST /api/engine/doc/action-preferences` accepts `{ action_kind, choice }` and returns `{ ok: true }`. The signed-in partner can choose `current_rules` or `always_ask` for `filing` and `next_step`. A locked action returns 409. A null choice restores the default.
+
+Always ask sends a Doc filing judgment to Home for partner review. Both choices keep the existing confirmation for Doc next-step proposals. Sending always requires approval.
 
 ### Files
 

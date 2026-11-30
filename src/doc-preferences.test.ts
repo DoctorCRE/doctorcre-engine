@@ -11,7 +11,7 @@ import {
 	setDocActionLock,
 	setDocActionPreference,
 } from "./doc-preferences.ts";
-import { claimDocWork, finishDocTurn } from "./doc-queue.ts";
+import { claimDocWork, finishDocJudgment, finishDocTurn } from "./doc-queue.ts";
 import { withPartnerAuth } from "./partner-auth.ts";
 import { copyTest, readSchema } from "./test-copy.ts";
 import app, { partnerApp } from "./worker.ts";
@@ -195,6 +195,176 @@ test("Doc preferences are shared or private by key and restore defaults on remov
 			},
 		);
 	};
+
+	await t.test(
+		"saving filing Always ask routes grounded Doc work to partner review",
+		async () => {
+			await db.query(await readSchema("add-doc-action-preferences.sql"));
+			const actionPath = `${appOrigin}/api/engine/doc/action-preferences`;
+			const action = { action_kind: "filing", choice: "always_ask" };
+			const noProof = new Headers(joe);
+			noProof.delete("x-carr-csrf");
+			assert.equal(
+				(await doc(noProof, "action-preferences", action)).status,
+				403,
+			);
+			const saved = await doc(joe, "action-preferences", action);
+			assert.equal(saved.status, 200, await saved.clone().text());
+			assert.deepEqual(await saved.json(), { ok: true });
+			for (const [headers, choice] of [
+				[joe, "always_ask"],
+				[dell, "current_rules"],
+			] as const) {
+				const response = await partnerApp.request(actionPath, { headers }, env);
+				assert.equal(response.status, 200);
+				assert.partialDeepStrictEqual(await response.json(), {
+					preferences: [
+						{ action_kind: "filing", choice, locked: false, fixed: false },
+					],
+				});
+			}
+
+			const deal = randomUUID();
+			await db.query(
+				`with stamp as (select set_config('engine.job', 'old_system', true))
+			insert into deal (id, name, owner_user_id) select $1, 'Example filing destination', $2 from stamp`,
+				[deal, users.joe],
+			);
+			for (const partner of ["joe", "dell"] as const) {
+				const owner = users[partner];
+				const activity = randomUUID();
+				await db.query(
+					`with stamp as (select set_config('engine.job', 'old_system', true)),
+				a as (insert into activity (id, kind, happened_at) select $1::uuid, 'email', now() from stamp returning id),
+				mail as (insert into email (activity_id, message_id, sender, subject, body)
+					select id, id || '@example.test', 'sender@example.test', 'Example', 'Drop by Monday.' from a returning activity_id),
+				mailbox as (insert into email_mailbox select activity_id, $2::uuid from mail),
+				job as (insert into doc_judgment_job (owner_user_id, activity_id, idempotency_key, kind)
+					select $2, activity_id, $1, 'email_filing' from mail returning id),
+				target as (insert into doc_judgment_destination (job_id, position, deal_id) select id, 1, $3 from job)
+				insert into activity_about (activity_id, party_id) select activity_id, $2 from mail`,
+					[activity, owner, deal],
+				);
+				await docLinkOwnerTransaction(connectionString, owner, async (tx) => {
+					const work = await claimDocWork(tx, owner, "backup_mail");
+					assert.equal(work?.kind, "email_filing");
+					assert.equal(
+						await finishDocJudgment(tx, owner, work.claim_id, {
+							kind: "answered",
+							result: {
+								facts: [
+									{
+										destination: { kind: "deal", id: deal },
+										text: "Visit on Monday.",
+										quote: "Drop by Monday.",
+									},
+								],
+							},
+						}),
+						204,
+					);
+				});
+				const { rows } = await db.query(
+					`select
+				exists (select from activity_about where activity_id = $1 and deal_id = $2) as filed,
+				exists (select from proposal where activity_id = $1 and status = 'pending' and filing_scope = 'deal') as needs_review`,
+					[activity, deal],
+				);
+				assert.deepEqual(rows, [
+					{ filed: partner === "dell", needs_review: partner === "joe" },
+				]);
+			}
+		},
+	);
+
+	await t.test(
+		"the next-step choice preserves the signed-in confirmation door",
+		async () => {
+			const actionPath = "action-preferences";
+			const saved = await doc(joe, actionPath, {
+				action_kind: "next_step",
+				choice: "always_ask",
+			});
+			assert.equal(saved.status, 200, await saved.clone().text());
+
+			const deal = randomUUID();
+			const label = "Example next step deal";
+			await db.query(
+				`with stamp as (select set_config('engine.job', 'old_system', true))
+			insert into deal (id, name, owner_user_id) select $1, $2, $3 from stamp`,
+				[deal, label, users.joe],
+			);
+			const path = await doc(joe, "turns", {
+				idempotency_key: randomUUID(),
+				question: "Propose a visit next week.",
+			});
+			assert.equal(path.status, 202);
+			const source = `deal:${deal}`;
+			const what = "Visit the property";
+			const turnId = await docLinkOwnerTransaction(
+				connectionString,
+				users.joe,
+				async (tx) => {
+					const work = await claimDocWork(tx, users.joe, "mac");
+					assert.equal(work?.kind, "turn");
+					await tx
+						.updateTable("doc_turn")
+						.set({
+							claim_state: {
+								provider: "claude",
+								reads: 1,
+								sources: {
+									[source]: {
+										ref: { kind: "deal", id: deal },
+										label,
+										href: `/deals?deal=${deal}`,
+									},
+								},
+							},
+						})
+						.where("id", "=", work.turn.id)
+						.execute();
+					assert.equal(
+						await finishDocTurn(tx, users.joe, {
+							claim_id: work.claim_id,
+							provider: "claude",
+							kind: "answered",
+							answer: {
+								kind: "answer",
+								text: "Confirm this step.",
+								sources: [source],
+								proposal: { kind: "next_step", source, what, due_on: null },
+							},
+						}),
+						204,
+					);
+					return work.turn.id;
+				},
+			);
+			const steps = () =>
+				db
+					.query("select what from next_step where deal_id = $1", [deal])
+					.then(({ rows }) => rows);
+			assert.deepEqual(await steps(), []);
+			const confirmed = await doc(joe, `turns/${turnId}/confirmation`, {
+				idempotency_key: randomUUID(),
+				edits: {},
+			});
+			assert.equal(confirmed.status, 200, await confirmed.clone().text());
+			assert.deepEqual(await steps(), [{ what }]);
+			const lock = { action_kind: "next_step", choice: "always_ask" };
+			await docLinkOwnerTransaction(connectionString, users.joe, async (tx) => {
+				assert.equal(await setDocActionLock(tx, lock), "saved");
+			});
+			for (const partner of [joe, dell]) {
+				const refused = await doc(partner, actionPath, {
+					...lock,
+					choice: "current_rules",
+				});
+				assert.equal(refused.status, 409, await refused.clone().text());
+			}
+		},
+	);
 
 	await t.test(
 		"Mac and backup receive the same visible preferences",

@@ -7685,6 +7685,15 @@ for (const captureFirst of [true, false]) {
 				["pending", retry.attempt_id],
 			],
 		);
+		assert.deepEqual(
+			(
+				await db.query(
+					"select kind from home_update where doc_conversation_id = $1",
+					[conversation_id],
+				)
+			).rows,
+			[],
+		);
 		await capture(binding_id);
 		assert.partialDeepStrictEqual((await read()).copies[0], {
 			outcome: "pending",
@@ -7695,15 +7704,18 @@ for (const captureFirst of [true, false]) {
 	});
 }
 
-test("vendor outreach is dated done only while exact Sent evidence is confirmed", async () => {
+test("vendor outreach gives one result on Sent and keeps dated Done through a second opinion", async () => {
 	const send = client();
 	const address = "outreach@example.test";
 	const { vendor } = await exampleOutreachVendor(address);
-	const { conversation_id, read, path } = await newDocEmail(send, {
-		kind: "vendor",
-		id: vendor,
-		skill: "vendor_outreach",
-	});
+	const { conversation_id, read, path, id, credential } = await newDocEmail(
+		send,
+		{
+			kind: "vendor",
+			id: vendor,
+			skill: "vendor_outreach",
+		},
+	);
 	const session = () =>
 		send(`/skill-sessions/vendor/${vendor}/vendor_outreach`, 200);
 	const vendorStatus = () =>
@@ -7718,6 +7730,14 @@ test("vendor outreach is dated done only while exact Sent evidence is confirmed"
 				);
 			return rows;
 		});
+	const events = () =>
+		db
+			.query(
+				"select kind from home_update join doc_skill_push_event using (user_id, event_key) where doc_conversation_id = $1",
+				[conversation_id],
+			)
+			.then(({ rows }) => rows);
+	assert.deepEqual(await events(), []);
 	const draft = await read();
 	const approved = docEmailCard.parse(
 		await send(`${path}/approval`, 200, {
@@ -7750,6 +7770,7 @@ test("vendor outreach is dated done only while exact Sent evidence is confirmed"
 		state: "needs_input",
 		completed_at: null,
 	});
+	assert.deepEqual(await events(), []);
 	const capture = () =>
 		docEmailJob("/activities", 201, {
 			kind: "email",
@@ -7769,6 +7790,7 @@ test("vendor outreach is dated done only while exact Sent evidence is confirmed"
 			},
 		});
 	await capture();
+	assert.deepEqual(await events(), [{ kind: "doc_skill_result" }]);
 	const done = await session();
 	assert.equal(done.state, "done");
 	assert.ok(
@@ -7777,7 +7799,33 @@ test("vendor outreach is dated done only while exact Sent evidence is confirmed"
 	assert.deepEqual(await vendorStatus(), [
 		{ state: "done", completed_at: done.completed_at, conversation_id },
 	]);
+	assert.equal((await pollOpinionMac(credential)).status, 204);
+	const opinion = await send(`/turns/${id}/second-opinion`, 202, {
+		idempotency_key: randomUUID(),
+		model: secondOpinion,
+	});
+	const second = await claimOpinion(credential);
+	assert.equal(second.turn.id, opinion.turn.id);
+	assert.equal(
+		(
+			await complete(credential, {
+				claim_id: second.claim_id,
+				provider: second.run_with.provider,
+				kind: "answered",
+				answer: {
+					kind: "answer",
+					text: "Example second opinion.",
+					sources: [],
+				},
+			})
+		).status,
+		204,
+	);
+	assert.deepEqual(await vendorStatus(), [
+		{ state: "done", completed_at: done.completed_at, conversation_id },
+	]);
 	await capture();
+	assert.deepEqual(await events(), [{ kind: "doc_skill_result" }]);
 	assert.partialDeepStrictEqual(await session(), {
 		state: "needs_input",
 		completed_at: null,
@@ -8069,6 +8117,14 @@ test("Doc website privately previews or publishes only the verified authorized d
 	assert.equal(await portal(), null);
 
 	const first = await stage("<h1>First example</h1>", true);
+	const events = () =>
+		db
+			.query(
+				"select kind from home_update join doc_skill_push_event using (user_id, event_key) where doc_turn_id = $1",
+				[first.turn.id],
+			)
+			.then(({ rows }) => rows);
+	assert.deepEqual(await events(), []);
 	const confirm = (body: object, status: number) =>
 		first.send(`/turns/${first.turn.id}/confirmation`, status, body);
 	const approval = approvalFor(first.proposal.sha256);
@@ -8098,6 +8154,7 @@ test("Doc website privately previews or publishes only the verified authorized d
 	await confirm(approval, 503);
 	assert.equal(await portal(), null);
 	assert.equal(deployments.size, 1);
+	assert.deepEqual(await events(), []);
 	const committed = await confirm(approval, 200);
 	assert.partialDeepStrictEqual(committed.result, {
 		kind: "website_publish",
@@ -8122,6 +8179,7 @@ test("Doc website privately previews or publishes only the verified authorized d
 		replayed: true,
 	});
 	assert.equal(publishCalls, attempts);
+	assert.deepEqual(await events(), [{ kind: "doc_skill_result" }]);
 	const registrations = () =>
 		db
 			.query("select slug from deal_client_website where deal_id = $1", [deal])

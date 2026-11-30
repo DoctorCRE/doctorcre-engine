@@ -73,7 +73,7 @@ export async function workingDocTurn(
 		await db.query(
 			`insert into doc_turn (id, conversation_id, owner_user_id, position, idempotency_key,
 				request_hash, question, context, state, claim_id, claim_until, claim_state)
-			values ($1, $2, $3, 1, $1, 'example', 'Prepare the next email', $4, 'working',
+			values ($1, $2, $3, 1, $1, 'example', 'Review this record', $4, 'working',
 				$5, clock_timestamp() + interval '1 hour', $6)`,
 			[turn_id, conversation_id, owner, context, claim_id, claimState],
 		);
@@ -101,16 +101,7 @@ export async function workingDocTurn(
 								? "When is the deadline?"
 								: "Review the result.",
 						sources: source ? [source] : [],
-						proposal:
-							event === "result" && source
-								? {
-										kind: "new_email",
-										source,
-										recipients: ["reader@example.test"],
-										subject: "Follow up",
-										body: "Can we meet next week?",
-									}
-								: null,
+						proposal: null,
 					},
 				});
 				if (rollBack) throw new Error(`Roll back after settlement ${status}`);

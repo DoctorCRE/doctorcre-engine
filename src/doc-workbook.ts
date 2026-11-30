@@ -1,5 +1,6 @@
+import { posix } from "node:path";
 import { crc32 } from "node:zlib";
-import { SaxesParser } from "saxes";
+import { SaxesParser, type SaxesTagNS } from "saxes";
 
 const endSignature = 0x06054b50;
 const centralSignature = 0x02014b50;
@@ -19,7 +20,6 @@ type WorkbookEntry = {
 	stored: boolean;
 	expanded: number;
 	crc: number;
-	xml: boolean;
 };
 
 function directoryEnd(bytes: Buffer) {
@@ -34,26 +34,236 @@ function directoryEnd(bytes: Buffer) {
 	return -1;
 }
 
-function isWorkbookXml(bytes: Buffer) {
+const packageTypes =
+	"http://schemas.openxmlformats.org/package/2006/content-types";
+const packageRelationships =
+	"http://schemas.openxmlformats.org/package/2006/relationships";
+const spreadsheet = "http://schemas.openxmlformats.org/spreadsheetml/2006/main";
+const strictSpreadsheet = "http://purl.oclc.org/ooxml/spreadsheetml/main";
+const officeRelationships =
+	"http://schemas.openxmlformats.org/officeDocument/2006/relationships";
+const strictOfficeRelationships =
+	"http://purl.oclc.org/ooxml/officeDocument/relationships";
+const workbookPart = "xl/workbook.xml";
+
+const malformed = (): never => {
+	throw new Error("Invalid workbook XML");
+};
+
+function parseXml(
+	bytes: Buffer,
+	root: string,
+	namespaces: string[],
+	visit: (tag: SaxesTagNS, parents: readonly SaxesTagNS[]) => void,
+) {
 	const xml = new TextDecoder("utf-8", {
 		fatal: true,
 		ignoreBOM: false,
 	}).decode(bytes);
-	new SaxesParser({
+	const parents: SaxesTagNS[] = [];
+	const parser = new SaxesParser({
 		xmlns: true,
 		defaultXMLVersion: "1.0",
 		forceXMLVersion: true,
-	})
-		.write(xml)
-		.close();
+	});
+	parser.on("xmldecl", ({ version }) => {
+		if (version !== "1.0") malformed();
+	});
+	parser.on("doctype", malformed);
+	parser.on("opentag", (tag) => {
+		if (
+			!parents.length &&
+			(tag.local !== root || !namespaces.includes(tag.uri))
+		)
+			malformed();
+		visit(tag, parents);
+		parents.push(tag);
+	});
+	parser.on("closetag", () => parents.pop());
+	parser.write(xml).close();
+}
+
+type Relationship = { type: string; target: string; external: boolean };
+
+const attribute = (tag: SaxesTagNS, name: string) =>
+	tag.attributes[name]?.value ?? malformed();
+
+function readRelationship(
+	tag: SaxesTagNS,
+	relationships: Map<string, Relationship>,
+) {
+	if (tag.local !== "Relationship" || tag.uri !== packageRelationships)
+		malformed();
+	const id = attribute(tag, "Id");
+	if (relationships.has(id)) malformed();
+	relationships.set(id, {
+		type: attribute(tag, "Type"),
+		target: attribute(tag, "Target"),
+		external: tag.attributes.TargetMode?.value === "External",
+	});
+}
+
+function partName(base: string, target: string) {
+	const path = decodeURIComponent(target);
+	if (!path || /[\\:?#\0]/.test(path) || path.startsWith("//")) malformed();
+	const name = posix.normalize(
+		path.startsWith("/") ? path.slice(1) : base + path,
+	);
+	if (name === "." || name === ".." || name.startsWith("../")) malformed();
+	return name;
+}
+
+async function validWorkbookParts(entries: Map<string, WorkbookEntry>) {
+	const readXml = async (
+		name: string,
+		root: string,
+		namespaces: string[],
+		visit: Parameters<typeof parseXml>[3],
+	) => {
+		const entry = entries.get(name);
+		const limit = root === "worksheet" ? maxExpandedSize : maxWorkbookXmlSize;
+		if (!entry?.expanded || entry.expanded > limit) return false;
+		entries.delete(name);
+		return validPayload(entry, (bytes) =>
+			parseXml(bytes, root, namespaces, visit),
+		);
+	};
+	const contentTypes = new Map<string, string>();
+	const defaults = new Map<string, string>();
+	if (
+		!(await readXml(
+			"[Content_Types].xml",
+			"Types",
+			[packageTypes],
+			(tag, parents) => {
+				if (!parents.length) return;
+				if (parents.length !== 1 || tag.uri !== packageTypes) malformed();
+				switch (tag.local) {
+					case "Override":
+						contentTypes.set(
+							partName("", attribute(tag, "PartName")),
+							attribute(tag, "ContentType"),
+						);
+						break;
+					case "Default":
+						defaults.set(
+							attribute(tag, "Extension"),
+							attribute(tag, "ContentType"),
+						);
+						break;
+					default:
+						malformed();
+				}
+			},
+		))
+	)
+		return false;
+	const hasType = (name: string, type: string) =>
+		(contentTypes.get(name) ?? defaults.get(posix.extname(name).slice(1))) ===
+		`application/vnd.openxmlformats-officedocument.spreadsheetml.${type}+xml`;
+	if (!hasType(workbookPart, "sheet.main")) return false;
+
+	const relationships = async (part: string) => {
+		const found = new Map<string, Relationship>();
+		const valid = await readXml(
+			part,
+			"Relationships",
+			[packageRelationships],
+			(tag, parents) => {
+				if (parents.length > 1) malformed();
+				if (parents.length) readRelationship(tag, found);
+			},
+		);
+		return valid ? found : null;
+	};
+	const rootLinks = await relationships("_rels/.rels");
+	const documentLinks = Array.from(rootLinks?.values() ?? []).filter(
+		({ type }) =>
+			[officeRelationships, strictOfficeRelationships].some(
+				(ns) => type === `${ns}/officeDocument`,
+			),
+	);
+	const [documentLink] = documentLinks;
+	if (
+		documentLinks.length !== 1 ||
+		!documentLink ||
+		documentLink.external ||
+		partName("", documentLink.target) !== workbookPart
+	)
+		return false;
+
+	const sheetIds = new Set<string>();
+	let workbookNamespace = spreadsheet;
+	if (
+		!(await readXml(
+			workbookPart,
+			"workbook",
+			[spreadsheet, strictSpreadsheet],
+			(tag, parents) => {
+				if (!parents.length) workbookNamespace = tag.uri;
+				if (
+					parents.length !== 2 ||
+					parents[1]?.local !== "sheets" ||
+					parents[1].uri !== workbookNamespace
+				)
+					return;
+				if (tag.local !== "sheet" || tag.uri !== workbookNamespace) malformed();
+				const id =
+					Object.values(tag.attributes).find(
+						(attr) =>
+							attr.local === "id" &&
+							(attr.uri === officeRelationships ||
+								attr.uri === strictOfficeRelationships),
+					)?.value ?? malformed();
+				if (sheetIds.has(id)) malformed();
+				sheetIds.add(id);
+			},
+		))
+	)
+		return false;
+	const workbookLinks = await relationships("xl/_rels/workbook.xml.rels");
+	if (!workbookLinks || !sheetIds.size) return false;
+	const worksheetType = `${workbookNamespace === strictSpreadsheet ? strictOfficeRelationships : officeRelationships}/worksheet`;
+	for (const id of sheetIds) {
+		const link = workbookLinks.get(id);
+		if (!link || link.external || link.type !== worksheetType) return false;
+		const name = partName("xl/", link.target);
+		if (!hasType(name, "worksheet")) return false;
+		let sheetData = false;
+		if (
+			!(await readXml(
+				name,
+				"worksheet",
+				[workbookNamespace],
+				(tag, parents) => {
+					if (
+						parents.length !== 1 ||
+						tag.local !== "sheetData" ||
+						tag.uri !== workbookNamespace
+					)
+						return;
+					if (sheetData) malformed();
+					sheetData = true;
+				},
+			)) ||
+			!sheetData
+		)
+			return false;
+	}
 	return true;
 }
 
-async function validPayload(entry: WorkbookEntry) {
+async function validPayload(
+	entry: WorkbookEntry,
+	check?: (bytes: Buffer) => void,
+) {
 	try {
-		const { payload, expanded, crc, xml } = entry;
-		if (entry.stored)
-			return crc32(payload) === crc && (!xml || isWorkbookXml(payload));
+		const { payload, expanded, crc } = entry;
+		if (entry.stored) {
+			if (crc32(payload) !== crc) return false;
+			check?.(payload);
+			return true;
+		}
 
 		let offset = 0;
 		// Bound the input to each inflate step as well as the total output.
@@ -68,7 +278,7 @@ async function validPayload(entry: WorkbookEntry) {
 			.pipeThrough(new DecompressionStream("deflate-raw"))
 			.getReader();
 
-		const xmlBytes = xml ? Buffer.alloc(expanded) : undefined;
+		const xmlBytes = check ? Buffer.alloc(expanded) : undefined;
 		let length = 0;
 		let checksum = 0;
 		for (;;) {
@@ -82,11 +292,9 @@ async function validPayload(entry: WorkbookEntry) {
 			xmlBytes?.set(value, length);
 			length += value.byteLength;
 		}
-		return (
-			length === expanded &&
-			checksum === crc &&
-			(!xmlBytes || isWorkbookXml(xmlBytes))
-		);
+		if (length !== expanded || checksum !== crc) return false;
+		if (xmlBytes) check?.(xmlBytes);
+		return true;
 	} catch {
 		return false;
 	}
@@ -105,13 +313,7 @@ export async function isCompleteWorkbook(bytes: Buffer) {
 	)
 		return false;
 
-	const names = new Set<string>();
-	const required = new Set([
-		"[Content_Types].xml",
-		"_rels/.rels",
-		"xl/workbook.xml",
-	]);
-	const ranges: WorkbookEntry[] = [];
+	const entries = new Map<string, WorkbookEntry>();
 	let totalExpanded = 0;
 	let entry = directory;
 	for (let index = 0; index < count; index++) {
@@ -180,30 +382,32 @@ export async function isCompleteWorkbook(bytes: Buffer) {
 			return false;
 
 		const name = bytes.toString("latin1", nameStart, nameEnd);
-		if (names.has(name)) return false;
-		names.add(name);
-		const xml = required.delete(name);
-		if (xml && (expanded === 0 || expanded > maxWorkbookXmlSize)) return false;
-		ranges.push({
+		if (entries.has(name)) return false;
+		entries.set(name, {
 			start: local,
 			end: dataEnd,
 			payload: bytes.subarray(data, data + compressed),
 			stored: method === 0,
 			expanded,
 			crc,
-			xml,
 		});
 		entry = next;
 	}
 
 	let cursor = 0;
-	for (const range of ranges.sort((a, b) => a.start - b.start)) {
+	for (const range of Array.from(entries.values()).sort(
+		(a, b) => a.start - b.start,
+	)) {
 		if (range.start !== cursor) return false;
 		cursor = range.end;
 	}
-	if (entry !== end || cursor !== directory || required.size !== 0)
+	if (entry !== end || cursor !== directory) return false;
+	try {
+		if (!(await validWorkbookParts(entries))) return false;
+	} catch {
 		return false;
-	for (const range of ranges) {
+	}
+	for (const range of entries.values()) {
 		if (!(await validPayload(range))) return false;
 	}
 	return true;

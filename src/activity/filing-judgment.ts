@@ -1,5 +1,6 @@
 import { sql, type Transaction } from "kysely";
 import { z } from "zod";
+import { docActionAsks } from "../doc-preferences.ts";
 import type { DB } from "../next-database.d.ts";
 import { sortedHash } from "../save.ts";
 import { UUID } from "../uuid.ts";
@@ -79,7 +80,8 @@ export async function saveFilingJudgment(
 		!facts.length ||
 		links.length !== facts.length ||
 		!verifiedVendors ||
-		activeDeal?.rows.length === 0
+		activeDeal?.rows.length === 0 ||
+		(await docActionAsks(tx, "filing", false))
 	) {
 		const destinations = facts.length
 			? allowed

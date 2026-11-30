@@ -6029,15 +6029,66 @@ const MERGE_KEYS = [
 ];
 test("every unique key that holds a party is one a merge handles", async () => {
 	const { rows } = await db.query(
-		`select array_agg(distinct i.indexrelid::regclass::text order by i.indexrelid::regclass::text) as keys
+		`select array_agg(distinct i.indexrelid::regclass::text) as keys
 		from pg_constraint c
 		join pg_attribute target on target.attrelid = c.confrelid and target.attname = 'id'
 		join pg_index i on i.indrelid = c.conrelid and i.indisunique
 			and c.conkey[array_position(c.confkey, target.attnum)] = any (i.indkey)
 		where c.contype = 'f' and c.confrelid = 'party'::regclass`,
 	);
-	assert.deepEqual(rows[0].keys, MERGE_KEYS);
+	assert.deepEqual(rows[0].keys.sort(), MERGE_KEYS.toSorted());
 });
+
+for (const role of ["vendor", "lead"]) {
+	test(`merging ${role} duplicates keeps the Doc skill chat and its Update`, () =>
+		rolledBack(async () => {
+			const duplicate = id(9850);
+			const survivor = id(9851);
+			const conversation = id(9852);
+			const turn = id(9853);
+			const skill = `${role}_outreach`;
+			await db.query(`${asUser(USER)};
+				insert into party (id, kind, name, how_found) values
+					('${duplicate}', 'company', 'Example Duplicate', 'referral'),
+					('${survivor}', 'company', 'Example Survivor', 'referral');
+				insert into party_role (party_id, role, stage) values
+					('${duplicate}', '${role}', ${role === "lead" ? "'new'" : "null"}),
+					('${survivor}', '${role}', ${role === "lead" ? "'new'" : "null"});
+				insert into doc_conversation (id, owner_user_id) values ('${conversation}', '${USER}');
+				insert into doc_turn (id, conversation_id, owner_user_id, position, idempotency_key, request_hash, question, state, answer)
+					values ('${turn}', '${conversation}', '${USER}', 1, '${turn}', 'example', 'Example question', 'answered',
+						'{"kind":"clarification","text":"Example clarification"}');
+				insert into doc_skill_session (conversation_id, owner_user_id, skill, ${role}_id)
+					values ('${conversation}', '${USER}', '${skill}', '${duplicate}');
+				insert into home_update (user_id, ${role}_id, doc_conversation_id, doc_turn_id, event_key, kind, what)
+					values ('${USER}', '${duplicate}', '${conversation}', '${turn}', '${turn}', 'doc_skill_question', 'Doc has a question');
+				savepoint skill_collision;
+				insert into doc_conversation (id, owner_user_id) values ('${id(9854)}', '${USER}');
+				insert into doc_skill_session (conversation_id, owner_user_id, skill, ${role}_id)
+					values ('${id(9854)}', '${USER}', '${skill}', '${survivor}');`);
+			const merge = `select merge_party('${duplicate}', '${survivor}')`;
+			await assert.rejects(db.query(merge), {
+				code: "23505",
+				constraint: "doc_skill_session_exact",
+			});
+			await db.query("rollback to skill_collision");
+			await db.query(merge);
+			await db.query("set constraints all immediate");
+			const { rows } = await db.query(
+				`select s.conversation_id, s.${role}_id as party_id, u.doc_turn_id
+				from doc_skill_session s join home_update u on u.doc_conversation_id = s.conversation_id
+					and u.${role}_id = s.${role}_id where s.conversation_id = $1`,
+				[conversation],
+			);
+			assert.deepEqual(rows, [
+				{
+					conversation_id: conversation,
+					party_id: survivor,
+					doc_turn_id: turn,
+				},
+			]);
+		}));
+}
 
 test("a party merge cannot discard one of two conflicting open steps", async () =>
 	rolledBack(async () => {

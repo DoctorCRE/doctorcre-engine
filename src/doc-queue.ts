@@ -820,7 +820,8 @@ export async function finishDocTurn(
 			proposal = validated.proposal;
 			if (!turn.read_only) {
 				if (validated.kind === "clarification") update = "doc_skill_question";
-				if (validated.kind === "answer") update = "doc_skill_result";
+				if (validated.kind === "answer" && proposal === null)
+					update = "doc_skill_result";
 			}
 			const attributed = run_with
 				? { ...validated, answered_model: run_with }

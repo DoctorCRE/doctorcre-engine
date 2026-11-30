@@ -3587,6 +3587,13 @@ begin
 	where d.party_id = duplicate and s.party_id = survivor and d.loan_program = s.loan_program;
 	update vendor_loan_program set party_id = survivor where party_id = duplicate
 		and exists (select from party_role where party_id = survivor and role = 'vendor');
+	-- Move private Doc work before removing duplicate roles. The exact-chat key refuses conflicts.
+	set constraints doc_skill_session_lead, doc_skill_session_vendor,
+		home_update_lead, home_update_vendor, home_update_doc_child deferred;
+	update doc_skill_session set lead_id = survivor where lead_id = duplicate;
+	update doc_skill_session set vendor_id = survivor where vendor_id = duplicate;
+	update home_update set lead_id = survivor where lead_id = duplicate;
+	update home_update set vendor_id = survivor where vendor_id = duplicate;
 	delete from party_role d using party_role s
 	where d.party_id = duplicate and s.party_id = survivor and s.role = d.role;
 	-- A primary on a shared address or number stays primary when the survivor has none.
@@ -3653,6 +3660,9 @@ begin
 		execute format('update %s set %I = $1 where %I = $2', pointer.tbl, pointer.col, pointer.col)
 		using survivor, duplicate;
 	end loop;
+
+	set constraints doc_skill_session_lead, doc_skill_session_vendor,
+		home_update_lead, home_update_vendor, home_update_doc_child immediate;
 
 	delete from party where id = duplicate returning npi, how_found, how_found_detail into duplicate_npi, duplicate_how_found, duplicate_how_found_detail;
 	-- A recorded source beats not recorded, as in the copy.
@@ -4710,9 +4720,9 @@ create table doc_skill_session (
 	constraint doc_skill_session_owner_chat foreign key (conversation_id, owner_user_id)
 		references doc_conversation (id, owner_user_id) on delete cascade,
 	constraint doc_skill_session_lead foreign key (lead_id, lead_role)
-		references party_role (party_id, role) on delete cascade,
+		references party_role (party_id, role) on delete cascade deferrable initially immediate,
 	constraint doc_skill_session_vendor foreign key (vendor_id, vendor_role)
-		references party_role (party_id, role) on delete cascade,
+		references party_role (party_id, role) on delete cascade deferrable initially immediate,
 	constraint doc_skill_session_record check (
 		num_nonnulls(deal_id, lead_id, vendor_id) = 1 and (
 			(skill in ('client_website', 'requirement_email', 'compare_lois', 'catch_me_up') and deal_id is not null)
@@ -4753,6 +4763,7 @@ begin atomic
 		from doc_turn t
 		where t.conversation_id = s.conversation_id and t.owner_user_id = s.owner_user_id
 			and not t.cancelled_while_waiting
+			and not coalesce(t.context ? 'second_opinion_of', false)
 		order by t.position desc limit 1
 	) t on true
 	where s.vendor_id = wanted_vendor and s.skill = 'vendor_outreach'
@@ -8330,13 +8341,14 @@ do $$ begin
 					and (case when doc_child_job_id is null then event_key = doc_turn_id else lead_id is not null end))
 			),
 			add constraint home_update_lead foreign key (lead_id, lead_role)
-				references party_role (party_id, role) on delete cascade,
+				references party_role (party_id, role) on delete cascade deferrable initially immediate,
 			add constraint home_update_vendor foreign key (vendor_id, vendor_role)
-				references party_role (party_id, role) on delete cascade,
+				references party_role (party_id, role) on delete cascade deferrable initially immediate,
 			add constraint home_update_doc_turn foreign key (doc_turn_id, user_id, doc_conversation_id)
 				references doc_turn (id, owner_user_id, conversation_id) on delete cascade,
 			add constraint home_update_doc_child foreign key (doc_child_job_id, user_id, doc_conversation_id, doc_turn_id, lead_id)
-				references doc_child_job (id, owner_user_id, conversation_id, parent_turn_id, lead_id) on delete cascade,
+				references doc_child_job (id, owner_user_id, conversation_id, parent_turn_id, lead_id)
+				on delete cascade deferrable initially immediate,
 			add constraint home_update_event_key unique (user_id, event_key);
 	end if;
 end $$;
@@ -8396,6 +8408,10 @@ begin
 		where t.id = new.doc_turn_id and t.owner_user_id = new.user_id
 			and t.state = 'answered'
 			and t.answer ->> 'kind' = case new.kind when 'doc_skill_question' then 'clarification' else 'answer' end
+			and not coalesce(t.context ? 'second_opinion_of', false)
+			and (new.kind = 'doc_skill_question'
+				or jsonb_typeof(t.answer -> 'proposal') is distinct from 'object'
+				or t.position = s.completed_position)
 			and s.deal_id is not distinct from new.deal_id
 			and s.lead_id is not distinct from new.lead_id
 			and s.vendor_id is not distinct from new.vendor_id
@@ -8411,3 +8427,25 @@ revoke all on function admit_doc_skill_push() from public;
 drop trigger if exists admit_doc_skill_push on home_update;
 create trigger admit_doc_skill_push after insert on home_update
 	for each row when (new.event_key is not null) execute function admit_doc_skill_push();
+
+create function record_doc_skill_completion() returns trigger
+language plpgsql set search_path = pg_catalog, next, pg_temp as $$
+begin
+	insert into home_update (user_id, deal_id, lead_id, vendor_id, doc_conversation_id,
+		doc_turn_id, event_key, kind, what)
+	select new.owner_user_id, new.deal_id, new.lead_id, new.vendor_id, new.conversation_id,
+		t.id, t.id, 'doc_skill_result', 'Doc''s result is ready'
+	from doc_turn t
+	where t.conversation_id = new.conversation_id and t.position = new.completed_position
+		and t.state = 'answered' and t.answer ->> 'kind' = 'answer'
+		and not coalesce(t.context ? 'second_opinion_of', false)
+		and t.answer #>> '{proposal,kind}' in ('loi_comparison', 'website_publish', 'new_email', 'new_email_revision')
+	on conflict (user_id, event_key) do nothing;
+	return null;
+end $$;
+revoke all on function record_doc_skill_completion() from public;
+
+create trigger record_doc_skill_completion after update of completed_position on doc_skill_session
+	for each row when (new.completed_position is not null
+		and new.completed_position is distinct from old.completed_position)
+	execute function record_doc_skill_completion();
