@@ -1,5 +1,6 @@
 import { createHash, randomBytes } from "node:crypto";
 import pg from "pg";
+import { useTestPool, withTestClient } from "../test-pool.ts";
 
 const accessMs = 300_000;
 const grantMs = 30 * 86_400_000;
@@ -33,6 +34,7 @@ export async function withClaudeStore<T>(
 	connectionString: string,
 	run: (db: pg.Client) => Promise<T>,
 ) {
+	if (useTestPool()) return withTestClient(connectionString, run);
 	const db = new pg.Client({ connectionString });
 	try {
 		await db.connect();

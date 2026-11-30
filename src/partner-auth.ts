@@ -1,12 +1,20 @@
 import { createHash } from "node:crypto";
-import { betterAuth } from "better-auth";
-import {
-	addOAuthServerContext,
-	createAuthMiddleware,
-	getOAuthState,
-} from "better-auth/api";
 import { PostgresDialect } from "kysely";
 import pg from "pg";
+import { borrowTestPool, type QueryPool, useTestPool } from "./test-pool.ts";
+
+let betterAuthModules:
+	| Promise<
+			readonly [typeof import("better-auth"), typeof import("better-auth/api")]
+	  >
+	| undefined;
+function loadBetterAuth() {
+	betterAuthModules ??= Promise.all([
+		import("better-auth"),
+		import("better-auth/api"),
+	]);
+	return betterAuthModules;
+}
 
 const SESSION_SECONDS = 30 * 24 * 60 * 60;
 const LAST_SEEN_REFRESH_MS = 5 * 60 * 1000;
@@ -24,11 +32,15 @@ type GoogleFlow = {
 	reauth?: { sessionId: string; returnURL: string; authUserId?: string };
 };
 
-function partnerAuth(
-	pool: pg.Pool,
+async function partnerAuth(
+	pool: QueryPool,
 	{ appOrigin, secret, google }: PartnerAuthConfig,
 	flow: GoogleFlow,
 ) {
+	const [
+		{ betterAuth },
+		{ addOAuthServerContext, createAuthMiddleware, getOAuthState },
+	] = await loadBetterAuth();
 	return betterAuth({
 		baseURL: appOrigin,
 		basePath: "/auth",
@@ -119,7 +131,8 @@ function partnerAuth(
 				session_token: { name: SESSION_COOKIE },
 				state: { name: "__Host-doctorcre_oauth_state" },
 			},
-			database: { joins: true },
+			// Per-request instances must not introspect PostgreSQL catalogs on every auth check.
+			database: { joins: true, validateSchema: false },
 		},
 		session: {
 			expiresIn: SESSION_SECONDS,
@@ -180,7 +193,7 @@ function googleOwnsEmail({ email, hd }: { email?: unknown; hd?: unknown }) {
 }
 
 async function claimGoogleReturn(
-	pool: pg.Pool,
+	pool: QueryPool,
 	{ codeVerifier, expiresAt }: { codeVerifier: string; expiresAt: number },
 ) {
 	// Better Auth checks and deletes state separately, so only one return may issue a session.
@@ -197,11 +210,11 @@ async function claimGoogleReturn(
 }
 
 type Partner = { app_user_id: string; slug: string; display: string };
-type PartnerAuth = ReturnType<typeof partnerAuth>;
+type PartnerAuth = Awaited<ReturnType<typeof partnerAuth>>;
 type SessionRequest = { origin: string; headers: Headers };
 
 async function refreshSession(
-	pool: pg.Pool,
+	pool: QueryPool,
 	appOrigin: string,
 	{ sessionId, authUserId }: { sessionId: string; authUserId: string },
 ) {
@@ -216,7 +229,7 @@ async function refreshSession(
 	return rowCount === 1;
 }
 
-async function findPartner(pool: pg.Pool, authUserId: string) {
+async function findPartner(pool: QueryPool, authUserId: string) {
 	const { rows } = await pool.query<Partner>(
 		"select app_user_id, slug, display from doctorcre_auth.partner where auth_user_id = $1",
 		[authUserId],
@@ -226,7 +239,7 @@ async function findPartner(pool: pg.Pool, authUserId: string) {
 
 async function resolveSession(
 	auth: PartnerAuth,
-	pool: pg.Pool,
+	pool: QueryPool,
 	appOrigin: string,
 	{ origin, headers }: SessionRequest,
 ) {
@@ -255,7 +268,7 @@ export type PartnerSession = NonNullable<
 >;
 
 async function noteSessionUse(
-	pool: pg.Pool,
+	pool: QueryPool,
 	{ id, lastSeenAt }: Pick<PartnerSession, "id" | "lastSeenAt">,
 ) {
 	const now = new Date();
@@ -301,7 +314,11 @@ type SessionListRow = {
 	current: boolean;
 };
 
-async function listSessions(pool: pg.Pool, origin: string, currentId: string) {
+async function listSessions(
+	pool: QueryPool,
+	origin: string,
+	currentId: string,
+) {
 	const { rows } = await pool.query<SessionListRow>(
 		`select listed.id, listed."userAgent" as user_agent, listed.last_seen_at,
 		        listed."createdAt" as signed_in_at, listed.id = caller.id as current
@@ -325,7 +342,7 @@ async function listSessions(pool: pg.Pool, origin: string, currentId: string) {
 }
 
 async function revokeChosenSession(
-	pool: pg.Pool,
+	pool: QueryPool,
 	origin: string,
 	currentId: string,
 	chosenId: string,
@@ -347,7 +364,7 @@ async function revokeChosenSession(
 }
 
 async function revokeOtherSessions(
-	pool: pg.Pool,
+	pool: QueryPool,
 	origin: string,
 	currentId: string,
 ) {
@@ -401,13 +418,15 @@ export async function withPartnerAuth<T>(
 	)
 		throw new Error("Partner auth requires an HTTPS app origin");
 
-	const pool = new pg.Pool({
-		connectionString: config.connectionString,
-		max: 1,
-	});
+	const pool: QueryPool = useTestPool()
+		? borrowTestPool("default", config.connectionString)
+		: new pg.Pool({
+				connectionString: config.connectionString,
+				max: 1,
+			});
 	try {
 		const flow: GoogleFlow = { startingSessionId: undefined };
-		const auth = partnerAuth(pool, config, flow);
+		const auth = await partnerAuth(pool, config, flow);
 		return await run({
 			auth,
 			resolveSession: async (input) => {

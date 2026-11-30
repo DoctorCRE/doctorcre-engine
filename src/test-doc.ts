@@ -59,7 +59,7 @@ afterEach(() =>
 		delete from reply_draft_release where doc_email_draft_id is not null; delete from doc_email_draft;
 		delete from reply_draft where confirmed_doc_turn_id is not null or proposed_by_job in ('mail_capture', 'follow_up_draft');
 		set constraints doc_conversation_forked_from_turn deferred;
-		delete from doc_standing_job; delete from doc_skill_session; delete from doc_turn; delete from doc_conversation; truncate doc_link, doc_link_provider;
+		delete from doc_standing_job; delete from doc_skill_session; delete from doc_turn; delete from doc_conversation; delete from doc_link_provider; delete from doc_link;
 		delete from doc_judgment_job;
 		commit;`),
 );

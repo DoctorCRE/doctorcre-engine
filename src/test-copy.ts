@@ -7,6 +7,7 @@ import {
 	dropTestDatabase,
 	testDatabaseName,
 } from "../scripts/test-database.ts";
+import { closeTestPools } from "./test-pool.ts";
 
 export function readSchema(file: string): Promise<string> {
 	return readFile(new URL(`../schema/${file}`, import.meta.url), "utf8");
@@ -34,8 +35,9 @@ export function copyTest() {
 		await db.connect();
 	};
 	const cleanup = async () => {
+		await closeTestPools(name);
 		await db.end();
 		await dropTestDatabase(name);
 	};
-	return { db, setup, cleanup, connectionString: url.href };
+	return { db, setup, cleanup, connectionString: url.href, database: name };
 }

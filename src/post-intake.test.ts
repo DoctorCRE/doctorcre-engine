@@ -40,11 +40,19 @@ const target = new URL(url);
 target.pathname = `/${name}`;
 
 before(async () => {
-	await asAdmin(`create database "${name}" template template0`);
+	const template = process.env.TEST_COPY_SNAPSHOT;
+	await asAdmin(
+		`create database "${name}" template "${template ?? "template0"}"${template ? " strategy file_copy" : ""}`,
+		`alter database "${name}" set jit = off;
+		alter database "${name}" set synchronous_commit = off`,
+	);
 	const owner = new pg.Client({ connectionString: target.href });
 	await owner.connect();
-	await owner.query(`create schema next; set search_path = next;
-		${await readFile(new URL("../schema/next.sql", import.meta.url), "utf8")}
+	const schema = template
+		? ""
+		: `create schema next; ${await readFile(new URL("../schema/next.sql", import.meta.url), "utf8")}`;
+	await owner.query(`${schema}
+		set search_path = next;
 		select set_config('engine.user_id', '${USER}', false);
 		insert into party (id, kind, name) values ('${USER}', 'person', 'Jordan Example');
 		insert into app_user (id, slug) values ('${USER}', 'user-${USER}');
