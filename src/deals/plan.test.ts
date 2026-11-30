@@ -1138,7 +1138,7 @@ test("approved workflow and stable progress drive Overview, Plan, Timeline and s
 	assert.equal(failed.status, 500);
 });
 
-test("signed-in Plan and Deals Timeline share the forecast without saving dates", async (t) => {
+test("signed-in Plan and Deals Timeline share the forecast without implicit saves", async (t) => {
 	const { db, setup, cleanup, request, save } = doorTest();
 	await setup();
 	t.after(cleanup);
@@ -1190,6 +1190,7 @@ test("signed-in Plan and Deals Timeline share the forecast without saving dates"
 			kind?: string | null;
 			renewal?: boolean;
 			stale?: boolean;
+			seedTarget?: boolean;
 		} = {},
 	) => {
 		const {
@@ -1197,6 +1198,7 @@ test("signed-in Plan and Deals Timeline share the forecast without saving dates"
 			kind = "lease",
 			renewal = false,
 			stale = false,
+			seedTarget = !renewal,
 		} = options;
 		const deal = randomUUID();
 		await db.query(
@@ -1246,7 +1248,7 @@ test("signed-in Plan and Deals Timeline share the forecast without saving dates"
 		await db.query("update critical_date set status = 'open' where id = $1", [
 			milestone.id,
 		]);
-		if (!renewal)
+		if (seedTarget)
 			await db.query("select write_deal_plan_date($1, 'move_in', $2)", [
 				deal,
 				target,
@@ -1402,6 +1404,73 @@ test("signed-in Plan and Deals Timeline share the forecast without saving dates"
 		);
 		assert.equal(plan.forecast_gap, null);
 	});
+
+	await t.test(
+		"signed-in partners can save, edit and undo a Move-in target",
+		async () => {
+			const fixture = await addDeal("Example lease in Closing", {
+				phase: "closing",
+				seedTarget: false,
+			});
+			const { plan: initial } = await read(fixture);
+			const signing = initial.expected_signing_on;
+			assert.ok(signing);
+			assert.equal(initial.base_version, 0);
+			const checkTarget = async (on: string | null, version: number) => {
+				const { plan, timeline } = await read(fixture, signing);
+				assert.equal(plan.forecast_gap, null);
+				assert.equal(plan.base_version, version);
+				assert.deepEqual(plan.own_dates, on ? { move_in: on } : {});
+				for (const view of [plan, timeline]) {
+					const moveIn = row(view, "move_in");
+					if (on) {
+						assert.partialDeepStrictEqual(moveIn, {
+							state: "expected",
+							expected_from_on: null,
+							expected_to_on: on,
+						});
+					} else {
+						assert.equal(moveIn?.state, "undated");
+						assert.equal(expectedTo(view, "move_in"), null);
+					}
+				}
+				assert.partialDeepStrictEqual(await savedState(fixture.deal), {
+					revision: version || null,
+					target: on,
+				});
+			};
+			const setTarget = async (
+				base_version: number,
+				target_on: string | null,
+				previous_on: string | null,
+			) => {
+				const [status, receipt] = await save(
+					{ user: "joe" },
+					`deals/${fixture.deal}/plan-dates`,
+					{
+						idempotency_key: randomUUID(),
+						base_version,
+						todo: "move_in",
+						target_on,
+					},
+				);
+				assert.equal(status, 200, JSON.stringify(receipt));
+				assert.equal(receipt.previous_on, previous_on);
+				const version = receipt.base_version;
+				assert.ok(typeof version === "number" && version > base_version);
+				await checkTarget(target_on, version);
+				return version;
+			};
+			await checkTarget(null, initial.base_version);
+			const first = await setTarget(initial.base_version, target, null);
+			const undone = await setTarget(first, null, target);
+			const saved = await setTarget(undone, target, null);
+			const editedTarget = day(205);
+			const edited = await setTarget(saved, editedTarget, target);
+			const restored = await setTarget(edited, target, editedTarget);
+			await setTarget(restored, null, target);
+		},
+	);
 
 	await t.test(
 		"a stale lease keeps its recorded milestone and saved target with zero expected dates",
