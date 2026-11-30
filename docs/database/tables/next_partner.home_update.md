@@ -60,7 +60,7 @@ CREATE VIEW home_update AS (
 | Name                                    | Columns | Comment | Type       |
 | --------------------------------------- | ------- | ------- | ---------- |
 | [next.home_update](next.home_update.md) | 15      |         | BASE TABLE |
-| [next.next_step](next.next_step.md)     | 28      |         | BASE TABLE |
+| [next.next_step](next.next_step.md)     | 31      |         | BASE TABLE |
 | [LATERAL](LATERAL.md)                   | 0       |         |            |
 
 ---

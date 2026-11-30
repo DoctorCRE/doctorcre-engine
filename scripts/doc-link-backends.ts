@@ -1,5 +1,4 @@
 import { type ChildProcess, execFile } from "node:child_process";
-import { hash } from "node:crypto";
 import { lstat, readFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { join, resolve } from "node:path";
@@ -32,6 +31,7 @@ export type ModelTask = {
 	allowTools: boolean;
 	chat?: { url: string; claimId: string; credential: string };
 	beforePrompt?: () => Promise<boolean>;
+	remainingTime?: () => number;
 	model?: DocChoice["model"];
 	effort?: DocChoice["effort"];
 	reportModels?: (models: DocModel[]) => void;
@@ -488,14 +488,21 @@ const codexCatalog = fileURLToPath(
 	new URL("./doc-link-codex-model.json", import.meta.url),
 );
 
+const isolatedCodexModel = z.object({
+	slug: z.string().min(1),
+	shell_type: z.literal("disabled"),
+	apply_patch_tool_type: z.null(),
+	experimental_supported_tools: z.array(z.never()).length(0),
+});
+const isolatedCodexCatalog = z.object({
+	models: z.array(isolatedCodexModel).min(1),
+});
+
 export async function isCodexCatalogValid(path = codexCatalog) {
 	try {
-		// Only the catalog used in the tool refusal replay may enable the runner.
-		return (
-			(await lstat(path)).isFile() &&
-			hash("sha256", await readFile(path)) ===
-				"67d5927361faca4dc6600d690f4669d8f442188967f52d3d4a6d8781c0c28bc9"
-		);
+		if (!(await lstat(path)).isFile()) return false;
+		const parsed = readJson(await readFile(path, "utf8"));
+		return isolatedCodexCatalog.safeParse(parsed).success;
 	} catch {
 		return false;
 	}
@@ -629,13 +636,36 @@ async function listCodexModels(binary: string) {
 	);
 }
 
+function parseSemver(text: string): [number, number, number] | undefined {
+	const match = /^(\d+)\.(\d+)\.(\d+)$/.exec(text);
+	if (!match) return undefined;
+	return [Number(match[1]), Number(match[2]), Number(match[3])];
+}
+
+function isSupportedCodexVersion(stdout: string) {
+	const match =
+		/^codex-cli (\d+\.\d+\.\d+)(?:\+[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?$/.exec(
+			stdout.trim(),
+		);
+	if (!match?.[1]) return false;
+	const actual = parseSemver(match[1]);
+	const minimum = parseSemver(codexVersion);
+	if (!actual || !minimum) return false;
+	for (let i = 0; i < 3; i++) {
+		const a = actual[i] ?? 0;
+		const m = minimum[i] ?? 0;
+		if (a !== m) return a > m;
+	}
+	return true;
+}
+
 export async function checkCodexSignIn(
 	binary: string,
 	home?: string,
 ): Promise<SignInStatus | "wrong_version"> {
 	const env = codexEnvironment(home);
 	const version = await runCli(binary, ["--version"], 5_000, { env, cwd: "/" });
-	if (!version.ok || version.stdout.trim() !== `codex-cli ${codexVersion}`)
+	if (!version.ok || !isSupportedCodexVersion(version.stdout))
 		return "wrong_version";
 	const status = await runCli(
 		binary,
@@ -669,7 +699,7 @@ const codexMessage = z.object({
 	type: z.literal("agent_message"),
 	text: z.string(),
 });
-function codexReset(message: string) {
+export function codexReset(message: string, nowMs = Date.now()) {
 	const time =
 		/try again at (?:(\w{3} \d{1,2})(?:st|nd|rd|th), (\d{4}) )?(\d{1,2}:\d{2} [AP]M)\.$/i.exec(
 			message,
@@ -677,9 +707,11 @@ function codexReset(message: string) {
 	if (!time) return undefined;
 	const day = time[1]
 		? `${time[1]}, ${time[2]}`
-		: new Date().toISOString().slice(0, 10);
-	const milliseconds = Date.parse(`${day} ${time[3]} UTC`);
-	return Number.isFinite(milliseconds) ? milliseconds / 1_000 : undefined;
+		: new Date(nowMs).toISOString().slice(0, 10);
+	let milliseconds = Date.parse(`${day} ${time[3]} UTC`);
+	if (!Number.isFinite(milliseconds)) return undefined;
+	if (!time[1] && milliseconds <= nowMs) milliseconds += 86_400_000;
+	return milliseconds / 1_000;
 }
 
 function codexOutcome({ ok, stdout, stderr }: CliResult): LinkOutcome {
@@ -768,10 +800,12 @@ async function runCodex(binary: string, timeout: number, task: ModelTask) {
 	} else if (!task.allowTools) {
 		args.push("-c", "mcp_servers={}");
 	}
-	if (task.beforePrompt && !(await task.beforePrompt()))
-		return { kind: "startup_failed", reason: docMcpIssue } as const;
+	const ready = !task.beforePrompt || (await task.beforePrompt());
+	const remaining = task.remainingTime?.() ?? timeout;
+	if (remaining <= 0) return { kind: "failed" } as const;
+	if (!ready) return { kind: "startup_failed", reason: docMcpIssue } as const;
 	const outcome = codexOutcome(
-		await runCli(binary, [...args, "-"], timeout, {
+		await runCli(binary, [...args, "-"], remaining, {
 			cwd: task.allowTools || task.chat ? homedir() : "/",
 			env,
 			input: task.input,

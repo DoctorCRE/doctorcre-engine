@@ -470,6 +470,8 @@ flowchart LR
 | [outside_id](next.outside_id.md) (`changed_by_user_id`)                                                     | [app_user](next.app_user.md) (`id`)                       |
 | [outside_id](next.outside_id.md) (`changed_for_user_id`)                                                    | [app_user](next.app_user.md) (`id`)                       |
 | [outside_id](next.outside_id.md) (`changed_by_job`)                                                         | [job](next.job.md) (`slug`)                               |
+| [partner_ask](next.partner_ask.md) (`author_id`, `is_account_partner`)                                      | [app_user](next.app_user.md) (`id`, `is_account_partner`) |
+| [partner_ask](next.partner_ask.md) (`recipient_id`, `is_account_partner`)                                   | [app_user](next.app_user.md) (`id`, `is_account_partner`) |
 | [party](next.party.md) (`changed_by_user_id`)                                                               | [app_user](next.app_user.md) (`id`)                       |
 | [party](next.party.md) (`changed_for_user_id`)                                                              | [app_user](next.app_user.md) (`id`)                       |
 | [party](next.party.md) (`changed_by_job`)                                                                   | [job](next.job.md) (`slug`)                               |
@@ -552,6 +554,7 @@ flowchart LR
 | [reply_draft_document](next.reply_draft_document.md) (`changed_by_user_id`)                                 | [app_user](next.app_user.md) (`id`)                       |
 | [reply_draft_document](next.reply_draft_document.md) (`changed_for_user_id`)                                | [app_user](next.app_user.md) (`id`)                       |
 | [reply_draft_document](next.reply_draft_document.md) (`changed_by_job`)                                     | [job](next.job.md) (`slug`)                               |
+| [reply_draft_sent_capture](next.reply_draft_sent_capture.md) (`mailbox_user_id`)                            | [app_user](next.app_user.md) (`id`)                       |
 | [role](next.role.md) (`changed_by_user_id`)                                                                 | [app_user](next.app_user.md) (`id`)                       |
 | [role](next.role.md) (`changed_for_user_id`)                                                                | [app_user](next.app_user.md) (`id`)                       |
 | [role](next.role.md) (`changed_by_job`)                                                                     | [job](next.job.md) (`slug`)                               |
@@ -590,6 +593,7 @@ flowchart LR
 | [typical_length](next.typical_length.md) (`changed_by_user_id`)                                             | [app_user](next.app_user.md) (`id`)                       |
 | [typical_length](next.typical_length.md) (`changed_for_user_id`)                                            | [app_user](next.app_user.md) (`id`)                       |
 | [typical_length](next.typical_length.md) (`changed_by_job`)                                                 | [job](next.job.md) (`slug`)                               |
+| [updates_filing_check](next.updates_filing_check.md) (`user_id`)                                            | [app_user](next.app_user.md) (`id`)                       |
 | [user_preference](next.user_preference.md) (`changed_by_user_id`)                                           | [app_user](next.app_user.md) (`id`)                       |
 | [user_preference](next.user_preference.md) (`changed_for_user_id`)                                          | [app_user](next.app_user.md) (`id`)                       |
 | [user_preference](next.user_preference.md) (`user_id`)                                                      | [app_user](next.app_user.md) (`id`)                       |
@@ -612,7 +616,7 @@ flowchart LR
 
 Numbers count foreign keys between the two areas.
 
-[Activity](viewpoint-activity.md) (12) · [Changes and preferences](viewpoint-changes-preferences.md) (11) · [Client websites](viewpoint-website.md) (4) · [Clients](viewpoint-clients.md) (26) · [Commissions](viewpoint-commissions.md) (14) · [Deals](viewpoint-deals.md) (36) · [Doc](viewpoint-doc.md) (5) · [Documents](viewpoint-documents.md) (12) · [Email](viewpoint-email.md) (21) · [Home and calendar](viewpoint-home-calendar.md) (20) · [Imported deals](viewpoint-imported-deals.md) (15) · [Invoices](viewpoint-invoices.md) (6) · [Knowledge](viewpoint-knowledge.md) (23) · [Leads](viewpoint-leads.md) (15) · [Leases](viewpoint-leases.md) (17) · [Marketing categories](viewpoint-marketing-categories.md) (6) · [Marketing posts](viewpoint-marketing-posts.md) (6) · [Marketing review](viewpoint-marketing-review.md) (6) · [Offers](viewpoint-offers.md) (14) · [Ontology](viewpoint-ontology.md) (5) · [People](viewpoint-people.md) (22) · [Property](viewpoint-property.md) (18) · [Relationships](viewpoint-relationships.md) (26) · [Social accounts](viewpoint-social-accounts.md) (4) · [Tours](viewpoint-tours.md) (6) · [Vendors and territories](viewpoint-vendors-territories.md) (33) · [Workflows](viewpoint-workflows.md) (20)
+[Activity](viewpoint-activity.md) (12) · [Changes and preferences](viewpoint-changes-preferences.md) (11) · [Client websites](viewpoint-website.md) (4) · [Clients](viewpoint-clients.md) (26) · [Commissions](viewpoint-commissions.md) (14) · [Deals](viewpoint-deals.md) (36) · [Doc](viewpoint-doc.md) (5) · [Documents](viewpoint-documents.md) (12) · [Email](viewpoint-email.md) (22) · [Home and calendar](viewpoint-home-calendar.md) (23) · [Imported deals](viewpoint-imported-deals.md) (15) · [Invoices](viewpoint-invoices.md) (6) · [Knowledge](viewpoint-knowledge.md) (23) · [Leads](viewpoint-leads.md) (15) · [Leases](viewpoint-leases.md) (17) · [Marketing categories](viewpoint-marketing-categories.md) (6) · [Marketing posts](viewpoint-marketing-posts.md) (6) · [Marketing review](viewpoint-marketing-review.md) (6) · [Offers](viewpoint-offers.md) (14) · [Ontology](viewpoint-ontology.md) (5) · [People](viewpoint-people.md) (22) · [Property](viewpoint-property.md) (18) · [Relationships](viewpoint-relationships.md) (26) · [Social accounts](viewpoint-social-accounts.md) (4) · [Tours](viewpoint-tours.md) (6) · [Vendors and territories](viewpoint-vendors-territories.md) (33) · [Workflows](viewpoint-workflows.md) (20)
 
 ## Tables
 

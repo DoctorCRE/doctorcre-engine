@@ -17,11 +17,12 @@ import {
 } from "./doc-link.ts";
 import {
 	type DocChoices,
+	defaultDocChoices,
 	docCatalogReport,
 	docChoices,
 	docProvider,
 	docResetTime,
-	readDocChoices,
+	readSavedDocChoices,
 	readyDocChoice,
 	recordDocCatalog,
 	saveDocChoices,
@@ -36,6 +37,7 @@ import {
 	saveDocProgress,
 	startDocTurn,
 } from "./doc-queue.ts";
+import { DocVisualRefusal } from "./doc-tools.ts";
 import type { DB } from "./next-database.d.ts";
 import { answerNextSave, type NextSaveEnv, userStamp } from "./next-door.ts";
 import { ACTING_USER } from "./next-save.ts";
@@ -184,26 +186,20 @@ export function claimDocLink(c: Context<WriterEnv>) {
 				{ status: 400, headers: noStore },
 			);
 		const updateRequired = boundary !== docLinkPromptBoundary;
-		const catalog = report?.providers;
-		const choice =
-			!updateRequired && catalog?.some(({ readiness }) => readiness === "ready")
-				? await readDocChoices(tx, owner)
-				: undefined;
-		const routing =
-			choice && catalog
-				? { choice, catalog, run_with: readyDocChoice(choice, catalog) }
-				: undefined;
+		const savedChoice = report && (await readSavedDocChoices(tx, owner));
+		const choice = savedChoice ?? defaultDocChoices;
+		const runWith =
+			!updateRequired && report && readyDocChoice(choice, report.providers);
+		const mail = report?.providers.find(({ provider }) => provider === backend);
+		const mailRunWith =
+			!updateRequired && savedChoice && mail
+				? readyDocChoice(savedChoice, [mail], "mail_readiness")
+				: null;
 		if (report) await recordDocCatalog(tx, owner, report.providers);
 		const available: DocWorkReadiness | undefined = report
 			? {
-					chat: updateRequired
-						? "signed_out"
-						: routing?.run_with
-							? "ready"
-							: null,
-					mail:
-						report.providers.find(({ provider }) => provider === backend)
-							?.mail_readiness ?? null,
+					chat: updateRequired ? "signed_out" : runWith ? "ready" : null,
+					mail: mail?.mail_readiness ?? null,
 				}
 			: updateRequired
 				? { chat: "signed_out", mail: readiness?.mail ?? null }
@@ -217,7 +213,9 @@ export function claimDocLink(c: Context<WriterEnv>) {
 		);
 		if (
 			!available ||
-			(!routing && available.chat !== "ready" && available.mail !== "ready")
+			((!report || updateRequired) &&
+				available.chat !== "ready" &&
+				available.mail !== "ready")
 		) {
 			await expireDocTurns(tx, owner);
 			return new Response(null, { status: 204, headers: noStore });
@@ -227,7 +225,14 @@ export function claimDocLink(c: Context<WriterEnv>) {
 			owner,
 			macRunner(asked),
 			available,
-			routing,
+			report && !updateRequired
+				? {
+						choice,
+						catalog: report.providers,
+						run_with: runWith || null,
+						mail: mailRunWith,
+					}
+				: undefined,
 		);
 		return work
 			? Response.json(work, { headers: noStore })
@@ -311,8 +316,13 @@ export async function completeDocLink(c: Context<WriterEnv>) {
 							resets_at: typeof resets_at === "string" ? resets_at : null,
 						}
 					: null;
-		const status = result ? await finishDocTurn(tx, owner, result) : 400;
-		return new Response(null, { status, headers: noStore });
+		try {
+			const status = result ? await finishDocTurn(tx, owner, result) : 400;
+			return new Response(null, { status, headers: noStore });
+		} catch (error) {
+			if (!(error instanceof DocVisualRefusal)) throw error;
+			return Response.json(error.body, { status: 422, headers: noStore });
+		}
 	});
 }
 

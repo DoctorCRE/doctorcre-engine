@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { after, before, test } from "node:test";
 import { doorTest } from "../test-door.ts";
+import type { VendorRelationships } from "../vendors/relationships.ts";
 import type { ClientDeal } from "./deals.ts";
 
 const { db, setup, cleanup, request } = doorTest();
@@ -220,11 +221,50 @@ test("a client-made introduction is visible on a linked deal and leaves vendor r
 	};
 	const linked = deals.find((d) => d.id === doctorDeal);
 	assert.equal(linked?.client_id, doctor);
-	assert.partialDeepStrictEqual(linked?.introductions[0], {
+	const saved = linked?.introductions[0];
+	assert.ok(saved);
+	assert.partialDeepStrictEqual(saved, {
 		made_by: "client",
 		introduced_party_id: doctor,
 		chosen: false,
 		removable: true,
 	});
-	assert.deepEqual(await relationships(), before);
+	assert.deepEqual<VendorRelationships>(before, {
+		relationship_partner: null,
+		counts: { sent_us: 0, we_sent_them: 1, chosen: 0, knows: 0 },
+		sent_us: [],
+		we_sent_them: [
+			{
+				introduction_id: dealless,
+				client: { party_id: practice, name: "Example Birch Dental" },
+				deal: null,
+				introduced_on: "2026-01-07",
+				introduced_by: "joe",
+				chosen: false,
+			},
+		],
+		client_brought_in: [],
+		worked_with: [
+			{
+				id: openDeal,
+				name: "Example Open Suite",
+				open: true,
+				client: { party_id: practice, name: "Example Birch Dental" },
+			},
+		],
+		knows: [],
+		can_introduce: [],
+	});
+	assert.deepEqual<VendorRelationships>(await relationships(), {
+		...before,
+		client_brought_in: [
+			{
+				introduction_id: saved.id,
+				client: { party_id: doctor, name: "Example Reed" },
+				deal: { id: doctorDeal, name: "Example Reed Office", open: true },
+				introduced_on: "2026-01-07",
+				chosen: false,
+			},
+		],
+	});
 });

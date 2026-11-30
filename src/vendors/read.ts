@@ -25,6 +25,7 @@ import {
 } from "../leads/follow-up-reads.ts";
 import { DEFAULT_CADENCE } from "../leads/quiet-follow-ups.ts";
 import type { DB as NextDB } from "../next-database.d.ts";
+import { vendorRevision } from "../parties/roles.ts";
 import { asText, inJsonbOrder } from "../reader.ts";
 import { UUID } from "../uuid.ts";
 import { activeTerritory, vendorMarkets } from "./markets.ts";
@@ -588,6 +589,7 @@ function nextVendorRows(
 			"p.id",
 			"p.name",
 			"p.city",
+			vendorRevision(eb.ref("p.id")).as("revision"),
 			nextRef.as("ref"),
 			nextPartyKind.as("party_kind"),
 			sql<null>`null`.as("state"),

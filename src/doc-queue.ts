@@ -31,7 +31,11 @@ import {
 	readDocClaimPreferences,
 } from "./doc-preferences.ts";
 import { catchUpContext, comparisonContext } from "./doc-reads.ts";
-import { type DocClaimState, validateDocAnswer } from "./doc-tools.ts";
+import {
+	type DocClaimState,
+	DocVisualRefusal,
+	validateDocAnswer,
+} from "./doc-tools.ts";
 import type { DB } from "./next-database.d.ts";
 
 const clearClaim = { claim_id: null, claim_until: null, claim_state: null };
@@ -55,11 +59,13 @@ const judgmentStorage = sql<{ installed: boolean }>`
 	select to_regclass('next.doc_judgment_job') is not null as installed
 `;
 
+type ChatClaimChoice = { choice: DocChoices; run_with: DocChoice };
+
 async function claimDocTurn(
 	tx: Transaction<DB>,
 	eligible: RawBuilder<boolean>,
 	mac: boolean,
-	model?: { choice: DocChoices; run_with: DocChoice },
+	model?: ChatClaimChoice,
 	opinionContext?: JsonObject,
 ) {
 	const claim_id = crypto.randomUUID();
@@ -231,6 +237,7 @@ export async function claimDocWork(
 		choice: DocChoices;
 		catalog: DocCatalog;
 		run_with: DocChoice | null;
+		mail: DocChoice | null;
 	},
 ) {
 	await lockDocQueue(tx, owner);
@@ -394,7 +401,15 @@ export async function claimDocWork(
 			.returning(claimUntilText)
 			.executeTakeFirst();
 		if (!valid || !claimed) continue;
-		return { activity_id, subject, body, claim_id, ...claimed, ...payload };
+		return {
+			activity_id,
+			subject,
+			body,
+			claim_id,
+			...claimed,
+			...payload,
+			...(routing?.mail && { run_with: routing.mail }),
+		};
 	}
 }
 
@@ -748,7 +763,8 @@ export async function finishDocTurn(
 					? sql<JsonObject>`${JSON.stringify(attributed)}::jsonb ||
 					jsonb_build_object('tour_saved_at', clock_timestamp())`
 					: attributed;
-		} catch {
+		} catch (error) {
+			if (error instanceof DocVisualRefusal) throw error;
 			return 422;
 		}
 	}

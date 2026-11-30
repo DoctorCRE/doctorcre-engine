@@ -64,19 +64,24 @@ Vendors opens on a tile for each vendor category.
 - [ ] Filters apply as they change, with no Apply.
 - [ ] When nothing matches, the table shows one line, "No vendors match these filters", and **Clear filters**, which clears the territory, the relationship, Quiet and the search.
 
+[Set relationship for selected vendors](../visuals/flows.md#g122--set-a-reversible-vendor-relationship) reviews and saves each vendor separately. Check outcome retries the same request. **Undo** restores the level, ruling and reason exactly as they were. A later edit to the vendor role or categories, even a category added and then removed, asks the partner to refresh. Use the card to change a copied ruling whose reason was never recorded. A save with no change has no Undo.
+
 ## A vendor's card
 
 - [ ] Clicking a row opens the vendor's card beside the table. The table stays, so the next vendor is one click away. The x closes the card.
 - [ ] The card shows the colored name with its shape, then the firm, the categories and the owner, labelled.
 - [ ] The relationship is a button, such as "Building ▾". It lists the four levels and Not rated, then **Park** and **Avoid**, then **Want to meet**, which turns on and off. Park and Avoid ask for a reason before they save. The reason shows beside the button from then on.
+
 - [ ] **Edit** and **Link to someone** work as before.
 - [ ] Then the next step, Contacts & offices, Conversations, Relationships, Partnership (deals worked and referred, offers, seeking) and Where.
+- [ ] The step editor offers Every week, Every 2 weeks, Every month, Every quarter and Every year for an ordinary dated step. The exact step read returns the saved cadence, due date and change ID. Completion keeps the wording, owner and record on the next occurrence and records its date in Activity.
 - [ ] Open a named loan program for approved terms, sources, and distinct deals chosen and closed. A program without research says “No sourced terms yet.” **Propose term edit** opens [Knowledge](knowledge.md).
 - [ ] **Relationships** starts with four counts: **Sent us**, **We sent them**, **Chosen**, and **Knows**.
 - [ ] Relationships comes from the engine's one read of the vendor's relationships (`GET /api/engine/vendors/{id}/relationships`, [new-database.md](../new-database.md#vendors-redesign-reads)).
-- [ ] The vendor is the top box. Named groups hang under it: **Relationship partner** (Joe or Dell), **Sent us**, **We sent them**, **On deals, source not recorded** as a dashed line, **Knows** with a diamond, and **Can introduce us to** with a dashed ring.
+- [ ] The vendor is the top box. Named groups hang under it: **Relationship partner** (Joe or Dell), **Sent us**, **We sent them**, **Client brought in**, **On deals, source not recorded** as a dashed line, **Knows** with a diamond, and **Can introduce us to** with a dashed ring.
 - [ ] **Sent us** shows each client the vendor referred. Green with a check names the deal the referral became, such as "Voss Dental, first office · Deal closed". Gray with an open ring says "No deal yet".
 - [ ] **We sent them** shows each client a partner introduced to this vendor. Green with a check is **Chosen** on that deal. Gray with an open ring is **Introduced**.
+- [ ] **Client brought in** names the client who introduced the vendor and links to the recorded deal. Use the same **Chosen** and **Introduced** marks. The **Chosen** count above the diagram counts team introductions.
 - [ ] **On deals, source not recorded** shows deals the vendor worked where nobody wrote down who brought them. Those hang from a dashed line.
 - [ ] **Knows** shows people and companies the vendor knows, each with a diamond. **Can introduce us to** shows an offer that has not happened yet, each with a dashed ring.
 - [ ] Names on diagrams stay plain. The green is on the box and its check.
@@ -89,6 +94,8 @@ Vendors opens on a tile for each vendor category.
 - [ ] A section with nothing to show is not drawn. A vendor with no deal history and no note has no Partnership block. A deal count of zero is hidden, because the engine sends zero when no deal history is recorded.
 
 Mail capture can save an unconfirmed introduction with source **Found in email**. The Relationships lists and counts include only confirmed introductions.
+
+For a partner ask's exact note on the Relationships page, call `GET /api/engine/relationships?contract=relationship-network.v1&activity=<uuid>`. The response includes `focused_activity` with `id`, `party_id`, `kind`, `summary`, `occurred_at`, and `author_name`, or `null` when the note is unavailable. Send one focus parameter, `activity` for a note or `step` for a next step.
 
 The proposed [client introduction branch](../visuals/flows.md#v-02--show-who-brought-the-vendor) names a recorded client who brought the vendor to the deal. It uses the same chosen and introduced marks as the other branches.
 

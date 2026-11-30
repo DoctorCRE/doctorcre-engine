@@ -3,9 +3,16 @@ import { type RawBuilder, sql, type Transaction } from "kysely";
 import { Refusal, unregisteredFields } from "../answer.ts";
 import { isInstant } from "../calendar-date.ts";
 import type { JsonObject, JsonValue } from "../database.d.ts";
+import {
+	type AskTarget,
+	askRecord,
+	isAskTarget,
+	requireAskTarget,
+	savePartnerAsk,
+} from "../home-inbox-reviews-updates.ts";
 import type { DB } from "../next-database.d.ts";
 import { answerNextSave, type NextSaveEnv } from "../next-door.ts";
-import { ACTING_USER } from "../next-save.ts";
+import { ACTING_USER, type Stamp } from "../next-save.ts";
 import { SaveRefusal } from "../save.ts";
 import { isArguments } from "../save-door.ts";
 import { isUuid } from "../uuid.ts";
@@ -25,7 +32,15 @@ type Email = {
 	subject: string;
 	body: string;
 };
-type CapturedEmail = Email & { split?: { authored: string; history: string } };
+type SentCapture = {
+	sent_item_id: string;
+	binding_id: string | null;
+	sent_at: string | null;
+};
+type CapturedEmail = Email & {
+	split?: { authored: string; history: string };
+	sent_capture?: SentCapture;
+};
 type ActivityFields = {
 	kind: string;
 	happened_at: string | RawBuilder<string>;
@@ -39,6 +54,8 @@ type NewActivity = Omit<ActivityFields, "happened_at"> & {
 	about: About[];
 	email: CapturedEmail | null;
 	calendar_review_key?: string;
+	target?: AskTarget;
+	addressed_partner_id?: string;
 };
 
 const optional = <T>(value: JsonValue, is: (value: unknown) => value is T) =>
@@ -46,6 +63,11 @@ const optional = <T>(value: JsonValue, is: (value: unknown) => value is T) =>
 const isText = (value: unknown): value is string => typeof value === "string";
 const isBoolean = (value: unknown): value is boolean =>
 	typeof value === "boolean";
+// PostgreSQL rejects year zero and offsets larger than 15:59.
+const isActivityInstant = (value: unknown): value is string =>
+	isInstant(value) &&
+	!value.startsWith("0000-") &&
+	/(?:Z|[+-](?:0\d|1[0-5]):[0-5]\d)$/.test(value);
 // A field only another kind takes is refused, not dropped.
 const unused = (value: JsonValue) => (value === null ? null : undefined);
 const address = (value: string) => value.trim().toLowerCase();
@@ -132,11 +154,40 @@ function parseEmail(value: JsonObject): Email | undefined {
 		: undefined;
 }
 
-export function parseCapturedEmail(value: unknown): CapturedEmail | undefined {
+const isSentId = (value: unknown): value is string =>
+	isText(value) &&
+	value !== "" &&
+	value === value.trim() &&
+	!value.includes("\0");
+
+function parseSentCapture(value: unknown): SentCapture | undefined {
 	if (!isArguments(value)) return undefined;
-	const { authored, history, ...fields } = value;
-	const email = parseEmail(fields);
-	if (!email || (authored === undefined && history === undefined)) return email;
+	const { sent_item_id, binding_id, sent_at, ...rest } = value;
+	if (
+		!Object.keys(rest).length &&
+		isSentId(sent_item_id) &&
+		(binding_id === null || isSentId(binding_id)) &&
+		(sent_at === null || isActivityInstant(sent_at))
+	) {
+		return { sent_item_id, binding_id, sent_at };
+	}
+}
+
+export function parseCapturedEmail(
+	value: unknown,
+	allowSentCapture = false,
+): CapturedEmail | undefined {
+	if (!isArguments(value)) return undefined;
+	const { authored, history, sent_capture, ...fields } = value;
+	const email: CapturedEmail | undefined = parseEmail(fields);
+	if (!email) return undefined;
+	if (sent_capture !== undefined) {
+		if (!allowSentCapture) return undefined;
+		const capture = parseSentCapture(sent_capture);
+		if (!capture) return undefined;
+		email.sent_capture = capture;
+	}
+	if (authored === undefined && history === undefined) return email;
 	if (
 		isText(authored) &&
 		isText(history) &&
@@ -147,10 +198,36 @@ export function parseCapturedEmail(value: unknown): CapturedEmail | undefined {
 	}
 }
 
-function parseActivity(args: JsonObject): NewActivity | Refusal {
+function parseActivity(args: JsonObject, stamp: Stamp): NewActivity | Refusal {
 	const { idempotency_key, kind, happened_at, about = [], email = null } = args;
 	const { summary = null, from_party_id = null, reached = null } = args;
-	const { calendar_review_key } = args;
+	const { calendar_review_key, target, addressed_partner_id } = args;
+	const aboutRecord = kind === "email" ? parseAbout(about) : filed(about);
+	if (addressed_partner_id !== undefined && !stamp.user)
+		return new Refusal(403, "AUTHORIZATION_REFUSED");
+	if (target !== undefined || addressed_partner_id !== undefined) {
+		if (kind !== "note" || !isAskTarget(target))
+			return new Refusal(400, "invalid_field_value", { fields: ["target"] });
+		if (addressed_partner_id !== undefined && !isUuid(addressed_partner_id))
+			return new Refusal(400, "invalid_field_value", {
+				fields: ["addressed_partner_id"],
+			});
+		const record = askRecord(target);
+		const [link, extra] = aboutRecord ?? [];
+		const linkId =
+			link &&
+			("deal_id" in record
+				? "deal_id" in link && link.deal_id
+				: "party_id" in link && link.party_id);
+		if (
+			args.about !== undefined &&
+			(!linkId || extra || linkId.toLowerCase() !== target.id.toLowerCase())
+		)
+			return new Refusal(400, "invalid_field_value", { fields: ["about"] });
+	}
+
+	const allowSentCapture =
+		stamp.job === "mail_capture" && stamp.for_user !== undefined;
 	return settled(
 		{
 			idempotency_key,
@@ -158,13 +235,18 @@ function parseActivity(args: JsonObject): NewActivity | Refusal {
 			...((kind === "email" ||
 				calendar_review_key !== undefined ||
 				happened_at !== undefined) && {
-				happened_at: isInstant(happened_at) ? happened_at : undefined,
+				happened_at: isActivityInstant(happened_at) ? happened_at : undefined,
 			}),
-			about: kind === "email" ? parseAbout(about) : filed(about),
+			about: isAskTarget(target) ? [askRecord(target)] : aboutRecord,
+			...(isAskTarget(target) && { target }),
+			...(isUuid(addressed_partner_id) && { addressed_partner_id }),
 			summary: optional(summary, isText),
 			from_party_id: optional(from_party_id, isUuid),
 			reached: kind === "call" ? optional(reached, isBoolean) : unused(reached),
-			email: kind === "email" ? parseCapturedEmail(email) : unused(email),
+			email:
+				kind === "email"
+					? parseCapturedEmail(email, allowSentCapture)
+					: unused(email),
 			// Leave preexisting requests unchanged for receipt hashing.
 			...("calendar_review_key" in args && {
 				calendar_review_key:
@@ -308,6 +390,15 @@ export async function recordEmailCapture(
 	return mailboxAdded;
 }
 
+class UnfiledEmail extends SaveRefusal {
+	readonly unmatched: string[];
+
+	constructor(unmatched: string[]) {
+		super(new Refusal(422, "about_nothing"));
+		this.unmatched = unmatched;
+	}
+}
+
 export async function recordEmail(
 	tx: Transaction<DB>,
 	activity: ActivityFields,
@@ -328,6 +419,9 @@ export async function recordEmail(
 		.select(["address", "party_id", "app_user.id as user_id"])
 		.where("address", "in", addresses)
 		.execute();
+	const unmatched = addresses.filter(
+		(given) => !owners.some((owner) => owner.address === given),
+	);
 	const about: About[] = [
 		...owners.flatMap(({ party_id, user_id }) =>
 			user_id ? [] : [{ party_id }],
@@ -353,8 +447,7 @@ export async function recordEmail(
 		autoFile && stored
 			? await eligibleMailLinks(tx, stored.activity_id, about)
 			: about;
-	if (!stored && !links.length)
-		throw new SaveRefusal(new Refusal(422, "about_nothing"));
+	if (!stored && !links.length) throw new UnfiledEmail(unmatched);
 	const [from, another] = owners.filter((owner) => owner.address === sender);
 	const from_party_id =
 		activity.from_party_id ?? (another ? null : (from?.party_id ?? null));
@@ -366,6 +459,7 @@ export async function recordEmail(
 		split: email.split,
 		created: !stored,
 	});
+	if (email.sent_capture) await recordSentCapture(tx, email, activity_id);
 	const filedAbout = await linkActivity(tx, activity_id, links);
 	if (autoFile && mailboxAdded) {
 		const {
@@ -400,10 +494,45 @@ export async function recordEmail(
 		activity_id,
 		existing: stored !== undefined,
 		about: filedAbout,
-		unmatched: addresses.filter(
-			(given) => !owners.some((owner) => owner.address === given),
-		),
+		unmatched,
 	};
+}
+
+async function recordSentCapture(
+	tx: Transaction<DB>,
+	{ sent_capture, recipients }: CapturedEmail,
+	activity_id: string | null,
+) {
+	if (!sent_capture || sent_capture.binding_id === null) return false;
+	const { sent_item_id, binding_id, sent_at } = sent_capture;
+	if (activity_id === null) {
+		await sql`select next.lock_reply_sent_mailbox(${ACTING_USER})`.execute(tx);
+		const to = recipients
+			.filter(({ kind }) => kind === "to")
+			.map(({ address }) => address);
+		const release = await tx
+			.selectFrom("reply_draft_release")
+			.select("draft_id")
+			.where("mailbox_user_id", "=", ACTING_USER)
+			.where((eb) =>
+				eb.or([
+					eb("binding_id", "=", binding_id),
+					eb.and([
+						eb("binding_id", "is", null),
+						eb("outcome", "=", "pending"),
+						eb("dispatched_at", "is not", null),
+						sql<boolean>`lower(manifest ->> 'to') = any(${to}::text[])`,
+					]),
+				]),
+			)
+			.limit(1)
+			.executeTakeFirst();
+		if (!release) return false;
+	}
+	await sql`select next.record_reply_sent_capture(
+		${ACTING_USER}, ${sent_item_id}, ${binding_id}, ${sent_at}, ${activity_id}
+	)`.execute(tx);
+	return true;
 }
 
 export async function recordActivity(
@@ -413,12 +542,16 @@ export async function recordActivity(
 		about,
 		email,
 		calendar_review_key,
+		target,
+		addressed_partner_id,
 		happened_at,
 		...fields
 	}: NewActivity,
 	autoFile = false,
 	queueFiling = false,
 ) {
+	if (addressed_partner_id) await requireAskRecipient(tx, addressed_partner_id);
+	if (target) await requireAskTarget(tx, target);
 	await requireRecords(tx, about);
 	const activity = {
 		...fields,
@@ -430,12 +563,40 @@ export async function recordActivity(
 		calendar_review_key === undefined
 			? { activity_id: await insertActivity(tx, activity), existing: false }
 			: await insertMeeting(tx, activity, calendar_review_key);
+	const links = await linkActivity(tx, activity_id, existing ? [] : about);
+	const partner_ask_id =
+		target && addressed_partner_id
+			? await savePartnerAsk(tx, target, addressed_partner_id, {
+					kind: "note",
+					activity_id,
+				})
+			: undefined;
 	return {
 		activity_id,
 		existing,
-		about: await linkActivity(tx, activity_id, existing ? [] : about),
+		about: links,
 		unmatched: [],
+		...(partner_ask_id && { partner_ask_id }),
 	};
+}
+
+async function requireAskRecipient(tx: Transaction<DB>, recipient: string) {
+	const {
+		rows: [partners],
+	} = await sql<{ actor_id: string | null; recipient_ok: boolean }>`
+		select knowledge_partner() as actor_id, exists (
+			select from app_user where id = ${recipient} and is_account_partner
+				and id <> ${ACTING_USER}
+		) as recipient_ok
+	`.execute(tx);
+	if (!partners?.actor_id)
+		throw new SaveRefusal(new Refusal(403, "AUTHORIZATION_REFUSED"));
+	if (!partners.recipient_ok)
+		throw new SaveRefusal(
+			new Refusal(400, "invalid_field_value", {
+				fields: ["addressed_partner_id"],
+			}),
+		);
 }
 
 async function addLinks(
@@ -466,14 +627,31 @@ export const activityDoor = new Hono<
 		answerNextSave(
 			c,
 			"record-activity",
-			parseActivity,
-			(tx, activity) =>
-				recordActivity(
-					tx,
-					activity,
-					c.get("stamp").job === "mail_capture",
-					c.env.EMAIL_FILING_JUDGMENT === "true",
-				),
+			(body) => parseActivity(body, c.get("stamp")),
+			async (tx, activity) => {
+				try {
+					return await recordActivity(
+						tx,
+						activity,
+						c.get("stamp").job === "mail_capture",
+						c.env.EMAIL_FILING_JUDGMENT === "true",
+					);
+				} catch (error) {
+					const { email } = activity;
+					if (
+						!(error instanceof UnfiledEmail) ||
+						!email ||
+						!(await recordSentCapture(tx, email, null))
+					)
+						throw error;
+					return {
+						activity_id: null,
+						existing: false,
+						about: [],
+						unmatched: error.unmatched,
+					};
+				}
+			},
 			201,
 		),
 	)

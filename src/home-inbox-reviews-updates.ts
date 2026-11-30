@@ -1,4 +1,5 @@
-import { sql, type Transaction } from "kysely";
+import { type RawBuilder, sql, type Transaction } from "kysely";
+import { Refusal } from "./answer.ts";
 import { isOpenBoardDeal, selectNextDeals } from "./deals/next-board.ts";
 import {
 	dealStepUrl,
@@ -11,6 +12,9 @@ import {
 } from "./home-steps.ts";
 import { homeTitle } from "./home-title.ts";
 import type { DB } from "./next-database.d.ts";
+import { ACTING_USER } from "./next-save.ts";
+import { type Fitted, fitting, isUuid } from "./request-shape.ts";
+import { SaveRefusal } from "./save.ts";
 
 type DealNotice = {
 	id: string;
@@ -175,7 +179,24 @@ type HomeUpdate = DealNotice & {
 	snoozed_until: string | null;
 	waiting_reason: string | null;
 	read_at: string | null;
+	page_time: string;
 };
+
+type UpdateKind = HomeUpdate["kind"];
+export type UpdatePosition = { time: string; id: string };
+type UpdatePage = { before?: UpdatePosition | undefined; unreadOnly?: boolean };
+
+function afterUpdatePosition(alias: "u" | "a", before?: UpdatePosition) {
+	if (!before) return sql``;
+	const time = sql.ref(`${alias}.created_at`);
+	const id = sql.ref(`${alias}.id`);
+	return sql`and (${time} < ${before.time}::timestamptz
+		or (${time} = ${before.time}::timestamptz and ${id} > ${before.id}::uuid))`;
+}
+
+function updatePageTime(alias: "u" | "a") {
+	return sql`to_char(${sql.ref(`${alias}.created_at`)} at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"')`;
+}
 
 const viewFilters = {
 	inbox: sql`and u.read_at is null`,
@@ -203,6 +224,19 @@ export function homeUpdateAvailable(db: Transaction<DB>) {
 					and changed_by_job = 'nightly_checklist')
 			)
 		))`;
+}
+
+export function homeUpdateScope(
+	db: Transaction<DB>,
+	user: RawBuilder<string>,
+	kind?: UpdateKind,
+) {
+	return sql`u.user_id = ${user}
+		and ${homeUpdateAvailable(db)}
+		and not exists (select from home_mark m
+			where (m.user_id, m.item_kind, m.item_id) = (u.user_id, 'home_update', u.id)
+				and m.disposition = 'dropped')
+		${kind ? sql`and u.kind = ${kind}` : sql``}`;
 }
 
 function updateText(update: HomeUpdate) {
@@ -233,6 +267,7 @@ export async function readHomeUpdates(
 	limit: number | null,
 	view: keyof typeof viewFilters,
 	today = homeDay,
+	page: UpdatePage & { kind?: UpdateKind | undefined } = {},
 ) {
 	const { rows } = await sql<HomeUpdate>`
 		select u.id, u.deal_id, d.name as deal_name, u.kind, u.what as title, u.due_on,
@@ -243,7 +278,7 @@ export async function readHomeUpdates(
 			coalesce(update_change.id, 0)::text as source_version,
 			coalesce(mark_change.id, 0)::text as mark_version,
 			case when m.snoozed_until > now() then m.snoozed_until end as snoozed_until,
-			m.waiting_reason, u.read_at
+			m.waiting_reason, u.read_at, ${updatePageTime("u")} as page_time
 		from next_partner.home_update u
 		join deal d on d.id = u.deal_id
 		left join next_partner.next_step item on item.deal_id = u.deal_id
@@ -272,10 +307,10 @@ export async function readHomeUpdates(
 			where table_name = 'home_mark'
 				and record = jsonb_build_object('user_id', u.user_id, 'item_kind', 'home_update', 'item_id', u.id)
 		) mark_change
-		where u.user_id = ${userId}::uuid
-			and ${homeUpdateAvailable(db)}
-			and m.disposition is distinct from 'dropped'
+		where ${homeUpdateScope(db, sql`${userId}::uuid`, page.kind)}
 			${viewFilters[view]}
+			${page.unreadOnly ? sql`and u.read_at is null` : sql``}
+			${afterUpdatePosition("u", page.before)}
 		order by u.created_at desc, u.id
 		limit ${limit}
 	`.execute(db);
@@ -310,7 +345,286 @@ export async function readHomeUpdates(
 			...(view === "updates" && {
 				unseen: !update.read_at,
 				read_at: update.read_at && new Date(update.read_at).toISOString(),
+				page_time: update.page_time,
 			}),
 		};
 	});
+}
+
+type AskKind = "deal" | "lead" | "vendor";
+const askTargetFields = {
+	kind: (value: unknown): value is AskKind =>
+		value === "deal" || value === "lead" || value === "vendor",
+	id: isUuid,
+};
+export const isAskTarget = fitting(askTargetFields);
+export type AskTarget = Fitted<typeof askTargetFields>;
+type AskSource =
+	| { kind: "note"; activity_id: string }
+	| { kind: "assignment"; next_step_id: string; change_id: number };
+export type AskResolution =
+	| { kind: "reply"; activity_id: string }
+	| { kind: "step"; next_step_id: string; change_id: number };
+
+export function askRecord(target: AskTarget) {
+	return target.kind === "deal"
+		? { deal_id: target.id }
+		: { party_id: target.id };
+}
+
+export async function requireAskTarget(tx: Transaction<DB>, target: AskTarget) {
+	const record =
+		target.kind === "deal"
+			? await tx
+					.selectFrom("deal")
+					.select("id")
+					.where("id", "=", target.id)
+					.forKeyShare()
+					.executeTakeFirst()
+			: await tx
+					.selectFrom("party_role")
+					.select("party_id")
+					.where("party_id", "=", target.id)
+					.where("role", "=", target.kind)
+					.forKeyShare()
+					.executeTakeFirst();
+	if (!record) throw new SaveRefusal(new Refusal(404, "not_found"));
+}
+
+export async function savePartnerAsk(
+	tx: Transaction<DB>,
+	target: AskTarget,
+	recipient: string,
+	source: AskSource,
+) {
+	const id = crypto.randomUUID();
+	await sql`
+		insert into partner_ask (id, author_id, recipient_id, target_kind, deal_id, party_id,
+			note_id, step_id, assignment_change_id)
+		values (${id}, ${ACTING_USER}, ${recipient}, ${target.kind},
+			${target.kind === "deal" ? target.id : null}, ${target.kind === "deal" ? null : target.id},
+			${source.kind === "note" ? source.activity_id : null},
+			${source.kind === "assignment" ? source.next_step_id : null},
+			${source.kind === "assignment" ? source.change_id : null})
+	`.execute(tx);
+	return id;
+}
+
+type PartnerAskRow = {
+	id: string;
+	author_id: string;
+	recipient_id: string;
+	target_kind: AskKind;
+	target_id: string;
+	deal_id: string | null;
+	party_id: string | null;
+	note_id: string | null;
+	step_id: string | null;
+	assignment_change_id: string | null;
+	first_read_at: string | null;
+	resolved_at: string | null;
+	reply_id: string | null;
+	result_step_id: string | null;
+	result_step_change_id: string | null;
+	created_at: string;
+	page_time: string;
+	record_name: string;
+	title: string;
+};
+
+const availableAsk = sql`not exists (
+	select from home_mark m where m.user_id = a.recipient_id and m.item_id = a.step_id
+		and m.item_kind in ('next_step', 'call_follow_up') and m.disposition = 'dropped'
+)`;
+
+function askScope(user: RawBuilder<string>) {
+	return sql`a.recipient_id = ${user} and ${availableAsk}`;
+}
+
+export async function unreadAskCount(db: Transaction<DB>, userId: string) {
+	const count = await sql<{ count: number }>`
+		select count(*)::int as count from partner_ask a
+		where ${askScope(sql`${userId}::uuid`)} and a.first_read_at is null
+	`.execute(db);
+	return count.rows[0]?.count ?? 0;
+}
+
+export async function markPartnerAsksRead(tx: Transaction<DB>) {
+	const result = await sql`
+		update partner_ask a set first_read_at = now()
+		where ${askScope(ACTING_USER)} and a.first_read_at is null and a.created_at <= now()
+	`.execute(tx);
+	return Number(result.numAffectedRows ?? 0);
+}
+
+function askDestination(target: AskTarget, result: AskSource | AskResolution) {
+	const url =
+		target.kind === "deal"
+			? `/deals?deal=${target.id}`
+			: target.kind === "lead"
+				? `/leads?lead=${target.id}`
+				: `/relationships?node=party:${target.id}`;
+	return "activity_id" in result
+		? {
+				target,
+				activity_id: result.activity_id,
+				open_url: `${url}&activity=${result.activity_id}`,
+			}
+		: {
+				target,
+				next_step_id: result.next_step_id,
+				open_url:
+					target.kind === "deal"
+						? dealStepUrl(target.id, result.next_step_id)
+						: `${url}&step=${result.next_step_id}`,
+			};
+}
+
+function askCard(row: PartnerAskRow) {
+	const target = { kind: row.target_kind, id: row.target_id };
+	const source: AskSource | null = row.note_id
+		? { kind: "note", activity_id: row.note_id }
+		: row.step_id && row.assignment_change_id
+			? {
+					kind: "assignment",
+					next_step_id: row.step_id,
+					change_id: Number(row.assignment_change_id),
+				}
+			: null;
+	if (!source) throw new Error("Partner ask has no source");
+	const resolution: AskResolution | null = row.reply_id
+		? { kind: "reply", activity_id: row.reply_id }
+		: row.result_step_id
+			? {
+					kind: "step",
+					next_step_id: row.result_step_id,
+					change_id: Number(row.result_step_change_id),
+				}
+			: null;
+	const destination = askDestination(target, resolution ?? source);
+	const first_read_at =
+		row.first_read_at && new Date(row.first_read_at).toISOString();
+	const isDone =
+		resolution !== null ||
+		(source.kind === "assignment" && first_read_at !== null);
+	const disposition = isDone ? "done" : "inbox";
+	return {
+		item_id: `partner_ask:${row.id}`,
+		source_type: "notification",
+		kind: "partner_ask",
+		source_id: row.id,
+		source_version: "0",
+		source_state: isDone ? "done" : "needs_attention",
+		base_version: `0:0:${disposition}`,
+		title: row.title,
+		context_label: row.record_name,
+		activity_at: new Date(row.created_at).toISOString(),
+		completed_at: row.resolved_at && new Date(row.resolved_at).toISOString(),
+		open_url: destination.open_url,
+		disposition: "inbox",
+		section: disposition,
+		tile: "inbox" as const,
+		kind_label: "Update",
+		unseen: first_read_at === null,
+		due_on: null,
+		hold_until: null,
+		snoozed_until: null,
+		action_id: null,
+		action_version: null,
+		deal_id: row.deal_id,
+		party_id: row.party_id,
+		merged_source_ids: [row.id],
+		waiting_version: 0,
+		waiting_on: null,
+		partner_ask: {
+			id: row.id,
+			author_id: row.author_id,
+			recipient_id: row.recipient_id,
+			target,
+			source,
+			first_read_at,
+			resolution,
+			destination,
+		},
+	};
+}
+
+export async function readPartnerAsks(
+	db: Transaction<DB>,
+	userId: string,
+	{
+		home,
+		id,
+		limit,
+		page,
+	}: { home?: boolean; id?: string; limit?: number | null; page?: UpdatePage },
+) {
+	const { rows } = await sql<PartnerAskRow>`
+		select a.*, ${updatePageTime("a")} as page_time, coalesce(a.deal_id, a.party_id) as target_id,
+			coalesce(d.name, p.name) as record_name,
+			coalesce(nullif(btrim(n.summary), ''), s.what, 'Partner ask') as title
+		from partner_ask a
+		left join activity n on n.id = a.note_id
+		left join next_step s on s.id = a.step_id
+		left join deal d on d.id = a.deal_id
+		left join party p on p.id = a.party_id
+		where ${askScope(sql`${userId}::uuid`)}
+			${id ? sql`and a.id = ${id}` : sql``}
+			${home ? sql`and a.resolved_at is null and (a.note_id is not null or a.first_read_at is null)` : sql``}
+			${page?.unreadOnly ? sql`and a.first_read_at is null` : sql``}
+			${afterUpdatePosition("a", page?.before)}
+		order by a.created_at desc, a.id
+		limit ${limit ?? null}
+	`.execute(db);
+	return rows.map((row) => ({
+		...askCard(row),
+		...(page && { page_time: row.page_time }),
+	}));
+}
+
+export async function lockPartnerAsk(tx: Transaction<DB>, id: string) {
+	const {
+		rows: [ask],
+	} = await sql<
+		Pick<PartnerAskRow, "target_kind" | "target_id" | "note_id" | "resolved_at">
+	>`
+		select a.target_kind, coalesce(a.deal_id, a.party_id) as target_id, a.note_id, a.resolved_at
+		from partner_ask a
+		where a.id = ${id} and ${askScope(ACTING_USER)}
+		for no key update of a
+	`.execute(tx);
+	if (!ask) throw new SaveRefusal(new Refusal(404, "not_found"));
+	return ask;
+}
+
+export async function writeAskReadTime(
+	tx: Transaction<DB>,
+	id: string,
+	result?: { resolution: AskResolution; target: AskTarget },
+) {
+	const resolution = result?.resolution;
+	const {
+		rows: [saved],
+	} = await sql<{ first_read_at: string }>`
+		update partner_ask set first_read_at = coalesce(first_read_at, now())
+			${
+				resolution
+					? sql`, resolved_at = now(),
+				reply_id = ${resolution.kind === "reply" ? resolution.activity_id : null},
+				result_step_id = ${resolution.kind === "step" ? resolution.next_step_id : null},
+				result_step_change_id = ${resolution.kind === "step" ? resolution.change_id : null}`
+					: sql``
+			}
+		where id = ${id}
+		returning first_read_at
+	`.execute(tx);
+	if (!saved) throw new Error("Partner ask disappeared during save");
+	return {
+		notice_id: id,
+		first_read_at: new Date(saved.first_read_at).toISOString(),
+		...(result && {
+			resolution: result.resolution,
+			destination: askDestination(result.target, result.resolution),
+		}),
+	};
 }

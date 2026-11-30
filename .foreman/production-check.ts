@@ -28,7 +28,7 @@ function array(value: unknown): unknown[] {
 }
 
 function readComparison(value: unknown) {
-	const { status, ahead_by, commits } = object(value);
+	const { status, ahead_by, commits, files } = object(value);
 	assert(
 		status === "ahead" ||
 			status === "identical" ||
@@ -36,7 +36,7 @@ function readComparison(value: unknown) {
 			status === "diverged",
 		"Invalid GitHub comparison status",
 	);
-	return { status, ahead_by, commits };
+	return { status, ahead_by, commits, files };
 }
 
 function readMigrations(text: string) {
@@ -119,6 +119,27 @@ async function hasMigration(get: Get, target: string) {
 			"Could not verify the commit range since the last successful deploy",
 		);
 
+	const files = range.files;
+	// The compare file list only shows the net change across the range.
+	if (
+		commits.length === 1 &&
+		Array.isArray(files) &&
+		files.length < 300 &&
+		files.every(
+			(file) =>
+				typeof file === "object" &&
+				file !== null &&
+				"filename" in file &&
+				typeof file.filename === "string" &&
+				file.filename !== "wrangler.jsonc" &&
+				!(
+					"previous_filename" in file &&
+					file.previous_filename === "wrangler.jsonc"
+				),
+		)
+	)
+		return false;
+
 	const migrations = async (commit: string) => {
 		const response = await get(
 			`contents/wrangler.jsonc?ref=${commit}`,
@@ -137,14 +158,19 @@ async function check(commit: string, waitSeconds: number) {
 	const deadline = performance.now() + waitSeconds * 1_000;
 	let requestDeadline = deadline;
 	const compared = new Map<string, boolean>();
+	const token = (process.env.GH_TOKEN || process.env.GITHUB_TOKEN || "").trim();
 	const get: Get = async (path, accept) => {
 		const budget =
 			waitSeconds === 0
 				? 5_000
 				: Math.ceil(Math.min(5_000, requestDeadline - performance.now()));
 		if (budget < 1) throw new Error("Deploy confirmation timed out");
+		const headers: Record<string, string> = {
+			Accept: accept ?? "application/vnd.github+json",
+		};
+		if (token) headers.Authorization = `Bearer ${token}`;
 		const response = await fetch(`${api}/${path}`, {
-			headers: { Accept: accept ?? "application/vnd.github+json" },
+			headers,
 			signal: AbortSignal.timeout(budget),
 		});
 		if (!response.ok)

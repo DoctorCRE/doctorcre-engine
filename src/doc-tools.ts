@@ -67,6 +67,177 @@ const documentSkill = z.union([
 		skill: z.literal("lead_outreach"),
 	}),
 ]);
+const visualCitation = z.strictObject({
+	label: z.string(),
+	href: z.string().regex(/^\/(?!\/)[^\\\s]*$/),
+});
+const visualSource = z.union([source, visualCitation]);
+const visualTitle = z.string().min(1).max(80);
+const chartUnit = z.enum(["usd", "sqft", "percent", "days"]).nullable();
+const month = /^\d{4}-(?:0[1-9]|1[0-2])$/;
+const day = z.iso.date();
+const diagramText = /(?:[^"()[\]{}|;#<>`@~\p{Cc}]+|"[^"#<>`\p{Cc}]+")/u.source;
+const flowKeyword =
+	/(?:class|classDef|click|default|end|flowchart|graph|href|interpolate|linkStyle|style|subgraph|swimlane-beta|_blank|_parent|_self|_top)\b/
+		.source;
+// Sequence and state lexers fold case, while flowchart keywords preserve it.
+const reservedId =
+	/(?:accDescr|accTitle|call|direction|(?i:activate|actor|alt|and|as|autonumber|box|break|create|critical|deactivate|destroy|details|else|link|links|loop|note|off|opt|option|over|par|par_over|participant|properties|rect|scale|sequenceDiagram|state|stateDiagram|stateDiagram-v2|title|width))(?![\w-])/
+		.source;
+const link = /(?:-->|---(?![ox])|-\.->|==>)/.source;
+// Mermaid tokenizes a leading number before looking for a node name or keyword.
+const nodeId = `(?![0-9]*(?:${flowKeyword}|${reservedId}))[a-zA-Z0-9_]+(?:-[a-zA-Z0-9_]+)*`;
+const square = `${/\[(?![/\\])/.source}${diagramText}\\]`;
+const nodeShapes = [
+	[/\((?!-)/.source, /\)/.source],
+	[/\{/.source, /\}/.source],
+	[/\(\((?!-)/.source, /\)\)/.source],
+	[/\(\(\(/.source, /\)\)\)/.source],
+	[/\(-/.source, /-\)/.source],
+	[/\{\{/.source, /\}\}/.source],
+	[/\(\[/.source, /\]\)/.source],
+	[/\[\[/.source, /\]\]/.source],
+	[/\[\(/.source, /\)\]/.source],
+	[/\[\//.source, /\/\]/.source],
+	[/\[\//.source, /\\\]/.source],
+	[/\[\\/.source, /\/\]/.source],
+	[/\[\\/.source, /\\\]/.source],
+]
+	.map(([open, close]) => `${open}${diagramText}${close}`)
+	.join("|");
+// A bare x or o touching the next link becomes part of that link.
+const node = `(?![xo]${link})${nodeId}(?:${square}|${nodeShapes})?`;
+const edge = `${link}(?:[ \\t]*\\|${diagramText}\\|)?`;
+const flowStatement = new RegExp(
+	`^${node}(?:[ \\t]*${edge}[ \\t]*${node})*$`,
+	"u",
+);
+const subgraph = new RegExp(
+	`^subgraph[ \\t]+${nodeId}(?:[ \\t]*${square})?$`,
+	"u",
+);
+
+function validFlowchart(lines: string[]) {
+	const groups: number[] = [];
+	let statements = 0;
+	for (const line of lines) {
+		const trimmed = line.trim();
+		const statement = trimmed.endsWith(";")
+			? trimmed.slice(0, -1).trimEnd()
+			: trimmed;
+		if (groups.length && /^direction[ \t]+(?:TD|TB|BT|LR|RL)$/.test(statement))
+			continue;
+		if (/direction\s+(?:TD|TB|BT|LR|RL)/.test(statement)) return false;
+		if (subgraph.test(statement)) groups.push(statements);
+		else if (statement === "end") {
+			const openedAt = groups.pop();
+			if (openedAt === undefined || openedAt === statements) return false;
+		} else if (flowStatement.test(statement)) statements++;
+		else return false;
+	}
+	return statements > 0 && groups.length === 0;
+}
+
+const timelineKeyword =
+	/^(?:timeline|title|section|accTitle|accDescr|end|subgraph|direction|click|call|href|style|linkStyle|classDef|class|interpolate|flowchart|graph)\b/i;
+const timelineText =
+	/^(?!%)(?=.*[\p{L}\p{N}])[\p{L}\p{M}\p{N} .,!?'"’“”&+/$%_()–—-]+$/u;
+
+function validTimelineLabel(label: string) {
+	return timelineText.test(label) && !timelineKeyword.test(label);
+}
+
+function validTimeline(lines: string[]) {
+	let hasPeriod = false;
+	let hasEvents = false;
+	for (const line of lines) {
+		const statement = line.trim();
+		const heading = /^(title|section)[ \t]+(.+)$/i.exec(statement);
+		if (heading?.[2]) {
+			if (!validTimelineLabel(heading[2])) return false;
+			if (heading[1]?.toLowerCase() === "section") hasPeriod = false;
+			continue;
+		}
+		const [time = "", ...events] = statement.split(":");
+		if (time) {
+			if (!validTimelineLabel(time.trimEnd())) return false;
+			hasPeriod = true;
+		} else if (!hasPeriod || !/^[ \t]/.test(line)) return false;
+		if (
+			!events.length ||
+			!events.every(
+				(event) => /^[ \t]/.test(event) && validTimelineLabel(event.trim()),
+			)
+		)
+			return false;
+		hasEvents = true;
+	}
+	return hasEvents;
+}
+
+function validMermaid(mermaid: string) {
+	if (
+		/[^\S \t\r\n]|\r(?!\n)/u.test(mermaid) ||
+		/\b(?:click|href|style|classDef)\b|%%\{|<|[a-z][\w+.-]*:\/\/|\b(?:blob|data|file|javascript|mailto|sms|tel):/i.test(
+			mermaid,
+		)
+	)
+		return false;
+	const [header, ...body] = mermaid.split(/\r?\n/);
+	// Mermaid strips full-line comments that have text after the marker.
+	const lines = body.filter(
+		(line) => line.trim() && !/^[ \t]*%%.+$/.test(line),
+	);
+	if (lines.some((line) => line.includes("%%"))) return false;
+	if (header === "timeline") return validTimeline(lines);
+	return (
+		(header === "flowchart TD" || header === "flowchart LR") &&
+		validFlowchart(lines)
+	);
+}
+
+const visual = z.discriminatedUnion("kind", [
+	z.strictObject({
+		kind: z.literal("table"),
+		title: visualTitle,
+		columns: z.array(z.string()).min(2).max(6),
+		rows: z
+			.array(
+				z.array(
+					z.strictObject({
+						text: z.string().max(120),
+						source: visualSource.optional(),
+					}),
+				),
+			)
+			.min(1)
+			.max(20),
+	}),
+	z.strictObject({
+		kind: z.literal("chart"),
+		title: visualTitle,
+		chart: z.enum(["bar", "line"]),
+		unit: chartUnit,
+		points: z
+			.array(
+				z.strictObject({
+					label: z.string(),
+					value: z.number(),
+					sources: z.array(visualSource),
+				}),
+			)
+			.min(1)
+			.max(24),
+	}),
+	z.strictObject({
+		kind: z.literal("diagram"),
+		title: visualTitle,
+		mermaid: z.string().max(2000).pipe(z.string().refine(validMermaid)),
+		sources: z.array(visualSource),
+	}),
+]);
+const visualsSchema = z.array(visual).max(3);
+
 const proposal = z.strictObject({
 	kind: z.enum([
 		"note",
@@ -98,6 +269,7 @@ const answer = z.strictObject({
 		)
 		.length(tourStopKind.options.length)
 		.optional(),
+	visuals: z.unknown().optional(),
 });
 
 type DraftSource = Omit<Source, "ref"> & {
@@ -112,10 +284,21 @@ type ClaimSource =
 	| MailSource
 	| FilingSource
 	| KnowledgeEvidence;
+type NumericFact = { value: number; unit: z.infer<typeof chartUnit> };
+const guidanceChartUnits = new Map<string, NumericFact["unit"]>([
+	["usd", "usd"],
+	["square_feet", "sqft"],
+	["practice_locations", null],
+	["people", null],
+	["households", null],
+	["fraction", null],
+	["ratio", null],
+]);
 export type DocClaimState = {
 	reads: number;
 	step?: string;
 	sources: Record<string, ClaimSource>;
+	numeric_facts?: Record<string, NumericFact[]>;
 	returned_record?: true;
 	prompt_released?: boolean;
 	provider?: import("./doc-models.ts").DocProvider;
@@ -180,6 +363,115 @@ function citation(record: ClaimSource) {
 	if (!("city" in record)) return record;
 	const { ref, label, href } = record;
 	return { ref, label, href };
+}
+
+export class DocVisualRefusal extends Error {
+	readonly body;
+
+	constructor(path: string) {
+		super(`Invalid Doc answer at ${path}`);
+		this.body = { status: 422, fields: [path] };
+	}
+}
+
+function validateVisuals(payload: unknown, state: DocClaimState) {
+	const parsed = visualsSchema.safeParse(payload);
+	if (!parsed.success) {
+		const issue = parsed.error.issues[0];
+		const path = issue?.path ?? [];
+		const field = path.length
+			? `.${path.join(".")}`
+			: issue?.code === "too_big"
+				? ".3"
+				: "";
+		throw new DocVisualRefusal(`visuals${field}`);
+	}
+
+	function resolve(value: z.infer<typeof visualSource>, path: string) {
+		if (typeof value === "string") {
+			const record = sourceFor(state, value);
+			const link =
+				record &&
+				visualCitation.safeParse({ label: record.label, href: record.href });
+			if (!link?.success) throw new DocVisualRefusal(path);
+			return { key: value, link: link.data };
+		}
+		const { label, href } = value;
+		const matches = Object.entries(state.sources).filter(
+			([, candidate]) => candidate.label === label && candidate.href === href,
+		);
+		if (matches.length !== 1 || !matches[0]) throw new DocVisualRefusal(path);
+		return { key: matches[0][0], link: value };
+	}
+
+	function resolveSources(
+		sources: z.infer<typeof visualSource>[],
+		path: string,
+	) {
+		const distinct = new Map<string, z.infer<typeof visualCitation>>();
+		for (const [index, source] of sources.entries()) {
+			const { key, link } = resolve(source, `${path}.${index}`);
+			distinct.set(key, link);
+		}
+		return distinct;
+	}
+
+	return parsed.data.map((block, index) => {
+		const path = `visuals.${index}`;
+		switch (block.kind) {
+			case "table":
+				return {
+					...block,
+					rows: block.rows.map((row, rowIndex) => {
+						const rowPath = `${path}.rows.${rowIndex}`;
+						if (row.length !== block.columns.length)
+							throw new DocVisualRefusal(rowPath);
+						return row.map(({ text, source }, cellIndex) => ({
+							text,
+							...(source !== undefined && {
+								source: resolve(source, `${rowPath}.${cellIndex}.source`).link,
+							}),
+						}));
+					}),
+				};
+			case "chart":
+				return {
+					...block,
+					points: block.points.map(({ label, value, sources }, pointIndex) => {
+						const pointPath = `${path}.points.${pointIndex}`;
+						if (
+							block.chart === "line" &&
+							((!month.test(label) && !day.safeParse(label).success) ||
+								(block.points[pointIndex - 1]?.label ?? "") > label)
+						)
+							throw new DocVisualRefusal(`${pointPath}.label`);
+						const distinct = resolveSources(sources, `${pointPath}.sources`);
+						const [key] = distinct.keys();
+						const facts = key && state.numeric_facts?.[key];
+						const exact =
+							distinct.size === 1 &&
+							facts &&
+							facts.some(
+								(fact) => fact.value === value && fact.unit === block.unit,
+							);
+						const count = block.unit === null && value === distinct.size;
+						if (!exact && !count)
+							throw new DocVisualRefusal(`${pointPath}.value`);
+						return { label, value, sources: [...distinct.values()] };
+					}),
+				};
+			case "diagram":
+				return {
+					...block,
+					sources: [
+						...resolveSources(block.sources, `${path}.sources`).values(),
+					],
+				};
+			default:
+				block satisfies never;
+				throw new DocVisualRefusal(path);
+		}
+	});
 }
 
 function propose(payload: unknown, state: DocClaimState) {
@@ -273,7 +565,9 @@ export function validateDocAnswer(
 			sources: [],
 			proposal: null,
 		};
-	if (state.choices)
+	if (state.choices) {
+		if (isArguments(payload) && payload.visuals !== undefined)
+			throw new DocVisualRefusal("visuals");
 		return {
 			kind: "clarification",
 			text: state.filing
@@ -282,7 +576,9 @@ export function validateDocAnswer(
 			sources: state.choices,
 			proposal: null,
 		};
-	const { kind, text, sources, proposal, stops } = answer.parse(payload);
+	}
+	const { kind, text, sources, proposal, stops, visuals } =
+		answer.parse(payload);
 	const tour = tourDeal !== undefined && kind === "answer";
 	if (tour !== (stops !== undefined) || (tour && proposal != null))
 		throw new Error("Invalid deal tour answer");
@@ -296,6 +592,10 @@ export function validateDocAnswer(
 			throw new Error("Deal tour stops need the exact deal source in order");
 		return { ...stop, sources: [citation(record)] };
 	});
+	if (visuals !== undefined && kind !== "answer")
+		throw new DocVisualRefusal("visuals");
+	const validatedVisuals =
+		visuals === undefined ? undefined : validateVisuals(visuals, state);
 	const cited =
 		kind === "refusal"
 			? []
@@ -328,6 +628,7 @@ export function validateDocAnswer(
 		proposal:
 			kind === "answer" && proposal != null ? propose(proposal, state) : null,
 		...(savedStops && { stops: savedStops }),
+		...(validatedVisuals !== undefined && { visuals: validatedVisuals }),
 	};
 }
 
@@ -362,6 +663,10 @@ export function registerDocTools(
 				: `${record.ref.kind}:${record.ref.id}`;
 		state.returned_record = true;
 		state.sources[source] = record;
+		if ("deal_count" in record && record.deal_count !== undefined) {
+			state.numeric_facts ??= {};
+			state.numeric_facts[source] = [{ value: record.deal_count, unit: null }];
+		}
 		return { ...record, source };
 	}
 
@@ -373,6 +678,31 @@ export function registerDocTools(
 				({ deal_id }) => deal_id === id,
 			)
 		);
+	}
+
+	function rememberGuidanceFacts(
+		result: Awaited<ReturnType<typeof readDocKnowledge>>,
+	) {
+		for (const item of result.guidance ?? []) {
+			const key = knowledgeKey(item.item_id, item.version);
+			const facts: NumericFact[] = [];
+			for (const [amount, storedUnit] of [
+				[item.amount, item.unit],
+				[item.upper_amount, item.unit],
+				[item.denominator, item.denominator_unit],
+			]) {
+				const unit = guidanceChartUnits.get(storedUnit ?? "");
+				if (amount == null || unit === undefined) continue;
+				const value = Number(amount);
+				const exact = amount.replace(/(\.\d*?)0+$/, "$1").replace(/\.$/, "");
+				if (Number.isFinite(value) && String(value) === exact)
+					facts.push({ value, unit });
+			}
+			if (!facts.length) continue;
+			state.numeric_facts ??= {};
+			state.numeric_facts[key] = facts;
+		}
+		return result;
 	}
 
 	function read(
@@ -388,6 +718,7 @@ export function registerDocTools(
 			? {
 					...state,
 					sources: { ...state.sources },
+					numeric_facts: state.numeric_facts && { ...state.numeric_facts },
 					knowledge_pages: { ...state.knowledge_pages },
 				}
 			: undefined;
@@ -404,6 +735,8 @@ export function registerDocTools(
 		}).catch(() => {
 			if (before) {
 				state.sources = before.sources;
+				if (before.numeric_facts) state.numeric_facts = before.numeric_facts;
+				else delete state.numeric_facts;
 				if (before.returned_record)
 					state.returned_record = before.returned_record;
 				else delete state.returned_record;
@@ -678,21 +1011,23 @@ export function registerDocTools(
 			inputSchema: knowledgeFilters.extend({ cursor: z.uuid().optional() }),
 		},
 		({ cursor, ...filters }) =>
-			read((db) => {
+			read(async (db) => {
 				if (filters.deal_id && !canReadDeal(filters.deal_id))
 					return Promise.resolve({
 						status: cursor ? "restart" : "unavailable",
 					});
 				state.knowledge_pages ??= {};
-				return readDocKnowledge(
-					db,
-					filters,
-					{
-						kind: "guidance",
-						...(cursor && { cursor }),
-						pages: state.knowledge_pages,
-					},
-					remember,
+				return rememberGuidanceFacts(
+					await readDocKnowledge(
+						db,
+						filters,
+						{
+							kind: "guidance",
+							...(cursor && { cursor }),
+							pages: state.knowledge_pages,
+						},
+						remember,
+					),
 				);
 			}, true),
 	);
@@ -713,14 +1048,20 @@ export function registerDocTools(
 		{
 			description: tour
 				? "Check a Catch me up answer. Include stops in order: status, last_offer, late_work, look_closely. Each stop has kind, text, and sources with the exact deal source. Return the validated answer with its stops."
-				: "Check an answer against this turn's sources.",
+				: "Check an answer and optional visual blocks against this turn's sources.",
 			inputSchema: answer,
 		},
-		(args) =>
-			toolResult(
-				hideMailAnswerReviewLinks(
-					validateDocAnswer(args, state, tour?.id, readOnly),
-				),
-			),
+		(args) => {
+			try {
+				return toolResult(
+					hideMailAnswerReviewLinks(
+						validateDocAnswer(args, state, tour?.id, readOnly),
+					),
+				);
+			} catch (error) {
+				if (!(error instanceof DocVisualRefusal)) throw error;
+				return { ...toolResult(error.body), isError: true };
+			}
+		},
 	);
 }

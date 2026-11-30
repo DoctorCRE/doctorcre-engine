@@ -7,9 +7,16 @@ import type { JsonObject } from "../database.d.ts";
 import type { DB } from "../next-database.d.ts";
 import { answerNextSave, type NextSaveEnv } from "../next-door.ts";
 import { ACTING_USER } from "../next-save.ts";
+import {
+	parseSelection,
+	selectionChanged,
+	selectionRefused,
+	selectionSaveReceipt,
+} from "../parties/roles.ts";
 import { lockLead } from "../prospects/membership.ts";
 import {
 	fit,
+	fitting,
 	isChangeId,
 	isStoredText,
 	isText,
@@ -74,6 +81,52 @@ function parseLeadChange(
 
 type LeadChange = Exclude<ReturnType<typeof parseLeadChange>, Refusal>;
 
+async function leadParty(tx: Transaction<DB>, leadId: string) {
+	const normalized = leadId.toLowerCase();
+	const imported = await tx
+		.selectFrom("outside_id")
+		.select("party_id")
+		.where("source", "=", "old_system_lead")
+		.where("value", "=", normalized)
+		.executeTakeFirst();
+	return imported?.party_id ?? normalized;
+}
+
+async function leadRevision(tx: Transaction<DB>, partyId: string) {
+	const {
+		rows: [version],
+	} = await sql<{ revision: string }>`
+		select base_version::text as revision from (${leadVersions}) versions where party_id = ${partyId}`.execute(
+		tx,
+	);
+	return version?.revision ?? null;
+}
+
+async function leadExcluded(tx: Transaction<DB>, partyId: string) {
+	const {
+		rows: [eligibility],
+	} = await sql<{ excluded: boolean }>`
+		select exists (select from active_do_not_contact where party_id = ${partyId})
+			or exists (select from party_role where party_id = ${partyId} and role = 'client')
+			or exists (select from deal_party where party_id = ${partyId}
+				and role in ('client', 'client_contact')) as excluded`.execute(tx);
+	return eligibility?.excluded;
+}
+
+const pendingLeadEmail = (tx: Transaction<DB>, partyId: string) =>
+	tx
+		.selectFrom("lead_email_attention")
+		.select("party_id")
+		.where("party_id", "=", partyId)
+		.where("acknowledged_at", "is", null)
+		.executeTakeFirst();
+
+const changeLead = (tx: Transaction<DB>, partyId: string) =>
+	tx
+		.updateTable("party_role")
+		.where("party_id", "=", partyId)
+		.where("role", "=", "lead");
+
 async function acknowledgeLeadEmail(tx: Transaction<DB>, partyId: string) {
 	await tx
 		.updateTable("lead_email_attention")
@@ -88,13 +141,7 @@ async function acknowledgeLeadEmail(tx: Transaction<DB>, partyId: string) {
 
 async function saveLeadChange(tx: Transaction<DB>, change: LeadChange) {
 	const { lead_id, base_version } = change;
-	const imported = await tx
-		.selectFrom("outside_id")
-		.select("party_id")
-		.where("source", "=", "old_system_lead")
-		.where("value", "=", lead_id.toLowerCase())
-		.executeTakeFirst();
-	const party_id = imported?.party_id ?? lead_id.toLowerCase();
+	const party_id = await leadParty(tx, lead_id);
 	const lead = await lockLead(
 		tx,
 		party_id,
@@ -107,22 +154,14 @@ async function saveLeadChange(tx: Transaction<DB>, change: LeadChange) {
 		await acknowledgeLeadEmail(tx, party_id);
 		return answer;
 	}
-	const {
-		rows: [version],
-	} = await sql<{ base_version: string }>`
-		select base_version from (${leadVersions}) versions where party_id = ${party_id}`.execute(
-		tx,
-	);
-	const current_version = version ? Number(version.base_version) : null;
+	const revision = await leadRevision(tx, party_id);
+	const current_version = revision === null ? null : Number(revision);
 	if (base_version !== current_version)
 		throw new SaveRefusal(
 			new Refusal(409, "version_conflict", { current_version }),
 		);
 
-	const role = tx
-		.updateTable("party_role")
-		.where("party_id", "=", party_id)
-		.where("role", "=", "lead");
+	const role = changeLead(tx, party_id);
 	if (change.action === "stage") {
 		if (change.stage === lead.stage) return answer;
 		if (change.stage === "archived") {
@@ -143,25 +182,14 @@ async function saveLeadChange(tx: Transaction<DB>, change: LeadChange) {
 		return answer;
 	}
 
-	const {
-		rows: [eligibility],
-	} = await sql<{ excluded: boolean }>`
-		select exists (select from active_do_not_contact where party_id = ${party_id})
-			or exists (select from party_role where party_id = ${party_id} and role = 'client')
-			or exists (select from deal_party where party_id = ${party_id}
-				and role in ('client', 'client_contact')) as excluded`.execute(tx);
-	const unavailable = eligibility?.excluded || lead.lead_client_id !== null;
+	const unavailable =
+		(await leadExcluded(tx, party_id)) || lead.lead_client_id !== null;
 	if (change.action === "claim") {
 		if (unavailable || lead.stage === "archived" || lead.owner_user_id !== null)
 			throw new SaveRefusal(new Refusal(409, "lead_not_claimable"));
 		await role.set({ owner_user_id: ACTING_USER }).execute();
-		const pending = await tx
-			.selectFrom("lead_email_attention")
-			.select("party_id")
-			.where("party_id", "=", party_id)
-			.where("acknowledged_at", "is", null)
-			.executeTakeFirst();
-		if (pending) await acknowledgeLeadEmail(tx, party_id);
+		if (await pendingLeadEmail(tx, party_id))
+			await acknowledgeLeadEmail(tx, party_id);
 	} else {
 		if (unavailable)
 			throw new SaveRefusal(new Refusal(409, "lead_not_linkable"));
@@ -187,18 +215,92 @@ async function saveLeadChange(tx: Transaction<DB>, change: LeadChange) {
 	return answer;
 }
 
+const LEAD_SELECTION = "lead-selection";
+const claimAction = fitting({
+	kind: (value): value is "claim" => value === "claim",
+});
+const parseLeadSelection = (body: JsonObject) =>
+	parseSelection(body, claimAction);
+type LeadSelection = Exclude<ReturnType<typeof parseLeadSelection>, Refusal>;
+
+async function saveLeadSelection(tx: Transaction<DB>, intent: LeadSelection) {
+	const { id, revision, kind } = intent;
+	const party_id = await leadParty(tx, id);
+	const lead = await lockLead(tx, party_id);
+	if (!lead || lead.stage === null)
+		return selectionRefused("This lead is no longer available.");
+	if (kind === "undo") {
+		const receipt = await selectionSaveReceipt(tx, LEAD_SELECTION, intent);
+		if (receipt?.party_id !== party_id)
+			return selectionRefused("There is no claim you can undo for this lead.");
+		if (receipt.revision !== revision) return selectionChanged;
+	}
+	if ((await leadRevision(tx, party_id)) !== revision) return selectionChanged;
+	if (
+		lead.stage === "archived" ||
+		lead.lead_client_id !== null ||
+		(await leadExcluded(tx, party_id))
+	)
+		return selectionRefused("This lead is no longer eligible.");
+
+	const role = changeLead(tx, party_id);
+	if (kind === "save") {
+		if (lead.owner_user_id !== null)
+			return selectionRefused("This lead is already claimed.");
+		if (await pendingLeadEmail(tx, party_id))
+			return selectionRefused(
+				"Open the lead to claim it and clear New from email.",
+			);
+		await role.set({ owner_user_id: ACTING_USER }).execute();
+	} else {
+		const restored = await role
+			.set({ owner_user_id: null })
+			.where("owner_user_id", "=", ACTING_USER)
+			.executeTakeFirst();
+		if (!restored.numUpdatedRows)
+			return selectionRefused(
+				"Only the partner who claimed this lead can undo the claim.",
+			);
+	}
+
+	return {
+		status: "saved",
+		id,
+		revision: await leadRevision(tx, party_id),
+		undoable: kind === "save",
+		...(kind === "save" && { party_id }),
+	};
+}
+
 export const leadChanges = new Hono<
 	NextSaveEnv & { Bindings: { LEADS_READ_SCHEMA?: string } }
->().post("/leads/:lead_id/changes", async (c) => {
-	if (c.env.LEADS_READ_SCHEMA !== "next")
-		return refuse(c, new Refusal(404, "not_found"));
-	const { user } = c.get("stamp");
-	if (!PARTNERS.some((partner) => partner === user))
-		return refuse(c, new Refusal(403, "AUTHORIZATION_REFUSED"));
-	return answerNextSave(
-		c,
-		"change-lead",
-		(body) => parseLeadChange(body, c.req.param("lead_id"), user),
-		saveLeadChange,
-	);
-});
+>()
+	.post("/leads/selection", async (c) => {
+		if (c.env.LEADS_READ_SCHEMA !== "next")
+			return refuse(c, new Refusal(404, "not_found"));
+		const { user } = c.get("stamp");
+		if (!PARTNERS.some((partner) => partner === user))
+			return refuse(c, new Refusal(403, "AUTHORIZATION_REFUSED"));
+		return answerNextSave(
+			c,
+			LEAD_SELECTION,
+			parseLeadSelection,
+			saveLeadSelection,
+			200,
+			undefined,
+			{ partnerReceipt: true },
+		);
+	})
+	.post("/leads/:lead_id/changes", async (c) => {
+		if (c.env.LEADS_READ_SCHEMA !== "next")
+			return refuse(c, new Refusal(404, "not_found"));
+		const { user } = c.get("stamp");
+		if (!PARTNERS.some((partner) => partner === user))
+			return refuse(c, new Refusal(403, "AUTHORIZATION_REFUSED"));
+		return answerNextSave(
+			c,
+			"change-lead",
+			(body) => parseLeadChange(body, c.req.param("lead_id"), user),
+			saveLeadChange,
+		);
+	});

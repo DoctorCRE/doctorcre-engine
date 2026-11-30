@@ -1,9 +1,10 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { after, before, test } from "node:test";
+import { isArguments } from "../save-door.ts";
 import { doorTest } from "../test-door.ts";
 
-const { db, setup, cleanup, save } = doorTest();
+const { db, setup, cleanup, request, save } = doorTest();
 const joe = { user: "joe" };
 const dell = { user: "dell" };
 const key = () => ({ idempotency_key: randomUUID() });
@@ -384,4 +385,282 @@ test("clearing practice type and subtype together saves", async () => {
 	});
 	assert.equal(cleared, 200, JSON.stringify(answer));
 	assert.partialDeepStrictEqual(answer, { vertical: null, subtype: null });
+});
+
+async function selectionVendor(
+	reason = "  Example prior reason\t",
+	target = false,
+) {
+	const id = randomUUID();
+	await db.query("begin");
+	try {
+		await db.query("set local engine.job = 'old_system'");
+		await db.query(
+			"insert into party (id, kind, name) values ($1, 'company', 'Example Selection Vendor')",
+			[id],
+		);
+		await db.query(
+			"insert into party_role (party_id, role, stage, relationship_level, disposition, disposition_reason, is_target) values ($1, 'vendor', 'working', 1, 'parked', $2, $3)",
+			[id, reason, target],
+		);
+		await db.query("commit");
+	} catch (error) {
+		await db.query("rollback");
+		throw error;
+	}
+	return id;
+}
+
+async function vendorRevision(id: string) {
+	const response = await request(
+		joe,
+		`vendors/${id}`,
+		{ method: "GET" },
+		{ DIRECTORY_READ_SCHEMA: "next" },
+	);
+	assert.equal(response.status, 200);
+	const body: unknown = await response.json();
+	assert.ok(isArguments(body) && isArguments(body.record));
+	const { revision } = body.record;
+	assert.equal(typeof revision, "string");
+	return revision;
+}
+
+async function vendorSelection(intent: object, caller = joe) {
+	const [status, result] = await save(caller, "vendors/selection", intent);
+	assert.equal(status, 200, JSON.stringify(result));
+	return result;
+}
+
+async function relationshipIntent(
+	id: string,
+	relationship = "core",
+	reason: string | null = null,
+) {
+	return {
+		kind: "save",
+		id,
+		revision: await vendorRevision(id),
+		key: randomUUID(),
+		action: { kind: "set-relationship", relationship, reason },
+	};
+}
+
+function vendorUndo(
+	intent: Awaited<ReturnType<typeof relationshipIntent>>,
+	saved: Record<string, unknown>,
+) {
+	return {
+		kind: "undo",
+		id: intent.id,
+		revision: saved.revision,
+		key: randomUUID(),
+		saveKey: intent.key,
+	};
+}
+
+async function vendorState(id: string) {
+	const { rows } = await db.query(
+		`select v.*, (select array_agg(category.role order by category.role)
+			from party_role category join role r on r.slug = category.role
+			where category.party_id = v.party_id and r.category_of = 'vendor') as categories
+		from party_role v where v.party_id = $1 and v.role = 'vendor'`,
+		[id],
+	);
+	return rows[0];
+}
+
+async function vendorWrites(id: string) {
+	return (
+		await db.query(
+			"select id from change where table_name = 'party_role' and record = jsonb_build_object('party_id', $1::uuid, 'role', 'vendor') order by id",
+			[id],
+		)
+	).rows;
+}
+
+test("a selected relationship saves once and Undo restores the exact prior fields", async () => {
+	const id = await selectionVendor();
+	const before = await vendorState(id);
+	const initialWrites = (await vendorWrites(id)).length;
+	const intent = await relationshipIntent(id);
+	const [saved, replay] = await Promise.all([
+		vendorSelection(intent),
+		vendorSelection(intent),
+	]);
+	const first = saved.replayed ? replay : saved;
+	const fields = {
+		relationship_level: 1,
+		disposition: "parked",
+		disposition_reason: "  Example prior reason\t",
+	};
+	assert.deepEqual(first, {
+		status: "saved",
+		id,
+		revision: await vendorRevision(id),
+		undoable: true,
+		prior: fields,
+	});
+	assert.notEqual(first.revision, intent.revision);
+	assert.deepEqual(saved.replayed ? saved : replay, {
+		...first,
+		replayed: true,
+	});
+	assert.partialDeepStrictEqual(await vendorState(id), {
+		relationship_level: 3,
+		disposition: null,
+		disposition_reason: null,
+	});
+	assert.equal((await vendorWrites(id)).length, initialWrites + 1);
+	const undo = vendorUndo(intent, first);
+	assert.equal(
+		(await vendorSelection({ ...undo, key: randomUUID() }, dell)).status,
+		"refused",
+	);
+	assert.equal(
+		(
+			await vendorSelection({
+				...undo,
+				key: randomUUID(),
+				id: await selectionVendor(),
+			})
+		).status,
+		"refused",
+	);
+	assert.equal(
+		(
+			await vendorSelection({
+				...undo,
+				key: randomUUID(),
+				revision: intent.revision,
+			})
+		).status,
+		"changed",
+	);
+	assert.equal((await vendorWrites(id)).length, initialWrites + 1);
+	const undone = await vendorSelection(undo);
+	assert.deepEqual(undone, {
+		status: "saved",
+		id,
+		revision: await vendorRevision(id),
+		undoable: false,
+	});
+	assert.notEqual(undone.revision, first.revision);
+	assert.partialDeepStrictEqual(await vendorState(id), {
+		...fields,
+		stage: before.stage,
+		is_target: before.is_target,
+		categories: before.categories,
+	});
+	assert.deepEqual(await vendorSelection(undo), { ...undone, replayed: true });
+	assert.deepEqual(await vendorSelection(intent), { ...first, replayed: true });
+	assert.equal((await vendorWrites(id)).length, initialWrites + 2);
+});
+
+test("category add then remove invalidates both Undo and a reviewed relationship save", async () => {
+	const id = await selectionVendor();
+	const intent = await relationshipIntent(id, "avoid", "  Example reason  ");
+	const saved = await vendorSelection(intent);
+	assert.equal(saved.status, "saved");
+	assert.partialDeepStrictEqual(await vendorState(id), {
+		relationship_level: 1,
+		disposition: "avoid",
+		disposition_reason: "Example reason",
+	});
+	const reviewed = await relationshipIntent(id);
+	const original = await vendorState(id);
+	const setCategories = (from: string[], to: string[]) =>
+		save(dell, `vendors/${id}`, { ...key(), categories: { from, to } });
+	assert.equal((await setCategories([], ["lender"]))[0], 200);
+	const added = await vendorRevision(id);
+	assert.notEqual(added, reviewed.revision);
+	assert.equal((await setCategories(["lender"], []))[0], 200);
+	assert.deepEqual(await vendorState(id), original);
+	const removed = await vendorRevision(id);
+	assert.notEqual(removed, reviewed.revision);
+	assert.notEqual(removed, added);
+	const writes = await vendorWrites(id);
+	const undo = vendorUndo(intent, saved);
+	assert.equal((await vendorSelection(undo)).status, "changed");
+	const refused = await vendorSelection(reviewed);
+	assert.equal(refused.status, "changed");
+	assert.deepEqual(await vendorSelection(reviewed), {
+		...refused,
+		replayed: true,
+	});
+	assert.deepEqual(await vendorState(id), original);
+	assert.deepEqual(await vendorWrites(id), writes);
+});
+
+test("unrelated vendor-role edits block Undo, and no-op and import-only values offer no inverse", async () => {
+	const id = await selectionVendor();
+	const intent = await relationshipIntent(id, "parked", "Example new reason");
+	const saved = await vendorSelection(intent);
+	assert.equal(saved.status, "saved");
+	assert.equal(
+		(
+			await save(dell, `vendors/${id}`, {
+				...key(),
+				offers: { from: null, to: "Example offering" },
+			})
+		)[0],
+		200,
+	);
+	const edited = await vendorState(id);
+	assert.equal(
+		(await vendorSelection(vendorUndo(intent, saved))).status,
+		"changed",
+	);
+	assert.deepEqual(await vendorState(id), edited);
+
+	const noop = await relationshipIntent(id, "parked", "  Example new reason  ");
+	const writes = await vendorWrites(id);
+	const result = await vendorSelection(noop);
+	assert.deepEqual(result, {
+		status: "saved",
+		id,
+		revision: noop.revision,
+		undoable: false,
+	});
+	assert.equal(
+		(await vendorSelection(vendorUndo(noop, result))).status,
+		"refused",
+	);
+	assert.deepEqual(await vendorWrites(id), writes);
+	assert.deepEqual(await vendorState(id), edited);
+
+	const imported = await selectionVendor(
+		"not recorded, set before the new system",
+	);
+	const priorImport = await vendorState(imported);
+	assert.equal(
+		(await vendorSelection(await relationshipIntent(imported))).status,
+		"refused",
+	);
+	assert.deepEqual(await vendorState(imported), priorImport);
+	assert.equal(
+		(
+			await save(joe, `vendors/${imported}`, {
+				...key(),
+				disposition: { from: "parked", to: null },
+				disposition_reason: {
+					from: "not recorded, set before the new system",
+					to: null,
+				},
+			})
+		)[0],
+		200,
+	);
+
+	const target = await selectionVendor("Example target reason", true);
+	const priorTarget = await vendorState(target);
+	assert.equal(
+		(
+			await vendorSelection(
+				await relationshipIntent(target, "avoid", "Example reason"),
+			)
+		).status,
+		"refused",
+	);
+	assert.deepEqual(await vendorState(target), priorTarget);
 });

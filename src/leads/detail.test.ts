@@ -1,7 +1,10 @@
 import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
 import { test } from "node:test";
 import { sql } from "kysely";
 import type { Reader } from "../reader.ts";
+import { isArguments } from "../save-door.ts";
+import { doorTest } from "../test-door.ts";
 import { withRollback } from "../test-rollback.ts";
 import { type HistoryCursors, readLeadDetail } from "./detail.ts";
 
@@ -221,3 +224,150 @@ test("an opened lead orders a non-ASCII field by its bytes", () =>
 		assert.ok(merged.includes("é"));
 		assert.deepEqual(merged, await keysAsJsonbPrints(tx, merged));
 	}));
+
+test("Lead detail returns the older shared note by ID alongside the latest note", async (t) => {
+	const { db, setup, cleanup, request } = doorTest();
+	await setup();
+	t.after(async () => {
+		await db.query("rollback");
+		await cleanup();
+	});
+	const [joe, dell, lead, source, reply, unrelated] = Array.from(
+		{ length: 6 },
+		randomUUID,
+	);
+	await db.query(`begin;
+		set local engine.job = 'old_system';
+		insert into party (id, kind, name) values ('${joe}', 'person', 'Example Joe'),
+			('${dell}', 'person', 'Example Dell'), ('${lead}', 'company', 'Example Lead');
+		insert into app_user (id, slug) values ('${joe}', 'joe'), ('${dell}', 'dell');
+		insert into how_found (slug, label) values ('sample', 'Example');
+		update party set how_found = 'sample' where id = '${lead}';
+		insert into role (slug, label) values ('lead', 'Lead');
+		insert into stage (role, slug, label) values ('lead', 'new', 'New');
+		insert into party_role (party_id, role, stage) values ('${lead}', 'lead', 'new');
+		insert into activity (id, kind, happened_at, summary, from_party_id)
+			values ('${source}', 'note', '2026-01-01', 'Original question', '${joe}'),
+				('${unrelated}', 'note', '2026-01-03', 'Unrelated note', '${joe}');
+		insert into activity_about (activity_id, party_id) values ('${source}', '${lead}'), ('${unrelated}', '${joe}');
+		set local engine.job = '';
+		set local engine.user_id = '${dell}';
+		insert into activity (id, kind, happened_at, summary) values ('${reply}', 'note', '2026-01-02', 'Shared reply');
+		insert into activity_about (activity_id, party_id) values ('${reply}', '${lead}');
+		commit;`);
+	const response = await request(
+		{ user: "joe" },
+		`leads?workspace=leads&lead_id=${lead}`,
+		{ method: "GET" },
+		{ LEADS_READ_SCHEMA: "next" },
+	);
+	assert.equal(response.status, 200);
+	const page: unknown = await response.json();
+	assert.ok(isArguments(page) && isArguments(page.detail));
+	assert.partialDeepStrictEqual(page.detail, {
+		notes: "Shared reply",
+		correspondence: [],
+		note_entries: [
+			{ id: reply, summary: "Shared reply", author_name: "Example Dell" },
+			{ id: source, summary: "Original question", author_name: "Example Joe" },
+		],
+	});
+	assert.ok(Array.isArray(page.detail.note_entries));
+	assert.deepEqual(
+		page.detail.note_entries
+			.filter(isArguments)
+			.map((note) => new Date(String(note.occurred_at)).toISOString()),
+		["2026-01-02T00:00:00.000Z", "2026-01-01T00:00:00.000Z"],
+	);
+});
+
+test("Lead Activity marks only the exact outgoing email for its sending partner", async () => {
+	const { db, setup, cleanup, request, save } = doorTest();
+	await setup();
+	try {
+		const [joe, dell, lead, source, outgoing, sibling, draft, attempt, claim] =
+			Array.from({ length: 9 }, randomUUID);
+		await db.query(`begin;
+			set local engine.job = 'old_system';
+			insert into party (id, kind, name) values ('${joe}', 'person', 'Example Joe'),
+				('${dell}', 'person', 'Example Dell'), ('${lead}', 'company', 'Example Lead');
+			insert into app_user (id, slug) values ('${joe}', 'joe'), ('${dell}', 'dell');
+			insert into how_found (slug, label) values ('sample', 'Example');
+			update party set how_found = 'sample' where id = '${lead}';
+			insert into role (slug, label) values ('lead', 'Lead');
+			insert into stage (role, slug, label) values ('lead', 'new', 'New');
+			insert into party_role (party_id, role, stage) values ('${lead}', 'lead', 'new');
+			insert into activity (id, kind, happened_at) values ('${source}', 'email', '2026-01-21'),
+				('${outgoing}', 'email', '2026-01-22'), ('${sibling}', 'email', '2026-01-22');
+			insert into email (activity_id, message_id, sender, subject, body, conversation_id)
+				select id, '<' || id || '@example.test>', 'sender@example.test', 'Same subject', 'Same body', 'sample-thread'
+				from activity where id in ('${source}', '${outgoing}', '${sibling}');
+			insert into email_mailbox (activity_id, user_id)
+				values ('${source}', '${joe}'), ('${outgoing}', '${joe}'), ('${sibling}', '${joe}');
+			insert into activity_about (activity_id, party_id)
+				values ('${source}', '${lead}'), ('${outgoing}', '${lead}'), ('${sibling}', '${lead}');
+			insert into reply_draft (id, email_activity_id, owner_user_id, proposed_by_job, subject, body, evidence)
+				values ('${draft}', '${source}', '${joe}', 'old_system', 'Same subject', 'Same body', 'Example evidence');
+			commit;`);
+		const [approved] = await save(
+			{ user: "joe" },
+			`reply-drafts/${draft}/submission`,
+			{
+				idempotency_key: randomUUID(),
+				version: 1,
+				delivery_contract: "managed",
+				subject: "Same subject",
+				body: "Same body",
+				to: "sender@example.test",
+				cc: "copy@example.test",
+				document_ids: [],
+			},
+		);
+		assert.equal(approved, 200);
+		await db.query(`begin;
+			set local engine.job = 'mail_capture';
+			set local engine.user_id = '${joe}';
+			update reply_draft_release set attempt_id = '${attempt}', claim_token = '${claim}',
+				claim_expires_at = now(), dispatched_at = now(), binding_id = 'sample-binding'
+			where draft_id = '${draft}';
+			select record_reply_sent_capture('${joe}', 'sample-sent', 'sample-binding', now(), '${outgoing}');
+			commit;`);
+		for (const user of ["joe", "dell"]) {
+			const response = await request(
+				{ user },
+				`leads?workspace=leads&lead_id=${lead}`,
+				{ method: "GET" },
+				{ LEADS_READ_SCHEMA: "next" },
+			);
+			assert.equal(response.status, 200);
+			const page: unknown = await response.json();
+			assert.ok(
+				isArguments(page) &&
+					isArguments(page.detail) &&
+					Array.isArray(page.detail.correspondence),
+			);
+			const entries = page.detail.correspondence.filter(isArguments);
+			const exact = entries.find((entry) => entry.id === outgoing);
+			const other = entries.find((entry) => entry.id === sibling);
+			assert.ok(exact && other);
+			assert.equal(other.send_outcome, undefined);
+			assert.deepEqual(
+				exact.send_outcome,
+				user === "joe"
+					? {
+							outcome: "confirmed_sent",
+							draft_id: draft,
+							version: 2,
+							attempt_id: attempt,
+							email_activity_id: outgoing,
+							failure_reason: null,
+							retry_eligible: false,
+						}
+					: undefined,
+			);
+		}
+	} finally {
+		await db.query("rollback");
+		await cleanup();
+	}
+});

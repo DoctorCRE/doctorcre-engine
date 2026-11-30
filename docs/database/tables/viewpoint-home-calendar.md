@@ -82,6 +82,46 @@ flowchart LR
   center --- n3
 ```
 
+### Partner ask
+
+```mermaid
+---
+config:
+  layout: elk
+  flowchart:
+    htmlLabels: false
+---
+flowchart LR
+  center["Partner ask"]
+  n0["Activity (area)"]
+  center --- n0
+  n1["Changes and preferences (area)"]
+  center --- n1
+  n2["People (area)"]
+  center --- n2
+  n3["Relationships (area)"]
+  center --- n3
+  n4["Users and jobs (area)"]
+  center --- n4
+```
+
+### Updates filing check
+
+```mermaid
+---
+config:
+  layout: elk
+  flowchart:
+    htmlLabels: false
+---
+flowchart LR
+  center["Updates filing check"]
+  n0["Changes and preferences (area)"]
+  center --- n0
+  n1["Users and jobs (area)"]
+  center --- n1
+```
+
 ### Weekly review
 
 ```mermaid
@@ -131,6 +171,24 @@ flowchart LR
 | [home_update](next.home_update.md) (`deal_id`)                                         | [deal](next.deal.md) (`id`)                                             |
 | [home_update](next.home_update.md) (`changed_by_job`)                                  | [job](next.job.md) (`slug`)                                             |
 | [home_update](next.home_update.md) (`property_id`)                                     | [property](next.property.md) (`id`)                                     |
+| [partner_ask](next.partner_ask.md) (`note_id`, `note_kind`)                            | [activity](next.activity.md) (`id`, `kind`)                             |
+| [partner_ask](next.partner_ask.md) (`reply_id`, `note_kind`)                           | [activity](next.activity.md) (`id`, `kind`)                             |
+| [partner_ask](next.partner_ask.md) (`note_id`, `deal_id`)                              | [activity_about](next.activity_about.md) (`activity_id`, `deal_id`)     |
+| [partner_ask](next.partner_ask.md) (`note_id`, `party_id`)                             | [activity_about](next.activity_about.md) (`activity_id`, `party_id`)    |
+| [partner_ask](next.partner_ask.md) (`reply_id`, `deal_id`)                             | [activity_about](next.activity_about.md) (`activity_id`, `deal_id`)     |
+| [partner_ask](next.partner_ask.md) (`reply_id`, `party_id`)                            | [activity_about](next.activity_about.md) (`activity_id`, `party_id`)    |
+| [partner_ask](next.partner_ask.md) (`author_id`, `is_account_partner`)                 | [app_user](next.app_user.md) (`id`, `is_account_partner`)               |
+| [partner_ask](next.partner_ask.md) (`recipient_id`, `is_account_partner`)              | [app_user](next.app_user.md) (`id`, `is_account_partner`)               |
+| [partner_ask](next.partner_ask.md) (`assignment_change_id`)                            | [change](next.change.md) (`id`)                                         |
+| [partner_ask](next.partner_ask.md) (`result_step_change_id`)                           | [change](next.change.md) (`id`)                                         |
+| [partner_ask](next.partner_ask.md) (`result_step_id`, `deal_id`)                       | [next_step](next.next_step.md) (`id`, `deal_id`)                        |
+| [partner_ask](next.partner_ask.md) (`result_step_id`, `party_id`)                      | [next_step](next.next_step.md) (`id`, `party_id`)                       |
+| [partner_ask](next.partner_ask.md) (`step_id`, `deal_id`)                              | [next_step](next.next_step.md) (`id`, `deal_id`)                        |
+| [partner_ask](next.partner_ask.md) (`step_id`, `party_id`)                             | [next_step](next.next_step.md) (`id`, `party_id`)                       |
+| [partner_ask](next.partner_ask.md) (`party_id`)                                        | [party](next.party.md) (`id`)                                           |
+| [partner_ask](next.partner_ask.md) (`party_id`, `target_kind`)                         | [party_role](next.party_role.md) (`party_id`, `role`)                   |
+| [updates_filing_check](next.updates_filing_check.md) (`user_id`)                       | [app_user](next.app_user.md) (`id`)                                     |
+| [updates_filing_check](next.updates_filing_check.md) (`change_id`)                     | [change](next.change.md) (`id`)                                         |
 | [weekly_review](next.weekly_review.md) (`changed_by_user_id`)                          | [app_user](next.app_user.md) (`id`)                                     |
 | [weekly_review](next.weekly_review.md) (`changed_by_user_id`, `reviewer_is_partner`)   | [app_user](next.app_user.md) (`id`, `is_account_partner`)               |
 | [weekly_review](next.weekly_review.md) (`changed_for_user_id`)                         | [app_user](next.app_user.md) (`id`)                                     |
@@ -142,7 +200,7 @@ flowchart LR
 
 Numbers count foreign keys between the two areas.
 
-[Activity](viewpoint-activity.md) (2) · [Deals](viewpoint-deals.md) (2) · [Email](viewpoint-email.md) (1) · [Knowledge](viewpoint-knowledge.md) (1) · [Offers](viewpoint-offers.md) (1) · [People](viewpoint-people.md) (1) · [Property](viewpoint-property.md) (1) · [Relationships](viewpoint-relationships.md) (1) · [Users and jobs](viewpoint-users-jobs.md) (20) · [Vendors and territories](viewpoint-vendors-territories.md) (1)
+[Activity](viewpoint-activity.md) (12) · [Changes and preferences](viewpoint-changes-preferences.md) (3) · [Deals](viewpoint-deals.md) (2) · [Email](viewpoint-email.md) (1) · [Knowledge](viewpoint-knowledge.md) (1) · [Offers](viewpoint-offers.md) (1) · [People](viewpoint-people.md) (2) · [Property](viewpoint-property.md) (1) · [Relationships](viewpoint-relationships.md) (2) · [Users and jobs](viewpoint-users-jobs.md) (23) · [Vendors and territories](viewpoint-vendors-territories.md) (1)
 
 ## Tables
 
@@ -150,4 +208,6 @@ Numbers count foreign keys between the two areas.
 - [Calendar review dismissal](next.calendar_review_dismissal.md)
 - [Home mark](next.home_mark.md)
 - [Home update](next.home_update.md)
+- [Partner ask](next.partner_ask.md)
+- [Updates filing check](next.updates_filing_check.md)
 - [Weekly review](next.weekly_review.md)

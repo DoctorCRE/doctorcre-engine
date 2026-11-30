@@ -21,7 +21,11 @@ import { readProposal, replacedStepReason } from "./home-inbox-review.ts";
 import type { DB } from "./next-database.d.ts";
 import { answerNextSave, type NextSaveEnv } from "./next-door.ts";
 import { ACTING_USER } from "./next-save.ts";
-import { cancelCurrentStep, resolveStepOwner } from "./next-steps.ts";
+import {
+	cancelCurrentStep,
+	repeatSuccessor,
+	resolveStepOwner,
+} from "./next-steps.ts";
 import { saveOpenStep } from "./open-step.ts";
 import {
 	clearable,
@@ -592,6 +596,9 @@ export const proposalDecisions = new Hono<NextSaveEnv>().post(
 					decided_at: decided?.decided_at ?? null,
 					created,
 					...(p.next_step_id && { next_step_id: p.next_step_id }),
+					...(accepts && p.kind === "next_step_done" && p.next_step_id
+						? await repeatSuccessor(tx, p.next_step_id)
+						: {}),
 				};
 			},
 		),

@@ -390,6 +390,12 @@ describe("Doc Link setup", { concurrency: 3 }, () => {
 		assert.doesNotMatch(commands, /claude|curl/);
 	});
 
+	test("Codex setup accepts a supported stable CLI with build metadata", async (t) => {
+		const mac = fakeMac(t, { installed: false });
+		const result = await mac.runCodex({ version: "codex-cli 0.172.0+mac.7" });
+		assert.equal(result.status, 0, result.stderr);
+	});
+
 	for (const defaultBackend of ["claude", "codex"] as const) {
 		test(`setup registers both signed-in CLIs with ${defaultBackend} as default`, async (t) => {
 			const mac = fakeMac(t);
@@ -616,9 +622,9 @@ describe("Doc Link setup", { concurrency: 3 }, () => {
 
 	for (const { name, options, message, expectedCommands } of [
 		{
-			name: "with a different CLI version",
-			options: { version: "codex-cli 0.173.0" },
-			message: /Codex CLI 0\.172\.0/,
+			name: "with an older CLI version",
+			options: { version: "codex-cli 0.171.0" },
+			message: /Codex CLI 0\.172\.0 or newer/,
 			expectedCommands: "codex --version\n",
 		},
 		{

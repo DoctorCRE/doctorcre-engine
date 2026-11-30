@@ -1,5 +1,6 @@
 import { spawn } from "node:child_process";
 import { once } from "node:events";
+import { globSync } from "node:fs";
 import { mkdtempDisposable, readFile } from "node:fs/promises";
 import { availableParallelism, tmpdir } from "node:os";
 import { join } from "node:path";
@@ -105,9 +106,23 @@ await withCheckDatabases(() =>
 				await using cache = await mkdtempDisposable(
 					join(tmpdir(), "doctorcre-test-"),
 				);
+				const mode = process.argv[2];
+				const allTests = globSync("src/**/*.test.ts").sort();
+				const selectedTests =
+					mode === "--migration"
+						? allTests.filter((file) => file.startsWith("src/copy-"))
+						: mode === "--compare"
+							? allTests.filter((file) => file.startsWith("src/compare/"))
+							: mode === "--all"
+								? allTests
+								: allTests.filter(
+										(file) =>
+											!file.startsWith("src/copy-") &&
+											!file.startsWith("src/compare/"),
+									);
 				await run(
 					process.execPath,
-					["--test", `--test-concurrency=${concurrency}`, "src/**/*.test.ts"],
+					["--test", `--test-concurrency=${concurrency}`, ...selectedTests],
 					{
 						...env,
 						NODE_COMPILE_CACHE: cache.path,

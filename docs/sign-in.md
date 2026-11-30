@@ -53,6 +53,16 @@ Use the existing `x-carr-csrf` header name during the move. Every partner write,
 
 The Studio and assistant keep their [jobs door](new-database.md#what-every-door-shares) with its existing Access service token and audience. The audience and credentials for intake and comparison stay separate as today.
 
+## Manage sign-ins
+
+On an existing auth store, apply the [last-use migration](../schema/add-partner-session-last-seen.sql) as the migration owner before deploying the Worker. You can run the migration again safely. Fresh stores include the column in `schema/partner-auth.sql`.
+
+`GET /auth/sessions` returns active sign-ins for the signed-in partner and app origin. Each row contains the opaque `id`, a coarse browser or device `label`, `last_seen_at`, `signed_in_at`, and `current`. Timestamps use ISO 8601. The list sorts by last use, newest first, with unknown last-use times at the end. The app can show the sign-in time for those rows.
+
+The engine records last use at sign-in. It refreshes the timestamp on a valid partner request after five minutes or on the first checked use of a session whose timestamp is unknown. Last use has its own column and clock, separate from reauthentication and expiry.
+
+`POST /auth/sessions/{id}/revoke` ends a chosen sign-in for the same partner on this app origin. It returns 404 for a row outside that scope and 204 if the row was removed or is already absent. `POST /auth/sessions/revoke-others` ends the partner's other sign-ins on this origin and returns 204. Both require the usual write proofs and can be retried. A revoked session fails its next checked request. The current device uses `POST /auth/signout` to also clear the cookie.
+
 ## Connect Claude through the app origin
 
 The engine Worker serves the protected MCP resource on its public HTTPS origin. The authorization issuer is the app HTTPS origin. The app forwards the issuer discovery, authorize, token and revocation routes through `PartnerApp`. Token and revocation requests use the OAuth proof for their endpoint. Browser consent and connector management use the app's session and write proofs.

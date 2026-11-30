@@ -2,14 +2,14 @@
 
 ## Columns
 
-| Name                | Type                     | Default | Nullable | Children                                                                                              | Parents                           | Comment |
-| ------------------- | ------------------------ | ------- | -------- | ----------------------------------------------------------------------------------------------------- | --------------------------------- | ------- |
-| activity_id         | uuid                     |         | false    | [next.doc_judgment_job](next.doc_judgment_job.md) [next.lead_email_source](next.lead_email_source.md) | [next.email](next.email.md)       |         |
-| changed_at          | timestamp with time zone |         | false    |                                                                                                       |                                   |         |
-| changed_by_job      | text                     |         | true     |                                                                                                       | [next.job](next.job.md)           |         |
-| changed_by_user_id  | uuid                     |         | true     |                                                                                                       | [next.app_user](next.app_user.md) |         |
-| changed_for_user_id | uuid                     |         | true     |                                                                                                       | [next.app_user](next.app_user.md) |         |
-| user_id             | uuid                     |         | false    | [next.doc_judgment_job](next.doc_judgment_job.md) [next.lead_email_source](next.lead_email_source.md) | [next.app_user](next.app_user.md) |         |
+| Name                | Type                     | Default | Nullable | Children                                                                                                                                                                                                                        | Parents                           | Comment |
+| ------------------- | ------------------------ | ------- | -------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------- | ------- |
+| activity_id         | uuid                     |         | false    | [next.doc_judgment_job](next.doc_judgment_job.md) [next.lead_email_source](next.lead_email_source.md) [next.reply_draft_release](next.reply_draft_release.md) [next.reply_draft_sent_capture](next.reply_draft_sent_capture.md) | [next.email](next.email.md)       |         |
+| changed_at          | timestamp with time zone |         | false    |                                                                                                                                                                                                                                 |                                   |         |
+| changed_by_job      | text                     |         | true     |                                                                                                                                                                                                                                 | [next.job](next.job.md)           |         |
+| changed_by_user_id  | uuid                     |         | true     |                                                                                                                                                                                                                                 | [next.app_user](next.app_user.md) |         |
+| changed_for_user_id | uuid                     |         | true     |                                                                                                                                                                                                                                 | [next.app_user](next.app_user.md) |         |
+| user_id             | uuid                     |         | false    | [next.doc_judgment_job](next.doc_judgment_job.md) [next.lead_email_source](next.lead_email_source.md) [next.reply_draft_release](next.reply_draft_release.md) [next.reply_draft_sent_capture](next.reply_draft_sent_capture.md) | [next.app_user](next.app_user.md) |         |
 
 ## Viewpoints
 

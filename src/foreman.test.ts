@@ -71,13 +71,17 @@ const stagingMigration = `{
 	"env": { "staging": { "migrations": [{ "tag": "v1", "new_sqlite_classes": ["LiveChannel"] }] } },
 }`;
 
-function comparedRange(...commits: string[]): Reply {
+function comparedRange(
+	commits: string[],
+	files?: { filename: string; previous_filename?: string }[],
+): Reply {
 	return {
 		path: baselineComparison,
 		body: {
 			status: "ahead",
 			ahead_by: commits.length,
 			commits: commits.map((sha) => ({ sha })),
+			files,
 		},
 	};
 }
@@ -85,7 +89,7 @@ function comparedRange(...commits: string[]): Reply {
 function baselineAndRange(...commits: string[]): Reply[] {
 	return [
 		successfulDeploys(deploys(run(earlier, 1, "success"))),
-		comparedRange(...commits),
+		comparedRange(commits),
 		{ path: configPath(earlier), text: unchangedConfig },
 	];
 }
@@ -410,7 +414,9 @@ test("a cancelled descendant leaves a failed migration forward only", () => {
 test("a migration in an intermediate commit blocks a revert after the target removes it", () => {
 	const result = production([
 		{ path: list, body: deploys(run(target, 2, "failure")) },
-		...baselineAndRange(middle, target),
+		successfulDeploys(deploys(run(earlier, 1, "success"))),
+		comparedRange([middle, target], [{ filename: "src/worker.ts" }]),
+		{ path: configPath(earlier), text: unchangedConfig },
 		{ path: configPath(target), text: unchangedConfig },
 		{ path: configPath(middle), text: stagingMigration },
 	]);
@@ -428,7 +434,7 @@ test("a restarted success on a later results page sets the migration baseline", 
 			}),
 			2,
 		),
-		comparedRange(target),
+		comparedRange([target]),
 		{ path: configPath(earlier), text: stagingMigration },
 		{ path: configPath(target), text: stagingMigration },
 	]);
@@ -488,7 +494,7 @@ test("JSONC syntax inside migration strings is preserved", () => {
 		production([
 			{ path: list, body: deploys(run(target, 2, "failure")) },
 			successfulDeploys(deploys(run(earlier, 1, "success"))),
-			comparedRange(target),
+			comparedRange([target]),
 			{ path: configPath(earlier), text: baseline },
 			{ path: configPath(target), text: changed },
 		]),
@@ -524,7 +530,7 @@ test("a restarted older workflow can put an older commit back in production", ()
 		{ path: list, body: deploys(run(target, 2, "success"), restarted) },
 		{ path: compare(earlier), body: { status: "behind" } },
 		successfulDeploys(deploys(restarted, run(target, 2, "success"))),
-		comparedRange(target),
+		comparedRange([target]),
 		{ path: configPath(earlier), text: unchangedConfig },
 		{ path: configPath(target), text: unchangedConfig },
 	]);
@@ -626,6 +632,38 @@ test("a later success can supersede a cancelled deploy", () => {
 		"11",
 	);
 	assert.equal(result.status, 0, result.stdout + result.stderr);
+});
+
+test("Foreman production check skips wrangler.jsonc fetches when compare files omit it", () => {
+	const result = production([
+		{ path: list, body: deploys(run(target, 1, "failure")) },
+		successfulDeploys(deploys(run(earlier, 1, "success"))),
+		{
+			path: baselineComparison,
+			body: {
+				status: "ahead",
+				ahead_by: 1,
+				commits: [{ sha: target }],
+				files: [{ filename: "src/worker.ts" }],
+			},
+		},
+	]);
+	assert.equal(result.status, 1, result.stdout + result.stderr);
+	assert.doesNotMatch(result.stdout + result.stderr, forwardOnly);
+});
+
+test("Foreman checks for migrations when wrangler.jsonc is renamed", () => {
+	const result = production([
+		{ path: list, body: deploys(run(target, 2, "failure")) },
+		successfulDeploys(deploys(run(earlier, 1, "success"))),
+		comparedRange(
+			[target],
+			[{ filename: "worker.jsonc", previous_filename: "wrangler.jsonc" }],
+		),
+		{ path: configPath(earlier), text: stagingMigration },
+		{ path: configPath(target), status: 404 },
+	]);
+	assertForwardOnly(result);
 });
 
 for (const signal of ["SIGTERM", "SIGINT"] as const) {
