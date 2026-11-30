@@ -1,5 +1,7 @@
 import { type RawBuilder, sql, type Transaction } from "kysely";
 import { hasToolCallMarkup, isoMillis } from "../answer.ts";
+import { sourceInMailbox } from "../home-email-thread.ts";
+
 import { checkInWording, homeDayAt } from "../home-steps.ts";
 import type { DB } from "../next-database.d.ts";
 import { nameOldRecords, readOldRecordNames } from "../old-record-names.ts";
@@ -167,4 +169,46 @@ export async function readNextRecentActivity(
 			calendar_history: calendar.rows,
 		},
 	};
+}
+
+export async function readFiledActivity(
+	db: Transaction<DB>,
+	userId: string,
+	subject: { kind: string; id: string },
+	limit: number,
+) {
+	const { rows } = await sql<{
+		kind: string;
+		occurred_at: string;
+		summary: string | null;
+		body: string | null;
+		parent_deal_id: string | null;
+		parent_party_id: string | null;
+	}>`
+		with targets as (${filedTo(subject.kind, subject.id, new Date().toISOString())}),
+		filed as (
+			select distinct on (link.activity_id) link.activity_id, t.deal_id, t.party_id
+			from targets t join activity_about link
+				on link.deal_id = t.deal_id or link.party_id = t.party_id
+			order by link.activity_id, t.rank, t.deal_id, t.party_id
+		)
+		select kind, ${isoMillis(sql.ref("at"))} as occurred_at, summary, body,
+			parent_deal_id, parent_party_id
+		from (
+			select a.id, a.happened_at as at, a.kind, f.deal_id as parent_deal_id,
+				f.party_id as parent_party_id,
+				case when a.kind = 'email' then 'Filed email' else a.summary end as summary,
+				case when a.kind = 'email' and ${sourceInMailbox(sql.ref("e.activity_id"), userId, { requireMailbox: true })}
+					then nullif(e.body, '') end as body
+			from filed f join activity a on a.id = f.activity_id
+			left join email e on e.activity_id = a.id
+			where (a.kind <> 'email' or e.activity_id is not null)
+			union all
+			select s.id, coalesce(s.done_at, s.resolved_at, s.created_at), 'next_step',
+				s.deal_id, s.party_id, s.what, null
+			from next_step s
+			where exists (select from targets t where t.deal_id = s.deal_id or t.party_id = s.party_id)
+		) entries order by at desc, kind, id limit ${limit}
+	`.execute(db);
+	return rows;
 }

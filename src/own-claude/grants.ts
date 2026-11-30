@@ -196,8 +196,13 @@ export async function accessGrant(
 ) {
 	const {
 		rows: [grant],
-	} = await db.query<{ scopes: Scope[]; expires_at: Date }>(
-		`select g.scopes, t.expires_at
+	} = await db.query<{
+		scopes: Scope[];
+		expires_at: Date;
+		id: string;
+		slug: string;
+	}>(
+		`select g.scopes, t.expires_at, g.partner_id as id, p.slug
 		 from doctorcre_auth.claude_token t
 		 join doctorcre_auth.claude_grant g on g.id = t.grant_id
 		 join doctorcre_auth.partner p on p.app_user_id = g.partner_id

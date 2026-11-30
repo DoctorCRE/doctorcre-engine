@@ -488,6 +488,7 @@ export const proposalDecisions = new Hono<NextSaveEnv>().post(
 				const { owner_party_id: editedOwner, what, due_on } = r.edits ?? {};
 				const ownerEdit = isUuid(editedOwner) ? editedOwner : undefined;
 				const owner = ownerEdit ?? p.owner_party_id;
+				const callFollowUp = p.deal_id !== null && p.activity_kind === "call";
 				// Accepting saves one step, so the person's other suggested steps on the thread are recorded as replaced.
 				const replaced =
 					accepts && p.kind === "next_step"
@@ -514,25 +515,45 @@ export const proposalDecisions = new Hono<NextSaveEnv>().post(
 					accepts && opensStep(p.kind)
 						? await saveOpenStep(
 								tx,
-								{ ...p, owner_party_id: owner },
+								{
+									...p,
+									owner_party_id: owner,
+									call_activity_id: callFollowUp ? p.activity_id : null,
+								},
 								async () => {
 									if (
 										p.deal_id &&
 										(p.activity_kind === "call" ||
 											p.activity_kind === "meeting")
 									) {
-										const existing = await lockOpenDealStep(tx, {
+										const wanted = {
 											dealId: p.deal_id,
 											owner,
 											what: what ?? p.what,
+										};
+										const existing = await lockOpenDealStep(tx, {
+											...wanted,
+											callFollowUp,
 										});
-										if (existing?.matches) {
-											await sql`select set_config('engine.proposal_merged_step', ${existing.id}, true)`.execute(
+										const matchingOrdinary =
+											callFollowUp && !existing
+												? await lockOpenDealStep(tx, {
+														...wanted,
+														callFollowUp: false,
+													})
+												: undefined;
+										const merged = existing?.matches
+											? existing
+											: matchingOrdinary?.matches
+												? matchingOrdinary
+												: undefined;
+										if (merged) {
+											await sql`select set_config('engine.proposal_merged_step', ${merged.id}, true)`.execute(
 												tx,
 											);
 											return updateDecision();
 										}
-										if (existing && p.copied_call_step)
+										if (existing && (callFollowUp || p.copied_call_step))
 											return fail(409, "open_step_exists", {
 												next_step_id: existing.id,
 											});

@@ -1,5 +1,7 @@
 import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
 import { after, before, test } from "node:test";
+import { fileURLToPath, URL } from "node:url";
 import type pg from "pg";
 import { copyTest, readSchema } from "./test-copy.ts";
 import {
@@ -10,7 +12,7 @@ import {
 } from "./test-step-completions.ts";
 
 const copy = await readSchema("copy-deal-next-steps.sql");
-const { db, setup, cleanup } = copyTest();
+const { db, setup, cleanup, connectionString } = copyTest();
 const rows = async (text: string) => (await db.query(text)).rows;
 const run = async (): Promise<pg.QueryResultRow[]> => {
 	const result = await db.query(copy);
@@ -856,4 +858,77 @@ test("leaves an automation-only step and its event behind while keeping partner 
 	} finally {
 		await db.query("rollback");
 	}
+});
+
+test("the kind upgrade matches the fresh schema and backfills only eligible missing actions", async () => {
+	const definitions = () =>
+		rows(`select
+		pg_get_indexdef('next_step_one_open_per_owner'::regclass) as slot,
+		pg_get_functiondef('decide_proposal()'::regprocedure) as decision,
+		pg_get_functiondef('complete_next_step(uuid,timestamptz,text)'::regprocedure) as completion,
+		pg_get_viewdef('deal_next_date'::regclass) as date,
+		pg_get_viewdef('next_partner.deal_next_date'::regclass) as partner_date`);
+	const fresh = await definitions();
+	await db.query(`drop index next_step_one_open_per_owner;
+		create unique index next_step_one_open_per_owner on next_step (deal_id, party_id, owner_party_id)
+			nulls not distinct where status = 'open' and item_title is null and owner_party_id is not null and property_id is null;
+		insert into public.capture_post_call_candidate (id, session_id, idempotency_key, batch_hash,
+			item_index, kind, deal_id, assignee_slug, action_description, evidence_quote, confidence)
+		select v, '${id(400)}', v::text, 'repair-example', ord, 'assigned_action', '${id(10)}',
+			'partner_one', 'Example repair action', 'Example repair quote', 1
+		from unnest(array['${id(405)}', '${id(406)}', '${id(407)}']::uuid[]) with ordinality as c(v, ord);
+		insert into public.capture_post_call_action (id, candidate_id, deal_id, owner_id, description, accepted_by, accepted_at, updated_at, status)
+		values ('${id(505)}', '${id(405)}', '${id(10)}', '${id(1)}', 'Example repair action', '${id(1)}', '2025-03-01', '2025-03-02', 'open'),
+			('${id(506)}', '${id(406)}', '${id(10)}', '${id(1)}', 'Example blocked action', '${id(1)}', '2025-03-03', '2025-03-04', 'open');`);
+	assert.notDeepEqual(await definitions(), fresh);
+	await copyOnce();
+	assert.deepEqual(
+		await rows(
+			`select id from next_step where id in ('${id(505)}', '${id(506)}')`,
+		),
+		[],
+	);
+	await db.query(`insert into public.capture_post_call_action
+		(id, candidate_id, deal_id, owner_id, description, accepted_by, status, completed_at)
+		values ('${id(507)}', '${id(407)}', '${id(10)}', '${id(1)}', 'Example ended action', '${id(1)}', 'done', '2025-03-05')`);
+	const migration = await readSchema("add-deal-next-step-kinds.sql");
+	for (let attempt = 0; attempt < 2; attempt++) {
+		await db.query(migration);
+		assert.deepEqual(await definitions(), fresh);
+	}
+	const script = fileURLToPath(
+		new URL("../schema/backfill-deal-next-step-kinds.sql", import.meta.url),
+	);
+	const repair = () => {
+		const result = spawnSync(
+			"psql",
+			["-X", "--csv", "-f", script, connectionString],
+			{ encoding: "utf8" },
+		);
+		if (result.error) throw result.error;
+		assert.equal(result.status, 0, result.stderr);
+		assert.match(
+			result.stdout,
+			new RegExp(`${id(506)},next_step,${id(505)},open_step_exists`),
+		);
+	};
+	const repaired = () =>
+		rows(`select id, status, owner_party_id, call_activity_id, call_evidence_quote,
+		changed_by_user_id, (changed_at at time zone 'UTC')::date::text as changed_on
+		from next_step where id in ('${id(505)}', '${id(506)}', '${id(507)}') order by id`);
+	repair();
+	const copied = await repaired();
+	assert.deepEqual(copied, [
+		{
+			id: id(505),
+			status: "open",
+			owner_party_id: id(1),
+			call_activity_id: id(400),
+			call_evidence_quote: "Example repair quote",
+			changed_by_user_id: id(1),
+			changed_on: "2025-03-02",
+		},
+	]);
+	repair();
+	assert.deepEqual(await repaired(), copied);
 });

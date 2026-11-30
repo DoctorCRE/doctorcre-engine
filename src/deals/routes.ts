@@ -7,13 +7,8 @@ import {
 	Refusal,
 	refuse,
 } from "../answer.ts";
-import { attempt } from "../calendar/snapshot.ts";
 import { failureKind } from "../failure.ts";
-import {
-	readOpenDeals,
-	readOpenDealsDay,
-	readOpenDealsDefinition,
-} from "../ontology/open-deals.ts";
+import { readLocalOpenDeals } from "../ontology/open-deals.ts";
 import { type DatabaseEnv, readSnapshot } from "../reader.ts";
 import { isUuid } from "../uuid.ts";
 import {
@@ -209,16 +204,7 @@ deals.get("/deals", async (c): Promise<Response> => {
 		const board = await readNextBoard(db, input);
 		if (input.workspace !== "team") return board;
 
-		const definition = await attempt(db, () => readOpenDealsDefinition(db));
-		const open_deals = definition
-			? await readOpenDeals(
-					db,
-					{ surface: "local_deals", owner: "all", shortcut: "all" },
-					definition,
-					await readOpenDealsDay(db),
-				)
-			: { status: "unavailable" };
-		return { ...board, open_deals };
+		return { ...board, open_deals: await readLocalOpenDeals(db) };
 	});
 });
 

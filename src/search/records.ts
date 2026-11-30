@@ -42,7 +42,11 @@ export const partySearchDealIds = (id: string | RawBuilder<unknown>) => sql`
 	where pc.person_id = ${id} and (pc.started_on is null or pc.started_on <= current_date)
 		and (pc.ended_on is null or pc.ended_on > current_date)`;
 
-export function searchRecordsQuery(db: Transaction<DB>, input: string) {
+export function searchRecordsQuery(
+	db: Transaction<DB>,
+	input: string,
+	connector?: { limit: number; exactRef?: boolean },
+) {
 	const query = input.trim();
 	const lower = query.toLowerCase();
 	const domain = emailDomain.exec(lower)?.[1];
@@ -54,13 +58,16 @@ export function searchRecordsQuery(db: Transaction<DB>, input: string) {
 	const bareDomain = Boolean(domain && !query.startsWith("@"));
 	const exactName = sql`lower(p.name) = ${lower}`;
 	const pattern = `%${query.replace(/[\\%_]/g, "\\$&")}%`;
-	const files = query
-		? jsonArrayFrom(matchingDealFiles(db, pattern))
-		: sql`'[]'::jsonb`;
-	const partyMatch = byEmail
-		? sql`p.id in (select party_id from party_email where ${addressMatch})
+	const files =
+		query && !connector
+			? jsonArrayFrom(matchingDealFiles(db, pattern))
+			: sql`'[]'::jsonb`;
+	const partyMatch = connector?.exactRef
+		? sql`p.id::text = ${input}`
+		: byEmail
+			? sql`p.id in (select party_id from party_email where ${addressMatch})
 			or (${bareDomain} and ${exactName})`
-		: sql`p.id::text = ${lower} or p.id in (
+			: sql`p.id::text = ${lower} or p.id in (
 				select party_id from outside_id
 				where source in ('old_system', 'old_system_ref', 'old_system_lead') and lower(value) = ${lower}
 			) or p.name ilike ${pattern} or p.name operator(public.%) ${query}`;
@@ -78,15 +85,19 @@ export function searchRecordsQuery(db: Transaction<DB>, input: string) {
 			select p.id, p.kind, p.name, p.city, ${exactName} as exact_name, ${similarity} as score
 			from party p
 			where btrim(p.name) <> '' and ${Boolean(query)} and (${partyMatch})
-			order by exact_name desc, score desc, lower(p.name), p.id limit 15
+			order by exact_name desc, score desc, lower(p.name), p.id limit ${connector?.limit ?? 15}
 		),
 		matched_deals as materialized (
 			select id from deal
-			where (${bareDomain} and lower(name) = ${lower})
+			where ${
+				connector?.exactRef
+					? sql`id::text = ${input}`
+					: sql`(${bareDomain} and lower(name) = ${lower})
 				or (${Boolean(query) && !byEmail} and (name ilike ${pattern} or id::text = ${lower} or id in (
 				select deal_id from outside_id where source = 'old_system' and value = ${lower}
-			)))
-			order by lower(name), id limit 5
+			)))`
+			}
+			order by lower(name), id limit ${connector?.limit ?? 5}
 		)
 		select coalesce((
 			select jsonb_agg(to_jsonb(result) - '{exact_name,score}'::text[]
@@ -104,7 +115,7 @@ export function searchRecordsQuery(db: Transaction<DB>, input: string) {
 				) as lead_id, coalesce((
 					select jsonb_agg(to_jsonb(link) order by lower(link.name), link.id) from (
 						select d.id, d.name from deal d where d.id in (${partySearchDealIds(sql`p.id`)})
-						order by lower(d.name), d.id limit 20
+						order by lower(d.name), d.id limit ${connector?.limit ?? 20}
 					) link
 				), '[]') as deals
 				from matched_parties p

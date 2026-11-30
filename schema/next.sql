@@ -1763,7 +1763,7 @@ create table next_step (
 	constraint next_step_resolution_event check (resolution_event_id is null or status <> 'open')
 );
 
-create unique index next_step_one_open_per_owner on next_step (deal_id, party_id, owner_party_id)
+create unique index next_step_one_open_per_owner on next_step (deal_id, party_id, owner_party_id, (call_activity_id is not null))
 	nulls not distinct where status = 'open' and item_title is null and owner_party_id is not null and property_id is null;
 
 create function next_step_default_owner() returns trigger
@@ -2052,7 +2052,7 @@ begin
 	new.decided_by_user_id := acting_user;
 	new.decided_at := clock_timestamp();
 	if new.kind = 'next_step_done' then
-		perform from deal where id = new.deal_id for update;
+		perform from deal where id = new.deal_id for no key update;
 		perform from next_step where deal_id = new.deal_id and (status = 'open' or id = new.next_step_id)
 			order by id for no key update;
 		select * into held_step from next_step where id = new.next_step_id;
@@ -2067,6 +2067,7 @@ begin
 		end if;
 		new.keeps_deal_date := new.activity_kind in ('call', 'meeting') and new.next_step_id = (
 			select id from next_step where deal_id = new.deal_id and status = 'open' and item_title is null
+				and (call_activity_id is not null) = (held_step.call_activity_id is not null)
 			order by created_at desc, id desc limit 1);
 		perform complete_next_step(new.next_step_id, new.decided_at, null);
 		return new;
@@ -2115,6 +2116,7 @@ begin
 	when 'next_step', 'workflow_step' then
 		new.merged_step_id := nullif(current_setting('engine.proposal_merged_step', true), '')::uuid;
 		if new.merged_step_id is not null then return new; end if;
+		perform from deal where id = new.deal_id for no key update;
 		-- The decision can override the step owner without changing the suggestion.
 		insert into next_step (id, what, owner_party_id, due_on, deal_id, party_id, property_id,
 			call_activity_id, call_evidence_quote)
@@ -2250,8 +2252,9 @@ create view deal_next_date with (security_invoker = true) as
 	where s.deal_id is not null and s.item_title is null and (s.status = 'open' or exists (
 		select from proposal p where p.next_step_id = s.id and p.keeps_deal_date and p.decided_at = s.done_at
 		and not exists (select from next_step newer where newer.deal_id = s.deal_id
-			and newer.item_title is null and newer.created_at > p.decided_at)))
-	order by s.deal_id, s.created_at desc, s.id desc;
+			and newer.item_title is null and newer.created_at > p.decided_at
+			and (newer.call_activity_id is not null) = (s.call_activity_id is not null))))
+	order by s.deal_id, (s.call_activity_id is not null), s.created_at desc, s.id desc;
 
 -- A reply to one email, which its owner's mailbox sends. An outreach draft is sent by hand.
 create table reply_draft (
@@ -4923,8 +4926,9 @@ create view next_partner.deal_next_date as
 	where s.deal_id is not null and s.item_title is null and (s.status = 'open' or exists (
 		select from next_partner.proposal p where p.next_step_id = s.id and p.keeps_deal_date and p.decided_at = s.done_at
 		and not exists (select from next_partner.next_step newer where newer.deal_id = s.deal_id
-			and newer.item_title is null and newer.created_at > p.decided_at)))
-	order by s.deal_id, s.created_at desc, s.id desc;
+			and newer.item_title is null and newer.created_at > p.decided_at
+			and (newer.call_activity_id is not null) = (s.call_activity_id is not null))))
+	order by s.deal_id, (s.call_activity_id is not null), s.created_at desc, s.id desc;
 
 revoke all on activity, next_step, proposal, deal_phase_change, lead_stage_move, change, imported_change,
 	imported_automatic_phase_move, imported_deal_history, deal_imported_history, home_update, doc_turn
@@ -7410,6 +7414,7 @@ declare
 	successor_id uuid;
 	next_due date;
 begin
+	perform from deal d join next_step s on s.deal_id = d.id where s.id = step_id for no key update of d;
 	update next_step set resolution = 'done', done_at = completed_at, resolution_reason = reason
 	where id = step_id and status = 'open'
 	returning * into completed;

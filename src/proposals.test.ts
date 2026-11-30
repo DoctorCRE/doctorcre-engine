@@ -1004,7 +1004,9 @@ test("dismissing any proposal kind persists a nonblank reason and refuses a blan
 		id(63),
 		id(64),
 	];
+	const heldDeal = id(65);
 	await db.query(`begin; select set_config('engine.job', 'old_system', true);
+		insert into deal (id, name, owner_user_id) values ('${heldDeal}', 'Example held deal', '${USER}');
 		insert into party (id, kind, name) values ('${leadParty}', 'person', 'Dismiss Example');
 		select set_config('engine.user_id', '${USER}', true);
 		insert into activity (id, kind, happened_at) values ('${call}', 'call', now() - interval '1 hour');
@@ -1015,11 +1017,11 @@ test("dismissing any proposal kind persists a nonblank reason and refuses a blan
 		insert into email (activity_id, message_id, sender, subject, body)
 			values ('${freshEmail}', 'dismiss-test@example.test', 'clinic@example.test', 'Dismiss test', 'Example'),
 			('${newDealEmail}', 'dismiss-new-deal@example.test', 'clinic@example.test', 'New deal dismiss test', 'Example');
-		insert into activity_about (activity_id, deal_id) values ('${call}', '${DEAL}');
+		insert into activity_about (activity_id, deal_id) values ('${call}', '${DEAL}'), ('${call}', '${heldDeal}');
 		insert into activity_about (activity_id, party_id) values
 			('${call}', '${leadParty}'), ('${freshEmail}', '${CLIENT}'), ('${newDealEmail}', '${CLIENT}');
 		insert into next_step (id, deal_id, owner_party_id, what, due_on)
-			values ('${step}', '${DEAL}', '${USER}', 'Overdue step for dismiss test', '2001-01-01');
+			values ('${step}', '${heldDeal}', '${USER}', 'Overdue step for dismiss test', '2001-01-01');
 		commit;`);
 	const specs: object[] = [
 		{
@@ -1030,7 +1032,7 @@ test("dismissing any proposal kind persists a nonblank reason and refuses a blan
 		},
 		{
 			kind: "next_step_done",
-			deal_id: DEAL,
+			deal_id: heldDeal,
 			next_step_id: step,
 			activity_id: call,
 			evidence: "Done.",

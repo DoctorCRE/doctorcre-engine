@@ -106,7 +106,7 @@ async function catalog(db: pg.Client) {
 	};
 }
 
-test("removing call privacy and adding the phase source matches a fresh build", async () => {
+test("replaying call privacy, phase history and step upgrades matches a fresh build", async () => {
 	const { db } = migrated;
 	assert.deepEqual(
 		(
@@ -169,6 +169,7 @@ test("removing call privacy and adding the phase source matches a fresh build", 
 	await applyPhaseSource();
 	await db.query(await readSchema("add-next-step-repeat.sql"));
 	await db.query(await readSchema("add-step-item-progress.sql"));
+	await db.query(await readSchema("add-deal-next-step-kinds.sql"));
 	assert.deepEqual(await columns(db, phaseView), [
 		...previousColumns,
 		{ name: "source_event_id", type: "uuid" },

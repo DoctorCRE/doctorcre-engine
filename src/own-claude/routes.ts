@@ -38,7 +38,15 @@ import {
 	tokenRequest,
 } from "./oauth.ts";
 
-export type OwnClaudeEnv = PartnerSessionEnv & { Bindings: ClaudeBindings };
+import { callReadTool, readTools } from "./reads.ts";
+
+export type OwnClaudeEnv = PartnerSessionEnv & {
+	Bindings: ClaudeBindings & { DATABASE?: { connectionString: string } };
+	Variables: {
+		claudeViewer: { id: string; slug: string };
+		claudeIssuer: string;
+	};
+};
 type Route = Context<OwnClaudeEnv>;
 const authorizePath = "/auth/oauth2/authorize";
 const tokenPath = "/auth/oauth2/token";
@@ -343,6 +351,8 @@ claudeResource.all("/mcp", async (c, next) => {
 		if (!grant) return challenge(401);
 		if (!grant.scopes.includes("mcp:read")) return challenge(403);
 		if (c.req.header("Origin") !== undefined) return c.body(null, 403, headers);
+		c.set("claudeViewer", grant);
+		c.set("claudeIssuer", target.issuer);
 		await next();
 	} catch {
 		return unavailable();
@@ -360,7 +370,7 @@ claudeResource.all(
 			return c.body(null, 405, { ...headers, Allow: "POST" });
 		const [
 			{ Server },
-			{ ListToolsRequestSchema },
+			{ CallToolRequestSchema, ListToolsRequestSchema },
 			{ WebStandardStreamableHTTPServerTransport },
 		] = await Promise.all([
 			import("@modelcontextprotocol/sdk/server/index.js"),
@@ -371,7 +381,16 @@ claudeResource.all(
 			{ name: "doctorcre", version: "1.0.0" },
 			{ capabilities: { tools: {} } },
 		);
-		server.setRequestHandler(ListToolsRequestSchema, () => ({ tools: [] }));
+		server.setRequestHandler(ListToolsRequestSchema, () => ({
+			tools: readTools,
+		}));
+		server.setRequestHandler(CallToolRequestSchema, ({ params }) =>
+			callReadTool(params.name, params.arguments, {
+				origin: c.get("claudeIssuer"),
+				connectionString: c.env.DATABASE?.connectionString,
+				partner: c.get("claudeViewer"),
+			}),
+		);
 		const transport = new WebStandardStreamableHTTPServerTransport({
 			enableJsonResponse: true,
 		});

@@ -48,7 +48,9 @@ before(async () => {
 				check (kind in ('email_summary', 'email_filing', 'email_split', 'introduction'));
 		drop table next.partner_ask;
 		drop table next.updates_filing_check;
-		drop index next.next_step_id_party_id;
+		drop index next.next_step_id_party_id, next.next_step_one_open_per_owner;
+		create unique index next_step_one_open_per_owner on next.next_step (deal_id, party_id, owner_party_id)
+			nulls not distinct where status = 'open' and item_title is null and owner_party_id is not null and property_id is null;
 		drop trigger email_reply_review_lock on next.email;
 		drop table next.reply_draft_sent_capture, next.reply_draft_release, next.reply_draft_review_basis;
 		drop function next.email_reply_review_lock(), next.keep_reply_draft_release_facts(),

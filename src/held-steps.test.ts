@@ -798,3 +798,26 @@ test("dismissing a hold leaves the repeating occurrence open and creates no Acti
 		1,
 	);
 });
+
+test("completing a held ordinary step keeps its deal date beside a newer call follow-up", async () => {
+	const source = await fixture("call");
+	await db
+		.query(`begin; select set_config('engine.job', 'old_system', true);
+		insert into next_step (deal_id, owner_party_id, what, due_on, created_at, call_activity_id, call_evidence_quote)
+		values ('${source.deal_id}', '${ownerId}', 'Example call follow-up', '2001-02-09', '2001-01-04',
+			'${source.activity_id}', 'Example evidence');
+		commit;`)
+		.catch(async (error: unknown) => {
+			await db.query("rollback");
+			throw error;
+		});
+	const [created, proposal] = await hold(source);
+	assert.equal(created, 201);
+	assert.equal((await decide(proposal.proposal_id, "accept"))[0], 200);
+	const { rows } = await db.query(
+		"select keeps_deal_date from proposal where id = $1",
+		[proposal.proposal_id],
+	);
+	assert.deepEqual(rows, [{ keeps_deal_date: true }]);
+	assert.equal(await dealDate(source.deal_id), "2001-02-01");
+});

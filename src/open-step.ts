@@ -8,6 +8,7 @@ type StepOwner = {
 	deal_id?: string | null | undefined;
 	party_id?: string | null | undefined;
 	owner_party_id: string | null;
+	call_activity_id?: string | null | undefined;
 };
 
 export async function saveOpenStep<T>(
@@ -15,6 +16,10 @@ export async function saveOpenStep<T>(
 	step: StepOwner,
 	save: () => Promise<T>,
 ): Promise<T> {
+	if (step.deal_id)
+		await sql`select from deal where id = ${step.deal_id}::uuid for no key update`.execute(
+			tx,
+		);
 	await sql`savepoint open_step`.execute(tx);
 	try {
 		const result = await save();
@@ -35,6 +40,7 @@ export async function saveOpenStep<T>(
 			select id from next_step
 			where status = 'open' and item_title is null and property_id is null
 				and owner_party_id = coalesce(${step.owner_party_id}::uuid, nullif(current_setting('engine.user_id', true), '')::uuid)
+				and (call_activity_id is not null) = ${Boolean(step.call_activity_id)}
 				and deal_id is not distinct from ${step.deal_id ?? null}::uuid
 				and party_id is not distinct from ${step.party_id ?? null}::uuid`.execute(
 			tx,

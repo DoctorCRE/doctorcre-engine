@@ -305,7 +305,7 @@ export const selectNextDeals = (
 				"last_touch",
 			),
 			sql<string | null>`(select what from next_step
-				where deal_id = d.id and status = 'open' and item_title is null
+				where deal_id = d.id and status = 'open' and item_title is null and call_activity_id is null
 				order by created_at desc, id desc limit 1)`.as("next_step"),
 			sql`(select coalesce(jsonb_agg(jsonb_build_object('id', s.id, 'title', s.item_title,
 				'status', s.status, 'due_on', s.due_on, 'bullets', s.item_bullets, 'source_ref', s.source_ref)
@@ -438,6 +438,7 @@ const boardAction =
 	(names: OldRecordNames) =>
 	({ call_follow_up, ...action }: OpenAction) => ({
 		...action,
+		kind: call_follow_up ? ("call_follow_up" as const) : ("ordinary" as const),
 		description: checkInWording(action.description, names),
 		item_id: stepItemId({ id: action.id, call_follow_up }),
 	});
@@ -446,14 +447,18 @@ const openActions = (about: RawBuilder<unknown>, clientStep = false) =>
 	sql<
 		OpenAction[]
 	>`(select coalesce(json_agg(action order by due_on nulls last, id), '[]') from (
-		select s.id, u.slug as owner, s.due_on, s.call_activity_id is not null as call_follow_up,
+		select s.id, s.owner, s.due_on, s.call_activity_id is not null as call_follow_up,
 			s.what as description, ${!clientStep}::boolean as date_writable,
 			(select coalesce(max(ch.id), 0)::float8 from change ch
 				where ch.table_name = 'next_step' and ch.record = jsonb_build_object('id', s.id)) as seen_change_id
 			${clientStep ? sql`, true as client_step` : sql``}
-		from next_step s left join app_user u on u.id = s.owner_party_id
-		where ${about} and s.status = 'open' and s.item_title is null
-		order by s.due_on nulls last, s.id limit 3
+		from (
+			select step.*, u.slug as owner, row_number() over (partition by (step.call_activity_id is not null)
+				order by u.is_account_partner desc nulls last, step.due_on nulls last, step.id) as kind_rank
+			from next_step step left join app_user u on u.id = step.owner_party_id
+			where ${about} and step.status = 'open' and step.item_title is null
+		) s
+		where s.kind_rank <= 3
 	) action)`;
 
 type ClientDeal = { client_id: string | null; operating_state: string | null };
@@ -492,8 +497,8 @@ export async function readLocalBoardHeadlineRows(
 		const deals = await rows
 			.select([
 				"client_id",
-				openActions(sql`s.deal_id = board.id`).as("open_actions"),
-				openActions(sql`s.party_id = board.client_id`, true).as(
+				openActions(sql`step.deal_id = board.id`).as("open_actions"),
+				openActions(sql`step.party_id = board.client_id`, true).as(
 					"client_actions",
 				),
 			])
@@ -574,8 +579,10 @@ export async function readNextBoard(db: Transaction<DB>, input: BoardInputs) {
 				)
 				.end()
 				.as("timeline_facts"),
-			openActions(sql`s.deal_id = board.id`).as("open_actions"),
-			openActions(sql`s.party_id = board.client_id`, true).as("client_actions"),
+			openActions(sql`step.deal_id = board.id`).as("open_actions"),
+			openActions(sql`step.party_id = board.client_id`, true).as(
+				"client_actions",
+			),
 			// Deal notes have their own section and did not feed the old card summary.
 			sql`(select to_jsonb(latest) - 'id' from (
 				select a.id, a.kind, a.summary, a.happened_at as occurred_at
@@ -627,7 +634,7 @@ export async function readNextBoard(db: Transaction<DB>, input: BoardInputs) {
 			count(b.id) filter (where b.operating_state = 'active' and b.attention is not null)::int as attention_deals,
 			count(b.id) filter (where b.operating_state = 'active' and exists (
 				select from next_step s where s.deal_id = b.id and s.status = 'open'
-				and s.item_title is null and s.due_on < days.today
+				and s.item_title is null and s.call_activity_id is null and s.due_on < days.today
 			))::int as overdue_deals,
 			count(b.id) filter (where b.operating_state = 'active' and (b.last_touch is null or b.last_touch::date < days.today - 14))::int as stale_deals
 		from national_account na join party p on p.id = na.party_id

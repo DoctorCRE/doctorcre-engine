@@ -123,12 +123,18 @@ export const currentLeaseOf = (db: Transaction<DB>, deal: Expression<string>) =>
 		])
 		.where("lease.deal_id", "=", deal);
 
+const stepKind = (activity: Expression<string | null>) =>
+	sql<
+		"ordinary" | "call_follow_up"
+	>`case when ${activity} is null then 'ordinary' else 'call_follow_up' end`;
+
 export const stepsOf = (db: Transaction<DB>, deal: Expression<string>) =>
 	selectStepsWithOrigin(db)
 		.leftJoin("app_user as o", "o.id", "s.owner_party_id")
 		.leftJoin("app_user as by", "by.id", "s.changed_by_user_id")
 		.select((eb) => [
 			"s.id",
+			stepKind(eb.ref("s.call_activity_id")).as("kind"),
 			"o.slug as owner",
 			eb.fn.coalesce("by.slug", "s.changed_by_job").as("actor"),
 			"s.what as description",
