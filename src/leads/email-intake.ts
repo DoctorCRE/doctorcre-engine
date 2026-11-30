@@ -89,7 +89,7 @@ function quotesFact(evidence: string, fact: string) {
 }
 
 const phoneToken =
-	/(\+?\(?\d+(?:[(). \t-]+\d+)*\)?)(?:[ \t]*(?:ext\.?|x)[ \t]*\d+)?/gi;
+	/((?:(?:(?:\+\d+|1)[ \t-]?)?\(\d+\)[. \t-]?\d+|\+?\d+)(?:(?:[. \t]|[ \t]?-+[ \t]?)\d+)*)(?:[ \t]*(?:ext\.?|x)[ \t]*\d+)?/gi;
 const phoneWord = /[\w+]/;
 
 function e164Phone(number: string) {
