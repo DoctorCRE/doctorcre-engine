@@ -50,6 +50,14 @@ Keep the grant and proposal in the same environment's Neon database. In C5 lock 
 
 The listed internal saves need business confirmation under F4 and Q3. They invoke no Q1 action. Native file writes, commands, external sends and external data changes are unavailable through the connector. Any later Q1 action must originate in Ask Doc on its own live claim and go through F6 before dispatch. Claude's connection and its proposal confer no F6 grant. Reply review and **Send reply** use the app's existing separate submission and delivery controls. [Q1](doc-harness/questions.md#q1-standing-grant-scope) · [F6](doc-harness/flows.md#f6-approve-an-action) · [Reply submission](../src/reply-drafts.ts#L258)
 
+### Engine review read
+
+The app calls `GET /api/engine/claude/review/:proposal_id` on the `PartnerApp` binding with the app origin and the partner's session cookie. Responses use `Cache-Control: no-store`. A missing session returns HTTP 401 with `{error: "unauthorized", state: "sign_in_required"}`. A foreign, unknown or malformed proposal ID returns HTTP 404 with `{error: "unavailable"}`.
+
+A pending review returns HTTP 200 with `{status: "pending", proposal_id, can_decide: true, record, action, evidence, step_evidence, effects, expires_at, save_key, payment?}`. The read checks the originating grant, deadline and current access to the deal, evidence and exact targets. The action carries the original proposed values and version proofs in the [C3 action shape](own-claude-saves.md#confirmed-actions). `record` is the deal and has the same `{kind, id, label, href}` shape as each item in `evidence` and `step_evidence`. `step_evidence` lists the reviewed steps, with the ordinary step first when present. `effects` is an array of display strings. `expires_at` is an ISO instant and `save_key` is a stable UUID. Only `mark_paid` includes `payment: {commission_id, invoiced_on, amount, href}` for the selected invoice. The invoice date is an ISO calendar date and the amount is a decimal string or null.
+
+An owner receives HTTP 200 with `{status, proposal_id, can_decide: false}` when the status is `expired`, `revoked`, `unavailable`, `denied`, `stale`, `refused` or `saved`. A saved review includes `confirmed_at` from the partner-owned save receipt when present. It includes `result: {kind, id, href}` while the result, target and all evidence remain accessible. Result kinds are `activity`, `next_step`, `complete_deal_actions`, `critical_date` and `payment` for the corresponding actions in the save contract. Deal completion also returns `result.completed` with the completed step IDs and change IDs. The GET leaves proposal, receipt and business records unchanged.
+
 ## Reads that still need a replacement
 
 - The old live pipeline call review session. The app has Monday review.

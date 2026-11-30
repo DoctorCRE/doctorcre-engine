@@ -244,6 +244,23 @@ export async function listConnections(
 	return rows;
 }
 
+export async function hasLiveProposalGrant(
+	db: pg.Client,
+	{ issuer, resource }: Audience,
+	partnerId: string,
+	grantId: string,
+) {
+	const { rowCount } = await db.query(
+		`select g.id from doctorcre_auth.claude_grant g
+		 join doctorcre_auth.partner p on p.app_user_id = g.partner_id
+		 where g.id = $1 and g.partner_id = $2 and g.issuer = $3 and g.resource = $4
+		   and 'mcp:propose' = any(g.scopes)
+		   and g.revoked_at is null and g.expires_at > statement_timestamp()`,
+		[grantId, partnerId, issuer, resource],
+	);
+	return rowCount === 1;
+}
+
 export async function revokeConnection(
 	db: pg.Client,
 	{ issuer, resource }: Audience,

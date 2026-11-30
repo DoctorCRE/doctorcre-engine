@@ -42,6 +42,7 @@ import {
 
 import { proposeSave } from "./proposals.ts";
 import { callReadTool, readTools, toolResult } from "./reads.ts";
+import { readProposalReview } from "./review.ts";
 
 export type OwnClaudeEnv = PartnerSessionEnv & {
 	Bindings: ClaudeBindings & {
@@ -124,6 +125,27 @@ function appSession(c: Route, origin: string) {
 }
 
 export const claudeApp = new Hono<OwnClaudeEnv>();
+
+claudeApp.get(
+	"/api/engine/claude/review/:proposal_id",
+	requirePartnerSession,
+	appRoute(["GET"], async (c, target) => {
+		const id = c.req.param("proposal_id");
+		const review = isUuid(id)
+			? await readProposalReview({
+					id,
+					target,
+					session: c.get("partnerSession"),
+					reader: c.env.DATABASE?.connectionString,
+					writer: c.env.DATABASE_WRITER?.connectionString,
+					auth: c.env.PARTNER_AUTH_DATABASE?.connectionString,
+				})
+			: null;
+		return review
+			? Response.json(review, { headers })
+			: Response.json({ error: "unavailable" }, { status: 404, headers });
+	}),
+);
 
 claudeApp.all(
 	"/.well-known/oauth-authorization-server",

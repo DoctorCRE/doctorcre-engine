@@ -23,7 +23,7 @@ const completeProof = z.strictObject({
 });
 const deal = { deal_id: uuid };
 
-const action = z.discriminatedUnion("kind", [
+export const proposalAction = z.discriminatedUnion("kind", [
 	z.strictObject({ kind: z.literal("add_deal_note"), ...deal, text }),
 	z.strictObject({
 		kind: z.literal("set_next_step"),
@@ -62,24 +62,26 @@ const action = z.discriminatedUnion("kind", [
 	}),
 ]);
 
-const evidence = z.strictObject({
+export const evidenceRef = z.strictObject({
 	kind: z.enum(["deal", "step", "critical_date", "payment"]),
 	id: uuid,
 });
 const envelope = z.strictObject({
 	request_id: uuid,
 	action: z.looseObject({ kind: z.string().min(1) }),
-	evidence: z.array(evidence).min(1).max(5),
+	evidence: z.array(evidenceRef).min(1).max(5),
 });
 
-export type EvidenceRef = z.infer<typeof evidence>;
-export type ProposalAction = z.infer<typeof action>;
+export type EvidenceRef = z.infer<typeof evidenceRef>;
+export type ProposalAction = z.infer<typeof proposalAction>;
 export const proposalTool = {
 	name: "propose_save",
 	description:
 		"Prepare an exact deal update for the partner to review in DoctorCRE. Use IDs and versions from get_deal and include the exact deal as evidence.",
 	inputSchema: {
-		...z.toJSONSchema(envelope.extend({ action }), { io: "input" }),
+		...z.toJSONSchema(envelope.extend({ action: proposalAction }), {
+			io: "input",
+		}),
 		type: "object" as const,
 	},
 };
@@ -88,9 +90,11 @@ export function parseProposal(input: unknown) {
 	const params = envelope.safeParse(input);
 	if (!params.success) return { code: "invalid_input" as const };
 	const { kind } = params.data.action;
-	if (!action.options.some((option) => option.shape.kind.value === kind))
+	if (
+		!proposalAction.options.some((option) => option.shape.kind.value === kind)
+	)
 		return { code: "unsupported_action" as const };
-	const parsed = action.safeParse(params.data.action);
+	const parsed = proposalAction.safeParse(params.data.action);
 	if (!parsed.success) return { code: "invalid_input" as const };
 	return { ...params.data, action: parsed.data };
 }
