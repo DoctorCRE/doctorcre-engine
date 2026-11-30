@@ -7,7 +7,7 @@ import { join } from "node:path";
 import { after, before, test } from "node:test";
 import { fileURLToPath, URL } from "node:url";
 import { nextTransaction, setNextReadViewer } from "../next-connection.ts";
-import { copyTest } from "../test-copy.ts";
+import { copyTest, readSchema } from "../test-copy.ts";
 import { draftFromTemplate } from "./draft.ts";
 import {
 	fillTemplate,
@@ -268,6 +268,27 @@ test("the database refuses a choice with one option, a nameless fill and a secon
 		),
 		{ code: "23503" },
 	);
+});
+
+test("applying the template migration again restores a seeded trigger that drifted and leaves matching triggers untouched", async () => {
+	const migration = await readSchema("add-email-templates.sql");
+	const triggers = async () =>
+		(
+			await db.query(
+				"select template_key, deal_kind, xmin::text as version from email_template_trigger order by template_key",
+			)
+		).rows;
+	await db.query(
+		"update email_template_trigger set deal_kind = null where template_key = 'lease_execution'",
+	);
+	await db.query(migration);
+	const restored = await triggers();
+	assert.equal(
+		restored.find((row) => row.template_key === "lease_execution")?.deal_kind,
+		"lease",
+	);
+	await db.query(migration);
+	assert.deepEqual(await triggers(), restored);
 });
 
 test("a financed deal in due diligence drafts the financed wording, fills what its records know and lists the rest", async () => {
