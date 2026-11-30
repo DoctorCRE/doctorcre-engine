@@ -664,34 +664,13 @@ function boardScope({ workspace, account }: Scope) {
 	} and ${account === null ? sql`true` : sql`account_client_id = ${account}`}`;
 }
 
-const timelineSteps = (db: Transaction<DB>, deal: Expression<string>) =>
-	db
-		.selectFrom("next_step as s")
-		.leftJoin("app_user as u", "u.id", "s.owner_party_id")
-		.leftJoin(sql`board_audit`.as("audit"), (join) =>
-			join.on(
-				sql<boolean>`audit.table_name = 'next_step' and audit.record = jsonb_build_object('id', s.id)`,
-			),
-		)
-		.select((eb) => [
-			"s.id",
-			"u.slug as owner",
-			"s.status",
-			"s.what as description",
-			"s.item_title as title",
-			chicagoDay(eb.ref("s.created_at")).$notNull().as("set_on"),
-			chicagoDay(eb.ref("s.done_at")).as("done_on"),
-			asText(eb.ref("s.due_on")).as("due_on"),
-			sql<
-				number | null
-			>`case when s.status = 'open' then coalesce(audit.seen, 0) end`.as(
-				"change_id",
-			),
-		])
-		.where("s.deal_id", "=", deal)
-		.where("s.status", "in", ["open", "done"])
-		.orderBy("s.created_at")
-		.orderBy("s.id");
+type TimelineStep = Omit<
+	Parameters<typeof boardTimeline>[0]["steps"][number],
+	"label"
+> & {
+	description: string;
+	title: string | null;
+};
 
 export function boardReadQuery(db: Transaction<DB>, scope: Scope) {
 	const inScope = boardScope(scope);
@@ -795,6 +774,26 @@ export function boardReadQuery(db: Transaction<DB>, scope: Scope) {
 			order by deal_id, occurred_at desc, id desc)`,
 		)
 		.with(
+			(cte) => cte("board_steps").materialized(),
+			() => sql`(
+			select s.id, s.deal_id, s.party_id, s.status, s.what, s.item_title, s.call_activity_id,
+				s.created_at, s.done_at, s.due_on, u.slug as owner, coalesce(audit.seen, 0) as seen
+			from next_step s left join app_user u on u.id = s.owner_party_id
+			left join board_audit audit on audit.table_name = 'next_step'
+				and audit.record = jsonb_build_object('id', s.id))`,
+		)
+		.with(
+			"board_timeline_steps",
+			() => sql<{ deal_id: string }>`(
+			select deal_id, json_agg(json_build_object(
+				'id', id, 'owner', owner, 'status', status, 'description', what, 'title', item_title,
+				'set_on', ${chicagoDay(sql`created_at`)}, 'done_on', ${chicagoDay(sql`done_at`)}, 'due_on', due_on::text,
+				'change_id', case when status = 'open' then seen end
+			) order by created_at, id) as steps
+			from board_steps where deal_id is not null and status in ('open', 'done')
+			group by deal_id)`,
+		)
+		.with(
 			"board_actions",
 			() => sql<{
 				subject_id: string;
@@ -808,15 +807,13 @@ export function boardReadQuery(db: Transaction<DB>, scope: Scope) {
 					from (select id, owner, due_on, call_follow_up, description, date_writable, seen_change_id) action
 				) order by due_on nulls last, id) as actions
 			from (
-				select coalesce(s.deal_id, s.party_id) as subject_id, s.id, u.slug as owner, s.due_on,
+				select coalesce(s.deal_id, s.party_id) as subject_id, s.id, s.owner, s.due_on,
 					s.call_activity_id is not null as call_follow_up, s.what as description,
 					s.deal_id is not null as date_writable, s.deal_id is null as client_step,
-					coalesce(audit.seen, 0) as seen_change_id,
+					s.seen as seen_change_id,
 					row_number() over (partition by (s.deal_id is null), coalesce(s.deal_id, s.party_id)
 						order by s.due_on nulls last, s.id) as rank
-				from next_step s left join app_user u on u.id = s.owner_party_id
-				left join board_audit audit on audit.table_name = 'next_step'
-					and audit.record = jsonb_build_object('id', s.id)
+				from board_steps s
 				where num_nonnulls(s.deal_id, s.party_id) = 1 and s.status = 'open' and s.item_title is null
 			) ranked
 			where rank <= 3 group by subject_id, client_step)`,
@@ -855,6 +852,11 @@ export function boardReadQuery(db: Transaction<DB>, scope: Scope) {
 					"phase_spans.deal_id",
 					"board.id",
 				)
+				.leftJoin(
+					"board_timeline_steps as timeline",
+					"timeline.deal_id",
+					"board.id",
+				)
 				.orderBy(sql`attention is not null`, "desc")
 				.orderBy("next_date", (o) => o.asc().nullsLast())
 				.orderBy("name")
@@ -873,7 +875,9 @@ export function boardReadQuery(db: Transaction<DB>, scope: Scope) {
 									eb.ref("board.kind"),
 									sql`coalesce(phase_spans.spans, '[]'::jsonb)`,
 								),
-								steps: jsonArrayFrom(timelineSteps(db, eb.ref("board.id"))),
+								steps: sql<
+									TimelineStep[]
+								>`coalesce(timeline.steps, '[]'::json)`,
 							}),
 						)
 						.end()

@@ -4,7 +4,7 @@ import {
 	sql,
 	type Transaction,
 } from "kysely";
-import { jsonObjectFrom } from "kysely/helpers/postgres";
+import { jsonBuildObject } from "kysely/helpers/postgres";
 import type { DB } from "../next-database.d.ts";
 import { asText } from "../reader.ts";
 
@@ -47,6 +47,7 @@ export const automaticPhaseReceipts = (db: Transaction<DB>, batched = false) =>
 				.onRef("copied.deal_id", "=", "move.deal_id")
 				.onRef("copied.happened_at", "=", "move.happened_at"),
 		)
+		.leftJoin("activity as call", "call.id", "move.call_activity_id")
 		.where((eb) =>
 			eb.or([
 				eb("copied.source_event_id", "is not", null),
@@ -106,12 +107,17 @@ export const automaticPhaseReceipts = (db: Transaction<DB>, batched = false) =>
 					),
 				])
 				.as("undoable"),
-			jsonObjectFrom(
-				eb
-					.selectFrom("activity as call")
-					.select(["call.id as activity_id", "call.happened_at"])
-					.whereRef("call.id", "=", "move.call_activity_id"),
-			).as("call"),
+			eb
+				.case()
+				.when("call.id", "is not", null)
+				.then(
+					jsonBuildObject({
+						activity_id: eb.ref("call.id").$notNull(),
+						happened_at: eb.ref("call.happened_at").$notNull(),
+					}),
+				)
+				.end()
+				.as("call"),
 		]);
 
 export const automaticPhaseReceipt = (

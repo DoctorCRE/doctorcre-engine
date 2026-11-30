@@ -265,6 +265,7 @@ const allBoards: Scope = { workspace: "all", account: null };
 
 type PlanNode = {
 	"Relation Name"?: string;
+	"CTE Name"?: string;
 	"Actual Loops": number;
 	"Shared Hit Blocks"?: number;
 	"Shared Read Blocks"?: number;
@@ -288,6 +289,28 @@ test("the protected board read batches phase, audit and activity lookups", async
 			await sql`insert into next_step (deal_id, owner_party_id, what) values
 			(${id(30)}, ${id(1)}, 'Example first action'),
 			(${id(34)}, ${id(2)}, 'Example second action')`.execute(tx);
+			await sql`
+				insert into deal (id, name, owner_user_id)
+				select ('00000000-0000-4000-8000-' || lpad(n::text, 12, '0'))::uuid,
+					'Example board deal ' || n, ${id(1)}
+				from generate_series(2001, 2180) n
+			`.execute(tx);
+			await sql`
+				insert into deal_party (deal_id, party_id, role)
+				select d.id, c.party_id, 'client'
+				from deal d join deal_party c on c.role = 'client'
+					and c.deal_id = (case when right(d.id::text, 1) in ('0', '2', '4', '6', '8')
+						then ${sql.lit(id(30))} else ${sql.lit(id(34))} end)::uuid
+				where d.name like 'Example board deal %';
+				insert into deal_phase_change (deal_id, happened_at, phase)
+				select id, '2025-01-04', 'negotiation' from deal where name like 'Example board deal %';
+				insert into activity (id, kind, summary, happened_at)
+				select id, 'email', 'Example board mail', '2025-01-05' from deal where name like 'Example board deal %';
+				insert into activity_about (activity_id, deal_id)
+				select id, id from deal where name like 'Example board deal %';
+				insert into next_step (deal_id, owner_party_id, what)
+				select id, owner_user_id, 'Example board step' from deal where name like 'Example board deal %';
+			`.execute(tx);
 			await sql`reset role`.execute(tx);
 			await sql`revoke select on next.change from engine_reader`.execute(tx);
 			await sql`set local role engine_reader`.execute(tx);
@@ -309,30 +332,31 @@ test("the protected board read batches phase, audit and activity lookups", async
 			const plan = result.rows[0]?.["QUERY PLAN"][0]?.Plan;
 			assert.ok(plan);
 			const nodes = planNodes(plan);
-			const scans = (relation: string) =>
-				nodes.filter((node) => node["Relation Name"] === relation);
-			for (const relation of [
-				"deal_phase_change",
-				"change",
-				"activity_about",
-			]) {
-				t.diagnostic(
-					`${relation} loops: ${scans(relation)
-						.map((node) => node["Actual Loops"])
-						.join(", ")}`,
-				);
+			const loops = (name: string) =>
+				nodes
+					.filter(
+						(node) => (node["Relation Name"] ?? node["CTE Name"]) === name,
+					)
+					.map((node) => node["Actual Loops"]);
+			const singleScans = ["deal_phase_change", "change", "activity_about"];
+			const batchedScans = ["activity", "board_audit"];
+			for (const relation of [...singleScans, ...batchedScans]) {
+				t.diagnostic(`${relation} loops: ${loops(relation).join(", ")}`);
 			}
 			t.diagnostic(
 				`Shared buffers: ${(plan["Shared Hit Blocks"] ?? 0) + (plan["Shared Read Blocks"] ?? 0)}`,
 			);
-			for (const relation of [
-				"deal_phase_change",
-				"change",
-				"activity_about",
-			]) {
-				const loops = scans(relation).map((node) => node["Actual Loops"]);
-				assert.deepEqual(loops.filter(Boolean), [1], relation);
-			}
+			for (const relation of singleScans)
+				assert.deepEqual(loops(relation).filter(Boolean), [1], relation);
+			assert.deepEqual(
+				Object.fromEntries(
+					batchedScans.map((name) => [
+						name,
+						loops(name).filter((count) => count > 1),
+					]),
+				),
+				{ activity: [], board_audit: [] },
+			);
 			throw rollback;
 		}),
 		rollback,
