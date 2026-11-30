@@ -42,6 +42,8 @@ const templates = {
 		`Review the reply${replyTarget(sender, deal)}`,
 	reply_failed: (sender) =>
 		sender ? `Review reply delivery to ${sender}` : "Review reply delivery",
+	reply_scheduled: (sender, deal) =>
+		`Reply${replyTarget(sender, deal)} is scheduled`,
 	reply_approved: (sender, deal) =>
 		`Reply${replyTarget(sender, deal)} is sending`,
 	reply_sent: (sender, deal) => `Reply${replyTarget(sender, deal)} was sent`,

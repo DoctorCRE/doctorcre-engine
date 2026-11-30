@@ -18,8 +18,9 @@ import { SaveRefusal } from "./save.ts";
 import { latestChange } from "./seen-change.ts";
 
 // A user with no row has chosen nothing and gets the engine's Central day.
+export const defaultPartnerTimeZone = "America/Chicago";
 const DEFAULTS = {
-	time_zone: "America/Chicago",
+	time_zone: defaultPartnerTimeZone,
 	quiet_from: null,
 	quiet_until: null,
 	push_to_device: false,

@@ -7092,6 +7092,20 @@ grant insert (draft_id, approved_revision, mailbox_user_id, manifest, manifest_s
 grant update (claim_token, claim_expires_at, review_required_at, attempt_id, dispatched_at, binding_id, outcome, failure_reason, failed_at)
 	on reply_draft_release to engine;
 
+alter table reply_draft_release
+	add column if not exists scheduled_for timestamptz,
+	add column if not exists cancelled_at timestamptz;
+
+alter table reply_draft_release drop constraint if exists reply_draft_release_schedule;
+alter table reply_draft_release add constraint reply_draft_release_schedule check (
+	(scheduled_for is null or (isfinite(scheduled_for) and ready_at <= scheduled_for
+		and (dispatched_at is null or dispatched_at >= ready_at)))
+	and (cancelled_at is null or (
+		scheduled_for is not null and outcome = 'pending'
+		and num_nonnulls(claim_token, dispatched_at, attempt_id) = 0)));
+
+grant insert (scheduled_for, ready_at), update (ready_at, cancelled_at) on reply_draft_release to engine;
+
 create or replace function reply_draft_delivery() returns trigger
 language plpgsql as $$
 declare
@@ -7109,6 +7123,13 @@ begin
 	end if;
 	select * into managed from reply_draft_release where draft_id = old.id and approved_revision = old.revision;
 	if found then
+		if by_owner and managed.cancelled_at is not null and (old.status, new.status) = ('approved', 'pending')
+			and (new.subject, new.body, new.email_activity_id, new.evidence, new.owner_user_id)
+				is not distinct from (old.subject, old.body, old.email_activity_id, old.evidence, old.owner_user_id) then
+			new.revision := old.revision + 1;
+			new.decided_at := null;
+			return new;
+		end if;
 		if by_owner and old.status = 'approved' and new.status = 'approved'
 			and (managed.review_required_at is not null or (managed.outcome = 'failed'
 				and (new.subject, new.body, new.to_address, new.cc_address)
@@ -7120,7 +7141,7 @@ begin
 		raise check_violation using message = 'managed replies use their release and exact outcome evidence',
 			constraint = 'reply_draft_managed_delivery';
 	end if;
-	if exists (select from reply_draft_release where draft_id = old.id) then
+	if old.status <> 'pending' and exists (select from reply_draft_release where draft_id = old.id) then
 		raise check_violation using message = 'a managed draft must keep its release',
 			constraint = 'reply_draft_managed_delivery';
 	end if;
@@ -7162,6 +7183,78 @@ begin
 	end if;
 	return new;
 end $$;
+
+create or replace function keep_reply_draft_schedule() returns trigger
+language plpgsql as $$
+declare
+	acting_user uuid := nullif(current_setting('engine.user_id', true), '');
+	acting_job text := nullif(current_setting('engine.job', true), '');
+begin
+	if tg_op = 'INSERT' then
+		if new.cancelled_at is not null or (new.scheduled_for is not null and (
+			new.ready_at <> new.scheduled_for or new.scheduled_for <= clock_timestamp()
+			or acting_user is distinct from new.mailbox_user_id or acting_job is not null)) then
+			raise check_violation using constraint = 'reply_draft_release_schedule';
+		end if;
+		if exists (
+			select from jsonb_array_elements(new.manifest -> 'attachments') as a(file)
+			where not exists (select from document d where
+				(d.id::text, d.name, d.content_type, d.sha256, to_jsonb(d.bytes))
+					= (file->>'document_id', file->>'name', file->>'content_type', file->>'sha256', file->'bytes')
+				and (
+					d.deal_id is not null
+					or exists (select from party_document pd where pd.document_id = d.id)
+					or exists (select from email_document ed join email_mailbox m on m.activity_id = ed.email_activity_id
+						where ed.document_id = d.id and m.user_id = new.mailbox_user_id)
+					or exists (select from reply_draft_document dd join reply_draft r on r.id = dd.reply_draft_id
+						where dd.document_id = d.id and r.owner_user_id = new.mailbox_user_id)))
+		) or exists (
+			select from jsonb_array_elements(new.manifest -> 'attachments') as a(file)
+			group by file->>'document_id' having count(*) > 1
+		) or (new.previous_attempt_id is not null and not exists (
+			select from reply_draft_release previous where previous.attempt_id = new.previous_attempt_id
+				and previous.manifest -> 'attachments' = new.manifest -> 'attachments'
+		)) then
+			raise check_violation using constraint = 'reply_draft_release_attachments';
+		end if;
+		return new;
+	end if;
+	if (new.draft_id, new.approved_revision, new.mailbox_user_id, new.manifest, new.manifest_sha256, new.scheduled_for)
+			is distinct from (old.draft_id, old.approved_revision, old.mailbox_user_id, old.manifest, old.manifest_sha256, old.scheduled_for)
+		or (old.cancelled_at is not null and new is distinct from old)
+		or (new.cancelled_at is distinct from old.cancelled_at and (
+			acting_user is distinct from old.mailbox_user_id or acting_job is not null
+			or old.scheduled_for is null or old.outcome <> 'pending' or old.dispatched_at is not null))
+		or (old.scheduled_for is not null and new.ready_at is distinct from old.ready_at and (
+			acting_user is distinct from old.mailbox_user_id or acting_job is not null
+			or old.ready_at <= clock_timestamp() or new.ready_at > clock_timestamp()
+			or old.dispatched_at is not null or old.review_required_at is not null or old.outcome <> 'pending'))
+		or (old.scheduled_for is not null and old.ready_at > clock_timestamp() and (
+			new.claim_token is not null or new.dispatched_at is not null)) then
+		raise check_violation using constraint = 'reply_draft_release_schedule';
+	end if;
+	return new;
+end $$;
+
+create or replace trigger reply_draft_release_schedule before insert or update on reply_draft_release
+	for each row execute function keep_reply_draft_schedule();
+
+create or replace function reopen_cancelled_reply_draft() returns trigger
+language plpgsql as $$
+begin
+	update reply_draft set status = 'pending', to_address = null, cc_address = null
+	where id = new.draft_id and revision = new.approved_revision and status = 'approved';
+	if not found then
+		raise check_violation using constraint = 'reply_draft_release_schedule';
+	end if;
+	return null;
+end $$;
+
+create or replace trigger reply_draft_release_cancel after update of cancelled_at on reply_draft_release
+	for each row when (old.cancelled_at is null and new.cancelled_at is not null)
+	execute function reopen_cancelled_reply_draft();
+
+revoke execute on function keep_reply_draft_schedule(), reopen_cancelled_reply_draft() from public;
 
 create or replace trigger reply_draft_delivery before insert or update on reply_draft
 	for each row execute function reply_draft_delivery();
