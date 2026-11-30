@@ -140,6 +140,20 @@ export async function readCatchUpDeal(db: Transaction<DB>, id: string) {
 		correspondence,
 		today,
 	} = deal;
+	const recentActivity = new Map(
+		activities
+			.slice(0, 5)
+			.map(({ id, occurred_at, summary }) => [
+				id,
+				{ happened_at: occurred_at, summary },
+			]),
+	);
+	for (const { activity_id, happened_at, subject } of correspondence
+		.filter((entry) => entry.kind === "email")
+		.slice(0, 5)) {
+		if (recentActivity.get(activity_id)?.summary == null)
+			recentActivity.set(activity_id, { happened_at, summary: subject });
+	}
 	return {
 		phase,
 		owner,
@@ -157,14 +171,7 @@ export async function readCatchUpDeal(db: Transaction<DB>, id: string) {
 				happened_at: created_at,
 				summary: text,
 			})),
-			...activities.slice(0, 5).map(({ occurred_at, summary }) => ({
-				happened_at: occurred_at,
-				summary,
-			})),
-			...correspondence
-				.filter((entry) => entry.kind === "email")
-				.slice(0, 5)
-				.map(({ happened_at, subject }) => ({ happened_at, summary: subject })),
+			...recentActivity.values(),
 		]
 			.sort(
 				(a, b) => +new Date(b.happened_at ?? 0) - +new Date(a.happened_at ?? 0),

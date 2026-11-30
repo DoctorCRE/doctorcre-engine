@@ -54,12 +54,12 @@ import {
 
 const source = z.string().max(64);
 const documentSkill = z.union([
-	z.strictObject({
+	z.object({
 		kind: z.literal("deal"),
 		id: z.string().regex(UUID),
 		skill: z.enum(["client_website", "requirement_email", "compare_lois"]),
 	}),
-	z.strictObject({
+	z.object({
 		kind: z.literal("lead"),
 		id: z.string().regex(UUID),
 		skill: z.literal("lead_outreach"),

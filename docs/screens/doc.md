@@ -111,12 +111,13 @@ The owner approved this design on 2026-11-25. Check each line on a signed-in app
 
 One pattern serves every button that hands a job to Doc. Deals offer **Build client website**, **Draft requirement email**, and **Compare LOIs**. Leads offer **Reach out**. Vendors offer **Draft email**. Each opens the partner's own session for that record and skill. [Skill sessions](../new-database.md#doc-skill-sessions)
 
-From a **Catch me up** stop on Deal Overview, **Ask about this** opens the composer with that exact deal and saved stop. The partner sends the question from the composer. [Catch me up](deals.md#overview)
+From a **Catch me up** stop on Deal Overview, **Ask about this** opens the composer with that exact deal and saved stop. The partner sends the question from the composer. The tour draws on up to five recent activity entries and counts each linked email once. [Catch me up](deals.md#overview)
 
 - [ ] The button sits on the record and starts with a verb that says what Doc will do.
 - [ ] Clicking it opens Ask Doc in a new chat named for the job and the record, such as "Ask Doc / Client website for Example Dental". The chat's first line says where it started, such as "Started from Example Dental, second office · Client website". The record's name opens the record.
 - [ ] Doc checks the records before it asks anything. Its first message lists what it already has, then asks only for what is missing, as a short numbered list.
 - [ ] The partner answers in the chat. Dropping a file on the typing box of a deal or lead skill files it in that record's Documents and shows it as a chip. Doc reads the extracted pages for that exact version when available. Removing the chip leaves the filed version in Documents. The box's placeholder names what the job wants, such as "Drop MLS reports or paste property links".
+- [ ] Each question carries only the file chips sent with it. **Retry** keeps the same chips. A new question with no chips starts without attachments.
 - [ ] A long job runs on its own. Doc says "You will get a notification when it is ready, or sooner if I have a question." The partner can leave.
 - [ ] When the job finishes or Doc has a question, the partner gets an app update and a phone push, such as "Client website ready for Example Dental" or "Doc has a question about Example Dental's website". It opens the result or the chat.
 - [ ] From then on the button shows the job's state, such as "Building client website · Started 2:14 PM", "Doc has a question · Answer", then "Update client website · Built Nov 9". Clicking it reopens the same chat.

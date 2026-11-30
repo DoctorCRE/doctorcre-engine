@@ -2240,6 +2240,92 @@ test("Doc skill status follows the exact claim and reruns in the same chat", asy
 	);
 });
 
+test("Doc skill turns preserve document chips on retry and keep later turns chip-free", async () => {
+	const send = client();
+	const deal = await sharedDeal("Example Document Deal");
+	const skill = { ...deal.ref, skill: "compare_lois" };
+	const { conversation_id } = await send(
+		`/skill-sessions/deal/${deal.ref.id}/compare_lois`,
+		200,
+		{ idempotency_key: randomUUID() },
+	);
+	const mac = await issue(owner);
+	const fail = async (claim_id: string) =>
+		assert.equal(
+			(await complete(mac, { claim_id, kind: "failed" })).status,
+			204,
+		);
+	await fail((await claim(mac)).claim_id);
+
+	const documents = [
+		{
+			document_id: randomUUID(),
+			extraction_id: randomUUID(),
+			name: "Example LOI.pdf",
+		},
+		{
+			document_id: randomUUID(),
+			extraction_id: null,
+			name: "Example Scan.png",
+		},
+	];
+	const context = { ...skill, documents };
+	const ask = {
+		...question,
+		idempotency_key: randomUUID(),
+		conversation_id,
+		context,
+	};
+	const { turn } = await send("/turns", 202, ask);
+	assert.deepEqual(turn.context, context);
+	const first = await claim(mac);
+	assert.deepEqual(first.turn.context, context);
+	await fail(first.claim_id);
+	await send("/turns", 409, {
+		...ask,
+		context: { ...context, documents: documents.slice(1) },
+	});
+	const retry = await send("/turns", 202, ask);
+	assert.equal(retry.turn.id, turn.id);
+	assert.deepEqual(retry.turn.context, context);
+	const retried = await claim(mac);
+	assert.deepEqual(retried.turn.context, context);
+	await fail(retried.claim_id);
+
+	for (const invalidContext of [
+		{ ...context, id: randomUUID() },
+		{ ...context, kind: "lead", skill: "lead_outreach" },
+		{ ...context, skill: "requirement_email" },
+		{ ...context, documents: [] },
+		{ ...context, documents: Array(41).fill(documents[0]) },
+		{ ...context, documents: [{ ...documents[0], document_id: "not-a-uuid" }] },
+		{
+			...context,
+			documents: [{ ...documents[0], extraction_id: "not-a-uuid" }],
+		},
+		{ ...context, documents: [{ ...documents[0], name: " " }] },
+	]) {
+		await send("/turns", 400, {
+			...ask,
+			idempotency_key: randomUUID(),
+			context: invalidContext,
+		});
+	}
+	await send("/turns", 400, {
+		...question,
+		idempotency_key: randomUUID(),
+		context,
+	});
+
+	const followUp = await send("/turns", 202, {
+		...question,
+		idempotency_key: randomUUID(),
+		conversation_id,
+	});
+	assert.deepEqual(followUp.turn.context, skill);
+	assert.deepEqual((await claim(mac)).turn.context, skill);
+});
+
 test("Catch me up saves a private sourced tour, binds each ask, and offers Rewrite on new deal activity", async (t) => {
 	const deal = await sharedDeal("Example Call Prep Clinic");
 	const differentDeal = await sharedDeal();
@@ -2247,6 +2333,7 @@ test("Catch me up saves a private sourced tour, binds each ask, and offers Rewri
 	const property = randomUUID();
 	const offer = randomUUID();
 	const lateStep = randomUUID();
+	const recentCall = randomUUID();
 	await db.query(`begin; set local engine.job = 'old_system';
 		insert into property (id, address) values ('${property}', '22 Example Way');
 		insert into deal_property (deal_id, property_id) values ('${deal.ref.id}', '${property}');
@@ -2255,6 +2342,20 @@ test("Catch me up saves a private sourced tour, binds each ask, and offers Rewri
 			values ('${offer}', '${deal.ref.id}', '${property}', 1, '${clientId}', 'client', '2026-01-01', 24);
 		insert into next_step (id, deal_id, what, owner_party_id, due_on)
 			values ('${lateStep}', '${deal.ref.id}', 'Review the offer', '${owner}', '2026-01-02');
+		insert into activity (id, kind, happened_at, summary)
+			values ('${recentCall}', 'call', '2026-01-03T18:00Z', 'Discussed the offer by phone.');
+		insert into activity_about (activity_id, deal_id) values ('${recentCall}', '${deal.ref.id}');
+		with messages as (
+			insert into activity (kind, happened_at, summary)
+			select 'email', '2026-01-04T18:00Z'::timestamptz + n * interval '1 day', 'Offer update'
+			from generate_series(0, 3) as n returning id
+		), emails as (
+			insert into email (activity_id, message_id, sender, subject, body)
+			select id, id || '@example.test', 'broker@example.test', 'Offer update', 'An update.'
+			from messages returning activity_id
+		)
+		insert into activity_about (activity_id, deal_id)
+			select activity_id, '${deal.ref.id}' from emails;
 		commit;`);
 	const path = `/skill-sessions/deal/${deal.ref.id}/catch_me_up` as const;
 	const otherPath =
@@ -2342,11 +2443,22 @@ test("Catch me up saves a private sourced tour, binds each ask, and offers Rewri
 		const read = (source: string) =>
 			useTool(credential, work.claim_id, "read", { source });
 		assert.equal(await read(`deal:${differentDeal.ref.id}`), null);
-		assert.partialDeepStrictEqual(await read(source), {
+		const facts = await read(source);
+		assert.partialDeepStrictEqual(facts, {
 			ref: deal.ref,
 			last_offer: { id: offer, round: 1 },
 			late_work: [{ id: lateStep, description: "Review the offer" }],
 		});
+		assert.deepEqual(
+			facts.activity.map(({ summary }: { summary: string }) => summary),
+			[
+				"Offer update",
+				"Offer update",
+				"Offer update",
+				"Offer update",
+				"Discussed the offer by phone.",
+			],
+		);
 		const stops = kinds.map((kind) => ({
 			kind,
 			text: `${wording} ${kind}`,

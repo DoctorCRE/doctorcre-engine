@@ -448,6 +448,7 @@ test("a current skill claim reads earlier extracted pages and refuses other reco
 		kind: "deal",
 		id: deal,
 		skill: "compare_lois",
+		documents: [{ ...args, name: "First.pdf" }],
 	});
 	const open = send(credential, current);
 	assert.deepEqual(await tool(open, name, args), {

@@ -50,6 +50,7 @@ import { userStamp } from "./next-door.ts";
 import { ACTING_USER, stampNextSave } from "./next-save.ts";
 import type { PartnerSessionEnv } from "./partner-session.ts";
 import type { DatabaseEnv } from "./reader.ts";
+import { isStoredText } from "./request-shape.ts";
 import {
 	idempotencyKey,
 	SaveRefusal,
@@ -94,6 +95,43 @@ const recordContext = z.strictObject({
 	kind: z.enum(["deal", "lead", "client", "email"]),
 	id: contextId,
 });
+const dealDocumentSkill = z.strictObject({
+	kind: z.literal("deal"),
+	id: contextId,
+	skill: z.enum(["client_website", "requirement_email", "compare_lois"]),
+});
+const leadDocumentSkill = z.strictObject({
+	kind: z.literal("lead"),
+	id: contextId,
+	skill: z.literal("lead_outreach"),
+});
+const docSkillContext = z.union([
+	catchUpContext,
+	dealDocumentSkill,
+	leadDocumentSkill,
+	z.strictObject({
+		kind: z.literal("vendor"),
+		id: contextId,
+		skill: z.literal("vendor_outreach"),
+	}),
+]);
+const documents = z
+	.array(
+		z.strictObject({
+			document_id: contextId,
+			extraction_id: contextId.nullable(),
+			name: z
+				.string()
+				.refine((name) => isStoredText(name) && name.isWellFormed()),
+		}),
+	)
+	.min(1)
+	.max(40);
+const turnSkillContext = z.union([
+	docSkillContext,
+	dealDocumentSkill.extend({ documents }),
+	leadDocumentSkill.extend({ documents }),
+]);
 const askContext = z.union([
 	recordContext.extend({
 		kind: z.literal("deal"),
@@ -112,26 +150,9 @@ const askContext = z.union([
 	comparisonContext,
 	tourAskContext,
 	recordContext,
+	turnSkillContext,
 ]);
 
-const docSkillContext = z.union([
-	catchUpContext,
-	z.strictObject({
-		kind: z.literal("deal"),
-		id: contextId,
-		skill: z.enum(["client_website", "requirement_email", "compare_lois"]),
-	}),
-	z.strictObject({
-		kind: z.literal("lead"),
-		id: contextId,
-		skill: z.literal("lead_outreach"),
-	}),
-	z.strictObject({
-		kind: z.literal("vendor"),
-		id: contextId,
-		skill: z.literal("vendor_outreach"),
-	}),
-]);
 type DocSkillContext = z.infer<typeof docSkillContext>;
 const skillTitles = {
 	catch_me_up: "Catch me up",
@@ -148,7 +169,7 @@ type Ask = {
 	args: {
 		question: string;
 		conversation_id?: string;
-		context?: z.infer<typeof askContext> | DocSkillContext;
+		context?: z.infer<typeof askContext>;
 	};
 };
 
@@ -556,10 +577,25 @@ async function reserve(
 	const previousTurn = fork?.anchor ?? latest;
 	const previous = draftContext.safeParse(previousTurn?.context).data;
 	const ref = requested ?? previous;
-	const skill = docSkillContext.safeParse(previousTurn?.context).data;
-	if (skill && args.context && !docSkillContext.safeParse(args.context).success)
+	const skill = turnSkillContext.safeParse(previousTurn?.context).data;
+	const requestedSkill =
+		args.context && "skill" in args.context ? args.context : undefined;
+	if (
+		args.context &&
+		!skillLaunch &&
+		(skill || requestedSkill) &&
+		(!skill ||
+			requestedSkill?.kind !== skill.kind ||
+			requestedSkill.id !== skill.id ||
+			requestedSkill.skill !== skill.skill)
+	)
 		reject(400, "invalid_field_value", ["context"]);
-	let context = args.context ?? skill ?? null;
+	const inheritedSkill = skill && {
+		kind: skill.kind,
+		id: skill.id,
+		skill: skill.skill,
+	};
+	let context = args.context ?? inheritedSkill ?? null;
 	if (ref) {
 		if (
 			previousTurn &&
