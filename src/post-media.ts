@@ -156,7 +156,7 @@ function judge(
 
 const MAX_FILE_BYTES = 25 * 1024 * 1024;
 
-function judgeFile(
+export function judgeFile(
 	head: Uint8Array,
 ): { type: string } | { refused: "unsupported_file" } {
 	if (ascii(head, 0, 5) === "%PDF-") return { type: "application/pdf" };

@@ -7,6 +7,7 @@ import {
 	Refusal,
 	refuse,
 } from "../answer.ts";
+import { documentTextRequest } from "../attachments.ts";
 import { attempt } from "../calendar/snapshot.ts";
 import { failureKind } from "../failure.ts";
 import {
@@ -132,32 +133,11 @@ export const dealSourceReads = new Hono<DatabaseEnv>()
 	.get(
 		"/deals/:deal/documents/:document/text",
 		async (c): Promise<Response> => {
-			const params = new URL(c.req.url).searchParams;
-			const refused = checkFields(
-				params,
-				["include_extraction", "extraction_id"],
-				{
-					vocabularies: { include_extraction: ["true"] },
-				},
-			);
-			if (refused) return refuse(c, refused);
-			const [extractionId = null, ...more] = params.getAll("extraction_id");
-			if (more.length)
-				return refuse(
-					c,
-					new Refusal(400, "invalid_field_value", {
-						fields: ["extraction_id"],
-					}),
-				);
+			const args = documentTextRequest(new URL(c.req.url).searchParams);
+			if (args instanceof Refusal) return refuse(c, args);
 			const { deal, document } = c.req.param();
-			if (
-				!isUuid(deal) ||
-				!isUuid(document) ||
-				(extractionId !== null && !isUuid(extractionId))
-			)
+			if (!isUuid(deal) || !isUuid(document))
 				return refuse(c, new Refusal(404, "not_found"));
-			const includeExtraction =
-				params.has("include_extraction") || extractionId !== null;
 			return answerNextRead(
 				c,
 				"read-deal-document-text",
@@ -165,7 +145,7 @@ export const dealSourceReads = new Hono<DatabaseEnv>()
 					(await readNextDealDocumentText(db, {
 						deal,
 						document,
-						...(includeExtraction && { extraction: { id: extractionId } }),
+						...(args.extraction && { extraction: args.extraction }),
 					})) ?? new Refusal(404, "not_found"),
 			);
 		},

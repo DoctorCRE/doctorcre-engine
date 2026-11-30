@@ -450,7 +450,8 @@ export async function recordEmail(
 		autoFile && stored
 			? await eligibleMailLinks(tx, stored.activity_id, about)
 			: about;
-	if (!stored && !links.length) throw new UnfiledEmail(unmatched);
+	if (!stored && !links.length && !(await keepUnfiledDocSentCopy(tx, email)))
+		throw new UnfiledEmail(unmatched);
 	const [from, another] = owners.filter((owner) => owner.address === sender);
 	const from_party_id =
 		activity.from_party_id ?? (another ? null : (from?.party_id ?? null));
@@ -462,9 +463,13 @@ export async function recordEmail(
 		split: email.split,
 		created: !stored,
 	});
-	if (email.sent_capture) await recordSentCapture(tx, email, activity_id);
 	const filedAbout = await linkActivity(tx, activity_id, links);
-	if (autoFile && mailboxAdded) {
+	if (email.sent_capture) await recordSentCapture(tx, email, activity_id);
+	if (
+		autoFile &&
+		mailboxAdded &&
+		(stored || links.length || email.sent_capture)
+	) {
 		const {
 			rows: [storage],
 		} = await sql<{
@@ -501,33 +506,62 @@ export async function recordEmail(
 	};
 }
 
+function sentCaptureCandidates(
+	tx: Transaction<DB>,
+	{ recipients }: CapturedEmail,
+	binding: string,
+) {
+	const to = recipients
+		.filter(({ kind }) => kind === "to")
+		.map(({ address }) => address);
+	return tx
+		.selectFrom("reply_draft_release")
+		.where("mailbox_user_id", "=", ACTING_USER)
+		.where((eb) =>
+			eb.or([
+				eb("binding_id", "=", binding),
+				eb.and([
+					eb("binding_id", "is", null),
+					eb("outcome", "=", "pending"),
+					eb("dispatched_at", "is not", null),
+					sql<boolean>`lower(manifest ->> 'to') = any(${to}::text[])`,
+				]),
+			]),
+		);
+}
+
+async function keepUnfiledDocSentCopy(
+	tx: Transaction<DB>,
+	email: CapturedEmail,
+) {
+	const binding = email.sent_capture?.binding_id;
+	const [recipient] = email.recipients;
+	if (!binding || email.recipients.length !== 1 || recipient?.kind !== "to")
+		return false;
+	await sql`select next.lock_reply_sent_mailbox(${ACTING_USER})`.execute(tx);
+	const candidate = await sentCaptureCandidates(tx, email, binding)
+		.where("doc_email_draft_id", "is not", null)
+		.where("outcome", "=", "pending")
+		.where(sql<boolean>`manifest ->> 'subject' = ${email.subject}
+			and manifest ->> 'to' = ${recipient.address}`)
+		.select("draft_id")
+		.limit(1)
+		.executeTakeFirst();
+	return candidate !== undefined;
+}
+
 async function recordSentCapture(
 	tx: Transaction<DB>,
-	{ sent_capture, recipients }: CapturedEmail,
+	email: CapturedEmail,
 	activity_id: string | null,
 ) {
+	const { sent_capture } = email;
 	if (!sent_capture || sent_capture.binding_id === null) return false;
 	const { sent_item_id, binding_id, sent_at } = sent_capture;
 	if (activity_id === null) {
 		await sql`select next.lock_reply_sent_mailbox(${ACTING_USER})`.execute(tx);
-		const to = recipients
-			.filter(({ kind }) => kind === "to")
-			.map(({ address }) => address);
-		const release = await tx
-			.selectFrom("reply_draft_release")
+		const release = await sentCaptureCandidates(tx, email, binding_id)
 			.select("draft_id")
-			.where("mailbox_user_id", "=", ACTING_USER)
-			.where((eb) =>
-				eb.or([
-					eb("binding_id", "=", binding_id),
-					eb.and([
-						eb("binding_id", "is", null),
-						eb("outcome", "=", "pending"),
-						eb("dispatched_at", "is not", null),
-						sql<boolean>`lower(manifest ->> 'to') = any(${to}::text[])`,
-					]),
-				]),
-			)
 			.limit(1)
 			.executeTakeFirst();
 		if (!release) return false;

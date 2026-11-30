@@ -17,6 +17,33 @@ import {
 	visibleSuggestion,
 } from "./home-inbox-review.ts";
 import type { DB } from "./next-database.d.ts";
+import { isArguments } from "./save-door.ts";
+
+export function hideMailReviewLink<T>(source: T): T {
+	return isArguments(source) &&
+		isArguments(source.ref) &&
+		source.ref.kind === "email" &&
+		typeof source.href === "string" &&
+		source.href !== ""
+		? { ...source, href: "" }
+		: source;
+}
+
+export function hideMailAnswerReviewLinks<
+	T extends { sources?: unknown; proposal?: unknown },
+>(answer: T): T {
+	const { sources, proposal } = answer;
+	return {
+		...answer,
+		...(Array.isArray(sources) && {
+			sources: sources.map(hideMailReviewLink),
+		}),
+		...(isArguments(proposal) &&
+			"target" in proposal && {
+				proposal: { ...proposal, target: hideMailReviewLink(proposal.target) },
+			}),
+	};
+}
 
 type FiledState = "no_pending_review" | "dismissed" | "accepted" | "superseded";
 export type MailSource = Source<"email"> & {

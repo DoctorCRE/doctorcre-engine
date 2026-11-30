@@ -3,7 +3,13 @@ import {
 	redeemWebsiteGrant,
 	verifyWebsitePassword,
 } from "./deals/client-website-access.ts";
+import { dispatchStandingJobs } from "./doc.ts";
+import { cleanQuestionFiles } from "./doc-attachments.ts";
 import { type DocBackupBindings, dispatchDocBackup } from "./doc-backup.ts";
+import {
+	type DocSkillPushBindings,
+	dispatchDocSkillPush,
+} from "./doc-skill-push.ts";
 import { failureKind } from "./failure.ts";
 import type { WriterEnv } from "./save.ts";
 import worker, {
@@ -13,9 +19,30 @@ import worker, {
 } from "./worker.ts";
 
 export default Object.assign(worker, {
-	scheduled(controller: ScheduledController, env: DocBackupBindings) {
+	scheduled(
+		controller: ScheduledController,
+		env: DocBackupBindings &
+			DocSkillPushBindings & {
+				DEAL_DOCUMENTS?: Parameters<typeof cleanQuestionFiles>[0];
+			},
+	) {
 		controller.noRetry();
-		return dispatchDocBackup(env);
+		return Promise.all([
+			dispatchDocBackup(env),
+			env.DATABASE_WRITER &&
+				dispatchStandingJobs(
+					env.DATABASE_WRITER.connectionString,
+					controller.scheduledTime,
+				).catch((error: unknown) => {
+					console.warn("Doc standing job dispatch failed:", failureKind(error));
+				}),
+			cleanQuestionFiles(env.DEAL_DOCUMENTS).catch((error: unknown) => {
+				console.warn("Doc question file cleanup failed:", failureKind(error));
+			}),
+			dispatchDocSkillPush(env).catch((error: unknown) => {
+				console.warn("Doc skill push dispatch failed:", failureKind(error));
+			}),
+		]);
 	},
 });
 

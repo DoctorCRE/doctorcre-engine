@@ -1,946 +1,64 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
-import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { mkdtempDisposable } from "node:fs/promises";
-import { registerHooks } from "node:module";
 import { join } from "node:path";
-import { after, afterEach, before, test } from "node:test";
-import { Hono } from "hono";
-import { type CompiledQuery, PostgresDriver, sql } from "kysely";
+import { test } from "node:test";
+import { URL } from "node:url";
+import { sql } from "kysely";
 import pg from "pg";
 import { prepareDocFileWrite } from "../scripts/doc-file-write.ts";
-import { sweepDealAttentionAlerts } from "./deals/attention-alerts.ts";
-import { docRoutes, recentDocTurns } from "./doc.ts";
-import { dispatchDocBackup } from "./doc-backup.ts";
+import { recentDocTurns } from "./doc.ts";
 import {
 	docLinkOwnerTransaction,
 	issueDocLink,
 	recordDocPoll,
 } from "./doc-link.ts";
-import {
-	approveDocLinkFileWrite,
-	claimDocLink,
-	completeDocLink,
-} from "./doc-link-routes.ts";
-import { docMcp } from "./doc-mcp.ts";
-import { finishDocJudgment, finishDocTurn } from "./doc-queue.ts";
 import { findDocRecords } from "./doc-reads.ts";
-import { homeInbox } from "./home-inbox.ts";
 import { nextTransaction } from "./next-connection.ts";
 import type { DB as NextDB } from "./next-database.d.ts";
-import { jobStamp, type NextSaveEnv, userStamp } from "./next-door.ts";
 import { connect } from "./reader.ts";
-import { replyDrafts, replyJobs } from "./reply-drafts.ts";
 import { copyTest, readSchema } from "./test-copy.ts";
 import {
-	followUpBindings,
-	openAiReply,
-	quietDeal,
-	quietEmail,
-} from "./test-follow-up.ts";
-
-const { db, setup, cleanup, connectionString } = copyTest();
-const owner = randomUUID();
-const other = randomUUID();
-const nonPartner = randomUUID();
-const question = {
-	idempotency_key: randomUUID(),
-	question: "What should I review?",
-};
-const refusal = {
-	kind: "refusal" as const,
-	text: "Doc cannot help with that.",
-	sources: [],
-	proposal: null,
-};
-
-before(async () => {
-	await setup();
-	await db.query(`begin; set local engine.job = 'old_system';
-		insert into party (id, kind, name) values
-			('${owner}', 'person', 'Example One'), ('${other}', 'person', 'Example Two'),
-			('${nonPartner}', 'person', 'Example Three');
-		insert into app_user (id, slug) values
-			('${owner}', 'joe'), ('${other}', 'dell'), ('${nonPartner}', 'former_partner');
-		insert into role (slug, label) values ('lead', 'Lead'), ('client', 'Client');
-		insert into stage (role, slug, label) values ('lead', 'qualified', 'Qualified');
-		insert into how_found (slug, label) values ('referral', 'Referral');
-		commit;`);
-});
-afterEach(() =>
-	db.query(`begin; set local engine.job = 'old_system';
-		delete from reply_draft where confirmed_doc_turn_id is not null or proposed_by_job in ('mail_capture', 'follow_up_draft');
-		delete from doc_turn; delete from doc_conversation; truncate doc_link, doc_link_provider;
-		delete from doc_judgment_job;
-		commit;`),
-);
-after(cleanup);
-
-type Chat = {
-	id: string;
-	title: string;
-	last_message_at: string;
-	state: "working" | "waiting_ok" | null;
-};
-type Turn = {
-	id: string;
-	idempotency_key: string;
-	state: string;
-	position: number;
-	answer: unknown;
-	answered_by: "mac" | "backup" | null;
-	context: unknown;
-	draft_review: unknown;
-	waiting_reason: string | null;
-	waiting_reason_code: string | null;
-	waiting_provider: "claude" | "codex" | null;
-	waiting_resets_at: string | null;
-	failure_reason: string | null;
-	backend: "claude" | "codex" | null;
-	confirmation: unknown;
-	approval?: unknown;
-};
-type Body<Path> = { error?: string } & (Path extends "/turns"
-	? { conversation_id: string; turn: Turn }
-	: Path extends `/records?${string}`
-		? { records: { ref: { kind: string; id: string }; label: string }[] }
-		: Path extends `/conversations/${string}`
-			? { conversation: Chat; turns: Turn[] }
-			: Path extends `/turns/${string}/confirmation`
-				? {
-						result: unknown;
-						replayed?: true;
-						next_step_id?: string;
-						href?: string;
-					}
-				: Path extends "/grants"
-					? { grants: unknown[] }
-					: Path extends
-								| `/approvals/${string}/decision`
-								| `/grants/${string}/revoke`
-						? { result: unknown; replayed?: true }
-						: { conversations: Chat[]; next_before: string | null });
-
-function client(user = "joe", writer = connectionString) {
-	const api = docRoutes();
-	const app = new Hono<typeof api extends Hono<infer Env> ? Env : never>();
-	app.use("*", async (c, next) => {
-		c.set("partner", { slug: user, display: "Example Partner" });
-		await next();
-	});
-	app.route("/", api);
-	app.route("/", homeInbox);
-	app.use("/reply-drafts/*", userStamp).route("/", replyDrafts);
-	return async <Path extends string>(
-		path: Path,
-		status: number | number[],
-		body?: object,
-	) => {
-		const response = await app.request(
-			path,
-			body && { method: "POST", body: JSON.stringify(body) },
-			{
-				DATABASE_WRITER: { connectionString: writer },
-				DATABASE: { connectionString },
-				HOME_INBOX_READ_SCHEMA: "next",
-			},
-		);
-		const result = await response.json<Body<Path>>();
-		if (typeof status === "number")
-			assert.equal(response.status, status, JSON.stringify(result));
-		else assert.ok(status.includes(response.status), JSON.stringify(result));
-		return result;
-	};
-}
-
-const expire = (id: string) =>
-	db.query("update doc_turn set claim_until = '-infinity' where id = $1", [id]);
-
-const mac = new Hono<{
-	Bindings: {
-		DATABASE_WRITER: { connectionString: string };
-		DATABASE?: { connectionString: string };
-	};
-}>()
-	.post("/claim", claimDocLink)
-	.post("/result", completeDocLink)
-	.post("/file-write", approveDocLinkFileWrite)
-	.post("/mcp", docMcp);
-
-const issue = async (user: string) =>
-	(
-		await docLinkOwnerTransaction(connectionString, user, (tx) =>
-			issueDocLink(tx, user),
-		)
-	).credential;
-const poll = async (
-	credential: string,
-	readiness: string | null = "ready",
-	work?: "judgment",
-	backend?: "claude" | "codex",
-	promptBoundary: boolean | "1" = true,
-) =>
-	mac.request(
-		"/claim",
-		{
-			method: "POST",
-			headers: {
-				Authorization: `Bearer ${credential}`,
-				...(promptBoundary && {
-					"Doc-Link-Prompt-Boundary": promptBoundary === "1" ? "1" : "3",
-				}),
-				...(readiness === null ? {} : { "Doc-Link-Readiness": readiness }),
-				...(work && { "Doc-Link-Work": work }),
-				...(backend && { "Doc-Link-Backend": backend }),
-			},
-		},
-		{ DATABASE_WRITER: { connectionString } },
-	);
-
-type Claim = {
-	kind: "turn";
-	claim_id: string;
-	conversation_id: string;
-	turn: { id: string; question: string; context: unknown };
-	history: { question: string; answer: typeof refusal }[];
-};
-
-async function claim(credential: string) {
-	const response = await poll(credential);
-	assert.equal(response.status, 200);
-	return response.json<Claim>();
-}
-
-const backupEnv = {
-	DOC_BACKUP: "true",
-	DOC_BACKUP_API_KEY: "fixture-key",
-	DOC_BACKUP_MODEL: "claude-sonnet-5-5",
-	DATABASE: { connectionString },
-	DATABASE_WRITER: { connectionString },
-};
-const tick = (env = backupEnv) => dispatchDocBackup(env);
-const modelReply = (content: object[], stop_reason = "end_turn") =>
-	Response.json({
-		type: "message",
-		role: "assistant",
-		stop_reason,
-		content,
-		usage: { output_tokens: 10 },
-	});
-const reply = (answer: object = refusal) =>
-	modelReply([{ type: "text", text: JSON.stringify(answer) }]);
-const creditsExhausted = () =>
-	Response.json(
-		{
-			error: {
-				type: "invalid_request_error",
-				message: "Your credit balance is too low to access the Anthropic API.",
-			},
-		},
-		{ status: 400 },
-	);
-const askDoc = (user = "joe") =>
-	client(user)("/turns", 202, { ...question, idempotency_key: randomUUID() });
-const chatTurn = async (chat: string, user = "joe") =>
-	(await client(user)(`/conversations/${chat}`, 200)).turns[0];
-
-const mailQuote = "When can you meet?";
-const summaryAnswer = {
-	summary: "The sender wants to meet.",
-	action_title: "Suggest a meeting time",
-	quote: mailQuote,
-};
-
-async function queueMailJudgment(partner = owner, deal?: string) {
-	const activity = await replyEmail(null, partner);
-	const id = randomUUID();
-	await db.query(
-		`with job as (
-			insert into doc_judgment_job (id, owner_user_id, activity_id, idempotency_key, kind)
-			values ($1, $2, $3, $1, case when $4::uuid is null then 'email_summary' else 'email_filing' end)
-			returning id
-		)
-		insert into doc_judgment_destination (job_id, position, deal_id)
-		select id, 1, $4 from job where $4 is not null`,
-		[id, partner, activity, deal ?? null],
-	);
-	return { id, activity };
-}
-
-test("backup saves the validated summary with its mail capture stamp", async (t) => {
-	const rejected = await queueMailJudgment();
-	const fetch = t.mock.method(globalThis, "fetch", async () =>
-		reply(summaryAnswer),
-	);
-	fetch.mock.mockImplementationOnce(async () =>
-		reply({ ...summaryAnswer, quote: "A quote absent from the email." }),
-	);
-	await tick();
-	assert.equal(fetch.mock.callCount(), 1);
-	assert.deepEqual(
-		(
-			await db.query(
-				`select j.state, s.text from doc_judgment_job j
-			left join email_summary s on s.activity_id = j.activity_id where j.id = $1`,
-				[rejected.id],
-			)
-		).rows,
-		[{ state: "failed", text: null }],
-	);
-	const { id, activity } = await queueMailJudgment();
-	await tick();
-	assert.deepEqual(
-		(
-			await db.query(
-				`select text, provenance->>'quote' as quote, provenance->>'job' as job,
-			provenance->>'job_id' as job_id from email_summary where activity_id = $1`,
-				[activity],
-			)
-		).rows,
-		[
-			{
-				text: summaryAnswer.summary,
-				quote: mailQuote,
-				job: "mail_capture",
-				job_id: id,
-			},
-		],
-	);
-});
-
-test("backup saves a grounded filing fact on the claimed deal with its receipt", async (t) => {
-	const id = randomUUID();
-	await db.query(
-		`with stamp as (select set_config('engine.job', 'old_system', true))
-		insert into deal (id, name, owner_user_id) select $1, 'Example backup deal', $2 from stamp`,
-		[id, owner],
-	);
-	const job = await queueMailJudgment(owner, id);
-	const destination = { kind: "deal", id };
-	const text = "The sender asked to meet.";
-	const fetch = t.mock.method(globalThis, "fetch", async () =>
-		reply({ facts: [{ destination, text, quote: mailQuote }] }),
-	);
-	await tick();
-	assert.equal(fetch.mock.callCount(), 1);
-	assert.deepEqual(
-		(
-			await db.query(
-				`select n.summary, n.changed_by_job, a.deal_id, fact->>'quote' as quote
-		from save_receipt r cross join lateral jsonb_array_elements(r.answer->'facts') as fact
-		join activity n on n.id = (fact->>'activity_id')::uuid
-		join activity_about a on a.activity_id = n.id
-		where r.verb = 'file-email-facts' and r.answer->>'job_id' = $1
-			and r.answer->>'source_activity_id' = $2`,
-				[job.id, job.activity],
-			)
-		).rows,
-		[
-			{
-				summary: text,
-				changed_by_job: "mail_capture",
-				deal_id: id,
-				quote: mailQuote,
-			},
-		],
-	);
-});
-
-test("backup answers chat before a mail job even when the mail owner sorts first", async (t) => {
-	const [mailOwner, chatUser] =
-		owner < other ? [owner, "dell"] : [other, "joe"];
-	await queueMailJudgment(mailOwner);
-	const { conversation_id } = await askDoc(chatUser);
-	const fetch = t.mock.method(globalThis, "fetch", async () =>
-		reply(summaryAnswer),
-	);
-	fetch.mock.mockImplementationOnce(async () => reply());
-	await tick();
-	assert.equal(
-		(await chatTurn(conversation_id, chatUser))?.answered_by,
-		"backup",
-	);
-	assert.equal(fetch.mock.callCount(), 2);
-});
-
-test("backup requeues depleted mail work and leaves the next job for another tick", async (t) => {
-	const first = await queueMailJudgment(owner);
-	const second = await queueMailJudgment(other);
-	const fetch = t.mock.method(globalThis, "fetch", async () =>
-		reply(summaryAnswer),
-	);
-	fetch.mock.mockImplementationOnce(async () => creditsExhausted());
-	await tick();
-	assert.equal(fetch.mock.callCount(), 1);
-	const states = async () =>
-		(
-			await db.query<{ state: string }>(
-				"select state from doc_judgment_job where id = any($1::uuid[])",
-				[[first.id, second.id]],
-			)
-		).rows.map(({ state }) => state);
-	assert.deepEqual(await states(), ["queued", "queued"]);
-	await tick();
-	assert.equal(fetch.mock.callCount(), 3);
-	assert.deepEqual(await states(), ["answered", "answered"]);
-});
-
-test("backup gives a ready Mac first chance and skips its active judgment claim", async (t) => {
-	const job = await queueMailJudgment();
-	const credential = await issue(owner);
-	assert.equal((await poll(credential)).status, 204);
-	const fetch = t.mock.method(globalThis, "fetch", async () =>
-		reply(summaryAnswer),
-	);
-	await tick();
-	assert.equal(fetch.mock.callCount(), 0);
-	await db.query(
-		"update doc_judgment_job set created_at = now() - interval '2 minutes' where id = $1",
-		[job.id],
-	);
-	const claimed = await poll(credential, "ready", "judgment");
-	assert.equal(claimed.status, 200);
-	const { activity_id, claim_id } = await claimed.json<{
-		activity_id: string;
-		claim_id: string;
-	}>();
-	assert.equal(activity_id, job.activity);
-	await tick();
-	assert.equal(fetch.mock.callCount(), 0);
-	assert.equal(
-		(
-			await complete(credential, {
-				claim_id,
-				kind: "judgment",
-				outcome: { kind: "answered", result: summaryAnswer },
-			})
-		).status,
-		204,
-	);
-	const next = await queueMailJudgment();
-	await db.query(
-		"update doc_judgment_job set created_at = now() - interval '2 minutes' where id = $1",
-		[next.id],
-	);
-	await tick();
-	assert.equal(fetch.mock.callCount(), 1);
-});
-
-test("a Mac's judgment answer lands on its own claim and leaves the partner's other claimed job working", async () => {
-	const answered = await queueMailJudgment();
-	const other = await queueMailJudgment();
-	const credential = await issue(owner);
-	await db.query(
-		"update doc_judgment_job set created_at = now() - interval '2 minutes' where id = $1",
-		[answered.id],
-	);
-	const claimed = await poll(credential, "ready", "judgment");
-	assert.equal(claimed.status, 200);
-	const { claim_id } = await claimed.json<{ claim_id: string }>();
-	await db.query(
-		`update doc_judgment_job j set state = 'working', claim_id = gen_random_uuid(),
-			claim_until = now() + interval '1 minute',
-			claim_source_hash = sha256(convert_to(jsonb_build_array(e.subject, e.body)::text, 'UTF8'))
-		from email e where e.activity_id = j.activity_id and j.id = $1`,
-		[other.id],
-	);
-	const done = await complete(credential, {
-		claim_id,
-		kind: "judgment",
-		outcome: { kind: "answered", result: summaryAnswer },
-	});
-	assert.equal(done.status, 204);
-	const { rows } = await db.query(
-		"select id, state from doc_judgment_job where id in ($1, $2) order by id = $1 desc",
-		[answered.id, other.id],
-	);
-	assert.deepEqual(rows, [
-		{ id: answered.id, state: "answered" },
-		{ id: other.id, state: "working" },
-	]);
-});
-
-test("backup skips a filing job that the Mac is committing as failed", async (t) => {
-	const deal = await sharedDeal();
-	const job = await queueMailJudgment(owner, deal.ref.id);
-	const credential = await issue(owner);
-	const claimed = await poll(credential, "ready", "judgment");
-	assert.equal(claimed.status, 200);
-	const { claim_id } = await claimed.json<{ claim_id: string }>();
-	await db.query(
-		`update doc_judgment_job set created_at = now() - interval '3 minutes',
-			claim_until = '-infinity' where id = $1`,
-		[job.id],
-	);
-	const fetch = t.mock.method(globalThis, "fetch", async () =>
-		reply({ facts: [] }),
-	);
-
-	const completeOnMac = () =>
-		docLinkOwnerTransaction(connectionString, owner, async (tx) => {
-			// Keep the lease valid only inside the Mac's transaction to model expiry without a timer.
-			await tx
-				.updateTable("doc_judgment_job")
-				.set({ claim_until: "infinity" })
-				.where("id", "=", job.id)
-				.execute();
-			assert.equal(
-				await finishDocJudgment(tx, owner, claim_id, { kind: "failed" }),
-				204,
-			);
-		});
-	let macCompleted = false;
-	const acquireConnection = PostgresDriver.prototype.acquireConnection;
-	t.mock.method(
-		PostgresDriver.prototype,
-		"acquireConnection",
-		async function (this: PostgresDriver) {
-			const connection = await acquireConnection.call(this);
-			const executeQuery = connection.executeQuery.bind(connection);
-			t.mock.method(
-				connection,
-				"executeQuery",
-				async <Row>(query: CompiledQuery) => {
-					if (
-						query.sql.endsWith(" for no key update") &&
-						query.parameters.includes(job.id)
-					) {
-						// Commit after candidate selection so backup must recheck the stale claim.
-						await completeOnMac();
-						macCompleted = true;
-					}
-					return executeQuery<Row>(query);
-				},
-			);
-			return connection;
-		},
-	);
-	await tick();
-	assert.ok(
-		macCompleted,
-		"Backup selected the expired claim before Mac completion",
-	);
-	const { rows } = await db.query<{ state: string }>(
-		"select state from doc_judgment_job where id = $1",
-		[job.id],
-	);
-	assert.deepEqual(
-		{ state: rows[0]?.state, calls: fetch.mock.callCount() },
-		{ state: "failed", calls: 0 },
-	);
-});
-
-test("backup skips a chat turn that the Mac is committing as failed", async (t) => {
-	const { conversation_id, turn } = await askDoc();
-	const credential = await issue(owner);
-	const { claim_id } = await claim(credential);
-	await db.query(
-		`update doc_turn set created_at = now() - interval '3 minutes',
-			claim_until = '-infinity' where id = $1`,
-		[turn.id],
-	);
-	const fetch = t.mock.method(globalThis, "fetch", async () => reply());
-	const failed = Promise.withResolvers<number>();
-	const commit = Promise.withResolvers<void>();
-	const completion = docLinkOwnerTransaction(
-		connectionString,
-		owner,
-		async (tx) => {
-			await tx
-				.updateTable("doc_turn")
-				.set({ claim_until: "infinity" })
-				.where("id", "=", turn.id)
-				.execute();
-			assert.equal(
-				await finishDocTurn(tx, owner, { claim_id, kind: "failed" }),
-				204,
-			);
-			const {
-				rows: [backend],
-			} = await sql<{ pid: number }>`select pg_backend_pid() as pid`.execute(
-				tx,
-			);
-			assert.ok(backend);
-			failed.resolve(backend.pid);
-			await commit.promise;
-		},
-	);
-	void completion.catch(failed.reject);
-	let dispatch: Promise<void> | undefined;
-	try {
-		const macPid = await failed.promise;
-		dispatch = tick();
-		void dispatch.catch(() => {});
-		await waitForBlockedTransaction(db, macPid);
-	} finally {
-		commit.resolve();
-		await Promise.all([completion, dispatch]);
-	}
-	assert.deepEqual(
-		{
-			state: (await chatTurn(conversation_id))?.state,
-			calls: fetch.mock.callCount(),
-		},
-		{ state: "failed", calls: 0 },
-	);
-});
-
-for (const queue of ["chat", "mail"] as const) {
-	test(`backup leaves ${queue} work for the Mac if it comes online after the row is locked`, async (t) => {
-		const table = queue === "chat" ? "doc_turn" : "doc_judgment_job";
-		const credential = await issue(owner);
-		assert.equal((await poll(credential)).status, 204);
-		const { id } =
-			queue === "chat" ? (await askDoc()).turn : await queueMailJudgment();
-		let claim_id: string | null = null;
-		if (queue === "mail") {
-			const response = await poll(credential, "ready", "judgment");
-			assert.equal(response.status, 200);
-			({ claim_id } = await response.json<{ claim_id: string }>());
-			await db.query(
-				"update doc_judgment_job set claim_until = '-infinity' where id = $1",
-				[id],
-			);
-		}
-		await db.query(
-			"update doc_link set last_seen_at = now() - interval '1 minute' where owner_user_id = $1",
-			[owner],
-		);
-		const fetch = t.mock.method(globalThis, "fetch", async () =>
-			reply(queue === "chat" ? refusal : summaryAnswer),
-		);
-
-		let heartbeatStatus: number | undefined;
-		const acquireConnection = PostgresDriver.prototype.acquireConnection;
-		t.mock.method(
-			PostgresDriver.prototype,
-			"acquireConnection",
-			async function (
-				this: PostgresDriver,
-				...args: Parameters<typeof acquireConnection>
-			) {
-				const connection = await acquireConnection.apply(this, args);
-				const executeQuery = connection.executeQuery.bind(connection);
-				t.mock.method(
-					connection,
-					"executeQuery",
-					async <Row>(query: CompiledQuery) => {
-						const result = await executeQuery<Row>(query);
-						if (
-							query.sql.endsWith(" for no key update") &&
-							query.parameters.includes(id)
-						) {
-							// Commit the heartbeat before backup can recheck eligibility.
-							heartbeatStatus = (await poll(credential, null)).status;
-						}
-						return result;
-					},
-				);
-				return connection;
-			},
-		);
-
-		await tick();
-		assert.equal(heartbeatStatus, 204);
-		const { rows: presence } = await db.query<{
-			readiness: string;
-			online: boolean;
-		}>(
-			`select readiness, last_seen_at >= statement_timestamp() - interval '30 seconds' as online
-				from doc_link where owner_user_id = $1`,
-			[owner],
-		);
-		assert.deepEqual(presence, [{ readiness: "ready", online: true }]);
-		const { rows } = await db.query<{
-			state: string;
-			claim_id: string | null;
-			claim_until: string | null;
-		}>(
-			`select state, claim_id, claim_until::text from ${table} where id = $1`,
-			[id],
-		);
-		assert.deepEqual(
-			{ rows, calls: fetch.mock.callCount() },
-			{
-				rows: [
-					claim_id
-						? { state: "working", claim_id, claim_until: "-infinity" }
-						: { state: "queued", claim_id: null, claim_until: null },
-				],
-				calls: 0,
-			},
-		);
-	});
-}
-
-test("backup answers an unready partner's turn using Doc's read tools", async (t) => {
-	const { conversation_id } = await askDoc();
-	const query = "Example Backup Lead";
-	const lead = await exampleLead(query);
-	const fetch = t.mock.method(globalThis, "fetch", async () =>
-		reply({ kind: "answer", text: query, sources: [`lead:${lead.ref.id}`] }),
-	);
-	const find = {
-		type: "tool_use",
-		id: "find_lead",
-		name: "find",
-		input: { kind: "lead", query },
-	};
-	fetch.mock.mockImplementationOnce(async () => modelReply([find], "tool_use"));
-	await tick();
-	assert.equal((await chatTurn(conversation_id))?.answered_by, "backup");
-});
-
-test("a backend-only Codex poll clears stale presence so backup can take fresh work", async (t) => {
-	const credential = await issue(owner);
-	assert.equal((await poll(credential)).status, 204);
-	const { conversation_id } = await askDoc();
-	assert.equal(
-		(await chatTurn(conversation_id))?.waiting_reason_code,
-		"doc_ready",
-	);
-
-	assert.equal((await poll(credential, null, undefined, "codex")).status, 204);
-	const waiting = await chatTurn(conversation_id);
-	assert.equal(waiting?.waiting_reason_code, "doc_mac_off");
-	assert.equal(waiting?.backend, "codex");
-
-	const fetch = t.mock.method(globalThis, "fetch", async () => reply());
-	await tick();
-	assert.equal(fetch.mock.callCount(), 1);
-	assert.equal((await chatTurn(conversation_id))?.answered_by, "backup");
-});
-
-test("backup waits for an active Mac and an expired backup claim cannot be taken over", async (t) => {
-	const { conversation_id, turn } = await askDoc();
-	const credential = await issue(owner);
-	const active = await claim(credential);
-	assert.equal(active.turn.id, turn.id);
-	assert.equal(
-		(await complete(credential, { claim_id: active.claim_id, kind: "started" }))
-			.status,
-		204,
-	);
-	await db.query(
-		"update doc_turn set created_at = clock_timestamp() - interval '2 minutes' where id = $1",
-		[turn.id],
-	);
-	const fetch = t.mock.method(globalThis, "fetch", async () => reply());
-	await tick();
-	assert.equal(fetch.mock.callCount(), 0);
-	assert.equal((await chatTurn(conversation_id))?.state, "working");
-	await expire(turn.id);
-	await tick();
-	assert.equal(fetch.mock.callCount(), 0);
-	assert.equal((await chatTurn(conversation_id))?.state, "failed");
-	assert.equal((await poll(credential, "signed_out")).status, 204);
-	await client()("/turns", 202, {
-		...question,
-		idempotency_key: turn.idempotency_key,
-	});
-	fetch.mock.mockImplementationOnce(async () => {
-		assert.equal((await poll(credential)).status, 204);
-		await expire(turn.id);
-		assert.equal((await poll(credential)).status, 204);
-		return reply();
-	});
-	await tick();
-	assert.equal(fetch.mock.callCount(), 1);
-	const saved = await chatTurn(conversation_id);
-	assert.equal(saved?.state, "failed");
-	assert.equal(saved.answer, null);
-});
-
-test("first-request backup credit refusal requeues the same turn and stops the tick", async (t) => {
-	const [first, second] = owner < other ? ["joe", "dell"] : ["dell", "joe"];
-	const refused = await askDoc(first);
-	const queued = await askDoc(second);
-	const credential = await issue(first === "joe" ? owner : other);
-	await db.query(
-		"update doc_turn set requeued_at = '2000-01-01' where id = $1",
-		[refused.turn.id],
-	);
-	const fetch = t.mock.method(globalThis, "fetch", async () =>
-		creditsExhausted(),
-	);
-	await tick();
-	assert.equal(fetch.mock.callCount(), 1);
-	assert.deepEqual(await chatTurn(refused.conversation_id, first), {
-		...refused.turn,
-		waiting_reason: "Doc answers when your Mac is on.",
-		waiting_reason_code: "doc_mac_off",
-	});
-	assert.equal(
-		(
-			await db.query(
-				"select from doc_turn where id = $1 and requeued_at > '2000-01-01' and claim_id is null",
-				[refused.turn.id],
-			)
-		).rowCount,
-		1,
-	);
-	assert.deepEqual(await chatTurn(queued.conversation_id, second), queued.turn);
-	assert.equal((await claim(credential)).turn.id, refused.turn.id);
-	fetch.mock.mockImplementation(async () => reply());
-	await tick();
-	assert.equal(fetch.mock.callCount(), 2);
-	assert.equal(
-		(await chatTurn(queued.conversation_id, second))?.answered_by,
-		"backup",
-	);
-});
-
-test("backup never resends a prompt after credits fail on a tool continuation", async (t) => {
-	const { conversation_id } = await askDoc();
-	let requests = 0;
-	t.mock.method(globalThis, "fetch", async () => {
-		requests++;
-		return requests === 1
-			? modelReply(
-					[
-						{
-							type: "tool_use",
-							id: "read-1",
-							name: "find",
-							input: { kind: "lead", query: "Example" },
-						},
-					],
-					"tool_use",
-				)
-			: creditsExhausted();
-	});
-	await tick();
-	assert.equal(requests, 2);
-	assert.equal((await chatTurn(conversation_id))?.state, "failed");
-	await tick();
-	assert.equal(requests, 2);
-});
-
-test("a failed backup answer leaves the other partner's turn free to finish", async (t) => {
-	const [first, second] = owner < other ? ["joe", "dell"] : ["dell", "joe"];
-	const failed = await askDoc(first);
-	const eligible = await askDoc(second);
-	let calls = 0;
-	t.mock.method(globalThis, "fetch", async () =>
-		++calls === 1 ? modelReply([], "max_tokens") : reply(),
-	);
-	await tick();
-	assert.equal(
-		(await chatTurn(eligible.conversation_id, second))?.answered_by,
-		"backup",
-	);
-	assert.equal(
-		(await chatTurn(failed.conversation_id, first))?.state,
-		"failed",
-	);
-	await tick();
-	assert.equal(calls, 2);
-});
-
-for (const { name, response, otherState } of [
-	{
-		name: "a backup completion lock timeout lets the other partner finish without replay",
-		response: reply,
-		otherState: "answered",
-	},
-	{
-		name: "exhausted credits stop the tick even if saving the failure hits a lock timeout",
-		response: creditsExhausted,
-		otherState: "queued",
-	},
-]) {
-	test(name, async (t) => {
-		const [first, second] = owner < other ? ["joe", "dell"] : ["dell", "joe"];
-		const blocked = await askDoc(first);
-		const eligible = await askDoc(second);
-		const fetch = t.mock.method(globalThis, "fetch", async () => reply());
-		fetch.mock.mockImplementationOnce(async () => {
-			await db.query("select id from doc_turn where id = $1 for update", [
-				blocked.turn.id,
-			]);
-			return response();
-		});
-		const warnings = t.mock.method(console, "warn", () => {});
-		const writer = new URL(connectionString);
-		// A missing lock timeout trips the statement guard with a different SQLSTATE.
-		writer.searchParams.set("options", "-c statement_timeout=30s");
-		await db.query("begin");
-		try {
-			await tick({
-				...backupEnv,
-				DATABASE_WRITER: { connectionString: writer.href },
-			});
-		} finally {
-			await db.query("rollback");
-		}
-		assert.deepEqual(
-			warnings.mock.calls.map(({ arguments: args }) => args),
-			[["Doc backup completion failed:", "55P03"]],
-		);
-		assert.equal(
-			(await chatTurn(blocked.conversation_id, first))?.state,
-			"working",
-		);
-		assert.equal(
-			(await chatTurn(eligible.conversation_id, second))?.state,
-			otherState,
-		);
-
-		await expire(blocked.turn.id);
-		await tick();
-		const recovered = await chatTurn(blocked.conversation_id, first);
-		assert.equal(recovered?.id, blocked.turn.id);
-		assert.equal(recovered.state, "failed");
-		assert.equal(recovered.answer, null);
-		assert.equal(
-			(await chatTurn(eligible.conversation_id, second))?.answered_by,
-			"backup",
-		);
-		assert.equal(fetch.mock.callCount(), 2);
-	});
-}
-
-test("retrying an old failed turn gives the ready Mac two minutes again", async (t) => {
-	const send = client();
-	const ask = { ...question, idempotency_key: randomUUID() };
-	const { turn, conversation_id } = await send("/turns", 202, ask);
-	const credential = await issue(owner);
-	const { claim_id } = await claim(credential);
-	assert.equal(
-		(await complete(credential, { claim_id, kind: "failed" })).status,
-		204,
-	);
-	await db.query(
-		"update doc_turn set created_at = clock_timestamp() - interval '5 minutes' where id = $1",
-		[turn.id],
-	);
-	assert.equal((await send("/turns", 202, ask)).turn.id, turn.id);
-	const fetch = t.mock.method(globalThis, "fetch", async () => reply());
-	await tick();
-	assert.equal(fetch.mock.callCount(), 0);
-	assert.equal((await chatTurn(conversation_id))?.state, "queued");
-});
-
-test("backup switched off leaves turns available to the Mac before the migration", async (t) => {
-	const migration = await readSchema("add-doc-answered-by.sql");
-	await db.query(`drop trigger stamp_doc_turn_requeue on doc_turn;
-		drop function stamp_doc_turn_requeue();
-		alter table doc_turn drop column answered_by, drop column requeued_at`);
-	t.after(() => db.query(migration));
-	const { conversation_id } = await askDoc();
-	const fetch = t.mock.method(globalThis, "fetch", async () => reply());
-	await tick({ ...backupEnv, DOC_BACKUP: "false" });
-	assert.equal(fetch.mock.callCount(), 0);
-	const credential = await issue(owner);
-	const { claim_id } = await claim(credential);
-	const result = await complete(credential, {
-		kind: "answered",
-		claim_id,
-		answer: refusal,
-	});
-	assert.equal(result.status, 204);
-	assert.equal((await chatTurn(conversation_id))?.answered_by, "mac");
-});
+	addApprovals,
+	answeredProposal,
+	askDoc,
+	backupEnv,
+	type Claim,
+	chatTurn,
+	claim,
+	claimOpinion,
+	client,
+	complete,
+	connectionString,
+	db,
+	docEmailCard,
+	docEmailJob,
+	docEmailValues,
+	exampleClient,
+	exampleLead,
+	expire,
+	firstOpinion,
+	issue,
+	mac,
+	nonPartner,
+	opinionMailRead,
+	opinionTool,
+	other,
+	owner,
+	poll,
+	pollOpinionMac,
+	question,
+	queueMailJudgment,
+	refusal,
+	reply,
+	replyEmail,
+	secondOpinion,
+	sharedDeal,
+	sharePreview,
+	storeJobDraft,
+	tick,
+	waitForBlockedTransaction,
+} from "./test-doc.ts";
 
 test("keeps a question and its key while a Mac has never connected", async () => {
 	const send = client();
@@ -963,16 +81,6 @@ test("keeps a question and its key while a Mac has never connected", async () =>
 			})
 		).error,
 		"key_reuse",
-	);
-	assert.equal(
-		(
-			await send("/turns", 409, {
-				...ask,
-				idempotency_key: randomUUID(),
-				conversation_id: created.conversation_id,
-			})
-		).error,
-		"turn_in_progress",
 	);
 	assert.equal((await client("dell")(chat, 404)).error, "not_found");
 });
@@ -1231,21 +339,6 @@ test("reports why a question waits and claims it when ready", async () => {
 	assert.equal((await current())?.waiting_reason_code, null);
 	assert.equal((await current())?.backend, "codex");
 });
-
-const complete = (credential: string, body: object, promptBoundary = true) =>
-	mac.request(
-		"/result",
-		{
-			method: "POST",
-			headers: {
-				Authorization: `Bearer ${credential}`,
-				...(promptBoundary && { "Doc-Link-Prompt-Boundary": "3" }),
-				"Content-Type": "application/json",
-			},
-			body: JSON.stringify(body),
-		},
-		{ DATABASE_WRITER: { connectionString } },
-	);
 
 test("a Mac without the prompt boundary gets mail work only and an update message", async () => {
 	const credential = await issue(owner);
@@ -1554,6 +647,133 @@ test("bounds questions and pages stable ties by conversation ID", async () => {
 	assert.equal(conversation.title, "📋".repeat(80));
 });
 
+test("Doc comparison queues two exact same-kind picks and preserves old single picks", async () => {
+	const send = client();
+	const credential = await issue(owner);
+	const first = await sharedDeal("Example Birch Clinic");
+	await db.query(`begin; set local engine.job = 'old_system';
+		insert into phase (slug, label) values ('closed', 'Closed') on conflict do nothing;
+		insert into deal_phase_change (deal_id, happened_at, phase)
+			values ('${first.ref.id}', '2026-01-01', 'closed');
+		commit;`);
+	const second = await sharedDeal("Example Birch Clinic");
+	const legacy = await send("/turns", 202, {
+		...question,
+		idempotency_key: randomUUID(),
+		context: first.ref,
+	});
+	const oldClaim = await claim(credential);
+	assert.deepEqual(oldClaim.turn.context, first.ref);
+	assert.equal(
+		(
+			await complete(credential, {
+				kind: "failed",
+				claim_id: oldClaim.claim_id,
+			})
+		).status,
+		204,
+	);
+	const ask = {
+		idempotency_key: randomUUID(),
+		conversation_id: legacy.conversation_id,
+		question: "Compare these in one section per deal just this time.",
+	};
+	for (const records of [
+		[first.ref, { ...first.ref, id: first.ref.id.toUpperCase() }],
+		[first.ref, { ...second.ref, kind: "lead" }],
+	]) {
+		await send("/turns", 400, {
+			...ask,
+			context: { kind: "comparison", records },
+		});
+	}
+	await send("/turns", 404, {
+		...ask,
+		context: {
+			kind: "comparison",
+			records: [first.ref, { kind: "deal", id: randomUUID() }],
+		},
+	});
+	const context = { kind: "comparison", records: [first.ref, second.ref] };
+	const reserved = await send("/turns", 202, { ...ask, context });
+	assert.deepEqual(reserved.turn.context, context);
+	const current = await claim(credential);
+	assert.deepEqual(current.turn.context, context);
+	assert.equal(current.turn.question, ask.question);
+	const chat = await send(`/conversations/${legacy.conversation_id}`, 200);
+	assert.deepEqual(
+		chat.turns.map((turn) => turn.context),
+		[first.ref, context],
+	);
+});
+
+test("the Doc record picker distinguishes same-name deals without cities", async () => {
+	const name = "Zaffre Meridian Orthodontics";
+	const first = await sharedDeal(name);
+	const second = await sharedDeal();
+	await db.query(`begin; set local engine.job = 'old_system';
+		insert into phase (slug, label) values ('closed', 'Closed'), ('research', 'Research') on conflict do nothing;
+		insert into deal_phase_change (deal_id, happened_at, phase)
+			values ('${first.ref.id}', '2026-01-01', 'closed'), ('${second.ref.id}', '2026-01-01', 'research');
+		update deal set name = '${name}', owner_user_id = '${owner}' where id = '${second.ref.id}';
+		commit;`);
+	const { records } = await client()(
+		`/records?query=${encodeURIComponent(name)}`,
+		200,
+	);
+	assert.equal(records.length, 2);
+	assert.deepEqual(
+		records.find(({ ref }) => ref.id === first.ref.id),
+		{
+			...first,
+			label: name,
+			city: null,
+			phase: "Closed",
+			owner: "Example Two",
+		},
+	);
+	assert.deepEqual(
+		records.find(({ ref }) => ref.id === second.ref.id),
+		{
+			...second,
+			label: name,
+			city: null,
+			phase: "Research",
+			owner: "Example One",
+		},
+	);
+});
+
+test("Doc rejects a comparison answer with no sources before any tool call", async () => {
+	const send = client();
+	const credential = await issue(owner);
+	const first = await sharedDeal("Example Maple Clinic");
+	const second = await sharedDeal("Example Willow Clinic");
+	const queued = await send("/turns", 202, {
+		idempotency_key: randomUUID(),
+		question: "Compare these two deals.",
+		context: { kind: "comparison", records: [first.ref, second.ref] },
+	});
+	const current = await claim(credential);
+	assert.equal(current.turn.id, queued.turn.id);
+	const response = await complete(credential, {
+		kind: "answered",
+		claim_id: current.claim_id,
+		answer: {
+			kind: "answer",
+			text: "Synthetic comparison with no sources.",
+			sources: [],
+		},
+	});
+	const { turns } = await send(`/conversations/${queued.conversation_id}`, 200);
+	const [saved] = turns;
+	assert.ok(saved);
+	assert.deepEqual(
+		{ status: response.status, state: saved.state, answer: saved.answer },
+		{ status: 422, state: "working", answer: null },
+	);
+});
+
 test("lists chats by their newest message and marks busy or waiting chats", async () => {
 	const [working, waiting, idle] = [randomUUID(), randomUUID(), randomUUID()];
 	const proposal = {
@@ -1820,8 +1040,12 @@ test("the claim-state migration preserves old turns and enforces one queued or w
 	await old.setup();
 	t.after(old.cleanup);
 	await old.db.query(`alter table reply_draft drop constraint reply_draft_confirmed_doc_turn_owner_fkey;
-		drop table doc_knowledge_revision;
-		drop table doc_turn, doc_conversation`);
+		drop function vendor_outreach_session(uuid);
+		drop table doc_email_draft cascade;
+		drop table doc_knowledge_revision, doc_skill_session, doc_chat_share;
+		alter table home_update drop constraint home_update_doc_child, drop constraint home_update_doc_turn;
+		drop table doc_standing_occurrence, doc_standing_job, doc_turn_attachment;
+		drop table doc_child_job, doc_turn, doc_conversation`);
 	await old.db.query(await readSchema("add-doc-conversations.sql"));
 	const partner = randomUUID();
 	const chat = randomUUID();
@@ -1868,47 +1092,6 @@ test("the claim-state migration preserves old turns and enforces one queued or w
 		{ code: "23514" },
 	);
 });
-
-async function sharedDeal() {
-	const id = randomUUID();
-	await db.query(
-		`with stamp as (select set_config('engine.job', 'old_system', true))
-		insert into deal (id, name, owner_user_id) select $1::uuid, $1::uuid::text, $2 from stamp`,
-		[id, other],
-	);
-	return { ref: { kind: "deal", id }, href: `/deals?deal=${id}` };
-}
-
-async function exampleLead(
-	name: string,
-	kind: "person" | "company" = "company",
-) {
-	const id = randomUUID();
-	await db.query(
-		`with stamp as (select set_config('engine.job', 'old_system', true)), lead as (
-			insert into party (id, kind, name, how_found)
-			select $1, $2, $3, 'referral' from stamp returning id
-		)
-		insert into party_role (party_id, role, stage) select id, 'lead', 'qualified' from lead`,
-		[id, kind, name],
-	);
-	return { ref: { kind: "lead", id }, href: `/leads?lead=${id}` };
-}
-
-async function exampleClient(name: string) {
-	const id = randomUUID();
-	await db.query(
-		`with stamp as (select set_config('engine.job', 'old_system', true)), company as (
-			insert into party (id, kind, name, how_found)
-			select $1, 'company', $2, 'referral' from stamp returning id
-		), client_role as (
-			insert into party_role (party_id, role) select id, 'client' from company returning party_id
-		)
-		insert into client (party_id, owner_user_id) select party_id, $3 from client_role`,
-		[id, name, owner],
-	);
-	return id;
-}
 
 test("a first question and follow-ups cite the exact records and ask which lead when names match", async () => {
 	const send = client();
@@ -2117,33 +1300,910 @@ test("a first question and follow-ups cite the exact records and ask which lead 
 	});
 });
 
-async function answeredProposal(proposal: object, partner = owner) {
-	const id = randomUUID();
-	const conversation_id = randomUUID();
-	const answer = {
-		kind: "answer",
-		text: "Proposed save",
-		sources: [],
-		proposal,
-	};
-	await db.query(
-		`with conversation as (
-			insert into doc_conversation (id, owner_user_id) values ($1, $2) returning id
-		)
-		insert into doc_turn (id, conversation_id, owner_user_id, position, idempotency_key,
-			request_hash, question, state, answer)
-		select $3, id, $2, 1, gen_random_uuid(), 'example', 'Sample', 'answered', $4
-		from conversation`,
-		[conversation_id, partner, id, answer],
-	);
-	return { id, conversation_id, path: `/turns/${id}/confirmation` as const };
-}
-
 const nextStepProposal = {
 	kind: "next_step",
 	what: "Call next week",
 	due_on: null,
 };
+
+async function exampleSavePlan() {
+	const client_id = await exampleClient("Example Plan Client");
+	const contact = await exampleLead("Example Plan Contact", "person");
+	await db.query(`begin; set local engine.job = 'old_system';
+		insert into phase (slug, label) values ('research', 'Research')
+		on conflict do nothing;
+		insert into role (slug, label) values ('client_contact', 'Client contact')
+		on conflict do nothing; commit`);
+	const client = {
+		ref: { kind: "client", id: client_id },
+		label: "Example Plan Client",
+		href: `/clients?record=${client_id}`,
+	};
+	const person = { ...contact, label: "Example Plan Contact" };
+	const target = { line_id: "deal" };
+	const proposal = {
+		kind: "save_plan",
+		lines: [
+			{
+				line_id: "deal",
+				kind: "new_deal",
+				client,
+				fields: {
+					name: `Example Plan ${client_id}`,
+					phase: "research",
+					owner: "joe",
+				},
+			},
+			{ line_id: "contact", kind: "client_contact", target, contact: person },
+			...["expiry", "review", "signing"].map((line_id, index) => ({
+				line_id,
+				kind: "critical_date",
+				target,
+				fields: {
+					kind: "loi_expiry",
+					due_on: `2027-02-1${index}`,
+					source: "Example LOI",
+					note: line_id,
+				},
+			})),
+		],
+	};
+	return { proposal, client, person };
+}
+
+test("Doc opens and revises an approved plan's requirement draft in a reply-linked chat", async () => {
+	const { proposal: setup, client: company, person } = await exampleSavePlan();
+	const draftLine = {
+		line_id: "requirement",
+		kind: "requirement_email",
+		target: { line_id: "deal" },
+		fields: {
+			recipients: ["initial@example.test"],
+			subject: "Initial subject",
+			body: "Initial body",
+		},
+	};
+	const proposal = { ...setup, lines: [...setup.lines, draftLine] };
+	const send = client();
+	const replyId = await storeJobDraft(await replyEmail());
+	const ask = await send("/turns", 202, {
+		idempotency_key: randomUUID(),
+		question: "Set up the example deal and its LOI dates.",
+		context: { kind: "reply_draft", id: replyId, version: 1 },
+	});
+	const credential = await issue(owner);
+	const { claim_id } = await claim(credential);
+	await db.query(
+		`update doc_turn set claim_state = claim_state || jsonb_build_object('sources', $2::jsonb)
+		where claim_id = $1`,
+		[
+			claim_id,
+			{
+				[`client:${company.ref.id}`]: company,
+				[`lead:${person.ref.id}`]: person,
+			},
+		],
+	);
+	const finish = (proposal: object) =>
+		complete(credential, {
+			kind: "answered",
+			claim_id,
+			answer: {
+				kind: "answer",
+				text: "Example plan",
+				sources: [company, person],
+				proposal,
+			},
+		});
+	const [deal, contact, ...dates] = proposal.lines;
+	assert.equal(
+		(await finish({ ...proposal, lines: [contact, deal, ...dates] })).status,
+		422,
+	);
+	const unverified = { ...company, ref: { ...company.ref, id: randomUUID() } };
+	assert.equal(
+		(
+			await finish({
+				...proposal,
+				lines: [{ ...deal, client: unverified }, contact, ...dates],
+			})
+		).status,
+		422,
+	);
+	assert.equal(
+		(
+			await finish({
+				...proposal,
+				lines: [...proposal.lines, { kind: "reply_draft", line_id: "mail" }],
+			})
+		).status,
+		422,
+	);
+	assert.equal(
+		(
+			await finish({
+				...proposal,
+				lines: [...proposal.lines, { ...draftLine, line_id: "second-mail" }],
+			})
+		).status,
+		422,
+	);
+	const tool = await mac.request(
+		"/mcp",
+		{
+			method: "POST",
+			headers: {
+				Authorization: `Bearer ${credential}`,
+				"Doc-Claim-Id": claim_id,
+				"Content-Type": "application/json",
+				Accept: "application/json, text/event-stream",
+			},
+			body: JSON.stringify({
+				jsonrpc: "2.0",
+				id: 1,
+				method: "tools/call",
+				params: {
+					name: "propose_save",
+					arguments: {
+						...proposal,
+						lines: [
+							{ ...deal, client: `client:${company.ref.id}` },
+							{ ...contact, contact: `lead:${person.ref.id}` },
+							...dates,
+						],
+					},
+				},
+			}),
+		},
+		{ DATABASE_WRITER: { connectionString }, DATABASE: { connectionString } },
+	);
+	assert.equal(tool.status, 200);
+	const { result: toolResult } = await tool.json<{
+		result: { isError?: boolean; content: { text: string }[] };
+	}>();
+	assert.ok(
+		!toolResult.isError,
+		toolResult.content[0]?.text ?? "Expected a save plan",
+	);
+	const offered = JSON.parse(toolResult.content[0]?.text ?? "null");
+	assert.deepEqual(offered, proposal);
+	assert.equal((await finish(offered)).status, 204);
+	const preview = await send(sharePreview(ask.conversation_id), 200, {
+		recipient_user_id: other,
+	});
+	assert.deepEqual(preview.turns, []);
+	assert.equal(preview.withheld_turn_count, 1);
+	const draftPath = `/email-drafts/${ask.turn.id}` as const;
+	await send(draftPath, 404);
+	const approvalPath = `/turns/${ask.turn.id}/confirmation` as const;
+	const approval = {
+		idempotency_key: randomUUID(),
+		edits: {
+			lines: [
+				{ line_id: draftLine.line_id, edits: docEmailValues },
+				{ line_id: "expiry" },
+				{ line_id: "contact" },
+				{ line_id: "deal" },
+			],
+		},
+	};
+	await send(approvalPath, 400, {
+		...approval,
+		edits: {
+			lines: [
+				{ line_id: draftLine.line_id, edits: { target: draftLine.target } },
+			],
+		},
+	});
+	const { result } = await send(approvalPath, 200, approval);
+	const lines = (result as PlanReceipt).lines;
+	assert.deepEqual(
+		lines.map(({ status }) => status),
+		["applied", "applied", "applied", "skipped", "skipped", "applied"],
+	);
+	const dealId = lines[0]?.result?.id;
+	assert.ok(dealId);
+	assert.equal(lines[1]?.result?.deal_id, dealId);
+	assert.equal(lines[2]?.result?.deal_id, dealId);
+	assert.deepEqual(lines.at(-1)?.result, {
+		kind: "requirement_email",
+		id: ask.turn.id,
+		deal_id: dealId,
+		href: `/api/engine/doc${draftPath}`,
+	});
+	assert.equal(lines.at(-1)?.undo, undefined);
+	const card = await send(draftPath, 200);
+	assert.partialDeepStrictEqual(card, {
+		id: ask.turn.id,
+		conversation_id: ask.conversation_id,
+		target_kind: "deal",
+		target_id: dealId,
+		mailbox_user_id: owner,
+		approved: false,
+		version: 1,
+		...docEmailValues,
+		copies: [],
+	});
+	assert.deepEqual(
+		(await docEmailJob("/doc-email-releases", 200)).releases,
+		[],
+	);
+	assert.deepEqual(await send(approvalPath, 200, approval), {
+		result,
+		replayed: true,
+	});
+	assert.deepEqual(
+		(await docEmailJob("/doc-email-releases", 200)).releases,
+		[],
+	);
+	const chat = await send(`/conversations/${ask.conversation_id}`, 200);
+	assert.deepEqual(chat.turns[0]?.email_draft, card);
+	assert.deepEqual(chat.turns[0]?.confirmation, result);
+	const saved = docEmailCard.parse(
+		await send(`${draftPath}/edit`, 200, {
+			idempotency_key: randomUUID(),
+			version: 1,
+			subject: "Final subject",
+		}),
+	);
+	assert.equal(saved.version, 2);
+	assert.equal(saved.subject, "Final subject");
+	assert.deepEqual(
+		(await docEmailJob("/doc-email-releases", 200)).releases,
+		[],
+	);
+	const revise = {
+		idempotency_key: randomUUID(),
+		conversation_id: ask.conversation_id,
+		question: "Change only the draft subject.",
+		context: {
+			kind: "deal",
+			skill: "requirement_email",
+			id: dealId,
+			email_revision: {
+				draft_id: ask.turn.id,
+				version: saved.version,
+				fields: ["subject"],
+			},
+		},
+	};
+	const decoy = await sharedDeal();
+	await send("/turns", 404, {
+		...revise,
+		context: { ...revise.context, id: decoy.ref.id },
+	});
+	await client("dell")("/turns", 404, revise);
+	const stale = await send("/turns", 409, {
+		...revise,
+		context: {
+			...revise.context,
+			email_revision: { ...revise.context.email_revision, version: 1 },
+		},
+	});
+	assert.equal(stale.error, "version_conflict");
+	const queued = await send("/turns", 202, revise);
+	assert.equal(queued.conversation_id, ask.conversation_id);
+	assert.deepEqual(queued.turn.context, revise.context);
+	await send("/turns", 400, {
+		...revise,
+		idempotency_key: randomUUID(),
+		context: { ...revise.context, version: 1 },
+	});
+	const revision = await claim(credential);
+	assert.partialDeepStrictEqual(revision.turn.context, {
+		email_revision: { ...docEmailValues, subject: saved.subject },
+	});
+	const revisedSubject = "Revised requirements";
+	const revised = await complete(credential, {
+		claim_id: revision.claim_id,
+		kind: "answered",
+		answer: {
+			kind: "answer",
+			text: "I revised the subject.",
+			sources: [],
+			proposal: { kind: "new_email_revision", subject: revisedSubject },
+		},
+	});
+	assert.equal(revised.status, 204, await revised.text());
+	assert.partialDeepStrictEqual(await send(draftPath, 200), {
+		...docEmailValues,
+		subject: revisedSubject,
+		version: 3,
+		copies: [],
+	});
+	assert.deepEqual(
+		(await docEmailJob("/doc-email-releases", 200)).releases,
+		[],
+	);
+	const sendApproval = {
+		...docEmailValues,
+		subject: revisedSubject,
+		idempotency_key: randomUUID(),
+		version: 3,
+	};
+	await client("dell")(`${draftPath}/approval`, 404, sendApproval);
+	const approved = docEmailCard.parse(
+		await send(`${draftPath}/approval`, 200, sendApproval),
+	);
+	const [copy] = approved.copies;
+	assert.ok(copy);
+	const releasePath = `/reply-drafts/${copy.draft_id}`;
+	const lease = await docEmailJob(`${releasePath}/claim`, 200, {
+		version: copy.version,
+	});
+	assert.partialDeepStrictEqual(lease.manifest, {
+		kind: "doc_new_email",
+		doc_email_draft_id: ask.turn.id,
+		target_kind: "deal",
+		target_id: dealId,
+		to: copy.recipient,
+		subject: revisedSubject,
+		body: docEmailValues.body,
+	});
+	assert.equal(
+		(
+			await docEmailJob(`${releasePath}/dispatch`, 200, {
+				version: copy.version,
+				attempt_id: randomUUID(),
+				claim_token: lease.claim_token,
+				manifest_sha256: lease.manifest_sha256,
+			})
+		).granted,
+		true,
+	);
+	assert.deepEqual(
+		(await client()(`/conversations/${ask.conversation_id}`, 200)).turns[0]
+			?.answer,
+		{
+			kind: "answer",
+			text: "Example plan",
+			sources: [company, person],
+			proposal,
+		},
+	);
+});
+
+type PlanReceipt = {
+	kind: "save_plan";
+	lines: {
+		line_id: string;
+		status: string;
+		error?: string;
+		idempotency_key?: string;
+		result?: { id: string; deal_id: string };
+		undo?: { idempotency_key: string };
+		undone?: true;
+	}[];
+};
+
+async function exampleCompanyContact(name: string) {
+	const companyId = await exampleClient("Example Contact Practice");
+	const personId = randomUUID();
+	await db.query(
+		`with stamp as (select set_config('engine.job', 'old_system', true)), person as (
+			insert into party (id, kind, name) select $1, 'person', $2 from stamp returning id
+		)
+		insert into party_company (person_id, company_id) select id, $3 from person`,
+		[personId, name, companyId],
+	);
+	await db.query(`with stamp as (select set_config('engine.job', 'old_system', true))
+		insert into role (slug, label) select 'client_contact', 'Client contact' from stamp on conflict do nothing`);
+	return {
+		ref: { kind: "contact", id: personId },
+		label: name,
+		href: `/relationships?node=party:${personId}`,
+	};
+}
+
+test("Doc finds a company contact by name and ID, then links and undoes the exact person", async () => {
+	const name = "Example Practice Coordinator";
+	const contact = await exampleCompanyContact(name);
+	const personId = contact.ref.id;
+	const target = await sharedDeal("Example Contact Deal");
+	const send = client();
+	const { turn } = await send("/turns", 202, {
+		idempotency_key: randomUUID(),
+		question: "Link the practice coordinator to the deal.",
+	});
+	const credential = await issue(owner);
+	const { claim_id } = await claim(credential);
+	async function tool<T>(name: string, args: object): Promise<T> {
+		const response = await mac.request(
+			"/mcp",
+			{
+				method: "POST",
+				headers: {
+					Authorization: `Bearer ${credential}`,
+					"Doc-Claim-Id": claim_id,
+					"Content-Type": "application/json",
+					Accept: "application/json, text/event-stream",
+				},
+				body: JSON.stringify({
+					jsonrpc: "2.0",
+					id: 1,
+					method: "tools/call",
+					params: { name, arguments: args },
+				}),
+			},
+			{ DATABASE_WRITER: { connectionString }, DATABASE: { connectionString } },
+		);
+		assert.equal(response.status, 200);
+		const { result } = await response.json<{
+			result: { isError?: boolean; content: { text: string }[] };
+		}>();
+		assert.ok(!result.isError, JSON.stringify(result));
+		return JSON.parse(result.content[0]?.text ?? "null");
+	}
+	const contactKey = `contact:${personId}`;
+	const targetKey = `deal:${target.ref.id}`;
+	const exact = await tool<object[]>("find", { query: personId, kind: "all" });
+	assert.deepEqual(exact, [
+		{ ...contact, source: contactKey, city: null, deal_count: 0 },
+	]);
+	const [named] = await tool<object[]>("find", { query: name, kind: "all" });
+	assert.deepEqual(named, exact[0]);
+	assert.deepEqual((await send(`/records?query=${personId}`, 200)).records, []);
+	await tool("find", { query: target.ref.id, kind: "deal" });
+	assert.equal(
+		(await tool<{ name: string }>("read", { source: contactKey })).name,
+		name,
+	);
+	const proposal = await tool<object>("propose_save", {
+		kind: "save_plan",
+		lines: [
+			{
+				line_id: "contact",
+				kind: "client_contact",
+				target: targetKey,
+				contact: contactKey,
+			},
+		],
+	});
+	assert.deepEqual(proposal, {
+		kind: "save_plan",
+		lines: [
+			{
+				line_id: "contact",
+				kind: "client_contact",
+				target: { ...target, label: "Example Contact Deal" },
+				contact,
+			},
+		],
+	});
+	const finish = (proposal: object) =>
+		complete(credential, {
+			kind: "answered",
+			claim_id,
+			answer: {
+				kind: "answer",
+				text: "Link the example contact.",
+				sources: [contactKey, targetKey],
+				proposal,
+			},
+		});
+	assert.equal(
+		(await finish({ kind: "note", source: contactKey, text: "Example note" }))
+			.status,
+		422,
+	);
+	assert.equal((await finish(proposal)).status, 204);
+	const path = `/turns/${turn.id}/confirmation` as const;
+	const approval = {
+		idempotency_key: randomUUID(),
+		edits: { lines: [{ line_id: "contact" }] },
+	};
+	await client("dell")(path, 404, approval);
+	const confirmed = await send(path, 200, approval);
+	const [saved] = (confirmed.result as PlanReceipt).lines;
+	assert.equal(
+		saved?.status,
+		"applied",
+		saved?.error ?? "Expected a contact receipt",
+	);
+	assert.deepEqual(saved.result, {
+		kind: "client_contact",
+		id: personId,
+		deal_id: target.ref.id,
+		href: target.href,
+		contact_label: name,
+	});
+	const linked = () =>
+		db.query(
+			"select party_id from deal_party where deal_id = $1 and role = 'client_contact'",
+			[target.ref.id],
+		);
+	assert.deepEqual((await linked()).rows, [{ party_id: personId }]);
+	assert.ok(saved.undo);
+	const undo = `${path}/contact/undo` as const;
+	await client("dell")(undo, 404, saved.undo);
+	await send(undo, 200, saved.undo);
+	assert.deepEqual((await linked()).rows, []);
+});
+
+test("Doc refuses a company contact whose current client link or person is gone", async () => {
+	const contact = await exampleCompanyContact("Example Former Contact");
+	const target = { ...(await sharedDeal()), label: "Example Deal" };
+	const proposal = {
+		kind: "save_plan",
+		lines: [{ line_id: "contact", kind: "client_contact", target, contact }],
+	};
+	const send = client();
+	const confirm = async (
+		path: Awaited<ReturnType<typeof answeredProposal>>["path"],
+	) => {
+		const { result } = await send(path, 200, {
+			idempotency_key: randomUUID(),
+			edits: { lines: [{ line_id: "contact" }] },
+		});
+		assert.deepEqual((result as PlanReceipt).lines, [
+			{ line_id: "contact", status: "failed", error: "target_changed" },
+		]);
+	};
+	const ended = await answeredProposal(proposal);
+	await exampleCompanyContact("Example Current Contact");
+	await db.query(
+		`with stamp as (select set_config('engine.job', 'old_system', true))
+		update party_company set ended_on = current_date from stamp where person_id = $1`,
+		[contact.ref.id],
+	);
+	await confirm(ended.path);
+	const deleted = await answeredProposal(proposal);
+	await db.query(
+		`begin; set local engine.job = 'old_system';
+		delete from party_company where person_id = '${contact.ref.id}';
+		delete from party where id = '${contact.ref.id}'; commit`,
+	);
+	await confirm(deleted.path);
+});
+
+test("Doc approves an edited selection in plan order, receipts each save and replays once", async () => {
+	const { proposal, client: company, person } = await exampleSavePlan();
+	const { path, conversation_id } = await answeredProposal(proposal);
+	const decoy = await sharedDeal();
+	const send = client();
+	const idempotency_key = randomUUID();
+	await client("dell")(path, 404, {
+		idempotency_key,
+		edits: { lines: [{ line_id: "deal" }] },
+	});
+	await send(path, 400, {
+		idempotency_key,
+		edits: { lines: [{ line_id: "expiry", edits: { deal_id: decoy.ref.id } }] },
+	});
+	const approval = {
+		idempotency_key,
+		edits: {
+			lines: [
+				{ line_id: "signing" },
+				{ line_id: "expiry", edits: { due_on: "2027-02-23" } },
+				{ line_id: "contact" },
+				{
+					line_id: "deal",
+					edits: { name: `Example Edited ${company.ref.id}` },
+				},
+			],
+		},
+	};
+	const [saved, replay] = await Promise.all([
+		send(path, 200, approval),
+		send(path, 200, approval),
+	]);
+	assert.equal(
+		Number(saved.replayed === true) + Number(replay.replayed === true),
+		1,
+	);
+	assert.deepEqual(saved.result, replay.result);
+	const result = saved.result as PlanReceipt;
+	assert.equal(result.kind, "save_plan");
+	assert.deepEqual(
+		result.lines.map(({ line_id, status }) => [line_id, status]),
+		[
+			["deal", "applied"],
+			["contact", "applied"],
+			["expiry", "applied"],
+			["review", "skipped"],
+			["signing", "applied"],
+		],
+	);
+	const [deal, contact, expiry, , signing] = result.lines;
+	const deal_id = deal?.result?.id;
+	assert.ok(deal_id);
+	const keys = result.lines.flatMap(({ idempotency_key }) =>
+		idempotency_key ? [idempotency_key] : [],
+	);
+	assert.equal(new Set(keys).size, 4);
+	assert.ok(!keys.includes(idempotency_key));
+	const receipts = await db.query(
+		"select idempotency_key from save_receipt where idempotency_key = any($1::uuid[])",
+		[keys],
+	);
+	assert.equal(receipts.rowCount, 4);
+	assert.deepEqual(
+		(await db.query("select name from deal where id = $1", [deal_id])).rows,
+		[{ name: `Example Edited ${company.ref.id}` }],
+	);
+	assert.deepEqual(
+		(
+			await db.query(
+				"select party_id from deal_party where deal_id = $1 and role = 'client_contact'",
+				[deal_id],
+			)
+		).rows,
+		[{ party_id: person.ref.id }],
+	);
+	const dates = () =>
+		db.query(
+			"select due_on::text, status, note from critical_date where deal_id = $1 order by note",
+			[deal_id],
+		);
+	assert.deepEqual((await dates()).rows, [
+		{ due_on: "2027-02-23", note: "expiry", status: "open" },
+		{ due_on: "2027-02-12", note: "signing", status: "open" },
+	]);
+	const changed = await send(path, 409, {
+		...approval,
+		edits: { lines: [{ line_id: "deal" }] },
+	});
+	assert.equal(changed.error, "key_reuse");
+	assert.equal(deal.undo, undefined);
+	assert.ok(expiry?.undo && signing?.undo && contact?.undo);
+	const undo = `${path}/expiry/undo` as const;
+	await client("dell")(undo, 404, expiry.undo);
+	const undone = await send(undo, 200, expiry.undo);
+	assert.deepEqual(await send(undo, 200, expiry.undo), {
+		...undone,
+		replayed: true,
+	});
+	assert.equal((await dates()).rows[0]?.status, "dropped");
+	const chat = await send(`/conversations/${conversation_id}`, 200);
+	assert.equal(
+		(chat.turns[0]?.confirmation as PlanReceipt | undefined)?.lines[2]?.undone,
+		true,
+	);
+	await db.query(
+		`with actor as (select set_config('engine.user_id', $2, true))
+		update critical_date set status = 'done', resolution_reason = 'Example competing save'
+		from actor where id = $1`,
+		[signing.result?.id, other],
+	);
+	assert.equal(
+		(await send(`${path}/signing/undo`, 409, signing.undo)).error,
+		"version_conflict",
+	);
+	assert.equal((await dates()).rows[1]?.status, "done");
+	const contactUndo = `${path}/contact/undo` as const;
+	await send(contactUndo, 200, contact.undo);
+	assert.equal(
+		(
+			await db.query(
+				"select from deal_party where deal_id = $1 and role = 'client_contact'",
+				[deal_id],
+			)
+		).rowCount,
+		0,
+	);
+});
+
+test("Doc reads back committed display fields after editing a save plan", async () => {
+	const { proposal, client: company } = await exampleSavePlan();
+	const { path, conversation_id } = await answeredProposal(proposal);
+	const send = client();
+	const name = `Example Edited ${company.ref.id}`;
+	const approval = {
+		idempotency_key: randomUUID(),
+		edits: {
+			lines: [
+				{ line_id: "deal", edits: { name } },
+				{ line_id: "contact" },
+				{
+					line_id: "expiry",
+					edits: { kind: "due_diligence", due_on: "2027-02-23" },
+				},
+			],
+		},
+	};
+	const saved = await send(path, 200, approval);
+	const chat = await send(`/conversations/${conversation_id}`, 200);
+	assert.partialDeepStrictEqual(chat.turns[0]?.confirmation, {
+		kind: "save_plan",
+		lines: [
+			{
+				line_id: "deal",
+				status: "applied",
+				result: {
+					kind: "new_deal",
+					fields: { name, owner: "joe", phase: "research" },
+				},
+			},
+			{
+				line_id: "contact",
+				status: "applied",
+				result: {
+					kind: "client_contact",
+					contact_label: "Example Plan Contact",
+				},
+			},
+			{
+				line_id: "expiry",
+				status: "applied",
+				result: {
+					kind: "critical_date",
+					fields: {
+						kind: "due_diligence",
+						due_on: "2027-02-23",
+						source: "Example LOI",
+						note: "expiry",
+					},
+				},
+			},
+		],
+	});
+	assert.deepEqual(chat.turns[0]?.confirmation, saved.result);
+	assert.deepEqual(await send(path, 200, approval), {
+		...saved,
+		replayed: true,
+	});
+});
+
+test("Doc reloads an older save plan receipt without display fields", async () => {
+	const { proposal, person } = await exampleSavePlan();
+	const { id, conversation_id } = await answeredProposal(proposal);
+	const key = randomUUID();
+	const deal_id = randomUUID();
+	const result = {
+		kind: "save_plan",
+		lines: [
+			{
+				line_id: "contact",
+				status: "applied",
+				idempotency_key: randomUUID(),
+				result: {
+					kind: "client_contact",
+					id: person.ref.id,
+					deal_id,
+					href: `/deals?deal=${deal_id}`,
+				},
+			},
+		],
+	};
+	await db.query(
+		`with receipt as (
+			insert into save_receipt (idempotency_key, verb, request_hash, answer, knowledge_user_id)
+			values ($1, 'doc-confirmation', 'example', $2, $3) returning idempotency_key
+		)
+		update doc_turn set confirmation_key = receipt.idempotency_key from receipt where id = $4`,
+		[key, { result }, owner, id],
+	);
+	const chat = await client()(`/conversations/${conversation_id}`, 200);
+	assert.deepEqual(chat.turns[0]?.confirmation, result);
+});
+
+test("Doc keeps earlier receipts and stops after a save fails", async () => {
+	const { proposal, client: company } = await exampleSavePlan();
+	const personId = await exampleClient("Example Existing Contact", "person");
+	const contact = {
+		ref: { kind: "client", id: personId },
+		href: `/clients?record=${personId}`,
+		label: "Example Existing Contact",
+	};
+	const draft = {
+		line_id: "requirement",
+		kind: "requirement_email",
+		target: { line_id: "deal" },
+		fields: docEmailValues,
+	};
+	const lines = [...proposal.lines, draft];
+	const { id, path } = await answeredProposal({
+		...proposal,
+		lines: lines.map((line) =>
+			line.line_id === "contact" || line.line_id === "review"
+				? {
+						line_id: line.line_id,
+						kind: "client_contact",
+						target: { line_id: "deal" },
+						contact,
+					}
+				: line,
+		),
+	});
+	const approve = {
+		idempotency_key: randomUUID(),
+		edits: { lines: lines.map(({ line_id }) => ({ line_id })) },
+	};
+	const send = client();
+	const saved = await send(path, 200, approve);
+	const result = saved.result as PlanReceipt;
+	await send(`/email-drafts/${id}`, 404);
+	assert.deepEqual(
+		result.lines.map(({ line_id, status, error }) => [line_id, status, error]),
+		[
+			["deal", "applied", undefined],
+			["contact", "applied", undefined],
+			["expiry", "applied", undefined],
+			["review", "failed", "database_refused_the_statement"],
+			["signing", "blocked", undefined],
+			["requirement", "blocked", undefined],
+		],
+	);
+	assert.deepEqual(await send(path, 200, approve), {
+		...saved,
+		replayed: true,
+	});
+	assert.deepEqual(
+		(
+			await db.query(
+				"select d.name, c.note from deal d join critical_date c on c.deal_id = d.id where d.id = $1",
+				[result.lines[0]?.result?.id],
+			)
+		).rows,
+		[{ name: `Example Plan ${company.ref.id}`, note: "expiry" }],
+	);
+	const deal_id = result.lines[0]?.result?.id;
+	assert.ok(deal_id);
+	const contactUndo = result.lines[1]?.undo;
+	assert.ok(contactUndo);
+	const party = { party_id: personId, role: "client_contact" };
+	const parties = `/deals/${deal_id}/parties`;
+	await client("dell")(`${parties}/remove`, 200, {
+		...party,
+		idempotency_key: randomUUID(),
+	});
+	await client("dell")(parties, 201, {
+		...party,
+		idempotency_key: randomUUID(),
+	});
+	assert.equal(
+		(await send(`${path}/contact/undo`, 409, contactUndo)).error,
+		"version_conflict",
+	);
+	assert.equal(
+		(
+			await db.query(
+				"select from deal_party where deal_id = $1 and party_id = $2 and role = 'client_contact'",
+				[deal_id, personId],
+			)
+		).rowCount,
+		1,
+	);
+});
+
+test("Doc preserves an exact existing-deal save when opening a duplicate deal fails", async () => {
+	const { proposal } = await exampleSavePlan();
+	const name = "Example Duplicate Plan Deal";
+	const target = { ...(await sharedDeal(name)), label: name };
+	const [deal, , expiry, , signing] = proposal.lines;
+	assert.ok(deal && expiry && signing);
+	const lines = [
+		{ ...expiry, target },
+		{ ...deal, fields: { ...deal.fields, name } },
+		signing,
+	];
+	const { path } = await answeredProposal({ ...proposal, lines });
+	const { result } = await client()(path, 200, {
+		idempotency_key: randomUUID(),
+		edits: { lines: lines.map(({ line_id }) => ({ line_id })) },
+	});
+	assert.deepEqual(
+		(result as PlanReceipt).lines.map(({ line_id, status, error }) => [
+			line_id,
+			status,
+			error,
+		]),
+		[
+			["expiry", "applied", undefined],
+			["deal", "failed", "deal_name_exists"],
+			["signing", "blocked", undefined],
+		],
+	);
+	assert.deepEqual(
+		(
+			await db.query("select note from critical_date where deal_id = $1", [
+				target.ref.id,
+			])
+		).rows,
+		[{ note: "expiry" }],
+	);
+});
 
 test("Doc confirms exactly one edited note as the recorded partner", async () => {
 	const target = await sharedDeal();
@@ -2298,25 +2358,6 @@ test("Doc refuses a foreign turn and a proposal for a record that is gone", asyn
 	);
 	assert.equal((await client()(path, 409, args)).error, "target_changed");
 });
-
-async function waitForBlockedTransaction(
-	observer: pg.Client,
-	blocker?: number,
-	lockType = "transactionid",
-) {
-	const deadline = AbortSignal.timeout(5_000);
-	while (!deadline.aborted) {
-		const {
-			rows: [waiter],
-		} = await observer.query<{ pid: number }>(
-			`select pid from pg_locks where locktype = $2 and not granted
-			and coalesce($1, pg_backend_pid()) = any(pg_blocking_pids(pid))`,
-			[blocker, lockType],
-		);
-		if (waiter) return waiter.pid;
-	}
-	assert.fail("Expected a transaction to wait on the held lock");
-}
 
 async function mergeDuringConfirmation({
 	target,
@@ -2698,51 +2739,13 @@ test("Doc confirms an exact pending revision with the existing edit and receipt 
 
 const proposedReply = { subject: "Re: Plan", body: "Wednesday works." };
 const newReplyEdits = () => ({ idempotency_key: randomUUID(), edits: {} });
+
 const newReply = (activity_id: string) =>
 	answeredProposal({
 		kind: "reply_draft",
 		target: { ref: { kind: "email", id: activity_id } },
 		...proposedReply,
 	});
-
-async function replyEmail(conversation: string | null = null, partner = owner) {
-	const id = randomUUID();
-	await db.query(
-		`with stamp as (select set_config('engine.job', 'old_system', true)),
-		a as (insert into activity (id, kind, happened_at) select $1::uuid, 'email', now() from stamp returning id),
-		mail as (insert into email (activity_id, message_id, sender, subject, body, conversation_id)
-			select id, id || '@example.test', 'sender@example.test', 'Plan', 'When can you meet?', $2
-			from a returning activity_id),
-		mailbox as (insert into email_mailbox select activity_id, $3::uuid from mail)
-		insert into activity_about (activity_id, party_id) select activity_id, $3 from mail`,
-		[id, conversation, partner],
-	);
-	return id;
-}
-
-const jobDrafts = new Hono<NextSaveEnv>()
-	.use("*", jobStamp)
-	.route("/", replyJobs);
-async function storeJobDraft(activity_id: string) {
-	const response = await jobDrafts.request(
-		"/reply-drafts",
-		{
-			method: "POST",
-			headers: { "Engine-Job": "mail_capture", "Engine-For-User": "joe" },
-			body: JSON.stringify({
-				idempotency_key: randomUUID(),
-				activity_id,
-				subject: "Re: Automatic plan",
-				body: "The job's reply.",
-				evidence: "When can you meet?",
-			}),
-		},
-		{ DATABASE_WRITER: { connectionString } },
-	);
-	const body = await response.json<{ draft_id: string }>();
-	assert.ok(response.ok, JSON.stringify(body));
-	return body.draft_id;
-}
 
 test("Doc reports the saved draft version as its review changes", async () => {
 	const id = await storeJobDraft(await replyEmail());
@@ -3016,453 +3019,428 @@ for (const first of ["job", "doc"] as const) {
 	});
 }
 
-const addApprovals = async () =>
-	db.query(await readSchema("add-doc-approval.sql"));
-
-test("chat waits for the reported startup blocker and excludes an isolated legacy poll", async (t) => {
-	await addApprovals();
+test("second opinion reads the same exact pending reply draft", async () => {
 	const credential = await issue(owner);
-	await db.query(
-		"insert into doc_model_choice (owner_user_id, first_provider) values ($1, 'codex')",
-		[owner],
-	);
-	t.after(() =>
-		db.query("delete from doc_model_choice where owner_user_id = $1", [owner]),
-	);
-	const { conversation_id } = await askDoc();
-	const report = (
-		readiness: "ready" | "plan_limited" | null,
-		details: object = {},
-	) =>
-		mac.request(
-			"/claim",
-			{
-				method: "POST",
-				headers: {
-					Authorization: `Bearer ${credential}`,
-					"Doc-Link-Prompt-Boundary": "3",
-					"Doc-Link-Backend": "codex",
-				},
-				body: JSON.stringify({
-					providers: [
-						{
-							provider: "codex",
-							readiness,
-							mail_readiness: "ready",
-							resets_at: null,
-							models: [],
-							...details,
-						},
-					],
-				}),
-			},
-			{ DATABASE_WRITER: { connectionString } },
-		);
-	const reason = "Doc link needs a Mac without managed Codex settings.";
-	assert.equal(
-		(await report(null, { unavailable_reason: reason })).status,
-		204,
-	);
-	const paused = await chatTurn(conversation_id);
-	assert.equal(paused?.waiting_reason, reason);
-	assert.equal(paused?.waiting_reason_code, "doc_unavailable");
-	assert.equal(paused?.waiting_provider, "codex");
-	const resets_at = "2100-01-01T00:05:00+00:00";
-	assert.equal((await report("plan_limited", { resets_at })).status, 204);
-	const limited = await chatTurn(conversation_id);
-	assert.equal(limited?.waiting_provider, "codex");
-	assert.equal(limited?.waiting_resets_at, resets_at);
-
-	await db.query(
-		"update doc_link_provider set readiness = 'ready', resets_at = null where owner_user_id = $1",
-		[owner],
-	);
-	assert.equal(
-		(await poll(credential, "ready", undefined, "codex", "1")).status,
-		204,
-	);
-	assert.equal(
-		(await chatTurn(conversation_id))?.waiting_reason,
-		"Update Doc on this Mac",
-	);
-	const fetch = t.mock.method(globalThis, "fetch", async () => reply());
-	await tick();
-	assert.equal(fetch.mock.callCount(), 1);
-	assert.equal((await chatTurn(conversation_id))?.answered_by, "backup");
-});
-
-async function approvalFixture(turn: Turn, credential: string) {
-	const work = await claim(credential);
-	assert.equal(work.turn.id, turn.id);
-	assert.equal(
-		(await complete(credential, { kind: "started", claim_id: work.claim_id }))
-			.status,
-		204,
-	);
-	const scope = {
-		id: randomUUID(),
-		capability: "file_write",
-		target: "/fixture/marker.txt",
-		limits: "Write the example marker",
-	};
-	await db.query(
-		`insert into doc_approval_request (id, owner_user_id, turn_id, claim_id, capability, target, limits)
-		 values ($1, $2, $3, $4, $5, $6, $7)`,
-		[
-			scope.id,
-			owner,
-			turn.id,
-			work.claim_id,
-			scope.capability,
-			scope.target,
-			scope.limits,
-		],
-	);
-	return { work, scope, path: `/approvals/${scope.id}/decision` as const };
-}
-
-test("an exact file approval admits only the bound action on the originating live claim", async () => {
-	await addApprovals();
-	const credential = await issue(owner);
-	const foreign = await issue(other);
-	const { conversation_id, turn } = await askDoc();
-	const work = await claim(credential);
-	await using scratch = await mkdtempDisposable(
-		join(process.cwd(), ".scratch."),
-	);
-	const target = join(scratch.path, "doc-marker.txt");
-	const gate = prepareDocFileWrite(target, Buffer.from("DOC-TRACE-OK"));
-	const request = {
-		kind: "request",
-		claim_id: work.claim_id,
-		...gate.action,
-	};
-	const file = (body: object, key = credential) =>
-		mac.request(
-			"/file-write",
-			{
-				method: "POST",
-				headers: {
-					Authorization: `Bearer ${key}`,
-					"Doc-Link-Prompt-Boundary": "3",
-					"Content-Type": "application/json",
-				},
-				body: JSON.stringify(body),
-			},
-			{ DATABASE_WRITER: { connectionString } },
-		);
-	assert.equal((await file(request)).status, 404);
-	assert.equal(
-		(await complete(credential, { claim_id: work.claim_id, kind: "started" }))
-			.status,
-		204,
-	);
-	assert.equal((await file(request, foreign)).status, 404);
-	const pending = await file(request);
-	assert.equal(pending.status, 201, await pending.clone().text());
-	const { id } = await pending.json<{ id: string }>();
-	const check = { ...request, kind: "check", id };
-	let writes = 0;
-	const dispatch = () =>
-		gate.dispatch(
-			async (action) => (await file({ ...check, ...action })).status === 204,
-			(path, contents) => {
-				writeFileSync(path, contents, { flag: "wx" });
-				writes++;
-			},
-		);
-	assert.equal(await dispatch(), false);
-	assert.equal(existsSync(target), false);
-	assert.deepEqual((await chatTurn(conversation_id))?.approval, {
-		id,
-		capability: "file_write",
-		target: request.target,
-		limits: "Later writes may replace the contents of this exact file.",
-		file_write: {
-			byte_count: 12,
-			sha256: request.binding.sha256,
-			text: "DOC-TRACE-OK",
-		},
-	});
-	const grant = `/approvals/${id}/decision` as const;
-	const decision = { idempotency_key: randomUUID(), decision: "approve" };
-	await client()(grant, 200, decision);
-	const changed = prepareDocFileWrite(target, Buffer.from("Changed bytes"));
-	assert.equal(
-		(
-			await file({
-				...check,
-				...changed.action,
-			})
-		).status,
-		404,
-	);
-	assert.equal(
-		(await file({ ...check, target: "/fixture/other.txt" })).status,
-		404,
-	);
-	assert.equal((await file(check, foreign)).status, 404);
-	assert.equal(await dispatch(), true);
-	assert.equal(readFileSync(target, "utf8"), "DOC-TRACE-OK");
-	assert.equal(await dispatch(), false);
-	assert.equal(writes, 1);
-	const later = prepareDocFileWrite(target, Buffer.from("Later contents"));
-	assert.equal(later.action.target, gate.action.target);
-	assert.equal((await file({ ...check, ...later.action })).status, 404);
-	const next = await file({ ...request, ...later.action });
-	assert.equal(next.status, 201);
-	const { id: nextId } = await next.json<{ id: string }>();
-	await client()(`/approvals/${nextId}/decision`, 200, {
-		idempotency_key: randomUUID(),
-		decision: "deny",
-	});
-	assert.equal(
-		(await file({ ...check, ...later.action, id: nextId })).status,
-		404,
-	);
-	await client()(`/grants/${id}/revoke`, 200, {
-		idempotency_key: randomUUID(),
-	});
-	assert.equal((await file(check)).status, 404);
-	await expire(turn.id);
-	assert.equal((await file(check)).status, 404);
-	assert.equal((await client()(grant, 200, decision)).replayed, true);
-});
-
-test("Doc grants belong to the deciding partner and can be revoked", async () => {
-	await addApprovals();
-	const credential = await issue(owner);
-	const { turn, conversation_id } = await askDoc();
-	const { work, scope, path } = await approvalFixture(turn, credential);
-	const send = client();
-	const foreign = client("dell");
-	const approval = { idempotency_key: randomUUID(), decision: "approve" };
-	assert.deepEqual((await chatTurn(conversation_id))?.approval, scope);
-	assert.deepEqual((await send("/grants", 200)).grants, []);
-	await foreign(path, 404, approval);
-	await send(path, 422, { ...approval, target: "/fixture/other.txt" });
-	const receipt = await send(path, 200, approval);
-	assert.deepEqual(receipt, { result: { id: scope.id, decision: "approve" } });
-	assert.deepEqual((await send("/grants", 200)).grants, [scope]);
-	assert.deepEqual((await foreign("/grants", 200)).grants, []);
-	assert.equal((await chatTurn(conversation_id))?.approval, undefined);
-	assert.equal(
-		(await send(path, 409, { ...approval, decision: "deny" })).error,
-		"key_reuse",
-	);
-	assert.equal(
-		(await send(path, 409, { ...approval, idempotency_key: randomUUID() }))
-			.error,
-		"doc_approval_decided",
-	);
-
-	await expire(turn.id);
-	const { turn: retried } = await send("/turns", 202, {
-		...question,
-		idempotency_key: turn.idempotency_key,
-	});
-	assert.equal(retried.id, turn.id);
-	assert.notEqual((await claim(credential)).claim_id, work.claim_id);
-	assert.deepEqual(await send(path, 200, approval), {
-		...receipt,
-		replayed: true,
-	});
-	assert.deepEqual((await send("/grants", 200)).grants, [scope]);
-
-	const revokePath = `/grants/${scope.id}/revoke` as const;
-	const revoke = { idempotency_key: randomUUID() };
-	await foreign(revokePath, 404, revoke);
-	assert.deepEqual(await send(revokePath, 200, revoke), {
-		result: { id: scope.id },
-	});
-	assert.deepEqual((await send("/grants", 200)).grants, []);
-	assert.deepEqual(await send(path, 200, approval), {
-		...receipt,
-		replayed: true,
-	});
-});
-
-test("Denying a Doc action closes its card without a grant", async () => {
-	await addApprovals();
-	const credential = await issue(owner);
-	const { turn, conversation_id } = await askDoc();
-	const { path, scope } = await approvalFixture(turn, credential);
-	const send = client();
-	assert.deepEqual(
-		await send(path, 200, { idempotency_key: randomUUID(), decision: "deny" }),
-		{
-			result: { id: scope.id, decision: "deny" },
-		},
-	);
-	assert.deepEqual((await send("/grants", 200)).grants, []);
-	assert.equal((await chatTurn(conversation_id))?.approval, undefined);
-});
-
-for (const expiry of ["model window", "lease", "replaced claim"] as const) {
-	test(`A first approval after Doc loses its ${expiry} saves no decision`, async () => {
-		await addApprovals();
-		const credential = await issue(owner);
-		const { turn, conversation_id } = await askDoc();
-		const { path, scope, work } = await approvalFixture(turn, credential);
-		const send = client();
-		if (expiry === "model window")
-			await db.query(
-				"update doc_turn set claim_until = now() + interval '10 seconds' where id = $1",
-				[turn.id],
-			);
-		else await expire(turn.id);
-		if (expiry === "replaced claim") {
-			await send("/turns", 202, {
-				...question,
-				idempotency_key: turn.idempotency_key,
-			});
-			assert.notEqual((await claim(credential)).claim_id, work.claim_id);
-		}
-		const key = randomUUID();
-		const decision = await send(path, 409, {
-			idempotency_key: key,
-			decision: "approve",
-		});
-		assert.equal(decision.error, "doc_approval_expired");
-		assert.equal((await chatTurn(conversation_id))?.approval, undefined);
-		assert.deepEqual((await send("/grants", 200)).grants, []);
-		const { rows } = await db.query(
-			`select decision, exists (select from save_receipt where idempotency_key = $2) as receipt
-			 from doc_approval_request where id = $1`,
-			[scope.id, key],
-		);
-		assert.deepEqual(rows, [{ decision: null, receipt: false }]);
-		if (expiry === "model window")
-			assert.equal(
-				(
-					await complete(credential, {
-						kind: "failed",
-						claim_id: work.claim_id,
-					})
-				).status,
-				204,
-			);
-		assert.equal(
-			(await chatTurn(conversation_id))?.state,
-			expiry === "replaced claim" ? "working" : "failed",
-		);
-	});
-}
-
-test("A Doc link that cannot isolate chat continues to claim tool-less mail", async () => {
-	await addApprovals();
-	const credential = await issue(owner);
-	const { turn } = await askDoc();
-	await queueMailJudgment();
-	const response = await poll(credential, "ready", "judgment", "codex", "1");
-	assert.equal(response.status, 200);
-	assert.equal((await response.json<{ kind: string }>()).kind, "email_summary");
-	const { rows } = await db.query("select state from doc_turn where id = $1", [
-		turn.id,
-	]);
-	assert.deepEqual(rows, [{ state: "queued" }]);
-});
-
-test("A Doc action grant leaves an exact reply pending and requires separate confirmation", async () => {
-	await addApprovals();
 	const id = await storeJobDraft(await replyEmail());
 	const send = client();
 	const { turn } = await send("/turns", 202, {
 		...question,
 		context: { kind: "reply_draft", id, version: 1 },
 	});
-	const credential = await issue(owner);
-	const { path } = await approvalFixture(turn, credential);
-	const draft = `/reply-drafts/${id}` as const;
-	const pending = await send(draft, 200);
-	await send(path, 200, { idempotency_key: randomUUID(), decision: "approve" });
-	assert.deepEqual(await send(draft, 200), pending);
-	await send(`/turns/${turn.id}/confirmation`, 409, {
-		idempotency_key: randomUUID(),
-		edits: {},
-	});
-	assert.partialDeepStrictEqual(await send(draft, 200), {
-		status: "pending",
+	const source = `reply_draft:${id}`;
+	const readDraft = async (claim_id: string) => {
+		const result = await opinionTool(credential, claim_id, "read", { source });
+		assert.ok(!result.isError, JSON.stringify(result));
+		return JSON.parse(result.content[0]?.text ?? "null");
+	};
+	const first = await claimOpinion(credential);
+	const draft = await readDraft(first.claim_id);
+	assert.partialDeepStrictEqual(draft, {
+		ref: { kind: "reply_draft", id },
+		source,
 		version: 1,
+		draft: { subject: "Re: Automatic plan", body: "The job's reply." },
 	});
+	assert.equal(
+		(
+			await complete(credential, {
+				claim_id: first.claim_id,
+				kind: "answered",
+				provider: first.run_with.provider,
+				answer: { kind: "answer", text: "Example review", sources: [source] },
+			})
+		).status,
+		204,
+	);
+	const opinion = await send(`/turns/${turn.id}/second-opinion`, 202, {
+		idempotency_key: randomUUID(),
+		model: secondOpinion,
+	});
+	const second = await claimOpinion(credential);
+	assert.equal(second.turn.id, opinion.turn.id);
+	assert.deepEqual(await readDraft(second.claim_id), draft);
 });
 
-test("the Worker scheduled entry dispatches prepaid follow-ups independently of Claude and Mac", async (t) => {
-	const hooks = registerHooks({
-		resolve(specifier, context, nextResolve) {
-			return specifier === "cloudflare:workers"
-				? {
-						url: "data:text/javascript,export class WorkerEntrypoint {}",
-						shortCircuit: true,
-					}
-				: nextResolve(specifier, context);
-		},
-	});
-	t.after(() => hooks.deregister());
-	const { default: worker } = await import("./worker-entry.ts");
-	const mentions = t.mock.method(
-		globalThis,
-		"fetch",
-		async (target: unknown) => {
-			assert.equal(
-				String(target),
-				"https://api.openai.com/v1/chat/completions",
-			);
-			return openAiReply();
-		},
-	);
-	const noRetry = t.mock.fn();
-	const controller = { scheduledTime: 0, cron: "* * * * *", noRetry };
-	for (const [slug, mailbox, claude] of [
-		["joe", owner, { ...backupEnv, DOC_BACKUP: "false" }],
-		[
-			"dell",
-			other,
-			{
-				DOC_BACKUP: "true",
-				DOC_BACKUP_MODEL: backupEnv.DOC_BACKUP_MODEL,
-				DATABASE: backupEnv.DATABASE,
-			},
-		],
-	] as const) {
-		const credential = await issue(mailbox);
-		const deal = await quietDeal(db, mailbox);
-		const activity = await quietEmail(db, deal, mailbox, null);
-		await nextTransaction(connectionString, "save", async (tx) => {
-			await sql`set local engine.job = 'attention_alerts'`.execute(tx);
-			await sweepDealAttentionAlerts(tx);
-		});
-		assert.equal((await poll(credential, "ready", "judgment")).status, 204);
-		await worker.scheduled(controller, {
-			...claude,
-			...followUpBindings(connectionString),
-		});
-		const {
-			rows: [draft],
-		} = await db.query<{
-			id: string;
-			status: string;
-			changed_by_job: string;
-			changed_for_user_id: string;
-		}>(
-			"select id, status, changed_by_job, changed_for_user_id from reply_draft where email_activity_id = $1",
-			[activity],
+test("second opinions read the exact tour deal and leave the saved tour in place", async () => {
+	const credential = await issue(owner);
+	const { ref } = await sharedDeal();
+	const send = client();
+	const path = `/skill-sessions/deal/${ref.id}/catch_me_up` as const;
+	const source = `deal:${ref.id}`;
+	const readDeal = async (claim_id: string) => {
+		const result = await opinionTool(credential, claim_id, "read", { source });
+		assert.ok(!result.isError, JSON.stringify(result));
+		const facts = JSON.parse(result.content[0]?.text ?? "null");
+		assert.partialDeepStrictEqual(facts, { ref, source });
+		return facts;
+	};
+	const answer = {
+		kind: "answer",
+		text: "Example deal review",
+		sources: [source],
+	};
+	const finish = async (
+		claim: Awaited<ReturnType<typeof claimOpinion>>,
+		payload: object,
+	) => {
+		assert.equal(
+			(
+				await complete(credential, {
+					claim_id: claim.claim_id,
+					kind: "answered",
+					provider: claim.run_with.provider,
+					answer: payload,
+				})
+			).status,
+			204,
 		);
-		assert.ok(draft);
-		assert.deepEqual(draft, {
-			id: draft.id,
-			status: "pending",
-			changed_by_job: "follow_up_draft",
-			changed_for_user_id: mailbox,
+	};
+	const checkOpinion = async (turnId: string, facts: unknown) => {
+		await send(`/turns/${turnId}/second-opinion`, 202, {
+			idempotency_key: randomUUID(),
+			model: secondOpinion,
 		});
-		const item = `reply_draft:${draft.id}`;
-		const path = `/home/cards/${encodeURIComponent(item)}` as const;
-		assert.partialDeepStrictEqual(await client(slug)(path, 200), {
-			item_id: item,
-		});
-		await client(slug === "joe" ? "dell" : "joe")(path, 404);
-	}
-	assert.equal(mentions.mock.callCount(), 2);
-	assert.equal(noRetry.mock.callCount(), 2);
-	assert.equal((await db.query("select from reply_draft_release")).rowCount, 0);
+		const opinion = await claimOpinion(credential);
+		assert.deepEqual(await readDeal(opinion.claim_id), facts);
+		const result = await opinionTool(
+			credential,
+			opinion.claim_id,
+			"validate_answer",
+			answer,
+		);
+		assert.ok(!result.isError, JSON.stringify(result));
+		await finish(opinion, answer);
+	};
+
+	await send(path, 200, { idempotency_key: randomUUID() });
+	const first = await claimOpinion(credential);
+	const facts = await readDeal(first.claim_id);
+	const stops = ["status", "last_offer", "late_work", "look_closely"].map(
+		(kind) => ({
+			kind,
+			text: `Example ${kind}`,
+			sources: [source],
+		}),
+	);
+	await finish(first, { ...answer, stops });
+	const { tour } = await send(path, 200);
+	const stop = tour?.stops[0];
+	assert.ok(stop);
+	await checkOpinion(first.turn.id, facts);
+
+	await send("/turns", 202, {
+		...question,
+		context: stop.ask_about_this,
+	});
+	const followUp = await claimOpinion(credential);
+	assert.deepEqual(await readDeal(followUp.claim_id), facts);
+	await finish(followUp, answer);
+	await checkOpinion(followUp.turn.id, facts);
+	assert.deepEqual((await send(path, 200)).tour, tour);
 });
+
+const exampleWrite = { kind: "note", text: "Example note" };
+
+for (const [field, value] of Object.entries({
+	action: exampleWrite,
+	actions: [exampleWrite],
+	proposal: exampleWrite,
+})) {
+	test(`second opinion refuses ${field} after an ambiguous find`, async () => {
+		const credential = await issue(owner);
+		const send = client();
+		const name = `Example Opinion ${field}`;
+		await exampleLead(name, "person");
+		await exampleLead(name, "person");
+		const { conversation_id, turn } = await askDoc();
+		const first = await claimOpinion(credential);
+		assert.equal(
+			(
+				await complete(credential, {
+					claim_id: first.claim_id,
+					kind: "answered",
+					provider: first.run_with.provider,
+					answer: refusal,
+				})
+			).status,
+			204,
+		);
+		await send(`/turns/${turn.id}/second-opinion`, 202, {
+			idempotency_key: randomUUID(),
+			model: secondOpinion,
+		});
+		const { claim_id } = await claimOpinion(credential);
+		const tool = (name: string, args: object) =>
+			opinionTool(credential, claim_id, name, args);
+		const found = await tool("find", { query: name, kind: "lead" });
+		assert.ok(!found.isError, JSON.stringify(found));
+		const clarification = JSON.parse(found.content[0]?.text ?? "null");
+		assert.equal(clarification.kind, "clarification");
+		const finish = (answer: object) =>
+			complete(credential, {
+				claim_id,
+				kind: "answered",
+				provider: secondOpinion.provider,
+				answer,
+			});
+		const write = { ...clarification, [field]: value };
+		assert.equal((await finish(write)).status, 422);
+		assert.equal((await tool("validate_answer", write)).isError, true);
+		assert.equal((await finish(clarification)).status, 204);
+		const { turns } = await send(`/conversations/${conversation_id}`, 200);
+		assert.partialDeepStrictEqual(turns[1], {
+			state: "answered",
+			answer: clarification,
+		});
+	});
+}
+
+for (const outcome of [
+	"reload with a signed-out default",
+	"failure",
+	"lost access",
+]) {
+	test(`second opinion preserves the first answer through ${outcome}`, async (t) => {
+		const credential = await issue(owner);
+		const send = client();
+		const mail = await replyEmail();
+		const otherMail = await replyEmail();
+		const firstDraft = await storeJobDraft(mail);
+		const secondDraft = await storeJobDraft(otherMail);
+		await db.query(
+			`insert into doc_model_choice (owner_user_id, first_provider, first_model, first_effort)
+			values ($1, $2, $3, $4)`,
+			[owner, firstOpinion.provider, firstOpinion.model, firstOpinion.effort],
+		);
+		await db.query(`insert into doc_preference (key, scope, owner_user_id, value, changed_by_user_id) values
+			('draft_length', 'personal', '${owner}', 'short', '${owner}'),
+			('draft_length', 'personal', '${other}', 'detailed', '${other}'),
+			('deal_comparison_format', 'team', null, 'one_section_per_deal', '${owner}')`);
+		t.after(async () => {
+			await db.query("delete from doc_preference");
+			await db.query("delete from doc_model_choice where owner_user_id = $1", [
+				owner,
+			]);
+		});
+		const preferences = (value: string) => [
+			{
+				key: "deal_comparison_format",
+				label: "Deal comparison format",
+				scope: "team",
+				value: "one_section_per_deal",
+				value_label: "One section per deal",
+			},
+			{
+				key: "draft_length",
+				label: "Draft length",
+				scope: "personal",
+				value,
+				value_label: value === "short" ? "Short" : "Standard",
+			},
+		];
+		await addApprovals();
+		const { conversation_id, turn } = await askDoc();
+		const first = await claimOpinion(credential);
+		assert.deepEqual(first.run_with, firstOpinion);
+		assert.deepEqual(first.preference_details, preferences("short"));
+		const firstMail = await opinionMailRead(credential, first.claim_id, mail);
+		assert.ok(firstMail);
+		const submit = async (claim_id: string, result: object, status = 204) =>
+			assert.equal(
+				(await complete(credential, { claim_id, ...result })).status,
+				status,
+			);
+		const firstText = "Example first answer";
+		await submit(first.claim_id, {
+			kind: "answered",
+			provider: firstOpinion.provider,
+			answer: { kind: "answer", text: firstText, sources: [firstMail.source] },
+		});
+
+		const chat = `/conversations/${conversation_id}` as const;
+		const [original] = (await send(chat, 200)).turns;
+		const path = `/turns/${turn.id}/second-opinion` as const;
+		const request = { idempotency_key: randomUUID(), model: secondOpinion };
+		const claudeReadiness =
+			outcome === "reload with a signed-out default" ? "signed_out" : "ready";
+		if (claudeReadiness === "signed_out")
+			assert.equal(
+				(await pollOpinionMac(credential, claudeReadiness)).status,
+				204,
+			);
+		if (outcome === "lost access") {
+			await db.query(
+				`with stamp as (select set_config('engine.job', 'old_system', true))
+				delete from email_mailbox using stamp where activity_id = $1 and user_id = $2`,
+				[mail, owner],
+			);
+			for (const model of [
+				firstOpinion,
+				{ ...secondOpinion, model: "example-unapproved" },
+				{ ...secondOpinion, provider: "grok" },
+			])
+				await send(path, 422, { ...request, model });
+			await client("dell")(path, 404, request);
+		}
+		if (outcome === "failure") {
+			const proposal = { kind: "reply_draft", body: "Example body" };
+			for (const payload of [
+				{ proposal },
+				{ action: proposal },
+				{ actions: [proposal] },
+			]) {
+				const refused = await send(path, 422, { ...request, ...payload });
+				assert.equal(refused.error, "invalid_field_value");
+			}
+		}
+		const queued = await send(path, 202, request);
+		assert.equal(queued.conversation_id, conversation_id);
+		assert.notEqual(queued.turn.id, turn.id);
+		assert.equal(queued.turn.second_opinion_of, turn.id);
+		assert.deepEqual(await send(path, 202, request), queued);
+		await send(path, 409, { ...request, model: firstOpinion });
+		if (claudeReadiness === "signed_out")
+			assert.equal(
+				(await pollOpinionMac(credential, claudeReadiness, "signed_out"))
+					.status,
+				204,
+			);
+
+		if (outcome === "lost access") {
+			assert.equal((await poll(credential)).status, 204);
+			await db.query(
+				"update doc_turn set requeued_at = now() - interval '3 minutes' where id = $1",
+				[queued.turn.id],
+			);
+			const fetch = t.mock.method(globalThis, "fetch", async () => reply());
+			await tick();
+			assert.equal(fetch.mock.callCount(), 0);
+		}
+		await db.query(
+			"update doc_preference set value = 'standard' where key = 'draft_length' and owner_user_id = $1",
+			[owner],
+		);
+		const second = await claimOpinion(credential, claudeReadiness);
+		assert.notEqual(second.claim_id, first.claim_id);
+		assert.equal(second.turn.id, queued.turn.id);
+		assert.equal(second.turn.question, first.turn.question);
+		assert.deepEqual(second.run_with, secondOpinion);
+		assert.deepEqual(second.choice, { first: firstOpinion, second: null });
+		assert.deepEqual(second.history, []);
+		assert.deepEqual(second.preference_details, preferences("standard"));
+		await submit(second.claim_id, { kind: "started" });
+		if (outcome === "lost access") {
+			await using scratch = await mkdtempDisposable(
+				join(process.cwd(), ".scratch."),
+			);
+			const gate = prepareDocFileWrite(
+				join(scratch.path, "marker.txt"),
+				Buffer.from("Example"),
+			);
+			const approval = await mac.request(
+				"/file-write",
+				{
+					method: "POST",
+					headers: {
+						Authorization: `Bearer ${credential}`,
+						"Doc-Link-Prompt-Boundary": "3",
+					},
+					body: JSON.stringify({
+						kind: "request",
+						claim_id: second.claim_id,
+						...gate.action,
+					}),
+				},
+				{ DATABASE_WRITER: { connectionString } },
+			);
+			assert.equal(approval.status, 404);
+		}
+
+		const secondText = "Example second answer";
+		if (outcome === "failure") {
+			await submit(second.claim_id, {
+				kind: "failed",
+				provider: secondOpinion.provider,
+			});
+		} else {
+			if (outcome === "lost access")
+				assert.equal(
+					await opinionMailRead(credential, second.claim_id, mail),
+					null,
+				);
+			const currentMail = await opinionMailRead(
+				credential,
+				second.claim_id,
+				otherMail,
+			);
+			assert.ok(currentMail);
+			const answer = {
+				kind: "answer",
+				text: secondText,
+				sources: [currentMail.source],
+			};
+			const finish = (answer: object, status?: number) =>
+				submit(
+					second.claim_id,
+					{ kind: "answered", provider: secondOpinion.provider, answer },
+					status,
+				);
+			if (outcome === "lost access")
+				await finish({ ...answer, sources: [firstMail.source] }, 422);
+			await finish(
+				{
+					...answer,
+					proposal: {
+						kind: "reply_draft",
+						source: currentMail.source,
+						subject: "Example",
+						body: "Example body",
+					},
+				},
+				422,
+			);
+			await finish({ ...answer, actions: [{ kind: "reply_draft" }] }, 422);
+			await finish(answer);
+			const refusal = await send(`/turns/${queued.turn.id}/confirmation`, 409, {
+				idempotency_key: randomUUID(),
+				edits: {},
+			});
+			assert.equal(refusal.error, "no_proposal");
+		}
+
+		const reloaded = (await send(chat, 200)).turns;
+		assert.equal(reloaded.length, 2);
+		assert.deepEqual(reloaded[0], original);
+		const saved = (text: string, activity: string, draft: string) => ({
+			kind: "answer",
+			text,
+			proposal: null,
+			sources: [
+				{
+					ref: { kind: "email", id: activity },
+					label: "Plan",
+					href: `/inbox/card/reply_draft%3A${draft}`,
+				},
+			],
+		});
+		assert.partialDeepStrictEqual(reloaded[0], {
+			id: turn.id,
+			answered_by: "claude",
+			answered_model: firstOpinion,
+			answer: saved(firstText, mail, firstDraft),
+		});
+		assert.partialDeepStrictEqual(reloaded[1], {
+			id: queued.turn.id,
+			second_opinion_of: turn.id,
+			confirmation: null,
+			...(outcome === "failure"
+				? { state: "failed", answer: null }
+				: {
+						state: "answered",
+						answered_by: "codex",
+						answered_model: secondOpinion,
+						answer: saved(secondText, otherMail, secondDraft),
+					}),
+		});
+	});
+}

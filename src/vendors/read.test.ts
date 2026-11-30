@@ -13,6 +13,148 @@ import { readNextVendor, readNextVendorList } from "./read.ts";
 const id = (n: number) =>
 	`00000000-0000-4000-8000-${String(n).padStart(12, "0")}`;
 
+test("the vendor card reads eligible contacts, effective holds and only the viewer's outreach session", async () => {
+	const door = doorTest();
+	await door.setup();
+	try {
+		const [joe, dell, vendor, ada, jo, former, future, empty] = [
+			901, 902, 930, 931, 932, 933, 934, 935,
+		].map(id);
+		await door.db.query(
+			`begin;
+			set engine.job = 'old_system';
+			insert into party (id, kind, name) values
+				('${joe}', 'person', 'Example Partner A'), ('${dell}', 'person', 'Example Partner B'),
+				('${vendor}', 'company', 'Example Firm'), ('${ada}', 'person', 'Example Ada'),
+				('${jo}', 'person', 'Example Jo'), ('${former}', 'person', 'Example Former'),
+				('${future}', 'person', 'Example Future'), ('${empty}', 'person', 'Example Empty');
+			insert into app_user (id, slug) values ('${joe}', 'joe'), ('${dell}', 'dell');
+			insert into role (slug, label) values ('vendor', 'Vendor');
+			insert into party_role (party_id, role) values ('${vendor}', 'vendor'), ('${empty}', 'vendor');
+			insert into party_company (person_id, company_id, started_on, ended_on) values
+				('${ada}', '${vendor}', current_date - 1, null), ('${jo}', '${vendor}', null, current_date + 1),
+				('${former}', '${vendor}', null, current_date), ('${future}', '${vendor}', current_date + 1, null),
+				('${empty}', '${vendor}', null, null);
+			insert into party_email (party_id, address, label) values
+				('${vendor}', 'office@example.test', 'work'), ('${ada}', 'ada@example.test', 'work'),
+				('${jo}', 'jo@example.test', 'work'), ('${former}', 'former@example.test', 'work'),
+				('${future}', 'future@example.test', 'work');
+			insert into do_not_contact (party_id, reason, until_date) values
+				('${ada}', 'Example expired hold', current_date - 1);
+			commit;`,
+		);
+		const drawer = async (viewer: string, vendorId = vendor) => {
+			const response = await door.request(
+				{ user: viewer },
+				`vendors/${vendorId}?contract=vendor-directory.v2`,
+				{ method: "GET" },
+				{ DIRECTORY_READ_SCHEMA: "next" },
+			);
+			assert.equal(response.status, 200);
+			const { record } = await response.json<{
+				record: { outreach: unknown };
+			}>();
+			return record.outreach;
+		};
+		const idle = { state: "idle", conversation_id: null, completed_at: null };
+		const available = {
+			readiness: "ready",
+			hold_reason: null,
+			eligible_contacts: [
+				{ contact_id: ada, name: "Example Ada", email: "ada@example.test" },
+				{ contact_id: jo, name: "Example Jo", email: "jo@example.test" },
+			],
+		};
+		assert.deepEqual(await drawer("joe"), { ...idle, ...available });
+		assert.deepEqual(await drawer("joe", empty), {
+			...idle,
+			readiness: "no_email",
+			hold_reason: null,
+			eligible_contacts: [],
+		});
+		const conversation_id = id(951);
+		await door.db.query(
+			`with chat as (
+				insert into doc_conversation (id, owner_user_id) values ($1, $2) returning *
+			), turn as (
+				insert into doc_turn (conversation_id, owner_user_id, position, idempotency_key, request_hash, question, state)
+				select id, owner_user_id, 1, gen_random_uuid(), 'example', 'Draft a sample email', 'queued' from chat
+			)
+			insert into doc_skill_session (conversation_id, owner_user_id, skill, vendor_id)
+			select id, owner_user_id, 'vendor_outreach', $3 from chat`,
+			[conversation_id, joe, vendor],
+		);
+		assert.deepEqual(await drawer("joe"), {
+			...available,
+			...idle,
+			state: "working",
+			conversation_id,
+		});
+		assert.deepEqual(await drawer("dell"), { ...idle, ...available });
+
+		await door.db.query(
+			`update doc_turn set state = 'answered', answer = '{"kind":"clarification"}'
+			where conversation_id = $1`,
+			[conversation_id],
+		);
+		assert.deepEqual(await drawer("joe"), {
+			...available,
+			...idle,
+			state: "needs_input",
+			conversation_id,
+		});
+		await door.db.query(
+			`update doc_turn set answer = '{"kind":"answer"}' where conversation_id = $1`,
+			[conversation_id],
+		);
+		await door.db.query(
+			`update doc_skill_session set completed_position = 1, completed_at = '2026-11-29T18:00:00Z'
+			where conversation_id = $1`,
+			[conversation_id],
+		);
+		assert.deepEqual(await drawer("joe"), {
+			...available,
+			state: "done",
+			conversation_id,
+			completed_at: "2026-11-29T18:00:00+00:00",
+		});
+		assert.deepEqual(await drawer("dell"), { ...idle, ...available });
+
+		await door.db.query(
+			`update do_not_contact set until_date = current_date where party_id = $1`,
+			[ada],
+		);
+		assert.deepEqual(await drawer("dell"), {
+			...idle,
+			...available,
+			eligible_contacts: available.eligible_contacts.slice(1),
+		});
+		await door.db.query(
+			"insert into do_not_contact (party_id, reason) values ($1, 'Example contact hold')",
+			[jo],
+		);
+		const blocked = { ...idle, readiness: "blocked", eligible_contacts: [] };
+		assert.deepEqual(await drawer("dell"), {
+			...blocked,
+			hold_reason: "Example expired hold",
+		});
+		await door.db.query(
+			"insert into do_not_contact (party_id, reason) values ($1, 'Example firm hold')",
+			[vendor],
+		);
+		assert.deepEqual(await drawer("dell"), {
+			...blocked,
+			hold_reason: "Example firm hold",
+		});
+		assert.deepEqual(await drawer("dell", empty), {
+			...blocked,
+			hold_reason: "Example firm hold",
+		});
+	} finally {
+		await door.cleanup();
+	}
+});
+
 type PlanNode = {
 	"Node Type": string;
 	"Relation Name"?: string;

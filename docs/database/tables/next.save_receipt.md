@@ -2,15 +2,15 @@
 
 ## Columns
 
-| Name              | Type                     | Default | Nullable | Children                          | Parents                                       | Comment |
-| ----------------- | ------------------------ | ------- | -------- | --------------------------------- | --------------------------------------------- | ------- |
-| answer            | jsonb                    |         | false    |                                   |                                               |         |
-| created_at        | timestamp with time zone | now()   | false    |                                   |                                               |         |
-| idempotency_key   | uuid                     |         | false    | [next.doc_turn](next.doc_turn.md) |                                               |         |
-| knowledge_item_id | uuid                     |         | true     |                                   | [next.knowledge_item](next.knowledge_item.md) |         |
-| knowledge_user_id | uuid                     |         | true     |                                   | [next.app_user](next.app_user.md)             |         |
-| request_hash      | text                     |         | false    |                                   |                                               |         |
-| verb              | text                     |         | false    |                                   |                                               |         |
+| Name              | Type                     | Default | Nullable | Children                                                                          | Parents                                       | Comment |
+| ----------------- | ------------------------ | ------- | -------- | --------------------------------------------------------------------------------- | --------------------------------------------- | ------- |
+| answer            | jsonb                    |         | false    |                                                                                   |                                               |         |
+| created_at        | timestamp with time zone | now()   | false    |                                                                                   |                                               |         |
+| idempotency_key   | uuid                     |         | false    | [next.doc_email_draft](next.doc_email_draft.md) [next.doc_turn](next.doc_turn.md) |                                               |         |
+| knowledge_item_id | uuid                     |         | true     |                                                                                   | [next.knowledge_item](next.knowledge_item.md) |         |
+| knowledge_user_id | uuid                     |         | true     |                                                                                   | [next.app_user](next.app_user.md)             |         |
+| request_hash      | text                     |         | false    |                                                                                   |                                               |         |
+| verb              | text                     |         | false    |                                                                                   |                                               |         |
 
 ## Viewpoints
 

@@ -9,6 +9,68 @@ before(async () => {
 	await setup();
 	// Rewind the current database to the schema the historical publications describe.
 	await db.query(`
+		drop trigger settle_doc_standing_turn on next.doc_turn;
+		drop trigger bind_doc_turn_attachments on next.doc_turn;
+		drop function next.settle_doc_standing_turn(), next.bind_doc_turn_attachments();
+		drop table next.doc_standing_occurrence, next.doc_standing_job, next.doc_turn_attachment,
+			next.doc_action_preference, next.doc_action_policy;
+		alter table next.doc_turn drop column has_question_files;
+		drop trigger admit_doc_skill_push on next.home_update;
+		drop function next.admit_doc_skill_push();
+		drop table next.doc_skill_push_event;
+		drop policy home_update_engine on next.home_update;
+		alter table next.home_update disable row level security;
+		do $$
+		declare
+			change_view text := pg_get_viewdef('next_partner.change');
+		begin
+			drop view next_partner.change, next_partner.home_update;
+			alter table next.home_update
+				drop column lead_id, drop column vendor_id, drop column doc_conversation_id,
+				drop column doc_turn_id, drop column doc_child_job_id, drop column event_key,
+				drop column lead_role, drop column vendor_role,
+				alter column deal_id set not null,
+				drop constraint home_update_kind_check,
+				add constraint home_update_kind_check check (kind in ('update', 'tour_feedback'));
+			create view next_partner.home_update with (security_barrier = true) as
+				select visible.* from next.home_update u left join next.next_step s on s.deal_id = u.deal_id
+					and 'deal-item:' || s.id = u.checklist_item_ref
+				cross join lateral jsonb_populate_record(u, jsonb_build_object('what',
+					case when u.checklist_item_ref like 'deal-item:%' and s.id is null
+						then 'A deal checklist item is due. Open the deal checklist for details.'
+						else u.what end)) visible
+				where u.user_id = nullif(current_setting('engine.user_id', true), '')::uuid;
+			execute 'create view next_partner.change with (security_barrier = true) as ' || change_view;
+		end $$;
+		grant select on next_partner.home_update to engine, engine_reader;
+		grant select on next_partner.change to engine_reader;
+		drop table next.doc_child_job;
+		drop index next.doc_turn_child_parent;
+		drop table next.doc_email_draft cascade;
+		alter table next.document_extraction drop column lead_document_id, alter column deal_id set not null;
+		drop table next.lead_document;
+		drop trigger keep_lead_document_scope on next.document;
+		drop function next.lead_document_stored(), next.keep_lead_document_scope();
+		drop function next.vendor_outreach_session(uuid);
+		drop table next.doc_skill_session;
+		drop function next.read_doc_chat_share(uuid), next.doc_share_visible_turns(jsonb, uuid);
+		drop table next.doc_chat_share;
+		drop trigger remember_doc_share_sources on next.doc_turn;
+		drop function next.remember_doc_share_sources();
+		alter table next.doc_turn drop column share_sources;
+		alter table next.doc_conversation drop column forked_from_turn_id, drop column forked_from_conversation_id;
+		drop trigger check_doc_waiting_question on next.doc_turn;
+		drop function next.check_doc_waiting_question();
+		drop index next.doc_turn_one_waiting;
+		revoke update (question, request_hash, cancelled_while_waiting) on next.doc_turn from engine;
+		alter table next.doc_turn drop column cancelled_while_waiting,
+			drop constraint doc_turn_progress, drop constraint doc_turn_claim_state,
+			add constraint doc_turn_claim_state check (
+				(state = 'working' and claim_id is not null and claim_until is not null
+					and answer is null and claim_state is not null and jsonb_typeof(claim_state) = 'object')
+				or (state in ('queued', 'failed', 'answered') and claim_id is null and claim_until is null
+					and claim_state is null and ((state = 'answered') = (answer is not null)))
+			);
 		do $$
 		declare
 			step_view text := regexp_replace(pg_get_viewdef('next_partner.next_step'),

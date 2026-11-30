@@ -5,6 +5,11 @@ import { isAbsolute, join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { z } from "zod";
 import {
+	childClaim,
+	childJobPrompt,
+	childOutcome,
+} from "../src/doc-child-protocol.ts";
+import {
 	judgmentClaimSchema,
 	judgmentTask,
 } from "../src/doc-judgment-prompt.ts";
@@ -85,12 +90,32 @@ const claimSchema = z.discriminatedUnion("kind", [
 				value_label: z.string(),
 			}),
 		),
-		turn: z.object({ question: z.string(), context: z.json().nullable() }),
+		turn: z.object({
+			question: z.string(),
+			context: z.json().nullable(),
+			attachments: z
+				.array(
+					z.object({
+						id: z.uuid(),
+						name: z.string(),
+						content_type: z.enum([
+							"application/pdf",
+							"image/jpeg",
+							"image/png",
+							"image/webp",
+						]),
+						bytes: z.number().int().positive(),
+					}),
+				)
+				.max(4)
+				.optional(),
+		}),
 		history: z
 			.array(z.object({ question: z.string(), answer: z.json() }))
 			.max(12),
 	}),
 	judgmentClaimSchema,
+	childClaim,
 ]);
 
 type ReadinessCheck = {
@@ -225,7 +250,7 @@ type LinkRuntime = {
 
 export function postDocLink(
 	config: Config,
-	path: "claim" | "result",
+	path: "claim" | "result" | "progress" | "file-write",
 	init: RequestInit = {},
 	fetch = globalThis.fetch,
 ) {
@@ -239,6 +264,50 @@ export function postDocLink(
 		redirect: "error",
 		signal: AbortSignal.timeout(10_000),
 	}).catch(() => undefined);
+}
+
+function watchDocProgress(
+	config: Config,
+	claim_id: string,
+	fetch: LinkRuntime["fetch"],
+) {
+	const controller = new AbortController();
+	let text = "";
+	let pending: Promise<void> | undefined;
+	const timer = setInterval(() => {
+		if (pending || controller.signal.aborted) return;
+		pending = postDocLink(
+			config,
+			"progress",
+			{
+				headers: { "Content-Type": "application/json" },
+				body: JSON.stringify({ claim_id, text }),
+			},
+			fetch,
+		)
+			.then(async (response) => {
+				if (!response?.ok) return;
+				const progress = z
+					.object({ cancel: z.boolean() })
+					.safeParse(await response.json().catch(() => null)).data;
+				if (progress?.cancel) controller.abort();
+			})
+			.finally(() => {
+				pending = undefined;
+			});
+	}, 1_000);
+	return {
+		signal: controller.signal,
+		onProgress(value: string) {
+			text = [...value.replaceAll("\0", "").toWellFormed()]
+				.slice(0, 8_000)
+				.join("");
+		},
+		async stop() {
+			clearInterval(timer);
+			await pending;
+		},
+	};
 }
 
 async function connectsToDocMcp(
@@ -434,6 +503,60 @@ function linkBackend(
 	};
 }
 
+async function runLeadChild(
+	config: Config,
+	runtime: LinkRuntime,
+	driver: ReturnType<typeof linkBackend>,
+	claim: z.infer<typeof childClaim>,
+) {
+	const { fetch, now, wait } = runtime;
+	const expires = Date.parse(claim.claim_until);
+	const timeout = () => Math.min(45_000, expires - 15_000 - now());
+	let outcome: z.infer<typeof childOutcome> = { kind: "failed" };
+	if (
+		driver.checks.chat.status === "ready" &&
+		(await driver.canIsolate()) &&
+		(await driver.verifyPlan("chat")) &&
+		(await driver.canIsolate()) &&
+		timeout() > 0
+	) {
+		const result = await driver.run(timeout(), {
+			allowTools: false,
+			prompt: childJobPrompt,
+			input: JSON.stringify({
+				job: claim.job,
+				lead: claim.lead,
+				clarification: claim.clarification,
+				preferences: claim.preference_details,
+			}),
+			...(claim.run_with && {
+				model: claim.run_with.model,
+				effort: claim.run_with.effort,
+			}),
+		});
+		driver.rememberBlocker("chat", result);
+		if (result.kind === "answered")
+			outcome = childOutcome.safeParse(result.answer).data ?? outcome;
+	}
+	while (now() < expires) {
+		const saved = await postDocLink(
+			config,
+			"result",
+			{
+				headers: { "Content-Type": "application/json" },
+				body: JSON.stringify({
+					claim_id: claim.claim_id,
+					kind: "lead_child",
+					outcome,
+				}),
+			},
+			fetch,
+		);
+		if (saved && saved.status < 500) return;
+		await wait();
+	}
+}
+
 export async function runDocLink(
 	config: Config,
 	runtime: LinkRuntime = {
@@ -456,6 +579,7 @@ export async function runDocLink(
 	);
 	const mailDriver = drivers.find(({ name }) => name === selected.backend);
 	if (!mailDriver) throw new Error("Choose a registered Doc link backend.");
+	const runningChildren = new Set<Promise<void>>();
 	for (; ; await wait()) {
 		await Promise.all(
 			drivers.map((driver) => driver.refresh(driver === mailDriver)),
@@ -470,8 +594,15 @@ export async function runDocLink(
 			}),
 		});
 		if (mail.readiness) headers.set("Doc-Link-Readiness", mail.readiness);
-		if (mail.mail_readiness === "ready")
-			headers.set("Doc-Link-Work", "judgment, email_split, introduction");
+		const work =
+			mail.mail_readiness === "ready"
+				? ["judgment", "email_split", "introduction"]
+				: [];
+		if (drivers.some((driver) => driver.checks.chat.status === "ready")) {
+			if (runningChildren.size < 2) work.push("lead_children");
+			work.push("question_files");
+		}
+		if (work.length) headers.set("Doc-Link-Work", work.join(", "));
 		const poll = await postDocLink(
 			config,
 			"claim",
@@ -483,13 +614,27 @@ export async function runDocLink(
 			},
 			fetch,
 		);
-		if (poll?.status === 401) return;
+		if (poll?.status === 401) break;
 		if (poll?.status !== 200) continue;
 
 		const claim = claimSchema.safeParse(
 			await poll.json().catch(() => undefined),
 		).data;
 		if (!claim) continue;
+		if (claim.kind === "lead_child") {
+			const driver = claim.run_with
+				? drivers.find(({ name }) => name === claim.run_with?.provider)
+				: mailDriver;
+			if (driver && runningChildren.size < 2) {
+				const running = runLeadChild(config, runtime, driver, claim)
+					.catch(() => {
+						console.error("Doc lead job could not run.");
+					})
+					.finally(() => runningChildren.delete(running));
+				runningChildren.add(running);
+			}
+			continue;
+		}
 		const chat = claim.kind === "turn";
 		const kind = chat ? "chat" : "mail";
 		const runWith = claim.run_with;
@@ -523,8 +668,17 @@ export async function runDocLink(
 					preferences: claim.preference_details,
 				}
 			: null;
+		const progress = chat
+			? watchDocProgress(config, claim.claim_id, fetch)
+			: undefined;
 		const task: ModelTask = chat
-			? chatTask(config, claim.claim_id, JSON.stringify(turnInput))
+			? {
+					...chatTask(config, claim.claim_id, JSON.stringify(turnInput)),
+					...(progress && {
+						signal: progress.signal,
+						onProgress: progress.onProgress,
+					}),
+				}
 			: { ...judgmentTask(claim), allowTools: allowMailTools };
 		let released = false;
 		if (task.chat)
@@ -542,7 +696,10 @@ export async function runDocLink(
 					"result",
 					{
 						headers: { "Content-Type": "application/json" },
-						body: JSON.stringify({ claim_id: claim.claim_id, kind: "started" }),
+						body: JSON.stringify({
+							claim_id: claim.claim_id,
+							kind: "started",
+						}),
 					},
 					fetch,
 				);
@@ -560,72 +717,90 @@ export async function runDocLink(
 					: { kind: "startup_failed" };
 			return driver.run(timeout, task);
 		};
-		let outcome = await execute().finally(() => clearInterval(heartbeat));
-		driver.rememberBlocker(kind, outcome);
-		const { claim_id } = claim;
-		let retriedVisual = false;
-		while (now() < expires) {
-			const { kind } = outcome;
-			const attribution = runWith ? { provider: runWith.provider } : {};
-			const completion =
-				claim.kind !== "turn"
-					? {
-							claim_id,
-							kind: "judgment",
-							outcome:
-								kind === "answered"
-									? { kind, result: outcome.answer }
-									: { kind },
-						}
-					: kind === "answered"
-						? { claim_id, kind, answer: outcome.answer, ...attribution }
-						: {
+		try {
+			let outcome = await execute();
+			if (!progress?.signal.aborted) driver.rememberBlocker(kind, outcome);
+			const { claim_id } = claim;
+			let retriedVisual = false;
+			while (now() < expires) {
+				const cancelled = progress?.signal.aborted;
+				const { kind } = outcome;
+				const attribution = runWith ? { provider: runWith.provider } : {};
+				const completion =
+					claim.kind !== "turn"
+						? {
 								claim_id,
-								kind,
-								...attribution,
-								...(runWith &&
-									kind === "plan_limited" && {
-										resets_at: driver.report().resets_at,
-									}),
-							};
-			const result = await postDocLink(
-				config,
-				"result",
-				{
-					headers: { "Content-Type": "application/json" },
-					body: JSON.stringify(completion),
-				},
-				fetch,
-			);
-			if (result?.status === 401) return;
-			if (result?.status === 422 && kind === "answered") {
-				if (retriedVisual) break;
-				const refusal =
-					turnInput &&
-					visualRefusal.safeParse(await result.json().catch(() => undefined))
-						.data;
-				if (refusal) {
-					const remainingTime = () => startedAt + timeout - now();
-					const remaining = remainingTime();
-					if (remaining <= 0) break;
-					const correction = { fields: refusal.fields, answer: outcome.answer };
-					outcome = await driver.run(remaining, {
-						...task,
-						remainingTime,
-						input: JSON.stringify({ ...turnInput, correction }),
-					});
-					driver.rememberBlocker("chat", outcome);
-					if (outcome.kind !== "answered") break;
-					retriedVisual = true;
+								kind: "judgment",
+								outcome:
+									kind === "answered"
+										? { kind, result: outcome.answer }
+										: { kind },
+							}
+						: cancelled
+							? { claim_id, kind: "cancelled" }
+							: kind === "answered"
+								? { claim_id, kind, answer: outcome.answer, ...attribution }
+								: {
+										claim_id,
+										kind,
+										...attribution,
+										...(runWith &&
+											kind === "plan_limited" && {
+												resets_at: driver.report().resets_at,
+											}),
+									};
+				const result = await postDocLink(
+					config,
+					"result",
+					{
+						headers: { "Content-Type": "application/json" },
+						body: JSON.stringify(completion),
+					},
+					fetch,
+				);
+				if (result?.status === 401) {
+					await Promise.all(runningChildren);
+					return;
+				}
+				if (result?.status === 404 && !cancelled && progress?.signal.aborted)
+					continue;
+				if (result?.status === 422 && !cancelled && kind === "answered") {
+					if (retriedVisual) break;
+					const refusal =
+						turnInput &&
+						visualRefusal.safeParse(await result.json().catch(() => undefined))
+							.data;
+					if (refusal) {
+						const remainingTime = () => startedAt + timeout - now();
+						const remaining = remainingTime();
+						if (remaining <= 0) break;
+						const correction = {
+							fields: refusal.fields,
+							answer: outcome.answer,
+						};
+						outcome = await driver.run(remaining, {
+							...task,
+							remainingTime,
+							input: JSON.stringify({ ...turnInput, correction }),
+						});
+						if (progress?.signal.aborted) continue;
+						driver.rememberBlocker("chat", outcome);
+						if (outcome.kind !== "answered") break;
+						retriedVisual = true;
+						continue;
+					}
+					outcome = { kind: "failed" };
 					continue;
 				}
-				outcome = { kind: "failed" };
-				continue;
+				if (result && result.status < 500) break;
+				await wait();
 			}
-			if (result && result.status < 500) break;
-			await wait();
+		} finally {
+			clearInterval(heartbeat);
+			await progress?.stop();
 		}
 	}
+	await Promise.all(runningChildren);
 }
 
 export async function readDocLinkConfigFile(path: string) {

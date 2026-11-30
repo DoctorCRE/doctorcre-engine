@@ -1,9 +1,13 @@
 import assert from "node:assert/strict";
-import { randomUUID } from "node:crypto";
+import { createHmac, randomBytes, randomUUID } from "node:crypto";
 import { after, before, test } from "node:test";
+import { withPartnerAuth } from "./partner-auth.ts";
+import { readSchema } from "./test-copy.ts";
 import { doorTest } from "./test-door.ts";
+import { partnerApp } from "./worker.ts";
 
-const { db, setup, cleanup, save, request } = doorTest();
+const { db, setup, cleanup, save, request, writerUrl, connectionString } =
+	doorTest();
 const id = (n: number) =>
 	`00000000-0000-4000-8000-${String(n).padStart(12, "0")}`;
 const [USER, CLIENT, DEAL, EMAIL, OTHER, PARTNER, IMPORTED] = [
@@ -58,6 +62,177 @@ const decide = (p: unknown, args: object, user = "alex") =>
 		decision: "accept",
 		...args,
 	});
+
+test("a requirement draft line uses its exact existing deal and releases nothing on plan approval", async () => {
+	const joe = randomUUID();
+	const dell = randomUUID();
+	await db.query(
+		`with stamp as (select set_config('engine.job', 'old_system', true)), people as (
+			insert into party (id, kind, name)
+			select $1::uuid, 'person', 'Example Owner' from stamp
+			union all select $2::uuid, 'person', 'Example Partner' from stamp returning id
+		)
+		insert into app_user (id, slug) select id, case when id = $1 then 'joe' else 'dell' end from people`,
+		[joe, dell],
+	);
+	const turnId = randomUUID();
+	const conversationId = randomUUID();
+	const target = {
+		ref: { kind: "deal", id: DEAL },
+		label: "Example Deal",
+		href: `/deals?deal=${DEAL}`,
+	};
+	const fields = {
+		recipients: ["broker@example.test"],
+		subject: "Space requirements",
+		body: "Example requirement for a clinic.",
+	};
+	const answer = {
+		kind: "answer",
+		text: "Draft an email for the exact deal.",
+		sources: [target],
+		proposal: {
+			kind: "save_plan",
+			lines: [{ line_id: "mail", kind: "requirement_email", target, fields }],
+		},
+	};
+	await db.query(
+		`with conversation as (
+			insert into doc_conversation (id, owner_user_id) values ($1, $2) returning id
+		)
+		insert into doc_turn (id, conversation_id, owner_user_id, position, idempotency_key,
+			request_hash, question, state, answer)
+		select $3, id, $2, 1, gen_random_uuid(), 'example', 'Sample', 'answered', $4
+		from conversation`,
+		[conversationId, joe, turnId, answer],
+	);
+	await db.query(await readSchema("partner-auth.sql"));
+	const appOrigin = "https://app.example.test";
+	const secret = randomBytes(32).toString("hex");
+	const login = async (slug: string, owner: string) => {
+		await db.query(
+			`insert into doctorcre_auth."user"
+				(id, partner_user_id, name, email, "emailVerified", "createdAt", "updatedAt")
+				values ($1, $2, 'Example Partner', $1 || '@example.test', true, now(), now())`,
+			[slug, owner],
+		);
+		await db.query(
+			`insert into doctorcre_auth.account
+				(id, "userId", "providerId", "accountId", "createdAt", "updatedAt")
+				values ($1, $1, 'google', $1, now(), now())`,
+			[slug],
+		);
+		const session = await withPartnerAuth(
+			{ appOrigin, connectionString, secret },
+			async ({ auth }) =>
+				(await auth.$context).internalAdapter.createSession(slug),
+		);
+		const signature = createHmac("sha256", secret)
+			.update(session.token)
+			.digest("base64");
+		const Cookie = `__Host-doctorcre_session=${encodeURIComponent(`${session.token}.${signature}`)}`;
+		const stored = await withPartnerAuth(
+			{ appOrigin, connectionString, secret },
+			({ resolveSession }) =>
+				resolveSession({ origin: appOrigin, headers: new Headers({ Cookie }) }),
+		);
+		assert.ok(stored);
+		return {
+			Cookie,
+			Origin: appOrigin,
+			"x-carr-csrf": stored.csrfToken,
+			"Sec-Fetch-Site": "same-origin",
+		};
+	};
+	const ownerHeaders = await login("joe", joe);
+	const otherHeaders = await login("dell", dell);
+	const callDoc = async (headers: HeadersInit, path: string, args?: object) => {
+		const response = await partnerApp.request(
+			`${appOrigin}/api/engine/${path}`,
+			{
+				method: args ? "POST" : "GET",
+				headers,
+				...(args && { body: JSON.stringify(args) }),
+			},
+			{
+				PARTNER_APP_ORIGIN: appOrigin,
+				PARTNER_AUTH_DATABASE: { connectionString },
+				PARTNER_AUTH_SECRET: secret,
+				DATABASE_WRITER: { connectionString: writerUrl },
+			},
+		);
+		return [
+			response.status,
+			await response.json<Record<string, unknown>>(),
+		] as const;
+	};
+	const confirm = `doc/turns/${turnId}/confirmation`;
+	const draft = `doc/email-drafts/${turnId}`;
+	const body = "Example edited requirement for a clinic.";
+	const approval = {
+		idempotency_key: randomUUID(),
+		edits: { lines: [{ line_id: "mail", edits: { body } }] },
+	};
+	assert.equal((await callDoc(otherHeaders, confirm, approval))[0], 404);
+	const [status, confirmed] = await callDoc(ownerHeaders, confirm, approval);
+	assert.equal(status, 200, JSON.stringify(confirmed));
+	assert.partialDeepStrictEqual(confirmed.result, {
+		kind: "save_plan",
+		lines: [
+			{
+				line_id: "mail",
+				status: "applied",
+				result: { kind: "requirement_email", id: turnId, deal_id: DEAL },
+			},
+		],
+	});
+	assert.deepEqual(await callDoc(ownerHeaders, confirm, approval), [
+		200,
+		{ ...confirmed, replayed: true },
+	]);
+	const [read, card] = await callDoc(ownerHeaders, draft);
+	assert.equal(read, 200);
+	assert.partialDeepStrictEqual(card, {
+		id: turnId,
+		target_kind: "deal",
+		target_id: DEAL,
+		...fields,
+		body,
+		approved: false,
+		copies: [],
+	});
+	assert.equal((await callDoc(otherHeaders, draft))[0], 404);
+	assert.equal(
+		(
+			await db.query(
+				"select from reply_draft_release where doc_email_draft_id = $1",
+				[turnId],
+			)
+		).rowCount,
+		0,
+	);
+	const sendApproval = {
+		...fields,
+		body,
+		version: 1,
+		idempotency_key: randomUUID(),
+	};
+	assert.equal((await callDoc({}, `${draft}/approval`, sendApproval))[0], 401);
+	assert.equal(
+		(await callDoc(ownerHeaders, `${draft}/approval`, sendApproval))[0],
+		200,
+	);
+	assert.deepEqual(
+		(
+			await db.query(
+				`select dispatched_at, manifest ->> 'target_id' as target_id,
+			manifest ->> 'body' as body from reply_draft_release where doc_email_draft_id = $1`,
+				[turnId],
+			)
+		).rows,
+		[{ dispatched_at: null, target_id: DEAL, body }],
+	);
+});
 
 async function endAcceptedStep(user: string, step: unknown) {
 	const { rows } = await db.query(

@@ -1,7 +1,11 @@
 import { type Context, Hono } from "hono";
 import type { Transaction } from "kysely";
 import { Refusal } from "./answer.ts";
+import { documentDisposition } from "./attachments.ts";
 import { docApprovalInstalled, docFileApproval } from "./doc-approval.ts";
+import { readQuestionFile } from "./doc-attachments.ts";
+import { finishChildJob } from "./doc-child-jobs.ts";
+import { childOutcome } from "./doc-child-protocol.ts";
 import { docFileCommand } from "./doc-file-binding.ts";
 import {
 	type DocWorkReadiness,
@@ -29,18 +33,20 @@ import {
 } from "./doc-models.ts";
 import { docLinkPromptBoundary } from "./doc-prompt.ts";
 import {
-	claimDocWork,
+	claimMacDocWork,
 	expireDocTurns,
 	finishDocJudgment,
 	finishDocTurn,
-	macRunner,
+	saveDocProgress,
 	startDocTurn,
 } from "./doc-queue.ts";
+import type { DocSkillBindings } from "./doc-skill-results.ts";
 import { DocVisualRefusal } from "./doc-tools.ts";
 import type { DB } from "./next-database.d.ts";
 import { answerNextSave, type NextSaveEnv, userStamp } from "./next-door.ts";
 import { ACTING_USER } from "./next-save.ts";
 import type { PartnerSessionEnv } from "./partner-session.ts";
+import type { DatabaseEnv } from "./reader.ts";
 import { SaveRefusal, type WriterEnv } from "./save.ts";
 import { isArguments } from "./save-door.ts";
 import { isUuid } from "./uuid.ts";
@@ -116,7 +122,7 @@ export const docLinkRoutes = new Hono<DocLinkEnv>()
 		return c.body(null, 204);
 	});
 
-export function docLinkCredential(c: Context<WriterEnv>) {
+export function docLinkCredential(c: Pick<Context<WriterEnv>, "req">) {
 	if (c.req.header("Cookie") !== undefined) return undefined;
 	return c.req
 		.header("Authorization")
@@ -132,7 +138,7 @@ function supportsPromptBoundary(boundary: string | undefined) {
 }
 
 async function withMac(
-	c: Context<WriterEnv>,
+	c: Pick<Context<WriterEnv>, "req" | "env">,
 	run: (tx: Transaction<DB>, owner: string) => Promise<Response>,
 ) {
 	const credential = docLinkCredential(c);
@@ -149,7 +155,35 @@ async function withMac(
 	}
 }
 
-export function claimDocLink(c: Context<WriterEnv>) {
+export async function readDocLinkAttachment(
+	c: Pick<
+		Context<WriterEnv & { Bindings: DocSkillBindings }>,
+		"req" | "env" | "body"
+	>,
+) {
+	if (c.req.header("Origin") !== undefined) return c.body(null, 403, noStore);
+	return withMac(c, async (tx) => {
+		const claim = c.req.header("Doc-Claim-Id");
+		const id = c.req.param("id");
+		const file =
+			isUuid(claim) && isUuid(id)
+				? await readQuestionFile(tx, claim, id, c.env.DEAL_DOCUMENTS)
+				: null;
+		return file
+			? new Response(file.data, {
+					headers: {
+						...noStore,
+						"Content-Type": file.content_type,
+						"Content-Disposition": documentDisposition(file.name),
+						"Content-Length": String(file.data.byteLength),
+						"X-Content-Type-Options": "nosniff",
+					},
+				})
+			: c.body(null, 404, noStore);
+	});
+}
+
+export function claimDocLink(c: Context<WriterEnv & DatabaseEnv>) {
 	return withMac(c, async (tx, owner) => {
 		const header = c.req.header("Doc-Link-Readiness");
 		const legacy = docLinkReadiness.find((value) => value === header);
@@ -210,17 +244,31 @@ export function claimDocLink(c: Context<WriterEnv>) {
 				?.split(",")
 				.map((token) => token.trim()),
 		);
+		if (updateRequired) asked.delete("lead_children");
 		if (
 			!available ||
-			(available.chat !== "ready" && available.mail !== "ready")
+			((!report || updateRequired) &&
+				available.chat !== "ready" &&
+				available.mail !== "ready")
 		) {
 			await expireDocTurns(tx, owner);
 			return new Response(null, { status: 204, headers: noStore });
 		}
-		const work = await claimDocWork(tx, owner, macRunner(asked), available, {
-			chat: runWith ? { choice, run_with: runWith } : undefined,
-			mail: mailRunWith,
-		});
+		const work = await claimMacDocWork(
+			tx,
+			owner,
+			asked,
+			available,
+			c.env.DATABASE?.connectionString,
+			report && !updateRequired
+				? {
+						choice,
+						catalog: report.providers,
+						run_with: runWith || null,
+						mail: mailRunWith,
+					}
+				: undefined,
+		);
 		return work
 			? Response.json(work, { headers: noStore })
 			: new Response(null, { status: 204, headers: noStore });
@@ -235,6 +283,25 @@ function parseReadiness(value: string): unknown {
 	}
 }
 
+export async function progressDocLink(c: Context<WriterEnv>) {
+	const body: unknown = await c.req.json().catch(() => null);
+	return withMac(c, async (tx, owner) => {
+		if (
+			!isArguments(body) ||
+			!isUuid(body.claim_id) ||
+			typeof body.text !== "string" ||
+			body.text.includes("\0") ||
+			!body.text.isWellFormed() ||
+			Object.keys(body).length !== 2
+		)
+			return new Response(null, { status: 400, headers: noStore });
+		const progress = await saveDocProgress(tx, owner, body.claim_id, body.text);
+		return progress
+			? Response.json(progress, { headers: noStore })
+			: new Response(null, { status: 404, headers: noStore });
+	});
+}
+
 export async function completeDocLink(c: Context<WriterEnv>) {
 	const body: unknown = await c.req.json().catch(() => null);
 	return withMac(c, async (tx, owner) => {
@@ -243,7 +310,23 @@ export async function completeDocLink(c: Context<WriterEnv>) {
 
 		const { claim_id, kind } = body;
 		const fields = Object.keys(body).length;
+		if (kind === "cancelled" && fields === 2)
+			return new Response(null, {
+				status: await finishDocTurn(tx, owner, { claim_id, kind }),
+				headers: noStore,
+			});
 		const boundary = c.req.header("Doc-Link-Prompt-Boundary");
+		if (
+			kind === "lead_child" &&
+			boundary === docLinkPromptBoundary &&
+			fields === 3
+		) {
+			const outcome = childOutcome.safeParse(body.outcome).data;
+			const status = outcome
+				? await finishChildJob(tx, owner, claim_id, outcome)
+				: 400;
+			return new Response(null, { status, headers: noStore });
+		}
 		if (kind === "started" && fields === 2 && supportsPromptBoundary(boundary))
 			return new Response(null, {
 				status:

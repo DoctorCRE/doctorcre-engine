@@ -211,6 +211,8 @@ Overview answers four questions on one screen: which dates matter, where the dea
 
 - [ ] Latest activity has a note box, then the last eight things that happened, one line each. Enter saves the note to the deal with its author and time. **All activity** opens Activity.
 - [ ] Ask Doc to lists **Build client website**, **Draft requirement email** and **Compare LOIs**. Each shows where it stands, such as "Built Nov 9", "Sent Nov 6" or "2 on file", and starts or reopens its Doc session. Build client website reads **Update client website** once the deal has a site. See [Start Doc from a button](doc.md#start-doc-from-a-button).
+- [ ] An approved LOI comparison opens the exact workbook in Documents after filing. A requirement email opens the editable review in the Doc chat and appears in this deal's Activity after sending.
+- [ ] **Catch me up** in the Overview side panel opens four sourced stops for this deal: current status, last offer, late work, and **Look closely**. The panel reopens the signed-in partner's saved tour and offers **Rewrite** after new deal activity. **Ask about this** opens Ask Doc with the exact deal and selected stop. [Doc skill sessions](../new-database.md#doc-skill-sessions)
 - [ ] Invoice shows three marks in a row, Triggered, Sent and Paid, each with its date in words once it happens. Before any, one line says when it goes out, such as "Goes out when the lease is signed". Once paid it reads "Invoice paid on Nov 28". It shows no amounts and no invoice email details. See [Invoice dates](../new-database.md#invoice-dates).
 - [ ] People lists the client's contact, the landlord's broker, the attorney and any other vendor on the deal, each by name and role. Each opens that person or vendor.
 - [ ] Park deal is a quiet line at the bottom right. It asks the reason (client paused, prospect never active, or other) and takes an optional note. A parked deal shows one line at the top of Overview with the reason, the note when present, the date and **Revive**, which returns the deal to its phase. If the old automation parked it, the line says "Parked automatically."
@@ -276,7 +278,7 @@ See [Planned tours on a deal](../new-database.md#planned-tours-on-a-deal).
 
 - [ ] Documents show every file on the deal and open it on click for either partner. When old uploads contain identical bytes, the earliest filing appears once. Different files with the same name and kind show their version numbers in filed order.
 - [ ] Adding a document uses a drop zone. A partner drops a file on it, clicks it, or reaches it by keyboard and presses Enter or Space. It takes one file at a time and shows the chosen file's name before upload.
-- [ ] Either partner can open a document's extracted text. Pages appear in order, with blank pages in their original positions. If the file has no usable extracted text, the view says so. See the [deal document text read](../new-database.md#deal-files-and-extracted-text).
+- [ ] Either partner can open a document's extracted text. Pages appear in order, with blank pages in their original positions. If the file has no usable extracted text, the view says so. A chip in a deal's Doc skill opens the filed version even after a replacement is added. Removing the chip leaves the version here. See the [deal document text read](../new-database.md#deal-files-and-extracted-text).
 - [ ] Show sourced terms lists each lease term found in the deal's documents, with its document, pages and quoted text. Approve, Correct and Reject each take a reason. Terms waiting on a partner also show under Suggested on Overview.
 
 ### Client portal
@@ -284,6 +286,7 @@ See [Planned tours on a deal](../new-database.md#planned-tours-on-a-deal).
 - [ ] Client portal is the partners' view of what the client sees. A line at the top shows the site's name, **Copy client link** and **Open as client**. Open as client opens the site already unlocked in a new tab and never asks for a password. Copy client link copies the client's own address, which asks for their password, and the button says Copied. Under the line, a large link with the site's address opens it the same way as Open as client. The share site refuses to be shown inside another page, so the site always opens in its own tab.
 - [ ] A deal with no website shows one line and **Build client website**.
 - [ ] The new database keeps each deal's client website registration (owner, 2026-11-18, #728).
+- [ ] A preview from **Build client website** opens in the private Doc chat. A new link appears here after a verified publication and registration. A failed update leaves the prior version available.
 - [ ] On the deal's **Client portal** tab, open **Client copy** and choose **Prepare**. The preview shows the engine's client-safe text as returned. Choose **Approve** to make **Download approved copy** available.
 - [ ] If the copy changed, show “The client copy changed. Review the new preview before approving.” and display a fresh preview. The last approved copy stays downloadable while the new preview is pending. The screen offers only the latest approved download.
 

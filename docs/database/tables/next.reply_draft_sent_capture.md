@@ -33,10 +33,11 @@
 
 ## Indexes
 
-| Name                             | Definition                                                                                                                                 |
-| -------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------ |
-| reply_draft_sent_capture_binding | CREATE INDEX reply_draft_sent_capture_binding ON next.reply_draft_sent_capture USING btree (mailbox_user_id, binding_id)                   |
-| reply_draft_sent_capture_pkey    | CREATE UNIQUE INDEX reply_draft_sent_capture_pkey ON next.reply_draft_sent_capture USING btree (mailbox_user_id, sent_item_id, binding_id) |
+| Name                              | Definition                                                                                                                                            |
+| --------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------- |
+| reply_draft_sent_capture_activity | CREATE INDEX reply_draft_sent_capture_activity ON next.reply_draft_sent_capture USING btree (email_activity_id) WHERE (email_activity_id IS NOT NULL) |
+| reply_draft_sent_capture_binding  | CREATE INDEX reply_draft_sent_capture_binding ON next.reply_draft_sent_capture USING btree (mailbox_user_id, binding_id)                              |
+| reply_draft_sent_capture_pkey     | CREATE UNIQUE INDEX reply_draft_sent_capture_pkey ON next.reply_draft_sent_capture USING btree (mailbox_user_id, sent_item_id, binding_id)            |
 
 ---
 

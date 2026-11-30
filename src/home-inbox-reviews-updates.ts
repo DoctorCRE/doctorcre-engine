@@ -2,6 +2,11 @@ import { type RawBuilder, sql, type Transaction } from "kysely";
 import { Refusal } from "./answer.ts";
 import { isOpenBoardDeal, selectNextDeals } from "./deals/next-board.ts";
 import {
+	type DocSkillEvent,
+	docSkillDestination,
+	docSkillTarget,
+} from "./doc-skill-updates.ts";
+import {
 	dealStepUrl,
 	type HomeTile,
 	homeDate,
@@ -26,7 +31,7 @@ type DealNotice = {
 };
 
 function noticeCard(
-	notice: DealNotice,
+	notice: Omit<DealNotice, "deal_id"> & { deal_id: string | null },
 	{
 		item_id,
 		open_url,
@@ -167,8 +172,7 @@ export function completionReviewCard(
 	};
 }
 
-type HomeUpdate = DealNotice & {
-	kind: "update" | "tour_feedback";
+type HomeUpdate = Omit<DealNotice, "deal_id"> & {
 	checklist_item_ref: string | null;
 	checklist_item_title: string | null;
 	dashboard_eligible: boolean;
@@ -180,7 +184,10 @@ type HomeUpdate = DealNotice & {
 	waiting_reason: string | null;
 	read_at: string | null;
 	page_time: string;
-};
+} & (
+		| { kind: "update" | "tour_feedback"; deal_id: string }
+		| (DocSkillEvent & { deal_id: string | null })
+	);
 
 type UpdateKind = HomeUpdate["kind"];
 export type UpdatePosition = { time: string; id: string };
@@ -270,7 +277,8 @@ export async function readHomeUpdates(
 	page: UpdatePage & { kind?: UpdateKind | undefined } = {},
 ) {
 	const { rows } = await sql<HomeUpdate>`
-		select u.id, u.deal_id, d.name as deal_name, u.kind, u.what as title, u.due_on,
+		select u.id, u.deal_id, coalesce(d.name, p.name) as deal_name, u.kind, u.what as title, u.due_on,
+			u.event_key, u.doc_conversation_id, u.doc_turn_id, u.doc_child_job_id, ${docSkillTarget},
 			u.created_at as activity_at, u.checklist_item_ref, u.property_id,
 			item.item_title as checklist_item_title,
 			dashboard.eligible as dashboard_eligible,
@@ -280,11 +288,12 @@ export async function readHomeUpdates(
 			case when m.snoozed_until > now() then m.snoozed_until end as snoozed_until,
 			m.waiting_reason, u.read_at, ${updatePageTime("u")} as page_time
 		from next_partner.home_update u
-		join deal d on d.id = u.deal_id
+		left join deal d on d.id = u.deal_id
+		left join party p on p.id = coalesce(u.lead_id, u.vendor_id)
 		left join next_partner.next_step item on item.deal_id = u.deal_id
 			and 'deal-item:' || item.id::text = u.checklist_item_ref
 		cross join lateral (
-			select (u.kind = 'tour_feedback' or u.checklist_item_ref is not null)
+			select (u.kind <> 'update' or u.checklist_item_ref is not null)
 				and case
 					when item.due_on > ${today} then item.item_title is null
 					when item.status = 'open' and item.owner_party_id = u.user_id then exists (
@@ -316,14 +325,19 @@ export async function readHomeUpdates(
 	`.execute(db);
 	return rows.map((update) => {
 		const tourFeedback = update.kind === "tour_feedback";
+		const doc =
+			update.kind === "doc_skill_question" || update.kind === "doc_skill_result"
+				? docSkillDestination(update)
+				: null;
 		const card = noticeCard(update, {
 			item_id: `notification:${update.id}`,
 			open_url:
-				tourFeedback && update.property_id
+				doc?.open_url ??
+				(tourFeedback && update.property_id
 					? `/deals?deal=${update.deal_id}&property=${update.property_id}`
-					: `/deals?deal=${update.deal_id}`,
+					: `/deals?deal=${update.deal_id}`),
 			kind_label: tourFeedback ? "Tour feedback" : "Update",
-			tile: tourFeedback ? "inbox" : "reminders",
+			tile: tourFeedback || doc ? "inbox" : "reminders",
 			source_version: update.source_version,
 			snoozed_until: update.snoozed_until,
 		});
@@ -331,6 +345,7 @@ export async function readHomeUpdates(
 		return {
 			...card,
 			...updateText(update),
+			...(doc && { doc_skill: doc.doc_skill }),
 			kind: update.kind,
 			base_version: `${update.source_version}:${update.mark_version}:${disposition}`,
 			checklist_item_ref: update.checklist_item_ref,

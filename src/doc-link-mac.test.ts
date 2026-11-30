@@ -18,6 +18,7 @@ import { afterEach, beforeEach, mock, test } from "node:test";
 import { z } from "zod";
 import {
 	hasManagedPolicy,
+	postDocLink,
 	readDocLinkConfig,
 	runDocLink,
 } from "../scripts/doc-link.ts";
@@ -344,10 +345,19 @@ test("Doc link runs a private Claude print session and submits only the final an
 			else process.env[name] = value;
 		}
 	});
+	const attachments = [
+		{
+			id: "00000000-0000-4000-8000-000000000190",
+			name: "question.pdf",
+			content_type: "application/pdf",
+			bytes: 350,
+		},
+	];
 	const [claim, completion, next] = await runLink(
 		[
 			claimed("Inspect", firstClaim, 120_000, {
 				preference_details: [shortDraft],
+				attachments,
 			}),
 			status(204),
 		],
@@ -416,9 +426,10 @@ test("Doc link runs a private Claude print session and submits only the final an
 		"--mcp-config",
 		"<MCP config>",
 		"--allowedTools",
-		"mcp__doc__find,mcp__doc__read,mcp__doc__mail_priorities,mcp__doc__read_mail,mcp__doc__read_playbook,mcp__doc__read_guidance,mcp__doc__propose_save,mcp__doc__validate_answer",
+		"mcp__doc__find,mcp__doc__read,mcp__doc__mail_priorities,mcp__doc__read_document_text,mcp__doc__read_attachment,mcp__doc__read_mail,mcp__doc__read_playbook,mcp__doc__read_guidance,mcp__doc__propose_save,mcp__doc__validate_answer",
 		"--system-prompt",
 		"<fixed prompt>",
+		"--include-partial-messages",
 	]);
 	const authCalls = (await readFile(authArgsPath, "utf8"))
 		.trim()
@@ -430,7 +441,7 @@ test("Doc link runs a private Claude print session and submits only the final an
 	assert.ok(authCalls.some((args) => args.includes("--strict-mcp-config")));
 	assert.ok(authCalls.some((args) => !args.includes("--strict-mcp-config")));
 	assert.deepEqual(observed.input, {
-		turn: { question: "Inspect", context },
+		turn: { question: "Inspect", context, attachments },
 		history,
 		preferences: [shortDraft],
 	});
@@ -723,7 +734,7 @@ test("Doc link leaves a mail job unrun if policy appears after the poll", async 
 	);
 	assert.equal(
 		requests[0]?.headers.get("Doc-Link-Work"),
-		"judgment, email_split, introduction",
+		"judgment, email_split, introduction, lead_children, question_files",
 	);
 	assert.equal(requests[1]?.headers.get("Doc-Link-Work"), null);
 	assert.equal(errors.mock.calls.length, 1);
@@ -741,6 +752,24 @@ test("Doc link reconnects after dropped polls and retries the same completion af
 			poll("ready"),
 			answered(firstClaim),
 			answered(firstClaim),
+			poll("ready"),
+		],
+	);
+});
+
+test("Doc link drops a settled claim and submits only the successor's result", async () => {
+	assert.deepEqual(
+		await link(
+			claimed("Question"),
+			status(404),
+			claimed("Successor", secondClaim),
+			status(204),
+		),
+		[
+			poll("ready"),
+			answered(firstClaim),
+			poll("ready"),
+			answered(secondClaim),
 			poll("ready"),
 		],
 	);
@@ -965,3 +994,167 @@ for (const backend of ["claude", "codex"] as const) {
 		]);
 	});
 }
+
+for (const correcting of [false, true]) {
+	test(`Doc-stop interrupts ${correcting ? "a visual correction" : "a running Mac turn"} and acknowledges over HTTPS`, async (t) => {
+		const updates: unknown[] = [];
+		const completions: unknown[] = [];
+		let polled = false;
+		let progressPolled = false;
+		const initial = {
+			kind: "answer",
+			text: "Example answer",
+			sources: [],
+			proposal: null,
+		};
+		t.mock.method(backends.claude, "signIn", async () => "ready");
+		t.mock.method(
+			backends.claude,
+			"run",
+			async (
+				...[, , task]: Parameters<typeof backends.claude.run>
+			): Promise<LinkOutcome> => {
+				if (task.input === '{"readiness":true}')
+					return { kind: "answered", answer: { ready: true } };
+				assert.ok(task.signal);
+				assert.ok(task.onProgress);
+				assert.equal(await task.beforePrompt?.(), true);
+				if (correcting && !JSON.parse(task.input).correction)
+					return { kind: "answered", answer: initial };
+				task.onProgress("The partial answer");
+				const interrupted = new Promise<void>((done) => {
+					task.signal?.addEventListener("abort", () => done(), { once: true });
+				});
+				mock.timers.tick(1000);
+				assert.equal(progressPolled, true);
+				await interrupted;
+				return { kind: "failed" };
+			},
+		);
+		await runDocLink(
+			{ engine, claude, credential },
+			{
+				now: () => 60_000,
+				wait: async () => {},
+				async fetch(url, init) {
+					const request = new Request(url, init);
+					const path = new URL(request.url).pathname;
+					if (path.endsWith("/claim")) {
+						if (polled) return status(401);
+						polled = true;
+						return claimed("Question");
+					}
+					assert.equal(
+						request.headers.get("Authorization"),
+						`Bearer ${credential}`,
+					);
+					if (path.endsWith("/mcp"))
+						return Response.json({
+							id: 1,
+							result: { serverInfo: { name: "doctorcre-doc" } },
+						});
+					if (path.endsWith("/progress")) progressPolled = true;
+					const body: unknown = await request.json();
+					if (path.endsWith("/progress")) {
+						updates.push(body);
+						return Response.json({ cancel: true });
+					}
+					assert.ok(path.endsWith("/result"));
+					completions.push(body);
+					if (
+						correcting &&
+						z.object({ kind: z.literal("answered") }).safeParse(body).success
+					)
+						return Response.json(
+							{ status: 422, fields: ["visuals.0"] },
+							{ status: 422 },
+						);
+					return status(204);
+				},
+			},
+		);
+		assert.deepEqual(updates, [
+			{ claim_id: firstClaim, text: "The partial answer" },
+		]);
+		assert.deepEqual(completions, [
+			{ claim_id: firstClaim, kind: "started" },
+			...(correcting
+				? [{ claim_id: firstClaim, kind: "answered", answer: initial }]
+				: []),
+			{ claim_id: firstClaim, kind: "cancelled" },
+		]);
+	});
+}
+
+test("a native write previews complete long text and exact binary bytes before dispatch", async () => {
+	const approvalId = "72000000-0000-4000-8000-000000000071";
+	const { prepareDocFileWrite } = await import("../scripts/doc-file-write.ts");
+	await using scratch = await mkdtempDisposable(
+		join(process.cwd(), ".scratch."),
+	);
+	for (const [name, bytes, preview] of [
+		[
+			"site.html",
+			Buffer.from("<p>Example property</p>".repeat(400)),
+			{ text: "<p>Example property</p>".repeat(400) },
+		],
+		[
+			"comparison.xlsx",
+			Buffer.from([0x50, 0x4b, 3, 4, 0x00, 0xff]),
+			{ base64: "UEsDBAD/" },
+		],
+	] as const) {
+		const target = join(scratch.path, name);
+		const gate = prepareDocFileWrite(target, bytes);
+		assert.partialDeepStrictEqual(gate.action.binding, preview);
+		assert.equal(
+			await gate.dispatch(
+				async () => false,
+				() => assert.fail("denied write"),
+			),
+			false,
+		);
+		let written: Uint8Array | undefined;
+		assert.equal(
+			await gate.dispatch(
+				async (action) => {
+					const response = await postDocLink(
+						{ engine, credential, claude },
+						"file-write",
+						{
+							body: JSON.stringify({
+								kind: "check",
+								id: approvalId,
+								claim_id: firstClaim,
+								...action,
+							}),
+						},
+						async (url, request) => {
+							assert.equal(
+								String(url),
+								`${engine}/api/engine/doc/link/file-write`,
+							);
+							assert.equal(
+								new Headers(request?.headers).get("Authorization"),
+								`Bearer ${credential}`,
+							);
+							assert.partialDeepStrictEqual(JSON.parse(String(request?.body)), {
+								kind: "check",
+								id: approvalId,
+								claim_id: firstClaim,
+								binding: preview,
+							});
+							return new Response(null, { status: 204 });
+						},
+					);
+					return response?.status === 204;
+				},
+				(_, contents) => {
+					written = contents;
+				},
+			),
+			true,
+		);
+		assert.deepEqual(Buffer.from(written ?? []), bytes);
+	}
+});

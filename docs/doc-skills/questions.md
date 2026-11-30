@@ -6,7 +6,7 @@ Each item asks for a product choice. The recommendation is pending. Record the r
 
 - **Q01 · D-D1** Should the other partner see only the record result or also shared progress at the cost of exposing work in flight, and should a deliberate rerun reopen the private chat or start a fresh one at the cost of losing continuity (recommend result only and rerun in the same chat)?
 - **Q03 · D-D3** Should the other partner see per-copy delivery details on the record at the cost of exposing mailbox delivery state (recommend only sent mail on the shared record)? [Home mail Q19](../home-mail/questions.md#q19-doc-sends-with-separate-recipient-copies) decides per-copy display for the sender.
-- **Q04 · D-D5** Should an eligible phone push follow the existing settings even when the chat is open, or be suppressed in the foreground at the cost of tracking presence across tabs and devices (recommend using the existing push rules)?
+- **Q04 · D-D5** An eligible phone push follows device opt-in and quiet hours even when the chat is open.
 
 ## File and skill inputs
 

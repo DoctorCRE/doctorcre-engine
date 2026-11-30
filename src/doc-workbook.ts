@@ -1,0 +1,505 @@
+import { posix } from "node:path";
+import { crc32 } from "node:zlib";
+import { SaxesParser, type SaxesTagNS } from "saxes";
+
+const endSignature = 0x06054b50;
+const centralSignature = 0x02014b50;
+const localSignature = 0x04034b50;
+const descriptorSignature = 0x08074b50;
+const endSize = 22;
+const centralSize = 46;
+const localSize = 30;
+const maxExpandedSize = 16 * 1024 * 1024;
+const maxWorkbookXmlSize = 1024 * 1024;
+const inflateChunkSize = 4 * 1024;
+
+type WorkbookEntry = {
+	start: number;
+	end: number;
+	payload: Buffer;
+	stored: boolean;
+	expanded: number;
+	crc: number;
+};
+
+function directoryEnd(bytes: Buffer) {
+	const earliest = Math.max(0, bytes.length - endSize - 0xffff);
+	for (let offset = bytes.length - endSize; offset >= earliest; offset--) {
+		if (
+			bytes.readUInt32LE(offset) === endSignature &&
+			offset + endSize + bytes.readUInt16LE(offset + 20) === bytes.length
+		)
+			return offset;
+	}
+	return -1;
+}
+
+const packageTypes =
+	"http://schemas.openxmlformats.org/package/2006/content-types";
+const packageRelationships =
+	"http://schemas.openxmlformats.org/package/2006/relationships";
+const spreadsheet = "http://schemas.openxmlformats.org/spreadsheetml/2006/main";
+const strictSpreadsheet = "http://purl.oclc.org/ooxml/spreadsheetml/main";
+const officeRelationships =
+	"http://schemas.openxmlformats.org/officeDocument/2006/relationships";
+const strictOfficeRelationships =
+	"http://purl.oclc.org/ooxml/officeDocument/relationships";
+const workbookPart = "xl/workbook.xml";
+
+const malformed = (): never => {
+	throw new Error("Invalid workbook XML");
+};
+
+function parseXml(
+	bytes: Buffer,
+	root: string,
+	namespaces: string[],
+	visit: (tag: SaxesTagNS, parents: readonly SaxesTagNS[]) => void,
+	events?: {
+		text: (text: string) => void;
+		close: (tag: SaxesTagNS, parents: readonly SaxesTagNS[]) => void;
+	},
+) {
+	const xml = new TextDecoder("utf-8", {
+		fatal: true,
+		ignoreBOM: false,
+	}).decode(bytes);
+	const parents: SaxesTagNS[] = [];
+	const parser = new SaxesParser({
+		xmlns: true,
+		defaultXMLVersion: "1.0",
+		forceXMLVersion: true,
+	});
+	parser.on("xmldecl", ({ version }) => {
+		if (version !== "1.0") malformed();
+	});
+	parser.on("doctype", malformed);
+	parser.on("opentag", (tag) => {
+		if (
+			!parents.length &&
+			(tag.local !== root || !namespaces.includes(tag.uri))
+		)
+			malformed();
+		visit(tag, parents);
+		parents.push(tag);
+	});
+	if (events) {
+		parser.on("text", events.text);
+		parser.on("cdata", events.text);
+	}
+	parser.on("closetag", (tag) => {
+		parents.pop();
+		events?.close(tag, parents);
+	});
+	parser.write(xml).close();
+}
+
+type Relationship = { type: string; target: string; external: boolean };
+
+const attribute = (tag: SaxesTagNS, name: string) =>
+	tag.attributes[name]?.value ?? malformed();
+
+function readRelationship(
+	tag: SaxesTagNS,
+	relationships: Map<string, Relationship>,
+) {
+	if (tag.local !== "Relationship" || tag.uri !== packageRelationships)
+		malformed();
+	const id = attribute(tag, "Id");
+	if (relationships.has(id)) malformed();
+	relationships.set(id, {
+		type: attribute(tag, "Type"),
+		target: attribute(tag, "Target"),
+		external: tag.attributes.TargetMode?.value === "External",
+	});
+}
+
+function partName(base: string, target: string) {
+	const path = decodeURIComponent(target);
+	if (!path || /[\\:?#\0]/.test(path) || path.startsWith("//")) malformed();
+	const name = posix.normalize(
+		path.startsWith("/") ? path.slice(1) : base + path,
+	);
+	if (name === "." || name === ".." || name.startsWith("../")) malformed();
+	return name;
+}
+
+async function validWorkbookParts(entries: Map<string, WorkbookEntry>) {
+	const readXml = async (
+		name: string,
+		root: string,
+		namespaces: string[],
+		visit: Parameters<typeof parseXml>[3],
+		events?: Parameters<typeof parseXml>[4],
+	) => {
+		const entry = entries.get(name);
+		const limit =
+			root === "worksheet" || root === "sst"
+				? maxExpandedSize
+				: maxWorkbookXmlSize;
+		if (!entry?.expanded || entry.expanded > limit) return false;
+		entries.delete(name);
+		return validPayload(entry, (bytes) =>
+			parseXml(bytes, root, namespaces, visit, events),
+		);
+	};
+	const contentTypes = new Map<string, string>();
+	const defaults = new Map<string, string>();
+	if (
+		!(await readXml(
+			"[Content_Types].xml",
+			"Types",
+			[packageTypes],
+			(tag, parents) => {
+				if (!parents.length) return;
+				if (parents.length !== 1 || tag.uri !== packageTypes) malformed();
+				switch (tag.local) {
+					case "Override":
+						contentTypes.set(
+							partName("", attribute(tag, "PartName")),
+							attribute(tag, "ContentType"),
+						);
+						break;
+					case "Default":
+						defaults.set(
+							attribute(tag, "Extension"),
+							attribute(tag, "ContentType"),
+						);
+						break;
+					default:
+						malformed();
+				}
+			},
+		))
+	)
+		return false;
+	const hasType = (name: string, type: string) =>
+		(contentTypes.get(name) ?? defaults.get(posix.extname(name).slice(1))) ===
+		`application/vnd.openxmlformats-officedocument.spreadsheetml.${type}+xml`;
+	if (!hasType(workbookPart, "sheet.main")) return false;
+
+	const relationships = async (part: string) => {
+		const found = new Map<string, Relationship>();
+		const valid = await readXml(
+			part,
+			"Relationships",
+			[packageRelationships],
+			(tag, parents) => {
+				if (parents.length > 1) malformed();
+				if (parents.length) readRelationship(tag, found);
+			},
+		);
+		return valid ? found : null;
+	};
+	const rootLinks = await relationships("_rels/.rels");
+	const documentLinks = Array.from(rootLinks?.values() ?? []).filter(
+		({ type }) =>
+			[officeRelationships, strictOfficeRelationships].some(
+				(ns) => type === `${ns}/officeDocument`,
+			),
+	);
+	const [documentLink] = documentLinks;
+	if (
+		documentLinks.length !== 1 ||
+		!documentLink ||
+		documentLink.external ||
+		partName("", documentLink.target) !== workbookPart
+	)
+		return false;
+
+	const sheetIds = new Set<string>();
+	let workbookNamespace = spreadsheet;
+	if (
+		!(await readXml(
+			workbookPart,
+			"workbook",
+			[spreadsheet, strictSpreadsheet],
+			(tag, parents) => {
+				if (!parents.length) workbookNamespace = tag.uri;
+				if (
+					parents.length !== 2 ||
+					parents[1]?.local !== "sheets" ||
+					parents[1].uri !== workbookNamespace
+				)
+					return;
+				if (tag.local !== "sheet" || tag.uri !== workbookNamespace) malformed();
+				const id =
+					Object.values(tag.attributes).find(
+						(attr) =>
+							attr.local === "id" &&
+							(attr.uri === officeRelationships ||
+								attr.uri === strictOfficeRelationships),
+					)?.value ?? malformed();
+				if (sheetIds.has(id)) malformed();
+				sheetIds.add(id);
+			},
+		))
+	)
+		return false;
+	const workbookLinks = await relationships("xl/_rels/workbook.xml.rels");
+	if (!workbookLinks || !sheetIds.size) return false;
+	const relationshipNamespace =
+		workbookNamespace === strictSpreadsheet
+			? strictOfficeRelationships
+			: officeRelationships;
+	let largestStringIndex = -1;
+	for (const id of sheetIds) {
+		const link = workbookLinks.get(id);
+		if (
+			!link ||
+			link.external ||
+			link.type !== `${relationshipNamespace}/worksheet`
+		)
+			return false;
+		const name = partName("xl/", link.target);
+		if (!hasType(name, "worksheet")) return false;
+		let sheetData = false;
+		let sharedCell: SaxesTagNS | undefined;
+		let stringIndex: string | undefined;
+		let readingIndex = false;
+		if (
+			!(await readXml(
+				name,
+				"worksheet",
+				[workbookNamespace],
+				(tag, parents) => {
+					if (readingIndex) malformed();
+					if (
+						sharedCell &&
+						parents.at(-1) === sharedCell &&
+						tag.local === "v" &&
+						tag.uri === workbookNamespace
+					) {
+						if (stringIndex !== undefined) malformed();
+						stringIndex = "";
+						readingIndex = true;
+						return;
+					}
+					if (
+						tag.local === "c" &&
+						tag.uri === workbookNamespace &&
+						tag.attributes.t?.value === "s" &&
+						parents.length === 3 &&
+						parents[1]?.local === "sheetData" &&
+						parents[1].uri === workbookNamespace &&
+						parents[2]?.local === "row" &&
+						parents[2].uri === workbookNamespace
+					) {
+						sharedCell = tag;
+						return;
+					}
+					if (
+						parents.length !== 1 ||
+						tag.local !== "sheetData" ||
+						tag.uri !== workbookNamespace
+					)
+						return;
+					if (sheetData) malformed();
+					sheetData = true;
+				},
+				{
+					text(text) {
+						if (readingIndex) stringIndex += text;
+					},
+					close(tag, parents) {
+						if (tag === sharedCell) {
+							const value = stringIndex?.trim() ?? "";
+							const index = Number(value);
+							if (!/^\+?\d+$/.test(value) || !Number.isSafeInteger(index))
+								malformed();
+							largestStringIndex = Math.max(largestStringIndex, index);
+							sharedCell = undefined;
+							stringIndex = undefined;
+						} else if (parents.at(-1) === sharedCell) {
+							readingIndex = false;
+						}
+					},
+				},
+			)) ||
+			!sheetData
+		)
+			return false;
+	}
+	if (largestStringIndex < 0) return true;
+	const stringLinks = [...workbookLinks.values()].filter(
+		({ type }) => type === `${relationshipNamespace}/sharedStrings`,
+	);
+	const [stringLink] = stringLinks;
+	if (stringLinks.length !== 1 || !stringLink || stringLink.external)
+		return false;
+	const stringsPart = partName("xl/", stringLink.target);
+	if (!hasType(stringsPart, "sharedStrings")) return false;
+	let strings = 0;
+	const valid = await readXml(
+		stringsPart,
+		"sst",
+		[workbookNamespace],
+		(tag, parents) => {
+			if (parents.length !== 1) return;
+			if (tag.uri !== workbookNamespace) malformed();
+			if (tag.local === "si") strings++;
+			else if (tag.local !== "extLst") malformed();
+		},
+	);
+	return valid && largestStringIndex < strings;
+}
+
+async function validPayload(
+	entry: WorkbookEntry,
+	check?: (bytes: Buffer) => void,
+) {
+	try {
+		const { payload, expanded, crc } = entry;
+		if (entry.stored) {
+			if (crc32(payload) !== crc) return false;
+			check?.(payload);
+			return true;
+		}
+
+		let offset = 0;
+		// Bound the input to each inflate step as well as the total output.
+		const reader = new ReadableStream<Uint8Array>({
+			pull(controller) {
+				const end = Math.min(offset + inflateChunkSize, payload.length);
+				controller.enqueue(payload.subarray(offset, end));
+				offset = end;
+				if (offset === payload.length) controller.close();
+			},
+		})
+			.pipeThrough(new DecompressionStream("deflate-raw"))
+			.getReader();
+
+		const xmlBytes = check ? Buffer.alloc(expanded) : undefined;
+		let length = 0;
+		let checksum = 0;
+		for (;;) {
+			const { done, value } = await reader.read();
+			if (done) break;
+			if (length + value.byteLength > expanded) {
+				await reader.cancel();
+				return false;
+			}
+			checksum = crc32(value, checksum);
+			xmlBytes?.set(value, length);
+			length += value.byteLength;
+		}
+		if (length !== expanded || checksum !== crc) return false;
+		if (xmlBytes) check?.(xmlBytes);
+		return true;
+	} catch {
+		return false;
+	}
+}
+
+export async function isCompleteWorkbook(bytes: Buffer) {
+	const end = directoryEnd(bytes);
+	if (end < 0 || bytes.readUInt32LE(end + 4) !== 0) return false;
+
+	const count = bytes.readUInt16LE(end + 10);
+	const directory = bytes.readUInt32LE(end + 16);
+	if (
+		count !== bytes.readUInt16LE(end + 8) ||
+		directory + bytes.readUInt32LE(end + 12) !== end ||
+		count * centralSize > end - directory
+	)
+		return false;
+
+	const entries = new Map<string, WorkbookEntry>();
+	let totalExpanded = 0;
+	let entry = directory;
+	for (let index = 0; index < count; index++) {
+		if (
+			entry + centralSize > end ||
+			bytes.readUInt32LE(entry) !== centralSignature
+		)
+			return false;
+
+		const flags = bytes.readUInt16LE(entry + 8);
+		const method = bytes.readUInt16LE(entry + 10);
+		const crc = bytes.readUInt32LE(entry + 16);
+		const compressed = bytes.readUInt32LE(entry + 20);
+		const expanded = bytes.readUInt32LE(entry + 24);
+		totalExpanded += expanded;
+		const nameLength = bytes.readUInt16LE(entry + 28);
+		const nameStart = entry + centralSize;
+		const nameEnd = nameStart + nameLength;
+		const next =
+			nameEnd + bytes.readUInt16LE(entry + 30) + bytes.readUInt16LE(entry + 32);
+		const local = bytes.readUInt32LE(entry + 42);
+		if (
+			!nameLength ||
+			next > end ||
+			bytes.readUInt16LE(entry + 34) !== 0 ||
+			(flags & ~0x080e) !== 0 ||
+			(method !== 0 && method !== 8) ||
+			(method === 0 && compressed !== expanded) ||
+			totalExpanded > maxExpandedSize ||
+			local + localSize > directory ||
+			bytes.readUInt32LE(local) !== localSignature ||
+			bytes.readUInt16LE(local + 6) !== flags ||
+			bytes.readUInt16LE(local + 8) !== method ||
+			bytes.readUInt16LE(local + 26) !== nameLength
+		)
+			return false;
+
+		const localName = local + localSize;
+		const data = localName + nameLength + bytes.readUInt16LE(local + 28);
+		let dataEnd = data + compressed;
+		if (
+			dataEnd > directory ||
+			!bytes
+				.subarray(localName, localName + nameLength)
+				.equals(bytes.subarray(nameStart, nameEnd))
+		)
+			return false;
+
+		let metadata = local + 14;
+		if (flags & 8) {
+			// Streamed ZIP entries write their checksum and lengths after the data.
+			metadata = dataEnd;
+			if (
+				metadata + 16 <= directory &&
+				bytes.readUInt32LE(metadata) === descriptorSignature
+			)
+				metadata += 4;
+			dataEnd = metadata + 12;
+			if (dataEnd > directory) return false;
+		}
+		if (
+			bytes.readUInt32LE(metadata) !== crc ||
+			bytes.readUInt32LE(metadata + 4) !== compressed ||
+			bytes.readUInt32LE(metadata + 8) !== expanded
+		)
+			return false;
+
+		const name = bytes.toString("latin1", nameStart, nameEnd);
+		if (entries.has(name)) return false;
+		entries.set(name, {
+			start: local,
+			end: dataEnd,
+			payload: bytes.subarray(data, data + compressed),
+			stored: method === 0,
+			expanded,
+			crc,
+		});
+		entry = next;
+	}
+
+	let cursor = 0;
+	for (const range of Array.from(entries.values()).sort(
+		(a, b) => a.start - b.start,
+	)) {
+		if (range.start !== cursor) return false;
+		cursor = range.end;
+	}
+	if (entry !== end || cursor !== directory) return false;
+	try {
+		if (!(await validWorkbookParts(entries))) return false;
+	} catch {
+		return false;
+	}
+	for (const range of entries.values()) {
+		if (!(await validPayload(range))) return false;
+	}
+	return true;
+}

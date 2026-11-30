@@ -492,4 +492,12 @@ Doc link requires an individual plan confirmed by `claude auth status`. It refus
 
 **Filed email bodies and Dell's rollout (owner, 2026-11-29).** Each partner's connector may read the bodies of shared filed emails that the partner can read in the app. Verify the retained workflows on staging and present the finished product to Dell. [Answered questions](own-claude.md#answered-questions) (#1672).
 
+**Doc keeps skill previews private until confirmation (2026-11-30).** An exact, claim-scoped artifact uses the existing private bucket and turn storage. Save receipts resume verified publication and document filing after a dropped response. The portal is registered only after a trusted publisher verifies the deployed version. [Record skill results](new-database.md#record-skill-results) (#1699).
+
+**Lead child jobs have their own queue (2026-11-30).** Each partner can keep five lead jobs open and run two concurrently. Ordinary Doc turns keep their own slots and claim first. Retry makes a new attempt for the same child target. Cancel settles the selected attempt. Each ready result belongs to the requesting partner and its exact lead. [Doc child jobs](new-database.md#lead-child-jobs)
+
+**Doc skill notices extend Home Updates (2026-11-30).** Home and Updates use the same owner-only row and read time for a settled skill question or result. Typed targets and exact event references keep the link on the initiating chat, and the same transaction admits one preference-aware phone push. [Doc skill updates](new-database.md#doc-skill-updates) (#1697).
+
 252\. **A scheduled reply waits for its exact send time (2026-11-30).** The partner previews a future instant in their saved zone before approval. The release freezes the text, recipients and ordered file hashes. A missed time stays waiting. Send now makes the release due while Cancel can still return it to editing until dispatch commits. [Reply draft delivery](new-database.md#22-reply-drafts-and-their-delivery) (#1739).
+
+**Party merges keep Doc skill chats and Updates (2026-11-30).** When duplicate lead or vendor records merge, the surviving role keeps their Doc skill chats and Updates. If both records already have the same exact skill chat for one partner, the merge is refused so the partner can keep both histories. A stored email approval remains bound to the target the partner approved.

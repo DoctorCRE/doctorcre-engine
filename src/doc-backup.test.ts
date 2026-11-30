@@ -1,0 +1,817 @@
+import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
+import { registerHooks } from "node:module";
+import { test } from "node:test";
+import { URL } from "node:url";
+import { type CompiledQuery, PostgresDriver, sql } from "kysely";
+import { sweepDealAttentionAlerts } from "./deals/attention-alerts.ts";
+import { docLinkOwnerTransaction } from "./doc-link.ts";
+import { finishDocJudgment, finishDocTurn } from "./doc-queue.ts";
+import { nextTransaction } from "./next-connection.ts";
+import { readSchema } from "./test-copy.ts";
+import {
+	askDoc,
+	backupEnv,
+	chatTurn,
+	claim,
+	client,
+	complete,
+	connectionString,
+	db,
+	exampleLead,
+	expire,
+	issue,
+	mailQuote,
+	modelReply,
+	other,
+	owner,
+	poll,
+	question,
+	queueMailJudgment,
+	refusal,
+	reply,
+	sharedDeal,
+	tick,
+	waitForBlockedTransaction,
+} from "./test-doc.ts";
+import {
+	followUpBindings,
+	openAiReply,
+	quietDeal,
+	quietEmail,
+} from "./test-follow-up.ts";
+
+const creditsExhausted = () =>
+	Response.json(
+		{
+			error: {
+				type: "invalid_request_error",
+				message: "Your credit balance is too low to access the Anthropic API.",
+			},
+		},
+		{ status: 400 },
+	);
+
+const summaryAnswer = {
+	summary: "The sender wants to meet.",
+	action_title: "Suggest a meeting time",
+	quote: mailQuote,
+};
+
+test("backup saves the validated summary with its mail capture stamp", async (t) => {
+	const rejected = await queueMailJudgment();
+	const fetch = t.mock.method(globalThis, "fetch", async () =>
+		reply(summaryAnswer),
+	);
+	fetch.mock.mockImplementationOnce(async () =>
+		reply({ ...summaryAnswer, quote: "A quote absent from the email." }),
+	);
+	await tick();
+	assert.equal(fetch.mock.callCount(), 1);
+	assert.deepEqual(
+		(
+			await db.query(
+				`select j.state, s.text from doc_judgment_job j
+			left join email_summary s on s.activity_id = j.activity_id where j.id = $1`,
+				[rejected.id],
+			)
+		).rows,
+		[{ state: "failed", text: null }],
+	);
+	const { id, activity } = await queueMailJudgment();
+	await tick();
+	assert.deepEqual(
+		(
+			await db.query(
+				`select text, provenance->>'quote' as quote, provenance->>'job' as job,
+			provenance->>'job_id' as job_id from email_summary where activity_id = $1`,
+				[activity],
+			)
+		).rows,
+		[
+			{
+				text: summaryAnswer.summary,
+				quote: mailQuote,
+				job: "mail_capture",
+				job_id: id,
+			},
+		],
+	);
+});
+
+test("backup saves a grounded filing fact on the claimed deal with its receipt", async (t) => {
+	const id = randomUUID();
+	await db.query(
+		`with stamp as (select set_config('engine.job', 'old_system', true))
+		insert into deal (id, name, owner_user_id) select $1, 'Example backup deal', $2 from stamp`,
+		[id, owner],
+	);
+	const job = await queueMailJudgment(owner, id);
+	const destination = { kind: "deal", id };
+	const text = "The sender asked to meet.";
+	const fetch = t.mock.method(globalThis, "fetch", async () =>
+		reply({ facts: [{ destination, text, quote: mailQuote }] }),
+	);
+	await tick();
+	assert.equal(fetch.mock.callCount(), 1);
+	assert.deepEqual(
+		(
+			await db.query(
+				`select n.summary, n.changed_by_job, a.deal_id, fact->>'quote' as quote
+		from save_receipt r cross join lateral jsonb_array_elements(r.answer->'facts') as fact
+		join activity n on n.id = (fact->>'activity_id')::uuid
+		join activity_about a on a.activity_id = n.id
+		where r.verb = 'file-email-facts' and r.answer->>'job_id' = $1
+			and r.answer->>'source_activity_id' = $2`,
+				[job.id, job.activity],
+			)
+		).rows,
+		[
+			{
+				summary: text,
+				changed_by_job: "mail_capture",
+				deal_id: id,
+				quote: mailQuote,
+			},
+		],
+	);
+});
+
+test("backup answers chat before a mail job even when the mail owner sorts first", async (t) => {
+	const [mailOwner, chatUser] =
+		owner < other ? [owner, "dell"] : [other, "joe"];
+	await queueMailJudgment(mailOwner);
+	const { conversation_id } = await askDoc(chatUser);
+	const fetch = t.mock.method(globalThis, "fetch", async () =>
+		reply(summaryAnswer),
+	);
+	fetch.mock.mockImplementationOnce(async () => reply());
+	await tick();
+	assert.equal(
+		(await chatTurn(conversation_id, chatUser))?.answered_by,
+		"backup",
+	);
+	assert.equal(fetch.mock.callCount(), 2);
+});
+
+test("backup requeues depleted mail work and leaves the next job for another tick", async (t) => {
+	const first = await queueMailJudgment(owner);
+	const second = await queueMailJudgment(other);
+	const fetch = t.mock.method(globalThis, "fetch", async () =>
+		reply(summaryAnswer),
+	);
+	fetch.mock.mockImplementationOnce(async () => creditsExhausted());
+	await tick();
+	assert.equal(fetch.mock.callCount(), 1);
+	const states = async () =>
+		(
+			await db.query<{ state: string }>(
+				"select state from doc_judgment_job where id = any($1::uuid[])",
+				[[first.id, second.id]],
+			)
+		).rows.map(({ state }) => state);
+	assert.deepEqual(await states(), ["queued", "queued"]);
+	await tick();
+	assert.equal(fetch.mock.callCount(), 3);
+	assert.deepEqual(await states(), ["answered", "answered"]);
+});
+
+test("backup gives a ready Mac first chance and skips its active judgment claim", async (t) => {
+	const job = await queueMailJudgment();
+	const credential = await issue(owner);
+	assert.equal((await poll(credential)).status, 204);
+	const fetch = t.mock.method(globalThis, "fetch", async () =>
+		reply(summaryAnswer),
+	);
+	await tick();
+	assert.equal(fetch.mock.callCount(), 0);
+	await db.query(
+		"update doc_judgment_job set created_at = now() - interval '2 minutes' where id = $1",
+		[job.id],
+	);
+	const claimed = await poll(credential, "ready", "judgment");
+	assert.equal(claimed.status, 200);
+	const { activity_id, claim_id } = await claimed.json<{
+		activity_id: string;
+		claim_id: string;
+	}>();
+	assert.equal(activity_id, job.activity);
+	await tick();
+	assert.equal(fetch.mock.callCount(), 0);
+	assert.equal(
+		(
+			await complete(credential, {
+				claim_id,
+				kind: "judgment",
+				outcome: { kind: "answered", result: summaryAnswer },
+			})
+		).status,
+		204,
+	);
+	const next = await queueMailJudgment();
+	await db.query(
+		"update doc_judgment_job set created_at = now() - interval '2 minutes' where id = $1",
+		[next.id],
+	);
+	await tick();
+	assert.equal(fetch.mock.callCount(), 1);
+});
+
+test("a Mac's judgment answer lands on its own claim and leaves the partner's other claimed job working", async () => {
+	const answered = await queueMailJudgment();
+	const other = await queueMailJudgment();
+	const credential = await issue(owner);
+	await db.query(
+		"update doc_judgment_job set created_at = now() - interval '2 minutes' where id = $1",
+		[answered.id],
+	);
+	const claimed = await poll(credential, "ready", "judgment");
+	assert.equal(claimed.status, 200);
+	const { claim_id } = await claimed.json<{ claim_id: string }>();
+	await db.query(
+		`update doc_judgment_job j set state = 'working', claim_id = gen_random_uuid(),
+			claim_until = now() + interval '1 minute',
+			claim_source_hash = sha256(convert_to(jsonb_build_array(e.subject, e.body)::text, 'UTF8'))
+		from email e where e.activity_id = j.activity_id and j.id = $1`,
+		[other.id],
+	);
+	const done = await complete(credential, {
+		claim_id,
+		kind: "judgment",
+		outcome: { kind: "answered", result: summaryAnswer },
+	});
+	assert.equal(done.status, 204);
+	const { rows } = await db.query(
+		"select id, state from doc_judgment_job where id in ($1, $2) order by id = $1 desc",
+		[answered.id, other.id],
+	);
+	assert.deepEqual(rows, [
+		{ id: answered.id, state: "answered" },
+		{ id: other.id, state: "working" },
+	]);
+});
+
+test("backup skips a filing job that the Mac is committing as failed", async (t) => {
+	const deal = await sharedDeal();
+	const job = await queueMailJudgment(owner, deal.ref.id);
+	const credential = await issue(owner);
+	const claimed = await poll(credential, "ready", "judgment");
+	assert.equal(claimed.status, 200);
+	const { claim_id } = await claimed.json<{ claim_id: string }>();
+	await db.query(
+		`update doc_judgment_job set created_at = now() - interval '3 minutes',
+			claim_until = '-infinity' where id = $1`,
+		[job.id],
+	);
+	const fetch = t.mock.method(globalThis, "fetch", async () =>
+		reply({ facts: [] }),
+	);
+
+	const completeOnMac = () =>
+		docLinkOwnerTransaction(connectionString, owner, async (tx) => {
+			// Keep the lease valid only inside the Mac's transaction to model expiry without a timer.
+			await tx
+				.updateTable("doc_judgment_job")
+				.set({ claim_until: "infinity" })
+				.where("id", "=", job.id)
+				.execute();
+			assert.equal(
+				await finishDocJudgment(tx, owner, claim_id, { kind: "failed" }),
+				204,
+			);
+		});
+	let macCompleted = false;
+	const acquireConnection = PostgresDriver.prototype.acquireConnection;
+	t.mock.method(
+		PostgresDriver.prototype,
+		"acquireConnection",
+		async function (this: PostgresDriver) {
+			const connection = await acquireConnection.call(this);
+			const executeQuery = connection.executeQuery.bind(connection);
+			t.mock.method(
+				connection,
+				"executeQuery",
+				async <Row>(query: CompiledQuery) => {
+					if (
+						query.sql.endsWith(" for no key update") &&
+						query.parameters.includes(job.id)
+					) {
+						// Commit after candidate selection so backup must recheck the stale claim.
+						await completeOnMac();
+						macCompleted = true;
+					}
+					return executeQuery<Row>(query);
+				},
+			);
+			return connection;
+		},
+	);
+	await tick();
+	assert.ok(
+		macCompleted,
+		"Backup selected the expired claim before Mac completion",
+	);
+	const { rows } = await db.query<{ state: string }>(
+		"select state from doc_judgment_job where id = $1",
+		[job.id],
+	);
+	assert.deepEqual(
+		{ state: rows[0]?.state, calls: fetch.mock.callCount() },
+		{ state: "failed", calls: 0 },
+	);
+});
+
+test("backup skips a chat turn that the Mac is committing as failed", async (t) => {
+	const { conversation_id, turn } = await askDoc();
+	const credential = await issue(owner);
+	const { claim_id } = await claim(credential);
+	await db.query(
+		`update doc_turn set created_at = now() - interval '3 minutes',
+			claim_until = '-infinity' where id = $1`,
+		[turn.id],
+	);
+	const fetch = t.mock.method(globalThis, "fetch", async () => reply());
+	const failed = Promise.withResolvers<number>();
+	const commit = Promise.withResolvers<void>();
+	const completion = docLinkOwnerTransaction(
+		connectionString,
+		owner,
+		async (tx) => {
+			await tx
+				.updateTable("doc_turn")
+				.set({ claim_until: "infinity" })
+				.where("id", "=", turn.id)
+				.execute();
+			assert.equal(
+				await finishDocTurn(tx, owner, { claim_id, kind: "failed" }),
+				204,
+			);
+			const {
+				rows: [backend],
+			} = await sql<{ pid: number }>`select pg_backend_pid() as pid`.execute(
+				tx,
+			);
+			assert.ok(backend);
+			failed.resolve(backend.pid);
+			await commit.promise;
+		},
+	);
+	void completion.catch(failed.reject);
+	let dispatch: Promise<void> | undefined;
+	try {
+		const macPid = await failed.promise;
+		dispatch = tick();
+		void dispatch.catch(() => {});
+		await waitForBlockedTransaction(db, macPid, "advisory");
+	} finally {
+		commit.resolve();
+		await Promise.all([completion, dispatch]);
+	}
+	assert.deepEqual(
+		{
+			state: (await chatTurn(conversation_id))?.state,
+			calls: fetch.mock.callCount(),
+		},
+		{ state: "failed", calls: 0 },
+	);
+});
+
+for (const queue of ["chat", "mail"] as const) {
+	test(`backup leaves ${queue} work for the Mac if it comes online after the row is locked`, async (t) => {
+		const table = queue === "chat" ? "doc_turn" : "doc_judgment_job";
+		const credential = await issue(owner);
+		assert.equal((await poll(credential)).status, 204);
+		const { id } =
+			queue === "chat" ? (await askDoc()).turn : await queueMailJudgment();
+		let claim_id: string | null = null;
+		if (queue === "mail") {
+			const response = await poll(credential, "ready", "judgment");
+			assert.equal(response.status, 200);
+			({ claim_id } = await response.json<{ claim_id: string }>());
+			await db.query(
+				"update doc_judgment_job set claim_until = '-infinity' where id = $1",
+				[id],
+			);
+		}
+		await db.query(
+			"update doc_link set last_seen_at = now() - interval '1 minute' where owner_user_id = $1",
+			[owner],
+		);
+		const fetch = t.mock.method(globalThis, "fetch", async () =>
+			reply(queue === "chat" ? refusal : summaryAnswer),
+		);
+
+		let heartbeatStatus: number | undefined;
+		const acquireConnection = PostgresDriver.prototype.acquireConnection;
+		t.mock.method(
+			PostgresDriver.prototype,
+			"acquireConnection",
+			async function (
+				this: PostgresDriver,
+				...args: Parameters<typeof acquireConnection>
+			) {
+				const connection = await acquireConnection.apply(this, args);
+				const executeQuery = connection.executeQuery.bind(connection);
+				t.mock.method(
+					connection,
+					"executeQuery",
+					async <Row>(query: CompiledQuery) => {
+						const result = await executeQuery<Row>(query);
+						if (
+							query.sql.endsWith(" for no key update") &&
+							query.parameters.includes(id)
+						) {
+							// Commit the heartbeat before backup can recheck eligibility.
+							heartbeatStatus = (await poll(credential, null)).status;
+						}
+						return result;
+					},
+				);
+				return connection;
+			},
+		);
+
+		await tick();
+		assert.equal(heartbeatStatus, 204);
+		const { rows: presence } = await db.query<{
+			readiness: string;
+			online: boolean;
+		}>(
+			`select readiness, last_seen_at >= statement_timestamp() - interval '30 seconds' as online
+				from doc_link where owner_user_id = $1`,
+			[owner],
+		);
+		assert.deepEqual(presence, [{ readiness: "ready", online: true }]);
+		const { rows } = await db.query<{
+			state: string;
+			claim_id: string | null;
+			claim_until: string | null;
+		}>(
+			`select state, claim_id, claim_until::text from ${table} where id = $1`,
+			[id],
+		);
+		assert.deepEqual(
+			{ rows, calls: fetch.mock.callCount() },
+			{
+				rows: [
+					claim_id
+						? { state: "working", claim_id, claim_until: "-infinity" }
+						: { state: "queued", claim_id: null, claim_until: null },
+				],
+				calls: 0,
+			},
+		);
+	});
+}
+
+test("backup answers an unready partner's turn using Doc's read tools", async (t) => {
+	const { conversation_id } = await askDoc();
+	const query = "Example Backup Lead";
+	const lead = await exampleLead(query);
+	const fetch = t.mock.method(globalThis, "fetch", async () =>
+		reply({ kind: "answer", text: query, sources: [`lead:${lead.ref.id}`] }),
+	);
+	const find = {
+		type: "tool_use",
+		id: "find_lead",
+		name: "find",
+		input: { kind: "lead", query },
+	};
+	fetch.mock.mockImplementationOnce(async () => modelReply([find], "tool_use"));
+	await tick();
+	assert.equal((await chatTurn(conversation_id))?.answered_by, "backup");
+});
+
+test("a backend-only Codex poll clears stale presence so backup can take fresh work", async (t) => {
+	const credential = await issue(owner);
+	assert.equal((await poll(credential)).status, 204);
+	const { conversation_id } = await askDoc();
+	assert.equal(
+		(await chatTurn(conversation_id))?.waiting_reason_code,
+		"doc_ready",
+	);
+
+	assert.equal((await poll(credential, null, undefined, "codex")).status, 204);
+	const waiting = await chatTurn(conversation_id);
+	assert.equal(waiting?.waiting_reason_code, "doc_mac_off");
+	assert.equal(waiting?.backend, "codex");
+
+	const fetch = t.mock.method(globalThis, "fetch", async () => reply());
+	await tick();
+	assert.equal(fetch.mock.callCount(), 1);
+	assert.equal((await chatTurn(conversation_id))?.answered_by, "backup");
+});
+
+test("backup waits for an active Mac and an expired backup claim cannot be taken over", async (t) => {
+	const { conversation_id, turn } = await askDoc();
+	const credential = await issue(owner);
+	const active = await claim(credential);
+	assert.equal(active.turn.id, turn.id);
+	assert.equal(
+		(await complete(credential, { claim_id: active.claim_id, kind: "started" }))
+			.status,
+		204,
+	);
+	await db.query(
+		"update doc_turn set created_at = clock_timestamp() - interval '2 minutes' where id = $1",
+		[turn.id],
+	);
+	const fetch = t.mock.method(globalThis, "fetch", async () => reply());
+	await tick();
+	assert.equal(fetch.mock.callCount(), 0);
+	assert.equal((await chatTurn(conversation_id))?.state, "working");
+	await expire(turn.id);
+	await tick();
+	assert.equal(fetch.mock.callCount(), 0);
+	assert.equal((await chatTurn(conversation_id))?.state, "failed");
+	assert.equal((await poll(credential, "signed_out")).status, 204);
+	await client()("/turns", 202, {
+		...question,
+		idempotency_key: turn.idempotency_key,
+	});
+	fetch.mock.mockImplementationOnce(async () => {
+		assert.equal((await poll(credential)).status, 204);
+		await expire(turn.id);
+		assert.equal((await poll(credential)).status, 204);
+		return reply();
+	});
+	await tick();
+	assert.equal(fetch.mock.callCount(), 1);
+	const saved = await chatTurn(conversation_id);
+	assert.equal(saved?.state, "failed");
+	assert.equal(saved.answer, null);
+});
+
+test("first-request backup credit refusal requeues the same turn and stops the tick", async (t) => {
+	const [first, second] = owner < other ? ["joe", "dell"] : ["dell", "joe"];
+	const refused = await askDoc(first);
+	const queued = await askDoc(second);
+	const credential = await issue(first === "joe" ? owner : other);
+	await db.query(
+		"update doc_turn set requeued_at = '2000-01-01' where id = $1",
+		[refused.turn.id],
+	);
+	const fetch = t.mock.method(globalThis, "fetch", async () =>
+		creditsExhausted(),
+	);
+	await tick();
+	assert.equal(fetch.mock.callCount(), 1);
+	assert.deepEqual(await chatTurn(refused.conversation_id, first), {
+		...refused.turn,
+		waiting_reason: "Doc answers when your Mac is on.",
+		waiting_reason_code: "doc_mac_off",
+	});
+	assert.equal(
+		(
+			await db.query(
+				"select from doc_turn where id = $1 and requeued_at > '2000-01-01' and claim_id is null",
+				[refused.turn.id],
+			)
+		).rowCount,
+		1,
+	);
+	assert.deepEqual(await chatTurn(queued.conversation_id, second), queued.turn);
+	assert.equal((await claim(credential)).turn.id, refused.turn.id);
+	fetch.mock.mockImplementation(async () => reply());
+	await tick();
+	assert.equal(fetch.mock.callCount(), 2);
+	assert.equal(
+		(await chatTurn(queued.conversation_id, second))?.answered_by,
+		"backup",
+	);
+});
+
+test("backup never resends a prompt after credits fail on a tool continuation", async (t) => {
+	const { conversation_id } = await askDoc();
+	let requests = 0;
+	t.mock.method(globalThis, "fetch", async () => {
+		requests++;
+		return requests === 1
+			? modelReply(
+					[
+						{
+							type: "tool_use",
+							id: "read-1",
+							name: "find",
+							input: { kind: "lead", query: "Example" },
+						},
+					],
+					"tool_use",
+				)
+			: creditsExhausted();
+	});
+	await tick();
+	assert.equal(requests, 2);
+	assert.equal((await chatTurn(conversation_id))?.state, "failed");
+	await tick();
+	assert.equal(requests, 2);
+});
+
+test("a failed backup answer leaves the other partner's turn free to finish", async (t) => {
+	const [first, second] = owner < other ? ["joe", "dell"] : ["dell", "joe"];
+	const failed = await askDoc(first);
+	const eligible = await askDoc(second);
+	let calls = 0;
+	t.mock.method(globalThis, "fetch", async () =>
+		++calls === 1 ? modelReply([], "max_tokens") : reply(),
+	);
+	await tick();
+	assert.equal(
+		(await chatTurn(eligible.conversation_id, second))?.answered_by,
+		"backup",
+	);
+	assert.equal(
+		(await chatTurn(failed.conversation_id, first))?.state,
+		"failed",
+	);
+	await tick();
+	assert.equal(calls, 2);
+});
+
+for (const { name, response, otherState } of [
+	{
+		name: "a backup completion lock timeout lets the other partner finish without replay",
+		response: reply,
+		otherState: "answered",
+	},
+	{
+		name: "exhausted credits stop the tick even if saving the failure hits a lock timeout",
+		response: creditsExhausted,
+		otherState: "queued",
+	},
+]) {
+	test(name, async (t) => {
+		const [first, second] = owner < other ? ["joe", "dell"] : ["dell", "joe"];
+		const blocked = await askDoc(first);
+		const eligible = await askDoc(second);
+		const fetch = t.mock.method(globalThis, "fetch", async () => reply());
+		fetch.mock.mockImplementationOnce(async () => {
+			await db.query("select id from doc_turn where id = $1 for update", [
+				blocked.turn.id,
+			]);
+			return response();
+		});
+		const warnings = t.mock.method(console, "warn", () => {});
+		const writer = new URL(connectionString);
+		// A missing lock timeout trips the statement guard with a different SQLSTATE.
+		writer.searchParams.set("options", "-c statement_timeout=30s");
+		await db.query("begin");
+		try {
+			await tick({
+				...backupEnv,
+				DATABASE_WRITER: { connectionString: writer.href },
+			});
+		} finally {
+			await db.query("rollback");
+		}
+		assert.deepEqual(
+			warnings.mock.calls.map(({ arguments: args }) => args),
+			[["Doc backup completion failed:", "55P03"]],
+		);
+		assert.equal(
+			(await chatTurn(blocked.conversation_id, first))?.state,
+			"working",
+		);
+		assert.equal(
+			(await chatTurn(eligible.conversation_id, second))?.state,
+			otherState,
+		);
+
+		await expire(blocked.turn.id);
+		await tick();
+		const recovered = await chatTurn(blocked.conversation_id, first);
+		assert.equal(recovered?.id, blocked.turn.id);
+		assert.equal(recovered.state, "failed");
+		assert.equal(recovered.answer, null);
+		assert.equal(
+			(await chatTurn(eligible.conversation_id, second))?.answered_by,
+			"backup",
+		);
+		assert.equal(fetch.mock.callCount(), 2);
+	});
+}
+
+test("retrying an old failed turn gives the ready Mac two minutes again", async (t) => {
+	const send = client();
+	const ask = { ...question, idempotency_key: randomUUID() };
+	const { turn, conversation_id } = await send("/turns", 202, ask);
+	const credential = await issue(owner);
+	const { claim_id } = await claim(credential);
+	assert.equal(
+		(await complete(credential, { claim_id, kind: "failed" })).status,
+		204,
+	);
+	await db.query(
+		"update doc_turn set created_at = clock_timestamp() - interval '5 minutes' where id = $1",
+		[turn.id],
+	);
+	assert.equal((await send("/turns", 202, ask)).turn.id, turn.id);
+	const fetch = t.mock.method(globalThis, "fetch", async () => reply());
+	await tick();
+	assert.equal(fetch.mock.callCount(), 0);
+	assert.equal((await chatTurn(conversation_id))?.state, "queued");
+});
+
+test("backup switched off leaves turns available to the Mac before the migration", async (t) => {
+	const migration = await readSchema("add-doc-answered-by.sql");
+	await db.query(`drop trigger stamp_doc_turn_requeue on doc_turn;
+		drop function stamp_doc_turn_requeue();
+		alter table doc_turn drop column answered_by, drop column requeued_at`);
+	t.after(async () => {
+		await db.query(migration);
+		await db.query(await readSchema("add-doc-model-choice.sql"));
+	});
+	const { conversation_id } = await askDoc();
+	const fetch = t.mock.method(globalThis, "fetch", async () => reply());
+	await tick({ ...backupEnv, DOC_BACKUP: "false" });
+	assert.equal(fetch.mock.callCount(), 0);
+	const credential = await issue(owner);
+	const { claim_id } = await claim(credential);
+	const result = await complete(credential, {
+		kind: "answered",
+		claim_id,
+		answer: refusal,
+	});
+	assert.equal(result.status, 204);
+	assert.equal((await chatTurn(conversation_id))?.answered_by, "mac");
+});
+
+test("the Worker scheduled entry dispatches prepaid follow-ups independently of Claude and Mac", async (t) => {
+	const hooks = registerHooks({
+		resolve(specifier, context, nextResolve) {
+			return specifier === "cloudflare:workers"
+				? {
+						url: "data:text/javascript,export class WorkerEntrypoint {}",
+						shortCircuit: true,
+					}
+				: nextResolve(specifier, context);
+		},
+	});
+	t.after(() => hooks.deregister());
+	const { default: worker } = await import("./worker-entry.ts");
+	const mentions = t.mock.method(
+		globalThis,
+		"fetch",
+		async (target: unknown) => {
+			assert.equal(
+				String(target),
+				"https://api.openai.com/v1/chat/completions",
+			);
+			return openAiReply();
+		},
+	);
+	const noRetry = t.mock.fn();
+	const controller = { scheduledTime: 0, cron: "* * * * *", noRetry };
+	for (const [slug, mailbox, claude] of [
+		["joe", owner, { ...backupEnv, DOC_BACKUP: "false" }],
+		[
+			"dell",
+			other,
+			{
+				DOC_BACKUP: "true",
+				DOC_BACKUP_MODEL: backupEnv.DOC_BACKUP_MODEL,
+				DATABASE: backupEnv.DATABASE,
+			},
+		],
+	] as const) {
+		const credential = await issue(mailbox);
+		const deal = await quietDeal(db, mailbox);
+		const activity = await quietEmail(db, deal, mailbox, null);
+		await nextTransaction(connectionString, "save", async (tx) => {
+			await sql`set local engine.job = 'attention_alerts'`.execute(tx);
+			await sweepDealAttentionAlerts(tx);
+		});
+		assert.equal((await poll(credential, "ready", "judgment")).status, 204);
+		await worker.scheduled(controller, {
+			...claude,
+			...followUpBindings(connectionString),
+		});
+		const {
+			rows: [draft],
+		} = await db.query<{
+			id: string;
+			status: string;
+			changed_by_job: string;
+			changed_for_user_id: string;
+		}>(
+			"select id, status, changed_by_job, changed_for_user_id from reply_draft where email_activity_id = $1",
+			[activity],
+		);
+		assert.ok(draft);
+		assert.deepEqual(draft, {
+			id: draft.id,
+			status: "pending",
+			changed_by_job: "follow_up_draft",
+			changed_for_user_id: mailbox,
+		});
+		const item = `reply_draft:${draft.id}`;
+		const path = `/home/cards/${encodeURIComponent(item)}` as const;
+		assert.partialDeepStrictEqual(await client(slug)(path, 200), {
+			item_id: item,
+		});
+		await client(slug === "joe" ? "dell" : "joe")(path, 404);
+	}
+	assert.equal(mentions.mock.callCount(), 2);
+	assert.equal(noRetry.mock.callCount(), 2);
+	assert.equal((await db.query("select from reply_draft_release")).rowCount, 0);
+});

@@ -2701,6 +2701,7 @@ const CHANGEABLE: Record<string, string[]> = {
 		"claim_expires_at",
 		"claim_token",
 		"dispatched_at",
+		"doc_refusal_reason",
 		"failed_at",
 		"failure_reason",
 		"outcome",
@@ -2713,7 +2714,21 @@ const CHANGEABLE: Record<string, string[]> = {
 	commission_tier: ["closing_share"],
 	role: ["label"],
 	do_not_contact: ["until_date"],
+	doc_chat_share: ["revoked_at"],
+	doc_action_policy: ["locked_choice"],
+	doc_action_preference: ["choice"],
+	doc_child_job: [
+		"claim_id",
+		"claim_until",
+		"clarification",
+		"queue_slot",
+		"result_text",
+		"state",
+		"working_slot",
+	],
+	doc_email_draft: ["approval_id", "body", "recipients", "subject", "version"],
 	doc_conversation: ["owner_user_id"],
+	doc_skill_session: ["completed_at", "completed_position"],
 	follow_up_dispatch: ["paused", "retry_at"],
 	doc_judgment_job: [
 		"claim_id",
@@ -2747,13 +2762,28 @@ const CHANGEABLE: Record<string, string[]> = {
 		"second_provider",
 		"updated_at",
 	],
+	doc_standing_job: [
+		"conversation_id",
+		"instruction",
+		"local_time",
+		"paused",
+		"schedule_from",
+		"schedule_kind",
+		"start_on",
+		"version",
+		"weekday_mask",
+	],
+	doc_standing_occurrence: ["finished_at", "result_conversation_id", "turn_id"],
 	doc_turn: [
 		"answer",
 		"answered_by",
+		"cancelled_while_waiting",
 		"claim_id",
 		"claim_state",
 		"claim_until",
 		"confirmation_key",
+		"question",
+		"request_hash",
 		"state",
 	],
 	stage: ["label"],
@@ -2849,6 +2879,7 @@ const CHANGEABLE: Record<string, string[]> = {
 		"waiting_reason",
 	],
 	home_update: ["read_at"],
+	doc_skill_push_event: ["reserved_at"],
 	deal_attention_alert: ["alerted_at", "owner_user_id", "reason"],
 	document: ["bytes", "content_type", "deal_id", "kind", "name", "sha256"],
 	document_kind: ["label"],
@@ -2868,6 +2899,17 @@ const STAMP_COLUMNS = [
 	"changed_for_user_id",
 ];
 const DEFAULTED: Record<string, string[]> = {
+	doc_action_preference: ["is_account_partner"],
+	doc_turn_attachment: ["claim_id", "link_hash"],
+	doc_email_draft: ["approval_id", "version"],
+	doc_chat_share: ["created_at", "is_account_partner", "revoked_at"],
+	lead_document: ["previous_version"],
+	doc_skill_session: [
+		"completed_at",
+		"completed_position",
+		"lead_role",
+		"vendor_role",
+	],
 	doc_judgment_job: [
 		"claim_id",
 		"claim_source_hash",
@@ -2887,9 +2929,12 @@ const DEFAULTED: Record<string, string[]> = {
 		"claim_token",
 		"confirmed_at",
 		"dispatched_at",
+		"doc_filing_added",
+		"doc_refusal_reason",
 		"email_activity_id",
 		"failed_at",
 		"failure_reason",
+		"home_draft_id",
 		"outcome",
 		"review_required_at",
 		"sent_at",
@@ -2996,6 +3041,8 @@ const DEFAULTED: Record<string, string[]> = {
 	],
 };
 const REMOVABLE = [
+	"doc_action_preference",
+	"doc_standing_job",
 	"tour_stop",
 	"doc_link",
 	"doc_link_provider",
@@ -4646,6 +4693,7 @@ test("the engine adds, changes and removes only what its grants name, and emptie
 				"deal_todo_progress",
 				"deal_town_history",
 				"deal_town_history_agent",
+				"doc_action_policy",
 				"doc_judgment_destination",
 				"follow_up_dispatch",
 				"email_summary",
@@ -5977,7 +6025,9 @@ const MERGE_KEYS = [
 	"deal_party_pkey",
 	"deal_town_history_agent_pkey",
 	"do_not_contact_pkey",
+	"doc_child_job_id_owner_user_id_conversation_id_parent_turn__key",
 	"lead_contact_draft_party_id_key",
+	"lead_document_document_id_lead_id_kind_version_key",
 	"lead_email_attention_pkey",
 	"lead_email_source_activity_id_party_id_key",
 	"lead_stage_move_party_id_from_stage_to_stage_activity_id_key",
@@ -5998,15 +6048,66 @@ const MERGE_KEYS = [
 ];
 test("every unique key that holds a party is one a merge handles", async () => {
 	const { rows } = await db.query(
-		`select array_agg(distinct i.indexrelid::regclass::text order by i.indexrelid::regclass::text) as keys
+		`select array_agg(distinct i.indexrelid::regclass::text) as keys
 		from pg_constraint c
 		join pg_attribute target on target.attrelid = c.confrelid and target.attname = 'id'
 		join pg_index i on i.indrelid = c.conrelid and i.indisunique
 			and c.conkey[array_position(c.confkey, target.attnum)] = any (i.indkey)
 		where c.contype = 'f' and c.confrelid = 'party'::regclass`,
 	);
-	assert.deepEqual(rows[0].keys, MERGE_KEYS);
+	assert.deepEqual(rows[0].keys.sort(), MERGE_KEYS.toSorted());
 });
+
+for (const role of ["vendor", "lead"]) {
+	test(`merging ${role} duplicates keeps the Doc skill chat and its Update`, () =>
+		rolledBack(async () => {
+			const duplicate = id(9850);
+			const survivor = id(9851);
+			const conversation = id(9852);
+			const turn = id(9853);
+			const skill = `${role}_outreach`;
+			await db.query(`${asUser(USER)};
+				insert into party (id, kind, name, how_found) values
+					('${duplicate}', 'company', 'Example Duplicate', 'referral'),
+					('${survivor}', 'company', 'Example Survivor', 'referral');
+				insert into party_role (party_id, role, stage) values
+					('${duplicate}', '${role}', ${role === "lead" ? "'new'" : "null"}),
+					('${survivor}', '${role}', ${role === "lead" ? "'new'" : "null"});
+				insert into doc_conversation (id, owner_user_id) values ('${conversation}', '${USER}');
+				insert into doc_turn (id, conversation_id, owner_user_id, position, idempotency_key, request_hash, question, state, answer)
+					values ('${turn}', '${conversation}', '${USER}', 1, '${turn}', 'example', 'Example question', 'answered',
+						'{"kind":"clarification","text":"Example clarification"}');
+				insert into doc_skill_session (conversation_id, owner_user_id, skill, ${role}_id)
+					values ('${conversation}', '${USER}', '${skill}', '${duplicate}');
+				insert into home_update (user_id, ${role}_id, doc_conversation_id, doc_turn_id, event_key, kind, what)
+					values ('${USER}', '${duplicate}', '${conversation}', '${turn}', '${turn}', 'doc_skill_question', 'Doc has a question');
+				savepoint skill_collision;
+				insert into doc_conversation (id, owner_user_id) values ('${id(9854)}', '${USER}');
+				insert into doc_skill_session (conversation_id, owner_user_id, skill, ${role}_id)
+					values ('${id(9854)}', '${USER}', '${skill}', '${survivor}');`);
+			const merge = `select merge_party('${duplicate}', '${survivor}')`;
+			await assert.rejects(db.query(merge), {
+				code: "23505",
+				constraint: "doc_skill_session_exact",
+			});
+			await db.query("rollback to skill_collision");
+			await db.query(merge);
+			await db.query("set constraints all immediate");
+			const { rows } = await db.query(
+				`select s.conversation_id, s.${role}_id as party_id, u.doc_turn_id
+				from doc_skill_session s join home_update u on u.doc_conversation_id = s.conversation_id
+					and u.${role}_id = s.${role}_id where s.conversation_id = $1`,
+				[conversation],
+			);
+			assert.deepEqual(rows, [
+				{
+					conversation_id: conversation,
+					party_id: survivor,
+					doc_turn_id: turn,
+				},
+			]);
+		}));
+}
 
 test("a party merge cannot discard one of two conflicting open steps", async () =>
 	rolledBack(async () => {

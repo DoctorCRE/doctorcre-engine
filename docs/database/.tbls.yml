@@ -158,6 +158,7 @@ viewpoints:
       - next.document
       - next.document_extraction
       - next.document_kind
+      - next.lead_document
       - next.party_document
   - id: email
     name: Email
@@ -213,14 +214,24 @@ viewpoints:
     desc: Tables in this area and their foreign keys, including links to other areas.
     distance: 0
     tables:
+      - next.doc_action_policy
+      - next.doc_action_preference
+      - next.doc_chat_share
+      - next.doc_child_job
       - next.doc_conversation
+      - next.doc_email_draft
+      - next.doc_skill_push_event
       - next.doc_judgment_destination
       - next.doc_judgment_job
       - next.follow_up_dispatch
       - next.doc_link
       - next.doc_link_provider
       - next.doc_model_choice
+      - next.doc_skill_session
+      - next.doc_standing_job
+      - next.doc_standing_occurrence
       - next.doc_turn
+      - next.doc_turn_attachment
       - next.doc_knowledge_revision
   - id: invoices
     name: Invoices
