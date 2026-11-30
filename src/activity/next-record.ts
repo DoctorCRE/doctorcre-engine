@@ -3,6 +3,7 @@ import { type RawBuilder, sql, type Transaction } from "kysely";
 import { Refusal, unregisteredFields } from "../answer.ts";
 import { isInstant } from "../calendar-date.ts";
 import type { JsonObject, JsonValue } from "../database.d.ts";
+import { lockReplyReviewConversation } from "../home-email-thread.ts";
 import {
 	type AskTarget,
 	askRecord,
@@ -376,6 +377,8 @@ export async function recordEmailCapture(
 		created = false,
 	}: { activity_id: string; split: CapturedEmail["split"]; created?: boolean },
 ) {
+	// A new email has already taken the conversation lock in its insert trigger.
+	if (!created) await lockReplyReviewConversation(tx, activity_id);
 	const mailbox = await sql`insert into email_mailbox (activity_id, user_id)
   select ${activity_id}, ${ACTING_USER} where ${ACTING_USER} is not null
   on conflict do nothing`.execute(tx);

@@ -2,6 +2,7 @@ import { Hono } from "hono";
 import { sql, type Transaction } from "kysely";
 import { jsonBuildObject } from "kysely/helpers/postgres";
 import { Refusal, refuse } from "../answer.ts";
+import { queueQuietDrafts, quietDealsToQueue } from "../follow-up-queue.ts";
 import type { DB } from "../next-database.d.ts";
 import { answerNextSave, type NextSaveEnv } from "../next-door.ts";
 import { fit } from "../request-shape.ts";
@@ -142,30 +143,30 @@ export async function sweepDealAttentionAlerts(
 	now = new Date(),
 ): Promise<AttentionAlertSweep> {
 	const initial = await evaluateDeals(tx);
-	const actionIds: string[] = [];
-	let unchanged = 0;
+	const actionIds = new Set(await quietDealsToQueue(tx));
 	for (const row of initial) {
 		if (
-			row.reason !== null &&
-			row.prior_reason === row.reason &&
-			row.prior_owner === row.owner_user_id
-		) {
-			unchanged += 1;
-		} else {
-			actionIds.push(row.deal_id);
-		}
+			row.reason === null ||
+			row.prior_reason !== row.reason ||
+			row.prior_owner !== row.owner_user_id
+		)
+			actionIds.add(row.deal_id);
 	}
+	let unchanged = initial.filter(
+		({ deal_id }) => !actionIds.has(deal_id),
+	).length;
 
 	const clearedIds: string[] = [];
 	const toAlert: AlertTarget[] = [];
-	if (actionIds.length > 0) {
+	if (actionIds.size > 0) {
 		// Row locks on acted-on deals in id order serialize sweeps and deal edits without a global advisory lock.
 		const { rows: locked } = await sql<{ id: string }>`
-			select id from deal where id = any(${actionIds}::uuid[]) order by id for update
+			select id from deal where id = any(${[...actionIds]}::uuid[]) order by id for update
 		`.execute(tx);
 		const lockedIds = locked.map((row) => row.id);
 		const current =
 			lockedIds.length > 0 ? await evaluateDeals(tx, lockedIds) : [];
+		await queueQuietDrafts(tx, lockedIds);
 		for (const row of current) {
 			if (row.reason === null) {
 				clearedIds.push(row.deal_id);

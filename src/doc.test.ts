@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { createHash, randomUUID } from "node:crypto";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { mkdtempDisposable } from "node:fs/promises";
+import { registerHooks } from "node:module";
 import { join } from "node:path";
 import { after, afterEach, before, test } from "node:test";
 import { Hono } from "hono";
@@ -10,6 +11,7 @@ import pg from "pg";
 import { z } from "zod";
 import { prepareDocFileWrite } from "../scripts/doc-file-write.ts";
 import { activityDoor } from "./activity/next-record.ts";
+import { sweepDealAttentionAlerts } from "./deals/attention-alerts.ts";
 import { openClientWebsite } from "./deals/client-website-access.ts";
 import { readNextDealDetail } from "./deals/next-detail.ts";
 import { dealParticipants } from "./deals/participants.ts";
@@ -37,6 +39,12 @@ import { jobStamp, type NextSaveEnv, userStamp } from "./next-door.ts";
 import { connect } from "./reader.ts";
 import { replyDrafts, replyJobs } from "./reply-drafts.ts";
 import { copyTest, readSchema } from "./test-copy.ts";
+import {
+	followUpBindings,
+	openAiReply,
+	quietDeal,
+	quietEmail,
+} from "./test-follow-up.ts";
 import worker from "./worker.ts";
 
 const { db, setup, cleanup, connectionString } = copyTest();
@@ -71,7 +79,7 @@ before(async () => {
 afterEach(() =>
 	db.query(`begin; set local engine.job = 'old_system';
 		delete from reply_draft_release where doc_email_draft_id is not null; delete from doc_email_draft;
-		delete from reply_draft where confirmed_doc_turn_id is not null or proposed_by_job = 'mail_capture';
+		delete from reply_draft where confirmed_doc_turn_id is not null or proposed_by_job in ('mail_capture', 'follow_up_draft');
 		set constraints doc_conversation_forked_from_turn deferred;
 		delete from doc_skill_session; delete from doc_turn; delete from doc_conversation; truncate doc_link, doc_link_provider;
 		delete from doc_judgment_job;
@@ -8629,4 +8637,84 @@ test("retry and cancellation affect one Doc child attempt while its sibling and 
 		childJobView.parse(await childRequest(childPath(retried.id), 200)).state,
 		"ready",
 	);
+});
+
+test("the Worker scheduled entry dispatches prepaid follow-ups independently of Claude and Mac", async (t) => {
+	const hooks = registerHooks({
+		resolve(specifier, context, nextResolve) {
+			return specifier === "cloudflare:workers"
+				? {
+						url: "data:text/javascript,export class WorkerEntrypoint {}",
+						shortCircuit: true,
+					}
+				: nextResolve(specifier, context);
+		},
+	});
+	t.after(() => hooks.deregister());
+	const { default: worker } = await import("./worker-entry.ts");
+	const mentions = t.mock.method(
+		globalThis,
+		"fetch",
+		async (target: unknown) => {
+			assert.equal(
+				String(target),
+				"https://api.openai.com/v1/chat/completions",
+			);
+			return openAiReply();
+		},
+	);
+	const noRetry = t.mock.fn();
+	const controller = { scheduledTime: 0, cron: "* * * * *", noRetry };
+	for (const [slug, mailbox, claude] of [
+		["joe", owner, { ...backupEnv, DOC_BACKUP: "false" }],
+		[
+			"dell",
+			other,
+			{
+				DOC_BACKUP: "true",
+				DOC_BACKUP_MODEL: backupEnv.DOC_BACKUP_MODEL,
+				DATABASE: backupEnv.DATABASE,
+			},
+		],
+	] as const) {
+		const credential = await issue(mailbox);
+		const deal = await quietDeal(db, mailbox);
+		const activity = await quietEmail(db, deal, mailbox, null);
+		await nextTransaction(connectionString, "save", async (tx) => {
+			await sql`set local engine.job = 'attention_alerts'`.execute(tx);
+			await sweepDealAttentionAlerts(tx);
+		});
+		assert.equal((await poll(credential, "ready", "judgment")).status, 204);
+		await worker.scheduled(controller, {
+			...claude,
+			...followUpBindings(connectionString),
+		});
+		const {
+			rows: [draft],
+		} = await db.query<{
+			id: string;
+			status: string;
+			changed_by_job: string;
+			changed_for_user_id: string;
+		}>(
+			"select id, status, changed_by_job, changed_for_user_id from reply_draft where email_activity_id = $1",
+			[activity],
+		);
+		assert.ok(draft);
+		assert.deepEqual(draft, {
+			id: draft.id,
+			status: "pending",
+			changed_by_job: "follow_up_draft",
+			changed_for_user_id: mailbox,
+		});
+		const item = `reply_draft:${draft.id}`;
+		const path = `/home/cards/${encodeURIComponent(item)}` as const;
+		assert.partialDeepStrictEqual(await client(slug)(path, 200), {
+			item_id: item,
+		});
+		await client(slug === "joe" ? "dell" : "joe")(path, 404);
+	}
+	assert.equal(mentions.mock.callCount(), 2);
+	assert.equal(noRetry.mock.callCount(), 2);
+	assert.equal((await db.query("select from reply_draft_release")).rowCount, 0);
 });

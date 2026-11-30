@@ -117,6 +117,7 @@ test("the migration gives an existing queue the split kind and its enqueue", asy
 	await db.query(migration);
 	assert.match((await catalog())?.kinds, /email_split/);
 	await db.query(await readSchema("add-introduction-job.sql"));
+	await db.query(await readSchema("add-follow-up-draft-job.sql"));
 	assert.deepEqual(await catalog(), fresh);
 	assert.match(fresh?.kinds, /email_split/);
 	assert.match(fresh?.one_split, /UNIQUE INDEX doc_judgment_job_one_split/);

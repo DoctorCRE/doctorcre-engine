@@ -114,14 +114,29 @@ config:
 ---
 flowchart LR
   center["Doc judgment job"]
-  n0["Doc judgment destination"]
+  n0["Deals (area)"]
   center --- n0
-  n1["Email (area)"]
+  n1["Doc judgment destination"]
   center --- n1
-  n2["Relationships (area)"]
+  n2["Email (area)"]
   center --- n2
-  n3["Users and jobs (area)"]
+  n3["Relationships (area)"]
   center --- n3
+  n4["Users and jobs (area)"]
+  center --- n4
+```
+
+### Follow up dispatch
+
+```mermaid
+---
+config:
+  layout: elk
+  flowchart:
+    htmlLabels: false
+---
+flowchart LR
+  center["Follow up dispatch"]
 ```
 
 ### Doc link
@@ -257,6 +272,7 @@ flowchart LR
 | [doc_judgment_destination](next.doc_judgment_destination.md) (`vendor_id`)                                           | [party](next.party.md) (`id`)                                                                                  |
 | [doc_judgment_destination](next.doc_judgment_destination.md) (`vendor_id`, `vendor_role`)                            | [party_role](next.party_role.md) (`party_id`, `role`)                                                          |
 | [doc_judgment_job](next.doc_judgment_job.md) (`owner_user_id`, `is_account_partner`)                                 | [app_user](next.app_user.md) (`id`, `is_account_partner`)                                                      |
+| [doc_judgment_job](next.doc_judgment_job.md) (`follow_up_deal_id`)                                                   | [deal](next.deal.md) (`id`)                                                                                    |
 | [doc_judgment_job](next.doc_judgment_job.md) (`id`, `first_destination`)                                             | [doc_judgment_destination](next.doc_judgment_destination.md) (`job_id`, `position`)                            |
 | [doc_judgment_job](next.doc_judgment_job.md) (`activity_id`, `owner_user_id`)                                        | [email_mailbox](next.email_mailbox.md) (`activity_id`, `user_id`)                                              |
 | [doc_knowledge_revision](next.doc_knowledge_revision.md) (`turn_id`)                                                 | [doc_turn](next.doc_turn.md) (`id`)                                                                            |
@@ -279,7 +295,7 @@ flowchart LR
 
 Numbers count foreign keys between the two areas.
 
-[Changes and preferences](viewpoint-changes-preferences.md) (3) · [Deals](viewpoint-deals.md) (2) · [Email](viewpoint-email.md) (3) · [Knowledge](viewpoint-knowledge.md) (1) · [People](viewpoint-people.md) (2) · [Relationships](viewpoint-relationships.md) (4) · [Users and jobs](viewpoint-users-jobs.md) (5)
+[Changes and preferences](viewpoint-changes-preferences.md) (3) · [Deals](viewpoint-deals.md) (3) · [Email](viewpoint-email.md) (3) · [Knowledge](viewpoint-knowledge.md) (1) · [People](viewpoint-people.md) (2) · [Relationships](viewpoint-relationships.md) (4) · [Users and jobs](viewpoint-users-jobs.md) (5)
 
 ## Tables
 
@@ -289,6 +305,7 @@ Numbers count foreign keys between the two areas.
 - [Doc email draft](next.doc_email_draft.md)
 - [Doc judgment destination](next.doc_judgment_destination.md)
 - [Doc judgment job](next.doc_judgment_job.md)
+- [Follow up dispatch](next.follow_up_dispatch.md)
 - [Doc link](next.doc_link.md)
 - [Doc link provider](next.doc_link_provider.md)
 - [Doc model choice](next.doc_model_choice.md)

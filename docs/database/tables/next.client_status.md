@@ -40,7 +40,7 @@ CREATE VIEW client_status AS (
 | Name                                                | Columns | Comment | Type       |
 | --------------------------------------------------- | ------- | ------- | ---------- |
 | [next.deal_party](next.deal_party.md)               | 9       |         | BASE TABLE |
-| [next.deal_phase_change](next.deal_phase_change.md) | 11      |         | BASE TABLE |
+| [next.deal_phase_change](next.deal_phase_change.md) | 12      |         | BASE TABLE |
 | [next.client](next.client.md)                       | 10      |         | BASE TABLE |
 
 ---

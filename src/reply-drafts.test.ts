@@ -1,11 +1,19 @@
 import assert from "node:assert/strict";
 import { createHash, randomUUID } from "node:crypto";
 import { after, before, describe, test } from "node:test";
+import { dispatchDocBackup } from "./doc-backup.ts";
 import fixture from "./fixtures/home-mail-send-outcomes.json" with {
 	type: "json",
 };
 import { readSchema } from "./test-copy.ts";
 import { type Caller, doorTest } from "./test-door.ts";
+import {
+	followUpBindings,
+	followUpQuote,
+	openAiReply,
+	quietDeal,
+	quietEmail,
+} from "./test-follow-up.ts";
 
 const { db, setup, cleanup, save } = doorTest();
 const id = (n: number) =>
@@ -1502,5 +1510,102 @@ test("the Doc email producer queue is separate and restricted to mailbox capture
 	assert.equal(
 		(await save({ user: "alex" }, "doc-email-releases", {}, "GET"))[0],
 		404,
+	);
+});
+
+test("a prepaid follow-up preserves the existing pending draft for its exact source", async (t) => {
+	const door = doorTest();
+	await door.setup();
+	t.after(door.cleanup);
+	const owner = randomUUID();
+	await door.db.query(`begin; set local engine.job = 'old_system';
+		insert into party (id, kind, name) values ('${owner}', 'person', 'Joe Example');
+		insert into app_user (id, slug) values ('${owner}', 'joe');
+		commit;`);
+	const deal = await quietDeal(door.db, owner);
+	const latest = await quietEmail(door.db, deal, owner, "Existing reply");
+	const [status, draft] = await door.save(
+		{ job: "mail_capture", for_user: "joe" },
+		"reply-drafts",
+		{
+			idempotency_key: randomUUID(),
+			activity_id: latest,
+			subject: "Keep my draft",
+			body: "An existing pending draft.",
+			evidence: followUpQuote,
+		},
+	);
+	assert.equal(status, 201);
+	assert.equal(
+		(
+			await door.save({ job: "attention_alerts" }, "deals/attention-alerts", {
+				idempotency_key: randomUUID(),
+			})
+		)[0],
+		200,
+	);
+	const fetch = t.mock.method(globalThis, "fetch", async () => openAiReply());
+	await dispatchDocBackup(followUpBindings(door.connectionString));
+	assert.equal(fetch.mock.callCount(), 1);
+	assert.deepEqual(
+		(await door.db.query("select id, status, subject from reply_draft")).rows,
+		[{ id: draft.draft_id, status: "pending", subject: "Keep my draft" }],
+	);
+	const { rows } = await door.db.query(
+		"select result->>'draft_id' as draft_id from doc_judgment_job where activity_id = $1 and kind = 'follow_up_draft'",
+		[latest],
+	);
+	assert.deepEqual(rows, [{ draft_id: draft.draft_id }]);
+});
+
+test("a newer prepaid follow-up records its own draft when the conversation already has one", async (t) => {
+	const door = doorTest();
+	await door.setup();
+	t.after(door.cleanup);
+	const owner = randomUUID();
+	await door.db.query(`begin; set local engine.job = 'old_system';
+		insert into party (id, kind, name) values ('${owner}', 'person', 'Joe Example');
+		insert into app_user (id, slug) values ('${owner}', 'joe');
+		commit;`);
+	const firstDeal = await quietDeal(door.db, owner);
+	const secondDeal = await quietDeal(door.db, owner);
+	const conversation = "A later inquiry in the same conversation";
+	const generate = async () => {
+		const [status] = await door.save(
+			{ job: "attention_alerts" },
+			"deals/attention-alerts",
+			{ idempotency_key: randomUUID() },
+		);
+		assert.equal(status, 200);
+		const fetch = t.mock.method(globalThis, "fetch", async () => openAiReply());
+		try {
+			await dispatchDocBackup(followUpBindings(door.connectionString));
+			assert.equal(fetch.mock.callCount(), 1);
+		} finally {
+			fetch.mock.restore();
+		}
+	};
+	const older = await quietEmail(door.db, firstDeal, owner, conversation, {
+		age: 15,
+	});
+	await generate();
+	const newer = await quietEmail(door.db, secondDeal, owner, conversation);
+	await generate();
+
+	const { rows } = await door.db.query(`
+		select j.activity_id, d.email_activity_id, d.status, d.proposed_by_job
+		from doc_judgment_job j
+		join reply_draft d on d.id::text = j.result->>'draft_id'
+		where j.kind = 'follow_up_draft'
+		order by j.created_at
+	`);
+	assert.deepEqual(
+		rows,
+		[older, newer].map((activity_id) => ({
+			activity_id,
+			email_activity_id: activity_id,
+			status: "pending",
+			proposed_by_job: "follow_up_draft",
+		})),
 	);
 });

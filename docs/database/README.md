@@ -216,7 +216,7 @@ flowchart LR
   a-home-calendar["Home and calendar"]
   a-deals ---|2| a-home-calendar
   a-doc["Doc"]
-  a-deals ---|2| a-doc
+  a-deals ---|3| a-doc
   a-invoices["Invoices"]
   a-deals ---|3| a-invoices
   a-tours["Tours"]

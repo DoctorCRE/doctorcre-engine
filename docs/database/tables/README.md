@@ -1,4 +1,4 @@
-# diagram1696
+# schema_docs
 
 ## Viewpoints
 
@@ -83,11 +83,11 @@
 | [next.design_template](next.design_template.md)                                             | 7       |         | BASE TABLE |
 | [next.do_not_contact](next.do_not_contact.md)                                               | 8       |         | BASE TABLE |
 | [next.doc_chat_share](next.doc_chat_share.md)                                               | 9       |         | BASE TABLE |
-| [next.doc_child_job](next.doc_child_job.md)                                                 | 17      |         | BASE TABLE |
+| [next.doc_child_job](next.doc_child_job.md)                                                 | 18      |         | BASE TABLE |
 | [next.doc_conversation](next.doc_conversation.md)                                           | 6       |         | BASE TABLE |
-| [next.doc_email_draft](next.doc_email_draft.md)                                             | 10      |         | BASE TABLE |
+| [next.doc_email_draft](next.doc_email_draft.md)                                             | 11      |         | BASE TABLE |
 | [next.doc_judgment_destination](next.doc_judgment_destination.md)                           | 6       |         | BASE TABLE |
-| [next.doc_judgment_job](next.doc_judgment_job.md)                                           | 13      |         | BASE TABLE |
+| [next.doc_judgment_job](next.doc_judgment_job.md)                                           | 14      |         | BASE TABLE |
 | [next.doc_knowledge_revision](next.doc_knowledge_revision.md)                               | 3       |         | BASE TABLE |
 | [next.doc_link](next.doc_link.md)                                                           | 8       |         | BASE TABLE |
 | [next.doc_link_provider](next.doc_link_provider.md)                                         | 8       |         | BASE TABLE |
@@ -103,6 +103,7 @@
 | [next.email_mailbox](next.email_mailbox.md)                                                 | 6       |         | BASE TABLE |
 | [next.email_recipient](next.email_recipient.md)                                             | 8       |         | BASE TABLE |
 | [next.email_summary](next.email_summary.md)                                                 | 8       |         | BASE TABLE |
+| [next.follow_up_dispatch](next.follow_up_dispatch.md)                                       | 3       |         | BASE TABLE |
 | [next.home_mark](next.home_mark.md)                                                         | 20      |         | BASE TABLE |
 | [next.home_next_step](next.home_next_step.md)                                               | 24      |         | VIEW       |
 | [next.home_update](next.home_update.md)                                                     | 15      |         | BASE TABLE |
@@ -146,7 +147,7 @@
 | [next.merged_party](next.merged_party.md)                                                   | 7       |         | BASE TABLE |
 | [next.national_account](next.national_account.md)                                           | 8       |         | BASE TABLE |
 | [next.national_account_owner](next.national_account_owner.md)                               | 11      |         | BASE TABLE |
-| [next.next_step](next.next_step.md)                                                         | 31      |         | BASE TABLE |
+| [next.next_step](next.next_step.md)                                                         | 32      |         | BASE TABLE |
 | [next.offer](next.offer.md)                                                                 | 27      |         | BASE TABLE |
 | [next.offer_claim](next.offer_claim.md)                                                     | 10      |         | BASE TABLE |
 | [next.offer_document](next.offer_document.md)                                               | 7       |         | BASE TABLE |
@@ -230,6 +231,7 @@
 | [next_partner.imported_change](next_partner.imported_change.md)                             | 12      |         | VIEW       |
 | [next_partner.lead_stage_move](next_partner.lead_stage_move.md)                             | 13      |         | VIEW       |
 | [next_partner.next_step](next_partner.next_step.md)                                         | 30      |         | VIEW       |
+| [next_partner.next_step_items](next_partner.next_step_items.md)                             | 2       |         | VIEW       |
 | [next_partner.ontology_metric_definition](next_partner.ontology_metric_definition.md)       | 15      |         | VIEW       |
 | [next_partner.proposal](next_partner.proposal.md)                                           | 44      |         | VIEW       |
 
@@ -595,8 +597,10 @@
 | next.stamp_change                             | trigger             |                                                                                                                                                                                                                             | FUNCTION |
 | next.stamp_doc_turn_requeue                   | trigger             |                                                                                                                                                                                                                             | FUNCTION |
 | next.stamp_review                             | trigger             |                                                                                                                                                                                                                             | FUNCTION |
+| next.step_items_from_bullets                  | jsonb               | bullets jsonb, prior_items jsonb                                                                                                                                                                                            | FUNCTION |
 | next.supersede_filing                         | trigger             |                                                                                                                                                                                                                             | FUNCTION |
 | next.sync_deal_open_name                      | trigger             |                                                                                                                                                                                                                             | FUNCTION |
+| next.sync_next_step_items                     | trigger             |                                                                                                                                                                                                                             | FUNCTION |
 | next.time_dist                                | interval            | time without time zone, time without time zone                                                                                                                                                                              | FUNCTION |
 | next.tour_plan_requires_stop                  | trigger             |                                                                                                                                                                                                                             | FUNCTION |
 | next.tour_stop_on_open_plan                   | trigger             |                                                                                                                                                                                                                             | FUNCTION |

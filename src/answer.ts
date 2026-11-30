@@ -360,6 +360,7 @@ export type Verb =
 	| "read-tour-stop-list"
 	| "read-typical-lengths"
 	| "read-updates"
+	| "read-vendor-email-thread"
 	| "read-vendor-meetings"
 	| "read-vendor-relationships"
 	| "read-vendor-summary"

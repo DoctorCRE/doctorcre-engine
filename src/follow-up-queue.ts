@@ -1,0 +1,288 @@
+import { sql, type Transaction } from "kysely";
+import { z } from "zod";
+import { activeOpenDeal, unansweredDealMail } from "./deals/attention.ts";
+import { selectDealState } from "./deals/next-board.ts";
+import { lockReplyReviewConversation } from "./home-email-thread.ts";
+import type { DB } from "./next-database.d.ts";
+import { lockDraftConversation, storeReplyDraft } from "./reply-drafts.ts";
+
+type Tx = Transaction<DB>;
+
+const liveLease = sql<boolean>`claim_until > clock_timestamp()`;
+const clearLease = {
+	claim_id: null,
+	claim_until: null,
+	claim_source_hash: null,
+};
+
+async function followUpInstalled(tx: Tx) {
+	const {
+		rows: [row],
+	} = await sql<{ installed: boolean }>`
+		select to_regclass('next.follow_up_dispatch') is not null as installed
+	`.execute(tx);
+	return row?.installed;
+}
+
+function quietSources(tx: Tx, dealIds?: string[]) {
+	return selectDealState(tx)
+		.clearSelect()
+		.crossJoinLateral(sql`(${unansweredDealMail})`.as("quiet"))
+		.select([
+			"d.id as deal_id",
+			"d.owner_user_id",
+			sql<string>`quiet.activity_id`.as("activity_id"),
+			sql<string>`quiet.happened_at`.as("happened_at"),
+			sql<string | null>`quiet.conversation_id`.as("conversation_id"),
+		])
+		.where(activeOpenDeal)
+		.where("owner.is_account_partner", "=", true)
+		.where(
+			sql<boolean>`quiet.due <= (now() at time zone 'America/Chicago')::date`,
+		)
+		.where(sql<boolean>`exists (
+			select from email_mailbox m where m.activity_id = quiet.activity_id and m.user_id = d.owner_user_id
+		)`)
+		.where(sql<boolean>`not exists (
+			select from email e
+			join email_mailbox m on m.activity_id = e.activity_id and m.user_id = d.owner_user_id
+			join activity a on a.id = e.activity_id
+			where e.conversation_id = quiet.conversation_id
+				and (a.happened_at, a.id) > (quiet.happened_at, quiet.activity_id)
+		)`)
+		.$if(dealIds !== undefined, (query) =>
+			query.where(sql<boolean>`d.id = any(${dealIds}::uuid[])`),
+		);
+}
+
+function newestQuietSources(tx: Tx, dealIds?: string[]) {
+	return sql`
+		select distinct on (owner_user_id, conversation_id, case when conversation_id is null then activity_id end) *
+		from (${quietSources(tx, dealIds)}) eligible
+		order by owner_user_id, conversation_id, case when conversation_id is null then activity_id end,
+			happened_at desc, activity_id desc, deal_id
+	`;
+}
+
+function unqueuedSources(tx: Tx) {
+	return sql`
+		select q.* from (${newestQuietSources(tx)}) q
+		where not exists (select from doc_judgment_job j where j.kind = 'follow_up_draft'
+			and j.owner_user_id = q.owner_user_id and j.activity_id = q.activity_id)
+	`;
+}
+
+export async function quietDealsToQueue(tx: Tx) {
+	if (!(await followUpInstalled(tx))) return [];
+	const { rows } = await sql<{ deal_id: string }>`
+		select distinct deal_id from (${unqueuedSources(tx)}) pending
+	`.execute(tx);
+	return rows.map(({ deal_id }) => deal_id);
+}
+
+export async function queueQuietDrafts(tx: Tx, dealIds: string[]) {
+	if (!dealIds.length || !(await followUpInstalled(tx))) return;
+	await sql`
+		insert into doc_judgment_job (owner_user_id, activity_id, idempotency_key, kind, follow_up_deal_id)
+		select owner_user_id, activity_id, gen_random_uuid(), 'follow_up_draft', deal_id
+		from (${unqueuedSources(tx)}) pending
+		where deal_id = any(${dealIds}::uuid[])
+		on conflict (owner_user_id, activity_id) where kind = 'follow_up_draft' do nothing
+	`.execute(tx);
+}
+
+type FollowUpJob = {
+	id: string;
+	follow_up_deal_id: string;
+	activity_id: string;
+	owner_user_id: string;
+};
+
+type Input = {
+	subject: string;
+	body: string;
+	recipient: string;
+	hash: Buffer;
+};
+
+async function quietInput(tx: Tx, job: FollowUpJob) {
+	const {
+		rows: [input],
+	} = await sql<Input>`
+		select left(e.subject, 998) as subject, left(coalesce(e.authored, e.body), 12000) as body,
+			e.sender::text as recipient,
+			sha256(convert_to(jsonb_build_array(q.deal_id, q.owner_user_id, q.activity_id,
+				q.happened_at, q.conversation_id, e.sender, e.subject, coalesce(e.authored, e.body))::text, 'UTF8')) as hash
+		from (${newestQuietSources(tx, [job.follow_up_deal_id])}) q
+		join email e using (activity_id)
+		where q.owner_user_id = ${job.owner_user_id} and q.activity_id = ${job.activity_id}
+	`.execute(tx);
+	return input;
+}
+
+export async function claimFollowUp(tx: Tx) {
+	if (!(await followUpInstalled(tx))) return null;
+	const {
+		rows: [dispatch],
+	} = await sql<{ ready: boolean }>`
+		select not paused and (retry_at is null or retry_at <= clock_timestamp()) as ready
+		from follow_up_dispatch for update
+	`.execute(tx);
+	if (!dispatch?.ready) return null;
+	const {
+		rows: [active],
+	} = await sql`
+		select from doc_judgment_job where kind = 'follow_up_draft' and state = 'working' and ${liveLease}
+	`.execute(tx);
+	if (active) return null;
+	while (true) {
+		const {
+			rows: [job],
+		} = await sql<FollowUpJob>`
+			select id, follow_up_deal_id, activity_id, owner_user_id from doc_judgment_job
+			where kind = 'follow_up_draft' and state in ('queued', 'working')
+			order by created_at, id
+			limit 1
+			for update skip locked
+		`.execute(tx);
+		if (!job) return null;
+		const input = await quietInput(tx, job);
+		const update = tx.updateTable("doc_judgment_job").where("id", "=", job.id);
+		if (!input) {
+			await update.set({ state: "failed", ...clearLease }).execute();
+			continue;
+		}
+		const claim_id = crypto.randomUUID();
+		const { claim_until } = await update
+			.set({
+				state: "working",
+				claim_id,
+				claim_until: sql`clock_timestamp() + interval '60 seconds'`,
+				claim_source_hash: input.hash,
+			})
+			.returning(sql<string>`claim_until::text`.as("claim_until"))
+			.executeTakeFirstOrThrow();
+		// Reserve the lane even if mailbox revocation deletes the job.
+		const { dispatch_version } = await tx
+			.updateTable("follow_up_dispatch")
+			.set({ retry_at: claim_until })
+			.returning(sql<string>`xmin::text`.as("dispatch_version"))
+			.executeTakeFirstOrThrow();
+		return { ...job, input, claim_id, claim_until, dispatch_version };
+	}
+}
+
+type FollowUpClaim = NonNullable<Awaited<ReturnType<typeof claimFollowUp>>>;
+type FollowUpOutcome =
+	| { kind: "answered"; reply: unknown }
+	| { kind: "rate_limit"; retryAt: Date | null }
+	| { kind: "credits_exhausted" | "failed" };
+
+const draftText = (max: number) =>
+	z
+		.string()
+		.refine(
+			(value) =>
+				value.trim() !== "" &&
+				value.isWellFormed() &&
+				!value.includes("\0") &&
+				[...value].length <= max,
+		);
+const followUpDraft = z.strictObject({
+	subject: draftText(998).refine((value) => !/[\r\n]/.test(value)),
+	body: draftText(12000),
+	quote: draftText(2000),
+});
+
+class ExpiredFollowUp extends Error {}
+
+export async function finishFollowUp(
+	tx: Tx,
+	claim: FollowUpClaim,
+	outcome: FollowUpOutcome,
+) {
+	const job = tx.updateTable("doc_judgment_job").where("id", "=", claim.id);
+	// The row version distinguishes the active reservation from a later provider retry time.
+	const dispatch = await tx
+		.updateTable("follow_up_dispatch")
+		.where(
+			sql<boolean>`xmin::text = ${claim.dispatch_version} and retry_at > clock_timestamp()`,
+		)
+		.set({
+			retry_at:
+				outcome.kind === "rate_limit"
+					? (outcome.retryAt?.toISOString() ?? null)
+					: null,
+			paused: sql`paused or ${outcome.kind === "credits_exhausted"}`,
+		})
+		.executeTakeFirst();
+	if (outcome.kind === "rate_limit" || outcome.kind === "credits_exhausted") {
+		if (!dispatch.numUpdatedRows) return null;
+		await job
+			.where("claim_id", "=", claim.claim_id)
+			.where(liveLease)
+			.set({
+				state: outcome.kind === "rate_limit" ? "queued" : "failed",
+				...clearLease,
+			})
+			.execute();
+		return null;
+	}
+	if (outcome.kind === "answered") {
+		// Draft saves lock their scope before updating pending rows. Capture locks before linking deals.
+		await lockDraftConversation(tx, claim);
+		await lockReplyReviewConversation(tx, claim.activity_id);
+	}
+	await sql`select from deal where id = ${claim.follow_up_deal_id} for update`.execute(
+		tx,
+	);
+	const {
+		rows: [current],
+	} = await sql<{
+		result: { claim_id: string; draft_id: string } | null;
+		live: boolean | null;
+	}>`
+		select result, claim_id = ${claim.claim_id} and ${liveLease}
+			and claim_source_hash = ${claim.input.hash} as live
+		from doc_judgment_job where id = ${claim.id} and kind = 'follow_up_draft'
+		for update
+	`.execute(tx);
+	if (current?.result?.claim_id === claim.claim_id) return current.result;
+	if (!current?.live) return null;
+
+	let result = null;
+	if (outcome.kind === "answered") {
+		await sql`
+			select from email e join activity a on a.id = e.activity_id
+			where e.activity_id = ${claim.activity_id}
+			for share of e, a
+		`.execute(tx);
+		const input = await quietInput(tx, claim);
+		const draftReply = followUpDraft.safeParse(outcome.reply).data;
+		if (
+			draftReply &&
+			input?.hash.equals(claim.input.hash) &&
+			input.recipient === claim.input.recipient &&
+			(input.body.includes(draftReply.quote) ||
+				input.subject.includes(draftReply.quote))
+		) {
+			const { quote, ...reply } = draftReply;
+			await sql`select set_config('engine.user_id', ${claim.owner_user_id}, true)`.execute(
+				tx,
+			);
+			const draft = await storeReplyDraft(tx, claim, {
+				...reply,
+				proposed_by_job: "follow_up_draft",
+				evidence: quote,
+			});
+			result = { claim_id: claim.claim_id, draft_id: draft.id };
+		}
+	}
+	const saved = await job
+		.where(liveLease)
+		.set({ state: result ? "answered" : "failed", result, ...clearLease })
+		.executeTakeFirst();
+	// A lease can expire while waiting on the draft scope, so roll back any draft in this transaction.
+	if (!saved.numUpdatedRows) throw new ExpiredFollowUp();
+	return result;
+}
