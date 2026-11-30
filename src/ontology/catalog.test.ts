@@ -9,6 +9,12 @@ before(async () => {
 	await setup();
 	// Rewind the current database to the schema the historical publications describe.
 	await db.query(`
+		drop trigger settle_doc_standing_turn on next.doc_turn;
+		drop trigger bind_doc_turn_attachments on next.doc_turn;
+		drop function next.settle_doc_standing_turn(), next.bind_doc_turn_attachments();
+		drop table next.doc_standing_occurrence, next.doc_standing_job, next.doc_turn_attachment,
+			next.doc_action_preference, next.doc_action_policy;
+		alter table next.doc_turn drop column has_question_files;
 		drop trigger admit_doc_skill_push on next.home_update;
 		drop function next.admit_doc_skill_push();
 		drop table next.doc_skill_push_event;

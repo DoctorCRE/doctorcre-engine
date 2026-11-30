@@ -745,6 +745,57 @@ test("partner sessions in PostgreSQL", async (t) => {
 					new Request(`${appOrigin}/auth/signout`, { method: "POST", headers }),
 				);
 
+			await routes.test(
+				"Doc question uploads and standing jobs require the partner's write proof",
+				async () => {
+					const session = await browserSession();
+					const body = {
+						instruction: "Review the fictional agenda",
+						schedule: { kind: "weekly", weekdays: [1], time: "08:30" },
+						destination: { kind: "new_chat" },
+						paused: true,
+					};
+					const jobs = "/api/engine/doc/standing-jobs";
+					const submit = (
+						path: string,
+						headers: HeadersInit,
+						input: BodyInit,
+					) =>
+						binding.fetch(
+							new Request(appOrigin + path, {
+								method: "POST",
+								headers,
+								body: input,
+							}),
+						);
+					check(await read(jobs, {}), 401);
+					check(await submit(jobs, session.headers, JSON.stringify(body)), 403);
+					const headers = proofs(session.headers, session.csrfToken);
+					check(await submit(jobs, headers, JSON.stringify(body)), 201);
+					assert.partialDeepStrictEqual(
+						await (await read(jobs, headers)).json(),
+						{ jobs: [body] },
+					);
+
+					const form = new FormData();
+					form.set(
+						"ask",
+						JSON.stringify({
+							idempotency_key: randomUUID(),
+							question: "Review the fictional file",
+						}),
+					);
+					form.set(
+						"files",
+						new Blob(["text"], { type: "text/plain" }),
+						"example.txt",
+					);
+					const ask = "/api/engine/doc/turns";
+					check(await submit(ask, session.headers, form), 403);
+					check(await submit(ask, headers, form), 422);
+				},
+			);
+
 			const sessionsPath = "/auth/sessions";
 			const elsewhere = "https://other.example.test";
 			await routes.test(

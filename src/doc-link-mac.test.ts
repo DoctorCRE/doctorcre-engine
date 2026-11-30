@@ -337,10 +337,19 @@ test("Doc link runs a private Claude print session and submits only the final an
 			else process.env[name] = value;
 		}
 	});
+	const attachments = [
+		{
+			id: "00000000-0000-4000-8000-000000000190",
+			name: "question.pdf",
+			content_type: "application/pdf",
+			bytes: 350,
+		},
+	];
 	const [claim, completion, next] = await runLink(
 		[
 			claimed("Inspect", firstClaim, 120_000, {
 				preference_details: [shortDraft],
+				attachments,
 			}),
 			status(204),
 		],
@@ -409,7 +418,7 @@ test("Doc link runs a private Claude print session and submits only the final an
 		"--mcp-config",
 		"<MCP config>",
 		"--allowedTools",
-		"mcp__doc__find,mcp__doc__read,mcp__doc__mail_priorities,mcp__doc__read_document_text,mcp__doc__read_mail,mcp__doc__read_playbook,mcp__doc__read_guidance,mcp__doc__propose_save,mcp__doc__validate_answer",
+		"mcp__doc__find,mcp__doc__read,mcp__doc__mail_priorities,mcp__doc__read_document_text,mcp__doc__read_attachment,mcp__doc__read_mail,mcp__doc__read_playbook,mcp__doc__read_guidance,mcp__doc__propose_save,mcp__doc__validate_answer",
 		"--system-prompt",
 		"<fixed prompt>",
 		"--include-partial-messages",
@@ -424,7 +433,7 @@ test("Doc link runs a private Claude print session and submits only the final an
 	assert.ok(authCalls.some((args) => args.includes("--strict-mcp-config")));
 	assert.ok(authCalls.some((args) => !args.includes("--strict-mcp-config")));
 	assert.deepEqual(observed.input, {
-		turn: { question: "Inspect", context },
+		turn: { question: "Inspect", context, attachments },
 		history,
 		preferences: [shortDraft],
 	});
@@ -717,7 +726,7 @@ test("Doc link leaves a mail job unrun if policy appears after the poll", async 
 	);
 	assert.equal(
 		requests[0]?.headers.get("Doc-Link-Work"),
-		"judgment, email_split, introduction, lead_children",
+		"judgment, email_split, introduction, lead_children, question_files",
 	);
 	assert.equal(requests[1]?.headers.get("Doc-Link-Work"), null);
 	assert.equal(errors.mock.calls.length, 1);

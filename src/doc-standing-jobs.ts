@@ -62,10 +62,8 @@ const occurrenceFields = sql`id, job_version, instruction, ${chatDestination} as
 	case when finished_at is null then 'queued'
 		when result_conversation_id is null then 'failed' else 'completed' end as state`;
 
-export async function readStandingJob(tx: Transaction<DB>, id: string) {
-	const {
-		rows: [job],
-	} = await sql<StandingJob>`
+export async function listStandingJobs(tx: Transaction<DB>, id?: string) {
+	const { rows } = await sql<StandingJob>`
 		select id, instruction, paused, version, ${chatDestination} as destination,
 			case when schedule_kind = 'once' then jsonb_build_object(
 				'kind', 'once', 'start_on', start_on, 'start_time', to_char(local_time, 'HH24:MI'))
@@ -74,11 +72,17 @@ export async function readStandingJob(tx: Transaction<DB>, id: string) {
 					where weekday_mask & (1 << (day - 1)) <> 0 order by day)) end as schedule,
 			(select to_jsonb(last_run) from (
 				select ${occurrenceFields} from doc_standing_occurrence
-				where job_id = ${id} and owner_user_id = ${ACTING_USER}
+				where job_id = j.id and owner_user_id = j.owner_user_id
 				order by run_order desc limit 1
 			) last_run) as last_run
-		from doc_standing_job where id = ${id} and owner_user_id = ${ACTING_USER}
+		from doc_standing_job j where owner_user_id = ${ACTING_USER}
+			${id ? sql`and id = ${id}` : sql``} order by id
 	`.execute(tx);
+	return rows;
+}
+
+export async function readStandingJob(tx: Transaction<DB>, id: string) {
+	const [job] = await listStandingJobs(tx, id);
 	return job ?? null;
 }
 

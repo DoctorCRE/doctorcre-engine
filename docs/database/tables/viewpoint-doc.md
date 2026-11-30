@@ -2,6 +2,38 @@
 
 Each line shows a connection. The foreign keys below name the exact columns.
 
+### Doc action policy
+
+```mermaid
+---
+config:
+  layout: elk
+  flowchart:
+    htmlLabels: false
+---
+flowchart LR
+  center["Doc action policy"]
+  n0["Doc action preference"]
+  center --- n0
+```
+
+### Doc action preference
+
+```mermaid
+---
+config:
+  layout: elk
+  flowchart:
+    htmlLabels: false
+---
+flowchart LR
+  center["Doc action preference"]
+  n0["Doc action policy"]
+  center --- n0
+  n1["Users and jobs (area)"]
+  center --- n1
+```
+
 ### Doc chat share
 
 ```mermaid
@@ -57,10 +89,14 @@ flowchart LR
   center --- n2
   n3["Doc skill session"]
   center --- n3
-  n4["Doc turn"]
+  n4["Doc standing job"]
   center --- n4
-  n5["Users and jobs (area)"]
+  n5["Doc standing occurrence"]
   center --- n5
+  n6["Doc turn"]
+  center --- n6
+  n7["Users and jobs (area)"]
+  center --- n7
 ```
 
 ### Doc email draft
@@ -224,6 +260,44 @@ flowchart LR
   center --- n3
 ```
 
+### Doc standing job
+
+```mermaid
+---
+config:
+  layout: elk
+  flowchart:
+    htmlLabels: false
+---
+flowchart LR
+  center["Doc standing job"]
+  n0["Doc conversation"]
+  center --- n0
+  n1["Doc standing occurrence"]
+  center --- n1
+  n2["Users and jobs (area)"]
+  center --- n2
+```
+
+### Doc standing occurrence
+
+```mermaid
+---
+config:
+  layout: elk
+  flowchart:
+    htmlLabels: false
+---
+flowchart LR
+  center["Doc standing occurrence"]
+  n0["Doc conversation"]
+  center --- n0
+  n1["Doc standing job"]
+  center --- n1
+  n2["Doc turn"]
+  center --- n2
+```
+
 ### Doc turn
 
 ```mermaid
@@ -247,10 +321,40 @@ flowchart LR
   center --- n4
   n5["Doc skill session"]
   center --- n5
-  n6["Email (area)"]
+  n6["Doc standing occurrence"]
   center --- n6
-  n7["Home and calendar (area)"]
+  n7["Doc turn attachment"]
   center --- n7
+```
+
+```mermaid
+---
+config:
+  layout: elk
+  flowchart:
+    htmlLabels: false
+---
+flowchart LR
+  center["Doc turn"]
+  n0["Email (area)"]
+  center --- n0
+  n1["Home and calendar (area)"]
+  center --- n1
+```
+
+### Doc turn attachment
+
+```mermaid
+---
+config:
+  layout: elk
+  flowchart:
+    htmlLabels: false
+---
+flowchart LR
+  center["Doc turn attachment"]
+  n0["Doc turn"]
+  center --- n0
 ```
 
 ### Doc knowledge revision
@@ -274,6 +378,8 @@ flowchart LR
 
 | From table and columns                                                                                               | To table and columns                                                                                           |
 | -------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------- |
+| [doc_action_preference](next.doc_action_preference.md) (`owner_user_id`, `is_account_partner`)                       | [app_user](next.app_user.md) (`id`, `is_account_partner`)                                                      |
+| [doc_action_preference](next.doc_action_preference.md) (`action_kind`)                                               | [doc_action_policy](next.doc_action_policy.md) (`action_kind`)                                                 |
 | [doc_chat_share](next.doc_chat_share.md) (`recipient_user_id`, `is_account_partner`)                                 | [app_user](next.app_user.md) (`id`, `is_account_partner`)                                                      |
 | [doc_chat_share](next.doc_chat_share.md) (`conversation_id`, `owner_user_id`)                                        | [doc_conversation](next.doc_conversation.md) (`id`, `owner_user_id`)                                           |
 | [doc_child_job](next.doc_child_job.md) (`retry_of`, `owner_user_id`, `conversation_id`, `parent_turn_id`, `lead_id`) | [doc_child_job](next.doc_child_job.md) (`id`, `owner_user_id`, `conversation_id`, `parent_turn_id`, `lead_id`) |
@@ -305,8 +411,15 @@ flowchart LR
 | [doc_skill_session](next.doc_skill_session.md) (`conversation_id`, `completed_position`)                             | [doc_turn](next.doc_turn.md) (`conversation_id`, `position`)                                                   |
 | [doc_skill_session](next.doc_skill_session.md) (`lead_id`, `lead_role`)                                              | [party_role](next.party_role.md) (`party_id`, `role`)                                                          |
 | [doc_skill_session](next.doc_skill_session.md) (`vendor_id`, `vendor_role`)                                          | [party_role](next.party_role.md) (`party_id`, `role`)                                                          |
+| [doc_standing_job](next.doc_standing_job.md) (`owner_user_id`, `is_account_partner`)                                 | [app_user](next.app_user.md) (`id`, `is_account_partner`)                                                      |
+| [doc_standing_job](next.doc_standing_job.md) (`conversation_id`, `owner_user_id`)                                    | [doc_conversation](next.doc_conversation.md) (`id`, `owner_user_id`)                                           |
+| [doc_standing_occurrence](next.doc_standing_occurrence.md) (`conversation_id`, `owner_user_id`)                      | [doc_conversation](next.doc_conversation.md) (`id`, `owner_user_id`)                                           |
+| [doc_standing_occurrence](next.doc_standing_occurrence.md) (`result_conversation_id`, `owner_user_id`)               | [doc_conversation](next.doc_conversation.md) (`id`, `owner_user_id`)                                           |
+| [doc_standing_occurrence](next.doc_standing_occurrence.md) (`job_id`, `owner_user_id`)                               | [doc_standing_job](next.doc_standing_job.md) (`id`, `owner_user_id`)                                           |
+| [doc_standing_occurrence](next.doc_standing_occurrence.md) (`turn_id`, `owner_user_id`)                              | [doc_turn](next.doc_turn.md) (`id`, `owner_user_id`)                                                           |
 | [doc_turn](next.doc_turn.md) (`conversation_id`, `owner_user_id`)                                                    | [doc_conversation](next.doc_conversation.md) (`id`, `owner_user_id`)                                           |
 | [doc_turn](next.doc_turn.md) (`confirmation_key`)                                                                    | [save_receipt](next.save_receipt.md) (`idempotency_key`)                                                       |
+| [doc_turn_attachment](next.doc_turn_attachment.md) (`turn_id`, `owner_user_id`)                                      | [doc_turn](next.doc_turn.md) (`id`, `owner_user_id`)                                                           |
 | [home_update](next.home_update.md) (`doc_child_job_id`, `user_id`, `doc_conversation_id`, `doc_turn_id`, `lead_id`)  | [doc_child_job](next.doc_child_job.md) (`id`, `owner_user_id`, `conversation_id`, `parent_turn_id`, `lead_id`) |
 | [home_update](next.home_update.md) (`doc_turn_id`, `user_id`, `doc_conversation_id`)                                 | [doc_turn](next.doc_turn.md) (`id`, `owner_user_id`, `conversation_id`)                                        |
 | [introduction](next.introduction.md) (`source_job_id`)                                                               | [doc_judgment_job](next.doc_judgment_job.md) (`id`)                                                            |
@@ -317,10 +430,12 @@ flowchart LR
 
 Numbers count foreign keys between the two areas.
 
-[Changes and preferences](viewpoint-changes-preferences.md) (3) · [Deals](viewpoint-deals.md) (3) · [Email](viewpoint-email.md) (3) · [Home and calendar](viewpoint-home-calendar.md) (3) · [Knowledge](viewpoint-knowledge.md) (1) · [People](viewpoint-people.md) (2) · [Relationships](viewpoint-relationships.md) (4) · [Users and jobs](viewpoint-users-jobs.md) (5)
+[Changes and preferences](viewpoint-changes-preferences.md) (3) · [Deals](viewpoint-deals.md) (3) · [Email](viewpoint-email.md) (3) · [Home and calendar](viewpoint-home-calendar.md) (3) · [Knowledge](viewpoint-knowledge.md) (1) · [People](viewpoint-people.md) (2) · [Relationships](viewpoint-relationships.md) (4) · [Users and jobs](viewpoint-users-jobs.md) (7)
 
 ## Tables
 
+- [Doc action policy](next.doc_action_policy.md)
+- [Doc action preference](next.doc_action_preference.md)
 - [Doc chat share](next.doc_chat_share.md)
 - [Doc child job](next.doc_child_job.md)
 - [Doc conversation](next.doc_conversation.md)
@@ -333,5 +448,8 @@ Numbers count foreign keys between the two areas.
 - [Doc link provider](next.doc_link_provider.md)
 - [Doc model choice](next.doc_model_choice.md)
 - [Doc skill session](next.doc_skill_session.md)
+- [Doc standing job](next.doc_standing_job.md)
+- [Doc standing occurrence](next.doc_standing_occurrence.md)
 - [Doc turn](next.doc_turn.md)
+- [Doc turn attachment](next.doc_turn_attachment.md)
 - [Doc knowledge revision](next.doc_knowledge_revision.md)

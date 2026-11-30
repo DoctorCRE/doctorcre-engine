@@ -11,6 +11,7 @@ import {
 } from "./activity/introduction-judgment.ts";
 import type { JsonObject } from "./database.d.ts";
 import { recentDocTurns } from "./doc.ts";
+import { claimedQuestionFiles } from "./doc-attachments.ts";
 import { claimChildJob, docChildStorage } from "./doc-child-jobs.ts";
 import {
 	applyDocEmailRevision,
@@ -59,6 +60,7 @@ const initialClaim = { reads: 0, sources: {} } satisfies DocClaimState;
 const unexpired = sql<boolean>`claim_until > clock_timestamp()`;
 const released = sql<boolean>`coalesce(claim_state @> '{"prompt_released":true}'::jsonb, false)`;
 const unreleased = sql<boolean>`coalesce(claim_state @> '{"prompt_released":false}'::jsonb, false)`;
+const standingRun = sql<boolean>`coalesce(context @> '{"standing_job":true}'::jsonb, false)`;
 const opinionTurn = sql<boolean>`coalesce(context ? 'second_opinion_of', false)`;
 const cancelRequested = sql<boolean>`claim_state @> '{"cancel_requested":true}'::jsonb`;
 const leaseEnd = sql<string>`clock_timestamp() + interval '60 seconds'`;
@@ -102,13 +104,34 @@ async function claimDocTurn(
 			"id",
 			"conversation_id",
 			"position",
+			"has_question_files",
+			"owner_user_id",
 			"question",
 			"context",
 			claimUntilText,
 		])
 		.executeTakeFirst();
 	if (!claimed) return null;
-	const { conversation_id, claim_until, ...turn } = claimed;
+	const {
+		conversation_id,
+		claim_until,
+		has_question_files,
+		owner_user_id,
+		...turn
+	} = claimed;
+	const attachments =
+		has_question_files && mac
+			? await claimedQuestionFiles(tx, turn.id, claim_id)
+			: [];
+	if (has_question_files && !attachments.length) {
+		await tx
+			.updateTable("doc_turn")
+			.set({ state: "failed", ...clearClaim })
+			.where("id", "=", turn.id)
+			.execute();
+		await promoteWaiting(tx, owner_user_id, [conversation_id]);
+		return null;
+	}
 	const history = opinionContext
 		? []
 		: await recentDocTurns(tx, conversation_id, turn.position);
@@ -140,7 +163,9 @@ async function claimDocTurn(
 							"Give an independent informational answer using current reads. Do not propose or make a save.",
 					},
 				}
-			: input,
+			: attachments.length
+				? { ...input, attachments }
+				: input,
 		history,
 		preference_details,
 		...model,
@@ -196,13 +221,21 @@ async function promoteWaiting(
 	if (!conversations.length) return;
 	const waiting = await tx
 		.selectFrom("doc_turn")
-		.select(["id", "question"])
+		.select([
+			"id",
+			"question",
+			"has_question_files",
+			standingRun.as("standing_run"),
+		])
 		.where("owner_user_id", "=", owner)
 		.where("conversation_id", "in", conversations)
 		.where("state", "=", "waiting")
 		.execute();
-	for (const { id, question } of waiting) {
-		const answer = await proposeDocPreference(tx, question);
+	for (const { id, question, has_question_files, standing_run } of waiting) {
+		const answer =
+			has_question_files || standing_run
+				? null
+				: await proposeDocPreference(tx, question);
 		await tx
 			.updateTable("doc_turn")
 			.set(
@@ -236,7 +269,7 @@ async function settleExpiredDocTurns(tx: Transaction<DB>, owner: Owner) {
 		.updateTable("doc_turn")
 		.set({
 			state: sql`case when ${cancelRequested} then 'cancelled'
-				when ${unreleased}
+				when ${unreleased} and not has_question_files
 				then 'queued' else 'failed' end`,
 			...clearClaim,
 		})
@@ -265,6 +298,7 @@ export async function claimDocWork(
 	runner: MacRunner | "backup" | "backup_mail",
 	readiness?: DocWorkReadiness,
 	routing?: WorkRouting,
+	acceptsQuestionFiles = false,
 ) {
 	await lockDocQueue(tx, owner);
 	await settleExpiredDocTurns(tx, owner);
@@ -309,8 +343,18 @@ export async function claimDocWork(
 						.map(([, kind]) => kind),
 				];
 	const turnQueuedAt = sql`coalesce(requeued_at, created_at)`;
-	const canClaimTurn = sql`case when ${opinionTurn} then id = any(${[...opinions.keys()]}::uuid[])
-		else (${eligible(turnQueuedAt, "chat")}) end`;
+	const allowsFiles =
+		acceptsQuestionFiles &&
+		runner !== "backup" &&
+		runner !== "backup_mail" &&
+		(!routing ||
+			routing.run_with?.provider === "claude" ||
+			routing.run_with?.provider === "codex");
+	const canClaimTurn = sql`(not has_question_files or (${allowsFiles}::boolean
+		and nullif(current_setting('engine.doc_link_hash', true), '') is not null))
+		and (not ${standingRun} or ${runner !== "backup" && runner !== "backup_mail"}::boolean)
+		and (case when ${opinionTurn} then id = any(${[...opinions.keys()]}::uuid[])
+		else (${eligible(turnQueuedAt, "chat")}) end)`;
 	const mailQueuedAt = sql`created_at`;
 	// Turns still run before the separate judgment storage migration.
 	const {
@@ -453,6 +497,7 @@ export async function claimMacDocWork(
 		macRunner(asked),
 		readiness,
 		routing,
+		asked.has("question_files"),
 	);
 	if (
 		ordinary ||
@@ -786,14 +831,15 @@ export async function finishDocTurn(
 		claim_state: DocClaimState & { run_with?: DocChoice };
 		context: unknown;
 		read_only: boolean;
+		has_question_files: boolean;
 		cancel_requested: boolean | null;
 	}>`
 		with locked as (
-			select id, conversation_id, claim_state, claim_until, context from doc_turn
+			select id, conversation_id, claim_state, claim_until, context, has_question_files from doc_turn
 			where owner_user_id = ${owner} and claim_id = ${claim_id} and state = 'working'
 			for update
 		)
-		select id, conversation_id, claim_state, context, ${cancelRequested} as cancel_requested,
+		select id, conversation_id, claim_state, context, has_question_files, ${cancelRequested} as cancel_requested,
 			${opinionTurn} as read_only
 		from locked where ${unexpired}
 	`.execute(tx);
@@ -845,7 +891,10 @@ export async function finishDocTurn(
 		kind === "plan_limited";
 	const state =
 		kind === "backup_credit_refused" ||
-		(blocked && !turn.read_only && !turn.claim_state.prompt_released)
+		(blocked &&
+			!turn.read_only &&
+			!turn.has_question_files &&
+			!turn.claim_state.prompt_released)
 			? "queued"
 			: blocked
 				? "failed"

@@ -53,6 +53,7 @@ import {
 	completeDocLink,
 	docLinkRoutes,
 	progressDocLink,
+	readDocLinkAttachment,
 } from "./doc-link-routes.ts";
 import { docMcp } from "./doc-mcp.ts";
 import { docPreferenceRoutes } from "./doc-preferences.ts";
@@ -253,6 +254,7 @@ app.post(
 	}),
 	approveDocLinkFileWrite,
 );
+app.get("/api/engine/doc/link/attachments/:id", readDocLinkAttachment);
 app.all("/api/engine/doc/mcp", docLinkBodyLimit, docMcp);
 app.use("/api/engine/*", requireSession);
 app.route("/", partnerApi);

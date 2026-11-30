@@ -90,7 +90,26 @@ const claimSchema = z.discriminatedUnion("kind", [
 				value_label: z.string(),
 			}),
 		),
-		turn: z.object({ question: z.string(), context: z.json().nullable() }),
+		turn: z.object({
+			question: z.string(),
+			context: z.json().nullable(),
+			attachments: z
+				.array(
+					z.object({
+						id: z.uuid(),
+						name: z.string(),
+						content_type: z.enum([
+							"application/pdf",
+							"image/jpeg",
+							"image/png",
+							"image/webp",
+						]),
+						bytes: z.number().int().positive(),
+					}),
+				)
+				.max(4)
+				.optional(),
+		}),
 		history: z
 			.array(z.object({ question: z.string(), answer: z.json() }))
 			.max(12),
@@ -579,11 +598,10 @@ export async function runDocLink(
 			mail.mail_readiness === "ready"
 				? ["judgment", "email_split", "introduction"]
 				: [];
-		if (
-			runningChildren.size < 2 &&
-			drivers.some((driver) => driver.checks.chat.status === "ready")
-		)
-			work.push("lead_children");
+		if (drivers.some((driver) => driver.checks.chat.status === "ready")) {
+			if (runningChildren.size < 2) work.push("lead_children");
+			work.push("question_files");
+		}
 		if (work.length) headers.set("Doc-Link-Work", work.join(", "));
 		const poll = await postDocLink(
 			config,

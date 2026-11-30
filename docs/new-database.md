@@ -2511,7 +2511,35 @@ The progress answer is `200 { cancel }`. `POST /api/engine/doc/turns/{id}/cancel
 
 ### The next question
 
-`POST /turns` while the chat has a queued or working turn saves the new turn as `waiting`. A second partial unique index allows one `waiting` turn per chat, and another ask returns `409 turn_waiting`. When the turn ahead is answered, fails or is cancelled, the same transaction moves the waiting turn to `queued` with a fresh queue time. `POST /api/engine/doc/turns/{id}/question` takes `{ question }` and changes a waiting turn's text. Any other state returns `409 turn_started`. The conversation read leaves out a turn cancelled while waiting.
+`POST /turns` while the chat has a queued or working turn saves the new turn as `waiting`. A second partial unique index allows one `waiting` turn per chat, and another ask returns `409 turn_waiting`. When the turn ahead is answered, fails or is cancelled, the same transaction moves the waiting turn to `queued` with a fresh queue time. `POST /api/engine/doc/turns/{id}/question` takes `{ question }` and changes a waiting turn's text. A non-waiting turn, a question with files, or a standing job run returns `409 turn_started`. The conversation read leaves out a turn cancelled while waiting.
+
+### Question attachments
+
+Send a signed-in `POST /api/engine/doc/turns` with the usual write proofs and `multipart/form-data`. Put the ordinary JSON ask object in the single text part `ask`. Append one to four `files` parts in chip order. Each part includes a filename and its type, one of `application/pdf`, `image/jpeg`, `image/png`, or `image/webp`. The engine checks the file signatures and caps the combined file bytes at 5,000,000. It returns `422 unsupported_file` for invalid files, `422 too_large` above the combined cap, and `413 too_large` above the request body cap of 5,065,536 bytes.
+
+The request returns the normal `202 { conversation_id, turn }`. The same idempotency key and identical ask and files return the existing turn. Different files under that key return `409 key_reuse`. A fresh attempt after a lost claim needs a new question and new uploads. Question files use private `DEAL_DOCUMENTS` objects under `doc-questions/`. The `doc_turn_attachment` row ties each file to its owner and exact turn. Bytes expire after one hour. Scheduled cleanup deletes expired objects, including objects left by an interrupted upload.
+
+The answering Mac advertises `question_files` in `Doc-Link-Work` and receives `turn.attachments` from `POST /api/engine/doc/link/claim`. Each entry is `{ id, name, content_type, bytes }`. Once the claim starts, `GET /api/engine/doc/link/attachments/{id}` takes the Mac Bearer credential and `Doc-Claim-Id` header and returns the verified bytes with `Cache-Control: no-store`. A missing or invalid credential returns `401`. An unavailable file or a mismatched, unstarted, cancelled, expired, or settled claim returns `404`. Only the first answering claim gets the file, under the Mac link that took it. File bytes are outside business Documents, backup work, and shared chat copies. Later claims also omit turns with uploads from their prompt history.
+
+The same credential and claim can call `read_attachment` on `POST /api/engine/doc/mcp` with `{ attachment_id }`. Photos return MCP image content. PDFs return an embedded resource with `mimeType: "application/pdf"` and the original bytes in its base64 `blob` for the answering Mac to process.
+
+### Standing jobs
+
+Use the signed-in paths below with the standard write proofs for mutations. All paths start at `/api/engine/doc`.
+
+| Method and path                    | Request and response                                                                                                     |
+| ---------------------------------- | ------------------------------------------------------------------------------------------------------------------------ |
+| `GET /standing-jobs`               | `200 { jobs }` for the signed-in owner.                                                                                  |
+| `POST /standing-jobs`              | Send the job fields below. Returns `201 { job }`.                                                                        |
+| `POST /standing-jobs/{id}`         | Send the job fields and current `version`. Set `paused` to pause or resume. Returns `200 { job }` with the next version. |
+| `DELETE /standing-jobs/{id}`       | Send `{ version }`. Returns `204`. Existing queued or delivered turns stay in their chats.                               |
+| `POST /standing-jobs/{id}/run-now` | Send `{ idempotency_key }`. Returns `202 { occurrence }` for a new run and `200 { occurrence }` on replay.               |
+
+A job takes `instruction`, `paused`, `schedule`, and `destination`. A once schedule is `{ kind: "once", start_on, start_time }`. A weekly schedule is `{ kind: "weekly", weekdays, time }`. Times use `HH:MM` in Central time. Weekdays are ISO numbers from Monday 1 through Sunday 7. Destinations are `{ kind: "new_chat" }` and `{ kind: "existing_chat", conversation_id }`. The response adds `id`, `version`, and nullable `last_run`. A foreign job or chat returns `404 not_found`. A stale edit or delete returns `409 version_conflict`.
+
+The Worker checks the schedule every minute. It queues one occurrence for the latest missed time and reports the earlier missed count in `skipped`. An edit or resume starts schedule counting from the save. A paused job still accepts Run now. A distinct Run now while a run is active returns `409`. If the destination already has a working or queued turn and a waiting turn, scheduled work waits for a later tick.
+
+An occurrence has `id`, `job_version`, `instruction`, `destination`, `scheduled_for`, `skipped`, `queued_at`, `finished_at`, `result_conversation_id`, and `state`. Manual runs have a null `scheduled_for`. A run starts `queued` and uses the owner's Mac and current claim preferences. A delivered answer marks the run `completed` and sets the exact `result_conversation_id`. A failed or cancelled turn marks the occurrence `failed`. Both terminal states set `finished_at`.
 
 ### Planned Doc changes
 
@@ -2522,10 +2550,6 @@ These changes build on decisions 218 to 220. The behavior above holds until each
 #### Suggestions
 
 An `answer` or `clarification` may carry `suggestions`, at most three plain-text follow-up questions of up to 60 characters each, with no links. They arrive in the same answer and cost no extra request. `validate_answer` checks them. A refusal has none.
-
-#### Attachments
-
-Attaching a PDF or photo gets its own design here before any build: storage for the file, a table tying it to its turn, and a `read_attachment` Doc tool that returns the PDF's text or the image, since Doc's own file tools stay off.
 
 #### Visual answers
 

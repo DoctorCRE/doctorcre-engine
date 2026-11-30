@@ -1,7 +1,9 @@
 import { type Context, Hono } from "hono";
 import type { Transaction } from "kysely";
 import { Refusal } from "./answer.ts";
+import { documentDisposition } from "./attachments.ts";
 import { docApprovalInstalled, docFileApproval } from "./doc-approval.ts";
+import { readQuestionFile } from "./doc-attachments.ts";
 import { finishChildJob } from "./doc-child-jobs.ts";
 import { childOutcome } from "./doc-child-protocol.ts";
 import { docFileCommand } from "./doc-file-binding.ts";
@@ -38,6 +40,7 @@ import {
 	saveDocProgress,
 	startDocTurn,
 } from "./doc-queue.ts";
+import type { DocSkillBindings } from "./doc-skill-results.ts";
 import { DocVisualRefusal } from "./doc-tools.ts";
 import type { DB } from "./next-database.d.ts";
 import { answerNextSave, type NextSaveEnv, userStamp } from "./next-door.ts";
@@ -119,7 +122,7 @@ export const docLinkRoutes = new Hono<DocLinkEnv>()
 		return c.body(null, 204);
 	});
 
-export function docLinkCredential(c: Context<WriterEnv>) {
+export function docLinkCredential(c: Pick<Context<WriterEnv>, "req">) {
 	if (c.req.header("Cookie") !== undefined) return undefined;
 	return c.req
 		.header("Authorization")
@@ -135,7 +138,7 @@ function supportsPromptBoundary(boundary: string | undefined) {
 }
 
 async function withMac(
-	c: Context<WriterEnv>,
+	c: Pick<Context<WriterEnv>, "req" | "env">,
 	run: (tx: Transaction<DB>, owner: string) => Promise<Response>,
 ) {
 	const credential = docLinkCredential(c);
@@ -150,6 +153,34 @@ async function withMac(
 	} catch {
 		return unavailable();
 	}
+}
+
+export async function readDocLinkAttachment(
+	c: Pick<
+		Context<WriterEnv & { Bindings: DocSkillBindings }>,
+		"req" | "env" | "body"
+	>,
+) {
+	if (c.req.header("Origin") !== undefined) return c.body(null, 403, noStore);
+	return withMac(c, async (tx) => {
+		const claim = c.req.header("Doc-Claim-Id");
+		const id = c.req.param("id");
+		const file =
+			isUuid(claim) && isUuid(id)
+				? await readQuestionFile(tx, claim, id, c.env.DEAL_DOCUMENTS)
+				: null;
+		return file
+			? new Response(file.data, {
+					headers: {
+						...noStore,
+						"Content-Type": file.content_type,
+						"Content-Disposition": documentDisposition(file.name),
+						"Content-Length": String(file.data.byteLength),
+						"X-Content-Type-Options": "nosniff",
+					},
+				})
+			: c.body(null, 404, noStore);
+	});
 }
 
 export function claimDocLink(c: Context<WriterEnv & DatabaseEnv>) {

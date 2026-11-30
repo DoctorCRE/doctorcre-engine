@@ -57,6 +57,7 @@ const docTools = [
 	"read",
 	"mail_priorities",
 	"read_document_text",
+	"read_attachment",
 	"read_mail",
 	"read_playbook",
 	"read_guidance",

@@ -40,6 +40,7 @@ create table if not exists doc_standing_occurrence (
 	queued_at timestamptz not null,
 	finished_at timestamptz,
 	result_conversation_id uuid,
+	turn_id uuid unique,
 	unique (job_id, scheduled_for),
 	unique (job_id, manual_key),
 	constraint doc_standing_occurrence_origin check (
@@ -50,6 +51,7 @@ create table if not exists doc_standing_occurrence (
 		result_conversation_id is null or
 		(finished_at is not null and (conversation_id is null or result_conversation_id = conversation_id))
 	),
+	foreign key (turn_id, owner_user_id) references doc_turn (id, owner_user_id) on delete cascade,
 	foreign key (job_id, owner_user_id) references doc_standing_job (id, owner_user_id) on delete cascade,
 	foreign key (conversation_id, owner_user_id) references doc_conversation (id, owner_user_id),
 	foreign key (result_conversation_id, owner_user_id) references doc_conversation (id, owner_user_id)
@@ -71,8 +73,25 @@ create policy doc_standing_occurrence_owner on doc_standing_occurrence to engine
 );
 revoke all on doc_standing_job, doc_standing_occurrence from public, engine_reader;
 grant select, insert on doc_standing_job, doc_standing_occurrence to engine;
+grant delete on doc_standing_job to engine;
 grant update (instruction, schedule_kind, start_on, weekday_mask, local_time, schedule_from, conversation_id, paused, version)
 	on doc_standing_job to engine;
-grant update (finished_at, result_conversation_id) on doc_standing_occurrence to engine;
+grant update (finished_at, result_conversation_id, turn_id) on doc_standing_occurrence to engine;
+
+create or replace function settle_doc_standing_turn() returns trigger
+language plpgsql set search_path = pg_catalog, next, pg_temp as $$
+begin
+	update doc_standing_occurrence
+	set finished_at = clock_timestamp(),
+		result_conversation_id = case when new.state = 'answered' then new.conversation_id end
+	where turn_id = new.id and owner_user_id = new.owner_user_id and finished_at is null;
+	return null;
+end $$;
+revoke all on function settle_doc_standing_turn() from public;
+drop trigger if exists settle_doc_standing_turn on doc_turn;
+create trigger settle_doc_standing_turn after update of state on doc_turn
+	for each row when (old.state is distinct from new.state and new.state in ('answered', 'failed', 'cancelled')
+		and new.context @> '{"standing_job":true}'::jsonb)
+	execute function settle_doc_standing_turn();
 
 commit;

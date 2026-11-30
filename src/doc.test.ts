@@ -5,6 +5,7 @@ import { mkdtempDisposable } from "node:fs/promises";
 import { registerHooks } from "node:module";
 import { join } from "node:path";
 import { after, afterEach, before, test } from "node:test";
+import { URL } from "node:url";
 import { Hono } from "hono";
 import { type CompiledQuery, PostgresDriver, sql } from "kysely";
 import pg from "pg";
@@ -29,7 +30,7 @@ import {
 	progressDocLink,
 } from "./doc-link-routes.ts";
 import { docMcp } from "./doc-mcp.ts";
-import { finishDocJudgment, finishDocTurn } from "./doc-queue.ts";
+import { claimDocWork, finishDocJudgment, finishDocTurn } from "./doc-queue.ts";
 import { findDocRecords } from "./doc-reads.ts";
 import { homeInbox } from "./home-inbox.ts";
 import { readNextLeadDetail } from "./leads/detail.ts";
@@ -81,7 +82,7 @@ afterEach(() =>
 		delete from reply_draft_release where doc_email_draft_id is not null; delete from doc_email_draft;
 		delete from reply_draft where confirmed_doc_turn_id is not null or proposed_by_job in ('mail_capture', 'follow_up_draft');
 		set constraints doc_conversation_forked_from_turn deferred;
-		delete from doc_skill_session; delete from doc_turn; delete from doc_conversation; truncate doc_link, doc_link_provider;
+		delete from doc_standing_job; delete from doc_skill_session; delete from doc_turn; delete from doc_conversation; truncate doc_link, doc_link_provider;
 		delete from doc_judgment_job;
 		commit;`),
 );
@@ -242,8 +243,8 @@ function docClientRequest(
 		.use("/deals/*", userStamp)
 		.route("/", dealParticipants)
 		.route("/", openClientWebsite);
-	return (path: string, body?: object) =>
-		app.request(path, body && { method: "POST", body: JSON.stringify(body) }, {
+	return (path: string, body?: object, method = "POST") =>
+		app.request(path, body && { method, body: JSON.stringify(body) }, {
 			DATABASE_WRITER: { connectionString: writer },
 			DATABASE: { connectionString },
 			HOME_INBOX_READ_SCHEMA: "next",
@@ -296,6 +297,7 @@ const poll = async (
 	work?: "judgment" | "lead_children",
 	backend?: "claude" | "codex",
 	promptBoundary: boolean | "1" = true,
+	questionFiles = true,
 ) =>
 	mac.request(
 		"/claim",
@@ -307,7 +309,9 @@ const poll = async (
 					"Doc-Link-Prompt-Boundary": promptBoundary === "1" ? "1" : "3",
 				}),
 				...(readiness === null ? {} : { "Doc-Link-Readiness": readiness }),
-				...(work && { "Doc-Link-Work": work }),
+				"Doc-Link-Work": [work, questionFiles ? "question_files" : null]
+					.filter(Boolean)
+					.join(", "),
 				...(backend && { "Doc-Link-Backend": backend }),
 			},
 		},
@@ -2061,6 +2065,7 @@ test("the claim-state migration preserves old turns and enforces one queued or w
 		drop table doc_email_draft cascade;
 		drop table doc_knowledge_revision, doc_skill_session, doc_chat_share;
 		alter table home_update drop constraint home_update_doc_child, drop constraint home_update_doc_turn;
+		drop table doc_standing_occurrence, doc_standing_job, doc_turn_attachment;
 		drop table doc_child_job, doc_turn, doc_conversation`);
 	await old.db.query(await readSchema("add-doc-conversations.sql"));
 	const partner = randomUUID();
@@ -8904,4 +8909,419 @@ test("the Worker scheduled entry dispatches prepaid follow-ups independently of 
 	assert.equal(mentions.mock.callCount(), 2);
 	assert.equal(noRetry.mock.callCount(), 2);
 	assert.equal((await db.query("select from reply_draft_release")).rowCount, 0);
+});
+
+test("question attachments reach only the live answering Mac through HTTP and MCP", async () => {
+	const binding = { connectionString };
+	const files = new Map<string, Uint8Array>();
+	const reads: string[] = [];
+	const env = {
+		DATABASE: binding,
+		DATABASE_WRITER: binding,
+		DEAL_DOCUMENTS: {
+			put: async (key: string, bytes: Uint8Array) => {
+				files.set(key, bytes);
+				return {};
+			},
+			get: async (key: string) => {
+				reads.push(key);
+				const bytes = files.get(key);
+				return bytes ? { body: new Response(Buffer.from(bytes)).body } : null;
+			},
+		},
+	};
+	const api = docRoutes();
+	const app = new Hono<typeof api extends Hono<infer Env> ? Env : never>();
+	app.use("*", async (c, next) => {
+		c.set("partner", { slug: "joe", display: "Example Partner" });
+		await next();
+	});
+	app.route("/", api);
+	const pdf = readFileSync(
+		new URL("./fixtures/doc-question.pdf", import.meta.url),
+	);
+	const photo = readFileSync(
+		new URL("./fixtures/doc-question.png", import.meta.url),
+	);
+	const key = randomUUID();
+	const form = (type = "application/pdf", bytes = pdf) => {
+		const body = new FormData();
+		body.set("ask", JSON.stringify({ ...question, idempotency_key: key }));
+		body.append("files", new Blob([bytes], { type }), "question.pdf");
+		body.append(
+			"files",
+			new Blob([photo], { type: "image/png" }),
+			"question.png",
+		);
+		return body;
+	};
+	const upload = (body: FormData) =>
+		app.request("/turns", { method: "POST", body }, env);
+	const sent = await upload(form());
+	assert.equal(sent.status, 202, await sent.clone().text());
+	const { turn, conversation_id } = await sent.json<{
+		turn: Turn;
+		conversation_id: string;
+	}>();
+	assert.equal(files.size, 2);
+	assert.equal((await upload(form())).status, 202);
+	assert.equal(files.size, 2);
+	const changed = form(
+		"application/pdf",
+		Buffer.concat([pdf, Buffer.from(" changed")]),
+	);
+	assert.equal((await upload(changed)).status, 409);
+	assert.equal((await upload(form("application/pdf", photo))).status, 422);
+	assert.equal((await upload(form("text/plain"))).status, 422);
+	assert.equal(
+		(await upload(form("application/pdf", Buffer.alloc(6 * 1024 * 1024))))
+			.status,
+		413,
+	);
+	assert.deepEqual((await db.query("select id from document")).rows, []);
+
+	await docLinkOwnerTransaction(connectionString, owner, async (tx) => {
+		assert.equal(await claimDocWork(tx, owner, "backup"), null);
+	});
+	const credential = await issue(owner);
+	const foreign = await issue(other);
+	assert.equal(
+		(await poll(credential, "ready", undefined, undefined, true, false)).status,
+		204,
+	);
+	const claimed = await claim(credential);
+	assert.equal(claimed.turn.id, turn.id);
+	const attachments = z
+		.array(
+			z.object({
+				id: z.uuid(),
+				name: z.string(),
+				content_type: z.string(),
+				bytes: z.number(),
+			}),
+		)
+		.length(2)
+		.parse(Reflect.get(claimed.turn, "attachments"));
+	const file = attachments.find(
+		(entry) => entry.content_type === "application/pdf",
+	);
+	const image = attachments.find((entry) => entry.content_type === "image/png");
+	assert.ok(file && image);
+	assert.equal(file.name, "question.pdf");
+	assert.equal(file.bytes, pdf.length);
+	const root = "/api/engine/doc";
+	const headers = (token = credential, id = claimed.claim_id) => ({
+		Authorization: `Bearer ${token}`,
+		"Doc-Claim-Id": id,
+	});
+	const fetchBytes = (id: string, proof: Record<string, string>) =>
+		worker.request(`${root}/link/attachments/${id}`, { headers: proof }, env);
+	const tool = (id: string, proof = headers()) =>
+		worker.request(
+			`${root}/mcp`,
+			{
+				method: "POST",
+				headers: {
+					...proof,
+					"Content-Type": "application/json",
+					Accept: "application/json, text/event-stream",
+				},
+				body: JSON.stringify({
+					jsonrpc: "2.0",
+					id: 1,
+					method: "tools/call",
+					params: { name: "read_attachment", arguments: { attachment_id: id } },
+				}),
+			},
+			env,
+		);
+
+	assert.equal((await fetchBytes(file.id, {})).status, 401);
+	assert.equal((await fetchBytes(file.id, headers())).status, 404);
+	assert.equal(
+		(
+			await complete(credential, {
+				kind: "started",
+				claim_id: claimed.claim_id,
+			})
+		).status,
+		204,
+	);
+	assert.equal((await fetchBytes(file.id, headers(foreign))).status, 404);
+	assert.equal(
+		(await fetchBytes(file.id, headers(credential, randomUUID()))).status,
+		404,
+	);
+	assert.equal((await tool(file.id, headers(foreign))).status, 404);
+	assert.deepEqual(reads, []);
+	const bytes = await fetchBytes(file.id, headers());
+	assert.equal(bytes.status, 200);
+	assert.equal(bytes.headers.get("Cache-Control"), "no-store");
+	assert.deepEqual(Buffer.from(await bytes.arrayBuffer()), pdf);
+	const pdfTool = await tool(file.id);
+	assert.equal(pdfTool.status, 200);
+	assert.partialDeepStrictEqual(await pdfTool.json<object>(), {
+		result: {
+			content: [
+				{
+					type: "resource",
+					resource: {
+						mimeType: "application/pdf",
+						blob: pdf.toString("base64"),
+					},
+				},
+			],
+		},
+	});
+	assert.partialDeepStrictEqual(await (await tool(image.id)).json<object>(), {
+		result: {
+			content: [
+				{
+					type: "image",
+					mimeType: "image/png",
+					data: photo.toString("base64"),
+				},
+			],
+		},
+	});
+	await db.query(
+		"update doc_turn_attachment set expires_at = '-infinity' where id = $1",
+		[image.id],
+	);
+	assert.equal((await fetchBytes(image.id, headers())).status, 404);
+	assert.equal(
+		(
+			await complete(credential, {
+				kind: "answered",
+				claim_id: claimed.claim_id,
+				answer: refusal,
+			})
+		).status,
+		204,
+	);
+	assert.equal((await fetchBytes(file.id, headers())).status, 404);
+	assert.equal((await tool(file.id)).status, 404);
+
+	await client()("/turns", 202, {
+		...question,
+		idempotency_key: randomUUID(),
+		conversation_id,
+	});
+	const later = await claim(credential);
+	assert.equal(
+		(await complete(credential, { kind: "started", claim_id: later.claim_id }))
+			.status,
+		204,
+	);
+	assert.equal(
+		(await fetchBytes(file.id, headers(credential, later.claim_id))).status,
+		404,
+	);
+	assert.deepEqual(later.history, []);
+	const preview = await client()(
+		`/conversations/${conversation_id}/shares/preview`,
+		200,
+		{ recipient_user_id: other },
+	);
+	assert.equal(preview.withheld_turn_count, 1);
+	assert.deepEqual(preview.turns, []);
+	assert.equal(
+		(await complete(credential, { kind: "failed", claim_id: later.claim_id }))
+			.status,
+		204,
+	);
+
+	for (const end of ["cancel", "expire", "relink"]) {
+		const next = form();
+		next.set(
+			"ask",
+			JSON.stringify({ ...question, idempotency_key: randomUUID() }),
+		);
+		const sent = await upload(next);
+		assert.equal(sent.status, 202);
+		const nextTurn = (await sent.json<{ turn: Turn }>()).turn;
+		const link = await issue(owner);
+		const current = await claim(link);
+		const [file] = z
+			.array(z.object({ id: z.uuid() }))
+			.parse(Reflect.get(current.turn, "attachments"));
+		assert.ok(file);
+		assert.equal(
+			(await complete(link, { kind: "started", claim_id: current.claim_id }))
+				.status,
+			204,
+		);
+		assert.equal(
+			(await fetchBytes(file.id, headers(link, current.claim_id))).status,
+			200,
+		);
+
+		let token = link;
+		if (end === "cancel") {
+			await client()(`/turns/${nextTurn.id}/cancel`, 200, {});
+		} else if (end === "relink") {
+			token = await issue(owner);
+		} else {
+			await expire(nextTurn.id);
+		}
+		const count: number = reads.length;
+		assert.equal(
+			(await fetchBytes(file.id, headers(token, current.claim_id))).status,
+			404,
+		);
+		assert.equal(reads.length, count);
+		if (end === "cancel") {
+			assert.equal(
+				(await tool(file.id, headers(link, current.claim_id))).status,
+				404,
+			);
+			assert.equal(
+				(
+					await complete(link, {
+						kind: "cancelled",
+						claim_id: current.claim_id,
+					})
+				).status,
+				204,
+			);
+		}
+	}
+});
+
+test("standing jobs queue once from the Worker schedule and Run now and settle in the chosen chat", async (t) => {
+	const hooks = registerHooks({
+		resolve(specifier, context, nextResolve) {
+			return specifier === "cloudflare:workers"
+				? {
+						url: "data:text/javascript,export class WorkerEntrypoint {}",
+						shortCircuit: true,
+					}
+				: nextResolve(specifier, context);
+		},
+	});
+	t.after(() => hooks.deregister());
+	const { default: entry } = await import("./worker-entry.ts");
+	const existing = await client()("/turns", 202, {
+		...question,
+		idempotency_key: randomUUID(),
+	});
+	const credential = await issue(owner);
+	const first = await claim(credential);
+	assert.equal(
+		(
+			await complete(credential, {
+				kind: "answered",
+				claim_id: first.claim_id,
+				answer: refusal,
+			})
+		).status,
+		204,
+	);
+
+	const path = "/standing-jobs";
+	const jobs = docClientRequest();
+	const otherJobs = docClientRequest("dell");
+	const input = {
+		instruction: "Review the fictional agenda",
+		schedule: { kind: "once", start_on: "2090-03-02", start_time: "08:30" },
+		destination: {
+			kind: "existing_chat",
+			conversation_id: existing.conversation_id,
+		},
+		paused: false,
+	};
+	const saved = await jobs(path, input);
+	assert.equal(saved.status, 201, await saved.clone().text());
+	const { job } = await saved.json<{ job: { id: string; version: number } }>();
+	const jobPath = `${path}/${job.id}`;
+	assert.deepEqual(await (await otherJobs(path)).json(), { jobs: [] });
+	assert.equal(
+		(await otherJobs(jobPath, { ...input, version: 1 })).status,
+		404,
+	);
+	assert.equal(
+		(await otherJobs(`${jobPath}/run-now`, { idempotency_key: randomUUID() }))
+			.status,
+		404,
+	);
+	const tick = () =>
+		entry.scheduled(
+			{
+				scheduledTime: Date.parse("2090-03-02T14:30:00Z"),
+				cron: "* * * * *",
+				noRetry() {},
+			},
+			{ DATABASE_WRITER: { connectionString } },
+		);
+	await Promise.all([tick(), tick()]);
+	const scheduled = await claim(credential);
+	assert.equal(scheduled.conversation_id, existing.conversation_id);
+	assert.equal(scheduled.turn.question, input.instruction);
+	assert.equal(
+		(await jobs(`${jobPath}/run-now`, { idempotency_key: randomUUID() }))
+			.status,
+		409,
+	);
+	assert.equal(
+		(
+			await complete(credential, {
+				kind: "answered",
+				claim_id: scheduled.claim_id,
+				answer: refusal,
+			})
+		).status,
+		204,
+	);
+	assert.partialDeepStrictEqual(await (await jobs(path)).json<object>(), {
+		jobs: [
+			{
+				id: job.id,
+				last_run: {
+					state: "completed",
+					result_conversation_id: existing.conversation_id,
+					skipped: 0,
+				},
+			},
+		],
+	});
+	await tick();
+	assert.equal((await poll(credential)).status, 204);
+
+	const edited = {
+		...input,
+		paused: true,
+		destination: { kind: "new_chat" },
+		version: job.version,
+	};
+	assert.equal((await jobs(jobPath, edited)).status, 200);
+	assert.equal((await jobs(jobPath, edited)).status, 409);
+	const runPath = `${jobPath}/run-now`;
+	const run = { idempotency_key: randomUUID() };
+	const queued = await jobs(runPath, run);
+	assert.equal(queued.status, 202);
+	const manual = await claim(credential);
+	assert.notEqual(manual.conversation_id, existing.conversation_id);
+	assert.equal(
+		(await complete(credential, { kind: "failed", claim_id: manual.claim_id }))
+			.status,
+		204,
+	);
+	const replay = await jobs(runPath, run);
+	assert.equal(replay.status, 200);
+	const { occurrence } = await queued.json<{ occurrence: { id: string } }>();
+	assert.partialDeepStrictEqual(await replay.json<object>(), {
+		occurrence: {
+			id: occurrence.id,
+			state: "failed",
+			result_conversation_id: null,
+		},
+	});
+	assert.equal((await poll(credential)).status, 204);
+	const remove = (user: string, version: number) =>
+		docClientRequest(user)(jobPath, { version }, "DELETE");
+	assert.equal((await remove("dell", job.version + 1)).status, 404);
+	assert.equal((await remove("joe", job.version)).status, 409);
+	assert.equal((await remove("joe", job.version + 1)).status, 204);
+	assert.deepEqual(await (await jobs(path)).json(), { jobs: [] });
+	await client()(`/conversations/${manual.conversation_id}`, 200);
 });

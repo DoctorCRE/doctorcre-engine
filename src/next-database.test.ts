@@ -2715,6 +2715,8 @@ const CHANGEABLE: Record<string, string[]> = {
 	role: ["label"],
 	do_not_contact: ["until_date"],
 	doc_chat_share: ["revoked_at"],
+	doc_action_policy: ["locked_choice"],
+	doc_action_preference: ["choice"],
 	doc_child_job: [
 		"claim_id",
 		"claim_until",
@@ -2760,6 +2762,18 @@ const CHANGEABLE: Record<string, string[]> = {
 		"second_provider",
 		"updated_at",
 	],
+	doc_standing_job: [
+		"conversation_id",
+		"instruction",
+		"local_time",
+		"paused",
+		"schedule_from",
+		"schedule_kind",
+		"start_on",
+		"version",
+		"weekday_mask",
+	],
+	doc_standing_occurrence: ["finished_at", "result_conversation_id", "turn_id"],
 	doc_turn: [
 		"answer",
 		"answered_by",
@@ -2885,6 +2899,8 @@ const STAMP_COLUMNS = [
 	"changed_for_user_id",
 ];
 const DEFAULTED: Record<string, string[]> = {
+	doc_action_preference: ["is_account_partner"],
+	doc_turn_attachment: ["claim_id", "link_hash"],
 	doc_email_draft: ["approval_id", "version"],
 	doc_chat_share: ["created_at", "is_account_partner", "revoked_at"],
 	lead_document: ["previous_version"],
@@ -3025,6 +3041,8 @@ const DEFAULTED: Record<string, string[]> = {
 	],
 };
 const REMOVABLE = [
+	"doc_action_preference",
+	"doc_standing_job",
 	"tour_stop",
 	"doc_link",
 	"doc_link_provider",
@@ -4675,6 +4693,7 @@ test("the engine adds, changes and removes only what its grants name, and emptie
 				"deal_todo_progress",
 				"deal_town_history",
 				"deal_town_history_agent",
+				"doc_action_policy",
 				"doc_judgment_destination",
 				"follow_up_dispatch",
 				"email_summary",

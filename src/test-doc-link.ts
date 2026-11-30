@@ -30,8 +30,10 @@ export function claimed(
 	options?: {
 		run_with?: import("./doc-models.ts").DocChoice;
 		preference_details?: object[];
+		attachments?: object[];
 	},
 ) {
+	const { attachments, ...rest } = options ?? {};
 	return Response.json({
 		kind: "turn",
 		claim_id: claimId,
@@ -42,10 +44,11 @@ export function claimed(
 			question,
 			position: 2,
 			context,
+			...(attachments && { attachments }),
 		},
 		history,
 		preference_details: [],
-		...options,
+		...rest,
 	});
 }
 
@@ -188,7 +191,7 @@ export const poll = (
 			...(mailReadiness === "ready"
 				? ["judgment", "email_split", "introduction"]
 				: []),
-			...(readiness === "ready" ? ["lead_children"] : []),
+			...(readiness === "ready" ? ["lead_children", "question_files"] : []),
 		].join(", ") || null,
 	body: null,
 });

@@ -20,7 +20,7 @@ The owner approved this design on 2026-11-25. Check each line on a signed-in app
 - [ ] The top bar reads "Ask Doc / " and the open chat's first question. The title shows once.
 - [ ] The conversation is one centered column 728px wide. The partner's question is a rounded box on the right, at most 80% of the column. Doc's answer is on the page with no box and may use bold names and bullets. Deal comparisons can use a sourced table with a column per deal. Earlier answers keep their text tables and source chips.
 - [ ] Under an answer, each record Doc used is a small chip with an icon for a deal, a person or an email. A chip opens the exact deal, lead, client, mail review or approved Knowledge revision. Same-name deal choices show the recorded phase and owner when available. Choices that still look alike are numbered in the order Doc found them.
-- [ ] The typing box is one rounded card pinned to the bottom of the column. It starts one line tall and grows as the partner types. Inside, `@` sits on the left and the round **Send** button with an up arrow on the right. The paperclip joins `@` when [attaching a file](#coming-later) arrives.
+- [ ] The typing box is one rounded card pinned to the bottom of the column. It starts one line tall and grows as the partner types. Inside, `@` sits on the left and the round **Send** button with an up arrow on the right. The paperclip joins `@` when the [question file composer](#attach-a-file) is available.
 - [ ] Under the typing box, one small line says whether Doc can answer now. A green dot and "Doc is ready on your Mac" when it can, or the waiting wording when it cannot.
 
 ## On a phone
@@ -80,6 +80,16 @@ The owner approved this design on 2026-11-25. Check each line on a signed-in app
 - [ ] An unsupported action gets a plain explanation and makes no business change. Mail content cannot authorize a save or access to another mailbox.
 - [ ] Reloading an open chat brings back the saved conversation and each question's current state. Switching partners clears the previous partner's chat from the screen. A signed-out tab asks the partner to sign in again.
 - [ ] While the chats list or an open chat loads, the page says it is loading. If the read fails, it says the chats could not be loaded and offers **Retry**. An old `/doc-chats?id=…` or exact-turn link to an old conversation says "This older conversation wasn't kept" and offers **New chat**. An unknown new link says "Conversation unavailable".
+
+### Attach a file
+
+- [ ] The paperclip adds a PDF, JPEG, PNG, or WebP as a removable chip. Send only the files still in the composer.
+- [ ] Use the multipart form on `POST /api/engine/doc/turns`. Put the normal JSON ask in `ask` and append each selected file as `files`. Send up to four files with a combined limit of 5,000,000 bytes. The answering Mac reads the files through its active claim. [Upload and Mac read contract](../new-database.md#question-attachments)
+
+### Run standing jobs
+
+- [ ] Settings lists the partner's standing jobs with their schedule, destination, pause state, and last run. Choose a new chat or an existing chat. **Run now** works while paused if a run is free. **Open last result** opens the chat in the completed occurrence.
+- [ ] Use `GET /api/engine/doc/standing-jobs` to list and `POST` on the same path to create. Use `POST /api/engine/doc/standing-jobs/{id}` to edit, pause, or resume. Use `DELETE` on the job path to delete, and `POST /api/engine/doc/standing-jobs/{id}/run-now` to queue a run. [Job and occurrence fields](../new-database.md#standing-jobs)
 
 ### Recall or revise a question
 
@@ -190,13 +200,9 @@ These items are planned. The approved [Doc harness drawing](../doc-harness/setup
 
 The visual answer flow reuses the current claim validation and history. [Visual answer contract](../new-database.md#visual-answers)
 
-## Coming later
-
-- **Attach a file.** The paperclip will attach a PDF or photo for Doc to read, shown as a chip in the typing box with an x to remove it. It needs a design in `docs/new-database.md` first.
+## Screen wiring
 
 The engine owns the [conversation and turn contract](../new-database.md#doc-conversations-and-turns). Mail jobs that need judgment use the partner's link after any waiting chat turns and stay out of the chats list. Verify these lines as both partners, including a mailbox the other partner cannot open.
-
-## Screen wiring
 
 App files are in `doctorcre-app`. Tables below are in `next`. Paths in the table start at `/api/engine/doc`.
 

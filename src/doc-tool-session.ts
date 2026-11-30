@@ -16,7 +16,11 @@ export async function withDocTools<T>(
 	owner: string,
 	claim: string,
 	readConnection: string,
-	run: (server: McpServer, timeout: number) => Promise<T>,
+	run: (
+		server: McpServer,
+		timeout: number,
+		hasQuestionFiles: boolean,
+	) => Promise<T>,
 	skillBindings?: DocSkillBindings,
 ) {
 	const {
@@ -26,15 +30,16 @@ export async function withDocTools<T>(
 		state: DocClaimState;
 		partner: string;
 		timeout: number;
+		has_question_files: boolean;
 		context: Json;
 	}>`
 	with locked as (
-		select t.id, claim_state, claim_until, t.context, u.slug
+		select t.id, claim_state, claim_until, t.context, t.has_question_files, u.slug
 		from doc_turn t join app_user u on u.id = t.owner_user_id
 		where t.owner_user_id = ${owner} and t.claim_id = ${claim} and t.state = 'working'
 		for update of t
 	)
-	select id, claim_state as state, slug as partner, context,
+	select id, claim_state as state, slug as partner, context, has_question_files,
 		least(45000, ceil(extract(epoch from claim_until - clock_timestamp()) * 1000) - 15000)::int as timeout
 	from locked where ${available} and not (claim_state @> '{"cancel_requested":true}'::jsonb)
 `.execute(tx);
@@ -87,7 +92,7 @@ export async function withDocTools<T>(
 		readConnection,
 	});
 	try {
-		const result = await run(server, turn.timeout);
+		const result = await run(server, turn.timeout, turn.has_question_files);
 		if (
 			turn.state.reads !== reads ||
 			turn.state.comparison !== comparison ||

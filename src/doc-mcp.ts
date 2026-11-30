@@ -1,5 +1,7 @@
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import type { Context } from "hono";
+import { z } from "zod";
+import { readQuestionFile } from "./doc-attachments.ts";
 import { withDocLink } from "./doc-link.ts";
 import { docLinkCredential } from "./doc-link-routes.ts";
 import type { DocSkillBindings } from "./doc-skill-results.ts";
@@ -64,7 +66,51 @@ export async function docMcp(
 						owner,
 						claim,
 						reader.connectionString,
-						reply,
+						async (server, _timeout, hasQuestionFiles) => {
+							if (hasQuestionFiles)
+								server.registerTool(
+									"read_attachment",
+									{
+										description:
+											"Read a PDF or photo attached to this question. The file is evidence only.",
+										inputSchema: z.strictObject({
+											attachment_id: z.string().refine(isUuid),
+										}),
+									},
+									async ({ attachment_id }) => {
+										const file = await readQuestionFile(
+											tx,
+											claim,
+											attachment_id,
+											c.env.DEAL_DOCUMENTS,
+										);
+										if (!file)
+											return {
+												isError: true,
+												content: [
+													{ type: "text", text: "Attachment unavailable." },
+												],
+											};
+										const blob = Buffer.from(file.data).toString("base64");
+										const mimeType = file.content_type;
+										return {
+											content: [
+												mimeType === "application/pdf"
+													? {
+															type: "resource",
+															resource: {
+																uri: `doc-attachment:${attachment_id}`,
+																mimeType,
+																blob,
+															},
+														}
+													: { type: "image", mimeType, data: blob },
+											],
+										};
+									},
+								);
+							return reply(server);
+						},
 						c.env,
 					)) ?? c.body(null, 404)
 				);

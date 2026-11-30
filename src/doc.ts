@@ -1,4 +1,5 @@
 import { type Context, Hono } from "hono";
+import { bodyLimit } from "hono/body-limit";
 import {
 	type RawBuilder,
 	type Selectable,
@@ -19,6 +20,11 @@ import {
 	readDocGrants,
 	revokeDocGrant,
 } from "./doc-approval.ts";
+import {
+	parseQuestionFiles,
+	questionUploadLimit,
+	storeQuestionFiles,
+} from "./doc-attachments.ts";
 import {
 	addChildJobs,
 	changeChildJob,
@@ -43,6 +49,7 @@ import {
 import {
 	type DocLinkBackend,
 	type DocReadinessCode,
+	docLinkOwnerTransaction,
 	docLinkPresence,
 	docLinkState,
 } from "./doc-link.ts";
@@ -70,6 +77,12 @@ import {
 	type DocSkillBindings,
 	openDocSkillArtifact,
 } from "./doc-skill-results.ts";
+import {
+	listStandingJobs,
+	readStandingJob,
+	reserveStandingJob,
+	saveStandingJob,
+} from "./doc-standing-jobs.ts";
 import { failureKind } from "./failure.ts";
 import { nextTransaction } from "./next-connection.ts";
 import type { DB } from "./next-database.d.ts";
@@ -194,6 +207,7 @@ const skillTitles = {
 } satisfies Record<DocSkillContext["skill"], string>;
 
 type Ask = {
+	files?: Awaited<ReturnType<typeof parseQuestionFiles>>;
 	key: string;
 	edit?: HistoricalEdit;
 	args: {
@@ -225,7 +239,25 @@ async function parseAsk(
 	c: Context<DocEnv>,
 	edit?: { conversation: string; turn: string },
 ): Promise<Ask> {
-	const body: unknown = await c.req.json().catch(() => null);
+	const form =
+		!edit &&
+		/^multipart\/form-data(?:;|$)/i.test(c.req.header("Content-Type") ?? "")
+			? await c.req.formData().catch(() => reject(400, "invalid_json"))
+			: undefined;
+	const rawAsk = form?.get("ask");
+	if (
+		form &&
+		(typeof rawAsk !== "string" ||
+			form.getAll("ask").length !== 1 ||
+			[...form.keys()].some((key) => key !== "ask" && key !== "files"))
+	)
+		return reject(400, "invalid_json");
+	let body: unknown;
+	try {
+		body = typeof rawAsk === "string" ? JSON.parse(rawAsk) : await c.req.json();
+	} catch {
+		return reject(400, "invalid_json");
+	}
 	if (!isArguments(body)) return reject(400, "invalid_json");
 	const extra = unregisteredFields(Object.keys(body), [
 		"idempotency_key",
@@ -256,7 +288,13 @@ async function parseAsk(
 			conversation_id: conversation_id.toLowerCase(),
 		}),
 	};
-	const request = { key, args, ...(historical && { edit: historical }) };
+	const files = form && (await parseQuestionFiles(form));
+	const request = {
+		key,
+		args,
+		...(files && { files }),
+		...(historical && { edit: historical }),
+	};
 	if (context === undefined) return request;
 	const parsed = askContext.safeParse(context);
 	if (!parsed.success) return reject(400, "invalid_field_value", ["context"]);
@@ -470,7 +508,7 @@ export async function recentDocTurns(
 ) {
 	const { rows } = await sql<PriorTurn>`${branchHistory(conversation)}
 		select question, answer - 'answered_model' as answer ${turnsOnBranch}
-		and position < ${position} and state = 'answered' order by position desc limit 12`.execute(
+		and position < ${position} and state = 'answered' and not has_question_files order by position desc limit 12`.execute(
 		tx,
 	);
 	return rows.reverse().map(({ question, answer }) => ({
@@ -640,8 +678,16 @@ async function forkChat(
 
 async function reserve(
 	tx: DocTransaction,
-	{ key, args, edit }: Ask,
-	{ skillLaunch = false } = {},
+	{ key, args, edit, files }: Ask,
+	{
+		skillLaunch = false,
+		bucket,
+		standing = false,
+	}: {
+		skillLaunch?: boolean;
+		bucket?: DocSkillBindings["DEAL_DOCUMENTS"];
+		standing?: boolean;
+	} = {},
 ) {
 	await lockDocQueue(tx, ACTING_USER);
 	const request_hash = sortedHash(
@@ -649,7 +695,9 @@ async function reserve(
 			? { context: args.context, conversation_id: args.conversation_id }
 			: edit
 				? { ...args, edit_from: edit.turn_id }
-				: args,
+				: files
+					? { ...args, files: files.map(({ metadata }) => metadata) }
+					: args,
 	);
 	await sql`select pg_advisory_xact_lock(hashtextextended(
 		'doc:' || ${ACTING_USER}::text || ':' || ${key}, 0))`.execute(tx);
@@ -689,7 +737,7 @@ async function reserve(
 		} = await sql<Turn>`select ${turnFields} ${turnInChat(conversation_id)}
 			and t.id = ${prior.id}`.execute(tx);
 		if (!turn) return reject(404, "not_found");
-		if (turn.state !== "failed" || skillLaunch)
+		if (turn.state !== "failed" || skillLaunch || files)
 			return { conversation_id, turn };
 		if (latest?.id !== turn.id) reject(409, "turn_superseded");
 		const bound = draftContext.safeParse(turn.context).data;
@@ -722,7 +770,7 @@ async function reserve(
 			and not t.cancelled_while_waiting and not coalesce(t.context ? 'second_opinion_of', false)
 			order by t.position desc limit 1`.execute(tx)
 		: { rows: [latest] };
-	const previousTurn = fork?.anchor ?? previousAsk;
+	const previousTurn = standing ? undefined : (fork?.anchor ?? previousAsk);
 	const previous = draftContext.safeParse(previousTurn?.context).data;
 	const previousRevision = docEmailContext.safeParse(
 		previousTurn?.context,
@@ -757,7 +805,9 @@ async function reserve(
 		id: skill.id,
 		skill: skill.skill,
 	};
-	let context = args.context ?? inheritedSkill ?? null;
+	let context = standing
+		? { standing_job: true }
+		: (args.context ?? inheritedSkill ?? null);
 	const ref = requested ?? (planRevision ? undefined : previous);
 	if (ref) {
 		if (
@@ -797,7 +847,9 @@ async function reserve(
 			}
 		: context;
 	const answer =
-		active || revision ? null : await proposeDocPreference(tx, args.question);
+		active || revision || files || standing
+			? null
+			: await proposeDocPreference(tx, args.question);
 	const state = active ? "waiting" : answer ? "answered" : "queued";
 	const position =
 		fork?.anchor.position ??
@@ -808,13 +860,17 @@ async function reserve(
 	const {
 		rows: [turn],
 	} = await sql<Turn>`insert into doc_turn as t
-		(conversation_id, owner_user_id, position, idempotency_key, request_hash, question, context, state, answer
+		(conversation_id, owner_user_id, position, idempotency_key, request_hash, question, context, state, answer, has_question_files
 			${answer ? sql`, answered_by` : sql``})
 		values (${conversation_id}, ${ACTING_USER}, ${position}, ${key},
-			${request_hash}, ${args.question}, ${boundContext}, ${state}, ${answer}
+			${request_hash}, ${args.question}, ${boundContext}, ${state}, ${answer}, ${Boolean(files)}
 			${answer ? sql`, null` : sql``})
 		returning ${turnFields}`.execute(tx);
 	if (!turn) throw new Error("Doc reservation returned no turn");
+	if (files) {
+		if (!bucket) return reject(503, "database_unavailable");
+		await storeQuestionFiles(tx, turn.id, files, bucket);
+	}
 	return { conversation_id, turn };
 }
 
@@ -1117,7 +1173,7 @@ async function previewOrCreateShare(
 				Parameters<typeof prepareDocShareTurn>[0]
 			>`${branchHistory(id)}
 			select t.id, to_jsonb(t.created_at) #>> '{}' as created_at, t.question,
-				t.answer, t.context, t.share_sources ${turnsOnBranch}
+				t.answer, t.context, t.share_sources, t.has_question_files ${turnsOnBranch}
 			and t.state = 'answered' order by t.position`.execute(tx);
 			const history = JSON.stringify(rows.map(prepareDocShareTurn));
 			const {
@@ -1258,12 +1314,21 @@ async function changeTurn(
 				const {
 					rows: [current],
 				} = await sql<
-					WaitingAsk & Pick<Turn, "state">
+					WaitingAsk &
+						Pick<Turn, "state"> & {
+							has_question_files: boolean;
+							standing_job: boolean | null;
+						}
 				>`select t.state, t.conversation_id,
-					t.context, t.question, t.request_hash
+					t.context, t.question, t.request_hash, t.has_question_files,
+					t.context @> '{"standing_job":true}'::jsonb as standing_job
 				from doc_turn t where ${target}`.execute(tx);
 				if (!current) return reject(404, "not_found");
-				if (current.state !== "waiting")
+				if (
+					current.state !== "waiting" ||
+					current.has_question_files ||
+					current.standing_job
+				)
 					throw new DocTurnConflict("turn_started");
 				const requestHash = editedQuestionHash(current, question);
 				await sql`update doc_turn as t set question = ${question}, request_hash = ${requestHash}
@@ -1284,6 +1349,105 @@ async function changeTurn(
 	return c.json({ turn });
 }
 
+async function queueStandingJob(
+	tx: DocTransaction,
+	id: string,
+	now: string,
+	manualKey?: string,
+) {
+	await lockDocQueue(tx, ACTING_USER);
+	const reserved = await reserveStandingJob(tx, id, now, manualKey);
+	if (reserved.kind !== "reserved") return reserved;
+	const { occurrence } = reserved;
+	const { turn } = await reserve(
+		tx,
+		{
+			key: occurrence.id,
+			args: {
+				question: occurrence.instruction,
+				...(occurrence.destination.kind === "existing_chat" && {
+					conversation_id: occurrence.destination.conversation_id,
+				}),
+			},
+		},
+		{ standing: true },
+	);
+	await tx
+		.updateTable("doc_standing_occurrence")
+		.set({ turn_id: turn.id })
+		.where("id", "=", occurrence.id)
+		.execute();
+	return reserved;
+}
+
+export async function dispatchStandingJobs(
+	connection: string,
+	scheduledTime: number,
+) {
+	const now = new Date(scheduledTime).toISOString();
+	const owners = await nextTransaction(connection, "job", (tx) =>
+		tx
+			.selectFrom("app_user")
+			.select("id")
+			.where("is_account_partner", "=", true)
+			.execute(),
+	);
+	for (const { id: owner } of owners) {
+		const jobs = await docLinkOwnerTransaction(connection, owner, (tx) =>
+			tx
+				.selectFrom("doc_standing_job")
+				.select("id")
+				.where("paused", "=", false)
+				.orderBy("id")
+				.execute(),
+		);
+		for (const { id } of jobs) {
+			try {
+				await docLinkOwnerTransaction(connection, owner, async (tx) => {
+					await expireDocTurns(tx, owner);
+					await queueStandingJob(tx, id, now);
+				});
+			} catch (error) {
+				if (!(error instanceof DocTurnConflict))
+					console.warn("Doc standing job failed:", failureKind(error));
+			}
+		}
+	}
+}
+
+const jobVersion = z.number().int().min(1).max(2_147_483_647);
+const deleteStandingInput = z.strictObject({ version: jobVersion });
+const runStandingInput = z.strictObject({ idempotency_key: contextId });
+
+async function changeStandingJob(c: Context<DocEnv>, rawId?: string) {
+	const id = rawId === undefined ? undefined : contextId.safeParse(rawId).data;
+	if (rawId !== undefined && id === undefined) return reject(404, "not_found");
+	const body: unknown = await c.req.json().catch(() => null);
+	if (!isArguments(body)) return reject(400, "invalid_json");
+	const { version, ...rest } = body;
+	const revision = jobVersion.safeParse(version).data;
+	if (id && revision === undefined)
+		return reject(422, "invalid_field_value", ["version"]);
+	const result = await transact(c, (tx) =>
+		saveStandingJob(
+			tx,
+			id ? rest : body,
+			new Date().toISOString(),
+			id && revision !== undefined ? { id, version: revision } : undefined,
+		),
+	);
+	switch (result.kind) {
+		case "saved":
+			return c.json({ job: result.job }, id ? 200 : 201);
+		case "invalid":
+			return reject(422, "invalid_field_value");
+		case "not_found":
+			return reject(404, "not_found");
+		case "version_conflict":
+			return reject(409, "version_conflict");
+	}
+}
+
 export function docRoutes() {
 	return new Hono<DocEnv>()
 		.onError((error, c) => {
@@ -1292,6 +1456,50 @@ export function docRoutes() {
 			if (error instanceof SaveRefusal) return refuse(c, error.refusal);
 			console.warn("Doc database operation failed:", failureKind(error));
 			return refuse(c, new Refusal(503, "database_unavailable"));
+		})
+		.get("/standing-jobs", async (c) =>
+			c.json({
+				jobs: await transact(c, (tx) => listStandingJobs(tx), {
+					expire: false,
+				}),
+			}),
+		)
+		.post("/standing-jobs", (c) => changeStandingJob(c))
+		.post("/standing-jobs/:id", (c) => changeStandingJob(c, c.req.param("id")))
+		.delete("/standing-jobs/:id", async (c) => {
+			const id = c.req.param("id");
+			if (!isUuid(id)) return reject(404, "not_found");
+			const { version } = await shareRequest(c, deleteStandingInput);
+			return transact(
+				c,
+				async (tx) => {
+					const deleted = await tx
+						.deleteFrom("doc_standing_job")
+						.where("id", "=", id)
+						.where("version", "=", version)
+						.executeTakeFirst();
+					if (deleted.numDeletedRows) return c.body(null, 204);
+					if (await readStandingJob(tx, id))
+						return reject(409, "version_conflict");
+					return reject(404, "not_found");
+				},
+				{ expire: false },
+			);
+		})
+		.post("/standing-jobs/:id/run-now", async (c) => {
+			const id = c.req.param("id");
+			if (!isUuid(id)) return reject(404, "not_found");
+			const { idempotency_key } = await shareRequest(c, runStandingInput);
+			const result = await transact(c, (tx) =>
+				queueStandingJob(tx, id, new Date().toISOString(), idempotency_key),
+			);
+			if (result.kind === "reserved" || result.kind === "replayed")
+				return c.json(
+					{ occurrence: result.occurrence },
+					result.kind === "reserved" ? 202 : 200,
+				);
+			if (result.kind === "not_found") return reject(404, "not_found");
+			return reject(409, "turn_in_progress");
 		})
 		.get("/records", (c) => {
 			const query = c.req.query("query")?.trim();
@@ -1448,11 +1656,20 @@ export function docRoutes() {
 		.post("/skill-sessions/vendor/:id/vendor_outreach/recipient", (c) =>
 			recheckVendorRecipient(c, c.req.param("id")),
 		)
-		.post("/turns", async (c) => {
-			const request = await parseAsk(c);
-			const result = await transact(c, (tx) => reserve(tx, request));
-			return c.json(result, result.turn.state === "answered" ? 200 : 202);
-		})
+		.post(
+			"/turns",
+			bodyLimit({
+				maxSize: questionUploadLimit,
+				onError: (c) => c.json({ error: "too_large" }, 413),
+			}),
+			async (c) => {
+				const request = await parseAsk(c);
+				const result = await transact(c, (tx) =>
+					reserve(tx, request, { bucket: c.env.DEAL_DOCUMENTS }),
+				);
+				return c.json(result, result.turn.state === "answered" ? 200 : 202);
+			},
+		)
 		.post("/turns/:id/second-opinion", (c) =>
 			requestSecondOpinion(c, c.req.param("id")),
 		)

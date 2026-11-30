@@ -258,6 +258,7 @@ const shareAnswer = z.object({
 });
 
 type ShareTurn = {
+	has_question_files: boolean;
 	id: string;
 	created_at: string;
 	question: string;
@@ -268,6 +269,7 @@ type ShareTurn = {
 
 export function prepareDocShareTurn(turn: ShareTurn) {
 	if (
+		turn.has_question_files ||
 		recordSkillAnswer.safeParse(turn.answer).success ||
 		privateEmailProposal.safeParse(turn.answer).success
 	)
