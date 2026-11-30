@@ -36,6 +36,7 @@ import {
 	macRunner,
 	startDocTurn,
 } from "./doc-queue.ts";
+import { DocVisualRefusal } from "./doc-tools.ts";
 import type { DB } from "./next-database.d.ts";
 import { answerNextSave, type NextSaveEnv, userStamp } from "./next-door.ts";
 import { ACTING_USER } from "./next-save.ts";
@@ -278,8 +279,13 @@ export async function completeDocLink(c: Context<WriterEnv>) {
 							resets_at: typeof resets_at === "string" ? resets_at : null,
 						}
 					: null;
-		const status = result ? await finishDocTurn(tx, owner, result) : 400;
-		return new Response(null, { status, headers: noStore });
+		try {
+			const status = result ? await finishDocTurn(tx, owner, result) : 400;
+			return new Response(null, { status, headers: noStore });
+		} catch (error) {
+			if (!(error instanceof DocVisualRefusal)) throw error;
+			return Response.json(error.body, { status: 422, headers: noStore });
+		}
 	});
 }
 

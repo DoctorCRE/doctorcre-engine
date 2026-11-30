@@ -6,6 +6,7 @@ import { docLinkOwnerTransaction } from "./doc-link.ts";
 import { docPrompt } from "./doc-prompt.ts";
 import { claimDocWork, finishDocTurn, saveDocJudgment } from "./doc-queue.ts";
 import { withDocTools } from "./doc-tool-session.ts";
+import { DocVisualRefusal } from "./doc-tools.ts";
 import { failureKind } from "./failure.ts";
 import { nextTransaction } from "./next-connection.ts";
 import type { WriterEnv } from "./save.ts";
@@ -75,24 +76,29 @@ async function answerTurn(
 			}),
 		);
 	const start = performance.now();
-	const session = await toolSession(async (client, timeout) => ({
-		tools: (await client.listTools()).tools,
-		timeout,
-	}));
-	const result =
-		session &&
-		(await askDocBackup({
+	const ask = async (correction?: { fields: string[]; answer: unknown }) => {
+		const requestStart = performance.now();
+		const session = await toolSession(async (client, timeout) => ({
+			tools: (await client.listTools()).tools,
+			timeout,
+		}));
+		if (!session) return;
+		const now = performance.now();
+		return askDocBackup({
 			apiKey,
 			model,
 			system: backupPrompt,
 			messages: [
 				{
 					role: "user",
-					content: JSON.stringify({ turn, history, preferences }),
+					content: JSON.stringify({ turn, history, preferences, correction }),
 				},
 			],
 			tools: session.tools,
-			timeoutMs: session.timeout - (performance.now() - start),
+			timeoutMs: Math.min(
+				session.timeout - (now - requestStart),
+				45_000 - (now - start),
+			),
 			async runTool({ name, arguments: args }, signal) {
 				signal.throwIfAborted();
 				const reply = await toolSession((client) =>
@@ -101,28 +107,47 @@ async function answerTurn(
 				if (!reply) throw new Error("Doc claim expired");
 				return CallToolResultSchema.parse(reply);
 			},
-		}));
-	const creditsExhausted = result?.kind === "credits_exhausted";
-	await backupOwnerTransaction(writer, owner, async (tx) => {
-		if (result?.kind === "answer") {
-			const status = await finishDocTurn(tx, owner, {
-				claim_id,
-				kind: "answered",
-				answer: parseAnswer(result.text),
-				answered_by: "backup",
-			});
-			if (status !== 422) return;
-		}
-		await finishDocTurn(tx, owner, {
-			claim_id,
-			kind:
-				result?.kind === "credits_exhausted" && result.beforeTools
-					? "backup_credit_refused"
-					: "failed",
 		});
-	}).catch((error: unknown) => {
+	};
+	async function saveAnswer(answer: unknown) {
+		try {
+			return await backupOwnerTransaction(writer, owner, (tx) =>
+				finishDocTurn(tx, owner, {
+					claim_id,
+					kind: "answered",
+					answer,
+					answered_by: "backup",
+				}),
+			);
+		} catch (error) {
+			if (error instanceof DocVisualRefusal) return error;
+			throw error;
+		}
+	}
+
+	const result = await ask();
+	const creditsExhausted = result?.kind === "credits_exhausted";
+	try {
+		if (result?.kind === "answer") {
+			const answer = parseAnswer(result.text);
+			const status = await saveAnswer(answer);
+			if (status instanceof DocVisualRefusal) {
+				const retry = await ask({ fields: status.body.fields, answer });
+				if (retry?.kind === "answer") await saveAnswer(parseAnswer(retry.text));
+				return retry?.kind === "credits_exhausted";
+			}
+			if (status !== 422) return false;
+		}
+		const kind =
+			result?.kind === "credits_exhausted" && result.beforeTools
+				? "backup_credit_refused"
+				: "failed";
+		await backupOwnerTransaction(writer, owner, (tx) =>
+			finishDocTurn(tx, owner, { claim_id, kind }),
+		);
+	} catch (error) {
 		console.warn("Doc backup completion failed:", failureKind(error));
-	});
+	}
 	return creditsExhausted;
 }
 

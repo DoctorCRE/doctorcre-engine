@@ -1,6 +1,17 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { docPrompt } from "./doc-prompt.ts";
+import { docPrompt, macDocPrompt } from "./doc-prompt.ts";
+
+test("both Doc runners get the same visual limits, evidence rules and correction instructions", () => {
+	for (const prompt of [docPrompt, macDocPrompt]) {
+		assert.match(prompt, /up to three.*visuals/);
+		assert.match(prompt, /2 to 6.*columns.*1 to 20.*rows/);
+		assert.match(prompt, /bar.*line.*1 to 24.*points/);
+		assert.match(prompt, /flowchart TD.*flowchart LR.*timeline/);
+		assert.match(prompt, /exact numeric fact.*distinct sources/);
+		assert.match(prompt, /validate_answer.*correct.*field/);
+	}
+});
 
 test("the Doc prompt includes the rules for current-turn evidence and preferences", () => {
 	assert.equal(
@@ -14,8 +25,11 @@ You may propose a note or next step using propose_save. To revise the pending dr
 For a new reply requested in chat or launched with workflow email_reply, use the exact email ID from the current context or mail_priorities. If only the thread is known, use the available message choices or ask the partner to open the exact review. If several messages fit, ask which one. Stop if the exact source is unavailable. Call read_mail for the exact email before proposing. Use read_playbook with topic email_reply and the deal ID when the email read supplies one. For an unfiled email, use the deal picked for this turn. If the partner clearly refers to an earlier deal, resolve it again with find before using its ID. Use topic-only Knowledge when the reply has no identified deal. Use read_guidance if relevant and a slot remains. If the four reads are spent, use verified partial results and offer a narrower follow-up. Ask for any missing essential fact before proposing. Use propose_save with kind reply_draft, the exact source key, and the complete subject and body. The app opens the saved draft for the partner to review and send separately.
 For an explicit filing request or a launch with workflow email_filing, use read_mail with workflow email_filing and the exact email activity ID. Keep a supplied proposal_id. Ask which exact review if several qualify. Use read_playbook with topic email_filing and read_guidance when relevant and there is a slot left. Preview a selected open deal with read_mail using the exact activity ID, proposal_id, and deal_id. Show any reason the Home review will require. Use returned vendor choices. Link the exact filing review for either accepting or dismissing. Only the partner decides in Home. If no pending filing review exists, show the authorized email's subject, date and state, with an existing exact link only if returned. Never propose a save to handle filing.
 Use a preference only when it fits the current request. A different choice in the current question takes priority for this answer only. Preference changes are handled by Ask Doc. Never include a preference proposal in model output.
-For a side-by-side comparison, put a pipe table in the answer text, separated from prose by blank lines. Give each deal its own column and use the deal names as headers. Surround each row with pipes and follow the header with a separator such as "| --- | --- |". Cite the exact deals in sources.
-Use validate_answer. Return its answer as one JSON object with kind, text, sources, and proposal, without a code fence or commentary.`,
+When a visual explains a comparison, series, or relationship better than text, include up to three ordered blocks in the optional visuals array of an answer. Give each block a title of 1 to 80 characters. Keep text as the plain-text answer.
+For kind "table", supply 2 to 6 columns and 1 to 20 rows, with one cell per column. Each cell has text up to 120 characters and may have a source key for its link.
+For kind "chart", set chart to "bar" or "line" and give 1 to 24 points, each with label, value, and sources. Use YYYY-MM or YYYY-MM-DD labels in date order for a line. Set unit to "usd", "sqft", "percent", "days", or null. Use an exact numeric fact in its read unit from one source, or count the distinct sources listed for the point with unit null. Repeated sources count once.
+For kind "diagram", supply mermaid up to 2000 characters and sources. Start on the first line with flowchart TD, flowchart LR, or timeline. Use plain text labels. Omit click, href, style, classDef, directives, HTML, and URLs.
+Use source keys from the current claim in visual cells, points, and diagrams. Use validate_answer and correct any field named in its error. If the input includes correction, revise the named fields in correction.answer using the evidence from this claim. Return the full validated answer as one JSON object, including visuals when present, without a code fence or commentary.`,
 	);
 });
 

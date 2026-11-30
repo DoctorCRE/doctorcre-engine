@@ -19,7 +19,11 @@ import {
 } from "./doc-link.ts";
 import type { DocChoice, DocChoices, DocProvider } from "./doc-models.ts";
 import { readDocClaimPreferences } from "./doc-preferences.ts";
-import { type DocClaimState, validateDocAnswer } from "./doc-tools.ts";
+import {
+	type DocClaimState,
+	DocVisualRefusal,
+	validateDocAnswer,
+} from "./doc-tools.ts";
 import type { DB } from "./next-database.d.ts";
 
 const clearClaim = { claim_id: null, claim_until: null, claim_state: null };
@@ -540,7 +544,8 @@ export async function finishDocTurn(
 	if (kind === "answered") {
 		try {
 			answer = validateDocAnswer(result.answer, turn.claim_state);
-		} catch {
+		} catch (error) {
+			if (error instanceof DocVisualRefusal) throw error;
 			return 422;
 		}
 	}

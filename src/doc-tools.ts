@@ -35,6 +35,66 @@ import { isArguments } from "./save-door.ts";
 import { isUuid, UUID } from "./uuid.ts";
 
 const source = z.string().max(64);
+const visualCitation = z.strictObject({
+	label: z.string(),
+	href: z.string().regex(/^\/(?!\/)[^\\\s]*$/),
+});
+const visualSource = z.union([source, visualCitation]);
+const visualTitle = z.string().min(1).max(80);
+const chartUnit = z.enum(["usd", "sqft", "percent", "days"]).nullable();
+const month = /^\d{4}-(?:0[1-9]|1[0-2])$/;
+const day = z.iso.date();
+const visual = z.discriminatedUnion("kind", [
+	z.strictObject({
+		kind: z.literal("table"),
+		title: visualTitle,
+		columns: z.array(z.string()).min(2).max(6),
+		rows: z
+			.array(
+				z.array(
+					z.strictObject({
+						text: z.string().max(120),
+						source: visualSource.optional(),
+					}),
+				),
+			)
+			.min(1)
+			.max(20),
+	}),
+	z.strictObject({
+		kind: z.literal("chart"),
+		title: visualTitle,
+		chart: z.enum(["bar", "line"]),
+		unit: chartUnit,
+		points: z
+			.array(
+				z.strictObject({
+					label: z.string(),
+					value: z.number(),
+					sources: z.array(visualSource),
+				}),
+			)
+			.min(1)
+			.max(24),
+	}),
+	z.strictObject({
+		kind: z.literal("diagram"),
+		title: visualTitle,
+		mermaid: z
+			.string()
+			.max(2000)
+			.refine(
+				(mermaid) =>
+					/^(?:flowchart (?:TD|LR)|timeline)\r?\n/.test(mermaid) &&
+					!/\b(?:click|href|style|classDef)\b|%%\{|<|[a-z][\w+.-]*:\/\/|\b(?:blob|data|file|javascript|mailto|sms|tel):/i.test(
+						mermaid,
+					),
+			),
+		sources: z.array(visualSource),
+	}),
+]);
+const visualsSchema = z.array(visual).max(3);
+
 const proposal = z.strictObject({
 	kind: z.enum(["note", "next_step", "reply_draft", "reply_revision"]),
 	...revisionEdits.shape,
@@ -49,6 +109,7 @@ const answer = z.strictObject({
 	text,
 	sources: z.array(z.unknown()).max(40),
 	proposal: z.unknown().optional(),
+	visuals: z.unknown().optional(),
 });
 
 type DraftSource = Omit<Source, "ref"> & {
@@ -62,9 +123,20 @@ type ClaimSource =
 	| MailSource
 	| FilingSource
 	| KnowledgeEvidence;
+type NumericFact = { value: number; unit: z.infer<typeof chartUnit> };
+const guidanceChartUnits = new Map<string, NumericFact["unit"]>([
+	["usd", "usd"],
+	["square_feet", "sqft"],
+	["practice_locations", null],
+	["people", null],
+	["households", null],
+	["fraction", null],
+	["ratio", null],
+]);
 export type DocClaimState = {
 	reads: number;
 	sources: Record<string, ClaimSource>;
+	numeric_facts?: Record<string, NumericFact[]>;
 	returned_record?: true;
 	prompt_released?: boolean;
 	provider?: import("./doc-models.ts").DocProvider;
@@ -118,6 +190,112 @@ function citation(record: ClaimSource) {
 	if (!("city" in record)) return record;
 	const { ref, label, href } = record;
 	return { ref, label, href };
+}
+
+export class DocVisualRefusal extends Error {
+	readonly body;
+
+	constructor(path: string) {
+		super(`Invalid Doc answer at ${path}`);
+		this.body = { status: 422, fields: [path] };
+	}
+}
+
+function validateVisuals(payload: unknown, state: DocClaimState) {
+	const parsed = visualsSchema.safeParse(payload);
+	if (!parsed.success) {
+		const issue = parsed.error.issues[0];
+		const path = issue?.path ?? [];
+		const field = path.length
+			? `.${path.join(".")}`
+			: issue?.code === "too_big"
+				? ".3"
+				: "";
+		throw new DocVisualRefusal(`visuals${field}`);
+	}
+
+	function resolve(value: z.infer<typeof visualSource>, path: string) {
+		const record = sourceFor(state, value);
+		const link = visualCitation.safeParse(
+			record ? { label: record.label, href: record.href } : value,
+		);
+		if (!link.success) throw new DocVisualRefusal(path);
+		const { label, href } = link.data;
+		const matches = Object.entries(state.sources).filter(
+			([, candidate]) => candidate.label === label && candidate.href === href,
+		);
+		if (matches.length !== 1 || !matches[0]) throw new DocVisualRefusal(path);
+		return { key: matches[0][0], link: link.data };
+	}
+
+	function resolveSources(
+		sources: z.infer<typeof visualSource>[],
+		path: string,
+	) {
+		const distinct = new Map<string, z.infer<typeof visualCitation>>();
+		for (const [index, source] of sources.entries()) {
+			const { key, link } = resolve(source, `${path}.${index}`);
+			distinct.set(key, link);
+		}
+		return distinct;
+	}
+
+	return parsed.data.map((block, index) => {
+		const path = `visuals.${index}`;
+		switch (block.kind) {
+			case "table":
+				return {
+					...block,
+					rows: block.rows.map((row, rowIndex) => {
+						const rowPath = `${path}.rows.${rowIndex}`;
+						if (row.length !== block.columns.length)
+							throw new DocVisualRefusal(rowPath);
+						return row.map(({ text, source }, cellIndex) => ({
+							text,
+							...(source !== undefined && {
+								source: resolve(source, `${rowPath}.${cellIndex}.source`).link,
+							}),
+						}));
+					}),
+				};
+			case "chart":
+				return {
+					...block,
+					points: block.points.map(({ label, value, sources }, pointIndex) => {
+						const pointPath = `${path}.points.${pointIndex}`;
+						if (
+							block.chart === "line" &&
+							((!month.test(label) && !day.safeParse(label).success) ||
+								(block.points[pointIndex - 1]?.label ?? "") > label)
+						)
+							throw new DocVisualRefusal(`${pointPath}.label`);
+						const distinct = resolveSources(sources, `${pointPath}.sources`);
+						const [key] = distinct.keys();
+						const facts = key && state.numeric_facts?.[key];
+						const exact =
+							distinct.size === 1 &&
+							facts &&
+							facts.some(
+								(fact) => fact.value === value && fact.unit === block.unit,
+							);
+						const count = block.unit === null && value === distinct.size;
+						if (!exact && !count)
+							throw new DocVisualRefusal(`${pointPath}.value`);
+						return { label, value, sources: [...distinct.values()] };
+					}),
+				};
+			case "diagram":
+				return {
+					...block,
+					sources: [
+						...resolveSources(block.sources, `${path}.sources`).values(),
+					],
+				};
+			default:
+				block satisfies never;
+				throw new DocVisualRefusal(path);
+		}
+	});
 }
 
 function propose(payload: unknown, state: DocClaimState) {
@@ -185,7 +363,9 @@ function propose(payload: unknown, state: DocClaimState) {
 
 export function validateDocAnswer(payload: unknown, state: DocClaimState) {
 	if (state.failed) throw new Error("A Doc read failed");
-	if (state.choices)
+	if (state.choices) {
+		if (isArguments(payload) && payload.visuals !== undefined)
+			throw new DocVisualRefusal("visuals");
 		return {
 			kind: "clarification",
 			text: state.filing
@@ -194,7 +374,12 @@ export function validateDocAnswer(payload: unknown, state: DocClaimState) {
 			sources: state.choices,
 			proposal: null,
 		};
-	const { kind, text, sources, proposal } = answer.parse(payload);
+	}
+	const { kind, text, sources, proposal, visuals } = answer.parse(payload);
+	if (visuals !== undefined && kind !== "answer")
+		throw new DocVisualRefusal("visuals");
+	const validatedVisuals =
+		visuals === undefined ? undefined : validateVisuals(visuals, state);
 	const cited =
 		kind === "refusal"
 			? []
@@ -218,6 +403,7 @@ export function validateDocAnswer(payload: unknown, state: DocClaimState) {
 		sources: kind === "clarification" ? unique : unique.map(citation),
 		proposal:
 			kind === "answer" && proposal != null ? propose(proposal, state) : null,
+		...(validatedVisuals !== undefined && { visuals: validatedVisuals }),
 	};
 }
 
@@ -246,6 +432,10 @@ export function registerDocTools(
 				: `${record.ref.kind}:${record.ref.id}`;
 		state.returned_record = true;
 		state.sources[source] = record;
+		if ("deal_count" in record && record.deal_count !== undefined) {
+			state.numeric_facts ??= {};
+			state.numeric_facts[source] = [{ value: record.deal_count, unit: null }];
+		}
 		return { ...record, source };
 	}
 
@@ -257,6 +447,31 @@ export function registerDocTools(
 				({ deal_id }) => deal_id === id,
 			)
 		);
+	}
+
+	function rememberGuidanceFacts(
+		result: Awaited<ReturnType<typeof readDocKnowledge>>,
+	) {
+		for (const item of result.guidance ?? []) {
+			const key = knowledgeKey(item.item_id, item.version);
+			const facts: NumericFact[] = [];
+			for (const [amount, storedUnit] of [
+				[item.amount, item.unit],
+				[item.upper_amount, item.unit],
+				[item.denominator, item.denominator_unit],
+			]) {
+				const unit = guidanceChartUnits.get(storedUnit ?? "");
+				if (amount == null || unit === undefined) continue;
+				const value = Number(amount);
+				const exact = amount.replace(/(\.\d*?)0+$/, "$1").replace(/\.$/, "");
+				if (Number.isFinite(value) && String(value) === exact)
+					facts.push({ value, unit });
+			}
+			if (!facts.length) continue;
+			state.numeric_facts ??= {};
+			state.numeric_facts[key] = facts;
+		}
+		return result;
 	}
 
 	function read(
@@ -272,6 +487,7 @@ export function registerDocTools(
 			? {
 					...state,
 					sources: { ...state.sources },
+					numeric_facts: state.numeric_facts && { ...state.numeric_facts },
 					knowledge_pages: { ...state.knowledge_pages },
 				}
 			: undefined;
@@ -288,6 +504,8 @@ export function registerDocTools(
 		}).catch(() => {
 			if (before) {
 				state.sources = before.sources;
+				if (before.numeric_facts) state.numeric_facts = before.numeric_facts;
+				else delete state.numeric_facts;
 				if (before.returned_record)
 					state.returned_record = before.returned_record;
 				else delete state.returned_record;
@@ -486,21 +704,23 @@ export function registerDocTools(
 			inputSchema: knowledgeFilters.extend({ cursor: z.uuid().optional() }),
 		},
 		({ cursor, ...filters }) =>
-			read((db) => {
+			read(async (db) => {
 				if (filters.deal_id && !canReadDeal(filters.deal_id))
 					return Promise.resolve({
 						status: cursor ? "restart" : "unavailable",
 					});
 				state.knowledge_pages ??= {};
-				return readDocKnowledge(
-					db,
-					filters,
-					{
-						kind: "guidance",
-						...(cursor && { cursor }),
-						pages: state.knowledge_pages,
-					},
-					remember,
+				return rememberGuidanceFacts(
+					await readDocKnowledge(
+						db,
+						filters,
+						{
+							kind: "guidance",
+							...(cursor && { cursor }),
+							pages: state.knowledge_pages,
+						},
+						remember,
+					),
 				);
 			}, true),
 	);
@@ -516,9 +736,17 @@ export function registerDocTools(
 	server.registerTool(
 		"validate_answer",
 		{
-			description: "Check an answer against this turn's sources.",
+			description:
+				"Check an answer and optional visual blocks against this turn's sources.",
 			inputSchema: answer,
 		},
-		(args) => toolResult(validateDocAnswer(args, state)),
+		(args) => {
+			try {
+				return toolResult(validateDocAnswer(args, state));
+			} catch (error) {
+				if (!(error instanceof DocVisualRefusal)) throw error;
+				return { ...toolResult(error.body), isError: true };
+			}
+		},
 	);
 }

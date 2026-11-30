@@ -18,7 +18,7 @@ The owner approved this design on 2026-11-25. Check each line on a signed-in app
 - [ ] The time stays visible beside the spinner or dot. On a phone, today uses a short time ("2:14p") and a prior year uses a short date ("11/12/25").
 - [ ] The **New chat** pencil sits at the top of the list. **Older chats** is a quiet last row that loads the next page, shown only when there is one.
 - [ ] The top bar reads "Ask Doc / " and the open chat's first question. The title shows once.
-- [ ] The conversation is one centered column 728px wide. The partner's question is a rounded box on the right, at most 80% of the column. Doc's answer is on the page with no box and may use bold names and bullets. A default deal comparison uses an ordinary answer table with one column per deal and exact source chips. Bring the planned typed table forward only if the ordinary answer fails the phone readability check.
+- [ ] The conversation is one centered column 728px wide. The partner's question is a rounded box on the right, at most 80% of the column. Doc's answer is on the page with no box and may use bold names and bullets. Deal comparisons can use a sourced table with a column per deal. Earlier answers keep their text tables and source chips.
 - [ ] Under an answer, each record Doc used is a small chip with an icon for a deal, a person or an email. A chip opens the exact deal, lead, client, mail review or approved Knowledge revision. Same-name deal choices show the recorded phase and owner when available. Choices that still look alike are numbered in the order Doc found them.
 - [ ] The typing box is one rounded card pinned to the bottom of the column. It starts one line tall and grows as the partner types. Inside, `@` sits on the left and the round **Send** button with an up arrow on the right. The paperclip joins `@` when [attaching a file](#coming-later) arrives.
 - [ ] Under the typing box, one small line says whether Doc can answer now. A green dot and "Doc is ready on your Mac" when it can, or the waiting wording when it cannot.
@@ -145,13 +145,13 @@ These items are planned. The approved [Doc harness drawing](../doc-harness/setup
 - [ ] While a question is queued or working and the typing box is empty, **Send** becomes a square **Stop**. Stop cancels that question, and its line reads "Stopped". The partner can ask again.
 - [ ] Once the partner types, the button is **Send** again, and the question waits as a grey line under the current answer, "Sends when Doc finishes", with **Edit** and **Remove**. Only one question can wait, so **Send** is grey while one does. The waiting question sends itself when the answer ahead ends.
 - [ ] Up to three suggestion chips sit under an answer, such as "Draft a reply to the landlord". Tapping one fills the typing box and sends nothing.
-- [ ] When a visual explains better than text, the answer shows a table, a chart or a diagram under its text, each with a short title.
-- [ ] A table has headings and rows. A cell that names a record opens it.
-- [ ] A chart is bars or a line with labelled values. Hovering or tapping a bar or point shows its value and the records it came from, and each record opens.
-- [ ] A diagram is a flowchart or timeline drawn in the app's tones. A record it names appears as a source chip.
+- [ ] When a visual explains better than text, the final answer shows up to three ordered visual blocks under its text. Each has a title of 1 to 80 characters. The same order, values and source links appear when the partner reopens the answer.
+- [ ] A table has 2 to 6 columns and 1 to 20 rows. A cell has up to 120 characters and can link to its source.
+- [ ] A chart is bars or a date-ordered line with 1 to 24 labelled points. The list under the chart gives the exact values and their source links.
+- [ ] A diagram is a top-down or left-to-right flowchart or a timeline. Its text equivalent and source links remain available when the diagram cannot be drawn.
 - [ ] A visual fits the 728px column. A wide table or diagram scrolls sideways inside its own box, never the page. On a phone it fits the screen the same way.
 
-The proposed [visual answer flow](../visuals/flows.md#v-03--draw-an-answer-in-ask-doc) reuses the current claim validation and history.
+The visual answer flow reuses the current claim validation and history. [Visual answer contract](../new-database.md#visual-answers)
 
 ## Coming later
 
