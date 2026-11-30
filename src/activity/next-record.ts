@@ -5,7 +5,7 @@ import { isInstant } from "../calendar-date.ts";
 import type { JsonObject, JsonValue } from "../database.d.ts";
 import type { DB } from "../next-database.d.ts";
 import { answerNextSave, type NextSaveEnv } from "../next-door.ts";
-import { ACTING_USER } from "../next-save.ts";
+import { ACTING_USER, type Stamp } from "../next-save.ts";
 import { SaveRefusal } from "../save.ts";
 import { isArguments } from "../save-door.ts";
 import { isUuid } from "../uuid.ts";
@@ -25,7 +25,15 @@ type Email = {
 	subject: string;
 	body: string;
 };
-type CapturedEmail = Email & { split?: { authored: string; history: string } };
+type SentCapture = {
+	sent_item_id: string;
+	binding_id: string | null;
+	sent_at: string | null;
+};
+type CapturedEmail = Email & {
+	split?: { authored: string; history: string };
+	sent_capture?: SentCapture;
+};
 type ActivityFields = {
 	kind: string;
 	happened_at: string | RawBuilder<string>;
@@ -132,11 +140,40 @@ function parseEmail(value: JsonObject): Email | undefined {
 		: undefined;
 }
 
-export function parseCapturedEmail(value: unknown): CapturedEmail | undefined {
+const isSentId = (value: unknown): value is string =>
+	isText(value) &&
+	value !== "" &&
+	value === value.trim() &&
+	!value.includes("\0");
+
+function parseSentCapture(value: unknown): SentCapture | undefined {
 	if (!isArguments(value)) return undefined;
-	const { authored, history, ...fields } = value;
-	const email = parseEmail(fields);
-	if (!email || (authored === undefined && history === undefined)) return email;
+	const { sent_item_id, binding_id, sent_at, ...rest } = value;
+	if (
+		!Object.keys(rest).length &&
+		isSentId(sent_item_id) &&
+		(binding_id === null || isSentId(binding_id)) &&
+		(sent_at === null || isInstant(sent_at))
+	) {
+		return { sent_item_id, binding_id, sent_at };
+	}
+}
+
+export function parseCapturedEmail(
+	value: unknown,
+	allowSentCapture = false,
+): CapturedEmail | undefined {
+	if (!isArguments(value)) return undefined;
+	const { authored, history, sent_capture, ...fields } = value;
+	const email: CapturedEmail | undefined = parseEmail(fields);
+	if (!email) return undefined;
+	if (sent_capture !== undefined) {
+		if (!allowSentCapture) return undefined;
+		const capture = parseSentCapture(sent_capture);
+		if (!capture) return undefined;
+		email.sent_capture = capture;
+	}
+	if (authored === undefined && history === undefined) return email;
 	if (
 		isText(authored) &&
 		isText(history) &&
@@ -147,10 +184,12 @@ export function parseCapturedEmail(value: unknown): CapturedEmail | undefined {
 	}
 }
 
-function parseActivity(args: JsonObject): NewActivity | Refusal {
+function parseActivity(args: JsonObject, stamp: Stamp): NewActivity | Refusal {
 	const { idempotency_key, kind, happened_at, about = [], email = null } = args;
 	const { summary = null, from_party_id = null, reached = null } = args;
 	const { calendar_review_key } = args;
+	const allowSentCapture =
+		stamp.job === "mail_capture" && stamp.for_user !== undefined;
 	return settled(
 		{
 			idempotency_key,
@@ -164,7 +203,10 @@ function parseActivity(args: JsonObject): NewActivity | Refusal {
 			summary: optional(summary, isText),
 			from_party_id: optional(from_party_id, isUuid),
 			reached: kind === "call" ? optional(reached, isBoolean) : unused(reached),
-			email: kind === "email" ? parseCapturedEmail(email) : unused(email),
+			email:
+				kind === "email"
+					? parseCapturedEmail(email, allowSentCapture)
+					: unused(email),
 			// Leave preexisting requests unchanged for receipt hashing.
 			...("calendar_review_key" in args && {
 				calendar_review_key:
@@ -316,7 +358,7 @@ export async function recordEmail(
 	autoFile = false,
 	queueFiling = false,
 ) {
-	const { message_id, sender, recipients } = email;
+	const { message_id, sender, recipients, sent_capture } = email;
 	if (!message_id || message_id !== message_id.trim())
 		throw new SaveRefusal(new Refusal(422, "message_id_invalid"));
 	const addresses = [
@@ -366,6 +408,12 @@ export async function recordEmail(
 		split: email.split,
 		created: !stored,
 	});
+	if (sent_capture) {
+		const { sent_item_id, binding_id, sent_at } = sent_capture;
+		await sql`select next.record_reply_sent_capture(
+			${ACTING_USER}, ${sent_item_id}, ${binding_id}, ${sent_at}, ${activity_id}
+		)`.execute(tx);
+	}
 	const filedAbout = await linkActivity(tx, activity_id, links);
 	if (autoFile && mailboxAdded) {
 		const {
@@ -466,7 +514,7 @@ export const activityDoor = new Hono<
 		answerNextSave(
 			c,
 			"record-activity",
-			parseActivity,
+			(body) => parseActivity(body, c.get("stamp")),
 			(tx, activity) =>
 				recordActivity(
 					tx,
