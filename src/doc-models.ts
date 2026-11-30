@@ -78,7 +78,7 @@ export const docCatalogReport = z.strictObject({
 				providers.length,
 		),
 });
-type Catalog = z.output<typeof docCatalogReport>["providers"];
+export type DocCatalog = z.output<typeof docCatalogReport>["providers"];
 
 export async function readDocChoices(tx: Transaction<DB>, owner: string) {
 	const choice = await sql<DocChoices>`
@@ -92,7 +92,7 @@ export async function readDocChoices(tx: Transaction<DB>, owner: string) {
 }
 
 export async function readDocCatalog(tx: Transaction<DB>, owner: string) {
-	const { rows } = await sql<Catalog[number] & { checked_at: string }>`
+	const { rows } = await sql<DocCatalog[number] & { checked_at: string }>`
 		select provider, readiness, mail_readiness,
 			to_jsonb(resets_at) #>> '{}' as resets_at,
 			to_jsonb(checked_at) #>> '{}' as checked_at, models
@@ -104,7 +104,7 @@ export async function readDocCatalog(tx: Transaction<DB>, owner: string) {
 export async function recordDocCatalog(
 	tx: Transaction<DB>,
 	owner: string,
-	catalog: Catalog,
+	catalog: DocCatalog,
 ) {
 	await tx
 		.deleteFrom("doc_link_provider")
@@ -147,7 +147,7 @@ function currentDocChoice(choice: DocChoice, models: DocModel[]): DocChoice {
 	};
 }
 
-export function readyDocChoice(choices: DocChoices, catalog: Catalog) {
+export function readyDocChoice(choices: DocChoices, catalog: DocCatalog) {
 	for (const choice of [choices.first, choices.second]) {
 		if (!choice) continue;
 		const report = catalog.find(({ provider }) => provider === choice.provider);
@@ -160,7 +160,7 @@ export function readyDocChoice(choices: DocChoices, catalog: Catalog) {
 export function secondOpinionChoice(
 	first: { provider: DocProvider | "backup"; model: string | null } | null,
 	requested: DocChoice,
-	catalog: Catalog,
+	catalog: DocCatalog,
 ): DocChoice | null {
 	if (requested.provider !== "claude" && requested.provider !== "codex")
 		return null;

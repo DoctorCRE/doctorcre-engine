@@ -19,11 +19,11 @@ import {
 	recordDocPoll,
 } from "./doc-link.ts";
 import {
+	type DocCatalog,
 	type DocChoice,
 	type DocChoices,
 	type DocProvider,
 	docChoice,
-	readDocCatalog,
 	secondOpinionChoice,
 } from "./doc-models.ts";
 import {
@@ -228,15 +228,19 @@ export async function claimDocWork(
 	owner: string,
 	runner: MacRunner | "backup" | "backup_mail",
 	readiness?: DocWorkReadiness,
-	model?: { choice: DocChoices; run_with: DocChoice },
+	routing?: {
+		choice: DocChoices;
+		catalog: DocCatalog;
+		run_with: DocChoice | null;
+	},
 ) {
 	await lockDocQueue(tx, owner);
 	await settleExpiredDocTurns(tx, owner);
 	const opinions = new Map<
 		string,
-		{ choice: DocChoices; run_with: DocChoice; context: JsonObject }
+		{ run_with: DocChoice; context: JsonObject }
 	>();
-	if (model && runner !== "backup" && runner !== "backup_mail") {
+	if (routing && runner !== "backup" && runner !== "backup_mail") {
 		const { rows } = await sql<{
 			id: string;
 			model: unknown;
@@ -247,19 +251,12 @@ export async function claimDocWork(
 			from doc_turn
 			where owner_user_id = ${owner} and state = 'queued' and ${opinionTurn}
 		`.execute(tx);
-		if (rows.length) {
-			const catalog = await readDocCatalog(tx, owner);
-			for (const row of rows) {
-				const requested = docChoice.safeParse(row.model).data;
-				const selected =
-					requested && secondOpinionChoice(null, requested, catalog);
-				if (selected)
-					opinions.set(row.id, {
-						choice: model.choice,
-						run_with: selected,
-						context: row.context,
-					});
-			}
+		for (const row of rows) {
+			const requested = docChoice.safeParse(row.model).data;
+			const selected =
+				requested && secondOpinionChoice(null, requested, routing.catalog);
+			if (selected)
+				opinions.set(row.id, { run_with: selected, context: row.context });
 		}
 	}
 	const eligible = (queuedAt: RawBuilder<unknown>, kind: DocWorkKind) =>
@@ -341,13 +338,14 @@ export async function claimDocWork(
 		`;
 		if (candidate.queue === "turn") {
 			const opinion = opinions.get(candidate.id);
+			const runWith = opinion?.run_with ?? routing?.run_with;
 			const turn = await claimDocTurn(
 				tx,
 				stillEligible(canClaimTurn),
 				runner !== "backup",
-				opinion
-					? { choice: opinion.choice, run_with: opinion.run_with }
-					: model,
+				routing && runWith
+					? { choice: routing.choice, run_with: runWith }
+					: undefined,
 				opinion?.context,
 			);
 			if (turn) return turn;

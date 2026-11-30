@@ -450,6 +450,10 @@ async function requestSecondOpinion(c: Context<DocEnv>, id: string) {
 	if (!isUuid(id)) return reject(404, "not_found");
 	const body: unknown = await c.req.json().catch(() => null);
 	if (!isArguments(body)) return reject(400, "invalid_json");
+	const writes = ["action", "actions", "proposal"].filter((key) =>
+		Object.hasOwn(body, key),
+	);
+	if (writes.length) return reject(422, "invalid_field_value", writes);
 	const extra = unregisteredFields(Object.keys(body), [
 		"idempotency_key",
 		"model",

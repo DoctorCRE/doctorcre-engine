@@ -155,7 +155,7 @@ These items are planned. The approved [Doc harness drawing](../doc-harness/setup
 
 - [ ] The partner picks a first choice and may pick a second. Each choice offers the models and effort levels its tool lists, with the tool's default first. Saving applies from the next question in every chat.
 - [ ] A chat started on one model continues on another with its earlier questions and answers.
-- [ ] **Second opinion** asks another eligible Mac model to answer the same question from current authorized records. Both answers keep their own attribution and sources after reload. An opinion has no save card. A failed opinion leaves the first answer in place.
+- [ ] **Second opinion** asks another eligible Mac model to answer the same question from current authorized records. The chosen model can claim the turn when ready, even if the default model is signed out. Both answers keep their own attribution and sources after reload. An opinion has no save card. The engine returns `422` for proposals or write actions at queue time and at completion. A failed opinion leaves the first answer in place.
 - [ ] When the plan limit gives a reset time, the waiting line reads "Doc is paused until 4:40 AM". Without one it reads "Doc is paused until your Claude plan resets", with the paused model's name in place of Claude.
 - [ ] An answer from any model but Claude on the Mac has a small grey line under it, "Answered by Codex", "Answered by Grok", "Answered by Gemini" or "Answered by backup".
 - [ ] While Doc works, the answer appears as Doc writes it, as plain text. Before the first words the working line says what Doc is doing, such as "Looking up Example Dental · 4s". Source chips, visuals, suggestions and a save card appear when the answer finishes.

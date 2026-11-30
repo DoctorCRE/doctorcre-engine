@@ -4675,7 +4675,11 @@ const secondOpinion = {
 	effort: "low",
 };
 
-function pollOpinionMac(credential: string) {
+function pollOpinionMac(
+	credential: string,
+	claudeReadiness: "ready" | "signed_out" = "ready",
+	codexReadiness: "ready" | "signed_out" = "ready",
+) {
 	return mac.request(
 		"/claim",
 		{
@@ -4689,7 +4693,7 @@ function pollOpinionMac(credential: string) {
 				providers: [firstOpinion, secondOpinion].map(
 					({ provider, model, effort }) => ({
 						provider,
-						readiness: "ready",
+						readiness: provider === "claude" ? claudeReadiness : codexReadiness,
 						resets_at: null,
 						models: [{ id: model, label: model, efforts: [effort] }],
 					}),
@@ -4700,8 +4704,11 @@ function pollOpinionMac(credential: string) {
 	);
 }
 
-async function claimOpinion(credential: string) {
-	const response = await pollOpinionMac(credential);
+async function claimOpinion(
+	credential: string,
+	claudeReadiness?: "ready" | "signed_out",
+) {
+	const response = await pollOpinionMac(credential, claudeReadiness);
 	assert.equal(response.status, 200, await response.clone().text());
 	return response.json<
 		Claim & {
@@ -4747,7 +4754,11 @@ async function opinionMailRead(
 	} | null;
 }
 
-for (const outcome of ["reload", "failure", "lost access"]) {
+for (const outcome of [
+	"reload with a signed-out default",
+	"failure",
+	"lost access",
+]) {
 	test(`second opinion preserves the first answer through ${outcome}`, async (t) => {
 		const credential = await issue(owner);
 		const send = client();
@@ -4809,6 +4820,13 @@ for (const outcome of ["reload", "failure", "lost access"]) {
 		const [original] = (await send(chat, 200)).turns;
 		const path = `/turns/${turn.id}/second-opinion` as const;
 		const request = { idempotency_key: randomUUID(), model: secondOpinion };
+		const claudeReadiness =
+			outcome === "reload with a signed-out default" ? "signed_out" : "ready";
+		if (claudeReadiness === "signed_out")
+			assert.equal(
+				(await pollOpinionMac(credential, claudeReadiness)).status,
+				204,
+			);
 		if (outcome === "lost access") {
 			await db.query(
 				`with stamp as (select set_config('engine.job', 'old_system', true))
@@ -4823,12 +4841,29 @@ for (const outcome of ["reload", "failure", "lost access"]) {
 				await send(path, 422, { ...request, model });
 			await client("dell")(path, 404, request);
 		}
+		if (outcome === "failure") {
+			const proposal = { kind: "reply_draft", body: "Example body" };
+			for (const payload of [
+				{ proposal },
+				{ action: proposal },
+				{ actions: [proposal] },
+			]) {
+				const refused = await send(path, 422, { ...request, ...payload });
+				assert.equal(refused.error, "invalid_field_value");
+			}
+		}
 		const queued = await send(path, 202, request);
 		assert.equal(queued.conversation_id, conversation_id);
 		assert.notEqual(queued.turn.id, turn.id);
 		assert.equal(queued.turn.second_opinion_of, turn.id);
 		assert.deepEqual(await send(path, 202, request), queued);
 		await send(path, 409, { ...request, model: firstOpinion });
+		if (claudeReadiness === "signed_out")
+			assert.equal(
+				(await pollOpinionMac(credential, claudeReadiness, "signed_out"))
+					.status,
+				204,
+			);
 
 		if (outcome === "lost access") {
 			assert.equal((await poll(credential)).status, 204);
@@ -4844,7 +4879,7 @@ for (const outcome of ["reload", "failure", "lost access"]) {
 			"update doc_preference set value = 'standard' where key = 'draft_length' and owner_user_id = $1",
 			[owner],
 		);
-		const second = await claimOpinion(credential);
+		const second = await claimOpinion(credential, claudeReadiness);
 		assert.notEqual(second.claim_id, first.claim_id);
 		assert.equal(second.turn.id, queued.turn.id);
 		assert.equal(second.turn.question, first.turn.question);
@@ -4923,6 +4958,7 @@ for (const outcome of ["reload", "failure", "lost access"]) {
 				},
 				422,
 			);
+			await finish({ ...answer, actions: [{ kind: "reply_draft" }] }, 422);
 			await finish(answer);
 			const refusal = await send(`/turns/${queued.turn.id}/confirmation`, 409, {
 				idempotency_key: randomUUID(),

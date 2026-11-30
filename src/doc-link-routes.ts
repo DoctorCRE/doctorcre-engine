@@ -184,16 +184,23 @@ export function claimDocLink(c: Context<WriterEnv>) {
 				{ status: 400, headers: noStore },
 			);
 		const updateRequired = boundary !== docLinkPromptBoundary;
-		const choice = report && (await readDocChoices(tx, owner));
-		const runWith =
-			!updateRequired &&
-			choice &&
-			report &&
-			readyDocChoice(choice, report.providers);
+		const catalog = report?.providers;
+		const choice =
+			!updateRequired && catalog?.some(({ readiness }) => readiness === "ready")
+				? await readDocChoices(tx, owner)
+				: undefined;
+		const routing =
+			choice && catalog
+				? { choice, catalog, run_with: readyDocChoice(choice, catalog) }
+				: undefined;
 		if (report) await recordDocCatalog(tx, owner, report.providers);
 		const available: DocWorkReadiness | undefined = report
 			? {
-					chat: updateRequired ? "signed_out" : runWith ? "ready" : null,
+					chat: updateRequired
+						? "signed_out"
+						: routing?.run_with
+							? "ready"
+							: null,
 					mail:
 						report.providers.find(({ provider }) => provider === backend)
 							?.mail_readiness ?? null,
@@ -210,7 +217,7 @@ export function claimDocLink(c: Context<WriterEnv>) {
 		);
 		if (
 			!available ||
-			(available.chat !== "ready" && available.mail !== "ready")
+			(!routing && available.chat !== "ready" && available.mail !== "ready")
 		) {
 			await expireDocTurns(tx, owner);
 			return new Response(null, { status: 204, headers: noStore });
@@ -220,7 +227,7 @@ export function claimDocLink(c: Context<WriterEnv>) {
 			owner,
 			macRunner(asked),
 			available,
-			choice && runWith ? { choice, run_with: runWith } : undefined,
+			routing,
 		);
 		return work
 			? Response.json(work, { headers: noStore })
