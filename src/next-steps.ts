@@ -999,7 +999,7 @@ const stepSave =
 				const request = parse(body, c);
 				return request instanceof Refusal
 					? request
-					: { ...request, next_step_id };
+					: { ...request, next_step_id: next_step_id.toLowerCase() };
 			},
 			(tx, request) => change(tx, request, c.get("stamp")),
 		);

@@ -1711,6 +1711,81 @@ test("the PG18 repeat migration reapplies twice on populated schema without chan
 	}
 });
 
+async function readDealStep(caller: Caller, deal: string, step: unknown) {
+	const response = await request(
+		caller,
+		`deals/${deal}`,
+		{ method: "GET" },
+		{ DEALS_READ_SCHEMA: "next" },
+	);
+	assert.equal(response.status, 200);
+	const page: unknown = await response.json();
+	assert.ok(isArguments(page) && Array.isArray(page.next_actions));
+	const row = page.next_actions
+		.filter(isArguments)
+		.find((action) => action.id === step);
+	assert.ok(
+		row && Array.isArray(row.step_items) && row.step_items.every(isArguments),
+	);
+	return { row, items: row.step_items };
+}
+
+test("uppercase step and item UUIDs use the current version and replay the same progress receipt", async () => {
+	const caller = { user: "alex" };
+	const deal = randomUUID();
+	const step = "00000000-0000-4000-8000-0000000000ab";
+	const item = {
+		id: "00000000-0000-4000-8000-0000000000cd",
+		bullet: "Check the suite",
+		completed_at: "2025-01-01T12:00:00+00:00",
+		completed_by_user_id: ALEX,
+	};
+	await db.query(`begin; select set_config('engine.job', 'old_system', true);
+		insert into deal (id, name, owner_user_id) values ('${deal}', 'Example UUID deal', '${ALEX}');
+		insert into next_step (id, deal_id, what, item_title, source_ref)
+		values ('${step}', '${deal}', 'Review the suite', 'Suite review', 'example:copy');
+		update next_step set step_items = '${JSON.stringify([item])}' where id = '${step}';
+		commit;`);
+
+	const checked = await readDealStep(caller, deal, step);
+	assert.deepEqual(checked.items, [item]);
+	const version = checked.row.change_id;
+	assert.ok(typeof version === "number" && version > 0);
+	const uppercasePath = `next-steps/${step.toUpperCase()}/items/${item.id.toUpperCase()}/progress`;
+	const args = { idempotency_key: randomUUID(), completed: false };
+	const [stale, conflict] = await save(caller, uppercasePath, {
+		...args,
+		base_version: 0,
+	});
+	assert.equal(stale, 409);
+	assert.partialDeepStrictEqual(conflict, {
+		error: "version_conflict",
+		current_version: version,
+	});
+	const preserved = await readDealStep(caller, deal, step);
+	assert.deepEqual(preserved.items, [item]);
+	assert.equal(preserved.row.change_id, version);
+
+	const edit = { ...args, base_version: version };
+	const [saved, receipt] = await save(caller, uppercasePath, edit);
+	assert.equal(saved, 200);
+	const cleared = await readDealStep(caller, deal, step);
+	assert.deepEqual(cleared.items, [
+		{ ...item, completed_at: null, completed_by_user_id: null },
+	]);
+	const change = cleared.row.change_id;
+	assert.ok(typeof change === "number" && change > version);
+	assert.deepEqual(receipt, {
+		next_step_id: step,
+		item_id: item.id,
+		change_id: change,
+	});
+	assert.deepEqual(
+		await save(caller, `next-steps/${step}/items/${item.id}/progress`, edit),
+		[200, { ...receipt, replayed: true }],
+	);
+});
+
 test("exact step items keep their progress through edits, races and repeat completion", async () => {
 	const caller = { user: "alex" };
 	const stepId = await newStep({
@@ -1724,24 +1799,7 @@ test("exact step items keep their progress through edits, races and repeat compl
 	const bullets = ["Check the suite", "Check the suite", FACTS[1]];
 	await db.query(`begin; select set_config('engine.job', 'old_system', true);
 		update next_step set item_bullets = '${JSON.stringify(bullets)}' where id = '${stepId}'; commit;`);
-	const readStep = async (step: unknown) => {
-		const response = await request(
-			caller,
-			`deals/${deal}`,
-			{ method: "GET" },
-			{ DEALS_READ_SCHEMA: "next" },
-		);
-		assert.equal(response.status, 200);
-		const page: unknown = await response.json();
-		assert.ok(isArguments(page) && Array.isArray(page.next_actions));
-		const row = page.next_actions
-			.filter(isArguments)
-			.find((action) => action.id === step);
-		assert.ok(
-			row && Array.isArray(row.step_items) && row.step_items.every(isArguments),
-		);
-		return { row, items: row.step_items };
-	};
+	const readStep = (step: unknown) => readDealStep(caller, deal, step);
 	const initial = await readStep(stepId);
 	const [first, second, fact] = initial.items;
 	assert.ok(first && second && fact);
