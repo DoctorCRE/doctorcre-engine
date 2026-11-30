@@ -834,7 +834,7 @@ test("Doc cites the exact authorized mail review and treats the message as evide
 	assert.deepEqual(message, {
 		ref: { kind: "email", id: mail },
 		label: "Tour confirmation",
-		href,
+		href: "",
 		source,
 		sender: "Sample Host",
 		subject: "Tour confirmation",
@@ -868,7 +868,7 @@ test("Doc cites the exact authorized mail review and treats the message as evide
 		sources: [{ ref: message.ref, href: "https://example.test/other" }],
 	});
 	assert.deepEqual(answer.sources, [
-		{ ref: message.ref, label: "Tour confirmation", href },
+		{ ref: message.ref, label: "Tour confirmation", href: "" },
 	]);
 	assert.equal(answer.proposal, null);
 	const reply = {
@@ -1045,7 +1045,7 @@ test("Doc ranks at most ten priorities and can open an exact draft review outsid
 	assert.deepEqual(message, {
 		ref: { kind: "email", id: foreignMail },
 		label: "Foreign subject",
-		href: `/inbox/card/${encodeURIComponent(`reply_draft:${draft}`)}`,
+		href: "",
 		source: `email:${foreignMail}`,
 		sender: "Foreign Host",
 		subject: "Foreign subject",
@@ -2203,7 +2203,7 @@ test("Doc uses Home group eligibility and each review's exact activity", async (
 						if (!result) continue;
 						assert.partialDeepStrictEqual(result, {
 							ref: { kind: "email", id: activities[key] },
-							href: href(key),
+							href: "",
 							sender: "Example Host",
 							subject: messages[key].subject,
 							happened_at: dates[key],

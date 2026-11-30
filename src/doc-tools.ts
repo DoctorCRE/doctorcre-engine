@@ -17,6 +17,8 @@ import {
 } from "./doc-knowledge.ts";
 import {
 	type FilingSource,
+	hideMailAnswerReviewLinks,
+	hideMailReviewLink,
 	type MailSource,
 	readDocFiling,
 	readDocMail,
@@ -621,7 +623,7 @@ export function registerDocTools(
 					if (reviews.length > 1)
 						state.choices = reviews.map(({ record }) => record);
 					return {
-						...remember(record),
+						...hideMailReviewLink(remember(record)),
 						...facts,
 						reviews: reviews.map(({ record, ...review }) => ({
 							...remember(record),
@@ -638,7 +640,7 @@ export function registerDocTools(
 				const { record, ...facts } = mail;
 				state.exact_mail ??= {};
 				state.exact_mail[id] = { deal_id: facts.deal_id };
-				return { ...remember(record), ...facts };
+				return { ...hideMailReviewLink(remember(record)), ...facts };
 			}),
 	);
 	server.registerTool(
@@ -701,7 +703,10 @@ export function registerDocTools(
 				"Propose a note, next step, reply_draft, reply_revision, or save_plan for partner confirmation. For a save_plan pass ordered lines with unique line_id values. A new_deal line takes a client source and fields {name, owner, phase, kind?, reason?}. A client_contact line takes an exact person from a lead or client source as contact. A critical_date line takes fields {kind, due_on, source, note?}. For client_contact and critical_date, target is a deal source or {line_id} of an earlier new_deal. Use source keys from your current claim. Put only these three non-mail action kinds in a plan.",
 			inputSchema: proposal.omit({ target: true }),
 		},
-		(args) => toolResult(propose(args, state)),
+		(args) =>
+			toolResult(
+				hideMailAnswerReviewLinks({ proposal: propose(args, state) }).proposal,
+			),
 	);
 	server.registerTool(
 		"validate_answer",
@@ -711,6 +716,11 @@ export function registerDocTools(
 				: "Check an answer against this turn's sources.",
 			inputSchema: answer,
 		},
-		(args) => toolResult(validateDocAnswer(args, state, tour?.id, readOnly)),
+		(args) =>
+			toolResult(
+				hideMailAnswerReviewLinks(
+					validateDocAnswer(args, state, tour?.id, readOnly),
+				),
+			),
 	);
 }

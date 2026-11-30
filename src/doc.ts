@@ -32,6 +32,7 @@ import {
 	docLinkPresence,
 	docLinkState,
 } from "./doc-link.ts";
+import { hideMailAnswerReviewLinks } from "./doc-mail.ts";
 import {
 	type DocChoice,
 	type DocProvider,
@@ -445,7 +446,10 @@ export async function recentDocTurns(
 		and position < ${position} and state = 'answered' order by position desc limit 12`.execute(
 		tx,
 	);
-	return rows.reverse();
+	return rows.reverse().map(({ question, answer }) => ({
+		question,
+		answer: hideMailAnswerReviewLinks(answer),
+	}));
 }
 
 async function requestSecondOpinion(c: Context<DocEnv>, id: string) {

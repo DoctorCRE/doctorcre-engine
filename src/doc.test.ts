@@ -6380,6 +6380,28 @@ test("Doc share preview withholds whole private turns and strips actions from th
 	});
 });
 
+test("Doc proposes a reply without revealing the existing draft ID", async () => {
+	const mail = await replyEmail();
+	const draft = await storeJobDraft(mail);
+	const credential = await issue(owner);
+	await client()("/turns", 202, {
+		question: "Write a reply to this email.",
+		idempotency_key: randomUUID(),
+		context: { kind: "email", workflow: "email_reply", id: mail },
+	});
+	const { claim_id } = await claim(credential);
+	const message = await opinionMailRead(credential, claim_id, mail);
+	assert.ok(message);
+	const proposed = await opinionTool(credential, claim_id, "propose_save", {
+		kind: "reply_draft",
+		source: message.source,
+		subject: "Re: Example email",
+		body: "Thanks for the update.",
+	});
+	assert.ok(!proposed.isError, JSON.stringify(proposed));
+	assert.ok(!JSON.stringify(proposed).includes(draft));
+});
+
 for (const review of ["suggestion", "reply draft"] as const) {
 	test(`Doc shares the email but withholds the owner's private ${review} priority`, async () => {
 		const mail = await replyEmail();
@@ -6392,17 +6414,27 @@ for (const review of ["suggestion", "reply draft"] as const) {
 			insert into email_mailbox select $1::uuid, $2::uuid from stamp`,
 			[mail, other],
 		);
+		let reviewId: string;
+		let reviewKind: "reply_draft" | "suggestion";
 		if (review === "reply draft") {
-			await storeJobDraft(mail);
+			reviewKind = "reply_draft";
+			reviewId = await storeJobDraft(mail);
 		} else {
+			reviewKind = "suggestion";
 			const { ref } = await sharedDeal();
-			await db.query(
+			const {
+				rows: [proposal],
+			} = await db.query<{ id: string }>(
 				`with stamp as (select set_config('engine.job', 'old_system', true))
 				insert into proposal (kind, activity_id, activity_kind, evidence, proposed_by_job, deal_id, what, owner_party_id, due_on)
-				select 'next_step', $1, 'email', 'Example evidence', 'old_system', $2, $3, $4, '2026-01-01' from stamp`,
+				select 'next_step', $1, 'email', 'Example evidence', 'old_system', $2, $3, $4, '2026-01-01' from stamp
+				returning id`,
 				[mail, ref.id, suggestion, owner],
 			);
+			assert.ok(proposal);
+			reviewId = proposal.id;
 		}
+		const reviewHref = `/inbox/card/${encodeURIComponent(`${reviewKind}:${reviewId}`)}`;
 
 		const send = client();
 		const recipient = client("dell");
@@ -6420,6 +6452,22 @@ for (const review of ["suggestion", "reply draft"] as const) {
 			mail,
 		);
 		assert.ok(exactMail);
+		assert.ok(
+			!JSON.stringify(exactMail).includes(reviewId),
+			"The ordinary mail read exposed the private review ID",
+		);
+		const validated = await opinionTool(
+			credential,
+			ordinary.claim_id,
+			"validate_answer",
+			{
+				kind: "answer",
+				text: mailQuote,
+				sources: [exactMail.source],
+			},
+		);
+		assert.ok(!validated.isError, JSON.stringify(validated));
+		assert.ok(!JSON.stringify(validated).includes(reviewId));
 		const finish = async (claim_id: string, text: string, source: string) =>
 			assert.equal(
 				(
@@ -6432,6 +6480,10 @@ for (const review of ["suggestion", "reply draft"] as const) {
 				204,
 			);
 		await finish(ordinary.claim_id, mailQuote, exactMail.source);
+		const original = await send(chatPath(chat), 200);
+		assert.partialDeepStrictEqual(original.turns[0]?.answer, {
+			sources: [{ ref: { kind: "email", id: mail }, href: reviewHref }],
+		});
 
 		const privateQuestion = "What is pending in my review for that message?";
 		const { turn } = await send("/turns", 202, {
@@ -6441,6 +6493,7 @@ for (const review of ["suggestion", "reply draft"] as const) {
 		});
 		const priority = await claim(credential);
 		assert.equal(priority.turn.id, turn.id);
+		assert.ok(!JSON.stringify(priority.history).includes(reviewId));
 		const result = await opinionTool(
 			credential,
 			priority.claim_id,
@@ -6479,6 +6532,9 @@ for (const review of ["suggestion", "reply draft"] as const) {
 			);
 			assert.equal(view.withheld_turn_count, 1);
 			assert.equal(view.turns[0]?.answer.text, mailQuote);
+			assert.partialDeepStrictEqual(view.turns[0]?.answer.sources, [
+				{ ref: { kind: "email", id: mail }, href: "" },
+			]);
 			assert.ok(!JSON.stringify(view).includes(suggestion));
 			assert.ok(!JSON.stringify(view).includes(privateQuestion));
 		}
