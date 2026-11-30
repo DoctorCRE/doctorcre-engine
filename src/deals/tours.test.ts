@@ -1,16 +1,17 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { after, before, test } from "node:test";
+import { copyTest, readSchema } from "../test-copy.ts";
 import { type Caller, doorTest } from "../test-door.ts";
 
 const { db, setup, cleanup, save, request } = doorTest();
-const [alex, blair, deal, otherDeal, planned, cancelled, completed, meeting] =
+const [joe, dell, deal, otherDeal, planned, cancelled, completed, meeting] =
 	Array.from({ length: 8 }, () => randomUUID());
 const [earlier, earlierMeeting] = [randomUUID(), randomUUID()];
 const property = randomUUID();
 const client = randomUUID();
-const owner = { user: "alex" };
-const partner = { user: "blair" };
+const owner = { user: "joe" };
+const partner = { user: "dell" };
 const path = `deals/${deal}/tours`;
 const otherPath = `deals/${otherDeal}/tours`;
 const fields = { planned_on: "2026-12-01", stops: [{ property_id: property }] };
@@ -22,13 +23,13 @@ before(async () => {
 		insert into how_found (slug, label) values ('inbound', 'Inbound');
 		insert into role (slug, label) values ('client', 'Client');
 		insert into party (id, kind, name) values
-			('${alex}', 'person', 'Alex Example'), ('${blair}', 'person', 'Blair Example');
+			('${joe}', 'person', 'Alex Example'), ('${dell}', 'person', 'Blair Example');
 		insert into party (id, kind, name, how_found)
 			values ('${client}', 'company', 'Example Clinic', 'inbound');
 		insert into party_role (party_id, role) values ('${client}', 'client');
-		insert into app_user (id, slug) values ('${alex}', 'alex'), ('${blair}', 'blair');
+		insert into app_user (id, slug) values ('${joe}', 'joe'), ('${dell}', 'dell');
 		insert into deal (id, name, owner_user_id) values
-			('${deal}', 'Example Deal', '${alex}'), ('${otherDeal}', 'Sample Deal', '${blair}');
+			('${deal}', 'Example Deal', '${joe}'), ('${otherDeal}', 'Sample Deal', '${dell}');
 		insert into deal_party (deal_id, party_id, role) values ('${otherDeal}', '${client}', 'client');
 		insert into property (id, address) values ('${property}', '1 Example Way');
 		insert into tour_plan (id, deal_id, planned_on) values
@@ -54,7 +55,13 @@ test("both partners see the deal's planned tours and its past tours newest first
 		assert.deepEqual(await save(caller, path, {}, "GET"), [
 			200,
 			{
-				tours: [{ id: planned, planned_on: fields.planned_on }],
+				tours: [
+					{
+						id: planned,
+						planned_on: fields.planned_on,
+						planned_start_time: null,
+					},
+				],
 				past_tours: [
 					{
 						id: completed,
@@ -77,87 +84,344 @@ test("both partners see the deal's planned tours and its past tours newest first
 	assert.equal((await save({ job: "agent" }, path, {}, "GET"))[0], 404);
 });
 
-test("read one plan on its own deal, with the current property facts", async () => {
-	const [status, plan] = await save(partner, `${path}/${planned}`, {}, "GET");
+test("reopen an older plan with unknown times and the current property facts", async () => {
+	const tour = `${path}/${planned}`;
+	const [status, plan] = await save(partner, tour, {}, "GET");
 	assert.equal(status, 200);
 	assert.equal(plan.planned_on, fields.planned_on);
+	assert.equal(plan.planned_start_time, null);
 	assert.deepEqual(plan.stops, [
 		{
 			property_id: property,
 			position: 1,
 			address: "10 Example Way",
 			name: null,
+			planned_start_time: null,
 		},
 	]);
 	assert.equal(
 		(await save(partner, `${otherPath}/${planned}`, {}, "GET"))[0],
 		404,
 	);
+	const edit = { ...key(), ...fields, revision: plan.revision };
+	const [editedStatus, receipt] = await save(partner, tour, edit);
+	assert.equal(editedStatus, 200);
+	assert.deepEqual(receipt, {
+		id: planned,
+		revision: receipt.revision,
+		planned_on: fields.planned_on,
+		planned_start_time: null,
+		notes: null,
+		stops: plan.stops,
+	});
+	assert.deepEqual(await save(partner, tour, edit), [
+		200,
+		{ ...receipt, replayed: true },
+	]);
 });
 
-test("save a shared plan with both kinds of stop and replay without adding another property", async () => {
+test("Joe and Dell save, reopen and replay the exact timed print snapshots", async () => {
 	const draft = {
 		...key(),
 		...fields,
+		planned_start_time: "09:00",
 		notes: "Bring the plans",
 		stops: [
-			...fields.stops,
-			{ address: "20 Example Way", name: "Sample Center" },
+			{ property_id: property, planned_start_time: "09:15" },
+			{
+				address: "20 Example Way",
+				name: "Sample Center",
+				planned_start_time: "10:30",
+			},
 		],
 	};
-	const [status, created] = await save(partner, otherPath, draft);
+	const [status, created] = await save(owner, otherPath, draft);
 	assert.equal(status, 201);
-	assert.deepEqual(await save(partner, otherPath, draft), [
-		201,
-		{ ...created, replayed: true },
-	]);
-	const savedPath = `${otherPath}/${created.id}`;
-	const [readStatus, plan] = await save(owner, savedPath, {}, "GET");
-	assert.equal(readStatus, 200);
-	assert.equal(plan.notes, draft.notes);
-	assert.equal(plan.revision, created.revision);
-	assert.ok(Array.isArray(plan.stops));
-	assert.deepEqual(
-		plan.stops.map(({ address, name }) => ({ address, name })),
-		[
-			{ address: "10 Example Way", name: null },
-			{ address: "20 Example Way", name: "Sample Center" },
+	assert.equal(typeof created.id, "string");
+	assert.ok(typeof created.revision === "number" && created.revision > 0);
+	assert.ok(Array.isArray(created.stops));
+	const newProperty = created.stops[1].property_id;
+	assert.equal(typeof newProperty, "string");
+	assert.notEqual(newProperty, property);
+	const firstSnapshot = {
+		id: created.id,
+		revision: created.revision,
+		planned_on: draft.planned_on,
+		planned_start_time: "09:00",
+		notes: "Bring the plans",
+		stops: [
+			{
+				property_id: property,
+				position: 1,
+				address: "10 Example Way",
+				name: null,
+				planned_start_time: "09:15",
+			},
+			{
+				property_id: newProperty,
+				position: 2,
+				address: "20 Example Way",
+				name: "Sample Center",
+				planned_start_time: "10:30",
+			},
 		],
-	);
-	const [editedStatus, edited] = await save(owner, savedPath, {
-		...key(),
-		...fields,
-		planned_on: "2026-12-05",
-		revision: plan.revision,
-		stops: [plan.stops[1], plan.stops[0]].map(({ property_id }) => ({
-			property_id,
-		})),
-	});
-	assert.equal(editedStatus, 200);
-	assert.notEqual(edited.revision, plan.revision);
-	const [, reopened] = await save(partner, savedPath, {}, "GET");
-	assert.equal(reopened.notes, null);
-	assert.equal(reopened.planned_on, "2026-12-05");
-	assert.ok(Array.isArray(reopened.stops));
+	};
+	assert.deepEqual(created, firstSnapshot);
+	const savedPath = `${otherPath}/${created.id}`;
+	const detail = {
+		deal_id: otherDeal,
+		completed_activity_id: null,
+		cancelled_at: null,
+	};
+	assert.deepEqual(await save(partner, savedPath, {}, "GET"), [
+		200,
+		{ ...firstSnapshot, ...detail },
+	]);
+	const [listStatus, list] = await save(partner, otherPath, {}, "GET");
+	assert.equal(listStatus, 200);
+	assert.ok(Array.isArray(list.tours));
 	assert.deepEqual(
-		reopened.stops.map(({ address }) => address),
-		["20 Example Way", "10 Example Way"],
+		list.tours.find(({ id }) => id === created.id),
+		{
+			id: created.id,
+			planned_on: draft.planned_on,
+			planned_start_time: "09:00",
+		},
 	);
+	const edit = {
+		...key(),
+		planned_on: "2026-12-05",
+		planned_start_time: "23:59",
+		revision: created.revision,
+		stops: [
+			{ property_id: newProperty, planned_start_time: "00:00" },
+			{ property_id: property, planned_start_time: null },
+		],
+	};
+	const [editedStatus, edited] = await save(partner, savedPath, edit);
+	assert.equal(editedStatus, 200);
+	assert.ok(
+		typeof edited.revision === "number" && edited.revision > created.revision,
+	);
+	const secondSnapshot = {
+		id: created.id,
+		revision: edited.revision,
+		planned_on: "2026-12-05",
+		planned_start_time: "23:59",
+		notes: null,
+		stops: [
+			{ ...firstSnapshot.stops[1], position: 1, planned_start_time: "00:00" },
+			{ ...firstSnapshot.stops[0], position: 2, planned_start_time: null },
+		],
+	};
+	assert.deepEqual(edited, secondSnapshot);
+	assert.deepEqual(await save(owner, savedPath, {}, "GET"), [
+		200,
+		{ ...secondSnapshot, ...detail },
+	]);
 	const stamps = await db.query(
 		"select changed_by_user_id from tour_plan where id = $1",
 		[created.id],
 	);
-	assert.deepEqual(stamps.rows, [{ changed_by_user_id: alex }]);
-	const [staleStatus, refused] = await save(partner, savedPath, {
+	assert.deepEqual(stamps.rows, [{ changed_by_user_id: dell }]);
+	await db.query(`begin; set local engine.job = 'old_system';
+		update property set name = 'Renamed Center' where id = '${newProperty}'; commit;`);
+	assert.deepEqual(await save(owner, otherPath, draft), [
+		201,
+		{ ...firstSnapshot, replayed: true },
+	]);
+	assert.deepEqual(await save(partner, savedPath, edit), [
+		200,
+		{ ...secondSnapshot, replayed: true },
+	]);
+	assert.equal(
+		(
+			await db.query("select from property where address = $1", [
+				"20 Example Way",
+			])
+		).rowCount,
+		1,
+	);
+});
+
+test("refuse a stale timed revision without changing the newer plan", async () => {
+	const [createdStatus, created] = await save(owner, otherPath, {
 		...key(),
 		...fields,
-		revision: plan.revision,
+		planned_start_time: "08:00",
+	});
+	assert.equal(createdStatus, 201);
+	const savedPath = `${otherPath}/${created.id}`;
+	const [updatedStatus, edited] = await save(partner, savedPath, {
+		...key(),
+		...fields,
+		revision: created.revision,
+		planned_start_time: "08:30",
+	});
+	assert.equal(updatedStatus, 200);
+	const [staleStatus, refused] = await save(owner, savedPath, {
+		...key(),
+		...fields,
+		revision: created.revision,
+		planned_start_time: "09:00",
 	});
 	assert.deepEqual(
 		[staleStatus, refused.error, refused.current_revision],
 		[409, "version_conflict", edited.revision],
 	);
-	assert.deepEqual(await save(owner, savedPath, {}, "GET"), [200, reopened]);
+	assert.partialDeepStrictEqual((await save(owner, savedPath, {}, "GET"))[1], {
+		revision: edited.revision,
+		planned_start_time: "08:30",
+	});
+});
+
+test("without a published site both partners can search a linked property and save it", async () => {
+	const linkedProperty = randomUUID();
+	await db.query(`begin; set local engine.job = 'old_system';
+		insert into property (id, address, name) values ('${linkedProperty}', '40 Fictional Lane', 'Sample Arcade');
+		insert into deal_property (deal_id, property_id) values ('${otherDeal}', '${linkedProperty}');
+		commit;`);
+	const propertyChoice = {
+		id: linkedProperty,
+		address: "40 Fictional Lane",
+		name: "Sample Arcade",
+	};
+	for (const caller of [owner, partner]) {
+		const response = await request(
+			caller,
+			`deals/${otherDeal}`,
+			{ method: "GET" },
+			{ DEALS_READ_SCHEMA: "next" },
+		);
+		assert.equal(response.status, 200);
+		assert.partialDeepStrictEqual(await response.json(), {
+			client_portal_url: null,
+			properties: [propertyChoice],
+		});
+		assert.deepEqual(
+			await save(caller, "properties/search?query=arcade", {}, "GET"),
+			[200, { properties: [propertyChoice] }],
+		);
+	}
+	const [status, created] = await save(owner, otherPath, {
+		...key(),
+		planned_on: fields.planned_on,
+		planned_start_time: null,
+		stops: [{ property_id: linkedProperty }],
+	});
+	assert.equal(status, 201);
+	assert.partialDeepStrictEqual(created, {
+		planned_start_time: null,
+		stops: [
+			{
+				property_id: linkedProperty,
+				position: 1,
+				address: propertyChoice.address,
+				name: propertyChoice.name,
+				planned_start_time: null,
+			},
+		],
+	});
+	assert.partialDeepStrictEqual(
+		(await save(partner, `${otherPath}/${created.id}`, {}, "GET"))[1],
+		created,
+	);
+});
+
+test("accept only Central HH:MM planning times on the plan and either kind of stop", async () => {
+	const valid = {
+		...fields,
+		planned_start_time: "00:00",
+		stops: [
+			{ property_id: property, planned_start_time: "23:59" },
+			{ address: "70 Fictional Lane", planned_start_time: "00:00" },
+		],
+	};
+	assert.equal((await save(owner, otherPath, { ...key(), ...valid }))[0], 201);
+	for (const planned_start_time of [
+		"24:00",
+		"12:60",
+		"2:30",
+		"12:30:00",
+		"12:30Z",
+		"",
+		1230,
+	]) {
+		for (const bad of [
+			{ ...valid, planned_start_time },
+			{ ...valid, stops: [{ ...valid.stops[0], planned_start_time }] },
+			{ ...valid, stops: [{ ...valid.stops[1], planned_start_time }] },
+		]) {
+			const [status, body] = await save(owner, otherPath, { ...key(), ...bad });
+			assert.deepEqual(
+				[status, body.error],
+				[400, "invalid_field_value"],
+				JSON.stringify(bad),
+			);
+		}
+	}
+});
+
+test("the fresh database refuses invalid planning times on plans and stops", async () => {
+	await assert.rejects(
+		db.query(`set engine.job = 'old_system';
+		update tour_plan set planned_start_time = '24:00' where id = '${planned}'`),
+		{ code: "23514" },
+	);
+	await assert.rejects(
+		db.query(`set engine.job = 'old_system';
+		update tour_stop set planned_start_time = '12:30:00' where tour_plan_id = '${planned}'`),
+		{ code: "23514" },
+	);
+});
+
+test("the planning-time migration keeps old times unknown and can run twice", async (t) => {
+	const legacy = copyTest();
+	await legacy.setup();
+	t.after(legacy.cleanup);
+	await legacy.db.query("drop table tour_stop, tour_plan");
+	await legacy.db.query(await readSchema("add-tour-plans.sql"));
+	await legacy.db.query(`begin; set local engine.job = 'old_system';
+		insert into party (id, kind, name) values ('${joe}', 'person', 'Example Partner');
+		insert into app_user (id, slug) values ('${joe}', 'joe');
+		insert into deal (id, name, owner_user_id) values ('${deal}', 'Example Deal', '${joe}');
+		insert into property (id, address) values ('${property}', '10 Example Way');
+		insert into tour_plan (id, deal_id, planned_on) values ('${planned}', '${deal}', '2026-12-01');
+		insert into tour_stop (tour_plan_id, property_id, position) values ('${planned}', '${property}', 1);
+		commit;`);
+	const migration = await readSchema("add-tour-planning-time.sql");
+	await legacy.db.query("set search_path = public");
+	await legacy.db.query(migration);
+	assert.deepEqual((await legacy.db.query("show search_path")).rows, [
+		{ search_path: "public" },
+	]);
+	await legacy.db.query(
+		`set search_path = next; set role engine; set engine.user_id = '${joe}'`,
+	);
+	const times = () =>
+		legacy.db.query(`select p.revision, p.planned_start_time as plan_time, s.planned_start_time as stop_time
+		from tour_plan p join tour_stop s on s.tour_plan_id = p.id`);
+	const before = (await times()).rows;
+	assert.deepEqual(before, [{ revision: 2, plan_time: null, stop_time: null }]);
+	await assert.rejects(
+		legacy.db.query("update tour_plan set planned_start_time = '24:00'"),
+		{ code: "23514" },
+	);
+	await assert.rejects(
+		legacy.db.query(`insert into tour_stop (tour_plan_id, property_id, position, planned_start_time)
+		values ('${planned}', '${property}', 2, '09:90')`),
+		{ code: "23514" },
+	);
+	await legacy.db.query(`update tour_plan set planned_start_time = '09:00'; delete from tour_stop;
+		insert into tour_stop (tour_plan_id, property_id, position, planned_start_time)
+		values ('${planned}', '${property}', 1, '09:15')`);
+	const timed = (await times()).rows;
+	assert.deepEqual(timed, [
+		{ revision: 5, plan_time: "09:00", stop_time: "09:15" },
+	]);
+	await legacy.db.query("reset role");
+	await legacy.db.query(migration);
+	assert.deepEqual((await times()).rows, timed);
 });
 
 test("refuse edits to finalized plans or to another deal's tour", async () => {
@@ -234,7 +498,7 @@ test("complete a tour once with the actual time, distinct visited stops, and par
 		...key(),
 		revision: created.revision,
 		happened_at,
-		party_ids: [alex],
+		party_ids: [joe],
 		visited_stops: [
 			{ property_id: property },
 			{ property_id: property.toUpperCase() },
@@ -299,7 +563,7 @@ test("complete a tour once with the actual time, distinct visited stops, and par
 	);
 	assert.deepEqual(
 		new Set(rows.map((row) => row.party_id)),
-		new Set([alex, client]),
+		new Set([joe, client]),
 	);
 	const { correspondence } = await readOtherDeal();
 	assert.equal(correspondence.length, 1);
@@ -351,7 +615,7 @@ test("cancel a tour into deal history without recording a meeting", async () => 
 		(event: { verb: string }) => event.verb === "cancel-tour",
 	);
 	assert.partialDeepStrictEqual(cancellation, {
-		actor: "blair",
+		actor: "dell",
 		activity_id: null,
 	});
 	const [, active] = await save(owner, otherPath, {}, "GET");
