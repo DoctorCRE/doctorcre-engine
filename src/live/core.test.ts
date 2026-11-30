@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { z } from "zod";
 import * as live from "./core.ts";
+import { type DealPresenceLease, updateDealPresence } from "./deal-presence.ts";
 
 class FakeSocket implements live.LiveSocket {
 	readonly received: live.ServerMessage[] = [];
@@ -39,6 +41,7 @@ function harness(startMs = 1_700_000_000_000) {
 	return {
 		state,
 		add,
+		now: () => clock,
 		advance: (ms: number) => (clock += ms),
 		publish: (...list: live.NoticeInput[]) =>
 			live.publishNotices(state, hub, list, clock),
@@ -68,6 +71,227 @@ test("tag routing isolates tabs, per-user tabs, Macs, jobs and broken sockets", 
 	assert.deepEqual(topics(tabB), ["deal"]);
 	assert.deepEqual(topics(macA), ["doc_work"]);
 	assert.deepEqual(topics(outbox), ["reply_delivery"]);
+});
+
+const firstDeal = "00000000-0000-4000-8000-000000000001";
+const secondDeal = "00000000-0000-4000-8000-000000000002";
+const refusedDeal = "00000000-0000-4000-8000-000000000003";
+const syntheticPresenceFrame = z.discriminatedUnion("type", [
+	z.strictObject({ type: z.literal("deal_view"), dealId: z.uuid().nullable() }),
+	z.strictObject({ type: z.literal("deal_presence_heartbeat") }),
+]);
+
+function presenceHarness() {
+	const h = harness(0);
+	const leases = new Map<live.LiveSocket, DealPresenceLease>();
+	const signedIn = new Map<
+		FakeSocket,
+		{
+			partner: "joe" | "dell";
+			session: string;
+			heartbeatAt: number;
+			allowed: ReadonlySet<string>;
+		}
+	>();
+	const apply = (event: Parameters<typeof updateDealPresence>[1]) =>
+		updateDealPresence(leases, event, h.now());
+	function receive(socket: FakeSocket, raw: unknown) {
+		const tab = signedIn.get(socket);
+		const frame = syntheticPresenceFrame.safeParse(raw);
+		if (!tab || !frame.success) return "refused";
+		if (frame.data.type === "deal_presence_heartbeat") {
+			tab.heartbeatAt = h.now();
+			apply({ kind: "heartbeat", socket });
+		} else {
+			const { dealId } = frame.data;
+			if (dealId === null || !tab.allowed.has(dealId)) {
+				apply({ kind: "leave", socket });
+				if (dealId !== null) return "refused";
+			} else {
+				apply({
+					kind: "view",
+					socket,
+					dealId,
+					partner: tab.partner,
+					session: tab.session,
+					heartbeatAt: tab.heartbeatAt,
+				});
+			}
+		}
+		return "accepted";
+	}
+	return {
+		...h,
+		tab(
+			partner: "joe" | "dell",
+			session: string,
+			{
+				after,
+				allowed = [firstDeal, secondDeal],
+			}: {
+				after?: string;
+				allowed?: string[];
+			} = {},
+		) {
+			const socket = h.add(live.tabTags(partner, session));
+			signedIn.set(socket, {
+				partner,
+				session,
+				heartbeatAt: h.now(),
+				allowed: new Set(allowed),
+			});
+			h.connect(socket, after);
+			return socket;
+		},
+		receive,
+		view: (socket: FakeSocket, dealId: string | null) =>
+			receive(socket, { type: "deal_view", dealId }),
+		heartbeat: (socket: FakeSocket) =>
+			receive(socket, { type: "deal_presence_heartbeat" }),
+		close(socket: FakeSocket) {
+			signedIn.delete(socket);
+			apply({ kind: "leave", socket });
+		},
+		signOut(session: string) {
+			for (const [socket, tab] of signedIn)
+				if (tab.session === session) signedIn.delete(socket);
+			apply({ kind: "sign_out", session });
+		},
+		expire: () => apply({ kind: "expire" }),
+	};
+}
+
+const presenceFrames = (socket: FakeSocket) =>
+	socket.received.filter((frame) => frame.type === "deal_presence");
+const presence = (dealId: string, ...partners: ("joe" | "dell")[]) => ({
+	type: "deal_presence",
+	dealId,
+	partners,
+});
+
+test("visible tabs receive only other partners on the exact deal and count each partner once", () => {
+	const h = presenceHarness();
+	const joe = h.tab("joe", "s-joe");
+	const dell = h.tab("dell", "s-dell");
+	const secondDell = h.tab("dell", "s-dell");
+	const mac = h.add(live.macTags("dell", "l-dell"));
+	assert.equal(h.view(joe, firstDeal), "accepted");
+	assert.deepEqual(presenceFrames(joe), [presence(firstDeal)]);
+	assert.deepEqual(presenceFrames(dell), []);
+	assert.equal(h.view(mac, firstDeal), "refused");
+
+	h.view(dell, firstDeal);
+	h.view(secondDell, firstDeal);
+	assert.deepEqual(presenceFrames(dell), [presence(firstDeal, "joe")]);
+	assert.deepEqual(presenceFrames(secondDell), [presence(firstDeal, "joe")]);
+	assert.deepEqual(presenceFrames(joe), [
+		presence(firstDeal),
+		presence(firstDeal, "dell"),
+	]);
+
+	h.view(dell, null);
+	assert.equal(presenceFrames(joe).length, 2);
+	h.view(secondDell, secondDeal);
+	assert.deepEqual(presenceFrames(joe).at(-1), presence(firstDeal));
+	assert.deepEqual(presenceFrames(secondDell).at(-1), presence(secondDeal));
+	assert.deepEqual(presenceFrames(mac), []);
+});
+
+test("refused or forged declarations cannot expose a deal or retain the prior view", () => {
+	const h = presenceHarness();
+	const joe = h.tab("joe", "s-joe");
+	const dell = h.tab("dell", "s-dell", { allowed: [firstDeal] });
+	h.view(joe, firstDeal);
+	assert.equal(
+		h.receive(dell, { type: "deal_view", dealId: firstDeal, partner: "joe" }),
+		"refused",
+	);
+	assert.equal(h.view(dell, "bad-id"), "refused");
+	assert.deepEqual(presenceFrames(dell), []);
+	assert.deepEqual(presenceFrames(joe), [presence(firstDeal)]);
+
+	h.view(dell, firstDeal);
+	assert.equal(h.view(dell, refusedDeal), "refused");
+	assert.deepEqual(presenceFrames(dell), [presence(firstDeal, "joe")]);
+	assert.deepEqual(presenceFrames(joe), [
+		presence(firstDeal),
+		presence(firstDeal, "dell"),
+		presence(firstDeal),
+	]);
+	h.view(joe, secondDeal);
+	assert.equal(h.view(dell, secondDeal), "refused");
+	assert.deepEqual(presenceFrames(joe).at(-1), presence(secondDeal));
+	assert.equal(presenceFrames(dell).length, 1);
+});
+
+test("closing a connection or signing out a session removes its view", () => {
+	const h = presenceHarness();
+	const joe = h.tab("joe", "s-joe");
+	const dell = h.tab("dell", "s-dell");
+	const anotherSession = h.tab("dell", "s-other");
+	const sameSession = h.tab("dell", "s-dell");
+	for (const tab of [joe, dell, anotherSession, sameSession])
+		h.view(tab, firstDeal);
+
+	h.signOut("s-dell");
+	assert.equal(h.view(dell, firstDeal), "refused");
+	assert.equal(h.view(sameSession, firstDeal), "refused");
+	assert.equal(presenceFrames(joe).length, 2);
+	h.close(anotherSession);
+	assert.equal(h.heartbeat(anotherSession), "refused");
+	assert.deepEqual(presenceFrames(joe).at(-1), presence(firstDeal));
+});
+
+test("the last authenticated heartbeat sets expiry and a lost tab cannot revive a view", () => {
+	const h = presenceHarness();
+	const joe = h.tab("joe", "s-joe");
+	const dell = h.tab("dell", "s-dell");
+	h.view(joe, firstDeal);
+	h.view(dell, secondDeal);
+	h.advance(30_000);
+	h.heartbeat(dell);
+	h.advance(20_000);
+	h.heartbeat(joe);
+	h.view(dell, firstDeal);
+	assert.deepEqual(presenceFrames(joe).at(-1), presence(firstDeal, "dell"));
+
+	h.advance(39_999);
+	assert.equal(h.expire(), 90_000);
+	assert.deepEqual(presenceFrames(joe).at(-1), presence(firstDeal, "dell"));
+	h.advance(1);
+	assert.equal(h.expire(), 110_000);
+	assert.deepEqual(presenceFrames(joe).at(-1), presence(firstDeal));
+	const received = presenceFrames(dell).length;
+	h.view(dell, secondDeal);
+	assert.equal(presenceFrames(dell).length, received);
+	h.heartbeat(dell);
+	assert.deepEqual(presenceFrames(joe).at(-1), presence(firstDeal));
+	h.advance(20_000);
+	assert.equal(h.expire(), null);
+});
+
+test("reconnect reads current presence separately from stored notices and replay", () => {
+	const h = presenceHarness();
+	const joe = h.tab("joe", "s-joe");
+	const dell = h.tab("dell", "s-dell");
+	h.publish(msg("deal", firstDeal, 1));
+	const recorded = structuredClone(h.state);
+	h.view(joe, firstDeal);
+	h.view(dell, firstDeal);
+	h.close(dell);
+	const reconnected = h.tab("dell", "s-dell", { after: "ep-1:0" });
+	assert.deepEqual(reconnected.received, [
+		{ type: "notice", seq: 1, topic: "deal", id: firstDeal, version: 1 },
+		{ type: "hello", epoch: "ep-1", seq: 1 },
+	]);
+	h.view(reconnected, secondDeal);
+	assert.deepEqual(presenceFrames(reconnected), [presence(secondDeal)]);
+	h.view(reconnected, firstDeal);
+	assert.deepEqual(
+		presenceFrames(reconnected).at(-1),
+		presence(firstDeal, "joe"),
+	);
+	assert.deepEqual(h.state, recorded);
 });
 
 test("connect sends hello, replays deduplicated filtered notices, and resets on epoch or gap", () => {
