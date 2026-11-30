@@ -158,12 +158,13 @@ export async function readOpenDeals(
 	scope: Scope,
 	definition: Pick<z.infer<typeof metricDefinition>, "revision" | "unit">,
 	day: Awaited<ReturnType<typeof readOpenDealsDay>>,
+	boardCounts?: { count: number; parked_count: number },
 ) {
 	const { surface, ...normalizedScope } = scope;
 	const counts =
 		scope.surface === "home"
 			? await readHomeDealCounts(db, day.monday, definition.revision)
-			: await countBoardDeals(db, scope);
+			: (boardCounts ?? (await countBoardDeals(db, scope)));
 	return {
 		key: "open_deals",
 		revision: definition.revision,

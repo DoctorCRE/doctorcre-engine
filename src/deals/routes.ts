@@ -35,7 +35,7 @@ import { decodeCursor, readChanges } from "./changes.ts";
 import { readClientFit } from "./client-fit.ts";
 import { readDealDetail } from "./detail.ts";
 import { readDealPhaseHistory } from "./field-history.ts";
-import { readNextBoard } from "./next-board.ts";
+import { readNextBoardWithHeadline } from "./next-board.ts";
 import {
 	readNextDealDetail,
 	readNextDealDocumentText,
@@ -186,7 +186,7 @@ deals.get("/deals", async (c): Promise<Response> => {
 	if (c.env.DEALS_READ_SCHEMA !== "next")
 		return answer(c, "deal-room-board", (db) => readBoard(db, input));
 	return answerNextRead(c, "deal-room-board", async (db) => {
-		const board = await readNextBoard(db, input);
+		const { board, headline } = await readNextBoardWithHeadline(db, input);
 		if (input.workspace !== "team") return board;
 
 		const definition = await attempt(db, () => readOpenDealsDefinition(db));
@@ -196,6 +196,7 @@ deals.get("/deals", async (c): Promise<Response> => {
 					{ surface: "local_deals", owner: "all", shortcut: "all" },
 					definition,
 					await readOpenDealsDay(db),
+					headline,
 				)
 			: { status: "unavailable" };
 		return { ...board, open_deals };

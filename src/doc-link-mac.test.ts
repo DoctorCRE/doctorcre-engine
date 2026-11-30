@@ -234,6 +234,10 @@ for (const provider of ["claude", "codex"] as const) {
 		let cursor = 0;
 		let failed: unknown;
 		const server = createServer(async (request, response) => {
+			if (request.method !== "POST") {
+				response.writeHead(405, { Allow: "POST" }).end();
+				return;
+			}
 			try {
 				assert.ok(scenario);
 				assert.equal(request.url, "/api/engine/doc/mcp");
@@ -276,6 +280,10 @@ for (const provider of ["claude", "codex"] as const) {
 		t.after(() => server.close());
 		const address = server.address();
 		assert.ok(address && typeof address === "object");
+		const origin = `http://127.0.0.1:${address.port}`;
+		// Local apps can probe newly opened loopback ports.
+		const probe = await fetch(origin);
+		assert.equal(probe.status, 405);
 		for (const next of scenarios) {
 			scenario = next;
 			cursor = 0;
@@ -292,7 +300,7 @@ for (const provider of ["claude", "codex"] as const) {
 					prompt: macDocPrompt,
 					allowTools: false,
 					chat: {
-						url: `http://127.0.0.1:${address.port}/api/engine/doc/mcp`,
+						url: `${origin}/api/engine/doc/mcp`,
 						claimId: firstClaim,
 						credential,
 					},

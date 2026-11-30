@@ -508,14 +508,14 @@ function homeReviewGroups(
 		visible_suggestions as (${visibleSuggestions(userId, mailGroups)}),
 		suggestion_groups as (${suggestionRows(dashboard)}),
 		draft_cards as (
-			select d.*, greatest(d.draft_change_id, s.suggestion_change_id) as source_change_id,
+			select d.*, greatest(d.draft_change_id, s.suggestion_change_id)::text as source_change_id,
 				s.suggestions, s.member_ids, s.pending_member_ids, s.due_on, coalesce(s.late_target, false) as late_target
 			from draft_groups d
 			left join suggestion_groups s on s.mail_group = d.mail_group and not d.sent_confirmed
 			where d.status = 'pending' or s.id is null
 				${dashboard ? sql`or s.kind = 'email_lead'` : sql``}
 		), suggestion_cards as (
-			select s.*, greatest(s.suggestion_change_id, d.draft_change_id) as source_change_id,
+			select s.*, greatest(s.suggestion_change_id, d.draft_change_id)::text as source_change_id,
 				case when d.id is not null then jsonb_build_object('id', d.id, 'version', d.source_version,
 					'status', d.status, 'failure_reason', d.failure_reason) end as fallback_reply_draft
 			from suggestion_groups s
@@ -530,31 +530,24 @@ const summaryFields = sql`summary.text as email_summary, ${savedEmailAction} as 
 const cardSummary = (activityId: string) =>
 	sql`left join lateral ${currentEmailSummary(sql.ref(activityId))} summary on true`;
 
-function draftCards(
-	groups: RawBuilder<unknown>,
-	limit: number | null,
-	filter?: RawBuilder<boolean>,
-) {
+const draftOrder = sql`sent_confirmed, activity_at desc, id`;
+const suggestionOrder = sql`activity_at desc, id`;
+
+function draftCards(limit: number | null, filter?: RawBuilder<boolean>) {
 	return sql<Draft>`
-		${groups}
 		select card.*, ${summaryFields} from draft_cards card
 		${cardSummary("card.email_activity_id")}
 		${filter ? sql`where ${filter}` : sql``}
-		order by sent_confirmed, activity_at desc, id limit ${limit}
+		order by ${draftOrder} limit ${limit}
 	`;
 }
 
-function suggestionCards(
-	groups: RawBuilder<unknown>,
-	limit: number | null,
-	filter?: RawBuilder<boolean>,
-) {
+function suggestionCards(limit: number | null, filter?: RawBuilder<boolean>) {
 	return sql<Suggestion>`
-		${groups}
 		select card.*, ${summaryFields} from suggestion_cards card
 		${cardSummary("card.activity_id")}
 		${filter ? sql`where ${filter}` : sql``}
-		order by activity_at desc, id limit ${limit}
+		order by ${suggestionOrder} limit ${limit}
 	`;
 }
 
@@ -574,7 +567,7 @@ function markedReviews<Row extends ReviewRow>(
 	kind: ReviewKind,
 ) {
 	return sql<Row & ReviewMark>`
-		select card.*, history.mark_version, coalesce(history.item_id, card.id) as mark_item_id,
+		select card.*, history.mark_version::text, coalesce(history.item_id, card.id) as mark_item_id,
 			case when m.snoozed_until > now() then m.snoozed_until end as snoozed_until,
 			m.waiting_reason
 		from (${rows}) card
@@ -596,17 +589,16 @@ export async function lockHomeReview(
 	id: string,
 	userId: string,
 ) {
+	const groups = homeReviewGroups(userId, {
+		dashboard: kind === "reply_draft",
+	});
 	const query =
 		kind === "reply_draft"
-			? draftCards(
-					homeReviewGroups(userId, { dashboard: true }),
-					1,
-					sql`id = ${id} and status <> 'sent'`,
-				)
-			: suggestionCards(homeReviewGroups(userId), 1, sql`id = ${id}`);
+			? draftCards(1, sql`id = ${id} and status <> 'sent'`)
+			: suggestionCards(1, sql`id = ${id}`);
 	const {
 		rows: [group],
-	} = await query.execute(tx);
+	} = await sql<Draft | Suggestion>`${groups} ${query}`.execute(tx);
 	if (!group) return;
 	const draftId =
 		"fallback_reply_draft" in group ? group.fallback_reply_draft?.id : group.id;
@@ -629,7 +621,9 @@ export async function lockHomeReview(
 	}
 	const {
 		rows: [card],
-	} = await markedReviews<ReviewRow>(query, userId, kind).execute(tx);
+	} = await sql<ReviewRow & ReviewMark>`
+		${groups} ${markedReviews<ReviewRow>(query, userId, kind)}
+	`.execute(tx);
 	return (
 		card && {
 			source_version: card.source_change_id,
@@ -911,9 +905,8 @@ export async function readHomeReviewCards(
 		scope?.kind === "suggestion"
 			? sql<boolean>`${scope.id}::uuid = any(pending_member_ids)`
 			: undefined;
-	const drafts = await markedReviews(
+	const drafts = markedReviews(
 		draftCards(
-			groups,
 			limit,
 			emailActivityIds
 				? sql`card.email_activity_id = any(${emailActivityIds}::uuid[])`
@@ -921,10 +914,9 @@ export async function readHomeReviewCards(
 		),
 		userId,
 		"reply_draft",
-	).execute(db);
-	const suggestions = await markedReviews(
+	);
+	const suggestions = markedReviews(
 		suggestionCards(
-			groups,
 			limit,
 			draftId
 				? sql`fallback_reply_draft->>'id' = ${draftId}`
@@ -934,13 +926,29 @@ export async function readHomeReviewCards(
 		),
 		userId,
 		"proposal",
-	).execute(db);
+	);
+	const {
+		rows: [
+			{ drafts: draftResults, suggestions: suggestionResults } = {
+				drafts: [],
+				suggestions: [],
+			},
+		],
+	} = await sql<{
+		drafts: (Draft & ReviewMark)[];
+		suggestions: (Suggestion & ReviewMark)[];
+	}>`
+		${groups}
+		select
+			(select coalesce(json_agg(card order by ${draftOrder}), '[]') from (${drafts}) card) as drafts,
+			(select coalesce(json_agg(card order by ${suggestionOrder}), '[]') from (${suggestions}) card) as suggestions
+	`.execute(db);
 	const draftRows = dashboard
-		? drafts.rows.filter(({ sent_confirmed }) => !sent_confirmed)
-		: drafts.rows;
+		? draftResults.filter(({ sent_confirmed }) => !sent_confirmed)
+		: draftResults;
 	const suggestionRows = dashboard
-		? suggestions.rows.filter(({ kind }) => kind !== "email_lead")
-		: suggestions.rows;
+		? suggestionResults.filter(({ kind }) => kind !== "email_lead")
+		: suggestionResults;
 	return [
 		...draftRows.map((draft) => ({
 			...reviewCard(
@@ -1225,22 +1233,16 @@ async function homeMailPriorityRows(
 	userId: string,
 	limit: number,
 ) {
-	const suggestions = markedReviews(
-		sql<Suggestion>`select * from suggestion_cards`,
-		userId,
-		"proposal",
-	);
-	const drafts = markedReviews(
-		sql<Draft>`select * from draft_cards`,
-		userId,
-		"reply_draft",
-	);
 	const { rows } = await sql<MailPriority>`
-		${homeReviewGroups(userId)}, marked_drafts as (${drafts}),
-		cards as (
+		${homeReviewGroups(userId)}, pending_drafts as (
+			select id, mail_group, source_change_id, email_activity_id
+			from draft_cards where status = 'pending'
+		), cards as (
 			select coalesce('reply_draft:' || draft.id, 'suggestion:' || card.id) as item_id,
 				coalesce(draft.source_change_id, standalone.source_change_id) as source_change_id,
-				case when draft.id is not null then draft.mark_version else standalone.mark_version end as mark_version,
+				coalesce(draft.id, standalone.id) as mark_id,
+				case when draft.id is not null then 'reply_draft' else 'proposal' end as mark_kind,
+				case when draft.id is not null then array[draft.id] else standalone.member_ids end as mark_members,
 				coalesce(draft.email_activity_id, card.latest_activity_id) as title_activity_id,
 				case when draft.id is null then ref.id end as proposal_id,
 				draft.id as reply_draft_id,
@@ -1250,27 +1252,19 @@ async function homeMailPriorityRows(
 				case when draft.id is not null then 'Review reply draft' else ref.suggestion_title end as suggestion
 			from suggestion_groups card
 			join visible_suggestions ref using (activity_kind, source_key)
-			left join marked_drafts draft on draft.mail_group = card.mail_group and draft.status = 'pending'
-			left join (${suggestions}) standalone on standalone.id = card.id
+			left join pending_drafts draft on draft.mail_group = card.mail_group
+			left join suggestion_cards standalone on standalone.id = card.id
 			where card.activity_kind = 'email'
 				and ref.status = 'pending'
 				and ref.decision_position = 1
-				and case when draft.id is not null then draft.snoozed_until is null
-					else standalone.snoozed_until is null end
 				and ref.kind in ${mailPriorityKinds}
 			union all
-			select 'reply_draft:' || card.id, card.source_change_id, card.mark_version,
+			select 'reply_draft:' || card.id, card.source_change_id, card.id, 'reply_draft', array[card.id],
 				card.email_activity_id, null, card.id, 'reply_draft', card.email_activity_id, card.email_activity_id, null, 'Review reply draft'
-			from marked_drafts card
-			where card.status = 'pending' and card.snoozed_until is null
-		), ranked as (
+			from pending_drafts card
+		), eligible as (
 			select cards.*, e.conversation_id, a.happened_at, review.happened_at as review_happened_at,
-				${senderLabel("title_email")} as sender,
-				coalesce(nullif(btrim(title_email.subject), ''), 'No subject') as subject,
-				row_number() over (
-					partition by e.conversation_id, case when e.conversation_id is null then e.activity_id end
-					order by cards.due_on nulls last, a.happened_at, coalesce(cards.proposal_id, cards.reply_draft_id)
-				) as position
+				title_email.sender, title_email.sender_name, title_email.subject
 			from cards
 			join email e on e.activity_id = cards.activity_id
 			join email title_email on title_email.activity_id = cards.title_activity_id
@@ -1279,13 +1273,37 @@ async function homeMailPriorityRows(
 			where not exists (
 				select from party_email pe join app_user u on u.id = pe.party_id where pe.address = e.sender
 			)
+		), mark_targets as (
+			select distinct mark_kind, mark_id, mark_members from eligible where mark_id is not null
+		), latest_marks as (
+			select distinct on (target.mark_kind, target.mark_id)
+				target.mark_kind, target.mark_id, member.item_id, h.id as mark_version
+			from mark_targets target
+			cross join lateral unnest(target.mark_members) member(item_id)
+			join change h on h.table_name = 'home_mark'
+				and h.record = jsonb_build_object('user_id', ${userId}::uuid, 'item_kind', target.mark_kind, 'item_id', member.item_id)
+			order by target.mark_kind, target.mark_id, h.id desc
+		), ranked as (
+			select eligible.*, history.mark_version,
+				row_number() over (
+					partition by conversation_id, case when conversation_id is null then activity_id end
+					order by due_on nulls last, happened_at, coalesce(eligible.proposal_id, eligible.reply_draft_id)
+				) as position
+			from eligible
+			left join latest_marks history using (mark_kind, mark_id)
+			left join home_mark m on m.user_id = ${userId}::uuid
+				and m.item_kind = eligible.mark_kind and m.item_id = coalesce(history.item_id, eligible.mark_id)
+			where (m.snoozed_until > now()) is not true
+		), picked as (
+			select * from ranked where position = 1
+			order by due_on nulls last, happened_at, item_id limit ${limit}
 		)
 		select item_id, source_change_id || ':' || coalesce(mark_version, 0) || ':inbox' as base_version,
 			proposal_id, reply_draft_id, kind, suggestion, due_on,
-			conversation_id, sender, subject, review_activity_id, review_happened_at
-		from ranked where position = 1
+			conversation_id, ${senderLabel("title_email")} as sender,
+			coalesce(nullif(btrim(subject), ''), 'No subject') as subject, review_activity_id, review_happened_at
+		from picked title_email
 		order by due_on nulls last, happened_at, item_id
-		limit ${limit}
 	`.execute(db);
 	return rows;
 }
