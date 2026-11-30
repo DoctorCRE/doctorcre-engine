@@ -59,6 +59,7 @@ export function readDocEdits<T>(schema: z.ZodType<T>, value: unknown): T {
 async function lockTarget(
 	tx: Transaction<DB>,
 	{ kind, id }: z.infer<typeof target>["ref"],
+	save: "note" | "next_step",
 ) {
 	if (kind !== "deal") {
 		// Match merge_party's order. New deal links need key-share on a lead's party.
@@ -66,7 +67,7 @@ async function lockTarget(
 		await sql`select id from party where id = ${id} ${lock}`.execute(tx);
 	}
 	const query = {
-		deal: sql`select id from deal where id = ${id} for key share`,
+		deal: sql`select id from deal where id = ${id} ${save === "next_step" ? sql`for no key update` : sql`for key share`}`,
 		lead: sql`select r.party_id from party_role r
 			where r.party_id = ${id} and ${searchableLead} for share of r`,
 		client: sql`select party_id from client where party_id = ${id} for key share`,
@@ -82,7 +83,7 @@ export async function saveDocNote(
 	text: string,
 	idempotency_key: string,
 ) {
-	const subject = await lockTarget(tx, ref);
+	const subject = await lockTarget(tx, ref, "note");
 	const { activity_id } = await recordActivity(tx, {
 		idempotency_key,
 		kind: "note",
@@ -117,7 +118,7 @@ export async function saveDocRecord(
 		);
 		return { kind, id, href };
 	}
-	const subject = await lockTarget(tx, ref);
+	const subject = await lockTarget(tx, ref, kind);
 	const { what, due_on } = readDocEdits(stepEdits, edits);
 	try {
 		const { next_step_id } = await createStep(tx, {

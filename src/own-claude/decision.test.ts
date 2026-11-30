@@ -1,17 +1,25 @@
 import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
 import { createHmac, randomBytes, randomUUID } from "node:crypto";
-import { test } from "node:test";
+import { type TestContext, test } from "node:test";
+import { fileURLToPath, URL } from "node:url";
 import { z } from "zod";
 import { withPartnerAuth } from "../partner-auth.ts";
 import { readSchema } from "../test-copy.ts";
 import { doorTest } from "../test-door.ts";
 import { partnerApp } from "../worker.ts";
 import type { EvidenceRef, ProposalAction } from "./actions.ts";
+import { callReadTool } from "./reads.ts";
 
 const issuer = "https://app.example.test";
 const resource = "https://engine.example.test/mcp";
+const job = { job: "agent", for_user: "joe" };
 
-test("signed-in Claude decisions", async (t) => {
+test("signed-in Claude decisions", (t) => decisions(t, false));
+test("signed-in Claude decisions on an upgraded copy", (t) =>
+	decisions(t, true));
+
+async function decisions(t: TestContext, upgraded: boolean) {
 	const door = doorTest();
 	await door.setup();
 	const { db } = door;
@@ -293,6 +301,20 @@ test("signed-in Claude decisions", async (t) => {
 	}
 
 	const outcome = 'They said "send the terms".';
+	if (upgraded) {
+		const checkRepaired = await repairedCopy();
+		await t.test(
+			"reviews and completes the original actions from a repaired copy",
+			checkRepaired,
+		);
+	}
+	await writerRaces();
+	await t.test(
+		"keeps the held ordinary step date with a newer call follow-up",
+		heldDate,
+	);
+	if (upgraded) return;
+
 	for (const [ordinary, call] of [
 		[true, false],
 		[false, true],
@@ -365,38 +387,7 @@ test("signed-in Claude decisions", async (t) => {
 					).rows,
 					[{ status: "open", completion_outcome: null }],
 				);
-				const detail = await partnerApp.request(
-					`${issuer}/api/engine/deals/${id}`,
-					{ headers: joeHeaders },
-					env,
-				);
-				assert.equal(detail.status, 200);
-				const { events } = z
-					.object({
-						events: z.array(
-							z.object({
-								id: z.string(),
-								actor: z.string().nullable(),
-								verb: z.string().nullable(),
-								new_value: z.unknown(),
-							}),
-						),
-					})
-					.parse(await detail.json());
-				assert.equal(
-					events.filter((event) => event.verb === "complete-action").length,
-					ids.length,
-				);
-				assert.ok(
-					events.some(
-						(event) =>
-							event.id === String(first.change_id) &&
-							event.actor === "joe" &&
-							z
-								.object({ completion_outcome: z.literal(outcome) })
-								.safeParse(event.new_value).success,
-					),
-				);
+				await assertCompletionHistory(id, completed);
 			},
 		);
 	}
@@ -610,18 +601,20 @@ test("signed-in Claude decisions", async (t) => {
 		},
 	);
 
-	async function waitForLocks(fragment: string, count: number) {
+	async function waitForLocks(fragment: string | string[], count: number) {
 		const deadline = Date.now() + 5_000;
 		while (Date.now() < deadline) {
 			await db.query("select pg_stat_clear_snapshot()");
-			const {
-				rows: [row],
-			} = await db.query<{ count: number }>(
-				`select count(*)::int from pg_stat_activity where datname = current_database()
-					and pid <> pg_backend_pid() and wait_event_type = 'Lock' and query like '%' || $1 || '%'`,
-				[fragment],
+			const { rows } = await db.query<{ query: string }>(
+				`select query from pg_stat_activity where datname = current_database()
+					and pid <> pg_backend_pid() and wait_event_type = 'Lock' and query like any($1)`,
+				[
+					(typeof fragment === "string" ? [fragment] : fragment).map(
+						(part) => `%${part}%`,
+					),
+				],
 			);
-			if (row?.count === count) return;
+			if (rows.length === count) return rows;
 		}
 		assert.fail(`Expected ${count} waiters on ${fragment}`);
 	}
@@ -666,68 +659,420 @@ test("signed-in Claude decisions", async (t) => {
 		);
 	}
 
-	for (const appFirst of [true, false]) {
-		await t.test(
-			`serializes with an app replacement when the ${appFirst ? "app" : "confirmation"} wins`,
-			async () => {
-				const id = await deal();
-				const { ids, ...proofs } = await steps(id, true, true);
-				const p = await propose(
-					{ kind: "complete_deal_actions", deal_id: id, ...proofs },
-					{ steps: ids },
-				);
-				const appReplace = async () => {
-					const { ordinary_step } = proofs;
-					assert.ok(ordinary_step);
-					return partnerApp.request(
-						`${issuer}/api/engine/next-steps`,
-						{
-							method: "POST",
-							headers: { ...joeHeaders, "Content-Type": "application/json" },
-							body: JSON.stringify({
-								idempotency_key: randomUUID(),
-								deal_id: id,
-								what: "New app wording",
-								replaces: "current",
-								seen_current_step: {
-									next_step_id: ordinary_step.next_step_id,
-									change_id: ordinary_step.base_version,
-								},
-							}),
-						},
-						env,
-					);
-				};
-				await db.query("begin");
-				await db.query("select id from deal where id = $1 for no key update", [
-					id,
-				]);
-				let appReply: ReturnType<typeof appReplace> | undefined;
-				let confirmReply: ReturnType<typeof decide> | undefined;
-				try {
-					if (appFirst) appReply = appReplace();
-					else confirmReply = decide(p);
-					await waitForLocks('from "deal"', 1);
-					if (appFirst) confirmReply = decide(p);
-					else appReply = appReplace();
-					await waitForLocks('from "deal"', 2);
-				} finally {
-					await db.query("rollback");
-				}
-				assert.equal((await appReply)?.status, appFirst ? 201 : 409);
-				assert.equal(
-					(await confirmReply)?.body.status,
-					appFirst ? "stale" : "saved",
-				);
-				const { rows } = await db.query(
-					"select status from next_step where id = any($1) order by status",
-					[ids],
-				);
-				assert.deepEqual(
-					rows.map(({ status }) => status),
-					appFirst ? ["cancelled", "open"] : ["done", "done"],
-				);
+	async function appPost(path: string, args: object) {
+		const response = await partnerApp.request(
+			`${issuer}/api/engine/${path}`,
+			{
+				method: "POST",
+				headers: { ...joeHeaders, "Content-Type": "application/json" },
+				body: JSON.stringify(args),
 			},
+			env,
+		);
+		return [
+			response.status,
+			z.record(z.string(), z.unknown()).parse(await response.json()),
+		] as const;
+	}
+
+	async function queueRace<T, U>(
+		id: string,
+		first: () => Promise<T>,
+		second: () => Promise<U>,
+		docFirst = false,
+	) {
+		const dealWriters = ["from deal where", 'from "deal"', "update proposal"];
+		await db.query("begin");
+		let firstReply: Promise<T> | undefined;
+		let secondReply: Promise<U> | undefined;
+		try {
+			await db.query("select id from deal where id = $1 for no key update", [
+				id,
+			]);
+			firstReply = first();
+			const [waiter] = await waitForLocks(dealWriters, 1);
+			if (docFirst) {
+				assert.ok(waiter);
+				assert.match(
+					waiter.query,
+					/select id from deal where .* for no key update/,
+					"Doc takes the deal write lock at its target check",
+				);
+			}
+			secondReply = second();
+			await waitForLocks(dealWriters, 2);
+		} finally {
+			await db.query("rollback");
+			await Promise.allSettled([firstReply, secondReply]);
+		}
+		return Promise.all([firstReply, secondReply]);
+	}
+
+	function writerCases() {
+		const writers = [
+			{ name: "create", opens: true, status: 201 },
+			{ name: "replace", status: 201 },
+			{ name: "complete", status: 200 },
+			{ name: "edit owner", status: 200 },
+			{ name: "end", status: 200 },
+			{ name: "reopen", opens: true, ended: true, status: 200 },
+			{ name: "undo", opens: true, ended: true, appOnly: true, status: 200 },
+			{ name: "accept suggestion", opens: true, appOnly: true, status: 200 },
+			{ name: "accept held step", appOnly: true, status: 200 },
+			{ name: "confirm Doc step", opens: true, appOnly: true, status: 200 },
+			{ name: "note with plan", jobOnly: true, status: 201 },
+		] as const;
+		return writers.flatMap((writer) =>
+			(["app", "job"] as const)
+				.filter((door) =>
+					door === "app" ? !("jobOnly" in writer) : !("appOnly" in writer),
+				)
+				.map((doorName) => ({ writer, doorName })),
+		);
+	}
+
+	async function writerRaces() {
+		for (const { writer, doorName } of writerCases()) {
+			for (const action of ["completion", "replacement"] as const) {
+				for (const writerFirst of [true, false]) {
+					await t.test(
+						`${doorName} ${writer.name} vs Claude ${action}: ${writerFirst ? "writer" : "Claude"} first`,
+						() => raceWriter({ writer, doorName, action, writerFirst }),
+					);
+				}
+			}
+		}
+	}
+
+	async function raceWriter({
+		writer,
+		doorName,
+		action,
+		writerFirst,
+	}: ReturnType<typeof writerCases>[number] & {
+		action: "completion" | "replacement";
+		writerFirst: boolean;
+	}) {
+		const { name, status } = writer;
+		const deal_id = await deal();
+		const opens = "opens" in writer;
+		const ended = "ended" in writer;
+		const { ids, ordinary_step, post_call_actions } = await steps(
+			deal_id,
+			!opens || ended,
+			true,
+		);
+		const ordinaryId = ordinary_step?.next_step_id;
+		const call = post_call_actions[0];
+		assert.ok(call);
+		if (ended) {
+			assert.equal(
+				(
+					await door.save(job, `next-steps/${ordinaryId}/end`, {
+						idempotency_key: randomUUID(),
+						resolution: "done",
+					})
+				)[0],
+				200,
+			);
+		}
+
+		if (name === "accept held step")
+			await seeded(`update next_step set due_on = '2024-12-31',
+			hold_until = '2099-01-01' where id = '${ordinaryId}'`);
+
+		const change_id = ordinaryId
+			? await version("next_step", ordinaryId)
+			: null;
+		const seen =
+			ordinaryId && change_id !== null
+				? { next_step_id: ordinaryId, change_id }
+				: null;
+		const p = await propose(
+			action === "completion"
+				? {
+						kind: "complete_deal_actions",
+						deal_id,
+						ordinary_step:
+							ended || !seen
+								? null
+								: {
+										next_step_id: seen.next_step_id,
+										base_version: seen.change_id,
+									},
+						post_call_actions,
+						outcome,
+					}
+				: {
+						kind: "set_next_step",
+						deal_id,
+						what: "Example Claude replacement",
+						due_on: null,
+						seen_current_step: ended ? null : seen,
+						seen_call_follow_up: {
+							next_step_id: call.next_step_id,
+							change_id: call.base_version,
+						},
+					},
+			{ steps: ended ? [call.next_step_id] : ids },
+		);
+		const writerKey = randomUUID();
+		const what = "Example competing step";
+		const path = `next-steps/${ordinaryId}`;
+		let proposalId: string | undefined;
+		const save = (route: string, body: object) =>
+			doorName === "app"
+				? appPost(route, { idempotency_key: writerKey, ...body })
+				: door.save(job, route, {
+						idempotency_key: writerKey,
+						...body,
+					});
+		let write: () => ReturnType<typeof save>;
+		switch (name) {
+			case "create":
+				write = () => save("next-steps", { deal_id, what });
+				break;
+			case "replace":
+				write = () =>
+					save("next-steps", {
+						deal_id,
+						what,
+						replaces: "current",
+						...(doorName === "app" && { seen_current_step: seen }),
+					});
+				break;
+			case "complete":
+				write = () =>
+					save("next-steps/complete", {
+						deal_id,
+						...(doorName === "app" && { seen_current_step: seen }),
+					});
+				break;
+			case "edit owner":
+				write = () =>
+					save(`${path}/changes`, {
+						seen_change_id: change_id,
+						strict_version: true,
+						require_open: true,
+						owner_party_id: null,
+					});
+				break;
+			case "end":
+				write = () =>
+					save(`${path}/end`, {
+						base_version: change_id,
+						resolution: "done",
+					});
+				break;
+			case "reopen":
+				write = () => save(`${path}/reopen`, { base_version: change_id });
+				break;
+			case "undo":
+				write = () => save(`${path}/undo-automatic-resolution`, { change_id });
+				break;
+			case "accept suggestion":
+			case "accept held step": {
+				const activity_id = randomUUID();
+				await seeded(`insert into activity (id, kind, happened_at, summary)
+				values ('${activity_id}', 'meeting', '2025-01-01T18:00:00Z', 'Example evidence');
+				insert into activity_about (activity_id, deal_id) values ('${activity_id}', '${deal_id}')`);
+				const [stored, candidate] = await door.save(job, "proposals", {
+					idempotency_key: randomUUID(),
+					deal_id,
+					activity_id,
+					evidence: "Example evidence",
+					...(name === "accept held step"
+						? { kind: "next_step_done", next_step_id: ordinaryId }
+						: { kind: "next_step", what }),
+				});
+				assert.equal(stored, 201, JSON.stringify(candidate));
+				proposalId = z.uuid().parse(candidate.proposal_id);
+				write = () =>
+					save(`proposals/${proposalId}/decision`, {
+						decision: "accept",
+					});
+				break;
+			}
+			case "confirm Doc step": {
+				const turn = randomUUID();
+				await db.query(
+					`with conversation as (
+					insert into doc_conversation (owner_user_id) values ($1) returning id
+				) insert into doc_turn (id, conversation_id, owner_user_id, position, idempotency_key,
+					request_hash, question, state, answer)
+				select $2, id, $1, 1, gen_random_uuid(), 'example', 'Sample', 'answered', $3
+				from conversation`,
+					[
+						joe,
+						turn,
+						{
+							kind: "answer",
+							text: "Proposed save",
+							sources: [],
+							proposal: {
+								kind: "next_step",
+								what,
+								due_on: null,
+								target: {
+									ref: { kind: "deal", id: deal_id },
+									href: `${issuer}/deals?deal=${deal_id}`,
+								},
+							},
+						},
+					],
+				);
+				write = () => save(`doc/turns/${turn}/confirmation`, { edits: {} });
+				break;
+			}
+			case "note with plan":
+				write = () =>
+					save("activities/deal-note", {
+						deal_id,
+						text: "Example note plus plan",
+						plan: { what, due_on: "2027-01-01" },
+					});
+				break;
+		}
+
+		const before = await completionState(deal_id, p);
+		const confirm = () => decide(p);
+		const [written, decision] = writerFirst
+			? await queueRace(deal_id, write, confirm, name === "confirm Doc step")
+			: await queueRace(deal_id, confirm, write).then(
+					([decision, written]) => [written, decision] as const,
+				);
+		const jobCompletesReplacement =
+			doorName === "job" &&
+			name === "complete" &&
+			!writerFirst &&
+			action === "replacement";
+		const unguardedReplacement =
+			name === "note with plan" ||
+			name === "accept suggestion" ||
+			(doorName === "job" && name === "replace");
+		const writerSaved =
+			writerFirst ||
+			unguardedReplacement ||
+			jobCompletesReplacement ||
+			(opens && action === "completion");
+		assert.equal(
+			written[0],
+			writerSaved ? status : name === "accept held step" ? 422 : 409,
+			JSON.stringify(written),
+		);
+		assert.equal(decision.status, 200);
+		assert.equal(decision.body.status, writerFirst ? "stale" : "saved");
+		const after = await completionState(deal_id, p);
+		assert.deepEqual(after.proposal, {
+			status: writerFirst ? "stale" : "saved",
+			confirmed_by: writerFirst ? null : joe,
+		});
+		assert.equal(after.receipts.length, writerFirst ? 0 : 1);
+		const { rowCount } = await db.query(
+			"select from save_receipt where idempotency_key = $1",
+			[writerKey],
+		);
+		assert.equal(rowCount, writerSaved ? 1 : 0);
+		const unrelated = (rows: typeof before.steps) =>
+			rows.filter(
+				(step) => step.owner_party_id === dell || step.item_title !== null,
+			);
+		assert.deepEqual(unrelated(after.steps), unrelated(before.steps));
+		const stepWrites =
+			(writerFirst && (name === "replace" || name === "note with plan")) ||
+			(!writerFirst && unguardedReplacement && action === "replacement")
+				? 2
+				: 1;
+		const claudeWrites = writerFirst
+			? 0
+			: (opens ? 1 : 2) + Number(action === "replacement");
+		assert.equal(
+			after.audit.length - before.audit.length,
+			claudeWrites + (writerSaved ? stepWrites : 0),
+		);
+		const newAudit = after.audit.slice(before.audit.length);
+		const claudeCompletions = newAudit.filter(
+			({ new_value }) =>
+				z
+					.object({ completion_outcome: z.literal(outcome) })
+					.safeParse(new_value).success,
+		);
+		assert.deepEqual(
+			claudeCompletions.map(({ record }) => record.id),
+			!writerFirst && action === "completion"
+				? ended
+					? [call.next_step_id]
+					: ids
+				: [],
+		);
+		assert.ok(
+			claudeCompletions.every((event) => event.changed_by_user_id === joe),
+		);
+
+		const beforeCall = before.steps.find(({ id }) => id === call.next_step_id);
+		assert.deepEqual(
+			after.steps.find(({ id }) => id === call.next_step_id),
+			writerFirst
+				? beforeCall
+				: {
+						...beforeCall,
+						status: action === "completion" ? "done" : "cancelled",
+						completion_outcome: action === "completion" ? outcome : null,
+					},
+		);
+		if (writerSaved) {
+			if (jobCompletesReplacement) {
+				const result = z.object({ id: z.uuid() }).parse(decision.body.result);
+				assert.equal(written[1].next_step_id, result.id);
+				assert.deepEqual(
+					after.steps.find(({ id }) => id === result.id)?.status,
+					"done",
+				);
+			} else if (name === "edit owner")
+				assert.equal(
+					after.steps.find(({ id }) => id === ordinaryId)?.owner_party_id,
+					null,
+				);
+			else if (
+				name === "end" ||
+				name === "complete" ||
+				name === "accept held step"
+			)
+				assert.equal(
+					after.steps.find(({ id }) => id === ordinaryId)?.status,
+					"done",
+				);
+			else if (ended)
+				assert.equal(
+					after.steps.find(({ id }) => id === ordinaryId)?.status,
+					"open",
+				);
+			else
+				assert.equal(
+					after.steps.filter(
+						(step) => step.what === what && step.status === "open",
+					).length,
+					1,
+				);
+		}
+		if (proposalId) {
+			const { rows } = await db.query(
+				"select status from proposal where id = $1",
+				[proposalId],
+			);
+			assert.deepEqual(rows, [
+				{ status: writerSaved ? "accepted" : "pending" },
+			]);
+		}
+		assert.equal(
+			(
+				await db.query(
+					`select from activity a join activity_about aa on a.id = aa.activity_id
+		where aa.deal_id = $1 and a.summary = 'Example note plus plan'`,
+					[deal_id],
+				)
+			).rowCount,
+			name === "note with plan" ? 1 : 0,
 		);
 	}
 
@@ -848,75 +1193,527 @@ test("signed-in Claude decisions", async (t) => {
 		},
 	);
 
-	await t.test(
-		"rolls back a permanent second write refusal and a transient post-receipt failure",
-		async () => {
-			const id = await deal();
-			const { ids, ...proofs } = await steps(id, true, true);
-			const action = {
-				kind: "complete_deal_actions",
-				deal_id: id,
-				...proofs,
-				outcome,
-			} satisfies ProposalAction;
-			const permanent = await propose(action, { steps: ids });
-			const transient = await propose(action, { steps: ids });
-			const untouched = async (p: typeof permanent, status: string) => {
-				assert.deepEqual(await state(p), { status, confirmed_by: null });
-				assert.equal(
-					(
-						await db.query(
-							"select from next_step where id = any($1) and status = 'open'",
-							[ids],
-						)
-					).rowCount,
-					2,
+	async function assertCompletionHistory(
+		id: string,
+		completed: { change_id: number }[],
+	) {
+		const detail = await partnerApp.request(
+			`${issuer}/api/engine/deals/${id}`,
+			{ headers: joeHeaders },
+			env,
+		);
+		assert.equal(detail.status, 200);
+		const { events } = z
+			.object({
+				events: z.array(
+					z.object({
+						id: z.string(),
+						verb: z.string().nullable(),
+						actor: z.string().nullable(),
+						new_value: z.unknown(),
+					}),
+				),
+			})
+			.parse(await detail.json());
+		const completions = events.filter(({ verb }) => verb === "complete-action");
+		assert.deepEqual(
+			completions.map(({ id }) => id).sort(),
+			completed.map(({ change_id }) => String(change_id)).sort(),
+		);
+		for (const event of completions) {
+			assert.equal(event.actor, "joe");
+			z.object({ completion_outcome: z.literal(outcome) }).parse(
+				event.new_value,
+			);
+		}
+	}
+
+	async function completionState(
+		id: string,
+		p: Awaited<ReturnType<typeof propose>>,
+	) {
+		const { rows: steps } = await db.query<{
+			id: string;
+			what: string;
+			status: string;
+			completion_outcome: string | null;
+			owner_party_id: string | null;
+			item_title: string | null;
+		}>(
+			`select id, what, status, completion_outcome, owner_party_id, item_title
+			from next_step where deal_id = $1 order by id`,
+			[id],
+		);
+		const { rows: audit } = await db.query<{
+			id: number;
+			record: { id: string };
+			new_value: unknown;
+			changed_by_user_id: string | null;
+		}>(
+			`select c.id::int, c.record, c.new_value, c.changed_by_user_id
+			from change c join next_step s on c.record = jsonb_build_object('id', s.id)
+			where c.table_name = 'next_step' and s.deal_id = $1 order by c.id`,
+			[id],
+		);
+		const { rows: receipts } = await db.query(
+			"select * from save_receipt where idempotency_key = $1",
+			[p.save_key],
+		);
+		return { steps, audit, receipts, proposal: await state(p) };
+	}
+
+	async function repairedCopy() {
+		const id = await deal();
+		const ordinary = randomUUID();
+		const followUp = randomUUID();
+		const candidate = randomUUID();
+		const call = randomUUID();
+		await seeded(`
+			drop index next_step_one_open_per_owner;
+			create unique index next_step_one_open_per_owner on next_step (deal_id, party_id, owner_party_id)
+				nulls not distinct where status = 'open' and item_title is null and owner_party_id is not null and property_id is null;
+			insert into outside_id (source, value, deal_id) values ('old_system', '${id}', '${id}');
+			insert into outside_id (source, value, party_id) values ('old_system', '${joe}', '${joe}');
+			insert into public.actor (id, slug, kind, display_name) values ('${joe}', 'partner_one', 'human', 'Example Joe');
+			insert into public.contact_state (slug, label, contactable, sort) values ('active', 'Example active', true, 1);
+			insert into public.party (id, kind, name, created_by, updated_by)
+				values ('${client}', 'org', 'Example Client', '${joe}', '${joe}');
+			insert into public.client (id, party_id, created_by, updated_by)
+				values ('${client}', '${client}', '${joe}', '${joe}');
+			insert into public.deal_type_ref (slug, label, sort) values ('lease', 'Example lease', 1);
+			insert into public.deal_phase (slug, label) values ('research', 'Example research');
+			insert into public.deal (id, client_id, name, deal_type, phase, owner, created_by, updated_by)
+				values ('${id}', '${client}', 'Example legacy deal', 'lease', 'research', 'partner_one', '${joe}', '${joe}');
+			insert into public.next_action (id, subject_type, subject_id, owner_id, description, status, due_on,
+				hold_until, created_at, updated_at, created_by)
+				values ('${ordinary}', 'deal', '${id}', '${joe}', 'Example legacy ordinary', 'open',
+				'2026-01-01', '2099-01-01', '2025-01-01', '2025-01-01', '${joe}');
+			insert into public.capture_session (id, nonce, device_id, actor_id, mode, started_at, consent_announced_at,
+				session_token_hash, expires_at, state_at)
+				values ('${call}', 'example-nonce', 'example-device', '${joe}', 'meeting', '2025-02-01', '2025-02-01',
+				'example-hash', '2025-02-02', '2025-02-01');
+			insert into public.capture_post_call_candidate (id, session_id, idempotency_key, batch_hash, item_index,
+				kind, deal_id, assignee_slug, action_description, evidence_quote, confidence)
+				values ('${candidate}', '${call}', 'example', 'example', 0, 'assigned_action', '${id}',
+				'partner_one', 'Example legacy follow-up', 'Example call quote', 1);
+			insert into public.capture_post_call_action (id, candidate_id, deal_id, owner_id, description,
+				accepted_by, accepted_at, updated_at, status)
+				values ('${followUp}', '${candidate}', '${id}', '${joe}', 'Example legacy follow-up', '${joe}',
+				'2025-02-01', '2025-02-01', 'open');
+			insert into activity (id, kind, happened_at) values ('${call}', 'call', '2025-02-01');
+			insert into activity_about (activity_id, deal_id) values ('${call}', '${id}');
+			insert into next_step (deal_id, owner_party_id, what) values ('${id}', '${dell}', 'Other partner step');
+			insert into next_step (deal_id, owner_party_id, what, item_title, source_ref)
+				values ('${id}', '${joe}', 'Example checklist', 'Example checklist', 'example')
+		`);
+		await db.query(
+			`begin; ${await readSchema("copy-deal-next-steps.sql")}; commit`,
+		);
+		const copied = () =>
+			db.query<{
+				id: string;
+				call_activity_id: string | null;
+				call_evidence_quote: string | null;
+			}>(
+				"select id, call_activity_id, call_evidence_quote from next_step where deal_id = $1 and owner_party_id = $2 and item_title is null order by call_activity_id nulls first",
+				[id, joe],
+			);
+		assert.deepEqual((await copied()).rows, [
+			{ id: ordinary, call_activity_id: null, call_evidence_quote: null },
+		]);
+		await db.query(await readSchema("add-deal-next-step-kinds.sql"));
+		await db.query(await readSchema("add-deal-step-completion-outcome.sql"));
+		const script = fileURLToPath(
+			new URL(
+				"../../schema/backfill-deal-next-step-kinds.sql",
+				import.meta.url,
+			),
+		);
+		const repair = spawnSync(
+			"psql",
+			["-X", "-f", script, door.connectionString],
+			{ encoding: "utf8" },
+		);
+		if (repair.error) throw repair.error;
+		assert.equal(repair.status, 0, repair.stderr);
+		assert.deepEqual((await copied()).rows, [
+			{ id: ordinary, call_activity_id: null, call_evidence_quote: null },
+			{
+				id: followUp,
+				call_activity_id: call,
+				call_evidence_quote: "Example call quote",
+			},
+		]);
+
+		return async () => {
+			const read = await callReadTool(
+				"get_deal",
+				{ deal_id: id },
+				{
+					origin: issuer,
+					connectionString: door.readerUrl,
+					partner: { id: joe, slug: "joe" },
+				},
+			);
+			const step = z.object({ id: z.uuid(), version: z.number().int() });
+			const { current_step, post_call_actions } = z
+				.object({
+					current_step: step,
+					post_call_actions: z.tuple([step]),
+				})
+				.parse(read.structuredContent);
+			assert.deepEqual(current_step, {
+				id: ordinary,
+				version: await version("next_step", ordinary),
+			});
+			assert.deepEqual(post_call_actions, [
+				{ id: followUp, version: await version("next_step", followUp) },
+			]);
+			const p = await propose(
+				{
+					kind: "complete_deal_actions",
+					deal_id: id,
+					outcome,
+					ordinary_step: {
+						next_step_id: current_step.id,
+						base_version: current_step.version,
+					},
+					post_call_actions: post_call_actions.map(({ id, version }) => ({
+						next_step_id: id,
+						base_version: version,
+					})),
+				},
+				{ steps: [ordinary, followUp] },
+			);
+			const review = await partnerApp.request(
+				`${issuer}/api/engine/claude/review/${p.proposal_id}`,
+				{ headers: joeHeaders },
+				env,
+			);
+			assert.equal(review.status, 200);
+			const { save_key, step_evidence } = z
+				.object({
+					save_key: z.uuid(),
+					step_evidence: z.array(z.object({ id: z.uuid() })),
+				})
+				.parse(await review.json());
+			assert.equal(save_key, p.save_key);
+			assert.deepEqual(
+				step_evidence.map(({ id }) => id),
+				[ordinary, followUp],
+			);
+			for (const [expected, fields] of [
+				[ordinary, {}],
+				[
+					followUp,
+					{
+						call: { activity_id: call, evidence_quote: "Example call quote" },
+					},
+				],
+			] as const) {
+				const [code, body] = await appPost("next-steps", {
+					idempotency_key: randomUUID(),
+					deal_id: id,
+					what: "Example duplicate",
+					...fields,
+				});
+				assert.deepEqual(
+					[code, body.error, body.next_step_id],
+					[409, "open_step_exists", expected],
 				);
-				assert.equal(
-					(
-						await db.query(
-							`select from change where table_name = 'next_step' and new_value->>'resolution' = 'done'
-				and (record->>'id')::uuid = any($1)`,
-							[ids],
-						)
-					).rowCount,
-					0,
-				);
-			};
-			await db.query(`alter table next_step add constraint example_refusal
-			check (id <> '${ids[1]}' or status <> 'done')`);
-			try {
-				assert.equal((await decide(permanent)).body.status, "refused");
-				await untouched(permanent, "refused");
-			} finally {
-				await db.query("alter table next_step drop constraint example_refusal");
 			}
 
-			await db.query(`create function example_receipt_failure() returns trigger language plpgsql as $$
-			begin raise exception 'example temporary failure' using errcode = '40001'; end $$;
-			create constraint trigger example_receipt_failure after insert on save_receipt
-			deferrable initially deferred for each row when (new.idempotency_key = '${transient.save_key}')
-			execute function example_receipt_failure();`);
-			try {
-				assert.equal((await decide(transient)).status, 503);
-				await untouched(transient, "pending");
-			} finally {
-				await db.query(
-					"drop trigger example_receipt_failure on save_receipt; drop function example_receipt_failure()",
+			const before = await completionState(id, p);
+			const saved = await decide({ proposal_id: p.proposal_id, save_key });
+			assert.equal(saved.body.status, "saved");
+			const completed = await Promise.all(
+				[ordinary, followUp].map(async (next_step_id) => ({
+					next_step_id,
+					change_id: await version("next_step", next_step_id),
+				})),
+			);
+			assert.deepEqual(saved.body.result, {
+				kind: "complete_deal_actions",
+				id,
+				href: `${issuer}/deals?deal=${id}`,
+				completed,
+			});
+			const committed = await completionState(id, p);
+			assert.deepEqual(
+				committed.steps,
+				before.steps.map((step) =>
+					[ordinary, followUp].some((id) => id === step.id)
+						? { ...step, status: "done", completion_outcome: outcome }
+						: step,
+				),
+			);
+			assert.equal(committed.audit.length, before.audit.length + 2);
+			assert.equal(committed.receipts.length, 1);
+			assert.deepEqual(await decide(p), saved);
+			assert.deepEqual(await completionState(id, p), committed);
+
+			await assertCompletionHistory(id, completed);
+			for (const { next_step_id, change_id } of completed) {
+				assert.equal(
+					(
+						await appPost(`next-steps/${next_step_id}/reopen`, {
+							idempotency_key: randomUUID(),
+							base_version: change_id,
+						})
+					)[0],
+					200,
 				);
 			}
-			const response = await decide(transient);
-			assert.equal(response.body.status, "saved");
-			assert.deepEqual(await decide(transient), response);
-			assert.equal(
-				(
-					await db.query(
-						"select from next_step where id = any($1) and status = 'done'",
-						[ids],
-					)
-				).rowCount,
-				2,
+			assert.deepEqual((await completionState(id, p)).steps, before.steps);
+			await assert.rejects(
+				seeded(
+					`update next_step set completion_outcome = 'Example invalid quote' where id = '${ordinary}'`,
+				),
+				{ code: "23514", constraint: "next_step_completion_outcome" },
 			);
-		},
-	);
-});
+			await db.query("rollback");
+			await assertCompletionHistory(id, completed);
+		};
+	}
+
+	async function heldDate() {
+		const id = await deal();
+		const { ids } = await steps(id, true, true);
+		const [ordinary, followUp] = ids;
+		assert.ok(ordinary && followUp);
+		const activity = randomUUID();
+		await seeded(`
+			update next_step set due_on = '2024-12-31', hold_until = '2099-01-01', created_at = '2024-12-01'
+				where id = '${ordinary}';
+			update next_step set due_on = '2025-03-01' where id = '${followUp}';
+			delete from next_step where deal_id = '${id}' and owner_party_id = '${dell}';
+			insert into activity (id, kind, happened_at, summary)
+				values ('${activity}', 'meeting', '2025-01-01T18:00:00Z', 'Example meeting');
+			insert into activity_about (activity_id, deal_id) values ('${activity}', '${id}')
+		`);
+		const [stored, candidate] = await door.save(job, "proposals", {
+			idempotency_key: randomUUID(),
+			deal_id: id,
+			activity_id: activity,
+			evidence: "Example evidence",
+			kind: "next_step_done",
+			next_step_id: ordinary,
+		});
+		assert.equal(stored, 201, JSON.stringify(candidate));
+		assert.equal(
+			(
+				await appPost(`proposals/${candidate.proposal_id}/decision`, {
+					idempotency_key: randomUUID(),
+					decision: "accept",
+				})
+			)[0],
+			200,
+		);
+		const {
+			rows: [call],
+		} = await db.query<{ call_activity_id: string }>(
+			"select call_activity_id from next_step where id = $1",
+			[followUp],
+		);
+		assert.ok(call);
+		assert.equal(
+			(
+				await appPost("next-steps", {
+					idempotency_key: randomUUID(),
+					deal_id: id,
+					what: "Newer call action",
+					due_on: "2030-01-01",
+					replaces: "current",
+					seen_current_step: {
+						next_step_id: followUp,
+						change_id: await version("next_step", followUp),
+					},
+					call: {
+						activity_id: call.call_activity_id,
+						evidence_quote: "Example call quote",
+					},
+				})
+			)[0],
+			201,
+		);
+		for (const view of ["next.deal_next_date", "next_partner.deal_next_date"]) {
+			const { rows } = await db.query(
+				`select due_on::text from ${view} where deal_id = $1`,
+				[id],
+			);
+			assert.deepEqual(rows, [{ due_on: "2024-12-31" }]);
+		}
+	}
+
+	for (const loss of ["evidence", "step", "target", "disconnect"] as const) {
+		await t.test(
+			`redacts every completion receipt field after ${loss} loss`,
+			async () => {
+				const id = await deal();
+				const grantId = await grant();
+				const { ids, ...proofs } = await steps(id, true, true);
+				const date = randomUUID();
+				await seeded(`insert into critical_date (id, deal_id, kind, due_on, source)
+				values ('${date}', '${id}', 'other', '2027-01-01', 'manual')`);
+				const p = await propose(
+					{ kind: "complete_deal_actions", deal_id: id, ...proofs, outcome },
+					{
+						steps: ids,
+						grantId,
+						evidence: [{ kind: "critical_date", id: date }],
+					},
+				);
+				const saved = await decide(p);
+				assert.equal(saved.body.status, "saved");
+				assert.deepEqual(saved.body.result, {
+					kind: "complete_deal_actions",
+					id,
+					href: `${issuer}/deals?deal=${id}`,
+					completed: await Promise.all(
+						ids.map(async (next_step_id) => ({
+							next_step_id,
+							change_id: await version("next_step", next_step_id),
+						})),
+					),
+				});
+				for (const decision of ["confirm", "decline"] as const) {
+					assert.deepEqual(await decide(p, decision), saved);
+					assert.deepEqual(await decide(p, decision, dellHeaders), {
+						status: 404,
+						body: { error: "unavailable" },
+					});
+				}
+				if (loss === "evidence")
+					await seeded(`delete from critical_date where id = '${date}'`);
+				else if (loss === "step")
+					await seeded(
+						`update next_step set owner_party_id = null where id = '${ids[1]}'`,
+					);
+				else if (loss === "target")
+					await seeded(`delete from critical_date where deal_id = '${id}';
+					delete from next_step where deal_id = '${id}';
+					delete from activity_about where deal_id = '${id}';
+					delete from deal_party where deal_id = '${id}';
+					delete from deal where id = '${id}'`);
+				else {
+					const revoked = await partnerApp.request(
+						`${issuer}/auth/claude-connections/${grantId}/revoke`,
+						{ method: "POST", headers: joeHeaders },
+						env,
+					);
+					assert.equal(revoked.status, 204);
+				}
+				const committed = await completionState(id, p);
+				for (const decision of ["confirm", "decline"] as const) {
+					assert.deepEqual(await decide(p, decision), {
+						status: 200,
+						body:
+							loss === "disconnect"
+								? { status: "revoked", proposal_id: p.proposal_id }
+								: {
+										status: "saved",
+										proposal_id: p.proposal_id,
+										confirmed_at: saved.body.confirmed_at,
+									},
+					});
+				}
+				assert.deepEqual(await completionState(id, p), committed);
+			},
+		);
+	}
+
+	for (const [point, code] of [
+		["second step", "23514"],
+		["second step", "40001"],
+		["receipt", "23514"],
+		["receipt", "40001"],
+	] as const) {
+		const permanent = code === "23514";
+		await t.test(
+			`rolls back a ${permanent ? "permanent" : "transient"} failure at the ${point}`,
+			async () => {
+				const id = await deal();
+				const { ids, ...proofs } = await steps(id, true, true);
+				const p = await propose(
+					{ kind: "complete_deal_actions", deal_id: id, ...proofs, outcome },
+					{ steps: ids },
+				);
+				const before = await completionState(id, p);
+				assert.deepEqual(before.proposal, {
+					status: "pending",
+					confirmed_by: null,
+				});
+				assert.equal(before.receipts.length, 0);
+				const table = point === "second step" ? "next_step" : "save_receipt";
+				const trigger =
+					point === "second step"
+						? `trigger example_save_failure after update on next_step
+					for each row when (new.id = '${ids[1]}' and new.status = 'done')`
+						: `constraint trigger example_save_failure after insert on save_receipt
+					deferrable initially deferred for each row when (new.idempotency_key = '${p.save_key}')`;
+				await db.query(`create function example_save_failure() returns trigger language plpgsql as $$
+				begin raise exception 'example save failure' using errcode = '${code}'; end $$;
+				create ${trigger} execute function example_save_failure();`);
+				try {
+					const response = await decide(p);
+					if (permanent) {
+						assert.deepEqual(response, {
+							status: 200,
+							body: {
+								status: "refused",
+								proposal_id: p.proposal_id,
+								reason: "database_refused_the_statement",
+								record: {
+									kind: "deal",
+									id,
+									href: `${issuer}/deals?deal=${id}`,
+								},
+							},
+						});
+						assert.equal((await decide(p, "confirm", dellHeaders)).status, 404);
+					} else {
+						assert.equal(response.status, 503);
+					}
+					assert.deepEqual(await completionState(id, p), {
+						...before,
+						proposal: {
+							status: permanent ? "refused" : "pending",
+							confirmed_by: null,
+						},
+					});
+				} finally {
+					await db.query(
+						`drop trigger example_save_failure on ${table}; drop function example_save_failure()`,
+					);
+				}
+				if (permanent) return;
+				const response = await decide(p);
+				assert.equal(response.body.status, "saved");
+				const committed = await completionState(id, p);
+				assert.deepEqual(committed.proposal, {
+					status: "saved",
+					confirmed_by: joe,
+				});
+				assert.equal(committed.receipts.length, 1);
+				assert.deepEqual(
+					committed.steps.map((step) =>
+						ids.some((id) => id === step.id)
+							? { ...step, status: "open", completion_outcome: null }
+							: step,
+					),
+					before.steps,
+				);
+				assert.equal(
+					committed.steps.filter(
+						(step) =>
+							step.status === "done" && step.completion_outcome === outcome,
+					).length,
+					2,
+				);
+				assert.equal(committed.audit.length, before.audit.length + 2);
+				assert.deepEqual(await decide(p), response);
+				assert.deepEqual(await completionState(id, p), committed);
+			},
+		);
+	}
+}
