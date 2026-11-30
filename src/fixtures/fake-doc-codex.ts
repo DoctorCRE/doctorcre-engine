@@ -439,7 +439,7 @@ if (import.meta.main && command === "--version") {
 				? /"Doc-Claim-Id"="readiness"/
 				: loopback
 					? /"Doc-Claim-Id"="[a-f0-9-]{36}"/
-					: /"Doc-Claim-Id"="8b97c249-aee2-46a1-9cfb-3c5b9f9d84b6"/,
+					: /"Doc-Claim-Id"="(?:8b97c249-aee2-46a1-9cfb-3c5b9f9d84b6|876f42ed-1b39-4d13-a5c8-af599539907a)"/,
 		);
 		assert.match(
 			mcp ?? "",
@@ -499,8 +499,15 @@ if (import.meta.main && command === "--version") {
 					: input.turn
 						? {
 								kind: "answer",
-								text: "The requested record is open.",
-								sources: ["deal:example"],
+								text:
+									input.turn.question === "Use chosen model"
+										? "The other record is pending."
+										: "The requested record is open.",
+								sources: [
+									input.turn.question === "Use chosen model"
+										? "deal:alternate"
+										: "deal:example",
+								],
 								proposal: null,
 							}
 						: input.destinations

@@ -10,7 +10,7 @@ import { join } from "node:path";
 import { afterEach, beforeEach, mock, test } from "node:test";
 import { z } from "zod";
 import { readDocLinkConfig, runDocLink } from "../scripts/doc-link.ts";
-import { docCatalogReport } from "./doc-models.ts";
+import { docCatalogReport, secondOpinionChoice } from "./doc-models.ts";
 import {
 	answered,
 	claimed,
@@ -23,6 +23,7 @@ import {
 	poll,
 	result,
 	runLink,
+	secondClaim,
 	status,
 	summaryClaim,
 } from "./test-doc-link.ts";
@@ -255,91 +256,180 @@ test("Codex config needs an absolute binary path", async () => {
 	);
 });
 
-test("Doc reports both model catalogs and runs chat with the claimed provider and effort", async () => {
-	const runWith = {
-		provider: "codex",
-		model: "example-codex",
-		effort: "high",
-	} as const;
-	let polls = 0;
-	let credited: unknown;
-	await runDocLink(
-		{
-			engine,
-			credential,
-			default_backend: "claude",
-			backends: [
-				{ backend: "codex", binary: codex },
-				{ backend: "claude", binary: claude },
-			],
-		},
-		{
-			now: () => 60_000,
-			wait: async () => {},
-			async fetch(url, init) {
-				const request = new Request(url, init);
-				const path = new URL(request.url).pathname;
-				if (path.endsWith("/mcp"))
-					return Response.json({
-						id: 1,
-						result: { serverInfo: { name: "doctorcre-doc" } },
-					});
-				const body: unknown = await request.json();
-				if (path.endsWith("/result")) {
-					const data = z
-						.object({ kind: z.string(), provider: z.string().optional() })
-						.parse(body);
-					if (data.kind === "answered") credited = data.provider;
-					return status(204);
-				}
-				if (polls++) return status(401);
-				assert.equal(request.headers.get("Doc-Link-Backend"), "claude");
-				const { providers } = docCatalogReport.parse(body);
-				assert.deepEqual(providers, [
-					{
-						provider: "codex",
-						readiness: "ready",
-						mail_readiness: null,
-						resets_at: null,
-						models: [
-							{
-								id: "example-codex",
-								label: "Example Codex",
-								efforts: ["high"],
-							},
-						],
-					},
-					{
-						provider: "claude",
-						readiness: "ready",
-						mail_readiness: "ready",
-						resets_at: null,
-						models: [
-							{
-								id: "example-claude",
-								label: "Example Claude",
-								efforts: ["medium"],
-							},
-						],
-					},
-				]);
-				return claimed("Use chosen model", firstClaim, 120_000, {
-					run_with: runWith,
-					preference_details: [
-						{
-							key: "deal_comparison_format",
-							label: "Deal comparison format",
-							scope: "team",
-							value: "one_section_per_deal",
-							value_label: "One section per deal",
-						},
-					],
-				});
+for (const secondSucceeds of [true, false]) {
+	test(`Doc runs an independent second Mac answer when it ${secondSucceeds ? "succeeds" : "fails"}`, async () => {
+		const first = {
+			provider: "claude",
+			model: "example-claude",
+			effort: "medium",
+		} as const;
+		const second = {
+			provider: "codex",
+			model: "example-codex",
+			effort: "high",
+		} as const;
+		const question = secondSucceeds ? "Use chosen model" : "Interrupted";
+		let polls = 0;
+		const results: unknown[] = [];
+		await runDocLink(
+			{
+				engine,
+				credential,
+				default_backend: "claude",
+				backends: [
+					{ backend: "codex", binary: codex },
+					{ backend: "claude", binary: claude },
+				],
 			},
-		},
+			{
+				now: () => 60_000,
+				wait: async () => {},
+				async fetch(url, init) {
+					const request = new Request(url, init);
+					const path = new URL(request.url).pathname;
+					if (path.endsWith("/mcp"))
+						return Response.json({
+							id: 1,
+							result: { serverInfo: { name: "doctorcre-doc" } },
+						});
+					const body: unknown = await request.json();
+					if (path.endsWith("/result")) {
+						const data = z.object({ kind: z.string() }).parse(body);
+						if (data.kind !== "started") results.push(body);
+						return status(204);
+					}
+					const attempt = polls++;
+					if (attempt > 1) return status(401);
+					assert.equal(request.headers.get("Doc-Link-Backend"), "claude");
+					const { providers } = docCatalogReport.parse(body);
+					assert.deepEqual(providers, [
+						{
+							provider: "codex",
+							readiness: "ready",
+							mail_readiness: null,
+							resets_at: null,
+							models: [
+								{
+									id: "example-codex",
+									label: "Example Codex",
+									efforts: ["high"],
+								},
+							],
+						},
+						{
+							provider: "claude",
+							readiness: "ready",
+							mail_readiness: "ready",
+							resets_at: null,
+							models: [
+								{
+									id: "example-claude",
+									label: "Example Claude",
+									efforts: ["medium"],
+								},
+							],
+						},
+					]);
+					if (attempt === 0)
+						return claimed(question, firstClaim, 120_000, { run_with: first });
+					assert.equal(secondOpinionChoice(first, first, providers), null);
+					assert.equal(
+						secondOpinionChoice(
+							first,
+							{ ...second, model: "retired" },
+							providers,
+						),
+						null,
+					);
+					assert.equal(
+						secondOpinionChoice(first, { ...second, effort: "max" }, providers),
+						null,
+					);
+					assert.equal(
+						secondOpinionChoice(
+							first,
+							second,
+							providers.map((report) =>
+								report.provider === "codex"
+									? { ...report, readiness: "signed_out" }
+									: report,
+							),
+						),
+						null,
+					);
+					const runWith = secondOpinionChoice(first, second, providers);
+					assert.deepEqual(runWith, second);
+					return claimed(question, secondClaim, 120_000, {
+						run_with: runWith,
+						preference_details: [
+							{
+								key: "deal_comparison_format",
+								label: "Deal comparison format",
+								scope: "team",
+								value: "one_section_per_deal",
+								value_label: "One section per deal",
+							},
+						],
+					});
+				},
+			},
+		);
+		assert.equal(polls, 3);
+		const answer = {
+			kind: "answer",
+			text: "The requested record is open.",
+			sources: ["deal:example"],
+			proposal: null,
+		};
+		assert.deepEqual(results, [
+			{ claim_id: firstClaim, kind: "answered", provider: "claude", answer },
+			secondSucceeds
+				? {
+						claim_id: secondClaim,
+						kind: "answered",
+						provider: "codex",
+						answer: {
+							...answer,
+							text: "The other record is pending.",
+							sources: ["deal:alternate"],
+						},
+					}
+				: { claim_id: secondClaim, kind: "failed", provider: "codex" },
+		]);
+	});
+}
+
+test("Second opinion requires a proven different model on a shipped Mac backend", () => {
+	const first = { provider: "claude", model: "first", effort: null } as const;
+	const second = { provider: "claude", model: "second", effort: null } as const;
+	const { providers } = docCatalogReport.parse({
+		providers: [
+			{
+				provider: "claude",
+				readiness: "ready",
+				resets_at: null,
+				models: [{ id: "second", label: "Second", efforts: [] }],
+			},
+			{ provider: "gemini", readiness: "ready", resets_at: null, models: [] },
+		],
+	});
+	assert.deepEqual(secondOpinionChoice(first, second, providers), second);
+	assert.equal(
+		secondOpinionChoice({ ...first, model: null }, second, providers),
+		null,
 	);
-	assert.equal(polls, 2);
-	assert.equal(credited, "codex");
+	assert.equal(
+		secondOpinionChoice(first, { ...second, model: null }, providers),
+		null,
+	);
+	assert.equal(
+		secondOpinionChoice(
+			first,
+			{ provider: "gemini", model: null, effort: null },
+			providers,
+		),
+		null,
+	);
 });
 
 for (const [backend, policy] of [

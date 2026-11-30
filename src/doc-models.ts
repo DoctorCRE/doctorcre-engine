@@ -157,6 +157,30 @@ export function readyDocChoice(choices: DocChoices, catalog: Catalog) {
 	return null;
 }
 
+export function secondOpinionChoice(
+	first: Pick<DocChoice, "provider" | "model">,
+	requested: DocChoice,
+	catalog: Catalog,
+): DocChoice | null {
+	if (requested.provider !== "claude" && requested.provider !== "codex")
+		return null;
+	if (
+		requested.provider === first.provider &&
+		(!requested.model || !first.model || requested.model === first.model)
+	)
+		return null;
+
+	const report = catalog.find(
+		({ provider }) => provider === requested.provider,
+	);
+	if (report?.readiness !== "ready") return null;
+	const supported = currentDocChoice(requested, report.models);
+	return supported.model === requested.model &&
+		supported.effort === requested.effort
+		? supported
+		: null;
+}
+
 export async function saveDocChoices(
 	tx: Transaction<DB>,
 	owner: RawBuilder<string>,
