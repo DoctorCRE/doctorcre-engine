@@ -8,6 +8,7 @@ import { filingReviewNeeded } from "../activity/filing-evidence.ts";
 import {
 	decisionPosition,
 	mailGroup,
+	readFiledSendOutcomes,
 	readHomeEmailThread,
 	senderLabel,
 } from "../home-email-thread.ts";
@@ -405,8 +406,20 @@ export async function readNextDealDetail(
 		]),
 	]);
 	const named = (text: string | null) => text && nameOldRecords(text, names);
+	const sendOutcomes = userId
+		? await readFiledSendOutcomes(
+				db,
+				detail.correspondence
+					.filter(({ kind }) => kind === "email")
+					.map(({ activity_id }) => activity_id),
+			)
+		: undefined;
 	return {
 		...checkInNextStep(names)(detail),
+		correspondence: detail.correspondence.map((entry) => {
+			const send_outcome = sendOutcomes?.get(entry.activity_id);
+			return send_outcome ? { ...entry, send_outcome } : entry;
+		}),
 		attention,
 		client_copy: {
 			latest_released: latest_released && {

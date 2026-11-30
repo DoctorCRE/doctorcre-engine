@@ -485,3 +485,66 @@ test("deal detail looks up email summaries by source instead of scanning the mai
 		/Index (?:Only )?Scan using email_summary_email on email_summary \(actual rows=1(?:\.00)? loops=2\)/,
 	);
 });
+
+test("Deal Activity marks only the exact outgoing email for its sending partner", async () => {
+	const outgoing = id(501);
+	const sibling = id(502);
+	const draft = id(503);
+	const attempt = id(504);
+	await db.query(`begin;
+		set local engine.job = 'old_system';
+		insert into activity (id, kind, happened_at) values
+			('${outgoing}', 'email', '2026-01-22'), ('${sibling}', 'email', '2026-01-22');
+		insert into email (activity_id, message_id, sender, subject, body, conversation_id)
+			select id, '<' || id || '@example.test>', 'pat@example.test', 'Same subject', 'Same body', 'example-plan-thread'
+			from activity where id in ('${outgoing}', '${sibling}');
+		insert into email_mailbox (activity_id, user_id)
+			values ('${outgoing}', '${id(1)}'), ('${sibling}', '${id(1)}');
+		insert into activity_about (activity_id, deal_id)
+			values ('${outgoing}', '${otherDealId}'), ('${sibling}', '${otherDealId}');
+		insert into reply_draft (id, email_activity_id, owner_user_id, proposed_by_job, subject, body, evidence)
+			values ('${draft}', '${id(20)}', '${id(1)}', 'old_system', 'Same subject', 'Same body', 'Example evidence');
+		commit;`);
+	const [approved] = await save(alex, `reply-drafts/${draft}/submission`, {
+		idempotency_key: randomUUID(),
+		version: 1,
+		delivery_contract: "managed",
+		subject: "Same subject",
+		body: "Same body",
+		to: "pat@example.test",
+		cc: "copy@example.test",
+		document_ids: [],
+	});
+	assert.equal(approved, 200);
+	await db.query(`begin;
+		set local engine.job = 'mail_capture';
+		set local engine.user_id = '${id(1)}';
+		update reply_draft_release set attempt_id = '${attempt}', claim_token = '${id(505)}',
+			claim_expires_at = now(), dispatched_at = now(), binding_id = 'sample-binding'
+		where draft_id = '${draft}';
+		select record_reply_sent_capture('${id(1)}', 'sample-sent', 'sample-binding', now(), '${outgoing}');
+		commit;`);
+	for (const caller of [alex, casey]) {
+		const page = await detail(caller, otherDealId);
+		assert.ok("correspondence" in page && Array.isArray(page.correspondence));
+		const entries = page.correspondence.filter(isArguments);
+		const exact = entries.find((entry) => entry.activity_id === outgoing);
+		const other = entries.find((entry) => entry.activity_id === sibling);
+		assert.ok(exact && other);
+		assert.equal(other.send_outcome, undefined);
+		assert.deepEqual(
+			exact.send_outcome,
+			caller === alex
+				? {
+						outcome: "confirmed_sent",
+						draft_id: draft,
+						version: 2,
+						attempt_id: attempt,
+						email_activity_id: outgoing,
+						failure_reason: null,
+						retry_eligible: false,
+					}
+				: undefined,
+		);
+	}
+});

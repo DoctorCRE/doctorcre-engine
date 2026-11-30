@@ -1167,7 +1167,10 @@ test("covered Home names the other partner and exposes only exact ordinary share
 				}[];
 			};
 			inbox: { count: number; items: { item_id: string }[] };
-			waiting: { count: number; items: { action_id: string }[] };
+			waiting: {
+				count: number;
+				items: { action_id: string; item_id?: string }[];
+			};
 		}>();
 	};
 	const own = await readDashboard(dashboard, otherCaller);
@@ -1294,4 +1297,198 @@ test("covered Home names the other partner and exposes only exact ordinary share
 	assert.ok(
 		reverse.reminders.items.some((item) => item.action_id === ordinary),
 	);
+
+	const [leading, decision, outgoing, lookalike, attempt, claim] = Array.from(
+		{ length: 6 },
+		randomUUID,
+	);
+	await db.query(`begin;
+		set local engine.job = 'old_system';
+		update email set conversation_id = 'sample-private-thread' where activity_id = '${email}';
+		insert into activity (id, kind, happened_at) values
+			('${leading}', 'email', '2026-01-03T12:00Z'),
+			('${outgoing}', 'email', '2026-01-04T12:00Z'),
+			('${lookalike}', 'email', '2026-01-04T12:00Z');
+		insert into email (activity_id, message_id, sender, subject, body, conversation_id)
+			select id, '<' || id || '@example.test>', 'sender@example.test',
+				'Same subject', 'Same body', 'sample-private-thread'
+			from activity where id in ('${leading}', '${outgoing}', '${lookalike}');
+		insert into email_mailbox (activity_id, user_id)
+			values ('${leading}', '${dell}'), ('${outgoing}', '${dell}'), ('${lookalike}', '${dell}');
+		insert into activity_about (activity_id, party_id)
+			values ('${leading}', '${dell}'), ('${outgoing}', '${dell}'), ('${lookalike}', '${dell}');
+		commit;`);
+	const [approved] = await save(
+		otherCaller,
+		`reply-drafts/${draft}/submission`,
+		{
+			idempotency_key: randomUUID(),
+			version: 1,
+			delivery_contract: "managed",
+			subject: "Same subject",
+			body: "Same body",
+			to: "sender@example.test",
+			cc: "copy@example.test",
+			document_ids: [],
+		},
+	);
+	assert.equal(approved, 200);
+	const waiting = await readDashboard(dashboard, otherCaller);
+	assert.partialDeepStrictEqual(
+		waiting.waiting.items.find(
+			(item) => item.item_id === `reply_draft:${draft}`,
+		),
+		{
+			send_outcome: {
+				draft_id: draft,
+				version: 2,
+				outcome: "pending",
+				retry_eligible: false,
+			},
+		},
+	);
+	const captureJob = { job: "mail_capture", for_user: otherCaller.user };
+	const [claimed, lease] = await save(
+		captureJob,
+		`reply-drafts/${draft}/claim`,
+		{
+			idempotency_key: randomUUID(),
+			version: 2,
+		},
+	);
+	assert.equal(claimed, 200);
+	const failedAttempt = randomUUID();
+	const reason = "Outlook stopped before submission";
+	const [failed] = await save(captureJob, `reply-drafts/${draft}/failure`, {
+		idempotency_key: randomUUID(),
+		version: 2,
+		attempt_id: failedAttempt,
+		claim_token: lease.claim_token,
+		kind: "not_submitted",
+		reason,
+		failed_at: "2026-01-04T12:00:00Z",
+	});
+	assert.equal(failed, 200);
+	const failedHome = await readDashboard(dashboard, otherCaller);
+	assert.partialDeepStrictEqual(
+		failedHome.inbox.items.find(
+			(item) => item.item_id === `reply_draft:${draft}`,
+		),
+		{
+			send_outcome: {
+				draft_id: draft,
+				version: 2,
+				attempt_id: failedAttempt,
+				outcome: "failed",
+				failure_reason: reason,
+				retry_eligible: true,
+			},
+			primary_action: "Review delivery",
+		},
+	);
+	const [retried] = await save(otherCaller, `reply-drafts/${draft}/retry`, {
+		idempotency_key: randomUUID(),
+		version: 2,
+		previous_attempt_id: failedAttempt,
+		attempt_id: attempt,
+	});
+	assert.equal(retried, 200);
+
+	await db.query(`begin;
+		set local engine.job = 'old_system';
+		insert into proposal (id, kind, activity_id, activity_kind, evidence, proposed_by_job, deal_id)
+			values ('${decision}', 'file_to_deal', '${leading}', 'email', 'Same body', 'old_system', '${thirdDeal}');
+		set local engine.job = 'mail_capture';
+		set local engine.user_id = '${dell}';
+		update reply_draft_release set attempt_id = '${attempt}', claim_token = '${claim}',
+			claim_expires_at = now(), dispatched_at = now(), binding_id = 'sample-private-binding'
+		where draft_id = '${draft}' and approved_revision = 3;
+		select record_reply_sent_capture('${dell}', 'sample-private-sent', 'sample-private-binding', now(), '${outgoing}');
+		commit;`);
+	const read = async (route: string) => {
+		const result = await get(route, otherCaller);
+		assert.equal(result.status, 200, route);
+		const body: unknown = await result.json();
+		assert.ok(isArguments(body));
+		return body;
+	};
+	const card = await read(`home/cards/suggestion:${decision}`);
+	const send_outcome = {
+		outcome: "confirmed_sent",
+		draft_id: draft,
+		version: 3,
+		attempt_id: attempt,
+		email_activity_id: outgoing,
+		failure_reason: null,
+		retry_eligible: false,
+	};
+	assert.equal(card.send_outcome, undefined);
+	assert.partialDeepStrictEqual(card, {
+		source_activity: { id: leading },
+		fallback_reply_draft: {
+			id: draft,
+			source_activity_id: email,
+			send_outcome,
+		},
+	});
+	const exactCard = await read(`home/cards/reply_draft:${draft}`);
+	assert.partialDeepStrictEqual(exactCard, {
+		fallback_reply_draft: {
+			id: draft,
+			source_activity_id: email,
+			send_outcome,
+		},
+	});
+	const thread = await read(`proposals/${decision}`);
+	assert.ok(Array.isArray(thread.thread));
+	const rows = thread.thread.filter(isArguments);
+	assert.deepEqual(
+		rows.find((row) => row.activity_id === outgoing)?.send_outcome,
+		send_outcome,
+	);
+	assert.equal(
+		rows.find((row) => row.activity_id === leading)?.send_outcome,
+		undefined,
+	);
+	assert.equal(
+		rows.find((row) => row.activity_id === lookalike)?.send_outcome,
+		undefined,
+	);
+	const coveredWithSend = await readDashboard(`${dashboard}&cover=other`);
+	assert.doesNotMatch(
+		JSON.stringify(coveredWithSend),
+		new RegExp(`${attempt}|${outgoing}|${draft}|send_outcome`),
+	);
+
+	const [stored, successor] = await save(captureJob, "reply-drafts", {
+		idempotency_key: randomUUID(),
+		activity_id: leading,
+		subject: "Reply to the newer email",
+		body: "New draft text",
+		evidence: "Same body",
+	});
+	assert.equal(stored, 201);
+	const nextHome = await readDashboard(dashboard, otherCaller);
+	assert.ok(
+		nextHome.inbox.items.some(
+			(item) => item.item_id === `reply_draft:${successor.draft_id}`,
+		),
+	);
+	assert.partialDeepStrictEqual(await read(`home/cards/reply_draft:${draft}`), {
+		fallback_reply_draft: { id: draft, send_outcome },
+	});
+
+	await db.query(`begin; set local engine.job = 'old_system';
+		delete from email_mailbox where activity_id = '${email}' and user_id = '${dell}'; commit`);
+	for (const route of [
+		`home/cards/reply_draft:${draft}`,
+		`reply-drafts/${draft}`,
+	]) {
+		const hidden = await get(route, otherCaller);
+		assert.equal(hidden.status, 404, route);
+		assert.doesNotMatch(
+			await hidden.text(),
+			/Private mailbox evidence|send_outcome/,
+		);
+	}
 });

@@ -150,9 +150,12 @@ function draftRows(
 				row_number() over (
 					partition by (r.status = 'sent'), e.conversation_id,
 						case when e.conversation_id is null or r.status = 'sent' then e.activity_id end
-					order by (r.status = 'approved') desc, a.happened_at desc, a.id desc
+					order by (release.outcome is not distinct from 'confirmed_sent'), (r.status = 'approved') desc,
+						a.happened_at desc, a.id desc
 				) as position
 			from reply_draft r
+			left join reply_draft_release release on release.draft_id = r.id
+				and release.approved_revision = r.revision
 			join email e on e.activity_id = r.email_activity_id
 			join activity a on a.id = e.activity_id
 			left join deal d on d.id = (
@@ -164,7 +167,9 @@ function draftRows(
 			where r.owner_user_id = ${userId}::uuid
 				${draftId ? sql`and r.id = ${draftId}` : sql``}
 				${mailGroups ? sql`and ${mailGroup} in (${mailGroups})` : sql``}
-				and ${sourceInMailbox(sql.ref("r.email_activity_id"), userId)}
+				and ${sourceInMailbox(sql.ref("r.email_activity_id"), userId, {
+					requireMailbox: sql<boolean>`release.draft_id is not null`,
+				})}
 				and (
 					r.status in ('pending', 'approved', 'failed')
 					or r.sent_at >= now() - interval '7 days'

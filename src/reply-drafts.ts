@@ -6,6 +6,7 @@ import { answerNextRead, isoMillis, Refusal, refuse } from "./answer.ts";
 import type { JsonObject } from "./database.d.ts";
 import { sqlState } from "./failure.ts";
 import {
+	draftSendOutcome,
 	readHomeEmailThread,
 	senderLabel,
 	sourceInMailbox,
@@ -355,7 +356,13 @@ replyDrafts
 			const draft = await db
 				.selectFrom("reply_draft as r")
 				.innerJoin("email as e", "e.activity_id", "r.email_activity_id")
+				.leftJoin("reply_draft_release as release", (join) =>
+					join
+						.onRef("release.draft_id", "=", "r.id")
+						.onRef("release.approved_revision", "=", "r.revision"),
+				)
 				.select([
+					draftSendOutcome.as("send_outcome"),
 					"r.id as draft_id",
 					"r.owner_user_id",
 					"r.email_activity_id",
@@ -376,7 +383,9 @@ replyDrafts
 					) else r.cc_address end`.as("cc"),
 				])
 				.select((eb) => [
-					sourceInMailbox(eb.ref("e.activity_id"), userId).as("source_visible"),
+					sourceInMailbox(eb.ref("e.activity_id"), userId, {
+						requireMailbox: sql<boolean>`release.draft_id is not null`,
+					}).as("source_visible"),
 					jsonObjectFrom(
 						eb
 							.selectFrom("activity as a")
@@ -428,6 +437,7 @@ replyDrafts
 				email_activity_id,
 				source_visible,
 				release,
+				send_outcome,
 				...detail
 			} = draft;
 			if (owner_user_id !== userId)
@@ -441,6 +451,9 @@ replyDrafts
 			return {
 				...detail,
 				...(release && { release }),
+				...(send_outcome && { send_outcome }),
+				...(release?.review_required_at &&
+					(await readClosedReview(db, id, email_activity_id))),
 				source_activity: sourceActivity ?? detail.source_activity,
 				thread,
 			};
@@ -631,7 +644,12 @@ type LockedDraft = Awaited<ReturnType<typeof locked>>;
 const draftChanged = (version: number, reason?: string) =>
 	new Refusal(409, "draft_changed", { version, ...(reason && { reason }) });
 
-async function replyEvidence(tx: Transaction<DB>, draftId: string) {
+async function replyEvidence(
+	tx: Transaction<DB>,
+	draftId: string,
+	basis: "observed" | "release" = "observed",
+) {
+	const observed = basis === "observed";
 	const {
 		rows: [evidence],
 	} = await sql<{
@@ -653,15 +671,15 @@ async function replyEvidence(tx: Transaction<DB>, draftId: string) {
 		from reply_draft d
 		join email source on source.activity_id = d.email_activity_id
 		join activity a on a.id = source.activity_id
-		left join reply_draft_review_basis basis on basis.draft_id = d.id
+		${observed ? sql`left join reply_draft_review_basis basis on basis.draft_id = d.id` : sql``}
 		left join reply_draft_release r on r.draft_id = d.id and r.approved_revision = d.revision
 		left join lateral (
 			select observed.id, observed.happened_at, access.visible, case when access.visible then e.body end as body,
 				(observed.happened_at, observed.id) > (a.happened_at, a.id) as after_source,
 				(observed.happened_at, observed.id) > (a.happened_at, a.id) and
 				(observed.happened_at, observed.id) > (
-					coalesce((r.manifest ->> 'review_happened_at')::timestamptz, basis.review_happened_at, a.happened_at),
-					coalesce((r.manifest ->> 'review_activity_id')::uuid, basis.review_activity_id, a.id)
+					coalesce((r.manifest ->> 'review_happened_at')::timestamptz, ${observed ? sql.ref("basis.review_happened_at") : null}::timestamptz, a.happened_at),
+					coalesce((r.manifest ->> 'review_activity_id')::uuid, ${observed ? sql.ref("basis.review_activity_id") : null}::uuid, a.id)
 				) as newer
 			from email e join activity observed on observed.id = e.activity_id
 			cross join lateral (
@@ -678,6 +696,38 @@ async function replyEvidence(tx: Transaction<DB>, draftId: string) {
 	`.execute(tx);
 	if (!evidence) throw new Error("Reply draft source missing");
 	return evidence;
+}
+
+async function readClosedReview(
+	db: Transaction<DB>,
+	draftId: string,
+	sourceId: string,
+) {
+	const evidence = await replyEvidence(db, draftId, "release");
+	const review_required = true;
+	if (!evidence.conversation_id || !evidence.source_visible)
+		return {
+			review_required,
+			review_block: { reason: "review_evidence_unavailable" },
+		};
+	if (!evidence.after_source)
+		return { review_required, review_activity_id: sourceId };
+	const exact = evidence.visible && {
+		review_activity_id: evidence.activity_id,
+	};
+	return {
+		review_required,
+		...exact,
+		...((evidence.newer || !evidence.visible) &&
+			evidence.happened_at && {
+				review_block: {
+					reason: "newer_partner_reply",
+					review_happened_at: new Date(evidence.happened_at).toISOString(),
+					...exact,
+					...(evidence.visible && { review_body: evidence.body }),
+				},
+			}),
+	};
 }
 
 async function checkReview(

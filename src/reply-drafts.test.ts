@@ -779,10 +779,12 @@ commit;`);
 
 	test("HM12 blocks on exact current reply with access-checked evidence and permits explicit fresh review", async () => {
 		const d = await managedDraft(210);
+		await managedMail(id(209), "ManagedThread210", "dell@example.test");
 		await managedMail(id(211), "managedthread210", "dell@example.test");
 		await managedMail(id(212), "ManagedThread210", "dell@example.test");
 		const [, read] = await save(managedOwner, `reply-drafts/${d}`, {}, "GET");
 		assert.equal(read.release, undefined);
+		assert.equal(read.send_outcome, undefined);
 		const [status, blocked] = await approveManaged(d, { body: "Unsaved text" });
 		assert.deepEqual(
 			[status, blocked.review_activity_id, blocked.review_body],
@@ -796,7 +798,15 @@ commit;`);
 		);
 		assert.deepEqual([unchanged.body, unchanged.version], [mail.body, 1]);
 		const approved = await managedRelease(d, { review_activity_id: id(212) });
+		await db.query(
+			"update reply_draft_release set ready_at = now() - interval '1 second' where draft_id = $1",
+			[d],
+		);
 		const [, lease] = await releaseJob(d, "claim", { version: 2 });
+		assert.equal(lease.manifest_sha256, approved.manifest_sha256);
+		assert.partialDeepStrictEqual(lease.manifest, {
+			review_activity_id: id(212),
+		});
 		await managedMail(id(213), "ManagedThread210", "dell@example.test", false);
 		const [dispatchStatus, refusal] = await releaseJob(d, "dispatch", {
 			version: 2,
@@ -808,6 +818,18 @@ commit;`);
 		assert.equal(refusal.review_activity_id, id(213));
 		assert.equal(refusal.review_body, undefined);
 		assert.equal(refusal.review_link, undefined);
+		const [, held] = await save(managedOwner, `reply-drafts/${d}`, {}, "GET");
+		assert.partialDeepStrictEqual(held, {
+			version: 2,
+			review_required: true,
+			review_block: {
+				reason: "newer_partner_reply",
+				review_happened_at: "2026-01-02T12:00:00.000Z",
+			},
+		});
+		assert.equal(held.send_outcome, undefined);
+		assert.ok(!("review_activity_id" in held));
+		assert.ok(!JSON.stringify(held.review_block).includes(id(213)));
 		assert.equal((await releaseJob(d, "claim", { version: 2 }))[0], 409);
 		assert.equal(
 			(await approveManaged(d, { version: 2, review_activity_id: id(213) }))[0],
@@ -815,6 +837,17 @@ commit;`);
 		);
 		await db.query(`begin; select set_config('engine.job', 'old_system', true);
 			insert into email_mailbox values ('${id(213)}', '${fixture.attempts.confirmed.mailbox_user_id}'); commit`);
+		const [, visible] = await save(
+			managedOwner,
+			`reply-drafts/${d}`,
+			{},
+			"GET",
+		);
+		assert.partialDeepStrictEqual(visible, {
+			review_required: true,
+			review_activity_id: id(213),
+			review_block: { review_activity_id: id(213), review_body: "Exact reply" },
+		});
 		const refreshed = await managedRelease(d, {
 			version: 2,
 			review_activity_id: id(213),
@@ -835,6 +868,97 @@ commit;`);
 		await db.query(`begin; select set_config('engine.job', 'old_system', true);
 			update email set conversation_id = 'RecoveredThread' where activity_id = '${id(235)}'; commit`);
 		assert.equal((await managedRelease(d)).version, 2);
+	});
+
+	test("a capture gap after approval closes dispatch until explicit renewal", async () => {
+		const d = await managedDraft(236);
+		const approved = await managedRelease(d);
+		const [, lease] = await releaseJob(d, "claim", { version: 2 });
+		await db.query(`begin; set local engine.job = 'old_system';
+			update email set conversation_id = null where activity_id = '${id(236)}'; commit`);
+		const [status, refusal] = await releaseJob(d, "dispatch", {
+			version: 2,
+			manifest_sha256: approved.manifest_sha256,
+			claim_token: lease.claim_token,
+			attempt_id: id(237),
+		});
+		assert.deepEqual(
+			[status, refusal.reason],
+			[409, "review_evidence_unavailable"],
+		);
+		const [, held] = await save(managedOwner, `reply-drafts/${d}`, {}, "GET");
+		assert.partialDeepStrictEqual(held, {
+			version: 2,
+			review_required: true,
+			review_block: { reason: "review_evidence_unavailable" },
+		});
+		assert.equal(held.send_outcome, undefined);
+		await db.query(`begin; set local engine.job = 'old_system';
+			update email set conversation_id = 'ManagedThread236' where activity_id = '${id(236)}'; commit`);
+		assert.equal((await approveManaged(d, { version: 2 }))[0], 409);
+		const renewed = await managedRelease(d, {
+			version: 2,
+			review_activity_id: id(236),
+			body: "Reviewed reply",
+		});
+		assert.equal(renewed.version, 3);
+		const [, read] = await save(managedOwner, `reply-drafts/${d}`, {}, "GET");
+		assert.partialDeepStrictEqual(read, {
+			body: "Reviewed reply",
+			send_outcome: {
+				outcome: "pending",
+				draft_id: d,
+				version: 3,
+				retry_eligible: false,
+			},
+		});
+	});
+
+	test("legacy heuristic receipts remain pending without a filed link or retry", async () => {
+		const d = await managedDraft(238);
+		const [status, approved] = await submit(d);
+		assert.equal(status, 200);
+		assert.equal(
+			(
+				await releaseJob(d, "delivery", {
+					version: 2,
+					sha256: approved.sha256,
+					status: "sent",
+					sent_item_id: "sample-legacy-heuristic",
+					sent_at: "2026-01-02T12:00:00Z",
+				})
+			)[0],
+			200,
+		);
+		const [, read] = await save(managedOwner, `reply-drafts/${d}`, {}, "GET");
+		assert.deepEqual(read.send_outcome, {
+			outcome: "pending",
+			draft_id: d,
+			version: 2,
+			attempt_id: null,
+			email_activity_id: null,
+			failure_reason: null,
+			retry_eligible: false,
+		});
+		const [, legacy] = await list();
+		assert.ok(
+			Array.isArray(legacy.drafts) &&
+				legacy.drafts.every((row) => row.draft_id !== d),
+		);
+		assert.equal(
+			(
+				await post(
+					`reply-drafts/${d}/retry`,
+					{
+						version: 2,
+						previous_attempt_id: id(239),
+						attempt_id: id(238),
+					},
+					managedOwner,
+				)
+			)[0],
+			409,
+		);
 	});
 
 	test("a preparation lease can expire but its old token and every dispatch replay grant no Send", async () => {
@@ -1114,6 +1238,47 @@ commit;`);
 		assert.equal((await current(failed.draft_id)).outcome, "pending");
 		assert.equal((await report("not_submitted"))[0], 200);
 		assert.equal((await current(failed.draft_id)).outcome, "failed");
+		assert.equal((await report("delivery_report"))[0], 200);
+		const [, failedRead] = await save(
+			managedOwner,
+			`reply-drafts/${failed.draft_id}`,
+			{},
+			"GET",
+		);
+		assert.deepEqual(failedRead.send_outcome, {
+			outcome: "failed",
+			draft_id: failed.draft_id,
+			version: 2,
+			attempt_id: failed.attempt_id,
+			email_activity_id: null,
+			failure_reason: failure.reason,
+			retry_eligible: true,
+		});
+		const [reported, delivered] = await releaseJob(
+			attempts.confirmed.draft_id,
+			"failure",
+			{
+				version: attempts.confirmed.approved_revision,
+				attempt_id: attempts.confirmed.attempt_id,
+				kind: "delivery_report",
+			},
+		);
+		assert.deepEqual([reported, delivered.outcome], [200, "confirmed_sent"]);
+		const [, confirmedRead] = await save(
+			managedOwner,
+			`reply-drafts/${attempts.confirmed.draft_id}`,
+			{},
+			"GET",
+		);
+		assert.deepEqual(confirmedRead.send_outcome, {
+			outcome: "confirmed_sent",
+			draft_id: attempts.confirmed.draft_id,
+			version: 2,
+			attempt_id: attempts.confirmed.attempt_id,
+			email_activity_id: capture.email_activity_id,
+			failure_reason: null,
+			retry_eligible: false,
+		});
 		const retry = (attempt: typeof failed, caller: Caller = managedOwner) =>
 			post(
 				`reply-drafts/${attempt.draft_id}/retry`,
@@ -1134,6 +1299,35 @@ commit;`);
 				[200, 3, retry_attempt_id],
 			);
 		assert.equal((await report("not_submitted"))[0], 409);
+		const [claimed, nextLease] = await releaseJob(failed.draft_id, "claim", {
+			version: 3,
+		});
+		assert.equal(claimed, 200);
+		const retryDispatch = {
+			version: 3,
+			attempt_id: retry_attempt_id,
+			claim_token: nextLease.claim_token,
+			manifest_sha256: nextLease.manifest_sha256,
+		};
+		for (const granted of [true, false]) {
+			const [status, response] = await releaseJob(
+				failed.draft_id,
+				"dispatch",
+				retryDispatch,
+			);
+			assert.deepEqual([status, response.granted], [200, granted]);
+		}
+		assert.equal(
+			(
+				await releaseJob(failed.draft_id, "failure", {
+					version: 3,
+					attempt_id: failed.attempt_id,
+					kind: "not_submitted",
+					...failure,
+				})
+			)[0],
+			409,
+		);
 		assert.equal((await current(failed.draft_id)).outcome, "pending");
 		assert.equal(
 			(

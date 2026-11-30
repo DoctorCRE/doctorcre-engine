@@ -2534,7 +2534,24 @@ For routine Sent intake, a mailbox-stamped `mail_capture` job can include `email
 
 Routine Sent intake calls `next.record_reply_sent_capture(mailbox uuid, item text, binding text, outlook_sent_at timestamptz, filed_email uuid)` within its existing mailbox-stamped `mail_capture` transaction. Pass the observed Outlook Sent item identity as `item` and the recovered binding as `binding`. A null binding has no effect. Pass null for unavailable Outlook send time or a not-yet-filed activity. When filing, pass the canonical email activity UUID after inserting its same-mailbox row. Either arrival order converges through `next.reply_draft_sent_capture` and the release's matching `(mailbox_user_id, binding_id)`. Confirmation requires one unambiguous Sent item for the binding and one binding for that item in the mailbox. A match records `confirmed_sent` with `sent_item_id`, optional `sent_at`, engine `confirmed_at`, and `email_activity_id` once filed. A later conflicting observation returns any affected confirmation to Pending and clears those four fields.
 
-The signed-in draft read includes `release` on a managed revision. It includes `attempt_id`, `outcome`, `ready_at`, `review_required_at`, `failure_reason`, `failed_at`, `sent_item_id`, `sent_at`, `confirmed_at`, and `email_activity_id`. Absent evidence is null. An older reply without a managed release keeps its existing read shape.
+The signed-in draft read includes `release` on a managed revision. It includes `attempt_id`, `outcome`, `ready_at`, `review_required_at`, `failure_reason`, `failed_at`, `sent_item_id`, `sent_at`, `confirmed_at`, and `email_activity_id`. Absent evidence is null.
+
+##### Send outcome readback
+
+Home, Doc and record Activity use the same optional `send_outcome` object. Each independently approved Doc recipient copy uses its own draft, version and attempt.
+
+| Field                 | Value                                                                                                                                                                                                        |
+| --------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `outcome`             | `pending` (orange clock, **Pending**), `confirmed_sent` (green check, **Confirmed sent**), or `failed` (red x, **Failed**). Expose the label to assistive technology.                                        |
+| `draft_id`, `version` | Exact draft UUID and integer approval version.                                                                                                                                                               |
+| `attempt_id`          | Exact attempt UUID. Null until assigned, or for an unresolved legacy receipt.                                                                                                                                |
+| `email_activity_id`   | The canonical filed Sent email UUID, or null until filing. Open this exact email under the existing mailbox and record access rules.                                                                         |
+| `failure_reason`      | The saved non-submission reason for Failed. Null for Pending and Confirmed sent.                                                                                                                             |
+| `retry_eligible`      | True on a managed release with proven non-submission. Use its `version` and `attempt_id` as the version and `previous_attempt_id` on Retry. The retry save rechecks the current attempt and review evidence. |
+
+A managed approval shows Pending until exact evidence settles it. An unresolved legacy heuristic receipt also reads Pending and has no Retry action or filed link. A later delivery report leaves the saved outcome and retry eligibility as recorded. Activity shows a mark only for a uniquely linked, confirmed outgoing email in the viewer's sending mailbox. The rest of correspondence follows its existing access rules.
+
+A managed draft requires the exact source in the sending partner’s mailbox to open. When dispatch closes a release for review, the signed-in draft read adds `review_required: true` and omits `send_outcome`. A current `review_block` carries `reason`, with `review_happened_at` for a newer reply. The read includes the newer reply's `review_activity_id` and `review_body` in that block only when the owner can open it. When exact evidence permits renewed review, the top-level `review_activity_id` is the current reply or source UUID to submit with explicit approval. Keep the draft's current text and version until then.
 
 #### Open, save, or decline a reply draft from Home
 

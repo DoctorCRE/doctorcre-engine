@@ -1,5 +1,6 @@
 import { type RawBuilder, sql, type Transaction } from "kysely";
 import { isCalendarDate } from "../calendar-date.ts";
+import { readFiledSendOutcomes } from "../home-email-thread.ts";
 import type { DB as NextDB } from "../next-database.d.ts";
 import {
 	nameOldRecords,
@@ -288,10 +289,23 @@ export async function readNextLeadDetail(
 	const lead = board.leads.find((l) => l.party_id === opened?.id);
 	if (!opened || !lead) return { ...board, detail: null };
 	const names = await readOldRecordNames(db, [opened.fields.notes]);
+	const { correspondence, source_email } = opened.fields;
+	const sendOutcomes = await readFiledSendOutcomes(db, [
+		...correspondence
+			.filter(({ kind }) => kind === "email")
+			.map(({ id }) => id),
+		...(source_email ? [source_email.id] : []),
+	]);
+	const marked = (entry: Correspondence) => {
+		const send_outcome = sendOutcomes.get(entry.id);
+		return send_outcome ? { ...entry, send_outcome } : entry;
+	};
 	const detail = openLead(
 		{ ...lead, id: leadId },
 		{
 			...opened.fields,
+			correspondence: correspondence.map(marked),
+			source_email: source_email && marked(source_email),
 			notes: opened.fields.notes && nameOldRecords(opened.fields.notes, names),
 		},
 	);

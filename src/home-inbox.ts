@@ -8,6 +8,7 @@ import {
 	type Verb,
 } from "./answer.ts";
 import { isCalendarDate } from "./calendar-date.ts";
+import { draftSendOutcome, type SendOutcome } from "./home-email-thread.ts";
 import {
 	type HomeReviewLink,
 	readHomeMailPriorities,
@@ -437,6 +438,114 @@ async function readCoveredHome(
 	};
 }
 
+async function readHomeMailCards(
+	db: Transaction<DB>,
+	userId: string,
+	limit: number | null,
+	dashboard: boolean,
+	link?: HomeReviewLink,
+) {
+	const cards = await readHomeReviewCards(db, userId, limit, dashboard, link);
+	const draftIds = cards.flatMap((card) => {
+		if ("reply_draft_id" in card) return [card.reply_draft_id];
+		return card.fallback_reply_draft ? [card.fallback_reply_draft.id] : [];
+	});
+	if (!draftIds.length) return cards;
+	const deliveries = await db
+		.selectFrom("reply_draft as r")
+		.leftJoin("reply_draft_release as release", (join) =>
+			join
+				.onRef("release.draft_id", "=", "r.id")
+				.onRef("release.approved_revision", "=", "r.revision"),
+		)
+		.select([
+			"r.id",
+			"r.email_activity_id as source_activity_id",
+			"release.confirmed_at",
+			"release.review_required_at",
+			draftSendOutcome.as("send_outcome"),
+		])
+		.where("r.owner_user_id", "=", userId)
+		.where("r.id", "in", draftIds)
+		.execute();
+	const byDraft = new Map(
+		deliveries.map((delivery) => [delivery.id, delivery]),
+	);
+	return cards.flatMap<
+		(typeof cards)[number] & {
+			send_outcome?: SendOutcome;
+			review_required?: boolean;
+		}
+	>((card) => {
+		if (!("reply_draft_id" in card)) {
+			const fallback = card.fallback_reply_draft;
+			const delivery = fallback && byDraft.get(fallback.id);
+			if (
+				!fallback ||
+				!delivery ||
+				(!delivery.send_outcome && !delivery.review_required_at)
+			)
+				return [card];
+			return [
+				{
+					...card,
+					fallback_reply_draft: {
+						...fallback,
+						source_activity_id: delivery.source_activity_id,
+						...(delivery.send_outcome && {
+							send_outcome: delivery.send_outcome,
+						}),
+						...(delivery.review_required_at && { review_required: true }),
+					},
+				},
+			];
+		}
+		const delivery = byDraft.get(card.reply_draft_id);
+		if (delivery?.review_required_at)
+			return [
+				{
+					...card,
+					review_required: true,
+					source_state: "needs_attention",
+					section: card.disposition,
+					primary_action: "Review reply",
+				},
+			];
+		const send_outcome = delivery?.send_outcome;
+		if (!send_outcome) return [card];
+		switch (send_outcome.outcome) {
+			case "confirmed_sent":
+				return dashboard && !link
+					? []
+					: [
+							{
+								...card,
+								send_outcome,
+								source_state: "done",
+								section: "done",
+								completed_at: delivery?.confirmed_at
+									? new Date(delivery.confirmed_at).toISOString()
+									: null,
+							},
+						];
+			case "failed":
+				return [
+					{
+						...card,
+						send_outcome,
+						source_state: "failed",
+						section: card.disposition,
+						primary_action: "Review delivery",
+						failure_reason: send_outcome.failure_reason,
+						why: send_outcome.failure_reason ?? card.why,
+					},
+				];
+			default:
+				return [{ ...card, send_outcome }];
+		}
+	});
+}
+
 async function readHomeInbox(
 	db: Transaction<DB>,
 	userId: string,
@@ -490,7 +599,7 @@ async function readHomeInbox(
 		...steps,
 		...updates,
 		...(await readPartnerAsks(db, userId, { home: true, limit })),
-		...(await readHomeReviewCards(db, userId, limit, dashboard)),
+		...(await readHomeMailCards(db, userId, limit, dashboard)),
 		...(view === "home-inbox.v6" ? await readHomeKnowledge(db, userId) : []),
 	].sort(
 		(a, b) =>
@@ -617,7 +726,7 @@ homeInbox.get("/home/cards/:item_id", (c) => {
 				: new Refusal(404, "not_found");
 		}
 		const link: HomeReviewLink = { kind, id };
-		const [card] = await readHomeReviewCards(db, userId, null, true, link);
+		const [card] = await readHomeMailCards(db, userId, null, true, link);
 		if (!card) return readHomeReviewDisposition(db, userId, link);
 		const requested_item_id = `${kind}:${id}`;
 		return {
