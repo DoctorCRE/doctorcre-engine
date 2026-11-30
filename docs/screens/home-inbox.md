@@ -6,10 +6,11 @@ A Home email suggestion can offer **Draft a reply with Doc** for the message tha
 
 ## Layout
 
-- [ ] A compact single-row utility bar shows **Home** and today's Central date on the left. On the right are **Cover Dell** or **Cover Joe**, **Ask Doc: Catch me up**, and **+ Add**. There is no greeting filler. Cover mode shows its banner and **Return to my Home**.
-- [ ] The top strip has three tiles: **Today's Schedule**, **Critical Dates · 14d**, and **Pipeline Pulse**. Schedule shows meetings and tours with quick context. Critical Dates shows upcoming dates with urgency badges. Pipeline Pulse counts active deals, deals needing attention and new leads. **Sent today** shows unavailable (—) until the engine supplies a canonical sent-today count. Do not estimate it from conversation rows, which can omit confirmed sends or collapse multiple replies in one thread.
-- [ ] Below the strip, the left side holds **Action Queue**. Its **All**, **Replies**, **From Dell** or **From Joe**, and **Doc** filters narrow the queue. Selecting a reply, partner ask or Doc suggestion shows an inline preview and decision bar for the available actions.
-- [ ] The right side holds **Your Moves**, grouped into overdue, today and undated steps, and **Deals Needing Attention**. **In motion and waiting** sits below Action Queue in the left side. A step's checkbox completes it. A quiet deal or a deal missing a next step opens in the shared record side panel beside Home.
+- [ ] A compact single-row utility bar shows today's Central date on the left, with no duplicate "Home" heading, and a quiet Critical Dates status pill when zero critical dates fall in the next 14 days. On the right are **Cover Dell** or **Cover Joe**, **Ask Doc: Catch me up**, and **+ Add**. There is no greeting filler. Cover mode keeps its banner and **Return to my Home**.
+- [ ] The top summary strip shows four auto-sized tiles (**Action Queue**, **Your Moves**, **Active Deals**, and **New Leads**) with zero clipping and zero inner scrollbars. Clicking a tile opens its Focus Window or matching board.
+- [ ] Below the strip, the main workspace renders auto-sized preview tiles with zero clipping and zero inner scrollbars on Home: **Action Queue**, **Today's Schedule**, **Your Moves**, and **Deals Needing Attention**. **Critical Dates · 14d** renders as a tile only when upcoming critical dates exist. When none are due, it stays collapsed in the quiet top-bar status pill. A step's checkbox in **Your Moves** completes it inline. A quiet deal or a deal missing a next step opens in the shared record side panel beside Home.
+- [ ] **In motion and waiting** renders as a compact multi-column tile (2-up or 3-up horizontal rows on desktop, stacking into one column on mobile) so every waiting, sending, and snoozed item is visible at once with its status and inline **Wake** for snoozed items, without crowding the main tiles. Clicking the tile opens its full list in the Focus Window.
+- [ ] Clicking a tile header, tile footer, or summary-strip tile opens a centered **Focus Window** dialog with the full scrollable list, section filters (**All**, **Replies**, **From Dell** or **From Joe**, and **Doc** for Action Queue, and **Late**, **Today**, and **No date** for Your Moves), and inline preview and triage or detail actions. Pressing **Escape** or clicking Close returns to Home. Record links still open the shared record side panel beside Home.
 - [ ] At 1280x640 and 1440x900, Home remains usable in light and dark themes. At 390x844 in light and dark themes, the strip and workspace stack into one scrolling column in their reading order. Touch text is 16px and touch targets are 44px.
 - [ ] A row shows up to two lines of its title and up to two lines of its reason. An ellipsis marks text that continues. Open the row to read the full text. Its accessible name includes the full title and reason.
 - [ ] The browser scrolls the focused control into view when you press Tab or Shift+Tab. Moving focus with `preventScroll` keeps the current scroll position.
@@ -39,8 +40,9 @@ What the assistant could not settle alone. The goal is zero.
 
 ## In motion and waiting
 
-- [ ] Each row shows what the item is and what it waits for, such as "Reply to Sam Reed is sending · Checking Sent" or "Send the parking study · Snoozed until Dec 1". The title and reason follow the shared two-line preview rule. The tile shows work still being processed, held or snoozed.
-- [ ] A snoozed item offers **Wake**.
+- [ ] The tile renders as a compact multi-column grid (2-up or 3-up horizontal rows on desktop, stacking into one column on mobile) so every waiting, sending, and snoozed item is visible at once without crowding the main tiles.
+- [ ] Each item shows what it is and what it waits for, such as "Reply to Sam Reed is sending · Checking Sent" or "Send the parking study · Snoozed until Dec 1". The title and reason follow the shared two-line preview rule. The tile shows work still being processed, held, or snoozed.
+- [ ] A snoozed item offers inline **Wake** in the tile. Clicking the tile expands the full list and item details into the Focus Window.
 
 ## Today's Schedule
 
@@ -67,8 +69,9 @@ What the assistant could not settle alone. The goal is zero.
 
 ## Critical Dates · 14d
 
-- [ ] Open critical dates on active deals that are still open, from today through 14 days from today in Central time, both days included, soonest first. Each row reads "Fri, Nov 27 · Due diligence ends · Example Dental".
-- [ ] A row opens Calendar on that day. The dates match Calendar. See [Calendar](calendar.md).
+- [ ] The tile renders only when upcoming critical dates exist within the next 14 days. When none are due, Home omits the tile and collapses it into the quiet Critical Dates status pill in the top utility bar.
+- [ ] Open critical dates on active deals that are still open appear from today through 14 days from today in Central time, both days included, soonest first. Each row reads "Fri, Nov 27 · Due diligence ends · Example Dental".
+- [ ] Clicking the tile or the top-bar status pill opens the Focus Window for upcoming critical dates. A row opens Calendar on that day. The dates match Calendar. See [Calendar](calendar.md).
 
 ## Leads
 
@@ -76,8 +79,9 @@ What the assistant could not settle alone. The goal is zero.
 
 ## Opening an item
 
-- [ ] Select an Action Queue row to preview its evidence and act inline. Open a step or decision for its full detail beside Home. Close or **Escape** returns to Home. **Next** opens the following item in the same list.
-- [ ] On a phone an opened item fills the screen. **Back** returns to the same place in the list.
+- [ ] Click a tile header, tile footer, or summary-strip tile to open its full scrollable list in the centered **Focus Window** dialog. Inside the Focus Window, filter the list, select a row to preview its evidence and run inline triage or detail actions, and press **Escape** or click Close to return to Home.
+- [ ] Select an Action Queue row to preview its evidence and act inline. Open an exact step or decision for its full detail beside Home, or follow a record link to open that deal, lead, client, or vendor in the shared record side panel beside Home. Close or **Escape** returns to Home. **Next** opens the following item in the same list.
+- [ ] On a phone, an opened Focus Window or item fills the screen. **Back** returns to the same place in the list.
 
 ## Refresh and failures
 
