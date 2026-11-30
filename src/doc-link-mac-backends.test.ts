@@ -10,6 +10,10 @@ import { join } from "node:path";
 import { afterEach, beforeEach, mock, test } from "node:test";
 import { z } from "zod";
 import { readDocLinkConfig, runDocLink } from "../scripts/doc-link.ts";
+import {
+	codexReset,
+	isCodexCatalogValid,
+} from "../scripts/doc-link-backends.ts";
 import { docCatalogReport } from "./doc-models.ts";
 import {
 	answered,
@@ -445,3 +449,55 @@ for (const backend of ["claude", "codex"] as const) {
 		});
 	});
 }
+
+test("codexReset rolls past-midnight same-day reset times to the next UTC day", () => {
+	const now = Date.UTC(2026, 10, 29, 23, 45, 0);
+	const reset = codexReset(
+		"You've hit your usage limit. Please try again at 12:30 AM.",
+		now,
+	);
+	assert.equal(reset, Date.UTC(2026, 10, 30, 0, 30, 0) / 1_000);
+});
+
+test("Codex catalog validation checks the isolation of every model", async () => {
+	await using directory = await mkdtempDisposable(
+		join(process.cwd(), ".scratch."),
+	);
+	const path = join(directory.path, "models.json");
+	const defaults = {
+		supported_reasoning_levels: [{ effort: "low", description: "Fast" }],
+		default_reasoning_level: "low",
+		shell_type: "disabled",
+		apply_patch_tool_type: null,
+		experimental_supported_tools: [],
+		visibility: "list",
+		supported_in_api: true,
+		priority: 0,
+		support_verbosity: false,
+		truncation_policy: { mode: "tokens", limit: 10_000 },
+	};
+	const first = {
+		...defaults,
+		slug: "fixture-chat",
+		display_name: "Fixture Chat",
+	};
+	const second = {
+		...defaults,
+		slug: "fixture-mail",
+		display_name: "Fixture Mail",
+	};
+	await writeFile(path, JSON.stringify({ models: [first, second] }));
+	assert.equal(await isCodexCatalogValid(path), true);
+
+	for (const [field, value] of [
+		["shell_type", "shell_command"],
+		["apply_patch_tool_type", "freeform"],
+		["experimental_supported_tools", ["example_tool"]],
+	] as const) {
+		await writeFile(
+			path,
+			JSON.stringify({ models: [first, { ...second, [field]: value }] }),
+		);
+		assert.equal(await isCodexCatalogValid(path), false, field);
+	}
+});

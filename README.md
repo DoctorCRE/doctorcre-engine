@@ -4,6 +4,11 @@ Engine for the DoctorCRE app. See `AGENTS.md` for how work happens here.
 
 Run `npm ci` once, then `npm run check` before every push. CI runs the same command.
 
+`npm run check` excludes the migration tests in `src/copy-*.test.ts` and the
+comparison tests in `src/compare/`. Run `npm run test:migration` after a copy change
+and `npm run test:compare` after a comparison change. To run every test file, use
+`npm run test:all`.
+
 Database checks need `psql` on your PATH and a local, disposable PostgreSQL 18
 server with `pgcrypto` and `pg_trgm`. The test user needs permission to create
 databases and extensions.

@@ -973,6 +973,199 @@ test("a street and city qualify a notice and reuse email already stored by Messa
 	);
 });
 
+test("lead intake accepts formatted phones and city-only CRE inquiries with email", async () => {
+	const formattedPhone = notice(
+		"formatted-phone",
+		{ email: undefined, phone: "(512) 555-0199" },
+		"Call Dr. Sample at (512) 555-0199 about dental space.",
+	);
+	const phoneResult = await intake({
+		...formattedPhone,
+		evidence: formattedPhone.email.body,
+	});
+	assert.equal(phoneResult.status, 201);
+
+	const cityOnly = notice(
+		"city-only-cre",
+		{
+			email: "city-only-cre@example.test",
+			city: "Austin",
+			street_address: undefined,
+		},
+		"Looking for 3,000 SF dental space in Austin. Reach me at city-only-cre@example.test",
+	);
+	const cityResult = await intake({
+		...cityOnly,
+		evidence: cityOnly.email.body,
+	});
+	assert.equal(cityResult.status, 201);
+	await assertRows(
+		1,
+		`select from party p join lead_email_source s on s.party_id = p.id where s.activity_id = $1 and p.city = 'Austin'`,
+		cityResult.body.activity_id,
+	);
+});
+
+test("lead intake creates a lead from a phone after an international number and a sentence break", async () => {
+	const phone = "+15125550149";
+	const result = await intake(
+		notice(
+			"intake-phone-after-international-sentence",
+			{ email: undefined, phone },
+			"+33 44 20 7946 0958. (512) 555-0149",
+		),
+	);
+	assert.equal(result.status, 201);
+	await assertRows(
+		1,
+		`select from lead_email_source s join party_phone p using (party_id)
+			where s.activity_id = $1 and p.number = $2 and s.prospect->>'phone' = $2`,
+		result.body.activity_id,
+		phone,
+	);
+});
+
+test("lead intake matches complete phone numbers and stores their E.164 form", async (t) => {
+	for (const [name, phone, contact, e164] of [
+		["domestic", "(512) 555.0146", "+1 512-555-0146", "+15125550146"],
+		[
+			"country code and area code",
+			"+1 (512) 555-0158",
+			"+1 (512) 555-0158",
+			"+15125550158",
+		],
+		[
+			"international",
+			"+44 (20) 7946 0958",
+			"+44 20 7946-0958",
+			"+442079460958",
+		],
+		[
+			"international with spaces",
+			"+44 20 7946 0958",
+			"+44 20 7946 0958",
+			"+442079460958",
+		],
+		[
+			"international after another number",
+			"+442079460958",
+			"+33 44 20 7946 0958 or +44 20 7946 0958",
+			"+442079460958",
+		],
+		["ext", "(512) 555-0147 ext. 123", "512-555-0147 x123", "+15125550147"],
+		["x", "512-555-0148x123", "(512) 555-0148 ext. 123", "+15125550148"],
+		[
+			"extension",
+			"512-555-0158 ext. 12",
+			"512-555-0158 ext 204",
+			"+15125550158",
+		],
+		[
+			"sentence boundary",
+			"+15125550158",
+			"(512) 555-0158. 3,000 SF needed",
+			"+15125550158",
+		],
+		["line break", "+15125550150", "512-555-0150.\n3,000 SF", "+15125550150"],
+		["double space", "+15125550151", "512-555-0151  3,000 SF", "+15125550151"],
+		["comma", "+15125550152", "512-555-0152, 3,000 SF", "+15125550152"],
+		["semicolon", "+15125550153", "512-555-0153; 3,000 SF", "+15125550153"],
+		["room number", "+15125550154", "Room 12 (512) 555-0154", "+15125550154"],
+		["dots", "512.555.0158", "512.555.0158", "+15125550158"],
+		[
+			"two spaces after area code",
+			"+15125550157",
+			"(512)  555-0157",
+			"+15125550157",
+		],
+		["mixed separators", "(512)  555-0157", "(512) - 555-0157", "+15125550157"],
+		["spaces", "+15125550157", "512 555 0157", "+15125550157"],
+		["no separators", "+15125550157", "5125550157", "+15125550157"],
+		[
+			"country code without plus",
+			"+15125550158",
+			"1-512-555-0158",
+			"+15125550158",
+		],
+	]) {
+		await t.test(name, async () => {
+			const result = await intake(
+				notice(`intake-phone-${name}`, { email: undefined, phone }, contact),
+			);
+			assert.ok(
+				[200, 201].includes(result.status),
+				`Intake returned ${result.status}`,
+			);
+			await assertRows(
+				1,
+				"select from lead_email_source where activity_id = $1 and prospect->>'phone' = $2",
+				result.body.activity_id,
+				e164,
+			);
+		});
+	}
+});
+
+test("lead intake leaves only evidence for invalid phones and phone fragments", async (t) => {
+	for (const [name, phone, contact] of [
+		["prose in proposal", "call 512-555-0149", "512-555-0149"],
+		["letters in proposal", "512-555-ABCD", "512-555-0149"],
+		["unbalanced proposal", "(512 555-0149", "512-555-0149"],
+		["short", "555-12", "555-12"],
+		["long", "+1234567890123456", "+1234567890123456"],
+		["hyphen-suffix", "(512) 555-0149", "512-555-0149-44"],
+		["space after hyphen suffix", "+15125550147", "512-555-0147- 44"],
+		["spaced hyphen suffix", "+15125550147", "512-555-0147 - 44"],
+		["dot-suffix", "(512) 555-0149", "(512) 555-0149.44"],
+		["digit-suffix", "(512) 555-0149", "51255501491"],
+		["digit-prefix", "(512) 555-0149", "95125550149"],
+		["word-prefix", "(512) 555-0149", "case512-555-0149"],
+		["word-suffix", "(512) 555-0149", "512-555-0149abc"],
+		["hyphen-prefix", "(512) 555-0149", "9-512-555-0149"],
+		["spaced hyphen prefix", "+15125550147", "9 - 512-555-0147"],
+		["dot-prefix", "(512) 555-0149", "9.512-555-0149"],
+		["international-prefix", "+15125550149", "+44 512-555-0149"],
+		[
+			"international-prefix before area code",
+			"+15125550149",
+			"+44 (512) 555-0149",
+		],
+		["international fragment", "+442079460958", "+33 44 20 7946 0958"],
+		["dotted international fragment", "+442079460958", "+33 44.20.7946.0958"],
+		[
+			"international fragment with parenthesized prefix",
+			"+442079460958",
+			"+(33) 44 20 7946 0958",
+		],
+		[
+			"domestic fragment with country code",
+			"+15125550145",
+			"+44 1 (512) 555-0145",
+		],
+		["different number", "+15125550149", "512-555-0150"],
+	]) {
+		await t.test(name, async () => {
+			const request = notice(
+				`intake-phone-${name}`,
+				{ email: undefined, phone },
+				contact,
+			);
+			const leads = "select from party_role where role = 'lead'";
+			const before = await db.query(leads);
+			const result = await intake(request);
+			assert.equal(result.status, 422);
+			assert.equal(result.body.error, "lead_email_not_eligible");
+			await assertRows(
+				1,
+				`select from lead_email_evidence where message_id = $1
+					and not exists (select from email where message_id = $1)`,
+				request.email.message_id,
+			);
+			assert.equal((await db.query(leads)).rowCount, before.rowCount);
+		});
+	}
+});
+
 test("ineligible email leaves evidence only", async (t) => {
 	const { rowCount: proposals } = await db.query("select from proposal");
 	const internal = notice("internal");
