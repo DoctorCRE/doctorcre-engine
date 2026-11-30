@@ -9,6 +9,7 @@
 | changed_by_user_id  | uuid                     |         | true     |          | [next.app_user](next.app_user.md)   |         |
 | changed_for_user_id | uuid                     |         | true     |          | [next.app_user](next.app_user.md)   |         |
 | created_at          | timestamp with time zone | now()   | false    |          |                                     |         |
+| planned_start_time  | text                     |         | true     |          |                                     |         |
 | position            | integer                  |         | false    |          |                                     |         |
 | property_id         | uuid                     |         | false    |          | [next.property](next.property.md)   |         |
 | tour_plan_id        | uuid                     |         | false    |          | [next.tour_plan](next.tour_plan.md) |         |
@@ -31,6 +32,7 @@
 | tour_stop_changed_for_user_id_fkey   | FOREIGN KEY | FOREIGN KEY (changed_for_user_id) REFERENCES app_user(id)                                                                                                                                        |
 | tour_stop_created_at_not_null        | n           | NOT NULL created_at                                                                                                                                                                              |
 | tour_stop_pkey                       | PRIMARY KEY | PRIMARY KEY (tour_plan_id, "position")                                                                                                                                                           |
+| tour_stop_planned_start_time_check   | CHECK       | CHECK ((planned_start_time ~ '^([01][0-9]\|2[0-3]):[0-5][0-9]$'::text))                                                                                                                          |
 | tour_stop_position_check             | CHECK       | CHECK (("position" > 0))                                                                                                                                                                         |
 | tour_stop_position_not_null          | n           | NOT NULL "position"                                                                                                                                                                              |
 | tour_stop_property_id_fkey           | FOREIGN KEY | FOREIGN KEY (property_id) REFERENCES property(id)                                                                                                                                                |

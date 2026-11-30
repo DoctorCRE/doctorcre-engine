@@ -7,7 +7,7 @@ import { copyTest, readSchema } from "../test-copy.ts";
 const { db, setup, cleanup } = copyTest();
 before(async () => {
 	await setup();
-	// These publication fixtures precede party counties, the knowledge store and the practice type list.
+	// Recreate the schema these historical publications were reviewed against.
 	await db.query(`
 		drop function next.vendor_outreach_session(uuid);
 		drop table next.doc_skill_session;
@@ -24,6 +24,8 @@ before(async () => {
 				or (state in ('queued', 'failed', 'answered') and claim_id is null and claim_until is null
 					and claim_state is null and ((state = 'answered') = (answer is not null)))
 			);
+		alter table next.tour_plan drop column planned_start_time;
+		alter table next.tour_stop drop column planned_start_time;
 		drop trigger clear_party_county_on_city_change on next.party;
 		drop function next.clear_party_county_on_city_change();
 		alter table next.party drop column county_fips;

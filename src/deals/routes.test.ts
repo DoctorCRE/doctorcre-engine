@@ -706,6 +706,69 @@ function accountCard(account_client_id: string, account_name: string) {
 
 const nationalCard = accountCard(nationalAccount, "Example National Account");
 
+test("a signed-in partner can choose the exact roster owner for a suggested step", async (t) => {
+	const { db, get, request, save } = await dealsBoardFixture(t);
+	const otherUser = boardId(25);
+	const activity = boardId(26);
+	const proposal = boardId(27);
+	await db.query(`begin;
+		set local engine.job = 'mail_capture';
+		set local engine.user_id = '${joeId}';
+		insert into party (id, kind, name) values ('${otherUser}', 'person', 'Example Other User');
+		insert into app_user (id, slug) values ('${otherUser}', 'example-other-user');
+		insert into activity (id, kind, happened_at) values ('${activity}', 'email', '2020-01-02 12:00Z');
+		insert into activity_about (activity_id, deal_id) values ('${activity}', '${joeDeal}');
+		insert into email (activity_id, message_id, sender, subject, body)
+		values ('${activity}', 'example-roster@example.test', 'example-sender@example.test', 'Example follow-up', 'Example follow-up needed');
+		insert into email_mailbox (activity_id, user_id) values ('${activity}', '${joeId}');
+		insert into proposal (id, kind, activity_id, activity_kind, deal_id, proposed_by_job, evidence, what, owner_party_id)
+		values ('${proposal}', 'next_step', '${activity}', 'email', '${joeDeal}', 'mail_capture', 'Example follow-up needed', 'Example ask for the study', '${joeId}');
+		commit;`);
+	const route = "deals/step-owners";
+	for (const user of ["joe", "dell"]) {
+		assert.deepEqual(await get(route, user), [
+			{ owner_party_id: dellId, slug: "dell", label: "Dell" },
+			{ owner_party_id: joeId, slug: "joe", label: "Joe" },
+		]);
+	}
+	const signedOut = await request({ user: "joe" }, route, {
+		method: "GET",
+		headers: { Cookie: "" },
+	});
+	assert.equal(signedOut.status, 401);
+	assert.partialDeepStrictEqual(
+		await save({ user: "joe" }, `${route}?owner=dell`, {}, "GET"),
+		[400, { error: "unregistered_operation_fields" }],
+	);
+	const decide = (idempotency_key: string, owner_party_id: string) =>
+		save({ user: "joe" }, `proposals/${proposal}/decision`, {
+			idempotency_key,
+			decision: "accept",
+			edits: { owner_party_id },
+		});
+	assert.partialDeepStrictEqual(await decide(boardId(28), joeId), [
+		409,
+		{ error: "open_step_exists", next_step_id: step },
+	]);
+	assert.deepEqual(
+		(await db.query("select status from proposal where id = $1", [proposal]))
+			.rows,
+		[{ status: "pending" }],
+	);
+	assert.partialDeepStrictEqual(await decide(boardId(29), dellId), [
+		200,
+		{ status: "accepted", created: { next_step_id: proposal } },
+	]);
+	assert.deepEqual(
+		(
+			await db.query("select owner_party_id from next_step where id = $1", [
+				proposal,
+			])
+		).rows,
+		[{ owner_party_id: dellId }],
+	);
+});
+
 test("both partners get the published Local Deals count with the team board rows", async (t) => {
 	const { db, get } = await dealsBoardFixture(t);
 	await db.query(`

@@ -764,6 +764,121 @@ test("undo changes a step date only from the version its save wrote", async () =
 	assert.equal((await stepNow(step)).due_on, "2026-04-01");
 });
 
+test("List changes accept version zero and replay the original save", async () => {
+	const step = await newStep();
+	await db.query(
+		"delete from change where table_name = 'next_step' and record = jsonb_build_object('id', $1::uuid)",
+		[step],
+	);
+	assert.equal(await seen(step), 0);
+	const command = {
+		idempotency_key: randomUUID(),
+		due_on: "2026-04-02",
+		seen_change_id: 0,
+		strict_version: true,
+		require_open: true,
+	};
+	assert.partialDeepStrictEqual(await act(step, "changes", command), [
+		200,
+		{ next_step_id: step, change_id: await seen(step) },
+	]);
+	const version = await seen(step);
+	assert.ok(version > 0);
+	assert.partialDeepStrictEqual(await act(step, "changes", command), [
+		200,
+		{ next_step_id: step, change_id: version, replayed: true },
+	]);
+	assert.partialDeepStrictEqual(
+		await act(step, "changes", {
+			...command,
+			idempotency_key: randomUUID(),
+			due_on: "2026-04-03",
+		}),
+		[409, { error: "version_conflict", current_version: version }],
+	);
+	assert.partialDeepStrictEqual(
+		await act(step, "changes", {
+			due_on: "2026-04-03",
+			seen_change_id: version,
+			require_open: true,
+		}),
+		[400, { error: "missing_required", fields: ["strict_version"] }],
+	);
+	assert.equal((await stepNow(step)).due_on, "2026-04-02");
+});
+
+test("List changes wait for a concurrent end and refuse the ended step at its current version", async () => {
+	const step = await newStep({ due_on: "2026-04-01" });
+	const before = await seen(step);
+	const command = {
+		due_on: "2026-04-02",
+		strict_version: true,
+		require_open: true,
+	};
+	const replacement = randomUUID();
+	await db.query("begin");
+	let pending: ReturnType<typeof act> | undefined;
+	try {
+		await db.query("select set_config('engine.user_id', $1, true)", [BLAIR]);
+		await db.query("update next_step set resolution = 'done' where id = $1", [
+			step,
+		]);
+		await db.query(
+			`insert into next_step (id, deal_id, owner_party_id, what, due_on)
+			select $2, deal_id, owner_party_id, 'Example replacement', '2026-04-03'
+			from next_step where id = $1`,
+			[step, replacement],
+		);
+		let received: [number, object] | undefined;
+		pending = act(step, "changes", { ...command, seen_change_id: before }).then(
+			(response) => {
+				received = response;
+				return response;
+			},
+		);
+		const deadline = AbortSignal.timeout(15_000);
+		while (true) {
+			deadline.throwIfAborted();
+			assert.equal(
+				received,
+				undefined,
+				"List save answered before the end committed",
+			);
+			const { rowCount } = await db.query(
+				"select pid from pg_locks where not granted and pg_backend_pid() = any(pg_blocking_pids(pid))",
+			);
+			if (rowCount) break;
+		}
+		await db.query("commit");
+	} catch (error) {
+		await db.query("rollback");
+		await pending;
+		throw error;
+	}
+	const ended = await seen(step);
+	assert.ok(ended > before);
+	assert.partialDeepStrictEqual(await pending, [
+		409,
+		{ error: "step_ended", status: "done" },
+	]);
+	assert.partialDeepStrictEqual(
+		await act(step, "changes", { ...command, seen_change_id: ended }),
+		[409, { error: "step_ended", status: "done" }],
+	);
+	assert.equal((await stepNow(step)).due_on, "2026-04-01");
+	assert.equal((await stepNow(replacement)).due_on, "2026-04-03");
+	assert.equal(
+		(
+			await act(step, "changes", {
+				due_on: command.due_on,
+				seen_change_id: ended,
+			})
+		)[0],
+		200,
+	);
+	assert.equal((await stepNow(step)).due_on, command.due_on);
+});
+
 test("a copied item's dated facts come back through a change, and a new item takes them", async () => {
 	await db.query(
 		`begin; select set_config('engine.job', 'old_system', true);

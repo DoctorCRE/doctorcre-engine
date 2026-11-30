@@ -106,7 +106,7 @@ type ClaimRead = {
 	vendor?: string | undefined;
 	filingProposal?: string | undefined;
 	state: DocClaimState;
-	timeout: number;
+	timeout: number | null;
 };
 
 function isMailSource(record: ClaimSource): record is MailSource {
@@ -289,7 +289,7 @@ export function registerDocTools(
 		timeout,
 	}: ClaimRead,
 ) {
-	const deadline = Date.now() + timeout;
+	const deadline = timeout === null ? null : Date.now() + timeout;
 	function remember(record: ClaimSource) {
 		const source =
 			record.ref.kind === "knowledge" && "version" in record
@@ -327,11 +327,13 @@ export function registerDocTools(
 				}
 			: undefined;
 		return nextTransaction(readConnection, "read", async (db) => {
-			const remaining = deadline - Date.now();
-			if (remaining <= 0) throw new Error("Doc read deadline passed");
-			await sql`select set_config('transaction_timeout', ${String(remaining)}, true)`.execute(
-				db,
-			);
+			if (deadline !== null) {
+				const remaining = deadline - Date.now();
+				if (remaining <= 0) throw new Error("Doc read deadline passed");
+				await sql`select set_config('transaction_timeout', ${String(remaining)}, true)`.execute(
+					db,
+				);
+			}
 			await setNextReadViewer(db, partnerId);
 			return toolResult(await run(db));
 		}).catch(() => {
