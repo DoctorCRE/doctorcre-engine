@@ -9,6 +9,7 @@ import {
 	isReplyAttachments,
 	type ReplyAttachment,
 	replyAttachment,
+	replyAttachmentAccess,
 	replyAttachmentBytes,
 	verifyReplyAttachment,
 } from "./attachments.ts";
@@ -521,9 +522,26 @@ replyDrafts
 				userId,
 				email_activity_id,
 			);
+			let attachments = frozen_attachments ?? detail.attachments;
+			if (frozen_attachments?.length) {
+				const visible = await db
+					.selectFrom("document as d")
+					.select("d.id")
+					.where(
+						"d.id",
+						"in",
+						frozen_attachments.map((file) => file.document_id),
+					)
+					.where(replyAttachmentAccess(userId))
+					.execute();
+				const visibleIds = new Set(visible.map(({ id }) => id));
+				attachments = frozen_attachments.filter((file) =>
+					visibleIds.has(file.document_id),
+				);
+			}
 			return {
 				...detail,
-				attachments: frozen_attachments ?? detail.attachments,
+				attachments,
 				...(release && { release }),
 				...(send_outcome && { send_outcome }),
 				...(release?.review_required_at &&
@@ -1214,10 +1232,7 @@ async function changeSchedule(
 			const review = await checkReview(tx, draft);
 			if (review instanceof Refusal) {
 				await closeForReview(tx, draft);
-				return {
-					state: "review_required",
-					review: isArguments(review.extra) ? review.extra : {},
-				};
+				return { state: "review_required", version: draft.revision };
 			}
 			if (!release.due)
 				await changeRelease(tx, draft)
@@ -1228,11 +1243,31 @@ async function changeSchedule(
 	);
 	if (!response.ok || action === "cancel") return response;
 	const result: unknown = await response.clone().json();
-	return isArguments(result) &&
-		result.state === "review_required" &&
-		isArguments(result.review)
-		? refuse(c, new Refusal(409, "draft_changed", result.review))
-		: response;
+	if (!isArguments(result) || result.state !== "review_required")
+		return response;
+	const draftId = c.req.param("id");
+	if (!isUuid(draftId)) return refuse(c, new Refusal(404, "not_found"));
+	return answerNextRead(c, "read-reply-draft", async (db, userId) => {
+		const draft = await db
+			.selectFrom("reply_draft")
+			.select(["id", "email_activity_id", "revision"])
+			.where("id", "=", draftId)
+			.where("owner_user_id", "=", userId)
+			.executeTakeFirst();
+		if (!draft) return new Refusal(404, "not_found");
+		const { review_block } = await readClosedReview(
+			db,
+			draft.id,
+			draft.email_activity_id,
+		);
+		const version =
+			result.version ??
+			(isArguments(result.review) ? result.review.version : undefined);
+		return new Refusal(409, "draft_changed", {
+			version: isChangeId(version) ? version : draft.revision,
+			...(review_block ?? { reason: "review_evidence_unavailable" }),
+		});
+	});
 }
 
 async function fetchReleaseAttachment(c: Context<AttachmentEnv>) {
@@ -1313,7 +1348,26 @@ function claimRelease(c: Context<AttachmentEnv>) {
 			const release = await requireRelease(tx, draft, request.version);
 			if (!waitingRelease(release) || release.lease_live)
 				return fail(draftChanged(draft.revision));
-			await checkFrozenAttachments(tx, c.env, release);
+			try {
+				await checkFrozenAttachments(tx, c.env, release);
+			} catch (error) {
+				if (
+					!(error instanceof SaveRefusal) ||
+					error.refusal.error !== "reply_attachment_unavailable"
+				)
+					throw error;
+				await changeRelease(tx, draft)
+					.set({
+						attempt_id: release.attempt_id ?? crypto.randomUUID(),
+						outcome: "failed",
+						failure_reason: "reply_attachment_unavailable",
+						failed_at: sql<string>`clock_timestamp()`,
+						claim_token: null,
+						claim_expires_at: null,
+					})
+					.execute();
+				return { outcome: "failed" };
+			}
 			const lease = await changeRelease(tx, draft)
 				.set({
 					claim_token: crypto.randomUUID(),
@@ -1328,6 +1382,10 @@ function claimRelease(c: Context<AttachmentEnv>) {
 				attempt_id: release.attempt_id,
 			};
 		},
+		(result) =>
+			result.outcome === "failed"
+				? new Refusal(422, "reply_attachment_unavailable")
+				: 200,
 	);
 }
 

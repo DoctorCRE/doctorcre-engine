@@ -927,6 +927,121 @@ commit;`);
 		}
 	});
 
+	test("Send now replays only currently visible review evidence", async () => {
+		const d = await managedDraft(330);
+		await managedRelease(d, { scheduled_for });
+		await managedMail(id(331), "ManagedThread330", "dell@example.test");
+		const path = `reply-drafts/${d}`;
+		const action = { idempotency_key: randomUUID(), version: 2 };
+		const [status, first] = await save(
+			managedOwner,
+			`${path}/send-now`,
+			action,
+		);
+		assert.equal(status, 409);
+		assert.partialDeepStrictEqual(first, {
+			reason: "newer_partner_reply",
+			review_activity_id: id(331),
+			review_body: "Exact reply",
+		});
+		await db.query(`begin; set local engine.job = 'old_system';
+			delete from email_mailbox where activity_id = '${id(331)}'; commit;`);
+
+		const [, detail] = await save(managedOwner, path, {}, "GET");
+		assert.ok(isArguments(detail.review_block));
+		const [replayed, refusal] = await save(
+			managedOwner,
+			`${path}/send-now`,
+			action,
+		);
+		assert.equal(replayed, 409);
+		assert.equal(refusal.reason, detail.review_block.reason);
+		assert.deepEqual(
+			[refusal.review_body, refusal.review_activity_id],
+			[detail.review_block.review_body, detail.review_block.review_activity_id],
+		);
+		assert.equal(refusal.review_body, undefined);
+		assert.equal(refusal.review_activity_id, undefined);
+		const { rows } = await db.query(
+			"select answer from save_receipt where idempotency_key = $1",
+			[action.idempotency_key],
+		);
+		assert.equal(rows.length, 1);
+		assert.doesNotMatch(JSON.stringify(rows), /review_body|review_activity_id/);
+	});
+
+	test("a due reply fails before dispatch when claim finds an inaccessible attachment", async () => {
+		const d = await managedDraft(332);
+		await managedMail(id(333), "Attachment source");
+		const data = "sample attachment";
+		const sha256 = createHash("sha256").update(data).digest("hex");
+		await db.query(`begin; set local engine.job = 'old_system';
+			insert into document (id, name, r2_bucket, r2_key, content_type, sha256, bytes)
+			values ('${id(334)}', 'Private sample.pdf', 'deal_documents', 'sample/332', 'application/pdf', '${sha256}', ${data.length});
+			insert into email_document (email_activity_id, document_id) values ('${id(333)}', '${id(334)}');
+			commit;`);
+		const path = `reply-drafts/${d}`;
+		const approved = await request(
+			managedOwner,
+			`${path}/submission`,
+			{
+				method: "POST",
+				body: JSON.stringify({
+					idempotency_key: randomUUID(),
+					version: 1,
+					...mail,
+					...managed,
+					scheduled_for,
+					document_ids: [id(334)],
+				}),
+			},
+			{
+				DEAL_DOCUMENTS: {
+					get: async () => ({ body: new Blob([data]).stream() }),
+				},
+			},
+		);
+		assert.equal(approved.status, 200, await approved.text());
+		assert.equal((await ownerAction(d, "send-now"))[0], 200);
+		assert.match(JSON.stringify((await releaseQueue())[1]), new RegExp(d));
+		await db.query(`begin; set local engine.job = 'old_system';
+			delete from email_mailbox where activity_id = '${id(333)}'; commit;`);
+
+		const key = { idempotency_key: randomUUID(), version: 2 };
+		for (let i = 0; i < 2; i++) {
+			const [status, refusal] = await save(managedJob, `${path}/claim`, key);
+			assert.equal(status, 422);
+			assert.equal(refusal.error, "reply_attachment_unavailable");
+			assert.equal(refusal.claim_token, undefined);
+		}
+		const [, detail] = await save(managedOwner, path, {}, "GET");
+		assert.partialDeepStrictEqual(detail, {
+			release: { outcome: "failed", dispatched_at: null, sent_at: null },
+			send_outcome: {
+				outcome: "failed",
+				failure_reason: "reply_attachment_unavailable",
+				retry_eligible: true,
+			},
+		});
+		assert.deepEqual(detail.attachments, []);
+		assert.doesNotMatch(JSON.stringify(detail), new RegExp(id(334)));
+		assert.doesNotMatch(
+			JSON.stringify((await releaseQueue())[1]),
+			new RegExp(d),
+		);
+
+		const home = await request(
+			managedOwner,
+			"home/inbox?view=dashboard&contract=home-inbox.v6",
+			{ method: "GET" },
+			{ HOME_INBOX_READ_SCHEMA: "next" },
+		);
+		assert.equal(home.status, 200);
+		const body = await home.text();
+		assert.match(body, /An approved attachment is unavailable/);
+		assert.doesNotMatch(body, /Private sample.pdf/);
+	});
+
 	test("an ordered manifest survives reclaim and Send again while changed bytes and partial staging refuse dispatch", async () => {
 		const d = await managedDraft(320);
 		await managedMail(id(321), "Another mailbox only", undefined, false);
@@ -996,14 +1111,6 @@ commit;`);
 		const [accepted, approved] = await approve(ids);
 		assert.equal(accepted, 200);
 		assert.equal((await ownerAction(d, "send-now"))[0], 200);
-		await db.query(`begin; set local engine.job = 'old_system';
-			delete from email_document where document_id = '${firstFile.document_id}';
-			insert into email_document (email_activity_id, document_id) values ('${id(321)}', '${firstFile.document_id}');
-			commit;`);
-		assert.equal((await call("claim", { version: 2 }))[0], 422);
-		await db.query(`begin; set local engine.job = 'old_system';
-			insert into email_document (email_activity_id, document_id) values ('${id(320)}', '${firstFile.document_id}');
-			commit;`);
 		const [claimed, lease] = await call("claim", { version: 2 });
 		assert.equal(claimed, 200);
 		assert.partialDeepStrictEqual(lease.manifest, { attachments: manifest });
@@ -1018,13 +1125,10 @@ commit;`);
 		const key = `sha256/${first.sha256}`;
 		const original = files.get(key);
 		assert.ok(original);
-		files.delete(key);
 		await db.query(
 			"update reply_draft_release set claim_expires_at = now() - interval '1 second' where draft_id = $1",
 			[d],
 		);
-		assert.equal((await call("claim", { version: 2 }))[0], 422);
-		files.set(key, original);
 		const [, reclaimed] = await call("claim", { version: 2 });
 		assert.notEqual(reclaimed.claim_token, lease.claim_token);
 		const dispatch = {

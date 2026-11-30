@@ -564,7 +564,10 @@ async function readHomeMailCards(
 						section: card.disposition,
 						primary_action: "Review delivery",
 						failure_reason: send_outcome.failure_reason,
-						why: send_outcome.failure_reason ?? card.why,
+						why:
+							send_outcome.failure_reason === "reply_attachment_unavailable"
+								? "An approved attachment is unavailable. The reply was not sent."
+								: (send_outcome.failure_reason ?? card.why),
 					},
 				];
 			default:

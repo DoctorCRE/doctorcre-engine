@@ -176,6 +176,17 @@ export const isReplyAttachments = (
 ): value is ReplyAttachment[] =>
 	Array.isArray(value) && value.every(isReplyAttachment);
 
+export function replyAttachmentAccess(mailbox: string) {
+	return sql<boolean>`(
+		d.deal_id is not null
+		or exists (select from party_document pd where pd.document_id = d.id)
+		or exists (select from email_document ed join email_mailbox m on m.activity_id = ed.email_activity_id
+			where ed.document_id = d.id and m.user_id = ${mailbox}::uuid)
+		or exists (select from reply_draft_document dd join reply_draft r on r.id = dd.reply_draft_id
+			where dd.document_id = d.id and r.owner_user_id = ${mailbox}::uuid)
+	)`;
+}
+
 export async function replyAttachment(
 	tx: Transaction<DB>,
 	documentId: string,
@@ -193,14 +204,7 @@ export async function replyAttachment(
 			"d.r2_key",
 		])
 		.where("d.id", "=", documentId)
-		.where(sql<boolean>`(
-			d.deal_id is not null
-			or exists (select from party_document pd where pd.document_id = d.id)
-			or exists (select from email_document ed join email_mailbox m on m.activity_id = ed.email_activity_id
-				where ed.document_id = d.id and m.user_id = ${mailbox}::uuid)
-			or exists (select from reply_draft_document dd join reply_draft r on r.id = dd.reply_draft_id
-				where dd.document_id = d.id and r.owner_user_id = ${mailbox}::uuid)
-		)`)
+		.where(replyAttachmentAccess(mailbox))
 		.forShare()
 		.executeTakeFirst();
 	if (!document) return;
