@@ -18,7 +18,14 @@ import {
 	docLinkState,
 	recordDocPoll,
 } from "./doc-link.ts";
-import type { DocChoice, DocChoices, DocProvider } from "./doc-models.ts";
+import {
+	type DocChoice,
+	type DocChoices,
+	type DocProvider,
+	docChoice,
+	readDocCatalog,
+	secondOpinionChoice,
+} from "./doc-models.ts";
 import {
 	proposeDocPreference,
 	readDocClaimPreferences,
@@ -26,6 +33,7 @@ import {
 import { catchUpContext, comparisonContext } from "./doc-reads.ts";
 import { type DocClaimState, validateDocAnswer } from "./doc-tools.ts";
 import type { DB } from "./next-database.d.ts";
+import { isArguments } from "./save-door.ts";
 
 const clearClaim = { claim_id: null, claim_until: null, claim_state: null };
 const clearJudgmentClaim = {
@@ -36,6 +44,8 @@ const clearJudgmentClaim = {
 const initialClaim = { reads: 0, sources: {} } satisfies DocClaimState;
 const unexpired = sql<boolean>`claim_until > clock_timestamp()`;
 const released = sql<boolean>`coalesce(claim_state @> '{"prompt_released":true}'::jsonb, false)`;
+const unreleased = sql<boolean>`coalesce(claim_state @> '{"prompt_released":false}'::jsonb, false)`;
+const opinionTurn = sql<boolean>`coalesce(context ? 'second_opinion_of', false)`;
 const cancelRequested = sql<boolean>`claim_state @> '{"cancel_requested":true}'::jsonb`;
 const leaseEnd = sql<string>`clock_timestamp() + interval '60 seconds'`;
 const claimUntilText = sql<string>`to_jsonb(claim_until) #>> '{}'`.as(
@@ -51,8 +61,10 @@ async function claimDocTurn(
 	eligible: RawBuilder<boolean>,
 	mac: boolean,
 	model?: { choice: DocChoices; run_with: DocChoice },
+	opinionContext?: JsonObject,
 ) {
 	const claim_id = crypto.randomUUID();
+	const comparison = comparisonContext.safeParse(opinionContext).data;
 	const claimed = await tx
 		.updateTable("doc_turn")
 		.set({
@@ -62,7 +74,11 @@ async function claimDocTurn(
 			claim_state: {
 				...initialClaim,
 				...(mac && { prompt_released: false }),
-				...(model && { provider: model.run_with.provider }),
+				...(model && {
+					provider: model.run_with.provider,
+					run_with: model.run_with,
+				}),
+				...(comparison && { comparison: comparison.records }),
 			},
 		})
 		.where(eligible)
@@ -77,14 +93,25 @@ async function claimDocTurn(
 		.executeTakeFirst();
 	if (!claimed) return null;
 	const { conversation_id, claim_until, ...turn } = claimed;
-	const history = await recentDocTurns(tx, conversation_id, turn.position);
+	const history = opinionContext
+		? []
+		: await recentDocTurns(tx, conversation_id, turn.position);
 	const preference_details = await readDocClaimPreferences(tx);
 	return {
 		kind: "turn" as const,
 		claim_id,
 		claim_until,
 		conversation_id,
-		turn,
+		turn: opinionContext
+			? {
+					...turn,
+					context: {
+						...opinionContext,
+						instruction:
+							"Give an independent informational answer using current reads. Do not propose or make a save.",
+					},
+				}
+			: turn,
 		history,
 		preference_details,
 		...model,
@@ -180,7 +207,7 @@ async function settleExpiredDocTurns(tx: Transaction<DB>, owner: Owner) {
 		.updateTable("doc_turn")
 		.set({
 			state: sql`case when ${cancelRequested} then 'cancelled'
-				when claim_state @> '{"prompt_released":false}'::jsonb
+				when ${unreleased}
 				then 'queued' else 'failed' end`,
 			...clearClaim,
 		})
@@ -205,6 +232,36 @@ export async function claimDocWork(
 ) {
 	await lockDocQueue(tx, owner);
 	await settleExpiredDocTurns(tx, owner);
+	const opinions = new Map<
+		string,
+		{ choice: DocChoices; run_with: DocChoice; context: JsonObject }
+	>();
+	if (model && runner !== "backup" && runner !== "backup_mail") {
+		const { rows } = await sql<{
+			id: string;
+			model: unknown;
+			context: JsonObject;
+		}>`
+			select id, context -> 'opinion_model' as model,
+				context - 'second_opinion_of' - 'opinion_model' as context
+			from doc_turn
+			where owner_user_id = ${owner} and state = 'queued' and ${opinionTurn}
+		`.execute(tx);
+		if (rows.length) {
+			const catalog = await readDocCatalog(tx, owner);
+			for (const row of rows) {
+				const requested = docChoice.safeParse(row.model).data;
+				const selected =
+					requested && secondOpinionChoice(null, requested, catalog);
+				if (selected)
+					opinions.set(row.id, {
+						choice: model.choice,
+						run_with: selected,
+						context: row.context,
+					});
+			}
+		}
+	}
 	const eligible = (queuedAt: RawBuilder<unknown>, kind: DocWorkKind) =>
 		runner === "backup" || runner === "backup_mail"
 			? sql`${queuedAt} <= statement_timestamp() - interval '2 minutes'
@@ -223,6 +280,8 @@ export async function claimDocWork(
 						.map(([, kind]) => kind),
 				];
 	const turnQueuedAt = sql`coalesce(requeued_at, created_at)`;
+	const canClaimTurn = sql`case when ${opinionTurn} then id = any(${[...opinions.keys()]}::uuid[])
+		else (${eligible(turnQueuedAt, "chat")}) end`;
 	const mailQueuedAt = sql`created_at`;
 	// Turns still run before the separate judgment storage migration.
 	const {
@@ -248,7 +307,7 @@ export async function claimDocWork(
 		}>`
 			with pending as (
 				select 'turn' as queue, null as kind, id, created_at, state, claim_id, claim_until,
-					(state = 'queued' and (${eligible(turnQueuedAt, "chat")})) as eligible from doc_turn
+					(state = 'queued' and ${canClaimTurn}) as eligible from doc_turn
 				where owner_user_id = ${owner} and state in ('queued', 'working')
 				${mailQueue}
 			)
@@ -272,23 +331,24 @@ export async function claimDocWork(
 			.executeTakeFirst();
 		if (!locked) continue;
 
-		const stillEligible = (
-			queuedAt: RawBuilder<unknown>,
-			kind: DocWorkKind,
-		) => sql<boolean>`
+		const stillEligible = (condition: RawBuilder<unknown>) => sql<boolean>`
 			id = ${candidate.id} and owner_user_id = ${owner}
 			and state in ('queued', 'working') and state = ${candidate.state}
 			and claim_id is not distinct from ${candidate.claim_id}::uuid
 			and claim_until is not distinct from ${candidate.claim_until}::timestamptz
 			and (claim_until is null or claim_until <= clock_timestamp())
-			and (${eligible(queuedAt, kind)})
+			and (${condition})
 		`;
 		if (candidate.queue === "turn") {
+			const opinion = opinions.get(candidate.id);
 			const turn = await claimDocTurn(
 				tx,
-				stillEligible(turnQueuedAt, "chat"),
+				stillEligible(canClaimTurn),
 				runner !== "backup",
-				model,
+				opinion
+					? { choice: opinion.choice, run_with: opinion.run_with }
+					: model,
+				opinion?.context,
 			);
 			if (turn) return turn;
 			continue;
@@ -323,7 +383,7 @@ export async function claimDocWork(
 		const claim_id = crypto.randomUUID();
 		const claimed = await tx
 			.updateTable("doc_judgment_job")
-			.where(stillEligible(mailQueuedAt, "mail"))
+			.where(stillEligible(eligible(mailQueuedAt, "mail")))
 			.set(
 				valid
 					? {
@@ -554,13 +614,19 @@ export async function startDocTurn(
 ) {
 	const saved = await tx
 		.updateTable("doc_turn")
-		.set({ claim_state: sql`claim_state || '{"prompt_released":true}'::jsonb` })
+		// File approvals require prompt_released=true. A read-only prompt
+		// removes the unreleased marker so its lease still expires as a failure.
+		.set({
+			claim_state: sql`case when ${opinionTurn} then claim_state - 'prompt_released'
+				else claim_state || '{"prompt_released":true}'::jsonb end`,
+		})
 		.where("claim_id", "=", claimId)
 		.where("owner_user_id", "=", owner)
 		.where("state", "=", "working")
 		.where(sql<boolean>`not ${cancelRequested}`)
 		.where(
-			sql<boolean>`not ${released} and claim_until > clock_timestamp() + interval '15 seconds'`,
+			sql<boolean>`(case when ${opinionTurn} then ${unreleased} else not ${released} end)
+				and claim_until > clock_timestamp() + interval '15 seconds'`,
 		)
 		.executeTakeFirst();
 	return saved.numUpdatedRows ? 204 : 404;
@@ -646,8 +712,9 @@ export async function finishDocTurn(
 	} = await sql<{
 		id: string;
 		conversation_id: string;
-		claim_state: DocClaimState;
+		claim_state: DocClaimState & { run_with?: DocChoice };
 		context: unknown;
+		read_only: boolean;
 		cancel_requested: boolean | null;
 	}>`
 		with locked as (
@@ -655,16 +722,23 @@ export async function finishDocTurn(
 			where owner_user_id = ${owner} and claim_id = ${claim_id} and state = 'working'
 			for update
 		)
-		select id, conversation_id, claim_state, context, ${cancelRequested} as cancel_requested
+		select id, conversation_id, claim_state, context, ${cancelRequested} as cancel_requested,
+			${opinionTurn} as read_only
 		from locked where ${unexpired}
 	`.execute(tx);
 	if (!turn) return 404;
 	if ((kind === "cancelled") !== Boolean(turn.cancel_requested)) return 404;
-	const { provider } = turn.claim_state;
+	const { provider, run_with } = turn.claim_state;
 	if (kind !== "cancelled" && provider !== result.provider) return 422;
 
 	let answer: JsonObject | RawBuilder<JsonObject> | null = null;
 	if (kind === "answered") {
+		if (
+			turn.read_only &&
+			isArguments(result.answer) &&
+			result.answer.proposal != null
+		)
+			return 422;
 		const comparison = comparisonContext.safeParse(turn.context).data;
 		if (comparison) turn.claim_state.comparison = comparison.records;
 		try {
@@ -674,11 +748,14 @@ export async function finishDocTurn(
 				turn.claim_state,
 				tour?.id,
 			);
+			const attributed = run_with
+				? { ...validated, answered_model: run_with }
+				: validated;
 			answer =
 				"stops" in validated
-					? sql<JsonObject>`${JSON.stringify(validated)}::jsonb ||
+					? sql<JsonObject>`${JSON.stringify(attributed)}::jsonb ||
 					jsonb_build_object('tour_saved_at', clock_timestamp())`
-					: validated;
+					: attributed;
 		} catch {
 			return 422;
 		}
@@ -689,7 +766,7 @@ export async function finishDocTurn(
 		kind === "plan_limited";
 	const state =
 		kind === "backup_credit_refused" ||
-		(blocked && !turn.claim_state.prompt_released)
+		(blocked && !turn.read_only && !turn.claim_state.prompt_released)
 			? "queued"
 			: blocked
 				? "failed"

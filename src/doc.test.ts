@@ -85,7 +85,13 @@ type Turn = {
 	state: string;
 	position: number;
 	answer: unknown;
-	answered_by: "mac" | "backup" | null;
+	answered_by: "claude" | "codex" | "mac" | "backup" | null;
+	answered_model: {
+		provider: string;
+		model: string | null;
+		effort: string | null;
+	} | null;
+	second_opinion_of: string | null;
 	context: unknown;
 	draft_review: unknown;
 	waiting_reason: string | null;
@@ -133,7 +139,7 @@ type Body<Path> = {
 			review_token?: string;
 			pending_turns?: { id: string; question: string; state: string }[];
 		}
-	: Path extends "/turns"
+	: Path extends "/turns" | `/turns/${string}/second-opinion`
 		? { conversation_id: string; turn: Turn }
 		: Path extends `/skill-sessions/${string}`
 			? SkillSession
@@ -4657,6 +4663,310 @@ for (const first of ["job", "doc"] as const) {
 
 const addApprovals = async () =>
 	db.query(await readSchema("add-doc-approval.sql"));
+
+const firstOpinion = {
+	provider: "claude",
+	model: "example-first",
+	effort: "high",
+};
+const secondOpinion = {
+	provider: "codex",
+	model: "example-second",
+	effort: "low",
+};
+
+function pollOpinionMac(credential: string) {
+	return mac.request(
+		"/claim",
+		{
+			method: "POST",
+			headers: {
+				Authorization: `Bearer ${credential}`,
+				"Doc-Link-Prompt-Boundary": "3",
+				"Doc-Link-Backend": "claude",
+			},
+			body: JSON.stringify({
+				providers: [firstOpinion, secondOpinion].map(
+					({ provider, model, effort }) => ({
+						provider,
+						readiness: "ready",
+						resets_at: null,
+						models: [{ id: model, label: model, efforts: [effort] }],
+					}),
+				),
+			}),
+		},
+		{ DATABASE_WRITER: { connectionString } },
+	);
+}
+
+async function claimOpinion(credential: string) {
+	const response = await pollOpinionMac(credential);
+	assert.equal(response.status, 200, await response.clone().text());
+	return response.json<
+		Claim & {
+			choice: { first: typeof firstOpinion; second: null };
+			run_with: typeof firstOpinion;
+			preference_details: { key: string; scope: string; value: string }[];
+		}
+	>();
+}
+
+async function opinionMailRead(
+	credential: string,
+	claim_id: string,
+	activity_id: string,
+) {
+	const response = await mac.request(
+		"/mcp",
+		{
+			method: "POST",
+			headers: {
+				Authorization: `Bearer ${credential}`,
+				"Doc-Claim-Id": claim_id,
+				"Content-Type": "application/json",
+				Accept: "application/json, text/event-stream",
+			},
+			body: JSON.stringify({
+				jsonrpc: "2.0",
+				id: 1,
+				method: "tools/call",
+				params: { name: "read_mail", arguments: { activity_id } },
+			}),
+		},
+		{ DATABASE_WRITER: { connectionString }, DATABASE: { connectionString } },
+	);
+	assert.equal(response.status, 200);
+	const { result } = await response.json<{
+		result: { isError?: boolean; content: { text: string }[] };
+	}>();
+	assert.ok(!result.isError, JSON.stringify(result));
+	return JSON.parse(result.content[0]?.text ?? "null") as {
+		ref: { kind: "email"; id: string };
+		source: string;
+	} | null;
+}
+
+for (const outcome of ["reload", "failure", "lost access"]) {
+	test(`second opinion preserves the first answer through ${outcome}`, async (t) => {
+		const credential = await issue(owner);
+		const send = client();
+		const mail = await replyEmail();
+		const otherMail = await replyEmail();
+		const firstDraft = await storeJobDraft(mail);
+		const secondDraft = await storeJobDraft(otherMail);
+		await db.query(
+			`insert into doc_model_choice (owner_user_id, first_provider, first_model, first_effort)
+			values ($1, $2, $3, $4)`,
+			[owner, firstOpinion.provider, firstOpinion.model, firstOpinion.effort],
+		);
+		await db.query(`insert into doc_preference (key, scope, owner_user_id, value, changed_by_user_id) values
+			('draft_length', 'personal', '${owner}', 'short', '${owner}'),
+			('draft_length', 'personal', '${other}', 'detailed', '${other}'),
+			('deal_comparison_format', 'team', null, 'one_section_per_deal', '${owner}')`);
+		t.after(async () => {
+			await db.query("delete from doc_preference");
+			await db.query("delete from doc_model_choice where owner_user_id = $1", [
+				owner,
+			]);
+		});
+		const preferences = (value: string) => [
+			{
+				key: "deal_comparison_format",
+				label: "Deal comparison format",
+				scope: "team",
+				value: "one_section_per_deal",
+				value_label: "One section per deal",
+			},
+			{
+				key: "draft_length",
+				label: "Draft length",
+				scope: "personal",
+				value,
+				value_label: value === "short" ? "Short" : "Standard",
+			},
+		];
+		await addApprovals();
+		const { conversation_id, turn } = await askDoc();
+		const first = await claimOpinion(credential);
+		assert.deepEqual(first.run_with, firstOpinion);
+		assert.deepEqual(first.preference_details, preferences("short"));
+		const firstMail = await opinionMailRead(credential, first.claim_id, mail);
+		assert.ok(firstMail);
+		const submit = async (claim_id: string, result: object, status = 204) =>
+			assert.equal(
+				(await complete(credential, { claim_id, ...result })).status,
+				status,
+			);
+		const firstText = "Example first answer";
+		await submit(first.claim_id, {
+			kind: "answered",
+			provider: firstOpinion.provider,
+			answer: { kind: "answer", text: firstText, sources: [firstMail.source] },
+		});
+
+		const chat = `/conversations/${conversation_id}` as const;
+		const [original] = (await send(chat, 200)).turns;
+		const path = `/turns/${turn.id}/second-opinion` as const;
+		const request = { idempotency_key: randomUUID(), model: secondOpinion };
+		if (outcome === "lost access") {
+			await db.query(
+				`with stamp as (select set_config('engine.job', 'old_system', true))
+				delete from email_mailbox using stamp where activity_id = $1 and user_id = $2`,
+				[mail, owner],
+			);
+			for (const model of [
+				firstOpinion,
+				{ ...secondOpinion, model: "example-unapproved" },
+				{ ...secondOpinion, provider: "grok" },
+			])
+				await send(path, 422, { ...request, model });
+			await client("dell")(path, 404, request);
+		}
+		const queued = await send(path, 202, request);
+		assert.equal(queued.conversation_id, conversation_id);
+		assert.notEqual(queued.turn.id, turn.id);
+		assert.equal(queued.turn.second_opinion_of, turn.id);
+		assert.deepEqual(await send(path, 202, request), queued);
+		await send(path, 409, { ...request, model: firstOpinion });
+
+		if (outcome === "lost access") {
+			assert.equal((await poll(credential)).status, 204);
+			await db.query(
+				"update doc_turn set requeued_at = now() - interval '3 minutes' where id = $1",
+				[queued.turn.id],
+			);
+			const fetch = t.mock.method(globalThis, "fetch", async () => reply());
+			await tick();
+			assert.equal(fetch.mock.callCount(), 0);
+		}
+		await db.query(
+			"update doc_preference set value = 'standard' where key = 'draft_length' and owner_user_id = $1",
+			[owner],
+		);
+		const second = await claimOpinion(credential);
+		assert.notEqual(second.claim_id, first.claim_id);
+		assert.equal(second.turn.id, queued.turn.id);
+		assert.equal(second.turn.question, first.turn.question);
+		assert.deepEqual(second.run_with, secondOpinion);
+		assert.deepEqual(second.choice, { first: firstOpinion, second: null });
+		assert.deepEqual(second.history, []);
+		assert.deepEqual(second.preference_details, preferences("standard"));
+		await submit(second.claim_id, { kind: "started" });
+		if (outcome === "lost access") {
+			await using scratch = await mkdtempDisposable(
+				join(process.cwd(), ".scratch."),
+			);
+			const gate = prepareDocFileWrite(
+				join(scratch.path, "marker.txt"),
+				Buffer.from("Example"),
+			);
+			const approval = await mac.request(
+				"/file-write",
+				{
+					method: "POST",
+					headers: {
+						Authorization: `Bearer ${credential}`,
+						"Doc-Link-Prompt-Boundary": "3",
+					},
+					body: JSON.stringify({
+						kind: "request",
+						claim_id: second.claim_id,
+						...gate.action,
+					}),
+				},
+				{ DATABASE_WRITER: { connectionString } },
+			);
+			assert.equal(approval.status, 404);
+		}
+
+		const secondText = "Example second answer";
+		if (outcome === "failure") {
+			await submit(second.claim_id, {
+				kind: "failed",
+				provider: secondOpinion.provider,
+			});
+		} else {
+			if (outcome === "lost access")
+				assert.equal(
+					await opinionMailRead(credential, second.claim_id, mail),
+					null,
+				);
+			const currentMail = await opinionMailRead(
+				credential,
+				second.claim_id,
+				otherMail,
+			);
+			assert.ok(currentMail);
+			const answer = {
+				kind: "answer",
+				text: secondText,
+				sources: [currentMail.source],
+			};
+			const finish = (answer: object, status?: number) =>
+				submit(
+					second.claim_id,
+					{ kind: "answered", provider: secondOpinion.provider, answer },
+					status,
+				);
+			if (outcome === "lost access")
+				await finish({ ...answer, sources: [firstMail.source] }, 422);
+			await finish(
+				{
+					...answer,
+					proposal: {
+						kind: "reply_draft",
+						source: currentMail.source,
+						subject: "Example",
+						body: "Example body",
+					},
+				},
+				422,
+			);
+			await finish(answer);
+			const refusal = await send(`/turns/${queued.turn.id}/confirmation`, 409, {
+				idempotency_key: randomUUID(),
+				edits: {},
+			});
+			assert.equal(refusal.error, "no_proposal");
+		}
+
+		const reloaded = (await send(chat, 200)).turns;
+		assert.equal(reloaded.length, 2);
+		assert.deepEqual(reloaded[0], original);
+		const saved = (text: string, activity: string, draft: string) => ({
+			kind: "answer",
+			text,
+			proposal: null,
+			sources: [
+				{
+					ref: { kind: "email", id: activity },
+					label: "Plan",
+					href: `/inbox/card/reply_draft%3A${draft}`,
+				},
+			],
+		});
+		assert.partialDeepStrictEqual(reloaded[0], {
+			id: turn.id,
+			answered_by: "claude",
+			answered_model: firstOpinion,
+			answer: saved(firstText, mail, firstDraft),
+		});
+		assert.partialDeepStrictEqual(reloaded[1], {
+			id: queued.turn.id,
+			second_opinion_of: turn.id,
+			confirmation: null,
+			...(outcome === "failure"
+				? { state: "failed", answer: null }
+				: {
+						state: "answered",
+						answered_by: "codex",
+						answered_model: secondOpinion,
+						answer: saved(secondText, otherMail, secondDraft),
+					}),
+		});
+	});
+}
 
 test("chat waits for the reported startup blocker and excludes an isolated legacy poll", async (t) => {
 	await addApprovals();

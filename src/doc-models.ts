@@ -158,14 +158,14 @@ export function readyDocChoice(choices: DocChoices, catalog: Catalog) {
 }
 
 export function secondOpinionChoice(
-	first: Pick<DocChoice, "provider" | "model">,
+	first: { provider: DocProvider | "backup"; model: string | null } | null,
 	requested: DocChoice,
 	catalog: Catalog,
 ): DocChoice | null {
 	if (requested.provider !== "claude" && requested.provider !== "codex")
 		return null;
 	if (
-		requested.provider === first.provider &&
+		requested.provider === first?.provider &&
 		(!requested.model || !first.model || requested.model === first.model)
 	)
 		return null;

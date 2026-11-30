@@ -29,9 +29,15 @@ import {
 import {
 	type DocLinkBackend,
 	type DocReadinessCode,
+	docLinkPresence,
 	docLinkState,
 } from "./doc-link.ts";
-import type { DocProvider } from "./doc-models.ts";
+import {
+	type DocChoice,
+	type DocProvider,
+	docChoice,
+	secondOpinionChoice,
+} from "./doc-models.ts";
 import { proposeDocPreference } from "./doc-preferences.ts";
 import { expireDocTurns, lockDocQueue, stopDocTurn } from "./doc-queue.ts";
 import {
@@ -252,6 +258,8 @@ type Turn = Pick<
 > & {
 	state: "queued" | "working" | "waiting" | "failed" | "answered" | "cancelled";
 	answered_by: DocProvider | "mac" | "backup" | null;
+	answered_model: DocChoice | null;
+	second_opinion_of: string | null;
 	confirmation: JsonObject | null;
 	waiting_reason: string | null;
 	waiting_reason_code: DocReadinessCode | null;
@@ -316,7 +324,13 @@ const conversations = sql`select ${conversationFields} ${conversationRows}`;
 const queued = sql`t.state = 'queued'`;
 
 const turnLink = docLinkState(sql<string>`t.owner_user_id`);
-const turnFields = sql`t.id, to_jsonb(t.created_at) #>> '{}' as created_at, t.position, t.question, t.context, t.answer, t.idempotency_key,
+const turnFields = sql`t.id, to_jsonb(t.created_at) #>> '{}' as created_at, t.position, t.question,
+	case when t.context ? 'second_opinion_of'
+		then nullif(t.context - 'second_opinion_of' - 'opinion_model', '{}'::jsonb)
+		else t.context end as context,
+	t.answer - 'answered_model' as answer, t.idempotency_key,
+	t.context ->> 'second_opinion_of' as second_opinion_of,
+	t.answer -> 'answered_model' as answered_model,
 	case when t.state = 'answered' then case when to_jsonb(t) ? 'answered_by'
 		then to_jsonb(t) ->> 'answered_by' else 'mac' end end as answered_by,
 	t.state,
@@ -333,7 +347,8 @@ const turnFields = sql`t.id, to_jsonb(t.created_at) #>> '{}' as created_at, t.po
 		end) from ${turnLink} link
 	) end as waiting_reason,
 	case when ${queued} then (select readiness_code from ${turnLink} link) end as waiting_reason_code,
-	case when ${queued} then (select provider from ${turnLink} link) end as waiting_provider,
+	case when ${queued} then coalesce(t.context #>> '{opinion_model,provider}',
+		(select provider from ${turnLink} link)) end as waiting_provider,
 	case when ${queued} then (select resets_at from ${turnLink} link where status = 'plan_limited') end as waiting_resets_at,
 	(select backend from ${turnLink} link) as backend,
 	(select case when result ->> 'kind' = 'save_plan'
@@ -350,7 +365,7 @@ const turnFields = sql`t.id, to_jsonb(t.created_at) #>> '{}' as created_at, t.po
 		)) else result end
 	from (select answer -> 'result' as result from save_receipt where idempotency_key = t.confirmation_key) confirmed)
 	as confirmation,
-	case when t.context ->> 'kind' = 'reply_draft'
+	case when not (t.context ? 'second_opinion_of') and t.context ->> 'kind' = 'reply_draft'
 		and pg_input_is_valid(t.context ->> 'id', 'uuid')
 		and jsonb_typeof(t.context -> 'version') = 'number'
 	then jsonb_build_object(
@@ -424,11 +439,96 @@ export async function recentDocTurns(
 	position: number,
 ) {
 	const { rows } = await sql<PriorTurn>`${branchHistory(conversation)}
-		select question, answer ${turnsOnBranch}
+		select question, answer - 'answered_model' as answer ${turnsOnBranch}
 		and position < ${position} and state = 'answered' order by position desc limit 12`.execute(
 		tx,
 	);
 	return rows.reverse();
+}
+
+async function requestSecondOpinion(c: Context<DocEnv>, id: string) {
+	if (!isUuid(id)) return reject(404, "not_found");
+	const body: unknown = await c.req.json().catch(() => null);
+	if (!isArguments(body)) return reject(400, "invalid_json");
+	const extra = unregisteredFields(Object.keys(body), [
+		"idempotency_key",
+		"model",
+	]);
+	if (extra) throw new SaveRefusal(extra);
+	const key = idempotencyKey(body).toLowerCase();
+	const requested = docChoice.safeParse(body.model).data;
+	if (!requested) return reject(422, "invalid_field_value", ["model"]);
+	const sourceId = id.toLowerCase();
+	const result = await transact(c, async (tx) => {
+		await lockDocQueue(tx, ACTING_USER);
+		const requestHash = sortedHash({
+			second_opinion_of: sourceId,
+			model: requested,
+		});
+		const {
+			rows: [prior],
+		} = await sql<Turn & { conversation_id: string; request_hash: string }>`
+			select ${turnFields}, t.conversation_id, t.request_hash from doc_turn t
+			where t.owner_user_id = ${ACTING_USER} and t.idempotency_key = ${key}
+		`.execute(tx);
+		if (prior) {
+			const { conversation_id, request_hash, ...turn } = prior;
+			if (request_hash !== requestHash) return reject(409, "key_reuse");
+			return { conversation_id, turn };
+		}
+		const {
+			rows: [source],
+		} = await sql<Turn & { conversation_id: string; owner_user_id: string }>`
+			select ${turnFields}, t.conversation_id, t.owner_user_id from doc_turn t
+			where t.owner_user_id = ${ACTING_USER} and t.id = ${sourceId}
+		`.execute(tx);
+		if (!source) return reject(404, "not_found");
+		if (
+			source.state !== "answered" ||
+			!source.answered_by ||
+			source.answered_by === "mac"
+		)
+			return reject(409, "turn_in_progress");
+		const { conversation_id, owner_user_id } = source;
+		const link = await docLinkPresence(tx, owner_user_id);
+		const first = source.answered_model ?? {
+			provider: source.answered_by,
+			model: null,
+		};
+		const model =
+			link.connected && secondOpinionChoice(first, requested, link.providers);
+		if (!model) return reject(422, "invalid_field_value", ["model"]);
+		await lockChat(tx, conversation_id);
+		const {
+			rows: [queue],
+		} = await sql<{ position: number; busy: boolean }>`
+			select coalesce(max(position), 0) + 1 as position,
+				coalesce(bool_or(state in ('queued', 'working', 'waiting')), false) as busy
+			from doc_turn where owner_user_id = ${ACTING_USER} and conversation_id = ${conversation_id}
+		`.execute(tx);
+		if (!queue || queue.busy) return reject(409, "turn_in_progress");
+		const context = {
+			...opinionContext(source.context),
+			second_opinion_of: sourceId,
+			opinion_model: model,
+		};
+		const {
+			rows: [turn],
+		} = await sql<Turn>`insert into doc_turn as t
+			(conversation_id, owner_user_id, position, idempotency_key, request_hash, question, context, state)
+			values (${conversation_id}, ${ACTING_USER}, ${queue.position}, ${key},
+				${requestHash}, ${source.question}, ${context}, 'queued')
+			returning ${turnFields}`.execute(tx);
+		if (!turn) throw new Error("Doc reservation returned no turn");
+		return { conversation_id, turn };
+	});
+	return c.json(result, result.turn.state === "answered" ? 200 : 202);
+}
+
+function opinionContext(context: Turn["context"]) {
+	if (!isArguments(context)) return null;
+	const { tour_evidence: _tourEvidence, ...current } = context;
+	return current;
 }
 
 type BranchTurn = Pick<Turn, "id" | "position" | "state" | "context">;
@@ -574,7 +674,16 @@ async function reserve(
 		}
 	}
 	const requested = draftReference.safeParse(args.context).data;
-	const previousTurn = fork?.anchor ?? latest;
+	const {
+		rows: [previousAsk],
+	} = latest?.second_opinion_of
+		? await sql<
+				Pick<Turn, "context">
+			>`select t.context ${turnInChat(conversation_id)}
+			and not t.cancelled_while_waiting and not coalesce(t.context ? 'second_opinion_of', false)
+			order by t.position desc limit 1`.execute(tx)
+		: { rows: [latest] };
+	const previousTurn = fork?.anchor ?? previousAsk;
 	const previous = draftContext.safeParse(previousTurn?.context).data;
 	const ref = requested ?? previous;
 	const skill = turnSkillContext.safeParse(previousTurn?.context).data;
@@ -685,6 +794,7 @@ async function skillSessionStatus(
 			select t.state, t.position, t.answer, t.confirmation_key
 			from doc_turn t where t.conversation_id = s.conversation_id
 				and t.owner_user_id = s.owner_user_id and not t.cancelled_while_waiting
+				and not coalesce(t.context ? 'second_opinion_of', false)
 			order by t.position desc limit 1
 		) t on true
 		where s.owner_user_id = ${ACTING_USER} and s.skill = ${context.skill}
@@ -990,6 +1100,9 @@ export function docRoutes() {
 			const result = await transact(c, (tx) => reserve(tx, request));
 			return c.json(result, result.turn.state === "answered" ? 200 : 202);
 		})
+		.post("/turns/:id/second-opinion", (c) =>
+			requestSecondOpinion(c, c.req.param("id")),
+		)
 		.post("/turns/:id/cancel", (c) =>
 			changeTurn(c, c.req.param("id"), "cancel"),
 		)
