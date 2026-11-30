@@ -25,6 +25,10 @@ The owner approved this design on 2026-11-25. Check each line on a signed-in app
 - [ ] **National Accounts** opens a tile for each account, with its location count and its owner, plus an **All locations** tile.
 - [ ] An account's tile opens the table of its locations. **All locations** opens the table of every location. Those locations are ordinary clients, so each also counts in its practice type or in Other.
 
+The engine offers `GET /api/engine/clients/account-counts` for the account tiles. The response has an `accounts` array ordered by account name, with `account_client_id`, `account_name`, `account_owner` (partner slug or null), and `counts` on each entry. The `counts` object uses the single-account tile's `national_accounts` fields `total`, `open_deal`, `past_client`, `no_deal_yet` and `accounts` (one when any locations match, zero otherwise). The response includes accounts with zero matching locations. Location membership and account ownership are current on the partners' Chicago day.
+
+The read accepts the Clients filters `scope`, `owner`, `q`, `status`, `type`, `pipeline` and `practice_type`. The owner filter matches the location's owner. The account owner is the partner shown on the tile. The app currently uses the Deals board and the single-account tile reads for those tiles.
+
 ## A client's card
 
 - [ ] Clicking a row opens the client's card beside the table. The table stays, so the next client is one click away. The x closes the card. On a phone the card opens full screen.
