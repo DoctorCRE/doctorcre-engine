@@ -7,6 +7,7 @@ import type { JsonObject } from "./database.d.ts";
 import { sqlState } from "./failure.ts";
 import {
 	draftSendOutcome,
+	lockReplyReviewConversation,
 	readHomeEmailThread,
 	senderLabel,
 	sourceInMailbox,
@@ -154,6 +155,9 @@ export async function storeReplyDraft(
 ) {
 	const { activity_id, owner_user_id } = source;
 	const conversation = await lockDraftConversation(tx, source);
+	const canReuseConversationDraft =
+		!("proposed_by_job" in reply) ||
+		reply.proposed_by_job !== "follow_up_draft";
 	let evidence: string;
 	if ("evidence" in reply) evidence = reply.evidence;
 	else {
@@ -179,10 +183,9 @@ export async function storeReplyDraft(
 		join activity a on a.id = e.activity_id
 		where d.owner_user_id = ${owner_user_id}
 		and (d.email_activity_id = ${activity_id} or (
-			e.conversation_id = ${conversation} and d.status = 'pending'
+			${canReuseConversationDraft} and e.conversation_id = ${conversation} and d.status = 'pending'
 			and ${sourceInMailbox(sql.ref("d.email_activity_id"), owner_user_id, { requireMailbox: true })}
-			and (${!("proposed_by_job" in reply) || reply.proposed_by_job === "follow_up_draft"}
-				or d.confirmed_doc_turn_id is not null)
+			and (${!("proposed_by_job" in reply)} or d.confirmed_doc_turn_id is not null)
 		))
 		order by (d.email_activity_id = ${activity_id}) desc, a.happened_at desc, a.id desc
 		limit 1
@@ -741,8 +744,7 @@ async function checkReview(
 	draft: LockedDraft,
 	refreshed?: string,
 ) {
-	await sql`select lock_reply_review_conversation(conversation_id) from email
-		where activity_id = ${draft.email_activity_id}`.execute(tx);
+	await lockReplyReviewConversation(tx, draft.email_activity_id);
 	const evidence = await replyEvidence(tx, draft.id);
 	const {
 		conversation_id,

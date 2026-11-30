@@ -2,6 +2,7 @@ import { sql, type Transaction } from "kysely";
 import { z } from "zod";
 import { activeOpenDeal, unansweredDealMail } from "./deals/attention.ts";
 import { selectDealState } from "./deals/next-board.ts";
+import { lockReplyReviewConversation } from "./home-email-thread.ts";
 import type { DB } from "./next-database.d.ts";
 import { lockDraftConversation, storeReplyDraft } from "./reply-drafts.ts";
 
@@ -227,6 +228,9 @@ export async function finishFollowUp(
 			.execute();
 		return null;
 	}
+	// Capture can take a foreign-key lock on the deal after locking the conversation.
+	if (outcome.kind === "answered")
+		await lockReplyReviewConversation(tx, claim.activity_id);
 	await sql`select from deal where id = ${claim.follow_up_deal_id} for update`.execute(
 		tx,
 	);

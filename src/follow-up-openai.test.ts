@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { type TestContext, test } from "node:test";
 import { sql, type Transaction } from "kysely";
+import { recordEmail } from "./activity/next-record.ts";
 import { dispatchDocBackup } from "./doc-backup.ts";
 import { claimFollowUp, finishFollowUp } from "./follow-up-queue.ts";
 import { nextTransaction } from "./next-connection.ts";
@@ -205,6 +206,90 @@ test("a live follow-up saves only the latest mailbox email across deals", async 
 		[{ email_activity_id: newer }],
 	);
 });
+
+for (const alreadyStored of [false, true]) {
+	test(`completion waits for capture of a ${alreadyStored ? "stored" : "new"} email into the mailbox on another deal`, async (t) => {
+		const f = await fixture(t);
+		const otherDeal = await quietDeal(f.db, f.owner);
+		const conversation = "Capture during follow-up completion";
+		const older = await quietEmail(f.db, f.deal, f.owner, conversation);
+		const stored = alreadyStored
+			? await quietEmail(f.db, otherDeal, f.owner, conversation, { age: 0 })
+			: null;
+		if (stored) await revokeMailbox(f, stored);
+		await f.sweep();
+		t.mock.method(globalThis, "fetch", async () => openAiReply());
+		await f.db.query(`
+		create function hold_draft_insert() returns trigger language plpgsql as $$
+		begin
+			perform pg_advisory_xact_lock(1761);
+			return new;
+		end $$;
+		create trigger hold_draft_insert before insert on reply_draft
+			for each row execute function hold_draft_insert()
+	`);
+		const ready = Promise.withResolvers<number>();
+		const commit = Promise.withResolvers<void>();
+		const capture = nextTransaction(f.writerUrl, "save", async (tx) => {
+			await sql`set local engine.job = 'mail_capture'`.execute(tx);
+			await sql`select set_config('engine.user_id', ${f.owner}, true),
+				pg_advisory_xact_lock(1761)`.execute(tx);
+			await recordEmail(
+				tx,
+				{
+					kind: "email",
+					happened_at: sql<string>`now()`,
+					summary: null,
+					from_party_id: null,
+					reached: null,
+				},
+				[{ deal_id: otherDeal }],
+				{
+					message_id: `${stored ?? crypto.randomUUID()}@example.test`,
+					conversation_id: conversation,
+					sender: `${otherDeal}@example.test`,
+					sender_name: null,
+					recipients: [],
+					subject: "A newer email",
+					body: "A later question about the site.",
+				},
+			);
+			const {
+				rows: [backend],
+			} = await sql<{ pid: number }>`
+				select pg_backend_pid() as pid
+			`.execute(tx);
+			assert.ok(backend);
+			ready.resolve(backend.pid);
+			await commit.promise;
+		});
+		void capture.catch(ready.reject);
+		let completion: ReturnType<typeof f.tick> | undefined;
+		try {
+			const blocker = await ready.promise;
+			completion = f.tick();
+			const deadline = AbortSignal.timeout(5000);
+			let blocked = false;
+			while (!deadline.aborted && !blocked) {
+				const { rowCount } = await f.db.query(
+					"select from pg_locks where not granted and $1 = any(pg_blocking_pids(pid))",
+					[blocker],
+				);
+				blocked = (rowCount ?? 0) > 0;
+			}
+			assert.ok(
+				blocked,
+				"completion should wait for the capturing transaction",
+			);
+		} finally {
+			commit.resolve();
+			await Promise.all([capture, completion]);
+		}
+
+		assert.deepEqual(await f.state(older), { state: "failed", result: null });
+		assert.equal((await f.db.query("select from reply_draft")).rowCount, 0);
+	});
+}
 
 for (const [name, result] of [
 	[

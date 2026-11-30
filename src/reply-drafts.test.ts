@@ -1485,7 +1485,7 @@ commit;`);
 	});
 });
 
-test("a prepaid follow-up preserves the existing pending draft in the mailbox conversation", async (t) => {
+test("a prepaid follow-up preserves the existing pending draft for its exact source", async (t) => {
 	const door = doorTest();
 	await door.setup();
 	t.after(door.cleanup);
@@ -1495,22 +1495,19 @@ test("a prepaid follow-up preserves the existing pending draft in the mailbox co
 		insert into app_user (id, slug) values ('${owner}', 'joe');
 		commit;`);
 	const deal = await quietDeal(door.db, owner);
-	const old = await quietEmail(door.db, deal, owner, "Existing reply", {
-		age: 15,
-	});
+	const latest = await quietEmail(door.db, deal, owner, "Existing reply");
 	const [status, draft] = await door.save(
 		{ job: "mail_capture", for_user: "joe" },
 		"reply-drafts",
 		{
 			idempotency_key: randomUUID(),
-			activity_id: old,
+			activity_id: latest,
 			subject: "Keep my draft",
 			body: "An existing pending draft.",
 			evidence: followUpQuote,
 		},
 	);
 	assert.equal(status, 201);
-	const latest = await quietEmail(door.db, deal, owner, "Existing reply");
 	assert.equal(
 		(
 			await door.save({ job: "attention_alerts" }, "deals/attention-alerts", {
@@ -1531,4 +1528,56 @@ test("a prepaid follow-up preserves the existing pending draft in the mailbox co
 		[latest],
 	);
 	assert.deepEqual(rows, [{ draft_id: draft.draft_id }]);
+});
+
+test("a newer prepaid follow-up records its own draft when the conversation already has one", async (t) => {
+	const door = doorTest();
+	await door.setup();
+	t.after(door.cleanup);
+	const owner = randomUUID();
+	await door.db.query(`begin; set local engine.job = 'old_system';
+		insert into party (id, kind, name) values ('${owner}', 'person', 'Joe Example');
+		insert into app_user (id, slug) values ('${owner}', 'joe');
+		commit;`);
+	const firstDeal = await quietDeal(door.db, owner);
+	const secondDeal = await quietDeal(door.db, owner);
+	const conversation = "A later inquiry in the same conversation";
+	const generate = async () => {
+		const [status] = await door.save(
+			{ job: "attention_alerts" },
+			"deals/attention-alerts",
+			{ idempotency_key: randomUUID() },
+		);
+		assert.equal(status, 200);
+		const fetch = t.mock.method(globalThis, "fetch", async () => openAiReply());
+		try {
+			await dispatchDocBackup(followUpBindings(door.connectionString));
+			assert.equal(fetch.mock.callCount(), 1);
+		} finally {
+			fetch.mock.restore();
+		}
+	};
+	const older = await quietEmail(door.db, firstDeal, owner, conversation, {
+		age: 15,
+	});
+	await generate();
+	const newer = await quietEmail(door.db, secondDeal, owner, conversation);
+	await generate();
+
+	const { rows } = await door.db.query(`
+		select j.activity_id, d.email_activity_id, d.status, d.proposed_by_job
+		from doc_judgment_job j
+		join reply_draft d on d.id::text = j.result->>'draft_id'
+		where j.kind = 'follow_up_draft'
+		order by j.created_at
+	`);
+	assert.deepEqual(
+		rows,
+		[older, newer].map((activity_id) => ({
+			activity_id,
+			email_activity_id: activity_id,
+			status: "pending",
+			proposed_by_job: "follow_up_draft",
+		})),
+	);
 });

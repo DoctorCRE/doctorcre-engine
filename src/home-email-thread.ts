@@ -4,6 +4,14 @@ import { filingScope } from "./activity/filing-evidence.ts";
 import { isoMillis } from "./answer.ts";
 import type { DB } from "./next-database.d.ts";
 
+export async function lockReplyReviewConversation(
+	tx: Transaction<DB>,
+	activityId: string,
+) {
+	await sql`select lock_reply_review_conversation(conversation_id) from email
+		where activity_id = ${activityId}`.execute(tx);
+}
+
 export function senderLabel(
 	email: "e" | "title_email",
 	fallbackToAddress = true,
