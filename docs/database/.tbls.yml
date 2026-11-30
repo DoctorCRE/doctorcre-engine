@@ -205,6 +205,7 @@ viewpoints:
       - next.calendar_review_dismissal
       - next.home_mark
       - next.home_update
+      - next.partner_ask
       - next.weekly_review
   - id: doc
     name: Doc

@@ -465,3 +465,380 @@ test("tour comment and shortlist changes retain their saved property context", a
 		});
 	}
 });
+
+async function askDeal() {
+	const deal = randomUUID();
+	await db.query(`begin; select set_config('engine.job', 'old_system', true);
+		insert into deal (id, name, owner_user_id) values ('${deal}', 'Example Request ${deal}', '${owner}'); commit;`);
+	return deal;
+}
+
+async function sharedAsk() {
+	const deal = await askDeal();
+	const target = { kind: "deal", id: deal };
+	const [status, result] = await save(alex, "activities", {
+		idempotency_key: randomUUID(),
+		kind: "note",
+		summary: "Please check the plan",
+		target,
+		addressed_partner_id: other,
+	});
+	assert.equal(status, 201);
+	assert.equal(typeof result.partner_ask_id, "string");
+	return {
+		id: result.partner_ask_id,
+		note: result.activity_id,
+		deal,
+		target,
+		path: `home/partner-asks/${result.partner_ask_id}`,
+	};
+}
+
+const exactAsk = (caller: typeof alex, id: unknown) =>
+	request(
+		caller,
+		`home/cards/partner_ask:${id}`,
+		{ method: "GET" },
+		{ HOME_INBOX_READ_SCHEMA: "next" },
+	);
+
+const askAction = (caller: typeof alex, path: string, args: object = {}) =>
+	save(caller, path, { idempotency_key: randomUUID(), ...args });
+
+async function dashboardAsks(caller: typeof alex, cover = false) {
+	const response = await request(
+		caller,
+		`home/inbox?view=dashboard&contract=home-inbox.v6${cover ? "&cover=other" : ""}`,
+		{ method: "GET" },
+		{ HOME_INBOX_READ_SCHEMA: "next" },
+	);
+	assert.equal(response.status, 200);
+	const body: unknown = await response.json();
+	assert.ok(
+		isArguments(body) &&
+			isArguments(body.inbox) &&
+			Array.isArray(body.inbox.items),
+	);
+	return body.inbox.items
+		.filter(isArguments)
+		.filter((card) => card.kind === "partner_ask");
+}
+
+test("partner asks show unread assignments on Home and clear them on read", async () => {
+	const deal = await askDeal();
+	const [assigned, step] = await askAction(alex, "next-steps", {
+		deal_id: deal,
+		what: "Review the assignment",
+		owner_party_id: other,
+	});
+	assert.equal(assigned, 201);
+	assert.equal(typeof step.partner_ask_id, "string");
+	const noticeId = step.partner_ask_id;
+	const row = (await dashboardAsks(blair)).find(
+		(card) => card.source_id === noticeId,
+	);
+	assert.partialDeepStrictEqual(row, {
+		unseen: true,
+		section: "inbox",
+		partner_ask: {
+			id: noticeId,
+			target: { kind: "deal", id: deal },
+			source: {
+				kind: "assignment",
+				next_step_id: step.next_step_id,
+				change_id: step.change_id,
+			},
+			destination: { next_step_id: step.next_step_id },
+		},
+	});
+	assert.ok(
+		!(await dashboardAsks(alex, true)).some(
+			(card) => card.source_id === noticeId,
+		),
+	);
+	const [reply, refusal] = await askAction(
+		blair,
+		`home/partner-asks/${noticeId}/reply`,
+		{
+			target: { kind: "deal", id: deal },
+			summary: "Reply to an assignment",
+		},
+	);
+	assert.deepEqual([reply, refusal.error], [404, "not_found"]);
+	const [read, mark] = await askAction(
+		blair,
+		`home/partner-asks/${noticeId}/read`,
+	);
+	assert.equal(read, 200);
+	assert.ok(
+		!(await dashboardAsks(blair)).some((card) => card.source_id === noticeId),
+	);
+	const exact = await exactAsk(blair, noticeId);
+	assert.equal(exact.status, 200);
+	assert.partialDeepStrictEqual(await exact.json(), {
+		unseen: false,
+		partner_ask: { first_read_at: mark.first_read_at, resolution: null },
+	});
+});
+
+test("partner asks stay on the recipient's Home after the first read and leave after Reply", async () => {
+	const ask = await sharedAsk();
+	const itemId = `partner_ask:${ask.id}`;
+	const homeCard = async (caller: typeof alex) =>
+		(await cards(caller, ask.deal)).find((card) => card.item_id === itemId);
+	assert.equal(await homeCard(alex), undefined);
+	assert.equal((await exactAsk(alex, ask.id)).status, 404);
+	const first = await homeCard(blair);
+	assert.partialDeepStrictEqual(first, {
+		unseen: true,
+		partner_ask: {
+			id: ask.id,
+			author_id: owner,
+			recipient_id: other,
+			target: ask.target,
+			source: { kind: "note", activity_id: ask.note },
+			first_read_at: null,
+			resolution: null,
+		},
+	});
+	const [foreignRead] = await askAction(alex, `${ask.path}/read`);
+	const [foreignReply] = await askAction(alex, `${ask.path}/reply`, {
+		target: ask.target,
+		summary: "Refused reply",
+	});
+	const [foreignStep] = await askAction(alex, `${ask.path}/make-step`, {
+		target: ask.target,
+		what: "Refused step",
+		due_on: "2030-01-01",
+	});
+	assert.deepEqual([foreignRead, foreignReply, foreignStep], [404, 404, 404]);
+	const [wrong, wrongBody] = await askAction(blair, `${ask.path}/reply`, {
+		target: { kind: "vendor", id: ask.deal },
+		summary: "Refused reply",
+	});
+	assert.deepEqual([wrong, wrongBody.error], [404, "not_found"]);
+	assert.equal(
+		(await db.query("select from activity where summary = 'Refused reply'"))
+			.rowCount,
+		0,
+	);
+	assert.equal(
+		(await db.query("select from next_step where deal_id = $1", [ask.deal]))
+			.rowCount,
+		0,
+	);
+
+	const [read, marked] = await askAction(blair, `${ask.path}/read`);
+	assert.equal(read, 200);
+	assert.equal(typeof marked.first_read_at, "string");
+	assert.deepEqual(await askAction(blair, `${ask.path}/read`), [200, marked]);
+	assert.partialDeepStrictEqual(await homeCard(blair), {
+		unseen: false,
+		partner_ask: { first_read_at: marked.first_read_at, resolution: null },
+	});
+	assert.ok(
+		(await dashboardAsks(blair)).some(
+			(card) => card.item_id === itemId && card.unseen === false,
+		),
+	);
+	const input = {
+		target: ask.target,
+		idempotency_key: randomUUID(),
+		summary: "I checked the plan",
+	};
+	const [replied, receipt] = await save(blair, `${ask.path}/reply`, input);
+	assert.equal(replied, 200);
+	assert.ok(isArguments(receipt.resolution));
+	const activityId = receipt.resolution.activity_id;
+	assert.equal(typeof activityId, "string");
+	assert.partialDeepStrictEqual(receipt, {
+		notice_id: ask.id,
+		first_read_at: marked.first_read_at,
+		resolution: { kind: "reply", activity_id: activityId },
+		destination: { target: ask.target, activity_id: activityId },
+	});
+	assert.deepEqual(await save(blair, `${ask.path}/reply`, input), [
+		200,
+		{ replayed: true, ...receipt },
+	]);
+	assert.equal(await homeCard(blair), undefined);
+	const history = await exactAsk(blair, ask.id);
+	assert.equal(history.status, 200);
+	assert.partialDeepStrictEqual(await history.json(), {
+		partner_ask: { resolution: receipt.resolution },
+	});
+	const { rows } = await db.query(
+		`select a.id, a.changed_by_user_id, b.deal_id from activity a
+			join activity_about b on b.activity_id = a.id where a.summary = $1`,
+		[input.summary],
+	);
+	assert.deepEqual(rows, [
+		{ id: activityId, changed_by_user_id: other, deal_id: ask.deal },
+	]);
+});
+
+test("partner asks can become a dated ordinary step; an occupied slot leaves the ask open", async () => {
+	const ask = await sharedAsk();
+	const [created, existing] = await askAction(blair, "next-steps", {
+		deal_id: ask.deal,
+		what: "Existing example step",
+	});
+	assert.equal(created, 201);
+	const args = {
+		target: ask.target,
+		what: "Check the example plan",
+		due_on: "2030-01-01",
+	};
+	const [conflict, refusal] = await askAction(
+		blair,
+		`${ask.path}/make-step`,
+		args,
+	);
+	assert.deepEqual(
+		[conflict, refusal.error, refusal.next_step_id],
+		[409, "open_step_exists", existing.next_step_id],
+	);
+	assert.ok(
+		(await cards(blair, ask.deal)).some(
+			(card) => card.item_id === `partner_ask:${ask.id}`,
+		),
+	);
+	const [ended] = await askAction(
+		blair,
+		`next-steps/${existing.next_step_id}/end`,
+		{ resolution: "done", base_version: existing.change_id },
+	);
+	assert.equal(ended, 200);
+	const [createdStep, receipt] = await askAction(
+		blair,
+		`${ask.path}/make-step`,
+		args,
+	);
+	assert.equal(createdStep, 200);
+	assert.ok(isArguments(receipt.resolution));
+	const step = receipt.resolution.next_step_id;
+	assert.equal(typeof step, "string");
+	assert.partialDeepStrictEqual(receipt, {
+		notice_id: ask.id,
+		resolution: { kind: "step", next_step_id: step },
+		destination: { target: ask.target, next_step_id: step },
+	});
+	assert.equal(typeof receipt.first_read_at, "string");
+	const { rows } = await db.query(
+		`select id, owner_party_id, changed_by_user_id, due_on::text, item_title, call_activity_id
+			from next_step where deal_id = $1 and status = 'open'`,
+		[ask.deal],
+	);
+	assert.deepEqual(rows, [
+		{
+			id: step,
+			owner_party_id: other,
+			changed_by_user_id: other,
+			due_on: args.due_on,
+			item_title: null,
+			call_activity_id: null,
+		},
+	]);
+	assert.ok(
+		!(await cards(blair, ask.deal)).some(
+			(card) => card.item_id === `partner_ask:${ask.id}`,
+		),
+	);
+});
+
+test("partner asks resolve once when Reply and Make it my step race", async () => {
+	const ask = await sharedAsk();
+	const [reply, step] = await Promise.all([
+		askAction(blair, `${ask.path}/reply`, {
+			target: ask.target,
+			summary: "Racing example reply",
+		}),
+		askAction(blair, `${ask.path}/make-step`, {
+			target: ask.target,
+			what: "Racing example step",
+			due_on: "2030-01-01",
+		}),
+	]);
+	assert.deepEqual([reply[0], step[0]].sort(), [200, 409]);
+	const [winner, loser] = reply[0] === 200 ? [reply, step] : [step, reply];
+	assert.equal(loser[1].error, "already_decided");
+	const { rows } = await db.query(
+		`select
+			(select count(*)::int from activity a join activity_about b on b.activity_id = a.id
+				where b.deal_id = $1 and a.summary = 'Racing example reply') as replies,
+			(select count(*)::int from next_step where deal_id = $1) as steps`,
+		[ask.deal],
+	);
+	assert.deepEqual(rows, [
+		{ replies: Number(reply[0] === 200), steps: Number(step[0] === 200) },
+	]);
+	const history = await exactAsk(blair, ask.id);
+	assert.equal(history.status, 200);
+	assert.partialDeepStrictEqual(await history.json(), {
+		partner_ask: { resolution: winner[1].resolution },
+	});
+});
+
+test("partner asks follow their shared record through a party merge", async () => {
+	const [duplicate, survivor] = [randomUUID(), randomUUID()];
+	await db.query(`begin;
+		select set_config('engine.job', 'old_system', true);
+		insert into role (slug, label) values ('vendor', 'Vendor') on conflict do nothing;
+		insert into party (id, kind, name) values
+			('${duplicate}', 'company', 'Example Vendor Duplicate'),
+			('${survivor}', 'company', 'Example Vendor');
+		insert into party_role (party_id, role) values
+			('${duplicate}', 'vendor'), ('${survivor}', 'vendor');
+		commit;`);
+	const target = { kind: "vendor", id: duplicate };
+	const [noted, note] = await askAction(alex, "activities", {
+		kind: "note",
+		summary: "Check the example vendor",
+		target,
+		addressed_partner_id: other,
+	});
+	assert.equal(noted, 201);
+	const [assigned, step] = await askAction(alex, "next-steps", {
+		party_id: duplicate,
+		what: "Review the example vendor",
+		owner_party_id: other,
+	});
+	assert.equal(assigned, 201);
+	const [replied, reply] = await askAction(
+		blair,
+		`home/partner-asks/${note.partner_ask_id}/reply`,
+		{
+			target,
+			summary: "The example vendor is available",
+		},
+	);
+	assert.equal(replied, 200);
+	await db.query("begin");
+	try {
+		await db.query("select set_config('engine.user_id', $1, true)", [owner]);
+		await db.query("select merge_party($1, $2)", [duplicate, survivor]);
+		await db.query("commit");
+	} catch (error) {
+		await db.query("rollback");
+		throw error;
+	}
+	const movedTarget = { kind: "vendor", id: survivor };
+	const moved = await exactAsk(blair, note.partner_ask_id);
+	assert.equal(moved.status, 200);
+	assert.partialDeepStrictEqual(await moved.json(), {
+		partner_ask: {
+			target: movedTarget,
+			source: { kind: "note", activity_id: note.activity_id },
+			resolution: reply.resolution,
+			destination: { target: movedTarget },
+		},
+	});
+	const assignment = await exactAsk(blair, step.partner_ask_id);
+	assert.equal(assignment.status, 200);
+	assert.partialDeepStrictEqual(await assignment.json(), {
+		partner_ask: {
+			target: movedTarget,
+			source: { kind: "assignment", next_step_id: step.next_step_id },
+		},
+	});
+});

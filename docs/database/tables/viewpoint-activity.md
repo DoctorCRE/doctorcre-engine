@@ -19,15 +19,15 @@ flowchart LR
   center --- n1
   n2["Email (area)"]
   center --- n2
-  n3["Knowledge (area)"]
+  n3["Home and calendar (area)"]
   center --- n3
-  n4["Leads (area)"]
+  n4["Knowledge (area)"]
   center --- n4
-  n5["Next step"]
+  n5["Leads (area)"]
   center --- n5
-  n6["Offers (area)"]
+  n6["Next step"]
   center --- n6
-  n7["People (area)"]
+  n7["Offers (area)"]
   center --- n7
 ```
 
@@ -40,10 +40,12 @@ config:
 ---
 flowchart LR
   center["Activity"]
-  n0["Tours (area)"]
+  n0["People (area)"]
   center --- n0
-  n1["Users and jobs (area)"]
+  n1["Tours (area)"]
   center --- n1
+  n2["Users and jobs (area)"]
+  center --- n2
 ```
 
 ### Activity about
@@ -61,17 +63,17 @@ flowchart LR
   center --- n0
   n1["Deals (area)"]
   center --- n1
-  n2["Leads (area)"]
+  n2["Home and calendar (area)"]
   center --- n2
-  n3["Next step"]
+  n3["Leads (area)"]
   center --- n3
-  n4["Offers (area)"]
+  n4["Next step"]
   center --- n4
-  n5["People (area)"]
+  n5["Offers (area)"]
   center --- n5
-  n6["Property (area)"]
+  n6["People (area)"]
   center --- n6
-  n7["Tours (area)"]
+  n7["Property (area)"]
   center --- n7
 ```
 
@@ -84,8 +86,10 @@ config:
 ---
 flowchart LR
   center["Activity about"]
-  n0["Users and jobs (area)"]
+  n0["Tours (area)"]
   center --- n0
+  n1["Users and jobs (area)"]
+  center --- n1
 ```
 
 ### Deal attention alert
@@ -172,6 +176,16 @@ flowchart LR
 | [next_step](next.next_step.md) (`owner_party_id`)                                   | [party](next.party.md) (`id`)                                        |
 | [next_step](next.next_step.md) (`party_id`)                                         | [party](next.party.md) (`id`)                                        |
 | [next_step](next.next_step.md) (`property_id`)                                      | [property](next.property.md) (`id`)                                  |
+| [partner_ask](next.partner_ask.md) (`note_id`, `note_kind`)                         | [activity](next.activity.md) (`id`, `kind`)                          |
+| [partner_ask](next.partner_ask.md) (`reply_id`, `note_kind`)                        | [activity](next.activity.md) (`id`, `kind`)                          |
+| [partner_ask](next.partner_ask.md) (`note_id`, `deal_id`)                           | [activity_about](next.activity_about.md) (`activity_id`, `deal_id`)  |
+| [partner_ask](next.partner_ask.md) (`note_id`, `party_id`)                          | [activity_about](next.activity_about.md) (`activity_id`, `party_id`) |
+| [partner_ask](next.partner_ask.md) (`reply_id`, `deal_id`)                          | [activity_about](next.activity_about.md) (`activity_id`, `deal_id`)  |
+| [partner_ask](next.partner_ask.md) (`reply_id`, `party_id`)                         | [activity_about](next.activity_about.md) (`activity_id`, `party_id`) |
+| [partner_ask](next.partner_ask.md) (`result_step_id`, `deal_id`)                    | [next_step](next.next_step.md) (`id`, `deal_id`)                     |
+| [partner_ask](next.partner_ask.md) (`result_step_id`, `party_id`)                   | [next_step](next.next_step.md) (`id`, `party_id`)                    |
+| [partner_ask](next.partner_ask.md) (`step_id`, `deal_id`)                           | [next_step](next.next_step.md) (`id`, `deal_id`)                     |
+| [partner_ask](next.partner_ask.md) (`step_id`, `party_id`)                          | [next_step](next.next_step.md) (`id`, `party_id`)                    |
 | [proposal](next.proposal.md) (`activity_id`, `activity_kind`)                       | [activity](next.activity.md) (`id`, `kind`)                          |
 | [proposal](next.proposal.md) (`activity_id`, `call_deal_id`)                        | [activity_about](next.activity_about.md) (`activity_id`, `deal_id`)  |
 | [proposal](next.proposal.md) (`activity_id`, `held_deal_id`)                        | [activity_about](next.activity_about.md) (`activity_id`, `deal_id`)  |
@@ -185,7 +199,7 @@ flowchart LR
 
 Numbers count foreign keys between the two areas.
 
-[Deals](viewpoint-deals.md) (5) · [Email](viewpoint-email.md) (1) · [Home and calendar](viewpoint-home-calendar.md) (2) · [Knowledge](viewpoint-knowledge.md) (1) · [Leads](viewpoint-leads.md) (3) · [Offers](viewpoint-offers.md) (6) · [People](viewpoint-people.md) (5) · [Property](viewpoint-property.md) (2) · [Tours](viewpoint-tours.md) (2) · [Users and jobs](viewpoint-users-jobs.md) (12)
+[Deals](viewpoint-deals.md) (5) · [Email](viewpoint-email.md) (1) · [Home and calendar](viewpoint-home-calendar.md) (12) · [Knowledge](viewpoint-knowledge.md) (1) · [Leads](viewpoint-leads.md) (3) · [Offers](viewpoint-offers.md) (6) · [People](viewpoint-people.md) (5) · [Property](viewpoint-property.md) (2) · [Tours](viewpoint-tours.md) (2) · [Users and jobs](viewpoint-users-jobs.md) (12)
 
 ## Tables
 

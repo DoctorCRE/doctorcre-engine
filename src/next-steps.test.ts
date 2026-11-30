@@ -1144,3 +1144,116 @@ test("cover take keeps an existing ordinary step and refuses exact nonordinary i
 		assert.equal(await seen(step.next_step_id), step.change_id);
 	}
 });
+
+test("partner asks notify once for explicit step assignments, never for automated assignments", async () => {
+	const deal = randomUUID();
+	const automatedDeal = randomUUID();
+	await db.query(`begin; select set_config('engine.job', 'old_system', true);
+		insert into deal (id, name, owner_user_id) values ('${deal}', 'Example Assignment', '${coverJoe}'), ('${automatedDeal}', 'Example Automated Assignment', '${coverJoe}');
+		commit;`);
+	const joe = { user: "joe" };
+	const input = {
+		idempotency_key: randomUUID(),
+		deal_id: deal,
+		what: "Review the plan",
+		owner_party_id: coverDell,
+	};
+	const [status, assigned] = await save(joe, "next-steps", input);
+	assert.equal(status, 201);
+	assert.equal(typeof assigned.partner_ask_id, "string");
+	assert.deepEqual(await save(joe, "next-steps", input), [
+		201,
+		{ replayed: true, ...assigned },
+	]);
+	const lead = OLD_ROLES[0].party_id;
+	const vendor = OLD_ROLES[2].party_id;
+	const [vendorStatus, vendorAssigned] = await create(joe, {
+		party_id: vendor,
+		what: "Review the introduction",
+		owner: "dell",
+	});
+	assert.equal(vendorStatus, 201);
+	assert.equal(typeof vendorAssigned.partner_ask_id, "string");
+	const [initial, original] = await create(joe, {
+		party_id: lead,
+		what: "Review the lead",
+	});
+	assert.equal(initial, 201);
+	assert.equal(original.partner_ask_id, undefined);
+	const assignment = {
+		idempotency_key: randomUUID(),
+		seen_change_id: original.change_id,
+		owner_party_id: coverDell,
+	};
+	const path = `next-steps/${original.next_step_id}/changes`;
+	const [changedStatus, changed] = await save(joe, path, assignment);
+	assert.equal(changedStatus, 200);
+	assert.equal(typeof changed.partner_ask_id, "string");
+	assert.deepEqual(await save(joe, path, assignment), [
+		200,
+		{ replayed: true, ...changed },
+	]);
+	const [unchangedStatus, unchanged] = await save(joe, path, {
+		...assignment,
+		idempotency_key: randomUUID(),
+		seen_change_id: changed.change_id,
+	});
+	assert.equal(unchangedStatus, 200);
+	assert.equal(unchanged.partner_ask_id, undefined);
+	const [autoStatus, automated] = await create(
+		{ job: "cadence", for_user: "joe" },
+		{
+			deal_id: automatedDeal,
+			what: "Automated follow-up",
+			owner_party_id: coverDell,
+		},
+	);
+	assert.equal(autoStatus, 201);
+	assert.equal(automated.partner_ask_id, undefined);
+	const { rows } = await db.query(
+		`select a.id, a.target_kind, coalesce(a.deal_id, a.party_id) as target_id,
+			a.step_id, a.assignment_change_id::int, a.recipient_id, a.author_id, h.changed_by_user_id
+		from partner_ask a join change h on h.id = a.assignment_change_id
+		where a.step_id = any($1::uuid[]) order by h.id`,
+		[
+			[
+				assigned.next_step_id,
+				vendorAssigned.next_step_id,
+				changed.next_step_id,
+				automated.next_step_id,
+			],
+		],
+	);
+	assert.deepEqual(rows, [
+		{
+			id: assigned.partner_ask_id,
+			target_kind: "deal",
+			target_id: deal,
+			step_id: assigned.next_step_id,
+			assignment_change_id: assigned.change_id,
+			recipient_id: coverDell,
+			author_id: coverJoe,
+			changed_by_user_id: coverJoe,
+		},
+		{
+			id: vendorAssigned.partner_ask_id,
+			target_kind: "vendor",
+			target_id: vendor,
+			step_id: vendorAssigned.next_step_id,
+			assignment_change_id: vendorAssigned.change_id,
+			recipient_id: coverDell,
+			author_id: coverJoe,
+			changed_by_user_id: coverJoe,
+		},
+		{
+			id: changed.partner_ask_id,
+			target_kind: "lead",
+			target_id: lead,
+			step_id: changed.next_step_id,
+			assignment_change_id: changed.change_id,
+			recipient_id: coverDell,
+			author_id: coverJoe,
+			changed_by_user_id: coverJoe,
+		},
+	]);
+});

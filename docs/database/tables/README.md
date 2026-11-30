@@ -158,6 +158,7 @@
 | [next.ontology_storage](next.ontology_storage.md)                                           | 7       |         | BASE TABLE |
 | [next.ontology_synonym](next.ontology_synonym.md)                                           | 7       |         | BASE TABLE |
 | [next.outside_id](next.outside_id.md)                                                       | 9       |         | BASE TABLE |
+| [next.partner_ask](next.partner_ask.md)                                                     | 17      |         | BASE TABLE |
 | [next.party](next.party.md)                                                                 | 13      |         | BASE TABLE |
 | [next.party_company](next.party_company.md)                                                 | 13      |         | BASE TABLE |
 | [next.party_document](next.party_document.md)                                               | 7       |         | BASE TABLE |

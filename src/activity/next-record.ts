@@ -3,6 +3,13 @@ import { type RawBuilder, sql, type Transaction } from "kysely";
 import { Refusal, unregisteredFields } from "../answer.ts";
 import { isInstant } from "../calendar-date.ts";
 import type { JsonObject, JsonValue } from "../database.d.ts";
+import {
+	type AskTarget,
+	askRecord,
+	isAskTarget,
+	requireAskTarget,
+	savePartnerAsk,
+} from "../home-inbox-reviews-updates.ts";
 import type { DB } from "../next-database.d.ts";
 import { answerNextSave, type NextSaveEnv } from "../next-door.ts";
 import { ACTING_USER, type Stamp } from "../next-save.ts";
@@ -47,6 +54,8 @@ type NewActivity = Omit<ActivityFields, "happened_at"> & {
 	about: About[];
 	email: CapturedEmail | null;
 	calendar_review_key?: string;
+	target?: AskTarget;
+	addressed_partner_id?: string;
 };
 
 const optional = <T>(value: JsonValue, is: (value: unknown) => value is T) =>
@@ -192,7 +201,31 @@ export function parseCapturedEmail(
 function parseActivity(args: JsonObject, stamp: Stamp): NewActivity | Refusal {
 	const { idempotency_key, kind, happened_at, about = [], email = null } = args;
 	const { summary = null, from_party_id = null, reached = null } = args;
-	const { calendar_review_key } = args;
+	const { calendar_review_key, target, addressed_partner_id } = args;
+	const aboutRecord = kind === "email" ? parseAbout(about) : filed(about);
+	if (addressed_partner_id !== undefined && !stamp.user)
+		return new Refusal(403, "AUTHORIZATION_REFUSED");
+	if (target !== undefined || addressed_partner_id !== undefined) {
+		if (kind !== "note" || !isAskTarget(target))
+			return new Refusal(400, "invalid_field_value", { fields: ["target"] });
+		if (addressed_partner_id !== undefined && !isUuid(addressed_partner_id))
+			return new Refusal(400, "invalid_field_value", {
+				fields: ["addressed_partner_id"],
+			});
+		const record = askRecord(target);
+		const [link, extra] = aboutRecord ?? [];
+		const linkId =
+			link &&
+			("deal_id" in record
+				? "deal_id" in link && link.deal_id
+				: "party_id" in link && link.party_id);
+		if (
+			args.about !== undefined &&
+			(!linkId || extra || linkId.toLowerCase() !== target.id.toLowerCase())
+		)
+			return new Refusal(400, "invalid_field_value", { fields: ["about"] });
+	}
+
 	const allowSentCapture =
 		stamp.job === "mail_capture" && stamp.for_user !== undefined;
 	return settled(
@@ -204,7 +237,9 @@ function parseActivity(args: JsonObject, stamp: Stamp): NewActivity | Refusal {
 				happened_at !== undefined) && {
 				happened_at: isActivityInstant(happened_at) ? happened_at : undefined,
 			}),
-			about: kind === "email" ? parseAbout(about) : filed(about),
+			about: isAskTarget(target) ? [askRecord(target)] : aboutRecord,
+			...(isAskTarget(target) && { target }),
+			...(isUuid(addressed_partner_id) && { addressed_partner_id }),
 			summary: optional(summary, isText),
 			from_party_id: optional(from_party_id, isUuid),
 			reached: kind === "call" ? optional(reached, isBoolean) : unused(reached),
@@ -466,12 +501,16 @@ export async function recordActivity(
 		about,
 		email,
 		calendar_review_key,
+		target,
+		addressed_partner_id,
 		happened_at,
 		...fields
 	}: NewActivity,
 	autoFile = false,
 	queueFiling = false,
 ) {
+	if (addressed_partner_id) await requireAskRecipient(tx, addressed_partner_id);
+	if (target) await requireAskTarget(tx, target);
 	await requireRecords(tx, about);
 	const activity = {
 		...fields,
@@ -483,12 +522,40 @@ export async function recordActivity(
 		calendar_review_key === undefined
 			? { activity_id: await insertActivity(tx, activity), existing: false }
 			: await insertMeeting(tx, activity, calendar_review_key);
+	const links = await linkActivity(tx, activity_id, existing ? [] : about);
+	const partner_ask_id =
+		target && addressed_partner_id
+			? await savePartnerAsk(tx, target, addressed_partner_id, {
+					kind: "note",
+					activity_id,
+				})
+			: undefined;
 	return {
 		activity_id,
 		existing,
-		about: await linkActivity(tx, activity_id, existing ? [] : about),
+		about: links,
 		unmatched: [],
+		...(partner_ask_id && { partner_ask_id }),
 	};
+}
+
+async function requireAskRecipient(tx: Transaction<DB>, recipient: string) {
+	const {
+		rows: [partners],
+	} = await sql<{ actor_id: string | null; recipient_ok: boolean }>`
+		select knowledge_partner() as actor_id, exists (
+			select from app_user where id = ${recipient} and is_account_partner
+				and id <> ${ACTING_USER}
+		) as recipient_ok
+	`.execute(tx);
+	if (!partners?.actor_id)
+		throw new SaveRefusal(new Refusal(403, "AUTHORIZATION_REFUSED"));
+	if (!partners.recipient_ok)
+		throw new SaveRefusal(
+			new Refusal(400, "invalid_field_value", {
+				fields: ["addressed_partner_id"],
+			}),
+		);
 }
 
 async function addLinks(

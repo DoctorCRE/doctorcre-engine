@@ -18,6 +18,7 @@ import {
 	completionReviewCard,
 	readCompletionReviews,
 	readHomeUpdates,
+	readPartnerAsks,
 } from "./home-inbox-reviews-updates.ts";
 import { isKnowledgeReviewKind, readHomeKnowledge } from "./home-knowledge.ts";
 import {
@@ -488,6 +489,7 @@ async function readHomeInbox(
 	const items = [
 		...steps,
 		...updates,
+		...(await readPartnerAsks(db, userId, { home: true, limit })),
 		...(await readHomeReviewCards(db, userId, limit, dashboard)),
 		...(view === "home-inbox.v6" ? await readHomeKnowledge(db, userId) : []),
 	].sort(
@@ -595,6 +597,7 @@ homeInbox.get("/home/cards/:item_id", (c) => {
 	if (
 		(kind !== "reply_draft" &&
 			kind !== "suggestion" &&
+			kind !== "partner_ask" &&
 			!isKnowledgeReviewKind(kind)) ||
 		!isUuid(id) ||
 		extra !== undefined
@@ -603,6 +606,10 @@ homeInbox.get("/home/cards/:item_id", (c) => {
 	const refused = checkFields(params, []);
 	if (refused) return refuse(c, refused);
 	return answerNextRead(c, "read-home-card", async (db, userId) => {
+		if (kind === "partner_ask") {
+			const [card] = await readPartnerAsks(db, userId, { id });
+			return card ?? new Refusal(404, "not_found");
+		}
 		if (isKnowledgeReviewKind(kind)) {
 			const [card] = await readHomeKnowledge(db, userId, { kind, id });
 			return card

@@ -7,8 +7,10 @@ import { copyTest, readSchema } from "../test-copy.ts";
 const { db, setup, cleanup } = copyTest();
 before(async () => {
 	await setup();
-	// These historical publications also predate managed reply delivery.
+	// These historical publications predate partner asks and managed reply delivery.
 	await db.query(`
+		drop table next.partner_ask;
+		drop index next.next_step_id_party_id;
 		drop trigger email_reply_review_lock on next.email;
 		drop table next.reply_draft_sent_capture, next.reply_draft_release, next.reply_draft_review_basis;
 		drop function next.email_reply_review_lock(), next.keep_reply_draft_release_facts(),

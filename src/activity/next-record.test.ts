@@ -47,10 +47,15 @@ after(async () => {
 });
 
 type Answer = { status: number; body: Record<string, unknown> };
-async function ask(path: string, body: object | undefined, headers: object) {
+async function ask(
+	path: string,
+	body: object | undefined,
+	headers: object,
+	user = "joe",
+) {
 	const url = new URL(connectionString);
 	url.username = writer;
-	const session = { actor: { slug: "joe", display: "Joe" }, csrf_token: "x" };
+	const session = { actor: { slug: user, display: user }, csrf_token: "x" };
 	const response = await app.request(
 		`${ORIGIN}${path}`,
 		{
@@ -84,13 +89,18 @@ async function jobRequest(path: string, body: object | undefined, job: object) {
 }
 const viaJob = (body: object, job: object = MAIL_CAPTURE, path = "") =>
 	jobRequest(`activities${path}`, body, job);
-const appRequest = (path: string, body?: object) =>
-	ask(`/api/engine/${path}`, body, {
-		Cookie: "__Host-dealroom_session=made-up",
-		Origin: ORIGIN,
-		"Sec-Fetch-Site": "same-origin",
-		"x-carr-csrf": "x",
-	});
+const appRequest = (path: string, body?: object, user?: string) =>
+	ask(
+		`/api/engine/${path}`,
+		body,
+		{
+			Cookie: "__Host-dealroom_session=made-up",
+			Origin: ORIGIN,
+			"Sec-Fetch-Site": "same-origin",
+			"x-carr-csrf": "x",
+		},
+		user,
+	);
 const viaApp = (body: object) => appRequest("activities", body);
 async function refused(
 	asked: Promise<Answer>,
@@ -2030,4 +2040,109 @@ test("filed mail pages by id without an age limit and only for its mailbox", asy
 		403,
 	);
 	assert.equal((await ask("/jobs/filed-emails", undefined, {})).status, 401);
+});
+
+test("partner asks require a confirmed mention on the exact shared record", async () => {
+	const lead = randomUUID();
+	const vendor = randomUUID();
+	await db.query(`begin;
+		select set_config('engine.job', 'old_system', true);
+		insert into role (slug, label) values ('vendor', 'Vendor') on conflict do nothing;
+		insert into app_user (id, slug) values ('${CASEY}', 'casey');
+		insert into party (id, kind, name, how_found) values
+			('${lead}', 'company', 'Example Lead', 'inbound'),
+			('${vendor}', 'company', 'Example Vendor', 'inbound');
+		insert into party_role (party_id, role, stage) values
+			('${lead}', 'lead', 'new'), ('${vendor}', 'vendor', null);
+		commit;`);
+	for (const { target, about } of [
+		{ target: { kind: "deal", id: DEAL }, about: [{ deal_id: DEAL }] },
+		{ target: { kind: "lead", id: lead }, about: [{ party_id: lead }] },
+		{ target: { kind: "vendor", id: vendor }, about: [{ party_id: vendor }] },
+	]) {
+		const pasted = await viaApp(
+			note({ about, target, summary: "@Dell please check" }),
+		);
+		assert.equal(pasted.status, 201);
+		assert.equal(pasted.body.partner_ask_id, undefined);
+		const input = note({
+			about,
+			target,
+			summary: "@Dell please check",
+			addressed_partner_id: DELL,
+		});
+		const { status, body } = await viaApp(input);
+		assert.equal(status, 201);
+		assert.equal(typeof body.partner_ask_id, "string");
+		assert.deepEqual(await viaApp(input), {
+			status,
+			body: { replayed: true, ...body },
+		});
+		const { rows } = await db.query(
+			`select a.id, a.note_id, a.target_kind, coalesce(a.deal_id, a.party_id) as target_id,
+				a.author_id, a.recipient_id, n.changed_by_user_id
+			from partner_ask a join activity n on n.id = a.note_id
+			where coalesce(a.deal_id, a.party_id) = $1`,
+			[target.id],
+		);
+		assert.deepEqual(rows, [
+			{
+				id: body.partner_ask_id,
+				note_id: body.activity_id,
+				target_kind: target.kind,
+				target_id: target.id,
+				author_id: JOE,
+				recipient_id: DELL,
+				changed_by_user_id: JOE,
+			},
+		]);
+		const saved = await db.query(
+			`select count(*)::int as count from activity_about b join activity a on a.id = b.activity_id
+			where coalesce(b.deal_id, b.party_id) = $1 and a.summary = $2`,
+			[target.id, "@Dell please check"],
+		);
+		assert.equal(saved.rows[0].count, 2);
+	}
+	const wrong = note({
+		summary: "Refused example",
+		target: { kind: "vendor", id: lead },
+		about: [{ party_id: lead }],
+		addressed_partner_id: DELL,
+	});
+	await refused(viaApp(wrong), 404, "not_found");
+	await refused(
+		appRequest(
+			"activities",
+			{ ...wrong, target: { kind: "lead", id: lead } },
+			"casey",
+		),
+		403,
+		"AUTHORIZATION_REFUSED",
+	);
+	await refused(
+		viaApp({ ...wrong, target: { kind: "deal", id: DEAL } }),
+		400,
+		"invalid_field_value",
+		{ fields: ["about"] },
+	);
+	await refused(
+		viaJob({ ...wrong, target: { kind: "lead", id: lead } }),
+		403,
+		"AUTHORIZATION_REFUSED",
+	);
+	await refused(
+		viaApp({
+			...wrong,
+			target: { kind: "lead", id: lead },
+			addressed_partner_id: JOE,
+		}),
+		400,
+		"invalid_field_value",
+		{ fields: ["addressed_partner_id"] },
+	);
+	assert.equal(
+		(await db.query("select from activity where summary = 'Refused example'"))
+			.rowCount,
+		0,
+	);
 });

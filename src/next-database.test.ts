@@ -2750,6 +2750,13 @@ const CHANGEABLE: Record<string, string[]> = {
 	stage: ["label"],
 	how_found: ["label"],
 	claim_type: ["label"],
+	partner_ask: [
+		"first_read_at",
+		"reply_id",
+		"resolved_at",
+		"result_step_change_id",
+		"result_step_id",
+	],
 	party_role: [
 		"disposition",
 		"disposition_reason",
@@ -2952,6 +2959,16 @@ const DEFAULTED: Record<string, string[]> = {
 		"changed_by_user_id",
 		"changed_for_user_id",
 		"engine_publishes_from",
+	],
+	partner_ask: [
+		"created_at",
+		"first_read_at",
+		"is_account_partner",
+		"note_kind",
+		"reply_id",
+		"resolved_at",
+		"result_step_change_id",
+		"result_step_id",
 	],
 };
 const REMOVABLE = [
@@ -5933,6 +5950,7 @@ const MERGE_KEYS = [
 	"lead_email_source_activity_id_party_id_key",
 	"lead_stage_move_party_id_from_stage_to_stage_activity_id_key",
 	"national_account_pkey",
+	"next_step_id_party_id",
 	"next_step_one_open_per_owner",
 	"party_company_person_id_company_id_started_on_key",
 	"party_document_pkey",

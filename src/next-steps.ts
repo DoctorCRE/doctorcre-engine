@@ -4,6 +4,10 @@ import pg from "pg";
 import { Refusal } from "./answer.ts";
 import { isCalendarDate } from "./calendar-date.ts";
 import type { JsonObject } from "./database.d.ts";
+import {
+	type AskTarget,
+	savePartnerAsk,
+} from "./home-inbox-reviews-updates.ts";
 import type { DB } from "./next-database.d.ts";
 import { answerNextSave, type NextSaveEnv } from "./next-door.ts";
 import { ACTING_USER, type Stamp, userId } from "./next-save.ts";
@@ -323,6 +327,48 @@ export async function createStep(
 	};
 }
 
+async function stepAssignmentNotice(
+	tx: Transaction<DB>,
+	{
+		next_step_id,
+		change_id,
+	}: { next_step_id: string; change_id: number | null },
+	oldRole?: Fitted<typeof OLD_ROLE>["kind"],
+) {
+	if (change_id === null)
+		throw new Error("Step assignment has no recorded change");
+	const {
+		rows: [assigned],
+	} = await sql<{
+		recipient_id: string;
+		target_kind: AskTarget["kind"];
+		target_id: string;
+	}>`
+		select recipient.id as recipient_id,
+			case when s.deal_id is not null then 'deal' else role.role end as target_kind,
+			coalesce(s.deal_id, s.party_id) as target_id
+		from next_step s
+		join app_user recipient on recipient.id = s.owner_party_id and recipient.is_account_partner
+		left join lateral (
+			select r.role from party_role r
+			where r.party_id = s.party_id and r.role in ('lead', 'vendor')
+				and (${oldRole ?? null}::text is null or r.role = ${oldRole ?? null})
+			order by r.role desc limit 1 for key share
+		) role on true
+		where s.id = ${next_step_id} and s.status = 'open'
+			and recipient.id <> knowledge_partner()
+			and (s.deal_id is not null or role.role is not null)
+	`.execute(tx);
+	if (!assigned) return {};
+	const partner_ask_id = await savePartnerAsk(
+		tx,
+		{ kind: assigned.target_kind, id: assigned.target_id },
+		assigned.recipient_id,
+		{ kind: "assignment", next_step_id, change_id },
+	);
+	return { partner_ask_id };
+}
+
 // The row lock queues crossed saves, so the later one sees the earlier one's change or end.
 async function lockStep(tx: Transaction<DB>, id: string) {
 	const step = await tx
@@ -338,6 +384,7 @@ async function lockStep(tx: Transaction<DB>, id: string) {
 async function changeStep(
 	tx: Transaction<DB>,
 	request: StepRequest<typeof STEP_CHANGES>,
+	stamp: Stamp,
 ): Promise<JsonObject> {
 	const {
 		idempotency_key: _,
@@ -386,13 +433,22 @@ async function changeStep(
 		unseen,
 	);
 	const intervening = unseen.at(-1);
+	const assignedOther =
+		stamp.user &&
+		fields.owner_party_id &&
+		fields.owner_party_id.toLowerCase() !== step.owner_party_id &&
+		step.status === "open";
 	const written =
-		intervening === undefined
+		intervening === undefined && !assignedOther
 			? null
 			: await latestChange(tx, "next_step", next_step_id);
+	const notice = assignedOther
+		? await stepAssignmentNotice(tx, { next_step_id, change_id: written })
+		: {};
 	return {
 		next_step_id,
 		...answer,
+		...notice,
 		...(written !== null && intervening !== undefined && written > intervening
 			? { write_change_id: written }
 			: {}),
@@ -665,7 +721,12 @@ export const nextSteps = new Hono<NextSaveEnv>()
 				const what = c.get("stamp").job
 					? jobStepWording(request.what)
 					: request.what;
-				return createStep(tx, { ...request, what });
+				const step = await createStep(tx, { ...request, what });
+				const notice =
+					c.get("stamp").user && (request.owner || request.owner_party_id)
+						? await stepAssignmentNotice(tx, step, request.old_role?.kind)
+						: {};
+				return { ...step, ...notice };
 			},
 			201,
 		),
