@@ -1,4 +1,5 @@
 import { type Kysely, type RawBuilder, sql, type Transaction } from "kysely";
+import { jsonArrayFrom } from "kysely/helpers/postgres";
 import { Refusal } from "../answer.ts";
 import type { DB } from "../database.d.ts";
 import { countsAsOpenDeal, selectNextDeals } from "../deals/next-board.ts";
@@ -157,9 +158,12 @@ const oldActiveDeals = sql<ActiveDeal[]>`coalesce((
 		and d.phase not in ('closed', 'invoiced', 'dead')
 ), '[]'::jsonb)`;
 
-const openDealsByClient = (db: Transaction<NextDB>) =>
+const openDealsByClient = (
+	db: Transaction<NextDB>,
+	deals = selectNextDeals(db),
+) =>
 	db
-		.selectFrom(selectNextDeals(db).as("board"))
+		.selectFrom(deals.as("board"))
 		.where(countsAsOpenDeal)
 		.groupBy("client_id")
 		.select([
@@ -555,22 +559,29 @@ const nextClientRows = (
 const nextPartnerId = (db: Transaction<NextDB>, slug: string) =>
 	db.selectFrom("app_user").select("id").where("slug", "=", slug);
 
+const chicagoToday = sql`(now() at time zone 'America/Chicago')::date`;
+
 const currentAccountLocations = (db: Transaction<NextDB>) =>
 	db
 		.selectFrom("client_brand as b")
 		.innerJoin("national_account as na", "na.party_id", "b.brand_id")
 		.select(["b.location_id", "b.brand_id"])
 		.where(
-			sql<boolean>`daterange(b.started_on, b.ended_on) @> (now() at time zone 'America/Chicago')::date`,
+			sql<boolean>`daterange(b.started_on, b.ended_on) @> ${chicagoToday}`,
 		);
+
+type ClientFilters = Pick<
+	ClientQuery,
+	"scope" | "q" | "owner" | "status" | "type" | "pipeline" | "practice_type"
+>;
 
 function matchingNextClients(
 	db: Transaction<NextDB>,
-	query: ClientQuery,
+	query: ClientFilters & Pick<ClientQuery, "national_account">,
 	viewer: string,
+	clients = nextClients(db),
 ) {
 	const { q, owner, status, type, pipeline } = query;
-	let clients = nextClients(db);
 	if (query.scope === "mine")
 		clients = clients.where(
 			"client.owner_user_id",
@@ -675,6 +686,90 @@ async function readTiles(db: Transaction<NextDB>, clients: NextClients) {
 	};
 }
 
+const listedPracticeType = (db: Transaction<NextDB>, label: string) =>
+	db
+		.selectFrom("practice_type")
+		.select("slug")
+		.where(sql`lower(label)`, "=", label.toLowerCase());
+const unlistedPracticeType = () =>
+	new Refusal(400, "invalid_field_value", { fields: ["practice_type"] });
+
+export async function readNextAccountCounts(
+	db: Transaction<NextDB>,
+	viewer: string,
+	filters: ClientFilters,
+	viewerId: string | undefined,
+) {
+	if (filters.scope === "mine" && viewerId === undefined)
+		throw new BusinessRefusal({ error: "VIEWER_OWNER_UNKNOWN" });
+
+	const dealIds = db
+		.selectFrom("deal_party")
+		.select("deal_id")
+		.where("role", "=", "client")
+		.whereRef("party_id", "=", sql.ref("client.party_id"));
+	// Restrict deal IDs before the board's lateral phase lookups can visit unrelated deals.
+	const locationDeals = selectNextDeals(db)
+		.where(sql<boolean>`d.id = any(array(${dealIds}))`)
+		.whereRef("c.party_id", "=", sql.ref("client.party_id"));
+	const counts = matchingNextClients(
+		db,
+		filters,
+		viewer,
+		nextClients(db, openDealsByClient(db, locationDeals)),
+	)
+		.innerJoin(
+			currentAccountLocations(db).as("a"),
+			"a.location_id",
+			"client.party_id",
+		)
+		.select(["a.brand_id", ...mix])
+		.groupBy("a.brand_id");
+	const accounts = db
+		.selectFrom("national_account as na")
+		.innerJoin("party as p", "p.id", "na.party_id")
+		.leftJoin("national_account_owner as o", (join) =>
+			join
+				.onRef("o.account_id", "=", "na.party_id")
+				.on(
+					sql<boolean>`daterange(o.started_on, o.ended_on) @> ${chicagoToday}`,
+				),
+		)
+		.leftJoin("app_user as u", "u.id", "o.owner_id")
+		.leftJoin(counts.as("counts"), "counts.brand_id", "na.party_id")
+		.select((eb) => [
+			"na.party_id as account_client_id",
+			"p.name as account_name",
+			"u.slug as account_owner",
+			eb.fn.coalesce("counts.total", eb.lit(0)).as("total"),
+			eb.fn.coalesce("counts.open_deal", eb.lit(0)).as("open_deal"),
+			eb.fn.coalesce("counts.past_client", eb.lit(0)).as("past_client"),
+		])
+		.orderBy("p.name")
+		.orderBy("na.party_id");
+	const label = filters.practice_type;
+	const result = await db
+		.selectNoFrom((eb) => [
+			jsonArrayFrom(accounts).as("accounts"),
+			(label ? eb.exists(listedPracticeType(db, label)) : eb.lit(true)).as(
+				"practice_type_valid",
+			),
+		])
+		.executeTakeFirstOrThrow();
+	if (!result.practice_type_valid) return unlistedPracticeType();
+	return {
+		accounts: result.accounts.map(
+			({ total, open_deal, past_client, ...account }) => ({
+				...account,
+				counts: {
+					accounts: Number(total > 0),
+					...tile({ total, open_deal, past_client }),
+				},
+			}),
+		),
+	};
+}
+
 export async function readPracticeTypes(db: Transaction<NextDB>) {
 	const [practice_types, practice_stages] = await Promise.all([
 		db
@@ -698,15 +793,11 @@ export async function readNextClientList(
 	stamp: Stamp,
 ) {
 	if (query.practice_type) {
-		const listed = await db
-			.selectFrom("practice_type")
-			.select("slug")
-			.where(sql`lower(label)`, "=", query.practice_type.toLowerCase())
-			.executeTakeFirst();
-		if (!listed)
-			return new Refusal(400, "invalid_field_value", {
-				fields: ["practice_type"],
-			});
+		const listed = await listedPracticeType(
+			db,
+			query.practice_type,
+		).executeTakeFirst();
+		if (!listed) return unlistedPracticeType();
 	}
 	const viewerId =
 		(await nextPartnerId(db, viewer).executeTakeFirst())?.id ?? null;
