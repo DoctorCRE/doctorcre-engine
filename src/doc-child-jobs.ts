@@ -65,14 +65,33 @@ async function lockChildren(tx: Tx, owner: Owner) {
 	);
 }
 
+const expiredChildren = (owner: Owner) => sql<boolean>`
+	owner_user_id = ${owner} and state = 'working' and claim_until <= clock_timestamp()
+`;
+
 function expireChildren(tx: Tx, owner: Owner) {
 	return tx
 		.updateTable("doc_child_job")
-		.where("owner_user_id", "=", owner)
-		.where("state", "=", "working")
-		.where("claim_until", "<=", sql<string>`clock_timestamp()`)
-		.set({ state: "failed", claim_until: null, queue_slot: null })
+		.where(expiredChildren(owner))
+		.set({
+			state: "failed",
+			claim_until: null,
+			queue_slot: null,
+			working_slot: null,
+		})
 		.execute();
+}
+
+async function expireChildrenOnRead(tx: Tx) {
+	const expired = await tx
+		.selectFrom("doc_child_job")
+		.select("id")
+		.where(expiredChildren(ACTING_USER))
+		.limit(1)
+		.executeTakeFirst();
+	if (!expired) return;
+	await lockChildren(tx, ACTING_USER);
+	await expireChildren(tx, ACTING_USER);
 }
 
 const jobsFor = (tx: Tx, owner: Owner) =>
@@ -89,6 +108,7 @@ export async function listChildJobs(tx: Tx, conversation: string) {
 		rows: [storage],
 	} = await docChildStorage.execute(tx);
 	if (!storage?.installed) return [];
+	await expireChildrenOnRead(tx);
 	const rows = await jobsFor(tx, ACTING_USER)
 		.where("conversation_id", "=", conversation)
 		.where(eligibleLead)
@@ -107,6 +127,7 @@ async function ownedChild(tx: Tx, id: string) {
 }
 
 export async function readChildJob(tx: Tx, id: string) {
+	await expireChildrenOnRead(tx);
 	return view(await ownedChild(tx, id));
 }
 
@@ -238,6 +259,7 @@ export async function changeChildJob(tx: Tx, id: string, action: ChildChange) {
 					.set({
 						state: "cancelled",
 						queue_slot: null,
+						working_slot: null,
 						claim_id: null,
 						claim_until: null,
 					})
@@ -291,12 +313,14 @@ export async function claimChildJob(
 	await expireChildren(tx, owner);
 	const active = await tx
 		.selectFrom("doc_child_job")
-		.select("id")
+		.select("working_slot")
 		.where("owner_user_id", "=", owner)
 		.where("state", "=", "working")
-		.limit(2)
 		.execute();
-	if (active.length === 2) return null;
+	const working_slot = [1, 2].find(
+		(slot) => !active.some((job) => job.working_slot === slot),
+	);
+	if (working_slot === undefined) return null;
 
 	const queued = await jobsFor(tx, owner)
 		.where("state", "=", "queued")
@@ -333,6 +357,7 @@ export async function claimChildJob(
 		const { claim_until } = await update
 			.set({
 				state: "working",
+				working_slot,
 				claim_id,
 				claim_until: sql`clock_timestamp() + interval '60 seconds'`,
 			})
@@ -386,6 +411,7 @@ export async function finishChildJob(
 		.set({
 			state: authorized ? outcome.kind : "failed",
 			claim_until: null,
+			working_slot: null,
 			queue_slot:
 				authorized && outcome.kind === "needs_answer" ? job.queue_slot : null,
 			...(authorized &&

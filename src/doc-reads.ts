@@ -535,10 +535,12 @@ async function recordFacts(
 			};
 		}
 		case "lead": {
-			const lead = await readNextLeadDetail(db, id, {
-				correspondence: null,
-				stageHistory: null,
-			});
+			const lead = await readNextLeadDetail(
+				db,
+				id,
+				{ correspondence: null, stageHistory: null },
+				{ exact: true },
+			);
 			if (lead.error) throw new Error("Doc lead read failed");
 			if (!("detail" in lead) || lead.detail?.party_id !== id) return null;
 			return {

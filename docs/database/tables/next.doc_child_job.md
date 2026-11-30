@@ -21,6 +21,7 @@
 | result_text     | text                     |                   | true     |                                                                                                                                                                          |                                             |                                                                               |         |
 | retry_of        | uuid                     |                   | true     |                                                                                                                                                                          |                                             | [next.doc_child_job](next.doc_child_job.md)                                   |         |
 | state           | text                     | 'queued'::text    | false    |                                                                                                                                                                          |                                             |                                                                               |         |
+| working_slot    | smallint                 |                   | true     |                                                                                                                                                                          |                                             |                                                                               |         |
 
 ## Viewpoints
 
@@ -63,6 +64,8 @@
 | doc_child_job_retry_of_owner_user_id_conversation_id_paren_fkey | FOREIGN KEY | FOREIGN KEY (retry_of, owner_user_id, conversation_id, parent_turn_id, lead_id) REFERENCES doc_child_job(id, owner_user_id, conversation_id, parent_turn_id, lead_id)                 |
 | doc_child_job_state_check                                       | CHECK       | CHECK ((state = ANY (ARRAY['queued'::text, 'working'::text, 'needs_answer'::text, 'ready'::text, 'failed'::text, 'cancelled'::text])))                                                |
 | doc_child_job_state_not_null                                    | n           | NOT NULL state                                                                                                                                                                        |
+| doc_child_job_working_has_slot                                  | CHECK       | CHECK (((state = 'working'::text) = (working_slot IS NOT NULL)))                                                                                                                      |
+| doc_child_job_working_slot_check                                | CHECK       | CHECK ((working_slot = ANY (ARRAY[1, 2])))                                                                                                                                            |
 
 ## Indexes
 
@@ -77,6 +80,7 @@
 | doc_child_job_pkey                                              | CREATE UNIQUE INDEX doc_child_job_pkey ON next.doc_child_job USING btree (id)                                                                                                       |
 | doc_child_job_ready_lead                                        | CREATE INDEX doc_child_job_ready_lead ON next.doc_child_job USING btree (lead_id, owner_user_id, queue_position) WHERE (state = 'ready'::text)                                      |
 | doc_child_job_retry_of_key                                      | CREATE UNIQUE INDEX doc_child_job_retry_of_key ON next.doc_child_job USING btree (retry_of)                                                                                         |
+| doc_child_job_working_slot                                      | CREATE UNIQUE INDEX doc_child_job_working_slot ON next.doc_child_job USING btree (owner_user_id, working_slot) WHERE (state = 'working'::text)                                      |
 
 ---
 

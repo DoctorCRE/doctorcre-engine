@@ -2720,6 +2720,7 @@ const CHANGEABLE: Record<string, string[]> = {
 		"queue_slot",
 		"result_text",
 		"state",
+		"working_slot",
 	],
 	doc_email_draft: ["approval_id", "body", "recipients", "subject", "version"],
 	doc_conversation: ["owner_user_id"],

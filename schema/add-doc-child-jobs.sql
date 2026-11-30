@@ -23,6 +23,7 @@ create table if not exists doc_child_job (
 	result_href text generated always as (
 		case when state = 'ready' then '/api/engine/doc/child-jobs/' || id::text end
 	) stored,
+	working_slot smallint check (working_slot in (1, 2)),
 	unique (owner_user_id, idempotency_key),
 	unique (conversation_id, queue_position),
 	unique (owner_user_id, queue_slot),
@@ -35,6 +36,7 @@ create table if not exists doc_child_job (
 	check (state in ('queued', 'working', 'needs_answer', 'ready', 'failed', 'cancelled')),
 	check ((state in ('queued', 'working', 'needs_answer')) = (queue_slot is not null)),
 	check ((state = 'working') = (claim_until is not null)),
+	constraint doc_child_job_working_has_slot check ((state = 'working') = (working_slot is not null)),
 	check ((state in ('working', 'needs_answer', 'ready', 'failed')) = (claim_id is not null)),
 	check ((state = 'ready') = (result_text is not null)),
 	check (state <> 'needs_answer' or coalesce(jsonb_typeof(clarification -> 'question') = 'string'
@@ -42,6 +44,8 @@ create table if not exists doc_child_job (
 );
 create index if not exists doc_child_job_pending on doc_child_job (owner_user_id, created_at, conversation_id, queue_position)
 	where queue_slot is not null;
+create unique index if not exists doc_child_job_working_slot on doc_child_job (owner_user_id, working_slot)
+	where state = 'working';
 create index if not exists doc_child_job_ready_lead on doc_child_job (lead_id, owner_user_id, queue_position)
 	where state = 'ready';
 
@@ -58,7 +62,7 @@ create policy doc_child_job_ready_owner on doc_child_job for select to engine_re
 );
 revoke all on doc_child_job from public, engine_reader;
 grant select, insert on doc_child_job to engine;
-grant update (state, queue_slot, claim_id, claim_until, clarification, result_text) on doc_child_job to engine;
+grant update (state, queue_slot, claim_id, claim_until, clarification, result_text, working_slot) on doc_child_job to engine;
 grant select (id, lead_id, owner_user_id, queue_position, state, result_text, result_href) on doc_child_job to engine_reader;
 
 commit;
