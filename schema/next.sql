@@ -4731,6 +4731,7 @@ create policy doc_skill_session_owner on doc_skill_session to engine using (
 revoke all on doc_skill_session from public, engine_reader;
 grant select on doc_skill_session to engine;
 grant insert (conversation_id, owner_user_id, skill, deal_id, lead_id, vendor_id) on doc_skill_session to engine;
+grant update (completed_position, completed_at) on doc_skill_session to engine;
 
 create function vendor_outreach_session(wanted_vendor uuid)
 returns table (conversation_id uuid, state text, completed_at text)
@@ -8034,6 +8035,54 @@ create or replace trigger doc_email_file_copy before update of outcome, email_ac
 	for each row when (new.doc_email_draft_id is not null
 		and (old.outcome, old.email_activity_id) is distinct from (new.outcome, new.email_activity_id))
 	execute function file_doc_email_copy();
+
+create or replace function settle_doc_email_skill() returns trigger
+language plpgsql security definer set search_path = pg_catalog, next, pg_temp as $$
+declare
+	draft doc_email_draft;
+	finished_position integer;
+	finished_at timestamptz;
+begin
+	select * into strict draft from doc_email_draft where id = new.doc_email_draft_id;
+	select max(t.position) into finished_position
+	from doc_turn t
+	where (t.conversation_id, t.owner_user_id) = (draft.conversation_id, draft.owner_user_id)
+		and t.state = 'answered' and (
+			t.id = draft.id or (
+				t.context #>> '{email_revision,draft_id}' = draft.id::text
+				and t.answer #>> '{proposal,kind}' = 'new_email_revision'
+			)
+		);
+
+	if new.outcome = 'confirmed_sent' and doc_email_destination(draft) then
+		select max(copy.confirmed_at) into finished_at from (
+			select distinct on (r.draft_id) r.outcome, r.email_activity_id, r.confirmed_at
+			from reply_draft_release r where r.doc_email_draft_id = draft.id
+			order by r.draft_id, r.approved_revision desc
+		) copy
+		having count(*) = cardinality(draft.recipients)
+			and bool_and(copy.outcome = 'confirmed_sent' and copy.email_activity_id is not null);
+	end if;
+
+	update doc_skill_session s
+	set completed_position = case when finished_at is not null then finished_position end,
+		completed_at = finished_at
+	where (s.conversation_id, s.owner_user_id) = (draft.conversation_id, draft.owner_user_id)
+		and finished_position is not null
+		and (
+			(finished_at is not null and (s.completed_position is null or s.completed_position <= finished_position))
+			or (finished_at is null and s.completed_position = finished_position)
+		);
+	return null;
+end $$;
+
+revoke all on function settle_doc_email_skill() from public;
+
+create or replace trigger doc_email_skill_completion after update of outcome, email_activity_id on reply_draft_release
+	for each row when (new.doc_email_draft_id is not null
+		and (old.outcome = 'confirmed_sent' or new.outcome = 'confirmed_sent')
+		and (old.outcome, old.email_activity_id) is distinct from (new.outcome, new.email_activity_id))
+	execute function settle_doc_email_skill();
 
 -- An unfiled Sent observation may wait in its own mailbox for the dispatch binding.
 create index if not exists reply_draft_sent_capture_activity

@@ -2,7 +2,7 @@ begin;
 set local lock_timeout = '1s';
 set local search_path = next, pg_temp;
 
-create table doc_standing_job (
+create table if not exists doc_standing_job (
 	id uuid primary key default gen_random_uuid(),
 	owner_user_id uuid not null,
 	is_account_partner boolean not null generated always as (true) stored,
@@ -26,7 +26,7 @@ create table doc_standing_job (
 		references doc_conversation (id, owner_user_id)
 );
 
-create table doc_standing_occurrence (
+create table if not exists doc_standing_occurrence (
 	id uuid primary key default gen_random_uuid(),
 	run_order bigint generated always as identity,
 	job_id uuid not null,
@@ -54,15 +54,17 @@ create table doc_standing_occurrence (
 	foreign key (conversation_id, owner_user_id) references doc_conversation (id, owner_user_id),
 	foreign key (result_conversation_id, owner_user_id) references doc_conversation (id, owner_user_id)
 );
-create unique index doc_standing_occurrence_one_active on doc_standing_occurrence (job_id) where finished_at is null;
-create index doc_standing_occurrence_latest on doc_standing_occurrence (job_id, run_order desc);
+create unique index if not exists doc_standing_occurrence_one_active on doc_standing_occurrence (job_id) where finished_at is null;
+create index if not exists doc_standing_occurrence_latest on doc_standing_occurrence (job_id, run_order desc);
 
 alter table doc_standing_job enable row level security;
 alter table doc_standing_occurrence enable row level security;
+drop policy if exists doc_standing_job_owner on doc_standing_job;
 create policy doc_standing_job_owner on doc_standing_job to engine using (
 	owner_user_id = nullif(current_setting('engine.user_id', true), '')::uuid
 	and nullif(current_setting('engine.job', true), '') is null
 );
+drop policy if exists doc_standing_occurrence_owner on doc_standing_occurrence;
 create policy doc_standing_occurrence_owner on doc_standing_occurrence to engine using (
 	owner_user_id = nullif(current_setting('engine.user_id', true), '')::uuid
 	and nullif(current_setting('engine.job', true), '') is null

@@ -141,7 +141,7 @@ From a **Catch me up** stop on Deal Overview, **Ask about this** opens the compo
 - [ ] From then on the button shows the job's state, such as "Building client website · Started 2:14 PM", "Doc has a question · Answer", then "Update client website · Built Nov 9". Clicking it reopens the same chat.
 - [ ] A private website preview opens inside its Doc chat. Where publication is enabled, **Publish** confirms the exact deal, site and preview. Only a verified publication updates the deal's portal link. A failed update leaves the prior site available.
 - [ ] Open the exact comparison workbook before confirming its filing on the deal. When filing succeeds, Doc opens that document. If filing fails, the confirmation stays available.
-- [ ] Requirement email files in Deal Activity and outreach email files in Lead Activity after the approved copies are confirmed as sent.
+- [ ] Confirmed requirement email appears in Deal Activity, lead outreach in Lead Activity, and vendor outreach in the vendor's Conversations. The skill button shows dated Done once every approved recipient's copy is confirmed.
 
 | Button                                                   | Where                               | Doc first checks                                                    | Doc asks for                                                                       | Result                                                  |
 | -------------------------------------------------------- | ----------------------------------- | ------------------------------------------------------------------- | ---------------------------------------------------------------------------------- | ------------------------------------------------------- |

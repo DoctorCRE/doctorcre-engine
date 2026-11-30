@@ -82,6 +82,8 @@ Engine Foreman owns the signed-in approval, an intent for the exact new message 
 
 The Engine admits one owner Update and one push event in the same transaction as Doc settles the question or result. The delivery runner checks opt-in and quiet hours, including when the chat is open, and passes eligible events to an injected sink. [Doc skill updates](../new-database.md#doc-skill-updates)
 
+The runner leaves events pending until the CARR push admission service is bound as `DOC_SKILL_PUSH`.
+
 ### Files
 
 - Engine `src/doc-queue.ts`, `src/doc-child-jobs.ts`, `src/doc-skill-push.ts`, `src/updates.ts`, and `src/home-inbox-reviews-updates.ts`.

@@ -15,6 +15,7 @@ import {
 	undoDocPlanLine,
 } from "./doc-record-save.ts";
 import {
+	completeDocArtifact,
 	type DocSkillBindings,
 	fileDocSkillSheet,
 	publishDocSkillWebsite,
@@ -181,8 +182,11 @@ export async function confirmDocSave(
 				return { result };
 			};
 			const skill = skillEdits.safeParse(edits).data;
-			if (skill?.kind === "loi_comparison")
-				return confirm(await fileDocSkillSheet(tx, c.env, turn_id, skill));
+			if (skill?.kind === "loi_comparison") {
+				const result = await fileDocSkillSheet(tx, c.env, turn_id, skill);
+				await completeDocArtifact(tx, turn_id);
+				return confirm(result);
+			}
 			const plan = docSavePlanAnswer.safeParse(turn.answer).data?.proposal;
 			if (plan) {
 				await markConfirmed();

@@ -1004,7 +1004,18 @@ test("a Doc sheet confirmation files the exact private bytes once and opens the 
 	const opened = await request(actor, result.href, {}, bindings);
 	assert.equal(opened.status, 200);
 	assert.deepEqual(Buffer.from(await opened.arrayBuffer()), bytes);
-	assert.equal((await status()).state, "done");
+	const completed = await status();
+	assert.equal(completed.state, "done");
+	const session = await db.query(
+		"select completed_position, completed_at from doc_skill_session where deal_id = $1",
+		[deal],
+	);
+	assert.deepEqual(session.rows, [
+		{
+			completed_position: 1,
+			completed_at: new Date(String(completed.completed_at)),
+		},
+	]);
 });
 
 for (const [problem, damage] of [

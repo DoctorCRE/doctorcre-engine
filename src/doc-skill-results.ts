@@ -53,6 +53,17 @@ export const recordSkill = z.discriminatedUnion("kind", [
 ]);
 export type RecordSkill = z.infer<typeof recordSkill>;
 
+export async function completeDocArtifact(tx: Transaction<DB>, turnId: string) {
+	await sql`
+		update doc_skill_session s
+		set completed_position = t.position, completed_at = clock_timestamp()
+		from doc_turn t
+		where t.id = ${turnId} and t.owner_user_id = ${ACTING_USER}
+			and (s.conversation_id, s.owner_user_id) = (t.conversation_id, t.owner_user_id)
+			and (s.completed_position is null or s.completed_position < t.position)
+	`.execute(tx);
+}
+
 const sheetMetadata = {
 	name: storedText,
 	document_kind: storedText,
@@ -491,6 +502,7 @@ export async function publishDocSkillWebsite(
 			.where("id", "=", turn)
 			.where("owner_user_id", "=", ACTING_USER)
 			.execute();
+		await completeDocArtifact(tx, turn);
 		return {
 			result: {
 				kind: edits.kind,

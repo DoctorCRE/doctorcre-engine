@@ -2726,6 +2726,7 @@ const CHANGEABLE: Record<string, string[]> = {
 	],
 	doc_email_draft: ["approval_id", "body", "recipients", "subject", "version"],
 	doc_conversation: ["owner_user_id"],
+	doc_skill_session: ["completed_at", "completed_position"],
 	follow_up_dispatch: ["paused", "retry_at"],
 	doc_judgment_job: [
 		"claim_id",

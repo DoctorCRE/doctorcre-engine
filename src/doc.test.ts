@@ -7695,6 +7695,98 @@ for (const captureFirst of [true, false]) {
 	});
 }
 
+test("vendor outreach is dated done only while exact Sent evidence is confirmed", async () => {
+	const send = client();
+	const address = "outreach@example.test";
+	const { vendor } = await exampleOutreachVendor(address);
+	const { conversation_id, read, path } = await newDocEmail(send, {
+		kind: "vendor",
+		id: vendor,
+		skill: "vendor_outreach",
+	});
+	const session = () =>
+		send(`/skill-sessions/vendor/${vendor}/vendor_outreach`, 200);
+	const vendorStatus = () =>
+		nextTransaction(connectionString, "read", async (tx) => {
+			await sql`set local role engine_reader`.execute(tx);
+			await sql`select set_config('engine.user_id', ${owner}, true)`.execute(
+				tx,
+			);
+			const { rows } =
+				await sql`select * from next.vendor_outreach_session(${vendor})`.execute(
+					tx,
+				);
+			return rows;
+		});
+	const draft = await read();
+	const approved = docEmailCard.parse(
+		await send(`${path}/approval`, 200, {
+			idempotency_key: randomUUID(),
+			version: draft.version,
+			subject: draft.subject,
+			body: draft.body,
+			recipients: [address],
+		}),
+	);
+	const copy = approved.copies[0];
+	assert.ok(copy);
+	const base = `/reply-drafts/${copy.draft_id}`;
+	const { version } = copy;
+	const lease = await docEmailJob(`${base}/claim`, 200, { version });
+	const attempt_id = randomUUID();
+	const binding_id = randomUUID();
+	await docEmailJob(`${base}/dispatch`, 200, {
+		version,
+		attempt_id,
+		claim_token: lease.claim_token,
+		manifest_sha256: lease.manifest_sha256,
+	});
+	await docEmailJob(`${base}/binding`, 200, {
+		version,
+		attempt_id,
+		binding_id,
+	});
+	assert.partialDeepStrictEqual(await session(), {
+		state: "needs_input",
+		completed_at: null,
+	});
+	const capture = () =>
+		docEmailJob("/activities", 201, {
+			kind: "email",
+			happened_at: "2026-01-01T12:00:00Z",
+			about: [],
+			email: {
+				message_id: `<${randomUUID()}@example.test>`,
+				sender: "sender@example.test",
+				subject: draft.subject,
+				body: draft.body,
+				recipients: [{ address, kind: "to" }],
+				sent_capture: {
+					sent_item_id: randomUUID(),
+					binding_id,
+					sent_at: "2026-01-01T12:00:00Z",
+				},
+			},
+		});
+	await capture();
+	const done = await session();
+	assert.equal(done.state, "done");
+	assert.ok(
+		done.completed_at && Number.isFinite(Date.parse(done.completed_at)),
+	);
+	assert.deepEqual(await vendorStatus(), [
+		{ state: "done", completed_at: done.completed_at, conversation_id },
+	]);
+	await capture();
+	assert.partialDeepStrictEqual(await session(), {
+		state: "needs_input",
+		completed_at: null,
+	});
+	assert.deepEqual(await vendorStatus(), [
+		{ state: "needs_input", completed_at: null, conversation_id },
+	]);
+});
+
 test("the Doc email fence refuses a changed destination or a new contact hold", async () => {
 	const send = client();
 	for (const reason of ["destination_unavailable", "recipient_blocked"]) {
@@ -7744,6 +7836,13 @@ test("the Doc email fence refuses a changed destination or a new contact hold", 
 				reason === "recipient_blocked" ? "Example new hold" : reason,
 			refusal_reason: reason,
 		});
+		assert.partialDeepStrictEqual(
+			await send(`/skill-sessions/vendor/${vendor}/vendor_outreach`, 200),
+			{
+				state: reason === "recipient_blocked" ? "needs_input" : "idle",
+				completed_at: null,
+			},
+		);
 	}
 });
 

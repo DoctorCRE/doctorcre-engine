@@ -2,7 +2,7 @@ begin;
 set local lock_timeout = '1s';
 set local search_path = next, pg_temp;
 
-create table doc_turn_attachment (
+create table if not exists doc_turn_attachment (
 	id uuid primary key default gen_random_uuid(),
 	turn_id uuid not null,
 	owner_user_id uuid not null,
@@ -12,13 +12,15 @@ create table doc_turn_attachment (
 	constraint doc_turn_attachment_turn foreign key (turn_id, owner_user_id)
 		references doc_turn (id, owner_user_id) on delete cascade
 );
-create index doc_turn_attachment_turn_id on doc_turn_attachment (turn_id);
+create index if not exists doc_turn_attachment_turn_id on doc_turn_attachment (turn_id);
 
 alter table doc_turn_attachment enable row level security;
+drop policy if exists doc_turn_attachment_bind on doc_turn_attachment;
 create policy doc_turn_attachment_bind on doc_turn_attachment for insert to engine with check (
 	owner_user_id = nullif(current_setting('engine.user_id', true), '')::uuid
 	and nullif(current_setting('engine.job', true), '') is null
 );
+drop policy if exists doc_turn_attachment_read on doc_turn_attachment;
 create policy doc_turn_attachment_read on doc_turn_attachment for select to engine using (
 	owner_user_id = nullif(current_setting('engine.user_id', true), '')::uuid
 	and nullif(current_setting('engine.job', true), '') is null
