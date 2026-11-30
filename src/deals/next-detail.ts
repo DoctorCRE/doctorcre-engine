@@ -238,6 +238,15 @@ export function nextDealDetailQuery(
 				) edit
 				where c.table_name = 'deal' and c.record = jsonb_build_object('id', d.id) and c.action = 'update'
 				union all
+				select c.id::text, c.changed_at, u.slug, 'complete-action', 'status',
+					to_jsonb('open'::text), jsonb_build_object('status', 'done', 'next_step_id', s.id,
+						'completion_outcome', c.new_value -> 'completion_outcome'), null::text
+				from next_step s join change c
+					on c.table_name = 'next_step' and c.record = jsonb_build_object('id', s.id)
+				join app_user u on u.id = c.changed_by_user_id
+				where s.deal_id = d.id and s.item_title is null and c.action = 'update'
+					and c.old_value @> '{"resolution":null}' and c.new_value @> '{"resolution":"done"}'
+				union all
 				select c.id::text, c.changed_at, coalesce(u.slug, c.changed_by_job), 'cancel-tour',
 					'cancelled_at', c.old_value -> 'cancelled_at', c.new_value -> 'cancelled_at', null::text
 				from change created join change c on c.table_name = 'tour_plan' and c.record = created.record

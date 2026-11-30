@@ -65,7 +65,8 @@ async function recentAutomaticResolutions(tx: Transaction<DB>) {
 							.where("open_step.item_title", "is", null)
 							.where("open_step.property_id", "is", null)
 							.where(
-								sql<boolean>`open_step.repeat_predecessor_id is distinct from s.id`,
+								sql<boolean>`open_step.repeat_predecessor_id is distinct from s.id
+									and (open_step.call_activity_id is not null) = (s.call_activity_id is not null)`,
 							),
 					),
 				),

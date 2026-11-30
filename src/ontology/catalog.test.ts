@@ -11,6 +11,10 @@ before(async () => {
 	await db.query(`
 		drop table next.email_template_part, next.email_template_variant, next.email_template_trigger,
 			next.email_template;
+		drop table next.claude_proposal;
+		drop function next.guard_claude_proposal(), next.lock_claude_proposal_grant(text, text, text),
+			next.lock_claude_decision_grant(uuid, uuid, text, text);
+		alter table next.next_step drop column completion_outcome;
 		drop trigger settle_doc_standing_turn on next.doc_turn;
 		drop trigger bind_doc_turn_attachments on next.doc_turn;
 		drop function next.settle_doc_standing_turn(), next.bind_doc_turn_attachments();
@@ -93,6 +97,7 @@ before(async () => {
 			for each row when (new.owner_party_id is null) execute function next.next_step_default_owner();
 		alter table next.next_step drop column repeat_cadence, drop column repeat_anchor_on, drop column repeat_predecessor_id;
 		drop function next.set_next_step_repeat_anchor(), next.complete_next_step(uuid, timestamptz, text),
+			next.complete_next_step(uuid, timestamptz, text, text),
 			next.next_step_repeat_due(date, date, text);
 		drop table next.follow_up_dispatch;
 		drop policy doc_judgment_follow_up_queue on next.doc_judgment_job;
@@ -112,7 +117,9 @@ before(async () => {
 				check (kind in ('email_summary', 'email_filing', 'email_split', 'introduction'));
 		drop table next.partner_ask;
 		drop table next.updates_filing_check;
-		drop index next.next_step_id_party_id;
+		drop index next.next_step_id_party_id, next.next_step_one_open_per_owner;
+		create unique index next_step_one_open_per_owner on next.next_step (deal_id, party_id, owner_party_id)
+			nulls not distinct where status = 'open' and item_title is null and owner_party_id is not null and property_id is null;
 		drop trigger email_reply_review_lock on next.email;
 		drop table next.reply_draft_sent_capture, next.reply_draft_release, next.reply_draft_review_basis;
 		drop function next.email_reply_review_lock(), next.keep_reply_draft_release_facts(),

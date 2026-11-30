@@ -39,6 +39,9 @@ before(async () => {
 		drop trigger zz_keep_call_recorder on activity;
 		drop function keep_call_recorder();
 		alter table activity drop column call_owner_user_id;
+		alter table next_step drop column completion_outcome;
+		drop function complete_next_step(uuid, timestamptz, text, text),
+			lock_claude_decision_grant(uuid, uuid, text, text);
 		${OLD_CALL_VISIBLE_TO}
 	`);
 	for (const file of [
@@ -94,9 +97,10 @@ async function catalog(db: pg.Client) {
 			select c.relname, t.tgname, t.tgenabled from pg_trigger t join pg_class c on c.oid = t.tgrelid
 			where c.relnamespace = 'next'::regnamespace and not t.tgisinternal order by 1, 2`),
 		activity: await columns(db, "next.activity"),
+		nextStep: await columns(db, "next.next_step"),
 		constraints: await read(`
 			select conname, pg_get_constraintdef(oid) as definition from pg_constraint
-			where conrelid = 'next.activity'::regclass order by 1`),
+			where conrelid in ('next.activity'::regclass, 'next.next_step'::regclass) order by 1`),
 		views: await read(`
 			select relname, pg_get_viewdef(oid) as definition, relacl::text as acl from pg_class
 			where relnamespace = 'next_partner'::regnamespace order by 1`),
@@ -106,7 +110,7 @@ async function catalog(db: pg.Client) {
 	};
 }
 
-test("removing call privacy and adding the phase source matches a fresh build", async () => {
+test("replaying call privacy, phase history and step upgrades matches a fresh build", async () => {
 	const { db } = migrated;
 	assert.deepEqual(
 		(
@@ -169,6 +173,12 @@ test("removing call privacy and adding the phase source matches a fresh build", 
 	await applyPhaseSource();
 	await db.query(await readSchema("add-next-step-repeat.sql"));
 	await db.query(await readSchema("add-step-item-progress.sql"));
+	await db.query(await readSchema("add-deal-next-step-kinds.sql"));
+	const completionMigration = await readSchema(
+		"add-deal-step-completion-outcome.sql",
+	);
+	await db.query(completionMigration);
+	await db.query(completionMigration);
 	assert.deepEqual(await columns(db, phaseView), [
 		...previousColumns,
 		{ name: "source_event_id", type: "uuid" },

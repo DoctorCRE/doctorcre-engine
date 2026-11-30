@@ -214,7 +214,7 @@ async function resolveOldRole(
 	return match.party_id;
 }
 
-async function lockSubject(
+export async function lockSubject(
 	tx: Transaction<DB>,
 	{ kind, id }: CurrentSubject,
 	exclusive = false,
@@ -235,6 +235,7 @@ export async function cancelCurrentStep(
 	subject: CurrentSubject,
 	owner: string | null,
 	seen?: Fitted<typeof SEEN_CURRENT_STEP> | null,
+	callFollowUp = false,
 ) {
 	const prospect = subject.kind === "party" && seen !== undefined;
 	await lockSubject(tx, subject, prospect);
@@ -262,6 +263,7 @@ export async function cancelCurrentStep(
 			eb(subjectColumn, "=", subject.id),
 			eb("status", "=", "open"),
 			eb("item_title", "is", null),
+			eb("call_activity_id", callFollowUp ? "is not" : "is", null),
 			eb("owner_party_id", "=", ownerId),
 		]);
 	let cancel = tx
@@ -337,7 +339,13 @@ export async function createStep(
 			throw new SaveRefusal(
 				new Refusal(400, "invalid_field_value", { fields: ["replaces"] }),
 			);
-		await cancelCurrentStep(tx, subject, owner_party_id, seen_current_step);
+		await cancelCurrentStep(
+			tx,
+			subject,
+			owner_party_id,
+			seen_current_step,
+			Boolean(call),
+		);
 	}
 	const insert = sql<{ id: string }>`
 		insert into next_step (created_at, deal_id, party_id, property_id, what, owner_party_id, due_on, hold_until,
@@ -349,7 +357,7 @@ export async function createStep(
 		returning id`;
 	const { rows } = await saveOpenStep(
 		tx,
-		{ deal_id, party_id, owner_party_id },
+		{ deal_id, party_id, owner_party_id, call_activity_id: call?.activity_id },
 		() => insert.execute(tx),
 	).catch((error: unknown) => {
 		const named = RECORDS.map((name) => `next_step_${name}_fkey`);
@@ -421,6 +429,7 @@ async function lockStep(tx: Transaction<DB>, id: string) {
 			"party_id",
 			"owner_party_id",
 			"item_title",
+			"call_activity_id",
 			"repeat_cadence",
 			"repeat_predecessor_id",
 			sql<StepItem[]>`step_items`.as("step_items"),
@@ -476,7 +485,7 @@ async function changeStep(
 		);
 	if (step_items && !stamp.user)
 		throw new SaveRefusal(new Refusal(403, "user_decides"));
-	const step = await lockStep(tx, next_step_id);
+	const step = await lockStepForLifecycle(tx, next_step_id);
 	if ((require_open || step_items) && step.status !== "open")
 		throw new SaveRefusal(
 			new Refusal(409, "step_ended", { status: step.status }),
@@ -578,7 +587,7 @@ async function setItemProgress(
 	stamp: Stamp,
 ) {
 	if (!stamp.user) throw new SaveRefusal(new Refusal(403, "user_decides"));
-	const step = await lockStep(tx, next_step_id);
+	const step = await lockStepForLifecycle(tx, next_step_id);
 	await checkStepVersion(tx, next_step_id, base_version, false);
 	if (step.status !== "open")
 		throw new SaveRefusal(
@@ -626,6 +635,8 @@ async function takeStep(
 		: [];
 	const actor = partners.find((partner) => partner.slug === stamp.user);
 	if (!actor) throw new SaveRefusal(new Refusal(403, "AUTHORIZATION_REFUSED"));
+	await sql`select from deal d join next_step s on s.deal_id = d.id
+		where s.id = ${next_step_id}::uuid for no key update of d`.execute(tx);
 	const step = await tx
 		.selectFrom("next_step as s")
 		.select(["s.status", "s.deal_id", "s.party_id", "s.owner_party_id"])
@@ -694,10 +705,84 @@ async function completeStep(
 	id: string,
 	doneAt: Expression<string>,
 	reason: string | null = null,
+	outcome: string | null = null,
 ) {
-	await sql`select complete_next_step(${id}::uuid, ${doneAt}::timestamptz, ${reason}::text)`.execute(
+	await sql`select complete_next_step(${id}::uuid, ${doneAt}::timestamptz, ${reason}::text, ${outcome}::text)`.execute(
 		tx,
 	);
+}
+
+type ReviewedSteps = readonly [
+	ordinary: Fitted<typeof SEEN_CURRENT_STEP> | null,
+	callFollowUp: Fitted<typeof SEEN_CURRENT_STEP> | null,
+];
+
+async function lockReviewedDealSteps(
+	tx: Transaction<DB>,
+	dealId: string,
+	proofs: ReviewedSteps,
+) {
+	await lockSubject(tx, { kind: "deal", id: dealId });
+	const current = await tx
+		.selectFrom("next_step")
+		.select(["id", "call_activity_id"])
+		.where("deal_id", "=", dealId)
+		.where("owner_party_id", "=", ACTING_USER)
+		.where("status", "=", "open")
+		.where("item_title", "is", null)
+		.orderBy("id")
+		.forUpdate()
+		.execute();
+	const [ordinary, followUp] = proofs;
+	for (const [call, proof] of [
+		[false, ordinary],
+		[true, followUp],
+	] as const) {
+		const step = current.find(
+			({ call_activity_id }) => Boolean(call_activity_id) === call,
+		);
+		if (step?.id !== proof?.next_step_id)
+			throw new SaveRefusal(new Refusal(409, "version_conflict"));
+		if (proof)
+			await checkStepVersion(tx, proof.next_step_id, proof.change_id, false);
+	}
+}
+
+export async function replaceReviewedDealStep(
+	tx: Transaction<DB>,
+	dealId: string,
+	proofs: ReviewedSteps,
+	{ what, due_on }: { what: string; due_on: string | null },
+) {
+	await lockReviewedDealSteps(tx, dealId, proofs);
+	if (proofs[1])
+		await cancelCurrentStep(
+			tx,
+			{ kind: "deal", id: dealId },
+			null,
+			undefined,
+			true,
+		);
+	return createStep(tx, { deal_id: dealId, what, due_on, replaces: "current" });
+}
+
+export async function completeReviewedDealActions(
+	tx: Transaction<DB>,
+	dealId: string,
+	proofs: ReviewedSteps,
+	outcome: string | undefined,
+) {
+	await lockReviewedDealSteps(tx, dealId, proofs);
+	const completed = [];
+	for (const proof of proofs) {
+		if (!proof) continue;
+		const { next_step_id } = proof;
+		await completeStep(tx, next_step_id, sql`clock_timestamp()`, null, outcome);
+		const change_id = await latestChange(tx, "next_step", next_step_id);
+		if (change_id === null) throw new Error("Step completion was not recorded");
+		completed.push({ next_step_id, change_id });
+	}
+	return completed;
 }
 
 async function endStep(
@@ -764,6 +849,7 @@ async function completeCurrentStep(
 		.where("owner_party_id", "=", ACTING_USER)
 		.where("status", "=", "open")
 		.where("item_title", "is", null)
+		.where("call_activity_id", "is", null)
 		.forUpdate()
 		.executeTakeFirst();
 	const seen = request.seen_current_step;
@@ -968,6 +1054,7 @@ async function reopenLockedStep(
 			.set({
 				resolution: null,
 				resolution_reason: null,
+				completion_outcome: null,
 				done_at: null,
 				resolved_at: null,
 			})

@@ -516,7 +516,7 @@ for (const { kind, activity, deal, edits, owner, otherOwner } of [
 		otherOwner: BLAIR,
 	},
 ]) {
-	test(`accepting a ${kind} suggestion replaces the ${edits ? "edited owner's" : "accepting partner's"} open step`, async () => {
+	test(`accepting a ${kind} suggestion ${kind === "call" ? "keeps" : "replaces"} the ${edits ? "edited owner's" : "accepting partner's"} ordinary step`, async () => {
 		const [oldStatus, old] = await post("next-steps", {
 			deal_id: deal,
 			what: "Call the example office",
@@ -560,9 +560,9 @@ for (const { kind, activity, deal, edits, owner, otherOwner } of [
 		assert.equal(state.size, 3);
 		assert.deepEqual(state.get(old.next_step_id), {
 			owner_party_id: owner,
-			status: "cancelled",
+			status: kind === "call" ? "open" : "cancelled",
 			done_at: null,
-			resolution_reason: "Replaced by a new next step",
+			resolution_reason: kind === "call" ? null : "Replaced by a new next step",
 		});
 		assert.equal(state.get(other.next_step_id)?.status, "open");
 		assert.equal(state.get(proposal.proposal_id)?.owner_party_id, owner);

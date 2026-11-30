@@ -82,13 +82,17 @@ import { jobStamp, type NextSaveEnv, userStamp } from "./next-door.ts";
 import { nextStep } from "./next-step.ts";
 import { automaticStepUndo, nextSteps } from "./next-steps.ts";
 import { ontologyReads } from "./ontology/routes.ts";
+import {
+	claudeApp,
+	claudeResource,
+	type OwnClaudeEnv,
+} from "./own-claude/routes.ts";
 import { introductions } from "./parties/introductions.ts";
 import { partyLinks } from "./parties/links.ts";
 import { partyRoles } from "./parties/roles.ts";
 import { parties } from "./parties/routes.ts";
 import { partnerGoogle } from "./partner-google.ts";
 import {
-	type PartnerSessionEnv,
 	partnerRevokeOtherSessions,
 	partnerRevokeSession,
 	partnerSessionStatus,
@@ -118,7 +122,7 @@ import { vendorSummary } from "./vendors/summary.ts";
 import { changes } from "./who-did-what.ts";
 
 export type WorkerEnv = NextSaveEnv &
-	PartnerSessionEnv &
+	OwnClaudeEnv &
 	CompareEnv &
 	DealWatchEnv &
 	SignInFixtureEnv &
@@ -149,6 +153,8 @@ function workerRouter() {
 
 const app = workerRouter();
 export const partnerApp = workerRouter();
+app.route("/", claudeResource);
+partnerApp.route("/", claudeApp);
 
 app.get("/health", (c) => {
 	const { id, tag } = c.env.CF_VERSION_METADATA;
