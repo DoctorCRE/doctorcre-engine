@@ -242,7 +242,7 @@ Plan answers "when, and are we on pace". It draws the deal's checklist and steps
 - [ ] **Typical lengths** in the Plan toolbar opens the table of typical days per to-do. A partner edits any number there and it saves; no confirmation step. Once a to-do has five finished examples, the measured number shows beside it with **Use measured**, and nothing changes without that click.
 - [ ] Expected dates never show on Home or Calendar.
 
-The proposed [Plan timing coverage](../visuals/flows.md#v-012--compute-and-draw-the-existing-waterfall) adds a reason when an active deal cannot forecast. It uses the Plan's recorded facts and existing chart and date-list layouts.
+Plan explains why an active deal has no expected dates or why they end at a particular to-do. A missing deal kind and a kind without typical lengths each have their own notice. If one to-do has no length, Plan names it and keeps the earlier forecast. Recorded dates stay visible and saved targets stay on the deal. Stale deals show the time spent in the current phase. Closed and lost deals show their record without a timing notice. Plan and Deals Timeline use the same expected signing day. [Plan timing coverage](../visuals/flows.md#v-012--compute-and-draw-the-existing-waterfall)
 
 ### Activity
 

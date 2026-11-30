@@ -62,6 +62,7 @@ const checklist = (finished: Record<string, string> = {}) => {
 
 // A lease in Negotiation since Jun 1 that sent its LOIs on Jun 5.
 const facts = (changes: Partial<Facts> = {}): Facts => ({
+	kind: "lease",
 	phase: "negotiation",
 	outcome: null,
 	checklist: checklist({
@@ -80,12 +81,12 @@ const facts = (changes: Partial<Facts> = {}): Facts => ({
 	...changes,
 });
 type Plan = ReturnType<typeof planOf>;
-const row = (plan: Plan, id: string) =>
+const row = (plan: Pick<Plan, "rows">, id: string) =>
 	plan.rows.find(
 		(r): r is Extract<Plan["rows"][number], { kind: "todo" }> =>
 			r.kind === "todo" && r.id === id,
 	);
-const expectedTo = (plan: Plan, id: string) => {
+const expectedTo = (plan: Pick<Plan, "rows">, id: string) => {
 	const item = row(plan, id);
 	return item?.state === "current" || item?.state === "expected"
 		? item.expected_to_on
@@ -1135,4 +1136,417 @@ test("approved workflow and stable progress drive Overview, Plan, Timeline and s
 		{ DEALS_READ_SCHEMA: "next" },
 	);
 	assert.equal(failed.status, 500);
+});
+
+test("signed-in Plan and Deals Timeline share the forecast without saving dates", async (t) => {
+	const { db, setup, cleanup, request, save } = doorTest();
+	await setup();
+	t.after(cleanup);
+
+	const joe = randomUUID();
+	const client = randomUUID();
+	const property = randomUUID();
+	const oldLease = randomUUID();
+	await db.query(`
+		set engine.job = 'old_system';
+		insert into role values ('client', 'Client');
+		insert into how_found values ('referral', 'Referral');
+		insert into phase (slug, label)
+			select phase, phase from unnest(array['pending', 'research', 'site_selection',
+				'negotiation', 'legal', 'due_diligence', 'closing', 'closed', 'dead']) phase;
+		insert into deal_kind values ('lease', 'Lease'), ('purchase', 'Purchase'),
+			('land', 'Land'), ('other', 'Other');
+		insert into deal_reason values ('start_up', 'Startup'), ('renewal', 'Renewal');
+		select seed_knowledge_workflows();
+		insert into party (id, kind, name, how_found) values
+			('${joe}', 'person', 'Example Joe', null), ('${client}', 'company', 'Example Practice', 'referral');
+		insert into app_user (id, slug) values ('${joe}', 'joe');
+		insert into party_role (party_id, role) values ('${client}', 'client');
+		insert into property (id, address) values ('${property}', 'Example Suite');
+		insert into lease (id, party_id, property_id) values ('${oldLease}', '${client}', '${property}');
+		set engine.job = '';
+		set engine.user_id = '${joe}';
+		select decide_knowledge_revision(id, 1, 'draft', 'proposed', null, null) from workflow;
+		select decide_knowledge_revision(id, 1, 'proposed', 'approved', '2000-01-01', '2000-01-01') from workflow;
+	`);
+	await db.query(await readSchema("enforce-workflow-proposal-key.sql"));
+	await db.query(await readSchema("seed-typical-lengths.sql"));
+	const {
+		rows: [clock],
+	} = await db.query<{ today: string }>(
+		"select knowledge_business_day()::text as today",
+	);
+	assert.ok(clock);
+	const day = (offset: number) =>
+		new Date(Date.parse(clock.today) + offset * 86_400_000)
+			.toISOString()
+			.slice(0, 10);
+	const target = day(198); // June 15 in the rehearsal fixture with November 29 as today.
+
+	const addDeal = async (
+		name: string,
+		options: {
+			phase?: string;
+			kind?: string | null;
+			renewal?: boolean;
+			stale?: boolean;
+		} = {},
+	) => {
+		const {
+			phase = "negotiation",
+			kind = "lease",
+			renewal = false,
+			stale = false,
+		} = options;
+		const deal = randomUUID();
+		await db.query(
+			"insert into deal (id, name, kind, reason, owner_user_id, renews_lease_id) values ($1, $2, 'lease', $3, $4, $5)",
+			[
+				deal,
+				name,
+				renewal ? "renewal" : "start_up",
+				joe,
+				renewal ? oldLease : null,
+			],
+		);
+		await db.query(
+			"insert into deal_party (deal_id, party_id, role) values ($1, $2, 'client')",
+			[deal, client],
+		);
+		await db.query(
+			`
+			insert into deal_phase_change (deal_id, phase, happened_at, reason)
+			values ($1, $2, $3::date + time '18:00', case when $2 = 'dead' then 'Example ended' end)
+		`,
+			[deal, phase, day(stale ? -51 : phase === "pending" ? 0 : -17)],
+		);
+		await db.query(
+			`
+			insert into deal_todo_progress (deal_id, todo_key, completed_at)
+			select $1, key, day::date + time '18:00'
+			from unnest($2::text[], $3::text[]) as facts(key, day)
+		`,
+			[
+				deal,
+				["representation", "requirements", "market_survey", "loi_submission"],
+				(stale ? [-49, -47, -45, -43] : [-15, -11, -9, -9]).map(day),
+			],
+		);
+		const {
+			rows: [milestone],
+		} = await db.query<{ id: string; on: string }>(
+			`
+			insert into critical_date (deal_id, kind, due_on, source)
+			values ($1, 'loi_expiry', $2, 'Example date')
+			returning id, due_on::text as "on"
+		`,
+			[deal, day(stale ? -33 : 1)],
+		);
+		assert.ok(milestone);
+		await db.query("update critical_date set status = 'open' where id = $1", [
+			milestone.id,
+		]);
+		if (!renewal)
+			await db.query("select write_deal_plan_date($1, 'move_in', $2)", [
+				deal,
+				target,
+			]);
+		if (kind !== "lease")
+			await db.query("update deal set kind = $2 where id = $1", [deal, kind]);
+		return {
+			deal,
+			milestone: { ...milestone, id: `critical-date:${milestone.id}` },
+		};
+	};
+
+	const get = async <T>(path: string): Promise<T> => {
+		const response = await request(
+			{ user: "joe" },
+			path,
+			{ method: "GET" },
+			{ DEALS_READ_SCHEMA: "next" },
+		);
+		assert.equal(response.status, 200);
+		return response.json();
+	};
+	const savedState = async (deal: string) =>
+		(
+			await db.query<{
+				changes: string;
+				revision: number | null;
+				target: string | null;
+			}>(
+				`
+			select (select count(*) from change) as changes,
+				(select max(id) from change where table_name = 'deal_plan_date'
+					and record @> jsonb_build_object('deal_id', $1::uuid))::float8 as revision,
+				(select target_on::text from deal_plan_date where deal_id = $1 and todo = 'move_in') as target
+		`,
+				[deal],
+			)
+		).rows[0];
+	type DetailPlan = Extract<
+		Awaited<ReturnType<typeof readNextDealDetail>>,
+		{ plan: object }
+	>["plan"];
+	type Board = Awaited<ReturnType<typeof readNextBoard>>;
+	const read = async (
+		fixture: Awaited<ReturnType<typeof addDeal>>,
+		signing?: string | null,
+	) => {
+		const { deal, milestone } = fixture;
+		const saved = await savedState(deal);
+		const { plan }: { plan: DetailPlan } = await get(`deals/${deal}`);
+		assert.deepEqual(await savedState(deal), saved);
+		const board: Board = await get("deals?workspace=all");
+		assert.deepEqual(await savedState(deal), saved);
+		const timeline = board.deals.find(({ id }) => id === deal)?.timeline;
+		assert.ok(timeline);
+		assert.equal(Object.hasOwn(timeline, "forecast_gap"), false);
+		assert.equal(timeline.expected_signing_on, plan.expected_signing_on);
+		if (signing !== undefined) assert.equal(plan.expected_signing_on, signing);
+		assert.deepEqual(timeline.stale, plan.stale);
+		assert.deepEqual(timeline.phase_spans, plan.phases);
+		assert.partialDeepStrictEqual(
+			plan.rows.find(({ id }) => id === milestone.id),
+			milestone,
+		);
+		assert.partialDeepStrictEqual(
+			timeline.dates.find(({ id }) => id === milestone.id),
+			milestone,
+		);
+		return { plan, timeline };
+	};
+	const datedTodos = (data: Pick<Plan, "rows">) =>
+		data.rows.filter(
+			(item) =>
+				item.kind === "todo" &&
+				((item.state === "expected" && item.expected_from_on) ||
+					("expected_to_on" in item && item.expected_to_on)),
+		);
+
+	await t.test(
+		"the covered lease has signing, a recorded at-risk expiry and the saved target",
+		async () => {
+			const { plan, timeline } = await read(
+				await addDeal("Example covered lease"),
+				day(101),
+			);
+			assert.equal(plan.forecast_gap, null);
+			assert.equal(expectedTo(plan, "loi_grid"), day(12));
+			assert.equal(expectedTo(plan, "move_in"), target);
+			assert.deepEqual(plan.own_dates, { move_in: target });
+			assert.equal(timeline.dates[0]?.at_risk, true);
+			assert.deepEqual(
+				timeline.arrows.find(({ at_risk }) => at_risk),
+				{
+					from: "loi_grid",
+					to: timeline.dates[0]?.id,
+					at_risk: true,
+				},
+			);
+		},
+	);
+
+	for (const kind of [null, "purchase", "land", "other"]) {
+		await t.test(
+			`an untimed deal kind (${kind}) shows its record and keeps its target`,
+			async () => {
+				const fixture = await addDeal(`Example untimed ${kind}`, { kind });
+				const { plan, timeline } = await read(fixture, null);
+				assert.deepEqual(datedTodos(plan), []);
+				assert.deepEqual(datedTodos(timeline), []);
+				assert.ok(
+					plan.phases.every(
+						({ expected_from_on, expected_to_on }) =>
+							!expected_from_on && !expected_to_on,
+					),
+				);
+				const saved = await savedState(fixture.deal);
+				assert.equal(saved?.target, target);
+				assert.ok(saved.revision && saved.revision > 0);
+				assert.deepEqual(plan.forecast_gap, {
+					reason: kind === null ? "kind_not_recorded" : "no_typical_lengths",
+				});
+			},
+		);
+	}
+
+	for (const [phase, todo_key, label] of [
+		["research", "current_lease_abstraction", "Current lease abstraction"],
+		[
+			"site_selection",
+			"renewal_analysis",
+			"Renewal versus relocation analysis",
+		],
+	] as const) {
+		await t.test(`renewal stops at ${todo_key} from ${phase}`, async () => {
+			const { plan, timeline } = await read(
+				await addDeal(`Example renewal in ${phase}`, { phase, renewal: true }),
+				null,
+			);
+			assert.deepEqual(datedTodos(plan), []);
+			assert.deepEqual(datedTodos(timeline), []);
+			assert.deepEqual(plan.forecast_gap, {
+				reason: "missing_todo_length",
+				todo_key,
+				label,
+			});
+		});
+	}
+
+	await t.test("a renewal in Negotiating can forecast signing", async () => {
+		const { plan } = await read(
+			await addDeal("Example negotiating renewal", { renewal: true }),
+			day(101),
+		);
+		assert.equal(plan.forecast_gap, null);
+	});
+
+	await t.test(
+		"a stale lease keeps its recorded milestone and saved target with zero expected dates",
+		async () => {
+			const fixture = await addDeal("Example stale lease", { stale: true });
+			const saved = await savedState(fixture.deal);
+			const { plan, timeline } = await read(fixture, null);
+			assert.deepEqual(plan.stale, { phase: "negotiation", days: 43 });
+			assert.deepEqual(datedTodos(plan), []);
+			assert.deepEqual(datedTodos(timeline), []);
+			assert.deepEqual(plan.own_dates, { move_in: target });
+			assert.ok(plan.base_version > 0);
+			assert.equal(plan.base_version, saved?.revision);
+			assert.equal(saved?.target, target);
+			assert.equal(plan.forecast_gap, null);
+		},
+	);
+
+	for (const [state, phase] of [
+		["closed", "closed"],
+		["lost", "dead"],
+		["parked", "negotiation"],
+	] as const) {
+		await t.test(`a ${state} deal has no forecast prompt`, async () => {
+			const { deal, milestone } = await addDeal(`Example ${state} deal`, {
+				phase,
+				kind: "purchase",
+			});
+			if (state === "parked")
+				await db.query(
+					"update deal set parking_reason = 'client_paused' where id = $1",
+					[deal],
+				);
+			const saved = await savedState(deal);
+			const { plan } = await get<{ plan: DetailPlan }>(`deals/${deal}`);
+			assert.deepEqual(await savedState(deal), saved);
+			assert.partialDeepStrictEqual(
+				plan.rows.find(({ id }) => id === milestone.id),
+				milestone,
+			);
+			assert.equal(plan.forecast_gap, null);
+			const board = await get<Board>("deals?workspace=all");
+			assert.deepEqual(await savedState(deal), saved);
+			if (state === "parked")
+				assert.equal(board.deals.find(({ id }) => id === deal)?.timeline, null);
+			else
+				assert.ok(
+					(state === "closed" ? board.closed_deals : board.lost_deals).some(
+						({ id }) => id === deal,
+					),
+				);
+		});
+	}
+
+	await t.test(
+		"partial timing stops at TI scope and preserves the earlier forecast",
+		async () => {
+			await db.query(
+				"delete from typical_length where deal_kind = 'lease' and todo = 'ti_scope'",
+			);
+			const { plan, timeline } = await read(
+				await addDeal("Example partially timed lease"),
+				null,
+			);
+			assert.equal(expectedTo(plan, "legal_review"), day(73));
+			assert.equal(expectedTo(plan, "ti_scope"), null);
+			assert.equal(expectedTo(plan, "executed_lease"), null);
+			assert.equal(expectedTo(plan, "move_in"), null);
+			assert.deepEqual(plan.own_dates, { move_in: target });
+			assert.equal(expectedTo(timeline, "loi_grid"), day(12));
+			assert.deepEqual(plan.forecast_gap, {
+				reason: "missing_todo_length",
+				todo_key: "ti_scope",
+				label: "TI scope and bids versus allowance",
+			});
+		},
+	);
+
+	await t.test(
+		"a fifth eligible example offers a median and saving it changes the forecast",
+		async () => {
+			const addExample = async (
+				days: number,
+				kind: "lease" | "purchase",
+				copied = false,
+			) => {
+				const deal = randomUUID();
+				await db.query(`
+				begin;
+				${copied ? "set local engine.user_id = ''; set local engine.job = 'old_system';" : ""}
+				insert into deal (id, name, kind, owner_user_id)
+				values ('${deal}', 'Example evidence ${deal.slice(0, 8)}', '${kind}', '${joe}');
+				insert into deal_phase_change (deal_id, phase, happened_at) values
+					('${deal}', 'pending', ${copied ? "now()" : `'${day(-30)} 18:00+00'`}),
+					('${deal}', 'research', ${copied ? "now() + interval '1 day'" : `'${day(-30 + days)} 19:00+00'`});
+				commit;
+			`);
+			};
+			const duration = async () => {
+				const { items } = await get<{
+					items: {
+						todo: string;
+						days: number;
+						base_version: number;
+						measured_count: number;
+						measured_days: number | null;
+					}[];
+				}>("typical-lengths");
+				const item = items.find(({ todo }) => todo === "before_research");
+				assert.ok(item);
+				return item;
+			};
+			const fixture = await addDeal("Example pending lease", {
+				phase: "pending",
+			});
+			const pendingEnd = async () => {
+				const { plan } = await read(fixture);
+				return plan.phases[0]?.expected_to_on;
+			};
+			const original = await duration();
+			assert.equal(await pendingEnd(), day(7));
+			for (const days of [4, 6, 8, 10, 0]) await addExample(days, "lease");
+			await addExample(12, "purchase");
+			await addExample(1, "lease", true);
+			assert.deepEqual(await duration(), { ...original, measured_count: 4 });
+			await addExample(12, "lease");
+			const measured = await duration();
+			assert.deepEqual(measured, {
+				...original,
+				measured_count: 5,
+				measured_days: 8,
+			});
+			assert.equal(await pendingEnd(), day(7));
+			const [status, saved] = await save({ user: "joe" }, "typical-lengths", {
+				idempotency_key: randomUUID(),
+				deal_kind: "lease",
+				todo: measured.todo,
+				days: measured.measured_days,
+				base_version: measured.base_version,
+			});
+			assert.equal(status, 200);
+			assert.equal(saved.todo, measured.todo);
+			assert.ok(Number(saved.base_version) > measured.base_version);
+			assert.equal((await duration()).days, 8);
+			assert.equal(await pendingEnd(), day(8));
+		},
+	);
 });

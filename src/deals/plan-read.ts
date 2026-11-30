@@ -220,7 +220,7 @@ export function planForRead(facts: PlanReadFacts, active = true) {
 	return {
 		checklist,
 		critical_dates,
-		plan,
+		plan: active ? plan : { ...plan, forecast_gap: null },
 		attention: active
 			? forecastAttention(facts.attention, input, plan)
 			: facts.attention,
