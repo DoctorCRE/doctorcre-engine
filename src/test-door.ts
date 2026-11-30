@@ -2,9 +2,26 @@ import { randomUUID } from "node:crypto";
 import { mock } from "node:test";
 import { exportJWK, generateKeyPair, SignJWT } from "jose";
 import { copyTest } from "./test-copy.ts";
+import { closeTestPools } from "./test-pool.ts";
 import worker from "./worker.ts";
 
 const AUDIENCE = "made-up-jobs-audience";
+// Reuse one ephemeral test keypair per worker process instead of generating RS256 keys per doorTest.
+let sharedAccess:
+	| Promise<{
+			privateKey: Awaited<ReturnType<typeof generateKeyPair>>["privateKey"];
+			jwk: Awaited<ReturnType<typeof exportJWK>> & { kid: string };
+	  }>
+	| undefined;
+function accessKeys() {
+	sharedAccess ??= generateKeyPair("RS256", { extractable: true }).then(
+		async ({ publicKey, privateKey }) => ({
+			privateKey,
+			jwk: { ...(await exportJWK(publicKey)), kid: "made-up-kid" },
+		}),
+	);
+	return sharedAccess;
+}
 
 export type Caller = { user: string } | { job: string; for_user?: string };
 type Body = Record<string, unknown>;
@@ -15,13 +32,12 @@ export function doorTest() {
 	const writer = `door_${randomUUID().replaceAll("-", "")}`;
 	const reader = `${writer}_reader`;
 	const team = `https://${randomUUID()}.example.cloudflareaccess.com`;
-	const access = generateKeyPair("RS256", { extractable: true });
+	const access = accessKeys();
 
 	const setup = async () => {
-		const { publicKey } = await access;
-		const key = { ...(await exportJWK(publicKey)), kid: "made-up-kid" };
+		const { jwk } = await access;
 		mock.method(globalThis, "fetch", async () =>
-			Response.json({ keys: [key] }),
+			Response.json({ keys: [jwk] }),
 		);
 		await copy.setup();
 		await copy.db.query(
@@ -33,6 +49,7 @@ export function doorTest() {
 	};
 	const cleanup = async () => {
 		mock.restoreAll();
+		await closeTestPools(copy.database);
 		await copy.db.query(
 			`drop owned by ${writer}, ${reader}; drop role ${writer}, ${reader}`,
 		);

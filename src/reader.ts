@@ -9,6 +9,7 @@ import {
 import pg from "pg";
 import type { DB } from "./database.d.ts";
 import type { SessionEnv } from "./session.ts";
+import { borrowTestPool, useTestPool } from "./test-pool.ts";
 
 export type Reader = Transaction<DB>;
 export type DatabaseEnv = SessionEnv & {
@@ -67,6 +68,10 @@ export function inJsonbOrder<T>(value: T): T {
 export function connect<Database = DB>(
 	connectionString: string,
 ): Kysely<Database> {
+	if (useTestPool()) {
+		const pool = borrowTestPool("text", connectionString, types);
+		return new Kysely<Database>({ dialect: new PostgresDialect({ pool }) });
+	}
 	const pool = new pg.Pool({ connectionString, max: 1, types });
 	// A dropped pooled connection must not crash the Worker; the caller's own
 	// promise reports the failure.

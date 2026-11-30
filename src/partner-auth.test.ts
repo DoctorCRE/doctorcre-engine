@@ -1217,6 +1217,40 @@ test("partner sessions in PostgreSQL", async (t) => {
 			}
 		});
 
+		await t.test(
+			"session resolution skips runtime schema introspection",
+			async (sub) => {
+				const session = await issue(first.id);
+				const queries: string[] = [];
+				const original = pg.Client.prototype.query;
+				sub.mock.method(
+					pg.Client.prototype,
+					"query",
+					function (this: pg.Client, ...args: unknown[]) {
+						const firstArg = args[0];
+						if (typeof firstArg === "string") queries.push(firstArg);
+						else if (
+							firstArg &&
+							typeof firstArg === "object" &&
+							"text" in firstArg &&
+							typeof firstArg.text === "string"
+						)
+							queries.push(firstArg.text);
+						return Reflect.apply(original, this, args);
+					},
+				);
+				const resolved = await resolve(sessionHeaders(session.token));
+				assert.equal(resolved?.id, session.id);
+				assert.equal(
+					queries.some((sql) =>
+						/pg_attribute|pg_get_serial_sequence/i.test(sql),
+					),
+					false,
+					"resolveSession must not introspect PostgreSQL catalogs per request",
+				);
+			},
+		);
+
 		await t.test("existing legacy receipt trigger still runs", async () => {
 			await db.query(`
 				with actor as (

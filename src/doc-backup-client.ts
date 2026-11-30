@@ -1,10 +1,16 @@
-import Anthropic, { APIError } from "@anthropic-ai/sdk";
+import type Anthropic from "@anthropic-ai/sdk";
 import type {
 	CallToolRequestParams,
 	CallToolResult,
 	Tool,
 } from "@modelcontextprotocol/sdk/types.js";
 import { z } from "zod";
+
+let anthropicSdk: Promise<typeof import("@anthropic-ai/sdk")> | undefined;
+function loadAnthropic() {
+	anthropicSdk ??= import("@anthropic-ai/sdk");
+	return anthropicSdk;
+}
 
 const maxToolRounds = 4;
 const maxOutputTokens = 4096;
@@ -75,6 +81,7 @@ async function exchange(
 	request: BackupRequest,
 	signal: AbortSignal,
 ): Promise<BackupResult> {
+	const { default: Anthropic, APIError } = await loadAnthropic();
 	const client = new Anthropic({
 		apiKey: request.apiKey,
 		authToken: null,

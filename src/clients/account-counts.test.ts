@@ -109,30 +109,33 @@ test("Grouped account counts match every single-account tile with the same filte
 		["dell", "q=example+active&status=active_deal"],
 	] as const) {
 		await t.test(`${user} with ${query || "default filters"}`, async () => {
-			const expected = [];
-			for (const [i, accountId] of brands.entries()) {
-				const body = await json(
-					await get(
-						user,
-						`clients?tiles=true&national_account=${accountId}&${query}`,
-					),
-				);
-				assert.ok(body && typeof body === "object" && "tiles" in body);
-				const { tiles } = body;
-				assert.ok(
-					tiles && typeof tiles === "object" && "national_accounts" in tiles,
-				);
-				expected.push({
-					account_client_id: accountId,
-					account_name: `Example Brand ${"ABC"[i]}`,
-					account_owner: ["dell", "joe", null][i],
-					counts: tiles.national_accounts,
-				});
-			}
-			assert.deepEqual(
-				await json(await get(user, `clients/account-counts?${query}`)),
-				{ accounts: expected },
-			);
+			const [expected, grouped] = await Promise.all([
+				Promise.all(
+					brands.map(async (accountId, i) => {
+						const body = await json(
+							await get(
+								user,
+								`clients?tiles=true&national_account=${accountId}&${query}`,
+							),
+						);
+						assert.ok(body && typeof body === "object" && "tiles" in body);
+						const { tiles } = body;
+						assert.ok(
+							tiles &&
+								typeof tiles === "object" &&
+								"national_accounts" in tiles,
+						);
+						return {
+							account_client_id: accountId,
+							account_name: `Example Brand ${"ABC"[i]}`,
+							account_owner: ["dell", "joe", null][i],
+							counts: tiles.national_accounts,
+						};
+					}),
+				),
+				json(await get(user, `clients/account-counts?${query}`)),
+			]);
+			assert.deepEqual(grouped, { accounts: expected });
 		});
 	}
 });

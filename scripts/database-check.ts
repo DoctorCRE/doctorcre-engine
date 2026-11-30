@@ -94,9 +94,8 @@ await withCheckDatabases(() =>
 				TEST_DATABASE_URL: url,
 				TEST_SNAPSHOT: snapshot,
 			};
-			await npmRun("types:db", env);
 			await withSnapshot(async (nextUrl, copySnapshot) => {
-				await loadNextSection(nextUrl);
+				await Promise.all([npmRun("types:db", env), loadNextSection(nextUrl)]);
 				await npmRun("types:next", { ...env, DATABASE_URL: nextUrl });
 				// Each TypeScript checker keeps its own type state.
 				await run("npm", ["run", "types", "--", "--checkers", "1"], env);
@@ -126,6 +125,7 @@ await withCheckDatabases(() =>
 					{
 						...env,
 						NODE_COMPILE_CACHE: cache.path,
+						TEST_CONNECTION_POOL: "1",
 						TEST_COPY_SNAPSHOT: copySnapshot,
 					},
 				);

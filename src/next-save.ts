@@ -84,26 +84,26 @@ export async function saveNextChange(
 
 export async function stampNextSave(tx: Transaction<DB>, stamp: Stamp) {
 	const slug = "user" in stamp ? stamp.user : stamp.for_user;
-	if (slug !== undefined) {
-		const user = await tx
-			.selectFrom("app_user")
-			.select("id")
-			.where("slug", "=", slug)
-			.executeTakeFirst();
-		if (!user) throw new SaveRefusal(new Refusal(422, "actor_not_provisioned"));
-		await sql`select set_config('engine.user_id', ${user.id}, true)`.execute(
-			tx,
-		);
-	}
-	if ("job" in stamp) {
-		const job = await tx
-			.selectFrom("job")
-			.select("slug")
-			.where("slug", "=", stamp.job)
-			.executeTakeFirst();
-		if (!job) throw new SaveRefusal(new Refusal(403, "unknown_job"));
-		await sql`select set_config('engine.job', ${stamp.job}, true)`.execute(tx);
-	}
+	const job = "job" in stamp ? stamp.job : undefined;
+	const {
+		rows: [resolved],
+	} = await sql<{ user_id: string | null; job_slug: string | null }>`
+		with u as (
+			select id from app_user where ${slug !== undefined ? sql`slug = ${slug}` : sql`false`}
+		), j as (
+			select slug from job where ${job !== undefined ? sql`slug = ${job}` : sql`false`}
+		)
+		select (select id from u) as user_id,
+			(select slug from j) as job_slug,
+			case when (select id from u) is not null
+				then set_config('engine.user_id', (select id::text from u), true) end,
+			case when (select slug from j) is not null
+				then set_config('engine.job', (select slug from j), true) end
+	`.execute(tx);
+	if (slug !== undefined && !resolved?.user_id)
+		throw new SaveRefusal(new Refusal(422, "actor_not_provisioned"));
+	if (job !== undefined && !resolved?.job_slug)
+		throw new SaveRefusal(new Refusal(403, "unknown_job"));
 }
 
 export async function userId(

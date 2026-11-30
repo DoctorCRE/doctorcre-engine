@@ -2,6 +2,7 @@ import { randomBytes, randomUUID } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import { URL } from "node:url";
 import pg from "pg";
+import { closeTestPools } from "../src/test-pool.ts";
 
 export class NoDatabase extends Error {}
 
@@ -97,15 +98,17 @@ export async function withSnapshot(
 	url.pathname = `/${name}`;
 	try {
 		await asAdmin(
-			`CREATE DATABASE "${name}" TEMPLATE "${template ?? "template0"}"`,
+			`CREATE DATABASE "${name}" TEMPLATE "${template ?? "template0"}"${template ? " STRATEGY FILE_COPY" : ""}`,
 			// The server's own zone must not shape a test; a non-UTC one makes a
 			// missing UTC pin fail on every server.
 			`ALTER DATABASE "${name}" SET TimeZone = 'America/Chicago';
+			ALTER DATABASE "${name}" SET jit = off;
 			ALTER DATABASE "${name}" SET synchronous_commit = off`,
 		);
 		if (!template) await restore(url.href);
 		await run(url.href, name);
 	} finally {
+		await closeTestPools(name);
 		await dropTestDatabase(name);
 	}
 }
