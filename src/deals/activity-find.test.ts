@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import { after, before, test } from "node:test";
 import { nextPartnerRead } from "../next-connection.ts";
 import { doorTest } from "../test-door.ts";
@@ -22,7 +23,9 @@ const editedNote = id(23);
 const call = id(24);
 const changedEmail = id(25);
 const repeated = id(26);
+const padded = id(27);
 const earlierText = "📌 Allowance first. allowance again.";
+const displayedHistory = "📌 Clearance first. clearance again.";
 const changedText = "The allowance has a new amount.";
 
 before(async () => {
@@ -40,7 +43,8 @@ before(async () => {
 			('${editedNote}', 'note', '2026-11-05T15:00:00Z', 'Original note'),
 			('${call}', 'call', '2026-11-06T15:00:00Z', 'Example call 100%_confirmed'),
 			('${changedEmail}', 'email', '2026-11-07T15:00:00Z', null),
-			('${repeated}', 'note', '2026-11-08T15:00:00Z', repeat('sample ', 23));
+			('${repeated}', 'note', '2026-11-08T15:00:00Z', repeat('sample ', 23)),
+			('${padded}', 'email', '2026-11-09T15:00:00Z', null);
 		update activity set summary = 'Edited note on the survey' where id = '${editedNote}';
 		insert into email (activity_id, message_id, conversation_id, sender, subject, body, authored, history) values
 			('${older}', 'older@example.test', 'example conversation', 'sender@example.test', 'Example',
@@ -50,13 +54,16 @@ before(async () => {
 			('${elsewhere}', 'elsewhere@example.test', 'example conversation', 'sender@example.test', 'Example',
 			 'Other-deal allowance', null, null),
 			('${changedEmail}', 'changed@example.test', null, 'sender@example.test', 'Example',
-			 '${changedText}', null, null);
+			 '${changedText}', null, null),
+			('${padded}', 'padded@example.test', null, 'sender@example.test', 'Example',
+			 'Stored full message', 'Recent reply', '\n  ${displayedHistory}\u00a0\ufeff\r\n');
 		insert into email_mailbox (activity_id, user_id) values
-			('${older}', '${id(1)}'), ('${foreign}', '${id(2)}'), ('${elsewhere}', '${id(1)}'), ('${changedEmail}', '${id(1)}');
+			('${older}', '${id(1)}'), ('${foreign}', '${id(2)}'), ('${elsewhere}', '${id(1)}'),
+			('${changedEmail}', '${id(1)}'), ('${padded}', '${id(1)}');
 		insert into activity_about (activity_id, deal_id) values
 			('${older}', '${deal}'), ('${foreign}', '${deal}'), ('${elsewhere}', '${otherDeal}'),
 			('${editedNote}', '${deal}'), ('${call}', '${deal}'), ('${changedEmail}', '${deal}'),
-			('${repeated}', '${deal}');
+			('${repeated}', '${deal}'), ('${padded}', '${deal}');
 		with newer as (
 			insert into activity (kind, happened_at, summary)
 			select 'note', '2026-11-08T15:00:00Z'::timestamptz, case when n <= 20 then 'Paginate allowance' else 'Newer note' end
@@ -145,6 +152,41 @@ test("Find pages past newer rows and locates both occurrences in the exact autho
 	assert.equal(response.status, 200);
 	assert.partialDeepStrictEqual(await response.json(), {
 		thread: [{ activity_id: older, folded: earlierText }],
+	});
+});
+
+test("Find offsets, excerpts and revisions use the filed thread's displayed earlier text", async () => {
+	const joe = { user: "joe" };
+	const [found, exact, filed] = await Promise.all([
+		request(joe, `deals/${deal}/activity/find?query=clearance`, {}),
+		request(joe, `deals/${deal}/activity/${padded}`, {}),
+		request(joe, `deals/${deal}/emails/${padded}`, {}),
+	]);
+	for (const response of [found, exact, filed])
+		assert.equal(response.status, 200);
+
+	const revision = createHash("sha256").update(displayedHistory).digest("hex");
+	assert.partialDeepStrictEqual(await filed.json(), {
+		thread: [{ activity_id: padded, folded: displayedHistory }],
+	});
+	assert.deepEqual(await found.json(), {
+		matches: [2, 19].map((offset, index) => ({
+			activity_id: padded,
+			kind: "email",
+			happened_at: "2026-11-09T15:00:00.000Z",
+			excerpt: displayedHistory,
+			match: {
+				field: "earlier_text",
+				occurrence: index + 1,
+				offset,
+				length: 9,
+				revision,
+			},
+		})),
+		next_cursor: null,
+	});
+	assert.partialDeepStrictEqual(await exact.json(), {
+		fields: [{ field: "earlier_text", text: displayedHistory, revision }],
 	});
 });
 

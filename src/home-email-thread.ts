@@ -27,6 +27,13 @@ export function sourceInMailbox(
 		from email_mailbox where activity_id = ${source}), ${!requireMailbox})`;
 }
 
+export function displayedEarlierEmailText(history: Expression<string | null>) {
+	// Preserve the filed thread's String.trim() whitespace rules in SQL.
+	const whitespace =
+		"\t\n\v\f\r \u00a0\u1680\u2000\u2001\u2002\u2003\u2004\u2005\u2006\u2007\u2008\u2009\u200a\u2028\u2029\u202f\u205f\u3000\ufeff";
+	return sql<string | null>`nullif(btrim(${history}, ${whitespace}), '')`;
+}
+
 export const mailGroup = sql<
 	string | null
 >`coalesce('conversation:' || e.conversation_id, 'email:' || e.activity_id)`;
@@ -78,15 +85,11 @@ type ThreadRow = {
 	happened_at: string;
 	exact_happened_at: string;
 	summary: DB["activity"]["summary"];
+	folded: string | null;
 } & Pick<
 	DB["email"],
-	"sender" | "message_id" | "subject" | "body" | "authored" | "history"
+	"sender" | "message_id" | "subject" | "body" | "authored"
 >;
-
-function shownText({ body, authored, history }: ThreadRow) {
-	if (authored === null) return { body, folded: null };
-	return { body: authored, folded: history?.trim() || null };
-}
 
 function messageMatchKey(row: ThreadRow) {
 	const normalized = row.body
@@ -157,7 +160,8 @@ export async function readHomeEmailThread(
 	const { rows } = await sql<ThreadRow>`
 		select e.activity_id, e.sender, ${senderLabel("e", false)} as sender_name, ${partnerName} as partner_name, a.summary,
 			${isoMillis(sql.ref("a.happened_at"))} as happened_at,
-			a.happened_at::text as exact_happened_at, e.message_id, e.subject, e.body, e.authored, e.history
+			a.happened_at::text as exact_happened_at, e.message_id, e.subject, e.body, e.authored,
+			${displayedEarlierEmailText(sql.ref("e.history"))} as folded
 		from email source
 		join email_mailbox source_mailbox on source_mailbox.activity_id = source.activity_id
 			and source_mailbox.user_id = ${userId}::uuid
@@ -172,7 +176,8 @@ export async function readHomeEmailThread(
 		activity_id: display.activity_id,
 		sender_name: display.partner_name ?? display.sender_name,
 		happened_at: display.happened_at,
-		...shownText(display),
+		body: display.authored ?? display.body,
+		folded: display.folded,
 	}));
 	const sourceActivity = source && {
 		id: source.activity_id,

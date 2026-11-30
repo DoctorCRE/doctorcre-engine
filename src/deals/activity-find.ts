@@ -1,7 +1,10 @@
 import { sql, type Transaction } from "kysely";
 import { z } from "zod";
 import { isoMillis } from "../answer.ts";
-import { sourceInMailbox } from "../home-email-thread.ts";
+import {
+	displayedEarlierEmailText,
+	sourceInMailbox,
+} from "../home-email-thread.ts";
 import type { DB } from "../next-database.d.ts";
 import { isUuid } from "../uuid.ts";
 
@@ -52,7 +55,7 @@ function activityFields(userId: string, deal: string, activity?: string) {
 		left join email e on e.activity_id = a.id
 		cross join lateral (values
 			('message', coalesce(e.authored, e.body)),
-			('earlier_text', e.history),
+			('earlier_text', ${displayedEarlierEmailText(sql.ref("e.history"))}),
 			('summary', case when a.kind in ('note', 'call') then a.summary end)
 		) source(field, text)
 		where ab.deal_id = ${deal}
