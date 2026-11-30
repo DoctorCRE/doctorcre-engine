@@ -179,7 +179,7 @@ The owner approved this design on 2026-11-25, with every change it proposed. On 
 - [ ] A status line under the title shows the automatic move receipt and the signing date when either is available. The closed receipt shows a short label. Open it for the date and any recorded call time. On narrow screens the signing button goes below the receipt. A signing date says "Lease signing expected Mar 5" or "Lease signed Mar 5" and opens Plan.
 - [ ] An automatic move offers **Undo** in the status line for 7 days from when the move was recorded. The receipt stays after Undo expires (owner ruling, 2026-11-24). If Undo would return the deal to Closed deals or Lost deals, the receipt explains why the deal stays in its current phase.
 
-The proposed [partner presence label](../visuals/flows.md#g20--see-the-other-partner-on-this-deal) uses the signed-in live channel.
+The proposed [partner presence label](../visuals/flows.md#g20--see-the-other-partner-on-this-deal) uses the signed-in live channel. It appears when the other partner has the same deal visible and clears when their last visible tab leaves or its lease expires. [Deal presence](../live-channel.md#deal-presence)
 
 ### Overview
 
@@ -252,7 +252,7 @@ The proposed [Plan timing coverage](../visuals/flows.md#v-012--compute-and-draw-
 - [ ] Changes use Overview's parking reason labels and note wording, and "Deal kind" and "Deal reason" as in Add deal, with "Not recorded" for an unknown value. A parking change with no note shows only the reason.
 - [ ] Copied history from the old system sits in the same list under its own dates. Each entry shows when it was recorded, the user or job, and what happened. Missing facts stay blank. A machine sign-in (`joe-local`, `dell-local`) reads as that partner. An entry by a machine sign-in or an old automation reads "Automatically". An owner with no name is left out, and the change itself still shows. An attachment already shown as a document appears once. Copied notes show their words and dates in readable form; empty notes and technical lines stay in the old system. Owner changes marked automatic are credited to the move.
 
-The proposed [Find in Activity](../visuals/flows.md#t3-33--find-within-a-deal) opens exact matches in older emails, notes and call summaries.
+[Find in Activity](../visuals/flows.md#t3-33--find-within-a-deal) searches older emails, current notes and call summaries on this deal. It opens the exact permitted item and expands earlier email text for a match there. If the text changed since the search, the current item opens with a changed-match notice. Closing Find restores the prior Activity filter and reading position. The engine provides [the paged search and exact item reads](../new-database.md#find-in-deal-activity).
 
 ### Tours
 

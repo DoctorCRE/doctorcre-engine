@@ -17,13 +17,14 @@ type Introduction = {
 	deal: Deal | null;
 	introduced_on: string | null;
 };
-type TeamIntroduction = Introduction & {
+type IntroductionWithChoice = Introduction & { chosen: boolean };
+type TeamIntroduction = IntroductionWithChoice & {
 	introduced_by: Partner | null;
-	chosen: boolean;
 };
 type Network = {
 	sent_us: Introduction[];
 	we_sent_them: TeamIntroduction[];
+	client_brought_in: IntroductionWithChoice[];
 	worked_with: (Deal & { client: Party | null })[];
 	knows: Party[];
 	can_introduce: Party[];
@@ -42,7 +43,7 @@ const network = (db: Transaction<DB>, vendor: string) => {
 	const deals = selectNextDeals(db).where(
 		sql<boolean>`d.id in (select deal_id from introduction where vendor_id = ${vendor} union ${onDeal})`,
 	);
-	const introductions = (madeBy: "vendor" | "team") =>
+	const introductions = (madeBy: "vendor" | "team" | "client") =>
 		sql`(select coalesce(jsonb_agg(entry
 				order by introduced_on desc nulls last, created_at desc, id desc), '[]')
 			from intro where made_by = ${madeBy})`;
@@ -59,15 +60,17 @@ const network = (db: Transaction<DB>, vendor: string) => {
 		intro as (select i.id, i.made_by, i.introduced_on, i.created_at, i.deal_id,
 				jsonb_build_object('introduction_id', i.id, 'deal', d.deal, 'introduced_on', i.introduced_on,
 					'client', jsonb_build_object('party_id', ip.id, 'name', ip.name))
-				|| case when i.made_by = 'team' then jsonb_build_object('introduced_by', ${partner},
+				|| case when i.made_by = 'team' then jsonb_build_object('introduced_by', ${partner}) else '{}' end
+				|| case when i.made_by <> 'vendor' then jsonb_build_object(
 					'chosen', ${onDealAsVendor(sql.ref("i.deal_id"), sql.ref("i.vendor_id"))}) else '{}' end as entry
 			from introduction i
 			join party ip on ip.id = i.introduced_party_id
 			left join app_user u on u.id = i.introduced_by_user_id
 			left join vendor_deal d on d.id = i.deal_id
-			where i.vendor_id = ${vendor} and i.made_by in ('vendor', 'team'))
+			where i.vendor_id = ${vendor} and (i.made_by <> 'client' or i.confirmed))
 		select ${introductions("vendor")} as sent_us,
 			${introductions("team")} as we_sent_them,
+			${introductions("client")} as client_brought_in,
 			(select coalesce(jsonb_agg(deal || jsonb_build_object('client', case when client_id is not null
 					then jsonb_build_object('party_id', client_id, 'name', client_name) end)
 					order by open desc, sort_name, id), '[]')

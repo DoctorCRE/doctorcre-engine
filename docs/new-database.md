@@ -1647,6 +1647,14 @@ The response is `{ schema_version: "compare-terms.v1", market?, use_type?, as_of
 - With several deals, the read returns `{ kind: "ambiguous", candidates: [{ id, name }, ...] }`, ordered by deal name and ID. None receives credit.
 - With no deal link or no matching activity, the read returns `404 not_found`. A signed-out request returns `401`.
 
+### Find in deal Activity
+
+`GET /api/engine/deals/{deal_id}/activity/find?query=allowance` searches the selected deal's filed activities as the signed-in partner. It trims the query, accepts 1 to 120 characters, and treats the text literally, ignoring case. It searches the displayed message and earlier text of emails in that partner's mailbox, plus current note bodies and call summaries. The result includes up to 20 occurrences in `{ matches, next_cursor }`. Results run newest first with activity ID and field breaking ties. Matches within a field run in text order. Pass a non-null `next_cursor` as `cursor` with the same query for the next page.
+
+A hit carries `{ activity_id, kind, happened_at, excerpt, match: { field, occurrence, offset, length, revision } }`. The email's `activity_id` is also the ID the filed conversation read accepts. `kind` is `email`, `note` or `call`. `field` is `message`, `earlier_text` or `summary`. `occurrence` counts from one in that field. `offset` counts Unicode code points from zero and `length` uses the same unit. The excerpt is plain text with up to 60 code points of context on either side. Find and the exact activity read use the filed thread's earlier text after trimming leading and trailing whitespace. Whitespace-only earlier text is omitted.
+
+`GET /api/engine/deals/{deal_id}/activity/{activity_id}` retrieves the exact current item, even outside the ordinary Activity history window. It applies the same filing and mailbox checks and returns `{ activity_id, kind, happened_at, fields: [{ field, text, revision }] }`. Find and the exact read use only email copies that appear in the partner's filed thread and are filed to the selected deal. The app compares the matching field's revision with the hit before focusing the saved offset. If the field has gone or its revision differs, the app opens the current text and reports that the match changed. A missing or inaccessible item, including a duplicate hidden by the thread, returns `404 not_found`. A valid search with zero matches returns `{ matches: [], next_cursor: null }`.
+
 ### Call recorder context
 
 `GET /api/engine/call-context` reads the new database for a signed-in partner. Pass 1 to 50 distinct deal UUIDs as repeated `deal_id` query fields. A missing list, invalid UUID, duplicate UUID (ignoring case), or oversized batch returns `400 invalid_field_value`.
@@ -2013,14 +2021,15 @@ The [Vendors](screens/vendors.md) redesign the owner approved on 2026-11-25 uses
 
 **Vendor summary.** `GET /api/engine/vendors/summary`, optional `owner`, `all` when absent, answers the category tiles in one read: `{ all, no_category, categories: [{ slug, label, ...counts }] }`. Each `counts` is `{ count, relationship: { core, established, building, prospective, not_rated, parked, avoid }, quiet }`. `categories` lists every vendor category in label order, with zeros for one no vendor holds. A vendor counts once in each category it holds, so the categories can add up to more than `all`. `no_category` counts vendors that hold only the vendor role. An unknown `owner` returns `400 value_not_in_declared_vocabulary`.
 
-**A vendor's relationships.** `GET /api/engine/vendors/{id}/relationships`, a signed-in read of the new schema that takes no query parameters, answers the card's Relationships diagram. `{id}` is the vendor's party ID; a malformed ID, or a party with no vendor role, answers `404 not_found`. A partner is answered by sign-in name, `joe` or `dell`, and any other user, or none, is null, never guessed. It answers:
+**A vendor's relationships.** `GET /api/engine/vendors/{id}/relationships`, a signed-in read of the new schema that takes no query parameters, answers the card's Relationships diagram. `{id}` is the vendor's party ID; a malformed ID, or a party with no vendor role, answers `404 not_found`. A partner is answered by sign-in name, `joe` or `dell`, and any other user, or none, is null, never guessed. The vendor and team groups use the database's existing introduction visibility. It answers:
 
 - `relationship_partner`: the vendor role's relationship partner, or null.
 - `sent_us`: each introduction the vendor made, newest first by date, undated last: `introduction_id`, `client` (`{ party_id, name }`, whom it introduced), `deal` (`{ id, name, open }` by the Deals board's open-deal rule, or null) and `introduced_on`.
 - `we_sent_them`: each introduction the team made to the vendor, in the same order and shape, with `introduced_by`, the partner who made it, and `chosen`, the client deals read's rule: the vendor is on that deal in a vendor role. One with no deal is listed with `deal: null` and is not chosen.
-- `worked_with`: the deals the vendor is on in a vendor role, by the track record's rule, that no introduction with the vendor names, open first, then by name: `{ id, name, open, client }`, the client `{ party_id, name }` or null.
+- `client_brought_in` lists confirmed client-made introductions in the same order as `sent_us`. Each row gives `introduction_id`, `client` (`{ party_id, name }` for the client who made it), `deal` (`{ id, name, open }` for the deal named by the introduction), `introduced_on` (a date or null), and `chosen` using the same rule as `we_sent_them`.
+- `worked_with` lists deals the vendor is on in a vendor role. A vendor or team introduction visible to the reader, or a confirmed client-made introduction, removes the exact deal from this list. Each row is `{ id, name, open, client }` with the client as `{ party_id, name }` or null. Open deals come first, then deals are sorted by name.
 - `knows`: the parties in the vendor's current knows links, either way round; `can_introduce`: the parties its current can-introduce links say it can introduce the team to. Both `{ party_id, name }` by name. A link is current while it has no end date.
-- `counts`: `{ sent_us, we_sent_them, chosen, knows }`, the lengths of those lists and the chosen introductions.
+- `counts` returns `{ sent_us, we_sent_them, chosen, knows }`. `chosen` counts the chosen rows in `we_sent_them`. The other counts give the lengths of their named lists.
 
 **The list read.** `GET /api/engine/vendors` changes in these ways:
 

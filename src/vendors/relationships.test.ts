@@ -22,6 +22,19 @@ const [sentSuite, chosenSuite, passedSuite, workedSuite] = [
 	randomUUID(),
 	randomUUID(),
 ];
+const [attributedVendor, unattributedVendor, findingMail, findingJob] = [
+	randomUUID(),
+	randomUUID(),
+	randomUUID(),
+	randomUUID(),
+];
+const legacyVendor = randomUUID();
+const [clientLease, noSourceLease, teamLease, findingLease] = [
+	randomUUID(),
+	randomUUID(),
+	randomUUID(),
+	randomUUID(),
+];
 const intro = {
 	sent: randomUUID(),
 	loose: randomUUID(),
@@ -29,6 +42,13 @@ const intro = {
 	passed: randomUUID(),
 	unknown: randomUUID(),
 	other: randomUUID(),
+	client: randomUUID(),
+	clientNotChosen: randomUUID(),
+	team: randomUUID(),
+	finding: randomUUID(),
+	legacyTeam: randomUUID(),
+	legacyVendor: randomUUID(),
+	pendingClient: randomUUID(),
 };
 
 before(async () => {
@@ -36,6 +56,7 @@ before(async () => {
 	const clients = [sentDeal, sentLoose, chosen, passed, unknown, worked];
 	await db.query(`begin; select set_config('engine.job', 'old_system', true);
 		insert into phase values ('negotiation', 'Negotiation'), ('closed', 'Closed');
+		insert into deal_kind values ('lease', 'Lease');
 		insert into how_found values ('referral', 'Referral');
 		insert into role values ('client', 'Client', null), ('vendor', 'Vendor', null),
 			('lender', 'Lender', 'vendor');
@@ -79,6 +100,49 @@ before(async () => {
 			('knows', '${otherLender}', '${contact}', null, null),
 			('can_introduce', '${lender}', '${contact}', null, null),
 			('can_introduce', '${friend}', '${lender}', null, null);
+		insert into party (id, kind, name) values
+			('${attributedVendor}', 'company', 'Example Maple Surveying'),
+			('${unattributedVendor}', 'company', 'Example Spruce Surveying'),
+			('${legacyVendor}', 'company', 'Example Juniper Surveying');
+		insert into party_role (party_id, role) values
+			('${attributedVendor}', 'vendor'), ('${unattributedVendor}', 'vendor'), ('${legacyVendor}', 'vendor');
+		insert into deal (id, name, owner_user_id, kind) values
+			('${clientLease}', 'Example Client Lease', '${joe}', 'lease'),
+			('${noSourceLease}', 'Example Unattributed Lease', '${joe}', 'lease'),
+			('${teamLease}', 'Example Team Lease', '${joe}', 'lease'),
+			('${findingLease}', 'Example Finding Lease', '${joe}', 'lease');
+		insert into deal_phase_change (deal_id, happened_at, phase)
+			select id, '2026-01-01', 'negotiation' from deal where kind = 'lease';
+		insert into deal_party (deal_id, party_id, role) values
+			('${clientLease}', '${sentDeal}', 'client'), ('${clientLease}', '${attributedVendor}', 'vendor'),
+			('${noSourceLease}', '${sentDeal}', 'client'), ('${noSourceLease}', '${attributedVendor}', 'vendor'),
+			('${noSourceLease}', '${unattributedVendor}', 'vendor'),
+			('${teamLease}', '${chosen}', 'client'), ('${teamLease}', '${attributedVendor}', 'vendor'),
+			('${findingLease}', '${passed}', 'client'), ('${findingLease}', '${attributedVendor}', 'vendor'),
+			('${clientLease}', '${legacyVendor}', 'vendor'), ('${teamLease}', '${legacyVendor}', 'vendor'),
+			('${noSourceLease}', '${legacyVendor}', 'vendor');
+		insert into introduction (id, vendor_id, made_by, maker_client_role, introduced_party_id, introduced_on, deal_id) values
+			('${intro.client}', '${attributedVendor}', 'client', 'client', '${sentDeal}', null, '${clientLease}'),
+			('${intro.clientNotChosen}', '${lender}', 'client', 'client', '${sentDeal}', '2026-01-05', '${clientLease}');
+		insert into introduction (id, vendor_id, made_by, introduced_by_user_id, introduced_party_id, introduced_on, deal_id) values
+			('${intro.team}', '${attributedVendor}', 'team', '${joe}', '${chosen}', '2026-01-04', '${teamLease}');
+		insert into activity (id, kind, happened_at) values ('${findingMail}', 'email', '2026-01-06');
+		insert into activity_about (activity_id, party_id) values ('${findingMail}', '${passed}');
+		insert into email (activity_id, message_id, sender, subject, body)
+			values ('${findingMail}', 'fixture-finding', 'sender@example.test', 'Example finding', 'Example introduction');
+		insert into email_mailbox (activity_id, user_id) values ('${findingMail}', '${joe}');
+		insert into doc_judgment_job (id, owner_user_id, activity_id, idempotency_key, kind)
+			values ('${findingJob}', '${joe}', '${findingMail}', gen_random_uuid(), 'introduction');
+		insert into introduction (id, vendor_id, made_by, introduced_by_user_id, introduced_party_id, introduced_on, deal_id, confirmed, source_job_id)
+			values ('${intro.finding}', '${attributedVendor}', 'team', '${joe}', '${passed}', '2026-01-06', '${findingLease}', false, '${findingJob}');
+		insert into introduction (id, vendor_id, made_by, maker_client_role, introduced_by_user_id,
+			introduced_party_id, introduced_on, deal_id, confirmed, source_job_id) values
+			('${intro.legacyTeam}', '${legacyVendor}', 'team', null, '${joe}', '${sentDeal}', '2026-01-06', '${clientLease}', false, '${findingJob}'),
+			('${intro.legacyVendor}', '${legacyVendor}', 'vendor', null, null, '${chosen}', '2026-01-06', '${teamLease}', false, '${findingJob}'),
+			('${intro.pendingClient}', '${legacyVendor}', 'client', 'client', null, '${sentDeal}', '2026-01-06', '${noSourceLease}', false, '${findingJob}');
+		-- Expose only these fixture rows so the route's filter can be tested independently of RLS.
+		create policy fixture_relationship_visibility on introduction for select to engine_reader
+			using (id in ('${intro.legacyTeam}', '${intro.legacyVendor}', '${intro.pendingClient}'));
 		commit;`);
 });
 after(cleanup);
@@ -135,6 +199,15 @@ test("a vendor's relationships: who it sent us, who we sent it, where it was cho
 				chosen: false,
 			},
 		],
+		client_brought_in: [
+			{
+				introduction_id: intro.clientNotChosen,
+				client: party(sentDeal, "Example Alder Dental"),
+				deal: deal(clientLease, "Example Client Lease", true),
+				introduced_on: "2026-01-05",
+				chosen: false,
+			},
+		],
 		worked_with: [
 			{
 				...deal(workedSuite, "Example Fir Suite", false),
@@ -144,6 +217,103 @@ test("a vendor's relationships: who it sent us, who we sent it, where it was cho
 		knows: [party(friend, "Example Friend")],
 		can_introduce: [party(contact, "Example Contact")],
 		counts: { sent_us: 2, we_sent_them: 3, chosen: 1, knows: 1 },
+	});
+});
+
+test("client attribution follows the exact lease and preserves the team introduction and counts", async () => {
+	const response = await read(attributedVendor);
+	assert.equal(response.status, 200, await response.clone().text());
+	assert.deepEqual(await response.json(), {
+		relationship_partner: null,
+		sent_us: [],
+		we_sent_them: [
+			{
+				introduction_id: intro.team,
+				client: party(chosen, "Example Cedar Vision"),
+				deal: deal(teamLease, "Example Team Lease", true),
+				introduced_on: "2026-01-04",
+				introduced_by: "joe",
+				chosen: true,
+			},
+		],
+		client_brought_in: [
+			{
+				introduction_id: intro.client,
+				client: party(sentDeal, "Example Alder Dental"),
+				deal: deal(clientLease, "Example Client Lease", true),
+				introduced_on: null,
+				chosen: true,
+			},
+		],
+		worked_with: [
+			{
+				...deal(findingLease, "Example Finding Lease", true),
+				client: party(passed, "Example Dogwood Vet"),
+			},
+			{
+				...deal(noSourceLease, "Example Unattributed Lease", true),
+				client: party(sentDeal, "Example Alder Dental"),
+			},
+		],
+		knows: [],
+		can_introduce: [],
+		counts: { sent_us: 0, we_sent_them: 1, chosen: 1, knows: 0 },
+	});
+});
+
+test("a vendor with no confirmed source keeps the unattributed deal", async () => {
+	const response = await read(unattributedVendor);
+	assert.equal(response.status, 200, await response.clone().text());
+	assert.deepEqual(await response.json(), {
+		relationship_partner: null,
+		sent_us: [],
+		we_sent_them: [],
+		client_brought_in: [],
+		worked_with: [
+			{
+				...deal(noSourceLease, "Example Unattributed Lease", true),
+				client: party(sentDeal, "Example Alder Dental"),
+			},
+		],
+		knows: [],
+		can_introduce: [],
+		counts: { sent_us: 0, we_sent_them: 0, chosen: 0, knows: 0 },
+	});
+});
+
+test("confirmed attribution filters only client introductions and preserves existing groups and worked deals", async () => {
+	const response = await read(legacyVendor);
+	assert.equal(response.status, 200, await response.clone().text());
+	assert.deepEqual(await response.json(), {
+		relationship_partner: null,
+		sent_us: [
+			{
+				introduction_id: intro.legacyVendor,
+				client: party(chosen, "Example Cedar Vision"),
+				deal: deal(teamLease, "Example Team Lease", true),
+				introduced_on: "2026-01-06",
+			},
+		],
+		we_sent_them: [
+			{
+				introduction_id: intro.legacyTeam,
+				client: party(sentDeal, "Example Alder Dental"),
+				deal: deal(clientLease, "Example Client Lease", true),
+				introduced_on: "2026-01-06",
+				introduced_by: "joe",
+				chosen: true,
+			},
+		],
+		client_brought_in: [],
+		worked_with: [
+			{
+				...deal(noSourceLease, "Example Unattributed Lease", true),
+				client: party(sentDeal, "Example Alder Dental"),
+			},
+		],
+		knows: [],
+		can_introduce: [],
+		counts: { sent_us: 1, we_sent_them: 1, chosen: 1, knows: 0 },
 	});
 });
 
