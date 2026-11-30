@@ -1960,7 +1960,7 @@ Routine same-mailbox intake reconciles the binding and the canonical Sent activi
 
 ### Draft from a company email template
 
-Apply [the email template migration](../schema/add-email-templates.sql). It adds four tables and seeds the 13 company templates and when each is drafted (#1787). No template text is in this repo.
+Apply [the email template migration](../schema/add-email-templates.sql). It adds four tables and seeds the 13 company templates and when each is drafted (#1787). Applying it again sets each seeded trigger back to the seed and leaves matching triggers untouched (#1792). No template text is in this repo.
 
 | Table                    | What it holds                                                                                                                                                                                                                              |
 | ------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |

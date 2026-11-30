@@ -81,7 +81,12 @@ insert into email_template_trigger (template_key, phase, event, deal_kind, recip
 	('lease_renewal', null, 'lease_end_in_renewal_window', null, '{client}', '{}'),
 	('estoppel_certificate', null, 'client_forwards_estoppel_request', null, '{client}', '{}'),
 	('speaking_opportunities', null, 'on_request', null, '{event_contact}', '{}')
-on conflict (template_key) do nothing;
+on conflict (template_key) do update
+set phase = excluded.phase, event = excluded.event, deal_kind = excluded.deal_kind,
+	recipients = excluded.recipients, copies = excluded.copies
+where (email_template_trigger.phase, email_template_trigger.event, email_template_trigger.deal_kind,
+	email_template_trigger.recipients, email_template_trigger.copies)
+	is distinct from (excluded.phase, excluded.event, excluded.deal_kind, excluded.recipients, excluded.copies);
 
 revoke all on email_template, email_template_trigger, email_template_variant, email_template_part from public;
 grant select on email_template, email_template_trigger, email_template_variant, email_template_part to engine, engine_reader;
