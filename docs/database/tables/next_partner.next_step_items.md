@@ -26,7 +26,7 @@ CREATE VIEW next_step_items AS (
 
 | Name                                | Columns | Comment | Type       |
 | ----------------------------------- | ------- | ------- | ---------- |
-| [next.next_step](next.next_step.md) | 32      |         | BASE TABLE |
+| [next.next_step](next.next_step.md) | 33      |         | BASE TABLE |
 
 ---
 

@@ -1,5 +1,6 @@
 import { type Expression, sql, type Transaction } from "kysely";
 import { z } from "zod";
+import { attempt } from "../calendar/snapshot.ts";
 import { PARTNERS } from "../clients/read.ts";
 import {
 	countsAsOpenDeal,
@@ -174,4 +175,25 @@ export async function readOpenDeals(
 		...counts,
 		unit: definition.unit,
 	};
+}
+
+export async function readLocalOpenDeals(
+	db: Transaction<DB>,
+	boardCounts?: { count: number; parked_count: number },
+) {
+	return (
+		(await attempt(db, async () => {
+			const definition = await readOpenDealsDefinition(db);
+			return (
+				definition &&
+				readOpenDeals(
+					db,
+					{ surface: "local_deals", owner: "all", shortcut: "all" },
+					definition,
+					await readOpenDealsDay(db),
+					boardCounts,
+				)
+			);
+		})) ?? { status: "unavailable" as const }
+	);
 }

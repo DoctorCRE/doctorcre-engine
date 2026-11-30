@@ -43,12 +43,9 @@ export async function readInvoiceTracker(db: Reader, partner: string) {
 	return trackerAnswer(partner, entries);
 }
 
-async function readNextInvoiceTracker(
-	db: Transaction<DB>,
-	partner: string,
-): ReturnType<typeof readInvoiceTracker> {
+function nextInvoiceEntries(db: Transaction<DB>) {
 	const deals = selectNextDeals(db).where("c.party_id", "is not", null).as("d");
-	const entries = await db
+	return db
 		.selectFrom(deals)
 		.leftJoin("commission_payment as p", "p.deal_id", "d.id")
 		.where((eb) =>
@@ -91,9 +88,33 @@ async function readNextInvoiceTracker(
 			asText(eb.ref("p.received_on")).as("received_on"),
 			asText(eb.ref("p.due_on")).as("due_on"),
 			asText(sql`current_date`).as("as_of"),
-		])
+		]);
+}
+
+export function dealInvoicePayments(db: Transaction<DB>, dealId: string) {
+	return nextInvoiceEntries(db)
+		.where("d.id", "=", dealId)
+		.where("p.invoiced_on", "is not", null);
+}
+
+export function readUnpaidDealPayments(
+	db: Transaction<DB>,
+	dealId: string,
+	limit: number,
+) {
+	return dealInvoicePayments(db, dealId)
+		.where("p.received_on", "is", null)
+		.orderBy("p.invoiced_on")
+		.orderBy("p.id")
+		.limit(limit)
 		.execute();
-	return trackerAnswer(partner, entries);
+}
+
+async function readNextInvoiceTracker(
+	db: Transaction<DB>,
+	partner: string,
+): ReturnType<typeof readInvoiceTracker> {
+	return trackerAnswer(partner, await nextInvoiceEntries(db).execute());
 }
 
 export const invoices = new Hono<

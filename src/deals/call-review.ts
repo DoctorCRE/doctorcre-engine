@@ -18,8 +18,10 @@ export const stepTextKey = (what: string) =>
 const openDealStep = (
 	dealId: string | Expression<string | null>,
 	ownerId: Expression<string>,
+	callFollowUp: Expression<boolean>,
 ) => sql`from next_step existing
 	where existing.deal_id = ${dealId}::uuid and existing.owner_party_id = ${ownerId}
+		and (existing.call_activity_id is not null) = (${callFollowUp})
 		and existing.status = 'open' and existing.item_title is null and existing.property_id is null`;
 
 export async function lockOpenDealStep(
@@ -28,16 +30,19 @@ export async function lockOpenDealStep(
 		dealId,
 		owner,
 		what,
-	}: { dealId: string; owner: string | null; what: string | null },
+		callFollowUp,
+	}: {
+		dealId: string;
+		owner: string | null;
+		what: string | null;
+		callFollowUp: boolean;
+	},
 ) {
-	await sql`select from deal where id = ${dealId}::uuid for no key update`.execute(
-		tx,
-	);
 	const {
 		rows: [existing],
 	} = await sql<{ id: string; what: string }>`
 		select existing.id, existing.what
-		${openDealStep(dealId, sql<string>`coalesce(${owner}::uuid, ${ACTING_USER})`)}
+		${openDealStep(dealId, sql<string>`coalesce(${owner}::uuid, ${ACTING_USER})`, sql.val(callFollowUp))}
 		for no key update`.execute(tx);
 	return (
 		existing && {
@@ -51,5 +56,5 @@ export async function lockOpenDealStep(
 export const openCopiedCallStepText = (userId: string) => sql<string | null>`
 	case when p.status = 'pending' and (${copiedCallStep}) then (
 		select existing.what
-		${openDealStep(sql.ref("p.deal_id"), sql<string>`coalesce(p.owner_party_id, ${userId}::uuid)`)}
+		${openDealStep(sql.ref("p.deal_id"), sql<string>`coalesce(p.owner_party_id, ${userId}::uuid)`, sql<boolean>`p.activity_kind = 'call'`)}
 	) end`;

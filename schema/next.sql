@@ -1763,7 +1763,7 @@ create table next_step (
 	constraint next_step_resolution_event check (resolution_event_id is null or status <> 'open')
 );
 
-create unique index next_step_one_open_per_owner on next_step (deal_id, party_id, owner_party_id)
+create unique index next_step_one_open_per_owner on next_step (deal_id, party_id, owner_party_id, (call_activity_id is not null))
 	nulls not distinct where status = 'open' and item_title is null and owner_party_id is not null and property_id is null;
 
 create function next_step_default_owner() returns trigger
@@ -2052,7 +2052,7 @@ begin
 	new.decided_by_user_id := acting_user;
 	new.decided_at := clock_timestamp();
 	if new.kind = 'next_step_done' then
-		perform from deal where id = new.deal_id for update;
+		perform from deal where id = new.deal_id for no key update;
 		perform from next_step where deal_id = new.deal_id and (status = 'open' or id = new.next_step_id)
 			order by id for no key update;
 		select * into held_step from next_step where id = new.next_step_id;
@@ -2067,6 +2067,7 @@ begin
 		end if;
 		new.keeps_deal_date := new.activity_kind in ('call', 'meeting') and new.next_step_id = (
 			select id from next_step where deal_id = new.deal_id and status = 'open' and item_title is null
+				and (call_activity_id is not null) = (held_step.call_activity_id is not null)
 			order by created_at desc, id desc limit 1);
 		perform complete_next_step(new.next_step_id, new.decided_at, null);
 		return new;
@@ -2115,6 +2116,7 @@ begin
 	when 'next_step', 'workflow_step' then
 		new.merged_step_id := nullif(current_setting('engine.proposal_merged_step', true), '')::uuid;
 		if new.merged_step_id is not null then return new; end if;
+		perform from deal where id = new.deal_id for no key update;
 		-- The decision can override the step owner without changing the suggestion.
 		insert into next_step (id, what, owner_party_id, due_on, deal_id, party_id, property_id,
 			call_activity_id, call_evidence_quote)
@@ -2250,8 +2252,9 @@ create view deal_next_date with (security_invoker = true) as
 	where s.deal_id is not null and s.item_title is null and (s.status = 'open' or exists (
 		select from proposal p where p.next_step_id = s.id and p.keeps_deal_date and p.decided_at = s.done_at
 		and not exists (select from next_step newer where newer.deal_id = s.deal_id
-			and newer.item_title is null and newer.created_at > p.decided_at)))
-	order by s.deal_id, s.created_at desc, s.id desc;
+			and newer.item_title is null and newer.created_at > p.decided_at
+			and (newer.call_activity_id is not null) = (s.call_activity_id is not null))))
+	order by s.deal_id, (s.call_activity_id is not null), s.created_at desc, s.id desc;
 
 -- A reply to one email, which its owner's mailbox sends. An outreach draft is sent by hand.
 create table reply_draft (
@@ -5198,8 +5201,9 @@ create view next_partner.deal_next_date as
 	where s.deal_id is not null and s.item_title is null and (s.status = 'open' or exists (
 		select from next_partner.proposal p where p.next_step_id = s.id and p.keeps_deal_date and p.decided_at = s.done_at
 		and not exists (select from next_partner.next_step newer where newer.deal_id = s.deal_id
-			and newer.item_title is null and newer.created_at > p.decided_at)))
-	order by s.deal_id, s.created_at desc, s.id desc;
+			and newer.item_title is null and newer.created_at > p.decided_at
+			and (newer.call_activity_id is not null) = (s.call_activity_id is not null))))
+	order by s.deal_id, (s.call_activity_id is not null), s.created_at desc, s.id desc;
 
 revoke all on activity, next_step, proposal, deal_phase_change, lead_stage_move, change, imported_change,
 	imported_automatic_phase_move, imported_deal_history, deal_imported_history, home_update, doc_turn
@@ -7741,6 +7745,7 @@ declare
 	successor_id uuid;
 	next_due date;
 begin
+	perform from deal d join next_step s on s.deal_id = d.id where s.id = step_id for no key update of d;
 	update next_step set resolution = 'done', done_at = completed_at, resolution_reason = reason
 	where id = step_id and status = 'open'
 	returning * into completed;
@@ -8650,3 +8655,180 @@ create trigger settle_doc_standing_turn after update of state on doc_turn
 	for each row when (old.state is distinct from new.state and new.state in ('answered', 'failed', 'cancelled')
 		and new.context @> '{"standing_job":true}'::jsonb)
 	execute function settle_doc_standing_turn();
+
+-- Own Claude proposals. Keep in sync with add-own-claude-proposals.sql.
+create table if not exists claude_proposal (
+	id uuid primary key default gen_random_uuid(),
+	owner_user_id uuid not null,
+	owner_is_partner boolean generated always as (true) stored,
+	grant_id uuid not null,
+	issuer text not null check (issuer ~ '^https://[^/?#]+$'),
+	resource text not null check (resource ~ '^https://[^/?#]+/mcp$'),
+	request_id uuid not null,
+	request_hash text not null check (request_hash ~ '^[0-9a-f]{64}$'),
+	deal_id uuid not null,
+	action jsonb not null check (jsonb_typeof(action) = 'object'
+		and action ?& array['deal_id', 'kind']
+		and action->'deal_id' = to_jsonb(deal_id)
+		and action->'kind' in ('"add_deal_note"', '"set_next_step"',
+			'"complete_deal_actions"', '"add_critical_date"', '"mark_paid"')),
+	evidence jsonb not null check (case when jsonb_typeof(evidence) = 'array' then
+		jsonb_array_length(evidence) between 1 and 5 and evidence @>
+			jsonb_build_array(jsonb_build_object('kind', 'deal', 'id', deal_id))
+		else false end),
+	step_evidence jsonb not null default '[]' check (case when jsonb_typeof(step_evidence) = 'array' then
+		jsonb_array_length(step_evidence) between 0 and 2 else false end),
+	save_key uuid not null unique default gen_random_uuid(),
+	created_at timestamptz not null default statement_timestamp(),
+	expires_at timestamptz not null default (statement_timestamp() + interval '30 minutes'),
+	status text not null default 'pending' check (status in ('pending', 'saved', 'denied', 'expired', 'stale', 'refused', 'revoked')),
+	check (expires_at = created_at + interval '30 minutes'),
+	unique (grant_id, request_id),
+	foreign key (owner_user_id, owner_is_partner) references app_user (id, is_account_partner)
+);
+
+-- The writer locks the same grant row as revocation without access to auth tables.
+create or replace function lock_claude_proposal_grant(token_digest text, app_origin text, audience text)
+returns table (owner_user_id uuid, grant_id uuid, slug text, has_scope boolean)
+language plpgsql security definer set search_path = pg_catalog, pg_temp as $$
+declare
+	locked_grant uuid;
+	access_expires_at timestamptz;
+begin
+	select g.id, t.expires_at into locked_grant, access_expires_at
+	from doctorcre_auth.claude_token t
+	join doctorcre_auth.claude_grant g on g.id = t.grant_id
+	where t.digest = token_digest and t.kind = 'access'
+		and g.revoked_at is null and g.issuer = app_origin and g.resource = audience
+	for update of g;
+
+	return query
+	select g.partner_id, g.id, p.slug, 'mcp:propose' = any(g.scopes)
+	from doctorcre_auth.claude_grant g
+	join doctorcre_auth.partner p on p.app_user_id = g.partner_id
+	where g.id = locked_grant and g.expires_at > clock_timestamp()
+		and access_expires_at > clock_timestamp();
+end $$;
+revoke all on function lock_claude_proposal_grant(text, text, text) from public;
+grant execute on function lock_claude_proposal_grant(text, text, text) to engine;
+
+-- The auth schema is installed separately. Use its grant row to prove ownership and order inserts with revocation.
+create or replace function guard_claude_proposal() returns trigger
+language plpgsql security definer set search_path = pg_catalog, pg_temp as $$
+begin
+	if tg_op = 'UPDATE' then
+		if (to_jsonb(old) - 'status' - 'owner_is_partner') is distinct from
+			(to_jsonb(new) - 'status' - 'owner_is_partner')
+			or (old.status <> 'pending' and new.status <> old.status) then
+			raise exception 'a Claude proposal keeps its original request and terminal state'
+				using errcode = 'check_violation';
+		end if;
+	elsif new.status <> 'pending' or not exists (
+		select from doctorcre_auth.claude_grant g
+		join doctorcre_auth.partner p on p.app_user_id = g.partner_id
+		where g.id = new.grant_id and g.partner_id = new.owner_user_id
+			and g.issuer = new.issuer and g.resource = new.resource
+			and 'mcp:propose' = any(g.scopes)
+			and g.revoked_at is null and g.expires_at > clock_timestamp()
+		for update of g
+	) then
+		raise exception 'a Claude proposal needs its live proposal grant'
+			using errcode = 'check_violation';
+	end if;
+	return new;
+end $$;
+revoke all on function guard_claude_proposal() from public;
+create or replace trigger guard_claude_proposal before insert or update on claude_proposal
+	for each row execute function guard_claude_proposal();
+
+alter table claude_proposal enable row level security;
+drop policy if exists claude_proposal_owner on claude_proposal;
+create policy claude_proposal_owner on claude_proposal for select to engine
+	using (owner_user_id = nullif(current_setting('engine.user_id', true), '')::uuid);
+drop policy if exists claude_proposal_create on claude_proposal;
+create policy claude_proposal_create on claude_proposal for insert to engine
+	with check (owner_user_id = nullif(current_setting('engine.user_id', true), '')::uuid
+		and grant_id = nullif(current_setting('engine.claude_grant_id', true), '')::uuid);
+drop policy if exists claude_proposal_decide on claude_proposal;
+create policy claude_proposal_decide on claude_proposal for update to engine
+	using (owner_user_id = nullif(current_setting('engine.user_id', true), '')::uuid);
+revoke all on claude_proposal from public, engine_reader;
+grant select on claude_proposal to engine;
+grant insert (owner_user_id, grant_id, issuer, resource, request_id, request_hash,
+	deal_id, action, evidence, step_evidence) on claude_proposal to engine;
+grant update (status) on claude_proposal to engine;
+
+-- Keep this section in sync with add-deal-step-completion-outcome.sql.
+alter table next_step add column if not exists completion_outcome text;
+
+do $$ begin
+	if not exists (
+		select from pg_constraint where conrelid = 'next_step'::regclass and conname = 'next_step_completion_outcome'
+	) then
+		alter table next_step add constraint next_step_completion_outcome check (
+			completion_outcome is null or (status = 'done' and completion_outcome ~ '\S'
+				and char_length(completion_outcome) <= 4000));
+	end if;
+end $$;
+
+grant update (completion_outcome) on next_step to engine;
+
+create or replace function complete_next_step(step_id uuid, completed_at timestamptz, reason text, outcome text) returns void
+language plpgsql as $$
+declare
+	completed next_step%rowtype;
+	successor_id uuid;
+	next_due date;
+begin
+	perform from deal d join next_step s on s.deal_id = d.id where s.id = step_id for no key update of d;
+	update next_step set resolution = 'done', done_at = completed_at, resolution_reason = reason,
+		completion_outcome = outcome
+	where id = step_id and status = 'open'
+	returning * into completed;
+	if not found then
+		raise exception 'the occurrence has already ended'
+			using errcode = 'check_violation', constraint = 'next_step_completion_open';
+	end if;
+	if completed.repeat_cadence is null then return; end if;
+
+	next_due := next_step_repeat_due(completed.repeat_anchor_on,
+		greatest(completed.due_on, (completed_at at time zone 'America/Chicago')::date), completed.repeat_cadence);
+	insert into next_step (created_at, what, owner_party_id, due_on, deal_id, party_id, property_id,
+		repeat_cadence, repeat_anchor_on, repeat_predecessor_id)
+	values (clock_timestamp(), completed.what, completed.owner_party_id, next_due,
+		completed.deal_id, completed.party_id, completed.property_id,
+		completed.repeat_cadence, completed.repeat_anchor_on, completed.id)
+	returning id into successor_id;
+
+	insert into activity (id, kind, happened_at, summary)
+	values (successor_id, 'note', completed_at, 'Next repeating step due ' || to_char(next_due, 'YYYY-MM-DD') || ': ' || completed.what);
+	insert into activity_about (activity_id, deal_id, party_id, property_id)
+	values (successor_id, completed.deal_id, completed.party_id, completed.property_id);
+end $$;
+
+revoke all on function complete_next_step(uuid, timestamptz, text, text) from public;
+grant execute on function complete_next_step(uuid, timestamptz, text, text) to engine;
+
+create or replace function complete_next_step(step_id uuid, completed_at timestamptz, reason text) returns void
+language sql as $$
+	select complete_next_step(step_id, completed_at, reason, null);
+$$;
+
+-- Decide under the same grant row lock as revocation, without granting auth table access.
+create or replace function lock_claude_decision_grant(wanted_grant uuid, owner_id uuid, app_origin text, audience text)
+returns timestamptz
+language plpgsql security definer set search_path = pg_catalog, pg_temp as $$
+declare
+	deadline timestamptz;
+begin
+	select case when g.revoked_at is null and 'mcp:propose' = any(g.scopes) then g.expires_at end into deadline
+	from doctorcre_auth.claude_grant g
+	join doctorcre_auth.partner p on p.app_user_id = g.partner_id
+	where g.id = wanted_grant and g.partner_id = owner_id
+		and g.partner_id = nullif(current_setting('engine.user_id', true), '')::uuid
+		and g.issuer = app_origin and g.resource = audience
+	for update of g;
+	return deadline;
+end $$;
+revoke all on function lock_claude_decision_grant(uuid, uuid, text, text) from public;
+grant execute on function lock_claude_decision_grant(uuid, uuid, text, text) to engine;

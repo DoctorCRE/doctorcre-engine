@@ -21,7 +21,7 @@ export type PartnerSessionEnv = {
 	};
 };
 
-function sessionConfig(env: PartnerSessionEnv["Bindings"]) {
+export function sessionConfig(env: PartnerSessionEnv["Bindings"]) {
 	const appOrigin = env.PARTNER_APP_ORIGIN;
 	const connectionString = env.PARTNER_AUTH_DATABASE?.connectionString;
 	const secret = env.PARTNER_AUTH_SECRET;

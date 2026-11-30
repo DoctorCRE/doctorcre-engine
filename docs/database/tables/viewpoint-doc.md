@@ -2,6 +2,21 @@
 
 Each line shows a connection. The foreign keys below name the exact columns.
 
+### Claude proposal
+
+```mermaid
+---
+config:
+  layout: elk
+  flowchart:
+    htmlLabels: false
+---
+flowchart LR
+  center["Claude proposal"]
+  n0["Users and jobs (area)"]
+  center --- n0
+```
+
 ### Doc action policy
 
 ```mermaid
@@ -378,6 +393,7 @@ flowchart LR
 
 | From table and columns                                                                                               | To table and columns                                                                                           |
 | -------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------- |
+| [claude_proposal](next.claude_proposal.md) (`owner_user_id`, `owner_is_partner`)                                     | [app_user](next.app_user.md) (`id`, `is_account_partner`)                                                      |
 | [doc_action_preference](next.doc_action_preference.md) (`owner_user_id`, `is_account_partner`)                       | [app_user](next.app_user.md) (`id`, `is_account_partner`)                                                      |
 | [doc_action_preference](next.doc_action_preference.md) (`action_kind`)                                               | [doc_action_policy](next.doc_action_policy.md) (`action_kind`)                                                 |
 | [doc_chat_share](next.doc_chat_share.md) (`recipient_user_id`, `is_account_partner`)                                 | [app_user](next.app_user.md) (`id`, `is_account_partner`)                                                      |
@@ -430,10 +446,11 @@ flowchart LR
 
 Numbers count foreign keys between the two areas.
 
-[Changes and preferences](viewpoint-changes-preferences.md) (3) · [Deals](viewpoint-deals.md) (3) · [Email](viewpoint-email.md) (3) · [Home and calendar](viewpoint-home-calendar.md) (3) · [Knowledge](viewpoint-knowledge.md) (1) · [People](viewpoint-people.md) (2) · [Relationships](viewpoint-relationships.md) (4) · [Users and jobs](viewpoint-users-jobs.md) (7)
+[Changes and preferences](viewpoint-changes-preferences.md) (3) · [Deals](viewpoint-deals.md) (3) · [Email](viewpoint-email.md) (3) · [Home and calendar](viewpoint-home-calendar.md) (3) · [Knowledge](viewpoint-knowledge.md) (1) · [People](viewpoint-people.md) (2) · [Relationships](viewpoint-relationships.md) (4) · [Users and jobs](viewpoint-users-jobs.md) (8)
 
 ## Tables
 
+- [Claude proposal](next.claude_proposal.md)
 - [Doc action policy](next.doc_action_policy.md)
 - [Doc action preference](next.doc_action_preference.md)
 - [Doc chat share](next.doc_chat_share.md)

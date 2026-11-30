@@ -67,7 +67,10 @@ export function readDocEdits<T>(schema: z.ZodType<T>, value: unknown): T {
 async function lockTarget(
 	tx: Transaction<DB>,
 	{ kind, id }: z.infer<typeof target>["ref"],
-	lockPartyForUpdate = kind === "lead",
+	{
+		save = "note",
+		lockPartyForUpdate = kind === "lead",
+	}: { save?: "note" | "next_step"; lockPartyForUpdate?: boolean } = {},
 ) {
 	if (kind !== "deal") {
 		// Match merge_party's order. New deal links need key-share on a lead's party.
@@ -75,7 +78,7 @@ async function lockTarget(
 		await sql`select id from party where id = ${id} ${lock}`.execute(tx);
 	}
 	const query = {
-		deal: sql`select id from deal where id = ${id} for key share`,
+		deal: sql`select id from deal where id = ${id} ${save === "next_step" ? sql`for no key update` : sql`for key share`}`,
 		lead: sql`select r.party_id from party_role r
 			where r.party_id = ${id} and ${searchableLead} for share of r`,
 		client: sql`select party_id from client where party_id = ${id} for key share`,
@@ -83,6 +86,25 @@ async function lockTarget(
 	const { rows } = await query[kind].execute(tx);
 	if (!rows.length) throw new SaveRefusal(new Refusal(409, "target_changed"));
 	return kind === "deal" ? { deal_id: id } : { party_id: id };
+}
+
+export async function saveDocNote(
+	tx: Transaction<DB>,
+	ref: z.infer<typeof target>["ref"],
+	text: string,
+	idempotency_key: string,
+) {
+	const subject = await lockTarget(tx, ref);
+	const { activity_id } = await recordActivity(tx, {
+		idempotency_key,
+		kind: "note",
+		about: [subject],
+		summary: text,
+		from_party_id: null,
+		reached: null,
+		email: null,
+	});
+	return activity_id;
 }
 
 export async function saveDocRecord(
@@ -97,20 +119,17 @@ export async function saveDocRecord(
 		kind,
 		target: { ref, href },
 	} = proposal;
-	const subject = await lockTarget(tx, ref);
 	if (kind === "note") {
 		const { text } = readDocEdits(noteEdits, edits);
-		const { activity_id } = await recordActivity(tx, {
+		const id = await saveDocNote(
+			tx,
+			ref,
+			text ?? proposal.text,
 			idempotency_key,
-			kind,
-			about: [subject],
-			summary: text ?? proposal.text,
-			from_party_id: null,
-			reached: null,
-			email: null,
-		});
-		return { kind, id: activity_id, href };
+		);
+		return { kind, id, href };
 	}
+	const subject = await lockTarget(tx, ref, { save: kind });
 	const { what, due_on } = readDocEdits(stepEdits, edits);
 	try {
 		const { next_step_id } = await createStep(tx, {
@@ -359,7 +378,7 @@ async function applyPlanLine(
 	const { kind } = line;
 	if (kind === "new_deal") {
 		const { ref } = line.client;
-		await lockTarget(tx, ref, true);
+		await lockTarget(tx, ref, { lockPartyForUpdate: true });
 		const { kind, reason, ...fields } = line.fields;
 		const { deal_id } = await addDeal(
 			tx,

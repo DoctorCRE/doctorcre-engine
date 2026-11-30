@@ -2580,6 +2580,7 @@ const OWNER_RULES: Record<string, Case[]> = {
 };
 // What the engine may change; every other column, and every row of history, stays as stored.
 const CHANGEABLE: Record<string, string[]> = {
+	claude_proposal: ["status"],
 	knowledge_revision: [
 		"age_band",
 		"amount",
@@ -2858,6 +2859,7 @@ const CHANGEABLE: Record<string, string[]> = {
 	party_phone: ["is_primary", "label"],
 	activity: ["from_party_id", "happened_at", "summary"],
 	next_step: [
+		"completion_outcome",
 		"done_at",
 		"due_on",
 		"hold_until",
@@ -2899,6 +2901,14 @@ const STAMP_COLUMNS = [
 	"changed_for_user_id",
 ];
 const DEFAULTED: Record<string, string[]> = {
+	claude_proposal: [
+		"created_at",
+		"expires_at",
+		"id",
+		"owner_is_partner",
+		"save_key",
+		"status",
+	],
 	doc_action_preference: ["is_account_partner"],
 	doc_turn_attachment: ["claim_id", "link_hash"],
 	doc_email_draft: ["approval_id", "version"],
@@ -2981,6 +2991,7 @@ const DEFAULTED: Record<string, string[]> = {
 		"changed_by_job",
 		"changed_by_user_id",
 		"changed_for_user_id",
+		"completion_outcome",
 		"home_call_follow_up_id",
 		"home_step_id",
 		"resolution_event_id",
@@ -3821,6 +3832,11 @@ test("next-step end states reject contradictory times, reasons and evidence", as
 			"next_step_cancellation_reason",
 		],
 		["resolution_reason = 'Not needed'", "next_step_cancellation_reason"],
+		["completion_outcome = 'Sent terms'", "next_step_completion_outcome"],
+		[
+			"resolution = 'done', completion_outcome = ' '",
+			"next_step_completion_outcome",
+		],
 		[
 			"resolution = 'done', resolution_reason = 'Not needed'",
 			"next_step_cancellation_reason",
@@ -4348,6 +4364,7 @@ test("everything about the LOI deal comes back in one read, each list in order",
 				step_items: [],
 				source_ref: null,
 				done_at: "2026-03-13T18:00:00+00:00",
+				completion_outcome: null,
 				repeat_anchor_on: null,
 				repeat_cadence: null,
 				repeat_predecessor_id: null,
@@ -4369,6 +4386,7 @@ test("everything about the LOI deal comes back in one read, each list in order",
 				source_ref: null,
 				done_at: null,
 				repeat_anchor_on: null,
+				completion_outcome: null,
 				repeat_cadence: null,
 				repeat_predecessor_id: null,
 				resolution: null,

@@ -64,7 +64,7 @@ export async function addCriticalDate(
 		kind: string;
 		due_on: string;
 		source: string;
-		note?: string | null;
+		note?: string | null | undefined;
 	},
 ) {
 	const { id } = await tx

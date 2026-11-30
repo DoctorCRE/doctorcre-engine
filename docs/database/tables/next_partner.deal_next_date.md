@@ -14,8 +14,8 @@ CREATE VIEW deal_next_date AS (
            FROM next_partner.proposal p
           WHERE ((p.next_step_id = s.id) AND p.keeps_deal_date AND (p.decided_at = s.done_at) AND (NOT (EXISTS ( SELECT
                    FROM next_partner.next_step newer
-                  WHERE ((newer.deal_id = s.deal_id) AND (newer.item_title IS NULL) AND (newer.created_at > p.decided_at))))))))))
-  ORDER BY deal_id, created_at DESC, id DESC
+                  WHERE ((newer.deal_id = s.deal_id) AND (newer.item_title IS NULL) AND (newer.created_at > p.decided_at) AND ((newer.call_activity_id IS NOT NULL) = (s.call_activity_id IS NOT NULL)))))))))))
+  ORDER BY deal_id, (call_activity_id IS NOT NULL), created_at DESC, id DESC
 )
 ```
 

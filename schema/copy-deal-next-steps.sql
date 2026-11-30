@@ -153,14 +153,21 @@ insert into not_copied
 select id, 'call_contact_party_id', contact_party_id::text, 'call_contact_not_copied'
 from post_call_source where contact_party_id is not null and contact_id is null;
 
-with ready as (
- select s.*, row_number() over (
-  partition by deal_id, party_id, owner, resolution is null and item_title is null
-  order by owner_inferred, source <> 'deal_note', created_at, id
+create temp table ready_step on commit drop as
+ select s.*, c.session_id, c.evidence_quote, c.contact_id, row_number() over (
+  partition by deal_id, party_id, owner, resolution is null and item_title is null, (c.session_id is not null)
+  order by owner_inferred, source <> 'deal_note', created_at, s.id
  ) as rank
- from step_candidate s where not exists (select from step_refusal r where r.id = s.id)
+ from step_candidate s left join post_call_source c on c.id = s.id and s.source = 'capture_post_call_action'
+ where not exists (select from step_refusal r where r.id = s.id)
   and not exists (select from next_step copied where copied.id = s.id)
-)
+  and (current_setting('engine.copy_step_kind_backfill', true) is distinct from 'on' or (
+   s.deal_id is not null and s.owner is not null and not s.owner_inferred
+   and s.resolution is null and s.item_title is null
+   and exists (select from next_step kept where kept.deal_id = s.deal_id and kept.owner_party_id = s.owner
+    and kept.status = 'open' and kept.item_title is null)
+  ));
+
 insert into next_step (id, deal_id, party_id, what, due_on, hold_until, owner_party_id, item_title, item_bullets, source_ref, resolution, done_at, resolved_at,
  resolution_reason, resolution_event_id, created_at, changed_at, changed_by_user_id, changed_by_job, changed_for_user_id,
  call_activity_id, call_evidence_quote, call_contact_party_id)
@@ -168,12 +175,13 @@ select s.id, deal_id, party_id, copy_note_text(what), due_on, hold_until, owner,
  case when replaced then 'cancelled' else resolution end, done_at, resolved_at,
  case when replaced then 'replaced at the move' else resolution_reason end, resolution_event_id,
  created_at, changed_at, changed_by_user_id, changed_by_job, changed_for_user_id,
- c.session_id, c.evidence_quote, c.contact_id
-from ready s left join post_call_source c on c.id = s.id and s.source = 'capture_post_call_action'
+ s.session_id, s.evidence_quote, s.contact_id
+from ready_step s
 cross join lateral (values (owner_inferred and owner is not null and resolution is null and item_title is null and (rank > 1 or exists (
   select from next_step kept where kept.id <> s.id and kept.owner_party_id = s.owner
    and (kept.deal_id, kept.party_id) is not distinct from (s.deal_id, s.party_id)
    and kept.status = 'open' and kept.item_title is null
+   and (kept.call_activity_id is not null) = (s.session_id is not null)
  )))) moved(replaced)
 order by owner_inferred, source <> 'deal_note', created_at, s.id on conflict do nothing;
 
@@ -185,10 +193,10 @@ where copied.what = copy_note_text(s.what) and s.what <> regexp_replace(n.descri
 
 insert into not_copied
 select s.id, 'next_step', kept.id::text, 'open_step_exists'
-from step_candidate s join next_step kept on kept.owner_party_id = s.owner
+from ready_step s join next_step kept on kept.owner_party_id = s.owner
  and (kept.deal_id, kept.party_id) is not distinct from (s.deal_id, s.party_id)
 where kept.id <> s.id and s.resolution is null and s.item_title is null and kept.status = 'open' and kept.item_title is null
- and not exists (select from step_refusal r where r.id = s.id)
+ and (kept.call_activity_id is not null) = (s.session_id is not null)
  and not exists (select from next_step copied where copied.id = s.id);
 
 insert into not_copied select n.id, f.field, f.value, f.reason from old_action n join step_candidate s using (id)
@@ -210,4 +218,6 @@ from step_candidate s where s.changed_by_job = 'agent' and s.changed_for_user_id
 insert into not_copied select id, 'kind', kind, 'task_kind_unconfirmed' from public.activity where kind = 'task';
 set constraints all immediate;
 alter table next_step enable trigger stamp_change;
-select * from not_copied order by old_id, field, value, reason;
+select * from not_copied
+where current_setting('engine.copy_step_kind_backfill', true) is distinct from 'on' or reason = 'open_step_exists'
+order by old_id, field, value, reason;

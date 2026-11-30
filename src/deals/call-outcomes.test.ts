@@ -102,8 +102,8 @@ before(async () => {
 		insert into proposal (id, kind, activity_id, activity_kind, proposed_by_job, deal_id, evidence, from_phase, to_phase) values
 			('${phase}', 'phase_move', '${decisionCall}', 'call', 'old_system', '${decisionDeal}', 'Move to Legal.', 'research', 'legal'),
 			('${stale}', 'phase_move', '${decisionCall}', 'call', 'old_system', '${decisionDeal}', 'Move elsewhere.', 'research', 'closing');
-		insert into next_step (id, deal_id, what, owner_party_id, due_on)
-			values ('${existingStep}', '${decisionDeal}', 'Send the plan', '${joe}', '2025-02-08');
+		insert into next_step (id, deal_id, what, owner_party_id, due_on, call_activity_id, call_evidence_quote)
+			values ('${existingStep}', '${decisionDeal}', 'Send the plan', '${joe}', '2025-02-08', '${decisionCall}', 'Example quote');
 		insert into proposal (id, kind, activity_id, activity_kind, proposed_by_job, deal_id, what, evidence, owner_party_id, due_on)
 			values ('${assigned}', 'next_step', '${decisionCall}', 'call', 'old_system', '${decisionDeal}',
 				' SEND  THE plan. ', 'Send the plan.', '${joe}', '2025-02-09');
@@ -353,7 +353,7 @@ test("accepting a private log appends to its call and writes no shared note", as
 	);
 });
 
-test("accepting an assigned action leaves an existing step and its date intact", async () => {
+test("accepting an assigned action names its same-kind conflict and keeps the existing date", async () => {
 	const response = await decide(assigned, "accept");
 	assert.equal(response.status, 409);
 	assert.partialDeepStrictEqual(await response.json(), {
