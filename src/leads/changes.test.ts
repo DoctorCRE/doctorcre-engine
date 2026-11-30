@@ -22,7 +22,7 @@ before(async () => {
 	await setup();
 	await db.query(`begin;
 		set local engine.job = 'old_system';
-		insert into how_found values ('referral', 'Referral');
+		insert into how_found values ('referral', 'Referral'), ('inbound', 'Inbound');
 		insert into role (slug, label) values ('lead', 'Lead'), ('client', 'Client');
 		insert into stage values ('lead', 'new', 'New'), ('lead', 'qualified', 'Qualified'),
 			('lead', 'opportunity', 'Opportunity'), ('lead', 'nurture', 'Nurture'),
@@ -310,4 +310,248 @@ test("an explicit link records the exact client without converting the lead", as
 		).rows,
 		[{ lead_client_id: null }],
 	);
+});
+
+async function selection(intent: object, user = "joe") {
+	const response = await request(
+		{ user },
+		"leads/selection",
+		{ method: "POST", body: JSON.stringify(intent) },
+		switched,
+	);
+	assert.equal(response.status, 200);
+	return record(await response.json());
+}
+
+async function selectionLead() {
+	const id = randomUUID();
+	await db.query(`begin;
+		set local engine.job = 'old_system';
+		insert into party (id, kind, name, how_found) values ('${id}', 'person', 'Example Selection Lead', 'referral');
+		insert into party_role (party_id, role, stage) values ('${id}', 'lead', 'new');
+		commit;`);
+	return id;
+}
+
+async function claimIntent(id: string) {
+	const detail = (await board(id)).detail;
+	assert.equal(detail.revision, String(detail.base_version));
+	const { leads } = await read("leads?workspace=leads");
+	assert.ok(Array.isArray(leads));
+	assert.equal(
+		leads.map(record).find((lead) => lead.id === id)?.revision,
+		detail.revision,
+	);
+	return {
+		kind: "save",
+		id,
+		revision: detail.revision,
+		key: randomUUID(),
+		action: { kind: "claim" },
+	};
+}
+
+function undoIntent(
+	claim: Awaited<ReturnType<typeof claimIntent>>,
+	receipt: ReturnType<typeof record>,
+) {
+	return {
+		kind: "undo",
+		id: claim.id,
+		revision: receipt.revision,
+		key: randomUUID(),
+		saveKey: claim.key,
+	};
+}
+
+test("a selected claim and its Undo each commit only once and replay the exact receipt", async () => {
+	const partyId = await selectionLead();
+	const id = randomUUID();
+	await db.query(`begin; set local engine.job = 'old_system';
+		insert into outside_id (source, value, party_id) values ('old_system_lead', '${id}', '${partyId}');
+		commit;`);
+	const owners = async () =>
+		(
+			await db.query(
+				`select new_value->>'owner_user_id' as owner from change where table_name = 'party_role'
+			and record = jsonb_build_object('party_id', $1::uuid, 'role', 'lead') and action = 'update' order by id`,
+				[partyId],
+			)
+		).rows;
+	const claim = await claimIntent(id);
+	const results = await Promise.all([selection(claim), selection(claim)]);
+	const revision = String((await board(id)).detail.base_version);
+	assert.notEqual(revision, claim.revision);
+	const receipt = {
+		status: "saved",
+		id,
+		revision,
+		undoable: true,
+		party_id: partyId,
+	};
+	assert.deepEqual(
+		results.find((result) => !result.replayed),
+		receipt,
+	);
+	assert.deepEqual(
+		results.find((result) => result.replayed),
+		{ ...receipt, replayed: true },
+	);
+
+	const undo = undoIntent(claim, receipt);
+	assert.equal(
+		(await selection({ ...undo, key: randomUUID() }, "dell")).status,
+		"refused",
+	);
+	assert.equal(
+		(await selection({ ...undo, key: randomUUID(), id: partyId })).status,
+		"refused",
+	);
+	assert.equal(
+		(await selection({ ...undo, key: randomUUID(), revision: claim.revision }))
+			.status,
+		"changed",
+	);
+	assert.equal((await board(id)).detail.owner, "joe");
+	assert.deepEqual(await owners(), [{ owner: joe }]);
+
+	const undone = await selection(undo);
+	const after = (await board(id)).detail;
+	assert.equal(after.owner, null);
+	assert.notEqual(String(after.base_version), revision);
+	assert.deepEqual(undone, {
+		status: "saved",
+		id,
+		revision: String(after.base_version),
+		undoable: false,
+	});
+	assert.deepEqual(await selection(undo), { ...undone, replayed: true });
+	assert.deepEqual(await selection(claim), { ...receipt, replayed: true });
+	assert.deepEqual(await owners(), [{ owner: joe }, { owner: null }]);
+});
+
+test("a selected claim and Undo refuse stale reviews and newly ineligible or archived leads", async () => {
+	const edited = await selectionLead();
+	const stale = await claimIntent(edited);
+	assert.equal(
+		(
+			await save(edited, {
+				...command(Number(stale.revision), "stage"),
+				stage: "qualified",
+			})
+		).ok,
+		true,
+	);
+	const refused = await selection(stale);
+	assert.equal(refused.status, "changed");
+	assert.equal((await board(edited)).detail.owner, null);
+
+	const claim = await claimIntent(edited);
+	const result = await selection(claim);
+	assert.equal(result.status, "saved");
+	assert.equal(
+		(
+			await save(edited, {
+				...command(Number(result.revision), "stage"),
+				stage: "opportunity",
+			})
+		).ok,
+		true,
+	);
+	const { stage, owner, revision, updated_at } = (await board(edited)).detail;
+	assert.equal(owner, "joe");
+	assert.equal((await selection(undoIntent(claim, result))).status, "changed");
+	assert.partialDeepStrictEqual((await board(edited)).detail, {
+		stage,
+		owner,
+		revision,
+		updated_at,
+	});
+	assert.deepEqual(await selection(stale), { ...refused, replayed: true });
+
+	const blocked = await selectionLead();
+	const blockedClaim = await claimIntent(blocked);
+	const blockedResult = await selection(blockedClaim, "dell");
+	assert.equal(blockedResult.status, "saved");
+	await db.query(`begin; set local engine.job = 'old_system';
+		insert into do_not_contact (party_id, reason) values ('${blocked}', 'Example request');
+		commit;`);
+	const blockedUndo = await selection(
+		undoIntent(blockedClaim, blockedResult),
+		"dell",
+	);
+	assert.equal(blockedUndo.status, "refused");
+	assert.equal((await board(blocked)).detail.owner, "dell");
+
+	const excluded = await selectionLead();
+	await db.query(`begin; set local engine.job = 'old_system';
+		insert into party_role (party_id, role) values ('${excluded}', 'client');
+		insert into client (party_id) values ('${excluded}');
+		commit;`);
+	assert.equal(
+		(await selection(await claimIntent(excluded))).status,
+		"refused",
+	);
+
+	const archive = await selectionLead();
+	const archivedIntent = await claimIntent(archive);
+	assert.equal(
+		(
+			await save(archive, {
+				...command(Number(archivedIntent.revision), "stage"),
+				stage: "archived",
+				reason: "Example ended",
+			})
+		).ok,
+		true,
+	);
+	assert.equal((await selection(await claimIntent(archive))).status, "refused");
+	assert.equal((await board(archive)).detail.owner, null);
+});
+
+test("a selected claim leaves pending email attention for the ordinary card Claim", async () => {
+	const evidence =
+		"Example Clinic needs help finding space. Contact intake@clinic.example.test.";
+	const response = await request(
+		{ job: "mail_capture", for_user: "joe" },
+		"leads/email-intake",
+		{
+			method: "POST",
+			body: JSON.stringify({
+				idempotency_key: randomUUID(),
+				kind: "lead_source",
+				happened_at: "2026-11-02T15:00:00Z",
+				email: {
+					message_id: "selection@example.test",
+					sender: "notices@example.test",
+					recipients: [{ address: "partner@example.test", kind: "to" }],
+					subject: "Example lead",
+					body: evidence,
+				},
+				evidence,
+				prospect: {
+					kind: "company",
+					name: "Example Clinic",
+					email: "intake@clinic.example.test",
+				},
+			}),
+		},
+	);
+	assert.equal(response.status, 201);
+	const { party_id } = record(await response.json());
+	assert.ok(typeof party_id === "string");
+	const claim = await claimIntent(party_id);
+	const refused = await selection(claim);
+	assert.deepEqual(refused, {
+		status: "refused",
+		message: "Open the lead to claim it and clear New from email.",
+	});
+	assert.equal((await board(party_id)).detail.new_from_email, true);
+	assert.equal((await board(party_id)).detail.owner, null);
+	assert.equal(
+		(await save(party_id, command(Number(claim.revision), "claim"))).ok,
+		true,
+	);
+	assert.equal((await board(party_id)).detail.new_from_email, false);
+	assert.deepEqual(await selection(claim), { ...refused, replayed: true });
 });

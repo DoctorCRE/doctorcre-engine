@@ -64,11 +64,14 @@ Vendors opens on a tile for each vendor category.
 - [ ] Filters apply as they change, with no Apply.
 - [ ] When nothing matches, the table shows one line, "No vendors match these filters", and **Clear filters**, which clears the territory, the relationship, Quiet and the search.
 
+[Set relationship for selected vendors](../visuals/flows.md#g122--set-a-reversible-vendor-relationship) reviews and saves each vendor separately. Check outcome retries the same request. **Undo** restores the level, ruling and reason exactly as they were. A later edit to the vendor role or categories, even a category added and then removed, asks the partner to refresh. Use the card to change a copied ruling whose reason was never recorded. A save with no change has no Undo.
+
 ## A vendor's card
 
 - [ ] Clicking a row opens the vendor's card beside the table. The table stays, so the next vendor is one click away. The x closes the card.
 - [ ] The card shows the colored name with its shape, then the firm, the categories and the owner, labelled.
 - [ ] The relationship is a button, such as "Building ▾". It lists the four levels and Not rated, then **Park** and **Avoid**, then **Want to meet**, which turns on and off. Park and Avoid ask for a reason before they save. The reason shows beside the button from then on.
+
 - [ ] **Edit** and **Link to someone** work as before.
 - [ ] Then the next step, Contacts & offices, Conversations, Relationships, Partnership (deals worked and referred, offers, seeking) and Where.
 - [ ] Open a named loan program for approved terms, sources, and distinct deals chosen and closed. A program without research says “No sourced terms yet.” **Propose term edit** opens [Knowledge](knowledge.md).

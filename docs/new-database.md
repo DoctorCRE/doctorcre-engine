@@ -1153,6 +1153,14 @@ The drawer's `plans` text omits old research tags. The read keeps the original n
 
 With `LEADS_READ_SCHEMA=next`, `POST /api/engine/leads/:lead_id/changes` accepts the board's UUID, `expected_actor`, the lead's `base_version`, and an `idempotency_key`. Claim gives an eligible unowned lead outside Archived to the signed-in partner and clears any pending email badge in the same transaction. A concurrent claim using the same lead version receives `409 version_conflict`. Acknowledgement can succeed even if the supplied lead version has since changed. Stage edits use change history. An archive records the partner's reason in `lead_stage_move`.
 
+### Selected lead claims and Undo
+
+The next Leads board and drawer give the exact lead change ID as the string `revision`. `POST /api/engine/leads/selection` accepts one reviewed lead ID and revision at a time. The Claim intent is `{ kind: "save", id, revision, key, action: { kind: "claim" } }`. Use the lead ID from the read, including a copied lead's ID when present. The engine checks the revision, owner, stage, client and contact exclusions, and pending email under the same lock as the card's Claim. Pending email stays on the lead with its badge and the result asks the partner to use the card's Claim.
+
+Undo takes `{ kind: "undo", id, revision, key, saveKey }` with the original Claim's `key` as `saveKey`, the saved revision and a distinct Undo key. The engine checks the authenticated partner's Claim receipt against both the exact lead ID and the party it claimed. Undo restores Unclaimed only while the saved revision and owner are still current and the lead is outside Archived and passes the same client and contact exclusions.
+
+The selected lead and vendor saves both return HTTP 200 with `{ status: "saved", id, revision, undoable }` or `{ status: "refused" | "changed", message }`. The saved revision is the one after the operation; `changed` asks the partner to refresh and review. Each UUID `key` stores one outcome for that authenticated partner and exact intent. Check outcome replays the same request and receives the original result with `replayed: true`. Both selection endpoints return `409 key_reuse` if a request reuses a key with different arguments or a different authenticated partner. Undo has its own outcome and never offers another Undo.
+
 For an existing schema, apply `schema/add-lead-email-ack-grant.sql` after production approval. The grant covers only the two acknowledgement columns. Until it is applied, eligible Claim and acknowledgement saves return `503 database_unavailable` and roll back. Reads keep working. Fresh schemas include this grant.
 
 The board suggests clients with the same name after trimming and ignoring case. Link stores the chosen client's exact party ID in `party_role.lead_client_id`. The database lets a direct partner set the link once to an existing same-name client on a different party. If the selected client exists and its name no longer matches or was never a match, the save returns `409 client_not_suggested`. The card leaves Leads. Both parties keep their roles and histories, and the link has no effect on Deals Prospects.
@@ -2014,6 +2022,14 @@ The list and drawer show live vendors and their current relationship partner. Co
 Track record counts come from `vendor_track_record`. A deal counts even when its work date is unknown. The first and last work dates use participation saved through the new system. A dated introduction that led to a deal can also set the Last deal date. The old coverage verification timestamp, manual override and rating edit version return null.
 
 **Later.** The copy leaves vendor work dates unknown. Preserving them needs a design decision about a nullable participation date or a field for its source.
+
+### Selected vendor relationships and Undo
+
+The next Vendors list and drawer return `revision` as a string. It comes from the latest change ID for the vendor role and its category memberships, including removed memberships and memberships moved in by a merge. A category added and then removed invalidates the earlier revision. Selection saves, ordinary vendor edits, and merges serialize on the party lock.
+
+`POST /api/engine/vendors/selection` accepts `{ kind: "save", id, revision, key, action: { kind: "set-relationship", relationship, reason } }`. Use the party UUID from the list's `id` or the drawer's `party_id`. The choices are `core`, `established`, `building`, `prospective`, `not_rated`, `parked` and `avoid`. Parked and Avoid require a recorded reason, and the other choices take `reason: null`. Setting a level clears the ruling and its reason. Setting a ruling keeps the level. Want to meet follows the card's rules.
+
+The save checks the reviewed revision under the party lock. A changed save records the exact prior relationship level, disposition and reason as `prior` with the post-save revision. Undo uses the same request shape and receipt rules as selected lead claims. It restores those three fields verbatim from the signed-in partner's original receipt only while its exact vendor ID and saved revision still match. A copied ruling with an import-only reason must be changed on its card. A no-op returns the current revision with `undoable: false`.
 
 ### Vendors redesign reads
 
