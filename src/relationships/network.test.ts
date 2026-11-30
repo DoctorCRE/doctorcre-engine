@@ -7,9 +7,11 @@ import { withSnapshot } from "../../scripts/test-database.ts";
 import { BusinessRefusal } from "../clients/read.ts";
 import { isArguments } from "../save-door.ts";
 import { doorTest } from "../test-door.ts";
+import { planNodes, readWithPlans } from "../test-read-plan.ts";
 import { withRollback } from "../test-rollback.ts";
 import worker from "../worker.ts";
 import { projectNetwork, readNetwork } from "./network.ts";
+import { readNextNetwork } from "./next-network.ts";
 
 const id = (n: number) =>
 	`00000000-0000-4000-8000-${String(n).padStart(12, "0")}`;
@@ -194,7 +196,7 @@ test("the network answers GET and an empty HEAD from the database", () =>
 	}));
 
 test("the switched graph shows current owners and opens Home steps and notes", async (t) => {
-	const { db, setup, cleanup, request } = doorTest();
+	const { db, setup, cleanup, request, readerUrl } = doorTest();
 	await setup();
 	t.after(async () => {
 		await db.query("rollback");
@@ -236,11 +238,16 @@ test("the switched graph shows current owners and opens Home steps and notes", a
 			('${person}', '${copied}', current_date - 60, current_date - 30),
 			('${person}', '${newClient}', current_date - 29, null),
 			('${person}', '${vendor}', current_date + 1, null);
+		insert into party (kind, name)
+			select 'person', 'Synthetic Directory Contact ' || n from generate_series(1, 100) n;
 		insert into app_user (id, slug) values ('${ME}', 'joe'), ('${id(902)}', 'dell');
 		insert into outside_id (source, value, party_id) values
 			('old_system', '${copied}', '${copied}'),
 			('old_system', '${clientId}', '${copied}'),
 			('old_system_ref', 'C-EX-2', '${copied}'),
+			('old_system_ref', 'V-EX-1', '${copied}'),
+			('old_system_ref', 'V-EX-2', '${copied}'),
+			('old_system_ref', 'P-EX-2', '${copied}'),
 			('old_system', '${id(401)}', '${lead}');
 		insert into party_role (party_id, role) values ('${copied}', 'client'),
 			('${vendor}', 'vendor'), ('${newClient}', 'client'), ('${blankVendor}', 'vendor');
@@ -250,10 +257,11 @@ test("the switched graph shows current owners and opens Home steps and notes", a
 		insert into party_territory (party_id, territory_id) values ('${vendor}', '${id(817)}');
 		insert into activity (id, kind, happened_at, summary) values
 			(md5('old_system:client:${clientId}:notes')::uuid, 'note', '2026-01-02', 'Copied client note'),
+			(md5('old_system:client:${copied}:notes')::uuid, 'note', '2026-01-01', 'Older copied client note'),
 			(md5('old_system:lead:${id(401)}:notes')::uuid, 'note', '2026-01-02', 'Copied lead note'),
 			(md5('old_system:lead:${id(401)}:source_detail')::uuid, 'note', '2026-01-03', 'Lead source detail');
 		insert into activity_about (activity_id, party_id)
-			select id, case when summary = 'Copied client note' then '${copied}' else '${lead}' end::uuid from activity;
+			select id, case when summary in ('Copied client note', 'Older copied client note') then '${copied}' else '${lead}' end::uuid from activity;
 		insert into do_not_contact (party_id, reason, until_date) values
 			('${person}', 'Example expired hold', current_date - 1),
 			('${newClient}', 'Example active hold', current_date + 7);
@@ -410,6 +418,44 @@ test("the switched graph shows current owners and opens Home steps and notes", a
 				worked[0]?.detail,
 				"Contractor (recorded 2026-01-04)\nLender (recorded 2026-01-03)",
 			);
+		},
+	);
+
+	await t.test(
+		"Directory batches company, legacy reference, and copied note lookups",
+		async (t) => {
+			const { result, plans } = await readWithPlans(
+				readerUrl,
+				ME,
+				readNextNetwork,
+				() => true,
+			);
+			const [plan] = plans;
+			assert.ok(plan);
+			assert.equal(result.nodes.length, nodes.length);
+			assert.equal(result.edges.length, edges.length);
+			assert.equal(result.referrals.length, referrals.length);
+			const repeatedLookups = [...planNodes(plan)].filter((node) => {
+				if (node["Node Type"] !== "Limit" || node["Actual Loops"] <= 1)
+					return false;
+				const tables = new Set(
+					[...planNodes(node)].map((child) => child["Relation Name"]),
+				);
+				return (
+					tables.has("party_company") ||
+					tables.has("activity_about") ||
+					(tables.has("outside_id") && !tables.has("party_territory"))
+				);
+			});
+			t.diagnostic(
+				JSON.stringify({
+					repeatedLookupLoops: repeatedLookups.map(
+						(node) => node["Actual Loops"],
+					),
+					buffers: plan["Shared Hit Blocks"] + plan["Shared Read Blocks"],
+				}),
+			);
+			assert.equal(repeatedLookups.length, 0);
 		},
 	);
 

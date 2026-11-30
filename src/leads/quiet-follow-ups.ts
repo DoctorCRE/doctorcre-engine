@@ -40,8 +40,23 @@ const OPEN_STAGES = [
 
 const today = chicagoDay(sql`now()`);
 
-export const quietProposals = (cadence: Cadence, ownerSlug: string | null) =>
-	sql<Proposal>`with subjects as (
+export const dueQuietSubjects = (
+	cadence: Cadence,
+	ownerSlug: string | null,
+	scope: "all" | "lead" = "all",
+) => sql`with open_steps as materialized (
+		select n.party_id,
+			min(n.due_on) filter (where hint.party_id is not null and edited.record is null) as next_action_date,
+			bool_or(hint.party_id is null or edited.record is not null) as has_regular_step
+		from (${openPartySteps()}) n
+		-- Only an untouched copied date overrides lead cadence.
+		left join outside_id hint on hint.party_id = n.party_id and hint.source = 'old_system_lead'
+			and n.id = md5('old_system:lead:' || hint.value || ':follow_up')::uuid
+		left join (
+			select distinct record from change where table_name = 'next_step' and action = 'update'
+		) edited on hint.party_id is not null and edited.record = jsonb_build_object('id', n.id)
+		group by n.party_id
+	), subjects as (
 		select r.role as subject_type, coalesce(legacy.value, p.id::text) as subject_id, p.id as party_id,
 			coalesce(legacy.registry_ref, vendor.ref, legacy.value, p.id::text) as ref,
 			p.name, r.owner_user_id as owner_id, u.slug as owner, c.party_id as client_id,
@@ -54,36 +69,34 @@ export const quietProposals = (cadence: Cadence, ownerSlug: string | null) =>
 		left join app_user u on u.id = r.owner_user_id
 		left join (${lastRecordedContacts}) recorded on recorded.party_id = p.id
 		left join client c on r.role = 'lead' and c.party_id = coalesce(r.lead_client_id, p.id)
+		left join open_steps steps on steps.party_id = p.id
+		left join open_steps client_steps on client_steps.party_id = c.party_id and c.party_id <> p.id
 		left join lateral (${copiedLeadIdentity(sql.ref("p.id"))}) legacy on r.role = 'lead'
 		left join lateral (
 			select min(value) as ref from outside_id
 			where party_id = p.id and source = 'old_system_ref' and value like 'V-%'
 		) vendor on r.role = 'vendor'
-		cross join lateral (
-			select min(n.due_on) filter (where hint.value is not null) as next_action_date,
-				count(*) filter (where hint.value is null) > 0 as has_open_step
-			from (${openPartySteps(sql.ref("p.id"))}) n
-			-- Only an untouched copied date overrides cadence.
-			left join outside_id hint on r.role = 'lead' and hint.party_id = p.id
-				and hint.source = 'old_system_lead'
-				and n.id = md5('old_system:lead:' || hint.value || ':follow_up')::uuid
-				and not exists (
-					select from change ch where ch.table_name = 'next_step' and ch.action = 'update'
-						and ch.record = jsonb_build_object('id', n.id)
-				)
-		) steps
 		where (${ownerSlug}::text is null or u.slug = ${ownerSlug}::text)
+			${scope === "lead" ? sql`and r.role = 'lead'` : sql``}
 			and ((r.role = 'lead' and r.stage = any(${OPEN_STAGES}::text[])
 				and not exists (select from active_do_not_contact dnc where dnc.party_id = p.id)
 				and coalesce(c.status, '') not in ('cold', 'paused')
-				and not steps.has_open_step
-				and (c.party_id = p.id or not exists (${openPartySteps(sql.ref("c.party_id"))})))
-			or (r.role = 'vendor' and ${vendorIsQuiet("r", "recorded", cadence.vendor_days)}))
+				and steps.has_regular_step is not true
+				and client_steps.party_id is null)
+			or (r.role = 'vendor' and ${vendorIsQuiet("r", "recorded", cadence.vendor_days, sql`steps.party_id is not null`)}))
 	), due as (
 		select s.*, coalesce(last_contact_on, created_on) as anchor_on,
 			coalesce(next_action_date, coalesce(last_contact_on, created_on) + interval_days) as due_on
 		from subjects s
 	)
+	select * from due where due_on <= ${today}`;
+
+export async function readQuietFollowUps(
+	db: Transaction<DB>,
+	cadence: Cadence,
+	ownerSlug: string | null,
+) {
+	const { rows } = await sql<Proposal>`
 	select d.subject_type, d.subject_id, d.party_id, d.ref, d.name, d.owner_id,
 		to_char(d.anchor_on, 'YYYY-MM-DD') as anchor_on,
 		case when d.last_contact_on is null then 'created_at' else 'last_contact' end as basis,
@@ -91,16 +104,8 @@ export const quietProposals = (cadence: Cadence, ownerSlug: string | null) =>
 		d.next_action_date, d.client_id, d.interval_days,
 		to_char(d.due_on, 'YYYY-MM-DD') as due_on, d.owner,
 		${today} - d.due_on as days_overdue
-	from due d
-	where d.due_on <= ${today}
-	order by d.due_on, d.subject_type, d.subject_id`;
-
-export async function readQuietFollowUps(
-	db: Transaction<DB>,
-	cadence: Cadence,
-	ownerSlug: string | null,
-) {
-	const { rows } = await sql<Proposal>`${quietProposals(cadence, ownerSlug)}
+	from (${dueQuietSubjects(cadence, ownerSlug)}) d
+	order by d.due_on, d.subject_type, d.subject_id
 		limit ${LIMIT + 1}`.execute(db);
 	if (rows.length > LIMIT) return { error: "limit_exceeded" } as const;
 	return {

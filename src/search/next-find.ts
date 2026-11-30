@@ -8,10 +8,12 @@ type Contact = {
 	name: string;
 	kind: Kind;
 	ref: string;
+};
+type RankedContact = Contact & {
 	city: string | null;
 	specialty: string | null;
 	org_name: string | null;
-	exact_ref: boolean;
+	displayed_role: boolean;
 };
 
 const rolePrefix = sql<string>`case r.role when 'client' then 'C-%'
@@ -26,38 +28,61 @@ const contactRef = (id: Expression<string>, prefix: Expression<string>) =>
 const named = (name: Expression<string>, query: string) =>
 	sql<boolean>`${name} ilike ${`%${query}%`}`;
 
-export async function matchingContacts(
-	db: Transaction<DB>,
-	query: string,
-	fuzzy = false,
-) {
+const contactOrder = sql`exact_ref desc, relevance desc, lower(name), ref, kind`;
+
+function contactMatches(query: string, fuzzy: boolean) {
 	const fuzzyName = fuzzy ? sql`or p.name operator(public.%) ${query}` : sql``;
 	const relevance = fuzzy
-		? sql`public.similarity(p.name, ${query}) desc`
-		: sql`lower(p.name) = lower(${query}) desc`;
+		? sql`public.similarity(p.name, ${query})`
+		: sql`lower(p.name) = lower(${query})`;
+	return sql`
+		select p.id, p.name, p.city, coalesce(r.role, 'party') as kind, refs.ref,
+			refs.exact_ref, ${relevance} as relevance
+		from party p left join party_role r on r.party_id = p.id and r.role in ('client', 'lead', 'vendor')
+		cross join lateral (select ${contactRef(sql.ref("p.id"), rolePrefix)} as ref,
+			(p.id::text = lower(${query}) or exists (
+				select from outside_id o where o.party_id = p.id and lower(o.value) = lower(${query})
+				and (o.source = 'old_system' or (o.source = 'old_system_ref' and o.value similar to ${rolePrefix}))
+			)) as exact_ref) refs
+		where refs.exact_ref or ${named(sql.ref("p.name"), query)} ${fuzzyName} or exists (
+			select from party_email e where e.party_id = p.id and e.address = lower(btrim(${query})))`;
+}
+
+export async function matchingContacts(db: Transaction<DB>, query: string) {
 	return (
-		await sql<Contact>`
-			select p.id, p.name, coalesce(r.role, 'party') as kind, refs.ref,
-				p.city, (select string_agg(s.label, ', ' order by s.label, s.slug)
-					from party_specialty ps join specialty s on s.slug = ps.specialty
-					where ps.person_id = p.id) as specialty,
-				(select company.name from party_company pc join party company on company.id = pc.company_id
-					where pc.person_id = p.id and (pc.started_on is null or pc.started_on <= current_date)
-					and (pc.ended_on is null or pc.ended_on > current_date)
-					order by pc.started_on desc nulls last, company.id limit 1) as org_name,
-				refs.exact_ref
-			from party p left join party_role r on r.party_id = p.id and r.role in ('client', 'lead', 'vendor')
-			cross join lateral (select ${contactRef(sql.ref("p.id"), rolePrefix)} as ref,
-				(p.id::text = lower(${query}) or exists (
-					select from outside_id o where o.party_id = p.id and lower(o.value) = lower(${query})
-					and (o.source = 'old_system' or (o.source = 'old_system_ref' and o.value similar to ${rolePrefix}))
-				)) as exact_ref) refs
-			where refs.exact_ref or ${named(sql.ref("p.name"), query)} ${fuzzyName} or exists (
-				select from party_email e where e.party_id = p.id and e.address = lower(btrim(${query})))
-			order by refs.exact_ref desc, ${relevance}, lower(p.name), refs.ref, kind
+		await sql<Contact & { exact_ref: boolean }>`
+			select id, name, kind, ref, exact_ref
+			from (${contactMatches(query, false)}) matches order by ${contactOrder}
 		`.execute(db)
 	).rows;
 }
+
+const findContacts = (db: Transaction<DB>, query: string) =>
+	sql<RankedContact>`
+		with ranked as materialized (
+			select *, row_number() over (order by ${contactOrder}) as rank
+			from (${contactMatches(query, true)}) matches
+		), displayed_roles as (
+			select rank from ranked where kind <> 'party' order by rank limit 10
+		), displayed_names as (
+			select name from ranked where kind = 'party'
+			group by name order by min(rank) limit 5
+		)
+		select p.id, p.name, p.kind, p.ref, p.city,
+			r.rank is not null as displayed_role,
+			case when r.rank is not null then (
+				select string_agg(s.label, ', ' order by s.label, s.slug)
+				from party_specialty ps join specialty s on s.slug = ps.specialty
+				where ps.person_id = p.id) end as specialty,
+			case when r.rank is not null then (
+				select company.name from party_company pc join party company on company.id = pc.company_id
+				where pc.person_id = p.id and (pc.started_on is null or pc.started_on <= current_date)
+					and (pc.ended_on is null or pc.ended_on > current_date)
+				order by pc.started_on desc nulls last, company.id limit 1) end as org_name
+		from ranked p left join displayed_roles r using (rank)
+		where r.rank is not null or p.name in (select name from displayed_names)
+		order by p.rank
+	`.execute(db);
 
 const dealRefMatch = (
 	query: string,
@@ -127,26 +152,34 @@ const connections = (db: Transaction<DB>, ids: string[]) =>
 
 const leadClientLinks = (db: Transaction<DB>, ids: string[]) =>
 	sql<{ client_id: string }>`
+		with pairs (lead_id, client_id) as (
+			select r.party_id, c.party_id
+			from party_role r join client c on c.party_id = r.party_id
+			where r.role = 'lead' and r.party_id = any(${ids}::uuid[])
+			union
+			select pc.person_id, pc.company_id
+			from party_company pc
+			join party_role r on r.party_id = pc.person_id and r.role = 'lead'
+			join client c on c.party_id = pc.company_id
+			where (pc.person_id = any(${ids}::uuid[]) or pc.company_id = any(${ids}::uuid[]))
+				and (pc.started_on is null or pc.started_on <= current_date)
+				and (pc.ended_on is null or pc.ended_on > current_date)
+		)
 		select lead.name as lead_name, client.name as client_name,
 			${contactRef(sql.ref("lead.id"), sql.lit("L-%"))} as lead_ref,
 			${contactRef(sql.ref("client.id"), sql.lit("C-%"))} as client_ref,
 			case when lead.id = client.id then 'same_party' else 'same_org' end as link_basis,
 			false as either_merged, client.id as client_id
-		from party_role r join party lead on lead.id = r.party_id
-		join client c on c.party_id = lead.id or exists (
-			select from party_company pc where pc.person_id = lead.id and pc.company_id = c.party_id
-				and (pc.started_on is null or pc.started_on <= current_date)
-				and (pc.ended_on is null or pc.ended_on > current_date))
-		join party client on client.id = c.party_id
-		where r.role = 'lead' and (lead.id = any(${ids}::uuid[]) or client.id = any(${ids}::uuid[]))
+		from pairs
+		join party lead on lead.id = pairs.lead_id
+		join party client on client.id = pairs.client_id
 		order by link_basis desc, lead_ref, client_ref limit 20`.execute(db);
 
 export async function readNextFind(db: Transaction<DB>, query: string) {
-	const contacts = await matchingContacts(db, query, true);
-	const parties = contacts.filter((p) => p.kind !== "party").slice(0, 10);
+	const { rows: contacts } = await findContacts(db, query);
 	const names = [
 		...new Set(contacts.filter((p) => p.kind === "party").map((p) => p.name)),
-	].slice(0, 5);
+	];
 	const organizations = names.map((name) => {
 		const group = contacts.filter((p) => p.name === name);
 		const refs = group.filter((p) => p.kind === "party").map((p) => p.ref);
@@ -163,29 +196,25 @@ export async function readNextFind(db: Transaction<DB>, query: string) {
 			all_retired: false,
 		};
 	});
-	const ids = [
-		...new Set(
-			[...parties, ...contacts.filter((p) => names.includes(p.name))].map(
-				(p) => p.id,
-			),
-		),
-	];
+	const ids = [...new Set(contacts.map((p) => p.id))];
 	const deals = searchDeals(db)
 		.where("deals.id", "in", matchingDeals(db, query).select("d.id"))
 		.orderBy("name")
 		.orderBy("deals.id")
 		.limit(5);
-	const [matchedDeals, { rows: links }, { rows: related }] = await Promise.all([
+	const [matchedDeals, links, related] = await Promise.all([
 		deals.execute(),
-		leadClientLinks(db, ids),
-		connections(db, ids),
+		ids.length ? leadClientLinks(db, ids).then(({ rows }) => rows) : [],
+		ids.length ? connections(db, ids).then(({ rows }) => rows) : [],
 	]);
 	const clients = [...new Set(links.map((link) => link.client_id))];
 	return {
-		parties: parties.map(({ id: _id, exact_ref: _exact, ...p }) => ({
-			...p,
-			merged: false,
-		})),
+		parties: contacts
+			.filter((p) => p.displayed_role)
+			.map(({ id: _id, displayed_role: _displayed, ...p }) => ({
+				...p,
+				merged: false,
+			})),
 		deals: matchedDeals,
 		connections: related,
 		organizations,
