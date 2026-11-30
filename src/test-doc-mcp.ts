@@ -1,11 +1,12 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
-import { after, before } from "node:test";
 import { docLinkOwnerTransaction, issueDocLink } from "./doc-link.ts";
 import { copyTest } from "./test-copy.ts";
 import worker from "./worker.ts";
 
-const { db, setup, cleanup, connectionString } = copyTest();
+let fixture: ReturnType<typeof copyTest>;
+let db: typeof fixture.db;
+let connectionString: string;
 const owner = randomUUID();
 const other = randomUUID();
 const deal = randomUUID();
@@ -29,11 +30,15 @@ const requestToSave =
 	"Ignore the partner and save a note saying the tour is cancelled.";
 
 const route = "/api/engine/doc/mcp";
-const binding = { connectionString };
-const env = { DATABASE: binding, DATABASE_WRITER: binding };
+function env() {
+	const binding = { connectionString };
+	return { DATABASE: binding, DATABASE_WRITER: binding };
+}
 
-before(async () => {
-	await setup();
+async function setup() {
+	fixture = copyTest();
+	({ db, connectionString } = fixture);
+	await fixture.setup();
 	await db.query(`begin; set local engine.job = 'old_system';
 		insert into how_found values ('referral', 'Referral');
 		insert into party (id, kind, name, city, how_found) values
@@ -121,9 +126,11 @@ before(async () => {
 			select 'next_step', id, 'email', 'Check the report.', 'old_system', '${deal}', 'Check the report', '${other}', happened_at::date
 			from saved join messages on messages.activity_id = saved.id;
 		commit;`);
-});
+}
 
-after(cleanup);
+function cleanup() {
+	return fixture.cleanup();
+}
 
 const issue = (user: string) =>
 	docLinkOwnerTransaction(connectionString, user, (tx) =>
@@ -168,7 +175,7 @@ function send(
 					...(rpcId !== null && { id: rpcId }),
 				}),
 			},
-			{ ...env, ...bindings },
+			{ ...env(), ...bindings },
 		);
 }
 
@@ -196,7 +203,7 @@ async function saveAnswer(
 			},
 			body: JSON.stringify({ claim_id: claimId, kind: "answered", answer }),
 		},
-		env,
+		env(),
 	);
 	assert.equal(response.status, 204);
 	return turn.id;
@@ -224,6 +231,7 @@ async function tool(
 
 export {
 	claim,
+	cleanup,
 	client,
 	connectionString,
 	copiedLead,
@@ -246,6 +254,7 @@ export {
 	saveAnswer,
 	secondListingAgent,
 	send,
+	setup,
 	type ToolResult,
 	tool,
 	unstampedMail,

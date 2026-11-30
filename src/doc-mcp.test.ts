@@ -1,11 +1,12 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
-import { test } from "node:test";
+import { after, before, test } from "node:test";
 import { URL } from "node:url";
 import { z } from "zod";
 import { type DocClaimState, validateDocAnswer } from "./doc-tools.ts";
 import {
 	claim,
+	cleanup,
 	client,
 	copiedLead,
 	db,
@@ -27,11 +28,15 @@ import {
 	saveAnswer,
 	secondListingAgent,
 	send,
+	setup,
 	type ToolResult,
 	tool,
 	unstampedMail,
 } from "./test-doc-mcp.ts";
 import worker from "./worker.ts";
+
+before(setup);
+after(cleanup);
 
 test("the engine speaks MCP only to the link credential and its current private claim", async () => {
 	const { credential } = await issue(owner);
@@ -856,7 +861,7 @@ test("Doc's link can propose a reply but cannot approve or send it", async () =>
 				},
 				body: JSON.stringify(submission),
 			},
-			env,
+			env(),
 		);
 		assert.equal(response.status, 401, path);
 	}

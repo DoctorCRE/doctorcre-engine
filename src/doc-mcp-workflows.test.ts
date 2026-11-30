@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { createHash, randomUUID } from "node:crypto";
 import { readFile } from "node:fs/promises";
-import { test } from "node:test";
+import { test as nodeTest, type TestContext } from "node:test";
 import { URL } from "node:url";
 import { z } from "zod";
 import { readNextDealDetail } from "./deals/next-detail.ts";
@@ -12,6 +12,7 @@ import { nextPartnerRead } from "./next-connection.ts";
 import { readSchema } from "./test-copy.ts";
 import {
 	claim,
+	cleanup,
 	client,
 	connectionString,
 	db,
@@ -27,8 +28,20 @@ import {
 	sameNameDeal,
 	saveAnswer,
 	send,
+	setup,
 	tool,
 } from "./test-doc-mcp.ts";
+
+function test(name: string, run: (t: TestContext) => Promise<void>) {
+	nodeTest(name, async (t) => {
+		try {
+			await setup();
+			await run(t);
+		} finally {
+			t.after(cleanup);
+		}
+	});
+}
 
 async function knowledgeRevision({
 	item = randomUUID(),

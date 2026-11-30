@@ -708,7 +708,7 @@ test("Doc comparison queues two exact same-kind picks and preserves old single p
 });
 
 test("the Doc record picker distinguishes same-name deals without cities", async () => {
-	const name = "Example Oak Clinic";
+	const name = "Zaffre Meridian Orthodontics";
 	const first = await sharedDeal(name);
 	const second = await sharedDeal();
 	await db.query(`begin; set local engine.job = 'old_system';
@@ -718,7 +718,7 @@ test("the Doc record picker distinguishes same-name deals without cities", async
 		update deal set name = '${name}', owner_user_id = '${owner}' where id = '${second.ref.id}';
 		commit;`);
 	const { records } = await client()(
-		"/records?query=Example%20Oak%20Clinic",
+		`/records?query=${encodeURIComponent(name)}`,
 		200,
 	);
 	assert.equal(records.length, 2);
