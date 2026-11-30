@@ -550,7 +550,7 @@ test("Own Claude through the Worker doors", async (t) => {
 				).status,
 				404,
 			);
-			const insufficient = await connect(session, "mcp:propose");
+			const insufficient = await connect(session, "offline_access");
 			const denied = await mcp(insufficient.access_token);
 			assert.equal(denied.status, 403);
 			assert.match(

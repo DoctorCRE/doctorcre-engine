@@ -31,6 +31,9 @@ const rpcResult = z.object({
 		content: z.unknown(),
 	}),
 });
+const toolList = z.object({
+	result: z.object({ tools: z.array(z.object({ name: z.string() })) }),
+});
 const target = { kind: "deal", id: deal };
 const note = { kind: "add_deal_note", deal_id: deal, text: "Example note" };
 const proposal = (action: object = note, evidence: object[] = [target]) => ({
@@ -118,11 +121,9 @@ test("Own Claude saves exact proposals under the originating live grant", async 
 		return { access, id };
 	};
 	const connection = await grant();
-	const rpc = (
-		args: unknown,
+	const sendRpc = (
+		message: { method: string; id?: number; params?: object },
 		access = connection.access,
-		method = "tools/call",
-		name = "propose_save",
 	) =>
 		request(
 			{ job: "fixture" },
@@ -136,9 +137,7 @@ test("Own Claude saves exact proposals under the originating live grant", async 
 				},
 				body: JSON.stringify({
 					jsonrpc: "2.0",
-					id: 1,
-					method,
-					params: { name, arguments: args },
+					...message,
 				}),
 			},
 			{
@@ -146,6 +145,15 @@ test("Own Claude saves exact proposals under the originating live grant", async 
 				PARTNER_APP_ORIGIN: issuer,
 				OWN_CLAUDE_RESOURCE: resource,
 			},
+		);
+	const rpc = (args: unknown, access?: string) =>
+		sendRpc(
+			{
+				id: 1,
+				method: "tools/call",
+				params: { name: "propose_save", arguments: args },
+			},
+			access,
 		);
 	const projection = async (response: Response) => {
 		assert.equal(response.status, 200);
@@ -232,13 +240,9 @@ test("Own Claude saves exact proposals under the originating live grant", async 
 				{ kind: "critical_date", id: date },
 				{ kind: "payment", id: payment },
 			];
-			const { result } = z
-				.object({
-					result: z.object({ tools: z.array(z.object({ name: z.string() })) }),
-				})
-				.parse(
-					await (await rpc(undefined, connection.access, "tools/list")).json(),
-				);
+			const { result } = toolList.parse(
+				await (await sendRpc({ id: 1, method: "tools/list" })).json(),
+			);
 			assert.ok(result.tools.some(({ name }) => name === "propose_save"));
 			for (const action of [
 				note,
@@ -423,12 +427,77 @@ test("Own Claude saves exact proposals under the originating live grant", async 
 					(id, "userId", "providerId", "accountId", "createdAt", "updatedAt")
 					values ('example-joe', 'example-joe', 'google', 'example-joe', now(), now())`);
 			}
+		},
+	);
 
+	await t.test(
+		"lets a proposal-only grant start an MCP session and discover its tool",
+		async () => {
 			const proposeOnly = await grant(["mcp:propose"]);
+			const refreshOnly = await grant(["offline_access"]);
+			const initialize = {
+				id: 1,
+				method: "initialize",
+				params: {
+					protocolVersion: "2025-11-25",
+					capabilities: {},
+					clientInfo: { name: "fixture", version: "1" },
+				},
+			};
+			const listTools = { id: 3, method: "tools/list" };
+			const started = await sendRpc(initialize, proposeOnly.access);
+			assert.equal(started.status, 200, initialize.method);
+			const session = z
+				.object({ result: z.object({ protocolVersion: z.string() }) })
+				.parse(await started.json());
+			assert.equal(session.result.protocolVersion, "2025-11-25");
+			assert.equal(
+				(
+					await sendRpc(
+						{ method: "notifications/initialized" },
+						proposeOnly.access,
+					)
+				).status,
+				202,
+			);
+			const ping = await sendRpc({ id: 2, method: "ping" }, proposeOnly.access);
+			assert.equal(ping.status, 200);
+			assert.deepEqual(await ping.json(), {
+				jsonrpc: "2.0",
+				id: 2,
+				result: {},
+			});
+			const listed = await sendRpc(listTools, proposeOnly.access);
+			assert.equal(listed.status, 200, listTools.method);
+			const { result } = toolList.parse(await listed.json());
+			assert.deepEqual(
+				result.tools.map(({ name }) => name),
+				["propose_save"],
+			);
 			assert.equal(
 				(await invoke(proposal(), proposeOnly.access)).status,
 				"pending",
 			);
+			for (const params of [
+				{ name: "find", arguments: { query: "Example" } },
+				{ name: "deal_board", arguments: {} },
+				{ name: "get_deal", arguments: { deal_id: deal } },
+				{ name: "recent_activity", arguments: { query: "Example" } },
+			]) {
+				const denied = await sendRpc(
+					{ id: 4, method: "tools/call", params },
+					proposeOnly.access,
+				);
+				assert.equal(denied.status, 403, params.name);
+				assert.equal(
+					denied.headers.get("WWW-Authenticate"),
+					`${metadata}, error="insufficient_scope", scope="mcp:read"`,
+				);
+			}
+			for (const message of [initialize, listTools]) {
+				const denied = await sendRpc(message, refreshOnly.access);
+				assert.equal(denied.status, 403, message.method);
+			}
 		},
 	);
 

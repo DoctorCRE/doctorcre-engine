@@ -156,7 +156,7 @@ test("Own Claude serves the signed-in read projections and exact filed text in b
 	await t.test(
 		"lists strict tools and challenges insufficient or invalid tokens",
 		async () => {
-			const wrongScope = await token(joe, "mcp:propose");
+			const wrongScope = await token(joe, "offline_access");
 			const denied = await rpc("tools/list", undefined, wrongScope);
 			const missing = await rpc("tools/list", undefined, credential());
 			const metadata = `Bearer resource_metadata="https://engine.example.test/.well-known/oauth-protected-resource/mcp"`;

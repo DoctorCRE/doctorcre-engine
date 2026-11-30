@@ -381,8 +381,10 @@ claudeResource.all(
 	async (c) => {
 		const target = c.get("claudeAudience");
 		const viewer = c.get("claudeViewer");
+		const canRead = viewer.scopes.includes("mcp:read");
+		const canPropose = viewer.scopes.includes("mcp:propose");
 		if (c.req.method !== "POST")
-			return viewer.scopes.includes("mcp:read")
+			return canRead
 				? c.body(null, 405, { ...headers, Allow: "POST" })
 				: challenge(target, 403);
 		const [
@@ -399,13 +401,16 @@ claudeResource.all(
 			.json()
 			.catch(() => undefined);
 		for (const message of Array.isArray(body) ? body : [body]) {
-			const scope =
-				isJSONRPCRequest(message) &&
-				message.method === "tools/call" &&
-				message.params?.name === proposalTool.name
-					? "mcp:propose"
-					: "mcp:read";
-			if (!viewer.scopes.includes(scope)) return challenge(target, 403, scope);
+			if (isJSONRPCRequest(message) && message.method === "tools/call") {
+				const scope =
+					message.params?.name === proposalTool.name
+						? "mcp:propose"
+						: "mcp:read";
+				if (!viewer.scopes.includes(scope))
+					return challenge(target, 403, scope);
+			} else if (!canRead && !canPropose) {
+				return challenge(target, 403);
+			}
 		}
 
 		const server = new Server(
@@ -413,9 +418,10 @@ claudeResource.all(
 			{ capabilities: { tools: {} } },
 		);
 		server.setRequestHandler(ListToolsRequestSchema, () => ({
-			tools: viewer.scopes.includes("mcp:propose")
-				? [...readTools, proposalTool]
-				: readTools,
+			tools: [
+				...(canRead ? readTools : []),
+				...(canPropose ? [proposalTool] : []),
+			],
 		}));
 		let lostGrant: 401 | 403 | undefined;
 		server.setRequestHandler(CallToolRequestSchema, async ({ params }) => {
