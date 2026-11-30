@@ -1358,7 +1358,13 @@ test("each record skill starts from its exact bound record with a minimal tool s
 			deal,
 			sameNameDeal,
 			"requirement_email",
-			["read", "read_document_text", "propose_save", "validate_answer"],
+			[
+				"draft_from_template",
+				"read",
+				"read_document_text",
+				"propose_save",
+				"validate_answer",
+			],
 		],
 		[
 			"deal",
@@ -1405,6 +1411,58 @@ test("each record skill starts from its exact bound record with a minimal tool s
 			{ kind: "clarification" },
 		);
 	}
+});
+
+test("a deal email skill drafts from a company template and hands the draft to the editable new email", async () => {
+	await db.query(`begin;
+		with v as (insert into email_template_variant (template_key, source_file)
+			values ('testimonial_request', 'Example.emltpl') returning id)
+		insert into email_template_part (variant_id, field, position, kind, text, label, fills_from)
+		select id, field, position, kind, text, label, fills_from from v, (values
+			('subject', 0, 'text', 'Example thanks for ', null, null),
+			('subject', 1, 'fill', null, 'Deal name', 'deal.name'),
+			('body', 0, 'text', 'Hi ', null, null),
+			('body', 1, 'fill', null, 'Client first name', 'party.client_contact.first_name'),
+			('body', 2, 'text', ', example closing words on ', null, null),
+			('body', 3, 'fill', null, 'Closing date', 'date.other'),
+			('body', 4, 'text', '.', null, null)
+		) as p(field, position, kind, text, label, fills_from);
+		commit;`);
+	const { credential } = await issue(owner);
+	const request = send(
+		credential,
+		await claim(owner, { kind: "deal", id: deal, skill: "requirement_email" }),
+	);
+	const input = { template_key: "testimonial_request" };
+	await tool(request, "draft_from_template", input, true);
+	await tool(request, "read", { source: `deal:${deal}` });
+	const drafted = await tool(request, "draft_from_template", input);
+	assert.partialDeepStrictEqual(drafted, {
+		status: "drafted",
+		subject: "Example thanks for Example Cedar Lease",
+		body: "Hi Example, example closing words on [[FILL: Closing date]].",
+		unfilled: [{ kind: "fill", field: "body", label: "Closing date" }],
+	});
+	assert.deepEqual(
+		await tool(request, "propose_save", {
+			kind: "new_email",
+			source: `deal:${deal}`,
+			recipients: ["client@example.test"],
+			subject: drafted.subject,
+			body: drafted.body,
+		}),
+		{
+			kind: "new_email",
+			recipients: ["client@example.test"],
+			subject: drafted.subject,
+			body: drafted.body,
+			target: {
+				ref: { kind: "deal", id: deal },
+				label: "Example Cedar Lease",
+				href: `/deals?deal=${deal}`,
+			},
+		},
+	);
 });
 
 test("Compare LOIs can read the exact deal and four filed LOIs in one claim", async () => {

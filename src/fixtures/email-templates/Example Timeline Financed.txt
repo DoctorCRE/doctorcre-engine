@@ -1,0 +1,10 @@
+key: due_diligence_timeline
+variant: property_type=building, financing=financed
+---
+Hi [[FILL: Client first name = party.client_contact.first_name]],
+
+Example text for [[FILL: Property address = deal.property_address]]. The study window ends [[FILL: Due Diligence Period end date = date.due_diligence]].
+Your lender is [[FILL: Lender = party.lender.name]] and escrow is with [[FILL: Escrow agent = party.escrow.name]].
+We will send [[CHOOSE: the survey | the survey and the title commitment]] next.
+
+[[FILL: Partner signature]]

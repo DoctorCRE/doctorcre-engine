@@ -9,6 +9,8 @@ before(async () => {
 	await setup();
 	// Rewind the current database to the schema the historical publications describe.
 	await db.query(`
+		drop table next.email_template_part, next.email_template_variant, next.email_template_trigger,
+			next.email_template;
 		drop table next.claude_proposal;
 		drop function next.guard_claude_proposal(), next.lock_claude_proposal_grant(text, text, text),
 			next.lock_claude_decision_grant(uuid, uuid, text, text);

@@ -1,0 +1,7 @@
+key: due_diligence_timeline
+variant: property_type=building, financing=cash
+subject: Example cash timeline for [[FILL: Deal name = deal.name]]
+---
+Hi [[FILL: Client first name = party.client_contact.first_name]],
+
+Example cash text. The study window ends [[FILL: Due Diligence Period end date = date.due_diligence]].

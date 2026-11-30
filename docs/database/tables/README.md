@@ -110,6 +110,10 @@
 | [next.email_mailbox](next.email_mailbox.md)                                                 | 6       |         | BASE TABLE |
 | [next.email_recipient](next.email_recipient.md)                                             | 8       |         | BASE TABLE |
 | [next.email_summary](next.email_summary.md)                                                 | 8       |         | BASE TABLE |
+| [next.email_template](next.email_template.md)                                               | 2       |         | BASE TABLE |
+| [next.email_template_part](next.email_template_part.md)                                     | 8       |         | BASE TABLE |
+| [next.email_template_trigger](next.email_template_trigger.md)                               | 6       |         | BASE TABLE |
+| [next.email_template_variant](next.email_template_variant.md)                               | 7       |         | BASE TABLE |
 | [next.follow_up_dispatch](next.follow_up_dispatch.md)                                       | 3       |         | BASE TABLE |
 | [next.home_mark](next.home_mark.md)                                                         | 20      |         | BASE TABLE |
 | [next.home_next_step](next.home_next_step.md)                                               | 24      |         | VIEW       |
