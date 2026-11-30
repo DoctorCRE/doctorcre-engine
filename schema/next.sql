@@ -8411,6 +8411,7 @@ begin
 			and t.state = 'answered'
 			and t.answer ->> 'kind' = case new.kind when 'doc_skill_question' then 'clarification' else 'answer' end
 			and not coalesce(t.context ? 'second_opinion_of', false)
+			and not coalesce(t.context @> '{"standing_job":true}'::jsonb, false)
 			and (new.kind = 'doc_skill_question'
 				or jsonb_typeof(t.answer -> 'proposal') is distinct from 'object'
 				or t.position = s.completed_position)

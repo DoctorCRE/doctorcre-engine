@@ -1409,27 +1409,21 @@ test("vendor outreach gives one result on Sent and keeps dated Done through a se
 		).status,
 		204,
 	);
-	const expectedStatus = [
+	assert.deepEqual(await events(), [{ kind: "doc_skill_result" }]);
+	assert.partialDeepStrictEqual(await session(), {
+		state: "done",
+		completed_at: done.completed_at,
+	});
+	assert.deepEqual(await vendorStatus(), [
 		{ state: "done", completed_at: done.completed_at, conversation_id },
-	];
-	const actual = {
-		events: await events(),
-		route: await session(),
-		vendor: await vendorStatus(),
-	};
-	assert.deepEqual(
-		{
-			events: actual.events,
-			state: actual.route.state,
-			completed_at: actual.route.completed_at,
-			vendor: actual.vendor,
-		},
-		{
-			events: [{ kind: "doc_skill_result" }],
-			state: "done",
-			completed_at: done.completed_at,
-			vendor: expectedStatus,
-		},
+	]);
+	await assert.rejects(
+		db.query(
+			`insert into home_update (user_id, vendor_id, doc_conversation_id, doc_turn_id, event_key, kind, what)
+			values ($1, $2, $3, $4, $4, 'doc_skill_result', 'Example result')`,
+			[owner, vendor, conversation_id, standing.turn.id],
+		),
+		{ code: "23514", constraint: "home_update_doc_event" },
 	);
 	await capture();
 	assert.deepEqual(await events(), [{ kind: "doc_skill_result" }]);
