@@ -19,7 +19,7 @@ before(async () => {
 		drop trigger check_doc_waiting_question on next.doc_turn;
 		drop function next.check_doc_waiting_question();
 		drop index next.doc_turn_one_waiting;
-		revoke update (question, cancelled_while_waiting) on next.doc_turn from engine;
+		revoke update (question, request_hash, cancelled_while_waiting) on next.doc_turn from engine;
 		alter table next.doc_turn drop column cancelled_while_waiting,
 			drop constraint doc_turn_progress, drop constraint doc_turn_claim_state,
 			add constraint doc_turn_claim_state check (

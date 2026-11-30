@@ -2742,6 +2742,7 @@ const CHANGEABLE: Record<string, string[]> = {
 		"claim_until",
 		"confirmation_key",
 		"question",
+		"request_hash",
 		"state",
 	],
 	stage: ["label"],

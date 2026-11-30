@@ -39,6 +39,6 @@ create trigger check_doc_waiting_question before update of question on doc_turn
 	for each row when (old.question is distinct from new.question)
 	execute function check_doc_waiting_question();
 
-grant update (question, cancelled_while_waiting) on doc_turn to engine;
+grant update (question, request_hash, cancelled_while_waiting) on doc_turn to engine;
 
 commit;

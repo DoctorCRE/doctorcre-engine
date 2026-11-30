@@ -18,7 +18,10 @@ import {
 	recordDocPoll,
 } from "./doc-link.ts";
 import type { DocChoice, DocChoices, DocProvider } from "./doc-models.ts";
-import { readDocClaimPreferences } from "./doc-preferences.ts";
+import {
+	proposeDocPreference,
+	readDocClaimPreferences,
+} from "./doc-preferences.ts";
 import { comparisonContext } from "./doc-reads.ts";
 import { type DocClaimState, validateDocAnswer } from "./doc-tools.ts";
 import type { DB } from "./next-database.d.ts";
@@ -134,13 +137,25 @@ async function promoteWaiting(
 	conversations: string[],
 ) {
 	if (!conversations.length) return;
-	await tx
-		.updateTable("doc_turn")
-		.set({ state: "queued" })
+	const waiting = await tx
+		.selectFrom("doc_turn")
+		.select(["id", "question"])
 		.where("owner_user_id", "=", owner)
 		.where("conversation_id", "in", conversations)
 		.where("state", "=", "waiting")
 		.execute();
+	for (const { id, question } of waiting) {
+		const answer = await proposeDocPreference(tx, question);
+		await tx
+			.updateTable("doc_turn")
+			.set(
+				answer
+					? { state: "answered", answer, answered_by: null }
+					: { state: "queued" },
+			)
+			.where("id", "=", id)
+			.execute();
+	}
 }
 
 const expiredTurns = (owner: Owner) => sql<boolean>`

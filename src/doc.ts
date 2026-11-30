@@ -773,6 +773,29 @@ function transact<T>(
 	});
 }
 
+type WaitingAsk = Pick<
+	Selectable<DB["doc_turn"]>,
+	"conversation_id" | "context" | "question" | "request_hash"
+>;
+
+function editedQuestionHash(turn: WaitingAsk, question: string) {
+	const args = {
+		conversation_id: turn.conversation_id,
+		question: turn.question,
+	};
+	if (sortedHash(args) === turn.request_hash)
+		return sortedHash({ ...args, question });
+	// Saved context can be inherited or expanded from a draft reference.
+	const draft = draftContext.safeParse(turn.context).data;
+	const context = draft
+		? { kind: draft.kind, id: draft.id, version: draft.version }
+		: turn.context;
+	const explicit = { ...args, context };
+	if (sortedHash(explicit) !== turn.request_hash)
+		throw new Error("Waiting Doc question has inconsistent request arguments");
+	return sortedHash({ ...explicit, question });
+}
+
 async function changeTurn(
 	c: Context<DocEnv>,
 	id: string,
@@ -796,14 +819,17 @@ async function changeTurn(
 			if (question !== undefined) {
 				const {
 					rows: [current],
-				} = await sql<Pick<Turn, "state">>`select t.state
+				} = await sql<
+					WaitingAsk & Pick<Turn, "state">
+				>`select t.state, t.conversation_id,
+					t.context, t.question, t.request_hash
 				from doc_turn t where ${target}`.execute(tx);
 				if (!current) return reject(404, "not_found");
 				if (current.state !== "waiting")
 					throw new DocTurnConflict("turn_started");
-				await sql`update doc_turn as t set question = ${question} where ${target}`.execute(
-					tx,
-				);
+				const requestHash = editedQuestionHash(current, question);
+				await sql`update doc_turn as t set question = ${question}, request_hash = ${requestHash}
+					where ${target}`.execute(tx);
 			} else {
 				const status = await stopDocTurn(tx, ACTING_USER, id);
 				if (status === "not_found") return reject(404, "not_found");

@@ -50,6 +50,7 @@ const refusal = {
 
 before(async () => {
 	await setup();
+	await db.query(await readSchema("add-doc-preferences.sql"));
 	await db.query(`begin; set local engine.job = 'old_system';
 		insert into party (id, kind, name) values
 			('${owner}', 'person', 'Example One'), ('${other}', 'person', 'Example Two'),
@@ -957,7 +958,10 @@ test("backup switched off leaves turns available to the Mac before the migration
 	await db.query(`drop trigger stamp_doc_turn_requeue on doc_turn;
 		drop function stamp_doc_turn_requeue();
 		alter table doc_turn drop column answered_by, drop column requeued_at`);
-	t.after(() => db.query(migration));
+	t.after(async () => {
+		await db.query(migration);
+		await db.query(await readSchema("add-doc-model-choice.sql"));
+	});
 	const { conversation_id } = await askDoc();
 	const fetch = t.mock.method(globalThis, "fetch", async () => reply());
 	await tick({ ...backupEnv, DOC_BACKUP: "false" });
@@ -5142,6 +5146,90 @@ const followUp = (conversation_id: string) => ({
 	idempotency_key: randomUUID(),
 	question: "Check the next record.",
 });
+
+test("Doc-stop retries the edited waiting question with the same key and context", async () => {
+	const send = client();
+	const credential = await issue(owner);
+	const first = await askDoc();
+	const ask = {
+		...followUp(first.conversation_id),
+		context: { kind: "deal", id: randomUUID() },
+	};
+	const { turn } = await send("/turns", 202, ask);
+	assert.equal(turn.state, "waiting");
+	const changed = { question: "Check the earlier record." };
+	await send(`/turns/${turn.id}/question`, 200, changed);
+	await send(`/turns/${first.turn.id}/cancel`, 200, {});
+	const work = await claim(credential);
+	assert.partialDeepStrictEqual(work.turn, { id: turn.id, ...changed });
+	assert.equal(
+		(await complete(credential, { claim_id: work.claim_id, kind: "failed" }))
+			.status,
+		204,
+	);
+	const retry = { ...ask, ...changed };
+	const requeued = (await send("/turns", 202, retry)).turn;
+	assert.partialDeepStrictEqual(requeued, {
+		id: turn.id,
+		idempotency_key: ask.idempotency_key,
+		question: changed.question,
+		context: ask.context,
+		state: "queued",
+	});
+	for (const different of [
+		ask,
+		{ ...retry, question: "Check another record." },
+		{ ...retry, context: { kind: "deal", id: randomUUID() } },
+	])
+		assert.equal((await send("/turns", 409, different)).error, "key_reuse");
+});
+
+for (const mode of ["sent", "edited"] as const) {
+	test(`Doc-stop answers a waiting preference without claiming a model slot (${mode})`, async () => {
+		const send = client();
+		const credential = await issue(owner);
+		const preference = "Remember Detailed as my draft length";
+		const idle = await send("/turns", 200, {
+			idempotency_key: randomUUID(),
+			question: preference,
+		});
+		assert.partialDeepStrictEqual(idle.turn.answer, {
+			proposal: { kind: "preference", key: "draft_length", value: "detailed" },
+		});
+		const first = await askDoc();
+		const ask = followUp(first.conversation_id);
+		const { turn } = await send("/turns", 202, {
+			...ask,
+			question: mode === "sent" ? preference : ask.question,
+		});
+		assert.equal(turn.state, "waiting");
+		if (mode === "sent") {
+			await send(`/turns/${first.turn.id}/cancel`, 200, {});
+		} else {
+			await send(`/turns/${turn.id}/question`, 200, { question: preference });
+			const work = await claim(credential);
+			assert.equal(work.turn.id, first.turn.id);
+			const result = {
+				claim_id: work.claim_id,
+				kind: "answered",
+				answer: refusal,
+			};
+			assert.equal((await complete(credential, result)).status, 204);
+		}
+		const { turns } = await send(
+			`/conversations/${first.conversation_id}`,
+			200,
+		);
+		assert.partialDeepStrictEqual(turns[1], {
+			id: turn.id,
+			question: preference,
+			state: "answered",
+			answer: idle.turn.answer,
+			answered_by: null,
+		});
+		assert.equal((await poll(credential)).status, 204);
+	});
+}
 
 test("Doc-stop queues one editable question and removes it from reloads", async () => {
 	const send = client();
