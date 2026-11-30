@@ -4,6 +4,8 @@ Follow a made-up client through a deal and its knowledge in [Follow a record](fo
 
 See the [connection inventory](connections.md) for the links each record needs and when the database checks them.
 
+Doc skill artifact references live in [Doc turn](tables/next.doc_turn.md). The private bucket stores their bytes. Approved publications and filings use the existing [save receipt](tables/next.save_receipt.md). [Record skill results](../new-database.md#record-skill-results)
+
 Each overview drawing shows an area and its links to areas listed later, so every connected pair appears once. The number on each line counts foreign keys. Each area page shows connections in small drawings and lists their exact tables and columns below.
 
 <!-- Begin master drawing -->
@@ -37,7 +39,7 @@ flowchart LR
   a-commissions["Commissions"]
   a-people ---|1| a-commissions
   a-documents["Documents"]
-  a-people ---|1| a-documents
+  a-people ---|2| a-documents
   a-email["Email"]
   a-people ---|1| a-email
   a-leads["Leads"]
@@ -47,7 +49,7 @@ flowchart LR
   a-home-calendar["Home and calendar"]
   a-people ---|2| a-home-calendar
   a-doc["Doc"]
-  a-people ---|1| a-doc
+  a-people ---|2| a-doc
   a-social-accounts["Social accounts"]
   a-people ---|1| a-social-accounts
   a-website["Client websites"]
@@ -108,9 +110,9 @@ flowchart LR
   a-leads["Leads"]
   a-relationships ---|5| a-leads
   a-home-calendar["Home and calendar"]
-  a-relationships ---|2| a-home-calendar
+  a-relationships ---|4| a-home-calendar
   a-doc["Doc"]
-  a-relationships ---|2| a-doc
+  a-relationships ---|4| a-doc
   a-users-jobs["Users and jobs"]
   a-relationships ---|26| a-users-jobs
   click a-relationships href "https://github.com/DoctorCRE/doctorcre-engine/blob/main/docs/database/tables/viewpoint-relationships.md"
@@ -214,7 +216,7 @@ flowchart LR
   a-home-calendar["Home and calendar"]
   a-deals ---|2| a-home-calendar
   a-doc["Doc"]
-  a-deals ---|2| a-doc
+  a-deals ---|3| a-doc
   a-invoices["Invoices"]
   a-deals ---|3| a-invoices
   a-tours["Tours"]
@@ -465,7 +467,7 @@ flowchart LR
   a-home-calendar["Home and calendar"]
   a-email ---|1| a-home-calendar
   a-doc["Doc"]
-  a-email ---|2| a-doc
+  a-email ---|3| a-doc
   a-users-jobs["Users and jobs"]
   a-email ---|22| a-users-jobs
   click a-email href "https://github.com/DoctorCRE/doctorcre-engine/blob/main/docs/database/tables/viewpoint-email.md"
@@ -530,11 +532,14 @@ config:
 ---
 flowchart LR
   a-home-calendar["Home and calendar"]
+  a-doc["Doc"]
+  a-home-calendar ---|3| a-doc
   a-users-jobs["Users and jobs"]
   a-home-calendar ---|23| a-users-jobs
   a-changes-preferences["Changes and preferences"]
   a-home-calendar ---|3| a-changes-preferences
   click a-home-calendar href "https://github.com/DoctorCRE/doctorcre-engine/blob/main/docs/database/tables/viewpoint-home-calendar.md"
+  click a-doc href "https://github.com/DoctorCRE/doctorcre-engine/blob/main/docs/database/tables/viewpoint-doc.md"
   click a-users-jobs href "https://github.com/DoctorCRE/doctorcre-engine/blob/main/docs/database/tables/viewpoint-users-jobs.md"
   click a-changes-preferences href "https://github.com/DoctorCRE/doctorcre-engine/blob/main/docs/database/tables/viewpoint-changes-preferences.md"
 ```
@@ -551,9 +556,9 @@ config:
 flowchart LR
   a-doc["Doc"]
   a-users-jobs["Users and jobs"]
-  a-doc ---|5| a-users-jobs
+  a-doc ---|8| a-users-jobs
   a-changes-preferences["Changes and preferences"]
-  a-doc ---|1| a-changes-preferences
+  a-doc ---|3| a-changes-preferences
   click a-doc href "https://github.com/DoctorCRE/doctorcre-engine/blob/main/docs/database/tables/viewpoint-doc.md"
   click a-users-jobs href "https://github.com/DoctorCRE/doctorcre-engine/blob/main/docs/database/tables/viewpoint-users-jobs.md"
   click a-changes-preferences href "https://github.com/DoctorCRE/doctorcre-engine/blob/main/docs/database/tables/viewpoint-changes-preferences.md"

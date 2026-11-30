@@ -8,6 +8,7 @@ import { type DatabaseEnv, type Reader, readSnapshot } from "./reader.ts";
 // The hints are the old system's public ones, so a refusal body is exactly
 // the error payload it returned.
 const HINTS = {
+	locked: "The owner has locked this action choice.",
 	action_link_unavailable: "This link is no longer available.",
 	phase_not_eligible:
 		"The quote does not support a move from the current phase.",
@@ -20,6 +21,7 @@ const HINTS = {
 	too_large: "Use a smaller file.",
 	sha256_mismatch: "Use the hash of the uploaded bytes.",
 	unsupported_file: "Use a supported file type.",
+	invalid_workbook: "Ask Doc to create a complete Excel workbook.",
 	email_not_stored: "Store the email before attaching its file.",
 	file_not_uploaded: "Upload the file before attaching it.",
 	already_filed: "Open the existing filing for this file.",

@@ -1,4 +1,10 @@
-import { type Expression, type Kysely, sql, type Transaction } from "kysely";
+import {
+	type Expression,
+	type Kysely,
+	type RawBuilder,
+	sql,
+	type Transaction,
+} from "kysely";
 import { jsonArrayFrom, jsonObjectFrom } from "kysely/helpers/postgres";
 import {
 	BusinessRefusal,
@@ -32,6 +38,10 @@ import { activeTerritory, vendorMarkets } from "./markets.ts";
 import { nextVendorContacts, people } from "./people.ts";
 import {
 	nextTrackRecordFacts,
+	nextVendorActivityFacts,
+	nextVendorDealCounts,
+	nextVendorLastDeal,
+	nextVendorWork,
 	rateNextTrackRecord,
 	rateTrackRecord,
 	type TrackRecordFacts,
@@ -350,18 +360,16 @@ function loanProgramDetails(
 	vendor: Expression<string>,
 ) {
 	return db
-		.selectFrom("vendor_track_record as track")
-		.where("track.party_id", "=", vendor)
-		.select([
-			sql<number>`track.deals_worked::int`.as("deals_chosen"),
-			sql<number>`track.deals_closed::int`.as("deals_closed"),
+		.selectNoFrom([
+			sql<number>`counts.deals_worked`.as("deals_chosen"),
+			sql<number>`counts.deals_closed`.as("deals_closed"),
 		])
 		.select((eb) =>
 			jsonArrayFrom(
 				eb
 					.selectFrom("vendor_loan_program as program")
 					.select("program.loan_program")
-					.whereRef("program.party_id", "=", "track.party_id")
+					.where("program.party_id", "=", vendor)
 					.orderBy("program.loan_program")
 					.select((programQuery) =>
 						jsonArrayFrom(
@@ -421,6 +429,119 @@ const nextPeople = sql<object[]>`(select coalesce(jsonb_agg(jsonb_build_object(
 		'observed_at', null, 'expires_on', null)
 ) order by c.id), '[]') from ${nextVendorContacts} c where btrim(c.name) <> '')`;
 
+type OutreachContact = {
+	contact_id: string;
+	name: string;
+	email: string;
+};
+type Candidate = OutreachContact & { hold_reason: string | null };
+type VendorOutreach = {
+	id: string;
+	name: string;
+	firm_hold: string | null;
+	contacts: Candidate[];
+};
+
+export function vendorOutreachSource({ id, name }: VendorOutreach) {
+	return {
+		ref: { kind: "vendor" as const, id },
+		label: name,
+		href: `/vendors?record=${id}`,
+	};
+}
+
+export async function readVendorOutreach(db: Transaction<NextDB>, id: string) {
+	const {
+		rows: [vendor],
+	} = await sql<VendorOutreach>`
+		with current_company as (
+			select person_id, company_id from party_company
+			where (person_id = ${id} or company_id = ${id})
+				and (started_on is null or started_on <= current_date)
+				and (ended_on is null or ended_on > current_date)
+		)
+		select p.id, p.name, coalesce(hold.reason, (
+			select firm_hold.reason from current_company link
+			join active_do_not_contact firm_hold on firm_hold.party_id = link.company_id
+			where link.person_id = p.id order by firm_hold.party_id limit 1
+		)) as firm_hold,
+		coalesce((
+			select jsonb_agg(contact order by lower(contact.name), contact.contact_id, contact.email)
+			from (
+				select c.id as contact_id, c.name, e.address as email, ch.reason as hold_reason
+				from (
+					select p.id where p.kind = 'person'
+					union
+					select person_id from current_company where company_id = p.id
+				) member
+				join party c on c.id = member.id and btrim(c.name) <> ''
+				join party_email e on e.party_id = c.id
+				left join active_do_not_contact ch on ch.party_id = c.id
+			) contact
+		), '[]') as contacts
+		from party p join party_role r on r.party_id = p.id and r.role = 'vendor'
+		left join active_do_not_contact hold on hold.party_id = p.id
+		where p.id = ${id}
+	`.execute(db);
+	return vendor;
+}
+
+const ready = { readiness: "ready", hold_reason: null } as const;
+const noEmail = { readiness: "no_email", hold_reason: null } as const;
+const blocked = (hold_reason: string) =>
+	({ readiness: "blocked", hold_reason }) as const;
+
+export function vendorOutreachReadiness(vendor: VendorOutreach) {
+	const eligible_contacts = vendor.firm_hold
+		? []
+		: vendor.contacts.flatMap(({ hold_reason, ...contact }) =>
+				hold_reason === null ? [contact] : [],
+			);
+	const hold = vendor.firm_hold ?? vendor.contacts[0]?.hold_reason;
+	const readiness = eligible_contacts.length
+		? ready
+		: hold
+			? blocked(hold)
+			: noEmail;
+	return { ...readiness, eligible_contacts };
+}
+
+export async function checkVendorOutreachRecipient(
+	db: Transaction<NextDB>,
+	id: string,
+	recipient: Pick<OutreachContact, "contact_id" | "email">,
+) {
+	const vendor = await readVendorOutreach(db, id);
+	if (!vendor) return "vendor_not_found" as const;
+	const contact = vendor.contacts.find(
+		({ contact_id, email }) =>
+			contact_id === recipient.contact_id && email === recipient.email,
+	);
+	if (!contact) return "ineligible" as const;
+	const hold = vendor.firm_hold ?? contact.hold_reason;
+	return hold ? blocked(hold) : ready;
+}
+
+type OutreachSession = {
+	state: "idle" | "working" | "needs_input" | "done";
+	conversation_id: string | null;
+	completed_at: string | null;
+};
+
+export async function vendorOutreachSession(
+	db: Transaction<NextDB>,
+	id: string,
+) {
+	const {
+		rows: [session],
+	} = await sql<OutreachSession>`
+		select * from next.vendor_outreach_session(${id})
+	`.execute(db);
+	return (
+		session ?? { state: "idle", conversation_id: null, completed_at: null }
+	);
+}
+
 export const nextVendorCategory = sql<{ slug: string; label: string }>`(
 	select r.slug, r.label from party_role cr
 	join role r on r.slug = cr.role where cr.party_id = p.id and r.category_of = 'vendor'
@@ -431,8 +552,8 @@ const NEXT_ORDER = {
 	recent: sql`${nextUpdatedAt} desc, p.id asc`,
 	vertical: sql`lower(${nextVertical}) asc nulls last, lower(p.name), p.id`,
 	deal_type: sql`lower(cat.label) asc nulls last, lower(p.name), p.id`,
-	last_deal_desc: sql`vr.last_deal_at desc nulls last, lower(p.name), p.id`,
-	last_deal_asc: sql`vr.last_deal_at asc nulls last, lower(p.name), p.id`,
+	last_deal_desc: sql`${nextVendorLastDeal} desc nulls last, lower(p.name), p.id`,
+	last_deal_asc: sql`${nextVendorLastDeal} asc nulls last, lower(p.name), p.id`,
 	territory: sql`lower(${nextTerritory}) asc nulls last, lower(p.name), p.id`,
 	relationship: sql`array_position(array[${sql.join(VENDOR_RELATIONSHIPS.map((r) => sql`${r.word}`))}]::text[],
 		${vendorRelationship("pr")}), lower(p.name), p.id`,
@@ -455,28 +576,66 @@ const liveNextVendors = (db: Transaction<NextDB>) =>
 	db
 		.selectFrom("party_role as pr")
 		.innerJoin("party as p", "p.id", "pr.party_id")
-		.leftJoin("app_user as ou", "ou.id", "pr.owner_user_id")
+		.where("pr.role", "=", "vendor");
+
+const pageTable = sql<{ id: string }>`vendor_page`;
+
+function nextVendorPage(
+	db: Transaction<NextDB>,
+	page: Expression<{ id: string }>,
+	contract: Contract | null | undefined,
+) {
+	const paged = db.with(
+		"vendor_page",
+		() => sql<{ id: string; position: string }>`
+			(select * from unnest(array${page}) with ordinality as page(id, position))
+		`,
+	);
+	return paged
+		.selectFrom("vendor_page as page")
+		.innerJoin("party as p", "p.id", "page.id")
+		.innerJoin("party_role as pr", (join) =>
+			join.onRef("pr.party_id", "=", "p.id").on("pr.role", "=", "vendor"),
+		)
+		.leftJoin(
+			nextVendorActivityFacts(pageTable, Boolean(contract)).as("contact"),
+			"contact.party_id",
+			"p.id",
+		)
 		.leftJoin("party as op", "op.id", "pr.owner_user_id")
 		.leftJoin("stage as s", (join) =>
 			join.on("s.role", "=", "vendor").onRef("s.slug", "=", "pr.stage"),
 		)
 		.leftJoin("relationship_level as rl", "rl.level", "pr.relationship_level")
-		.leftJoin("vendor_track_record as vtr", "vtr.party_id", "p.id")
-		.leftJoinLateral(nextVendorCategory.as("cat"), (join) => join.onTrue())
-		.where("pr.role", "=", "vendor");
+		.leftJoinLateral(nextVendorCategory.as("cat"), (join) => join.onTrue());
+}
+
+// Like vendorRevision, only role changes that move to the survivor count from a duplicate.
+const vendorListRevisions = sql<{ party_id: string; revision: string }>`(
+	select coalesce(m.survivor_id::text, c.record->>'party_id') as party_id,
+		max(c.id)::text as revision
+	from change c
+	join role r on r.slug = c.record->>'role'
+	left join merged_party m on m.id::text = c.record->>'party_id'
+		and c.new_value->>'party_id' = m.survivor_id::text
+	where c.table_name = 'party_role'
+		and (r.slug = 'vendor' or r.category_of = 'vendor')
+		and c.record = jsonb_build_object('party_id', c.record->>'party_id', 'role', r.slug)
+	group by 1
+)`;
 
 function nextVendorRows(
-	vendors: ReturnType<typeof liveNextVendors>,
+	vendors: ReturnType<typeof nextVendorPage>,
 	ownerId: string | null,
 	contract: Contract | null | undefined,
+	revision: RawBuilder<string>,
 ) {
 	return vendors
-		.innerJoinLateral(nextTrackRecordFacts.as("vr"), (join) => join.onTrue())
 		.select((eb) => [
 			"p.id",
 			"p.name",
 			"p.city",
-			vendorRevision(eb.ref("p.id")).as("revision"),
+			revision.as("revision"),
 			nextRef.as("ref"),
 			nextPartyKind.as("party_kind"),
 			sql<null>`null`.as("state"),
@@ -491,12 +650,19 @@ function nextVendorRows(
 			"pr.refers_business as referral_active",
 			"pr.is_target",
 			sql<null>`null`.as("out_of_market"),
-			asText(eb.ref("vr.last_touch")).as("last_touch"),
+			asText(eb.ref("contact.last_touch")).as("last_touch"),
 			"op.name as owner_label",
 			ownedByViewer(sql.ref("pr.owner_user_id"), ownerId).as("owned_by_viewer"),
 			asText(nextUpdatedAt).as("updated_at"),
 		])
-		.$if(Boolean(contract), (qb) => qb.select("vr.facts as relationship"))
+		.$if(Boolean(contract), (qb) =>
+			qb
+				.innerJoinLateral(nextVendorDealCounts.as("counts"), (join) =>
+					join.onTrue(),
+				)
+				.innerJoinLateral(nextVendorWork.as("work"), (join) => join.onTrue())
+				.select(nextTrackRecordFacts.as("relationship")),
+		)
 		.$if(contract === V2, (qb) => qb.select(nextPeople.as("people")));
 }
 
@@ -528,12 +694,15 @@ export async function readNextVendorList(
 	const whole = category !== null || uncategorized || query.markets;
 	const term = q === null ? null : `%${q.replace(/([\\%_])/g, "\\$1")}%`;
 	const days = DEFAULT_CADENCE.vendor_days;
+	const recordedContacts = sql<{
+		party_id: string;
+	}>`(${lastRecordedContacts})`.as("recorded");
 	const matching = liveNextVendors(db)
-		.leftJoin(sql`(${lastRecordedContacts})`.as("recorded"), (join) =>
-			join.on(sql<boolean>`recorded.party_id = p.id`),
-		)
+		.leftJoin("app_user as ou", "ou.id", "pr.owner_user_id")
 		.$if(quiet === true, (qb) =>
-			qb.where(sql<boolean>`${vendorIsQuiet("pr", "recorded", days)}`),
+			qb
+				.leftJoin(recordedContacts, "recorded.party_id", "p.id")
+				.where(sql<boolean>`${vendorIsQuiet("pr", "recorded", days)}`),
 		)
 		.where(sql<boolean>`
 		(${scope === "team"} or pr.owner_user_id = ${ownerId}::uuid)
@@ -554,16 +723,37 @@ export async function readNextVendorList(
 		.select(sql<number>`count(*)::int`.as("total"))
 		.executeTakeFirstOrThrow();
 	const pageSize = whole ? Math.max(total, 1) : PAGE_SIZE;
-	const rows = await nextVendorRows(matching, ownerId, query.contract)
+	const page = matching
+		.select("p.id")
+		.$if(query.sort === "deal_type", (qb) =>
+			qb.leftJoinLateral(nextVendorCategory.as("cat"), (join) => join.onTrue()),
+		)
+		.$if(
+			query.sort === "last_deal_asc" || query.sort === "last_deal_desc",
+			(qb) =>
+				qb.innerJoinLateral(nextVendorWork.as("work"), (join) => join.onTrue()),
+		)
+		.orderBy(NEXT_ORDER[query.sort])
+		.limit(pageSize)
+		.offset((query.page - 1) * pageSize);
+	const rows = await nextVendorRows(
+		nextVendorPage(db, page, query.contract).leftJoin(
+			vendorListRevisions.as("revision"),
+			(join) => join.on(sql<boolean>`revision.party_id = p.id::text`),
+		),
+		ownerId,
+		query.contract,
+		sql<string>`coalesce(revision.revision, '0')`,
+	)
 		.$if(Boolean(query.contract), (qb) =>
 			qb.select([
 				nextVertical.as("vertical"),
 				"cat.label as deal_type",
-				asText(sql.ref("vr.last_deal_at")).as("last_deal_at"),
+				asText(nextVendorLastDeal).as("last_deal_at"),
 				nextTerritory.as("territory"),
 				nextCategories.as("categories"),
-				sql<boolean>`${vendorIsQuiet("pr", "recorded", days)}`.as("quiet"),
-				vendorQuietDays("pr", "recorded", days).as("quiet_days"),
+				sql<boolean>`${vendorIsQuiet("pr", "contact", days)}`.as("quiet"),
+				vendorQuietDays("pr", "contact", days).as("quiet_days"),
 			]),
 		)
 		.$if(query.markets === true && !query.contract, (qb) =>
@@ -577,9 +767,7 @@ export async function readNextVendorList(
 			)`.as("markets"),
 			),
 		)
-		.orderBy(NEXT_ORDER[query.sort])
-		.limit(pageSize)
-		.offset((query.page - 1) * pageSize)
+		.orderBy("page.position")
 		.execute();
 	const facets = await db
 		.selectNoFrom([
@@ -628,12 +816,20 @@ export async function readNextVendor(
 	const source = requestedUuid ? "old_system" : "old_system_ref";
 	const value = requestedUuid?.toLowerCase() ?? id;
 	const ownerId = await nextViewerId(db, viewer);
-	const record = await nextVendorRows(liveNextVendors(db), ownerId, contract)
+	const page = liveNextVendors(db)
+		.select("p.id")
 		// Kysely joins raw SQL to the other conditions as is, so its ors need their own parentheses.
 		.where(sql<boolean>`(p.id = ${requestedUuid}::uuid
 			or p.id = (select party_id from outside_id where source = ${source} and value = ${value})
 			or p.id = (select survivor_id from merged_party where id = ${requestedUuid}::uuid))`)
 		.orderBy(sql`p.id = ${requestedUuid}::uuid`, "desc")
+		.limit(1);
+	const record = await nextVendorRows(
+		nextVendorPage(db, page, contract),
+		ownerId,
+		contract,
+		vendorRevision(sql.ref("p.id")),
+	)
 		.leftJoin("active_do_not_contact as dnc", "dnc.party_id", "p.id")
 		.select((eb) => [
 			sql<null>`null`.as("county"),
@@ -680,11 +876,22 @@ export async function readNextVendor(
 		)
 		.executeTakeFirst();
 	if (!record) throw new BusinessRefusal({ error: "RECORD_NOT_FOUND" });
+	const vendor = await readVendorOutreach(db, record.id);
+	if (!vendor) throw new BusinessRefusal({ error: "RECORD_NOT_FOUND" });
+	const outreach = {
+		...vendorOutreachReadiness(vendor),
+		...(await vendorOutreachSession(db, record.id)),
+	};
 	return recordAnswer(
 		"vendors",
 		viewer,
 		rateNextVendor(
-			{ ...record, id: requestedUuid ?? record.id, party_id: record.id },
+			{
+				...record,
+				id: requestedUuid ?? record.id,
+				party_id: record.id,
+				outreach,
+			},
 			stamp.observedAt.valueOf(),
 		),
 		null,

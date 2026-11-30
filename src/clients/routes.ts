@@ -27,6 +27,7 @@ import {
 	PIPELINES,
 	readClient,
 	readClientList,
+	readNextAccountCounts,
 	readNextClient,
 	readNextClientList,
 	readPracticeTypes,
@@ -43,13 +44,11 @@ const SHARED_FIELDS = [
 	"page",
 	"owner",
 ];
+const CLIENT_FILTER_FIELDS = ["status", "type", "pipeline", "practice_type"];
 const LIST_FIELDS = {
 	clients: [
 		...SHARED_FIELDS,
-		"status",
-		"type",
-		"pipeline",
-		"practice_type",
+		...CLIENT_FILTER_FIELDS,
 		"national_account",
 		"tiles",
 	],
@@ -138,6 +137,12 @@ function territory(params: URLSearchParams) {
 	return given || null;
 }
 
+const directoryFilters = (params: URLSearchParams) => ({
+	scope: oneOf(params, "scope", SCOPES, "team"),
+	q: search(params),
+	owner: oneOf(params, "owner", OWNERS, "all"),
+});
+
 function listQuery<D extends Dataset, Sort extends string>(
 	dataset: D,
 	params: URLSearchParams,
@@ -150,9 +155,7 @@ function listQuery<D extends Dataset, Sort extends string>(
 	return {
 		dataset,
 		...(contract ? { contract } : {}),
-		scope: oneOf(params, "scope", SCOPES, "team"),
-		q: search(params),
-		owner: oneOf(params, "owner", OWNERS, "all"),
+		...directoryFilters(params),
 		territory: territory(params),
 		sort: oneOf(params, "sort", sorts, defaultSort),
 		page: page(params),
@@ -177,13 +180,17 @@ function nationalAccount(params: URLSearchParams) {
 	return { national_account: given.toLowerCase() };
 }
 
-// Absent unless asked, so an unfiltered list keeps its old echo.
-const clientQuery = (params: URLSearchParams, viewer: string): ClientQuery => ({
-	...listQuery("clients", params, viewer, CLIENT_SORTS),
+const clientFilters = (params: URLSearchParams) => ({
 	status: slug(params, "status"),
 	type: slug(params, "type"),
 	pipeline: oneOf(params, "pipeline", PIPELINES, "any"),
 	...practiceType(params),
+});
+
+// Absent unless asked, so an unfiltered list keeps its old echo.
+const clientQuery = (params: URLSearchParams, viewer: string): ClientQuery => ({
+	...listQuery("clients", params, viewer, CLIENT_SORTS),
+	...clientFilters(params),
 	...nationalAccount(params),
 	...(oneOf(params, "tiles", ["true"], null) && { tiles: true }),
 });
@@ -225,7 +232,11 @@ type DirectoryEnv = DatabaseEnv & {
 };
 type LegacyRead = (db: Reader, stamp: Stamp) => Promise<object>;
 type NextReader = Parameters<typeof readNextClient>[0];
-type NextRead = (db: NextReader, stamp: Stamp) => Promise<object>;
+type NextRead = (
+	db: NextReader,
+	stamp: Stamp,
+	viewerId: string | undefined,
+) => Promise<object>;
 
 // The old door checked its database, then the query, then the partner.
 async function answer(
@@ -247,8 +258,8 @@ async function answer(
 		const result =
 			typeof read === "function"
 				? await readSnapshot(database.connectionString, (db) => read(db, stamp))
-				: await nextPartnerRead(database.connectionString, viewer, (db) =>
-						read.next(db, stamp),
+				: await nextPartnerRead(database.connectionString, viewer, (db, id) =>
+						read.next(db, stamp, id),
 					);
 		return result instanceof Refusal
 			? refuse(c, result, stamp.correlationId)
@@ -265,6 +276,21 @@ directory.get("/clients/practice-types", (c) =>
 	answer(c, (params, viewer) => {
 		checkFields(params, [], viewer);
 		return { next: readPracticeTypes };
+	}),
+);
+
+directory.get("/clients/account-counts", (c) =>
+	answer(c, (params, viewer) => {
+		checkFields(
+			params,
+			["viewer", "scope", "q", "owner", ...CLIENT_FILTER_FIELDS],
+			viewer,
+		);
+		const filters = { ...directoryFilters(params), ...clientFilters(params) };
+		return {
+			next: (db, _stamp, viewerId) =>
+				readNextAccountCounts(db, viewer, filters, viewerId),
+		};
 	}),
 );
 

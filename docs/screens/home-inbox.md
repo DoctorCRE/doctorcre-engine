@@ -157,6 +157,10 @@ A confirmed mention of the other partner in a shared deal, lead, or vendor note 
 - Retry a save with the same key and request for its original receipt with `replayed: true`. If Reply or Make it my step finds the ask already resolved, it returns `409` with `{ error: "already_decided", hint, correlation_id, notice_id, first_read_at, resolution, destination }`. The four saved fields match the winning receipt and the exact card, where `partner_ask.id` is the notice ID. Home and Updates can show the saved result directly from the response.
 - A missing or foreign notice, unavailable source, mismatched action target, or resolution on an assignment returns `404 not_found`. An occupied ordinary step slot returns `409 open_step_exists` with the existing `next_step_id` and leaves the ask open. A confirmed note with a recipient other than the other account partner returns `400 invalid_field_value`. A job or user outside the account partners trying to create a confirmed ask returns `403 AUTHORIZATION_REFUSED`.
 
+## Doc skill questions and results
+
+The owner sees unread Doc skill cards in Home Inbox and their Updates feed. The card carries `doc_skill: { target, conversation_id, turn_id, child_job_id?, question_id? }`. `target` has a `kind` of `deal`, `lead` or `vendor` and the exact record `id`. Open `/doc-chats?chat=<conversation_id>&turn=<turn_id>` with `child_job` and `question` when the event names them. Mark the card read through `POST /api/engine/updates/read` with its `source_id`. It leaves Home and stays in Updates with its first read time. [Doc skill updates](../new-database.md#doc-skill-updates)
+
 ## Wiring
 
 What draws each part today. App files are in `src/ui/home/` of `DoctorCRE/doctorcre-app`, except those shown with a `js/` prefix, which are in that repo's `js/`; a verb name is an old-system tool call the app worker sends on to the engine door beside it.

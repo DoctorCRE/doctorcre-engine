@@ -4,6 +4,7 @@ import { after, before, test } from "node:test";
 import { withPartnerAuth } from "./partner-auth.ts";
 import { isArguments } from "./save-door.ts";
 import { copyTest, readSchema } from "./test-copy.ts";
+import { workingDocTurn } from "./test-doc-skill-update.ts";
 import { partnerApp } from "./worker.ts";
 
 const { db, setup, cleanup, connectionString } = copyTest();
@@ -203,6 +204,51 @@ test("a lead draft link opens the shared lead using the board's legacy ID", asyn
 	const { detail } = await json(drawer);
 	assert.ok(isArguments(detail));
 	assert.equal(detail.party_id, lead);
+});
+
+test("a Doc skill link opens the same question or result as the owner's Updates feed", async () => {
+	const missing = await unavailable(ref(`ds:${unknown}`));
+	for (const kind of ["question", "result"] as const) {
+		const turn = await workingDocTurn(db, connectionString, joe, "deal");
+		assert.equal(await turn.finish(kind), 204);
+		const reference = ref(`ds:${turn.turn_id}`);
+		const path = `/doc-chats?chat=${turn.conversation_id}&turn=${turn.turn_id}`;
+		const response = await open(reference);
+		assert.equal(response.status, 200);
+		assert.deepEqual(await response.json(), { kind: "doc_skill", path });
+		const updates = await request(`updates?kind=doc_skill_${kind}`);
+		assert.equal(updates.status, 200);
+		assert.partialDeepStrictEqual(await updates.json(), {
+			updates: [{ open_url: path }],
+		});
+		assert.deepEqual(await unavailable(reference, dellCookie), missing);
+		assert.deepEqual(
+			await unavailable(ref(`ds:${turn.turn_id}:extra`)),
+			missing,
+		);
+		assert.deepEqual(await unavailable(ref(`ds:${turn.turn_id}\n`)), missing);
+		const uppercase = turn.turn_id.toUpperCase();
+		if (uppercase !== turn.turn_id)
+			assert.deepEqual(await unavailable(ref(`ds:${uppercase}`)), missing);
+	}
+});
+
+test("invalid Doc skill links and ordinary Home updates are unavailable", async () => {
+	const update = id(30);
+	await db.query(
+		`with stamp as (select set_config('engine.user_id', $2, true))
+		insert into home_update (id, user_id, deal_id, kind, what)
+		select $1, $2::uuid, $3, 'update', 'Example update' from stamp`,
+		[update, joe, deal],
+	);
+	const missing = await unavailable(ref(`ds:${unknown}`));
+	for (const payload of [
+		`ds:${update}`,
+		"ds:00000000-0000-4000-8000-00000000000A",
+		"ds:not-a-uuid",
+	]) {
+		assert.deepEqual(await unavailable(ref(payload)), missing);
+	}
 });
 
 test("a native call link is unavailable even when its deal, suggestion and call are visible", async () => {

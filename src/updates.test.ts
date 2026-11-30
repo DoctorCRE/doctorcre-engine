@@ -1,7 +1,12 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { afterEach, beforeEach, test } from "node:test";
+import { Hono } from "hono";
+import { CompiledQuery, PostgresDriver } from "kysely";
+import { docRoutes } from "./doc.ts";
+import { nextPartnerRead } from "./next-connection.ts";
 import { isArguments } from "./save-door.ts";
+import { workingDocTurn } from "./test-doc-skill-update.ts";
 import { doorTest } from "./test-door.ts";
 
 let fixture: ReturnType<typeof doorTest>;
@@ -118,6 +123,142 @@ test("Updates lists the partner's own updates newest first with read state", asy
 		(await list(blair)).updates.map((update) => update.source_id),
 		[theirs],
 	);
+});
+
+test("The Updates badge uses the signed-in partner's full-feed unread count", async () => {
+	for (const [partner, unread] of [
+		[alex, 2],
+		[blair, 1],
+	] as const) {
+		const { unread_count } = await list(partner);
+		assert.equal(unread_count, unread);
+		assert.deepEqual(await fixture.save(partner, "updates/count", {}, "GET"), [
+			200,
+			{ unread_count },
+		]);
+	}
+
+	const [status] = await fixture.save(alex, "updates/read-all", {
+		idempotency_key: randomUUID(),
+	});
+	assert.equal(status, 200);
+	assert.equal((await list(alex)).unread_count, 0);
+	assert.deepEqual(await fixture.save(alex, "updates/count", {}, "GET"), [
+		200,
+		{ unread_count: 0 },
+	]);
+	const signedOut = await fixture.request(alex, "updates/count", {
+		method: "GET",
+		headers: { Cookie: "" },
+	});
+	assert.equal(signedOut.status, 401);
+});
+
+type UpdatesPlan = {
+	"Execution Time": number;
+	Plan: {
+		"Node Type": string;
+		"Actual Rows": number;
+		"Shared Hit Blocks": number;
+		"Shared Read Blocks": number;
+	};
+};
+
+test("The Updates badge runs only the unread count statement", async (t) => {
+	await fixture.db.query(`begin;
+		set local engine.job = 'old_system';
+		insert into home_update (user_id, deal_id, what)
+		select '${owner}', '${deal}', 'Example update' from generate_series(1, 110);
+		commit;
+		analyze;`);
+
+	const queries: CompiledQuery[] = [];
+	const acquire = PostgresDriver.prototype.acquireConnection;
+	const spy = t.mock.method(
+		PostgresDriver.prototype,
+		"acquireConnection",
+		async function (this: PostgresDriver, ...args: Parameters<typeof acquire>) {
+			const connection = await acquire.apply(this, args);
+			const execute = connection.executeQuery.bind(connection);
+			t.mock.method(
+				connection,
+				"executeQuery",
+				(...args: Parameters<typeof execute>) => {
+					queries.push(args[0]);
+					return execute(...args);
+				},
+			);
+			return connection;
+		},
+	);
+	function readStatements() {
+		const statements = queries.splice(0);
+		const viewer = statements.findIndex(({ sql }) =>
+			sql.includes("set_config('engine.user_id'"),
+		);
+		assert.ok(viewer >= 0);
+		assert.equal(statements.at(-1)?.sql, "commit");
+		return statements.slice(viewer + 1, -1);
+	}
+
+	const full = await list(alex);
+	assert.equal(full.unread_count, 112);
+	assert.equal(full.updates.length, 100);
+	const feedStatements = readStatements();
+	assert.equal(feedStatements.length, 2);
+	assert.deepEqual(await fixture.save(alex, "updates/count", {}, "GET"), [
+		200,
+		{ unread_count: full.unread_count },
+	]);
+	const countStatements = readStatements();
+	spy.mock.restore();
+	assert.deepEqual(
+		countStatements.map(({ sql, parameters }) => ({ sql, parameters })),
+		feedStatements.slice(1).map(({ sql, parameters }) => ({ sql, parameters })),
+	);
+
+	const plans = await nextPartnerRead(
+		fixture.readerUrl,
+		alex.user,
+		async (db) => {
+			const plans: UpdatesPlan[] = [];
+			for (const { sql, parameters } of [
+				...feedStatements,
+				...countStatements,
+			]) {
+				const { rows } = await db.executeQuery<{ "QUERY PLAN": UpdatesPlan[] }>(
+					CompiledQuery.raw(
+						`explain (analyze, buffers, timing off, format json) ${sql}`,
+						[...parameters],
+					),
+				);
+				const plan = rows[0]?.["QUERY PLAN"][0];
+				assert.ok(plan);
+				plans.push(plan);
+			}
+			return plans;
+		},
+	);
+	assert.deepEqual(
+		plans.map(({ Plan }) => [Plan["Node Type"], Plan["Actual Rows"]]),
+		[
+			["Limit", 101],
+			["Aggregate", 1],
+			["Aggregate", 1],
+		],
+	);
+	if (process.env.UPDATES_EXPLAIN === "1")
+		t.diagnostic(
+			JSON.stringify(
+				plans.map(({ Plan, "Execution Time": executionMs }) => ({
+					node: Plan["Node Type"],
+					rows: Plan["Actual Rows"],
+					sharedHits: Plan["Shared Hit Blocks"],
+					sharedReads: Plan["Shared Read Blocks"],
+					executionMs,
+				})),
+			),
+		);
 });
 
 test("Automatic deal filings follow the selected Central day and the partner's mailbox", async () => {
@@ -558,4 +699,204 @@ test("Filing checks are private, replay the first timestamp and require current 
 		total_count: 1,
 		filings: [mine],
 	});
+});
+
+test("Doc skill questions and results give only their owner exact, readable Updates", async () => {
+	const seen = [];
+	for (const kind of ["deal", "lead", "vendor"] as const) {
+		for (const event of ["question", "result"] as const) {
+			const turn = await workingDocTurn(
+				fixture.db,
+				fixture.writerUrl,
+				owner,
+				kind,
+			);
+			assert.equal(await turn.finish(event), 204);
+			assert.equal(await turn.finish(event), 404);
+			seen.push({ turn, event });
+		}
+	}
+	const ordinary = await workingDocTurn(fixture.db, fixture.writerUrl, owner);
+	assert.equal(await ordinary.finish("result"), 204);
+	const rolledBack = await workingDocTurn(
+		fixture.db,
+		fixture.writerUrl,
+		owner,
+		"lead",
+	);
+	await assert.rejects(
+		rolledBack.finish("question", true),
+		/after settlement 204/,
+	);
+	const { updates, unread_count } = await list(alex);
+	assert.equal(unread_count, 8);
+	assert.deepEqual(await fixture.save(alex, "updates/count", {}, "GET"), [
+		200,
+		{ unread_count },
+	]);
+	const skillUpdates = updates.filter(({ kind }) =>
+		String(kind).startsWith("doc_skill_"),
+	);
+	assert.equal(skillUpdates.length, 6);
+	for (const { turn, event } of seen) {
+		const card = skillUpdates.find(({ open_url }) =>
+			String(open_url).endsWith(`&turn=${turn.turn_id}`),
+		);
+		assert.partialDeepStrictEqual(card, {
+			kind: `doc_skill_${event}`,
+			context_label: turn.label,
+			open_url: `/doc-chats?chat=${turn.conversation_id}&turn=${turn.turn_id}`,
+			doc_skill: {
+				target: turn.target,
+				conversation_id: turn.conversation_id,
+				turn_id: turn.turn_id,
+			},
+			unseen: true,
+			read_at: null,
+		});
+	}
+	const update_ids = skillUpdates.map(({ source_id }) => source_id);
+	assert.deepEqual(
+		(await list(blair)).updates.map(({ source_id }) => source_id),
+		[theirs],
+	);
+	assert.equal(
+		(
+			await fixture.save(blair, "updates/read", {
+				idempotency_key: randomUUID(),
+				update_ids,
+			})
+		)[0],
+		404,
+	);
+	assert.deepEqual(
+		await fixture.db
+			.query(`begin; set local role engine_reader;
+			set local engine.user_id = '${other}';
+			select id from next_partner.home_update where kind like 'doc_skill_%'; commit`)
+			.then((results) => Array.isArray(results) && results[3]?.rows),
+		[],
+	);
+	const [status, answer] = await fixture.save(alex, "updates/read", {
+		idempotency_key: randomUUID(),
+		update_ids,
+	});
+	assert.equal(status, 200);
+	assert.equal(answer.unread_count, 2);
+	assert.equal((await list(alex, "?unread_only=true")).updates.length, 2);
+	assert.equal(
+		(await list(alex)).updates.filter(({ read_at }) => read_at !== null).length,
+		7,
+	);
+});
+
+test("Doc push delivers committed events once and applies Central quiet hours and opt-in", async () => {
+	const normal = await workingDocTurn(
+		fixture.db,
+		fixture.writerUrl,
+		owner,
+		"deal",
+	);
+	const quiet = await workingDocTurn(
+		fixture.db,
+		fixture.writerUrl,
+		owner,
+		"vendor",
+	);
+	const disabled = await workingDocTurn(
+		fixture.db,
+		fixture.writerUrl,
+		other,
+		"lead",
+	);
+	const aborted = await workingDocTurn(
+		fixture.db,
+		fixture.writerUrl,
+		owner,
+		"lead",
+	);
+	const ordinary = await workingDocTurn(fixture.db, fixture.writerUrl, owner);
+	assert.equal(await normal.finish("question"), 204);
+	assert.equal(await normal.finish("question"), 404);
+	assert.equal(await quiet.finish("result"), 204);
+	assert.equal(await disabled.finish("result"), 204);
+	await assert.rejects(aborted.finish("result", true), /after settlement 204/);
+	assert.equal(await ordinary.finish("result"), 204);
+	assert.equal(
+		(await fixture.db.query("select event_key from doc_skill_push_event"))
+			.rowCount,
+		3,
+	);
+	await fixture.db.query(`begin; set local engine.job = 'old_system';
+		insert into user_preference (user_id, time_zone, quiet_from, quiet_until, push_to_device)
+		values ('${owner}', 'America/Chicago', '22:00', '07:00', true),
+			('${other}', 'UTC', null, null, false);
+		commit;`);
+	const doc = docRoutes();
+	const open = new Hono<typeof doc extends Hono<infer Env> ? Env : never>()
+		.use("*", async (c, next) => {
+			c.set("partner", { slug: alex.user, display: "Alex Example" });
+			await next();
+		})
+		.route("/", doc);
+	assert.equal(
+		(
+			await open.request(
+				`/conversations/${normal.conversation_id}`,
+				undefined,
+				{
+					DATABASE_WRITER: { connectionString: fixture.writerUrl },
+				},
+			)
+		).status,
+		200,
+	);
+	const { dispatchDocSkillPush } = await import("./doc-skill-push.ts");
+	const delivered: unknown[] = [];
+	const dispatch = (time: string) =>
+		dispatchDocSkillPush(
+			{
+				DATABASE_WRITER: { connectionString: fixture.writerUrl },
+				DOC_SKILL_PUSH: {
+					deliver: async (event) => {
+						delivered.push(event);
+					},
+				},
+			},
+			new Date(time),
+		);
+	await dispatch("2026-03-01T12:59:00Z");
+	assert.equal(delivered.length, 0);
+	await Promise.all([
+		dispatch("2026-03-01T13:00:00Z"),
+		dispatch("2026-03-01T13:00:00Z"),
+	]);
+	await fixture.db.query(`begin; set local engine.job = 'old_system';
+		update user_preference set push_to_device = true where user_id = '${other}'; commit;`);
+	await dispatch("2026-03-01T13:00:00Z");
+	assert.equal(delivered.length, 2);
+	assert.ok(
+		delivered.some((event) => {
+			return (
+				isArguments(event) &&
+				event.event_key === normal.turn_id &&
+				event.user_id === owner &&
+				event.kind === "doc_skill_question" &&
+				event.open_url ===
+					`/doc-chats?chat=${normal.conversation_id}&turn=${normal.turn_id}`
+			);
+		}),
+	);
+	assert.ok(
+		delivered.some((event) => {
+			return (
+				isArguments(event) &&
+				event.event_key === quiet.turn_id &&
+				event.user_id === owner &&
+				event.kind === "doc_skill_result" &&
+				event.open_url ===
+					`/doc-chats?chat=${quiet.conversation_id}&turn=${quiet.turn_id}`
+			);
+		}),
+	);
 });

@@ -5,10 +5,22 @@ import { Refusal } from "./answer.ts";
 import type { Json, JsonObject } from "./database.d.ts";
 import { preferenceAnswer, writeDocPreference } from "./doc-preferences.ts";
 import {
+	docPlanLineId,
 	docRecordEdits,
+	docSavePlanAnswer,
+	docSavePlanEdits,
 	readDocEdits,
+	saveDocPlan,
 	saveDocRecord,
+	undoDocPlanLine,
 } from "./doc-record-save.ts";
+import {
+	completeDocArtifact,
+	type DocSkillBindings,
+	fileDocSkillSheet,
+	publishDocSkillWebsite,
+	skillEdits,
+} from "./doc-skill-results.ts";
 import type { DB } from "./next-database.d.ts";
 import { answerNextSave, type NextSaveEnv } from "./next-door.ts";
 import { ACTING_USER } from "./next-save.ts";
@@ -105,14 +117,33 @@ const fail = (status: 404 | 409, error: Refusal["error"]): never => {
 	throw new SaveRefusal(new Refusal(status, error));
 };
 
-const editsSchema = z.union([revisionEdits, docRecordEdits]);
+const editsSchema = z.union([
+	revisionEdits,
+	docRecordEdits,
+	docSavePlanEdits,
+	skillEdits,
+]);
 const confirmation = {
 	idempotency_key: isUuid,
 	edits: (value: unknown): value is z.infer<typeof editsSchema> =>
 		editsSchema.safeParse(value).success,
 };
 
-export function confirmDocSave(c: Context<NextSaveEnv>) {
+export async function confirmDocSave(
+	c: Context<NextSaveEnv & { Bindings: DocSkillBindings }>,
+) {
+	const body = await c.req.json().catch(() => undefined);
+	const id = c.req.param("id");
+	const parsed = z
+		.strictObject({ idempotency_key: uuid, edits: skillEdits })
+		.safeParse(body).data;
+	if (isUuid(id) && parsed?.edits.kind === "website_publish")
+		return publishDocSkillWebsite(
+			c,
+			id.toLowerCase(),
+			parsed.idempotency_key.toLowerCase(),
+			parsed.edits,
+		);
 	return answerNextSave(
 		c,
 		"doc-confirmation",
@@ -133,10 +164,11 @@ export function confirmDocSave(c: Context<NextSaveEnv>) {
 			} = await sql<{
 				answer: Json;
 				context: Json;
+				conversation_id: string;
 				owner_user_id: string;
 				confirmation_key: string | null;
 			}>`
-				select answer, context, owner_user_id, confirmation_key from doc_turn
+				select answer, context, conversation_id, owner_user_id, confirmation_key from doc_turn
 				where id = ${turn_id} and owner_user_id = ${ACTING_USER} for update
 			`.execute(tx);
 			if (!turn) return fail(404, "not_found");
@@ -149,6 +181,22 @@ export function confirmDocSave(c: Context<NextSaveEnv>) {
 				await markConfirmed();
 				return { result };
 			};
+			const skill = skillEdits.safeParse(edits).data;
+			if (skill?.kind === "loi_comparison") {
+				const result = await fileDocSkillSheet(tx, c.env, turn_id, skill);
+				await completeDocArtifact(tx, turn_id);
+				return confirm(result);
+			}
+			const plan = docSavePlanAnswer.safeParse(turn.answer).data?.proposal;
+			if (plan) {
+				await markConfirmed();
+				const result = await saveDocPlan(tx, plan, edits, {
+					id: turn_id,
+					conversation_id: turn.conversation_id,
+					confirmation_key: idempotency_key,
+				});
+				return { result };
+			}
 			const preference = preferenceAnswer.safeParse(turn.answer).data?.proposal;
 			if (preference) {
 				readDocEdits(z.strictObject({}), edits);
@@ -203,5 +251,48 @@ export function confirmDocSave(c: Context<NextSaveEnv>) {
 				href: draftHref(id),
 			});
 		},
+		200,
+		undefined,
+		{ partnerReceipt: true },
+	);
+}
+
+export function undoDocSave(c: Context<NextSaveEnv>) {
+	return answerNextSave(
+		c,
+		"doc-save-plan-undo",
+		(body) => {
+			const id = c.req.param("id");
+			const line = docPlanLineId.safeParse(c.req.param("line"));
+			if (!isUuid(id) || !line.success) return new Refusal(404, "not_found");
+			const args = fit(body, { idempotency_key: isUuid }, ["idempotency_key"]);
+			return args instanceof Refusal
+				? args
+				: {
+						turn_id: id.toLowerCase(),
+						line_id: line.data,
+						idempotency_key: args.idempotency_key.toLowerCase(),
+					};
+		},
+		async (tx, { turn_id, line_id, idempotency_key }) => {
+			const {
+				rows: [saved],
+			} = await sql<{ undo: Json }>`
+				select receipt.answer -> 'undo' as undo
+				from doc_turn t
+				join save_receipt plan on plan.idempotency_key = t.confirmation_key
+				cross join lateral jsonb_array_elements(case when plan.answer #>> '{result,kind}' = 'save_plan'
+					then plan.answer #> '{result,lines}' else '[]'::jsonb end) line
+				join save_receipt receipt on receipt.idempotency_key = (line ->> 'idempotency_key')::uuid
+				where t.id = ${turn_id} and t.owner_user_id = ${ACTING_USER}
+					and line ->> 'line_id' = ${line_id} and receipt.verb = 'doc-save-plan-line'
+				for update of t
+			`.execute(tx);
+			const reverted = await undoDocPlanLine(tx, saved?.undo, idempotency_key);
+			return { result: { kind: "save_plan_undo", line_id, ...reverted } };
+		},
+		200,
+		undefined,
+		{ partnerReceipt: true },
 	);
 }

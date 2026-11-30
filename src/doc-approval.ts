@@ -27,7 +27,8 @@ export const docApprovalInstalled = async (tx: Transaction<DB>) =>
 
 const liveClaim = sql<boolean>`t.state = 'working' and t.claim_id = a.claim_id
 	and t.claim_until > clock_timestamp() + interval '15 seconds'
-	and t.claim_state @> '{"prompt_released":true}'::jsonb`;
+	and t.claim_state @> '{"prompt_released":true}'::jsonb
+	and not (t.claim_state @> '{"cancel_requested":true}'::jsonb)`;
 
 export async function pendingDocApprovals(
 	tx: Transaction<DB>,
@@ -74,6 +75,7 @@ export async function docFileApproval(
 			select t.owner_user_id, t.id, t.claim_id, 'file_write', ${target}, ${fileWriteScope}, ${JSON.stringify(binding)}::jsonb
 			from locked t where t.state = 'working' and t.claim_until > clock_timestamp() + interval '15 seconds'
 				and t.claim_state @> '{"prompt_released":true}'::jsonb
+				and not (t.claim_state @> '{"cancel_requested":true}'::jsonb)
 			on conflict (turn_id, claim_id) where decision is null do nothing
 			returning a.id
 		`.execute(tx);

@@ -1,6 +1,12 @@
 import assert from "node:assert/strict";
 import { createHash, randomUUID } from "node:crypto";
+import { readFile } from "node:fs/promises";
 import { after, before, type TestContext, test } from "node:test";
+import { URL } from "node:url";
+import { Hono } from "hono";
+import { docRoutes } from "./doc.ts";
+import { stageSkillResult } from "./doc-skill-results.ts";
+import { copyTest, readSchema } from "./test-copy.ts";
 import { doorTest } from "./test-door.ts";
 
 Object.assign(globalThis, {
@@ -11,7 +17,7 @@ Object.assign(globalThis, {
 	},
 });
 
-const { db, setup, cleanup, request } = doorTest();
+const { db, setup, cleanup, request, writerUrl } = doorTest();
 const id = (n: number) =>
 	`00000000-0000-4000-8000-${String(n).padStart(12, "0")}`;
 const json = async (response: Response): Promise<Record<string, unknown>> => {
@@ -109,7 +115,10 @@ before(async () => {
 	insert into email (activity_id, message_id, sender, subject, body) values ('${id(4)}', 'Example@example.test', 'sender@example.test', 'Example', 'Example body'), ('${id(5)}', 'Second@example.test', 'sender@example.test', 'Second', 'Second body');
 	insert into activity_about (activity_id, deal_id) values ('${id(4)}', '${id(2)}'), ('${id(5)}', '${id(2)}'); commit;`);
 });
-after(cleanup);
+after(async () => {
+	await db.query("rollback");
+	await cleanup();
+});
 
 const fileToDeal = (
 	sha256: string,
@@ -209,6 +218,128 @@ test("a signed-in partner files an upload and sees both versions on the deal", a
 			],
 		});
 	}
+});
+
+test("a skill chat files once on its exact record and leaves the file in Documents", async (t) => {
+	const lead = id(70);
+	const dealChat = id(71);
+	const leadChat = id(72);
+	await db.query(`begin; set local engine.job = 'old_system';
+		insert into how_found values ('referral', 'Referral');
+		insert into party (id, kind, name, how_found) values ('${lead}', 'person', 'Example Lead', 'referral'),
+			('${id(73)}', 'person', 'Example Partner', null), ('${id(74)}', 'person', 'Other Example Partner', null);
+		insert into app_user (id, slug) values ('${id(73)}', 'joe'), ('${id(74)}', 'dell');
+		insert into role values ('lead', 'Lead');
+		insert into stage (role, slug, label) values ('lead', 'new', 'New');
+		insert into party_role (party_id, role, stage) values ('${lead}', 'lead', 'new');
+		insert into doc_conversation (id, owner_user_id) values ('${dealChat}', '${id(73)}'), ('${leadChat}', '${id(73)}');
+		insert into doc_skill_session (conversation_id, owner_user_id, skill, deal_id, lead_id) values
+			('${dealChat}', '${id(73)}', 'compare_lois', '${id(2)}', null),
+			('${leadChat}', '${id(73)}', 'lead_outreach', null, '${lead}');
+		commit;`);
+	const sha256 = await uploadDealFile(t, "A file for a Doc skill");
+	const name = "Sample skill file.pdf";
+	for (const [record, conversation, wrong] of [
+		["deals", dealChat, leadChat],
+		["leads", leadChat, dealChat],
+	] as const) {
+		const target = record === "deals" ? id(2) : lead;
+		const file = (
+			conversation_id: string,
+			user = "joe",
+			changes: object = {},
+		) =>
+			request(
+				{ user },
+				`${record}/${target}/documents`,
+				{
+					method: "POST",
+					body: JSON.stringify({
+						idempotency_key: key,
+						sha256,
+						name,
+						kind: "other",
+						conversation_id,
+						...changes,
+					}),
+				},
+				bindings,
+			);
+		const key = randomUUID();
+		await assertRefusal(await file(wrong), "not_found", 404);
+		await assertRefusal(await file(conversation, "dell"), "not_found", 404);
+		const first = await file(conversation);
+		assert.equal(first.status, 201);
+		const receipt = await json(first);
+		assert.partialDeepStrictEqual(receipt, {
+			name,
+			sha256,
+			kind: "other",
+			supersedes_id: null,
+			filed_by: "joe",
+		});
+		const replay = await file(conversation);
+		assert.equal(replay.status, 200);
+		assert.deepEqual(await json(replay), { ...receipt, replayed: true });
+
+		assert.equal(typeof receipt.document_id, "string");
+		const download = await request(
+			{ user: "dell" },
+			`documents/${receipt.document_id}`,
+			{},
+			bindings,
+		);
+		assert.equal(download.status, 200);
+		assert.match(await download.text(), /A file for a Doc skill/);
+
+		const expected = [{ id: receipt.document_id, version: 1 }];
+		if (record === "leads") {
+			const newHash = await uploadDealFile(t, "A revised lead file");
+			const replacement = await file(conversation, "joe", {
+				idempotency_key: randomUUID(),
+				sha256: newHash,
+				supersedes_id: receipt.document_id,
+			});
+			assert.equal(replacement.status, 201);
+			const revised = await json(replacement);
+			assert.partialDeepStrictEqual(revised, {
+				lead_id: lead,
+				supersedes_id: receipt.document_id,
+			});
+			expected.unshift({ id: revised.document_id, version: 2 });
+		}
+
+		// Removing the App chip is local to the composer. The record still serves the same file.
+		const detail = await request(
+			{ user: "dell" },
+			record === "deals"
+				? `deals/${target}`
+				: `leads?workspace=leads&lead_id=${target}`,
+			{},
+			{ DEALS_READ_SCHEMA: "next", LEADS_READ_SCHEMA: "next" },
+		);
+		assert.equal(detail.status, 200);
+		const body = await json(detail);
+		const recordDetail = record === "deals" ? body : body.detail;
+		assert.ok(
+			recordDetail &&
+				typeof recordDetail === "object" &&
+				"documents" in recordDetail,
+		);
+		const documents: unknown = recordDetail.documents;
+		assert.ok(Array.isArray(documents));
+		assert.deepEqual(
+			documents
+				.filter((doc) => doc.name === name)
+				.map(({ id, version }) => ({ id, version })),
+			expected,
+		);
+	}
+	const { rows } = await db.query(
+		"select count(*)::int as count from document where sha256 = $1",
+		[sha256],
+	);
+	assert.deepEqual(rows, [{ count: 2 }]);
 });
 
 test("signed-in filing checks the existing hash before checking replacement lineage", async (t) => {
@@ -596,6 +727,418 @@ test("files upload, attach and open through door 20", async (t) => {
 		},
 	);
 });
+
+test("the populated lead document migration runs twice and matches fresh storage", async () => {
+	const prior = copyTest();
+	await prior.setup();
+	try {
+		const migration = await readSchema("add-lead-documents.sql");
+		await prior.db.query(`
+			alter table document_extraction drop column lead_document_id, alter column deal_id set not null;
+			drop trigger keep_lead_document_scope on document;
+			drop table lead_document;
+			drop function lead_document_stored(), keep_lead_document_scope();
+			begin; set local engine.job = 'old_system';
+			insert into party (id, kind, name) values ('${id(80)}', 'person', 'Example Partner');
+			insert into app_user (id, slug) values ('${id(80)}', 'sample-partner');
+			insert into deal (id, name, owner_user_id) values ('${id(81)}', 'Example Deal', '${id(80)}');
+			insert into document_kind values ('other', 'Other');
+			insert into document (id, deal_id, name, kind, r2_key, content_type, sha256, bytes)
+			values ('${id(82)}', '${id(81)}', 'Example.pdf', 'other', 'example/file', 'application/pdf', repeat('a', 64), 20);
+			insert into document_extraction
+				(id, document_id, deal_id, extracted_at, method, extractor_version, text_format_version, status, pages)
+			values ('${id(83)}', '${id(82)}', '${id(81)}', now(), 'text_layer', 'v1', 'page-text.v1', 'produced', array['Example text']);
+			commit;`);
+		await prior.db.query(migration);
+		await prior.db.query(migration);
+		const catalog = (database: typeof db) =>
+			database.query(`
+				with relations as (
+					select oid, relname, relacl from pg_class
+					where oid in ('next.lead_document'::regclass, 'next.document'::regclass, 'next.document_extraction'::regclass)
+				)
+				select relname, 'table' as name, relacl::text as definition from relations
+				union all
+				select r.relname, a.attname, concat_ws(':', format_type(a.atttypid, a.atttypmod), a.attnotnull,
+					a.attgenerated, pg_get_expr(d.adbin, d.adrelid), a.attacl)
+				from relations r join pg_attribute a on a.attrelid = r.oid
+				left join pg_attrdef d on d.adrelid = a.attrelid and d.adnum = a.attnum
+				where a.attnum > 0 and not a.attisdropped
+				union all
+				select r.relname, c.conname, pg_get_constraintdef(c.oid)
+				from relations r join pg_constraint c on c.conrelid = r.oid
+				union all
+				select r.relname, t.tgname, pg_get_triggerdef(t.oid)
+				from relations r join pg_trigger t on t.tgrelid = r.oid where not t.tgisinternal
+				union all
+				select r.relname, c.relname, pg_get_indexdef(i.indexrelid)
+				from relations r join pg_index i on i.indrelid = r.oid join pg_class c on c.oid = i.indexrelid
+				order by 1, 2, 3`);
+		assert.deepEqual((await catalog(prior.db)).rows, (await catalog(db)).rows);
+		const { rows } = await prior.db.query(
+			"select document_id, deal_id, lead_document_id, pages from document_extraction where id = $1",
+			[id(83)],
+		);
+		assert.deepEqual(rows, [
+			{
+				document_id: id(82),
+				deal_id: id(81),
+				lead_document_id: null,
+				pages: ["Example text"],
+			},
+		]);
+		const { rows: grants } = await prior.db.query(`
+			select has_table_privilege('engine_reader', 'next.lead_document', 'select') as reader_reads,
+				has_any_column_privilege('engine_reader', 'next.lead_document', 'insert') as reader_writes,
+				has_column_privilege('engine', 'next.lead_document', 'lead_id', 'insert') as writer_inserts,
+				has_any_column_privilege('engine', 'next.lead_document', 'update') as writer_updates,
+				has_table_privilege('engine', 'next.lead_document', 'delete') as writer_deletes`);
+		assert.deepEqual(grants, [
+			{
+				reader_reads: true,
+				reader_writes: false,
+				writer_inserts: true,
+				writer_updates: false,
+				writer_deletes: false,
+			},
+		]);
+	} finally {
+		await prior.db.query("rollback");
+		await prior.cleanup();
+	}
+});
+
+async function docSheetFixture(bytes: Buffer, dealName: string) {
+	const deal: string = randomUUID();
+	const chat = randomUUID();
+	const turn = randomUUID();
+	const sha256 = createHash("sha256").update(bytes).digest("hex");
+	const preview_href = `/api/engine/doc/turns/${turn}/skill-artifact/${sha256}`;
+	const proposal = {
+		kind: "loi_comparison",
+		deal_id: deal,
+		sha256,
+		name: "Comparison.xlsx",
+		document_kind: "lease",
+		preview_href,
+	};
+	const actor = { user: "joe" };
+	await db.query(`begin; set local engine.job = 'old_system';
+		insert into party (id, kind, name) values ('${id(73)}', 'person', 'Example Partner') on conflict do nothing;
+		insert into app_user (id, slug) values ('${id(73)}', 'joe') on conflict do nothing;
+		insert into deal (id, name, owner_user_id) values ('${deal}', '${dealName}', '${id(73)}');
+		commit;`);
+	await db.query(
+		"insert into doc_conversation (id, owner_user_id) values ($1, $2)",
+		[chat, id(73)],
+	);
+	await db.query(
+		"insert into doc_skill_session (conversation_id, owner_user_id, skill, deal_id) values ($1, $2, 'compare_lois', $3)",
+		[chat, id(73), deal],
+	);
+	await db.query(
+		`insert into doc_turn
+		(id, conversation_id, owner_user_id, position, idempotency_key, request_hash, question, context, state, answer)
+		values ($1, $2, $3, 1, gen_random_uuid(), 'example', 'Compare these LOIs', $4, 'answered', $5)`,
+		[
+			turn,
+			chat,
+			id(73),
+			{ kind: "deal", id: deal, skill: "compare_lois" },
+			{ kind: "answer", text: "Review the sheet.", sources: [], proposal },
+		],
+	);
+	const stagedKey = `doc-skills/${turn}/${sha256}`;
+	files.set(stagedKey, {
+		data: bytes,
+		httpMetadata: {
+			contentType:
+				"application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+		},
+	});
+	const staged = files.get(stagedKey);
+	assert.ok(staged);
+	const approval = {
+		idempotency_key: randomUUID(),
+		edits: { kind: proposal.kind, deal_id: deal, sha256 },
+	};
+	const routes = docRoutes();
+	const doc = new Hono<typeof routes extends Hono<infer Env> ? Env : never>();
+	doc.use("*", async (c, next) => {
+		const slug = c.req.header("Test-Partner") ?? actor.user;
+		c.set("partner", { slug, display: "Example Partner" });
+		await next();
+	});
+	doc.route("/api/engine/doc", routes);
+	const call = (path: string, init?: RequestInit, storage = bucket) =>
+		doc.request(path, init, {
+			DATABASE_WRITER: { connectionString: writerUrl },
+			DATABASE: { connectionString: writerUrl },
+			DEAL_DOCUMENTS: storage,
+		});
+	const confirm = (body = approval, storage = bucket) =>
+		call(
+			`/api/engine/doc/turns/${turn}/confirmation`,
+			{
+				method: "POST",
+				body: JSON.stringify(body),
+			},
+			storage,
+		);
+	const status = async () =>
+		json(
+			await call(`/api/engine/doc/skill-sessions/deal/${deal}/compare_lois`),
+		);
+	const publishedKey = `sha256/${sha256}`;
+	return {
+		actor,
+		deal,
+		turn,
+		sha256,
+		proposal,
+		preview_href,
+		staged,
+		stagedKey,
+		approval,
+		call,
+		confirm,
+		status,
+		publishedKey,
+	};
+}
+
+test("a Doc sheet confirmation files the exact private bytes once and opens the signed-in document", async () => {
+	const bytes = await readFile(
+		new URL(
+			"./fixtures/example-loi-comparison-shared-strings.xlsx",
+			import.meta.url,
+		),
+	);
+	const {
+		turn,
+		actor,
+		deal,
+		sha256,
+		proposal,
+		preview_href,
+		staged,
+		approval,
+		call,
+		confirm,
+		status,
+		publishedKey,
+	} = await docSheetFixture(bytes, "Example LOI Deal");
+	const events = () =>
+		db
+			.query(
+				"select kind from home_update join doc_skill_push_event using (user_id, event_key) where doc_turn_id = $1",
+				[turn],
+			)
+			.then(({ rows }) => rows);
+	assert.deepEqual(await events(), []);
+	assert.equal((await status()).state, "waiting_on_you");
+	const deniedPreview = await call(preview_href, {
+		headers: { "Test-Partner": "casey" },
+	});
+	assert.equal(deniedPreview.status, 404);
+	const preview = await call(preview_href);
+	assert.equal(preview.status, 200);
+	assert.deepEqual(Buffer.from(await preview.arrayBuffer()), bytes);
+	assert.equal(
+		preview.headers.get("Content-Disposition"),
+		"attachment; filename*=UTF-8''Comparison.xlsx",
+	);
+	assert.equal(files.has(publishedKey), false);
+
+	assert.equal(
+		(
+			await confirm({
+				...approval,
+				edits: { ...approval.edits, deal_id: id(3) },
+			})
+		).status,
+		409,
+	);
+	assert.equal(
+		(
+			await confirm({
+				...approval,
+				edits: { ...approval.edits, sha256: "f".repeat(64) },
+			})
+		).status,
+		409,
+	);
+	staged.data = Buffer.from("changed staging bytes");
+	assert.equal((await confirm()).status, 409);
+	assert.equal(files.has(publishedKey), false);
+	assert.equal((await status()).state, "waiting_on_you");
+	staged.data = bytes;
+	const unavailableFile = {
+		...bucket,
+		head: (key: string) =>
+			key === publishedKey ? Promise.resolve(null) : bucket.head(key),
+	};
+	await assertRefusal(
+		await confirm(approval, unavailableFile),
+		"file_not_uploaded",
+	);
+	assert.equal((await status()).state, "waiting_on_you");
+	assert.equal(
+		(await db.query("select id from document where sha256 = $1", [sha256]))
+			.rowCount,
+		0,
+	);
+	const saved = await confirm();
+	assert.equal(saved.status, 200, await saved.clone().text());
+	const { result } = await saved.json<{
+		result: { document_id: string; href: string };
+	}>();
+	assert.equal(result.href, `/api/engine/documents/${result.document_id}`);
+	assert.deepEqual(await json(await confirm()), { result, replayed: true });
+	assert.deepEqual(
+		(
+			await db.query("select id, deal_id from document where sha256 = $1", [
+				sha256,
+			])
+		).rows,
+		[{ id: result.document_id, deal_id: deal }],
+	);
+	const detail = await request(
+		actor,
+		`deals/${deal}`,
+		{},
+		{ ...bindings, DEALS_READ_SCHEMA: "next" },
+	);
+	assert.equal(detail.status, 200);
+	assert.partialDeepStrictEqual(await json(detail), {
+		documents: [{ id: result.document_id, name: proposal.name }],
+	});
+	const opened = await request(actor, result.href, {}, bindings);
+	assert.equal(opened.status, 200);
+	assert.deepEqual(Buffer.from(await opened.arrayBuffer()), bytes);
+	assert.deepEqual(await events(), [{ kind: "doc_skill_result" }]);
+	const completed = await status();
+	assert.equal(completed.state, "done");
+	const session = await db.query(
+		"select completed_position, completed_at from doc_skill_session where deal_id = $1",
+		[deal],
+	);
+	assert.deepEqual(session.rows, [
+		{
+			completed_position: 1,
+			completed_at: new Date(String(completed.completed_at)),
+		},
+	]);
+});
+
+for (const [problem, damage] of [
+	...(
+		[
+			"missing-sheet",
+			"malformed-sheet",
+			"unrelated-xml",
+			"missing-shared-strings",
+			"malformed-shared-strings",
+			"out-of-range-shared-string",
+		] as const
+	).map(
+		(problem) =>
+			[
+				problem,
+				() =>
+					readFile(
+						new URL(
+							`./fixtures/example-loi-comparison-${problem}.xlsx`,
+							import.meta.url,
+						),
+					),
+			] as const,
+	),
+	["truncated archive", (bytes: Buffer) => bytes.subarray(0, 477)],
+	[
+		"corrupted compressed payload",
+		(bytes: Buffer) => {
+			// Flip a sheet1.xml payload bit that changes the CRC without breaking inflate.
+			bytes.writeUInt8(bytes.readUInt8(939) ^ 1, 939);
+			return bytes;
+		},
+	],
+	[
+		"NUL byte in workbook XML",
+		() =>
+			readFile(
+				new URL("./fixtures/example-loi-comparison-nul.xlsx", import.meta.url),
+			),
+	],
+	[
+		"mismatched closing tag in content types XML",
+		() =>
+			readFile(
+				new URL(
+					"./fixtures/example-loi-comparison-malformed.xlsx",
+					import.meta.url,
+				),
+			),
+	],
+	[
+		"raw < in a workbook XML attribute",
+		() =>
+			readFile(
+				new URL(
+					"./fixtures/example-loi-comparison-unescaped-attribute.xlsx",
+					import.meta.url,
+				),
+			),
+	],
+] as const) {
+	test(`an XLSX with ${problem} is rejected at both staging and filing`, async () => {
+		const bytes = await damage(
+			await readFile(
+				new URL("./fixtures/example-loi-comparison.xlsx", import.meta.url),
+			),
+		);
+		const { deal, turn, stagedKey, confirm, publishedKey } =
+			await docSheetFixture(bytes, `Example LOI Deal with ${problem}`);
+		// The saved proposal and digest represent bytes staged by an older engine.
+		const filing = await confirm();
+		const writes: string[] = [];
+		const staging = stageSkillResult(
+			turn,
+			{ kind: "deal", id: deal, skill: "compare_lois" },
+			{
+				DEAL_DOCUMENTS: {
+					...bucket,
+					async put(key: string) {
+						writes.push(key);
+						return {};
+					},
+				},
+			},
+			{
+				kind: "loi_comparison",
+				name: "Example invalid.xlsx",
+				document_kind: "lease",
+				content_base64: bytes.toString("base64"),
+			},
+			undefined,
+		);
+		try {
+			const checks = await Promise.allSettled([
+				assert.rejects(staging, /complete Excel workbook/),
+				assertRefusal(filing, "invalid_workbook"),
+			]);
+			const failures = checks.flatMap((check) =>
+				check.status === "rejected" ? [String(check.reason)] : [],
+			);
+			assert.deepEqual(failures, []);
+			assert.deepEqual(writes, []);
+			assert.equal(files.has(publishedKey), false);
+		} finally {
+			files.delete(stagedKey);
+			files.delete(publishedKey);
+		}
+	});
+}
 
 test("outbox attachment bytes require the exact mailbox, live claim and manifest member", async () => {
 	const activity = id(7);

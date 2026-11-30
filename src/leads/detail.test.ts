@@ -1,11 +1,15 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { test } from "node:test";
+import { Hono } from "hono";
 import { sql } from "kysely";
+import { docRoutes } from "../doc.ts";
+import { docLinkOwnerTransaction, issueDocLink } from "../doc-link.ts";
 import type { Reader } from "../reader.ts";
 import { isArguments } from "../save-door.ts";
 import { doorTest } from "../test-door.ts";
 import { withRollback } from "../test-rollback.ts";
+import worker from "../worker.ts";
 import { type HistoryCursors, readLeadDetail } from "./detail.ts";
 
 const uuid = (n: number) =>
@@ -368,6 +372,133 @@ test("Lead Activity marks only the exact outgoing email for its sending partner"
 		}
 	} finally {
 		await db.query("rollback");
+		await cleanup();
+	}
+});
+
+test("lead detail exposes the saved Doc result to its owner on the exact lead", async () => {
+	const { db, setup, cleanup, request, connectionString } = doorTest();
+	await setup();
+	try {
+		const [joe, dell, lead, twin] = [
+			randomUUID(),
+			randomUUID(),
+			randomUUID(),
+			randomUUID(),
+		];
+		await db.query(`begin;
+			set local engine.job = 'old_system';
+			insert into how_found (slug, label) values ('example', 'Example');
+			insert into party (id, kind, name, how_found) values
+				('${joe}', 'person', 'Example One', null),
+				('${dell}', 'person', 'Example Two', null),
+				('${lead}', 'company', 'Example Twin', 'example'),
+				('${twin}', 'company', 'Example Twin', 'example');
+			insert into app_user (id, slug) values ('${joe}', 'joe'), ('${dell}', 'dell');
+			insert into role (slug, label) values ('lead', 'Lead');
+			insert into stage (role, slug, label) values ('lead', 'new', 'New');
+			insert into party_role (party_id, role, stage) values ('${lead}', 'lead', 'new'), ('${twin}', 'lead', 'new');
+			commit;`);
+		const detail = async (user: string, id: string) => {
+			const response = await request(
+				{ user },
+				`leads/${id}`,
+				{ method: "GET" },
+				{ LEADS_READ_SCHEMA: "next" },
+			);
+			assert.equal(response.status, 200);
+			const page: unknown = await response.json();
+			assert.ok(isArguments(page) && isArguments(page.detail));
+			return page.detail;
+		};
+		assert.deepEqual((await detail("joe", lead)).doc_results, []);
+		const routes = docRoutes();
+		const doc = new Hono<typeof routes extends Hono<infer Env> ? Env : never>()
+			.use("*", async (c, next) => {
+				c.set("partner", { slug: "joe", display: "Example One" });
+				await next();
+			})
+			.route("/", routes);
+		const send = (path: string, body: object) =>
+			doc.request(
+				path,
+				{ method: "POST", body: JSON.stringify(body) },
+				{
+					DATABASE_WRITER: { connectionString },
+					DATABASE: { connectionString },
+				},
+			);
+		const asked = await send("/turns", {
+			idempotency_key: randomUUID(),
+			question: "Review this lead",
+		});
+		assert.equal(asked.status, 202);
+		const parent: unknown = await asked.json();
+		assert.ok(isArguments(parent) && isArguments(parent.turn));
+		const enqueued = await send(
+			`/conversations/${parent.conversation_id}/turns/${parent.turn.id}/child-jobs`,
+			{
+				jobs: [
+					{
+						idempotency_key: randomUUID(),
+						lead_id: lead,
+						prompt: "Review the selected lead",
+					},
+				],
+			},
+		);
+		assert.equal(enqueued.status, 202);
+		const { credential } = await docLinkOwnerTransaction(
+			connectionString,
+			joe,
+			(tx) => issueDocLink(tx, joe),
+		);
+		const mac = (path: string, body?: object) =>
+			worker.request(
+				`https://engine.example.test/api/engine/doc/link/${path}`,
+				{
+					method: "POST",
+					headers: {
+						Authorization: `Bearer ${credential}`,
+						"Doc-Link-Prompt-Boundary": "3",
+						"Doc-Link-Readiness": "ready",
+						"Doc-Link-Work": "lead_children",
+					},
+					...(body && { body: JSON.stringify(body) }),
+				},
+				{
+					DATABASE_WRITER: { connectionString },
+					DATABASE: { connectionString },
+				},
+			);
+		assert.equal((await mac("claim")).status, 200); // Ordinary parent has first pick.
+		const claimed = await mac("claim");
+		assert.equal(claimed.status, 200);
+		const child: unknown = await claimed.json();
+		assert.ok(isArguments(child) && isArguments(child.job));
+		assert.equal(child.kind, "lead_child");
+		assert.equal(child.job.lead_id, lead);
+		const text = "The exact lead is ready.";
+		assert.equal(
+			(
+				await mac("result", {
+					claim_id: child.claim_id,
+					kind: "lead_child",
+					outcome: { kind: "ready", text },
+				})
+			).status,
+			204,
+		);
+		assert.deepEqual((await detail("joe", lead)).doc_results, [
+			{
+				job_id: child.job.id,
+				text,
+				href: `/api/engine/doc/child-jobs/${child.job.id}`,
+			},
+		]);
+		assert.deepEqual((await detail("joe", twin)).doc_results, []);
+		assert.deepEqual((await detail("dell", lead)).doc_results, []);
+	} finally {
 		await cleanup();
 	}
 });

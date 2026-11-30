@@ -41,7 +41,7 @@ export const matchesPassword = (
 ) =>
 	sql<boolean>`${verifier} = public.crypt(${passwordDigest(password)}, ${verifier})`;
 
-async function register(
+export async function checkWebsiteRegistration(
 	tx: Transaction<DB>,
 	{
 		deal_id,
@@ -68,11 +68,6 @@ async function register(
 		)
 		.where("slug", "=", slug)
 		.executeTakeFirst();
-	const answer = {
-		ok: true,
-		deal_id,
-		client_portal_url: `${CLIENT_WEBSITE_ORIGIN}/${slug}`,
-	};
 	if (prior) {
 		if (
 			prior.deal_id !== deal_id ||
@@ -82,7 +77,7 @@ async function register(
 			throw new SaveRefusal(new Refusal(409, "portal_slug_taken"));
 		if (!prior.matches)
 			throw new SaveRefusal(new Refusal(409, "portal_password_differs"));
-		return { ...answer, created: false };
+		return { client, registered: true };
 	}
 	const active = await websites
 		.select("slug")
@@ -91,7 +86,21 @@ async function register(
 		.executeTakeFirst();
 	if (active)
 		throw new SaveRefusal(new Refusal(409, "portal_deal_already_registered"));
+	return { client, registered: false };
+}
 
+export async function registerWebsite(
+	tx: Transaction<DB>,
+	args: { deal_id: string; slug: string; password: string },
+) {
+	const { deal_id, slug, password } = args;
+	const { client, registered } = await checkWebsiteRegistration(tx, args);
+	const answer = {
+		ok: true,
+		deal_id,
+		client_portal_url: `${CLIENT_WEBSITE_ORIGIN}/${slug}`,
+	};
+	if (registered) return { ...answer, created: false };
 	const inserted = await tx
 		.insertInto("deal_client_website")
 		.values({
@@ -115,7 +124,7 @@ export const dealClientWebsite = new Hono<NextSaveEnv>().post(
 			c,
 			"register-client-portal",
 			(body) => parseSetup(c.req.param("deal"), body),
-			register,
+			registerWebsite,
 			200,
 			// A fast hash of the request would weaken a partner's simple password.
 			({ idempotency_key, deal_id, slug }) => ({

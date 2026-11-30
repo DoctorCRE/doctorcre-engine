@@ -80,6 +80,8 @@ flowchart LR
 | [change](next.change.md) (`changed_for_user_id`)                   | [app_user](next.app_user.md) (`id`)                      |
 | [change](next.change.md) (`changed_by_job`)                        | [job](next.job.md) (`slug`)                              |
 | [change](next.change.md) (`merge_of`)                              | [merged_party](next.merged_party.md) (`id`)              |
+| [doc_email_draft](next.doc_email_draft.md) (`approval_id`)         | [save_receipt](next.save_receipt.md) (`idempotency_key`) |
+| [doc_email_draft](next.doc_email_draft.md) (`plan_line_key`)       | [save_receipt](next.save_receipt.md) (`idempotency_key`) |
 | [doc_turn](next.doc_turn.md) (`confirmation_key`)                  | [save_receipt](next.save_receipt.md) (`idempotency_key`) |
 | [imported_change](next.imported_change.md) (`changed_by_user_id`)  | [app_user](next.app_user.md) (`id`)                      |
 | [imported_change](next.imported_change.md) (`changed_for_user_id`) | [app_user](next.app_user.md) (`id`)                      |
@@ -99,7 +101,7 @@ flowchart LR
 
 Numbers count foreign keys between the two areas.
 
-[Doc](viewpoint-doc.md) (1) · [Home and calendar](viewpoint-home-calendar.md) (3) · [Invoices](viewpoint-invoices.md) (1) · [Knowledge](viewpoint-knowledge.md) (1) · [People](viewpoint-people.md) (1) · [Users and jobs](viewpoint-users-jobs.md) (11)
+[Doc](viewpoint-doc.md) (3) · [Home and calendar](viewpoint-home-calendar.md) (3) · [Invoices](viewpoint-invoices.md) (1) · [Knowledge](viewpoint-knowledge.md) (1) · [People](viewpoint-people.md) (1) · [Users and jobs](viewpoint-users-jobs.md) (11)
 
 ## Tables
 

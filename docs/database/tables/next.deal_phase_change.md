@@ -15,6 +15,7 @@
 | happened_at         | timestamp with time zone |         | false    |                                         | [next.deal_town_history](next.deal_town_history.md) [next.imported_automatic_phase_move](next.imported_automatic_phase_move.md) [next.imported_deal_board](next.imported_deal_board.md) [next.invoice_email](next.invoice_email.md) |                                                                                 |         |
 | phase               | text                     |         | false    |                                         |                                                                                                                                                                                                                                     | [next.phase](next.phase.md)                                                     |         |
 | reason              | text                     |         | true     |                                         |                                                                                                                                                                                                                                     |                                                                                 |         |
+| source_event_id     | uuid                     |         | true     |                                         |                                                                                                                                                                                                                                     |                                                                                 |         |
 
 ## Viewpoints
 
@@ -45,10 +46,11 @@
 
 ## Indexes
 
-| Name                               | Definition                                                                                                  |
-| ---------------------------------- | ----------------------------------------------------------------------------------------------------------- |
-| deal_phase_change_call_move_id_key | CREATE UNIQUE INDEX deal_phase_change_call_move_id_key ON next.deal_phase_change USING btree (call_move_id) |
-| deal_phase_change_pkey             | CREATE UNIQUE INDEX deal_phase_change_pkey ON next.deal_phase_change USING btree (deal_id, happened_at)     |
+| Name                               | Definition                                                                                                                                              |
+| ---------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| deal_phase_change_call_move_id_key | CREATE UNIQUE INDEX deal_phase_change_call_move_id_key ON next.deal_phase_change USING btree (call_move_id)                                             |
+| deal_phase_change_pkey             | CREATE UNIQUE INDEX deal_phase_change_pkey ON next.deal_phase_change USING btree (deal_id, happened_at)                                                 |
+| deal_phase_change_source_event     | CREATE UNIQUE INDEX deal_phase_change_source_event ON next.deal_phase_change USING btree (deal_id, source_event_id) WHERE (source_event_id IS NOT NULL) |
 
 ## Triggers
 

@@ -9,7 +9,7 @@ import { answerNextSave, type NextSaveEnv, userStamp } from "./next-door.ts";
 import { ACTING_USER, stampNextSave } from "./next-save.ts";
 import type { PartnerSessionEnv } from "./partner-session.ts";
 import { fit, isUuid, orNull } from "./request-shape.ts";
-import { SaveRefusal, type WriterEnv } from "./save.ts";
+import { SaveRefusal } from "./save.ts";
 
 type DocPreference = {
 	key: z.infer<typeof preferenceProposal>["key"];
@@ -137,7 +137,10 @@ export async function proposeDocPreference(
 	};
 }
 
-async function listDocPreferences(c: Context<PartnerSessionEnv & WriterEnv>) {
+async function listDocPreferences<T>(
+	c: Context<PartnerSessionEnv & NextSaveEnv>,
+	read: (tx: Transaction<DB>) => Promise<T>,
+) {
 	const writer = c.env.DATABASE_WRITER;
 	if (!writer) return refuse(c, new Refusal(503, "database_unavailable"));
 	try {
@@ -146,7 +149,7 @@ async function listDocPreferences(c: Context<PartnerSessionEnv & WriterEnv>) {
 			"job",
 			async (tx) => {
 				await stampNextSave(tx, { user: c.get("partner").slug });
-				return readDocPreferences(tx);
+				return read(tx);
 			},
 		);
 		return c.json({ preferences });
@@ -205,6 +208,142 @@ function saveDocPreference(c: Context<NextSaveEnv>) {
 	);
 }
 
+const actionChoice = z.enum(["current_rules", "always_ask"]);
+const configurableAction = z.enum(["filing", "next_step"]);
+const actionEdit = z.strictObject({
+	action_kind: configurableAction,
+	choice: actionChoice.nullable(),
+});
+type ActionKind = z.infer<typeof configurableAction> | "send_email";
+type ActionPreference = {
+	action_kind: ActionKind;
+	choice: z.infer<typeof actionChoice>;
+	locked: boolean;
+	fixed: boolean;
+};
+const emailAction = {
+	action_kind: "send_email",
+	choice: "always_ask",
+	locked: false,
+	fixed: true,
+} satisfies ActionPreference;
+
+const effectiveDocActions = sql`
+	select a.action_kind, coalesce(a.locked_choice, p.choice, 'current_rules') as choice,
+		a.locked_choice is not null as locked, false as fixed
+	from doc_action_policy a left join doc_action_preference p on p.action_kind = a.action_kind
+		and p.owner_user_id = ${ACTING_USER}`;
+
+export async function readDocActionPreferences(tx: Transaction<DB>) {
+	const { rows } = await sql<ActionPreference>`
+		${effectiveDocActions} order by a.action_kind
+	`.execute(tx);
+	return [...rows, emailAction];
+}
+
+export async function docActionAsks(
+	tx: Transaction<DB>,
+	action: ActionKind,
+	currentRulesAsk: boolean,
+) {
+	if (action === "send_email" || currentRulesAsk) return true;
+	const {
+		rows: [storage],
+	} = await sql<{ installed: boolean }>`
+		select to_regclass('next.doc_action_policy') is not null as installed
+	`.execute(tx);
+	if (!storage?.installed) return false;
+	const {
+		rows: [policy],
+	} = await sql<ActionPreference>`
+		${effectiveDocActions} where a.action_kind = ${action}
+	`.execute(tx);
+	return policy?.choice !== "current_rules";
+}
+
+const lockActionWrites = (tx: Transaction<DB>, action: string) =>
+	sql`select pg_advisory_xact_lock(hashtextextended('doc-action:' || ${action}, 0))`.execute(
+		tx,
+	);
+
+export async function setDocActionPreference(
+	tx: Transaction<DB>,
+	input: unknown,
+) {
+	const parsed = actionEdit.safeParse(input);
+	if (!parsed.success) return "invalid";
+	const { action_kind, choice } = parsed.data;
+	await lockActionWrites(tx, action_kind);
+	const {
+		rows: [action],
+	} = await sql<ActionPreference>`
+		${effectiveDocActions} where a.action_kind = ${action_kind}
+	`.execute(tx);
+	if (!action) return "forbidden";
+	if (action.locked) return "locked";
+
+	if (choice === null) {
+		await sql`delete from doc_action_preference
+			where owner_user_id = ${ACTING_USER} and action_kind = ${action_kind}`.execute(
+			tx,
+		);
+	} else {
+		await sql`insert into doc_action_preference (owner_user_id, action_kind, choice)
+			values (${ACTING_USER}, ${action_kind}, ${choice})
+			on conflict (owner_user_id, action_kind) do update set choice = excluded.choice`.execute(
+			tx,
+		);
+	}
+	return "saved";
+}
+
+export async function setDocActionLock(tx: Transaction<DB>, input: unknown) {
+	const parsed = actionEdit.safeParse(input);
+	if (!parsed.success) return "invalid";
+	const { action_kind, choice } = parsed.data;
+	await lockActionWrites(tx, action_kind);
+	const { rows } =
+		await sql`update doc_action_policy set locked_choice = ${choice}
+		where action_kind = ${action_kind} returning action_kind`.execute(tx);
+	return rows.length ? "saved" : "forbidden";
+}
+
+async function saveActionPreference(
+	c: Context<PartnerSessionEnv & NextSaveEnv>,
+) {
+	const writer = c.env.DATABASE_WRITER;
+	if (!writer) return refuse(c, new Refusal(503, "database_unavailable"));
+	const input: unknown = await c.req.json().catch(() => undefined);
+	try {
+		const result = await nextTransaction(
+			writer.connectionString,
+			"save",
+			async (tx) => {
+				await stampNextSave(tx, c.get("stamp"));
+				return setDocActionPreference(tx, input);
+			},
+		);
+		switch (result) {
+			case "saved":
+				return c.json({ ok: true });
+			case "invalid":
+				return refuse(c, new Refusal(400, "invalid_field_value"));
+			case "locked":
+				return refuse(c, new Refusal(409, "locked"));
+			case "forbidden":
+				return refuse(c, new Refusal(403, "user_decides"));
+		}
+	} catch (error) {
+		if (error instanceof SaveRefusal) return refuse(c, error.refusal);
+		console.warn("Doc action preference save failed:", failureKind(error));
+		return refuse(c, new Refusal(503, "database_unavailable"));
+	}
+}
+
 export const docPreferenceRoutes = new Hono<PartnerSessionEnv & NextSaveEnv>()
-	.get("/preferences", listDocPreferences)
-	.post("/preferences", userStamp, saveDocPreference);
+	.get("/preferences", (c) => listDocPreferences(c, readDocPreferences))
+	.post("/preferences", userStamp, saveDocPreference)
+	.get("/action-preferences", (c) =>
+		listDocPreferences(c, readDocActionPreferences),
+	)
+	.post("/action-preferences", userStamp, saveActionPreference);

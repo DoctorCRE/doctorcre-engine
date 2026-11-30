@@ -3590,6 +3590,13 @@ begin
 	where d.party_id = duplicate and s.party_id = survivor and d.loan_program = s.loan_program;
 	update vendor_loan_program set party_id = survivor where party_id = duplicate
 		and exists (select from party_role where party_id = survivor and role = 'vendor');
+	-- Move private Doc work before removing duplicate roles. The exact-chat key refuses conflicts.
+	set constraints doc_skill_session_lead, doc_skill_session_vendor,
+		home_update_lead, home_update_vendor, home_update_doc_child deferred;
+	update doc_skill_session set lead_id = survivor where lead_id = duplicate;
+	update doc_skill_session set vendor_id = survivor where vendor_id = duplicate;
+	update home_update set lead_id = survivor where lead_id = duplicate;
+	update home_update set vendor_id = survivor where vendor_id = duplicate;
 	delete from party_role d using party_role s
 	where d.party_id = duplicate and s.party_id = survivor and s.role = d.role;
 	-- A primary on a shared address or number stays primary when the survivor has none.
@@ -3656,6 +3663,9 @@ begin
 		execute format('update %s set %I = $1 where %I = $2', pointer.tbl, pointer.col, pointer.col)
 		using survivor, duplicate;
 	end loop;
+
+	set constraints doc_skill_session_lead, doc_skill_session_vendor,
+		home_update_lead, home_update_vendor, home_update_doc_child immediate;
 
 	delete from party where id = duplicate returning npi, how_found, how_found_detail into duplicate_npi, duplicate_how_found, duplicate_how_found_detail;
 	-- A recorded source beats not recorded, as in the copy.
@@ -4439,9 +4449,18 @@ create table doc_conversation (
 	owner_user_id uuid not null,
 	is_account_partner boolean not null generated always as (true) stored,
 	created_at timestamptz not null default now(),
+	forked_from_turn_id uuid,
+	forked_from_conversation_id uuid,
 	unique (id, owner_user_id),
+	constraint doc_conversation_fork_pair check (
+		(forked_from_turn_id is null) = (forked_from_conversation_id is null)
+		and id is distinct from forked_from_conversation_id),
+	constraint doc_conversation_forked_from_chat foreign key (forked_from_conversation_id, owner_user_id)
+		references doc_conversation (id, owner_user_id),
 	foreign key (owner_user_id, is_account_partner) references app_user (id, is_account_partner)
 );
+create index doc_conversation_forked_from on doc_conversation (forked_from_turn_id)
+	where forked_from_turn_id is not null;
 create index doc_conversation_recent on doc_conversation (owner_user_id, created_at desc, id desc);
 
 create table doc_turn (
@@ -4462,6 +4481,7 @@ create table doc_turn (
 	answered_by text default 'claude' constraint doc_turn_answered_by check (answered_by in ('claude', 'codex', 'grok', 'gemini', 'backup')),
 	requeued_at timestamptz,
 	confirmation_key uuid unique references save_receipt (idempotency_key) deferrable initially deferred,
+	cancelled_while_waiting boolean not null default false,
 	unique (conversation_id, position),
 	unique (owner_user_id, idempotency_key),
 	unique (id, owner_user_id),
@@ -4469,12 +4489,29 @@ create table doc_turn (
 	constraint doc_turn_claim_state check (
 		(state = 'working' and claim_id is not null and claim_until is not null
 			and answer is null and claim_state is not null and jsonb_typeof(claim_state) = 'object')
-		or (state in ('queued', 'failed', 'answered') and claim_id is null and claim_until is null
+		or (state in ('queued', 'waiting', 'failed', 'answered', 'cancelled') and claim_id is null and claim_until is null
 			and claim_state is null and ((state = 'answered') = (answer is not null)))
+	),
+	constraint doc_turn_cancelled_while_waiting check (not cancelled_while_waiting or state = 'cancelled'),
+	constraint doc_turn_progress check (
+		not (claim_state ? 'progress')
+		or coalesce(
+			jsonb_typeof(claim_state -> 'progress') = 'object'
+			and jsonb_typeof(claim_state #> '{progress,text}') = 'string'
+			and char_length(claim_state #>> '{progress,text}') <= 8000,
+			false
+		)
 	),
 	check (confirmation_key is null or coalesce(jsonb_typeof(answer -> 'proposal') = 'object', false))
 );
 create unique index doc_turn_one_pending on doc_turn (conversation_id) where state in ('queued', 'working');
+
+create unique index doc_turn_one_waiting on doc_turn (conversation_id) where state = 'waiting';
+
+alter table doc_conversation
+	add constraint doc_conversation_forked_from_turn
+	foreign key (forked_from_turn_id, owner_user_id)
+	references doc_turn (id, owner_user_id) deferrable;
 
 create function stamp_doc_turn_requeue() returns trigger language plpgsql as $$
 begin
@@ -4486,6 +4523,20 @@ revoke all on function stamp_doc_turn_requeue() from public;
 create trigger stamp_doc_turn_requeue before update of state on doc_turn
 	for each row when (old.state <> 'queued' and new.state = 'queued')
 	execute function stamp_doc_turn_requeue();
+
+create function check_doc_waiting_question() returns trigger language plpgsql as $$
+begin
+	if old.state <> 'waiting' or new.state <> 'waiting' then
+		raise check_violation using constraint = 'doc_turn_waiting_question',
+			message = 'Only a waiting Doc question can be edited';
+	end if;
+	return new;
+end;
+$$;
+revoke all on function check_doc_waiting_question() from public;
+create trigger check_doc_waiting_question before update of question on doc_turn
+	for each row when (old.question is distinct from new.question)
+	execute function check_doc_waiting_question();
 
 alter table doc_conversation enable row level security;
 alter table doc_turn enable row level security;
@@ -4501,7 +4552,231 @@ revoke all on doc_conversation, doc_turn from public, engine_reader;
 grant select, insert on doc_conversation, doc_turn to engine;
 -- FOR UPDATE needs UPDATE on one column. Row security keeps the owner fixed.
 grant update (owner_user_id) on doc_conversation to engine;
-grant update (state, claim_id, claim_until, claim_state, answer, answered_by, confirmation_key) on doc_turn to engine;
+grant update (state, claim_id, claim_until, claim_state, answer, answered_by, confirmation_key, question, request_hash, cancelled_while_waiting) on doc_turn to engine;
+
+create table doc_chat_share (
+	id uuid primary key default gen_random_uuid(),
+	conversation_id uuid not null,
+	owner_user_id uuid not null,
+	recipient_user_id uuid not null,
+	is_account_partner boolean not null generated always as (true) stored,
+	created_at timestamptz not null default clock_timestamp(),
+	revoked_at timestamptz,
+	check (owner_user_id <> recipient_user_id),
+	constraint doc_chat_share_owner_chat foreign key (conversation_id, owner_user_id)
+		references doc_conversation (id, owner_user_id) on delete cascade,
+	constraint doc_chat_share_recipient foreign key (recipient_user_id, is_account_partner)
+		references app_user (id, is_account_partner)
+);
+create index doc_chat_share_conversation on doc_chat_share (conversation_id);
+
+alter table doc_chat_share
+	add column approved_history jsonb not null default '[]' check (jsonb_typeof(approved_history) = 'array'),
+	add column withheld_turn_count integer not null default 0 check (withheld_turn_count >= 0);
+alter table doc_turn
+	add column share_sources jsonb check (jsonb_typeof(share_sources) = 'array'),
+	add column has_question_files boolean not null default false;
+
+alter table doc_chat_share enable row level security;
+create policy doc_chat_share_read on doc_chat_share for select to engine using (
+	nullif(current_setting('engine.job', true), '') is null
+	and (
+		owner_user_id = nullif(current_setting('engine.user_id', true), '')::uuid
+		or (revoked_at is null
+			and recipient_user_id = nullif(current_setting('engine.user_id', true), '')::uuid)
+	)
+);
+create policy doc_chat_share_create on doc_chat_share for insert to engine with check (
+	nullif(current_setting('engine.job', true), '') is null
+	and owner_user_id = nullif(current_setting('engine.user_id', true), '')::uuid
+);
+create policy doc_chat_share_revoke on doc_chat_share for update to engine using (
+	nullif(current_setting('engine.job', true), '') is null
+	and revoked_at is null
+	and owner_user_id = nullif(current_setting('engine.user_id', true), '')::uuid
+) with check (revoked_at is not null);
+revoke all on doc_chat_share from public, engine_reader;
+-- The recipient can read metadata. The history is only available through its live projection.
+revoke select on doc_chat_share from engine;
+grant select (id, conversation_id, owner_user_id, recipient_user_id, is_account_partner, created_at, revoked_at) on doc_chat_share to engine;
+grant insert (id, conversation_id, owner_user_id, recipient_user_id, approved_history, withheld_turn_count) on doc_chat_share to engine;
+grant update (revoked_at) on doc_chat_share to engine;
+
+-- Keep every observed source, even when the final answer cites only some of them.
+create function remember_doc_share_sources() returns trigger
+language plpgsql set search_path = pg_catalog, next, pg_temp as $$
+begin
+	if new.state = 'working' then
+		if new.claim_id = old.claim_id and old.share_sources is null then
+			return new;
+		end if;
+		-- A batch may have removed a source before the claim was stored.
+		if (new.claim_state ->> 'reads')::int - coalesce((old.claim_state ->> 'reads')::int, 0) > 1
+				and new.claim_id = old.claim_id then
+			new.share_sources := null;
+			return new;
+		end if;
+		select coalesce(jsonb_agg(distinct ref), '[]'::jsonb) into new.share_sources
+		from (
+			select value as ref from jsonb_array_elements(
+				case when new.claim_id = old.claim_id then coalesce(old.share_sources, '[]'::jsonb)
+					else '[]'::jsonb end)
+			union all
+			select coalesce(source -> 'ref', 'null'::jsonb)
+				from jsonb_each(new.claim_state -> 'sources') as seen(key, source)
+			union all
+			select jsonb_build_object('kind', 'mail_priority_review', 'id', new.owner_user_id)
+				where new.claim_state @> '{"saw_mail_priority_review":true}'::jsonb
+			union all
+			-- An email read can also return other messages from the owner's thread.
+			select jsonb_build_object('kind', 'email', 'id', related.activity_id)
+			from jsonb_each(new.claim_state -> 'sources') as seen(key, source)
+			join email e on e.activity_id::text = source #>> '{ref,id}'
+			join email related on related.conversation_id = e.conversation_id
+			join email_mailbox m on (m.activity_id, m.user_id) = (related.activity_id, new.owner_user_id)
+			where source #>> '{ref,kind}' = 'email'
+		) sources;
+	elsif new.state <> 'answered' then
+		new.share_sources := null;
+	end if;
+	return new;
+end $$;
+
+revoke all on function remember_doc_share_sources() from public;
+create trigger remember_doc_share_sources before update of claim_state on doc_turn
+	for each row execute function remember_doc_share_sources();
+
+create function doc_share_visible_turns(history jsonb, recipient uuid)
+returns jsonb language sql stable set search_path = pg_catalog, next, pg_temp as $$
+	select coalesce(jsonb_agg(turn order by position) filter (where safe_prefix), '[]'::jsonb)
+	from (
+		select turn, position, bool_and(
+			case when jsonb_typeof(turn -> 'evidence') = 'array' then not exists (
+				select from jsonb_array_elements(turn -> 'evidence') evidence
+				cross join lateral (
+					select evidence ->> 'kind' as kind,
+						case when pg_input_is_valid(evidence ->> 'id', 'uuid')
+							then (evidence ->> 'id')::uuid end as id
+				) ref
+				where not case kind
+					when 'deal' then exists (select from deal where deal.id = ref.id)
+					when 'client' then exists (select from client where party_id = ref.id)
+					when 'lead' then exists (
+						select from party_role r where party_id = ref.id and role = 'lead'
+						and stage not in ('active_deal', 'closed_won') and lead_client_id is null
+						and not exists (select from client where party_id = ref.id)
+						and not exists (select from deal_party where party_id = ref.id and role in ('client', 'client_contact'))
+					)
+					when 'contact' then exists (
+						select from party_company pc join client c on c.party_id = pc.company_id
+						where pc.person_id = ref.id and (pc.started_on is null or pc.started_on <= current_date)
+						and (pc.ended_on is null or pc.ended_on > current_date)
+					)
+					when 'email' then exists (
+						select from email_mailbox where activity_id = ref.id and user_id = recipient
+					)
+					else false end
+			) else false end
+		) over (order by position rows unbounded preceding) as safe_prefix
+		from jsonb_array_elements(history) with ordinality as ordered(turn, position)
+	) checked;
+$$;
+
+revoke all on function doc_share_visible_turns(jsonb, uuid) from public;
+grant execute on function doc_share_visible_turns(jsonb, uuid) to engine;
+
+-- Hold the active share through continuation creation so revoke and continue have one order.
+create function read_doc_chat_share(wanted_share uuid)
+returns table (turns jsonb, withheld_turn_count integer)
+language sql security definer set search_path = pg_catalog, next, pg_temp as $$
+	with active as materialized (
+		select approved_history, s.withheld_turn_count
+		from doc_chat_share s
+		where s.id = wanted_share and s.revoked_at is null
+			and s.recipient_user_id = nullif(current_setting('engine.user_id', true), '')::uuid
+			and nullif(current_setting('engine.job', true), '') is null
+		for share
+	), projected as materialized (
+		select doc_share_visible_turns(approved_history, nullif(current_setting('engine.user_id', true), '')::uuid) as visible,
+			active.withheld_turn_count + jsonb_array_length(approved_history) as total
+		from active
+	)
+	select visible, total - jsonb_array_length(visible) from projected;
+$$;
+
+revoke all on function read_doc_chat_share(uuid) from public;
+grant execute on function read_doc_chat_share(uuid) to engine;
+
+create table doc_skill_session (
+	conversation_id uuid primary key,
+	owner_user_id uuid not null,
+	skill text not null,
+	deal_id uuid references deal on delete cascade,
+	lead_id uuid,
+	lead_role text generated always as ('lead') stored,
+	completed_position integer,
+	completed_at timestamptz,
+	vendor_id uuid,
+	vendor_role text generated always as ('vendor') stored,
+	constraint doc_skill_session_completed_turn foreign key (conversation_id, completed_position)
+		references doc_turn (conversation_id, position),
+	constraint doc_skill_session_completion check ((completed_position is null) = (completed_at is null)),
+	constraint doc_skill_session_owner_chat foreign key (conversation_id, owner_user_id)
+		references doc_conversation (id, owner_user_id) on delete cascade,
+	constraint doc_skill_session_lead foreign key (lead_id, lead_role)
+		references party_role (party_id, role) on delete cascade deferrable initially immediate,
+	constraint doc_skill_session_vendor foreign key (vendor_id, vendor_role)
+		references party_role (party_id, role) on delete cascade deferrable initially immediate,
+	constraint doc_skill_session_record check (
+		num_nonnulls(deal_id, lead_id, vendor_id) = 1 and (
+			(skill in ('client_website', 'requirement_email', 'compare_lois', 'catch_me_up') and deal_id is not null)
+			or (skill = 'lead_outreach' and lead_id is not null)
+			or (skill = 'vendor_outreach' and vendor_id is not null)
+		)
+	),
+	constraint doc_skill_session_exact unique nulls not distinct (owner_user_id, skill, deal_id, lead_id, vendor_id)
+);
+
+alter table doc_skill_session enable row level security;
+create policy doc_skill_session_owner on doc_skill_session to engine using (
+	owner_user_id = nullif(current_setting('engine.user_id', true), '')::uuid
+	and nullif(current_setting('engine.job', true), '') is null
+);
+revoke all on doc_skill_session from public, engine_reader;
+grant select on doc_skill_session to engine;
+grant insert (conversation_id, owner_user_id, skill, deal_id, lead_id, vendor_id) on doc_skill_session to engine;
+grant update (completed_position, completed_at) on doc_skill_session to engine;
+
+create function vendor_outreach_session(wanted_vendor uuid)
+returns table (conversation_id uuid, state text, completed_at text)
+language sql stable security definer
+begin atomic
+	select s.conversation_id,
+		case when t.state in ('queued', 'working', 'waiting') then 'working'
+			when t.state = 'answered' and t.position = s.completed_position then 'done'
+			when t.answer ->> 'kind' = 'clarification'
+				or (t.confirmation_key is null and jsonb_typeof(t.answer -> 'proposal') = 'object')
+				then 'needs_input'
+			else 'idle'
+		end,
+		case when t.state = 'answered' and t.position = s.completed_position
+			then to_jsonb(s.completed_at) #>> '{}' end
+	from doc_skill_session s
+	join lateral (
+		select t.state, t.position, t.answer, t.confirmation_key
+		from doc_turn t
+		where t.conversation_id = s.conversation_id and t.owner_user_id = s.owner_user_id
+			and not t.cancelled_while_waiting
+			and not coalesce(t.context ? 'second_opinion_of', false)
+			and not coalesce(t.context @> '{"standing_job":true}'::jsonb, false)
+		order by t.position desc limit 1
+	) t on true
+	where s.vendor_id = wanted_vendor and s.skill = 'vendor_outreach'
+		and s.owner_user_id = nullif(current_setting('engine.user_id', true), '')::uuid
+		and nullif(current_setting('engine.job', true), '') is null;
+end;
+revoke all on function vendor_outreach_session(uuid) from public;
+grant execute on function vendor_outreach_session(uuid) to engine, engine_reader;
 
 create table doc_link (
 	owner_user_id uuid primary key,
@@ -6868,6 +7143,62 @@ end $$;
 revoke all on function release_playbook_snapshot(uuid,uuid,text,text) from public;
 grant execute on function release_playbook_snapshot(uuid,uuid,text,text) to engine;
 
+create table lead_document (
+	document_id uuid primary key references document,
+	lead_id uuid not null references party,
+	kind text not null references document_kind,
+	version integer not null default 1 check (version >= 1),
+	supersedes_id uuid unique,
+	previous_version integer generated always as (nullif(version - 1, 0)) stored,
+	unique (document_id, lead_id, kind, version),
+	constraint lead_document_version_has_predecessor check ((version = 1) = (supersedes_id is null)),
+	constraint lead_document_previous_version foreign key (supersedes_id, lead_id, kind, previous_version)
+		references lead_document (document_id, lead_id, kind, version)
+);
+create index lead_document_lead_id_idx on lead_document (lead_id);
+
+create function lead_document_stored() returns trigger
+language plpgsql as $$
+begin
+	perform from party where id = new.lead_id for key share;
+	if not exists (select from party_role where party_id = new.lead_id and role = 'lead' for key share)
+		or not exists (select from document where id = new.document_id
+			and deal_id is null and r2_bucket = 'deal_documents'
+			and content_type ~ '\S' and sha256 is not null and bytes is not null for share) then
+		raise exception 'a lead document links a lead to a stored file'
+			using errcode = 'check_violation', constraint = 'lead_document_stored';
+	end if;
+	return new;
+end $$;
+revoke execute on function lead_document_stored() from public;
+
+create trigger lead_document_stored before insert on lead_document
+	for each row execute function lead_document_stored();
+
+create function keep_lead_document_scope() returns trigger
+language plpgsql as $$
+begin
+	if exists (select from lead_document where document_id = new.id) then
+		raise exception 'a filed lead document keeps its record'
+			using errcode = 'check_violation', constraint = 'lead_document_keeps_record';
+	end if;
+	return new;
+end $$;
+revoke execute on function keep_lead_document_scope() from public;
+
+create trigger keep_lead_document_scope before update of deal_id on document
+	for each row when (old.deal_id is null and new.deal_id is not null)
+	execute function keep_lead_document_scope();
+
+-- A deal-less extraction must refer to a filed lead document.
+alter table document_extraction
+	alter column deal_id drop not null,
+	add column lead_document_id uuid generated always as (
+		case when deal_id is null then document_id end
+	) stored references lead_document (document_id);
+
+grant select on lead_document to engine, engine_reader;
+grant insert (document_id, lead_id, kind, version, supersedes_id) on lead_document to engine;
 create table if not exists reply_draft_review_basis (
 	draft_id uuid primary key references reply_draft on delete cascade,
 	review_activity_id uuid references email,
@@ -7470,6 +7801,401 @@ create policy updates_filing_check_write on updates_filing_check for insert to e
 grant select on updates_filing_check to engine, engine_reader;
 grant insert (change_id, user_id) on updates_filing_check to engine;
 
+create table if not exists doc_email_draft (
+	id uuid primary key,
+	owner_user_id uuid not null,
+	conversation_id uuid not null,
+	target_kind text not null check (target_kind in ('deal', 'lead', 'vendor')),
+	target_id uuid not null,
+	recipients email_address[] not null check (
+		cardinality(recipients) between 1 and 50 and array_position(recipients, null) is null),
+	subject text not null check (subject ~ '\S' and char_length(subject) <= 998),
+	body text not null check (body ~ '\S'),
+	version integer not null default 1 check (version > 0),
+	approval_id uuid unique references save_receipt (idempotency_key) deferrable initially deferred,
+	plan_line_key uuid references save_receipt (idempotency_key),
+	unique (id, owner_user_id),
+	foreign key (id, owner_user_id) references doc_turn (id, owner_user_id),
+	foreign key (conversation_id, owner_user_id) references doc_conversation (id, owner_user_id)
+);
+create index if not exists doc_email_draft_conversation on doc_email_draft (conversation_id);
+
+create or replace function doc_email_destination(draft doc_email_draft) returns boolean
+language sql stable security definer set search_path = pg_catalog, next, pg_temp as $$
+	select case when draft.plan_line_key is not null then
+		draft.target_kind = 'deal' and exists (select from deal where id = draft.target_id)
+	else exists (
+		select from doc_skill_session s
+		where s.conversation_id = draft.conversation_id and s.owner_user_id = draft.owner_user_id
+			and case draft.target_kind
+				when 'deal' then s.skill = 'requirement_email' and s.deal_id = draft.target_id
+				when 'vendor' then s.skill = 'vendor_outreach' and s.vendor_id = draft.target_id
+				when 'lead' then s.skill = 'lead_outreach' and s.lead_id = draft.target_id and exists (
+					select from party_role r where r.party_id = s.lead_id and r.role = 'lead'
+						and r.stage not in ('active_deal', 'closed_won') and r.lead_client_id is null
+						and not exists (select from client where party_id = r.party_id)
+						and not exists (select from deal_party where party_id = r.party_id and role in ('client', 'client_contact'))
+				)
+			end
+	) end
+$$;
+
+create or replace function keep_doc_email_draft() returns trigger
+language plpgsql set search_path = pg_catalog, next, pg_temp as $$
+begin
+	if tg_op = 'INSERT' then
+		if new.approval_id is not null or new.version <> 1
+			or not exists (
+				select from doc_turn t where t.id = new.id and t.owner_user_id = new.owner_user_id
+					and t.conversation_id = new.conversation_id and t.state = 'answered'
+					and case when new.plan_line_key is null then
+						t.context ->> 'kind' = new.target_kind and t.context ->> 'id' = new.target_id::text
+						and t.context ->> 'skill' = case new.target_kind
+							when 'deal' then 'requirement_email' when 'lead' then 'lead_outreach' when 'vendor' then 'vendor_outreach' end
+						and t.answer #>> '{proposal,kind}' = 'new_email'
+						and t.answer #>> '{proposal,target,ref,kind}' = new.target_kind
+						and t.answer #>> '{proposal,target,ref,id}' = new.target_id::text
+						and (t.answer #> '{proposal,recipients}', t.answer #>> '{proposal,subject}', t.answer #>> '{proposal,body}')
+							= (to_jsonb(new.recipients), new.subject, new.body)
+					else new.target_kind = 'deal' and t.answer #>> '{proposal,kind}' = 'save_plan'
+						and exists (
+							select from save_receipt r
+							cross join lateral jsonb_array_elements(t.answer #> '{proposal,lines}') as lines(line)
+							where r.idempotency_key = new.plan_line_key and r.verb = 'doc-save-plan-line'
+								and r.knowledge_user_id = t.owner_user_id
+								and r.answer ->> 'confirmation_key' = t.confirmation_key::text
+								and r.answer ->> 'line_id' = line ->> 'line_id'
+								and line ->> 'kind' = 'requirement_email'
+								and r.answer #>> '{result,kind}' = 'requirement_email'
+								and r.answer #>> '{result,id}' = new.id::text
+								and r.answer #>> '{result,deal_id}' = new.target_id::text
+								and r.answer -> 'draft_fields' = jsonb_build_object(
+									'recipients', to_jsonb(new.recipients), 'subject', new.subject, 'body', new.body)
+								and (
+									(line #>> '{target,ref,kind}' = 'deal' and line #>> '{target,ref,id}' = new.target_id::text)
+									or exists (
+										select from save_receipt d
+										where d.idempotency_key = (r.answer ->> 'dependency_key')::uuid
+											and d.verb = 'doc-save-plan-line' and d.knowledge_user_id = t.owner_user_id
+											and d.answer ->> 'confirmation_key' = t.confirmation_key::text
+											and d.answer ->> 'line_id' = line #>> '{target,line_id}'
+											and d.answer #>> '{result,kind}' = 'new_deal'
+											and d.answer #>> '{result,id}' = new.target_id::text
+									)
+								)
+						)
+					end
+			) then
+			raise check_violation using constraint = 'doc_email_draft_origin', message = 'A Doc email draft needs its exact answered skill turn or confirmed plan line';
+		end if;
+	elsif old.approval_id is not null or new.version <> old.version + 1 then
+		raise check_violation using constraint = 'doc_email_draft_frozen', message = 'A Doc email approval freezes the current edits';
+	end if;
+	if cardinality(new.recipients) <> (select count(distinct address) from unnest(new.recipients) address) then
+		raise check_violation using constraint = 'doc_email_draft_recipients', message = 'Each recipient gets one exact copy';
+	end if;
+	return new;
+end $$;
+
+create or replace trigger doc_email_draft_facts before insert or update on doc_email_draft
+	for each row execute function keep_doc_email_draft();
+
+alter table doc_email_draft enable row level security;
+drop policy if exists doc_email_draft_owner on doc_email_draft;
+create policy doc_email_draft_owner on doc_email_draft to engine using (
+	owner_user_id = nullif(current_setting('engine.user_id', true), '')::uuid
+	and nullif(current_setting('engine.job', true), '') is null
+);
+drop policy if exists doc_email_draft_mailbox_job on doc_email_draft;
+create policy doc_email_draft_mailbox_job on doc_email_draft for select to engine using (
+	owner_user_id = nullif(current_setting('engine.user_id', true), '')::uuid
+	and current_setting('engine.job', true) = 'mail_capture'
+);
+revoke all on doc_email_draft from public, engine_reader;
+grant select on doc_email_draft to engine;
+grant insert (id, owner_user_id, conversation_id, target_kind, target_id, recipients, subject, body, plan_line_key) on doc_email_draft to engine;
+grant update (recipients, subject, body, version, approval_id) on doc_email_draft to engine;
+
+alter table reply_draft_release
+	add column if not exists doc_email_draft_id uuid,
+	add column if not exists home_draft_id uuid generated always as (
+		case when doc_email_draft_id is null then draft_id end) stored,
+	add column if not exists doc_filing_added boolean not null default false,
+	add column if not exists doc_refusal_reason text;
+
+alter table reply_draft_release
+	drop constraint if exists reply_draft_release_draft_id_mailbox_user_id_fkey,
+	drop constraint if exists reply_draft_release_home_draft_fkey,
+	drop constraint if exists reply_draft_release_doc_draft_fkey,
+	drop constraint if exists doc_email_release_refusal,
+	add constraint reply_draft_release_home_draft_fkey
+		foreign key (home_draft_id, mailbox_user_id) references reply_draft (id, owner_user_id),
+	add constraint reply_draft_release_doc_draft_fkey
+		foreign key (doc_email_draft_id, mailbox_user_id) references doc_email_draft (id, owner_user_id),
+	add constraint doc_email_release_refusal check (
+		doc_refusal_reason is null or (doc_email_draft_id is not null and dispatched_at is null
+			and outcome = 'failed' and doc_refusal_reason in ('destination_unavailable', 'recipient_blocked')));
+
+create unique index if not exists doc_email_release_recipient_revision
+	on reply_draft_release (doc_email_draft_id, (manifest ->> 'to'), approved_revision)
+	where doc_email_draft_id is not null;
+
+alter policy reply_draft_release_engine on reply_draft_release using (
+	doc_email_draft_id is null or
+	(mailbox_user_id = nullif(current_setting('engine.user_id', true), '')::uuid
+		and coalesce(nullif(current_setting('engine.job', true), ''), 'mail_capture') = 'mail_capture')
+);
+grant insert (doc_email_draft_id) on reply_draft_release to engine;
+grant update (doc_refusal_reason) on reply_draft_release to engine;
+
+create or replace function keep_doc_email_release() returns trigger
+language plpgsql set search_path = pg_catalog, next, pg_temp as $$
+begin
+	if tg_op = 'UPDATE' then
+		if old.outcome <> 'pending' and old.doc_refusal_reason is distinct from new.doc_refusal_reason then
+			raise check_violation using constraint = 'doc_email_release_refusal',
+				message = 'A recorded dispatch refusal cannot be replaced';
+		end if;
+		return new;
+	end if;
+	if nullif(current_setting('engine.job', true), '') is not null
+		or new.mailbox_user_id is distinct from nullif(current_setting('engine.user_id', true), '')::uuid
+		or not exists (
+			select from doc_email_draft d
+			where d.id = new.doc_email_draft_id and d.owner_user_id = new.mailbox_user_id
+				and (new.manifest ->> 'approval_id', new.manifest ->> 'subject', new.manifest ->> 'body',
+					new.manifest ->> 'target_kind', new.manifest ->> 'target_id')
+					= (d.approval_id::text, d.subject, d.body, d.target_kind, d.target_id::text)
+				and new.manifest ->> 'to' = any(d.recipients::text[])
+				and new.manifest ->> 'kind' = 'doc_new_email' and new.manifest ->> 'doc_email_draft_id' = d.id::text
+				and new.manifest ->> 'cc' = '' and new.manifest -> 'attachments' = '[]'::jsonb
+				and (case when new.previous_attempt_id is null then
+					new.approved_revision = d.version and new.attempt_id is null
+				else new.attempt_id is not null and exists (
+					select from reply_draft_release previous
+					where previous.draft_id = new.draft_id and previous.doc_email_draft_id = d.id
+						and previous.approved_revision = new.approved_revision - 1
+						and previous.attempt_id = new.previous_attempt_id and previous.outcome = 'failed'
+						and previous.manifest ->> 'to' = new.manifest ->> 'to'
+				) end)
+		) then
+		raise check_violation using constraint = 'doc_email_release_approval', message = 'A copy needs the exact approval or a failed predecessor';
+	end if;
+	return new;
+end $$;
+
+drop trigger if exists reply_draft_release_facts on reply_draft_release;
+create or replace trigger home_reply_release_approval before insert on reply_draft_release
+	for each row when (new.doc_email_draft_id is null) execute function keep_reply_draft_release_facts();
+create or replace trigger doc_email_release_approval before insert on reply_draft_release
+	for each row when (new.doc_email_draft_id is not null) execute function keep_doc_email_release();
+create or replace trigger doc_email_release_refusal before update of doc_refusal_reason on reply_draft_release
+	for each row when (new.doc_email_draft_id is not null) execute function keep_doc_email_release();
+create or replace trigger reply_draft_release_facts before update on reply_draft_release
+	for each row execute function keep_reply_draft_release_facts();
+
+create or replace function doc_email_approval_copies() returns trigger
+language plpgsql set search_path = pg_catalog, next, pg_temp as $$
+begin
+	if cardinality(new.recipients) <> (
+		select count(*) from reply_draft_release r
+		where r.doc_email_draft_id = new.id and r.approved_revision = new.version
+	) then
+		raise check_violation using constraint = 'doc_email_approval_copies',
+			message = 'Approval freezes one copy for each recipient';
+	end if;
+	return null;
+end $$;
+
+drop trigger if exists doc_email_approval_copies on doc_email_draft;
+create constraint trigger doc_email_approval_copies after update on doc_email_draft
+	deferrable initially deferred for each row when (new.approval_id is not null)
+	execute function doc_email_approval_copies();
+
+create or replace function file_doc_email_copy() returns trigger
+language plpgsql security definer set search_path = pg_catalog, next, pg_temp as $$
+declare
+	draft doc_email_draft;
+	filed_deal uuid;
+	filed_party uuid;
+begin
+	select * into strict draft from doc_email_draft where id = new.doc_email_draft_id;
+	filed_deal := case when draft.target_kind = 'deal' then draft.target_id end;
+	filed_party := case when draft.target_kind <> 'deal' then draft.target_id end;
+	if new.outcome = 'confirmed_sent' and not exists (
+		select from email e where e.activity_id = new.email_activity_id
+			and e.subject = new.manifest ->> 'subject'
+			and (select array_agg(array[r.kind, r.address::text] order by r.position)
+				from email_recipient r where r.activity_id = e.activity_id)
+				= array[array['to', new.manifest ->> 'to']]
+	) then
+		new.outcome := 'pending';
+		new.sent_item_id := null;
+		new.sent_at := null;
+		new.confirmed_at := null;
+		new.email_activity_id := null;
+		return new;
+	end if;
+	if new.outcome = 'confirmed_sent' and doc_email_destination(draft) then
+		insert into activity_about (activity_id, deal_id, party_id)
+			values (new.email_activity_id, filed_deal, filed_party)
+			on conflict do nothing;
+		new.doc_filing_added := found;
+	elsif old.doc_filing_added and new.outcome = 'pending' then
+		delete from activity_about a where a.activity_id = old.email_activity_id
+			and (a.deal_id, a.party_id, a.property_id) is not distinct from (filed_deal, filed_party, null::uuid);
+		new.doc_filing_added := false;
+	end if;
+	return new;
+end $$;
+
+create or replace trigger doc_email_file_copy before update of outcome, email_activity_id on reply_draft_release
+	for each row when (new.doc_email_draft_id is not null
+		and (old.outcome, old.email_activity_id) is distinct from (new.outcome, new.email_activity_id))
+	execute function file_doc_email_copy();
+
+create or replace function settle_doc_email_skill() returns trigger
+language plpgsql security definer set search_path = pg_catalog, next, pg_temp as $$
+declare
+	draft doc_email_draft;
+	finished_position integer;
+	finished_at timestamptz;
+begin
+	select * into strict draft from doc_email_draft where id = new.doc_email_draft_id;
+	select max(t.position) into finished_position
+	from doc_turn t
+	where (t.conversation_id, t.owner_user_id) = (draft.conversation_id, draft.owner_user_id)
+		and t.state = 'answered' and (
+			t.id = draft.id or (
+				t.context #>> '{email_revision,draft_id}' = draft.id::text
+				and t.answer #>> '{proposal,kind}' = 'new_email_revision'
+			)
+		);
+
+	if new.outcome = 'confirmed_sent' and doc_email_destination(draft) then
+		select max(copy.confirmed_at) into finished_at from (
+			select distinct on (r.draft_id) r.outcome, r.email_activity_id, r.confirmed_at
+			from reply_draft_release r where r.doc_email_draft_id = draft.id
+			order by r.draft_id, r.approved_revision desc
+		) copy
+		having count(*) = cardinality(draft.recipients)
+			and bool_and(copy.outcome = 'confirmed_sent' and copy.email_activity_id is not null);
+	end if;
+
+	update doc_skill_session s
+	set completed_position = case when finished_at is not null then finished_position end,
+		completed_at = finished_at
+	where (s.conversation_id, s.owner_user_id) = (draft.conversation_id, draft.owner_user_id)
+		and finished_position is not null
+		and (
+			(finished_at is not null and (s.completed_position is null or s.completed_position <= finished_position))
+			or (finished_at is null and s.completed_position = finished_position)
+		);
+	return null;
+end $$;
+
+revoke all on function settle_doc_email_skill() from public;
+
+create or replace trigger doc_email_skill_completion after update of outcome, email_activity_id on reply_draft_release
+	for each row when (new.doc_email_draft_id is not null
+		and (old.outcome = 'confirmed_sent' or new.outcome = 'confirmed_sent')
+		and (old.outcome, old.email_activity_id) is distinct from (new.outcome, new.email_activity_id))
+	execute function settle_doc_email_skill();
+
+-- An unfiled Sent observation may wait in its own mailbox for the dispatch binding.
+create index if not exists reply_draft_sent_capture_activity
+	on reply_draft_sent_capture (email_activity_id) where email_activity_id is not null;
+
+create or replace function email_about_a_record() returns trigger
+language plpgsql security definer set search_path = pg_catalog, next, pg_temp as $$
+declare
+	wanted uuid := case tg_table_name when 'email' then new.activity_id else old.activity_id end;
+begin
+	if exists (select from email where activity_id = wanted)
+		and not exists (select from activity_about where activity_id = wanted)
+		and not exists (
+			select from reply_draft_sent_capture c
+			join reply_draft_release r using (mailbox_user_id)
+			join email e on e.activity_id = c.email_activity_id
+			where c.email_activity_id = wanted
+				and r.doc_email_draft_id is not null and r.dispatched_at is not null
+				and e.subject = r.manifest ->> 'subject'
+				and (select array_agg(array[er.kind, er.address::text] order by er.position)
+					from email_recipient er where er.activity_id = wanted)
+					= array[array['to', r.manifest ->> 'to']]
+		) then
+		raise check_violation using message = 'an email needs a record or a private Doc Sent observation',
+			constraint = 'email_about_a_record';
+	end if;
+	return null;
+end $$;
+
+revoke execute on function email_about_a_record(), doc_email_destination(doc_email_draft), keep_doc_email_draft(),
+	keep_doc_email_release(), doc_email_approval_copies(), file_doc_email_copy() from public;
+grant execute on function doc_email_destination(doc_email_draft) to engine;
+
+create unique index doc_turn_child_parent on doc_turn (id, owner_user_id, conversation_id);
+
+create table doc_child_job (
+	id uuid primary key default gen_random_uuid(),
+	owner_user_id uuid not null,
+	conversation_id uuid not null,
+	parent_turn_id uuid not null,
+	lead_id uuid not null references party on delete cascade,
+	queue_position integer not null check (queue_position > 0),
+	created_at timestamptz not null default clock_timestamp(),
+	idempotency_key uuid not null,
+	retry_of uuid unique,
+	prompt text not null check (prompt ~ '\S' and char_length(prompt) <= 4000),
+	state text not null default 'queued',
+	queue_slot integer check (queue_slot between 1 and 5),
+	claim_id uuid unique,
+	claim_until timestamptz,
+	clarification jsonb,
+	result_text text check (result_text ~ '\S' and char_length(result_text) <= 8000),
+	result_href text generated always as (
+		case when state = 'ready' then '/api/engine/doc/child-jobs/' || id::text end
+	) stored,
+	working_slot smallint check (working_slot in (1, 2)),
+	unique (owner_user_id, idempotency_key),
+	unique (conversation_id, queue_position),
+	unique (owner_user_id, queue_slot),
+	unique (id, owner_user_id, conversation_id, parent_turn_id, lead_id),
+	foreign key (parent_turn_id, owner_user_id, conversation_id)
+		references doc_turn (id, owner_user_id, conversation_id) on delete cascade,
+	foreign key (retry_of, owner_user_id, conversation_id, parent_turn_id, lead_id)
+		references doc_child_job (id, owner_user_id, conversation_id, parent_turn_id, lead_id),
+	check (retry_of is distinct from id),
+	check (state in ('queued', 'working', 'needs_answer', 'ready', 'failed', 'cancelled')),
+	check ((state in ('queued', 'working', 'needs_answer')) = (queue_slot is not null)),
+	check ((state = 'working') = (claim_until is not null)),
+	constraint doc_child_job_working_has_slot check ((state = 'working') = (working_slot is not null)),
+	check ((state in ('working', 'needs_answer', 'ready', 'failed')) = (claim_id is not null)),
+	check ((state = 'ready') = (result_text is not null)),
+	check (state <> 'needs_answer' or coalesce(jsonb_typeof(clarification -> 'question') = 'string'
+		and clarification ->> 'answer' is null, false))
+);
+create index doc_child_job_pending on doc_child_job (owner_user_id, created_at, conversation_id, queue_position)
+	where queue_slot is not null;
+create unique index doc_child_job_working_slot on doc_child_job (owner_user_id, working_slot)
+	where state = 'working';
+create index doc_child_job_ready_lead on doc_child_job (lead_id, owner_user_id, queue_position)
+	where state = 'ready';
+
+alter table doc_child_job enable row level security;
+create policy doc_child_job_owner on doc_child_job to engine using (
+	owner_user_id = nullif(current_setting('engine.user_id', true), '')::uuid
+	and nullif(current_setting('engine.job', true), '') is null
+);
+create policy doc_child_job_ready_owner on doc_child_job for select to engine_reader using (
+	state = 'ready' and owner_user_id = nullif(current_setting('engine.user_id', true), '')::uuid
+	and nullif(current_setting('engine.job', true), '') is null
+);
+revoke all on doc_child_job from public, engine_reader;
+grant select, insert on doc_child_job to engine;
+grant update (state, queue_slot, claim_id, claim_until, clarification, result_text, working_slot) on doc_child_job to engine;
+grant select (id, lead_id, owner_user_id, queue_position, state, result_text, result_href) on doc_child_job to engine_reader;
+
 -- Step items. Keep this section in step with add-step-item-progress.sql.
 alter table next_step add column if not exists step_items jsonb not null default '[]';
 
@@ -7594,6 +8320,341 @@ create policy follow_up_dispatch_worker on follow_up_dispatch to engine using (
 );
 revoke all on follow_up_dispatch from public, engine_reader;
 grant select, update (paused, retry_at) on follow_up_dispatch to engine;
+
+-- Doc skill Updates. Keep this section in step with add-doc-skill-updates.sql.
+alter table home_update
+	alter column deal_id drop not null,
+	add column if not exists lead_id uuid,
+	add column if not exists vendor_id uuid,
+	add column if not exists doc_conversation_id uuid,
+	add column if not exists doc_turn_id uuid,
+	add column if not exists doc_child_job_id uuid,
+	add column if not exists event_key uuid,
+	add column if not exists lead_role text generated always as ('lead') stored,
+	add column if not exists vendor_role text generated always as ('vendor') stored;
+
+do $$ begin
+	if not exists (select from pg_constraint where conrelid = 'home_update'::regclass
+			and conname = 'home_update_target') then
+		alter table home_update
+			drop constraint home_update_kind_check,
+			add constraint home_update_kind_check check (kind in ('update', 'tour_feedback', 'doc_skill_question', 'doc_skill_result')),
+			add constraint home_update_target check (
+				(kind in ('update', 'tour_feedback') and deal_id is not null
+					and num_nonnulls(lead_id, vendor_id, doc_conversation_id, doc_turn_id, doc_child_job_id, event_key) = 0)
+				or (kind in ('doc_skill_question', 'doc_skill_result')
+					and num_nonnulls(deal_id, lead_id, vendor_id) = 1
+					and doc_conversation_id is not null and doc_turn_id is not null and event_key is not null
+					and (case when doc_child_job_id is null then event_key = doc_turn_id else lead_id is not null end))
+			),
+			add constraint home_update_lead foreign key (lead_id, lead_role)
+				references party_role (party_id, role) on delete cascade deferrable initially immediate,
+			add constraint home_update_vendor foreign key (vendor_id, vendor_role)
+				references party_role (party_id, role) on delete cascade deferrable initially immediate,
+			add constraint home_update_doc_turn foreign key (doc_turn_id, user_id, doc_conversation_id)
+				references doc_turn (id, owner_user_id, conversation_id) on delete cascade,
+			add constraint home_update_doc_child foreign key (doc_child_job_id, user_id, doc_conversation_id, doc_turn_id, lead_id)
+				references doc_child_job (id, owner_user_id, conversation_id, parent_turn_id, lead_id)
+				on delete cascade deferrable initially immediate,
+			add constraint home_update_event_key unique (user_id, event_key);
+	end if;
+end $$;
+
+alter table home_update enable row level security;
+drop policy if exists home_update_engine on home_update;
+create policy home_update_engine on home_update to engine using (
+	event_key is null or (
+		user_id = nullif(current_setting('engine.user_id', true), '')::uuid
+		and nullif(current_setting('engine.job', true), '') is null
+	)
+);
+
+create or replace view next_partner.home_update with (security_barrier = true) as
+	select visible.* from home_update u left join next_step s on s.deal_id = u.deal_id
+		and 'deal-item:' || s.id = u.checklist_item_ref
+	cross join lateral jsonb_populate_record(u, jsonb_build_object('what',
+		case when u.checklist_item_ref like 'deal-item:%' and s.id is null
+			then 'A deal checklist item is due. Open the deal checklist for details.'
+			else u.what end)) visible
+	where u.user_id = nullif(current_setting('engine.user_id', true), '')::uuid;
+
+create table if not exists doc_skill_push_event (
+	user_id uuid not null,
+	event_key uuid not null,
+	reserved_at timestamptz,
+	primary key (user_id, event_key),
+	foreign key (user_id, event_key) references home_update (user_id, event_key) on delete cascade
+);
+
+create index if not exists doc_skill_push_event_pending on doc_skill_push_event (user_id, event_key)
+	where reserved_at is null;
+
+alter table doc_skill_push_event enable row level security;
+drop policy if exists doc_skill_push_event_owner on doc_skill_push_event;
+create policy doc_skill_push_event_owner on doc_skill_push_event to engine using (
+	user_id = nullif(current_setting('engine.user_id', true), '')::uuid
+	and nullif(current_setting('engine.job', true), '') is null
+);
+revoke all on doc_skill_push_event from public, engine_reader;
+grant select, insert on doc_skill_push_event to engine;
+grant update (reserved_at) on doc_skill_push_event to engine;
+
+create or replace function admit_doc_skill_push() returns trigger
+language plpgsql set search_path = pg_catalog, next, pg_temp as $$
+begin
+	if new.doc_child_job_id is not null then
+		if not exists (
+			select from doc_child_job j where j.id = new.doc_child_job_id and j.claim_id = new.event_key
+				and j.state = case new.kind when 'doc_skill_question' then 'needs_answer' else 'ready' end
+		) then
+			raise check_violation using constraint = 'home_update_doc_event';
+		end if;
+	elsif not exists (
+		select from doc_skill_session s
+		join doc_turn t on t.conversation_id = s.conversation_id and t.owner_user_id = s.owner_user_id
+		where t.id = new.doc_turn_id and t.owner_user_id = new.user_id
+			and t.state = 'answered'
+			and t.answer ->> 'kind' = case new.kind when 'doc_skill_question' then 'clarification' else 'answer' end
+			and not coalesce(t.context ? 'second_opinion_of', false)
+			and not coalesce(t.context @> '{"standing_job":true}'::jsonb, false)
+			and (new.kind = 'doc_skill_question'
+				or jsonb_typeof(t.answer -> 'proposal') is distinct from 'object'
+				or t.position = s.completed_position)
+			and s.deal_id is not distinct from new.deal_id
+			and s.lead_id is not distinct from new.lead_id
+			and s.vendor_id is not distinct from new.vendor_id
+	) then
+		raise check_violation using constraint = 'home_update_doc_event';
+	end if;
+
+	insert into doc_skill_push_event (user_id, event_key) values (new.user_id, new.event_key);
+	return new;
+end $$;
+revoke all on function admit_doc_skill_push() from public;
+
+drop trigger if exists admit_doc_skill_push on home_update;
+create trigger admit_doc_skill_push after insert on home_update
+	for each row when (new.event_key is not null) execute function admit_doc_skill_push();
+
+create function record_doc_skill_completion() returns trigger
+language plpgsql set search_path = pg_catalog, next, pg_temp as $$
+begin
+	insert into home_update (user_id, deal_id, lead_id, vendor_id, doc_conversation_id,
+		doc_turn_id, event_key, kind, what)
+	select new.owner_user_id, new.deal_id, new.lead_id, new.vendor_id, new.conversation_id,
+		t.id, t.id, 'doc_skill_result', 'Doc''s result is ready'
+	from doc_turn t
+	where t.conversation_id = new.conversation_id and t.position = new.completed_position
+		and t.state = 'answered' and t.answer ->> 'kind' = 'answer'
+		and not coalesce(t.context ? 'second_opinion_of', false)
+		and t.answer #>> '{proposal,kind}' in ('loi_comparison', 'website_publish', 'new_email', 'new_email_revision')
+	on conflict (user_id, event_key) do nothing;
+	return null;
+end $$;
+revoke all on function record_doc_skill_completion() from public;
+
+create trigger record_doc_skill_completion after update of completed_position on doc_skill_session
+	for each row when (new.completed_position is not null
+		and new.completed_position is distinct from old.completed_position)
+	execute function record_doc_skill_completion();
+
+create table if not exists doc_action_policy (
+	action_kind text primary key constraint doc_action_policy_configurable check (action_kind in ('filing', 'next_step')),
+	locked_choice text constraint doc_action_policy_choice check (locked_choice in ('current_rules', 'always_ask'))
+);
+insert into doc_action_policy (action_kind) values ('filing'), ('next_step') on conflict (action_kind) do nothing;
+
+create table if not exists doc_action_preference (
+	owner_user_id uuid not null,
+	is_account_partner boolean not null generated always as (true) stored,
+	action_kind text not null references doc_action_policy,
+	choice text not null constraint doc_action_preference_choice check (choice in ('current_rules', 'always_ask')),
+	primary key (owner_user_id, action_kind),
+	foreign key (owner_user_id, is_account_partner) references app_user (id, is_account_partner)
+);
+
+alter table doc_action_policy enable row level security;
+alter table doc_action_preference enable row level security;
+drop policy if exists doc_action_policy_read on doc_action_policy;
+create policy doc_action_policy_read on doc_action_policy for select to engine using (
+	nullif(current_setting('engine.job', true), '') is null
+	and exists (select from app_user where
+		id = nullif(current_setting('engine.user_id', true), '')::uuid and is_account_partner)
+);
+drop policy if exists doc_action_policy_owner on doc_action_policy;
+create policy doc_action_policy_owner on doc_action_policy for update to engine using (
+	nullif(current_setting('engine.job', true), '') is null
+	and exists (select from app_user where
+		id = nullif(current_setting('engine.user_id', true), '')::uuid and is_account_partner and slug = 'joe')
+);
+drop policy if exists doc_action_preference_owner on doc_action_preference;
+create policy doc_action_preference_owner on doc_action_preference to engine using (
+	owner_user_id = nullif(current_setting('engine.user_id', true), '')::uuid
+	and nullif(current_setting('engine.job', true), '') is null
+);
+revoke all on doc_action_policy, doc_action_preference from public, engine_reader;
+grant select on doc_action_policy, doc_action_preference to engine;
+grant update (locked_choice) on doc_action_policy to engine;
+grant insert (owner_user_id, action_kind, choice), update (choice), delete on doc_action_preference to engine;
+
+create table if not exists doc_turn_attachment (
+	id uuid primary key default gen_random_uuid(),
+	turn_id uuid not null,
+	owner_user_id uuid not null,
+	position smallint not null check (position between 1 and 4),
+	name text not null check (name ~ '\S' and char_length(name) <= 255),
+	content_type text not null check (content_type in ('application/pdf', 'image/jpeg', 'image/png', 'image/webp')),
+	bytes integer not null check (bytes between 1 and 5000000),
+	sha256 text not null check (sha256 ~ '^[0-9a-f]{64}$'),
+	r2_key text not null,
+	expires_at timestamptz not null,
+	claim_id uuid,
+	link_hash text,
+	unique (turn_id, position),
+	constraint doc_turn_attachment_claim check ((claim_id is null) = (link_hash is null)),
+	constraint doc_turn_attachment_turn foreign key (turn_id, owner_user_id)
+		references doc_turn (id, owner_user_id) on delete cascade
+);
+
+alter table doc_turn_attachment enable row level security;
+drop policy if exists doc_turn_attachment_bind on doc_turn_attachment;
+create policy doc_turn_attachment_bind on doc_turn_attachment for insert to engine with check (
+	owner_user_id = nullif(current_setting('engine.user_id', true), '')::uuid
+	and nullif(current_setting('engine.job', true), '') is null
+	and exists (
+		select from doc_turn t where t.id = turn_id and t.owner_user_id = doc_turn_attachment.owner_user_id
+			and t.has_question_files and t.state in ('queued', 'waiting')
+	)
+);
+drop policy if exists doc_turn_attachment_read on doc_turn_attachment;
+create policy doc_turn_attachment_read on doc_turn_attachment for select to engine using (
+	owner_user_id = nullif(current_setting('engine.user_id', true), '')::uuid
+	and nullif(current_setting('engine.job', true), '') is null
+	and claim_id::text = current_setting('engine.doc_attachment_claim', true)
+	and link_hash = current_setting('engine.doc_link_hash', true)
+	and expires_at > clock_timestamp()
+	and exists (
+		select from doc_turn t where t.id = turn_id and t.owner_user_id = doc_turn_attachment.owner_user_id
+			and t.state = 'working' and t.claim_until > clock_timestamp() + interval '15 seconds'
+			and t.claim_id = doc_turn_attachment.claim_id
+			and not (t.claim_state @> '{"cancel_requested":true}'::jsonb)
+	)
+);
+revoke all on doc_turn_attachment from public, engine_reader;
+grant select (id, turn_id, position, name, content_type, bytes, r2_key, sha256) on doc_turn_attachment to engine;
+grant insert (id, turn_id, owner_user_id, position, name, content_type, bytes, r2_key, sha256, expires_at)
+	on doc_turn_attachment to engine;
+
+create or replace function bind_doc_turn_attachments() returns trigger
+language plpgsql security definer set search_path = pg_catalog, next, pg_temp as $$
+begin
+	update doc_turn_attachment set claim_id = new.claim_id, link_hash = l.credential_hash
+	from doc_link l
+	where turn_id = new.id and doc_turn_attachment.owner_user_id = new.owner_user_id
+		and doc_turn_attachment.claim_id is null and expires_at > clock_timestamp()
+		and l.owner_user_id = new.owner_user_id
+		and l.credential_hash = current_setting('engine.doc_link_hash', true)
+		and new.owner_user_id = nullif(current_setting('engine.user_id', true), '')::uuid;
+	return null;
+end $$;
+revoke all on function bind_doc_turn_attachments() from public;
+drop trigger if exists bind_doc_turn_attachments on doc_turn;
+create trigger bind_doc_turn_attachments after update of claim_id on doc_turn
+	for each row when (new.has_question_files and new.claim_id is not null
+		and new.claim_state @> '{"prompt_released":false}'::jsonb)
+	execute function bind_doc_turn_attachments();
+
+create table if not exists doc_standing_job (
+	id uuid primary key default gen_random_uuid(),
+	owner_user_id uuid not null,
+	is_account_partner boolean not null generated always as (true) stored,
+	instruction text not null check (instruction ~ '\S' and char_length(instruction) <= 4000),
+	schedule_kind text not null,
+	start_on date,
+	weekday_mask smallint,
+	local_time time not null check (local_time < '24:00' and extract(second from local_time) = 0),
+	schedule_from timestamptz not null,
+	conversation_id uuid,
+	paused boolean not null,
+	version integer not null default 1 check (version > 0),
+	unique (id, owner_user_id),
+	constraint doc_standing_job_schedule check (
+		(schedule_kind = 'once' and start_on is not null and isfinite(start_on)
+			and start_on between date '0001-01-01' and date '9999-12-31' and weekday_mask is null)
+		or (schedule_kind = 'weekly' and start_on is null and weekday_mask is not null and weekday_mask between 1 and 127)
+	),
+	foreign key (owner_user_id, is_account_partner) references app_user (id, is_account_partner),
+	constraint doc_standing_job_owner_chat foreign key (conversation_id, owner_user_id)
+		references doc_conversation (id, owner_user_id)
+);
+
+create table if not exists doc_standing_occurrence (
+	id uuid primary key default gen_random_uuid(),
+	run_order bigint generated always as identity,
+	job_id uuid not null,
+	owner_user_id uuid not null,
+	job_version integer not null check (job_version > 0),
+	instruction text not null check (instruction ~ '\S' and char_length(instruction) <= 4000),
+	conversation_id uuid,
+	scheduled_for timestamptz,
+	manual_key uuid,
+	skipped integer not null check (skipped >= 0),
+	queued_at timestamptz not null,
+	finished_at timestamptz,
+	result_conversation_id uuid,
+	turn_id uuid unique,
+	unique (job_id, scheduled_for),
+	unique (job_id, manual_key),
+	constraint doc_standing_occurrence_origin check (
+		(scheduled_for is not null and manual_key is null)
+		or (scheduled_for is null and manual_key is not null and skipped = 0)
+	),
+	constraint doc_standing_occurrence_result check (
+		result_conversation_id is null or
+		(finished_at is not null and (conversation_id is null or result_conversation_id = conversation_id))
+	),
+	foreign key (turn_id, owner_user_id) references doc_turn (id, owner_user_id) on delete cascade,
+	foreign key (job_id, owner_user_id) references doc_standing_job (id, owner_user_id) on delete cascade,
+	foreign key (conversation_id, owner_user_id) references doc_conversation (id, owner_user_id),
+	foreign key (result_conversation_id, owner_user_id) references doc_conversation (id, owner_user_id)
+);
+create unique index if not exists doc_standing_occurrence_one_active on doc_standing_occurrence (job_id) where finished_at is null;
+create index if not exists doc_standing_occurrence_latest on doc_standing_occurrence (job_id, run_order desc);
+
+alter table doc_standing_job enable row level security;
+alter table doc_standing_occurrence enable row level security;
+drop policy if exists doc_standing_job_owner on doc_standing_job;
+create policy doc_standing_job_owner on doc_standing_job to engine using (
+	owner_user_id = nullif(current_setting('engine.user_id', true), '')::uuid
+	and nullif(current_setting('engine.job', true), '') is null
+);
+drop policy if exists doc_standing_occurrence_owner on doc_standing_occurrence;
+create policy doc_standing_occurrence_owner on doc_standing_occurrence to engine using (
+	owner_user_id = nullif(current_setting('engine.user_id', true), '')::uuid
+	and nullif(current_setting('engine.job', true), '') is null
+);
+revoke all on doc_standing_job, doc_standing_occurrence from public, engine_reader;
+grant select, insert on doc_standing_job, doc_standing_occurrence to engine;
+grant delete on doc_standing_job to engine;
+grant update (instruction, schedule_kind, start_on, weekday_mask, local_time, schedule_from, conversation_id, paused, version)
+	on doc_standing_job to engine;
+grant update (finished_at, result_conversation_id, turn_id) on doc_standing_occurrence to engine;
+
+create or replace function settle_doc_standing_turn() returns trigger
+language plpgsql set search_path = pg_catalog, next, pg_temp as $$
+begin
+	update doc_standing_occurrence
+	set finished_at = clock_timestamp(),
+		result_conversation_id = case when new.state = 'answered' then new.conversation_id end
+	where turn_id = new.id and owner_user_id = new.owner_user_id and finished_at is null;
+	return null;
+end $$;
+revoke all on function settle_doc_standing_turn() from public;
+drop trigger if exists settle_doc_standing_turn on doc_turn;
+create trigger settle_doc_standing_turn after update of state on doc_turn
+	for each row when (old.state is distinct from new.state and new.state in ('answered', 'failed', 'cancelled')
+		and new.context @> '{"standing_job":true}'::jsonb)
+	execute function settle_doc_standing_turn();
 
 -- Own Claude proposals. Keep in sync with add-own-claude-proposals.sql.
 create table if not exists claude_proposal (

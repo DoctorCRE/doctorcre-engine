@@ -3,6 +3,8 @@ import { after, before, test } from "node:test";
 import { sql } from "kysely";
 import { nextTransaction } from "../next-connection.ts";
 import { doorTest } from "../test-door.ts";
+import { planNodes, readWithPlans } from "../test-read-plan.ts";
+import { readNextFind } from "./next-find.ts";
 import { searchRecordsQuery } from "./records.ts";
 
 const { db, setup, cleanup, request, readerUrl } = doorTest();
@@ -29,6 +31,10 @@ const domainName = id(19);
 const clientRoleOnly = id(20);
 const sameName = [id(21), id(22)];
 const privateCall = id(23);
+const rankedLeads = Array.from({ length: 12 }, (_, n) => id(200 + n));
+const rankedContacts = [id(212), id(213)];
+const rankedName = "Synthetic Ranked Contact";
+const [pastCompany, futureCompany, currentCompany] = [id(28), id(29), id(30)];
 const [file, sameFile, unfiled, differentFile] = [
 	id(24),
 	id(25),
@@ -59,13 +65,15 @@ before(async () => {
 			('${vendor}', 'company', 'Orchard Vendor'), ('${person}', 'person', 'Orchard Contact'),
 			('${copiedClient}', 'person', 'Sample Practice'), ('${copiedLead}', 'person', 'Sample Prospect'),
 			('${dental}', 'person', 'Example Pediatric Dental'), ('${dentalGroup}', 'company', 'Z Example Dental'),
+			('${pastCompany}', 'company', 'Expired Client'), ('${futureCompany}', 'company', 'Upcoming Client'),
+			('${currentCompany}', 'company', 'Grove Group'),
 			('${sameName[0]}', 'person', 'Example Namesake'), ('${sameName[1]}', 'person', 'Example Namesake');
 		insert into how_found (slug, label) values ('referral', 'Referral');
 		insert into party (id, kind, name, how_found) values
 			('${domainName}', 'company', 'example-company.example', null),
 			('${clientRoleOnly}', 'person', 'Garden Practice', 'referral');
 		update party set how_found = 'referral' where id in
-			('${clinic}', '${lead}', '${copiedClient}', '${copiedLead}', '${dental}', '${dentalGroup}');
+			('${clinic}', '${lead}', '${copiedClient}', '${copiedLead}', '${dental}', '${dentalGroup}', '${pastCompany}', '${futureCompany}', '${currentCompany}');
 		insert into app_user (id, slug) values ('${joe}', 'joe'), ('${dell}', 'dell');
 		insert into role (slug, label) values
 			('client', 'Client'), ('lead', 'Lead'), ('vendor', 'Vendor'), ('client_contact', 'Client contact');
@@ -77,6 +85,13 @@ before(async () => {
 			('${dental}', 'lead', 'new'), ('${dentalGroup}', 'lead', 'new'),
 			('${clientRoleOnly}', 'client', null);
 		insert into client (party_id) values ('${clinic}'), ('${copiedClient}'), ('${copiedLead}');
+		insert into party_company (person_id, company_id, started_on, ended_on) values
+			('${copiedClient}', '${currentCompany}', null, null),
+			('${copiedClient}', '${currentCompany}', current_date - 3, null),
+			('${copiedClient}', '${pastCompany}', current_date - 1, current_date),
+			('${copiedClient}', '${futureCompany}', current_date + 1, null);
+		insert into party_role (party_id, role) values ('${pastCompany}', 'client'), ('${futureCompany}', 'client'), ('${currentCompany}', 'client');
+		insert into client (party_id) values ('${pastCompany}'), ('${futureCompany}'), ('${currentCompany}');
 		insert into deal (id, name, owner_user_id) values
 			('${deal}', 'Orchard Clinic Lease', '${joe}'), ('${copied}', 'Maple Lease', '${joe}');
 		insert into deal_party (deal_id, party_id, role) values
@@ -93,6 +108,14 @@ before(async () => {
 		insert into party_link (party_id, other_party_id, kind, created_at) values
 			('${copiedClient}', '${vendor}', 'knows', '2026-11-02T12:00:00Z'),
 			('${copiedClient}', '${clinic}', 'knows', '2026-11-01T12:00:00Z');
+		insert into party (id, kind, name, how_found)
+			select id, 'person', '${rankedName}', 'referral' from unnest(array['${[...rankedLeads, ...rankedContacts].join("','")}']::uuid[]) id;
+		insert into party_role (party_id, role, stage)
+			select id, 'lead', 'new' from unnest(array['${rankedLeads.join("','")}']::uuid[]) id;
+		insert into party (kind, name)
+			select 'person', '${rankedName} ' || n from generate_series(1, 6) n;
+		insert into party_link (party_id, other_party_id, kind)
+			values ('${rankedLeads.at(-1)}', '${vendor}', 'knows');
 		insert into specialty (slug, label) values ('oral_surgery', 'Oral Surgery');
 		insert into party_specialty (person_id, specialty) values ('${dental}', 'oral_surgery');
 		insert into party_email (party_id, address, label) values
@@ -461,6 +484,112 @@ test("Search uses copied connection refs and next IDs for new endpoints", async 
 			{ from_ref: "C-EXAMPLE", to_ref: clinic },
 		],
 	});
+});
+
+test("Relationship search ranks same-party links first and deduplicates current memberships", async () => {
+	const sameParty = {
+		lead_name: "Sample Practice",
+		client_name: "Sample Practice",
+		lead_ref: "L-PRACTICE",
+		client_ref: "C-EXAMPLE",
+		link_basis: "same_party",
+		either_merged: false,
+	};
+	const membership = {
+		...sameParty,
+		client_name: "Grove Group",
+		client_ref: currentCompany,
+		link_basis: "same_org",
+	};
+	assert.partialDeepStrictEqual(await search("C-EXAMPLE"), {
+		parties: [{ ref: "C-EXAMPLE", org_name: "Grove Group" }],
+		lead_client_links: [sameParty, membership],
+	});
+	assert.partialDeepStrictEqual(await search(currentCompany), {
+		lead_client_links: [membership],
+	});
+});
+
+test("Relationship search issues no relationship statements on an empty candidate set", async () => {
+	const { result, queries } = await readWithPlans(
+		readerUrl,
+		joe,
+		(tx) => readNextFind(tx, "qxzqvjk"),
+		() => false,
+	);
+	assert.partialDeepStrictEqual(result, {
+		parties: [],
+		organizations: [],
+		connections: [],
+		lead_client_links: [],
+		deals_via_link: [],
+	});
+	const relationshipQueries = queries.filter(
+		({ sql }) =>
+			sql.includes(" as link_basis") || sql.includes("from party_link"),
+	);
+	assert.equal(relationshipQueries.length, 0);
+});
+
+test("Relationship search joins lead and client links without an OR join", async (t) => {
+	const { result, plans } = await readWithPlans(
+		readerUrl,
+		joe,
+		(tx) => readNextFind(tx, copiedClient),
+		({ sql }) => sql.includes(" as link_basis"),
+	);
+	assert.equal(result.lead_client_links.length, 2);
+	const [plan] = plans;
+	assert.ok(plan);
+	const broadJoins = [...planNodes(plan)].filter((node) =>
+		/ OR .*SubPlan/.test(node["Join Filter"] ?? ""),
+	);
+	t.diagnostic(
+		JSON.stringify({
+			broadJoinLoops: broadJoins.map((node) => node["Actual Loops"]),
+			buffers: plan["Shared Hit Blocks"] + plan["Shared Read Blocks"],
+		}),
+	);
+	assert.equal(broadJoins.length, 0);
+});
+
+test("Relationship search limits displayed roles and groups all matches for the first five names", async (t) => {
+	const { result, plans } = await readWithPlans(
+		readerUrl,
+		joe,
+		(tx) => readNextFind(tx, rankedName),
+		({ sql }) => sql.includes("party_specialty"),
+	);
+	assert.deepEqual(
+		result.parties.map(({ ref }) => ref),
+		rankedLeads.slice(0, 10),
+	);
+	assert.deepEqual(
+		result.organizations.map(({ name }) => name),
+		[rankedName, ...[1, 2, 3, 4].map((n) => `${rankedName} ${n}`)],
+	);
+	assert.partialDeepStrictEqual(result.organizations[0], {
+		refs: rankedContacts,
+		role_refs: rankedLeads,
+	});
+	assert.partialDeepStrictEqual(result.connections, [
+		{ from_ref: rankedLeads.at(-1), to_ref: "V-EXAMPLE" },
+	]);
+	const [plan] = plans;
+	assert.ok(plan);
+	const specialty = [...planNodes(plan)].filter(
+		(node) => node["Relation Name"] === "party_specialty",
+	);
+	t.diagnostic(
+		JSON.stringify({
+			specialtyLoops: specialty.map((node) => node["Actual Loops"]),
+			buffers: plan["Shared Hit Blocks"] + plan["Shared Read Blocks"],
+		}),
+	);
+	assert.deepEqual(
+		specialty.map((node) => node["Actual Loops"]),
+		[10],
+	);
 });
 
 test("Search displays specialty labels", async () => {

@@ -3,8 +3,8 @@ import type { DB as NextDB } from "../next-database.d.ts";
 import type { Reader } from "../reader.ts";
 import {
 	copiedLeadIdentity,
-	lastRecordedContacts,
 	openPartySteps,
+	recordedContactDates,
 } from "./follow-up-reads.ts";
 import {
 	isServable,
@@ -216,7 +216,11 @@ const leadMarket = sql`select case when count(*) = 1
 		order by priority fetch first row with ties
 	) match`;
 
-export async function readNextLeadBoard(db: Transaction<NextDB>) {
+export async function readNextLeadBoard(
+	db: Transaction<NextDB>,
+	scope?: { partyId: string | null },
+) {
+	const partyId = scope && sql`${scope.partyId}::uuid`;
 	const { rows } = await sql<Row<NextLead>>`
 		with board as (
 			select coalesce(legacy.value, p.id::text) as id,
@@ -243,7 +247,7 @@ export async function readNextLeadBoard(db: Transaction<NextDB>) {
 				client.party_id is not null as is_client,
 				exists (select from deal_party d where d.party_id = p.id
 					and d.role in ('client', 'client_contact')) as is_deal,
-				(select min(due_on) from (${openPartySteps(sql.ref("p.id"))}) steps) as next_action_date,
+				steps.next_action_date,
 				recorded.happened_at as last_touch,
 				false as suppressed,
 				case when client.party_id is null and r.lead_client_id is null
@@ -256,12 +260,16 @@ export async function readNextLeadBoard(db: Transaction<NextDB>) {
 				jsonb_build_object('contract', 'lead-opportunity-timing.v1', 'record_added_at', r.created_at,
 					'status', 'unknown', 'events', '[]'::jsonb) as opportunity_timing
 			from party_role r join party p on p.id = r.party_id
-			left join (${leadVersions}) versions on versions.party_id = p.id::text
+			left join (${leadVersions(partyId)}) versions on versions.party_id = p.id::text
 			join stage s on s.role = r.role and s.slug = r.stage
 			left join app_user u on u.id = r.owner_user_id
 			left join party owner on owner.id = u.id
 			left join active_do_not_contact dnc on dnc.party_id = p.id
-			left join (${lastRecordedContacts}) recorded on recorded.party_id = p.id
+			left join (${recordedContactDates(partyId)}) recorded on recorded.party_id = p.id
+			left join (
+				select party_id, min(due_on) as next_action_date
+				from (${openPartySteps(partyId)}) open_steps group by party_id
+			) steps on steps.party_id = p.id
 			left join client on client.party_id = p.id
 			-- A lead that is not itself a client never matches its own party.
 			left join (
@@ -272,6 +280,7 @@ export async function readNextLeadBoard(db: Transaction<NextDB>) {
 				and client.party_id is null and r.lead_client_id is null and dnc.party_id is null
 			left join lateral (${copiedLeadIdentity(sql.ref("p.id"))}) legacy on true
 			where r.role = 'lead'
+				${partyId ? sql`and r.party_id = ${partyId}` : sql``}
 		)
 		select to_jsonb(b) as lead, '[]'::jsonb as findings,
 			jsonb_build_object('party_id', b.party_id, 'created_at', b.created_at,

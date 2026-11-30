@@ -52,9 +52,12 @@ import {
 	claimDocLink,
 	completeDocLink,
 	docLinkRoutes,
+	progressDocLink,
+	readDocLinkAttachment,
 } from "./doc-link-routes.ts";
 import { docMcp } from "./doc-mcp.ts";
 import { docPreferenceRoutes } from "./doc-preferences.ts";
+import type { DocSkillBindings } from "./doc-skill-results.ts";
 import { heldStepReviews } from "./held-steps.ts";
 import { homeDropReasons } from "./home-drop-reasons.ts";
 import { homeInbox } from "./home-inbox.ts";
@@ -124,7 +127,9 @@ export type WorkerEnv = NextSaveEnv &
 	DealWatchEnv &
 	SignInFixtureEnv &
 	IntakeEnv & {
-		Bindings: { CF_VERSION_METADATA: { id: string; tag?: string } };
+		Bindings: DocSkillBindings & {
+			CF_VERSION_METADATA: { id: string; tag?: string };
+		};
 	};
 
 let startedAt: string | undefined;
@@ -245,11 +250,17 @@ const docLinkBodyLimit = bodyLimit({
 });
 app.post("/api/engine/doc/link/claim", docLinkBodyLimit, claimDocLink);
 app.post("/api/engine/doc/link/result", docLinkBodyLimit, completeDocLink);
+app.post("/api/engine/doc/link/progress", docLinkBodyLimit, progressDocLink);
 app.post(
 	"/api/engine/doc/link/file-write",
-	docLinkBodyLimit,
+	bodyLimit({
+		// A preview byte can take six bytes when escaped in JSON.
+		maxSize: 2 * 1024 * 1024,
+		onError: (c) => c.body(null, 413, { "Cache-Control": "no-store" }),
+	}),
 	approveDocLinkFileWrite,
 );
+app.get("/api/engine/doc/link/attachments/:id", readDocLinkAttachment);
 app.all("/api/engine/doc/mcp", docLinkBodyLimit, docMcp);
 app.use("/api/engine/*", requireSession);
 app.route("/", partnerApi);

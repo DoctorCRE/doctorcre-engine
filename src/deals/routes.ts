@@ -7,6 +7,7 @@ import {
 	Refusal,
 	refuse,
 } from "../answer.ts";
+import { documentTextRequest } from "../attachments.ts";
 import { failureKind } from "../failure.ts";
 import { readLocalOpenDeals } from "../ontology/open-deals.ts";
 import { type DatabaseEnv, readSnapshot } from "../reader.ts";
@@ -29,7 +30,7 @@ import { decodeCursor, readChanges } from "./changes.ts";
 import { readClientFit } from "./client-fit.ts";
 import { readDealDetail } from "./detail.ts";
 import { readDealPhaseHistory } from "./field-history.ts";
-import { readNextBoard } from "./next-board.ts";
+import { readNextBoardWithHeadline } from "./next-board.ts";
 import {
 	readNextDealDetail,
 	readNextDealDocumentText,
@@ -127,32 +128,11 @@ export const dealSourceReads = new Hono<DatabaseEnv>()
 	.get(
 		"/deals/:deal/documents/:document/text",
 		async (c): Promise<Response> => {
-			const params = new URL(c.req.url).searchParams;
-			const refused = checkFields(
-				params,
-				["include_extraction", "extraction_id"],
-				{
-					vocabularies: { include_extraction: ["true"] },
-				},
-			);
-			if (refused) return refuse(c, refused);
-			const [extractionId = null, ...more] = params.getAll("extraction_id");
-			if (more.length)
-				return refuse(
-					c,
-					new Refusal(400, "invalid_field_value", {
-						fields: ["extraction_id"],
-					}),
-				);
+			const args = documentTextRequest(new URL(c.req.url).searchParams);
+			if (args instanceof Refusal) return refuse(c, args);
 			const { deal, document } = c.req.param();
-			if (
-				!isUuid(deal) ||
-				!isUuid(document) ||
-				(extractionId !== null && !isUuid(extractionId))
-			)
+			if (!isUuid(deal) || !isUuid(document))
 				return refuse(c, new Refusal(404, "not_found"));
-			const includeExtraction =
-				params.has("include_extraction") || extractionId !== null;
 			return answerNextRead(
 				c,
 				"read-deal-document-text",
@@ -160,7 +140,7 @@ export const dealSourceReads = new Hono<DatabaseEnv>()
 					(await readNextDealDocumentText(db, {
 						deal,
 						document,
-						...(includeExtraction && { extraction: { id: extractionId } }),
+						...(args.extraction && { extraction: args.extraction }),
 					})) ?? new Refusal(404, "not_found"),
 			);
 		},
@@ -201,10 +181,10 @@ deals.get("/deals", async (c): Promise<Response> => {
 	if (c.env.DEALS_READ_SCHEMA !== "next")
 		return answer(c, "deal-room-board", (db) => readBoard(db, input));
 	return answerNextRead(c, "deal-room-board", async (db) => {
-		const board = await readNextBoard(db, input);
+		const { board, headline } = await readNextBoardWithHeadline(db, input);
 		if (input.workspace !== "team") return board;
 
-		return { ...board, open_deals: await readLocalOpenDeals(db) };
+		return { ...board, open_deals: await readLocalOpenDeals(db, headline) };
 	});
 });
 

@@ -2,7 +2,7 @@
 
 - **For** each signed-in partner, on a computer or phone.
 - **Must** answer questions about deals, leads, clients, and the partner's own mail. Keep each partner's conversations private.
-- **Must** wait for the partner to confirm a note, next step, or pending reply draft. A reply started on Home still sends from its review. An email written in a [Doc session started from a button](#start-doc-from-a-button) sends from that session, only on **Approve and send**.
+- **Must** wait for the partner to confirm a note, next step, pending reply draft, or ordered save plan. A reply started on Home still sends from its review. An email written in a [Doc session started from a button](#start-doc-from-a-button) sends from that session, only on **Approve and send**.
 
 The owner approved this design on 2026-11-25. Check each line on a signed-in app against the practice copy, at 1280x640 and 1440x900 on a computer and at 390px on a phone, with made-up data.
 
@@ -20,7 +20,7 @@ The owner approved this design on 2026-11-25. Check each line on a signed-in app
 - [ ] The top bar reads "Ask Doc / " and the open chat's first question. The title shows once.
 - [ ] The conversation is one centered column 728px wide. The partner's question is a rounded box on the right, at most 80% of the column. Doc's answer is on the page with no box and may use bold names and bullets. Deal comparisons can use a sourced table with a column per deal. Earlier answers keep their text tables and source chips.
 - [ ] Under an answer, each record Doc used is a small chip with an icon for a deal, a person or an email. A chip opens the exact deal, lead, client, mail review or approved Knowledge revision. Same-name deal choices show the recorded phase and owner when available. Choices that still look alike are numbered in the order Doc found them.
-- [ ] The typing box is one rounded card pinned to the bottom of the column. It starts one line tall and grows as the partner types. Inside, `@` sits on the left and the round **Send** button with an up arrow on the right. The paperclip joins `@` when [attaching a file](#coming-later) arrives.
+- [ ] The typing box is one rounded card pinned to the bottom of the column. It starts one line tall and grows as the partner types. Inside, `@` sits on the left and the round **Send** button with an up arrow on the right. The paperclip joins `@` when the [question file composer](#attach-a-file) is available.
 - [ ] Under the typing box, one small line says whether Doc can answer now. A green dot and "Doc is ready on your Mac" when it can, or the waiting wording when it cannot.
 
 ## On a phone
@@ -52,7 +52,9 @@ The owner approved this design on 2026-11-25. Check each line on a signed-in app
 | **Older chats**                                                                      | Loads the next page of chats                                                                                              |
 | **Recent chats** (list icon, phone)                                                  | Shows the chats over the conversation                                                                                     |
 | Enter                                                                                | Sends. Shift+Enter starts a new line                                                                                      |
-| **Send** (up arrow)                                                                  | Sends. Grey when the box is blank, over 4,000 characters, or a question in this chat is queued or working                 |
+| **Send** (up arrow)                                                                  | Sends. Grey when the box is blank, over 4,000 characters, or this chat already has a waiting question.                    |
+| **Stop** (square)                                                                    | Replaces **Send** in an empty box while a question is queued or working.                                                  |
+| **Edit** and **Remove**                                                              | Change or remove the one waiting question before Doc starts it.                                                           |
 | Character count                                                                      | Hidden below 3,500 characters. From 3,500 it reads like "3,650 / 4,000"                                                   |
 | `@`                                                                                  | Opens a picker of deals, leads and clients. The pick shows as a chip in the typing box, and Doc answers about that record |
 | A source chip                                                                        | Opens that exact deal, lead, client, or mail review                                                                       |
@@ -63,11 +65,11 @@ The owner approved this design on 2026-11-25. Check each line on a signed-in app
 - [ ] **Send**, **New chat** and **Recent chats** are icon buttons with those names for screen readers and on hover: a round up-arrow for **Send**, a pencil-on-square for **New chat**, and the chats list toggle for **Recent chats**.
 - [ ] The character count is hidden until the question reaches 3,500 characters, and turns red past the 4,000 limit.
 - [ ] A picked deal, lead or client goes with the next question, even in an existing chat. The partner can remove the pick before sending. A question launched from an invoice or email review starts with that record already supplied. A draft review chat stays on its pending draft.
-- [ ] When S4 ships, same-name deal chips show recorded phase and owner when available. If those facts leave chips indistinguishable, number the remaining matches in the order returned and ask the partner to open the exact linked records before choosing. Missing fields stay blank. [Doc clarification](../doc-harness/flows.md#f2-clarify)
+- [ ] Same-name deal chips in the record picker show recorded phase and owner when available. If those facts leave chips indistinguishable, number the remaining matches in the order returned and ask the partner to open the exact linked records before choosing. Missing fields stay blank. [Doc clarification](../doc-harness/flows.md#f2-clarify)
 
 ## Ask a question
 
-- [ ] Sending shows the question once and a line where the answer will land with a spinner and "Doc is working · 12s", counting seconds. While a question is queued or working, the next question waits in the typing box until the partner can send it.
+- [ ] Sending shows the question once and a line where the answer will land with a spinner and "Doc is working · 12s", counting seconds. While a question is queued or working, the partner can send one waiting question.
 - [ ] The reply is text with source chips for the exact records used. A reply that uses no Doc records has no source chips. When more than one record could match, Doc asks which one and shows match chips for the records the partner can open. When a record is unavailable, Doc says so without showing facts from it.
 - [ ] On a question about mail, Doc can list the partner's pending mail priorities and answer from the exact message in a review. The source opens the existing Home review. Mail without verified membership in the partner's mailbox is unavailable.
 - [ ] A queued question stays visible. Where the answer will land, a still grey dot and one sentence say why it waits. Before setup, "Doc isn't set up on your Mac yet." While the Mac is offline, "Doc answers when your Mac is on." If Doc needs a fresh sign-in, name the model when the engine knows it. Say "Sign in to Claude Code on your Mac." or "Sign in to Codex on your Mac." Otherwise say "On the Mac that runs Doc, sign in again to the AI app Doc was set up with." If the plan limit is reached, say "Doc is paused until your Claude Code plan resets." or "Doc is paused until your Codex plan resets." If the model is unknown, say "Doc is paused until your model's plan resets." While a ready Mac has work ahead of this question, "Doc is waiting for a free slot on your Mac." When the backup is also unavailable, Doc answers when the Mac can run it.
@@ -79,9 +81,37 @@ The owner approved this design on 2026-11-25. Check each line on a signed-in app
 - [ ] Reloading an open chat brings back the saved conversation and each question's current state. Switching partners clears the previous partner's chat from the screen. A signed-out tab asks the partner to sign in again.
 - [ ] While the chats list or an open chat loads, the page says it is loading. If the read fails, it says the chats could not be loaded and offers **Retry**. An old `/doc-chats?id=…` or exact-turn link to an old conversation says "This older conversation wasn't kept" and offers **New chat**. An unknown new link says "Conversation unavailable".
 
+### Attach a file
+
+- [ ] The paperclip adds a PDF, JPEG, PNG, or WebP as a removable chip. Send only the files still in the composer.
+- [ ] Use the multipart form on `POST /api/engine/doc/turns`. Put the normal JSON ask in `ask` and append each selected file as `files`. Send up to four files with a combined limit of 5,000,000 bytes. The answering Mac reads the files through its active claim. [Upload and Mac read contract](../new-database.md#question-attachments)
+
+### Run standing jobs
+
+- [ ] Settings lists the partner's standing jobs with their schedule, destination, pause state, and last run. Choose a new chat or an existing chat. **Run now** works while paused if a run is free. **Open last result** opens the chat in the completed occurrence.
+- [ ] Use `GET /api/engine/doc/standing-jobs` to list and `POST` on the same path to create. Use `POST /api/engine/doc/standing-jobs/{id}` to edit, pause, or resume. Use `DELETE` on the job path to delete, and `POST /api/engine/doc/standing-jobs/{id}/run-now` to queue a run. [Job and occurrence fields](../new-database.md#standing-jobs)
+
+### Recall or revise a question
+
+- [ ] Up arrow in an empty typing box restores the latest question's text for editing. It leaves chips out and waits for Send. In a filled box, Up arrow keeps its normal cursor behavior.
+- [ ] **Edit from here** on a finished question loads it for revision. Sending opens the new branch at the revised question. It shows the earlier questions and answers. The chats list and the branch's source link reopen the previous version, including its later answers and saved receipts.
+- [ ] When Doc is still working on a later question, or a later question is queued or waiting, show those questions and ask the partner before retiring them. If the work changes while the partner reviews it, show the current list and ask again. Prior confirmed business saves stay in place.
+
+### Share a read-only copy
+
+- [ ] **Share with partner** opens a preview for the exact conversation and recipient. Show the approved questions, answers and source chips, and the count of withheld turns. The owner approves the preview before creating the copy. Ask the owner to review text they typed or pasted as well.
+- [ ] The recipient opens the copy from their shared chats. A copy shows completed, approved history in order. It has no composer, save, Undo, retry, edit, second opinion, file open, or approval controls. Show a source with an empty `href` as a plain label. Render only source-chip links and keep links in chat prose inactive.
+- [ ] **Continue in my own chat** opens a new conversation owned by the recipient. It carries the currently approved questions and answers only. The recipient can ask new questions there under their own access. The owner's chat and saved business receipts stay private.
+- [ ] On a fresh read, a turn whose sources the recipient can no longer access disappears along with the later history that could rely on it. If continuation returns `409 version_conflict`, fetch the copy again so the recipient can review what's available now. If no turns remain, disable continuation.
+- [ ] The owner can revoke each copy from **Share with partner**. On `404 not_found`, close the copy with "Shared conversation unavailable." A continuation that already started keeps its own history.
+
+Use `GET /conversations/{id}/shares` to load eligible recipients and active outgoing copies, then `POST /conversations/{id}/shares/preview` with `{ recipient_user_id }`. Preview returns `200 { read_only, turns, withheld_turn_count, review_token }`. Create with `POST /conversations/{id}/shares` and `{ recipient_user_id, review_token }`, returning `201 { share_id }`. A `409 version_conflict` asks the owner to preview again.
+
+Use `GET /shares` for incoming copy IDs and `GET /shares/{share_id}` for the current read-only view. Continue with that view's `review_token` as the sole field in `POST /shares/{share_id}/continue`. On `201 { conversation_id }`, open the new chat. Revoke with `POST /shares/{share_id}/revoke` and `{}`, returning `200 { share_id, revoked_at }`. All paths begin `/api/engine/doc`. See the [engine response shapes and rules](../new-database.md#shared-doc-chat-copies).
+
 ## Approve a Doc action
 
-- [ ] A pending action card shows the capability, exact target and limits. A file-write card also shows what the immediate write contains and the scope of later writes to that file. **Approve** saves a standing grant and **Deny** closes the card. If the claim is gone, the decision is refused with “Doc lost this turn; ask again”.
+- [ ] A pending action card shows the capability, exact target and limits. A file-write card shows the complete text or offers the exact binary file for review. It also shows the scope of later writes to that file. **Approve** saves a standing grant and **Deny** closes the card. If the claim is gone, the decision is refused with “Doc lost this turn; ask again”.
 - [ ] Settings lists the signed-in partner's active **Doc approvals** and lets them revoke each one.
 - [ ] Native dispatch and automatic standing-grant reuse remain closed until the relevant driver passes its live dispatch check.
 
@@ -93,37 +123,53 @@ The owner approved this design on 2026-11-25. Check each line on a signed-in app
 - [ ] **Talk to Doc about this draft** in reply review opens Doc with the exact pending draft and its source email. Doc can propose a revised subject, body, or both. Edit the proposed text and choose **Save revision** to update that draft and return to its review. A newer revision or a draft that has left pending needs a fresh review. **Send reply** stays in reply review.
 - [ ] If a save fails, the edit stays visible and the message says what happened. A lost response offers **Retry** for the same save. A target or step that changed asks the partner to open the record or ask Doc again. Reloading after success shows the saved result once.
 
+- [ ] A save plan shows one card with the proposed deal, client contact, critical dates and requirement email draft in order. Each line names its target and shows any editable fields. The partner edits fields or unticks lines, then approves the selected lines once.
+- [ ] Each saved record line shows its result and opens the exact deal. A saved requirement email opens its own editable card in the chat with the confirmed To, Subject and body. The partner can edit it further or ask Doc to revise it. Only **Approve and send** on that card releases the email. If a line fails, later selected lines show that they did not run and earlier saves keep their receipts. A lost response offers **Retry** for the same approval. A new plan can cover the remaining work.
+- [ ] **Undo** is available on saved contact links and critical dates. It removes the link or drops the date if it still matches the save. If another save changed it, Doc asks the partner to open the record. Reloading shows each line that was undone.
+
 - [ ] A direct request to remember or reset draft length or deal comparison format shows a pending card with the preference, the choice and its personal or team scope. **Save preference** commits the exact choice. **Reset preference** removes the saved choice so the key's default applies. Settings shows both controls and lets the partner save or reset them directly.
+
+## Run several lead jobs in one chat
+
+- [ ] Send work for exact lead selections from one chat. Show each child in submission order with its queue position and state. A partner can have five queued, working or needs-answer children across their chats. Ordinary questions keep their own availability.
+- [ ] Open a child beside the parent chat. **Answer** requeues that child with the response to its current question. A ready child opens its own saved result, which can also be opened from the exact lead.
+- [ ] **Retry** starts a new attempt for the failed child. **Cancel** stops the selected queued, working or needs-answer child and frees its slot. Other jobs and ordinary turns continue.
 
 ## Start Doc from a button
 
-One pattern serves every button that hands a job to Doc: **Build client website**, **Draft requirement email** and **Compare LOIs** on a deal, and **Reach out** on a lead. A new job adds one row to the [skill list](../new-database.md#doc-skill-sessions), not a new screen. What each skill does inside its session is not designed here. The engine parts are not built yet.
+One pattern serves every button that hands a job to Doc. Deals offer **Build client website**, **Draft requirement email**, and **Compare LOIs**. Leads offer **Reach out**. Vendors offer **Draft email**. Each opens the partner's own session for that record and skill. [Skill sessions](../new-database.md#doc-skill-sessions)
+
+From a **Catch me up** stop on Deal Overview, **Ask about this** opens the composer with that exact deal and saved stop. The partner sends the question from the composer. The tour draws on up to five recent activity entries and counts each linked email once. [Catch me up](deals.md#overview)
 
 - [ ] The button sits on the record and starts with a verb that says what Doc will do.
 - [ ] Clicking it opens Ask Doc in a new chat named for the job and the record, such as "Ask Doc / Client website for Example Dental". The chat's first line says where it started, such as "Started from Example Dental, second office · Client website". The record's name opens the record.
 - [ ] Doc checks the records before it asks anything. Its first message lists what it already has, then asks only for what is missing, as a short numbered list.
-- [ ] The partner answers in the chat. A file dropped on the typing box is filed to the record's Documents and shows as a chip, and Doc reads it there. The box's placeholder names what the job wants, such as "Drop MLS reports or paste property links".
-- [ ] A long job runs on its own. Doc says "You will get a notification when it is ready, or sooner if I have a question." The partner can leave.
-- [ ] When the job finishes or Doc has a question, the partner gets an app update and a phone push, such as "Client website ready for Example Dental" or "Doc has a question about Example Dental's website". It opens the result or the chat.
+- [ ] The partner answers in the chat. Dropping a file on the typing box of a deal or lead skill files it in that record's Documents and shows it as a chip. Doc reads the extracted pages for that exact version when available. Removing the chip leaves the filed version in Documents. The box's placeholder names what the job wants, such as "Drop MLS reports or paste property links".
+- [ ] Each question carries only the file chips sent with it. **Retry** keeps the same chips. A new question with no chips starts without attachments.
+- [ ] A long job runs on its own. Doc says "You will get a notification when it is ready, or sooner if I have a question." The partner can leave. For a proposed workbook filing, website publication, or email, the result notification follows successful filing, registered publication, or matching Sent evidence for every recipient.
+- [ ] When the job finishes or Doc has a question, the partner gets an app update and a phone push, such as "Client website ready for Example Dental" or "Doc has a question about Example Dental's website". It opens the exact result or question in the owning partner’s chat. Phone push follows device opt-in and quiet hours even while that chat is open. [Doc skill updates](../new-database.md#doc-skill-updates)
 - [ ] From then on the button shows the job's state, such as "Building client website · Started 2:14 PM", "Doc has a question · Answer", then "Update client website · Built Nov 9". Clicking it reopens the same chat.
-- [ ] The result is saved to the record: the website on the deal, the comparison sheet in the deal's Documents, or the sent email in the deal's or lead's Activity.
+- [ ] A private website preview opens inside its Doc chat. Where publication is enabled, **Publish** confirms the exact deal, site and preview. Only a verified publication updates the deal's portal link. A failed update leaves the prior site available.
+- [ ] Open the exact comparison workbook before confirming its filing on the deal. When filing succeeds, Doc opens that document. If filing fails, the confirmation stays available.
+- [ ] Confirmed requirement email appears in Deal Activity, lead outreach in Lead Activity, and vendor outreach in the vendor's Conversations. The skill button shows dated Done once every approved recipient's copy is confirmed.
 
-| Button                                                   | Where                               | Doc first checks                                                   | Doc asks for                                                                       | Result                                         |
-| -------------------------------------------------------- | ----------------------------------- | ------------------------------------------------------------------ | ---------------------------------------------------------------------------------- | ---------------------------------------------- |
-| **Build client website**, then **Update client website** | Deal Overview, Client portal, Tours | Client, market, size, use, must-haves from calls and notes         | Which properties (MLS reports dropped in, or links), what to show, what to feature | The site, linked on the deal                   |
-| **Draft requirement email**                              | Deal Overview                       | Requirements, market, timing, brokers already on the deal          | Anything missing, and who it goes to                                               | An email, approved and sent                    |
-| **Compare LOIs**                                         | Deal Overview                       | Every LOI filed on the deal                                        | Missing LOIs, dropped in                                                           | A comparison sheet in the deal's Documents     |
-| **Reach out**                                            | Each lead                           | The lead's record and earlier contact, then research on the person | A few questions                                                                    | An email, approved and sent, saved to the lead |
+| Button                                                   | Where                               | Doc first checks                                                    | Doc asks for                                                                       | Result                                                  |
+| -------------------------------------------------------- | ----------------------------------- | ------------------------------------------------------------------- | ---------------------------------------------------------------------------------- | ------------------------------------------------------- |
+| **Build client website**, then **Update client website** | Deal Overview, Client portal, Tours | Client, market, size, use, must-haves from calls and notes          | Which properties (MLS reports dropped in, or links), what to show, what to feature | A private preview or a verified site linked on the deal |
+| **Draft requirement email**                              | Deal Overview                       | Requirements, market, timing, brokers already on the deal           | Anything missing, and who it goes to                                               | An email, approved and sent                             |
+| **Compare LOIs**                                         | Deal Overview                       | Every LOI filed on the deal                                         | Missing LOIs, dropped in                                                           | A comparison sheet in the deal's Documents              |
+| **Reach out**                                            | Each lead                           | The lead's record and earlier contact                               | A few questions                                                                    | An email, approved and sent, saved to the lead          |
+| **Draft email**                                          | Vendor card                         | The exact vendor, relationship history, eligible contacts and holds | The purpose and, when several contacts qualify, who should receive it              | An approved email saved in the vendor's Conversations   |
 
 ### Approve and send
 
-A job that writes an email ends with one card in the chat. The requirement email, lead outreach and any later email job use it.
+A job that writes an email ends with one card in the chat. Requirement email, lead outreach, and vendor outreach use it. A vendor's **Email to** chat restricts edited recipients to current eligible contacts. The send checks the selected contact and firm again so a hold added while drafting can stop it with the recorded reason.
 
 - [ ] The card shows To, Subject and the body, each a plain text box the partner can type in. Under its top line it says where the email goes from and where it is saved, such as "Email from your CARR mailbox · saved to the lead when sent".
 - [ ] **Approve and send** is the one orange button. It sends exactly the text on the card from the signed-in partner's own mailbox. Nothing sends before that click.
-- [ ] **Ask Doc to revise** returns to the typing box. Doc rewrites the same card and keeps the partner's edits unless asked to change them.
+- [ ] **Ask Doc to revise** returns to the typing box. Save the current edits before asking Doc. Doc revises only the fields the partner asks to change and keeps the same card.
 - [ ] Each recipient gets their own copy. After approval, the card shows each copy with its own orange clock for **Pending**, green check for **Confirmed sent**, or red x for **Failed**. Routine mailbox intake confirms the exact copy, and its filed Activity message shows the same mark. [Send marks](../home-mail/flows.md#send-marks)
-- [ ] **Retry** applies only to the exact copy Outlook is proven never to have submitted. The draft stays available for that copy.
+- [ ] **Retry** applies only to the exact copy Outlook is proven never to have submitted. The draft stays available for that copy. Show the recorded contact or transport reason when available. A later delivery report does not offer Retry.
 
 See [Send a new email from Doc](../new-database.md#send-a-new-email-from-doc).
 
@@ -139,11 +185,12 @@ These items are planned. The approved [Doc harness drawing](../doc-harness/setup
 
 - [ ] The partner picks a first choice and may pick a second. Each choice offers the models and effort levels its tool lists, with the tool's default first. Saving applies from the next question in every chat.
 - [ ] A chat started on one model continues on another with its earlier questions and answers.
+- [ ] **Second opinion** asks another eligible Mac model to answer the same question from current authorized records. The chosen model can claim the turn when ready, even if the default model is signed out. Both answers keep their own attribution and sources after reload. An opinion has no save card. The engine returns `422` for proposals or write actions at queue time and at completion. A failed opinion leaves the first answer in place.
 - [ ] When the plan limit gives a reset time, the waiting line reads "Doc is paused until 4:40 AM". Without one it reads "Doc is paused until your Claude plan resets", with the paused model's name in place of Claude.
 - [ ] An answer from any model but Claude on the Mac has a small grey line under it, "Answered by Codex", "Answered by Grok", "Answered by Gemini" or "Answered by backup".
 - [ ] While Doc works, the answer appears as Doc writes it, as plain text. Before the first words the working line says what Doc is doing, such as "Looking up Example Dental · 4s". Source chips, visuals, suggestions and a save card appear when the answer finishes.
-- [ ] While a question is queued or working and the typing box is empty, **Send** becomes a square **Stop**. Stop cancels that question, and its line reads "Stopped". The partner can ask again.
-- [ ] Once the partner types, the button is **Send** again, and the question waits as a grey line under the current answer, "Sends when Doc finishes", with **Edit** and **Remove**. Only one question can wait, so **Send** is grey while one does. The waiting question sends itself when the answer ahead ends.
+- [ ] While a question is queued or working and the typing box is empty, **Send** becomes a square **Stop**. A queued question stops immediately. A working question stops when the Mac acknowledges or its claim expires. The settled question still reads "Stopped" after reload.
+- [ ] Once the partner types, the button is **Send** again, and the question waits as a grey line under the current answer, "Sends when Doc finishes", with **Edit** and **Remove**. Only one question can wait, so **Send** is grey while one does. When the question ahead is answered, fails, or stops, the waiting question enters the queue or shows its confirmation card if it asks to change a preference. Remove takes the waiting question out of the conversation.
 - [ ] Up to three suggestion chips sit under an answer, such as "Draft a reply to the landlord". Tapping one fills the typing box and sends nothing.
 - [ ] When a visual explains better than text, the final answer shows up to three ordered visual blocks under its text. Each has a title of 1 to 80 characters. The same order, values and source links appear when the partner reopens the answer.
 - [ ] A table has 2 to 6 columns and 1 to 20 rows. A cell has up to 120 characters and can link to its source.
@@ -153,21 +200,22 @@ These items are planned. The approved [Doc harness drawing](../doc-harness/setup
 
 The visual answer flow reuses the current claim validation and history. [Visual answer contract](../new-database.md#visual-answers)
 
-## Coming later
-
-- **Attach a file.** The paperclip will attach a PDF or photo for Doc to read, shown as a chip in the typing box with an x to remove it. It needs a design in `docs/new-database.md` first.
+## Screen wiring
 
 The engine owns the [conversation and turn contract](../new-database.md#doc-conversations-and-turns). Mail jobs that need judgment use the partner's link after any waiting chat turns and stay out of the chats list. Verify these lines as both partners, including a mailbox the other partner cannot open.
 
-## Screen wiring
-
 App files are in `doctorcre-app`. Tables below are in `next`. Paths in the table start at `/api/engine/doc`.
 
-| Screen part                                        | App file                                                                    | Engine door                                                                                      | Tables                                                                                                |
-| -------------------------------------------------- | --------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------ | ----------------------------------------------------------------------------------------------------- |
-| Chat list, heading, timestamps and marks           | `doc-chats.html`, `src/ui/doc-chat.tsx`, `css/doc-chats.css`                | `GET /conversations` for lists and background marks, `GET /conversations/{id}` for the open chat | `doc_conversation`, `doc_turn`                                                                        |
-| Conversation, waiting line, source and match chips | `src/ui/doc-chat.tsx`, `css/doc-chats.css`                                  | `GET /conversations/{id}`                                                                        | `doc_conversation`, `doc_turn`, `doc_link`, `save_receipt`, `reply_draft`, `email_mailbox`            |
-| Typing box, Send and Retry                         | `src/ui/doc-chat.tsx`, `src/ui/device-text.ts`                              | `POST /turns`                                                                                    | `doc_conversation`, `doc_turn`, `doc_link`, `reply_draft`, `email_mailbox`                            |
-| Record picker                                      | `src/ui/doc-chat.tsx`, `css/doc-chats.css`                                  | `GET /records?query=`                                                                            | `deal`, `party`, `party_role`, `client`, `outside_id`, `deal_party`, `party_company`, `party_email`   |
-| Save card and receipt                              | `src/ui/doc-chat.tsx`                                                       | `POST /turns/{id}/confirmation`                                                                  | `doc_turn`, `save_receipt`, `activity`, `activity_about`, `next_step`, `reply_draft`, `email_mailbox` |
-| Mac status and Settings link code                  | `src/ui/doc-link.ts`, `src/ui/doc-link-settings.tsx`, `src/ui/doc-chat.tsx` | `GET /link`, `POST /link`, `POST /link/revoke`                                                   | `doc_link`                                                                                            |
+| Screen part                                        | App file                                                                    | Engine door                                                                                       | Tables                                                                                                |
+| -------------------------------------------------- | --------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------- |
+| Chat list, heading, timestamps and marks           | `doc-chats.html`, `src/ui/doc-chat.tsx`, `css/doc-chats.css`                | `GET /conversations` for lists and background marks, `GET /conversations/{id}` for the open chat  | `doc_conversation`, `doc_turn`                                                                        |
+| Conversation, waiting line, source and match chips | `src/ui/doc-chat.tsx`, `css/doc-chats.css`                                  | `GET /conversations/{id}`                                                                         | `doc_conversation`, `doc_turn`, `doc_link`, `save_receipt`, `reply_draft`, `email_mailbox`            |
+| Second opinion                                     | `src/ui/doc-chat.tsx`, `src/ui/doc-model-picker.tsx`                        | `POST /turns/{id}/second-opinion` and `GET /conversations/{id}`                                   | `doc_turn`, `doc_link_provider`                                                                       |
+| Typing box, Send and Retry                         | `src/ui/doc-chat.tsx`, `src/ui/device-text.ts`                              | `POST /turns`                                                                                     | `doc_conversation`, `doc_turn`, `doc_link`, `reply_draft`, `email_mailbox`                            |
+| Stop, edit or remove a waiting question            | `src/ui/doc-chat.tsx`                                                       | `POST /turns/{id}/cancel`, `POST /turns/{id}/question`                                            | `doc_turn`                                                                                            |
+| Mac progress and Stop acknowledgement              | `src/ui/doc-chat.tsx`                                                       | Mac posts to `/link/progress` and `/link/result`. The app reads `GET /conversations/{id}`.        | `doc_turn`                                                                                            |
+| Record picker                                      | `src/ui/doc-chat.tsx`, `css/doc-chats.css`                                  | `GET /records?query=`                                                                             | `deal`, `party`, `party_role`, `client`, `outside_id`, `deal_party`, `party_company`, `party_email`   |
+| Edit from here and retirement review               | `src/ui/doc-chat.tsx`                                                       | `POST /conversations/{id}/turns/{turn_id}/edit` returns the new branch or the questions to review | `doc_conversation`, `doc_turn`                                                                        |
+| Save card and receipt                              | `src/ui/doc-chat.tsx`                                                       | `POST /turns/{id}/confirmation`                                                                   | `doc_turn`, `save_receipt`, `activity`, `activity_about`, `next_step`, `reply_draft`, `email_mailbox` |
+| Ordered save plan and Undo                         | `src/ui/doc-chat.tsx`                                                       | `POST /turns/{id}/confirmation` and `POST /turns/{id}/confirmation/{line_id}/undo`                | `doc_turn`, `save_receipt`, `deal`, `deal_party`, `critical_date`, `doc_email_draft`                  |
+| Mac status and Settings link code                  | `src/ui/doc-link.ts`, `src/ui/doc-link-settings.tsx`, `src/ui/doc-chat.tsx` | `GET /link`, `POST /link`, `POST /link/revoke`                                                    | `doc_link`                                                                                            |

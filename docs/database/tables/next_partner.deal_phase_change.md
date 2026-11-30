@@ -17,7 +17,8 @@ CREATE VIEW deal_phase_change AS (
     changed_by_user_id,
     changed_by_job,
     changed_for_user_id,
-    changed_at
+    changed_at,
+    source_event_id
    FROM deal_phase_change m
 )
 ```
@@ -39,12 +40,13 @@ CREATE VIEW deal_phase_change AS (
 | happened_at         | timestamp with time zone |         | true     |          |         |         |
 | phase               | text                     |         | true     |          |         |         |
 | reason              | text                     |         | true     |          |         |         |
+| source_event_id     | uuid                     |         | true     |          |         |         |
 
 ## Referenced Tables
 
 | Name                                                | Columns | Comment | Type       |
 | --------------------------------------------------- | ------- | ------- | ---------- |
-| [next.deal_phase_change](next.deal_phase_change.md) | 11      |         | BASE TABLE |
+| [next.deal_phase_change](next.deal_phase_change.md) | 12      |         | BASE TABLE |
 
 ---
 

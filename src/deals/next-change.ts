@@ -150,10 +150,13 @@ function parseNewDeal(body: JsonObject, signedIn: boolean) {
 						"phase",
 					]);
 	if (request instanceof Refusal) return request;
-	if (ENDED_PHASES.includes(request.phase))
-		return new Refusal(400, "invalid_field_value", { fields: ["phase"] });
-	return request;
+	return dealOpeningPhaseRefusal(request.phase) ?? request;
 }
+
+export const dealOpeningPhaseRefusal = (phase: string) =>
+	ENDED_PHASES.includes(phase)
+		? new Refusal(400, "invalid_field_value", { fields: ["phase"] })
+		: undefined;
 
 function parseProspectConversion(body: JsonObject) {
 	const clientFields = ["client_id", "client"] as const;

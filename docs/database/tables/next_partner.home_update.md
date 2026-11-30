@@ -21,14 +21,22 @@ CREATE VIEW home_update AS (
     visible.changed_by_user_id,
     visible.changed_by_job,
     visible.changed_for_user_id,
-    visible.changed_at
+    visible.changed_at,
+    visible.lead_id,
+    visible.vendor_id,
+    visible.doc_conversation_id,
+    visible.doc_turn_id,
+    visible.doc_child_job_id,
+    visible.event_key,
+    visible.lead_role,
+    visible.vendor_role
    FROM ((home_update u
      LEFT JOIN next_step s ON (((s.deal_id = u.deal_id) AND (('deal-item:'::text || s.id) = u.checklist_item_ref))))
      CROSS JOIN LATERAL jsonb_populate_record(u.*, jsonb_build_object('what',
         CASE
             WHEN ((u.checklist_item_ref ~~ 'deal-item:%'::text) AND (s.id IS NULL)) THEN 'A deal checklist item is due. Open the deal checklist for details.'::text
             ELSE u.what
-        END)) visible(id, user_id, deal_id, kind, what, checklist_item_ref, due_on, property_id, created_at, held_until, read_at, changed_by_user_id, changed_by_job, changed_for_user_id, changed_at))
+        END)) visible(id, user_id, deal_id, kind, what, checklist_item_ref, due_on, property_id, created_at, held_until, read_at, changed_by_user_id, changed_by_job, changed_for_user_id, changed_at, lead_id, vendor_id, doc_conversation_id, doc_turn_id, doc_child_job_id, event_key, lead_role, vendor_role))
   WHERE (u.user_id = (NULLIF(current_setting('engine.user_id'::text, true), ''::text))::uuid)
 )
 ```
@@ -46,21 +54,29 @@ CREATE VIEW home_update AS (
 | checklist_item_ref  | text                     |         | true     |          |         |         |
 | created_at          | timestamp with time zone |         | true     |          |         |         |
 | deal_id             | uuid                     |         | true     |          |         |         |
+| doc_child_job_id    | uuid                     |         | true     |          |         |         |
+| doc_conversation_id | uuid                     |         | true     |          |         |         |
+| doc_turn_id         | uuid                     |         | true     |          |         |         |
 | due_on              | date                     |         | true     |          |         |         |
+| event_key           | uuid                     |         | true     |          |         |         |
 | held_until          | timestamp with time zone |         | true     |          |         |         |
 | id                  | uuid                     |         | true     |          |         |         |
 | kind                | text                     |         | true     |          |         |         |
+| lead_id             | uuid                     |         | true     |          |         |         |
+| lead_role           | text                     |         | true     |          |         |         |
 | property_id         | uuid                     |         | true     |          |         |         |
 | read_at             | timestamp with time zone |         | true     |          |         |         |
 | user_id             | uuid                     |         | true     |          |         |         |
+| vendor_id           | uuid                     |         | true     |          |         |         |
+| vendor_role         | text                     |         | true     |          |         |         |
 | what                | text                     |         | true     |          |         |         |
 
 ## Referenced Tables
 
 | Name                                    | Columns | Comment | Type       |
 | --------------------------------------- | ------- | ------- | ---------- |
-| [next.home_update](next.home_update.md) | 15      |         | BASE TABLE |
-| [next.next_step](next.next_step.md)     | 32      |         | BASE TABLE |
+| [next.home_update](next.home_update.md) | 23      |         | BASE TABLE |
+| [next.next_step](next.next_step.md)     | 33      |         | BASE TABLE |
 | [LATERAL](LATERAL.md)                   | 0       |         |            |
 
 ---

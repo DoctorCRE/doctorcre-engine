@@ -1,13 +1,19 @@
 import { type RawBuilder, sql } from "kysely";
 
-export const openPartySteps = (partyId: RawBuilder<unknown>) =>
-	sql`select n.id, n.due_on from next_step n
-		where n.party_id = ${partyId} and n.status = 'open'`;
+export const openPartySteps = (partyId?: RawBuilder<unknown>) =>
+	sql`select n.id, n.party_id, n.due_on from next_step n
+		where n.status = 'open' and n.party_id is not null
+		${partyId ? sql`and n.party_id = ${partyId}` : sql``}`;
 
 // Grouped once per read; a per-party subquery rescans activity for every row.
-export const lastRecordedContacts = sql`select link.party_id, max(a.happened_at) as happened_at
+export const recordedContactDates = (partyId?: RawBuilder<unknown>) =>
+	sql`select link.party_id, max(a.happened_at) as happened_at
 	from activity_about link join activity a on a.id = link.activity_id
-	where a.kind in ('email', 'call', 'meeting') group by link.party_id`;
+	where a.kind in ('email', 'call', 'meeting')
+		${partyId ? sql`and link.party_id = ${partyId}` : sql``}
+	group by link.party_id`;
+
+export const lastRecordedContacts = recordedContactDates();
 
 export const chicagoDay = (at: RawBuilder<unknown>) =>
 	sql`(${at} at time zone 'America/Chicago')::date`;
@@ -43,11 +49,16 @@ export const vendorRelationship = (role: string) => {
 const lastVendorContactDay = (role: string, recorded: string) =>
 	sql`coalesce(${chicagoDay(sql.ref(`${recorded}.happened_at`))}, ${chicagoDay(sql.ref(`${role}.created_at`))})`;
 
-export const vendorIsQuiet = (role: string, recorded: string, days: number) => {
+export const vendorIsQuiet = (
+	role: string,
+	recorded: string,
+	days: number,
+	hasOpenStep = sql`exists (${openPartySteps(sql.ref(`${role}.party_id`))})`,
+) => {
 	const partyId = sql.ref(`${role}.party_id`);
 	return sql`${sql.ref(`${role}.disposition`)} is null
 		and not exists (select from active_do_not_contact dnc where dnc.party_id = ${partyId})
-		and not exists (${openPartySteps(partyId)})
+		and not (${hasOpenStep})
 		and ${lastVendorContactDay(role, recorded)} + ${days}::int <= ${chicagoDay(sql`now()`)}`;
 };
 

@@ -78,7 +78,7 @@ export const docCatalogReport = z.strictObject({
 				providers.length,
 		),
 });
-type Catalog = z.output<typeof docCatalogReport>["providers"];
+export type DocCatalog = z.output<typeof docCatalogReport>["providers"];
 
 export async function readSavedDocChoices(tx: Transaction<DB>, owner: string) {
 	const choice = await sql<DocChoices>`
@@ -92,7 +92,7 @@ export async function readSavedDocChoices(tx: Transaction<DB>, owner: string) {
 }
 
 export async function readDocCatalog(tx: Transaction<DB>, owner: string) {
-	const { rows } = await sql<Catalog[number] & { checked_at: string }>`
+	const { rows } = await sql<DocCatalog[number] & { checked_at: string }>`
 		select provider, readiness, mail_readiness,
 			to_jsonb(resets_at) #>> '{}' as resets_at,
 			to_jsonb(checked_at) #>> '{}' as checked_at, models
@@ -104,7 +104,7 @@ export async function readDocCatalog(tx: Transaction<DB>, owner: string) {
 export async function recordDocCatalog(
 	tx: Transaction<DB>,
 	owner: string,
-	catalog: Catalog,
+	catalog: DocCatalog,
 ) {
 	await tx
 		.deleteFrom("doc_link_provider")
@@ -149,7 +149,7 @@ function currentDocChoice(choice: DocChoice, models: DocModel[]): DocChoice {
 
 export function readyDocChoice(
 	choices: DocChoices,
-	catalog: Catalog,
+	catalog: DocCatalog,
 	readiness: "readiness" | "mail_readiness" = "readiness",
 ) {
 	for (const choice of [choices.first, choices.second]) {
@@ -159,6 +159,30 @@ export function readyDocChoice(
 			return currentDocChoice(choice, report.models);
 	}
 	return null;
+}
+
+export function secondOpinionChoice(
+	first: { provider: DocProvider | "backup"; model: string | null } | null,
+	requested: DocChoice,
+	catalog: DocCatalog,
+): DocChoice | null {
+	if (requested.provider !== "claude" && requested.provider !== "codex")
+		return null;
+	if (
+		requested.provider === first?.provider &&
+		(!requested.model || !first.model || requested.model === first.model)
+	)
+		return null;
+
+	const report = catalog.find(
+		({ provider }) => provider === requested.provider,
+	);
+	if (report?.readiness !== "ready") return null;
+	const supported = currentDocChoice(requested, report.models);
+	return supported.model === requested.model &&
+		supported.effort === requested.effort
+		? supported
+		: null;
 }
 
 export async function saveDocChoices(

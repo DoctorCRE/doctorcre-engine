@@ -65,7 +65,7 @@ CREATE VIEW change AS (
 | [next.change](next.change.md)                           | 13      |         | BASE TABLE |
 | [next.lead_stage_move](next.lead_stage_move.md)         | 13      |         | BASE TABLE |
 | [next_partner.activity](next_partner.activity.md)       | 13      |         | VIEW       |
-| [next_partner.home_update](next_partner.home_update.md) | 15      |         | VIEW       |
+| [next_partner.home_update](next_partner.home_update.md) | 23      |         | VIEW       |
 
 ---
 

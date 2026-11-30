@@ -1,4 +1,4 @@
-import { sql } from "kysely";
+import { type Expression, sql } from "kysely";
 
 type Entry = {
 	id: string;
@@ -102,35 +102,103 @@ export const isVendorRole = sql<boolean>`'vendor' in (r.slug, r.category_of)`;
 export const nextVendorActivity = sql`(a.from_party_id = p.id or exists (
 	select from activity_about aa where aa.activity_id = a.id and aa.party_id = p.id))`;
 
-// Join laterally beside vendor party `p` and `vendor_track_record vtr`.
+const contactKinds = sql`('email', 'call', 'meeting')`;
+
+export function nextVendorActivityFacts(
+	parties: Expression<{ id: string }>,
+	history: boolean,
+) {
+	return sql<{
+		party_id: string;
+		happened_at: string | null;
+		last_contacted_at: string | null;
+		last_touch: string | null;
+		note: string | null;
+		entries: Entry[];
+	}>`(with attribution as (
+		select p.id as party_id, a.id, false as filed
+		from ${parties} p join activity a on a.from_party_id = p.id
+		union all
+		select p.id, aa.activity_id, true
+		from ${parties} p join activity_about aa on aa.party_id = p.id
+	), candidates as (
+		select party_id, id, bool_or(filed) as filed
+		from attribution group by party_id, id
+	), ranked as (
+		select c.party_id, a.id, a.kind, a.happened_at, a.summary,
+			max(a.happened_at) filter (where c.filed and a.kind in ${contactKinds})
+				over (partition by c.party_id) as filed_contact_at,
+			case when a.kind in ${contactKinds} then row_number() over (
+				partition by c.party_id, (a.kind in ${contactKinds})
+				order by a.happened_at desc, a.id desc
+			) end as contact_rank,
+			${history ? sql`row_number() over (partition by c.party_id order by a.happened_at desc, a.id desc)` : sql`null::bigint`}
+				as recent_rank
+		from candidates c join activity a on a.id = c.id
+		where ${history} or a.kind in ${contactKinds}
+	)
+	select a.party_id,
+		max(a.filed_contact_at) as happened_at,
+		max(a.happened_at) filter (where a.contact_rank = 1) as last_contacted_at,
+		(max(a.happened_at) filter (where a.contact_rank = 1) at time zone 'America/Chicago')::date as last_touch,
+		max(coalesce(nullif(a.summary, ''), e.subject)) filter (where a.contact_rank = 1) as note,
+		coalesce(json_agg(json_build_object('id', a.id, 'kind', a.kind, 'when', a.happened_at,
+			'summary', coalesce(nullif(a.summary, ''), e.subject, initcap(a.kind)), 'detail', null)
+			order by a.recent_rank) filter (where a.recent_rank <= 20), '[]') as entries
+	from ranked a
+	left join email e on e.activity_id = a.id
+	where a.contact_rank = 1 or a.recent_rank <= 20
+	group by a.party_id)`;
+}
+
 // The audit insert distinguishes native participation from the copy’s vendor update timestamp.
-export const nextTrackRecordFacts = sql<{
-	last_deal_at: string | null;
-	last_touch: string | null;
-	facts: TrackRecordFacts;
-}>`(select
-	greatest(
-		work.last_worked_at,
-		(select max(i.introduced_on::timestamp at time zone 'UTC')
-			from introduction i where i.vendor_id = p.id and i.made_by = 'vendor' and i.deal_id is not null)
-	) as last_deal_at,
-	(lc.happened_at at time zone 'America/Chicago')::date as last_touch,
-	json_build_object(
+export const nextVendorWork = sql<{
+	first_worked_at: string | null;
+	last_worked_at: string | null;
+}>`(
+	select min(dp.created_at) as first_worked_at, max(dp.created_at) as last_worked_at
+	from deal_party dp join role r on r.slug = dp.role
+	where dp.party_id = p.id and ${isVendorRole}
+		and exists (select from change c where c.table_name = 'deal_party' and c.action = 'insert'
+			and c.record = jsonb_build_object('deal_id', dp.deal_id, 'party_id', dp.party_id, 'role', dp.role)
+			and c.changed_by_job is distinct from 'old_system' and (c.new_value->>'created_at')::timestamptz = dp.created_at)
+)`;
+
+export const nextVendorLastDeal = sql<string | null>`greatest(
+	work.last_worked_at,
+	(select max(i.introduced_on::timestamp at time zone 'UTC')
+		from introduction i where i.vendor_id = p.id and i.made_by = 'vendor' and i.deal_id is not null)
+)`;
+
+// The grouped vendor_track_record view can read phases before narrowing to a party.
+export const nextVendorDealCounts = sql<{
+	deals_worked: number;
+	deals_closed: number;
+	deals_dead: number;
+}>`(
+	select count(*)::int as deals_worked,
+		(count(*) filter (where latest.phase = 'closed'))::int as deals_closed,
+		(count(*) filter (where latest.phase = 'dead'))::int as deals_dead
+	from (select distinct dp.deal_id from deal_party dp join role r on r.slug = dp.role
+		where dp.party_id = p.id and ${isVendorRole}) worked
+	left join lateral (
+		select c.phase from deal_phase_change c where c.deal_id = worked.deal_id
+		order by c.happened_at desc limit 1
+	) latest on true
+)`;
+
+export const nextTrackRecordFacts = sql<TrackRecordFacts>`json_build_object(
 		'coverage_verified_at', null,
-		'deals_referred', coalesce(vtr.deals_it_introduced, 0)::int,
-		'deals_worked', coalesce(vtr.deals_worked, 0)::int,
-		'won', coalesce(vtr.deals_closed, 0)::int,
-		'lost', coalesce(vtr.deals_dead, 0)::int,
+		'deals_referred', (select count(distinct i.deal_id)::int from introduction i
+			where i.confirmed and i.vendor_id = p.id and i.made_by = 'vendor'),
+		'deals_worked', counts.deals_worked,
+		'won', counts.deals_closed,
+		'lost', counts.deals_dead,
 		'first_worked_at', work.first_worked_at,
-		'last_contacted_at', lc.happened_at,
-		'last_contact_note', lc.note,
+		'last_contacted_at', contact.last_contacted_at,
+		'last_contact_note', contact.note,
 		'override', null,
-		'recent_entries', (select coalesce(json_agg(t order by t."when" desc, t.id desc), '[]')
-			from (select a.id, a.kind, a.happened_at as "when",
-					coalesce(nullif(a.summary, ''), e.subject, initcap(a.kind)) as summary, null as detail
-				from activity a left join email e on e.activity_id = a.id
-				where ${nextVendorActivity}
-				order by a.happened_at desc, a.id desc limit 20) t),
+		'recent_entries', coalesce(contact.entries, '[]'),
 		'introductions', (select coalesce(jsonb_agg(to_jsonb(x) - 'created_at' order by x.created_at desc, x.id desc), '[]')
 			from (select i.id, 'introduced'::text as kind,
 					case when i.made_by = 'vendor' then vp.name else ip.name end as from_name,
@@ -149,18 +217,7 @@ export const nextTrackRecordFacts = sql<{
 				join party tp on tp.id = l.other_party_id
 				where l.kind = 'can_introduce' and p.id in (l.party_id, l.other_party_id)
 					and (l.ended_on is null or l.ended_on >= (now() at time zone 'America/Chicago')::date)) x)
-	) as facts
-from (select min(dp.created_at) as first_worked_at, max(dp.created_at) as last_worked_at
-	from deal_party dp join role r on r.slug = dp.role
-	where dp.party_id = p.id and ${isVendorRole}
-		and exists (select from change c where c.table_name = 'deal_party' and c.action = 'insert'
-			and c.record = jsonb_build_object('deal_id', dp.deal_id, 'party_id', dp.party_id, 'role', dp.role)
-			and c.changed_by_job is distinct from 'old_system' and (c.new_value->>'created_at')::timestamptz = dp.created_at)
-) work
-left join lateral (select a.happened_at, coalesce(nullif(a.summary, ''), e.subject) as note
-	from activity a left join email e on e.activity_id = a.id
-	where ${nextVendorActivity} and a.kind in ('email', 'call', 'meeting')
-	order by a.happened_at desc, a.id desc limit 1) lc on true)`;
+	)`;
 
 const DAY_MS = 86_400_000;
 const YEAR_MS = 365.25 * DAY_MS;

@@ -439,11 +439,11 @@ if (import.meta.main && command === "--version") {
 				? /"Doc-Claim-Id"="readiness"/
 				: loopback
 					? /"Doc-Claim-Id"="[a-f0-9-]{36}"/
-					: /"Doc-Claim-Id"="8b97c249-aee2-46a1-9cfb-3c5b9f9d84b6"/,
+					: /"Doc-Claim-Id"="(?:8b97c249-aee2-46a1-9cfb-3c5b9f9d84b6|876f42ed-1b39-4d13-a5c8-af599539907a)"/,
 		);
 		assert.match(
 			mcp ?? "",
-			/enabled_tools=\["find","read","mail_priorities","read_mail","read_playbook","read_guidance","propose_save","validate_answer"\]/,
+			/enabled_tools=\["find","read","mail_priorities","read_document_text","read_attachment","read_mail","read_playbook","read_guidance","propose_save","validate_answer"\]/,
 		);
 		if (!loopback)
 			assert.equal(process.env.DOC_LINK_CREDENTIAL, "x".repeat(43));
@@ -491,6 +491,17 @@ if (import.meta.main && command === "--version") {
 		message(JSON.stringify({ ignored: "intermediate" }));
 		const endpoint = mcp?.match(/url="([^"]+)"/)?.[1];
 		const claim = mcp?.match(/"Doc-Claim-Id"="([^"]+)"/)?.[1];
+		if (input.job) {
+			assert.equal(input.lead.name, "Example Lead");
+			message(
+				JSON.stringify({
+					kind: "ready",
+					text: "The exact lead is ready for review.",
+				}),
+			);
+			emit({ type: "turn.completed" });
+			process.exit(0);
+		}
 		const answer =
 			traced && endpoint && claim
 				? await answerWorkflow(traced, endpoint, claim)
@@ -499,8 +510,15 @@ if (import.meta.main && command === "--version") {
 					: input.turn
 						? {
 								kind: "answer",
-								text: "The requested record is open.",
-								sources: ["deal:example"],
+								text:
+									input.turn.question === "Use chosen model"
+										? "The other record is pending."
+										: "The requested record is open.",
+								sources: [
+									input.turn.question === "Use chosen model"
+										? "deal:alternate"
+										: "deal:example",
+								],
 								proposal: null,
 							}
 						: input.destinations

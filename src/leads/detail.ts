@@ -2,12 +2,14 @@ import { type RawBuilder, sql, type Transaction } from "kysely";
 import { isCalendarDate } from "../calendar-date.ts";
 import { readFiledSendOutcomes } from "../home-email-thread.ts";
 import type { DB as NextDB } from "../next-database.d.ts";
+import { ACTING_USER } from "../next-save.ts";
 import {
 	nameOldRecords,
 	readOldRecordNames,
 	recordLinks,
 } from "../old-record-names.ts";
-import { inJsonbOrder, type Reader } from "../reader.ts";
+import { asText, inJsonbOrder, type Reader } from "../reader.ts";
+import { searchableLead } from "../search/records.ts";
 import { UUID } from "../uuid.ts";
 import { readLeadBoard, readNextLeadBoard } from "./board.ts";
 
@@ -191,16 +193,20 @@ const legacyDetail = (leadId: string) => ({
 	stages: sql`select * from v_lead_workspace_stage_history where lead_id = ${leadId}::uuid`,
 });
 
-const nextDetail = (leadId: string) => ({
+const nextDetail = (leadId: string, exact: boolean) => ({
 	sourceEmail: sql`select activity_id from lead_email_attention where party_id = l.id`,
 	lead: sql`select r.party_id as id,
 		(select concat(number, ' x' || extension) from party_phone
 			where party_id = r.party_id and is_primary) as phone,
 		(select address from party_email where party_id = r.party_id and is_primary) as email,
 		null::text as notes
-	from party_role r where r.role = 'lead' and r.party_id = coalesce(
+	from party_role r where r.role = 'lead' and r.party_id = ${
+		exact
+			? sql`${leadId}::uuid`
+			: sql`coalesce(
 		(select party_id from outside_id where source = 'old_system_lead' and value = ${leadId}),
-		${leadId}::uuid)`,
+		${leadId}::uuid)`
+	}`,
 	correspondence: sql`select a.id, a.kind, a.happened_at as occurred_at, a.reached as connected,
 		coalesce(es.text, a.summary, e.subject) as summary, e.body as detail, a.changed_by_job as source
 	from opened_lead l join activity_about link on link.party_id = l.id
@@ -269,22 +275,74 @@ export async function readLeadDetail(
 	};
 }
 
+const filedLeadDocuments = (db: Transaction<NextDB>, lead: string) =>
+	db
+		.selectFrom("lead_document as filed")
+		.innerJoin("document as doc", "doc.id", "filed.document_id")
+		.where("filed.lead_id", "=", lead);
+
+export async function readNextLeadDocumentText(
+	db: Transaction<NextDB>,
+	{
+		lead,
+		document,
+		extraction,
+	}: { lead: string; document: string; extraction?: { id: string | null } },
+) {
+	const extractionId = extraction?.id ?? null;
+	const file = await filedLeadDocuments(db, lead)
+		.innerJoin("party_role as r", "r.party_id", "filed.lead_id")
+		.where(searchableLead)
+		.where("doc.id", "=", document)
+		.leftJoinLateral(
+			(eb) => {
+				const produced = eb
+					.selectFrom("document_extraction as text")
+					.select(["text.id", "text.pages"])
+					.whereRef("text.document_id", "=", "doc.id")
+					.where("text.deal_id", "is", null)
+					.where("text.status", "=", "produced")
+					.orderBy("text.extracted_at", "desc")
+					.orderBy("text.id", "desc")
+					.limit(1);
+				return (
+					extractionId === null
+						? produced
+						: produced.where("text.id", "=", extractionId)
+				).as("selected");
+			},
+			(join) => join.onTrue(),
+		)
+		.select((eb) => [
+			"doc.id as document_id",
+			eb.ref("doc.sha256").$notNull().as("content_hash"),
+			"selected.id as extraction_id",
+			"selected.pages",
+		])
+		.executeTakeFirst();
+	if (!file || (extractionId !== null && file.extraction_id === null))
+		return null;
+	const pages = file.pages ?? [];
+	return extraction ? { ...file, pages } : { pages };
+}
+
 export async function readNextLeadDetail(
 	db: Transaction<NextDB>,
 	leadId: string,
 	cursors: HistoryCursors,
+	{ exact = false } = {},
 ) {
 	const [opened] = (
 		await detailFields(
 			db,
-			nextDetail(leadId.toLowerCase()),
+			nextDetail(leadId.toLowerCase(), exact),
 			cursors,
 			"occurred_at",
 		)
 	).rows;
-	const board = await readNextLeadBoard(db);
+	const board = await readNextLeadBoard(db, { partyId: opened?.id ?? null });
 	if ("error" in board) return board;
-	const lead = board.leads.find((l) => l.party_id === opened?.id);
+	const [lead] = board.leads;
 	if (!opened || !lead) return { ...board, detail: null };
 	const note_entries = await db
 		.selectFrom("activity_about as link")
@@ -323,6 +381,43 @@ export async function readNextLeadDetail(
 		const send_outcome = sendOutcomes.get(entry.id);
 		return send_outcome ? { ...entry, send_outcome } : entry;
 	};
+	const documents = await filedLeadDocuments(db, opened.id)
+		.innerJoin("party_role as r", "r.party_id", "filed.lead_id")
+		.where(searchableLead)
+		.leftJoin("app_user as by", "by.id", "doc.changed_by_user_id")
+		.select((eb) => [
+			"doc.id",
+			"doc.name",
+			"filed.kind",
+			"doc.note",
+			"filed.version",
+			"doc.content_type",
+			eb.ref("doc.bytes").$castTo<number>().as("bytes"),
+			eb.fn.coalesce("by.slug", "doc.changed_by_job").as("actor"),
+			asText(eb.ref("doc.created_at")).as("prepared_at"),
+		])
+		.orderBy("doc.created_at", "desc")
+		.orderBy("doc.id")
+		.execute();
+	const {
+		rows: [storage],
+	} = await sql<{ installed: boolean }>`
+		select to_regclass('next.doc_child_job') is not null as installed
+	`.execute(db);
+	const doc_results = storage?.installed
+		? await db
+				.selectFrom("doc_child_job")
+				.select(["id as job_id", "result_text as text", "result_href as href"])
+				.where("lead_id", "=", opened.id)
+				.where("owner_user_id", "=", ACTING_USER)
+				.where("state", "=", "ready")
+				.where(sql<boolean>`exists (
+			select from party_role r where r.party_id = ${opened.id} and ${searchableLead}
+		)`)
+				.orderBy("queue_position", "desc")
+				.orderBy("id")
+				.execute()
+		: [];
 	const detail = openLead(
 		{ ...lead, id: leadId },
 		{
@@ -336,6 +431,8 @@ export async function readNextLeadDetail(
 		...board,
 		detail: {
 			...detail,
+			documents,
+			doc_results,
 			note_entries,
 			record_links: recordLinks(names),
 			plans: (detail.notes ?? "")

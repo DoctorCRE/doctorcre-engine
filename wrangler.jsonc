@@ -27,6 +27,11 @@
 			"binding": "CARR_WATCH_SETTINGS",
 			"service": "carr-mcp",
 			"entrypoint": "DealWatchSettings"
+		},
+		{
+			"binding": "DOC_SKILL_PUSH",
+			"service": "carr-mcp",
+			"entrypoint": "DocSkillPush"
 		}
 	],
 	"hyperdrive": [
@@ -76,6 +81,11 @@
 					"binding": "CARR_WATCH_SETTINGS",
 					"service": "carr-mcp-staging",
 					"entrypoint": "DealWatchSettings"
+				},
+				{
+					"binding": "DOC_SKILL_PUSH",
+					"service": "carr-mcp-staging",
+					"entrypoint": "DocSkillPush"
 				}
 			],
 			"hyperdrive": [

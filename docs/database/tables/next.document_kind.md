@@ -2,14 +2,14 @@
 
 ## Columns
 
-| Name                | Type                     | Default | Nullable | Children                          | Parents                           | Comment |
-| ------------------- | ------------------------ | ------- | -------- | --------------------------------- | --------------------------------- | ------- |
-| changed_at          | timestamp with time zone |         | false    |                                   |                                   |         |
-| changed_by_job      | text                     |         | true     |                                   | [next.job](next.job.md)           |         |
-| changed_by_user_id  | uuid                     |         | true     |                                   | [next.app_user](next.app_user.md) |         |
-| changed_for_user_id | uuid                     |         | true     |                                   | [next.app_user](next.app_user.md) |         |
-| label               | text                     |         | false    |                                   |                                   |         |
-| slug                | text                     |         | false    | [next.document](next.document.md) |                                   |         |
+| Name                | Type                     | Default | Nullable | Children                                                                      | Parents                           | Comment |
+| ------------------- | ------------------------ | ------- | -------- | ----------------------------------------------------------------------------- | --------------------------------- | ------- |
+| changed_at          | timestamp with time zone |         | false    |                                                                               |                                   |         |
+| changed_by_job      | text                     |         | true     |                                                                               | [next.job](next.job.md)           |         |
+| changed_by_user_id  | uuid                     |         | true     |                                                                               | [next.app_user](next.app_user.md) |         |
+| changed_for_user_id | uuid                     |         | true     |                                                                               | [next.app_user](next.app_user.md) |         |
+| label               | text                     |         | false    |                                                                               |                                   |         |
+| slug                | text                     |         | false    | [next.document](next.document.md) [next.lead_document](next.lead_document.md) |                                   |         |
 
 ## Viewpoints
 
