@@ -7,8 +7,25 @@ import { copyTest, readSchema } from "../test-copy.ts";
 const { db, setup, cleanup } = copyTest();
 before(async () => {
 	await setup();
-	// These historical publications predate partner asks and managed reply delivery.
+	// Rewind the current database to the schema the historical publications describe.
 	await db.query(`
+		do $$
+		declare
+			step_view text := regexp_replace(pg_get_viewdef('next_partner.next_step'),
+				',[[:space:]]+(s[.])?repeat_cadence,[[:space:]]+(s[.])?repeat_predecessor_id', '');
+			deal_date_view text := pg_get_viewdef('next_partner.deal_next_date');
+		begin
+			drop view next_partner.deal_next_date, next_partner.next_step;
+			execute 'create view next_partner.next_step as ' || step_view;
+			execute 'create view next_partner.deal_next_date as ' || deal_date_view;
+		end $$;
+		grant select on next_partner.next_step, next_partner.deal_next_date to engine_reader;
+		drop trigger set_next_step_repeat_anchor on next.next_step;
+		create or replace trigger next_step_default_owner before insert on next.next_step
+			for each row when (new.owner_party_id is null) execute function next.next_step_default_owner();
+		alter table next.next_step drop column repeat_cadence, drop column repeat_anchor_on, drop column repeat_predecessor_id;
+		drop function next.set_next_step_repeat_anchor(), next.complete_next_step(uuid, timestamptz, text),
+			next.next_step_repeat_due(date, date, text);
 		drop table next.partner_ask;
 		drop index next.next_step_id_party_id;
 		drop trigger email_reply_review_lock on next.email;

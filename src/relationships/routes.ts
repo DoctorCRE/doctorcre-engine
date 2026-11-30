@@ -1,4 +1,5 @@
 import { Hono } from "hono";
+import { sql } from "kysely";
 import { BusinessRefusal, PARTNERS, refusalOf } from "../clients/read.ts";
 import { checkInWording } from "../home-steps.ts";
 import { nextPartnerRead } from "../next-connection.ts";
@@ -85,7 +86,18 @@ relationships.get("/relationships", async (c) => {
 										"owner.id",
 										"s.owner_party_id",
 									)
-									.select(["s.id", "s.party_id", "s.what", "s.status"])
+									.select([
+										"s.id",
+										"s.party_id",
+										"s.what",
+										"s.status",
+										"s.due_on",
+										"s.repeat_cadence",
+										sql<number>`coalesce((select max(c.id) from change c where c.table_name = 'next_step'
+											and c.record = jsonb_build_object('id', s.id)), 0)::float8`.as(
+											"change_id",
+										),
+									])
 									.where("s.id", "=", step)
 									.where("owner.slug", "=", partner)
 									.where("s.party_id", "is not", null)

@@ -123,7 +123,9 @@ export function nextDealDetailQuery(db: Transaction<DB>, deal: string) {
 					.orderBy("p.address")
 					.orderBy("p.id"),
 			).as("properties"),
-			jsonArrayFrom(stepsOf(db, eb.ref("d.id"))).as("next_actions"),
+			jsonArrayFrom(stepsOf(db, eb.ref("d.id")).select("s.repeat_cadence")).as(
+				"next_actions",
+			),
 			phaseSpansOf(eb.ref("d.id")).as("phase_spans"),
 			typicalLengthsOf(eb.ref("d.kind")).as("typical_lengths"),
 			ownDatesOf(eb.ref("d.id")).as("own_dates"),

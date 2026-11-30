@@ -128,14 +128,26 @@ flowchart LR
   center --- n2
   n3["Home and calendar (area)"]
   center --- n3
-  n4["Offers (area)"]
-  center --- n4
-  n5["People (area)"]
+  center --- center
+  n5["Offers (area)"]
   center --- n5
-  n6["Property (area)"]
+  n6["People (area)"]
   center --- n6
-  n7["Users and jobs (area)"]
+  n7["Property (area)"]
   center --- n7
+```
+
+```mermaid
+---
+config:
+  layout: elk
+  flowchart:
+    htmlLabels: false
+---
+flowchart LR
+  center["Next step"]
+  n0["Users and jobs (area)"]
+  center --- n0
 ```
 
 ## Foreign keys
@@ -172,6 +184,7 @@ flowchart LR
 | [next_step](next.next_step.md) (`changed_for_user_id`)                              | [app_user](next.app_user.md) (`id`)                                  |
 | [next_step](next.next_step.md) (`deal_id`)                                          | [deal](next.deal.md) (`id`)                                          |
 | [next_step](next.next_step.md) (`changed_by_job`)                                   | [job](next.job.md) (`slug`)                                          |
+| [next_step](next.next_step.md) (`repeat_predecessor_id`)                            | [next_step](next.next_step.md) (`id`)                                |
 | [next_step](next.next_step.md) (`call_contact_party_id`)                            | [party](next.party.md) (`id`)                                        |
 | [next_step](next.next_step.md) (`owner_party_id`)                                   | [party](next.party.md) (`id`)                                        |
 | [next_step](next.next_step.md) (`party_id`)                                         | [party](next.party.md) (`id`)                                        |

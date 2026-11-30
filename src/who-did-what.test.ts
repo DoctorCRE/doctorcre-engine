@@ -291,3 +291,97 @@ test("Who did what follows recorded time across pages when engine IDs disagree",
 	);
 	assert.equal(second.next, null);
 });
+
+test("Your partner filters recorded identities before paging tied native and imported rows", async (t) => {
+	const feed = doorTest();
+	await feed.setup();
+	t.after(async () => {
+		await feed.db.query("rollback");
+		await feed.cleanup();
+	});
+	const tied = "2001-01-01T15:00:00.123456Z";
+	await feed.db.query(`begin;
+		select set_config('engine.job', 'old_system', true);
+		insert into party (id, kind, name) values
+			('${alex}', 'person', 'Same Example Name'), ('${blair}', 'person', 'Same Example Name');
+		insert into app_user (id, slug) values ('${alex}', '${joe.user}'), ('${blair}', '${dell.user}');
+		insert into deal (id, name, owner_user_id) values ('${deal}', 'Example Dental', '${alex}');
+		select set_config('engine.job', '', true), set_config('engine.user_id', '${blair}', true);
+		insert into next_step (what, deal_id, resolution, done_at)
+		select 'Counterpart step ' || n, '${deal}', 'done', '${tied}' from generate_series(1, 52) n;
+		select set_config('engine.user_id', '${alex}', true);
+		insert into next_step (what, deal_id, resolution, done_at)
+		select 'Viewer step ' || n, '${deal}', 'done', now() from generate_series(1, 52) n;
+		select set_config('engine.job', 'agent', true), set_config('engine.user_id', '${blair}', true);
+		insert into next_step (what, deal_id, resolution, done_at)
+		select 'Sponsored job step ' || n, '${deal}', 'done', now() from generate_series(1, 52) n;
+		set constraints all immediate;
+		alter table change disable trigger stamp_change;
+		update change set changed_at = '${tied}' where new_value ->> 'what' like 'Counterpart step %';
+		alter table change enable trigger stamp_change;
+		alter table imported_change disable trigger stamp_imported_change;
+		with events as materialized (
+			select gen_random_uuid() as id, cause, changed_at, actor
+			from (values ('human_stated', '${tied}'::timestamptz, '${blair}'::uuid),
+				('automation_job', now(), '${blair}'),
+				('human_stated', now() - interval '1 hour', '${alex}')) source(cause, changed_at, actor)
+			cross join generate_series(1, 52)
+		)
+		insert into imported_change (id, table_name, record, old_value_absent, new_value_absent, field, source_event, changed_by_user_id, changed_at)
+		select id, 'deal', '{"id":"${deal}"}', false, false, 'owner_user_id',
+			jsonb_build_object('id', id, 'verb', 'update-deal', 'cause', cause, 'actor_id', 'example'),
+			actor, changed_at
+		from events;
+		alter table imported_change enable trigger stamp_imported_change;
+		commit;`);
+	const native = await feed.db.query(`select 'change:' || id as key from change
+		where changed_at = '${tied}' order by id desc`);
+	const imported =
+		await feed.db.query(`select 'imported:' || id as key from imported_change
+		where changed_at = '${tied}' order by id desc`);
+	const expected = [...native.rows, ...imported.rows].map((r) => String(r.key));
+	assert.equal(expected.length, 104);
+	const read: typeof request = (caller, path, init, bindings) =>
+		feed.request(
+			caller,
+			`${path}${path.includes("?") ? "&" : "?"}scope=partner`,
+			init,
+			bindings,
+		);
+	const seen: string[] = [];
+	let before: string | undefined;
+	for (const count of [50, 50, 4]) {
+		const result = await page(joe, before, read);
+		assert.equal(result.changes.length, count);
+		assert.ok(
+			result.changes.every(
+				(r) => r.who === "Same Example Name" && r.job === null,
+			),
+		);
+		seen.push(...result.changes.map((r) => String(r.id)));
+		before = result.next ?? undefined;
+	}
+	assert.equal(before, undefined);
+	assert.deepEqual(seen, expected);
+	const other = await page(dell, undefined, read);
+	assert.equal(other.changes.length, 50);
+	assert.ok(
+		other.changes.every((r) =>
+			String(r.what).startsWith("added a next step: Viewer step "),
+		),
+	);
+	assert.ok(other.next);
+	const unscoped = await feed.request(
+		joe,
+		`updates/changes?before=${other.next}`,
+		{ method: "GET" },
+	);
+	assert.equal(unscoped.status, 400);
+	const all = await page(joe, undefined, feed.request);
+	assert.ok(all.changes.some((r) => r.job === "agent"));
+	assert.ok(all.next);
+	const scoped = await read(joe, `updates/changes?before=${all.next}`, {
+		method: "GET",
+	});
+	assert.equal(scoped.status, 400);
+});

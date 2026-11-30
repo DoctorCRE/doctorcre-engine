@@ -1,5 +1,10 @@
 import { type Context, Hono } from "hono";
-import { type ExpressionBuilder, sql, type Transaction } from "kysely";
+import {
+	type Expression,
+	type ExpressionBuilder,
+	sql,
+	type Transaction,
+} from "kysely";
 import pg from "pg";
 import { Refusal } from "./answer.ts";
 import { isCalendarDate } from "./calendar-date.ts";
@@ -41,7 +46,6 @@ const STEP_SUBJECT = {
 	party_id: optional(isUuid),
 	old_role: optional(fitting(OLD_ROLE)),
 };
-const SUBJECT_COMPLETE = { idempotency_key: isUuid, ...STEP_SUBJECT };
 type CurrentSubject = { kind: "deal" | "party"; id: string };
 
 function currentSubject(
@@ -66,7 +70,20 @@ const isBullets: Check<Bullet[]> = (value): value is Bullet[] =>
 	value.every((bullet) => isText(bullet) || fitting(FACT)(bullet));
 
 // The database checks the rest: an item only on a deal, a reason only for a cancel.
+const REPEAT_CADENCES = [
+	"every_week",
+	"every_2_weeks",
+	"every_month",
+	"every_quarter",
+	"every_year",
+] as const;
+const isRepeatCadence: Check<(typeof REPEAT_CADENCES)[number]> = (
+	value,
+): value is (typeof REPEAT_CADENCES)[number] =>
+	REPEAT_CADENCES.some((cadence) => cadence === value);
+
 const STEP_FIELDS = {
+	repeat_cadence: clearable(isRepeatCadence),
 	what: optional(isText),
 	owner_party_id: clearable(isUuid),
 	due_on: clearable(isCalendarDate),
@@ -74,6 +91,11 @@ const STEP_FIELDS = {
 };
 
 const SEEN_CURRENT_STEP = { next_step_id: isUuid, change_id: isChangeId };
+const SUBJECT_COMPLETE = {
+	idempotency_key: isUuid,
+	...STEP_SUBJECT,
+	seen_current_step: optional(fitting(SEEN_CURRENT_STEP)),
+};
 
 const NEW_STEP = {
 	idempotency_key: isUuid,
@@ -103,6 +125,7 @@ const STEP_CHANGED = [
 	"due_on",
 	"hold_until",
 	"item_bullets",
+	"repeat_cadence",
 ] as const;
 
 const isResolution: Check<"done" | "cancelled"> = (
@@ -268,7 +291,7 @@ export async function createStep(
 	request: Omit<Fitted<typeof NEW_STEP>, "idempotency_key">,
 ) {
 	const { deal_id, property_id, what, item, call, replaces } = request;
-	const { due_on, hold_until, seen_current_step } = request;
+	const { due_on, hold_until, seen_current_step, repeat_cadence } = request;
 	if (seen_current_step !== undefined) {
 		if (
 			(!deal_id && !request.party_id) ||
@@ -299,11 +322,11 @@ export async function createStep(
 	}
 	const insert = sql<{ id: string }>`
 		insert into next_step (created_at, deal_id, party_id, property_id, what, owner_party_id, due_on, hold_until,
-			item_title, item_bullets, source_ref, call_activity_id, call_evidence_quote)
+			item_title, item_bullets, source_ref, call_activity_id, call_evidence_quote, repeat_cadence)
 		values (now(), ${deal_id ?? null}::uuid, ${party_id ?? null}::uuid, ${property_id ?? null}::uuid, ${what},
 			${owner_party_id}::uuid, ${due_on ?? null}::date, ${hold_until ?? null}::date,
 			${item?.title ?? null}, ${JSON.stringify(item?.bullets ?? [])}::jsonb, ${item?.source_ref ?? null},
-			${call?.activity_id ?? null}::uuid, ${call?.evidence_quote ?? null})
+			${call?.activity_id ?? null}::uuid, ${call?.evidence_quote ?? null}, ${repeat_cadence ?? null})
 		returning id`;
 	const { rows } = await saveOpenStep(
 		tx,
@@ -373,7 +396,15 @@ async function stepAssignmentNotice(
 async function lockStep(tx: Transaction<DB>, id: string) {
 	const step = await tx
 		.selectFrom("next_step")
-		.select(["status", "deal_id", "party_id", "owner_party_id", "item_title"])
+		.select([
+			"status",
+			"deal_id",
+			"party_id",
+			"owner_party_id",
+			"item_title",
+			"repeat_cadence",
+			"repeat_predecessor_id",
+		])
 		.where("id", "=", id)
 		.forUpdate()
 		.executeTakeFirst();
@@ -520,13 +551,55 @@ async function takeStep(
 	};
 }
 
+async function lockStepForLifecycle(tx: Transaction<DB>, id: string) {
+	const target = await tx
+		.selectFrom("next_step")
+		.select(["deal_id", "party_id"])
+		.where("id", "=", id)
+		.executeTakeFirst();
+	if (!target) throw new SaveRefusal(new Refusal(404, "not_found"));
+	const subject = currentSubject(
+		target.deal_id ?? undefined,
+		target.party_id ?? undefined,
+	);
+	if (subject) await lockSubject(tx, subject);
+	return lockStep(tx, id);
+}
+
+const activeSuccessor = (id: Expression<string>) =>
+	sql<boolean>`successor.repeat_predecessor_id = ${id} and successor.resolution is distinct from 'expired'`;
+
+export async function repeatSuccessor(tx: Transaction<DB>, stepId: string) {
+	const successor = await tx
+		.selectFrom("next_step as successor")
+		.select([
+			"successor.id as next_step_id",
+			"successor.due_on",
+			"successor.id as activity_id",
+		])
+		.where(activeSuccessor(sql.val(stepId)))
+		.executeTakeFirst();
+	return successor ? { successor } : {};
+}
+
+async function completeStep(
+	tx: Transaction<DB>,
+	id: string,
+	doneAt: Expression<string>,
+	reason: string | null = null,
+) {
+	await sql`select complete_next_step(${id}::uuid, ${doneAt}::timestamptz, ${reason}::text)`.execute(
+		tx,
+	);
+}
+
 async function endStep(
 	tx: Transaction<DB>,
 	request: StepRequest<typeof STEP_END>,
 	stamp: Stamp,
 ): Promise<JsonObject> {
 	const { next_step_id, resolution, done_at, reason, base_version } = request;
-	const { status, item_title } = await lockStep(tx, next_step_id);
+	const { status, item_title } = await lockStepForLifecycle(tx, next_step_id);
 	await checkStepVersion(
 		tx,
 		next_step_id,
@@ -535,19 +608,32 @@ async function endStep(
 	);
 	if (status !== "open")
 		throw new SaveRefusal(new Refusal(409, "step_ended", { status }));
-	const now = sql<string>`now()`;
-	await tx
-		.updateTable("next_step")
-		.set({
-			resolution,
-			resolution_reason: reason ?? null,
-			done_at: done_at ?? (resolution === "done" ? now : null),
-			resolved_at: resolution === "cancelled" ? now : null,
-		})
-		.where("id", "=", next_step_id)
-		.execute();
+	if (resolution === "done") {
+		await completeStep(
+			tx,
+			next_step_id,
+			done_at ? sql.val(done_at) : sql`now()`,
+			reason,
+		);
+	} else {
+		await tx
+			.updateTable("next_step")
+			.set({
+				resolution,
+				resolution_reason: reason ?? null,
+				done_at: done_at ?? null,
+				resolved_at: sql<string>`now()`,
+			})
+			.where("id", "=", next_step_id)
+			.execute();
+	}
 	const change_id = await latestChange(tx, "next_step", next_step_id);
-	return { next_step_id, status: resolution, change_id };
+	return {
+		next_step_id,
+		status: resolution,
+		change_id,
+		...(resolution === "done" && (await repeatSuccessor(tx, next_step_id))),
+	};
 }
 
 async function completeCurrentStep(
@@ -565,17 +651,66 @@ async function completeCurrentStep(
 		);
 	await lockSubject(tx, subject);
 	const step = await tx
-		.updateTable("next_step")
-		.set({ resolution: "done", done_at: sql<string>`clock_timestamp()` })
+		.selectFrom("next_step")
+		.select(["id", "repeat_cadence"])
 		.where(`${subject.kind}_id`, "=", subject.id)
 		.where("owner_party_id", "=", ACTING_USER)
 		.where("status", "=", "open")
 		.where("item_title", "is", null)
-		.returning(["id as next_step_id", "status"])
+		.forUpdate()
 		.executeTakeFirst();
+	const seen = request.seen_current_step;
+	if (seen || step?.repeat_cadence) {
+		const current = step
+			? {
+					next_step_id: step.id,
+					change_id: (await latestChange(tx, "next_step", step.id)) ?? 0,
+				}
+			: null;
+		if (
+			!current ||
+			seen?.next_step_id.toLowerCase() !== current.next_step_id ||
+			seen.change_id !== current.change_id
+		)
+			throw new SaveRefusal(
+				new Refusal(409, "version_conflict", {
+					current_step: current,
+					current_version: current?.change_id ?? null,
+				}),
+			);
+	}
 	if (!step) throw new SaveRefusal(new Refusal(409, "no_open_step"));
-	return { ...step, ...(copiedParty && { party_id: copiedParty }) };
+	await completeStep(tx, step.id, sql`clock_timestamp()`);
+	return {
+		next_step_id: step.id,
+		status: "done",
+		...(copiedParty && { party_id: copiedParty }),
+		...(step.repeat_cadence && {
+			change_id: await latestChange(tx, "next_step", step.id),
+			...(await repeatSuccessor(tx, step.id)),
+		}),
+	};
 }
+
+const untouchedRepeatSuccessor = (parentId: Expression<string>) =>
+	sql<string | null>`(
+		select successor.id from next_step successor where ${activeSuccessor(parentId)} and successor.status = 'open'
+			and not exists (
+				select from change c where c.table_name = 'next_step'
+					and c.record = jsonb_build_object('id', successor.id) and c.action <> 'insert'
+			)
+			and not exists (
+				select from change c where c.table_name = 'home_mark' and c.record =
+					jsonb_build_object('user_id', successor.owner_party_id, 'item_id', successor.id, 'item_kind', 'next_step')
+			)
+			and not exists (select from proposal p where p.next_step_id = successor.id or p.merged_step_id = successor.id)
+	)`;
+
+export const repeatUndoEligible = sql<boolean>`
+	case when s.repeat_cadence is not null
+		then ${untouchedRepeatSuccessor(sql.ref("s.id"))} is not null
+		else not exists (select from next_step successor where ${activeSuccessor(sql.ref("s.id"))})
+	end`;
 
 export function automaticResolutions(tx: Transaction<DB>) {
 	const owner = sql<string>`current_setting('engine.user_id')::uuid`;
@@ -613,44 +748,113 @@ export function automaticResolutions(tx: Transaction<DB>) {
 		);
 }
 
+async function lockRepeatSuccessor(tx: Transaction<DB>, next_step_id: string) {
+	return tx
+		.selectFrom("next_step as successor")
+		.select(["id", "status"])
+		.where(activeSuccessor(sql.val(next_step_id)))
+		.forUpdate()
+		.executeTakeFirst();
+}
+
 async function reopenStep(
 	tx: Transaction<DB>,
 	request: StepRequest<typeof STEP_REOPEN>,
 	stamp: Stamp,
 ): Promise<JsonObject> {
 	const { next_step_id } = request;
-	const step = await lockStep(tx, next_step_id);
+	const step = await lockStepForLifecycle(tx, next_step_id);
+	const successor =
+		step.status === "done"
+			? await lockRepeatSuccessor(tx, next_step_id)
+			: undefined;
+	const repeat = step.repeat_cadence !== null || successor !== undefined;
 	await checkStepVersion(
 		tx,
 		next_step_id,
 		request.base_version,
-		stamp.job !== undefined,
+		stamp.job !== undefined && !repeat,
 	);
 	if (step.status === "open")
 		throw new SaveRefusal(new Refusal(409, "step_open"));
-	return reopenLockedStep(tx, next_step_id, step);
+	if (step.status === "expired" && step.repeat_predecessor_id)
+		throw new SaveRefusal(
+			new Refusal(409, "step_ended", { status: step.status }),
+		);
+	if (step.status === "done") {
+		const {
+			rows: [completion],
+		} = await sql<{ proposal: boolean; direct: boolean }>`
+			select exists (
+				select from proposal p where p.next_step_id = s.id and p.kind = 'next_step_done'
+					and p.status = 'accepted' and p.decided_at = s.done_at
+			) as proposal, exists (
+				select from change c where c.id = ${request.base_version ?? null}::bigint
+					and c.changed_by_user_id is not null and c.old_value @> '{"resolution":null}'
+					and c.new_value @> '{"resolution":"done"}'
+			) as direct from next_step s where s.id = ${next_step_id}
+		`.execute(tx);
+		if (
+			completion?.proposal ||
+			(repeat && (!stamp.user || !completion?.direct))
+		)
+			throw new SaveRefusal(
+				new Refusal(409, "step_ended", { status: step.status }),
+			);
+	}
+	return reopenLockedStep(tx, next_step_id, step, successor);
 }
 
 async function undoAutomaticResolution(
 	tx: Transaction<DB>,
 	{ next_step_id, change_id }: StepRequest<typeof STEP_UNDO>,
 ): Promise<JsonObject> {
-	const step = await lockStep(tx, next_step_id);
+	const step = await lockStepForLifecycle(tx, next_step_id);
 	const completion = await automaticResolutions(tx)
 		.select("h.id")
 		.where("s.id", "=", next_step_id)
 		.where("h.id", "=", String(change_id))
+		.where(
+			sql<boolean>`(s.repeat_cadence is null or h.changed_at >= now() - interval '7 days')`,
+		)
 		.executeTakeFirst();
 	if (!completion)
 		throw new SaveRefusal(new Refusal(409, "automatic_resolution_changed"));
-	return reopenLockedStep(tx, next_step_id, step);
+	const successor = await lockRepeatSuccessor(tx, next_step_id);
+	return reopenLockedStep(tx, next_step_id, step, successor);
 }
 
 async function reopenLockedStep(
 	tx: Transaction<DB>,
 	next_step_id: string,
 	step: Awaited<ReturnType<typeof lockStep>>,
+	successor: Awaited<ReturnType<typeof lockRepeatSuccessor>>,
 ): Promise<JsonObject> {
+	if (step.status === "done" && (step.repeat_cadence || successor)) {
+		const {
+			rows: [state],
+		} = await sql<{ untouched: string | null }>`
+			select ${untouchedRepeatSuccessor(sql.val(next_step_id))} as untouched
+		`.execute(tx);
+		if (!successor || state?.untouched !== successor.id)
+			throw new SaveRefusal(
+				new Refusal(409, "version_conflict", {
+					rule: "repeat_successor_changed",
+					current_step: successor
+						? {
+								next_step_id: successor.id,
+								change_id: await latestChange(tx, "next_step", successor.id),
+								status: successor.status,
+							}
+						: null,
+				}),
+			);
+		await tx
+			.updateTable("next_step")
+			.set({ resolution: "expired", resolved_at: sql<string>`now()` })
+			.where("id", "=", successor.id)
+			.execute();
+	}
 	await saveOpenStep(tx, step, () =>
 		tx
 			.updateTable("next_step")

@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { after, before, test } from "node:test";
 import { isArguments } from "./save-door.ts";
+import { readSchema } from "./test-copy.ts";
 import { type Caller, doorTest } from "./test-door.ts";
 
 const { db, setup, cleanup, request, save } = doorTest();
@@ -979,6 +980,7 @@ test("a request missing or misnaming its arguments, or naming no known step, is 
 				"due_on",
 				"hold_until",
 				"item_bullets",
+				"repeat_cadence",
 			],
 		],
 	);
@@ -1257,3 +1259,396 @@ test("partner asks notify once for explicit step assignments, never for automate
 		},
 	]);
 });
+
+for (const [repeat_cadence, due_on, completions] of [
+	["every_week", "2032-01-04", [["2032-01-20T12:00Z", "2032-01-25"]]],
+	["every_2_weeks", "2032-01-04", [["2032-01-20T12:00Z", "2032-02-01"]]],
+	[
+		"every_month",
+		"2031-01-31",
+		[
+			["2031-02-28T02:00Z", "2031-02-28"],
+			["2031-03-01T02:00Z", "2031-03-31"],
+		],
+	],
+	[
+		"every_quarter",
+		"2032-01-31",
+		[
+			["2032-01-31T12:00Z", "2032-04-30"],
+			["2032-04-30T12:00Z", "2032-07-31"],
+		],
+	],
+	[
+		"every_year",
+		"2032-02-29",
+		[
+			["2032-02-29T12:00Z", "2033-02-28"],
+			["2035-02-28T12:00Z", "2036-02-29"],
+		],
+	],
+] as const) {
+	test(`completion follows the original ${repeat_cadence} anchor`, async () => {
+		let step = await newStep({ due_on });
+		const [edited] = await act(step, "changes", {
+			seen_change_id: await seen(step),
+			repeat_cadence,
+		});
+		assert.equal(edited, 200);
+		for (const [done_at, nextDue] of completions) {
+			const [status, receipt] = await act(step, "end", {
+				resolution: "done",
+				done_at,
+			});
+			assert.equal(status, 200);
+			assert.ok(isArguments(receipt.successor));
+			const successor = receipt.successor;
+			assert.equal(successor.due_on, nextDue);
+			const { rows } = await db.query(
+				`select s.what, s.owner_party_id, s.repeat_cadence, s.status, a.summary
+				 from next_step s join activity_about ab on ab.deal_id = s.deal_id
+				 join activity a on a.id = ab.activity_id
+				 where s.id = $1 and a.id = $2`,
+				[successor.next_step_id, successor.activity_id],
+			);
+			assert.deepEqual(rows, [
+				{
+					what: "Call the example clinic",
+					owner_party_id: ALEX,
+					repeat_cadence,
+					status: "open",
+					summary: `Next repeating step due ${nextDue}: Call the example clinic`,
+				},
+			]);
+			assert.equal((await stepNow(step)).status, "done");
+			step = String(successor.next_step_id);
+		}
+	});
+}
+
+test("subject completion requires the observed repeat occurrence, races safely and replays", async () => {
+	const next_step_id = await newStep({
+		due_on: "2032-02-29",
+		repeat_cadence: "every_year",
+	});
+	const {
+		rows: [step],
+	} = await db.query("select deal_id from next_step where id = $1", [
+		next_step_id,
+	]);
+	const agent = { job: "agent", for_user: "alex" };
+	const change_id = await seen(next_step_id);
+	const args = { deal_id: step.deal_id, idempotency_key: randomUUID() };
+	const [refused, conflict] = await save(agent, "next-steps/complete", args);
+	assert.deepEqual(
+		[refused, conflict.error, conflict.current_step],
+		[409, "version_conflict", { next_step_id, change_id }],
+	);
+	assert.equal((await stepNow(next_step_id)).status, "open");
+	const observed = { ...args, seen_current_step: { next_step_id, change_id } };
+	const [stale, staleReply] = await save(agent, "next-steps/complete", {
+		...observed,
+		idempotency_key: randomUUID(),
+		seen_current_step: { next_step_id, change_id: change_id - 1 },
+	});
+	assert.deepEqual(
+		[stale, staleReply.error, staleReply.current_step],
+		[409, "version_conflict", { next_step_id, change_id }],
+	);
+	const contender = { ...observed, idempotency_key: randomUUID() };
+	const results = await Promise.all(
+		[observed, contender].map((body) =>
+			save(agent, "next-steps/complete", body),
+		),
+	);
+	const winner = results.findIndex(([status]) => status === 200);
+	assert.notEqual(winner, -1);
+	const receipt = results[winner]?.[1];
+	assert.ok(isArguments(receipt?.successor));
+	const loser = results[1 - winner];
+	assert.equal(loser?.[0], 409);
+	assert.partialDeepStrictEqual(loser?.[1].current_step, {
+		next_step_id: receipt.successor.next_step_id,
+	});
+	assert.deepEqual(
+		await save(
+			agent,
+			"next-steps/complete",
+			winner === 0 ? observed : contender,
+		),
+		[200, { ...receipt, replayed: true }],
+	);
+	assert.deepEqual(
+		(
+			await db.query(
+				"select (select count(*)::int from next_step where deal_id = $1) as steps, (select count(*)::int from activity_about where deal_id = $1) as activities",
+				[step.deal_id],
+			)
+		).rows,
+		[{ steps: 2, activities: 1 }],
+	);
+});
+
+test("a repeating step requires a due date and cannot be a checklist item", async () => {
+	for (const fields of [{}, { item: ITEM, due_on: "2032-01-01" }]) {
+		const [status] = await create(
+			{ user: "alex" },
+			{
+				deal_id: DEAL,
+				what: "Call the clinic",
+				repeat_cadence: "every_week",
+				...fields,
+			},
+		);
+		assert.equal(status, 422);
+	}
+	const step = await newStep({
+		due_on: "2032-01-01",
+		repeat_cadence: "every_week",
+	});
+	assert.equal(
+		(
+			await act(step, "changes", {
+				seen_change_id: await seen(step),
+				due_on: null,
+			})
+		)[0],
+		422,
+	);
+	assert.equal(
+		(
+			await act(step, "changes", {
+				seen_change_id: await seen(step),
+				due_on: null,
+				repeat_cadence: null,
+			})
+		)[0],
+		200,
+	);
+});
+
+test("cancellation creates no occurrence and direct Undo can retire only an untouched successor", async () => {
+	const step = await newStep({
+		due_on: "2032-04-08",
+		repeat_cadence: "every_week",
+	});
+	const [cancelled, cancel] = await act(step, "end", {
+		resolution: "cancelled",
+		reason: "No longer needed",
+	});
+	assert.equal(cancelled, 200);
+	assert.equal(cancel.successor, undefined);
+	assert.equal((await act(step, "reopen", {}))[0], 200);
+	const [, receipt] = await act(step, "end", { resolution: "done" });
+	assert.ok(isArguments(receipt.successor));
+	const successor = String(receipt.successor.next_step_id);
+	assert.equal((await act(step, "reopen", {}))[0], 200);
+	assert.equal((await stepNow(successor)).status, "expired");
+	assert.equal((await act(successor, "reopen", {}))[0], 409);
+	const [, second] = await act(step, "end", { resolution: "done" });
+	assert.ok(isArguments(second.successor));
+	const edited = String(second.successor.next_step_id);
+	assert.equal(
+		(
+			await act(edited, "changes", {
+				seen_change_id: await seen(edited),
+				what: "Revised step",
+			})
+		)[0],
+		200,
+	);
+	assert.equal((await act(step, "reopen", {}))[0], 409);
+	assert.equal((await stepNow(step)).status, "done");
+});
+
+test("a failed successor insert rolls back completion and its Activity line", async () => {
+	const step = await newStep({
+		due_on: "2032-01-01",
+		repeat_cadence: "every_week",
+	});
+	const {
+		rows: [original],
+	} = await db.query("select deal_id from next_step where id = $1", [step]);
+	await db.query(`alter table next_step add constraint fixture_refuses_successor
+		check (repeat_predecessor_id is distinct from '${step}')`);
+	try {
+		assert.equal((await act(step, "end", { resolution: "done" }))[0], 422);
+		assert.equal((await stepNow(step)).status, "open");
+		assert.equal(
+			(
+				await db.query("select from activity_about where deal_id = $1", [
+					original.deal_id,
+				])
+			).rowCount,
+			0,
+		);
+	} finally {
+		await db.query(
+			"alter table next_step drop constraint fixture_refuses_successor",
+		);
+	}
+});
+
+test("the PG18 repeat migration reapplies twice on populated schema without changing its catalog or rows", async () => {
+	const migration = await readSchema("add-next-step-repeat.sql");
+	const catalog = async () =>
+		(
+			await db.query(`
+		select column_name, data_type, is_nullable, column_default
+			from information_schema.columns where table_schema in ('next', 'next_partner') and table_name = 'next_step'
+			order by table_schema, ordinal_position
+	`)
+		).rows;
+	const rules = async () =>
+		(
+			await db.query(`
+		select conname, pg_get_constraintdef(oid) as definition from pg_constraint
+			where conrelid = 'next.next_step'::regclass order by conname
+	`)
+		).rows;
+	const snapshot = async () => ({
+		columns: await catalog(),
+		constraints: await rules(),
+		nextStep: (await db.query("select * from next_step where id = $1", [step]))
+			.rows,
+		sequence: (await db.query("select max(id) as id from change")).rows,
+		grants: (
+			await db.query(`select grantee, column_name, privilege_type from information_schema.column_privileges
+			where table_schema in ('next', 'next_partner') and table_name = 'next_step'
+			order by table_schema, grantee, column_name, privilege_type`)
+		).rows,
+	});
+	const step = await newStep({
+		due_on: "2032-01-01",
+		repeat_cadence: "every_week",
+	});
+	const before = await snapshot();
+	for (let i = 0; i < 2; i++) {
+		await db.query(migration).catch(async (error: unknown) => {
+			await db.query("rollback");
+			throw error;
+		});
+		assert.deepEqual(await snapshot(), before);
+	}
+});
+
+test("Home and the deal reload the saved repeat and its exact Activity line", async () => {
+	const original = await newStep({
+		due_on: "2092-01-31",
+		repeat_cadence: "every_month",
+	});
+	const [, receipt] = await act(original, "end", { resolution: "done" });
+	assert.ok(isArguments(receipt.successor));
+	const { next_step_id: id, due_on, activity_id } = receipt.successor;
+	assert.equal(due_on, "2092-02-29");
+	const {
+		rows: [step],
+	} = await db.query("select deal_id from next_step where id = $1", [original]);
+	const caller = { user: "alex" };
+	const readHome = async () => {
+		const res = await request(
+			caller,
+			"home/inbox",
+			{ method: "GET" },
+			{ HOME_INBOX_READ_SCHEMA: "next" },
+		);
+		assert.equal(res.status, 200);
+		const body: unknown = await res.json();
+		assert.ok(isArguments(body) && Array.isArray(body.items));
+		return body.items.filter(isArguments);
+	};
+	const home = await readHome();
+	assert.partialDeepStrictEqual(
+		home.find((r) => r.action_id === id),
+		{
+			repeat_cadence: "every_month",
+			due_on,
+		},
+	);
+	assert.equal(
+		home.find((r) => r.action_id === original)?.undo_completion,
+		true,
+	);
+
+	const res = await request(
+		caller,
+		`deals/${step.deal_id}`,
+		{ method: "GET" },
+		{ DEALS_READ_SCHEMA: "next" },
+	);
+	assert.equal(res.status, 200);
+	const deal: unknown = await res.json();
+	assert.ok(
+		isArguments(deal) &&
+			Array.isArray(deal.next_actions) &&
+			Array.isArray(deal.thread),
+	);
+	assert.partialDeepStrictEqual(
+		deal.next_actions.filter(isArguments).find((s) => s.id === id),
+		{
+			repeat_cadence: "every_month",
+			due_on,
+			status: "open",
+		},
+	);
+	assert.equal(
+		deal.thread.filter(isArguments).filter((a) => a.id === activity_id).length,
+		1,
+	);
+	assert.equal(
+		(
+			await act(String(id), "end", {
+				resolution: "done",
+				done_at: "2092-02-29T12:00Z",
+			})
+		)[0],
+		200,
+	);
+	assert.equal(
+		(await readHome()).find((r) => r.action_id === original)?.undo_completion,
+		false,
+	);
+	assert.equal(
+		(await act(original, "reopen", { base_version: receipt.change_id }))[0],
+		409,
+	);
+});
+
+for (const { kind, id, party_id } of OLD_ROLES) {
+	test(`the ${kind} role editor can save and reload repeat by exact step ID`, async () => {
+		const joe = { user: "joe" };
+		const [made, step] = await create(joe, {
+			old_role: { kind, id },
+			what: "Review the example plan",
+			due_on: "2092-01-31",
+			repeat_cadence: "every_month",
+		});
+		assert.equal(made, 201);
+		assert.equal(step.party_id, party_id);
+		const [status, edit] = await save(
+			joe,
+			`next-steps/${step.next_step_id}/changes`,
+			{
+				idempotency_key: randomUUID(),
+				seen_change_id: step.change_id,
+				repeat_cadence: "every_2_weeks",
+			},
+		);
+		assert.equal(status, 200);
+		const response = await request(
+			joe,
+			`relationships?contract=relationship-network.v1&step=${step.next_step_id}`,
+			{ method: "GET" },
+			{ RELATIONSHIPS_READ_SCHEMA: "next" },
+		);
+		assert.equal(response.status, 200);
+		const body: unknown = await response.json();
+		assert.ok(isArguments(body));
+		assert.partialDeepStrictEqual(body.focused_step, {
+			id: step.next_step_id,
+			change_id: edit.change_id,
+			repeat_cadence: "every_2_weeks",
+			due_on: "2092-01-31",
+		});
+	});
+}

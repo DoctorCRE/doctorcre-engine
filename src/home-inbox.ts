@@ -38,7 +38,7 @@ import {
 	stepTargetFields,
 } from "./home-steps.ts";
 import type { DB } from "./next-database.d.ts";
-import { ordinarySharedStep } from "./next-steps.ts";
+import { ordinarySharedStep, repeatUndoEligible } from "./next-steps.ts";
 import { type OldRecordNames, readOldRecordNames } from "./old-record-names.ts";
 import type { DatabaseEnv } from "./reader.ts";
 import { isUuid } from "./request-shape.ts";
@@ -57,6 +57,7 @@ interface Step extends HomeStep, HomeStepTarget {
 	snoozed_until: string | null;
 	waiting_reason: string | null;
 	step_version: string;
+	repeat_cadence: string | null;
 	undo_completion: boolean;
 	mark_version: string | null;
 	call_follow_up: boolean;
@@ -84,7 +85,7 @@ function stepRows(
 		)
 		select s.id, s.what, s.item_title, s.source_ref, s.status, s.deal_id, s.party_id, s.property_id,
 			${stepTargetFields(db, today)},
-			s.due_on, s.created_at, setter.name as set_by,
+			s.due_on, s.repeat_cadence, s.created_at, setter.name as set_by,
 			coalesce(s.done_at, s.changed_at) as activity_at, s.done_at as completed_at,
 			case when s.hold_until > ${today}
 				then s.hold_until::timestamp at time zone 'America/Chicago' end as hold_until,
@@ -94,6 +95,7 @@ function stepRows(
 			coalesce(s.status = 'done' and step_change.changed_by_user_id = s.owner_party_id
 				and step_change.old_value @> '{"resolution":null}'
 				and step_change.new_value @> '{"resolution":"done"}'
+				and ${repeatUndoEligible}
 				and not exists (
 					select from proposal p where p.next_step_id = s.id and p.kind = 'next_step_done'
 						and p.status = 'accepted' and p.decided_at = s.done_at
@@ -169,6 +171,7 @@ function copyKeys(step: Step, reviewed: boolean) {
 		step.source_ref,
 		step.what,
 		step.due_on,
+		step.repeat_cadence,
 		step.snoozed_until,
 		step.hold_until,
 		step.waiting_reason,
@@ -259,6 +262,7 @@ function stepCard(copies: Copies, names: OldRecordNames, tile: HomeTile) {
 		completed_at,
 		hold_until,
 		due_on: step.due_on,
+		...(step.repeat_cadence && { repeat_cadence: step.repeat_cadence }),
 		snoozed_until,
 		disposition,
 		section,

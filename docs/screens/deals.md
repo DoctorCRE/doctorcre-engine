@@ -204,6 +204,7 @@ Overview answers four questions on one screen: which dates matter, where the dea
 - [ ] Under an email suggestion the email shows cleaned up: who sent it and when in words, then its paragraphs, with no headers, signatures or quoted history. Each pending decision shows once; a filing suggested on every message of a conversation shows once, with its newest message. An email already filed to the deal has no "File email to this deal" action.
 - [ ] Other things waiting on a partner's answer sit in the same list with **Review**. Lease terms read from a document offer Approve, Correct and Reject, each with a reason, as on Home's lease fact card. A call to log saves its text on the call when accepted; when the assignee already has a conflicting open ordinary step, it explains why Accept is unavailable and still offers Dismiss. [Deal call outcomes](../new-database.md#deal-call-outcomes).
 - [ ] **Add step**, a quiet control in the corner, saves the partner's own step and date, replacing their own open step. A step saved without an owner belongs to the partner who saved it.
+- [ ] **Add step** and **Edit** offer Every week, Every 2 weeks, Every month, Every quarter and Every year on ordinary dated steps. A repeating step shows its cadence. Done adds the next occurrence with the same wording, owner and deal. Activity shows its exact due date once.
 - [ ] Closing or losing a deal leaves its steps unchanged. Steps still open show under "Open before this deal ended". Ended deals never count a step as late anywhere on Deals.
 
 #### The rest of Overview

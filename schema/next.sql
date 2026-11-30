@@ -2066,7 +2066,7 @@ begin
 		new.keeps_deal_date := new.activity_kind in ('call', 'meeting') and new.next_step_id = (
 			select id from next_step where deal_id = new.deal_id and status = 'open' and item_title is null
 			order by created_at desc, id desc limit 1);
-		update next_step set resolution = 'done', done_at = new.decided_at where id = new.next_step_id;
+		perform complete_next_step(new.next_step_id, new.decided_at, null);
 		return new;
 	end if;
 	if new.kind = 'email_lead' then
@@ -7232,3 +7232,113 @@ grant insert (id, author_id, recipient_id, target_kind, deal_id, party_id, note_
 	on partner_ask to engine;
 grant update (first_read_at, resolved_at, reply_id, result_step_id, result_step_change_id)
 	on partner_ask to engine;
+
+alter table next_step
+	add column if not exists repeat_cadence text,
+	add column if not exists repeat_anchor_on date,
+	add column if not exists repeat_predecessor_id uuid;
+
+do $$ begin
+	if not exists (
+		select from pg_constraint where conrelid = 'next_step'::regclass and conname = 'next_step_repeat_shape'
+	) then
+		alter table next_step add constraint next_step_repeat_shape check (
+			(repeat_cadence is null and repeat_anchor_on is null)
+			or (repeat_cadence is not null and repeat_cadence in ('every_week', 'every_2_weeks', 'every_month', 'every_quarter', 'every_year')
+				and due_on is not null and isfinite(due_on) and repeat_anchor_on is not null and isfinite(repeat_anchor_on)
+				and item_title is null and call_activity_id is null));
+	end if;
+	if not exists (
+		select from pg_constraint where conrelid = 'next_step'::regclass and conname = 'next_step_repeat_predecessor'
+	) then
+		alter table next_step add constraint next_step_repeat_predecessor
+			foreign key (repeat_predecessor_id) references next_step;
+	end if;
+end $$;
+
+-- Undo expires a successor and frees its slot while keeping its link in history.
+create unique index if not exists next_step_repeat_one_successor on next_step (repeat_predecessor_id)
+	where repeat_predecessor_id is not null and resolution is distinct from 'expired';
+
+create or replace function set_next_step_repeat_anchor() returns trigger
+language plpgsql as $$
+begin
+	if new.repeat_cadence is null then
+		new.repeat_anchor_on := null;
+	elsif tg_op = 'INSERT' then
+		new.repeat_anchor_on := coalesce(new.repeat_anchor_on, new.due_on);
+	elsif new.due_on is distinct from old.due_on or new.repeat_cadence is distinct from old.repeat_cadence then
+		new.repeat_anchor_on := new.due_on;
+	end if;
+	return new;
+end $$;
+
+create or replace trigger set_next_step_repeat_anchor before insert or update of due_on, repeat_cadence on next_step
+	for each row execute function set_next_step_repeat_anchor();
+
+create or replace trigger next_step_default_owner before insert on next_step
+	for each row when (new.owner_party_id is null and new.repeat_predecessor_id is null) execute function next_step_default_owner();
+
+create or replace function next_step_repeat_due(anchor_on date, after_on date, cadence text) returns date
+language plpgsql immutable strict as $$
+declare
+	days int := case cadence when 'every_week' then 7 when 'every_2_weeks' then 14 end;
+	months int := case cadence when 'every_month' then 1 when 'every_quarter' then 3 when 'every_year' then 12 end;
+	elapsed_months int;
+	candidate date;
+begin
+	if anchor_on > after_on then return anchor_on; end if;
+	if days is not null then
+		return anchor_on + days * ((after_on - anchor_on) / days + 1);
+	end if;
+	elapsed_months := ((extract(year from after_on) - extract(year from anchor_on)) * 12
+		+ extract(month from after_on) - extract(month from anchor_on))::int / months * months;
+	candidate := (anchor_on + make_interval(months => elapsed_months))::date;
+	if candidate > after_on then return candidate; end if;
+	return (anchor_on + make_interval(months => elapsed_months + months))::date;
+end $$;
+
+create or replace function complete_next_step(step_id uuid, completed_at timestamptz, reason text) returns void
+language plpgsql as $$
+declare
+	completed next_step%rowtype;
+	successor_id uuid;
+	next_due date;
+begin
+	update next_step set resolution = 'done', done_at = completed_at, resolution_reason = reason
+	where id = step_id and status = 'open'
+	returning * into completed;
+	if not found then
+		raise exception 'the occurrence has already ended'
+			using errcode = 'check_violation', constraint = 'next_step_completion_open';
+	end if;
+	if completed.repeat_cadence is null then return; end if;
+
+	next_due := next_step_repeat_due(completed.repeat_anchor_on,
+		greatest(completed.due_on, (completed_at at time zone 'America/Chicago')::date), completed.repeat_cadence);
+	insert into next_step (created_at, what, owner_party_id, due_on, deal_id, party_id, property_id,
+		repeat_cadence, repeat_anchor_on, repeat_predecessor_id)
+	values (clock_timestamp(), completed.what, completed.owner_party_id, next_due,
+		completed.deal_id, completed.party_id, completed.property_id,
+		completed.repeat_cadence, completed.repeat_anchor_on, completed.id)
+	returning id into successor_id;
+
+	insert into activity (id, kind, happened_at, summary)
+	values (successor_id, 'note', completed_at, 'Next repeating step due ' || to_char(next_due, 'YYYY-MM-DD') || ': ' || completed.what);
+	insert into activity_about (activity_id, deal_id, party_id, property_id)
+	values (successor_id, completed.deal_id, completed.party_id, completed.property_id);
+end $$;
+
+revoke execute on function set_next_step_repeat_anchor(), next_step_repeat_due(date, date, text),
+	complete_next_step(uuid, timestamptz, text) from public;
+grant execute on function next_step_repeat_due(date, date, text), complete_next_step(uuid, timestamptz, text) to engine;
+grant insert (repeat_cadence, repeat_anchor_on, repeat_predecessor_id) on next_step to engine;
+grant update (repeat_cadence) on next_step to engine;
+
+create or replace view next_partner.next_step as
+	select s.call_activity_id, s.call_contact_party_id, s.call_kind, s.changed_at, s.changed_by_job,
+		s.changed_by_user_id, s.changed_for_user_id, s.created_at, s.deal_id, s.done_at, s.due_on, s.hold_until,
+		s.home_call_follow_up_id, s.home_step_id, s.id, s.item_bullets, s.item_title, s.owner_party_id, s.party_id,
+		s.property_id, s.resolution, s.resolution_event_id, s.resolved_at, s.source_ref,
+		s.status, s.what, s.call_evidence_quote, s.resolution_reason, s.repeat_cadence, s.repeat_predecessor_id
+	from next_step s;
