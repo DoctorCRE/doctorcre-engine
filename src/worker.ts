@@ -175,7 +175,6 @@ const engine = new Hono<WorkerEnv>()
 	.route("/", updates)
 	.route("/", changes)
 	.route("/", preferences)
-	.route("/", vendorEmailThread)
 	.route("/", vendorMeetings)
 	.route("/", vendorSummary)
 	.route("/", vendorRelationships);
@@ -184,6 +183,7 @@ const partnerApi = new Hono<WorkerEnv>();
 partnerApi.use("/api/engine/*", userStamp);
 partnerApi.route("/api/engine", dealTours);
 partnerApi.route("/api/engine", dealSourceReads);
+partnerApi.route("/api/engine", vendorEmailThread);
 partnerApi.route("/api/engine", playbookSnapshots);
 partnerApi.route("/api/engine", engine);
 partnerApi.route("/api/engine", dealCallContext);
