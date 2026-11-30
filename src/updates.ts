@@ -285,6 +285,11 @@ export const updates = new Hono<DatabaseEnv>()
 				: readUpdates(db, userId, { ...query, tab: query.tab }),
 		);
 	})
+	.get("/updates/count", (c) =>
+		answerNextRead(c, "read-updates", (db, userId) =>
+			unreadCount(db, sql`${userId}::uuid`),
+		),
+	)
 	.get("/updates/filings", async (c) => {
 		const [day, ...extra] = c.req.queries("day") ?? [];
 		if (!isCalendarDate(day) || day < "0001-01-01" || extra.length)
