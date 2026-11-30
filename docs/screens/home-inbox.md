@@ -129,6 +129,16 @@ Use the existing step saves in door 18, suggestion decisions in door 21, reply d
 - [ ] A possible new deal row with no saved reason names the sender (the proposal's target, else the source email's sender) and shows the first line of its evidence, up to 160 characters. That line skips header lines (From, To, Cc, Sent, Date, Subject), greetings such as "Hi Maya,", "On ... wrote:" lines and leading `>` quote marks.
 - [ ] **Edit** opens the pending draft for manual changes. **Talk to Doc about this draft** opens a conversation with its exact draft and email. Doc proposes revised text. **Save revision** applies the confirmed text to that same pending draft at the version Doc reviewed. Return to the same review with the revised text. The partner still presses **Send reply** to send it. If the draft changed or is no longer pending, show that in the review and preserve any unsaved text. See [Doc](doc.md).
 
+## Covering the other partner's Home
+
+- [ ] Name whose Home is open and offer a return to your own. Cover lasts for this visit. The signed-in partner stays the actor.
+- [ ] Show open ordinary shared steps in the Home dashboard's usual date and record scope. Keep a shared hold visible. Exclude checklist items, call follow-up cards, proposals, notices, mailbox evidence, private reviews and personal Home marks. When ordinary steps share a row, name the record beside each exact step so the partner can choose which one to take.
+- [ ] **Take this** moves the selected step to the signed-in partner and keeps its source. Refresh both views after success. On a conflict, show the reason and refresh the covered work. Leave the existing work in place.
+
+Read `GET /api/engine/home/inbox?view=dashboard&contract=home-inbox.v6&cover=other`. The dashboard adds `cover: { user_id, name }` for the other partner and returns an empty Inbox. Use each entry in `covers` for its exact `action_id`, numeric `action_version` and `record_name`. A single step also has an entry. For an exact card, read `GET /api/engine/home/cards/next_action:{action_id}?cover=other`. It returns `404 not_found` for an unavailable step or a private review link. Omit `cover` to return to your own Home.
+
+Save `POST /api/engine/next-steps/{action_id}/take` with `{ idempotency_key, base_version }`, using the selected step's `action_version` as `base_version`. Success returns `{ next_step_id, owner_party_id, change_id }`. Resend the same request with its original key to get the receipt with `replayed: true`. A stale version returns `409 version_conflict` with `current_version`. A conflicting open step returns `409 open_step_exists` with its `next_step_id`. A nonordinary or unknown step returns `404 not_found`. Marks submitted with `cover=other` return `403 AUTHORIZATION_REFUSED`. A mark submitted directly for a card still owned by the other partner returns `404 home_item_not_found`.
+
 ## Wiring
 
 What draws each part today. App files are in `src/ui/home/` of `DoctorCRE/doctorcre-app`, except those shown with a `js/` prefix, which are in that repo's `js/`; a verb name is an old-system tool call the app worker sends on to the engine door beside it.

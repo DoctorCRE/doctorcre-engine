@@ -1,7 +1,7 @@
 import { Hono } from "hono";
 import { sql, type Transaction } from "kysely";
 import pg from "pg";
-import { Refusal } from "./answer.ts";
+import { Refusal, refuse } from "./answer.ts";
 import type { JsonObject } from "./database.d.ts";
 import { lockHomeReview } from "./home-inbox-review.ts";
 import {
@@ -357,6 +357,11 @@ async function saveMark(tx: Transaction<DB>, request: MarkRequest) {
 	};
 }
 
-export const homeMarks = new Hono<NextSaveEnv>().post("/home/marks", (c) =>
-	answerNextSave(c, "save-home-mark", parse, saveMark),
+export const homeMarks = new Hono<NextSaveEnv>().post(
+	"/home/marks",
+	async (c) => {
+		if (c.req.query("cover") !== undefined)
+			return refuse(c, new Refusal(403, "AUTHORIZATION_REFUSED"));
+		return answerNextSave(c, "save-home-mark", parse, saveMark);
+	},
 );

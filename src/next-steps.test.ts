@@ -27,6 +27,7 @@ const ITEM = {
 	source_ref: "example:call",
 };
 const REPLACEMENT_DEAL = id(13);
+const [coverJoe, coverDell] = [id(14), id(15)];
 // The dated facts the old system writes on a post-call item, which the copy keeps.
 const FACTS = [
 	{ date: null, kind: "call", text: "Example first fact" },
@@ -39,8 +40,10 @@ before(async () => {
 		insert into job values ('cadence', 'Example cadence'), ('call_capture', 'Example call capture');
 		insert into party (id, kind, name) values ('${ALEX}', 'person', 'Alex Example'),
 			('${BLAIR}', 'person', 'Blair Example'), ('${CLIENT}', 'company', 'Example Clinic'),
-			('${CADENCE_CLIENT}', 'company', 'Example Practice');
-		insert into app_user (id, slug) values ('${ALEX}', 'alex'), ('${BLAIR}', 'blair');
+			('${CADENCE_CLIENT}', 'company', 'Example Practice'),
+			('${coverJoe}', 'person', 'Example Joe'), ('${coverDell}', 'person', 'Example Dell');
+		insert into app_user (id, slug) values ('${ALEX}', 'alex'), ('${BLAIR}', 'blair'),
+			('${coverJoe}', 'joe'), ('${coverDell}', 'dell');
 		insert into deal (id, name, owner_user_id) values ('${DEAL}', 'Example Deal', '${ALEX}'),
 			('${REPLACEMENT_DEAL}', 'Example Replacement Deal', '${ALEX}');
 		insert into property (id, address) values ('${PROPERTY}', 'Example Property');
@@ -1012,4 +1015,132 @@ test("a request missing or misnaming its arguments, or naming no known step, is 
 			await refusal(path, { idempotency_key: key, resolution: "done" }),
 			[404, "not_found", undefined],
 		);
+});
+
+async function coverDeal() {
+	const deal = randomUUID();
+	await db.query(`begin; select set_config('engine.job', 'old_system', true);
+		insert into deal (id, name, owner_user_id)
+		values ('${deal}', 'Example Cover Deal ${deal}', '${coverDell}'); commit;`);
+	return deal;
+}
+
+test("cover take saves once with the signed-in partner stamp and refuses stale sessions", async () => {
+	const deal = await coverDeal();
+	const [, created] = await create(
+		{ user: "dell" },
+		{ deal_id: deal, what: "Check the handover" },
+	);
+	const id = created.next_step_id;
+	const path = `next-steps/${id}/take`;
+	const attempt = {
+		idempotency_key: randomUUID(),
+		base_version: await seen(id),
+	};
+	const otherSession = { ...attempt, idempotency_key: randomUUID() };
+	const actor = { user: "joe" };
+	const attempts = [attempt, otherSession];
+	const results = await Promise.all(
+		attempts.map(async (args) => {
+			const response = await request(actor, path, {
+				method: "POST",
+				headers: { Cookie: `__Host-dealroom_session=${args.idempotency_key}` },
+				body: JSON.stringify(args),
+			});
+			return [
+				response.status,
+				await response.json<Record<string, unknown>>(),
+			] as const;
+		}),
+	);
+	assert.deepEqual(results.map(([status]) => status).sort(), [200, 409]);
+	const winner = results.findIndex(([status]) => status === 200);
+	const answer = results[winner]?.[1];
+	assert.partialDeepStrictEqual(answer, {
+		next_step_id: id,
+		owner_party_id: coverJoe,
+		change_id: await seen(id),
+	});
+	assert.partialDeepStrictEqual(results[1 - winner]?.[1], {
+		error: "version_conflict",
+		current_version: answer?.change_id,
+	});
+	assert.deepEqual(await save(actor, path, attempts[winner] ?? attempt), [
+		200,
+		{ ...answer, replayed: true },
+	]);
+	assert.equal(
+		(
+			await save({ user: "dell" }, path, {
+				...attempt,
+				idempotency_key: randomUUID(),
+			})
+		)[0],
+		409,
+	);
+	assert.partialDeepStrictEqual(await stepNow(id), {
+		what: "Check the handover",
+		owner_party_id: coverJoe,
+		by_user: "joe",
+		by_job: null,
+		for_user: null,
+	});
+	const { rows } = await db.query(
+		`select changed_by_user_id, old_value->>'owner_party_id' as previous_owner,
+			new_value->>'owner_party_id' as new_owner from change
+		where table_name = 'next_step' and record = jsonb_build_object('id', $1::uuid)
+			and action = 'update'`,
+		[id],
+	);
+	assert.deepEqual(rows, [
+		{
+			changed_by_user_id: coverJoe,
+			previous_owner: coverDell,
+			new_owner: coverJoe,
+		},
+	]);
+});
+
+test("cover take keeps an existing ordinary step and refuses exact nonordinary items and jobs", async () => {
+	const deal = await coverDeal();
+	const joe = { user: "joe" };
+	const dell = { user: "dell" };
+	const [, current] = await create(joe, {
+		deal_id: deal,
+		what: "My open step",
+	});
+	const [, covered] = await create(dell, {
+		deal_id: deal,
+		what: "The covered step",
+	});
+	const [, checklist] = await create(dell, {
+		deal_id: deal,
+		what: "Checklist",
+		item: ITEM,
+	});
+	const take = async (id: unknown, caller: Caller = joe) =>
+		save(caller, `next-steps/${id}/take`, {
+			idempotency_key: randomUUID(),
+			base_version: await seen(id),
+		});
+	const [conflict, answer] = await take(covered.next_step_id);
+	assert.equal(conflict, 409);
+	assert.partialDeepStrictEqual(answer, {
+		error: "open_step_exists",
+		next_step_id: current.next_step_id,
+	});
+	const [ineligible, refused] = await take(checklist.next_step_id);
+	assert.deepEqual([ineligible, refused.error], [404, "not_found"]);
+	assert.equal(
+		(await take(covered.next_step_id, { job: "agent", for_user: "joe" }))[0],
+		403,
+	);
+	for (const [step, owner] of [
+		[current, coverJoe],
+		[covered, coverDell],
+		[checklist, coverDell],
+	] as const) {
+		assert.equal((await stepNow(step.next_step_id)).owner_party_id, owner);
+		assert.equal(await seen(step.next_step_id), step.change_id);
+	}
 });

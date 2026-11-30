@@ -117,8 +117,11 @@ const STEP_END = {
 };
 
 const STEP_UNDO = { idempotency_key: isUuid, change_id: isChangeId };
+const STEP_TAKE = { idempotency_key: isUuid, base_version: isChangeId };
 
 type StepRequest<S extends Shape> = Fitted<S> & { next_step_id: string };
+
+export const ordinarySharedStep = sql<boolean>`s.item_title is null and s.call_activity_id is null`;
 
 export async function resolveStepOwner(
 	tx: Transaction<DB>,
@@ -415,6 +418,52 @@ async function checkStepVersion(
 		);
 }
 
+async function takeStep(
+	tx: Transaction<DB>,
+	{ next_step_id, base_version }: StepRequest<typeof STEP_TAKE>,
+	stamp: Stamp,
+) {
+	const partners = stamp.user
+		? await tx
+				.selectFrom("app_user")
+				.select(["id", "slug"])
+				.where("is_account_partner", "=", true)
+				.execute()
+		: [];
+	const actor = partners.find((partner) => partner.slug === stamp.user);
+	if (!actor) throw new SaveRefusal(new Refusal(403, "AUTHORIZATION_REFUSED"));
+	const step = await tx
+		.selectFrom("next_step as s")
+		.select(["s.status", "s.deal_id", "s.party_id", "s.owner_party_id"])
+		.where("s.id", "=", next_step_id)
+		.where(ordinarySharedStep)
+		.forUpdate()
+		.executeTakeFirst();
+	if (!step || !partners.some((partner) => partner.id === step.owner_party_id))
+		throw new SaveRefusal(new Refusal(404, "not_found"));
+	// A second session sees the earlier take as a version conflict.
+	await checkStepVersion(tx, next_step_id, base_version, false);
+	if (step.status !== "open")
+		throw new SaveRefusal(
+			new Refusal(409, "step_ended", { status: step.status }),
+		);
+	const owner_party_id = actor.id;
+	if (step.owner_party_id === owner_party_id)
+		throw new SaveRefusal(new Refusal(404, "not_found"));
+	await saveOpenStep(tx, { ...step, owner_party_id }, () =>
+		tx
+			.updateTable("next_step")
+			.set({ owner_party_id })
+			.where("id", "=", next_step_id)
+			.execute(),
+	);
+	return {
+		next_step_id,
+		owner_party_id,
+		change_id: await latestChange(tx, "next_step", next_step_id),
+	};
+}
+
 async function endStep(
 	tx: Transaction<DB>,
 	request: StepRequest<typeof STEP_END>,
@@ -641,6 +690,14 @@ export const nextSteps = new Hono<NextSaveEnv>()
 					STEP_CHANGED,
 				),
 			changeStep,
+		),
+	)
+	.post(
+		"/next-steps/:step/take",
+		stepSave(
+			"next-step-take",
+			(body) => fit(body, STEP_TAKE, ["idempotency_key", "base_version"]),
+			takeStep,
 		),
 	)
 	.post(

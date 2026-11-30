@@ -485,3 +485,25 @@ test("the failed-reply drop migration gives an existing schema the same rule and
 		1,
 	);
 });
+
+test("cover refuses marks even if the step now belongs to the signed-in partner", async () => {
+	const card = await fixture("next_action");
+	const args = {
+		idempotency_key: randomUUID(),
+		item_id: card.item_id,
+		base_version: card.base_version,
+		action: "snooze",
+		until,
+	};
+	const [foreign, answer] = await save(blair, path, args);
+	assert.deepEqual([foreign, answer.error], [404, "home_item_not_found"]);
+	const [covered, refused] = await save(alex, `${path}?cover=other`, args);
+	assert.deepEqual([covered, refused.error], [403, "AUTHORIZATION_REFUSED"]);
+	assert.deepEqual(await card.rows(), []);
+	const { rows } = await db.query(
+		"select 1 from save_receipt where idempotency_key = $1",
+		[args.idempotency_key],
+	);
+	assert.deepEqual(rows, []);
+	assert.equal((await save(alex, path, args))[0], 200);
+});

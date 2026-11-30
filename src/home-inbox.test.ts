@@ -1,11 +1,13 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { after, before, test } from "node:test";
+import { Hono } from "hono";
+import { docRoutes } from "./doc.ts";
 import { isArguments } from "./save-door.ts";
 import { readSchema } from "./test-copy.ts";
 import { doorTest } from "./test-door.ts";
 
-const { db, setup, cleanup, request, save } = doorTest();
+const { db, setup, cleanup, request, save, writerUrl } = doorTest();
 const owner = randomUUID();
 const other = randomUUID();
 const client = randomUUID();
@@ -1081,4 +1083,215 @@ test("a partner can undo their own current completion after reloading Home", asy
 		source_state: "needs_attention",
 		undo_completion: false,
 	});
+});
+
+test("covered Home names the other partner and exposes only exact ordinary shared steps", async () => {
+	const [joe, dell] = [randomUUID(), randomUUID()];
+	const [firstDeal, secondDeal, thirdDeal] = [
+		randomUUID(),
+		randomUUID(),
+		randomUUID(),
+	];
+	const [meeting, call, email] = [randomUUID(), randomUUID(), randomUUID()];
+	const [ordinary, followUp, emailStep] = [
+		randomUUID(),
+		randomUUID(),
+		randomUUID(),
+	];
+	const secondOrdinary = randomUUID();
+	const [draft, conversation, jobNotice] = [
+		randomUUID(),
+		randomUUID(),
+		randomUUID(),
+	];
+	const note = "Private mailbox evidence";
+	await db.query(`begin;
+		select set_config('engine.job', 'old_system', true);
+		insert into party (id, kind, name) values
+			('${joe}', 'person', 'Example Joe'), ('${dell}', 'person', 'Example Dell');
+		insert into app_user (id, slug) values ('${joe}', 'joe'), ('${dell}', 'dell');
+		insert into deal (id, name, owner_user_id) values
+			('${firstDeal}', 'Example First Deal', '${dell}'),
+			('${secondDeal}', 'Example Second Deal', '${dell}'),
+			('${thirdDeal}', 'Example Third Deal', '${dell}');
+		insert into activity (id, kind, happened_at) values
+			('${meeting}', 'meeting', '2026-01-02T12:00Z'),
+			('${call}', 'call', '2026-01-02T12:00Z'),
+			('${email}', 'email', '2026-01-02T12:00Z');
+		insert into email (activity_id, message_id, sender, subject, body)
+			values ('${email}', '<${email}@example.test>', 'sender@example.test', '${note}', '${note}');
+		insert into email_mailbox (activity_id, user_id) values ('${email}', '${dell}');
+		insert into activity_about (activity_id, party_id) values ('${email}', '${dell}');
+		insert into reply_draft (id, email_activity_id, owner_user_id, proposed_by_job, subject, body, evidence)
+			values ('${draft}', '${email}', '${dell}', 'old_system', '${note}', '${note}', '${note}');
+		insert into doc_conversation (id, owner_user_id) values ('${conversation}', '${dell}');
+		insert into doc_turn (conversation_id, owner_user_id, position, idempotency_key, request_hash, question, state)
+			values ('${conversation}', '${dell}', 1, '${randomUUID()}', 'example', 'Private Doc question', 'queued');
+		insert into activity_about (activity_id, deal_id) values
+			('${meeting}', '${firstDeal}'), ('${meeting}', '${secondDeal}'),
+			('${meeting}', '${deal}'), ('${call}', '${secondDeal}');
+		insert into home_update (id, user_id, deal_id, what)
+			values ('${jobNotice}', '${dell}', '${firstDeal}', 'Private Home notice');
+		insert into proposal (id, kind, activity_id, activity_kind, evidence, proposed_by_job, deal_id, what, owner_party_id)
+			values ('${ordinary}', 'next_step', '${meeting}', 'meeting', 'Discussed access.', 'old_system',
+					'${firstDeal}', 'Send the floor plan', '${dell}'),
+				('${followUp}', 'next_step', '${meeting}', 'meeting', 'Discussed access.', 'old_system',
+					'${secondDeal}', 'Send the floor plan', '${dell}'),
+				('${secondOrdinary}', 'next_step', '${meeting}', 'meeting', 'Discussed access.', 'old_system',
+					'${deal}', 'Send the floor plan', '${dell}'),
+				('${emailStep}', 'next_step', '${email}', 'email', '${note}', 'old_system',
+					'${thirdDeal}', 'Check the suite', '${dell}');
+		select set_config('engine.job', '', true), set_config('engine.user_id', '${dell}', true);
+		update proposal set status = 'accepted' where id in ('${ordinary}', '${followUp}', '${secondOrdinary}', '${emailStep}');
+		update next_step set call_activity_id = '${call}', call_evidence_quote = 'Check access' where id = '${followUp}';
+		commit;`);
+	const dashboard = `${path}?view=dashboard&contract=home-inbox.v6`;
+	const caller = { user: "joe" };
+	const otherCaller = { user: "dell" };
+	const get = (route: string, session = caller) =>
+		request(session, route, { method: "GET" }, reader);
+	const readDashboard = async (route: string, session = caller) => {
+		const response = await get(route, session);
+		assert.equal(response.status, 200, await response.clone().text());
+		return response.json<{
+			cover?: { user_id: string; name: string };
+			reminders: {
+				count: number;
+				items: {
+					action_id: string;
+					covers: {
+						action_id: string;
+						action_version: number;
+						record_name: string;
+					}[];
+				}[];
+			};
+			inbox: { count: number; items: { item_id: string }[] };
+			waiting: { count: number; items: { action_id: string }[] };
+		}>();
+	};
+	const own = await readDashboard(dashboard, otherCaller);
+	const mixed = own.reminders.items.find((card) =>
+		card.covers.some((copy) => copy.action_id === ordinary),
+	);
+	assert.deepEqual(
+		mixed?.covers.map((copy) => copy.action_id).sort(),
+		[ordinary, followUp, secondOrdinary].sort(),
+	);
+	assert.ok(
+		own.inbox.items.some((item) => item.item_id === `reply_draft:${draft}`),
+	);
+	await db.query(`begin; select set_config('engine.user_id', '${dell}', true);
+		insert into home_mark (user_id, next_step_id, disposition, snoozed_until)
+		values ('${dell}', '${ordinary}', 'snoozed', '2999-01-01T00:00Z'); commit;`);
+	const ownMarked = await readDashboard(dashboard, otherCaller);
+	assert.ok(
+		ownMarked.waiting.items.some((item) => item.action_id === ordinary),
+	);
+	const covered = await readDashboard(`${dashboard}&cover=other`);
+	assert.deepEqual(covered.cover, { user_id: dell, name: "Example Dell" });
+	assert.deepEqual(covered.inbox, { count: 0, items: [] });
+	assert.deepEqual(covered.waiting, { count: 0, items: [] });
+	assert.deepEqual(
+		covered.reminders.items
+			.flatMap((item) => item.covers.map((copy) => copy.action_id))
+			.sort(),
+		[ordinary, secondOrdinary, emailStep].sort(),
+	);
+	const visible = covered.reminders.items.find((item) =>
+		item.covers.some((copy) => copy.action_id === ordinary),
+	);
+	assert.deepEqual(
+		visible?.covers.map((copy) => copy.action_id).sort(),
+		[ordinary, secondOrdinary].sort(),
+	);
+	const exact = visible?.covers.find((copy) => copy.action_id === ordinary);
+	assert.ok(exact && exact.action_version > 0);
+	assert.partialDeepStrictEqual(exact, {
+		action_id: ordinary,
+		record_name: "Example First Deal",
+	});
+	for (const privateValue of [
+		note,
+		email,
+		draft,
+		jobNotice,
+		"2999-01-01",
+		followUp,
+	]) {
+		assert.ok(!JSON.stringify(covered).includes(privateValue), privateValue);
+	}
+
+	const exactPath = `home/cards/next_action:${ordinary}?cover=other`;
+	const exactResult = await get(exactPath);
+	assert.equal(exactResult.status, 200);
+	assert.partialDeepStrictEqual(await exactResult.json(), {
+		action_id: ordinary,
+		covers: [exact],
+	});
+	for (const route of [
+		`home/cards/capture_post_call_action:${followUp}?cover=other`,
+		`home/cards/reply_draft:${draft}?cover=other`,
+		`home/cards/reply_draft:${draft}`,
+		`deals/${firstDeal}/emails/${email}`,
+	]) {
+		const refused = await get(route);
+		assert.equal(refused.status, 404, route);
+		assert.doesNotMatch(await refused.text(), /Private mailbox evidence/);
+	}
+	const foreignDraft = await get(`reply-drafts/${draft}`);
+	assert.equal(foreignDraft.status, 403);
+	assert.doesNotMatch(await foreignDraft.text(), /Private mailbox evidence/);
+	assert.equal((await get(`reply-drafts/${draft}`, otherCaller)).status, 200);
+	const doc = docRoutes();
+	const docRead = (slug: string) => {
+		const signedIn = new Hono<
+			typeof doc extends Hono<infer Env> ? Env : never
+		>();
+		signedIn.use("*", async (c, next) => {
+			c.set("partner", { slug, display: "Example Partner" });
+			await next();
+		});
+		signedIn.route("/", doc);
+		return signedIn.request(`/conversations/${conversation}`, undefined, {
+			DATABASE_WRITER: { connectionString: writerUrl },
+		});
+	};
+	const foreignDoc = await docRead(caller.user);
+	assert.equal(foreignDoc.status, 404);
+	assert.doesNotMatch(await foreignDoc.text(), /Private Doc question/);
+	const ownDoc = await docRead(otherCaller.user);
+	assert.equal(ownDoc.status, 200);
+	assert.match(await ownDoc.text(), /Private Doc question/);
+
+	const [refused, refusal] = await save(caller, `next-steps/${followUp}/take`, {
+		idempotency_key: randomUUID(),
+		base_version: mixed?.covers.find((copy) => copy.action_id === followUp)
+			?.action_version,
+	});
+	assert.deepEqual([refused, refusal.error], [404, "not_found"]);
+	assert.equal(
+		(
+			await save(caller, `next-steps/${ordinary}/take`, {
+				idempotency_key: randomUUID(),
+				base_version: exact.action_version,
+			})
+		)[0],
+		200,
+	);
+	assert.equal((await get(exactPath)).status, 404);
+	assert.equal(
+		(await get(`home/cards/next_action:${secondOrdinary}?cover=other`)).status,
+		200,
+	);
+	const returned = await readDashboard(dashboard);
+	assert.equal(returned.cover, undefined);
+	assert.ok(
+		returned.reminders.items.some((item) => item.action_id === ordinary),
+	);
+	const reverse = await readDashboard(`${dashboard}&cover=other`, otherCaller);
+	assert.deepEqual(reverse.cover, { user_id: joe, name: "Example Joe" });
+	assert.ok(
+		reverse.reminders.items.some((item) => item.action_id === ordinary),
+	);
 });
