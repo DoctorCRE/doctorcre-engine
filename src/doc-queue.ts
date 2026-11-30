@@ -33,7 +33,6 @@ import {
 import { catchUpContext, comparisonContext } from "./doc-reads.ts";
 import { type DocClaimState, validateDocAnswer } from "./doc-tools.ts";
 import type { DB } from "./next-database.d.ts";
-import { isArguments } from "./save-door.ts";
 
 const clearClaim = { claim_id: null, claim_until: null, claim_state: null };
 const clearJudgmentClaim = {
@@ -731,12 +730,6 @@ export async function finishDocTurn(
 
 	let answer: JsonObject | RawBuilder<JsonObject> | null = null;
 	if (kind === "answered") {
-		if (
-			turn.read_only &&
-			isArguments(result.answer) &&
-			result.answer.proposal != null
-		)
-			return 422;
 		const comparison = comparisonContext.safeParse(turn.context).data;
 		if (comparison) turn.claim_state.comparison = comparison.records;
 		try {
@@ -745,6 +738,7 @@ export async function finishDocTurn(
 				result.answer,
 				turn.claim_state,
 				tour?.id,
+				turn.read_only,
 			);
 			const attributed = run_with
 				? { ...validated, answered_model: run_with }

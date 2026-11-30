@@ -4719,10 +4719,11 @@ async function claimOpinion(
 	>();
 }
 
-async function opinionMailRead(
+async function opinionTool(
 	credential: string,
 	claim_id: string,
-	activity_id: string,
+	name: string,
+	args: object,
 ) {
 	const response = await mac.request(
 		"/mcp",
@@ -4738,7 +4739,7 @@ async function opinionMailRead(
 				jsonrpc: "2.0",
 				id: 1,
 				method: "tools/call",
-				params: { name: "read_mail", arguments: { activity_id } },
+				params: { name, arguments: args },
 			}),
 		},
 		{ DATABASE_WRITER: { connectionString }, DATABASE: { connectionString } },
@@ -4747,11 +4748,77 @@ async function opinionMailRead(
 	const { result } = await response.json<{
 		result: { isError?: boolean; content: { text: string }[] };
 	}>();
+	return result;
+}
+
+async function opinionMailRead(
+	credential: string,
+	claim_id: string,
+	activity_id: string,
+) {
+	const result = await opinionTool(credential, claim_id, "read_mail", {
+		activity_id,
+	});
 	assert.ok(!result.isError, JSON.stringify(result));
 	return JSON.parse(result.content[0]?.text ?? "null") as {
 		ref: { kind: "email"; id: string };
 		source: string;
 	} | null;
+}
+
+const exampleWrite = { kind: "note", text: "Example note" };
+for (const [field, value] of Object.entries({
+	action: exampleWrite,
+	actions: [exampleWrite],
+	proposal: exampleWrite,
+})) {
+	test(`second opinion refuses ${field} after an ambiguous find`, async () => {
+		const credential = await issue(owner);
+		const send = client();
+		const name = `Example Opinion ${field}`;
+		await exampleLead(name, "person");
+		await exampleLead(name, "person");
+		const { conversation_id, turn } = await askDoc();
+		const first = await claimOpinion(credential);
+		assert.equal(
+			(
+				await complete(credential, {
+					claim_id: first.claim_id,
+					kind: "answered",
+					provider: first.run_with.provider,
+					answer: refusal,
+				})
+			).status,
+			204,
+		);
+		await send(`/turns/${turn.id}/second-opinion`, 202, {
+			idempotency_key: randomUUID(),
+			model: secondOpinion,
+		});
+		const { claim_id } = await claimOpinion(credential);
+		const tool = (name: string, args: object) =>
+			opinionTool(credential, claim_id, name, args);
+		const found = await tool("find", { query: name, kind: "lead" });
+		assert.ok(!found.isError, JSON.stringify(found));
+		const clarification = JSON.parse(found.content[0]?.text ?? "null");
+		assert.equal(clarification.kind, "clarification");
+		const finish = (answer: object) =>
+			complete(credential, {
+				claim_id,
+				kind: "answered",
+				provider: secondOpinion.provider,
+				answer,
+			});
+		const write = { ...clarification, [field]: value };
+		assert.equal((await finish(write)).status, 422);
+		assert.equal((await tool("validate_answer", write)).isError, true);
+		assert.equal((await finish(clarification)).status, 204);
+		const { turns } = await send(`/conversations/${conversation_id}`, 200);
+		assert.partialDeepStrictEqual(turns[1], {
+			state: "answered",
+			answer: clarification,
+		});
+	});
 }
 
 for (const outcome of [

@@ -252,7 +252,16 @@ export function validateDocAnswer(
 	payload: unknown,
 	state: DocClaimState,
 	tourDeal?: string,
+	readOnly = false,
 ) {
+	if (
+		readOnly &&
+		isArguments(payload) &&
+		(payload.proposal != null ||
+			Object.hasOwn(payload, "action") ||
+			Object.hasOwn(payload, "actions"))
+	)
+		throw new Error("A second opinion is read-only");
 	if (state.failed) throw new Error("A Doc read failed");
 	if (state.comparison_unavailable)
 		return {
@@ -341,6 +350,8 @@ export function registerDocTools(
 	const deadline = timeout === null ? null : Date.now() + timeout;
 	const tour = catchUpContext.safeParse(context).data;
 	const tourAsk = boundTourAskContext.safeParse(context).data;
+	const readOnly =
+		isArguments(context) && Object.hasOwn(context, "second_opinion_of");
 	function remember(record: ClaimSource) {
 		const source =
 			record.ref.kind === "knowledge" && "version" in record
@@ -699,6 +710,6 @@ export function registerDocTools(
 				: "Check an answer against this turn's sources.",
 			inputSchema: answer,
 		},
-		(args) => toolResult(validateDocAnswer(args, state, tour?.id)),
+		(args) => toolResult(validateDocAnswer(args, state, tour?.id, readOnly)),
 	);
 }
