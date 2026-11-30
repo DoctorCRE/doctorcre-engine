@@ -11,6 +11,7 @@ import {
 	askRecord,
 	isAskTarget,
 	lockPartnerAsk,
+	readPartnerAsks,
 	writeAskReadTime,
 } from "./home-inbox-reviews-updates.ts";
 import {
@@ -425,12 +426,23 @@ async function saveAskAction(tx: Transaction<DB>, request: AskRequest) {
 		ask.target_id !== request.target.id.toLowerCase()
 	)
 		throw new SaveRefusal(new Refusal(404, "not_found"));
-	if (ask.resolved_at)
+	if (ask.resolved_at) {
+		const { user_id } = await tx
+			.selectNoFrom(ACTING_USER.as("user_id"))
+			.executeTakeFirstOrThrow();
+		const [card] = await readPartnerAsks(tx, user_id, { id });
+		if (!card) throw new Error("Locked partner ask could not be read");
+		const { first_read_at, resolution, destination } = card.partner_ask;
 		throw new SaveRefusal(
 			new Refusal(409, "already_decided", {
 				hint: "This ask has already been resolved.",
+				notice_id: id,
+				first_read_at,
+				resolution,
+				destination,
 			}),
 		);
+	}
 	const target = { kind: ask.target_kind, id: ask.target_id };
 	const record = askRecord(target);
 	let resolution: AskResolution;

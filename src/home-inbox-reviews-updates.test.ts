@@ -761,7 +761,11 @@ test("partner asks resolve once when Reply and Make it my step race", async () =
 	]);
 	assert.deepEqual([reply[0], step[0]].sort(), [200, 409]);
 	const [winner, loser] = reply[0] === 200 ? [reply, step] : [step, reply];
-	assert.equal(loser[1].error, "already_decided");
+	const { error, hint, correlation_id, ...saved } = loser[1];
+	assert.equal(error, "already_decided");
+	assert.equal(typeof hint, "string");
+	assert.equal(typeof correlation_id, "string");
+	assert.deepEqual(saved, winner[1]);
 	const { rows } = await db.query(
 		`select
 			(select count(*)::int from activity a join activity_about b on b.activity_id = a.id
@@ -774,8 +778,14 @@ test("partner asks resolve once when Reply and Make it my step race", async () =
 	]);
 	const history = await exactAsk(blair, ask.id);
 	assert.equal(history.status, 200);
-	assert.partialDeepStrictEqual(await history.json(), {
-		partner_ask: { resolution: winner[1].resolution },
+	const exact: unknown = await history.json();
+	assert.ok(isArguments(exact) && isArguments(exact.partner_ask));
+	const { id, first_read_at, resolution, destination } = exact.partner_ask;
+	assert.deepEqual(saved, {
+		notice_id: id,
+		first_read_at,
+		resolution,
+		destination,
 	});
 });
 
