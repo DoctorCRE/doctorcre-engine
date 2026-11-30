@@ -24,9 +24,13 @@ const call = id(24);
 const changedEmail = id(25);
 const repeated = id(26);
 const padded = id(27);
+const imported = id(28);
+const splitCopy = id(29);
 const earlierText = "📌 Allowance first. allowance again.";
 const displayedHistory = "📌 Clearance first. clearance again.";
 const changedText = "The allowance has a new amount.";
+const splitMessage = "Current reply";
+const splitHistory = "📌 Inspection Monday.";
 
 before(async () => {
 	await setup();
@@ -44,7 +48,9 @@ before(async () => {
 			('${call}', 'call', '2026-11-06T15:00:00Z', 'Example call 100%_confirmed'),
 			('${changedEmail}', 'email', '2026-11-07T15:00:00Z', null),
 			('${repeated}', 'note', '2026-11-08T15:00:00Z', repeat('sample ', 23)),
-			('${padded}', 'email', '2026-11-09T15:00:00Z', null);
+			('${padded}', 'email', '2026-11-09T15:00:00Z', null),
+			('${imported}', 'email', '2026-11-10T15:00:00Z', null),
+			('${splitCopy}', 'email', '2026-11-10T15:00:00Z', null);
 		update activity set summary = 'Edited note on the survey' where id = '${editedNote}';
 		insert into email (activity_id, message_id, conversation_id, sender, subject, body, authored, history) values
 			('${older}', 'older@example.test', 'example conversation', 'sender@example.test', 'Example',
@@ -57,13 +63,20 @@ before(async () => {
 			 '${changedText}', null, null),
 			('${padded}', 'padded@example.test', null, 'sender@example.test', 'Example',
 			 'Stored full message', 'Recent reply', '\n  ${displayedHistory}\u00a0\ufeff\r\n');
+		insert into email (activity_id, message_id, conversation_id, sender, subject, body, authored, history, imported) values
+			('${imported}', null, 'inspection thread', 'sender@example.test', 'Inspection',
+			 '${splitMessage}\n\n${splitHistory}', null, null, true),
+			('${splitCopy}', 'inspection@example.test', 'inspection thread', 'sender@example.test', 'Inspection',
+			 '${splitMessage} ${splitHistory}', '${splitMessage}', '\n${splitHistory}\n', false);
 		insert into email_mailbox (activity_id, user_id) values
 			('${older}', '${id(1)}'), ('${foreign}', '${id(2)}'), ('${elsewhere}', '${id(1)}'),
-			('${changedEmail}', '${id(1)}'), ('${padded}', '${id(1)}');
+			('${changedEmail}', '${id(1)}'), ('${padded}', '${id(1)}'),
+			('${imported}', '${id(1)}'), ('${imported}', '${id(2)}'), ('${splitCopy}', '${id(1)}');
 		insert into activity_about (activity_id, deal_id) values
 			('${older}', '${deal}'), ('${foreign}', '${deal}'), ('${elsewhere}', '${otherDeal}'),
 			('${editedNote}', '${deal}'), ('${call}', '${deal}'), ('${changedEmail}', '${deal}'),
-			('${repeated}', '${deal}'), ('${padded}', '${deal}');
+			('${repeated}', '${deal}'), ('${padded}', '${deal}'),
+			('${imported}', '${deal}'), ('${imported}', '${otherDeal}'), ('${splitCopy}', '${deal}');
 		with newer as (
 			insert into activity (kind, happened_at, summary)
 			select 'note', '2026-11-08T15:00:00Z'::timestamptz, case when n <= 20 then 'Paginate allowance' else 'Newer note' end
@@ -202,6 +215,75 @@ test("a conversation does not confer access to another mailbox or attribution to
 		permitted?.matches.map(({ activity_id }) => activity_id),
 		[foreign],
 	);
+});
+
+test("Find and exact-open use the split copy displayed by the filed thread", async () => {
+	const joe = { user: "joe" };
+	const [filed, found, exact, suppressed] = await Promise.all([
+		request(joe, `deals/${deal}/emails/${imported}`, {}),
+		request(joe, `deals/${deal}/activity/find?query=inspection`, {}),
+		request(joe, `deals/${deal}/activity/${splitCopy}`, {}),
+		request(joe, `deals/${deal}/activity/${imported}`, {}),
+	]);
+	for (const response of [filed, found, exact])
+		assert.equal(response.status, 200);
+	assert.partialDeepStrictEqual(await filed.json(), {
+		thread: [
+			{ activity_id: splitCopy, body: splitMessage, folded: splitHistory },
+		],
+	});
+	const revision = createHash("sha256").update(splitHistory).digest("hex");
+	assert.deepEqual(await found.json(), {
+		matches: [
+			{
+				activity_id: splitCopy,
+				kind: "email",
+				happened_at: "2026-11-10T15:00:00.000Z",
+				excerpt: splitHistory,
+				match: {
+					field: "earlier_text",
+					occurrence: 1,
+					offset: 2,
+					length: 10,
+					revision,
+				},
+			},
+		],
+		next_cursor: null,
+	});
+	assert.partialDeepStrictEqual(await exact.json(), {
+		activity_id: splitCopy,
+		fields: [
+			{ field: "message", text: splitMessage },
+			{ field: "earlier_text", text: splitHistory, revision },
+		],
+	});
+	assert.equal(suppressed.status, 404);
+	assert.partialDeepStrictEqual(await suppressed.json(), {
+		error: "not_found",
+	});
+});
+
+test("a split copy respects the viewer's mailbox and the selected deal filing", async () => {
+	const joe = { user: "joe" };
+	const dell = { user: "dell" };
+	const [otherFound, otherExact, dellFound, dellExact, dellSplit] =
+		await Promise.all([
+			request(joe, `deals/${otherDeal}/activity/find?query=inspection`, {}),
+			request(joe, `deals/${otherDeal}/activity/${splitCopy}`, {}),
+			request(dell, `deals/${deal}/activity/find?query=inspection`, {}),
+			request(dell, `deals/${deal}/activity/${imported}`, {}),
+			request(dell, `deals/${deal}/activity/${splitCopy}`, {}),
+		]);
+	assert.equal(otherFound.status, 200);
+	assert.deepEqual(await otherFound.json(), { matches: [], next_cursor: null });
+	assert.equal(otherExact.status, 404);
+	assert.equal(dellFound.status, 200);
+	assert.partialDeepStrictEqual(await dellFound.json(), {
+		matches: [{ activity_id: imported, match: { field: "message" } }],
+	});
+	assert.equal(dellExact.status, 200);
+	assert.equal(dellSplit.status, 404);
 });
 
 test("pagination resumes within the same field and bounds the excerpt", async () => {

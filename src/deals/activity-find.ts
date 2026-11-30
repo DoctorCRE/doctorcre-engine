@@ -3,6 +3,7 @@ import { z } from "zod";
 import { isoMillis } from "../answer.ts";
 import {
 	displayedEarlierEmailText,
+	readHomeEmailThread,
 	sourceInMailbox,
 } from "../home-email-thread.ts";
 import type { DB } from "../next-database.d.ts";
@@ -48,7 +49,42 @@ type ActivityField = {
 	revision: string;
 };
 
-function activityFields(userId: string, deal: string, activity?: string) {
+async function activityFields(
+	db: Transaction<DB>,
+	userId: string,
+	deal: string,
+	activity?: string,
+) {
+	const byId = activity ? sql`and a.id = ${activity}` : sql``;
+	// Only open conversations with a possible duplicate. The thread reader chooses the display copy.
+	const { rows: conversations } = await sql<{
+		source_id: string;
+		filed_ids: string[];
+	}>`
+		select min(e.activity_id::text) as source_id, array_agg(e.activity_id) as filed_ids
+		from activity_about ab
+		join activity a on a.id = ab.activity_id
+		join email e on e.activity_id = a.id
+		join email_mailbox m on m.activity_id = e.activity_id and m.user_id = ${userId}
+		where ab.deal_id = ${deal} ${byId}
+			and exists (
+				select from email other
+				join activity sent on sent.id = other.activity_id
+				join email_mailbox mailbox on mailbox.activity_id = other.activity_id and mailbox.user_id = m.user_id
+				where other.conversation_id = e.conversation_id and other.activity_id <> e.activity_id
+					and other.sender = e.sender and other.subject = e.subject and sent.happened_at = a.happened_at
+			)
+		group by e.conversation_id
+	`.execute(db);
+	const suppressed: string[] = [];
+	for (const { source_id, filed_ids } of conversations) {
+		const { thread } = await readHomeEmailThread(db, userId, source_id);
+		const displayed = new Set(thread.map(({ activity_id }) => activity_id));
+		for (const id of filed_ids) {
+			if (!displayed.has(id)) suppressed.push(id);
+		}
+	}
+
 	return sql`
 		select a.id as activity_id, a.kind, a.happened_at, source.field, source.text
 		from activity_about ab join activity a on a.id = ab.activity_id
@@ -62,7 +98,8 @@ function activityFields(userId: string, deal: string, activity?: string) {
 			and (a.kind in ('note', 'call') or (a.kind = 'email'
 				and ${sourceInMailbox(sql.ref("a.id"), userId, { requireMailbox: true })}))
 			and source.text is not null
-			${activity ? sql`and a.id = ${activity}` : sql``}
+			and a.id <> all(${suppressed}::uuid[])
+			${byId}
 	`;
 }
 
@@ -103,7 +140,7 @@ export async function readDealActivityMatches(
 	>`
 		with candidates as materialized (
 			select source.*, ${firstOccurrence} as first_occurrence
-			from (${activityFields(userId, deal)}) source
+			from (${await activityFields(db, userId, deal)}) source
 			where regexp_instr(source.text, ${query}, 1, ${firstOccurrence}, 0, 'iq') > 0
 				${
 					cursor
@@ -167,7 +204,7 @@ export async function readDealActivityMatchSource(
 	const { rows } = await sql<ActivityField>`
 		select source.activity_id, source.kind, ${happenedAt} as happened_at,
 			source.field, source.text, ${revision} as revision
-		from (${activityFields(userId, deal, activity)}) source
+		from (${await activityFields(db, userId, deal, activity)}) source
 		order by source.field desc
 	`.execute(db);
 	const first = rows[0];
