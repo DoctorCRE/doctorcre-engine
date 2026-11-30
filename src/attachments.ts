@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { type Context, Hono } from "hono";
 import { sql, type Transaction } from "kysely";
 import { Refusal, refuse } from "./answer.ts";
@@ -146,7 +147,113 @@ async function asCaller<T>(
 	});
 }
 
-function encodeFilename(name: string) {
+export type ReplyAttachment = {
+	document_id: string;
+	name: string;
+	content_type: string;
+	bytes: number;
+	sha256: string;
+};
+
+const isReplyAttachment = (file: unknown): file is ReplyAttachment =>
+	typeof file === "object" &&
+	file !== null &&
+	"document_id" in file &&
+	isUuid(file.document_id) &&
+	"name" in file &&
+	isStoredText(file.name) &&
+	"content_type" in file &&
+	isStoredText(file.content_type) &&
+	"bytes" in file &&
+	typeof file.bytes === "number" &&
+	Number.isSafeInteger(file.bytes) &&
+	file.bytes > 0 &&
+	"sha256" in file &&
+	isHash(file.sha256);
+
+export const isReplyAttachments = (
+	value: unknown,
+): value is ReplyAttachment[] =>
+	Array.isArray(value) && value.every(isReplyAttachment);
+
+export async function replyAttachment(
+	tx: Transaction<DB>,
+	documentId: string,
+	mailbox: string,
+) {
+	const document = await tx
+		.selectFrom("document as d")
+		.select([
+			"d.id as document_id",
+			"d.name",
+			"d.content_type",
+			"d.bytes",
+			"d.sha256",
+			"d.r2_bucket",
+			"d.r2_key",
+		])
+		.where("d.id", "=", documentId)
+		.where(sql<boolean>`(
+			d.deal_id is not null
+			or exists (select from party_document pd where pd.document_id = d.id)
+			or exists (select from email_document ed join email_mailbox m on m.activity_id = ed.email_activity_id
+				where ed.document_id = d.id and m.user_id = ${mailbox}::uuid)
+			or exists (select from reply_draft_document dd join reply_draft r on r.id = dd.reply_draft_id
+				where dd.document_id = d.id and r.owner_user_id = ${mailbox}::uuid)
+		)`)
+		.forShare()
+		.executeTakeFirst();
+	if (!document) return;
+	const { r2_bucket, r2_key, ...metadata } = document;
+	const entry = { ...metadata, bytes: Number(metadata.bytes) };
+	return isReplyAttachment(entry) ? { r2_bucket, r2_key, entry } : undefined;
+}
+
+type ReplyDocument = NonNullable<Awaited<ReturnType<typeof replyAttachment>>>;
+
+function documentBucket(env: AttachmentEnv["Bindings"], bucket: string) {
+	return bucket === "deal_documents" ? env.DEAL_DOCUMENTS : env.POST_MEDIA;
+}
+
+export async function replyAttachmentBytes(
+	env: AttachmentEnv["Bindings"],
+	document: ReplyDocument,
+) {
+	const bucket = documentBucket(env, document.r2_bucket);
+	if (!bucket) throw new SaveRefusal(new Refusal(503, "database_unavailable"));
+	return (await bucket.get(document.r2_key))?.body;
+}
+
+export async function verifyReplyAttachment(
+	env: AttachmentEnv["Bindings"],
+	document: ReplyDocument,
+) {
+	const body = await replyAttachmentBytes(env, document);
+	if (!body) return false;
+	const hash = createHash("sha256");
+	const reader = body.getReader();
+	let length = 0;
+	try {
+		for (;;) {
+			const { done, value } = await reader.read();
+			if (done) break;
+			length += value.byteLength;
+			if (length > document.entry.bytes) {
+				await reader.cancel();
+				return false;
+			}
+			hash.update(value);
+		}
+	} finally {
+		reader.releaseLock();
+	}
+	return (
+		length === document.entry.bytes &&
+		hash.digest("hex") === document.entry.sha256
+	);
+}
+
+export function encodeFilename(name: string) {
 	return encodeURIComponent(name).replace(
 		/['()*]/g,
 		(character) => `%${character.charCodeAt(0).toString(16).toUpperCase()}`,
@@ -193,10 +300,7 @@ attachmentFiles.get("/documents/:id", async (c) => {
 			.executeTakeFirst(),
 	);
 	if (!document) return refuse(c, new Refusal(404, "not_found"));
-	const bucket =
-		document.r2_bucket === "deal_documents"
-			? c.env.DEAL_DOCUMENTS
-			: c.env.POST_MEDIA;
+	const bucket = documentBucket(c.env, document.r2_bucket);
 	if (!bucket) return refuse(c, new Refusal(503, "database_unavailable"));
 	const file = await bucket.get(document.r2_key);
 	if (!file) return refuse(c, new Refusal(404, "not_found"));

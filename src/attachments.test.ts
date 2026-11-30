@@ -596,3 +596,83 @@ test("files upload, attach and open through door 20", async (t) => {
 		},
 	);
 });
+
+test("outbox attachment bytes require the exact mailbox, live claim and manifest member", async () => {
+	const activity = id(7);
+	const document = id(8);
+	files.set(`sha256/${hash}`, {
+		data: pdf,
+		httpMetadata: { contentType: "application/pdf" },
+	});
+	await db.query(`begin; set local engine.job = 'old_system';
+		insert into activity (id, kind, happened_at) values ('${activity}', 'email', now());
+		insert into email (activity_id, message_id, conversation_id, sender, subject, body)
+			values ('${activity}', 'Outbox@example.test', 'Outbox sample', 'sender@example.test', 'Example', 'Example body');
+		insert into activity_about (activity_id, deal_id) values ('${activity}', '${id(2)}');
+		insert into email_mailbox (activity_id, user_id) values ('${activity}', '${id(1)}');
+		insert into document (id, name, r2_bucket, r2_key, content_type, sha256, bytes)
+			values ('${document}', 'Example.pdf', 'deal_documents', 'sha256/${hash}', 'application/pdf', '${hash}', ${pdf.byteLength});
+		insert into email_document (email_activity_id, document_id) values ('${activity}', '${document}');
+		commit;`);
+	const post = (
+		actor: typeof caller | { user: string },
+		path: string,
+		body: object,
+	) =>
+		request(
+			actor,
+			path,
+			{
+				method: "POST",
+				body: JSON.stringify({ idempotency_key: randomUUID(), ...body }),
+			},
+			bindings,
+		);
+	const draft = await json(
+		await post(caller, "reply-drafts", {
+			activity_id: activity,
+			subject: "Example",
+			body: "Example body",
+			evidence: "Example body",
+		}),
+	);
+	const path = `reply-drafts/${draft.draft_id}`;
+	assert.equal(
+		(
+			await post({ user: "alex" }, `${path}/submission`, {
+				version: 1,
+				delivery_contract: "managed",
+				document_ids: [document],
+				to: "sender@example.test",
+				cc: "copy@example.test",
+				subject: "Example",
+				body: "Example reply",
+			})
+		).status,
+		200,
+	);
+	const lease = await json(await post(caller, `${path}/claim`, { version: 2 }));
+	const fetch = (actor: typeof caller, documentId: string, token: unknown) =>
+		request(
+			actor,
+			`${path}/documents/${documentId}?version=2&claim_token=${token}`,
+			{},
+			bindings,
+		);
+	assert.equal(
+		(await fetch({ ...caller, for_user: "casey" }, document, lease.claim_token))
+			.status,
+		403,
+	);
+	assert.equal((await fetch(caller, id(99), lease.claim_token)).status, 404);
+	assert.equal((await fetch(caller, document, randomUUID())).status, 409);
+	const response = await fetch(caller, document, lease.claim_token);
+	assert.equal(response.status, 200);
+	assert.equal(response.headers.get("Content-Length"), String(pdf.byteLength));
+	assert.deepEqual(new Uint8Array(await response.arrayBuffer()), pdf);
+	await db.query(
+		"update reply_draft_release set claim_expires_at = now() - interval '1 second' where draft_id = $1",
+		[draft.draft_id],
+	);
+	assert.equal((await fetch(caller, document, lease.claim_token)).status, 409);
+});

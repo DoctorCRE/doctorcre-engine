@@ -18,11 +18,11 @@ Should a conversation containing only outbound mail get a draft too, given that 
 
 ## Q5 Send later clock
 
-Should Monday 8 AM mean the next future occurrence or skip to the following week when selected on Monday, and should an ambiguous clock-change time require another pick or ask for an offset given the risk of choosing the wrong instant (recommend the next future Monday at 8 and ask for another pick)? [HM09](flows.md#mail-decisions)
+For fixed-time approval, Monday 8 AM means the next future Monday at 8 AM in the partner’s saved zone. If a picked time is repeated or skipped when the clocks change, ask the partner to pick another time. [HM09](flows.md#mail-decisions)
 
 ## Q6 Schedule and dispatch
 
-Should Cancel return to an editable draft or end delivery, should missed fixed-time sends expire or wait, and should a conditional send with late or uncertain answer evidence hold for review, expire or send despite the gap, given the risk of losing a draft or sending after an answer (recommend return to edit, keep fixed-time sends waiting, and hold uncertain conditional sends for review)? [HM09–HM10, HM22](flows.md#outlook-delivery)
+Cancel before dispatch returns a fixed-time reply to an editable draft. A missed fixed-time send waits for the runner. Conditional sending is outside this release. Its handling of late or uncertain answer evidence remains open. [HM09–HM10, HM22](flows.md#outlook-delivery)
 
 ## Q7 Newer reply evidence
 

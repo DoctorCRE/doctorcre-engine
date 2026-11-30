@@ -1,0 +1,73 @@
+{
+	"scheduled_for": "2099-07-06T13:00:00.000Z",
+	"manifest": {
+		"draft_id": "00000000-0000-4000-8000-000000003100",
+		"approved_revision": 2,
+		"mailbox_user_id": "00000000-0000-4000-8000-000000001100",
+		"source_activity_id": "00000000-0000-4000-8000-000000000320",
+		"conversation_id": "ManagedThread320",
+		"review_activity_id": null,
+		"review_happened_at": null,
+		"subject": "Re: Café ☕",
+		"body": "Thanks!\n\"See you\"",
+		"to": "doctor@example.com",
+		"cc": "blair@example.com",
+		"attachments": [
+			{
+				"document_id": "00000000-0000-4000-8000-000000000324",
+				"name": "example-324.pdf",
+				"content_type": "application/pdf",
+				"bytes": 13,
+				"sha256": "208c4cae822ed27f1fdb52eaac5c1bc44c49fca55366df2b70de269bacd82cf7"
+			},
+			{
+				"document_id": "00000000-0000-4000-8000-000000000323",
+				"name": "example-323.pdf",
+				"content_type": "application/pdf",
+				"bytes": 13,
+				"sha256": "c06a663c8632e3e511ecb43fe9ce45f990d216bb912736e6acb16fd14d8a6069"
+			}
+		]
+	},
+	"manifest_sha256": "762510b4df8d35a8f8a07498c331cff876724ba0adcf65c97fb19e58261d55d2",
+	"files": [
+		{
+			"document_id": "00000000-0000-4000-8000-000000000324",
+			"utf8": "synthetic 324"
+		},
+		{
+			"document_id": "00000000-0000-4000-8000-000000000323",
+			"utf8": "synthetic 323"
+		}
+	],
+	"pre_due": {
+		"listed": false,
+		"claim_status": 409
+	},
+	"send_now": {
+		"state": "ready",
+		"claim_statuses": [200, 409]
+	},
+	"dispatch_cancel_race": [
+		{
+			"granted": true,
+			"cancel_state": "started"
+		},
+		{
+			"granted": false,
+			"cancel_state": "cancelled"
+		}
+	],
+	"cancel": {
+		"state": "cancelled",
+		"version": 3,
+		"status": "pending"
+	},
+	"not_submitted": {
+		"attempt_id": "00000000-0000-4000-8000-000000000325",
+		"kind": "not_submitted",
+		"reason": "Compose aborted",
+		"failed_at": "2099-01-01T00:00:00Z"
+	},
+	"retry_attempt_id": "00000000-0000-4000-8000-000000000326"
+}

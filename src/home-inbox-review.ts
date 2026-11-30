@@ -69,6 +69,7 @@ type Draft = ReviewRow &
 		late_target: boolean;
 		sent_at: string | null;
 		sent_confirmed: boolean;
+		schedule_waiting: boolean;
 		failure_reason: string | null;
 		email_activity_id: string;
 		email_at: string;
@@ -137,6 +138,8 @@ function draftRows(
 	return sql`
 		with drafts as (
 			select r.id, r.status, r.sent_at, delivery.sent_confirmed, r.failure_reason, r.revision::text as source_version,
+				coalesce(release.scheduled_for = release.ready_at and release.dispatched_at is null
+					and release.review_required_at is null and release.outcome = 'pending', false) as schedule_waiting,
 				(select coalesce(max(id), 0) from change where table_name = 'reply_draft'
 					and record = jsonb_build_object('id', r.id)) as draft_change_id,
 				${mailGroup} as mail_group, 'email:' || md5(${mailGroup}) as mail_card_id,
@@ -877,7 +880,11 @@ function draftReviewText(draft: Draft & ReviewMark, dashboard: boolean) {
 		title:
 			(draft.status === "pending" &&
 				savedEmailTitle(draft.email_action_title)) ||
-			homeTitle(`reply_${status}`, sender, target),
+			homeTitle(
+				draft.schedule_waiting ? "reply_scheduled" : `reply_${status}`,
+				sender,
+				target,
+			),
 		why: draft.status === "failed" ? deliveryWhy(draft.failure_reason) : why,
 		primary_action: draft.snoozed_until ? null : action,
 	};

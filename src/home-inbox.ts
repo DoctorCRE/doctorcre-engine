@@ -317,6 +317,7 @@ type HomeCardTiming = {
 	late_target?: boolean;
 	card_id?: string;
 	waiting_reason?: string | null;
+	scheduled_for?: string;
 };
 
 function homeCardTiming<Item extends HomeCardTiming>(
@@ -334,7 +335,7 @@ function homeCardTiming<Item extends HomeCardTiming>(
 		: card.hold_until
 			? "On hold"
 			: card.section === "working"
-				? "Waiting for Outlook to confirm delivery"
+				? (waiting_reason ?? "Waiting for Outlook to confirm delivery")
 				: waiting_reason;
 	const { due_on } = card;
 	const days_late =
@@ -360,7 +361,10 @@ function dashboardCard<
 			.at(-1) ?? null;
 	return {
 		...details,
-		primary_action: reason ? null : primary_action,
+		primary_action:
+			reason && (!card.scheduled_for || card.snoozed_until || card.hold_until)
+				? null
+				: primary_action,
 		card_id,
 		waiting_reason: reason,
 		returns_at,
@@ -473,6 +477,15 @@ async function readHomeMailCards(
 			"r.email_activity_id as source_activity_id",
 			"release.confirmed_at",
 			"release.review_required_at",
+			sql<boolean>`coalesce(release.ready_at = release.scheduled_for, false)`.as(
+				"schedule_waiting",
+			),
+			sql<
+				string | null
+			>`case when release.dispatched_at is null and release.review_required_at is null
+				and release.outcome = 'pending' then release.scheduled_for end`.as(
+				"scheduled_for",
+			),
 			draftSendOutcome.as("send_outcome"),
 		])
 		.where("r.owner_user_id", "=", userId)
@@ -485,6 +498,7 @@ async function readHomeMailCards(
 		(typeof cards)[number] & {
 			send_outcome?: SendOutcome;
 			review_required?: boolean;
+			scheduled_for?: string;
 		}
 	>((card) => {
 		if (!("reply_draft_id" in card)) {
@@ -506,6 +520,9 @@ async function readHomeMailCards(
 							send_outcome: delivery.send_outcome,
 						}),
 						...(delivery.review_required_at && { review_required: true }),
+						...(delivery.scheduled_for && {
+							scheduled_for: new Date(delivery.scheduled_for).toISOString(),
+						}),
 					},
 				},
 			];
@@ -551,7 +568,19 @@ async function readHomeMailCards(
 					},
 				];
 			default:
-				return [{ ...card, send_outcome }];
+				return [
+					{
+						...card,
+						send_outcome,
+						...(delivery?.scheduled_for && {
+							scheduled_for: new Date(delivery.scheduled_for).toISOString(),
+							primary_action: card.snoozed_until ? null : "Review reply",
+							waiting_reason: delivery.schedule_waiting
+								? "Scheduled to send"
+								: "Preparing to send",
+						}),
+					},
+				];
 		}
 	});
 }

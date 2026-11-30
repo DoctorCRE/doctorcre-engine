@@ -2,9 +2,14 @@ import assert from "node:assert/strict";
 import { createHash, randomUUID } from "node:crypto";
 import { after, before, describe, test } from "node:test";
 import { dispatchDocBackup } from "./doc-backup.ts";
+import sendLater from "./fixtures/home-mail-send-later.json" with {
+	type: "json",
+};
 import fixture from "./fixtures/home-mail-send-outcomes.json" with {
 	type: "json",
 };
+import { sortedHash } from "./save.ts";
+import { isArguments } from "./save-door.ts";
 import { readSchema } from "./test-copy.ts";
 import { type Caller, doorTest } from "./test-door.ts";
 import {
@@ -621,7 +626,7 @@ test("an invalid-recipient failure can be approved with corrected recipients and
 });
 
 describe("managed releases", () => {
-	const { db, setup, cleanup, save } = doorTest();
+	const { db, setup, cleanup, save, request } = doorTest();
 	before(async () => {
 		await setup();
 		await db.query(`begin; select set_config('engine.job', 'old_system', true);
@@ -700,6 +705,432 @@ commit;`);
 
 	const releaseJob = (draftId: string, action: string, args: object = {}) =>
 		post(`reply-drafts/${draftId}/${action}`, args, managedJob);
+
+	const { scheduled_for } = sendLater;
+
+	test("send later previews both presets in the saved zone and refuses ambiguous, missing and past picks", async (t) => {
+		const d = await managedDraft(300);
+		const preview = (query: string) =>
+			save(
+				managedOwner,
+				`reply-drafts/${d}/schedule-preview?${query}`,
+				{},
+				"GET",
+			);
+		t.mock.timers.enable({
+			apis: ["Date"],
+			now: Date.parse("2099-07-06T12:00:00Z"),
+		});
+		assert.partialDeepStrictEqual((await preview("choice=monday"))[1], {
+			scheduled_for,
+			time_zone: "America/Chicago",
+		});
+		assert.partialDeepStrictEqual((await preview("choice=tomorrow"))[1], {
+			scheduled_for: "2099-07-07T13:00:00.000Z",
+		});
+		t.mock.timers.setTime(Date.parse("2099-07-06T13:00:00Z"));
+		assert.partialDeepStrictEqual((await preview("choice=monday"))[1], {
+			scheduled_for: "2099-07-13T13:00:00.000Z",
+		});
+		t.mock.timers.setTime(Date.parse("2099-01-01T00:00:00Z"));
+		for (const local of ["2099-03-08T02:30", "2099-11-01T01:30"]) {
+			const [status, refusal] = await preview(
+				`choice=pick&local_time=${local}`,
+			);
+			assert.equal(status, 422);
+			assert.equal(refusal.error, "pick_another_send_time");
+		}
+		assert.equal(
+			(await preview("choice=pick&local_time=2098-12-30T10:00"))[0],
+			422,
+		);
+		await db.query(
+			"begin; set local engine.job = 'old_system'; insert into user_preference (user_id, time_zone) select id, 'Asia/Kathmandu' from app_user where slug = 'joe'; commit",
+		);
+		try {
+			assert.partialDeepStrictEqual(
+				(await preview("choice=pick&local_time=2099-07-06T08:00"))[1],
+				{
+					scheduled_for: "2099-07-06T02:15:00.000Z",
+					time_zone: "Asia/Kathmandu",
+				},
+			);
+		} finally {
+			await db.query(
+				"begin; set local engine.job = 'old_system'; delete from user_preference where user_id in (select id from app_user where slug = 'joe'); commit",
+			);
+		}
+	});
+
+	const ownerAction = (d: string, action: string, version = 2) =>
+		post(`reply-drafts/${d}/${action}`, { version }, managedOwner);
+	const releaseQueue = () =>
+		save(managedJob, "reply-draft-releases", {}, "GET");
+
+	test("a future approval is hidden from both queues until Send now and cannot be cancelled after dispatch", async () => {
+		const d = await managedDraft(301);
+		assert.equal(
+			(await approveManaged(d, { scheduled_for: "2000-01-01T00:00:00Z" }))[0],
+			422,
+		);
+		assert.equal((await submit(d, { scheduled_for }))[0], 400);
+		const approved = await managedRelease(d, { scheduled_for });
+		assert.equal(approved.scheduled_for, scheduled_for);
+		assert.equal((await releaseJob(d, "claim", { version: 2 }))[0], 409);
+		assert.doesNotMatch(
+			JSON.stringify((await releaseQueue())[1]),
+			new RegExp(d),
+		);
+		assert.doesNotMatch(JSON.stringify((await list())[1]), new RegExp(d));
+		assert.equal(
+			(
+				await post(
+					`reply-drafts/${d}/send-now`,
+					{ version: 2 },
+					{ user: "dell" },
+				)
+			)[0],
+			403,
+		);
+		assert.equal((await ownerAction(d, "send-now"))[0], 200);
+		assert.match(JSON.stringify((await releaseQueue())[1]), new RegExp(d));
+		const claims = await Promise.all([
+			releaseJob(d, "claim", { version: 2 }),
+			releaseJob(d, "claim", { version: 2 }),
+		]);
+		assert.deepEqual(claims.map(([status]) => status).sort(), [200, 409]);
+		const lease = claims.find(([status]) => status === 200)?.[1];
+		const dispatch = {
+			version: 2,
+			claim_token: lease?.claim_token,
+			manifest_sha256: approved.manifest_sha256,
+			attempt_id: id(302),
+		};
+		const actions = await Promise.all([
+			releaseJob(d, "dispatch", dispatch),
+			ownerAction(d, "cancel"),
+		]);
+		const dispatchWon = actions[0]?.[1].granted === true;
+		assert.equal(actions[1]?.[1].state, dispatchWon ? "started" : "cancelled");
+		assert.equal(
+			(await releaseJob(d, "dispatch", dispatch))[1].granted ?? false,
+			false,
+		);
+		assert.equal(
+			(await ownerAction(d, "send-now"))[1].state,
+			dispatchWon ? "started" : "cancelled",
+		);
+	});
+
+	test("a missed schedule remains available and rechecks HM12 at its due fence", async () => {
+		const d = await managedDraft(306);
+		const approved = await managedRelease(d, { scheduled_for });
+		await assert.rejects(
+			db.query(
+				"update reply_draft_release set claim_token = gen_random_uuid(), claim_expires_at = now() + interval '5 minutes' where draft_id = $1",
+				[d],
+			),
+			{ constraint: "reply_draft_release_schedule" },
+		);
+		// Advance the stored clock for this synthetic release without waiting.
+		await db.query(`begin;
+			alter table reply_draft_release disable trigger reply_draft_release_schedule;
+			update reply_draft_release set ready_at = '2000-01-01T00:00:00Z', scheduled_for = '2000-01-01T00:00:00Z' where draft_id = '${d}';
+			alter table reply_draft_release enable trigger reply_draft_release_schedule;
+			commit;`);
+		assert.match(JSON.stringify((await releaseQueue())[1]), new RegExp(d));
+		const [status, lease] = await releaseJob(d, "claim", { version: 2 });
+		assert.equal(status, 200);
+		await managedMail(id(307), "ManagedThread306", "dell@example.test");
+		const [refused, reason] = await releaseJob(d, "dispatch", {
+			version: 2,
+			attempt_id: id(308),
+			claim_token: lease.claim_token,
+			manifest_sha256: approved.manifest_sha256,
+		});
+		assert.equal(refused, 409);
+		assert.equal(reason.reason, "newer_partner_reply");
+		assert.equal((await ownerAction(d, "cancel"))[1].state, "cancelled");
+	});
+
+	test("Cancel returns the exact approved reply to editing and revokes a live claim", async () => {
+		const d = await managedDraft(303);
+		const approved = await managedRelease(d, { scheduled_for });
+		assert.equal((await ownerAction(d, "send-now"))[0], 200);
+		const [, lease] = await releaseJob(d, "claim", { version: 2 });
+		const cancelled = await ownerAction(d, "cancel");
+		assert.partialDeepStrictEqual(cancelled[1], {
+			state: "cancelled",
+			status: "pending",
+			version: 3,
+		});
+		const [, edit] = await save(managedOwner, `reply-drafts/${d}`, {}, "GET");
+		assert.partialDeepStrictEqual(edit, {
+			...mail,
+			status: "pending",
+			version: 3,
+		});
+		assert.equal(
+			(
+				await releaseJob(d, "dispatch", {
+					version: 2,
+					claim_token: lease.claim_token,
+					manifest_sha256: approved.manifest_sha256,
+					attempt_id: id(304),
+				})
+			)[0],
+			409,
+		);
+		assert.equal((await submit(d, { version: 3 }))[0], 409);
+		assert.equal((await ownerAction(d, "cancel"))[1].version, 3);
+		await managedMail(id(305), "ManagedThread303", "dell@example.test");
+		assert.equal(
+			(await approveManaged(d, { version: 3, scheduled_for }))[1].reason,
+			"newer_partner_reply",
+		);
+		const second = await managedDraft(328);
+		const [scheduled] = await approveManaged(second, { scheduled_for });
+		assert.equal(scheduled, 200);
+		const outcomes = await Promise.all([
+			ownerAction(second, "send-now"),
+			ownerAction(second, "cancel"),
+			releaseJob(second, "claim", { version: 2 }),
+		]);
+		assert.equal(outcomes[1]?.[1].state, "cancelled");
+		assert.equal((await releaseJob(second, "claim", { version: 2 }))[0], 409);
+		assert.equal((await ownerAction(second, "send-now"))[1].state, "cancelled");
+	});
+
+	test("Send now and scheduled dispatch still close an exact stale reply for review", async () => {
+		for (const n of [310, 312]) {
+			const d = await managedDraft(n);
+			const approved = await managedRelease(d, { scheduled_for });
+			if (n === 310) {
+				await managedMail(id(n + 1), `ManagedThread${n}`, "dell@example.test");
+				assert.equal((await ownerAction(d, "send-now"))[0], 409);
+			} else {
+				assert.equal((await ownerAction(d, "send-now"))[0], 200);
+				const [, lease] = await releaseJob(d, "claim", { version: 2 });
+				await managedMail(id(n + 1), `ManagedThread${n}`, "dell@example.test");
+				assert.equal(
+					(
+						await releaseJob(d, "dispatch", {
+							version: 2,
+							claim_token: lease.claim_token,
+							manifest_sha256: approved.manifest_sha256,
+							attempt_id: id(314),
+						})
+					)[1].reason,
+					"newer_partner_reply",
+				);
+			}
+		}
+	});
+
+	test("an ordered manifest survives reclaim and Send again while changed bytes and partial staging refuse dispatch", async () => {
+		const d = await managedDraft(320);
+		await managedMail(id(321), "Another mailbox only", undefined, false);
+		await db.query("begin; set local engine.job = 'old_system'");
+		const files = new Map<string, string>();
+		const manifest = sendLater.manifest.attachments;
+		for (const { document_id, utf8: data } of [
+			...sendLater.files,
+			{ document_id: id(322), utf8: "synthetic 322" },
+		]) {
+			const n = Number(document_id.slice(-3));
+			const name = `example-${n}.pdf`;
+			const sha256 = createHash("sha256").update(data).digest("hex");
+			const key = `sha256/${sha256}`;
+			files.set(key, data);
+			await db.query(
+				"insert into document (id, name, r2_bucket, r2_key, content_type, sha256, bytes) values ($1, $2, 'deal_documents', $3, 'application/pdf', $4, $5)",
+				[id(n), name, key, sha256, data.length],
+			);
+			await db.query(
+				"insert into email_document (email_activity_id, document_id) values ($1, $2)",
+				[id(n === 322 ? 321 : 320), id(n)],
+			);
+		}
+		await db.query("commit");
+		const bucket = {
+			async get(key: string) {
+				const data = files.get(key);
+				return data === undefined ? null : { body: new Blob([data]).stream() };
+			},
+		};
+		const call = async (
+			path: string,
+			args: object,
+			caller: Caller = managedJob,
+		) => {
+			const response = await request(
+				caller,
+				`reply-drafts/${d}/${path}`,
+				{
+					method: "POST",
+					body: JSON.stringify({ idempotency_key: randomUUID(), ...args }),
+				},
+				{ DEAL_DOCUMENTS: bucket },
+			);
+			const body: unknown = await response.json();
+			assert.ok(isArguments(body));
+			return [response.status, body] as const;
+		};
+		const approve = (document_ids: string[]) =>
+			call(
+				"submission",
+				{ ...managed, ...mail, version: 1, document_ids, scheduled_for },
+				managedOwner,
+			);
+		assert.equal((await approve([id(322)]))[0], 422);
+		const ids = manifest.map((file) => file.document_id);
+		assert.equal((await approve([ids[0] ?? "", id(329)]))[0], 422);
+		const firstFile = manifest[0];
+		assert.ok(firstFile);
+		const missingKey = `sha256/${firstFile.sha256}`;
+		const savedBytes = files.get(missingKey);
+		assert.ok(savedBytes);
+		files.delete(missingKey);
+		assert.equal((await approve(ids))[0], 422);
+		files.set(missingKey, savedBytes);
+		const [accepted, approved] = await approve(ids);
+		assert.equal(accepted, 200);
+		assert.equal((await ownerAction(d, "send-now"))[0], 200);
+		await db.query(`begin; set local engine.job = 'old_system';
+			delete from email_document where document_id = '${firstFile.document_id}';
+			insert into email_document (email_activity_id, document_id) values ('${id(321)}', '${firstFile.document_id}');
+			commit;`);
+		assert.equal((await call("claim", { version: 2 }))[0], 422);
+		await db.query(`begin; set local engine.job = 'old_system';
+			insert into email_document (email_activity_id, document_id) values ('${id(320)}', '${firstFile.document_id}');
+			commit;`);
+		const [claimed, lease] = await call("claim", { version: 2 });
+		assert.equal(claimed, 200);
+		assert.partialDeepStrictEqual(lease.manifest, { attachments: manifest });
+		assert.ok(isArguments(lease.manifest));
+		assert.equal(sortedHash(lease.manifest), approved.manifest_sha256);
+		assert.equal(
+			sortedHash({ ...lease.manifest, draft_id: sendLater.manifest.draft_id }),
+			sendLater.manifest_sha256,
+		);
+		const first = manifest[0];
+		assert.ok(first);
+		const key = `sha256/${first.sha256}`;
+		const original = files.get(key);
+		assert.ok(original);
+		files.delete(key);
+		await db.query(
+			"update reply_draft_release set claim_expires_at = now() - interval '1 second' where draft_id = $1",
+			[d],
+		);
+		assert.equal((await call("claim", { version: 2 }))[0], 422);
+		files.set(key, original);
+		const [, reclaimed] = await call("claim", { version: 2 });
+		assert.notEqual(reclaimed.claim_token, lease.claim_token);
+		const dispatch = {
+			version: 2,
+			attempt_id: id(325),
+			claim_token: reclaimed.claim_token,
+			manifest_sha256: approved.manifest_sha256,
+		};
+		assert.equal(
+			(
+				await call("dispatch", {
+					...dispatch,
+					staged_attachments: manifest.slice(1),
+				})
+			)[0],
+			409,
+		);
+		files.set(key, "synthetic bad");
+		assert.equal(
+			(
+				await call("dispatch", { ...dispatch, staged_attachments: manifest })
+			)[0],
+			422,
+		);
+		files.set(key, original);
+		assert.equal(
+			(await call("dispatch", { ...dispatch, staged_attachments: manifest }))[1]
+				.granted,
+			true,
+		);
+		assert.equal((await ownerAction(d, "cancel"))[1].state, "started");
+		assert.equal((await ownerAction(d, "send-now"))[1].state, "started");
+		assert.equal(
+			(
+				await call("failure", {
+					version: 2,
+					...sendLater.not_submitted,
+				})
+			)[0],
+			200,
+		);
+		assert.equal(
+			(
+				await call(
+					"retry",
+					{ version: 2, previous_attempt_id: id(325), attempt_id: id(326) },
+					managedOwner,
+				)
+			)[0],
+			200,
+		);
+		const [retried, next] = await call("claim", { version: 3 });
+		assert.equal(retried, 200);
+		assert.partialDeepStrictEqual(next.manifest, { attachments: manifest });
+		assert.equal(next.attempt_id, sendLater.retry_attempt_id);
+		assert.equal(
+			(
+				await call("dispatch", {
+					version: 3,
+					attempt_id: next.attempt_id,
+					claim_token: next.claim_token,
+					manifest_sha256: next.manifest_sha256,
+					staged_attachments: manifest,
+				})
+			)[1].granted,
+			true,
+		);
+		assert.partialDeepStrictEqual(await fixtureState(d), {
+			outcome: "pending",
+		});
+		const binding_id = "sample-scheduled-binding";
+		const sent_item_id = "sample-scheduled-sent-item";
+		await observe({ ...fixture.capture, binding_id, sent_item_id }, false);
+		assert.partialDeepStrictEqual(await fixtureState(d), {
+			outcome: "pending",
+		});
+		assert.equal(
+			(
+				await call("binding", {
+					version: 3,
+					attempt_id: next.attempt_id,
+					binding_id,
+				})
+			)[0],
+			200,
+		);
+		assert.partialDeepStrictEqual(await fixtureState(d), {
+			outcome: "confirmed_sent",
+			sent_item_id,
+		});
+		assert.equal(
+			(
+				await call("binding", {
+					version: 3,
+					attempt_id: next.attempt_id,
+					binding_id,
+				})
+			)[0],
+			200,
+		);
+		await observe({ ...fixture.capture, binding_id, sent_item_id }, false);
+		assert.partialDeepStrictEqual(await fixtureState(d), {
+			outcome: "confirmed_sent",
+			sent_item_id,
+		});
+	});
 
 	test("managed approval freezes the exact manifest and both legacy doors exclude it", async () => {
 		const d = await managedDraft(200);
@@ -1443,12 +1874,33 @@ commit;`);
 
 	test("a populated upgrade preserves old approvals and agrees with the fresh release constraints", async () => {
 		const draftId = await managedDraft(230);
+		const existing = await managedDraft(231);
+		await managedRelease(existing);
 		const [status] = await submit(draftId);
 		assert.equal(status, 200);
 		const migration = (await readSchema("add-reply-draft-release.sql")).replace(
 			/^begin;$|^commit;$/gm,
 			"",
 		);
+		const schedule = (await readSchema("add-reply-draft-schedule.sql")).replace(
+			/^begin;$|^commit;$/gm,
+			"",
+		);
+		const catalog = () =>
+			db.query(`
+			select 'column' as object, attname as name, jsonb_build_array(format_type(atttypid, atttypmod), attnotnull, attacl) as definition
+				from pg_attribute where attrelid = 'reply_draft_release'::regclass and attnum > 0 and not attisdropped
+			union all
+			select 'policy', policyname, jsonb_build_array(roles, cmd, qual, with_check)
+				from pg_policies where schemaname = 'next' and tablename = 'reply_draft_release'
+			union all
+			select 'table', relname, jsonb_build_array(relrowsecurity, relforcerowsecurity, relacl)
+				from pg_class where oid = 'reply_draft_release'::regclass
+			union all
+			select 'trigger', tgname, jsonb_build_array(pg_get_triggerdef(oid))
+				from pg_trigger where tgrelid = 'reply_draft_release'::regclass and not tgisinternal
+			order by 1, 2
+		`);
 		const constraints = () =>
 			db.query(`
 		select conrelid::regclass::text, conname, pg_get_constraintdef(oid)
@@ -1456,6 +1908,7 @@ commit;`);
 			'reply_draft_review_basis'::regclass, 'reply_draft_sent_capture'::regclass)
 		order by 1, 2`);
 		const { rows } = await constraints();
+		const fresh = (await catalog()).rows;
 		await db.query("begin");
 		try {
 			await db.query(
@@ -1463,7 +1916,28 @@ commit;`);
 			);
 			await db.query(migration);
 			await db.query(migration);
+			await db.query(
+				`
+				insert into reply_draft_release (draft_id, approved_revision, mailbox_user_id, manifest, manifest_sha256)
+				select id, revision, owner_user_id, jsonb_build_object(
+					'draft_id', id, 'approved_revision', revision, 'mailbox_user_id', owner_user_id, 'source_activity_id', email_activity_id,
+					'subject', subject, 'body', body, 'to', to_address, 'cc', cc_address, 'attachments', '[]'::jsonb), repeat('0', 64)
+				from reply_draft where id = $1`,
+				[existing],
+			);
+			await db.query(schedule);
+			await db.query(schedule);
 			assert.deepEqual((await constraints()).rows, rows);
+			assert.deepEqual((await catalog()).rows, fresh);
+			assert.deepEqual(
+				(
+					await db.query(
+						"select outcome, scheduled_for, cancelled_at from reply_draft_release where draft_id = $1",
+						[existing],
+					)
+				).rows,
+				[{ outcome: "pending", scheduled_for: null, cancelled_at: null }],
+			);
 			const old = await db.query(
 				`
 			select d.status, d.revision, r.outcome, b.review_activity_id

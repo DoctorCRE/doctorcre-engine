@@ -3,6 +3,15 @@ import { type Context, Hono } from "hono";
 import { sql, type Transaction } from "kysely";
 import { jsonArrayFrom, jsonObjectFrom } from "kysely/helpers/postgres";
 import { answerNextRead, isoMillis, Refusal, refuse } from "./answer.ts";
+import {
+	type AttachmentEnv,
+	encodeFilename,
+	isReplyAttachments,
+	type ReplyAttachment,
+	replyAttachment,
+	replyAttachmentBytes,
+	verifyReplyAttachment,
+} from "./attachments.ts";
 import type { JsonObject } from "./database.d.ts";
 import { sqlState } from "./failure.ts";
 import {
@@ -16,6 +25,8 @@ import { nextTransaction, setNextReadViewer } from "./next-connection.ts";
 import type { DB } from "./next-database.d.ts";
 import { answerNextSave, type NextSaveEnv } from "./next-door.ts";
 import { stampNextSave } from "./next-save.ts";
+import { defaultPartnerTimeZone } from "./preferences.ts";
+import { resolveReplySchedule } from "./reply-schedule.ts";
 import {
 	type Fitted,
 	fit,
@@ -45,6 +56,7 @@ const submission = {
 	cc: isText,
 	delivery_contract: optional((v: unknown): v is "managed" => v === "managed"),
 	review_activity_id: optional(isUuid),
+	scheduled_for: optional(isInstant),
 	...draftVersion,
 	...text,
 	document_ids: (v: unknown): v is string[] =>
@@ -282,7 +294,7 @@ function savePendingDraft(
 	);
 }
 
-export const replyDrafts = new Hono<NextSaveEnv>().post(
+export const replyDrafts = new Hono<AttachmentEnv>().post(
 	"/reply-drafts/:id/submission",
 	(c) =>
 		answerNextSave(
@@ -305,7 +317,13 @@ export const replyDrafts = new Hono<NextSaveEnv>().post(
 			async (tx, request) => {
 				const draft = await locked(tx, c, request.draft_id);
 				if (request.delivery_contract === "managed")
-					return approveRelease(tx, draft, request);
+					return approveRelease(tx, draft, request, c.env);
+				if (request.scheduled_for !== undefined)
+					fail(
+						new Refusal(400, "invalid_field_value", {
+							fields: ["scheduled_for"],
+						}),
+					);
 				if (
 					request.review_activity_id ||
 					(await hasManagedRelease(tx, draft.id))
@@ -357,6 +375,30 @@ export const replyDrafts = new Hono<NextSaveEnv>().post(
 );
 
 replyDrafts
+	.get("/reply-drafts/:id/schedule-preview", async (c) => {
+		const id = c.req.param("id");
+		if (!isUuid(id)) return refuse(c, new Refusal(404, "not_found"));
+		return answerNextRead(c, "read-reply-draft", async (db, userId) => {
+			const draft = await db
+				.selectFrom("reply_draft")
+				.select("owner_user_id")
+				.where("id", "=", id)
+				.executeTakeFirst();
+			if (!draft) return new Refusal(404, "not_found");
+			if (draft.owner_user_id !== userId)
+				return new Refusal(403, "not_mailbox_owner");
+			const preference = await db
+				.selectFrom("user_preference")
+				.select("time_zone")
+				.where("user_id", "=", userId)
+				.executeTakeFirst();
+			return resolveReplySchedule(
+				c.req.query(),
+				preference?.time_zone ?? defaultPartnerTimeZone,
+				Date.now(),
+			);
+		});
+	})
 	.get("/reply-drafts/:id", async (c) => {
 		const id = c.req.param("id");
 		if (!isUuid(id)) return refuse(c, new Refusal(404, "not_found"));
@@ -369,7 +411,25 @@ replyDrafts
 						.onRef("release.draft_id", "=", "r.id")
 						.onRef("release.approved_revision", "=", "r.revision"),
 				)
+				.leftJoinLateral(
+					(eb) =>
+						eb
+							.selectFrom("reply_draft_release as history")
+							.select("history.manifest")
+							.whereRef("history.draft_id", "=", "r.id")
+							.where("history.cancelled_at", "is not", null)
+							.where("r.status", "=", "pending")
+							.orderBy("history.approved_revision", "desc")
+							.limit(1)
+							.as("cancelled"),
+					(join) => join.onTrue(),
+				)
 				.select([
+					sql<
+						ReplyAttachment[] | null
+					>`coalesce(release.manifest, cancelled.manifest) -> 'attachments'`.as(
+						"frozen_attachments",
+					),
 					draftSendOutcome.as("send_outcome"),
 					"r.id as draft_id",
 					"r.owner_user_id",
@@ -381,18 +441,20 @@ replyDrafts
 					"r.body",
 					sql<
 						string | null
-					>`case when r.status = 'pending' then e.sender else r.to_address end`.as(
+					>`coalesce(cancelled.manifest ->> 'to', case when r.status = 'pending' then e.sender else r.to_address end)`.as(
 						"to",
 					),
-					sql<string | null>`case when r.status = 'pending' then (
+					sql<
+						string | null
+					>`coalesce(cancelled.manifest ->> 'cc', case when r.status = 'pending' then (
 						select min(pe.address::text) from app_user u join party_email pe on pe.party_id = u.id
 						where u.id <> r.owner_user_id and pe.is_primary and pe.label = 'work'
 						having count(*) = 1
-					) else r.cc_address end`.as("cc"),
+					) else r.cc_address end)`.as("cc"),
 				])
 				.select((eb) => [
 					sourceInMailbox(eb.ref("e.activity_id"), userId, {
-						requireMailbox: sql<boolean>`release.draft_id is not null`,
+						requireMailbox: sql<boolean>`release.draft_id is not null or cancelled.manifest is not null`,
 					}).as("source_visible"),
 					jsonObjectFrom(
 						eb
@@ -419,6 +481,8 @@ replyDrafts
 								"attempt_id",
 								"outcome",
 								"ready_at",
+								isoMillis(sql.ref("scheduled_for")).as("scheduled_for"),
+								isoMillis(sql.ref("dispatched_at")).as("dispatched_at"),
 								"review_required_at",
 								"failure_reason",
 								"failed_at",
@@ -446,6 +510,7 @@ replyDrafts
 				source_visible,
 				release,
 				send_outcome,
+				frozen_attachments,
 				...detail
 			} = draft;
 			if (owner_user_id !== userId)
@@ -458,6 +523,7 @@ replyDrafts
 			);
 			return {
 				...detail,
+				attachments: frozen_attachments ?? detail.attachments,
 				...(release && { release }),
 				...(send_outcome && { send_outcome }),
 				...(release?.review_required_at &&
@@ -469,9 +535,11 @@ replyDrafts
 	})
 	.post("/reply-drafts/:id/edit", (c) => savePendingDraft(c, "edit"))
 	.post("/reply-drafts/:id/dismissal", (c) => savePendingDraft(c, "dismissal"))
-	.post("/reply-drafts/:id/retry", (c) => saveRetry(c));
+	.post("/reply-drafts/:id/retry", saveRetry)
+	.post("/reply-drafts/:id/send-now", (c) => changeSchedule(c, "send-now"))
+	.post("/reply-drafts/:id/cancel", (c) => changeSchedule(c, "cancel"));
 
-export const replyJobs = new Hono<NextSaveEnv>()
+export const replyJobs = new Hono<AttachmentEnv>()
 	.post("/reply-drafts", async (c) => {
 		const response = await answerNextSave(
 			c,
@@ -643,6 +711,7 @@ export const replyJobs = new Hono<NextSaveEnv>()
 
 replyJobs
 	.get("/reply-draft-releases", listReleases)
+	.get("/reply-drafts/:id/documents/:document", fetchReleaseAttachment)
 	.post("/reply-drafts/:id/claim", claimRelease)
 	.post("/reply-drafts/:id/dispatch", dispatchRelease)
 	.post("/reply-drafts/:id/binding", bindRelease)
@@ -681,7 +750,11 @@ async function replyEvidence(
 		join email source on source.activity_id = d.email_activity_id
 		join activity a on a.id = source.activity_id
 		${observed ? sql`left join reply_draft_review_basis basis on basis.draft_id = d.id` : sql``}
-		left join reply_draft_release r on r.draft_id = d.id and r.approved_revision = d.revision
+		left join lateral (
+			select release.* from reply_draft_release release where release.draft_id = d.id
+				and (release.approved_revision = d.revision or (d.status = 'pending' and release.cancelled_at is not null))
+			order by release.approved_revision desc limit 1
+		) r on true
 		left join lateral (
 			select observed.id, observed.happened_at, access.visible, case when access.visible then e.body end as body,
 				(observed.happened_at, observed.id) > (a.happened_at, a.id) as after_source,
@@ -781,7 +854,11 @@ async function checkReview(
 	};
 }
 
-function currentRelease(tx: Transaction<DB>, draft: LockedDraft) {
+function currentRelease(
+	tx: Transaction<DB>,
+	draft: LockedDraft,
+	revision = draft.revision,
+) {
 	return tx
 		.selectFrom("reply_draft_release")
 		.selectAll()
@@ -792,7 +869,7 @@ function currentRelease(tx: Transaction<DB>, draft: LockedDraft) {
 			),
 		])
 		.where("draft_id", "=", draft.id)
-		.where("approved_revision", "=", draft.revision)
+		.where("approved_revision", "=", revision)
 		.executeTakeFirst();
 }
 
@@ -828,9 +905,14 @@ async function freezeRelease(
 	draft: LockedDraft,
 	values: { subject: string; body: string; to: string; cc: string },
 	review: Exclude<Awaited<ReturnType<typeof checkReview>>, Refusal>,
-	retry?: { attempt_id: string; previous_attempt_id: string },
+	options: {
+		attachments: ReplyAttachment[];
+		scheduled_for?: string;
+		retry?: { attempt_id: string; previous_attempt_id: string };
+	},
 ) {
 	const { subject, body, to, cc } = values;
+	const { attachments, scheduled_for, retry } = options;
 	const approved = await tx
 		.updateTable("reply_draft")
 		.set({
@@ -854,7 +936,7 @@ async function freezeRelease(
 		body,
 		to: approved.to_address,
 		cc: approved.cc_address,
-		attachments: [],
+		attachments,
 	};
 	const manifest_sha256 = sortedHash(manifest);
 	await tx
@@ -865,6 +947,7 @@ async function freezeRelease(
 			mailbox_user_id: draft.owner_user_id,
 			manifest,
 			manifest_sha256,
+			...(scheduled_for && { scheduled_for, ready_at: scheduled_for }),
 			...retry,
 		})
 		.execute();
@@ -874,6 +957,7 @@ async function freezeRelease(
 		sha256: digest(values),
 		manifest_sha256,
 		status: "approved",
+		...(scheduled_for && { scheduled_for }),
 		...(retry && { attempt_id: retry.attempt_id }),
 	};
 }
@@ -882,6 +966,7 @@ async function approveRelease(
 	tx: Transaction<DB>,
 	draft: LockedDraft,
 	request: Fitted<typeof submission>,
+	env: AttachmentEnv["Bindings"],
 ) {
 	if (draft.revision !== request.version)
 		fail(new Refusal(409, "version_conflict", { version: draft.revision }));
@@ -891,11 +976,27 @@ async function approveRelease(
 		(!release?.review_required_at || !request.review_activity_id)
 	)
 		fail(draftChanged(draft.revision));
-	if (request.document_ids.length)
-		fail(new Refusal(422, "invalid_field_value", { fields: ["document_ids"] }));
+	const scheduled_for =
+		request.scheduled_for && new Date(request.scheduled_for).toISOString();
+	if (scheduled_for && Date.parse(scheduled_for) <= Date.now())
+		fail(new Refusal(422, "pick_another_send_time"));
 	const review = await checkReview(tx, draft, request.review_activity_id);
 	if (review instanceof Refusal) return fail(review);
-	return freezeRelease(tx, draft, request, review);
+	if (
+		new Set(request.document_ids.map((id) => id.toLowerCase())).size !==
+		request.document_ids.length
+	)
+		fail(new Refusal(422, "invalid_field_value", { fields: ["document_ids"] }));
+	const attachments = await checkedAttachments(
+		tx,
+		env,
+		draft.owner_user_id,
+		request.document_ids,
+	);
+	return freezeRelease(tx, draft, request, review, {
+		attachments,
+		...(scheduled_for && { scheduled_for }),
+	});
 }
 
 function releaseRequest<S extends Shape>(
@@ -917,7 +1018,7 @@ function releaseRequest<S extends Shape>(
 const mailboxLock = (tx: Transaction<DB>, mailbox: string) =>
 	sql`select lock_reply_sent_mailbox(${mailbox}::uuid)`.execute(tx);
 
-function saveRetry(c: Context<NextSaveEnv>) {
+function saveRetry(c: Context<AttachmentEnv>) {
 	return answerNextSave(
 		c,
 		"reply-release-retry",
@@ -967,6 +1068,7 @@ function saveRetry(c: Context<NextSaveEnv>) {
 				return fail(draftChanged(draft.revision));
 			const review = await checkReview(tx, draft, request.review_activity_id);
 			if (review instanceof Refusal) return fail(review);
+			const attachments = await checkFrozenAttachments(tx, c.env, release);
 			return freezeRelease(
 				tx,
 				draft,
@@ -978,8 +1080,11 @@ function saveRetry(c: Context<NextSaveEnv>) {
 				},
 				review,
 				{
-					attempt_id: request.attempt_id,
-					previous_attempt_id: request.previous_attempt_id,
+					attachments,
+					retry: {
+						attempt_id: request.attempt_id,
+						previous_attempt_id: request.previous_attempt_id,
+					},
 				},
 			);
 		},
@@ -990,12 +1095,215 @@ function waitingRelease(release: Awaited<ReturnType<typeof requireRelease>>) {
 	return (
 		release.outcome === "pending" &&
 		release.due &&
+		!release.cancelled_at &&
 		!release.dispatched_at &&
 		!release.review_required_at
 	);
 }
 
-function claimRelease(c: Context<NextSaveEnv>) {
+type Release = Awaited<ReturnType<typeof requireRelease>>;
+const sameAttachments = (a: ReplyAttachment[], b: ReplyAttachment[]) =>
+	sortedHash({ attachments: a }) === sortedHash({ attachments: b });
+
+function frozenAttachments(release: Release) {
+	const { manifest } = release;
+	if (
+		!isArguments(manifest) ||
+		!isReplyAttachments(manifest.attachments) ||
+		sortedHash(manifest) !== release.manifest_sha256
+	)
+		return fail(draftChanged(release.approved_revision));
+	return manifest.attachments;
+}
+
+async function checkedAttachments(
+	tx: Transaction<DB>,
+	env: AttachmentEnv["Bindings"],
+	mailbox: string,
+	ids: string[],
+) {
+	const entries: ReplyAttachment[] = [];
+	for (const id of ids) {
+		const document = await replyAttachment(tx, id, mailbox);
+		if (!document || !(await verifyReplyAttachment(env, document)))
+			return fail(
+				new Refusal(422, "reply_attachment_unavailable", { document_id: id }),
+			);
+		entries.push(document.entry);
+	}
+	return entries;
+}
+
+async function checkFrozenAttachments(
+	tx: Transaction<DB>,
+	env: AttachmentEnv["Bindings"],
+	release: Release,
+	expected = frozenAttachments(release),
+) {
+	const current = await checkedAttachments(
+		tx,
+		env,
+		release.mailbox_user_id,
+		expected.map((file) => file.document_id),
+	);
+	if (!sameAttachments(expected, current))
+		return fail(new Refusal(422, "reply_attachment_unavailable"));
+	return expected;
+}
+
+function closeForReview(tx: Transaction<DB>, draft: LockedDraft) {
+	return changeRelease(tx, draft)
+		.set({
+			review_required_at: sql<string>`clock_timestamp()`,
+			claim_token: null,
+			claim_expires_at: null,
+		})
+		.execute();
+}
+
+async function changeSchedule(
+	c: Context<AttachmentEnv>,
+	action: "send-now" | "cancel",
+) {
+	const response = await answerNextSave(
+		c,
+		`reply-release-${action}`,
+		(body) => releaseRequest(c, body, {}, []),
+		async (tx, request) => {
+			const draft = await locked(tx, c, request.draft_id);
+			const release = await currentRelease(tx, draft, request.version);
+			if (!release?.scheduled_for) return fail(draftChanged(draft.revision));
+			const receipt = {
+				draft_id: draft.id,
+				version: release.approved_revision,
+				attempt_id: release.attempt_id,
+			};
+			if (release.cancelled_at)
+				return {
+					...receipt,
+					state: "cancelled",
+					version: release.approved_revision + 1,
+					status: "pending",
+				};
+			if (release.dispatched_at || release.outcome !== "pending")
+				return {
+					...receipt,
+					state:
+						release.dispatched_at && release.outcome === "pending"
+							? "started"
+							: release.outcome,
+				};
+			if (draft.revision !== request.version)
+				return fail(draftChanged(draft.revision));
+			if (action === "cancel") {
+				await changeRelease(tx, draft)
+					.set({
+						cancelled_at: sql<string>`clock_timestamp()`,
+						claim_token: null,
+						claim_expires_at: null,
+					})
+					.execute();
+				return {
+					...receipt,
+					state: "cancelled",
+					version: draft.revision + 1,
+					status: "pending",
+				};
+			}
+			if (release.review_required_at) return fail(draftChanged(draft.revision));
+			const review = await checkReview(tx, draft);
+			if (review instanceof Refusal) {
+				await closeForReview(tx, draft);
+				return {
+					state: "review_required",
+					review: isArguments(review.extra) ? review.extra : {},
+				};
+			}
+			if (!release.due)
+				await changeRelease(tx, draft)
+					.set({ ready_at: sql<string>`least(ready_at, clock_timestamp())` })
+					.execute();
+			return { ...receipt, state: "ready" };
+		},
+	);
+	if (!response.ok || action === "cancel") return response;
+	const result: unknown = await response.clone().json();
+	return isArguments(result) &&
+		result.state === "review_required" &&
+		isArguments(result.review)
+		? refuse(c, new Refusal(409, "draft_changed", result.review))
+		: response;
+}
+
+async function fetchReleaseAttachment(c: Context<AttachmentEnv>) {
+	const { id, document } = c.req.param();
+	const { version, claim_token } = c.req.query();
+	if (!isUuid(id) || !isUuid(document))
+		return refuse(c, new Refusal(404, "not_found"));
+	if (
+		!version ||
+		!/^\d+$/.test(version) ||
+		!isChangeId(Number(version)) ||
+		!isUuid(claim_token)
+	)
+		return refuse(
+			c,
+			new Refusal(400, "invalid_field_value", {
+				fields: ["version", "claim_token"],
+			}),
+		);
+	const writer = c.env.DATABASE_WRITER;
+	if (!writer) return refuse(c, new Refusal(503, "database_unavailable"));
+	try {
+		return await nextTransaction(
+			writer.connectionString,
+			"save",
+			async (tx) => {
+				await stampNextSave(tx, c.get("stamp"));
+				const draft = await locked(tx, c, id);
+				const release = await requireRelease(tx, draft, Number(version));
+				if (
+					!waitingRelease(release) ||
+					!release.lease_live ||
+					release.claim_token !== claim_token
+				)
+					return fail(draftChanged(draft.revision));
+				const expected = frozenAttachments(release).find(
+					(file) => file.document_id === document.toLowerCase(),
+				);
+				if (!expected) return fail(new Refusal(404, "not_found"));
+				const current = await replyAttachment(
+					tx,
+					document,
+					draft.owner_user_id,
+				);
+				if (!current || !sameAttachments([expected], [current.entry]))
+					return fail(new Refusal(422, "reply_attachment_unavailable"));
+				const body = await replyAttachmentBytes(c.env, current);
+				if (!body)
+					return fail(new Refusal(422, "reply_attachment_unavailable"));
+				return new Response(body, {
+					headers: {
+						"Content-Type": expected.content_type,
+						"Content-Length": String(expected.bytes),
+						"Content-Disposition": `attachment; filename*=UTF-8''${encodeFilename(expected.name)}`,
+						"X-Content-Type-Options": "nosniff",
+						"Cache-Control": "private, no-store",
+					},
+				});
+			},
+		);
+	} catch (error) {
+		return refuse(
+			c,
+			error instanceof SaveRefusal
+				? error.refusal
+				: new Refusal(503, "database_unavailable"),
+		);
+	}
+}
+
+function claimRelease(c: Context<AttachmentEnv>) {
 	return answerNextSave(
 		c,
 		"reply-release-claim",
@@ -1005,6 +1313,7 @@ function claimRelease(c: Context<NextSaveEnv>) {
 			const release = await requireRelease(tx, draft, request.version);
 			if (!waitingRelease(release) || release.lease_live)
 				return fail(draftChanged(draft.revision));
+			await checkFrozenAttachments(tx, c.env, release);
 			const lease = await changeRelease(tx, draft)
 				.set({
 					claim_token: crypto.randomUUID(),
@@ -1022,7 +1331,7 @@ function claimRelease(c: Context<NextSaveEnv>) {
 	);
 }
 
-async function dispatchRelease(c: Context<NextSaveEnv>) {
+async function dispatchRelease(c: Context<AttachmentEnv>) {
 	const body: unknown = await c.req.json().catch(() => undefined);
 	if (!isArguments(body)) return refuse(c, new Refusal(400, "invalid_json"));
 	const request = releaseRequest(
@@ -1032,6 +1341,7 @@ async function dispatchRelease(c: Context<NextSaveEnv>) {
 			claim_token: isUuid,
 			attempt_id: isUuid,
 			manifest_sha256: isDigest,
+			staged_attachments: optional(isReplyAttachments),
 		},
 		["claim_token", "attempt_id", "manifest_sha256"],
 	);
@@ -1060,16 +1370,13 @@ async function dispatchRelease(c: Context<NextSaveEnv>) {
 				if (release.dispatched_at) return { ...receipt, granted: false };
 				if (!waitingRelease(release) || !release.lease_live)
 					return draftChanged(draft.revision);
+				const attachments = frozenAttachments(release);
+				if (!sameAttachments(attachments, request.staged_attachments ?? []))
+					return draftChanged(draft.revision, "attachments_not_staged");
+				await checkFrozenAttachments(tx, c.env, release, attachments);
 				const review = await checkReview(tx, draft);
 				if (review instanceof Refusal) {
-					// Commit the closed release before returning current review evidence.
-					await changeRelease(tx, draft)
-						.set({
-							review_required_at: sql<string>`clock_timestamp()`,
-							claim_token: null,
-							claim_expires_at: null,
-						})
-						.execute();
+					await closeForReview(tx, draft);
 					return review;
 				}
 				const fenced = await changeRelease(tx, draft)
@@ -1221,6 +1528,7 @@ async function listReleases(c: Context<NextSaveEnv>) {
 					.where("r.outcome", "=", "pending")
 					.where("r.ready_at", "<=", sql<string>`clock_timestamp()`)
 					.where("r.dispatched_at", "is", null)
+					.where("r.cancelled_at", "is", null)
 					.where("r.review_required_at", "is", null)
 					.where(
 						sql<boolean>`coalesce(r.claim_expires_at <= clock_timestamp(), true)`,
