@@ -8231,6 +8231,131 @@ async function claimChild(credential: string) {
 
 const childPath = (id: string) => `/child-jobs/${id}`;
 
+test("the stamped engine role cannot start three Doc child jobs in one update", async () => {
+	const { path, jobs } = await startChildJobs(3);
+	await childRequest(path, 202, { jobs });
+	await db.query("begin; set local role engine");
+	try {
+		await db.query("select set_config('engine.user_id', $1, true)", [owner]);
+		const start = (slots = "") =>
+			db.query(
+				`update doc_child_job set state = 'working',
+					claim_id = gen_random_uuid(), claim_until = 'infinity'${slots}
+				where owner_user_id = $1 and state = 'queued'`,
+				[owner],
+			);
+		await db.query("savepoint attempt");
+		await assert.rejects(start(), {
+			code: "23514",
+			constraint: "doc_child_job_working_has_slot",
+		});
+		await db.query("rollback to savepoint attempt");
+		await assert.rejects(start(", working_slot = queue_position"), {
+			code: "23514",
+			constraint: "doc_child_job_working_slot_check",
+		});
+		await db.query("rollback to savepoint attempt");
+		await assert.rejects(start(", working_slot = least(queue_position, 2)"), {
+			code: "23505",
+			constraint: "doc_child_job_working_slot",
+		});
+	} finally {
+		await db.query("rollback");
+	}
+});
+
+test("Doc child reads expire working claims and allow retry without another poll", async () => {
+	const { parent, path, jobs } = await startChildJobs(2);
+	await childRequest(path, 202, { jobs });
+	const credential = await issue(owner);
+	await claim(credential);
+	const first = await claimChild(credential);
+	const second = await claimChild(credential);
+	const expireChild = (id: string) =>
+		db.query(
+			"update doc_child_job set claim_until = '-infinity' where id = $1",
+			[id],
+		);
+
+	await expireChild(first.job.id);
+	const chat = z
+		.object({ child_jobs: z.array(childJobView) })
+		.parse(await childRequest(`/conversations/${parent.conversation_id}`, 200));
+	await expireChild(second.job.id);
+	const detail = childJobView.parse(
+		await childRequest(childPath(second.job.id), 200),
+	);
+	assert.deepEqual(
+		chat.child_jobs.map(({ id, state }) => [id, state]),
+		[
+			[first.job.id, "failed"],
+			[second.job.id, "working"],
+		],
+	);
+	assert.equal(detail.state, "failed");
+	assert.deepEqual(
+		(
+			await db.query(
+				"select state, queue_slot, working_slot from doc_child_job where id = any($1::uuid[])",
+				[[first.job.id, second.job.id]],
+			)
+		).rows,
+		[
+			{ state: "failed", queue_slot: null, working_slot: null },
+			{ state: "failed", queue_slot: null, working_slot: null },
+		],
+	);
+	for (const { job } of [first, second]) {
+		assert.partialDeepStrictEqual(
+			childJobView.parse(
+				await childRequest(`${childPath(job.id)}/retry`, 202, {
+					idempotency_key: randomUUID(),
+				}),
+			),
+			{ state: "queued", retry_of: job.id, lead_id: job.lead_id },
+		);
+	}
+});
+
+test("a Doc child claim uses the canonical lead when another lead carries that legacy ID", async () => {
+	const {
+		path,
+		leads: [canonical],
+		jobs,
+	} = await startChildJobs(1);
+	const otherLead = await exampleLead("Example Alias Owner");
+	await db.query(
+		`with stamp as (select set_config('engine.job', 'old_system', true))
+		insert into outside_id (source, value, party_id)
+		select 'old_system_lead', $1, $2 from stamp`,
+		[canonical, otherLead.ref.id],
+	);
+	await db.query(
+		`with stamp as (select set_config('engine.job', 'old_system', true))
+		insert into party_email (party_id, address, label, is_primary)
+		select $1, 'canonical@example.test', 'work', true from stamp`,
+		[canonical],
+	);
+	const {
+		child_jobs: [queued],
+	} = z
+		.object({ child_jobs: z.array(childJobView) })
+		.parse(await childRequest(path, 202, { jobs }));
+	assert.ok(queued);
+	const credential = await issue(owner);
+	await claim(credential);
+	const response = await poll(credential, "ready", "lead_children");
+	assert.equal(response.status, 200);
+	const body: unknown = await response.json();
+	const child = childJobClaim.parse(body);
+	assert.equal(child.job.id, queued.id);
+	assert.equal(child.job.lead_id, canonical);
+	assert.equal(child.lead.source.ref.id, canonical);
+	assert.partialDeepStrictEqual(body, {
+		lead: { email: "canonical@example.test" },
+	});
+});
+
 test("five Doc child jobs keep their queue, question and results bound to the exact leads", async () => {
 	const { parent, path, leads, jobs } = await startChildJobs(5);
 	const credential = await issue(owner);
