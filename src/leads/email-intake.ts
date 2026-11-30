@@ -88,35 +88,33 @@ function quotesFact(evidence: string, fact: string) {
 	);
 }
 
-const phoneToken =
-	/((?:(?:(?:\+\d+|1)[ \t-]?)?\(\d+\)[. \t-]?\d+|\+?\d+)(?:(?:[. \t]|[ \t]?-+[ \t]?)\d+)*)(?:[ \t]*(?:ext\.?|x)[ \t]*\d+)?/gi;
-const phoneWord = /[\w+]/;
+const phoneExtension = String.raw`(?:[ \t]*(?:ext\.?|x)[ \t]*\d+)?`;
+const proposedPhonePattern = new RegExp(
+	String.raw`^(\+?(?:\d|\(\d+\))(?:[ \t.-]*(?:\d|\(\d+\)))*)${phoneExtension}$`,
+	"i",
+);
 
-function e164Phone(number: string) {
+function parseProposedPhone(value: string) {
+	const number = proposedPhonePattern.exec(value.trim())?.[1];
+	if (!number) return undefined;
 	const digits = number.replace(/\D/g, "");
 	if (digits.length < 7 || digits.length > 15) return undefined;
 	const prefix = digits.length === 10 && !number.startsWith("+") ? "+1" : "+";
 	return prefix + digits;
 }
 
-function proposedPhone(value: string) {
-	const trimmed = value.trim();
-	const [match] = trimmed.matchAll(phoneToken);
-	return match?.[0] === trimmed && match[1] ? e164Phone(match[1]) : undefined;
-}
-
-function bodyHasPhone(body: string, phone: string) {
-	for (const match of body.matchAll(phoneToken)) {
-		const [token, number] = match;
-		if (
-			number &&
-			!phoneWord.test(body[match.index - 1] ?? "") &&
-			!phoneWord.test(body[match.index + token.length] ?? "") &&
-			e164Phone(number) === phone
-		)
-			return true;
-	}
-	return false;
+function bodyHasPhone(body: string, e164: string) {
+	const domestic = /^\+1(\d{10})$/.exec(e164)?.[1];
+	const separator = String.raw`(?:[ \t()-]+|\.)?`;
+	const digits = (domestic ?? e164.slice(1)).split("").join(separator);
+	const prefix = domestic ? String.raw`(?:\+?1${separator})?` : String.raw`\+?`;
+	const left = String.raw`(?<![\p{L}\d_+]\(?)(?<!\d[.-]\(?)`;
+	const foreign = domestic ? String.raw`(?<!\+\d+[ \t().-]+)` : "";
+	const right = String.raw`(?!\d|[.-]\d|[\p{L}_])`;
+	return new RegExp(
+		String.raw`(?=${prefix}\(?${digits}${phoneExtension}${right})${left}${foreign}`,
+		"iu",
+	).test(body);
 }
 
 function identified(
@@ -144,7 +142,7 @@ function identified(
 	}
 	let normalizedPhone: string | undefined;
 	if (phone !== undefined) {
-		normalizedPhone = proposedPhone(phone);
+		normalizedPhone = parseProposedPhone(phone);
 		if (!normalizedPhone || !bodyHasPhone(body, normalizedPhone)) return;
 	}
 	if (street_address) {

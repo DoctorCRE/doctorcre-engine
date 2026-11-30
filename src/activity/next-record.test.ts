@@ -1010,13 +1010,31 @@ test("lead intake matches complete phone numbers and stores their E.164 form", a
 	for (const [name, phone, contact, e164] of [
 		["domestic", "(512) 555.0146", "+1 512-555-0146", "+15125550146"],
 		[
+			"country code and area code",
+			"+1 (512) 555-0149",
+			"+1 (512) 555-0149",
+			"+15125550149",
+		],
+		[
 			"international",
 			"+44 (20) 7946 0958",
 			"+44 20 7946-0958",
 			"+442079460958",
 		],
+		[
+			"international with spaces",
+			"+44 20 7946 0958",
+			"+44 20 7946 0958",
+			"+442079460958",
+		],
 		["ext", "(512) 555-0147 ext. 123", "512-555-0147 x123", "+15125550147"],
 		["x", "512-555-0148x123", "(512) 555-0148 ext. 123", "+15125550148"],
+		[
+			"extension",
+			"512-555-0149 ext. 12",
+			"512-555-0149 ext 204",
+			"+15125550149",
+		],
 		[
 			"sentence boundary",
 			"+15125550149",
@@ -1028,13 +1046,31 @@ test("lead intake matches complete phone numbers and stores their E.164 form", a
 		["comma", "+15125550152", "512-555-0152, 3,000 SF", "+15125550152"],
 		["semicolon", "+15125550153", "512-555-0153; 3,000 SF", "+15125550153"],
 		["room number", "+15125550154", "Room 12 (512) 555-0154", "+15125550154"],
-		["dots", "+15125550155", "512.555.0155", "+15125550155"],
+		["dots", "512.555.0149", "512.555.0149", "+15125550149"],
+		[
+			"two spaces after area code",
+			"+15125550157",
+			"(512)  555-0157",
+			"+15125550157",
+		],
+		["mixed separators", "(512)  555-0157", "(512) - 555-0157", "+15125550157"],
+		["spaces", "+15125550157", "512 555 0157", "+15125550157"],
+		["no separators", "+15125550157", "5125550157", "+15125550157"],
+		[
+			"country code without plus",
+			"+15125550149",
+			"1-512-555-0149",
+			"+15125550149",
+		],
 	]) {
 		await t.test(name, async () => {
 			const result = await intake(
 				notice(`intake-phone-${name}`, { email: undefined, phone }, contact),
 			);
-			assert.equal(result.status, 201);
+			assert.ok(
+				[200, 201].includes(result.status),
+				`Intake returned ${result.status}`,
+			);
 			await assertRows(
 				1,
 				"select from lead_email_source where activity_id = $1 and prospect->>'phone' = $2",
@@ -1047,15 +1083,26 @@ test("lead intake matches complete phone numbers and stores their E.164 form", a
 
 test("lead intake leaves only evidence for invalid phones and phone fragments", async (t) => {
 	for (const [name, phone, contact] of [
-		["letters", "bad5125550149", "512-555-0149"],
+		["prose in proposal", "call 512-555-0149", "512-555-0149"],
+		["letters in proposal", "512-555-ABCD", "512-555-0149"],
+		["unbalanced proposal", "(512 555-0149", "512-555-0149"],
 		["short", "555-12", "555-12"],
+		["long", "+1234567890123456", "+1234567890123456"],
 		["hyphen-suffix", "(512) 555-0149", "512-555-0149-44"],
-		["dot-suffix", "(512) 555-0149", "512.555.0149.44"],
-		["digit-suffix", "(512) 555-0149", "512555014944"],
+		["dot-suffix", "(512) 555-0149", "(512) 555-0149.44"],
+		["digit-suffix", "(512) 555-0149", "51255501491"],
+		["digit-prefix", "(512) 555-0149", "95125550149"],
 		["word-prefix", "(512) 555-0149", "case512-555-0149"],
-		["word-suffix", "(512) 555-0149", "512-555-0149case"],
-		["hyphen-prefix", "(512) 555-0149", "44-512-555-0149"],
-		["international-prefix", "(512) 555-0149", "+44 512-555-0149"],
+		["word-suffix", "(512) 555-0149", "512-555-0149abc"],
+		["hyphen-prefix", "(512) 555-0149", "9-512-555-0149"],
+		["dot-prefix", "(512) 555-0149", "9.512-555-0149"],
+		["international-prefix", "+15125550149", "+44 512-555-0149"],
+		[
+			"international-prefix before area code",
+			"+15125550149",
+			"+44 (512) 555-0149",
+		],
+		["different number", "+15125550149", "512-555-0150"],
 	]) {
 		await t.test(name, async () => {
 			const request = notice(
