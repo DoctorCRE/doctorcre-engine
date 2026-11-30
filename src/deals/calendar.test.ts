@@ -6,7 +6,11 @@ import { isArguments } from "../save-door.ts";
 import { copyTest, readSchema } from "../test-copy.ts";
 import { doorTest } from "../test-door.ts";
 import worker from "../worker.ts";
-import { readNextCalendarDates } from "./calendar.ts";
+import {
+	parseCalendarList,
+	readCalendarList,
+	readNextCalendarDates,
+} from "./calendar.ts";
 
 const { db, connectionString, setup, cleanup } = copyTest();
 const id = (n: number) =>
@@ -580,4 +584,146 @@ test("Calendar can add, move and undo the exact version of a Deal, Lead or Vendo
 			);
 		});
 	}
+});
+
+test("Calendar List pages every eligible typed row in either order across Central midnight", async (t) => {
+	const fixture = copyTest();
+	await fixture.setup();
+	t.after(fixture.cleanup);
+	await fixture.db.query(`begin;
+		set local engine.job = 'old_system';
+		insert into party (id, kind, name) values
+			('${alex}', 'person', 'Example First Partner'),
+			('${casey}', 'person', 'Example Second Partner'),
+			('${supplier}', 'company', 'Example Supply');
+		insert into app_user (id, slug) values ('${alex}', 'joe'), ('${casey}', 'dell');
+		insert into role (slug, label) values ('vendor', 'Vendor');
+		insert into party_role (party_id, role) values ('${supplier}', 'vendor');
+		insert into deal_kind (slug, label) values ('lease', 'Lease');
+		insert into phase (slug, label) values ('research', 'Research');
+		insert into deal (id, name, kind, owner_user_id) values ('${open}', 'Example Lease', 'lease', '${alex}');
+		insert into deal_phase_change (deal_id, happened_at, phase) values ('${open}', '2029-01-01', 'research');
+		insert into next_step (id, deal_id, party_id, owner_party_id, what, due_on, hold_until, resolution)
+		values
+			('${id(100)}', '${open}', null, '${alex}', 'Held step', '2030-01-14', '2030-02-01', null),
+			('${id(101)}', '${open}', null, '${casey}', 'Due today', '2030-01-15', null, null),
+			('${id(103)}', '${open}', null, null, 'Unassigned step', null, null, null),
+			('${id(104)}', null, '${supplier}', '${alex}', 'Vendor step', '2030-01-23', null, null),
+			('${id(109)}', '${open}', null, '${alex}', 'Finished step', '2030-01-15', null, 'done');
+		insert into next_step (id, deal_id, owner_party_id, item_title, item_bullets, source_ref, what, due_on)
+		values
+			('${id(99)}', '${open}', '${alex}', 'First tied step', '[]', 'example-first', 'Follow up', '2030-01-15'),
+			('${id(102)}', '${open}', '${alex}', 'Second tied step', '[]', 'example-second', 'Follow up', '2030-01-15');
+		insert into critical_date (id, deal_id, kind, due_on, source) values
+			('${id(98)}', '${open}', 'other', '2030-01-15', 'Example contract'),
+			('${id(101)}', '${open}', 'loi_expiry', '2030-01-15', 'Example contract'),
+			('${id(105)}', '${open}', 'other', '2030-01-18', 'Example contract'),
+			('${id(106)}', '${open}', 'other', '2030-01-28', 'Example contract'),
+			('${id(107)}', '${open}', 'other', '2030-01-14', 'Example contract'),
+			('${id(108)}', '${open}', 'other', '2030-01-15', 'Example proposal');
+		set local engine.job = '';
+		set local engine.user_id = '${alex}';
+		update critical_date set status = 'open' where id <> '${id(108)}';
+		commit;`);
+
+	const midnight = "2030-01-15T06:00:00Z";
+	const read = (params: string, now = midnight) => {
+		const input = parseCalendarList(new URLSearchParams(params));
+		assert.ok(!("status" in input));
+		return nextTransaction(fixture.connectionString, "read", (tx) =>
+			readCalendarList(tx, alex, input, now),
+		);
+	};
+	const item = (kind: string, n: number, label: string) => [kind, id(n), label];
+	const step = (n: number, label: string) => item("next_step", n, label);
+	const critical = (n: number, label: string) =>
+		item("critical_date", n, label);
+
+	for (const group of ["time", "deal"]) {
+		const rows = [];
+		let params = `owner=both&group=${group}&limit=2`;
+		let pageCount = 0;
+		for (;;) {
+			const page = await read(params);
+			assert.ok("items" in page);
+			assert.equal(page.as_of, "2030-01-15");
+			assert.ok(page.items.length <= 2);
+			rows.push(...page.items);
+			pageCount++;
+			if (!page.next_cursor) break;
+			assert.ok(pageCount < 8, "the cursor advances on every page");
+			params = `owner=both&group=${group}&limit=2&cursor=${page.next_cursor}`;
+		}
+		assert.equal(pageCount, 5);
+		const label = group === "time" ? "Today" : "Example Lease";
+		assert.deepEqual(
+			rows.map((row) => [row.source_kind, row.id, row.group_label]),
+			[
+				step(100, group === "time" ? "Late" : label),
+				critical(98, label),
+				critical(101, label),
+				step(99, label),
+				step(101, label),
+				step(102, label),
+				critical(105, group === "time" ? "This week" : label),
+				...(group === "time"
+					? [
+							step(104, "Next week"),
+							critical(106, "Later"),
+							step(103, "No date"),
+						]
+					: [
+							critical(106, label),
+							step(103, "Unassigned"),
+							step(104, "Other records"),
+						]),
+			],
+		);
+		assert.equal(
+			rows.find((row) => row.id === id(100))?.hold_until,
+			"2030-02-01",
+		);
+		assert.deepEqual(
+			rows
+				.filter((row) => row.id === id(101))
+				.map(({ beside, beside_source }) => [beside, beside_source]),
+			[
+				[`deal:${open}`, `critical_date:${id(101)}`],
+				[`deal:${open}`, `next_step:${id(101)}`],
+			],
+		);
+		assert.equal(
+			rows.find((row) => row.id === id(104))?.beside,
+			`vendor:${supplier}`,
+		);
+	}
+
+	for (const [owner, expected] of [
+		["joe", [100, 98, 101, 99, 102, 105, 104, 106]],
+		["dell", [101]],
+	] as const) {
+		const page = await read(`owner=${owner}`);
+		assert.ok("items" in page);
+		assert.deepEqual(
+			page.items.map((row) => row.id),
+			expected.map(id),
+		);
+		assert.ok(page.items.every((row) => row.owner === owner));
+	}
+
+	const justBeforeMidnight = "2030-01-15T05:59:59.999Z";
+	const beforeMidnight = await read("limit=2", justBeforeMidnight);
+	assert.ok("items" in beforeMidnight && beforeMidnight.next_cursor);
+	assert.equal(beforeMidnight.as_of, "2030-01-14");
+	assert.deepEqual(
+		beforeMidnight.items.map(({ source_kind, id, group_label }) => [
+			source_kind,
+			id,
+			group_label,
+		]),
+		[critical(107, "Today"), step(100, "Today")],
+	);
+	const stale = await read(`cursor=${beforeMidnight.next_cursor}`);
+	assert.ok("status" in stale);
+	assert.equal(stale.status, 409);
 });

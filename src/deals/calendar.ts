@@ -1,7 +1,9 @@
 import { sql, type Transaction } from "kysely";
-import { Refusal } from "../answer.ts";
+import { z } from "zod";
+import { checkFields, Refusal } from "../answer.ts";
 import {
 	datedPartnerSteps,
+	dealStepUrl,
 	type HomeStepTarget,
 	homeDayAt,
 	homeStepShown,
@@ -12,6 +14,7 @@ import {
 import type { DB } from "../next-database.d.ts";
 import { readOldRecordNames } from "../old-record-names.ts";
 import { asText, type Reader } from "../reader.ts";
+import { isUuid } from "../uuid.ts";
 import { isOpenBoardDeal, selectNextDeals } from "./next-board.ts";
 
 const labels = new Map([
@@ -174,4 +177,261 @@ async function readCalendarSteps(db: Transaction<DB>, now: string) {
 					: stepRecordUrl(step),
 		};
 	});
+}
+
+const listOwner = z.enum(["both", "joe", "dell"]);
+const listGroup = z.enum(["time", "deal"]);
+const listSourceKind = z.enum(["next_step", "critical_date"]);
+const listId = z.string().refine(isUuid);
+const listSource = z.tuple([listSourceKind, listId]);
+const cursorText = z.string().refine((value) => !value.includes("\0"));
+const listCursor = z.object({
+	owner: listOwner,
+	group: listGroup,
+	as_of: z.iso.date(),
+	group_rank: z.int().min(0).max(5),
+	group_key: cursorText,
+	group_label: cursorText,
+	due_on: z.iso.date().nullable(),
+	source_kind: listSourceKind,
+	id: listId,
+});
+type ListCursor = z.infer<typeof listCursor>;
+
+function decodeListCursor(value: string): unknown {
+	try {
+		return JSON.parse(Buffer.from(value, "base64url").toString());
+	} catch {
+		return null;
+	}
+}
+
+const listQuery = z.object({
+	owner: listOwner.default("both"),
+	group: listGroup.default("time"),
+	limit: z
+		.string()
+		.regex(/^\d+$/)
+		.transform(Number)
+		.pipe(z.int().min(1).max(100))
+		.default(50),
+	cursor: z.base64url().transform(decodeListCursor).pipe(listCursor).optional(),
+	source: z
+		.string()
+		.transform((value) => value.split(":"))
+		.pipe(listSource)
+		.optional(),
+});
+type ListInput = z.infer<typeof listQuery>;
+
+export function parseCalendarList(params: URLSearchParams) {
+	const refused = checkFields(params, Object.keys(listQuery.shape));
+	if (refused) return refused;
+	for (const name of params.keys()) {
+		if (params.getAll(name).length > 1)
+			return new Refusal(400, "invalid_field_value", { fields: [name] });
+	}
+	const parsed = listQuery.safeParse(Object.fromEntries(params));
+	if (!parsed.success)
+		return new Refusal(400, "invalid_field_value", {
+			fields: parsed.error.issues.map((issue) => issue.path[0]),
+		});
+	if (parsed.data.cursor && parsed.data.source)
+		return new Refusal(400, "invalid_field_value", { fields: ["source"] });
+	return parsed.data;
+}
+
+type ListRow = Omit<ListCursor, "owner" | "group" | "as_of"> & {
+	owner: string | null;
+	what: string;
+	item_title: string | null;
+	hold_until: string | null;
+	record_kind: "deal" | "lead" | "client" | "vendor" | "party" | "building";
+	record_id: string;
+	record_label: string;
+};
+
+const timeGroups = [
+	["late", "Late"],
+	["today", "Today"],
+	["this_week", "This week"],
+	["next_week", "Next week"],
+	["later", "Later"],
+	["no_date", "No date"],
+];
+
+function calendarListGroups(group: ListInput["group"], today: string) {
+	if (group === "deal")
+		return sql`
+		select eligible.*,
+			case when unassigned then 1 when record_kind = 'deal' then 0 else 2 end as group_rank,
+			case when unassigned then 'unassigned' when record_kind = 'deal' then 'deal:' || record_id
+				else 'other_records' end as group_key,
+			case when unassigned then 'Unassigned' when record_kind = 'deal' then record_label
+				else 'Other records' end as group_label
+		from eligible
+	`;
+	const monday = sql`date_trunc('week', ${today}::date::timestamp)::date`;
+	return sql`
+		select ranked.*,
+			(${timeGroups.map(([key]) => key)}::text[])[group_rank + 1] as group_key,
+			(${timeGroups.map(([, label]) => label)}::text[])[group_rank + 1] as group_label
+		from (
+			select eligible.*, case
+				when due_on is null then 5
+				when due_on < ${today}::date then 0
+				when due_on = ${today}::date then 1
+				when due_on <= ${monday} + 4 then 2
+				when due_on <= ${monday} + 11 then 3
+				else 4
+			end as group_rank
+			from eligible
+		) ranked
+	`;
+}
+
+async function readListRows(
+	db: Transaction<DB>,
+	{ owner, group, limit, cursor, source }: ListInput,
+	today: string,
+) {
+	const deals = db
+		.selectFrom(selectNextDeals(db, today).as("board"))
+		.where(isOpenBoardDeal)
+		.where("operating_state", "=", "active")
+		.select(["id", "name", "owner"])
+		.distinct();
+	const order = sql`group_rank, group_label collate "C", group_key collate "C",
+		coalesce(due_on, 'infinity'::date), source_kind collate "C", id`;
+	const after = cursor
+		? sql`where (${order}) > (${cursor.group_rank}, ${cursor.group_label}, ${cursor.group_key},
+			coalesce(${cursor.due_on}::date, 'infinity'::date), ${cursor.source_kind}, ${cursor.id}::uuid)`
+		: sql``;
+	const { rows } = await sql<ListRow>`
+		with candidates as (
+			select 'next_step' as source_kind, s.id, s.what, s.item_title, s.hold_until,
+				case when isfinite(s.due_on) then s.due_on end as due_on,
+				u.slug as owner, s.owner_party_id is null as unassigned,
+				coalesce(s.deal_id, s.party_id, s.property_id) as record_id,
+				coalesce(d.name, p.name, property.name, property.address) as record_label,
+				case when s.deal_id is not null then 'deal'
+					when s.property_id is not null then 'building'
+					when exists (select from party_role r where r.party_id = s.party_id and r.role = 'vendor') then 'vendor'
+					when exists (select from party_role r where r.party_id = s.party_id and r.role = 'lead') then 'lead'
+					when exists (select from client c where c.party_id = s.party_id) then 'client'
+					else 'party' end as record_kind
+			from next_step s
+			left join app_user u on u.id = s.owner_party_id
+			left join deal d on d.id = s.deal_id
+			left join party p on p.id = s.party_id
+			left join property on property.id = s.property_id
+			where s.status = 'open'
+			union all
+			select 'critical_date', cd.id, cd.kind, null, null, cd.due_on,
+				d.owner, false, d.id, d.name, 'deal'
+			from critical_date cd join (${deals}) d on d.id = cd.deal_id
+			where cd.status = 'open' and isfinite(cd.due_on) and cd.due_on >= ${today}::date
+		), eligible as (
+			select * from candidates where ${owner} = 'both' or owner = ${owner}
+		), grouped as (
+			${calendarListGroups(group, today)}
+		)
+		select source_kind, id, what, item_title, hold_until::text, due_on::text, owner,
+			record_kind, record_id, record_label, group_rank, group_key, group_label
+		from grouped
+		${source ? sql`where source_kind = ${source[0]} and id = ${source[1]}::uuid` : after}
+		order by ${order}
+		limit ${source ? 1 : limit + 1}
+	`.execute(db);
+	return rows;
+}
+
+function listDestination(
+	row: Pick<ListRow, "id" | "record_kind" | "record_id" | "source_kind">,
+) {
+	const { id, record_kind, record_id, source_kind } = row;
+	const urls = {
+		deal:
+			source_kind === "next_step"
+				? dealStepUrl(record_id, id)
+				: `/deals?deal=${record_id}`,
+		lead: `/leads?lead=${record_id}`,
+		client: `/clients?record=${record_id}`,
+		vendor: `/vendors?record=${record_id}`,
+		party: `/relationships?node=party:${record_id}&step=${id}`,
+		building: null,
+	};
+	return {
+		beside:
+			record_kind === "party" || record_kind === "building"
+				? null
+				: `${record_kind}:${record_id}`,
+		beside_source: `${source_kind}:${id}`,
+		open_url: urls[record_kind],
+	};
+}
+
+export async function readCalendarList(
+	db: Transaction<DB>,
+	viewerId: string,
+	input: ListInput,
+	now = new Date().toISOString(),
+) {
+	const viewer = await db
+		.selectFrom("app_user")
+		.select(homeDayAt(sql`${now}::timestamptz`).as("as_of"))
+		.where("id", "=", viewerId)
+		.where("is_account_partner", "=", true)
+		.executeTakeFirst();
+	if (!viewer) return new Refusal(403, "AUTHORIZATION_REFUSED");
+
+	const { as_of } = viewer;
+	const { owner, group, limit, cursor, source } = input;
+	if (
+		cursor &&
+		(cursor.as_of !== as_of || cursor.owner !== owner || cursor.group !== group)
+	)
+		return new Refusal(409, "invalid_field_value", {
+			fields: ["cursor"],
+			reason: "cursor_scope_changed",
+		});
+
+	const rows = await readListRows(db, input, as_of);
+	if (source && !rows.length) return new Refusal(404, "not_found");
+	const hasMore = rows.length > limit;
+	const page = rows.slice(0, limit);
+	const last = page.at(-1);
+	const names = await readOldRecordNames(
+		db,
+		page
+			.filter((row) => row.source_kind === "next_step")
+			.map((row) => row.what),
+	);
+	return {
+		schema_version: "calendar-list.v1",
+		as_of,
+		items: page.map(({ group_rank: _rank, what, item_title, ...row }) => ({
+			...row,
+			...(row.source_kind === "next_step"
+				? stepCopy({ what, item_title }, names)
+				: { title: kindLabel(what), instruction: null }),
+			...listDestination(row),
+		})),
+		next_cursor:
+			hasMore && last
+				? Buffer.from(
+						JSON.stringify({
+							owner,
+							group,
+							as_of,
+							group_rank: last.group_rank,
+							group_key: last.group_key,
+							group_label: last.group_label,
+							due_on: last.due_on,
+							source_kind: last.source_kind,
+							id: last.id,
+						} satisfies ListCursor),
+					).toString("base64url")
+				: null,
+	};
 }

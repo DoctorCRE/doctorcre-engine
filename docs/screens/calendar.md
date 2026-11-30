@@ -5,7 +5,7 @@ Available items depend on the sign-in and data sources. With legacy sign-in and 
 
 ## What a partner sees and does
 
-- **Month**, **Week**, and **Day** change the view. Previous and Next move through periods. **Today** opens today's Day view.
+- **Month**, **Week**, **Day**, and **List** change the view. Previous and Next move through periods. **Today** opens today's Day view.
 - Month shows items on each day. On a wide screen, a count opens items that do not fit; on a phone, the day shows all its items. Week shows the days and their items. Day shows an hourly timeline for timed meetings and a band above it for next steps, critical dates, all-day meetings, and date-only planned tours.
 - Select a day or an item to open the day's list. An empty day says “No events scheduled.” The list opens beside the calendar on a wide screen and in a bottom sheet on a phone. Use **Close day** to close the list.
 - The day's list shows each item's type, owner, and title. It also shows the related record, instruction, or time when available. Linked records open their pages.
@@ -46,3 +46,12 @@ To add a step on a day, use Door 18 with `deal_id` for a deal or `party_id` for
 a lead or vendor and the selected `due_on`. On `409 open_step_exists`, the
 existing step keeps its date. After a successful add, reread Calendar using the
 returned `next_step_id` to identify the new row.
+
+## Calendar List
+
+- **Both**, **Joe**, and **Dell** filter by the step owner or the deal owner for a contract date. Both includes unassigned steps. List includes every open step, including past, held and undated steps, and confirmed dates on active open deals from today forward.
+- Time order shows **Late**, **Today**, **This week**, **Next week**, **Later**, and **No date**. Day boundaries are Central. After Today, the week groups run through this Friday and next Friday. Deal order groups rows by deal, followed by **Unassigned** and **Other records** where applicable.
+- Open a row beside List to see its exact step or critical date on the related deal, lead, client, or vendor. Close to return to the owner filter, grouping and exact row position. A row without a supported side-panel destination stays in List and can show its existing record link when available.
+- A change to the owner or grouping, a refresh after saving, or a new Central day starts the list again.
+
+[Calendar List engine read](../new-database.md#calendar-list-read) · [Open beside](../side-panel/flows.md)
