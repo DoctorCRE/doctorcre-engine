@@ -3553,3 +3553,131 @@ test("A Doc action grant leaves an exact reply pending and requires separate con
 		version: 1,
 	});
 });
+
+test("Doc-stop storage keeps one editable waiting turn and clears cancelled claims", async () => {
+	const {
+		rows: [storage],
+	} = await db.query<{ installed: boolean }>(
+		"select to_regclass('next.doc_turn_one_waiting') is not null as installed",
+	);
+	if (!storage?.installed) await db.query(await readSchema("add-doc-stop.sql"));
+	const credential = await issue(owner);
+	const { conversation_id, turn } = await askDoc();
+	const work = await claim(credential);
+	const waiting = randomUUID();
+	const reserveWaiting = (id: string, position: number) =>
+		db.query(
+			`insert into doc_turn
+				(id, conversation_id, owner_user_id, position, idempotency_key, request_hash, question, state)
+			values ($1, $2, $3, $4, $1, 'fixture', 'Check the next record', 'waiting')`,
+			[id, conversation_id, owner, position],
+		);
+	await reserveWaiting(waiting, 2);
+	await assert.rejects(reserveWaiting(randomUUID(), 3), {
+		code: "23505",
+		constraint: "doc_turn_one_waiting",
+	});
+
+	const edit = (id: string) =>
+		docLinkOwnerTransaction(connectionString, owner, (tx) =>
+			sql`update doc_turn set question = 'Check the earlier record' where id = ${id}`.execute(
+				tx,
+			),
+		);
+	await edit(waiting);
+	await assert.rejects(edit(turn.id), {
+		code: "23514",
+		constraint: "doc_turn_waiting_question",
+	});
+	await db.query(
+		"update doc_turn set state = 'cancelled', cancelled_while_waiting = true where id = $1",
+		[waiting],
+	);
+	const successor = randomUUID();
+	await reserveWaiting(successor, 3);
+
+	const progress = (text: string) =>
+		db.query(
+			`update doc_turn set claim_state = claim_state || jsonb_build_object(
+				'progress', jsonb_build_object('text', $2::text, 'step', 'Looking up records'),
+				'cancel_requested', true
+			) where claim_id = $1`,
+			[work.claim_id, text],
+		);
+	await progress("x".repeat(8_000));
+	await assert.rejects(progress("x".repeat(8_001)), {
+		code: "23514",
+		constraint: "doc_turn_progress",
+	});
+	await assert.rejects(
+		db.query("update doc_turn set state = 'cancelled' where id = $1", [
+			turn.id,
+		]),
+		{ code: "23514", constraint: "doc_turn_claim_state" },
+	);
+	await assert.rejects(
+		db.query("update doc_turn set state = 'queued' where id = $1", [successor]),
+		{ code: "23505", constraint: "doc_turn_one_pending" },
+	);
+
+	await db.query("begin");
+	try {
+		await db.query(
+			`update doc_turn set state = 'cancelled', claim_id = null,
+				claim_until = null, claim_state = null where id = $1`,
+			[turn.id],
+		);
+		await db.query("update doc_turn set state = 'queued' where id = $1", [
+			successor,
+		]);
+		await db.query("commit");
+	} catch (error) {
+		await db.query("rollback");
+		throw error;
+	}
+	await assert.rejects(edit(successor), {
+		code: "23514",
+		constraint: "doc_turn_waiting_question",
+	});
+	const { rows } = await db.query(
+		`select state, question, claim_id, claim_until, claim_state, answer,
+			cancelled_while_waiting, requeued_at is not null as has_fresh_queue_time
+		from doc_turn where conversation_id = $1 order by position`,
+		[conversation_id],
+	);
+	const settled = {
+		claim_id: null,
+		claim_until: null,
+		claim_state: null,
+		answer: null,
+	};
+	assert.deepEqual(rows, [
+		{
+			...settled,
+			state: "cancelled",
+			question: question.question,
+			cancelled_while_waiting: false,
+			has_fresh_queue_time: false,
+		},
+		{
+			...settled,
+			state: "cancelled",
+			question: "Check the earlier record",
+			cancelled_while_waiting: true,
+			has_fresh_queue_time: false,
+		},
+		{
+			...settled,
+			state: "queued",
+			question: "Check the next record",
+			cancelled_while_waiting: false,
+			has_fresh_queue_time: true,
+		},
+	]);
+	const late = { claim_id: work.claim_id, kind: "answered", answer: refusal };
+	assert.equal((await complete(await issue(other), late)).status, 404);
+	assert.equal((await complete(credential, late)).status, 404);
+	const next = await claim(credential);
+	assert.equal(next.turn.id, successor);
+	assert.notEqual(next.claim_id, work.claim_id);
+});

@@ -738,6 +738,24 @@ test("Doc link reconnects after dropped polls and retries the same completion af
 	);
 });
 
+test("Doc link drops a settled claim and submits only the successor's result", async () => {
+	assert.deepEqual(
+		await link(
+			claimed("Question"),
+			status(404),
+			claimed("Successor", secondClaim),
+			status(204),
+		),
+		[
+			poll("ready"),
+			answered(firstClaim),
+			poll("ready"),
+			answered(secondClaim),
+			poll("ready"),
+		],
+	);
+});
+
 test("Doc link releases a claim when sign-in expires and resumes the queued turn after sign-in", async () => {
 	assert.deepEqual(
 		await link(
