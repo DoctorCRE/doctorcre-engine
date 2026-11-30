@@ -115,6 +115,7 @@ const skillTitles = {
 
 type Ask = {
 	key: string;
+	edit?: HistoricalEdit;
 	args: {
 		question: string;
 		conversation_id?: string;
@@ -122,13 +123,21 @@ type Ask = {
 	};
 };
 
-async function parseAsk(c: Context<DocEnv>): Promise<Ask> {
+type HistoricalEdit = {
+	turn_id: string;
+	review_token?: string;
+};
+
+async function parseAsk(
+	c: Context<DocEnv>,
+	edit?: { conversation: string; turn: string },
+): Promise<Ask> {
 	const body: unknown = await c.req.json().catch(() => null);
 	if (!isArguments(body)) return reject(400, "invalid_json");
 	const extra = unregisteredFields(Object.keys(body), [
 		"idempotency_key",
 		"question",
-		"conversation_id",
+		edit ? "review_token" : "conversation_id",
 		"context",
 	]);
 	if (extra) throw new SaveRefusal(extra);
@@ -144,7 +153,18 @@ async function parseAsk(c: Context<DocEnv>): Promise<Ask> {
 		!question.isWellFormed()
 	)
 		return reject(400, "invalid_field_value", ["question"]);
-	const { conversation_id, context } = body;
+	const { context, review_token } = body;
+	const conversation_id = edit?.conversation ?? body.conversation_id;
+	if (
+		edit &&
+		review_token !== undefined &&
+		(typeof review_token !== "string" || !/^[a-f0-9]{64}$/.test(review_token))
+	)
+		return reject(400, "invalid_field_value", ["review_token"]);
+	const historical = edit && {
+		turn_id: edit.turn.toLowerCase(),
+		...(typeof review_token === "string" && { review_token }),
+	};
 	if (conversation_id !== undefined && !isUuid(conversation_id))
 		return reject(400, "invalid_field_value", ["conversation_id"]);
 	const args = {
@@ -153,10 +173,11 @@ async function parseAsk(c: Context<DocEnv>): Promise<Ask> {
 			conversation_id: conversation_id.toLowerCase(),
 		}),
 	};
-	if (context === undefined) return { key, args };
+	const request = { key, args, ...(historical && { edit: historical }) };
+	if (context === undefined) return request;
 	const parsed = askContext.safeParse(context);
 	if (!parsed.success) return reject(400, "invalid_field_value", ["context"]);
-	return { key, args: { ...args, context: parsed.data } };
+	return { ...request, args: { ...args, context: parsed.data } };
 }
 
 type Conversation = {
@@ -176,7 +197,7 @@ type Turn = Pick<
 	| "answer"
 	| "idempotency_key"
 > & {
-	state: "queued" | "working" | "failed" | "answered";
+	state: "queued" | "working" | "waiting" | "failed" | "answered" | "cancelled";
 	answered_by: DocProvider | "mac" | "backup" | null;
 	confirmation: JsonObject | null;
 	waiting_reason: string | null;
@@ -196,22 +217,45 @@ const latestTurn = (
 	conversation: string | RawBuilder<unknown>,
 ) => sql`select created_at, state, answer from doc_turn
 	where conversation_id = ${conversation} and owner_user_id = ${ACTING_USER}
+		and not cancelled_while_waiting
 	order by position desc limit 1`;
 
-// Only a chat's latest turn can be queued or working.
-const conversations = sql`
-	select c.id, to_jsonb(c.created_at) #>> '{}' as created_at, left(t.question, 80) as title,
+// Each ancestor contributes only the turns before the question replaced by its child.
+const branchHistory = (
+	id: string | RawBuilder<unknown>,
+) => sql`with recursive branch(chat_id, before_position, fork) as (
+	select id, null::integer, forked_from_turn_id from doc_conversation
+	where id = ${id} and owner_user_id = ${ACTING_USER}
+	union all
+	select c.id, anchor.position, c.forked_from_turn_id
+	from branch b join doc_turn anchor on anchor.id = b.fork
+	join doc_conversation c on c.id = anchor.conversation_id
+	where c.owner_user_id = ${ACTING_USER}
+)`;
+
+const turnsOnBranch = sql`from branch b join doc_turn t on t.conversation_id = b.chat_id
+	where t.owner_user_id = ${ACTING_USER} and not t.cancelled_while_waiting
+		and (b.before_position is null or t.position < b.before_position)`;
+
+const conversationFields = sql`c.id, to_jsonb(c.created_at) #>> '{}' as created_at, left(first.question, 80) as title,
 		to_jsonb(latest.created_at) #>> '{}' as last_message_at,
-		case when latest.state in ('queued', 'working') then 'working'
-			when latest.answer ->> 'kind' = 'clarification' or exists (select from doc_turn p
-				where p.conversation_id = c.id and p.owner_user_id = c.owner_user_id
-					and p.confirmation_key is null and jsonb_typeof(p.answer -> 'proposal') = 'object')
+		case when latest.state in ('queued', 'working', 'waiting') then 'working'
+			when latest.answer ->> 'kind' = 'clarification' or exists (
+				${branchHistory(sql`c.id`)}
+				select ${turnsOnBranch}
+				and t.confirmation_key is null and jsonb_typeof(t.answer -> 'proposal') = 'object')
 			then 'waiting_ok'
-		end as state
-	from doc_conversation c join doc_turn t
-	  on t.conversation_id = c.id and t.owner_user_id = c.owner_user_id and t.position = 1
+		end as state`;
+
+const conversationRows = sql`from doc_conversation c
+	cross join lateral (
+		select id, question from doc_turn where conversation_id = c.id and owner_user_id = c.owner_user_id
+		order by position limit 1
+	) first
 	cross join lateral (${latestTurn(sql`c.id`)}) latest
 	where c.owner_user_id = ${ACTING_USER}`;
+
+const conversations = sql`select ${conversationFields} ${conversationRows}`;
 
 const queued = sql`t.state = 'queued'`;
 
@@ -306,7 +350,9 @@ async function listChats(
 
 async function lockChat(tx: DocTransaction, id: string) {
 	const { rows } = await sql`select id from doc_conversation
-		where id = ${id} and owner_user_id = ${ACTING_USER} for update`.execute(tx);
+		where id = ${id} and owner_user_id = ${ACTING_USER} for no key update`.execute(
+		tx,
+	);
 	if (!rows.length) reject(404, "not_found");
 }
 
@@ -320,23 +366,95 @@ export async function recentDocTurns(
 	conversation: string,
 	position: number,
 ) {
-	const { rows } =
-		await sql<PriorTurn>`select question, answer ${turnInChat(conversation)}
+	const { rows } = await sql<PriorTurn>`${branchHistory(conversation)}
+		select question, answer ${turnsOnBranch}
 		and position < ${position} and state = 'answered' order by position desc limit 12`.execute(
+		tx,
+	);
+	return rows.reverse();
+}
+
+type BranchTurn = Pick<Turn, "id" | "position" | "state" | "context">;
+
+async function forkChat(
+	tx: DocTransaction,
+	conversation: string,
+	edit: HistoricalEdit,
+	key: string,
+	requestHash: string,
+) {
+	const {
+		rows: [anchor],
+	} = await sql<BranchTurn>`${branchHistory(conversation)}
+		select t.id, t.position, t.state, t.context ${turnsOnBranch}
+		and t.id = ${edit.turn_id}`.execute(tx);
+	if (!anchor) return reject(404, "not_found");
+	if (
+		anchor.state !== "answered" &&
+		anchor.state !== "failed" &&
+		anchor.state !== "cancelled"
+	)
+		return reject(409, "turn_in_progress");
+
+	const { rows: later } = await sql<{
+		id: string;
+		question: string;
+		state: Turn["state"];
+		claim_id: string | null;
+		confirmation_key: string | null;
+		requeued_at: string | null;
+		cancel_requested: boolean | null;
+	}>`select t.id, t.question, t.state, t.claim_id, t.confirmation_key, t.requeued_at::text,
+		t.claim_state @> '{"cancel_requested":true}' as cancel_requested
+		${turnInChat(conversation)} and t.position > ${anchor.position}
+		order by t.position for no key update of t`.execute(tx);
+	const pending = later
+		.filter(
+			({ state }) =>
+				state === "queued" || state === "working" || state === "waiting",
+		)
+		.map(({ id, question, state }) => ({ id, question, state }));
+	const review_token = sortedHash({ key, requestHash, later });
+	const changed =
+		edit.review_token !== undefined && edit.review_token !== review_token;
+	if (changed || (pending.length && edit.review_token === undefined))
+		throw new SaveRefusal(
+			new Refusal(409, changed ? "version_conflict" : "turn_in_progress", {
+				review_token,
+				pending_turns: pending,
+			}),
+		);
+
+	if (pending.length)
+		await sql`update doc_turn set state = 'cancelled', cancelled_while_waiting = state = 'waiting',
+			claim_id = null, claim_until = null, claim_state = null
+			where owner_user_id = ${ACTING_USER} and id = any(${pending.map(({ id }) => id)}::uuid[])`.execute(
 			tx,
 		);
-	return rows.reverse();
+
+	const branch = await tx
+		.insertInto("doc_conversation")
+		.values({
+			owner_user_id: ACTING_USER,
+			forked_from_turn_id: anchor.id,
+			forked_from_conversation_id: conversation,
+		})
+		.returning("id")
+		.executeTakeFirstOrThrow();
+	return { id: branch.id, anchor };
 }
 
 async function reserve(
 	tx: DocTransaction,
-	{ key, args }: Ask,
+	{ key, args, edit }: Ask,
 	{ skillLaunch = false } = {},
 ) {
 	const request_hash = sortedHash(
 		skillLaunch
 			? { context: args.context, conversation_id: args.conversation_id }
-			: args,
+			: edit
+				? { ...args, edit_from: edit.turn_id }
+				: args,
 	);
 	await sql`select pg_advisory_xact_lock(hashtextextended(
 		'doc:' || ${ACTING_USER}::text || ':' || ${key}, 0))`.execute(tx);
@@ -350,7 +468,12 @@ async function reserve(
 
 	const existing = prior?.conversation_id ?? args.conversation_id;
 	if (existing) await lockChat(tx, existing);
+	const fork =
+		existing && edit && !prior
+			? await forkChat(tx, existing, edit, key, request_hash)
+			: undefined;
 	const conversation_id =
+		fork?.id ??
 		existing ??
 		(
 			await tx
@@ -362,7 +485,9 @@ async function reserve(
 	const {
 		rows: [latest],
 	} = await sql<Turn>`select ${turnFields} ${turnInChat(conversation_id)}
-		order by t.position desc limit 1`.execute(tx);
+		and not t.cancelled_while_waiting order by t.position desc limit 1`.execute(
+		tx,
+	);
 	if (prior) {
 		const {
 			rows: [turn],
@@ -381,7 +506,11 @@ async function reserve(
 		return { conversation_id, turn: queued.rows[0] };
 	}
 
-	if (latest?.state === "working" || latest?.state === "queued")
+	if (
+		latest?.state === "working" ||
+		latest?.state === "queued" ||
+		latest?.state === "waiting"
+	)
 		reject(409, "turn_in_progress");
 	if (args.context?.kind === "comparison") {
 		for (const pick of args.context.records) {
@@ -389,15 +518,16 @@ async function reserve(
 		}
 	}
 	const requested = draftReference.safeParse(args.context).data;
-	const previous = draftContext.safeParse(latest?.context).data;
+	const previousTurn = fork?.anchor ?? latest;
+	const previous = draftContext.safeParse(previousTurn?.context).data;
 	const ref = requested ?? previous;
-	const skill = docSkillContext.safeParse(latest?.context).data;
+	const skill = docSkillContext.safeParse(previousTurn?.context).data;
 	if (skill && args.context && !docSkillContext.safeParse(args.context).success)
 		reject(400, "invalid_field_value", ["context"]);
 	let context = args.context ?? skill ?? null;
 	if (ref) {
 		if (
-			latest &&
+			previousTurn &&
 			(!previous || (args.context && requested?.id !== previous.id))
 		)
 			reject(400, "invalid_field_value", ["context"]);
@@ -416,12 +546,18 @@ async function reserve(
 		context = bound;
 	}
 	const answer = await proposeDocPreference(tx, args.question);
+	const position =
+		fork?.anchor.position ??
+		sql`(
+		select coalesce(max(position), 0) + 1 from doc_turn
+		where conversation_id = ${conversation_id} and owner_user_id = ${ACTING_USER}
+	)`;
 	const {
 		rows: [turn],
 	} = await sql<Turn>`insert into doc_turn as t
 		(conversation_id, owner_user_id, position, idempotency_key, request_hash, question, context, state, answer
 			${answer ? sql`, answered_by` : sql``})
-		values (${conversation_id}, ${ACTING_USER}, ${(latest?.position ?? 0) + 1}, ${key},
+		values (${conversation_id}, ${ACTING_USER}, ${position}, ${key},
 			${request_hash}, ${args.question}, ${context}, ${answer ? "answered" : "queued"}, ${answer}
 			${answer ? sql`, null` : sql``})
 		returning ${turnFields}`.execute(tx);
@@ -546,12 +682,13 @@ async function skillSession(c: Context<DocEnv>, start: boolean) {
 function transact<T>(
 	c: Context<DocEnv>,
 	action: (tx: DocTransaction) => Promise<T>,
+	{ expire = true } = {},
 ) {
 	const writer = c.env.DATABASE_WRITER;
 	if (!writer) return reject(503, "database_unavailable");
 	return nextTransaction(writer.connectionString, "save", async (tx) => {
 		await stampNextSave(tx, { user: c.get("partner").slug });
-		await expireDocTurns(tx, ACTING_USER);
+		if (expire) await expireDocTurns(tx, ACTING_USER);
 		return action(tx);
 	});
 }
@@ -585,18 +722,31 @@ export function docRoutes() {
 			return c.json(
 				await transact(c, async (tx) => {
 					const {
-						rows: [conversation],
-					} =
-						await sql<Conversation>`${conversations} and c.id = ${id}`.execute(
-							tx,
-						);
-					if (!conversation) return reject(404, "not_found");
-					const { rows: turns } =
-						await sql<Turn>`select ${turnFields} ${turnInChat(id)}
-					order by t.position`.execute(tx);
+						rows: [chat],
+					} = await sql<
+						Conversation & {
+							forked_from: {
+								conversation_id: string;
+								turn_id: string;
+								revised_turn_id: string;
+							} | null;
+						}
+					>`select ${conversationFields},
+						case when c.forked_from_turn_id is not null then jsonb_build_object(
+							'conversation_id', c.forked_from_conversation_id,
+							'turn_id', c.forked_from_turn_id, 'revised_turn_id', first.id)
+						end as forked_from
+						${conversationRows} and c.id = ${id}`.execute(tx);
+					if (!chat) return reject(404, "not_found");
+					const { forked_from, ...conversation } = chat;
+					const { rows: turns } = await sql<Turn>`${branchHistory(id)}
+						select ${turnFields} ${turnsOnBranch} order by t.position`.execute(
+						tx,
+					);
 					const approvals = await pendingDocApprovals(tx, id);
 					return {
 						conversation,
+						forked_from,
 						turns: turns.map((turn) => {
 							const approval = approvals.get(turn.id);
 							return approval ? { ...turn, approval } : turn;
@@ -610,6 +760,17 @@ export function docRoutes() {
 		.post("/turns", async (c) => {
 			const request = await parseAsk(c);
 			const result = await transact(c, (tx) => reserve(tx, request));
+			return c.json(result, result.turn.state === "answered" ? 200 : 202);
+		})
+		.post("/conversations/:id/turns/:turn/edit", async (c) => {
+			const { id: conversation, turn } = c.req.param();
+			if (!isUuid(conversation) || !isUuid(turn))
+				return reject(404, "not_found");
+			const request = await parseAsk(c, { conversation, turn });
+			// Reads and claims expire leases separately so a refused review never hashes a rolled-back requeue.
+			const result = await transact(c, (tx) => reserve(tx, request), {
+				expire: false,
+			});
 			return c.json(result, result.turn.state === "answered" ? 200 : 202);
 		})
 		.post("/turns/:id/confirmation", userStamp, confirmDocSave)

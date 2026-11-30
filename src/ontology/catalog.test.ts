@@ -9,6 +9,19 @@ before(async () => {
 	await setup();
 	// These publication fixtures precede party counties, the knowledge store and the practice type list.
 	await db.query(`
+		alter table next.doc_conversation drop column forked_from_turn_id, drop column forked_from_conversation_id;
+		drop trigger check_doc_waiting_question on next.doc_turn;
+		drop function next.check_doc_waiting_question();
+		drop index next.doc_turn_one_waiting;
+		revoke update (question, cancelled_while_waiting) on next.doc_turn from engine;
+		alter table next.doc_turn drop column cancelled_while_waiting,
+			drop constraint doc_turn_progress, drop constraint doc_turn_claim_state,
+			add constraint doc_turn_claim_state check (
+				(state = 'working' and claim_id is not null and claim_until is not null
+					and answer is null and claim_state is not null and jsonb_typeof(claim_state) = 'object')
+				or (state in ('queued', 'failed', 'answered') and claim_id is null and claim_until is null
+					and claim_state is null and ((state = 'answered') = (answer is not null)))
+			);
 		drop trigger clear_party_county_on_city_change on next.party;
 		drop function next.clear_party_county_on_city_change();
 		alter table next.party drop column county_fips;

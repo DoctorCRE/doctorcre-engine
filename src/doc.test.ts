@@ -68,6 +68,7 @@ before(async () => {
 afterEach(() =>
 	db.query(`begin; set local engine.job = 'old_system';
 		delete from reply_draft where confirmed_doc_turn_id is not null or proposed_by_job = 'mail_capture';
+		set constraints doc_conversation_forked_from_turn deferred;
 		delete from doc_skill_session; delete from doc_turn; delete from doc_conversation; truncate doc_link, doc_link_provider;
 		delete from doc_judgment_job;
 		commit;`),
@@ -82,6 +83,7 @@ type Chat = {
 };
 type Turn = {
 	id: string;
+	question: string;
 	idempotency_key: string;
 	state: string;
 	position: number;
@@ -107,29 +109,46 @@ type SkillSession = {
 	completed_at: string | null;
 };
 
-type Body<Path> = { error?: string } & (Path extends "/turns"
-	? { conversation_id: string; turn: Turn }
-	: Path extends `/skill-sessions/${string}`
-		? SkillSession
-		: Path extends `/records?${string}`
-			? { records: { ref: { kind: string; id: string }; label: string }[] }
-			: Path extends `/conversations/${string}`
-				? { conversation: Chat; turns: Turn[] }
-				: Path extends `/turns/${string}/confirmation`
+type Body<Path> = {
+	error?: string;
+} & (Path extends `/conversations/${string}/turns/${string}/edit`
+	? {
+			conversation_id: string;
+			turn: Turn;
+			review_token?: string;
+			pending_turns?: { id: string; question: string; state: string }[];
+		}
+	: Path extends "/turns"
+		? { conversation_id: string; turn: Turn }
+		: Path extends `/skill-sessions/${string}`
+			? SkillSession
+			: Path extends `/records?${string}`
+				? { records: { ref: { kind: string; id: string }; label: string }[] }
+				: Path extends `/conversations/${string}`
 					? {
-							result: unknown;
-							replayed?: true;
-							next_step_id?: string;
-							href?: string;
+							conversation: Chat;
+							turns: Turn[];
+							forked_from: {
+								conversation_id: string;
+								turn_id: string;
+								revised_turn_id: string;
+							} | null;
 						}
-					: Path extends "/grants"
-						? { grants: unknown[] }
-						: Path extends
-									| `/approvals/${string}/decision`
-									| `/grants/${string}/revoke`
-									| `/turns/${string}/confirmation/${string}/undo`
-							? { result: unknown; replayed?: true }
-							: { conversations: Chat[]; next_before: string | null });
+					: Path extends `/turns/${string}/confirmation`
+						? {
+								result: unknown;
+								replayed?: true;
+								next_step_id?: string;
+								href?: string;
+							}
+						: Path extends "/grants"
+							? { grants: unknown[] }
+							: Path extends
+										| `/approvals/${string}/decision`
+										| `/grants/${string}/revoke`
+										| `/turns/${string}/confirmation/${string}/undo`
+								? { result: unknown; replayed?: true }
+								: { conversations: Chat[]; next_before: string | null });
 
 function client(user = "joe", writer = connectionString) {
 	const api = docRoutes();
@@ -4358,6 +4377,335 @@ test("Doc-stop storage keeps one editable waiting turn and clears cancelled clai
 	const next = await claim(credential);
 	assert.equal(next.turn.id, successor);
 	assert.notEqual(next.claim_id, work.claim_id);
+});
+
+const chatPath = (chat: string) => `/conversations/${chat}` as const;
+const editPath = (chat: string, turn: string) =>
+	`${chatPath(chat)}/turns/${turn}/edit` as const;
+const revisedQuestion = () => ({
+	question: "What should I review first?",
+	idempotency_key: randomUUID(),
+});
+
+async function appendAnswered(
+	conversation_id: string,
+	question: string,
+	answer: object = refusal,
+) {
+	const { turn } = await client()("/turns", 202, {
+		conversation_id,
+		question,
+		idempotency_key: randomUUID(),
+	});
+	await db.query(
+		"update doc_turn set state = 'answered', answer = $2 where id = $1",
+		[turn.id, answer],
+	);
+	return turn;
+}
+
+test("historical edit keeps both branches and confirmed saves, and sends only the retained prefix", async () => {
+	const target = await sharedDeal();
+	const { id, path, conversation_id } = await answeredProposal({
+		kind: "note",
+		target,
+		text: "Example note stays saved",
+	});
+	const send = client();
+	const { result } = await send(path, 200, {
+		idempotency_key: randomUUID(),
+		edits: {},
+	});
+	assert.ok(result);
+	const selected = await appendAnswered(conversation_id, "Original question");
+	const later = await appendAnswered(
+		conversation_id,
+		"Later completed question",
+		{
+			kind: "answer",
+			text: "Proposed later save",
+			sources: [],
+			proposal: {
+				kind: "note",
+				text: "Example note on the original branch",
+				target,
+			},
+		},
+	);
+	const laterReceipt = await send(`/turns/${later.id}/confirmation`, 200, {
+		idempotency_key: randomUUID(),
+		edits: {},
+	});
+	const original = await send(chatPath(conversation_id), 200);
+	const edit = editPath(conversation_id, selected.id);
+	const request = revisedQuestion();
+	const branch = await send(edit, 202, request);
+	assert.notEqual(branch.conversation_id, conversation_id);
+	assert.equal(branch.turn.position, 2);
+	assert.equal(branch.turn.question, request.question);
+	assert.deepEqual(await send(edit, 202, request), branch);
+	assert.equal(
+		(await send(edit, 409, { ...request, question: "Different question" }))
+			.error,
+		"key_reuse",
+	);
+	assert.deepEqual(await send(chatPath(conversation_id), 200), original);
+	const revised = await send(chatPath(branch.conversation_id), 200);
+	assert.deepEqual(revised.forked_from, {
+		conversation_id,
+		turn_id: selected.id,
+		revised_turn_id: branch.turn.id,
+	});
+	assert.deepEqual(
+		revised.turns.map((turn) => turn.id),
+		[id, branch.turn.id],
+	);
+	assert.deepEqual(revised.turns[0]?.confirmation, result);
+	assert.deepEqual(original.turns.at(-1)?.confirmation, laterReceipt.result);
+	for (const [receipt, summary] of [
+		[result, "Example note stays saved"],
+		[laterReceipt.result, "Example note on the original branch"],
+	] as const) {
+		assert.ok(receipt && typeof receipt === "object" && "id" in receipt);
+		const { rows } = await db.query(
+			"select summary from activity where id = $1",
+			[receipt.id],
+		);
+		assert.deepEqual(rows, [{ summary }]);
+	}
+	const listing = await send("/conversations", 200);
+	assert.deepEqual(
+		listing.conversations.map(({ id }) => id),
+		[branch.conversation_id, conversation_id],
+	);
+
+	const credential = await issue(owner);
+	const work = await claim(credential);
+	assert.equal(work.turn.id, branch.turn.id);
+	assert.deepEqual(
+		work.history.map(({ question }) => question),
+		["Sample"],
+	);
+	assert.equal(
+		(
+			await complete(credential, {
+				claim_id: work.claim_id,
+				kind: "answered",
+				answer: refusal,
+			})
+		).status,
+		204,
+	);
+	const nestedEdit = editPath(branch.conversation_id, id);
+	const nestedRequest = revisedQuestion();
+	const second = await send(nestedEdit, 202, nestedRequest);
+	const nested = await send(chatPath(second.conversation_id), 200);
+	assert.deepEqual(
+		nested.turns.map((turn) => turn.id),
+		[second.turn.id],
+	);
+	assert.deepEqual(nested.forked_from, {
+		conversation_id: branch.conversation_id,
+		turn_id: id,
+		revised_turn_id: second.turn.id,
+	});
+	await db.query("update doc_turn set state = 'failed' where id = $1", [
+		second.turn.id,
+	]);
+	const retried = await send(
+		editPath(nested.forked_from.conversation_id, nested.forked_from.turn_id),
+		202,
+		nestedRequest,
+	);
+	assert.equal(retried.turn.id, second.turn.id);
+	assert.equal(retried.turn.state, "queued");
+
+	const dell = client("dell");
+	assert.equal(
+		(await dell(chatPath(branch.conversation_id), 404)).error,
+		"not_found",
+	);
+	assert.equal(
+		(await dell(editPath(branch.conversation_id, id), 404, revisedQuestion()))
+			.error,
+		"not_found",
+	);
+	assert.equal((await dell(edit, 404, revisedQuestion())).error, "not_found");
+	assert.equal(
+		(
+			await send(
+				editPath(branch.conversation_id, selected.id),
+				404,
+				revisedQuestion(),
+			)
+		).error,
+		"not_found",
+	);
+});
+
+test("historical edit reviews working and waiting questions, rejects stale review, and retires both", async () => {
+	const target = await sharedDeal();
+	const { id, path, conversation_id } = await answeredProposal({
+		kind: "note",
+		target,
+		text: "Example note before retirement",
+	});
+	const send = client();
+	const { result } = await send(path, 200, {
+		idempotency_key: randomUUID(),
+		edits: {},
+	});
+	const selected = await appendAnswered(conversation_id, "Original question");
+	const past = await appendAnswered(
+		conversation_id,
+		"Later completed question",
+	);
+	const { turn } = await send("/turns", 202, {
+		conversation_id,
+		question: "Still working",
+		idempotency_key: randomUUID(),
+	});
+	const credential = await issue(owner);
+	const work = await claim(credential);
+	assert.equal(work.turn.id, turn.id);
+	const waiting = randomUUID();
+	await db.query(
+		`insert into doc_turn (id, conversation_id, owner_user_id, position,
+			idempotency_key, request_hash, question, state)
+		values ($1, $2, $3, $4, $1, 'fixture', 'Waiting for its turn', 'waiting')`,
+		[waiting, conversation_id, owner, turn.position + 1],
+	);
+	const edit = editPath(conversation_id, selected.id);
+	const request = revisedQuestion();
+	const review = await send(edit, 409, request);
+	assert.equal(review.error, "turn_in_progress");
+	assert.ok(review.review_token);
+	assert.deepEqual(review.pending_turns, [
+		{ id: turn.id, state: "working", question: "Still working" },
+		{ id: waiting, state: "waiting", question: "Waiting for its turn" },
+	]);
+	const dell = client("dell");
+	assert.equal((await dell(chatPath(conversation_id), 404)).error, "not_found");
+	assert.equal(
+		(await dell(edit, 404, { ...request, review_token: review.review_token }))
+			.error,
+		"not_found",
+	);
+
+	await db.query(
+		"update doc_turn set question = 'Changed waiting question' where id = $1",
+		[waiting],
+	);
+	const stale = await send(edit, 409, {
+		...request,
+		review_token: review.review_token,
+	});
+	assert.equal(stale.error, "version_conflict");
+	assert.ok(stale.review_token);
+	assert.notEqual(stale.review_token, review.review_token);
+	assert.deepEqual(stale.pending_turns, [
+		{ id: turn.id, state: "working", question: "Still working" },
+		{ id: waiting, state: "waiting", question: "Changed waiting question" },
+	]);
+	assert.equal((await send("/conversations", 200)).conversations.length, 1);
+	assert.deepEqual(
+		(await send(chatPath(conversation_id), 200)).turns
+			.slice(-2)
+			.map(({ state }) => state),
+		["working", "waiting"],
+	);
+
+	const branch = await send(edit, 202, {
+		...request,
+		review_token: stale.review_token,
+	});
+	const late = { claim_id: work.claim_id, kind: "answered", answer: refusal };
+	assert.equal((await complete(credential, late)).status, 404);
+	assert.equal((await claim(credential)).turn.id, branch.turn.id);
+	const old = await send(chatPath(conversation_id), 200);
+	assert.deepEqual(
+		old.turns.map(({ id, state }) => ({ id, state })),
+		[
+			{ id, state: "answered" },
+			{ id: selected.id, state: "answered" },
+			{ id: past.id, state: "answered" },
+			{ id: turn.id, state: "cancelled" },
+		],
+	);
+	assert.deepEqual(old.turns[0]?.confirmation, result);
+	const revised = await send(chatPath(branch.conversation_id), 200);
+	assert.deepEqual(
+		revised.turns.map((turn) => turn.id),
+		[id, branch.turn.id],
+	);
+	assert.deepEqual(revised.turns[0]?.confirmation, result);
+	const { turn: resumed } = await send("/turns", 202, {
+		conversation_id,
+		question: "Resume this older branch",
+		idempotency_key: randomUUID(),
+	});
+	assert.equal(resumed.position, turn.position + 2);
+});
+
+test("historical edit migration is repeatable on populated storage and matches the fresh schema", async () => {
+	const send = client();
+	const target = await sharedDeal();
+	const { id, path, conversation_id } = await answeredProposal({
+		kind: "note",
+		text: "Example pre-migration note",
+		target,
+	});
+	const { result } = await send(path, 200, {
+		idempotency_key: randomUUID(),
+		edits: {},
+	});
+	const original = await send(chatPath(conversation_id), 200);
+	const catalog = () =>
+		db.query(`
+		select attname as name, format_type(atttypid, atttypmod) || ':' || attnotnull as definition
+		from pg_attribute
+		where attrelid = 'next.doc_conversation'::regclass and attnum > 0 and not attisdropped
+		union all
+		select conname, pg_get_constraintdef(oid) from pg_constraint
+		where conrelid = 'next.doc_conversation'::regclass
+		union all
+		select indexname, indexdef from pg_indexes where schemaname = 'next' and tablename = 'doc_conversation'
+		order by name, definition
+	`);
+	const fresh = await catalog();
+	await db.query(`alter table doc_conversation
+		drop column forked_from_turn_id, drop column forked_from_conversation_id`);
+	const migration = await readSchema("add-doc-chat-branches.sql");
+	await db.query(migration);
+	await db.query(migration);
+	assert.deepEqual((await catalog()).rows, fresh.rows);
+	assert.deepEqual(await send(chatPath(conversation_id), 200), original);
+	assert.deepEqual(original.turns[0]?.confirmation, result);
+	const { conversation_id: otherChat, turn: otherTurn } = await askDoc("dell");
+	const insertFork = (chat: string, turn: string) =>
+		db.query(
+			`insert into doc_conversation (owner_user_id, forked_from_conversation_id, forked_from_turn_id)
+		values ($1, $2, $3)`,
+			[owner, chat, turn],
+		);
+	await assert.rejects(insertFork(otherChat, id), {
+		code: "23503",
+		constraint: "doc_conversation_forked_from_chat",
+	});
+	await assert.rejects(insertFork(conversation_id, otherTurn.id), {
+		code: "23503",
+		constraint: "doc_conversation_forked_from_turn",
+	});
+	const { conversation_id: branch, turn } = await send(
+		editPath(conversation_id, id),
+		202,
+		revisedQuestion(),
+	);
+	assert.deepEqual((await send(chatPath(branch), 200)).forked_from, {
+		conversation_id,
+		turn_id: id,
+		revised_turn_id: turn.id,
+	});
 });
 
 test("Doc share storage binds the chat owner and recipient and closes access on revoke", async () => {

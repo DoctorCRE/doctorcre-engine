@@ -82,14 +82,14 @@
 | [next.deal_town_history_agent](next.deal_town_history_agent.md)                             | 7       |         | BASE TABLE |
 | [next.design_template](next.design_template.md)                                             | 7       |         | BASE TABLE |
 | [next.do_not_contact](next.do_not_contact.md)                                               | 8       |         | BASE TABLE |
-| [next.doc_conversation](next.doc_conversation.md)                                           | 4       |         | BASE TABLE |
+| [next.doc_conversation](next.doc_conversation.md)                                           | 6       |         | BASE TABLE |
 | [next.doc_judgment_destination](next.doc_judgment_destination.md)                           | 6       |         | BASE TABLE |
 | [next.doc_judgment_job](next.doc_judgment_job.md)                                           | 13      |         | BASE TABLE |
 | [next.doc_knowledge_revision](next.doc_knowledge_revision.md)                               | 3       |         | BASE TABLE |
 | [next.doc_link](next.doc_link.md)                                                           | 8       |         | BASE TABLE |
 | [next.doc_link_provider](next.doc_link_provider.md)                                         | 8       |         | BASE TABLE |
 | [next.doc_model_choice](next.doc_model_choice.md)                                           | 9       |         | BASE TABLE |
-| [next.doc_turn](next.doc_turn.md)                                                           | 17      |         | BASE TABLE |
+| [next.doc_turn](next.doc_turn.md)                                                           | 18      |         | BASE TABLE |
 | [next.document](next.document.md)                                                           | 18      |         | BASE TABLE |
 | [next.document_extraction](next.document_extraction.md)                                     | 16      |         | BASE TABLE |
 | [next.document_kind](next.document_kind.md)                                                 | 6       |         | BASE TABLE |
@@ -235,6 +235,7 @@
 | next.cash_dist                                | money               | money, money                                                                                                                                                                                                                | FUNCTION |
 | next.check_county_mutation                    | trigger             |                                                                                                                                                                                                                             | FUNCTION |
 | next.check_deal_plan_todo                     | trigger             |                                                                                                                                                                                                                             | FUNCTION |
+| next.check_doc_waiting_question               | trigger             |                                                                                                                                                                                                                             | FUNCTION |
 | next.check_knowledge_measure                  | void                | item_kind text, r knowledge_revision                                                                                                                                                                                        | FUNCTION |
 | next.check_knowledge_revision                 | trigger             |                                                                                                                                                                                                                             | FUNCTION |
 | next.check_knowledge_scope_approval           | void                | wanted_item uuid, wanted_version integer, metric text, item_kind text                                                                                                                                                       | FUNCTION |

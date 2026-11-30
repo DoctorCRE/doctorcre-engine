@@ -2730,10 +2730,12 @@ const CHANGEABLE: Record<string, string[]> = {
 	doc_turn: [
 		"answer",
 		"answered_by",
+		"cancelled_while_waiting",
 		"claim_id",
 		"claim_state",
 		"claim_until",
 		"confirmation_key",
+		"question",
 		"state",
 	],
 	stage: ["label"],

@@ -4490,9 +4490,18 @@ create table doc_conversation (
 	owner_user_id uuid not null,
 	is_account_partner boolean not null generated always as (true) stored,
 	created_at timestamptz not null default now(),
+	forked_from_turn_id uuid,
+	forked_from_conversation_id uuid,
 	unique (id, owner_user_id),
+	constraint doc_conversation_fork_pair check (
+		(forked_from_turn_id is null) = (forked_from_conversation_id is null)
+		and id is distinct from forked_from_conversation_id),
+	constraint doc_conversation_forked_from_chat foreign key (forked_from_conversation_id, owner_user_id)
+		references doc_conversation (id, owner_user_id),
 	foreign key (owner_user_id, is_account_partner) references app_user (id, is_account_partner)
 );
+create index doc_conversation_forked_from on doc_conversation (forked_from_turn_id)
+	where forked_from_turn_id is not null;
 create index doc_conversation_recent on doc_conversation (owner_user_id, created_at desc, id desc);
 
 create table doc_turn (
@@ -4506,6 +4515,7 @@ create table doc_turn (
 	question text not null check (question ~ '\S' and char_length(question) <= 4000),
 	context jsonb check (jsonb_typeof(context) = 'object'),
 	state text not null,
+	cancelled_while_waiting boolean not null default false,
 	claim_id uuid,
 	claim_until timestamptz,
 	claim_state jsonb,
@@ -4520,12 +4530,29 @@ create table doc_turn (
 	constraint doc_turn_claim_state check (
 		(state = 'working' and claim_id is not null and claim_until is not null
 			and answer is null and claim_state is not null and jsonb_typeof(claim_state) = 'object')
-		or (state in ('queued', 'failed', 'answered') and claim_id is null and claim_until is null
+		or (state in ('queued', 'waiting', 'failed', 'answered', 'cancelled') and claim_id is null and claim_until is null
 			and claim_state is null and ((state = 'answered') = (answer is not null)))
+	),
+	constraint doc_turn_cancelled_while_waiting check (not cancelled_while_waiting or state = 'cancelled'),
+	constraint doc_turn_progress check (
+		not (claim_state ? 'progress')
+		or coalesce(
+			jsonb_typeof(claim_state -> 'progress') = 'object'
+			and jsonb_typeof(claim_state #> '{progress,text}') = 'string'
+			and char_length(claim_state #>> '{progress,text}') <= 8000,
+			false
+		)
 	),
 	check (confirmation_key is null or coalesce(jsonb_typeof(answer -> 'proposal') = 'object', false))
 );
 create unique index doc_turn_one_pending on doc_turn (conversation_id) where state in ('queued', 'working');
+
+create unique index doc_turn_one_waiting on doc_turn (conversation_id) where state = 'waiting';
+
+alter table doc_conversation
+	add constraint doc_conversation_forked_from_turn
+	foreign key (forked_from_turn_id, owner_user_id)
+	references doc_turn (id, owner_user_id) deferrable;
 
 create function stamp_doc_turn_requeue() returns trigger language plpgsql as $$
 begin
@@ -4537,6 +4564,20 @@ revoke all on function stamp_doc_turn_requeue() from public;
 create trigger stamp_doc_turn_requeue before update of state on doc_turn
 	for each row when (old.state <> 'queued' and new.state = 'queued')
 	execute function stamp_doc_turn_requeue();
+
+create function check_doc_waiting_question() returns trigger language plpgsql as $$
+begin
+	if old.state <> 'waiting' or new.state <> 'waiting' then
+		raise check_violation using constraint = 'doc_turn_waiting_question',
+			message = 'Only a waiting Doc question can be edited';
+	end if;
+	return new;
+end;
+$$;
+revoke all on function check_doc_waiting_question() from public;
+create trigger check_doc_waiting_question before update of question on doc_turn
+	for each row when (old.question is distinct from new.question)
+	execute function check_doc_waiting_question();
 
 alter table doc_conversation enable row level security;
 alter table doc_turn enable row level security;
@@ -4552,7 +4593,7 @@ revoke all on doc_conversation, doc_turn from public, engine_reader;
 grant select, insert on doc_conversation, doc_turn to engine;
 -- FOR UPDATE needs UPDATE on one column. Row security keeps the owner fixed.
 grant update (owner_user_id) on doc_conversation to engine;
-grant update (state, claim_id, claim_until, claim_state, answer, answered_by, confirmation_key) on doc_turn to engine;
+grant update (state, claim_id, claim_until, claim_state, answer, answered_by, confirmation_key, question, cancelled_while_waiting) on doc_turn to engine;
 
 create table doc_link (
 	owner_user_id uuid primary key,
