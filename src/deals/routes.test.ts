@@ -924,8 +924,10 @@ test("the board and metric use one PostgreSQL snapshot across a concurrent publi
 	assert.equal(transaction.read_only, "on");
 	for (const read of reads) assert.deepEqual(read.transaction, transaction);
 	assert.ok(
-		reads.some(
-			({ fields }) => fields.includes("open_actions") && fields.includes("id"),
+		reads.some(({ fields }) =>
+			["deals", "closed_deals", "lost_deals", "accounts"].every((field) =>
+				fields.includes(field),
+			),
 		),
 		"PostgreSQL read the open board rows",
 	);
@@ -937,13 +939,13 @@ test("the board and metric use one PostgreSQL snapshot across a concurrent publi
 		"PostgreSQL did not read the active open-deals definition",
 	);
 	assert.ok(
-		reads.some(
+		reads.every(
 			({ fields }) =>
-				["owner", "phase", "operating_state"].every((field) =>
+				!["owner", "phase", "operating_state"].every((field) =>
 					fields.includes(field),
-				) && !fields.includes("id"),
+				),
 		),
-		"PostgreSQL did not read the Local Deals headline rows",
+		"PostgreSQL reused the board rows for the Local Deals headline",
 	);
 	assert.partialDeepStrictEqual(before.open_deals, { count: 2, revision: 1 });
 	assert.partialDeepStrictEqual(after.open_deals, { count: 3, revision: 2 });
@@ -1159,6 +1161,17 @@ test("only the next-schema team board adds the metric across the signed-in works
 		parked_count: 1,
 		revision: 1,
 	});
+
+	const teamForAccount = await get(
+		`${teamBoard}&account_client_id=${nationalAccount}`,
+	);
+	assert.deepEqual(boardInventory(teamForAccount), {
+		open: [],
+		closed: [],
+		lost: [],
+		accounts,
+	});
+	assert.deepEqual(teamForAccount.open_deals, open_deals);
 });
 
 test("signed-in Calendar List scopes cursors and rereads the exact typed source for Open beside", async (t) => {

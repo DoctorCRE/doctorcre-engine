@@ -1,5 +1,6 @@
 import {
 	type Expression,
+	type InferResult,
 	type RawBuilder,
 	sql,
 	type Transaction,
@@ -17,16 +18,24 @@ import {
 	readOldRecordNames,
 } from "../old-record-names.ts";
 import { asText } from "../reader.ts";
-import { dealAttention } from "./attention.ts";
+import {
+	attentionFrom,
+	dealAttention,
+	unansweredBoardMail,
+} from "./attention.ts";
 import type { BoardInputs, Scope } from "./board.ts";
 import { CLIENT_WEBSITE_ORIGIN } from "./client-website.ts";
-import { automaticPhaseReceipt, phaseReceiptFields } from "./phase-receipt.ts";
+import {
+	automaticPhaseReceipt,
+	automaticPhaseReceipts,
+	phaseReceiptFields,
+} from "./phase-receipt.ts";
 import {
 	boardTimeline,
+	chicagoDay,
 	hasForecastDate,
 	planFactsOf,
 	planForRead,
-	stepsOf,
 } from "./plan-read.ts";
 import {
 	boardClosedOn,
@@ -35,6 +44,7 @@ import {
 	boardOutcome,
 	boardPhase,
 	CLOSED_PHASES,
+	ENDED_PHASES,
 	openBoardDeal,
 } from "./shared.ts";
 
@@ -125,43 +135,63 @@ export const clientWebsiteOf = (
 		.where("website.client_party_id", "=", client)
 		.where("website.disabled_at", "is", null);
 
-export const selectDealState = (db: Transaction<DB>) =>
+type CurrentPhase = Pick<
+	DB["deal_phase_change"],
+	"phase" | "happened_at" | "reason" | "changed_at" | "changed_by_job"
+>;
+
+export const selectDealState = (db: Transaction<DB>, batched = false) =>
 	db
 		.selectFrom("deal as d")
 		.innerJoin("app_user as owner", "owner.id", "d.owner_user_id")
 		.leftJoin("imported_deal_board as imported", "imported.deal_id", "d.id")
 		.leftJoin("deal_invoiced as invoiced", "invoiced.deal_id", "d.id")
 		.leftJoinLateral(
-			(eb) =>
-				eb
-					.selectFrom("deal_phase_change as pc")
-					.select([
-						"pc.phase",
-						"pc.happened_at",
-						"pc.reason",
-						"pc.changed_at",
-						"pc.changed_by_job",
-					])
-					.whereRef("pc.deal_id", "=", "d.id")
-					.orderBy("pc.happened_at", "desc")
-					.limit(1)
-					.as("p"),
+			sql<CurrentPhase>`(${
+				batched
+					? sql`select * from board_phase pc where pc.deal_id = d.id`
+					: sql`select pc.phase, pc.happened_at, pc.reason, pc.changed_at, pc.changed_by_job
+						from deal_phase_change pc where pc.deal_id = d.id
+						order by pc.happened_at desc limit 1`
+			})`.as<"p">(sql`p`),
 			(join) => join.onTrue(),
 		)
 		.leftJoinLateral(
-			(eb) =>
-				eb
-					.selectFrom("deal_phase_change as pc")
-					.select("pc.happened_at")
-					.whereRef("pc.deal_id", "=", "d.id")
-					.where("pc.phase", "=", "closed")
-					.where("p.phase", "in", CLOSED_PHASES)
-					.orderBy("pc.happened_at", "desc")
-					.limit(1)
-					.as("last_close"),
+			sql<{ happened_at: string }>`(${
+				batched
+					? sql`select p.last_closed_at as happened_at where p.phase in (${sql.join(CLOSED_PHASES)})`
+					: sql`select pc.happened_at from deal_phase_change pc
+						where pc.deal_id = d.id and pc.phase = 'closed' and p.phase in (${sql.join(CLOSED_PHASES)})
+						order by pc.happened_at desc limit 1`
+			})`.as<"last_close">(sql`last_close`),
 			(join) => join.onTrue(),
 		)
-		.select(planDealFields);
+		.select(planDealFields)
+		.$if(batched, (query) =>
+			query
+				.leftJoin(
+					sql<{ record: unknown }>`board_deal_audit`.as("audit"),
+					(join) =>
+						join.on(
+							sql<boolean>`audit.record = jsonb_build_object('id', d.id)`,
+						),
+				)
+				.leftJoin(
+					sql<{ deal_id: string }>`board_activity_dates`.as("activity_dates"),
+					"activity_dates.deal_id",
+					"d.id",
+				)
+				.leftJoin(
+					sql<{ deal_id: string }>`board_unanswered`.as("unanswered"),
+					"unanswered.deal_id",
+					"d.id",
+				)
+				.leftJoin(
+					automaticPhaseReceipts(db, true).select("move.deal_id").as("receipt"),
+					"receipt.deal_id",
+					"d.id",
+				),
+		);
 
 // What the board and the deal page both show of a deal. A deal can have no client yet.
 export const selectNextDeals = (
@@ -169,8 +199,9 @@ export const selectNextDeals = (
 	today:
 		| string
 		| Expression<string> = sql<string>`(now() at time zone 'America/Chicago')::date`,
+	batched = false,
 ) =>
-	selectDealState(db)
+	selectDealState(db, batched)
 		.leftJoin("deal_party as c", (join) =>
 			join.onRef("c.deal_id", "=", "d.id").on("c.role", "=", "client"),
 		)
@@ -210,7 +241,14 @@ export const selectNextDeals = (
 					"lost_reason",
 				),
 				"d.name",
-				dealAttention.as("attention"),
+				(batched
+					? attentionFrom({
+							lastActivity: sql`activity_dates.last_activity_at`,
+							lastPhase: sql`p.happened_at`,
+							unansweredDue: sql`unanswered.due`,
+						})
+					: dealAttention
+				).as("attention"),
 				"c.party_id as client_id",
 				"cp.name as client_name",
 				"a.account_client_id",
@@ -225,14 +263,23 @@ export const selectNextDeals = (
 							jsonObjectFrom(
 								eb
 									.selectFrom("invoice_email as invoice")
-									.innerJoin("deal_phase_change as prior", (join) =>
-										join
-											.onRef("prior.deal_id", "=", "invoice.deal_id")
-											.onRef(
-												"prior.happened_at",
-												"=",
-												"invoice.prior_phase_at",
-											),
+									.innerJoin(
+										sql<
+											Pick<
+												DB["deal_phase_change"],
+												"deal_id" | "happened_at" | "phase"
+											>
+										>`${sql.table(batched ? "board_phase_events" : "deal_phase_change")}`.as(
+											"prior",
+										),
+										(join) =>
+											join
+												.onRef("prior.deal_id", "=", "invoice.deal_id")
+												.onRef(
+													"prior.happened_at",
+													"=",
+													"invoice.prior_phase_at",
+												),
 									)
 									.select([
 										"invoice.id as event_id",
@@ -252,9 +299,16 @@ export const selectNextDeals = (
 									.whereRef("prior.phase", "<>", "p.phase")
 									.where("p.changed_by_job", "=", "lead_stage"),
 							),
-							jsonObjectFrom(
-								automaticPhaseReceipt(db, eb.ref("d.id"), phaseAt),
-							),
+							batched
+								? sql<
+										| InferResult<
+												ReturnType<typeof automaticPhaseReceipt>
+										  >[number]
+										| null
+									>`(select row_to_json(r) from (select receipt.event_id, receipt.prior_phase, receipt.reason, receipt.phase, receipt.evidence_date, receipt.recorded_at, receipt.automatic, receipt.source, receipt.undoable, receipt.call) r where receipt.deal_id is not null)`
+								: jsonObjectFrom(
+										automaticPhaseReceipt(db, eb.ref("d.id"), phaseAt),
+									),
 						),
 					)
 					.end()
@@ -286,24 +340,32 @@ export const selectNextDeals = (
 			>`(select due_on::text from deal_next_date where deal_id = d.id)`.as(
 				"next_date",
 			),
-			sql<string | null>`case when imported.deal_id is not null and not exists (
+			(batched
+				? sql<
+						string | null
+					>`case when imported.deal_id is not null and audit.market_edited is not true
+				then imported.city else (select name from market where id = d.market_id) end`
+				: sql<
+						string | null
+					>`case when imported.deal_id is not null and not exists (
 				select from change ch where ch.table_name = 'deal' and ch.record = jsonb_build_object('id', d.id)
 				and ch.action = 'update' and ch.new_value ? 'market_id'
-			) then imported.city else (select name from market where id = d.market_id) end`.as(
-				"market",
-			),
+			) then imported.city else (select name from market where id = d.market_id) end`
+			).as("market"),
 			"d.market_id",
-			sql<number>`(select coalesce(max(ch.id), 0)::float8 from change ch
-				where ch.table_name = 'deal' and ch.record = jsonb_build_object('id', d.id))`.as(
-				"seen",
-			),
-			sql<
-				string | null
-			>`(select (max(a.happened_at) at time zone 'America/Chicago')::date::text
+			(batched
+				? sql<number>`coalesce(audit.seen, 0)`
+				: sql<number>`(select coalesce(max(ch.id), 0)::float8 from change ch
+				where ch.table_name = 'deal' and ch.record = jsonb_build_object('id', d.id))`
+			).as("seen"),
+			(batched
+				? sql<string | null>`activity_dates.last_touch`
+				: sql<
+						string | null
+					>`(select (max(a.happened_at) at time zone 'America/Chicago')::date::text
 				from activity_about ab join activity a on a.id = ab.activity_id
-				where ab.deal_id = d.id and (a.kind in ('email', 'meeting') or a.kind = 'call' and a.reached))`.as(
-				"last_touch",
-			),
+				where ab.deal_id = d.id and (a.kind in ('email', 'meeting') or a.kind = 'call' and a.reached))`
+			).as("last_touch"),
 			sql<string | null>`(select what from next_step
 				where deal_id = d.id and status = 'open' and item_title is null
 				order by created_at desc, id desc limit 1)`.as("next_step"),
@@ -313,10 +375,13 @@ export const selectNextDeals = (
 				where s.deal_id = d.id and s.item_title is not null and s.status not in ('cancelled', 'expired'))`.as(
 				"items",
 			),
-			sql`(select coalesce(jsonb_object_agg(phase, started_on), '{}') from (
+			(batched
+				? sql`coalesce(p.phase_started_on, '{}'::jsonb)`
+				: sql`(select coalesce(jsonb_object_agg(phase, started_on), '{}') from (
 				select phase, min((happened_at at time zone 'America/Chicago')::date) as started_on
 				from deal_phase_change where deal_id = d.id group by phase
-			) dates)`.as("phase_started_on"),
+			) dates)`
+			).as("phase_started_on"),
 			sql<
 				string | null
 			>`(select p.name from deal_party dp join party p on p.id = dp.party_id
@@ -336,8 +401,11 @@ export const selectNextDeals = (
 			) vendor)`.as("vendors"),
 		]);
 
-export const selectNextDealsWithFacts = (db: Transaction<DB>) =>
-	selectNextDeals(db).select((eb) => [
+export const selectNextDealsWithFacts = (
+	db: Transaction<DB>,
+	batched = false,
+) =>
+	selectNextDeals(db, undefined, batched).select((eb) => [
 		jsonObjectFrom(
 			eb
 				.selectFrom("critical_date as cd")
@@ -548,78 +616,23 @@ export async function readLocalBoardHeadlineRows(
 	return rows.execute();
 }
 
-export async function readNextBoard(db: Transaction<DB>, input: BoardInputs) {
-	const scope = {
-		workspace: input.workspace ?? "all",
-		account: input.account_client_id || null,
-	};
-	const deals = await nextBoardQuery(db, scope)
-		.select((eb) => [
-			clientWebsiteOf(db, eb.ref("board.id"), eb.ref("board.client_id")).as(
-				"client_portal_url",
-			),
-			eb
-				.case()
-				.when("board.operating_state", "=", "active")
-				.then(
-					jsonBuildObject({
-						...planFactsOf(db, eb.ref("board.id"), eb.ref("board.kind")),
-						steps: jsonArrayFrom(
-							stepsOf(db, eb.ref("board.id")).where("s.status", "in", [
-								"open",
-								"done",
-							]),
-						),
-					}),
-				)
-				.end()
-				.as("timeline_facts"),
-			openActions(sql`s.deal_id = board.id`).as("open_actions"),
-			openActions(sql`s.party_id = board.client_id`, true).as("client_actions"),
-			// Deal notes have their own section and did not feed the old card summary.
-			sql`(select to_jsonb(latest) - 'id' from (
-				select a.id, a.kind, a.summary, a.happened_at as occurred_at
-				from activity_about ab join activity a on a.id = ab.activity_id
-				where ab.deal_id = board.id and a.kind <> 'note'
-				union all
-				select id, 'completed_action', what, done_at
-				from next_step where deal_id = board.id and status = 'done' and done_at is not null
-				order by occurred_at desc, id desc limit 1
-			) latest)`.as("last_step"),
-		])
-		.execute();
-	const openDeals = openDealsByClient(deals);
-	const closed_deals = await readNextBoardDeals(db, scope, "closed");
-	const lost_deals = await readNextBoardDeals(db, scope, "lost");
-	const names = await readOldRecordNames(db, [
-		...deals.flatMap((deal) => [
-			deal.next_step,
-			...[...deal.open_actions, ...deal.client_actions].map(
-				({ description }) => description,
-			),
-			...(deal.timeline_facts?.steps.flatMap(({ description, title }) => [
-				description,
-				title,
-			]) ?? []),
-		]),
-		...[...closed_deals, ...lost_deals].map(({ next_step }) => next_step),
-	]);
-	// The client copy leaves prospects outside national_account.
-	const { rows: accounts } = await sql<{
-		account_client_id: string;
-		account_name: string;
-		account_owner: string | null;
-		base_version: number;
-		account_client_ref: string | null;
-		open_deals: number;
-		parked_deals: number;
-		attention_deals: number;
-		overdue_deals: number;
-		stale_deals: number;
-	}>`
+const boardAccounts = (db: Transaction<DB>) =>
+	db
+		.selectFrom(
+			sql<{
+				account_client_id: string;
+				account_name: string;
+				account_owner: string | null;
+				base_version: number;
+				account_client_ref: string | null;
+				open_deals: number;
+				parked_deals: number;
+				attention_deals: number;
+				overdue_deals: number;
+				stale_deals: number;
+			}>`(
 		select na.party_id as account_client_id, p.name as account_name, u.slug as account_owner,
-			(select coalesce(max(ch.id), 0)::float8 from change ch
-				where ch.table_name = 'national_account_owner' and ch.record = jsonb_build_object('id', o.id)) as base_version,
+			coalesce(owner_audit.seen, 0) as base_version,
 			(select min(value) from outside_id where party_id = na.party_id
 				and source = 'old_system_ref' and value like 'C-%' having count(*) = 1) as account_client_ref,
 			count(b.id) filter (where ${countsAsOpenDeal})::int as open_deals,
@@ -634,35 +647,343 @@ export async function readNextBoard(db: Transaction<DB>, input: BoardInputs) {
 		cross join (select (now() at time zone 'America/Chicago')::date as today) days
 		left join national_account_owner o on o.account_id = na.party_id and daterange(o.started_on, o.ended_on) @> days.today
 		left join app_user u on u.id = o.owner_id
-		left join (${nextBoardQuery(db, { workspace: "all", account: null })}) b on b.account_client_id = na.party_id
-		group by na.party_id, p.name, u.slug, o.id order by p.name`.execute(db);
-	const forecastDeals = await nextBoardQuery(db, {
-		workspace: "national_account",
-		account: null,
-	})
-		.clearOrderBy()
-		.clearSelect()
-		.select([
-			"account_client_id",
-			"id",
-			"phase",
-			"outcome",
-			"owner",
-			"kind",
-			"reason",
-			"renewal_lease_unrecorded",
-			"type",
-			"invoiced_on",
-		])
-		.select((eb) =>
-			jsonBuildObject(
-				planFactsOf(db, eb.ref("board.id"), eb.ref("board.kind")),
-			).as("facts"),
+		left join board_audit owner_audit on owner_audit.table_name = 'national_account_owner'
+			and owner_audit.record = jsonb_build_object('id', o.id)
+		left join board b on b.account_client_id = na.party_id and ${isOpenBoardDeal}
+		group by na.party_id, p.name, u.slug, o.id, owner_audit.seen order by p.name)`.as(
+				"accounts",
+			),
 		)
-		.where("operating_state", "=", "active")
-		.where("attention", "is", null)
-		.where((eb) => hasForecastDate(eb.ref("board.id")))
-		.execute();
+		.selectAll();
+
+function boardScope({ workspace, account }: Scope) {
+	return sql<boolean>`${
+		workspace === "all"
+			? sql`true`
+			: sql`account_client_id is ${workspace === "team" ? sql`null` : sql`not null`}`
+	} and ${account === null ? sql`true` : sql`account_client_id = ${account}`}`;
+}
+
+const timelineSteps = (db: Transaction<DB>, deal: Expression<string>) =>
+	db
+		.selectFrom("next_step as s")
+		.leftJoin("app_user as u", "u.id", "s.owner_party_id")
+		.leftJoin(sql`board_audit`.as("audit"), (join) =>
+			join.on(
+				sql<boolean>`audit.table_name = 'next_step' and audit.record = jsonb_build_object('id', s.id)`,
+			),
+		)
+		.select((eb) => [
+			"s.id",
+			"u.slug as owner",
+			"s.status",
+			"s.what as description",
+			"s.item_title as title",
+			chicagoDay(eb.ref("s.created_at")).$notNull().as("set_on"),
+			chicagoDay(eb.ref("s.done_at")).as("done_on"),
+			asText(eb.ref("s.due_on")).as("due_on"),
+			sql<
+				number | null
+			>`case when s.status = 'open' then coalesce(audit.seen, 0) end`.as(
+				"change_id",
+			),
+		])
+		.where("s.deal_id", "=", deal)
+		.where("s.status", "in", ["open", "done"])
+		.orderBy("s.created_at")
+		.orderBy("s.id");
+
+export function boardReadQuery(db: Transaction<DB>, scope: Scope) {
+	const inScope = boardScope(scope);
+	const rows = selectNextDealsWithFacts(db, true)
+		.select(
+			sql<
+				string | null
+			>`(p.entered_at at time zone 'America/Chicago')::date::text`.as(
+				"phase_entered_on",
+			),
+		)
+		.where("c.party_id", "is not", null);
+
+	return db
+		.with(
+			(cte) => cte("board_phase_events").materialized(),
+			() => sql`(
+			select pc.*, lead(phase) over history as prior_phase,
+				lag(happened_at) over history as next_at
+			from deal_phase_change pc
+			window history as (partition by deal_id order by happened_at desc))`,
+		)
+		.with(
+			(cte) => cte("board_phase_spans").materialized(),
+			() => sql<{ deal_id: string }>`(
+			select deal_id, jsonb_agg(jsonb_build_object('phase', phase, 'from_on',
+				case when not (changed_by_job is not distinct from 'old_system'
+					and happened_at = changed_at and prior_phase is null)
+					then (happened_at at time zone 'America/Chicago')::date end,
+				'to_on', (next_at at time zone 'America/Chicago')::date) order by happened_at) as spans
+			from board_phase_events group by deal_id)`,
+		)
+		.with(
+			"board_phase_dates",
+			() => sql`(
+			select deal_id, jsonb_object_agg(phase, started_on) as phase_started_on
+			from (
+				select deal_id, phase, min((happened_at at time zone 'America/Chicago')::date) as started_on
+				from board_phase_events
+				group by deal_id, phase
+			) dates
+			group by deal_id)`,
+		)
+		.with(
+			(cte) => cte("board_phase").materialized(),
+			() => sql`(
+			select distinct on (p.deal_id) p.*, dates.phase_started_on,
+				max(happened_at) filter (where phase = 'closed') over deal as last_closed_at,
+				max(happened_at) filter (where phase is distinct from prior_phase) over deal as entered_at
+			from board_phase_events p
+			join board_phase_dates dates using (deal_id)
+			window deal as (partition by p.deal_id)
+			order by p.deal_id, happened_at desc)`,
+		)
+		.with(
+			(cte) => cte("board_audit").materialized(),
+			() => sql`(
+			select table_name, record, max(id)::float8 as seen,
+				bool_or(action = 'update' and new_value ? 'market_id') as market_edited
+			from change
+			where table_name in ('deal', 'national_account_owner', 'next_step')
+			group by table_name, record)`,
+		)
+		.with(
+			"board_deal_audit",
+			() => sql`(
+			select record, seen, market_edited
+			from board_audit where table_name = 'deal')`,
+		)
+		.with(
+			(cte) => cte("board_activities").materialized(),
+			() => sql`(
+			select ab.deal_id, a.id, a.kind, a.summary, a.happened_at, a.reached
+			from activity_about ab join activity a on a.id = ab.activity_id
+			where ab.deal_id is not null)`,
+		)
+		.with(
+			"board_unanswered",
+			() => sql`(
+			select deal_id, min(due) as due from (${unansweredBoardMail}) mail group by deal_id)`,
+		)
+		.with(
+			"board_activity_dates",
+			() => sql`(
+			select deal_id, max(happened_at) as last_activity_at,
+				(max(happened_at) filter (where kind in ('email', 'meeting') or kind = 'call' and reached)
+					at time zone 'America/Chicago')::date::text as last_touch
+			from board_activities group by deal_id)`,
+		)
+		.with(
+			"board_last_step",
+			() => sql<{ deal_id: string }>`(
+			select distinct on (deal_id) deal_id, id, kind, summary, occurred_at
+			from (
+				select deal_id, id, kind, summary, happened_at as occurred_at
+				from board_activities where kind <> 'note'
+				union all
+				select deal_id, id, 'completed_action', what, done_at from next_step
+				where deal_id is not null and status = 'done' and done_at is not null
+			) events
+			order by deal_id, occurred_at desc, id desc)`,
+		)
+		.with(
+			"board_actions",
+			() => sql<{
+				subject_id: string;
+				client_step: boolean;
+				actions: OpenAction[];
+			}>`(
+			select subject_id, client_step,
+				json_agg((
+					select case when client_step then (select row_to_json(c) from (select action.*, true as client_step) c)
+						else row_to_json(action) end
+					from (select id, owner, due_on, call_follow_up, description, date_writable, seen_change_id) action
+				) order by due_on nulls last, id) as actions
+			from (
+				select coalesce(s.deal_id, s.party_id) as subject_id, s.id, u.slug as owner, s.due_on,
+					s.call_activity_id is not null as call_follow_up, s.what as description,
+					s.deal_id is not null as date_writable, s.deal_id is null as client_step,
+					coalesce(audit.seen, 0) as seen_change_id,
+					row_number() over (partition by (s.deal_id is null), coalesce(s.deal_id, s.party_id)
+						order by s.due_on nulls last, s.id) as rank
+				from next_step s left join app_user u on u.id = s.owner_party_id
+				left join board_audit audit on audit.table_name = 'next_step'
+					and audit.record = jsonb_build_object('id', s.id)
+				where num_nonnulls(s.deal_id, s.party_id) = 1 and s.status = 'open' and s.item_title is null
+			) ranked
+			where rank <= 3 group by subject_id, client_step)`,
+		)
+		.with(
+			(cte) => cte("board").materialized(),
+			() =>
+				db
+					.selectFrom(rows.as("scoped"))
+					.selectAll()
+					.where(
+						sql<boolean>`(${inScope}) or (${isOpenBoardDeal} and (account_client_id is not null or ${scope.workspace === "team"}::boolean))`,
+					),
+		)
+		.selectNoFrom((eb) => {
+			const visible = eb.selectFrom("board").selectAll("board").where(inScope);
+			const open = visible
+				.where(isOpenBoardDeal)
+				.leftJoin("board_actions as deal_actions", (join) =>
+					join
+						.onRef("deal_actions.subject_id", "=", "board.id")
+						.on("deal_actions.client_step", "=", false),
+				)
+				.leftJoin("board_actions as client_actions", (join) =>
+					join
+						.onRef("client_actions.subject_id", "=", "board.client_id")
+						.on("client_actions.client_step", "=", true),
+				)
+				.leftJoin(
+					"board_last_step as last_step",
+					"last_step.deal_id",
+					"board.id",
+				)
+				.leftJoin(
+					"board_phase_spans as phase_spans",
+					"phase_spans.deal_id",
+					"board.id",
+				)
+				.orderBy(sql`attention is not null`, "desc")
+				.orderBy("next_date", (o) => o.asc().nullsLast())
+				.orderBy("name")
+				.select((eb) => [
+					clientWebsiteOf(db, eb.ref("board.id"), eb.ref("board.client_id")).as(
+						"client_portal_url",
+					),
+					eb
+						.case()
+						.when("board.operating_state", "=", "active")
+						.then(
+							jsonBuildObject({
+								...planFactsOf(
+									db,
+									eb.ref("board.id"),
+									eb.ref("board.kind"),
+									sql`coalesce(phase_spans.spans, '[]'::jsonb)`,
+								),
+								steps: jsonArrayFrom(timelineSteps(db, eb.ref("board.id"))),
+							}),
+						)
+						.end()
+						.as("timeline_facts"),
+					sql<OpenAction[]>`coalesce(deal_actions.actions, '[]'::json)`.as(
+						"open_actions",
+					),
+					sql<OpenAction[]>`coalesce(client_actions.actions, '[]'::json)`.as(
+						"client_actions",
+					),
+					sql`to_jsonb(last_step) - 'deal_id' - 'id'`.as("last_step"),
+				]);
+			const ended = visible
+				.orderBy("closed_on", (o) => o.desc().nullsLast())
+				.orderBy("name");
+			const closed = ended
+				.where("outcome", "is distinct from", "lost")
+				.where((eb) =>
+					eb.or([
+						eb("phase", "in", CLOSED_PHASES),
+						eb("outcome", "=", "won"),
+						eb("closed_on", "is not", null),
+						eb("invoiced_on", "is not", null),
+					]),
+				);
+			const forecast = eb
+				.selectFrom("board")
+				.leftJoin(
+					"board_phase_spans as phase_spans",
+					"phase_spans.deal_id",
+					"board.id",
+				)
+				.select([
+					"account_client_id",
+					"id",
+					"phase",
+					"outcome",
+					"owner",
+					"kind",
+					"reason",
+					"renewal_lease_unrecorded",
+					"type",
+					"invoiced_on",
+				])
+				.select((eb) =>
+					jsonBuildObject(
+						planFactsOf(
+							db,
+							eb.ref("board.id"),
+							eb.ref("board.kind"),
+							sql`coalesce(phase_spans.spans, '[]'::jsonb)`,
+						),
+					).as("facts"),
+				)
+				.where("operating_state", "=", "active")
+				.where("attention", "is", null)
+				.where((eb) => hasForecastDate(eb.ref("board.id")))
+				.where(isOpenBoardDeal)
+				.where("account_client_id", "is not", null);
+			const headline = eb
+				.selectFrom("board")
+				.where(sql<boolean>`${scope.workspace === "team"}::boolean`)
+				.where(isOpenBoardDeal)
+				.where("account_client_id", "is", null)
+				.where(
+					sql<boolean>`coalesce(lower(phase) not in (${sql.join(ENDED_PHASES)}), true)`,
+				)
+				.select([
+					sql<number>`count(*) filter (where ${countsAsOpenDeal})::int`.as(
+						"count",
+					),
+					sql<number>`count(*) filter (where operating_state = 'parked')::int`.as(
+						"parked_count",
+					),
+				]);
+			return [
+				jsonArrayFrom(open).as("deals"),
+				jsonArrayFrom(closed).as("closed_deals"),
+				jsonArrayFrom(ended.where("outcome", "=", "lost")).as("lost_deals"),
+				jsonArrayFrom(boardAccounts(db)).as("accounts"),
+				jsonArrayFrom(forecast).as("forecastDeals"),
+				jsonObjectFrom(headline).$notNull().as("headline"),
+			];
+		});
+}
+
+export async function readNextBoardWithHeadline(
+	db: Transaction<DB>,
+	input: BoardInputs,
+) {
+	const scope = {
+		workspace: input.workspace ?? "all",
+		account: input.account_client_id || null,
+	};
+	const { deals, closed_deals, lost_deals, accounts, forecastDeals, headline } =
+		await boardReadQuery(db, scope).executeTakeFirstOrThrow();
+	const openDeals = openDealsByClient(deals);
+	const names = await readOldRecordNames(db, [
+		...deals.flatMap((deal) => [
+			deal.next_step,
+			...[...deal.open_actions, ...deal.client_actions].map(
+				({ description }) => description,
+			),
+			...(deal.timeline_facts?.steps.flatMap(({ description, title }) => [
+				description,
+				title,
+			]) ?? []),
+		]),
+		...[...closed_deals, ...lost_deals].map(({ next_step }) => next_step),
+	]);
 	const accountsById = new Map(
 		accounts.map((account) => [account.account_client_id, account]),
 	);
@@ -675,7 +996,7 @@ export async function readNextBoard(db: Transaction<DB>, input: BoardInputs) {
 		)
 			account.attention_deals += 1;
 	}
-	return {
+	const board = {
 		schema_version: "local-deals-board.v2",
 		actor: input.partner,
 		deals: deals.map(({ client_actions, timeline_facts, ...deal }) => {
@@ -719,4 +1040,9 @@ export async function readNextBoard(db: Transaction<DB>, input: BoardInputs) {
 		accounts,
 		open_session: null,
 	};
+	return { board, headline };
+}
+
+export async function readNextBoard(db: Transaction<DB>, input: BoardInputs) {
+	return (await readNextBoardWithHeadline(db, input)).board;
 }

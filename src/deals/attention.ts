@@ -1,4 +1,4 @@
-import { sql } from "kysely";
+import { type Expression, sql } from "kysely";
 import {
 	boardClosedOn,
 	boardInvoicedOn,
@@ -23,21 +23,29 @@ export const activeOpenDeal = sql<boolean>`d.parking_reason is null and ${openBo
 const central = (at: ReturnType<typeof sql>) =>
 	sql`(${at} at time zone 'America/Chicago')::date`;
 
-export const unansweredDealMail = sql`
-	select a.id as activity_id, a.happened_at, e.conversation_id, (
+const dealMail = sql`
+	select ab.deal_id, a.id, a.happened_at
+	from activity_about ab join activity a on a.id = ab.activity_id
+	where a.kind = 'email'
+`;
+
+function unansweredMail(
+	mail: Expression<unknown>,
+	inScope: Expression<boolean>,
+) {
+	return sql`
+	select a.deal_id, a.id as activity_id, a.happened_at, e.conversation_id, (
 		select (${central(sql`a.happened_at`)} + walked.n)::date
 		from generate_series(1, 21) as walked(n)
 		where extract(isodow from ${central(sql`a.happened_at`)} + walked.n) < 6
 		offset 1 limit 1
 	) as due
-	from activity_about ab
-	join activity a on a.id = ab.activity_id and a.kind = 'email'
-	join email e on e.activity_id = a.id
-	where ab.deal_id = d.id
+	from (${mail}) a join email e on e.activity_id = a.id
+	where ${inScope}
 		and exists (
 			select from deal_party dp
 			join party_email pe on pe.party_id = dp.party_id and pe.address = e.sender
-			where dp.deal_id = d.id
+			where dp.deal_id = a.deal_id
 				and dp.role in ('client', 'client_contact', 'listing_agent', 'landlord_rep')
 		)
 		and not exists (
@@ -46,17 +54,31 @@ export const unansweredDealMail = sql`
 			where u.is_account_partner
 		)
 		and not exists (
-			select from activity_about reply_about
-			join activity reply on reply.id = reply_about.activity_id and reply.kind = 'email'
+			select from (${mail}) reply
 			join email reply_email on reply_email.activity_id = reply.id
 			join party_email pe on pe.address = reply_email.sender
 			join app_user u on u.id = pe.party_id and u.is_account_partner
-			where reply_about.deal_id = d.id and reply.happened_at > a.happened_at
+			where reply.deal_id = a.deal_id and reply.happened_at > a.happened_at
 				and (e.conversation_id is null or reply_email.conversation_id = e.conversation_id)
 		)
 `;
+}
 
-export const dealAttention = sql<{ reason: string; since: string } | null>`
+export const unansweredDealMail = unansweredMail(
+	dealMail,
+	sql<boolean>`a.deal_id = d.id`,
+);
+export const unansweredBoardMail = unansweredMail(
+	sql`select deal_id, id, happened_at from board_activities where kind = 'email'`,
+	sql<boolean>`true`,
+);
+
+export const attentionFrom = ({
+	lastActivity = sql`(select max(a.happened_at) from activity_about ab
+		join activity a on a.id = ab.activity_id where ab.deal_id = d.id)`,
+	lastPhase = sql`(select max(pc.happened_at) from deal_phase_change pc where pc.deal_id = d.id)`,
+	unansweredDue = sql`(select min(waiting.due) from (${unansweredDealMail}) waiting)`,
+} = {}) => sql<{ reason: string; since: string } | null>`
 	case when ${activeOpenDeal} then (
 		select jsonb_build_object('reason', hit.reason, 'since', hit.since)
 		from (select (now() at time zone 'America/Chicago')::date as today) days
@@ -100,10 +122,9 @@ export const dealAttention = sql<{ reason: string; since: string } | null>`
 			)
 			union all
 			select 4, 'A client or broker email has had no answer for 2 working days.',
-				min(waiting.due)::text
-			from (${unansweredDealMail}) waiting
+				waiting.due::text
+			from (select ${unansweredDue} as due) waiting
 			where waiting.due <= days.today
-			having min(waiting.due) is not null
 			union all
 			select 5, 'A suggestion has waited 2 days.',
 				(min(${central(sql`pr.created_at`)}) + 2)::text
@@ -117,14 +138,13 @@ export const dealAttention = sql<{ reason: string; since: string } | null>`
 				select max(${central(sql`moment`)}) as last_on from (
 					select d.created_at as moment
 					union all
-					select max(a.happened_at) from activity_about ab
-					join activity a on a.id = ab.activity_id where ab.deal_id = d.id
+					select ${lastActivity}
 					union all
 					select max(s.created_at) from next_step s where s.deal_id = d.id
 					union all
 					select max(s.done_at) from next_step s where s.deal_id = d.id
 					union all
-					select max(pc.happened_at) from deal_phase_change pc where pc.deal_id = d.id
+					select ${lastPhase}
 				) moments
 			) quiet
 			where quiet.last_on + 14 <= days.today
@@ -133,3 +153,5 @@ export const dealAttention = sql<{ reason: string; since: string } | null>`
 		limit 1
 	) end
 `;
+
+export const dealAttention = attentionFrom();

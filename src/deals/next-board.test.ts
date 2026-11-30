@@ -1,12 +1,13 @@
 import assert from "node:assert/strict";
 import { after, before, test } from "node:test";
 import { sql } from "kysely";
-import { nextTransaction } from "../next-connection.ts";
+import { nextPartnerRead, nextTransaction } from "../next-connection.ts";
 import { stampNextSave } from "../next-save.ts";
 import { readSnapshot } from "../reader.ts";
 import { copyTest, readSchema } from "../test-copy.ts";
 import { readBoard, type Scope } from "./board.ts";
 import {
+	boardReadQuery,
 	readLocalBoardHeadlineRows,
 	readNextBoard,
 	readNextBoardDeals,
@@ -261,6 +262,142 @@ test("each deal answers its latest change as the one a save says it saw", async 
 });
 
 const allBoards: Scope = { workspace: "all", account: null };
+
+type PlanNode = {
+	"Relation Name"?: string;
+	"Actual Loops": number;
+	"Shared Hit Blocks"?: number;
+	"Shared Read Blocks"?: number;
+	Plans?: PlanNode[];
+};
+
+function planNodes(plan: PlanNode): PlanNode[] {
+	return [plan, ...(plan.Plans ?? []).flatMap(planNodes)];
+}
+
+test("the protected board read batches phase, audit and activity lookups", async (t) => {
+	const rollback = new Error("roll back the board plan fixture");
+	await assert.rejects(
+		nextTransaction(connectionString, "save", async (tx) => {
+			await stampNextSave(tx, { user: "partner_one" });
+			await sql`insert into activity (id, kind, summary, happened_at) values
+			(${id(990)}, 'meeting', 'Example meeting', '2025-01-06T18:00:00Z'),
+			(${id(991)}, 'note', 'Example note', '2025-01-07T18:00:00Z')`.execute(tx);
+			await sql`insert into activity_about (activity_id, deal_id) values
+			(${id(990)}, ${id(30)}), (${id(991)}, ${id(30)})`.execute(tx);
+			await sql`insert into next_step (deal_id, owner_party_id, what) values
+			(${id(30)}, ${id(1)}, 'Example first action'),
+			(${id(34)}, ${id(2)}, 'Example second action')`.execute(tx);
+			await sql`reset role`.execute(tx);
+			await sql`revoke select on next.change from engine_reader`.execute(tx);
+			await sql`set local role engine_reader`.execute(tx);
+			await sql`set local search_path = next_partner, next, pg_temp`.execute(
+				tx,
+			);
+			const board = await readNextBoard(tx, { partner: "partner_one" });
+			assert.partialDeepStrictEqual(board.deals, [
+				{
+					id: id(30),
+					last_touch: "2025-01-06",
+					last_step: { kind: "meeting", summary: "Example meeting" },
+				},
+			]);
+			const result = await sql<{ "QUERY PLAN": { Plan: PlanNode }[] }>`
+			explain (analyze, buffers, format json) ${boardReadQuery(tx, allBoards)}`.execute(
+				tx,
+			);
+			const plan = result.rows[0]?.["QUERY PLAN"][0]?.Plan;
+			assert.ok(plan);
+			const nodes = planNodes(plan);
+			const scans = (relation: string) =>
+				nodes.filter((node) => node["Relation Name"] === relation);
+			for (const relation of [
+				"deal_phase_change",
+				"change",
+				"activity_about",
+			]) {
+				t.diagnostic(
+					`${relation} loops: ${scans(relation)
+						.map((node) => node["Actual Loops"])
+						.join(", ")}`,
+				);
+			}
+			t.diagnostic(
+				`Shared buffers: ${(plan["Shared Hit Blocks"] ?? 0) + (plan["Shared Read Blocks"] ?? 0)}`,
+			);
+			for (const relation of [
+				"deal_phase_change",
+				"change",
+				"activity_about",
+			]) {
+				const loops = scans(relation).map((node) => node["Actual Loops"]);
+				assert.deepEqual(loops.filter(Boolean), [1], relation);
+			}
+			throw rollback;
+		}),
+		rollback,
+	);
+});
+
+test("batched lists match the individual lists for every workspace and keep account summaries global", async () => {
+	await nextPartnerRead(connectionString, "partner_one", async (tx) => {
+		const account = id(16);
+		for (const scope of [
+			allBoards,
+			{ workspace: "team", account: null },
+			{ workspace: "national_account", account: null },
+			{ workspace: "national_account", account },
+			{ workspace: "national_account", account: id(999) },
+		] satisfies Scope[]) {
+			const board = await boardReadQuery(tx, scope).executeTakeFirstOrThrow();
+			assert.deepEqual(
+				board.deals.map(
+					({
+						open_actions,
+						client_actions,
+						timeline_facts,
+						last_step,
+						client_portal_url,
+						...deal
+					}) => deal,
+				),
+				await readNextBoardDeals(tx, scope),
+				`${scope.workspace} open and parked cards`,
+			);
+			assert.deepEqual(
+				board.closed_deals,
+				await readNextBoardDeals(tx, scope, "closed"),
+			);
+			assert.deepEqual(
+				board.lost_deals,
+				await readNextBoardDeals(tx, scope, "lost"),
+			);
+			const owner = await tx
+				.selectFrom("national_account_owner")
+				.select("id")
+				.where("account_id", "=", account)
+				.executeTakeFirstOrThrow();
+			const revision = await sql<{ seen: number }>`
+				select max(id)::float8 as seen from next_partner.change
+				where table_name = 'national_account_owner' and record = jsonb_build_object('id', ${owner.id}::uuid)
+			`.execute(tx);
+			assert.deepEqual(board.accounts, [
+				{
+					account_client_id: account,
+					account_name: "Example National Brand",
+					account_owner: "dell",
+					base_version: revision.rows[0]?.seen,
+					account_client_ref: null,
+					open_deals: 3,
+					parked_deals: 0,
+					attention_deals: 3,
+					overdue_deals: 0,
+					stale_deals: 3,
+				},
+			]);
+		}
+	});
+});
 
 test("open cards keep the recorded city, including cities without a named market", async () => {
 	const deals = await nextTransaction(connectionString, "read", (tx) =>
