@@ -39,23 +39,39 @@ export async function readNextNetwork(db: Transaction<DB>) {
 				string_agg(distinct summary, ', ' order by summary) as summary,
 				string_agg(distinct detail, chr(10) order by detail) as detail
 			from credits group by party_id, deal_id, kind
+		), active_companies as (
+			select distinct on (pc.person_id) pc.person_id, company.name
+			from party_company pc join parties company on company.id = pc.company_id
+			where (pc.started_on is null or pc.started_on <= current_date)
+				and (pc.ended_on is null or pc.ended_on > current_date)
+			order by pc.person_id, pc.started_on desc nulls last, company.id
+		), copied_refs as (
+			select distinct on (party_id) party_id, ref
+			from (
+				select o.party_id, left(o.value, 2) as prefix, min(o.value) as ref
+				from outside_id o
+				where o.source = 'old_system_ref' and o.party_id is not null
+					and left(o.value, 2) in ('V-', 'C-', 'L-', 'P-')
+				group by o.party_id, left(o.value, 2) having count(*) = 1
+			) refs
+			order by party_id, array_position(array['V-', 'C-', 'L-', 'P-'], prefix)
+		), copied_notes as (
+			select distinct on (o.party_id) o.party_id, a.summary
+			from outside_id o
+			join party_role r on r.party_id = o.party_id and r.role in ('client', 'lead')
+			join activity a on a.id = md5('old_system:' || r.role || ':' || o.value || ':notes')::uuid
+			join activity_about ab on ab.activity_id = a.id and ab.party_id = o.party_id
+			where o.source = 'old_system' and a.kind = 'note'
+			order by o.party_id, r.role, a.happened_at desc, a.id
 		), nodes as (
 			select jsonb_build_object(
 				'id', 'party:' || p.id, 'record_id', p.id, 'name', p.name,
 				'city', p.city,
-				'company_name', (select company.name from party_company pc join party company on company.id = pc.company_id
-					where pc.person_id = p.id and (pc.started_on is null or pc.started_on <= current_date)
-						and (pc.ended_on is null or pc.ended_on > current_date)
-						and btrim(company.name, ${nameWhitespace}) <> ''
-					order by pc.started_on desc nulls last, company.id limit 1),
+				'company_name', company.name,
 				'kind', case when v.party_id is not null then 'vendor'
 					when cr.party_id is not null then 'client'
 					when l.party_id is not null then 'lead' else 'contact' end,
-				'ref', (select min(o.value) from outside_id o
-					where o.source = 'old_system_ref' and o.party_id = p.id
-						and left(o.value, 2) in ('V-', 'C-', 'L-', 'P-')
-					group by left(o.value, 2) having count(*) = 1
-					order by array_position(array['V-', 'C-', 'L-', 'P-'], left(o.value, 2)) limit 1),
+				'ref', refs.ref,
 				'territory', coalesce((select t.name from party_territory pt join territory t on t.id = pt.territory_id
 					where pt.party_id = p.id and (pt.started_on is null or pt.started_on <= current_date)
 						and (pt.ended_on is null or pt.ended_on > current_date)
@@ -64,18 +80,15 @@ export async function readNextNetwork(db: Transaction<DB>) {
 				'verticals', coalesce(
 					(select array_agg(vertical order by vertical) from vendor_vertical where party_id = p.id),
 					array_remove(array[coalesce(cv.vertical, l.segment)], null)),
-				'owner', owner.slug, 'summary', coalesce(v.offers, (
-					select a.summary from outside_id o
-					cross join (values ('client', cr.party_id), ('lead', l.party_id)) origin(role, party_id)
-					join activity a on a.id = md5('old_system:' || origin.role || ':' || o.value || ':notes')::uuid
-					join activity_about ab on ab.activity_id = a.id and ab.party_id = o.party_id
-					where o.source = 'old_system' and o.party_id = origin.party_id and a.kind = 'note'
-					order by origin.role, a.happened_at desc, a.id limit 1)),
+				'owner', owner.slug, 'summary', coalesce(v.offers, notes.summary),
 				'contact_state', case when held.party_id is null then 'active'
 					when held.until_date is null then 'do_not_contact' else 'paused' end,
 				'contact_state_until', held.until_date,
 				'restricted', v.disposition is not distinct from 'avoid') as item
 			from parties p
+			left join active_companies company on company.person_id = p.id
+			left join copied_refs refs on refs.party_id = p.id
+			left join copied_notes notes on notes.party_id = p.id
 			left join party_role v on v.party_id = p.id and v.role = 'vendor'
 			left join party_role cr on cr.party_id = p.id and cr.role = 'client'
 			left join client c on c.party_id = cr.party_id
