@@ -18,7 +18,7 @@ import {
 } from "./checklist.ts";
 import { forecastAttention, forecastDateKinds, planOf } from "./plan.ts";
 
-const chicagoDay = (instant: Expression<unknown>) =>
+export const chicagoDay = (instant: Expression<unknown>) =>
 	asText(sql`(${instant} at time zone 'America/Chicago')::date`);
 
 // An import can seed the phase at the last observed time without move evidence.
@@ -157,13 +157,14 @@ export const planFactsOf = (
 	db: Transaction<DB>,
 	deal: Expression<string>,
 	kind: Expression<string | null>,
+	spans: Expression<PhaseSpan[]> = phaseSpansOf(deal),
 ) => ({
 	today: chicagoDay(sql`now()`).$notNull(),
 	workflow: workflowPlanOf(deal),
 	lease: jsonObjectFrom(currentLeaseOf(db, deal)),
 	commissions: jsonArrayFrom(commissionsOf(db, deal)),
 	critical_dates: jsonArrayFrom(criticalDatesOf(db, deal)),
-	phase_spans: phaseSpansOf(deal),
+	phase_spans: spans,
 	lengths: typicalLengthsOf(kind),
 	own_dates: ownDatesOf(deal),
 });
