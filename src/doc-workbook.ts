@@ -1,5 +1,5 @@
 import { crc32 } from "node:zlib";
-import { XMLValidator } from "fast-xml-parser";
+import { SaxesParser } from "saxes";
 
 const endSignature = 0x06054b50;
 const centralSignature = 0x02014b50;
@@ -39,11 +39,14 @@ function isWorkbookXml(bytes: Buffer) {
 		fatal: true,
 		ignoreBOM: false,
 	}).decode(bytes);
-	return (
-		// biome-ignore lint/suspicious/noControlCharactersInRegex: XMLValidator accepts XML 1.0 forbidden characters.
-		!/[\u0000-\u0008\u000B\u000C\u000E-\u001F\uFFFE\uFFFF]/u.test(xml) &&
-		XMLValidator.validate(xml, { allowBooleanAttributes: false }) === true
-	);
+	new SaxesParser({
+		xmlns: true,
+		defaultXMLVersion: "1.0",
+		forceXMLVersion: true,
+	})
+		.write(xml)
+		.close();
+	return true;
 }
 
 async function validPayload(entry: WorkbookEntry) {

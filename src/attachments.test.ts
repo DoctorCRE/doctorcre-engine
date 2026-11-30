@@ -1034,6 +1034,16 @@ for (const [problem, damage] of [
 				),
 			),
 	],
+	[
+		"raw < in a workbook XML attribute",
+		() =>
+			readFile(
+				new URL(
+					"./fixtures/example-loi-comparison-unescaped-attribute.xlsx",
+					import.meta.url,
+				),
+			),
+	],
 ] as const) {
 	test(`an XLSX with a ${problem} is rejected at both staging and filing`, async () => {
 		const bytes = await damage(
