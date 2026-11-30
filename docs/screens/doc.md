@@ -2,7 +2,7 @@
 
 - **For** each signed-in partner, on a computer or phone.
 - **Must** answer questions about deals, leads, clients, and the partner's own mail. Keep each partner's conversations private.
-- **Must** wait for the partner to confirm a note, next step, or pending reply draft. A reply started on Home still sends from its review. An email written in a [Doc session started from a button](#start-doc-from-a-button) sends from that session, only on **Approve and send**.
+- **Must** wait for the partner to confirm a note, next step, pending reply draft, or ordered save plan. A reply started on Home still sends from its review. An email written in a [Doc session started from a button](#start-doc-from-a-button) sends from that session, only on **Approve and send**.
 
 The owner approved this design on 2026-11-25. Check each line on a signed-in app against the practice copy, at 1280x640 and 1440x900 on a computer and at 390px on a phone, with made-up data.
 
@@ -93,6 +93,10 @@ The owner approved this design on 2026-11-25. Check each line on a signed-in app
 - [ ] **Talk to Doc about this draft** in reply review opens Doc with the exact pending draft and its source email. Doc can propose a revised subject, body, or both. Edit the proposed text and choose **Save revision** to update that draft and return to its review. A newer revision or a draft that has left pending needs a fresh review. **Send reply** stays in reply review.
 - [ ] If a save fails, the edit stays visible and the message says what happened. A lost response offers **Retry** for the same save. A target or step that changed asks the partner to open the record or ask Doc again. Reloading after success shows the saved result once.
 
+- [ ] A save plan shows one card with the proposed deal, client contact and critical dates in order. Each line names its target and shows any editable fields. The partner edits fields or unticks lines, then approves the selected lines once.
+- [ ] Each saved line shows its result and opens the exact deal. If a line fails, later selected lines show that they did not run and earlier saves keep their receipts. A lost response offers **Retry** for the same approval. A new plan can cover the remaining work.
+- [ ] **Undo** is available on saved contact links and critical dates. It removes the link or drops the date if it still matches the save. If another save changed it, Doc asks the partner to open the record. Reloading shows each line that was undone.
+
 - [ ] A direct request to remember or reset draft length or deal comparison format shows a pending card with the preference, the choice and its personal or team scope. **Save preference** commits the exact choice. **Reset preference** removes the saved choice so the key's default applies. Settings shows both controls and lets the partner save or reset them directly.
 
 ## Start Doc from a button
@@ -170,4 +174,5 @@ App files are in `doctorcre-app`. Tables below are in `next`. Paths in the table
 | Typing box, Send and Retry                         | `src/ui/doc-chat.tsx`, `src/ui/device-text.ts`                              | `POST /turns`                                                                                    | `doc_conversation`, `doc_turn`, `doc_link`, `reply_draft`, `email_mailbox`                            |
 | Record picker                                      | `src/ui/doc-chat.tsx`, `css/doc-chats.css`                                  | `GET /records?query=`                                                                            | `deal`, `party`, `party_role`, `client`, `outside_id`, `deal_party`, `party_company`, `party_email`   |
 | Save card and receipt                              | `src/ui/doc-chat.tsx`                                                       | `POST /turns/{id}/confirmation`                                                                  | `doc_turn`, `save_receipt`, `activity`, `activity_about`, `next_step`, `reply_draft`, `email_mailbox` |
+| Ordered save plan and Undo                         | `src/ui/doc-chat.tsx`                                                       | `POST /turns/{id}/confirmation` and `POST /turns/{id}/confirmation/{line_id}/undo`               | `doc_turn`, `save_receipt`, `deal`, `deal_party`, `critical_date`                                     |
 | Mac status and Settings link code                  | `src/ui/doc-link.ts`, `src/ui/doc-link-settings.tsx`, `src/ui/doc-chat.tsx` | `GET /link`, `POST /link`, `POST /link/revoke`                                                   | `doc_link`                                                                                            |

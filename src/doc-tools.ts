@@ -30,7 +30,12 @@ import {
 	readDocRecordPick,
 	type Source,
 } from "./doc-reads.ts";
-import { docDueOn, docText as text } from "./doc-record-save.ts";
+import {
+	docDueOn,
+	docPlanInputLines,
+	normalizeDocSavePlan,
+	docText as text,
+} from "./doc-record-save.ts";
 import { nextTransaction, setNextReadViewer } from "./next-connection.ts";
 import type { DB } from "./next-database.d.ts";
 import { isArguments } from "./save-door.ts";
@@ -38,8 +43,15 @@ import { isUuid, UUID } from "./uuid.ts";
 
 const source = z.string().max(64);
 const proposal = z.strictObject({
-	kind: z.enum(["note", "next_step", "reply_draft", "reply_revision"]),
+	kind: z.enum([
+		"note",
+		"next_step",
+		"reply_draft",
+		"reply_revision",
+		"save_plan",
+	]),
 	...revisionEdits.shape,
+	lines: docPlanInputLines.optional(),
 	source: source.optional(),
 	target: z.unknown().optional(),
 	text: text.optional(),
@@ -127,6 +139,9 @@ function citation(record: ClaimSource) {
 function propose(payload: unknown, state: DocClaimState) {
 	if (state.failed) throw new Error("A Doc read failed");
 	if (state.filing) throw new Error("Open Home to decide this filing");
+	if (state.choices) throw new Error("Choose an authorized source first");
+	if (isArguments(payload) && payload.kind === "save_plan")
+		return normalizeDocSavePlan(payload, (value) => sourceFor(state, value));
 	const {
 		kind,
 		text,
@@ -134,16 +149,13 @@ function propose(payload: unknown, state: DocClaimState) {
 		due_on,
 		subject,
 		body,
+		lines,
 		source,
 		target: ref,
 	} = proposal.parse(payload);
+	if (lines !== undefined) throw new Error("Invalid save proposal");
 	const record = sourceFor(state, source ?? ref);
-	if (
-		!record ||
-		isKnowledgeEvidence(record) ||
-		isFilingSource(record) ||
-		state.choices
-	)
+	if (!record || isKnowledgeEvidence(record) || isFilingSource(record))
 		throw new Error("Choose an authorized source first");
 	const target = citation(record);
 	const replyOnly =
@@ -535,8 +547,8 @@ export function registerDocTools(
 		"propose_save",
 		{
 			description:
-				"Propose a note, next step, reply_draft, or reply_revision for partner confirmation.",
-			inputSchema: proposal.omit({ target: true }).required({ source: true }),
+				"Propose a note, next step, reply_draft, reply_revision, or save_plan for partner confirmation. For a save_plan pass ordered lines with unique line_id values. A new_deal line takes a client source and fields {name, owner, phase, kind?, reason?}. A client_contact line takes an exact person from a lead or client source as contact. A critical_date line takes fields {kind, due_on, source, note?}. For client_contact and critical_date, target is a deal source or {line_id} of an earlier new_deal. Use source keys from your current claim. Put only these three non-mail action kinds in a plan.",
+			inputSchema: proposal.omit({ target: true }),
 		},
 		(args) => toolResult(propose(args, state)),
 	);

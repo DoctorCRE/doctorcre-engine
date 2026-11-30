@@ -24,6 +24,7 @@ import {
 	draftContext,
 	draftReference,
 	requirePendingDocDraft,
+	undoDocSave,
 } from "./doc-confirmation.ts";
 import {
 	type DocLinkBackend,
@@ -234,7 +235,20 @@ const turnFields = sql`t.id, to_jsonb(t.created_at) #>> '{}' as created_at, t.po
 	case when ${queued} then (select provider from ${turnLink} link) end as waiting_provider,
 	case when ${queued} then (select resets_at from ${turnLink} link where status = 'plan_limited') end as waiting_resets_at,
 	(select backend from ${turnLink} link) as backend,
-	(select answer -> 'result' from save_receipt where idempotency_key = t.confirmation_key) as confirmation,
+	(select case when result ->> 'kind' = 'save_plan'
+		then jsonb_set(result, '{lines}', (
+			select jsonb_agg(
+				case when exists (
+					select from save_receipt undo
+					where undo.idempotency_key = (line #>> '{undo,idempotency_key}')::uuid
+						and undo.verb = 'doc-save-plan-undo'
+						and undo.knowledge_user_id = t.owner_user_id
+				)
+					then line || '{"undone":true}'::jsonb else line end order by position)
+			from jsonb_array_elements(result -> 'lines') with ordinality lines(line, position)
+		)) else result end
+	from (select answer -> 'result' as result from save_receipt where idempotency_key = t.confirmation_key) confirmed)
+	as confirmation,
 	case when t.context ->> 'kind' = 'reply_draft'
 		and pg_input_is_valid(t.context ->> 'id', 'uuid')
 		and jsonb_typeof(t.context -> 'version') = 'number'
@@ -599,6 +613,7 @@ export function docRoutes() {
 			return c.json(result, result.turn.state === "answered" ? 200 : 202);
 		})
 		.post("/turns/:id/confirmation", userStamp, confirmDocSave)
+		.post("/turns/:id/confirmation/:line/undo", userStamp, undoDocSave)
 		.post("/approvals/:id/decision", userStamp, decideDocApproval)
 		.get("/grants", async (c) =>
 			c.json({ grants: await transact(c, readDocGrants) }),

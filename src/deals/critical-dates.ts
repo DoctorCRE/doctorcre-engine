@@ -31,7 +31,7 @@ function parseDate(deal_id: string, body: JsonObject) {
 	return args instanceof Refusal ? args : { ...args, deal_id };
 }
 
-async function decideDate(
+export async function decideDate(
 	tx: Transaction<DB>,
 	id: string,
 	decision: { status: "open" } | { status: Resolution; reason: string },
@@ -57,19 +57,31 @@ async function decideDate(
 	throw new SaveRefusal(new Refusal(409, "version_conflict", current));
 }
 
+export async function addCriticalDate(
+	tx: Transaction<DB>,
+	date: {
+		deal_id: string;
+		kind: string;
+		due_on: string;
+		source: string;
+		note?: string | null;
+	},
+) {
+	const { id } = await tx
+		.insertInto("critical_date")
+		.values({ ...date, changed_at: sql<string>`now()` })
+		.returning("id")
+		.executeTakeFirstOrThrow();
+	return decideDate(tx, id, { status: "open" });
+}
+
 export const criticalDates = new Hono<NextSaveEnv>()
 	.post("/deals/:deal/critical-dates", (c) =>
 		answerNextSave(
 			c,
 			"add_critical_date",
 			(body) => parseDate(c.req.param("deal"), body),
-			(tx, { idempotency_key: _key, ...date }) =>
-				tx
-					.insertInto("critical_date")
-					.values({ ...date, changed_at: sql<string>`now()` })
-					.returning("id")
-					.executeTakeFirstOrThrow()
-					.then(({ id }) => decideDate(tx, id, { status: "open" })),
+			(tx, { idempotency_key: _key, ...date }) => addCriticalDate(tx, date),
 			201,
 		),
 	)

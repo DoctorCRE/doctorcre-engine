@@ -8,6 +8,7 @@ import { Hono } from "hono";
 import { type CompiledQuery, PostgresDriver, sql } from "kysely";
 import pg from "pg";
 import { prepareDocFileWrite } from "../scripts/doc-file-write.ts";
+import { dealParticipants } from "./deals/participants.ts";
 import { docRoutes, recentDocTurns } from "./doc.ts";
 import { dispatchDocBackup } from "./doc-backup.ts";
 import {
@@ -126,6 +127,7 @@ type Body<Path> = { error?: string } & (Path extends "/turns"
 						: Path extends
 									| `/approvals/${string}/decision`
 									| `/grants/${string}/revoke`
+									| `/turns/${string}/confirmation/${string}/undo`
 							? { result: unknown; replayed?: true }
 							: { conversations: Chat[]; next_before: string | null });
 
@@ -139,6 +141,7 @@ function client(user = "joe", writer = connectionString) {
 	app.route("/", api);
 	app.route("/", homeInbox);
 	app.use("/reply-drafts/*", userStamp).route("/", replyDrafts);
+	app.use("/deals/*", userStamp).route("/", dealParticipants);
 	return async <Path extends string>(
 		path: Path,
 		status: number | number[],
@@ -1992,17 +1995,17 @@ async function exampleLead(
 	return { ref: { kind: "lead", id }, href: `/leads?lead=${id}` };
 }
 
-async function exampleClient(name: string) {
+async function exampleClient(name: string, kind = "company") {
 	const id = randomUUID();
 	await db.query(
 		`with stamp as (select set_config('engine.job', 'old_system', true)), company as (
 			insert into party (id, kind, name, how_found)
-			select $1, 'company', $2, 'referral' from stamp returning id
+			select $1, $4, $2, 'referral' from stamp returning id
 		), client_role as (
 			insert into party_role (party_id, role) select id, 'client' from company returning party_id
 		)
 		insert into client (party_id, owner_user_id) select party_id, $3 from client_role`,
-		[id, name, owner],
+		[id, name, owner, kind],
 	);
 	return id;
 }
@@ -2401,6 +2404,412 @@ const nextStepProposal = {
 	what: "Call next week",
 	due_on: null,
 };
+
+async function exampleSavePlan() {
+	const client_id = await exampleClient("Example Plan Client");
+	const contact = await exampleLead("Example Plan Contact", "person");
+	await db.query(`begin; set local engine.job = 'old_system';
+		insert into phase (slug, label) values ('research', 'Research')
+		on conflict do nothing;
+		insert into role (slug, label) values ('client_contact', 'Client contact')
+		on conflict do nothing; commit`);
+	const client = {
+		ref: { kind: "client", id: client_id },
+		label: "Example Plan Client",
+		href: `/clients?record=${client_id}`,
+	};
+	const person = { ...contact, label: "Example Plan Contact" };
+	const target = { line_id: "deal" };
+	const proposal = {
+		kind: "save_plan",
+		lines: [
+			{
+				line_id: "deal",
+				kind: "new_deal",
+				client,
+				fields: {
+					name: `Example Plan ${client_id}`,
+					phase: "research",
+					owner: "joe",
+				},
+			},
+			{ line_id: "contact", kind: "client_contact", target, contact: person },
+			...["expiry", "review", "signing"].map((line_id, index) => ({
+				line_id,
+				kind: "critical_date",
+				target,
+				fields: {
+					kind: "loi_expiry",
+					due_on: `2027-02-1${index}`,
+					source: "Example LOI",
+					note: line_id,
+				},
+			})),
+		],
+	};
+	return { proposal, client, person };
+}
+
+test("Doc accepts a claimed save plan with exact sources and earlier results", async () => {
+	const { proposal, client: company, person } = await exampleSavePlan();
+	const ask = await client()("/turns", 202, {
+		idempotency_key: randomUUID(),
+		question: "Set up the example deal and its LOI dates.",
+	});
+	const credential = await issue(owner);
+	const { claim_id } = await claim(credential);
+	await db.query(
+		`update doc_turn set claim_state = claim_state || jsonb_build_object('sources', $2::jsonb)
+		where claim_id = $1`,
+		[
+			claim_id,
+			{
+				[`client:${company.ref.id}`]: company,
+				[`lead:${person.ref.id}`]: person,
+			},
+		],
+	);
+	const finish = (proposal: object) =>
+		complete(credential, {
+			kind: "answered",
+			claim_id,
+			answer: {
+				kind: "answer",
+				text: "Example plan",
+				sources: [company, person],
+				proposal,
+			},
+		});
+	const [deal, contact, ...dates] = proposal.lines;
+	assert.equal(
+		(await finish({ ...proposal, lines: [contact, deal, ...dates] })).status,
+		422,
+	);
+	const unverified = { ...company, ref: { ...company.ref, id: randomUUID() } };
+	assert.equal(
+		(
+			await finish({
+				...proposal,
+				lines: [{ ...deal, client: unverified }, contact, ...dates],
+			})
+		).status,
+		422,
+	);
+	assert.equal(
+		(
+			await finish({
+				...proposal,
+				lines: [...proposal.lines, { kind: "reply_draft", line_id: "mail" }],
+			})
+		).status,
+		422,
+	);
+	const tool = await mac.request(
+		"/mcp",
+		{
+			method: "POST",
+			headers: {
+				Authorization: `Bearer ${credential}`,
+				"Doc-Claim-Id": claim_id,
+				"Content-Type": "application/json",
+				Accept: "application/json, text/event-stream",
+			},
+			body: JSON.stringify({
+				jsonrpc: "2.0",
+				id: 1,
+				method: "tools/call",
+				params: {
+					name: "propose_save",
+					arguments: {
+						...proposal,
+						lines: [
+							{ ...deal, client: `client:${company.ref.id}` },
+							{ ...contact, contact: `lead:${person.ref.id}` },
+							...dates,
+						],
+					},
+				},
+			}),
+		},
+		{ DATABASE_WRITER: { connectionString }, DATABASE: { connectionString } },
+	);
+	assert.equal(tool.status, 200);
+	const { result } = await tool.json<{
+		result: { content: { text: string }[] };
+	}>();
+	const offered = JSON.parse(result.content[0]?.text ?? "null");
+	assert.deepEqual(offered, proposal);
+	assert.equal((await finish(offered)).status, 204);
+	assert.deepEqual(
+		(await client()(`/conversations/${ask.conversation_id}`, 200)).turns[0]
+			?.answer,
+		{
+			kind: "answer",
+			text: "Example plan",
+			sources: [company, person],
+			proposal,
+		},
+	);
+});
+
+type PlanReceipt = {
+	kind: "save_plan";
+	lines: {
+		line_id: string;
+		status: string;
+		error?: string;
+		idempotency_key?: string;
+		result?: { id: string; deal_id: string };
+		undo?: { idempotency_key: string };
+		undone?: true;
+	}[];
+};
+
+test("Doc approves an edited selection in plan order, receipts each save and replays once", async () => {
+	const { proposal, client: company, person } = await exampleSavePlan();
+	const { path, conversation_id } = await answeredProposal(proposal);
+	const decoy = await sharedDeal();
+	const send = client();
+	const idempotency_key = randomUUID();
+	await client("dell")(path, 404, {
+		idempotency_key,
+		edits: { lines: [{ line_id: "deal" }] },
+	});
+	await send(path, 400, {
+		idempotency_key,
+		edits: { lines: [{ line_id: "expiry", edits: { deal_id: decoy.ref.id } }] },
+	});
+	const approval = {
+		idempotency_key,
+		edits: {
+			lines: [
+				{ line_id: "signing" },
+				{ line_id: "expiry", edits: { due_on: "2027-02-23" } },
+				{ line_id: "contact" },
+				{
+					line_id: "deal",
+					edits: { name: `Example Edited ${company.ref.id}` },
+				},
+			],
+		},
+	};
+	const [saved, replay] = await Promise.all([
+		send(path, 200, approval),
+		send(path, 200, approval),
+	]);
+	assert.equal(
+		Number(saved.replayed === true) + Number(replay.replayed === true),
+		1,
+	);
+	assert.deepEqual(saved.result, replay.result);
+	const result = saved.result as PlanReceipt;
+	assert.equal(result.kind, "save_plan");
+	assert.deepEqual(
+		result.lines.map(({ line_id, status }) => [line_id, status]),
+		[
+			["deal", "applied"],
+			["contact", "applied"],
+			["expiry", "applied"],
+			["review", "skipped"],
+			["signing", "applied"],
+		],
+	);
+	const [deal, contact, expiry, , signing] = result.lines;
+	const deal_id = deal?.result?.id;
+	assert.ok(deal_id);
+	const keys = result.lines.flatMap(({ idempotency_key }) =>
+		idempotency_key ? [idempotency_key] : [],
+	);
+	assert.equal(new Set(keys).size, 4);
+	assert.ok(!keys.includes(idempotency_key));
+	const receipts = await db.query(
+		"select idempotency_key from save_receipt where idempotency_key = any($1::uuid[])",
+		[keys],
+	);
+	assert.equal(receipts.rowCount, 4);
+	assert.deepEqual(
+		(await db.query("select name from deal where id = $1", [deal_id])).rows,
+		[{ name: `Example Edited ${company.ref.id}` }],
+	);
+	assert.deepEqual(
+		(
+			await db.query(
+				"select party_id from deal_party where deal_id = $1 and role = 'client_contact'",
+				[deal_id],
+			)
+		).rows,
+		[{ party_id: person.ref.id }],
+	);
+	const dates = () =>
+		db.query(
+			"select due_on::text, status, note from critical_date where deal_id = $1 order by note",
+			[deal_id],
+		);
+	assert.deepEqual((await dates()).rows, [
+		{ due_on: "2027-02-23", note: "expiry", status: "open" },
+		{ due_on: "2027-02-12", note: "signing", status: "open" },
+	]);
+	const changed = await send(path, 409, {
+		...approval,
+		edits: { lines: [{ line_id: "deal" }] },
+	});
+	assert.equal(changed.error, "key_reuse");
+	assert.equal(deal.undo, undefined);
+	assert.ok(expiry?.undo && signing?.undo && contact?.undo);
+	const undo = `${path}/expiry/undo` as const;
+	await client("dell")(undo, 404, expiry.undo);
+	const undone = await send(undo, 200, expiry.undo);
+	assert.deepEqual(await send(undo, 200, expiry.undo), {
+		...undone,
+		replayed: true,
+	});
+	assert.equal((await dates()).rows[0]?.status, "dropped");
+	const chat = await send(`/conversations/${conversation_id}`, 200);
+	assert.equal(
+		(chat.turns[0]?.confirmation as PlanReceipt | undefined)?.lines[2]?.undone,
+		true,
+	);
+	await db.query(
+		`with actor as (select set_config('engine.user_id', $2, true))
+		update critical_date set status = 'done', resolution_reason = 'Example competing save'
+		from actor where id = $1`,
+		[signing.result?.id, other],
+	);
+	assert.equal(
+		(await send(`${path}/signing/undo`, 409, signing.undo)).error,
+		"version_conflict",
+	);
+	assert.equal((await dates()).rows[1]?.status, "done");
+	const contactUndo = `${path}/contact/undo` as const;
+	await send(contactUndo, 200, contact.undo);
+	assert.equal(
+		(
+			await db.query(
+				"select from deal_party where deal_id = $1 and role = 'client_contact'",
+				[deal_id],
+			)
+		).rowCount,
+		0,
+	);
+});
+
+test("Doc keeps earlier receipts and stops after a save fails", async () => {
+	const { proposal, client: company } = await exampleSavePlan();
+	const personId = await exampleClient("Example Existing Contact", "person");
+	const contact = {
+		ref: { kind: "client", id: personId },
+		href: `/clients?record=${personId}`,
+		label: "Example Existing Contact",
+	};
+	const { path } = await answeredProposal({
+		...proposal,
+		lines: proposal.lines.map((line) =>
+			line.line_id === "contact" || line.line_id === "review"
+				? {
+						line_id: line.line_id,
+						kind: "client_contact",
+						target: { line_id: "deal" },
+						contact,
+					}
+				: line,
+		),
+	});
+	const approve = {
+		idempotency_key: randomUUID(),
+		edits: { lines: proposal.lines.map(({ line_id }) => ({ line_id })) },
+	};
+	const send = client();
+	const saved = await send(path, 200, approve);
+	const result = saved.result as PlanReceipt;
+	assert.deepEqual(
+		result.lines.map(({ line_id, status, error }) => [line_id, status, error]),
+		[
+			["deal", "applied", undefined],
+			["contact", "applied", undefined],
+			["expiry", "applied", undefined],
+			["review", "failed", "database_refused_the_statement"],
+			["signing", "blocked", undefined],
+		],
+	);
+	assert.deepEqual(await send(path, 200, approve), {
+		...saved,
+		replayed: true,
+	});
+	assert.deepEqual(
+		(
+			await db.query(
+				"select d.name, c.note from deal d join critical_date c on c.deal_id = d.id where d.id = $1",
+				[result.lines[0]?.result?.id],
+			)
+		).rows,
+		[{ name: `Example Plan ${company.ref.id}`, note: "expiry" }],
+	);
+	const deal_id = result.lines[0]?.result?.id;
+	assert.ok(deal_id);
+	const contactUndo = result.lines[1]?.undo;
+	assert.ok(contactUndo);
+	const party = { party_id: personId, role: "client_contact" };
+	const parties = `/deals/${deal_id}/parties`;
+	await client("dell")(`${parties}/remove`, 200, {
+		...party,
+		idempotency_key: randomUUID(),
+	});
+	await client("dell")(parties, 201, {
+		...party,
+		idempotency_key: randomUUID(),
+	});
+	assert.equal(
+		(await send(`${path}/contact/undo`, 409, contactUndo)).error,
+		"version_conflict",
+	);
+	assert.equal(
+		(
+			await db.query(
+				"select from deal_party where deal_id = $1 and party_id = $2 and role = 'client_contact'",
+				[deal_id, personId],
+			)
+		).rowCount,
+		1,
+	);
+});
+
+test("Doc preserves an exact existing-deal save when opening a duplicate deal fails", async () => {
+	const { proposal } = await exampleSavePlan();
+	const name = "Example Duplicate Plan Deal";
+	const target = { ...(await sharedDeal(name)), label: name };
+	const [deal, , expiry, , signing] = proposal.lines;
+	assert.ok(deal && expiry && signing);
+	const lines = [
+		{ ...expiry, target },
+		{ ...deal, fields: { ...deal.fields, name } },
+		signing,
+	];
+	const { path } = await answeredProposal({ ...proposal, lines });
+	const { result } = await client()(path, 200, {
+		idempotency_key: randomUUID(),
+		edits: { lines: lines.map(({ line_id }) => ({ line_id })) },
+	});
+	assert.deepEqual(
+		(result as PlanReceipt).lines.map(({ line_id, status, error }) => [
+			line_id,
+			status,
+			error,
+		]),
+		[
+			["expiry", "applied", undefined],
+			["deal", "failed", "deal_name_exists"],
+			["signing", "blocked", undefined],
+		],
+	);
+	assert.deepEqual(
+		(
+			await db.query("select note from critical_date where deal_id = $1", [
+				target.ref.id,
+			])
+		).rows,
+		[{ note: "expiry" }],
+	);
+});
 
 test("Doc confirms exactly one edited note as the recorded partner", async () => {
 	const target = await sharedDeal();
