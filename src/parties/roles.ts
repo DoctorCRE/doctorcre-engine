@@ -121,20 +121,21 @@ export const vendorRead = (tx: Transaction<DB>, party_id: string) =>
 
 // Category deletes have history even after the live membership returns to its prior state.
 export const vendorRevision = (partyId: Expression<string>) => sql<string>`(
-	select coalesce(max(h.id), 0)::text
-	from role r
-	cross join lateral (
-		select id from change
-		where table_name = 'party_role'
-			and record = jsonb_build_object('party_id', ${partyId}::uuid, 'role', r.slug)
-		union all
-		select c.id from merged_party m join change c
-			on c.table_name = 'party_role'
-			and c.record = jsonb_build_object('party_id', m.id, 'role', r.slug)
-		where m.survivor_id = ${partyId}::uuid
-			and c.new_value->>'party_id' = m.survivor_id::text
-	) h
-	where r.slug = 'vendor' or r.category_of = 'vendor'
+	select coalesce(max(c.id), 0)::text
+	from change c
+	where c.table_name = 'party_role'
+		and c.record = any(array(
+			select jsonb_build_object('party_id', parties.id, 'role', r.slug)
+			from role r
+			cross join (
+				select ${partyId}::uuid as id
+				union all
+				select id from merged_party where survivor_id = ${partyId}::uuid
+			) parties
+			where r.slug = 'vendor' or r.category_of = 'vendor'
+		))
+		and (c.record->>'party_id' = ${partyId}::uuid::text
+			or c.new_value->>'party_id' = ${partyId}::uuid::text)
 )`;
 
 // The vendor a save has just written or locked.

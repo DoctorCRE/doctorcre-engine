@@ -2034,7 +2034,7 @@ The Vendors directory (`GET /api/engine/vendors`) and drawer (`GET /api/engine/v
 
 The list and drawer show live vendors and their current relationship partner. Copied vendors open by their old UUID, their party UUID or their copied `V-*` ref. The drawer returns the requested UUID as `id` for UUID lookups and the party UUID for ref lookups, and always answers `party_id`, the party UUID the party and vendor saves take. Intro notes show the copied intro text. Other notes appear in Conversations.
 
-Track record counts come from `vendor_track_record`. A deal counts even when its work date is unknown. The first and last work dates use participation saved through the new system. A dated introduction that led to a deal can also set the Last deal date. The old coverage verification timestamp, manual override and rating edit version return null.
+The directory and drawer calculate track record counts per vendor. Worked deals are distinct deals with a vendor role, even when the work date is unknown. Closed and dead counts use each worked deal’s latest phase. Referred deals are distinct deals from confirmed introductions made by the vendor. The first and last work dates use participation saved through the new system. A dated introduction that led to a deal can also set the Last deal date. The old coverage verification timestamp, manual override and rating edit version return null.
 
 **Later.** The copy leaves vendor work dates unknown. Preserving them needs a design decision about a nullable participation date or a field for its source.
 
@@ -2067,6 +2067,7 @@ The [Vendors](screens/vendors.md) redesign the owner approved on 2026-11-25 uses
 - `no_category=true` narrows the list to the vendors the summary counts under `no_category`. It combines with the other filters, is echoed in `query` only when asked for, and is refused with `category` and on the legacy list.
 - With `category`, `no_category=true` or `markets=true`, it answers every matching vendor in one page. Other lists keep pages of 25.
 - Each row answers `categories`, every category the vendor holds as `{ slug, label }` in label order, beside today's single category until the app stops reading it.
+- Last contacted and recent entries use visible activity sent by or filed to the vendor. An activity credited both ways appears once. The list builds history only for the returned page, and the list and card use the same vendor-role revision, including categories moved in a merge.
 - `quiet=true` narrows the list to the vendors the summary counts as quiet, by the same rule at the default 90-day cadence. It combines with the other filters, is echoed in `query` only when asked for, and is refused on the legacy list.
 - Each row answers `quiet`, true or false, and `quiet_days`, the whole Central days since its last contact while quiet, otherwise null.
 - `sort=relationship` orders by relationship order, then by name, and is the default. The other sorts stay. The legacy list keeps `name` as its default.
