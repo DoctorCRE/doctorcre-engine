@@ -76,7 +76,7 @@ function parseAnnotated(text: string): TemplatePart[] {
 
 function decodeWords(value: string) {
 	return value.replace(
-		/=\?([^?]+)\?([BbQq])\?([^?]*)\?=\s*(?==\?)?/g,
+		/=\?([^?]+)\?([BbQq])\?([^?]*)\?=(?:\s+(?==\?))?/g,
 		(_, charset: string, encoding: string, data: string) => {
 			const bytes =
 				encoding.toUpperCase() === "B"

@@ -9,6 +9,7 @@ import { fileURLToPath, URL } from "node:url";
 import { nextTransaction, setNextReadViewer } from "../next-connection.ts";
 import { copyTest } from "../test-copy.ts";
 import { draftFromTemplate } from "./draft.ts";
+import { parseTemplateFiles } from "./template.ts";
 
 const { db, setup, cleanup, connectionString } = copyTest();
 const fixtures = fileURLToPath(
@@ -201,6 +202,32 @@ test("a file with a broken slot is refused and nothing from its folder is stored
 	assert.deepEqual(await storedTemplates(), before);
 });
 
+test("a folder with two files for the same template variant is refused and stores nothing", async () => {
+	const before = await storedTemplates();
+	const duplicate = await mkdtemp(join(tmpdir(), "email-templates-"));
+	await cp(fixtures, duplicate, { recursive: true });
+	await writeFile(
+		join(duplicate, "Example Timeline Cash Copy.emltpl"),
+		await readFile(join(fixtures, "Example Timeline Cash.emltpl"), "utf8"),
+	);
+	await writeFile(
+		join(duplicate, "Example Timeline Cash Copy.txt"),
+		"key: due_diligence_timeline\nvariant: financing=cash, property_type=building\n---\nDuplicate wording.\n",
+	);
+	const financedTxt = join(duplicate, "Example Timeline Financed.txt");
+	await writeFile(
+		financedTxt,
+		`${await readFile(financedTxt, "utf8")}\nShould not be stored.\n`,
+	);
+	const result = load(duplicate);
+	assert.equal(result.status, 1);
+	assert.equal(
+		result.stderr,
+		"Duplicate variant for due_diligence_timeline in Example Timeline Cash Copy.emltpl and Example Timeline Cash.emltpl\n",
+	);
+	assert.deepEqual(await storedTemplates(), before);
+});
+
 test("the database refuses a choice with one option, a nameless fill and a second copy of a variant", async () => {
 	const { rows } = await db.query<{ id: string }>(
 		"select id from email_template_variant where financing = 'cash'",
@@ -314,4 +341,33 @@ test("a named template overrides the deal's phase, a phase with two templates as
 		],
 	});
 	assert.equal(await draft({ deal: randomUUID() }), null);
+});
+
+test("RFC 2047 subject decoding keeps space before plain text and folds whitespace between encoded words", () => {
+	const single = parseTemplateFiles({
+		name: "Example Subject.emltpl",
+		emltpl:
+			"From: Example Partner <partner@example.com>\r\n" +
+			"Subject: =?utf-8?Q?Example_=E2=80=93?= Building Purchase\r\n" +
+			"\r\nBody.\r\n",
+		annotated: "key: due_diligence_timeline\n---\nHi.\n",
+	});
+	assert.deepEqual(
+		single.parts.filter((part) => part.field === "subject"),
+		[{ field: "subject", kind: "text", text: "Example – Building Purchase" }],
+	);
+
+	const adjacent = parseTemplateFiles({
+		name: "Example Folded Subject.emltpl",
+		emltpl:
+			"From: Example Partner <partner@example.com>\r\n" +
+			"Subject: =?utf-8?Q?Example_?=\r\n" +
+			" =?utf-8?Q?=E2=80=93?= Building Purchase\r\n" +
+			"\r\nBody.\r\n",
+		annotated: "key: due_diligence_timeline\n---\nHi.\n",
+	});
+	assert.deepEqual(
+		adjacent.parts.filter((part) => part.field === "subject"),
+		[{ field: "subject", kind: "text", text: "Example – Building Purchase" }],
+	);
 });

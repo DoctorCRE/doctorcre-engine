@@ -14,7 +14,7 @@ async function readFolder(folder: string) {
 		name.endsWith(".emltpl"),
 	);
 	if (!names.length) throw new TemplateFileError("No .emltpl files found");
-	return Promise.all(
+	const templates = await Promise.all(
 		names.toSorted().map(async (name) => {
 			const [emltpl, annotated] = await Promise.all([
 				readFile(join(folder, name), "utf8"),
@@ -36,6 +36,24 @@ async function readFolder(folder: string) {
 			}
 		}),
 	);
+	const seen = new Map<string, string>();
+	for (const template of templates) {
+		const { property_type, financing, space, tone } = template.variant;
+		const identity = JSON.stringify([
+			template.key,
+			property_type,
+			financing,
+			space,
+			tone,
+		]);
+		const earlier = seen.get(identity);
+		if (earlier)
+			throw new TemplateFileError(
+				`Duplicate variant for ${template.key} in ${earlier} and ${template.source_file}`,
+			);
+		seen.set(identity, template.source_file);
+	}
+	return templates;
 }
 
 const columns = (part: Loaded["parts"][number]) => ({
