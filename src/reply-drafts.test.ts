@@ -900,10 +900,12 @@ commit;`);
 	};
 
 	async function observe(
-		args: Omit<typeof fixture.capture, "binding_id"> & {
+		args: Omit<typeof fixture.capture, "binding_id" | "sent_at"> & {
 			binding_id: string | null;
+			sent_at: string | null;
 		},
 		filed = true,
+		...otherItems: string[]
 	) {
 		await db.query("begin");
 		try {
@@ -912,19 +914,114 @@ commit;`);
 				"select set_config('engine.job', 'mail_capture', true), set_config('engine.user_id', $1, true)",
 				[args.mailbox_user_id],
 			);
-			await db.query("select record_reply_sent_capture($1, $2, $3, $4, $5)", [
-				args.mailbox_user_id,
-				args.sent_item_id,
-				args.binding_id,
-				args.sent_at,
-				filed ? args.email_activity_id : null,
-			]);
+			for (const item of [args.sent_item_id, ...otherItems])
+				await db.query("select record_reply_sent_capture($1, $2, $3, $4, $5)", [
+					args.mailbox_user_id,
+					item,
+					args.binding_id,
+					args.sent_at,
+					filed ? args.email_activity_id : null,
+				]);
 			await db.query("commit");
 		} catch (error) {
 			await db.query("rollback");
 			throw error;
 		}
 	}
+
+	async function boundAttempt(n: number, binding_id: string) {
+		const draftId = await managedDraft(n);
+		const approved = await managedRelease(draftId);
+		const [claimed, lease] = await releaseJob(draftId, "claim", { version: 2 });
+		assert.equal(claimed, 200);
+		const attempt_id = randomUUID();
+		const [dispatched, grant] = await releaseJob(draftId, "dispatch", {
+			version: 2,
+			manifest_sha256: approved.manifest_sha256,
+			claim_token: lease.claim_token,
+			attempt_id,
+		});
+		assert.deepEqual([dispatched, grant.granted], [200, true]);
+		const binding = { version: 2, attempt_id, binding_id };
+		assert.equal((await releaseJob(draftId, "binding", binding))[0], 200);
+		return { draftId, binding };
+	}
+
+	async function assertPending(draftId: string, attempt_id: string) {
+		const pending = {
+			outcome: "pending",
+			sent_item_id: null,
+			sent_at: null,
+			confirmed_at: null,
+			email_activity_id: null,
+		};
+		const { rows } = await db.query(
+			`select outcome, sent_item_id, sent_at, confirmed_at, email_activity_id
+			from reply_draft_release where draft_id = $1 and attempt_id = $2`,
+			[draftId, attempt_id],
+		);
+		assert.deepEqual(rows, [pending]);
+		assert.partialDeepStrictEqual(await fixtureState(draftId), {
+			attempt_id,
+			...pending,
+		});
+	}
+
+	for (const { n, together } of [
+		{ n: 250, together: true },
+		{ n: 252, together: false },
+	]) {
+		test(`competing Sent items after binding leave the release pending ${together ? "in one capture transaction" : "across capture calls"}`, async () => {
+			const binding_id = `sample-competing-items-${n}`;
+			const { draftId, binding } = await boundAttempt(n, binding_id);
+			const capture = {
+				...fixture.capture,
+				binding_id,
+				sent_item_id: `sample-first-item-${n}`,
+				sent_at: "2026-01-03T12:00:00Z",
+				email_activity_id: id(n + 1),
+			};
+			await managedMail(capture.email_activity_id, null, "joe@example.test");
+			const second = `sample-second-item-${n}`;
+			if (together) {
+				await observe(capture, true, second);
+			} else {
+				await observe(capture);
+				assert.partialDeepStrictEqual(await fixtureState(draftId), {
+					outcome: "confirmed_sent",
+					sent_item_id: capture.sent_item_id,
+					email_activity_id: capture.email_activity_id,
+				});
+				await assert.rejects(
+					db.query(
+						`update reply_draft_release set outcome = 'pending', sent_item_id = null,
+							sent_at = null, confirmed_at = null, email_activity_id = null where draft_id = $1`,
+						[draftId],
+					),
+					{ constraint: "reply_draft_release_facts_persist" },
+				);
+				await observe({ ...capture, sent_item_id: second }, false);
+			}
+			await assertPending(draftId, binding.attempt_id);
+			await observe(capture);
+			assert.equal((await releaseJob(draftId, "binding", binding))[0], 200);
+			await assertPending(draftId, binding.attempt_id);
+		});
+	}
+
+	test("one Sent item observed under two bound attempts leaves both pending", async () => {
+		const first = await boundAttempt(254, "sample-shared-item-first");
+		const second = await boundAttempt(255, "sample-shared-item-second");
+		const capture = { ...fixture.capture, sent_item_id: "sample-shared-item" };
+		await observe({ ...capture, binding_id: first.binding.binding_id }, false);
+		assert.partialDeepStrictEqual(await fixtureState(first.draftId), {
+			outcome: "confirmed_sent",
+			sent_item_id: capture.sent_item_id,
+		});
+		await observe({ ...capture, binding_id: second.binding.binding_id }, false);
+		await assertPending(first.draftId, first.binding.attempt_id);
+		await assertPending(second.draftId, second.binding.attempt_id);
+	});
 
 	test("the paired fixture confirms only exact capture and retries only the failed copy", async () => {
 		const { attempts, capture, failure, retry_attempt_id } = fixture;

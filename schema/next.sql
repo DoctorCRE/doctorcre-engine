@@ -6946,8 +6946,19 @@ end $$;
 create or replace trigger email_reply_review_lock before insert or update of conversation_id, sender on email
 	for each row execute function email_reply_review_lock();
 
+create or replace function reply_sent_capture_conflicts(mailbox uuid, item text, binding text) returns boolean
+language sql stable as $$
+	select exists (
+		select from reply_draft_sent_capture c
+		where c.mailbox_user_id = mailbox and (c.sent_item_id = item or c.binding_id = binding)
+			and (c.ambiguous or (c.sent_item_id, c.binding_id) <> (item, binding))
+	)
+$$;
+
 create or replace function keep_reply_draft_release_facts() returns trigger
 language plpgsql as $$
+declare
+	sent_conflicted boolean := false;
 begin
 	if tg_op = 'INSERT' then
 		if not exists (select from reply_draft d where d.id = new.draft_id and d.revision = new.approved_revision
@@ -6965,13 +6976,18 @@ begin
 		end if;
 		return new;
 	end if;
+	if old.outcome = 'confirmed_sent' and new.outcome = 'pending' and new.sent_item_id is null then
+		sent_conflicted := reply_sent_capture_conflicts(old.mailbox_user_id, old.sent_item_id, old.binding_id);
+	end if;
 	if (old.attempt_id is not null and new.attempt_id is distinct from old.attempt_id)
 		or (old.dispatched_at is not null and new.dispatched_at is distinct from old.dispatched_at)
 		or (old.review_required_at is not null and new.review_required_at is distinct from old.review_required_at)
 		or (old.binding_id is not null and new.binding_id is distinct from old.binding_id)
-		or (old.outcome <> 'pending' and (new.outcome, new.failure_reason, new.failed_at, new.sent_item_id, new.sent_at, new.confirmed_at)
-			is distinct from (old.outcome, old.failure_reason, old.failed_at, old.sent_item_id, old.sent_at, old.confirmed_at))
-		or (old.email_activity_id is not null and new.email_activity_id is distinct from old.email_activity_id) then
+		or (not sent_conflicted and old.outcome <> 'pending'
+			and (new.outcome, new.failure_reason, new.failed_at, new.sent_item_id, new.sent_at, new.confirmed_at)
+				is distinct from (old.outcome, old.failure_reason, old.failed_at, old.sent_item_id, old.sent_at, old.confirmed_at))
+		or (not sent_conflicted and old.email_activity_id is not null
+			and new.email_activity_id is distinct from old.email_activity_id) then
 		raise check_violation using message = 'a recorded reply dispatch or outcome cannot be replaced',
 			constraint = 'reply_draft_release_facts_persist';
 	end if;
@@ -6998,13 +7014,18 @@ begin
 	perform lock_reply_sent_mailbox(mailbox);
 	select * into matched from reply_draft_sent_capture c
 	where c.mailbox_user_id = mailbox and c.binding_id = binding
-		and not c.ambiguous and not exists (
-			select from reply_draft_sent_capture other
-			where other.mailbox_user_id = mailbox
-				and (other.binding_id = binding or other.sent_item_id = c.sent_item_id)
-				and (other.sent_item_id, other.binding_id) <> (c.sent_item_id, c.binding_id)
-		);
-	if not found then return; end if;
+		and not reply_sent_capture_conflicts(mailbox, c.sent_item_id, binding);
+	if not found then
+		update reply_draft_release r
+		set outcome = 'pending', sent_item_id = null, sent_at = null, confirmed_at = null, email_activity_id = null
+		where r.mailbox_user_id = mailbox and r.outcome = 'confirmed_sent'
+			and (r.binding_id = binding or r.sent_item_id in (
+				select c.sent_item_id from reply_draft_sent_capture c
+				where c.mailbox_user_id = mailbox and c.binding_id = binding
+			))
+			and reply_sent_capture_conflicts(mailbox, r.sent_item_id, r.binding_id);
+		return;
+	end if;
 
 	update reply_draft_release r
 	set outcome = 'confirmed_sent', sent_item_id = matched.sent_item_id,
@@ -7043,11 +7064,13 @@ end $$;
 
 do $$ begin
 	execute format('alter function email_reply_review_lock() set search_path = pg_catalog, %I, pg_temp', current_schema());
+	execute format('alter function reply_sent_capture_conflicts(uuid,text,text) set search_path = pg_catalog, %I, pg_temp', current_schema());
 	execute format('alter function reconcile_reply_sent_capture(uuid,text) set search_path = pg_catalog, %I, pg_temp', current_schema());
 	execute format('alter function record_reply_sent_capture(uuid,text,text,timestamptz,uuid) set search_path = pg_catalog, %I, pg_temp', current_schema());
 end $$;
 
-revoke execute on function keep_reply_draft_release_facts(), lock_reply_sent_mailbox(uuid),
+revoke execute on function reply_sent_capture_conflicts(uuid,text,text),
+	keep_reply_draft_release_facts(), lock_reply_sent_mailbox(uuid),
 	lock_reply_review_conversation(text), email_reply_review_lock(),
 	reconcile_reply_sent_capture(uuid,text), record_reply_sent_capture(uuid,text,text,timestamptz,uuid) from public;
 grant execute on function lock_reply_sent_mailbox(uuid), reconcile_reply_sent_capture(uuid,text),
