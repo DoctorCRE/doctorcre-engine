@@ -40,11 +40,13 @@ const judgmentStorage = sql<{ installed: boolean }>`
 	select to_regclass('next.doc_judgment_job') is not null as installed
 `;
 
+type ChatClaimChoice = { choice: DocChoices; run_with: DocChoice };
+
 async function claimDocTurn(
 	tx: Transaction<DB>,
 	eligible: RawBuilder<boolean>,
 	mac: boolean,
-	model?: { choice: DocChoices; run_with: DocChoice },
+	model?: ChatClaimChoice,
 ) {
 	const claim_id = crypto.randomUUID();
 	const claimed = await tx
@@ -140,7 +142,7 @@ export async function claimDocWork(
 	owner: string,
 	runner: MacRunner | "backup" | "backup_mail",
 	readiness?: DocWorkReadiness,
-	model?: { choice: DocChoices; run_with: DocChoice },
+	model?: { chat: ChatClaimChoice | undefined; mail: DocChoice | null },
 ) {
 	await sql`select pg_advisory_xact_lock(hashtextextended(${`doc queue ${owner}`}, 0))`.execute(
 		tx,
@@ -229,7 +231,7 @@ export async function claimDocWork(
 				tx,
 				stillEligible(turnQueuedAt, "chat"),
 				runner !== "backup",
-				model,
+				model?.chat,
 			);
 			if (turn) return turn;
 			continue;
@@ -278,7 +280,15 @@ export async function claimDocWork(
 			.returning(claimUntilText)
 			.executeTakeFirst();
 		if (!valid || !claimed) continue;
-		return { activity_id, subject, body, claim_id, ...claimed, ...payload };
+		return {
+			activity_id,
+			subject,
+			body,
+			claim_id,
+			...claimed,
+			...payload,
+			...(model?.mail && { run_with: model.mail }),
+		};
 	}
 }
 

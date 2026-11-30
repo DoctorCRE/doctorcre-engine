@@ -56,6 +56,7 @@ create table doctorcre_auth.session (
 	"updatedAt" timestamptz not null,
 	"ipAddress" text,
 	"userAgent" text,
+	last_seen_at timestamptz,
 	check ("expiresAt" > "createdAt" and "expiresAt" <= "createdAt" + interval '720 hours'),
 	check ("googleAuthenticatedAt" >= "createdAt" and "googleAuthenticatedAt" < "expiresAt")
 );
@@ -87,7 +88,7 @@ grant insert (id, "userId", "providerId", "accountId", "accessToken", "refreshTo
 	"accessTokenExpiresAt", "refreshTokenExpiresAt", scope, "createdAt", "updatedAt")
 	on doctorcre_auth.account to engine_partner_auth;
 grant select, insert, delete on doctorcre_auth.session to engine_partner_auth;
-grant update ("googleAuthenticatedAt", "updatedAt") on doctorcre_auth.session to engine_partner_auth;
+grant update ("googleAuthenticatedAt", "updatedAt", last_seen_at) on doctorcre_auth.session to engine_partner_auth;
 grant select, insert, update, delete on doctorcre_auth.verification to engine_partner_auth;
 
 commit;

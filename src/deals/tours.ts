@@ -15,6 +15,7 @@ import type { DB } from "../next-database.d.ts";
 import { answerNextSave, type NextSaveEnv } from "../next-door.ts";
 import type { DatabaseEnv } from "../reader.ts";
 import {
+	type Check,
 	clearable,
 	type Fitted,
 	fit,
@@ -30,20 +31,30 @@ import { SaveRefusal } from "../save.ts";
 const existingProperty = { property_id: isUuid };
 const newProperty = { address: isStoredText, name: clearable(isStoredText) };
 type Stop = Fitted<typeof existingProperty> | Fitted<typeof newProperty>;
-const isExistingProperty = fitting(existingProperty);
-const isNewProperty = fitting(newProperty);
+const planningTime = {
+	planned_start_time: clearable(
+		(value: unknown): value is string =>
+			typeof value === "string" && /^(?:[01]\d|2[0-3]):[0-5]\d$/.test(value),
+	),
+};
 const changed_at = sql<string>`now()`;
-const isStops = (value: unknown): value is Stop[] =>
-	Array.isArray(value) &&
-	value.length > 0 &&
-	value.every((stop) => isExistingProperty(stop) || isNewProperty(stop));
+const stopsOf =
+	<A, B>(existing: Check<A>, added: Check<B>) =>
+	(value: unknown): value is (A | B)[] =>
+		Array.isArray(value) &&
+		value.length > 0 &&
+		value.every((stop) => existing(stop) || added(stop));
 
 const planFields = {
 	idempotency_key: isUuid,
 	planned_on: (value: unknown): value is string =>
 		isCalendarDate(value) && !value.startsWith("0000-"),
+	...planningTime,
 	notes: clearable(isStoredText),
-	stops: isStops,
+	stops: stopsOf(
+		fitting({ ...existingProperty, ...planningTime }),
+		fitting({ ...newProperty, ...planningTime }),
+	),
 };
 const required = ["idempotency_key", "planned_on", "stops"] as const;
 const isRevision = (value: unknown): value is number =>
@@ -53,7 +64,7 @@ const completionFields = {
 	...revisionFields,
 	happened_at: (value: unknown): value is string =>
 		isInstant(value) && /T(?:[01]\d|2[0-3]):[0-5]\d/.test(value),
-	visited_stops: isStops,
+	visited_stops: stopsOf(fitting(existingProperty), fitting(newProperty)),
 	party_ids: optional(
 		(value: unknown): value is string[] =>
 			Array.isArray(value) && value.every(isUuid),
@@ -120,7 +131,7 @@ async function listPlans(db: Db, deal: string) {
 	if (!(await findDeal(db, deal))) return new Refusal(404, "not_found");
 	const plans = db.selectFrom("tour_plan").where("deal_id", "=", deal);
 	const tours = await plans
-		.select(["id", "planned_on"])
+		.select(["id", "planned_on", "planned_start_time"])
 		.where("completed_activity_id", "is", null)
 		.where("cancelled_at", "is", null)
 		.orderBy("planned_on")
@@ -148,32 +159,41 @@ async function listPlans(db: Db, deal: string) {
 	return { tours, past_tours };
 }
 
+const planSnapshot = (db: Db, deal: string, tour: string) =>
+	planOnDeal(db, deal, tour)
+		.select(["id", "revision", "planned_on", "planned_start_time", "notes"])
+		.select((eb) =>
+			jsonArrayFrom(
+				eb
+					.selectFrom("tour_stop")
+					.innerJoin("property", "property.id", "tour_stop.property_id")
+					.select([
+						"property_id",
+						"position",
+						"address",
+						"name",
+						"tour_stop.planned_start_time",
+					])
+					.whereRef("tour_plan_id", "=", "tour_plan.id")
+					.orderBy("position"),
+			).as("stops"),
+		);
+
 async function readPlan(db: Db, deal: string, tour: string) {
-	const plan = await planOnDeal(db, deal, tour)
-		.select([
-			"id",
-			"deal_id",
-			"planned_on",
-			"notes",
-			"revision",
-			"completed_activity_id",
-			"cancelled_at",
-		])
-		.executeTakeFirst();
-	if (!plan) return new Refusal(404, "not_found");
-	const stops = await db
-		.selectFrom("tour_stop")
-		.innerJoin("property", "property.id", "tour_stop.property_id")
-		.select(["property_id", "position", "address", "name"])
-		.where("tour_plan_id", "=", tour)
-		.orderBy("position")
-		.execute();
-	return { ...plan, stops };
+	return (
+		(await planSnapshot(db, deal, tour)
+			.select(["deal_id", "completed_activity_id", "cancelled_at"])
+			.executeTakeFirst()) ?? new Refusal(404, "not_found")
+	);
 }
 
 export async function savePlan(db: Db, request: PlanSave) {
-	const { deal_id, planned_on, notes, stops } = request;
-	const fields = { planned_on, notes: notes ?? null };
+	const { deal_id, planned_on, planned_start_time, notes, stops } = request;
+	const fields = {
+		planned_on,
+		planned_start_time: planned_start_time ?? null,
+		notes: notes ?? null,
+	};
 	let id: string;
 	if ("tour_id" in request) {
 		id = request.tour_id;
@@ -200,13 +220,12 @@ export async function savePlan(db: Db, request: PlanSave) {
 			tour_plan_id: id,
 			property_id: await propertyForStop(db, stop),
 			position: index + 1,
+			planned_start_time: stop.planned_start_time ?? null,
 			changed_at,
 		});
 	}
 	await db.insertInto("tour_stop").values(orderedStops).execute();
-	return planOnDeal(db, deal_id, id)
-		.select(["id", "revision"])
-		.executeTakeFirstOrThrow();
+	return planSnapshot(db, deal_id, id).executeTakeFirstOrThrow();
 }
 
 const newPropertyDetails = ({ address, name }: Fitted<typeof newProperty>) => ({

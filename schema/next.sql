@@ -1281,6 +1281,7 @@ create table tour_plan (
 	created_at timestamptz not null default now(),
 	deal_id uuid not null references deal,
 	planned_on date not null,
+	planned_start_time text check (planned_start_time ~ '^([01][0-9]|2[0-3]):[0-5][0-9]$'),
 	notes text,
 	completed_activity_id uuid unique,
 	completed_activity_kind text generated always as ('meeting') stored,
@@ -1296,6 +1297,7 @@ create table tour_stop (
 	tour_plan_id uuid not null references tour_plan,
 	property_id uuid not null references property,
 	position integer not null check (position > 0),
+	planned_start_time text check (planned_start_time ~ '^([01][0-9]|2[0-3]):[0-5][0-9]$'),
 	created_at timestamptz not null default now(),
 	primary key (tour_plan_id, position)
 );
@@ -4340,7 +4342,7 @@ grant update (started_on, ended_on) on party_territory to engine;
 grant update (has_office, coverage, source) on party_territory_review to engine;
 grant update (label, is_primary) on party_email, party_phone to engine;
 grant update (happened_at, from_party_id, summary) on activity to engine;
-grant update (planned_on, notes, completed_activity_id, cancelled_at) on tour_plan to engine;
+grant update (planned_on, planned_start_time, notes, completed_activity_id, cancelled_at) on tour_plan to engine;
 grant delete on tour_stop to engine;
 grant update (what, owner_party_id, due_on, hold_until, item_bullets, done_at, resolution, resolved_at, resolution_reason) on next_step to engine;
 grant update (time_zone, quiet_from, quiet_until, push_to_device) on user_preference to engine;

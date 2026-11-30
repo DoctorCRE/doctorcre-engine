@@ -86,7 +86,10 @@ import { parties } from "./parties/routes.ts";
 import { partnerGoogle } from "./partner-google.ts";
 import {
 	type PartnerSessionEnv,
+	partnerRevokeOtherSessions,
+	partnerRevokeSession,
 	partnerSessionStatus,
+	partnerSessions,
 	partnerSignOut,
 	requirePartnerSession,
 } from "./partner-session.ts";
@@ -229,7 +232,7 @@ partnerApi.route("/api/engine", knowledgeDrafts);
 partnerApi.route("/api/engine", marketKnowledge);
 
 const docLinkBodyLimit = bodyLimit({
-	maxSize: 64 * 1024,
+	maxSize: 512 * 1024,
 	onError: (c) => c.body(null, 413, { "Cache-Control": "no-store" }),
 });
 app.post("/api/engine/doc/link/claim", docLinkBodyLimit, claimDocLink);
@@ -244,6 +247,17 @@ app.use("/api/engine/*", requireSession);
 app.route("/", partnerApi);
 partnerApp.route("/", partnerGoogle);
 partnerApp.get("/auth/session", requirePartnerSession, partnerSessionStatus);
+partnerApp.get("/auth/sessions", requirePartnerSession, partnerSessions);
+partnerApp.post(
+	"/auth/sessions/:id/revoke",
+	requirePartnerSession,
+	partnerRevokeSession,
+);
+partnerApp.post(
+	"/auth/sessions/revoke-others",
+	requirePartnerSession,
+	partnerRevokeOtherSessions,
+);
 partnerApp.post("/auth/signout", requirePartnerSession, partnerSignOut);
 partnerApp.use("/api/engine/*", requirePartnerSession);
 partnerApp.route("/api/engine/doc", docPreferenceRoutes);

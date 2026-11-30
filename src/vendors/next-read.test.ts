@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { after, before, test } from "node:test";
+import { isArguments } from "../save-door.ts";
 import { doorTest } from "../test-door.ts";
 
 const id = (n: number) =>
@@ -381,4 +382,35 @@ test("a category answers all its vendors in relationship order, with their categ
 	};
 	assert.equal(paged.rows.length, 25);
 	assert.ok(paged.page_count > 1);
+});
+
+test("the vendor list and drawer expose the same exact revision before and after a category write", async (t) => {
+	const revision = (row: unknown) => {
+		assert.ok(isArguments(row) && typeof row.revision === "string");
+		return row.revision;
+	};
+	const listedRevision = async () => {
+		const listed = await list("q=Example Architect");
+		assert.ok(isArguments(listed) && Array.isArray(listed.rows));
+		return revision(
+			listed.rows.find((row) => isArguments(row) && row.id === architect),
+		);
+	};
+	const before = await listedRevision();
+	assert.equal(revision(await drawer(oldVendor)), before);
+	const [status] = await door.save({ user: "dell" }, `vendors/${architect}`, {
+		idempotency_key: crypto.randomUUID(),
+		categories: { from: [], to: ["lender"] },
+	});
+	assert.equal(status, 200);
+	t.after(async () => {
+		const [status] = await door.save({ user: "dell" }, `vendors/${architect}`, {
+			idempotency_key: crypto.randomUUID(),
+			categories: { from: ["lender"], to: [] },
+		});
+		assert.equal(status, 200);
+	});
+	const after = await listedRevision();
+	assert.notEqual(after, before);
+	assert.equal(revision(await drawer(architect)), after);
 });

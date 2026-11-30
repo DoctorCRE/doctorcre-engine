@@ -175,19 +175,21 @@ test("Doc's record tool reads calls for the partner whose turn it is", async () 
 			partnerId: user === "joe" ? joe : dell,
 			draft: undefined,
 			state: { reads: 0, sources: {} },
-			timeout: 5000,
+			timeout: null,
 		});
 		try {
 			await server.connect(serverTransport);
 			await client.connect(clientTransport);
-			await client.callTool({
+			const found = await client.callTool({
 				name: "find",
 				arguments: { query: deal, kind: "deal" },
 			});
+			assert.ok(!found.isError, JSON.stringify(found.content));
 			const answer = await client.callTool({
 				name: "read",
 				arguments: { source },
 			});
+			assert.ok(!answer.isError, JSON.stringify(answer.content));
 			assert.ok(Array.isArray(answer.content));
 			const [content] = answer.content;
 			assert.equal(content?.type, "text");

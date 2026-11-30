@@ -116,6 +116,7 @@ const STEP_CHANGES = {
 	idempotency_key: isUuid,
 	seen_change_id: isChangeId,
 	strict_version: optional((value): value is true => value === true),
+	require_open: optional((value): value is true => value === true),
 	...STEP_FIELDS,
 	item_bullets: optional(isBullets),
 };
@@ -422,6 +423,7 @@ async function changeStep(
 		next_step_id,
 		seen_change_id,
 		strict_version,
+		require_open,
 		item_bullets,
 		...fields
 	} = request;
@@ -430,6 +432,10 @@ async function changeStep(
 			? fields
 			: { ...fields, item_bullets: JSON.stringify(item_bullets) };
 	const step = await lockStep(tx, next_step_id);
+	if (require_open && step.status !== "open")
+		throw new SaveRefusal(
+			new Refusal(409, "step_ended", { status: step.status }),
+		);
 	if (strict_version)
 		await checkStepVersion(tx, next_step_id, seen_change_id, false);
 	const keys = Object.keys(changes);
@@ -951,7 +957,9 @@ export const nextSteps = new Hono<NextSaveEnv>()
 				fit(
 					body,
 					STEP_CHANGES,
-					["idempotency_key", "seen_change_id"],
+					body.require_open === true
+						? ["idempotency_key", "seen_change_id", "strict_version"]
+						: ["idempotency_key", "seen_change_id"],
 					STEP_CHANGED,
 				),
 			changeStep,

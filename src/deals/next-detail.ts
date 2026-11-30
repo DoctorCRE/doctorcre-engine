@@ -156,6 +156,7 @@ export function nextDealDetailQuery(db: Transaction<DB>, deal: string) {
 			correspondenceOf(eb.ref("d.id")).as("correspondence"),
 			jsonArrayFrom(criticalDatesOf(db, eb.ref("d.id"))).as("critical_dates"),
 			jsonArrayFrom(documentsOf(db, eb.ref("d.id"))).as("documents"),
+			jsonArrayFrom(offersOf(db, eb.ref("d.id"))).as("offers"),
 			jsonArrayFrom(emailFollowUpsOf(db, eb.ref("d.id"))).as(
 				"email_follow_ups",
 			),
@@ -237,25 +238,46 @@ export function nextDealDetailQuery(db: Transaction<DB>, deal: string) {
 
 export async function readNextDealDocumentText(
 	db: Transaction<DB>,
-	{ deal, document }: { deal: string; document: string },
+	{
+		deal,
+		document,
+		extraction,
+	}: { deal: string; document: string; extraction?: { id: string | null } },
 ) {
+	const extractionId = extraction?.id ?? null;
 	const file = await nextDealDetailQuery(db, deal)
 		.clearSelect()
 		.innerJoin("document as doc", "doc.deal_id", "d.id")
 		.where("doc.id", "=", document)
-		.select((eb) =>
-			eb
-				.selectFrom("document_extraction as extraction")
-				.select("extraction.pages")
-				.whereRef("extraction.document_id", "=", "doc.id")
-				.where("extraction.status", "=", "produced")
-				.orderBy("extraction.extracted_at", "desc")
-				.orderBy("extraction.id", "desc")
-				.limit(1)
-				.as("pages"),
+		.leftJoinLateral(
+			(eb) => {
+				const produced = eb
+					.selectFrom("document_extraction as text")
+					.select(["text.id", "text.pages"])
+					.whereRef("text.document_id", "=", "doc.id")
+					.where("text.status", "=", "produced")
+					.orderBy("text.extracted_at", "desc")
+					.orderBy("text.id", "desc")
+					.limit(1);
+				return (
+					extractionId === null
+						? produced
+						: produced.where("text.id", "=", extractionId)
+				).as("selected");
+			},
+			(join) => join.onTrue(),
 		)
+		.select((eb) => [
+			"doc.id as document_id",
+			eb.ref("doc.sha256").$notNull().as("content_hash"),
+			"selected.id as extraction_id",
+			"selected.pages",
+		])
 		.executeTakeFirst();
-	return file ? { pages: file.pages ?? [] } : null;
+	if (!file || (extractionId !== null && file.extraction_id === null))
+		return null;
+	const pages = file.pages ?? [];
+	return extraction ? { ...file, pages } : { pages };
 }
 
 // The conversation of an email filed to the deal, as Home shows it to the same partner.
@@ -561,6 +583,62 @@ const documentsOf = (db: Transaction<DB>, deal: Expression<string>) =>
 		.where("doc.deal_id", "=", deal)
 		.orderBy("doc.created_at", "desc")
 		.orderBy("doc.id");
+
+const offersOf = (db: Transaction<DB>, deal: Expression<string>) =>
+	db
+		.selectFrom("offer as o")
+		.select((eb) => [
+			"o.id",
+			"o.deal_id",
+			"o.property_id",
+			"o.round",
+			"o.answers_round",
+			"o.from_party_id",
+			"o.from_role",
+			"o.offered_at",
+			"o.expires_on",
+			"o.status",
+			eb.ref("o.rent_per_sf_yr").$castTo<number | null>().as("rent_per_sf_yr"),
+			eb.ref("o.nnn_per_sf_yr").$castTo<number | null>().as("nnn_per_sf_yr"),
+			"o.term_months",
+			eb.ref("o.ti_per_sf").$castTo<number | null>().as("ti_per_sf"),
+			eb
+				.ref("o.free_rent_months")
+				.$castTo<number | null>()
+				.as("free_rent_months"),
+			eb.ref("o.escalation_pct").$castTo<number | null>().as("escalation_pct"),
+			"o.commencement_on",
+			"o.commencement_days_after_delivery",
+			"o.other_terms",
+			"o.submarket_condition",
+			jsonArrayFrom(
+				eb
+					.selectFrom("offer_document as link")
+					.innerJoin("document as source", "source.id", "link.document_id")
+					.select(["source.id as document_id", "source.version"])
+					.whereRef("link.offer_id", "=", "o.id")
+					.whereRef("source.deal_id", "=", "o.deal_id")
+					.orderBy("source.name")
+					.orderBy("source.id"),
+			).as("documents"),
+			jsonArrayFrom(
+				eb
+					.selectFrom("offer_claim as claim")
+					.select((eb) => [
+						"claim.claim_type",
+						eb
+							.ref("claim.floor_rent_per_sf_yr")
+							.$castTo<number | null>()
+							.as("floor_rent_per_sf_yr"),
+						"claim.quote",
+						"claim.note",
+					])
+					.whereRef("claim.offer_id", "=", "o.id")
+					.orderBy("claim.claim_type"),
+			).as("claims"),
+		])
+		.where("o.deal_id", "=", deal)
+		.orderBy("o.round");
 
 const dealEmailFollowUpKinds = [
 	"next_step",

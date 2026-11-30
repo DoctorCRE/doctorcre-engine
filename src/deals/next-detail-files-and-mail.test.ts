@@ -12,7 +12,9 @@ const id = (n: number) =>
 	`00000000-0000-4000-8000-${String(n).padStart(12, "0")}`;
 const dealId = id(10);
 const otherDealId = id(11);
+const propertyId = id(12);
 const documents = Array.from({ length: 21 }, (_, i) => id(100 + i));
+const otherDealDocument = id(121);
 const bindings = { DEALS_READ_SCHEMA: "next" };
 const alex = { user: "alex" };
 const casey = { user: "casey" };
@@ -43,8 +45,8 @@ before(async () => {
 			select doc.id, '${dealId}', 'Example plan.pdf', 'deal_documents', 'example/' || doc.id,
 				'application/pdf', repeat('a', 64), 12, 'other', '2026-01-01'::date + doc.n::int
 			from unnest(array[${documents.slice(0, 20).map((value) => `'${value}'`)}]::uuid[]) with ordinality doc(id, n);
-		insert into document (deal_id, name, r2_bucket, r2_key, content_type, sha256, bytes, kind)
-			values ('${otherDealId}', 'Example different plan.pdf', 'deal_documents', 'example/other',
+		insert into document (id, deal_id, name, r2_bucket, r2_key, content_type, sha256, bytes, kind)
+			values ('${otherDealDocument}', '${otherDealId}', 'Example different plan.pdf', 'deal_documents', 'example/other',
 				'application/pdf', repeat('c', 64), 19, 'other');
 
 		insert into activity (id, kind, happened_at, summary) values
@@ -99,6 +101,26 @@ before(async () => {
 			values ('${id(41)}', '${dealId}', 'due_diligence', '2026-02-02', 'Example contract');
 		insert into next_step (id, deal_id, what, owner_party_id)
 			values ('${id(43)}', '${dealId}', 'Send the offer', '${id(1)}');
+		insert into property (id, address) values ('${propertyId}', '100 Example Road');
+		insert into deal_property (deal_id, property_id) values
+			('${dealId}', '${propertyId}'), ('${otherDealId}', '${propertyId}');
+		insert into deal_party (deal_id, party_id, role) values ('${otherDealId}', '${id(3)}', 'client');
+		insert into offer (id, deal_id, property_id, round, answers_round, from_party_id, from_role,
+			offered_at, expires_on, status, rent_per_sf_yr, nnn_per_sf_yr, term_months, ti_per_sf,
+			free_rent_months, escalation_pct, commencement_on, commencement_days_after_delivery)
+		values
+			('${id(61)}', '${dealId}', '${propertyId}', 2, 1, '${id(3)}', 'client',
+				'2026-01-22T15:00Z', '2026-02-10', 'open', 24.25, 6.20, 60, 12.50, 1.5, 2.75, null, 0),
+			('${id(60)}', '${dealId}', '${propertyId}', 1, null, '${id(3)}', 'client',
+				'2026-01-02T15:00Z', null, 'countered', 26.50, null, 48, 0, 0, 0, '2026-07-01', null),
+			('${id(62)}', '${otherDealId}', '${propertyId}', 1, null, '${id(3)}', 'client',
+				'2026-01-03T15:00Z', null, 'open', 29, null, null, null, null, null, null, null);
+		insert into offer_document (offer_id, document_id) values
+			('${id(60)}', '${documents[0]}'), ('${id(61)}', '${documents[20]}'),
+			('${id(61)}', '${otherDealDocument}');
+		insert into claim_type (slug, label) values ('rent_floor', 'Rent floor');
+		insert into offer_claim (offer_id, claim_type, floor_rent_per_sf_yr, quote, note)
+			values ('${id(60)}', 'rent_floor', 25.75, 'Twenty-five seventy-five is our floor.', 'Example claim');
 		commit;`);
 });
 after(async () => {
@@ -118,6 +140,79 @@ async function detail(caller: typeof alex, deal = dealId) {
 	assert.ok(body && typeof body === "object");
 	return body;
 }
+
+test("both partners see the same ordered, typed offer rounds and their exact filed versions", async () => {
+	const expected = [
+		{
+			id: id(60),
+			deal_id: dealId,
+			property_id: propertyId,
+			round: 1,
+			answers_round: null,
+			from_party_id: id(3),
+			from_role: "client",
+			offered_at: "2026-01-02T15:00:00+00:00",
+			expires_on: null,
+			status: "countered",
+			rent_per_sf_yr: 26.5,
+			nnn_per_sf_yr: null,
+			term_months: 48,
+			ti_per_sf: 0,
+			free_rent_months: 0,
+			escalation_pct: 0,
+			commencement_on: "2026-07-01",
+			commencement_days_after_delivery: null,
+			other_terms: null,
+			submarket_condition: null,
+			documents: [{ document_id: documents[0], version: 1 }],
+			claims: [
+				{
+					claim_type: "rent_floor",
+					floor_rent_per_sf_yr: 25.75,
+					quote: "Twenty-five seventy-five is our floor.",
+					note: "Example claim",
+				},
+			],
+		},
+		{
+			id: id(61),
+			deal_id: dealId,
+			property_id: propertyId,
+			round: 2,
+			answers_round: 1,
+			from_party_id: id(3),
+			from_role: "client",
+			offered_at: "2026-01-22T15:00:00+00:00",
+			expires_on: "2026-02-10",
+			status: "open",
+			rent_per_sf_yr: 24.25,
+			nnn_per_sf_yr: 6.2,
+			term_months: 60,
+			ti_per_sf: 12.5,
+			free_rent_months: 1.5,
+			escalation_pct: 2.75,
+			commencement_on: null,
+			commencement_days_after_delivery: 0,
+			other_terms: null,
+			submarket_condition: null,
+			documents: [{ document_id: documents[20], version: 2 }],
+			claims: [],
+		},
+	];
+	for (const caller of [alex, casey]) {
+		const page = await detail(caller);
+		assert.ok("offers" in page);
+		assert.deepEqual(page.offers, expected);
+	}
+	const otherPage = await detail(casey, otherDealId);
+	assert.ok("offers" in otherPage && Array.isArray(otherPage.offers));
+	assert.equal(otherPage.offers.length, 1);
+	assert.partialDeepStrictEqual(otherPage.offers[0], {
+		id: id(62),
+		documents: [],
+		claims: [],
+	});
+});
 
 test("both partners can list every deal file and open an earlier version", async () => {
 	const bytes = "Example file";

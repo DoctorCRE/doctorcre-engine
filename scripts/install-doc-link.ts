@@ -90,20 +90,33 @@ async function findClaude() {
 }
 
 async function installClaude() {
-	const download = spawnSync("curl", [
-		"--disable",
-		"-fsSL",
-		"--proto",
-		"=https",
-		"--proto-redir",
-		"=https",
-		"https://claude.ai/install.sh",
-	]);
+	const download = spawnSync(
+		"curl",
+		[
+			"--disable",
+			"-fsSL",
+			"--connect-timeout",
+			"15",
+			"--max-time",
+			"120",
+			"--proto",
+			"=https",
+			"--proto-redir",
+			"=https",
+			"https://claude.ai/install.sh",
+		],
+		{ timeout: 120_000 },
+	);
 	if (download.status !== 0)
 		throw new SetupError(
 			"Could not download Claude Code. Check your connection and run setup again.",
 		);
-	if (spawnSync("/bin/bash", ["-s"], { input: download.stdout }).status !== 0)
+	if (
+		spawnSync("/bin/bash", ["-s"], {
+			input: download.stdout,
+			timeout: 300_000,
+		}).status !== 0
+	)
 		throw new SetupError(
 			"Claude Code installation failed. Follow the setup instructions at code.claude.com and run setup again.",
 		);
@@ -409,7 +422,7 @@ async function prepareCodex(
 	const status = await checkCodexSignIn(binary, home);
 	if (status === "wrong_version")
 		throw new SetupError(
-			`Pass the absolute path to the Codex CLI ${codexVersion} binary after --codex.`,
+			`Pass the absolute path to Codex CLI ${codexVersion} or newer after --codex.`,
 		);
 	if (status === "personal_plan_required")
 		throw new SetupError("Switch Codex to your personal ChatGPT plan.");

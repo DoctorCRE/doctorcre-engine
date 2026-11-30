@@ -488,7 +488,7 @@ export async function runDocLink(
 		if (!claim) continue;
 		const chat = claim.kind === "turn";
 		const kind = chat ? "chat" : "mail";
-		const runWith = chat ? claim.run_with : undefined;
+		const runWith = claim.run_with;
 		const driver = runWith
 			? drivers.find(({ name }) => name === runWith.provider)
 			: mailDriver;

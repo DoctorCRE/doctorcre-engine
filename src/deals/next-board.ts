@@ -360,6 +360,17 @@ export function nextBoardQuery(
 	list: BoardList = "open",
 ) {
 	const rows = selectNextDealsWithFacts(db)
+		.select(
+			sql<
+				string | null
+			>`(select (min(pc.happened_at) at time zone 'America/Chicago')::date::text
+				from deal_phase_change pc
+				where pc.deal_id = d.id and pc.phase = p.phase and pc.happened_at > coalesce((
+					select prior.happened_at from deal_phase_change prior
+					where prior.deal_id = d.id and prior.phase <> p.phase
+					order by prior.happened_at desc limit 1
+				), '-infinity'::timestamptz))`.as("phase_entered_on"),
+		)
 		.where("c.party_id", "is not", null)
 		.$if(workspace !== "all", (q) =>
 			q.where(
@@ -408,6 +419,8 @@ type OpenAction = {
 	id: string;
 	owner: string | null;
 	due_on: string | null;
+	seen_change_id: number;
+	date_writable: boolean;
 	call_follow_up: boolean;
 	description: string;
 	client_step?: true;
@@ -434,7 +447,9 @@ const openActions = (about: RawBuilder<unknown>, clientStep = false) =>
 		OpenAction[]
 	>`(select coalesce(json_agg(action order by due_on nulls last, id), '[]') from (
 		select s.id, u.slug as owner, s.due_on, s.call_activity_id is not null as call_follow_up,
-			s.what as description
+			s.what as description, ${!clientStep}::boolean as date_writable,
+			(select coalesce(max(ch.id), 0)::float8 from change ch
+				where ch.table_name = 'next_step' and ch.record = jsonb_build_object('id', s.id)) as seen_change_id
 			${clientStep ? sql`, true as client_step` : sql``}
 		from next_step s left join app_user u on u.id = s.owner_party_id
 		where ${about} and s.status = 'open' and s.item_title is null

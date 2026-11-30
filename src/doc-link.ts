@@ -4,9 +4,10 @@ import { z } from "zod";
 import type { Json } from "./database.d.ts";
 import {
 	type DocProvider,
+	defaultDocChoices,
 	docReadiness,
 	readDocCatalog,
-	readDocChoices,
+	readSavedDocChoices,
 } from "./doc-models.ts";
 import { nextTransaction } from "./next-connection.ts";
 import type { DB } from "./next-database.d.ts";
@@ -158,7 +159,7 @@ export async function docLinkPresence(tx: Transaction<DB>, owner: string) {
 						resets_at: null,
 					}))
 				: providers,
-		choice: await readDocChoices(tx, owner),
+		choice: (await readSavedDocChoices(tx, owner)) ?? defaultDocChoices,
 	};
 }
 

@@ -1,14 +1,16 @@
 import { Hono } from "hono";
-import { sql, type Transaction } from "kysely";
+import { type Expression, sql, type Transaction } from "kysely";
 import { Refusal } from "../answer.ts";
 import { PARTNERS } from "../clients/read.ts";
 import type { JsonObject } from "../database.d.ts";
+import { VENDOR_RELATIONSHIPS } from "../leads/follow-up-reads.ts";
 import type { DB } from "../next-database.d.ts";
 import { answerNextSave, type NextSaveEnv } from "../next-door.ts";
 import { ACTING_USER, userId } from "../next-save.ts";
 import {
 	type Check,
 	fit,
+	fitting,
 	isBoolean,
 	isOneOf,
 	isStoredText,
@@ -18,6 +20,7 @@ import {
 	type Shape,
 } from "../request-shape.ts";
 import { SaveRefusal } from "../save.ts";
+import { isArguments } from "../save-door.ts";
 import { changing, edit, trimmed, unchangedSince } from "./edit.ts";
 
 const STATUSES = ["roster", "cold", "engaged", "paused"] as const;
@@ -116,6 +119,24 @@ export const vendorRead = (tx: Transaction<DB>, party_id: string) =>
 		.where("v.role", "=", "vendor")
 		.executeTakeFirst();
 
+// Category deletes have history even after the live membership returns to its prior state.
+export const vendorRevision = (partyId: Expression<string>) => sql<string>`(
+	select coalesce(max(h.id), 0)::text
+	from role r
+	cross join lateral (
+		select id from change
+		where table_name = 'party_role'
+			and record = jsonb_build_object('party_id', ${partyId}::uuid, 'role', r.slug)
+		union all
+		select c.id from merged_party m join change c
+			on c.table_name = 'party_role'
+			and c.record = jsonb_build_object('party_id', m.id, 'role', r.slug)
+		where m.survivor_id = ${partyId}::uuid
+			and c.new_value->>'party_id' = m.survivor_id::text
+	) h
+	where r.slug = 'vendor' or r.category_of = 'vendor'
+)`;
+
 // The vendor a save has just written or locked.
 async function savedVendor(tx: Transaction<DB>, party_id: string) {
 	const vendor = await vendorRead(tx, party_id);
@@ -166,13 +187,16 @@ async function refuseUnknown(
 	if (rows.length) throw invalid(rows.map(({ field }) => field));
 }
 
-async function lockParty(tx: Transaction<DB>, party_id: string) {
-	const party = await tx
+const partyForUpdate = (tx: Transaction<DB>, party_id: string) =>
+	tx
 		.selectFrom("party")
 		.select("how_found")
 		.where("id", "=", party_id)
 		.forUpdate()
 		.executeTakeFirst();
+
+async function lockParty(tx: Transaction<DB>, party_id: string) {
+	const party = await partyForUpdate(tx, party_id);
 	if (!party) throw new SaveRefusal(new Refusal(404, "not_found"));
 	return party;
 }
@@ -429,6 +453,12 @@ async function editClient(
 	return savedClient(tx, party_id);
 }
 
+const changeVendor = (tx: Transaction<DB>, partyId: string) =>
+	tx
+		.updateTable("party_role")
+		.where("party_id", "=", partyId)
+		.where("role", "=", "vendor");
+
 async function editVendor(
 	tx: Transaction<DB>,
 	{ party_id, changed, request, to }: VendorEdit,
@@ -455,15 +485,194 @@ async function editVendor(
 		}),
 	};
 	if (Object.keys(columns).length)
-		await tx
-			.updateTable("party_role")
-			.set(columns)
-			.where("party_id", "=", party_id)
-			.where("role", "=", "vendor")
-			.execute();
+		await changeVendor(tx, party_id).set(columns).execute();
 	if (categories !== undefined)
 		await setCategories(tx, party_id, categories ?? []);
 	return savedVendor(tx, party_id);
+}
+
+const isRevision: Check<string> = (value): value is string =>
+	typeof value === "string" && /^(0|[1-9][0-9]{0,18})$/.test(value);
+const SELECTION = { id: isUuid, revision: isRevision, key: isUuid };
+
+export function parseSelection<Action>(
+	body: JsonObject,
+	action: Check<Action>,
+) {
+	if (body.kind === "undo") {
+		const request = fit(
+			body,
+			{
+				...SELECTION,
+				kind: (value): value is "undo" => value === "undo",
+				saveKey: isUuid,
+			},
+			["kind", "id", "revision", "key", "saveKey"],
+		);
+		if (request instanceof Refusal) return request;
+		const { key, ...intent } = request;
+		return { ...intent, idempotency_key: key };
+	}
+	const request = fit(
+		body,
+		{
+			...SELECTION,
+			kind: (value): value is "save" => value === "save",
+			action: isArguments,
+		},
+		["kind", "id", "revision", "key", "action"],
+	);
+	if (request instanceof Refusal) return request;
+	const { key, action: requestedAction, ...intent } = request;
+	if (!action(requestedAction))
+		return new Refusal(400, "invalid_field_value", { fields: ["action"] });
+	return { ...intent, idempotency_key: key, action: requestedAction };
+}
+
+export async function selectionSaveReceipt(
+	tx: Transaction<DB>,
+	verb: string,
+	{ id, saveKey }: { id: string; saveKey: string },
+) {
+	const receipt = await tx
+		.selectFrom("save_receipt")
+		.select("answer")
+		.where("idempotency_key", "=", saveKey)
+		.where("verb", "=", verb)
+		.where("knowledge_user_id", "=", ACTING_USER)
+		.$narrowType<{ answer: JsonObject }>()
+		.executeTakeFirst();
+	const answer = receipt?.answer;
+	if (
+		answer?.status === "saved" &&
+		answer.undoable === true &&
+		answer.id === id
+	)
+		return answer;
+}
+
+export const selectionChanged = {
+	status: "changed",
+	message: "The record changed. Refresh and review.",
+};
+export const selectionRefused = (message: string) => ({
+	status: "refused",
+	message,
+});
+
+const relationshipWords = VENDOR_RELATIONSHIPS.map(({ word }) => word);
+const vendorRelationshipAction = fitting({
+	kind: (value): value is "set-relationship" => value === "set-relationship",
+	relationship: (value) => isOneOf(relationshipWords, value),
+	reason: orNull(isStoredText),
+});
+const relationshipFields = fitting({
+	relationship_level: orNull(VENDOR.relationship_level),
+	disposition: orNull(VENDOR.disposition),
+	disposition_reason: orNull(
+		(value): value is string => typeof value === "string",
+	),
+});
+const VENDOR_SELECTION = "vendor-selection";
+const IMPORT_ONLY_REASON = "not recorded, set before the new system";
+
+const parseVendorSelection = (body: JsonObject) =>
+	parseSelection(body, vendorRelationshipAction);
+type VendorSelection = Exclude<
+	ReturnType<typeof parseVendorSelection>,
+	Refusal
+>;
+
+async function saveVendorSelection(
+	tx: Transaction<DB>,
+	intent: VendorSelection,
+) {
+	const { id, revision } = intent;
+	const vendor = tx
+		.selectFrom("party_role as v")
+		.where("v.party_id", "=", id)
+		.where("v.role", "=", "vendor");
+	const currentRevision = vendorRevision(sql.ref("v.party_id")).as("revision");
+	const current =
+		(await partyForUpdate(tx, id)) &&
+		(await vendor
+			.select([
+				"v.relationship_level",
+				"v.disposition",
+				"v.disposition_reason",
+				"v.is_target",
+				currentRevision,
+				sql<boolean>`coalesce(lower(regexp_replace(v.disposition_reason, '^\\s+|\\s+$', '', 'g')) = ${IMPORT_ONLY_REASON}, false)`.as(
+					"import_only_reason",
+				),
+			])
+			.executeTakeFirst());
+	if (!current) return selectionRefused("This vendor is no longer available.");
+	const {
+		is_target,
+		import_only_reason,
+		revision: savedRevision,
+		...prior
+	} = current;
+
+	let fields: typeof prior;
+	if (intent.kind === "undo") {
+		const receipt = await selectionSaveReceipt(tx, VENDOR_SELECTION, intent);
+		if (!relationshipFields(receipt?.prior))
+			return selectionRefused(
+				"There is no relationship change you can undo for this vendor.",
+			);
+		if (receipt.revision !== revision || savedRevision !== revision)
+			return selectionChanged;
+		fields = receipt.prior;
+	} else {
+		if (savedRevision !== revision) return selectionChanged;
+		const { relationship, reason } = intent.action;
+		const choice = VENDOR_RELATIONSHIPS.find(
+			({ word }) => word === relationship,
+		);
+		if (!choice) throw new Error("Unknown fitted vendor relationship");
+		fields =
+			"ruling" in choice
+				? {
+						...prior,
+						disposition: choice.word,
+						disposition_reason: trimmed(reason),
+					}
+				: {
+						relationship_level: choice.level,
+						disposition: null,
+						disposition_reason: null,
+					};
+		if (
+			"ruling" in choice !== (reason !== null) ||
+			fields.disposition_reason?.toLowerCase() === IMPORT_ONLY_REASON
+		)
+			return selectionRefused("Use a recorded reason for Parked or Avoid.");
+		if (is_target && fields.disposition === "avoid")
+			return selectionRefused(
+				"Open the vendor to clear Want to meet before choosing Avoid.",
+			);
+		if (
+			prior.relationship_level === fields.relationship_level &&
+			prior.disposition === fields.disposition &&
+			prior.disposition_reason === fields.disposition_reason
+		)
+			return { status: "saved", id, revision, undoable: false };
+		if (import_only_reason)
+			return selectionRefused("Open the vendor to change its copied ruling.");
+	}
+	await changeVendor(tx, id).set(fields).execute();
+	const updated = await vendor
+		.select(currentRevision)
+		.executeTakeFirstOrThrow();
+	return {
+		status: "saved",
+		id,
+		revision: updated.revision,
+		undoable: intent.kind === "save",
+		...(intent.kind === "save" && { prior }),
+	};
 }
 
 // Only an id, so the directory's old refs stay with its reads.
@@ -494,6 +703,17 @@ export const partyRoles = new Hono<NextSaveEnv>()
 			(body) => parseNew(VENDOR, body),
 			addVendor,
 			201,
+		),
+	)
+	.post("/vendors/selection", (c) =>
+		answerNextSave(
+			c,
+			VENDOR_SELECTION,
+			parseVendorSelection,
+			saveVendorSelection,
+			200,
+			undefined,
+			{ partnerReceipt: true },
 		),
 	)
 	.post(`/vendors/:party{${PARTY_ID}}`, (c) =>

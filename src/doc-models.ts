@@ -43,7 +43,7 @@ export const docChoices = z.strictObject({
 	second: docChoice.nullable(),
 });
 export type DocChoices = z.infer<typeof docChoices>;
-const defaultChoice: DocChoices = {
+export const defaultDocChoices: DocChoices = {
 	first: { provider: "claude", model: null, effort: null },
 	second: null,
 };
@@ -80,7 +80,7 @@ export const docCatalogReport = z.strictObject({
 });
 type Catalog = z.output<typeof docCatalogReport>["providers"];
 
-export async function readDocChoices(tx: Transaction<DB>, owner: string) {
+export async function readSavedDocChoices(tx: Transaction<DB>, owner: string) {
 	const choice = await sql<DocChoices>`
 		select jsonb_build_object('provider', first_provider, 'model', first_model, 'effort', first_effort) as first,
 			case when second_provider is not null then
@@ -88,7 +88,7 @@ export async function readDocChoices(tx: Transaction<DB>, owner: string) {
 			end as second
 		from doc_model_choice where owner_user_id = ${owner}
 	`.execute(tx);
-	return choice.rows[0] ?? defaultChoice;
+	return choice.rows[0];
 }
 
 export async function readDocCatalog(tx: Transaction<DB>, owner: string) {
@@ -147,11 +147,15 @@ function currentDocChoice(choice: DocChoice, models: DocModel[]): DocChoice {
 	};
 }
 
-export function readyDocChoice(choices: DocChoices, catalog: Catalog) {
+export function readyDocChoice(
+	choices: DocChoices,
+	catalog: Catalog,
+	readiness: "readiness" | "mail_readiness" = "readiness",
+) {
 	for (const choice of [choices.first, choices.second]) {
 		if (!choice) continue;
 		const report = catalog.find(({ provider }) => provider === choice.provider);
-		if (report?.readiness === "ready")
+		if (report?.[readiness] === "ready")
 			return currentDocChoice(choice, report.models);
 	}
 	return null;

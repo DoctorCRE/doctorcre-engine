@@ -34,6 +34,8 @@ before(async () => {
 		drop function next.email_reply_review_lock(), next.keep_reply_draft_release_facts(),
 			next.lock_reply_review_conversation(text), next.lock_reply_sent_mailbox(uuid),
 			next.reconcile_reply_sent_capture(uuid, text), next.record_reply_sent_capture(uuid, text, text, timestamptz, uuid);
+		alter table next.tour_plan drop column planned_start_time;
+		alter table next.tour_stop drop column planned_start_time;
 		drop trigger clear_party_county_on_city_change on next.party;
 		drop function next.clear_party_county_on_city_change();
 		alter table next.party drop column county_fips;

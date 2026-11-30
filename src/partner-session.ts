@@ -1,6 +1,10 @@
 import type { Context } from "hono";
 import { createMiddleware } from "hono/factory";
-import { SESSION_COOKIE, withPartnerAuth } from "./partner-auth.ts";
+import {
+	type PartnerSession,
+	SESSION_COOKIE,
+	withPartnerAuth,
+} from "./partner-auth.ts";
 import { hasWriteProof, sessionRefusals } from "./session.ts";
 
 const FRESHNESS_MS = 10 * 60 * 1000;
@@ -26,36 +30,37 @@ function sessionConfig(env: PartnerSessionEnv["Bindings"]) {
 	return { appOrigin, connectionString, secret };
 }
 
-async function resolveAppSession(
-	request: { origin: string; headers: Headers },
-	env: PartnerSessionEnv["Bindings"],
-) {
-	return withPartnerAuth(sessionConfig(env), ({ resolveSession }) =>
-		resolveSession(request),
+function checkAppSession(c: Context<PartnerSessionEnv>) {
+	const request = c.req.raw;
+	const origin = new URL(request.url).origin;
+	return withPartnerAuth<PartnerSession | 401 | 403>(
+		sessionConfig(c.env),
+		async ({ resolveSession, noteSessionUse }) => {
+			const session = await resolveSession({
+				origin,
+				headers: request.headers,
+			});
+			if (!session) return 401;
+			if (!(await hasWriteProof(request, origin, session.csrfToken)))
+				return 403;
+			await noteSessionUse(session);
+			return session;
+		},
 	);
 }
-
-type PartnerSession = NonNullable<
-	Awaited<ReturnType<typeof resolveAppSession>>
->;
 
 export const requirePartnerSession = createMiddleware<PartnerSessionEnv>(
 	async (c, next) => {
 		c.header("Cache-Control", "no-store");
-		const origin = new URL(c.req.url).origin;
-		let session: PartnerSession | null;
+		let session: Awaited<ReturnType<typeof checkAppSession>>;
 		try {
-			session = await resolveAppSession(
-				{ origin, headers: c.req.raw.headers },
-				c.env,
-			);
+			session = await checkAppSession(c);
 		} catch {
 			console.warn("Partner session check unavailable");
 			return c.json(sessionRefusals[503](), 503);
 		}
-		if (!session) return c.json(sessionRefusals[401](), 401);
-		if (!(await hasWriteProof(c.req.raw, origin, session.csrfToken)))
-			return c.json(sessionRefusals[403](), 403);
+		if (typeof session === "number")
+			return c.json(sessionRefusals[session](), session);
 		c.set("partner", session.actor);
 		c.set("partnerSession", session);
 		await next();
@@ -72,6 +77,47 @@ export function partnerSessionStatus(c: Context<PartnerSessionEnv>) {
 			Date.now() - googleAuthenticatedAt.getTime() >= FRESHNESS_MS,
 		reauth_url: "/auth/reauth?return_to=/",
 	});
+}
+
+export async function partnerSessions(c: Context<PartnerSessionEnv>) {
+	try {
+		const sessions = await withPartnerAuth(
+			sessionConfig(c.env),
+			({ listSessions }) => listSessions(c.get("partnerSession").id),
+		);
+		return c.json({ sessions });
+	} catch {
+		return c.json(sessionRefusals[503](), 503);
+	}
+}
+
+export async function partnerRevokeSession(
+	c: Context<PartnerSessionEnv, "/auth/sessions/:id/revoke">,
+) {
+	try {
+		const result = await withPartnerAuth(
+			sessionConfig(c.env),
+			({ revokeChosenSession }) =>
+				revokeChosenSession(c.get("partnerSession").id, c.req.param("id")),
+		);
+		if (result === "refused") return c.json({ error: "not_found" }, 404);
+		return c.body(null, 204);
+	} catch {
+		return c.json(sessionRefusals[503](), 503);
+	}
+}
+
+export async function partnerRevokeOtherSessions(
+	c: Context<PartnerSessionEnv>,
+) {
+	try {
+		await withPartnerAuth(sessionConfig(c.env), ({ revokeOtherSessions }) =>
+			revokeOtherSessions(c.get("partnerSession").id),
+		);
+		return c.body(null, 204);
+	} catch {
+		return c.json(sessionRefusals[503](), 503);
+	}
 }
 
 export async function partnerSignOut(c: Context<PartnerSessionEnv>) {
