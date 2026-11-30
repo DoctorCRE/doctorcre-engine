@@ -752,6 +752,7 @@ test("undo changes a step date only from the version its save wrote", async () =
 	const [conflict, refusal] = await act(step, "changes", {
 		seen_change_id: written,
 		strict_version: true,
+		undo_move: true,
 		due_on: "2026-04-01",
 	});
 	assert.deepEqual(
@@ -1441,8 +1442,27 @@ for (const [repeat_cadence, due_on, completions] of [
 	});
 }
 
-for (const undo of [true, false]) {
-	test(`Calendar ${undo ? "Undo restores" : "move resets"} the monthly repeat anchor`, async () => {
+for (const { label, firstMove, returnMove, nextDue } of [
+	{ label: "move resets", returnMove: null, nextDue: "2031-03-15" },
+	{ label: "move back resets", returnMove: {}, nextDue: "2031-03-28" },
+	{
+		label: "move back with undo false resets",
+		returnMove: { undo_move: false },
+		nextDue: "2031-03-28",
+	},
+	{
+		label: "explicit Undo restores",
+		returnMove: { undo_move: true },
+		nextDue: "2031-03-31",
+	},
+	{
+		label: "mixed date and wording edit resets",
+		firstMove: { what: "Call again about the example clinic" },
+		returnMove: { undo_move: true },
+		nextDue: "2031-03-28",
+	},
+]) {
+	test(`Calendar ${label} the monthly repeat anchor`, async () => {
 		const first = await newStep({
 			due_on: "2031-01-31",
 			repeat_cadence: "every_month",
@@ -1456,20 +1476,22 @@ for (const undo of [true, false]) {
 		assert.equal(receipt.successor.due_on, "2031-02-28");
 		const step = String(receipt.successor.next_step_id);
 		const [moved, move] = await act(step, "changes", {
+			...firstMove,
 			seen_change_id: await seen(step),
 			strict_version: true,
 			require_open: true,
 			due_on: "2031-02-15",
 		});
 		assert.equal(moved, 200);
-		if (undo) {
-			const [restored] = await act(step, "changes", {
+		if (returnMove) {
+			const [restored, result] = await act(step, "changes", {
+				...returnMove,
 				seen_change_id: move.change_id,
 				strict_version: true,
 				require_open: true,
 				due_on: "2031-02-28",
 			});
-			assert.equal(restored, 200);
+			assert.equal(restored, 200, JSON.stringify(result));
 		}
 		const [ended, next] = await act(step, "end", {
 			resolution: "done",
@@ -1477,7 +1499,7 @@ for (const undo of [true, false]) {
 		});
 		assert.equal(ended, 200);
 		assert.partialDeepStrictEqual(next, {
-			successor: { due_on: undo ? "2031-03-31" : "2031-03-15" },
+			successor: { due_on: nextDue },
 		});
 	});
 }

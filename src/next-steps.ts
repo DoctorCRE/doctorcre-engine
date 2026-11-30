@@ -23,6 +23,7 @@ import {
 	type Fitted,
 	fit,
 	fitting,
+	isBoolean,
 	isChangeId,
 	isInstant,
 	isText,
@@ -117,6 +118,7 @@ const STEP_CHANGES = {
 	seen_change_id: isChangeId,
 	strict_version: optional((value): value is true => value === true),
 	require_open: optional((value): value is true => value === true),
+	undo_move: optional(isBoolean),
 	...STEP_FIELDS,
 	item_bullets: optional(isBullets),
 };
@@ -424,6 +426,7 @@ async function changeStep(
 		seen_change_id,
 		strict_version,
 		require_open,
+		undo_move,
 		item_bullets,
 		...fields
 	} = request;
@@ -446,13 +449,8 @@ async function changeStep(
 		seen_change_id,
 		keys,
 	);
-	if (
-		strict_version &&
-		step.repeat_cadence &&
-		keys.length === 1 &&
-		fields.due_on
-	)
-		await sql`select set_config('engine.next_step_date_version', ${String(seen_change_id)}, true)`.execute(
+	if (undo_move && step.repeat_cadence && keys.length === 1 && fields.due_on)
+		await sql`select set_config('engine.next_step_undo_move_version', ${String(seen_change_id)}, true)`.execute(
 			tx,
 		);
 	await saveOpenStep(
@@ -966,7 +964,7 @@ export const nextSteps = new Hono<NextSaveEnv>()
 				fit(
 					body,
 					STEP_CHANGES,
-					body.require_open === true
+					body.require_open === true || body.undo_move === true
 						? ["idempotency_key", "seen_change_id", "strict_version"]
 						: ["idempotency_key", "seen_change_id"],
 					STEP_CHANGED,

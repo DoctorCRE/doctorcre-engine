@@ -1575,72 +1575,93 @@ const pendingSent = {
 	email_activity_id: null,
 };
 
-test("a bound Sent capture confirms a managed lead reply without a filing target", async () => {
-	const lead = randomUUID();
-	await db.query(`begin; set local engine.job = 'old_system';
+for (const bindingFirst of [true, false]) {
+	test(`Sent capture ${bindingFirst ? "after" : "before"} binding confirms a managed lead reply without a filing target`, async () => {
+		const lead = randomUUID();
+		await db.query(`begin; set local engine.job = 'old_system';
 		insert into party (id, kind, name, how_found) values ('${lead}', 'person', 'Example Lead', 'inbound');
 		insert into party_role (party_id, role, stage, owner_user_id) values ('${lead}', 'lead', 'new', '${JOE}'); commit`);
-	const to = "unmatched@example.test";
-	const reply = await fencedReply(
-		"unfiled-sent",
-		{ ...sendOutcomes.attempts.confirmed, attempt_id: randomUUID() },
-		to,
-		{ about: [{ party_id: lead }] },
-	);
-	const capture = {
-		...exactSent,
-		binding_id: "unfiled-sent-binding",
-		sent_item_id: "unfiled-sent-item",
-	};
-	await reply.bind(capture.binding_id);
-	const request = sentMail("unfiled-sent", {
-		conversation_id: "unfiled-sent-thread",
-		recipients: [{ address: to, kind: "to" }],
-	});
-	await refused(viaJob(request), 422, "about_nothing");
-	await refused(
-		viaJob(
-			{ ...request, email: { ...request.email, sent_capture: capture } },
-			otherMailbox,
-		),
-		422,
-		"about_nothing",
-	);
-	assert.partialDeepStrictEqual(await reply.release(), pendingSent);
+		const to = "unmatched@example.test";
+		const name = bindingFirst ? "unfiled-bound-first" : "unfiled-capture-first";
+		const reply = await fencedReply(
+			name,
+			{ ...sendOutcomes.attempts.confirmed, attempt_id: randomUUID() },
+			to,
+			{ about: [{ party_id: lead }] },
+		);
+		const capture = {
+			...exactSent,
+			binding_id: `${name}-binding`,
+			sent_item_id: `${name}-item`,
+		};
+		if (bindingFirst) await reply.bind(capture.binding_id);
+		const request = sentMail(name, {
+			conversation_id: `${name}-thread`,
+			recipients: [{ address: to, kind: "to" }],
+		});
+		await refused(viaJob(request), 422, "about_nothing");
+		await refused(
+			viaJob(
+				{ ...request, email: { ...request.email, sent_capture: capture } },
+				otherMailbox,
+			),
+			422,
+			"about_nothing",
+		);
+		assert.partialDeepStrictEqual(await reply.release(), pendingSent);
 
-	const exact = {
-		...request,
-		email: { ...request.email, sent_capture: capture },
-	};
-	const observed = await viaJob(exact);
-	assert.equal(observed.status, 201, JSON.stringify(observed.body));
-	assert.partialDeepStrictEqual(observed.body, {
-		activity_id: null,
-		about: [],
-	});
-	assert.partialDeepStrictEqual(await reply.release(), {
-		outcome: "confirmed_sent",
-		sent_item_id: capture.sent_item_id,
-		email_activity_id: null,
-	});
-	assert.deepEqual((await viaJob(exact)).body, {
-		...observed.body,
-		replayed: true,
-	});
+		const exact = {
+			...request,
+			email: { ...request.email, sent_capture: capture },
+		};
+		await refused(
+			viaJob(
+				sentMail(`${name}-unrelated`, {
+					recipients: [{ address: "unrelated@example.test", kind: "to" }],
+					sent_capture: {
+						...capture,
+						binding_id: `${name}-unrelated-binding`,
+						sent_item_id: `${name}-unrelated-item`,
+					},
+				}),
+			),
+			422,
+			"about_nothing",
+		);
+		const observed = await viaJob(exact);
+		assert.equal(observed.status, 201, JSON.stringify(observed.body));
+		assert.partialDeepStrictEqual(observed.body, {
+			activity_id: null,
+			about: [],
+		});
+		if (!bindingFirst) {
+			assert.partialDeepStrictEqual(await reply.release(), pendingSent);
+			await reply.bind(capture.binding_id);
+		}
+		assert.partialDeepStrictEqual(await reply.release(), {
+			outcome: "confirmed_sent",
+			sent_item_id: capture.sent_item_id,
+			email_activity_id: null,
+		});
+		assert.deepEqual((await viaJob(exact)).body, {
+			...observed.body,
+			replayed: true,
+		});
 
-	const filed = await viaJob({
-		...exact,
-		idempotency_key: randomUUID(),
-		about: [{ party_id: lead }],
+		const filed = await viaJob({
+			...exact,
+			idempotency_key: randomUUID(),
+			about: [{ party_id: lead }],
+		});
+		assert.equal(filed.status, 201, JSON.stringify(filed.body));
+		assert.equal(typeof filed.body.activity_id, "string");
+		assert.partialDeepStrictEqual(await reply.release(), {
+			outcome: "confirmed_sent",
+			sent_item_id: capture.sent_item_id,
+			email_activity_id: filed.body.activity_id,
+		});
 	});
-	assert.equal(filed.status, 201, JSON.stringify(filed.body));
-	assert.equal(typeof filed.body.activity_id, "string");
-	assert.partialDeepStrictEqual(await reply.release(), {
-		outcome: "confirmed_sent",
-		sent_item_id: capture.sent_item_id,
-		email_activity_id: filed.body.activity_id,
-	});
-});
+}
 
 test("draft detail keeps a grouped stored split when the exact Sent copy is unsplit", async () => {
 	const name = "sent-split";

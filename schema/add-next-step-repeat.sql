@@ -41,9 +41,9 @@ begin
 	elsif new.due_on is distinct from old.due_on or new.repeat_cadence is distinct from old.repeat_cadence then
 		if new.repeat_cadence is not distinct from old.repeat_cadence then
 			select coalesce((old_value->>'repeat_anchor_on')::date, old.repeat_anchor_on) into prior_anchor
-			from change where id = nullif(current_setting('engine.next_step_date_version', true), '')::bigint
+			from change where id = nullif(current_setting('engine.next_step_undo_move_version', true), '')::bigint
 				and table_name = 'next_step' and record = jsonb_build_object('id', old.id)
-				and action = 'update' and not (old_value ? 'repeat_cadence')
+				and action = 'update' and old_value - array['due_on', 'repeat_anchor_on'] = '{}'::jsonb
 				and (old_value->>'due_on')::date = new.due_on
 				and (new_value->>'due_on')::date = old.due_on;
 		end if;

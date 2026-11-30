@@ -407,7 +407,7 @@ export async function recordEmail(
 	autoFile = false,
 	queueFiling = false,
 ) {
-	const { message_id, sender, recipients, sent_capture } = email;
+	const { message_id, sender, recipients } = email;
 	if (!message_id || message_id !== message_id.trim())
 		throw new SaveRefusal(new Refusal(422, "message_id_invalid"));
 	const addresses = [
@@ -459,7 +459,7 @@ export async function recordEmail(
 		split: email.split,
 		created: !stored,
 	});
-	if (sent_capture) await recordSentCapture(tx, sent_capture, activity_id);
+	if (email.sent_capture) await recordSentCapture(tx, email, activity_id);
 	const filedAbout = await linkActivity(tx, activity_id, links);
 	if (autoFile && mailboxAdded) {
 		const {
@@ -500,17 +500,32 @@ export async function recordEmail(
 
 async function recordSentCapture(
 	tx: Transaction<DB>,
-	{ sent_item_id, binding_id, sent_at }: SentCapture,
+	{ sent_capture, recipients }: CapturedEmail,
 	activity_id: string | null,
 ) {
-	if (binding_id === null) return false;
+	if (!sent_capture || sent_capture.binding_id === null) return false;
+	const { sent_item_id, binding_id, sent_at } = sent_capture;
 	if (activity_id === null) {
 		await sql`select next.lock_reply_sent_mailbox(${ACTING_USER})`.execute(tx);
+		const to = recipients
+			.filter(({ kind }) => kind === "to")
+			.map(({ address }) => address);
 		const release = await tx
 			.selectFrom("reply_draft_release")
 			.select("draft_id")
 			.where("mailbox_user_id", "=", ACTING_USER)
-			.where("binding_id", "=", binding_id)
+			.where((eb) =>
+				eb.or([
+					eb("binding_id", "=", binding_id),
+					eb.and([
+						eb("binding_id", "is", null),
+						eb("outcome", "=", "pending"),
+						eb("dispatched_at", "is not", null),
+						sql<boolean>`lower(manifest ->> 'to') = any(${to}::text[])`,
+					]),
+				]),
+			)
+			.limit(1)
 			.executeTakeFirst();
 		if (!release) return false;
 	}
@@ -622,11 +637,11 @@ export const activityDoor = new Hono<
 						c.env.EMAIL_FILING_JUDGMENT === "true",
 					);
 				} catch (error) {
-					const capture = activity.email?.sent_capture;
+					const { email } = activity;
 					if (
 						!(error instanceof UnfiledEmail) ||
-						!capture ||
-						!(await recordSentCapture(tx, capture, null))
+						!email ||
+						!(await recordSentCapture(tx, email, null))
 					)
 						throw error;
 					return {

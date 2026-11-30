@@ -38,9 +38,9 @@ follow-up when the record is in that lane.
 
 To move a step, send its `id` in the save path and its `change_id` as
 `seen_change_id` with `strict_version: true`. Calendar skips the save when the
-selected day equals `due_on`. Undo uses the move's returned `change_id` and the
-original day. On `409 version_conflict`, reread the step to show its current
-date. [Door 18](../new-database.md#18-next-steps)
+selected day equals `due_on`. Undo sends `undo_move: true`, the move's returned
+`change_id`, and the original day. A regular move sends no Undo flag. On
+`409 version_conflict`, reread the step to show its current date. [Door 18](../new-database.md#18-next-steps)
 
 To add a step on a day, use Door 18 with `deal_id` for a deal or `party_id` for
 a lead or vendor and the selected `due_on`. On `409 open_step_exists`, the
