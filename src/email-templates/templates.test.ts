@@ -1,0 +1,317 @@
+import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
+import { randomUUID } from "node:crypto";
+import { cp, mkdtemp, readFile, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { after, before, test } from "node:test";
+import { fileURLToPath, URL } from "node:url";
+import { nextTransaction, setNextReadViewer } from "../next-connection.ts";
+import { copyTest } from "../test-copy.ts";
+import { draftFromTemplate } from "./draft.ts";
+
+const { db, setup, cleanup, connectionString } = copyTest();
+const fixtures = fileURLToPath(
+	new URL("../fixtures/email-templates", import.meta.url),
+);
+const loader = fileURLToPath(
+	new URL("../../scripts/load-email-templates.ts", import.meta.url),
+);
+const partner = randomUUID();
+const contact = randomUUID();
+const lender = randomUUID();
+const escrowOne = randomUUID();
+const escrowTwo = randomUUID();
+const financed = randomUUID();
+const undecided = randomUUID();
+
+function load(folder = fixtures) {
+	return spawnSync(process.execPath, [loader, folder], {
+		encoding: "utf8",
+		env: { ...process.env, DATABASE_URL: connectionString },
+	});
+}
+
+const storedTemplates = async () =>
+	(
+		await db.query(
+			`select v.xmin::text as variant_version, v.financing, v.source_file,
+				p.xmin::text as part_version, p.field, p.position, p.kind, p.text, p.label, p.fills_from, p.options
+			from email_template_variant v join email_template_part p on p.variant_id = v.id
+			order by v.financing, p.field desc, p.position`,
+		)
+	).rows;
+
+const draft = (request: Parameters<typeof draftFromTemplate>[1]) =>
+	nextTransaction(connectionString, "read", async (tx) => {
+		await setNextReadViewer(tx, partner);
+		return draftFromTemplate(tx, request);
+	});
+
+before(async () => {
+	await setup();
+	await db.query(`begin; set local engine.job = 'old_system';
+		insert into party (id, kind, name) values
+			('${partner}', 'person', 'Example Partner'), ('${contact}', 'person', 'Robin Example'),
+			('${lender}', 'company', 'Example Lending Co'), ('${escrowOne}', 'company', 'Example Escrow One'),
+			('${escrowTwo}', 'company', 'Example Escrow Two');
+		insert into app_user (id, slug) values ('${partner}', 'joe');
+		insert into phase values ('due_diligence', 'Due diligence') on conflict do nothing;
+		insert into deal_kind values ('purchase', 'Purchase') on conflict do nothing;
+		insert into role (slug, label) values ('client_contact', 'Client contact'), ('lender', 'Lender'),
+			('escrow', 'Escrow') on conflict do nothing;
+		insert into deal (id, name, kind, owner_user_id) values
+			('${financed}', 'Example Oak Purchase', 'purchase', '${partner}'),
+			('${undecided}', 'Example Pine Purchase', 'purchase', '${partner}');
+		insert into deal_phase_change (deal_id, happened_at, phase) values
+			('${financed}', '2026-10-01', 'due_diligence'), ('${undecided}', '2026-10-01', 'due_diligence');
+		with p as (insert into property (address) values ('100 Example Way') returning id)
+		insert into deal_property (deal_id, property_id) select '${financed}', id from p;
+		insert into deal_party (deal_id, party_id, role) values
+			('${financed}', '${contact}', 'client_contact'), ('${financed}', '${lender}', 'lender'),
+			('${financed}', '${escrowOne}', 'escrow'), ('${financed}', '${escrowTwo}', 'escrow'),
+			('${undecided}', '${contact}', 'client_contact');
+		insert into critical_date (deal_id, kind, due_on, source) values
+			('${financed}', 'due_diligence', '2027-01-15', 'Example contract'),
+			('${financed}', 'phase_effective_date', '2026-10-01', 'Example contract'),
+			('${undecided}', 'due_diligence', '2027-02-01', 'Example contract');
+		commit;
+		begin; select set_config('engine.user_id', '${partner}', true);
+		update critical_date set status = 'open' where kind = 'due_diligence' and deal_id = '${financed}';
+		commit;`);
+});
+after(cleanup);
+
+test("a template's FILL and CHOOSE slots load into rows, and loading the same files again changes nothing", async () => {
+	const first = load();
+	assert.equal(first.status, 0, first.stderr);
+	assert.match(first.stdout, /^changed 2\n/);
+	assert.match(
+		first.stdout,
+		/left for the partner 1\n {2}Example Timeline Financed.emltpl: Partner signature\n$/,
+	);
+	const stored = await storedTemplates();
+	const financedRows = stored.filter((row) => row.financing === "financed");
+	assert.deepEqual(
+		financedRows.map(({ field, kind, text, label, fills_from, options }) => ({
+			field,
+			kind,
+			...(text !== null && { text }),
+			...(label !== null && { label, fills_from }),
+			...(options !== null && { options }),
+		})),
+		[
+			{ field: "subject", kind: "text", text: "Example timeline – financed" },
+			{ field: "body", kind: "text", text: "Hi " },
+			{
+				field: "body",
+				kind: "fill",
+				label: "Client first name",
+				fills_from: "party.client_contact.first_name",
+			},
+			{ field: "body", kind: "text", text: ",\n\nExample text for " },
+			{
+				field: "body",
+				kind: "fill",
+				label: "Property address",
+				fills_from: "deal.property_address",
+			},
+			{ field: "body", kind: "text", text: ". The study window ends " },
+			{
+				field: "body",
+				kind: "fill",
+				label: "Due Diligence Period end date",
+				fills_from: "date.due_diligence",
+			},
+			{ field: "body", kind: "text", text: ".\nYour lender is " },
+			{
+				field: "body",
+				kind: "fill",
+				label: "Lender",
+				fills_from: "party.lender.name",
+			},
+			{ field: "body", kind: "text", text: " and escrow is with " },
+			{
+				field: "body",
+				kind: "fill",
+				label: "Escrow agent",
+				fills_from: "party.escrow.name",
+			},
+			{ field: "body", kind: "text", text: ".\nWe will send " },
+			{
+				field: "body",
+				kind: "choose",
+				options: ["the survey", "the survey and the title commitment"],
+			},
+			{ field: "body", kind: "text", text: " next.\n\n" },
+			{
+				field: "body",
+				kind: "fill",
+				label: "Partner signature",
+				fills_from: null,
+			},
+		],
+	);
+	assert.equal(
+		financedRows[0]?.source_file,
+		"Example Timeline Financed.emltpl",
+	);
+
+	const again = load();
+	assert.equal(again.status, 0, again.stderr);
+	assert.match(again.stdout, /^changed 0\n/);
+	assert.deepEqual(await storedTemplates(), stored);
+
+	const edited = await mkdtemp(join(tmpdir(), "email-templates-"));
+	await cp(fixtures, edited, { recursive: true });
+	const cash = join(edited, "Example Timeline Cash.txt");
+	await writeFile(cash, `${await readFile(cash, "utf8")}See you soon.\n`);
+	const reloaded = load(edited);
+	assert.equal(reloaded.status, 0, reloaded.stderr);
+	assert.match(
+		reloaded.stdout,
+		/^changed 1\n {2}Example Timeline Cash.emltpl\n/,
+	);
+	const after = await storedTemplates();
+	assert.deepEqual(
+		after.filter((row) => row.financing === "financed"),
+		financedRows,
+	);
+	assert.match(
+		after.filter((row) => row.financing === "cash").at(-1)?.text,
+		/See you soon\.$/,
+	);
+	assert.equal(load().status, 0);
+});
+
+test("a file with a broken slot is refused and nothing from its folder is stored", async () => {
+	const before = await storedTemplates();
+	const broken = await mkdtemp(join(tmpdir(), "email-templates-"));
+	await cp(fixtures, broken, { recursive: true });
+	await writeFile(
+		join(broken, "Example Timeline Cash.txt"),
+		"key: due_diligence_timeline\nvariant: financing=cash\n---\nHi [[CHOOSE: only one]]\n",
+	);
+	const result = load(broken);
+	assert.equal(result.status, 1);
+	assert.equal(
+		result.stderr,
+		'Example Timeline Cash.emltpl: Bad choice "[[CHOOSE: only one]]"\n',
+	);
+	assert.deepEqual(await storedTemplates(), before);
+});
+
+test("the database refuses a choice with one option, a nameless fill and a second copy of a variant", async () => {
+	const { rows } = await db.query<{ id: string }>(
+		"select id from email_template_variant where financing = 'cash'",
+	);
+	const variant = rows[0]?.id;
+	await assert.rejects(
+		db.query(
+			`insert into email_template_part (variant_id, field, position, kind, options)
+			values ($1, 'body', 900, 'choose', '{only}')`,
+			[variant],
+		),
+		{ code: "23514", constraint: "email_template_part_shape" },
+	);
+	await assert.rejects(
+		db.query(
+			`insert into email_template_part (variant_id, field, position, kind, fills_from)
+			values ($1, 'body', 901, 'fill', 'deal.name')`,
+			[variant],
+		),
+		{ code: "23514", constraint: "email_template_part_shape" },
+	);
+	await assert.rejects(
+		db.query(
+			`insert into email_template_variant (template_key, property_type, financing, source_file)
+			values ('due_diligence_timeline', 'building', 'cash', 'Copy.emltpl')`,
+		),
+		{ code: "23505", constraint: "email_template_variant_once" },
+	);
+	await assert.rejects(
+		db.query(
+			`insert into email_template_variant (template_key, source_file)
+			values ('not_a_company_template', 'Example.emltpl')`,
+		),
+		{ code: "23503" },
+	);
+});
+
+test("a financed deal in due diligence drafts the financed wording, fills what its records know and lists the rest", async () => {
+	assert.deepEqual(await draft({ deal: financed }), {
+		status: "drafted",
+		template: { key: "due_diligence_timeline", name: "Due diligence timeline" },
+		variant: {
+			property_type: "building",
+			financing: "financed",
+			space: null,
+			tone: null,
+		},
+		recipients: ["client"],
+		copies: ["deal_partner"],
+		subject: "Example timeline – financed",
+		body: [
+			"Hi Robin,",
+			"",
+			"Example text for 100 Example Way. The study window ends January 15, 2027.",
+			"Your lender is Example Lending Co and escrow is with [[FILL: Escrow agent]].",
+			"We will send [[CHOOSE: the survey | the survey and the title commitment]] next.",
+			"",
+			"[[FILL: Partner signature]]",
+		].join("\n"),
+		unfilled: [
+			{ kind: "fill", field: "body", label: "Escrow agent" },
+			{
+				kind: "choose",
+				field: "body",
+				options: ["the survey", "the survey and the title commitment"],
+			},
+			{ kind: "fill", field: "body", label: "Partner signature" },
+		],
+	});
+});
+
+test("a deal whose records cannot say cash or financed is asked, and the partner's answer picks the cash wording", async () => {
+	assert.deepEqual(await draft({ deal: undecided }), {
+		status: "choose_variant",
+		template: { key: "due_diligence_timeline", name: "Due diligence timeline" },
+		questions: [{ axis: "financing", options: ["cash", "financed"] }],
+	});
+	const cash = await draft({ deal: undecided, answers: { financing: "cash" } });
+	assert.equal(cash?.status, "drafted");
+	assert.partialDeepStrictEqual(cash, {
+		variant: { financing: "cash" },
+		subject: "Example cash timeline for Example Pine Purchase",
+		body: "Hi Robin,\n\nExample cash text. The study window ends [[FILL: Due Diligence Period end date]].",
+		unfilled: [
+			{ kind: "fill", field: "body", label: "Due Diligence Period end date" },
+		],
+	});
+	assert.partialDeepStrictEqual(
+		await draft({ deal: financed, answers: { financing: "cash" } }),
+		{ variant: { financing: "financed" } },
+	);
+});
+
+test("a named template overrides the deal's phase, a phase with two templates asks which, and a template with no loaded wording says so", async () => {
+	assert.deepEqual(
+		await draft({ deal: financed, template_key: "testimonial_request" }),
+		{
+			status: "not_loaded",
+			template: { key: "testimonial_request", name: "Testimonial request" },
+		},
+	);
+	await db.query(`begin; set local engine.job = 'old_system';
+		insert into phase values ('closing', 'Closing') on conflict do nothing;
+		insert into deal_phase_change (deal_id, happened_at, phase) values ('${undecided}', '2026-11-01', 'closing');
+		commit;`);
+	assert.deepEqual(await draft({ deal: undecided }), {
+		status: "choose_template",
+		templates: [
+			{ key: "closing_documents", name: "Closing documents" },
+			{ key: "lease_execution", name: "Lease execution" },
+		],
+	});
+	assert.equal(await draft({ deal: randomUUID() }), null);
+});

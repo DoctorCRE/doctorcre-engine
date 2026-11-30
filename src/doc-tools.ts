@@ -51,6 +51,8 @@ import {
 	stageSkillInput,
 	stageSkillResult,
 } from "./doc-skill-results.ts";
+import { draftFromTemplate } from "./email-templates/draft.ts";
+import { variantAxes } from "./email-templates/template.ts";
 import { readNextLeadDocumentText } from "./leads/detail.ts";
 import { nextTransaction, setNextReadViewer } from "./next-connection.ts";
 import type { DB } from "./next-database.d.ts";
@@ -872,6 +874,43 @@ export function registerDocTools(
 		);
 	}
 
+	function registerTemplateDraft(deal: string) {
+		const answer = <T extends readonly [string, ...string[]]>(values: T) =>
+			z.enum(values).optional();
+		server.registerTool(
+			"draft_from_template",
+			{
+				description:
+					"Draft this deal's email from a company template. Pass template_key, or leave it out to use the template for the deal's phase. Pass answers only with what the partner said when asked to choose. Unfilled slots stay in the text as [[FILL: ...]] or [[CHOOSE: ...]] and come back in unfilled: list each one for the partner and never invent a value. Propose the result with new_email.",
+				inputSchema: z.strictObject({
+					template_key: z
+						.string()
+						.regex(/^[a-z][a-z0-9_]*$/)
+						.optional(),
+					answers: z
+						.strictObject({
+							property_type: answer(variantAxes.property_type),
+							financing: answer(variantAxes.financing),
+							space: answer(variantAxes.space),
+							tone: answer(variantAxes.tone),
+						})
+						.optional(),
+				}),
+			},
+			({ template_key, answers }) => {
+				if (!state.skill_read || state.failed)
+					throw new Error("Read the exact skill record first");
+				return read((db) =>
+					draftFromTemplate(db, {
+						deal,
+						...(template_key !== undefined && { template_key }),
+						...(answers !== undefined && { answers }),
+					}),
+				);
+			},
+		);
+	}
+
 	if (skill) {
 		server.registerTool(
 			"read",
@@ -909,6 +948,7 @@ export function registerDocTools(
 				},
 				(args) => toolResult(propose(args, state, context)),
 			);
+			if (skill.kind === "deal") registerTemplateDraft(skill.id);
 		} else if (!readOnly && turnId && skillBindings) {
 			server.registerTool(
 				"stage_skill_result",

@@ -9,6 +9,8 @@ before(async () => {
 	await setup();
 	// Rewind the current database to the schema the historical publications describe.
 	await db.query(`
+		drop table next.email_template_part, next.email_template_variant, next.email_template_trigger,
+			next.email_template;
 		drop trigger settle_doc_standing_turn on next.doc_turn;
 		drop trigger bind_doc_turn_attachments on next.doc_turn;
 		drop function next.settle_doc_standing_turn(), next.bind_doc_turn_attachments();

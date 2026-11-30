@@ -1,0 +1,307 @@
+const variantValues = {
+	property_type: ["building", "condo", "land"],
+	financing: ["financed", "cash"],
+	space: ["existing", "new_construction"],
+	tone: ["warm", "cold"],
+} as const;
+type Axis = keyof typeof variantValues;
+const axes = Object.keys(variantValues) as Axis[];
+export type Variant = { [A in Axis]: (typeof variantValues)[A][number] | null };
+export type VariantFacts = {
+	[A in Axis]?: NonNullable<Variant[A]> | undefined;
+};
+
+export type TemplatePart =
+	| { kind: "text"; text: string }
+	| { kind: "fill"; label: string; fills_from: string | null }
+	| { kind: "choose"; options: string[] };
+export type FieldPart = TemplatePart & { field: "subject" | "body" };
+
+// Mirrors email_template_part.fills_from in schema/add-email-templates.sql.
+const fillSource =
+	/^(?:deal\.(?<deal>name|property_address|partner_name)|party\.(?<role>[a-z][a-z0-9_]*)\.(?<party>name|first_name|email)|date\.(?<date>[a-z][a-z0-9_]*))$/;
+
+export class TemplateFileError extends Error {}
+
+function isAxis(name: string): name is Axis {
+	return Object.hasOwn(variantValues, name);
+}
+
+function variantFrom(line: string): Variant {
+	const variant: Variant = {
+		property_type: null,
+		financing: null,
+		space: null,
+		tone: null,
+	};
+	for (const pair of line.split(",")) {
+		if (!pair.trim()) continue;
+		const [name = "", value = "", extra] = pair.split("=").map((s) => s.trim());
+		const allowed: readonly string[] = isAxis(name) ? variantValues[name] : [];
+		if (extra !== undefined || !isAxis(name) || !allowed.includes(value))
+			throw new TemplateFileError(`Unknown variant "${pair.trim()}"`);
+		Object.assign(variant, { [name]: value });
+	}
+	return variant;
+}
+
+// Red text is [[FILL: label]] or [[FILL: label = source]]; blue text is [[CHOOSE: a | b]].
+function parseAnnotated(text: string): TemplatePart[] {
+	const parts: TemplatePart[] = [];
+	let rest = 0;
+	for (const marker of text.matchAll(/\[\[(FILL|CHOOSE):([^[\]]*)\]\]/g)) {
+		if (marker.index > rest)
+			parts.push({ kind: "text", text: text.slice(rest, marker.index) });
+		rest = marker.index + marker[0].length;
+		const inside = marker[2]?.trim() ?? "";
+		if (marker[1] === "CHOOSE") {
+			const options = inside.split("|").map((option) => option.trim());
+			if (options.length < 2 || options.some((option) => !option))
+				throw new TemplateFileError(`Bad choice "${marker[0]}"`);
+			parts.push({ kind: "choose", options });
+			continue;
+		}
+		const named = /^(.*?)\s*=\s*(\S+)$/.exec(inside);
+		const label = named ? (named[1] ?? "") : inside;
+		const source = named?.[2] ?? null;
+		if (!label || (source !== null && !fillSource.test(source)))
+			throw new TemplateFileError(`Bad fill "${marker[0]}"`);
+		parts.push({ kind: "fill", label, fills_from: source });
+	}
+	if (rest < text.length) parts.push({ kind: "text", text: text.slice(rest) });
+	if (parts.some((part) => part.kind === "text" && /\[\[|\]\]/.test(part.text)))
+		throw new TemplateFileError("Unreadable [[ ]] marker");
+	return parts;
+}
+
+function decodeWords(value: string) {
+	return value.replace(
+		/=\?([^?]+)\?([BbQq])\?([^?]*)\?=\s*(?==\?)?/g,
+		(_, charset: string, encoding: string, data: string) => {
+			const bytes =
+				encoding.toUpperCase() === "B"
+					? Buffer.from(data, "base64")
+					: Buffer.from(
+							data
+								.replaceAll("_", " ")
+								.replace(/=([0-9A-Fa-f]{2})/g, (_m, hex: string) =>
+									String.fromCharCode(Number.parseInt(hex, 16)),
+								),
+							"latin1",
+						);
+			return new TextDecoder(charset).decode(bytes);
+		},
+	);
+}
+
+function emltplSubject(emltpl: string) {
+	const headers = emltpl.replaceAll("\r\n", "\n").split("\n\n", 1)[0] ?? "";
+	const line = headers
+		.replace(/\n[ \t]+/g, " ")
+		.split("\n")
+		.find((header) => /^subject:/i.test(header));
+	return line ? decodeWords(line.slice("subject:".length).trim()) : null;
+}
+
+// The annotated .txt starts with key:, optional variant: and subject: lines, then a --- line and the body.
+export function parseTemplateFiles(file: {
+	name: string;
+	emltpl: string;
+	annotated: string;
+}) {
+	const text = file.annotated.replaceAll("\r\n", "\n");
+	const split = text.indexOf("\n---\n");
+	if (split < 0) throw new TemplateFileError("Missing --- after the header");
+	const header = new Map<string, string>();
+	for (const line of text.slice(0, split).split("\n")) {
+		const [, name, value] = /^(key|variant|subject):\s*(.*)$/.exec(line) ?? [];
+		if (!name || value === undefined || header.has(name))
+			throw new TemplateFileError(`Bad header line "${line}"`);
+		header.set(name, value.trim());
+	}
+	const key = header.get("key") ?? "";
+	if (!/^[a-z][a-z0-9_]*$/.test(key))
+		throw new TemplateFileError("Missing template key");
+	const subject = header.get("subject") || emltplSubject(file.emltpl);
+	if (!subject) throw new TemplateFileError("Missing subject");
+	const body = text.slice(split + 5).trim();
+	if (!body) throw new TemplateFileError("Missing body");
+	return {
+		key,
+		variant: variantFrom(header.get("variant") ?? ""),
+		source_file: file.name,
+		parts: [
+			...parseAnnotated(subject).map((part) => ({
+				...part,
+				field: "subject" as const,
+			})),
+			...parseAnnotated(body).map((part) => ({
+				...part,
+				field: "body" as const,
+			})),
+		],
+	};
+}
+
+export type DealFacts = {
+	name: string;
+	property_address: string | null;
+	partner_name: string | null;
+	parties: {
+		role: string;
+		kind: "person" | "company";
+		name: string;
+		email: string | null;
+	}[];
+	confirmed_dates: { kind: string; due_on: string }[];
+};
+
+const longDate = new Intl.DateTimeFormat("en-US", {
+	month: "long",
+	day: "numeric",
+	year: "numeric",
+	timeZone: "UTC",
+});
+
+// A value comes from exactly one record; none or several leaves the slot for the partner.
+function resolve(source: string, facts: DealFacts): string | null {
+	const match = fillSource.exec(source)?.groups;
+	if (!match) return null;
+	if (match.deal === "name") return facts.name;
+	if (match.deal === "property_address") return facts.property_address;
+	if (match.deal === "partner_name") return facts.partner_name;
+	if (match.date) {
+		const dates = facts.confirmed_dates.filter((d) => d.kind === match.date);
+		const only = dates.length === 1 ? dates[0] : undefined;
+		return only ? longDate.format(new Date(`${only.due_on}T00:00:00Z`)) : null;
+	}
+	const people = facts.parties.filter((p) => p.role === match.role);
+	const person = people.length === 1 ? people[0] : undefined;
+	if (!person) return null;
+	if (match.party === "email") return person.email;
+	if (match.party === "first_name")
+		return person.kind === "person"
+			? (person.name.split(/\s+/)[0] ?? null)
+			: null;
+	return person.name;
+}
+
+type Unfilled =
+	| { kind: "fill"; field: "subject" | "body"; label: string }
+	| { kind: "choose"; field: "subject" | "body"; options: string[] };
+
+export function fillTemplate(parts: FieldPart[], facts: DealFacts) {
+	const text = { subject: "", body: "" };
+	const unfilled: Unfilled[] = [];
+	for (const part of parts) {
+		if (part.kind === "text") {
+			text[part.field] += part.text;
+			continue;
+		}
+		const value =
+			part.kind === "fill" && part.fills_from
+				? resolve(part.fills_from, facts)
+				: null;
+		if (value) {
+			text[part.field] += value;
+		} else if (part.kind === "fill") {
+			text[part.field] += `[[FILL: ${part.label}]]`;
+			unfilled.push({ kind: "fill", field: part.field, label: part.label });
+		} else {
+			text[part.field] += `[[CHOOSE: ${part.options.join(" | ")}]]`;
+			unfilled.push({
+				kind: "choose",
+				field: part.field,
+				options: part.options,
+			});
+		}
+	}
+	return { ...text, unfilled };
+}
+
+export type VariantPick<V extends Variant> =
+	| { kind: "picked"; variant: V }
+	| {
+			kind: "ask";
+			questions: { axis: Axis; options: string[] }[];
+	  }
+	| { kind: "none" }
+	| { kind: "ambiguous" };
+
+// A deal fact narrows the variants; a fact the deal cannot decide between wordings becomes a question.
+export function pickVariant<V extends Variant>(
+	variants: V[],
+	facts: VariantFacts,
+): VariantPick<V> {
+	let fits = variants.filter((variant) =>
+		axes.every((axis) => {
+			const value = variant[axis];
+			return (
+				value === null || facts[axis] === undefined || facts[axis] === value
+			);
+		}),
+	);
+	const questions = [];
+	for (const axis of axes.filter((axis) => facts[axis] === undefined)) {
+		const options = [
+			...new Set(fits.flatMap((variant) => variant[axis] ?? [])),
+		].toSorted();
+		if (options.length > 1) questions.push({ axis, options });
+		// An undecided fact keeps the wording written for any deal.
+		else if (fits.some((variant) => variant[axis] === null))
+			fits = fits.filter((variant) => variant[axis] === null);
+	}
+	if (questions.length) return { kind: "ask", questions };
+	const specificity = (variant: V) =>
+		axes.filter((axis) => variant[axis] !== null).length;
+	const [best, next] = fits.toSorted((a, b) => specificity(b) - specificity(a));
+	if (!best) return { kind: "none" };
+	if (next && specificity(next) === specificity(best))
+		return { kind: "ambiguous" };
+	return { kind: "picked", variant: best };
+}
+
+export const variantAxes = variantValues;
+
+type StoredPart = {
+	field: string;
+	kind: string;
+	text: string | null;
+	label: string | null;
+	fills_from: string | null;
+	options: string[] | null;
+};
+
+// email_template_part_shape guarantees each kind's columns.
+export function partFromRow(row: StoredPart): FieldPart {
+	const field = row.field === "subject" ? "subject" : "body";
+	if (row.kind === "fill" && row.label !== null)
+		return {
+			field,
+			kind: "fill",
+			label: row.label,
+			fills_from: row.fills_from,
+		};
+	if (row.kind === "choose" && row.options !== null)
+		return { field, kind: "choose", options: row.options };
+	return { field, kind: "text", text: row.text ?? "" };
+}
+
+function axisValue<T extends string>(
+	allowed: readonly T[],
+	value: string | null,
+) {
+	return allowed.find((option) => option === value) ?? null;
+}
+
+export function variantFromRow<R extends Record<Axis, string | null>>(
+	row: R,
+): Omit<R, Axis> & Variant {
+	return {
+		...row,
+		property_type: axisValue(variantValues.property_type, row.property_type),
+		financing: axisValue(variantValues.financing, row.financing),
+		space: axisValue(variantValues.space, row.space),
+		tone: axisValue(variantValues.tone, row.tone),
+	};
+}

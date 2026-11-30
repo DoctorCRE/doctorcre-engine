@@ -374,6 +374,70 @@ flowchart LR
   center --- n1
 ```
 
+### Email template
+
+```mermaid
+---
+config:
+  layout: elk
+  flowchart:
+    htmlLabels: false
+---
+flowchart LR
+  center["Email template"]
+  n0["Email template trigger"]
+  center --- n0
+  n1["Email template variant"]
+  center --- n1
+```
+
+### Email template part
+
+```mermaid
+---
+config:
+  layout: elk
+  flowchart:
+    htmlLabels: false
+---
+flowchart LR
+  center["Email template part"]
+  n0["Email template variant"]
+  center --- n0
+```
+
+### Email template trigger
+
+```mermaid
+---
+config:
+  layout: elk
+  flowchart:
+    htmlLabels: false
+---
+flowchart LR
+  center["Email template trigger"]
+  n0["Email template"]
+  center --- n0
+```
+
+### Email template variant
+
+```mermaid
+---
+config:
+  layout: elk
+  flowchart:
+    htmlLabels: false
+---
+flowchart LR
+  center["Email template variant"]
+  n0["Email template"]
+  center --- n0
+  n1["Email template part"]
+  center --- n1
+```
+
 ## Foreign keys
 
 | From table and columns                                                                                               | To table and columns                                                                                           |
@@ -420,6 +484,9 @@ flowchart LR
 | [doc_turn](next.doc_turn.md) (`conversation_id`, `owner_user_id`)                                                    | [doc_conversation](next.doc_conversation.md) (`id`, `owner_user_id`)                                           |
 | [doc_turn](next.doc_turn.md) (`confirmation_key`)                                                                    | [save_receipt](next.save_receipt.md) (`idempotency_key`)                                                       |
 | [doc_turn_attachment](next.doc_turn_attachment.md) (`turn_id`, `owner_user_id`)                                      | [doc_turn](next.doc_turn.md) (`id`, `owner_user_id`)                                                           |
+| [email_template_part](next.email_template_part.md) (`variant_id`)                                                    | [email_template_variant](next.email_template_variant.md) (`id`)                                                |
+| [email_template_trigger](next.email_template_trigger.md) (`template_key`)                                            | [email_template](next.email_template.md) (`key`)                                                               |
+| [email_template_variant](next.email_template_variant.md) (`template_key`)                                            | [email_template](next.email_template.md) (`key`)                                                               |
 | [home_update](next.home_update.md) (`doc_child_job_id`, `user_id`, `doc_conversation_id`, `doc_turn_id`, `lead_id`)  | [doc_child_job](next.doc_child_job.md) (`id`, `owner_user_id`, `conversation_id`, `parent_turn_id`, `lead_id`) |
 | [home_update](next.home_update.md) (`doc_turn_id`, `user_id`, `doc_conversation_id`)                                 | [doc_turn](next.doc_turn.md) (`id`, `owner_user_id`, `conversation_id`)                                        |
 | [introduction](next.introduction.md) (`source_job_id`)                                                               | [doc_judgment_job](next.doc_judgment_job.md) (`id`)                                                            |
@@ -453,3 +520,7 @@ Numbers count foreign keys between the two areas.
 - [Doc turn](next.doc_turn.md)
 - [Doc turn attachment](next.doc_turn_attachment.md)
 - [Doc knowledge revision](next.doc_knowledge_revision.md)
+- [Email template](next.email_template.md)
+- [Email template part](next.email_template_part.md)
+- [Email template trigger](next.email_template_trigger.md)
+- [Email template variant](next.email_template_variant.md)
