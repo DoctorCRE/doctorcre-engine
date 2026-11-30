@@ -1786,6 +1786,34 @@ test("uppercase step and item UUIDs use the current version and replay the same 
 	);
 });
 
+test("a step item edit replays when the item UUID changes case", async () => {
+	const step = await newStep();
+	const item = {
+		id: "00000000-0000-4000-8000-0000000000cd",
+		bullet: "Check the suite",
+		completed_at: null,
+		completed_by_user_id: null,
+	};
+	await db.query(`begin; select set_config('engine.job', 'old_system', true);
+		update next_step set step_items = '${JSON.stringify([item])}' where id = '${step}';
+		commit;`);
+
+	const args = {
+		idempotency_key: randomUUID(),
+		seen_change_id: await seen(step),
+	};
+	const edit = { id: item.id, bullet: "Check access to the suite" };
+	const [saved, receipt] = await act(step, "changes", {
+		...args,
+		step_items: [{ ...edit, id: edit.id.toUpperCase() }],
+	});
+	assert.equal(saved, 200, JSON.stringify(receipt));
+	assert.deepEqual(
+		await act(step, "changes", { ...args, step_items: [edit] }),
+		[200, { ...receipt, replayed: true }],
+	);
+});
+
 test("exact step items keep their progress through edits, races and repeat completion", async () => {
 	const caller = { user: "alex" };
 	const stepId = await newStep({

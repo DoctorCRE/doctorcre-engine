@@ -442,13 +442,12 @@ function editStepItems(items: StepItem[], edits: Fitted<typeof STEP_ITEM>[]) {
 				completed_at: null,
 				completed_by_user_id: null,
 			};
-		const key = id.toLowerCase();
-		const item = current.get(key);
+		const item = current.get(id);
 		if (!item)
 			throw new SaveRefusal(
 				new Refusal(400, "invalid_field_value", { fields: ["step_items"] }),
 			);
-		current.delete(key);
+		current.delete(id);
 		return { ...item, bullet };
 	});
 }
@@ -1055,15 +1054,26 @@ export const nextSteps = new Hono<NextSaveEnv>()
 		"/next-steps/:step/changes",
 		stepSave(
 			"next-step-changes",
-			(body) =>
-				fit(
+			(body) => {
+				const request = fit(
 					body,
 					STEP_CHANGES,
 					body.require_open === true || body.undo_move === true
 						? ["idempotency_key", "seen_change_id", "strict_version"]
 						: ["idempotency_key", "seen_change_id"],
 					STEP_CHANGED,
-				),
+				);
+				if (request instanceof Refusal || request.step_items === undefined)
+					return request;
+				return {
+					...request,
+					step_items: request.step_items.map((item) =>
+						item.id === undefined
+							? item
+							: { ...item, id: item.id.toLowerCase() },
+					),
+				};
+			},
 			changeStep,
 		),
 	)
