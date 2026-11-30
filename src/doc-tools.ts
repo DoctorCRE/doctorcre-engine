@@ -121,6 +121,7 @@ export type DocClaimState = {
 	failed?: true;
 	knowledge_pages?: Record<string, GuidancePage>;
 	reply_email?: string;
+	saw_mail_priority_review?: true;
 	filing?: true;
 	exact_mail?: Record<string, { deal_id: string | null }>;
 	comparison?: ComparisonPicks;
@@ -536,14 +537,14 @@ export function registerDocTools(
 			inputSchema: z.strictObject({}),
 		},
 		() =>
-			read(async (db) =>
-				(await readDocMailPriorities(db, partnerId)).map(
-					({ record, ...facts }) => ({
-						...remember(record),
-						...facts,
-					}),
-				),
-			),
+			read(async (db) => {
+				const priorities = await readDocMailPriorities(db, partnerId);
+				if (priorities.length) state.saw_mail_priority_review = true;
+				return priorities.map(({ record, ...facts }) => ({
+					...remember(record),
+					...facts,
+				}));
+			}),
 	);
 	server.registerTool(
 		"read_document_text",

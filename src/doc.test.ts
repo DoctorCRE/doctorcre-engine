@@ -6380,6 +6380,111 @@ test("Doc share preview withholds whole private turns and strips actions from th
 	});
 });
 
+for (const review of ["suggestion", "reply draft"] as const) {
+	test(`Doc shares the email but withholds the owner's private ${review} priority`, async () => {
+		const mail = await replyEmail();
+		const suggestion =
+			review === "suggestion"
+				? "Ask for the example revised floor plan"
+				: "Review reply draft";
+		await db.query(
+			`with stamp as (select set_config('engine.job', 'old_system', true))
+			insert into email_mailbox select $1::uuid, $2::uuid from stamp`,
+			[mail, other],
+		);
+		if (review === "reply draft") {
+			await storeJobDraft(mail);
+		} else {
+			const { ref } = await sharedDeal();
+			await db.query(
+				`with stamp as (select set_config('engine.job', 'old_system', true))
+				insert into proposal (kind, activity_id, activity_kind, evidence, proposed_by_job, deal_id, what, owner_party_id, due_on)
+				select 'next_step', $1, 'email', 'Example evidence', 'old_system', $2, $3, $4, '2026-01-01' from stamp`,
+				[mail, ref.id, suggestion, owner],
+			);
+		}
+
+		const send = client();
+		const recipient = client("dell");
+		const credential = await issue(owner);
+		const first = await send("/turns", 202, {
+			question: "What does the example email say?",
+			idempotency_key: randomUUID(),
+		});
+		const chat = first.conversation_id;
+		const ordinary = await claim(credential);
+		assert.equal(ordinary.turn.id, first.turn.id);
+		const exactMail = await opinionMailRead(
+			credential,
+			ordinary.claim_id,
+			mail,
+		);
+		assert.ok(exactMail);
+		const finish = async (claim_id: string, text: string, source: string) =>
+			assert.equal(
+				(
+					await complete(credential, {
+						claim_id,
+						kind: "answered",
+						answer: { kind: "answer", text, sources: [source] },
+					})
+				).status,
+				204,
+			);
+		await finish(ordinary.claim_id, mailQuote, exactMail.source);
+
+		const privateQuestion = "What is pending in my review for that message?";
+		const { turn } = await send("/turns", 202, {
+			conversation_id: chat,
+			question: privateQuestion,
+			idempotency_key: randomUUID(),
+		});
+		const priority = await claim(credential);
+		assert.equal(priority.turn.id, turn.id);
+		const result = await opinionTool(
+			credential,
+			priority.claim_id,
+			"mail_priorities",
+			{},
+		);
+		assert.ok(!result.isError, JSON.stringify(result));
+		const facts = JSON.parse(result.content[0]?.text ?? "null") as {
+			ref: { id: string };
+			suggestion: string;
+		}[];
+		assert.equal(
+			facts.find(({ ref }) => ref.id === mail)?.suggestion,
+			suggestion,
+		);
+		const citedMail = await opinionMailRead(
+			credential,
+			priority.claim_id,
+			mail,
+		);
+		assert.ok(citedMail);
+		await finish(priority.claim_id, suggestion, citedMail.source);
+
+		const preview = await send(sharePreview(chat), 200, {
+			recipient_user_id: other,
+		});
+		const { share_id } = await send(shareCreate(chat), 201, {
+			recipient_user_id: other,
+			review_token: preview.review_token,
+		});
+		const shared = await recipient(sharePath(share_id), 200);
+		for (const view of [preview, shared]) {
+			assert.deepEqual(
+				view.turns.map(({ id }) => id),
+				[first.turn.id],
+			);
+			assert.equal(view.withheld_turn_count, 1);
+			assert.equal(view.turns[0]?.answer.text, mailQuote);
+			assert.ok(!JSON.stringify(view).includes(suggestion));
+			assert.ok(!JSON.stringify(view).includes(privateQuestion));
+		}
+	});
+}
+
 test("Doc active share drops newly inaccessible turns and rejects stale continuation", async () => {
 	const { recipient, mail, first, second, third, mailText, create } =
 		await shareFixture("Example Live Share Deal");
