@@ -49,7 +49,7 @@ flowchart LR
   a-home-calendar["Home and calendar"]
   a-people ---|2| a-home-calendar
   a-doc["Doc"]
-  a-people ---|1| a-doc
+  a-people ---|2| a-doc
   a-social-accounts["Social accounts"]
   a-people ---|1| a-social-accounts
   a-website["Client websites"]

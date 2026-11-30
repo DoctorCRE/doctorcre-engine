@@ -20,6 +20,13 @@ import {
 	revokeDocGrant,
 } from "./doc-approval.ts";
 import {
+	addChildJobs,
+	changeChildJob,
+	listChildJobs,
+	readChildJob,
+} from "./doc-child-jobs.ts";
+import { childAnswer, childBatch, childRetry } from "./doc-child-protocol.ts";
+import {
 	confirmDocSave,
 	draftContext,
 	draftReference,
@@ -1352,6 +1359,7 @@ export function docRoutes() {
 						select ${turnFields} ${turnsOnBranch} order by t.position`.execute(
 						tx,
 					);
+					const child_jobs = await listChildJobs(tx, id);
 					const approvals = await pendingDocApprovals(tx, id);
 					const emailDrafts = await readDocEmailCards(
 						tx,
@@ -1359,6 +1367,7 @@ export function docRoutes() {
 					);
 					return {
 						conversation,
+						child_jobs,
 						forked_from,
 						turns: turns.map((turn) => {
 							const approval = approvals.get(turn.id);
@@ -1370,6 +1379,63 @@ export function docRoutes() {
 							};
 						}),
 					};
+				}),
+			);
+		})
+		.post("/conversations/:id/turns/:turn/child-jobs", async (c) => {
+			const { id, turn } = c.req.param();
+			if (!isUuid(id) || !isUuid(turn)) return reject(404, "not_found");
+			const request = await shareRequest(c, childBatch);
+			return c.json(
+				await transact(
+					c,
+					(tx) =>
+						addChildJobs(tx, id.toLowerCase(), turn.toLowerCase(), request),
+					{ expire: false },
+				),
+				202,
+			);
+		})
+		.get("/child-jobs/:id", async (c) => {
+			const id = c.req.param("id");
+			if (!isUuid(id)) return reject(404, "not_found");
+			return c.json(
+				await transact(c, (tx) => readChildJob(tx, id), { expire: false }),
+			);
+		})
+		.post("/child-jobs/:id/answer", async (c) => {
+			const id = c.req.param("id");
+			if (!isUuid(id)) return reject(404, "not_found");
+			const request = await shareRequest(c, childAnswer);
+			return c.json(
+				await transact(
+					c,
+					(tx) => changeChildJob(tx, id, { kind: "answer", ...request }),
+					{ expire: false },
+				),
+				202,
+			);
+		})
+		.post("/child-jobs/:id/retry", async (c) => {
+			const id = c.req.param("id");
+			if (!isUuid(id)) return reject(404, "not_found");
+			const request = await shareRequest(c, childRetry);
+			return c.json(
+				await transact(
+					c,
+					(tx) => changeChildJob(tx, id, { kind: "retry", ...request }),
+					{ expire: false },
+				),
+				202,
+			);
+		})
+		.post("/child-jobs/:id/cancel", async (c) => {
+			const id = c.req.param("id");
+			if (!isUuid(id)) return reject(404, "not_found");
+			await shareRequest(c, z.strictObject({}));
+			return c.json(
+				await transact(c, (tx) => changeChildJob(tx, id, { kind: "cancel" }), {
+					expire: false,
 				}),
 			);
 		})

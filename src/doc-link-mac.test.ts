@@ -717,7 +717,7 @@ test("Doc link leaves a mail job unrun if policy appears after the poll", async 
 	);
 	assert.equal(
 		requests[0]?.headers.get("Doc-Link-Work"),
-		"judgment, email_split, introduction",
+		"judgment, email_split, introduction, lead_children",
 	);
 	assert.equal(requests[1]?.headers.get("Doc-Link-Work"), null);
 	assert.equal(errors.mock.calls.length, 1);

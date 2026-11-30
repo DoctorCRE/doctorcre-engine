@@ -11,6 +11,7 @@ import {
 } from "./activity/introduction-judgment.ts";
 import type { JsonObject } from "./database.d.ts";
 import { recentDocTurns } from "./doc.ts";
+import { claimChildJob, docChildStorage } from "./doc-child-jobs.ts";
 import {
 	applyDocEmailRevision,
 	docEmailContext,
@@ -247,17 +248,19 @@ async function settleExpiredDocTurns(tx: Transaction<DB>, owner: Owner) {
 	);
 }
 
+type WorkRouting = {
+	choice: DocChoices;
+	catalog: DocCatalog;
+	run_with: DocChoice | null;
+	mail: DocChoice | null;
+};
+
 export async function claimDocWork(
 	tx: Transaction<DB>,
 	owner: string,
 	runner: MacRunner | "backup" | "backup_mail",
 	readiness?: DocWorkReadiness,
-	routing?: {
-		choice: DocChoices;
-		catalog: DocCatalog;
-		run_with: DocChoice | null;
-		mail: DocChoice | null;
-	},
+	routing?: WorkRouting,
 ) {
 	await lockDocQueue(tx, owner);
 	await settleExpiredDocTurns(tx, owner);
@@ -430,6 +433,39 @@ export async function claimDocWork(
 			...(routing?.mail && { run_with: routing.mail }),
 		};
 	}
+}
+
+export async function claimMacDocWork(
+	tx: Transaction<DB>,
+	owner: string,
+	asked: ReadonlySet<string>,
+	readiness: DocWorkReadiness,
+	reader?: string,
+	routing?: WorkRouting,
+) {
+	const ordinary = await claimDocWork(
+		tx,
+		owner,
+		macRunner(asked),
+		readiness,
+		routing,
+	);
+	if (
+		ordinary ||
+		!reader ||
+		!asked.has("lead_children") ||
+		readiness.chat !== "ready"
+	)
+		return ordinary;
+	const {
+		rows: [storage],
+	} = await docChildStorage.execute(tx);
+	if (!storage?.installed) return null;
+	const model = routing?.run_with && {
+		choice: routing.choice,
+		run_with: routing.run_with,
+	};
+	return claimChildJob(tx, owner, reader, model || undefined);
 }
 
 const judgmentOutcome = z.discriminatedUnion("kind", [

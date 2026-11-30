@@ -2713,6 +2713,14 @@ const CHANGEABLE: Record<string, string[]> = {
 	role: ["label"],
 	do_not_contact: ["until_date"],
 	doc_chat_share: ["revoked_at"],
+	doc_child_job: [
+		"claim_id",
+		"claim_until",
+		"clarification",
+		"queue_slot",
+		"result_text",
+		"state",
+	],
 	doc_email_draft: ["approval_id", "body", "recipients", "subject", "version"],
 	doc_conversation: ["owner_user_id"],
 	doc_judgment_job: [
@@ -5977,6 +5985,7 @@ const MERGE_KEYS = [
 	"deal_party_pkey",
 	"deal_town_history_agent_pkey",
 	"do_not_contact_pkey",
+	"doc_child_job_id_owner_user_id_conversation_id_parent_turn__key",
 	"lead_contact_draft_party_id_key",
 	"lead_document_document_id_lead_id_kind_version_key",
 	"lead_email_attention_pkey",

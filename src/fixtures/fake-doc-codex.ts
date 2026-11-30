@@ -491,6 +491,17 @@ if (import.meta.main && command === "--version") {
 		message(JSON.stringify({ ignored: "intermediate" }));
 		const endpoint = mcp?.match(/url="([^"]+)"/)?.[1];
 		const claim = mcp?.match(/"Doc-Claim-Id"="([^"]+)"/)?.[1];
+		if (input.job) {
+			assert.equal(input.lead.name, "Example Lead");
+			message(
+				JSON.stringify({
+					kind: "ready",
+					text: "The exact lead is ready for review.",
+				}),
+			);
+			emit({ type: "turn.completed" });
+			process.exit(0);
+		}
 		const answer =
 			traced && endpoint && claim
 				? await answerWorkflow(traced, endpoint, claim)

@@ -2,6 +2,7 @@ import { type RawBuilder, sql, type Transaction } from "kysely";
 import { isCalendarDate } from "../calendar-date.ts";
 import { readFiledSendOutcomes } from "../home-email-thread.ts";
 import type { DB as NextDB } from "../next-database.d.ts";
+import { ACTING_USER } from "../next-save.ts";
 import {
 	nameOldRecords,
 	readOldRecordNames,
@@ -192,16 +193,20 @@ const legacyDetail = (leadId: string) => ({
 	stages: sql`select * from v_lead_workspace_stage_history where lead_id = ${leadId}::uuid`,
 });
 
-const nextDetail = (leadId: string) => ({
+const nextDetail = (leadId: string, exact: boolean) => ({
 	sourceEmail: sql`select activity_id from lead_email_attention where party_id = l.id`,
 	lead: sql`select r.party_id as id,
 		(select concat(number, ' x' || extension) from party_phone
 			where party_id = r.party_id and is_primary) as phone,
 		(select address from party_email where party_id = r.party_id and is_primary) as email,
 		null::text as notes
-	from party_role r where r.role = 'lead' and r.party_id = coalesce(
+	from party_role r where r.role = 'lead' and r.party_id = ${
+		exact
+			? sql`${leadId}::uuid`
+			: sql`coalesce(
 		(select party_id from outside_id where source = 'old_system_lead' and value = ${leadId}),
-		${leadId}::uuid)`,
+		${leadId}::uuid)`
+	}`,
 	correspondence: sql`select a.id, a.kind, a.happened_at as occurred_at, a.reached as connected,
 		coalesce(es.text, a.summary, e.subject) as summary, e.body as detail, a.changed_by_job as source
 	from opened_lead l join activity_about link on link.party_id = l.id
@@ -325,11 +330,12 @@ export async function readNextLeadDetail(
 	db: Transaction<NextDB>,
 	leadId: string,
 	cursors: HistoryCursors,
+	{ exact = false } = {},
 ) {
 	const [opened] = (
 		await detailFields(
 			db,
-			nextDetail(leadId.toLowerCase()),
+			nextDetail(leadId.toLowerCase(), exact),
 			cursors,
 			"occurred_at",
 		)
@@ -393,6 +399,25 @@ export async function readNextLeadDetail(
 		.orderBy("doc.created_at", "desc")
 		.orderBy("doc.id")
 		.execute();
+	const {
+		rows: [storage],
+	} = await sql<{ installed: boolean }>`
+		select to_regclass('next.doc_child_job') is not null as installed
+	`.execute(db);
+	const doc_results = storage?.installed
+		? await db
+				.selectFrom("doc_child_job")
+				.select(["id as job_id", "result_text as text", "result_href as href"])
+				.where("lead_id", "=", opened.id)
+				.where("owner_user_id", "=", ACTING_USER)
+				.where("state", "=", "ready")
+				.where(sql<boolean>`exists (
+			select from party_role r where r.party_id = ${opened.id} and ${searchableLead}
+		)`)
+				.orderBy("queue_position", "desc")
+				.orderBy("id")
+				.execute()
+		: [];
 	const detail = openLead(
 		{ ...lead, id: leadId },
 		{
@@ -407,6 +432,7 @@ export async function readNextLeadDetail(
 		detail: {
 			...detail,
 			documents,
+			doc_results,
 			note_entries,
 			record_links: recordLinks(names),
 			plans: (detail.notes ?? "")

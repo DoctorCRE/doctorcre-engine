@@ -215,6 +215,7 @@ viewpoints:
     distance: 0
     tables:
       - next.doc_chat_share
+      - next.doc_child_job
       - next.doc_conversation
       - next.doc_email_draft
       - next.doc_judgment_destination

@@ -9,6 +9,8 @@ before(async () => {
 	await setup();
 	// Rewind the current database to the schema the historical publications describe.
 	await db.query(`
+		drop table next.doc_child_job;
+		drop index next.doc_turn_child_parent;
 		drop table next.doc_email_draft cascade;
 		alter table next.document_extraction drop column lead_document_id, alter column deal_id set not null;
 		drop table next.lead_document;

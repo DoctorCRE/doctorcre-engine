@@ -285,7 +285,7 @@ const issue = async (user: string) =>
 const poll = async (
 	credential: string,
 	readiness: string | null = "ready",
-	work?: "judgment",
+	work?: "judgment" | "lead_children",
 	backend?: "claude" | "codex",
 	promptBoundary: boolean | "1" = true,
 ) =>
@@ -303,7 +303,7 @@ const poll = async (
 				...(backend && { "Doc-Link-Backend": backend }),
 			},
 		},
-		{ DATABASE_WRITER: { connectionString } },
+		{ DATABASE_WRITER: { connectionString }, DATABASE: { connectionString } },
 	);
 
 type Claim = {
@@ -2052,7 +2052,7 @@ test("the claim-state migration preserves old turns and enforces one queued or w
 		drop function vendor_outreach_session(uuid);
 		drop table doc_email_draft cascade;
 		drop table doc_knowledge_revision, doc_skill_session, doc_chat_share;
-		drop table doc_turn, doc_conversation`);
+		drop table doc_child_job, doc_turn, doc_conversation`);
 	await old.db.query(await readSchema("add-doc-conversations.sql"));
 	const partner = randomUUID();
 	const chat = randomUUID();
@@ -8172,4 +8172,336 @@ test("both record skills file the edited D-D3 email only on the exact named reco
 			200,
 		).then((result) => assert.equal(result.state, "done"));
 	}
+});
+
+const childJobView = z.object({
+	id: z.uuid(),
+	lead_id: z.uuid(),
+	parent_turn_id: z.uuid(),
+	conversation_id: z.uuid(),
+	queue_position: z.number(),
+	prompt: z.string(),
+	state: z.string(),
+	question: z.object({ id: z.uuid(), text: z.string() }).nullable(),
+	result: z.object({ text: z.string(), href: z.string() }).nullable(),
+	retry_of: z.uuid().nullable(),
+});
+const childJobClaim = z.object({
+	kind: z.literal("lead_child"),
+	claim_id: z.uuid(),
+	job: z.object({ id: z.uuid(), lead_id: z.uuid(), prompt: z.string() }),
+	lead: z.object({ source: z.object({ ref: z.object({ id: z.uuid() }) }) }),
+	preference_details: z.array(z.object({ key: z.string(), value: z.string() })),
+});
+
+async function childRequest(
+	path: string,
+	status: number,
+	body?: object,
+	user = "joe",
+) {
+	const response = await docClientRequest(user)(path, body);
+	const raw = await response.text();
+	assert.equal(response.status, status, raw);
+	return JSON.parse(raw) as unknown;
+}
+
+async function startChildJobs(count: number) {
+	const parent = await askDoc();
+	const leads = [];
+	for (let i = 0; i < count; i++) {
+		leads.push(
+			(await exampleLead(i < 2 ? "Example Twin" : `Example Lead ${i}`)).ref.id,
+		);
+	}
+	const path = `/conversations/${parent.conversation_id}/turns/${parent.turn.id}/child-jobs`;
+	const jobs = leads.map((lead_id, i) => ({
+		idempotency_key: randomUUID(),
+		lead_id,
+		prompt: `Review lead ${i + 1}`,
+	}));
+	return { parent, path, leads, jobs };
+}
+
+async function claimChild(credential: string) {
+	const response = await poll(credential, "ready", "lead_children");
+	assert.equal(response.status, 200);
+	return childJobClaim.parse(await response.json());
+}
+
+const childPath = (id: string) => `/child-jobs/${id}`;
+
+test("five Doc child jobs keep their queue, question and results bound to the exact leads", async () => {
+	const { parent, path, leads, jobs } = await startChildJobs(5);
+	const credential = await issue(owner);
+	const queued = z.array(childJobView);
+	const batch = { jobs };
+	const children = await childRequest(path, 202, batch);
+	const { child_jobs } = z.object({ child_jobs: queued }).parse(children);
+	assert.deepEqual(
+		child_jobs.map(({ state, lead_id, queue_position }) => [
+			state,
+			lead_id,
+			queue_position,
+		]),
+		leads.map((lead, index) => ["queued", lead, index + 1]),
+	);
+	assert.deepEqual(await childRequest(path, 202, batch), children);
+	const turnClaim = await poll(credential, "ready", "lead_children");
+	assert.equal(turnClaim.status, 200);
+	const ordinary = await turnClaim.json<Claim>();
+	assert.equal(ordinary.kind, "turn");
+	assert.equal(ordinary.turn.id, parent.turn.id);
+
+	const first = await claimChild(credential);
+	const second = await claimChild(credential);
+	assert.equal(first.job.lead_id, leads[0]);
+	assert.equal(second.job.lead_id, leads[1]);
+	assert.equal(first.lead.source.ref.id, leads[0]);
+	assert.equal(second.lead.source.ref.id, leads[1]);
+	assert.ok(
+		first.preference_details.some(
+			({ key }) => key === "deal_comparison_format",
+		),
+	);
+	assert.equal((await poll(credential, "ready", "lead_children")).status, 204);
+	assert.equal(
+		childJobView.parse(await childRequest(childPath(first.job.id), 200)).state,
+		"working",
+	);
+	const question = {
+		claim_id: first.claim_id,
+		kind: "lead_child",
+		outcome: { kind: "needs_answer", text: "What is the timing?" },
+	};
+	assert.equal((await complete(credential, question)).status, 204);
+	const ready = (claim_id: string, i: number) => ({
+		claim_id,
+		kind: "lead_child",
+		outcome: { kind: "ready", text: `Exact result ${i}` },
+	});
+	for (let i = 0; i < 2; i++)
+		assert.equal(
+			(await complete(credential, ready(second.claim_id, 2))).status,
+			204,
+		);
+
+	const chat = z
+		.object({ child_jobs: queued })
+		.parse(await childRequest(`/conversations/${parent.conversation_id}`, 200));
+	assert.deepEqual(
+		chat.child_jobs.map(({ state }) => state),
+		["needs_answer", "ready", "queued", "queued", "queued"],
+	);
+	const pending = chat.child_jobs[0]?.question;
+	assert.ok(pending);
+	assert.equal(pending.text, "What is the timing?");
+	const answer = { question_id: pending.id, answer: "Next week" };
+	assert.equal(
+		childJobView.parse(
+			await childRequest(`${childPath(first.job.id)}/answer`, 202, answer),
+		).state,
+		"queued",
+	);
+	const resumed = await claimChild(credential);
+	assert.equal(resumed.job.id, first.job.id);
+	assert.notEqual(resumed.claim_id, first.claim_id);
+	assert.equal(
+		(await complete(credential, ready(resumed.claim_id, 1))).status,
+		204,
+	);
+	for (let i = 3; i <= 5; i++) {
+		const child = await claimChild(credential);
+		assert.equal(child.job.lead_id, leads[i - 1]);
+		assert.equal(
+			(await complete(credential, ready(child.claim_id, i))).status,
+			204,
+		);
+	}
+	for (const [i, id] of leads.entries()) {
+		const child = child_jobs[i];
+		assert.ok(child);
+		const href = `/api/engine/doc${childPath(child.id)}`;
+		const result = { text: `Exact result ${i + 1}`, href };
+		assert.deepEqual(
+			childJobView.parse(await childRequest(childPath(child.id), 200)).result,
+			result,
+		);
+		const lead = await nextTransaction(connectionString, "read", async (tx) => {
+			await sql`select set_config('engine.user_id', ${owner}, true)`.execute(
+				tx,
+			);
+			return readNextLeadDetail(tx, id, {
+				correspondence: null,
+				stageHistory: null,
+			});
+		});
+		assert.deepEqual(
+			z
+				.object({
+					detail: z.object({
+						doc_results: z.array(
+							z.object({
+								job_id: z.uuid(),
+								text: z.string(),
+								href: z.string(),
+							}),
+						),
+					}),
+				})
+				.parse(lead).detail.doc_results,
+			[{ job_id: child.id, ...result }],
+		);
+	}
+});
+
+test("Doc child capacity is bounded across a partner's chats and private to its owner", async () => {
+	const { parent, path, jobs } = await startChildJobs(5);
+	const {
+		child_jobs: [first],
+	} = z
+		.object({ child_jobs: z.array(childJobView) })
+		.parse(await childRequest(path, 202, { jobs }));
+	assert.ok(first);
+	const credential = await issue(owner);
+	const ordinary = await claim(credential);
+	assert.equal(ordinary.turn.id, parent.turn.id);
+	const child = await claimChild(credential);
+	const next = await askDoc();
+	await childRequest(
+		`/conversations/${next.conversation_id}/turns/${next.turn.id}/child-jobs`,
+		409,
+		{ jobs: [{ ...jobs[0], idempotency_key: randomUUID() }] },
+	);
+	const stranger = await issue(other);
+	assert.equal((await poll(stranger, "ready", "lead_children")).status, 204);
+	assert.equal(
+		(
+			await complete(stranger, {
+				claim_id: child.claim_id,
+				kind: "lead_child",
+				outcome: { kind: "ready", text: "Foreign result" },
+			})
+		).status,
+		404,
+	);
+	await childRequest(path, 404, { jobs }, "dell");
+	await childRequest(childPath(first.id), 404, undefined, "dell");
+	await childRequest(
+		`${childPath(first.id)}/answer`,
+		404,
+		{ question_id: randomUUID(), answer: "Foreign answer" },
+		"dell",
+	);
+	await childRequest(
+		`${childPath(first.id)}/retry`,
+		404,
+		{ idempotency_key: randomUUID() },
+		"dell",
+	);
+	await childRequest(`${childPath(first.id)}/cancel`, 404, {}, "dell");
+	assert.equal(
+		(
+			await complete(credential, {
+				claim_id: ordinary.claim_id,
+				kind: "failed",
+			})
+		).status,
+		204,
+	);
+	assert.equal((await claim(credential)).turn.id, next.turn.id);
+});
+
+test("retry and cancellation affect one Doc child attempt while its sibling and ordinary turn work", async () => {
+	const { parent, path, jobs } = await startChildJobs(4);
+	await childRequest(path, 202, { jobs });
+	const credential = await issue(owner);
+	const ordinary = await claim(credential);
+	const first = await claimChild(credential);
+	const sibling = await claimChild(credential);
+	assert.equal(
+		(
+			await complete(credential, {
+				claim_id: first.claim_id,
+				kind: "lead_child",
+				outcome: { kind: "failed" },
+			})
+		).status,
+		204,
+	);
+	const retry = { idempotency_key: randomUUID() };
+	const retried = childJobView.parse(
+		await childRequest(`${childPath(first.job.id)}/retry`, 202, retry),
+	);
+	assert.deepEqual(
+		await childRequest(`${childPath(first.job.id)}/retry`, 202, retry),
+		retried,
+	);
+	assert.notEqual(retried.id, first.job.id);
+	assert.equal(retried.retry_of, first.job.id);
+	assert.equal(retried.lead_id, first.job.lead_id);
+	assert.equal(retried.parent_turn_id, parent.turn.id);
+	assert.equal(retried.conversation_id, parent.conversation_id);
+	assert.equal(
+		childJobView.parse(await childRequest(childPath(sibling.job.id), 200))
+			.state,
+		"working",
+	);
+	assert.equal((await chatTurn(parent.conversation_id))?.state, "working");
+	const cancelled = childJobView.parse(
+		await childRequest(`${childPath(sibling.job.id)}/cancel`, 200, {}),
+	);
+	assert.equal(cancelled.state, "cancelled");
+	assert.equal(cancelled.result, null);
+	assert.equal(
+		(
+			await complete(credential, {
+				claim_id: sibling.claim_id,
+				kind: "lead_child",
+				outcome: { kind: "ready", text: "Late result" },
+			})
+		).status,
+		404,
+	);
+	assert.equal(
+		childJobView.parse(await childRequest(childPath(sibling.job.id), 200))
+			.result,
+		null,
+	);
+	assert.equal(
+		(
+			await complete(credential, {
+				claim_id: ordinary.claim_id,
+				kind: "started",
+			})
+		).status,
+		204,
+	);
+	assert.equal(
+		(
+			await complete(credential, {
+				claim_id: ordinary.claim_id,
+				kind: "answered",
+				answer: refusal,
+			})
+		).status,
+		204,
+	);
+	for (let i = 0; i < 3; i++) {
+		const claim = await claimChild(credential);
+		assert.equal(
+			(
+				await complete(credential, {
+					claim_id: claim.claim_id,
+					kind: "lead_child",
+					outcome: { kind: "ready", text: "Finished" },
+				})
+			).status,
+			204,
+		);
+	}
+	assert.equal(
+		childJobView.parse(await childRequest(childPath(retried.id), 200)).state,
+		"ready",
+	);
 });

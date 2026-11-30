@@ -2035,3 +2035,58 @@ test("Codex does not run a correction when its MCP preflight exhausts the origin
 	assert.equal(preflights, 2);
 	assert.equal(answers, 1, "the correction must not run past the deadline");
 });
+
+test("the Mac runs an exact lead child without MCP and reports the result for its claim", async () => {
+	const done = Promise.withResolvers<void>();
+	const completions: unknown[] = [];
+	let polls = 0;
+	await runDocLink(
+		{
+			engine: testEngine,
+			credential: testCredential,
+			backend: "codex",
+			binary: codex,
+		},
+		{
+			now: () => 60_000,
+			managedCodexPolicy: [],
+			wait: () => done.promise,
+			async fetch(url, init) {
+				const request = new Request(url, init);
+				const path = new URL(request.url).pathname;
+				if (path.endsWith("/mcp")) return status(503);
+				if (path.endsWith("/claim")) {
+					if (polls++ > 0) return status(401);
+					assert.match(
+						request.headers.get("Doc-Link-Work") ?? "",
+						/lead_children/,
+					);
+					return Response.json({
+						kind: "lead_child",
+						claim_id: firstClaim,
+						claim_until: new Date(120_000).toISOString(),
+						job: {
+							id: randomUUID(),
+							lead_id: randomUUID(),
+							prompt: "Review the exact lead",
+						},
+						lead: { name: "Example Lead" },
+						clarification: null,
+						preference_details: [],
+					});
+				}
+				assert.equal(path, `${linkPath}/result`);
+				completions.push(await request.json());
+				done.resolve();
+				return status(204);
+			},
+		},
+	);
+	assert.deepEqual(completions, [
+		{
+			claim_id: firstClaim,
+			kind: "lead_child",
+			outcome: { kind: "ready", text: "The exact lead is ready for review." },
+		},
+	]);
+});

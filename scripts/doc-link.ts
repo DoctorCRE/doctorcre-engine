@@ -5,6 +5,11 @@ import { isAbsolute, join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { z } from "zod";
 import {
+	childClaim,
+	childJobPrompt,
+	childOutcome,
+} from "../src/doc-child-protocol.ts";
+import {
 	judgmentClaimSchema,
 	judgmentTask,
 } from "../src/doc-judgment-prompt.ts";
@@ -91,6 +96,7 @@ const claimSchema = z.discriminatedUnion("kind", [
 			.max(12),
 	}),
 	judgmentClaimSchema,
+	childClaim,
 ]);
 
 type ReadinessCheck = {
@@ -478,6 +484,60 @@ function linkBackend(
 	};
 }
 
+async function runLeadChild(
+	config: Config,
+	runtime: LinkRuntime,
+	driver: ReturnType<typeof linkBackend>,
+	claim: z.infer<typeof childClaim>,
+) {
+	const { fetch, now, wait } = runtime;
+	const expires = Date.parse(claim.claim_until);
+	const timeout = () => Math.min(45_000, expires - 15_000 - now());
+	let outcome: z.infer<typeof childOutcome> = { kind: "failed" };
+	if (
+		driver.checks.chat.status === "ready" &&
+		(await driver.canIsolate()) &&
+		(await driver.verifyPlan("chat")) &&
+		(await driver.canIsolate()) &&
+		timeout() > 0
+	) {
+		const result = await driver.run(timeout(), {
+			allowTools: false,
+			prompt: childJobPrompt,
+			input: JSON.stringify({
+				job: claim.job,
+				lead: claim.lead,
+				clarification: claim.clarification,
+				preferences: claim.preference_details,
+			}),
+			...(claim.run_with && {
+				model: claim.run_with.model,
+				effort: claim.run_with.effort,
+			}),
+		});
+		driver.rememberBlocker("chat", result);
+		if (result.kind === "answered")
+			outcome = childOutcome.safeParse(result.answer).data ?? outcome;
+	}
+	while (now() < expires) {
+		const saved = await postDocLink(
+			config,
+			"result",
+			{
+				headers: { "Content-Type": "application/json" },
+				body: JSON.stringify({
+					claim_id: claim.claim_id,
+					kind: "lead_child",
+					outcome,
+				}),
+			},
+			fetch,
+		);
+		if (saved && saved.status < 500) return;
+		await wait();
+	}
+}
+
 export async function runDocLink(
 	config: Config,
 	runtime: LinkRuntime = {
@@ -500,6 +560,7 @@ export async function runDocLink(
 	);
 	const mailDriver = drivers.find(({ name }) => name === selected.backend);
 	if (!mailDriver) throw new Error("Choose a registered Doc link backend.");
+	const runningChildren = new Set<Promise<void>>();
 	for (; ; await wait()) {
 		await Promise.all(
 			drivers.map((driver) => driver.refresh(driver === mailDriver)),
@@ -514,8 +575,16 @@ export async function runDocLink(
 			}),
 		});
 		if (mail.readiness) headers.set("Doc-Link-Readiness", mail.readiness);
-		if (mail.mail_readiness === "ready")
-			headers.set("Doc-Link-Work", "judgment, email_split, introduction");
+		const work =
+			mail.mail_readiness === "ready"
+				? ["judgment", "email_split", "introduction"]
+				: [];
+		if (
+			runningChildren.size < 2 &&
+			drivers.some((driver) => driver.checks.chat.status === "ready")
+		)
+			work.push("lead_children");
+		if (work.length) headers.set("Doc-Link-Work", work.join(", "));
 		const poll = await postDocLink(
 			config,
 			"claim",
@@ -527,13 +596,27 @@ export async function runDocLink(
 			},
 			fetch,
 		);
-		if (poll?.status === 401) return;
+		if (poll?.status === 401) break;
 		if (poll?.status !== 200) continue;
 
 		const claim = claimSchema.safeParse(
 			await poll.json().catch(() => undefined),
 		).data;
 		if (!claim) continue;
+		if (claim.kind === "lead_child") {
+			const driver = claim.run_with
+				? drivers.find(({ name }) => name === claim.run_with?.provider)
+				: mailDriver;
+			if (driver && runningChildren.size < 2) {
+				const running = runLeadChild(config, runtime, driver, claim)
+					.catch(() => {
+						console.error("Doc lead job could not run.");
+					})
+					.finally(() => runningChildren.delete(running));
+				runningChildren.add(running);
+			}
+			continue;
+		}
 		const chat = claim.kind === "turn";
 		const kind = chat ? "chat" : "mail";
 		const runWith = claim.run_with;
@@ -595,7 +678,10 @@ export async function runDocLink(
 					"result",
 					{
 						headers: { "Content-Type": "application/json" },
-						body: JSON.stringify({ claim_id: claim.claim_id, kind: "started" }),
+						body: JSON.stringify({
+							claim_id: claim.claim_id,
+							kind: "started",
+						}),
 					},
 					fetch,
 				);
@@ -654,7 +740,10 @@ export async function runDocLink(
 					},
 					fetch,
 				);
-				if (result?.status === 401) return;
+				if (result?.status === 401) {
+					await Promise.all(runningChildren);
+					return;
+				}
 				if (result?.status === 404 && !cancelled && progress?.signal.aborted)
 					continue;
 				if (result?.status === 422 && !cancelled && kind === "answered") {
@@ -693,6 +782,7 @@ export async function runDocLink(
 			await progress?.stop();
 		}
 	}
+	await Promise.all(runningChildren);
 }
 
 export async function readDocLinkConfigFile(path: string) {

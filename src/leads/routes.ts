@@ -88,6 +88,20 @@ leads.get("/leads/counts", async (c) => {
 	return answerNextRead(c, "lead-counts", readLeadCounts);
 });
 
+leads.get("/leads/:lead", async (c) => {
+	const lead = c.req.param("lead");
+	if (!isUuid(lead)) return refuse(c, new Refusal(404, "not_found"));
+	const cursors = historyCursors(new URL(c.req.url).searchParams);
+	if (!cursors) return refuse(c, new Refusal(400, "unhandled_verb_failure"));
+	return answerNextRead(c, "lead-board", async (db) => {
+		const board = await readNextLeadDetail(db, lead, cursors, { exact: true });
+		if ("error" in board) return new Refusal(422, "unhandled_verb_failure");
+		return "detail" in board && board.detail
+			? board
+			: new Refusal(404, "not_found");
+	});
+});
+
 leads.get("/quiet-follow-ups", async (c) => {
 	const params = new URL(c.req.url).searchParams;
 	const refused = checkFields(params, QUIET_FIELDS, {

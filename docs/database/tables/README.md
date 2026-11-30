@@ -83,6 +83,7 @@
 | [next.design_template](next.design_template.md)                                             | 7       |         | BASE TABLE |
 | [next.do_not_contact](next.do_not_contact.md)                                               | 8       |         | BASE TABLE |
 | [next.doc_chat_share](next.doc_chat_share.md)                                               | 9       |         | BASE TABLE |
+| [next.doc_child_job](next.doc_child_job.md)                                                 | 17      |         | BASE TABLE |
 | [next.doc_conversation](next.doc_conversation.md)                                           | 6       |         | BASE TABLE |
 | [next.doc_email_draft](next.doc_email_draft.md)                                             | 10      |         | BASE TABLE |
 | [next.doc_judgment_destination](next.doc_judgment_destination.md)                           | 6       |         | BASE TABLE |

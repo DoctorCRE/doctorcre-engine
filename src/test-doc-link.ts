@@ -184,7 +184,12 @@ export const poll = (
 	readiness,
 	mailReadiness,
 	work:
-		mailReadiness === "ready" ? "judgment, email_split, introduction" : null,
+		[
+			...(mailReadiness === "ready"
+				? ["judgment", "email_split", "introduction"]
+				: []),
+			...(readiness === "ready" ? ["lead_children"] : []),
+		].join(", ") || null,
 	body: null,
 });
 export const result = (body: unknown) => ({

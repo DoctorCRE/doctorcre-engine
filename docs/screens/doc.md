@@ -119,6 +119,12 @@ Use `GET /shares` for incoming copy IDs and `GET /shares/{share_id}` for the cur
 
 - [ ] A direct request to remember or reset draft length or deal comparison format shows a pending card with the preference, the choice and its personal or team scope. **Save preference** commits the exact choice. **Reset preference** removes the saved choice so the key's default applies. Settings shows both controls and lets the partner save or reset them directly.
 
+## Run several lead jobs in one chat
+
+- [ ] Send work for exact lead selections from one chat. Show each child in submission order with its queue position and state. A partner can have five queued, working or needs-answer children across their chats. Ordinary questions keep their own availability.
+- [ ] Open a child beside the parent chat. **Answer** requeues that child with the response to its current question. A ready child opens its own saved result, which can also be opened from the exact lead.
+- [ ] **Retry** starts a new attempt for the failed child. **Cancel** stops the selected queued, working or needs-answer child and frees its slot. Other jobs and ordinary turns continue.
+
 ## Start Doc from a button
 
 One pattern serves every button that hands a job to Doc. Deals offer **Build client website**, **Draft requirement email**, and **Compare LOIs**. Leads offer **Reach out**. Vendors offer **Draft email**. Each opens the partner's own session for that record and skill. [Skill sessions](../new-database.md#doc-skill-sessions)
