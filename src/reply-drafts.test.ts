@@ -970,6 +970,33 @@ commit;`);
 		assert.doesNotMatch(JSON.stringify(rows), /review_body|review_activity_id/);
 	});
 
+	test("Send now and its replay withhold review evidence after a conversation correction", async () => {
+		const d = await managedDraft(335);
+		await managedRelease(d, { scheduled_for });
+		await db.query(`begin; set local engine.job = 'old_system';
+			update email set conversation_id = 'ReplacementThread335' where activity_id = '${id(335)}'; commit;`);
+		await managedMail(id(336), "ReplacementThread335", "dell@example.test");
+
+		const path = `reply-drafts/${d}/send-now`;
+		const action = { idempotency_key: randomUUID(), version: 2 };
+		const first = await save(managedOwner, path, action);
+		const replay = await save(managedOwner, path, action);
+		assert.deepEqual(
+			[first, replay].map(([status, refusal]) => [status, refusal.reason]),
+			[
+				[409, "review_evidence_unavailable"],
+				[409, "review_evidence_unavailable"],
+			],
+		);
+		for (const [, refusal] of [first, replay]) {
+			assert.equal(refusal.error, "draft_changed");
+			assert.equal(refusal.version, 2);
+			assert.equal(refusal.review_activity_id, undefined);
+			assert.equal(refusal.review_body, undefined);
+			assert.equal(refusal.review_happened_at, undefined);
+		}
+	});
+
 	test("a due reply fails before dispatch when claim finds an inaccessible attachment", async () => {
 		const d = await managedDraft(332);
 		await managedMail(id(333), "Attachment source");

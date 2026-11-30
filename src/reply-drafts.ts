@@ -805,7 +805,11 @@ async function readClosedReview(
 ) {
 	const evidence = await replyEvidence(db, draftId, "release");
 	const review_required = true;
-	if (!evidence.conversation_id || !evidence.source_visible)
+	if (
+		!evidence.conversation_id ||
+		!evidence.same_conversation ||
+		!evidence.source_visible
+	)
 		return {
 			review_required,
 			review_block: { reason: "review_evidence_unavailable" },
