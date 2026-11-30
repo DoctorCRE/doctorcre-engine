@@ -96,7 +96,7 @@ async function leadRevision(tx: Transaction<DB>, partyId: string) {
 	const {
 		rows: [version],
 	} = await sql<{ revision: string }>`
-		select base_version::text as revision from (${leadVersions}) versions where party_id = ${partyId}`.execute(
+		select base_version::text as revision from (${leadVersions()}) versions where party_id = ${partyId}`.execute(
 		tx,
 	);
 	return version?.revision ?? null;
