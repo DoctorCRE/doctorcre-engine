@@ -44,16 +44,27 @@ const visualTitle = z.string().min(1).max(80);
 const chartUnit = z.enum(["usd", "sqft", "percent", "days"]).nullable();
 const month = /^\d{4}-(?:0[1-9]|1[0-2])$/;
 const day = z.iso.date();
-const diagramText = /(?:[^"()[\]{}|;#<>`\p{Cc}]+|"[^"<>`\p{Cc}]+")/u.source;
-const diagramLabel = new RegExp(`^${diagramText}$`, "u");
-const nodeId =
-	/(?!(?:end|subgraph|flowchart|graph|default|linkStyle|class|interpolate|_self|_blank|_parent|_top)\b)[a-zA-Z0-9_]+(?:-[a-zA-Z0-9_]+)*/
+const plainDiagramCharacter = /[^"()[\]{}|;#<>`\p{Cc}]/u.source;
+const quotedDiagramText = /"[^"<>`\p{Cc}]+"/u.source;
+const diagramLabel = new RegExp(
+	`^(?:${plainDiagramCharacter}|${quotedDiagramText})+$`,
+	"u",
+);
+const diagramText = `(?:${plainDiagramCharacter}+|${quotedDiagramText})`;
+const flowKeyword =
+	/(?:class|classDef|click|default|end|flowchart|graph|href|interpolate|linkStyle|style|subgraph|swimlane-beta|_blank|_parent|_self|_top)\b/
 		.source;
+// Sequence and state lexers fold case, while flowchart keywords preserve it.
+const reservedId =
+	/(?:accDescr|accTitle|call|direction|(?i:activate|actor|alt|and|as|autonumber|box|break|create|critical|deactivate|destroy|details|else|link|links|loop|note|off|opt|option|over|par|par_over|participant|properties|rect|scale|sequenceDiagram|state|stateDiagram|stateDiagram-v2|title|width))(?![\w-])/
+		.source;
+const link = /(?:-->|---(?![ox])|-\.->|==>)/.source;
+const nodeId = `(?!${flowKeyword}|${reservedId})[a-zA-Z0-9_]+(?:-[a-zA-Z0-9_]+)*`;
 const square = `${/\[(?![/\\])/.source}${diagramText}\\]`;
 const nodeShapes = [
 	[/\((?!-)/.source, /\)/.source],
 	[/\{/.source, /\}/.source],
-	[/\(\(/.source, /\)\)/.source],
+	[/\(\((?!-)/.source, /\)\)/.source],
 	[/\(\(\(/.source, /\)\)\)/.source],
 	[/\(-/.source, /-\)/.source],
 	[/\{\{/.source, /\}\}/.source],
@@ -67,8 +78,9 @@ const nodeShapes = [
 ]
 	.map(([open, close]) => `${open}${diagramText}${close}`)
 	.join("|");
-const node = `${nodeId}(?:${square}|${nodeShapes})?`;
-const edge = `${/(?:-->|---(?![ox])|-\.->|==>)/.source}(?:[ \\t]*\\|${diagramText}\\|)?`;
+// A bare x or o touching the next link becomes part of that link.
+const node = `(?![xo]${link})${nodeId}(?:${square}|${nodeShapes})?`;
+const edge = `${link}(?:[ \\t]*\\|${diagramText}\\|)?`;
 const flowStatement = new RegExp(
 	`^${node}(?:[ \\t]*${edge}[ \\t]*${node})*$`,
 	"u",
@@ -85,6 +97,7 @@ function validFlowchart(lines: string[]) {
 		const statement = line.endsWith(";") ? line.slice(0, -1).trimEnd() : line;
 		if (groups.length && /^direction[ \t]+(?:TD|TB|BT|LR|RL)$/.test(statement))
 			continue;
+		if (/direction\s+(?:TD|TB|BT|LR|RL)/.test(statement)) return false;
 		if (subgraph.test(statement)) groups.push(statements);
 		else if (statement === "end") {
 			const openedAt = groups.pop();

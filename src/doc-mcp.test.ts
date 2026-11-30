@@ -570,6 +570,18 @@ test("Doc validates visual evidence and identifies the failing block without con
 			"visuals.1.points.1.label",
 		],
 		...[
+			"flowchart TD\nA --> call",
+			"flowchart TD\nA --> end",
+			"flowchart TD\nA --> click",
+			"flowchart TD\nA --> subgraph",
+			"flowchart TD\nA --> swimlane-beta",
+			"flowchart TD\nA --> PARTICIPANT",
+			"flowchart TD\nA --> state",
+			"flowchart TD\nsubgraph call\nA-->B\nend",
+			"flowchart TD\nx-->B",
+			"flowchart TD\nA((-Review)) --> B",
+			'flowchart TD\nA["Review" lease] --> B',
+			"flowchart TD\nsubgraph Review [direction LR]\nA-->B\nend",
 			"flowchart TD\nA[Review",
 			'flowchart TD\nA["Review] --> B',
 			"flowchart TD\nA[/Review]",
@@ -603,7 +615,7 @@ test("Doc validates visual evidence and identifies the failing block without con
 	}
 
 	const diagrams = [
-		'flowchart TD\nA["Review lease (draft)"] -->|Ready| B{Choose} --> C(Tour)',
+		'flowchart TD\nx --> A["Review lease (draft)"] -->|Ready| CALL{Choose} --> END(Tour)',
 		"flowchart LR\nsubgraph Review [Lease review]\nA-->B\nend\nReview-->C",
 		"timeline\ntitle Lease\nsection 2026\n2026 : Qualify lead : Review lease\n  : Plan tour",
 	].map((mermaid) => ({ ...diagram, mermaid }));

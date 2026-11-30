@@ -482,6 +482,10 @@ async function exerciseDocLink(
 							"visuals.1.points.0.value",
 						],
 						...[
+							"flowchart TD\nA --> call",
+							"flowchart TD\nA --> end",
+							"flowchart TD\nA --> click",
+							"flowchart TD\nA --> subgraph",
 							"flowchart TD\nA[Review",
 							"flowchart TD\nA-->B\n%%{init: {}}%%",
 							'flowchart LR\nA-->B\nclick A "https://example.test"',
