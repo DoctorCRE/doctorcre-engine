@@ -53,7 +53,13 @@ import {
 	docLinkPresence,
 	docLinkState,
 } from "./doc-link.ts";
-import { hideMailAnswerReviewLinks } from "./doc-mail.ts";
+import {
+	type EmailQuoteContext,
+	emailQuoteContext,
+	hideMailAnswerReviewLinks,
+	projectEmailQuoteContext,
+	validateEmailQuoteContext,
+} from "./doc-mail.ts";
 import {
 	type DocChoice,
 	type DocProvider,
@@ -192,6 +198,7 @@ const askContext = z.union([
 	draftReference.extend({ id: contextId }),
 	comparisonContext,
 	tourAskContext,
+	emailQuoteContext,
 	recordContext,
 	turnSkillContext,
 ]);
@@ -551,7 +558,7 @@ async function requestSecondOpinion(c: Context<DocEnv>, id: string) {
 		if (prior) {
 			const { conversation_id, request_hash, ...turn } = prior;
 			if (request_hash !== requestHash) return reject(409, "key_reuse");
-			return { conversation_id, turn };
+			return { conversation_id, turn: await projectTurnContext(tx, turn) };
 		}
 		const {
 			rows: [source],
@@ -597,7 +604,7 @@ async function requestSecondOpinion(c: Context<DocEnv>, id: string) {
 				${requestHash}, ${source.question}, ${context}, 'queued')
 			returning ${turnFields}`.execute(tx);
 		if (!turn) throw new Error("Doc reservation returned no turn");
-		return { conversation_id, turn };
+		return { conversation_id, turn: await projectTurnContext(tx, turn) };
 	});
 	return c.json(result, result.turn.state === "answered" ? 200 : 202);
 }
@@ -606,6 +613,25 @@ function opinionContext(context: Turn["context"]) {
 	if (!isArguments(context)) return null;
 	const { tour_evidence: _tourEvidence, ...current } = context;
 	return current;
+}
+
+async function requireEmailQuote(tx: DocTransaction, quote: EmailQuoteContext) {
+	const result = await validateEmailQuoteContext(tx, ACTING_USER, quote);
+	if (result === "not_found") reject(404, "not_found");
+	if (result === "span_mismatch")
+		reject(422, "invalid_field_value", ["context.quote"]);
+}
+
+async function projectTurnContext<T extends Pick<Turn, "context">>(
+	tx: DocTransaction,
+	turn: T,
+): Promise<T> {
+	const quote = emailQuoteContext.safeParse(turn.context).data;
+	if (!quote) return turn;
+	return {
+		...turn,
+		context: await projectEmailQuoteContext(tx, ACTING_USER, quote),
+	};
 }
 
 type BranchTurn = Pick<Turn, "id" | "position" | "state" | "context">;
@@ -746,17 +772,22 @@ async function reserve(
 			and t.id = ${prior.id}`.execute(tx);
 		if (!turn) return reject(404, "not_found");
 		if (turn.state !== "failed" || skillLaunch || files)
-			return { conversation_id, turn };
+			return { conversation_id, turn: await projectTurnContext(tx, turn) };
 		if (latest?.id !== turn.id) reject(409, "turn_superseded");
 		const bound = draftContext.safeParse(turn.context).data;
 		if (bound) await requirePendingDocDraft(tx, bound);
 		const revision = docEmailContext.safeParse(turn.context).data;
 		if (revision) await requireDocEmailRevision(tx, revision, conversation_id);
+		const emailQuote = emailQuoteContext.safeParse(turn.context).data;
+		if (emailQuote) await requireEmailQuote(tx, emailQuote);
 		const queued = await sql<Turn>`update doc_turn as t set state = 'queued'
 			where id = ${turn.id} and owner_user_id = ${ACTING_USER}
 			returning ${turnFields}`.execute(tx);
 		if (!queued.rows[0]) throw new Error("Doc retry returned no turn");
-		return { conversation_id, turn: queued.rows[0] };
+		return {
+			conversation_id,
+			turn: await projectTurnContext(tx, queued.rows[0]),
+		};
 	}
 
 	const active = latest?.state === "working" || latest?.state === "queued";
@@ -844,6 +875,8 @@ async function reserve(
 		};
 		context = bound;
 	}
+	const emailQuote = emailQuoteContext.safeParse(context).data;
+	if (emailQuote) await requireEmailQuote(tx, emailQuote);
 	const tourAsk = tourAskContext.safeParse(context).data;
 	const stop = tourAsk
 		? (
@@ -862,7 +895,7 @@ async function reserve(
 			}
 		: context;
 	const answer =
-		active || revision || files || standing
+		active || revision || files || standing || emailQuote
 			? null
 			: await proposeDocPreference(tx, args.question);
 	const state = active ? "waiting" : answer ? "answered" : "queued";
@@ -886,7 +919,7 @@ async function reserve(
 		if (!bucket) return reject(503, "database_unavailable");
 		await storeQuestionFiles(tx, turn.id, files, bucket);
 	}
-	return { conversation_id, turn };
+	return { conversation_id, turn: await projectTurnContext(tx, turn) };
 }
 
 type SkillStatus = {
@@ -1358,7 +1391,7 @@ async function changeTurn(
 				rows: [saved],
 			} = await sql<Turn>`select ${turnFields}
 			from doc_turn t where ${target}`.execute(tx);
-			return saved ?? reject(404, "not_found");
+			return saved ? projectTurnContext(tx, saved) : reject(404, "not_found");
 		},
 		{ expire: false },
 	);
@@ -1571,11 +1604,14 @@ export function docRoutes() {
 						tx,
 						turns.map((turn) => turn.id),
 					);
+					const projectedTurns = await Promise.all(
+						turns.map((turn) => projectTurnContext(tx, turn)),
+					);
 					return {
 						conversation,
 						child_jobs,
 						forked_from,
-						turns: turns.map((turn) => {
+						turns: projectedTurns.map((turn) => {
 							const approval = approvals.get(turn.id);
 							const email_draft = emailDrafts.get(turn.id);
 							return {

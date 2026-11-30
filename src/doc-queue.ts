@@ -26,6 +26,7 @@ import {
 	docLinkState,
 	recordDocPoll,
 } from "./doc-link.ts";
+import { emailQuoteContext, projectEmailQuoteContext } from "./doc-mail.ts";
 import {
 	type DocCatalog,
 	type DocChoice,
@@ -137,6 +138,7 @@ async function claimDocTurn(
 		: await recentDocTurns(tx, conversation_id, turn.position);
 	const preference_details = await readDocClaimPreferences(tx);
 	const revision = docEmailContext.safeParse(turn.context).data;
+	const emailQuote = emailQuoteContext.safeParse(turn.context).data;
 	const input = revision
 		? {
 				...turn,
@@ -148,17 +150,33 @@ async function claimDocTurn(
 					),
 				},
 			}
-		: turn;
+		: emailQuote
+			? {
+					...turn,
+					context: await projectEmailQuoteContext(
+						tx,
+						owner_user_id,
+						emailQuote,
+						{ includeHref: false },
+					),
+				}
+			: turn;
+	const opinionQuote = emailQuoteContext.safeParse(opinionContext).data;
+	const claimedOpinionContext = opinionQuote
+		? await projectEmailQuoteContext(tx, owner_user_id, opinionQuote, {
+				includeHref: false,
+			})
+		: opinionContext;
 	return {
 		kind: "turn" as const,
 		claim_id,
 		claim_until,
 		conversation_id,
-		turn: opinionContext
+		turn: claimedOpinionContext
 			? {
 					...turn,
 					context: {
-						...opinionContext,
+						...claimedOpinionContext,
 						instruction:
 							"Give an independent informational answer using current reads. Do not propose or make a save.",
 					},
@@ -224,6 +242,7 @@ async function promoteWaiting(
 		.select([
 			"id",
 			"question",
+			"context",
 			"has_question_files",
 			standingRun.as("standing_run"),
 		])
@@ -231,9 +250,17 @@ async function promoteWaiting(
 		.where("conversation_id", "in", conversations)
 		.where("state", "=", "waiting")
 		.execute();
-	for (const { id, question, has_question_files, standing_run } of waiting) {
+	for (const {
+		id,
+		question,
+		context,
+		has_question_files,
+		standing_run,
+	} of waiting) {
 		const answer =
-			has_question_files || standing_run
+			has_question_files ||
+			standing_run ||
+			emailQuoteContext.safeParse(context).success
 				? null
 				: await proposeDocPreference(tx, question);
 		await tx

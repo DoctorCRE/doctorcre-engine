@@ -3444,3 +3444,441 @@ for (const outcome of [
 		});
 	});
 }
+
+async function seedDealEmail(options: {
+	dealId?: string;
+	partner?: string;
+	subject: string;
+	body: string;
+	senderName: string;
+	happenedAt: string;
+	authored?: string | null;
+	history?: string | null;
+}) {
+	const id = randomUUID();
+	await db.query(
+		`with stamp as (select set_config('engine.job', 'old_system', true)),
+		a as (insert into activity (id, kind, happened_at) select $1::uuid, 'email', $2::timestamptz from stamp returning id),
+		mail as (insert into email (activity_id, message_id, sender, sender_name, subject, body, authored, history)
+			select id, id || '@example.test', 'broker@example.test', $3, $4, $5, $6, $7
+			from a returning activity_id),
+		mailbox as (insert into email_mailbox select activity_id, $8::uuid from mail where $8::uuid is not null)
+		insert into activity_about (activity_id, deal_id) select activity_id, $9::uuid from mail where $9::uuid is not null`,
+		[
+			id,
+			options.happenedAt,
+			options.senderName,
+			options.subject,
+			options.body,
+			options.authored ?? null,
+			options.history ?? null,
+			options.partner ?? owner,
+			options.dealId ?? null,
+		],
+	);
+	return id;
+}
+
+test("saves and recovers an email quote bound to the second of two same-subject emails without copying it into the question", async () => {
+	const deal = await sharedDeal("Example Quote Deal");
+	const subject = "LOI Terms Update";
+	await seedDealEmail({
+		dealId: deal.ref.id,
+		subject,
+		body: "First email body: Base rent is $38/SF.",
+		senderName: "First Broker",
+		happenedAt: "2026-01-05T14:00:00Z",
+	});
+	const secondEmail = await seedDealEmail({
+		dealId: deal.ref.id,
+		subject,
+		body: "Second email body: Landlord offers $45/SF TI allowance.\r\nParking is free.",
+		senderName: "Second Broker",
+		happenedAt: "2026-01-05T16:00:00Z",
+	});
+	const quote = "Landlord offers $45/SF TI allowance.\nParking is free.";
+	const comment = "Should we counter on the TI allowance?";
+	const send = client();
+	const ask = {
+		idempotency_key: randomUUID(),
+		question: comment,
+		context: {
+			kind: "email" as const,
+			id: secondEmail,
+			quote,
+			deal_id: deal.ref.id,
+		},
+	};
+
+	const created = await send("/turns", 202, ask);
+	const expectedContext = {
+		kind: "email",
+		id: secondEmail,
+		quote,
+		deal_id: deal.ref.id,
+		source: {
+			ref: { kind: "email", id: secondEmail },
+			label: subject,
+			href: `/deals?deal=${deal.ref.id}&email=${secondEmail}`,
+			sender: "Second Broker",
+			happened_at: "2026-01-05T16:00:00.000Z",
+		},
+	};
+	assert.equal(created.turn.question, comment);
+	assert.ok(!created.turn.question.includes("Landlord offers"));
+	assert.deepEqual(created.turn.context, expectedContext);
+
+	assert.deepEqual(await send("/turns", 202, ask), created);
+	const reloaded = await send(`/conversations/${created.conversation_id}`, 200);
+	assert.deepEqual(reloaded.turns, [created.turn]);
+	assert.equal(reloaded.turns[0]?.question, comment);
+
+	assert.equal(
+		(await send("/turns", 409, { ...ask, question: "Different comment" }))
+			.error,
+		"key_reuse",
+	);
+
+	const credential = await issue(owner);
+	const claimed = await claim(credential);
+	assert.equal(claimed.turn.question, comment);
+	assert.deepEqual(claimed.turn.context, {
+		...expectedContext,
+		source: { ...expectedContext.source, href: "" },
+	});
+	assert.equal(
+		(
+			await complete(credential, {
+				kind: "answered",
+				claim_id: claimed.claim_id,
+				answer: refusal,
+			})
+		).status,
+		204,
+	);
+	const share = await send(sharePreview(created.conversation_id), 200, {
+		recipient_user_id: other,
+	});
+	assert.equal(share.turns.length, 0);
+	assert.equal(share.withheld_turn_count, 1);
+
+	const reviewEmail = await replyEmail();
+	const draftId = await storeJobDraft(reviewEmail);
+	const reviewQuote = await send("/turns", 202, {
+		idempotency_key: randomUUID(),
+		question: "Should I reply today?",
+		context: {
+			kind: "email",
+			id: reviewEmail,
+			quote: "When can you meet?",
+		},
+	});
+	assert.partialDeepStrictEqual(reviewQuote.turn.context, {
+		kind: "email",
+		id: reviewEmail,
+		quote: "When can you meet?",
+		source: {
+			ref: { kind: "email", id: reviewEmail },
+			label: "Plan",
+			href: `/inbox/card/${encodeURIComponent(`reply_draft:${draftId}`)}`,
+		},
+	});
+});
+
+test("refuses mismatched spans, denied or vanished sources, and multi-span or invalid email quotes", async () => {
+	const deal = await sharedDeal("Example Quote Refusal Deal");
+	const otherDeal = await sharedDeal("Example Unlinked Deal");
+	const subject = "LOI Terms Update";
+	const firstEmail = await seedDealEmail({
+		dealId: deal.ref.id,
+		subject,
+		body: "First email body: Base rent is $38/SF.",
+		senderName: "First Broker",
+		happenedAt: "2026-01-05T14:00:00Z",
+	});
+	const secondEmail = await seedDealEmail({
+		dealId: deal.ref.id,
+		subject,
+		body: "Second email body: Landlord offers $45/SF TI allowance. Parking is free.",
+		senderName: "Second Broker",
+		happenedAt: "2026-01-05T16:00:00Z",
+	});
+	const foreignEmail = await seedDealEmail({
+		dealId: deal.ref.id,
+		partner: other,
+		subject,
+		body: "Foreign mailbox terms: $50/SF.",
+		senderName: "Other Broker",
+		happenedAt: "2026-01-05T17:00:00Z",
+	});
+	const send = client();
+	const askWith = (context: unknown) => ({
+		idempotency_key: randomUUID(),
+		question: "Check this excerpt.",
+		context,
+	});
+
+	for (const quote of [
+		"Base rent is $38/SF.",
+		"Second email body: ... Parking is free.",
+		"Landlord offers\u00a0$45/SF TI allowance.",
+		"Fabricated sentence.",
+	]) {
+		const refused = await send(
+			"/turns",
+			422,
+			askWith({
+				kind: "email",
+				id: secondEmail,
+				quote,
+				deal_id: deal.ref.id,
+			}),
+		);
+		assert.equal(refused.error, "invalid_field_value");
+	}
+	assert.equal(
+		(
+			await send(
+				"/turns",
+				422,
+				askWith({
+					kind: "email",
+					id: firstEmail,
+					quote: "Landlord offers $45/SF TI allowance.",
+					deal_id: deal.ref.id,
+				}),
+			)
+		).error,
+		"invalid_field_value",
+	);
+
+	for (const denied of [
+		{
+			kind: "email",
+			id: foreignEmail,
+			quote: "Foreign mailbox terms: $50/SF.",
+		},
+		{ kind: "email", id: randomUUID(), quote: "Missing email text." },
+		{
+			kind: "email",
+			id: secondEmail,
+			quote: "Landlord offers $45/SF TI allowance.",
+			deal_id: otherDeal.ref.id,
+		},
+	]) {
+		assert.equal(
+			(await send("/turns", 404, askWith(denied))).error,
+			"not_found",
+		);
+	}
+
+	for (const invalid of [
+		{
+			kind: "email",
+			id: secondEmail,
+			quotes: ["Second email body:", "Parking is free."],
+		},
+		{
+			kind: "email",
+			id: secondEmail,
+			quote: ["Second email body:", "Parking is free."],
+		},
+		{ kind: "email", id: secondEmail, quote: "   " },
+		{ kind: "email", id: secondEmail, quote: "a".repeat(4001) },
+		{
+			kind: "email",
+			id: secondEmail,
+			quote: "Parking is free.",
+			extra: "rejected",
+		},
+	]) {
+		assert.equal(
+			(await send("/turns", 400, askWith(invalid))).error,
+			"invalid_field_value",
+		);
+	}
+});
+
+test("withholds quoted text and source link on replay, reload, claim, and second opinion after mailbox access is removed", async () => {
+	const deal = await sharedDeal("Example Revoked Quote Deal");
+	const secretSpan = "Confidential rent terms $52/SF";
+	const subject = "Confidential Offer";
+	const emailId = await seedDealEmail({
+		dealId: deal.ref.id,
+		subject,
+		body: `Header line. ${secretSpan}. Closing line.`,
+		senderName: "Private Broker",
+		happenedAt: "2026-01-05T18:00:00Z",
+	});
+	const send = client();
+	const ask = {
+		idempotency_key: randomUUID(),
+		question: "What should I check here?",
+		context: {
+			kind: "email" as const,
+			id: emailId,
+			quote: secretSpan,
+			deal_id: deal.ref.id,
+		},
+	};
+	const created = await send("/turns", 202, ask);
+	assert.partialDeepStrictEqual(created.turn.context, {
+		kind: "email",
+		id: emailId,
+		quote: secretSpan,
+	});
+
+	const secondEmailId = await seedDealEmail({
+		dealId: deal.ref.id,
+		subject: "Second Confidential Offer",
+		body: `Details: ${secretSpan} for opinion.`,
+		senderName: "Private Broker Two",
+		happenedAt: "2026-01-05T19:00:00Z",
+	});
+	const opinionAsk = await send("/turns", 202, {
+		idempotency_key: randomUUID(),
+		question: "Review this clause too.",
+		context: {
+			kind: "email" as const,
+			id: secondEmailId,
+			quote: `${secretSpan} for opinion.`,
+			deal_id: deal.ref.id,
+		},
+	});
+	const credential = await issue(owner);
+	const firstClaimed = await claimOpinion(credential);
+	assert.equal(firstClaimed.turn.id, created.turn.id);
+	assert.equal(
+		(
+			await complete(credential, {
+				kind: "failed",
+				claim_id: firstClaimed.claim_id,
+				provider: firstOpinion.provider,
+			})
+		).status,
+		204,
+	);
+	const secondClaimed = await claimOpinion(credential);
+	assert.equal(secondClaimed.turn.id, opinionAsk.turn.id);
+	assert.equal(
+		(
+			await complete(credential, {
+				kind: "answered",
+				claim_id: secondClaimed.claim_id,
+				provider: firstOpinion.provider,
+				answer: refusal,
+			})
+		).status,
+		204,
+	);
+	const opinionKey = randomUUID();
+	const queuedOpinion = await send(
+		`/turns/${opinionAsk.turn.id}/second-opinion`,
+		202,
+		{ idempotency_key: opinionKey, model: secondOpinion },
+	);
+
+	// Queue a third turn that stays queued while mailbox membership is removed.
+	const thirdAsk = {
+		idempotency_key: randomUUID(),
+		question: "Will this still show after revocation?",
+		context: {
+			kind: "email" as const,
+			id: emailId,
+			quote: secretSpan,
+			deal_id: deal.ref.id,
+		},
+	};
+	const thirdCreated = await send("/turns", 202, thirdAsk);
+
+	await db.query(
+		`with stamp as (select set_config('engine.job', 'old_system', true))
+		delete from email_mailbox using stamp where user_id = $1 and activity_id = any($2::uuid[])`,
+		[owner, [emailId, secondEmailId]],
+	);
+
+	const assertNoLeak = (payload: unknown) => {
+		const raw = JSON.stringify(payload);
+		for (const forbidden of [
+			secretSpan,
+			emailId,
+			secondEmailId,
+			deal.ref.id,
+			"/deals?deal=",
+			subject,
+			"Private Broker",
+		]) {
+			assert.ok(!raw.includes(forbidden), `Leaked ${forbidden} in ${raw}`);
+		}
+	};
+
+	const replayed = await send("/turns", 202, thirdAsk);
+	assert.deepEqual(replayed.turn.context, { kind: "email", unavailable: true });
+	assertNoLeak(replayed);
+
+	const reloaded = await send(
+		`/conversations/${thirdCreated.conversation_id}`,
+		200,
+	);
+	assert.deepEqual(reloaded.turns[0]?.context, {
+		kind: "email",
+		unavailable: true,
+	});
+	assertNoLeak(reloaded);
+
+	const reloadedOpinion = await send(
+		`/conversations/${opinionAsk.conversation_id}`,
+		200,
+	);
+	assert.deepEqual(reloadedOpinion.turns[0]?.context, {
+		kind: "email",
+		unavailable: true,
+	});
+	assert.deepEqual(reloadedOpinion.turns[1]?.context, {
+		kind: "email",
+		unavailable: true,
+	});
+	assertNoLeak(reloadedOpinion);
+
+	const replayedOpinion = await send(
+		`/turns/${opinionAsk.turn.id}/second-opinion`,
+		202,
+		{ idempotency_key: opinionKey, model: secondOpinion },
+	);
+	assert.deepEqual(replayedOpinion.turn.context, {
+		kind: "email",
+		unavailable: true,
+	});
+	assertNoLeak(replayedOpinion);
+
+	// Retrying the failed turn after access loss is refused.
+	assert.equal((await send("/turns", 404, ask)).error, "not_found");
+
+	// Claiming the queued second opinion and the queued turn both withhold quote and source link.
+	const claimedOpinion = await claimOpinion(credential);
+	assert.equal(claimedOpinion.turn.id, queuedOpinion.turn.id);
+	assert.partialDeepStrictEqual(claimedOpinion.turn.context, {
+		kind: "email",
+		unavailable: true,
+	});
+	assertNoLeak(claimedOpinion);
+	assert.equal(
+		(
+			await complete(credential, {
+				kind: "answered",
+				claim_id: claimedOpinion.claim_id,
+				provider: secondOpinion.provider,
+				answer: refusal,
+			})
+		).status,
+		204,
+	);
+
+	const claimedQueued = await claimOpinion(credential);
+	assert.equal(claimedQueued.turn.id, thirdCreated.turn.id);
+	assert.deepEqual(claimedQueued.turn.context, {
+		kind: "email",
+		unavailable: true,
+	});
+	assertNoLeak(claimedQueued);
+});
