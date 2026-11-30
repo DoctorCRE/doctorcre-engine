@@ -33,6 +33,8 @@ import {
 	homeStepEligible,
 	homeStepTarget,
 	lateLabel,
+	type StepItem,
+	stepItemFields,
 	stepItemId,
 	stepOpenUrl,
 	stepTargetFields,
@@ -58,6 +60,7 @@ interface Step extends HomeStep, HomeStepTarget {
 	waiting_reason: string | null;
 	step_version: string;
 	repeat_cadence: string | null;
+	step_items: StepItem[];
 	undo_completion: boolean;
 	mark_version: string | null;
 	call_follow_up: boolean;
@@ -85,7 +88,7 @@ function stepRows(
 		)
 		select s.id, s.what, s.item_title, s.source_ref, s.status, s.deal_id, s.party_id, s.property_id,
 			${stepTargetFields(db, today)},
-			s.due_on, s.repeat_cadence, s.created_at, setter.name as set_by,
+			s.due_on, s.repeat_cadence, items.step_items, s.created_at, setter.name as set_by,
 			coalesce(s.done_at, s.changed_at) as activity_at, s.done_at as completed_at,
 			case when s.hold_until > ${today}
 				then s.hold_until::timestamp at time zone 'America/Chicago' end as hold_until,
@@ -105,6 +108,7 @@ function stepRows(
 			accepted.activity_id as source_id, accepted.activity_kind as source_kind,
 			accepted.evidence as source_evidence, source.happened_at as source_at
 		from next_step s
+		join next_partner.next_step_items items on items.id = s.id
 		left join deal d on d.id = s.deal_id
 		left join party p on p.id = s.party_id
 		left join property on property.id = s.property_id
@@ -165,7 +169,8 @@ type Copies = [Step, ...Step[]];
 
 // Copies share a card only in one Home state, so a snooze, hold or review on one never hides or finishes another.
 function copyKeys(step: Step, reviewed: boolean) {
-	if (step.status !== "open" || reviewed) return [step.id];
+	if (step.status !== "open" || reviewed || step.step_items.length)
+		return [step.id];
 	const state = [
 		step.item_title,
 		step.source_ref,
@@ -263,6 +268,7 @@ function stepCard(copies: Copies, names: OldRecordNames, tile: HomeTile) {
 		hold_until,
 		due_on: step.due_on,
 		...(step.repeat_cadence && { repeat_cadence: step.repeat_cadence }),
+		...stepItemFields(step.step_items),
 		snoozed_until,
 		disposition,
 		section,

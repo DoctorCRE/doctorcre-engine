@@ -1,6 +1,9 @@
 import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
 import { test } from "node:test";
 import { stepCopy } from "./home-steps.ts";
+import { isArguments } from "./save-door.ts";
+import { doorTest } from "./test-door.ts";
 
 const longInstruction =
 	"Confirm the accessibility requirements for the proposed suite with the landlord and ask for the revised drawing in writing.";
@@ -207,3 +210,82 @@ for (const [scenario, what, title, instruction = null] of [
 		});
 	});
 }
+
+test("Home reminders reload saved progress for the exact legacy step and bullet", async () => {
+	const { db, setup, cleanup, request, save } = doorTest();
+	await setup();
+	try {
+		const owner = randomUUID();
+		const deal = randomUUID();
+		const step = randomUUID();
+		const copy = randomUUID();
+		const bullets = [
+			"Read the plan",
+			"Read the plan",
+			{ date: "2025-02-03", kind: "promised", text: "Confirm the date" },
+		];
+		await db.query(`begin; select set_config('engine.job', 'old_system', true);
+			insert into party (id, kind, name) values ('${owner}', 'person', 'Example Partner');
+			insert into app_user (id, slug) values ('${owner}', 'example');
+			insert into deal (id, name, owner_user_id) values ('${deal}', 'Example Step Deal', '${owner}');
+			insert into next_step (id, what, deal_id, owner_party_id, item_title, source_ref, item_bullets)
+			values ('${step}', 'Read and reply', '${deal}', '${owner}', 'Read plan', 'example:plan', '${JSON.stringify(bullets)}'),
+				('${copy}', 'Read and reply', '${deal}', '${owner}', 'Read plan', 'example:plan', '${JSON.stringify(bullets)}'); commit;`);
+		const caller = { user: "example" };
+		const read = async () => {
+			const response = await request(
+				caller,
+				"home/inbox",
+				{ method: "GET" },
+				{ HOME_INBOX_READ_SCHEMA: "next" },
+			);
+			assert.equal(response.status, 200);
+			const body: unknown = await response.json();
+			assert.ok(isArguments(body) && Array.isArray(body.items));
+			return body.items.filter(isArguments);
+		};
+		const initial = (await read()).find((item) => item.action_id === step);
+		assert.ok(
+			initial &&
+				Array.isArray(initial.step_items) &&
+				initial.step_items.every(isArguments),
+		);
+		const [, second] = initial.step_items;
+		assert.ok(second);
+		const path = `next-steps/${step}/items/${second.id}/progress`;
+		assert.equal(
+			(
+				await save(caller, path, {
+					idempotency_key: randomUUID(),
+					base_version: initial.action_version,
+					completed: true,
+				})
+			)[0],
+			200,
+		);
+		const cards = await read();
+		const current = cards.find((item) => item.action_id === step);
+		assert.ok(
+			current &&
+				Array.isArray(current.step_items) &&
+				current.step_items.every(isArguments),
+		);
+		assert.equal(current.tile, "reminders");
+		assert.deepEqual(current.item_progress, { completed: 1, total: 3 });
+		assert.deepEqual(
+			current.step_items.map((item) => item.bullet),
+			bullets,
+		);
+		assert.deepEqual(
+			current.step_items.map((item) => item.completed_by_user_id),
+			[null, owner, null],
+		);
+		assert.ok(Number(current.action_version) > Number(initial.action_version));
+		assert.deepEqual(
+			cards.find((item) => item.action_id === copy)?.item_progress,
+			{ completed: 0, total: 3 },
+		);
+	} finally {
+		await cleanup();
+	}
+});
