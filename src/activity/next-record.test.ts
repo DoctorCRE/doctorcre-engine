@@ -1427,7 +1427,7 @@ test("Sent capture before binding recovers the new canonical email", async () =>
 	const capture = {
 		sent_item_id: `${exactSent.sent_item_id}-early`,
 		binding_id: `${exactSent.binding_id}-early`,
-		sent_at: "2026-11-02T15:01:00+00:00",
+		sent_at: "2026-11-03T07:00:00+15:59",
 	};
 	const observed = await viaJob(
 		sentMail("sent-before-binding", { sent_capture: capture }),
@@ -1442,7 +1442,7 @@ test("Sent capture before binding recovers the new canonical email", async () =>
 	assert.partialDeepStrictEqual(confirmed, {
 		outcome: "confirmed_sent",
 		sent_item_id: capture.sent_item_id,
-		sent_at: capture.sent_at,
+		sent_at: "2026-11-02T15:01:00+00:00",
 		email_activity_id: observed.body.activity_id,
 	});
 	assert.ok(
@@ -1526,6 +1526,42 @@ test("Sent capture requires each exact wire field with its declared type", async
 		);
 	}
 });
+
+for (const instant of [
+	"2026-11-02T15:00:00+16:00",
+	"2026-11-02T15:00:00-16:00",
+	"0000-01-01T00:00:00Z",
+	"2026-02-30T00:00:00Z",
+]) {
+	for (const field of ["sent_at", "happened_at"]) {
+		test(`mail capture rejects ${field} of ${instant} without saving`, async () => {
+			const label = `invalid-${field}-${instant}`;
+			const request = sentMail(label, {
+				sent_capture: {
+					...exactSent,
+					sent_item_id: label,
+					sent_at: field === "sent_at" ? instant : exactSent.sent_at,
+				},
+			});
+			await refused(
+				viaJob({
+					...request,
+					summary: label,
+					happened_at: field === "happened_at" ? instant : request.happened_at,
+				}),
+				400,
+				"invalid_field_value",
+				{ fields: [field === "sent_at" ? "email" : field] },
+			);
+			await assertRows(
+				0,
+				`select from activity where summary = $1
+				 union all select from reply_draft_sent_capture where sent_item_id = $1`,
+				label,
+			);
+		});
+	}
+}
 
 test("a calendar review saves one meeting per partner and replays each request", async () => {
 	const calendar_review_key = "0123456789abcdef";

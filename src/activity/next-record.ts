@@ -54,6 +54,11 @@ const optional = <T>(value: JsonValue, is: (value: unknown) => value is T) =>
 const isText = (value: unknown): value is string => typeof value === "string";
 const isBoolean = (value: unknown): value is boolean =>
 	typeof value === "boolean";
+// PostgreSQL rejects year zero and offsets larger than 15:59.
+const isActivityInstant = (value: unknown): value is string =>
+	isInstant(value) &&
+	!value.startsWith("0000-") &&
+	/(?:Z|[+-](?:0\d|1[0-5]):[0-5]\d)$/.test(value);
 // A field only another kind takes is refused, not dropped.
 const unused = (value: JsonValue) => (value === null ? null : undefined);
 const address = (value: string) => value.trim().toLowerCase();
@@ -153,7 +158,7 @@ function parseSentCapture(value: unknown): SentCapture | undefined {
 		!Object.keys(rest).length &&
 		isSentId(sent_item_id) &&
 		(binding_id === null || isSentId(binding_id)) &&
-		(sent_at === null || isInstant(sent_at))
+		(sent_at === null || isActivityInstant(sent_at))
 	) {
 		return { sent_item_id, binding_id, sent_at };
 	}
@@ -197,7 +202,7 @@ function parseActivity(args: JsonObject, stamp: Stamp): NewActivity | Refusal {
 			...((kind === "email" ||
 				calendar_review_key !== undefined ||
 				happened_at !== undefined) && {
-				happened_at: isInstant(happened_at) ? happened_at : undefined,
+				happened_at: isActivityInstant(happened_at) ? happened_at : undefined,
 			}),
 			about: kind === "email" ? parseAbout(about) : filed(about),
 			summary: optional(summary, isText),
