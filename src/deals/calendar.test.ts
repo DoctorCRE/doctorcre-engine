@@ -68,7 +68,7 @@ before(async () => {
 			('${closedDate}', '${closed}', 'lease_end', '2030-03-01', 'open', 'Example lease', '${alex}'),
 			('${parkedDate}', '${parked}', 'lease_end', '2030-02-02', 'open', 'Example lease', '${alex}'),
 			('${done}', '${open}', 'rent_start', '2030-01-01', 'cleared', 'Example lease', '${alex}'),
-			('${automatedDate}', '${open}', 'due_diligence', '2030-02-10', 'open', 'Example checklist', '${automation}'),
+			('${automatedDate}', '${open}', 'due_diligence', '2030-02-01', 'open', 'Example checklist', '${automation}'),
 			('${pastDate}', '${open}', 'lease commencement', '2001-01-05', 'open', 'Example lease', '${alex}');
 		insert into public.event (subject_type, subject_id, field, new_value, occurred_at, actor_id, verb, cause)
 			values ('deal', '${open}', 'status', '{"critical_date_id":"${done}","status":"cleared","reason":"Example payment"}',
@@ -165,7 +165,7 @@ const get = (
 		{ headers: partner ? { Cookie: "__Host-dealroom_session=example" } : {} },
 		{
 			DEALS_READ_SCHEMA: schema,
-			HOME_INBOX_READ_SCHEMA: schema,
+			HOME_INBOX_READ_SCHEMA: path === "home/today" ? schema : undefined,
 			DATABASE: { connectionString },
 			CARR: {
 				fetch: async () =>
@@ -182,65 +182,72 @@ test("the Calendar read requires a session", async () => {
 });
 
 for (const schema of [undefined, "next"]) {
-	test(`both partners see open critical dates without parked deals in the ${schema ?? "old"} schema`, async () => {
+	const switched = schema === "next";
+	test(`both partners see the exact critical dates on the ${switched ? "switched" : "legacy"} Calendar route`, async () => {
 		for (const [oldSlug, newSlug] of [
 			["alex", "joe"],
 			["casey", "dell"],
 		]) {
-			const partner = schema === "next" ? newSlug : oldSlug;
+			const partner = switched ? newSlug : oldSlug;
 			const response = await get(schema, partner);
 			assert.equal(response.status, 200);
 			const body = await response.json();
-			assert.ok(isArguments(body));
+			assert.ok(isArguments(body) && Array.isArray(body.critical_dates));
 			const { schema_version, critical_dates } = body;
-			assert.deepEqual(
-				{ schema_version, critical_dates },
+			const confirmedDates = [
 				{
-					schema_version: "calendar-critical-dates.v1",
-					critical_dates: [
-						{
-							id: pastDate,
-							deal_id: open,
-							deal_name: "Example lease",
-							owner: schema === "next" ? "joe" : "alex",
-							kind: "Lease commencement",
-							due_on: "2001-01-05",
-							done: false,
-						},
-						{
-							id: date,
-							deal_id: open,
-							deal_name: "Example lease",
-							owner: schema === "next" ? "joe" : "alex",
-							kind: "LOI expiry",
-							due_on: "2030-01-15",
-							done: false,
-						},
-						{
-							id: otherDate,
-							deal_id: other,
-							deal_name: "Example expansion",
-							owner: schema === "next" ? "dell" : "casey",
-							kind: "Option notice",
-							due_on: "2030-02-01",
-							done: false,
-						},
-						// The copy waits for a partner to confirm an automation-authored date.
-						...(schema === "next"
-							? []
-							: [
-									{
-										id: automatedDate,
-										deal_id: open,
-										deal_name: "Example lease",
-										owner: "alex",
-										kind: "Due diligence",
-										due_on: "2030-02-10",
-										done: false,
-									},
-								]),
-					],
+					id: pastDate,
+					deal_id: open,
+					deal_name: "Example lease",
+					owner: switched ? "joe" : "alex",
+					kind: "Lease commencement",
+					due_on: "2001-01-05",
+					done: false,
 				},
+				{
+					id: date,
+					deal_id: open,
+					deal_name: "Example lease",
+					owner: switched ? "joe" : "alex",
+					kind: "LOI expiry",
+					due_on: "2030-01-15",
+					done: false,
+				},
+				{
+					id: otherDate,
+					deal_id: other,
+					deal_name: "Example expansion",
+					owner: switched ? "dell" : "casey",
+					kind: "Option notice",
+					due_on: "2030-02-01",
+					done: false,
+				},
+			];
+			const proposal = {
+				id: automatedDate,
+				deal_id: open,
+				deal_name: "Example lease",
+				owner: switched ? "joe" : "alex",
+				kind: "Due diligence",
+				due_on: "2030-02-01",
+				done: false,
+			};
+			assert.equal(schema_version, "calendar-critical-dates.v1");
+			if (switched) {
+				const confirmed = critical_dates
+					.filter(isArguments)
+					.filter(({ status }) => status === "confirmed")
+					.map(({ status, ...row }) => row);
+				assert.deepEqual(confirmed, confirmedDates);
+			}
+			assert.deepEqual(
+				critical_dates,
+				switched
+					? [
+							...confirmedDates.map((row) => ({ ...row, status: "confirmed" })),
+							{ ...proposal, status: "proposed" },
+						]
+					: [...confirmedDates, proposal],
 			);
 		}
 	});
@@ -389,6 +396,7 @@ test("Calendar and Today still show dated steps when open steps have infinite du
 					pastDate,
 					date,
 					otherDate,
+					automatedDate,
 				]);
 				assert.deepEqual(
 					rowIds(calendar.next_steps),

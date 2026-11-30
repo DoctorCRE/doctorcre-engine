@@ -88,8 +88,17 @@ export async function readNextCalendarDates(
 			"d.owner",
 			"cd.kind",
 		])
-		.select((eb) => asText(eb.ref("cd.due_on")).as("due_on"))
-		.where("cd.status", "=", "open")
+		.select((eb) => [
+			asText(eb.ref("cd.due_on")).as("due_on"),
+			eb
+				.case("cd.status")
+				.when("open")
+				.then<"confirmed">("confirmed")
+				.else<"proposed">("proposed")
+				.end()
+				.as("status"),
+		])
+		.where("cd.status", "in", ["open", "proposed"])
 		.distinct()
 		.orderBy("due_on")
 		.orderBy("cd.id")

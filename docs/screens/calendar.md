@@ -13,3 +13,15 @@ Available items depend on the sign-in and data sources. With legacy sign-in and 
 - **Coming up** shows upcoming dates and their items in Week view and in phone Month view. Select a date to open its day list.
 - The “without a date” chip opens a list of items whose dates could not be read. Linked deals open from the list.
 - **Refresh** reads the calendar again.
+
+## Critical dates
+
+The switched Calendar shows proposed and confirmed dates on active, open deals.
+It labels proposals and links dates to their deals. Partners confirm or resolve
+dates on the deal. Home Coming up and Calendar List use confirmed dates.
+
+With `DEALS_READ_SCHEMA=next`, `GET /api/engine/calendar/critical-dates` returns
+`calendar-critical-dates.v1`. Each critical date has `id`, `deal_id`, `deal_name`,
+`owner`, `kind`, `due_on`, `done: false`, and `status` set to `proposed` or
+`confirmed`. The response includes each eligible date once, ordered by `due_on`
+and then `id`. The legacy response retains its existing fields.
