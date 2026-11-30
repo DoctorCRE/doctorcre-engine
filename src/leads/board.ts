@@ -237,6 +237,7 @@ export async function readNextLeadBoard(db: Transaction<NextDB>) {
 				exists (select from lead_email_attention a where a.party_id = p.id
 					and a.acknowledged_at is null) as new_from_email,
 				versions.base_version,
+				versions.base_version::text as revision,
 				dnc.party_id is not null as do_not_contact,
 				case when dnc.party_id is null then 'active' else 'do_not_contact' end as contact_state,
 				client.party_id is not null as is_client,
