@@ -467,7 +467,7 @@ flowchart LR
   a-doc["Doc"]
   a-email ---|2| a-doc
   a-users-jobs["Users and jobs"]
-  a-email ---|21| a-users-jobs
+  a-email ---|22| a-users-jobs
   click a-email href "https://github.com/DoctorCRE/doctorcre-engine/blob/main/docs/database/tables/viewpoint-email.md"
   click a-leads href "https://github.com/DoctorCRE/doctorcre-engine/blob/main/docs/database/tables/viewpoint-leads.md"
   click a-activity href "https://github.com/DoctorCRE/doctorcre-engine/blob/main/docs/database/tables/viewpoint-activity.md"

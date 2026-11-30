@@ -171,6 +171,9 @@ viewpoints:
       - next.email_summary
       - next.reply_draft
       - next.reply_draft_document
+      - next.reply_draft_release
+      - next.reply_draft_review_basis
+      - next.reply_draft_sent_capture
   - id: leads
     name: Leads
     desc: Tables in this area and their foreign keys, including links to other areas.

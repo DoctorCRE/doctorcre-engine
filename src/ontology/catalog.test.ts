@@ -7,8 +7,13 @@ import { copyTest, readSchema } from "../test-copy.ts";
 const { db, setup, cleanup } = copyTest();
 before(async () => {
 	await setup();
-	// These publication fixtures precede party counties, the knowledge store and the practice type list.
+	// These historical publications also predate managed reply delivery.
 	await db.query(`
+		drop trigger email_reply_review_lock on next.email;
+		drop table next.reply_draft_sent_capture, next.reply_draft_release, next.reply_draft_review_basis;
+		drop function next.email_reply_review_lock(), next.keep_reply_draft_release_facts(),
+			next.lock_reply_review_conversation(text), next.lock_reply_sent_mailbox(uuid),
+			next.reconcile_reply_sent_capture(uuid, text), next.record_reply_sent_capture(uuid, text, text, timestamptz, uuid);
 		drop trigger clear_party_county_on_city_change on next.party;
 		drop function next.clear_party_county_on_city_change();
 		alter table next.party drop column county_fips;
