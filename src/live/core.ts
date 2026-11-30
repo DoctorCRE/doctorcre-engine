@@ -1,3 +1,5 @@
+import type { DealPresenceSnapshot } from "./deal-presence.ts";
+
 export const REPLAY_WINDOW_MS = 24 * 60 * 60 * 1000;
 export const MAX_REPLAY_NOTICES = 2_000;
 export const MERGE_WINDOW_MS = 1_000;
@@ -34,7 +36,8 @@ export type ServerMessage =
 			readonly epoch: string;
 			readonly seq: number;
 	  }
-	| ({ readonly type: "notice" } & Notice);
+	| ({ readonly type: "notice" } & Notice)
+	| DealPresenceSnapshot;
 
 type WorkDue = (
 	| { readonly kind: "backup" | "credit_retry"; readonly userId: string }
@@ -137,7 +140,7 @@ const mergeKeyFor = (n: NoticeInput) =>
 const mergeVersion = (a: number | null, b: number | null) =>
 	a !== null && b !== null ? Math.max(a, b) : (b ?? a);
 
-function safeSend(socket: LiveSocket, msg: ServerMessage): boolean {
+export function safeSend(socket: LiveSocket, msg: ServerMessage): boolean {
 	try {
 		socket.send(JSON.stringify(msg));
 		return true;
