@@ -4,12 +4,21 @@ import { type TestContext, test } from "node:test";
 import { z } from "zod";
 import { runDocLink } from "../scripts/doc-link.ts";
 import { backends } from "../scripts/doc-link-backends.ts";
+import { dispatchDocBackup } from "./doc-backup.ts";
 import { docLinkOwnerTransaction } from "./doc-link.ts";
 import type { DocProviderReport } from "./doc-models.ts";
 import { claimDocWork } from "./doc-queue.ts";
 import { withPartnerAuth } from "./partner-auth.ts";
 import { isArguments } from "./save-door.ts";
 import { copyTest, readSchema } from "./test-copy.ts";
+import {
+	claimed,
+	codex,
+	firstClaim,
+	status,
+	credential as testCredential,
+	engine as testEngine,
+} from "./test-doc-link.ts";
 import { blockedBy } from "./test-lock.ts";
 import worker, { partnerApp, type WorkerEnv } from "./worker.ts";
 
@@ -375,6 +384,291 @@ async function exerciseDocLink(
 					answer: { ...completion.answer, proposal: null },
 				},
 			]);
+
+			await runSubtest(
+				t,
+				"a refused visual leaves the same claim open for correction and history reopen",
+				async () => {
+					const claim_id = randomUUID();
+					const id = randomUUID();
+					const source = `deal:${id}`;
+					const citation = {
+						label: "Example suite",
+						href: `/deals?deal=${id}`,
+					};
+					const record = { ...citation, ref: { kind: "deal", id } };
+					const {
+						rows: [turn],
+					} = await db.query<{ conversation_id: string }>(
+						`with chat as (insert into next.doc_conversation (owner_user_id) values ($1) returning id)
+					insert into next.doc_turn (conversation_id, owner_user_id, position, idempotency_key,
+						request_hash, question, state, claim_id, claim_until, claim_state)
+					select id, $1, 1, gen_random_uuid(), 'example', 'Compare suites', 'working', $2,
+						clock_timestamp() + interval '60 seconds', $3 from chat returning conversation_id`,
+						[appUserId, claim_id, { reads: 1, sources: { [source]: record } }],
+					);
+					assert.ok(turn);
+					const table = {
+						kind: "table",
+						title: "Suite comparison",
+						columns: ["Suite", "Stage"],
+						rows: [[{ text: "Suite A", source: citation }, { text: "Review" }]],
+					};
+					const chart = {
+						kind: "chart",
+						title: "Suites found by month",
+						chart: "line",
+						unit: null,
+						points: [{ label: "2026-11", value: 1, sources: [citation] }],
+					};
+					const diagram = {
+						kind: "diagram",
+						title: "Next steps",
+						mermaid:
+							"timeline\n2026 : Review lease : Choose suite\n  : Plan tour",
+						sources: [citation],
+					};
+					const answer = {
+						kind: "answer",
+						text: "One suite is in review.",
+						sources: [record],
+						proposal: null,
+					};
+					const finish = (visuals: unknown[]) =>
+						result(bearer, engineOrigin, {
+							claim_id,
+							kind: "answered",
+							answer: { ...answer, visuals },
+						});
+					const reopen = async () => {
+						const response = await request(
+							`${appOrigin}/api/engine/doc/conversations/${turn.conversation_id}`,
+							{ headers: first },
+						);
+						assert.equal(response.status, 200);
+						return z
+							.object({
+								turns: z.array(
+									z.object({ state: z.string(), answer: z.unknown() }),
+								),
+							})
+							.parse(await response.json()).turns;
+					};
+
+					for (const [visuals, field] of [
+						[
+							[
+								table,
+								{
+									...diagram,
+									sources: [{ ...citation, href: "/deals?deal=foreign" }],
+								},
+							],
+							"visuals.1.sources.0",
+						],
+						[
+							[
+								table,
+								{
+									...chart,
+									points: [
+										{
+											...chart.points[0],
+											value: 2,
+											sources: [citation, citation],
+										},
+									],
+								},
+							],
+							"visuals.1.points.0.value",
+						],
+						...[
+							"timeline\ntimeline : Review lease",
+							"flowchart TD\nA --> call",
+							"flowchart TD\nA --> end",
+							"flowchart TD\nA --> click",
+							"flowchart TD\nA --> subgraph",
+							"flowchart TD\nA[~~~] --> B",
+							"flowchart TD\nA[Review",
+							"flowchart TD\nA-->B\n%%{init: {}}%%",
+							'flowchart LR\nA-->B\nclick A "https://example.test"',
+							"timeline\n  Timeline weekly : Review lease",
+							"timeline\n2026 : accDescr : Review lease",
+							"timeline\n2026 : Review lease\nsection : Plan tour",
+							"timeline\n2026 : Review lease :",
+							"timeline\n2026 : href",
+							"timeline\n2026 : <b>Review</b>",
+							"sequenceDiagram\nA->>B: Review",
+						].map(
+							(mermaid) =>
+								[
+									[table, { ...diagram, mermaid }],
+									"visuals.1.mermaid",
+								] as const,
+						),
+						[[table, chart, diagram, table], "visuals.3"],
+					] as const) {
+						const invalid = await finish([...visuals]);
+						assert.equal(invalid.status, 422, JSON.stringify(visuals));
+						assert.deepEqual(await invalid.json(), {
+							status: 422,
+							fields: [field],
+						});
+						assert.deepEqual(await reopen(), [
+							{ state: "working", answer: null },
+						]);
+					}
+					const visuals = [table, chart, diagram];
+					assert.equal((await finish(visuals)).status, 204);
+					assert.deepEqual(await reopen(), [
+						{ state: "answered", answer: { ...answer, visuals } },
+					]);
+					assert.equal((await finish(visuals)).status, 404);
+				},
+				scenario === "journey",
+			);
+
+			await runSubtest(
+				t,
+				"the eligible backup corrects a refused visual within its claim",
+				async (backup) => {
+					const id = randomUUID();
+					const name = "Example backup suite";
+					const source = `deal:${id}`;
+					await db.query("begin; set local engine.job = 'old_system'");
+					await db.query(
+						"insert into next.deal (id, name, owner_user_id) values ($1, $2, $3)",
+						[id, name, appUserId],
+					);
+					await db.query("commit");
+					const asked = await request(`${appOrigin}/api/engine/doc/turns`, {
+						method: "POST",
+						headers: { ...first, ...proof, "Content-Type": "application/json" },
+						body: JSON.stringify({
+							question: "Draw the suite review.",
+							idempotency_key: randomUUID(),
+						}),
+					});
+					assert.equal(asked.status, 202);
+					const { conversation_id } = z
+						.object({ conversation_id: z.uuid() })
+						.parse(await asked.json());
+					const diagram = {
+						kind: "diagram",
+						title: "Review sequence",
+						mermaid: "flowchart LR\nA[Review]-->B[Choose]",
+						sources: [source],
+					};
+					const point = {
+						label: "In review",
+						value: 1,
+						sources: [source, source],
+					};
+					const chart = {
+						kind: "chart",
+						title: "Suites",
+						chart: "bar",
+						unit: null,
+						points: [point],
+					};
+					const answer = {
+						kind: "answer",
+						text: "Review the suite first.",
+						sources: [source],
+						visuals: [diagram, chart],
+					};
+					const invalid = {
+						...answer,
+						visuals: [
+							{ ...diagram, mermaid: "flowchart LR\nA-->B\n%%{init: {}}%%" },
+						],
+					};
+					const model = (content: object[], stop_reason = "end_turn") =>
+						Response.json({
+							type: "message",
+							role: "assistant",
+							stop_reason,
+							content,
+							usage: { output_tokens: 10 },
+						});
+					const useTool = (name: string, input: object) =>
+						model([{ type: "tool_use", id: name, name, input }], "tool_use");
+					const working = async () =>
+						(
+							await db.query<{ claim_id: string | null }>(
+								"select claim_id from next.doc_turn where conversation_id = $1",
+								[conversation_id],
+							)
+						).rows[0]?.claim_id;
+					let calls = 0;
+					let claimId: string | null | undefined;
+					backup.mock.method(
+						globalThis,
+						"fetch",
+						async (url: RequestInfo | URL, init?: RequestInit) => {
+							const input: unknown = await new Request(url, init).json();
+							assert.ok(isArguments(input) && Array.isArray(input.messages));
+							switch (++calls) {
+								case 1:
+									claimId = await working();
+									assert.ok(claimId);
+									return useTool("find", { kind: "deal", query: id });
+								case 2:
+									return useTool("validate_answer", invalid);
+								case 3:
+									assert.match(
+										JSON.stringify(input.messages.at(-1)),
+										/"is_error":true/,
+									);
+									return model([
+										{ type: "text", text: JSON.stringify(invalid) },
+									]);
+								case 4:
+									assert.equal(await working(), claimId);
+									assert.match(
+										JSON.stringify(input.messages),
+										/visuals\.0\.mermaid/,
+									);
+									return model([
+										{ type: "text", text: JSON.stringify(answer) },
+									]);
+								default:
+									throw new Error("Unexpected backup model call");
+							}
+						},
+					);
+					await dispatchDocBackup({
+						...env,
+						DOC_BACKUP: "true",
+						DOC_BACKUP_API_KEY: "fixture-key",
+						DOC_BACKUP_MODEL: "fixture",
+					});
+					assert.equal(calls, 4);
+					const detail = await request(
+						`${appOrigin}/api/engine/doc/conversations/${conversation_id}`,
+						{ headers: first },
+					);
+					assert.equal(detail.status, 200);
+					const citation = { label: name, href: `/deals?deal=${id}` };
+					assert.partialDeepStrictEqual(await detail.json(), {
+						turns: [
+							{
+								state: "answered",
+								answered_by: "backup",
+								answer: {
+									...answer,
+									sources: [{ ...citation, ref: { id, kind: "deal" } }],
+									visuals: [
+										{ ...diagram, sources: [citation] },
+										{ ...chart, points: [{ ...point, sources: [citation] }] },
+									],
+								},
+							},
+						],
+					});
+				},
+				scenario === "journey",
+			);
 
 			assert.equal((await poll(wrongCredential)).status, 401);
 			assert.equal(
@@ -1254,6 +1548,25 @@ async function exerciseDocLink(
 						from next.doc_conversation where owner_user_id = $1`,
 							[appUserId],
 						);
+						const source = `deal:${deal.id}`;
+						const diagram = {
+							kind: "diagram",
+							title: "Tour steps",
+							mermaid: "flowchart TD\nA[Confirm]-->B[Tour]",
+							sources: [source],
+						};
+						const answer = {
+							kind: "answer",
+							text: "Confirm the tour.",
+							sources: [source],
+							visuals: [diagram],
+						};
+						const refused = {
+							...answer,
+							visuals: [
+								{ ...diagram, mermaid: "flowchart TD\nA-->B\nclick A" },
+							],
+						};
 						const observed: unknown[] = [];
 						const mailClaims: unknown[] = [];
 						const mailRuns: unknown[] = [];
@@ -1269,16 +1582,36 @@ async function exerciseDocLink(
 								assert.ok(isArguments(input));
 								if (input.readiness === true)
 									return { kind: "answered", answer: { ready: true } };
-								assert.ok("turn" in input && task.beforePrompt);
+								assert.ok("turn" in input && task.beforePrompt && task.chat);
 								assert.equal(await task.beforePrompt(), true);
-								return {
-									kind: "answered",
-									answer: {
-										kind: "clarification",
-										text: "Which client?",
-										sources: [],
+								if (input.correction) {
+									assert.deepEqual(input.correction, {
+										fields: ["visuals.0.mermaid"],
+										answer: refused,
+									});
+									return { kind: "answered", answer };
+								}
+								const found = await request(task.chat.url, {
+									method: "POST",
+									headers: {
+										Authorization: `Bearer ${credential}`,
+										"Doc-Claim-Id": task.chat.claimId,
+										"Content-Type": "application/json",
+										Accept: "application/json, text/event-stream",
 									},
-								};
+									body: JSON.stringify({
+										jsonrpc: "2.0",
+										id: 1,
+										method: "tools/call",
+										params: {
+											name: "find",
+											arguments: { kind: "deal", query: deal.id },
+										},
+									}),
+								});
+								assert.equal(found.status, 200);
+								assert.match(await found.text(), new RegExp(source));
+								return { kind: "answered", answer: refused };
 							},
 						);
 						mac.mock.method(backends.codex, "signIn", async () => "ready");
@@ -1329,7 +1662,7 @@ async function exerciseDocLink(
 									);
 								},
 								async fetch(url, init) {
-									if (requests++ >= 7)
+									if (requests++ >= 9)
 										return new Response(null, { status: 401 });
 									const incoming = new Request(url, init);
 									const response = await request(incoming);
@@ -1365,12 +1698,27 @@ async function exerciseDocLink(
 						assert.deepEqual(observed, [
 							"turn",
 							saved,
+							[`${linkPath}/result`, 422],
+							["/api/engine/doc/mcp", 200],
 							saved,
 							"email_summary",
 							saved,
 							"email_filing",
 							saved,
 						]);
+						const resolved = {
+							label: "Example deal",
+							href: `/deals?deal=${deal.id}`,
+						};
+						assert.deepEqual(
+							(
+								await db.query(
+									"select answer->'visuals' as visuals from next.doc_turn where owner_user_id = $1 and position = 3",
+									[appUserId],
+								)
+							).rows,
+							[{ visuals: [{ ...diagram, sources: [resolved] }] }],
+						);
 						assert.deepEqual(mailClaims, [runWith, undefined]);
 						assert.deepEqual(mailRuns, [
 							[model, "high"],
@@ -1527,3 +1875,54 @@ async function exerciseDocLink(
 for (const scenario of ["journey", "polling", "judgment"] as const) {
 	test(`Doc link ${scenario}`, (t) => exerciseDocLink(t, scenario));
 }
+
+test("Codex does not run a correction when its MCP preflight exhausts the original budget", async () => {
+	let now = 60_000;
+	let polls = 0;
+	let preflights = 0;
+	let answers = 0;
+	await runDocLink(
+		{
+			engine: testEngine,
+			credential: testCredential,
+			backend: "codex",
+			binary: codex,
+		},
+		{
+			now: () => now,
+			managedCodexPolicy: [],
+			wait: async () => {},
+			async fetch(url, init) {
+				const request = new Request(url, init);
+				const path = new URL(request.url).pathname;
+				if (path.endsWith("/mcp")) {
+					if (
+						request.headers.get("Doc-Claim-Id") === firstClaim &&
+						++preflights === 2
+					)
+						now = 105_000;
+					return Response.json({
+						id: 1,
+						result: { serverInfo: { name: "doctorcre-doc" } },
+					});
+				}
+				if (path.endsWith("/claim"))
+					return polls++ === 0 ? claimed("Compare the suites") : status(401);
+				assert.equal(path, `${linkPath}/result`);
+				const { kind } = z
+					.object({ kind: z.string() })
+					.parse(await request.json());
+				if (kind === "started") return status(204);
+				assert.equal(kind, "answered");
+				if (++answers > 1) return status(204);
+				now = 104_000;
+				return Response.json(
+					{ status: 422, fields: ["visuals.1.mermaid"] },
+					{ status: 422 },
+				);
+			},
+		},
+	);
+	assert.equal(preflights, 2);
+	assert.equal(answers, 1, "the correction must not run past the deadline");
+});

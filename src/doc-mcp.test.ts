@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { after, before, test } from "node:test";
+import { z } from "zod";
 import { readNextDealDetail } from "./deals/next-detail.ts";
 import { docLinkOwnerTransaction, issueDocLink } from "./doc-link.ts";
 import { readDocFiling } from "./doc-mail.ts";
@@ -483,6 +484,162 @@ test("Doc reads shared records, validates citations and proposes a save without 
 	assert.equal(
 		(await db.query("select idempotency_key from save_receipt")).rowCount,
 		0,
+	);
+});
+
+test("Doc validates visual evidence and identifies the failing block without consuming the claim", async () => {
+	const { credential } = await issue(owner);
+	const id = await claim(owner);
+	const request = send(credential, id);
+	const [found] = await tool(request, "find", { query: lead, kind: "lead" });
+	const [lease] = await tool(request, "find", { query: deal, kind: "deal" });
+	assert.equal(found.deal_count, 0);
+	const { source, label, href } = found;
+	const citation = { label, href };
+	const table = {
+		kind: "table",
+		title: "Lead status",
+		columns: ["Lead", "Status"],
+		rows: [[{ text: "Example lead", source }, { text: "Qualified" }]],
+	};
+	const bar = {
+		kind: "chart",
+		title: "Deals for this lead",
+		chart: "bar",
+		unit: null,
+		points: [{ label: "Juniper", value: 0, sources: [source] }],
+	};
+	const line = {
+		kind: "chart",
+		title: "Records found by month",
+		chart: "line",
+		unit: null,
+		points: [
+			{ label: "2026-09", value: 0, sources: [] },
+			{ label: "2026-10", value: 1, sources: [source, source] },
+			{ label: "2026-11", value: 2, sources: [source, lease.source] },
+		],
+	};
+	const diagram = {
+		kind: "diagram",
+		title: "Recorded sequence",
+		mermaid: "timeline\n2026 : Qualify lead : Review lease",
+		sources: [source],
+	};
+	const answer = {
+		kind: "answer",
+		text: "The lead is qualified.",
+		sources: [source, lease.source],
+	};
+	const validated = await tool(request, "validate_answer", {
+		...answer,
+		visuals: [table, bar, line],
+	});
+	assert.deepEqual(validated.visuals, [
+		{
+			...table,
+			rows: [
+				[{ text: "Example lead", source: citation }, { text: "Qualified" }],
+			],
+		},
+		{ ...bar, points: [{ ...bar.points[0], sources: [citation] }] },
+		{
+			...line,
+			points: [
+				line.points[0],
+				{ ...line.points[1], sources: [citation] },
+				{
+					...line.points[2],
+					sources: [citation, { label: lease.label, href: lease.href }],
+				},
+			],
+		},
+	]);
+
+	for (const [visuals, field] of [
+		[
+			[table, { ...diagram, sources: [`deal:${randomUUID()}`] }],
+			"visuals.1.sources.0",
+		],
+		[
+			[table, { ...bar, points: [{ ...bar.points[0], value: 2400 }] }],
+			"visuals.1.points.0.value",
+		],
+		[
+			[table, { ...line, points: [...line.points].reverse() }],
+			"visuals.1.points.1.label",
+		],
+		...[
+			"timeline\ntimeline : Review lease",
+			"flowchart TD\nA --> call",
+			"flowchart TD\nA --> end",
+			"flowchart TD\nA --> click",
+			"flowchart TD\nA --> subgraph",
+			"flowchart TD\nA --> swimlane-beta",
+			"flowchart TD\nA --> 1call",
+			"flowchart TD\nA[~~~] --> B",
+			"flowchart TD\nA --> PARTICIPANT",
+			"flowchart TD\nA --> state",
+			"flowchart TD\nsubgraph call\nA-->B\nend",
+			"flowchart TD\nx-->B",
+			"flowchart TD\nA((-Review)) --> B",
+			'flowchart TD\nA["Review" lease] --> B',
+			"flowchart TD\nsubgraph Review [direction LR]\nA-->B\nend",
+			"flowchart TD\nA[Review",
+			'flowchart TD\nA["Review] --> B',
+			"flowchart TD\nA[/Review]",
+			"flowchart TD\nA(-Review)",
+			"flowchart TD\nA -x-> B",
+			"flowchart TD\nA -->|Review B",
+			"flowchart LR\nA -->",
+			"flowchart TD\nsubgraph Review\nA --> B",
+			"flowchart TD\nA --> B\nend",
+			"flowchart TD\nsubgraph Review\nend",
+			"flowchart TD\n   ",
+			"timeline\ntitle Review",
+			"timeline\n: Review lease",
+			"timeline\n2026 :",
+			"timeline\n  Timeline weekly : Review lease",
+			"timeline\naccTitle : Review lease",
+			"timeline\n2026 : accDescr : Review lease",
+			"timeline\n2026 : Review lease\nsection : Plan tour",
+			"timeline\ntitle Review : Plan tour\n2026 : Review lease",
+			"timeline\n2026 : Review lease :",
+			"timeline\n2026 : Review lease\n: Plan tour",
+			"flowchart TD\nA-->B\n%%{init: {}}%%",
+			'flowchart LR\nA-->B\nclick A "https://example.test"',
+			"timeline\n2026 : href",
+			"timeline\n2026 : <b>Review</b>",
+			"sequenceDiagram\nA->>B: Review",
+		].map((mermaid) => [[table, { ...diagram, mermaid }], "visuals.1.mermaid"]),
+		[[table, bar, line, diagram], "visuals.3"],
+	]) {
+		const error = await tool(
+			request,
+			"validate_answer",
+			{ ...answer, visuals },
+			true,
+		);
+		assert.deepEqual(JSON.parse(error), { status: 422, fields: [field] });
+	}
+
+	const diagrams = [
+		'flowchart TD\nx --> A["Review lease (draft)"] -->|Ready| CALL{Choose} --> END(Tour)',
+		"flowchart LR\nsubgraph Review [Lease review]\nA-->B\nend\nReview-->C",
+		"timeline\ntitle Lease\nsection 2026\n2026 : Qualify lead : Review lease\n  : Plan tour",
+	].map((mermaid) => ({ ...diagram, mermaid }));
+	const corrected = await tool(request, "validate_answer", {
+		...answer,
+		visuals: diagrams,
+	});
+	assert.deepEqual(
+		corrected.visuals,
+		diagrams.map((block) => ({ ...block, sources: [citation] })),
+	);
+	const saved = await saveAnswer(credential, id, corrected);
+	assert.deepEqual(
+		(await db.query("select answer from doc_turn where id = $1", [saved])).rows,
+		[{ answer: corrected }],
 	);
 });
 
@@ -1075,6 +1232,121 @@ async function knowledgeRevision({
 		throw error;
 	}
 }
+
+test("Doc charts a precise guidance amount and round-trips sources on the same revision", async () => {
+	const item = randomUUID();
+	const market = randomUUID();
+	const marketDeal = randomUUID();
+	await db.query(`
+		begin;
+		set local engine.job = 'old_system';
+		insert into market (id, name) values ('${market}', 'Example chart market');
+		insert into market_county (market_id, county_fips) values ('${market}', '01001');
+		insert into deal (id, name, market_id, owner_user_id)
+			values ('${marketDeal}', 'Example chart deal', '${market}', '${owner}');
+		set local engine.job = '';
+		select set_config('engine.user_id', '${owner}', true);
+		insert into knowledge_topic values ('doc_visual_test', 'Example chart topic');
+		insert into knowledge_item (id, kind) values ('${item}', 'market_observation');
+		insert into knowledge_revision (item_id, title, measure, unit, amount)
+			values ('${item}', 'Example recorded income', 'median_household_income', 'usd', 43210.50);
+		insert into knowledge_scope (item_id, version, market_id) values ('${item}', 1, '${market}');
+		insert into knowledge_source (item_id, version, locator, observed_on)
+			values ('${item}', 1, 'Example research', knowledge_business_day()),
+				('${item}', 1, 'Example survey', knowledge_business_day()),
+				('${item}', 1, 'Example report', null),
+				('${item}', 1, 'Example bulletin', null);
+		insert into knowledge_revision_topic values ('${item}', 1, 'doc_visual_test');
+		select decide_knowledge_revision('${item}', 1, 'draft', 'proposed');
+		select decide_knowledge_revision('${item}', 1, 'proposed', 'approved', knowledge_business_day(), knowledge_business_day());
+		commit;
+	`);
+	const { credential } = await issue(owner);
+	const id = await claim(owner);
+	const request = send(credential, id);
+	await tool(request, "find", { kind: "deal", query: marketDeal });
+	const {
+		guidance: [fact],
+	} = await tool(request, "read_guidance", {
+		topic: "doc_visual_test",
+		deal_id: marketDeal,
+	});
+	assert.equal(fact.amount, "43210.50");
+	const { source, label, href } = fact.evidence;
+	const chart = {
+		kind: "chart",
+		title: "Median household income",
+		chart: "bar",
+		unit: "usd",
+		points: [{ label: "Example market", value: 43210.5, sources: [source] }],
+	};
+	const answer = {
+		kind: "answer",
+		text: "The example median was recorded.",
+		sources: [source],
+	};
+	const evidence = z
+		.array(
+			z.object({
+				evidence: z.object({
+					source: z.string(),
+					label: z.string(),
+					href: z.string(),
+				}),
+			}),
+		)
+		.parse(fact.sources);
+	assert.equal(evidence.length, 4);
+	const keys = evidence.map(({ evidence }) => evidence.source);
+	const links = evidence.map(({ evidence: { label, href } }) => ({
+		label,
+		href,
+	}));
+	const table = {
+		kind: "table",
+		title: "Evidence",
+		columns: ["Source", "Revision"],
+		rows: keys.map((source) => [
+			{ text: "Example source", source },
+			{ text: "1" },
+		]),
+	};
+	const count = {
+		...chart,
+		title: "Sources on this revision",
+		unit: null,
+		points: [{ label: "Example market", value: 4, sources: keys }],
+	};
+	const checked = await tool(request, "validate_answer", {
+		...answer,
+		visuals: [chart, table, count],
+	});
+	assert.equal(new Set(links.map((link) => JSON.stringify(link))).size, 4);
+	assert.deepEqual(checked.visuals, [
+		{ ...chart, points: [{ ...chart.points[0], sources: [{ label, href }] }] },
+		{
+			...table,
+			rows: links.map((source) => [
+				{ text: "Example source", source },
+				{ text: "1" },
+			]),
+		},
+		{ ...count, points: [{ ...count.points[0], sources: links }] },
+	]);
+	assert.deepEqual(await tool(request, "validate_answer", checked), checked);
+	assert.deepEqual(
+		JSON.parse(
+			await tool(
+				request,
+				"validate_answer",
+				{ ...answer, visuals: [{ ...chart, unit: "sqft" }] },
+				true,
+			),
+		),
+		{ status: 422, fields: ["visuals.0.points.0.value"] },
+	);
+	await saveAnswer(credential, id, checked);
+});
 
 test("deal follow-up uses four reads and keeps verified facts if optional Knowledge fails", async () => {
 	const topic = "deal_follow_up";

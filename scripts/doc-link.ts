@@ -103,6 +103,10 @@ const retryReadinessAfter = 30_000;
 const checkReadyEvery = 300_000;
 const pollEvery = 2_000;
 const allowMailTools = false;
+const visualRefusal = z.object({
+	status: z.literal(422),
+	fields: z.array(z.string().regex(/^visuals(?:\.\w+)*$/)).min(1),
+});
 const probePrompt =
 	'This is a Doc readiness check. Return exactly {"ready":true} as JSON. Do not use any tools.';
 
@@ -504,33 +508,35 @@ export async function runDocLink(
 		)
 			continue;
 		const expires = Date.parse(claim.claim_until);
-		const timeout = Math.min(45_000, expires - 15_000 - now());
+		const startedAt = now();
+		const timeout = Math.min(45_000, expires - 15_000 - startedAt);
 		if (!(timeout > 0)) continue;
 
 		const heartbeat = setInterval(async () => {
 			if ((!chat && allowMailTools) || (await driver.canIsolate()))
 				void postDocLink(config, "claim", {}, fetch);
 		}, 10_000);
+		const turnInput = chat
+			? {
+					turn: claim.turn,
+					history: claim.history,
+					preferences: claim.preference_details,
+				}
+			: null;
 		const task: ModelTask = chat
-			? chatTask(
-					config,
-					claim.claim_id,
-					JSON.stringify({
-						turn: claim.turn,
-						history: claim.history,
-						preferences: claim.preference_details,
-					}),
-				)
+			? chatTask(config, claim.claim_id, JSON.stringify(turnInput))
 			: { ...judgmentTask(claim), allowTools: allowMailTools };
+		let released = false;
 		if (task.chat)
 			task.beforePrompt = async () => {
 				if (!(await driver.canIsolate())) return false;
 				if (
-					driver.name === "codex" &&
+					(driver.name === "codex" || released) &&
 					task.chat &&
 					!(await connectsToDocMcp(task.chat, fetch))
 				)
 					return false;
+				if (released) return true;
 				const begun = await postDocLink(
 					config,
 					"result",
@@ -540,7 +546,8 @@ export async function runDocLink(
 					},
 					fetch,
 				);
-				return begun?.status === 204;
+				released = begun?.status === 204;
+				return released;
 			};
 		if (runWith) {
 			task.model = runWith.model;
@@ -556,6 +563,7 @@ export async function runDocLink(
 		let outcome = await execute().finally(() => clearInterval(heartbeat));
 		driver.rememberBlocker(kind, outcome);
 		const { claim_id } = claim;
+		let retriedVisual = false;
 		while (now() < expires) {
 			const { kind } = outcome;
 			const attribution = runWith ? { provider: runWith.provider } : {};
@@ -591,6 +599,26 @@ export async function runDocLink(
 			);
 			if (result?.status === 401) return;
 			if (result?.status === 422 && kind === "answered") {
+				if (retriedVisual) break;
+				const refusal =
+					turnInput &&
+					visualRefusal.safeParse(await result.json().catch(() => undefined))
+						.data;
+				if (refusal) {
+					const remainingTime = () => startedAt + timeout - now();
+					const remaining = remainingTime();
+					if (remaining <= 0) break;
+					const correction = { fields: refusal.fields, answer: outcome.answer };
+					outcome = await driver.run(remaining, {
+						...task,
+						remainingTime,
+						input: JSON.stringify({ ...turnInput, correction }),
+					});
+					driver.rememberBlocker("chat", outcome);
+					if (outcome.kind !== "answered") break;
+					retriedVisual = true;
+					continue;
+				}
 				outcome = { kind: "failed" };
 				continue;
 			}

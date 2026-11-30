@@ -31,6 +31,7 @@ export type ModelTask = {
 	allowTools: boolean;
 	chat?: { url: string; claimId: string; credential: string };
 	beforePrompt?: () => Promise<boolean>;
+	remainingTime?: () => number;
 	model?: DocChoice["model"];
 	effort?: DocChoice["effort"];
 	reportModels?: (models: DocModel[]) => void;
@@ -725,10 +726,12 @@ async function runCodex(binary: string, timeout: number, task: ModelTask) {
 	} else if (!task.allowTools) {
 		args.push("-c", "mcp_servers={}");
 	}
-	if (task.beforePrompt && !(await task.beforePrompt()))
-		return { kind: "startup_failed", reason: docMcpIssue } as const;
+	const ready = !task.beforePrompt || (await task.beforePrompt());
+	const remaining = task.remainingTime?.() ?? timeout;
+	if (remaining <= 0) return { kind: "failed" } as const;
+	if (!ready) return { kind: "startup_failed", reason: docMcpIssue } as const;
 	const outcome = codexOutcome(
-		await runCli(binary, [...args, "-"], timeout, {
+		await runCli(binary, [...args, "-"], remaining, {
 			cwd: task.allowTools || task.chat ? homedir() : "/",
 			env,
 			input: task.input,
