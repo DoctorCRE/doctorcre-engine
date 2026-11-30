@@ -17,6 +17,7 @@ import { isUuid } from "./uuid.ts";
 
 const recordKind = z.enum(["deal", "lead", "client"]);
 type RecordKind = z.infer<typeof recordKind>;
+type RecordSourceKind = RecordKind | "contact";
 const comparisonPick = z.strictObject({
 	kind: recordKind,
 	id: z
@@ -35,11 +36,12 @@ export const comparisonContext = z
 	);
 export type ComparisonPicks = z.infer<typeof comparisonContext>["records"];
 
-export type Source<Kind extends RecordKind | "email" = RecordKind> = {
-	ref: { kind: Kind; id: string };
-	label: string;
-	href: string;
-};
+export type Source<Kind extends RecordSourceKind | "email" = RecordSourceKind> =
+	{
+		ref: { kind: Kind; id: string };
+		label: string;
+		href: string;
+	};
 
 export type DocMatch = Source & {
 	city: string | null;
@@ -52,10 +54,11 @@ const recordLink = {
 	deal: "/deals?deal=",
 	lead: "/leads?lead=",
 	client: "/clients?record=",
+	contact: "/relationships?node=party:",
 };
 
 const match = (
-	kind: RecordKind,
+	kind: RecordSourceKind,
 	id: string,
 	label: string,
 	key = id,
@@ -66,6 +69,15 @@ const match = (
 	href: recordLink[kind] + encodeURIComponent(key),
 	city,
 });
+
+export function selectDocClientContacts(db: Transaction<DB>) {
+	return db
+		.selectFrom("party_company as pc")
+		.innerJoin("client as c", "c.party_id", "pc.company_id")
+		.select("pc.person_id as id")
+		.where(sql<boolean>`(pc.started_on is null or pc.started_on <= current_date)
+			and (pc.ended_on is null or pc.ended_on > current_date)`);
+}
 
 export async function readDocRecordPick(
 	db: Transaction<DB>,
@@ -93,6 +105,7 @@ export async function findDocRecords(
 	db: Transaction<DB>,
 	query: string,
 	kind: RecordKind | "all",
+	{ includeContacts = false } = {},
 ) {
 	const { deals, parties } = await readSearchRecords(db, query);
 	if (!deals || !parties) throw new Error("Doc search returned no result");
@@ -101,11 +114,29 @@ export async function findDocRecords(
 	const matches = include("deal")
 		? deals.map(({ id, name }) => match("deal", id, name))
 		: [];
+	const contactCandidates = includeContacts
+		? parties
+				.filter(
+					({ kind, lead_id, roles }) =>
+						kind === "person" && !lead_id && !roles.includes("client"),
+				)
+				.map(({ id }) => id)
+		: [];
+	const contacts = new Set(
+		contactCandidates.length
+			? (
+					await selectDocClientContacts(db)
+						.where("pc.person_id", "in", contactCandidates)
+						.execute()
+				).map(({ id }) => id)
+			: [],
+	);
 	for (const { id, name, city, lead_id, roles } of parties) {
 		if (lead_id && include("lead"))
 			matches.push(match("lead", id, name, lead_id, city));
 		if (roles.includes("client") && include("client"))
 			matches.push(match("client", id, name, id, city));
+		if (contacts.has(id)) matches.push(match("contact", id, name, id, city));
 	}
 	return matches.slice(0, 10);
 }
@@ -204,6 +235,13 @@ async function recordFacts(
 				throw error;
 			}
 		}
+		case "contact":
+			return (await selectDocClientContacts(db)
+				.where("pc.person_id", "=", id)
+				.limit(1)
+				.executeTakeFirst())
+				? {}
+				: null;
 	}
 }
 

@@ -155,7 +155,12 @@ function propose(payload: unknown, state: DocClaimState) {
 	} = proposal.parse(payload);
 	if (lines !== undefined) throw new Error("Invalid save proposal");
 	const record = sourceFor(state, source ?? ref);
-	if (!record || isKnowledgeEvidence(record) || isFilingSource(record))
+	if (
+		!record ||
+		record.ref.kind === "contact" ||
+		isKnowledgeEvidence(record) ||
+		isFilingSource(record)
+	)
 		throw new Error("Choose an authorized source first");
 	const target = citation(record);
 	const replyOnly =
@@ -337,7 +342,9 @@ export function registerDocTools(
 		{ description: "Find records by name or ID.", inputSchema: find },
 		({ query, kind }) =>
 			read(async (db) => {
-				const matches = await findDocRecords(db, query, kind);
+				const matches = await findDocRecords(db, query, kind, {
+					includeContacts: kind === "all",
+				});
 				const name = (label: string) => label.trim().toLowerCase();
 				const exact = matches.filter(
 					({ label }) => name(label) === name(query),

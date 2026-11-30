@@ -2294,11 +2294,13 @@ The confirmation locks the partner's turn and uses the existing `runNextSave` re
 
 A saved answer has `proposal: { kind: "save_plan", lines }` with one to 40 lines. Each line has a unique `line_id` of up to 64 lowercase letters, digits, underscores or hyphens, starting with a letter or digit. A record source has `{ ref: { kind, id }, label, href }` and comes from the current Doc claim. A dependent target of `{ line_id }` refers to an earlier new-deal line.
 
-| Line `kind`      | Target                                                                                                     | Editable `fields`                                                         |
-| ---------------- | ---------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------- |
-| `new_deal`       | `client` is the exact existing client source.                                                              | `name`, `owner` as a sign-in slug, `phase`, optional `kind` and `reason`. |
-| `client_contact` | `contact` is an exact person from a lead or client source. `target` is a deal source or earlier deal line. | None.                                                                     |
-| `critical_date`  | `target` is a deal source or earlier deal line.                                                            | `kind`, `due_on`, `source`, optional `note`.                              |
+| Line `kind`      | Target                                                                                                                       | Editable `fields`                                                         |
+| ---------------- | ---------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------- |
+| `new_deal`       | `client` is the exact existing client source.                                                                                | `name`, `owner` as a sign-in slug, `phase`, optional `kind` and `reason`. |
+| `client_contact` | `contact` is an exact person from a lead, client, or company contact source. `target` is a deal source or earlier deal line. | None.                                                                     |
+| `critical_date`  | `target` is a deal source or earlier deal line.                                                                              | `kind`, `due_on`, `source`, optional `note`.                              |
+
+Doc's `find` tool with `kind: "all"` can find a person at a client company by name or exact person ID. A person without a matching lead or client source gets a `contact:<person id>` source with an exact Relationships link. This source is eligible for a `client_contact` save-plan line. Confirmation requires the person and a current link to a client company.
 
 `POST /api/engine/doc/turns/{id}/confirmation` takes `{ idempotency_key, edits: { lines: [{ line_id, edits? }] } }`. The request includes each selected line once. A line's optional `edits` contains only changes to its editable fields. The engine validates the whole selection before saving and applies it in proposal order. A dependent line uses the exact deal created by its earlier line.
 

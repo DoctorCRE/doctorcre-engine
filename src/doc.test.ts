@@ -2565,6 +2565,185 @@ type PlanReceipt = {
 	}[];
 };
 
+async function exampleCompanyContact(name: string) {
+	const companyId = await exampleClient("Example Contact Practice");
+	const personId = randomUUID();
+	await db.query(
+		`with stamp as (select set_config('engine.job', 'old_system', true)), person as (
+			insert into party (id, kind, name) select $1, 'person', $2 from stamp returning id
+		)
+		insert into party_company (person_id, company_id) select id, $3 from person`,
+		[personId, name, companyId],
+	);
+	await db.query(`with stamp as (select set_config('engine.job', 'old_system', true))
+		insert into role (slug, label) select 'client_contact', 'Client contact' from stamp on conflict do nothing`);
+	return {
+		ref: { kind: "contact", id: personId },
+		label: name,
+		href: `/relationships?node=party:${personId}`,
+	};
+}
+
+test("Doc finds a company contact by name and ID, then links and undoes the exact person", async () => {
+	const name = "Example Practice Coordinator";
+	const contact = await exampleCompanyContact(name);
+	const personId = contact.ref.id;
+	const target = await sharedDeal("Example Contact Deal");
+	const send = client();
+	const { turn } = await send("/turns", 202, {
+		idempotency_key: randomUUID(),
+		question: "Link the practice coordinator to the deal.",
+	});
+	const credential = await issue(owner);
+	const { claim_id } = await claim(credential);
+	async function tool<T>(name: string, args: object): Promise<T> {
+		const response = await mac.request(
+			"/mcp",
+			{
+				method: "POST",
+				headers: {
+					Authorization: `Bearer ${credential}`,
+					"Doc-Claim-Id": claim_id,
+					"Content-Type": "application/json",
+					Accept: "application/json, text/event-stream",
+				},
+				body: JSON.stringify({
+					jsonrpc: "2.0",
+					id: 1,
+					method: "tools/call",
+					params: { name, arguments: args },
+				}),
+			},
+			{ DATABASE_WRITER: { connectionString }, DATABASE: { connectionString } },
+		);
+		assert.equal(response.status, 200);
+		const { result } = await response.json<{
+			result: { isError?: boolean; content: { text: string }[] };
+		}>();
+		assert.ok(!result.isError, JSON.stringify(result));
+		return JSON.parse(result.content[0]?.text ?? "null");
+	}
+	const contactKey = `contact:${personId}`;
+	const targetKey = `deal:${target.ref.id}`;
+	const exact = await tool<object[]>("find", { query: personId, kind: "all" });
+	assert.deepEqual(exact, [
+		{ ...contact, source: contactKey, city: null, deal_count: 0 },
+	]);
+	const [named] = await tool<object[]>("find", { query: name, kind: "all" });
+	assert.deepEqual(named, exact[0]);
+	assert.deepEqual((await send(`/records?query=${personId}`, 200)).records, []);
+	await tool("find", { query: target.ref.id, kind: "deal" });
+	assert.equal(
+		(await tool<{ name: string }>("read", { source: contactKey })).name,
+		name,
+	);
+	const proposal = await tool<object>("propose_save", {
+		kind: "save_plan",
+		lines: [
+			{
+				line_id: "contact",
+				kind: "client_contact",
+				target: targetKey,
+				contact: contactKey,
+			},
+		],
+	});
+	assert.deepEqual(proposal, {
+		kind: "save_plan",
+		lines: [
+			{
+				line_id: "contact",
+				kind: "client_contact",
+				target: { ...target, label: "Example Contact Deal" },
+				contact,
+			},
+		],
+	});
+	const finish = (proposal: object) =>
+		complete(credential, {
+			kind: "answered",
+			claim_id,
+			answer: {
+				kind: "answer",
+				text: "Link the example contact.",
+				sources: [contactKey, targetKey],
+				proposal,
+			},
+		});
+	assert.equal(
+		(await finish({ kind: "note", source: contactKey, text: "Example note" }))
+			.status,
+		422,
+	);
+	assert.equal((await finish(proposal)).status, 204);
+	const path = `/turns/${turn.id}/confirmation` as const;
+	const approval = {
+		idempotency_key: randomUUID(),
+		edits: { lines: [{ line_id: "contact" }] },
+	};
+	await client("dell")(path, 404, approval);
+	const confirmed = await send(path, 200, approval);
+	const [saved] = (confirmed.result as PlanReceipt).lines;
+	assert.equal(
+		saved?.status,
+		"applied",
+		saved?.error ?? "Expected a contact receipt",
+	);
+	assert.deepEqual(saved.result, {
+		kind: "client_contact",
+		id: personId,
+		deal_id: target.ref.id,
+		href: target.href,
+	});
+	const linked = () =>
+		db.query(
+			"select party_id from deal_party where deal_id = $1 and role = 'client_contact'",
+			[target.ref.id],
+		);
+	assert.deepEqual((await linked()).rows, [{ party_id: personId }]);
+	assert.ok(saved.undo);
+	const undo = `${path}/contact/undo` as const;
+	await client("dell")(undo, 404, saved.undo);
+	await send(undo, 200, saved.undo);
+	assert.deepEqual((await linked()).rows, []);
+});
+
+test("Doc refuses a company contact whose current client link or person is gone", async () => {
+	const contact = await exampleCompanyContact("Example Former Contact");
+	const target = { ...(await sharedDeal()), label: "Example Deal" };
+	const proposal = {
+		kind: "save_plan",
+		lines: [{ line_id: "contact", kind: "client_contact", target, contact }],
+	};
+	const send = client();
+	const confirm = async (
+		path: Awaited<ReturnType<typeof answeredProposal>>["path"],
+	) => {
+		const { result } = await send(path, 200, {
+			idempotency_key: randomUUID(),
+			edits: { lines: [{ line_id: "contact" }] },
+		});
+		assert.deepEqual((result as PlanReceipt).lines, [
+			{ line_id: "contact", status: "failed", error: "target_changed" },
+		]);
+	};
+	const ended = await answeredProposal(proposal);
+	await exampleCompanyContact("Example Current Contact");
+	await db.query(
+		`with stamp as (select set_config('engine.job', 'old_system', true))
+		update party_company set ended_on = current_date from stamp where person_id = $1`,
+		[contact.ref.id],
+	);
+	await confirm(ended.path);
+	const deleted = await answeredProposal(proposal);
+	await db.query(
+		`begin; set local engine.job = 'old_system';
+		delete from party_company where person_id = '${contact.ref.id}';
+		delete from party where id = '${contact.ref.id}'; commit`,
+	);
+	await confirm(deleted.path);
+});
+
 test("Doc approves an edited selection in plan order, receipts each save and replays once", async () => {
 	const { proposal, client: company, person } = await exampleSavePlan();
 	const { path, conversation_id } = await answeredProposal(proposal);

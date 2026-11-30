@@ -7,6 +7,7 @@ import { isCalendarDate } from "./calendar-date.ts";
 import { addCriticalDate, decideDate } from "./deals/critical-dates.ts";
 import { addDeal, dealOpeningPhaseRefusal } from "./deals/next-change.ts";
 import { addDealParty, removeDealParty } from "./deals/participants.ts";
+import { selectDocClientContacts } from "./doc-reads.ts";
 import { sqlState } from "./failure.ts";
 import type { DB } from "./next-database.d.ts";
 import { ACTING_USER } from "./next-save.ts";
@@ -142,7 +143,7 @@ const source = <const K extends readonly [string, ...string[]]>(kinds: K) =>
 		href: z.string(),
 	});
 const clientSource = source(["client"]);
-const contactSource = source(["lead", "client"]);
+const contactSource = source(["lead", "client", "contact"]);
 const dealSource = source(["deal"]);
 const earlierDeal = z.strictObject({ line_id: docPlanLineId });
 const dealTarget = z.union([earlierDeal, dealSource]);
@@ -366,15 +367,26 @@ async function applyPlanLine(
 	let id: string;
 	let change: Awaited<ReturnType<typeof planRevision>>;
 	if (kind === "client_contact") {
-		const { ref } = line.contact;
-		await lockTarget(tx, ref);
+		const { kind: sourceKind, id: personId } = line.contact.ref;
+		if (sourceKind !== "contact")
+			await lockTarget(tx, { kind: sourceKind, id: personId });
 		const person = await tx
 			.selectFrom("party")
 			.select("id")
-			.where("id", "=", ref.id)
+			.where("id", "=", personId)
 			.where("kind", "=", "person")
+			.forKeyShare()
 			.executeTakeFirst();
 		if (!person) throw new SaveRefusal(new Refusal(409, "target_changed"));
+		if (
+			sourceKind === "contact" &&
+			!(await selectDocClientContacts(tx)
+				.where("pc.person_id", "=", person.id)
+				.limit(1)
+				.forShare(["pc", "c"])
+				.executeTakeFirst())
+		)
+			throw new SaveRefusal(new Refusal(409, "target_changed"));
 		const party = await addDealParty(tx, {
 			deal_id,
 			party_id: person.id,
