@@ -1621,6 +1621,36 @@ test("Doc comparison queues two exact same-kind picks and preserves old single p
 	);
 });
 
+test("Doc rejects a comparison answer with no sources before any tool call", async () => {
+	const send = client();
+	const credential = await issue(owner);
+	const first = await sharedDeal("Example Maple Clinic");
+	const second = await sharedDeal("Example Willow Clinic");
+	const queued = await send("/turns", 202, {
+		idempotency_key: randomUUID(),
+		question: "Compare these two deals.",
+		context: { kind: "comparison", records: [first.ref, second.ref] },
+	});
+	const current = await claim(credential);
+	assert.equal(current.turn.id, queued.turn.id);
+	const response = await complete(credential, {
+		kind: "answered",
+		claim_id: current.claim_id,
+		answer: {
+			kind: "answer",
+			text: "Synthetic comparison with no sources.",
+			sources: [],
+		},
+	});
+	const { turns } = await send(`/conversations/${queued.conversation_id}`, 200);
+	const [saved] = turns;
+	assert.ok(saved);
+	assert.deepEqual(
+		{ status: response.status, state: saved.state, answer: saved.answer },
+		{ status: 422, state: "working", answer: null },
+	);
+});
+
 test("lists chats by their newest message and marks busy or waiting chats", async () => {
 	const [working, waiting, idle] = [randomUUID(), randomUUID(), randomUUID()];
 	const proposal = {

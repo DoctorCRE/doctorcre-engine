@@ -19,6 +19,7 @@ import {
 } from "./doc-link.ts";
 import type { DocChoice, DocChoices, DocProvider } from "./doc-models.ts";
 import { readDocClaimPreferences } from "./doc-preferences.ts";
+import { comparisonContext } from "./doc-reads.ts";
 import { type DocClaimState, validateDocAnswer } from "./doc-tools.ts";
 import type { DB } from "./next-database.d.ts";
 
@@ -514,13 +515,13 @@ export async function finishDocTurn(
 	const { kind, claim_id } = result;
 	const {
 		rows: [turn],
-	} = await sql<{ id: string; claim_state: DocClaimState }>`
+	} = await sql<{ id: string; claim_state: DocClaimState; context: unknown }>`
 		with locked as (
-			select id, claim_state, claim_until from doc_turn
+			select id, claim_state, claim_until, context from doc_turn
 			where owner_user_id = ${owner} and claim_id = ${claim_id} and state = 'working'
 			for update
 		)
-		select id, claim_state from locked where ${unexpired}
+		select id, claim_state, context from locked where ${unexpired}
 	`.execute(tx);
 	if (!turn) return 404;
 	const { provider } = turn.claim_state;
@@ -528,6 +529,8 @@ export async function finishDocTurn(
 
 	let answer = null;
 	if (kind === "answered") {
+		const comparison = comparisonContext.safeParse(turn.context).data;
+		if (comparison) turn.claim_state.comparison = comparison.records;
 		try {
 			answer = validateDocAnswer(result.answer, turn.claim_state);
 		} catch {
