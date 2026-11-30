@@ -44,7 +44,8 @@ test("Own Claude serves the signed-in read projections and exact filed text in b
 		select set_config('engine.job', 'old_system', true);
 		insert into party (id, kind, name) values
 			('${joe}', 'person', 'Example Joe'), ('${dell}', 'person', 'Example Dell'),
-			('${client}', 'company', 'Example Cedar');
+			('${client}', 'company', 'Example Cedar'),
+			('${id(22)}', 'company', 'Example closed');
 		insert into app_user (id, slug) values ('${joe}', 'joe'), ('${dell}', 'dell');
 		insert into role (slug, label) values ('client', 'Client');
 		insert into how_found (slug, label) values ('referral', 'Referral');
@@ -193,6 +194,35 @@ test("Own Claude serves the signed-in read projections and exact filed text in b
 	);
 
 	await t.test(
+		"projects invalid non-object arguments in both formats",
+		async () => {
+			const invalid = { status: "error", code: "invalid_input" };
+			for (const args of [
+				[],
+				["do not echo"],
+				null,
+				"do not echo",
+				42,
+				false,
+			]) {
+				const response = await rpc("tools/call", {
+					name: "deal_board",
+					arguments: args,
+				});
+				assert.equal(response.status, 200);
+				assert.deepEqual(await response.json(), {
+					jsonrpc: "2.0",
+					id: 1,
+					result: {
+						structuredContent: invalid,
+						content: [{ type: "text", text: JSON.stringify(invalid) }],
+					},
+				});
+			}
+		},
+	);
+
+	await t.test(
 		"orders direct deals before distinct linked deals and excludes mailbox-only matches",
 		async () => {
 			const found = await invoke("find", { query: "Example Cedar" });
@@ -296,7 +326,7 @@ test("Own Claude serves the signed-in read projections and exact filed text in b
 			for (const access of [joeToken, dellToken]) {
 				const recent = await invoke(
 					"recent_activity",
-					{ ref: deal, limit: 3 },
+					{ ref: `deal:${deal}`, limit: 3 },
 					access,
 				);
 				assert.partialDeepStrictEqual(recent.subject, { id: deal });
@@ -333,7 +363,7 @@ test("Own Claude serves the signed-in read projections and exact filed text in b
 				"ok",
 			);
 			const forClient = await invoke("recent_activity", {
-				ref: client,
+				ref: `company:${client}`,
 				limit: 2,
 			});
 			assert.ok(Array.isArray(forClient.entries));
@@ -374,6 +404,44 @@ test("Own Claude serves the signed-in read projections and exact filed text in b
 			);
 			assert.deepEqual(
 				await invoke("recent_activity", { ref: "Example Ambiguous" }),
+				{ status: "not_found" },
+			);
+		},
+	);
+
+	await t.test(
+		"resolves deal and company choices with the same UUID",
+		async () => {
+			const query = "Example closed";
+			const ambiguous = await invoke("recent_activity", { query });
+			assert.equal(ambiguous.status, "needs_disambiguation");
+			const choiceList = z.array(
+				z.object({ kind: z.string(), id: z.string(), ref: z.string() }),
+			);
+			const choices = choiceList.length(2).parse(ambiguous.choices);
+			assert.deepEqual(
+				choices.map(({ kind, id: subjectId }) => [kind, subjectId]),
+				[
+					["deal", id(22)],
+					["company", id(22)],
+				],
+			);
+			assert.equal(new Set(choices.map(({ ref }) => ref)).size, 2);
+			const found = await invoke("find", { query });
+			assert.deepEqual(
+				choiceList
+					.parse(found.matches)
+					.filter(({ id: subjectId }) => subjectId === id(22)),
+				choices,
+			);
+			for (const choice of choices) {
+				assert.partialDeepStrictEqual(
+					await invoke("recent_activity", { ref: choice.ref }),
+					{ status: "ok", subject: choice },
+				);
+			}
+			assert.deepEqual(
+				await invoke("recent_activity", { ref: `person:${id(22)}` }),
 				{ status: "not_found" },
 			);
 		},

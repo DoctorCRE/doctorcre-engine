@@ -57,11 +57,17 @@ const dealLink = (origin: string, id: string) =>
 
 type Named = { id: string; name: string };
 function dealChoice(origin: string, { id, name }: Named) {
-	return { kind: "deal", id, name, ref: id, href: dealLink(origin, id) };
+	return {
+		kind: "deal",
+		id,
+		name,
+		ref: `deal:${id}`,
+		href: dealLink(origin, id),
+	};
 }
 
 type Party = Named & {
-	kind: string;
+	kind: "company" | "person";
 	roles: string[];
 	lead_id: string | null;
 };
@@ -76,7 +82,7 @@ function partyChoice(
 			: lead_id
 				? appLink(origin, "leads", "lead", lead_id)
 				: appLink(origin, "relationships", "node", `party:${id}`);
-	return { kind, id, name, ref: id, href };
+	return { kind, id, name, ref: `${kind}:${id}`, href };
 }
 
 async function search(
@@ -104,10 +110,8 @@ async function find(
 		),
 		...parties.map((party) => partyChoice(origin, party)),
 	];
-	const byId = new Map(
-		matches.map((match) => [`${match.kind}:${match.id}`, match]),
-	);
-	const { values, truncated } = page([...byId.values()], 20);
+	const byRef = new Map(matches.map((match) => [match.ref, match]));
+	const { values, truncated } = page([...byRef.values()], 20);
 	return ok({ matches: values, truncated });
 }
 
@@ -239,17 +243,22 @@ async function recentActivity(
 	{ db, origin, userId }: Viewer,
 	{ query, ref, limit = 20 }: z.infer<typeof activityInput>,
 ) {
-	const term = ref ?? query?.trim() ?? "";
+	const term = ref === undefined ? query?.trim() : ref.split(":")[1];
+	if (!term || (ref !== undefined && !UUID.test(term))) return notFound;
 	const { parties, deals } = await search(db, term, 26, ref !== undefined);
 	const matches = [
 		...deals.map((deal) => dealChoice(origin, deal)),
 		...parties.map((party) => partyChoice(origin, party)),
 	];
-	const exact = matches.filter(({ ref }) => ref === term);
-	const named = matches.filter(
-		({ name }) => name.toLowerCase() === term.toLowerCase(),
+	let candidates = matches.filter((match) =>
+		ref === undefined ? match.id === term : match.ref === ref,
 	);
-	const candidates = exact.length ? exact : named.length ? named : matches;
+	if (ref === undefined && candidates.length === 0) {
+		const named = matches.filter(
+			({ name }) => name.toLowerCase() === term.toLowerCase(),
+		);
+		candidates = named.length ? named : matches;
+	}
 	const [subject] = candidates;
 	if (!subject) return notFound;
 	if (candidates.length > 1)

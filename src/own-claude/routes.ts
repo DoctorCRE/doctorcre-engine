@@ -370,7 +370,7 @@ claudeResource.all(
 			return c.body(null, 405, { ...headers, Allow: "POST" });
 		const [
 			{ Server },
-			{ CallToolRequestSchema, ListToolsRequestSchema },
+			{ CallToolRequestSchema, isJSONRPCRequest, ListToolsRequestSchema },
 			{ WebStandardStreamableHTTPServerTransport },
 		] = await Promise.all([
 			import("@modelcontextprotocol/sdk/server/index.js"),
@@ -396,6 +396,23 @@ claudeResource.all(
 		});
 		try {
 			await server.connect(transport);
+			const dispatch = transport.onmessage;
+			transport.onmessage = (message, extra) => {
+				if (isJSONRPCRequest(message) && message.method === "tools/call") {
+					const args = message.params?.arguments;
+					if (
+						args !== undefined &&
+						(args === null || typeof args !== "object" || Array.isArray(args))
+					) {
+						// The SDK requires a record before the strict reader schemas can reject it.
+						message = {
+							...message,
+							params: { ...message.params, arguments: { "": null } },
+						};
+					}
+				}
+				dispatch?.(message, extra);
+			};
 			const response = await transport.handleRequest(c.req.raw);
 			response.headers.set("Cache-Control", "no-store");
 			return response;
