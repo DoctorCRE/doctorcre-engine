@@ -9,6 +9,8 @@ before(async () => {
 	await setup();
 	// These publication fixtures precede party counties, the knowledge store and the practice type list.
 	await db.query(`
+		drop function next.vendor_outreach_session(uuid);
+		drop table next.doc_skill_session;
 		alter table next.doc_conversation drop column forked_from_turn_id, drop column forked_from_conversation_id;
 		drop trigger check_doc_waiting_question on next.doc_turn;
 		drop function next.check_doc_waiting_question();

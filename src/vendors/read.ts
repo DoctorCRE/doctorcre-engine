@@ -420,6 +420,119 @@ const nextPeople = sql<object[]>`(select coalesce(jsonb_agg(jsonb_build_object(
 		'observed_at', null, 'expires_on', null)
 ) order by c.id), '[]') from ${nextVendorContacts} c where btrim(c.name) <> '')`;
 
+type OutreachContact = {
+	contact_id: string;
+	name: string;
+	email: string;
+};
+type Candidate = OutreachContact & { hold_reason: string | null };
+type VendorOutreach = {
+	id: string;
+	name: string;
+	firm_hold: string | null;
+	contacts: Candidate[];
+};
+
+export function vendorOutreachSource({ id, name }: VendorOutreach) {
+	return {
+		ref: { kind: "vendor" as const, id },
+		label: name,
+		href: `/vendors?record=${id}`,
+	};
+}
+
+export async function readVendorOutreach(db: Transaction<NextDB>, id: string) {
+	const {
+		rows: [vendor],
+	} = await sql<VendorOutreach>`
+		with current_company as (
+			select person_id, company_id from party_company
+			where (person_id = ${id} or company_id = ${id})
+				and (started_on is null or started_on <= current_date)
+				and (ended_on is null or ended_on > current_date)
+		)
+		select p.id, p.name, coalesce(hold.reason, (
+			select firm_hold.reason from current_company link
+			join active_do_not_contact firm_hold on firm_hold.party_id = link.company_id
+			where link.person_id = p.id order by firm_hold.party_id limit 1
+		)) as firm_hold,
+		coalesce((
+			select jsonb_agg(contact order by lower(contact.name), contact.contact_id, contact.email)
+			from (
+				select c.id as contact_id, c.name, e.address as email, ch.reason as hold_reason
+				from (
+					select p.id where p.kind = 'person'
+					union
+					select person_id from current_company where company_id = p.id
+				) member
+				join party c on c.id = member.id and btrim(c.name) <> ''
+				join party_email e on e.party_id = c.id
+				left join active_do_not_contact ch on ch.party_id = c.id
+			) contact
+		), '[]') as contacts
+		from party p join party_role r on r.party_id = p.id and r.role = 'vendor'
+		left join active_do_not_contact hold on hold.party_id = p.id
+		where p.id = ${id}
+	`.execute(db);
+	return vendor;
+}
+
+const ready = { readiness: "ready", hold_reason: null } as const;
+const noEmail = { readiness: "no_email", hold_reason: null } as const;
+const blocked = (hold_reason: string) =>
+	({ readiness: "blocked", hold_reason }) as const;
+
+export function vendorOutreachReadiness(vendor: VendorOutreach) {
+	const eligible_contacts = vendor.firm_hold
+		? []
+		: vendor.contacts.flatMap(({ hold_reason, ...contact }) =>
+				hold_reason === null ? [contact] : [],
+			);
+	const hold = vendor.firm_hold ?? vendor.contacts[0]?.hold_reason;
+	const readiness = eligible_contacts.length
+		? ready
+		: hold
+			? blocked(hold)
+			: noEmail;
+	return { ...readiness, eligible_contacts };
+}
+
+export async function checkVendorOutreachRecipient(
+	db: Transaction<NextDB>,
+	id: string,
+	recipient: Pick<OutreachContact, "contact_id" | "email">,
+) {
+	const vendor = await readVendorOutreach(db, id);
+	if (!vendor) return "vendor_not_found" as const;
+	const contact = vendor.contacts.find(
+		({ contact_id, email }) =>
+			contact_id === recipient.contact_id && email === recipient.email,
+	);
+	if (!contact) return "ineligible" as const;
+	const hold = vendor.firm_hold ?? contact.hold_reason;
+	return hold ? blocked(hold) : ready;
+}
+
+type OutreachSession = {
+	state: "idle" | "working" | "needs_input" | "done";
+	conversation_id: string | null;
+	completed_at: string | null;
+};
+
+export async function vendorOutreachSession(
+	db: Transaction<NextDB>,
+	id: string,
+) {
+	const {
+		rows: [session],
+	} = await sql<OutreachSession>`
+		select * from next.vendor_outreach_session(${id})
+	`.execute(db);
+	return (
+		session ?? { state: "idle", conversation_id: null, completed_at: null }
+	);
+}
+
 export const nextVendorCategory = sql<{ slug: string; label: string }>`(
 	select r.slug, r.label from party_role cr
 	join role r on r.slug = cr.role where cr.party_id = p.id and r.category_of = 'vendor'
@@ -678,11 +791,22 @@ export async function readNextVendor(
 		)
 		.executeTakeFirst();
 	if (!record) throw new BusinessRefusal({ error: "RECORD_NOT_FOUND" });
+	const vendor = await readVendorOutreach(db, record.id);
+	if (!vendor) throw new BusinessRefusal({ error: "RECORD_NOT_FOUND" });
+	const outreach = {
+		...vendorOutreachReadiness(vendor),
+		...(await vendorOutreachSession(db, record.id)),
+	};
 	return recordAnswer(
 		"vendors",
 		viewer,
 		rateNextVendor(
-			{ ...record, id: requestedUuid ?? record.id, party_id: record.id },
+			{
+				...record,
+				id: requestedUuid ?? record.id,
+				party_id: record.id,
+				outreach,
+			},
 			stamp.observedAt.valueOf(),
 		),
 		null,

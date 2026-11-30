@@ -107,7 +107,7 @@ The owner approved this design on 2026-11-25. Check each line on a signed-in app
 
 ## Start Doc from a button
 
-One pattern serves every button that hands a job to Doc: **Build client website**, **Draft requirement email** and **Compare LOIs** on a deal, and **Reach out** on a lead. A new job adds one row to the [skill list](../new-database.md#doc-skill-sessions), not a new screen. What each skill does inside its session is not designed here. The engine parts are not built yet.
+One pattern serves every button that hands a job to Doc. Deals offer **Build client website**, **Draft requirement email**, and **Compare LOIs**. Leads offer **Reach out**. Vendors offer **Draft email**. Each opens the partner's own session for that record and skill. [Skill sessions](../new-database.md#doc-skill-sessions)
 
 - [ ] The button sits on the record and starts with a verb that says what Doc will do.
 - [ ] Clicking it opens Ask Doc in a new chat named for the job and the record, such as "Ask Doc / Client website for Example Dental". The chat's first line says where it started, such as "Started from Example Dental, second office · Client website". The record's name opens the record.
@@ -118,16 +118,17 @@ One pattern serves every button that hands a job to Doc: **Build client website*
 - [ ] From then on the button shows the job's state, such as "Building client website · Started 2:14 PM", "Doc has a question · Answer", then "Update client website · Built Nov 9". Clicking it reopens the same chat.
 - [ ] The result is saved to the record: the website on the deal, the comparison sheet in the deal's Documents, or the sent email in the deal's or lead's Activity.
 
-| Button                                                   | Where                               | Doc first checks                                                   | Doc asks for                                                                       | Result                                         |
-| -------------------------------------------------------- | ----------------------------------- | ------------------------------------------------------------------ | ---------------------------------------------------------------------------------- | ---------------------------------------------- |
-| **Build client website**, then **Update client website** | Deal Overview, Client portal, Tours | Client, market, size, use, must-haves from calls and notes         | Which properties (MLS reports dropped in, or links), what to show, what to feature | The site, linked on the deal                   |
-| **Draft requirement email**                              | Deal Overview                       | Requirements, market, timing, brokers already on the deal          | Anything missing, and who it goes to                                               | An email, approved and sent                    |
-| **Compare LOIs**                                         | Deal Overview                       | Every LOI filed on the deal                                        | Missing LOIs, dropped in                                                           | A comparison sheet in the deal's Documents     |
-| **Reach out**                                            | Each lead                           | The lead's record and earlier contact, then research on the person | A few questions                                                                    | An email, approved and sent, saved to the lead |
+| Button                                                   | Where                               | Doc first checks                                                    | Doc asks for                                                                       | Result                                                |
+| -------------------------------------------------------- | ----------------------------------- | ------------------------------------------------------------------- | ---------------------------------------------------------------------------------- | ----------------------------------------------------- |
+| **Build client website**, then **Update client website** | Deal Overview, Client portal, Tours | Client, market, size, use, must-haves from calls and notes          | Which properties (MLS reports dropped in, or links), what to show, what to feature | The site, linked on the deal                          |
+| **Draft requirement email**                              | Deal Overview                       | Requirements, market, timing, brokers already on the deal           | Anything missing, and who it goes to                                               | An email, approved and sent                           |
+| **Compare LOIs**                                         | Deal Overview                       | Every LOI filed on the deal                                         | Missing LOIs, dropped in                                                           | A comparison sheet in the deal's Documents            |
+| **Reach out**                                            | Each lead                           | The lead's record and earlier contact, then research on the person  | A few questions                                                                    | An email, approved and sent, saved to the lead        |
+| **Draft email**                                          | Vendor card                         | The exact vendor, relationship history, eligible contacts and holds | The purpose and, when several contacts qualify, who should receive it              | An approved email saved in the vendor's Conversations |
 
 ### Approve and send
 
-A job that writes an email ends with one card in the chat. The requirement email, lead outreach and any later email job use it.
+A job that writes an email ends with one card in the chat. Requirement email, lead outreach, and vendor outreach use it. A vendor's **Email to** chat restricts edited recipients to current eligible contacts. The send checks the selected contact and firm again so a hold added while drafting can stop it with the recorded reason.
 
 - [ ] The card shows To, Subject and the body, each a plain text box the partner can type in. Under its top line it says where the email goes from and where it is saved, such as "Email from your CARR mailbox · saved to the lead when sent".
 - [ ] **Approve and send** is the one orange button. It sends exactly the text on the card from the signed-in partner's own mailbox. Nothing sends before that click.

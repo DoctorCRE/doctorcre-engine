@@ -1855,6 +1855,18 @@ Both requests return `{ skill, title, record: { ref: { kind, id }, label, href }
 
 [The skill-session migration](../schema/add-doc-skill-sessions.sql) binds each session to its owner's conversation and record. The record detail and verified result wiring follow the related slices in [Doc skills](doc-skills/README.md).
 
+**Vendor outreach.** The new-schema vendor detail read at `GET /api/engine/vendors/{id}` includes `record.outreach` with `readiness`, `hold_reason`, `eligible_contacts`, `state`, `conversation_id`, and `completed_at`. Pass `record.party_id` to Doc. This is the exact vendor's current party ID, including when the detail read opened through a copied ID or reference.
+
+- `eligible_contacts` lists `{ contact_id, name, email }` for the person vendor or the company vendor's current named contacts, one entry per eligible address. A current affiliation has started or has no known start, and ends after today or has no end date. A contact hold removes that contact's addresses. The vendor's hold blocks the entire list. A current firm's hold also blocks outreach to a person vendor.
+- `readiness` is `ready` with at least one eligible address, `no_email` when the contacts have no addresses, or `blocked` when the vendor is held or every address belongs to a held contact. `hold_reason` gives the recorded reason on a block and is otherwise null.
+- `state` is `idle`, `working`, `needs_input`, or `done`. The acting partner's `conversation_id` reopens their exact session and is null before their first launch. `completed_at` is the recorded ISO timestamp of a completed result and is otherwise null.
+
+`GET` and `POST /api/engine/doc/skill-sessions/vendor/{id}/vendor_outreach` return these fields with `skill`, `title`, and `record`. The same `{ idempotency_key, rerun? }` launch body opens or reruns the partner's exact chat. A blocked or missing-email launch returns `409 target_changed` with `readiness` and `hold_reason`. A claim can read its bound `vendor:{id}` source for the current eligible addresses and recent relationship activity.
+
+`POST /api/engine/doc/skill-sessions/vendor/{id}/vendor_outreach/recipient` checks `{ contact_id, email }` against the current records. It returns `200 { readiness: "ready", hold_reason: null }` for a current eligible destination, `400 invalid_field_value` for a contact/address pair outside the vendor's contacts, or `409 target_changed` with `readiness: "blocked"` and the recorded firm or contact reason. The check reads fresh restrictions each time. The approval and send flow in [D-D3](doc-skills/slices.md) uses the same check at dispatch and records completion after verified delivery and filing.
+
+Apply [the vendor outreach migration](../schema/add-doc-vendor-outreach.sql) after the skill-session migration and before deploying the vendor read. It grants the reader an owner-checked function for the three session status fields. The Doc session and turn tables retain their private grants.
+
 ### Send a new email from Doc
 
 **Approve and send** sends a new email, not a reply, from the signed-in partner's own mailbox, with exactly the recipients, subject and body on the card. Each recipient gets their own copy. Only the partner's click sends, under the [confirmed save](#confirmed-saves-and-receipts) rules, and the model has no route to send. The engine files the sent email to the deal or lead and answers sent or failed. A failed send keeps the draft for **Retry**. Not checked: how much of [reply delivery](#22-reply-drafts-and-their-delivery) and the 2026-11-21 change that lets Doc start a reply already covers this.

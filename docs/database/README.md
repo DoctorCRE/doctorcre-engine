@@ -110,7 +110,7 @@ flowchart LR
   a-home-calendar["Home and calendar"]
   a-relationships ---|1| a-home-calendar
   a-doc["Doc"]
-  a-relationships ---|2| a-doc
+  a-relationships ---|4| a-doc
   a-users-jobs["Users and jobs"]
   a-relationships ---|26| a-users-jobs
   click a-relationships href "https://github.com/DoctorCRE/doctorcre-engine/blob/main/docs/database/tables/viewpoint-relationships.md"
@@ -214,7 +214,7 @@ flowchart LR
   a-home-calendar["Home and calendar"]
   a-deals ---|2| a-home-calendar
   a-doc["Doc"]
-  a-deals ---|1| a-doc
+  a-deals ---|2| a-doc
   a-invoices["Invoices"]
   a-deals ---|3| a-invoices
   a-tours["Tours"]

@@ -84,6 +84,8 @@ Vendors opens on a tile for each vendor category.
 - [ ] A vendor's Territory shows once, under Where.
 - [ ] A person vendor is listed under Contacts & offices with their own phone, mobile and email. The card does not repeat Phone, Mobile or Email elsewhere. A contact shows Phone and Mobile as separate fields. A company vendor keeps its own company line.
 - [ ] Contact status shows only when it is not Active, and reads "Nurture", "Paused" or "Do not contact", never the stored code.
+- [ ] **Draft email** opens the partner's **Email to** chat for this vendor. The button shows working, needs input, or done with its date and reopens the same chat. The other partner has their own session.
+- [ ] With no contact address, show **No email on file** and **Add email**. A hold on the vendor, or holds on all contacts with addresses, blocks launch and shows the recorded reason. If some contacts are held, the chooser offers the remaining eligible contacts. A new hold on the selected contact or firm stops the send and shows the reason. Sent mail appears in this vendor's **Conversations**. [Engine contract](../new-database.md#doc-skill-sessions)
 - [ ] A section with nothing to show is not drawn. A vendor with no deal history and no note has no Partnership block. A deal count of zero is hidden, because the engine sends zero when no deal history is recorded.
 
 Mail capture can save an unconfirmed introduction with source **Found in email**. The Relationships lists and counts include only confirmed introductions.

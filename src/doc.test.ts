@@ -49,11 +49,6 @@ const refusal = {
 
 before(async () => {
 	await setup();
-	const skillSession = await db.query<{ relation: string | null }>(
-		"select to_regclass('next.doc_skill_session') as relation",
-	);
-	if (!skillSession.rows[0]?.relation)
-		await db.query(await readSchema("add-doc-skill-sessions.sql"));
 	await db.query(`begin; set local engine.job = 'old_system';
 		insert into party (id, kind, name) values
 			('${owner}', 'person', 'Example One'), ('${other}', 'person', 'Example Two'),
@@ -1939,7 +1934,8 @@ test("the claim-state migration preserves old turns and enforces one queued or w
 	await old.setup();
 	t.after(old.cleanup);
 	await old.db.query(`alter table reply_draft drop constraint reply_draft_confirmed_doc_turn_owner_fkey;
-		drop table doc_knowledge_revision;
+		drop function vendor_outreach_session(uuid);
+		drop table doc_knowledge_revision, doc_skill_session;
 		drop table doc_turn, doc_conversation`);
 	await old.db.query(await readSchema("add-doc-conversations.sql"));
 	const partner = randomUUID();
@@ -2187,6 +2183,271 @@ test("Doc skill status follows the exact claim and reruns in the same chat", asy
 		turns.map((turn) => turn.context),
 		[context, context, context],
 	);
+});
+
+async function exampleOutreachVendor() {
+	const [vendor, held, free, outsider] = [
+		randomUUID(),
+		randomUUID(),
+		randomUUID(),
+		randomUUID(),
+	];
+	await db.query(`begin; set local engine.job = 'old_system';
+		insert into role (slug, label) values ('vendor', 'Vendor') on conflict do nothing;
+		insert into party (id, kind, name) values
+			('${vendor}', 'company', 'Example Firm'), ('${held}', 'person', 'Example First'),
+			('${free}', 'person', 'Example Second'), ('${outsider}', 'person', 'Example Outsider');
+		insert into party_role (party_id, role) values ('${vendor}', 'vendor');
+		insert into party_company (person_id, company_id) values
+			('${held}', '${vendor}'), ('${free}', '${vendor}');
+		insert into party_email (party_id, address, label) values
+			('${held}', 'first@example.test', 'work'), ('${free}', 'second@example.test', 'work'),
+			('${outsider}', 'outsider@example.test', 'work');
+		commit;`);
+	return { vendor, held, free, outsider };
+}
+
+test("vendor outreach rechecks the selected contact and firm after launch", async () => {
+	const { vendor, held, free, outsider } = await exampleOutreachVendor();
+	const send = client();
+	const path = `/skill-sessions/vendor/${vendor}/vendor_outreach` as const;
+	const key = { idempotency_key: randomUUID() };
+	const post = await send(path, 200, key);
+	assert.deepEqual(post.record, {
+		ref: { kind: "vendor", id: vendor },
+		label: "Example Firm",
+		href: `/vendors?record=${vendor}`,
+	});
+	assert.equal(post.title, "Email to Example Firm");
+	assert.ok(post.conversation_id);
+	const reopened = await send(chatPath(post.conversation_id), 200);
+	assert.equal(reopened.conversation.title, post.title);
+	assert.equal(
+		(await send(path, 200, { idempotency_key: randomUUID() })).conversation_id,
+		post.conversation_id,
+	);
+	const recheck = `${path}/recipient`;
+	const first = { contact_id: held, email: "first@example.test" };
+	const second = { contact_id: free, email: "second@example.test" };
+	const ready = { readiness: "ready", hold_reason: null };
+	assert.deepEqual(await send(recheck, 200, first), ready);
+	assert.equal(
+		(
+			await send(recheck, 400, {
+				contact_id: outsider,
+				email: "outsider@example.test",
+			})
+		).error,
+		"invalid_field_value",
+	);
+	assert.equal(
+		(await send(recheck, 400, { ...first, email: second.email })).error,
+		"invalid_field_value",
+	);
+
+	await db.query(
+		`with stamp as (select set_config('engine.job', 'old_system', true))
+		insert into do_not_contact (party_id, reason) select $1, 'Example new contact hold' from stamp`,
+		[held],
+	);
+	assert.partialDeepStrictEqual(await send(recheck, 409, first), {
+		readiness: "blocked",
+		hold_reason: "Example new contact hold",
+	});
+	assert.deepEqual(await send(recheck, 200, second), ready);
+
+	await db.query(
+		`with stamp as (select set_config('engine.job', 'old_system', true))
+		insert into do_not_contact (party_id, reason) select $1, 'Example new firm hold' from stamp`,
+		[vendor],
+	);
+	const blocked = {
+		readiness: "blocked",
+		hold_reason: "Example new firm hold",
+	};
+	assert.partialDeepStrictEqual(await send(recheck, 409, second), blocked);
+	assert.partialDeepStrictEqual(await send(path, 409, key), blocked);
+	const otherPartner = client("dell");
+	assert.partialDeepStrictEqual(
+		await otherPartner(path, 409, { idempotency_key: randomUUID() }),
+		blocked,
+	);
+	assert.equal((await otherPartner(path, 200)).conversation_id, null);
+});
+
+test("vendor outreach refuses to launch when every address is held or missing", async () => {
+	const { vendor, held, free } = await exampleOutreachVendor();
+	const send = client();
+	const path = `/skill-sessions/vendor/${vendor}/vendor_outreach` as const;
+	await db.query(
+		`begin; set local engine.job = 'old_system';
+		delete from party_email where party_id = '${free}';
+		insert into do_not_contact (party_id, reason) values ('${held}', 'Example only contact hold');
+		commit;`,
+	);
+	const key = { idempotency_key: randomUUID() };
+	assert.partialDeepStrictEqual(await send(path, 409, key), {
+		readiness: "blocked",
+		hold_reason: "Example only contact hold",
+	});
+	await db.query(
+		`with stamp as (select set_config('engine.job', 'old_system', true))
+		delete from party_email using stamp where party_id = $1`,
+		[held],
+	);
+	assert.partialDeepStrictEqual(await send(path, 409, key), {
+		readiness: "no_email",
+		hold_reason: null,
+	});
+	assert.equal((await send(path, 200)).conversation_id, null);
+});
+
+test("the outreach claim reads only its exact vendor and current eligible addresses", async () => {
+	const { vendor, held, free } = await exampleOutreachVendor();
+	const { vendor: unrelated } = await exampleOutreachVendor();
+	const send = client();
+	const { conversation_id } = await send(
+		`/skill-sessions/vendor/${vendor}/vendor_outreach`,
+		200,
+		{ idempotency_key: randomUUID() },
+	);
+	assert.ok(conversation_id);
+	const credential = await issue(owner);
+	const { claim_id, turn } = await claim(credential);
+	assert.deepEqual(turn.context, {
+		kind: "vendor",
+		id: vendor,
+		skill: "vendor_outreach",
+	});
+	const read = async (id: string) => {
+		const response = await mac.request(
+			"/mcp",
+			{
+				method: "POST",
+				headers: {
+					Authorization: `Bearer ${credential}`,
+					"Doc-Claim-Id": claim_id,
+					"Content-Type": "application/json",
+					Accept: "application/json, text/event-stream",
+				},
+				body: JSON.stringify({
+					jsonrpc: "2.0",
+					id: 1,
+					method: "tools/call",
+					params: { name: "read", arguments: { source: `vendor:${id}` } },
+				}),
+			},
+			{ DATABASE_WRITER: { connectionString }, DATABASE: { connectionString } },
+		);
+		assert.equal(response.status, 200);
+		const { result } = await response.json<{
+			result: { isError?: boolean; content: { text: string }[] };
+		}>();
+		assert.ok(!result.isError, JSON.stringify(result));
+		return JSON.parse(result.content[0]?.text ?? "null");
+	};
+	assert.equal(await read(unrelated), null);
+	await db.query(
+		`with stamp as (select set_config('engine.job', 'old_system', true)),
+		hold as (
+			insert into do_not_contact (party_id, reason) select $1, 'Example hold' from stamp
+		), note as (
+			insert into activity (kind, happened_at, summary)
+			select 'note', now(), 'Example relationship note' from stamp returning id
+		)
+		insert into activity_about (activity_id, party_id) select id, $2 from note`,
+		[held, vendor],
+	);
+	assert.partialDeepStrictEqual(await read(vendor), {
+		ref: { kind: "vendor", id: vendor },
+		eligible_contacts: [
+			{
+				contact_id: free,
+				name: "Example Second",
+				email: "second@example.test",
+			},
+		],
+		activity: [{ summary: "Example relationship note" }],
+	});
+	assert.equal(
+		(await send(chatPath(conversation_id), 200)).turns[0]?.id,
+		turn.id,
+	);
+});
+
+test("the vendor outreach migration preserves a completed Doc session and matches fresh storage", async () => {
+	const prior = copyTest();
+	await prior.setup();
+	try {
+		await prior.db.query(
+			"drop function vendor_outreach_session(uuid); drop table doc_skill_session",
+		);
+		await prior.db.query(await readSchema("add-doc-skill-sessions.sql"));
+		const [partner, deal, chat] = [randomUUID(), randomUUID(), randomUUID()];
+		await prior.db.query(`begin; set local engine.job = 'old_system';
+			insert into party (id, kind, name) values ('${partner}', 'person', 'Example Partner');
+			insert into app_user (id, slug) values ('${partner}', 'joe');
+			insert into deal (id, name, owner_user_id) values ('${deal}', 'Example Deal', '${partner}');
+			insert into doc_conversation (id, owner_user_id) values ('${chat}', '${partner}');
+			insert into doc_turn (conversation_id, owner_user_id, position, idempotency_key, request_hash, question, state, answer)
+				values ('${chat}', '${partner}', 1, gen_random_uuid(), 'example', 'Example request', 'answered', '{"kind":"answer"}');
+			insert into doc_skill_session (conversation_id, owner_user_id, skill, deal_id, completed_position, completed_at)
+				values ('${chat}', '${partner}', 'compare_lois', '${deal}', 1, '2026-11-29T18:00:00Z');
+			commit;`);
+		const migration = await readSchema("add-doc-vendor-outreach.sql");
+		await prior.db.query(migration);
+		await prior.db.query(migration);
+		const catalog = (database: typeof db) =>
+			database.query(`
+			select a.attname as name,
+				concat_ws(':', format_type(a.atttypid, a.atttypmod), a.attnotnull,
+					pg_get_expr(d.adbin, d.adrelid), a.attacl) as definition
+			from pg_attribute a left join pg_attrdef d on (d.adrelid, d.adnum) = (a.attrelid, a.attnum)
+			where a.attrelid = 'next.doc_skill_session'::regclass and a.attnum > 0 and not a.attisdropped
+			union all
+			select conname, pg_get_constraintdef(oid) from pg_constraint
+			where conrelid = 'next.doc_skill_session'::regclass
+			union all
+			select policyname, concat_ws(':', roles, qual, with_check) from pg_policies
+			where schemaname = 'next' and tablename = 'doc_skill_session'
+			union all
+			select proname, concat_ws(':', pg_get_functiondef(oid), proacl) from pg_proc
+			where oid = 'next.vendor_outreach_session(uuid)'::regprocedure
+			order by name, definition
+		`);
+		assert.deepEqual((await catalog(prior.db)).rows, (await catalog(db)).rows);
+		const { rows } = await prior.db.query(`
+			select conversation_id, deal_id, vendor_id, completed_position, completed_at::text
+			from doc_skill_session
+		`);
+		assert.deepEqual(rows, [
+			{
+				conversation_id: chat,
+				deal_id: deal,
+				vendor_id: null,
+				completed_position: 1,
+				completed_at: "2026-11-29 18:00:00+00",
+			},
+		]);
+		for (const database of [db, prior.db]) {
+			const {
+				rows: [access],
+			} = await database.query(`
+				select has_function_privilege('engine_reader', 'next.vendor_outreach_session(uuid)', 'execute') as read_status,
+					has_table_privilege('engine_reader', 'next.doc_skill_session', 'select') as read_sessions,
+					has_table_privilege('engine_reader', 'next.doc_turn', 'select') as read_turns,
+					has_table_privilege('engine_reader', 'next.doc_conversation', 'select') as read_chats
+			`);
+			assert.deepEqual(access, {
+				read_status: true,
+				read_sessions: false,
+				read_turns: false,
+				read_chats: false,
+			});
+		}
+	} finally {
+		await prior.cleanup();
+	}
 });
 
 test("a first question and follow-ups cite the exact records and ask which lead when names match", async () => {

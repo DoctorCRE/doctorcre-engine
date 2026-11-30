@@ -62,6 +62,12 @@ export async function withDocTools<T>(
 		partnerId: owner,
 		filingProposal,
 		draft: draftContext.safeParse(turn.context).data,
+		vendor:
+			context?.kind === "vendor" &&
+			context.skill === "vendor_outreach" &&
+			isUuid(context.id)
+				? context.id
+				: undefined,
 		deal:
 			isArguments(turn.context) &&
 			turn.context.kind === "deal" &&

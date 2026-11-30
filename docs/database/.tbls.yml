@@ -214,6 +214,7 @@ viewpoints:
       - next.doc_link
       - next.doc_link_provider
       - next.doc_model_choice
+      - next.doc_skill_session
       - next.doc_turn
       - next.doc_knowledge_revision
   - id: invoices

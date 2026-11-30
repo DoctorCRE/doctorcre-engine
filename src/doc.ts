@@ -54,6 +54,13 @@ import {
 } from "./save.ts";
 import { isArguments } from "./save-door.ts";
 import { isUuid } from "./uuid.ts";
+import {
+	checkVendorOutreachRecipient,
+	readVendorOutreach,
+	vendorOutreachReadiness,
+	vendorOutreachSession,
+	vendorOutreachSource,
+} from "./vendors/read.ts";
 
 type DocEnv = WriterEnv & PartnerSessionEnv & DatabaseEnv;
 type DocTransaction = Transaction<DB>;
@@ -104,6 +111,11 @@ const docSkillContext = z.union([
 		id: contextId,
 		skill: z.literal("lead_outreach"),
 	}),
+	z.strictObject({
+		kind: z.literal("vendor"),
+		id: contextId,
+		skill: z.literal("vendor_outreach"),
+	}),
 ]);
 type DocSkillContext = z.infer<typeof docSkillContext>;
 const skillTitles = {
@@ -111,6 +123,7 @@ const skillTitles = {
 	requirement_email: "Draft requirement email",
 	compare_lois: "Compare LOIs",
 	lead_outreach: "Reach out",
+	vendor_outreach: "Draft email",
 } satisfies Record<DocSkillContext["skill"], string>;
 
 type Ask = {
@@ -237,7 +250,9 @@ const turnsOnBranch = sql`from branch b join doc_turn t on t.conversation_id = b
 	where t.owner_user_id = ${ACTING_USER} and not t.cancelled_while_waiting
 		and (b.before_position is null or t.position < b.before_position)`;
 
-const conversationFields = sql`c.id, to_jsonb(c.created_at) #>> '{}' as created_at, left(first.question, 80) as title,
+const conversationTitleLength = 80;
+const conversationFields = sql`c.id, to_jsonb(c.created_at) #>> '{}' as created_at,
+		left(first.question, ${conversationTitleLength}) as title,
 		to_jsonb(latest.created_at) #>> '{}' as last_message_at,
 		case when latest.state in ('queued', 'working', 'waiting') then 'working'
 			when latest.answer ->> 'kind' = 'clarification' or exists (
@@ -575,6 +590,7 @@ async function skillSessionStatus(
 	tx: DocTransaction,
 	context: DocSkillContext,
 ) {
+	if (context.kind === "vendor") return vendorOutreachSession(tx, context.id);
 	const {
 		rows: [row],
 	} = await sql<SkillStatus>`
@@ -606,13 +622,9 @@ async function skillSessionStatus(
 async function launchSkill(
 	tx: DocTransaction,
 	context: DocSkillContext,
-	launch: { key: string; rerun: boolean },
+	launch: { key: string; rerun: boolean; question?: string },
 ) {
 	const { kind, id, skill } = context;
-	await sql`select pg_advisory_xact_lock(hashtextextended(
-		'doc-skill:' || ${ACTING_USER}::text || ':' || ${skill} || ':' || ${id}, 0))`.execute(
-		tx,
-	);
 	const current = await skillSessionStatus(tx, context);
 	if (current.conversation_id && !launch.rerun) return current;
 
@@ -626,13 +638,12 @@ async function launchSkill(
 				.executeTakeFirstOrThrow()
 		).id;
 	if (!current.conversation_id) {
-		await sql`insert into doc_skill_session (conversation_id, owner_user_id, skill, deal_id, lead_id)
+		await sql`insert into doc_skill_session (conversation_id, owner_user_id, skill, deal_id, lead_id, vendor_id)
 			values (${conversation_id}, ${ACTING_USER}, ${skill},
-				${kind === "deal" ? id : null}, ${kind === "lead" ? id : null})`.execute(
-			tx,
-		);
+				${kind === "deal" ? id : null}, ${kind === "lead" ? id : null},
+				${kind === "vendor" ? id : null})`.execute(tx);
 	}
-	const question = `${skillTitles[skill]} for this ${kind}`;
+	const question = launch.question ?? `${skillTitles[skill]} for this ${kind}`;
 	await reserve(
 		tx,
 		{ key: launch.key, args: { question, conversation_id, context } },
@@ -664,6 +675,35 @@ async function skillSession(c: Context<DocEnv>, start: boolean) {
 	}
 	return c.json(
 		await transact(c, async (tx) => {
+			if (launch)
+				await sql`select pg_advisory_xact_lock(hashtextextended(
+					'doc-skill:' || ${ACTING_USER}::text || ':' || ${context.skill} || ':' || ${context.id}, 0))`.execute(
+					tx,
+				);
+			if (context.kind === "vendor") {
+				const vendor = await readVendorOutreach(tx, context.id);
+				if (!vendor) return reject(404, "not_found");
+				const { readiness, hold_reason, eligible_contacts } =
+					vendorOutreachReadiness(vendor);
+				if (launch && readiness !== "ready")
+					throw new SaveRefusal(
+						new Refusal(409, "target_changed", { readiness, hold_reason }),
+					);
+				const title = [...`Email to ${vendor.name}`]
+					.slice(0, conversationTitleLength)
+					.join("");
+				return {
+					skill: context.skill,
+					title,
+					record: vendorOutreachSource(vendor),
+					readiness,
+					hold_reason,
+					eligible_contacts,
+					...(launch
+						? await launchSkill(tx, context, { ...launch, question: title })
+						: await vendorOutreachSession(tx, context.id)),
+				};
+			}
 			const record = await readDocRecordPick(tx, context);
 			if (!record) return reject(404, "not_found");
 			const status = launch
@@ -677,6 +717,32 @@ async function skillSession(c: Context<DocEnv>, start: boolean) {
 			};
 		}),
 	);
+}
+
+const vendorRecipient = z.strictObject({
+	contact_id: contextId,
+	email: z.string().trim().toLowerCase().min(1).max(320),
+});
+
+async function recheckVendorRecipient(c: Context<DocEnv>, id: string) {
+	const vendor = contextId.safeParse(id);
+	if (!vendor.success) return reject(404, "not_found");
+	const parsed = vendorRecipient.safeParse(
+		await c.req.json().catch(() => null),
+	);
+	if (!parsed.success)
+		return reject(400, "invalid_field_value", ["contact_id", "email"]);
+	const result = await transact(
+		c,
+		(tx) => checkVendorOutreachRecipient(tx, vendor.data, parsed.data),
+		{ expire: false },
+	);
+	if (result === "vendor_not_found") return reject(404, "not_found");
+	if (result === "ineligible")
+		return reject(400, "invalid_field_value", ["contact_id", "email"]);
+	if (result.readiness === "blocked")
+		throw new SaveRefusal(new Refusal(409, "target_changed", result));
+	return c.json(result);
 }
 
 function transact<T>(
@@ -757,6 +823,9 @@ export function docRoutes() {
 		})
 		.get("/skill-sessions/:kind/:id/:skill", (c) => skillSession(c, false))
 		.post("/skill-sessions/:kind/:id/:skill", (c) => skillSession(c, true))
+		.post("/skill-sessions/vendor/:id/vendor_outreach/recipient", (c) =>
+			recheckVendorRecipient(c, c.req.param("id")),
+		)
 		.post("/turns", async (c) => {
 			const request = await parseAsk(c);
 			const result = await transact(c, (tx) => reserve(tx, request));

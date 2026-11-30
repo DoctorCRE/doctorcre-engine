@@ -14,10 +14,12 @@ config:
 flowchart LR
   center["Doc conversation"]
   center --- center
-  n1["Doc turn"]
+  n1["Doc skill session"]
   center --- n1
-  n2["Users and jobs (area)"]
+  n2["Doc turn"]
   center --- n2
+  n3["Users and jobs (area)"]
+  center --- n3
 ```
 
 ### Doc judgment destination
@@ -109,6 +111,27 @@ flowchart LR
   center --- n0
 ```
 
+### Doc skill session
+
+```mermaid
+---
+config:
+  layout: elk
+  flowchart:
+    htmlLabels: false
+---
+flowchart LR
+  center["Doc skill session"]
+  n0["Deals (area)"]
+  center --- n0
+  n1["Doc conversation"]
+  center --- n1
+  n2["Doc turn"]
+  center --- n2
+  n3["Relationships (area)"]
+  center --- n3
+```
+
 ### Doc turn
 
 ```mermaid
@@ -126,8 +149,10 @@ flowchart LR
   center --- n1
   n2["Doc knowledge revision"]
   center --- n2
-  n3["Email (area)"]
+  n3["Doc skill session"]
   center --- n3
+  n4["Email (area)"]
+  center --- n4
 ```
 
 ### Doc knowledge revision
@@ -166,6 +191,11 @@ flowchart LR
 | [doc_link](next.doc_link.md) (`owner_user_id`, `is_account_partner`)                          | [app_user](next.app_user.md) (`id`, `is_account_partner`)                           |
 | [doc_link_provider](next.doc_link_provider.md) (`owner_user_id`)                              | [doc_link](next.doc_link.md) (`owner_user_id`)                                      |
 | [doc_model_choice](next.doc_model_choice.md) (`owner_user_id`, `is_account_partner`)          | [app_user](next.app_user.md) (`id`, `is_account_partner`)                           |
+| [doc_skill_session](next.doc_skill_session.md) (`deal_id`)                                    | [deal](next.deal.md) (`id`)                                                         |
+| [doc_skill_session](next.doc_skill_session.md) (`conversation_id`, `owner_user_id`)           | [doc_conversation](next.doc_conversation.md) (`id`, `owner_user_id`)                |
+| [doc_skill_session](next.doc_skill_session.md) (`conversation_id`, `completed_position`)      | [doc_turn](next.doc_turn.md) (`conversation_id`, `position`)                        |
+| [doc_skill_session](next.doc_skill_session.md) (`lead_id`, `lead_role`)                       | [party_role](next.party_role.md) (`party_id`, `role`)                               |
+| [doc_skill_session](next.doc_skill_session.md) (`vendor_id`, `vendor_role`)                   | [party_role](next.party_role.md) (`party_id`, `role`)                               |
 | [doc_turn](next.doc_turn.md) (`conversation_id`, `owner_user_id`)                             | [doc_conversation](next.doc_conversation.md) (`id`, `owner_user_id`)                |
 | [doc_turn](next.doc_turn.md) (`confirmation_key`)                                             | [save_receipt](next.save_receipt.md) (`idempotency_key`)                            |
 | [introduction](next.introduction.md) (`source_job_id`)                                        | [doc_judgment_job](next.doc_judgment_job.md) (`id`)                                 |
@@ -175,7 +205,7 @@ flowchart LR
 
 Numbers count foreign keys between the two areas.
 
-[Changes and preferences](viewpoint-changes-preferences.md) (1) · [Deals](viewpoint-deals.md) (1) · [Email](viewpoint-email.md) (2) · [Knowledge](viewpoint-knowledge.md) (1) · [People](viewpoint-people.md) (1) · [Relationships](viewpoint-relationships.md) (2) · [Users and jobs](viewpoint-users-jobs.md) (4)
+[Changes and preferences](viewpoint-changes-preferences.md) (1) · [Deals](viewpoint-deals.md) (2) · [Email](viewpoint-email.md) (2) · [Knowledge](viewpoint-knowledge.md) (1) · [People](viewpoint-people.md) (1) · [Relationships](viewpoint-relationships.md) (4) · [Users and jobs](viewpoint-users-jobs.md) (4)
 
 ## Tables
 
@@ -185,5 +215,6 @@ Numbers count foreign keys between the two areas.
 - [Doc link](next.doc_link.md)
 - [Doc link provider](next.doc_link_provider.md)
 - [Doc model choice](next.doc_model_choice.md)
+- [Doc skill session](next.doc_skill_session.md)
 - [Doc turn](next.doc_turn.md)
 - [Doc knowledge revision](next.doc_knowledge_revision.md)

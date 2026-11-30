@@ -40,6 +40,11 @@ import { nextTransaction, setNextReadViewer } from "./next-connection.ts";
 import type { DB } from "./next-database.d.ts";
 import { isArguments } from "./save-door.ts";
 import { isUuid, UUID } from "./uuid.ts";
+import {
+	readVendorOutreach,
+	vendorOutreachReadiness,
+	vendorOutreachSource,
+} from "./vendors/read.ts";
 
 const source = z.string().max(64);
 const proposal = z.strictObject({
@@ -72,6 +77,7 @@ type DraftSource = Omit<Source, "ref"> & {
 type ClaimSource =
 	| Source
 	| DocMatch
+	| ReturnType<typeof vendorOutreachSource>
 	| DraftSource
 	| MailSource
 	| FilingSource
@@ -97,6 +103,7 @@ type ClaimRead = {
 	partnerId: string;
 	draft: z.infer<typeof draftContext> | undefined;
 	deal?: string | undefined;
+	vendor?: string | undefined;
 	filingProposal?: string | undefined;
 	state: DocClaimState;
 	timeout: number;
@@ -108,6 +115,12 @@ function isMailSource(record: ClaimSource): record is MailSource {
 
 function isFilingSource(record: ClaimSource): record is FilingSource {
 	return record.ref.kind === "filing_review";
+}
+
+function isVendorSource(
+	record: ClaimSource,
+): record is ReturnType<typeof vendorOutreachSource> {
+	return record.ref.kind === "vendor";
 }
 
 function isKnowledgeEvidence(record: ClaimSource): record is KnowledgeEvidence {
@@ -158,6 +171,7 @@ function propose(payload: unknown, state: DocClaimState) {
 	if (
 		!record ||
 		record.ref.kind === "contact" ||
+		isVendorSource(record) ||
 		isKnowledgeEvidence(record) ||
 		isFilingSource(record)
 	)
@@ -269,6 +283,7 @@ export function registerDocTools(
 		partnerId,
 		draft,
 		deal,
+		vendor,
 		filingProposal,
 		state,
 		timeout,
@@ -364,11 +379,33 @@ export function registerDocTools(
 		"read",
 		{
 			description:
-				"Read a source returned by find, an exact comparison pick, or the bound reply_draft:<id> from turn context.",
+				"Read a source returned by find, an exact comparison pick, or the exact vendor:<id> or reply_draft:<id> from turn context.",
 			inputSchema: z.strictObject({ source }),
 		},
 		({ source }) =>
 			read(async (db) => {
+				if (vendor && source === `vendor:${vendor}`) {
+					const record = await readVendorOutreach(db, vendor);
+					if (!record) {
+						delete state.sources[source];
+						return null;
+					}
+					const activity = await db
+						.selectFrom("activity_about as link")
+						.innerJoin("activity as a", "a.id", "link.activity_id")
+						.select(["a.kind", "a.happened_at", "a.summary"])
+						.where("link.party_id", "=", vendor)
+						.where("a.summary", "is not", null)
+						.orderBy("a.happened_at", "desc")
+						.orderBy("a.id", "desc")
+						.limit(5)
+						.execute();
+					return {
+						...remember(vendorOutreachSource(record)),
+						...vendorOutreachReadiness(record),
+						activity,
+					};
+				}
 				if (draft && source === `reply_draft:${draft.id}`) {
 					const row = await readDocDraft(db, draft, partnerId);
 					if (row?.status !== "pending" || row.revision !== draft.version) {
@@ -397,7 +434,8 @@ export function registerDocTools(
 					record &&
 					(isKnowledgeEvidence(record) ||
 						isMailSource(record) ||
-						isFilingSource(record))
+						isFilingSource(record) ||
+						isVendorSource(record))
 				)
 					return null;
 				const facts =

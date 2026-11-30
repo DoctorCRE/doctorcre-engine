@@ -2841,6 +2841,12 @@ const STAMP_COLUMNS = [
 	"changed_for_user_id",
 ];
 const DEFAULTED: Record<string, string[]> = {
+	doc_skill_session: [
+		"completed_at",
+		"completed_position",
+		"lead_role",
+		"vendor_role",
+	],
 	property_market_city: [...STAMP_COLUMNS, "home_review_id"],
 	playbook_completion: [...STAMP_COLUMNS, "completed_at", "id"],
 	playbook_override: [...STAMP_COLUMNS, "client_role", "ended_at", "id"],

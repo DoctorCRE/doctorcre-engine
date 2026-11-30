@@ -89,6 +89,7 @@
 | [next.doc_link](next.doc_link.md)                                                           | 8       |         | BASE TABLE |
 | [next.doc_link_provider](next.doc_link_provider.md)                                         | 8       |         | BASE TABLE |
 | [next.doc_model_choice](next.doc_model_choice.md)                                           | 9       |         | BASE TABLE |
+| [next.doc_skill_session](next.doc_skill_session.md)                                         | 10      |         | BASE TABLE |
 | [next.doc_turn](next.doc_turn.md)                                                           | 18      |         | BASE TABLE |
 | [next.document](next.document.md)                                                           | 18      |         | BASE TABLE |
 | [next.document_extraction](next.document_extraction.md)                                     | 16      |         | BASE TABLE |
@@ -574,6 +575,7 @@
 | next.valid_evidence_locators                  | bool                | locators text[]                                                                                                                                                                                                             | FUNCTION |
 | next.valid_knowledge_amounts                  | bool                | metric text, quantity numeric, upper_quantity numeric, base_quantity numeric                                                                                                                                                | FUNCTION |
 | next.validate_workflow_placements             | void                | wanted uuid, wanted_version integer                                                                                                                                                                                         | FUNCTION |
+| next.vendor_outreach_session                  | record              | wanted_vendor uuid                                                                                                                                                                                                          | FUNCTION |
 | next.vendor_reason_not_recorded_only_imported | trigger             |                                                                                                                                                                                                                             | FUNCTION |
 | next.weekly_review_undo_by_partner            | trigger             |                                                                                                                                                                                                                             | FUNCTION |
 | next.withdraw_workflow_suggestion             | trigger             |                                                                                                                                                                                                                             | FUNCTION |
