@@ -384,7 +384,7 @@ test("a category answers all its vendors in relationship order, with their categ
 	assert.ok(paged.page_count > 1);
 });
 
-test("the vendor list and drawer expose the same exact revision before and after a category write", async () => {
+test("the vendor list and drawer expose the same exact revision before and after a category write", async (t) => {
 	const revision = (row: unknown) => {
 		assert.ok(isArguments(row) && typeof row.revision === "string");
 		return row.revision;
@@ -403,6 +403,13 @@ test("the vendor list and drawer expose the same exact revision before and after
 		categories: { from: [], to: ["lender"] },
 	});
 	assert.equal(status, 200);
+	t.after(async () => {
+		const [status] = await door.save({ user: "dell" }, `vendors/${architect}`, {
+			idempotency_key: crypto.randomUUID(),
+			categories: { from: ["lender"], to: [] },
+		});
+		assert.equal(status, 200);
+	});
 	const after = await listedRevision();
 	assert.notEqual(after, before);
 	assert.equal(revision(await drawer(architect)), after);
