@@ -424,7 +424,8 @@ async function exerciseDocLink(
 					const diagram = {
 						kind: "diagram",
 						title: "Next steps",
-						mermaid: "flowchart TD\nA[Review] --> B[Choose]",
+						mermaid:
+							"timeline\n2026 : Review lease : Choose suite\n  : Plan tour",
 						sources: [citation],
 					};
 					const answer = {
@@ -482,13 +483,19 @@ async function exerciseDocLink(
 							"visuals.1.points.0.value",
 						],
 						...[
+							"timeline\ntimeline : Review lease",
 							"flowchart TD\nA --> call",
 							"flowchart TD\nA --> end",
 							"flowchart TD\nA --> click",
 							"flowchart TD\nA --> subgraph",
+							"flowchart TD\nA[~~~] --> B",
 							"flowchart TD\nA[Review",
 							"flowchart TD\nA-->B\n%%{init: {}}%%",
 							'flowchart LR\nA-->B\nclick A "https://example.test"',
+							"timeline\n  Timeline weekly : Review lease",
+							"timeline\n2026 : accDescr : Review lease",
+							"timeline\n2026 : Review lease\nsection : Plan tour",
+							"timeline\n2026 : Review lease :",
 							"timeline\n2026 : href",
 							"timeline\n2026 : <b>Review</b>",
 							"sequenceDiagram\nA->>B: Review",
@@ -502,7 +509,7 @@ async function exerciseDocLink(
 						[[table, chart, diagram, table], "visuals.3"],
 					] as const) {
 						const invalid = await finish([...visuals]);
-						assert.equal(invalid.status, 422);
+						assert.equal(invalid.status, 422, JSON.stringify(visuals));
 						assert.deepEqual(await invalid.json(), {
 							status: 422,
 							fields: [field],

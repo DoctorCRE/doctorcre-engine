@@ -44,13 +44,7 @@ const visualTitle = z.string().min(1).max(80);
 const chartUnit = z.enum(["usd", "sqft", "percent", "days"]).nullable();
 const month = /^\d{4}-(?:0[1-9]|1[0-2])$/;
 const day = z.iso.date();
-const plainDiagramCharacter = /[^"()[\]{}|;#<>`\p{Cc}]/u.source;
-const quotedDiagramText = /"[^"<>`\p{Cc}]+"/u.source;
-const diagramLabel = new RegExp(
-	`^(?:${plainDiagramCharacter}|${quotedDiagramText})+$`,
-	"u",
-);
-const diagramText = `(?:${plainDiagramCharacter}+|${quotedDiagramText})`;
+const diagramText = /(?:[^"()[\]{}|;#<>`@~\p{Cc}]+|"[^"#<>`\p{Cc}]+")/u.source;
 const flowKeyword =
 	/(?:class|classDef|click|default|end|flowchart|graph|href|interpolate|linkStyle|style|subgraph|swimlane-beta|_blank|_parent|_self|_top)\b/
 		.source;
@@ -59,7 +53,8 @@ const reservedId =
 	/(?:accDescr|accTitle|call|direction|(?i:activate|actor|alt|and|as|autonumber|box|break|create|critical|deactivate|destroy|details|else|link|links|loop|note|off|opt|option|over|par|par_over|participant|properties|rect|scale|sequenceDiagram|state|stateDiagram|stateDiagram-v2|title|width))(?![\w-])/
 		.source;
 const link = /(?:-->|---(?![ox])|-\.->|==>)/.source;
-const nodeId = `(?!${flowKeyword}|${reservedId})[a-zA-Z0-9_]+(?:-[a-zA-Z0-9_]+)*`;
+// Mermaid tokenizes a leading number before looking for a node name or keyword.
+const nodeId = `(?![0-9]*(?:${flowKeyword}|${reservedId}))[a-zA-Z0-9_]+(?:-[a-zA-Z0-9_]+)*`;
 const square = `${/\[(?![/\\])/.source}${diagramText}\\]`;
 const nodeShapes = [
 	[/\((?!-)/.source, /\)/.source],
@@ -94,7 +89,10 @@ function validFlowchart(lines: string[]) {
 	const groups: number[] = [];
 	let statements = 0;
 	for (const line of lines) {
-		const statement = line.endsWith(";") ? line.slice(0, -1).trimEnd() : line;
+		const trimmed = line.trim();
+		const statement = trimmed.endsWith(";")
+			? trimmed.slice(0, -1).trimEnd()
+			: trimmed;
 		if (groups.length && /^direction[ \t]+(?:TD|TB|BT|LR|RL)$/.test(statement))
 			continue;
 		if (/direction\s+(?:TD|TB|BT|LR|RL)/.test(statement)) return false;
@@ -108,29 +106,36 @@ function validFlowchart(lines: string[]) {
 	return statements > 0 && groups.length === 0;
 }
 
+const timelineKeyword =
+	/^(?:timeline|title|section|accTitle|accDescr|end|subgraph|direction|click|call|href|style|linkStyle|classDef|class|interpolate|flowchart|graph)\b/i;
+const timelineText =
+	/^(?!%)(?=.*[\p{L}\p{N}])[\p{L}\p{M}\p{N} .,!?'"’“”&+/$%_()–—-]+$/u;
+
+function validTimelineLabel(label: string) {
+	return timelineText.test(label) && !timelineKeyword.test(label);
+}
+
 function validTimeline(lines: string[]) {
-	let period = false;
+	let hasPeriod = false;
 	let hasEvents = false;
 	for (const line of lines) {
-		const heading = /^(title|section)[ \t]+(.+)$/i.exec(line);
+		const statement = line.trim();
+		const heading = /^(title|section)[ \t]+(.+)$/i.exec(statement);
 		if (heading?.[2]) {
-			if (!diagramLabel.test(heading[2])) return false;
-			if (heading[1]?.toLowerCase() === "section") {
-				if (heading[2].includes(":")) return false;
-				period = false;
-			}
+			if (!validTimelineLabel(heading[2])) return false;
+			if (heading[1]?.toLowerCase() === "section") hasPeriod = false;
 			continue;
 		}
-		const [time, ...events] = line.split(/:[ \t]+/).map((part) => part.trim());
-		if (time)
-			period =
-				diagramLabel.test(time) &&
-				!time.includes(":") &&
-				!/^acc(?:Title|Descr)$/i.test(time);
+		const [time = "", ...events] = statement.split(":");
+		if (time) {
+			if (!validTimelineLabel(time.trimEnd())) return false;
+			hasPeriod = true;
+		} else if (!hasPeriod || !/^[ \t]/.test(line)) return false;
 		if (
-			!period ||
 			!events.length ||
-			!events.every((event) => diagramLabel.test(event) && !event.includes(":"))
+			!events.every(
+				(event) => /^[ \t]/.test(event) && validTimelineLabel(event.trim()),
+			)
 		)
 			return false;
 		hasEvents = true;
@@ -140,15 +145,18 @@ function validTimeline(lines: string[]) {
 
 function validMermaid(mermaid: string) {
 	if (
+		/[^\S \t\r\n]|\r(?!\n)/u.test(mermaid) ||
 		/\b(?:click|href|style|classDef)\b|%%\{|<|[a-z][\w+.-]*:\/\/|\b(?:blob|data|file|javascript|mailto|sms|tel):/i.test(
 			mermaid,
 		)
 	)
 		return false;
 	const [header, ...body] = mermaid.split(/\r?\n/);
-	const lines = body
-		.map((line) => line.trim())
-		.filter((line) => line && !line.startsWith("%%"));
+	// Mermaid strips full-line comments that have text after the marker.
+	const lines = body.filter(
+		(line) => line.trim() && !/^[ \t]*%%.+$/.test(line),
+	);
+	if (lines.some((line) => line.includes("%%"))) return false;
 	if (header === "timeline") return validTimeline(lines);
 	return (
 		(header === "flowchart TD" || header === "flowchart LR") &&
