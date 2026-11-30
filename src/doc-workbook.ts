@@ -55,6 +55,10 @@ function parseXml(
 	root: string,
 	namespaces: string[],
 	visit: (tag: SaxesTagNS, parents: readonly SaxesTagNS[]) => void,
+	events?: {
+		text: (text: string) => void;
+		close: (tag: SaxesTagNS, parents: readonly SaxesTagNS[]) => void;
+	},
 ) {
 	const xml = new TextDecoder("utf-8", {
 		fatal: true,
@@ -79,7 +83,14 @@ function parseXml(
 		visit(tag, parents);
 		parents.push(tag);
 	});
-	parser.on("closetag", () => parents.pop());
+	if (events) {
+		parser.on("text", events.text);
+		parser.on("cdata", events.text);
+	}
+	parser.on("closetag", (tag) => {
+		parents.pop();
+		events?.close(tag, parents);
+	});
 	parser.write(xml).close();
 }
 
@@ -119,13 +130,17 @@ async function validWorkbookParts(entries: Map<string, WorkbookEntry>) {
 		root: string,
 		namespaces: string[],
 		visit: Parameters<typeof parseXml>[3],
+		events?: Parameters<typeof parseXml>[4],
 	) => {
 		const entry = entries.get(name);
-		const limit = root === "worksheet" ? maxExpandedSize : maxWorkbookXmlSize;
+		const limit =
+			root === "worksheet" || root === "sst"
+				? maxExpandedSize
+				: maxWorkbookXmlSize;
 		if (!entry?.expanded || entry.expanded > limit) return false;
 		entries.delete(name);
 		return validPayload(entry, (bytes) =>
-			parseXml(bytes, root, namespaces, visit),
+			parseXml(bytes, root, namespaces, visit, events),
 		);
 	};
 	const contentTypes = new Map<string, string>();
@@ -223,19 +238,56 @@ async function validWorkbookParts(entries: Map<string, WorkbookEntry>) {
 		return false;
 	const workbookLinks = await relationships("xl/_rels/workbook.xml.rels");
 	if (!workbookLinks || !sheetIds.size) return false;
-	const worksheetType = `${workbookNamespace === strictSpreadsheet ? strictOfficeRelationships : officeRelationships}/worksheet`;
+	const relationshipNamespace =
+		workbookNamespace === strictSpreadsheet
+			? strictOfficeRelationships
+			: officeRelationships;
+	let largestStringIndex = -1;
 	for (const id of sheetIds) {
 		const link = workbookLinks.get(id);
-		if (!link || link.external || link.type !== worksheetType) return false;
+		if (
+			!link ||
+			link.external ||
+			link.type !== `${relationshipNamespace}/worksheet`
+		)
+			return false;
 		const name = partName("xl/", link.target);
 		if (!hasType(name, "worksheet")) return false;
 		let sheetData = false;
+		let sharedCell: SaxesTagNS | undefined;
+		let stringIndex: string | undefined;
+		let readingIndex = false;
 		if (
 			!(await readXml(
 				name,
 				"worksheet",
 				[workbookNamespace],
 				(tag, parents) => {
+					if (readingIndex) malformed();
+					if (
+						sharedCell &&
+						parents.at(-1) === sharedCell &&
+						tag.local === "v" &&
+						tag.uri === workbookNamespace
+					) {
+						if (stringIndex !== undefined) malformed();
+						stringIndex = "";
+						readingIndex = true;
+						return;
+					}
+					if (
+						tag.local === "c" &&
+						tag.uri === workbookNamespace &&
+						tag.attributes.t?.value === "s" &&
+						parents.length === 3 &&
+						parents[1]?.local === "sheetData" &&
+						parents[1].uri === workbookNamespace &&
+						parents[2]?.local === "row" &&
+						parents[2].uri === workbookNamespace
+					) {
+						sharedCell = tag;
+						return;
+					}
 					if (
 						parents.length !== 1 ||
 						tag.local !== "sheetData" ||
@@ -245,12 +297,51 @@ async function validWorkbookParts(entries: Map<string, WorkbookEntry>) {
 					if (sheetData) malformed();
 					sheetData = true;
 				},
+				{
+					text(text) {
+						if (readingIndex) stringIndex += text;
+					},
+					close(tag, parents) {
+						if (tag === sharedCell) {
+							const value = stringIndex?.trim() ?? "";
+							const index = Number(value);
+							if (!/^\+?\d+$/.test(value) || !Number.isSafeInteger(index))
+								malformed();
+							largestStringIndex = Math.max(largestStringIndex, index);
+							sharedCell = undefined;
+							stringIndex = undefined;
+						} else if (parents.at(-1) === sharedCell) {
+							readingIndex = false;
+						}
+					},
+				},
 			)) ||
 			!sheetData
 		)
 			return false;
 	}
-	return true;
+	if (largestStringIndex < 0) return true;
+	const stringLinks = [...workbookLinks.values()].filter(
+		({ type }) => type === `${relationshipNamespace}/sharedStrings`,
+	);
+	const [stringLink] = stringLinks;
+	if (stringLinks.length !== 1 || !stringLink || stringLink.external)
+		return false;
+	const stringsPart = partName("xl/", stringLink.target);
+	if (!hasType(stringsPart, "sharedStrings")) return false;
+	let strings = 0;
+	const valid = await readXml(
+		stringsPart,
+		"sst",
+		[workbookNamespace],
+		(tag, parents) => {
+			if (parents.length !== 1) return;
+			if (tag.uri !== workbookNamespace) malformed();
+			if (tag.local === "si") strings++;
+			else if (tag.local !== "extLst") malformed();
+		},
+	);
+	return valid && largestStringIndex < strings;
 }
 
 async function validPayload(

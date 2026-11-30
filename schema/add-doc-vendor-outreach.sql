@@ -54,6 +54,7 @@ begin atomic
 		where t.conversation_id = s.conversation_id and t.owner_user_id = s.owner_user_id
 			and not t.cancelled_while_waiting
 			and not coalesce(t.context ? 'second_opinion_of', false)
+			and not coalesce(t.context @> '{"standing_job":true}'::jsonb, false)
 		order by t.position desc limit 1
 	) t on true
 	where s.vendor_id = wanted_vendor and s.skill = 'vendor_outreach'

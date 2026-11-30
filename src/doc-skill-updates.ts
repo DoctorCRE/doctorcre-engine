@@ -56,7 +56,8 @@ export async function saveDocSkillUpdate(
 			: sql`select s.owner_user_id, s.deal_id, s.lead_id, s.vendor_id, s.conversation_id, t.id,
 					null, t.id, ${kind}, ${what}
 					from doc_turn t join doc_skill_session s using (conversation_id, owner_user_id)
-					where t.id = ${event.turn_id} and t.owner_user_id = ${event.owner}`;
+					where t.id = ${event.turn_id} and t.owner_user_id = ${event.owner}
+						and not coalesce(t.context @> '{"standing_job":true}'::jsonb, false)`;
 	await sql`
 		insert into home_update (user_id, deal_id, lead_id, vendor_id, doc_conversation_id,
 			doc_turn_id, doc_child_job_id, event_key, kind, what)

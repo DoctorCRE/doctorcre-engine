@@ -729,7 +729,13 @@ async function reserve(
 		).id;
 	const {
 		rows: [latest],
-	} = await sql<Turn>`select ${turnFields} ${turnInChat(conversation_id)}
+	} = await sql<
+		Turn & { session_vendor_id: string | null }
+	>`select ${turnFields},
+		(select s.vendor_id from doc_skill_session s
+			where s.conversation_id = t.conversation_id and s.owner_user_id = t.owner_user_id
+				and s.skill = 'vendor_outreach') as session_vendor_id
+		${turnInChat(conversation_id)}
 		and not t.cancelled_while_waiting order by t.position desc limit 1`.execute(
 		tx,
 	);
@@ -777,12 +783,19 @@ async function reserve(
 	const previousRevision = docEmailContext.safeParse(
 		previousTurn?.context,
 	).data;
-	const skill = previousRevision
-		? (await skillSessionStatus(tx, previousRevision)).conversation_id ===
-			conversation_id
-			? previousRevision
-			: undefined
-		: turnSkillContext.safeParse(previousTurn?.context).data;
+	const skill: z.infer<typeof turnSkillContext> | undefined =
+		!standing && latest?.session_vendor_id
+			? {
+					kind: "vendor",
+					id: latest.session_vendor_id,
+					skill: "vendor_outreach",
+				}
+			: previousRevision
+				? (await skillSessionStatus(tx, previousRevision)).conversation_id ===
+					conversation_id
+					? previousRevision
+					: undefined
+				: turnSkillContext.safeParse(previousTurn?.context).data;
 	const requestedSkill =
 		args.context && "skill" in args.context ? args.context : undefined;
 	const revision = docEmailContext.safeParse(args.context).data;
@@ -905,6 +918,7 @@ async function skillSessionStatus(
 			from doc_turn t where t.conversation_id = s.conversation_id
 				and t.owner_user_id = s.owner_user_id and not t.cancelled_while_waiting
 				and not coalesce(t.context ? 'second_opinion_of', false)
+				and not coalesce(t.context @> '{"standing_job":true}'::jsonb, false)
 			order by t.position desc limit 1
 		) t on true
 		cross join lateral (select coalesce(

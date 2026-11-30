@@ -1,0 +1,2573 @@
+import assert from "node:assert/strict";
+import { createHash, randomUUID } from "node:crypto";
+import { registerHooks } from "node:module";
+import { test } from "node:test";
+import { URL } from "node:url";
+import { sql } from "kysely";
+import { z } from "zod";
+import { readNextDealDetail } from "./deals/next-detail.ts";
+import { readNextLeadDetail } from "./leads/detail.ts";
+import { nextTransaction } from "./next-connection.ts";
+import { copyTest, readSchema } from "./test-copy.ts";
+import {
+	askDoc,
+	type Claim,
+	chatPath,
+	chatTurn,
+	claim,
+	claimOpinion,
+	client,
+	complete,
+	connectionString,
+	db,
+	docClientRequest,
+	docEmailCard,
+	docEmailJob,
+	docEmailValues,
+	exampleClient,
+	exampleLead,
+	issue,
+	mac,
+	other,
+	owner,
+	poll,
+	pollOpinionMac,
+	question,
+	refusal,
+	secondOpinion,
+	sharedDeal,
+} from "./test-doc.ts";
+
+test("Doc skill launches distinguish exact records and skills and keep sessions private", async () => {
+	const name = "Example Hazel";
+	const first = await sharedDeal(name);
+	const second = await sharedDeal();
+	await db.query(`with stamp as (select set_config('engine.job', 'old_system', true))
+		insert into phase (slug, label) select 'closed', 'Closed' from stamp on conflict do nothing`);
+	await db.query(
+		`with stamp as (select set_config('engine.job', 'old_system', true))
+		insert into deal_phase_change (deal_id, happened_at, phase)
+		select $1, '2026-11-28', 'closed' from stamp`,
+		[second.ref.id],
+	);
+	await db.query(
+		`with stamp as (select set_config('engine.job', 'old_system', true))
+		update deal set name = $2 from stamp where id = $1`,
+		[second.ref.id, name],
+	);
+	const lead = await exampleLead(name);
+	const send = client();
+	const partner = client("dell");
+	const path = `/skill-sessions/deal/${first.ref.id}/client_website` as const;
+	const idle = {
+		skill: "client_website",
+		title: "Build client website for Example Hazel",
+		record: { ...first, label: name },
+		conversation_id: null,
+		state: "not_started",
+		completed_at: null,
+	};
+	assert.deepEqual(await send(path, 200), idle);
+	const key = { idempotency_key: randomUUID() };
+	const [launched, duplicate] = await Promise.all([
+		send(path, 200, key),
+		send(path, 200, key),
+	]);
+	assert.ok(launched.conversation_id);
+	assert.deepEqual(launched, {
+		...idle,
+		conversation_id: launched.conversation_id,
+		state: "working",
+	});
+	assert.deepEqual(duplicate, launched);
+	assert.deepEqual(
+		await send(path, 200, { idempotency_key: randomUUID() }),
+		launched,
+	);
+
+	const otherSkill = await send(
+		`/skill-sessions/deal/${first.ref.id}/compare_lois`,
+		200,
+		{ idempotency_key: randomUUID() },
+	);
+	const otherDeal = await send(
+		`/skill-sessions/deal/${second.ref.id}/client_website`,
+		200,
+		{ idempotency_key: randomUUID() },
+	);
+	const otherKind = await send(
+		`/skill-sessions/lead/${lead.ref.id}/lead_outreach`,
+		200,
+		{ idempotency_key: randomUUID() },
+	);
+	assert.equal(
+		new Set([
+			launched.conversation_id,
+			otherSkill.conversation_id,
+			otherDeal.conversation_id,
+			otherKind.conversation_id,
+		]).size,
+		4,
+	);
+	assert.deepEqual(otherDeal.record, { ...second, label: name });
+	assert.deepEqual(otherKind.record, { ...lead, label: name });
+	await send(`/skill-sessions/lead/${lead.ref.id}/client_website`, 400, key);
+	await send(`/skill-sessions/deal/${lead.ref.id}/client_website`, 404, key);
+	assert.deepEqual(await partner(path, 200), idle);
+	await partner(`/conversations/${launched.conversation_id}`, 404);
+	assert.notEqual(
+		(await partner(path, 200, key)).conversation_id,
+		launched.conversation_id,
+	);
+});
+
+test("Doc skill status follows the exact claim and reruns in the same chat", async () => {
+	const send = client();
+	const deal = await sharedDeal("Example Linden");
+	const path = `/skill-sessions/deal/${deal.ref.id}/requirement_email` as const;
+	const key = { idempotency_key: randomUUID() };
+	const { conversation_id } = await send(path, 200, key);
+	const chat = `/conversations/${conversation_id}` as const;
+	const mac = await issue(owner);
+	const first = await claim(mac);
+	const context = { ...deal.ref, skill: "requirement_email" };
+	const source = `deal:${deal.ref.id}`;
+	assert.deepEqual(first.turn.context, context);
+	assert.equal((await send(path, 200)).state, "working");
+	await skillTool(mac, first.claim_id, "read", { source });
+	assert.equal(
+		(
+			await complete(mac, {
+				claim_id: first.claim_id,
+				kind: "answered",
+				answer: {
+					kind: "clarification",
+					text: "Who should receive it?",
+					sources: [],
+					proposal: null,
+				},
+			})
+		).status,
+		204,
+	);
+	assert.equal((await send(path, 200)).state, "waiting_on_you");
+	await send("/turns", 400, {
+		...question,
+		conversation_id,
+		context: { kind: "deal", id: randomUUID() },
+	});
+	await send("/turns", 202, { ...question, conversation_id });
+	const second = await claim(mac);
+	assert.deepEqual(second.turn.context, context);
+	await skillTool(mac, second.claim_id, "read", { source });
+	assert.equal(
+		(
+			await complete(mac, {
+				claim_id: second.claim_id,
+				kind: "answered",
+				answer: {
+					kind: "answer",
+					text: "The result is ready.",
+					sources: [source],
+					proposal: null,
+				},
+			})
+		).status,
+		204,
+	);
+	assert.notEqual((await send(path, 200)).state, "done");
+	await db.query(
+		"update doc_skill_session set completed_position = 2, completed_at = '2026-11-29T18:00:00Z' where conversation_id = $1",
+		[conversation_id],
+	);
+	const done = await send(path, 200);
+	assert.equal(done.state, "done");
+	assert.equal(
+		new Date(done.completed_at ?? "").toISOString(),
+		"2026-11-29T18:00:00.000Z",
+	);
+	assert.deepEqual(await send(path, 200, key), done);
+
+	const rerun = { idempotency_key: randomUUID(), rerun: true };
+	const again = await send(path, 200, rerun);
+	assert.equal(again.conversation_id, conversation_id);
+	assert.equal(again.state, "working");
+	assert.equal(again.completed_at, null);
+	assert.deepEqual(await send(path, 200, rerun), again);
+	const turns = (await send(chat, 200)).turns;
+	assert.deepEqual(
+		turns.map((turn) => turn.context),
+		[context, context, context],
+	);
+});
+
+test("Doc skill turns preserve document chips on retry and keep later turns chip-free", async () => {
+	const send = client();
+	const deal = await sharedDeal("Example Document Deal");
+	const skill = { ...deal.ref, skill: "compare_lois" };
+	const { conversation_id } = await send(
+		`/skill-sessions/deal/${deal.ref.id}/compare_lois`,
+		200,
+		{ idempotency_key: randomUUID() },
+	);
+	const mac = await issue(owner);
+	const fail = async (claim_id: string) =>
+		assert.equal(
+			(await complete(mac, { claim_id, kind: "failed" })).status,
+			204,
+		);
+	await fail((await claim(mac)).claim_id);
+
+	const documents = [
+		{
+			document_id: randomUUID(),
+			extraction_id: randomUUID(),
+			name: "Example LOI.pdf",
+		},
+		{
+			document_id: randomUUID(),
+			extraction_id: null,
+			name: "Example Scan.png",
+		},
+	];
+	const context = { ...skill, documents };
+	const ask = {
+		...question,
+		idempotency_key: randomUUID(),
+		conversation_id,
+		context,
+	};
+	const { turn } = await send("/turns", 202, ask);
+	assert.deepEqual(turn.context, context);
+	const first = await claim(mac);
+	assert.deepEqual(first.turn.context, context);
+	await fail(first.claim_id);
+	await send("/turns", 409, {
+		...ask,
+		context: { ...context, documents: documents.slice(1) },
+	});
+	const retry = await send("/turns", 202, ask);
+	assert.equal(retry.turn.id, turn.id);
+	assert.deepEqual(retry.turn.context, context);
+	const retried = await claim(mac);
+	assert.deepEqual(retried.turn.context, context);
+	await fail(retried.claim_id);
+
+	for (const invalidContext of [
+		{ ...context, id: randomUUID() },
+		{ ...context, kind: "lead", skill: "lead_outreach" },
+		{ ...context, skill: "requirement_email" },
+		{ ...context, documents: [] },
+		{ ...context, documents: Array(41).fill(documents[0]) },
+		{ ...context, documents: [{ ...documents[0], document_id: "not-a-uuid" }] },
+		{
+			...context,
+			documents: [{ ...documents[0], extraction_id: "not-a-uuid" }],
+		},
+		{ ...context, documents: [{ ...documents[0], name: " " }] },
+	]) {
+		await send("/turns", 400, {
+			...ask,
+			idempotency_key: randomUUID(),
+			context: invalidContext,
+		});
+	}
+	await send("/turns", 400, {
+		...question,
+		idempotency_key: randomUUID(),
+		context,
+	});
+
+	const followUp = await send("/turns", 202, {
+		...question,
+		idempotency_key: randomUUID(),
+		conversation_id,
+	});
+	assert.deepEqual(followUp.turn.context, skill);
+	assert.deepEqual((await claim(mac)).turn.context, skill);
+});
+
+test("Catch me up saves a private sourced tour, binds each ask, and offers Rewrite on new deal activity", async (t) => {
+	const deal = await sharedDeal("Example Call Prep Clinic");
+	const differentDeal = await sharedDeal();
+	const clientId = await exampleClient("Example Maple Group");
+	const property = randomUUID();
+	const offer = randomUUID();
+	const lateStep = randomUUID();
+	const recentCall = randomUUID();
+	await db.query(`begin; set local engine.job = 'old_system';
+		insert into property (id, address) values ('${property}', '22 Example Way');
+		insert into deal_property (deal_id, property_id) values ('${deal.ref.id}', '${property}');
+		insert into deal_party (deal_id, party_id, role) values ('${deal.ref.id}', '${clientId}', 'client');
+		insert into offer (id, deal_id, property_id, round, from_party_id, from_role, offered_at, rent_per_sf_yr)
+			values ('${offer}', '${deal.ref.id}', '${property}', 1, '${clientId}', 'client', '2026-01-01', 24);
+		insert into next_step (id, deal_id, what, owner_party_id, due_on)
+			values ('${lateStep}', '${deal.ref.id}', 'Review the offer', '${owner}', '2026-01-02');
+		insert into activity (id, kind, happened_at, summary)
+			values ('${recentCall}', 'call', '2026-01-03T18:00Z', 'Discussed the offer by phone.');
+		insert into activity_about (activity_id, deal_id) values ('${recentCall}', '${deal.ref.id}');
+		with messages as (
+			insert into activity (kind, happened_at, summary)
+			select 'email', '2026-01-04T18:00Z'::timestamptz + n * interval '1 day', 'Offer update'
+			from generate_series(0, 3) as n returning id
+		), emails as (
+			insert into email (activity_id, message_id, sender, subject, body)
+			select id, id || '@example.test', 'broker@example.test', 'Offer update', 'An update.'
+			from messages returning activity_id
+		)
+		insert into activity_about (activity_id, deal_id)
+			select activity_id, '${deal.ref.id}' from emails;
+		commit;`);
+	const path = `/skill-sessions/deal/${deal.ref.id}/catch_me_up` as const;
+	const otherPath =
+		`/skill-sessions/deal/${differentDeal.ref.id}/catch_me_up` as const;
+	const source = `deal:${deal.ref.id}`;
+	const joe = client();
+	const dell = client("dell");
+	const joeLink = await issue(owner);
+	const dellLink = await issue(other);
+	const kinds = ["status", "last_offer", "late_work", "look_closely"];
+	await db.query(`insert into doc_preference (key, scope, owner_user_id, value, changed_by_user_id) values
+		('draft_length', 'personal', '${owner}', 'short', '${owner}'),
+		('draft_length', 'personal', '${other}', 'detailed', '${other}'),
+		('deal_comparison_format', 'team', null, 'one_section_per_deal', '${owner}')`);
+	t.after(() => db.query("delete from doc_preference"));
+	const addNote = (id: string, summary: string) =>
+		db.query(
+			`with stamp as (select set_config('engine.job', 'old_system', true)), note as (
+			insert into activity (kind, happened_at, summary)
+			select 'note', '2026-01-01', $2 from stamp returning id
+		)
+		insert into activity_about (activity_id, deal_id, created_at)
+		select id, $1, clock_timestamp() from note`,
+			[id, summary],
+		);
+	const useTool = async (
+		credential: string,
+		claimId: string,
+		name: string,
+		args: object,
+	) => {
+		const response = await mac.request(
+			"/mcp",
+			{
+				method: "POST",
+				headers: {
+					Authorization: `Bearer ${credential}`,
+					"Doc-Claim-Id": claimId,
+					"Content-Type": "application/json",
+					Accept: "application/json, text/event-stream",
+				},
+				body: JSON.stringify({
+					jsonrpc: "2.0",
+					id: 1,
+					method: "tools/call",
+					params: { name, arguments: args },
+				}),
+			},
+			{ DATABASE_WRITER: { connectionString }, DATABASE: { connectionString } },
+		);
+		assert.equal(response.status, 200);
+		const { result } = await response.json<{
+			result: { isError?: boolean; content: { text: string }[] };
+		}>();
+		assert.ok(!result.isError, JSON.stringify(result));
+		return JSON.parse(result.content[0]?.text ?? "null");
+	};
+	const save = async (
+		send: typeof joe,
+		credential: string,
+		wording: string,
+		rerun = false,
+	) => {
+		const launching = await send(path, 200, {
+			idempotency_key: randomUUID(),
+			rerun,
+		});
+		const work = await claim(credential);
+		assert.deepEqual(work.turn.context, { ...deal.ref, skill: "catch_me_up" });
+		assert.partialDeepStrictEqual(work, {
+			preference_details: [
+				{
+					key: "deal_comparison_format",
+					scope: "team",
+					value: "one_section_per_deal",
+				},
+				{
+					key: "draft_length",
+					scope: "personal",
+					value: credential === joeLink ? "short" : "detailed",
+				},
+			],
+		});
+		if (rerun) assert.equal(launching.tour?.rewrite_suggested, true);
+		const read = (source: string) =>
+			useTool(credential, work.claim_id, "read", { source });
+		assert.equal(await read(`deal:${differentDeal.ref.id}`), null);
+		const facts = await read(source);
+		assert.partialDeepStrictEqual(facts, {
+			ref: deal.ref,
+			last_offer: { id: offer, round: 1 },
+			late_work: [{ id: lateStep, description: "Review the offer" }],
+		});
+		assert.deepEqual(
+			facts.activity.map(({ summary }: { summary: string }) => summary),
+			[
+				"Offer update",
+				"Offer update",
+				"Offer update",
+				"Offer update",
+				"Discussed the offer by phone.",
+			],
+		);
+		const stops = kinds.map((kind) => ({
+			kind,
+			text: `${wording} ${kind}`,
+			sources: [source],
+		}));
+		const answer = { kind: "answer", text: wording, sources: [source], stops };
+		const finish = (answer: object) =>
+			complete(credential, {
+				kind: "answered",
+				claim_id: work.claim_id,
+				answer,
+			});
+		assert.equal(
+			(await finish({ ...answer, stops: stops.slice(1) })).status,
+			422,
+		);
+		assert.equal(
+			(
+				await finish({
+					...answer,
+					stops: stops.map((stop) => ({ ...stop, sources: ["unread"] })),
+				})
+			).status,
+			422,
+		);
+		const validated = await useTool(
+			credential,
+			work.claim_id,
+			"validate_answer",
+			answer,
+		);
+		assert.equal((await finish(validated)).status, 204);
+		const saved = await send(path, 200);
+		assert.equal(saved.conversation_id, launching.conversation_id);
+		assert.equal(saved.state, "done");
+		const tour = saved.tour;
+		assert.ok(tour);
+		assert.equal(tour.turn_id, work.turn.id);
+		assert.equal(saved.completed_at, tour.saved_at);
+		assert.equal(tour.rewrite_suggested, false);
+		assert.deepEqual(
+			tour.stops,
+			stops.map(({ kind, text }) => ({
+				kind,
+				text,
+				sources: [{ ...deal, label: "Example Call Prep Clinic" }],
+				ask_about_this: {
+					...deal.ref,
+					tour_turn_id: work.turn.id,
+					tour_stop: kind,
+				},
+			})),
+		);
+		return tour;
+	};
+
+	const first = await save(joe, joeLink, "First partner's tour");
+	assert.equal((await dell(path, 200)).tour, null);
+	await db.query(`alter table doc_skill_session disable row level security;
+		alter table doc_turn disable row level security`);
+	try {
+		assert.equal((await dell(path, 200)).tour, null);
+	} finally {
+		await db.query(`alter table doc_skill_session enable row level security;
+			alter table doc_turn enable row level security`);
+	}
+	await dell("/turns", 404, {
+		...question,
+		idempotency_key: randomUUID(),
+		context: first.stops[0]?.ask_about_this,
+	});
+	const second = await save(dell, dellLink, "Second partner's tour");
+	assert.deepEqual((await joe(path, 200)).tour, first);
+	assert.deepEqual((await dell(path, 200)).tour, second);
+	for (const send of [joe, dell])
+		assert.equal((await send(otherPath, 200)).tour, null);
+	for (const stop of first.stops) {
+		assert.ok(stop);
+		const ask = await joe("/turns", 202, {
+			...question,
+			idempotency_key: randomUUID(),
+			context: stop.ask_about_this,
+		});
+		const work = await claim(joeLink);
+		const { ask_about_this, kind, ...evidence } = stop;
+		assert.deepEqual(work.turn.context, {
+			...ask_about_this,
+			tour_evidence: { kind, ...evidence },
+		});
+		assert.equal(work.turn.id, ask.turn.id);
+		assert.equal(
+			(await complete(joeLink, { kind: "failed", claim_id: work.claim_id }))
+				.status,
+			204,
+		);
+	}
+	await joe("/turns", 404, {
+		...question,
+		idempotency_key: randomUUID(),
+		context: { ...first.stops[0]?.ask_about_this, id: differentDeal.ref.id },
+	});
+	await addNote(differentDeal.ref.id, "Activity on a different deal");
+	assert.equal((await joe(path, 200)).tour?.rewrite_suggested, false);
+	await addNote(deal.ref.id, "Newly filed activity on this deal");
+	assert.equal((await joe(path, 200)).tour?.rewrite_suggested, true);
+	assert.equal((await dell(path, 200)).tour?.rewrite_suggested, true);
+	const refresh = await save(joe, joeLink, "Rewritten tour", true);
+	assert.notEqual(refresh.turn_id, first.turn_id);
+	assert.deepEqual((await joe(path, 200)).tour, refresh);
+	assert.deepEqual((await dell(path, 200)).tour, {
+		...second,
+		rewrite_suggested: true,
+	});
+});
+
+async function exampleOutreachVendor(address = "second@example.test") {
+	const [vendor, held, free, outsider] = [
+		randomUUID(),
+		randomUUID(),
+		randomUUID(),
+		randomUUID(),
+	];
+	await db.query(`begin; set local engine.job = 'old_system';
+		insert into role (slug, label) values ('vendor', 'Vendor') on conflict do nothing;
+		insert into party (id, kind, name) values
+			('${vendor}', 'company', 'Example Firm'), ('${held}', 'person', 'Example First'),
+			('${free}', 'person', 'Example Second'), ('${outsider}', 'person', 'Example Outsider');
+		insert into party_role (party_id, role) values ('${vendor}', 'vendor');
+		insert into party_company (person_id, company_id) values
+			('${held}', '${vendor}'), ('${free}', '${vendor}');
+		insert into party_email (party_id, address, label) values
+			('${held}', 'first@example.test', 'work'), ('${free}', '${address}', 'work'),
+			('${outsider}', 'outsider@example.test', 'work');
+		commit;`);
+	return { vendor, held, free, outsider };
+}
+
+test("vendor outreach rechecks the selected contact and firm after launch", async () => {
+	const { vendor, held, free, outsider } = await exampleOutreachVendor();
+	const send = client();
+	const path = `/skill-sessions/vendor/${vendor}/vendor_outreach` as const;
+	const key = { idempotency_key: randomUUID() };
+	const post = await send(path, 200, key);
+	assert.deepEqual(post.record, {
+		ref: { kind: "vendor", id: vendor },
+		label: "Example Firm",
+		href: `/vendors?record=${vendor}`,
+	});
+	assert.equal(post.title, "Email to Example Firm");
+	assert.ok(post.conversation_id);
+	const reopened = await send(chatPath(post.conversation_id), 200);
+	assert.equal(reopened.conversation.title, post.title);
+	assert.equal(
+		(await send(path, 200, { idempotency_key: randomUUID() })).conversation_id,
+		post.conversation_id,
+	);
+	const recheck = `${path}/recipient`;
+	const first = { contact_id: held, email: "first@example.test" };
+	const second = { contact_id: free, email: "second@example.test" };
+	const ready = { readiness: "ready", hold_reason: null };
+	assert.deepEqual(await send(recheck, 200, first), ready);
+	assert.equal(
+		(
+			await send(recheck, 400, {
+				contact_id: outsider,
+				email: "outsider@example.test",
+			})
+		).error,
+		"invalid_field_value",
+	);
+	assert.equal(
+		(await send(recheck, 400, { ...first, email: second.email })).error,
+		"invalid_field_value",
+	);
+
+	await db.query(
+		`with stamp as (select set_config('engine.job', 'old_system', true))
+		insert into do_not_contact (party_id, reason) select $1, 'Example new contact hold' from stamp`,
+		[held],
+	);
+	assert.partialDeepStrictEqual(await send(recheck, 409, first), {
+		readiness: "blocked",
+		hold_reason: "Example new contact hold",
+	});
+	assert.deepEqual(await send(recheck, 200, second), ready);
+
+	await db.query(
+		`with stamp as (select set_config('engine.job', 'old_system', true))
+		insert into do_not_contact (party_id, reason) select $1, 'Example new firm hold' from stamp`,
+		[vendor],
+	);
+	const blocked = {
+		readiness: "blocked",
+		hold_reason: "Example new firm hold",
+	};
+	assert.partialDeepStrictEqual(await send(recheck, 409, second), blocked);
+	assert.partialDeepStrictEqual(await send(path, 409, key), blocked);
+	const otherPartner = client("dell");
+	assert.partialDeepStrictEqual(
+		await otherPartner(path, 409, { idempotency_key: randomUUID() }),
+		blocked,
+	);
+	assert.equal((await otherPartner(path, 200)).conversation_id, null);
+});
+
+test("vendor outreach refuses to launch when every address is held or missing", async () => {
+	const { vendor, held, free } = await exampleOutreachVendor();
+	const send = client();
+	const path = `/skill-sessions/vendor/${vendor}/vendor_outreach` as const;
+	await db.query(
+		`begin; set local engine.job = 'old_system';
+		delete from party_email where party_id = '${free}';
+		insert into do_not_contact (party_id, reason) values ('${held}', 'Example only contact hold');
+		commit;`,
+	);
+	const key = { idempotency_key: randomUUID() };
+	assert.partialDeepStrictEqual(await send(path, 409, key), {
+		readiness: "blocked",
+		hold_reason: "Example only contact hold",
+	});
+	await db.query(
+		`with stamp as (select set_config('engine.job', 'old_system', true))
+		delete from party_email using stamp where party_id = $1`,
+		[held],
+	);
+	assert.partialDeepStrictEqual(await send(path, 409, key), {
+		readiness: "no_email",
+		hold_reason: null,
+	});
+	assert.equal((await send(path, 200)).conversation_id, null);
+});
+
+test("the outreach claim reads only its exact vendor and current eligible addresses", async () => {
+	const { vendor, held, free } = await exampleOutreachVendor();
+	const { vendor: unrelated } = await exampleOutreachVendor();
+	const send = client();
+	const { conversation_id } = await send(
+		`/skill-sessions/vendor/${vendor}/vendor_outreach`,
+		200,
+		{ idempotency_key: randomUUID() },
+	);
+	assert.ok(conversation_id);
+	const credential = await issue(owner);
+	const { claim_id, turn } = await claim(credential);
+	assert.deepEqual(turn.context, {
+		kind: "vendor",
+		id: vendor,
+		skill: "vendor_outreach",
+	});
+	const read = async (id: string) => {
+		const response = await mac.request(
+			"/mcp",
+			{
+				method: "POST",
+				headers: {
+					Authorization: `Bearer ${credential}`,
+					"Doc-Claim-Id": claim_id,
+					"Content-Type": "application/json",
+					Accept: "application/json, text/event-stream",
+				},
+				body: JSON.stringify({
+					jsonrpc: "2.0",
+					id: 1,
+					method: "tools/call",
+					params: { name: "read", arguments: { source: `vendor:${id}` } },
+				}),
+			},
+			{ DATABASE_WRITER: { connectionString }, DATABASE: { connectionString } },
+		);
+		assert.equal(response.status, 200);
+		const { result } = await response.json<{
+			result: { isError?: boolean; content: { text: string }[] };
+		}>();
+		assert.ok(!result.isError, JSON.stringify(result));
+		return JSON.parse(result.content[0]?.text ?? "null");
+	};
+	assert.equal(await read(unrelated), null);
+	await db.query(
+		`with stamp as (select set_config('engine.job', 'old_system', true)),
+		hold as (
+			insert into do_not_contact (party_id, reason) select $1, 'Example hold' from stamp
+		), note as (
+			insert into activity (kind, happened_at, summary)
+			select 'note', now(), 'Example relationship note' from stamp returning id
+		)
+		insert into activity_about (activity_id, party_id) select id, $2 from note`,
+		[held, vendor],
+	);
+	assert.partialDeepStrictEqual(await read(vendor), {
+		ref: { kind: "vendor", id: vendor },
+		eligible_contacts: [
+			{
+				contact_id: free,
+				name: "Example Second",
+				email: "second@example.test",
+			},
+		],
+		activity: [{ summary: "Example relationship note" }],
+	});
+	assert.equal(
+		(await send(chatPath(conversation_id), 200)).turns[0]?.id,
+		turn.id,
+	);
+});
+
+test("Doc vendor and deal tour migrations preserve saved sessions and match fresh storage on rerun", async () => {
+	const prior = copyTest();
+	await prior.setup();
+	try {
+		await prior.db.query(
+			"drop function vendor_outreach_session(uuid); drop table doc_skill_session",
+		);
+		await prior.db.query(await readSchema("add-doc-skill-sessions.sql"));
+		const [partner, deal, chat] = [randomUUID(), randomUUID(), randomUUID()];
+		await prior.db.query(`begin; set local engine.job = 'old_system';
+			insert into party (id, kind, name) values ('${partner}', 'person', 'Example Partner');
+			insert into app_user (id, slug) values ('${partner}', 'joe');
+			insert into deal (id, name, owner_user_id) values ('${deal}', 'Example Deal', '${partner}');
+			insert into doc_conversation (id, owner_user_id) values ('${chat}', '${partner}');
+			insert into doc_turn (conversation_id, owner_user_id, position, idempotency_key, request_hash, question, state, answer)
+				values ('${chat}', '${partner}', 1, gen_random_uuid(), 'example', 'Example request', 'answered', '{"kind":"answer"}');
+			insert into doc_skill_session (conversation_id, owner_user_id, skill, deal_id, completed_position, completed_at)
+				values ('${chat}', '${partner}', 'compare_lois', '${deal}', 1, '2026-11-29T18:00:00Z');
+			commit;`);
+		const migration = await readSchema("add-doc-vendor-outreach.sql");
+		await prior.db.query(migration);
+		await prior.db.query(migration);
+		const catalog = (database: typeof db) =>
+			database.query<{ name: string; definition: string }>(`
+			select a.attname as name,
+				concat_ws(':', format_type(a.atttypid, a.atttypmod), a.attnotnull,
+					pg_get_expr(d.adbin, d.adrelid), a.attacl) as definition
+			from pg_attribute a left join pg_attrdef d on (d.adrelid, d.adnum) = (a.attrelid, a.attnum)
+			where a.attrelid = 'next.doc_skill_session'::regclass and a.attnum > 0 and not a.attisdropped
+			union all
+			select conname, pg_get_constraintdef(oid) from pg_constraint
+			where conrelid = 'next.doc_skill_session'::regclass
+			union all
+			select policyname, concat_ws(':', roles, qual, with_check) from pg_policies
+			where schemaname = 'next' and tablename = 'doc_skill_session'
+			union all
+			select relname, concat_ws(':', relacl, relrowsecurity) from pg_class
+			where oid = 'next.doc_skill_session'::regclass
+			union all
+			select proname, concat_ws(':', pg_get_functiondef(oid), proacl) from pg_proc
+			where oid = 'next.vendor_outreach_session(uuid)'::regprocedure
+			order by name, definition
+		`);
+		const fresh = (await catalog(db)).rows;
+		assert.deepEqual(
+			(await catalog(prior.db)).rows,
+			fresh.map((entry) =>
+				entry.name === "doc_skill_session_record"
+					? {
+							...entry,
+							definition: entry.definition.replace(", 'catch_me_up'::text", ""),
+						}
+					: entry,
+			),
+		);
+		const { rows } = await prior.db.query(`
+			select conversation_id, deal_id, vendor_id, completed_position, completed_at::text
+			from doc_skill_session
+		`);
+		assert.deepEqual(rows, [
+			{
+				conversation_id: chat,
+				deal_id: deal,
+				vendor_id: null,
+				completed_position: 1,
+				completed_at: "2026-11-29 18:00:00+00",
+			},
+		]);
+		const tourMigration = await readSchema("add-doc-deal-tours.sql");
+		await prior.db.query(tourMigration);
+		assert.deepEqual((await catalog(prior.db)).rows, fresh);
+		await prior.db.query(`with chat as (
+			insert into doc_conversation (owner_user_id) values ('${partner}') returning id
+		)
+		insert into doc_skill_session (conversation_id, owner_user_id, skill, deal_id)
+			select id, '${partner}', 'catch_me_up', '${deal}' from chat`);
+		const sessions = () =>
+			prior.db.query(
+				"select * from doc_skill_session order by conversation_id",
+			);
+		const populated = (await sessions()).rows;
+		await prior.db.query(tourMigration);
+		assert.deepEqual((await catalog(prior.db)).rows, fresh);
+		assert.deepEqual((await sessions()).rows, populated);
+		for (const database of [db, prior.db]) {
+			const {
+				rows: [access],
+			} = await database.query(`
+				select has_function_privilege('engine_reader', 'next.vendor_outreach_session(uuid)', 'execute') as read_status,
+					has_table_privilege('engine_reader', 'next.doc_skill_session', 'select') as read_sessions,
+					has_table_privilege('engine_reader', 'next.doc_turn', 'select') as read_turns,
+					has_table_privilege('engine_reader', 'next.doc_conversation', 'select') as read_chats
+			`);
+			assert.deepEqual(access, {
+				read_status: true,
+				read_sessions: false,
+				read_turns: false,
+				read_chats: false,
+			});
+		}
+	} finally {
+		await prior.cleanup();
+	}
+});
+
+async function newDocEmail(
+	send: ReturnType<typeof client>,
+	target: { kind: string; id: string; skill: string },
+) {
+	const { conversation_id } = await send(
+		`/skill-sessions/${target.kind}/${target.id}/${target.skill}` as const,
+		200,
+		{ idempotency_key: randomUUID() },
+	);
+	assert.ok(conversation_id);
+	const credential = await issue(owner);
+	const { claim_id, turn } = await claim(credential);
+	const call = await mac.request(
+		"/mcp",
+		{
+			method: "POST",
+			headers: {
+				Authorization: `Bearer ${credential}`,
+				"Doc-Claim-Id": claim_id,
+				"Content-Type": "application/json",
+				Accept: "application/json, text/event-stream",
+			},
+			body: JSON.stringify({
+				jsonrpc: "2.0",
+				id: 1,
+				method: "tools/call",
+				params: {
+					name: "read",
+					arguments: { source: `${target.kind}:${target.id}` },
+				},
+			}),
+		},
+		{ DATABASE_WRITER: { connectionString }, DATABASE: { connectionString } },
+	);
+	assert.equal(call.status, 200);
+	const result = await complete(credential, {
+		claim_id,
+		kind: "answered",
+		answer: {
+			kind: "answer",
+			text: "Review this draft.",
+			sources: [`${target.kind}:${target.id}`],
+			proposal: {
+				kind: "new_email",
+				source: `${target.kind}:${target.id}`,
+				recipients: ["initial@example.test"],
+				subject: "Initial subject",
+				body: "Initial body",
+			},
+		},
+	});
+	assert.equal(result.status, 204, await result.text());
+	const path = `/email-drafts/${turn.id}` as const;
+	const read = async () => docEmailCard.parse(await send(path, 200));
+	return { conversation_id, credential, path, read, id: turn.id };
+}
+
+for (const captureFirst of [true, false]) {
+	test(`Doc email retains edits and reconciles exact copies ${captureFirst ? "capture first" : "binding first"}`, async () => {
+		const send = client();
+		const deal = await sharedDeal(`Example Draft Destination ${captureFirst}`);
+		const { path, read, conversation_id, credential, id } = await newDocEmail(
+			send,
+			{
+				...deal.ref,
+				skill: "requirement_email",
+			},
+		);
+		const first = await read();
+		assert.equal(first.version, 1);
+		assert.deepEqual(first.copies, []);
+		if (captureFirst) {
+			await db.query("begin; set local role engine");
+			try {
+				await db.query("select set_config('engine.user_id', $1, true)", [
+					owner,
+				]);
+				await db.query(
+					"update doc_email_draft set version = version + 1, approval_id = $2 where id = $1",
+					[id, randomUUID()],
+				);
+				await assert.rejects(
+					db.query("set constraints doc_email_approval_copies immediate"),
+					{
+						constraint: "doc_email_approval_copies",
+					},
+				);
+			} finally {
+				await db.query("rollback");
+			}
+		}
+		const edited = docEmailCard.parse(
+			await send(`${path}/edit`, 200, {
+				idempotency_key: randomUUID(),
+				version: first.version,
+				...docEmailValues,
+			}),
+		);
+		await send("/turns", 202, {
+			idempotency_key: randomUUID(),
+			conversation_id,
+			question: "Change only the subject.",
+			context: {
+				...deal.ref,
+				skill: "requirement_email",
+				email_revision: {
+					draft_id: id,
+					version: edited.version,
+					fields: ["subject"],
+				},
+			},
+		});
+		const revision = await claim(credential);
+		assert.partialDeepStrictEqual(revision.turn.context, {
+			email_revision: { ...docEmailValues },
+		});
+		const revisedSubject = "Revised subject";
+		const answer = (proposal: object) =>
+			complete(credential, {
+				claim_id: revision.claim_id,
+				kind: "answered",
+				answer: {
+					kind: "answer",
+					text: "I revised the subject.",
+					sources: [],
+					proposal,
+				},
+			});
+		assert.equal(
+			(
+				await answer({
+					kind: "new_email_revision",
+					subject: revisedSubject,
+					body: "Overwrite",
+				})
+			).status,
+			422,
+		);
+		assert.equal(
+			(await answer({ kind: "new_email_revision", subject: revisedSubject }))
+				.status,
+			204,
+		);
+		let revised = await read();
+		assert.partialDeepStrictEqual(revised, {
+			...docEmailValues,
+			subject: revisedSubject,
+		});
+		assert.equal(revised.version, edited.version + 1);
+		if (captureFirst) {
+			await send("/turns", 202, {
+				idempotency_key: randomUUID(),
+				conversation_id,
+				question: "Revise the subject again.",
+				context: {
+					...deal.ref,
+					skill: "requirement_email",
+					email_revision: {
+						draft_id: id,
+						version: revised.version,
+						fields: ["subject"],
+					},
+				},
+			});
+			const oldRevision = await claim(credential);
+			revised = docEmailCard.parse(
+				await send(`${path}/edit`, 200, {
+					idempotency_key: randomUUID(),
+					version: revised.version,
+					body: docEmailValues.body,
+				}),
+			);
+			const result = await complete(credential, {
+				claim_id: oldRevision.claim_id,
+				kind: "answered",
+				answer: {
+					kind: "answer",
+					text: "Old revision",
+					sources: [],
+					proposal: { kind: "new_email_revision", subject: "Stale subject" },
+				},
+			});
+			assert.equal(result.status, 204);
+			assert.deepEqual(await read(), revised);
+		}
+
+		assert.deepEqual(
+			(await docEmailJob("/doc-email-releases", 200)).releases,
+			[],
+		);
+
+		const approval = {
+			idempotency_key: randomUUID(),
+			version: revised.version,
+			...docEmailValues,
+			subject: revisedSubject,
+		};
+		await client("dell")(path, 404);
+		await client("dell")(`${path}/approval`, 404, approval);
+		await send(`${path}/approval`, 409, {
+			...approval,
+			version: edited.version,
+		});
+		const approved = docEmailCard.parse(
+			await send(`${path}/approval`, 200, approval),
+		);
+		assert.partialDeepStrictEqual(
+			await send(`${path}/approval`, 200, approval),
+			approved,
+		);
+		assert.deepEqual(
+			approved.copies.map(({ recipient, outcome }) => [recipient, outcome]),
+			docEmailValues.recipients.map((recipient) => [recipient, "pending"]),
+		);
+		assert.deepEqual(
+			(await docEmailJob("/reply-draft-releases", 200)).releases,
+			[],
+		);
+		assert.equal(
+			z
+				.array(z.unknown())
+				.parse((await docEmailJob("/doc-email-releases", 200)).releases).length,
+			3,
+		);
+
+		const [confirmed, pending, failed] = approved.copies;
+		assert.ok(confirmed && pending && failed);
+		const prepare = async (copy: typeof confirmed) => {
+			const base = `/reply-drafts/${copy.draft_id}`;
+			const { version } = copy;
+			const lease = await docEmailJob(`${base}/claim`, 200, { version });
+			assert.partialDeepStrictEqual(lease.manifest, {
+				kind: "doc_new_email",
+				to: copy.recipient,
+				subject: revisedSubject,
+				body: docEmailValues.body,
+				mailbox_user_id: owner,
+				approval_id: approval.idempotency_key,
+			});
+			const attempt_id = randomUUID();
+			const args = {
+				version,
+				attempt_id,
+				claim_token: lease.claim_token,
+				manifest_sha256: lease.manifest_sha256,
+			};
+			return { base, version, attempt_id, args };
+		};
+		const one = await prepare(confirmed);
+		assert.equal(
+			(await docEmailJob(`${one.base}/dispatch`, 200, one.args)).granted,
+			true,
+		);
+		assert.equal(
+			(await docEmailJob(`${one.base}/dispatch`, 200, one.args)).granted,
+			false,
+		);
+		const binding_id = randomUUID();
+		const bind = () =>
+			docEmailJob(`${one.base}/binding`, 200, {
+				version: one.version,
+				attempt_id: one.attempt_id,
+				binding_id,
+			});
+		const capture = (binding: string | null, mailbox = "joe") =>
+			docEmailJob(
+				"/activities",
+				201,
+				{
+					kind: "email",
+					happened_at: "2026-01-01T12:00:00Z",
+					about: binding && mailbox === "joe" ? [] : [{ deal_id: deal.ref.id }],
+					email: {
+						message_id: `<${randomUUID()}@example.test>`,
+						sender: "sender@example.test",
+						subject: revisedSubject,
+						body: docEmailValues.body,
+						recipients: [{ address: confirmed.recipient, kind: "to" }],
+						sent_capture: {
+							sent_item_id: randomUUID(),
+							binding_id: binding,
+							sent_at: "2026-01-01T12:00:00Z",
+						},
+					},
+				},
+				mailbox,
+			);
+		await capture(null);
+		await capture(binding_id, "dell");
+		assert.equal((await read()).copies[0]?.outcome, "pending");
+		if (!captureFirst) await bind();
+		const captureResult = await capture(binding_id);
+		const activity = z.uuid().parse(captureResult.activity_id);
+		if (captureFirst) {
+			assert.equal((await read()).copies[0]?.outcome, "pending");
+			await bind();
+		}
+		assert.deepEqual(
+			(
+				await db.query(
+					"select deal_id from activity_about where activity_id = $1",
+					[activity],
+				)
+			).rows,
+			[{ deal_id: deal.ref.id }],
+		);
+		const readFiledOnDeal = (mailbox: string) =>
+			nextTransaction(connectionString, "read", async (tx) => {
+				await sql`select set_config('engine.user_id', ${mailbox}, true)`.execute(
+					tx,
+				);
+				const page = await readNextDealDetail(tx, deal.ref.id, mailbox);
+				assert.ok("correspondence" in page);
+				return page.correspondence.find(
+					({ activity_id }) => activity_id === activity,
+				);
+			});
+		assert.partialDeepStrictEqual(await readFiledOnDeal(owner), {
+			send_outcome: {
+				outcome: "confirmed_sent",
+				draft_id: confirmed.draft_id,
+				email_activity_id: activity,
+			},
+		});
+		const shared = await readFiledOnDeal(other);
+		assert.ok(shared);
+		assert.equal(Object.hasOwn(shared, "send_outcome"), false);
+		await client("dell")(`/conversations/${conversation_id}`, 404);
+
+		const two = await prepare(pending);
+		await docEmailJob(`${two.base}/dispatch`, 200, two.args);
+		await docEmailJob(`${two.base}/failure`, 200, {
+			version: two.version,
+			attempt_id: two.attempt_id,
+			kind: "delivery_report",
+		});
+		const three = await prepare(failed);
+		if (!captureFirst)
+			await docEmailJob(`${three.base}/dispatch`, 200, three.args);
+		const failure = {
+			...three.args,
+			kind: "not_submitted",
+			reason: "Example transport abort",
+			failed_at: "2026-01-01T12:00:00Z",
+		};
+		const { manifest_sha256: _digest, ...proof } = failure;
+		await docEmailJob(`${three.base}/failure`, 200, proof);
+		const visible = await send(`/conversations/${conversation_id}`, 200);
+		const finished = docEmailCard.parse(visible.turns[0]?.email_draft);
+		assert.deepEqual(
+			finished.copies.map((copy) => [
+				copy.outcome,
+				copy.retry_eligible,
+				copy.email_activity_id,
+			]),
+			[
+				["confirmed_sent", false, activity],
+				["pending", false, null],
+				["failed", true, null],
+			],
+		);
+		const retry = {
+			idempotency_key: randomUUID(),
+			version: three.version,
+			previous_attempt_id: three.attempt_id,
+			attempt_id: randomUUID(),
+		};
+		await send(`${three.base}/retry`, 200, retry);
+		await send(`${three.base}/retry`, 200, {
+			...retry,
+			idempotency_key: randomUUID(),
+		});
+		await docEmailJob(`${three.base}/failure`, 409, proof);
+		assert.deepEqual(
+			(await read()).copies.map(({ outcome, attempt_id }) => [
+				outcome,
+				attempt_id,
+			]),
+			[
+				["confirmed_sent", one.attempt_id],
+				["pending", two.attempt_id],
+				["pending", retry.attempt_id],
+			],
+		);
+		assert.deepEqual(
+			(
+				await db.query(
+					"select kind from home_update where doc_conversation_id = $1",
+					[conversation_id],
+				)
+			).rows,
+			[],
+		);
+		await capture(binding_id);
+		assert.partialDeepStrictEqual((await read()).copies[0], {
+			outcome: "pending",
+			retry_eligible: false,
+			email_activity_id: null,
+		});
+		assert.equal(await readFiledOnDeal(other), undefined);
+	});
+}
+
+test("a follow-up in a preserved outreach chat uses the surviving vendor", async () => {
+	const send = client();
+	const { vendor: duplicate } = await exampleOutreachVendor();
+	const { vendor: survivor } = await exampleOutreachVendor();
+	const historical = {
+		kind: "vendor",
+		id: duplicate,
+		skill: "vendor_outreach",
+	};
+	const { conversation_id, path } = await newDocEmail(send, historical);
+	await db.query(
+		`with stamp as (select set_config('engine.job', 'old_system', true))
+		select merge_party($1, $2) from stamp`,
+		[duplicate, survivor],
+	);
+
+	const { turn } = await send("/turns", 202, {
+		conversation_id,
+		idempotency_key: randomUUID(),
+		question: "What other contact details are on file?",
+	});
+	assert.deepEqual(turn.context, { ...historical, id: survivor });
+	const chat = await send(`/conversations/${conversation_id}`, 200);
+	assert.deepEqual(chat.turns[0]?.context, historical);
+	assert.partialDeepStrictEqual(await send(path, 200), {
+		target_kind: "vendor",
+		target_id: duplicate,
+	});
+});
+
+test("vendor outreach gives one result on Sent and keeps dated Done through a second opinion and standing job", async () => {
+	const send = client();
+	const address = "outreach@example.test";
+	const { vendor } = await exampleOutreachVendor(address);
+	const { conversation_id, read, path, id, credential } = await newDocEmail(
+		send,
+		{
+			kind: "vendor",
+			id: vendor,
+			skill: "vendor_outreach",
+		},
+	);
+	const session = () =>
+		send(`/skill-sessions/vendor/${vendor}/vendor_outreach`, 200);
+	const vendorStatus = () =>
+		nextTransaction(connectionString, "read", async (tx) => {
+			await sql`set local role engine_reader`.execute(tx);
+			await sql`select set_config('engine.user_id', ${owner}, true)`.execute(
+				tx,
+			);
+			const { rows } =
+				await sql`select * from next.vendor_outreach_session(${vendor})`.execute(
+					tx,
+				);
+			return rows;
+		});
+	const events = () =>
+		db
+			.query(
+				"select kind from home_update join doc_skill_push_event using (user_id, event_key) where doc_conversation_id = $1",
+				[conversation_id],
+			)
+			.then(({ rows }) => rows);
+	assert.deepEqual(await events(), []);
+	const draft = await read();
+	const approved = docEmailCard.parse(
+		await send(`${path}/approval`, 200, {
+			idempotency_key: randomUUID(),
+			version: draft.version,
+			subject: draft.subject,
+			body: draft.body,
+			recipients: [address],
+		}),
+	);
+	const copy = approved.copies[0];
+	assert.ok(copy);
+	const base = `/reply-drafts/${copy.draft_id}`;
+	const { version } = copy;
+	const lease = await docEmailJob(`${base}/claim`, 200, { version });
+	const attempt_id = randomUUID();
+	const binding_id = randomUUID();
+	await docEmailJob(`${base}/dispatch`, 200, {
+		version,
+		attempt_id,
+		claim_token: lease.claim_token,
+		manifest_sha256: lease.manifest_sha256,
+	});
+	await docEmailJob(`${base}/binding`, 200, {
+		version,
+		attempt_id,
+		binding_id,
+	});
+	assert.partialDeepStrictEqual(await session(), {
+		state: "needs_input",
+		completed_at: null,
+	});
+	assert.deepEqual(await events(), []);
+	const capture = () =>
+		docEmailJob("/activities", 201, {
+			kind: "email",
+			happened_at: "2026-01-01T12:00:00Z",
+			about: [],
+			email: {
+				message_id: `<${randomUUID()}@example.test>`,
+				sender: "sender@example.test",
+				subject: draft.subject,
+				body: draft.body,
+				recipients: [{ address, kind: "to" }],
+				sent_capture: {
+					sent_item_id: randomUUID(),
+					binding_id,
+					sent_at: "2026-01-01T12:00:00Z",
+				},
+			},
+		});
+	await capture();
+	assert.deepEqual(await events(), [{ kind: "doc_skill_result" }]);
+	const done = await session();
+	assert.equal(done.state, "done");
+	assert.ok(
+		done.completed_at && Number.isFinite(Date.parse(done.completed_at)),
+	);
+	assert.deepEqual(await vendorStatus(), [
+		{ state: "done", completed_at: done.completed_at, conversation_id },
+	]);
+	assert.equal((await pollOpinionMac(credential)).status, 204);
+	const opinion = await send(`/turns/${id}/second-opinion`, 202, {
+		idempotency_key: randomUUID(),
+		model: secondOpinion,
+	});
+	const second = await claimOpinion(credential);
+	assert.equal(second.turn.id, opinion.turn.id);
+	assert.equal(
+		(
+			await complete(credential, {
+				claim_id: second.claim_id,
+				provider: second.run_with.provider,
+				kind: "answered",
+				answer: {
+					kind: "answer",
+					text: "Example second opinion.",
+					sources: [],
+				},
+			})
+		).status,
+		204,
+	);
+	assert.deepEqual(await vendorStatus(), [
+		{ state: "done", completed_at: done.completed_at, conversation_id },
+	]);
+	const jobs = docClientRequest();
+	const savedJob = await jobs("/standing-jobs", {
+		instruction: "Review the fictional agenda",
+		schedule: { kind: "once", start_on: "2090-03-02", start_time: "08:30" },
+		destination: { kind: "existing_chat", conversation_id },
+		paused: true,
+	});
+	assert.equal(savedJob.status, 201);
+	const { job } = await savedJob.json<{ job: { id: string } }>();
+	const run = await jobs(`/standing-jobs/${job.id}/run-now`, {
+		idempotency_key: randomUUID(),
+	});
+	assert.equal(run.status, 202);
+	const standing = await claim(credential);
+	assert.equal(standing.conversation_id, conversation_id);
+	assert.deepEqual(standing.turn.context, { standing_job: true });
+	assert.equal(
+		(
+			await complete(credential, {
+				kind: "answered",
+				claim_id: standing.claim_id,
+				answer: { kind: "answer", text: "The agenda is current.", sources: [] },
+			})
+		).status,
+		204,
+	);
+	const expectedStatus = [
+		{ state: "done", completed_at: done.completed_at, conversation_id },
+	];
+	const actual = {
+		events: await events(),
+		route: await session(),
+		vendor: await vendorStatus(),
+	};
+	assert.deepEqual(
+		{
+			events: actual.events,
+			state: actual.route.state,
+			completed_at: actual.route.completed_at,
+			vendor: actual.vendor,
+		},
+		{
+			events: [{ kind: "doc_skill_result" }],
+			state: "done",
+			completed_at: done.completed_at,
+			vendor: expectedStatus,
+		},
+	);
+	await capture();
+	assert.deepEqual(await events(), [{ kind: "doc_skill_result" }]);
+	assert.partialDeepStrictEqual(await session(), {
+		state: "needs_input",
+		completed_at: null,
+	});
+	assert.deepEqual(await vendorStatus(), [
+		{ state: "needs_input", completed_at: null, conversation_id },
+	]);
+});
+
+test("the Doc email fence refuses a changed destination or a new contact hold", async () => {
+	const send = client();
+	for (const reason of ["destination_unavailable", "recipient_blocked"]) {
+		const address = `${randomUUID()}@example.test`;
+		const { vendor, free } = await exampleOutreachVendor(address);
+		const { read, path } = await newDocEmail(send, {
+			kind: "vendor",
+			id: vendor,
+			skill: "vendor_outreach",
+		});
+		const draft = await read();
+		const approved = docEmailCard.parse(
+			await send(`${path}/approval`, 200, {
+				idempotency_key: randomUUID(),
+				version: draft.version,
+				subject: draft.subject,
+				body: draft.body,
+				recipients: [address],
+			}),
+		);
+		const copy = approved.copies[0];
+		assert.ok(copy);
+		const base = `/reply-drafts/${copy.draft_id}`;
+		const { version } = copy;
+		const lease = await docEmailJob(`${base}/claim`, 200, { version });
+		if (reason === "recipient_blocked")
+			await db.query(
+				`with stamp as (select set_config('engine.job', 'old_system', true))
+				insert into do_not_contact (party_id, reason) select $1, 'Example new hold' from stamp`,
+				[free],
+			);
+		else
+			await db.query("delete from doc_skill_session where vendor_id = $1", [
+				vendor,
+			]);
+		const refusal = await docEmailJob(`${base}/dispatch`, 409, {
+			version,
+			claim_token: lease.claim_token,
+			manifest_sha256: lease.manifest_sha256,
+			attempt_id: randomUUID(),
+		});
+		assert.equal(refusal.reason, reason);
+		assert.partialDeepStrictEqual((await read()).copies[0], {
+			outcome: "failed",
+			retry_eligible: true,
+			failure_reason:
+				reason === "recipient_blocked" ? "Example new hold" : reason,
+			refusal_reason: reason,
+		});
+		assert.partialDeepStrictEqual(
+			await send(`/skill-sessions/vendor/${vendor}/vendor_outreach`, 200),
+			{
+				state: reason === "recipient_blocked" ? "needs_input" : "idle",
+				completed_at: null,
+			},
+		);
+	}
+});
+
+async function skillTool(
+	credential: string,
+	claim_id: string,
+	name: string,
+	args: object,
+	bindings: object = {},
+) {
+	const response = await mac.request(
+		"/mcp",
+		{
+			method: "POST",
+			headers: {
+				Authorization: `Bearer ${credential}`,
+				"Doc-Claim-Id": claim_id,
+				"Content-Type": "application/json",
+				Accept: "application/json, text/event-stream",
+			},
+			body: JSON.stringify({
+				jsonrpc: "2.0",
+				id: 1,
+				method: "tools/call",
+				params: { name, arguments: args },
+			}),
+		},
+		{
+			DATABASE_WRITER: { connectionString },
+			DATABASE: { connectionString },
+			...bindings,
+		},
+	);
+	assert.equal(response.status, 200);
+	const { result } = await response.json<{
+		result: { isError?: boolean; content: { text: string }[] };
+	}>();
+	assert.ok(!result.isError, JSON.stringify(result));
+	return z.json().parse(JSON.parse(result.content[0]?.text ?? "null"));
+}
+
+test("Doc website privately previews or publishes only the verified authorized deployment", async (t) => {
+	const deal = (await sharedDeal("Example Portal Deal")).ref.id;
+	const clientId = await exampleClient("Example Portal Client");
+	await db.query(`begin; set local engine.job = 'old_system';
+		insert into deal_party (deal_id, party_id, role) values ('${deal}', '${clientId}', 'client');
+		commit;`);
+	const credential = await issue(owner);
+	const objects = new Map<string, Uint8Array>();
+	const bucket = {
+		async put(key: string, bytes: Uint8Array) {
+			objects.set(key, Uint8Array.from(bytes));
+			return {};
+		},
+		async get(key: string) {
+			const bytes = objects.get(key);
+			return bytes ? { body: new Response(Buffer.from(bytes)).body } : null;
+		},
+	};
+	const slug = "example-portal";
+	const canonical_url = `https://share.doctorcre.com/${slug}`;
+	type Target = {
+		deal_id: string;
+		slug: string;
+		sha256: string;
+		confirmation_key: string;
+	};
+	type Receipt = Target & { canonical_url: string; version_id: string };
+	let failure:
+		| "publish"
+		| "receipt"
+		| "served"
+		| "lost"
+		| "register"
+		| undefined;
+	let publishCalls = 0;
+	let servedReads = 0;
+	const deployments = new Map<string, Receipt>();
+	let current: Receipt | undefined;
+	const publisher = {
+		async allows(target: Target) {
+			return target.deal_id === deal && target.slug === slug;
+		},
+		async publish(target: Target, bytes: Uint8Array) {
+			++publishCalls;
+			assert.equal(
+				createHash("sha256").update(bytes).digest("hex"),
+				target.sha256,
+			);
+			if (failure === "publish") throw new Error("Example publish failure");
+			if (failure === "receipt")
+				return {
+					...target,
+					canonical_url: "https://other.example.test",
+					version_id: "mismatch",
+				};
+			if (failure === "served")
+				return { ...target, canonical_url, version_id: "unserved" };
+			const existing = deployments.get(target.confirmation_key);
+			if (existing) return existing;
+			const receipt = { ...target, canonical_url, version_id: randomUUID() };
+			deployments.set(target.confirmation_key, receipt);
+			current = receipt;
+			if (failure === "lost")
+				throw new Error("Example lost publisher response");
+			return receipt;
+		},
+		async read() {
+			++servedReads;
+			if (failure === "register" && servedReads % 2 === 0)
+				throw new Error("Example registration read failure");
+			return current;
+		},
+	};
+	const baseBindings = {
+		DEAL_DOCUMENTS: bucket,
+		CLIENT_WEBSITE_ORIGIN: "https://share.doctorcre.com",
+	};
+	const publishing = { ...baseBindings, CLIENT_WEBSITE_PUBLISHER: publisher };
+	const session = `/skill-sessions/deal/${deal}/client_website` as const;
+	const stage = async (html: string, withPublisher: boolean) => {
+		const bindings = withPublisher ? publishing : baseBindings;
+		const send = client("joe", connectionString, bindings);
+		const { conversation_id } = await send(session, 200, {
+			idempotency_key: randomUUID(),
+			rerun: true,
+		});
+		const { claim_id, turn } = await claim(credential);
+		const source = `deal:${deal}`;
+		await skillTool(credential, claim_id, "read", { source }, bindings);
+		const artifact = await skillTool(
+			credential,
+			claim_id,
+			"stage_skill_result",
+			{
+				kind: "website_preview",
+				slug,
+				content_base64: Buffer.from(html).toString("base64"),
+			},
+			bindings,
+		);
+		const proposal = z
+			.object({
+				kind: z.string(),
+				sha256: z.string(),
+				preview_href: z.string(),
+			})
+			.parse(artifact);
+		assert.equal(
+			proposal.kind,
+			withPublisher ? "website_publish" : "website_preview",
+		);
+		const reply = await complete(credential, {
+			claim_id,
+			kind: "answered",
+			answer: {
+				kind: "answer",
+				text: "The preview is ready.",
+				sources: [source],
+				proposal: artifact,
+			},
+		});
+		assert.equal(reply.status, 204, await reply.text());
+		return { send, turn, proposal, conversation_id };
+	};
+	const portal = () =>
+		nextTransaction(connectionString, "read", async (tx) => {
+			const record = await readNextDealDetail(tx, deal);
+			assert.ok("client_portal_url" in record);
+			return record.client_portal_url;
+		});
+	const privateOnly = await stage("<h1>Private example</h1>", false);
+	assert.equal((await privateOnly.send(session, 200)).state, "done");
+	const chat = await privateOnly.send(
+		`/conversations/${privateOnly.conversation_id}`,
+		200,
+	);
+	assert.partialDeepStrictEqual(chat.turns[0]?.answer, {
+		artifact: privateOnly.proposal,
+		proposal: null,
+	});
+	const previewPath = privateOnly.proposal.preview_href.replace(
+		"/api/engine/doc",
+		"",
+	);
+	const preview = await docClientRequest(
+		"joe",
+		connectionString,
+		baseBindings,
+	)(previewPath);
+	assert.equal(preview.status, 200);
+	assert.equal(await preview.text(), "<h1>Private example</h1>");
+	assert.match(
+		preview.headers.get("Content-Security-Policy") ?? "",
+		/^sandbox;/,
+	);
+	assert.equal(
+		(
+			await docClientRequest(
+				"dell",
+				connectionString,
+				baseBindings,
+			)(previewPath)
+		).status,
+		404,
+	);
+
+	const approvalFor = (sha256: string) => ({
+		idempotency_key: randomUUID(),
+		edits: {
+			kind: "website_publish",
+			deal_id: deal,
+			sha256,
+			slug,
+			password: "synthetic-password",
+		},
+	});
+	await client("joe", connectionString, publishing)(
+		`/turns/${privateOnly.turn.id}/confirmation`,
+		409,
+		approvalFor(privateOnly.proposal.sha256),
+	);
+	assert.equal(publishCalls, 0);
+	assert.equal(await portal(), null);
+
+	const first = await stage("<h1>First example</h1>", true);
+	const events = () =>
+		db
+			.query(
+				"select kind from home_update join doc_skill_push_event using (user_id, event_key) where doc_turn_id = $1",
+				[first.turn.id],
+			)
+			.then(({ rows }) => rows);
+	assert.deepEqual(await events(), []);
+	const confirm = (body: object, status: number) =>
+		first.send(`/turns/${first.turn.id}/confirmation`, status, body);
+	const approval = approvalFor(first.proposal.sha256);
+	assert.equal(await portal(), null);
+	await confirm(
+		{ ...approval, edits: { ...approval.edits, deal_id: randomUUID() } },
+		409,
+	);
+	await confirm(
+		{ ...approval, edits: { ...approval.edits, sha256: "e".repeat(64) } },
+		409,
+	);
+	await confirm(
+		{ ...approval, edits: { ...approval.edits, slug: "foreign-slug" } },
+		409,
+	);
+	assert.equal(publishCalls, 0);
+	for (const mode of ["publish", "receipt", "served"] as const) {
+		failure = mode;
+		const readsBefore = servedReads;
+		await confirm(approval, 503);
+		if (mode === "receipt") assert.equal(servedReads, readsBefore);
+		assert.equal(await portal(), null);
+		assert.equal(deployments.size, 0);
+	}
+	failure = "lost";
+	await confirm(approval, 503);
+	assert.equal(await portal(), null);
+	assert.equal(deployments.size, 1);
+	assert.deepEqual(await events(), []);
+	const committed = await confirm(approval, 200);
+	assert.partialDeepStrictEqual(committed.result, {
+		kind: "website_publish",
+		deal_id: deal,
+		client_portal_url: canonical_url,
+		open_href: `/api/engine/deals/${deal}/client-website/open`,
+	});
+	assert.equal(await portal(), canonical_url);
+	const opened = await first.send(
+		`/deals/${deal}/client-website/open`,
+		200,
+		{},
+	);
+	assert.equal(
+		new URL(z.object({ url: z.string() }).parse(opened).url).pathname,
+		`/${slug}/`,
+	);
+	assert.equal(deployments.size, 1);
+	const attempts = publishCalls;
+	assert.deepEqual(await confirm(approval, 200), {
+		...committed,
+		replayed: true,
+	});
+	assert.equal(publishCalls, attempts);
+	assert.deepEqual(await events(), [{ kind: "doc_skill_result" }]);
+	const registrations = () =>
+		db
+			.query("select slug from deal_client_website where deal_id = $1", [deal])
+			.then(({ rows }) => rows);
+	assert.deepEqual(await registrations(), [{ slug }]);
+
+	const update = await stage("<h1>Updated example</h1>", true);
+	const updateApproval = approvalFor(update.proposal.sha256);
+	const updatePath = `/turns/${update.turn.id}/confirmation` as const;
+	failure = "publish";
+	const prior = current;
+	await update.send(updatePath, 503, updateApproval);
+	assert.equal(await portal(), canonical_url);
+	assert.deepEqual(current, prior);
+	assert.equal(deployments.size, 1);
+	await t.test(
+		"resume from the verified receipt and replay a lost registration response",
+		async () => {
+			failure = "register";
+			servedReads = 0;
+			await update.send(updatePath, 503, updateApproval);
+			assert.equal(deployments.size, 2);
+			const beforeReplay = publishCalls;
+			failure = undefined;
+			const transport = async () => {
+				const saved = await docClientRequest(
+					"joe",
+					connectionString,
+					publishing,
+				)(updatePath, updateApproval);
+				assert.equal(saved.status, 200);
+				throw new Error("Example lost registration response");
+			};
+			await assert.rejects(transport(), /lost registration response/);
+			const replay = await update.send(updatePath, 200, updateApproval);
+			assert.partialDeepStrictEqual(replay, {
+				replayed: true,
+				result: { deal_id: deal, client_portal_url: canonical_url },
+			});
+			assert.equal(publishCalls, beforeReplay);
+			assert.equal(deployments.size, 2);
+			assert.deepEqual(await registrations(), [{ slug }]);
+		},
+	);
+});
+
+test("both record skills file the edited D-D3 email only on the exact named record", async () => {
+	const send = client();
+	const deal = await sharedDeal("Example Exact Email");
+	const dealNeighbor = { ref: { kind: "deal", id: randomUUID() } };
+	await db.query(`begin; set local engine.job = 'old_system';
+		insert into phase values ('closed', 'Closed') on conflict do nothing;
+		insert into deal (id, name, owner_user_id) values ('${dealNeighbor.ref.id}', 'Example Exact Email', '${other}');
+		insert into deal_phase_change (deal_id, happened_at, phase) values ('${dealNeighbor.ref.id}', '2026-01-01', 'closed');
+		commit;`);
+	const lead = await exampleLead("Example Exact Outreach", "person");
+	const leadNeighbor = await exampleLead("Example Exact Outreach", "person");
+	for (const [target, neighbor, skill, field] of [
+		[deal.ref, dealNeighbor.ref, "requirement_email", "deal_id"],
+		[lead.ref, leadNeighbor.ref, "lead_outreach", "party_id"],
+	] as const) {
+		const { path, read } = await newDocEmail(send, { ...target, skill });
+		const version = (await read()).version;
+		const values = {
+			recipients: [`${skill}@example.test`],
+			subject: `Edited ${skill}`,
+			body: "Edited synthetic content.",
+		};
+		const approval = { idempotency_key: randomUUID(), version, ...values };
+		const approved = docEmailCard.parse(
+			await send(`${path}/approval`, 200, approval),
+		);
+		assert.partialDeepStrictEqual(approved, values);
+		assert.partialDeepStrictEqual(
+			await send(`${path}/approval`, 200, approval),
+			{ ...approved, replayed: true },
+		);
+		const copy = approved.copies[0];
+		assert.ok(copy);
+		const base = `/reply-drafts/${copy.draft_id}`;
+		const lease = await docEmailJob(`${base}/claim`, 200, {
+			version: copy.version,
+		});
+		assert.partialDeepStrictEqual(lease.manifest, {
+			to: values.recipients[0],
+			subject: values.subject,
+			body: values.body,
+		});
+		const attempt_id = randomUUID();
+		const binding_id = randomUUID();
+		await docEmailJob(`${base}/dispatch`, 200, {
+			version: copy.version,
+			attempt_id,
+			claim_token: lease.claim_token,
+			manifest_sha256: lease.manifest_sha256,
+		});
+		await docEmailJob(`${base}/binding`, 200, {
+			version: copy.version,
+			attempt_id,
+			binding_id,
+		});
+		const intake = await docEmailJob("/activities", 201, {
+			kind: "email",
+			happened_at: "2026-01-01T12:00:00Z",
+			about: [],
+			email: {
+				message_id: `<${randomUUID()}@example.test>`,
+				sender: "sender@example.test",
+				subject: values.subject,
+				body: values.body,
+				recipients: [{ kind: "to", address: values.recipients[0] }],
+				sent_capture: {
+					sent_item_id: randomUUID(),
+					binding_id,
+					sent_at: "2026-01-01T12:00:00Z",
+				},
+			},
+		});
+		const id = z.uuid().parse(intake.activity_id);
+		assert.deepEqual(
+			(
+				await db.query(
+					"select deal_id, party_id from activity_about where activity_id = $1",
+					[id],
+				)
+			).rows,
+			[{ deal_id: null, party_id: null, [field]: target.id }],
+		);
+		const getActivity = (record: typeof target) =>
+			nextTransaction(connectionString, "read", async (tx) => {
+				await sql`select set_config('engine.user_id', ${owner}, true)`.execute(
+					tx,
+				);
+				if (record.kind === "deal") {
+					const page = await readNextDealDetail(tx, record.id, owner);
+					assert.ok("correspondence" in page);
+					return page.correspondence.find(
+						({ activity_id }) => activity_id === id,
+					);
+				}
+				const page = await readNextLeadDetail(tx, record.id, {
+					correspondence: null,
+					stageHistory: null,
+				});
+				assert.ok("detail" in page && page.detail);
+				return page.detail.correspondence.find((entry) => entry.id === id);
+			});
+		assert.ok(await getActivity(target));
+		assert.equal(await getActivity(neighbor), undefined);
+		assert.partialDeepStrictEqual((await read()).copies[0], {
+			outcome: "confirmed_sent",
+			email_activity_id: id,
+		});
+		await send(
+			`/skill-sessions/${target.kind}/${target.id}/${skill}`,
+			200,
+		).then((result) => assert.equal(result.state, "done"));
+	}
+});
+
+const childJobView = z.object({
+	id: z.uuid(),
+	lead_id: z.uuid(),
+	parent_turn_id: z.uuid(),
+	conversation_id: z.uuid(),
+	queue_position: z.number(),
+	prompt: z.string(),
+	state: z.string(),
+	question: z.object({ id: z.uuid(), text: z.string() }).nullable(),
+	result: z.object({ text: z.string(), href: z.string() }).nullable(),
+	retry_of: z.uuid().nullable(),
+});
+
+const childJobClaim = z.object({
+	kind: z.literal("lead_child"),
+	claim_id: z.uuid(),
+	job: z.object({ id: z.uuid(), lead_id: z.uuid(), prompt: z.string() }),
+	lead: z.object({ source: z.object({ ref: z.object({ id: z.uuid() }) }) }),
+	preference_details: z.array(z.object({ key: z.string(), value: z.string() })),
+});
+
+async function childRequest(
+	path: string,
+	status: number,
+	body?: object,
+	user = "joe",
+) {
+	const response = await docClientRequest(user)(path, body);
+	const raw = await response.text();
+	assert.equal(response.status, status, raw);
+	return JSON.parse(raw) as unknown;
+}
+
+async function startChildJobs(count: number) {
+	const parent = await askDoc();
+	const leads = [];
+	for (let i = 0; i < count; i++) {
+		leads.push(
+			(await exampleLead(i < 2 ? "Example Twin" : `Example Lead ${i}`)).ref.id,
+		);
+	}
+	const path = `/conversations/${parent.conversation_id}/turns/${parent.turn.id}/child-jobs`;
+	const jobs = leads.map((lead_id, i) => ({
+		idempotency_key: randomUUID(),
+		lead_id,
+		prompt: `Review lead ${i + 1}`,
+	}));
+	return { parent, path, leads, jobs };
+}
+
+async function claimChild(credential: string) {
+	const response = await poll(credential, "ready", "lead_children");
+	assert.equal(response.status, 200);
+	return childJobClaim.parse(await response.json());
+}
+
+const childPath = (id: string) => `/child-jobs/${id}`;
+
+test("the stamped engine role cannot start three Doc child jobs in one update", async () => {
+	const { path, jobs } = await startChildJobs(3);
+	await childRequest(path, 202, { jobs });
+	await db.query("begin; set local role engine");
+	try {
+		await db.query("select set_config('engine.user_id', $1, true)", [owner]);
+		const start = (slots = "") =>
+			db.query(
+				`update doc_child_job set state = 'working',
+					claim_id = gen_random_uuid(), claim_until = 'infinity'${slots}
+				where owner_user_id = $1 and state = 'queued'`,
+				[owner],
+			);
+		await db.query("savepoint attempt");
+		await assert.rejects(start(), {
+			code: "23514",
+			constraint: "doc_child_job_working_has_slot",
+		});
+		await db.query("rollback to savepoint attempt");
+		await assert.rejects(start(", working_slot = queue_position"), {
+			code: "23514",
+			constraint: "doc_child_job_working_slot_check",
+		});
+		await db.query("rollback to savepoint attempt");
+		await assert.rejects(start(", working_slot = least(queue_position, 2)"), {
+			code: "23505",
+			constraint: "doc_child_job_working_slot",
+		});
+	} finally {
+		await db.query("rollback");
+	}
+});
+
+test("Doc child reads expire working claims and allow retry without another poll", async () => {
+	const { parent, path, jobs } = await startChildJobs(2);
+	await childRequest(path, 202, { jobs });
+	const credential = await issue(owner);
+	await claim(credential);
+	const first = await claimChild(credential);
+	const second = await claimChild(credential);
+	const expireChild = (id: string) =>
+		db.query(
+			"update doc_child_job set claim_until = '-infinity' where id = $1",
+			[id],
+		);
+
+	await expireChild(first.job.id);
+	const chat = z
+		.object({ child_jobs: z.array(childJobView) })
+		.parse(await childRequest(`/conversations/${parent.conversation_id}`, 200));
+	await expireChild(second.job.id);
+	const detail = childJobView.parse(
+		await childRequest(childPath(second.job.id), 200),
+	);
+	assert.deepEqual(
+		chat.child_jobs.map(({ id, state }) => [id, state]),
+		[
+			[first.job.id, "failed"],
+			[second.job.id, "working"],
+		],
+	);
+	assert.equal(detail.state, "failed");
+	assert.deepEqual(
+		(
+			await db.query(
+				"select state, queue_slot, working_slot from doc_child_job where id = any($1::uuid[])",
+				[[first.job.id, second.job.id]],
+			)
+		).rows,
+		[
+			{ state: "failed", queue_slot: null, working_slot: null },
+			{ state: "failed", queue_slot: null, working_slot: null },
+		],
+	);
+	for (const { job } of [first, second]) {
+		assert.partialDeepStrictEqual(
+			childJobView.parse(
+				await childRequest(`${childPath(job.id)}/retry`, 202, {
+					idempotency_key: randomUUID(),
+				}),
+			),
+			{ state: "queued", retry_of: job.id, lead_id: job.lead_id },
+		);
+	}
+});
+
+test("a Doc child claim uses the canonical lead when another lead carries that legacy ID", async () => {
+	const {
+		path,
+		leads: [canonical],
+		jobs,
+	} = await startChildJobs(1);
+	const otherLead = await exampleLead("Example Alias Owner");
+	await db.query(
+		`with stamp as (select set_config('engine.job', 'old_system', true))
+		insert into outside_id (source, value, party_id)
+		select 'old_system_lead', $1, $2 from stamp`,
+		[canonical, otherLead.ref.id],
+	);
+	await db.query(
+		`with stamp as (select set_config('engine.job', 'old_system', true))
+		insert into party_email (party_id, address, label, is_primary)
+		select $1, 'canonical@example.test', 'work', true from stamp`,
+		[canonical],
+	);
+	const {
+		child_jobs: [queued],
+	} = z
+		.object({ child_jobs: z.array(childJobView) })
+		.parse(await childRequest(path, 202, { jobs }));
+	assert.ok(queued);
+	const credential = await issue(owner);
+	await claim(credential);
+	const response = await poll(credential, "ready", "lead_children");
+	assert.equal(response.status, 200);
+	const body: unknown = await response.json();
+	const child = childJobClaim.parse(body);
+	assert.equal(child.job.id, queued.id);
+	assert.equal(child.job.lead_id, canonical);
+	assert.equal(child.lead.source.ref.id, canonical);
+	assert.partialDeepStrictEqual(body, {
+		lead: { email: "canonical@example.test" },
+	});
+});
+
+test("five Doc child jobs keep their queue, question and results bound to the exact leads", async () => {
+	const { parent, path, leads, jobs } = await startChildJobs(5);
+	const credential = await issue(owner);
+	const queued = z.array(childJobView);
+	const batch = { jobs };
+	const children = await childRequest(path, 202, batch);
+	const { child_jobs } = z.object({ child_jobs: queued }).parse(children);
+	assert.deepEqual(
+		child_jobs.map(({ state, lead_id, queue_position }) => [
+			state,
+			lead_id,
+			queue_position,
+		]),
+		leads.map((lead, index) => ["queued", lead, index + 1]),
+	);
+	assert.deepEqual(await childRequest(path, 202, batch), children);
+	const turnClaim = await poll(credential, "ready", "lead_children");
+	assert.equal(turnClaim.status, 200);
+	const ordinary = await turnClaim.json<Claim>();
+	assert.equal(ordinary.kind, "turn");
+	assert.equal(ordinary.turn.id, parent.turn.id);
+
+	const first = await claimChild(credential);
+	const second = await claimChild(credential);
+	assert.equal(first.job.lead_id, leads[0]);
+	assert.equal(second.job.lead_id, leads[1]);
+	assert.equal(first.lead.source.ref.id, leads[0]);
+	assert.equal(second.lead.source.ref.id, leads[1]);
+	assert.ok(
+		first.preference_details.some(
+			({ key }) => key === "deal_comparison_format",
+		),
+	);
+	assert.equal((await poll(credential, "ready", "lead_children")).status, 204);
+	assert.equal(
+		childJobView.parse(await childRequest(childPath(first.job.id), 200)).state,
+		"working",
+	);
+	const question = {
+		claim_id: first.claim_id,
+		kind: "lead_child",
+		outcome: { kind: "needs_answer", text: "What is the timing?" },
+	};
+	assert.equal((await complete(credential, question)).status, 204);
+	const ready = (claim_id: string, i: number) => ({
+		claim_id,
+		kind: "lead_child",
+		outcome: { kind: "ready", text: `Exact result ${i}` },
+	});
+	for (let i = 0; i < 2; i++)
+		assert.equal(
+			(await complete(credential, ready(second.claim_id, 2))).status,
+			204,
+		);
+
+	assert.equal((await complete(credential, question)).status, 204);
+	assert.deepEqual(
+		(
+			await db.query(
+				`select kind, user_id, lead_id, doc_turn_id, doc_child_job_id, event_key
+			from home_update where doc_conversation_id = $1 order by kind`,
+				[parent.conversation_id],
+			)
+		).rows,
+		[
+			{
+				kind: "doc_skill_question",
+				user_id: owner,
+				lead_id: leads[0],
+				doc_turn_id: parent.turn.id,
+				doc_child_job_id: first.job.id,
+				event_key: first.claim_id,
+			},
+			{
+				kind: "doc_skill_result",
+				user_id: owner,
+				lead_id: leads[1],
+				doc_turn_id: parent.turn.id,
+				doc_child_job_id: second.job.id,
+				event_key: second.claim_id,
+			},
+		],
+	);
+
+	const chat = z
+		.object({ child_jobs: queued })
+		.parse(await childRequest(`/conversations/${parent.conversation_id}`, 200));
+	assert.deepEqual(
+		chat.child_jobs.map(({ state }) => state),
+		["needs_answer", "ready", "queued", "queued", "queued"],
+	);
+	const pending = chat.child_jobs[0]?.question;
+	assert.ok(pending);
+	assert.equal(pending.text, "What is the timing?");
+	const answer = { question_id: pending.id, answer: "Next week" };
+	assert.equal(
+		childJobView.parse(
+			await childRequest(`${childPath(first.job.id)}/answer`, 202, answer),
+		).state,
+		"queued",
+	);
+	const resumed = await claimChild(credential);
+	assert.equal(resumed.job.id, first.job.id);
+	assert.notEqual(resumed.claim_id, first.claim_id);
+	assert.equal(
+		(await complete(credential, ready(resumed.claim_id, 1))).status,
+		204,
+	);
+	for (let i = 3; i <= 5; i++) {
+		const child = await claimChild(credential);
+		assert.equal(child.job.lead_id, leads[i - 1]);
+		assert.equal(
+			(await complete(credential, ready(child.claim_id, i))).status,
+			204,
+		);
+	}
+	for (const [i, id] of leads.entries()) {
+		const child = child_jobs[i];
+		assert.ok(child);
+		const href = `/api/engine/doc${childPath(child.id)}`;
+		const result = { text: `Exact result ${i + 1}`, href };
+		assert.deepEqual(
+			childJobView.parse(await childRequest(childPath(child.id), 200)).result,
+			result,
+		);
+		const lead = await nextTransaction(connectionString, "read", async (tx) => {
+			await sql`select set_config('engine.user_id', ${owner}, true)`.execute(
+				tx,
+			);
+			return readNextLeadDetail(tx, id, {
+				correspondence: null,
+				stageHistory: null,
+			});
+		});
+		assert.deepEqual(
+			z
+				.object({
+					detail: z.object({
+						doc_results: z.array(
+							z.object({
+								job_id: z.uuid(),
+								text: z.string(),
+								href: z.string(),
+							}),
+						),
+					}),
+				})
+				.parse(lead).detail.doc_results,
+			[{ job_id: child.id, ...result }],
+		);
+	}
+});
+
+test("Doc child capacity is bounded across a partner's chats and private to its owner", async () => {
+	const { parent, path, jobs } = await startChildJobs(5);
+	const {
+		child_jobs: [first],
+	} = z
+		.object({ child_jobs: z.array(childJobView) })
+		.parse(await childRequest(path, 202, { jobs }));
+	assert.ok(first);
+	const credential = await issue(owner);
+	const ordinary = await claim(credential);
+	assert.equal(ordinary.turn.id, parent.turn.id);
+	const child = await claimChild(credential);
+	const next = await askDoc();
+	await childRequest(
+		`/conversations/${next.conversation_id}/turns/${next.turn.id}/child-jobs`,
+		409,
+		{ jobs: [{ ...jobs[0], idempotency_key: randomUUID() }] },
+	);
+	const stranger = await issue(other);
+	assert.equal((await poll(stranger, "ready", "lead_children")).status, 204);
+	assert.equal(
+		(
+			await complete(stranger, {
+				claim_id: child.claim_id,
+				kind: "lead_child",
+				outcome: { kind: "ready", text: "Foreign result" },
+			})
+		).status,
+		404,
+	);
+	await childRequest(path, 404, { jobs }, "dell");
+	await childRequest(childPath(first.id), 404, undefined, "dell");
+	await childRequest(
+		`${childPath(first.id)}/answer`,
+		404,
+		{ question_id: randomUUID(), answer: "Foreign answer" },
+		"dell",
+	);
+	await childRequest(
+		`${childPath(first.id)}/retry`,
+		404,
+		{ idempotency_key: randomUUID() },
+		"dell",
+	);
+	await childRequest(`${childPath(first.id)}/cancel`, 404, {}, "dell");
+	assert.equal(
+		(
+			await complete(credential, {
+				claim_id: ordinary.claim_id,
+				kind: "failed",
+			})
+		).status,
+		204,
+	);
+	assert.equal((await claim(credential)).turn.id, next.turn.id);
+});
+
+test("retry and cancellation affect one Doc child attempt while its sibling and ordinary turn work", async () => {
+	const { parent, path, jobs } = await startChildJobs(4);
+	await childRequest(path, 202, { jobs });
+	const credential = await issue(owner);
+	const ordinary = await claim(credential);
+	const first = await claimChild(credential);
+	const sibling = await claimChild(credential);
+	assert.equal(
+		(
+			await complete(credential, {
+				claim_id: first.claim_id,
+				kind: "lead_child",
+				outcome: { kind: "failed" },
+			})
+		).status,
+		204,
+	);
+	const retry = { idempotency_key: randomUUID() };
+	const retried = childJobView.parse(
+		await childRequest(`${childPath(first.job.id)}/retry`, 202, retry),
+	);
+	assert.deepEqual(
+		await childRequest(`${childPath(first.job.id)}/retry`, 202, retry),
+		retried,
+	);
+	assert.notEqual(retried.id, first.job.id);
+	assert.equal(retried.retry_of, first.job.id);
+	assert.equal(retried.lead_id, first.job.lead_id);
+	assert.equal(retried.parent_turn_id, parent.turn.id);
+	assert.equal(retried.conversation_id, parent.conversation_id);
+	assert.equal(
+		childJobView.parse(await childRequest(childPath(sibling.job.id), 200))
+			.state,
+		"working",
+	);
+	assert.equal((await chatTurn(parent.conversation_id))?.state, "working");
+	const cancelled = childJobView.parse(
+		await childRequest(`${childPath(sibling.job.id)}/cancel`, 200, {}),
+	);
+	assert.equal(cancelled.state, "cancelled");
+	assert.equal(cancelled.result, null);
+	assert.equal(
+		(
+			await complete(credential, {
+				claim_id: sibling.claim_id,
+				kind: "lead_child",
+				outcome: { kind: "ready", text: "Late result" },
+			})
+		).status,
+		404,
+	);
+	assert.equal(
+		childJobView.parse(await childRequest(childPath(sibling.job.id), 200))
+			.result,
+		null,
+	);
+	assert.equal(
+		(
+			await complete(credential, {
+				claim_id: ordinary.claim_id,
+				kind: "started",
+			})
+		).status,
+		204,
+	);
+	assert.equal(
+		(
+			await complete(credential, {
+				claim_id: ordinary.claim_id,
+				kind: "answered",
+				answer: refusal,
+			})
+		).status,
+		204,
+	);
+	for (let i = 0; i < 3; i++) {
+		const claim = await claimChild(credential);
+		assert.equal(
+			(
+				await complete(credential, {
+					claim_id: claim.claim_id,
+					kind: "lead_child",
+					outcome: { kind: "ready", text: "Finished" },
+				})
+			).status,
+			204,
+		);
+	}
+	assert.equal(
+		childJobView.parse(await childRequest(childPath(retried.id), 200)).state,
+		"ready",
+	);
+});
+
+test("standing jobs queue once from the Worker schedule and Run now and settle in the chosen chat", async (t) => {
+	const hooks = registerHooks({
+		resolve(specifier, context, nextResolve) {
+			return specifier === "cloudflare:workers"
+				? {
+						url: "data:text/javascript,export class WorkerEntrypoint {}",
+						shortCircuit: true,
+					}
+				: nextResolve(specifier, context);
+		},
+	});
+	t.after(() => hooks.deregister());
+	const { default: entry } = await import("./worker-entry.ts");
+	const existing = await client()("/turns", 202, {
+		...question,
+		idempotency_key: randomUUID(),
+	});
+	const credential = await issue(owner);
+	const first = await claim(credential);
+	assert.equal(
+		(
+			await complete(credential, {
+				kind: "answered",
+				claim_id: first.claim_id,
+				answer: refusal,
+			})
+		).status,
+		204,
+	);
+
+	const path = "/standing-jobs";
+	const jobs = docClientRequest();
+	const otherJobs = docClientRequest("dell");
+	const input = {
+		instruction: "Review the fictional agenda",
+		schedule: { kind: "once", start_on: "2090-03-02", start_time: "08:30" },
+		destination: {
+			kind: "existing_chat",
+			conversation_id: existing.conversation_id,
+		},
+		paused: false,
+	};
+	const saved = await jobs(path, input);
+	assert.equal(saved.status, 201, await saved.clone().text());
+	const { job } = await saved.json<{ job: { id: string; version: number } }>();
+	const jobPath = `${path}/${job.id}`;
+	assert.deepEqual(await (await otherJobs(path)).json(), { jobs: [] });
+	assert.equal(
+		(await otherJobs(jobPath, { ...input, version: 1 })).status,
+		404,
+	);
+	assert.equal(
+		(await otherJobs(`${jobPath}/run-now`, { idempotency_key: randomUUID() }))
+			.status,
+		404,
+	);
+	const tick = () =>
+		entry.scheduled(
+			{
+				scheduledTime: Date.parse("2090-03-02T14:30:00Z"),
+				cron: "* * * * *",
+				noRetry() {},
+			},
+			{ DATABASE_WRITER: { connectionString } },
+		);
+	await Promise.all([tick(), tick()]);
+	const scheduled = await claim(credential);
+	assert.equal(scheduled.conversation_id, existing.conversation_id);
+	assert.equal(scheduled.turn.question, input.instruction);
+	assert.equal(
+		(await jobs(`${jobPath}/run-now`, { idempotency_key: randomUUID() }))
+			.status,
+		409,
+	);
+	assert.equal(
+		(
+			await complete(credential, {
+				kind: "answered",
+				claim_id: scheduled.claim_id,
+				answer: refusal,
+			})
+		).status,
+		204,
+	);
+	assert.partialDeepStrictEqual(await (await jobs(path)).json<object>(), {
+		jobs: [
+			{
+				id: job.id,
+				last_run: {
+					state: "completed",
+					result_conversation_id: existing.conversation_id,
+					skipped: 0,
+				},
+			},
+		],
+	});
+	await tick();
+	assert.equal((await poll(credential)).status, 204);
+
+	const edited = {
+		...input,
+		paused: true,
+		destination: { kind: "new_chat" },
+		version: job.version,
+	};
+	assert.equal((await jobs(jobPath, edited)).status, 200);
+	assert.equal((await jobs(jobPath, edited)).status, 409);
+	const runPath = `${jobPath}/run-now`;
+	const run = { idempotency_key: randomUUID() };
+	const queued = await jobs(runPath, run);
+	assert.equal(queued.status, 202);
+	const manual = await claim(credential);
+	assert.notEqual(manual.conversation_id, existing.conversation_id);
+	assert.equal(
+		(await complete(credential, { kind: "failed", claim_id: manual.claim_id }))
+			.status,
+		204,
+	);
+	const replay = await jobs(runPath, run);
+	assert.equal(replay.status, 200);
+	const { occurrence } = await queued.json<{ occurrence: { id: string } }>();
+	assert.partialDeepStrictEqual(await replay.json<object>(), {
+		occurrence: {
+			id: occurrence.id,
+			state: "failed",
+			result_conversation_id: null,
+		},
+	});
+	assert.equal((await poll(credential)).status, 204);
+	const remove = (user: string, version: number) =>
+		docClientRequest(user)(jobPath, { version }, "DELETE");
+	assert.equal((await remove("dell", job.version + 1)).status, 404);
+	assert.equal((await remove("joe", job.version)).status, 409);
+	assert.equal((await remove("joe", job.version + 1)).status, 204);
+	assert.deepEqual(await (await jobs(path)).json(), { jobs: [] });
+	await client()(`/conversations/${manual.conversation_id}`, 200);
+});

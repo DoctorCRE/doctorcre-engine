@@ -4479,7 +4479,6 @@ create table doc_turn (
 	requeued_at timestamptz,
 	confirmation_key uuid unique references save_receipt (idempotency_key) deferrable initially deferred,
 	cancelled_while_waiting boolean not null default false,
-	has_question_files boolean not null default false,
 	unique (conversation_id, position),
 	unique (owner_user_id, idempotency_key),
 	unique (id, owner_user_id),
@@ -4572,7 +4571,8 @@ alter table doc_chat_share
 	add column approved_history jsonb not null default '[]' check (jsonb_typeof(approved_history) = 'array'),
 	add column withheld_turn_count integer not null default 0 check (withheld_turn_count >= 0);
 alter table doc_turn
-	add column share_sources jsonb check (jsonb_typeof(share_sources) = 'array');
+	add column share_sources jsonb check (jsonb_typeof(share_sources) = 'array'),
+	add column has_question_files boolean not null default false;
 
 alter table doc_chat_share enable row level security;
 create policy doc_chat_share_read on doc_chat_share for select to engine using (
@@ -4765,6 +4765,7 @@ begin atomic
 		where t.conversation_id = s.conversation_id and t.owner_user_id = s.owner_user_id
 			and not t.cancelled_while_waiting
 			and not coalesce(t.context ? 'second_opinion_of', false)
+			and not coalesce(t.context @> '{"standing_job":true}'::jsonb, false)
 		order by t.position desc limit 1
 	) t on true
 	where s.vendor_id = wanted_vendor and s.skill = 'vendor_outreach'

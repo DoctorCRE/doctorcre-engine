@@ -909,7 +909,10 @@ async function docSheetFixture(bytes: Buffer, dealName: string) {
 
 test("a Doc sheet confirmation files the exact private bytes once and opens the signed-in document", async () => {
 	const bytes = await readFile(
-		new URL("./fixtures/example-loi-comparison.xlsx", import.meta.url),
+		new URL(
+			"./fixtures/example-loi-comparison-shared-strings.xlsx",
+			import.meta.url,
+		),
 	);
 	const {
 		turn,
@@ -1029,7 +1032,16 @@ test("a Doc sheet confirmation files the exact private bytes once and opens the 
 });
 
 for (const [problem, damage] of [
-	...(["missing-sheet", "malformed-sheet", "unrelated-xml"] as const).map(
+	...(
+		[
+			"missing-sheet",
+			"malformed-sheet",
+			"unrelated-xml",
+			"missing-shared-strings",
+			"malformed-shared-strings",
+			"out-of-range-shared-string",
+		] as const
+	).map(
 		(problem) =>
 			[
 				problem,
@@ -1079,14 +1091,14 @@ for (const [problem, damage] of [
 			),
 	],
 ] as const) {
-	test(`an XLSX with a ${problem} is rejected at both staging and filing`, async () => {
+	test(`an XLSX with ${problem} is rejected at both staging and filing`, async () => {
 		const bytes = await damage(
 			await readFile(
 				new URL("./fixtures/example-loi-comparison.xlsx", import.meta.url),
 			),
 		);
 		const { deal, turn, stagedKey, confirm, publishedKey } =
-			await docSheetFixture(bytes, `Example LOI Deal with a ${problem}`);
+			await docSheetFixture(bytes, `Example LOI Deal with ${problem}`);
 		// The saved proposal and digest represent bytes staged by an older engine.
 		const filing = await confirm();
 		const writes: string[] = [];
