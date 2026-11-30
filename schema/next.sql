@@ -8905,7 +8905,7 @@ insert into email_template_trigger (template_key, phase, event, deal_kind, recip
 	('rfp_loi', 'negotiation', null, null, '{landlord_or_seller_broker}', '{}'),
 	('financials', 'negotiation', 'landlord_asks_for_financials', null, '{client}', '{}'),
 	('due_diligence_timeline', 'due_diligence', null, 'purchase', '{client}', '{deal_partner}'),
-	('lease_execution', 'closing', 'attorney_clears_lease', null, '{client}', '{}'),
+	('lease_execution', 'closing', 'attorney_clears_lease', 'lease', '{client}', '{}'),
 	('closing_documents', 'closing', null, null, '{closing_agent}', '{}'),
 	('closing_statement', null, 'closing_statement_arrives', null, '{client}', '{}'),
 	('testimonial_request', 'closed', null, null, '{client}', '{}'),

@@ -9,7 +9,12 @@ import { fileURLToPath, URL } from "node:url";
 import { nextTransaction, setNextReadViewer } from "../next-connection.ts";
 import { copyTest } from "../test-copy.ts";
 import { draftFromTemplate } from "./draft.ts";
-import { parseTemplateFiles } from "./template.ts";
+import {
+	fillTemplate,
+	parseTemplateFiles,
+	pickVariant,
+	TemplateFileError,
+} from "./template.ts";
 
 const { db, setup, cleanup, connectionString } = copyTest();
 const fixtures = fileURLToPath(
@@ -321,7 +326,7 @@ test("a deal whose records cannot say cash or financed is asked, and the partner
 	);
 });
 
-test("a named template overrides the deal's phase, a phase with two templates asks which, and a template with no loaded wording says so", async () => {
+test("a named template overrides the deal's phase, a purchase deal in closing skips lease execution, a lease deal asks which, and a template with no loaded wording says so", async () => {
 	assert.deepEqual(
 		await draft({ deal: financed, template_key: "testimonial_request" }),
 		{
@@ -329,11 +334,19 @@ test("a named template overrides the deal's phase, a phase with two templates as
 			template: { key: "testimonial_request", name: "Testimonial request" },
 		},
 	);
+	const lease = randomUUID();
 	await db.query(`begin; set local engine.job = 'old_system';
 		insert into phase values ('closing', 'Closing') on conflict do nothing;
+		insert into deal_kind values ('lease', 'Lease') on conflict do nothing;
 		insert into deal_phase_change (deal_id, happened_at, phase) values ('${undecided}', '2026-11-01', 'closing');
+		insert into deal (id, name, kind, owner_user_id) values ('${lease}', 'Example Maple Lease', 'lease', '${partner}');
+		insert into deal_phase_change (deal_id, happened_at, phase) values ('${lease}', '2026-11-01', 'closing');
 		commit;`);
 	assert.deepEqual(await draft({ deal: undecided }), {
+		status: "not_loaded",
+		template: { key: "closing_documents", name: "Closing documents" },
+	});
+	assert.deepEqual(await draft({ deal: lease }), {
 		status: "choose_template",
 		templates: [
 			{ key: "closing_documents", name: "Closing documents" },
@@ -341,6 +354,152 @@ test("a named template overrides the deal's phase, a phase with two templates as
 		],
 	});
 	assert.equal(await draft({ deal: randomUUID() }), null);
+});
+
+test("phase lookup follows imported_deal_board like boardPhase until a newer phase change supersedes it", async () => {
+	const imported = randomUUID();
+	await db.query(`begin; set local engine.job = 'old_system';
+		insert into phase values ('legal', 'Legal'), ('closing', 'Closing') on conflict do nothing;
+		insert into deal (id, name, kind, owner_user_id) values
+			('${imported}', 'Example Cedar Purchase', 'purchase', '${partner}');
+		insert into deal_phase_change (deal_id, happened_at, phase) values
+			('${imported}', '2026-10-01', 'legal');
+		insert into imported_deal_board (deal_id, phase, phase_at) values
+			('${imported}', 'due_diligence', '2026-10-01');
+		commit;`);
+	assert.deepEqual(await draft({ deal: imported }), {
+		status: "choose_variant",
+		template: { key: "due_diligence_timeline", name: "Due diligence timeline" },
+		questions: [{ axis: "financing", options: ["cash", "financed"] }],
+	});
+	await db.query(`begin; set local engine.job = 'old_system';
+		insert into deal_phase_change (deal_id, happened_at, phase) values
+			('${imported}', '2026-11-01', 'closing');
+		commit;`);
+	assert.deepEqual(await draft({ deal: imported }), {
+		status: "not_loaded",
+		template: { key: "closing_documents", name: "Closing documents" },
+	});
+});
+
+test("party.<role>.first_name skips honorifics and trailing suffixes and leaves ambiguous names unfilled", () => {
+	const parts = [
+		{ field: "body" as const, kind: "text" as const, text: "Hi " },
+		{
+			field: "body" as const,
+			kind: "fill" as const,
+			label: "Client first name",
+			fills_from: "party.client_contact.first_name",
+		},
+		{ field: "body" as const, kind: "text" as const, text: "," },
+	];
+	const fillFor = (name: string) =>
+		fillTemplate(parts, {
+			name: "Example Deal",
+			property_address: null,
+			partner_name: null,
+			parties: [{ role: "client_contact", kind: "person", name, email: null }],
+			confirmed_dates: [],
+		});
+	for (const [name, expected] of [
+		["Dr. Robin Example", "Robin"],
+		["Dr Robin Example", "Robin"],
+		["  Mr. Robin Example  ", "Robin"],
+		["Mrs. Robin Example", "Robin"],
+		["Ms. Robin Example", "Robin"],
+		["Mx. Robin Example", "Robin"],
+		["Dr. Robin Example, DDS", "Robin"],
+		["Dr. Robin Example, D.D.S., MS", "Robin"],
+		["Dr. Robin Example, Jr.", "Robin"],
+		["Dr. Robin Example (Example Clinic)", "Robin"],
+		["Dr. Linh Do", "Linh"],
+	] as const) {
+		assert.deepEqual(fillFor(name), {
+			subject: "",
+			body: `Hi ${expected},`,
+			unfilled: [],
+		});
+	}
+	for (const name of [
+		"Dr. Example",
+		"Dr. Example, DDS",
+		"Dr. Example Jr.",
+		"Dr. Example (Example Clinic)",
+		"Ms. Example",
+		"Example, DDS",
+		"Dr.",
+		"   ",
+		"Dr. R. Example",
+		"Example, Robin",
+	]) {
+		assert.deepEqual(fillFor(name), {
+			subject: "",
+			body: "Hi [[FILL: Client first name]],",
+			unfilled: [{ kind: "fill", field: "body", label: "Client first name" }],
+		});
+	}
+});
+
+test("pickVariant asks about undecided axes without earlier generic fallbacks hiding them", () => {
+	const buildingCash = {
+		id: "building-cash",
+		property_type: "building" as const,
+		financing: "cash" as const,
+		space: null,
+		tone: null,
+	};
+	const anyFinanced = {
+		id: "any-financed",
+		property_type: null,
+		financing: "financed" as const,
+		space: null,
+		tone: null,
+	};
+	assert.deepEqual(pickVariant([buildingCash, anyFinanced], {}), {
+		kind: "ask",
+		questions: [{ axis: "financing", options: ["cash", "financed"] }],
+	});
+
+	const buildingOnly = {
+		id: "building-only",
+		property_type: "building" as const,
+		financing: null,
+		space: null,
+		tone: null,
+	};
+	assert.deepEqual(pickVariant([buildingOnly, anyFinanced], {}), {
+		kind: "ambiguous",
+	});
+
+	const generic = {
+		id: "generic",
+		property_type: null,
+		financing: null,
+		space: null,
+		tone: null,
+	};
+	assert.deepEqual(pickVariant([buildingOnly, generic], {}), {
+		kind: "picked",
+		variant: generic,
+	});
+});
+
+test("malformed '=' fill annotations are rejected instead of stored as unsourced labels", () => {
+	for (const slot of [
+		"[[FILL: Due date = ]]",
+		"[[FILL: Due date = date.due_diligence typo]]",
+		"[[FILL: = deal.name]]",
+	]) {
+		assert.throws(
+			() =>
+				parseTemplateFiles({
+					name: "Example Bad Fill.emltpl",
+					emltpl: "Subject: Example\r\n\r\nBody.\r\n",
+					annotated: `key: due_diligence_timeline\n---\n${slot}\n`,
+				}),
+			TemplateFileError,
+		);
+	}
 });
 
 test("RFC 2047 subject decoding keeps space before plain text and folds whitespace between encoded words", () => {

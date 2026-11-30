@@ -61,9 +61,9 @@ function parseAnnotated(text: string): TemplatePart[] {
 			parts.push({ kind: "choose", options });
 			continue;
 		}
-		const named = /^(.*?)\s*=\s*(\S+)$/.exec(inside);
-		const label = named ? (named[1] ?? "") : inside;
-		const source = named?.[2] ?? null;
+		const eq = inside.indexOf("=");
+		const label = (eq < 0 ? inside : inside.slice(0, eq)).trim();
+		const source = eq < 0 ? null : inside.slice(eq + 1).trim();
 		if (!label || (source !== null && !fillSource.test(source)))
 			throw new TemplateFileError(`Bad fill "${marker[0]}"`);
 		parts.push({ kind: "fill", label, fills_from: source });
@@ -163,6 +163,41 @@ const longDate = new Intl.DateTimeFormat("en-US", {
 	timeZone: "UTC",
 });
 
+const honorific = /^(?:dr|mr|mrs|ms|mx)\.?$/i;
+const credentialSuffix =
+	/^(?:D\.?D\.?S|D\.?M\.?D|M\.?D|D\.?O|D\.?V\.?M|O\.?D|D\.?P\.?M|D\.?C|Ph\.?D|P\.?A(?:-C)?|N\.?P|R\.?N|M\.?S|M\.?B\.?A|C\.?P\.?A|FAGD|MAGD|II|III|IV)\.?$/;
+const generationalSuffix = /^(?:jr|sr|esq)\.?$/i;
+
+// Skip leading honorifics and trailing suffixes; leave single-token leftovers unfilled rather than guess a surname.
+function firstName(raw: string): string | null {
+	const parts = raw
+		.trim()
+		.replace(/\s*\([^)]*\)\s*$/u, "")
+		.trim()
+		.split(/\s+/)
+		.filter(Boolean);
+	let strippedSuffix = false;
+	while (parts.length > 0) {
+		const last = (parts.at(-1) ?? "").replace(/,+$/, "");
+		if (!credentialSuffix.test(last) && !generationalSuffix.test(last)) break;
+		parts.pop();
+		strippedSuffix = true;
+	}
+	if (strippedSuffix && parts.length > 0) {
+		const last = parts.at(-1) ?? "";
+		parts[parts.length - 1] = last.replace(/,+$/, "");
+	}
+	let hadHonorific = false;
+	while (parts.length > 0 && honorific.test(parts[0] ?? "")) {
+		parts.shift();
+		hadHonorific = true;
+	}
+	if ((hadHonorific || strippedSuffix) && parts.length < 2) return null;
+	const candidate = parts[0];
+	if (!candidate || !/^\p{L}[\p{L}'’-]+$/u.test(candidate)) return null;
+	return candidate;
+}
+
 // A value comes from exactly one record; none or several leaves the slot for the partner.
 function resolve(source: string, facts: DealFacts): string | null {
 	const match = fillSource.exec(source)?.groups;
@@ -180,9 +215,7 @@ function resolve(source: string, facts: DealFacts): string | null {
 	if (!person) return null;
 	if (match.party === "email") return person.email;
 	if (match.party === "first_name")
-		return person.kind === "person"
-			? (person.name.split(/\s+/)[0] ?? null)
-			: null;
+		return person.kind === "person" ? firstName(person.name) : null;
 	return person.name;
 }
 
@@ -233,7 +266,7 @@ export function pickVariant<V extends Variant>(
 	variants: V[],
 	facts: VariantFacts,
 ): VariantPick<V> {
-	let fits = variants.filter((variant) =>
+	const fits = variants.filter((variant) =>
 		axes.every((axis) => {
 			const value = variant[axis];
 			return (
@@ -241,22 +274,28 @@ export function pickVariant<V extends Variant>(
 			);
 		}),
 	);
-	const questions = [];
-	for (const axis of axes.filter((axis) => facts[axis] === undefined)) {
+	if (!fits.length) return { kind: "none" };
+	const undecided = axes.filter((axis) => facts[axis] === undefined);
+	const questions = undecided.flatMap((axis) => {
 		const options = [
 			...new Set(fits.flatMap((variant) => variant[axis] ?? [])),
 		].toSorted();
-		if (options.length > 1) questions.push({ axis, options });
-		// An undecided fact keeps the wording written for any deal.
-		else if (fits.some((variant) => variant[axis] === null))
-			fits = fits.filter((variant) => variant[axis] === null);
-	}
+		return options.length > 1 ? [{ axis, options }] : [];
+	});
 	if (questions.length) return { kind: "ask", questions };
+	// An undecided fact keeps the wording written for any deal.
+	const genericAxes = undecided.filter((axis) =>
+		fits.some((variant) => variant[axis] === null),
+	);
+	const candidates = fits.filter((variant) =>
+		genericAxes.every((axis) => variant[axis] === null),
+	);
 	const specificity = (variant: V) =>
 		axes.filter((axis) => variant[axis] !== null).length;
-	const [best, next] = fits.toSorted((a, b) => specificity(b) - specificity(a));
-	if (!best) return { kind: "none" };
-	if (next && specificity(next) === specificity(best))
+	const [best, next] = candidates.toSorted(
+		(a, b) => specificity(b) - specificity(a),
+	);
+	if (!best || (next && specificity(next) === specificity(best)))
 		return { kind: "ambiguous" };
 	return { kind: "picked", variant: best };
 }

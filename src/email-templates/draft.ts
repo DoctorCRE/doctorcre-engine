@@ -1,4 +1,5 @@
 import { sql, type Transaction } from "kysely";
+import { boardPhase } from "../deals/shared.ts";
 import type { DB } from "../next-database.d.ts";
 import {
 	type DealFacts,
@@ -13,18 +14,19 @@ async function readDealFacts(db: Transaction<DB>, dealId: string) {
 	const deal = await db
 		.selectFrom("deal as d")
 		.leftJoin("party as owner", "owner.id", "d.owner_user_id")
+		.leftJoin("imported_deal_board as imported", "imported.deal_id", "d.id")
+		.leftJoinLateral(
+			sql<Pick<DB["deal_phase_change"], "phase" | "happened_at">>`(
+				select pc.phase, pc.happened_at from deal_phase_change pc
+				where pc.deal_id = d.id order by pc.happened_at desc limit 1
+			)`.as<"p">(sql`p`),
+			(join) => join.onTrue(),
+		)
 		.select([
 			"d.name",
 			"d.kind",
 			"owner.name as partner_name",
-			(eb) =>
-				eb
-					.selectFrom("deal_phase_change as m")
-					.select("m.phase")
-					.whereRef("m.deal_id", "=", "d.id")
-					.orderBy("m.happened_at", "desc")
-					.limit(1)
-					.as("phase"),
+			boardPhase.as("phase"),
 			sql<string | null>`(select case when count(*) = 1 then min(p.address) end
 				from deal_property dp join property p on p.id = dp.property_id where dp.deal_id = d.id)`.as(
 				"property_address",
