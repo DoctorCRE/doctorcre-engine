@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { afterEach, beforeEach, test } from "node:test";
+import { CompiledQuery, PostgresDriver } from "kysely";
+import { nextPartnerRead } from "./next-connection.ts";
 import { isArguments } from "./save-door.ts";
 import { doorTest } from "./test-door.ts";
 
@@ -118,6 +120,142 @@ test("Updates lists the partner's own updates newest first with read state", asy
 		(await list(blair)).updates.map((update) => update.source_id),
 		[theirs],
 	);
+});
+
+test("The Updates badge uses the signed-in partner's full-feed unread count", async () => {
+	for (const [partner, unread] of [
+		[alex, 2],
+		[blair, 1],
+	] as const) {
+		const { unread_count } = await list(partner);
+		assert.equal(unread_count, unread);
+		assert.deepEqual(await fixture.save(partner, "updates/count", {}, "GET"), [
+			200,
+			{ unread_count },
+		]);
+	}
+
+	const [status] = await fixture.save(alex, "updates/read-all", {
+		idempotency_key: randomUUID(),
+	});
+	assert.equal(status, 200);
+	assert.equal((await list(alex)).unread_count, 0);
+	assert.deepEqual(await fixture.save(alex, "updates/count", {}, "GET"), [
+		200,
+		{ unread_count: 0 },
+	]);
+	const signedOut = await fixture.request(alex, "updates/count", {
+		method: "GET",
+		headers: { Cookie: "" },
+	});
+	assert.equal(signedOut.status, 401);
+});
+
+type UpdatesPlan = {
+	"Execution Time": number;
+	Plan: {
+		"Node Type": string;
+		"Actual Rows": number;
+		"Shared Hit Blocks": number;
+		"Shared Read Blocks": number;
+	};
+};
+
+test("The Updates badge runs only the unread count statement", async (t) => {
+	await fixture.db.query(`begin;
+		set local engine.job = 'old_system';
+		insert into home_update (user_id, deal_id, what)
+		select '${owner}', '${deal}', 'Example update' from generate_series(1, 110);
+		commit;
+		analyze;`);
+
+	const queries: CompiledQuery[] = [];
+	const acquire = PostgresDriver.prototype.acquireConnection;
+	const spy = t.mock.method(
+		PostgresDriver.prototype,
+		"acquireConnection",
+		async function (this: PostgresDriver, ...args: Parameters<typeof acquire>) {
+			const connection = await acquire.apply(this, args);
+			const execute = connection.executeQuery.bind(connection);
+			t.mock.method(
+				connection,
+				"executeQuery",
+				(...args: Parameters<typeof execute>) => {
+					queries.push(args[0]);
+					return execute(...args);
+				},
+			);
+			return connection;
+		},
+	);
+	function readStatements() {
+		const statements = queries.splice(0);
+		const viewer = statements.findIndex(({ sql }) =>
+			sql.includes("set_config('engine.user_id'"),
+		);
+		assert.ok(viewer >= 0);
+		assert.equal(statements.at(-1)?.sql, "commit");
+		return statements.slice(viewer + 1, -1);
+	}
+
+	const full = await list(alex);
+	assert.equal(full.unread_count, 112);
+	assert.equal(full.updates.length, 100);
+	const feedStatements = readStatements();
+	assert.equal(feedStatements.length, 2);
+	assert.deepEqual(await fixture.save(alex, "updates/count", {}, "GET"), [
+		200,
+		{ unread_count: full.unread_count },
+	]);
+	const countStatements = readStatements();
+	spy.mock.restore();
+	assert.deepEqual(
+		countStatements.map(({ sql, parameters }) => ({ sql, parameters })),
+		feedStatements.slice(1).map(({ sql, parameters }) => ({ sql, parameters })),
+	);
+
+	const plans = await nextPartnerRead(
+		fixture.readerUrl,
+		alex.user,
+		async (db) => {
+			const plans: UpdatesPlan[] = [];
+			for (const { sql, parameters } of [
+				...feedStatements,
+				...countStatements,
+			]) {
+				const { rows } = await db.executeQuery<{ "QUERY PLAN": UpdatesPlan[] }>(
+					CompiledQuery.raw(
+						`explain (analyze, buffers, timing off, format json) ${sql}`,
+						[...parameters],
+					),
+				);
+				const plan = rows[0]?.["QUERY PLAN"][0];
+				assert.ok(plan);
+				plans.push(plan);
+			}
+			return plans;
+		},
+	);
+	assert.deepEqual(
+		plans.map(({ Plan }) => [Plan["Node Type"], Plan["Actual Rows"]]),
+		[
+			["Limit", 101],
+			["Aggregate", 1],
+			["Aggregate", 1],
+		],
+	);
+	if (process.env.UPDATES_EXPLAIN === "1")
+		t.diagnostic(
+			JSON.stringify(
+				plans.map(({ Plan, "Execution Time": executionMs }) => ({
+					node: Plan["Node Type"],
+					rows: Plan["Actual Rows"],
+					sharedHits: Plan["Shared Hit Blocks"],
+					sharedReads: Plan["Shared Read Blocks"],
+					executionMs,
+				})),
+			),
+		);
 });
 
 test("Automatic deal filings follow the selected Central day and the partner's mailbox", async () => {

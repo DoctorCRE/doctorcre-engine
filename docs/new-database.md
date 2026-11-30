@@ -2823,6 +2823,8 @@ The app's Settings page, opened from the account menu, reads and saves notificat
 
 `GET /api/engine/updates` lists the signed-in partner's eligible Home updates, newest first, up to 100 per page. The response is `{ unread_count, updates, next_before }`. The unfiltered feed includes checklist reminders and deal attention. Home update cards include `read_at`, null while unread. Read cards have `unseen: false` and a `base_version` that ends in `:done`. The list and count use the same Home checklist, hold, and drop rules. The count covers the whole scope.
 
+`GET /api/engine/updates/count` returns `{ unread_count }` for the navigation badge. It applies the same unread and visibility rules as the signed-in partner's unfiltered feed.
+
 Use `tab=tour_feedback` for tour feedback cards. The card links to the deal and includes `property_id` and a building link when the source names a building. Use `tab=asks` for addressed notes and assignment notices. Ask cards use the existing `partner_ask` card shape, including the notice ID, first read time, independent resolution, and exact destination. Use the existing Home partner ask endpoints for individual read, reply, and make-step actions. [Home partner ask contract](screens/home-inbox.md#partner-asks)
 
 Use `unread_only=true` to show unread rows. Pass `next_before` as `before` with the same tab and unread filter for the next page. A null cursor means the list has ended. A bare `GET /api/engine/updates` without another page omits `next_before`. `tab=client_portal` returns `{ available: false }` while there is no producer. Your partner uses the shared history read with `scope=partner`. These two tabs have no unread count.
