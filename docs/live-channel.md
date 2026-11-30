@@ -112,6 +112,14 @@ A Doc link connects to `GET /api/engine/doc/link/live` with `Authorization: Bear
 
 A Studio program connects to `GET /jobs/live` behind the `/jobs` Cloudflare Access audience, with the same service token as its job calls. The engine tags the socket with the job slug the token is registered for.
 
+## Deal presence
+
+The isolated presence core keeps one lease per visible tab. Its input comes from a signed-in connection after the engine verifies that the partner can read the exact deal. A lease expires 60 seconds after the last authenticated heartbeat. The core returns the earliest expiry so the connection can drive expiry without a database poll. Route exit, tab hide, socket close, and sign-out remove the affected leases.
+
+The synthetic socket fixture sends `{ type: "deal_view", dealId }` to declare a deal, with `null` for leaving it. The fixture uses `{ type: "deal_presence_heartbeat" }` for an authenticated heartbeat. Its response is `{ type: "deal_presence", dealId, partners }`. The `partners` array contains the other partner's slug (`"joe"` or `"dell"`) once if they are present, and is empty otherwise. The core sends a fresh snapshot on declaration and sends changes only to tabs viewing that deal. Presence stays outside the notice sequence and replay history.
+
+The deployed socket, exact deal access check, heartbeat handling, and expiry alarm wiring depend on the signed-in subscriber from [#1378](https://github.com/DoctorCRE/doctorcre-engine/issues/1378). The fixture provides the validated events for the core until that release.
+
 ## The Doc link
 
 The Mac keeps its socket open all day, sends a WebSocket ping every 30 seconds, and reconnects after 1, 2, 4 and up to 60 seconds, without a cap, because it has no one to wake it. On connect and on each `doc_work`, it claims over HTTPS as today until the claim answers `204`. The claim, lease, 10-second heartbeat, progress and result requests are unchanged.
