@@ -1,0 +1,120 @@
+const endSignature = 0x06054b50;
+const centralSignature = 0x02014b50;
+const localSignature = 0x04034b50;
+const descriptorSignature = 0x08074b50;
+const endSize = 22;
+const centralSize = 46;
+const localSize = 30;
+
+function directoryEnd(bytes: Buffer) {
+	const earliest = Math.max(0, bytes.length - endSize - 0xffff);
+	for (let offset = bytes.length - endSize; offset >= earliest; offset--) {
+		if (
+			bytes.readUInt32LE(offset) === endSignature &&
+			offset + endSize + bytes.readUInt16LE(offset + 20) === bytes.length
+		)
+			return offset;
+	}
+	return -1;
+}
+
+export function isCompleteWorkbook(bytes: Buffer) {
+	const end = directoryEnd(bytes);
+	if (end < 0 || bytes.readUInt32LE(end + 4) !== 0) return false;
+
+	const count = bytes.readUInt16LE(end + 10);
+	const directory = bytes.readUInt32LE(end + 16);
+	if (
+		count !== bytes.readUInt16LE(end + 8) ||
+		directory + bytes.readUInt32LE(end + 12) !== end ||
+		count * centralSize > end - directory
+	)
+		return false;
+
+	const names = new Set<string>();
+	const required = new Set([
+		"[Content_Types].xml",
+		"_rels/.rels",
+		"xl/workbook.xml",
+	]);
+	const ranges: { start: number; end: number }[] = [];
+	let entry = directory;
+	for (let index = 0; index < count; index++) {
+		if (
+			entry + centralSize > end ||
+			bytes.readUInt32LE(entry) !== centralSignature
+		)
+			return false;
+
+		const flags = bytes.readUInt16LE(entry + 8);
+		const method = bytes.readUInt16LE(entry + 10);
+		const crc = bytes.readUInt32LE(entry + 16);
+		const compressed = bytes.readUInt32LE(entry + 20);
+		const expanded = bytes.readUInt32LE(entry + 24);
+		const nameLength = bytes.readUInt16LE(entry + 28);
+		const nameStart = entry + centralSize;
+		const nameEnd = nameStart + nameLength;
+		const next =
+			nameEnd + bytes.readUInt16LE(entry + 30) + bytes.readUInt16LE(entry + 32);
+		const local = bytes.readUInt32LE(entry + 42);
+		if (
+			!nameLength ||
+			next > end ||
+			bytes.readUInt16LE(entry + 34) !== 0 ||
+			(flags & ~0x080e) !== 0 ||
+			(method !== 0 && method !== 8) ||
+			(method === 0 && compressed !== expanded) ||
+			expanded === 0xffffffff ||
+			local + localSize > directory ||
+			bytes.readUInt32LE(local) !== localSignature ||
+			bytes.readUInt16LE(local + 6) !== flags ||
+			bytes.readUInt16LE(local + 8) !== method ||
+			bytes.readUInt16LE(local + 26) !== nameLength
+		)
+			return false;
+
+		const localName = local + localSize;
+		const data = localName + nameLength + bytes.readUInt16LE(local + 28);
+		let dataEnd = data + compressed;
+		if (
+			dataEnd > directory ||
+			!bytes
+				.subarray(localName, localName + nameLength)
+				.equals(bytes.subarray(nameStart, nameEnd))
+		)
+			return false;
+
+		let metadata = local + 14;
+		if (flags & 8) {
+			// Streamed ZIP entries write their checksum and lengths after the data.
+			metadata = dataEnd;
+			if (
+				metadata + 16 <= directory &&
+				bytes.readUInt32LE(metadata) === descriptorSignature
+			)
+				metadata += 4;
+			dataEnd = metadata + 12;
+			if (dataEnd > directory) return false;
+		}
+		if (
+			bytes.readUInt32LE(metadata) !== crc ||
+			bytes.readUInt32LE(metadata + 4) !== compressed ||
+			bytes.readUInt32LE(metadata + 8) !== expanded
+		)
+			return false;
+
+		const name = bytes.toString("latin1", nameStart, nameEnd);
+		if (names.has(name)) return false;
+		names.add(name);
+		if (expanded > 0) required.delete(name);
+		ranges.push({ start: local, end: dataEnd });
+		entry = next;
+	}
+
+	let cursor = 0;
+	for (const range of ranges.sort((a, b) => a.start - b.start)) {
+		if (range.start !== cursor) return false;
+		cursor = range.end;
+	}
+	return entry === end && cursor === directory && required.size === 0;
+}

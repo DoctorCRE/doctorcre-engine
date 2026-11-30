@@ -5,6 +5,7 @@ import { after, before, type TestContext, test } from "node:test";
 import { URL } from "node:url";
 import { Hono } from "hono";
 import { docRoutes } from "./doc.ts";
+import { stageSkillResult } from "./doc-skill-results.ts";
 import { copyTest, readSchema } from "./test-copy.ts";
 import { doorTest } from "./test-door.ts";
 
@@ -807,13 +808,10 @@ test("the populated lead document migration runs twice and matches fresh storage
 	}
 });
 
-test("a Doc sheet confirmation files the exact private bytes once and opens the signed-in document", async () => {
+async function docSheetFixture(bytes: Buffer, dealName: string) {
 	const deal: string = randomUUID();
 	const chat = randomUUID();
 	const turn = randomUUID();
-	const bytes = await readFile(
-		new URL("./fixtures/example-loi-comparison.xlsx", import.meta.url),
-	);
 	const sha256 = createHash("sha256").update(bytes).digest("hex");
 	const preview_href = `/api/engine/doc/turns/${turn}/skill-artifact/${sha256}`;
 	const proposal = {
@@ -828,7 +826,7 @@ test("a Doc sheet confirmation files the exact private bytes once and opens the 
 	await db.query(`begin; set local engine.job = 'old_system';
 		insert into party (id, kind, name) values ('${id(73)}', 'person', 'Example Partner') on conflict do nothing;
 		insert into app_user (id, slug) values ('${id(73)}', 'joe') on conflict do nothing;
-		insert into deal (id, name, owner_user_id) values ('${deal}', 'Example LOI Deal', '${id(73)}');
+		insert into deal (id, name, owner_user_id) values ('${deal}', '${dealName}', '${id(73)}');
 		commit;`);
 	await db.query(
 		"insert into doc_conversation (id, owner_user_id) values ($1, $2)",
@@ -892,6 +890,40 @@ test("a Doc sheet confirmation files the exact private bytes once and opens the 
 			await call(`/api/engine/doc/skill-sessions/deal/${deal}/compare_lois`),
 		);
 	const publishedKey = `sha256/${sha256}`;
+	return {
+		actor,
+		deal,
+		turn,
+		sha256,
+		proposal,
+		preview_href,
+		staged,
+		stagedKey,
+		approval,
+		call,
+		confirm,
+		status,
+		publishedKey,
+	};
+}
+
+test("a Doc sheet confirmation files the exact private bytes once and opens the signed-in document", async () => {
+	const bytes = await readFile(
+		new URL("./fixtures/example-loi-comparison.xlsx", import.meta.url),
+	);
+	const {
+		actor,
+		deal,
+		sha256,
+		proposal,
+		preview_href,
+		staged,
+		approval,
+		call,
+		confirm,
+		status,
+		publishedKey,
+	} = await docSheetFixture(bytes, "Example LOI Deal");
 	assert.equal((await status()).state, "waiting_on_you");
 	const deniedPreview = await call(preview_href, {
 		headers: { "Test-Partner": "casey" },
@@ -973,4 +1005,52 @@ test("a Doc sheet confirmation files the exact private bytes once and opens the 
 	assert.equal(opened.status, 200);
 	assert.deepEqual(Buffer.from(await opened.arrayBuffer()), bytes);
 	assert.equal((await status()).state, "done");
+});
+
+test("a truncated XLSX is rejected at both staging and filing", async () => {
+	const bytes = (
+		await readFile(
+			new URL("./fixtures/example-loi-comparison.xlsx", import.meta.url),
+		)
+	).subarray(0, 477);
+	const { deal, turn, stagedKey, confirm, publishedKey } =
+		await docSheetFixture(bytes, "Example Truncated LOI Deal");
+	// The saved proposal and digest represent bytes staged by an older engine.
+	const filing = await confirm();
+	const writes: string[] = [];
+	const staging = stageSkillResult(
+		turn,
+		{ kind: "deal", id: deal, skill: "compare_lois" },
+		{
+			DEAL_DOCUMENTS: {
+				...bucket,
+				async put(key: string) {
+					writes.push(key);
+					return {};
+				},
+			},
+		},
+		{
+			kind: "loi_comparison",
+			name: "Example truncated.xlsx",
+			document_kind: "lease",
+			content_base64: bytes.toString("base64"),
+		},
+		undefined,
+	);
+	try {
+		const checks = await Promise.allSettled([
+			assert.rejects(staging, /complete Excel workbook/),
+			assertRefusal(filing, "invalid_workbook"),
+		]);
+		const failures = checks.flatMap((check) =>
+			check.status === "rejected" ? [String(check.reason)] : [],
+		);
+		assert.deepEqual(failures, []);
+		assert.deepEqual(writes, []);
+		assert.equal(files.has(publishedKey), false);
+	} finally {
+		files.delete(stagedKey);
+		files.delete(publishedKey);
+	}
 });

@@ -37,6 +37,7 @@ import { jobStamp, type NextSaveEnv, userStamp } from "./next-door.ts";
 import { connect } from "./reader.ts";
 import { replyDrafts, replyJobs } from "./reply-drafts.ts";
 import { copyTest, readSchema } from "./test-copy.ts";
+import worker from "./worker.ts";
 
 const { db, setup, cleanup, connectionString } = copyTest();
 const owner = randomUUID();
@@ -5569,6 +5570,45 @@ async function approvalFixture(turn: Turn, credential: string) {
 	);
 	return { work, scope, path: `/approvals/${scope.id}/decision` as const };
 }
+
+test("the F6 HTTP route accepts a full JSON-escaped preview and rejects larger decoded text", async () => {
+	await addApprovals();
+	const credential = await issue(owner);
+	await askDoc();
+	const work = await claim(credential);
+	assert.equal(
+		(await complete(credential, { claim_id: work.claim_id, kind: "started" }))
+			.status,
+		204,
+	);
+	const preview = (text: string) =>
+		worker.request(
+			"/api/engine/doc/link/file-write",
+			{
+				method: "POST",
+				headers: {
+					Authorization: `Bearer ${credential}`,
+					"Doc-Link-Prompt-Boundary": "3",
+					"Content-Type": "application/json",
+				},
+				body: JSON.stringify({
+					kind: "request",
+					claim_id: work.claim_id,
+					target: "/fixture/preview.txt",
+					binding: {
+						file: { kind: "missing", device: "1", inode: "2" },
+						byte_count: Buffer.byteLength(text),
+						sha256: createHash("sha256").update(text).digest("hex"),
+						text,
+					},
+				}),
+			},
+			{ DATABASE_WRITER: { connectionString } },
+		);
+	const text = "\n".repeat(256 * 1024);
+	assert.equal((await preview(text)).status, 201);
+	assert.equal((await preview(`é${text.slice(1)}`)).status, 400);
+});
 
 test("an exact file approval admits only the bound action on the originating live claim", async () => {
 	await addApprovals();

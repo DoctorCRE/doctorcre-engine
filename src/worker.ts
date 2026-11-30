@@ -244,7 +244,11 @@ app.post("/api/engine/doc/link/result", docLinkBodyLimit, completeDocLink);
 app.post("/api/engine/doc/link/progress", docLinkBodyLimit, progressDocLink);
 app.post(
 	"/api/engine/doc/link/file-write",
-	docLinkBodyLimit,
+	bodyLimit({
+		// A preview byte can take six bytes when escaped in JSON.
+		maxSize: 2 * 1024 * 1024,
+		onError: (c) => c.body(null, 413, { "Cache-Control": "no-store" }),
+	}),
 	approveDocLinkFileWrite,
 );
 app.all("/api/engine/doc/mcp", docLinkBodyLimit, docMcp);

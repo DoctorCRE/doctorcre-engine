@@ -2869,6 +2869,51 @@ test("each record skill starts from its exact bound record with a minimal tool s
 	}
 });
 
+test("Compare LOIs can read the exact deal and four filed LOIs in one claim", async () => {
+	const comparison = randomUUID();
+	await db.query(`begin; set local engine.job = 'old_system';
+		insert into document_kind values ('loi', 'LOI') on conflict do nothing;
+		insert into deal (id, name, owner_user_id)
+			values ('${comparison}', 'Example LOI comparison', '${owner}');`);
+	const { rows: documents } = await db.query<{
+		document_id: string;
+		extraction_id: string;
+		pages: string[];
+	}>(
+		`with files as (
+				insert into document (deal_id, name, r2_key, content_type, sha256, bytes, kind)
+				select $1, 'Example LOI ' || n || '.pdf', 'sample/compare-lois-' || n,
+					'application/pdf', lpad(n::text, 64, '0'), 12, 'loi'
+				from generate_series(1, 4) n returning id, deal_id, name
+			)
+			insert into document_extraction
+				(document_id, deal_id, extracted_at, method, extractor_version, text_format_version, status, pages)
+			select id, deal_id, '2026-02-01', 'text_layer', 'v1', 'page-text.v1', 'produced', array[name]
+			from files returning document_id, id as extraction_id, pages`,
+		[comparison],
+	);
+	await db.query("commit");
+	assert.equal(documents.length, 4);
+	const { credential } = await issue(owner);
+	const request = send(
+		credential,
+		await claim(owner, { kind: "deal", id: comparison, skill: "compare_lois" }),
+	);
+	const facts = await tool(request, "read", { source: `deal:${comparison}` });
+	assert.equal(facts.documents.length, 4);
+	for (const { document_id, extraction_id, pages } of documents) {
+		const result = await tool(request, "read_document_text", {
+			document_id,
+			extraction_id,
+		});
+		assert.partialDeepStrictEqual(result, {
+			document_id,
+			extraction_id,
+			pages,
+		});
+	}
+});
+
 test("a LOI skill stages a workbook privately and can return only the exact staged result", async () => {
 	const bytes = await readFile(
 		new URL("./fixtures/example-loi-comparison.xlsx", import.meta.url),

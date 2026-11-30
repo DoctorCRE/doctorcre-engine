@@ -20,6 +20,7 @@ const HINTS = {
 	too_large: "Use a smaller file.",
 	sha256_mismatch: "Use the hash of the uploaded bytes.",
 	unsupported_file: "Use a supported file type.",
+	invalid_workbook: "Ask Doc to create a complete Excel workbook.",
 	email_not_stored: "Store the email before attaching its file.",
 	file_not_uploaded: "Upload the file before attaching it.",
 	already_filed: "Open the existing filing for this file.",

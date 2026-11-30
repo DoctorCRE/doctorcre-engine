@@ -17,11 +17,12 @@ import {
 } from "./deals/client-website.ts";
 import { clientWebsiteOf } from "./deals/next-board.ts";
 import { docFileBytes, docPreviewBase64 } from "./doc-file-binding.ts";
+import { isCompleteWorkbook } from "./doc-workbook.ts";
 import { nextTransaction } from "./next-connection.ts";
 import type { DB } from "./next-database.d.ts";
 import type { NextSaveEnv } from "./next-door.ts";
 import { ACTING_USER, runNextSave, stampNextSave } from "./next-save.ts";
-import { judgeFile, storeFile } from "./post-media.ts";
+import { storeFile } from "./post-media.ts";
 import { isStoredText } from "./request-shape.ts";
 import { SaveRefusal, sortedHash } from "./save.ts";
 import { isUuid } from "./uuid.ts";
@@ -168,9 +169,8 @@ export async function stageSkillResult(
 	};
 	let result: SkillArtifact;
 	if (input.kind === "loi_comparison") {
-		const format = judgeFile(bytes);
-		if (!("type" in format) || format.type !== sheetType)
-			throw new Error("Use an Excel workbook for the comparison");
+		if (!isCompleteWorkbook(bytes))
+			throw new Error("Use a complete Excel workbook for the comparison");
 		const { name, document_kind, supersedes_id } = input;
 		result = {
 			kind: input.kind,
@@ -322,9 +322,7 @@ export async function fileDocSkillSheet(
 	const { proposal } = await requireApproval(tx, turn, edits);
 	if (proposal.kind !== "loi_comparison") return fail(409, "no_proposal");
 	const { bucket, bytes } = await readArtifact(env, turn, proposal.sha256);
-	const format = judgeFile(bytes);
-	if (!("type" in format) || format.type !== sheetType)
-		return fail(409, "target_changed");
+	if (!isCompleteWorkbook(bytes)) return fail(409, "invalid_workbook");
 	const stored = await storeFile(
 		bucket,
 		proposal.sha256,

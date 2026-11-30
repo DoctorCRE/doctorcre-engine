@@ -766,11 +766,11 @@ export function registerDocTools(
 
 	function read(
 		run: (db: Transaction<DB>) => Promise<unknown>,
-		optional = false,
+		{ optional = false, limit = 4 } = {},
 	) {
 		if (state.failed) throw new Error("A Doc read failed");
 		if (state.choices) throw new Error("Choose a record to continue");
-		if (state.reads >= 4) throw new Error("Doc read limit exceeded");
+		if (state.reads >= limit) throw new Error("Doc read limit exceeded");
 		if (Object.keys(state.sources).length) state.returned_record = true;
 		state.reads++;
 		const before = optional
@@ -845,20 +845,29 @@ export function registerDocTools(
 				if (!skill) return read(async () => null);
 				if (!state.skill_read)
 					throw new Error("Read the exact skill record first");
-				return read(async (db) => {
-					const args = {
-						document: document_id,
-						extraction: { id: extraction_id },
-					};
-					const file =
-						skill.kind === "deal"
-							? await readNextDealDocumentText(db, { ...args, deal: skill.id })
-							: await readNextLeadDocumentText(db, { ...args, lead: skill.id });
-					if (!file || !("extraction_id" in file)) return null;
-					return extraction_id === null
-						? { ...file, extraction_id: null, pages: [] }
-						: file;
-				});
+				return read(
+					async (db) => {
+						const args = {
+							document: document_id,
+							extraction: { id: extraction_id },
+						};
+						const file =
+							skill.kind === "deal"
+								? await readNextDealDocumentText(db, {
+										...args,
+										deal: skill.id,
+									})
+								: await readNextLeadDocumentText(db, {
+										...args,
+										lead: skill.id,
+									});
+						if (!file || !("extraction_id" in file)) return null;
+						return extraction_id === null
+							? { ...file, extraction_id: null, pages: [] }
+							: file;
+					},
+					skill.skill === "compare_lois" ? { limit: 9 } : undefined,
+				);
 			},
 		);
 	}
@@ -1153,7 +1162,7 @@ export function registerDocTools(
 								{ kind: "playbook", ...(playbook_id && { playbook_id }) },
 								remember,
 							),
-				true,
+				{ optional: true },
 			),
 	);
 	server.registerTool(
@@ -1164,25 +1173,28 @@ export function registerDocTools(
 			inputSchema: knowledgeFilters.extend({ cursor: z.uuid().optional() }),
 		},
 		({ cursor, ...filters }) =>
-			read(async (db) => {
-				if (filters.deal_id && !canReadDeal(filters.deal_id))
-					return Promise.resolve({
-						status: cursor ? "restart" : "unavailable",
-					});
-				state.knowledge_pages ??= {};
-				return rememberGuidanceFacts(
-					await readDocKnowledge(
-						db,
-						filters,
-						{
-							kind: "guidance",
-							...(cursor && { cursor }),
-							pages: state.knowledge_pages,
-						},
-						remember,
-					),
-				);
-			}, true),
+			read(
+				async (db) => {
+					if (filters.deal_id && !canReadDeal(filters.deal_id))
+						return Promise.resolve({
+							status: cursor ? "restart" : "unavailable",
+						});
+					state.knowledge_pages ??= {};
+					return rememberGuidanceFacts(
+						await readDocKnowledge(
+							db,
+							filters,
+							{
+								kind: "guidance",
+								...(cursor && { cursor }),
+								pages: state.knowledge_pages,
+							},
+							remember,
+						),
+					);
+				},
+				{ optional: true },
+			),
 	);
 	server.registerTool(
 		"propose_save",
