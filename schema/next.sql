@@ -1402,6 +1402,7 @@ create table activity_about (
 );
 
 create index activity_about_by_party on activity_about (party_id, activity_id) where party_id is not null;
+create index activity_about_by_deal on activity_about (deal_id, activity_id) where deal_id is not null;
 
 -- The date is the activity's, and the mailbox stays the full record.
 create table email (
@@ -1765,6 +1766,8 @@ create table next_step (
 
 create unique index next_step_one_open_per_owner on next_step (deal_id, party_id, owner_party_id, (call_activity_id is not null))
 	nulls not distinct where status = 'open' and item_title is null and owner_party_id is not null and property_id is null;
+create index next_step_by_deal on next_step (deal_id) where deal_id is not null;
+create index next_step_by_owner_status on next_step (owner_party_id, status);
 
 create function next_step_default_owner() returns trigger
 language plpgsql as $$
@@ -1820,7 +1823,6 @@ create table home_update (
 	due_on date,
 	property_id uuid references property,
 	created_at timestamptz not null default now(),
-	held_until timestamptz,
 	read_at timestamptz check (read_at >= created_at),
 	constraint home_update_checklist_due_date check ((checklist_item_ref is null) = (due_on is null)
 		and (kind = 'update' or checklist_item_ref is null)),
@@ -1828,6 +1830,7 @@ create table home_update (
 	unique (user_id, deal_id, checklist_item_ref, due_on),
 	unique (id, user_id)
 );
+create index home_update_user_feed on home_update (user_id, created_at desc, id);
 
 -- Current alerted attention reason per open deal; cleared when attention clears so a returning reason alerts again.
 create table deal_attention_alert (
@@ -1984,6 +1987,8 @@ create unique index proposal_source_payload_once on proposal
 
 create unique index proposal_one_pending_workflow_step on proposal (deal_id)
 	where kind = 'workflow_step' and status = 'pending';
+create index proposal_by_deal_status on proposal (deal_id, status) where deal_id is not null;
+create index proposal_by_next_step on proposal (next_step_id) where next_step_id is not null;
 
 create function deal_filing_reason(email_id uuid, selected_deal_id uuid) returns text
 language sql as $$
@@ -2756,6 +2761,7 @@ create table critical_date (
 -- Generated proposals repeat by their immutable source; hand-added dates may share a day.
 create unique index critical_date_generated_once on critical_date (deal_id, kind, offer_id, lease_version_id, option_number)
 	nulls not distinct where offer_id is not null or lease_version_id is not null;
+create index critical_date_by_deal on critical_date (deal_id);
 
 create function critical_date_transition() returns trigger
 language plpgsql as $$
@@ -3780,6 +3786,9 @@ alter table deal_phase_change add constraint deal_phase_change_call_source check
 -- Added after the stamps, so a fresh build keeps the column order of a database that had the call read policies.
 alter table activity add column call_owner_user_id uuid references app_user;
 
+-- Added after the stamps, so a fresh build keeps the column order of databases upgraded by add-checklist-reminder-door.sql.
+alter table home_update add column held_until timestamptz;
+
 -- Named to run after stamp_change, so a new call's recorder comes from its stamp.
 create function keep_call_recorder() returns trigger
 language plpgsql set search_path = next, pg_temp as $$
@@ -3945,6 +3954,7 @@ create table imported_change (
   and (changed_by_job is not null or changed_for_user_id is null))
 );
 create index imported_change_record on imported_change (table_name, record);
+create index imported_change_changed_at on imported_change (changed_at desc, id desc);
 create trigger stamp_imported_change before insert on imported_change
  for each row execute function stamp_change();
 
@@ -4045,6 +4055,8 @@ create table save_receipt (
 alter table change add column deal_party_deal_id uuid generated always as
 	(case when table_name = 'deal_party' then (record ->> 'deal_id')::uuid end) stored;
 create index change_deal_party on change (deal_party_deal_id) where table_name = 'deal_party';
+create index change_changed_at on change (changed_at desc, id desc);
+create index change_record_deal on change (table_name, (record ->> 'deal_id')) where (record ->> 'deal_id') is not null;
 
 create function everything_about_deal(wanted uuid) returns jsonb
 language sql stable
@@ -4507,6 +4519,8 @@ create table doc_turn (
 create unique index doc_turn_one_pending on doc_turn (conversation_id) where state in ('queued', 'working');
 
 create unique index doc_turn_one_waiting on doc_turn (conversation_id) where state = 'waiting';
+create index doc_turn_active_by_owner on doc_turn (owner_user_id, state)
+	where state in ('queued', 'working', 'waiting');
 
 alter table doc_conversation
 	add constraint doc_conversation_forked_from_turn
@@ -4975,6 +4989,8 @@ revoke execute on function queue_email_split from public;
 grant execute on function queue_email_split to engine;
 
 create unique index doc_judgment_job_one_introduction on doc_judgment_job (activity_id) where kind = 'introduction';
+create index doc_judgment_job_active_by_owner on doc_judgment_job (owner_user_id, state)
+	where state in ('queued', 'working');
 
 create function queue_introduction(email_id uuid) returns void
 language sql security definer as $$
@@ -5164,12 +5180,17 @@ create view next_partner.lead_stage_move as
 
 -- Each partner reads only their own updates. A checklist update whose item is gone keeps no wording.
 create view next_partner.home_update with (security_barrier = true) as
-	select visible.* from home_update u left join next_step s on s.deal_id = u.deal_id
-		and 'deal-item:' || s.id = u.checklist_item_ref
-	cross join lateral jsonb_populate_record(u, jsonb_build_object('what',
-		case when u.checklist_item_ref like 'deal-item:%' and s.id is null
-			then 'A deal checklist item is due. Open the deal checklist for details.'
-			else u.what end)) visible
+	select u.id, u.user_id, u.deal_id, u.kind,
+		case when u.checklist_item_ref like 'deal-item:%' then
+			case when exists (
+				select from next_step s
+				where s.deal_id = u.deal_id and 'deal-item:' || s.id = u.checklist_item_ref
+			) then u.what
+			else 'A deal checklist item is due. Open the deal checklist for details.' end
+		else u.what end as what,
+		u.checklist_item_ref, u.due_on, u.property_id, u.created_at, u.read_at,
+		u.changed_by_user_id, u.changed_by_job, u.changed_for_user_id, u.changed_at, u.held_until
+	from home_update u
 	where u.user_id = nullif(current_setting('engine.user_id', true), '')::uuid;
 
 create view next_partner.change with (security_barrier = true) as
@@ -8375,13 +8396,21 @@ create policy home_update_engine on home_update to engine using (
 	)
 );
 
+-- Project columns directly so PostgreSQL can push predicates through security_barrier and skip next_step when unused.
 create or replace view next_partner.home_update with (security_barrier = true) as
-	select visible.* from home_update u left join next_step s on s.deal_id = u.deal_id
-		and 'deal-item:' || s.id = u.checklist_item_ref
-	cross join lateral jsonb_populate_record(u, jsonb_build_object('what',
-		case when u.checklist_item_ref like 'deal-item:%' and s.id is null
-			then 'A deal checklist item is due. Open the deal checklist for details.'
-			else u.what end)) visible
+	select u.id, u.user_id, u.deal_id, u.kind,
+		case when u.checklist_item_ref like 'deal-item:%' then
+			case when exists (
+				select from next_step s
+				where s.deal_id = u.deal_id and 'deal-item:' || s.id = u.checklist_item_ref
+			) then u.what
+			else 'A deal checklist item is due. Open the deal checklist for details.' end
+		else u.what end as what,
+		u.checklist_item_ref, u.due_on, u.property_id, u.created_at, u.read_at,
+		u.changed_by_user_id, u.changed_by_job, u.changed_for_user_id, u.changed_at, u.held_until,
+		u.lead_id, u.vendor_id, u.doc_conversation_id, u.doc_turn_id, u.doc_child_job_id,
+		u.event_key, u.lead_role, u.vendor_role
+	from home_update u
 	where u.user_id = nullif(current_setting('engine.user_id', true), '')::uuid;
 
 create table if not exists doc_skill_push_event (

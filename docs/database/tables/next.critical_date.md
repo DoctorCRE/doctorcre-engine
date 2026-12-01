@@ -70,6 +70,7 @@
 
 | Name                         | Definition                                                                                                                                                                                                                        |
 | ---------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| critical_date_by_deal        | CREATE INDEX critical_date_by_deal ON next.critical_date USING btree (deal_id)                                                                                                                                                    |
 | critical_date_generated_once | CREATE UNIQUE INDEX critical_date_generated_once ON next.critical_date USING btree (deal_id, kind, offer_id, lease_version_id, option_number) NULLS NOT DISTINCT WHERE ((offer_id IS NOT NULL) OR (lease_version_id IS NOT NULL)) |
 | critical_date_pkey           | CREATE UNIQUE INDEX critical_date_pkey ON next.critical_date USING btree (id)                                                                                                                                                     |
 
