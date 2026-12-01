@@ -2,29 +2,29 @@
 
 ## Columns
 
-| Name                 | Type                     | Default           | Nullable | Children | Parents                                                                               | Comment |
-| -------------------- | ------------------------ | ----------------- | -------- | -------- | ------------------------------------------------------------------------------------- | ------- |
-| changed_at           | timestamp with time zone |                   | false    |          |                                                                                       |         |
-| changed_by_job       | text                     |                   | true     |          | [next.job](next.job.md)                                                               |         |
-| changed_by_user_id   | uuid                     |                   | true     |          | [next.app_user](next.app_user.md)                                                     |         |
-| changed_for_user_id  | uuid                     |                   | true     |          | [next.app_user](next.app_user.md)                                                     |         |
-| confirmed_at         | timestamp with time zone |                   | true     |          |                                                                                       |         |
-| confirmed_by_user_id | uuid                     |                   | true     |          | [next.app_user](next.app_user.md)                                                     |         |
-| created_at           | timestamp with time zone | now()             | false    |          |                                                                                       |         |
-| deal_id              | uuid                     |                   | false    |          | [next.deal](next.deal.md) [next.offer](next.offer.md)                                 |         |
-| document_id          | uuid                     |                   | true     |          | [next.document](next.document.md)                                                     |         |
-| due_on               | date                     |                   | false    |          |                                                                                       |         |
-| id                   | uuid                     | gen_random_uuid() | false    |          |                                                                                       |         |
-| kind                 | text                     |                   | false    |          |                                                                                       |         |
-| lease_version_id     | uuid                     |                   | true     |          | [next.lease_option](next.lease_option.md) [next.lease_version](next.lease_version.md) |         |
-| note                 | text                     |                   | true     |          |                                                                                       |         |
-| offer_id             | uuid                     |                   | true     |          | [next.offer](next.offer.md)                                                           |         |
-| option_number        | smallint                 |                   | true     |          | [next.lease_option](next.lease_option.md)                                             |         |
-| resolution_reason    | text                     |                   | true     |          |                                                                                       |         |
-| resolved_at          | timestamp with time zone |                   | true     |          |                                                                                       |         |
-| resolved_by_user_id  | uuid                     |                   | true     |          | [next.app_user](next.app_user.md)                                                     |         |
-| source               | text                     |                   | false    |          |                                                                                       |         |
-| status               | text                     | 'proposed'::text  | false    |          |                                                                                       |         |
+| Name                 | Type                     | Default           | Nullable | Children                                                    | Parents                                                                               | Comment |
+| -------------------- | ------------------------ | ----------------- | -------- | ----------------------------------------------------------- | ------------------------------------------------------------------------------------- | ------- |
+| changed_at           | timestamp with time zone |                   | false    |                                                             |                                                                                       |         |
+| changed_by_job       | text                     |                   | true     |                                                             | [next.job](next.job.md)                                                               |         |
+| changed_by_user_id   | uuid                     |                   | true     |                                                             | [next.app_user](next.app_user.md)                                                     |         |
+| changed_for_user_id  | uuid                     |                   | true     |                                                             | [next.app_user](next.app_user.md)                                                     |         |
+| confirmed_at         | timestamp with time zone |                   | true     |                                                             |                                                                                       |         |
+| confirmed_by_user_id | uuid                     |                   | true     |                                                             | [next.app_user](next.app_user.md)                                                     |         |
+| created_at           | timestamp with time zone | now()             | false    |                                                             |                                                                                       |         |
+| deal_id              | uuid                     |                   | false    |                                                             | [next.deal](next.deal.md) [next.offer](next.offer.md)                                 |         |
+| document_id          | uuid                     |                   | true     |                                                             | [next.document](next.document.md)                                                     |         |
+| due_on               | date                     |                   | false    |                                                             |                                                                                       |         |
+| id                   | uuid                     | gen_random_uuid() | false    | [next.contract_date_warning](next.contract_date_warning.md) |                                                                                       |         |
+| kind                 | text                     |                   | false    |                                                             |                                                                                       |         |
+| lease_version_id     | uuid                     |                   | true     |                                                             | [next.lease_option](next.lease_option.md) [next.lease_version](next.lease_version.md) |         |
+| note                 | text                     |                   | true     |                                                             |                                                                                       |         |
+| offer_id             | uuid                     |                   | true     |                                                             | [next.offer](next.offer.md)                                                           |         |
+| option_number        | smallint                 |                   | true     |                                                             | [next.lease_option](next.lease_option.md)                                             |         |
+| resolution_reason    | text                     |                   | true     |                                                             |                                                                                       |         |
+| resolved_at          | timestamp with time zone |                   | true     |                                                             |                                                                                       |         |
+| resolved_by_user_id  | uuid                     |                   | true     |                                                             | [next.app_user](next.app_user.md)                                                     |         |
+| source               | text                     |                   | false    |                                                             |                                                                                       |         |
+| status               | text                     | 'proposed'::text  | false    |                                                             |                                                                                       |         |
 
 ## Viewpoints
 

@@ -9,6 +9,7 @@ import {
 } from "../answer.ts";
 import { documentTextRequest } from "../attachments.ts";
 import { failureKind } from "../failure.ts";
+import type { NextSaveEnv } from "../next-door.ts";
 import { readLocalOpenDeals } from "../ontology/open-deals.ts";
 import { type DatabaseEnv, readSnapshot } from "../reader.ts";
 import { isUuid } from "../uuid.ts";
@@ -29,6 +30,7 @@ import { readCaptureQueue } from "./capture-queue.ts";
 import { decodeCursor, readChanges } from "./changes.ts";
 import { readClientFit } from "./client-fit.ts";
 import { readDealDetail } from "./detail.ts";
+import { dealDocumentComments } from "./document-comments.ts";
 import { readDealPhaseHistory } from "./field-history.ts";
 import { readNextBoardWithHeadline } from "./next-board.ts";
 import {
@@ -38,7 +40,8 @@ import {
 } from "./next-detail.ts";
 import { lookupRefusal } from "./resolve.ts";
 
-export const dealSourceReads = new Hono<DatabaseEnv>()
+export const dealSourceReads = new Hono<DatabaseEnv & NextSaveEnv>()
+	.route("/", dealDocumentComments)
 	.get("/calendar/list", async (c): Promise<Response> => {
 		const input = parseCalendarList(new URL(c.req.url).searchParams);
 		if (input instanceof Refusal) return refuse(c, input);

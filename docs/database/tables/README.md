@@ -40,6 +40,7 @@
 | [next.active_do_not_contact](next.active_do_not_contact.md)                                 | 4       |         | VIEW       |
 | [next.activity](next.activity.md)                                                           | 13      |         | BASE TABLE |
 | [next.activity_about](next.activity_about.md)                                               | 9       |         | BASE TABLE |
+| [next.activity_document_citation](next.activity_document_citation.md)                       | 16      |         | BASE TABLE |
 | [next.app_user](next.app_user.md)                                                           | 5       |         | BASE TABLE |
 | [next.building_ownership](next.building_ownership.md)                                       | 12      |         | BASE TABLE |
 | [next.calendar_agenda](next.calendar_agenda.md)                                             | 7       |         | BASE TABLE |
@@ -61,6 +62,8 @@
 | [next.commission_share](next.commission_share.md)                                           | 10      |         | BASE TABLE |
 | [next.commission_split](next.commission_split.md)                                           | 5       |         | VIEW       |
 | [next.commission_tier](next.commission_tier.md)                                             | 8       |         | BASE TABLE |
+| [next.contract_date_warning](next.contract_date_warning.md)                                 | 16      |         | BASE TABLE |
+| [next.contract_date_warning_preference](next.contract_date_warning_preference.md)           | 11      |         | BASE TABLE |
 | [next.corporate_vendor](next.corporate_vendor.md)                                           | 21      |         | BASE TABLE |
 | [next.corporate_vendor_category](next.corporate_vendor_category.md)                         | 7       |         | BASE TABLE |
 | [next.critical_date](next.critical_date.md)                                                 | 21      |         | BASE TABLE |
@@ -70,6 +73,8 @@
 | [next.deal_client_website](next.deal_client_website.md)                                     | 10      |         | BASE TABLE |
 | [next.deal_client_website_attempt](next.deal_client_website_attempt.md)                     | 3       |         | BASE TABLE |
 | [next.deal_client_website_grant](next.deal_client_website_grant.md)                         | 4       |         | BASE TABLE |
+| [next.deal_document_comment](next.deal_document_comment.md)                                 | 18      |         | BASE TABLE |
+| [next.deal_field_restore](next.deal_field_restore.md)                                       | 13      |         | BASE TABLE |
 | [next.deal_imported_history](next.deal_imported_history.md)                                 | 2       |         | VIEW       |
 | [next.deal_invoiced](next.deal_invoiced.md)                                                 | 2       |         | VIEW       |
 | [next.deal_kind](next.deal_kind.md)                                                         | 6       |         | BASE TABLE |
@@ -206,6 +211,8 @@
 | [next.property_market_city](next.property_market_city.md)                                   | 13      |         | BASE TABLE |
 | [next.property_territory](next.property_territory.md)                                       | 2       |         | VIEW       |
 | [next.proposal](next.proposal.md)                                                           | 46      |         | BASE TABLE |
+| [next.record_seen](next.record_seen.md)                                                     | 7       |         | BASE TABLE |
+| [next.record_seen_change](next.record_seen_change.md)                                       | 6       |         | BASE TABLE |
 | [next.relationship_level](next.relationship_level.md)                                       | 3       |         | BASE TABLE |
 | [next.reply_draft](next.reply_draft.md)                                                     | 22      |         | BASE TABLE |
 | [next.reply_draft_document](next.reply_draft_document.md)                                   | 7       |         | BASE TABLE |
@@ -261,6 +268,7 @@
 | next.carry_weekly_review                      | void                | prospect_id uuid, new_deal_id uuid                                                                                                                                                                                          | FUNCTION |
 | next.cash_dist                                | money               | money, money                                                                                                                                                                                                                | FUNCTION |
 | next.check_county_mutation                    | trigger             |                                                                                                                                                                                                                             | FUNCTION |
+| next.check_deal_document_anchor               | void                | p_deal_id uuid, p_document_id uuid, p_content_hash text, p_extraction_id uuid, p_page integer, p_quote text                                                                                                                 | FUNCTION |
 | next.check_deal_plan_todo                     | trigger             |                                                                                                                                                                                                                             | FUNCTION |
 | next.check_doc_waiting_question               | trigger             |                                                                                                                                                                                                                             | FUNCTION |
 | next.check_knowledge_measure                  | void                | item_kind text, r knowledge_revision                                                                                                                                                                                        | FUNCTION |
@@ -525,7 +533,9 @@
 | next.invoice_email_transition                 | trigger             |                                                                                                                                                                                                                             | FUNCTION |
 | next.invoice_name                             | text                | value text                                                                                                                                                                                                                  | FUNCTION |
 | next.is_time_zone                             | bool                | zone text                                                                                                                                                                                                                   | FUNCTION |
+| next.keep_activity_document_citation          | trigger             |                                                                                                                                                                                                                             | FUNCTION |
 | next.keep_call_recorder                       | trigger             |                                                                                                                                                                                                                             | FUNCTION |
+| next.keep_deal_document_comment               | trigger             |                                                                                                                                                                                                                             | FUNCTION |
 | next.keep_doc_email_draft                     | trigger             |                                                                                                                                                                                                                             | FUNCTION |
 | next.keep_doc_email_release                   | trigger             |                                                                                                                                                                                                                             | FUNCTION |
 | next.keep_lead_document_scope                 | trigger             |                                                                                                                                                                                                                             | FUNCTION |
@@ -603,6 +613,7 @@
 | next.record_email_summary                     | email_summary       | email_id uuid, captured_hash text, writer_version text, result_status text, summary_text text, result_provenance jsonb, result_time timestamp with time zone                                                                | FUNCTION |
 | next.record_playbook_completion               | trigger             |                                                                                                                                                                                                                             | FUNCTION |
 | next.record_reply_sent_capture                | void                | mailbox uuid, item text, binding text, outlook_sent_at timestamp with time zone, filed_email uuid                                                                                                                           | FUNCTION |
+| next.record_seen_monotonic                    | trigger             |                                                                                                                                                                                                                             | FUNCTION |
 | next.release_playbook_snapshot                | bool                | wanted_deal uuid, wanted_snapshot uuid, rendered text, rendered_hash text                                                                                                                                                   | FUNCTION |
 | next.remember_doc_share_sources               | trigger             |                                                                                                                                                                                                                             | FUNCTION |
 | next.reopen_cancelled_reply_draft             | trigger             |                                                                                                                                                                                                                             | FUNCTION |
@@ -634,6 +645,7 @@
 | next.tstz_dist                                | interval            | timestamp with time zone, timestamp with time zone                                                                                                                                                                          | FUNCTION |
 | next.valid_evidence_locators                  | bool                | locators text[]                                                                                                                                                                                                             | FUNCTION |
 | next.valid_knowledge_amounts                  | bool                | metric text, quantity numeric, upper_quantity numeric, base_quantity numeric                                                                                                                                                | FUNCTION |
+| next.valid_warning_offsets                    | bool                | offsets smallint[]                                                                                                                                                                                                          | FUNCTION |
 | next.validate_workflow_placements             | void                | wanted uuid, wanted_version integer                                                                                                                                                                                         | FUNCTION |
 | next.vendor_outreach_session                  | record              | wanted_vendor uuid                                                                                                                                                                                                          | FUNCTION |
 | next.vendor_reason_not_recorded_only_imported | trigger             |                                                                                                                                                                                                                             | FUNCTION |

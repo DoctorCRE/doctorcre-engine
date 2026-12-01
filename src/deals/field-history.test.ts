@@ -1,10 +1,12 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { after, before, test } from "node:test";
+import { nextPartnerRead } from "../next-connection.ts";
 import { isArguments } from "../save-door.ts";
 import { doorTest } from "../test-door.ts";
+import { readDealScalarFieldHistory } from "./field-history.ts";
 
-const { db, setup, cleanup, save, request } = doorTest();
+const { db, readerUrl, setup, cleanup, save, request } = doorTest();
 const [alex, blair, deal, emptyDeal, payment, invoice] = Array.from(
 	{ length: 6 },
 	() => randomUUID(),
@@ -229,4 +231,73 @@ test("phase history orders backdated moves by their recorded save times", async 
 			["negotiation", "2026-01-03T18:00:00.000Z"],
 		],
 	);
+});
+
+test("scalar field history returns current versions, preserves 0 vs null, and distinguishes known from unknown history", async () => {
+	const scalarDeal = randomUUID();
+	const missingOldEvent = randomUUID();
+	const zeroValEvent = randomUUID();
+	const nullValEvent = randomUUID();
+	await db.query(`begin; select set_config('engine.job', 'old_system', true);
+		alter table deal disable trigger record_change;
+		insert into deal (id, name, owner_user_id, closed_value, needs_attention)
+		values ('${scalarDeal}', 'Example Scalar Initial', '${alex}', null, false);
+		alter table deal enable trigger record_change;
+		alter table imported_change disable trigger stamp_imported_change;
+		insert into imported_change (id, table_name, record, old_value_absent, new_value_absent, field, source_event, changed_by_user_id, changed_at) values
+			('${missingOldEvent}', 'deal', jsonb_build_object('id', '${scalarDeal}'::uuid), true, false, 'closed_value',
+				jsonb_build_object('id', '${missingOldEvent}', 'verb', 'update-deal', 'cause', 'human_edit', 'actor_id', '${alex}', 'field', 'won_value', 'old_value', jsonb_build_object('won_value', 999), 'new_value', jsonb_build_object('won_value', 500)),
+				'${alex}', '2026-01-02T12:00:00Z'),
+			('${zeroValEvent}', 'deal', jsonb_build_object('id', '${scalarDeal}'::uuid), false, false, 'closed_value',
+				jsonb_build_object('id', '${zeroValEvent}', 'verb', 'update-deal', 'cause', 'human_edit', 'actor_id', '${alex}', 'field', 'won_value', 'old_value', jsonb_build_object('won_value', 0), 'new_value', jsonb_build_object('won_value', 1000)),
+				'${alex}', '2026-01-03T12:00:00Z'),
+			('${nullValEvent}', 'deal', jsonb_build_object('id', '${scalarDeal}'::uuid), false, false, 'closed_value',
+				jsonb_build_object('id', '${nullValEvent}', 'verb', 'update-deal', 'cause', 'human_edit', 'actor_id', '${alex}', 'field', 'won_value', 'old_value', jsonb_build_object('won_value', null), 'new_value', jsonb_build_object('won_value', 2500)),
+				'${alex}', '2026-01-04T12:00:00Z');
+		alter table imported_change enable trigger stamp_imported_change;
+		commit;`);
+	await db.query(`begin; select set_config('engine.user_id', '${blair}', true);
+		update deal set name = 'Example Scalar Renamed', needs_attention = true where id = '${scalarDeal}';
+		commit;`);
+
+	const result = await nextPartnerRead(readerUrl, "alex", (tx) =>
+		readDealScalarFieldHistory(tx, scalarDeal),
+	);
+	assert.ok(result);
+	assert.equal(result.deal_id, scalarDeal);
+	const byField = new Map(result.fields.map((entry) => [entry.field, entry]));
+
+	const kindField = byField.get("kind");
+	assert.ok(kindField);
+	assert.equal(kindField.current_value, null);
+	assert.equal(kindField.current_version, 0);
+	assert.deepEqual(kindField.history, []);
+
+	const nameField = byField.get("name");
+	assert.ok(nameField);
+	assert.equal(nameField.current_value, "Example Scalar Renamed");
+	assert.ok(nameField.current_version > 0);
+	assert.equal(nameField.history.length, 1);
+	assert.deepEqual(nameField.history[0]?.before, {
+		known: true,
+		value: "Example Scalar Initial",
+	});
+	assert.deepEqual(nameField.history[0]?.after, {
+		known: true,
+		value: "Example Scalar Renamed",
+	});
+	assert.equal(nameField.history[0]?.who, "Blair Example");
+
+	const closedField = byField.get("closed_value");
+	assert.ok(closedField);
+	assert.equal(closedField.current_value, null);
+	assert.equal(closedField.current_version, 0);
+	assert.equal(closedField.history.length, 3);
+	const [nullEntry, zeroEntry, missingEntry] = closedField.history;
+	assert.deepEqual(nullEntry?.before, { known: true, value: null });
+	assert.deepEqual(nullEntry?.after, { known: true, value: 2500 });
+	assert.deepEqual(zeroEntry?.before, { known: true, value: 0 });
+	assert.deepEqual(zeroEntry?.after, { known: true, value: 1000 });
+	assert.deepEqual(missingEntry?.before, { known: false, value: null });
+	assert.deepEqual(missingEntry?.after, { known: true, value: 500 });
 });
