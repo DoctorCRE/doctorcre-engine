@@ -95,10 +95,12 @@ erDiagram
 
 | Table                      | Columns and keys                                                                                                                                             |
 | -------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `knowledge_topic`          | `slug text PK`, `label text UNIQUE`. Start with `deal_workflow`, `deal_follow_up`, `email_reply`, and `email_filing`.                                        |
+| `knowledge_topic`          | `slug text PK`, `label text UNIQUE`. Holds the Doc workflow topics and the brokerage topics below.                                                           |
 | `knowledge_revision_topic` | `item_id uuid, version integer → knowledge_revision`, `topic text → knowledge_topic` (all three PK). Topic links inherit revision access and freeze with it. |
 
 Approval requires a topic for each playbook, workflow, or guidance revision. A Doc playbook keeps its judgment and guidance in the revision's notes. The notes can describe the context and choices a partner should consider. The engine's tool and confirmation contract governs execution.
+
+The Doc workflow topics are `deal_workflow`, `deal_follow_up`, `email_reply`, and `email_filing`. The brokerage topics are `prospecting`, `client_intake`, `site_selection`, `negotiation`, `lease_terms`, `purchase_and_ground_up`, `financing`, `legal_and_due_diligence`, `vendor_relationships`, `vertical_guide`, `client_education`, `compliance_and_policy`, and `case_study`. The partners' brokerage playbooks and guidance live only as knowledge rows linked to these topics, never as files. A fresh schema seeds all seventeen topics. On an existing database, [the topic upgrade](../../schema/add-brokerage-knowledge-topics.sql) adds the missing topics and restores their labels. It is safe to rerun. Run it before [the knowledge copy](import.md#run-the-reviewed-input) and before `seed_knowledge_workflows()`.
 
 The first three playbooks cover deal follow-up, exact-email reply, and exact-email filing. The shared deal workflow also links to `deal_follow_up` so that one call can return the follow-up playbook and the deal to-dos. Email playbooks can be general. Deal playbooks and guidance can have scopes by deal kind, practice type and exact deal. A topic link answers what a revision covers. The scope answers where it applies. Both may change with a new approved revision.
 
