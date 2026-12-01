@@ -58,6 +58,7 @@ import {
 	emailQuoteContext,
 	hideMailAnswerReviewLinks,
 	projectEmailQuoteContext,
+	projectEmailQuoteContexts,
 	validateEmailQuoteContext,
 } from "./doc-mail.ts";
 import {
@@ -371,9 +372,15 @@ const branchHistory = (
 	where c.owner_user_id = ${ACTING_USER}
 )`;
 
+const branchTurnFilter = sql`t.owner_user_id = ${ACTING_USER} and not t.cancelled_while_waiting
+	and (b.before_position is null or t.position < b.before_position)`;
+
 const turnsOnBranch = sql`from branch b join doc_turn t on t.conversation_id = b.chat_id
-	where t.owner_user_id = ${ACTING_USER} and not t.cancelled_while_waiting
-		and (b.before_position is null or t.position < b.before_position)`;
+	where ${branchTurnFilter}`;
+
+const firstTurn = sql`select id, question from doc_turn
+	where conversation_id = c.id and owner_user_id = c.owner_user_id
+	order by position limit 1`;
 
 const conversationTitleLength = 80;
 const conversationFields = sql`c.id, to_jsonb(c.created_at) #>> '{}' as created_at,
@@ -388,18 +395,14 @@ const conversationFields = sql`c.id, to_jsonb(c.created_at) #>> '{}' as created_
 		end as state`;
 
 const conversationRows = sql`from doc_conversation c
-	cross join lateral (
-		select id, question from doc_turn where conversation_id = c.id and owner_user_id = c.owner_user_id
-		order by position limit 1
-	) first
+	cross join lateral (${firstTurn}) first
 	cross join lateral (${latestTurn(sql`c.id`)}) latest
 	where c.owner_user_id = ${ACTING_USER}`;
 
-const conversations = sql`select ${conversationFields} ${conversationRows}`;
-
 const queued = sql`t.state = 'queued'`;
 
-const turnLink = docLinkState(sql<string>`t.owner_user_id`);
+// Evaluate docLinkState once per query and cross-join it onto every projected turn row.
+const actingLink = sql`link as materialized (select * from ${docLinkState(ACTING_USER)} l)`;
 const turnFields = sql`t.id, to_jsonb(t.created_at) #>> '{}' as created_at, t.position, t.question,
 	t.has_question_files,
 	case when t.context ? 'second_opinion_of'
@@ -413,21 +416,19 @@ const turnFields = sql`t.id, to_jsonb(t.created_at) #>> '{}' as created_at, t.po
 	t.state,
 	case when t.state = 'working' then t.claim_state -> 'progress' end as progress,
 	case when t.state = 'failed' then 'Doc lost this turn; ask again' end as failure_reason,
-	case when ${queued} then (
-		select coalesce(reason, case status
-			when 'not_set_up' then 'Doc isn''t set up on your Mac yet.'
-			when 'mac_off' then 'Doc answers when your Mac is on.'
-			when 'signed_out' then 'Sign in to Claude Code on your Mac.'
-			when 'unavailable' then 'Doc cannot start chat on your Mac right now.'
-			when 'plan_limited' then 'Doc is paused until your Claude plan resets.'
-			when 'ready' then 'Doc is waiting for a free slot on your Mac.'
-		end) from ${turnLink} link
-	) end as waiting_reason,
-	case when ${queued} then (select readiness_code from ${turnLink} link) end as waiting_reason_code,
+	case when ${queued} then coalesce(link.reason, case link.status
+		when 'not_set_up' then 'Doc isn''t set up on your Mac yet.'
+		when 'mac_off' then 'Doc answers when your Mac is on.'
+		when 'signed_out' then 'Sign in to Claude Code on your Mac.'
+		when 'unavailable' then 'Doc cannot start chat on your Mac right now.'
+		when 'plan_limited' then 'Doc is paused until your Claude plan resets.'
+		when 'ready' then 'Doc is waiting for a free slot on your Mac.'
+	end) end as waiting_reason,
+	case when ${queued} then link.readiness_code end as waiting_reason_code,
 	case when ${queued} then coalesce(t.context #>> '{opinion_model,provider}',
-		(select provider from ${turnLink} link)) end as waiting_provider,
-	case when ${queued} then (select resets_at from ${turnLink} link where status = 'plan_limited') end as waiting_resets_at,
-	(select backend from ${turnLink} link) as backend,
+		link.provider) end as waiting_provider,
+	case when ${queued} then case when link.status = 'plan_limited' then link.resets_at end end as waiting_resets_at,
+	link.backend,
 	(select case when result ->> 'kind' = 'save_plan'
 		then jsonb_set(result, '{lines}', (
 			select jsonb_agg(
@@ -472,25 +473,69 @@ async function listChats(
 			before !== undefined)
 	)
 		return reject(400, "invalid_field_value", ["ids"]);
-	if (
-		before !== undefined &&
-		(!isUuid(before) ||
-			!(
-				await sql<Conversation>`${conversations} and c.id = ${before}`.execute(
-					tx,
-				)
-			).rows.length)
-	)
-		reject(404, "not_found");
-	const cursor = before
-		? sql`and (latest.created_at, c.id) < ((select created_at from (${latestTurn(before)}) b), ${before}::uuid)`
-		: sql``;
+	let beforeAt: string | undefined;
+	if (before !== undefined) {
+		if (!isUuid(before)) reject(404, "not_found");
+		const {
+			rows: [anchor],
+		} = await sql<{ created_at: string }>`
+			select latest.created_at::text as created_at
+			from doc_conversation c
+			cross join lateral (${latestTurn(sql`c.id`)}) latest
+			where c.owner_user_id = ${ACTING_USER} and c.id = ${before}
+		`.execute(tx);
+		if (!anchor) reject(404, "not_found");
+		beforeAt = anchor.created_at;
+	}
+	const cursor =
+		before && beforeAt
+			? sql`and (latest.created_at, c.id) < (${beforeAt}::timestamptz, ${before}::uuid)`
+			: sql``;
 	const selected = ids ? sql`and c.id = any(${ids}::uuid[])` : sql``;
-	const { rows } =
-		await sql<Conversation>`${conversations} ${cursor} ${selected}
-		order by latest.created_at desc, c.id desc limit ${chatPageSize + 1}`.execute(
-			tx,
-		);
+	// Limit conversations to the requested page before expanding first turns and branch history.
+	const { rows } = await sql<Conversation>`
+		with recursive page as materialized (
+			select c.id, c.owner_user_id, c.created_at, c.forked_from_turn_id,
+				latest.created_at as latest_created_at,
+				latest.state as latest_state,
+				latest.answer as latest_answer
+			from doc_conversation c
+			cross join lateral (${latestTurn(sql`c.id`)}) latest
+			where c.owner_user_id = ${ACTING_USER} ${cursor} ${selected}
+			order by latest.created_at desc, c.id desc
+			limit ${chatPageSize + 1}
+		),
+		branch(root_id, chat_id, before_position, fork) as (
+			select id, id, null::integer, forked_from_turn_id
+			from page
+			where latest_state not in ('queued', 'working', 'waiting')
+				and coalesce(latest_answer ->> 'kind', '') <> 'clarification'
+			union all
+			select b.root_id, c.id, anchor.position, c.forked_from_turn_id
+			from branch b
+			join doc_turn anchor on anchor.id = b.fork
+			join doc_conversation c on c.id = anchor.conversation_id
+			where b.fork is not null and c.owner_user_id = ${ACTING_USER}
+		),
+		waiting_ok as (
+			select distinct b.root_id as id
+			from branch b
+			join doc_turn t on t.conversation_id = b.chat_id
+			where ${branchTurnFilter}
+				and t.confirmation_key is null
+				and jsonb_typeof(t.answer -> 'proposal') = 'object'
+		)
+		select c.id, to_jsonb(c.created_at) #>> '{}' as created_at,
+			left(first.question, ${conversationTitleLength}) as title,
+			to_jsonb(c.latest_created_at) #>> '{}' as last_message_at,
+			case when c.latest_state in ('queued', 'working', 'waiting') then 'working'
+				when c.latest_answer ->> 'kind' = 'clarification' or w.id is not null then 'waiting_ok'
+			end as state
+		from page c
+		cross join lateral (${firstTurn}) first
+		left join waiting_ok w on w.id = c.id
+		order by c.latest_created_at desc, c.id desc
+	`.execute(tx);
 	return {
 		conversations: rows.slice(0, chatPageSize),
 		next_before: rows[chatPageSize] ? rows[chatPageSize - 1]?.id : null,
@@ -552,7 +597,9 @@ async function requestSecondOpinion(c: Context<DocEnv>, id: string) {
 		const {
 			rows: [prior],
 		} = await sql<Turn & { conversation_id: string; request_hash: string }>`
-			select ${turnFields}, t.conversation_id, t.request_hash from doc_turn t
+			with ${actingLink}
+			select ${turnFields}, t.conversation_id, t.request_hash
+			from doc_turn t cross join link
 			where t.owner_user_id = ${ACTING_USER} and t.idempotency_key = ${key}
 		`.execute(tx);
 		if (prior) {
@@ -562,8 +609,20 @@ async function requestSecondOpinion(c: Context<DocEnv>, id: string) {
 		}
 		const {
 			rows: [source],
-		} = await sql<Turn & { conversation_id: string; owner_user_id: string }>`
-			select ${turnFields}, t.conversation_id, t.owner_user_id from doc_turn t
+		} = await sql<
+			Pick<
+				Turn,
+				"state" | "answered_by" | "answered_model" | "context" | "question"
+			> & { conversation_id: string; owner_user_id: string }
+		>`
+			select t.conversation_id, t.owner_user_id, t.state, t.question,
+				case when t.context ? 'second_opinion_of'
+					then nullif(t.context - 'second_opinion_of' - 'opinion_model', '{}'::jsonb)
+					else t.context end as context,
+				t.answer -> 'answered_model' as answered_model,
+				case when t.state = 'answered' then case when to_jsonb(t) ? 'answered_by'
+					then to_jsonb(t) ->> 'answered_by' else 'mac' end end as answered_by
+			from doc_turn t
 			where t.owner_user_id = ${ACTING_USER} and t.id = ${sourceId}
 		`.execute(tx);
 		if (!source) return reject(404, "not_found");
@@ -598,11 +657,15 @@ async function requestSecondOpinion(c: Context<DocEnv>, id: string) {
 		};
 		const {
 			rows: [turn],
-		} = await sql<Turn>`insert into doc_turn as t
-			(conversation_id, owner_user_id, position, idempotency_key, request_hash, question, context, state)
-			values (${conversation_id}, ${ACTING_USER}, ${queue.position}, ${key},
-				${requestHash}, ${source.question}, ${context}, 'queued')
-			returning ${turnFields}`.execute(tx);
+		} = await sql<Turn>`
+			with t as (
+				insert into doc_turn
+					(conversation_id, owner_user_id, position, idempotency_key, request_hash, question, context, state)
+				values (${conversation_id}, ${ACTING_USER}, ${queue.position}, ${key},
+					${requestHash}, ${source.question}, ${context}, 'queued')
+				returning *
+			), ${actingLink}
+			select ${turnFields} from t cross join link`.execute(tx);
 		if (!turn) throw new Error("Doc reservation returned no turn");
 		return { conversation_id, turn: await projectTurnContext(tx, turn) };
 	});
@@ -632,6 +695,29 @@ async function projectTurnContext<T extends Pick<Turn, "context">>(
 		...turn,
 		context: await projectEmailQuoteContext(tx, ACTING_USER, quote),
 	};
+}
+
+async function projectTurnContexts<T extends Pick<Turn, "context">>(
+	tx: DocTransaction,
+	turns: T[],
+): Promise<T[]> {
+	const quoted: { index: number; quote: EmailQuoteContext }[] = [];
+	for (const [index, turn] of turns.entries()) {
+		const quote = emailQuoteContext.safeParse(turn.context).data;
+		if (quote) quoted.push({ index, quote });
+	}
+	if (!quoted.length) return turns;
+	const projected = await projectEmailQuoteContexts(
+		tx,
+		ACTING_USER,
+		quoted.map(({ quote }) => quote),
+	);
+	const next = [...turns];
+	for (const [i, { index }] of quoted.entries()) {
+		const turn = next[index];
+		if (turn) next[index] = { ...turn, context: projected[i] ?? turn.context };
+	}
+	return next;
 }
 
 type BranchTurn = Pick<Turn, "id" | "position" | "state" | "context">;
@@ -756,8 +842,14 @@ async function reserve(
 	const {
 		rows: [latest],
 	} = await sql<
-		Turn & { session_vendor_id: string | null }
-	>`select ${turnFields},
+		Pick<Turn, "id" | "state" | "second_opinion_of" | "context"> & {
+			session_vendor_id: string | null;
+		}
+	>`select t.id, t.state,
+		t.context ->> 'second_opinion_of' as second_opinion_of,
+		case when t.context ? 'second_opinion_of'
+			then nullif(t.context - 'second_opinion_of' - 'opinion_model', '{}'::jsonb)
+			else t.context end as context,
 		(select s.vendor_id from doc_skill_session s
 			where s.conversation_id = t.conversation_id and s.owner_user_id = t.owner_user_id
 				and s.skill = 'vendor_outreach') as session_vendor_id
@@ -768,8 +860,11 @@ async function reserve(
 	if (prior) {
 		const {
 			rows: [turn],
-		} = await sql<Turn>`select ${turnFields} ${turnInChat(conversation_id)}
-			and t.id = ${prior.id}`.execute(tx);
+		} = await sql<Turn>`with ${actingLink}
+			select ${turnFields}
+			from doc_turn t cross join link
+			where t.conversation_id = ${conversation_id} and t.owner_user_id = ${ACTING_USER}
+				and t.id = ${prior.id}`.execute(tx);
 		if (!turn) return reject(404, "not_found");
 		if (turn.state !== "failed" || skillLaunch || files)
 			return { conversation_id, turn: await projectTurnContext(tx, turn) };
@@ -780,9 +875,13 @@ async function reserve(
 		if (revision) await requireDocEmailRevision(tx, revision, conversation_id);
 		const emailQuote = emailQuoteContext.safeParse(turn.context).data;
 		if (emailQuote) await requireEmailQuote(tx, emailQuote);
-		const queued = await sql<Turn>`update doc_turn as t set state = 'queued'
-			where id = ${turn.id} and owner_user_id = ${ACTING_USER}
-			returning ${turnFields}`.execute(tx);
+		const queued = await sql<Turn>`
+			with t as (
+				update doc_turn set state = 'queued'
+				where id = ${turn.id} and owner_user_id = ${ACTING_USER}
+				returning *
+			), ${actingLink}
+			select ${turnFields} from t cross join link`.execute(tx);
 		if (!queued.rows[0]) throw new Error("Doc retry returned no turn");
 		return {
 			conversation_id,
@@ -907,13 +1006,17 @@ async function reserve(
 	)`;
 	const {
 		rows: [turn],
-	} = await sql<Turn>`insert into doc_turn as t
-		(conversation_id, owner_user_id, position, idempotency_key, request_hash, question, context, state, answer, has_question_files
-			${answer ? sql`, answered_by` : sql``})
-		values (${conversation_id}, ${ACTING_USER}, ${position}, ${key},
-			${request_hash}, ${args.question}, ${boundContext}, ${state}, ${answer}, ${Boolean(files)}
-			${answer ? sql`, null` : sql``})
-		returning ${turnFields}`.execute(tx);
+	} = await sql<Turn>`
+		with t as (
+			insert into doc_turn
+				(conversation_id, owner_user_id, position, idempotency_key, request_hash, question, context, state, answer, has_question_files
+					${answer ? sql`, answered_by` : sql``})
+			values (${conversation_id}, ${ACTING_USER}, ${position}, ${key},
+				${request_hash}, ${args.question}, ${boundContext}, ${state}, ${answer}, ${Boolean(files)}
+				${answer ? sql`, null` : sql``})
+			returning *
+		), ${actingLink}
+		select ${turnFields} from t cross join link`.execute(tx);
 	if (!turn) throw new Error("Doc reservation returned no turn");
 	if (files) {
 		if (!bucket) return reject(503, "database_unavailable");
@@ -1389,8 +1492,9 @@ async function changeTurn(
 			}
 			const {
 				rows: [saved],
-			} = await sql<Turn>`select ${turnFields}
-			from doc_turn t where ${target}`.execute(tx);
+			} = await sql<Turn>`with ${actingLink}
+				select ${turnFields}
+				from doc_turn t cross join link where ${target}`.execute(tx);
 			return saved ? projectTurnContext(tx, saved) : reject(404, "not_found");
 		},
 		{ expire: false },
@@ -1594,25 +1698,28 @@ export function docRoutes() {
 						${conversationRows} and c.id = ${id}`.execute(tx);
 					if (!chat) return reject(404, "not_found");
 					const { forked_from, ...conversation } = chat;
-					const { rows: turns } = await sql<Turn>`${branchHistory(id)}
-						select ${turnFields} ${turnsOnBranch} order by t.position`.execute(
-						tx,
-					);
+					const { rows: turns } =
+						await sql<Turn>`${branchHistory(id)}, ${actingLink}
+						select ${turnFields}
+						from branch b join doc_turn t on t.conversation_id = b.chat_id
+						cross join link
+						where ${branchTurnFilter}
+						order by t.position`.execute(tx);
 					const child_jobs = await listChildJobs(tx, id);
-					const approvals = await pendingDocApprovals(tx, id);
+					const approvals = turns.some((turn) => turn.state === "working")
+						? await pendingDocApprovals(tx, id)
+						: undefined;
 					const emailDrafts = await readDocEmailCards(
 						tx,
 						turns.map((turn) => turn.id),
 					);
-					const projectedTurns = await Promise.all(
-						turns.map((turn) => projectTurnContext(tx, turn)),
-					);
+					const projectedTurns = await projectTurnContexts(tx, turns);
 					return {
 						conversation,
 						child_jobs,
 						forked_from,
 						turns: projectedTurns.map((turn) => {
-							const approval = approvals.get(turn.id);
+							const approval = approvals?.get(turn.id);
 							const email_draft = emailDrafts.get(turn.id);
 							return {
 								...turn,
