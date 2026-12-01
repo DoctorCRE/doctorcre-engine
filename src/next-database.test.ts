@@ -618,6 +618,8 @@ const STAMPED = [
 	"workflow",
 	"todo",
 	"playbook_step",
+	"corporate_vendor",
+	"corporate_vendor_category",
 	"change",
 ];
 const newAddress = (row: Record<string, string>) =>
@@ -2581,6 +2583,7 @@ const OWNER_RULES: Record<string, Case[]> = {
 // What the engine may change; every other column, and every row of history, stays as stored.
 const CHANGEABLE: Record<string, string[]> = {
 	claude_proposal: ["status"],
+	corporate_vendor: ["promoted_party_id"],
 	knowledge_revision: [
 		"age_band",
 		"amount",
@@ -4706,6 +4709,8 @@ test("the engine adds, changes and removes only what its grants name, and emptie
 			changeable: CHANGEABLE[table] ?? null,
 			addable: ![
 				"census_county",
+				"corporate_vendor",
+				"corporate_vendor_category",
 				"deal_open_name",
 				"deal_plan_date",
 				"deal_todo_progress",

@@ -2,15 +2,15 @@
 
 ## Columns
 
-| Name                | Type                     | Default | Nullable | Children                                                                                                                                                        | Parents                           | Comment |
-| ------------------- | ------------------------ | ------- | -------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------- | ------- |
-| category_of         | text                     |         | true     |                                                                                                                                                                 |                                   |         |
-| changed_at          | timestamp with time zone |         | false    |                                                                                                                                                                 |                                   |         |
-| changed_by_job      | text                     |         | true     |                                                                                                                                                                 | [next.job](next.job.md)           |         |
-| changed_by_user_id  | uuid                     |         | true     |                                                                                                                                                                 | [next.app_user](next.app_user.md) |         |
-| changed_for_user_id | uuid                     |         | true     |                                                                                                                                                                 | [next.app_user](next.app_user.md) |         |
-| label               | text                     |         | false    |                                                                                                                                                                 |                                   |         |
-| slug                | text                     |         | false    | [next.deal_party](next.deal_party.md) [next.imported_deal_party](next.imported_deal_party.md) [next.party_role](next.party_role.md) [next.stage](next.stage.md) |                                   |         |
+| Name                | Type                     | Default | Nullable | Children                                                                                                                                                                                                                            | Parents                           | Comment |
+| ------------------- | ------------------------ | ------- | -------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------- | ------- |
+| category_of         | text                     |         | true     | [next.corporate_vendor_category](next.corporate_vendor_category.md)                                                                                                                                                                 |                                   |         |
+| changed_at          | timestamp with time zone |         | false    |                                                                                                                                                                                                                                     |                                   |         |
+| changed_by_job      | text                     |         | true     |                                                                                                                                                                                                                                     | [next.job](next.job.md)           |         |
+| changed_by_user_id  | uuid                     |         | true     |                                                                                                                                                                                                                                     | [next.app_user](next.app_user.md) |         |
+| changed_for_user_id | uuid                     |         | true     |                                                                                                                                                                                                                                     | [next.app_user](next.app_user.md) |         |
+| label               | text                     |         | false    |                                                                                                                                                                                                                                     |                                   |         |
+| slug                | text                     |         | false    | [next.corporate_vendor_category](next.corporate_vendor_category.md) [next.deal_party](next.deal_party.md) [next.imported_deal_party](next.imported_deal_party.md) [next.party_role](next.party_role.md) [next.stage](next.stage.md) |                                   |         |
 
 ## Viewpoints
 
@@ -22,6 +22,7 @@
 
 | Name                            | Type        | Definition                                                                                                                           |
 | ------------------------------- | ----------- | ------------------------------------------------------------------------------------------------------------------------------------ |
+| role_category                   | UNIQUE      | UNIQUE (slug, category_of)                                                                                                           |
 | role_category_of_check          | CHECK       | CHECK ((category_of = 'vendor'::text))                                                                                               |
 | role_changed_at_not_null        | n           | NOT NULL changed_at                                                                                                                  |
 | role_changed_by_a_user_or_a_job | CHECK       | CHECK (((num_nonnulls(changed_by_user_id, changed_by_job) = 1) AND ((changed_by_job IS NOT NULL) OR (changed_for_user_id IS NULL)))) |
@@ -34,9 +35,10 @@
 
 ## Indexes
 
-| Name      | Definition                                                    |
-| --------- | ------------------------------------------------------------- |
-| role_pkey | CREATE UNIQUE INDEX role_pkey ON next.role USING btree (slug) |
+| Name          | Definition                                                                     |
+| ------------- | ------------------------------------------------------------------------------ |
+| role_category | CREATE UNIQUE INDEX role_category ON next.role USING btree (slug, category_of) |
+| role_pkey     | CREATE UNIQUE INDEX role_pkey ON next.role USING btree (slug)                  |
 
 ## Triggers
 

@@ -85,6 +85,7 @@ test("the engine speaks MCP only to the link credential and its current private 
 		tools.map(({ name }) => name),
 		[
 			"find",
+			"find_vendors",
 			"read",
 			"mail_priorities",
 			"read_document_text",

@@ -14,6 +14,7 @@ const HINTS = {
 		"The quote does not support a move from the current phase.",
 	already_client: "Choose Add deal for this client.",
 	already_vendor: "Open the existing vendor to change it.",
+	already_promoted: "This directory firm is already in your vendors.",
 	already_linked: "Open the existing link to change it.",
 	already_decided: "This suggestion has already been decided.",
 	user_decides: "A partner must decide this suggestion directly.",
@@ -369,6 +370,7 @@ export type Verb =
 	| "read-vendor-meetings"
 	| "read-vendor-relationships"
 	| "read-vendor-summary"
+	| "read-corporate-vendors"
 	| "resolve-action-link"
 	| "search-parties-v1"
 	| "search-properties";

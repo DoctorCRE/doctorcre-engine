@@ -46,6 +46,8 @@ viewpoints:
     desc: Tables in this area and their foreign keys, including links to other areas.
     distance: 0
     tables:
+      - next.corporate_vendor
+      - next.corporate_vendor_category
       - next.market
       - next.market_city
       - next.market_county

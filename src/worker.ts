@@ -115,6 +115,10 @@ import { search } from "./search/routes.ts";
 import { requireSession } from "./session.ts";
 import { type SignInFixtureEnv, signInFixtures } from "./sign-in-fixtures.ts";
 import { updateReads, updates } from "./updates.ts";
+import {
+	corporateVendorPromotion,
+	corporateVendorReads,
+} from "./vendors/corporate.ts";
 import { vendorEmailThread } from "./vendors/email-thread.ts";
 import { vendorMeetings } from "./vendors/meeting-routes.ts";
 import { vendorRelationships } from "./vendors/relationships.ts";
@@ -188,6 +192,7 @@ const engine = new Hono<WorkerEnv>()
 	.route("/", preferences)
 	.route("/", vendorMeetings)
 	.route("/", vendorSummary)
+	.route("/", corporateVendorReads)
 	.route("/", vendorRelationships);
 
 const partnerApi = new Hono<WorkerEnv>();
@@ -202,6 +207,7 @@ partnerApi.route("/api/engine", leadChanges);
 partnerApi.route("/api/engine", partySearch);
 partnerApi.route("/api/engine", parties);
 partnerApi.route("/api/engine", partyRoles);
+partnerApi.route("/api/engine", corporateVendorPromotion);
 partnerApi.route("/api/engine", partyLinks);
 partnerApi.route("/api/engine", introductions);
 partnerApi.route("/api/engine", propertySearch);
