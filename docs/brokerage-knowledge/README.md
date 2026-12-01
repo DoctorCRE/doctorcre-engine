@@ -6,6 +6,7 @@ Ask Doc searches brokerage playbooks, company rules, rules of thumb, market obse
 
 | Page | What it covers |
 | --- | --- |
+| [Blueprint HTML](index.html) | Preserved standalone Foreman-style HTML blueprint with pan/zoom Mermaid ELK statechart SVGs (`views/*.mmd`, `views/*.svg`) |
 | [Flows](flows.md) | Drawn steps `BK-1`–`BK-18`, inputs, outputs, typed saved fields, error codes, shared state, and access boundaries |
 | [Current state](current-state.md) | Pinned engine base `9a51a442`, keep-or-drop reconciliation, `#1816` preservation, executable 40-probe inventory, 3 negative controls, and mounted routes |
 | [Slices](slices.md) | Build slices `#1818`–`#1823` (plus reserved `#1824`), drawn step IDs, file scope, dependencies, and acceptance proofs |
