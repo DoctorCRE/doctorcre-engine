@@ -1,5 +1,5 @@
 import { sql, type Transaction } from "kysely";
-import { isOpenBoardDeal, selectNextDeals } from "./deals/next-board.ts";
+import { openDealExists } from "./deals/next-read.ts";
 import { shortHomeTitle, stripHomeTitlePrefixes } from "./home-title.ts";
 import type { DB, Json } from "./next-database.d.ts";
 import {
@@ -260,14 +260,10 @@ export function homeWhy(...facts: (string | null)[]) {
 }
 
 export function stepTargetFields(db: Transaction<DB>, today = homeDay) {
-	const openDeals = db
-		.selectFrom(selectNextDeals(db).as("board"))
-		.select("id")
-		.where(isOpenBoardDeal);
 	return sql`
 		case when s.property_id is not null then (
 			select (array_agg(dp.deal_id))[1] from deal_property dp
-			where dp.property_id = s.property_id and dp.deal_id in (${openDeals})
+			where dp.property_id = s.property_id and ${openDealExists(db, sql.ref("dp.deal_id"))}
 			having count(*) = 1
 		) end as building_deal_id,
 		coalesce(d.name, p.name, property.name, property.address) as context_label,

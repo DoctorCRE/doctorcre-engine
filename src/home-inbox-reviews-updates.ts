@@ -1,6 +1,6 @@
 import { type RawBuilder, sql, type Transaction } from "kysely";
 import { Refusal } from "./answer.ts";
-import { isOpenBoardDeal, selectNextDeals } from "./deals/next-board.ts";
+import { openDealExists } from "./deals/next-read.ts";
 import {
 	type DocSkillEvent,
 	docSkillDestination,
@@ -212,14 +212,9 @@ const viewFilters = {
 };
 
 export function homeUpdateAvailable(db: Transaction<DB>) {
-	const activeDeals = db
-		.selectFrom(selectNextDeals(db).as("board"))
-		.select("id")
-		.where(isOpenBoardDeal)
-		.where("operating_state", "=", "active");
 	return sql`(u.held_until is null or u.held_until <= now())
 		and (u.checklist_item_ref is null or (
-			u.deal_id in (${activeDeals})
+			${openDealExists(db, sql.ref("u.deal_id"), { activeOnly: true })}
 			and coalesce(
 				(select status = 'open' from next_step
 					where deal_id = u.deal_id and 'deal-item:' || id = u.checklist_item_ref
