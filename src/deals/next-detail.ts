@@ -342,35 +342,37 @@ export async function readNextDealDetail(
 	userId?: string,
 ) {
 	const record = await db
-		.with("detail", () =>
-			nextDealDetailQuery(db, deal, userId).select((eb) => [
-				sql<
-					string | null
-				>`(select closing.market_id from knowledge_deal_closings(d.id) closing
+		.with(
+			(cte) => cte("detail").materialized(),
+			() =>
+				nextDealDetailQuery(db, deal, userId).select((eb) => [
+					sql<
+						string | null
+					>`(select closing.market_id from knowledge_deal_closings(d.id) closing
 					order by closing.closed_on desc, closing.close_phase_at desc nulls last,
 						closing.confirmed_at desc, closing.id desc limit 1)`.as(
-					"closing_market_id",
-				),
-				jsonObjectFrom(
-					eb
-						.selectFrom("playbook_snapshot as snapshot")
-						.innerJoin(
-							"app_user as releaser",
-							"releaser.id",
-							"snapshot.released_by_user_id",
-						)
-						.select((eb) => [
-							"snapshot.id as snapshot_id",
-							eb.ref("snapshot.released_at").$notNull().as("released_at"),
-							"releaser.slug as released_by",
-						])
-						.whereRef("snapshot.deal_id", "=", "d.id")
-						.where("snapshot.released_at", "is not", null)
-						.orderBy("snapshot.released_at", "desc")
-						.orderBy("snapshot.id", "desc")
-						.limit(1),
-				).as("latest_released"),
-			]),
+						"closing_market_id",
+					),
+					jsonObjectFrom(
+						eb
+							.selectFrom("playbook_snapshot as snapshot")
+							.innerJoin(
+								"app_user as releaser",
+								"releaser.id",
+								"snapshot.released_by_user_id",
+							)
+							.select((eb) => [
+								"snapshot.id as snapshot_id",
+								eb.ref("snapshot.released_at").$notNull().as("released_at"),
+								"releaser.slug as released_by",
+							])
+							.whereRef("snapshot.deal_id", "=", "d.id")
+							.where("snapshot.released_at", "is not", null)
+							.orderBy("snapshot.released_at", "desc")
+							.orderBy("snapshot.id", "desc")
+							.limit(1),
+					).as("latest_released"),
+				]),
 		)
 		.selectFrom("detail")
 		.selectAll("detail")

@@ -1,9 +1,9 @@
-import { createHash } from "node:crypto";
 import { sql, type Transaction } from "kysely";
 import { z } from "zod";
 import { isoMillis } from "../answer.ts";
 import {
 	displayedEarlierEmailText,
+	groupThreadRows,
 	sourceInMailbox,
 } from "../home-email-thread.ts";
 import type { DB } from "../next-database.d.ts";
@@ -62,20 +62,6 @@ type ThreadCopyRow = {
 	has_send_outcome: boolean;
 };
 
-// Matches groupThreadRows in home-email-thread.ts so Activity Find searches only the displayed copy.
-function messageMatchKey(row: ThreadCopyRow) {
-	const normalized = row.body
-		.replace(/\p{White_Space}+/gu, " ")
-		.replace(/^ | $/g, "");
-	if (!normalized) return null;
-	return JSON.stringify([
-		row.sender.toLowerCase(),
-		row.exact_happened_at,
-		row.subject,
-		createHash("sha256").update(normalized).digest("hex"),
-	]);
-}
-
 function suppressedDuplicateIds(rows: ThreadCopyRow[]) {
 	const byConversation = Map.groupBy(
 		rows,
@@ -83,47 +69,11 @@ function suppressedDuplicateIds(rows: ThreadCopyRow[]) {
 	);
 	const suppressed: string[] = [];
 	for (const groupRows of byConversation.values()) {
-		const uniqueIdsByMatch = new Map<string, string | null>();
-		const matchedRows = groupRows.map((row) => {
-			const match = messageMatchKey(row);
-			const { message_id: id } = row;
-			if (match !== null && id !== null) {
-				const known = uniqueIdsByMatch.get(match);
-				uniqueIdsByMatch.set(
-					match,
-					known === undefined || known === id ? id : null,
-				);
-			}
-			return { row, match };
-		});
-		const winners = new Map<string, ThreadCopyRow>();
-		for (const { row, match } of matchedRows) {
-			const id = row.message_id ?? (match ? uniqueIdsByMatch.get(match) : null);
-			const key = id
-				? `id:${id}`
-				: match
-					? `match:${match}`
-					: `activity:${row.activity_id}`;
-			const display = winners.get(key);
-			if (!display) {
-				winners.set(key, row);
-				continue;
-			}
-			const hasSplit = row.authored !== null;
-			const displayHasSplit = display.authored !== null;
-			if (
-				row.has_send_outcome !== display.has_send_outcome
-					? row.has_send_outcome
-					: (hasSplit && !displayHasSplit) ||
-						(hasSplit === displayHasSplit &&
-							row.activity_id < display.activity_id)
-			) {
-				winners.set(key, row);
-			}
-		}
-		const displayed = new Set(
-			[...winners.values()].map(({ activity_id }) => activity_id),
+		const { groups } = groupThreadRows(
+			groupRows,
+			(row) => row.has_send_outcome,
 		);
+		const displayed = new Set(groups.map(({ display }) => display.activity_id));
 		for (const id of groupRows[0]?.filed_ids ?? []) {
 			if (!displayed.has(id)) suppressed.push(id);
 		}

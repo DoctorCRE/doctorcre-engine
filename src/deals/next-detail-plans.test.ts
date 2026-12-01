@@ -1,12 +1,16 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { after, before, test } from "node:test";
+import { Kysely, PostgresDialect, sql } from "kysely";
+import pg from "pg";
+import { setNextReadViewer } from "../next-connection.ts";
+import type { DB } from "../next-database.d.ts";
 import { readSchema } from "../test-copy.ts";
 import { doorTest } from "../test-door.ts";
 import { planNodes, readWithPlans } from "../test-read-plan.ts";
 import { readNextDealDetail } from "./next-detail.ts";
 
-const { db, setup, cleanup, readerUrl, save } = doorTest();
+const { db, setup, cleanup, connectionString, readerUrl, save } = doorTest();
 const id = (n: number) =>
 	`00000000-0000-4000-8000-${String(n).padStart(12, "0")}`;
 const joe = id(1);
@@ -23,6 +27,7 @@ const attemptId = id(31);
 const cancelledTourId = id(40);
 const otherCancelledTourId = id(41);
 const guidanceItemId = id(50);
+const multiRuleIds = Array.from({ length: 6 }, (_, i) => id(51 + i));
 
 const decide = (
 	item: string,
@@ -142,6 +147,20 @@ before(async () => {
 		values ('${guidanceItemId}', 1, 'representation', '${batchedDeal}');
 	`);
 	await approve(guidanceItemId, 1);
+	for (const [index, ruleId] of multiRuleIds.entries()) {
+		await db.query(`
+			insert into knowledge_item (id, kind) values ('${ruleId}', 'company_rule');
+			insert into knowledge_revision (item_id, title, notes)
+			values ('${ruleId}', 'Example rule ${index + 1}', 'Confirm lease clause ${index + 1}.');
+			insert into knowledge_revision_topic (item_id, version, topic)
+			values ('${ruleId}', 1, 'deal_workflow');
+			insert into knowledge_source (item_id, version, locator)
+			values ('${ruleId}', 1, 'Example rule note ${index + 1}');
+			insert into knowledge_scope (item_id, version, todo_key, deal_id)
+			values ('${ruleId}', 1, 'representation', '${cancelledTourDeal}');
+		`);
+		await approve(ruleId, 1);
+	}
 	const [approved] = await save(
 		{ user: "joe" },
 		`reply-drafts/${draftId}/submission`,
@@ -275,4 +294,93 @@ test("readNextDealDetail caps correspondence at 500 newest entries", async () =>
 	assert.ok(!("error" in result));
 	assert.equal(result.correspondence.length, 500);
 	assert.equal(result.correspondence[0]?.activity_id, newestBusyEmail);
+});
+
+async function countWorkflowCalls(deal: string) {
+	const pool = new pg.Pool({ connectionString, max: 1 });
+	const kysely = new Kysely<DB>({ dialect: new PostgresDialect({ pool }) });
+	try {
+		await sql`set track_functions = 'all'`.execute(kysely);
+		const readCounts = async () => {
+			await sql`select pg_stat_force_next_flush()`.execute(kysely);
+			await sql`select pg_stat_clear_snapshot()`.execute(kysely);
+			const { rows } = await sql<{ funcname: string; calls: string }>`
+				select funcname, calls::text
+				from pg_stat_user_functions
+				where schemaname = 'next'
+					and funcname in ('workflow_plan_for_deal', 'workflow_steps_for_deal')
+			`.execute(kysely);
+			return new Map(
+				rows.map(({ funcname, calls }) => [funcname, Number(calls)]),
+			);
+		};
+		const before = await readCounts();
+		const result = await kysely
+			.transaction()
+			.setIsolationLevel("repeatable read")
+			.setAccessMode("read only")
+			.execute(async (tx) => {
+				await sql`set local role engine_reader`.execute(tx);
+				await sql`set local search_path = next_partner, next, pg_temp`.execute(
+					tx,
+				);
+				await sql`set local TimeZone = 'UTC'`.execute(tx);
+				await setNextReadViewer(tx, joe);
+				return readNextDealDetail(tx, deal, joe);
+			});
+		const after = await readCounts();
+		return {
+			result,
+			planCalls:
+				(after.get("workflow_plan_for_deal") ?? 0) -
+				(before.get("workflow_plan_for_deal") ?? 0),
+			stepsCalls:
+				(after.get("workflow_steps_for_deal") ?? 0) -
+				(before.get("workflow_steps_for_deal") ?? 0),
+		};
+	} finally {
+		await kysely.destroy();
+	}
+}
+
+test("readNextDealDetail materializes detail so workflow functions run once across approved rules", async () => {
+	const { result, planCalls, stepsCalls } =
+		await countWorkflowCalls(cancelledTourDeal);
+	assert.ok(!("error" in result));
+	assert.equal(result.checklist.workflow?.state, "current");
+	const repItem = result.checklist.phases
+		.flatMap((phase) => phase.items)
+		.find((item) => item.id === "representation");
+	assert.ok(
+		repItem && "guidance" in repItem && Array.isArray(repItem.guidance),
+	);
+	assert.equal(repItem.guidance.length, multiRuleIds.length);
+	assert.equal(
+		planCalls,
+		1,
+		"workflow_plan_for_deal must run once instead of once per rule",
+	);
+	assert.equal(
+		stepsCalls,
+		1,
+		"workflow_steps_for_deal must run once instead of once per rule",
+	);
+
+	const explained = await readWithPlans(
+		readerUrl,
+		joe,
+		(tx) => readNextDealDetail(tx, cancelledTourDeal, joe),
+		() => true,
+	);
+	const [plan] = explained.plans;
+	assert.ok(plan);
+	const detailScans = [...planNodes(plan)].filter(
+		(node) => node["Node Type"] === "CTE Scan" && node["CTE Name"] === "detail",
+	);
+	assert.equal(
+		detailScans.length,
+		1,
+		"detail CTE must be materialized and scanned once",
+	);
+	assert.equal(detailScans[0]?.["Actual Loops"], 1);
 });

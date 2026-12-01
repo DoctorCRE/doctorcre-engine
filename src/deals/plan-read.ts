@@ -97,7 +97,7 @@ export const ownDatesOf = (deal: Expression<string>) => sql<
 	(select coalesce(jsonb_object_agg(todo, target_on), '{}') from deal_plan_date
 	where deal_id = ${deal} and target_on is not null)`;
 
-// Match the btree change_record key from deal_plan_date rows and skip change when a deal has none.
+// Skip change when a deal has no plan dates, and compare exact record keys without @>.
 export const planVersionOf = (deal: Expression<string>) => sql<number>`
 	case when exists (select from deal_plan_date dpd where dpd.deal_id = ${deal}::uuid) then (
 		select coalesce(max(c.id), 0)::float8

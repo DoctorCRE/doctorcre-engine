@@ -138,20 +138,23 @@ const partnerName = sql<
 	where party_email.address = e.sender
 	having count(*) = 1)`;
 
-type ThreadRow = {
-	sender_name: string | null;
-	partner_name: string | null;
+type ThreadIdentityRow = {
 	activity_id: string;
-	happened_at: string;
 	exact_happened_at: string;
-	summary: DB["activity"]["summary"];
-	folded: string | null;
 } & Pick<
 	DB["email"],
 	"sender" | "message_id" | "subject" | "body" | "authored"
 >;
 
-function messageMatchKey(row: ThreadRow) {
+type ThreadRow = ThreadIdentityRow & {
+	sender_name: string | null;
+	partner_name: string | null;
+	happened_at: string;
+	summary: DB["activity"]["summary"];
+	folded: string | null;
+};
+
+function messageMatchKey(row: ThreadIdentityRow) {
 	const normalized = row.body
 		.replace(/\p{White_Space}+/gu, " ")
 		.replace(/^ | $/g, "");
@@ -164,10 +167,10 @@ function messageMatchKey(row: ThreadRow) {
 	]);
 }
 
-function groupThreadRows(
-	rows: ThreadRow[],
-	sourceId: string,
-	outcomes: Map<string, SendOutcome>,
+export function groupThreadRows<Row extends ThreadIdentityRow>(
+	rows: Row[],
+	hasSendOutcome: (row: Row) => boolean,
+	sourceId?: string,
 ) {
 	const uniqueIdsByMatch = new Map<string, string | null>();
 	const matchedRows = rows.map((row) => {
@@ -184,7 +187,7 @@ function groupThreadRows(
 	});
 	const groups = new Map<
 		string,
-		{ display: ThreadRow; order: number; split?: ThreadRow }
+		{ display: Row; order: number; split?: Row }
 	>();
 	let sourceKey: string | undefined;
 	for (const [order, { row, match }] of matchedRows.entries()) {
@@ -194,7 +197,7 @@ function groupThreadRows(
 			: match
 				? `match:${match}`
 				: `activity:${row.activity_id}`;
-		if (row.activity_id === sourceId) sourceKey = key;
+		if (sourceId !== undefined && row.activity_id === sourceId) sourceKey = key;
 		const group = groups.get(key);
 		if (!group) {
 			groups.set(key, {
@@ -205,8 +208,8 @@ function groupThreadRows(
 			continue;
 		}
 
-		const filed = outcomes.has(row.activity_id);
-		const displayFiled = outcomes.has(group.display.activity_id);
+		const filed = hasSendOutcome(row);
+		const displayFiled = hasSendOutcome(group.display);
 		const hasSplit = row.authored !== null;
 		const displayHasSplit = group.display.authored !== null;
 		if (hasSplit && (!group.split || row.activity_id < group.split.activity_id))
@@ -252,7 +255,11 @@ export async function readHomeEmailThread(
 		db,
 		rows.map((row) => row.activity_id),
 	);
-	const { groups, source } = groupThreadRows(rows, sourceId, outcomes);
+	const { groups, source } = groupThreadRows(
+		rows,
+		(row) => outcomes.has(row.activity_id),
+		sourceId,
+	);
 	const thread = groups.map(({ display, split }) => {
 		const send_outcome = outcomes.get(display.activity_id);
 		const text = display.authored === null && split ? split : display;

@@ -16,7 +16,9 @@ import {
 	readHomeReviewDisposition,
 } from "./home-inbox-review.ts";
 import {
+	type CompletionReview,
 	completionReviewCard,
+	completionReviewText,
 	readHomeUpdates,
 	readPartnerAsks,
 } from "./home-inbox-reviews-updates.ts";
@@ -25,15 +27,12 @@ import {
 	type HomeStep,
 	type HomeStepTarget,
 	type HomeTile,
-	homeDate,
 	homeDay,
 	homeDayAt,
 	homeDisplayText,
 	homeStepCopy,
 	homeStepEligible,
 	homeStepTarget,
-	homeStepText,
-	homeWhy,
 	lateLabel,
 	type StepItem,
 	stepItemFields,
@@ -41,7 +40,6 @@ import {
 	stepOpenUrl,
 	stepTargetFields,
 } from "./home-steps.ts";
-import { homeTitle } from "./home-title.ts";
 import type { DB } from "./next-database.d.ts";
 import { ordinarySharedStep, repeatUndoEligible } from "./next-steps.ts";
 import { type OldRecordNames, readOldRecordNames } from "./old-record-names.ts";
@@ -76,22 +74,6 @@ interface Step extends HomeStep, HomeStepTarget {
 	source_at: string | null;
 }
 
-type CompletionReview = {
-	id: string;
-	next_step_id: string;
-	deal_id: string;
-	deal_name: string;
-	what: string;
-	due_on: string | null;
-	activity_at: string;
-	can_resolve: boolean;
-	activity_id: string | null;
-	activity_kind: "note" | "call" | "meeting" | null;
-	happened_at: string | null;
-	summary: string | null;
-	evidence: string | null;
-};
-
 type DraftDelivery = {
 	id: string;
 	source_activity_id: string;
@@ -101,20 +83,6 @@ type DraftDelivery = {
 	scheduled_for: string | null;
 	send_outcome: SendOutcome | null;
 };
-
-function completionReviewText(review: CompletionReview) {
-	return {
-		title: homeTitle("next_step_done", homeDisplayText(review.deal_name)),
-		why: homeWhy(
-			homeDisplayText(review.evidence) ||
-				homeDisplayText(review.summary) ||
-				(review.happened_at
-					? `The ${review.activity_kind} was recorded on ${homeDate(review.happened_at)}`
-					: null),
-			homeStepText(review.what),
-		),
-	};
-}
 
 function stepHistoryCtes(cover: { stepId?: string } | undefined) {
 	return sql`

@@ -14,6 +14,7 @@ type Statement = { sql: string; parameters: readonly unknown[] };
 type Plan = {
 	"Node Type": string;
 	"Actual Loops": number;
+	"CTE Name"?: string;
 	"Relation Name"?: string;
 	"Join Filter"?: string;
 	"Shared Hit Blocks": number;
