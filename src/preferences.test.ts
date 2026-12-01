@@ -91,3 +91,136 @@ test("Saving preferences checks the zone, quiet hours and version", async () => 
 	assert.equal((await read(alex)).quiet_from, null);
 	assert.ok(Number(cleared.base_version) > Number(saved.base_version));
 });
+
+test("Morning summary preferences default off, validate morning Central times, and enforce revision concurrency", async (t) => {
+	const readMorning = async (caller: typeof alex) => {
+		const [status, body] = await save(
+			caller,
+			"preferences/morning-summary",
+			{},
+			"GET",
+		);
+		assert.equal(status, 200, JSON.stringify(body));
+		return body;
+	};
+
+	// Default off at 07:30 Central with revision 0 and quiet-hours context.
+	assert.deepEqual(await readMorning(blair), {
+		enabled: false,
+		delivery_time: "07:30",
+		cutoff_time: "12:00",
+		effective_from: null,
+		revision: 0,
+		push_to_device: false,
+		quiet_from: null,
+		quiet_until: null,
+		time_zone: "America/Chicago",
+	});
+
+	// Reject noon (12:00) and afternoon/malformed times; only strictly before 12:00 is valid.
+	for (const badTime of [
+		"12:00",
+		"12:01",
+		"15:30",
+		"24:00",
+		"7:30",
+		"morning",
+	]) {
+		const [badStatus, badBody] = await save(
+			alex,
+			"preferences/morning-summary",
+			{
+				idempotency_key: randomUUID(),
+				enabled: true,
+				delivery_time: badTime,
+			},
+		);
+		assert.equal(badStatus, 400, badTime);
+		assert.equal(badBody.error, "invalid_field_value");
+		assert.deepEqual(badBody.fields, ["delivery_time"]);
+	}
+
+	t.mock.timers.enable({
+		apis: ["Date"],
+		now: Date.parse("2026-06-10T11:00:00Z"),
+	});
+	const key = randomUUID();
+	const [saveStatus, saved] = await save(alex, "preferences/morning-summary", {
+		idempotency_key: key,
+		enabled: true,
+		delivery_time: "07:45",
+		expected_revision: 0,
+	});
+	assert.equal(saveStatus, 200, JSON.stringify(saved));
+	assert.deepEqual(saved, {
+		ok: true,
+		enabled: true,
+		delivery_time: "07:45",
+		cutoff_time: "12:00",
+		effective_from: "2026-06-10T11:00:00.000Z",
+		revision: 1,
+		push_to_device: true,
+		quiet_from: null,
+		quiet_until: null,
+		time_zone: "America/New_York",
+	});
+	assert.deepEqual(await readMorning(alex), {
+		enabled: true,
+		delivery_time: "07:45",
+		cutoff_time: "12:00",
+		effective_from: "2026-06-10T11:00:00.000Z",
+		revision: 1,
+		push_to_device: true,
+		quiet_from: null,
+		quiet_until: null,
+		time_zone: "America/New_York",
+	});
+	// Partner isolation: Blair stays at default off.
+	assert.equal((await readMorning(blair)).enabled, false);
+	assert.equal((await readMorning(blair)).revision, 0);
+
+	// Idempotent replay returns the saved receipt without incrementing revision.
+	const [replayStatus, replayed] = await save(
+		alex,
+		"preferences/morning-summary",
+		{
+			idempotency_key: key,
+			enabled: true,
+			delivery_time: "07:45",
+			expected_revision: 0,
+		},
+	);
+	assert.equal(replayStatus, 200);
+	assert.equal(replayed.replayed, true);
+	assert.equal(replayed.revision, 1);
+
+	// Stale expected_revision is refused with 409 version_conflict.
+	const [conflictStatus, conflict] = await save(
+		alex,
+		"preferences/morning-summary",
+		{
+			idempotency_key: randomUUID(),
+			enabled: false,
+			expected_revision: 0,
+		},
+	);
+	assert.equal(conflictStatus, 409);
+	assert.equal(conflict.error, "version_conflict");
+	assert.equal(conflict.current_revision, 1);
+
+	// Saving a new delivery_time advances effective_from and increments revision; omitting expected_revision succeeds.
+	t.mock.timers.setTime(Date.parse("2026-06-10T12:15:00Z"));
+	const [updateStatus, updated] = await save(
+		alex,
+		"preferences/morning-summary",
+		{
+			idempotency_key: randomUUID(),
+			enabled: true,
+			delivery_time: "11:59",
+		},
+	);
+	assert.equal(updateStatus, 200);
+	assert.equal(updated.revision, 2);
+	assert.equal(updated.delivery_time, "11:59");
+	assert.equal(updated.effective_from, "2026-06-10T12:15:00.000Z");
+});

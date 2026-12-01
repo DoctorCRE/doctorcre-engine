@@ -163,6 +163,8 @@
 | [next.market_county](next.market_county.md)                                                 | 7       |         | BASE TABLE |
 | [next.measurement](next.measurement.md)                                                     | 11      |         | BASE TABLE |
 | [next.merged_party](next.merged_party.md)                                                   | 7       |         | BASE TABLE |
+| [next.morning_digest_delivery](next.morning_digest_delivery.md)                             | 13      |         | BASE TABLE |
+| [next.morning_digest_preference](next.morning_digest_preference.md)                         | 7       |         | BASE TABLE |
 | [next.national_account](next.national_account.md)                                           | 8       |         | BASE TABLE |
 | [next.national_account_owner](next.national_account_owner.md)                               | 11      |         | BASE TABLE |
 | [next.next_step](next.next_step.md)                                                         | 33      |         | BASE TABLE |
