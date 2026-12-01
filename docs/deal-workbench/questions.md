@@ -30,6 +30,8 @@ Which purchase and land workflow revisions, typical lengths and evidence count t
 
 Should the first open establish a baseline and each visible open acknowledge that snapshot, as recommended for fewer clicks, or should the first open show all available history and later visits wait for explicit dismissal, which keeps the changes visible longer?
 
+**Decision (2026-12-01, coordinator):** The first visible open establishes a baseline (zero unseen wall of old history) and each subsequent visible open acknowledges only that exact represented snapshot.
+
 ## Q09 Panel and shortcut
 
 Should a visible **Reopen last record** action back up the browser-reserved shortcut within the current tab and should the panel show only approved status actions, as recommended, or should reopen survive reload or the status line gain more actions, which adds stored navigation or new behavior?
