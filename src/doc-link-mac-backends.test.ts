@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import {
 	copyFile,
+	mkdir,
 	mkdtempDisposable,
 	readFile,
 	symlink,
@@ -703,9 +704,14 @@ describe("Doc link optional diagram tools", { concurrency: 4 }, () => {
 		"propose_save",
 		"validate_answer",
 	];
+	const installs = {
+		file: "adds open-diagram beside Doc's tools and answers when it fails to connect",
+		missing: "runs with Doc's tools alone when open-diagram is missing",
+		directory: "runs with Doc's tools alone when open-diagram is a directory",
+	};
 	for (const backend of ["claude", "codex"] as const)
-		for (const installed of [true, false])
-			test(`${backend} chat ${installed ? "adds open-diagram beside Doc's tools and answers when it fails to connect" : "runs with Doc's tools alone when open-diagram is missing"}`, async () => {
+		for (const [install, outcome] of Object.entries(installs))
+			test(`${backend} chat ${outcome}`, async () => {
 				await using directory = await mkdtempDisposable(
 					join(process.cwd(), ".scratch."),
 				);
@@ -713,7 +719,10 @@ describe("Doc link optional diagram tools", { concurrency: 4 }, () => {
 					binary: join(directory.path, "open-diagram"),
 					out: join(directory.path, "Diagrams"),
 				};
-				if (installed) await writeFile(tool.binary, "", { mode: 0o700 });
+				if (install === "file")
+					await writeFile(tool.binary, "", { mode: 0o700 });
+				if (install === "directory") await mkdir(tool.binary, { mode: 0o700 });
+				const installed = install === "file";
 				const [claim, completion, next] = await runLink(
 					[claimed("Inspect"), status(204)],
 					backend === "claude" ? claude : codex,
@@ -773,6 +782,29 @@ describe("Doc link optional diagram tools", { concurrency: 4 }, () => {
 					);
 				}
 			});
+
+	for (const backend of ["claude", "codex"] as const)
+		test(`${backend} chat readiness probe never gets open-diagram`, async () => {
+			await using directory = await mkdtempDisposable(
+				join(process.cwd(), ".scratch."),
+			);
+			const tool = {
+				binary: join(directory.path, "open-diagram"),
+				out: join(directory.path, "Diagrams"),
+			};
+			await writeFile(tool.binary, "", { mode: 0o700 });
+			assert.deepEqual(
+				await runLink(
+					[status(204)],
+					backend === "claude" ? claude : codex,
+					undefined,
+					backend,
+					true,
+					tool,
+				),
+				[poll("ready"), poll("ready")],
+			);
+		});
 
 	for (const backend of ["claude", "codex"] as const)
 		test(`${backend} mail never gets open-diagram`, async () => {

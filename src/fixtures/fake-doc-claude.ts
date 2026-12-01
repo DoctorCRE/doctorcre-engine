@@ -148,6 +148,7 @@ if (args.includes("auth")) {
 			: undefined;
 	const traced = await fixture?.fixtureWorkflow(input.turn);
 	if (probe) {
+		assert.ok(!("open-diagram" in servers));
 		finished({ ready: true });
 	} else if (fixture && traced) {
 		finished(

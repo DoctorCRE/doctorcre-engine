@@ -1,7 +1,7 @@
 import { constants } from "node:fs";
-import { access, lstat, open, readdir } from "node:fs/promises";
+import { access, lstat, open, readdir, stat } from "node:fs/promises";
 import { homedir, userInfo } from "node:os";
-import { dirname, isAbsolute, join } from "node:path";
+import { dirname, isAbsolute, join, resolve } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { z } from "zod";
 import {
@@ -142,6 +142,7 @@ async function claimDiagrams(
 ): Promise<DiagramTool | undefined> {
 	if (!tool) return;
 	try {
+		if (!(await stat(tool.binary)).isFile()) return;
 		await access(tool.binary, constants.X_OK);
 	} catch {
 		return;
@@ -149,14 +150,13 @@ async function claimDiagrams(
 	return { binary: tool.binary, out: join(tool.out, claimId) };
 }
 
-async function chatTask(
+function chatTask(
 	config: Config,
-	runtime: LinkRuntime,
 	claimId: string,
 	input: string,
-	prompt = macDocPrompt,
-): Promise<ModelTask> {
-	const diagrams = await claimDiagrams(runtime.diagrams, claimId);
+	prompt: string,
+	diagrams?: DiagramTool,
+): ModelTask {
 	return {
 		input,
 		prompt,
@@ -452,13 +452,7 @@ function linkBackend(
 		const task =
 			kind === "chat"
 				? {
-						...(await chatTask(
-							config,
-							runtime,
-							"readiness",
-							input,
-							probePrompt,
-						)),
+						...chatTask(config, "readiness", input, probePrompt),
 						reportModels: (reported: DocModel[]) => {
 							models = reported.slice(0, 32);
 						},
@@ -689,12 +683,13 @@ export async function runDocLink(config: Config, runtime: LinkRuntime) {
 			: undefined;
 		const task: ModelTask = chat
 			? {
-					...(await chatTask(
+					...chatTask(
 						config,
-						runtime,
 						claim.claim_id,
 						JSON.stringify(turnInput),
-					)),
+						macDocPrompt,
+						await claimDiagrams(runtime.diagrams, claim.claim_id),
+					),
 					...(progress && {
 						signal: progress.signal,
 						onProgress: progress.onProgress,
@@ -865,7 +860,7 @@ if (import.meta.main) {
 			managedCodexPolicy: macCodexPolicyPaths(),
 			diagrams: {
 				binary: join(homedir(), ".local", "bin", "open-diagram"),
-				out: join(dirname(path), "Diagrams"),
+				out: join(dirname(resolve(path)), "Diagrams"),
 			},
 		});
 	} catch (error) {
