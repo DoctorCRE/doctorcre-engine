@@ -17,7 +17,6 @@ import {
 } from "./home-inbox-review.ts";
 import {
 	completionReviewCard,
-	readCompletionReviews,
 	readHomeUpdates,
 	readPartnerAsks,
 } from "./home-inbox-reviews-updates.ts";
@@ -26,12 +25,15 @@ import {
 	type HomeStep,
 	type HomeStepTarget,
 	type HomeTile,
+	homeDate,
 	homeDay,
 	homeDayAt,
 	homeDisplayText,
 	homeStepCopy,
 	homeStepEligible,
 	homeStepTarget,
+	homeStepText,
+	homeWhy,
 	lateLabel,
 	type StepItem,
 	stepItemFields,
@@ -39,6 +41,7 @@ import {
 	stepOpenUrl,
 	stepTargetFields,
 } from "./home-steps.ts";
+import { homeTitle } from "./home-title.ts";
 import type { DB } from "./next-database.d.ts";
 import { ordinarySharedStep, repeatUndoEligible } from "./next-steps.ts";
 import { type OldRecordNames, readOldRecordNames } from "./old-record-names.ts";
@@ -73,28 +76,86 @@ interface Step extends HomeStep, HomeStepTarget {
 	source_at: string | null;
 }
 
-function stepRows(
+type CompletionReview = {
+	id: string;
+	next_step_id: string;
+	deal_id: string;
+	deal_name: string;
+	what: string;
+	due_on: string | null;
+	activity_at: string;
+	can_resolve: boolean;
+	activity_id: string | null;
+	activity_kind: "note" | "call" | "meeting" | null;
+	happened_at: string | null;
+	summary: string | null;
+	evidence: string | null;
+};
+
+type DraftDelivery = {
+	id: string;
+	source_activity_id: string;
+	confirmed_at: string | null;
+	review_required_at: string | null;
+	schedule_waiting: boolean;
+	scheduled_for: string | null;
+	send_outcome: SendOutcome | null;
+};
+
+function completionReviewText(review: CompletionReview) {
+	return {
+		title: homeTitle("next_step_done", homeDisplayText(review.deal_name)),
+		why: homeWhy(
+			homeDisplayText(review.evidence) ||
+				homeDisplayText(review.summary) ||
+				(review.happened_at
+					? `The ${review.activity_kind} was recorded on ${homeDate(review.happened_at)}`
+					: null),
+			homeStepText(review.what),
+		),
+	};
+}
+
+function stepHistoryCtes(cover: { stepId?: string } | undefined) {
+	return sql`
+		-- Scope step and mark audit history to only the visible steps instead of materializing all step history.
+		step_history as materialized (
+			select c.id, c.record ->> 'id' as step_id, c.action, c.changed_by_user_id, c.old_value, c.new_value
+			from change c
+			where c.table_name = 'next_step'
+				and exists (select from visible_steps)
+				and c.record = any(array(select jsonb_build_object('id', id) from visible_steps))
+		),
+		mark_history as (
+			select c.record, max(c.id) as id
+			from change c
+			where ${cover === undefined}
+				and c.table_name = 'home_mark'
+				and exists (select from visible_steps)
+				and c.record = any(array(
+					select jsonb_build_object('user_id', owner_party_id, 'item_id', id,
+						'item_kind', case when call_activity_id is null then 'next_step' else 'call_follow_up' end)
+					from visible_steps
+				))
+			group by c.record
+		)
+	`;
+}
+
+function stepSelect(
 	db: Transaction<DB>,
-	userId: string,
-	dashboard: boolean,
 	today: typeof homeDay,
 	cover?: { stepId?: string },
 ) {
-	return sql<Step>`
-		-- One pass over step history; the protected view cannot use the record index per step.
-		with step_history as materialized (
-			select id, record ->> 'id' as step_id, action, changed_by_user_id, old_value, new_value
-			from change where table_name = 'next_step' and record - 'id' = '{}'
-		)
+	return sql`
 		select s.id, s.what, s.item_title, s.source_ref, s.status, s.deal_id, s.party_id, s.property_id,
 			${stepTargetFields(db, today)},
 			s.due_on, s.repeat_cadence, items.step_items, s.created_at, setter.name as set_by,
 			coalesce(s.done_at, s.changed_at) as activity_at, s.done_at as completed_at,
 			case when s.hold_until > ${today}
 				then s.hold_until::timestamp at time zone 'America/Chicago' end as hold_until,
-			case when m.snoozed_until > now() then m.snoozed_until end as snoozed_until,
-			m.waiting_reason,
-			coalesce(step_change.id, 0) as step_version, mark_change.id as mark_version,
+			s.snoozed_until, s.waiting_reason,
+			coalesce(step_change.id, 0)::text as step_version, mark_change.id::text as mark_version,
 			coalesce(s.status = 'done' and step_change.changed_by_user_id = s.owner_party_id
 				and step_change.old_value @> '{"resolution":null}'
 				and step_change.new_value @> '{"resolution":"done"}'
@@ -107,7 +168,7 @@ function stepRows(
 			c.summary as call_summary, case when c.id is not null then s.call_evidence_quote end as call_quote,
 			accepted.activity_id as source_id, accepted.activity_kind as source_kind,
 			accepted.evidence as source_evidence, source.happened_at as source_at
-		from next_step s
+		from visible_steps s
 		join next_partner.next_step_items items on items.id = s.id
 		left join deal d on d.id = s.deal_id
 		left join party p on p.id = s.party_id
@@ -123,32 +184,13 @@ function stepRows(
 			where action = 'insert' order by step_id, id
 		) origin on origin.step_id = s.id::text
 		left join party setter on setter.id = origin.changed_by_user_id
-		left join home_mark m on m.user_id = ${userId}::uuid
-			and ${cover === undefined}
-			and m.item_id = s.id
-			and m.item_kind = case when s.call_activity_id is null then 'next_step' else 'call_follow_up' end
 		left join (
 			select distinct on (step_id) step_id, id, changed_by_user_id, old_value, new_value
 			from step_history order by step_id, id desc
 		) step_change on step_change.step_id = s.id::text
-		left join lateral (
-			select max(id) as id
-			from change where table_name = 'home_mark'
-				and record = jsonb_build_object('user_id', s.owner_party_id, 'item_id', s.id,
-					'item_kind', case when s.call_activity_id is null then 'next_step' else 'call_follow_up' end)
-		) mark_change on ${cover === undefined}
-		where s.owner_party_id = ${userId}::uuid
-			${cover ? sql`and ${ordinarySharedStep}` : sql``}
-			${cover?.stepId ? sql`and s.id = ${cover.stepId}` : sql``}
-			and m.disposition is distinct from 'dropped'
-			and (s.status = 'open' ${
-				dashboard
-					? sql``
-					: sql`or
-				(s.status = 'done' and s.done_at >= now() - interval '7 days')`
-			})
-		order by (s.status = 'done'), activity_at desc, s.id
-		${dashboard ? sql`` : sql`limit ${LIMIT + 1}`}
+		left join mark_history mark_change on ${cover === undefined}
+			and mark_change.record = jsonb_build_object('user_id', s.owner_party_id, 'item_id', s.id,
+				'item_kind', case when s.call_activity_id is null then 'next_step' else 'call_follow_up' end)
 	`;
 }
 
@@ -386,40 +428,58 @@ const homeViews: Partial<Record<string, { view: HomeView; verb: Verb }>> = {
 
 const group = <Card>(items: Card[]) => ({ count: items.length, items });
 
-function coveredPartner(db: Transaction<DB>, actorId: string) {
-	return db
-		.selectFrom("app_user as u")
-		.innerJoin("party as p", "p.id", "u.id")
-		.select(["u.id as user_id", "p.name"])
-		.where("u.is_account_partner", "=", true)
-		.where("u.id", "!=", actorId)
-		.where((eb) =>
-			eb.exists(
-				eb
-					.selectFrom("app_user")
-					.select("id")
-					.where("id", "=", actorId)
-					.where("is_account_partner", "=", true),
-			),
-		)
-		.executeTakeFirst();
-}
-
-async function readCoveredCards(
+async function readCoveredBundle(
 	db: Transaction<DB>,
-	ownerId: string,
+	actorId: string,
 	now: string,
 	cover: { stepId?: string },
 ) {
 	const day = homeDayAt(sql`${now}::timestamptz`);
-	const today = await readHomeDay(db, day);
-	const { rows } = await stepRows(db, ownerId, true, day, cover).execute(db);
-	const steps = rows.filter((step) => homeStepEligible(step, today));
+	const {
+		rows: [bundle],
+	} = await sql<{
+		cover: { user_id: string; name: string } | null;
+		today: string;
+		steps: Step[];
+	}>`
+		with target as materialized (
+			select u.id as user_id, p.name
+			from app_user u
+			join party p on p.id = u.id
+			where u.is_account_partner = true
+				and u.id <> ${actorId}::uuid
+				and exists (
+					select from app_user actor
+					where actor.id = ${actorId}::uuid and actor.is_account_partner = true
+				)
+			limit 1
+		),
+		visible_steps as materialized (
+			select s.*, null::timestamptz as snoozed_until, null::text as waiting_reason
+			from target t
+			join next_step s on s.owner_party_id = t.user_id
+			where ${ordinarySharedStep}
+				${cover.stepId ? sql`and s.id = ${cover.stepId}` : sql``}
+				and s.status = 'open'
+		),
+		${stepHistoryCtes(cover)}
+		select
+			(select to_jsonb(target) from target) as cover,
+			${day}::text as today,
+			coalesce((
+				select jsonb_agg(to_jsonb(step) order by (step.status = 'done'), step.activity_at desc, step.id)
+				from (${stepSelect(db, day, cover)}) step
+			), '[]'::jsonb) as steps
+	`.execute(db);
+	if (!bundle?.cover) return null;
+	const steps = bundle.steps.filter((step) =>
+		homeStepEligible(step, bundle.today),
+	);
 	const names = await readOldRecordNames(
 		db,
 		steps.map(({ what }) => what),
 	);
-	return groupCopies(steps, () => false).map((copies) => {
+	const cards = groupCopies(steps, () => false).map((copies) => {
 		const [step] = copies;
 		return dashboardCard(
 			{
@@ -427,19 +487,20 @@ async function readCoveredCards(
 				primary_action: "Take this",
 				late_target: ["deal", "vendor"].includes(homeStepTarget(step)),
 			},
-			today,
+			bundle.today,
 		);
 	});
+	return { cover: bundle.cover, cards };
 }
 
-async function readCoveredHome(
+export async function readCoveredHome(
 	db: Transaction<DB>,
 	actorId: string,
 	now: string,
 ) {
-	const cover = await coveredPartner(db, actorId);
-	if (!cover) return new Refusal(404, "not_found");
-	const cards = await readCoveredCards(db, cover.user_id, now, {});
+	const covered = await readCoveredBundle(db, actorId, now, {});
+	if (!covered) return new Refusal(404, "not_found");
+	const { cover, cards } = covered;
 	return {
 		ok: true,
 		schema_version: "home-inbox.v6",
@@ -458,6 +519,7 @@ async function readHomeMailCards(
 	limit: number | null,
 	dashboard: boolean,
 	link?: HomeReviewLink,
+	preloadedDeliveries?: ReadonlyMap<string, DraftDelivery>,
 ) {
 	const cards = await readHomeReviewCards(db, userId, limit, dashboard, link);
 	const draftIds = cards.flatMap((card) => {
@@ -465,35 +527,39 @@ async function readHomeMailCards(
 		return card.fallback_reply_draft ? [card.fallback_reply_draft.id] : [];
 	});
 	if (!draftIds.length) return cards;
-	const deliveries = await db
-		.selectFrom("reply_draft as r")
-		.leftJoin("reply_draft_release as release", (join) =>
-			join
-				.onRef("release.draft_id", "=", "r.id")
-				.onRef("release.approved_revision", "=", "r.revision"),
-		)
-		.select([
-			"r.id",
-			"r.email_activity_id as source_activity_id",
-			"release.confirmed_at",
-			"release.review_required_at",
-			sql<boolean>`coalesce(release.ready_at = release.scheduled_for, false)`.as(
-				"schedule_waiting",
-			),
-			sql<
-				string | null
-			>`case when release.dispatched_at is null and release.review_required_at is null
-				and release.outcome = 'pending' then release.scheduled_for end`.as(
-				"scheduled_for",
-			),
-			draftSendOutcome.as("send_outcome"),
-		])
-		.where("r.owner_user_id", "=", userId)
-		.where("r.id", "in", draftIds)
-		.execute();
-	const byDraft = new Map(
-		deliveries.map((delivery) => [delivery.id, delivery]),
-	);
+	const missingIds = preloadedDeliveries
+		? draftIds.filter((id) => !preloadedDeliveries.has(id))
+		: draftIds;
+	const deliveries = missingIds.length
+		? await db
+				.selectFrom("reply_draft as r")
+				.leftJoin("reply_draft_release as release", (join) =>
+					join
+						.onRef("release.draft_id", "=", "r.id")
+						.onRef("release.approved_revision", "=", "r.revision"),
+				)
+				.select([
+					"r.id",
+					"r.email_activity_id as source_activity_id",
+					"release.confirmed_at",
+					"release.review_required_at",
+					sql<boolean>`coalesce(release.ready_at = release.scheduled_for, false)`.as(
+						"schedule_waiting",
+					),
+					sql<
+						string | null
+					>`case when release.dispatched_at is null and release.review_required_at is null
+						and release.outcome = 'pending' then release.scheduled_for end`.as(
+						"scheduled_for",
+					),
+					draftSendOutcome.as("send_outcome"),
+				])
+				.where("r.owner_user_id", "=", userId)
+				.where("r.id", "in", missingIds)
+				.execute()
+		: [];
+	const byDraft = new Map<string, DraftDelivery>(preloadedDeliveries);
+	for (const delivery of deliveries) byDraft.set(delivery.id, delivery);
 	return cards.flatMap<
 		(typeof cards)[number] & {
 			send_outcome?: SendOutcome;
@@ -588,7 +654,7 @@ async function readHomeMailCards(
 	});
 }
 
-async function readHomeInbox(
+export async function readHomeInbox(
 	db: Transaction<DB>,
 	userId: string,
 	view: HomeView,
@@ -596,16 +662,102 @@ async function readHomeInbox(
 ) {
 	const dashboard = view !== "list";
 	const day = homeDayAt(sql`${now}::timestamptz`);
-	const today = await readHomeDay(db, day);
-	const { rows } = await stepRows(db, userId, dashboard, day).execute(db);
+	const {
+		rows: [bundle],
+	} = await sql<{
+		today: string;
+		steps: Step[];
+		completion_reviews: CompletionReview[];
+		draft_deliveries: DraftDelivery[];
+	}>`
+		with visible_steps as materialized (
+			select s.*,
+				case when m.snoozed_until > now() then m.snoozed_until end as snoozed_until,
+				m.waiting_reason
+			from next_step s
+			left join home_mark m on m.user_id = ${userId}::uuid
+				and m.item_id = s.id
+				and m.item_kind = case when s.call_activity_id is null then 'next_step' else 'call_follow_up' end
+			where s.owner_party_id = ${userId}::uuid
+				and m.disposition is distinct from 'dropped'
+				and (s.status = 'open' ${
+					dashboard
+						? sql``
+						: sql`or
+					(s.status = 'done' and s.done_at >= now() - interval '7 days')`
+				})
+			order by (s.status = 'done'), coalesce(s.done_at, s.changed_at) desc, s.id
+			${dashboard ? sql`` : sql`limit ${LIMIT + 1}`}
+		),
+		${stepHistoryCtes(undefined)},
+		latest_completion_review as (
+			select distinct on (p.next_step_id) p.*
+			from proposal p
+			where p.kind = 'next_step_done'
+				and p.next_step_id in (select id from visible_steps where status = 'open')
+			order by p.next_step_id, p.created_at desc, p.id desc
+		)
+		select
+			${day}::text as today,
+			coalesce((
+				select jsonb_agg(to_jsonb(step) order by (step.status = 'done'), step.activity_at desc, step.id)
+				from (${stepSelect(db, day)}) step
+			), '[]'::jsonb) as steps,
+			coalesce((
+				select jsonb_agg(to_jsonb(review))
+				from (
+					select p.id, p.next_step_id, p.deal_id, d.name as deal_name,
+						s.what, s.due_on, p.created_at as activity_at,
+						s.changed_at = p.step_seen_at as can_resolve,
+						a.id as activity_id, a.kind as activity_kind, a.happened_at, a.summary,
+						case when a.id is not null then p.evidence end as evidence
+					from latest_completion_review p
+					join visible_steps s on s.id = p.next_step_id
+					join deal d on d.id = p.deal_id
+					left join activity a on a.id = p.activity_id
+					where p.status = 'pending'
+				) review
+			), '[]'::jsonb) as completion_reviews,
+			coalesce((
+				select jsonb_agg(to_jsonb(delivery))
+				from (
+					select r.id, r.email_activity_id as source_activity_id,
+						release.confirmed_at, release.review_required_at,
+						coalesce(release.ready_at = release.scheduled_for, false) as schedule_waiting,
+						case when release.dispatched_at is null and release.review_required_at is null
+							and release.outcome = 'pending' then release.scheduled_for end as scheduled_for,
+						${draftSendOutcome} as send_outcome
+					from reply_draft r
+					left join reply_draft_release release on release.draft_id = r.id
+						and release.approved_revision = r.revision
+					where r.owner_user_id = ${userId}::uuid
+						and (
+							r.status in ('pending', 'approved', 'failed')
+							or (r.status = 'sent' and (release.outcome is distinct from 'confirmed_sent' or r.sent_at >= now() - interval '7 days'))
+						)
+				) delivery
+			), '[]'::jsonb) as draft_deliveries
+	`.execute(db);
+	const today = bundle?.today ?? "";
+	const rows = bundle?.steps ?? [];
 	const eligibleSteps = dashboard
 		? rows.filter((step) => homeStepEligible(step, today))
 		: rows;
-	const reviews = await readCompletionReviews(
-		db,
+	const openStepIds = new Set(
 		eligibleSteps
 			.filter((step) => step.status === "open")
 			.map((step) => step.id),
+	);
+	const reviews = new Map(
+		(bundle?.completion_reviews ?? [])
+			.filter((review) => openStepIds.has(review.next_step_id))
+			.map((review) => [
+				review.next_step_id,
+				{ ...review, ...completionReviewText(review) },
+			]),
+	);
+	const preloadedDeliveries = new Map(
+		(bundle?.draft_deliveries ?? []).map((delivery) => [delivery.id, delivery]),
 	);
 	const names = await readOldRecordNames(
 		db,
@@ -641,7 +793,14 @@ async function readHomeInbox(
 		...steps,
 		...updates,
 		...(await readPartnerAsks(db, userId, { home: true, limit })),
-		...(await readHomeMailCards(db, userId, limit, dashboard)),
+		...(await readHomeMailCards(
+			db,
+			userId,
+			limit,
+			dashboard,
+			undefined,
+			preloadedDeliveries,
+		)),
 		...(view === "home-inbox.v6" ? await readHomeKnowledge(db, userId) : []),
 	].sort(
 		(a, b) =>
@@ -737,12 +896,8 @@ homeInbox.get("/home/cards/:item_id", (c) => {
 			return refuse(c, new Refusal(404, "not_found"));
 		const now = new Date().toISOString();
 		return answerNextRead(c, "read-home-card", async (db, userId) => {
-			const cover = await coveredPartner(db, userId);
-			if (!cover) return new Refusal(404, "not_found");
-			const [card] = await readCoveredCards(db, cover.user_id, now, {
-				stepId: id,
-			});
-			return card ?? new Refusal(404, "not_found");
+			const covered = await readCoveredBundle(db, userId, now, { stepId: id });
+			return covered?.cards[0] ?? new Refusal(404, "not_found");
 		});
 	}
 	if (

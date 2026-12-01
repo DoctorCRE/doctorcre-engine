@@ -1,9 +1,9 @@
+import { createHash } from "node:crypto";
 import { sql, type Transaction } from "kysely";
 import { z } from "zod";
 import { isoMillis } from "../answer.ts";
 import {
 	displayedEarlierEmailText,
-	readHomeEmailThread,
 	sourceInMailbox,
 } from "../home-email-thread.ts";
 import type { DB } from "../next-database.d.ts";
@@ -49,41 +49,158 @@ type ActivityField = {
 	revision: string;
 };
 
+type ThreadCopyRow = {
+	conversation_id: string;
+	filed_ids: string[];
+	activity_id: string;
+	sender: string;
+	exact_happened_at: string;
+	message_id: string | null;
+	subject: string;
+	body: string;
+	authored: string | null;
+	has_send_outcome: boolean;
+};
+
+// Matches groupThreadRows in home-email-thread.ts so Activity Find searches only the displayed copy.
+function messageMatchKey(row: ThreadCopyRow) {
+	const normalized = row.body
+		.replace(/\p{White_Space}+/gu, " ")
+		.replace(/^ | $/g, "");
+	if (!normalized) return null;
+	return JSON.stringify([
+		row.sender.toLowerCase(),
+		row.exact_happened_at,
+		row.subject,
+		createHash("sha256").update(normalized).digest("hex"),
+	]);
+}
+
+function suppressedDuplicateIds(rows: ThreadCopyRow[]) {
+	const byConversation = Map.groupBy(
+		rows,
+		({ conversation_id }) => conversation_id,
+	);
+	const suppressed: string[] = [];
+	for (const groupRows of byConversation.values()) {
+		const uniqueIdsByMatch = new Map<string, string | null>();
+		const matchedRows = groupRows.map((row) => {
+			const match = messageMatchKey(row);
+			const { message_id: id } = row;
+			if (match !== null && id !== null) {
+				const known = uniqueIdsByMatch.get(match);
+				uniqueIdsByMatch.set(
+					match,
+					known === undefined || known === id ? id : null,
+				);
+			}
+			return { row, match };
+		});
+		const winners = new Map<string, ThreadCopyRow>();
+		for (const { row, match } of matchedRows) {
+			const id = row.message_id ?? (match ? uniqueIdsByMatch.get(match) : null);
+			const key = id
+				? `id:${id}`
+				: match
+					? `match:${match}`
+					: `activity:${row.activity_id}`;
+			const display = winners.get(key);
+			if (!display) {
+				winners.set(key, row);
+				continue;
+			}
+			const hasSplit = row.authored !== null;
+			const displayHasSplit = display.authored !== null;
+			if (
+				row.has_send_outcome !== display.has_send_outcome
+					? row.has_send_outcome
+					: (hasSplit && !displayHasSplit) ||
+						(hasSplit === displayHasSplit &&
+							row.activity_id < display.activity_id)
+			) {
+				winners.set(key, row);
+			}
+		}
+		const displayed = new Set(
+			[...winners.values()].map(({ activity_id }) => activity_id),
+		);
+		for (const id of groupRows[0]?.filed_ids ?? []) {
+			if (!displayed.has(id)) suppressed.push(id);
+		}
+	}
+	return suppressed;
+}
+
 async function activityFields(
 	db: Transaction<DB>,
 	userId: string,
 	deal: string,
-	activity?: string,
+	options: { activity?: string; checkDeal?: boolean } = {},
 ) {
+	const { activity, checkDeal = false } = options;
 	const byId = activity ? sql`and a.id = ${activity}` : sql``;
-	// Only open conversations with a possible duplicate. The thread reader chooses the display copy.
-	const { rows: conversations } = await sql<{
-		source_id: string;
-		filed_ids: string[];
+	// Batch all conversations with possible duplicates and their confirmed-sent outcomes in one query.
+	const {
+		rows: [context],
+	} = await sql<{
+		deal_exists: boolean;
+		thread_rows: ThreadCopyRow[];
 	}>`
-		select min(e.activity_id::text) as source_id, array_agg(e.activity_id) as filed_ids
-		from activity_about ab
-		join activity a on a.id = ab.activity_id
-		join email e on e.activity_id = a.id
-		join email_mailbox m on m.activity_id = e.activity_id and m.user_id = ${userId}
-		where ab.deal_id = ${deal} ${byId}
-			and exists (
-				select from email other
-				join activity sent on sent.id = other.activity_id
-				join email_mailbox mailbox on mailbox.activity_id = other.activity_id and mailbox.user_id = m.user_id
-				where other.conversation_id = e.conversation_id and other.activity_id <> e.activity_id
-					and other.sender = e.sender and other.subject = e.subject and sent.happened_at = a.happened_at
-			)
-		group by e.conversation_id
+		with duplicate_conversations as (
+			select e.conversation_id, array_agg(distinct e.activity_id) as filed_ids
+			from activity_about ab
+			join activity a on a.id = ab.activity_id
+			join email e on e.activity_id = a.id
+			join email_mailbox m on m.activity_id = e.activity_id and m.user_id = ${userId}::uuid
+			where ab.deal_id = ${deal} ${byId}
+				and exists (
+					select from email other
+					join activity sent on sent.id = other.activity_id
+					join email_mailbox mailbox on mailbox.activity_id = other.activity_id and mailbox.user_id = m.user_id
+					where other.conversation_id = e.conversation_id and other.activity_id <> e.activity_id
+						and other.sender = e.sender and other.subject = e.subject and sent.happened_at = a.happened_at
+				)
+			group by e.conversation_id
+		),
+		thread_emails as (
+			select dc.conversation_id, dc.filed_ids, e.activity_id, e.sender,
+				a.happened_at::text as exact_happened_at, e.message_id, e.subject, e.body, e.authored,
+				a.happened_at
+			from duplicate_conversations dc
+			join email e on e.conversation_id = dc.conversation_id
+			join email_mailbox m on m.activity_id = e.activity_id and m.user_id = ${userId}::uuid
+			join activity a on a.id = e.activity_id
+		),
+		filed_outcomes as (
+			select release.email_activity_id as activity_id
+			from reply_draft_release release
+			where release.mailbox_user_id = nullif(current_setting('engine.user_id', true), '')::uuid
+				and release.outcome = 'confirmed_sent'
+				and release.email_activity_id in (select activity_id from thread_emails)
+			group by release.email_activity_id
+			having count(*) = 1
+		)
+		select
+			${checkDeal ? sql`exists (select from deal where id = ${deal})` : sql`true`} as deal_exists,
+			coalesce((
+				select jsonb_agg(jsonb_build_object(
+					'conversation_id', te.conversation_id,
+					'filed_ids', te.filed_ids,
+					'activity_id', te.activity_id,
+					'sender', te.sender,
+					'exact_happened_at', te.exact_happened_at,
+					'message_id', te.message_id,
+					'subject', te.subject,
+					'body', te.body,
+					'authored', te.authored,
+					'has_send_outcome', (fo.activity_id is not null)
+				) order by te.conversation_id, te.happened_at, te.activity_id)
+				from thread_emails te
+				left join filed_outcomes fo on fo.activity_id = te.activity_id
+			), '[]'::jsonb) as thread_rows
 	`.execute(db);
-	const suppressed: string[] = [];
-	for (const { source_id, filed_ids } of conversations) {
-		const { thread } = await readHomeEmailThread(db, userId, source_id);
-		const displayed = new Set(thread.map(({ activity_id }) => activity_id));
-		for (const id of filed_ids) {
-			if (!displayed.has(id)) suppressed.push(id);
-		}
-	}
+	if (checkDeal && !context?.deal_exists) return null;
+	const suppressed = suppressedDuplicateIds(context?.thread_rows ?? []);
 
 	return sql`
 		select a.id as activity_id, a.kind, a.happened_at, source.field, source.text
@@ -116,14 +233,8 @@ export async function readDealActivityMatches(
 		cursor,
 	}: { deal: string; query: string; cursor: FindCursor | null },
 ) {
-	if (
-		!(await db
-			.selectFrom("deal")
-			.select("id")
-			.where("id", "=", deal)
-			.executeTakeFirst())
-	)
-		return null;
+	const fieldsSql = await activityFields(db, userId, deal, { checkDeal: true });
+	if (!fieldsSql) return null;
 	const firstOccurrence = cursor
 		? sql`case when (source.happened_at, source.activity_id, source.field) =
 			(${cursor.at}::timestamptz, ${cursor.activity_id}::uuid, ${cursor.field})
@@ -140,7 +251,7 @@ export async function readDealActivityMatches(
 	>`
 		with candidates as materialized (
 			select source.*, ${firstOccurrence} as first_occurrence
-			from (${await activityFields(db, userId, deal)}) source
+			from (${fieldsSql}) source
 			where regexp_instr(source.text, ${query}, 1, ${firstOccurrence}, 0, 'iq') > 0
 				${
 					cursor
@@ -201,10 +312,12 @@ export async function readDealActivityMatchSource(
 	userId: string,
 	{ deal, activity }: { deal: string; activity: string },
 ) {
+	const fieldsSql = await activityFields(db, userId, deal, { activity });
+	if (!fieldsSql) return null;
 	const { rows } = await sql<ActivityField>`
 		select source.activity_id, source.kind, ${happenedAt} as happened_at,
 			source.field, source.text, ${revision} as revision
-		from (${await activityFields(db, userId, deal, activity)}) source
+		from (${fieldsSql}) source
 		order by source.field desc
 	`.execute(db);
 	const first = rows[0];

@@ -8,9 +8,10 @@ import { filingReviewNeeded } from "../activity/filing-evidence.ts";
 import {
 	decisionPosition,
 	mailGroup,
-	readFiledSendOutcomes,
 	readHomeEmailThread,
+	type SendOutcome,
 	senderLabel,
+	sendOutcome,
 } from "../home-email-thread.ts";
 import {
 	currentEmailSummary,
@@ -31,6 +32,7 @@ import { invoiceOf } from "./invoice.ts";
 import {
 	checkInNextStep,
 	clientWebsiteOf,
+	isOpenBoardDeal,
 	parkingNoteForDisplay,
 	selectNextDealsWithFacts,
 } from "./next-board.ts";
@@ -42,15 +44,15 @@ import {
 	phaseSpansOf,
 	planForRead,
 	planVersionOf,
-	readWorkflowGuidance,
 	seededWithoutMove,
 	stepsOf,
 	typicalLengthsOf,
+	workflowGuidanceOf,
 	workflowPlanOf,
 } from "./plan-read.ts";
 import { ENDED_PHASES } from "./shared.ts";
 import { dealEmailSummary } from "./side-panel-comm.ts";
-import { readWorkflowSuggestionStep } from "./workflow-suggestion-read.ts";
+import { workflowSuggestionStep } from "./workflow-suggestion-read.ts";
 
 const HISTORY_CAP = 500;
 
@@ -93,6 +95,7 @@ type Correspondence = {
 			sender_name: string | null;
 			subject: string;
 			summary: string | null;
+			send_outcome?: SendOutcome;
 	  }
 	| {
 			kind: "meeting";
@@ -249,10 +252,15 @@ export function nextDealDetailQuery(
 				union all
 				select c.id::text, c.changed_at, coalesce(u.slug, c.changed_by_job), 'cancel-tour',
 					'cancelled_at', c.old_value -> 'cancelled_at', c.new_value -> 'cancelled_at', null::text
-				from change created join change c on c.table_name = 'tour_plan' and c.record = created.record
+				from change c
 				left join app_user u on u.id = c.changed_by_user_id
-				where created.table_name = 'tour_plan' and created.action = 'insert'
-					and created.new_value ->> 'deal_id' = d.id::text
+				where c.table_name = 'tour_plan'
+					and exists (select from tour_plan tp where tp.deal_id = d.id and tp.cancelled_at is not null)
+					and c.record = any(array(
+						select jsonb_build_object('id', tp.id)
+						from tour_plan tp
+						where tp.deal_id = d.id and tp.cancelled_at is not null
+					))
 					and c.action = 'update' and c.new_value ->> 'cancelled_at' is not null
 				order by recorded_at desc, id desc limit ${HISTORY_CAP}
 			) e)`.as("events"),
@@ -322,39 +330,80 @@ export async function readNextDealEmailThread(
 	return { thread };
 }
 
+type WorkflowSuggestionContext = {
+	eligible: boolean;
+	today: string;
+	proposals: Parameters<typeof workflowSuggestionStep>[0]["proposals"];
+};
+
 export async function readNextDealDetail(
 	db: Transaction<DB>,
 	deal: string,
 	userId?: string,
 ) {
-	const record = await nextDealDetailQuery(db, deal, userId)
-		.select((eb) => [
+	const record = await db
+		.with("detail", () =>
+			nextDealDetailQuery(db, deal, userId).select((eb) => [
+				sql<
+					string | null
+				>`(select closing.market_id from knowledge_deal_closings(d.id) closing
+					order by closing.closed_on desc, closing.close_phase_at desc nulls last,
+						closing.confirmed_at desc, closing.id desc limit 1)`.as(
+					"closing_market_id",
+				),
+				jsonObjectFrom(
+					eb
+						.selectFrom("playbook_snapshot as snapshot")
+						.innerJoin(
+							"app_user as releaser",
+							"releaser.id",
+							"snapshot.released_by_user_id",
+						)
+						.select((eb) => [
+							"snapshot.id as snapshot_id",
+							eb.ref("snapshot.released_at").$notNull().as("released_at"),
+							"releaser.slug as released_by",
+						])
+						.whereRef("snapshot.deal_id", "=", "d.id")
+						.where("snapshot.released_at", "is not", null)
+						.orderBy("snapshot.released_at", "desc")
+						.orderBy("snapshot.id", "desc")
+						.limit(1),
+				).as("latest_released"),
+			]),
+		)
+		.selectFrom("detail")
+		.selectAll("detail")
+		.select([
 			sql<
-				string | null
-			>`(select closing.market_id from knowledge_deal_closings(d.id) closing
-				order by closing.closed_on desc, closing.close_phase_at desc nulls last,
-					closing.confirmed_at desc, closing.id desc limit 1)`.as(
-				"closing_market_id",
-			),
-			jsonObjectFrom(
-				eb
-					.selectFrom("playbook_snapshot as snapshot")
-					.innerJoin(
-						"app_user as releaser",
-						"releaser.id",
-						"snapshot.released_by_user_id",
-					)
-					.select((eb) => [
-						"snapshot.id as snapshot_id",
-						eb.ref("snapshot.released_at").$notNull().as("released_at"),
-						"releaser.slug as released_by",
-					])
-					.whereRef("snapshot.deal_id", "=", "d.id")
-					.where("snapshot.released_at", "is not", null)
-					.orderBy("snapshot.released_at", "desc")
-					.orderBy("snapshot.id", "desc")
-					.limit(1),
-			).as("latest_released"),
+				ReturnType<typeof workflowGuidanceOf> extends Expression<infer T>
+					? T
+					: never
+			>`case when detail.workflow ->> 'state' = 'current' then ${workflowGuidanceOf(
+				sql.ref("detail.id"),
+				sql<string>`detail.workflow ->> 'id'`,
+				sql<
+					string[]
+				>`array(select step ->> 'todo_key' from jsonb_array_elements(detail.workflow -> 'steps') step)`,
+			)} else '[]'::jsonb end`.as("workflow_guidance"),
+			sql<WorkflowSuggestionContext | null>`case when exists (
+				select from json_array_elements(detail.workflow_suggestions) ws
+				where ws ->> 'todo_key' is not null
+			) then jsonb_build_object(
+				'eligible', (${isOpenBoardDeal}) and detail.operating_state = 'active'
+					and not exists (select from next_step s
+						where s.deal_id = detail.id and s.status = 'open' and s.item_title is null)
+					and not exists (select from proposal p
+						where p.deal_id = detail.id and p.status = 'pending' and p.kind = 'next_step'),
+				'today', knowledge_business_day()::text,
+				'proposals', coalesce((
+					select jsonb_agg(jsonb_build_object(
+						'id', ws.id, 'todo_key', ws.todo_key, 'what', ws.what, 'status', ws.status
+					))
+					from workflow_suggestion ws
+					where ws.deal_id = detail.id
+				), '[]'::jsonb)
+			) end`.as("workflow_suggestion_context"),
 		])
 		.executeTakeFirst();
 	if (!record) return { error: "not_found" as const };
@@ -368,6 +417,8 @@ export async function readNextDealDetail(
 		plan_version,
 		todo_history,
 		workflow,
+		workflow_guidance,
+		workflow_suggestion_context,
 		workflow_suggestions,
 		latest_released,
 		...detail
@@ -394,16 +445,19 @@ export async function readNextDealDetail(
 			!detail.outcome &&
 			!ENDED_PHASES.includes(detail.phase ?? ""),
 	);
-	const suggested = workflow_suggestions.some(
-		({ todo_key }) => todo_key !== null,
-	)
-		? await readWorkflowSuggestionStep(db, deal)
+	const suggested = workflow_suggestion_context
+		? workflowSuggestionStep({
+				...detail,
+				workflow,
+				commissions,
+				lease: detail.lease,
+				...workflow_suggestion_context,
+			})
 		: null;
-	const guidance =
-		workflow?.state === "current"
-			? await readWorkflowGuidance(db, deal, workflow)
-			: [];
-	const guidanceByTodo = Map.groupBy(guidance, ({ todo_key }) => todo_key);
+	const guidanceByTodo = Map.groupBy(
+		workflow_guidance,
+		({ todo_key }) => todo_key,
+	);
 	const references = guidanceByTodo.get(null) ?? [];
 	const workflowRevision = references.find(({ kind }) => kind === "workflow");
 	const workflowChecklist =
@@ -454,20 +508,8 @@ export async function readNextDealDetail(
 		]),
 	]);
 	const named = (text: string | null) => text && nameOldRecords(text, names);
-	const sendOutcomes = userId
-		? await readFiledSendOutcomes(
-				db,
-				detail.correspondence
-					.filter(({ kind }) => kind === "email")
-					.map(({ activity_id }) => activity_id),
-			)
-		: undefined;
 	return {
 		...checkInNextStep(names)(detail),
-		correspondence: detail.correspondence.map((entry) => {
-			const send_outcome = sendOutcomes?.get(entry.activity_id);
-			return send_outcome ? { ...entry, send_outcome } : entry;
-		}),
 		attention,
 		client_copy: {
 			latest_released: latest_released && {
@@ -545,26 +587,51 @@ const correspondenceOf = (
 	deal: Expression<string>,
 	userId: string | undefined,
 ) => sql<Correspondence[]>`(
+	with entries as materialized (
+		select a.id, a.kind, a.happened_at, a.summary,
+			e.activity_id, e.sender, e.sender_name, e.subject
+		from activity_about ab
+		join activity a on a.id = ab.activity_id
+		left join email e on e.activity_id = a.id
+		where ab.deal_id = ${deal} and (a.kind = 'meeting' or e.activity_id is not null)
+		order by a.happened_at desc, a.id desc
+		limit ${HISTORY_CAP}
+	)
 	select coalesce(jsonb_agg(
-		jsonb_build_object('activity_id', a.id, 'kind', a.kind, 'happened_at', a.happened_at)
-		|| case when a.kind = 'meeting' then jsonb_build_object('title',
-			nullif(btrim(split_part(replace(a.summary, chr(13), ''), E'\\n\\n', 1), E' \\t\\n'), ''))
+		jsonb_build_object('activity_id', e.id, 'kind', e.kind, 'happened_at', e.happened_at)
+		|| case when e.kind = 'meeting' then jsonb_build_object('title',
+			nullif(btrim(split_part(replace(e.summary, chr(13), ''), E'\\n\\n', 1), E' \\t\\n'), ''))
 			|| coalesce((
 				select jsonb_build_object('properties', jsonb_agg(
 					jsonb_build_object('id', p.id, 'name', p.name, 'address', p.address)
 					order by p.address, p.id))
 				from activity_about visited join property p on p.id = visited.property_id
-				where visited.activity_id = a.id having count(*) > 0
+				where visited.activity_id = e.id having count(*) > 0
 			), '{}')
 		else jsonb_build_object('sender', e.sender, 'sender_name', ${senderLabel("e", false)}, 'subject', e.subject,
 			'summary', ${dealEmailSummary(sql.ref("e.activity_id"), userId)})
+			|| ${
+				userId !== undefined
+					? sql`case when sent.send_outcome is not null then jsonb_build_object('send_outcome', sent.send_outcome) else '{}'::jsonb end`
+					: sql`'{}'::jsonb`
+			}
 		end
-		order by a.happened_at desc, a.id desc
+		order by e.happened_at desc, e.id desc
 	), '[]')
-	from activity_about ab
-	join activity a on a.id = ab.activity_id
-	left join email e on e.activity_id = a.id
-	where ab.deal_id = ${deal} and (a.kind = 'meeting' or e.activity_id is not null)
+	from entries e
+	${
+		userId !== undefined
+			? sql`left join (
+				select release.email_activity_id, jsonb_agg(${sendOutcome()}) -> 0 as send_outcome
+				from reply_draft_release release
+				where release.mailbox_user_id = nullif(current_setting('engine.user_id', true), '')::uuid
+					and release.outcome = 'confirmed_sent'
+					and release.email_activity_id in (select activity_id from entries where activity_id is not null)
+				group by release.email_activity_id
+				having count(*) = 1
+			) sent on sent.email_activity_id = e.activity_id`
+			: sql``
+	}
 )`;
 
 function copiedDealEditValue(side: "old_value" | "new_value") {

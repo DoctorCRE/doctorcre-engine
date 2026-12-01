@@ -3,6 +3,7 @@ import { createHash } from "node:crypto";
 import { after, before, test } from "node:test";
 import { nextPartnerRead } from "../next-connection.ts";
 import { doorTest } from "../test-door.ts";
+import { readWithPlans } from "../test-read-plan.ts";
 import worker from "../worker.ts";
 import {
 	activityFindQuery,
@@ -427,4 +428,101 @@ test("an unavailable search answers with a refusal rather than empty matches", a
 	assert.partialDeepStrictEqual(await response.json(), {
 		error: "unhandled_verb_failure",
 	});
+});
+
+test("Activity Find batches duplicate conversation lookups in constant queries regardless of conversation count", async () => {
+	const batchDeal = id(80);
+	await db.query(`begin;
+		set local engine.job = 'old_system';
+		insert into deal (id, name, owner_user_id) values ('${batchDeal}', 'Example Batch Find Deal', '${id(1)}');
+		commit;`);
+	const keptIds: string[] = [];
+	const droppedIds: string[] = [];
+	for (let n = 1; n <= 5; n++) {
+		const importedCopy = id(800 + n * 2);
+		const splitCopyId = id(800 + n * 2 + 1);
+		keptIds.push(splitCopyId);
+		droppedIds.push(importedCopy);
+		await db.query(`begin;
+			set local engine.job = 'old_system';
+			insert into activity (id, kind, happened_at) values
+				('${importedCopy}', 'email', '2026-11-${String(10 + n).padStart(2, "0")}T12:00:00Z'),
+				('${splitCopyId}', 'email', '2026-11-${String(10 + n).padStart(2, "0")}T12:00:00Z');
+			insert into email (activity_id, message_id, conversation_id, sender, subject, body, authored, history, imported) values
+				('${importedCopy}', null, 'batch-conv-${n}', 'sender@example.test', 'Batch subject ${n}',
+				 'Batch current ${n}\n\nBatchmarker ${n}', null, null, true),
+				('${splitCopyId}', '<batch-${n}@example.test>', 'batch-conv-${n}', 'sender@example.test', 'Batch subject ${n}',
+				 'Batch current ${n} Batchmarker ${n}', 'Batch current ${n}', 'Batchmarker ${n}', false);
+			insert into email_mailbox (activity_id, user_id) values
+				('${importedCopy}', '${id(1)}'), ('${splitCopyId}', '${id(1)}');
+			insert into activity_about (activity_id, deal_id) values
+				('${importedCopy}', '${batchDeal}'), ('${splitCopyId}', '${batchDeal}');
+			commit;`);
+	}
+
+	const found = await readWithPlans(
+		readerUrl,
+		id(1),
+		(tx) =>
+			readDealActivityMatches(tx, id(1), {
+				deal: batchDeal,
+				query: "batchmarker",
+				cursor: null,
+			}),
+		() => false,
+	);
+	assert.ok(
+		found.queries.length <= 2,
+		`expected <= 2 queries across 5 duplicate conversations, got ${found.queries.length}`,
+	);
+	assert.deepEqual(
+		found.result?.matches.map(({ activity_id }) => activity_id).sort(),
+		keptIds.slice().sort(),
+	);
+
+	const [firstKept] = keptIds;
+	assert.ok(firstKept);
+	const sourceRead = await readWithPlans(
+		readerUrl,
+		id(1),
+		(tx) =>
+			readDealActivityMatchSource(tx, id(1), {
+				deal: batchDeal,
+				activity: firstKept,
+			}),
+		() => false,
+	);
+	assert.ok(
+		sourceRead.queries.length <= 2,
+		`expected <= 2 queries for exact match source, got ${sourceRead.queries.length}`,
+	);
+	assert.equal(sourceRead.result?.activity_id, firstKept);
+
+	const [firstDropped] = droppedIds;
+	assert.ok(firstDropped);
+	const suppressedRead = await readWithPlans(
+		readerUrl,
+		id(1),
+		(tx) =>
+			readDealActivityMatchSource(tx, id(1), {
+				deal: batchDeal,
+				activity: firstDropped,
+			}),
+		() => false,
+	);
+	assert.equal(suppressedRead.result, null);
+
+	const missingDeal = await readWithPlans(
+		readerUrl,
+		id(1),
+		(tx) =>
+			readDealActivityMatches(tx, id(1), {
+				deal: id(999),
+				query: "batchmarker",
+				cursor: null,
+			}),
+		() => false,
+	);
+	assert.equal(missingDeal.result, null);
+	assert.equal(missingDeal.queries.length, 1);
 });
