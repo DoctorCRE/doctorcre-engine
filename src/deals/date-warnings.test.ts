@@ -1,0 +1,934 @@
+import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
+import { type TestContext, test } from "node:test";
+import { nextTransaction } from "../next-connection.ts";
+import { isArguments } from "../save-door.ts";
+import { readSchema } from "../test-copy.ts";
+import { doorTest } from "../test-door.ts";
+import { readNextCalendarDates } from "./calendar.ts";
+import {
+	type ContractDateWarningPushPayload,
+	type ContractDateWarningPushSender,
+	contractDateWarningDedupeKey,
+	dispatchContractDateWarningPushes,
+	INITIAL_WARNING_OFFSETS,
+	runContractDateWarnings,
+} from "./date-warnings.ts";
+
+const joeCaller = { user: "joe" };
+const dellCaller = { user: "dell" };
+const warningJob = { job: "contract_date_warnings" };
+
+async function warningFixture(t: TestContext) {
+	const door = doorTest();
+	await door.setup();
+	t.after(door.cleanup);
+	const joe = randomUUID();
+	const dell = randomUUID();
+	const deal = randomUUID();
+	const dealTwo = randomUUID();
+	const parkedDeal = randomUUID();
+	const closedDeal = randomUUID();
+	await door.db.query(`begin;
+		set local engine.job = 'old_system';
+		insert into phase (slug, label) values ('negotiation', 'Negotiating'), ('closed', 'Closed');
+		insert into deal_kind (slug, label) values ('lease', 'Lease');
+		insert into party (id, kind, name) values
+			('${joe}', 'person', 'Example Joe'),
+			('${dell}', 'person', 'Example Dell');
+		insert into app_user (id, slug) values
+			('${joe}', 'joe'),
+			('${dell}', 'dell');
+		insert into deal (id, name, kind, owner_user_id) values
+			('${deal}', 'Example Clinic Lease', 'lease', '${joe}'),
+			('${dealTwo}', 'Example Dental Expansion', 'lease', '${joe}'),
+			('${closedDeal}', 'Example Closed Deal', 'lease', '${joe}');
+		set local engine.user_id = '${joe}';
+		insert into deal (id, name, kind, owner_user_id, parking_reason) values
+			('${parkedDeal}', 'Example Parked Deal', 'lease', '${joe}', 'client_paused');
+		set local engine.user_id = '';
+		insert into deal_phase_change (deal_id, happened_at, phase) values
+			('${deal}', '2026-01-01T12:00:00Z', 'negotiation'),
+			('${dealTwo}', '2026-01-01T12:00:00Z', 'negotiation'),
+			('${parkedDeal}', '2026-01-01T12:00:00Z', 'negotiation'),
+			('${closedDeal}', '2026-01-01T12:00:00Z', 'negotiation'),
+			('${closedDeal}', '2026-01-02T12:00:00Z', 'closed');
+		commit;`);
+
+	const addConfirmedDate = async (
+		dealId: string,
+		kind: string,
+		dueOn: string,
+		caller = joeCaller,
+	) => {
+		const [status, body] = await door.save(
+			caller,
+			`deals/${dealId}/critical-dates`,
+			{
+				idempotency_key: randomUUID(),
+				kind,
+				due_on: dueOn,
+				source: "Example executed lease",
+			},
+		);
+		assert.equal(status, 201, JSON.stringify(body));
+		assert.equal(typeof body.critical_date_id, "string");
+		return body.critical_date_id as string;
+	};
+
+	const addProposedDate = async (
+		dealId: string,
+		kind: string,
+		dueOn: string,
+	) => {
+		const id = randomUUID();
+		await door.db.query(`begin;
+			set local engine.job = 'old_system';
+			insert into critical_date (id, deal_id, kind, due_on, source)
+			values ('${id}', '${dealId}', '${kind}', '${dueOn}', 'Example draft');
+			commit;`);
+		return id;
+	};
+
+	const runAt = (iso: string, sender?: ContractDateWarningPushSender) =>
+		runContractDateWarnings(
+			{
+				DATABASE_WRITER: { connectionString: door.writerUrl },
+				...(sender && { CONTRACT_DATE_WARNING_PUSH: sender }),
+			},
+			new Date(iso),
+		);
+
+	const setPushPreference = async (
+		userId: string,
+		{
+			pushToDevice,
+			quietFrom = null,
+			quietUntil = null,
+			timeZone = "America/Chicago",
+		}: {
+			pushToDevice: boolean;
+			quietFrom?: string | null;
+			quietUntil?: string | null;
+			timeZone?: string;
+		},
+	) => {
+		await door.db.query("begin");
+		try {
+			await door.db.query("select set_config('engine.user_id', $1, true)", [
+				userId,
+			]);
+			await door.db.query(
+				`insert into user_preference (user_id, time_zone, quiet_from, quiet_until, push_to_device)
+				values ($1, $2, $3, $4, $5)
+				on conflict (user_id) do update set
+					time_zone = excluded.time_zone,
+					quiet_from = excluded.quiet_from,
+					quiet_until = excluded.quiet_until,
+					push_to_device = excluded.push_to_device`,
+				[userId, timeZone, quietFrom, quietUntil, pushToDevice],
+			);
+			await door.db.query("commit");
+		} catch (error) {
+			await door.db.query("rollback");
+			throw error;
+		}
+	};
+
+	const readHomeReminders = async (caller = joeCaller) => {
+		const response = await door.request(
+			caller,
+			"home/inbox?view=dashboard&contract=home-inbox.v6",
+			{ method: "GET" },
+			{ HOME_INBOX_READ_SCHEMA: "next" },
+		);
+		assert.equal(response.status, 200);
+		const body: unknown = await response.json();
+		assert.ok(
+			isArguments(body) &&
+				isArguments(body.reminders) &&
+				Array.isArray(body.reminders.items),
+		);
+		return body.reminders.items.filter(isArguments);
+	};
+
+	return {
+		...door,
+		joe,
+		dell,
+		deal,
+		dealTwo,
+		parkedDeal,
+		closedDeal,
+		addConfirmedDate,
+		addProposedDate,
+		runAt,
+		setPushPreference,
+		readHomeReminders,
+	};
+}
+
+test("G02 exercises all initial offsets on deterministic Central dates and skips proposed, parked, and closed deals", async (t) => {
+	const fx = await warningFixture(t);
+	await fx.setPushPreference(fx.joe, { pushToDevice: true });
+
+	const optionId = await fx.addConfirmedDate(
+		fx.deal,
+		"option_notice",
+		"2026-12-01",
+	);
+	const leaseEndId = await fx.addConfirmedDate(
+		fx.deal,
+		"lease_end",
+		"2027-06-01",
+	);
+	const loiId = await fx.addConfirmedDate(fx.deal, "loi_expiry", "2026-06-10");
+	const ddId = await fx.addConfirmedDate(
+		fx.deal,
+		"due_diligence",
+		"2026-06-20",
+	);
+	const commencementId = await fx.addConfirmedDate(
+		fx.deal,
+		"lease_commencement",
+		"2026-06-21",
+	);
+	const rentStartId = await fx.addConfirmedDate(
+		fx.deal,
+		"rent_start",
+		"2026-06-22",
+	);
+	const phaseDateId = await fx.addConfirmedDate(
+		fx.deal,
+		"phase_effective_date",
+		"2026-06-23",
+	);
+	const otherId = await fx.addConfirmedDate(fx.deal, "other", "2026-06-24");
+
+	// Ineligible dates: proposed, parked deal, closed deal
+	await fx.addProposedDate(fx.deal, "loi_expiry", "2026-06-10");
+	await fx.addConfirmedDate(fx.parkedDeal, "loi_expiry", "2026-06-10");
+	await fx.addConfirmedDate(fx.closedDeal, "loi_expiry", "2026-06-10");
+
+	const expectedHits: [string, string, number, string][] = [
+		// option_notice: 180, 90, 30 before 2026-12-01
+		["2026-06-04", optionId, 180, "2026-12-01"],
+		["2026-09-02", optionId, 90, "2026-12-01"],
+		["2026-11-01", optionId, 30, "2026-12-01"],
+		// lease_end: 365, 180, 90 before 2027-06-01
+		["2026-06-01", leaseEndId, 365, "2027-06-01"],
+		["2026-12-03", leaseEndId, 180, "2027-06-01"],
+		["2027-03-03", leaseEndId, 90, "2027-06-01"],
+		// loi_expiry: 3, 1 before 2026-06-10
+		["2026-06-07", loiId, 3, "2026-06-10"],
+		["2026-06-09", loiId, 1, "2026-06-10"],
+		// other kinds: 7 before due_on
+		["2026-06-13", ddId, 7, "2026-06-20"],
+		["2026-06-14", commencementId, 7, "2026-06-21"],
+		["2026-06-15", rentStartId, 7, "2026-06-22"],
+		["2026-06-16", phaseDateId, 7, "2026-06-23"],
+		["2026-06-17", otherId, 7, "2026-06-24"],
+	];
+
+	assert.deepEqual(INITIAL_WARNING_OFFSETS, {
+		option_notice: [180, 90, 30],
+		lease_end: [365, 180, 90],
+		loi_expiry: [3, 1],
+		other: [7],
+	});
+
+	const delivered: ContractDateWarningPushPayload[] = [];
+	const sender: ContractDateWarningPushSender = {
+		deliver: async (payload) => {
+			delivered.push(payload);
+			return { status: "delivered" };
+		},
+	};
+
+	// Non-warning day yields zero warnings
+	const offDay = await fx.runAt("2026-06-08T14:00:00Z", sender);
+	assert.equal(offDay.sweep.created, 0);
+	assert.equal(delivered.length, 0);
+
+	for (const [warningOn, criticalDateId, offsetDays, dueOn] of expectedHits) {
+		const previousDelivered: number = delivered.length;
+		// 15:00Z is 9:00 AM CST / 10:00 AM CDT, always after 8:00 AM Central.
+		const run = await fx.runAt(`${warningOn}T15:00:00Z`, sender);
+		assert.equal(
+			run.sweep.created,
+			1,
+			`expected 1 warning on ${warningOn} for offset ${offsetDays}`,
+		);
+		assert.equal(delivered.length, previousDelivered + 1);
+		const last = delivered.at(-1);
+		assert.ok(last);
+		assert.equal(last.critical_date_id, criticalDateId);
+		assert.equal(last.offset_days, offsetDays);
+		assert.equal(last.due_on, dueOn);
+		assert.equal(last.warning_on, warningOn);
+		assert.equal(last.user_id, fx.joe);
+		assert.equal(
+			last.dedupe_key,
+			contractDateWarningDedupeKey({
+				critical_date_id: criticalDateId,
+				applicable_due_on: dueOn,
+				offset_days: offsetDays,
+				owner_id: fx.joe,
+			}),
+		);
+	}
+	assert.equal(delivered.length, expectedHits.length);
+});
+
+test("G02 respects DST spring-forward and fall-back 8 AM Central boundaries cleanly", async (t) => {
+	const fx = await warningFixture(t);
+	await fx.setPushPreference(fx.joe, { pushToDevice: true });
+
+	// Spring forward: 2026-03-08 (CDT starts at 02:00, so 08:00 CDT = 13:00Z)
+	// 2026-06-06 minus 90 calendar days = 2026-03-08
+	const springId = await fx.addConfirmedDate(
+		fx.deal,
+		"option_notice",
+		"2026-06-06",
+	);
+	// Fall back: 2026-11-01 (CST resumes at 02:00, so 08:00 CST = 14:00Z)
+	const fallId = await fx.addConfirmedDate(fx.deal, "other", "2026-11-08");
+
+	const delivered: ContractDateWarningPushPayload[] = [];
+	const sender: ContractDateWarningPushSender = {
+		deliver: async (payload) => {
+			delivered.push(payload);
+			return { status: "delivered" };
+		},
+	};
+
+	// 2026-03-08T05:59:59Z is still 2026-03-07 23:59:59 CST -> not warning day yet
+	const beforeSpringDay = await fx.runAt("2026-03-08T05:59:59Z", sender);
+	assert.equal(beforeSpringDay.sweep.created, 0);
+	assert.equal(delivered.length, 0);
+
+	// 2026-03-08T12:59:59Z is 07:59:59 CDT -> warning created for Home, push waits for 08:00 CDT
+	const beforeSpring8am = await fx.runAt("2026-03-08T12:59:59Z", sender);
+	assert.equal(beforeSpring8am.sweep.created, 1);
+	assert.equal(delivered.length, 0);
+
+	// 2026-03-08T13:00:00Z is exact 08:00:00 CDT -> push delivers!
+	const atSpring8am = await fx.runAt("2026-03-08T13:00:00Z", sender);
+	assert.equal(atSpring8am.sweep.created, 0);
+	assert.equal(atSpring8am.push.delivered, 1);
+	assert.equal(delivered.length, 1);
+	assert.equal(delivered[0]?.critical_date_id, springId);
+	assert.equal(delivered[0]?.scheduled_for, "2026-03-08T13:00:00.000Z");
+
+	// Fall back: 2026-11-01T04:59:59Z is still 2026-10-31 23:59:59 CDT -> not warning day yet
+	const beforeFallDay = await fx.runAt("2026-11-01T04:59:59Z", sender);
+	assert.equal(beforeFallDay.sweep.created, 0);
+
+	// 2026-11-01T13:59:59Z is 07:59:59 CST (would already be 08:59 under CDT!) -> push waits for 14:00Z
+	const beforeFall8am = await fx.runAt("2026-11-01T13:59:59Z", sender);
+	assert.equal(beforeFall8am.sweep.created, 1);
+	assert.equal(delivered.length, 1);
+
+	// 2026-11-01T14:00:00Z is exact 08:00:00 CST -> push delivers!
+	const atFall8am = await fx.runAt("2026-11-01T14:00:00Z", sender);
+	assert.equal(atFall8am.push.delivered, 1);
+	assert.equal(delivered.length, 2);
+	assert.equal(delivered[1]?.critical_date_id, fallId);
+	assert.equal(delivered[1]?.scheduled_for, "2026-11-01T14:00:00.000Z");
+});
+
+test("G02 handles two same-day critical dates distinctly and replays without duplication across Home, Updates, Calendar, and Push", async (t) => {
+	const fx = await warningFixture(t);
+	await fx.setPushPreference(fx.joe, { pushToDevice: true });
+
+	const firstDate = await fx.addConfirmedDate(
+		fx.deal,
+		"due_diligence",
+		"2026-07-15",
+	);
+	const secondDate = await fx.addConfirmedDate(fx.deal, "other", "2026-07-15");
+
+	const delivered: ContractDateWarningPushPayload[] = [];
+	const sender: ContractDateWarningPushSender = {
+		deliver: async (payload) => {
+			delivered.push(payload);
+			return { status: "delivered" };
+		},
+	};
+
+	// Warning day is 2026-07-08; 13:00Z = 08:00 CDT
+	const firstRun = await fx.runAt("2026-07-08T13:00:00Z", sender);
+	assert.equal(firstRun.sweep.created, 2);
+	assert.equal(firstRun.push.delivered, 2);
+	assert.equal(delivered.length, 2);
+	assert.deepEqual(
+		delivered.map((p) => p.critical_date_id).sort(),
+		[firstDate, secondDate].sort(),
+	);
+	assert.notEqual(delivered[0]?.dedupe_key, delivered[1]?.dedupe_key);
+
+	// Replay & concurrent sweep never duplicate warnings, Home reminders, or pushes
+	const [replay1, replay2] = await Promise.all([
+		fx.runAt("2026-07-08T13:05:00Z", sender),
+		fx.runAt("2026-07-08T13:05:00Z", sender),
+	]);
+	assert.equal(replay1.sweep.created, 0);
+	assert.equal(replay2.sweep.created, 0);
+	assert.equal(delivered.length, 2);
+
+	// Job endpoint replay also produces zero duplicates
+	const [jobStatus, jobBody] = await fx.save(
+		warningJob,
+		"deals/contract-date-warnings",
+		{ idempotency_key: randomUUID() },
+	);
+	assert.equal(jobStatus, 200, JSON.stringify(jobBody));
+
+	// Home Reminders shows both distinct warnings with exact critical date & calendar links
+	t.mock.timers.enable({
+		apis: ["Date"],
+		now: Date.parse("2026-07-08T14:00:00Z"),
+	});
+	const reminders = await fx.readHomeReminders(joeCaller);
+	const warningCards = reminders.filter((item) =>
+		isArguments(item.contract_date_warning),
+	);
+	assert.equal(warningCards.length, 2);
+	assert.deepEqual(
+		warningCards
+			.map(
+				(card) =>
+					(card.contract_date_warning as Record<string, unknown>)
+						.critical_date_id,
+			)
+			.sort(),
+		[firstDate, secondDate].sort(),
+	);
+	for (const card of warningCards) {
+		const meta = card.contract_date_warning as Record<string, unknown>;
+		assert.equal(card.tile, "reminders");
+		assert.equal(card.due_on, "2026-07-15");
+		assert.equal(
+			card.open_url,
+			`/deals?deal=${fx.deal}&critical_date=${meta.critical_date_id}`,
+		);
+		assert.equal(
+			meta.calendar_url,
+			`/calendar?day=2026-07-15&critical_date=${meta.critical_date_id}`,
+		);
+	}
+
+	// Updates lists both warnings and unread_count = 2
+	const [updatesStatus, updatesBody] = await fx.save(
+		joeCaller,
+		"updates",
+		{},
+		"GET",
+	);
+	assert.equal(updatesStatus, 200);
+	assert.equal(updatesBody.unread_count, 2);
+
+	// Marking one warning read via /updates/read clears it from Home Reminders and decrements unread_count
+	assert.ok(Array.isArray(updatesBody.updates));
+	const firstUpdate = updatesBody.updates.find(isArguments);
+	assert.ok(firstUpdate && typeof firstUpdate.source_id === "string");
+	const [readStatus, readBody] = await fx.save(joeCaller, "updates/read", {
+		idempotency_key: randomUUID(),
+		update_ids: [firstUpdate.source_id],
+	});
+	assert.equal(readStatus, 200);
+	assert.equal(readBody.unread_count, 1);
+	const remainingReminders = (await fx.readHomeReminders(joeCaller)).filter(
+		(item) => isArguments(item.contract_date_warning),
+	);
+	assert.equal(remainingReminders.length, 1);
+
+	// Calendar surfaces both distinct date_warnings linking to exact critical dates
+	const calendar = await nextTransaction(fx.readerUrl, "read", (tx) =>
+		readNextCalendarDates(tx, fx.joe, "2026-07-08T14:00:00Z"),
+	);
+	assert.ok("date_warnings" in calendar);
+	assert.equal(calendar.date_warnings.length, 2);
+	assert.deepEqual(
+		calendar.date_warnings.map((w) => w.critical_date_id).sort(),
+		[firstDate, secondDate].sort(),
+	);
+	assert.ok(
+		calendar.date_warnings.every(
+			(w) =>
+				w.owner === "joe" &&
+				w.due_on === "2026-07-15" &&
+				w.offset_days === 7 &&
+				w.warning_on === "2026-07-08" &&
+				w.open_url ===
+					`/deals?deal=${fx.deal}&critical_date=${w.critical_date_id}` &&
+				w.calendar_url ===
+					`/calendar?day=2026-07-15&critical_date=${w.critical_date_id}`,
+		),
+	);
+});
+
+test("G02 handles deal reassignment and deadline resolution cleanly", async (t) => {
+	const fx = await warningFixture(t);
+	await fx.setPushPreference(fx.joe, { pushToDevice: true });
+	await fx.setPushPreference(fx.dell, { pushToDevice: true });
+
+	const optionId = await fx.addConfirmedDate(
+		fx.deal,
+		"option_notice",
+		"2026-12-01",
+	);
+	const loiId = await fx.addConfirmedDate(
+		fx.dealTwo,
+		"loi_expiry",
+		"2026-09-05",
+	);
+
+	const delivered: ContractDateWarningPushPayload[] = [];
+	const sender: ContractDateWarningPushSender = {
+		deliver: async (payload) => {
+			delivered.push(payload);
+			return { status: "delivered" };
+		},
+	};
+
+	// Day 1 (90 days before 2026-12-01 = 2026-09-02): Joe owns deal -> Joe gets 90-day warning & push.
+	// Also 2026-09-02 is 3 days before 2026-09-05 (loiId) -> pending before 8 AM!
+	const earlyRun = await fx.runAt("2026-09-02T12:00:00Z", sender); // 07:00 CDT (before 8 AM)
+	assert.equal(earlyRun.sweep.created, 2);
+	assert.equal(delivered.length, 0);
+
+	// Resolve loiId BEFORE 8 AM push fires -> pending push cancelled, removed from Home/Calendar!
+	const [resolvedStatus] = await fx.save(
+		joeCaller,
+		`critical-dates/${loiId}/resolve`,
+		{
+			idempotency_key: randomUUID(),
+			resolution: "done",
+			reason: "Signed LOI returned",
+		},
+	);
+	assert.equal(resolvedStatus, 200);
+
+	// Reassign deal from Joe to Dell BEFORE 8 AM push fires!
+	await fx.db.query(`begin;
+		set local engine.user_id = '${fx.joe}';
+		update deal set owner_user_id = '${fx.dell}' where id = '${fx.deal}';
+		commit;`);
+
+	// At 08:00 CDT (13:00Z):
+	// - Joe's pending push for optionId is cancelled (no longer owner)
+	// - Joe's pending push for loiId is cancelled (resolved)
+	// - Dell (new owner) gets fresh 90-day warning & push for optionId!
+	const at8am = await fx.runAt("2026-09-02T13:00:00Z", sender);
+	assert.equal(at8am.sweep.created, 1);
+	assert.equal(at8am.push.delivered, 1);
+	assert.equal(delivered.length, 1);
+	assert.equal(delivered[0]?.user_id, fx.dell);
+	assert.equal(delivered[0]?.critical_date_id, optionId);
+
+	// Joe sees ZERO active warnings on Home; Dell sees optionId's warning!
+	t.mock.timers.enable({
+		apis: ["Date"],
+		now: Date.parse("2026-09-02T14:00:00Z"),
+	});
+	const joeReminders = (await fx.readHomeReminders(joeCaller)).filter((item) =>
+		isArguments(item.contract_date_warning),
+	);
+	const dellReminders = (await fx.readHomeReminders(dellCaller)).filter(
+		(item) => isArguments(item.contract_date_warning),
+	);
+	assert.equal(joeReminders.length, 0);
+	assert.equal(dellReminders.length, 1);
+
+	// Next offset (30 days before 2026-12-01 = 2026-11-01): only Dell gets it; loiId 1-day offset never fires!
+	const loi1Day = await fx.runAt("2026-09-04T14:00:00Z", sender);
+	assert.equal(loi1Day.sweep.created, 0);
+	assert.equal(delivered.length, 1);
+
+	const option30Day = await fx.runAt("2026-11-01T14:00:00Z", sender);
+	assert.equal(option30Day.sweep.created, 1);
+	assert.equal(option30Day.push.delivered, 1);
+	assert.equal(delivered.length, 2);
+	assert.equal(delivered[1]?.user_id, fx.dell);
+	assert.equal(delivered[1]?.offset_days, 30);
+});
+
+test("G02 respects quiet hours, opted-out delivery, and leaves unreserved when no push sender is bound", async (t) => {
+	const fx = await warningFixture(t);
+	// Joe: opted in, quiet hours 22:00 to 09:30 Central
+	await fx.setPushPreference(fx.joe, {
+		pushToDevice: true,
+		quietFrom: "22:00",
+		quietUntil: "09:30",
+	});
+	// Dell: opted out (default push_to_device = false)
+	await fx.setPushPreference(fx.dell, { pushToDevice: false });
+	await fx.db.query(`begin;
+		set local engine.user_id = '${fx.joe}';
+		update deal set owner_user_id = '${fx.dell}' where id = '${fx.dealTwo}';
+		commit;`);
+
+	const joeDate = await fx.addConfirmedDate(fx.deal, "other", "2026-08-17");
+	const dellDate = await fx.addConfirmedDate(
+		fx.dealTwo,
+		"other",
+		"2026-08-17",
+		dellCaller,
+	);
+
+	// Without a push sender bound, occurrences stay pending/unreserved while Home reminders exist.
+	const noSenderRun = await fx.runAt("2026-08-10T13:00:00Z"); // 08:00 CDT
+	assert.equal(noSenderRun.sweep.created, 2);
+	const { rows: unreserved } = await fx.db.query<{
+		critical_date_id: string;
+		push_state: string;
+	}>(
+		"select critical_date_id, push_state from contract_date_warning order by critical_date_id",
+	);
+	assert.deepEqual(
+		unreserved.map((r) => r.push_state),
+		["pending", "pending"],
+	);
+
+	const delivered: ContractDateWarningPushPayload[] = [];
+	const sender: ContractDateWarningPushSender = {
+		deliver: async (payload) => {
+			delivered.push(payload);
+			return { status: "delivered" };
+		},
+	};
+
+	// At 08:30 CDT (13:30Z): Joe is still in quiet hours (until 09:30); Dell is opted out -> skipped!
+	const duringQuiet = await fx.runAt("2026-08-10T13:30:00Z", sender);
+	assert.equal(duringQuiet.push.held_quiet, 1);
+	assert.equal(duringQuiet.push.skipped_opted_out, 1);
+	assert.equal(delivered.length, 0);
+
+	// Even if Dell opts in later at 09:30 CDT, Dell's already-skipped push does NOT backfill!
+	await fx.setPushPreference(fx.dell, { pushToDevice: true });
+
+	// At 09:30 CDT (14:30Z): Joe's quiet hours end -> Joe's push delivers; Dell's stays skipped!
+	const afterQuiet = await fx.runAt("2026-08-10T14:30:00Z", sender);
+	assert.equal(afterQuiet.push.delivered, 1);
+	assert.equal(delivered.length, 1);
+	assert.equal(delivered[0]?.user_id, fx.joe);
+	assert.equal(delivered[0]?.critical_date_id, joeDate);
+
+	// Dell still sees their Home reminder even though phone push was opted out!
+	t.mock.timers.enable({
+		apis: ["Date"],
+		now: Date.parse("2026-08-10T15:00:00Z"),
+	});
+	const dellReminders = (await fx.readHomeReminders(dellCaller)).filter(
+		(item) => isArguments(item.contract_date_warning),
+	);
+	assert.equal(dellReminders.length, 1);
+	const dellWarning = dellReminders[0]?.contract_date_warning;
+	assert.ok(isArguments(dellWarning));
+	assert.equal(dellWarning.critical_date_id, dellDate);
+
+	// Missed-day rollover: a warning held through quiet hours past Central midnight is skipped next day.
+	await fx.setPushPreference(fx.joe, {
+		pushToDevice: true,
+		quietFrom: "00:00",
+		quietUntil: "23:59",
+	});
+	await fx.addConfirmedDate(fx.deal, "other", "2026-08-19");
+	const quietAllDay = await fx.runAt("2026-08-12T13:00:00Z", sender);
+	assert.equal(quietAllDay.sweep.created, 1);
+	assert.equal(quietAllDay.push.held_quiet, 1);
+	await fx.setPushPreference(fx.joe, { pushToDevice: true });
+	const nextDay = await fx.runAt("2026-08-13T13:00:00Z", sender);
+	assert.equal(nextDay.push.skipped_missed, 1);
+	assert.equal(nextDay.push.delivered, 0);
+	assert.equal(delivered.length, 1);
+});
+
+test("G02 sender boundary handles pre-dispatch refusal, uncertain outcomes, and reconciliation without duplicate sends", async (t) => {
+	const fx = await warningFixture(t);
+	await fx.setPushPreference(fx.joe, { pushToDevice: true });
+
+	const retryDate = await fx.addConfirmedDate(fx.deal, "other", "2026-08-20");
+	const uncertainDeliveredDate = await fx.addConfirmedDate(
+		fx.deal,
+		"due_diligence",
+		"2026-08-20",
+	);
+	const uncertainNotSentDate = await fx.addConfirmedDate(
+		fx.deal,
+		"rent_start",
+		"2026-08-20",
+	);
+
+	// 1) Pre-dispatch refusal -> retry_ready -> next dispatch resends with exact same dedupe_key & frozen payload
+	const attempts: ContractDateWarningPushPayload[] = [];
+	const firstSender: ContractDateWarningPushSender = {
+		deliver: async (payload) => {
+			attempts.push(payload);
+			if (payload.critical_date_id === retryDate) {
+				return { status: "pre_dispatch_refusal", reason: "rate_limited" };
+			}
+			if (payload.critical_date_id === uncertainDeliveredDate) {
+				throw new Error("connection reset after write");
+			}
+			return { status: "uncertain", reason: "gateway_timeout" };
+		},
+	};
+
+	const run1 = await fx.runAt("2026-08-13T13:00:00Z", firstSender);
+	assert.equal(run1.sweep.created, 3);
+	assert.equal(run1.push.retry_ready, 1);
+	assert.equal(run1.push.held_uncertain, 2);
+	assert.equal(attempts.length, 3);
+
+	// 2) Without a reconciler, uncertain reserved rows are HELD and NOT resent! Only retry_ready retries.
+	const secondAttempts: ContractDateWarningPushPayload[] = [];
+	const noReconcileSender: ContractDateWarningPushSender = {
+		deliver: async (payload) => {
+			secondAttempts.push(payload);
+			return { status: "delivered" };
+		},
+	};
+	const run2 = await fx.runAt("2026-08-13T13:05:00Z", noReconcileSender);
+	assert.equal(run2.push.delivered, 1);
+	assert.equal(secondAttempts.length, 1);
+	assert.equal(secondAttempts[0]?.critical_date_id, retryDate);
+	const initialRetryPayload = attempts.find(
+		(a) => a.critical_date_id === retryDate,
+	);
+	assert.deepEqual(secondAttempts[0], initialRetryPayload);
+
+	// 3) With reconcile: unknown stays held, delivered settles without resending, not_sent retries with exact key!
+	const thirdAttempts: ContractDateWarningPushPayload[] = [];
+	const reconciledKeys: string[] = [];
+	const deliveredKey = contractDateWarningDedupeKey({
+		critical_date_id: uncertainDeliveredDate,
+		applicable_due_on: "2026-08-20",
+		offset_days: 7,
+		owner_id: fx.joe,
+	});
+	const notSentKey = contractDateWarningDedupeKey({
+		critical_date_id: uncertainNotSentDate,
+		applicable_due_on: "2026-08-20",
+		offset_days: 7,
+		owner_id: fx.joe,
+	});
+
+	const unknownSender: ContractDateWarningPushSender = {
+		deliver: async (payload) => {
+			thirdAttempts.push(payload);
+			return { status: "delivered" };
+		},
+		reconcile: async (key) => {
+			reconciledKeys.push(key);
+			return { status: "unknown" };
+		},
+	};
+	const runUnknown = await dispatchContractDateWarningPushes(
+		{
+			DATABASE_WRITER: { connectionString: fx.writerUrl },
+			CONTRACT_DATE_WARNING_PUSH: unknownSender,
+		},
+		new Date("2026-08-13T13:10:00Z"),
+	);
+	assert.equal(runUnknown.delivered, 0);
+	assert.equal(thirdAttempts.length, 0);
+	assert.deepEqual(reconciledKeys.sort(), [deliveredKey, notSentKey].sort());
+
+	const reconcileSender: ContractDateWarningPushSender = {
+		deliver: async (payload) => {
+			thirdAttempts.push(payload);
+			return { status: "delivered" };
+		},
+		reconcile: async (key) =>
+			key === deliveredKey ? { status: "delivered" } : { status: "not_sent" },
+	};
+	const runReconcile = await dispatchContractDateWarningPushes(
+		{
+			DATABASE_WRITER: { connectionString: fx.writerUrl },
+			CONTRACT_DATE_WARNING_PUSH: reconcileSender,
+		},
+		new Date("2026-08-13T13:15:00Z"),
+	);
+	assert.equal(runReconcile.reconciled_delivered, 1);
+	assert.equal(runReconcile.delivered, 1);
+	assert.equal(thirdAttempts.length, 1);
+	assert.equal(thirdAttempts[0]?.dedupe_key, notSentKey);
+	const originalNotSentPayload = attempts.find(
+		(a) => a.critical_date_id === uncertainNotSentDate,
+	);
+	assert.deepEqual(thirdAttempts[0], originalNotSentPayload);
+});
+
+test("G02 Q23 applies schedule edits to future occurrences only and leaves missed days unsent", async (t) => {
+	const fx = await warningFixture(t);
+	await fx.setPushPreference(fx.joe, { pushToDevice: true });
+
+	// Read default contract-date warning preferences
+	const [readStatus, defaults] = await fx.save(
+		joeCaller,
+		"preferences/contract-date-warnings",
+		{},
+		"GET",
+	);
+	assert.equal(readStatus, 200);
+	assert.deepEqual(defaults, {
+		offsets: INITIAL_WARNING_OFFSETS,
+		delivery_time: "08:00",
+		push_enabled: true,
+		push_to_device: true,
+		effective_from: null,
+		base_version: 0,
+	});
+
+	// Validation: rejects duplicates, zero, out-of-range
+	const [badDupStatus, badDup] = await fx.save(
+		joeCaller,
+		"preferences/contract-date-warnings",
+		{
+			idempotency_key: randomUUID(),
+			base_version: 0,
+			offsets: { ...INITIAL_WARNING_OFFSETS, other: [7, 7] },
+		},
+	);
+	assert.equal(badDupStatus, 400);
+	assert.equal(badDup.error, "invalid_field_value");
+
+	const [badZeroStatus] = await fx.save(
+		joeCaller,
+		"preferences/contract-date-warnings",
+		{
+			idempotency_key: randomUUID(),
+			base_version: 0,
+			offsets: { ...INITIAL_WARNING_OFFSETS, other: [0] },
+		},
+	);
+	assert.equal(badZeroStatus, 400);
+
+	// Deadlines relative to 2026-06-10:
+	// - missedDate due 2026-06-18 (offset 10 -> 2026-06-08 missed past day; offset 7 -> 2026-06-11 future!)
+	// - todayPassedSlotDate due 2026-06-20 (offset 10 -> 2026-06-10 at 08:00 CDT = 13:00Z)
+	// - tomorrowDate due 2026-06-21 (offset 10 -> 2026-06-11 at 08:00 CDT = 13:00Z)
+	const missedDate = await fx.addConfirmedDate(fx.deal, "other", "2026-06-18");
+	await fx.addConfirmedDate(fx.deal, "due_diligence", "2026-06-20");
+	const tomorrowDate = await fx.addConfirmedDate(
+		fx.deal,
+		"rent_start",
+		"2026-06-21",
+	);
+
+	// Edit schedule at 10:00 AM CDT on 2026-06-10 (AFTER 08:00 AM CDT slot passed!)
+	t.mock.timers.enable({
+		apis: ["Date"],
+		now: Date.parse("2026-06-10T15:00:00Z"),
+	});
+	const [saveStatus, saved] = await fx.save(
+		joeCaller,
+		"preferences/contract-date-warnings",
+		{
+			idempotency_key: randomUUID(),
+			base_version: 0,
+			offsets: {
+				...INITIAL_WARNING_OFFSETS,
+				other: [7, 10], // unsorted input normalized to [10, 7]
+			},
+			delivery_time: "08:00",
+			push_enabled: true,
+		},
+	);
+	assert.equal(saveStatus, 200, JSON.stringify(saved));
+	assert.deepEqual((saved.offsets as Record<string, unknown>).other, [10, 7]);
+	assert.equal(saved.base_version, 1);
+	assert.equal(saved.effective_from, "2026-06-10T15:00:00.000Z");
+
+	// Partner preference isolation: Dell still sees default offsets.
+	const [dellPrefStatus, dellPref] = await fx.save(
+		dellCaller,
+		"preferences/contract-date-warnings",
+		{},
+		"GET",
+	);
+	assert.equal(dellPrefStatus, 200);
+	assert.deepEqual(dellPref.offsets, INITIAL_WARNING_OFFSETS);
+	assert.equal(dellPref.base_version, 0);
+
+	// Version conflict check
+	const [conflictStatus, conflict] = await fx.save(
+		joeCaller,
+		"preferences/contract-date-warnings",
+		{
+			idempotency_key: randomUUID(),
+			base_version: 0,
+			offsets: INITIAL_WARNING_OFFSETS,
+		},
+	);
+	assert.equal(conflictStatus, 409);
+	assert.equal(conflict.current_version, 1);
+
+	const delivered: ContractDateWarningPushPayload[] = [];
+	const sender: ContractDateWarningPushSender = {
+		deliver: async (payload) => {
+			delivered.push(payload);
+			return { status: "delivered" };
+		},
+	};
+
+	// Sweep at 10:05 AM CDT on 2026-06-10:
+	// - missedDate (2026-06-08) is NOT backfilled!
+	// - todayPassedSlotDate (2026-06-10 08:00 CDT < effective_from 10:00 CDT) is NOT sent!
+	const todayRun = await fx.runAt("2026-06-10T15:05:00Z", sender);
+	assert.equal(todayRun.sweep.created, 0);
+	assert.equal(delivered.length, 0);
+
+	// Tomorrow at 08:00 AM CDT (2026-06-11T13:00:00Z):
+	// - tomorrowDate (2026-06-21, offset 10 -> 2026-06-11 >= effective_from) FIRES!
+	// - missedDate (2026-06-18) fires ONLY its future 7-day offset on 2026-06-11, NEVER its missed 10-day offset!
+	// - todayPassedSlotDate's passed 10-day offset does NOT catch up!
+	const tomorrowRun = await fx.runAt("2026-06-11T13:00:00Z", sender);
+	assert.equal(tomorrowRun.sweep.created, 2);
+	assert.equal(tomorrowRun.push.delivered, 2);
+	assert.deepEqual(
+		delivered
+			.map((p) => [p.critical_date_id, p.offset_days] as const)
+			.sort((a, b) => a[0].localeCompare(b[0])),
+		[[missedDate, 7] as const, [tomorrowDate, 10] as const].sort((a, b) =>
+			a[0].localeCompare(b[0]),
+		),
+	);
+
+	// Per-feature push_enabled = false disables contract-date pushes while keeping Home reminders!
+	t.mock.timers.setTime(Date.parse("2026-06-12T12:00:00Z"));
+	const [optOutStatus] = await fx.save(
+		joeCaller,
+		"preferences/contract-date-warnings",
+		{
+			idempotency_key: randomUUID(),
+			base_version: 1,
+			offsets: { ...INITIAL_WARNING_OFFSETS, other: [10, 7] },
+			delivery_time: "08:00",
+			push_enabled: false,
+		},
+	);
+	assert.equal(optOutStatus, 200);
+	const silentDate = await fx.addConfirmedDate(fx.deal, "other", "2026-06-22");
+	const silentRun = await fx.runAt("2026-06-12T13:00:00Z", sender);
+	assert.equal(silentRun.sweep.created, 1);
+	assert.equal(silentRun.push.skipped_opted_out, 1);
+	assert.equal(delivered.length, 2);
+	const reminders = await fx.readHomeReminders(joeCaller);
+	assert.ok(
+		reminders.some(
+			(card) =>
+				isArguments(card.contract_date_warning) &&
+				card.contract_date_warning.critical_date_id === silentDate,
+		),
+	);
+});
+
+test("schema/add-contract-date-warnings.sql is idempotent", async (t) => {
+	const fx = await warningFixture(t);
+	const migration = await readSchema("add-contract-date-warnings.sql");
+	await fx.db.query(migration);
+	await fx.db.query(migration);
+});

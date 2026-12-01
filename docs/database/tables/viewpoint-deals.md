@@ -338,60 +338,61 @@ flowchart LR
 | ------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------- |
 | [activity_about](next.activity_about.md) (`deal_id`)                                              | [deal](next.deal.md) (`id`)                                               |
 | [commission](next.commission.md) (`deal_id`)                                                      | [deal](next.deal.md) (`id`)                                               |
+| [contract_date_warning](next.contract_date_warning.md) (`deal_id`)                                | [deal](next.deal.md) (`id`)                                               |
 | [critical_date](next.critical_date.md) (`deal_id`)                                                | [deal](next.deal.md) (`id`)                                               |
+| [deal](next.deal.md) (`changed_by_job`)                                                           | [job](next.job.md) (`slug`)                                               |
 | [deal](next.deal.md) (`changed_by_user_id`)                                                       | [app_user](next.app_user.md) (`id`)                                       |
 | [deal](next.deal.md) (`changed_for_user_id`)                                                      | [app_user](next.app_user.md) (`id`)                                       |
-| [deal](next.deal.md) (`owner_user_id`)                                                            | [app_user](next.app_user.md) (`id`)                                       |
-| [deal](next.deal.md) (`parked_by_user_id`)                                                        | [app_user](next.app_user.md) (`id`)                                       |
 | [deal](next.deal.md) (`kind`)                                                                     | [deal_kind](next.deal_kind.md) (`slug`)                                   |
-| [deal](next.deal.md) (`reason`)                                                                   | [deal_reason](next.deal_reason.md) (`slug`)                               |
-| [deal](next.deal.md) (`changed_by_job`)                                                           | [job](next.job.md) (`slug`)                                               |
-| [deal](next.deal.md) (`renews_lease_id`)                                                          | [lease](next.lease.md) (`id`)                                             |
 | [deal](next.deal.md) (`market_id`)                                                                | [market](next.market.md) (`id`)                                           |
 | [deal](next.deal.md) (`market_id`, `market_city`)                                                 | [market_city](next.market_city.md) (`market_id`, `city`)                  |
+| [deal](next.deal.md) (`owner_user_id`)                                                            | [app_user](next.app_user.md) (`id`)                                       |
+| [deal](next.deal.md) (`parked_by_user_id`)                                                        | [app_user](next.app_user.md) (`id`)                                       |
+| [deal](next.deal.md) (`reason`)                                                                   | [deal_reason](next.deal_reason.md) (`slug`)                               |
+| [deal](next.deal.md) (`renews_lease_id`)                                                          | [lease](next.lease.md) (`id`)                                             |
 | [deal_attention_alert](next.deal_attention_alert.md) (`deal_id`)                                  | [deal](next.deal.md) (`id`)                                               |
 | [deal_client_website](next.deal_client_website.md) (`deal_id`)                                    | [deal](next.deal.md) (`id`)                                               |
+| [deal_kind](next.deal_kind.md) (`changed_by_job`)                                                 | [job](next.job.md) (`slug`)                                               |
 | [deal_kind](next.deal_kind.md) (`changed_by_user_id`)                                             | [app_user](next.app_user.md) (`id`)                                       |
 | [deal_kind](next.deal_kind.md) (`changed_for_user_id`)                                            | [app_user](next.app_user.md) (`id`)                                       |
-| [deal_kind](next.deal_kind.md) (`changed_by_job`)                                                 | [job](next.job.md) (`slug`)                                               |
 | [deal_open_name](next.deal_open_name.md) (`deal_id`)                                              | [deal](next.deal.md) (`id`)                                               |
+| [deal_party](next.deal_party.md) (`changed_by_job`)                                               | [job](next.job.md) (`slug`)                                               |
 | [deal_party](next.deal_party.md) (`changed_by_user_id`)                                           | [app_user](next.app_user.md) (`id`)                                       |
 | [deal_party](next.deal_party.md) (`changed_for_user_id`)                                          | [app_user](next.app_user.md) (`id`)                                       |
-| [deal_party](next.deal_party.md) (`deal_id`)                                                      | [deal](next.deal.md) (`id`)                                               |
-| [deal_party](next.deal_party.md) (`changed_by_job`)                                               | [job](next.job.md) (`slug`)                                               |
-| [deal_party](next.deal_party.md) (`party_id`)                                                     | [party](next.party.md) (`id`)                                             |
 | [deal_party](next.deal_party.md) (`party_id`, `client_role`)                                      | [party_role](next.party_role.md) (`party_id`, `role`)                     |
+| [deal_party](next.deal_party.md) (`deal_id`)                                                      | [deal](next.deal.md) (`id`)                                               |
+| [deal_party](next.deal_party.md) (`party_id`)                                                     | [party](next.party.md) (`id`)                                             |
 | [deal_party](next.deal_party.md) (`role`)                                                         | [role](next.role.md) (`slug`)                                             |
-| [deal_phase_change](next.deal_phase_change.md) (`call_activity_id`, `call_kind`)                  | [activity](next.activity.md) (`id`, `kind`)                               |
 | [deal_phase_change](next.deal_phase_change.md) (`call_activity_id`, `deal_id`)                    | [activity_about](next.activity_about.md) (`activity_id`, `deal_id`)       |
+| [deal_phase_change](next.deal_phase_change.md) (`changed_by_job`)                                 | [job](next.job.md) (`slug`)                                               |
 | [deal_phase_change](next.deal_phase_change.md) (`changed_by_user_id`)                             | [app_user](next.app_user.md) (`id`)                                       |
 | [deal_phase_change](next.deal_phase_change.md) (`changed_for_user_id`)                            | [app_user](next.app_user.md) (`id`)                                       |
 | [deal_phase_change](next.deal_phase_change.md) (`deal_id`)                                        | [deal](next.deal.md) (`id`)                                               |
-| [deal_phase_change](next.deal_phase_change.md) (`changed_by_job`)                                 | [job](next.job.md) (`slug`)                                               |
 | [deal_phase_change](next.deal_phase_change.md) (`phase`)                                          | [phase](next.phase.md) (`slug`)                                           |
+| [deal_phase_change](next.deal_phase_change.md) (`call_activity_id`, `call_kind`)                  | [activity](next.activity.md) (`id`, `kind`)                               |
+| [deal_plan_date](next.deal_plan_date.md) (`changed_by_job`)                                       | [job](next.job.md) (`slug`)                                               |
 | [deal_plan_date](next.deal_plan_date.md) (`changed_by_user_id`)                                   | [app_user](next.app_user.md) (`id`)                                       |
 | [deal_plan_date](next.deal_plan_date.md) (`changed_for_user_id`)                                  | [app_user](next.app_user.md) (`id`)                                       |
 | [deal_plan_date](next.deal_plan_date.md) (`deal_id`)                                              | [deal](next.deal.md) (`id`)                                               |
-| [deal_plan_date](next.deal_plan_date.md) (`changed_by_job`)                                       | [job](next.job.md) (`slug`)                                               |
 | [deal_plan_date](next.deal_plan_date.md) (`todo`)                                                 | [todo](next.todo.md) (`key`)                                              |
 | [deal_property](next.deal_property.md) (`deal_id`)                                                | [deal](next.deal.md) (`id`)                                               |
+| [deal_reason](next.deal_reason.md) (`changed_by_job`)                                             | [job](next.job.md) (`slug`)                                               |
 | [deal_reason](next.deal_reason.md) (`changed_by_user_id`)                                         | [app_user](next.app_user.md) (`id`)                                       |
 | [deal_reason](next.deal_reason.md) (`changed_for_user_id`)                                        | [app_user](next.app_user.md) (`id`)                                       |
-| [deal_reason](next.deal_reason.md) (`changed_by_job`)                                             | [job](next.job.md) (`slug`)                                               |
 | [deal_todo_progress](next.deal_todo_progress.md) (`deal_id`)                                      | [deal](next.deal.md) (`id`)                                               |
+| [deal_town_history](next.deal_town_history.md) (`changed_by_job`)                                 | [job](next.job.md) (`slug`)                                               |
 | [deal_town_history](next.deal_town_history.md) (`changed_by_user_id`)                             | [app_user](next.app_user.md) (`id`)                                       |
 | [deal_town_history](next.deal_town_history.md) (`changed_for_user_id`)                            | [app_user](next.app_user.md) (`id`)                                       |
 | [deal_town_history](next.deal_town_history.md) (`confirmed_by_user_id`, `confirmer_is_partner`)   | [app_user](next.app_user.md) (`id`, `is_account_partner`)                 |
-| [deal_town_history](next.deal_town_history.md) (`deal_id`)                                        | [deal](next.deal.md) (`id`)                                               |
 | [deal_town_history](next.deal_town_history.md) (`deal_id`, `close_phase_at`)                      | [deal_phase_change](next.deal_phase_change.md) (`deal_id`, `happened_at`) |
-| [deal_town_history](next.deal_town_history.md) (`supersedes_id`)                                  | [deal_town_history](next.deal_town_history.md) (`id`)                     |
-| [deal_town_history](next.deal_town_history.md) (`changed_by_job`)                                 | [job](next.job.md) (`slug`)                                               |
+| [deal_town_history](next.deal_town_history.md) (`deal_id`)                                        | [deal](next.deal.md) (`id`)                                               |
 | [deal_town_history](next.deal_town_history.md) (`market_id`, `city`)                              | [market_city](next.market_city.md) (`market_id`, `city`)                  |
 | [deal_town_history](next.deal_town_history.md) (`property_id`)                                    | [property](next.property.md) (`id`)                                       |
+| [deal_town_history](next.deal_town_history.md) (`supersedes_id`)                                  | [deal_town_history](next.deal_town_history.md) (`id`)                     |
+| [deal_town_history_agent](next.deal_town_history_agent.md) (`changed_by_job`)                     | [job](next.job.md) (`slug`)                                               |
 | [deal_town_history_agent](next.deal_town_history_agent.md) (`changed_by_user_id`)                 | [app_user](next.app_user.md) (`id`)                                       |
 | [deal_town_history_agent](next.deal_town_history_agent.md) (`changed_for_user_id`)                | [app_user](next.app_user.md) (`id`)                                       |
 | [deal_town_history_agent](next.deal_town_history_agent.md) (`history_id`)                         | [deal_town_history](next.deal_town_history.md) (`id`)                     |
-| [deal_town_history_agent](next.deal_town_history_agent.md) (`changed_by_job`)                     | [job](next.job.md) (`slug`)                                               |
 | [deal_town_history_agent](next.deal_town_history_agent.md) (`party_id`)                           | [party](next.party.md) (`id`)                                             |
 | [doc_judgment_destination](next.doc_judgment_destination.md) (`deal_id`)                          | [deal](next.deal.md) (`id`)                                               |
 | [doc_judgment_job](next.doc_judgment_job.md) (`follow_up_deal_id`)                                | [deal](next.deal.md) (`id`)                                               |
@@ -409,8 +410,8 @@ flowchart LR
 | [imported_deal_party](next.imported_deal_party.md) (`deal_id`)                                    | [deal](next.deal.md) (`id`)                                               |
 | [introduction](next.introduction.md) (`deal_id`)                                                  | [deal](next.deal.md) (`id`)                                               |
 | [introduction](next.introduction.md) (`deal_id`, `introduced_party_id`, `maker_client_role`)      | [deal_party](next.deal_party.md) (`deal_id`, `party_id`, `role`)          |
-| [invoice_email](next.invoice_email.md) (`deal_id`)                                                | [deal](next.deal.md) (`id`)                                               |
 | [invoice_email](next.invoice_email.md) (`deal_id`, `applied_phase_at`)                            | [deal_phase_change](next.deal_phase_change.md) (`deal_id`, `happened_at`) |
+| [invoice_email](next.invoice_email.md) (`deal_id`)                                                | [deal](next.deal.md) (`id`)                                               |
 | [invoice_email](next.invoice_email.md) (`deal_id`, `prior_phase_at`)                              | [deal_phase_change](next.deal_phase_change.md) (`deal_id`, `happened_at`) |
 | [knowledge_scope](next.knowledge_scope.md) (`deal_id`)                                            | [deal](next.deal.md) (`id`)                                               |
 | [knowledge_scope](next.knowledge_scope.md) (`deal_kind`)                                          | [deal_kind](next.deal_kind.md) (`slug`)                                   |
@@ -423,28 +424,28 @@ flowchart LR
 | [offer](next.offer.md) (`deal_id`, `from_party_id`, `from_role`)                                  | [deal_party](next.deal_party.md) (`deal_id`, `party_id`, `role`)          |
 | [outside_id](next.outside_id.md) (`deal_id`)                                                      | [deal](next.deal.md) (`id`)                                               |
 | [party_role](next.party_role.md) (`role`, `stage`)                                                | [stage](next.stage.md) (`role`, `slug`)                                   |
+| [phase](next.phase.md) (`changed_by_job`)                                                         | [job](next.job.md) (`slug`)                                               |
 | [phase](next.phase.md) (`changed_by_user_id`)                                                     | [app_user](next.app_user.md) (`id`)                                       |
 | [phase](next.phase.md) (`changed_for_user_id`)                                                    | [app_user](next.app_user.md) (`id`)                                       |
-| [phase](next.phase.md) (`changed_by_job`)                                                         | [job](next.job.md) (`slug`)                                               |
 | [playbook_override](next.playbook_override.md) (`deal_id`)                                        | [deal](next.deal.md) (`id`)                                               |
 | [playbook_snapshot](next.playbook_snapshot.md) (`deal_id`)                                        | [deal](next.deal.md) (`id`)                                               |
 | [playbook_step](next.playbook_step.md) (`phase`)                                                  | [phase](next.phase.md) (`slug`)                                           |
 | [proposal](next.proposal.md) (`deal_id`)                                                          | [deal](next.deal.md) (`id`)                                               |
 | [proposal](next.proposal.md) (`filed_deal_id`)                                                    | [deal](next.deal.md) (`id`)                                               |
 | [proposal](next.proposal.md) (`from_phase`)                                                       | [phase](next.phase.md) (`slug`)                                           |
-| [proposal](next.proposal.md) (`to_phase`)                                                         | [phase](next.phase.md) (`slug`)                                           |
 | [proposal](next.proposal.md) (`lead_role`, `from_stage`)                                          | [stage](next.stage.md) (`role`, `slug`)                                   |
 | [proposal](next.proposal.md) (`lead_role`, `to_stage`)                                            | [stage](next.stage.md) (`role`, `slug`)                                   |
+| [proposal](next.proposal.md) (`to_phase`)                                                         | [phase](next.phase.md) (`slug`)                                           |
 | [space_need](next.space_need.md) (`deal_id`)                                                      | [deal](next.deal.md) (`id`)                                               |
+| [stage](next.stage.md) (`changed_by_job`)                                                         | [job](next.job.md) (`slug`)                                               |
 | [stage](next.stage.md) (`changed_by_user_id`)                                                     | [app_user](next.app_user.md) (`id`)                                       |
 | [stage](next.stage.md) (`changed_for_user_id`)                                                    | [app_user](next.app_user.md) (`id`)                                       |
-| [stage](next.stage.md) (`changed_by_job`)                                                         | [job](next.job.md) (`slug`)                                               |
 | [stage](next.stage.md) (`role`)                                                                   | [role](next.role.md) (`slug`)                                             |
 | [tour_plan](next.tour_plan.md) (`deal_id`)                                                        | [deal](next.deal.md) (`id`)                                               |
+| [typical_length](next.typical_length.md) (`changed_by_job`)                                       | [job](next.job.md) (`slug`)                                               |
 | [typical_length](next.typical_length.md) (`changed_by_user_id`)                                   | [app_user](next.app_user.md) (`id`)                                       |
 | [typical_length](next.typical_length.md) (`changed_for_user_id`)                                  | [app_user](next.app_user.md) (`id`)                                       |
 | [typical_length](next.typical_length.md) (`deal_kind`)                                            | [deal_kind](next.deal_kind.md) (`slug`)                                   |
-| [typical_length](next.typical_length.md) (`changed_by_job`)                                       | [job](next.job.md) (`slug`)                                               |
 | [typical_length](next.typical_length.md) (`todo`)                                                 | [todo](next.todo.md) (`key`)                                              |
 | [weekly_review](next.weekly_review.md) (`deal_id`)                                                | [deal](next.deal.md) (`id`)                                               |
 | [workflow](next.workflow.md) (`deal_kind`)                                                        | [deal_kind](next.deal_kind.md) (`slug`)                                   |
@@ -453,7 +454,7 @@ flowchart LR
 
 Numbers count foreign keys between the two areas.
 
-[Activity](viewpoint-activity.md) (5) · [Client websites](viewpoint-website.md) (1) · [Commissions](viewpoint-commissions.md) (1) · [Doc](viewpoint-doc.md) (3) · [Documents](viewpoint-documents.md) (1) · [Home and calendar](viewpoint-home-calendar.md) (2) · [Imported deals](viewpoint-imported-deals.md) (9) · [Invoices](viewpoint-invoices.md) (3) · [Knowledge](viewpoint-knowledge.md) (3) · [Leads](viewpoint-leads.md) (2) · [Leases](viewpoint-leases.md) (4) · [Offers](viewpoint-offers.md) (7) · [People](viewpoint-people.md) (3) · [Property](viewpoint-property.md) (3) · [Relationships](viewpoint-relationships.md) (6) · [Tours](viewpoint-tours.md) (1) · [Users and jobs](viewpoint-users-jobs.md) (36) · [Vendors and territories](viewpoint-vendors-territories.md) (3) · [Workflows](viewpoint-workflows.md) (7)
+[Activity](viewpoint-activity.md) (5) · [Client websites](viewpoint-website.md) (1) · [Commissions](viewpoint-commissions.md) (1) · [Doc](viewpoint-doc.md) (3) · [Documents](viewpoint-documents.md) (1) · [Home and calendar](viewpoint-home-calendar.md) (3) · [Imported deals](viewpoint-imported-deals.md) (9) · [Invoices](viewpoint-invoices.md) (3) · [Knowledge](viewpoint-knowledge.md) (3) · [Leads](viewpoint-leads.md) (2) · [Leases](viewpoint-leases.md) (4) · [Offers](viewpoint-offers.md) (7) · [People](viewpoint-people.md) (3) · [Property](viewpoint-property.md) (3) · [Relationships](viewpoint-relationships.md) (6) · [Tours](viewpoint-tours.md) (1) · [Users and jobs](viewpoint-users-jobs.md) (36) · [Vendors and territories](viewpoint-vendors-territories.md) (3) · [Workflows](viewpoint-workflows.md) (7)
 
 ## Tables
 
