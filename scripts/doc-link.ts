@@ -1,7 +1,7 @@
 import { constants } from "node:fs";
-import { lstat, open, readdir } from "node:fs/promises";
+import { access, lstat, open, readdir, stat } from "node:fs/promises";
 import { homedir, userInfo } from "node:os";
-import { isAbsolute, join } from "node:path";
+import { dirname, isAbsolute, join, resolve } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { z } from "zod";
 import {
@@ -23,6 +23,7 @@ import { docLinkPromptBoundary, macDocPrompt } from "../src/doc-prompt.ts";
 import {
 	backends,
 	codexHome,
+	type DiagramTool,
 	isCodexCatalogValid,
 	type LinkOutcome,
 	type ModelTask,
@@ -135,11 +136,26 @@ const visualRefusal = z.object({
 const probePrompt =
 	'This is a Doc readiness check. Return exactly {"ready":true} as JSON. Do not use any tools.';
 
+async function claimDiagrams(
+	tool: DiagramTool | undefined,
+	claimId: string,
+): Promise<DiagramTool | undefined> {
+	if (!tool) return;
+	try {
+		if (!(await stat(tool.binary)).isFile()) return;
+		await access(tool.binary, constants.X_OK);
+	} catch {
+		return;
+	}
+	return { binary: tool.binary, out: join(tool.out, claimId) };
+}
+
 function chatTask(
 	config: Config,
 	claimId: string,
 	input: string,
-	prompt = macDocPrompt,
+	prompt: string,
+	diagrams?: DiagramTool,
 ): ModelTask {
 	return {
 		input,
@@ -149,6 +165,7 @@ function chatTask(
 			url: new URL("/api/engine/doc/mcp", config.engine).href,
 			claimId,
 			credential: config.credential,
+			...(diagrams && { diagrams }),
 		},
 	};
 }
@@ -246,6 +263,7 @@ type LinkRuntime = {
 	managedSettings?: Parameters<typeof hasManagedPolicy>[0];
 	managedCodexPolicy?: string[];
 	codexCatalog?: string;
+	diagrams?: DiagramTool;
 };
 
 export function postDocLink(
@@ -355,8 +373,9 @@ async function connectsToDocMcp(
 function linkBackend(
 	config: Config,
 	{ backend: name, binary }: RegisteredBackend,
-	{ now, managedSettings, managedCodexPolicy, codexCatalog }: LinkRuntime,
+	runtime: LinkRuntime,
 ) {
+	const { now, managedSettings, managedCodexPolicy, codexCatalog } = runtime;
 	const backend = backends[name];
 	let policyError: string | undefined;
 	let models: DocModel[] = [];
@@ -557,16 +576,7 @@ async function runLeadChild(
 	}
 }
 
-export async function runDocLink(
-	config: Config,
-	runtime: LinkRuntime = {
-		fetch: globalThis.fetch,
-		now: Date.now,
-		wait: () => delay(pollEvery),
-		managedSettings: macManagedSettingsPaths(),
-		managedCodexPolicy: macCodexPolicyPaths(),
-	},
-) {
+export async function runDocLink(config: Config, runtime: LinkRuntime) {
 	const registrations = configuredBackends(config);
 	const selected =
 		"default_backend" in config
@@ -673,7 +683,13 @@ export async function runDocLink(
 			: undefined;
 		const task: ModelTask = chat
 			? {
-					...chatTask(config, claim.claim_id, JSON.stringify(turnInput)),
+					...chatTask(
+						config,
+						claim.claim_id,
+						JSON.stringify(turnInput),
+						macDocPrompt,
+						await claimDiagrams(runtime.diagrams, claim.claim_id),
+					),
 					...(progress && {
 						signal: progress.signal,
 						onProgress: progress.onProgress,
@@ -836,7 +852,17 @@ if (import.meta.main) {
 	const path = process.argv[2];
 	try {
 		if (!path) throw new Error("Doc link needs a configuration file path.");
-		await runDocLink(await readDocLinkConfig(path));
+		await runDocLink(await readDocLinkConfig(path), {
+			fetch: globalThis.fetch,
+			now: Date.now,
+			wait: () => delay(pollEvery),
+			managedSettings: macManagedSettingsPaths(),
+			managedCodexPolicy: macCodexPolicyPaths(),
+			diagrams: {
+				binary: join(homedir(), ".local", "bin", "open-diagram"),
+				out: join(dirname(resolve(path)), "Diagrams"),
+			},
+		});
 	} catch (error) {
 		console.error(error instanceof Error ? error.message : "Doc link failed.");
 		process.exitCode = 1;

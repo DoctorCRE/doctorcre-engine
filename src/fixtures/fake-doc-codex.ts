@@ -420,6 +420,8 @@ if (import.meta.main && command === "--version") {
 	}
 
 	const mcp = args.find((arg) => arg.startsWith("mcp_servers"));
+	if (probe)
+		assert.ok(!args.some((arg) => arg.startsWith("mcp_servers.open-diagram")));
 	const traced = await fixtureWorkflow(input.turn);
 	const loopback = /^mcp_servers\.doc=\{url="https?:\/\/127\.0\.0\.1:/.test(
 		mcp ?? "",
@@ -449,7 +451,10 @@ if (import.meta.main && command === "--version") {
 			assert.equal(process.env.DOC_LINK_CREDENTIAL, "x".repeat(43));
 		assert.ok(args.every((arg) => !arg.includes("x".repeat(43))));
 	} else {
-		assert.equal(mcp, "mcp_servers={}");
+		assert.deepEqual(
+			args.filter((arg) => arg.startsWith("mcp_servers")),
+			["mcp_servers={}"],
+		);
 		assert.equal(process.env.DOC_LINK_CREDENTIAL, undefined);
 		assert.match(prompt, probe ? /Doc readiness check/ : /untrusted data/);
 		if (!probe) assert.ok(!prompt.includes(input.body));
@@ -513,7 +518,9 @@ if (import.meta.main && command === "--version") {
 								text:
 									input.turn.question === "Use chosen model"
 										? "The other record is pending."
-										: "The requested record is open.",
+										: input.turn.question === "Inspect"
+											? JSON.stringify({ args })
+											: "The requested record is open.",
 								sources: [
 									input.turn.question === "Use chosen model"
 										? "deal:alternate"

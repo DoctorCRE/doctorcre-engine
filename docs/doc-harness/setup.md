@@ -9,6 +9,10 @@ The shared template is the Doc instructions, tool definitions, made-up test fixt
 3. Setup writes owner-only `~/Library/Application Support/DoctorCRE Doc/link.json` at mode `0600`. It records the engine origin, credential, and supported backend paths and starts or reloads the existing LaunchAgent. When reloading, setup waits for macOS to remove the old job before replacing the files. The runner reports each detected supported provider and its readiness. Rerun the appropriate command to register another CLI or update local paths. Reuse the same verified credential when the origin and link match. A rejected link needs a fresh credential. A CLI's plan and sign-in stay in that CLI.
 4. Open Ask Doc and check the available providers. On a Codex-only Mac with no saved choice, select and save Codex as first choice before sending the first question. Setup registers Codex without asking for a Claude Code install or sign-in. Send a made-up deal question and open its exact source. Repeat under Dell's login on Dell's Mac, using Dell's link and plan. Provision a future member's DoctorCRE account and record access first, then use the same steps with that member's Mac, account and plans. [Connect a Mac](../new-database.md#connect-a-mac-to-doc)
 
+## Optional diagram tools
+
+To let Doc draw diagrams on a Mac, install open-diagram as a uv or pipx tool so its command is at `~/.local/bin/open-diagram`. PNG output also needs Google Chrome in `/Applications`; without it Doc still gets the SVG. Setup needs no rerun. Doc link checks for the command on each chat claim and never reports a missing one as a readiness problem. [Local diagram tools](tools.md#local-diagram-tools)
+
 ## Ask Doc picker
 
 After [#1508](https://github.com/DoctorCRE/doctorcre-engine/pull/1508), the link probes the real CLI in chat mode and in mail mode. Each reports ready or unavailable with a plain reason. The engine uses the relevant result for claims and backup. The picker adds a catalog with model and effort choices, and uses chat readiness to show available chat providers.
