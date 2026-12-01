@@ -58,7 +58,7 @@ create table if not exists corporate_vendor_category (
 );
 
 create or replace function corporate_vendor_promotion() returns trigger
-language plpgsql as $$
+language plpgsql set search_path = pg_catalog, next, pg_temp as $$
 begin
 	if tg_op = 'UPDATE' and old.promoted_party_id is not null then
 		if new.promoted_party_id is distinct from old.promoted_party_id

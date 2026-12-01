@@ -88,6 +88,14 @@ test("Doc lists every local vendor before any corporate directory firm and label
 		narrowed.map(({ source }: { source: string }) => source),
 		[`corporate_vendor:${directoryFirm}`],
 	);
+	for (const category of ["vendor", "client"])
+		assert.deepEqual(
+			(await tool(request, "find_vendors", { category })).filter(
+				({ network }: { network: string }) => network === "local",
+			),
+			[],
+			category,
+		);
 
 	const answer = await tool(request, "validate_answer", {
 		kind: "answer",

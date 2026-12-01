@@ -10,6 +10,7 @@ const JOE = uuid(1);
 const DELL = uuid(2);
 const LOCAL = uuid(3);
 const SECOND_LOCAL = uuid(4);
+const ASSISTANT = uuid(5);
 
 const copy = await readSchema("copy-corporate-vendors.sql");
 type Door = ReturnType<typeof doorTest>;
@@ -251,6 +252,18 @@ test("the database lets only a partner link a directory firm, to a real vendor, 
 		attempt("select set_config('engine.job', 'corporate_directory', true)"),
 		{ constraint: "corporate_vendor_partner_promotes" },
 	);
+	// A session's own temp tables cannot stand in for the partner list. Dropping cached plans lets the trigger see them.
+	await assert.rejects(
+		attempt(`select set_config('engine.job', 'old_system', true);
+			insert into party (id, kind, name) values ('${ASSISTANT}', 'person', 'Example Assistant');
+			insert into app_user (id, slug) values ('${ASSISTANT}', 'assistant');
+			select set_config('engine.job', '', true);
+			select set_config('engine.user_id', '${ASSISTANT}', true);
+			create temp table app_user (id uuid, is_account_partner boolean) on commit drop;
+			insert into pg_temp.app_user values ('${ASSISTANT}', true);
+			discard plans;`),
+		{ constraint: "corporate_vendor_partner_promotes" },
+	);
 	await assert.rejects(
 		attempt(`select set_config('engine.user_id', '${JOE}', true)`, JOE),
 		{
@@ -392,6 +405,13 @@ test("a partner promotes a directory firm into the local network once, or links 
 		await promote(alpha, { idempotency_key: randomUUID(), party_id: party }),
 		[200, { id: alpha, party_id: party, existing: true }],
 	);
+	assert.deepEqual(
+		await promote(alpha.toUpperCase(), {
+			idempotency_key: randomUUID(),
+			party_id: party.toUpperCase(),
+		}),
+		[200, { id: alpha, party_id: party, existing: true }],
+	);
 	const [conflict, refusal] = await promote(alpha, {
 		idempotency_key: randomUUID(),
 		party_id: LOCAL,
@@ -422,6 +442,34 @@ test("a partner promotes a directory firm into the local network once, or links 
 		idempotency_key: randomUUID(),
 	});
 	assert.equal(missing, 404);
+});
+
+test("merging two promoted vendors moves both directory firms to the survivor", async (t) => {
+	const { door, db } = await directory(t);
+	for (const [slug, party_id] of [
+		["alpha-lending", LOCAL],
+		["birch-law", SECOND_LOCAL],
+	] as const) {
+		const [status] = await door.save(
+			{ user: "joe" },
+			`vendors/corporate/${await corporateId(db, slug)}/promote`,
+			{ idempotency_key: randomUUID(), party_id },
+		);
+		assert.equal(status, 201, slug);
+	}
+	await db.query(`begin;
+		select set_config('engine.user_id', '${JOE}', true);
+		set local role engine;
+		select merge_party('${SECOND_LOCAL}', '${LOCAL}');
+		set constraints all immediate;
+		commit;`);
+	const { rows } = await db.query(
+		"select slug, promoted_party_id from corporate_vendor where promoted_party_id is not null order by slug",
+	);
+	assert.deepEqual(rows, [
+		{ slug: "alpha-lending", promoted_party_id: LOCAL },
+		{ slug: "birch-law", promoted_party_id: LOCAL },
+	]);
 });
 
 test("the corporate vendor migration runs twice on a prior database and matches fresh storage", async () => {
@@ -460,6 +508,10 @@ test("the corporate vendor migration runs twice on a prior database and matches 
 				from relations r join pg_index i on i.indrelid = r.oid join pg_class c on c.oid = i.indexrelid
 				union all
 				select 'job', slug, label from job where slug = 'corporate_directory'
+				union all
+				select 'function', p.proname, concat_ws(':', p.proconfig::text, p.proacl::text, pg_get_functiondef(p.oid))
+				from pg_proc p
+				where p.oid in ('next.corporate_vendor_promotion()'::regprocedure, 'next.trimmed_texts(text[])'::regprocedure)
 				order by 1, 2, 3`);
 		const fresh = copyTest();
 		await fresh.setup();

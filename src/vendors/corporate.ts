@@ -116,6 +116,7 @@ function searchLocalVendors(
 		where pr.role = 'vendor'
 			and (${term}::text is null or p.name ilike ${term})
 			and (${category}::text is null or exists (select from party_role cr
+				join role r on r.slug = cr.role and r.category_of = 'vendor'
 				where cr.party_id = p.id and cr.role = ${category}))
 			and (${vertical}::text is null or exists (select from vendor_vertical vv
 				where vv.party_id = p.id and lower(vv.vertical) = lower(${vertical})))
@@ -183,12 +184,20 @@ export const corporateVendorReads = new Hono<DatabaseEnv>().get(
 
 type Promotion = { idempotency_key: string; id: string; party_id?: string };
 
+// PostgreSQL answers UUIDs in lower case, so the request's are compared that way.
 function parsePromotion(id: string, body: JsonObject) {
-	return fit(
+	const promotion = fit(
 		{ ...body, id },
 		{ idempotency_key: isUuid, id: isUuid, party_id: optional(isUuid) },
 		["idempotency_key", "id"],
 	);
+	if (promotion instanceof Refusal) return promotion;
+	const { party_id } = promotion;
+	return {
+		...promotion,
+		id: promotion.id.toLowerCase(),
+		...(party_id !== undefined && { party_id: party_id.toLowerCase() }),
+	};
 }
 
 async function vendorParty(

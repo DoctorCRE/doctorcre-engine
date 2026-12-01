@@ -8991,6 +8991,9 @@ begin
 	return null;
 end $$;
 revoke execute on function corporate_vendor_promotion() from public;
+do $$ begin
+	execute format('alter function corporate_vendor_promotion() set search_path = pg_catalog, %I, pg_temp', current_schema());
+end $$;
 
 create trigger corporate_vendor_promotion after insert or update of promoted_party_id on corporate_vendor
 	for each row execute function corporate_vendor_promotion();
