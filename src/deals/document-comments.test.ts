@@ -40,13 +40,10 @@ const page2Shifted =
 const key = () => ({ idempotency_key: randomUUID() });
 
 // Minimal Doc mount for reading, editing, and approving the D-D3 draft card.
-const docApp = new Hono<{
-	Bindings: NextSaveEnv["Bindings"];
-	Variables: NextSaveEnv["Variables"] & { partner: { slug: string } };
-}>()
+const docApp = new Hono<NextSaveEnv>()
 	.use("/api/engine/doc/*", async (c, next) => {
 		const slug = c.req.header("x-test-partner") ?? "joe";
-		c.set("partner", { slug });
+		c.set("partner", { slug, display: slug });
 		await next();
 	})
 	.use("/api/engine/doc/*", userStamp)

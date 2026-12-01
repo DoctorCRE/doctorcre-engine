@@ -1,11 +1,9 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { after, before, test } from "node:test";
-import { Hono } from "hono";
 import pg from "pg";
 import { Refusal } from "./answer.ts";
 import { nextPartnerRead, nextTransaction } from "./next-connection.ts";
-import { type NextSaveEnv, userStamp } from "./next-door.ts";
 import { stampNextSave } from "./next-save.ts";
 import {
 	type AcknowledgeVisitResult,
@@ -13,15 +11,12 @@ import {
 	type RecordKind,
 	type RecordVisitSnapshot,
 	readRecordSinceLastVisit,
-	recordVisitReads,
-	recordVisitSaves,
 } from "./record-visits.ts";
 import { SaveRefusal } from "./save.ts";
-import { requireSession } from "./session.ts";
 import { readSchema } from "./test-copy.ts";
 import { doorTest } from "./test-door.ts";
 
-const { db, setup, cleanup, connectionString, readerUrl, writerUrl } =
+const { db, setup, cleanup, connectionString, readerUrl, writerUrl, request } =
 	doorTest();
 
 const alex = randomUUID();
@@ -43,41 +38,12 @@ const homeUpdateId = randomUUID();
 const joe = { slug: "joe", id: alex };
 const dell = { slug: "dell", id: blair };
 
-const testApp = new Hono<NextSaveEnv>();
-testApp.use("/api/engine/*", requireSession);
-testApp.use("/api/engine/*", userStamp);
-testApp.route("/api/engine", recordVisitReads);
-testApp.route("/api/engine", recordVisitSaves);
-
 function httpRequest(
 	partnerSlug: string,
 	path: string,
 	init: RequestInit = {},
 ) {
-	return testApp.request(
-		new URL(`/api/engine/${path}`, "https://engine.example.test").href,
-		{
-			...init,
-			headers: {
-				Cookie: "__Host-dealroom_session=example",
-				Origin: "https://engine.example.test",
-				"Sec-Fetch-Site": "same-origin",
-				"x-carr-csrf": "example",
-				...init.headers,
-			},
-		},
-		{
-			DATABASE: { connectionString: readerUrl },
-			DATABASE_WRITER: { connectionString: writerUrl },
-			CARR: {
-				fetch: async () =>
-					Response.json({
-						actor: { slug: partnerSlug, display: partnerSlug },
-						csrf_token: "example",
-					}),
-			},
-		},
-	);
+	return request({ user: partnerSlug }, path, init);
 }
 
 const asUser = (userId: string, statement: string) =>

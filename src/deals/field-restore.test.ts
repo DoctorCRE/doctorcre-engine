@@ -1,24 +1,20 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { after, before, test } from "node:test";
-import { Hono } from "hono";
 import { nextTransaction } from "../next-connection.ts";
-import type { NextSaveEnv } from "../next-door.ts";
 import { stampNextSave } from "../next-save.ts";
-import type { DatabaseEnv } from "../reader.ts";
 import { isArguments } from "../save-door.ts";
 import { readSchema } from "../test-copy.ts";
 import { doorTest } from "../test-door.ts";
 import { SCALAR_DEAL_FIELDS } from "./field-history.ts";
 import {
-	dealFieldRestore,
 	type RestoreDealFieldsInput,
 	restoreDealFields,
 	type UndoDealFieldRestoreInput,
 	undoDealFieldRestore,
 } from "./field-restore.ts";
 
-const { db, readerUrl, writerUrl, setup, cleanup, save, request } = doorTest();
+const { db, writerUrl, setup, cleanup, save, request } = doorTest();
 
 const ALEX = randomUUID();
 const BLAIR = randomUUID();
@@ -28,36 +24,18 @@ const CLIENT = randomUUID();
 const PROPERTY = randomUUID();
 const LEASE = randomUUID();
 
-// Local test mount of dealFieldRestore matching partnerApi middleware in src/worker.ts.
-const restoreApp = new Hono<DatabaseEnv & NextSaveEnv>();
-restoreApp.use("/api/engine/*", async (c, next) => {
-	const slug = c.req.header("x-test-partner") ?? "alex";
-	c.set("partner", { slug, display: slug });
-	c.set("stamp", { user: slug });
-	await next();
-});
-restoreApp.route("/api/engine", dealFieldRestore);
-
 async function callRestore(
 	partner: string,
 	path: string,
 	init: RequestInit = {},
 ): Promise<[number, Record<string, unknown>]> {
-	const response = await restoreApp.request(
-		`https://engine.example.test/api/engine/${path}`,
-		{
-			...init,
-			headers: {
-				"x-test-partner": partner,
-				...(init.body ? { "content-type": "application/json" } : {}),
-				...init.headers,
-			},
+	const response = await request({ user: partner }, path, {
+		...init,
+		headers: {
+			...(init.body ? { "content-type": "application/json" } : {}),
+			...init.headers,
 		},
-		{
-			DATABASE: { connectionString: readerUrl },
-			DATABASE_WRITER: { connectionString: writerUrl },
-		},
-	);
+	});
 	const body: unknown = await response.json();
 	assert.ok(isArguments(body));
 	return [response.status, body];
