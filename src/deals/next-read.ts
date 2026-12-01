@@ -45,6 +45,14 @@ const notInvoicedDeal = sql<boolean>`not exists (
 	select from imported_deal_invoiced idi where idi.deal_id = d.id
 )`;
 
+export const OPEN_DEAL_TABLES = [
+	"deal",
+	"imported_deal_board",
+	"deal_phase_change",
+	"commission_payment",
+	"imported_deal_invoiced",
+] as const;
+
 export function selectOpenDeals(
 	db: Transaction<DB>,
 	options: { activeOnly?: boolean } = {},

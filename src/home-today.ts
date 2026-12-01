@@ -39,8 +39,10 @@ type StepRow = Parameters<typeof stepCopy>[0] &
 		deal_ended: boolean;
 	};
 
-const emailsOf = (m: Meeting) =>
-	[m.organizer, ...m.attendees].flatMap((p) => p.email ?? []);
+export const emailsOf = (meeting: Meeting) =>
+	[meeting.organizer, ...meeting.attendees].flatMap(
+		(person) => person.email ?? [],
+	);
 export const noMeetings = (reason: string) => ({
 	state: "unavailable" as const,
 	reason,
@@ -78,6 +80,70 @@ function handledReviewKeys(stored: unknown) {
 	);
 }
 
+export async function readMeetingMatches(
+	db: Transaction<DB>,
+	addresses: string[],
+) {
+	if (!addresses.length) return [];
+	const openDeals = selectOpenDeals(db)
+		.where(
+			sql<boolean>`d.id = any(array(select dp.deal_id from scope s join deal_party dp on dp.party_id = s.party_id))`,
+		)
+		.leftJoin("deal_party as c", (join) =>
+			join.onRef("c.deal_id", "=", "d.id").on("c.role", "=", "client"),
+		)
+		.leftJoin("party as cp", "cp.id", "c.party_id")
+		.select(["d.id", "d.name", "cp.name as client_name"]);
+	return (
+		await sql<Match>`
+			with matched as (
+				select distinct pe.address::text as email, p.id as party_id, p.name as party_name, true as direct
+				from party_email pe join party p on p.id = pe.party_id
+				where pe.address::text = any(${addresses}::text[]) and not exists (select from app_user u where u.id = p.id)
+			), scope as (
+				select email, party_id, party_name, direct from matched
+				union select m.email, c.id, c.name, false from matched m
+				join party_company pc on pc.person_id = m.party_id and pc.ended_on is null
+				join party c on c.id = pc.company_id
+			), open_deals as (${openDeals})
+			select distinct s.email, s.party_name, d.id as deal_id, d.name as deal_name, d.client_name, s.direct
+			from scope s left join deal_party dp on dp.party_id = s.party_id left join open_deals d on d.id = dp.deal_id
+			order by d.name nulls last, d.id nulls last, s.direct desc, s.party_name
+		`.execute(db)
+	).rows;
+}
+
+export function attachMatches(items: Meeting[], matches: Match[]) {
+	return items.map((meeting) => {
+		const emails = new Set(emailsOf(meeting));
+		const rows = matches.filter((row) => emails.has(row.email));
+		const seen = new Set<string>();
+		const possible_deals = rows.flatMap((row) => {
+			if (!row.deal_id || !row.deal_name || seen.has(row.deal_id)) return [];
+			seen.add(row.deal_id);
+			return [
+				{
+					id: row.deal_id,
+					name: row.deal_name,
+					client_name: row.client_name,
+					open_url: `/deals?deal=${row.deal_id}`,
+				},
+			];
+		});
+		return {
+			...meeting,
+			context_label: possible_deals.length
+				? possible_deals.map((deal) => deal.name).join(", ")
+				: (rows[0]?.party_name ?? null),
+			open_url:
+				possible_deals.length === 1
+					? (possible_deals[0]?.open_url ?? null)
+					: null,
+			possible_deals,
+		};
+	});
+}
+
 // One partner's stored Outlook occurrences that overlap [from_at, until_at).
 export async function readMeetings(
 	db: Transaction<DB>,
@@ -97,62 +163,8 @@ export async function readMeetings(
 	if (!section || section.state === "unavailable")
 		return noMeetings("Outlook calendar data could not be read.");
 	const addresses = [...new Set(section.items.flatMap(emailsOf))];
-	const openDeals = selectOpenDeals(db)
-		.where(
-			sql<boolean>`d.id = any(array(select dp.deal_id from scope s join deal_party dp on dp.party_id = s.party_id))`,
-		)
-		.leftJoin("deal_party as c", (join) =>
-			join.onRef("c.deal_id", "=", "d.id").on("c.role", "=", "client"),
-		)
-		.leftJoin("party as cp", "cp.id", "c.party_id")
-		.select(["d.id", "d.name", "cp.name as client_name"]);
-	const matches = addresses.length
-		? (
-				await sql<Match>`
-					with matched as (
-						select distinct pe.address::text as email, p.id as party_id, p.name as party_name, true as direct
-						from party_email pe join party p on p.id = pe.party_id
-						where pe.address::text = any(${addresses}::text[]) and not exists (select from app_user u where u.id = p.id)
-					), scope as (
-						select email, party_id, party_name, direct from matched
-						union select m.email, c.id, c.name, false from matched m
-						join party_company pc on pc.person_id = m.party_id and pc.ended_on is null
-						join party c on c.id = pc.company_id
-					), open_deals as (${openDeals})
-					select distinct s.email, s.party_name, d.id as deal_id, d.name as deal_name, d.client_name, s.direct
-					from scope s left join deal_party dp on dp.party_id = s.party_id left join open_deals d on d.id = dp.deal_id
-					order by d.name nulls last, d.id nulls last, s.direct desc, s.party_name
-				`.execute(db)
-			).rows
-		: [];
-	const items = section.items.map((meeting) => {
-		const emails = new Set(emailsOf(meeting));
-		const rows = matches.filter((r) => emails.has(r.email));
-		const seen = new Set<string>();
-		const possible_deals = rows.flatMap((r) => {
-			if (!r.deal_id || !r.deal_name || seen.has(r.deal_id)) return [];
-			seen.add(r.deal_id);
-			return [
-				{
-					id: r.deal_id,
-					name: r.deal_name,
-					client_name: r.client_name,
-					open_url: `/deals?deal=${r.deal_id}`,
-				},
-			];
-		});
-		return {
-			...meeting,
-			context_label: possible_deals.length
-				? possible_deals.map((d) => d.name).join(", ")
-				: (rows[0]?.party_name ?? null),
-			open_url:
-				possible_deals.length === 1
-					? (possible_deals[0]?.open_url ?? null)
-					: null,
-			possible_deals,
-		};
-	});
+	const matches = await readMeetingMatches(db, addresses);
+	const items = attachMatches(section.items, matches);
 	const warnings = isArguments(stored) ? stored.warnings : undefined;
 	return {
 		state: section.state,

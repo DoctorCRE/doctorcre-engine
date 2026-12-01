@@ -2,21 +2,186 @@ import { Hono } from "hono";
 import { sql, type Transaction } from "kysely";
 import { answerNextRead, checkFields, Refusal, refuse } from "../answer.ts";
 import { isCalendarDate } from "../calendar-date.ts";
-import { selectOpenDeals } from "../deals/next-read.ts";
+import { OPEN_DEAL_TABLES, selectOpenDeals } from "../deals/next-read.ts";
 import { homeDayAt } from "../home-steps.ts";
-import { isolate, noMeetings, readMeetings } from "../home-today.ts";
+import {
+	attachMatches,
+	emailsOf,
+	isolate,
+	noMeetings,
+	readMeetingMatches,
+	readMeetings,
+} from "../home-today.ts";
 import type { DB } from "../next-database.d.ts";
 import type { DatabaseEnv } from "../reader.ts";
+import { isArguments } from "../save-door.ts";
+import { meetingsFromSnapshot } from "./meetings.ts";
 
 // Six weeks covers a whole month grid.
 const MAX_DAYS = 42;
 const DAY_MS = 86_400_000;
 
+const AGENDA_TABLES = ["calendar_agenda"] as const;
+const MATCH_TABLES = [
+	"party_email",
+	"party",
+	"app_user",
+	"party_company",
+	"deal_party",
+	...OPEN_DEAL_TABLES,
+] as const;
+const TOUR_TABLES = [
+	"tour_plan",
+	"tour_stop",
+	"app_user",
+	...OPEN_DEAL_TABLES,
+] as const;
+
 type Range = { from: string; to: string };
+type Partner = { id: string; slug: string; name: string };
 type Clock = Record<"today" | "from_at" | "until_at", string> & {
 	is_partner: boolean | null;
-	partners: { id: string; slug: string; name: string }[];
+	partners: Partner[];
+	can_read_agendas: boolean;
+	can_read_matches: boolean;
+	can_read_tours: boolean;
 };
+
+const readable = (tables: readonly string[]) =>
+	sql<boolean>`(select bool_and(coalesce(has_table_privilege(to_regclass(t), 'select'), false)) from unnest(${tables}::text[]) t)`;
+
+function stripReviews<T extends { follow_up_reviews: unknown }>({
+	follow_up_reviews: _,
+	...section
+}: T) {
+	return section;
+}
+
+async function readPartnerMeetings(
+	db: Transaction<DB>,
+	clock: Clock,
+	window: Record<"today" | "now_at" | "from_at" | "until_at", string>,
+) {
+	if (!clock.can_read_agendas) {
+		const sections = [];
+		for (const partner of clock.partners) {
+			const section = stripReviews(
+				await isolate(
+					db,
+					() => readMeetings(db, partner.id, window, false),
+					noMeetings(`${partner.name}'s meetings could not be loaded.`),
+				),
+			);
+			sections.push({ partner: partner.slug, name: partner.name, ...section });
+		}
+		return sections;
+	}
+
+	const snapshots = clock.partners.length
+		? new Map(
+				(
+					await sql<{ user_id: string; snapshot: unknown }>`
+						select a.user_id, a.snapshot
+						from calendar_agenda a
+						where a.user_id = any(${clock.partners.map((partner) => partner.id)}::uuid[])
+					`.execute(db)
+				).rows.map((row) => [row.user_id, row.snapshot]),
+			)
+		: new Map<string, unknown>();
+
+	const fromMs = Date.parse(window.from_at);
+	const untilMs = Date.parse(window.until_at);
+	const now = new Date(window.now_at);
+
+	const parsed = clock.partners.map((partner) => {
+		const stored = snapshots.get(partner.id) ?? null;
+		if (stored === null) {
+			return {
+				partner,
+				fallback: stripReviews(
+					noMeetings("No calendar snapshot has been synced from Outlook yet."),
+				),
+			};
+		}
+		try {
+			const section = meetingsFromSnapshot(stored, now, {
+				fromMs,
+				untilMs,
+				reviews: false,
+			});
+			if (!section || section.state === "unavailable") {
+				return {
+					partner,
+					fallback: stripReviews(
+						noMeetings("Outlook calendar data could not be read."),
+					),
+				};
+			}
+			const addresses = [...new Set(section.items.flatMap(emailsOf))];
+			return { partner, stored, section, addresses };
+		} catch {
+			return {
+				partner,
+				fallback: stripReviews(
+					noMeetings(`${partner.name}'s meetings could not be loaded.`),
+				),
+			};
+		}
+	});
+
+	const allAddresses = clock.can_read_matches
+		? [
+				...new Set(
+					parsed.flatMap((entry) =>
+						"addresses" in entry ? entry.addresses : [],
+					),
+				),
+			]
+		: [];
+	const matches = await readMeetingMatches(db, allAddresses);
+
+	const meetings = [];
+	for (const entry of parsed) {
+		const { partner } = entry;
+		if ("fallback" in entry) {
+			meetings.push({
+				partner: partner.slug,
+				name: partner.name,
+				...entry.fallback,
+			});
+			continue;
+		}
+		if (entry.addresses.length > 0 && !clock.can_read_matches) {
+			const section = stripReviews(
+				await isolate(
+					db,
+					() => readMeetings(db, partner.id, window, false),
+					noMeetings(`${partner.name}'s meetings could not be loaded.`),
+				),
+			);
+			meetings.push({ partner: partner.slug, name: partner.name, ...section });
+			continue;
+		}
+		const warnings = isArguments(entry.stored)
+			? entry.stored.warnings
+			: undefined;
+		meetings.push({
+			partner: partner.slug,
+			name: partner.name,
+			state: entry.section.state,
+			reason: null,
+			observed_at: entry.section.observed_at,
+			meetings_may_be_missing:
+				Array.isArray(warnings) &&
+				warnings.some(
+					(warning) => isArguments(warning) && warning.code === "undecoded",
+				),
+			notes: entry.section.notes,
+			items: attachMatches(entry.section.items, matches),
+		});
+	}
+	return meetings;
+}
 
 export async function readCalendarMeetings(
 	db: Transaction<DB>,
@@ -24,6 +189,7 @@ export async function readCalendarMeetings(
 	{ from, to }: Range,
 	now_at: string,
 ) {
+	// Pre-check relation grants so the healthy hot path avoids per-section SAVEPOINT round-trips.
 	const [clock] = (
 		await sql<Clock>`
 			select ${homeDayAt(sql`${now_at}::timestamptz`)}::text as today,
@@ -31,7 +197,10 @@ export async function readCalendarMeetings(
 				((${to}::date + 1)::timestamp at time zone 'America/Chicago') as until_at,
 				u.is_account_partner as is_partner,
 				coalesce((select jsonb_agg(jsonb_build_object('id', au.id, 'slug', au.slug, 'name', p.name) order by au.slug)
-					from app_user au join party p on p.id = au.id where au.is_account_partner), '[]') as partners
+					from app_user au join party p on p.id = au.id where au.is_account_partner), '[]') as partners,
+				${readable(AGENDA_TABLES)} as can_read_agendas,
+				${readable(MATCH_TABLES)} as can_read_matches,
+				${readable(TOUR_TABLES)} as can_read_tours
 			from app_user u where u.id = ${userId}::uuid
 		`.execute(db)
 	).rows;
@@ -43,20 +212,19 @@ export async function readCalendarMeetings(
 		until_at: new Date(clock.until_at).toISOString(),
 	};
 	// Both partners see every meeting (decision 210).
-	const meetings = [];
-	for (const partner of clock.partners) {
-		const { follow_up_reviews: _, ...section } = await isolate(
-			db,
-			() => readMeetings(db, partner.id, window, false),
-			noMeetings(`${partner.name}'s meetings could not be loaded.`),
-		);
-		meetings.push({ partner: partner.slug, name: partner.name, ...section });
-	}
-	const tours = await isolate(db, () => readPlannedTours(db, { from, to }), {
+	const meetings = await readPartnerMeetings(db, clock, window);
+	const toursFallback = {
 		state: "unavailable" as const,
 		reason: "Planned tours could not be loaded.",
 		items: [],
-	});
+	};
+	const tours = clock.can_read_tours
+		? await readPlannedTours(db, { from, to })
+		: await isolate(
+				db,
+				() => readPlannedTours(db, { from, to }),
+				toursFallback,
+			);
 	return {
 		ok: true,
 		schema_version: "calendar-meetings.v1",
