@@ -3,6 +3,10 @@ import { sql, type Transaction } from "kysely";
 import { z } from "zod";
 import { Refusal } from "./answer.ts";
 import type { JsonObject } from "./database.d.ts";
+import {
+	isClauseCommentsUnavailable,
+	projectClauseEmailDraftComments,
+} from "./deals/document-comments.ts";
 import { type SendOutcome, sendOutcome } from "./home-email-thread.ts";
 import type { DB } from "./next-database.d.ts";
 import { answerNextSave, type NextSaveEnv } from "./next-door.ts";
@@ -290,6 +294,11 @@ export async function checkDocEmailDestination(
 		select doc_email_destination(d) as live from doc_email_draft d where id = ${draft.id}
 	`.execute(tx);
 	if (!destination?.live) return { reason: "destination_unavailable" };
+	if (draft.target_kind === "deal") {
+		const comments = await projectClauseEmailDraftComments(tx, draft.id);
+		if (comments && isClauseCommentsUnavailable(comments))
+			return { reason: "destination_unavailable" };
+	}
 	if (draft.target_kind === "vendor") {
 		const vendor = await readVendorOutreach(tx, draft.target_id);
 		if (!vendor) return { reason: "destination_unavailable" };
@@ -426,6 +435,13 @@ export function changeDocEmail(action: "edit" | "approve") {
 						content.recipients ?? draft.recipients,
 					);
 					if (refusal) fail(409, "draft_changed", { ...refusal, version });
+				} else if (draft.target_kind === "deal") {
+					const comments = await projectClauseEmailDraftComments(tx, draft.id);
+					if (comments && isClauseCommentsUnavailable(comments))
+						fail(409, "draft_changed", {
+							reason: "destination_unavailable",
+							version,
+						});
 				}
 				const saved = await tx
 					.updateTable("doc_email_draft")

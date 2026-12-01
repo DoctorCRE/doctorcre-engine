@@ -64,6 +64,7 @@ viewpoints:
     distance: 0
     tables:
       - next.deal
+      - next.deal_field_restore
       - next.deal_kind
       - next.deal_open_name
       - next.deal_party
@@ -157,6 +158,7 @@ viewpoints:
     desc: Tables in this area and their foreign keys, including links to other areas.
     distance: 0
     tables:
+      - next.deal_document_comment
       - next.document
       - next.document_extraction
       - next.document_kind
@@ -197,6 +199,7 @@ viewpoints:
     tables:
       - next.activity
       - next.activity_about
+      - next.activity_document_citation
       - next.deal_attention_alert
       - next.next_step
   - id: home-calendar
@@ -310,6 +313,8 @@ viewpoints:
       - next.contract_date_warning_preference
       - next.imported_change
       - next.morning_digest_preference
+      - next.record_seen
+      - next.record_seen_change
       - next.save_receipt
       - next.user_preference
   - id: ontology

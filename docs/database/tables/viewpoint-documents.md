@@ -2,6 +2,27 @@
 
 Each line shows a connection. The foreign keys below name the exact columns.
 
+### Deal document comment
+
+```mermaid
+---
+config:
+  layout: elk
+  flowchart:
+    htmlLabels: false
+---
+flowchart LR
+  center["Deal document comment"]
+  n0["Activity (area)"]
+  center --- n0
+  n1["Document"]
+  center --- n1
+  n2["Document extraction"]
+  center --- n2
+  n3["Users and jobs (area)"]
+  center --- n3
+```
+
 ### Document
 
 ```mermaid
@@ -13,20 +34,20 @@ config:
 ---
 flowchart LR
   center["Document"]
-  n0["Deals (area)"]
+  n0["Activity (area)"]
   center --- n0
-  center --- center
-  n2["Document extraction"]
+  n1["Deal document comment"]
+  center --- n1
+  n2["Deals (area)"]
   center --- n2
-  n3["Document kind"]
-  center --- n3
-  n4["Email (area)"]
+  center --- center
+  n4["Document extraction"]
   center --- n4
-  n5["Knowledge (area)"]
+  n5["Document kind"]
   center --- n5
-  n6["Lead document"]
+  n6["Email (area)"]
   center --- n6
-  n7["Leases (area)"]
+  n7["Knowledge (area)"]
   center --- n7
 ```
 
@@ -39,14 +60,18 @@ config:
 ---
 flowchart LR
   center["Document"]
-  n0["Marketing posts (area)"]
+  n0["Lead document"]
   center --- n0
-  n1["Offers (area)"]
+  n1["Leases (area)"]
   center --- n1
-  n2["Party document"]
+  n2["Marketing posts (area)"]
   center --- n2
-  n3["Users and jobs (area)"]
+  n3["Offers (area)"]
   center --- n3
+  n4["Party document"]
+  center --- n4
+  n5["Users and jobs (area)"]
+  center --- n5
 ```
 
 ### Document extraction
@@ -60,12 +85,16 @@ config:
 ---
 flowchart LR
   center["Document extraction"]
-  n0["Document"]
+  n0["Activity (area)"]
   center --- n0
-  n1["Lead document"]
+  n1["Deal document comment"]
   center --- n1
-  n2["Users and jobs (area)"]
+  n2["Document"]
   center --- n2
+  n3["Lead document"]
+  center --- n3
+  n4["Users and jobs (area)"]
+  center --- n4
 ```
 
 ### Document kind
@@ -132,7 +161,16 @@ flowchart LR
 
 | From table and columns                                                                          | To table and columns                                                                 |
 | ----------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------ |
+| [activity_document_citation](next.activity_document_citation.md) (`comment_id`)                 | [deal_document_comment](next.deal_document_comment.md) (`id`)                        |
+| [activity_document_citation](next.activity_document_citation.md) (`document_id`, `deal_id`)     | [document](next.document.md) (`id`, `deal_id`)                                       |
+| [activity_document_citation](next.activity_document_citation.md) (`extraction_id`)              | [document_extraction](next.document_extraction.md) (`id`)                            |
 | [critical_date](next.critical_date.md) (`document_id`)                                          | [document](next.document.md) (`id`)                                                  |
+| [deal_document_comment](next.deal_document_comment.md) (`author_user_id`)                       | [app_user](next.app_user.md) (`id`)                                                  |
+| [deal_document_comment](next.deal_document_comment.md) (`changed_by_user_id`)                   | [app_user](next.app_user.md) (`id`)                                                  |
+| [deal_document_comment](next.deal_document_comment.md) (`changed_for_user_id`)                  | [app_user](next.app_user.md) (`id`)                                                  |
+| [deal_document_comment](next.deal_document_comment.md) (`document_id`, `deal_id`)               | [document](next.document.md) (`id`, `deal_id`)                                       |
+| [deal_document_comment](next.deal_document_comment.md) (`extraction_id`)                        | [document_extraction](next.document_extraction.md) (`id`)                            |
+| [deal_document_comment](next.deal_document_comment.md) (`changed_by_job`)                       | [job](next.job.md) (`slug`)                                                          |
 | [document](next.document.md) (`changed_by_user_id`)                                             | [app_user](next.app_user.md) (`id`)                                                  |
 | [document](next.document.md) (`changed_for_user_id`)                                            | [app_user](next.app_user.md) (`id`)                                                  |
 | [document](next.document.md) (`deal_id`)                                                        | [deal](next.deal.md) (`id`)                                                          |
@@ -167,10 +205,11 @@ flowchart LR
 
 Numbers count foreign keys between the two areas.
 
-[Deals](viewpoint-deals.md) (1) · [Email](viewpoint-email.md) (2) · [Knowledge](viewpoint-knowledge.md) (1) · [Leases](viewpoint-leases.md) (2) · [Marketing posts](viewpoint-marketing-posts.md) (1) · [Offers](viewpoint-offers.md) (1) · [People](viewpoint-people.md) (2) · [Users and jobs](viewpoint-users-jobs.md) (12)
+[Activity](viewpoint-activity.md) (3) · [Deals](viewpoint-deals.md) (1) · [Email](viewpoint-email.md) (2) · [Knowledge](viewpoint-knowledge.md) (1) · [Leases](viewpoint-leases.md) (2) · [Marketing posts](viewpoint-marketing-posts.md) (1) · [Offers](viewpoint-offers.md) (1) · [People](viewpoint-people.md) (2) · [Users and jobs](viewpoint-users-jobs.md) (16)
 
 ## Tables
 
+- [Deal document comment](next.deal_document_comment.md)
 - [Document](next.document.md)
 - [Document extraction](next.document_extraction.md)
 - [Document kind](next.document_kind.md)

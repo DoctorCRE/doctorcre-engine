@@ -30,6 +30,8 @@ Which purchase and land workflow revisions, typical lengths and evidence count t
 
 Should the first open establish a baseline and each visible open acknowledge that snapshot, as recommended for fewer clicks, or should the first open show all available history and later visits wait for explicit dismissal, which keeps the changes visible longer?
 
+**Decision (2026-12-01, coordinator):** The first visible open establishes a baseline (zero unseen wall of old history) and each subsequent visible open acknowledges only that exact represented snapshot.
+
 ## Q09 Panel and shortcut
 
 Should a visible **Reopen last record** action back up the browser-reserved shortcut within the current tab and should the panel show only approved status actions, as recommended, or should reopen survive reload or the status line gain more actions, which adds stored navigation or new behavior?
@@ -37,6 +39,8 @@ Should a visible **Reopen last record** action back up the browser-reserved shor
 ## Q10 Restore and Undo
 
 Should Restore start with editable scalar fields and seven days of Undo, as recommended, or cover a broader set or a different window, which changes the number of interdependent edits or delayed conflicts to handle?
+
+**Decision (2026-12-01, coordinator ruling per Standing Order #6):** Adopted recommendation — start with editable scalar deal fields (`name`, `kind`, `reason`, `owner_user_id`, `market_id`, `market_city`, `closed_value`, `parking_reason`, `parking_note`, `needs_attention`, `renews_lease_id`) and a seven-day receipt-based Undo window (`deal_field_restore`), keeping automatic phase Undo (`POST /deals/:deal/phase/undo`) separate.
 
 ## Q11 Record preview
 
@@ -67,6 +71,8 @@ Which worked examples should govern TI, free rent, escalation and commission est
 ## Q19 Clause comments
 
 Should clause comments be shared with both partners, editable and removable by their author, and stay on the document after sending, as recommended, or should they start private or mark sent groups, which adds visibility or delivery state to manage?
+
+**Decision (2026-12-01, coordinator ruling per Standing Order #6):** Adopted recommendation. Clause comments are shared with both partners, editable and removable only by their author, and stay on the document after preparing or sending an email.
 
 ## Q20 Workflow triggers
 

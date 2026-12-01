@@ -164,6 +164,7 @@ type ShareBody<Path> = Path extends "/shares"
 
 type Body<Path> = {
 	error?: string;
+	fields?: string[];
 } & (Path extends `/conversations/${string}/turns/${string}/edit`
 	? {
 			conversation_id: string;
