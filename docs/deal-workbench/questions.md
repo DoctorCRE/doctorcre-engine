@@ -58,6 +58,8 @@ Should in-app preview roll out to PDF and images first, as recommended to limit 
 
 Should comparisons show changes only between consecutive rounds for the same property, as recommended, or also compare rounds across properties, which can put unlike units and terms side by side?
 
+**Decision (2026-12-01, coordinator):** Compare changes only between consecutive filed rounds for the same property, preserving zero versus unknown, and never across properties.
+
 ## Q18 Offer calculation
 
 Which worked examples should govern TI, free rent, escalation and commission estimates, with examples for each covered lease pattern recommended over starting with known subtotals alone, which would limit what a counteroffer comparison shows?

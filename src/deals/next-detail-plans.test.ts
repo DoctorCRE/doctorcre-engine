@@ -17,6 +17,7 @@ const joe = id(1);
 const dell = id(2);
 const client = id(3);
 const property = id(4);
+const listingAgent = id(5);
 const batchedDeal = id(10);
 const cancelledTourDeal = id(11);
 const busyMailDeal = id(12);
@@ -28,6 +29,8 @@ const cancelledTourId = id(40);
 const otherCancelledTourId = id(41);
 const guidanceItemId = id(50);
 const multiRuleIds = Array.from({ length: 6 }, (_, i) => id(51 + i));
+const offerOne = id(70);
+const offerTwo = id(71);
 
 const decide = (
 	item: string,
@@ -51,7 +54,7 @@ before(async () => {
 	await setup();
 	await db.query(`
 		set engine.job = 'old_system';
-		insert into role (slug, label) values ('client', 'Client') on conflict do nothing;
+		insert into role (slug, label) values ('client', 'Client'), ('listing_agent', 'Listing agent') on conflict do nothing;
 		insert into how_found (slug, label) values ('referral', 'Referral') on conflict do nothing;
 		insert into phase (slug, label)
 		select phase, phase from unnest(array['pending', 'research', 'site_selection', 'negotiation',
@@ -62,7 +65,8 @@ before(async () => {
 		insert into party (id, kind, name, how_found) values
 			('${joe}', 'person', 'Example Joe', null),
 			('${dell}', 'person', 'Example Dell', null),
-			('${client}', 'company', 'Example Client', 'referral');
+			('${client}', 'company', 'Example Client', 'referral'),
+			('${listingAgent}', 'company', 'Example Owner Co', null);
 		insert into app_user (id, slug) values ('${joe}', 'joe'), ('${dell}', 'dell');
 		insert into party_role (party_id, role) values ('${client}', 'client');
 		insert into property (id, address) values ('${property}', '100 Example Ave');
@@ -70,10 +74,22 @@ before(async () => {
 			('${batchedDeal}', 'Example Batched Deal', 'lease', '${joe}'),
 			('${cancelledTourDeal}', 'Example Cancelled Tour Deal', 'lease', '${joe}'),
 			('${busyMailDeal}', 'Example Busy Mail Deal', 'lease', '${joe}');
+		insert into deal_property (deal_id, property_id) values
+			('${batchedDeal}', '${property}');
 		insert into deal_party (deal_id, party_id, role) values
 			('${batchedDeal}', '${client}', 'client'),
+			('${batchedDeal}', '${listingAgent}', 'listing_agent'),
 			('${cancelledTourDeal}', '${client}', 'client'),
 			('${busyMailDeal}', '${client}', 'client');
+		insert into claim_type (slug, label) values ('finality', 'Best and final') on conflict do nothing;
+		insert into offer (id, deal_id, property_id, round, answers_round, from_party_id, from_role,
+			offered_at, status, rent_per_sf_yr) values
+			('${offerOne}', '${batchedDeal}', '${property}', 1, null, '${listingAgent}', 'listing_agent',
+				'2026-01-05T15:00Z', 'countered', 30.00),
+			('${offerTwo}', '${batchedDeal}', '${property}', 2, 1, '${client}', 'client',
+				'2026-01-08T15:00Z', 'open', 27.50);
+		insert into offer_claim (offer_id, claim_type, quote) values
+			('${offerOne}', 'finality', 'Best and final rent.');
 		insert into deal_phase_change (deal_id, happened_at, phase) values
 			('${batchedDeal}', '2026-01-01T12:00:00Z', 'research'),
 			('${cancelledTourDeal}', '2026-01-01T12:00:00Z', 'site_selection'),
@@ -381,6 +397,58 @@ test("readNextDealDetail materializes detail so workflow functions run once acro
 		detailScans.length,
 		1,
 		"detail CTE must be materialized and scanned once",
+	);
+	assert.equal(detailScans[0]?.["Actual Loops"], 1);
+});
+
+test("readNextDealDetail batches offers, claims, and sender labels inside the single materialized detail CTE", async () => {
+	const explained = await readWithPlans(
+		readerUrl,
+		joe,
+		(tx) => readNextDealDetail(tx, batchedDeal, joe),
+		() => true,
+	);
+	assert.equal(
+		explained.queries.length,
+		1,
+		`expected 1 DB query for Deal page with offers and claims, got ${explained.queries.length}`,
+	);
+	assert.ok(!("error" in explained.result));
+	assert.equal(explained.result.offers.length, 2);
+	assert.partialDeepStrictEqual(explained.result.offers[0], {
+		id: offerOne,
+		round: 1,
+		from_party_id: listingAgent,
+		from_party_name: "Example Owner Co",
+		from_role: "listing_agent",
+		from_role_label: "Listing agent",
+		claims: [
+			{
+				claim_type: "finality",
+				claim_type_label: "Best and final",
+				quote: "Best and final rent.",
+			},
+		],
+	});
+	assert.partialDeepStrictEqual(explained.result.offers[1], {
+		id: offerTwo,
+		round: 2,
+		answers_round: 1,
+		from_party_id: client,
+		from_party_name: "Example Client",
+		from_role: "client",
+		from_role_label: "Client",
+		claims: [],
+	});
+	const [plan] = explained.plans;
+	assert.ok(plan);
+	const detailScans = [...planNodes(plan)].filter(
+		(node) => node["Node Type"] === "CTE Scan" && node["CTE Name"] === "detail",
+	);
+	assert.equal(
+		detailScans.length,
+		1,
+		"detail CTE must stay materialized and scanned once with offers and claims",
 	);
 	assert.equal(detailScans[0]?.["Actual Loops"], 1);
 });
