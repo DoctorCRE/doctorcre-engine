@@ -685,6 +685,8 @@ const documentsOf = (db: Transaction<DB>, deal: Expression<string>) =>
 const offersOf = (db: Transaction<DB>, deal: Expression<string>) =>
 	db
 		.selectFrom("offer as o")
+		.leftJoin("party as sender", "sender.id", "o.from_party_id")
+		.leftJoin("role as sender_role", "sender_role.slug", "o.from_role")
 		.select((eb) => [
 			"o.id",
 			"o.deal_id",
@@ -692,7 +694,9 @@ const offersOf = (db: Transaction<DB>, deal: Expression<string>) =>
 			"o.round",
 			"o.answers_round",
 			"o.from_party_id",
+			"sender.name as from_party_name",
 			"o.from_role",
+			"sender_role.label as from_role_label",
 			"o.offered_at",
 			"o.expires_on",
 			"o.status",
@@ -722,8 +726,10 @@ const offersOf = (db: Transaction<DB>, deal: Expression<string>) =>
 			jsonArrayFrom(
 				eb
 					.selectFrom("offer_claim as claim")
+					.innerJoin("claim_type as ct", "ct.slug", "claim.claim_type")
 					.select((eb) => [
 						"claim.claim_type",
+						"ct.label as claim_type_label",
 						eb
 							.ref("claim.floor_rent_per_sf_yr")
 							.$castTo<number | null>()

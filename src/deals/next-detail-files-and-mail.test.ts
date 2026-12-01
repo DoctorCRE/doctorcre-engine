@@ -13,6 +13,8 @@ const id = (n: number) =>
 const dealId = id(10);
 const otherDealId = id(11);
 const propertyId = id(12);
+const secondPropertyId = id(13);
+const listingPartyId = id(4);
 const documents = Array.from({ length: 21 }, (_, i) => id(100 + i));
 const otherDealDocument = id(121);
 const bindings = { DEALS_READ_SCHEMA: "next" };
@@ -25,11 +27,12 @@ before(async () => {
 		select set_config('engine.job', 'old_system', true);
 		insert into how_found (slug, label) values ('inbound', 'Inbound');
 		insert into party (id, kind, name) values ('${id(1)}', 'person', 'Alex Example'),
-			('${id(2)}', 'person', 'Casey Example');
+			('${id(2)}', 'person', 'Casey Example'),
+			('${listingPartyId}', 'company', 'Example Owner LLC');
 		insert into party (id, kind, name, how_found)
 			values ('${id(3)}', 'company', 'Example Clinic', 'inbound');
 		insert into app_user (id, slug) values ('${id(1)}', 'alex'), ('${id(2)}', 'casey');
-		insert into role (slug, label) values ('client', 'Client');
+		insert into role (slug, label) values ('client', 'Client'), ('listing_agent', 'Listing agent');
 		insert into party_role (party_id, role) values ('${id(3)}', 'client');
 		insert into deal_kind (slug, label) values ('lease', 'Lease');
 		insert into phase (slug, label) values ('research', 'Research');
@@ -101,26 +104,40 @@ before(async () => {
 			values ('${id(41)}', '${dealId}', 'due_diligence', '2026-02-02', 'Example contract');
 		insert into next_step (id, deal_id, what, owner_party_id)
 			values ('${id(43)}', '${dealId}', 'Send the offer', '${id(1)}');
-		insert into property (id, address) values ('${propertyId}', '100 Example Road');
+		insert into property (id, address) values
+			('${propertyId}', '100 Example Road'),
+			('${secondPropertyId}', '200 Example Avenue');
 		insert into deal_property (deal_id, property_id) values
-			('${dealId}', '${propertyId}'), ('${otherDealId}', '${propertyId}');
-		insert into deal_party (deal_id, party_id, role) values ('${otherDealId}', '${id(3)}', 'client');
+			('${dealId}', '${propertyId}'),
+			('${dealId}', '${secondPropertyId}'),
+			('${otherDealId}', '${propertyId}');
+		insert into deal_party (deal_id, party_id, role) values
+			('${dealId}', '${listingPartyId}', 'listing_agent'),
+			('${otherDealId}', '${id(3)}', 'client');
 		insert into offer (id, deal_id, property_id, round, answers_round, from_party_id, from_role,
 			offered_at, expires_on, status, rent_per_sf_yr, nnn_per_sf_yr, term_months, ti_per_sf,
 			free_rent_months, escalation_pct, commencement_on, commencement_days_after_delivery)
 		values
-			('${id(61)}', '${dealId}', '${propertyId}', 2, 1, '${id(3)}', 'client',
-				'2026-01-22T15:00Z', '2026-02-10', 'open', 24.25, 6.20, 60, 12.50, 1.5, 2.75, null, 0),
 			('${id(60)}', '${dealId}', '${propertyId}', 1, null, '${id(3)}', 'client',
 				'2026-01-02T15:00Z', null, 'countered', 26.50, null, 48, 0, 0, 0, '2026-07-01', null),
+			('${id(63)}', '${dealId}', '${secondPropertyId}', 2, null, '${listingPartyId}', 'listing_agent',
+				'2026-01-12T15:00Z', '2026-02-01', 'countered', 31.00, 0, 84, null, 2.0, 3.00, null, 90),
+			('${id(64)}', '${dealId}', '${secondPropertyId}', 4, 2, '${id(3)}', 'client',
+				'2026-01-25T15:00Z', null, 'open', 29.50, null, 60, 0, 0, null, null, 0),
+			('${id(61)}', '${dealId}', '${propertyId}', 3, 1, '${id(3)}', 'client',
+				'2026-01-22T15:00Z', '2026-02-10', 'open', 24.25, 6.20, 60, 12.50, 1.5, 2.75, null, 0),
 			('${id(62)}', '${otherDealId}', '${propertyId}', 1, null, '${id(3)}', 'client',
 				'2026-01-03T15:00Z', null, 'open', 29, null, null, null, null, null, null, null);
 		insert into offer_document (offer_id, document_id) values
 			('${id(60)}', '${documents[0]}'), ('${id(61)}', '${documents[20]}'),
 			('${id(61)}', '${otherDealDocument}');
-		insert into claim_type (slug, label) values ('rent_floor', 'Rent floor');
+		insert into claim_type (slug, label) values
+			('rent_floor', 'Rent floor'),
+			('finality', 'Best and final');
 		insert into offer_claim (offer_id, claim_type, floor_rent_per_sf_yr, quote, note)
-			values ('${id(60)}', 'rent_floor', 25.75, 'Twenty-five seventy-five is our floor.', 'Example claim');
+			values
+				('${id(60)}', 'rent_floor', 25.75, 'Twenty-five seventy-five is our floor.', 'Example claim'),
+				('${id(63)}', 'finality', null, 'This is our best and final offer.', null);
 		commit;`);
 });
 after(async () => {
@@ -150,7 +167,9 @@ test("both partners see the same ordered, typed offer rounds and their exact fil
 			round: 1,
 			answers_round: null,
 			from_party_id: id(3),
+			from_party_name: "Example Clinic",
 			from_role: "client",
+			from_role_label: "Client",
 			offered_at: "2026-01-02T15:00:00+00:00",
 			expires_on: null,
 			status: "countered",
@@ -168,6 +187,7 @@ test("both partners see the same ordered, typed offer rounds and their exact fil
 			claims: [
 				{
 					claim_type: "rent_floor",
+					claim_type_label: "Rent floor",
 					floor_rent_per_sf_yr: 25.75,
 					quote: "Twenty-five seventy-five is our floor.",
 					note: "Example claim",
@@ -175,13 +195,49 @@ test("both partners see the same ordered, typed offer rounds and their exact fil
 			],
 		},
 		{
+			id: id(63),
+			deal_id: dealId,
+			property_id: secondPropertyId,
+			round: 2,
+			answers_round: null,
+			from_party_id: listingPartyId,
+			from_party_name: "Example Owner LLC",
+			from_role: "listing_agent",
+			from_role_label: "Listing agent",
+			offered_at: "2026-01-12T15:00:00+00:00",
+			expires_on: "2026-02-01",
+			status: "countered",
+			rent_per_sf_yr: 31,
+			nnn_per_sf_yr: 0,
+			term_months: 84,
+			ti_per_sf: null,
+			free_rent_months: 2,
+			escalation_pct: 3,
+			commencement_on: null,
+			commencement_days_after_delivery: 90,
+			other_terms: null,
+			submarket_condition: null,
+			documents: [],
+			claims: [
+				{
+					claim_type: "finality",
+					claim_type_label: "Best and final",
+					floor_rent_per_sf_yr: null,
+					quote: "This is our best and final offer.",
+					note: null,
+				},
+			],
+		},
+		{
 			id: id(61),
 			deal_id: dealId,
 			property_id: propertyId,
-			round: 2,
+			round: 3,
 			answers_round: 1,
 			from_party_id: id(3),
+			from_party_name: "Example Clinic",
 			from_role: "client",
+			from_role_label: "Client",
 			offered_at: "2026-01-22T15:00:00+00:00",
 			expires_on: "2026-02-10",
 			status: "open",
@@ -198,17 +254,57 @@ test("both partners see the same ordered, typed offer rounds and their exact fil
 			documents: [{ document_id: documents[20], version: 2 }],
 			claims: [],
 		},
+		{
+			id: id(64),
+			deal_id: dealId,
+			property_id: secondPropertyId,
+			round: 4,
+			answers_round: 2,
+			from_party_id: id(3),
+			from_party_name: "Example Clinic",
+			from_role: "client",
+			from_role_label: "Client",
+			offered_at: "2026-01-25T15:00:00+00:00",
+			expires_on: null,
+			status: "open",
+			rent_per_sf_yr: 29.5,
+			nnn_per_sf_yr: null,
+			term_months: 60,
+			ti_per_sf: 0,
+			free_rent_months: 0,
+			escalation_pct: null,
+			commencement_on: null,
+			commencement_days_after_delivery: 0,
+			other_terms: null,
+			submarket_condition: null,
+			documents: [],
+			claims: [],
+		},
 	];
 	for (const caller of [alex, casey]) {
 		const page = await detail(caller);
-		assert.ok("offers" in page);
+		assert.ok("offers" in page && Array.isArray(page.offers));
 		assert.deepEqual(page.offers, expected);
+		const byProperty = Map.groupBy(
+			page.offers.filter(isArguments),
+			(offer) => offer.property_id,
+		);
+		assert.deepEqual(
+			byProperty.get(propertyId)?.map((offer) => offer.round),
+			[1, 3],
+		);
+		assert.deepEqual(
+			byProperty.get(secondPropertyId)?.map((offer) => offer.round),
+			[2, 4],
+		);
 	}
 	const otherPage = await detail(casey, otherDealId);
 	assert.ok("offers" in otherPage && Array.isArray(otherPage.offers));
 	assert.equal(otherPage.offers.length, 1);
 	assert.partialDeepStrictEqual(otherPage.offers[0], {
 		id: id(62),
+		from_party_name: "Example Clinic",
+		from_role_label: "Client",
 		documents: [],
 		claims: [],
 	});
