@@ -1823,7 +1823,6 @@ create table home_update (
 	due_on date,
 	property_id uuid references property,
 	created_at timestamptz not null default now(),
-	held_until timestamptz,
 	read_at timestamptz check (read_at >= created_at),
 	constraint home_update_checklist_due_date check ((checklist_item_ref is null) = (due_on is null)
 		and (kind = 'update' or checklist_item_ref is null)),
@@ -3787,6 +3786,9 @@ alter table deal_phase_change add constraint deal_phase_change_call_source check
 -- Added after the stamps, so a fresh build keeps the column order of a database that had the call read policies.
 alter table activity add column call_owner_user_id uuid references app_user;
 
+-- Added after the stamps, so a fresh build keeps the column order of databases upgraded by add-checklist-reminder-door.sql.
+alter table home_update add column held_until timestamptz;
+
 -- Named to run after stamp_change, so a new call's recorder comes from its stamp.
 create function keep_call_recorder() returns trigger
 language plpgsql set search_path = next, pg_temp as $$
@@ -5186,8 +5188,8 @@ create view next_partner.home_update with (security_barrier = true) as
 			) then u.what
 			else 'A deal checklist item is due. Open the deal checklist for details.' end
 		else u.what end as what,
-		u.checklist_item_ref, u.due_on, u.property_id, u.created_at, u.held_until, u.read_at,
-		u.changed_by_user_id, u.changed_by_job, u.changed_for_user_id, u.changed_at
+		u.checklist_item_ref, u.due_on, u.property_id, u.created_at, u.read_at,
+		u.changed_by_user_id, u.changed_by_job, u.changed_for_user_id, u.changed_at, u.held_until
 	from home_update u
 	where u.user_id = nullif(current_setting('engine.user_id', true), '')::uuid;
 
@@ -8398,8 +8400,8 @@ create or replace view next_partner.home_update with (security_barrier = true) a
 			) then u.what
 			else 'A deal checklist item is due. Open the deal checklist for details.' end
 		else u.what end as what,
-		u.checklist_item_ref, u.due_on, u.property_id, u.created_at, u.held_until, u.read_at,
-		u.changed_by_user_id, u.changed_by_job, u.changed_for_user_id, u.changed_at,
+		u.checklist_item_ref, u.due_on, u.property_id, u.created_at, u.read_at,
+		u.changed_by_user_id, u.changed_by_job, u.changed_for_user_id, u.changed_at, u.held_until,
 		u.lead_id, u.vendor_id, u.doc_conversation_id, u.doc_turn_id, u.doc_child_job_id,
 		u.event_key, u.lead_role, u.vendor_role
 	from home_update u

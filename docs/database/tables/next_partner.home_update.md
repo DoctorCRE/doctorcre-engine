@@ -25,12 +25,12 @@ CREATE VIEW home_update AS (
     due_on,
     property_id,
     created_at,
-    held_until,
     read_at,
     changed_by_user_id,
     changed_by_job,
     changed_for_user_id,
     changed_at,
+    held_until,
     lead_id,
     vendor_id,
     doc_conversation_id,
@@ -78,8 +78,8 @@ CREATE VIEW home_update AS (
 
 | Name                                    | Columns | Comment | Type       |
 | --------------------------------------- | ------- | ------- | ---------- |
-| [next.home_update](next.home_update.md) | 23      |         | BASE TABLE |
 | [next.next_step](next.next_step.md)     | 33      |         | BASE TABLE |
+| [next.home_update](next.home_update.md) | 23      |         | BASE TABLE |
 
 ---
 

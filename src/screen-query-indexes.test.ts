@@ -3,7 +3,7 @@ import { randomUUID } from "node:crypto";
 import { after, before, test } from "node:test";
 import { sql } from "kysely";
 import { nextPartnerRead } from "./next-connection.ts";
-import { readSchema } from "./test-copy.ts";
+import { copyTest, readSchema } from "./test-copy.ts";
 import { doorTest } from "./test-door.ts";
 
 const EXPECTED_INDEXES = [
@@ -31,12 +31,12 @@ const EXPECTED_HOME_UPDATE_COLUMNS = [
 	"due_on",
 	"property_id",
 	"created_at",
-	"held_until",
 	"read_at",
 	"changed_by_user_id",
 	"changed_by_job",
 	"changed_for_user_id",
 	"changed_at",
+	"held_until",
 	"lead_id",
 	"vendor_id",
 	"doc_conversation_id",
@@ -365,4 +365,110 @@ test("migration upgrades an older database and is idempotent when applied twice"
 	assert.deepEqual(privs, { reader: true, writer: true });
 
 	await assertHomeUpdatePushdownAndRows();
+});
+
+test("migration upgrades Staging and Production home_update column order in place while next_partner.change depends on it", async () => {
+	const staged = copyTest();
+	await staged.setup();
+	try {
+		const { db } = staged;
+		const dropList = EXPECTED_INDEXES.map(({ name }) => `next.${name}`).join(
+			", ",
+		);
+		await db.query(`
+			do $$
+			declare
+				change_view text := pg_get_viewdef('next_partner.change');
+			begin
+				drop index if exists ${dropList};
+				drop view next_partner.change, next_partner.home_update;
+				drop table next.doc_skill_push_event, next.home_mark, next.home_update;
+
+				-- Staging and Production added held_until after stamp columns via ALTER TABLE.
+				create table next.home_update (
+					id uuid primary key default gen_random_uuid(),
+					user_id uuid not null references next.app_user,
+					deal_id uuid references next.deal,
+					kind text not null default 'update',
+					what text not null,
+					checklist_item_ref text,
+					due_on date,
+					property_id uuid references next.property,
+					created_at timestamptz not null default now(),
+					read_at timestamptz
+				);
+				alter table next.home_update
+					add changed_by_user_id uuid references next.app_user,
+					add changed_by_job text references next.job,
+					add changed_for_user_id uuid references next.app_user,
+					add changed_at timestamptz not null;
+				alter table next.home_update add column held_until timestamptz;
+				alter table next.home_update
+					add column lead_id uuid,
+					add column vendor_id uuid,
+					add column doc_conversation_id uuid,
+					add column doc_turn_id uuid,
+					add column doc_child_job_id uuid,
+					add column event_key uuid,
+					add column lead_role text generated always as ('lead') stored,
+					add column vendor_role text generated always as ('vendor') stored;
+
+				create view next_partner.home_update with (security_barrier = true) as
+					select visible.* from next.home_update u left join next.next_step s on s.deal_id = u.deal_id
+						and 'deal-item:' || s.id = u.checklist_item_ref
+					cross join lateral jsonb_populate_record(u, jsonb_build_object('what',
+						case when u.checklist_item_ref like 'deal-item:%' and s.id is null
+							then 'A deal checklist item is due. Open the deal checklist for details.'
+							else u.what end)) visible
+					where u.user_id = nullif(current_setting('engine.user_id', true), '')::uuid;
+				execute 'create view next_partner.change with (security_barrier = true) as ' || change_view;
+			end $$;
+			grant select on next_partner.home_update to engine, engine_reader;
+			grant select on next_partner.change to engine_reader;
+		`);
+
+		await assert.rejects(
+			db.query("drop view next_partner.home_update"),
+			{ code: "2BP01" },
+			"next_partner.change must block DROP VIEW so migration replaces in place",
+		);
+
+		const migration = await readSchema("add-screen-query-indexes.sql");
+		await db.query(migration);
+		await db.query(migration);
+
+		const { rows: columns } = await db.query<{ attname: string }>(
+			`select attname from pg_attribute
+			where attrelid = 'next_partner.home_update'::regclass
+				and attnum > 0 and not attisdropped
+			order by attnum`,
+		);
+		assert.deepEqual(
+			columns.map(({ attname }) => attname),
+			[...EXPECTED_HOME_UPDATE_COLUMNS],
+		);
+		assert.equal(columns[9]?.attname, "read_at");
+		assert.equal(columns[14]?.attname, "held_until");
+
+		const {
+			rows: [view],
+		} = await db.query<{ definition: string; options: string[] | null }>(
+			`select pg_get_viewdef('next_partner.home_update'::regclass) as definition,
+				reloptions as options
+			from pg_class where oid = 'next_partner.home_update'::regclass`,
+		);
+		assert.ok(view);
+		assert.ok(view.options?.includes("security_barrier=true"));
+		assert.doesNotMatch(view.definition, /jsonb_populate_record/i);
+
+		const {
+			rows: [privs],
+		} = await db.query<{ reader: boolean; writer: boolean }>(
+			`select has_table_privilege('engine_reader', 'next_partner.home_update', 'SELECT') as reader,
+				has_table_privilege('engine', 'next_partner.home_update', 'SELECT') as writer`,
+		);
+		assert.deepEqual(privs, { reader: true, writer: true });
+	} finally {
+		await staged.cleanup();
+	}
 });

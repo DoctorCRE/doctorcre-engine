@@ -12,8 +12,8 @@ create or replace view next_partner.home_update with (security_barrier = true) a
 			) then u.what
 			else 'A deal checklist item is due. Open the deal checklist for details.' end
 		else u.what end as what,
-		u.checklist_item_ref, u.due_on, u.property_id, u.created_at, u.held_until, u.read_at,
-		u.changed_by_user_id, u.changed_by_job, u.changed_for_user_id, u.changed_at,
+		u.checklist_item_ref, u.due_on, u.property_id, u.created_at, u.read_at,
+		u.changed_by_user_id, u.changed_by_job, u.changed_for_user_id, u.changed_at, u.held_until,
 		u.lead_id, u.vendor_id, u.doc_conversation_id, u.doc_turn_id, u.doc_child_job_id,
 		u.event_key, u.lead_role, u.vendor_role
 	from home_update u
