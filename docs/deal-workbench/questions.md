@@ -38,6 +38,8 @@ Should a visible **Reopen last record** action back up the browser-reserved shor
 
 Should Restore start with editable scalar fields and seven days of Undo, as recommended, or cover a broader set or a different window, which changes the number of interdependent edits or delayed conflicts to handle?
 
+**Decision (2026-12-01, coordinator ruling per Standing Order #6):** Adopted recommendation — start with editable scalar deal fields (`name`, `kind`, `reason`, `owner_user_id`, `market_id`, `market_city`, `closed_value`, `parking_reason`, `parking_note`, `needs_attention`, `renews_lease_id`) and a seven-day receipt-based Undo window (`deal_field_restore`), keeping automatic phase Undo (`POST /deals/:deal/phase/undo`) separate.
+
 ## Q11 Record preview
 
 Should each record's preview show its applicable recorded facts and use long press on the linked name, as recommended, or omit some facts or combine preview with row actions on touch, which makes the preview shorter or the menu larger?
