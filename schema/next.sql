@@ -6990,7 +6990,13 @@ begin
 	perform set_config('engine.user_id', '', true);
 	perform set_config('engine.job', 'old_system', true);
 	insert into knowledge_topic (slug, label) values ('deal_workflow', 'Deal workflow'), ('deal_follow_up', 'Deal follow-up'),
-		('email_reply', 'Email reply'), ('email_filing', 'Email filing');
+		('email_reply', 'Email reply'), ('email_filing', 'Email filing'),
+		('prospecting', 'Prospecting'), ('client_intake', 'Client intake'), ('site_selection', 'Site selection'),
+		('negotiation', 'Negotiation'), ('lease_terms', 'Lease terms'), ('purchase_and_ground_up', 'Purchase and ground-up'),
+		('financing', 'Financing'), ('legal_and_due_diligence', 'Legal and due diligence'),
+		('vendor_relationships', 'Vendor relationships'), ('vertical_guide', 'Vertical guide'),
+		('client_education', 'Client education'), ('compliance_and_policy', 'Compliance and policy'),
+		('case_study', 'Case study');
 	insert into todo (key, completion_mode)
 	select todo_key, completion_mode from workflow_baseline()
 	union select 'before_research', 'timing_only'

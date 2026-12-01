@@ -729,6 +729,201 @@ test("guidance pages are claim and filter bound and answered turns keep their su
 	assert.deepEqual(privatePins, []);
 });
 
+test("Doc reads copied brokerage playbooks and guidance by topic once a partner approves them", async () => {
+	await db.query(`begin; set local engine.job = 'old_system';
+		insert into deal_kind (slug, label) values ('lease', 'Lease'), ('purchase', 'Purchase');
+		insert into practice_type (slug, label, healthcare) values ('example_dental', 'Example dental', true);
+		commit;`);
+	const destination = (
+		child_key: string,
+		kind: string,
+		topics: string[],
+		extra: object = {},
+	) => ({
+		child_key,
+		kind,
+		topics,
+		visibility: "shared",
+		title: `Example ${child_key}`,
+		notes: `Example ${child_key} notes`,
+		...extra,
+	});
+	const destinations = [
+		destination("playbook", "playbook", ["negotiation"]),
+		destination("procedure", "procedure", ["site_selection", "client_intake"]),
+		destination("rubric", "rubric", ["vertical_guide", "client_education"]),
+		destination(
+			"rule",
+			"company_rule",
+			["compliance_and_policy", "legal_and_due_diligence"],
+			{ scopes: [{ deal_kind: "lease" }] },
+		),
+		destination("doctrine", "doctrine", [
+			"prospecting",
+			"financing",
+			"purchase_and_ground_up",
+			"vendor_relationships",
+		]),
+		destination("operatory", "rule_of_thumb", ["lease_terms"], {
+			measure: "space_per_operatory",
+			unit: "square_feet_per_operatory",
+			amount: 150,
+			scopes: [{ practice_type: "example_dental" }],
+		}),
+		destination("lesson", "lesson", ["case_study"], { historical: true }),
+	];
+	await db.query(
+		"create temporary table knowledge_inventory_input (document jsonb not null)",
+	);
+	await db.query("insert into knowledge_inventory_input values ($1)", [
+		JSON.stringify(
+			destinations.map((copy) => ({
+				source_key: `example:brokerage:${copy.child_key}`,
+				source_locator: `Example brokerage source ${copy.child_key}`,
+				source_record: { example: copy.child_key },
+				disposition: "copied",
+				destinations: [copy],
+			})),
+		),
+	]);
+	const copied = await db.query(await readSchema("copy-knowledge.sql"));
+	assert.ok(Array.isArray(copied));
+	assert.deepEqual(copied.at(-3)?.rows, [
+		{ disposition: "copied", source_count: destinations.length },
+	]);
+	const items = new Map<string, string>(
+		(copied.at(-2)?.rows ?? []).map(
+			({ child_key, item_id }: { child_key: string; item_id: string }) => [
+				child_key,
+				item_id,
+			],
+		),
+	);
+	const item = (key: string) => {
+		const found = items.get(key);
+		assert.ok(found, key);
+		return found;
+	};
+	assert.deepEqual(
+		(
+			await db.query(
+				"select status, count(*)::integer as revisions from knowledge_revision where import_key is not null group by status order by status",
+			)
+		).rows,
+		[
+			{ status: "draft", revisions: 6 },
+			{ status: "reference", revisions: 1 },
+		],
+	);
+
+	await db.query("begin");
+	await db.query("select set_config('engine.user_id', $1, true)", [owner]);
+	for (const key of [...items.keys()].filter((key) => key !== "lesson")) {
+		await db.query(
+			"select decide_knowledge_revision($1, 1, 'draft', 'proposed')",
+			[item(key)],
+		);
+		await db.query(
+			"select decide_knowledge_revision($1, 1, 'proposed', 'approved', knowledge_business_day(), knowledge_business_day())",
+			[item(key)],
+		);
+	}
+	await db.query("commit");
+
+	const { credential } = await issue(owner);
+	const read = async (name: string, filters: object) =>
+		tool(send(credential, await claim(owner)), name, filters);
+	type Guidance = {
+		item_id: string;
+		kind: string;
+		notes: string;
+		topics: string[];
+		amount: string | null;
+	};
+	const guidance = async (filters: object) =>
+		((await read("read_guidance", filters)).guidance as Guidance[]).map(
+			({ item_id, kind, notes, topics, amount }) => ({
+				item_id,
+				kind,
+				notes,
+				topics,
+				amount,
+			}),
+		);
+
+	const { playbooks } = await read("read_playbook", { topic: "negotiation" });
+	assert.deepEqual(
+		playbooks.map(
+			({
+				topic,
+				playbook,
+			}: {
+				topic: string;
+				playbook: { item_id: string; notes: string };
+			}) => ({ topic, item_id: playbook.item_id, notes: playbook.notes }),
+		),
+		[
+			{
+				topic: "negotiation",
+				item_id: item("playbook"),
+				notes: "Example playbook notes",
+			},
+		],
+	);
+	assert.deepEqual(await guidance({ practice_type: "example_dental" }), [
+		{
+			item_id: item("rubric"),
+			kind: "rubric",
+			notes: "Example rubric notes",
+			topics: ["client_education", "vertical_guide"],
+			amount: null,
+		},
+		{
+			item_id: item("procedure"),
+			kind: "procedure",
+			notes: "Example procedure notes",
+			topics: ["client_intake", "site_selection"],
+			amount: null,
+		},
+		{
+			item_id: item("doctrine"),
+			kind: "doctrine",
+			notes: "Example doctrine notes",
+			topics: [
+				"financing",
+				"prospecting",
+				"purchase_and_ground_up",
+				"vendor_relationships",
+			],
+			amount: null,
+		},
+		{
+			item_id: item("operatory"),
+			kind: "rule_of_thumb",
+			notes: "Example operatory notes",
+			topics: ["lease_terms"],
+			amount: "150",
+		},
+	]);
+	assert.deepEqual(
+		await guidance({ topic: "compliance_and_policy", deal_kind: "lease" }),
+		[
+			{
+				item_id: item("rule"),
+				kind: "company_rule",
+				notes: "Example rule notes",
+				topics: ["compliance_and_policy"],
+				amount: null,
+			},
+		],
+	);
+	assert.deepEqual(
+		await guidance({ topic: "compliance_and_policy", deal_kind: "purchase" }),
+		[],
+	);
+	assert.deepEqual(await guidance({ topic: "case_study" }), []);
+});
+
 test("reply preparation can distinguish two messages in a thread without foreign mail", async (t) => {
 	const [first, second, privateId] = [randomUUID(), randomUUID(), randomUUID()];
 	const subject = "Example tour thread";
