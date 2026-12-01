@@ -59,6 +59,7 @@ import type { DB } from "./next-database.d.ts";
 import { sortedHash } from "./save.ts";
 import { isArguments } from "./save-door.ts";
 import { isUuid, UUID } from "./uuid.ts";
+import { findVendorsForDoc, type VendorSource } from "./vendors/corporate.ts";
 import {
 	readVendorOutreach,
 	vendorOutreachReadiness,
@@ -282,7 +283,7 @@ type DraftSource = Omit<Source, "ref"> & {
 type ClaimSource =
 	| Source
 	| DocMatch
-	| ReturnType<typeof vendorOutreachSource>
+	| VendorSource
 	| DraftSource
 	| MailSource
 	| FilingSource
@@ -340,10 +341,8 @@ function isFilingSource(record: ClaimSource): record is FilingSource {
 	return record.ref.kind === "filing_review";
 }
 
-function isVendorSource(
-	record: ClaimSource,
-): record is ReturnType<typeof vendorOutreachSource> {
-	return record.ref.kind === "vendor";
+function isVendorSource(record: ClaimSource): record is VendorSource {
+	return record.ref.kind === "vendor" || record.ref.kind === "corporate_vendor";
 }
 
 function isKnowledgeEvidence(record: ClaimSource): record is KnowledgeEvidence {
@@ -1004,6 +1003,35 @@ export function registerDocTools(
 				if (choices.length === 1 && choices[0])
 					state.step = `Looking up ${choices[0].label}`;
 				return (await describeDocMatches(db, matches)).map(remember);
+			}),
+	);
+	const filter = text.optional();
+	server.registerTool(
+		"find_vendors",
+		{
+			description:
+				"Find vendors by name, vendor category slug, practice vertical or place. The partners' local vendors come first. Entries with network corporate_directory are national firms from the brokerage directory that the partners have not met.",
+			inputSchema: z.strictObject({
+				query: filter,
+				category: filter,
+				vertical: filter,
+				geography: filter,
+				mvp: z.boolean().optional(),
+			}),
+		},
+		({ query, category, vertical, geography, mvp }) =>
+			read(async (db) => {
+				const vendors = await findVendorsForDoc(db, {
+					q: query ?? null,
+					category: category ?? null,
+					vertical: vertical ?? null,
+					geography: geography ?? null,
+					mvp: mvp ?? false,
+				});
+				return vendors.map(({ citation, ...facts }) => ({
+					...facts,
+					...remember(citation),
+				}));
 			}),
 	);
 	server.registerTool(

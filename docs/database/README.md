@@ -25,7 +25,7 @@ flowchart LR
   a-clients["Clients"]
   a-people ---|2| a-clients
   a-vendors-territories["Vendors and territories"]
-  a-people ---|1| a-vendors-territories
+  a-people ---|2| a-vendors-territories
   a-deals["Deals"]
   a-people ---|3| a-deals
   a-imported-deals["Imported deals"]
@@ -94,7 +94,7 @@ flowchart LR
   a-clients["Clients"]
   a-relationships ---|5| a-clients
   a-vendors-territories["Vendors and territories"]
-  a-relationships ---|2| a-vendors-territories
+  a-relationships ---|4| a-vendors-territories
   a-deals["Deals"]
   a-relationships ---|6| a-deals
   a-knowledge["Knowledge"]
@@ -173,7 +173,7 @@ flowchart LR
   a-home-calendar["Home and calendar"]
   a-vendors-territories ---|1| a-home-calendar
   a-users-jobs["Users and jobs"]
-  a-vendors-territories ---|33| a-users-jobs
+  a-vendors-territories ---|39| a-users-jobs
   click a-vendors-territories href "https://github.com/DoctorCRE/doctorcre-engine/blob/main/docs/database/tables/viewpoint-vendors-territories.md"
   click a-deals href "https://github.com/DoctorCRE/doctorcre-engine/blob/main/docs/database/tables/viewpoint-deals.md"
   click a-knowledge href "https://github.com/DoctorCRE/doctorcre-engine/blob/main/docs/database/tables/viewpoint-knowledge.md"

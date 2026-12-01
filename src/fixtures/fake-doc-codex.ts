@@ -443,7 +443,7 @@ if (import.meta.main && command === "--version") {
 		);
 		assert.match(
 			mcp ?? "",
-			/enabled_tools=\["find","read","mail_priorities","read_document_text","read_attachment","read_mail","read_playbook","read_guidance","propose_save","validate_answer"\]/,
+			/enabled_tools=\["find","find_vendors","read","mail_priorities","read_document_text","read_attachment","read_mail","read_playbook","read_guidance","propose_save","validate_answer"\]/,
 		);
 		if (!loopback)
 			assert.equal(process.env.DOC_LINK_CREDENTIAL, "x".repeat(43));
