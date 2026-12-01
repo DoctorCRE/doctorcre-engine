@@ -15,6 +15,7 @@ import type { DB } from "../next-database.d.ts";
 import { readOldRecordNames } from "../old-record-names.ts";
 import { asText, type Reader } from "../reader.ts";
 import { isUuid } from "../uuid.ts";
+import { readCalendarDateWarnings } from "./date-warnings.ts";
 import { selectOpenDeals } from "./next-read.ts";
 
 const labels = new Map([
@@ -106,6 +107,7 @@ export async function readNextCalendarDates(
 	return {
 		...calendarDates(rows),
 		next_steps: await readCalendarSteps(db, now),
+		date_warnings: await readCalendarDateWarnings(db, viewer.today),
 	};
 }
 

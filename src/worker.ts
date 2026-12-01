@@ -31,6 +31,7 @@ import { dealClientWebsite } from "./deals/client-website.ts";
 import { openClientWebsite } from "./deals/client-website-access.ts";
 import { closingAnniversaries } from "./deals/closing-anniversaries.ts";
 import { criticalDates } from "./deals/critical-dates.ts";
+import { contractDateWarningJobs } from "./deals/date-warnings.ts";
 import { marketTerms } from "./deals/market-terms.ts";
 import { nationalAccounts } from "./deals/national-accounts.ts";
 import {
@@ -320,6 +321,7 @@ app.route("/jobs", cadence);
 app.route("/jobs", nextDeals);
 app.route("/jobs", notificationReads);
 app.route("/jobs", attentionAlertJobs);
+app.route("/jobs", contractDateWarningJobs);
 app.route("/jobs", workflowSuggestions);
 app.route("/jobs", dealJobs);
 app.route("/jobs", callContextJobs);

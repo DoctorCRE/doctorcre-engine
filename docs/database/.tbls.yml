@@ -206,6 +206,7 @@ viewpoints:
     tables:
       - next.calendar_agenda
       - next.calendar_review_dismissal
+      - next.contract_date_warning
       - next.home_mark
       - next.home_update
       - next.partner_ask
@@ -305,6 +306,7 @@ viewpoints:
     distance: 0
     tables:
       - next.change
+      - next.contract_date_warning_preference
       - next.imported_change
       - next.save_receipt
       - next.user_preference

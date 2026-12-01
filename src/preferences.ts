@@ -2,6 +2,11 @@ import { Hono } from "hono";
 import { sql, type Transaction } from "kysely";
 import { answerNextRead, Refusal } from "./answer.ts";
 import type { JsonObject } from "./database.d.ts";
+import {
+	DEFAULT_WARNING_DELIVERY_TIME,
+	INITIAL_WARNING_OFFSETS,
+	type WarningOffsetGroup,
+} from "./deals/date-warnings.ts";
 import type { DB } from "./next-database.d.ts";
 import { answerNextSave, type NextSaveEnv } from "./next-door.ts";
 import { ACTING_USER } from "./next-save.ts";
@@ -12,6 +17,7 @@ import {
 	isChangeId,
 	isText,
 	isUuid,
+	optional,
 	orNull,
 } from "./request-shape.ts";
 import { SaveRefusal } from "./save.ts";
@@ -110,11 +116,240 @@ async function savePreferences(tx: Transaction<DB>, request: PreferenceSave) {
 	};
 }
 
-export const preferences = new Hono<DatabaseEnv>().get("/preferences", (c) =>
-	answerNextRead(c, "read-preferences", readPreferences),
-);
+const WARNING_GROUPS: readonly WarningOffsetGroup[] = [
+	"option_notice",
+	"lease_end",
+	"loi_expiry",
+	"other",
+];
 
-export const preferenceSaves = new Hono<NextSaveEnv>().post(
-	"/preferences",
-	(c) => answerNextSave(c, "save-preferences", parse, savePreferences),
-);
+type WarningOffsetMap = Record<WarningOffsetGroup, number[]>;
+
+function isOffsetList(value: unknown): value is number[] {
+	if (!Array.isArray(value) || value.length > 10) return false;
+	const seen = new Set<number>();
+	for (const item of value) {
+		if (
+			typeof item !== "number" ||
+			!Number.isInteger(item) ||
+			item < 1 ||
+			item > 3650 ||
+			seen.has(item)
+		)
+			return false;
+		seen.add(item);
+	}
+	return true;
+}
+
+function isOffsetMap(value: unknown): value is WarningOffsetMap {
+	if (typeof value !== "object" || value === null || Array.isArray(value))
+		return false;
+	const keys = Object.keys(value);
+	if (keys.length !== WARNING_GROUPS.length) return false;
+	const record = value as Record<string, unknown>;
+	return WARNING_GROUPS.every((group) => isOffsetList(record[group]));
+}
+
+function normalizeOffsets(offsets: WarningOffsetMap): WarningOffsetMap {
+	return {
+		option_notice: [...offsets.option_notice].sort((a, b) => b - a),
+		lease_end: [...offsets.lease_end].sort((a, b) => b - a),
+		loi_expiry: [...offsets.loi_expiry].sort((a, b) => b - a),
+		other: [...offsets.other].sort((a, b) => b - a),
+	};
+}
+
+function offsetsEqual(a: WarningOffsetMap, b: WarningOffsetMap) {
+	return WARNING_GROUPS.every(
+		(group) =>
+			a[group].length === b[group].length &&
+			a[group].every((value, index) => value === b[group][index]),
+	);
+}
+
+type StoredWarningPreference = {
+	option_notice_offsets: number[] | null;
+	lease_end_offsets: number[] | null;
+	loi_expiry_offsets: number[] | null;
+	other_offsets: number[] | null;
+	delivery_time: string | null;
+	push_enabled: boolean | null;
+	effective_from: string | null;
+	revision: number | null;
+	push_to_device: boolean;
+};
+
+const DEFAULT_OFFSETS: WarningOffsetMap = {
+	option_notice: [...INITIAL_WARNING_OFFSETS.option_notice],
+	lease_end: [...INITIAL_WARNING_OFFSETS.lease_end],
+	loi_expiry: [...INITIAL_WARNING_OFFSETS.loi_expiry],
+	other: [...INITIAL_WARNING_OFFSETS.other],
+};
+
+function formatWarningPreference(row?: StoredWarningPreference) {
+	return {
+		offsets: {
+			option_notice:
+				row?.option_notice_offsets?.map(Number) ??
+				DEFAULT_OFFSETS.option_notice,
+			lease_end:
+				row?.lease_end_offsets?.map(Number) ?? DEFAULT_OFFSETS.lease_end,
+			loi_expiry:
+				row?.loi_expiry_offsets?.map(Number) ?? DEFAULT_OFFSETS.loi_expiry,
+			other: row?.other_offsets?.map(Number) ?? DEFAULT_OFFSETS.other,
+		},
+		delivery_time: row?.delivery_time ?? DEFAULT_WARNING_DELIVERY_TIME,
+		push_enabled: row?.push_enabled ?? true,
+		push_to_device: row?.push_to_device ?? false,
+		effective_from: row?.effective_from
+			? new Date(row.effective_from).toISOString()
+			: null,
+		base_version: row?.revision ?? 0,
+	};
+}
+
+async function readWarningPreferences(db: Transaction<DB>, userId: string) {
+	const {
+		rows: [storage],
+	} = await sql<{ installed: boolean }>`
+		select to_regclass('next.contract_date_warning_preference') is not null as installed
+	`.execute(db);
+	if (!storage?.installed) {
+		const {
+			rows: [up],
+		} = await sql<{ push_to_device: boolean }>`
+			select push_to_device from user_preference where user_id = ${userId}::uuid
+		`.execute(db);
+		return formatWarningPreference({
+			option_notice_offsets: null,
+			lease_end_offsets: null,
+			loi_expiry_offsets: null,
+			other_offsets: null,
+			delivery_time: null,
+			push_enabled: null,
+			effective_from: null,
+			revision: null,
+			push_to_device: up?.push_to_device ?? false,
+		});
+	}
+	const { rows } = await sql<StoredWarningPreference>`
+		select w.option_notice_offsets, w.lease_end_offsets, w.loi_expiry_offsets,
+			w.other_offsets, to_char(w.delivery_time, 'HH24:MI') as delivery_time,
+			w.push_enabled, w.effective_from::text, w.revision,
+			coalesce(u.push_to_device, false) as push_to_device
+		from app_user a
+		left join user_preference u on u.user_id = a.id
+		left join contract_date_warning_preference w on w.user_id = a.id
+		where a.id = ${userId}::uuid
+	`.execute(db);
+	return formatWarningPreference(rows[0]);
+}
+
+const warningPreferenceShape = {
+	idempotency_key: isUuid,
+	base_version: isChangeId,
+	offsets: isOffsetMap,
+	delivery_time: optional(isClock),
+	push_enabled: optional(isBoolean),
+};
+
+function parseWarningPreferences(body: JsonObject) {
+	const request = fit(body, warningPreferenceShape, [
+		"idempotency_key",
+		"base_version",
+		"offsets",
+	]);
+	if (request instanceof Refusal) return request;
+	return { ...request, offsets: normalizeOffsets(request.offsets) };
+}
+
+type WarningPreferenceSave = Exclude<
+	ReturnType<typeof parseWarningPreferences>,
+	Refusal
+>;
+
+async function saveWarningPreferences(
+	tx: Transaction<DB>,
+	request: WarningPreferenceSave,
+) {
+	const {
+		rows: [user],
+	} = await sql<{ id: string }>`select ${ACTING_USER} as id`.execute(tx);
+	if (!user) throw new Error("The acting user was unavailable");
+	await sql`
+		select pg_advisory_xact_lock(hashtextextended(${`contract_date_warning_preference:${user.id}`}, 0))
+	`.execute(tx);
+	const current = await readWarningPreferences(tx, user.id);
+	if (request.base_version !== current.base_version)
+		throw new SaveRefusal(
+			new Refusal(409, "version_conflict", {
+				current_version: current.base_version,
+			}),
+		);
+	const deliveryTime = request.delivery_time ?? current.delivery_time;
+	const pushEnabled = request.push_enabled ?? current.push_enabled;
+	const scheduleChanged =
+		!offsetsEqual(request.offsets, current.offsets) ||
+		deliveryTime !== current.delivery_time;
+	// Q23: schedule edits apply to future occurrences only; leave missed slots unsent.
+	const effectiveFrom = scheduleChanged
+		? new Date().toISOString()
+		: current.effective_from;
+	const nextRevision = current.base_version + 1;
+	await sql`
+		insert into contract_date_warning_preference (
+			user_id, option_notice_offsets, lease_end_offsets, loi_expiry_offsets,
+			other_offsets, delivery_time, push_enabled, effective_from
+		)
+		values (
+			${user.id},
+			${request.offsets.option_notice}::smallint[],
+			${request.offsets.lease_end}::smallint[],
+			${request.offsets.loi_expiry}::smallint[],
+			${request.offsets.other}::smallint[],
+			${deliveryTime}::time,
+			${pushEnabled},
+			${effectiveFrom}::timestamptz
+		)
+		on conflict (user_id) do update set
+			option_notice_offsets = excluded.option_notice_offsets,
+			lease_end_offsets = excluded.lease_end_offsets,
+			loi_expiry_offsets = excluded.loi_expiry_offsets,
+			other_offsets = excluded.other_offsets,
+			delivery_time = excluded.delivery_time,
+			push_enabled = excluded.push_enabled,
+			effective_from = excluded.effective_from,
+			revision = ${nextRevision}
+	`.execute(tx);
+	return {
+		ok: true,
+		offsets: request.offsets,
+		delivery_time: deliveryTime,
+		push_enabled: pushEnabled,
+		push_to_device: current.push_to_device,
+		effective_from: effectiveFrom,
+		base_version: nextRevision,
+	};
+}
+
+export const preferences = new Hono<DatabaseEnv>()
+	.get("/preferences", (c) =>
+		answerNextRead(c, "read-preferences", readPreferences),
+	)
+	.get("/preferences/contract-date-warnings", (c) =>
+		answerNextRead(c, "read-preferences", readWarningPreferences),
+	);
+
+export const preferenceSaves = new Hono<NextSaveEnv>()
+	.post("/preferences", (c) =>
+		answerNextSave(c, "save-preferences", parse, savePreferences),
+	)
+	.post("/preferences/contract-date-warnings", (c) =>
+		answerNextSave(
+			c,
+			"save-contract-date-warning-preferences",
+			parseWarningPreferences,
+			saveWarningPreferences,
+		),
+	);

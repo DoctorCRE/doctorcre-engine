@@ -3,6 +3,10 @@ import {
 	redeemWebsiteGrant,
 	verifyWebsitePassword,
 } from "./deals/client-website-access.ts";
+import {
+	type ContractDateWarningBindings,
+	runContractDateWarnings,
+} from "./deals/date-warnings.ts";
 import { dispatchStandingJobs } from "./doc.ts";
 import { cleanQuestionFiles } from "./doc-attachments.ts";
 import { type DocBackupBindings, dispatchDocBackup } from "./doc-backup.ts";
@@ -22,7 +26,8 @@ export default Object.assign(worker, {
 	scheduled(
 		controller: ScheduledController,
 		env: DocBackupBindings &
-			DocSkillPushBindings & {
+			DocSkillPushBindings &
+			ContractDateWarningBindings & {
 				DEAL_DOCUMENTS?: Parameters<typeof cleanQuestionFiles>[0];
 			},
 	) {
@@ -42,6 +47,14 @@ export default Object.assign(worker, {
 			dispatchDocSkillPush(env).catch((error: unknown) => {
 				console.warn("Doc skill push dispatch failed:", failureKind(error));
 			}),
+			runContractDateWarnings(env, new Date(controller.scheduledTime)).catch(
+				(error: unknown) => {
+					console.warn(
+						"Contract date warnings dispatch failed:",
+						failureKind(error),
+					);
+				},
+			),
 		]);
 	},
 });

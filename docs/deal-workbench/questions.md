@@ -84,6 +84,8 @@ When text such as `fri` or `dec 4` has more than one credible date, should the e
 
 Should schedule edits apply to future occurrences and missed days go unsent, as recommended to avoid stale alerts, or should active missed warnings catch up, which can send several together?
 
+**Decision (2026-12-01, coordinator ruling):** Apply schedule edits to future occurrences only and leave missed days unsent (no catch-up burst of stale alerts).
+
 ## Q24 Morning digest
 
 May the digest launch before contract warnings are ready, how late may it arrive after quiet hours, and what should its one warning line show when several are due, with a joint launch, a noon Central cutoff, and a count for multiple warnings recommended to keep the summary current and brief?
