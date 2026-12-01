@@ -1,6 +1,10 @@
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { sql, type Transaction } from "kysely";
 import { z } from "zod";
+import {
+	documentClauseContext,
+	documentClauseHref,
+} from "./deals/document-comments.ts";
 import { readNextDealDocumentText } from "./deals/next-detail.ts";
 import {
 	type draftContext,
@@ -280,11 +284,17 @@ type DraftSource = Omit<Source, "ref"> & {
 	ref: { kind: "reply_draft"; id: string };
 	version: number;
 };
+type DocumentSource = {
+	ref: { kind: "document"; id: string };
+	label: string;
+	href: string;
+};
 type ClaimSource =
 	| Source
 	| DocMatch
 	| VendorSource
 	| DraftSource
+	| DocumentSource
 	| MailSource
 	| FilingSource
 	| KnowledgeEvidence;
@@ -349,6 +359,10 @@ function isKnowledgeEvidence(record: ClaimSource): record is KnowledgeEvidence {
 	return (
 		record.ref.kind === "knowledge" || record.ref.kind === "knowledge_source"
 	);
+}
+
+function isDocumentSource(record: ClaimSource): record is DocumentSource {
+	return record.ref.kind === "document";
 }
 
 function sourceFor(state: DocClaimState, value: unknown) {
@@ -514,6 +528,7 @@ function propose(payload: unknown, state: DocClaimState, context: unknown) {
 	if (
 		!record ||
 		record.ref.kind === "contact" ||
+		record.ref.kind === "document" ||
 		isVendorSource(record) ||
 		isKnowledgeEvidence(record) ||
 		isFilingSource(record)
@@ -714,6 +729,12 @@ export function registerDocTools(
 	const skill = recordSkill.safeParse(context).data;
 	const tour = catchUpContext.safeParse(context).data;
 	const tourAsk = boundTourAskContext.safeParse(context).data;
+	const {
+		second_opinion_of: _opinionOf,
+		opinion_model: _opinionModel,
+		...baseContext
+	} = isArguments(context) ? context : {};
+	const clauseContext = documentClauseContext.safeParse(baseContext).data;
 	const readOnly =
 		isArguments(context) && Object.hasOwn(context, "second_opinion_of");
 	function remember(record: ClaimSource) {
@@ -843,31 +864,69 @@ export function registerDocTools(
 				}),
 			},
 			({ document_id, extraction_id }) => {
-				if (!skill) return read(async () => null);
-				if (!state.skill_read)
+				if (!skill && !clauseContext) return read(async () => null);
+				if (skill && !state.skill_read)
 					throw new Error("Read the exact skill record first");
 				return read(
 					async (db) => {
+						const docId = document_id.toLowerCase();
+						const extId = extraction_id?.toLowerCase() ?? null;
+						if (!skill && clauseContext) {
+							if (docId !== clauseContext.clause.document_id) return null;
+							const file = await readNextDealDocumentText(db, {
+								deal: clauseContext.id,
+								document: docId,
+								extraction: { id: extId },
+							});
+							if (!file || !("extraction_id" in file)) return null;
+							if (extId === null)
+								return { ...file, extraction_id: null, pages: [] };
+							if (file.extraction_id === null) return null;
+							const doc = await db
+								.selectFrom("document")
+								.select("name")
+								.where("id", "=", docId)
+								.where("deal_id", "=", clauseContext.id)
+								.executeTakeFirst();
+							if (!doc) return null;
+							const page =
+								file.extraction_id === clauseContext.clause.extraction_id
+									? clauseContext.clause.page
+									: 1;
+							const cited = remember({
+								ref: { kind: "document", id: docId },
+								label: doc.name,
+								href: documentClauseHref(
+									clauseContext.id,
+									docId,
+									file.extraction_id,
+									page,
+								),
+							});
+							return { ...file, name: doc.name, source: cited.source };
+						}
+						const activeSkill = skill;
+						if (!activeSkill) return null;
 						const args = {
 							document: document_id,
 							extraction: { id: extraction_id },
 						};
 						const file =
-							skill.kind === "deal"
+							activeSkill.kind === "deal"
 								? await readNextDealDocumentText(db, {
 										...args,
-										deal: skill.id,
+										deal: activeSkill.id,
 									})
 								: await readNextLeadDocumentText(db, {
 										...args,
-										lead: skill.id,
+										lead: activeSkill.id,
 									});
 						if (!file || !("extraction_id" in file)) return null;
 						return extraction_id === null
 							? { ...file, extraction_id: null, pages: [] }
 							: file;
 					},
-					skill.skill === "compare_lois" ? { limit: 9 } : undefined,
+					skill?.skill === "compare_lois" ? { limit: 9 } : undefined,
 				);
 			},
 		);
@@ -1050,6 +1109,16 @@ export function registerDocTools(
 					if (!record || !facts) return null;
 					return { ...remember(record), ...facts };
 				}
+				if (clauseContext && source === `deal:${clauseContext.id}`) {
+					const record = await readDocRecordPick(db, {
+						kind: "deal",
+						id: clauseContext.id,
+					});
+					const facts = record && (await readDocRecord(db, record, partner));
+					if (!record || !facts) return null;
+					state.step = `Looking up ${record.label}`;
+					return { ...facts, ...remember(record) };
+				}
 				if (vendor && source === `vendor:${vendor}`) {
 					const record = await readVendorOutreach(db, vendor);
 					if (!record) {
@@ -1102,6 +1171,7 @@ export function registerDocTools(
 				if (
 					record &&
 					(isKnowledgeEvidence(record) ||
+						isDocumentSource(record) ||
 						isMailSource(record) ||
 						isFilingSource(record) ||
 						isVendorSource(record))

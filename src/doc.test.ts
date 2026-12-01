@@ -4441,3 +4441,268 @@ test("reloads a multi-turn conversation with hoisted docLinkState, batched email
 		limits: "Write once",
 	});
 });
+
+test("Ask Doc validates and preserves a filed clause UTF-16 range over astral characters, reopens the original extraction after re-extraction, rejects split surrogates and mismatched sources, and withholds unavailable text", async () => {
+	const deal = await sharedDeal("Example Clause Doc Deal");
+	const otherDeal = await sharedDeal("Other Clause Doc Deal");
+	const documentId = randomUUID();
+	const otherDocId = randomUUID();
+	const privateDocId = randomUUID();
+	const firstExtraction = randomUUID();
+	const secondExtraction = randomUUID();
+	const docHash = "e".repeat(64);
+	const otherHash = "f".repeat(64);
+	const page1 = "Clause 📄 Tenant receives $55/SF TI for 🦷 dental buildout.";
+	const page1Shifted =
+		"NEW HEADER SHIFT\nClause 📄 Tenant receives $55/SF TI for 🦷 dental buildout.";
+
+	await db.query(`begin; set local engine.job = 'old_system';
+		insert into document_kind (slug, label) values ('loi', 'LOI') on conflict do nothing;
+		insert into document (id, deal_id, name, r2_key, r2_bucket, content_type, sha256, bytes, kind) values
+			('${documentId}', '${deal.ref.id}', 'Clause-LOI.pdf', 'sha256/${docHash}', 'deal_documents', 'application/pdf', '${docHash}', 120, 'loi'),
+			('${otherDocId}', '${otherDeal.ref.id}', 'Other-LOI.pdf', 'sha256/${otherHash}', 'deal_documents', 'application/pdf', '${otherHash}', 120, 'loi');
+		insert into document (id, name, r2_key, r2_bucket, content_type, sha256, bytes) values
+			('${privateDocId}', 'Private-File.pdf', 'example/doc-private', 'deal_documents', 'application/pdf', repeat('9', 64), 40);`);
+	await db.query(
+		`insert into document_extraction
+			(id, document_id, deal_id, extracted_at, method, extractor_version, text_format_version, status, pages)
+		values ($1, $2, $3, '2026-01-02T10:00:00Z', 'text_layer', 'v1', 'page-text.v1', 'produced', array[$4::text])`,
+		[firstExtraction, documentId, deal.ref.id, page1],
+	);
+	await db.query("commit");
+
+	const quote = "Clause 📄 Tenant receives $55/SF TI for 🦷";
+	const start = page1.indexOf(quote);
+	const end = start + quote.length;
+	const emojiStart = page1.indexOf("📄");
+	const send = client();
+
+	// Reject split UTF-16 surrogate pair at start or end, mismatched hash, mismatched extraction, mismatched quote, and private/other-deal document.
+	for (const bad of [
+		{
+			expectedStatus: 400,
+			expectedFields: ["context"],
+			clause: {
+				document_id: documentId,
+				content_hash: docHash,
+				extraction_id: firstExtraction,
+				page: 1,
+				start: 0,
+				end: emojiStart + 1,
+				quote: page1.slice(0, emojiStart + 1),
+			},
+		},
+		{
+			expectedStatus: 422,
+			expectedFields: ["context.clause.range"],
+			clause: {
+				document_id: documentId,
+				content_hash: docHash,
+				extraction_id: firstExtraction,
+				page: 1,
+				start: emojiStart + 1,
+				end: emojiStart + 8,
+				quote: " Tenant",
+			},
+		},
+		{
+			expectedStatus: 422,
+			expectedFields: ["context.clause.content_hash"],
+			clause: {
+				document_id: documentId,
+				content_hash: otherHash,
+				extraction_id: firstExtraction,
+				page: 1,
+				start,
+				end,
+				quote,
+			},
+		},
+		{
+			expectedStatus: 422,
+			expectedFields: ["context.clause.quote"],
+			clause: {
+				document_id: documentId,
+				content_hash: docHash,
+				extraction_id: firstExtraction,
+				page: 1,
+				start,
+				end,
+				quote: "Wrong text",
+			},
+		},
+		{
+			expectedStatus: 404,
+			clause: {
+				document_id: privateDocId,
+				content_hash: "9".repeat(64),
+				extraction_id: firstExtraction,
+				page: 1,
+				start,
+				end,
+				quote,
+			},
+		},
+		{
+			expectedStatus: 404,
+			clause: {
+				document_id: otherDocId,
+				content_hash: otherHash,
+				extraction_id: firstExtraction,
+				page: 1,
+				start,
+				end,
+				quote,
+			},
+		},
+	]) {
+		const refused = await send("/turns", bad.expectedStatus, {
+			idempotency_key: randomUUID(),
+			question: "Is this TI allowance standard?",
+			context: { kind: "deal", id: deal.ref.id, clause: bad.clause },
+		});
+		if (bad.expectedFields)
+			assert.deepEqual(refused.fields, bad.expectedFields);
+	}
+
+	// Valid astral-character UTF-16 range creates a sourced Ask Doc turn.
+	const created = await send("/turns", 202, {
+		idempotency_key: randomUUID(),
+		question: "Is this TI allowance standard?",
+		context: {
+			kind: "deal",
+			id: deal.ref.id,
+			clause: {
+				document_id: documentId,
+				content_hash: docHash,
+				extraction_id: firstExtraction,
+				page: 1,
+				start,
+				end,
+				quote,
+			},
+		},
+	});
+	assert.deepEqual(created.turn.context, {
+		kind: "deal",
+		id: deal.ref.id,
+		clause: {
+			document_id: documentId,
+			content_hash: docHash,
+			extraction_id: firstExtraction,
+			page: 1,
+			start,
+			end,
+			quote,
+		},
+		source: {
+			ref: { kind: "document", id: documentId },
+			label: "Clause-LOI.pdf",
+			href: `/deals?deal=${deal.ref.id}&document=${documentId}&extraction=${firstExtraction}&page=1`,
+			deal_id: deal.ref.id,
+			document_id: documentId,
+			content_hash: docHash,
+			extraction_id: firstExtraction,
+			page: 1,
+			open_text_href: `/api/engine/deals/${deal.ref.id}/documents/${documentId}/text?extraction_id=${firstExtraction}`,
+		},
+	});
+
+	// Add a second extraction with shifted text; reloading the conversation still opens firstExtraction with exact quote.
+	await db.query("begin; set local engine.job = 'old_system';");
+	await db.query(
+		`insert into document_extraction
+			(id, document_id, deal_id, extracted_at, method, extractor_version, text_format_version, status, pages)
+		values ($1, $2, $3, '2026-01-10T10:00:00Z', 'text_layer', 'v2', 'page-text.v1', 'produced', array[$4::text])`,
+		[secondExtraction, documentId, deal.ref.id, page1Shifted],
+	);
+	await db.query("commit");
+	const reloaded = await send(`/conversations/${created.conversation_id}`, 200);
+	assert.deepEqual(reloaded.turns[0]?.context, created.turn.context);
+
+	// Claim turn and verify Doc MCP read_document_text reads firstExtraction and validates citation.
+	const credential = await issue(owner);
+	const claimed = await claim(credential);
+	assert.equal(
+		(claimed.turn.context as { clause: { quote: string } }).clause.quote,
+		quote,
+	);
+	const readDocResult = await opinionTool(
+		credential,
+		claimed.claim_id,
+		"read_document_text",
+		{ document_id: documentId, extraction_id: firstExtraction },
+	);
+	assert.equal(readDocResult.isError, undefined);
+	const readDoc = JSON.parse(readDocResult.content[0]?.text ?? "null");
+	assert.equal(readDoc.extraction_id, firstExtraction);
+	assert.deepEqual(readDoc.pages, [page1]);
+	const validatedResult = await opinionTool(
+		credential,
+		claimed.claim_id,
+		"validate_answer",
+		{
+			kind: "answer",
+			text: "$55/SF TI is in line for a dental buildout.",
+			sources: [`document:${documentId}`],
+		},
+	);
+	assert.equal(validatedResult.isError, undefined);
+	const validated = JSON.parse(validatedResult.content[0]?.text ?? "null");
+	assert.deepEqual(validated.sources, [
+		{
+			ref: { kind: "document", id: documentId },
+			label: "Clause-LOI.pdf",
+			href: `/deals?deal=${deal.ref.id}&document=${documentId}&extraction=${firstExtraction}&page=1`,
+		},
+	]);
+	assert.equal(
+		(
+			await complete(credential, {
+				kind: "answered",
+				claim_id: claimed.claim_id,
+				answer: validated,
+			})
+		).status,
+		204,
+	);
+
+	// When the extraction becomes unavailable, reloading withholds the quote and retrying a failed clause turn is refused.
+	const retryAsk = {
+		idempotency_key: randomUUID(),
+		question: "Should we push back on TI?",
+		context: {
+			kind: "deal" as const,
+			id: deal.ref.id,
+			clause: {
+				document_id: documentId,
+				content_hash: docHash,
+				extraction_id: firstExtraction,
+				page: 1,
+				start,
+				end,
+				quote,
+			},
+		},
+	};
+	const failedTurn = await send("/turns", 202, retryAsk);
+	await db.query("begin; set local engine.job = 'old_system';");
+	await db.query(`update doc_turn set state = 'failed' where id = $1`, [
+		failedTurn.turn.id,
+	]);
+	await db.query(
+		`update document_extraction set status = 'unavailable', pages = '{}' where id = $1`,
+		[firstExtraction],
+	);
+	await db.query("commit");
+	await send("/turns", 404, retryAsk);
+	const afterUnavailable = await send(
+		`/conversations/${created.conversation_id}`,
+		200,
+	);
+	assert.deepEqual(afterUnavailable.turns[0]?.context, {
+		kind: "deal",
+		id: deal.ref.id,
+		clause: { unavailable: true },
+	});
+});
