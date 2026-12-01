@@ -9,6 +9,7 @@ before(async () => {
 	await setup();
 	// Rewind the current database to the schema the historical publications describe.
 	await db.query(`
+		drop table next.morning_digest_delivery, next.morning_digest_preference;
 		drop table next.contract_date_warning, next.contract_date_warning_preference;
 		drop function next.valid_warning_offsets(smallint[]);
 		drop table next.corporate_vendor_category, next.corporate_vendor;

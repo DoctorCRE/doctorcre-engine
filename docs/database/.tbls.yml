@@ -209,6 +209,7 @@ viewpoints:
       - next.contract_date_warning
       - next.home_mark
       - next.home_update
+      - next.morning_digest_delivery
       - next.partner_ask
       - next.updates_filing_check
       - next.weekly_review
@@ -308,6 +309,7 @@ viewpoints:
       - next.change
       - next.contract_date_warning_preference
       - next.imported_change
+      - next.morning_digest_preference
       - next.save_receipt
       - next.user_preference
   - id: ontology

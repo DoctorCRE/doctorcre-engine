@@ -89,3 +89,5 @@ Should schedule edits apply to future occurrences and missed days go unsent, as 
 ## Q24 Morning digest
 
 May the digest launch before contract warnings are ready, how late may it arrive after quiet hours, and what should its one warning line show when several are due, with a joint launch, a noon Central cutoff, and a count for multiple warnings recommended to keep the summary current and brief?
+
+**Decision (2026-12-01, coordinator ruling):** Launch jointly with contract date warnings, default OFF per partner with customizable Central morning delivery time (default `07:30`, strictly before `12:00`), enforce a `12:00` noon Central cutoff (skip/expire cleanly when delayed past noon; never send in the afternoon), open signed-in Home (`/`), and show one contract warning line with the single warning summary when 1 is due today or `<N> contract date warnings due today` when multiple are due today (omitted when 0 are due).

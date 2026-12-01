@@ -105,6 +105,21 @@ flowchart LR
   center --- n5
 ```
 
+### Morning digest delivery
+
+```mermaid
+---
+config:
+  layout: elk
+  flowchart:
+    htmlLabels: false
+---
+flowchart LR
+  center["Morning digest delivery"]
+  n0["Users and jobs (area)"]
+  center --- n0
+```
+
 ### Partner ask
 
 ```mermaid
@@ -202,6 +217,8 @@ flowchart LR
 | [home_update](next.home_update.md) (`property_id`)                                                                  | [property](next.property.md) (`id`)                                                                            |
 | [home_update](next.home_update.md) (`user_id`)                                                                      | [app_user](next.app_user.md) (`id`)                                                                            |
 | [home_update](next.home_update.md) (`vendor_id`, `vendor_role`)                                                     | [party_role](next.party_role.md) (`party_id`, `role`)                                                          |
+| [morning_digest_delivery](next.morning_digest_delivery.md) (`user_id`)                                              | [app_user](next.app_user.md) (`id`)                                                                            |
+| [morning_digest_delivery](next.morning_digest_delivery.md) (`user_id`, `is_account_partner`)                        | [app_user](next.app_user.md) (`id`, `is_account_partner`)                                                      |
 | [partner_ask](next.partner_ask.md) (`assignment_change_id`)                                                         | [change](next.change.md) (`id`)                                                                                |
 | [partner_ask](next.partner_ask.md) (`author_id`, `is_account_partner`)                                              | [app_user](next.app_user.md) (`id`, `is_account_partner`)                                                      |
 | [partner_ask](next.partner_ask.md) (`note_id`, `deal_id`)                                                           | [activity_about](next.activity_about.md) (`activity_id`, `deal_id`)                                            |
@@ -231,7 +248,7 @@ flowchart LR
 
 Numbers count foreign keys between the two areas.
 
-[Activity](viewpoint-activity.md) (12) · [Changes and preferences](viewpoint-changes-preferences.md) (3) · [Deals](viewpoint-deals.md) (3) · [Doc](viewpoint-doc.md) (3) · [Email](viewpoint-email.md) (1) · [Knowledge](viewpoint-knowledge.md) (1) · [Leases](viewpoint-leases.md) (1) · [Offers](viewpoint-offers.md) (1) · [People](viewpoint-people.md) (2) · [Property](viewpoint-property.md) (1) · [Relationships](viewpoint-relationships.md) (4) · [Users and jobs](viewpoint-users-jobs.md) (24) · [Vendors and territories](viewpoint-vendors-territories.md) (1)
+[Activity](viewpoint-activity.md) (12) · [Changes and preferences](viewpoint-changes-preferences.md) (3) · [Deals](viewpoint-deals.md) (3) · [Doc](viewpoint-doc.md) (3) · [Email](viewpoint-email.md) (1) · [Knowledge](viewpoint-knowledge.md) (1) · [Leases](viewpoint-leases.md) (1) · [Offers](viewpoint-offers.md) (1) · [People](viewpoint-people.md) (2) · [Property](viewpoint-property.md) (1) · [Relationships](viewpoint-relationships.md) (4) · [Users and jobs](viewpoint-users-jobs.md) (26) · [Vendors and territories](viewpoint-vendors-territories.md) (1)
 
 ## Tables
 
@@ -240,6 +257,7 @@ Numbers count foreign keys between the two areas.
 - [Contract date warning](next.contract_date_warning.md)
 - [Home mark](next.home_mark.md)
 - [Home update](next.home_update.md)
+- [Morning digest delivery](next.morning_digest_delivery.md)
 - [Partner ask](next.partner_ask.md)
 - [Updates filing check](next.updates_filing_check.md)
 - [Weekly review](next.weekly_review.md)

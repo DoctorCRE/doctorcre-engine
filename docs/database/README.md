@@ -538,7 +538,7 @@ flowchart LR
   a-doc["Doc"]
   a-home-calendar ---|3| a-doc
   a-users-jobs["Users and jobs"]
-  a-home-calendar ---|24| a-users-jobs
+  a-home-calendar ---|26| a-users-jobs
   a-changes-preferences["Changes and preferences"]
   a-home-calendar ---|3| a-changes-preferences
   click a-home-calendar href "https://github.com/DoctorCRE/doctorcre-engine/blob/main/docs/database/tables/viewpoint-home-calendar.md"
@@ -710,7 +710,7 @@ config:
 flowchart LR
   a-users-jobs["Users and jobs"]
   a-changes-preferences["Changes and preferences"]
-  a-users-jobs ---|13| a-changes-preferences
+  a-users-jobs ---|15| a-changes-preferences
   a-ontology["Ontology"]
   a-users-jobs ---|5| a-ontology
   click a-users-jobs href "https://github.com/DoctorCRE/doctorcre-engine/blob/main/docs/database/tables/viewpoint-users-jobs.md"
