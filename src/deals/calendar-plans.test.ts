@@ -51,17 +51,17 @@ before(async () => {
 		insert into deal_phase_change (deal_id, happened_at, phase)
 			select md5('example-cal-deal-' || n)::uuid, '2026-01-01T12:00:00Z', 'research'
 			from generate_series(1, 25) n;
-		insert into next_step (id, deal_id, owner_party_id, what, due_on)
+		insert into next_step (id, deal_id, owner_party_id, what, due_on, hold_until)
 			select md5('example-cal-step-' || n)::uuid, md5('example-cal-deal-' || n)::uuid,
 				case when n % 2 = 0 then '${joe}'::uuid else '${dell}'::uuid end,
-				'Example step ' || n, date '2026-01-12' + (n % 10)
+				'Example step ' || n, date '2026-01-12' + (n % 10), date '2026-01-10'
 			from generate_series(1, 25) n;
-		insert into next_step (id, deal_id, party_id, property_id, owner_party_id, what, due_on) values
-			('${noHistoryStep}', md5('example-cal-deal-1')::uuid, null, null, '${joe}', 'Step without change history', '2026-01-16'),
-			('${editedStep}', md5('example-cal-deal-2')::uuid, null, null, '${dell}', 'Step before edit', '2026-01-17'),
-			('${leadStep}', null, '${lead}', null, '${joe}', 'Call lead', '2026-01-18'),
-			('${vendorStep}', null, '${vendor}', null, '${dell}', 'Call vendor', '2026-01-19'),
-			('${buildingStep}', null, null, '${building}', '${joe}', 'Check building', '2026-01-20');
+		insert into next_step (id, deal_id, party_id, property_id, owner_party_id, what, due_on, hold_until) values
+			('${noHistoryStep}', md5('example-cal-deal-1')::uuid, null, null, '${joe}', 'Step without change history', '2026-01-16', '2026-01-10'),
+			('${editedStep}', md5('example-cal-deal-2')::uuid, null, null, '${dell}', 'Step before edit', '2026-01-17', '2026-01-10'),
+			('${leadStep}', null, '${lead}', null, '${joe}', 'Call lead', '2026-01-18', '2026-01-10'),
+			('${vendorStep}', null, '${vendor}', null, '${dell}', 'Call vendor', '2026-01-19', '2026-01-10'),
+			('${buildingStep}', null, null, '${building}', '${joe}', 'Check building', '2026-01-20', '2026-01-10');
 		-- Completed steps add realistic change-table history that should not trigger per-row scans.
 		insert into next_step (id, deal_id, owner_party_id, what, due_on, resolution)
 			select md5('example-done-step-' || n)::uuid, md5('example-cal-deal-' || ((n % 25) + 1))::uuid,
@@ -147,7 +147,6 @@ test("Calendar steps handle an empty open-step set cleanly", async () => {
 		readerUrl,
 		joe,
 		async (tx) => {
-			// Verify the query still works when future hold dates hide all open steps or with an empty result.
 			const { rows } = await sql<{ count: number }>`
 				select count(*)::int as count from next_step where status = 'open'
 			`.execute(tx);
@@ -157,12 +156,17 @@ test("Calendar steps handle an empty open-step set cleanly", async () => {
 		(statement) => /^\s*(with|select)\b/i.test(statement.sql),
 	);
 	assert.ok("next_steps" in empty.result);
+	assert.equal(empty.result.next_steps.length, 0);
 	const changeScans = empty.plans.flatMap((plan) =>
 		[...planNodes(plan)].filter((node) => node["Relation Name"] === "change"),
 	);
-	assert.ok(
-		changeScans.length > 0 &&
-			changeScans.every((node) => node["Actual Loops"] <= 1),
-		"every change scan stays batched",
+	const totalChangeLoops = changeScans.reduce(
+		(sum, node) => sum + node["Actual Loops"],
+		0,
+	);
+	assert.equal(
+		totalChangeLoops,
+		0,
+		`expected 0 change scans for 0 visible steps, got ${totalChangeLoops}`,
 	);
 });

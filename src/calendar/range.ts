@@ -2,13 +2,20 @@ import { Hono } from "hono";
 import { sql, type Transaction } from "kysely";
 import { answerNextRead, checkFields, Refusal, refuse } from "../answer.ts";
 import { isCalendarDate } from "../calendar-date.ts";
-import { selectOpenDeals } from "../deals/next-read.ts";
+import { OPEN_DEAL_TABLES, selectOpenDeals } from "../deals/next-read.ts";
 import { homeDayAt } from "../home-steps.ts";
-import { isolate, noMeetings, readMeetings } from "../home-today.ts";
+import {
+	attachMatches,
+	emailsOf,
+	isolate,
+	noMeetings,
+	readMeetingMatches,
+	readMeetings,
+} from "../home-today.ts";
 import type { DB } from "../next-database.d.ts";
 import type { DatabaseEnv } from "../reader.ts";
 import { isArguments } from "../save-door.ts";
-import { type Meeting, meetingsFromSnapshot } from "./meetings.ts";
+import { meetingsFromSnapshot } from "./meetings.ts";
 
 // Six weeks covers a whole month grid.
 const MAX_DAYS = 42;
@@ -21,23 +28,17 @@ const MATCH_TABLES = [
 	"app_user",
 	"party_company",
 	"deal_party",
-	"deal",
-	"deal_phase_change",
-	"imported_deal_invoiced",
+	...OPEN_DEAL_TABLES,
 ] as const;
 const TOUR_TABLES = [
 	"tour_plan",
 	"tour_stop",
-	"deal",
-	"deal_phase_change",
-	"imported_deal_invoiced",
 	"app_user",
+	...OPEN_DEAL_TABLES,
 ] as const;
 
 type Range = { from: string; to: string };
 type Partner = { id: string; slug: string; name: string };
-type Match = Record<"email" | "party_name", string> &
-	Record<"deal_id" | "deal_name" | "client_name", string | null>;
 type Clock = Record<"today" | "from_at" | "until_at", string> & {
 	is_partner: boolean | null;
 	partners: Partner[];
@@ -49,77 +50,11 @@ type Clock = Record<"today" | "from_at" | "until_at", string> & {
 const readable = (tables: readonly string[]) =>
 	sql<boolean>`(select bool_and(coalesce(has_table_privilege(to_regclass(t), 'select'), false)) from unnest(${tables}::text[]) t)`;
 
-const emailsOf = (meeting: Meeting) =>
-	[meeting.organizer, ...meeting.attendees].flatMap(
-		(person) => person.email ?? [],
-	);
-
 function stripReviews<T extends { follow_up_reviews: unknown }>({
 	follow_up_reviews: _,
 	...section
 }: T) {
 	return section;
-}
-
-async function readMeetingMatches(db: Transaction<DB>, addresses: string[]) {
-	if (!addresses.length) return [];
-	const openDeals = selectOpenDeals(db)
-		.where(
-			sql<boolean>`d.id = any(array(select dp.deal_id from scope s join deal_party dp on dp.party_id = s.party_id))`,
-		)
-		.leftJoin("deal_party as c", (join) =>
-			join.onRef("c.deal_id", "=", "d.id").on("c.role", "=", "client"),
-		)
-		.leftJoin("party as cp", "cp.id", "c.party_id")
-		.select(["d.id", "d.name", "cp.name as client_name"]);
-	return (
-		await sql<Match>`
-			with matched as (
-				select distinct pe.address::text as email, p.id as party_id, p.name as party_name, true as direct
-				from party_email pe join party p on p.id = pe.party_id
-				where pe.address::text = any(${addresses}::text[]) and not exists (select from app_user u where u.id = p.id)
-			), scope as (
-				select email, party_id, party_name, direct from matched
-				union select m.email, c.id, c.name, false from matched m
-				join party_company pc on pc.person_id = m.party_id and pc.ended_on is null
-				join party c on c.id = pc.company_id
-			), open_deals as (${openDeals})
-			select distinct s.email, s.party_name, d.id as deal_id, d.name as deal_name, d.client_name, s.direct
-			from scope s left join deal_party dp on dp.party_id = s.party_id left join open_deals d on d.id = dp.deal_id
-			order by d.name nulls last, d.id nulls last, s.direct desc, s.party_name
-		`.execute(db)
-	).rows;
-}
-
-function attachMatches(items: Meeting[], matches: Match[]) {
-	return items.map((meeting) => {
-		const emails = new Set(emailsOf(meeting));
-		const rows = matches.filter((row) => emails.has(row.email));
-		const seen = new Set<string>();
-		const possible_deals = rows.flatMap((row) => {
-			if (!row.deal_id || !row.deal_name || seen.has(row.deal_id)) return [];
-			seen.add(row.deal_id);
-			return [
-				{
-					id: row.deal_id,
-					name: row.deal_name,
-					client_name: row.client_name,
-					open_url: `/deals?deal=${row.deal_id}`,
-				},
-			];
-		});
-		return {
-			...meeting,
-			context_label: possible_deals.length
-				? possible_deals.map((deal) => deal.name).join(", ")
-				: (rows[0]?.party_name ?? null),
-			open_url:
-				possible_deals.length === 1
-					? (possible_deals[0]?.open_url ?? null)
-					: null,
-			possible_deals,
-		};
-	});
 }
 
 async function readPartnerMeetings(

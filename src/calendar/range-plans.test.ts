@@ -221,4 +221,60 @@ test("Calendar meetings and tours degrade independently when table grants are re
 	} finally {
 		await db.query("grant select on party_email to engine_reader");
 	}
+
+	const toursOnlyRange = { from: "2026-01-16", to: "2026-01-25" };
+	for (const table of ["imported_deal_board", "commission_payment"]) {
+		await db.query(`revoke select on ${table} from engine_reader`);
+		try {
+			const degraded = await readWithPlans(
+				readerUrl,
+				joe,
+				(tx) => readCalendarMeetings(tx, joe, windowRange, now),
+				() => false,
+			);
+			assert.ok("meetings" in degraded.result);
+			// Dell has no attendee emails so Dell stays ready while Joe's matches and tours isolate cleanly.
+			assert.deepEqual(degraded.result.meetings[0], healthy.result.meetings[0]);
+			assert.deepEqual(
+				[
+					degraded.result.meetings[1]?.partner,
+					degraded.result.meetings[1]?.state,
+					degraded.result.meetings[1]?.reason,
+				],
+				[
+					"joe",
+					"unavailable",
+					"Example Partner One's meetings could not be loaded.",
+				],
+			);
+			assert.deepEqual(degraded.result.tours, {
+				state: "unavailable",
+				reason: "Planned tours could not be loaded.",
+				items: [],
+			});
+
+			// With zero attendee emails in range, readMeetingMatches does not run; TOUR_TABLES alone must guard tours.
+			const toursOnly = await readWithPlans(
+				readerUrl,
+				joe,
+				(tx) => readCalendarMeetings(tx, joe, toursOnlyRange, now),
+				() => false,
+			);
+			assert.ok("meetings" in toursOnly.result);
+			assert.deepEqual(
+				toursOnly.result.meetings.map((m) => [m.partner, m.state]),
+				[
+					["dell", "ready"],
+					["joe", "empty"],
+				],
+			);
+			assert.deepEqual(toursOnly.result.tours, {
+				state: "unavailable",
+				reason: "Planned tours could not be loaded.",
+				items: [],
+			});
+		} finally {
+			await db.query(`grant select on ${table} to engine_reader`);
+		}
+	}
 });
