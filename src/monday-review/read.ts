@@ -117,13 +117,33 @@ type ReviewItem =
 	| { deal_id: string; next_step: string | null }
 	| { party_id: string; follow_ups: FollowUp[] };
 
-async function readReview(db: Transaction<DB>, week: string) {
+export async function readReview(db: Transaction<DB>, week: string) {
 	const { rows } = await sql<{ item: ReviewItem }>`
+		with items as (
+			${reviewItems(db, week)}
+		), review_changes as (
+			-- One pass over weekly_review history covers inserts, deletes, and conversion updates.
+			select case when target.deal_id is not null then 'deal:' || target.deal_id
+					else 'party:' || target.party_id end as item_key,
+				max(c.id)::float8 as seen_change_id
+			from change c
+			cross join lateral (
+				values
+					(c.new_value ->> 'week_of', c.new_value ->> 'deal_id', c.new_value ->> 'party_id'),
+					(c.old_value ->> 'week_of', c.old_value ->> 'deal_id', c.old_value ->> 'party_id')
+			) as target(week_of, deal_id, party_id)
+			where c.table_name = 'weekly_review'
+				and target.week_of = (${week}::date)::text
+				and (target.deal_id is not null or target.party_id is not null)
+			group by 1
+		)
 		select i.fields || jsonb_strip_nulls(jsonb_build_object('deal_id', i.deal_id, 'party_id', i.party_id))
-			|| jsonb_build_object('state', i.state, 'seen_change_id', ${reviewVersion(sql.val(week), sql`i.deal_id`, sql`i.party_id`)},
+			|| jsonb_build_object('state', i.state, 'seen_change_id', coalesce(rc.seen_change_id, 0),
 				'reviewed', case when mark.id is not null then
 					jsonb_build_object('review_id', mark.id, 'by', reviewer.slug, 'at', mark.changed_at) end) as item
-		from (${reviewItems(db, week)}) i
+		from items i
+		left join review_changes rc on rc.item_key = case when i.deal_id is not null
+			then 'deal:' || i.deal_id else 'party:' || i.party_id end
 		left join weekly_review mark on mark.week_of = ${week}::date
 			and (mark.deal_id = i.deal_id or mark.party_id = i.party_id)
 		left join app_user reviewer on reviewer.id = mark.changed_by_user_id

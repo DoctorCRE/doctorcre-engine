@@ -132,17 +132,27 @@ function recordKind(step: CalendarStep) {
 async function readCalendarSteps(db: Transaction<DB>, now: string) {
 	const at = sql`${now}::timestamptz`;
 	const today = homeDayAt(at);
+	// Materialize visible steps once so the security-barrier change view runs one batched lookup.
 	const { rows } = await sql<CalendarStep>`
-		select s.id, s.what, s.item_title, u.slug as owner, s.deal_id, s.party_id, s.property_id,
-			coalesce(s.deal_id, s.party_id, s.property_id) as record_id,
-			coalesce((select max(c.id) from change c
-				where c.table_name = 'next_step' and c.record = jsonb_build_object('id', s.id)), 0) as change_id,
-			exists (select from party_role r where r.party_id = s.party_id and r.role = 'lead') as has_lead_role,
-			${stepTargetFields(db, today)}, s.due_on::text as due_on,
-			greatest(s.due_on, ${today})::text as display_on,
-			greatest(${today} - s.due_on, 0) as days_late
-		${datedPartnerSteps(at)}
-		order by s.due_on, s.id
+		with step_rows as materialized (
+			select s.id, s.what, s.item_title, u.slug as owner, s.deal_id, s.party_id, s.property_id,
+				coalesce(s.deal_id, s.party_id, s.property_id) as record_id,
+				exists (select from party_role r where r.party_id = s.party_id and r.role = 'lead') as has_lead_role,
+				${stepTargetFields(db, today)}, s.due_on::text as due_on,
+				greatest(s.due_on, ${today})::text as display_on,
+				greatest(${today} - s.due_on, 0) as days_late
+			${datedPartnerSteps(at)}
+		), step_changes as (
+			select c.record, max(c.id) as change_id
+			from change c
+			where c.table_name = 'next_step'
+				and c.record = any(array(select jsonb_build_object('id', sr.id) from step_rows sr))
+			group by c.record
+		)
+		select sr.*, coalesce(sc.change_id, 0) as change_id
+		from step_rows sr
+		left join step_changes sc on sc.record = jsonb_build_object('id', sr.id)
+		order by sr.due_on::date, sr.id
 	`.execute(db);
 	const shown = rows.filter(
 		(step) => homeStepShown(step) || step.has_lead_role,
