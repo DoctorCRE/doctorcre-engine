@@ -62,6 +62,8 @@
 | [next.commission_share](next.commission_share.md)                                           | 10      |         | BASE TABLE |
 | [next.commission_split](next.commission_split.md)                                           | 5       |         | VIEW       |
 | [next.commission_tier](next.commission_tier.md)                                             | 8       |         | BASE TABLE |
+| [next.contract_date_warning](next.contract_date_warning.md)                                 | 16      |         | BASE TABLE |
+| [next.contract_date_warning_preference](next.contract_date_warning_preference.md)           | 11      |         | BASE TABLE |
 | [next.corporate_vendor](next.corporate_vendor.md)                                           | 21      |         | BASE TABLE |
 | [next.corporate_vendor_category](next.corporate_vendor_category.md)                         | 7       |         | BASE TABLE |
 | [next.critical_date](next.critical_date.md)                                                 | 21      |         | BASE TABLE |
@@ -643,6 +645,7 @@
 | next.tstz_dist                                | interval            | timestamp with time zone, timestamp with time zone                                                                                                                                                                          | FUNCTION |
 | next.valid_evidence_locators                  | bool                | locators text[]                                                                                                                                                                                                             | FUNCTION |
 | next.valid_knowledge_amounts                  | bool                | metric text, quantity numeric, upper_quantity numeric, base_quantity numeric                                                                                                                                                | FUNCTION |
+| next.valid_warning_offsets                    | bool                | offsets smallint[]                                                                                                                                                                                                          | FUNCTION |
 | next.validate_workflow_placements             | void                | wanted uuid, wanted_version integer                                                                                                                                                                                         | FUNCTION |
 | next.vendor_outreach_session                  | record              | wanted_vendor uuid                                                                                                                                                                                                          | FUNCTION |
 | next.vendor_reason_not_recorded_only_imported | trigger             |                                                                                                                                                                                                                             | FUNCTION |

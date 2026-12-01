@@ -14,6 +14,8 @@ before(async () => {
 		drop function next.record_seen_monotonic(), next.keep_activity_document_citation(),
 			next.keep_deal_document_comment(),
 			next.check_deal_document_anchor(uuid, uuid, text, uuid, integer, text);
+		drop table next.contract_date_warning, next.contract_date_warning_preference;
+		drop function next.valid_warning_offsets(smallint[]);
 		drop table next.corporate_vendor_category, next.corporate_vendor;
 		drop function next.corporate_vendor_promotion(), next.trimmed_texts(text[]);
 		alter table next.role drop constraint role_category;

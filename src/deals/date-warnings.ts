@@ -1,0 +1,715 @@
+import { Hono } from "hono";
+import { sql, type Transaction } from "kysely";
+import { Refusal, refuse } from "../answer.ts";
+import { failureKind } from "../failure.ts";
+import { nextTransaction } from "../next-connection.ts";
+import type { DB } from "../next-database.d.ts";
+import { answerNextSave, type NextSaveEnv } from "../next-door.ts";
+import { stampNextSave } from "../next-save.ts";
+import { fit, isUuid } from "../request-shape.ts";
+import { openDealExists, selectOpenDeals } from "./next-read.ts";
+
+export type WarningOffsetGroup =
+	| "option_notice"
+	| "lease_end"
+	| "loi_expiry"
+	| "other";
+
+export type WarningOffsets = Record<WarningOffsetGroup, readonly number[]>;
+
+export const INITIAL_WARNING_OFFSETS = {
+	option_notice: [180, 90, 30],
+	lease_end: [365, 180, 90],
+	loi_expiry: [3, 1],
+	other: [7],
+} as const satisfies WarningOffsets;
+
+export const DEFAULT_WARNING_DELIVERY_TIME = "08:00";
+
+const KIND_LABELS = new Map([
+	["loi_expiry", "LOI expiry"],
+	["option_notice", "Option notice"],
+	["option_window", "Option notice"],
+	["lease_end", "Lease end"],
+	["lease_expiration", "Lease expiration"],
+]);
+
+function warningKindLabel(kind: string | null) {
+	if (!kind) return "Critical date";
+	const known = KIND_LABELS.get(kind);
+	if (known) return known;
+	const words = kind.replace(/[_-]+/g, " ").trim();
+	return words
+		? words.charAt(0).toUpperCase() + words.slice(1)
+		: "Critical date";
+}
+
+function warningWording(kind: string | null, offsetDays: number) {
+	return `${warningKindLabel(kind)} is ${offsetDays} ${offsetDays === 1 ? "day" : "days"} away`;
+}
+
+export function contractDateOpenUrl(dealId: string, criticalDateId: string) {
+	return `/deals?deal=${dealId}&critical_date=${criticalDateId}`;
+}
+
+export function contractDateCalendarUrl(dueOn: string, criticalDateId: string) {
+	return `/calendar?day=${dueOn}&critical_date=${criticalDateId}`;
+}
+
+function contractDateWarningRef(criticalDateId: string, offsetDays: number) {
+	return `contract-date-warning:${criticalDateId}:${offsetDays}`;
+}
+
+const warningRefPattern =
+	/^contract-date-warning:([0-9a-f-]{36}):([1-9]\d{0,3})$/;
+
+export function parseContractDateWarningRef(ref: string | null) {
+	if (!ref) return null;
+	const match = warningRefPattern.exec(ref);
+	if (!match) return null;
+	const [, criticalDateId, offsetText] = match;
+	if (!criticalDateId || !offsetText || !isUuid(criticalDateId)) return null;
+	const offsetDays = Number(offsetText);
+	if (!Number.isInteger(offsetDays) || offsetDays < 1 || offsetDays > 3650)
+		return null;
+	return { critical_date_id: criticalDateId, offset_days: offsetDays };
+}
+
+export function contractDateWarningDedupeKey(occurrence: {
+	critical_date_id: string;
+	applicable_due_on: string;
+	offset_days: number;
+	owner_id: string;
+}) {
+	return `cdw:${occurrence.critical_date_id}:${occurrence.applicable_due_on}:${occurrence.offset_days}:${occurrence.owner_id}`;
+}
+
+export type ContractDateWarningPushPayload = {
+	dedupe_key: string;
+	warning_id: string;
+	user_id: string;
+	deal_id: string;
+	deal_name: string;
+	critical_date_id: string;
+	kind: string;
+	kind_label: string;
+	due_on: string;
+	offset_days: number;
+	warning_on: string;
+	scheduled_for: string;
+	title: string;
+	body: string;
+	open_url: string;
+};
+
+type PushSendOutcome =
+	| { status: "delivered"; receipt_id?: string }
+	| { status: "pre_dispatch_refusal"; reason: string }
+	| { status: "uncertain"; reason: string };
+
+type PushReconcileOutcome =
+	| { status: "delivered"; receipt_id?: string }
+	| { status: "not_sent" }
+	| { status: "unknown" };
+
+export type ContractDateWarningPushSender = {
+	deliver(
+		payload: ContractDateWarningPushPayload,
+	): Promise<PushSendOutcome | undefined>;
+	reconcile?(dedupeKey: string): Promise<PushReconcileOutcome>;
+};
+
+export type ContractDateWarningBindings = {
+	DATABASE_WRITER?: { connectionString: string };
+	CONTRACT_DATE_WARNING_PUSH?: ContractDateWarningPushSender;
+};
+
+export type ContractDateWarningSweep = {
+	created: number;
+	existing: number;
+};
+
+export type ContractDateWarningPushSummary = {
+	delivered: number;
+	held_quiet: number;
+	skipped_opted_out: number;
+	skipped_missed: number;
+	cancelled: number;
+	held_uncertain: number;
+	retry_ready: number;
+	reconciled_delivered: number;
+};
+
+async function hasWarningStorage(db: Transaction<DB>) {
+	const {
+		rows: [storage],
+	} = await sql<{ installed: boolean }>`
+		select to_regclass('next.contract_date_warning') is not null as installed
+	`.execute(db);
+	return Boolean(storage?.installed);
+}
+
+const activeOffsetsSql = sql`
+	case cd.kind
+		when 'option_notice' then coalesce(pref.option_notice_offsets, array[180, 90, 30]::smallint[])
+		when 'lease_end' then coalesce(pref.lease_end_offsets, array[365, 180, 90]::smallint[])
+		when 'loi_expiry' then coalesce(pref.loi_expiry_offsets, array[3, 1]::smallint[])
+		else coalesce(pref.other_offsets, array[7]::smallint[])
+	end
+`;
+
+type CandidateWarning = {
+	critical_date_id: string;
+	deal_id: string;
+	applicable_due_on: string;
+	offset_days: number;
+	owner_id: string;
+	warning_on: string;
+	scheduled_for: string;
+	kind: string;
+};
+
+async function sweepContractDateWarnings(
+	tx: Transaction<DB>,
+	now = new Date(),
+): Promise<ContractDateWarningSweep> {
+	if (!(await hasWarningStorage(tx))) return { created: 0, existing: 0 };
+	const nowIso = now.toISOString();
+	const activeDeals = selectOpenDeals(tx, { activeOnly: true }).select([
+		"d.id",
+		"d.owner_user_id",
+	]);
+	const { rows: candidates } = await sql<CandidateWarning>`
+		with clock as (
+			select (${nowIso}::timestamptz at time zone 'America/Chicago')::date as today
+		), eligible as (
+			select cd.id as critical_date_id, d.id as deal_id, cd.due_on as applicable_due_on,
+				offsets.offset_days, d.owner_user_id as owner_id, cd.kind,
+				(cd.due_on - offsets.offset_days) as warning_on,
+				((cd.due_on - offsets.offset_days) + coalesce(pref.delivery_time, time '08:00'))
+					at time zone 'America/Chicago' as scheduled_for,
+				pref.effective_from
+			from (${activeDeals}) d
+			join app_user owner on owner.id = d.owner_user_id and owner.is_account_partner
+			join critical_date cd on cd.deal_id = d.id and cd.status = 'open' and isfinite(cd.due_on)
+			left join contract_date_warning_preference pref on pref.user_id = d.owner_user_id
+			cross join lateral unnest(${activeOffsetsSql}) as offsets(offset_days)
+		)
+		select e.critical_date_id, e.deal_id, e.applicable_due_on::text,
+			e.offset_days::int as offset_days, e.owner_id, e.warning_on::text,
+			e.scheduled_for::text, e.kind
+		from eligible e
+		cross join clock
+		where e.warning_on = clock.today
+			and (e.effective_from is null or e.scheduled_for >= e.effective_from)
+		order by e.critical_date_id, e.offset_days, e.owner_id
+	`.execute(tx);
+
+	if (candidates.length === 0) return { created: 0, existing: 0 };
+
+	const inserted = await sql<{ id: string }>`
+		insert into contract_date_warning (
+			critical_date_id, deal_id, applicable_due_on, offset_days,
+			owner_id, warning_on, scheduled_for, dedupe_key
+		)
+		select critical_date_id, deal_id, applicable_due_on, offset_days,
+			owner_id, warning_on, scheduled_for, dedupe_key
+		from unnest(
+			${candidates.map((row) => row.critical_date_id)}::uuid[],
+			${candidates.map((row) => row.deal_id)}::uuid[],
+			${candidates.map((row) => row.applicable_due_on)}::date[],
+			${candidates.map((row) => row.offset_days)}::smallint[],
+			${candidates.map((row) => row.owner_id)}::uuid[],
+			${candidates.map((row) => row.warning_on)}::date[],
+			${candidates.map((row) => row.scheduled_for)}::timestamptz[],
+			${candidates.map((row) => contractDateWarningDedupeKey(row))}::text[]
+		) as rows(
+			critical_date_id, deal_id, applicable_due_on, offset_days,
+			owner_id, warning_on, scheduled_for, dedupe_key
+		)
+		on conflict (critical_date_id, applicable_due_on, offset_days, owner_id) do nothing
+		returning id
+	`.execute(tx);
+
+	await sql`
+		insert into home_update (user_id, deal_id, checklist_item_ref, due_on, what)
+		select user_id, deal_id, checklist_item_ref, due_on, what
+		from unnest(
+			${candidates.map((row) => row.owner_id)}::uuid[],
+			${candidates.map((row) => row.deal_id)}::uuid[],
+			${candidates.map((row) => contractDateWarningRef(row.critical_date_id, row.offset_days))}::text[],
+			${candidates.map((row) => row.applicable_due_on)}::date[],
+			${candidates.map((row) => warningWording(row.kind, row.offset_days))}::text[]
+		) as rows(user_id, deal_id, checklist_item_ref, due_on, what)
+		on conflict (user_id, deal_id, checklist_item_ref, due_on) do nothing
+	`.execute(tx);
+
+	return {
+		created: inserted.rows.length,
+		existing: candidates.length - inserted.rows.length,
+	};
+}
+
+function warningJobTransaction<T>(
+	writer: string,
+	work: (tx: Transaction<DB>) => Promise<T>,
+) {
+	return nextTransaction(writer, "save", async (tx) => {
+		await stampNextSave(tx, { job: "contract_date_warnings" });
+		return work(tx);
+	});
+}
+
+type ClaimedWarning =
+	| { action: "none" }
+	| { action: "skipped_missed" | "cancelled" | "skipped_opted_out" }
+	| { action: "held_quiet"; id: string }
+	| {
+			action: "deliver";
+			id: string;
+			reservedAt: string;
+			attemptCount: number;
+			payload: ContractDateWarningPushPayload;
+	  };
+
+type WarningCandidateRow = {
+	id: string;
+	critical_date_id: string;
+	deal_id: string;
+	deal_name: string;
+	applicable_due_on: string;
+	offset_days: number;
+	owner_id: string;
+	warning_on: string;
+	scheduled_for: string;
+	dedupe_key: string;
+	kind: string;
+	push_payload: ContractDateWarningPushPayload | null;
+	missed_day: boolean;
+	still_eligible: boolean;
+	passed_effective_from: boolean;
+	opted_in: boolean;
+	in_quiet_hours: boolean;
+};
+
+function buildPushPayload(
+	row: WarningCandidateRow,
+): ContractDateWarningPushPayload {
+	if (row.push_payload) return row.push_payload;
+	const kindLabel = warningKindLabel(row.kind);
+	return {
+		dedupe_key: row.dedupe_key,
+		warning_id: row.id,
+		user_id: row.owner_id,
+		deal_id: row.deal_id,
+		deal_name: row.deal_name,
+		critical_date_id: row.critical_date_id,
+		kind: row.kind,
+		kind_label: kindLabel,
+		due_on: row.applicable_due_on,
+		offset_days: row.offset_days,
+		warning_on: row.warning_on,
+		scheduled_for: new Date(row.scheduled_for).toISOString(),
+		title: `${kindLabel} for ${row.deal_name}`,
+		body: warningWording(row.kind, row.offset_days),
+		open_url: contractDateOpenUrl(row.deal_id, row.critical_date_id),
+	};
+}
+
+async function claimNextWarningPush(
+	tx: Transaction<DB>,
+	now: Date,
+	heldQuietIds: string[],
+): Promise<ClaimedWarning> {
+	const nowIso = now.toISOString();
+	const {
+		rows: [row],
+	} = await sql<WarningCandidateRow>`
+		with clock as (
+			select ${nowIso}::timestamptz as now_at,
+				(${nowIso}::timestamptz at time zone 'America/Chicago')::date as today
+		), next_row as (
+			select w.*, schedule.effective_scheduled_for
+			from contract_date_warning w
+			cross join clock
+			left join contract_date_warning_preference pref on pref.user_id = w.owner_id
+			cross join lateral (
+				select case
+					when w.push_state = 'pending' then
+						(w.warning_on + coalesce(pref.delivery_time, time '08:00'))
+							at time zone 'America/Chicago'
+					else w.scheduled_for
+				end as effective_scheduled_for
+			) schedule
+			where w.push_state in ('pending', 'retry_ready')
+				and (w.warning_on < clock.today or schedule.effective_scheduled_for <= clock.now_at)
+				and not (w.id = any(${heldQuietIds}::uuid[]))
+			order by w.warning_on, schedule.effective_scheduled_for, w.id
+			limit 1
+			for update of w skip locked
+		)
+		select w.id, w.critical_date_id, w.deal_id, d.name as deal_name,
+			w.applicable_due_on::text, w.offset_days::int as offset_days,
+			w.owner_id, w.warning_on::text, w.effective_scheduled_for::text as scheduled_for,
+			w.dedupe_key, cd.kind, w.push_payload,
+			(w.warning_on < clock.today) as missed_day,
+			(
+				cd.status = 'open'
+				and cd.due_on = w.applicable_due_on
+				and d.owner_user_id = w.owner_id
+				and owner.is_account_partner
+				and ${openDealExists(tx, sql.ref("d.id"), { activeOnly: true })}
+				and w.offset_days = any(${activeOffsetsSql})
+			) as still_eligible,
+			(
+				w.push_state = 'pending'
+				and pref.effective_from is not null
+				and w.effective_scheduled_for < pref.effective_from
+			) as passed_effective_from,
+			(coalesce(up.push_to_device, false) and coalesce(pref.push_enabled, true)) as opted_in,
+			coalesce(
+				up.quiet_from is not null and case
+					when up.quiet_from < up.quiet_until
+						then local_clock.local_time >= up.quiet_from and local_clock.local_time < up.quiet_until
+					else local_clock.local_time >= up.quiet_from or local_clock.local_time < up.quiet_until
+				end,
+				false
+			) as in_quiet_hours
+		from next_row w
+		cross join clock
+		join critical_date cd on cd.id = w.critical_date_id
+		join deal d on d.id = cd.deal_id
+		join app_user owner on owner.id = w.owner_id
+		left join user_preference up on up.user_id = w.owner_id
+		left join contract_date_warning_preference pref on pref.user_id = w.owner_id
+		cross join lateral (
+			select (clock.now_at at time zone coalesce(up.time_zone::text, 'America/Chicago'))::time as local_time
+		) local_clock
+	`.execute(tx);
+
+	if (!row) return { action: "none" };
+	if (row.missed_day) {
+		await sql`
+			update contract_date_warning
+			set push_state = 'skipped', push_reserved_at = null, push_error = 'missed_day'
+			where id = ${row.id}
+		`.execute(tx);
+		return { action: "skipped_missed" };
+	}
+	if (!row.still_eligible) {
+		await sql`
+			update contract_date_warning
+			set push_state = 'cancelled', push_reserved_at = null, push_error = 'ineligible'
+			where id = ${row.id}
+		`.execute(tx);
+		return { action: "cancelled" };
+	}
+	if (row.passed_effective_from) {
+		await sql`
+			update contract_date_warning
+			set push_state = 'skipped', push_reserved_at = null, push_error = 'before_effective_from'
+			where id = ${row.id}
+		`.execute(tx);
+		return { action: "skipped_missed" };
+	}
+	if (!row.opted_in) {
+		await sql`
+			update contract_date_warning
+			set push_state = 'skipped', push_reserved_at = null, push_error = 'opted_out'
+			where id = ${row.id}
+		`.execute(tx);
+		return { action: "skipped_opted_out" };
+	}
+	if (row.in_quiet_hours) return { action: "held_quiet", id: row.id };
+
+	const payload = buildPushPayload(row);
+	const {
+		rows: [reserved],
+	} = await sql<{ push_reserved_at: string; push_attempt_count: number }>`
+		update contract_date_warning
+		set push_state = 'reserved',
+			push_reserved_at = ${nowIso}::timestamptz,
+			push_attempt_count = push_attempt_count + 1,
+			push_payload = ${JSON.stringify(payload)}::jsonb,
+			push_error = null
+		where id = ${row.id}
+		returning push_reserved_at::text, push_attempt_count
+	`.execute(tx);
+	if (!reserved) return { action: "none" };
+	return {
+		action: "deliver",
+		id: row.id,
+		reservedAt: reserved.push_reserved_at,
+		attemptCount: reserved.push_attempt_count,
+		payload,
+	};
+}
+
+async function reconcileReservedPushes(
+	writer: string,
+	sender: ContractDateWarningPushSender,
+	now: Date,
+) {
+	if (!sender.reconcile) return 0;
+	const nowIso = now.toISOString();
+	// Only reconcile known-uncertain rows or leases older than 5 minutes so overlapping ticks never race in-flight sends.
+	const reserved = await warningJobTransaction(writer, async (tx) => {
+		const { rows } = await sql<{
+			id: string;
+			dedupe_key: string;
+			reserved_at: string;
+			push_attempt_count: number;
+		}>`
+			select w.id, w.dedupe_key, w.push_reserved_at::text as reserved_at, w.push_attempt_count
+			from contract_date_warning w
+			where w.push_state = 'reserved'
+				and w.warning_on <= (${nowIso}::timestamptz at time zone 'America/Chicago')::date
+				and (
+					w.push_error is not null
+					or w.push_reserved_at <= ${nowIso}::timestamptz - interval '5 minutes'
+				)
+			order by w.warning_on, w.scheduled_for, w.id
+			limit 50
+		`.execute(tx);
+		return rows;
+	});
+
+	let reconciledDelivered = 0;
+	for (const row of reserved) {
+		let outcome: PushReconcileOutcome;
+		try {
+			outcome = await sender.reconcile(row.dedupe_key);
+		} catch {
+			continue;
+		}
+		if (outcome.status === "delivered") {
+			const updated = await warningJobTransaction(writer, async (tx) => {
+				const result = await sql`
+					update contract_date_warning
+					set push_state = 'delivered',
+						push_delivered_at = ${nowIso}::timestamptz,
+						push_error = null
+					where id = ${row.id}
+						and push_state = 'reserved'
+						and push_reserved_at = ${row.reserved_at}::timestamptz
+						and push_attempt_count = ${row.push_attempt_count}
+				`.execute(tx);
+				return Number(result.numAffectedRows ?? 0);
+			});
+			reconciledDelivered += updated;
+		} else if (outcome.status === "not_sent") {
+			await warningJobTransaction(writer, async (tx) => {
+				await sql`
+					update contract_date_warning
+					set push_state = 'retry_ready', push_reserved_at = null, push_error = null
+					where id = ${row.id}
+						and push_state = 'reserved'
+						and push_reserved_at = ${row.reserved_at}::timestamptz
+						and push_attempt_count = ${row.push_attempt_count}
+				`.execute(tx);
+			});
+		}
+	}
+	return reconciledDelivered;
+}
+
+export async function dispatchContractDateWarningPushes(
+	{ DATABASE_WRITER, CONTRACT_DATE_WARNING_PUSH }: ContractDateWarningBindings,
+	now = new Date(),
+): Promise<ContractDateWarningPushSummary> {
+	const summary: ContractDateWarningPushSummary = {
+		delivered: 0,
+		held_quiet: 0,
+		skipped_opted_out: 0,
+		skipped_missed: 0,
+		cancelled: 0,
+		held_uncertain: 0,
+		retry_ready: 0,
+		reconciled_delivered: 0,
+	};
+	if (!DATABASE_WRITER || !CONTRACT_DATE_WARNING_PUSH) return summary;
+	const writer = DATABASE_WRITER.connectionString;
+	const installed = await warningJobTransaction(writer, hasWarningStorage);
+	if (!installed) return summary;
+
+	summary.reconciled_delivered = await reconcileReservedPushes(
+		writer,
+		CONTRACT_DATE_WARNING_PUSH,
+		now,
+	);
+
+	const skipIds: string[] = [];
+	const nowIso = now.toISOString();
+	for (let processed = 0; processed < 50; processed++) {
+		const claimed = await warningJobTransaction(writer, (tx) =>
+			claimNextWarningPush(tx, now, skipIds),
+		);
+		if (claimed.action === "none") break;
+		if (claimed.action === "held_quiet") {
+			skipIds.push(claimed.id);
+			summary.held_quiet += 1;
+			continue;
+		}
+		if (claimed.action !== "deliver") {
+			summary[claimed.action] += 1;
+			continue;
+		}
+
+		// Reservation is already committed before calling the sender so uncertain delivery never double-sends.
+		let outcome: PushSendOutcome;
+		try {
+			const result = await CONTRACT_DATE_WARNING_PUSH.deliver(claimed.payload);
+			outcome = result ?? { status: "delivered" };
+		} catch (error) {
+			console.warn(
+				"Contract date warning push delivery uncertain:",
+				failureKind(error),
+			);
+			outcome = { status: "uncertain", reason: failureKind(error) };
+		}
+
+		if (outcome.status === "delivered") {
+			const updated = await warningJobTransaction(writer, async (tx) => {
+				const result = await sql`
+					update contract_date_warning
+					set push_state = 'delivered',
+						push_delivered_at = ${nowIso}::timestamptz,
+						push_error = null
+					where id = ${claimed.id}
+						and push_state = 'reserved'
+						and push_reserved_at = ${claimed.reservedAt}::timestamptz
+						and push_attempt_count = ${claimed.attemptCount}
+				`.execute(tx);
+				return Number(result.numAffectedRows ?? 0);
+			});
+			summary.delivered += updated;
+		} else if (outcome.status === "pre_dispatch_refusal") {
+			const updated = await warningJobTransaction(writer, async (tx) => {
+				const result = await sql`
+					update contract_date_warning
+					set push_state = 'retry_ready',
+						push_reserved_at = null,
+						push_error = ${outcome.reason.trim() || "pre_dispatch_refusal"}
+					where id = ${claimed.id}
+						and push_state = 'reserved'
+						and push_reserved_at = ${claimed.reservedAt}::timestamptz
+						and push_attempt_count = ${claimed.attemptCount}
+				`.execute(tx);
+				return Number(result.numAffectedRows ?? 0);
+			});
+			skipIds.push(claimed.id);
+			summary.retry_ready += updated;
+		} else {
+			const updated = await warningJobTransaction(writer, async (tx) => {
+				const result = await sql`
+					update contract_date_warning
+					set push_error = ${outcome.reason.trim() || "uncertain"}
+					where id = ${claimed.id}
+						and push_state = 'reserved'
+						and push_reserved_at = ${claimed.reservedAt}::timestamptz
+						and push_attempt_count = ${claimed.attemptCount}
+				`.execute(tx);
+				return Number(result.numAffectedRows ?? 0);
+			});
+			summary.held_uncertain += updated;
+		}
+	}
+	return summary;
+}
+
+export async function runContractDateWarnings(
+	bindings: ContractDateWarningBindings,
+	now = new Date(),
+) {
+	const emptySweep: ContractDateWarningSweep = { created: 0, existing: 0 };
+	if (!bindings.DATABASE_WRITER) {
+		return {
+			sweep: emptySweep,
+			push: await dispatchContractDateWarningPushes(bindings, now),
+		};
+	}
+	const sweep = await warningJobTransaction(
+		bindings.DATABASE_WRITER.connectionString,
+		(tx) => sweepContractDateWarnings(tx, now),
+	);
+	const push = await dispatchContractDateWarningPushes(bindings, now);
+	return { sweep, push };
+}
+
+export type CalendarDateWarning = {
+	id: string;
+	critical_date_id: string;
+	deal_id: string;
+	deal_name: string;
+	owner: string;
+	kind: string;
+	kind_slug: string;
+	due_on: string;
+	offset_days: number;
+	warning_on: string;
+	open_url: string;
+	calendar_url: string;
+};
+
+export async function readCalendarDateWarnings(
+	db: Transaction<DB>,
+	today: string,
+): Promise<CalendarDateWarning[]> {
+	if (!(await hasWarningStorage(db))) return [];
+	const { rows } = await sql<{
+		id: string;
+		critical_date_id: string;
+		deal_id: string;
+		deal_name: string;
+		owner: string;
+		kind: string;
+		due_on: string;
+		offset_days: number;
+		warning_on: string;
+	}>`
+		select w.id, w.critical_date_id, w.deal_id, d.name as deal_name,
+			owner.slug as owner, cd.kind, w.applicable_due_on::text as due_on,
+			w.offset_days::int as offset_days, w.warning_on::text as warning_on
+		from contract_date_warning w
+		join critical_date cd on cd.id = w.critical_date_id
+		join deal d on d.id = cd.deal_id
+		join app_user owner on owner.id = d.owner_user_id
+		where cd.status = 'open'
+			and cd.due_on = w.applicable_due_on
+			and d.owner_user_id = w.owner_id
+			and owner.is_account_partner
+			and w.warning_on <= ${today}::date
+			and cd.due_on >= ${today}::date
+			and ${openDealExists(db, sql.ref("d.id"), { activeOnly: true })}
+		order by w.warning_on, cd.due_on, w.offset_days desc, w.id
+	`.execute(db);
+
+	return rows.map((row) => ({
+		id: row.id,
+		critical_date_id: row.critical_date_id,
+		deal_id: row.deal_id,
+		deal_name: row.deal_name,
+		owner: row.owner,
+		kind: warningKindLabel(row.kind),
+		kind_slug: row.kind,
+		due_on: row.due_on,
+		offset_days: row.offset_days,
+		warning_on: row.warning_on,
+		open_url: contractDateOpenUrl(row.deal_id, row.critical_date_id),
+		calendar_url: contractDateCalendarUrl(row.due_on, row.critical_date_id),
+	}));
+}
+
+export const contractDateWarningJobs = new Hono<NextSaveEnv>().post(
+	"/deals/contract-date-warnings",
+	async (c) => {
+		if (c.get("stamp").job !== "contract_date_warnings")
+			return refuse(c, new Refusal(403, "unknown_job"));
+		return answerNextSave(
+			c,
+			"sweep-contract-date-warnings",
+			(body) => fit(body, { idempotency_key: isUuid }, ["idempotency_key"]),
+			(tx) => sweepContractDateWarnings(tx),
+		);
+	},
+);

@@ -1,5 +1,10 @@
 import { type RawBuilder, sql, type Transaction } from "kysely";
 import { Refusal } from "./answer.ts";
+import {
+	contractDateCalendarUrl,
+	contractDateOpenUrl,
+	parseContractDateWarningRef,
+} from "./deals/date-warnings.ts";
 import { openDealExists } from "./deals/next-read.ts";
 import {
 	type DocSkillEvent,
@@ -15,7 +20,7 @@ import {
 	homeStepText,
 	homeWhy,
 } from "./home-steps.ts";
-import { homeTitle } from "./home-title.ts";
+import { homeTitle, shortHomeTitle } from "./home-title.ts";
 import type { DB } from "./next-database.d.ts";
 import { ACTING_USER } from "./next-save.ts";
 import { type Fitted, fitting, isUuid } from "./request-shape.ts";
@@ -221,9 +226,16 @@ export function homeUpdateAvailable(db: Transaction<DB>) {
 						and item_title is not null),
 				(select status = 'open' from critical_date
 					where deal_id = u.deal_id and 'critical-date:' || id = u.checklist_item_ref),
+				case when u.checklist_item_ref ~ '^contract-date-warning:[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}:[1-9][0-9]*$' then (
+					select cd.status = 'open' and cd.due_on = u.due_on and d.owner_user_id = u.user_id
+					from critical_date cd
+					join deal d on d.id = cd.deal_id
+					where cd.id = split_part(u.checklist_item_ref, ':', 2)::uuid
+						and cd.deal_id = u.deal_id
+				) end,
 				not exists (select from change where table_name = 'home_update'
 					and record = jsonb_build_object('id', u.id) and action = 'insert'
-					and changed_by_job = 'nightly_checklist')
+					and changed_by_job in ('nightly_checklist', 'contract_date_warnings'))
 			)
 		))`;
 }
@@ -241,7 +253,10 @@ export function homeUpdateScope(
 		${kind ? sql`and u.kind = ${kind}` : sql``}`;
 }
 
-function updateText(update: HomeUpdate) {
+function updateText(
+	update: HomeUpdate,
+	warning: ReturnType<typeof parseContractDateWarningRef>,
+) {
 	const text = homeDisplayText(update.title);
 	const deal = homeDisplayText(update.deal_name);
 	if (update.kind === "tour_feedback") {
@@ -250,6 +265,14 @@ function updateText(update: HomeUpdate) {
 			title: homeTitle("tour_feedback", deal, property),
 			why: homeWhy(text, `Recorded ${homeDate(update.activity_at)}`),
 			primary_action: "Review feedback",
+		};
+	}
+	if (warning) {
+		const label = text.split(" is ")[0] || "Critical date";
+		return {
+			title: shortHomeTitle(deal ? `${label} for ${deal}` : label),
+			why: homeWhy(text),
+			primary_action: "Open critical date",
 		};
 	}
 	if (update.checklist_item_ref || update.due_on) {
@@ -320,6 +343,10 @@ export async function readHomeUpdates(
 	`.execute(db);
 	return rows.map((update) => {
 		const tourFeedback = update.kind === "tour_feedback";
+		const warning =
+			update.kind === "update"
+				? parseContractDateWarningRef(update.checklist_item_ref)
+				: null;
 		const doc =
 			update.kind === "doc_skill_question" || update.kind === "doc_skill_result"
 				? docSkillDestination(update)
@@ -328,9 +355,11 @@ export async function readHomeUpdates(
 			item_id: `notification:${update.id}`,
 			open_url:
 				doc?.open_url ??
-				(tourFeedback && update.property_id
-					? `/deals?deal=${update.deal_id}&property=${update.property_id}`
-					: `/deals?deal=${update.deal_id}`),
+				(warning && update.deal_id
+					? contractDateOpenUrl(update.deal_id, warning.critical_date_id)
+					: tourFeedback && update.property_id
+						? `/deals?deal=${update.deal_id}&property=${update.property_id}`
+						: `/deals?deal=${update.deal_id}`),
 			kind_label: tourFeedback ? "Tour feedback" : "Update",
 			tile: tourFeedback || doc ? "inbox" : "reminders",
 			source_version: update.source_version,
@@ -339,8 +368,20 @@ export async function readHomeUpdates(
 		const disposition = update.read_at ? "done" : card.disposition;
 		return {
 			...card,
-			...updateText(update),
+			...updateText(update, warning),
 			...(doc && { doc_skill: doc.doc_skill }),
+			...(warning &&
+				update.due_on && {
+					contract_date_warning: {
+						critical_date_id: warning.critical_date_id,
+						offset_days: warning.offset_days,
+						due_on: update.due_on,
+						calendar_url: contractDateCalendarUrl(
+							update.due_on,
+							warning.critical_date_id,
+						),
+					},
+				}),
 			kind: update.kind,
 			base_version: `${update.source_version}:${update.mark_version}:${disposition}`,
 			checklist_item_ref: update.checklist_item_ref,

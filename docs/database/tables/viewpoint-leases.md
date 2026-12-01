@@ -17,14 +17,16 @@ flowchart LR
   center --- n0
   n1["Documents (area)"]
   center --- n1
-  n2["Lease option"]
+  n2["Home and calendar (area)"]
   center --- n2
-  n3["Lease version"]
+  n3["Lease option"]
   center --- n3
-  n4["Offers (area)"]
+  n4["Lease version"]
   center --- n4
-  n5["Users and jobs (area)"]
+  n5["Offers (area)"]
   center --- n5
+  n6["Users and jobs (area)"]
+  center --- n6
 ```
 
 ### Lease
@@ -124,6 +126,7 @@ flowchart LR
 
 | From table and columns                                                       | To table and columns                                                |
 | ---------------------------------------------------------------------------- | ------------------------------------------------------------------- |
+| [contract_date_warning](next.contract_date_warning.md) (`critical_date_id`)  | [critical_date](next.critical_date.md) (`id`)                       |
 | [critical_date](next.critical_date.md) (`changed_by_user_id`)                | [app_user](next.app_user.md) (`id`)                                 |
 | [critical_date](next.critical_date.md) (`changed_for_user_id`)               | [app_user](next.app_user.md) (`id`)                                 |
 | [critical_date](next.critical_date.md) (`confirmed_by_user_id`)              | [app_user](next.app_user.md) (`id`)                                 |
@@ -165,7 +168,7 @@ flowchart LR
 
 Numbers count foreign keys between the two areas.
 
-[Deals](viewpoint-deals.md) (4) · [Documents](viewpoint-documents.md) (2) · [Offers](viewpoint-offers.md) (2) · [People](viewpoint-people.md) (1) · [Property](viewpoint-property.md) (3) · [Users and jobs](viewpoint-users-jobs.md) (17)
+[Deals](viewpoint-deals.md) (4) · [Documents](viewpoint-documents.md) (2) · [Home and calendar](viewpoint-home-calendar.md) (1) · [Offers](viewpoint-offers.md) (2) · [People](viewpoint-people.md) (1) · [Property](viewpoint-property.md) (3) · [Users and jobs](viewpoint-users-jobs.md) (17)
 
 ## Tables
 

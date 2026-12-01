@@ -32,6 +32,25 @@ flowchart LR
   center --- n0
 ```
 
+### Contract date warning
+
+```mermaid
+---
+config:
+  layout: elk
+  flowchart:
+    htmlLabels: false
+---
+flowchart LR
+  center["Contract date warning"]
+  n0["Deals (area)"]
+  center --- n0
+  n1["Leases (area)"]
+  center --- n1
+  n2["Users and jobs (area)"]
+  center --- n2
+```
+
 ### Home mark
 
 ```mermaid
@@ -157,6 +176,9 @@ flowchart LR
 | [calendar_review_dismissal](next.calendar_review_dismissal.md) (`changed_for_user_id`)                              | [app_user](next.app_user.md) (`id`)                                                                            |
 | [calendar_review_dismissal](next.calendar_review_dismissal.md) (`user_id`)                                          | [app_user](next.app_user.md) (`id`)                                                                            |
 | [calendar_review_dismissal](next.calendar_review_dismissal.md) (`changed_by_job`)                                   | [job](next.job.md) (`slug`)                                                                                    |
+| [contract_date_warning](next.contract_date_warning.md) (`owner_id`)                                                 | [app_user](next.app_user.md) (`id`)                                                                            |
+| [contract_date_warning](next.contract_date_warning.md) (`critical_date_id`)                                         | [critical_date](next.critical_date.md) (`id`)                                                                  |
+| [contract_date_warning](next.contract_date_warning.md) (`deal_id`)                                                  | [deal](next.deal.md) (`id`)                                                                                    |
 | [doc_skill_push_event](next.doc_skill_push_event.md) (`user_id`, `event_key`)                                       | [home_update](next.home_update.md) (`user_id`, `event_key`)                                                    |
 | [home_mark](next.home_mark.md) (`changed_by_user_id`)                                                               | [app_user](next.app_user.md) (`id`)                                                                            |
 | [home_mark](next.home_mark.md) (`changed_for_user_id`)                                                              | [app_user](next.app_user.md) (`id`)                                                                            |
@@ -209,12 +231,13 @@ flowchart LR
 
 Numbers count foreign keys between the two areas.
 
-[Activity](viewpoint-activity.md) (12) · [Changes and preferences](viewpoint-changes-preferences.md) (3) · [Deals](viewpoint-deals.md) (2) · [Doc](viewpoint-doc.md) (3) · [Email](viewpoint-email.md) (1) · [Knowledge](viewpoint-knowledge.md) (1) · [Offers](viewpoint-offers.md) (1) · [People](viewpoint-people.md) (2) · [Property](viewpoint-property.md) (1) · [Relationships](viewpoint-relationships.md) (4) · [Users and jobs](viewpoint-users-jobs.md) (23) · [Vendors and territories](viewpoint-vendors-territories.md) (1)
+[Activity](viewpoint-activity.md) (12) · [Changes and preferences](viewpoint-changes-preferences.md) (3) · [Deals](viewpoint-deals.md) (3) · [Doc](viewpoint-doc.md) (3) · [Email](viewpoint-email.md) (1) · [Knowledge](viewpoint-knowledge.md) (1) · [Leases](viewpoint-leases.md) (1) · [Offers](viewpoint-offers.md) (1) · [People](viewpoint-people.md) (2) · [Property](viewpoint-property.md) (1) · [Relationships](viewpoint-relationships.md) (4) · [Users and jobs](viewpoint-users-jobs.md) (24) · [Vendors and territories](viewpoint-vendors-territories.md) (1)
 
 ## Tables
 
 - [Calendar agenda](next.calendar_agenda.md)
 - [Calendar review dismissal](next.calendar_review_dismissal.md)
+- [Contract date warning](next.contract_date_warning.md)
 - [Home mark](next.home_mark.md)
 - [Home update](next.home_update.md)
 - [Partner ask](next.partner_ask.md)
