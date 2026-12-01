@@ -146,7 +146,7 @@ const prepareEmailDraftBody = () =>
 		body: emailBody.optional(),
 	});
 
-const storedClauseDraftContext = z.object({
+export const storedClauseDraftContext = z.object({
 	kind: z.literal("deal"),
 	id: uuid,
 	skill: z.literal("clause_comments"),
@@ -164,6 +164,27 @@ const storedClauseDraftContext = z.object({
 		}),
 	),
 });
+export type StoredClauseDraftContext = z.infer<typeof storedClauseDraftContext>;
+
+export type ProjectedClauseDraftComment =
+	| {
+			id: string;
+			revision: number;
+			document_id: string;
+			extraction_id: string;
+			available: false;
+			unavailable: true;
+	  }
+	| (StoredClauseDraftContext["comments"][number] & {
+			open_text_href: string;
+			available: true;
+	  });
+
+export function isClauseCommentsUnavailable(
+	comments: ProjectedClauseDraftComment[],
+) {
+	return !comments.length || comments.some((comment) => !comment.available);
+}
 
 function isHighSurrogate(code: number) {
 	return code >= 0xd800 && code <= 0xdbff;
@@ -427,10 +448,59 @@ export async function projectDocumentClauseContext(
 	);
 }
 
+export async function projectClauseDraftCommentsList(
+	tx: Transaction<DB>,
+	contexts: StoredClauseDraftContext[],
+): Promise<ProjectedClauseDraftComment[][]> {
+	if (!contexts.length) return [];
+	const records = await loadExtractionRecords(tx, [
+		...new Set(
+			contexts.flatMap((context) =>
+				context.comments.map((item) => item.extraction_id),
+			),
+		),
+	]);
+	return contexts.map((parsed) =>
+		parsed.comments.map((item) => {
+			const record = records.get(item.extraction_id);
+			const valid =
+				checkExtractionRecord(record, {
+					deal_id: parsed.id,
+					document_id: item.document_id,
+					content_hash: item.content_hash,
+					extraction_id: item.extraction_id,
+					page: item.page,
+					start: item.start,
+					end: item.end,
+					quote: item.quote,
+				}) === "ok";
+			if (!valid) {
+				return {
+					id: item.id,
+					revision: item.revision,
+					document_id: item.document_id,
+					extraction_id: item.extraction_id,
+					available: false as const,
+					unavailable: true as const,
+				};
+			}
+			return {
+				...item,
+				open_text_href: openTextHref(
+					parsed.id,
+					item.document_id,
+					item.extraction_id,
+				),
+				available: true as const,
+			};
+		}),
+	);
+}
+
 export async function projectClauseEmailDraftComments(
 	tx: Transaction<DB>,
 	turnId: string,
-) {
+): Promise<ProjectedClauseDraftComment[] | undefined> {
 	const turn = await tx
 		.selectFrom("doc_turn")
 		.select("context")
@@ -439,42 +509,8 @@ export async function projectClauseEmailDraftComments(
 		.executeTakeFirst();
 	const parsed = storedClauseDraftContext.safeParse(turn?.context).data;
 	if (!parsed) return undefined;
-	const records = await loadExtractionRecords(tx, [
-		...new Set(parsed.comments.map((item) => item.extraction_id)),
-	]);
-	return parsed.comments.map((item) => {
-		const record = records.get(item.extraction_id);
-		const valid =
-			checkExtractionRecord(record, {
-				deal_id: parsed.id,
-				document_id: item.document_id,
-				content_hash: item.content_hash,
-				extraction_id: item.extraction_id,
-				page: item.page,
-				start: item.start,
-				end: item.end,
-				quote: item.quote,
-			}) === "ok";
-		if (!valid) {
-			return {
-				id: item.id,
-				revision: item.revision,
-				document_id: item.document_id,
-				extraction_id: item.extraction_id,
-				available: false as const,
-				unavailable: true as const,
-			};
-		}
-		return {
-			...item,
-			open_text_href: openTextHref(
-				parsed.id,
-				item.document_id,
-				item.extraction_id,
-			),
-			available: true as const,
-		};
-	});
+	const [comments] = await projectClauseDraftCommentsList(tx, [parsed]);
+	return comments;
 }
 
 type StoredCommentRow = {

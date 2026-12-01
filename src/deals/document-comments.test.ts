@@ -452,6 +452,41 @@ test("two comments on distinct clauses are shared with both partners, editable a
 	assert.deepEqual(card.copies, []);
 	assert.equal(card.comments.length, 2);
 
+	const validConversationRes = await docRequest(
+		"joe",
+		`/conversations/${draft.conversation_id}`,
+	);
+	assert.equal(validConversationRes.status, 200);
+	const validConversation = (await validConversationRes.json()) as {
+		turns: Array<{
+			context: { comments: Array<{ available?: boolean; quote?: string }> };
+			answer: { proposal: { subject?: string; body?: string } };
+			email_draft: { subject?: string; body?: string };
+		}>;
+	};
+	assert.equal(
+		validConversation.turns[0]?.context.comments[0]?.available,
+		true,
+	);
+	assert.equal(validConversation.turns[0]?.context.comments[0]?.quote, quote1);
+	assert.equal(validConversation.turns[0]?.email_draft.subject, card.subject);
+	assert.equal(validConversation.turns[0]?.answer.proposal.body, card.body);
+
+	const editedSubject = `${card.subject} (reviewed)`;
+	const editValidRes = await docRequest(
+		"joe",
+		`/email-drafts/${draft.draft_id}/edit`,
+		{
+			method: "POST",
+			body: JSON.stringify({
+				idempotency_key: randomUUID(),
+				version: 1,
+				subject: editedSubject,
+			}),
+		},
+	);
+	assert.equal(editValidRes.status, 200);
+
 	const approveRes = await docRequest(
 		"joe",
 		`/email-drafts/${draft.draft_id}/approval`,
@@ -459,9 +494,9 @@ test("two comments on distinct clauses are shared with both partners, editable a
 			method: "POST",
 			body: JSON.stringify({
 				idempotency_key: randomUUID(),
-				version: 1,
+				version: 2,
 				recipients: card.recipients,
-				subject: card.subject,
+				subject: editedSubject,
 				body: card.body,
 			}),
 		},
@@ -469,7 +504,7 @@ test("two comments on distinct clauses are shared with both partners, editable a
 	assert.equal(approveRes.status, 200);
 	const approvedCard = (await approveRes.json()) as {
 		approved: boolean;
-		copies: unknown[];
+		copies: Array<{ draft_id: string; version: number }>;
 	};
 	assert.equal(approvedCard.approved, true);
 	assert.equal(approvedCard.copies.length, 1);
@@ -482,6 +517,28 @@ test("two comments on distinct clauses are shared with both partners, editable a
 	);
 	assert.equal(releasesAfterStatus, 200);
 	assert.equal((releasesAfter.releases as unknown[]).length, 1);
+
+	const validCopy = approvedCard.copies[0];
+	assert.ok(validCopy);
+	const [validClaimStatus, validClaim] = await save(
+		{ job: "mail_capture", for_user: "joe" },
+		`reply-drafts/${validCopy.draft_id}/claim`,
+		{ ...key(), version: validCopy.version },
+	);
+	assert.equal(validClaimStatus, 200);
+	const [validDispatchStatus, validDispatch] = await save(
+		{ job: "mail_capture", for_user: "joe" },
+		`reply-drafts/${validCopy.draft_id}/dispatch`,
+		{
+			...key(),
+			version: validCopy.version,
+			attempt_id: randomUUID(),
+			claim_token: validClaim.claim_token,
+			manifest_sha256: validClaim.manifest_sha256,
+		},
+	);
+	assert.equal(validDispatchStatus, 200);
+	assert.equal(validDispatch.granted, true);
 
 	// Per Q19: comments stay intact on the document after preparing and approving the email.
 	const [stillThereStatus, stillThere] = await save(
@@ -978,6 +1035,159 @@ test("withholds derived draft subject and body and refuses approval when a bound
 		[draft.draft_id],
 	);
 	assert.equal(releases.length, 0);
+
+	// Reading the draft's conversation must withhold revoked quotes from context, email_draft, and answer.proposal.
+	const conversationRes = await docRequest(
+		"joe",
+		`/conversations/${draft.conversation_id}`,
+	);
+	assert.equal(conversationRes.status, 200);
+	const conversationBody = (await conversationRes.json()) as {
+		turns: Array<{
+			context: { comments: Record<string, unknown>[] };
+			answer: { proposal: Record<string, unknown> };
+			email_draft: Record<string, unknown>;
+		}>;
+	};
+	assert.equal(JSON.stringify(conversationBody).includes(quote), false);
+	const turn = conversationBody.turns[0];
+	assert.ok(turn);
+	assert.equal(turn.context.comments[0]?.available, false);
+	assert.equal(turn.context.comments[0]?.unavailable, true);
+	assert.equal("quote" in (turn.context.comments[0] ?? {}), false);
+	assert.equal(turn.email_draft.unavailable, true);
+	assert.equal("subject" in turn.email_draft, false);
+	assert.equal("body" in turn.email_draft, false);
+	const turnDraftComments = turn.email_draft.comments as Record<
+		string,
+		unknown
+	>[];
+	assert.equal(turnDraftComments[0]?.unavailable, true);
+	assert.equal("quote" in (turnDraftComments[0] ?? {}), false);
+	assert.equal(turn.answer.proposal.unavailable, true);
+	assert.equal("subject" in turn.answer.proposal, false);
+	assert.equal("body" in turn.answer.proposal, false);
+
+	// Editing the draft after extraction revocation must refuse with 409 draft_changed and never leak the quote.
+	const editRes = await docRequest(
+		"joe",
+		`/email-drafts/${draft.draft_id}/edit`,
+		{
+			method: "POST",
+			body: JSON.stringify({
+				idempotency_key: randomUUID(),
+				version: 1,
+				subject: "Edited subject after revocation",
+			}),
+		},
+	);
+	assert.equal(editRes.status, 409);
+	const editBody = (await editRes.json()) as Record<string, unknown>;
+	assert.equal(editBody.error, "draft_changed");
+	assert.equal(editBody.reason, "destination_unavailable");
+	assert.equal(JSON.stringify(editBody).includes(quote), false);
+	const { rows: draftVersion } = await db.query<{ version: number }>(
+		"select version from doc_email_draft where id = $1",
+		[draft.draft_id],
+	);
+	assert.equal(draftVersion[0]?.version, 1);
+});
+
+test("refuses mail_capture dispatch with 409 draft_changed when a bound clause extraction becomes unavailable after approval", async () => {
+	const dispatchExtraction = randomUUID();
+	const quote = "Approved clause text later revoked before mail dispatch.";
+	await db.query("begin; set local engine.job = 'old_system';");
+	await db.query(
+		`insert into document_extraction
+			(id, document_id, deal_id, extracted_at, method, extractor_version, text_format_version, status, pages)
+		values
+			($1, $2, $3, '2026-01-05T10:00:00Z', 'text_layer', 'v5', 'page-text.v1', 'produced', array[$4::text])`,
+		[dispatchExtraction, docId, dealId, quote],
+	);
+	await db.query("commit");
+
+	const [commentStatus, comment] = await save(joe, commentsPath, {
+		...key(),
+		content_hash: docHash,
+		extraction_id: dispatchExtraction,
+		page: 1,
+		start: 0,
+		end: quote.length,
+		quote,
+		comment: "Confirm notice period before dispatch",
+	});
+	assert.equal(commentStatus, 201);
+
+	const [draftStatus, draft] = await save(joe, emailDraftPath, {
+		...key(),
+		comments: [{ id: comment.id, revision: 1 }],
+		recipients: ["counsel@example.com"],
+	});
+	assert.equal(draftStatus, 201);
+
+	const approveRes = await docRequest(
+		"joe",
+		`/email-drafts/${draft.draft_id}/approval`,
+		{
+			method: "POST",
+			body: JSON.stringify({
+				idempotency_key: randomUUID(),
+				version: 1,
+				recipients: ["counsel@example.com"],
+				subject: String(draft.subject),
+				body: String(draft.body),
+			}),
+		},
+	);
+	assert.equal(approveRes.status, 200);
+	const approved = (await approveRes.json()) as {
+		copies: Array<{ draft_id: string; version: number }>;
+	};
+	const copy = approved.copies[0];
+	assert.ok(copy);
+
+	const mailJob = { job: "mail_capture", for_user: "joe" };
+	const [claimStatus, claim] = await save(
+		mailJob,
+		`reply-drafts/${copy.draft_id}/claim`,
+		{ ...key(), version: copy.version },
+	);
+	assert.equal(claimStatus, 200);
+
+	// Revoke extraction between approval/claim and dispatch.
+	await db.query("begin; set local engine.job = 'old_system';");
+	await db.query(
+		`update document_extraction set status = 'unavailable', pages = '{}' where id = $1`,
+		[dispatchExtraction],
+	);
+	await db.query("commit");
+
+	const [dispatchStatus, dispatchBody] = await save(
+		mailJob,
+		`reply-drafts/${copy.draft_id}/dispatch`,
+		{
+			...key(),
+			version: copy.version,
+			attempt_id: randomUUID(),
+			claim_token: claim.claim_token,
+			manifest_sha256: claim.manifest_sha256,
+		},
+	);
+	assert.equal(dispatchStatus, 409);
+	assert.equal(dispatchBody.error, "draft_changed");
+	assert.equal(dispatchBody.reason, "destination_unavailable");
+
+	const { rows: releaseState } = await db.query<{
+		outcome: string | null;
+		doc_refusal_reason: string | null;
+		dispatched_at: string | null;
+	}>(
+		"select outcome, doc_refusal_reason, dispatched_at from reply_draft_release where draft_id = $1 and approved_revision = $2",
+		[copy.draft_id, copy.version],
+	);
+	assert.equal(releaseState[0]?.outcome, "failed");
+	assert.equal(releaseState[0]?.doc_refusal_reason, "destination_unavailable");
+	assert.equal(releaseState[0]?.dispatched_at, null);
 });
 
 test("migration add-deal-document-comments.sql is strictly idempotent", async () => {

@@ -17,9 +17,14 @@ import type { JsonObject } from "./database.d.ts";
 import {
 	type DocumentClauseContext,
 	documentClauseContext,
+	isClauseCommentsUnavailable,
+	type ProjectedClauseDraftComment,
+	projectClauseDraftCommentsList,
 	projectClauseEmailDraftComments,
 	projectDocumentClauseContext,
 	projectDocumentClauseContexts,
+	type StoredClauseDraftContext,
+	storedClauseDraftContext,
 	validateDocumentClauseContext,
 } from "./deals/document-comments.ts";
 import {
@@ -710,10 +715,31 @@ async function requireDocumentClause(
 		reject(422, "invalid_field_value", ["context.clause.quote"]);
 }
 
-async function projectTurnContext<T extends Pick<Turn, "context">>(
-	tx: DocTransaction,
-	turn: T,
-): Promise<T> {
+function isPlainRecord(value: unknown): value is Record<string, unknown> {
+	return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function withholdClauseProposal(answer: unknown) {
+	if (!isPlainRecord(answer) || !isPlainRecord(answer.proposal)) return answer;
+	const { subject: _subject, body: _body, ...proposal } = answer.proposal;
+	return { ...answer, proposal: { ...proposal, unavailable: true as const } };
+}
+
+function projectClauseEmailCard<T extends { subject: string; body: string }>(
+	card: T,
+	comments: ProjectedClauseDraftComment[] | undefined,
+) {
+	if (!comments) return card;
+	if (isClauseCommentsUnavailable(comments)) {
+		const { subject: _subject, body: _body, ...rest } = card;
+		return { ...rest, unavailable: true as const, comments };
+	}
+	return { ...card, comments };
+}
+
+async function projectTurnContext<
+	T extends Pick<Turn, "context"> & Partial<Pick<Turn, "answer">>,
+>(tx: DocTransaction, turn: T): Promise<T> {
 	const quote = emailQuoteContext.safeParse(turn.context).data;
 	if (quote)
 		return {
@@ -726,15 +752,32 @@ async function projectTurnContext<T extends Pick<Turn, "context">>(
 			...turn,
 			context: await projectDocumentClauseContext(tx, clause),
 		};
+	const clauseDraft = storedClauseDraftContext.safeParse(turn.context).data;
+	if (clauseDraft) {
+		const [comments] = await projectClauseDraftCommentsList(tx, [clauseDraft]);
+		const projected = comments ?? [];
+		return {
+			...turn,
+			context: { ...clauseDraft, comments: projected },
+			...(isClauseCommentsUnavailable(projected) &&
+				"answer" in turn && { answer: withholdClauseProposal(turn.answer) }),
+		};
+	}
 	return turn;
 }
 
-async function projectTurnContexts<T extends Pick<Turn, "context">>(
+async function projectTurnContexts<
+	T extends Pick<Turn, "id" | "context" | "answer">,
+>(
 	tx: DocTransaction,
 	turns: T[],
-): Promise<T[]> {
+): Promise<{
+	turns: T[];
+	clauseDraftComments: Map<string, ProjectedClauseDraftComment[]>;
+}> {
 	const quoted: { index: number; quote: EmailQuoteContext }[] = [];
 	const claused: { index: number; clause: DocumentClauseContext }[] = [];
+	const clauseDrafts: { index: number; draft: StoredClauseDraftContext }[] = [];
 	for (const [index, turn] of turns.entries()) {
 		const quote = emailQuoteContext.safeParse(turn.context).data;
 		if (quote) {
@@ -742,9 +785,16 @@ async function projectTurnContexts<T extends Pick<Turn, "context">>(
 			continue;
 		}
 		const clause = documentClauseContext.safeParse(turn.context).data;
-		if (clause) claused.push({ index, clause });
+		if (clause) {
+			claused.push({ index, clause });
+			continue;
+		}
+		const clauseDraft = storedClauseDraftContext.safeParse(turn.context).data;
+		if (clauseDraft) clauseDrafts.push({ index, draft: clauseDraft });
 	}
-	if (!quoted.length && !claused.length) return turns;
+	const clauseDraftComments = new Map<string, ProjectedClauseDraftComment[]>();
+	if (!quoted.length && !claused.length && !clauseDrafts.length)
+		return { turns, clauseDraftComments };
 	const next = [...turns];
 	if (quoted.length) {
 		const projected = await projectEmailQuoteContexts(
@@ -769,7 +819,26 @@ async function projectTurnContexts<T extends Pick<Turn, "context">>(
 				next[index] = { ...turn, context: projected[i] ?? turn.context };
 		}
 	}
-	return next;
+	if (clauseDrafts.length) {
+		const projected = await projectClauseDraftCommentsList(
+			tx,
+			clauseDrafts.map(({ draft }) => draft),
+		);
+		for (const [i, { index, draft }] of clauseDrafts.entries()) {
+			const turn = next[index];
+			if (!turn) continue;
+			const comments = projected[i] ?? [];
+			clauseDraftComments.set(turn.id, comments);
+			next[index] = {
+				...turn,
+				context: { ...draft, comments },
+				...(isClauseCommentsUnavailable(comments) && {
+					answer: withholdClauseProposal(turn.answer),
+				}),
+			};
+		}
+	}
+	return { turns: next, clauseDraftComments };
 }
 
 type BranchTurn = Pick<Turn, "id" | "position" | "state" | "context">;
@@ -1769,14 +1838,21 @@ export function docRoutes() {
 						tx,
 						turns.map((turn) => turn.id),
 					);
-					const projectedTurns = await projectTurnContexts(tx, turns);
+					const { turns: projectedTurns, clauseDraftComments } =
+						await projectTurnContexts(tx, turns);
 					return {
 						conversation,
 						child_jobs,
 						forked_from,
 						turns: projectedTurns.map((turn) => {
 							const approval = approvals?.get(turn.id);
-							const email_draft = emailDrafts.get(turn.id);
+							const rawEmailDraft = emailDrafts.get(turn.id);
+							const email_draft = rawEmailDraft
+								? projectClauseEmailCard(
+										rawEmailDraft,
+										clauseDraftComments.get(turn.id),
+									)
+								: undefined;
 							return {
 								...turn,
 								...(approval && { approval }),
@@ -1853,12 +1929,7 @@ export function docRoutes() {
 					async (tx) => {
 						const card = await readDocEmailCard(tx, id);
 						const comments = await projectClauseEmailDraftComments(tx, id);
-						if (!comments) return card;
-						if (comments.some((comment) => !comment.available)) {
-							const { subject: _subject, body: _body, ...rest } = card;
-							return { ...rest, unavailable: true, comments };
-						}
-						return { ...card, comments };
+						return projectClauseEmailCard(card, comments);
 					},
 					{ expire: false },
 				),

@@ -9239,6 +9239,55 @@ language sql stable security definer set search_path = pg_catalog, next, pg_temp
 				and t.context ->> 'skill' = 'clause_comments'
 		) then
 			exists (select from deal where id = draft.target_id)
+			and exists (
+				select from doc_turn t
+				where t.id = draft.id and t.owner_user_id = draft.owner_user_id
+					and t.conversation_id = draft.conversation_id
+					and t.context ->> 'kind' = 'deal'
+					and t.context ->> 'id' = draft.target_id::text
+					and t.context ->> 'skill' = 'clause_comments'
+					and jsonb_typeof(t.context -> 'comments') = 'array'
+					and jsonb_array_length(t.context -> 'comments') > 0
+					and not exists (
+						select from jsonb_array_elements(t.context -> 'comments') comment
+						cross join lateral (
+							select
+								case when pg_input_is_valid(comment ->> 'document_id', 'uuid')
+									then (comment ->> 'document_id')::uuid end as document_id,
+								case when pg_input_is_valid(comment ->> 'extraction_id', 'uuid')
+									then (comment ->> 'extraction_id')::uuid end as extraction_id,
+								case when pg_input_is_valid(comment ->> 'page', 'integer')
+									then (comment ->> 'page')::integer end as page,
+								case when pg_input_is_valid(comment ->> 'start', 'integer')
+									then (comment ->> 'start')::integer end as utf16_start,
+								case when pg_input_is_valid(comment ->> 'end', 'integer')
+									then (comment ->> 'end')::integer end as utf16_end,
+								comment ->> 'content_hash' as content_hash,
+								comment ->> 'quote' as quote
+						) item
+						where (
+							item.document_id is not null
+							and item.extraction_id is not null
+							and item.page is not null
+							and item.utf16_start is not null
+							and item.utf16_end is not null
+							and item.utf16_start >= 0
+							and item.utf16_end > item.utf16_start
+							and coalesce(item.quote, '') <> ''
+							and exists (
+								select from document d
+								join document_extraction e on e.id = item.extraction_id
+									and e.document_id = d.id and e.deal_id = d.deal_id
+								where d.id = item.document_id
+									and d.deal_id = draft.target_id
+									and d.sha256 = item.content_hash
+									and e.status = 'produced'
+									and item.page between 1 and cardinality(e.pages)
+									and strpos(e.pages[item.page], item.quote) > 0
+							)
+						) is not true
+					)
+			)
 		else exists (
 			select from doc_skill_session s
 			where s.conversation_id = draft.conversation_id and s.owner_user_id = draft.owner_user_id
