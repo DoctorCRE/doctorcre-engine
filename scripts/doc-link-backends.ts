@@ -25,11 +25,18 @@ type SignInStatus =
 	| "personal_plan_required"
 	| undefined;
 
+export type DiagramTool = { binary: string; out: string };
+
 export type ModelTask = {
 	input: string;
 	prompt: string;
 	allowTools: boolean;
-	chat?: { url: string; claimId: string; credential: string };
+	chat?: {
+		url: string;
+		claimId: string;
+		credential: string;
+		diagrams?: DiagramTool;
+	};
 	beforePrompt?: () => Promise<boolean>;
 	remainingTime?: () => number;
 	model?: DocChoice["model"];
@@ -64,6 +71,11 @@ const docTools = [
 	"propose_save",
 	"validate_answer",
 ];
+const diagramTools = ["format_guide", "template", "check", "describe", "draw"];
+
+function diagramServer({ binary, out }: DiagramTool) {
+	return { command: binary, args: ["mcp", "--out", out] };
+}
 
 export function readJson(text: string): unknown {
 	try {
@@ -223,13 +235,26 @@ async function runClaude(
 									"Doc-Claim-Id": task.chat.claimId,
 								},
 							},
+							...(task.chat.diagrams && {
+								"open-diagram": {
+									type: "stdio",
+									...diagramServer(task.chat.diagrams),
+									// Claude hands stdio servers its own environment; this one needs no engine credential.
+									env: { DOC_LINK_CREDENTIAL: "" },
+								},
+							}),
 						}
 					: {},
 			}),
 			...(task.chat
 				? [
 						"--allowedTools",
-						docTools.map((name) => `mcp__doc__${name}`).join(","),
+						[
+							...docTools.map((name) => `mcp__doc__${name}`),
+							...(task.chat.diagrams
+								? diagramTools.map((name) => `mcp__open-diagram__${name}`)
+								: []),
+						].join(","),
 					]
 				: []),
 			"--system-prompt",
@@ -792,11 +817,18 @@ async function runCodex(binary: string, timeout: number, task: ModelTask) {
 			`model_catalog_json=${JSON.stringify(codexCatalog)}`,
 		);
 	if (task.chat) {
-		const { url, claimId, credential } = task.chat;
+		const { url, claimId, credential, diagrams } = task.chat;
 		args.push(
 			"-c",
 			`mcp_servers.doc={url=${JSON.stringify(url)}, required=true, bearer_token_env_var="DOC_LINK_CREDENTIAL", http_headers={"Doc-Claim-Id"=${JSON.stringify(claimId)}}, enabled_tools=${JSON.stringify(docTools)}}`,
 		);
+		if (diagrams) {
+			const { command, args: serverArgs } = diagramServer(diagrams);
+			args.push(
+				"-c",
+				`mcp_servers.open-diagram={command=${JSON.stringify(command)}, args=${JSON.stringify(serverArgs)}, required=false, enabled_tools=${JSON.stringify(diagramTools)}}`,
+			);
+		}
 		Object.assign(env, { DOC_LINK_CREDENTIAL: credential });
 	} else if (!task.allowTools) {
 		args.push("-c", "mcp_servers={}");

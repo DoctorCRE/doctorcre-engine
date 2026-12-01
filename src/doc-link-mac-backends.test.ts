@@ -682,3 +682,129 @@ describe("Doc link limits and catalogs", { concurrency: 4 }, () => {
 		}
 	});
 });
+
+describe("Doc link optional diagram tools", { concurrency: 4 }, () => {
+	const diagramTools = [
+		"format_guide",
+		"template",
+		"check",
+		"describe",
+		"draw",
+	];
+	const docOnly = [
+		"find",
+		"read",
+		"mail_priorities",
+		"read_document_text",
+		"read_attachment",
+		"read_mail",
+		"read_playbook",
+		"read_guidance",
+		"propose_save",
+		"validate_answer",
+	];
+	for (const backend of ["claude", "codex"] as const)
+		for (const installed of [true, false])
+			test(`${backend} chat ${installed ? "adds open-diagram beside Doc's tools and answers when it fails to connect" : "runs with Doc's tools alone when open-diagram is missing"}`, async () => {
+				await using directory = await mkdtempDisposable(
+					join(process.cwd(), ".scratch."),
+				);
+				const tool = {
+					binary: join(directory.path, "open-diagram"),
+					out: join(directory.path, "Diagrams"),
+				};
+				if (installed) await writeFile(tool.binary, "", { mode: 0o700 });
+				const [claim, completion, next] = await runLink(
+					[claimed("Inspect"), status(204)],
+					backend === "claude" ? claude : codex,
+					undefined,
+					backend,
+					true,
+					tool,
+				);
+				assert.deepEqual(claim, poll("ready"));
+				assert.deepEqual(next, poll("ready"));
+				const { args } = z.object({ args: z.array(z.string()) }).parse(
+					JSON.parse(
+						z
+							.object({
+								kind: z.literal("answered"),
+								answer: z.object({ text: z.string() }),
+							})
+							.parse(completion?.body).answer.text,
+					),
+				);
+				const valueAfter = (flag: string) => args[args.indexOf(flag) + 1];
+				const out = join(tool.out, firstClaim);
+				if (backend === "claude") {
+					const { mcpServers } = JSON.parse(valueAfter("--mcp-config") ?? "");
+					assert.deepEqual(
+						Object.keys(mcpServers),
+						installed ? ["doc", "open-diagram"] : ["doc"],
+					);
+					if (installed)
+						assert.deepEqual(mcpServers["open-diagram"], {
+							type: "stdio",
+							command: tool.binary,
+							args: ["mcp", "--out", out],
+							env: { DOC_LINK_CREDENTIAL: "" },
+						});
+					assert.deepEqual(valueAfter("--allowedTools")?.split(","), [
+						...docOnly.map((name) => `mcp__doc__${name}`),
+						...(installed
+							? diagramTools.map((name) => `mcp__open-diagram__${name}`)
+							: []),
+					]);
+				} else {
+					assert.deepEqual(
+						args.filter((arg) => arg.startsWith("mcp_servers.open-diagram")),
+						installed
+							? [
+									`mcp_servers.open-diagram={command=${JSON.stringify(tool.binary)}, args=${JSON.stringify(["mcp", "--out", out])}, required=false, enabled_tools=${JSON.stringify(diagramTools)}}`,
+								]
+							: [],
+					);
+					assert.ok(
+						args.some(
+							(arg) =>
+								arg.startsWith("mcp_servers.doc=") &&
+								arg.includes("required=true"),
+						),
+					);
+				}
+			});
+
+	for (const backend of ["claude", "codex"] as const)
+		test(`${backend} mail never gets open-diagram`, async () => {
+			await using directory = await mkdtempDisposable(
+				join(process.cwd(), ".scratch."),
+			);
+			const tool = {
+				binary: join(directory.path, "open-diagram"),
+				out: join(directory.path, "Diagrams"),
+			};
+			await writeFile(tool.binary, "", { mode: 0o700 });
+			assert.deepEqual(
+				await runLink(
+					[summaryClaim("Tour"), status(204)],
+					backend === "claude" ? claude : codex,
+					undefined,
+					backend,
+					true,
+					tool,
+				),
+				[
+					poll("ready"),
+					judgment({
+						kind: "answered",
+						result: {
+							summary: "The tour is Thursday.",
+							action_title: null,
+							quote: "The tour is Thursday.",
+						},
+					}),
+					poll("ready"),
+				],
+			);
+		});
+});

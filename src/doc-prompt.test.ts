@@ -59,3 +59,12 @@ test("Doc loads the reply playbook when revising a bound draft", () => {
 		/To revise the pending draft in a reply_draft context,[^\n]*read_playbook with topic email_reply[^\n]*four read slots[^\n]*reply_revision/,
 	);
 });
+
+test("only the Mac prompt draws with open-diagram, checking the layout before drawing", () => {
+	assert.match(
+		macDocPrompt,
+		/open-diagram tools are available.*format_guide.*check.*until it reports 0, then call draw/,
+	);
+	assert.match(macDocPrompt, /never say a picture was drawn/);
+	assert.doesNotMatch(docPrompt, /open-diagram/);
+});

@@ -3,6 +3,7 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { z } from "zod";
 import { runDocLink } from "../scripts/doc-link.ts";
+import type { DiagramTool } from "../scripts/doc-link-backends.ts";
 import { docCatalogReport } from "./doc-models.ts";
 
 export const credential = "x".repeat(43);
@@ -92,6 +93,7 @@ export async function runLink(
 	directory?: string,
 	backend: "claude" | "codex" = "claude",
 	claimMcpAvailable = true,
+	diagrams?: DiagramTool,
 ) {
 	let now = 60_000;
 	const maxWaits = replies.length;
@@ -108,6 +110,7 @@ export async function runLink(
 						managedCodexPolicy: [join(directory, "requirements.toml")],
 					}
 				: {}),
+			...(diagrams && { diagrams }),
 			now: () => now,
 			wait: async () => {
 				assert.ok(

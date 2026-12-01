@@ -513,7 +513,9 @@ if (import.meta.main && command === "--version") {
 								text:
 									input.turn.question === "Use chosen model"
 										? "The other record is pending."
-										: "The requested record is open.",
+										: input.turn.question === "Inspect"
+											? JSON.stringify({ args })
+											: "The requested record is open.",
 								sources: [
 									input.turn.question === "Use chosen model"
 										? "deal:alternate"
