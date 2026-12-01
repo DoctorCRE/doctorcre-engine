@@ -267,6 +267,8 @@ type ClaimedWarning =
 	| {
 			action: "deliver";
 			id: string;
+			reservedAt: string;
+			attemptCount: number;
 			payload: ContractDateWarningPushPayload;
 	  };
 
@@ -285,6 +287,7 @@ type WarningCandidateRow = {
 	push_payload: ContractDateWarningPushPayload | null;
 	missed_day: boolean;
 	still_eligible: boolean;
+	passed_effective_from: boolean;
 	opted_in: boolean;
 	in_quiet_hours: boolean;
 };
@@ -326,19 +329,28 @@ async function claimNextWarningPush(
 			select ${nowIso}::timestamptz as now_at,
 				(${nowIso}::timestamptz at time zone 'America/Chicago')::date as today
 		), next_row as (
-			select w.*
+			select w.*, schedule.effective_scheduled_for
 			from contract_date_warning w
 			cross join clock
+			left join contract_date_warning_preference pref on pref.user_id = w.owner_id
+			cross join lateral (
+				select case
+					when w.push_state = 'pending' then
+						(w.warning_on + coalesce(pref.delivery_time, time '08:00'))
+							at time zone 'America/Chicago'
+					else w.scheduled_for
+				end as effective_scheduled_for
+			) schedule
 			where w.push_state in ('pending', 'retry_ready')
-				and (w.warning_on < clock.today or w.scheduled_for <= clock.now_at)
+				and (w.warning_on < clock.today or schedule.effective_scheduled_for <= clock.now_at)
 				and not (w.id = any(${heldQuietIds}::uuid[]))
-			order by w.warning_on, w.scheduled_for, w.id
+			order by w.warning_on, schedule.effective_scheduled_for, w.id
 			limit 1
 			for update of w skip locked
 		)
 		select w.id, w.critical_date_id, w.deal_id, d.name as deal_name,
 			w.applicable_due_on::text, w.offset_days::int as offset_days,
-			w.owner_id, w.warning_on::text, w.scheduled_for::text,
+			w.owner_id, w.warning_on::text, w.effective_scheduled_for::text as scheduled_for,
 			w.dedupe_key, cd.kind, w.push_payload,
 			(w.warning_on < clock.today) as missed_day,
 			(
@@ -349,6 +361,11 @@ async function claimNextWarningPush(
 				and ${openDealExists(tx, sql.ref("d.id"), { activeOnly: true })}
 				and w.offset_days = any(${activeOffsetsSql})
 			) as still_eligible,
+			(
+				w.push_state = 'pending'
+				and pref.effective_from is not null
+				and w.effective_scheduled_for < pref.effective_from
+			) as passed_effective_from,
 			(coalesce(up.push_to_device, false) and coalesce(pref.push_enabled, true)) as opted_in,
 			coalesce(
 				up.quiet_from is not null and case
@@ -387,6 +404,14 @@ async function claimNextWarningPush(
 		`.execute(tx);
 		return { action: "cancelled" };
 	}
+	if (row.passed_effective_from) {
+		await sql`
+			update contract_date_warning
+			set push_state = 'skipped', push_reserved_at = null, push_error = 'before_effective_from'
+			where id = ${row.id}
+		`.execute(tx);
+		return { action: "skipped_missed" };
+	}
 	if (!row.opted_in) {
 		await sql`
 			update contract_date_warning
@@ -398,7 +423,9 @@ async function claimNextWarningPush(
 	if (row.in_quiet_hours) return { action: "held_quiet", id: row.id };
 
 	const payload = buildPushPayload(row);
-	await sql`
+	const {
+		rows: [reserved],
+	} = await sql<{ push_reserved_at: string; push_attempt_count: number }>`
 		update contract_date_warning
 		set push_state = 'reserved',
 			push_reserved_at = ${nowIso}::timestamptz,
@@ -406,8 +433,16 @@ async function claimNextWarningPush(
 			push_payload = ${JSON.stringify(payload)}::jsonb,
 			push_error = null
 		where id = ${row.id}
+		returning push_reserved_at::text, push_attempt_count
 	`.execute(tx);
-	return { action: "deliver", id: row.id, payload };
+	if (!reserved) return { action: "none" };
+	return {
+		action: "deliver",
+		id: row.id,
+		reservedAt: reserved.push_reserved_at,
+		attemptCount: reserved.push_attempt_count,
+		payload,
+	};
 }
 
 async function reconcileReservedPushes(
@@ -417,13 +452,23 @@ async function reconcileReservedPushes(
 ) {
 	if (!sender.reconcile) return 0;
 	const nowIso = now.toISOString();
+	// Only reconcile known-uncertain rows or leases older than 5 minutes so overlapping ticks never race in-flight sends.
 	const reserved = await warningJobTransaction(writer, async (tx) => {
-		const { rows } = await sql<{ id: string; dedupe_key: string }>`
-			select w.id, w.dedupe_key
+		const { rows } = await sql<{
+			id: string;
+			dedupe_key: string;
+			reserved_at: string;
+			push_attempt_count: number;
+		}>`
+			select w.id, w.dedupe_key, w.push_reserved_at::text as reserved_at, w.push_attempt_count
 			from contract_date_warning w
 			where w.push_state = 'reserved'
-				and w.warning_on = (${nowIso}::timestamptz at time zone 'America/Chicago')::date
-			order by w.scheduled_for, w.id
+				and w.warning_on <= (${nowIso}::timestamptz at time zone 'America/Chicago')::date
+				and (
+					w.push_error is not null
+					or w.push_reserved_at <= ${nowIso}::timestamptz - interval '5 minutes'
+				)
+			order by w.warning_on, w.scheduled_for, w.id
 			limit 50
 		`.execute(tx);
 		return rows;
@@ -444,7 +489,10 @@ async function reconcileReservedPushes(
 					set push_state = 'delivered',
 						push_delivered_at = ${nowIso}::timestamptz,
 						push_error = null
-					where id = ${row.id} and push_state = 'reserved'
+					where id = ${row.id}
+						and push_state = 'reserved'
+						and push_reserved_at = ${row.reserved_at}::timestamptz
+						and push_attempt_count = ${row.push_attempt_count}
 				`.execute(tx);
 				return Number(result.numAffectedRows ?? 0);
 			});
@@ -454,7 +502,10 @@ async function reconcileReservedPushes(
 				await sql`
 					update contract_date_warning
 					set push_state = 'retry_ready', push_reserved_at = null, push_error = null
-					where id = ${row.id} and push_state = 'reserved'
+					where id = ${row.id}
+						and push_state = 'reserved'
+						and push_reserved_at = ${row.reserved_at}::timestamptz
+						and push_attempt_count = ${row.push_attempt_count}
 				`.execute(tx);
 			});
 		}
@@ -518,37 +569,49 @@ export async function dispatchContractDateWarningPushes(
 		}
 
 		if (outcome.status === "delivered") {
-			await warningJobTransaction(writer, async (tx) => {
-				await sql`
+			const updated = await warningJobTransaction(writer, async (tx) => {
+				const result = await sql`
 					update contract_date_warning
 					set push_state = 'delivered',
 						push_delivered_at = ${nowIso}::timestamptz,
 						push_error = null
-					where id = ${claimed.id} and push_state = 'reserved'
+					where id = ${claimed.id}
+						and push_state = 'reserved'
+						and push_reserved_at = ${claimed.reservedAt}::timestamptz
+						and push_attempt_count = ${claimed.attemptCount}
 				`.execute(tx);
+				return Number(result.numAffectedRows ?? 0);
 			});
-			summary.delivered += 1;
+			summary.delivered += updated;
 		} else if (outcome.status === "pre_dispatch_refusal") {
-			await warningJobTransaction(writer, async (tx) => {
-				await sql`
+			const updated = await warningJobTransaction(writer, async (tx) => {
+				const result = await sql`
 					update contract_date_warning
 					set push_state = 'retry_ready',
 						push_reserved_at = null,
 						push_error = ${outcome.reason.trim() || "pre_dispatch_refusal"}
-					where id = ${claimed.id} and push_state = 'reserved'
+					where id = ${claimed.id}
+						and push_state = 'reserved'
+						and push_reserved_at = ${claimed.reservedAt}::timestamptz
+						and push_attempt_count = ${claimed.attemptCount}
 				`.execute(tx);
+				return Number(result.numAffectedRows ?? 0);
 			});
 			skipIds.push(claimed.id);
-			summary.retry_ready += 1;
+			summary.retry_ready += updated;
 		} else {
-			await warningJobTransaction(writer, async (tx) => {
-				await sql`
+			const updated = await warningJobTransaction(writer, async (tx) => {
+				const result = await sql`
 					update contract_date_warning
 					set push_error = ${outcome.reason.trim() || "uncertain"}
-					where id = ${claimed.id} and push_state = 'reserved'
+					where id = ${claimed.id}
+						and push_state = 'reserved'
+						and push_reserved_at = ${claimed.reservedAt}::timestamptz
+						and push_attempt_count = ${claimed.attemptCount}
 				`.execute(tx);
+				return Number(result.numAffectedRows ?? 0);
 			});
-			summary.held_uncertain += 1;
+			summary.held_uncertain += updated;
 		}
 	}
 	return summary;

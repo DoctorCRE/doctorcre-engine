@@ -226,7 +226,7 @@ export function homeUpdateAvailable(db: Transaction<DB>) {
 						and item_title is not null),
 				(select status = 'open' from critical_date
 					where deal_id = u.deal_id and 'critical-date:' || id = u.checklist_item_ref),
-				case when u.checklist_item_ref ~ '^contract-date-warning:[0-9a-f-]{36}:[0-9]+$' then (
+				case when u.checklist_item_ref ~ '^contract-date-warning:[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}:[1-9][0-9]*$' then (
 					select cd.status = 'open' and cd.due_on = u.due_on and d.owner_user_id = u.user_id
 					from critical_date cd
 					join deal d on d.id = cd.deal_id

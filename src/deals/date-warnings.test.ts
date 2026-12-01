@@ -932,3 +932,310 @@ test("schema/add-contract-date-warnings.sql is idempotent", async (t) => {
 	await fx.db.query(migration);
 	await fx.db.query(migration);
 });
+
+test("G02 does not double-send during overlapping cron ticks and still reconciles stale and past-day reservations", async (t) => {
+	const fx = await warningFixture(t);
+	await fx.setPushPreference(fx.joe, { pushToDevice: true });
+
+	// 1) Overlapping in-flight delivery: Tick 2 must not reconcile or re-deliver Tick 1's active reservation.
+	await fx.addConfirmedDate(fx.deal, "other", "2026-08-20");
+	let deliverCalls = 0;
+	let reconcileCalls = 0;
+	let signalFirstDeliverStarted!: () => void;
+	const firstDeliverStarted = new Promise<void>((resolve) => {
+		signalFirstDeliverStarted = resolve;
+	});
+	let releaseFirstDeliver!: (outcome: { status: "delivered" }) => void;
+	const firstDeliverResult = new Promise<{ status: "delivered" }>((resolve) => {
+		releaseFirstDeliver = resolve;
+	});
+
+	const overlapSender: ContractDateWarningPushSender = {
+		deliver: async () => {
+			deliverCalls += 1;
+			if (deliverCalls === 1) {
+				signalFirstDeliverStarted();
+				return firstDeliverResult;
+			}
+			return { status: "delivered" };
+		},
+		reconcile: async () => {
+			reconcileCalls += 1;
+			return { status: "not_sent" };
+		},
+	};
+
+	const tick1Promise = fx.runAt("2026-08-13T13:00:00Z", overlapSender);
+	await firstDeliverStarted;
+
+	const tick2 = await fx.runAt("2026-08-13T13:01:00Z", overlapSender);
+	assert.equal(reconcileCalls, 0);
+	assert.equal(deliverCalls, 1);
+	assert.equal(tick2.push.delivered, 0);
+
+	releaseFirstDeliver({ status: "delivered" });
+	const tick1 = await tick1Promise;
+	assert.equal(tick1.push.delivered, 1);
+	assert.equal(deliverCalls, 1);
+
+	// 2) Stale reservation recovery (5-minute lease) plus CAS protection against a late in-flight writer.
+	const staleDateId = await fx.addConfirmedDate(
+		fx.deal,
+		"due_diligence",
+		"2026-08-21",
+	);
+	let staleDeliverCalls = 0;
+	let staleReconcileCalls = 0;
+	let signalStuckStarted!: () => void;
+	const stuckStarted = new Promise<void>((resolve) => {
+		signalStuckStarted = resolve;
+	});
+	let releaseStuck!: (outcome: {
+		status: "pre_dispatch_refusal";
+		reason: string;
+	}) => void;
+	const stuckResult = new Promise<{
+		status: "pre_dispatch_refusal";
+		reason: string;
+	}>((resolve) => {
+		releaseStuck = resolve;
+	});
+	let signalRecoveryStarted!: () => void;
+	const recoveryStarted = new Promise<void>((resolve) => {
+		signalRecoveryStarted = resolve;
+	});
+	let releaseRecovery!: (outcome: { status: "delivered" }) => void;
+	const recoveryResult = new Promise<{ status: "delivered" }>((resolve) => {
+		releaseRecovery = resolve;
+	});
+
+	const staleSender: ContractDateWarningPushSender = {
+		deliver: async () => {
+			staleDeliverCalls += 1;
+			if (staleDeliverCalls === 1) {
+				signalStuckStarted();
+				return stuckResult;
+			}
+			signalRecoveryStarted();
+			return recoveryResult;
+		},
+		reconcile: async () => {
+			staleReconcileCalls += 1;
+			return { status: "not_sent" };
+		},
+	};
+
+	const stuckTickPromise = fx.runAt("2026-08-14T13:00:00Z", staleSender);
+	await stuckStarted;
+
+	// Still inside the 5-minute lease window at +4m59s: do not reconcile yet.
+	const beforeStale = await fx.runAt("2026-08-14T13:04:59Z", staleSender);
+	assert.equal(staleReconcileCalls, 0);
+	assert.equal(staleDeliverCalls, 1);
+	assert.equal(beforeStale.push.delivered, 0);
+
+	// At +5m00s the abandoned reservation is stale: reconcile recovers and claims attempt 2.
+	const afterStalePromise = fx.runAt("2026-08-14T13:05:00Z", staleSender);
+	await recoveryStarted;
+	assert.equal(staleReconcileCalls, 1);
+	assert.equal(staleDeliverCalls, 2);
+
+	// Late stuck tick finishes while attempt 2 is still reserved: CAS guard must not clobber attempt 2.
+	releaseStuck({ status: "pre_dispatch_refusal", reason: "late_timeout" });
+	const stuckTick = await stuckTickPromise;
+	assert.equal(stuckTick.push.retry_ready, 0);
+
+	releaseRecovery({ status: "delivered" });
+	const afterStale = await afterStalePromise;
+	assert.equal(afterStale.push.delivered, 1);
+	const {
+		rows: [staleRow],
+	} = await fx.db.query<{
+		push_state: string;
+		push_error: string | null;
+		push_attempt_count: number;
+	}>(
+		`select push_state, push_error, push_attempt_count
+		from contract_date_warning
+		where critical_date_id = $1`,
+		[staleDateId],
+	);
+	assert.deepEqual(staleRow, {
+		push_state: "delivered",
+		push_error: null,
+		push_attempt_count: 2,
+	});
+
+	// 3) Past-day uncertain reservations settle cleanly after Central midnight rollover.
+	const rolloverDeliveredId = await fx.addConfirmedDate(
+		fx.deal,
+		"rent_start",
+		"2026-08-22",
+	);
+	const rolloverNotSentId = await fx.addConfirmedDate(
+		fx.deal,
+		"lease_commencement",
+		"2026-08-22",
+	);
+	const uncertainLateSender: ContractDateWarningPushSender = {
+		deliver: async () => ({ status: "uncertain", reason: "midnight_timeout" }),
+	};
+	// 2026-08-16T04:55:00Z is 2026-08-15 23:55 CDT (5 minutes before Central midnight).
+	const beforeMidnight = await fx.runAt(
+		"2026-08-16T04:55:00Z",
+		uncertainLateSender,
+	);
+	assert.equal(beforeMidnight.push.held_uncertain, 2);
+
+	const deliveredRolloverKey = contractDateWarningDedupeKey({
+		critical_date_id: rolloverDeliveredId,
+		applicable_due_on: "2026-08-22",
+		offset_days: 7,
+		owner_id: fx.joe,
+	});
+	const rolloverReconcileDelivered: ContractDateWarningPushPayload[] = [];
+	const rolloverSender: ContractDateWarningPushSender = {
+		deliver: async (payload) => {
+			rolloverReconcileDelivered.push(payload);
+			return { status: "delivered" };
+		},
+		reconcile: async (key) =>
+			key === deliveredRolloverKey
+				? { status: "delivered" }
+				: { status: "not_sent" },
+	};
+	// 2026-08-16T05:05:00Z is 2026-08-16 00:05 CDT (next Central day).
+	const afterMidnight = await dispatchContractDateWarningPushes(
+		{
+			DATABASE_WRITER: { connectionString: fx.writerUrl },
+			CONTRACT_DATE_WARNING_PUSH: rolloverSender,
+		},
+		new Date("2026-08-16T05:05:00Z"),
+	);
+	assert.equal(afterMidnight.reconciled_delivered, 1);
+	assert.equal(afterMidnight.skipped_missed, 1);
+	assert.equal(afterMidnight.delivered, 0);
+	assert.equal(rolloverReconcileDelivered.length, 0);
+
+	const { rows: settled } = await fx.db.query<{
+		critical_date_id: string;
+		push_state: string;
+	}>(
+		`select critical_date_id, push_state
+		from contract_date_warning
+		where critical_date_id in ($1, $2)
+		order by push_state`,
+		[rolloverDeliveredId, rolloverNotSentId],
+	);
+	assert.deepEqual(settled, [
+		{ critical_date_id: rolloverDeliveredId, push_state: "delivered" },
+		{ critical_date_id: rolloverNotSentId, push_state: "skipped" },
+	]);
+});
+
+test("G02 honors same-day delivery_time edits made before delivery while enforcing Q23", async (t) => {
+	const fx = await warningFixture(t);
+	await fx.setPushPreference(fx.joe, { pushToDevice: true });
+	await fx.setPushPreference(fx.dell, { pushToDevice: true });
+	await fx.db.query(`begin;
+		set local engine.user_id = '${fx.joe}';
+		update deal set owner_user_id = '${fx.dell}' where id = '${fx.dealTwo}';
+		commit;`);
+
+	// Warning day is 2026-09-13 (CDT, UTC-5): 06:00 = 11:00Z, 07:30 = 12:30Z, 08:00 = 13:00Z, 10:00 = 15:00Z.
+	const joeDateId = await fx.addConfirmedDate(fx.deal, "other", "2026-09-20");
+	const dellDateId = await fx.addConfirmedDate(
+		fx.dealTwo,
+		"other",
+		"2026-09-20",
+		dellCaller,
+	);
+
+	const delivered: ContractDateWarningPushPayload[] = [];
+	const sender: ContractDateWarningPushSender = {
+		deliver: async (payload) => {
+			delivered.push(payload);
+			return { status: "delivered" };
+		},
+	};
+
+	// Sweep right after midnight at 00:01 CDT inserts both pending warnings at default 08:00 CDT.
+	const midnightSweep = await fx.runAt("2026-09-13T05:01:00Z", sender);
+	assert.equal(midnightSweep.sweep.created, 2);
+	assert.equal(delivered.length, 0);
+
+	// At 07:30 CDT (before 08:00 delivery):
+	// - Joe moves delivery_time 08:00 -> 10:00 (future slot: must wait until 10:00 CDT).
+	// - Dell moves delivery_time 08:00 -> 06:00 (passed slot < effective_from 07:30: must skip under Q23).
+	t.mock.timers.enable({
+		apis: ["Date"],
+		now: Date.parse("2026-09-13T12:30:00Z"),
+	});
+	const [joeSaveStatus] = await fx.save(
+		joeCaller,
+		"preferences/contract-date-warnings",
+		{
+			idempotency_key: randomUUID(),
+			base_version: 0,
+			offsets: INITIAL_WARNING_OFFSETS,
+			delivery_time: "10:00",
+			push_enabled: true,
+		},
+	);
+	assert.equal(joeSaveStatus, 200);
+
+	const [dellSaveStatus] = await fx.save(
+		dellCaller,
+		"preferences/contract-date-warnings",
+		{
+			idempotency_key: randomUUID(),
+			base_version: 0,
+			offsets: INITIAL_WARNING_OFFSETS,
+			delivery_time: "06:00",
+			push_enabled: true,
+		},
+	);
+	assert.equal(dellSaveStatus, 200);
+
+	// At 08:00 CDT: Joe must NOT send yet; Dell's passed 06:00 slot is skipped under Q23.
+	const at8am = await fx.runAt("2026-09-13T13:00:00Z", sender);
+	assert.equal(at8am.push.delivered, 0);
+	assert.equal(at8am.push.skipped_missed, 1);
+	assert.equal(delivered.length, 0);
+
+	// At 09:59 CDT: Joe still waits.
+	const at959am = await fx.runAt("2026-09-13T14:59:00Z", sender);
+	assert.equal(at959am.push.delivered, 0);
+	assert.equal(delivered.length, 0);
+
+	// At 10:00 CDT: Joe delivers with updated scheduled_for (10:00 CDT = 15:00Z); Dell never delivers.
+	const at10am = await fx.runAt("2026-09-13T15:00:00Z", sender);
+	assert.equal(at10am.push.delivered, 1);
+	assert.equal(delivered.length, 1);
+	assert.equal(delivered[0]?.user_id, fx.joe);
+	assert.equal(delivered[0]?.critical_date_id, joeDateId);
+	assert.equal(delivered[0]?.scheduled_for, "2026-09-13T15:00:00.000Z");
+
+	const {
+		rows: [dellRow],
+	} = await fx.db.query<{ push_state: string }>(
+		`select push_state from contract_date_warning where critical_date_id = $1`,
+		[dellDateId],
+	);
+	assert.equal(dellRow?.push_state, "skipped");
+});
+
+test("G02 Home reminder filter ignores malformed contract-date-warning refs without throwing", async (t) => {
+	const fx = await warningFixture(t);
+	await fx.addConfirmedDate(fx.deal, "other", "2026-09-20");
+	await fx.db.query(`begin;
+		set local engine.job = 'old_system';
+		insert into home_update (user_id, deal_id, checklist_item_ref, due_on, what)
+		values ('${fx.joe}', '${fx.deal}', 'contract-date-warning:------------------------------------:7', '2026-09-20', 'Malformed warning ref');
+		commit;`);
+
+	const [updatesStatus] = await fx.save(joeCaller, "updates", {}, "GET");
+	assert.equal(updatesStatus, 200);
+	const reminders = await fx.readHomeReminders(joeCaller);
+	assert.ok(Array.isArray(reminders));
+});
