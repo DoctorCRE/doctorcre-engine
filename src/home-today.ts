@@ -4,7 +4,7 @@ import { answerNextRead, checkFields, Refusal, refuse } from "./answer.ts";
 import { type Meeting, meetingsFromSnapshot } from "./calendar/meetings.ts";
 import { readStoredAgenda } from "./calendar/next-agenda.ts";
 import { PARTNERS } from "./clients/read.ts";
-import { isOpenBoardDeal, selectNextDeals } from "./deals/next-board.ts";
+import { openDealExists, selectOpenDeals } from "./deals/next-read.ts";
 import { readCompletionReviews } from "./home-inbox-reviews-updates.ts";
 import {
 	datedPartnerSteps,
@@ -97,10 +97,15 @@ export async function readMeetings(
 	if (!section || section.state === "unavailable")
 		return noMeetings("Outlook calendar data could not be read.");
 	const addresses = [...new Set(section.items.flatMap(emailsOf))];
-	const openDeals = db
-		.selectFrom(selectNextDeals(db, clock.today).as("board"))
-		.select(["id", "name", "client_name"])
-		.where(isOpenBoardDeal);
+	const openDeals = selectOpenDeals(db)
+		.where(
+			sql<boolean>`d.id = any(array(select dp.deal_id from scope s join deal_party dp on dp.party_id = s.party_id))`,
+		)
+		.leftJoin("deal_party as c", (join) =>
+			join.onRef("c.deal_id", "=", "d.id").on("c.role", "=", "client"),
+		)
+		.leftJoin("party as cp", "cp.id", "c.party_id")
+		.select(["d.id", "d.name", "cp.name as client_name"]);
 	const matches = addresses.length
 		? (
 				await sql<Match>`
@@ -170,10 +175,6 @@ async function readTodayReminders(
 	{ today, now_at }: Clock,
 	owner: string,
 ) {
-	const openDeals = db
-		.selectFrom(selectNextDeals(db, today).as("board"))
-		.select("id")
-		.where(isOpenBoardDeal);
 	const requestDay = sql<string>`${today}::date`;
 	const reminders = sql`
 		select s.id, s.what, s.item_title, s.property_id, ${stepTargetFields(db, requestDay)}, s.due_on::text as due_on,
@@ -181,9 +182,7 @@ async function readTodayReminders(
 			u.slug as owner, s.owner_party_id = ${userId}::uuid as is_viewer, s.deal_id, s.party_id,
 			s.call_activity_id is not null as call_follow_up,
 			(select a.id from activity a where a.id = s.call_activity_id) as call_id,
-			s.deal_id is not null and not exists (
-				select from (${openDeals}) as open_deal where open_deal.id = s.deal_id
-			) as deal_ended
+			s.deal_id is not null and not ${openDealExists(db, sql.ref("s.deal_id"))} as deal_ended
 		${datedPartnerSteps(sql`${now_at}::timestamptz`)} and s.due_on <= ${requestDay}
 			${owner === "all" ? sql`` : sql`and u.slug = ${owner}`}
 		`;
@@ -228,7 +227,7 @@ async function readTodayReminders(
 	};
 }
 
-async function readHomeToday(
+export async function readHomeToday(
 	db: Transaction<DB>,
 	userId: string,
 	owner: string,

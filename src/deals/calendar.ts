@@ -15,7 +15,7 @@ import type { DB } from "../next-database.d.ts";
 import { readOldRecordNames } from "../old-record-names.ts";
 import { asText, type Reader } from "../reader.ts";
 import { isUuid } from "../uuid.ts";
-import { isOpenBoardDeal, selectNextDeals } from "./next-board.ts";
+import { selectOpenDeals } from "./next-read.ts";
 
 const labels = new Map([
 	["loi_expiry", "LOI expiry"],
@@ -77,18 +77,14 @@ export async function readNextCalendarDates(
 		.executeTakeFirst();
 	if (!viewer?.is_account_partner)
 		return new Refusal(403, "AUTHORIZATION_REFUSED");
-	const deals = db
-		.selectFrom(selectNextDeals(db).as("board"))
-		.where(isOpenBoardDeal)
-		.where("operating_state", "=", "active");
-	const rows = await db
-		.selectFrom(deals.select(["id", "name", "owner"]).as("d"))
+	const rows = await selectOpenDeals(db, { activeOnly: true })
 		.innerJoin("critical_date as cd", "cd.deal_id", "d.id")
+		.innerJoin("app_user as owner", "owner.id", "d.owner_user_id")
 		.select([
 			"cd.id",
 			"cd.deal_id",
 			"d.name as deal_name",
-			"d.owner",
+			"owner.slug as owner",
 			"cd.kind",
 		])
 		.select((eb) => [
@@ -295,12 +291,24 @@ async function readListRows(
 	{ owner, group, limit, cursor, source }: ListInput,
 	today: string,
 ) {
-	const deals = db
-		.selectFrom(selectNextDeals(db, today).as("board"))
-		.where(isOpenBoardDeal)
-		.where("operating_state", "=", "active")
-		.select(["id", "name", "owner"])
-		.distinct();
+	const criticalDates = selectOpenDeals(db, { activeOnly: true })
+		.innerJoin("critical_date as cd", "cd.deal_id", "d.id")
+		.innerJoin("app_user as owner", "owner.id", "d.owner_user_id")
+		.where("cd.status", "=", "open")
+		.where(sql<boolean>`isfinite(cd.due_on) and cd.due_on >= ${today}::date`)
+		.select([
+			sql<string>`'critical_date'`.as("source_kind"),
+			"cd.id",
+			"cd.kind as what",
+			sql<null>`null`.as("item_title"),
+			sql<null>`null`.as("hold_until"),
+			"cd.due_on",
+			"owner.slug as owner",
+			sql<boolean>`false`.as("unassigned"),
+			"d.id as record_id",
+			"d.name as record_label",
+			sql<string>`'deal'`.as("record_kind"),
+		]);
 	const order = sql`group_rank, group_label collate "C", group_key collate "C",
 		coalesce(due_on, 'infinity'::date), source_kind collate "C", id`;
 	const after = cursor
@@ -327,10 +335,7 @@ async function readListRows(
 			left join property on property.id = s.property_id
 			where s.status = 'open'
 			union all
-			select 'critical_date', cd.id, cd.kind, null, null, cd.due_on,
-				d.owner, false, d.id, d.name, 'deal'
-			from critical_date cd join (${deals}) d on d.id = cd.deal_id
-			where cd.status = 'open' and isfinite(cd.due_on) and cd.due_on >= ${today}::date
+			${criticalDates}
 		), eligible as (
 			select * from candidates where ${owner} = 'both' or owner = ${owner}
 		), grouped as (
