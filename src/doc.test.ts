@@ -4706,3 +4706,163 @@ test("Ask Doc validates and preserves a filed clause UTF-16 range over astral ch
 		clause: { unavailable: true },
 	});
 });
+
+test("Ask Doc projects documentClauseContext on claim and second-opinion claim and excludes it from promoteWaiting preferences", async () => {
+	const deal = await sharedDeal("Example Clause Claim Deal");
+	const documentId = randomUUID();
+	const extractionId = randomUUID();
+	const docHash = "d".repeat(64);
+	const pageText = "Clause text for claim projection and second-opinion test.";
+	const quote = "claim projection and second-opinion";
+	const start = pageText.indexOf(quote);
+	const end = start + quote.length;
+
+	await db.query(`begin; set local engine.job = 'old_system';
+		insert into document_kind (slug, label) values ('loi', 'LOI') on conflict do nothing;
+		insert into document (id, deal_id, name, r2_key, r2_bucket, content_type, sha256, bytes, kind) values
+			('${documentId}', '${deal.ref.id}', 'Claim-LOI.pdf', 'sha256/${docHash}', 'deal_documents', 'application/pdf', '${docHash}', 120, 'loi');`);
+	await db.query(
+		`insert into document_extraction
+			(id, document_id, deal_id, extracted_at, method, extractor_version, text_format_version, status, pages)
+		values ($1, $2, $3, '2026-01-05T10:00:00Z', 'text_layer', 'v1', 'page-text.v1', 'produced', array[$4::text])`,
+		[extractionId, documentId, deal.ref.id, pageText],
+	);
+	await db.query("commit");
+
+	const send = client();
+	const credential = await issue(owner);
+	const clauseContext = {
+		kind: "deal" as const,
+		id: deal.ref.id,
+		clause: {
+			document_id: documentId,
+			content_hash: docHash,
+			extraction_id: extractionId,
+			page: 1,
+			start,
+			end,
+			quote,
+		},
+	};
+
+	// 1. promoteWaiting must not auto-answer a waiting clause turn with a preference proposal.
+	const first = await send("/turns", 202, {
+		idempotency_key: randomUUID(),
+		question: "First turn holding the conversation active.",
+		context: clauseContext,
+	});
+	const waiting = await send("/turns", 202, {
+		conversation_id: first.conversation_id,
+		idempotency_key: randomUUID(),
+		question: "Remember that I prefer short email drafts.",
+		context: clauseContext,
+	});
+	assert.equal(waiting.turn.state, "waiting");
+
+	const firstClaim = await claimOpinion(credential);
+	assert.equal(firstClaim.turn.id, first.turn.id);
+	assert.equal(
+		(
+			await complete(credential, {
+				kind: "answered",
+				claim_id: firstClaim.claim_id,
+				provider: firstClaim.run_with.provider,
+				answer: { kind: "answer", text: "Done.", sources: [] },
+			})
+		).status,
+		204,
+	);
+
+	// After completing first, waiting must be promoted to queued (NOT answered with a preference proposal).
+	const afterPromote = await send(
+		`/conversations/${first.conversation_id}`,
+		200,
+	);
+	const promotedTurn = afterPromote.turns.find(
+		(t: { id: string }) => t.id === waiting.turn.id,
+	);
+	assert.equal(promotedTurn?.state, "queued");
+	assert.equal(promotedTurn?.answer, null);
+
+	const opinionSource = await send("/turns", 202, {
+		idempotency_key: randomUUID(),
+		question: "Clause turn for second-opinion claim check.",
+		context: clauseContext,
+	});
+	const queuedWaitingClaim = await claim(credential);
+	assert.equal(queuedWaitingClaim.turn.id, waiting.turn.id);
+	assert.equal(
+		(
+			await complete(credential, {
+				kind: "answered",
+				claim_id: queuedWaitingClaim.claim_id,
+				answer: { kind: "answer", text: "Promoted turn done.", sources: [] },
+			})
+		).status,
+		204,
+	);
+	const opinionSourceClaim = await claimOpinion(credential);
+	assert.equal(opinionSourceClaim.turn.id, opinionSource.turn.id);
+	assert.equal(
+		(
+			await complete(credential, {
+				kind: "answered",
+				claim_id: opinionSourceClaim.claim_id,
+				provider: opinionSourceClaim.run_with.provider,
+				answer: { kind: "answer", text: "First opinion.", sources: [] },
+			})
+		).status,
+		204,
+	);
+
+	// Queue one normal clause turn and one second-opinion clause turn BEFORE marking extraction unavailable.
+	const pendingNormal = await send("/turns", 202, {
+		idempotency_key: randomUUID(),
+		question: "Queued clause turn before revocation.",
+		context: clauseContext,
+	});
+	const opinion = await send(
+		`/turns/${opinionSource.turn.id}/second-opinion`,
+		202,
+		{
+			idempotency_key: randomUUID(),
+			model: secondOpinion,
+		},
+	);
+
+	// Mark the extraction unavailable BEFORE claiming the queued normal turn and the second-opinion turn.
+	await db.query("begin; set local engine.job = 'old_system';");
+	await db.query(
+		`update document_extraction set status = 'unavailable', pages = '{}' where id = $1`,
+		[extractionId],
+	);
+	await db.query("commit");
+
+	// Claiming the queued normal turn must project documentClauseContext and withhold raw quote.
+	const normalClaim = await claim(credential);
+	assert.equal(normalClaim.turn.id, pendingNormal.turn.id);
+	assert.deepEqual(normalClaim.turn.context, {
+		kind: "deal",
+		id: deal.ref.id,
+		clause: { unavailable: true },
+	});
+	assert.equal(
+		(
+			await complete(credential, {
+				kind: "answered",
+				claim_id: normalClaim.claim_id,
+				answer: { kind: "answer", text: "Unavailable.", sources: [] },
+			})
+		).status,
+		204,
+	);
+
+	// Claiming the second-opinion turn must also project documentClauseContext and withhold raw quote.
+	const opinionClaim = await claimOpinion(credential);
+	assert.equal(opinionClaim.turn.id, opinion.turn.id);
+	const opinionClause = (
+		opinionClaim.turn.context as { clause: Record<string, unknown> }
+	).clause;
+	assert.deepEqual(opinionClause, { unavailable: true });
+	assert.equal("quote" in opinionClause, false);
+});

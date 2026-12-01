@@ -79,7 +79,7 @@ async function ackVisit(
 	partnerSlug: string,
 	kind: RecordKind,
 	recordId: string,
-	input: { snapshot_receipt?: string; snapshot_change_id?: string | number },
+	input: { snapshot_receipt: string; snapshot_change_id?: string | number },
 ): Promise<AcknowledgeVisitResult> {
 	return nextTransaction(writerUrl, "save", async (tx) => {
 		await stampNextSave(tx, { user: partnerSlug });
@@ -485,6 +485,20 @@ test("late-committing lower change ID remains unseen after acknowledging a highe
 		// Now txA commits the lower-ID deal edit AFTER Joe read the snapshot.
 		await txA.query("commit");
 
+		// Omitting snapshot_receipt and sending only snapshot_change_id must be refused (Decision 222).
+		const changeIdOnly = await httpRequest(
+			joe.slug,
+			`records/deal/${lateDeal}/visits`,
+			{
+				method: "POST",
+				body: JSON.stringify({
+					idempotency_key: randomUUID(),
+					snapshot_change_id: higherId,
+				}),
+			},
+		);
+		assert.equal(changeIdOnly.status, 400);
+
 		// Joe acknowledges the snapshot read before txA committed.
 		await ackVisit(joe.slug, "deal", lateDeal, {
 			snapshot_receipt: snapshotWhileOpen.snapshot_receipt,
@@ -594,7 +608,7 @@ test("out-of-order and replayed acknowledgments never move the watermark backwar
 	);
 	assert.equal(conflict.status, 409);
 
-	// Direct snapshot_change_id acknowledgment clears only up to that ID and preserves later edits.
+	// Omitting snapshot_receipt (sending only snapshot_change_id) is refused per Decision 222.
 	await asUser(
 		blair,
 		`update deal set closed_value = 350000 where id = '${orderDeal}'`,
@@ -604,10 +618,45 @@ test("out-of-order and replayed acknowledgments never move the watermark backwar
 		blair,
 		`update deal set closed_value = 400000 where id = '${orderDeal}'`,
 	);
-	const directAck = await ackVisit(joe.slug, "deal", orderDeal, {
+	const missingReceiptRes = await httpRequest(
+		joe.slug,
+		`records/deal/${orderDeal}/visits`,
+		{
+			method: "POST",
+			body: JSON.stringify({
+				idempotency_key: randomUUID(),
+				snapshot_change_id: mid.snapshot_change_id,
+			}),
+		},
+	);
+	assert.equal(missingReceiptRes.status, 400);
+	const missingReceiptBody = (await missingReceiptRes.json()) as {
+		error: string;
+		fields?: string[];
+	};
+	assert.equal(missingReceiptBody.error, "missing_required");
+	assert.deepEqual(missingReceiptBody.fields, ["snapshot_receipt"]);
+
+	// Direct helper also refuses missing snapshot_receipt.
+	await assert.rejects(
+		ackVisit(joe.slug, "deal", orderDeal, {
+			snapshot_change_id: mid.snapshot_change_id,
+		} as unknown as {
+			snapshot_receipt: string;
+			snapshot_change_id?: string | number;
+		}),
+		(error: unknown) =>
+			error instanceof SaveRefusal &&
+			error.refusal.status === 400 &&
+			error.refusal.error === "missing_required",
+	);
+
+	// Acknowledging with mid.snapshot_receipt (and matching snapshot_change_id) clears mid and preserves the later edit.
+	const receiptAck = await ackVisit(joe.slug, "deal", orderDeal, {
+		snapshot_receipt: mid.snapshot_receipt,
 		snapshot_change_id: mid.snapshot_change_id,
 	});
-	assert.equal(directAck.last_seen_change_id, mid.snapshot_change_id);
+	assert.equal(receiptAck.last_seen_change_id, mid.snapshot_change_id);
 	const remaining = await readVisit(joe.slug, "deal", orderDeal);
 	assert.equal(remaining.unseen_count, 1);
 	assert.equal(Number(remaining.changes[0]?.new_value), 400000);
@@ -644,6 +693,7 @@ test("restricted mailbox sources never leak to the other partner and surface onl
 	// Joe cannot acknowledge Dell's private email change_id or Dell's snapshot_receipt.
 	await assert.rejects(
 		ackVisit(joe.slug, "deal", dealId, {
+			snapshot_receipt: joeView.snapshot_receipt,
 			snapshot_change_id: privateChangeId,
 		}),
 		(error: unknown) =>
@@ -716,6 +766,7 @@ test("imported changes report explicit unknown values and exclude automatic caus
 
 test("missing records, wrong kinds, non-partners, and invalid or fabricated snapshot IDs are refused", async () => {
 	const missing = randomUUID();
+	const validSnap = await readVisit(joe.slug, "deal", dealId);
 
 	// Missing record UUID -> 404 on GET and POST.
 	const getMissing = await httpRequest("joe", `records/deal/${missing}/visits`);
@@ -727,7 +778,7 @@ test("missing records, wrong kinds, non-partners, and invalid or fabricated snap
 			method: "POST",
 			body: JSON.stringify({
 				idempotency_key: randomUUID(),
-				snapshot_change_id: "0",
+				snapshot_receipt: validSnap.snapshot_receipt,
 			}),
 		},
 	);
@@ -762,13 +813,13 @@ test("missing records, wrong kinds, non-partners, and invalid or fabricated snap
 			method: "POST",
 			body: JSON.stringify({
 				idempotency_key: randomUUID(),
-				snapshot_change_id: "0",
+				snapshot_receipt: validSnap.snapshot_receipt,
 			}),
 		},
 	);
 	assert.equal(nonPartnerAck.status, 403);
 
-	// Negative, non-numeric, future fabricated, and cross-record snapshot_change_id -> 400.
+	// Negative, non-numeric, future fabricated, and cross-record snapshot_change_id (with or without receipt) -> 400.
 	await asUser(
 		blair,
 		`update deal set closed_value = 777000 where id = '${otherDealId}'`,
@@ -784,6 +835,7 @@ test("missing records, wrong kinds, non-partners, and invalid or fabricated snap
 			method: "POST",
 			body: JSON.stringify({
 				idempotency_key: randomUUID(),
+				snapshot_receipt: validSnap.snapshot_receipt,
 				snapshot_change_id: badId,
 			}),
 		});
@@ -859,4 +911,85 @@ test("paged visit snapshot acknowledges only loaded changes and preserves unload
 	assert.equal(page2.unseen_count, 1);
 	assert.equal(page2.has_more, false);
 	assert.equal(Number(page2.changes[0]?.new_value), 500000);
+});
+
+test("uppercase record UUIDs on GET and POST return identical unseen counts and acknowledge cleanly", async () => {
+	const upperDeal = randomUUID();
+	const upperId = upperDeal.toUpperCase();
+	await asUser(
+		alex,
+		`insert into deal (id, name, owner_user_id) values ('${upperDeal}', 'Uppercase UUID Deal', '${alex}')`,
+	);
+
+	// Establish baseline with lowercase UUID.
+	const base = await readVisit(joe.slug, "deal", upperDeal);
+	await ackVisit(joe.slug, "deal", upperDeal, {
+		snapshot_receipt: base.snapshot_receipt,
+	});
+
+	// Make one unseen edit.
+	await asUser(
+		blair,
+		`update deal set closed_value = 425000 where id = '${upperDeal}'`,
+	);
+
+	// HTTP GET with lowercase and uppercase UUID must match identically.
+	const lowerRes = await httpRequest("joe", `records/deal/${upperDeal}/visits`);
+	assert.equal(lowerRes.status, 200);
+	const lowerSnap = (await lowerRes.json()) as RecordVisitSnapshot;
+	assert.equal(lowerSnap.unseen_count, 1);
+
+	const upperRes = await httpRequest("joe", `records/deal/${upperId}/visits`);
+	assert.equal(upperRes.status, 200);
+	const upperSnap = (await upperRes.json()) as RecordVisitSnapshot;
+	assert.equal(upperSnap.unseen_count, 1);
+	assert.equal(upperSnap.record_id, upperDeal);
+	assert.deepEqual(upperSnap.changes, lowerSnap.changes);
+
+	// Direct helper with uppercase UUID must also find the unseen change.
+	const directUpper = await readVisit(joe.slug, "deal", upperId);
+	assert.equal(directUpper.unseen_count, 1);
+
+	// HTTP POST with uppercase UUID and snapshot_receipt acknowledges cleanly, and same-key replay with lowercase matches.
+	const ackKey = randomUUID();
+	const upperPost = await httpRequest("joe", `records/deal/${upperId}/visits`, {
+		method: "POST",
+		body: JSON.stringify({
+			idempotency_key: ackKey,
+			snapshot_receipt: upperSnap.snapshot_receipt,
+		}),
+	});
+	assert.equal(upperPost.status, 200);
+	const upperPostBody = (await upperPost.json()) as {
+		ok: boolean;
+		record_id: string;
+		acknowledged_count: number;
+	};
+	assert.equal(upperPostBody.ok, true);
+	assert.equal(upperPostBody.record_id, upperDeal);
+	assert.equal(upperPostBody.acknowledged_count, 1);
+
+	const lowerReplay = await httpRequest(
+		"joe",
+		`records/deal/${upperDeal}/visits`,
+		{
+			method: "POST",
+			body: JSON.stringify({
+				idempotency_key: ackKey,
+				snapshot_receipt: upperSnap.snapshot_receipt,
+			}),
+		},
+	);
+	assert.equal(lowerReplay.status, 200);
+	assert.equal(
+		((await lowerReplay.json()) as { replayed?: boolean }).replayed,
+		true,
+	);
+
+	const afterAck = await httpRequest("joe", `records/deal/${upperId}/visits`);
+	assert.equal(afterAck.status, 200);
+	assert.equal(
+		((await afterAck.json()) as RecordVisitSnapshot).unseen_count,
+		0,
+	);
 });

@@ -131,19 +131,20 @@ const emailBody = z
 	.string()
 	.refine((value) => isStoredText(value) && value.isWellFormed());
 
-const prepareEmailDraftBody = z.strictObject({
-	idempotency_key: uuid,
-	comments: z
-		.array(emailDraftCommentSelection)
-		.min(1)
-		.max(50)
-		.refine(
-			(items) => new Set(items.map(({ id }) => id)).size === items.length,
-		),
-	recipients: docEmailValues.shape.recipients.optional(),
-	subject: emailSubject.optional(),
-	body: emailBody.optional(),
-});
+const prepareEmailDraftBody = () =>
+	z.strictObject({
+		idempotency_key: uuid,
+		comments: z
+			.array(emailDraftCommentSelection)
+			.min(1)
+			.max(50)
+			.refine(
+				(items) => new Set(items.map(({ id }) => id)).size === items.length,
+			),
+		recipients: docEmailValues.shape.recipients.optional(),
+		subject: emailSubject.optional(),
+		body: emailBody.optional(),
+	});
 
 const storedClauseDraftContext = z.object({
 	kind: z.literal("deal"),
@@ -823,14 +824,14 @@ export const dealDocumentComments = new Hono<DatabaseEnv & NextSaveEnv>()
 	})
 	.post("/deals/:deal/documents/:document/comments", (c) => {
 		const { deal, document } = c.req.param();
+		const dealId = deal.toLowerCase();
+		const docId = document.toLowerCase();
 		return answerNextSave(
 			c,
 			"add-deal-document-comment",
 			(body) =>
 				parseBody(createCommentBody, body, isUuid(deal) && isUuid(document)),
 			async (tx, input) => {
-				const dealId = deal.toLowerCase();
-				const docId = document.toLowerCase();
 				const record = await loadExtractionRecord(
 					tx,
 					dealId,
@@ -867,10 +868,15 @@ export const dealDocumentComments = new Hono<DatabaseEnv & NextSaveEnv>()
 				return projectCommentRow(row, record, actorId);
 			},
 			201,
+			(input) => ({ ...input, deal_id: dealId, document_id: docId }),
+			{ partnerReceipt: true },
 		);
 	})
 	.post("/deals/:deal/documents/:document/comments/:comment/edit", (c) => {
 		const { deal, document, comment } = c.req.param();
+		const dealId = deal.toLowerCase();
+		const docId = document.toLowerCase();
+		const commentId = comment.toLowerCase();
 		return answerNextSave(
 			c,
 			"edit-deal-document-comment",
@@ -881,9 +887,6 @@ export const dealDocumentComments = new Hono<DatabaseEnv & NextSaveEnv>()
 					isUuid(deal) && isUuid(document) && isUuid(comment),
 				),
 			async (tx, input) => {
-				const dealId = deal.toLowerCase();
-				const docId = document.toLowerCase();
-				const commentId = comment.toLowerCase();
 				const actorId = await actingUserId(tx);
 				const existing = await tx
 					.selectFrom("deal_document_comment")
@@ -918,12 +921,20 @@ export const dealDocumentComments = new Hono<DatabaseEnv & NextSaveEnv>()
 				return projectCommentRow(row, record, actorId);
 			},
 			200,
-			undefined,
+			(input) => ({
+				...input,
+				deal_id: dealId,
+				document_id: docId,
+				comment_id: commentId,
+			}),
 			{ partnerReceipt: true },
 		);
 	})
 	.post("/deals/:deal/documents/:document/comments/:comment/delete", (c) => {
 		const { deal, document, comment } = c.req.param();
+		const dealId = deal.toLowerCase();
+		const docId = document.toLowerCase();
+		const commentId = comment.toLowerCase();
 		return answerNextSave(
 			c,
 			"delete-deal-document-comment",
@@ -934,9 +945,6 @@ export const dealDocumentComments = new Hono<DatabaseEnv & NextSaveEnv>()
 					isUuid(deal) && isUuid(document) && isUuid(comment),
 				),
 			async (tx, input) => {
-				const dealId = deal.toLowerCase();
-				const docId = document.toLowerCase();
-				const commentId = comment.toLowerCase();
 				const actorId = await actingUserId(tx);
 				const existing = await tx
 					.selectFrom("deal_document_comment")
@@ -962,20 +970,25 @@ export const dealDocumentComments = new Hono<DatabaseEnv & NextSaveEnv>()
 				return { ok: true, id: commentId, deleted: true };
 			},
 			200,
-			undefined,
+			(input) => ({
+				...input,
+				deal_id: dealId,
+				document_id: docId,
+				comment_id: commentId,
+			}),
 			{ partnerReceipt: true },
 		);
 	})
 	.post("/deals/:deal/documents/:document/notes", (c) => {
 		const { deal, document } = c.req.param();
+		const dealId = deal.toLowerCase();
+		const docId = document.toLowerCase();
 		return answerNextSave(
 			c,
 			"add-deal-document-note",
 			(body) =>
 				parseBody(createNoteBody, body, isUuid(deal) && isUuid(document)),
 			async (tx, input) => {
-				const dealId = deal.toLowerCase();
-				const docId = document.toLowerCase();
 				let anchor: {
 					content_hash: string;
 					extraction_id: string;
@@ -1089,6 +1102,8 @@ export const dealDocumentComments = new Hono<DatabaseEnv & NextSaveEnv>()
 				};
 			},
 			201,
+			(input) => ({ ...input, deal_id: dealId, document_id: docId }),
+			{ partnerReceipt: true },
 		);
 	})
 	.get("/deals/:deal/document-citations", async (c) => {
@@ -1178,12 +1193,12 @@ export const dealDocumentComments = new Hono<DatabaseEnv & NextSaveEnv>()
 	})
 	.post("/deals/:deal/document-comments/email-draft", (c) => {
 		const deal = c.req.param("deal");
+		const dealId = deal.toLowerCase();
 		return answerNextSave(
 			c,
 			"prepare-deal-document-comments-email",
-			(body) => parseBody(prepareEmailDraftBody, body, isUuid(deal)),
+			(body) => parseBody(prepareEmailDraftBody(), body, isUuid(deal)),
 			async (tx, input) => {
-				const dealId = deal.toLowerCase();
 				const actorId = await actingUserId(tx);
 				const dealRow = await tx
 					.selectFrom("deal")
@@ -1365,7 +1380,7 @@ export const dealDocumentComments = new Hono<DatabaseEnv & NextSaveEnv>()
 				};
 			},
 			201,
-			undefined,
+			(input) => ({ ...input, deal_id: dealId }),
 			{ partnerReceipt: true },
 		);
 	});

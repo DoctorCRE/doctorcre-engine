@@ -529,8 +529,7 @@ async function latestDealUpdateChangeId(
 			and record = jsonb_build_object('id', ${dealId}::uuid)
 			and action = 'update'
 	`.execute(tx);
-	if (!row?.id) throw new Error("Deal update wrote no change row");
-	return Number(row.id);
+	return row?.id ? Number(row.id) : 0;
 }
 
 function summarizeSource(fields: readonly RestoreFieldSelection[]): {
@@ -639,6 +638,7 @@ export async function restoreDealFields(
 			}),
 		);
 
+	const priorMaxChangeId = await latestDealUpdateChangeId(tx, dealId);
 	await tx
 		.updateTable("deal")
 		.set(
@@ -650,6 +650,13 @@ export async function restoreDealFields(
 		.execute();
 
 	const dealChangeId = await latestDealUpdateChangeId(tx, dealId);
+	if (dealChangeId <= priorMaxChangeId)
+		throw new SaveRefusal(
+			new Refusal(400, "invalid_field_value", {
+				fields: selectedNames,
+				hint: "Every selected field already matches the historical value.",
+			}),
+		);
 	const receiptFields: DealFieldRestoreEntry[] = resolvedFields.map((item) => ({
 		field: item.field,
 		before: item.before,
@@ -794,6 +801,7 @@ export async function undoDealFieldRestore(
 			}),
 		);
 
+	const priorMaxChangeId = await latestDealUpdateChangeId(tx, dealId);
 	await tx
 		.updateTable("deal")
 		.set(
@@ -805,6 +813,8 @@ export async function undoDealFieldRestore(
 		.execute();
 
 	const undoChangeId = await latestDealUpdateChangeId(tx, dealId);
+	if (undoChangeId <= priorMaxChangeId)
+		throw new Error("Deal undo update wrote no new change row");
 	const undoFields: DealFieldRestoreEntry[] = restoredFields.map((entry) => ({
 		field: entry.field,
 		before: entry.after,

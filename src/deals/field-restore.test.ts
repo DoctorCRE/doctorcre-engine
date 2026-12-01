@@ -959,6 +959,123 @@ test("multi-source per-field restore and direct transaction helpers handle inter
 	});
 });
 
+test("sub-cent imported won_value matching current closed_value refuses cleanly instead of colliding on deal_change_id", async () => {
+	const dealId = await seedDeal("Example Subcent Deal", { closedValue: 1200 });
+	const edit1 = await editDeal(ALEX, dealId, { closed_value: 900 });
+
+	// Restore back to 1200.00 so the latest deal change_id already has a deal_field_restore receipt.
+	const [priorRestoreStatus, priorRestoreBody] = await callRestore(
+		"alex",
+		`deals/${dealId}/field-restore`,
+		{
+			method: "POST",
+			body: JSON.stringify({
+				idempotency_key: randomUUID(),
+				source: { kind: "change", id: String(edit1), side: "before" },
+				fields: [{ field: "closed_value", expected_version: edit1 }],
+			}),
+		},
+	);
+	assert.equal(priorRestoreStatus, 200);
+	const currentVersion = Number(priorRestoreBody.change_id);
+
+	// Insert imported_change rows with sub-cent won_value 1200.004 (rounds to 1200.00) and 1200.006 (rounds to 1200.01).
+	const importedSameCentId = randomUUID();
+	const importedNextCentId = randomUUID();
+	await db.query(`begin;
+		set local role none;
+		alter table imported_change disable trigger stamp_imported_change;
+		insert into imported_change (id, table_name, record, old_value_absent, new_value_absent, field, source_event, changed_by_user_id, changed_at)
+		values
+			('${importedSameCentId}', 'deal', jsonb_build_object('id', '${dealId}'::uuid), false, false, 'closed_value',
+				jsonb_build_object('id', '${importedSameCentId}'::uuid, 'verb', 'update-deal', 'cause', 'human_stated', 'actor_id', 'example',
+					'old_value', jsonb_build_object('won_value', 1000),
+					'new_value', jsonb_build_object('won_value', 1200.004)),
+				'${ALEX}', '2026-01-01T10:00:00Z'),
+			('${importedNextCentId}', 'deal', jsonb_build_object('id', '${dealId}'::uuid), false, false, 'closed_value',
+				jsonb_build_object('id', '${importedNextCentId}'::uuid, 'verb', 'update-deal', 'cause', 'human_stated', 'actor_id', 'example',
+					'old_value', jsonb_build_object('won_value', 1000),
+					'new_value', jsonb_build_object('won_value', 1200.006)),
+				'${ALEX}', '2026-01-01T11:00:00Z');
+		alter table imported_change enable trigger stamp_imported_change;
+		commit;`);
+
+	// History preview normalizes sub-cent imported values to numeric(12, 2) cents.
+	const { body: historyBody } = await readFieldMap("alex", dealId);
+	const closedField = (
+		historyBody.fields as {
+			field: string;
+			history: {
+				change_id: string;
+				after: { known: boolean; value: unknown };
+			}[];
+		}[]
+	).find((entry) => entry.field === "closed_value");
+	assert.equal(
+		closedField?.history.find((item) => item.change_id === importedSameCentId)
+			?.after.value,
+		1200,
+	);
+	assert.equal(
+		closedField?.history.find((item) => item.change_id === importedNextCentId)
+			?.after.value,
+		1200.01,
+	);
+
+	// Restoring 1200.004 onto a deal already at 1200.00 must refuse cleanly with 400 (never 422 constraint collision).
+	const { rows: beforeRestores } = await db.query<{ count: string }>(
+		"select count(*)::text as count from deal_field_restore where deal_id = $1",
+		[dealId],
+	);
+	const [subcentStatus, subcentBody] = await callRestore(
+		"alex",
+		`deals/${dealId}/field-restore`,
+		{
+			method: "POST",
+			body: JSON.stringify({
+				idempotency_key: randomUUID(),
+				source: {
+					kind: "imported_change",
+					id: importedSameCentId,
+					side: "after",
+				},
+				fields: [{ field: "closed_value", expected_version: currentVersion }],
+			}),
+		},
+	);
+	assert.equal(subcentStatus, 400, JSON.stringify(subcentBody));
+	assert.equal(subcentBody.error, "invalid_field_value");
+	const { rows: afterRestores } = await db.query<{ count: string }>(
+		"select count(*)::text as count from deal_field_restore where deal_id = $1",
+		[dealId],
+	);
+	assert.equal(afterRestores[0]?.count, beforeRestores[0]?.count);
+
+	// Restoring 1200.006 onto 1200.00 changes the stored cent value to 1200.01 and succeeds.
+	const [roundedChangeStatus, roundedChangeBody] = await callRestore(
+		"alex",
+		`deals/${dealId}/field-restore`,
+		{
+			method: "POST",
+			body: JSON.stringify({
+				idempotency_key: randomUUID(),
+				source: {
+					kind: "imported_change",
+					id: importedNextCentId,
+					side: "after",
+				},
+				fields: [{ field: "closed_value", expected_version: currentVersion }],
+			}),
+		},
+	);
+	assert.equal(roundedChangeStatus, 200, JSON.stringify(roundedChangeBody));
+	const { rows: finalDeal } = await db.query<{ closed_value: string }>(
+		"select closed_value from deal where id = $1",
+		[dealId],
+	);
+	assert.equal(finalDeal[0]?.closed_value, "1200.01");
+});
+
 test("add-deal-field-restore.sql migration is idempotent on rerun", async () => {
 	const migration = await readSchema("add-deal-field-restore.sql");
 	await db.query(migration);

@@ -10,6 +10,10 @@ import {
 	validateIntroductions,
 } from "./activity/introduction-judgment.ts";
 import type { JsonObject } from "./database.d.ts";
+import {
+	documentClauseContext,
+	projectDocumentClauseContext,
+} from "./deals/document-comments.ts";
 import { recentDocTurns } from "./doc.ts";
 import { claimedQuestionFiles } from "./doc-attachments.ts";
 import { claimChildJob, docChildStorage } from "./doc-child-jobs.ts";
@@ -139,6 +143,7 @@ async function claimDocTurn(
 	const preference_details = await readDocClaimPreferences(tx);
 	const revision = docEmailContext.safeParse(turn.context).data;
 	const emailQuote = emailQuoteContext.safeParse(turn.context).data;
+	const documentClause = documentClauseContext.safeParse(turn.context).data;
 	const input = revision
 		? {
 				...turn,
@@ -160,13 +165,21 @@ async function claimDocTurn(
 						{ includeHref: false },
 					),
 				}
-			: turn;
+			: documentClause
+				? {
+						...turn,
+						context: await projectDocumentClauseContext(tx, documentClause),
+					}
+				: turn;
 	const opinionQuote = emailQuoteContext.safeParse(opinionContext).data;
+	const opinionClause = documentClauseContext.safeParse(opinionContext).data;
 	const claimedOpinionContext = opinionQuote
 		? await projectEmailQuoteContext(tx, owner_user_id, opinionQuote, {
 				includeHref: false,
 			})
-		: opinionContext;
+		: opinionClause
+			? await projectDocumentClauseContext(tx, opinionClause)
+			: opinionContext;
 	return {
 		kind: "turn" as const,
 		claim_id,
@@ -260,7 +273,8 @@ async function promoteWaiting(
 		const answer =
 			has_question_files ||
 			standing_run ||
-			emailQuoteContext.safeParse(context).success
+			emailQuoteContext.safeParse(context).success ||
+			documentClauseContext.safeParse(context).success
 				? null
 				: await proposeDocPreference(tx, question);
 		await tx

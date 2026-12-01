@@ -122,19 +122,32 @@ export const isScalarDealField = (value: unknown): value is ScalarDealField =>
 	typeof value === "string" &&
 	(SCALAR_DEAL_FIELDS as readonly string[]).includes(value);
 
+function roundToCents(value: number): number {
+	if (Math.abs(value) < 0.005) return 0;
+	if (Math.abs(value) >= 1e12) return value;
+	const sign = value < 0 ? -1 : 1;
+	const [whole = "0", frac = ""] = Math.abs(value).toFixed(6).split(".");
+	const hundredths =
+		BigInt(whole) * 100n +
+		BigInt(frac.slice(0, 2)) +
+		(Number(frac[2]) >= 5 ? 1n : 0n);
+	return (sign * Number(hundredths)) / 100;
+}
+
 export function normalizeScalarFieldValue(
 	field: ScalarDealField,
 	raw: unknown,
 ): ScalarDealValue {
 	if (raw === null || raw === undefined) return null;
 	if (field === "closed_value") {
-		if (typeof raw === "number" && Number.isFinite(raw)) return raw;
+		if (typeof raw === "number" && Number.isFinite(raw))
+			return roundToCents(raw);
 		if (
 			typeof raw === "string" &&
 			raw.trim() !== "" &&
 			Number.isFinite(Number(raw))
 		)
-			return Number(raw);
+			return roundToCents(Number(raw));
 		return null;
 	}
 	if (field === "needs_attention") return typeof raw === "boolean" ? raw : null;
@@ -234,15 +247,8 @@ export function extractImportedFieldValue(
 		if (key === null) return UNKNOWN;
 		const raw = payload[key];
 		if (raw === null) return { known: true, value: null };
-		if (typeof raw === "number" && Number.isFinite(raw))
-			return { known: true, value: raw };
-		if (
-			typeof raw === "string" &&
-			raw.trim() !== "" &&
-			Number.isFinite(Number(raw))
-		)
-			return { known: true, value: Number(raw) };
-		return UNKNOWN;
+		const normalized = normalizeScalarFieldValue("closed_value", raw);
+		return normalized !== null ? { known: true, value: normalized } : UNKNOWN;
 	}
 
 	if (field === "needs_attention") {

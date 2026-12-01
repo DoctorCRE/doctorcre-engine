@@ -1853,7 +1853,12 @@ export function docRoutes() {
 					async (tx) => {
 						const card = await readDocEmailCard(tx, id);
 						const comments = await projectClauseEmailDraftComments(tx, id);
-						return comments ? { ...card, comments } : card;
+						if (!comments) return card;
+						if (comments.some((comment) => !comment.available)) {
+							const { subject: _subject, body: _body, ...rest } = card;
+							return { ...rest, unavailable: true, comments };
+						}
+						return { ...card, comments };
 					},
 					{ expire: false },
 				),

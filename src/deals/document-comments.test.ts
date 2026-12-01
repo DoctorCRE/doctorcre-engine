@@ -755,6 +755,231 @@ test("withholds quote when extraction becomes unavailable and refuses email draf
 	assert.equal(draftRefused, 409);
 });
 
+test("reusing an idempotency key on a second comment edit or delete returns 409 key_reuse and partner receipts stay isolated", async () => {
+	const quote1 = "Base rent is $42/SF.";
+	const start1 = page1Original.indexOf(quote1);
+	const quote2 = "Option notice is 180 days.";
+	const start2 = page1Original.indexOf(quote2);
+
+	const sharedCreateKey = randomUUID();
+	const [c1Status, c1] = await save(joe, commentsPath, {
+		idempotency_key: sharedCreateKey,
+		content_hash: docHash,
+		extraction_id: firstExtractionId,
+		page: 1,
+		start: start1,
+		end: start1 + quote1.length,
+		quote: quote1,
+		comment: "First comment",
+	});
+	assert.equal(c1Status, 201);
+
+	// partnerReceipt scopes receipts to the acting partner so Dell gets 409 key_reuse without reading Joe's receipt.
+	const [dellCreateStatus, dellCreateBody] = await save(dell, commentsPath, {
+		idempotency_key: sharedCreateKey,
+		content_hash: docHash,
+		extraction_id: firstExtractionId,
+		page: 1,
+		start: start1,
+		end: start1 + quote1.length,
+		quote: quote1,
+		comment: "First comment",
+	});
+	assert.equal(dellCreateStatus, 409);
+	assert.equal(dellCreateBody.error, "key_reuse");
+	const { rows: commentReceipt } = await db.query<{
+		knowledge_user_id: string | null;
+	}>("select knowledge_user_id from save_receipt where idempotency_key = $1", [
+		sharedCreateKey,
+	]);
+	assert.equal(commentReceipt[0]?.knowledge_user_id, joeId);
+
+	// Notes route also records partnerReceipt scoped to the acting partner.
+	const sharedNoteKey = randomUUID();
+	const [joeNoteStatus] = await save(joe, notesPath, {
+		idempotency_key: sharedNoteKey,
+		comment_id: c1.id,
+		revision: 1,
+		text: "Shared key note",
+	});
+	assert.equal(joeNoteStatus, 201);
+	const { rows: noteReceipt } = await db.query<{
+		knowledge_user_id: string | null;
+	}>("select knowledge_user_id from save_receipt where idempotency_key = $1", [
+		sharedNoteKey,
+	]);
+	assert.equal(noteReceipt[0]?.knowledge_user_id, joeId);
+
+	const [c2Status, c2] = await save(joe, commentsPath, {
+		...key(),
+		content_hash: docHash,
+		extraction_id: firstExtractionId,
+		page: 1,
+		start: start2,
+		end: start2 + quote2.length,
+		quote: quote2,
+		comment: "Second comment",
+	});
+	assert.equal(c2Status, 201);
+
+	// Reusing the same idempotency_key + body on a second comment's /edit must return 409 key_reuse and leave c2 untouched.
+	const editKey = randomUUID();
+	const [edit1Status, edit1Body] = await save(
+		joe,
+		`${commentsPath}/${c1.id}/edit`,
+		{
+			idempotency_key: editKey,
+			revision: 1,
+			comment: "Same edited text",
+		},
+	);
+	assert.equal(edit1Status, 200);
+	assert.equal(edit1Body.id, c1.id);
+
+	const [edit2Status, edit2Body] = await save(
+		joe,
+		`${commentsPath}/${c2.id}/edit`,
+		{
+			idempotency_key: editKey,
+			revision: 1,
+			comment: "Same edited text",
+		},
+	);
+	assert.equal(edit2Status, 409);
+	assert.equal(edit2Body.error, "key_reuse");
+
+	const [, listedAfterEdit] = await save(joe, commentsPath, {}, "GET");
+	const c2AfterEdit = (
+		listedAfterEdit.comments as Record<string, unknown>[]
+	).find((item) => item.id === c2.id);
+	assert.equal(c2AfterEdit?.comment, "Second comment");
+	assert.equal(c2AfterEdit?.revision, 1);
+
+	// Reusing the same idempotency_key + body on a second comment's /delete must return 409 key_reuse and leave c2 intact.
+	const [c1EditAgain] = await save(joe, `${commentsPath}/${c1.id}/edit`, {
+		...key(),
+		revision: 2,
+		comment: "Prepare for delete",
+	});
+	assert.equal(c1EditAgain, 200);
+	const [c2Bump] = await save(joe, `${commentsPath}/${c2.id}/edit`, {
+		...key(),
+		revision: 1,
+		comment: "Bump c2 to rev 2",
+	});
+	assert.equal(c2Bump, 200);
+	const [c2Bump3] = await save(joe, `${commentsPath}/${c2.id}/edit`, {
+		...key(),
+		revision: 2,
+		comment: "Bump c2 to rev 3",
+	});
+	assert.equal(c2Bump3, 200);
+
+	const deleteKey = randomUUID();
+	const [del1Status] = await save(joe, `${commentsPath}/${c1.id}/delete`, {
+		idempotency_key: deleteKey,
+		revision: 3,
+	});
+	assert.equal(del1Status, 200);
+
+	const [del2Status, del2Body] = await save(
+		joe,
+		`${commentsPath}/${c2.id}/delete`,
+		{
+			idempotency_key: deleteKey,
+			revision: 3,
+		},
+	);
+	assert.equal(del2Status, 409);
+	assert.equal(del2Body.error, "key_reuse");
+
+	const [, listedAfterDelete] = await save(joe, commentsPath, {}, "GET");
+	const c2AfterDelete = (
+		listedAfterDelete.comments as Record<string, unknown>[]
+	).find((item) => item.id === c2.id);
+	assert.ok(c2AfterDelete);
+	assert.equal(c2AfterDelete.comment, "Bump c2 to rev 3");
+});
+
+test("withholds derived draft subject and body and refuses approval when a bound clause extraction becomes unavailable", async () => {
+	const draftExtraction = randomUUID();
+	const quote = "Confidential clause text that must not leak after revocation.";
+	await db.query("begin; set local engine.job = 'old_system';");
+	await db.query(
+		`insert into document_extraction
+			(id, document_id, deal_id, extracted_at, method, extractor_version, text_format_version, status, pages)
+		values
+			($1, $2, $3, '2026-01-04T10:00:00Z', 'text_layer', 'v4', 'page-text.v1', 'produced', array[$4::text])`,
+		[draftExtraction, docId, dealId, quote],
+	);
+	await db.query("commit");
+
+	const [commentStatus, comment] = await save(joe, commentsPath, {
+		...key(),
+		content_hash: docHash,
+		extraction_id: draftExtraction,
+		page: 1,
+		start: 0,
+		end: quote.length,
+		quote,
+		comment: "Check indemnity cap",
+	});
+	assert.equal(commentStatus, 201);
+
+	const [draftStatus, draft] = await save(joe, emailDraftPath, {
+		...key(),
+		comments: [{ id: comment.id, revision: 1 }],
+		recipients: ["counsel@example.com"],
+	});
+	assert.equal(draftStatus, 201);
+	assert.ok(String(draft.body).includes(quote));
+
+	// Revoke extraction after the draft is prepared.
+	await db.query("begin; set local engine.job = 'old_system';");
+	await db.query(
+		`update document_extraction set status = 'unavailable', pages = '{}' where id = $1`,
+		[draftExtraction],
+	);
+	await db.query("commit");
+
+	// Reading the draft must withhold derived subject and body as well as comment quote.
+	const readRes = await docRequest("joe", `/email-drafts/${draft.draft_id}`);
+	assert.equal(readRes.status, 200);
+	const withheldCard = (await readRes.json()) as Record<string, unknown>;
+	assert.equal(withheldCard.unavailable, true);
+	assert.equal("subject" in withheldCard, false);
+	assert.equal("body" in withheldCard, false);
+	const withheldComments = withheldCard.comments as Record<string, unknown>[];
+	assert.equal(withheldComments[0]?.unavailable, true);
+	assert.equal("quote" in (withheldComments[0] ?? {}), false);
+
+	// Approving the draft must be refused with 409 draft_changed and create zero releases.
+	const approveRes = await docRequest(
+		"joe",
+		`/email-drafts/${draft.draft_id}/approval`,
+		{
+			method: "POST",
+			body: JSON.stringify({
+				idempotency_key: randomUUID(),
+				version: 1,
+				recipients: ["counsel@example.com"],
+				subject: String(draft.subject),
+				body: String(draft.body),
+			}),
+		},
+	);
+	assert.equal(approveRes.status, 409);
+	const approveBody = (await approveRes.json()) as Record<string, unknown>;
+	assert.equal(approveBody.error, "draft_changed");
+	assert.equal(approveBody.reason, "destination_unavailable");
+
+	const { rows: releases } = await db.query(
+		"select 1 from reply_draft_release where doc_email_draft_id = $1",
+		[draft.draft_id],
+	);
+	assert.equal(releases.length, 0);
+});
+
 test("migration add-deal-document-comments.sql is strictly idempotent", async () => {
 	const isolated = copyTest();
 	await isolated.setup();

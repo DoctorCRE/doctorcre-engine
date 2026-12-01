@@ -86,7 +86,7 @@ export type RecordVisitSnapshot = {
 };
 
 export type AcknowledgeVisitInput = {
-	snapshot_receipt?: string;
+	snapshot_receipt: string;
 	snapshot_change_id?: string | number;
 };
 
@@ -1061,11 +1061,13 @@ function maxBigIntString(ids: readonly string[], fallback: string): string {
 
 export async function readRecordSinceLastVisit(
 	db: Transaction<DB>,
-	userId: string,
+	rawUserId: string,
 	kind: RecordKind,
-	recordId: string,
+	rawRecordId: string,
 	options: { limit?: number } = {},
 ): Promise<RecordVisitSnapshot | Refusal> {
+	const userId = rawUserId.toLowerCase();
+	const recordId = rawRecordId.toLowerCase();
 	if (!(await isAccountPartner(db, userId)))
 		return new Refusal(403, "AUTHORIZATION_REFUSED");
 	if (!(await recordExists(db, kind, recordId)))
@@ -1186,19 +1188,19 @@ export async function readRecordSinceLastVisit(
 
 export async function acknowledgeRecordVisit(
 	db: Transaction<DB>,
-	userId: string,
+	rawUserId: string,
 	kind: RecordKind,
-	recordId: string,
+	rawRecordId: string,
 	input: AcknowledgeVisitInput,
 ): Promise<AcknowledgeVisitResult> {
+	const userId = rawUserId.toLowerCase();
+	const recordId = rawRecordId.toLowerCase();
 	if (!(await isAccountPartner(db, userId)))
 		throw new SaveRefusal(new Refusal(403, "AUTHORIZATION_REFUSED"));
 	if (!(await recordExists(db, kind, recordId)))
 		throw new SaveRefusal(new Refusal(404, "not_found"));
 
-	const hasReceipt = input.snapshot_receipt !== undefined;
-	const hasChangeId = input.snapshot_change_id !== undefined;
-	if (!hasReceipt && !hasChangeId) {
+	if (input.snapshot_receipt === undefined) {
 		throw new SaveRefusal(
 			new Refusal(400, "missing_required", { fields: ["snapshot_receipt"] }),
 		);
@@ -1223,77 +1225,51 @@ export async function acknowledgeRecordVisit(
 		.where("record_id", "=", recordId)
 		.executeTakeFirst();
 
-	let targetWatermark: string;
-	let coverNative: string[];
-	let coverImported: string[];
-
-	if (hasReceipt) {
-		const decoded =
-			typeof input.snapshot_receipt === "string"
-				? decodeReceipt(input.snapshot_receipt)
-				: null;
-		if (
-			!decoded ||
-			decoded.u !== userId.toLowerCase() ||
-			decoded.k !== kind ||
-			decoded.r !== recordId.toLowerCase()
-		) {
-			throw new SaveRefusal(
-				new Refusal(400, "invalid_field_value", {
-					fields: ["snapshot_receipt"],
-				}),
-			);
-		}
-		if (hasChangeId) {
-			const parsedId = parseSnapshotChangeId(input.snapshot_change_id);
-			if (parsedId === null || parsedId !== decoded.s) {
-				throw new SaveRefusal(
-					new Refusal(400, "invalid_field_value", {
-						fields: ["snapshot_change_id"],
-					}),
-				);
-			}
-		}
-		const watermarkOk =
-			decoded.s === "0" ||
-			authorizedNative.has(decoded.s) ||
-			(existing !== undefined &&
-				BigInt(decoded.s) <= BigInt(existing.last_seen_change_id));
-		if (
-			!watermarkOk ||
-			decoded.c.some((id) => !authorizedNative.has(id)) ||
-			decoded.i.some((id) => !authorizedImported.has(id))
-		) {
-			throw new SaveRefusal(
-				new Refusal(400, "invalid_field_value", {
-					fields: ["snapshot_receipt"],
-				}),
-			);
-		}
-		targetWatermark = decoded.s;
-		coverNative = decoded.c;
-		coverImported = decoded.i;
-	} else {
-		const parsedId = parseSnapshotChangeId(input.snapshot_change_id);
-		if (parsedId === null) {
-			throw new SaveRefusal(
-				new Refusal(400, "invalid_field_value", {
-					fields: ["snapshot_change_id"],
-				}),
-			);
-		}
-		if (parsedId !== "0" && !authorizedNative.has(parsedId)) {
-			throw new SaveRefusal(
-				new Refusal(400, "invalid_field_value", {
-					fields: ["snapshot_change_id"],
-				}),
-			);
-		}
-		const bound = BigInt(parsedId);
-		targetWatermark = parsedId;
-		coverNative = [...authorizedNative].filter((id) => BigInt(id) <= bound);
-		coverImported = existing ? [] : [...authorizedImported];
+	const decoded =
+		typeof input.snapshot_receipt === "string"
+			? decodeReceipt(input.snapshot_receipt)
+			: null;
+	if (
+		!decoded ||
+		decoded.u !== userId ||
+		decoded.k !== kind ||
+		decoded.r !== recordId
+	) {
+		throw new SaveRefusal(
+			new Refusal(400, "invalid_field_value", {
+				fields: ["snapshot_receipt"],
+			}),
+		);
 	}
+	if (input.snapshot_change_id !== undefined) {
+		const parsedId = parseSnapshotChangeId(input.snapshot_change_id);
+		if (parsedId === null || parsedId !== decoded.s) {
+			throw new SaveRefusal(
+				new Refusal(400, "invalid_field_value", {
+					fields: ["snapshot_change_id"],
+				}),
+			);
+		}
+	}
+	const watermarkOk =
+		decoded.s === "0" ||
+		authorizedNative.has(decoded.s) ||
+		(existing !== undefined &&
+			BigInt(decoded.s) <= BigInt(existing.last_seen_change_id));
+	if (
+		!watermarkOk ||
+		decoded.c.some((id) => !authorizedNative.has(id)) ||
+		decoded.i.some((id) => !authorizedImported.has(id))
+	) {
+		throw new SaveRefusal(
+			new Refusal(400, "invalid_field_value", {
+				fields: ["snapshot_receipt"],
+			}),
+		);
+	}
+	const targetWatermark = decoded.s;
+	const coverNative = decoded.c;
+	const coverImported = decoded.i;
 
 	const {
 		rows: [saved],
@@ -1376,25 +1352,15 @@ const isSnapshotChangeIdInput = (value: unknown): value is string | number =>
 	parseSnapshotChangeId(value) !== null;
 
 function parseAckBody(body: JsonObject) {
-	const parsed = fit(
+	return fit(
 		body,
 		{
 			idempotency_key: isUuid,
-			snapshot_receipt: optional(isReceiptString),
+			snapshot_receipt: isReceiptString,
 			snapshot_change_id: optional(isSnapshotChangeIdInput),
 		},
-		["idempotency_key"],
+		["idempotency_key", "snapshot_receipt"],
 	);
-	if (parsed instanceof Refusal) return parsed;
-	if (
-		parsed.snapshot_receipt === undefined &&
-		parsed.snapshot_change_id === undefined
-	) {
-		return new Refusal(400, "missing_required", {
-			fields: ["snapshot_receipt"],
-		});
-	}
-	return parsed;
 }
 
 export const recordVisitReads = new Hono<DatabaseEnv>().get(
@@ -1409,8 +1375,9 @@ export const recordVisitReads = new Hono<DatabaseEnv>().get(
 				c,
 				new Refusal(400, "invalid_field_value", { fields: ["kind"] }),
 			);
-		const id = c.req.param("id");
-		if (!isUuid(id)) return refuse(c, new Refusal(404, "not_found"));
+		const rawId = c.req.param("id");
+		if (!isUuid(rawId)) return refuse(c, new Refusal(404, "not_found"));
+		const id = rawId.toLowerCase();
 		const limit = parseLimit(params.get("limit"));
 		if (limit instanceof Refusal) return refuse(c, limit);
 		return answerNextRead(c, "read-changes", (db, userId) =>
@@ -1434,8 +1401,9 @@ export const recordVisitSaves = new Hono<NextSaveEnv>().post(
 				c,
 				new Refusal(400, "invalid_field_value", { fields: ["kind"] }),
 			);
-		const id = c.req.param("id");
-		if (!isUuid(id)) return refuse(c, new Refusal(404, "not_found"));
+		const rawId = c.req.param("id");
+		if (!isUuid(rawId)) return refuse(c, new Refusal(404, "not_found"));
+		const id = rawId.toLowerCase();
 		return answerNextSave(
 			c,
 			"acknowledge-record-visit",
@@ -1449,9 +1417,7 @@ export const recordVisitSaves = new Hono<NextSaveEnv>().post(
 				if (!actor?.id)
 					throw new SaveRefusal(new Refusal(422, "unauthenticated"));
 				return acknowledgeRecordVisit(tx, actor.id, kind, id, {
-					...(request.snapshot_receipt !== undefined && {
-						snapshot_receipt: request.snapshot_receipt,
-					}),
+					snapshot_receipt: request.snapshot_receipt,
 					...(request.snapshot_change_id !== undefined && {
 						snapshot_change_id: request.snapshot_change_id,
 					}),
@@ -1462,9 +1428,7 @@ export const recordVisitSaves = new Hono<NextSaveEnv>().post(
 				idempotency_key: request.idempotency_key,
 				record_kind: kind,
 				record_id: id,
-				...(request.snapshot_receipt !== undefined && {
-					snapshot_receipt: request.snapshot_receipt,
-				}),
+				snapshot_receipt: request.snapshot_receipt,
 				...(request.snapshot_change_id !== undefined && {
 					snapshot_change_id: request.snapshot_change_id,
 				}),
