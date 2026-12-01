@@ -3140,3 +3140,17 @@ Existing databases need [the checklist reminder schema update](../schema/add-che
 4. Each national account's owner is Joe or Dell (owner, 2026-11-18).
 5. A new location client under a national account has "national account or corporate lead" as how found (owner, 2026-11-18).
 6. The 13 national-account memberships for person clients with no proven start date use the opening date of each client's first deal (owner, 2026-11-18).
+
+### Filed clause comments and email handoff
+
+Apply [the deal document comments migration](../schema/add-deal-document-comments.sql) after `schema/add-doc-save-plans.sql` and before deploying the clause-comment routes (#1660). It is idempotent and adds `deal_document_comment` and `activity_document_citation`, plus extends `doc_email_destination` and `keep_doc_email_draft` so `doc_email_draft` accepts deal drafts prepared from clause comments.
+
+- `deal_document_comment` anchors each comment to the exact `deal_id`, `document_id`, `content_hash` (matching `document.sha256`), `extraction_id` (`document_extraction.status = 'produced'`), one-based `page`, zero-based UTF-16 `utf16_start`/`utf16_end` offsets, and exact `quote`. Comments are shared with both partners, editable and removable only by their `author_user_id` (enforced by database trigger and route check), and stay on the document after preparing or sending an email. When a newer extraction of the same PDF exists, comments stay anchored to their original extraction.
+- `activity_document_citation` binds a deal `note` activity (`activity.kind = 'note'`) to the exact verified extraction, page, UTF-16 range, and quote, with an optional `comment_id` (`on delete set null`) so deleting a comment keeps its filed Activity citation intact.
+- Signed-in routes under `/api/engine`:
+  - `GET /deals/:deal/documents/:document/comments` lists shared comments (revalidating each extraction and withholding `quote` with `unavailable: true` if an extraction fails verification) plus `suggested_recipients` from eligible deal attorneys without active do-not-contact holds.
+  - `POST /deals/:deal/documents/:document/comments` creates one comment after verifying deal ownership, content hash, produced extraction, UTF-16 character boundaries (rejecting split surrogate pairs), and exact quote equality.
+  - `POST /deals/:deal/documents/:document/comments/:comment/edit` and `POST /deals/:deal/documents/:document/comments/:comment/delete` enforce author ownership and exact `revision`.
+  - `POST /deals/:deal/documents/:document/notes` files a deal Activity note with its verified `activity_document_citation`, from either a direct clause selection or an existing comment. `GET /deals/:deal/document-citations` and `GET /deals/:deal/activities/:activity/citation` read and revalidate citations.
+  - `POST /deals/:deal/document-comments/email-draft` verifies every requested `{ id, revision }` comment and its extraction, checks recipient do-not-contact holds, and creates one private pending `doc_email_draft` (Door 22 / D-D3) in the acting partner's mailbox with zero `reply_draft_release` rows until approval via `POST /api/engine/doc/email-drafts/:id/approval`.
+- `POST /api/engine/doc/turns` accepts `{ kind: "deal", id, clause: { document_id, content_hash, extraction_id, page, start, end, quote } }`, validating the exact extraction, UTF-16 surrogate boundaries, and quote on reservation and retry, re-projecting the citation on read (withholding `quote` if unavailable), and allowing Doc's `read_document_text` tool to read and cite that exact extraction.

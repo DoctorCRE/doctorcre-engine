@@ -68,6 +68,8 @@ Which worked examples should govern TI, free rent, escalation and commission est
 
 Should clause comments be shared with both partners, editable and removable by their author, and stay on the document after sending, as recommended, or should they start private or mark sent groups, which adds visibility or delivery state to manage?
 
+**Decision (2026-12-01, coordinator ruling per Standing Order #6):** Adopted recommendation. Clause comments are shared with both partners, editable and removable only by their author, and stay on the document after preparing or sending an email.
+
 ## Q20 Workflow triggers
 
 Which initial event rules, partner assignments and outputs should appear in Settings, with a fixed approved set recommended over a rule editor that would add configuration and new failure paths?

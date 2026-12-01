@@ -15,6 +15,14 @@ import {
 } from "./answer.ts";
 import type { JsonObject } from "./database.d.ts";
 import {
+	type DocumentClauseContext,
+	documentClauseContext,
+	projectClauseEmailDraftComments,
+	projectDocumentClauseContext,
+	projectDocumentClauseContexts,
+	validateDocumentClauseContext,
+} from "./deals/document-comments.ts";
+import {
 	decideDocApproval,
 	pendingDocApprovals,
 	readDocGrants,
@@ -200,6 +208,7 @@ const askContext = z.union([
 	comparisonContext,
 	tourAskContext,
 	emailQuoteContext,
+	documentClauseContext,
 	recordContext,
 	turnSkillContext,
 ]);
@@ -685,16 +694,39 @@ async function requireEmailQuote(tx: DocTransaction, quote: EmailQuoteContext) {
 		reject(422, "invalid_field_value", ["context.quote"]);
 }
 
+async function requireDocumentClause(
+	tx: DocTransaction,
+	clause: DocumentClauseContext,
+) {
+	const result = await validateDocumentClauseContext(tx, clause);
+	if (result === "not_found") reject(404, "not_found");
+	if (result === "hash_mismatch")
+		reject(422, "invalid_field_value", ["context.clause.content_hash"]);
+	if (result === "page_mismatch")
+		reject(422, "invalid_field_value", ["context.clause.page"]);
+	if (result === "range_mismatch")
+		reject(422, "invalid_field_value", ["context.clause.range"]);
+	if (result === "quote_mismatch")
+		reject(422, "invalid_field_value", ["context.clause.quote"]);
+}
+
 async function projectTurnContext<T extends Pick<Turn, "context">>(
 	tx: DocTransaction,
 	turn: T,
 ): Promise<T> {
 	const quote = emailQuoteContext.safeParse(turn.context).data;
-	if (!quote) return turn;
-	return {
-		...turn,
-		context: await projectEmailQuoteContext(tx, ACTING_USER, quote),
-	};
+	if (quote)
+		return {
+			...turn,
+			context: await projectEmailQuoteContext(tx, ACTING_USER, quote),
+		};
+	const clause = documentClauseContext.safeParse(turn.context).data;
+	if (clause)
+		return {
+			...turn,
+			context: await projectDocumentClauseContext(tx, clause),
+		};
+	return turn;
 }
 
 async function projectTurnContexts<T extends Pick<Turn, "context">>(
@@ -702,20 +734,40 @@ async function projectTurnContexts<T extends Pick<Turn, "context">>(
 	turns: T[],
 ): Promise<T[]> {
 	const quoted: { index: number; quote: EmailQuoteContext }[] = [];
+	const claused: { index: number; clause: DocumentClauseContext }[] = [];
 	for (const [index, turn] of turns.entries()) {
 		const quote = emailQuoteContext.safeParse(turn.context).data;
-		if (quote) quoted.push({ index, quote });
+		if (quote) {
+			quoted.push({ index, quote });
+			continue;
+		}
+		const clause = documentClauseContext.safeParse(turn.context).data;
+		if (clause) claused.push({ index, clause });
 	}
-	if (!quoted.length) return turns;
-	const projected = await projectEmailQuoteContexts(
-		tx,
-		ACTING_USER,
-		quoted.map(({ quote }) => quote),
-	);
+	if (!quoted.length && !claused.length) return turns;
 	const next = [...turns];
-	for (const [i, { index }] of quoted.entries()) {
-		const turn = next[index];
-		if (turn) next[index] = { ...turn, context: projected[i] ?? turn.context };
+	if (quoted.length) {
+		const projected = await projectEmailQuoteContexts(
+			tx,
+			ACTING_USER,
+			quoted.map(({ quote }) => quote),
+		);
+		for (const [i, { index }] of quoted.entries()) {
+			const turn = next[index];
+			if (turn)
+				next[index] = { ...turn, context: projected[i] ?? turn.context };
+		}
+	}
+	if (claused.length) {
+		const projected = await projectDocumentClauseContexts(
+			tx,
+			claused.map(({ clause }) => clause),
+		);
+		for (const [i, { index }] of claused.entries()) {
+			const turn = next[index];
+			if (turn)
+				next[index] = { ...turn, context: projected[i] ?? turn.context };
+		}
 	}
 	return next;
 }
@@ -875,6 +927,8 @@ async function reserve(
 		if (revision) await requireDocEmailRevision(tx, revision, conversation_id);
 		const emailQuote = emailQuoteContext.safeParse(turn.context).data;
 		if (emailQuote) await requireEmailQuote(tx, emailQuote);
+		const documentClause = documentClauseContext.safeParse(turn.context).data;
+		if (documentClause) await requireDocumentClause(tx, documentClause);
 		const queued = await sql<Turn>`
 			with t as (
 				update doc_turn set state = 'queued'
@@ -976,6 +1030,8 @@ async function reserve(
 	}
 	const emailQuote = emailQuoteContext.safeParse(context).data;
 	if (emailQuote) await requireEmailQuote(tx, emailQuote);
+	const documentClause = documentClauseContext.safeParse(context).data;
+	if (documentClause) await requireDocumentClause(tx, documentClause);
 	const tourAsk = tourAskContext.safeParse(context).data;
 	const stop = tourAsk
 		? (
@@ -994,7 +1050,7 @@ async function reserve(
 			}
 		: context;
 	const answer =
-		active || revision || files || standing || emailQuote
+		active || revision || files || standing || emailQuote || documentClause
 			? null
 			: await proposeDocPreference(tx, args.question);
 	const state = active ? "waiting" : answer ? "answered" : "queued";
@@ -1792,7 +1848,15 @@ export function docRoutes() {
 			const id = c.req.param("id");
 			if (!isUuid(id)) return reject(404, "not_found");
 			return c.json(
-				await transact(c, (tx) => readDocEmailCard(tx, id), { expire: false }),
+				await transact(
+					c,
+					async (tx) => {
+						const card = await readDocEmailCard(tx, id);
+						const comments = await projectClauseEmailDraftComments(tx, id);
+						return comments ? { ...card, comments } : card;
+					},
+					{ expire: false },
+				),
 			);
 		})
 		.post("/email-drafts/:id/edit", userStamp, changeDocEmail("edit"))
