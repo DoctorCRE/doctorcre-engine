@@ -9,7 +9,6 @@ import {
 } from "../knowledge/market.ts";
 import type { DB } from "../next-database.d.ts";
 import { asText } from "../reader.ts";
-import { selectStepsWithOrigin } from "../step-origin.ts";
 import {
 	checklistOf,
 	checklistType,
@@ -98,9 +97,18 @@ export const ownDatesOf = (deal: Expression<string>) => sql<
 	(select coalesce(jsonb_object_agg(todo, target_on), '{}') from deal_plan_date
 	where deal_id = ${deal} and target_on is not null)`;
 
+// Skip change when a deal has no plan dates, and compare exact record keys without @>.
 export const planVersionOf = (deal: Expression<string>) => sql<number>`
-	(select coalesce(max(id), 0)::float8 from change where table_name = 'deal_plan_date'
-	and record @> jsonb_build_object('deal_id', ${deal}::uuid))`;
+	case when exists (select from deal_plan_date dpd where dpd.deal_id = ${deal}::uuid) then (
+		select coalesce(max(c.id), 0)::float8
+		from change c
+		where c.table_name = 'deal_plan_date'
+			and c.record = any(array(
+				select jsonb_build_object('deal_id', dpd.deal_id, 'todo', dpd.todo)
+				from deal_plan_date dpd
+				where dpd.deal_id = ${deal}::uuid
+			))
+	) else 0::float8 end`;
 
 export const currentLeaseOf = (db: Transaction<DB>, deal: Expression<string>) =>
 	db
@@ -128,11 +136,57 @@ const stepKind = (activity: Expression<string | null>) =>
 		"ordinary" | "call_follow_up"
 	>`case when ${activity} is null then 'ordinary' else 'call_follow_up' end`;
 
+// Batch origin and latest change_id lookups once per deal instead of scanning change per step.
 export const stepsOf = (db: Transaction<DB>, deal: Expression<string>) =>
-	selectStepsWithOrigin(db)
+	db
+		.selectFrom(
+			sql<{
+				audit: Record<string, unknown>;
+			}>`lateral (
+				select coalesce(jsonb_object_agg(step_id, jsonb_build_object(
+					'change_id', change_id,
+					'changed_by_user_id', changed_by_user_id,
+					'changed_by_job', changed_by_job
+				)), '{}'::jsonb) as audit
+				from (
+					select c.record ->> 'id' as step_id,
+						max(c.id) as change_id,
+						(array_agg(c.changed_by_user_id order by c.id) filter (where c.action = 'insert'))[1] as changed_by_user_id,
+						(array_agg(c.changed_by_job order by c.id) filter (where c.action = 'insert'))[1] as changed_by_job
+					from change c
+					where c.table_name = 'next_step'
+						and exists (select from next_step ds where ds.deal_id = ${deal})
+						and c.record = any(array(
+							select jsonb_build_object('id', ds.id)
+							from next_step ds
+							where ds.deal_id = ${deal}
+						))
+					group by c.record ->> 'id'
+				) sc
+			)`.as("step_audit"),
+		)
+		.innerJoin("next_step as s", (join) => join.on("s.deal_id", "=", deal))
+		.leftJoin("party as setter", (join) =>
+			join.on(
+				sql<boolean>`setter.id = (step_audit.audit -> s.id::text ->> 'changed_by_user_id')::uuid`,
+			),
+		)
+		.leftJoin("proposal as accepted", (join) =>
+			join
+				.onRef("accepted.id", "=", "s.id")
+				.on("accepted.kind", "=", "next_step")
+				.on("accepted.status", "=", "accepted"),
+		)
 		.leftJoin("app_user as o", "o.id", "s.owner_party_id")
 		.leftJoin("app_user as by", "by.id", "s.changed_by_user_id")
 		.select((eb) => [
+			"setter.name as set_by",
+			asText(eb.ref("s.created_at")).as("set_at"),
+			sql<string | null>`case
+				when s.call_activity_id is not null then 'call'
+				when accepted.activity_kind is not null then accepted.activity_kind
+				when step_audit.audit -> s.id::text ->> 'changed_by_job' = 'cadence' then 'cadence'
+			end`.as("set_from"),
 			"s.id",
 			stepKind(eb.ref("s.call_activity_id")).as("kind"),
 			"o.slug as owner",
@@ -145,14 +199,14 @@ export const stepsOf = (db: Transaction<DB>, deal: Expression<string>) =>
 			chicagoDay(eb.ref("s.created_at")).$notNull().as("set_on"),
 			chicagoDay(eb.ref("s.done_at")).as("done_on"),
 			"s.status",
-			sql<number | null>`case when s.status = 'open' then (
-				select coalesce(max(c.id), 0) from change c
-				where c.table_name = 'next_step' and c.record = jsonb_build_object('id', s.id)
-			) end`.as("change_id"),
+			sql<
+				number | null
+			>`case when s.status = 'open' then coalesce((step_audit.audit -> s.id::text ->> 'change_id')::bigint, 0) end`.as(
+				"change_id",
+			),
 			asText(eb.ref("s.hold_until")).as("hold_until"),
 			asText(eb.ref("s.changed_at")).as("updated_at"),
 		])
-		.where("s.deal_id", "=", deal)
 		.orderBy("s.created_at")
 		.orderBy("s.id");
 
@@ -326,55 +380,69 @@ type Guidance = SourcedRevision & {
 	} | null;
 };
 
+export const workflowGuidanceOf = (
+	deal: Expression<string>,
+	workflowId: Expression<string>,
+	workflowSteps: Expression<string[]>,
+) => sql<Guidance[]>`coalesce((
+	select jsonb_agg(to_jsonb(guidance) order by guidance.title, guidance.item_id, guidance.todo_key nulls first)
+	from (
+		select ${sourcedRevisionFields}, placement.todo_key, placement.conditions,
+			to_jsonb(exception) as override,
+			case when r.vendor_party_id is not null then jsonb_build_object(
+				'party_id', r.vendor_party_id, 'program', r.loan_program,
+				'chosen_deals', track.chosen, 'completed_deals', track.completed) end as lender
+		from knowledge_item i
+		cross join lateral current_knowledge_revision(i.id) r
+		cross join lateral (${accessibleRevisionSources}) source
+		cross join lateral (${dealKnowledgeTraits(deal)}) traits
+		cross join lateral (
+			select s.todo_key, jsonb_agg(to_jsonb(s) - array['id', 'item_id', 'version', 'todo_key',
+				'client_role', 'changed_by_user_id', 'changed_by_job', 'changed_for_user_id',
+				'created_at', 'changed_at'] order by s.id) as conditions
+			from knowledge_scope s where (s.item_id, s.version) = (r.item_id, r.version)
+				and i.kind <> 'workflow' and ${matchingKnowledgeTraits()}
+				and (s.workflow_id is null or s.workflow_id = (${workflowId})::uuid)
+				and (s.todo_key is null or s.todo_key = any((${workflowSteps})::text[]))
+				and (s.market_city is null or market_town_current(s.market_id, s.market_city))
+				and knowledge_deal_geography_matches(traits.deal_id, s.market_id, s.market_city)
+			group by s.todo_key
+			union all
+			select null, '[]' where i.kind = 'workflow' or not exists (
+				select from knowledge_scope s where (s.item_id, s.version) = (r.item_id, r.version))
+		) placement
+		left join lateral (${resolvedWorkflowOverride(sql.ref("placement.todo_key"))}) exception on true
+		left join lateral (
+			select count(*) as chosen, count(*) filter (where
+				coalesce(imported.outcome = 'won', p.phase in ('closed', 'invoiced'), false)) as completed
+			from (
+				select dp.deal_id from deal_party dp where dp.role = 'lender' and dp.party_id = r.vendor_party_id
+				union
+				select dp.deal_id from imported_deal_party dp where dp.role = 'lender' and dp.party_id = r.vendor_party_id
+			) chosen join deal d on d.id = chosen.deal_id
+			left join lateral (select phase, happened_at from deal_phase_change where deal_id = d.id
+				order by happened_at desc limit 1) p on true
+			left join imported_deal_board imported on imported.deal_id = d.id and imported.phase is not null
+				and imported.phase_at is not distinct from p.happened_at
+		) track on r.vendor_party_id is not null
+		where i.kind not in ('lesson', 'playbook')
+			and (i.kind <> 'workflow' or i.id = (${workflowId})::uuid)
+	) guidance
+), '[]'::jsonb)`;
+
 export async function readWorkflowGuidance(
 	db: Transaction<DB>,
 	deal: string,
 	workflow: Extract<WorkflowPlan, { state: "current" }>,
 ) {
-	const { rows } = await sql<{ guidance: Guidance }>`
-		select to_jsonb(guidance) as guidance from (
-			select ${sourcedRevisionFields}, placement.todo_key, placement.conditions,
-				to_jsonb(exception) as override,
-				case when r.vendor_party_id is not null then jsonb_build_object(
-					'party_id', r.vendor_party_id, 'program', r.loan_program,
-					'chosen_deals', track.chosen, 'completed_deals', track.completed) end as lender
-			from knowledge_item i
-			cross join lateral current_knowledge_revision(i.id) r
-			cross join lateral (${accessibleRevisionSources}) source
-			cross join lateral (${dealKnowledgeTraits(sql.val(deal))}) traits
-			cross join lateral (
-				select s.todo_key, jsonb_agg(to_jsonb(s) - array['id', 'item_id', 'version', 'todo_key',
-					'client_role', 'changed_by_user_id', 'changed_by_job', 'changed_for_user_id',
-					'created_at', 'changed_at'] order by s.id) as conditions
-				from knowledge_scope s where (s.item_id, s.version) = (r.item_id, r.version)
-					and i.kind <> 'workflow' and ${matchingKnowledgeTraits()}
-					and (s.workflow_id is null or s.workflow_id = ${workflow.id}::uuid)
-					and (s.todo_key is null or s.todo_key = any(${workflow.steps.map((step) => step.todo_key)}::text[]))
-					and (s.market_city is null or market_town_current(s.market_id, s.market_city))
-					and knowledge_deal_geography_matches(traits.deal_id, s.market_id, s.market_city)
-				group by s.todo_key
-				union all
-				select null, '[]' where i.kind = 'workflow' or not exists (
-					select from knowledge_scope s where (s.item_id, s.version) = (r.item_id, r.version))
-			) placement
-			left join lateral (${resolvedWorkflowOverride(sql.ref("placement.todo_key"))}) exception on true
-			left join lateral (
-				select count(*) as chosen, count(*) filter (where
-					coalesce(imported.outcome = 'won', p.phase in ('closed', 'invoiced'), false)) as completed
-				from (
-					select dp.deal_id from deal_party dp where dp.role = 'lender' and dp.party_id = r.vendor_party_id
-					union
-					select dp.deal_id from imported_deal_party dp where dp.role = 'lender' and dp.party_id = r.vendor_party_id
-				) chosen join deal d on d.id = chosen.deal_id
-				left join lateral (select phase, happened_at from deal_phase_change where deal_id = d.id
-					order by happened_at desc limit 1) p on true
-				left join imported_deal_board imported on imported.deal_id = d.id and imported.phase is not null
-					and imported.phase_at is not distinct from p.happened_at
-			) track on r.vendor_party_id is not null
-			where i.kind not in ('lesson', 'playbook')
-				and (i.kind <> 'workflow' or i.id = ${workflow.id}::uuid)
-		) guidance
-		order by guidance.title, guidance.item_id, guidance.todo_key nulls first
+	const {
+		rows: [row],
+	} = await sql<{ guidance: Guidance[] }>`
+		select ${workflowGuidanceOf(
+			sql.val(deal),
+			sql.val(workflow.id),
+			sql.val(workflow.steps.map((step) => step.todo_key)),
+		)} as guidance
 	`.execute(db);
-	return rows.map(({ guidance }) => guidance);
+	return row?.guidance ?? [];
 }

@@ -77,7 +77,7 @@ function noticeCard(
 	};
 }
 
-type CompletionReview = Omit<DealNotice, "title"> & {
+export type CompletionReview = Omit<DealNotice, "title"> & {
 	what: string;
 	next_step_id: string;
 	can_resolve: boolean;
@@ -118,7 +118,7 @@ export async function readCompletionReviews(
 	);
 }
 
-function completionReviewText(review: CompletionReview) {
+export function completionReviewText(review: CompletionReview) {
 	return {
 		title: homeTitle("next_step_done", homeDisplayText(review.deal_name)),
 		why: homeWhy(
