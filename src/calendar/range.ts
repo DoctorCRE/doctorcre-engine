@@ -2,7 +2,7 @@ import { Hono } from "hono";
 import { sql, type Transaction } from "kysely";
 import { answerNextRead, checkFields, Refusal, refuse } from "../answer.ts";
 import { isCalendarDate } from "../calendar-date.ts";
-import { isOpenBoardDeal, selectNextDeals } from "../deals/next-board.ts";
+import { selectOpenDeals } from "../deals/next-read.ts";
 import { homeDayAt } from "../home-steps.ts";
 import { isolate, noMeetings, readMeetings } from "../home-today.ts";
 import type { DB } from "../next-database.d.ts";
@@ -18,7 +18,7 @@ type Clock = Record<"today" | "from_at" | "until_at", string> & {
 	partners: { id: string; slug: string; name: string }[];
 };
 
-async function readCalendarMeetings(
+export async function readCalendarMeetings(
 	db: Transaction<DB>,
 	userId: string,
 	{ from, to }: Range,
@@ -52,15 +52,11 @@ async function readCalendarMeetings(
 		);
 		meetings.push({ partner: partner.slug, name: partner.name, ...section });
 	}
-	const tours = await isolate(
-		db,
-		() => readPlannedTours(db, clock.today, { from, to }),
-		{
-			state: "unavailable" as const,
-			reason: "Planned tours could not be loaded.",
-			items: [],
-		},
-	);
+	const tours = await isolate(db, () => readPlannedTours(db, { from, to }), {
+		state: "unavailable" as const,
+		reason: "Planned tours could not be loaded.",
+		items: [],
+	});
 	return {
 		ok: true,
 		schema_version: "calendar-meetings.v1",
@@ -71,27 +67,15 @@ async function readCalendarMeetings(
 	};
 }
 
-async function readPlannedTours(
-	db: Transaction<DB>,
-	today: string,
-	{ from, to }: Range,
-) {
-	const items = await db
-		.selectFrom("tour_plan as t")
-		.innerJoin(
-			db
-				.selectFrom(selectNextDeals(db, today).as("board"))
-				.select(["id", "name", "owner"])
-				.where(isOpenBoardDeal)
-				.as("d"),
-			"d.id",
-			"t.deal_id",
-		)
+async function readPlannedTours(db: Transaction<DB>, { from, to }: Range) {
+	const items = await selectOpenDeals(db)
+		.innerJoin("tour_plan as t", "t.deal_id", "d.id")
+		.innerJoin("app_user as owner", "owner.id", "d.owner_user_id")
 		.select([
 			"t.id",
 			"t.deal_id",
 			"d.name as deal_name",
-			"d.owner",
+			"owner.slug as owner",
 			sql<string>`t.planned_on::text`.as("planned_on"),
 			sql<number>`(select count(*)::int from tour_stop s where s.tour_plan_id = t.id)`.as(
 				"stop_count",
