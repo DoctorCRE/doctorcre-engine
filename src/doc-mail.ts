@@ -111,23 +111,37 @@ function exactEmail(db: Transaction<DB>, userId: string, activityId: string) {
 		]);
 }
 
+async function readMailReviewLinks(
+	db: Transaction<DB>,
+	userId: string,
+	activityIds: string[],
+) {
+	const links = new Map<string, string>();
+	if (!activityIds.length) return links;
+	const { rows } = await sql<HomeReviewLink & { activity_id: string }>`
+		select email_activity_id as activity_id, 'reply_draft' as kind, id,
+			status = 'pending' as pending_draft, null::date as due_on
+		from reply_draft where email_activity_id = any(${activityIds}::uuid[])
+		union all
+		select activity_id, 'suggestion', id, false, due_on
+		from proposal where activity_id = any(${activityIds}::uuid[])
+		order by activity_id, pending_draft desc, due_on nulls last, id
+	`.execute(db);
+	for (const { activity_id, ...link } of rows) {
+		if (links.has(activity_id)) continue;
+		const [card] = await readHomeReviewCards(db, userId, null, true, link);
+		// The grouped card can have a different ID from the requested review.
+		if (card) links.set(activity_id, `${link.kind}:${link.id}`);
+	}
+	return links;
+}
+
 async function readMailReviewLink(
 	db: Transaction<DB>,
 	userId: string,
 	activityId: string,
 ) {
-	const { rows } = await sql<HomeReviewLink>`
-		select 'reply_draft' as kind, id, status = 'pending' as pending_draft, null::date as due_on
-		from reply_draft where email_activity_id = ${activityId}::uuid
-		union all
-		select 'suggestion', id, false, due_on from proposal where activity_id = ${activityId}::uuid
-		order by pending_draft desc, due_on nulls last, id
-	`.execute(db);
-	for (const link of rows) {
-		const [card] = await readHomeReviewCards(db, userId, null, true, link);
-		// The grouped card can have a different ID from the requested review.
-		if (card) return `${link.kind}:${link.id}`;
-	}
+	return (await readMailReviewLinks(db, userId, [activityId])).get(activityId);
 }
 
 export async function readDocMail(
@@ -298,6 +312,7 @@ type ProjectedEmailQuoteContext =
 	| { kind: "email"; unavailable: true };
 
 type EmailQuoteRow = {
+	activity_id: string;
 	owner_user_id: string;
 	sender: string;
 	subject: string;
@@ -305,43 +320,34 @@ type EmailQuoteRow = {
 	body: string;
 	authored: string | null;
 	history: string | null;
-	deal_linked: boolean;
-	single_deal_id: string | null;
+	deal_ids: string[];
 };
 
-async function readEmailQuoteRow(
+async function readEmailQuoteRows(
 	db: Transaction<DB>,
 	userId: string | RawBuilder<string>,
-	context: EmailQuoteContext,
+	activityIds: string[],
 ) {
-	const {
-		rows: [row],
-	} = await sql<EmailQuoteRow>`
-		select mailbox.user_id as owner_user_id,
+	if (!activityIds.length) return new Map<string, EmailQuoteRow>();
+	const { rows } = await sql<EmailQuoteRow>`
+		select e.activity_id,
+			mailbox.user_id as owner_user_id,
 			${senderLabel("e")} as sender,
 			coalesce(nullif(btrim(e.subject), ''), 'No subject') as subject,
 			${isoMillis(sql.ref("a.happened_at"))} as happened_at,
 			e.body, e.authored, e.history,
-			case when ${context.deal_id ?? null}::uuid is not null then
-				exists (
-					select from activity_about about
-					where about.activity_id = e.activity_id
-						and about.deal_id = ${context.deal_id ?? null}::uuid
-				)
-			else false end as deal_linked,
-			(
-				select (array_agg(d.id))[1]
-				from activity_about about join deal d on d.id = about.deal_id
-				where about.activity_id = e.activity_id
-				having count(*) = 1
-			) as single_deal_id
+			coalesce((
+				select array_agg(about.deal_id::text)
+				from activity_about about
+				where about.activity_id = e.activity_id and about.deal_id is not null
+			), '{}'::text[]) as deal_ids
 		from email e
 		join email_mailbox mailbox on mailbox.activity_id = e.activity_id
 		join activity a on a.id = e.activity_id
 		where mailbox.user_id = ${userId}::uuid
-			and e.activity_id = ${context.id}::uuid
+			and e.activity_id = any(${activityIds}::uuid[])
 	`.execute(db);
-	return row;
+	return new Map(rows.map((row) => [row.activity_id, row]));
 }
 
 function matchesEmailQuote(
@@ -363,46 +369,91 @@ export async function validateEmailQuoteContext(
 	userId: string | RawBuilder<string>,
 	context: EmailQuoteContext,
 ): Promise<"ok" | "not_found" | "span_mismatch"> {
-	const row = await readEmailQuoteRow(db, userId, context);
-	if (!row || (context.deal_id && !row.deal_linked)) return "not_found";
+	const row = (await readEmailQuoteRows(db, userId, [context.id])).get(
+		context.id,
+	);
+	if (!row || (context.deal_id && !row.deal_ids.includes(context.deal_id)))
+		return "not_found";
 	return matchesEmailQuote(row, context.quote) ? "ok" : "span_mismatch";
+}
+
+export async function projectEmailQuoteContexts(
+	db: Transaction<DB>,
+	userId: string | RawBuilder<string>,
+	contexts: EmailQuoteContext[],
+	{ includeHref = true } = {},
+): Promise<ProjectedEmailQuoteContext[]> {
+	if (!contexts.length) return [];
+	const ids = [...new Set(contexts.map((context) => context.id))];
+	const rows = await readEmailQuoteRows(db, userId, ids);
+	const matched = contexts.map((context) => {
+		const row = rows.get(context.id);
+		if (!row || !matchesEmailQuote(row, context.quote)) return null;
+		const dealLinked = Boolean(
+			context.deal_id && row.deal_ids.includes(context.deal_id),
+		);
+		const resolvedDeal = dealLinked
+			? context.deal_id
+			: row.deal_ids.length === 1
+				? (row.deal_ids[0] ?? null)
+				: null;
+		return { context, row, dealLinked, resolvedDeal };
+	});
+	const reviewTargets = includeHref
+		? [
+				...new Set(
+					matched
+						.filter(
+							(item): item is NonNullable<typeof item> =>
+								item !== null && !item.resolvedDeal,
+						)
+						.map(({ context }) => context.id),
+				),
+			]
+		: [];
+	const ownerUserId = matched.find((item) => item !== null)?.row.owner_user_id;
+	const reviewLinks =
+		reviewTargets.length && ownerUserId
+			? await readMailReviewLinks(db, ownerUserId, reviewTargets)
+			: new Map<string, string>();
+	return matched.map((item) => {
+		if (!item) return { kind: "email", unavailable: true };
+		const { context, row, dealLinked, resolvedDeal } = item;
+		const itemId = reviewLinks.get(context.id);
+		const href = !includeHref
+			? ""
+			: resolvedDeal
+				? `/deals?deal=${resolvedDeal}&email=${context.id}`
+				: itemId
+					? `/inbox/card/${encodeURIComponent(itemId)}`
+					: "";
+		return {
+			kind: "email",
+			id: context.id,
+			quote: context.quote,
+			...(dealLinked && context.deal_id && { deal_id: context.deal_id }),
+			source: {
+				ref: { kind: "email", id: context.id },
+				label: row.subject,
+				href,
+				sender: row.sender,
+				happened_at: row.happened_at,
+			},
+		};
+	});
 }
 
 export async function projectEmailQuoteContext(
 	db: Transaction<DB>,
 	userId: string | RawBuilder<string>,
 	context: EmailQuoteContext,
-	{ includeHref = true } = {},
+	options?: { includeHref?: boolean },
 ): Promise<ProjectedEmailQuoteContext> {
-	const row = await readEmailQuoteRow(db, userId, context);
-	if (!row || !matchesEmailQuote(row, context.quote))
-		return { kind: "email", unavailable: true };
-	const resolvedDeal =
-		context.deal_id && row.deal_linked ? context.deal_id : row.single_deal_id;
-	let href = "";
-	if (includeHref) {
-		if (resolvedDeal) {
-			href = `/deals?deal=${resolvedDeal}&email=${context.id}`;
-		} else {
-			const itemId = await readMailReviewLink(
-				db,
-				row.owner_user_id,
-				context.id,
-			);
-			href = itemId ? `/inbox/card/${encodeURIComponent(itemId)}` : "";
-		}
-	}
-	return {
-		kind: "email",
-		id: context.id,
-		quote: context.quote,
-		...(context.deal_id && row.deal_linked && { deal_id: context.deal_id }),
-		source: {
-			ref: { kind: "email", id: context.id },
-			label: row.subject,
-			href,
-			sender: row.sender,
-			happened_at: row.happened_at,
-		},
-	};
+	const [projected] = await projectEmailQuoteContexts(
+		db,
+		userId,
+		[context],
+		options,
+	);
+	return projected ?? { kind: "email", unavailable: true };
 }

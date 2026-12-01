@@ -3882,3 +3882,562 @@ test("withholds quoted text and source link on replay, reload, claim, and second
 	});
 	assertNoLeak(claimedQueued);
 });
+
+type CapturedQuery = { text: string; values: unknown[] };
+
+async function captureQueries<T>(
+	run: () => Promise<T>,
+): Promise<{ result: T; queries: CapturedQuery[] }> {
+	const original = pg.Client.prototype.query;
+	const queries: CapturedQuery[] = [];
+	const wrapped = function (this: pg.Client, ...args: unknown[]) {
+		const first = args[0];
+		if (typeof first === "string") {
+			queries.push({
+				text: first,
+				values: Array.isArray(args[1]) ? args[1] : [],
+			});
+		} else if (
+			first &&
+			typeof first === "object" &&
+			"text" in first &&
+			typeof first.text === "string"
+		) {
+			const values =
+				"values" in first && Array.isArray(first.values) ? first.values : [];
+			queries.push({ text: first.text, values });
+		}
+		return Reflect.apply(original, this, args);
+	};
+	pg.Client.prototype.query = wrapped as typeof pg.Client.prototype.query;
+	try {
+		return { result: await run(), queries };
+	} finally {
+		pg.Client.prototype.query = original;
+	}
+}
+
+type PlanNode = {
+	"Node Type"?: string;
+	"Relation Name"?: string;
+	"Actual Loops"?: number;
+	Plans?: PlanNode[];
+};
+
+function sumPlanLoops(
+	node: PlanNode,
+	match: (node: PlanNode) => boolean,
+): number {
+	const own = match(node) ? (node["Actual Loops"] ?? 0) : 0;
+	return (
+		own +
+		(node.Plans?.reduce(
+			(total, child) => total + sumPlanLoops(child, match),
+			0,
+		) ?? 0)
+	);
+}
+
+async function explainAsOwner(query: CapturedQuery): Promise<PlanNode> {
+	await db.query("begin");
+	try {
+		await db.query("set local role engine");
+		await db.query("select set_config('engine.user_id', $1, true)", [owner]);
+		const { rows } = await db.query<{ "QUERY PLAN": [{ Plan: PlanNode }] }>(
+			`explain (analyze, format json) ${query.text}`,
+			query.values,
+		);
+		const plan = rows[0]?.["QUERY PLAN"][0]?.Plan;
+		assert.ok(plan);
+		return plan;
+	} finally {
+		await db.query("rollback");
+	}
+}
+
+test("limits conversation list pages before expanding branch history and avoids recursive cursor probes", async () => {
+	const total = 50;
+	const baseMs = Date.parse("2026-01-10T00:00:00.000Z");
+	const ownerChats: string[] = [];
+	const proposalAnswer = {
+		kind: "answer",
+		text: "Ready to save.",
+		sources: [],
+		proposal: {
+			kind: "note",
+			target: {
+				ref: { kind: "deal", id: randomUUID() },
+				label: "Example",
+				href: "/deals",
+			},
+			text: "Example note",
+		},
+	};
+	const clarificationAnswer = {
+		kind: "clarification",
+		text: "Which deal?",
+		matches: [],
+		sources: [],
+		proposal: null,
+	};
+	for (let i = 0; i < total; i++) {
+		const chatId = randomUUID();
+		ownerChats.push(chatId);
+		const createdAt = new Date(baseMs + i * 60_000).toISOString();
+		const isNewestQueued = i === total - 1;
+		const isClarification = i === total - 2;
+		await db.query(
+			`with stamp as (select set_config('engine.job', 'old_system', true)),
+			chat as (insert into doc_conversation (id, owner_user_id, created_at)
+				select $1::uuid, $2::uuid, $3::timestamptz from stamp returning id)
+			insert into doc_turn (conversation_id, owner_user_id, position, idempotency_key,
+				request_hash, question, state, answer, created_at)
+			select id, $2::uuid, 1, gen_random_uuid(), 'example', $4, $5, $6::jsonb, $3::timestamptz from chat`,
+			[
+				chatId,
+				owner,
+				createdAt,
+				`Conversation question ${i}`,
+				isNewestQueued ? "queued" : "answered",
+				isNewestQueued
+					? null
+					: JSON.stringify(isClarification ? clarificationAnswer : refusal),
+			],
+		);
+	}
+	// Fork one conversation in page 1 from an ancestor turn that carries an unconfirmed proposal.
+	const ancestorChat = ownerChats[total - 5];
+	const forkedChat = randomUUID();
+	assert.ok(ancestorChat);
+	const {
+		rows: [anchorTurn],
+	} = await db.query<{ id: string }>(
+		`with stamp as (select set_config('engine.job', 'old_system', true))
+		insert into doc_turn (conversation_id, owner_user_id, position, idempotency_key,
+			request_hash, question, state, answer, created_at)
+		select $1::uuid, $2::uuid, 2, gen_random_uuid(), 'example', 'Follow up', 'answered',
+			$3::jsonb, $4::timestamptz from stamp returning id`,
+		[
+			ancestorChat,
+			owner,
+			JSON.stringify(refusal),
+			new Date(baseMs + (total - 5) * 60_000 + 1000).toISOString(),
+		],
+	);
+	assert.ok(anchorTurn);
+	await db.query(
+		`with stamp as (select set_config('engine.job', 'old_system', true))
+		update doc_turn set answer = $1::jsonb from stamp
+		where conversation_id = $2::uuid and position = 1`,
+		[JSON.stringify(proposalAnswer), ancestorChat],
+	);
+	await db.query(
+		`with stamp as (select set_config('engine.job', 'old_system', true)),
+		chat as (insert into doc_conversation (id, owner_user_id, forked_from_turn_id, forked_from_conversation_id, created_at)
+			select $1::uuid, $2::uuid, $3::uuid, $4::uuid, $5::timestamptz from stamp returning id)
+		insert into doc_turn (conversation_id, owner_user_id, position, idempotency_key,
+			request_hash, question, state, answer, created_at)
+		select id, $2::uuid, 2, gen_random_uuid(), 'example', 'Revised follow up', 'answered',
+			$6::jsonb, $5::timestamptz from chat`,
+		[
+			forkedChat,
+			owner,
+			anchorTurn.id,
+			ancestorChat,
+			new Date(baseMs + (total - 3) * 60_000 + 30_000).toISOString(),
+			JSON.stringify(refusal),
+		],
+	);
+	for (let i = 0; i < 4; i++) {
+		const otherChat = randomUUID();
+		await db.query(
+			`with stamp as (select set_config('engine.job', 'old_system', true)),
+			chat as (insert into doc_conversation (id, owner_user_id, created_at)
+				select $1::uuid, $2::uuid, $3::timestamptz from stamp returning id)
+			insert into doc_turn (conversation_id, owner_user_id, position, idempotency_key,
+				request_hash, question, state, answer, created_at)
+			select id, $2::uuid, 1, gen_random_uuid(), 'example', $4, 'answered', $5::jsonb, $3::timestamptz from chat`,
+			[
+				otherChat,
+				other,
+				new Date(baseMs + (total + i) * 60_000).toISOString(),
+				`Other partner question ${i}`,
+				JSON.stringify(refusal),
+			],
+		);
+	}
+
+	const send = client();
+	const firstPage = await captureQueries(() => send("/conversations", 200));
+	assert.equal(firstPage.result.conversations.length, 30);
+	assert.ok(firstPage.result.next_before);
+	const byId = new Map(
+		firstPage.result.conversations.map((chat) => [chat.id, chat]),
+	);
+	const newestQueued = ownerChats[total - 1];
+	const newestClarification = ownerChats[total - 2];
+	const plainAnswered = ownerChats[total - 4];
+	assert.ok(newestQueued && newestClarification && plainAnswered);
+	assert.equal(byId.get(newestQueued)?.state, "working");
+	assert.equal(byId.get(newestClarification)?.state, "waiting_ok");
+	assert.equal(byId.get(forkedChat)?.state, "waiting_ok");
+	assert.equal(byId.get(ancestorChat)?.state, "waiting_ok");
+	assert.equal(byId.get(plainAnswered)?.state, null);
+
+	const listQuery = firstPage.queries.find((q) =>
+		q.text.includes("from doc_conversation"),
+	);
+	assert.ok(listQuery);
+	const listPlan = await explainAsOwner(listQuery);
+	const recursiveLoops = sumPlanLoops(
+		listPlan,
+		(node) => node["Node Type"] === "Recursive Union",
+	);
+	assert.equal(
+		recursiveLoops,
+		1,
+		`expected 1 batched recursive branch CTE over the limited page, got ${recursiveLoops}`,
+	);
+	const limitLoops = sumPlanLoops(
+		listPlan,
+		(node) => node["Node Type"] === "Limit",
+	);
+	// 1 outer/page limit + (total + 1) latest lookups + 31 first-turn lookups for the page only.
+	assert.ok(
+		limitLoops <= total + 1 + 32,
+		`expected first-turn lateral to run only for the 31-row page, got ${limitLoops} Limit loops`,
+	);
+
+	const secondPage = await captureQueries(() =>
+		send(`/conversations?before=${firstPage.result.next_before}`, 200),
+	);
+	assert.equal(secondPage.result.conversations.length, total + 1 - 30);
+	assert.equal(secondPage.result.next_before, null);
+	const allListedIds = new Set([
+		...firstPage.result.conversations.map(({ id }) => id),
+		...secondPage.result.conversations.map(({ id }) => id),
+	]);
+	assert.equal(allListedIds.size, total + 1);
+	for (const id of [...ownerChats, forkedChat]) {
+		assert.ok(allListedIds.has(id));
+	}
+
+	const cursorProbeQueries = secondPage.queries.filter((q) =>
+		q.text.includes("and c.id = $"),
+	);
+	assert.equal(cursorProbeQueries.length, 1);
+	assert.ok(
+		!cursorProbeQueries[0]?.text.includes("with recursive branch"),
+		"before cursor validation should not run recursive branch history",
+	);
+
+	const otherListing = await client("dell")("/conversations", 200);
+	assert.equal(otherListing.conversations.length, 4);
+});
+
+test("reloads a multi-turn conversation with hoisted docLinkState, batched email quotes, and no idle approval probe", async () => {
+	await addApprovals();
+	const deal = await sharedDeal("Example Batched Reload Deal");
+	const email1 = await seedDealEmail({
+		dealId: deal.ref.id,
+		subject: "First Deal Offer",
+		body: "Clause one: $40/SF base rent. Clause two: 5 year term.",
+		senderName: "Broker One",
+		happenedAt: "2026-01-06T10:00:00Z",
+	});
+	const email2 = await seedDealEmail({
+		dealId: deal.ref.id,
+		subject: "Second Deal Offer",
+		body: "Tenant improvement allowance is $55/SF.",
+		senderName: "Broker Two",
+		happenedAt: "2026-01-06T11:00:00Z",
+	});
+	const reviewEmail = await replyEmail();
+	const draftId = await storeJobDraft(reviewEmail);
+	const plainInboxEmail = await replyEmail();
+	const revokedSecret = "Revoked secret terms $99/SF";
+	const revokedEmail = await seedDealEmail({
+		dealId: deal.ref.id,
+		subject: "Revoked Offer",
+		body: `Private: ${revokedSecret}.`,
+		senderName: "Revoked Broker",
+		happenedAt: "2026-01-06T13:00:00Z",
+	});
+
+	const credential = await issue(owner);
+	const resetsAt = "2100-01-01T00:05:00+00:00";
+	assert.equal(
+		(
+			await mac.request(
+				"/claim",
+				{
+					method: "POST",
+					headers: {
+						Authorization: `Bearer ${credential}`,
+						"Doc-Link-Prompt-Boundary": "3",
+						"Doc-Link-Backend": "claude",
+					},
+					body: JSON.stringify({
+						providers: [
+							{
+								provider: "claude",
+								readiness: "plan_limited",
+								mail_readiness: "ready",
+								resets_at: resetsAt,
+								models: [],
+							},
+						],
+					}),
+				},
+				{ DATABASE_WRITER: { connectionString } },
+			)
+		).status,
+		204,
+	);
+
+	const send = client();
+	const { conversation_id } = await send("/turns", 202, {
+		idempotency_key: randomUUID(),
+		question: "Check clause one",
+		context: {
+			kind: "email",
+			id: email1,
+			quote: "Clause one: $40/SF base rent.",
+			deal_id: deal.ref.id,
+		},
+	});
+	const extraTurns: Array<{
+		question: string;
+		context: unknown;
+		state: "answered" | "queued";
+	}> = [
+		{
+			question: "Check TI allowance",
+			context: {
+				kind: "email",
+				id: email2,
+				quote: "Tenant improvement allowance is $55/SF.",
+			},
+			state: "answered",
+		},
+		{
+			question: "Check review email",
+			context: {
+				kind: "email",
+				id: reviewEmail,
+				quote: "When can you meet?",
+			},
+			state: "answered",
+		},
+		{
+			question: "Check market update",
+			context: {
+				kind: "email",
+				id: plainInboxEmail,
+				quote: "When can you meet?",
+			},
+			state: "answered",
+		},
+		{
+			question: "Check revoked email",
+			context: {
+				kind: "email",
+				id: revokedEmail,
+				quote: revokedSecret,
+				deal_id: deal.ref.id,
+			},
+			state: "answered",
+		},
+		{
+			question: "Check clause two on email 1",
+			context: {
+				kind: "email",
+				id: email1,
+				quote: "Clause two: 5 year term.",
+				deal_id: deal.ref.id,
+			},
+			state: "answered",
+		},
+		{
+			question: "General follow-up without email quote",
+			context: null,
+			state: "answered",
+		},
+		{
+			question: "Queued final question with email quote",
+			context: {
+				kind: "email",
+				id: email2,
+				quote: "Tenant improvement allowance is $55/SF.",
+				deal_id: deal.ref.id,
+			},
+			state: "queued",
+		},
+	];
+	// Mark turn 1 answered and seed turns 2..8 in one conversation.
+	await db.query(
+		`with stamp as (select set_config('engine.job', 'old_system', true))
+		update doc_turn set state = 'answered', answer = $1::jsonb from stamp
+		where conversation_id = $2::uuid and position = 1`,
+		[JSON.stringify(refusal), conversation_id],
+	);
+	for (const [offset, turn] of extraTurns.entries()) {
+		await db.query(
+			`with stamp as (select set_config('engine.job', 'old_system', true))
+			insert into doc_turn (conversation_id, owner_user_id, position, idempotency_key,
+				request_hash, question, context, state, answer)
+			select $1::uuid, $2::uuid, $3, gen_random_uuid(), 'example', $4, $5::jsonb, $6, $7::jsonb
+			from stamp`,
+			[
+				conversation_id,
+				owner,
+				offset + 2,
+				turn.question,
+				turn.context ? JSON.stringify(turn.context) : null,
+				turn.state,
+				turn.state === "answered" ? JSON.stringify(refusal) : null,
+			],
+		);
+	}
+	await db.query(
+		`with stamp as (select set_config('engine.job', 'old_system', true))
+		delete from email_mailbox using stamp where user_id = $1 and activity_id = $2`,
+		[owner, revokedEmail],
+	);
+
+	const reload = await captureQueries(() =>
+		send(`/conversations/${conversation_id}`, 200),
+	);
+	assert.equal(reload.result.turns.length, 8);
+	assert.partialDeepStrictEqual(reload.result.turns[0]?.context, {
+		kind: "email",
+		id: email1,
+		deal_id: deal.ref.id,
+		source: { href: `/deals?deal=${deal.ref.id}&email=${email1}` },
+	});
+	assert.partialDeepStrictEqual(reload.result.turns[1]?.context, {
+		kind: "email",
+		id: email2,
+		source: { href: `/deals?deal=${deal.ref.id}&email=${email2}` },
+	});
+	assert.partialDeepStrictEqual(reload.result.turns[2]?.context, {
+		kind: "email",
+		id: reviewEmail,
+		source: {
+			href: `/inbox/card/${encodeURIComponent(`reply_draft:${draftId}`)}`,
+		},
+	});
+	assert.partialDeepStrictEqual(reload.result.turns[3]?.context, {
+		kind: "email",
+		id: plainInboxEmail,
+		source: { href: "" },
+	});
+	assert.deepEqual(reload.result.turns[4]?.context, {
+		kind: "email",
+		unavailable: true,
+	});
+	assert.partialDeepStrictEqual(reload.result.turns[5]?.context, {
+		kind: "email",
+		id: email1,
+		quote: "Clause two: 5 year term.",
+		deal_id: deal.ref.id,
+		source: { href: `/deals?deal=${deal.ref.id}&email=${email1}` },
+	});
+	assert.equal(reload.result.turns[6]?.context, null);
+	assert.equal(reload.result.turns[7]?.state, "queued");
+	assert.equal(reload.result.turns[7]?.waiting_reason_code, "doc_plan_limit");
+	assert.equal(reload.result.turns[7]?.waiting_provider, "claude");
+	assert.equal(reload.result.turns[7]?.waiting_resets_at, resetsAt);
+	assert.equal(reload.result.turns[7]?.backend, "claude");
+
+	const rawReload = JSON.stringify(reload.result);
+	for (const forbidden of [
+		revokedSecret,
+		revokedEmail,
+		"Revoked Offer",
+		"Revoked Broker",
+	]) {
+		assert.ok(!rawReload.includes(forbidden), `Leaked ${forbidden}`);
+	}
+	assert.equal(
+		(await client("dell")(`/conversations/${conversation_id}`, 404)).error,
+		"not_found",
+	);
+
+	const turnsQuery = reload.queries.find((q) =>
+		q.text.includes("waiting_reason_code"),
+	);
+	assert.ok(turnsQuery);
+	const docLinkMentions =
+		turnsQuery.text.match(/left join doc_link\b/g)?.length ?? 0;
+	assert.equal(
+		docLinkMentions,
+		1,
+		`expected docLinkState hoisted once in turns query, saw ${docLinkMentions}`,
+	);
+	const turnsPlan = await explainAsOwner(turnsQuery);
+	const docLinkLoops = sumPlanLoops(
+		turnsPlan,
+		(node) => node["Relation Name"] === "doc_link",
+	);
+	assert.equal(
+		docLinkLoops,
+		1,
+		`expected doc_link scanned once per reload, got ${docLinkLoops} loops`,
+	);
+
+	const quoteQueries = reload.queries.filter(
+		(q) => q.text.includes("from email e") && q.text.includes("email_mailbox"),
+	);
+	assert.equal(
+		quoteQueries.length,
+		1,
+		`expected 1 batched email quote query across 7 quoted turns, got ${quoteQueries.length}`,
+	);
+
+	const reviewLinkQueries = reload.queries.filter(
+		(q) =>
+			q.text.includes("from reply_draft where email_activity_id") &&
+			q.text.includes("from proposal where activity_id"),
+	);
+	assert.equal(
+		reviewLinkQueries.length,
+		1,
+		`expected 1 batched review link query across non-deal quoted emails, got ${reviewLinkQueries.length}`,
+	);
+
+	const approvalProbes = reload.queries.filter((q) =>
+		q.text.includes("doc_approval_request"),
+	);
+	assert.equal(
+		approvalProbes.length,
+		0,
+		`expected no doc_approval_request probe when no turn is working, got ${approvalProbes.length}`,
+	);
+
+	// A working turn still loads its pending approval on reload.
+	const workingTurn = reload.result.turns[7];
+	assert.ok(workingTurn);
+	const claimId = randomUUID();
+	const approvalId = randomUUID();
+	await db.query(
+		`with stamp as (select set_config('engine.job', 'old_system', true))
+		update doc_turn set state = 'working', claim_id = $1::uuid,
+			claim_until = clock_timestamp() + interval '5 minutes',
+			claim_state = '{"reads":0,"sources":{},"prompt_released":true}'::jsonb
+		from stamp where id = $2::uuid`,
+		[claimId, workingTurn.id],
+	);
+	await db.query(
+		`insert into doc_approval_request (id, owner_user_id, turn_id, claim_id, capability, target, limits)
+		values ($1, $2, $3, $4, 'file_write', '/fixture/check.txt', 'Write once')`,
+		[approvalId, owner, workingTurn.id, claimId],
+	);
+	const workingReload = await send(`/conversations/${conversation_id}`, 200);
+	assert.deepEqual(workingReload.turns[7]?.approval, {
+		id: approvalId,
+		capability: "file_write",
+		target: "/fixture/check.txt",
+		limits: "Write once",
+	});
+});
