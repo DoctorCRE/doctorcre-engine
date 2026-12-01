@@ -19,9 +19,12 @@ const finished = (result: unknown) =>
 	});
 
 const valueAfter = (flag: string) => args[args.indexOf(flag) + 1];
-const doc = args.includes("--mcp-config")
-	? JSON.parse(valueAfter("--mcp-config") ?? "").mcpServers.doc
-	: undefined;
+const servers = args.includes("--mcp-config")
+	? JSON.parse(valueAfter("--mcp-config") ?? "").mcpServers
+	: {};
+const doc = servers.doc;
+const diagramsFail =
+	"open-diagram" in servers ? [{ name: "open-diagram", status: "failed" }] : [];
 const connectionFails = Boolean(
 	settings.fixtureDisconnected && doc?.headers["Doc-Claim-Id"] !== "readiness",
 );
@@ -56,6 +59,7 @@ if (args.includes("--input-format")) {
 										name: "doc",
 										status: connectionFails ? "failed" : "connected",
 									},
+									...diagramsFail,
 								],
 							}
 						: {
@@ -134,6 +138,7 @@ if (args.includes("auth")) {
 							? "failed"
 							: "connected",
 				},
+				...diagramsFail,
 			],
 		});
 	}
@@ -143,6 +148,7 @@ if (args.includes("auth")) {
 			: undefined;
 	const traced = await fixture?.fixtureWorkflow(input.turn);
 	if (probe) {
+		assert.ok(!("open-diagram" in servers));
 		finished({ ready: true });
 	} else if (fixture && traced) {
 		finished(

@@ -52,15 +52,16 @@
 
 ## Indexes
 
-| Name                                               | Definition                                                                                                                                                  |
-| -------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| doc_judgment_job_claim_id_key                      | CREATE UNIQUE INDEX doc_judgment_job_claim_id_key ON next.doc_judgment_job USING btree (claim_id)                                                           |
-| doc_judgment_job_id_kind_key                       | CREATE UNIQUE INDEX doc_judgment_job_id_kind_key ON next.doc_judgment_job USING btree (id, kind)                                                            |
-| doc_judgment_job_one_follow_up                     | CREATE UNIQUE INDEX doc_judgment_job_one_follow_up ON next.doc_judgment_job USING btree (owner_user_id, activity_id) WHERE (kind = 'follow_up_draft'::text) |
-| doc_judgment_job_one_introduction                  | CREATE UNIQUE INDEX doc_judgment_job_one_introduction ON next.doc_judgment_job USING btree (activity_id) WHERE (kind = 'introduction'::text)                |
-| doc_judgment_job_one_split                         | CREATE UNIQUE INDEX doc_judgment_job_one_split ON next.doc_judgment_job USING btree (activity_id) WHERE (kind = 'email_split'::text)                        |
-| doc_judgment_job_owner_user_id_idempotency_key_key | CREATE UNIQUE INDEX doc_judgment_job_owner_user_id_idempotency_key_key ON next.doc_judgment_job USING btree (owner_user_id, idempotency_key)                |
-| doc_judgment_job_pkey                              | CREATE UNIQUE INDEX doc_judgment_job_pkey ON next.doc_judgment_job USING btree (id)                                                                         |
+| Name                                               | Definition                                                                                                                                                             |
+| -------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| doc_judgment_job_active_by_owner                   | CREATE INDEX doc_judgment_job_active_by_owner ON next.doc_judgment_job USING btree (owner_user_id, state) WHERE (state = ANY (ARRAY['queued'::text, 'working'::text])) |
+| doc_judgment_job_claim_id_key                      | CREATE UNIQUE INDEX doc_judgment_job_claim_id_key ON next.doc_judgment_job USING btree (claim_id)                                                                      |
+| doc_judgment_job_id_kind_key                       | CREATE UNIQUE INDEX doc_judgment_job_id_kind_key ON next.doc_judgment_job USING btree (id, kind)                                                                       |
+| doc_judgment_job_one_follow_up                     | CREATE UNIQUE INDEX doc_judgment_job_one_follow_up ON next.doc_judgment_job USING btree (owner_user_id, activity_id) WHERE (kind = 'follow_up_draft'::text)            |
+| doc_judgment_job_one_introduction                  | CREATE UNIQUE INDEX doc_judgment_job_one_introduction ON next.doc_judgment_job USING btree (activity_id) WHERE (kind = 'introduction'::text)                           |
+| doc_judgment_job_one_split                         | CREATE UNIQUE INDEX doc_judgment_job_one_split ON next.doc_judgment_job USING btree (activity_id) WHERE (kind = 'email_split'::text)                                   |
+| doc_judgment_job_owner_user_id_idempotency_key_key | CREATE UNIQUE INDEX doc_judgment_job_owner_user_id_idempotency_key_key ON next.doc_judgment_job USING btree (owner_user_id, idempotency_key)                           |
+| doc_judgment_job_pkey                              | CREATE UNIQUE INDEX doc_judgment_job_pkey ON next.doc_judgment_job USING btree (id)                                                                                    |
 
 ---
 

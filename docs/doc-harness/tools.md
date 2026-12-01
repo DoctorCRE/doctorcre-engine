@@ -42,6 +42,10 @@ Only the partner's Home action calls the existing filing decision door. The read
 | Mail · Read filing review | Give the exact email activity ID and the filing proposal ID if Home supplied it. Otherwise find pending filing proposals for that exact email. | Authorized filing proposal IDs and exact review links, with source activity, quote and available destinations. | [Home and proposal detail](../new-database.md#open-a-suggestion-from-home). Check current partner, pending filing kind, exact activity and mailbox membership. Ask for a choice when several bind. | None.             |
 | Mail · Preview filing     | Give the exact filing proposal ID and a selected open deal ID, or select a listed vendor.                                                      | Exact review target, quote and any required deal reason and hint.                                              | [Choose deal preview](../new-database.md#mail-judgment-jobs). Check visibility and the same open-deal and reason rule as the save. Use returned vendor choices.                                    | None for preview. |
 
+## Local diagram tools
+
+When `~/.local/bin/open-diagram` is installed on the partner's Mac, Doc link starts it beside `doc` for each chat claim as a local `open-diagram mcp` server. Doc may call only `format_guide`, `template`, `check`, `describe` and `draw`. Doc writes the diagram from facts read in the turn, runs `check` until it reports 0 layout problems, then calls `draw`. The SVG and PNG land in `Diagrams/<claim id>` inside the private Doc link folder, and the answer gives the partner that path. The server is optional. Claude Code gates the turn on `doc` alone, and Codex marks `open-diagram` as not required. A missing or failing server leaves Doc's readiness and answers unchanged. Mail and lead jobs never get it. Without the tools, Doc uses a `diagram` visual. Ask Doc does not show the drawn file yet. [Decision](../decisions.md)
+
 ## Not drawn yet
 
 - Calendar reads, meeting outcomes and booking.
