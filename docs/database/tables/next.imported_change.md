@@ -48,10 +48,11 @@
 
 ## Indexes
 
-| Name                   | Definition                                                                                   |
-| ---------------------- | -------------------------------------------------------------------------------------------- |
-| imported_change_pkey   | CREATE UNIQUE INDEX imported_change_pkey ON next.imported_change USING btree (id)            |
-| imported_change_record | CREATE INDEX imported_change_record ON next.imported_change USING btree (table_name, record) |
+| Name                       | Definition                                                                                             |
+| -------------------------- | ------------------------------------------------------------------------------------------------------ |
+| imported_change_changed_at | CREATE INDEX imported_change_changed_at ON next.imported_change USING btree (changed_at DESC, id DESC) |
+| imported_change_pkey       | CREATE UNIQUE INDEX imported_change_pkey ON next.imported_change USING btree (id)                      |
+| imported_change_record     | CREATE INDEX imported_change_record ON next.imported_change USING btree (table_name, record)           |
 
 ## Triggers
 

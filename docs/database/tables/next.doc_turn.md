@@ -66,16 +66,17 @@
 
 ## Indexes
 
-| Name                                       | Definition                                                                                                                                           |
-| ------------------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------- |
-| doc_turn_child_parent                      | CREATE UNIQUE INDEX doc_turn_child_parent ON next.doc_turn USING btree (id, owner_user_id, conversation_id)                                          |
-| doc_turn_confirmation_key_key              | CREATE UNIQUE INDEX doc_turn_confirmation_key_key ON next.doc_turn USING btree (confirmation_key)                                                    |
-| doc_turn_conversation_id_position_key      | CREATE UNIQUE INDEX doc_turn_conversation_id_position_key ON next.doc_turn USING btree (conversation_id, "position")                                 |
-| doc_turn_id_owner_user_id_key              | CREATE UNIQUE INDEX doc_turn_id_owner_user_id_key ON next.doc_turn USING btree (id, owner_user_id)                                                   |
-| doc_turn_one_pending                       | CREATE UNIQUE INDEX doc_turn_one_pending ON next.doc_turn USING btree (conversation_id) WHERE (state = ANY (ARRAY['queued'::text, 'working'::text])) |
-| doc_turn_one_waiting                       | CREATE UNIQUE INDEX doc_turn_one_waiting ON next.doc_turn USING btree (conversation_id) WHERE (state = 'waiting'::text)                              |
-| doc_turn_owner_user_id_idempotency_key_key | CREATE UNIQUE INDEX doc_turn_owner_user_id_idempotency_key_key ON next.doc_turn USING btree (owner_user_id, idempotency_key)                         |
-| doc_turn_pkey                              | CREATE UNIQUE INDEX doc_turn_pkey ON next.doc_turn USING btree (id)                                                                                  |
+| Name                                       | Definition                                                                                                                                                              |
+| ------------------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| doc_turn_active_by_owner                   | CREATE INDEX doc_turn_active_by_owner ON next.doc_turn USING btree (owner_user_id, state) WHERE (state = ANY (ARRAY['queued'::text, 'working'::text, 'waiting'::text])) |
+| doc_turn_child_parent                      | CREATE UNIQUE INDEX doc_turn_child_parent ON next.doc_turn USING btree (id, owner_user_id, conversation_id)                                                             |
+| doc_turn_confirmation_key_key              | CREATE UNIQUE INDEX doc_turn_confirmation_key_key ON next.doc_turn USING btree (confirmation_key)                                                                       |
+| doc_turn_conversation_id_position_key      | CREATE UNIQUE INDEX doc_turn_conversation_id_position_key ON next.doc_turn USING btree (conversation_id, "position")                                                    |
+| doc_turn_id_owner_user_id_key              | CREATE UNIQUE INDEX doc_turn_id_owner_user_id_key ON next.doc_turn USING btree (id, owner_user_id)                                                                      |
+| doc_turn_one_pending                       | CREATE UNIQUE INDEX doc_turn_one_pending ON next.doc_turn USING btree (conversation_id) WHERE (state = ANY (ARRAY['queued'::text, 'working'::text]))                    |
+| doc_turn_one_waiting                       | CREATE UNIQUE INDEX doc_turn_one_waiting ON next.doc_turn USING btree (conversation_id) WHERE (state = 'waiting'::text)                                                 |
+| doc_turn_owner_user_id_idempotency_key_key | CREATE UNIQUE INDEX doc_turn_owner_user_id_idempotency_key_key ON next.doc_turn USING btree (owner_user_id, idempotency_key)                                            |
+| doc_turn_pkey                              | CREATE UNIQUE INDEX doc_turn_pkey ON next.doc_turn USING btree (id)                                                                                                     |
 
 ## Triggers
 

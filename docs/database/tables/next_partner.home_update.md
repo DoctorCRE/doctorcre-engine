@@ -7,37 +7,40 @@
 
 ```sql
 CREATE VIEW home_update AS (
- SELECT visible.id,
-    visible.user_id,
-    visible.deal_id,
-    visible.kind,
-    visible.what,
-    visible.checklist_item_ref,
-    visible.due_on,
-    visible.property_id,
-    visible.created_at,
-    visible.held_until,
-    visible.read_at,
-    visible.changed_by_user_id,
-    visible.changed_by_job,
-    visible.changed_for_user_id,
-    visible.changed_at,
-    visible.lead_id,
-    visible.vendor_id,
-    visible.doc_conversation_id,
-    visible.doc_turn_id,
-    visible.doc_child_job_id,
-    visible.event_key,
-    visible.lead_role,
-    visible.vendor_role
-   FROM ((home_update u
-     LEFT JOIN next_step s ON (((s.deal_id = u.deal_id) AND (('deal-item:'::text || s.id) = u.checklist_item_ref))))
-     CROSS JOIN LATERAL jsonb_populate_record(u.*, jsonb_build_object('what',
+ SELECT id,
+    user_id,
+    deal_id,
+    kind,
         CASE
-            WHEN ((u.checklist_item_ref ~~ 'deal-item:%'::text) AND (s.id IS NULL)) THEN 'A deal checklist item is due. Open the deal checklist for details.'::text
-            ELSE u.what
-        END)) visible(id, user_id, deal_id, kind, what, checklist_item_ref, due_on, property_id, created_at, held_until, read_at, changed_by_user_id, changed_by_job, changed_for_user_id, changed_at, lead_id, vendor_id, doc_conversation_id, doc_turn_id, doc_child_job_id, event_key, lead_role, vendor_role))
-  WHERE (u.user_id = (NULLIF(current_setting('engine.user_id'::text, true), ''::text))::uuid)
+            WHEN (checklist_item_ref ~~ 'deal-item:%'::text) THEN
+            CASE
+                WHEN (EXISTS ( SELECT
+                   FROM next_step s
+                  WHERE ((s.deal_id = u.deal_id) AND (('deal-item:'::text || s.id) = u.checklist_item_ref)))) THEN what
+                ELSE 'A deal checklist item is due. Open the deal checklist for details.'::text
+            END
+            ELSE what
+        END AS what,
+    checklist_item_ref,
+    due_on,
+    property_id,
+    created_at,
+    held_until,
+    read_at,
+    changed_by_user_id,
+    changed_by_job,
+    changed_for_user_id,
+    changed_at,
+    lead_id,
+    vendor_id,
+    doc_conversation_id,
+    doc_turn_id,
+    doc_child_job_id,
+    event_key,
+    lead_role,
+    vendor_role
+   FROM home_update u
+  WHERE (user_id = (NULLIF(current_setting('engine.user_id'::text, true), ''::text))::uuid)
 )
 ```
 
@@ -77,7 +80,6 @@ CREATE VIEW home_update AS (
 | --------------------------------------- | ------- | ------- | ---------- |
 | [next.home_update](next.home_update.md) | 23      |         | BASE TABLE |
 | [next.next_step](next.next_step.md)     | 33      |         | BASE TABLE |
-| [LATERAL](LATERAL.md)                   | 0       |         |            |
 
 ---
 

@@ -48,6 +48,7 @@
 | activity_about_activity_deal_key                            | CREATE UNIQUE INDEX activity_about_activity_deal_key ON next.activity_about USING btree (activity_id, deal_id)                                                                      |
 | activity_about_activity_id_deal_id_party_id_property_id_key | CREATE UNIQUE INDEX activity_about_activity_id_deal_id_party_id_property_id_key ON next.activity_about USING btree (activity_id, deal_id, party_id, property_id) NULLS NOT DISTINCT |
 | activity_about_activity_party_key                           | CREATE UNIQUE INDEX activity_about_activity_party_key ON next.activity_about USING btree (activity_id, party_id)                                                                    |
+| activity_about_by_deal                                      | CREATE INDEX activity_about_by_deal ON next.activity_about USING btree (deal_id, activity_id) WHERE (deal_id IS NOT NULL)                                                           |
 | activity_about_by_party                                     | CREATE INDEX activity_about_by_party ON next.activity_about USING btree (party_id, activity_id) WHERE (party_id IS NOT NULL)                                                        |
 
 ## Triggers

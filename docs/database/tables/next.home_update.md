@@ -74,6 +74,7 @@
 | home_update_event_key                                     | CREATE UNIQUE INDEX home_update_event_key ON next.home_update USING btree (user_id, event_key)                                                               |
 | home_update_id_user_id_key                                | CREATE UNIQUE INDEX home_update_id_user_id_key ON next.home_update USING btree (id, user_id)                                                                 |
 | home_update_pkey                                          | CREATE UNIQUE INDEX home_update_pkey ON next.home_update USING btree (id)                                                                                    |
+| home_update_user_feed                                     | CREATE INDEX home_update_user_feed ON next.home_update USING btree (user_id, created_at DESC, id)                                                            |
 | home_update_user_id_deal_id_checklist_item_ref_due_on_key | CREATE UNIQUE INDEX home_update_user_id_deal_id_checklist_item_ref_due_on_key ON next.home_update USING btree (user_id, deal_id, checklist_item_ref, due_on) |
 
 ## Triggers

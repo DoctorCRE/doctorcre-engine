@@ -46,10 +46,12 @@
 
 | Name                        | Definition                                                                                                                                                                    |
 | --------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| change_changed_at           | CREATE INDEX change_changed_at ON next.change USING btree (changed_at DESC, id DESC)                                                                                          |
 | change_deal_party           | CREATE INDEX change_deal_party ON next.change USING btree (deal_party_deal_id) WHERE (table_name = 'deal_party'::text)                                                        |
 | change_payment_invoice_date | CREATE INDEX change_payment_invoice_date ON next.change USING btree (record, id DESC) WHERE ((table_name = 'commission_payment'::text) AND (new_value ? 'invoiced_on'::text)) |
 | change_pkey                 | CREATE UNIQUE INDEX change_pkey ON next.change USING btree (id)                                                                                                               |
 | change_record               | CREATE INDEX change_record ON next.change USING btree (table_name, record)                                                                                                    |
+| change_record_deal          | CREATE INDEX change_record_deal ON next.change USING btree (table_name, ((record ->> 'deal_id'::text))) WHERE ((record ->> 'deal_id'::text) IS NOT NULL)                      |
 
 ## Triggers
 
