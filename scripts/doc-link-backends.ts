@@ -1,6 +1,6 @@
 import { type ChildProcess, execFile } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { lstat, readFile } from "node:fs/promises";
+import { lstat, readFile, realpath, stat } from "node:fs/promises";
 import { homedir } from "node:os";
 import { join, resolve } from "node:path";
 import { createInterface } from "node:readline";
@@ -601,23 +601,51 @@ function codexEnvironment(home = codexHome()) {
 	return { ...childEnvironment(), CODEX_HOME: home, TZ: "UTC" };
 }
 
-const codexHomeIssue =
+export const codexHomeIssue =
 	"Use a dedicated Codex home for Doc without config.toml, rules, or home instructions.";
 
-async function isCodexHomeIsolated(home = codexHome()) {
-	const paths = ["config.toml", "rules", "AGENTS.md", "AGENTS.override.md"];
-	for (const path of paths) {
+export async function isolatedCodexHome(home = process.env.CODEX_HOME) {
+	if (!home) return;
+	const missing = (error: unknown) =>
+		error instanceof Error && "code" in error && error.code === "ENOENT";
+	try {
+		const directory = await realpath(resolve(home));
+		const info = await stat(directory);
+		if (
+			!info.isDirectory() ||
+			info.uid !== process.geteuid?.() ||
+			info.mode & 0o077
+		)
+			return;
+		const personal = join(homedir(), ".codex");
 		try {
-			await lstat(join(home, path));
-			return false;
-		} catch (error) {
+			const canonicalPersonal = await realpath(personal);
+			const personalInfo = await stat(canonicalPersonal);
 			if (
-				!(error instanceof Error && "code" in error && error.code === "ENOENT")
+				directory === canonicalPersonal ||
+				(info.dev === personalInfo.dev && info.ino === personalInfo.ino)
 			)
-				return false;
+				return;
+		} catch (error) {
+			if (!missing(error)) return;
 		}
+		for (const path of [
+			"config.toml",
+			"rules",
+			"AGENTS.md",
+			"AGENTS.override.md",
+		]) {
+			try {
+				await lstat(join(directory, path));
+				return;
+			} catch (error) {
+				if (!missing(error)) return;
+			}
+		}
+		return directory;
+	} catch {
+		return;
 	}
-	return true;
 }
 
 const codexAccount = z.object({
@@ -917,7 +945,12 @@ function codexRunConfig(task: ModelTask, env: NodeJS.ProcessEnv) {
 async function runCodex(binary: string, timeout: number, task: ModelTask) {
 	if (task.nativeSession)
 		return runCodexChat(binary, timeout, task, task.nativeSession);
-	const env = codexEnvironment(task.codexHome);
+	const home = task.chat
+		? await isolatedCodexHome(task.codexHome)
+		: task.codexHome;
+	if (task.chat && !home)
+		return { kind: "startup_failed", reason: codexHomeIssue } as const;
+	const env = codexEnvironment(home);
 	const args = [
 		"exec",
 		"--json",
@@ -973,10 +1006,10 @@ async function runCodexChat(
 	task: ModelTask,
 	session: NativeSession,
 ): Promise<LinkOutcome> {
-	const env = codexEnvironment(task.codexHome);
 	if (!task.chat || !task.beforePrompt) return { kind: "startup_failed" };
-	if (!(await isCodexHomeIsolated(task.codexHome)))
-		return { kind: "startup_failed", reason: codexHomeIssue };
+	const home = await isolatedCodexHome(task.codexHome);
+	if (!home) return { kind: "startup_failed", reason: codexHomeIssue };
+	const env = codexEnvironment(home);
 	const remaining = task.remainingTime?.() ?? timeout;
 	if (remaining <= 0 || task.signal?.aborted) return { kind: "failed" };
 

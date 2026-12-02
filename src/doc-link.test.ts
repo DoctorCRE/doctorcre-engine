@@ -1,5 +1,8 @@
 import assert from "node:assert/strict";
 import { createHash, createHmac, randomBytes, randomUUID } from "node:crypto";
+import { mkdtempDisposable } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { type TestContext, test } from "node:test";
 import { z } from "zod";
 import { runDocLink } from "../scripts/doc-link.ts";
@@ -1753,11 +1756,15 @@ async function exerciseDocLink(
 								};
 							},
 						);
+						await using codexHome = await mkdtempDisposable(
+							join(tmpdir(), "doc-link-"),
+						);
 						await runDocLink(
 							{
 								engine: engineOrigin,
 								credential,
 								default_backend: "codex",
+								codex_home: codexHome.path,
 								backends: [
 									{ backend: "claude", binary: "/fake-claude" },
 									{ backend: "codex", binary: "/fake-codex" },
@@ -1991,12 +1998,14 @@ test("Codex does not run a fresh-read correction when MCP preflight exhausts the
 	let polls = 0;
 	let preflights = 0;
 	let answers = 0;
+	await using codexHome = await mkdtempDisposable(join(tmpdir(), "doc-link-"));
 	await runDocLink(
 		{
 			engine: testEngine,
 			credential: testCredential,
-			backend: "codex",
-			binary: codex,
+			default_backend: "codex",
+			backends: [{ backend: "codex", binary: codex }],
+			codex_home: codexHome.path,
 		},
 		{
 			now: () => now,
@@ -2041,12 +2050,14 @@ test("the Mac runs an exact lead child without MCP and reports the result for it
 	const done = Promise.withResolvers<void>();
 	const completions: unknown[] = [];
 	let polls = 0;
+	await using codexHome = await mkdtempDisposable(join(tmpdir(), "doc-link-"));
 	await runDocLink(
 		{
 			engine: testEngine,
 			credential: testCredential,
-			backend: "codex",
-			binary: codex,
+			default_backend: "codex",
+			backends: [{ backend: "codex", binary: codex }],
+			codex_home: codexHome.path,
 		},
 		{
 			now: () => 60_000,

@@ -22,9 +22,10 @@ import {
 import { docLinkPromptBoundary, macDocPrompt } from "../src/doc-prompt.ts";
 import {
 	backends,
-	codexHome,
+	codexHomeIssue,
 	type DiagramTool,
 	isCodexCatalogValid,
+	isolatedCodexHome,
 	type LinkOutcome,
 	type ModelTask,
 	nativeSessionId,
@@ -303,7 +304,7 @@ async function hasPolicyFiles(paths: string[]) {
 	return false;
 }
 
-function macCodexPolicyPaths(home = codexHome()) {
+function macCodexPolicyPaths() {
 	const preferences = "/Library/Managed Preferences";
 	const domain = "com.openai.codex.plist";
 	return [
@@ -312,9 +313,6 @@ function macCodexPolicyPaths(home = codexHome()) {
 		"/etc/codex/requirements.toml",
 		join(preferences, userInfo().username, domain),
 		join(preferences, domain),
-		...["config.toml", "rules", "AGENTS.md", "AGENTS.override.md"].map((file) =>
-			join(home, file),
-		),
 	];
 }
 
@@ -440,16 +438,19 @@ function linkBackend(
 	const { now, managedSettings, managedCodexPolicy, codexCatalog } = runtime;
 	const backend = backends[name];
 	const codexDirectory = "codex_home" in config ? config.codex_home : undefined;
+	let verifiedCodexHome: string | undefined;
 	let policyError: string | undefined;
 	let models: DocModel[] = [];
 	async function canIsolate() {
 		let error: string | undefined;
 		if (name === "codex") {
+			verifiedCodexHome = await isolatedCodexHome(codexDirectory);
 			if (await hasPolicyFiles(managedCodexPolicy ?? []))
 				error = backend.policyMessage;
 			else if (!(await isCodexCatalogValid(codexCatalog)))
 				error =
 					"Restore Doc link's verified Codex model catalog before using Codex.";
+			else if (!verifiedCodexHome) error = codexHomeIssue;
 		} else if (managedSettings && (await hasManagedPolicy(managedSettings))) {
 			error = backend.policyMessage;
 		}
@@ -474,7 +475,7 @@ function linkBackend(
 		const status = await backend.signIn(
 			binary,
 			usesTools(kind),
-			codexDirectory,
+			verifiedCodexHome,
 		);
 		if (status === "ready") return true;
 		remember(kind, {
@@ -514,7 +515,7 @@ function linkBackend(
 	async function probe(kind: DocWorkKind) {
 		if (!(await verifyPlan(kind))) return;
 		if (kind === "chat" && "models" in backend)
-			models = await backend.models(binary, codexDirectory);
+			models = await backend.models(binary, verifiedCodexHome);
 		const input = '{"readiness":true}';
 		const task =
 			kind === "chat"
@@ -579,7 +580,8 @@ function linkBackend(
 	function run(timeout: number, task: ModelTask) {
 		return backend.run(binary, timeout, {
 			...task,
-			...(name === "codex" && codexDirectory && { codexHome: codexDirectory }),
+			...(name === "codex" &&
+				verifiedCodexHome && { codexHome: verifiedCodexHome }),
 		});
 	}
 
@@ -979,9 +981,7 @@ if (import.meta.main) {
 			now: Date.now,
 			wait: () => delay(pollEvery),
 			managedSettings: macManagedSettingsPaths(),
-			managedCodexPolicy: macCodexPolicyPaths(
-				"codex_home" in config ? config.codex_home : undefined,
-			),
+			managedCodexPolicy: macCodexPolicyPaths(),
 			diagrams: {
 				binary: join(homedir(), ".local", "bin", "open-diagram"),
 				out: join(dirname(resolve(path)), "Diagrams"),

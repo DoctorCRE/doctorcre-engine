@@ -10246,6 +10246,20 @@ alter table doc_turn
 	);
 grant update (working_state) on doc_turn to engine;
 
+create or replace function keep_doc_working_state() returns trigger
+language plpgsql set search_path = pg_catalog as $$
+begin
+	raise check_violation using constraint = 'doc_turn_working_state_immutable',
+		message = 'An answered Doc turn keeps its working state';
+end;
+$$;
+
+revoke all on function keep_doc_working_state() from public;
+create or replace trigger keep_doc_working_state before update of working_state on doc_turn
+	for each row when (old.state = 'answered' and old.working_state is distinct from new.working_state)
+	execute function keep_doc_working_state();
+
+
 create type doc_native_provider as enum ('claude', 'codex');
 
 create function valid_doc_observed_sources(sources jsonb) returns boolean
@@ -10396,3 +10410,99 @@ grant insert (
 grant update (
 	push_state, push_reserved_at, push_delivered_at, push_attempt_count, push_payload, push_error
 ) on morning_digest_delivery to engine;
+
+create or replace function doc_share_visible_turns(history jsonb, recipient uuid)
+returns jsonb language sql stable set search_path = pg_catalog, next, pg_temp as $$
+	select coalesce(jsonb_agg(turn order by position) filter (where safe_prefix), '[]'::jsonb)
+	from (
+		select turn, position, bool_and(
+			case when jsonb_typeof(turn -> 'evidence') = 'array' then not exists (
+				select from jsonb_array_elements(turn -> 'evidence') evidence
+				cross join lateral (
+					select evidence ->> 'kind' as kind,
+						case when pg_input_is_valid(evidence ->> 'id', 'uuid')
+							then (evidence ->> 'id')::uuid end as id
+				) ref
+				where not case kind
+					when 'deal' then exists (select from deal where deal.id = ref.id)
+					when 'party' then exists (select from party where party.id = ref.id)
+						or exists (select from merged_party m join party p on p.id = m.survivor_id where m.id = ref.id)
+					when 'offer' then exists (
+						select from offer o join deal d on d.id = o.deal_id where o.id = ref.id
+					)
+					when 'activity_link' then exists (
+						select from activity a join activity_about link on link.activity_id = a.id
+						where a.id = ref.id and (a.kind <> 'email' or exists (
+							select from email_mailbox m where m.activity_id = a.id and m.user_id = recipient
+						))
+					)
+					when 'document' then exists (
+						select from document d where d.id = ref.id
+							and knowledge_source_accessible_to(recipient, null, d.id, d.deal_id)
+					)
+					when 'vendor' then exists (
+						select from party_role r join party p on p.id = r.party_id
+						where r.party_id = ref.id and r.role in ('vendor', 'corporate_vendor')
+					)
+					when 'reply_draft' then exists (
+						select from reply_draft r where r.id = ref.id and r.owner_user_id = recipient
+							and r.status = 'pending' and exists (
+								select from email_mailbox m where m.activity_id = r.email_activity_id and m.user_id = recipient
+							)
+					)
+					when 'doc_email_draft' then exists (
+						select from doc_email_draft d where d.id = ref.id and d.owner_user_id = recipient
+							and case d.target_kind
+								when 'deal' then exists (select from deal where deal.id = d.target_id)
+								else exists (select from party where party.id = d.target_id)
+							end
+					)
+					when 'client' then exists (select from client where party_id = ref.id)
+					when 'lead' then exists (
+						select from party_role r where party_id = ref.id and role = 'lead'
+						and stage not in ('active_deal', 'closed_won') and lead_client_id is null
+						and not exists (select from client where party_id = ref.id)
+						and not exists (select from deal_party where party_id = ref.id and role in ('client', 'client_contact'))
+					)
+					when 'contact' then exists (
+						select from party_company pc join client c on c.party_id = pc.company_id
+						where pc.person_id = ref.id and (pc.started_on is null or pc.started_on <= current_date)
+						and (pc.ended_on is null or pc.ended_on > current_date)
+					)
+					when 'email' then exists (
+						select from email_mailbox where activity_id = ref.id and user_id = recipient
+					)
+					when 'knowledge' then exists (
+						select from knowledge_item i
+						join knowledge_revision r on r.item_id = i.id
+						where i.id = ref.id
+							and (i.private_to_user_id is null or i.private_to_user_id = recipient)
+							and r.status in ('approved', 'reference')
+							and (
+								not (evidence ? 'version')
+								or (
+									pg_input_is_valid(evidence ->> 'version', 'integer')
+									and r.version = (evidence ->> 'version')::integer
+								)
+							)
+							and exists (
+								select from knowledge_source s
+								where (s.item_id, s.version) = (r.item_id, r.version)
+									and knowledge_source_accessible_to(recipient, s.activity_id, s.document_id, s.deal_id)
+							)
+					)
+					when 'knowledge_source' then exists (
+						select from knowledge_source s
+						join knowledge_item i on i.id = s.item_id
+						join knowledge_revision r on (r.item_id, r.version) = (s.item_id, s.version)
+						where s.id = ref.id
+							and (i.private_to_user_id is null or i.private_to_user_id = recipient)
+							and r.status in ('approved', 'reference')
+							and knowledge_source_accessible_to(recipient, s.activity_id, s.document_id, s.deal_id)
+					)
+					else false end
+			) else false end
+		) over (order by position rows unbounded preceding) as safe_prefix
+		from jsonb_array_elements(history) with ordinality as ordered(turn, position)
+	) checked;
+$$;

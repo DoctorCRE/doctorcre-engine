@@ -38,6 +38,7 @@ import {
 	applyDocEmailRevision,
 	docEmailContext,
 	docEmailRevisionInput,
+	newDocEmailResult,
 	saveDocEmailResult,
 } from "./doc-email.ts";
 import type { judgmentClaimSchema } from "./doc-judgment-prompt.ts";
@@ -276,6 +277,9 @@ async function planDocContinuity(
 		? [
 				...working_state.active_entities.map(({ kind, id }) => ({ kind, id })),
 				...working_state.hypotheses.map(({ kind, id }) => ({ kind, id })),
+				...working_state.pending_decisions.flatMap(({ kind, key }) =>
+					kind === "draft" ? [{ kind: "doc_email_draft", id: key }] : [],
+				),
 				...working_state.verified_refs.map(({ kind, id, revision }) => ({
 					kind,
 					id,
@@ -1430,22 +1434,49 @@ export async function finishDocTurn(
 				? "failed"
 				: kind;
 	const answeredBy = kind === "answered" && (result.answered_by ?? provider);
+	if (kind === "answered") await sql`savepoint doc_answer`.execute(tx);
+	const transcriptAccepted =
+		kind === "answered" && (await applyDocEmailRevision(tx, turn, proposal));
+	if (kind === "answered" && !transcriptAccepted)
+		answer = {
+			kind: "answer",
+			text: "The email draft changed. Reopen the card to revise its current version.",
+			sources: [],
+			proposal: null,
+			...(run_with && { answered_model: run_with }),
+		};
 	let workingState: DocWorkingState | undefined;
 	let observedSources: DocObservation[] | null = null;
 	if (kind === "answered" && continuity && !turn.read_only) {
-		const fitted = await buildDocWorkingState(
-			tx,
-			owner,
-			turn.position,
-			turn.has_question_files ? null : continuity.working_state,
-			continuity.selection,
-			continuity.evidence,
-		);
-		if ("error" in fitted) throw new DocAnswerRefusal(fitted.error, {});
-		workingState = fitted.state;
-
 		const captured = parseDocObservations(turn.share_sources);
 		const { evidence } = continuity;
+		if (transcriptAccepted) {
+			const draft = newDocEmailResult(proposal);
+			if (draft) {
+				evidence.pending_decisions ??= [];
+				evidence.pending_decisions.push({
+					kind: "draft",
+					key: turn.id,
+					resolved_choices: [],
+					slot_keys: [],
+				});
+			}
+			const fitted = await buildDocWorkingState(
+				tx,
+				owner,
+				turn.position,
+				turn.has_question_files ? null : continuity.working_state,
+				continuity.selection,
+				evidence,
+				draft && turn.id,
+			);
+			if ("error" in fitted) {
+				await sql`rollback to savepoint doc_answer`.execute(tx);
+				await sql`release savepoint doc_answer`.execute(tx);
+				throw new DocAnswerRefusal(fitted.error, {});
+			}
+			workingState = fitted.state;
+		}
 		const counted =
 			turn.claim_state.reads + (turn.claim_state.knowledge_reads ?? 0);
 		const provenance =
@@ -1470,15 +1501,13 @@ export async function finishDocTurn(
 					: { ref: { kind: ref.kind, id: ref.id }, version: ref.version },
 			]),
 		);
-		const staged = await tx
+		await tx
 			.updateTable("doc_turn")
 			.set({
 				claim_state: sql`claim_state || jsonb_build_object('sources', ${JSON.stringify(privateSources)}::jsonb)`,
 			})
 			.where("id", "=", turn.id)
-			.where(unexpired)
-			.executeTakeFirst();
-		if (!staged.numUpdatedRows) return 404;
+			.execute();
 	}
 	const saveTurn = tx
 		.updateTable("doc_turn")
@@ -1492,35 +1521,20 @@ export async function finishDocTurn(
 			...(answeredBy && { answered_by: answeredBy }),
 		})
 		.where("id", "=", turn.id)
-		.where("owner_user_id", "=", owner);
-	const saved = await (workingState
-		? saveTurn
-		: saveTurn.where(unexpired)
-	).executeTakeFirst();
+		.where("owner_user_id", "=", owner)
+		.where(unexpired);
+	const saved = await saveTurn.executeTakeFirst();
+	if (kind === "answered") {
+		if (!saved.numUpdatedRows)
+			await sql`rollback to savepoint doc_answer`.execute(tx);
+		await sql`release savepoint doc_answer`.execute(tx);
+	}
 	if (!saved.numUpdatedRows) return 404;
 	if (state !== "queued")
 		await promoteWaiting(tx, owner, [turn.conversation_id]);
-	let transcriptAccepted = false;
 	if (state === "answered") {
-		await saveDocEmailResult(tx, turn, proposal);
-		const current = await applyDocEmailRevision(tx, turn, proposal);
-		transcriptAccepted = current;
-		if (!current)
-			await tx
-				.updateTable("doc_turn")
-				.set({
-					answer: {
-						kind: "answer",
-						text: "The email draft changed. Reopen the card to revise its current version.",
-						sources: [],
-						proposal: null,
-						...(run_with && { answered_model: run_with }),
-					},
-					...(workingState && { working_state: null }),
-				})
-				.where("id", "=", turn.id)
-				.execute();
-		if (current && update)
+		if (transcriptAccepted) await saveDocEmailResult(tx, turn, proposal);
+		if (transcriptAccepted && update)
 			await saveDocSkillUpdate(tx, update, { turn_id: turn.id, owner });
 		const revisions = Object.values(turn.claim_state.sources).flatMap(
 			(source) =>

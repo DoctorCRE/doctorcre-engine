@@ -1,6 +1,7 @@
 import { sql, type Transaction } from "kysely";
 import { z } from "zod";
 import { boardPhase } from "../deals/shared.ts";
+import type { DocPendingDecision } from "../doc-continuity.ts";
 import { docText } from "../doc-text.ts";
 import type { DB } from "../next-database.d.ts";
 import { isUuid } from "../uuid.ts";
@@ -228,6 +229,10 @@ type TemplateDraftRequest = z.infer<typeof templateDraftInput> & {
 export async function draftFromTemplate(
 	db: Transaction<DB>,
 	request: TemplateDraftRequest,
+	recordDecision?: (
+		key: string,
+		decision: Extract<DocPendingDecision, { kind: "template" }> | null,
+	) => void,
 ) {
 	const dealId = request.deal_id ?? request.deal;
 	const vendorId = request.vendor_party_id ?? request.vendor;
@@ -265,17 +270,31 @@ export async function draftFromTemplate(
 					parties: [],
 					confirmed_dates: [],
 				};
-	const pick = pickVariant(variants.map(variantFromRow), {
+	const selectedFacts = {
 		...request.answers,
 		...recordVariant(facts),
-	});
+	};
+	const pick = pickVariant(variants.map(variantFromRow), selectedFacts);
 	const about = { key: template.key, name: template.name };
-	if (pick.kind === "ask")
+	const decision = (
+		choices: Record<string, string | null | undefined>,
+		slot_keys: string[],
+	) => ({
+		kind: "template" as const,
+		key: template.key,
+		resolved_choices: Object.entries(choices).flatMap(([key, value]) =>
+			value ? [{ key, value }] : [],
+		),
+		slot_keys,
+	});
+	if (pick.kind === "ask") {
+		recordDecision?.(template.key, decision(selectedFacts, []));
 		return {
 			status: "choose_variant" as const,
 			template: about,
 			questions: pick.questions,
 		};
+	}
 	if (pick.kind === "none")
 		return { status: "not_loaded" as const, template: about };
 	if (pick.kind === "ambiguous")
@@ -307,13 +326,22 @@ export async function draftFromTemplate(
 			facts.parties.push({ ...party, role: vendor.category });
 	}
 	try {
+		const slots: string[] = [];
+		const filled = fillTemplate(rows.map(partFromRow), facts, {
+			...request,
+			recordUnfilledSlot: (key) => slots.push(key),
+		});
+		recordDecision?.(
+			template.key,
+			filled.unfilled.length ? decision(variant, slots) : null,
+		);
 		return {
 			status: "drafted" as const,
 			template: about,
 			variant,
 			recipients: template.recipients,
 			copies: template.copies,
-			...fillTemplate(rows.map(partFromRow), facts, request),
+			...filled,
 		};
 	} catch (error) {
 		if (!(error instanceof TemplateDraftError)) throw error;

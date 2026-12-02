@@ -324,9 +324,11 @@ export function fillTemplate(
 	{
 		resolved_choices = [],
 		custom_blocks,
+		recordUnfilledSlot,
 	}: {
 		resolved_choices?: Choice[] | undefined;
 		custom_blocks?: CustomBlocks | undefined;
+		recordUnfilledSlot?: (key: string) => void;
 	} = {},
 ) {
 	const text = { subject: "", body: "" };
@@ -347,6 +349,8 @@ export function fillTemplate(
 		} else if (part.kind === "fill") {
 			text[part.field] += `[[FILL: ${part.label}]]`;
 			unfilled.push({ kind: "fill", field: part.field, label: part.label });
+			if (part.fills_from)
+				recordUnfilledSlot?.(part.fills_from.replaceAll(".", "-"));
 		} else {
 			text[part.field] += `[[CHOOSE: ${part.options.join(" | ")}]]`;
 			unfilled.push({

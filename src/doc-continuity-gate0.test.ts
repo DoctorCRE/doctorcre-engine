@@ -137,6 +137,77 @@ test("Gate 0 shares its refusal across MCP and Link and accepts a relevant in-cl
 	assert.equal((await completion([dealKey])).status, 404);
 });
 
+test("Gate 0 requires the explicit deal even after a stale knowledge correction", async () => {
+	const { credential } = await issue(owner);
+	const item = randomUUID();
+	await db.query("begin");
+	await db.query("select set_config('engine.user_id', $1, true)", [owner]);
+	await db.query(
+		"insert into knowledge_item (id, kind) values ($1, 'doctrine')",
+		[item],
+	);
+	await db.query(
+		"insert into knowledge_revision (item_id, version, title, notes) values ($1, 1, 'Synthetic rule', 'Synthetic wording')",
+		[item],
+	);
+	await db.query(
+		"insert into knowledge_source (item_id, version, locator) values ($1, 1, 'Synthetic source')",
+		[item],
+	);
+	await db.query(
+		"insert into knowledge_revision_topic (item_id, version, topic) values ($1, 1, 'negotiation')",
+		[item],
+	);
+	await db.query(
+		"select decide_knowledge_revision($1, 1, 'draft', 'proposed')",
+		[item],
+	);
+	await db.query(
+		"select decide_knowledge_revision($1, 1, 'proposed', 'approved', knowledge_business_day(), knowledge_business_day())",
+		[item],
+	);
+	await db.query("commit");
+
+	const id = await continuityClaim({
+		context: { kind: "deal", id: deal },
+		required: [dealKey],
+		stale: [`knowledge:${item}`],
+	});
+	const request = send(credential, id);
+	assert.partialDeepStrictEqual(
+		await tool(request, "read_knowledge_items", { item_ids: [item] }),
+		{
+			items: [{ item_id: item, version: 1 }],
+		},
+	);
+	const candidate = answer([`knowledge:${item}:1`]);
+	assert.deepEqual(
+		JSON.parse(await tool(request, "validate_answer", candidate, true)),
+		missingRead,
+	);
+	const refused = await result(credential, id, {
+		kind: "answered",
+		answer: candidate,
+	});
+	assert.equal(refused.status, 422);
+	assert.deepEqual(await refused.json(), missingRead);
+	await tool(request, "find", { query: deal, kind: "deal" });
+	await tool(request, "read", { source: dealKey });
+	assert.partialDeepStrictEqual(
+		await tool(request, "validate_answer", answer([dealKey])),
+		{ kind: "answer" },
+	);
+	assert.equal(
+		(
+			await result(credential, id, {
+				kind: "answered",
+				answer: answer([dealKey]),
+			})
+		).status,
+		204,
+	);
+});
+
 test("Gate 0 covers stale refs, permits general answers, and exposes no inaccessible keys", async () => {
 	const { credential } = await issue(owner);
 	const id = await continuityClaim({ stale: [`email:${foreignMail}`] });
@@ -437,47 +508,96 @@ test("a deal tour captures its offer and disables reuse when auxiliary activity 
 	);
 });
 
-test("Link returns structured refusals when working state cannot be frozen", async () => {
+test("Link refuses an oversized mandatory checkpoint without changing the answer, lease or cursor", async () => {
 	const { credential } = await issue(owner);
-	const id = await continuityClaim();
-	const decision = {
-		kind: "template",
-		key: "synthetic_template",
-		slot_keys: [],
-	};
-	const scenarios = [
-		[
-			"working_state_conflict",
-			[
-				{ key: "format", value: "one" },
-				{ key: "format", value: "two" },
-			],
-		],
-		[
-			"working_state_too_large",
-			Array.from({ length: 9 }, (_, index) => ({
-				key: `field_${index}`,
-				value: "sample",
-			})),
-		],
-	] as const;
-	for (const [error, resolved_choices] of scenarios) {
+	const native_session_id = randomUUID();
+	const id = await continuityClaim({ credential });
+	assert.equal((await result(credential, id, { kind: "started" })).status, 204);
+	await db.query(
+		`with current as (
+		select conversation_id, owner_user_id from doc_turn where claim_id = $1
+	), prior as (
+		insert into doc_turn (conversation_id, owner_user_id, position, idempotency_key, request_hash, question, state, answer)
+		select conversation_id, owner_user_id, 2, gen_random_uuid(), 'example', 'Synthetic cursor', 'answered',
+			'{"kind":"answer","text":"Synthetic answer","sources":[]}' from current
+		returning id, conversation_id, owner_user_id
+	)
+	insert into doc_provider_thread (conversation_id, owner_user_id, provider, native_session_id, last_synced_turn_id,
+		link_credential_hash, prompt_boundary, observed_sources, expires_at)
+	select conversation_id, owner_user_id, 'codex', $2, id, repeat('a', 64), '5', '[]', '2100-01-01T00:00:00Z'
+	from prior`,
+		[id, native_session_id],
+	);
+	const pending_decisions = [];
+	const fills = Array.from(
+		{ length: 8 },
+		(_, index) => `date.fixture_${"x".repeat(49)}${index}`,
+	);
+	for (let index = 0; index < 8; index++) {
+		const key = `fixture_${"x".repeat(53)}${index}`;
 		await db.query(
-			"update doc_turn set claim_state = jsonb_set(claim_state, '{continuity,evidence,pending_decisions}', $2::jsonb) where claim_id = $1",
-			[id, JSON.stringify([{ ...decision, resolved_choices }])],
+			`with template as (
+			insert into email_template (key, name) values ($1, 'Synthetic template') returning key
+		), variant as (
+			insert into email_template_variant (template_key, source_file)
+				select key, 'synthetic.emltpl' from template returning id
+		)
+		insert into email_template_part (variant_id, field, position, kind, label, fills_from)
+			select id, 'body', n, 'fill', 'Synthetic slot', source
+				from variant cross join unnest($2::text[]) with ordinality as slots(source, n)`,
+			[key, fills],
 		);
-		const response = await result(credential, id, {
-			kind: "answered",
-			answer: answer([]),
+		pending_decisions.push({
+			kind: "template",
+			key,
+			resolved_choices: [],
+			slot_keys: fills.map((source) => source.replace(".", "-")),
 		});
-		assert.equal(response.status, 422);
-		assert.deepEqual(await response.json(), { status: 422, error });
-		const pending = await db.query(
-			"select answer, working_state from doc_turn where claim_id = $1",
-			[id],
-		);
-		assert.deepEqual(pending.rows, [{ answer: null, working_state: null }]);
 	}
+	const core = {
+		version: 1,
+		active_entities: [],
+		hypotheses: [],
+		verified_refs: [],
+		pending_decisions,
+	};
+	const {
+		rows: [size],
+	} = await db.query(
+		`
+		select valid_doc_working_state($1::jsonb) as valid,
+			octet_length(convert_to(($1::jsonb)::text, 'UTF8')) as bytes`,
+		[core],
+	);
+	assert.equal(size?.valid, true);
+	assert.ok(size?.bytes > 2048);
+	await db.query(
+		"update doc_turn set claim_state = jsonb_set(claim_state, '{continuity,evidence,pending_decisions}', $2::jsonb) where claim_id = $1",
+		[id, JSON.stringify(pending_decisions)],
+	);
+	const snapshot = async () =>
+		(
+			await db.query(
+				`
+		select t.state, t.answer, t.working_state, t.claim_until::text, t.share_sources, to_jsonb(p) as cursor
+		from doc_turn t join doc_provider_thread p using (conversation_id, owner_user_id)
+		where t.claim_id = $1`,
+				[id],
+			)
+		).rows;
+	const before = await snapshot();
+	assert.partialDeepStrictEqual(before, [
+		{ state: "working", answer: null, working_state: null },
+	]);
+	const response = await result(credential, id, {
+		kind: "answered",
+		provider: "codex",
+		native_session_id,
+		answer: answer([]),
+	});
+	assert.equal(response.status, 422);
+	assert.deepEqual(await response.json(), { error: "working_state_too_large" });
+	assert.deepEqual(await snapshot(), before);
 });
 
 test("current evidence invalidates only the pin whose authoritative record changed", async () => {

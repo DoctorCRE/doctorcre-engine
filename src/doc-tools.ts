@@ -800,10 +800,8 @@ export function validateDocAnswer(
 	const { kind, text, sources, proposal, artifact, stops, visuals } =
 		answer.parse(payload);
 	if (kind === "answer" && state.continuity) {
-		const needed = new Set([
-			...state.continuity.required_refs,
-			...state.continuity.stale_refs,
-		]);
+		const { required_refs, stale_refs } = state.continuity;
+		const needed = new Set(required_refs.length ? required_refs : stale_refs);
 		if (
 			needed.size &&
 			!sources.some((source) => {
@@ -1538,7 +1536,7 @@ export function registerDocTools(
 			({ email_id, line_id, ...args }) => {
 				if (skill?.kind === "deal" && !state.skill_read)
 					throw new Error("Read the exact skill record first");
-				return readKnowledge(async (db, { incomplete }) => {
+				return readKnowledge(async (db, { observe }) => {
 					const mail = state.exact_mail ?? {};
 					const mailIds = Object.keys(mail);
 					if (
@@ -1569,21 +1567,53 @@ export function registerDocTools(
 						args.deal_id ??
 						deal ??
 						(skill?.kind === "deal" ? skill.id : mailDeal);
+					const effectiveVendor = args.vendor_party_id ?? vendor;
 					if (
 						effectiveDeal &&
 						!canReadDeal(effectiveDeal) &&
 						!draftDeals.includes(effectiveDeal)
 					)
 						return null;
-					const result = await draftFromTemplate(db, {
-						...args,
-						...(effectiveDeal && { deal: effectiveDeal }),
-						...(vendor && { vendor }),
-					});
-					if (result) incomplete();
+					const evidence = state.continuity?.evidence;
+					const result = await draftFromTemplate(
+						db,
+						{
+							...args,
+							...(effectiveDeal && { deal: effectiveDeal }),
+							...(vendor && { vendor }),
+						},
+						(key, decision) => {
+							if (!evidence) return;
+							evidence.pending_decisions = (
+								evidence.pending_decisions ?? []
+							).filter(
+								(entry) => entry.kind !== "template" || entry.key !== key,
+							);
+							evidence.closed_decisions = (
+								evidence.closed_decisions ?? []
+							).filter(
+								(entry) => entry.kind !== "template" || entry.key !== key,
+							);
+							if (decision) evidence.pending_decisions.push(decision);
+							else evidence.closed_decisions.push({ kind: "template", key });
+						},
+					);
+					if (result?.status === "drafted") {
+						if (effectiveVendor)
+							observe({ kind: "vendor", id: effectiveVendor });
+						if (effectiveDeal) {
+							observe({ kind: "deal", id: effectiveDeal });
+							const parties = await db
+								.selectFrom("deal_party")
+								.select("party_id")
+								.where("deal_id", "=", effectiveDeal)
+								.execute();
+							for (const { party_id } of parties)
+								observe({ kind: "party", id: party_id });
+						}
+					}
 					if (result?.template) {
 						const { key, name } = result.template;
-						const effectiveVendor = args.vendor_party_id ?? vendor;
 						const target: TemplateTarget = line_id
 							? { kind: "line", id: line_id }
 							: effectiveVendor
@@ -1738,6 +1768,10 @@ export function registerDocTools(
 				) {
 					state.choices = await describeDocMatches(db, choices, true);
 					for (const { ref } of state.choices) observe(ref);
+					if (state.continuity)
+						state.continuity.evidence.hypotheses = state.choices.map(
+							({ ref }) => ref,
+						);
 					return validateDocAnswer(null, state);
 				}
 				if (choices.length === 1 && choices[0])

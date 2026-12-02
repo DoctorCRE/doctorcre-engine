@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { mkdtempDisposable } from "node:fs/promises";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { z } from "zod";
@@ -100,10 +101,20 @@ export async function runLink(
 	const maxWaits = replies.length;
 	let waits = 0;
 	const requests: Request[] = [];
+	await using codexHome =
+		backend === "codex"
+			? await mkdtempDisposable(join(process.cwd(), ".scratch."))
+			: undefined;
 	await runDocLink(
 		backend === "claude"
 			? { engine, claude: binary, credential }
-			: { engine, backend, binary, credential },
+			: {
+					engine,
+					default_backend: backend,
+					backends: [{ backend, binary }],
+					credential,
+					...(codexHome && { codex_home: codexHome.path }),
+				},
 		{
 			...(directory
 				? {

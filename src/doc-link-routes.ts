@@ -422,6 +422,14 @@ export async function completeDocLink(c: Context<WriterEnv>) {
 				)
 			)
 				throw error;
+			if (
+				error instanceof DocAnswerRefusal &&
+				error.body.error === "working_state_too_large"
+			)
+				return Response.json(
+					{ error: error.body.error },
+					{ status: 422, headers: noStore },
+				);
 			return Response.json(error.body, { status: 422, headers: noStore });
 		}
 	});

@@ -54,6 +54,7 @@ import {
 } from "./doc-confirmation.ts";
 import {
 	type DocObservation,
+	docAnswerRefs,
 	docContextRefs,
 	hasDocSource,
 	parseDocObservations,
@@ -645,11 +646,14 @@ export async function docContinuityPrefix(
 				? []
 				: null);
 		const context = docContextRefs(candidate.context);
+		const delivered = docAnswerRefs(candidate.answer.sources);
 		return {
 			...candidate,
 			answer: hideMailAnswerReviewLinks(candidate.answer),
 			observed:
-				captured && context ? unionDocObservations(captured, context) : null,
+				captured && context && delivered
+					? unionDocObservations(captured, context, delivered)
+					: null,
 		};
 	});
 	const observed: DocObservation[] = candidates.flatMap(

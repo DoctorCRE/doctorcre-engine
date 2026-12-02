@@ -79,6 +79,9 @@ function playbook(topic: string, deal_id?: string) {
 describe("Doc link MCP workflow traces", { concurrency: 2 }, () => {
 	for (const provider of ["claude", "codex"] as const) {
 		test(`${provider} traces deal follow-up, exact reply and filing through MCP`, async (t) => {
+			await using home = await mkdtempDisposable(
+				join(process.cwd(), ".scratch."),
+			);
 			const filing = {
 				workflow: "email_filing",
 				activity_id: traceEmail,
@@ -314,6 +317,7 @@ describe("Doc link MCP workflow traces", { concurrency: 2 }, () => {
 							claimId: firstClaim,
 							credential,
 						},
+						codexHome: home.path,
 						beforePrompt: async () => true,
 					},
 				);
@@ -906,26 +910,16 @@ describe("Doc link polling and retry loops", { concurrency: 4 }, () => {
 
 describe("Doc link job kinds", { concurrency: 2 }, () => {
 	for (const backend of ["claude", "codex"] as const) {
-		test(`${backend} completes every job kind and keeps engine result validation`, async (t) => {
+		test(`${backend} completes every job kind and keeps engine result validation`, async () => {
 			await using directory = await mkdtempDisposable(
 				join(process.cwd(), ".scratch."),
 			);
 			const binary = join(
 				directory.path,
-				backend === "codex" ? "partner-config" : "claude.ts",
+				backend === "codex" ? "codex.ts" : "claude.ts",
 			);
 			if (backend === "codex") {
 				await symlink(codex, binary);
-				await writeFile(
-					join(directory.path, "config.toml"),
-					'sandbox_mode = "danger-full-access"\n[features]\nshell_tool = true\n',
-				);
-				const previous = process.env.CODEX_HOME;
-				process.env.CODEX_HOME = directory.path;
-				t.after(() => {
-					if (previous === undefined) delete process.env.CODEX_HOME;
-					else process.env.CODEX_HOME = previous;
-				});
 			} else {
 				await copyFile(claude, binary);
 				await writeFile(

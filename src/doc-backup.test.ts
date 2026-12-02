@@ -532,6 +532,30 @@ test("backup uses the fresh projection and settles without changing either Mac c
 			},
 		],
 	);
+	const history = [
+		{ question: prior.question, answer: refusal },
+		{
+			question: "Synthetic history question two",
+			answer: { ...refusal, text: "Synthetic history answer two" },
+		},
+		{
+			question: "Synthetic history question three",
+			answer: { ...refusal, text: "Synthetic history answer three" },
+		},
+		{
+			question: "Synthetic history question four",
+			answer: { ...refusal, text: "Synthetic history answer four" },
+		},
+	];
+	for (const [index, pair] of history.entries()) {
+		if (index === 0) continue;
+		await db.query(
+			`insert into doc_turn (conversation_id, owner_user_id, position, idempotency_key,
+			request_hash, question, state, answer, answered_by, share_sources)
+			values ($1, $2, $3, gen_random_uuid(), 'example', $4, 'answered', $5, 'codex', '[]')`,
+			[conversation_id, owner, index + 1, pair.question, pair.answer],
+		);
+	}
 	const nativeIds = [randomUUID(), randomUUID()];
 	await db.query(
 		`insert into doc_provider_thread
@@ -557,21 +581,29 @@ test("backup uses the fresh projection and settles without changing either Mac c
 		context: ref,
 	});
 	const answer = { kind: "answer", text: name, sources: [`deal:${ref.id}`] };
-	const calls = dealToolCalls(ref, name);
+	const calls = [
+		...dealToolCalls(ref, name),
+		{
+			type: "tool_use",
+			id: "synthetic-validate",
+			name: "validate_answer",
+			input: answer,
+		},
+	];
 	const fetch = t.mock.method(globalThis, "fetch", async () => {
 		const call = calls[fetch.mock.callCount()];
 		return call ? modelReply([call], "tool_use") : reply(answer);
 	});
 	await tick();
-	assert.equal(fetch.mock.callCount(), 3);
+	assert.equal(fetch.mock.callCount(), 4);
 	const requests = fetch.mock.calls.map(({ arguments: [, init] }) =>
 		backupRequest(init),
 	);
 	const [first, ...later] = requests;
 	assert.equal(first.messages[0].role, "user");
 	assert.deepEqual(JSON.parse(first.messages[0].content), {
-		turn: { id: turn.id, position: 2, question: ask, context: ref },
-		history: [{ question: prior.question, answer: refusal }],
+		turn: { id: turn.id, position: 5, question: ask, context: ref },
+		history,
 		working_state: projection,
 		preferences: [
 			{
@@ -608,13 +640,26 @@ test("backup uses the fresh projection and settles without changing either Mac c
 			"validate_answer",
 		],
 	);
-	for (const payload of later) {
+	for (const [index, payload] of later.entries()) {
+		const previous = requests[index];
+		const call = calls[index];
+		assert.ok(call);
+		assert.deepEqual(payload.messages.slice(0, -2), previous.messages);
+		assert.deepEqual(payload.messages.at(-2), {
+			role: "assistant",
+			content: [call],
+		});
+		assert.partialDeepStrictEqual(payload.messages.at(-1), {
+			role: "user",
+			content: [{ type: "tool_result", tool_use_id: call.id }],
+		});
+		assert.notEqual(payload.messages.at(-1).content[0].is_error, true);
 		assert.deepEqual(payload.messages[0], first.messages[0]);
 		assert.deepEqual(payload.tools, first.tools);
 		assert.deepEqual(payload.system, first.system);
 	}
 	const chat = await client()(`/conversations/${conversation_id}`, 200);
-	assert.partialDeepStrictEqual(chat.turns[1], {
+	assert.partialDeepStrictEqual(chat.turns[4], {
 		id: turn.id,
 		state: "answered",
 		answered_by: "backup",
@@ -630,7 +675,7 @@ test("backup uses the fresh projection and settles without changing either Mac c
 		answered_by: "backup",
 		working_state: {
 			version: 1,
-			active_entities: [{ ...ref, last_position: 2 }],
+			active_entities: [{ ...ref, last_position: 5 }],
 			hypotheses: [],
 			pending_decisions: [],
 		},

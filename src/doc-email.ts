@@ -87,6 +87,8 @@ const targetRef = z.object({
 const storedNewEmail = newEmail.omit({ source: true, target: true }).extend({
 	target: z.object({ ref: targetRef, label: z.string(), href: z.string() }),
 });
+export const newDocEmailResult = (payload: unknown) =>
+	storedNewEmail.safeParse(payload).data;
 export function validateDocEmail(
 	payload: unknown,
 	context: unknown,
@@ -201,7 +203,7 @@ export async function saveDocEmailResult(
 	turn: { id: string; conversation_id: string },
 	payload: unknown,
 ) {
-	const proposal = storedNewEmail.safeParse(payload).data;
+	const proposal = newDocEmailResult(payload);
 	if (!proposal) return;
 	const {
 		target: { ref },

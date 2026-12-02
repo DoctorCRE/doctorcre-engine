@@ -11,7 +11,7 @@ The shared template is the Doc instructions, tool definitions, made-up test fixt
 
 ## Mac chat sessions
 
-Use a dedicated Codex home for Doc. Create a private directory, set `CODEX_HOME` to its absolute path, and sign in there with `codex login`. Run setup from the same shell so the Link uses that home. Keep it free of `config.toml`, `rules`, `AGENTS.md`, and `AGENTS.override.md`. Codex app-server loads home configuration at startup. Doc pauses Codex if those paths or managed settings are present.
+Use a dedicated Codex home for Doc. Create a private directory, set `CODEX_HOME` to its absolute path, and sign in there with `codex login`. Run setup from the same shell so the Link uses that home. Keep it free of `config.toml`, `rules`, `AGENTS.md`, and `AGENTS.override.md`. Codex app-server loads home configuration at startup. The Link checks the resolved directory before launching Codex. It pauses Codex if the directory is missing, is accessible to other users, resolves to the personal Codex home, or contains any of those files. Managed settings also pause Codex.
 
 Claude Code starts a reusable chat with a fresh session UUID and records the session ID reported by the CLI. Codex uses the app-server's thread start, resume, and fork requests from an isolated working directory with a read-only sandbox. It gets the originating thread ID before sending the turn. Both adapters load the current claim's tool configuration and wait for the Engine to acknowledge prompt release. A failed native startup can retry once with fresh history when the Engine authorizes it under the original claim and deadline. Second opinions and file-bearing questions use ephemeral sessions. Mail continues to use the existing tool-less runner.
 

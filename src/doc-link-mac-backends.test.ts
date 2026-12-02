@@ -165,7 +165,13 @@ describe("Doc link backend isolation and claims", { concurrency: 4 }, () => {
 			const expectedReadiness = variant === "unsupported" ? null : "signed_out";
 			await assert.rejects(
 				runDocLink(
-					{ backend: "codex", binary, engine, credential },
+					{
+						default_backend: "codex",
+						backends: [{ backend: "codex", binary }],
+						engine,
+						credential,
+						codex_home: directory.path,
+					},
 					{
 						now: () => 60_000,
 						wait: async () => {
@@ -191,10 +197,90 @@ describe("Doc link backend isolation and claims", { concurrency: 4 }, () => {
 	}
 });
 
+test("Codex Doc refuses unsafe homes before spawning any app-server", async (t) => {
+	await using directory = await mkdtempDisposable(
+		join(process.cwd(), ".scratch."),
+	);
+	const personal = join(directory.path, ".codex");
+	const alias = join(directory.path, "alias");
+	const selected = join(directory.path, "selected");
+	const configured = join(directory.path, "configured");
+	const trace = join(directory.path, "starts.jsonl");
+	const binary = join(directory.path, "runner.mjs");
+	await mkdir(personal, { mode: 0o700 });
+	await mkdir(selected, { mode: 0o700 });
+	await mkdir(configured, { mode: 0o700 });
+	await mkdir(join(directory.path, "public"), { mode: 0o755 });
+	await symlink(personal, alias);
+	await writeFile(join(configured, "config.toml"), "[features]\n");
+	await writeFile(
+		binary,
+		`#!/usr/bin/env node
+import { spawnSync } from "node:child_process";
+import { appendFileSync } from "node:fs";
+if (process.argv[2] === "app-server")
+	appendFileSync(${JSON.stringify(trace)}, JSON.stringify(process.env.CODEX_HOME) + "\\n");
+process.exit(spawnSync(${JSON.stringify(codex)}, process.argv.slice(2), { stdio: "inherit" }).status ?? 1);
+`,
+		{ mode: 0o700 },
+	);
+	const previousHome = process.env.HOME;
+	const previousCodex = process.env.CODEX_HOME;
+	process.env.HOME = directory.path;
+	delete process.env.CODEX_HOME;
+	t.after(() => {
+		if (previousHome === undefined) delete process.env.HOME;
+		else process.env.HOME = previousHome;
+		if (previousCodex === undefined) delete process.env.CODEX_HOME;
+		else process.env.CODEX_HOME = previousCodex;
+	});
+	t.mock.method(console, "error", () => {});
+	for (const [home, ready] of [
+		[undefined, false],
+		[personal, false],
+		[alias, false],
+		[join(directory.path, "missing"), false],
+		[join(directory.path, "public"), false],
+		[configured, false],
+		[selected, true],
+	] as const) {
+		await writeFile(trace, "");
+		const readiness: (string | null)[] = [];
+		await runDocLink(
+			{
+				engine,
+				credential,
+				default_backend: "codex",
+				backends: [{ backend: "codex", binary }],
+				...(home && { codex_home: home }),
+			},
+			{
+				now: () => 60_000,
+				wait: async () => assert.fail("Expected one poll"),
+				fetch: async (_url, init) => {
+					readiness.push(new Headers(init?.headers).get("Doc-Link-Readiness"));
+					return status(401);
+				},
+			},
+		);
+		assert.deepEqual(readiness, [ready ? "ready" : null], home ?? "unset");
+		const launches = (await readFile(trace, "utf8"))
+			.trim()
+			.split("\n")
+			.filter(Boolean);
+		if (ready) {
+			assert.ok(launches.length);
+			assert.deepEqual(
+				[...new Set(launches.map((line) => JSON.parse(line)))],
+				[selected],
+			);
+		} else assert.deepEqual(launches, [], home ?? "unset");
+	}
+});
+
 for (const [variant, chat, mail] of [
 	["chat-probe-fails", null, "ready"],
 	["mail-probe-fails", "ready", null],
-	["malformed-config", null, null],
 ] as const) {
 	test(`Codex reports each work kind when ${variant}`, async (t) => {
 		await using directory = await mkdtempDisposable(
@@ -203,15 +289,7 @@ for (const [variant, chat, mail] of [
 		const binary = join(directory.path, variant);
 		await symlink(codex, binary);
 		const errors = t.mock.method(console, "error", () => {});
-		if (variant === "malformed-config") {
-			await writeFile(join(directory.path, "config.toml"), "[features\n");
-			const previous = process.env.CODEX_HOME;
-			process.env.CODEX_HOME = directory.path;
-			t.after(() => {
-				if (previous === undefined) delete process.env.CODEX_HOME;
-				else process.env.CODEX_HOME = previous;
-			});
-		}
+
 		const requests = await runLink([status(401)], binary, undefined, "codex");
 		assert.deepEqual(requests, [poll(chat, mail)]);
 		const reason =
@@ -698,6 +776,9 @@ describe("Doc link second opinion and config", { concurrency: 4 }, () => {
 				effort: "high",
 			} as const;
 			const question = secondSucceeds ? "Use chosen model" : "Interrupted";
+			await using directory = await mkdtempDisposable(
+				join(process.cwd(), ".scratch."),
+			);
 			let polls = 0;
 			const results: unknown[] = [];
 			await runDocLink(
@@ -705,6 +786,7 @@ describe("Doc link second opinion and config", { concurrency: 4 }, () => {
 					engine,
 					credential,
 					default_backend: "claude",
+					codex_home: directory.path,
 					backends: [
 						{ backend: "codex", binary: codex },
 						{ backend: "claude", binary: claude },
@@ -904,7 +986,13 @@ describe("Doc link limits and catalogs", { concurrency: 4 }, () => {
 			const work: (string | null)[] = [];
 			await assert.rejects(
 				runDocLink(
-					{ backend: "codex", binary: codex, engine, credential },
+					{
+						default_backend: "codex",
+						backends: [{ backend: "codex", binary: codex }],
+						engine,
+						credential,
+						codex_home: directory.path,
+					},
 					{
 						codexCatalog: catalog,
 						fetch: async (_url, init) => {

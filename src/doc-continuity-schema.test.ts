@@ -5,7 +5,11 @@ import type pg from "pg";
 import { copyTest, readSchema } from "./test-copy.ts";
 import { chatPath, client, db, other, owner } from "./test-doc.ts";
 
-async function savedTurn(database: pg.Client, partner: string) {
+async function savedTurn(
+	database: pg.Client,
+	partner: string,
+	state: "queued" | "answered" = "answered",
+) {
 	const id = randomUUID();
 	const conversation = randomUUID();
 	await database.query(
@@ -14,9 +18,9 @@ async function savedTurn(database: pg.Client, partner: string) {
 	);
 	await database.query(
 		`insert into doc_turn (id, conversation_id, owner_user_id, position, idempotency_key, request_hash, question, state, answer)
-		values ($1, $2, $3, 1, gen_random_uuid(), 'example', 'What is on file?', 'answered',
-			'{"kind":"answer","text":"Example answer","sources":[]}')`,
-		[id, conversation, partner],
+		values ($1, $2, $3, 1, gen_random_uuid(), 'example', 'What is on file?', $4,
+			case when $4 = 'answered' then '{"kind":"answer","text":"Example answer","sources":[]}'::jsonb end)`,
+		[id, conversation, partner, state],
 	);
 	return { id, conversation, partner };
 }
@@ -48,7 +52,8 @@ const workingState = {
 
 function storeState(database: pg.Client, turn: string, snapshot: unknown) {
 	return database.query(
-		"update doc_turn set working_state = $2 where id = $1 returning working_state",
+		`update doc_turn set state = 'answered', working_state = $2,
+			answer = '{"kind":"answer","text":"Example answer","sources":[]}' where id = $1 returning working_state`,
 		[turn, JSON.stringify(snapshot)],
 	);
 }
@@ -63,9 +68,19 @@ test("Doc checkpoints accept legacy SQL null and a closed version 1 snapshot", a
 		).rows,
 		[{ working_state: null }],
 	);
-	assert.deepEqual((await storeState(db, turn.id, workingState)).rows, [
-		{ working_state: workingState },
-	]);
+	assert.deepEqual(
+		(
+			await storeState(
+				db,
+				(
+					await savedTurn(db, owner, "queued")
+				).id,
+				workingState,
+			)
+		).rows,
+		[{ working_state: workingState }],
+	);
+	const pending = await savedTurn(db, owner, "queued");
 	const decision = { ...workingState.pending_decisions[0], kind: "template" };
 	for (const [label, snapshot] of Object.entries({
 		"JSON null": null,
@@ -110,23 +125,25 @@ test("Doc checkpoints accept legacy SQL null and a closed version 1 snapshot", a
 		},
 	})) {
 		await assert.rejects(
-			storeState(db, turn.id, snapshot),
+			storeState(db, pending.id, snapshot),
 			{ code: "23514", constraint: "doc_turn_working_state_shape" },
 			label,
 		);
 	}
-	await db.query(
-		"update doc_turn set state = 'queued', answer = null, working_state = null where id = $1",
-		[turn.id],
+	await assert.rejects(
+		db.query("update doc_turn set working_state = $2 where id = $1", [
+			pending.id,
+			workingState,
+		]),
+		{
+			code: "23514",
+			constraint: "doc_turn_working_state_shape",
+		},
 	);
-	await assert.rejects(storeState(db, turn.id, workingState), {
-		code: "23514",
-		constraint: "doc_turn_working_state_shape",
-	});
 });
 
 test("Doc checkpoints cap PostgreSQL JSONB text at 2,048 UTF-8 bytes", async () => {
-	const turn = await savedTurn(db, owner);
+	const turn = await savedTurn(db, owner, "queued");
 	const checkpoint = (extra: number) => ({
 		version: 1,
 		active_entities: [{ ...active, last_position: 30 }],
@@ -165,8 +182,9 @@ test("Doc checkpoints cap PostgreSQL JSONB text at 2,048 UTF-8 bytes", async () 
 	const multibyte = { x: "é".repeat(1020) };
 	assert.deepEqual(await lengths(overLimit), { chars: 2049, bytes: 2049 });
 	assert.deepEqual(await lengths(multibyte), { chars: 1029, bytes: 2049 });
+	const pending = await savedTurn(db, owner, "queued");
 	for (const snapshot of [overLimit, multibyte]) {
-		await assert.rejects(storeState(db, turn.id, snapshot), {
+		await assert.rejects(storeState(db, pending.id, snapshot), {
 			code: "23514",
 			constraint: "doc_turn_working_state_bytes",
 		});
@@ -258,7 +276,7 @@ test("native pointers require a unique provider and a cursor in the exact owned 
 });
 
 test("only a stamped owner on the writer can access the private continuity fields", async () => {
-	const turn = await savedTurn(db, owner);
+	const turn = await savedTurn(db, owner, "queued");
 	await asRole("engine", owner, async () => {
 		await storePointer(db, turn);
 		assert.deepEqual((await storeState(db, turn.id, workingState)).rows, [
@@ -279,6 +297,17 @@ test("only a stamped owner on the writer can access the private continuity field
 	});
 	await storePointer(db, turn);
 	await storeState(db, turn.id, workingState);
+	for (const snapshot of [null, { ...workingState, hypotheses: [] }]) {
+		await asRole("engine", owner, async () => {
+			await assert.rejects(
+				db.query("update doc_turn set working_state = $2 where id = $1", [
+					turn.id,
+					snapshot,
+				]),
+				{ code: "23514", constraint: "doc_turn_working_state_immutable" },
+			);
+		});
+	}
 	for (const [partner, job] of [
 		[other, ""],
 		["", ""],
@@ -356,13 +385,19 @@ test("the repeatable continuity upgrade matches clean catalog definitions and ke
 		from pg_type join pg_enum on enumtypid = pg_type.oid where typname = 'doc_native_provider'
 		union all
 		select proname, 'definition', jsonb_build_array(pg_get_functiondef(oid), proacl)
-		from pg_proc where oid in ('valid_doc_working_state(jsonb)'::regprocedure, 'valid_doc_observed_sources(jsonb)'::regprocedure)
+		from pg_proc where oid in ('valid_doc_working_state(jsonb)'::regprocedure, 'valid_doc_observed_sources(jsonb)'::regprocedure,
+			'keep_doc_working_state()'::regprocedure, 'doc_share_visible_turns(jsonb, uuid)'::regprocedure)
+		union all
+		select 'doc_turn', tgname, to_jsonb(pg_get_triggerdef(oid))
+		from pg_trigger where tgrelid = 'doc_turn'::regclass and not tgisinternal
 		order by 1, 2, 3
 	`)
 		).rows;
 	const fresh = await catalog(db);
 	await prior.db.query(`drop table doc_provider_thread;
 		drop type doc_native_provider;
+		drop trigger keep_doc_working_state on doc_turn;
+		drop function keep_doc_working_state();
 		alter table doc_turn drop column working_state;
 		drop function valid_doc_working_state(jsonb), valid_doc_observed_sources(jsonb);`);
 	await prior.db.query("begin; set local engine.job = 'old_system'");
@@ -382,7 +417,7 @@ test("the repeatable continuity upgrade matches clean catalog definitions and ke
 		partner.slug,
 	]);
 	await prior.db.query("commit");
-	const turn = await savedTurn(prior.db, owner);
+	await savedTurn(prior.db, owner);
 	const saved = () =>
 		prior.db.query(
 			"select to_jsonb(doc_turn) - 'working_state' as turn from doc_turn",
@@ -400,12 +435,17 @@ test("the repeatable continuity upgrade matches clean catalog definitions and ke
 		(await prior.db.query("select * from doc_provider_thread")).rows,
 		[],
 	);
+	const turn = await savedTurn(prior.db, owner, "queued");
 	await storeState(prior.db, turn.id, workingState);
 	await storePointer(prior.db, turn);
 	await prior.db.query(migration);
 	assert.deepEqual(await catalog(prior.db), fresh);
 	assert.deepEqual(
-		(await prior.db.query("select working_state from doc_turn")).rows,
+		(
+			await prior.db.query("select working_state from doc_turn where id = $1", [
+				turn.id,
+			])
+		).rows,
 		[{ working_state: workingState }],
 	);
 	assert.deepEqual(

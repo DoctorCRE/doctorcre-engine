@@ -10,6 +10,8 @@ before(async () => {
 	// Rewind the current database to the schema the historical publications describe.
 	await db.query(`
 		drop table next.doc_provider_thread;
+		drop trigger keep_doc_working_state on next.doc_turn;
+		drop function next.keep_doc_working_state();
 		alter table next.doc_turn drop column working_state;
 		drop type next.doc_native_provider;
 		drop function next.valid_doc_working_state(jsonb), next.valid_doc_observed_sources(jsonb);

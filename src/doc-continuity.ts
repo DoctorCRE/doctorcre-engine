@@ -124,6 +124,25 @@ export function parseDocObservations(value: unknown): DocObservation[] | null {
 	return observations.safeParse(value).data ?? null;
 }
 
+const deliveredSources = z.array(
+	z.object({
+		ref: ref.extend({ kind: accountableKind }),
+		version: number.optional(),
+	}),
+);
+
+export function docAnswerRefs(sources: unknown): DocObservation[] | null {
+	return (
+		deliveredSources
+			.safeParse(sources)
+			.data?.map(({ ref, version }) =>
+				ref.kind === "knowledge" && version !== undefined
+					? { ...ref, version }
+					: ref,
+			) ?? null
+	);
+}
+
 export function parseProviderSources(value: unknown): DocSourceRef[] | null {
 	return (
 		z.array(ref.extend({ kind: accountableKind })).safeParse(value).data ?? null
@@ -576,6 +595,10 @@ async function liveDecision(
 				.where("id", "=", decision.key)
 				.where("owner_user_id", "=", owner)
 				.where("approval_id", "is", null)
+				.where(sql<boolean>`case target_kind
+					when 'deal' then exists (select from deal where id = target_id)
+					else exists (select from party where id = target_id)
+				end`)
 				.executeTakeFirst(),
 		);
 	}
@@ -592,12 +615,15 @@ async function liveDecision(
 		where v.template_key = ${decision.key}
 		group by v.id
 	`.execute(tx);
-	const axes = Object.keys(variantAxes);
+	const axes = Object.entries(variantAxes);
 	const variants = rows.filter((row) =>
 		decision.resolved_choices.every(({ key, value }) =>
 			axes.some(
-				(axis) =>
-					axis === key && row[axis as keyof typeof variantAxes] === value,
+				([axis, options]) =>
+					axis === key &&
+					options.some((option) => option === value) &&
+					(row[axis as keyof typeof variantAxes] === value ||
+						row[axis as keyof typeof variantAxes] === null),
 			),
 		),
 	);
@@ -683,6 +709,7 @@ export async function buildDocWorkingState(
 	prior: DocWorkingState | null,
 	selection: DocSourceRef | undefined,
 	evidence: DocContinuityEvidence,
+	createdDraft?: string,
 ): Promise<FitResult> {
 	const active = (source: DocSourceRef) =>
 		activeRef.safeParse({
@@ -698,6 +725,21 @@ export async function buildDocWorkingState(
 	const selected = explicit ?? prior?.active_entities[0];
 	const refreshed = new Set(evidence.pending_decisions?.map(decisionKey));
 	const closed = new Set(evidence.closed_decisions?.map(decisionKey));
+	const resolved = new Set(
+		[...(explicit ? [explicit] : []), ...evidence.verified].map(docSourceKey),
+	);
+	const resolvedPositions = new Set(
+		prior?.hypotheses
+			.filter((entry) => resolved.has(docSourceKey(entry)))
+			.map(({ last_position }) => last_position),
+	);
+	const priorDecisions = (prior?.pending_decisions ?? []).filter(
+		(entry) =>
+			!refreshed.has(decisionKey(entry)) && !closed.has(decisionKey(entry)),
+	);
+	const livePrior = await Promise.all(
+		priorDecisions.map((entry) => liveDecision(tx, owner, entry)),
+	);
 	return fitDocWorkingState(
 		{
 			version: 1,
@@ -707,7 +749,9 @@ export async function buildDocWorkingState(
 				...(explicit ? [explicit] : []),
 			],
 			hypotheses: [
-				...(prior?.hypotheses ?? []),
+				...(prior?.hypotheses ?? []).filter(
+					({ last_position }) => !resolvedPositions.has(last_position),
+				),
 				...(evidence.hypotheses ?? []).flatMap((source) => {
 					const entry = hypothesisRef.safeParse({
 						...docWorkingSource(source),
@@ -718,11 +762,7 @@ export async function buildDocWorkingState(
 			],
 			verified_refs: [...(prior?.verified_refs ?? []), ...evidence.verified],
 			pending_decisions: [
-				...(prior?.pending_decisions ?? []).filter(
-					(entry) =>
-						!refreshed.has(decisionKey(entry)) &&
-						!closed.has(decisionKey(entry)),
-				),
+				...priorDecisions.filter((_, index) => livePrior[index]),
 				...(evidence.pending_decisions ?? []),
 			],
 		},
@@ -734,7 +774,12 @@ export async function buildDocWorkingState(
 				);
 				return live ? verifiedPin(live, position) : null;
 			},
-			decision: (decision) => liveDecision(tx, owner, decision),
+			decision: (decision) =>
+				decision.kind === "draft" && decision.key === createdDraft
+					? Promise.resolve(
+							!decision.resolved_choices.length && !decision.slot_keys.length,
+						)
+					: liveDecision(tx, owner, decision),
 		},
 	);
 }
