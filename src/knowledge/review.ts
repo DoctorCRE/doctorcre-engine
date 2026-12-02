@@ -85,6 +85,7 @@ function reviewRows(db: Transaction<DB>, filter?: URLSearchParams) {
 			"r.age_band",
 			"r.vendor_party_id",
 			"r.loan_program",
+			"r.gate_on",
 			"approver.slug as approved_by",
 			"r.approved_at",
 			"editor.slug as changed_by",
@@ -112,8 +113,16 @@ function reviewRows(db: Transaction<DB>, filter?: URLSearchParams) {
 					then 'town_retired' end,
 				case when exists (
 					select from knowledge_scope s join deal d on d.id = s.deal_id
+					left join lateral (
+						select p.phase, p.happened_at from deal_phase_change p
+						where p.deal_id = d.id order by p.happened_at desc limit 1
+					) latest_phase on true
+					left join imported_deal_board imported_phase on imported_phase.deal_id = d.id
+						and imported_phase.phase is not null
+						and imported_phase.phase_at is not distinct from latest_phase.happened_at
 					where (s.item_id, s.version) = (r.item_id, r.version)
 					and (s.deal_kind is not null and d.kind is distinct from s.deal_kind
+						or s.phase is not null and coalesce(imported_phase.phase, latest_phase.phase) is distinct from s.phase
 						or not knowledge_deal_geography_matches(d.id, s.market_id, s.market_city)
 						or num_nonnulls(s.workflow_id, s.todo_key) > 0 and not exists (
 							select from workflow_steps_for_deal(d.id) step
@@ -162,6 +171,11 @@ function reviewRows(db: Transaction<DB>, filter?: URLSearchParams) {
 					.whereRef("t.version", "=", "r.version")
 					.orderBy("t.topic"),
 			).as("topics"),
+			sql<string[]>`array(
+				select s.supersedes_item_id::text from knowledge_supersession s
+				where (s.item_id, s.version) = (r.item_id, r.version)
+				order by s.supersedes_item_id
+			)`.as("supersedes"),
 			jsonArrayFrom(
 				eb
 					.selectFrom("knowledge_scope as s")
@@ -176,6 +190,8 @@ function reviewRows(db: Transaction<DB>, filter?: URLSearchParams) {
 						"s.deal_id",
 						"s.workflow_id",
 						"s.todo_key",
+						"s.phase",
+						"s.concept",
 					])
 					.whereRef("s.item_id", "=", "r.item_id")
 					.whereRef("s.version", "=", "r.version")
@@ -189,7 +205,7 @@ function reviewRows(db: Transaction<DB>, filter?: URLSearchParams) {
 				select from knowledge_revision_topic t
 				where (t.item_id, t.version, t.topic) = (r.item_id, r.version, ${value("topic")})
 			))
-			and ((${value("source_id")}::uuid is null and r.status not in ('approved', 'retired')) or exists (
+			and ((${value("source_id")}::uuid is null and r.status not in ('approved', 'retired', 'reference')) or exists (
 				select from knowledge_source source where (source.item_id, source.version) = (r.item_id, r.version)
 					and (${value("source_id")}::uuid is null or source.id = ${value("source_id")}::uuid)
 			))

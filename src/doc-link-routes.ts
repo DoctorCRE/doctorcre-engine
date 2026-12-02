@@ -41,7 +41,7 @@ import {
 	startDocTurn,
 } from "./doc-queue.ts";
 import type { DocSkillBindings } from "./doc-skill-results.ts";
-import { DocVisualRefusal } from "./doc-tools.ts";
+import { DocAnswerRefusal, DocVisualRefusal } from "./doc-tools.ts";
 import type { DB } from "./next-database.d.ts";
 import { answerNextSave, type NextSaveEnv, userStamp } from "./next-door.ts";
 import { ACTING_USER } from "./next-save.ts";
@@ -130,7 +130,9 @@ export function docLinkCredential(c: Pick<Context<WriterEnv>, "req">) {
 }
 
 function supportsIsolatedPrompt(boundary: string | undefined) {
-	return boundary === "2" || boundary === docLinkPromptBoundary;
+	return (
+		boundary === "2" || boundary === "3" || boundary === docLinkPromptBoundary
+	);
 }
 
 function supportsPromptBoundary(boundary: string | undefined) {
@@ -366,7 +368,12 @@ export async function completeDocLink(c: Context<WriterEnv>) {
 			const status = result ? await finishDocTurn(tx, owner, result) : 400;
 			return new Response(null, { status, headers: noStore });
 		} catch (error) {
-			if (!(error instanceof DocVisualRefusal)) throw error;
+			if (
+				!(
+					error instanceof DocVisualRefusal || error instanceof DocAnswerRefusal
+				)
+			)
+				throw error;
 			return Response.json(error.body, { status: 422, headers: noStore });
 		}
 	});

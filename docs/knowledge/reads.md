@@ -31,6 +31,16 @@ The new-schema deal detail response includes `plan.todo_history`. Each entry has
 | **Knowledge** in the app                                                                | Find by topic, kind, workflow, source, deal kind, practice type or stage. Open current, proposed, reference and past revisions with their dates and attribution. Edit a draft, propose it and approve, decline or retire a revision. Private means only the owner can see it. |
 | [Deal page Client portal](../screens/deals.md#client-portal)                            | Preview the client copy, approve the exact preview and download it. The deal's existing website access follows its own rules.                                                                                                                                                 |
 
+## Ask Doc knowledge tools
+
+`search_knowledge` returns up to eight compact cards with titles, headings, excerpts, dates, and evidence labels. It accepts a query, a deal ID, or a topic, concept, phase, deal kind, or practice type filter. If you supply a deal ID outside the turn's context, establish access to the deal first. Search expands synonyms and active deal concepts. It orders partner overrides first, followed by current standards, dated snapshots or stale guidance, and historical lessons. When live items share a concept or topic and kind, the lower-ranked card points to the first card in that group.
+
+`read_knowledge_items` loads one to three distinct IDs in request order. It returns full notes, typed values, overrides for the supplied deal, accessible sources, and superseded item IDs. It lists missing or inaccessible items in `unavailable_ids`. Only live approved revisions and sealed reference lessons are eligible. Lender snapshots and historical lessons keep their evidence labels and source dates.
+
+To cite a card, load it first. Cite the returned `knowledge:<id>:<version>` or `knowledge_source:<id>` key. Shared answers keep exact revision links when the recipient can access the evidence.
+
+A turn has four knowledge and template reads separate from its four business-record reads. The LOI comparison skill can use up to nine business-record reads for document text. `read_playbook` and `read_guidance` also use the knowledge pool and return citable evidence directly.
+
 ## Knowledge review
 
 These doors use a partner session and paths under `/api/engine`. A private revision is visible to its owner. An approved or retired revision needs an accessible source to appear in review.

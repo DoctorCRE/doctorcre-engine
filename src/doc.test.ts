@@ -3343,7 +3343,7 @@ for (const outcome of [
 					method: "POST",
 					headers: {
 						Authorization: `Bearer ${credential}`,
-						"Doc-Link-Prompt-Boundary": "3",
+						"Doc-Link-Prompt-Boundary": "4",
 					},
 					body: JSON.stringify({
 						kind: "request",
@@ -4174,7 +4174,7 @@ test("reloads a multi-turn conversation with hoisted docLinkState, batched email
 					method: "POST",
 					headers: {
 						Authorization: `Bearer ${credential}`,
-						"Doc-Link-Prompt-Boundary": "3",
+						"Doc-Link-Prompt-Boundary": "4",
 						"Doc-Link-Backend": "claude",
 					},
 					body: JSON.stringify({

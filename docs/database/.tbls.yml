@@ -81,12 +81,17 @@ viewpoints:
     desc: Sourced knowledge, revisions, and applicability.
     distance: 0
     tables:
+      - next.company_document_template
+      - next.knowledge_concept
+      - next.knowledge_concept_link
+      - next.knowledge_concept_synonym
       - next.knowledge_import_reconciliation
       - next.knowledge_item
       - next.knowledge_revision
       - next.knowledge_revision_topic
       - next.knowledge_scope
       - next.knowledge_source
+      - next.knowledge_supersession
       - next.knowledge_topic
       - next.practice_stage
   - id: workflows

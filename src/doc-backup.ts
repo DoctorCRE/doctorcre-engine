@@ -6,7 +6,7 @@ import { docLinkOwnerTransaction } from "./doc-link.ts";
 import { docPrompt } from "./doc-prompt.ts";
 import { claimDocWork, finishDocTurn, saveDocJudgment } from "./doc-queue.ts";
 import { withDocTools } from "./doc-tool-session.ts";
-import { DocVisualRefusal } from "./doc-tools.ts";
+import { DocAnswerRefusal, DocVisualRefusal } from "./doc-tools.ts";
 import { failureKind } from "./failure.ts";
 import {
 	dispatchFollowUp,
@@ -32,6 +32,12 @@ type BackupConfig = {
 	writer: string;
 };
 const backupPrompt = docPrompt.replace("The JSON on stdin", "The input JSON");
+type Correction = (
+	| { fields: string[] }
+	| { error: string; [key: string]: unknown }
+) & {
+	answer: unknown;
+};
 const backupLockTimeout = sql`set local lock_timeout = '1s'`;
 
 function backupOwnerTransaction<T>(
@@ -78,7 +84,7 @@ async function answerTurn(
 			}),
 		);
 	const start = performance.now();
-	const ask = async (correction?: { fields: string[]; answer: unknown }) => {
+	const ask = async (correction?: Correction) => {
 		const requestStart = performance.now();
 		const session = await toolSession(async (client, timeout) => ({
 			tools: (await client.listTools()).tools,
@@ -122,26 +128,38 @@ async function answerTurn(
 				}),
 			);
 		} catch (error) {
-			if (error instanceof DocVisualRefusal) return error;
+			if (
+				error instanceof DocVisualRefusal ||
+				error instanceof DocAnswerRefusal
+			)
+				return error;
 			throw error;
 		}
 	}
 
-	const result = await ask();
-	const creditsExhausted = result?.kind === "credits_exhausted";
+	let result = await ask();
+	let retriedRefusal = false;
 	try {
-		if (result?.kind === "answer") {
+		while (result?.kind === "answer") {
 			const answer = parseAnswer(result.text);
 			const status = await saveAnswer(answer);
-			if (status instanceof DocVisualRefusal) {
-				const retry = await ask({ fields: status.body.fields, answer });
-				if (retry?.kind === "answer") await saveAnswer(parseAnswer(retry.text));
-				return retry?.kind === "credits_exhausted";
-			}
-			if (status !== 422) return false;
+			if (status === 422) break;
+			if (
+				!(
+					status instanceof DocVisualRefusal ||
+					status instanceof DocAnswerRefusal
+				)
+			)
+				return false;
+			if (retriedRefusal) break;
+			retriedRefusal = true;
+			const { status: _status, ...details } = status.body;
+			result = await ask({ ...details, answer });
 		}
 		const kind =
-			result?.kind === "credits_exhausted" && result.beforeTools
+			!retriedRefusal &&
+			result?.kind === "credits_exhausted" &&
+			result.beforeTools
 				? "backup_credit_refused"
 				: "failed";
 		await backupOwnerTransaction(writer, owner, (tx) =>
@@ -150,7 +168,7 @@ async function answerTurn(
 	} catch (error) {
 		console.warn("Doc backup completion failed:", failureKind(error));
 	}
-	return creditsExhausted;
+	return result?.kind === "credits_exhausted";
 }
 
 async function answerMail(

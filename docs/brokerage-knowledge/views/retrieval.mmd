@@ -1,0 +1,24 @@
+flowchart TD
+    n0(["Ask Doc turn claimed<br/>boundary 4 · 5 tools unlocked · BK-6"]):::terminal
+    n1["DocClaimState pools<br/>reads <= 4 | knowledge_reads <= 4"]:::step
+    n2(["read(deal)<br/>Facts + uncitable brokerage_context"]):::worker
+    n3(["search_knowledge<br/>Synonyms + postures · max 8 cards · BK-7"]):::worker
+    n4{"Gate 1 Boundary<br/>0 sources registered"}:::gate
+    n5(["read_knowledge_items<br/>1–3 full revisions · approved + lessons · BK-8"]):::worker
+    n6["withDocTools state save<br/>Full hash save + source keys · BK-6"]:::step
+    n7(["Ready for answer or action gates"]):::terminal
+    n8(["Budget exhausted<br/>Pool limit reached"]):::terminal
+    n0 --> n1
+    n1 -->|"uses reads pool"| n2
+    n1 -->|"uses knowledge_reads"| n3
+    n1 -->|"pool == 4"| n8
+    n2 -->|"active postures"| n3
+    n3 -->|"compact cards"| n4
+    n4 -->|"select 1–3 item_ids"| n5
+    n5 --> n6
+    n6 --> n7
+    classDef stage fill:#dcebf8,stroke:#315675,color:#10283b
+    classDef step fill:#edf3f8,stroke:#597187,color:#132638
+    classDef worker fill:#d7f0e8,stroke:#357369,color:#133c36
+    classDef gate fill:#fff0c9,stroke:#89641f,color:#3f2b0b
+    classDef terminal fill:#f0f0f0,stroke:#666666,color:#202020

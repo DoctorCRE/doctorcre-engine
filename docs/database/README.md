@@ -194,7 +194,7 @@ config:
 flowchart LR
   a-deals["Deals"]
   a-knowledge["Knowledge"]
-  a-deals ---|3| a-knowledge
+  a-deals ---|6| a-knowledge
   a-workflows["Workflows"]
   a-deals ---|7| a-workflows
   a-imported-deals["Imported deals"]
@@ -259,7 +259,7 @@ config:
 flowchart LR
   a-knowledge["Knowledge"]
   a-workflows["Workflows"]
-  a-knowledge ---|6| a-workflows
+  a-knowledge ---|7| a-workflows
   a-documents["Documents"]
   a-knowledge ---|1| a-documents
   a-activity["Activity"]
@@ -267,9 +267,9 @@ flowchart LR
   a-home-calendar["Home and calendar"]
   a-knowledge ---|1| a-home-calendar
   a-doc["Doc"]
-  a-knowledge ---|1| a-doc
+  a-knowledge ---|2| a-doc
   a-users-jobs["Users and jobs"]
-  a-knowledge ---|23| a-users-jobs
+  a-knowledge ---|38| a-users-jobs
   a-changes-preferences["Changes and preferences"]
   a-knowledge ---|1| a-changes-preferences
   click a-knowledge href "https://github.com/DoctorCRE/doctorcre-engine/blob/main/docs/database/tables/viewpoint-knowledge.md"

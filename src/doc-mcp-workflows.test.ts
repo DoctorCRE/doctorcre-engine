@@ -251,7 +251,7 @@ test("Doc charts a precise guidance amount and round-trips sources on the same r
 	await saveAnswer(credential, id, checked);
 });
 
-test("deal follow-up uses four reads and keeps verified facts if optional Knowledge fails", async () => {
+test("deal follow-up uses both read pools and keeps verified facts if optional Knowledge fails", async () => {
 	const topic = "deal_follow_up";
 	const playbook = await knowledgeRevision({
 		title: "Example lease follow-up",
@@ -280,7 +280,12 @@ test("deal follow-up uses four reads and keeps verified facts if optional Knowle
 		(await tool(request, "read_guidance", filters)).guidance[0].item_id,
 		guidance,
 	);
-	await tool(request, "read_guidance", filters, true);
+	await tool(request, "read_guidance", filters);
+	await tool(request, "read_guidance", filters);
+	assert.match(
+		await tool(request, "read_guidance", filters, true),
+		/Doc knowledge read limit exceeded/,
+	);
 	const partial = {
 		kind: "answer",
 		text: "The lease is pending.",
@@ -312,7 +317,7 @@ test("deal follow-up uses four reads and keeps verified facts if optional Knowle
 	}
 });
 
-test("a picked deal scopes four reply reads for unfiled mail", async (t) => {
+test("a picked deal scopes reply and knowledge reads for unfiled mail", async (t) => {
 	const topic = "email_reply";
 	const playbook = await knowledgeRevision({
 		title: "Example reply playbook",
@@ -358,6 +363,8 @@ test("a picked deal scopes four reply reads for unfiled mail", async (t) => {
 		(await tool(request, "read_guidance", filters)).guidance[0].item_id,
 		guidance,
 	);
+	await tool(request, "read_mail", { activity_id: mail });
+	await tool(request, "read_mail", { activity_id: mail });
 	await tool(request, "read_mail", { activity_id: mail }, true);
 	assert.equal(
 		(
@@ -559,7 +566,7 @@ test("an authorized deal uses exact scope precedence and the app's typed workflo
 	});
 	const validated = await tool(request, "validate_answer", {
 		kind: "answer",
-		text: "The source says 123. The partner override is 145 for the recorded deal reason.",
+		text: `The source checked on ${reported.guidance[0].snapshot_date} says 123. The partner override is 145 for the recorded deal reason. Verify the current source before relying on it.`,
 		sources: [reported.guidance[0].sources[0].evidence.source],
 	});
 	const turn = await saveAnswer(credential, id, validated);
@@ -1427,6 +1434,8 @@ test("filing resolves the exact pending review and previews the selected open de
 	assert.ok(
 		Array.isArray((await tool(named, "read_guidance", { topic })).guidance),
 	);
+	await tool(named, "read_mail", { activity_id: activity });
+	await tool(named, "read_mail", { activity_id: activity });
 	await tool(named, "read_mail", { activity_id: activity }, true);
 	await tool(
 		named,
@@ -1553,13 +1562,7 @@ test("each record skill starts from its exact bound record with a minimal tool s
 			deal,
 			sameNameDeal,
 			"requirement_email",
-			[
-				"draft_from_template",
-				"read",
-				"read_document_text",
-				"propose_save",
-				"validate_answer",
-			],
+			["read", "read_document_text", "propose_save", "validate_answer"],
 		],
 		[
 			"deal",
@@ -1584,7 +1587,12 @@ test("each record skill starts from its exact bound record with a minimal tool s
 		}>();
 		assert.deepEqual(
 			result.tools.map(({ name }) => name).sort(),
-			[...wanted].sort(),
+			[
+				...wanted,
+				"search_knowledge",
+				"read_knowledge_items",
+				"draft_from_template",
+			].sort(),
 		);
 		const source = `${kind}:${id}`;
 		const clarify = {

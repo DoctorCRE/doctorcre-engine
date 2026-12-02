@@ -1,0 +1,35 @@
+flowchart TD
+    n0(["Offline inventory & templates"]):::terminal
+    n1["1. Import & Batch Approve<br/>BK-16, BK-17 · #1823"]:::stage
+    n2["2. Postgres Ontology & SQL<br/>BK-1..BK-5 · #1818"]:::stage
+    n3(["Partner asks Doc or drafts"]):::terminal
+    n4["3. Dual Retrieval & Claim<br/>BK-6..BK-8 · #1819"]:::stage
+    n5{"4. Answer Gates 1, 3 & 6<br/>BK-9, BK-11, BK-12 · #1820"}:::gate
+    n6{"5. Action Gate 2<br/>BK-10 · #1820"}:::gate
+    n7["6. QuickParts & Fence<br/>BK-13, BK-14 · #1821"]:::stage
+    n8["7. Word & Excel Templates<br/>BK-15 · #1822"]:::stage
+    n9(["Answer saved & shared"]):::terminal
+    n10(["Email / reply released"]):::terminal
+    n11(["Document filed on deal"]):::terminal
+    n12(["422 / 409 Refusal"]):::terminal
+    n0 -->|"SHA-256 copy & partner approval"| n1
+    n1 -->|"Approved + reference rows"| n2
+    n3 -->|"Claim: 4 reads + 4 knowledge"| n4
+    n2 -->|"Live revisions & deal postures"| n4
+    n4 -->|"Sources registered"| n5
+    n4 -->|"Action or draft"| n6
+    n5 -->|"Verified + caveats"| n9
+    n5 -.->|"1-shot 422 recovery"| n4
+    n5 -->|"2nd refusal"| n12
+    n6 -->|"Rules unread (422)"| n12
+    n6 -->|"Email / reply"| n7
+    n6 -->|"Word / Excel"| n8
+    n7 -->|"Clean approve"| n10
+    n7 -->|"Unfilled markers (409)"| n12
+    n8 -->|"Staged & confirmed"| n11
+    n8 -->|"Formula protected (422)"| n12
+    classDef stage fill:#dcebf8,stroke:#315675,color:#10283b
+    classDef step fill:#edf3f8,stroke:#597187,color:#132638
+    classDef worker fill:#d7f0e8,stroke:#357369,color:#133c36
+    classDef gate fill:#fff0c9,stroke:#89641f,color:#3f2b0b
+    classDef terminal fill:#f0f0f0,stroke:#666666,color:#202020

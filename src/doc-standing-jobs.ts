@@ -1,6 +1,6 @@
 import { sql, type Transaction } from "kysely";
 import { z } from "zod";
-import { docText } from "./doc-record-save.ts";
+import { docText } from "./doc-text.ts";
 import type { DB } from "./next-database.d.ts";
 import { ACTING_USER } from "./next-save.ts";
 import { isUuid } from "./uuid.ts";

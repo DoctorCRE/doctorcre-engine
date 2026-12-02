@@ -1,0 +1,501 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light">
+<title>#1817 Brokerage Knowledge Blueprint</title>
+<style>:root {
+  color-scheme: only light;
+  font-family: "Inter", system-ui, sans-serif;
+  font-size: 16px;
+  color: #152433;
+  background: #fff;
+  --ink: #152433;
+  --muted: #4b6071;
+  --line: #d5e0e6;
+  --blue: #184e7b;
+  --wash: #f4f8fb;
+}
+* { box-sizing: border-box; }
+body { margin: 0; background: white; line-height: 1.55; }
+a { color: var(--blue); text-underline-offset: .18em; }
+a:hover { color: #0b3456; }
+:focus-visible { outline: 3px solid #236b9b; outline-offset: 3px; }
+.shell { max-width: 1540px; margin: 0 auto; display: grid; grid-template-columns: 225px minmax(0, 1fr); }
+aside { padding: 32px 20px 40px; border-right: 1px solid var(--line); align-self: start; position: sticky; top: 0; max-height: 100vh; overflow: auto; }
+.brand { display: block; color: var(--ink); font-size: 24px; font-weight: 760; text-decoration: none; letter-spacing: -.04em; }
+.brand small { display: block; color: var(--muted); font-size: 13px; letter-spacing: 0; font-weight: 500; }
+nav { margin-top: 24px; }
+nav h2 { font-size: 13px; margin: 18px 0 4px; color: var(--muted); }
+
+main { min-width: 0; padding: 40px clamp(20px, 4vw, 60px) 72px; }
+.page { margin-bottom: 56px; }
+.page[hidden] { display: none; }
+.page-head { border-bottom: 1px solid var(--line); padding-bottom: 18px; margin-bottom: 20px; }
+h1 { font-size: clamp(27px, 4vw, 43px); line-height: 1.1; letter-spacing: -.045em; margin: 0 0 12px; }
+h2 { font-size: 19px; line-height: 1.28; letter-spacing: -.02em; margin: 0 0 8px; }
+h3 { font-size: 16px; }
+p { margin: 0 0 12px; }
+.page-head p { max-width: 62ch; color: var(--muted); margin: 0; }
+.diagram { margin: 0; border: 1px solid var(--line); border-radius: 12px; overflow: hidden; }
+.diagram-tools { display: flex; gap: 7px; padding: 10px; align-items: center; background: var(--wash); border-bottom: 1px solid var(--line); }
+.diagram-tools > span { margin-left: auto; color: var(--muted); font-size: 13px; }
+button { font: inherit; color: var(--ink); background: white; border: 1px solid #9eafbc; border-radius: 5px; min-width: 38px; padding: 3px 10px; cursor: pointer; }
+button:hover { background: #eaf2f8; }
+.canvas { position: relative; background: white; height: clamp(300px, 62vh, 690px); overflow: hidden; touch-action: none; cursor: grab; }
+.canvas.dragging { cursor: grabbing; }
+.canvas img { display: block; position: absolute; max-width: none; transform-origin: 0 0; user-select: none; pointer-events: none; }
+.legend { display: flex; gap: 15px; flex-wrap: wrap; color: var(--muted); font-size: 14px; padding: 10px 0; }
+.stage-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; margin: 7px 0 20px; }
+.stage-grid a { text-decoration: none; border: 1px solid var(--line); background: var(--wash); border-radius: 8px; padding: 11px 13px; }
+.stage-grid a:hover { border-color: #5e81a0; }
+.stage-grid span { display: block; color: var(--muted); font-size: 15px; }
+.baseline { color: var(--muted); }
+.file-panel { margin: 15px 0 22px; padding: 15px; border: 1px solid var(--line); border-radius: 9px; background: var(--wash); }
+.file-list { list-style: none; padding: 0; margin: 0; display: flex; flex-wrap: wrap; gap: 7px; }
+.file-chip { display: flex; align-items: center; border: 1px solid #c7d5df; border-radius: 6px; background: white; padding: 3px 7px; gap: 6px; }
+.file-chip > span { color: var(--muted); }
+.file-details summary { list-style: none; cursor: pointer; color: var(--blue); }
+.file-details summary::-webkit-details-marker { display: none; }
+.file-pop { display: none; position: fixed; inset: auto auto 18px 50%; transform: translateX(-50%); z-index: 3; width: min(540px, calc(100vw - 26px)); max-height: 55vh; overflow: auto; background: white; color: var(--ink); padding: 15px 18px; border: 1px solid #839cac; border-radius: 11px; box-shadow: 0 8px 32px #17283c33; }
+.file-details[open] .file-pop { display: block; }
+@media (hover: hover) {
+  .file-chip:hover .file-pop { display: block; }
+}
+.file-pop pre { margin: 4px 0 10px; font-size: 14px; line-height: 1.35; overflow: auto; }
+.gate-list { display: flex; flex-wrap: wrap; gap: 7px; list-style: none; padding: 0; }
+.gate-pop { width: min(520px, calc(100vw - 26px)); max-height: 80vh; overflow: auto; padding: 15px 18px; border: 1px solid #839cac; border-radius: 11px; box-shadow: 0 8px 32px #17283c33; }
+.gate-pop h3 { margin-top: 0; }
+.kind, dt { font-weight: 650; color: var(--muted); }
+dd { margin: 0 0 8px; overflow-wrap: anywhere; }
+.columns { display: grid; grid-template-columns: 1.25fr 1fr; gap: 24px; margin-top: 18px; }
+.steps { padding-left: 21px; }
+.steps li { margin-bottom: 8px; }
+.steps p { margin: 0; color: var(--muted); }
+.reference, .decision-list article { border-top: 1px solid var(--line); padding: 14px 0; }
+.reference summary { font-weight: 650; cursor: pointer; margin-bottom: 8px; }
+.decision-links { display: flex; flex-wrap: wrap; gap: 10px; }
+.all-files { padding: 0; list-style: none; }
+.all-files li { border-top: 1px solid var(--line); padding: 8px 0; overflow-x: auto; }
+.all-files code { white-space: nowrap; font-size: 14px; }
+.all-files p { color: var(--muted); margin: 2px 0 0; }
+@media (max-width: 760px) {
+  .shell { display: block; }
+  aside { position: static; max-height: none; border-right: 0; border-bottom: 1px solid var(--line); padding: 14px 20px; }
+  nav { margin-top: 8px; }
+  nav h2 { margin: 6px 0 0; }
+  .nav-group { display: flex; flex-wrap: wrap; }
+  nav a { padding: 2px 7px; }
+  main { padding-top: 24px; }
+  .stage-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .columns { grid-template-columns: 1fr; gap: 7px; }
+  .diagram-tools > span { font-size: 12px; }
+}
+</style>
+</head>
+<body>
+<div class="shell">
+  <aside>
+    <a class="brand" href="#overview">Brokerage Knowledge <small>#1817 Blueprint &middot; Gate 1</small></a>
+    <nav aria-label="Blueprint navigation">
+      <div class="nav-group">
+        <a href="#overview">Overview statechart</a>
+        <a href="#reconcile">Keep-or-drop &amp; catches</a>
+        <a href="#lanes">Lanes &amp; verification</a>
+      </div>
+      <h2>Stage Statecharts</h2>
+      <div class="nav-group"><a href="#ontology">1. Import, Approval &amp; SQL Ontology</a><a href="#retrieval">2. Dual Read Pools &amp; Retrieval</a><a href="#gates">3. Mechanical Answer &amp; Action Gates</a><a href="#quickparts">4. QuickParts &amp; Mailbox Fence</a><a href="#file_templates">5. Word &amp; Excel R2 Templates</a></div>
+      <h2>Drawing Docs</h2>
+      <div class="nav-group">
+        <a href="README.md">README</a>
+        <a href="flows.md">Flows (BK-1&ndash;18)</a>
+        <a href="current-state.md">Current state &amp; probes</a>
+        <a href="slices.md">Slices</a>
+        <a href="lanes.md">Lanes</a>
+        <a href="decisions.md">Decisions</a>
+        <a href="glossary.md">Glossary</a>
+        <a href="verification.md">Verification</a>
+      </div>
+    </nav>
+  </aside>
+  <main>
+    <section class="page" id="overview">
+  <header class="page-head"><h1>Overview · End-to-End Statechart</h1><p>From offline import & partner approval to Ask Doc retrieval, 6 mechanical gates, QuickParts, and Word/Excel filing. (<code>BK-1–BK-17 · #1817</code>)</p></header>
+  <figure class="diagram" aria-label="Overview · End-to-End Statechart diagram">
+  <div class="diagram-tools" role="toolbar" aria-label="Diagram controls">
+    <button data-view="out" type="button" aria-label="Zoom out">&minus;</button>
+    <button data-view="in" type="button" aria-label="Zoom in">+</button>
+    <button data-view="reset" type="button">Fit</button>
+    <span>Drag to pan &middot; Scroll or pinch to zoom</span>
+  </div>
+  <div class="canvas" role="application" aria-label="Overview · End-to-End Statechart. Arrow keys pan, plus and minus zoom.">
+    <img src="views/overview.svg" draggable="false" alt="Overview · End-to-End Statechart statechart flow diagram" />
+  </div>
+</figure>
+  <p class="legend"><span>▰ Stage</span><span>▱ Step / SQL</span><span>◉ Tool / Model</span><span>◇ Mechanical Gate</span><span>○ Entry / Refusal / Terminal</span></p>
+
+<div class="stage-grid">
+  <a href="#ontology"><strong>1. Ontology &amp; Approval</strong><span>5 thin Postgres tables, SQL deal postures, supersession DAG, SHA-256 batch approval (#1818, #1823).</span></a>
+  <a href="#retrieval"><strong>2. Dual Retrieval</strong><span>4+4 read pools, uncitable 4-tier search_knowledge cards, read_knowledge_items, withDocTools hash fix (#1819).</span></a>
+  <a href="#gates"><strong>3. Answer &amp; Action Gates</strong><span>Gates 1, 2, 3 &amp; 6 enforced mechanically + 1-shot 422 recovery; 0 extra reads on plain factual lookups (#1820).</span></a>
+  <a href="#quickparts"><strong>4. QuickParts &amp; Mailbox Fence</strong><span>Universal draft_from_template, event=null phase fix, preserve FILL/CHOOSE, 409 approval fence (#1821).</span></a>
+  <a href="#file_templates"><strong>5. Word &amp; Excel Templates</strong><span>Worker-native R2 .docx/.xlsx population, 422 formula protection, fullCalcOnLoad, red FILL &amp; clauses (#1822).</span></a>
+  <a href="#reconcile"><strong>Keep-or-Drop &amp; Lanes</strong><span>7 real-code catches at 9a51a442, 40/40 base probes, 3/3 negative controls, and &le;3 concurrent lanes.</span></a>
+</div>
+<p class="baseline">Gate 1 target drawing &middot; Pinned base <code>9a51a442b7fc895676c301cdf7a9059e506d3ed9</code> (<code>origin/main</code> incl. #1816) &middot; v2 <code>#1824</code> (<code>BK-18</code>) reserved</p>
+
+</section><section class="page" id="ontology">
+  <header class="page-head"><h1>1. Import, Approval &amp; SQL Ontology</h1><p>Offline SHA-256 copy, partner-only batch approval, supersession DAG, deterministic SQL deal postures, and recipient-scoped shared-chat visibility. (<code>BK-1–BK-5, BK-16–BK-17 · #1818 & #1823</code>)</p></header>
+  <figure class="diagram" aria-label="1. Import, Approval &amp; SQL Ontology diagram">
+  <div class="diagram-tools" role="toolbar" aria-label="Diagram controls">
+    <button data-view="out" type="button" aria-label="Zoom out">&minus;</button>
+    <button data-view="in" type="button" aria-label="Zoom in">+</button>
+    <button data-view="reset" type="button">Fit</button>
+    <span>Drag to pan &middot; Scroll or pinch to zoom</span>
+  </div>
+  <div class="canvas" role="application" aria-label="1. Import, Approval &amp; SQL Ontology. Arrow keys pan, plus and minus zoom.">
+    <img src="views/ontology.svg" draggable="false" alt="1. Import, Approval &amp; SQL Ontology statechart flow diagram" />
+  </div>
+</figure>
+  <p class="legend"><span>▰ Stage</span><span>▱ Step / SQL</span><span>◉ Tool / Model</span><span>◇ Mechanical Gate</span><span>○ Entry / Refusal / Terminal</span></p>
+
+<div class="columns">
+  <section><h2>Tables &amp; SQL Contracts (<code>BK-1</code>&ndash;<code>BK-5</code>)</h2>
+    <ul class="steps">
+      <li><strong>Five thin Postgres tables (<code>BK-1</code>)</strong><p><code>knowledge_concept</code>, <code>knowledge_concept_synonym</code> (trgm), <code>company_document_template</code>, <code>knowledge_concept_link</code> (zero scope columns), and acyclic <code>knowledge_supersession</code>. Forced RLS, stamps, and change exclusion.</p></li>
+      <li><strong>Scope &amp; revision extensions (<code>BK-2</code>)</strong><p>Adds <code>(phase, concept)</code> to <code>knowledge_scope</code> and <code>(gate_on, stored FTS search_vector)</code> to <code>knowledge_revision</code>, mirrored in partner review/draft doors.</p></li>
+      <li><strong>Live supersession, lesson RLS &amp; shared chats (<code>BK-3</code>)</strong><p><code>live_knowledge_revision</code> hides superseded items; <code>doc_knowledge_owner</code> widens to <code>('approved', 'reference')</code>; <code>remember_doc_share_sources</code> checks combined <code>reads + knowledge_reads</code>; <code>doc_share_visible_turns</code> evaluates recipient access.</p></li>
+      <li><strong>Derived SQL deal postures (<code>BK-4</code>)</strong><p><code>deal_active_concepts(deal_id)</code> computes <code>competing_leverage</code>, <code>cash_deal_cya</code>, <code>renewal_posture</code>, <code>de_novo_startup</code> + data-driven synonym matches (never hardcoded firm names).</p></li>
+    </ul>
+  </section>
+  <section><h2>Import &amp; Batch Approval (<code>BK-16</code>&ndash;<code>BK-17</code>)</h2>
+    <ul class="steps">
+      <li><strong>Offline ontology copy (<code>BK-16</code>)</strong><p><code>schema/copy-knowledge.sql</code> upserts concepts, synonyms, links, supersessions, scopes, and <code>gate_on</code> idempotently while keeping SHA-256 reconciliation guards intact.</p></li>
+      <li><strong>Partner batch approval (<code>BK-17</code>)</strong><p><code>scripts/approve-knowledge-batch.ts</code> verifies exact SHA-256 fingerprints against stored drafts and calls <code>decide_knowledge_revision</code> strictly under an approving partner's <code>app_user</code> ID (never a job).</p></li>
+    </ul>
+  </section>
+</div>
+
+</section><section class="page" id="retrieval">
+  <header class="page-head"><h1>2. Dual Read Pools &amp; Retrieval</h1><p>Separate reads &lt;= 4 and knowledge_reads &lt;= 4 pools, uncitable search_knowledge compact cards, selective read_knowledge_items, and full claim_state hash persistence. (<code>BK-6–BK-8 · #1819</code>)</p></header>
+  <figure class="diagram" aria-label="2. Dual Read Pools &amp; Retrieval diagram">
+  <div class="diagram-tools" role="toolbar" aria-label="Diagram controls">
+    <button data-view="out" type="button" aria-label="Zoom out">&minus;</button>
+    <button data-view="in" type="button" aria-label="Zoom in">+</button>
+    <button data-view="reset" type="button">Fit</button>
+    <span>Drag to pan &middot; Scroll or pinch to zoom</span>
+  </div>
+  <div class="canvas" role="application" aria-label="2. Dual Read Pools &amp; Retrieval. Arrow keys pan, plus and minus zoom.">
+    <img src="views/retrieval.svg" draggable="false" alt="2. Dual Read Pools &amp; Retrieval statechart flow diagram" />
+  </div>
+</figure>
+  <p class="legend"><span>▰ Stage</span><span>▱ Step / SQL</span><span>◉ Tool / Model</span><span>◇ Mechanical Gate</span><span>○ Entry / Refusal / Terminal</span></p>
+
+<div class="columns">
+  <section><h2>Dual Pools &amp; Persistence (<code>BK-6</code>)</h2>
+    <ul class="steps">
+      <li><strong>Independent 4 + 4 caps</strong><p><code>reads &lt;= 4</code> for business records; <code>knowledge_reads &lt;= 4</code> for knowledge &amp; template tools (defaults to <code>0</code> for existing turns).</p></li>
+      <li><strong><code>withDocTools</code> state persistence catch</strong><p><code>src/doc-tool-session.ts:96&ndash;100</code> previously persisted <code>claim_state</code> only when <code>reads</code>, <code>comparison</code>, or <code>skill_artifact</code> changed. Updated to compare full state hash so HTTP MCP knowledge reads never drop <code>sources</code>.</p></li>
+      <li><strong>Mac Doc Link boundary <code>"4"</code></strong><p>Unlocks <code>search_knowledge</code>, <code>read_knowledge_items</code>, <code>draft_from_template</code>, <code>draft_from_file_template</code>, and <code>stage_skill_result</code> in <code>scripts/doc-link-backends.ts</code>.</p></li>
+    </ul>
+  </section>
+  <section><h2>Two-Step Retrieval (<code>BK-7</code>&ndash;<code>BK-8</code>)</h2>
+    <ul class="steps">
+      <li><strong>Stage 1: <code>search_knowledge</code></strong><p>Synonym + <code>deal_active_concepts</code> expansion, 4-tier recency-wins sort (override &gt; standard &gt; dated snapshot &gt; historical lesson), max 8 compact cards with <code>headings[]</code>, <code>ts_headline</code> snippet, <code>recency_winner</code>, and <code>newer_peer</code>. Registers <strong>0</strong> sources.</p></li>
+      <li><strong>Stage 2: <code>read_knowledge_items</code></strong><p>Loads 1&ndash;3 full revisions (live approved + sealed <code>lesson</code> reference rows), emits <code>dated_lender_snapshot</code> / <code>historical_lesson</code> labels, registers <code>knowledge:&lt;id&gt;:&lt;ver&gt;</code> + <code>knowledge_source:&lt;id&gt;</code>, and preserves share hrefs.</p></li>
+    </ul>
+  </section>
+</div>
+
+</section><section class="page" id="gates">
+  <header class="page-head"><h1>3. Mechanical Answer &amp; Action Gates</h1><p>Zero-false-positive factual path, Gates 1, 2, 3 & 6 enforcement on validate_answer / finishDocTurn, and generalized 1-shot 422 recovery loop. (<code>BK-9–BK-12 · #1820</code>)</p></header>
+  <figure class="diagram" aria-label="3. Mechanical Answer &amp; Action Gates diagram">
+  <div class="diagram-tools" role="toolbar" aria-label="Diagram controls">
+    <button data-view="out" type="button" aria-label="Zoom out">&minus;</button>
+    <button data-view="in" type="button" aria-label="Zoom in">+</button>
+    <button data-view="reset" type="button">Fit</button>
+    <span>Drag to pan &middot; Scroll or pinch to zoom</span>
+  </div>
+  <div class="canvas" role="application" aria-label="3. Mechanical Answer &amp; Action Gates. Arrow keys pan, plus and minus zoom.">
+    <img src="views/gates.svg" draggable="false" alt="3. Mechanical Answer &amp; Action Gates statechart flow diagram" />
+  </div>
+</figure>
+  <p class="legend"><span>▰ Stage</span><span>▱ Step / SQL</span><span>◉ Tool / Model</span><span>◇ Mechanical Gate</span><span>○ Entry / Refusal / Terminal</span></p>
+
+<div class="columns">
+  <section><h2>Mechanical Refusal Codes (<code>BK-9</code>&ndash;<code>BK-12</code>)</h2>
+    <ul class="steps">
+      <li><strong>Gate 1 &middot; <code>422 unread_knowledge_citation</code></strong><p>Refuses citing any <code>knowledge</code> or <code>knowledge_source</code> key absent from <code>claim_state.sources</code>.</p></li>
+      <li><strong>Gate 2 &middot; <code>422 mandatory_rules_unread</code></strong><p>Enforced on <code>propose_save</code>, <code>draft_from_file_template</code>, <strong>and</strong> completion (closing direct-proposal bypass) using compact uncitable <code>brokerage_context</code>.</p></li>
+      <li><strong>Gate 3 &middot; <code>422 mandatory_advisory_rules_unread</code></strong><p>Selects <code>t.question</code> in <code>withDocTools</code> and <code>finishDocTurn</code>; enforces concept-matched <code>'advisory' = any(gate_on)</code> rules while letting plain factual lookups pass with <strong>0 extra reads</strong>.</p></li>
+      <li><strong>Gate 6 &middot; <code>422 dated_snapshot_requires_caveat</code></strong><p>Requires snapshot/checked date + verify-live-terms caveat on <code>dated_lender_snapshot</code> / <code>stale_approved_knowledge</code> and emits structured <code>answer.caveats</code> badges.</p></li>
+    </ul>
+  </section>
+  <section><h2>Generalized 1-Shot Recovery Loop</h2>
+    <ul class="steps">
+      <li><strong><code>scripts/doc-link.ts</code> &amp; <code>src/doc-backup.ts</code></strong><p>Generalizes the existing 1-shot <code>422 DocVisualRefusal</code> correction prompt so <code>DocAnswerRefusal</code> triggers one clean recovery turn on the same <code>claim_id</code> instead of failing opaque.</p></li>
+    </ul>
+  </section>
+</div>
+
+</section><section class="page" id="quickparts">
+  <header class="page-head"><h1>4. QuickParts &amp; Mailbox Fence</h1><p>Universal draft_from_template across deal/vendor/reply chats, event=null phase fix, verbatim FILL/CHOOSE editing, and 409 mailbox approval fence. (<code>BK-13–BK-14 · #1821</code>)</p></header>
+  <figure class="diagram" aria-label="4. QuickParts &amp; Mailbox Fence diagram">
+  <div class="diagram-tools" role="toolbar" aria-label="Diagram controls">
+    <button data-view="out" type="button" aria-label="Zoom out">&minus;</button>
+    <button data-view="in" type="button" aria-label="Zoom in">+</button>
+    <button data-view="reset" type="button">Fit</button>
+    <span>Drag to pan &middot; Scroll or pinch to zoom</span>
+  </div>
+  <div class="canvas" role="application" aria-label="4. QuickParts &amp; Mailbox Fence. Arrow keys pan, plus and minus zoom.">
+    <img src="views/quickparts.svg" draggable="false" alt="4. QuickParts &amp; Mailbox Fence statechart flow diagram" />
+  </div>
+</figure>
+  <p class="legend"><span>▰ Stage</span><span>▱ Step / SQL</span><span>◉ Tool / Model</span><span>◇ Mechanical Gate</span><span>○ Entry / Refusal / Terminal</span></p>
+
+<div class="columns">
+  <section><h2>Gate 4 &amp; Universal QuickParts (<code>BK-13</code>)</h2>
+    <ul class="steps">
+      <li><strong>Unlocked across all draft chats</strong><p>Registers <code>draft_from_template</code> in deal, vendor, and reply chats (previously trapped inside <code>requirement_email</code>).</p></li>
+      <li><strong>Phase-collision fix</strong><p>Prefers <code>t.event is null</code> on phase lookups, fixing <code>negotiation</code> (<code>rfp_loi</code> + <code>financials</code>) and <code>closing</code> (<code>closing_documents</code> + <code>lease_execution</code>) collisions.</p></li>
+      <li><strong>Vendor &amp; custom blocks</strong><p>Adds pre-assignment <code>vendor_party_id</code>, <code>resolved_choices</code>, and <code>custom_blocks</code> (<code>after_opening</code>, <code>before_signoff</code>, <code>ps</code>). Freehand <code>propose_save</code> or completion refuses <code>422 template_required</code> / <code>template_variant_undecided</code>.</p></li>
+    </ul>
+  </section>
+  <section><h2>Gate 5 &amp; Mailbox Fence (<code>BK-14</code>)</h2>
+    <ul class="steps">
+      <li><strong>Draft &amp; edit preserve markers</strong><p><code>propose_save</code>, <code>doc-email edit</code>, and <code>reply-drafts edit</code> preserve red <code>[[FILL: ...]]</code> and blue <code>[[CHOOSE: ...]]</code> verbatim while keeping <code>#1816</code> clause availability checks intact.</p></li>
+      <li><strong>Hard <code>409</code> on approval / submission</strong><p><code>changeDocEmail("approve")</code> and <strong>both</strong> managed and legacy <code>POST /reply-drafts/:id/submission</code> paths refuse <code>409 unfilled_template_slots</code> with zero release rows written.</p></li>
+    </ul>
+  </section>
+</div>
+
+</section><section class="page" id="file_templates">
+  <header class="page-head"><h1>5. Word &amp; Excel R2 Templates</h1><p>Worker-native .docx and .xlsx population from R2 company-templates/&lt;sha256&gt;, 422 formula protection, fullCalcOnLoad, red FILL preservation, and clause injection. (<code>BK-15 · #1822</code>)</p></header>
+  <figure class="diagram" aria-label="5. Word &amp; Excel R2 Templates diagram">
+  <div class="diagram-tools" role="toolbar" aria-label="Diagram controls">
+    <button data-view="out" type="button" aria-label="Zoom out">&minus;</button>
+    <button data-view="in" type="button" aria-label="Zoom in">+</button>
+    <button data-view="reset" type="button">Fit</button>
+    <span>Drag to pan &middot; Scroll or pinch to zoom</span>
+  </div>
+  <div class="canvas" role="application" aria-label="5. Word &amp; Excel R2 Templates. Arrow keys pan, plus and minus zoom.">
+    <img src="views/file_templates.svg" draggable="false" alt="5. Word &amp; Excel R2 Templates statechart flow diagram" />
+  </div>
+</figure>
+  <p class="legend"><span>▰ Stage</span><span>▱ Step / SQL</span><span>◉ Tool / Model</span><span>◇ Mechanical Gate</span><span>○ Entry / Refusal / Terminal</span></p>
+
+<div class="columns">
+  <section><h2>Worker-Native Engine (<code>BK-15</code>)</h2>
+    <ul class="steps">
+      <li><strong>Why Worker-native?</strong><p>Mac Doc Link disables shell tools (<code>--tools ""</code> / <code>shell_type: "disabled"</code>), so population runs purely in TypeScript inside Cloudflare Workers using existing <code>saxes</code> + <code>node:zlib</code> (zero new npm dependencies).</p></li>
+      <li><strong>R2 storage &amp; loader</strong><p>Private template binaries live in R2 <code>DEAL_DOCUMENTS</code> under <code>company-templates/&lt;sha256&gt;</code> via <code>scripts/load-document-templates.ts</code>; SHA-256 verified on every read (tamper &rarr; <code>409 target_changed</code>).</p></li>
+    </ul>
+  </section>
+  <section><h2>Format Guarantees</h2>
+    <ul class="steps">
+      <li><strong>Excel (<code>.xlsx</code>)</strong><p>Refuses writes to formula cells (<code>422 formula_cell_protected</code>), sets <code>&lt;calcPr fullCalcOnLoad="1"/&gt;</code>, and validates via <code>isCompleteWorkbook</code>.</p></li>
+      <li><strong>Word (<code>.docx</code>)</strong><p>Resolves split-run placeholders, keeps unfilled <code>[[FILL: ...]]</code> in red <code>#C00000</code>, injects mandatory clause-library blocks, and validates via <code>isCompleteWordDocument</code>.</p></li>
+    </ul>
+  </section>
+</div>
+
+</section>
+
+<section class="page" id="reconcile">
+  <header class="page-head">
+    <h1>Base Reconciliation &amp; 7 Catches at <code>9a51a442</code></h1>
+    <p>Pinned engine base <code>9a51a442b7fc895676c301cdf7a9059e506d3ed9</code> (<code>origin/main</code>, including <code>#1816</code>). All 40 probes pass; all 3 negative controls fail as specified. Full table in <a href="current-state.md">current-state.md</a>.</p>
+  </header>
+  <ol class="steps">
+    <li><strong><code>withDocTools</code> state drop (<code>src/doc-tool-session.ts:96&ndash;100</code>)</strong><p>Previously persisted <code>claim_state</code> only on <code>reads</code>, <code>comparison</code>, or <code>skill_artifact</code> changes &rarr; fixed in <code>BK-6</code> via full state hash comparison.</p></li>
+    <li><strong>Shared-chat <code>knowledge_source</code> &amp; sender-vs-recipient bug (<code>schema/next.sql:4620&ndash;4697</code>)</strong><p><code>remember_doc_share_sources</code> checked <code>reads</code> delta only, and <code>doc_share_visible_turns</code> dropped knowledge rows &rarr; fixed in <code>BK-3</code> / <code>BK-8</code> with combined delta and explicit recipient checks.</p></li>
+    <li><strong>Completion-time Gate 2 / Gate 4 bypass + missing <code>t.question</code> (<code>src/doc-tools.ts:696</code>, <code>doc-queue.ts:879</code>)</strong><p>Direct completion proposals skipped <code>propose_save</code> &rarr; fixed in <code>BK-10</code>, <code>BK-11</code>, <code>BK-13</code>.</p></li>
+    <li><strong>Mac Doc Link allowlist omission (<code>scripts/doc-link-backends.ts:62&ndash;74</code>)</strong><p>Unlocks all 5 tools and bumps <code>docLinkPromptBoundary</code> to <code>"4"</code>.</p></li>
+    <li><strong>Phase-trigger collisions (<code>src/email-templates/draft.ts:95&ndash;113</code>)</strong><p>Prefers <code>t.event is null</code> so <code>negotiation</code> and <code>closing</code> resolve deterministically.</p></li>
+    <li><strong>Dual <code>reply-drafts</code> submission paths (<code>src/reply-drafts.ts:323, 1005</code>)</strong><p>Runs Gate 5 <code>findUnfilledTemplateSlots</code> before both managed and legacy branches.</p></li>
+    <li><strong>Full <code>#1816</code> preservation</strong><p>All 5 <code>#1816</code> clause-comment, restore, and visit anchors are probed and preserved.</p></li>
+  </ol>
+</section>
+<section class="page" id="lanes">
+  <header class="page-head">
+    <h1>Lanes, Waves &amp; Verification (Cap &le; 3 Builders)</h1>
+    <p>Exclusive file ownership prevents merge collisions across concurrent lanes. Full specs in <a href="lanes.md">lanes.md</a> and <a href="verification.md">verification.md</a>.</p>
+  </header>
+  <div class="columns">
+    <section><h2>Execution Order</h2>
+      <ul class="steps">
+        <li><strong>Stage 0 (1/3) &middot; <code>Lane S</code> (<code>#1818</code>)</strong><p>Schema, ontology tables, SQL postures, share SQL fixes &rarr; produces <code>H_1818</code>.</p></li>
+        <li><strong>Wave 1 (3/3) &middot; <code>Lane A</code> (<code>#1819</code>), <code>Lane B</code> (<code>#1821</code>), <code>Lane C</code> (<code>#1822</code>)</strong><p>Pairwise disjoint file ownership starting from <code>H_1818</code>.</p></li>
+        <li><strong>Wave 2 (&le;3/3) &middot; <code>Lane A</code> (<code>#1820</code>), <code>Lane C</code> (<code>#1823</code>)</strong><p>Sequential continuation on each lane; zero new concurrent slots.</p></li>
+        <li><strong>Stage 3 &middot; <code>Integration</code> (<code>tw/1817-batch</code>)</strong><p>Merges all lanes, wires ~35 adapter lines in <code>src/doc-tools.ts</code> + <code>src/doc-confirmation.ts</code>, runs Gate 2 checked synthetic trace (<code>S1</code>&ndash;<code>S5</code>), 1 fresh cross-family Gate 3 review, 1 fix round, unaided rerun, and 1 PR.</p></li>
+      </ul>
+    </section>
+    <section><h2>Gate 1 Verification Proof</h2>
+      <pre style="background:var(--wash);padding:12px;border:1px solid var(--line);border-radius:8px;overflow:auto;font-size:13px;">Pinned Base:   9a51a442b7fc895676c301cdf7a9059e506d3ed9
+Base Probes:   40 probes ran -&gt; EXIT 0
+Neg Control 1: BK-1 absent (expected present) -&gt; EXIT 1
+Neg Control 2: Expected one closed probe table -&gt; EXIT 1
+Neg Control 3: Probe IDs missing/reordered -&gt; EXIT 1
+SVG Collisions: 0 overlaps, 0 crossings across 6 SVGs</pre>
+    </section>
+  </div>
+</section>
+
+  </main>
+</div>
+<script>const pages = [...document.querySelectorAll(".page")];
+const links = [...document.querySelectorAll("nav a[href^='#']")];
+
+function showPage() {
+  const active = pages.find(page => `#${page.id}` === location.hash) || pages[0];
+  pages.forEach(page => { page.hidden = page !== active; });
+  links.forEach(link => {
+    if (link.hash === `#${active.id}`) link.setAttribute("aria-current", "page");
+    else link.removeAttribute("aria-current");
+  });
+  document.querySelectorAll(".file-details[open]").forEach(item => { item.open = false; });
+  window.scrollTo(0, 0);
+}
+
+window.addEventListener("hashchange", showPage);
+showPage();
+
+document.querySelectorAll(".file-chip").forEach(chip => {
+  const details = chip.querySelector("details");
+  const link = chip.querySelector("a");
+  const trigger = chip.querySelector("summary");
+  const open = () => {
+    document.querySelectorAll(".file-details[open]").forEach(item => {
+      if (item !== details) item.open = false;
+    });
+  };
+  trigger.addEventListener("click", open);
+  chip.addEventListener("pointerenter", event => {
+    if (event.pointerType === "mouse") {
+      open();
+      details.open = true;
+    }
+  });
+  chip.addEventListener("pointerleave", event => {
+    if (event.pointerType === "mouse" && !details.contains(document.activeElement)) details.open = false;
+  });
+  if (!link) return;
+  let pointerType = "";
+  link.addEventListener("pointerdown", event => { pointerType = event.pointerType; });
+  link.addEventListener("click", event => {
+    if (event.detail && pointerType === "touch" && !details.open) {
+      event.preventDefault();
+      open();
+      details.open = true;
+    }
+  });
+});
+
+document.addEventListener("pointerdown", event => {
+  document.querySelectorAll(".file-details[open]").forEach(item => {
+    if (!item.closest(".file-chip").contains(event.target)) item.open = false;
+  });
+});
+document.addEventListener("keydown", event => {
+  if (event.key === "Escape") {
+    document.querySelectorAll(".file-details[open]").forEach(item => { item.open = false; });
+  }
+});
+
+document.querySelectorAll(".diagram").forEach(figure => {
+  const canvas = figure.querySelector(".canvas");
+  const image = canvas.querySelector("img");
+  const pointers = new Map();
+  let scale = 1, x = 0, y = 0, fitted = 0, changed = false;
+  const paint = () => { image.style.transform = `translate(${x}px, ${y}px) scale(${scale})`; };
+
+  function fit() {
+    if (!image.naturalWidth || !canvas.clientWidth) return;
+    image.style.width = `${image.naturalWidth}px`;
+    fitted = Math.min((canvas.clientWidth - 24) / image.naturalWidth,
+                      (canvas.clientHeight - 24) / image.naturalHeight, 1.25);
+    scale = fitted;
+    x = (canvas.clientWidth - image.naturalWidth * scale) / 2;
+    y = (canvas.clientHeight - image.naturalHeight * scale) / 2;
+    changed = false;
+    paint();
+  }
+
+  function zoom(factor, cx = canvas.clientWidth / 2, cy = canvas.clientHeight / 2, dx = 0, dy = 0) {
+    if (!fitted) return;
+    const next = Math.max(fitted / 2, Math.min(fitted * 12, scale * factor));
+    x = cx - (cx - x) * next / scale + dx;
+    y = cy - (cy - y) * next / scale + dy;
+    scale = next;
+    changed = true;
+    paint();
+  }
+
+  image.addEventListener("load", fit);
+  new ResizeObserver(() => { if (!changed) fit(); }).observe(canvas);
+  if (image.complete) fit();
+  figure.querySelectorAll("[data-view]").forEach(button => {
+    button.addEventListener("click", () => {
+      if (button.dataset.view === "reset") fit();
+      else zoom(button.dataset.view === "in" ? 1.3 : 1 / 1.3);
+    });
+  });
+  const point = event => {
+    const box = canvas.getBoundingClientRect();
+    return { x: event.clientX - box.left, y: event.clientY - box.top };
+  };
+  canvas.addEventListener("wheel", event => {
+    event.preventDefault();
+    const location = point(event);
+    zoom(event.deltaY < 0 ? 1.13 : 1 / 1.13, location.x, location.y);
+  }, { passive: false });
+  canvas.addEventListener("pointerdown", event => {
+    if ((event.pointerType !== "touch" && event.button !== 0) || pointers.size === 2) return;
+    pointers.set(event.pointerId, point(event));
+    canvas.setPointerCapture(event.pointerId);
+    canvas.classList.add("dragging");
+  });
+  canvas.addEventListener("pointermove", event => {
+    const previous = pointers.get(event.pointerId);
+    if (!previous) return;
+    const next = point(event);
+    pointers.set(event.pointerId, next);
+    if (pointers.size === 1) {
+      x += next.x - previous.x;
+      y += next.y - previous.y;
+      changed = true;
+      paint();
+      return;
+    }
+    const other = [...pointers.entries()].find(([id]) => id !== event.pointerId)[1];
+    const before = Math.hypot(previous.x - other.x, previous.y - other.y);
+    if (!before) return;
+    const after = Math.hypot(next.x - other.x, next.y - other.y);
+    zoom(after / before, (previous.x + other.x) / 2, (previous.y + other.y) / 2,
+         (next.x - previous.x) / 2, (next.y - previous.y) / 2);
+  });
+  for (const name of ["pointerup", "pointercancel", "lostpointercapture"]) {
+    canvas.addEventListener(name, event => {
+      pointers.delete(event.pointerId);
+      if (!pointers.size) canvas.classList.remove("dragging");
+    });
+  }
+  canvas.addEventListener("keydown", event => {
+    const shift = { ArrowLeft: [40, 0], ArrowRight: [-40, 0], ArrowUp: [0, 40], ArrowDown: [0, -40] }[event.key];
+    if (shift) {
+      event.preventDefault();
+      x += shift[0];
+      y += shift[1];
+      changed = true;
+      paint();
+    } else if (["+", "=", "-", "0"].includes(event.key)) {
+      event.preventDefault();
+      if (event.key === "0") fit();
+      else zoom(event.key === "-" ? 1 / 1.3 : 1.3);
+    }
+  });
+});
+</script>
+</body>
+</html>

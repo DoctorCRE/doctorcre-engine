@@ -301,7 +301,7 @@ const poll = async (
 			headers: {
 				Authorization: `Bearer ${credential}`,
 				...(promptBoundary && {
-					"Doc-Link-Prompt-Boundary": promptBoundary === "1" ? "1" : "3",
+					"Doc-Link-Prompt-Boundary": promptBoundary === "1" ? "1" : "4",
 				}),
 				...(readiness === null ? {} : { "Doc-Link-Readiness": readiness }),
 				"Doc-Link-Work": [work, questionFiles ? "question_files" : null]
@@ -380,7 +380,7 @@ const complete = (credential: string, body: object, promptBoundary = true) =>
 			method: "POST",
 			headers: {
 				Authorization: `Bearer ${credential}`,
-				...(promptBoundary && { "Doc-Link-Prompt-Boundary": "3" }),
+				...(promptBoundary && { "Doc-Link-Prompt-Boundary": "4" }),
 				"Content-Type": "application/json",
 			},
 			body: JSON.stringify(body),
@@ -537,7 +537,7 @@ function pollOpinionMac(
 			method: "POST",
 			headers: {
 				Authorization: `Bearer ${credential}`,
-				"Doc-Link-Prompt-Boundary": "3",
+				"Doc-Link-Prompt-Boundary": "4",
 				"Doc-Link-Backend": "claude",
 			},
 			body: JSON.stringify({

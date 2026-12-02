@@ -1,17 +1,69 @@
 import { sql, type Transaction } from "kysely";
+import { z } from "zod";
 import { boardPhase } from "../deals/shared.ts";
+import { docText } from "../doc-text.ts";
 import type { DB } from "../next-database.d.ts";
+import { isUuid } from "../uuid.ts";
+import {
+	readVendorOutreach,
+	vendorOutreachReadiness,
+} from "../vendors/read.ts";
 import {
 	type DealFacts,
 	fillTemplate,
 	partFromRow,
 	pickVariant,
+	TemplateDraftError,
 	type VariantFacts,
+	variantAxes,
 	variantFromRow,
 } from "./template.ts";
 
-async function readDealFacts(db: Transaction<DB>, dealId: string) {
-	const deal = await db
+const slug = z.string().regex(/^[a-z][a-z0-9_]*$/);
+const uuid = z
+	.string()
+	.refine(isUuid)
+	.transform((id) => id.toLowerCase());
+export const templateDraftInput = z.strictObject({
+	template_key: slug.optional(),
+	deal_id: uuid.optional(),
+	event: slug.optional(),
+	vendor_party_id: uuid.optional(),
+	answers: z
+		.strictObject({
+			property_type: z.enum(variantAxes.property_type).optional(),
+			financing: z.enum(variantAxes.financing).optional(),
+			space: z.enum(variantAxes.space).optional(),
+			tone: z.enum(variantAxes.tone).optional(),
+		})
+		.optional(),
+	resolved_choices: z
+		.array(
+			z.strictObject({
+				field: z.enum(["subject", "body"]).optional(),
+				index: z.number().int().nonnegative().optional(),
+				chosen: z.string().min(1).max(500),
+			}),
+		)
+		.max(20)
+		.optional(),
+	custom_blocks: z
+		.strictObject({
+			after_opening: docText.optional(),
+			before_signoff: docText.optional(),
+			ps: docText.optional(),
+		})
+		.optional(),
+});
+
+const partyEmail = sql<
+	string | null
+>`(select coalesce(min(e.address) filter (where e.is_primary),
+	case when count(*) = 1 then min(e.address) end)
+	from party_email e where e.party_id = p.id)`;
+
+function readDeal(db: Transaction<DB>, dealId: string) {
+	return db
 		.selectFrom("deal as d")
 		.leftJoin("party as owner", "owner.id", "d.owner_user_id")
 		.leftJoin("imported_deal_board as imported", "imported.deal_id", "d.id")
@@ -34,20 +86,17 @@ async function readDealFacts(db: Transaction<DB>, dealId: string) {
 		])
 		.where("d.id", "=", dealId)
 		.executeTakeFirst();
-	if (!deal) return null;
+}
+
+async function readDealFacts(
+	db: Transaction<DB>,
+	dealId: string,
+	deal: NonNullable<Awaited<ReturnType<typeof readDeal>>>,
+): Promise<DealFacts> {
 	const parties = await db
 		.selectFrom("deal_party as dp")
 		.innerJoin("party as p", "p.id", "dp.party_id")
-		.select([
-			"dp.role",
-			"p.kind",
-			"p.name",
-			sql<
-				string | null
-			>`(select coalesce(min(e.address) filter (where e.is_primary),
-				case when count(*) = 1 then min(e.address) end)
-				from party_email e where e.party_id = p.id)`.as("email"),
-		])
+		.select(["dp.role", "p.kind", "p.name", partyEmail.as("email")])
 		.where("dp.deal_id", "=", dealId)
 		.orderBy("dp.role")
 		.orderBy("p.id")
@@ -59,7 +108,7 @@ async function readDealFacts(db: Transaction<DB>, dealId: string) {
 		.where("status", "in", ["open", "done", "passed"])
 		.orderBy("due_on")
 		.execute();
-	const facts: DealFacts = {
+	return {
 		name: deal.name,
 		property_address: deal.property_address,
 		partner_name: deal.partner_name,
@@ -69,7 +118,38 @@ async function readDealFacts(db: Transaction<DB>, dealId: string) {
 		})),
 		confirmed_dates,
 	};
-	return { facts, phase: deal.phase, kind: deal.kind };
+}
+
+async function readTemplateVendor(db: Transaction<DB>, id: string) {
+	const vendor = await db
+		.selectFrom("party as p")
+		.select([
+			"p.name",
+			"p.kind",
+			partyEmail.as("email"),
+			sql<string | null>`(select case when count(*) = 1 then min(r.slug) end
+				from party_role pr join role r on r.slug = pr.role
+				where pr.party_id = p.id and r.category_of = 'vendor')`.as("category"),
+		])
+		.where("p.id", "=", id)
+		.where(({ exists, selectFrom }) =>
+			exists(
+				selectFrom("party_role")
+					.whereRef("party_id", "=", "p.id")
+					.where("role", "in", ["vendor", "corporate_vendor"]),
+			),
+		)
+		.executeTakeFirst();
+	if (!vendor) return null;
+	const outreach =
+		vendor.email === null ? await readVendorOutreach(db, id) : undefined;
+	const recipient =
+		outreach && vendorOutreachReadiness(outreach).eligible_contacts[0];
+	return {
+		...vendor,
+		contact_name: recipient?.name ?? null,
+		email: vendor.email ?? recipient?.email ?? null,
+	};
 }
 
 // A lender on the deal means it is financed; the record never says cash, so the partner answers that.
@@ -79,33 +159,92 @@ function recordVariant(facts: DealFacts): VariantFacts {
 		: {};
 }
 
-export async function draftFromTemplate(
-	db: Transaction<DB>,
-	request: { deal: string; template_key?: string; answers?: VariantFacts },
-) {
-	const deal = await readDealFacts(db, request.deal);
-	if (!deal) return null;
-	const triggers = await db
+function templateTriggers(db: Transaction<DB>, kind: string | null) {
+	return db
 		.selectFrom("email_template_trigger as t")
 		.innerJoin("email_template as e", "e.key", "t.template_key")
-		.select(["e.key", "e.name", "t.recipients", "t.copies"])
-		.$if(request.template_key !== undefined, (q) =>
-			q.where("e.key", "=", request.template_key ?? ""),
+		.select([
+			"e.key",
+			"e.name",
+			"t.recipients",
+			"t.copies",
+			"t.event",
+			"t.deal_kind",
+		])
+		.where((eb) =>
+			eb.or([
+				eb("t.deal_kind", "is", null),
+				...(kind === null ? [] : [eb("t.deal_kind", "=", kind)]),
+			]),
 		)
-		.$if(request.template_key === undefined, (q) =>
-			q
-				.where("t.phase", "=", deal.phase ?? "")
-				.where((eb) =>
-					eb.or([
-						eb("t.deal_kind", "is", null),
-						eb("t.deal_kind", "=", deal.kind),
-					]),
-				),
-		)
-		.orderBy("e.key")
-		.execute();
+		.orderBy("e.key");
+}
+
+function preferExactKind<T extends { deal_kind: string | null }>(
+	triggers: T[],
+) {
+	const exact = triggers.filter((trigger) => trigger.deal_kind !== null);
+	return exact.length ? exact : triggers;
+}
+
+async function selectTriggers(
+	db: Transaction<DB>,
+	{
+		template_key,
+		event,
+	}: Pick<z.infer<typeof templateDraftInput>, "template_key" | "event">,
+	phase: string | null,
+	kind: string | null,
+) {
+	if (template_key)
+		return db
+			.selectFrom("email_template_trigger as t")
+			.innerJoin("email_template as e", "e.key", "t.template_key")
+			.select(["e.key", "e.name", "t.recipients", "t.copies"])
+			.where("e.key", "=", template_key)
+			.execute();
+	const triggers = templateTriggers(db, kind);
+	if (event)
+		return triggers
+			.where("t.event", "=", event)
+			.where((eb) =>
+				eb.or([
+					eb("t.phase", "is", null),
+					...(phase === null ? [] : [eb("t.phase", "=", phase)]),
+				]),
+			)
+			.execute();
+	if (phase === null) return [];
+	const candidates = await triggers.where("t.phase", "=", phase).execute();
+	const stage = candidates.filter(({ event }) => event === null);
+	return stage.length ? preferExactKind(stage) : candidates;
+}
+
+type TemplateDraftRequest = z.infer<typeof templateDraftInput> & {
+	deal?: string;
+	vendor?: string;
+};
+
+export async function draftFromTemplate(
+	db: Transaction<DB>,
+	request: TemplateDraftRequest,
+) {
+	const dealId = request.deal_id ?? request.deal;
+	const vendorId = request.vendor_party_id ?? request.vendor;
+	const deal = dealId === undefined ? undefined : await readDeal(db, dealId);
+	if (dealId !== undefined && !deal) return null;
+	const vendor =
+		vendorId === undefined ? undefined : await readTemplateVendor(db, vendorId);
+	if (vendorId !== undefined && !vendor) return null;
+	const triggers = await selectTriggers(
+		db,
+		request,
+		deal?.phase ?? null,
+		deal?.kind ?? null,
+	);
 	const [template, other] = triggers;
-	if (!template) return { status: "no_template" as const, phase: deal.phase };
+	if (!template)
+		return { status: "no_template" as const, phase: deal?.phase ?? null };
 	if (other)
 		return {
 			status: "choose_template" as const,
@@ -116,9 +255,19 @@ export async function draftFromTemplate(
 		.select(["id", "property_type", "financing", "space", "tone"])
 		.where("template_key", "=", template.key)
 		.execute();
+	const facts =
+		deal && dealId !== undefined
+			? await readDealFacts(db, dealId, deal)
+			: {
+					name: null,
+					property_address: null,
+					partner_name: null,
+					parties: [],
+					confirmed_dates: [],
+				};
 	const pick = pickVariant(variants.map(variantFromRow), {
 		...request.answers,
-		...recordVariant(deal.facts),
+		...recordVariant(facts),
 	});
 	const about = { key: template.key, name: template.name };
 	if (pick.kind === "ask")
@@ -139,12 +288,170 @@ export async function draftFromTemplate(
 		.orderBy("position")
 		.execute();
 	const { id: _id, ...variant } = pick.variant;
+	if (vendor) {
+		const party: DealFacts["parties"][number] = {
+			role: "vendor",
+			kind: vendor.kind === "person" ? "person" : "company",
+			name: vendor.name,
+			email: vendor.email,
+			contact_name: vendor.contact_name,
+		};
+		facts.parties = [
+			...facts.parties.filter(({ role }) => role !== "vendor"),
+			party,
+		];
+		if (
+			vendor.category &&
+			!facts.parties.some(({ role }) => role === vendor.category)
+		)
+			facts.parties.push({ ...party, role: vendor.category });
+	}
+	try {
+		return {
+			status: "drafted" as const,
+			template: about,
+			variant,
+			recipients: template.recipients,
+			copies: template.copies,
+			...fillTemplate(rows.map(partFromRow), facts, request),
+		};
+	} catch (error) {
+		if (!(error instanceof TemplateDraftError)) throw error;
+		return { status: 422 as const, error: error.code };
+	}
+}
+
+export type TemplateTarget = {
+	kind: "deal" | "vendor" | "email" | "lead" | "line";
+	id: string;
+} | null;
+
+type EmailText = { subject: string; body: string };
+
+export function normalizeTemplateEmail({
+	subject,
+	body,
+}: EmailText): EmailText {
 	return {
-		status: "drafted" as const,
-		template: about,
-		variant,
-		recipients: template.recipients,
-		copies: template.copies,
-		...fillTemplate(rows.map(partFromRow), deal.facts),
+		subject: subject.replace(/\r\n?/g, "\n").trim(),
+		body: body.replace(/\r\n?/g, "\n").trim(),
 	};
+}
+
+export type TemplateDraftRecord = {
+	template_key: string;
+	template_name: string;
+	target: TemplateTarget;
+} & (
+	| { status: "drafted"; content: EmailText }
+	| { status: "choose_variant"; unresolved_axes: (keyof VariantFacts)[] }
+	| { status: "not_loaded" | "ambiguous_variant" }
+);
+
+type MandatoryTemplateRequest = {
+	kind: "new_email" | "reply_draft" | "requirement_email";
+	target: TemplateTarget;
+	content: EmailText;
+	deal_id?: string | undefined;
+	new_deal?: { phase: string; kind: string | null } | undefined;
+	event?: string | undefined;
+	concepts?: readonly string[] | undefined;
+	template_drafts?: Readonly<Record<string, TemplateDraftRecord>> | undefined;
+};
+
+export async function checkMandatoryEmailTemplate(
+	db: Transaction<DB>,
+	{
+		kind,
+		target,
+		content,
+		deal_id,
+		new_deal,
+		event,
+		concepts = [],
+		template_drafts,
+	}: MandatoryTemplateRequest,
+) {
+	const mandatory = await db
+		.selectFrom("email_template as e")
+		.select(["e.key", "e.name"])
+		.where(({ exists, selectFrom }) =>
+			exists(
+				selectFrom("email_template_variant as v").whereRef(
+					"v.template_key",
+					"=",
+					"e.key",
+				),
+			),
+		)
+		.where(({ exists, selectFrom }) =>
+			exists(
+				selectFrom("knowledge_concept_link as l")
+					.whereRef("l.email_template_key", "=", "e.key")
+					.where("l.enforcement", "=", "mandatory_template")
+					.where(sql<boolean>`(l.concept = any(${[...concepts]}::text[])
+				or l.concept in (select concept from deal_active_concepts(${deal_id ?? null})))`),
+			),
+		)
+		.orderBy("e.key")
+		.execute();
+
+	const deal =
+		new_deal ??
+		(deal_id === undefined ? undefined : await readDeal(db, deal_id));
+	const triggers = templateTriggers(db, deal?.kind ?? null).where(
+		({ exists, selectFrom }) =>
+			exists(
+				selectFrom("email_template_variant as v").whereRef(
+					"v.template_key",
+					"=",
+					"e.key",
+				),
+			),
+	);
+	const phase = deal?.phase;
+	if (phase && kind !== "reply_draft") {
+		const stage = await triggers
+			.where("t.event", "is", null)
+			.where("t.phase", "=", phase)
+			.execute();
+		mandatory.push(...preferExactKind(stage));
+	}
+	if (event) {
+		const vendor = await triggers
+			.where("t.event", "=", event)
+			.where("e.key", "=", "vendor_meeting_request")
+			.where("t.phase", "is", null)
+			.executeTakeFirst();
+		if (vendor) mandatory.push(vendor);
+	}
+	for (const { key, name } of mandatory) {
+		const recorded = template_drafts?.[key];
+		const template = {
+			status: 422 as const,
+			template_key: key,
+			template_name: name,
+		};
+		if (
+			!recorded ||
+			recorded.target === undefined ||
+			recorded.target?.kind !== target?.kind ||
+			recorded.target?.id !== target?.id
+		)
+			return { ...template, error: "template_required" as const };
+		if (recorded.status === "choose_variant")
+			return {
+				...template,
+				error: "template_variant_undecided" as const,
+				unresolved_axes: recorded.unresolved_axes,
+			};
+		const { subject, body } = normalizeTemplateEmail(content);
+		if (
+			recorded.status !== "drafted" ||
+			recorded.content.subject !== subject ||
+			recorded.content.body !== body
+		)
+			return { ...template, error: "template_required" as const };
+	}
+	return null;
 }

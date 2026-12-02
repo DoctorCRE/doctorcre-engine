@@ -7,6 +7,7 @@ import {
 	nextDealDetailQuery,
 	readNextDealDetail,
 } from "./deals/next-detail.ts";
+import { readBrokerageContext } from "./doc-knowledge-gates.ts";
 import { docChoice } from "./doc-models.ts";
 import type { RecordSkill } from "./doc-skill-results.ts";
 import { checkInWording } from "./home-steps.ts";
@@ -167,6 +168,7 @@ export async function readCatchUpDeal(db: Transaction<DB>, id: string) {
 		phase,
 		owner,
 		operating_state,
+		brokerage_context: await readBrokerageContext(db, id),
 		last_offer: offers.at(-1) ?? null,
 		late_work: next_actions.filter(
 			({ status, due_on, hold_until }) =>
@@ -210,7 +212,12 @@ const recordLink = {
 	contact: "/relationships?node=party:",
 };
 
-const shareRef = z.object({ kind: z.string(), id: exactId });
+const shareVersion = z.number().int().positive().optional();
+const shareRef = z.object({
+	kind: z.string(),
+	id: exactId,
+	version: shareVersion,
+});
 const sharingContext = z.union([
 	comparisonContext,
 	z.strictObject({
@@ -254,7 +261,13 @@ const recordSkillAnswer = z.union([
 const shareAnswer = z.object({
 	kind: z.enum(["answer", "clarification", "refusal"]),
 	text: z.string(),
-	sources: z.array(z.object({ ref: shareRef, label: z.string() })),
+	sources: z.array(
+		z.object({
+			ref: shareRef.omit({ version: true }),
+			label: z.string(),
+			version: shareVersion,
+		}),
+	),
 });
 
 type ShareTurn = {
@@ -284,15 +297,24 @@ export function prepareDocShareTurn(turn: ShareTurn) {
 		: "records" in context
 			? context.records
 			: [context];
-	const sources = answer.sources.map(({ ref, label }) => {
+	const sources = answer.sources.map(({ ref, label, version }) => {
 		const kind = sharedRecordKind.safeParse(ref.kind).data;
+		if (ref.kind === "knowledge" && version)
+			return {
+				ref,
+				label,
+				version,
+				href: `/api/engine/knowledge/${ref.id}/${version}`,
+			};
 		return { ref, label, href: kind ? recordLink[kind] + ref.id : "" };
 	});
 	return {
 		evidence: [
 			...captured,
 			...selected.map(({ kind, id }) => ({ kind, id })),
-			...sources.map(({ ref }) => ref),
+			...sources.map(({ ref, version }) =>
+				version ? { ...ref, version } : ref,
+			),
 		],
 		view: {
 			id: turn.id,
@@ -512,6 +534,7 @@ async function recordFacts(
 			return {
 				owner,
 				phase: deal.phase,
+				brokerage_context: await readBrokerageContext(db, id),
 				client:
 					client_id !== null && client_name !== null
 						? { id: client_id, name: client_name }

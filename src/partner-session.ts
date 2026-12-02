@@ -64,7 +64,8 @@ export const requirePartnerSession = createMiddleware<PartnerSessionEnv>(
 		c.set("partner", session.actor);
 		c.set("partnerSession", session);
 		await next();
-		c.header("Cache-Control", "no-store");
+		if (c.res.headers.get("Cache-Control") !== "private, no-store")
+			c.header("Cache-Control", "no-store");
 	},
 );
 

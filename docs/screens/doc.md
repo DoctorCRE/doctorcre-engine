@@ -82,6 +82,16 @@ The owner approved this design on 2026-11-25. Check each line on a signed-in app
 - [ ] Reloading an open chat brings back the saved conversation and each question's current state. Switching partners clears the previous partner's chat from the screen. A signed-out tab asks the partner to sign in again.
 - [ ] While the chats list or an open chat loads, the page says it is loading. If the read fails, it says the chats could not be loaded and offers **Retry**. An old `/doc-chats?id=…` or exact-turn link to an old conversation says "This older conversation wasn't kept" and offers **New chat**. An unknown new link says "Conversation unavailable".
 
+### Use brokerage knowledge and company templates
+
+Doc searches for short knowledge cards, then reads the full revisions it plans to cite. Each turn has four record reads and four separate knowledge and template reads. Knowledge links open the cited revision, including a historical lesson when it applies.
+
+The engine checks that Doc has read each cited revision, read the rules required for the proposed action, and read applicable advisory rules before answering a matching question. It requires the applicable company email template and its wording choices before accepting a draft. It also requires the date and a live verification caveat when Doc cites a dated lender snapshot or stale guidance.
+
+Doc can use company QuickParts in deal, vendor and reply chats. Missing details stay marked with `[[FILL: ...]]` and unresolved wording stays marked with `[[CHOOSE: ...]]` through editing. Mailbox approval waits until all marked slots are resolved.
+
+The engine fills company Word and Excel templates and gives the partner a private download to review before filing it in Deal Documents. Word retains missing fields in red and inserts applicable clauses. Excel preserves formulas and recalculates when opened.
+
 ### Attach a file
 
 - [ ] The paperclip adds a PDF, JPEG, PNG, or WebP as a removable chip. Send only the files still in the composer.
