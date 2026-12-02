@@ -615,16 +615,31 @@ type PriorTurn = { question: string; answer: JsonObject };
 
 export async function recentDocTurns(
 	tx: DocTransaction,
+	owner: string,
 	conversation: string,
 	position: number,
 ) {
-	const { rows } = await sql<PriorTurn>`${branchHistory(conversation)}
-		select question, answer - 'answered_model' as answer ${turnsOnBranch}
+	const { rows } = await sql<
+		PriorTurn & { context: unknown }
+	>`${branchHistory(conversation)}
+		select question, answer - 'answered_model' as answer, t.context ${turnsOnBranch}
 		and position < ${position} and state = 'answered' and not has_question_files
-		and not coalesce(t.context ? 'second_opinion_of', false) order by position desc limit 12`.execute(
+		and not coalesce(t.context ? 'second_opinion_of', false) order by position`.execute(
 		tx,
 	);
-	return rows.reverse().map(({ question, answer }) => ({
+	const bindings = rows.map(({ context }) =>
+		docContextRefs(withoutKnowledgeDraftContext(context)),
+	);
+	const visible = await visibleDocSources(
+		tx,
+		owner,
+		unionDocObservations(bindings.flatMap((refs) => refs ?? [])),
+	);
+	const unsafe = bindings.findIndex((refs) =>
+		refs?.some((source) => !hasDocSource(visible, source)),
+	);
+	const prefix = unsafe < 0 ? rows : rows.slice(0, unsafe);
+	return prefix.slice(-12).map(({ question, answer }) => ({
 		question,
 		answer: hideMailAnswerReviewLinks(answer),
 	}));

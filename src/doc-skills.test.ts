@@ -539,8 +539,27 @@ test("Catch me up saves a private sourced tour, binds each ask, and offers Rewri
 		rewrite_suggested: true,
 	});
 
+	const claimAtBoundary4 = async (body?: string) => {
+		const response = await mac.request(
+			"/claim",
+			{
+				method: "POST",
+				headers: {
+					Authorization: `Bearer ${firstLink}`,
+					"Doc-Link-Prompt-Boundary": "4",
+					"Doc-Link-Backend": "claude",
+					"Doc-Link-Readiness": "ready",
+				},
+				...(body === undefined ? {} : { body }),
+			},
+			{ DATABASE_WRITER: { connectionString } },
+		);
+		assert.equal(response.status, 200, await response.clone().text());
+		return response.json<Claim>();
+	};
+
 	await t.test(
-		"boundary 4 withholds queued tour evidence after deal access is revoked",
+		"boundary 4 rechecks tour evidence and context-free follow-up history",
 		async (test) => {
 			const stop = refresh.stops[0];
 			assert.ok(stop);
@@ -570,11 +589,56 @@ test("Catch me up saves a private sourced tour, binds each ask, and offers Rewri
 					},
 				},
 			);
+			const queuePlainFollowUp = () =>
+				joe("/turns", 202, {
+					question: "What should I do next?",
+					idempotency_key: randomUUID(),
+					conversation_id,
+				});
+			const claimPlainFollowUp = async (id: string) => {
+				const work = await claimAtBoundary4();
+				assert.equal(work.turn.id, id);
+				assert.equal(work.turn.context, null);
+				assert.equal(Object.hasOwn(work, "mode"), false);
+				assert.equal(
+					(
+						await complete(firstLink, {
+							kind: "failed",
+							claim_id: work.claim_id,
+						})
+					).status,
+					204,
+				);
+				return work.history;
+			};
+			const retained = await queuePlainFollowUp();
+			await db.query(
+				"alter table doc_provider_thread rename to saved_provider_thread",
+			);
+			try {
+				assert.partialDeepStrictEqual(
+					await claimPlainFollowUp(retained.turn.id),
+					[
+						{
+							question: question.question,
+							answer: {
+								text: answerText,
+								sources: [{ label: "Example Call Prep Clinic" }],
+							},
+						},
+					],
+				);
+			} finally {
+				await db.query(
+					"alter table saved_provider_thread rename to doc_provider_thread",
+				);
+			}
 			const queued = [
 				await queue(),
 				await queue(),
 				await queue(conversation_id),
 			];
+			const revoked = await queuePlainFollowUp();
 			await db.query(`alter table deal enable row level security;
 			create policy synthetic_tour_visibility on deal for select to engine, engine_reader
 			using (id <> '${deal.ref.id}'::uuid)`);
@@ -609,22 +673,7 @@ test("Catch me up saves a private sourced tour, binds each ask, and offers Rewri
 						),
 					);
 				}
-				const response = await mac.request(
-					"/claim",
-					{
-						method: "POST",
-						headers: {
-							Authorization: `Bearer ${firstLink}`,
-							"Doc-Link-Prompt-Boundary": "4",
-							"Doc-Link-Backend": "claude",
-							"Doc-Link-Readiness": "ready",
-						},
-						...(body === undefined ? {} : { body }),
-					},
-					{ DATABASE_WRITER: { connectionString } },
-				);
-				assert.equal(response.status, 200, await response.clone().text());
-				const work = await response.json<Claim>();
+				const work = await claimAtBoundary4(body);
 				assert.equal(work.turn.id, queued[index]?.turn.id);
 				assert.deepEqual(work.turn.context, {
 					kind: "deal",
@@ -649,6 +698,7 @@ test("Catch me up saves a private sourced tour, binds each ask, and offers Rewri
 					204,
 				);
 			}
+			assert.deepEqual(await claimPlainFollowUp(revoked.turn.id), []);
 		},
 	);
 });

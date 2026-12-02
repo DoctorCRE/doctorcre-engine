@@ -1027,7 +1027,7 @@ test("only the latest 12 private answered turns provide follow-up context", asyn
 	);
 	const history = (user: string) =>
 		docLinkOwnerTransaction(connectionString, user, (tx) =>
-			recentDocTurns(tx, conversation, 16),
+			recentDocTurns(tx, user, conversation, 16),
 		);
 	assert.deepEqual(await history(other), []);
 	const own = await history(owner);
