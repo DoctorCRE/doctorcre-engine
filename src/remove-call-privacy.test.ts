@@ -155,22 +155,22 @@ test("replaying call privacy, phase history and step upgrades matches a fresh bu
 	const previousColumns = await columns(db, phaseView);
 	assert.ok(!previousColumns.some(({ name }) => name === "source_event_id"));
 	const psql = promisify(execFile);
-	const applyPhaseSource = () =>
+	const applyMigration = (file: string) =>
 		psql("psql", [
 			"-X",
 			"-v",
 			"ON_ERROR_STOP=1",
 			"-f",
-			fileURLToPath(
-				new URL(
-					"../schema/add-partner-phase-source-event.sql",
-					import.meta.url,
-				),
-			),
+			fileURLToPath(new URL(`../schema/${file}`, import.meta.url)),
 			migrated.connectionString,
 		]);
-	await applyPhaseSource();
-	await applyPhaseSource();
+	for (const file of [
+		"add-partner-phase-source-event.sql",
+		"add-deal-watch-xid8.sql",
+	]) {
+		await applyMigration(file);
+		await applyMigration(file);
+	}
 	await db.query(await readSchema("add-next-step-repeat.sql"));
 	await db.query(await readSchema("add-step-item-progress.sql"));
 	await db.query(await readSchema("add-deal-next-step-kinds.sql"));

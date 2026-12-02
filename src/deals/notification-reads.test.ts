@@ -236,6 +236,110 @@ for (const startingPhase of [null, "research"]) {
 	});
 }
 
+test("a watch delivers both phase moves when the earlier transaction commits last", async () => {
+	const watchedDeal = randomUUID();
+	const gate = 1619;
+	await db.query(`
+		begin;
+		select set_config('engine.job', 'old_system', true);
+		insert into deal (id, name, owner_user_id) values ('${watchedDeal}', 'Busy Deal', '${joe}');
+		commit;
+		create function pause_deal_lock() returns boolean language plpgsql as $$
+		begin
+			perform pg_current_xact_id();
+			perform pg_advisory_xact_lock(${gate});
+			return true;
+		end $$;
+		grant execute on function pause_deal_lock() to engine, engine_reader;
+		alter table deal enable row level security;
+		create policy pause_deal_lock on deal to engine, engine_reader using (
+			case when current_user = 'engine' and id = '${watchedDeal}' and current_setting('engine.user_id', true) = '${dell}'
+				then pause_deal_lock() else true end);
+	`);
+	const path = `deal-watches/deal/${watchedDeal}?subscriber=joe`;
+	const snapshotRead = (cursor: string) =>
+		read(`${path}&after_snapshot=${encodeURIComponent(cursor)}`);
+	const move = (user: string, from: string | null, to: string) =>
+		save({ user }, `deals/${watchedDeal}/changes`, {
+			idempotency_key: randomUUID(),
+			seen_change_id: 0,
+			phase: { from, to, on: "2000-01-01" },
+		});
+	function phaseMoves(body: Record<string, unknown>) {
+		assert.ok(Array.isArray(body.changes));
+		return body.changes
+			.filter(
+				({ table_name, field }) =>
+					table_name === "deal_phase_change" && field === "phase",
+			)
+			.map(({ old_value, new_value }) => [old_value, new_value]);
+	}
+
+	await db.query("select pg_advisory_lock($1)", [gate]);
+	let earlySave: Awaited<ReturnType<typeof move>> | undefined;
+	const saving = move("dell", "touring", "negotiation").then((result) => {
+		earlySave = result;
+		return result;
+	});
+	type PausedSave = { xid: string; cutoff: string; snapshot: string };
+	let paused: PausedSave | undefined;
+	let first: Awaited<ReturnType<typeof snapshotRead>>;
+	try {
+		const deadline = AbortSignal.timeout(15_000);
+		while (!paused && !earlySave && !deadline.aborted) {
+			const { rows } = await db.query<PausedSave>(`
+				select backend_xid::text as xid, pg_current_snapshot()::text as snapshot,
+					to_jsonb(xact_start + interval '1 microsecond') #>> '{}' as cutoff
+				from pg_stat_activity
+				where wait_event = 'advisory' and pg_backend_pid() = any(pg_blocking_pids(pid))
+			`);
+			[paused] = rows;
+		}
+		assert.ok(
+			paused,
+			`the first save reached the gate before taking the deal lock: ${JSON.stringify(earlySave)}`,
+		);
+		const [status, body] = await move("joe", null, "touring");
+		assert.equal(status, 200, JSON.stringify(body));
+		first = await snapshotRead(paused.snapshot);
+	} finally {
+		await db.query("select pg_advisory_unlock($1)", [gate]);
+		await saving;
+		await db.query(`
+			drop policy pause_deal_lock on deal;
+			alter table deal disable row level security;
+			drop function pause_deal_lock();
+		`);
+	}
+	const [saved, saveBody] = await saving;
+	assert.equal(saved, 200, JSON.stringify(saveBody));
+	const [legacyStatus, legacy] = await read(
+		`${path}&since=${encodeURIComponent(paused.cutoff)}`,
+	);
+	assert.equal(legacyStatus, 200);
+	assert.deepEqual(phaseMoves(legacy), [[null, "touring"]]);
+	const [firstStatus, firstBatch] = first;
+	assert.equal(firstStatus, 200, JSON.stringify(firstBatch));
+	assert.deepEqual(phaseMoves(firstBatch), [[null, "touring"]]);
+	assert.ok(typeof firstBatch.next_snapshot === "string");
+	assert.ok(
+		firstBatch.next_snapshot.split(":")[2]?.split(",").includes(paused.xid),
+		"the cursor still lists the paused save as in progress",
+	);
+
+	const [secondStatus, secondBatch] = await snapshotRead(
+		firstBatch.next_snapshot,
+	);
+	assert.equal(secondStatus, 200, JSON.stringify(secondBatch));
+	assert.deepEqual(phaseMoves(secondBatch), [["touring", "negotiation"]]);
+	assert.ok(typeof secondBatch.next_snapshot === "string");
+	const [drainedStatus, drained] = await snapshotRead(
+		secondBatch.next_snapshot,
+	);
+	assert.equal(drainedStatus, 200);
+	assert.deepEqual(drained.changes, []);
+});
+
 test("a lease watch reads the lease dates, options and linked deal history", async () => {
 	const path = `deal-watches/lease/${lease}?subscriber=joe&since=`;
 	const [status, body] = await read(`${path}2000-01-01T00:00:00Z`);
@@ -267,6 +371,104 @@ test("a lease watch reads the lease dates, options and linked deal history", asy
 	const [, since] = await read(`${path}9999-01-01T00:00:00Z`);
 	assert.deepEqual(since.changes, []);
 	assert.deepEqual(since.reply_activity_ids, []);
+});
+
+test("a watch snapshot rejects malformed and future cursors", async () => {
+	const path = `deal-watches/deal/${deal}?subscriber=joe`;
+	for (const cursor of [
+		"",
+		"yesterday",
+		"9:8:",
+		"3:4:4",
+		"3:5:4,3",
+		"3:5:4,4",
+		"3:5:4,",
+		"18446744073709551616:18446744073709551616:",
+		"18446744073709551615:18446744073709551615:",
+	]) {
+		const [status, body] = await read(
+			`${path}&after_snapshot=${encodeURIComponent(cursor)}`,
+		);
+		assert.equal(status, 400, cursor);
+		assert.equal(body.error, "invalid_field_value");
+	}
+	const [mixed] = await read(
+		`${path}&after_snapshot=initial&since=2000-01-01T00:00:00Z`,
+	);
+	assert.equal(mixed, 400);
+});
+
+test("one snapshot batch delivers every change, including saves inside a savepoint", async () => {
+	const watchedDeal = randomUUID();
+	await db.query(`
+		begin;
+		select set_config('engine.user_id', '${joe}', true);
+		insert into deal (id, name, owner_user_id) values ('${watchedDeal}', 'Example Batch Deal', '${joe}');
+		insert into deal_phase_change (deal_id, happened_at, phase)
+		values ('${watchedDeal}', '2000-01-01T00:00:00Z', 'research');
+		update change set saved_in = null
+		where table_name = 'deal_phase_change' and record ->> 'deal_id' = '${watchedDeal}';
+		commit;
+	`);
+	const path = `deal-watches/deal/${watchedDeal}?subscriber=joe`;
+	const snapshotRead = (cursor: string) =>
+		read(`${path}&after_snapshot=${encodeURIComponent(cursor)}`);
+	const [initialStatus, initial] = await snapshotRead("initial");
+	assert.equal(initialStatus, 200);
+	assert.deepEqual(initial.changes, []);
+	assert.ok(typeof initial.next_snapshot === "string");
+	const [legacyStatus, legacy] = await read(
+		`${path}&since=2000-01-01T00:00:00Z`,
+	);
+	assert.equal(legacyStatus, 200);
+	assert.ok(Array.isArray(legacy.changes));
+	assert.ok(legacy.changes.some(({ new_value }) => new_value === "research"));
+
+	await db.query("begin");
+	try {
+		await db.query("select set_config('engine.user_id', $1, true)", [joe]);
+		await db.query("savepoint keep_phases");
+		await db.query(
+			`insert into deal_phase_change (deal_id, happened_at, phase)
+			select $1, '2000-01-02T00:00:00Z'::timestamptz + move * interval '1 microsecond',
+				case when move % 2 = 1 then 'touring' else 'negotiation' end
+			from generate_series(1, 120) as move order by move`,
+			[watchedDeal],
+		);
+		const { rows } = await db.query<{ top_level: boolean }>(
+			`select bool_and(saved_in = pg_current_xact_id()) as top_level from change
+			where table_name = 'deal_phase_change' and record ->> 'deal_id' = $1 and saved_in is not null`,
+			[watchedDeal],
+		);
+		assert.equal(rows[0]?.top_level, true);
+		await db.query("release savepoint keep_phases; commit");
+	} catch (error) {
+		await db.query("rollback");
+		throw error;
+	}
+
+	const [status, batch] = await snapshotRead(initial.next_snapshot);
+	assert.equal(status, 200);
+	assert.ok(Array.isArray(batch.changes));
+	assert.equal(batch.changes.length, 240);
+	const phases = batch.changes.filter(({ field }) => field === "phase");
+	assert.equal(new Set(phases.map(({ change_id }) => change_id)).size, 120);
+	assert.deepEqual(
+		phases.map(({ new_value }) => new_value),
+		Array.from({ length: 120 }, (_, move) =>
+			move % 2 ? "negotiation" : "touring",
+		),
+	);
+	for (let i = 0; i < batch.changes.length; i += 2) {
+		assert.deepEqual(
+			batch.changes.slice(i, i + 2).map(({ field }) => field),
+			["happened_at", "phase"],
+		);
+	}
+	assert.ok(typeof batch.next_snapshot === "string");
+	const [drainedStatus, drained] = await snapshotRead(batch.next_snapshot);
+	assert.equal(drainedStatus, 200);
+	assert.deepEqual(drained.changes, []);
 });
 
 test("a second mailbox sees a filed reply when its copy arrives after the watermark", async () => {
@@ -330,6 +532,11 @@ test("the watch follows proposal detail visibility for step-completion reviews",
 		randomUUID(),
 	);
 	const since = await watchWatermark();
+	const [initialStatus, initial] = await read(
+		`deal-watches/deal/${deal}?subscriber=dell&after_snapshot=initial`,
+	);
+	assert.equal(initialStatus, 200);
+	assert.ok(typeof initial.next_snapshot === "string");
 	await db.query(`
 		begin;
 		select set_config('engine.user_id', '${dell}', true);
@@ -357,6 +564,16 @@ test("the watch follows proposal detail visibility for step-completion reviews",
 		assert.ok(Array.isArray(body.changes));
 		assert.equal(
 			body.changes.some((change) => change.record.id === proposalId),
+			detailStatus === 200,
+			subscriber,
+		);
+		const [snapshotStatus, snapshot] = await read(
+			`deal-watches/deal/${deal}?subscriber=${subscriber}&after_snapshot=${encodeURIComponent(initial.next_snapshot)}`,
+		);
+		assert.equal(snapshotStatus, 200);
+		assert.ok(Array.isArray(snapshot.changes));
+		assert.equal(
+			snapshot.changes.some((change) => change.record.id === proposalId),
 			detailStatus === 200,
 			subscriber,
 		);

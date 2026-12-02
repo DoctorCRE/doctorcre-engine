@@ -47,7 +47,7 @@
 | [next.calendar_review_dismissal](next.calendar_review_dismissal.md)                         | 7       |         | BASE TABLE |
 | [next.candidate](next.candidate.md)                                                         | 17      |         | BASE TABLE |
 | [next.census_county](next.census_county.md)                                                 | 3       |         | BASE TABLE |
-| [next.change](next.change.md)                                                               | 13      |         | BASE TABLE |
+| [next.change](next.change.md)                                                               | 14      |         | BASE TABLE |
 | [next.claim_type](next.claim_type.md)                                                       | 6       |         | BASE TABLE |
 | [next.claude_proposal](next.claude_proposal.md)                                             | 16      |         | BASE TABLE |
 | [next.client](next.client.md)                                                               | 10      |         | BASE TABLE |
@@ -248,6 +248,7 @@
 | [next_partner.deal_imported_history](next_partner.deal_imported_history.md)                 | 2       |         | VIEW       |
 | [next_partner.deal_next_date](next_partner.deal_next_date.md)                               | 2       |         | VIEW       |
 | [next_partner.deal_phase_change](next_partner.deal_phase_change.md)                         | 12      |         | VIEW       |
+| [next_partner.deal_watch_change](next_partner.deal_watch_change.md)                         | 2       |         | VIEW       |
 | [next_partner.home_update](next_partner.home_update.md)                                     | 23      |         | VIEW       |
 | [next_partner.imported_automatic_phase_move](next_partner.imported_automatic_phase_move.md) | 5       |         | VIEW       |
 | [next_partner.imported_change](next_partner.imported_change.md)                             | 12      |         | VIEW       |
