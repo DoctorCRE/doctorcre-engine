@@ -54,7 +54,7 @@ The engine keeps one table, `src/live/topics.ts`, mapping each stamped table to 
 | `meeting_record`                                                                                                                          | `change` rows of a stored meeting recording                   | `job:capture`              |
 | `day`                                                                                                                                     | The due-time table, at midnight Central                       | `tab` (both partners)      |
 
-A record notice may go to more than one audience: an approved reply is both a `reply_draft` record notice to the tabs and a `reply_delivery` notice to the outbox.
+Unit U10 adds the Studio job notices. An approved reply will send a `reply_delivery` notice to the outbox in addition to its `reply_draft` record notice to the tabs.
 
 A notice uses an opaque key when a table's key can contain an address or an external identifier. Knowledge tables whose history the writer role cannot read have an explicit protected entry in the topic table.
 

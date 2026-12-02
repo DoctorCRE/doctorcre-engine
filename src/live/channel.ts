@@ -76,6 +76,13 @@ type RevokedSessions = Record<string, number>;
 
 export class LiveChannel {
 	readonly #ctx: ChannelContext;
+	readonly #openSockets = {
+		getWebSockets: (tag?: string) =>
+			this.#ctx
+				.getWebSockets(tag)
+				.filter((socket) => socket.readyState === WebSocket.OPEN),
+		getTags: (socket: ChannelSocket) => this.#ctx.getTags(socket),
+	};
 
 	constructor(ctx: ChannelContext, _env: LiveChannelEnv) {
 		this.#ctx = ctx;
@@ -195,11 +202,13 @@ export class LiveChannel {
 	async #publish(request: Request) {
 		const batch = noticeBatch.safeParse(await request.json().catch(() => null));
 		if (!batch.success) return new Response(null, { status: 400 });
+		const now = Date.now();
+		this.#expireTabs(now);
 		const { kv } = this.#ctx.storage;
 		const state =
 			kv.get<ChannelState>("channel") ??
 			createChannelState(crypto.randomUUID());
-		publishNotices(state, this.#ctx, batch.data.notices, Date.now());
+		publishNotices(state, this.#openSockets, batch.data.notices, now);
 		kv.put("channel", state);
 		await this.alarm();
 		return new Response(null, { status: 204 });
@@ -207,13 +216,16 @@ export class LiveChannel {
 
 	async alarm() {
 		const now = Date.now();
+		let next = this.#expireTabs(now);
 		const { storage } = this.#ctx;
 		const state = storage.kv.get<ChannelState>("channel");
 		const flushAt = state?.due.flush?.dueAt;
-		let next = flushAt ?? Infinity;
 		if (state && flushAt !== undefined && flushAt <= now) {
-			next = runAlarm(state, this.#ctx, now).nextAlarm ?? Infinity;
+			const { nextAlarm } = runAlarm(state, this.#openSockets, now);
+			next = Math.min(next, nextAlarm ?? Infinity);
 			storage.kv.put("channel", state);
+		} else if (flushAt !== undefined) {
+			next = Math.min(next, flushAt);
 		}
 		const revoked = storage.kv.get<RevokedSessions>("revoked-sessions");
 		if (revoked) {
@@ -226,14 +238,19 @@ export class LiveChannel {
 			}
 			if (changed) storage.kv.put("revoked-sessions", revoked);
 		}
+		if (next === Infinity) await storage.deleteAlarm();
+		else await storage.setAlarm(next);
+	}
+
+	#expireTabs(now: number) {
+		let next = Infinity;
 		for (const socket of this.#ctx.getWebSockets("tab")) {
 			if (socket.readyState !== WebSocket.OPEN) continue;
 			const expiry = tabExpiry(socket);
 			if (expiry <= now) socket.close(1008, "Session expired");
 			else next = Math.min(next, expiry);
 		}
-		if (next === Infinity) await storage.deleteAlarm();
-		else await storage.setAlarm(next);
+		return next;
 	}
 
 	webSocketMessage(socket: ChannelSocket, message: string | ArrayBuffer) {

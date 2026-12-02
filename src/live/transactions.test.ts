@@ -5,6 +5,7 @@ import { sql, type Transaction } from "kysely";
 import { nextTransaction } from "../next-connection.ts";
 import type { DB } from "../next-database.d.ts";
 import { doorTest } from "../test-door.ts";
+import type { NoticeInput } from "./core.ts";
 import { livePublishContext } from "./publish.ts";
 import { eventAudiences, recordTopics } from "./topics.ts";
 
@@ -50,12 +51,12 @@ test("every table that records a change has a live topic and audience", async ()
 });
 
 function liveCapture() {
-	const batches: unknown[] = [];
+	const batches: { notices: NoticeInput[] }[] = [];
 	const env = {
 		LIVE_CHANNEL: {
 			getByName: () => ({
 				async fetch(req: Request) {
-					batches.push(await req.json());
+					batches.push(await req.json<{ notices: NoticeInput[] }>());
 					return new Response(null, { status: 204 });
 				},
 			}),
@@ -161,7 +162,7 @@ test("a preference save names only its partner's tabs", async () => {
 	]);
 });
 
-test("event topics name their documented audiences", () => {
+test("the Doc, partner ping and day topics name their documented audiences", () => {
 	assert.deepEqual(eventAudiences.doc_turn(partner), {
 		kind: "user_tabs",
 		userId: partner,
@@ -174,18 +175,10 @@ test("event topics name their documented audiences", () => {
 		kind: "user_mac",
 		userId: partner,
 	});
-	assert.deepEqual(eventAudiences.reply_delivery, {
-		kind: "job",
-		slug: "outlook-outbox",
-	});
-	assert.deepEqual(eventAudiences.meeting_record, {
-		kind: "job",
-		slug: "capture",
-	});
 	assert.deepEqual(eventAudiences.day, { kind: "tabs" });
 });
 
-test("a meeting saved by capture reaches tabs and the capture job", async () => {
+test("a meeting saved by capture publishes activity and meeting notices to tabs", async () => {
 	const live = liveCapture();
 	const meeting = randomUUID();
 	await db.query(
@@ -199,22 +192,18 @@ test("a meeting saved by capture reaches tabs and the capture job", async () => 
 			tx,
 		);
 	});
+	assert.equal(live.batches[0]?.notices.length, 2);
 	assert.partialDeepStrictEqual(live.batches, [
 		{
 			notices: [
 				{ topic: "activity", id: meeting, audience: { kind: "tabs" } },
 				{ topic: "meeting", id: meeting, audience: { kind: "tabs" } },
-				{
-					topic: "meeting_record",
-					id: meeting,
-					audience: { kind: "job", slug: "capture" },
-				},
 			],
 		},
 	]);
 });
 
-test("an approved reply reaches tabs and the outbox", async () => {
+test("an approved reply publishes its record notice to tabs", async () => {
 	const live = liveCapture();
 	const email = randomUUID();
 	const draft = randomUUID();
@@ -252,15 +241,9 @@ test("an approved reply reaches tabs and the outbox", async () => {
 		await sql`update reply_draft set status = 'approved', to_address = 'sender@example.test',
 			cc_address = 'copy@example.test' where id = ${draft}`.execute(tx);
 	});
+	assert.equal(live.batches[1]?.notices.length, 1);
 	assert.partialDeepStrictEqual(live.batches[1], {
-		notices: [
-			{ topic: "reply_draft", id: draft, audience: { kind: "tabs" } },
-			{
-				topic: "reply_delivery",
-				id: draft,
-				audience: { kind: "job", slug: "outlook-outbox" },
-			},
-		],
+		notices: [{ topic: "reply_draft", id: draft, audience: { kind: "tabs" } }],
 	});
 });
 
