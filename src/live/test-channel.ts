@@ -118,6 +118,8 @@ export function channelTest(t: TestContext) {
 			channel = new LiveChannel(context, {});
 		},
 		fetch: (request: Request) => channel.fetch(request),
+		message: (socket: FakeSocket, message: string) =>
+			channel.webSocketMessage(socket, message),
 		lastPair: () => pairs.slice(-2),
 		alarm() {
 			alarmAt = null;

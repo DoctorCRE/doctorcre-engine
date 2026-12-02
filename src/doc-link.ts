@@ -9,6 +9,8 @@ import {
 	readDocCatalog,
 	readSavedDocChoices,
 } from "./doc-models.ts";
+import { liveMacPresent, revokeLiveMac } from "./live/mac.ts";
+import type { LiveChannelBinding } from "./live/session.ts";
 import { nextTransaction } from "./next-connection.ts";
 import type { DB } from "./next-database.d.ts";
 import { asText } from "./reader.ts";
@@ -49,6 +51,8 @@ type DocLinkState = {
 	reason: string | null;
 };
 
+const recentClaim = sql<boolean>`last_seen_at >= statement_timestamp() - interval '30 seconds'`;
+
 export function docLinkState(
 	owner: string | RawBuilder<string>,
 	kind: DocWorkKind = "chat",
@@ -66,13 +70,13 @@ export function docLinkState(
 	select ${asText(sql.ref("issued_at"))} as issued_at, backend,
 		coalesce(selected.provider, backend) as provider,
 		to_jsonb(selected.resets_at) #>> '{}' as resets_at,
-		case when last_seen_at >= statement_timestamp() - interval '30 seconds' then
+		case when ${recentClaim} then
 			case when ${updateRequired} then ${updateRequiredReason}
 				when selected.readiness = 'unavailable' then selected.unavailable_reason end
 		end as reason,
 		case
 			when doc_link.owner_user_id is null then 'not_set_up'
-			when last_seen_at is null or last_seen_at < statement_timestamp() - interval '30 seconds' then 'mac_off'
+			when (${recentClaim}) is not true then 'mac_off'
 			when ${updateRequired} then 'unavailable'
 			when selected.provider is not null then selected.readiness
 			when readiness_by_kind is not null then coalesce(readiness_by_kind ->> ${kind}::text, 'mac_off')
@@ -117,7 +121,31 @@ export function docLinkOwnerTransaction<T>(
 	});
 }
 
-export async function issueDocLink(tx: Transaction<DB>, owner: string) {
+async function closeCurrentDocLink(
+	tx: Transaction<DB>,
+	owner: string,
+	binding: LiveChannelBinding | undefined,
+) {
+	// The row lock orders upgrades. The owner lock also orders the first issuance, when no row exists.
+	await sql`select pg_advisory_xact_lock(hashtextextended('doc link ' || ${owner}::uuid::text, 0))`.execute(
+		tx,
+	);
+	if (!binding) return;
+	const link = await tx
+		.selectFrom("doc_link")
+		.select("credential_hash")
+		.where("owner_user_id", "=", owner)
+		.forUpdate()
+		.executeTakeFirst();
+	if (link) await revokeLiveMac(binding, link.credential_hash);
+}
+
+export async function issueDocLink(
+	tx: Transaction<DB>,
+	owner: string,
+	binding?: LiveChannelBinding,
+) {
+	await closeCurrentDocLink(tx, owner, binding);
 	const credential = randomBytes(32).toString("base64url");
 	const hash = credentialHash(credential);
 	await tx
@@ -141,16 +169,40 @@ export async function issueDocLink(tx: Transaction<DB>, owner: string) {
 	return { credential };
 }
 
-export async function docLinkPresence(tx: Transaction<DB>, owner: string) {
+export async function docLinkPresence(
+	tx: Transaction<DB>,
+	owner: string,
+	binding?: LiveChannelBinding,
+) {
 	const { reason, ...link } = await tx
 		.selectFrom(docLinkState(owner).as("link"))
 		.selectAll()
 		.executeTakeFirstOrThrow();
+	const current =
+		binding && link.status === "mac_off"
+			? await tx
+					.selectFrom("doc_link")
+					.select([
+						"credential_hash",
+						sql<boolean>`(${recentClaim}) is true`.as("recent_claim"),
+					])
+					.where("owner_user_id", "=", owner)
+					.executeTakeFirst()
+			: undefined;
+	const socketOpen =
+		binding && current && !current.recent_claim
+			? await liveMacPresent(binding, current.credential_hash)
+			: false;
 	const providers = await readDocCatalog(tx, owner);
 	return {
 		...link,
+		...(socketOpen &&
+			({ status: "ready", readiness_code: "doc_ready" } as const)),
 		...(reason && { reason }),
-		connected: link.status !== "not_set_up" && link.status !== "mac_off",
+		connected:
+			socketOpen ||
+			current?.recent_claim === true ||
+			(link.status !== "not_set_up" && link.status !== "mac_off"),
 		providers:
 			reason === updateRequiredReason
 				? providers.map((provider) => ({
@@ -163,14 +215,19 @@ export async function docLinkPresence(tx: Transaction<DB>, owner: string) {
 	};
 }
 
-export async function revokeDocLink(tx: Transaction<DB>, owner: string) {
+export async function revokeDocLink(
+	tx: Transaction<DB>,
+	owner: string,
+	binding?: LiveChannelBinding,
+) {
+	await closeCurrentDocLink(tx, owner, binding);
 	await tx.deleteFrom("doc_link").where("owner_user_id", "=", owner).execute();
 }
 
 export function withDocLink<T>(
 	connection: string,
 	credential: string,
-	run: (tx: Transaction<DB>, owner: string) => Promise<T>,
+	run: (tx: Transaction<DB>, owner: string, linkId: string) => Promise<T>,
 ) {
 	const hash = credentialHash(credential);
 	return nextTransaction(connection, "save", async (tx) => {
@@ -202,7 +259,7 @@ export function withDocLink<T>(
 		)
 			return null;
 
-		return run(tx, owner);
+		return run(tx, owner, hash);
 	});
 }
 

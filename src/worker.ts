@@ -54,6 +54,7 @@ import {
 	claimDocLink,
 	completeDocLink,
 	docLinkRoutes,
+	openDocLinkSocket,
 	progressDocLink,
 	readDocLinkAttachment,
 } from "./doc-link-routes.ts";
@@ -266,6 +267,7 @@ const docLinkBodyLimit = bodyLimit({
 	maxSize: 512 * 1024,
 	onError: (c) => c.body(null, 413, { "Cache-Control": "no-store" }),
 });
+app.get("/api/engine/doc/link/live", openDocLinkSocket);
 app.post("/api/engine/doc/link/claim", docLinkBodyLimit, claimDocLink);
 app.post("/api/engine/doc/link/result", docLinkBodyLimit, completeDocLink);
 app.post("/api/engine/doc/link/progress", docLinkBodyLimit, progressDocLink);

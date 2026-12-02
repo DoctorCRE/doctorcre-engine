@@ -2,7 +2,7 @@
 
 A partner's screen changes the moment the other partner's save lands, and Doc's Mac starts on a question the moment it is asked. Today the app re-reads each open page once a minute, each Mac asks the engine for Doc work every 2 seconds, a cron checks for waiting Doc work every minute, and Ask Doc re-reads a waiting answer every 5 to 120 seconds. The live channel replaces those reads with one pushed notice per change. Decision 222 records the choice.
 
-The engine has the first `LiveChannel` migration and the signed-in tab door. Publishing notices, app tab connections, and Mac and Studio connections come in later units.
+The engine has the first `LiveChannel` migration, the signed-in tab door, and the Mac socket door. The Mac runner still polls until its socket rollout.
 
 ## What it replaces
 
@@ -23,11 +23,11 @@ The engine Worker gains one Durable Object class, `LiveChannel`, and uses one in
 
 One instance, not one per partner. The two partners see the same business records (decision 210), so most notices go to every tab. One instance gives every notice one order and one sequence number. Notices for one partner or one program reach only their sockets through socket tags: each socket carries up to 10 tags and `getWebSockets(tag)` returns the sockets with one ([state API](https://developers.cloudflare.com/durable-objects/api/state/)). The limit of 32,768 sockets per object is far above two partners' tabs and Macs.
 
-| Socket         | Door                            | Tags                                              | Attachment              |
-| -------------- | ------------------------------- | ------------------------------------------------- | ----------------------- |
-| App tab        | `GET /api/engine/live`          | `tab`, `user:<user id>`, `session:<session hash>` | user id, session expiry |
-| Doc link       | `GET /api/engine/doc/link/live` | `mac`, `user:<user id>`, `link:<credential id>`   | user id, readiness      |
-| Studio program | `GET /jobs/live`                | `job`, `job:<job slug>`                           | job slug                |
+| Socket         | Door                            | Tags                                                                                         | Attachment              |
+| -------------- | ------------------------------- | -------------------------------------------------------------------------------------------- | ----------------------- |
+| App tab        | `GET /api/engine/live`          | `tab`, `user:<user id>`, `session:<session hash>`                                            | user id, session expiry |
+| Doc link       | `GET /api/engine/doc/link/live` | `mac`, `user:<user id>`, `link:<credential id>`, `mac:<credential id>`, `user:<user id>:mac` | user id, readiness      |
+| Studio program | `GET /jobs/live`                | `job`, `job:<job slug>`                                                                      | job slug                |
 
 The object never reads the database and never calls another service. Its storage holds recent notices and its due-time table. When something must happen in the database or outside the engine, the object calls back into the engine Worker through one door, `LiveDoor`, a named [RPC entrypoint](https://developers.cloudflare.com/workers/runtime-apis/bindings/service-bindings/rpc/) of the engine Worker reached by a service binding to itself. A named entrypoint has no public URL, so only the object can call it. The class gets its SQLite storage and the `LIVE_DOOR` binding and nothing else; its code is typed against an environment with only that binding. Because the database work runs in the Worker, the Worker's placement (decision 207) covers it, and the object needs no placement of its own.
 
@@ -110,7 +110,7 @@ The app banned `EventSource` and `WebSocket` on 2026-10-31 and 2026-11-01 (app #
 
 A tab connects to `GET /api/engine/live` with an upgrade, through the app Worker's `ENGINE` binding like every engine call. The engine applies the usual partner session check and also requires `Origin` to be `PARTNER_APP_ORIGIN`, because a browser sends a WebSocket request cross-site without a preflight. The object closes a tab's socket when its session expires. On sign-out or device revocation, the object closes the affected sockets and keeps the revoked session hashes until expiry to refuse upgrades the Worker already checked. The engine waits for the object before deleting the session rows. If revocation fails, the engine returns 503 and keeps the session rows so the request can be retried.
 
-A Doc link connects to `GET /api/engine/doc/link/live` with `Authorization: Bearer <credential>` and no cookies, under the same rules as a claim. Revoking or replacing the credential closes the sockets tagged with it.
+A Doc link connects to `GET /api/engine/doc/link/live` with `Authorization: Bearer <credential>` and no cookies, under the same rules as a claim. The live channel uses the credential hash as the internal link ID. Revoking or replacing the credential closes its sockets before committing the change. If the channel cannot confirm the close, the engine returns `503` and the partner can retry. The object remembers ended links so an upgrade already in flight cannot reopen one.
 
 A Studio program connects to `GET /jobs/live` behind the `/jobs` Cloudflare Access audience, with the same service token as its job calls. The engine tags the socket with the job slug the token is registered for.
 
@@ -126,7 +126,7 @@ The deployed socket, exact deal access check, heartbeat handling, and expiry ala
 
 The Mac keeps its socket open all day, sends a WebSocket ping every 30 seconds, and reconnects after 1, 2, 4 and up to 60 seconds, without a cap, because it has no one to wake it. On connect and on each `doc_work`, it claims over HTTPS as today until the claim answers `204`. The claim, lease, 10-second heartbeat, progress and result requests are unchanged.
 
-The Mac sends its readiness (`ready`, `signed_out` or `plan_limited`) as a socket message when it changes. The object keeps it in the socket's attachment.
+The Mac sends `{ type: "readiness", readiness }` when readiness changes. The value is `ready`, `signed_out` or `plan_limited`. The object keeps the latest value in the socket's attachment across hibernation. The first value is `null` until the Mac sends a report.
 
 The move from polling to the socket happens in this order, so a Mac is never shown as off while it still polls:
 
