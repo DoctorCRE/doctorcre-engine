@@ -71,6 +71,44 @@ alter table knowledge_revision disable trigger stamp_change;
 alter table knowledge_source disable trigger stamp_change;
 alter table knowledge_scope disable trigger stamp_change;
 alter table knowledge_revision_topic disable trigger stamp_change;
+alter table knowledge_concept disable trigger stamp_change;
+alter table knowledge_concept_synonym disable trigger stamp_change;
+alter table knowledge_concept_link disable trigger stamp_change;
+alter table knowledge_supersession disable trigger stamp_change;
+
+do $$ begin
+	if to_regclass('pg_temp.knowledge_ontology_input') is null then
+		return;
+	end if;
+	insert into knowledge_concept as saved (slug, label, definition, kind, changed_at, changed_by_job)
+	select concept.*, transaction_timestamp(), 'old_system'
+	from pg_temp.knowledge_ontology_input input
+	cross join lateral jsonb_to_recordset(input.document -> 'concepts') as concept(
+		slug text, label text, definition text, kind text
+	)
+	on conflict (slug) do update set label = excluded.label, definition = excluded.definition, kind = excluded.kind,
+		changed_at = excluded.changed_at, changed_by_user_id = null, changed_by_job = excluded.changed_by_job, changed_for_user_id = null
+	where (saved.label, saved.definition, saved.kind) is distinct from (excluded.label, excluded.definition, excluded.kind);
+
+	insert into knowledge_concept_synonym as saved (alias, concept, changed_at, changed_by_job)
+	select synonym.*, transaction_timestamp(), 'old_system'
+	from pg_temp.knowledge_ontology_input input
+	cross join lateral jsonb_to_recordset(input.document -> 'synonyms') as synonym(alias text, concept text)
+	on conflict (alias) do update set concept = excluded.concept,
+		changed_at = excluded.changed_at, changed_by_user_id = null, changed_by_job = excluded.changed_by_job, changed_for_user_id = null
+	where saved.concept is distinct from excluded.concept;
+
+	insert into knowledge_concept_link as saved (concept, email_template_key, document_template_key, enforcement,
+		changed_at, changed_by_job)
+	select link.*, transaction_timestamp(), 'old_system'
+	from pg_temp.knowledge_ontology_input input
+	cross join lateral jsonb_to_recordset(input.document -> 'template_links') as link(
+		concept text, email_template_key text, document_template_key text, enforcement text
+	)
+	on conflict on constraint knowledge_concept_link_unique do update set enforcement = excluded.enforcement,
+		changed_at = excluded.changed_at, changed_by_user_id = null, changed_by_job = excluded.changed_by_job, changed_for_user_id = null
+	where saved.enforcement is distinct from excluded.enforcement;
+end $$;
 
 do $$
 declare
@@ -102,7 +140,8 @@ begin
 					historical boolean, observed_on date, effective_on date, last_checked_on date,
 					author_id uuid, event_id uuid, changed_at timestamptz, topics text[], scopes jsonb, sources jsonb,
 					measure text, unit text, amount numeric, upper_amount numeric, denominator numeric,
-					denominator_unit text, age_band text, vendor_party_id uuid, loan_program text, expires_on date
+					denominator_unit text, age_band text, vendor_party_id uuid, loan_program text, expires_on date,
+					gate_on text[], concept_links jsonb
 				)
 			loop
 				destination_key := i.key_prefix || i.copy_fingerprint || ':' || to_jsonb(d.child_key)::text;
@@ -130,32 +169,46 @@ begin
 					values (d.kind, d.private_to_user_id, saved_at, who, acting_job, sponsor) returning id into saved_item;
 					insert into knowledge_revision (item_id, title, notes, effective_on, last_checked_on, import_key,
 						measure, unit, amount, upper_amount, denominator, denominator_unit, age_band, vendor_party_id,
-						loan_program, expires_on, changed_at, changed_by_user_id, changed_by_job, changed_for_user_id)
+						loan_program, expires_on, gate_on, changed_at, changed_by_user_id, changed_by_job, changed_for_user_id)
 					values (saved_item, d.title, d.notes, d.effective_on, d.last_checked_on, destination_key,
 						d.measure, d.unit, d.amount, d.upper_amount, d.denominator, d.denominator_unit, d.age_band,
-						d.vendor_party_id, d.loan_program, d.expires_on, saved_at, who, acting_job, sponsor)
+						d.vendor_party_id, d.loan_program, d.expires_on, coalesce(d.gate_on, '{}'), saved_at, who, acting_job, sponsor)
 					returning version into saved_version;
+					-- A locator would let shared chat cite a source the recipient cannot read.
 					insert into knowledge_source (item_id, version, locator, observed_on,
 						changed_at, changed_by_user_id, changed_by_job, changed_for_user_id)
-					values (saved_item, saved_version, i.source_locator, d.observed_on, saved_at, who, acting_job, sponsor);
+					select saved_item, saved_version, i.source_locator, d.observed_on, saved_at, who, acting_job, sponsor
+					where not exists (
+						select from jsonb_to_recordset(d.sources) as s(document_id uuid, activity_id uuid, deal_id uuid)
+						where num_nonnulls(s.document_id, s.activity_id, s.deal_id) > 0
+					);
 					insert into knowledge_source (item_id, version, locator, observed_on, document_id, activity_id, deal_id,
 						changed_at, changed_by_user_id, changed_by_job, changed_for_user_id)
-					select saved_item, saved_version, s.locator, s.observed_on, s.document_id, s.activity_id, s.deal_id,
+					select saved_item, saved_version, s.locator,
+						coalesce(s.observed_on, case when s.locator is null then d.observed_on end),
+						s.document_id, s.activity_id, s.deal_id,
 						saved_at, who, acting_job, sponsor
 					from jsonb_to_recordset(d.sources) as s(locator text, observed_on date, document_id uuid, activity_id uuid, deal_id uuid);
 					insert into knowledge_scope (item_id, version, deal_kind, practice_type, practice_stage, market_id,
-						market_city, client_party_id, deal_id, workflow_id, todo_key,
+						market_city, client_party_id, deal_id, workflow_id, todo_key, phase, concept,
 						changed_at, changed_by_user_id, changed_by_job, changed_for_user_id)
 					select saved_item, saved_version, s.deal_kind, s.practice_type, s.practice_stage, s.market_id,
-						s.market_city, s.client_party_id, s.deal_id, s.workflow_id, s.todo_key, saved_at, who, acting_job, sponsor
+						s.market_city, s.client_party_id, s.deal_id, s.workflow_id, s.todo_key, s.phase, s.concept,
+						saved_at, who, acting_job, sponsor
 					from jsonb_to_recordset(d.scopes) as s(deal_kind text, practice_type text, practice_stage text,
-						market_id uuid, market_city text, client_party_id uuid, deal_id uuid, workflow_id uuid, todo_key text);
+						market_id uuid, market_city text, client_party_id uuid, deal_id uuid, workflow_id uuid, todo_key text,
+						phase text, concept text);
 					if d.kind = 'company_rule' and not found then
 						raise exception 'A copied company rule needs a reviewed scope' using errcode = 'check_violation';
 					end if;
 					insert into knowledge_revision_topic (item_id, version, topic,
 						changed_at, changed_by_user_id, changed_by_job, changed_for_user_id)
 					select saved_item, saved_version, topic, saved_at, who, acting_job, sponsor from unnest(d.topics) topic;
+					insert into knowledge_concept_link (concept, knowledge_item_id, enforcement,
+						changed_at, changed_by_user_id, changed_by_job, changed_for_user_id)
+					select link.concept, saved_item, link.enforcement, saved_at, who, acting_job, sponsor
+					from jsonb_to_recordset(d.concept_links) as link(concept text, enforcement text)
+					on conflict on constraint knowledge_concept_link_unique do nothing;
 					if not historical then
 						perform check_knowledge_scope_approval(saved_item, saved_version, d.measure, d.kind);
 					end if;
@@ -168,6 +221,47 @@ begin
 			update pg_temp.knowledge_copy_report set disposition = 'unresolved', reason = refusal
 			where source_key = i.source_key;
 		end;
+	end loop;
+end $$;
+
+create temporary table knowledge_copy_edge on commit drop as
+select t.item_id, t.version,
+	case when jsonb_typeof(ref.target) = 'string' then (ref.target #>> '{}')::uuid
+		else coalesce(copied.item_id, existing.item_id) end as supersedes_item_id
+from pg_temp.knowledge_copy_target t
+join pg_temp.knowledge_copy_report i using (source_key)
+cross join lateral jsonb_to_recordset(i.destinations) as d(child_key text, supersedes jsonb)
+cross join lateral jsonb_array_elements(d.supersedes) as ref(target)
+left join pg_temp.knowledge_copy_target copied
+	on (copied.source_key, copied.child_key) = (ref.target ->> 'source_key', ref.target ->> 'child_key')
+left join knowledge_revision existing on copied.item_id is null
+	and starts_with(existing.import_key, 'knowledge:' || to_jsonb(ref.target ->> 'source_key')::text || ':')
+	and right(existing.import_key, length(to_jsonb(ref.target ->> 'child_key')::text) + 1)
+		= ':' || to_jsonb(ref.target ->> 'child_key')::text
+where t.copied and d.child_key = t.child_key;
+
+create index on pg_temp.knowledge_copy_edge (item_id);
+
+do $$ begin
+	if exists (select from pg_temp.knowledge_copy_edge where supersedes_item_id is null) then
+		raise exception 'A superseded knowledge destination is unavailable' using errcode = 'foreign_key_violation';
+	end if;
+	while exists (select from pg_temp.knowledge_copy_edge) loop
+		with ready as (
+			delete from pg_temp.knowledge_copy_edge e
+			where not exists (select from pg_temp.knowledge_copy_edge pending where pending.item_id = e.supersedes_item_id)
+			returning item_id, version, supersedes_item_id
+		)
+		insert into knowledge_supersession (item_id, version, supersedes_item_id,
+			changed_at, changed_by_user_id, changed_by_job, changed_for_user_id)
+		select e.item_id, e.version, e.supersedes_item_id,
+			r.changed_at, r.changed_by_user_id, r.changed_by_job, r.changed_for_user_id
+		from ready e join knowledge_revision r using (item_id, version)
+		on conflict do nothing;
+		if not found then
+			raise exception 'Knowledge supersession cannot form a cycle'
+				using errcode = 'check_violation', constraint = 'knowledge_supersession_acyclic';
+		end if;
 	end loop;
 end $$;
 
@@ -189,6 +283,10 @@ alter table knowledge_revision enable trigger stamp_change;
 alter table knowledge_source enable trigger stamp_change;
 alter table knowledge_scope enable trigger stamp_change;
 alter table knowledge_revision_topic enable trigger stamp_change;
+alter table knowledge_concept enable trigger stamp_change;
+alter table knowledge_concept_synonym enable trigger stamp_change;
+alter table knowledge_concept_link enable trigger stamp_change;
+alter table knowledge_supersession enable trigger stamp_change;
 
 select disposition, count(*)::integer as source_count
 from pg_temp.knowledge_copy_report group by disposition order by disposition;
