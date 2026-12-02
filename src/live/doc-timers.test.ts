@@ -43,7 +43,13 @@ async function fixture(t: TestContext) {
 	});
 	t.after(() => hooks.deregister());
 	const { LiveDoor } = await import("../worker-entry.ts");
-	const wallNow = Date.now();
+	const {
+		rows: [clock],
+	} = await db.query<{ millis: number }>(
+		"select floor(extract(epoch from clock_timestamp()) * 1000)::float8 as millis",
+	);
+	assert.ok(clock);
+	const wallNow = clock.millis;
 	const now = Date.parse("2026-11-20T16:00:00Z");
 	t.mock.timers.enable({ apis: ["Date"], now });
 	const objectNow = Date.now.bind(Date);

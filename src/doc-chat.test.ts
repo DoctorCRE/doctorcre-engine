@@ -67,7 +67,12 @@ import {
 	type Turn,
 	tick,
 } from "./test-doc.ts";
-import { claude, codex, managedSettingsIn } from "./test-doc-link.ts";
+import {
+	claude,
+	codex,
+	managedSettingsIn,
+	signedInFixture,
+} from "./test-doc-link.ts";
 import worker from "./worker.ts";
 
 test("chat waits for the reported startup blocker and excludes an isolated legacy poll", async (t) => {
@@ -2446,44 +2451,93 @@ test("Doc continuity sends real Link claims through Claude and Codex CLI stubs",
 	const engine = `http://127.0.0.1:${address.port}`;
 	const stop = new Error("Fixture complete");
 
-	async function run(
+	type CliFixture = {
+		dealName: string;
+		text: string;
+		refuse?: "first" | "always";
+	};
+	type CliFailure =
+		| "missingSession"
+		| "coldStartup"
+		| "beforeReleaseAfterTool"
+		| "afterRelease"
+		| "afterReleaseAfterTool";
+	type CliCase = { fixture: CliFixture; failure?: CliFailure | undefined };
+	const readTrace = async (path: string) =>
+		(await readFile(path, "utf8"))
+			.trim()
+			.split("\n")
+			.filter(Boolean)
+			.map((line) => JSON.parse(line));
+	type CliResult = {
+		claim: DocTurnClaim;
+		results: [string, number][];
+		events: Awaited<ReturnType<typeof readTrace>>;
+	};
+
+	async function runCases<T>(
 		provider: "claude" | "codex",
-		fixture: { dealName: string; text: string; refuse?: "first" | "always" },
-		failure?:
-			| "missingSession"
-			| "coldStartup"
-			| "beforeReleaseAfterTool"
-			| "afterRelease"
-			| "afterReleaseAfterTool",
+		cases: AsyncGenerator<CliCase, T, CliResult>,
 	) {
 		const directory = provider === "claude" ? temp.path : codexHome;
-		const tracePath = join(directory, "trace.jsonl");
-		await writeFile(tracePath, "");
-		await writeFile(
-			join(directory, "user-settings.json"),
-			JSON.stringify({
-				fixtureTrace: true,
-				fixtureContinuity: { ...fixture, itemId },
-				fixtureMissingSession:
-					failure === "missingSession" ||
-					failure === "coldStartup" ||
-					failure === "beforeReleaseAfterTool",
-				fixtureColdStartupFails: failure === "coldStartup",
-				fixturePostReleaseFailure:
-					failure === "afterRelease" || failure === "afterReleaseAfterTool",
-				fixtureToolBeforeCrash: failure === "afterReleaseAfterTool",
-			}),
+		const binary = await signedInFixture(
+			provider,
+			provider === "claude" ? claudeBin : codexBin,
+			directory,
 		);
-		const trace = async () =>
-			(await readFile(tracePath, "utf8"))
-				.trim()
-				.split("\n")
-				.filter(Boolean)
-				.map((line) => JSON.parse(line));
-		const claims: DocTurnClaim[] = [];
-		const results: [string, number][] = [];
-		const newToolCalls = mcpHits.length;
-		let waits = 0;
+		const tracePath = join(directory, "trace.jsonl");
+		const trace = () => readTrace(tracePath);
+		async function prepare({ fixture, failure }: CliCase) {
+			await writeFile(tracePath, "");
+			await writeFile(
+				join(directory, "user-settings.json"),
+				JSON.stringify({
+					fixtureTrace: true,
+					fixtureContinuity: { ...fixture, itemId },
+					fixtureMissingSession:
+						failure === "missingSession" ||
+						failure === "coldStartup" ||
+						failure === "beforeReleaseAfterTool",
+					fixtureColdStartupFails: failure === "coldStartup",
+					fixturePostReleaseFailure:
+						failure === "afterRelease" || failure === "afterReleaseAfterTool",
+					fixtureToolBeforeCrash: failure === "afterReleaseAfterTool",
+				}),
+			);
+			const claims: DocTurnClaim[] = [];
+			const results: [string, number][] = [];
+			return {
+				fixture,
+				failure,
+				claims,
+				results,
+				newToolCalls: mcpHits.length,
+			};
+		}
+		const first = await cases.next();
+		assert.ok(!first.done);
+		let state = await prepare(first.value);
+		let finished: { value: T } | undefined;
+		async function observe(): Promise<CliResult> {
+			const { fixture, failure, claims, results, newToolCalls } = state;
+			if (serverError) throw serverError;
+			assert.equal(claims.length, 1);
+			const [claim] = claims;
+			assert.ok(claim);
+			assert.equal(claim.run_with?.provider, provider);
+			const reads =
+				failure === "afterReleaseAfterTool"
+					? 1
+					: fixture.refuse === "always" ||
+							(failure && failure !== "missingSession")
+						? 0
+						: 3;
+			assert.deepEqual(
+				mcpHits.slice(newToolCalls),
+				Array(reads).fill(claim.claim_id),
+			);
+			return { claim, results, events: await trace() };
+		}
 		await assert.rejects(
 			runDocLink(
 				{
@@ -2491,21 +2545,22 @@ test("Doc continuity sends real Link claims through Claude and Codex CLI stubs",
 					credential,
 					default_backend: provider,
 					codex_home: codexHome,
-					backends: [
-						{
-							backend: provider,
-							binary: provider === "claude" ? claudeBin : codexBin,
-						},
-					],
+					backends: [{ backend: provider, binary }],
 				},
 				{
 					managedSettings: managedSettingsIn(join(temp.path, "managed")),
 					managedCodexPolicy: [],
 					now: Date.now,
 					async wait() {
-						if (++waits === 2) throw stop;
+						const next = await cases.next(await observe());
+						if (next.done) {
+							finished = { value: next.value };
+							throw stop;
+						}
+						state = await prepare(next.value);
 					},
 					async fetch(url, init) {
+						const { fixture, failure, claims, results, newToolCalls } = state;
 						const request = new Request(url, init);
 						const path = new URL(request.url).pathname;
 						const route = path
@@ -2589,75 +2644,84 @@ test("Doc continuity sends real Link claims through Claude and Codex CLI stubs",
 			),
 			(error) => error === stop,
 		);
-		if (serverError) throw serverError;
-		assert.equal(claims.length, 1);
-		const [claim] = claims;
-		assert.ok(claim);
-		assert.equal(claim.run_with?.provider, provider);
-		const reads =
-			failure === "afterReleaseAfterTool"
-				? 1
-				: fixture.refuse === "always" ||
-						(failure && failure !== "missingSession")
-					? 0
-					: 3;
-		assert.deepEqual(
-			mcpHits.slice(newToolCalls),
-			Array(reads).fill(claim.claim_id),
-		);
-		return { claim, results, events: await trace() };
+		assert.ok(finished);
+		return finished.value;
 	}
 
-	const first = await run("claude", {
-		dealName,
-		text: "Synthetic guidance version 1 applies.",
-	});
-	assert.deepEqual(first.results, [
-		["started", 204],
-		["answered", 204],
-	]);
-	assert.equal(first.claim.mode, "fresh");
-	assert.deepEqual(first.events[1]?.input.history, []);
-	assert.equal(first.events[1]?.input.working_state, null);
-	const [claudePointer] = await nativeRows(conversation_id);
-	assert.equal(claudePointer.native_session_id, first.events[0]?.sessionId);
-	assert.equal(claudePointer.last_synced_turn_id, first.claim.turn.id);
+	function run(
+		provider: "claude" | "codex",
+		fixture: CliFixture,
+		failure?: CliFailure,
+	) {
+		return runCases(
+			provider,
+			(async function* (): AsyncGenerator<CliCase, CliResult, CliResult> {
+				return yield { fixture, failure };
+			})(),
+		);
+	}
 
-	const updatedName = "Synthetic Deal Two";
-	await db.query(
-		`with stamp as (select set_config('engine.job', 'old_system', true))
-		update deal set name = $2 from stamp where id = $1`,
-		[ref.id, updatedName],
+	const { first, claudePointer, current, currentClaude } = await runCases(
+		"claude",
+		(async function* () {
+			const first = yield {
+				fixture: { dealName, text: "Synthetic guidance version 1 applies." },
+			};
+			assert.deepEqual(first.results, [
+				["started", 204],
+				["answered", 204],
+			]);
+			assert.equal(first.claim.mode, "fresh");
+			assert.deepEqual(first.events[1]?.input.history, []);
+			assert.equal(first.events[1]?.input.working_state, null);
+			const [claudePointer] = await nativeRows(conversation_id);
+			assert.equal(claudePointer.native_session_id, first.events[0]?.sessionId);
+			assert.equal(claudePointer.last_synced_turn_id, first.claim.turn.id);
+
+			const updatedName = "Synthetic Deal Two";
+			await db.query(
+				`with stamp as (select set_config('engine.job', 'old_system', true))
+				update deal set name = $2 from stamp where id = $1`,
+				[ref.id, updatedName],
+			);
+			await approveContinuityKnowledge(itemId, 2);
+			await client()("/turns", 202, {
+				...followUp(conversation_id),
+				context: ref,
+			});
+			const current = {
+				dealName: updatedName,
+				text: "Synthetic guidance version 2 applies.",
+			};
+			const second = yield { fixture: { ...current, refuse: "first" } };
+			assert.deepEqual(second.results, [
+				["started", 204],
+				["answered", 422],
+				["answered", 204],
+			]);
+			assert.equal(second.claim.mode, "resume");
+			assert.deepEqual(second.claim.stale_refs, [
+				`deal:${ref.id}`,
+				`knowledge:${itemId}`,
+			]);
+			assert.deepEqual(second.events[1]?.input.delta_turns, []);
+			assert.equal(
+				Object.hasOwn(second.events[1]?.input ?? {}, "fallback_history"),
+				false,
+			);
+			assert.equal(
+				second.events[2]?.sessionId,
+				claudePointer.native_session_id,
+			);
+			assert.equal(
+				second.events[3]?.input.correction.error,
+				"follow_up_requires_read",
+			);
+			const [currentClaude] = await nativeRows(conversation_id);
+			assert.equal(currentClaude.last_synced_turn_id, second.claim.turn.id);
+			return { first, claudePointer, current, currentClaude };
+		})(),
 	);
-	await approveContinuityKnowledge(itemId, 2);
-	await client()("/turns", 202, { ...followUp(conversation_id), context: ref });
-	const current = {
-		dealName: updatedName,
-		text: "Synthetic guidance version 2 applies.",
-	};
-	const second = await run("claude", { ...current, refuse: "first" });
-	assert.deepEqual(second.results, [
-		["started", 204],
-		["answered", 422],
-		["answered", 204],
-	]);
-	assert.equal(second.claim.mode, "resume");
-	assert.deepEqual(second.claim.stale_refs, [
-		`deal:${ref.id}`,
-		`knowledge:${itemId}`,
-	]);
-	assert.deepEqual(second.events[1]?.input.delta_turns, []);
-	assert.equal(
-		Object.hasOwn(second.events[1]?.input ?? {}, "fallback_history"),
-		false,
-	);
-	assert.equal(second.events[2]?.sessionId, claudePointer.native_session_id);
-	assert.equal(
-		second.events[3]?.input.correction.error,
-		"follow_up_requires_read",
-	);
-	const [currentClaude] = await nativeRows(conversation_id);
-	assert.equal(currentClaude.last_synced_turn_id, second.claim.turn.id);
 
 	await db.query(
 		"insert into doc_model_choice (owner_user_id, first_provider) values ($1, 'codex')",
@@ -2669,39 +2733,52 @@ test("Doc continuity sends real Link claims through Claude and Codex CLI stubs",
 	const ask = () =>
 		client()("/turns", 202, { ...followUp(conversation_id), context: ref });
 	await ask();
-	const third = await run("codex", current);
-	assert.deepEqual(third.results, first.results);
-	assert.equal(third.claim.mode, "fresh");
-	assert.equal(third.events[0]?.method, "thread/start");
-	assert.equal(third.events[1]?.input.history.length, 2);
-	assert.equal(
-		JSON.stringify(third.events[1]?.input).includes(
-			claudePointer.native_session_id,
-		),
-		false,
+	const { retry, syncedCodex } = await runCases(
+		"codex",
+		(async function* () {
+			const third = yield { fixture: current };
+			assert.deepEqual(third.results, first.results);
+			assert.equal(third.claim.mode, "fresh");
+			assert.equal(third.events[0]?.method, "thread/start");
+			assert.equal(third.events[1]?.input.history.length, 2);
+			assert.equal(
+				JSON.stringify(third.events[1]?.input).includes(
+					claudePointer.native_session_id,
+				),
+				false,
+			);
+
+			await ask();
+			const fourth = yield { fixture: current };
+			assert.deepEqual(fourth.results, first.results);
+			assert.equal(fourth.claim.mode, "resume");
+			assert.equal(fourth.events[0]?.method, "thread/resume");
+			assert.equal(
+				fourth.events[0]?.params.threadId,
+				third.events[0]?.sessionId,
+			);
+			assert.deepEqual(fourth.events[1]?.input.delta_turns, []);
+			assert.equal(
+				Object.hasOwn(fourth.events[1]?.input ?? {}, "history"),
+				false,
+			);
+			const [unchangedClaude, syncedCodex] = await nativeRows(conversation_id);
+			assert.deepEqual(unchangedClaude, currentClaude);
+			assert.equal(syncedCodex.last_synced_turn_id, fourth.claim.turn.id);
+
+			await ask();
+			const retry = yield { fixture: current, failure: "missingSession" };
+			assert.deepEqual(retry.results, [["retry_fresh", 204], ...first.results]);
+			assert.equal(retry.claim.mode, "resume");
+			assert.deepEqual(
+				retry.events.map(({ method }: { method?: string }) => method),
+				["thread/resume", "thread/start", undefined],
+			);
+			assert.equal(retry.events[2]?.input.history.length, 4);
+			return { retry, syncedCodex };
+		})(),
 	);
 
-	await ask();
-	const fourth = await run("codex", current);
-	assert.deepEqual(fourth.results, first.results);
-	assert.equal(fourth.claim.mode, "resume");
-	assert.equal(fourth.events[0]?.method, "thread/resume");
-	assert.equal(fourth.events[0]?.params.threadId, third.events[0]?.sessionId);
-	assert.deepEqual(fourth.events[1]?.input.delta_turns, []);
-	assert.equal(Object.hasOwn(fourth.events[1]?.input ?? {}, "history"), false);
-	const [unchangedClaude, syncedCodex] = await nativeRows(conversation_id);
-	assert.deepEqual(unchangedClaude, currentClaude);
-	assert.equal(syncedCodex.last_synced_turn_id, fourth.claim.turn.id);
-
-	await ask();
-	const retry = await run("codex", current, "missingSession");
-	assert.deepEqual(retry.results, [["retry_fresh", 204], ...first.results]);
-	assert.equal(retry.claim.mode, "resume");
-	assert.deepEqual(
-		retry.events.map(({ method }: { method?: string }) => method),
-		["thread/resume", "thread/start", undefined],
-	);
-	assert.equal(retry.events[2]?.input.history.length, 4);
 	const [keptClaude, recoveredCodex] = await nativeRows(conversation_id);
 	assert.deepEqual(keptClaude, currentClaude);
 	assert.equal(recoveredCodex.native_session_id, retry.events[1]?.sessionId);

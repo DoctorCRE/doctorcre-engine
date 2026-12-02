@@ -428,37 +428,40 @@ const sessions = new Map<string, { Cookie: string; "x-carr-csrf": string }>();
 
 async function signIn() {
 	await db.query(await readSchema("partner-auth.sql"));
-	for (const id of [owner, other]) {
-		await db.query(
-			`insert into doctorcre_auth."user" (id, partner_user_id, name, email, "emailVerified", "createdAt", "updatedAt")
-			values ($1, $2, 'Example Partner', $1 || '@example.test', true, now(), now())`,
-			[id, id],
-		);
-		await db.query(
-			`insert into doctorcre_auth.account (id, "userId", "providerId", "accountId", "createdAt", "updatedAt")
-			values ($1, $1, 'google', $1, now(), now())`,
-			[id],
-		);
-		const session = await withPartnerAuth(
-			{ appOrigin: origin, connectionString, secret: authSecret },
-			async ({ auth }) =>
-				(await auth.$context).internalAdapter.createSession(id),
-		);
-		const {
-			rows: [row],
-		} = await db.query<{ csrfToken: string }>(
-			'select "csrfToken" from doctorcre_auth.session where id = $1',
-			[session.id],
-		);
-		assert.ok(row);
-		const signature = createHmac("sha256", authSecret)
-			.update(session.token)
-			.digest("base64");
-		sessions.set(id, {
-			Cookie: `__Host-doctorcre_session=${encodeURIComponent(`${session.token}.${signature}`)}`,
-			"x-carr-csrf": row.csrfToken,
-		});
-	}
+	await db.query(
+		`with partners as (
+			insert into doctorcre_auth."user"
+				(id, partner_user_id, name, email, "emailVerified", "createdAt", "updatedAt")
+			select id::text, id, 'Example Partner', id || '@example.test', true, now(), now()
+			from unnest($1::uuid[]) as id returning id
+		)
+		insert into doctorcre_auth.account (id, "userId", "providerId", "accountId", "createdAt", "updatedAt")
+		select id, id, 'google', id, now(), now() from partners`,
+		[[owner, other]],
+	);
+	await withPartnerAuth(
+		{ appOrigin: origin, connectionString, secret: authSecret },
+		async ({ auth }) => {
+			const { internalAdapter } = await auth.$context;
+			for (const id of [owner, other]) {
+				const session = await internalAdapter.createSession(id);
+				const {
+					rows: [row],
+				} = await db.query<{ csrfToken: string }>(
+					'select "csrfToken" from doctorcre_auth.session where id = $1',
+					[session.id],
+				);
+				assert.ok(row);
+				const signature = createHmac("sha256", authSecret)
+					.update(session.token)
+					.digest("base64");
+				sessions.set(id, {
+					Cookie: `__Host-doctorcre_session=${encodeURIComponent(`${session.token}.${signature}`)}`,
+					"x-carr-csrf": row.csrfToken,
+				});
+			}
+		},
+	);
 }
 
 function browser(

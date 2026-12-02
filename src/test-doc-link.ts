@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdtempDisposable } from "node:fs/promises";
+import { mkdtempDisposable, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { z } from "zod";
@@ -87,6 +87,35 @@ export function managedSettingsIn(directory: string) {
 		preferences: [join(directory, "com.anthropic.claudecode.plist")],
 		cache: join(directory, "remote-settings.json"),
 	};
+}
+
+export async function signedInFixture(
+	backend: "claude" | "codex",
+	model: string,
+	directory: string,
+) {
+	const binary = join(directory, "cli");
+	const readiness =
+		backend === "codex"
+			? `case "$1" in
+	--version) printf '%s\n' 'codex-cli 0.172.0'; exit 0 ;;
+	login)
+test "$2" = status && test -z "\${DOC_LINK_CREDENTIAL+x}" &&
+	test -z "\${OPENAI_API_KEY+x}" || exit 1
+printf '%s\n' 'Logged in using ChatGPT' >&2
+exit 0 ;;
+esac`
+			: `case "$*" in
+	*" auth status")
+printf '%s\n' '{"loggedIn":true,"authMethod":"claude.ai","subscriptionType":"pro"}'
+exit 0 ;;
+esac`;
+	await writeFile(
+		binary,
+		`#!/bin/sh\n${readiness}\nexec "${process.execPath}" "${model}" "$@"\n`,
+		{ mode: 0o700 },
+	);
+	return binary;
 }
 
 export async function runLink(
