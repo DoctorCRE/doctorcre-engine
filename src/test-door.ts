@@ -27,8 +27,10 @@ export type Caller = { user: string } | { job: string; for_user?: string };
 type Body = Record<string, unknown>;
 
 // A copy of the new section behind both door entrances: a partner's session or a Studio job's token.
-export function doorTest() {
-	const copy = copyTest();
+export function doorTest(
+	created?: (resource: "database" | "writer" | "reader") => void,
+) {
+	const copy = copyTest(() => created?.("database"));
 	const writer = `door_${randomUUID().replaceAll("-", "")}`;
 	const reader = `${writer}_reader`;
 	const team = `https://${randomUUID()}.example.cloudflareaccess.com`;
@@ -43,9 +45,11 @@ export function doorTest() {
 		await copy.db.query(
 			`create role ${writer} login; grant engine to ${writer}`,
 		);
+		created?.("writer");
 		await copy.db.query(
 			`create role ${reader} login; grant engine_reader to ${reader}`,
 		);
+		created?.("reader");
 	};
 	const cleanup = async () => {
 		mock.restoreAll();

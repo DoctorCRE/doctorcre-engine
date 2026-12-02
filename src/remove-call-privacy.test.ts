@@ -4,8 +4,9 @@ import { randomUUID } from "node:crypto";
 import { after, before, test } from "node:test";
 import { fileURLToPath, URL } from "node:url";
 import { promisify } from "node:util";
-import type pg from "pg";
+import pg from "pg";
 import { copyTest, readSchema } from "./test-copy.ts";
+import { doorTest } from "./test-door.ts";
 
 const migrated = copyTest();
 const fresh = copyTest();
@@ -98,6 +99,10 @@ async function catalog(db: pg.Client) {
 			where c.relnamespace = 'next'::regnamespace and not t.tgisinternal order by 1, 2`),
 		activity: await columns(db, "next.activity"),
 		nextStep: await columns(db, "next.next_step"),
+		changeDefaults: await read(`
+			select attname, pg_get_expr(adbin, adrelid) as default
+			from pg_attrdef join pg_attribute on attrelid = adrelid and attnum = adnum
+			where adrelid = 'next.change'::regclass order by attnum`),
 		constraints: await read(`
 			select conname, pg_get_constraintdef(oid) as definition from pg_constraint
 			where conrelid in ('next.activity'::regclass, 'next.next_step'::regclass) order by 1`),
@@ -155,22 +160,22 @@ test("replaying call privacy, phase history and step upgrades matches a fresh bu
 	const previousColumns = await columns(db, phaseView);
 	assert.ok(!previousColumns.some(({ name }) => name === "source_event_id"));
 	const psql = promisify(execFile);
-	const applyPhaseSource = () =>
+	const applyMigration = (file: string) =>
 		psql("psql", [
 			"-X",
 			"-v",
 			"ON_ERROR_STOP=1",
 			"-f",
-			fileURLToPath(
-				new URL(
-					"../schema/add-partner-phase-source-event.sql",
-					import.meta.url,
-				),
-			),
+			fileURLToPath(new URL(`../schema/${file}`, import.meta.url)),
 			migrated.connectionString,
 		]);
-	await applyPhaseSource();
-	await applyPhaseSource();
+	for (const file of [
+		"add-partner-phase-source-event.sql",
+		"add-deal-watch-xid8.sql",
+	]) {
+		await applyMigration(file);
+		await applyMigration(file);
+	}
 	await db.query(await readSchema("add-next-step-repeat.sql"));
 	await db.query(await readSchema("add-step-item-progress.sql"));
 	await db.query(await readSchema("add-deal-next-step-kinds.sql"));
@@ -192,4 +197,114 @@ test("replaying call privacy, phase history and step upgrades matches a fresh bu
 	`);
 	assert.deepEqual(rows, [{ can_read_view: true, can_read_table: false }]);
 	assert.deepEqual(await catalog(db), await catalog(fresh.db));
+});
+
+test("the watch migration delivers a save blocked inside the old audit trigger", async (t) => {
+	const { db, connectionString, setup, cleanup, save } = doorTest();
+	await setup();
+	t.after(cleanup);
+	await db.query(`
+		drop view next_partner.deal_watch_change;
+		alter table change drop column saved_in;
+		do $$ begin
+			execute replace(replace(pg_get_functiondef('next.record_change()'::regprocedure),
+				', saved_in)', ')'), ', pg_current_xact_id());', ');');
+		end $$;
+		begin;
+		set local engine.job = 'old_system';
+		insert into job (slug, label) values ('cadence', 'Example nightly job');
+		insert into party (id, kind, name) values ('${joe}', 'person', 'Example Partner');
+		insert into app_user (id, slug) values ('${joe}', 'joe');
+		insert into deal (id, name, owner_user_id) values ('${deal}', 'Example Deal', '${joe}');
+		commit;
+	`);
+	const heap = () =>
+		db.query("select pg_relation_filenode('next.change') as filenode");
+	const before = await heap();
+	const migration = await readSchema("add-deal-watch-xid8.sql");
+	const replaceTrigger = migration.indexOf(
+		"create or replace function record_change()",
+	);
+	const captureCursor = migration.indexOf(
+		"select pg_current_snapshot()::text as cutover_snapshot;",
+	);
+	assert.ok(replaceTrigger > 0 && captureCursor > replaceTrigger);
+	const writer = new pg.Client({
+		connectionString,
+		options: "-c search_path=next -c statement_timeout=20000",
+	});
+	await writer.connect();
+	let cursor: string;
+	let xid: string;
+	try {
+		await writer.query("begin");
+		await writer.query("select set_config('engine.user_id', $1, true)", [joe]);
+		const {
+			rows: [writing],
+		} = await writer.query<{ pid: number; xid: string }>(
+			"select pg_backend_pid() as pid, pg_current_xact_id()::text as xid",
+		);
+		assert.ok(writing);
+		xid = writing.xid;
+		await db.query(
+			migration.slice(migration.indexOf("begin;"), replaceTrigger),
+		);
+		const saving = writer.query(
+			"update deal set parking_reason = 'client_paused' where id = $1",
+			[deal],
+		);
+		void saving.catch(() => {});
+		const deadline = AbortSignal.timeout(15_000);
+		while (true) {
+			const { rowCount } = await db.query(
+				`select from pg_locks where pid = $1 and relation = 'next.change'::regclass
+					and not granted and pg_backend_pid() = any(pg_blocking_pids($1))`,
+				[writing.pid],
+			);
+			if (rowCount) break;
+			deadline.throwIfAborted();
+		}
+		await db.query(migration.slice(replaceTrigger, captureCursor));
+		const {
+			rows: [cutover],
+		} = await db.query<{ cutover_snapshot: string }>(
+			migration.slice(
+				captureCursor,
+				migration.indexOf("\ncommit;", captureCursor),
+			),
+		);
+		assert.ok(cutover);
+		cursor = cutover.cutover_snapshot;
+		await db.query("commit");
+		await saving;
+		await writer.query("commit");
+	} catch (error) {
+		await db.query("rollback");
+		throw error;
+	} finally {
+		await writer.end();
+	}
+	assert.deepEqual((await heap()).rows, before.rows);
+	const [status, body] = await save(
+		{ job: "cadence" },
+		`deal-watches/deal/${deal}?subscriber=joe&after_snapshot=${encodeURIComponent(cursor)}`,
+		{},
+		"GET",
+	);
+	assert.equal(status, 200, JSON.stringify(body));
+	assert.ok(Array.isArray(body.changes));
+	assert.deepEqual(
+		body.changes.map(({ field, new_value }) => [field, new_value]),
+		[["parking_reason", "client_paused"]],
+	);
+	const { rows } = await db.query(
+		`select action, saved_in::text from change
+		where table_name = 'deal' and record = jsonb_build_object('id', $1::uuid)
+		order by id`,
+		[deal],
+	);
+	assert.deepEqual(rows, [
+		{ action: "insert", saved_in: null },
+		{ action: "update", saved_in: xid },
+	]);
 });

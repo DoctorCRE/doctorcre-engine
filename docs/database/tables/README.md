@@ -47,7 +47,7 @@
 | [next.calendar_review_dismissal](next.calendar_review_dismissal.md)                         | 7       |         | BASE TABLE |
 | [next.candidate](next.candidate.md)                                                         | 17      |         | BASE TABLE |
 | [next.census_county](next.census_county.md)                                                 | 3       |         | BASE TABLE |
-| [next.change](next.change.md)                                                               | 13      |         | BASE TABLE |
+| [next.change](next.change.md)                                                               | 14      |         | BASE TABLE |
 | [next.claim_type](next.claim_type.md)                                                       | 6       |         | BASE TABLE |
 | [next.claude_proposal](next.claude_proposal.md)                                             | 16      |         | BASE TABLE |
 | [next.client](next.client.md)                                                               | 10      |         | BASE TABLE |
@@ -168,6 +168,8 @@
 | [next.market_county](next.market_county.md)                                                 | 7       |         | BASE TABLE |
 | [next.measurement](next.measurement.md)                                                     | 11      |         | BASE TABLE |
 | [next.merged_party](next.merged_party.md)                                                   | 7       |         | BASE TABLE |
+| [next.morning_digest_delivery](next.morning_digest_delivery.md)                             | 13      |         | BASE TABLE |
+| [next.morning_digest_preference](next.morning_digest_preference.md)                         | 7       |         | BASE TABLE |
 | [next.national_account](next.national_account.md)                                           | 8       |         | BASE TABLE |
 | [next.national_account_owner](next.national_account_owner.md)                               | 11      |         | BASE TABLE |
 | [next.next_step](next.next_step.md)                                                         | 33      |         | BASE TABLE |
@@ -251,6 +253,7 @@
 | [next_partner.deal_imported_history](next_partner.deal_imported_history.md)                 | 2       |         | VIEW       |
 | [next_partner.deal_next_date](next_partner.deal_next_date.md)                               | 2       |         | VIEW       |
 | [next_partner.deal_phase_change](next_partner.deal_phase_change.md)                         | 12      |         | VIEW       |
+| [next_partner.deal_watch_change](next_partner.deal_watch_change.md)                         | 2       |         | VIEW       |
 | [next_partner.home_update](next_partner.home_update.md)                                     | 23      |         | VIEW       |
 | [next_partner.imported_automatic_phase_move](next_partner.imported_automatic_phase_move.md) | 5       |         | VIEW       |
 | [next_partner.imported_change](next_partner.imported_change.md)                             | 12      |         | VIEW       |

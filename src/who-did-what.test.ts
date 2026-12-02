@@ -1,10 +1,29 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
-import { after, before, test } from "node:test";
+import { after, before, mock, test } from "node:test";
+import { asAdmin, dropTestDatabase } from "../scripts/test-database.ts";
 import { isArguments } from "./save-door.ts";
 import { doorTest } from "./test-door.ts";
+import { closeTestPools } from "./test-pool.ts";
 
-const { db, setup, cleanup, request } = doorTest();
+function feedTest(registerCleanup: (cleanup: () => Promise<void>) => void) {
+	const created = new Set<"database" | "writer" | "reader">();
+	const feed = doorTest((resource) => created.add(resource));
+	const database = new URL(feed.connectionString).pathname.slice(1);
+	const writer = new URL(feed.writerUrl).username;
+	const reader = new URL(feed.readerUrl).username;
+	registerCleanup(async () => {
+		mock.restoreAll();
+		await feed.db.end();
+		await closeTestPools(database);
+		if (created.has("database")) await dropTestDatabase(database);
+		if (created.has("writer")) await asAdmin(`drop role ${writer}`);
+		if (created.has("reader")) await asAdmin(`drop role ${reader}`);
+	});
+	return feed;
+}
+
+const { db, setup, request } = feedTest(after);
 const alex = randomUUID();
 const blair = randomUUID();
 const deal = randomUUID();
@@ -102,7 +121,6 @@ before(async () => {
 			select 'Example step ' || n, '${deal}', 'done', now() from generate_series(1, 55) n`,
 	);
 });
-after(cleanup);
 
 type Change = Record<string, unknown>;
 
@@ -219,13 +237,27 @@ test("A malformed cursor is refused", async () => {
 	assert.equal(response.status, 400);
 });
 
-test("Who did what follows recorded time across pages when engine IDs disagree", async (t) => {
-	const feed = doorTest();
-	await feed.setup();
+test("A failed feed setup drops its database and any created role", async (t) => {
+	const feed = feedTest((cleanup) => t.after(cleanup));
+	const database = new URL(feed.connectionString).pathname.slice(1);
+	const writer = new URL(feed.writerUrl).username;
+	const reader = new URL(feed.readerUrl).username;
+	await asAdmin(`create role ${reader}`);
+	t.after(() => asAdmin(`drop role ${reader}`));
+	await assert.rejects(feed.setup(), { code: "42710" });
 	t.after(async () => {
-		await feed.db.query("rollback");
-		await feed.cleanup();
+		const { rows } = await db.query<{ remains: boolean }>(
+			`select exists (select 1 from pg_database where datname = $1)
+				or exists (select 1 from pg_roles where rolname = $2) as remains`,
+			[database, writer],
+		);
+		assert.equal(rows[0]?.remains, false);
 	});
+});
+
+test("Who did what follows recorded time across pages when engine IDs disagree", async (t) => {
+	const feed = feedTest((cleanup) => t.after(cleanup));
+	await feed.setup();
 	const lowerImportId = "00000000-0000-4000-8000-000000001001";
 	const higherImportId = "00000000-0000-4000-8000-000000001002";
 	const newestImport = "00000000-0000-4000-8000-000000001003";
@@ -293,12 +325,8 @@ test("Who did what follows recorded time across pages when engine IDs disagree",
 });
 
 test("Your partner filters recorded identities before paging tied native and imported rows", async (t) => {
-	const feed = doorTest();
+	const feed = feedTest((cleanup) => t.after(cleanup));
 	await feed.setup();
-	t.after(async () => {
-		await feed.db.query("rollback");
-		await feed.cleanup();
-	});
 	const tied = "2001-01-01T15:00:00.123456Z";
 	await feed.db.query(`begin;
 		select set_config('engine.job', 'old_system', true);

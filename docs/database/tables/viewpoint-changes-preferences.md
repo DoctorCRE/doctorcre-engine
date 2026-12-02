@@ -55,6 +55,21 @@ flowchart LR
   center --- n0
 ```
 
+### Morning digest preference
+
+```mermaid
+---
+config:
+  layout: elk
+  flowchart:
+    htmlLabels: false
+---
+flowchart LR
+  center["Morning digest preference"]
+  n0["Users and jobs (area)"]
+  center --- n0
+```
+
 ### Record seen
 
 ```mermaid
@@ -139,6 +154,8 @@ flowchart LR
 | [imported_change](next.imported_change.md) (`changed_for_user_id`)                                             | [app_user](next.app_user.md) (`id`)                                        |
 | [imported_change](next.imported_change.md) (`changed_by_job`)                                                  | [job](next.job.md) (`slug`)                                                |
 | [invoice_email](next.invoice_email.md) (`payment_change_id`)                                                   | [change](next.change.md) (`id`)                                            |
+| [morning_digest_preference](next.morning_digest_preference.md) (`user_id`)                                     | [app_user](next.app_user.md) (`id`)                                        |
+| [morning_digest_preference](next.morning_digest_preference.md) (`user_id`, `is_account_partner`)               | [app_user](next.app_user.md) (`id`, `is_account_partner`)                  |
 | [partner_ask](next.partner_ask.md) (`assignment_change_id`)                                                    | [change](next.change.md) (`id`)                                            |
 | [partner_ask](next.partner_ask.md) (`result_step_change_id`)                                                   | [change](next.change.md) (`id`)                                            |
 | [record_seen](next.record_seen.md) (`user_id`, `is_account_partner`)                                           | [app_user](next.app_user.md) (`id`, `is_account_partner`)                  |
@@ -155,13 +172,14 @@ flowchart LR
 
 Numbers count foreign keys between the two areas.
 
-[Deals](viewpoint-deals.md) (1) · [Doc](viewpoint-doc.md) (3) · [Home and calendar](viewpoint-home-calendar.md) (3) · [Invoices](viewpoint-invoices.md) (1) · [Knowledge](viewpoint-knowledge.md) (1) · [People](viewpoint-people.md) (1) · [Users and jobs](viewpoint-users-jobs.md) (14)
+[Deals](viewpoint-deals.md) (1) · [Doc](viewpoint-doc.md) (3) · [Home and calendar](viewpoint-home-calendar.md) (3) · [Invoices](viewpoint-invoices.md) (1) · [Knowledge](viewpoint-knowledge.md) (1) · [People](viewpoint-people.md) (1) · [Users and jobs](viewpoint-users-jobs.md) (16)
 
 ## Tables
 
 - [Change](next.change.md)
 - [Contract date warning preference](next.contract_date_warning_preference.md)
 - [Imported change](next.imported_change.md)
+- [Morning digest preference](next.morning_digest_preference.md)
 - [Record seen](next.record_seen.md)
 - [Record seen change](next.record_seen_change.md)
 - [Save receipt](next.save_receipt.md)

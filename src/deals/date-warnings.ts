@@ -34,7 +34,7 @@ const KIND_LABELS = new Map([
 	["lease_expiration", "Lease expiration"],
 ]);
 
-function warningKindLabel(kind: string | null) {
+export function warningKindLabel(kind: string | null) {
 	if (!kind) return "Critical date";
 	const known = KIND_LABELS.get(kind);
 	if (known) return known;
