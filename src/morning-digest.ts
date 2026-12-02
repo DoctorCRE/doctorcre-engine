@@ -1,6 +1,11 @@
 import { Hono } from "hono";
 import { sql, type Transaction } from "kysely";
 import { Refusal, refuse } from "./answer.ts";
+import {
+	type AttentionSweepPush,
+	lockAttentionDelivery,
+	reserveDueAttentionSweep,
+} from "./attention-sweeps.ts";
 import { warningKindLabel } from "./deals/date-warnings.ts";
 import { openDealExists } from "./deals/next-read.ts";
 import { failureKind } from "./failure.ts";
@@ -55,6 +60,7 @@ export type MorningDigestPushPayload = {
 	open_url: "/";
 	counts: MorningDigestCounts;
 	contract_warning_line: string | null;
+	attention_sweep?: { scheduled_at: string; item_count: number };
 };
 
 type PushSendOutcome =
@@ -78,6 +84,9 @@ export type MorningDigestBindings = {
 	DATABASE?: { connectionString: string };
 	DATABASE_WRITER?: { connectionString: string };
 	MORNING_DIGEST_PUSH?: MorningDigestPushSender;
+	ATTENTION_SWEEP_PUSH?: {
+		deliver(payload: AttentionSweepPush): Promise<void>;
+	};
 };
 
 export type MorningDigestSweep = {
@@ -282,6 +291,7 @@ type ClaimedDigest =
 	| { action: "none" }
 	| { action: "skipped_expired" | "cancelled" | "skipped_opted_out" }
 	| { action: "held_quiet"; id: string }
+	| { action: "combined"; payload: MorningDigestPushPayload }
 	| {
 			action: "deliver";
 			id: string;
@@ -312,6 +322,7 @@ async function claimNextMorningDigestPush(
 	now: Date,
 	heldQuietIds: string[],
 ): Promise<ClaimedDigest> {
+	await lockAttentionDelivery(tx);
 	const nowIso = now.toISOString();
 	const {
 		rows: [row],
@@ -439,6 +450,22 @@ async function claimNextMorningDigestPush(
 		};
 	}
 
+	const sweep = await reserveDueAttentionSweep(tx, row.user_id, now, row.id);
+	if (sweep) {
+		return {
+			action: "combined",
+			payload: {
+				...payload,
+				title: "Morning summary and sweep",
+				body: `${payload.body}\n${sweep.title}: ${plural(sweep.item_count, "item")}.`,
+				attention_sweep: {
+					scheduled_at: sweep.window_at,
+					item_count: sweep.item_count,
+				},
+			},
+		};
+	}
+
 	const {
 		rows: [reserved],
 	} = await sql<{ push_reserved_at: string; push_attempt_count: number }>`
@@ -529,8 +556,43 @@ async function reconcileReservedPushes(
 	return reconciledDelivered;
 }
 
+async function dispatchSweepPushes(
+	writer: string,
+	sink: NonNullable<MorningDigestBindings["ATTENTION_SWEEP_PUSH"]>,
+	now: Date,
+) {
+	const owners = await digestJobTransaction(writer, (tx) =>
+		tx
+			.selectFrom("app_user")
+			.select("id")
+			.where("is_account_partner", "=", true)
+			.execute(),
+	);
+	for (const { id } of owners) {
+		let sweep: AttentionSweepPush | null;
+		do {
+			sweep = await digestJobTransaction(writer, async (tx) => {
+				await lockAttentionDelivery(tx);
+				return reserveDueAttentionSweep(tx, id, now);
+			});
+			if (sweep) {
+				try {
+					await sink.deliver(sweep);
+				} catch (error) {
+					console.warn("Sweep push delivery failed:", failureKind(error));
+				}
+			}
+		} while (sweep);
+	}
+}
+
 export async function dispatchMorningDigestPushes(
-	{ DATABASE, DATABASE_WRITER, MORNING_DIGEST_PUSH }: MorningDigestBindings,
+	{
+		DATABASE,
+		DATABASE_WRITER,
+		MORNING_DIGEST_PUSH,
+		ATTENTION_SWEEP_PUSH,
+	}: MorningDigestBindings,
 	now = new Date(),
 ): Promise<MorningDigestPushSummary> {
 	const summary: MorningDigestPushSummary = {
@@ -543,11 +605,16 @@ export async function dispatchMorningDigestPushes(
 		retry_ready: 0,
 		reconciled_delivered: 0,
 	};
-	if (!DATABASE || !DATABASE_WRITER || !MORNING_DIGEST_PUSH) return summary;
-	const reader = DATABASE.connectionString;
+	if (!DATABASE_WRITER) return summary;
 	const writer = DATABASE_WRITER.connectionString;
 	const installed = await digestJobTransaction(writer, hasMorningDigestStorage);
 	if (!installed) return summary;
+	if (!DATABASE || !MORNING_DIGEST_PUSH) {
+		if (ATTENTION_SWEEP_PUSH)
+			await dispatchSweepPushes(writer, ATTENTION_SWEEP_PUSH, now);
+		return summary;
+	}
+	const reader = DATABASE.connectionString;
 
 	summary.reconciled_delivered = await reconcileReservedPushes(
 		writer,
@@ -565,6 +632,20 @@ export async function dispatchMorningDigestPushes(
 		if (claimed.action === "held_quiet") {
 			skipIds.push(claimed.id);
 			summary.held_quiet += 1;
+			continue;
+		}
+		if (claimed.action === "combined") {
+			try {
+				const outcome = await MORNING_DIGEST_PUSH.deliver(claimed.payload);
+				if (!outcome || outcome.status === "delivered") summary.delivered += 1;
+				else summary.held_uncertain += 1;
+			} catch (error) {
+				console.warn(
+					"Combined morning push delivery failed:",
+					failureKind(error),
+				);
+				summary.held_uncertain += 1;
+			}
 			continue;
 		}
 		if (claimed.action !== "deliver") {
@@ -631,6 +712,8 @@ export async function dispatchMorningDigestPushes(
 			summary.held_uncertain += updated;
 		}
 	}
+	if (ATTENTION_SWEEP_PUSH)
+		await dispatchSweepPushes(writer, ATTENTION_SWEEP_PUSH, now);
 	return summary;
 }
 

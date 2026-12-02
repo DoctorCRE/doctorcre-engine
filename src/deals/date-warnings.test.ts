@@ -1239,3 +1239,66 @@ test("G02 Home reminder filter ignores malformed contract-date-warning refs with
 	const reminders = await fx.readHomeReminders(joeCaller);
 	assert.ok(Array.isArray(reminders));
 });
+
+test("confirmed warnings at three Central days use the same occurrence for immediate attention and push", async (t) => {
+	const fx = await warningFixture(t);
+	const urgent = await fx.addConfirmedDate(fx.deal, "loi_expiry", "2026-12-05");
+	const longer = await fx.addConfirmedDate(fx.dealTwo, "other", "2026-12-06");
+	await fx.setPushPreference(fx.joe, { pushToDevice: true });
+	const [, current] = await fx.save(
+		joeCaller,
+		"preferences/contract-date-warnings",
+		{},
+		"GET",
+	);
+	const [saved] = await fx.save(
+		joeCaller,
+		"preferences/contract-date-warnings",
+		{
+			idempotency_key: randomUUID(),
+			base_version: current.base_version,
+			offsets: {
+				option_notice: [30],
+				lease_end: [90],
+				loi_expiry: [3],
+				other: [4],
+			},
+		},
+	);
+	assert.equal(saved, 200);
+	await fx.db.query(
+		"update contract_date_warning_preference set effective_from = '2026-12-01T00:00:00Z' where user_id = $1",
+		[fx.joe],
+	);
+	const sends: ContractDateWarningPushPayload[] = [];
+	const sender: ContractDateWarningPushSender = {
+		deliver: async (payload) => {
+			sends.push(payload);
+			return { status: "delivered" };
+		},
+	};
+	await Promise.all([
+		fx.runAt("2026-12-02T14:00:00Z", sender),
+		fx.runAt("2026-12-02T14:00:00Z", sender),
+	]);
+	await fx.runAt("2026-12-02T14:01:00Z", sender);
+	assert.deepEqual(
+		sends.map(({ critical_date_id }) => critical_date_id).sort(),
+		[urgent, longer].sort(),
+	);
+	const { rows } = await fx.db.query(
+		`
+		select u.checklist_item_ref, u.held_until, a.tier
+		from attention_release_assignment a join home_update u on u.id = a.source_id
+		where a.recipient_id = $1
+	`,
+		[fx.joe],
+	);
+	assert.deepEqual(rows, [
+		{
+			checklist_item_ref: `contract-date-warning:${urgent}:3`,
+			held_until: null,
+			tier: 1,
+		},
+	]);
+});
