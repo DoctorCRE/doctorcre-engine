@@ -32,7 +32,12 @@ function replaceGlobal(t: TestContext, name: string, value: unknown) {
 	});
 }
 
-export function channelTest(t: TestContext) {
+export function channelTest(
+	t: TestContext,
+	env: ConstructorParameters<typeof LiveChannel>[1] = {
+		LIVE_DOOR: { due: async () => false },
+	},
+) {
 	const sockets = new Map<FakeSocket, string[]>();
 	const pairs: FakeSocket[] = [];
 	const values = new Map<string, string>();
@@ -108,14 +113,14 @@ export function channelTest(t: TestContext) {
 			}
 		},
 	);
-	let channel = new LiveChannel(context, {});
+	let channel = new LiveChannel(context, env);
 	return {
 		context,
 		autoResponses,
 		seed: (state: ChannelState) => kv.put("channel", state),
 		alarmAt: () => alarmAt,
 		wake() {
-			channel = new LiveChannel(context, {});
+			channel = new LiveChannel(context, env);
 		},
 		fetch: (request: Request) => channel.fetch(request),
 		message: (socket: FakeSocket, message: string) =>

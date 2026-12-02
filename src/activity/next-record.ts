@@ -515,7 +515,7 @@ export async function recordEmail(
 				} = await sql<{ ids: string[] }>`
 					select current_setting('engine.doc_mail_work_ready')::jsonb as ids
 				`.execute(tx);
-				for (const id of ready?.ids ?? []) recordDocWorkReady(tx, id);
+				for (const id of ready?.ids ?? []) recordDocWorkReady(tx, id, "mail");
 			}
 		}
 	}

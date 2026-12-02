@@ -1,5 +1,7 @@
 import { z } from "zod";
 import { docReadiness } from "../doc-models.ts";
+import { failureKind } from "../failure.ts";
+import type { LiveDoor } from "../worker-entry.ts";
 import {
 	type ChannelState,
 	connectSocket,
@@ -8,11 +10,14 @@ import {
 	type LiveSocket,
 	macLinkTag,
 	macTags,
+	nextAlarmAt,
 	type NoticeInput,
 	publishNotices,
 	runAlarm,
+	scheduleDue,
 	tabTags,
 } from "./core.ts";
+import { minuteMs, nextCentralDay, timerRequests } from "./timers.ts";
 
 export const tabHeaders = {
 	user: "x-live-user",
@@ -26,7 +31,7 @@ export function isWebSocketUpgrade(request: Request) {
 	return request.headers.get("Upgrade")?.toLowerCase() === "websocket";
 }
 
-type LiveChannelEnv = { LIVE_DOOR?: Service };
+type LiveChannelEnv = { LIVE_DOOR: Pick<LiveDoor, "due"> };
 type ChannelSocket = Pick<
 	WebSocket,
 	"close" | "readyState" | "deserializeAttachment" | "serializeAttachment"
@@ -79,6 +84,7 @@ type RevokedSessions = Record<string, number>;
 
 export class LiveChannel {
 	readonly #ctx: ChannelContext;
+	readonly #door: LiveChannelEnv["LIVE_DOOR"];
 	readonly #openSockets = {
 		getWebSockets: (tag?: string) =>
 			this.#ctx
@@ -87,8 +93,9 @@ export class LiveChannel {
 		getTags: (socket: ChannelSocket) => this.#ctx.getTags(socket),
 	};
 
-	constructor(ctx: ChannelContext, _env: LiveChannelEnv) {
+	constructor(ctx: ChannelContext, env: LiveChannelEnv) {
 		this.#ctx = ctx;
+		this.#door = env.LIVE_DOOR;
 		ctx.setWebSocketAutoResponse(
 			new WebSocketRequestResponsePair("ping", "pong"),
 		);
@@ -96,6 +103,8 @@ export class LiveChannel {
 
 	async fetch(request: Request) {
 		const { pathname, searchParams } = new URL(request.url);
+		if (pathname === "/timers" && request.method === "POST")
+			return this.#schedule(request);
 		if (pathname === "/mac") return this.#mac(request);
 		if (pathname === "/publish" && request.method === "POST")
 			return this.#publish(request);
@@ -134,7 +143,7 @@ export class LiveChannel {
 				if (socket.readyState === WebSocket.OPEN)
 					socket.close(1000, "Signed out");
 			}
-			await this.alarm();
+			await this.#armAlarm(now);
 			return new Response(null, { status: 204 });
 		}
 
@@ -156,7 +165,7 @@ export class LiveChannel {
 			tab.data,
 			searchParams.get("after"),
 		);
-		await this.alarm();
+		await this.#armAlarm(now);
 		return response;
 	}
 
@@ -208,7 +217,7 @@ export class LiveChannel {
 		const saved = kv.get<ChannelState>("channel");
 		const state = saved ?? createChannelState(crypto.randomUUID());
 		const evictedSeq = state.evictedSeq;
-		connectSocket(state, this.#ctx, socket, Date.now(), after);
+		connectSocket(state, this.#openSockets, socket, Date.now(), after);
 		if (!saved || state.evictedSeq !== evictedSeq) kv.put("channel", state);
 		return new Response(null, {
 			status: 101,
@@ -221,30 +230,88 @@ export class LiveChannel {
 		const batch = noticeBatch.safeParse(await request.json().catch(() => null));
 		if (!batch.success) return new Response(null, { status: 400 });
 		const now = Date.now();
-		this.#expireTabs(now);
+		const tabAlarmAt = this.#expireTabs(now);
 		const { kv } = this.#ctx.storage;
 		const state =
 			kv.get<ChannelState>("channel") ??
 			createChannelState(crypto.randomUUID());
 		publishNotices(state, this.#openSockets, batch.data.notices, now);
 		kv.put("channel", state);
-		await this.alarm();
+		await this.#armAlarm(now, tabAlarmAt);
+		return new Response(null, { status: 204 });
+	}
+
+	async #schedule(request: Request) {
+		const batch = timerRequests.safeParse(
+			await request.json().catch(() => null),
+		);
+		if (!batch.success) return new Response(null, { status: 400 });
+		const { kv } = this.#ctx.storage;
+		const state =
+			kv.get<ChannelState>("channel") ??
+			createChannelState(crypto.randomUUID());
+		for (const timer of batch.data) {
+			const key =
+				timer.kind === "sweep"
+					? `sweep:${timer.dueAt}`
+					: `${timer.kind}:${timer.queue}:${timer.workId}:${timer.dueAt}`;
+			scheduleDue(state, { ...timer, key });
+		}
+		kv.put("channel", state);
+		await this.#armAlarm(Date.now());
 		return new Response(null, { status: 204 });
 	}
 
 	async alarm() {
 		const now = Date.now();
-		let next = this.#expireTabs(now);
-		const { storage } = this.#ctx;
-		const state = storage.kv.get<ChannelState>("channel");
-		const flushAt = state?.due.flush?.dueAt;
-		if (state && flushAt !== undefined && flushAt <= now) {
-			const { nextAlarm } = runAlarm(state, this.#openSockets, now);
-			next = Math.min(next, nextAlarm ?? Infinity);
-			storage.kv.put("channel", state);
-		} else if (flushAt !== undefined) {
-			next = Math.min(next, flushAt);
+		const { kv } = this.#ctx.storage;
+		const state = kv.get<ChannelState>("channel");
+		const { dueItems, flushed } = state
+			? runAlarm(state, this.#openSockets, now)
+			: { dueItems: [], flushed: [] };
+		const cooling = state?.due.credit_retry !== undefined;
+		const retryAt = now + minuteMs;
+		if (state && (dueItems.length || flushed.length)) {
+			// Keep a durable retry until the Worker acknowledges the batch.
+			for (const item of dueItems)
+				scheduleDue(state, { ...item, dueAt: retryAt });
+			kv.put("channel", state);
 		}
+		await this.#armAlarm(now);
+		if (!dueItems.length) return;
+
+		try {
+			const exhausted = await this.#door.due(dueItems, !cooling);
+			const current =
+				kv.get<ChannelState>("channel") ??
+				createChannelState(crypto.randomUUID());
+			for (const item of dueItems) {
+				if (current.due[item.key]?.dueAt === retryAt)
+					delete current.due[item.key];
+			}
+			if (exhausted)
+				scheduleDue(current, {
+					kind: "credit_retry",
+					key: "credit_retry",
+					dueAt: Date.now() + minuteMs,
+				});
+			kv.put("channel", current);
+		} catch (error) {
+			console.warn("live_due_failed", failureKind(error));
+		}
+		await this.#armAlarm(Date.now());
+	}
+
+	async #armAlarm(now: number, tabAlarmAt = this.#expireTabs(now)) {
+		const { storage } = this.#ctx;
+		const state =
+			storage.kv.get<ChannelState>("channel") ??
+			createChannelState(crypto.randomUUID());
+		if (!state.due.day) {
+			scheduleDue(state, { key: "day", kind: "day", ...nextCentralDay(now) });
+			storage.kv.put("channel", state);
+		}
+		let next = Math.min(tabAlarmAt, nextAlarmAt(state.due) ?? Infinity);
 		const revoked = storage.kv.get<RevokedSessions>("revoked-sessions");
 		if (revoked) {
 			let changed = false;
@@ -279,17 +346,17 @@ export class LiveChannel {
 			return;
 		}
 		if (tags.includes("tab") && tabExpiry(socket) <= Date.now())
-			return this.alarm();
+			return this.#armAlarm(Date.now());
 	}
 
 	webSocketClose() {
-		return this.alarm();
+		return this.#armAlarm(Date.now());
 	}
 
 	webSocketError(socket: ChannelSocket) {
 		if (socket.readyState === WebSocket.OPEN)
 			socket.close(1011, "WebSocket error");
-		return this.alarm();
+		return this.#armAlarm(Date.now());
 	}
 }
 

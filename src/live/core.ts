@@ -1,4 +1,5 @@
 import type { DealPresenceSnapshot } from "./deal-presence.ts";
+import type { TimerRequest } from "./timers.ts";
 
 export const REPLAY_WINDOW_MS = 24 * 60 * 60 * 1000;
 export const MAX_REPLAY_NOTICES = 2_000;
@@ -39,14 +40,10 @@ export type ServerMessage =
 	| ({ readonly type: "notice" } & Notice)
 	| DealPresenceSnapshot;
 
-type WorkDue = (
-	| { readonly kind: "backup" | "credit_retry"; readonly userId: string }
-	| {
-			readonly kind: "claim_expiry";
-			readonly userId: string;
-			readonly workId: string;
-	  }
-) & { readonly key: string; readonly dueAt: number };
+export type WorkDue = (
+	| TimerRequest
+	| { readonly kind: "credit_retry"; readonly dueAt: number }
+) & { readonly key: string };
 
 export type DueEntry =
 	| { readonly key: "flush"; readonly kind: "flush"; readonly dueAt: number }

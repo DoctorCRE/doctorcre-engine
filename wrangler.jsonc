@@ -23,6 +23,11 @@
 	"services": [
 		{ "binding": "CARR", "service": "carr-mcp" },
 		{
+			"binding": "LIVE_DOOR",
+			"service": "doctorcre-engine",
+			"entrypoint": "LiveDoor"
+		},
+		{
 			"binding": "CARR_READS",
 			"service": "carr-mcp",
 			"entrypoint": "ComparisonReads"
@@ -81,6 +86,11 @@
 			"migrations": [{ "tag": "v1", "new_sqlite_classes": ["LiveChannel"] }],
 			"services": [
 				{ "binding": "CARR", "service": "carr-mcp-staging" },
+				{
+					"binding": "LIVE_DOOR",
+					"service": "doctorcre-engine-staging",
+					"entrypoint": "LiveDoor"
+				},
 				{
 					"binding": "CARR_READS",
 					"service": "carr-mcp-staging",

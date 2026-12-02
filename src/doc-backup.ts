@@ -1,10 +1,17 @@
 import type { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { sql } from "kysely";
 import { askDocBackup } from "./doc-backup-client.ts";
+import { docChildStorage, expireDocChildren } from "./doc-child-jobs.ts";
 import { judgmentTask } from "./doc-judgment-prompt.ts";
 import { docLinkOwnerTransaction } from "./doc-link.ts";
 import { docPrompt } from "./doc-prompt.ts";
-import { claimDocWork, finishDocTurn, saveDocJudgment } from "./doc-queue.ts";
+import {
+	claimDocWork,
+	expireDocTurns,
+	finishDocTurn,
+	lockDocQueue,
+	saveDocJudgment,
+} from "./doc-queue.ts";
 import { withDocTools } from "./doc-tool-session.ts";
 import { DocAnswerRefusal, DocVisualRefusal } from "./doc-tools.ts";
 import { failureKind } from "./failure.ts";
@@ -12,8 +19,10 @@ import {
 	dispatchFollowUp,
 	type FollowUpOpenAiBindings,
 } from "./follow-up-openai.ts";
+import type { WorkDue } from "./live/core.ts";
 import { DocNotices } from "./live/doc-notices.ts";
 import type { LiveChannelBinding } from "./live/session.ts";
+import { requestTimers, type WorkTimer } from "./live/timers.ts";
 import { nextTransaction } from "./next-connection.ts";
 import type { WriterEnv } from "./save.ts";
 
@@ -221,7 +230,16 @@ async function answerMail(
 	return creditsExhausted;
 }
 
-async function dispatchClaudeBackup(env: DocBackupBindings) {
+export async function dispatchClaudeBackup(
+	env: DocBackupBindings,
+	{
+		owners: dueOwners,
+		retryErrors = false,
+	}: {
+		owners?: readonly string[];
+		retryErrors?: boolean;
+	} = {},
+) {
 	const {
 		DOC_BACKUP_API_KEY: apiKey,
 		DOC_BACKUP_MODEL: model,
@@ -235,7 +253,7 @@ async function dispatchClaudeBackup(env: DocBackupBindings) {
 		!DATABASE ||
 		!DATABASE_WRITER
 	)
-		return;
+		return false;
 	const writer = DATABASE_WRITER.connectionString;
 	const config = {
 		apiKey,
@@ -244,18 +262,23 @@ async function dispatchClaudeBackup(env: DocBackupBindings) {
 		reader: DATABASE.connectionString,
 		live: env.LIVE_CHANNEL,
 	};
-	const owners = await nextTransaction(writer, "save", async (tx) => {
-		await backupLockTimeout.execute(tx);
-		return tx
-			.selectFrom("app_user")
-			.select("id")
-			.where("is_account_partner", "=", true)
-			.orderBy("id")
-			.execute();
-	});
+	const owners =
+		dueOwners ??
+		(await nextTransaction(writer, "save", async (tx) => {
+			await backupLockTimeout.execute(tx);
+			return tx
+				.selectFrom("app_user")
+				.select("id")
+				.where("is_account_partner", "=", true)
+				.orderBy("id")
+				.execute()
+				.then((rows) => rows.map(({ id }) => id));
+		})) ??
+		[];
 	const attempted = new Set<string>();
+	let dispatchError: unknown;
 	for (const runner of ["backup", "backup_mail"] as const) {
-		for (const { id: owner } of owners) {
+		for (const owner of owners) {
 			if (attempted.has(owner)) continue;
 			try {
 				const claim = await backupOwnerTransaction(config, owner, (tx) =>
@@ -267,18 +290,95 @@ async function dispatchClaudeBackup(env: DocBackupBindings) {
 					claim.kind === "turn"
 						? await answerTurn(config, owner, claim)
 						: await answerMail(config, owner, claim);
-				if (creditsExhausted) return;
+				if (creditsExhausted) return true;
 			} catch (error) {
 				attempted.add(owner);
-				console.warn("Doc backup dispatch failed:", failureKind(error));
+				if (retryErrors) dispatchError = error;
+				else console.warn("Doc backup dispatch failed:", failureKind(error));
 			}
 		}
 	}
+	if (dispatchError) throw dispatchError;
+	return false;
 }
 
-export async function dispatchDocBackup(env: DocBackupBindings) {
+export async function dispatchDueDocBackup(
+	env: DocBackupBindings,
+	items: readonly WorkDue[],
+	allowBackup: boolean,
+) {
+	const writer = env.DATABASE_WRITER?.connectionString;
+	if (!writer) return false;
+	const work = Map.groupBy(
+		items.filter(
+			(item): item is WorkTimer & { key: string } => "userId" in item,
+		),
+		(item) => item.userId,
+	);
+	const owners = [];
+	for (const [owner, timers] of work) {
+		const ready = await backupOwnerTransaction(
+			{ writer, live: env.LIVE_CHANNEL },
+			owner,
+			async (tx) => {
+				// A timer may fire before the transaction that requested it can commit.
+				await lockDocQueue(tx, owner);
+				if (
+					timers.some(
+						(item) => item.kind === "claim_expiry" && item.queue === "child",
+					)
+				) {
+					const storage = await docChildStorage.execute(tx);
+					if (storage.rows[0]?.installed) await expireDocChildren(tx, owner);
+				}
+				if (
+					timers.some(
+						(item) => item.kind === "claim_expiry" && item.queue === "turn",
+					)
+				)
+					await expireDocTurns(tx, owner);
+
+				for (const timer of timers) {
+					if (timer.queue === "child") continue;
+					const table =
+						timer.queue === "turn" ? "doc_turn" : "doc_judgment_job";
+					const row = await tx
+						.selectFrom(table)
+						.select("id")
+						.where("id", "=", timer.workId)
+						.where("owner_user_id", "=", owner)
+						.where((eb) =>
+							timer.kind === "backup"
+								? eb("state", "in", ["queued", "working"])
+								: eb.val(true),
+						)
+						.executeTakeFirst();
+					if (row) return true;
+				}
+				return false;
+			},
+		);
+		if (ready) owners.push(owner);
+	}
+	if (!allowBackup) return false;
+	if (
+		items.some((item) => item.kind === "credit_retry" || item.kind === "sweep")
+	)
+		return dispatchClaudeBackup(env, { retryErrors: true });
+	return dispatchClaudeBackup(env, {
+		owners: owners.sort(),
+		retryErrors: true,
+	});
+}
+
+export async function dispatchDocBackup(
+	env: DocBackupBindings,
+	scheduled = false,
+) {
 	const [claude, followUp] = await Promise.allSettled([
-		dispatchClaudeBackup(env),
+		scheduled && env.LIVE_CHANNEL
+			? requestTimers(env.LIVE_CHANNEL, [{ kind: "sweep", dueAt: Date.now() }])
+			: dispatchClaudeBackup(env),
 		dispatchFollowUp(env),
 	]);
 	if (claude.status === "rejected")
