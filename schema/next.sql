@@ -10496,8 +10496,16 @@ grant update (
 ) on morning_digest_delivery to engine;
 
 create or replace function doc_share_visible_turns_v2(history jsonb, recipient uuid)
-returns jsonb language sql stable set search_path = pg_catalog, next, pg_temp as $$
-	select coalesce(jsonb_agg(turn order by position) filter (where safe_prefix), '[]'::jsonb)
+returns jsonb language plpgsql stable security definer
+set search_path = pg_catalog, next, pg_temp as $$
+declare
+	previous_actor text := coalesce(current_setting('engine.user_id', true), '');
+	previous_job text := coalesce(current_setting('engine.job', true), '');
+	visible jsonb;
+begin
+	perform set_config('engine.user_id', coalesce(recipient::text, ''), true);
+	perform set_config('engine.job', '', true);
+	select coalesce(jsonb_agg(turn order by position) filter (where safe_prefix), '[]'::jsonb) into visible
 	from (
 		select turn, position, bool_and(
 			case when jsonb_typeof(turn -> 'evidence') = 'array' then not exists (
@@ -10589,10 +10597,44 @@ returns jsonb language sql stable set search_path = pg_catalog, next, pg_temp as
 		) over (order by position rows unbounded preceding) as safe_prefix
 		from jsonb_array_elements(history) with ordinality as ordered(turn, position)
 	) checked;
-$$;
+	perform set_config('engine.user_id', previous_actor, true);
+	perform set_config('engine.job', previous_job, true);
+	return visible;
+end $$;
 
 revoke all on function doc_share_visible_turns_v2(jsonb, uuid) from public;
 grant execute on function doc_share_visible_turns_v2(jsonb, uuid) to engine;
+
+-- The lock owner can bypass RLS, so a separate role with engine's grants checks the evidence.
+do $$
+declare
+	schema_name name := current_schema();
+begin
+	begin
+		create role engine_doc_share nologin;
+		grant engine to engine_doc_share with inherit true, set false;
+	exception when duplicate_object or unique_violation then null;
+	end;
+	if not pg_has_role('engine_doc_share', 'engine', 'USAGE')
+		or pg_has_role('engine', 'engine_doc_share', 'MEMBER')
+		or pg_has_role('engine_reader', 'engine_doc_share', 'MEMBER')
+		or exists (select from pg_roles where rolname = 'engine_doc_share'
+			and (rolcanlogin or rolsuper or rolbypassrls or rolcreaterole or rolcreatedb or rolreplication))
+		or exists (select from pg_auth_members where member = 'engine_doc_share'::regrole
+			and roleid <> 'engine'::regrole)
+	then
+		raise exception 'role engine_doc_share holds rights beyond its grants';
+	end if;
+	if not pg_has_role(current_user, 'engine_doc_share', 'SET')
+		or not pg_has_role(current_user, 'engine_doc_share', 'USAGE')
+	then
+		execute format('grant engine_doc_share to %I with inherit true, set true', current_user);
+	end if;
+	execute format('grant create on schema %I to engine_doc_share', schema_name);
+	alter function doc_share_visible_turns_v2(jsonb, uuid) owner to engine_doc_share;
+	execute format('revoke create on schema %I from engine_doc_share', schema_name);
+	execute format('grant execute on function doc_share_visible_turns_v2(jsonb, uuid) to %I', current_user);
+end $$;
 
 -- Hold the active share through continuation creation so revoke and continue have one order.
 create or replace function read_doc_chat_share_v2(wanted_share uuid)

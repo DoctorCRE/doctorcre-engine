@@ -439,6 +439,7 @@ type VendorOutreach = {
 	id: string;
 	name: string;
 	firm_hold: string | null;
+	firm_hold_party_id: string | null;
 	contacts: Candidate[];
 };
 
@@ -460,11 +461,8 @@ export async function readVendorOutreach(db: Transaction<NextDB>, id: string) {
 				and (started_on is null or started_on <= current_date)
 				and (ended_on is null or ended_on > current_date)
 		)
-		select p.id, p.name, coalesce(hold.reason, (
-			select firm_hold.reason from current_company link
-			join active_do_not_contact firm_hold on firm_hold.party_id = link.company_id
-			where link.person_id = p.id order by firm_hold.party_id limit 1
-		)) as firm_hold,
+		select p.id, p.name, coalesce(hold.reason, company_hold.reason) as firm_hold,
+			coalesce(hold.party_id, company_hold.party_id) as firm_hold_party_id,
 		coalesce((
 			select jsonb_agg(contact order by lower(contact.name), contact.contact_id, contact.email)
 			from (
@@ -481,6 +479,11 @@ export async function readVendorOutreach(db: Transaction<NextDB>, id: string) {
 		), '[]') as contacts
 		from party p join party_role r on r.party_id = p.id and r.role = 'vendor'
 		left join active_do_not_contact hold on hold.party_id = p.id
+		left join lateral (
+			select h.party_id, h.reason from current_company link
+			join active_do_not_contact h on h.party_id = link.company_id
+			where link.person_id = p.id order by h.party_id limit 1
+		) company_hold on hold.party_id is null
 		where p.id = ${id}
 	`.execute(db);
 	return vendor;
@@ -497,13 +500,20 @@ export function vendorOutreachReadiness(vendor: VendorOutreach) {
 		: vendor.contacts.flatMap(({ hold_reason, ...contact }) =>
 				hold_reason === null ? [contact] : [],
 			);
-	const hold = vendor.firm_hold ?? vendor.contacts[0]?.hold_reason;
+	const first = vendor.contacts[0];
+	const hold = vendor.firm_hold ?? first?.hold_reason;
 	const readiness = eligible_contacts.length
 		? ready
 		: hold
 			? blocked(hold)
 			: noEmail;
-	return { ...readiness, eligible_contacts };
+	const hold_party_id =
+		readiness.readiness === "blocked"
+			? vendor.firm_hold
+				? vendor.firm_hold_party_id
+				: first?.contact_id
+			: undefined;
+	return { hold_party_id, ...readiness, eligible_contacts };
 }
 
 export async function checkVendorOutreachRecipient(
@@ -878,8 +888,10 @@ export async function readNextVendor(
 	if (!record) throw new BusinessRefusal({ error: "RECORD_NOT_FOUND" });
 	const vendor = await readVendorOutreach(db, record.id);
 	if (!vendor) throw new BusinessRefusal({ error: "RECORD_NOT_FOUND" });
+	const { hold_party_id: _holdParty, ...readiness } =
+		vendorOutreachReadiness(vendor);
 	const outreach = {
-		...vendorOutreachReadiness(vendor),
+		...readiness,
 		...(await vendorOutreachSession(db, record.id)),
 	};
 	return recordAnswer(

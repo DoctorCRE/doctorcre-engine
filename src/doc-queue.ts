@@ -63,7 +63,11 @@ import {
 	readDocClaimPreferences,
 } from "./doc-preferences.ts";
 import { docLinkPromptBoundary } from "./doc-prompt.ts";
-import { catchUpContext, comparisonContext } from "./doc-reads.ts";
+import {
+	boundTourAskContext,
+	catchUpContext,
+	comparisonContext,
+} from "./doc-reads.ts";
 import {
 	type DocSkillUpdateKind,
 	saveDocSkillUpdate,
@@ -233,17 +237,46 @@ export async function discardDocReuse(
 		);
 }
 
+async function readClaimContextAccess(
+	tx: Transaction<DB>,
+	owner: string,
+	context: unknown,
+) {
+	const refs = docContextRefs(context);
+	const compared = comparisonContext.safeParse(context).data;
+	const record = compared ? undefined : refs?.[0];
+	const visible = await visibleDocSources(tx, owner, refs ?? []);
+	const visibleContext =
+		refs?.filter((source) => hasDocSource(visible, source)) ?? [];
+	const unavailable =
+		refs && visibleContext.length !== refs.length
+			? {
+					kind: compared?.kind ?? record?.kind ?? "record",
+					unavailable: true as const,
+				}
+			: null;
+	return {
+		record,
+		visibleContext,
+		unavailable,
+		complete: refs !== null && unavailable === null,
+	};
+}
+
 async function planDocContinuity(
 	tx: Transaction<DB>,
 	turn: ClaimTurn,
 	runner: TurnRunner,
 	provider: DocProvider | undefined,
 	opinion: boolean,
-	projectedContext: unknown,
+	{
+		record,
+		visibleContext,
+		complete: contextComplete,
+	}: Awaited<ReturnType<typeof readClaimContextAccess>>,
 ): Promise<{
 	dispatch: DocContinuityDispatch;
 	continuity: NonNullable<DocTurnClaimState["continuity"]>;
-	inaccessible_context?: { kind: string; unavailable: true };
 }> {
 	const { owner_user_id: owner, conversation_id } = turn;
 	const prefix = opinion ? null : await docContinuityPrefix(tx, owner, turn);
@@ -252,22 +285,6 @@ async function planDocContinuity(
 	const pairs = (items: typeof turns) =>
 		items.map(({ question, answer }) => ({ question, answer }));
 	const history = pairs(window);
-	const context = docContextRefs(projectedContext);
-	const compared = comparisonContext.safeParse(projectedContext).data;
-	const record = compared ? undefined : docContextRefs(projectedContext)?.[0];
-	const refs = context ?? [];
-	const visible = await visibleDocSources(tx, owner, refs);
-	const visibleContext = refs.filter((source) => hasDocSource(visible, source));
-	const inaccessible = visibleContext.length !== refs.length;
-	const contextProjection = inaccessible
-		? {
-				inaccessible_context: {
-					kind: compared?.kind ?? record?.kind ?? "record",
-					unavailable: true as const,
-				},
-			}
-		: {};
-
 	const projection = runner.continuity
 		? await projectDocWorkingState(
 				tx,
@@ -306,7 +323,7 @@ async function planDocContinuity(
 			covered_reads: 0,
 			verified: [],
 			observed: visibleContext,
-			...((!context || inaccessible) && {
+			...(!contextComplete && {
 				incomplete: true,
 			}),
 		},
@@ -331,7 +348,6 @@ async function planDocContinuity(
 			...(isolated && { ephemeral: true as const }),
 		},
 		continuity,
-		...contextProjection,
 	};
 	if (
 		!runner.continuity ||
@@ -524,7 +540,7 @@ async function claimDocTurn(
 		: opinionClause
 			? await projectDocumentClauseContext(tx, opinionClause)
 			: opinionContext;
-	let modelTurn = claimedOpinionContext
+	const modelTurn = claimedOpinionContext
 		? {
 				...turn,
 				context: {
@@ -540,37 +556,29 @@ async function claimDocTurn(
 	const {
 		rows: [storage],
 	} = await continuityStorage.execute(tx);
-	if (storage?.installed && (runner.continuity || model)) {
-		const {
-			dispatch: projected,
-			continuity,
-			inaccessible_context,
-		} = await planDocContinuity(
+	const hasContinuityPlan = storage?.installed && (runner.continuity || model);
+	// Tour stops carry saved prose even on legacy claims without a catalog.
+	const access =
+		storage?.installed &&
+		(hasContinuityPlan || boundTourAskContext.safeParse(context).success)
+			? await readClaimContextAccess(
+					tx,
+					owner_user_id,
+					opinionContext ?? context,
+				)
+			: null;
+	if (access && hasContinuityPlan) {
+		const { dispatch: projected, continuity } = await planDocContinuity(
 			tx,
 			claimed,
 			runner,
 			model?.run_with.provider,
 			Boolean(opinionContext),
-			opinionContext ?? context,
+			access,
 		);
 		dispatch = runner.continuity
 			? projected
 			: { history: projected.history ?? projected.fallback_history };
-		if (
-			runner.continuity &&
-			inaccessible_context &&
-			!emailQuote &&
-			!opinionQuote
-		) {
-			const clause = documentClause ?? opinionClause;
-			const dealRemoved =
-				clause &&
-				!continuity.evidence.observed.some(
-					({ kind, id }) => kind === "deal" && id === clause.id,
-				);
-			if (!clause || dealRemoved)
-				modelTurn = { ...modelTurn, context: inaccessible_context };
-		}
 		await tx
 			.updateTable("doc_turn")
 			.set({
@@ -592,13 +600,24 @@ async function claimDocTurn(
 			history: await recentDocTurns(tx, conversation_id, turn.position),
 		};
 	}
+	const clause = documentClause ?? opinionClause;
+	const unavailable =
+		access?.unavailable &&
+		!emailQuote &&
+		!opinionQuote &&
+		(!clause ||
+			!access.visibleContext.some(
+				({ kind, id }) => kind === "deal" && id === clause.id,
+			));
 	recordDocTurnChange(tx, turn.id, "working");
 	return {
 		kind: "turn" as const,
 		claim_id,
 		claim_until,
 		conversation_id,
-		turn: modelTurn,
+		turn: unavailable
+			? { ...modelTurn, context: access.unavailable }
+			: modelTurn,
 		preference_details,
 		...model,
 		...dispatch,

@@ -1925,8 +1925,13 @@ export function registerDocTools(
 					const resolved = vendorOutreachSource(record);
 					state.step = `Looking up ${resolved.label}`;
 					const cited = remember(resolved);
-					const readiness = vendorOutreachReadiness(record);
+					const { hold_party_id, ...readiness } =
+						vendorOutreachReadiness(record);
+					if (readiness.readiness === "blocked" && !hold_party_id) incomplete();
 					bind(cited.source, [
+						...(hold_party_id
+							? [{ kind: "party" as const, id: hold_party_id }]
+							: []),
 						...activity.map(
 							({ id, kind }): DocObservation => ({
 								kind: kind === "email" ? "email" : "activity_link",

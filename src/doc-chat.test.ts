@@ -3299,24 +3299,26 @@ test("a pre-upgrade lead outreach answer cannot replay mail after mailbox access
 	assert.equal(JSON.stringify(fresh).includes(text), false);
 });
 
-test("vendor outreach withholds history and evicts the native cursor when one eligible contact becomes inaccessible", async (t) => {
+async function verifyVendorContactRevocation(t: TestContext, held: boolean) {
 	const credential = await issue(owner);
 	const vendor = randomUUID();
 	const hidden = randomUUID();
 	const visible = randomUUID();
 	const hiddenEmail = "hidden-contact@example.test";
 	const visibleEmail = "visible-contact@example.test";
+	const hiddenHold = "Synthetic first contact hold.";
+	const visibleHold = "Synthetic second contact hold.";
 	await db.query(`begin; set local engine.job = 'old_system';
-		insert into party (id, kind, name) values
-			('${vendor}', 'company', 'Synthetic Vendor'),
-			('${hidden}', 'person', 'First Synthetic Contact'),
-			('${visible}', 'person', 'Second Synthetic Contact');
-		insert into role (slug, label) values ('vendor', 'Vendor') on conflict do nothing;
-		insert into party_role (party_id, role) values ('${vendor}', 'vendor');
-		insert into party_company (person_id, company_id) values ('${hidden}', '${vendor}'), ('${visible}', '${vendor}');
-		insert into party_email (party_id, address, label, is_primary) values
-			('${hidden}', '${hiddenEmail}', 'work', true), ('${visible}', '${visibleEmail}', 'work', true);
-		commit;`);
+	insert into party (id, kind, name) values
+		('${vendor}', 'company', 'Synthetic Vendor'),
+		('${hidden}', 'person', 'First Synthetic Contact'),
+		('${visible}', 'person', 'Second Synthetic Contact');
+	insert into role (slug, label) values ('vendor', 'Vendor') on conflict do nothing;
+	insert into party_role (party_id, role) values ('${vendor}', 'vendor');
+	insert into party_company (person_id, company_id) values ('${hidden}', '${vendor}'), ('${visible}', '${vendor}');
+	insert into party_email (party_id, address, label, is_primary) values
+		('${hidden}', '${hiddenEmail}', 'work', true), ('${visible}', '${visibleEmail}', 'work', true);
+	commit;`);
 	const send = client();
 	const { conversation_id } = await send(
 		`/skill-sessions/vendor/${vendor}/vendor_outreach`,
@@ -3324,21 +3326,40 @@ test("vendor outreach withholds history and evicts the native cursor when one el
 		{ idempotency_key: randomUUID() },
 	);
 	assert.ok(conversation_id);
+	if (held)
+		await db.query(
+			`with stamp as (select set_config('engine.job', 'old_system', true))
+			insert into do_not_contact (party_id, reason)
+			select contact, reason from stamp cross join (values ($1::uuid, $2::text), ($3::uuid, $4::text)) holds(contact, reason)`,
+			[hidden, hiddenHold, visible, visibleHold],
+		);
 	const source = `vendor:${vendor}`;
 	const readVendor = async (claim_id: string) => {
-		const result = await opinionTool(credential, claim_id, "read", { source });
+		const result = await opinionTool(credential, claim_id, "read", {
+			source,
+		});
 		assert.equal(result.isError, undefined, JSON.stringify(result));
 		return JSON.parse(result.content[0]?.text ?? "null");
 	};
 	const first = await continuityClaim(credential);
 	await startContinuity(credential, first.claim_id);
-	assert.partialDeepStrictEqual(await readVendor(first.claim_id), {
-		eligible_contacts: [
-			{ contact_id: hidden, email: hiddenEmail },
-			{ contact_id: visible, email: visibleEmail },
-		],
-	});
-	const answer = `Use ${hiddenEmail} for synthetic outreach.`;
+	assert.partialDeepStrictEqual(
+		await readVendor(first.claim_id),
+		held
+			? {
+					readiness: "blocked",
+					hold_reason: hiddenHold,
+					eligible_contacts: [],
+				}
+			: {
+					eligible_contacts: [
+						{ contact_id: hidden, email: hiddenEmail },
+						{ contact_id: visible, email: visibleEmail },
+					],
+				},
+	);
+	const observedProse = held ? hiddenHold : hiddenEmail;
+	const answer = `Outreach returned ${observedProse}`;
 	const nativeId = randomUUID();
 	assert.equal(
 		await finishContinuity(credential, first.claim_id, nativeId, {
@@ -3354,8 +3375,8 @@ test("vendor outreach withholds history and evicts the native cursor when one el
 	);
 
 	await db.query(`alter table party enable row level security;
-		create policy synthetic_vendor_visibility on party for select to engine, engine_reader
-		using (id <> '${hidden}'::uuid)`);
+	create policy synthetic_vendor_visibility on party for select to engine, engine_reader
+	using (id <> '${hidden}'::uuid)`);
 	t.after(() =>
 		db.query(
 			"drop policy synthetic_vendor_visibility on party; alter table party disable row level security",
@@ -3368,15 +3389,101 @@ test("vendor outreach withholds history and evicts the native cursor when one el
 	const next = await continuityClaim(credential);
 	assert.equal(next.mode, "fresh");
 	assert.deepEqual(next.history, []);
-	assert.equal(JSON.stringify(next).includes(hiddenEmail), false);
+	assert.equal(JSON.stringify(next).includes(observedProse), false);
 	assert.deepEqual(await nativeRows(conversation_id), []);
 	await startContinuity(credential, next.claim_id);
 	const current = await readVendor(next.claim_id);
 	assert.partialDeepStrictEqual(current, {
 		ref: { kind: "vendor", id: vendor },
-		eligible_contacts: [{ contact_id: visible, email: visibleEmail }],
+		...(held
+			? { hold_reason: visibleHold, eligible_contacts: [] }
+			: {
+					eligible_contacts: [{ contact_id: visible, email: visibleEmail }],
+				}),
 	});
-	assert.equal(JSON.stringify(current).includes(hiddenEmail), false);
+	assert.equal(JSON.stringify(current).includes(observedProse), false);
+}
+
+test("vendor outreach withholds history and evicts the native cursor when one eligible contact becomes inaccessible", (t) =>
+	verifyVendorContactRevocation(t, false));
+
+test("vendor outreach withholds history and evicts the native cursor when a held contact becomes inaccessible", (t) =>
+	verifyVendorContactRevocation(t, true));
+
+test("an approved share withholds a party hidden from the recipient even when the lock owner bypasses RLS", async (t) => {
+	const party = randomUUID();
+	const label = "Synthetic private party information.";
+	await db.query(
+		`with stamp as (select set_config('engine.job', 'old_system', true))
+		insert into party (id, kind, name) select $1, 'person', $2 from stamp`,
+		[party, label],
+	);
+	const { conversation_id, turn } = await askDoc();
+	await db.query(
+		`update doc_turn set state = 'answered', answered_by = 'claude', answer = $2,
+			share_sources = $3, continuity_sources_complete = true where id = $1`,
+		[
+			turn.id,
+			{ ...refusal, text: label },
+			JSON.stringify([{ kind: "party", id: party }]),
+		],
+	);
+	const send = client();
+	const preview = await send(sharePreview(conversation_id), 200, {
+		recipient_user_id: other,
+	});
+	assert.equal(preview.turns[0]?.answer.text, label);
+	const { share_id } = await send(shareCreate(conversation_id), 201, {
+		recipient_user_id: other,
+		review_token: preview.review_token,
+	});
+	const recipient = client("dell");
+	const path = sharePath(share_id);
+	const approved = await recipient(path, 200);
+	assert.equal(approved.turns[0]?.answer.text, label);
+	assert.deepEqual(
+		(
+			await db.query(`
+		select r.rolbypassrls from pg_proc p join pg_roles r on r.oid = p.proowner
+		where p.oid = 'read_doc_chat_share_v2(uuid)'::regprocedure
+	`)
+		).rows,
+		[{ rolbypassrls: true }],
+	);
+
+	await db.query(`alter table party enable row level security;
+		create policy synthetic_share_party_visibility on party for select to engine, engine_reader
+		using (id <> '${party}'::uuid or current_setting('engine.user_id', true) <> '${other}')`);
+	t.after(() =>
+		db.query(
+			"drop policy synthetic_share_party_visibility on party; alter table party disable row level security",
+		),
+	);
+	await db.query("begin; set local role engine_reader");
+	try {
+		await db.query("select set_config('engine.user_id', $1, true)", [other]);
+		assert.deepEqual(
+			(await db.query("select id from party where id = $1", [party])).rows,
+			[],
+		);
+	} finally {
+		await db.query("rollback");
+	}
+	assert.partialDeepStrictEqual(await recipient(path, 200), {
+		turns: [],
+		withheld_turn_count: 1,
+	});
+	await recipient(`${path}/continue`, 409, {
+		review_token: approved.review_token,
+	});
+	assert.deepEqual(
+		(
+			await send(sharePreview(conversation_id), 200, {
+				recipient_user_id: other,
+			})
+		).turns,
+		[],
+	);
 });
 
 test("the draft card opt-in keeps an otherwise source-free turn in native history", async () => {

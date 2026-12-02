@@ -538,6 +538,83 @@ test("Catch me up saves a private sourced tour, binds each ask, and offers Rewri
 		...second,
 		rewrite_suggested: true,
 	});
+
+	await t.test(
+		"boundary 4 withholds queued tour evidence after deal access is revoked",
+		async (test) => {
+			const stop = refresh.stops[0];
+			assert.ok(stop);
+			const queue = async () =>
+				joe("/turns", 202, {
+					...question,
+					idempotency_key: randomUUID(),
+					context: stop.ask_about_this,
+				});
+			const queued = [await queue(), await queue()];
+			await db.query(`alter table deal enable row level security;
+			create policy synthetic_tour_visibility on deal for select to engine, engine_reader
+			using (id <> '${deal.ref.id}'::uuid)`);
+			test.after(() =>
+				db.query(
+					"drop policy synthetic_tour_visibility on deal; alter table deal disable row level security",
+				),
+			);
+			for (const [index, body] of [
+				JSON.stringify({
+					providers: [
+						{
+							provider: "claude",
+							readiness: "ready",
+							mail_readiness: "ready",
+							resets_at: null,
+							models: [],
+						},
+					],
+				}),
+				undefined,
+			].entries()) {
+				const response = await mac.request(
+					"/claim",
+					{
+						method: "POST",
+						headers: {
+							Authorization: `Bearer ${firstLink}`,
+							"Doc-Link-Prompt-Boundary": "4",
+							"Doc-Link-Backend": "claude",
+							"Doc-Link-Readiness": "ready",
+						},
+						...(body === undefined ? {} : { body }),
+					},
+					{ DATABASE_WRITER: { connectionString } },
+				);
+				assert.equal(response.status, 200, await response.clone().text());
+				const work = await response.json<Claim>();
+				assert.equal(work.turn.id, queued[index]?.turn.id);
+				assert.deepEqual(work.turn.context, {
+					kind: "deal",
+					unavailable: true,
+				});
+				assert.deepEqual(work.history, []);
+				assert.equal(Object.hasOwn(work, "mode"), false);
+				for (const value of [
+					stop.text,
+					deal.ref.id,
+					"Example Call Prep Clinic",
+				])
+					assert.equal(JSON.stringify(work).includes(value), false);
+				assert.equal(
+					(
+						await complete(firstLink, {
+							kind: "failed",
+							claim_id: work.claim_id,
+							...(body && { provider: "claude" }),
+						})
+					).status,
+					204,
+				);
+			}
+		},
+	);
 });
 
 async function exampleOutreachVendor(address = "second@example.test") {
