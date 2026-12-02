@@ -888,12 +888,8 @@ create or replace function protect_knowledge_history() returns void
 language sql as $$
 create or replace view next_partner.change with (security_barrier = true) as
 	select c.id, c.table_name, c.record, c.action,
-		case when c.table_name = 'home_update' then c.old_value - 'what'
-			when c.table_name = 'proposal' then c.old_value - array['ball_user_id', 'routing_revision', 'ball_is_account_partner']
-			else c.old_value end as old_value,
-		case when c.table_name = 'home_update' then c.new_value - 'what'
-			when c.table_name = 'proposal' then c.new_value - array['ball_user_id', 'routing_revision', 'ball_is_account_partner']
-			else c.new_value end as new_value,
+		case when c.table_name = 'home_update' then c.old_value - 'what' else c.old_value end as old_value,
+		case when c.table_name = 'home_update' then c.new_value - 'what' else c.new_value end as new_value,
 		c.merge_of, c.changed_by_user_id, c.changed_by_job, c.changed_for_user_id, c.changed_at
 	from change c
 	where case

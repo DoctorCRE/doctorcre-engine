@@ -26,6 +26,8 @@ import worker, {
 	type WorkerEnv,
 } from "./worker.ts";
 
+export { LiveChannel } from "./live/channel.ts";
+
 export default Object.assign(worker, {
 	scheduled(
 		controller: ScheduledController,

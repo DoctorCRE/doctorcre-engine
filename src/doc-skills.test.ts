@@ -324,7 +324,7 @@ test("Catch me up saves a private sourced tour, binds each ask, and offers Rewri
 	const source = `deal:${deal.ref.id}`;
 	const joe = client();
 	const dell = client("dell");
-	const joeLink = await issue(owner);
+	const firstLink = await issue(owner);
 	const dellLink = await issue(other);
 	const kinds = ["status", "last_offer", "late_work", "look_closely"];
 	await db.query(`insert into doc_preference (key, scope, owner_user_id, value, changed_by_user_id) values
@@ -396,7 +396,7 @@ test("Catch me up saves a private sourced tour, binds each ask, and offers Rewri
 				{
 					key: "draft_length",
 					scope: "personal",
-					value: credential === joeLink ? "short" : "detailed",
+					value: credential === firstLink ? "short" : "detailed",
 				},
 			],
 		});
@@ -476,7 +476,7 @@ test("Catch me up saves a private sourced tour, binds each ask, and offers Rewri
 		return tour;
 	};
 
-	const first = await save(joe, joeLink, "First partner's tour");
+	const first = await save(client(), firstLink, "First partner's tour");
 	assert.equal((await dell(path, 200)).tour, null);
 	await db.query(`alter table doc_skill_session disable row level security;
 		alter table doc_turn disable row level security`);
@@ -498,20 +498,25 @@ test("Catch me up saves a private sourced tour, binds each ask, and offers Rewri
 		assert.equal((await send(otherPath, 200)).tour, null);
 	for (const stop of first.stops) {
 		assert.ok(stop);
-		const ask = await joe("/turns", 202, {
+		const ask = await client()("/turns?knowledge_draft=1", 202, {
 			...question,
 			idempotency_key: randomUUID(),
 			context: stop.ask_about_this,
 		});
-		const work = await claim(joeLink);
+		const work = await claim(firstLink);
 		const { ask_about_this, kind, ...evidence } = stop;
 		assert.deepEqual(work.turn.context, {
 			...ask_about_this,
 			tour_evidence: { kind, ...evidence },
+			knowledge_draft: true,
 		});
-		assert.equal(work.turn.id, ask.turn.id);
+		assert.partialDeepStrictEqual(ask, { turn: { id: work.turn.id } });
+		assert.partialDeepStrictEqual(
+			await useTool(firstLink, work.claim_id, "read", { source }),
+			{ ref: deal.ref, last_offer: { id: offer, round: 1 } },
+		);
 		assert.equal(
-			(await complete(joeLink, { kind: "failed", claim_id: work.claim_id }))
+			(await complete(firstLink, { kind: "failed", claim_id: work.claim_id }))
 				.status,
 			204,
 		);
@@ -526,7 +531,7 @@ test("Catch me up saves a private sourced tour, binds each ask, and offers Rewri
 	await addNote(deal.ref.id, "Newly filed activity on this deal");
 	assert.equal((await joe(path, 200)).tour?.rewrite_suggested, true);
 	assert.equal((await dell(path, 200)).tour?.rewrite_suggested, true);
-	const refresh = await save(joe, joeLink, "Rewritten tour", true);
+	const refresh = await save(client(), firstLink, "Rewritten tour", true);
 	assert.notEqual(refresh.turn_id, first.turn_id);
 	assert.deepEqual((await joe(path, 200)).tour, refresh);
 	assert.deepEqual((await dell(path, 200)).tour, {

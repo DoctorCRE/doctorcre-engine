@@ -16,6 +16,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, test } from "node:test";
 import { fileURLToPath, URL } from "node:url";
+import { checkProduction } from "../.foreman/production-check.ts";
 
 const target = "a".repeat(40);
 const later = "b".repeat(40);
@@ -115,7 +116,54 @@ type ProductionResult = {
 async function production(
 	replies: Reply[],
 	wait = "0",
-	tempDirectory = tmpdir(),
+): Promise<ProductionResult> {
+	let now = 0;
+	let stdout = "";
+	let stderr = "";
+	let unexpected: Error | undefined;
+	const status = await checkProduction(target, wait, {
+		now: () => now,
+		async sleep(ms) {
+			now += ms;
+		},
+		async fetch(url) {
+			const next = replies[0];
+			if (
+				!next ||
+				url !==
+					`https://api.github.com/repos/DoctorCRE/doctorcre-engine${next.path}`
+			) {
+				unexpected = new Error(`Unexpected request: ${url}`);
+				throw unexpected;
+			}
+			if (next.visibleAfterMs !== undefined && now < next.visibleAfterMs)
+				return Response.json({ workflow_runs: [] });
+			replies.shift();
+			if (next.offline) throw new TypeError("Network unavailable");
+			const init = {
+				status: next.status ?? 200,
+				...(next.headers && { headers: next.headers }),
+			};
+			return next.text === undefined
+				? Response.json(next.body ?? null, init)
+				: new Response(next.text, init);
+		},
+		log(message) {
+			stdout += `${message}\n`;
+		},
+		error(message) {
+			stderr += `${message}\n`;
+		},
+		token: "",
+	});
+	if (unexpected) throw unexpected;
+	assert.equal(replies.length, 0, "The check consumed all scripted replies");
+	return { status, stdout, stderr };
+}
+
+async function isolatedProduction(
+	tempDirectory: string,
+	replies: Pick<Reply, "path" | "body" | "text" | "headers">[],
 ): Promise<ProductionResult> {
 	await using checkout = await mkdtempDisposable(
 		join(await realpath(tempDirectory), "foreman-production-"),
@@ -126,30 +174,18 @@ async function production(
 		script,
 	);
 	const preload = `
-		import { createRequire, syncBuiltinESMExports } from "node:module";
-		const timers = createRequire(process.cwd() + "/test.js")("node:timers/promises");
-		let now = 0;
-		timers.setTimeout = async (ms) => { now += ms; };
-		syncBuiltinESMExports();
-		Object.defineProperty(globalThis, "performance", { value: { now: () => now } });
 		const replies = ${JSON.stringify(replies)};
-		let unexpected = false;
 		globalThis.fetch = async (url) => {
-			const next = replies[0];
-			if (!next || url !== "https://api.github.com/repos/DoctorCRE/doctorcre-engine" + next.path) {
-				unexpected = true;
-				throw new Error("Unexpected request: " + url);
-			}
-			if (now < next.visibleAfterMs) return Response.json({ workflow_runs: [] });
-			replies.shift();
-			if (next.offline) throw new TypeError("Network unavailable");
-			const init = { status: next.status ?? 200, headers: next.headers };
-			return next.text === undefined
-				? Response.json(next.body ?? null, init)
-				: new Response(next.text, init);
+			const reply = replies.shift();
+			if (!reply || url !== "https://api.github.com/repos/DoctorCRE/doctorcre-engine" + reply.path)
+				process.exit(99);
+			const init = { headers: reply.headers };
+			return reply.text === undefined
+				? Response.json(reply.body, init)
+				: new Response(reply.text, init);
 		};
 		process.on("exit", () => {
-			if (unexpected || replies.length) process.exitCode = 99;
+			if (replies.length) process.exitCode = 99;
 		});
 	`;
 	return await new Promise<ProductionResult>((resolve, reject) => {
@@ -165,7 +201,7 @@ async function production(
 				`data:text/javascript,${encodeURIComponent(preload)}`,
 				script,
 				target,
-				wait,
+				"0",
 			],
 			{
 				cwd: checkout.path,
@@ -200,12 +236,18 @@ describe("Foreman checks", { concurrency: 4 }, () => {
 		const linked = join(scratch.path, "linked");
 		await mkdir(join(scratch.path, "actual"));
 		await symlink("actual", linked, "dir");
-		const result = await production(
-			[{ path: list, body: deploys(run(target, 1, "success")) }],
-			"0",
-			linked,
-		);
+		const result = await isolatedProduction(linked, [
+			{ path: list, body: deploys(run(target, 1, "success")) },
+		]);
 		assert.equal(result.status, 0, result.stdout + result.stderr);
+	});
+
+	test("the isolated production check requests a revert with exit code 1", async () => {
+		const result = await isolatedProduction(tmpdir(), [
+			{ path: list, body: deploys(run(target, 2, "failure")) },
+			...ordinaryRange(),
+		]);
+		assert.equal(result.status, 1, result.stdout + result.stderr);
 	});
 
 	test("a stalled final TLS read exits within the wrapper grace", async () => {

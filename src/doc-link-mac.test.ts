@@ -903,12 +903,12 @@ describe("Doc link job kinds", { concurrency: 2 }, () => {
 			await using directory = await mkdtempDisposable(
 				join(process.cwd(), ".scratch."),
 			);
-			const binary = join(
+			const model = join(
 				directory.path,
 				backend === "codex" ? "partner-config" : "claude.ts",
 			);
 			if (backend === "codex") {
-				await symlink(codex, binary);
+				await symlink(codex, model);
 				await writeFile(
 					join(directory.path, "config.toml"),
 					'sandbox_mode = "danger-full-access"\n[features]\nshell_tool = true\n',
@@ -920,7 +920,7 @@ describe("Doc link job kinds", { concurrency: 2 }, () => {
 					else process.env.CODEX_HOME = previous;
 				});
 			} else {
-				await copyFile(claude, binary);
+				await copyFile(claude, model);
 				await writeFile(
 					join(directory.path, "user-settings.json"),
 					JSON.stringify({
@@ -933,6 +933,27 @@ describe("Doc link job kinds", { concurrency: 2 }, () => {
 					}),
 				);
 			}
+			const binary = join(directory.path, "cli");
+			const readiness =
+				backend === "codex"
+					? `case "$1" in
+	--version) printf '%s\n' 'codex-cli 0.172.0'; exit 0 ;;
+	login)
+		test "$2" = status && test -z "\${DOC_LINK_CREDENTIAL+x}" &&
+			test -z "\${OPENAI_API_KEY+x}" || exit 1
+		printf '%s\n' 'Logged in using ChatGPT' >&2
+		exit 0 ;;
+esac`
+					: `case "$*" in
+	*" auth status")
+		printf '%s\n' '{"loggedIn":true,"authMethod":"claude.ai","subscriptionType":"pro"}'
+		exit 0 ;;
+esac`;
+			await writeFile(
+				binary,
+				`#!/bin/sh\n${readiness}\nexec "${process.execPath}" "${model}" "$@"\n`,
+				{ mode: 0o700 },
+			);
 			const destination = { kind: "deal", id: context.id };
 			const mail = {
 				claim_id: firstClaim,

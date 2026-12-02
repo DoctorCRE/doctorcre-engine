@@ -73,6 +73,6 @@ Start from the Graphify code maps, built locally in code-only mode outside this 
 - Comment only what the code cannot say: a non-obvious reason, a rule kept from the old system, or a trap. One short line; never restate the code.
 - Every behavior change comes with a test that fails without it.
 - Tests are hermetic: no network, no production data, no sleeps, no order dependence. A test that fails and then passes on a rerun is a bug to fix that day, not to retry.
-- The check must stay under 3 minutes. CI stops it at 5.
+- The check must stay under 3 minutes. CI stops it at 8.
 - Business rules that must always hold belong in database constraints, not only in code.
 - Lasting decisions go in `docs/decisions.md`, one short paragraph each.

@@ -61,7 +61,7 @@ On an existing auth store, apply the [last-use migration](../schema/add-partner-
 
 The engine records last use at sign-in. It refreshes the timestamp on a valid partner request after five minutes or on the first checked use of a session whose timestamp is unknown. Last use has its own column and clock, separate from reauthentication and expiry.
 
-`POST /auth/sessions/{id}/revoke` ends a chosen sign-in for the same partner on this app origin. It returns 404 for a row outside that scope and 204 if the row was removed or is already absent. `POST /auth/sessions/revoke-others` ends the partner's other sign-ins on this origin and returns 204. Both require the usual write proofs and can be retried. A revoked session fails its next checked request. The current device uses `POST /auth/signout` to also clear the cookie.
+`POST /auth/sessions/{id}/revoke` ends a chosen sign-in for the same partner on this app origin. It returns 404 for a row outside that scope and 204 if the row was removed or is already absent. `POST /auth/sessions/revoke-others` ends the partner's other sign-ins on this origin and returns 204. Both require the usual write proofs and can be retried. A revoked session fails its next checked request. The current device uses `POST /auth/signout` to also clear the cookie. With the [live channel](live-channel.md#who-may-connect), all three routes close the affected sockets before removing any session rows and return 503 if that step fails.
 
 ## Connect Claude through the app origin
 
