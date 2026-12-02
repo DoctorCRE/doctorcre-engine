@@ -304,6 +304,30 @@ test("Global Search returns a party once with its roles and openable deal matche
 	);
 });
 
+test("Global Search returns each matching deal's own reference and canonical ID", async () => {
+	assert.partialDeepStrictEqual(await searchRecords("lease"), {
+		deals: [
+			{ id: copied, ref: oldDeal },
+			{ id: deal, ref: deal },
+		],
+	});
+});
+
+test("Global Search returns each linked deal's own reference and canonical ID", async () => {
+	assert.partialDeepStrictEqual(await searchRecords(clinic), {
+		parties: [
+			{
+				id: clinic,
+				deals: [
+					{ id: copied, ref: oldDeal },
+					{ id: deal, ref: deal },
+				],
+			},
+		],
+		deals: [],
+	});
+});
+
 test("Global Search labels a lead only when it opens on Leads", async () => {
 	const topResult = async (query: string) => {
 		const { parties } = (await searchRecords(query)) as {

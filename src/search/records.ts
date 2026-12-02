@@ -1,4 +1,5 @@
 import {
+	type Expression,
 	type InferResult,
 	type RawBuilder,
 	sql,
@@ -9,7 +10,7 @@ import { selectNextDeals } from "../deals/next-board.ts";
 import type { DB } from "../next-database.d.ts";
 import { matchingDealFiles } from "./next-find.ts";
 
-type DealLink = { id: string; name: string };
+type DealLink = { id: string; name: string; ref?: string };
 type SearchRecords = {
 	parties: {
 		id: string;
@@ -79,6 +80,16 @@ export function searchRecordsQuery(
 		"in",
 		sql<string>`(select id from matched_deals)`,
 	);
+	const dealRefs = connector
+		? sql``
+		: sql`, deal_refs as materialized (
+			select deal_id, min(value) as ref from outside_id
+			where source = 'old_system' and deal_id is not null group by deal_id
+		)`;
+	const dealRefColumn = (id: Expression<string>) =>
+		connector
+			? sql``
+			: sql`, coalesce((select ref from deal_refs where deal_id = ${id}), ${id}::text) as ref`;
 
 	return sql<SearchRecords>`
 		with matched_parties as materialized (
@@ -98,7 +109,7 @@ export function searchRecordsQuery(
 			)))`
 			}
 			order by lower(name), id limit ${connector?.limit ?? 5}
-		)
+		) ${dealRefs}
 		select coalesce((
 			select jsonb_agg(to_jsonb(result) - '{exact_name,score}'::text[]
 				order by result.exact_name desc, result.score desc, lower(result.name), result.id) from (
@@ -114,7 +125,8 @@ export function searchRecordsQuery(
 					from party_role r where r.party_id = p.id and ${searchableLead}
 				) as lead_id, coalesce((
 					select jsonb_agg(to_jsonb(link) order by lower(link.name), link.id) from (
-						select d.id, d.name from deal d where d.id in (${partySearchDealIds(sql`p.id`)})
+						select d.id, d.name ${dealRefColumn(sql.ref("d.id"))}
+						from deal d where d.id in (${partySearchDealIds(sql`p.id`)})
 						order by lower(d.name), d.id limit ${connector?.limit ?? 20}
 					) link
 				), '[]') as deals
@@ -122,7 +134,8 @@ export function searchRecordsQuery(
 			) result
 		), '[]') as parties, coalesce((
 			select jsonb_agg(to_jsonb(result) order by lower(result.name), result.id)
-			from (select id, name, phase, owner from (${deals}) current_deals) result
+			from (select id, name, phase, owner ${dealRefColumn(sql.ref("current_deals.id"))}
+				from (${deals}) current_deals) result
 		), '[]') as deals, ${files} as files
 	`;
 }
