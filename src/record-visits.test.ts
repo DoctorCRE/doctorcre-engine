@@ -1,22 +1,21 @@
 import assert from "node:assert/strict";
+import { Buffer } from "node:buffer";
 import { randomUUID } from "node:crypto";
-import { after, before, test } from "node:test";
+import { after, before, beforeEach, test } from "node:test";
 import pg from "pg";
-import { Refusal } from "./answer.ts";
-import { nextPartnerRead, nextTransaction } from "./next-connection.ts";
+import { nextTransaction } from "./next-connection.ts";
 import { stampNextSave } from "./next-save.ts";
 import {
 	type AcknowledgeVisitResult,
 	acknowledgeRecordVisit,
 	type RecordKind,
 	type RecordVisitSnapshot,
-	readRecordSinceLastVisit,
 } from "./record-visits.ts";
 import { SaveRefusal } from "./save.ts";
 import { readSchema } from "./test-copy.ts";
 import { doorTest } from "./test-door.ts";
 
-const { db, setup, cleanup, connectionString, readerUrl, writerUrl, request } =
+const { db, setup, cleanup, connectionString, writerUrl, request, save } =
 	doorTest();
 
 const alex = randomUUID();
@@ -64,15 +63,13 @@ async function readVisit(
 	recordId: string,
 	options?: { limit?: number },
 ): Promise<RecordVisitSnapshot> {
-	const result = await nextPartnerRead(readerUrl, partnerSlug, (tx, userId) => {
-		assert.ok(userId, "partner user exists");
-		return readRecordSinceLastVisit(tx, userId, kind, recordId, options);
-	});
-	assert.ok(
-		!(result instanceof Refusal),
-		`expected visit snapshot, got refusal ${result instanceof Refusal ? result.error : ""}`,
+	const query = options?.limit === undefined ? "" : `?limit=${options.limit}`;
+	const response = await httpRequest(
+		partnerSlug,
+		`records/${kind}/${recordId}/visits${query}`,
 	);
-	return result;
+	assert.equal(response.status, 200);
+	return response.json<RecordVisitSnapshot>();
 }
 
 async function ackVisit(
@@ -87,6 +84,94 @@ async function ackVisit(
 		return acknowledgeRecordVisit(tx, userId, kind, recordId, input);
 	});
 }
+
+async function establishBaseline(slug: string, kind: RecordKind, id: string) {
+	const snapshot = await readVisit(slug, kind, id);
+	return ackVisit(slug, kind, id, {
+		snapshot_receipt: snapshot.snapshot_receipt,
+	});
+}
+
+async function newVisitDeal(name: string) {
+	const id = randomUUID();
+	await asUser(
+		alex,
+		`insert into deal (id, name, owner_user_id) values ('${id}', '${name}', '${alex}')`,
+	);
+	return id;
+}
+
+async function visitTables(id: string) {
+	const { rows: visits } = await db.query(
+		"select * from record_seen where record_id = $1 order by user_id, record_kind",
+		[id],
+	);
+	const { rows: keys } = await db.query<{
+		user_id: string;
+		change_source: string;
+		change_key: string;
+	}>(
+		`select * from record_seen_change where record_id = $1
+		order by user_id, record_kind, change_source, change_key`,
+		[id],
+	);
+	return { visits, keys };
+}
+
+async function storedSnapshot(token: string) {
+	const {
+		rows: [snapshot],
+	} = await db.query<{
+		user_id: string;
+		record_kind: string;
+		record_id: string;
+		native_change_ids: string[];
+		imported_keys: string[];
+		snapshot_change_id: string;
+		is_baseline: boolean;
+		lifetime_seconds: number;
+	}>(
+		`select user_id, record_kind, record_id, native_change_ids::text[],
+			imported_keys, snapshot_change_id::text, is_baseline,
+			extract(epoch from expires_at - created_at)::int as lifetime_seconds
+		from record_visit_snapshot where token = $1`,
+		[token],
+	);
+	assert.ok(snapshot);
+	return snapshot;
+}
+
+async function addImportedChanges(
+	deal: string,
+	keys: string[],
+	changedAt = "2026-12-02T16:00:00Z",
+	cause = "human_stated",
+) {
+	await db.query("begin");
+	try {
+		await db.query(
+			"alter table imported_change disable trigger stamp_imported_change",
+		);
+		await db.query(
+			`insert into imported_change (id, table_name, record, old_value_absent,
+				new_value_absent, field, source_event, changed_by_user_id, changed_at)
+			select id, 'deal', jsonb_build_object('id', $1::uuid), true, true, 'closed_value',
+				jsonb_build_object('id', id, 'verb', 'update-deal', 'cause', $5::text, 'actor_id', 'example'),
+				$2::uuid, $4::timestamptz
+			from unnest($3::uuid[]) as source(id)`,
+			[deal, blair, keys, changedAt, cause],
+		);
+		await db.query(
+			"alter table imported_change enable trigger stamp_imported_change",
+		);
+		await db.query("commit");
+	} catch (error) {
+		await db.query("rollback");
+		throw error;
+	}
+}
+
+const TOKEN_PATTERN = /^[A-Za-z0-9_-]{42}[AEIMQUYcgkosw048]$/;
 
 before(async () => {
 	await setup();
@@ -179,6 +264,12 @@ before(async () => {
 		);
 		alter table imported_change enable trigger stamp_imported_change;
 		commit;`);
+});
+
+beforeEach(async () => {
+	await db.query(
+		"truncate record_seen_change, record_seen, record_visit_snapshot",
+	);
 });
 
 after(cleanup);
@@ -280,7 +371,112 @@ test("first visible open establishes a zero-unseen baseline across all four reco
 	});
 });
 
+test("first-open wire fixtures cover the exact baseline for each partner independently", async () => {
+	for (const [actor, other, label] of [
+		[joe, dell, "First partner baseline"],
+		[dell, joe, "Second partner baseline"],
+	] as const) {
+		const id = await newVisitDeal(label);
+		const imported = randomUUID();
+		await addImportedChanges(id, [imported]);
+		const {
+			rows: [native],
+		} = await db.query<{ id: string }>(
+			"select id::text from change where table_name = 'deal' and record ->> 'id' = $1",
+			[id],
+		);
+		assert.ok(native);
+		const view = await readVisit(actor.slug, "deal", id);
+		const otherView = await readVisit(other.slug, "deal", id);
+		assert.match(view.snapshot_receipt, TOKEN_PATTERN);
+		assert.equal(Buffer.from(view.snapshot_receipt, "base64url").length, 32);
+		assert.notEqual(view.snapshot_receipt, otherView.snapshot_receipt);
+		assert.deepEqual(view, {
+			record_kind: "deal",
+			record_id: id,
+			baseline: true,
+			last_seen_change_id: "0",
+			last_seen_at: null,
+			baseline_established_at: null,
+			snapshot_change_id: native.id,
+			snapshot_receipt: view.snapshot_receipt,
+			unseen_count: 0,
+			has_more: false,
+			changed_fields: [],
+			changes: [],
+		} satisfies RecordVisitSnapshot);
+		assert.deepEqual(await storedSnapshot(view.snapshot_receipt), {
+			user_id: actor.id,
+			record_kind: "deal",
+			record_id: id,
+			native_change_ids: [native.id],
+			imported_keys: [imported],
+			snapshot_change_id: native.id,
+			is_baseline: true,
+			lifetime_seconds: 86400,
+		});
+		assert.equal(
+			(await storedSnapshot(otherView.snapshot_receipt)).user_id,
+			other.id,
+		);
+		assert.deepEqual(await visitTables(id), { visits: [], keys: [] });
+
+		const [status, ack] = await save(
+			{ user: actor.slug },
+			`records/deal/${id}/visits`,
+			{
+				idempotency_key: randomUUID(),
+				snapshot_receipt: view.snapshot_receipt,
+				snapshot_change_id: view.snapshot_change_id,
+			},
+		);
+		assert.equal(status, 200);
+		assert.equal(typeof ack.last_seen_at, "string");
+		assert.match(
+			String(ack.last_seen_at),
+			/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z$/,
+		);
+		assert.deepEqual(ack, {
+			ok: true,
+			record_kind: "deal",
+			record_id: id,
+			baseline_established: true,
+			last_seen_change_id: native.id,
+			last_seen_at: ack.last_seen_at,
+			baseline_established_at: ack.last_seen_at,
+			acknowledged_count: 2,
+		});
+		const stored = await visitTables(id);
+		assert.deepEqual(
+			stored.visits.map((row) => row.user_id),
+			[actor.id],
+		);
+		assert.deepEqual(
+			stored.keys.map(({ user_id, change_source, change_key }) => [
+				user_id,
+				change_source,
+				change_key,
+			]),
+			[
+				[actor.id, "change", native.id],
+				[actor.id, "imported", imported],
+			],
+		);
+		assert.equal((await readVisit(other.slug, "deal", id)).baseline, true);
+	}
+});
+
 test("unseen changes track field details, prior/new values, actor attribution, and partner independence across all four kinds", async () => {
+	for (const [slug, kind, id] of [
+		[joe.slug, "deal", dealId],
+		[dell.slug, "deal", dealId],
+		[joe.slug, "lead", leadId],
+		[joe.slug, "client", clientId],
+		[joe.slug, "vendor", vendorId],
+	] as const) {
+		await establishBaseline(slug, kind, id);
+	}
+
 	// Deal edits by Dell and by a job.
 	await asUser(
 		blair,
@@ -481,9 +677,11 @@ test("late-committing lower change ID remains unseen after acknowledging a highe
 			BigInt(higherId) > BigInt(lowerId),
 			`expected higherId ${higherId} > lowerId ${lowerId}`,
 		);
-
-		// Now txA commits the lower-ID deal edit AFTER Joe read the snapshot.
-		await txA.query("commit");
+		assert.deepEqual(
+			(await storedSnapshot(snapshotWhileOpen.snapshot_receipt))
+				.native_change_ids,
+			[higherId],
+		);
 
 		// Omitting snapshot_receipt and sending only snapshot_change_id must be refused (Decision 222).
 		const changeIdOnly = await httpRequest(
@@ -499,10 +697,20 @@ test("late-committing lower change ID remains unseen after acknowledging a highe
 		);
 		assert.equal(changeIdOnly.status, 400);
 
-		// Joe acknowledges the snapshot read before txA committed.
-		await ackVisit(joe.slug, "deal", lateDeal, {
+		const higherAck = await ackVisit(joe.slug, "deal", lateDeal, {
 			snapshot_receipt: snapshotWhileOpen.snapshot_receipt,
 		});
+		assert.equal(higherAck.acknowledged_count, 1);
+		assert.equal(higherAck.last_seen_change_id, higherId);
+		assert.deepEqual(
+			(await visitTables(lateDeal)).keys.map(({ user_id, change_key }) => [
+				user_id,
+				change_key,
+			]),
+			[base.snapshot_change_id, higherId].sort().map((key) => [alex, key]),
+		);
+
+		await txA.query("commit");
 
 		// The lower-ID late commit MUST remain unseen!
 		const afterAck = await readVisit(joe.slug, "deal", lateDeal);
@@ -511,12 +719,34 @@ test("late-committing lower change ID remains unseen after acknowledging a highe
 		assert.equal(afterAck.changes[0]?.field, "closed_value");
 		assert.equal(Number(afterAck.changes[0]?.new_value), 111000);
 		assert.equal(afterAck.last_seen_change_id, higherId);
+		assert.deepEqual(
+			(await storedSnapshot(afterAck.snapshot_receipt)).native_change_ids,
+			[lowerId],
+		);
 
 		// Acknowledging the late commit clears it without moving last_seen_change_id backward.
 		const lateAck = await ackVisit(joe.slug, "deal", lateDeal, {
 			snapshot_receipt: afterAck.snapshot_receipt,
 		});
 		assert.equal(lateAck.last_seen_change_id, higherId);
+		assert.equal(lateAck.acknowledged_count, 1);
+		assert.equal(
+			lateAck.baseline_established_at,
+			higherAck.baseline_established_at,
+		);
+		const seen = await visitTables(lateDeal);
+		const [status, olderAck] = await save(
+			{ user: joe.slug },
+			`records/deal/${lateDeal}/visits`,
+			{
+				idempotency_key: randomUUID(),
+				snapshot_receipt: snapshotWhileOpen.snapshot_receipt,
+			},
+		);
+		assert.equal(status, 200);
+		assert.equal(olderAck.acknowledged_count, 0);
+		assert.equal(olderAck.last_seen_change_id, higherId);
+		assert.deepEqual((await visitTables(lateDeal)).keys, seen.keys);
 		assert.equal((await readVisit(joe.slug, "deal", lateDeal)).unseen_count, 0);
 	} finally {
 		await txA.query("rollback").catch(() => {});
@@ -607,6 +837,7 @@ test("out-of-order and replayed acknowledgments never move the watermark backwar
 		},
 	);
 	assert.equal(conflict.status, 409);
+	assert.equal((await conflict.json<{ error: string }>()).error, "key_reuse");
 
 	// Omitting snapshot_receipt (sending only snapshot_change_id) is refused per Decision 222.
 	await asUser(
@@ -663,6 +894,9 @@ test("out-of-order and replayed acknowledgments never move the watermark backwar
 });
 
 test("restricted mailbox sources never leak to the other partner and surface only when authorized", async () => {
+	await establishBaseline(joe.slug, "deal", dealId);
+	await establishBaseline(dell.slug, "deal", dealId);
+
 	// File an email in Dell's mailbox ONLY (not Joe's).
 	await asJob(
 		"mail_capture",
@@ -894,12 +1128,33 @@ test("paged visit snapshot acknowledges only loaded changes and preserves unload
 		blair,
 		`update deal set closed_value = 600000 where id = '${pagedDeal}'`,
 	);
+	const earlier = "2026-12-02T16:00:00.000Z";
+	const later = "2026-12-02T16:01:00.000Z";
+	await db.query(
+		`update change set changed_at = case (new_value ->> 'closed_value')::numeric
+			when 500000 then $2::timestamptz else $3::timestamptz end
+		where table_name = 'deal' and action = 'update' and record ->> 'id' = $1`,
+		[pagedDeal, earlier, later],
+	);
 
+	const beforePage = await visitTables(pagedDeal);
 	const page1 = await readVisit(joe.slug, "deal", pagedDeal, { limit: 1 });
 	assert.equal(page1.unseen_count, 2);
 	assert.equal(page1.has_more, true);
 	assert.equal(page1.changes.length, 1);
 	assert.equal(Number(page1.changes[0]?.new_value), 600000);
+	assert.equal(page1.changes[0]?.changed_at, later);
+	assert.deepEqual(await visitTables(pagedDeal), beforePage);
+	assert.deepEqual(await storedSnapshot(page1.snapshot_receipt), {
+		user_id: alex,
+		record_kind: "deal",
+		record_id: pagedDeal,
+		native_change_ids: [page1.changes[0]?.numeric_change_id],
+		imported_keys: [],
+		snapshot_change_id: page1.snapshot_change_id,
+		is_baseline: false,
+		lifetime_seconds: 86400,
+	});
 
 	// Acknowledging page1 clears only the 1 represented change; the unloaded older edit stays unseen.
 	const ack1 = await ackVisit(joe.slug, "deal", pagedDeal, {
@@ -911,6 +1166,347 @@ test("paged visit snapshot acknowledges only loaded changes and preserves unload
 	assert.equal(page2.unseen_count, 1);
 	assert.equal(page2.has_more, false);
 	assert.equal(Number(page2.changes[0]?.new_value), 500000);
+	assert.equal(page2.changes[0]?.changed_at, earlier);
+	assert.deepEqual(
+		(await visitTables(pagedDeal)).keys.filter(
+			(row) => row.change_key !== page1.snapshot_change_id,
+		),
+		beforePage.keys,
+	);
+});
+
+test("detail wire fixture orders equal display times by source then descending key", async () => {
+	const id = await newVisitDeal("Tied visit changes");
+	await establishBaseline(joe.slug, "deal", id);
+	const time = "2026-12-02T16:00:00.000Z";
+	const imported = [randomUUID(), randomUUID()].sort().reverse();
+	await addImportedChanges(id, imported, time);
+	await asUser(blair, `update deal set closed_value = 100 where id = '${id}'`);
+	await asUser(blair, `update deal set closed_value = null where id = '${id}'`);
+	const { rows: native } = await db.query<{ id: string }>(
+		`with dated as (
+			update change set changed_at = $2::timestamptz
+			where table_name = 'deal' and action = 'update' and record ->> 'id' = $1
+			returning id
+		)
+		select id::text from dated order by dated.id desc`,
+		[id, time],
+	);
+	const view = await readVisit(joe.slug, "deal", id);
+	assert.deepEqual(
+		view.changes.map((change) => change.change_id),
+		[
+			...native.map((row) => `change:${row.id}`),
+			...imported.map((key) => `imported:${key}`),
+		],
+	);
+	assert.deepEqual(view.changes[0], {
+		change_id: `change:${native[0]?.id}`,
+		numeric_change_id: native[0]?.id,
+		source_kind: "change",
+		table_name: "deal",
+		action: "update",
+		field: "closed_value",
+		fields: ["closed_value"],
+		summary: "cleared the deal value",
+		prior_known: true,
+		prior_value: 100,
+		new_known: true,
+		new_value: null,
+		changed_at: time,
+		who: "Blair Example",
+		job: null,
+		source: null,
+		open_url: `/deals?deal=${id}`,
+	});
+	const unknown = view.changes[2];
+	assert.equal(unknown?.changed_at, time);
+	assert.equal(unknown?.new_known, false);
+	assert.equal(unknown?.new_value, null);
+
+	const step = randomUUID();
+	await asUser(
+		blair,
+		`
+		insert into next_step (id, what, deal_id) values ('${step}', 'Example step', '${id}');
+		update next_step set due_on = '2026-12-10' where id = '${step}'`,
+	);
+	const dated = (await readVisit(joe.slug, "deal", id)).changes.find(
+		(change) => change.field === "due_on",
+	);
+	assert.ok(dated);
+	assert.equal(dated.prior_known, true);
+	assert.equal(dated.prior_value, null);
+	assert.equal(dated.new_known, true);
+	assert.equal(dated.new_value, "2026-12-10");
+	assert.deepEqual(dated.source, { kind: "next_step", id: step });
+	assert.ok(dated.open_url);
+});
+
+test("the save door refuses invalid receipt scopes and accepts a fresh rendered snapshot", async () => {
+	const id = await newVisitDeal("Visit token refusal");
+	const otherId = await newVisitDeal("Other visit token");
+	const path = `records/deal/${id}/visits`;
+	await establishBaseline(joe.slug, "deal", id);
+	await asUser(blair, `update deal set closed_value = 123 where id = '${id}'`);
+	const view = await readVisit(joe.slug, "deal", id);
+	const otherActor = await readVisit(dell.slug, "deal", id);
+	const otherRecord = await readVisit(joe.slug, "deal", otherId);
+	const legacy = Buffer.from(
+		JSON.stringify({
+			v: 1,
+			u: alex,
+			k: "deal",
+			r: id,
+			b: false,
+			s: view.snapshot_change_id,
+			c: [view.snapshot_change_id],
+			i: [],
+		}),
+	).toString("base64url");
+	const unissued = Buffer.alloc(32).toString("base64url");
+	assert.match(unissued, TOKEN_PATTERN);
+	const tampered = `${view.snapshot_receipt[0] === "A" ? "B" : "A"}${view.snapshot_receipt.slice(1)}`;
+	const original = await visitTables(id);
+	const untouchedRecord = await visitTables(otherId);
+	for (const [input, error, field] of [
+		[{ snapshot_receipt: legacy }, "invalid_field_value", "snapshot_receipt"],
+		[{ snapshot_receipt: unissued }, "invalid_field_value", "snapshot_receipt"],
+		[{ snapshot_receipt: tampered }, "invalid_field_value", "snapshot_receipt"],
+		[
+			{ snapshot_receipt: otherActor.snapshot_receipt },
+			"invalid_field_value",
+			"snapshot_receipt",
+		],
+		[
+			{ snapshot_receipt: otherRecord.snapshot_receipt },
+			"invalid_field_value",
+			"snapshot_receipt",
+		],
+		[
+			{ snapshot_receipt: view.snapshot_receipt, snapshot_change_id: "0" },
+			"invalid_field_value",
+			"snapshot_change_id",
+		],
+		[
+			{
+				snapshot_receipt: view.snapshot_receipt,
+				native_change_ids: [view.snapshot_change_id],
+			},
+			"invalid_field_value",
+			"native_change_ids",
+		],
+		[{}, "missing_required", "snapshot_receipt"],
+	] as const) {
+		const [status, body] = await save({ user: joe.slug }, path, {
+			idempotency_key: randomUUID(),
+			...input,
+		});
+		assert.equal(status, 400);
+		assert.equal(body.error, error);
+		assert.deepEqual(body.fields, [field]);
+		assert.deepEqual(await visitTables(id), original);
+		assert.deepEqual(await visitTables(otherId), untouchedRecord);
+	}
+
+	const fresh = await readVisit(joe.slug, "deal", id);
+	assert.notEqual(fresh.snapshot_receipt, view.snapshot_receipt);
+	assert.deepEqual(fresh.changes, view.changes);
+	const key = randomUUID();
+	const [status, body] = await save({ user: joe.slug }, path, {
+		idempotency_key: key,
+		snapshot_receipt: fresh.snapshot_receipt,
+	});
+	assert.equal(status, 200);
+	assert.equal(body.acknowledged_count, 1);
+	assert.equal(body.baseline_established_at, fresh.baseline_established_at);
+	const saved = await visitTables(id);
+	assert.deepEqual(
+		saved.keys.filter((row) => row.change_key !== fresh.snapshot_change_id),
+		original.keys,
+	);
+	assert.deepEqual(
+		saved.keys
+			.filter((row) => row.change_key === fresh.snapshot_change_id)
+			.map(({ user_id, change_source }) => [user_id, change_source]),
+		[[alex, "change"]],
+	);
+	const [conflictStatus, conflict] = await save({ user: joe.slug }, path, {
+		idempotency_key: key,
+		snapshot_receipt: view.snapshot_receipt,
+	});
+	assert.equal(conflictStatus, 409);
+	assert.equal(conflict.error, "key_reuse");
+	assert.deepEqual(await visitTables(id), saved);
+});
+
+test("receipts can be reused within 24 hours and expired receipts are pruned by actor", async () => {
+	const id = await newVisitDeal("Expiring visit tokens");
+	const path = `records/deal/${id}/visits`;
+	const view = await readVisit(joe.slug, "deal", id);
+	const other = await readVisit(dell.slug, "deal", id);
+	const input = {
+		idempotency_key: randomUUID(),
+		snapshot_receipt: view.snapshot_receipt,
+	};
+	const [status, first] = await save({ user: joe.slug }, path, input);
+	assert.equal(status, 200);
+	const landed = await visitTables(id);
+	await db.query(
+		`update record_visit_snapshot set created_at = now() - interval '23 hours 59 minutes',
+			expires_at = now() + interval '1 minute' where token = $1`,
+		[view.snapshot_receipt],
+	);
+	assert.deepEqual(await save({ user: joe.slug }, path, input), [
+		200,
+		{ replayed: true, ...first },
+	]);
+	assert.deepEqual(await visitTables(id), landed);
+	const [repeatStatus, repeat] = await save({ user: joe.slug }, path, {
+		...input,
+		idempotency_key: randomUUID(),
+	});
+	assert.equal(repeatStatus, 200);
+	assert.equal(repeat.acknowledged_count, 0);
+	assert.equal(repeat.baseline_established_at, first.baseline_established_at);
+	assert.deepEqual((await visitTables(id)).keys, landed.keys);
+
+	const beforeExpiry = await visitTables(id);
+	await db.query(
+		`update record_visit_snapshot set created_at = now() - interval '24 hours', expires_at = now()
+		where token = any($1::text[])`,
+		[[view.snapshot_receipt, other.snapshot_receipt]],
+	);
+	for (const key of [input.idempotency_key, randomUUID()]) {
+		const [expired, body] = await save({ user: joe.slug }, path, {
+			...input,
+			idempotency_key: key,
+		});
+		assert.equal(expired, 400);
+		assert.equal(body.error, "invalid_field_value");
+		assert.deepEqual(body.fields, ["snapshot_receipt"]);
+		assert.deepEqual(await visitTables(id), beforeExpiry);
+	}
+
+	const fresh = await readVisit(joe.slug, "deal", id);
+	const { rows } = await db.query<{ token: string }>(
+		"select token from record_visit_snapshot where record_id = $1",
+		[id],
+	);
+	assert.deepEqual(
+		new Set(rows.map(({ token }) => token)),
+		new Set([fresh.snapshot_receipt, other.snapshot_receipt]),
+	);
+	assert.deepEqual(await visitTables(id), beforeExpiry);
+});
+
+test("revoked mailbox access and an injected key insert failure leave both visit tables intact", async () => {
+	const id = await newVisitDeal("Visit source permissions");
+	const path = `records/deal/${id}/visits`;
+	await establishBaseline(joe.slug, "deal", id);
+	const email = randomUUID();
+	const imported = randomUUID();
+	await addImportedChanges(id, [imported]);
+	await asUser(blair, `update deal set closed_value = 100 where id = '${id}'`);
+	await asJob(
+		"mail_capture",
+		`insert into activity (id, kind, happened_at, summary)
+			values ('${email}', 'email', '2026-03-02T12:00:00Z', 'Synthetic mail');
+		insert into email (activity_id, message_id, sender, subject, body)
+			values ('${email}', 'visit-revoked@example.test', 'sender@example.test', 'Example subject', 'Example body');
+		insert into email_mailbox (activity_id, user_id) values ('${email}', '${alex}');
+		insert into activity_about (activity_id, deal_id) values ('${email}', '${id}')`,
+		alex,
+	);
+	const full = await readVisit(joe.slug, "deal", id);
+	assert.equal(full.unseen_count, 3);
+	assert.ok(full.changes.some((change) => change.source?.id === email));
+	const original = await visitTables(id);
+	await asUser(
+		alex,
+		`delete from email_mailbox where activity_id = '${email}' and user_id = '${alex}'`,
+	);
+	const [revoked, refusal] = await save({ user: joe.slug }, path, {
+		idempotency_key: randomUUID(),
+		snapshot_receipt: full.snapshot_receipt,
+	});
+	assert.equal(revoked, 400);
+	assert.equal(refusal.error, "invalid_field_value");
+	assert.deepEqual(await visitTables(id), original);
+	const fresh = await readVisit(joe.slug, "deal", id);
+	assert.equal(fresh.unseen_count, 2);
+	assert.deepEqual(
+		fresh.changes,
+		full.changes.filter((change) => change.source?.id !== email),
+	);
+
+	await db.query(`alter table record_seen_change add constraint visit_test_block_imported
+		check (record_id <> '${id}' or change_source <> 'imported')`);
+	const input = {
+		idempotency_key: randomUUID(),
+		snapshot_receipt: fresh.snapshot_receipt,
+	};
+	try {
+		const [failed, body] = await save({ user: joe.slug }, path, input);
+		assert.equal(failed, 422);
+		assert.equal(body.rule, "visit_test_block_imported");
+		assert.deepEqual(await visitTables(id), original);
+	} finally {
+		await db.query(
+			"alter table record_seen_change drop constraint visit_test_block_imported",
+		);
+	}
+	const [status, ack] = await save({ user: joe.slug }, path, input);
+	assert.equal(status, 200);
+	assert.equal(ack.acknowledged_count, 2);
+	assert.equal((await readVisit(joe.slug, "deal", id)).unseen_count, 0);
+});
+
+test("a baseline larger than the former receipt limit acknowledges its exact captured set", async () => {
+	const id = await newVisitDeal("Large imported baseline");
+	const imported = Array.from({ length: 5400 }, () => randomUUID()).sort();
+	assert.ok(
+		Buffer.from(JSON.stringify(imported)).toString("base64url").length >
+			262_144,
+	);
+	await addImportedChanges(id, imported);
+	await addImportedChanges(id, [randomUUID()], undefined, "automation_job");
+	const view = await readVisit(joe.slug, "deal", id, { limit: 1 });
+	assert.equal(view.baseline, true);
+	assert.equal(view.unseen_count, 0);
+	assert.deepEqual(view.changes, []);
+	assert.match(view.snapshot_receipt, TOKEN_PATTERN);
+	const captured = await storedSnapshot(view.snapshot_receipt);
+	assert.deepEqual(captured.native_change_ids, [view.snapshot_change_id]);
+	assert.deepEqual(captured.imported_keys.sort(), imported);
+
+	const arrivedLater = randomUUID();
+	await addImportedChanges(id, [arrivedLater]);
+	const [status, ack] = await save(
+		{ user: joe.slug },
+		`records/deal/${id}/visits`,
+		{
+			idempotency_key: randomUUID(),
+			snapshot_receipt: view.snapshot_receipt,
+		},
+	);
+	assert.equal(status, 200);
+	assert.equal(ack.acknowledged_count, imported.length + 1);
+	const { keys } = await visitTables(id);
+	assert.deepEqual(
+		keys.map(({ change_source, change_key }) => [change_source, change_key]),
+		[
+			["change", view.snapshot_change_id],
+			...imported.map((key) => ["imported", key]),
+		],
+	);
+	const detail = await readVisit(joe.slug, "deal", id);
+	assert.equal(detail.unseen_count, 1);
+	assert.equal(detail.changes[0]?.change_id, `imported:${arrivedLater}`);
+	assert.deepEqual(
+		(await storedSnapshot(detail.snapshot_receipt)).imported_keys,
+		[arrivedLater],
+	);
 });
 
 test("uppercase record UUIDs on GET and POST return identical unseen counts and acknowledge cleanly", async () => {
