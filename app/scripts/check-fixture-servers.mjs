@@ -1,5 +1,5 @@
 import { build } from 'esbuild';
-import { uiAssets } from './ui-bundle.mjs';
+import { isSharedSource, uiAssets } from './ui-bundle.mjs';
 import { parseSync, traverse } from '@babel/core';
 import { execFileSync } from 'node:child_process';
 import { readFile } from 'node:fs/promises';
@@ -284,7 +284,7 @@ export async function checkFixtureServers(root = fileURLToPath(new URL('../', im
   if (sources.has('scripts/ui-bundle.mjs')) {
     try {
       for (const [file, bytes] of await uiAssets(async file => {
-        const source = sources.get(file);
+        const source = isSharedSource(file) ? await readFile(resolve(root, file), 'utf8') : sources.get(file);
         if (source === undefined) throw new Error(`Missing generated module input ${file}`);
         return source;
       })) {

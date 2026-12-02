@@ -1,11 +1,11 @@
 import { Hono } from "hono";
 import {
-	type DealWatchRead,
 	dealWatchCommand,
 	dealWatchReadResult,
 	dealWatchWriteResult,
 	type WatchCommand,
-} from "../../shared/watches.ts";
+} from "../../shared/watch-schemas.ts";
+import type { DealWatchRead } from "../../shared/watches.ts";
 import { failureKind } from "../failure.ts";
 import { nextTransaction } from "../next-connection.ts";
 import type { PartnerSessionEnv } from "../partner-session.ts";

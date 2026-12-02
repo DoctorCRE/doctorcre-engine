@@ -1,10 +1,17 @@
 export const LEAD_WORKSPACE_VERSION = "lead-workspace.v1";
+export const LEAD_COUNTS_VERSION = "lead-counts.v1";
 export const LEAD_REACHABILITY_VERSION = "lead-reachability.v2";
 export const LEAD_REACHABILITY_BASIS = "successful_contact_and_current_route";
 export const LEAD_TIMING_CONTRACT = "lead-opportunity-timing.v1";
 export const QUIET_FOLLOW_UPS_VERSION = "quiet-follow-ups.v1";
 export const CONTACT_FRESHNESS_DAYS = 90;
 export const EVIDENCE_LIMIT = 500;
+
+export type LeadCounts = {
+	schema_version: typeof LEAD_COUNTS_VERSION;
+	new_from_email: number;
+	follow_ups_late: number;
+};
 
 export type LeadOpportunityEvent = {
 	date: string;

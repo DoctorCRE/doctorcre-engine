@@ -1,7 +1,13 @@
 import { useQuery } from "@tanstack/react-query";
+import * as z from "zod";
+import { LEAD_COUNTS_VERSION, type LeadCounts } from "../../../../shared/leads.ts";
 
 type Counts = { newFromEmail: number; followUpsLate: number };
-const count = (value: unknown) => (Number.isSafeInteger(value) && Number(value) >= 0 ? Number(value) : null);
+const leadCountsSchema = z.object({
+  schema_version: z.literal(LEAD_COUNTS_VERSION),
+  new_from_email: z.int().nonnegative(),
+  follow_ups_late: z.int().nonnegative(),
+}) satisfies z.ZodType<LeadCounts>;
 
 // The engine counts the Leads board's New from email and Follow-up late badges.
 async function readLeadCounts(signal: AbortSignal): Promise<Counts> {
@@ -10,12 +16,10 @@ async function readLeadCounts(signal: AbortSignal): Promise<Counts> {
     signal: AbortSignal.any([signal, AbortSignal.timeout(10_000)]),
   });
   if (!response.ok) throw Error("Lead counts unavailable");
-  const answer = await response.json();
-  const newFromEmail = count(answer?.new_from_email);
-  const followUpsLate = count(answer?.follow_ups_late);
-  if (answer?.schema_version !== "lead-counts.v1" || newFromEmail === null || followUpsLate === null)
-    throw Error("Lead counts unavailable");
-  return { newFromEmail, followUpsLate };
+  const answer: unknown = await response.json();
+  const counts = leadCountsSchema.safeParse(answer);
+  if (!counts.success) throw Error("Lead counts unavailable");
+  return { newFromEmail: counts.data.new_from_email, followUpsLate: counts.data.follow_ups_late };
 }
 
 function useHomeLeads(enabled: boolean) {

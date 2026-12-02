@@ -11,6 +11,11 @@ import {
 	type NextDealChangeEvent,
 	type NextDealTimeline,
 } from "../../shared/deals.ts";
+import type {
+	DocumentExtraction,
+	DocumentText,
+	DocumentTextRequest,
+} from "../../shared/documents.ts";
 import { filingReviewNeeded } from "../activity/filing-evidence.ts";
 import {
 	decisionPosition,
@@ -254,8 +259,8 @@ export async function readNextDealDocumentText(
 		deal,
 		document,
 		extraction,
-	}: { deal: string; document: string; extraction?: { id: string | null } },
-) {
+	}: { deal: string; document: string } & Partial<DocumentTextRequest>,
+): Promise<DocumentText | DocumentExtraction | null> {
 	const extractionId = extraction?.id ?? null;
 	const file = await nextDealDetailQuery(db, deal)
 		.clearSelect()
@@ -289,7 +294,9 @@ export async function readNextDealDocumentText(
 	if (!file || (extractionId !== null && file.extraction_id === null))
 		return null;
 	const pages = file.pages ?? [];
-	return extraction ? { ...file, pages } : { pages };
+	return extraction
+		? ({ ...file, pages } satisfies DocumentExtraction)
+		: { pages };
 }
 
 // The conversation of an email filed to the deal, as Home shows it to the same partner.

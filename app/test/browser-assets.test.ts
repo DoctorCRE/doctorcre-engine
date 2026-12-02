@@ -13,9 +13,10 @@ const root = new URL("../", import.meta.url);
 test("standalone browser harnesses prepare bundles together and reuse them on a warm run", async (t) => {
   const out = new URL("out/", root);
   await mkdir(out, { recursive: true });
-  const checkout = temporaryDirectory(fileURLToPath(new URL("browser-assets-", out)), t);
+  const checkout = join(temporaryDirectory(fileURLToPath(new URL("browser-assets-", out)), t), "app");
 
   const files = [
+    "../shared",
     "contracts/client-needs.v1.json",
     "js",
     "scripts/chromium-safety-args.mjs",

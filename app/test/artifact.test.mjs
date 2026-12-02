@@ -7,7 +7,7 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import test from "node:test";
 
-import { buildArtifact, runCli, verifyArtifact } from "../scripts/artifact.mjs";
+import { artifactInputFingerprint, buildArtifact, runCli, verifyArtifact } from "../scripts/artifact.mjs";
 
 const ROOT = fileURLToPath(new URL("../", import.meta.url));
 const COMMIT = "1".repeat(40);
@@ -172,6 +172,26 @@ test("changed contract source bytes are rejected even when payload bytes are unc
   const path = join(root, "contracts/carr-interface.v1/version.json");
   await writeFile(path, `${await readFile(path, "utf8")}\n`);
   await assert.rejects(runCli(root, ["verify"]), /source input mismatch/);
+});
+
+test("shared wire code changes browser bytes and must match the source commit", async (t) => {
+  const { root, outDir, commit, built } = await committedFixture(t);
+  const path = join(root, "../shared/leads.ts");
+  const source = await readFile(path, "utf8");
+  const fingerprint = await artifactInputFingerprint(root);
+  const originalVersion = "lead-counts.v1";
+  const version = "lead-counts.synthetic";
+  assert.ok(built.archive.includes(originalVersion));
+  assert.ok(built.manifest.files.every(file => !file.path.startsWith("../shared/")));
+
+  await writeFile(path, source.replace(originalVersion, version));
+  assert.notEqual(await artifactInputFingerprint(root), fingerprint);
+  const changed = await buildArtifact({ root, outDir, commit });
+  assert.ok(changed.archive.includes(version));
+  await assert.rejects(runCli(root, ["verify"]), /source input mismatch: \.\.\/shared\/leads\.ts/);
+
+  await writeFile(path, source);
+  await assert.rejects(runCli(root, ["verify"]), /artifact does not match committed source/);
 });
 
 test("an untracked artifact input cannot be smuggled into a source-bound build", async (t) => {
