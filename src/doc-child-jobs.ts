@@ -15,6 +15,7 @@ import type { DocChoice, DocChoices } from "./doc-models.ts";
 import { readDocClaimPreferences } from "./doc-preferences.ts";
 import { readDocRecord, readDocRecordPick } from "./doc-reads.ts";
 import { saveDocSkillUpdate } from "./doc-skill-updates.ts";
+import { recordDocTurnChange, recordDocWorkReady } from "./live/doc-notices.ts";
 import { nextTransaction, setNextReadViewer } from "./next-connection.ts";
 import type { DB } from "./next-database.d.ts";
 import { ACTING_USER } from "./next-save.ts";
@@ -70,8 +71,8 @@ const expiredChildren = (owner: Owner) => sql<boolean>`
 	owner_user_id = ${owner} and state = 'working' and claim_until <= clock_timestamp()
 `;
 
-function expireChildren(tx: Tx, owner: Owner) {
-	return tx
+async function expireChildren(tx: Tx, owner: Owner) {
+	const expired = await tx
 		.updateTable("doc_child_job")
 		.where(expiredChildren(owner))
 		.set({
@@ -80,7 +81,10 @@ function expireChildren(tx: Tx, owner: Owner) {
 			queue_slot: null,
 			working_slot: null,
 		})
+		.returning("parent_turn_id")
 		.execute();
+	for (const { parent_turn_id } of expired)
+		recordDocTurnChange(tx, parent_turn_id);
 }
 
 async function expireChildrenOnRead(tx: Tx) {
@@ -212,6 +216,8 @@ async function enqueue(
 			})
 			.returningAll()
 			.executeTakeFirstOrThrow();
+		recordDocTurnChange(tx, job.parent_turn_id);
+		recordDocWorkReady(tx, job.id);
 		byKey.set(request.idempotency_key, job);
 		queued.push(view(job));
 	}
@@ -255,18 +261,18 @@ export async function changeChildJob(tx: Tx, id: string, action: ChildChange) {
 		case "cancel": {
 			if (job.state === "cancelled") return view(job);
 			if (job.queue_slot === null) throw conflict();
-			return view(
-				await update
-					.set({
-						state: "cancelled",
-						queue_slot: null,
-						working_slot: null,
-						claim_id: null,
-						claim_until: null,
-					})
-					.returningAll()
-					.executeTakeFirstOrThrow(),
-			);
+			const cancelled = await update
+				.set({
+					state: "cancelled",
+					queue_slot: null,
+					working_slot: null,
+					claim_id: null,
+					claim_until: null,
+				})
+				.returningAll()
+				.executeTakeFirstOrThrow();
+			recordDocTurnChange(tx, cancelled.parent_turn_id);
+			return view(cancelled);
 		}
 		case "answer": {
 			const exchange = clarification.safeParse(job.clarification).data;
@@ -276,19 +282,20 @@ export async function changeChildJob(tx: Tx, id: string, action: ChildChange) {
 				!exchange
 			)
 				throw conflict();
-			return view(
-				await update
-					.set({
-						state: "queued",
-						claim_id: null,
-						clarification: {
-							question: exchange.question,
-							answer: action.answer,
-						},
-					})
-					.returningAll()
-					.executeTakeFirstOrThrow(),
-			);
+			const queued = await update
+				.set({
+					state: "queued",
+					claim_id: null,
+					clarification: {
+						question: exchange.question,
+						answer: action.answer,
+					},
+				})
+				.returningAll()
+				.executeTakeFirstOrThrow();
+			recordDocTurnChange(tx, queued.parent_turn_id);
+			recordDocWorkReady(tx, queued.id);
+			return view(queued);
 		}
 		case "retry": {
 			if (job.state !== "failed") throw conflict();
@@ -350,9 +357,10 @@ export async function claimChildJob(
 		const claim_id = crypto.randomUUID();
 		const update = changeJob(tx, owner, job.id);
 		if (!lead) {
-			await update
+			const failed = await update
 				.set({ state: "failed", queue_slot: null, claim_id })
-				.execute();
+				.executeTakeFirst();
+			if (failed.numUpdatedRows) recordDocTurnChange(tx, job.parent_turn_id);
 			continue;
 		}
 		const { claim_until } = await update
@@ -364,6 +372,7 @@ export async function claimChildJob(
 			})
 			.returning(sql<string>`to_jsonb(claim_until) #>> '{}'`.as("claim_until"))
 			.executeTakeFirstOrThrow();
+		recordDocTurnChange(tx, job.parent_turn_id);
 		const exchange = clarification.safeParse(job.clarification).data;
 		return {
 			kind: "lead_child" as const,
@@ -424,7 +433,9 @@ export async function finishChildJob(
 		})
 		.returning("id")
 		.executeTakeFirst();
-	if (!changed || !authorized) return 404;
+	if (!changed) return 404;
+	recordDocTurnChange(tx, job.parent_turn_id);
+	if (!authorized) return 404;
 	if (outcome.kind !== "failed")
 		await saveDocSkillUpdate(
 			tx,
