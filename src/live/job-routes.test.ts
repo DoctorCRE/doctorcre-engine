@@ -1,0 +1,203 @@
+import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
+import { after, before, test } from "node:test";
+import { z } from "zod";
+import { doorTest } from "../test-door.ts";
+import { channelTest } from "./test-channel.ts";
+
+const { db, setup, cleanup, request, save } = doorTest();
+const outbox = { job: "outlook-outbox" };
+const capture = { job: "capture" };
+const mailCapture = { job: "mail_capture", for_user: "example-partner" };
+const partner = { user: mailCapture.for_user };
+const userId = "00000000-0000-4000-8000-000000000001";
+const emailId = "00000000-0000-4000-8000-000000000002";
+const upgrade = { Upgrade: "websocket" };
+
+before(async () => {
+	await setup();
+	await db.query(`begin;
+		insert into job values ('outlook-outbox', 'Example outbox'), ('capture', 'Example listener'), ('call_capture', 'Example capture');
+		select set_config('engine.job', 'old_system', true);
+		insert into party (id, kind, name) values ('${userId}', 'person', 'Example Partner');
+		insert into app_user (id, slug) values ('${userId}', '${partner.user}');
+		insert into activity (id, kind, happened_at) values ('${emailId}', 'email', '2026-01-01T12:00:00Z');
+		insert into activity_about (activity_id, party_id) values ('${emailId}', '${userId}');
+		insert into email (activity_id, message_id, sender, subject, body)
+		values ('${emailId}', 'example-message', 'sender@example.test', 'Example message', 'Please reply');
+		commit;`);
+});
+after(cleanup);
+
+test("the Studio live door requires Jobs Access, a registered job and an upgrade", async () => {
+	const refused = {
+		LIVE_CHANNEL: { getByName: () => assert.fail("Socket opened") },
+	};
+	for (const [caller, headers, status, error] of [
+		[partner, { ...upgrade, "Engine-Job": outbox.job }, 401, "unauthorized"],
+		[
+			outbox,
+			{ ...upgrade, "Cf-Access-Jwt-Assertion": "invalid" },
+			401,
+			"unauthorized",
+		],
+		[outbox, { ...upgrade, "Engine-Job": "" }, 403, "unknown_job"],
+		[{ job: "unregistered" }, upgrade, 403, "unknown_job"],
+	] as const) {
+		const response = await request(caller, "/jobs/live", { headers }, refused);
+		assert.equal(response.status, status);
+		assert.partialDeepStrictEqual(await response.json(), { error });
+	}
+	for (const init of [{}, { method: "HEAD", headers: upgrade }]) {
+		const response = await request(outbox, "live", init, refused);
+		assert.equal(response.status, 426);
+		assert.equal(response.headers.get("Upgrade"), "websocket");
+	}
+});
+
+test("approved reply and capture saves reach only their Studio job, including on reconnect", async (t) => {
+	const channel = channelTest(t);
+	const bindings = {
+		LIVE_CHANNEL: {
+			getByName(name: string) {
+				assert.equal(name, "partners");
+				return channel;
+			},
+		},
+	};
+	const connect = async (caller: { job: string }, path = "live") => {
+		const response = await request(
+			caller,
+			path,
+			{
+				headers: { ...upgrade, "x-live-job": "forged" },
+			},
+			bindings,
+		);
+		assert.equal(response.status, 101);
+		assert.equal(response.headers.get("Cache-Control"), "no-store");
+		const [client, socket] = channel.lastPair();
+		assert.equal(response.webSocket, client);
+		assert.ok(socket);
+		assert.deepEqual(channel.context.getTags(socket), [
+			"job",
+			`job:${caller.job}`,
+		]);
+		assert.deepEqual(socket.attachment, { jobSlug: caller.job });
+		return socket;
+	};
+	const outboxSocket = await connect(outbox);
+	const captureSocket = await connect(capture);
+	const mailSocket = await connect(mailCapture);
+	const [hello] = outboxSocket.frames;
+	assert.partialDeepStrictEqual(hello, { type: "hello", seq: 0 });
+	assert.ok(
+		hello &&
+			typeof hello === "object" &&
+			"epoch" in hello &&
+			typeof hello.epoch === "string",
+	);
+	assert.equal(
+		(
+			await channel.fetch(
+				new Request("https://live-channel.internal/tab", {
+					headers: {
+						...upgrade,
+						"x-live-user": userId,
+						"x-live-session": "a".repeat(64),
+						"x-live-expiry": String(Date.now() + 60_000),
+					},
+				}),
+			)
+		).status,
+		101,
+	);
+	const [, tab] = channel.lastPair();
+	assert.ok(tab);
+
+	const reply = { subject: "Example reply", body: "Example reply body" };
+	const [draftStatus, draft] = await save(mailCapture, "reply-drafts", {
+		idempotency_key: randomUUID(),
+		activity_id: emailId,
+		evidence: "Please reply",
+		...reply,
+	});
+	assert.equal(draftStatus, 201);
+	assert.equal(typeof draft.draft_id, "string");
+	const approved = await request(
+		partner,
+		`reply-drafts/${draft.draft_id}/submission`,
+		{
+			method: "POST",
+			body: JSON.stringify({
+				idempotency_key: randomUUID(),
+				version: 1,
+				to: "sender@example.test",
+				cc: "copy@example.test",
+				document_ids: [],
+				...reply,
+			}),
+		},
+		bindings,
+	);
+	assert.equal(approved.status, 200);
+	assert.partialDeepStrictEqual(await approved.json(), { status: "approved" });
+	assert.deepEqual(captureSocket.frames, [hello]);
+	assert.deepEqual(mailSocket.frames, [hello]);
+	assert.partialDeepStrictEqual(outboxSocket.frames, [
+		hello,
+		{ type: "notice", topic: "reply_delivery", id: draft.draft_id },
+	]);
+	assert.partialDeepStrictEqual(tab.frames, [
+		hello,
+		{ type: "notice", topic: "reply_draft", id: draft.draft_id },
+	]);
+
+	const meeting = await request(
+		{ job: "call_capture", for_user: partner.user },
+		"activities",
+		{
+			method: "POST",
+			body: JSON.stringify({
+				idempotency_key: randomUUID(),
+				kind: "meeting",
+				happened_at: "2026-01-01T12:00:00Z",
+				about: [{ party_id: userId }],
+			}),
+		},
+		bindings,
+	);
+	const meetingBody = await meeting.json();
+	assert.equal(meeting.status, 201, JSON.stringify(meetingBody));
+	const { activity_id } = z
+		.object({ activity_id: z.guid() })
+		.parse(meetingBody);
+	assert.partialDeepStrictEqual(captureSocket.frames, [
+		hello,
+		{ type: "notice", topic: "meeting_record", id: activity_id },
+	]);
+	assert.equal(outboxSocket.frames.length, 2);
+	assert.deepEqual(mailSocket.frames, [hello]);
+	assert.deepEqual(
+		tab.frames.map((frame) =>
+			frame && typeof frame === "object" && "topic" in frame
+				? frame.topic
+				: undefined,
+		),
+		[undefined, "reply_draft", "activity", "meeting"],
+	);
+
+	channel.wake();
+	const resumed = await connect(
+		outbox,
+		`live?after=${encodeURIComponent(`${hello.epoch}:0`)}`,
+	);
+	assert.partialDeepStrictEqual(resumed.frames, [
+		outboxSocket.frames[1],
+		{ type: "hello", epoch: hello.epoch },
+	]);
+	const reset = await connect(outbox, "live?after=wrong-epoch%3A0");
+	assert.partialDeepStrictEqual(reset.frames, [
+		{ type: "reset", epoch: hello.epoch },
+	]);
+});

@@ -65,7 +65,8 @@ export const accessDoor = (
 			return c.json({ error: "unauthorized" }, 401);
 		}
 		await next();
-		c.header("Cache-Control", "no-store");
+		// The live channel already sets no-store on the WebSocket response.
+		if (c.res.status !== 101) c.header("Cache-Control", "no-store");
 	});
 
 export const compareDoor = createMiddleware<CompareEnv>(async (c, next) => {

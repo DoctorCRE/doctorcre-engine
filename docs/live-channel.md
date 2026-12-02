@@ -2,7 +2,7 @@
 
 A partner's screen changes the moment the other partner's save lands, and Doc's Mac starts on a question the moment it is asked. Today the app re-reads each open page once a minute, each Mac asks the engine for Doc work every 2 seconds, a cron checks for waiting Doc work every minute, and Ask Doc re-reads a waiting answer every 5 to 120 seconds. The live channel replaces those reads with one pushed notice per change. Decision 222 records the choice.
 
-The engine has the first `LiveChannel` migration, the signed-in tab and Mac socket doors, and publishing from new-database saves. The Mac runner still polls until its socket rollout. The app's subscription and the Studio socket door come in later units.
+The engine has the first `LiveChannel` migration, the tab, Mac and Studio socket doors, and publishing from new-database saves. The Mac runner still polls until its socket rollout. The app and Studio subscribers come in later units.
 
 ## What it replaces
 
@@ -51,7 +51,7 @@ The engine keeps one table, `src/live/topics.ts`, mapping each stamped table to 
 | `doc_work`                                                                                                                                | Doc queue code, when a turn or judgment job is ready to claim | `user:<owner>` Mac         |
 | `partner_ping`                                                                                                                            | A save that creates work for the other partner (row C1)       | `user:<that partner>` Mac  |
 | `reply_delivery`                                                                                                                          | `change` rows of an approved `reply_draft`                    | `job:outlook-outbox`       |
-| `meeting_record`                                                                                                                          | `change` rows of a stored meeting recording                   | `job:capture`              |
+| `meeting_record`                                                                                                                          | `activity` inserts for meetings stamped `call_capture`        | `job:capture`              |
 | `day`                                                                                                                                     | The due-time table, at midnight Central                       | `tab` (both partners)      |
 
 Unit U10 adds the Studio job notices. An approved reply will send a `reply_delivery` notice to the outbox in addition to its `reply_draft` record notice to the tabs.
@@ -114,7 +114,9 @@ A tab connects to `GET /api/engine/live` with an upgrade, through the app Worker
 
 A Doc link connects to `GET /api/engine/doc/link/live` with `Authorization: Bearer <credential>` and no cookies, under the same rules as a claim. The live channel uses the credential hash as the internal link ID. Revoking or replacing the credential closes its sockets before committing the change. If the channel cannot confirm the close, the engine returns `503` and the partner can retry. The object remembers ended links so an upgrade already in flight cannot reopen one.
 
-A Studio program connects to `GET /jobs/live` behind the `/jobs` Cloudflare Access audience, with the same service token as its job calls. The engine tags the socket with the job slug the token is registered for.
+A Studio program upgrades `GET /jobs/live` behind the `/jobs` Cloudflare Access audience. It uses the Studio service token and names its registered job in `Engine-Job`, as other job calls do. The engine tags the socket with that slug. Jobs can reconnect with `after=<epoch>:<seq>` to replay their own notices or receive a reset.
+
+Before enabling the Studio listeners, register `outlook-outbox` and `capture` in `next.job` following the existing job registration rules. The outbox's reply reads and delivery saves keep their existing `mail_capture` stamp. The current capture poll still reads confirmed meeting records from the old Worker's `/capture/session`. C3 needs to cover that source before retiring the poll.
 
 ## Deal presence
 
