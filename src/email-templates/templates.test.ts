@@ -8,9 +8,14 @@ import { after, before, test } from "node:test";
 import { fileURLToPath, URL } from "node:url";
 import { nextTransaction, setNextReadViewer } from "../next-connection.ts";
 import { copyTest, readSchema } from "../test-copy.ts";
-import { draftFromTemplate } from "./draft.ts";
+import {
+	checkMandatoryEmailTemplate,
+	draftFromTemplate,
+	templateDraftInput,
+} from "./draft.ts";
 import {
 	fillTemplate,
+	findUnfilledTemplateSlots,
 	parseTemplateFiles,
 	pickVariant,
 	TemplateFileError,
@@ -347,7 +352,7 @@ test("a deal whose records cannot say cash or financed is asked, and the partner
 	);
 });
 
-test("a named template overrides the deal's phase, a purchase deal in closing skips lease execution, a lease deal asks which, and a template with no loaded wording says so", async () => {
+test("a named template overrides phase, while closing picks closing documents unless lease execution is requested by event", async () => {
 	assert.deepEqual(
 		await draft({ deal: financed, template_key: "testimonial_request" }),
 		{
@@ -368,13 +373,218 @@ test("a named template overrides the deal's phase, a purchase deal in closing sk
 		template: { key: "closing_documents", name: "Closing documents" },
 	});
 	assert.deepEqual(await draft({ deal: lease }), {
-		status: "choose_template",
-		templates: [
-			{ key: "closing_documents", name: "Closing documents" },
-			{ key: "lease_execution", name: "Lease execution" },
-		],
+		status: "not_loaded",
+		template: { key: "closing_documents", name: "Closing documents" },
 	});
+	assert.deepEqual(
+		await draft({ deal: lease, event: "attorney_clears_lease" }),
+		{
+			status: "not_loaded",
+			template: { key: "lease_execution", name: "Lease execution" },
+		},
+	);
 	assert.equal(await draft({ deal: randomUUID() }), null);
+});
+
+test("negotiation selects the stage template and only uses an event template on request or when the stage has none", async () => {
+	const deal = randomUUID();
+	await db.query(`begin; set local engine.job = 'old_system';
+		insert into phase values ('negotiation', 'Negotiation'), ('research', 'Research') on conflict do nothing;
+		insert into deal_kind values ('lease', 'Lease') on conflict do nothing;
+		insert into deal (id, name, kind, owner_user_id) values ('${deal}', 'Example Elm Lease', 'lease', '${partner}');
+		insert into deal_phase_change (deal_id, happened_at, phase) values ('${deal}', '2026-11-01', 'negotiation');
+		commit;`);
+	assert.partialDeepStrictEqual(await draft({ deal_id: deal }), {
+		template: { key: "rfp_loi" },
+	});
+	assert.partialDeepStrictEqual(
+		await draft({ deal_id: deal, event: "landlord_asks_for_financials" }),
+		{
+			template: { key: "financials" },
+		},
+	);
+	await db.query(`begin; set local engine.job = 'old_system';
+		insert into deal_phase_change (deal_id, happened_at, phase) values ('${deal}', '2026-11-02', 'research');
+		commit;`);
+	assert.partialDeepStrictEqual(await draft({ deal_id: deal }), {
+		template: { key: "agency_follow_up" },
+	});
+	assert.deepEqual(
+		await draft({ deal_id: deal, event: "landlord_asks_for_financials" }),
+		{
+			status: "no_template",
+			phase: "research",
+		},
+	);
+});
+
+test("vendor QuickParts bind a party before deal assignment and apply only valid choices and custom blocks", async () => {
+	const vendor = randomUUID();
+	const variant = randomUUID();
+	const company = randomUUID();
+	await db.query(`begin; set local engine.job = 'old_system';
+		insert into party (id, kind, name) values
+			('${vendor}', 'person', 'Morgan Example'), ('${company}', 'company', 'Example Studio');
+		insert into role (slug, label) values ('vendor', 'Vendor') on conflict do nothing;
+		insert into role (slug, label, category_of) values ('architect', 'Architect', 'vendor') on conflict do nothing;
+		insert into party_role (party_id, role) values
+			('${vendor}', 'vendor'), ('${vendor}', 'architect'), ('${company}', 'vendor');
+		insert into party_email (party_id, address, label, is_primary) values
+			('${vendor}', 'morgan@example.test', 'work', true);
+		insert into party_company (person_id, company_id) values ('${vendor}', '${company}');
+		insert into email_template_variant (id, template_key, source_file)
+			values ('${variant}', 'vendor_meeting_request', 'Example Meeting.emltpl');
+		insert into email_template_part (variant_id, field, position, kind, text, label, fills_from, options) values
+			('${variant}', 'subject', 0, 'choose', null, null, null, '{Talk,Meet}'),
+			('${variant}', 'subject', 1, 'text', ' with ', null, null, null),
+			('${variant}', 'subject', 2, 'fill', null, 'Vendor name', 'party.vendor.name', null),
+			('${variant}', 'body', 0, 'text', 'Hi ', null, null, null),
+			('${variant}', 'body', 1, 'fill', null, 'First name', 'party.vendor.first_name', null),
+			('${variant}', 'body', 2, 'text', E',\\n\\nCould we meet ', null, null, null),
+			('${variant}', 'body', 3, 'choose', null, null, null, '{Monday,Tuesday}'),
+			('${variant}', 'body', 4, 'text', E'?\\n\\nI have ', null, null, null),
+			('${variant}', 'body', 5, 'fill', null, 'Vendor email', 'party.vendor.email', null),
+			('${variant}', 'body', 6, 'text', E'. Architect: ', null, null, null),
+			('${variant}', 'body', 7, 'fill', null, 'Architect name', 'party.architect.name', null),
+			('${variant}', 'body', 8, 'text', E'.\\n\\nThanks,\\nExample Partner', null, null, null);
+		commit;`);
+	const input = templateDraftInput.parse({
+		event: "partner_asks_to_meet_vendor",
+		vendor_party_id: vendor.toUpperCase(),
+		resolved_choices: [
+			{ index: 0, chosen: "Meet" },
+			{ field: "body", chosen: "Tuesday" },
+		],
+		custom_blocks: {
+			after_opening: "I saw your example work.",
+			before_signoff: "Let me know what works.",
+			ps: "Bring [[FILL:  Example plans ]].",
+		},
+	});
+	assert.partialDeepStrictEqual(await draft(input), {
+		status: "drafted",
+		subject: "Meet with Morgan Example",
+		body: [
+			"Hi Morgan,",
+			"I saw your example work.",
+			"Could we meet Tuesday?",
+			"I have morgan@example.test. Architect: Morgan Example.",
+			"Let me know what works.",
+			"Thanks,\nExample Partner",
+			"P.S. Bring [[FILL:  Example plans ]].",
+		].join("\n\n"),
+		unfilled: [{ kind: "fill", field: "body", label: "Example plans" }],
+	});
+	assert.partialDeepStrictEqual(await draft({ ...input, deal: financed }), {
+		status: "drafted",
+		subject: "Meet with Morgan Example",
+	});
+	assert.deepEqual(
+		await draft({
+			...input,
+			resolved_choices: [{ index: 1, chosen: "Wednesday" }],
+		}),
+		{
+			status: 422,
+			error: "invalid_template_choice",
+		},
+	);
+	assert.deepEqual(
+		await draft({ ...input, custom_blocks: { ps: "[[CHOOSE: Monday" } }),
+		{
+			status: 422,
+			error: "invalid_field_value",
+		},
+	);
+	assert.equal(await draft({ ...input, vendor_party_id: contact }), null);
+	const firm = await draft({ ...input, vendor_party_id: company });
+	assert.equal(firm?.status, "drafted");
+	assert.equal(firm.subject, "Meet with Example Studio");
+	assert.match(firm.body, /I have morgan@example\.test\./);
+});
+
+test("the mandatory-template check requires loaded stage and concept wording and reports undecided axes", async () => {
+	assert.equal(load().status, 0);
+	const deal = randomUUID();
+	await db.query(`begin; set local engine.job = 'old_system';
+		insert into deal (id, name, kind, owner_user_id) values ('${deal}', 'Example Birch Purchase', 'purchase', '${partner}');
+		insert into deal_phase_change (deal_id, happened_at, phase) values ('${deal}', '2026-11-01', 'due_diligence');
+		insert into knowledge_concept_link (concept, email_template_key, enforcement) values
+			('cash_deal_cya', 'due_diligence_timeline', 'mandatory_template'),
+			('cash_deal_cya', 'closing_documents', 'mandatory_template');
+		commit;`);
+	const requireTemplate = (
+		request: Parameters<typeof checkMandatoryEmailTemplate>[1],
+	) =>
+		nextTransaction(connectionString, "read", async (tx) => {
+			await setNextReadViewer(tx, partner);
+			return checkMandatoryEmailTemplate(tx, request);
+		});
+	const timeline = {
+		status: 422,
+		template_key: "due_diligence_timeline",
+		template_name: "Due diligence timeline",
+	};
+	assert.deepEqual(
+		await requireTemplate({ kind: "new_email", deal_id: financed }),
+		{
+			...timeline,
+			error: "template_required",
+		},
+	);
+	assert.equal(
+		await requireTemplate({ kind: "reply_draft", deal_id: financed }),
+		null,
+	);
+	assert.deepEqual(
+		await requireTemplate({ kind: "reply_draft", deal_id: deal }),
+		{
+			...timeline,
+			error: "template_required",
+		},
+	);
+	assert.deepEqual(
+		await requireTemplate({
+			kind: "requirement_email",
+			deal_id: deal,
+			template_drafts: {
+				due_diligence_timeline: {
+					status: "choose_variant",
+					unresolved_axes: ["financing"],
+				},
+			},
+		}),
+		{
+			...timeline,
+			error: "template_variant_undecided",
+			unresolved_axes: ["financing"],
+		},
+	);
+	assert.equal(
+		await requireTemplate({
+			kind: "reply_draft",
+			concepts: ["cash_deal_cya"],
+			template_drafts: { due_diligence_timeline: { status: "drafted" } },
+		}),
+		null,
+	);
+	assert.equal(await requireTemplate({ kind: "new_email" }), null);
+});
+
+test("slot scanning returns every complete and malformed marker in field order", () => {
+	assert.deepEqual(
+		findUnfilledTemplateSlots({
+			subject: "[[FILL:  Example ]] [[CHOOSE:",
+			body: "One [[FILL: incomplete [[CHOOSE: A | B]]\n[[FILL: final]",
+		}),
+		[
+			{ field: "subject", marker: "[[FILL:  Example ]]" },
+			{ field: "subject", marker: "[[CHOOSE:" },
+			{ field: "body", marker: "[[FILL: incomplete " },
+			{ field: "body", marker: "[[CHOOSE: A | B]]" },
+			{ field: "body", marker: "[[FILL: final]" },
+		],
+	);
 });
 
 test("phase lookup follows imported_deal_board like boardPhase until a newer phase change supersedes it", async () => {

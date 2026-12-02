@@ -7,6 +7,7 @@ import {
 	isClauseCommentsUnavailable,
 	projectClauseEmailDraftComments,
 } from "./deals/document-comments.ts";
+import { findUnfilledTemplateSlots } from "./email-templates/template.ts";
 import { type SendOutcome, sendOutcome } from "./home-email-thread.ts";
 import type { DB } from "./next-database.d.ts";
 import { answerNextSave, type NextSaveEnv } from "./next-door.ts";
@@ -127,6 +128,20 @@ const fail = (
 ): never => {
 	throw new SaveRefusal(new Refusal(status, error, details));
 };
+
+export function requireFilledEmail(
+	content: Parameters<typeof findUnfilledTemplateSlots>[0],
+	version: number,
+) {
+	const slots = findUnfilledTemplateSlots(content);
+	if (slots.length)
+		fail(409, "invalid_field_value", {
+			error: "unfilled_template_slots",
+			hint: "Fill the listed template slots before approving.",
+			slots,
+			version,
+		});
+}
 
 async function draftRow(tx: Transaction<DB>, id: string) {
 	return tx
@@ -435,6 +450,7 @@ export function changeDocEmail(action: "edit" | "approve") {
 						content.recipients ?? draft.recipients,
 					);
 					if (refusal) fail(409, "draft_changed", { ...refusal, version });
+					requireFilledEmail(content, version);
 				} else if (draft.target_kind === "deal") {
 					const comments = await projectClauseEmailDraftComments(tx, draft.id);
 					if (comments && isClauseCommentsUnavailable(comments))

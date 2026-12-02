@@ -695,6 +695,72 @@ commit;`);
 		return draft(n);
 	}
 
+	for (const [n, contract] of [
+		[901, managed],
+		[902, {}],
+	] as const) {
+		test(`reply approval blocks unfilled slots for ${n === 901 ? "managed" : "legacy"} delivery`, async () => {
+			const draftId = await managedDraft(n);
+			const fields = {
+				subject: "Re: [[FILL:  Offer ]]",
+				body: "Term: [[CHOOSE: 5 years | 10 years]]\nAllowance: [[FILL:",
+			};
+			const [editStatus] = await post(
+				`reply-drafts/${draftId}/edit`,
+				{ version: 1, ...fields },
+				managedOwner,
+			);
+			assert.equal(editStatus, 200);
+			const state = () =>
+				db
+					.query(
+						"select status, revision, subject, body from reply_draft where id = $1",
+						[draftId],
+					)
+					.then(({ rows: [row] }) => row);
+			const before = await state();
+			assert.deepEqual(before, { status: "pending", revision: 2, ...fields });
+			const release = () =>
+				db.query("select 1 from reply_draft_release where draft_id = $1", [
+					draftId,
+				]);
+			const key = randomUUID();
+			const [status, refusal] = await submit(draftId, {
+				...contract,
+				...fields,
+				version: 2,
+				idempotency_key: key,
+			});
+			assert.equal(status, 409);
+			assert.partialDeepStrictEqual(refusal, {
+				error: "unfilled_template_slots",
+				version: 2,
+			});
+			assert.deepEqual(refusal.slots, [
+				{ field: "subject", marker: "[[FILL:  Offer ]]" },
+				{ field: "body", marker: "[[CHOOSE: 5 years | 10 years]]" },
+				{ field: "body", marker: "[[FILL:" },
+			]);
+			assert.deepEqual(await state(), before);
+			assert.equal((await release()).rowCount, 0);
+			assert.equal(
+				(
+					await db.query(
+						"select 1 from save_receipt where idempotency_key = $1",
+						[key],
+					)
+				).rowCount,
+				0,
+			);
+			const [approved, result] = await submit(draftId, {
+				...contract,
+				version: 2,
+			});
+			assert.equal(approved, 200, JSON.stringify(result));
+			assert.equal((await release()).rowCount, n === 901 ? 1 : 0);
+		});
+	}
+
 	const approveManaged = (draftId: string, args: object = {}) =>
 		submit(draftId, { ...managed, ...args });
 

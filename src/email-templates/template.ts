@@ -16,6 +16,21 @@ export type TemplatePart =
 	| { kind: "fill"; label: string; fills_from: string | null }
 	| { kind: "choose"; options: string[] };
 export type FieldPart = TemplatePart & { field: "subject" | "body" };
+type Field = FieldPart["field"];
+
+export function findUnfilledTemplateSlots(
+	input: Partial<Record<Field, string | undefined>>,
+) {
+	const fields: Field[] = ["subject", "body"];
+	return fields.flatMap((field) =>
+		Array.from(
+			(input[field] ?? "").matchAll(
+				/\[\[(?:FILL|CHOOSE):(?:[^[\]]*\]\]|(?:(?!\[\[(?:FILL|CHOOSE):)[^\n]){0,120})/g,
+			),
+			([marker]) => ({ field, marker }),
+		),
+	);
+}
 
 // Mirrors email_template_part.fills_from in schema/add-email-templates.sql.
 const fillSource =
@@ -144,7 +159,7 @@ export function parseTemplateFiles(file: {
 }
 
 export type DealFacts = {
-	name: string;
+	name: string | null;
 	property_address: string | null;
 	partner_name: string | null;
 	parties: {
@@ -223,18 +238,106 @@ type Unfilled =
 	| { kind: "fill"; field: "subject" | "body"; label: string }
 	| { kind: "choose"; field: "subject" | "body"; options: string[] };
 
-export function fillTemplate(parts: FieldPart[], facts: DealFacts) {
+type Choice = {
+	field?: Field | undefined;
+	index?: number | undefined;
+	chosen: string;
+};
+type CustomBlocks = Partial<
+	Record<"after_opening" | "before_signoff" | "ps", string | undefined>
+>;
+
+export class TemplateDraftError extends Error {
+	readonly code: "invalid_template_choice" | "invalid_field_value";
+	constructor(code: TemplateDraftError["code"]) {
+		super(code);
+		this.code = code;
+	}
+}
+
+function resolveChoices(parts: FieldPart[], choices: Choice[]) {
+	const slots = parts.filter((part) => part.kind === "choose");
+	const resolved = new Map<number, string>();
+	for (const { index, field, chosen } of choices) {
+		const matches = slots.flatMap((slot, position) =>
+			(index === undefined || index === position) &&
+			(field === undefined || field === slot.field) &&
+			slot.options.includes(chosen)
+				? [position]
+				: [],
+		);
+		const [position] = matches;
+		if (
+			position === undefined ||
+			matches.length !== 1 ||
+			resolved.has(position)
+		)
+			throw new TemplateDraftError("invalid_template_choice");
+		resolved.set(position, chosen);
+	}
+	return resolved;
+}
+
+function insertCustomBlocks(
+	body: string,
+	blocks: CustomBlocks,
+	unfilled: Unfilled[],
+) {
+	for (const block of Object.values(blocks)) {
+		if (block === undefined) continue;
+		try {
+			for (const part of parseAnnotated(block)) {
+				if (part.kind === "fill")
+					unfilled.push({ kind: "fill", field: "body", label: part.label });
+				if (part.kind === "choose")
+					unfilled.push({
+						kind: "choose",
+						field: "body",
+						options: part.options,
+					});
+			}
+		} catch (error) {
+			if (!(error instanceof TemplateFileError)) throw error;
+			throw new TemplateDraftError("invalid_field_value");
+		}
+	}
+	const paragraphs = body.split("\n\n");
+	const { after_opening, before_signoff, ps } = blocks;
+	if (before_signoff)
+		paragraphs.splice(
+			paragraphs.length > 1 ? paragraphs.length - 1 : 1,
+			0,
+			before_signoff,
+		);
+	if (after_opening) paragraphs.splice(1, 0, after_opening);
+	if (ps) paragraphs.push(/^P\.S\./i.test(ps) ? ps : `P.S. ${ps}`);
+	return paragraphs.join("\n\n");
+}
+
+export function fillTemplate(
+	parts: FieldPart[],
+	facts: DealFacts,
+	{
+		resolved_choices = [],
+		custom_blocks,
+	}: {
+		resolved_choices?: Choice[] | undefined;
+		custom_blocks?: CustomBlocks | undefined;
+	} = {},
+) {
 	const text = { subject: "", body: "" };
 	const unfilled: Unfilled[] = [];
+	const resolved = resolveChoices(parts, resolved_choices);
+	let choice = 0;
 	for (const part of parts) {
 		if (part.kind === "text") {
 			text[part.field] += part.text;
 			continue;
 		}
 		const value =
-			part.kind === "fill" && part.fills_from
-				? resolve(part.fills_from, facts)
-				: null;
+			part.kind === "choose"
+				? resolved.get(choice++)
+				: part.fills_from && resolve(part.fills_from, facts);
 		if (value) {
 			text[part.field] += value;
 		} else if (part.kind === "fill") {
@@ -249,6 +352,8 @@ export function fillTemplate(parts: FieldPart[], facts: DealFacts) {
 			});
 		}
 	}
+	if (custom_blocks)
+		text.body = insertCustomBlocks(text.body, custom_blocks, unfilled);
 	return { ...text, unfilled };
 }
 
