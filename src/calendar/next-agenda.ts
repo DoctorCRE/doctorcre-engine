@@ -1,6 +1,13 @@
 import { Hono } from "hono";
 import { sql, type Transaction } from "kysely";
 import pg from "pg";
+import type {
+	CalendarAgenda,
+	CalendarAgendaReceipt,
+	CalendarReviewDismissal,
+	CalendarReviewDismissalReceipt,
+	StoredCalendarAgenda,
+} from "../../shared/calendar.ts";
 import { Refusal, refuse } from "../answer.ts";
 import type { JsonObject } from "../database.d.ts";
 import { nextTransaction } from "../next-connection.ts";
@@ -55,14 +62,14 @@ nextAgenda.put("/calendar/agenda", async (c) => {
 			time_zone: optional(isText),
 			observed_at: isInstant,
 			items: list,
-			follow_up_reviews: (v): v is JsonObject[] =>
+			follow_up_reviews: (v): v is CalendarAgenda["follow_up_reviews"] =>
 				list(v) && v.every((r) => isKey(r.key)),
 			warnings: list,
 		},
 		["schema", "observed_at", "items", "follow_up_reviews", "warnings"],
 	);
 	if (request instanceof Refusal) return refuse(c, request);
-	const snapshot = JSON.stringify(request);
+	const snapshot = JSON.stringify(request satisfies CalendarAgenda);
 	if (snapshot.length > 262144)
 		return refuse(c, new Refusal(422, "agenda_too_large"));
 	const writer = c.env.DATABASE_WRITER;
@@ -70,9 +77,8 @@ nextAgenda.put("/calendar/agenda", async (c) => {
 	return nextTransaction(writer.connectionString, "save", async (tx) => {
 		await stampNextSave(tx, c.get("stamp"));
 		const user = sql<string>`current_setting('engine.user_id')::uuid`;
-		const saved = await sql<{
-			observed_at: string;
-		}>`insert into calendar_agenda (user_id, observed_at, snapshot)
+		const saved =
+			await sql<CalendarAgendaReceipt>`insert into calendar_agenda (user_id, observed_at, snapshot)
 			values (${user}, ${request.observed_at}::timestamptz, ${snapshot}::json)
 			on conflict (user_id) do update set observed_at = excluded.observed_at, snapshot = excluded.snapshot
 			where calendar_agenda.observed_at <= excluded.observed_at
@@ -94,7 +100,7 @@ export async function readStoredAgenda(
 	const user = userId
 		? sql`${userId}::uuid`
 		: sql`current_setting('engine.user_id')::uuid`;
-	const result = await sql<{ snapshot: unknown }>`
+	const result = await sql<{ snapshot: StoredCalendarAgenda }>`
 		select a.snapshot::jsonb || jsonb_build_object(
 			'dismissed', (select coalesce(jsonb_agg(d.key order by d.key), '[]')
 				from calendar_review_dismissal d where d.user_id = a.user_id
@@ -121,13 +127,13 @@ calendarDismissal.post("/calendar/reviews/:key/dismissal", (c) =>
 	answerNextSave(
 		c,
 		"dismiss-calendar-review",
-		(body) =>
+		(body): CalendarReviewDismissal | Refusal =>
 			fit(
 				{ ...body, key: c.req.param("key") },
 				{ idempotency_key: isUuid, key: isKey },
 				["idempotency_key", "key"],
 			),
-		async (tx, request) => {
+		async (tx, request): Promise<CalendarReviewDismissalReceipt> => {
 			const user = sql<string>`current_setting('engine.user_id')::uuid`;
 			const prior = await tx
 				.selectFrom("calendar_review_dismissal")
