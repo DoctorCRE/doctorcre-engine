@@ -1,10 +1,26 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { existsSync, readFileSync, writeFileSync } from 'node:fs';
+import { readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { fixture, canary } from './release-publication-fixture.mjs';
+import { fixture, canary, versionId } from './release-publication-fixture.mjs';
+
 const ROOT = fileURLToPath(new URL('../', import.meta.url));
+const status = ['deployments', 'status'];
+const view = ['versions', 'view', versionId];
+const upload = ['versions', 'upload'];
+const promote = ['versions', 'deploy', `${versionId}@100%`];
+
+function assertProviderCalls(rows, environment, commands) {
+  assert.deepEqual(rows.map(({ args }) => args.slice(0, args.indexOf('--env'))), commands);
+  for (const { args, deploy, account, unrelated, color } of rows) {
+    assert.equal(args[args.indexOf('--env') + 1], environment, args.join(' '));
+    assert.deepEqual({ deploy, account, unrelated, color }, {
+      deploy: true, account: true, unrelated: false, color: '1',
+    }, args.join(' '));
+  }
+}
+
 test('provider runner owns credential routing across status, upload, promotion and staging bootstrap', t => {
   for (const lane of ['production', 'staging']) {
     const source = readFileSync(join(ROOT, `scripts/release-${lane}.mjs`), 'utf8');
@@ -13,13 +29,15 @@ test('provider runner owns credential routing across status, upload, promotion a
     assert.equal(f.run('prepare-release').status, 0);
     const result = f.run(`release-${lane}`);
     assert.equal(result.status, 0, result.stderr);
-    assert.equal(f.rows().length, lane === 'production' ? 5 : 4);
-    assert.ok(f.rows().every(row => row.deploy && row.account && !row.unrelated && row.color === '1'));
-    if (lane === 'staging') {
+    const rows = f.rows();
+    if (lane === 'production') {
+      assertProviderCalls(rows, '', [status, view, upload, status, view, promote, status]);
+    } else {
+      assertProviderCalls(rows, 'staging', [status, upload, promote, status]);
       writeFileSync(join(f.parent, 'bootstrap'), 'synthetic missing Worker');
       const bootstrap = f.run('release-staging');
       assert.equal(bootstrap.status, 0, bootstrap.stderr);
-      assert.equal(f.rows().at(-2).args[0], 'deploy');
+      assertProviderCalls(f.rows().slice(rows.length), 'staging', [status, ['deploy'], status]);
     }
     assert.equal(readFileSync(f.trace, 'utf8').includes(canary), false);
   }

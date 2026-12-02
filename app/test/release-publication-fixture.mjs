@@ -9,7 +9,7 @@ import { fileURLToPath } from 'node:url';
 const ROOT = fileURLToPath(new URL('../', import.meta.url));
 export const canary = 'synthetic-publication-canary';
 const account = '00000000000000000000000000000001';
-const versionId = '0f1e2d3c-4b5a-4968-8776-655443322110';
+export const versionId = '0f1e2d3c-4b5a-4968-8776-655443322110';
 
 export function fixture(t, { browser = false } = {}) {
   const parent = temporaryDirectory('release-publication-');
@@ -44,7 +44,7 @@ export function fixture(t, { browser = false } = {}) {
   const entry = `#!${process.execPath}
 const fs = require('node:fs');
 const args = process.argv.slice(2);
-fs.appendFileSync(${JSON.stringify(trace)}, JSON.stringify({args, deploy: !!process.env.CLOUDFLARE_API_TOKEN, account: process.env.CLOUDFLARE_ACCOUNT_ID === '${account}', unrelated: !!process.env.NEW_SECRET, color: process.env.NO_COLOR})+'\\n');
+fs.appendFileSync(${JSON.stringify(trace)}, JSON.stringify({args, deploy: process.env.CLOUDFLARE_API_TOKEN === '${canary}', account: process.env.CLOUDFLARE_ACCOUNT_ID === '${account}', unrelated: !!process.env.NEW_SECRET, color: process.env.NO_COLOR})+'\\n');
 if (args.includes('status') && fs.existsSync(${JSON.stringify(join(parent, 'bootstrap'))})) { fs.unlinkSync(${JSON.stringify(join(parent, 'bootstrap'))}); console.error('code: 10007'); process.exit(1); }
 if (args[0] === 'deployments' && args.includes('status')) console.log(JSON.stringify({ versions: [{ version_id: '${versionId}', percentage: 100 }] }));
 if (args[0] === 'versions' && args[1] === 'view') console.log(JSON.stringify({ id: args[2], resources: { bindings: [{ name: 'GIT_SHA', type: 'plain_text', text: '${live}' }] } }));
