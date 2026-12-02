@@ -42,7 +42,12 @@ const answer = (sources: string[]) => ({
 	sources,
 });
 
-function result(credential: string, claimId: string, body: object) {
+function result(
+	credential: string,
+	claimId: string,
+	body: object,
+	boundary = docLinkPromptBoundary,
+) {
 	return worker.request(
 		"/api/engine/doc/link/result",
 		{
@@ -50,7 +55,7 @@ function result(credential: string, claimId: string, body: object) {
 			headers: {
 				Authorization: `Bearer ${credential}`,
 				"Content-Type": "application/json",
-				"Doc-Link-Prompt-Boundary": docLinkPromptBoundary,
+				"Doc-Link-Prompt-Boundary": boundary,
 			},
 			body: JSON.stringify({ claim_id: claimId, ...body }),
 		},
@@ -429,21 +434,18 @@ test("a Link without continuity capability receives the legacy claim shape at bo
 		select id, $1, 1, gen_random_uuid(), 'sample', 'Synthetic question', 'queued' from chat`,
 		[owner],
 	);
-	const poll = (boundary: string) =>
-		worker.request(
-			"/api/engine/doc/link/claim",
-			{
-				method: "POST",
-				headers: {
-					Authorization: `Bearer ${credential}`,
-					"Doc-Link-Readiness": "ready",
-					"Doc-Link-Prompt-Boundary": boundary,
-				},
+	const response = await worker.request(
+		"/api/engine/doc/link/claim",
+		{
+			method: "POST",
+			headers: {
+				Authorization: `Bearer ${credential}`,
+				"Doc-Link-Readiness": "ready",
+				"Doc-Link-Prompt-Boundary": docLinkPromptBoundary,
 			},
-			env(),
-		);
-	assert.equal((await poll("4")).status, 204);
-	const response = await poll(docLinkPromptBoundary);
+		},
+		env(),
+	);
 	assert.equal(response.status, 200);
 	const work = await response.json<Record<string, unknown>>();
 	assert.equal(work.kind, "turn");
@@ -457,6 +459,120 @@ test("a Link without continuity capability receives the legacy claim shape at bo
 		"fallback_history",
 	])
 		assert.equal(Object.hasOwn(work, field), false, field);
+});
+
+test("deployed boundary 4 gets fresh authorized history and boundary 5 can resume natively", async () => {
+	const { credential } = await issue(owner);
+	const chat = randomUUID();
+	const earlier = { ...answer([]), kind: "refusal", proposal: null };
+	await db.query(
+		"insert into doc_conversation (id, owner_user_id) values ($1, $2)",
+		[chat, owner],
+	);
+	await db.query(
+		`
+		insert into doc_turn (conversation_id, owner_user_id, position, idempotency_key, request_hash,
+			question, state, answer, share_sources, continuity_sources_complete)
+		values ($1, $2, 1, gen_random_uuid(), 'sample', 'Earlier question', 'answered', $3, '[]', true)
+	`,
+		[chat, owner, earlier],
+	);
+	const queue = async (position: number) =>
+		db.query(
+			`insert into doc_turn (conversation_id, owner_user_id, position, idempotency_key,
+			request_hash, question, state)
+			values ($1, $2, $3, gen_random_uuid(), 'sample', 'Synthetic question', 'queued')`,
+			[chat, owner, position],
+		);
+	const poll = async (boundary: string, work: string) => {
+		const response = await worker.request(
+			"/api/engine/doc/link/claim",
+			{
+				method: "POST",
+				headers: {
+					Authorization: `Bearer ${credential}`,
+					"Content-Type": "application/json",
+					"Doc-Link-Prompt-Boundary": boundary,
+					"Doc-Link-Backend": "claude",
+					"Doc-Link-Readiness": "ready",
+					"Doc-Link-Work-Readiness": '{"chat":"ready","mail":"ready"}',
+					"Doc-Link-Work": work,
+				},
+				body: JSON.stringify({
+					providers: [
+						{
+							provider: "claude",
+							readiness: "ready",
+							mail_readiness: "ready",
+							resets_at: null,
+							models: [],
+						},
+					],
+				}),
+			},
+			env(),
+		);
+		assert.equal(response.status, 200);
+		return response.json<{
+			claim_id: string;
+			mode?: string;
+			history?: unknown;
+			native_session_id?: string;
+		}>();
+	};
+	const legacyWork =
+		"judgment, email_split, introduction, lead_children, question_files";
+	await queue(2);
+	const legacy = await poll("4", legacyWork);
+	assert.deepEqual(legacy.history, [
+		{ question: "Earlier question", answer: earlier },
+	]);
+	for (const field of [
+		"mode",
+		"working_state",
+		"stale_refs",
+		"native_session_id",
+		"delta_turns",
+		"fallback_history",
+	])
+		assert.equal(Object.hasOwn(legacy, field), false, field);
+	const settle = { kind: "answered", provider: "claude", answer: earlier };
+	assert.equal(
+		(await result(credential, legacy.claim_id, { kind: "started" }, "4"))
+			.status,
+		204,
+	);
+	assert.equal(
+		(await result(credential, legacy.claim_id, settle, "4")).status,
+		204,
+	);
+
+	await queue(3);
+	const currentWork = `${legacyWork}, continuity`;
+	const current = await poll(docLinkPromptBoundary, currentWork);
+	assert.equal(current.mode, "fresh");
+	assert.deepEqual(current.history, [
+		{ question: "Earlier question", answer: earlier },
+		{ question: "Synthetic question", answer: earlier },
+	]);
+	const native_session_id = randomUUID();
+	assert.equal(
+		(await result(credential, current.claim_id, { kind: "started" })).status,
+		204,
+	);
+	assert.equal(
+		(
+			await result(credential, current.claim_id, {
+				...settle,
+				native_session_id,
+			})
+		).status,
+		204,
+	);
+	await queue(4);
+	const resumed = await poll(docLinkPromptBoundary, currentWork);
+	assert.equal(resumed.mode, "resume");
+	assert.equal(resumed.native_session_id, native_session_id);
 });
 
 test("a deal tour captures its offer and disables reuse when auxiliary activity is unaccounted for", async () => {

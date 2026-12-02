@@ -386,7 +386,8 @@ test("the repeatable continuity upgrade matches clean catalog definitions and ke
 		union all
 		select proname, 'definition', jsonb_build_array(pg_get_functiondef(oid), proacl)
 		from pg_proc where oid in ('valid_doc_working_state(jsonb)'::regprocedure, 'valid_doc_observed_sources(jsonb)'::regprocedure,
-			'keep_doc_working_state()'::regprocedure, 'doc_share_visible_turns(jsonb, uuid)'::regprocedure)
+			'keep_doc_working_state()'::regprocedure, 'doc_share_visible_turns(jsonb, uuid)'::regprocedure,
+			'doc_share_visible_turns_v2(jsonb, uuid)'::regprocedure, 'read_doc_chat_share_v2(uuid)'::regprocedure)
 		union all
 		select 'doc_turn', tgname, to_jsonb(pg_get_triggerdef(oid))
 		from pg_trigger where tgrelid = 'doc_turn'::regclass and not tgisinternal
@@ -396,9 +397,10 @@ test("the repeatable continuity upgrade matches clean catalog definitions and ke
 	const fresh = await catalog(db);
 	await prior.db.query(`drop table doc_provider_thread;
 		drop type doc_native_provider;
+		drop function read_doc_chat_share_v2(uuid), doc_share_visible_turns_v2(jsonb, uuid);
 		drop trigger keep_doc_working_state on doc_turn;
 		drop function keep_doc_working_state();
-		alter table doc_turn drop column working_state;
+		alter table doc_turn drop column working_state, drop column continuity_sources_complete;
 		drop function valid_doc_working_state(jsonb), valid_doc_observed_sources(jsonb);`);
 	await prior.db.query("begin; set local engine.job = 'old_system'");
 	await prior.db.query(
@@ -416,15 +418,48 @@ test("the repeatable continuity upgrade matches clean catalog definitions and ke
 		owner,
 		partner.slug,
 	]);
+	const vendor = randomUUID();
+	await prior.db.query(
+		"insert into party (id, kind, name) values ($1, 'company', 'Synthetic Share Vendor')",
+		[vendor],
+	);
+	await prior.db.query(
+		"insert into role (slug, label) values ('vendor', 'Vendor') on conflict do nothing",
+	);
+	await prior.db.query(
+		"insert into party_role (party_id, role) values ($1, 'vendor')",
+		[vendor],
+	);
 	await prior.db.query("commit");
+	const vendorTurn = {
+		evidence: [{ kind: "vendor", id: vendor }],
+		view: { question: "What is on file for the synthetic vendor?" },
+	};
+	const legacyPreview = () =>
+		prior.db.query(
+			"select doc_share_visible_turns($1::jsonb, $2::uuid) as turns",
+			[JSON.stringify([vendorTurn]), owner],
+		);
+	const beforePreview = (await legacyPreview()).rows;
+	assert.deepEqual(beforePreview, [{ turns: [] }]);
 	await savedTurn(prior.db, owner);
 	const saved = () =>
 		prior.db.query(
-			"select to_jsonb(doc_turn) - 'working_state' as turn from doc_turn",
+			"select to_jsonb(doc_turn) - 'working_state' - 'continuity_sources_complete' as turn from doc_turn",
 		);
 	const before = (await saved()).rows;
 	const migration = await readSchema("add-doc-continuity.sql");
 	await prior.db.query(migration);
+	assert.deepEqual((await legacyPreview()).rows, beforePreview);
+	assert.deepEqual(
+		(
+			await prior.db.query(
+				"select doc_share_visible_turns_v2($1::jsonb, $2::uuid) as turns",
+				[JSON.stringify([vendorTurn]), owner],
+			)
+		).rows,
+		[{ turns: [vendorTurn] }],
+	);
 	assert.deepEqual(await catalog(prior.db), fresh);
 	assert.deepEqual((await saved()).rows, before);
 	assert.deepEqual(
@@ -439,6 +474,7 @@ test("the repeatable continuity upgrade matches clean catalog definitions and ke
 	await storeState(prior.db, turn.id, workingState);
 	await storePointer(prior.db, turn);
 	await prior.db.query(migration);
+	assert.deepEqual((await legacyPreview()).rows, beforePreview);
 	assert.deepEqual(await catalog(prior.db), fresh);
 	assert.deepEqual(
 		(

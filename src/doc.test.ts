@@ -466,10 +466,11 @@ test("a foreign, expired or replaced claim cannot finish a turn", async () => {
 		idempotency_key: randomUUID(),
 	});
 	assert.equal((await poll(foreign)).status, 204);
-	const first = await claim(credential);
+	const first = await claimOpinion(credential);
 	const response = {
 		kind: "answered",
 		claim_id: first.claim_id,
+		provider: first.run_with.provider,
 		answer: refusal,
 	};
 	assert.equal((await complete(foreign, response)).status, 404);
@@ -479,7 +480,7 @@ test("a foreign, expired or replaced claim cannot finish a turn", async () => {
 		...question,
 		idempotency_key: turn.idempotency_key,
 	});
-	const second = await claim(credential);
+	const second = await claimOpinion(credential);
 	assert.equal((await complete(credential, response)).status, 404);
 	const completion = { ...response, claim_id: second.claim_id };
 	assert.equal(
@@ -508,7 +509,7 @@ test("a foreign, expired or replaced claim cannot finish a turn", async () => {
 		conversation_id,
 	});
 	assert.equal(next.turn.position, 2);
-	const followUp = await claim(credential);
+	const followUp = await claimOpinion(credential);
 	assert.equal(followUp.turn.id, next.turn.id);
 	assert.deepEqual(followUp.history, [
 		{ question: question.question, answer: refusal },
@@ -1156,13 +1157,14 @@ test("a first question and follow-ups cite the exact records and ask which lead 
 			...(chat && { conversation_id: chat }),
 		});
 		chat = queued.conversation_id;
-		const work = await claim(credential);
+		const work = await claimOpinion(credential);
 		assert.equal(work.turn.question, question);
 		const cited = work.history.at(-1)?.answer.sources ?? [];
 		const answer = await model(mcp(work.claim_id), cited);
 		const finished = await complete(credential, {
 			kind: "answered",
 			claim_id: work.claim_id,
+			provider: work.run_with.provider,
 			answer,
 		});
 		assert.equal(finished.status, 204);

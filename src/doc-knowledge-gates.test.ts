@@ -547,7 +547,7 @@ test("dated and stale sources require each calendar date and an explicit verific
 	);
 });
 
-test("Mac chat claims require the current boundary and mark boundary 4 for update", async () => {
+test("Mac chat marks boundary 3 for update and accepts the current boundary", async () => {
 	const { credential } = await issue(owner);
 	await db.query(
 		`
@@ -582,7 +582,7 @@ test("Mac chat claims require the current boundary and mark boundary 4 for updat
 			},
 			env(),
 		);
-	const old = await poll("4");
+	const old = await poll("3");
 	assert.equal(old.status, 204);
 	assert.deepEqual(
 		(

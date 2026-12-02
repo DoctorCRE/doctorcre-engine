@@ -43,6 +43,7 @@ import {
 	connectionString,
 	db,
 	docEmailValues,
+	exampleLead,
 	expire,
 	followUp,
 	issue,
@@ -750,10 +751,10 @@ test("historical edit keeps both branches and confirmed saves, and sends only th
 		edits: {},
 	});
 	assert.ok(result);
-	await db.query("update doc_turn set share_sources = $2 where id = $1", [
-		id,
-		JSON.stringify([target.ref]),
-	]);
+	await db.query(
+		"update doc_turn set share_sources = $2, continuity_sources_complete = true where id = $1",
+		[id, JSON.stringify([target.ref])],
+	);
 	const selected = await appendAnswered(conversation_id, "Original question");
 	const later = await appendAnswered(
 		conversation_id,
@@ -1154,7 +1155,7 @@ async function shareFixture(name: string) {
 			.then(() =>
 				db.query(
 					`update doc_turn set state = 'answered', claim_id = null, claim_until = null,
-			claim_state = null, answer = $2 where id = $1`,
+			claim_state = null, answer = $2, continuity_sources_complete = true where id = $1`,
 					[id, answer],
 				),
 			);
@@ -3245,6 +3246,139 @@ for (const kind of [
 	});
 }
 
+test("a pre-upgrade lead outreach answer cannot replay mail after mailbox access is revoked", async () => {
+	const credential = await issue(owner);
+	const send = client();
+	const { conversation_id } = await askDoc();
+	const first = await continuityClaim(credential);
+	await startContinuity(credential, first.claim_id);
+	assert.equal(
+		await finishContinuity(credential, first.claim_id, randomUUID()),
+		204,
+	);
+
+	const { ref, href } = await exampleLead("Synthetic Outreach Lead");
+	const mail = await replyEmail();
+	const text = "Synthetic summary from the lead's private mailbox.";
+	await db.query(
+		`with stamp as (select set_config('engine.job', 'old_system', true)),
+		summarized as (update activity set summary = $3 from stamp where id = $1 returning id)
+		insert into activity_about (activity_id, party_id) select id, $2 from summarized`,
+		[mail, ref.id, text],
+	);
+	const old = await send("/turns", 202, {
+		...followUp(conversation_id),
+		question: "What was the lead's last contact?",
+	});
+	await db.query(
+		`update doc_turn set state = 'answered', answered_by = 'claude', context = $2,
+			share_sources = $3, answer = $4 where id = $1`,
+		[
+			old.turn.id,
+			{ ...ref, skill: "lead_outreach" },
+			JSON.stringify([ref]),
+			{
+				kind: "answer",
+				text,
+				sources: [{ ref, label: "Synthetic Outreach Lead", href }],
+				proposal: null,
+			},
+		],
+	);
+	await db.query(
+		`with stamp as (select set_config('engine.job', 'old_system', true))
+		delete from email_mailbox using stamp where activity_id = $1 and user_id = $2`,
+		[mail, owner],
+	);
+	await send("/turns", 202, followUp(conversation_id));
+	const fresh = await continuityClaim(credential);
+	assert.equal(fresh.mode, "fresh");
+	assert.deepEqual(fresh.history, [
+		{ question: first.turn.question, answer: refusal },
+	]);
+	assert.equal(JSON.stringify(fresh).includes(text), false);
+});
+
+test("vendor outreach withholds history and evicts the native cursor when one eligible contact becomes inaccessible", async (t) => {
+	const credential = await issue(owner);
+	const vendor = randomUUID();
+	const hidden = randomUUID();
+	const visible = randomUUID();
+	const hiddenEmail = "hidden-contact@example.test";
+	const visibleEmail = "visible-contact@example.test";
+	await db.query(`begin; set local engine.job = 'old_system';
+		insert into party (id, kind, name) values
+			('${vendor}', 'company', 'Synthetic Vendor'),
+			('${hidden}', 'person', 'First Synthetic Contact'),
+			('${visible}', 'person', 'Second Synthetic Contact');
+		insert into role (slug, label) values ('vendor', 'Vendor') on conflict do nothing;
+		insert into party_role (party_id, role) values ('${vendor}', 'vendor');
+		insert into party_company (person_id, company_id) values ('${hidden}', '${vendor}'), ('${visible}', '${vendor}');
+		insert into party_email (party_id, address, label, is_primary) values
+			('${hidden}', '${hiddenEmail}', 'work', true), ('${visible}', '${visibleEmail}', 'work', true);
+		commit;`);
+	const send = client();
+	const { conversation_id } = await send(
+		`/skill-sessions/vendor/${vendor}/vendor_outreach`,
+		200,
+		{ idempotency_key: randomUUID() },
+	);
+	assert.ok(conversation_id);
+	const source = `vendor:${vendor}`;
+	const readVendor = async (claim_id: string) => {
+		const result = await opinionTool(credential, claim_id, "read", { source });
+		assert.equal(result.isError, undefined, JSON.stringify(result));
+		return JSON.parse(result.content[0]?.text ?? "null");
+	};
+	const first = await continuityClaim(credential);
+	await startContinuity(credential, first.claim_id);
+	assert.partialDeepStrictEqual(await readVendor(first.claim_id), {
+		eligible_contacts: [
+			{ contact_id: hidden, email: hiddenEmail },
+			{ contact_id: visible, email: visibleEmail },
+		],
+	});
+	const answer = `Use ${hiddenEmail} for synthetic outreach.`;
+	const nativeId = randomUUID();
+	assert.equal(
+		await finishContinuity(credential, first.claim_id, nativeId, {
+			kind: "answer",
+			text: answer,
+			sources: [source],
+		}),
+		204,
+	);
+	assert.equal(
+		(await nativeRows(conversation_id))[0]?.native_session_id,
+		nativeId,
+	);
+
+	await db.query(`alter table party enable row level security;
+		create policy synthetic_vendor_visibility on party for select to engine, engine_reader
+		using (id <> '${hidden}'::uuid)`);
+	t.after(() =>
+		db.query(
+			"drop policy synthetic_vendor_visibility on party; alter table party disable row level security",
+		),
+	);
+	await send("/turns", 202, {
+		...followUp(conversation_id),
+		context: first.turn.context,
+	});
+	const next = await continuityClaim(credential);
+	assert.equal(next.mode, "fresh");
+	assert.deepEqual(next.history, []);
+	assert.equal(JSON.stringify(next).includes(hiddenEmail), false);
+	assert.deepEqual(await nativeRows(conversation_id), []);
+	await startContinuity(credential, next.claim_id);
+	const current = await readVendor(next.claim_id);
+	assert.partialDeepStrictEqual(current, {
+		ref: { kind: "vendor", id: vendor },
+		eligible_contacts: [{ contact_id: visible, email: visibleEmail }],
+	});
+	assert.equal(JSON.stringify(current).includes(hiddenEmail), false);
+});
+
 test("the draft card opt-in keeps an otherwise source-free turn in native history", async () => {
 	const credential = await issue(owner);
 	const nativeId = randomUUID();
@@ -3373,7 +3507,7 @@ async function verifyPublicContinuity(schema: "clean" | "double-upgraded") {
 		drop type doc_native_provider;
 		drop trigger keep_doc_working_state on doc_turn;
 		drop function keep_doc_working_state();
-		alter table doc_turn drop column working_state;
+		alter table doc_turn drop column working_state, drop column continuity_sources_complete;
 		drop function valid_doc_working_state(jsonb), valid_doc_observed_sources(jsonb)`);
 		await db.query(await readSchema("add-doc-shared-chats.sql"));
 	}

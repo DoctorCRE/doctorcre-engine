@@ -164,6 +164,10 @@ function supportsPromptBoundary(boundary: string | undefined) {
 	return boundary === "1" || supportsIsolatedPrompt(boundary);
 }
 
+function supportsCatalogClaims(boundary: string | undefined) {
+	return boundary === "4" || boundary === docLinkPromptBoundary;
+}
+
 async function withMac(
 	c: Pick<Context<WriterEnv>, "req" | "env">,
 	run: (
@@ -258,7 +262,7 @@ export function claimDocLink(c: Context<WriterEnv & DatabaseEnv>) {
 				{ error: "invalid_catalog" },
 				{ status: 400, headers: noStore },
 			);
-		const updateRequired = boundary !== docLinkPromptBoundary;
+		const updateRequired = !supportsCatalogClaims(boundary);
 		const savedChoice = report && (await readSavedDocChoices(tx, owner));
 		const choice = savedChoice ?? defaultDocChoices;
 		const runWith =
@@ -285,6 +289,7 @@ export function claimDocLink(c: Context<WriterEnv & DatabaseEnv>) {
 				.map((token) => token.trim()),
 		);
 		if (updateRequired) asked.delete("lead_children");
+		if (boundary !== docLinkPromptBoundary) asked.delete("continuity");
 		if (
 			!available ||
 			((!report || updateRequired) &&
@@ -382,7 +387,7 @@ export async function completeDocLink(c: Context<WriterEnv>) {
 		}
 		if (
 			kind === "lead_child" &&
-			boundary === docLinkPromptBoundary &&
+			supportsCatalogClaims(boundary) &&
 			fields === 3
 		) {
 			const outcome = childOutcome.safeParse(body.outcome).data;

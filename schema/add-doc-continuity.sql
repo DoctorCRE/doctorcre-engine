@@ -4,6 +4,10 @@ set local lock_timeout = '1s';
 set local search_path = next, pg_temp;
 
 alter table doc_turn add column if not exists working_state jsonb;
+alter table doc_turn add column if not exists continuity_sources_complete boolean not null default false
+	constraint doc_turn_continuity_sources_complete
+	check (not continuity_sources_complete or (state = 'answered' and share_sources is not null));
+grant update (continuity_sources_complete) on doc_turn to engine;
 
 create or replace function valid_doc_working_state(snapshot jsonb) returns boolean
 language plpgsql immutable strict set search_path = pg_catalog as $$
@@ -173,7 +177,7 @@ grant select, insert, delete on doc_provider_thread to engine;
 grant update (native_session_id, last_synced_turn_id, link_credential_hash, prompt_boundary, observed_sources, expires_at)
 	on doc_provider_thread to engine;
 
-create or replace function doc_share_visible_turns(history jsonb, recipient uuid)
+create or replace function doc_share_visible_turns_v2(history jsonb, recipient uuid)
 returns jsonb language sql stable set search_path = pg_catalog, next, pg_temp as $$
 	select coalesce(jsonb_agg(turn order by position) filter (where safe_prefix), '[]'::jsonb)
 	from (
@@ -268,5 +272,30 @@ returns jsonb language sql stable set search_path = pg_catalog, next, pg_temp as
 		from jsonb_array_elements(history) with ordinality as ordered(turn, position)
 	) checked;
 $$;
+
+revoke all on function doc_share_visible_turns_v2(jsonb, uuid) from public;
+grant execute on function doc_share_visible_turns_v2(jsonb, uuid) to engine;
+
+-- Hold the active share through continuation creation so revoke and continue have one order.
+create or replace function read_doc_chat_share_v2(wanted_share uuid)
+returns table (turns jsonb, withheld_turn_count integer)
+language sql security definer set search_path = pg_catalog, next, pg_temp as $$
+	with active as materialized (
+		select approved_history, s.withheld_turn_count
+		from doc_chat_share s
+		where s.id = wanted_share and s.revoked_at is null
+			and s.recipient_user_id = nullif(current_setting('engine.user_id', true), '')::uuid
+			and nullif(current_setting('engine.job', true), '') is null
+		for share
+	), projected as materialized (
+		select doc_share_visible_turns_v2(approved_history, nullif(current_setting('engine.user_id', true), '')::uuid) as visible,
+			active.withheld_turn_count + jsonb_array_length(approved_history) as total
+		from active
+	)
+	select visible, total - jsonb_array_length(visible) from projected;
+$$;
+
+revoke all on function read_doc_chat_share_v2(uuid) from public;
+grant execute on function read_doc_chat_share_v2(uuid) to engine;
 
 commit;

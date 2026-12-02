@@ -1925,16 +1925,24 @@ export function registerDocTools(
 					const resolved = vendorOutreachSource(record);
 					state.step = `Looking up ${resolved.label}`;
 					const cited = remember(resolved);
-					bind(
-						cited.source,
-						activity.map(({ id, kind }) => ({
-							kind: kind === "email" ? "email" : "activity_link",
-							id,
-						})),
-					);
+					const readiness = vendorOutreachReadiness(record);
+					bind(cited.source, [
+						...activity.map(
+							({ id, kind }): DocObservation => ({
+								kind: kind === "email" ? "email" : "activity_link",
+								id,
+							}),
+						),
+						...readiness.eligible_contacts.map(
+							({ contact_id }): DocObservation => ({
+								kind: "party",
+								id: contact_id,
+							}),
+						),
+					]);
 					return {
 						...cited,
-						...vendorOutreachReadiness(record),
+						...readiness,
 						activity: activity.map(({ id: _id, ...entry }) => entry),
 					};
 				}

@@ -136,6 +136,7 @@ type Reuse = {
 export type DocTurnClaimState = DocClaimState & {
 	run_with?: DocChoice;
 	continuity?: {
+		legacy?: true;
 		working_state: DocWorkingState | null;
 		stale_refs: string[];
 		required_refs: string[];
@@ -266,12 +267,15 @@ async function planDocContinuity(
 			}
 		: {};
 
-	const projection = await projectDocWorkingState(
-		tx,
-		owner,
-		turns.findLast(({ working_state }) => working_state != null)?.working_state,
-		visibleContext,
-	);
+	const projection = runner.continuity
+		? await projectDocWorkingState(
+				tx,
+				owner,
+				turns.findLast(({ working_state }) => working_state != null)
+					?.working_state,
+				visibleContext,
+			)
+		: { working_state: null, stale_refs: [], required_refs: [] };
 	const { working_state, stale_refs, required_refs } = projection;
 	const claim = { working_state, stale_refs };
 	const projectedRefs: DocObservation[] = working_state
@@ -294,6 +298,7 @@ async function planDocContinuity(
 	);
 	const continuity: NonNullable<DocTurnClaimState["continuity"]> = {
 		...claim,
+		...(!runner.continuity && { legacy: true }),
 		required_refs,
 		inherited: freshSources,
 		evidence: {
@@ -328,6 +333,7 @@ async function planDocContinuity(
 		...contextProjection,
 	};
 	if (
+		!runner.continuity ||
 		!runner.mac ||
 		isolated ||
 		(provider !== "claude" && provider !== "codex")
@@ -532,7 +538,7 @@ async function claimDocTurn(
 	const {
 		rows: [storage],
 	} = await continuityStorage.execute(tx);
-	if (runner.continuity && storage?.installed) {
+	if (storage?.installed && (runner.continuity || model)) {
 		const {
 			dispatch: projected,
 			continuity,
@@ -545,8 +551,15 @@ async function claimDocTurn(
 			Boolean(opinionContext),
 			opinionContext ?? context,
 		);
-		dispatch = projected;
-		if (inaccessible_context && !emailQuote && !opinionQuote) {
+		dispatch = runner.continuity
+			? projected
+			: { history: projected.history ?? projected.fallback_history };
+		if (
+			runner.continuity &&
+			inaccessible_context &&
+			!emailQuote &&
+			!opinionQuote
+		) {
 			const clause = documentClause ?? opinionClause;
 			const dealRemoved =
 				clause &&
@@ -1456,7 +1469,7 @@ export async function finishDocTurn(
 	if (kind === "answered" && continuity && !turn.read_only) {
 		const captured = parseDocObservations(turn.share_sources);
 		const { evidence } = continuity;
-		if (transcriptAccepted) {
+		if (transcriptAccepted && !continuity.legacy) {
 			const draft = newDocEmailResult(proposal);
 			if (draft) {
 				evidence.pending_decisions ??= [];
@@ -1524,6 +1537,7 @@ export async function finishDocTurn(
 			...(workingState !== undefined && {
 				working_state: sql`${JSON.stringify(workingState)}::jsonb`,
 			}),
+			...(observedSources !== null && { continuity_sources_complete: true }),
 			...(answeredBy && { answered_by: answeredBy }),
 		})
 		.where("id", "=", turn.id)

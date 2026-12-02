@@ -1202,7 +1202,7 @@ test("Brokerage knowledge synthetic trace S1–S5", async (t) => {
 	await t.test("R06 plain lookup and outdated Doc link", async () => {
 		const first = await queue(`Who owns ${dealName} and what phase is it in?`);
 		conversation = first.conversation_id;
-		await status(await mac("claim", undefined, "4"), 204);
+		await status(await mac("claim", undefined, "3"), 204);
 		assert.equal((await state(first.turn.id)).state, "queued");
 		assert.partialDeepStrictEqual(await json<object>(browser("/doc/link")), {
 			reason: "Update Doc on this Mac",

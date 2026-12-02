@@ -519,7 +519,7 @@ test("backup uses the fresh projection and settles without changing either Mac c
 	};
 	await db.query(
 		`update doc_turn set state = 'answered', answered_by = 'codex', answer = $2,
-			share_sources = '[]', working_state = $3 where id = $1`,
+			share_sources = '[]', continuity_sources_complete = true, working_state = $3 where id = $1`,
 		[
 			prior.id,
 			refusal,
@@ -551,8 +551,8 @@ test("backup uses the fresh projection and settles without changing either Mac c
 		if (index === 0) continue;
 		await db.query(
 			`insert into doc_turn (conversation_id, owner_user_id, position, idempotency_key,
-			request_hash, question, state, answer, answered_by, share_sources)
-			values ($1, $2, $3, gen_random_uuid(), 'example', $4, 'answered', $5, 'codex', '[]')`,
+			request_hash, question, state, answer, answered_by, share_sources, continuity_sources_complete)
+			values ($1, $2, $3, gen_random_uuid(), 'example', $4, 'answered', $5, 'codex', '[]', true)`,
 			[conversation_id, owner, index + 1, pair.question, pair.answer],
 		);
 	}

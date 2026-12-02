@@ -278,6 +278,7 @@ type ShareTurn = {
 	answer: unknown;
 	context: unknown;
 	share_sources: unknown;
+	continuity_sources_complete: boolean;
 };
 
 export function prepareDocShareTurn(turn: ShareTurn) {
@@ -309,6 +310,9 @@ export function prepareDocShareTurn(turn: ShareTurn) {
 		return { ref, label, href: kind ? recordLink[kind] + ref.id : "" };
 	});
 	return {
+		...(turn.continuity_sources_complete && {
+			continuity_sources_complete: true,
+		}),
 		evidence: [
 			...captured,
 			...selected.map(({ kind, id }) => ({ kind, id })),
@@ -327,6 +331,7 @@ export function prepareDocShareTurn(turn: ShareTurn) {
 
 const sharedRecordKind = z.enum(["deal", "lead", "client", "contact"]);
 const projectedShareTurn = z.object({
+	continuity_sources_complete: z.literal(true).optional(),
 	evidence: z.array(shareRef),
 	view: z.object({
 		id: exactId,

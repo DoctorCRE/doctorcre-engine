@@ -2804,6 +2804,7 @@ const CHANGEABLE: Record<string, string[]> = {
 		"claim_state",
 		"claim_until",
 		"confirmation_key",
+		"continuity_sources_complete",
 		"question",
 		"request_hash",
 		"state",

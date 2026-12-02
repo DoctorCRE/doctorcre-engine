@@ -635,6 +635,7 @@ type ContinuityTurn = {
 	answered_by: string | null;
 	working_state: unknown;
 	share_sources: unknown;
+	continuity_sources_complete: boolean;
 	context: unknown;
 } & PriorTurn;
 
@@ -659,7 +660,7 @@ export async function docContinuityPrefix(
 	const { rows } =
 		await sql<ContinuityTurn>`${branchHistory(turn.conversation_id)}
 		select t.id, t.conversation_id, t.position, to_jsonb(t) ->> 'answered_by' as answered_by, t.working_state,
-			t.share_sources, t.context, t.question, t.answer - 'answered_model' as answer
+			t.share_sources, t.continuity_sources_complete, t.context, t.question, t.answer - 'answered_model' as answer
 		${turnsOnBranch}
 		and t.position < ${current.position} and t.state = 'answered' and not t.has_question_files
 		and not coalesce(t.context ? 'second_opinion_of', false)
@@ -667,12 +668,12 @@ export async function docContinuityPrefix(
 		order by t.position
 	`.execute(tx);
 	const candidates = rows.map((candidate) => {
-		const captured =
-			parseDocObservations(candidate.share_sources) ??
-			(candidate.answered_by === null &&
-			preferenceAnswer.safeParse(candidate.answer).success
+		const captured = candidate.continuity_sources_complete
+			? parseDocObservations(candidate.share_sources)
+			: candidate.answered_by === null &&
+					preferenceAnswer.safeParse(candidate.answer).success
 				? []
-				: null);
+				: null;
 		const context = docContextRefs(
 			withoutKnowledgeDraftContext(candidate.context),
 		);
@@ -1590,7 +1591,8 @@ async function previewOrCreateShare(
 				Parameters<typeof prepareDocShareTurn>[0]
 			>`${branchHistory(id)}
 			select t.id, to_jsonb(t.created_at) #>> '{}' as created_at, t.question,
-				t.answer, t.context, t.share_sources, t.has_question_files ${turnsOnBranch}
+				t.answer, t.context, t.share_sources, t.has_question_files,
+				to_jsonb(t) @> '{"continuity_sources_complete":true}'::jsonb as continuity_sources_complete ${turnsOnBranch}
 			and t.state = 'answered' and not coalesce(t.context ? 'second_opinion_of', false)
 			order by t.position`.execute(tx);
 			const history = JSON.stringify(
@@ -1605,7 +1607,7 @@ async function previewOrCreateShare(
 				rows: [projection],
 			} = await sql`
 			select turns, ${rows.length}::integer - jsonb_array_length(turns) as withheld_turn_count
-			from doc_share_visible_turns(${history}::jsonb, ${recipient.id}::uuid) as turns
+			from doc_share_visible_turns_v2(${history}::jsonb, ${recipient.id}::uuid) as turns
 		`.execute(tx);
 			const approved = projectedShare.parse(projection);
 			const view = shareView(id, recipient.id, approved);
@@ -1642,7 +1644,9 @@ async function readOrContinueShare(
 		async (tx) => {
 			const {
 				rows: [share],
-			} = await sql`select * from read_doc_chat_share(${id}::uuid)`.execute(tx);
+			} = await sql`select * from read_doc_chat_share_v2(${id}::uuid)`.execute(
+				tx,
+			);
 			if (!share) return reject(404, "not_found");
 			const approved = projectedShare.parse(share);
 			const view = shareView(id, null, approved);
@@ -1656,10 +1660,11 @@ async function readOrContinueShare(
 				.executeTakeFirstOrThrow();
 			await sql`
 			insert into doc_turn (conversation_id, owner_user_id, position, idempotency_key,
-				request_hash, question, state, answer, share_sources, answered_by)
+				request_hash, question, state, answer, share_sources, answered_by, continuity_sources_complete)
 			select ${conversation_id}, ${ACTING_USER}, position, gen_random_uuid(),
 				${view.review_token}, turn #>> '{view,question}', 'answered',
-				turn #> '{view,answer}', turn -> 'evidence', null
+				turn #> '{view,answer}', turn -> 'evidence', null,
+				turn @> '{"continuity_sources_complete":true}'::jsonb
 			from jsonb_array_elements(${JSON.stringify(approved.turns)}::jsonb)
 				with ordinality as history(turn, position)
 		`.execute(tx);
