@@ -46,6 +46,7 @@ import {
 import type { DocSkillBindings } from "./doc-skill-results.ts";
 import { DocAnswerRefusal, DocVisualRefusal } from "./doc-tools.ts";
 import { isWebSocketUpgrade } from "./live/channel.ts";
+import { DocNotices } from "./live/doc-notices.ts";
 import { connectLiveMac } from "./live/mac.ts";
 import type { LiveChannelBinding } from "./live/session.ts";
 import type { DB } from "./next-database.d.ts";
@@ -169,7 +170,7 @@ function supportsCatalogClaims(boundary: string | undefined) {
 }
 
 async function withMac(
-	c: Pick<Context<WriterEnv>, "req" | "env">,
+	c: Pick<Context<DocLinkEnv>, "req" | "env">,
 	run: (
 		tx: Transaction<DB>,
 		owner: string,
@@ -181,10 +182,11 @@ async function withMac(
 	const writer = c.env.DATABASE_WRITER;
 	if (!writer) return unavailable();
 	try {
-		return (
-			(await withDocLink(writer.connectionString, credential, run)) ??
-			unauthorized()
+		const live = new DocNotices(c.env.LIVE_CHANNEL);
+		const response = await live.afterCommit(
+			withDocLink(writer.connectionString, credential, live.watch(run)),
 		);
+		return response ?? unauthorized();
 	} catch {
 		return unavailable();
 	}
