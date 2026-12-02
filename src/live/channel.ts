@@ -16,6 +16,7 @@ import {
 	runAlarm,
 	scheduleDue,
 	tabTags,
+	type WorkDue,
 } from "./core.ts";
 import { minuteMs, nextCentralDay, timerRequests } from "./timers.ts";
 
@@ -37,7 +38,10 @@ type ChannelSocket = Pick<
 	"close" | "readyState" | "deserializeAttachment" | "serializeAttachment"
 > &
 	LiveSocket;
-type ChannelContext = Pick<DurableObjectState, "setWebSocketAutoResponse"> & {
+type ChannelContext = Pick<
+	DurableObjectState,
+	"setWebSocketAutoResponse" | "waitUntil"
+> & {
 	acceptWebSocket(socket: ChannelSocket, tags: string[]): void;
 	getWebSockets(tag?: string): readonly ChannelSocket[];
 	getTags(socket: ChannelSocket): readonly string[];
@@ -85,6 +89,7 @@ type RevokedSessions = Record<string, number>;
 export class LiveChannel {
 	readonly #ctx: ChannelContext;
 	readonly #door: LiveChannelEnv["LIVE_DOOR"];
+	#workRetryAt: number | undefined;
 	readonly #openSockets = {
 		getWebSockets: (tag?: string) =>
 			this.#ctx
@@ -264,28 +269,42 @@ export class LiveChannel {
 
 	async alarm() {
 		const now = Date.now();
+		const tabAlarmAt = this.#expireTabs(now);
+		const retryAt = now + minuteMs;
+		if (this.#workRetryAt !== undefined && this.#workRetryAt <= now)
+			this.#workRetryAt = retryAt;
 		const { kv } = this.#ctx.storage;
 		const state = kv.get<ChannelState>("channel");
 		const { dueItems, flushed } = state
-			? runAlarm(state, this.#openSockets, now)
+			? runAlarm(state, this.#openSockets, now, this.#workRetryAt)
 			: { dueItems: [], flushed: [] };
 		const cooling = state?.due.credit_retry !== undefined;
-		const retryAt = now + minuteMs;
 		if (state && (dueItems.length || flushed.length)) {
 			// Keep a durable retry until the Worker acknowledges the batch.
 			for (const item of dueItems)
 				scheduleDue(state, { ...item, dueAt: retryAt });
 			kv.put("channel", state);
 		}
-		await this.#armAlarm(now);
-		if (!dueItems.length) return;
+		if (!dueItems.length) return this.#armAlarm(now, tabAlarmAt);
 
+		this.#workRetryAt = retryAt;
 		try {
-			const exhausted = await this.#door.due(dueItems, !cooling);
+			await this.#armAlarm(now, tabAlarmAt);
+		} catch (error) {
+			this.#workRetryAt = undefined;
+			throw error;
+		}
+		this.#ctx.waitUntil(this.#dispatchDue(dueItems, !cooling, retryAt));
+	}
+
+	async #dispatchDue(items: WorkDue[], allowBackup: boolean, retryAt: number) {
+		const { kv } = this.#ctx.storage;
+		try {
+			const exhausted = await this.#door.due(items, allowBackup);
 			const current =
 				kv.get<ChannelState>("channel") ??
 				createChannelState(crypto.randomUUID());
-			for (const item of dueItems) {
+			for (const item of items) {
 				if (current.due[item.key]?.dueAt === retryAt)
 					delete current.due[item.key];
 			}
@@ -299,7 +318,10 @@ export class LiveChannel {
 		} catch (error) {
 			console.warn("live_due_failed", failureKind(error));
 		}
-		await this.#armAlarm(Date.now());
+		this.#workRetryAt = undefined;
+		await this.#armAlarm(Date.now()).catch((error: unknown) =>
+			console.warn("live_alarm_rearm_failed", failureKind(error)),
+		);
 	}
 
 	async #armAlarm(now: number, tabAlarmAt = this.#expireTabs(now)) {
@@ -311,7 +333,10 @@ export class LiveChannel {
 			scheduleDue(state, { key: "day", kind: "day", ...nextCentralDay(now) });
 			storage.kv.put("channel", state);
 		}
-		let next = Math.min(tabAlarmAt, nextAlarmAt(state.due) ?? Infinity);
+		let next = Math.min(
+			tabAlarmAt,
+			nextAlarmAt(state.due, this.#workRetryAt) ?? Infinity,
+		);
 		const revoked = storage.kv.get<RevokedSessions>("revoked-sessions");
 		if (revoked) {
 			let changed = false;

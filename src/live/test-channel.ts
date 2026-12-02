@@ -52,7 +52,11 @@ export function channelTest(
 		},
 	};
 	let alarmAt: number | null = null;
+	const background: Promise<unknown>[] = [];
 	const context = {
+		waitUntil(promise: Promise<unknown>) {
+			background.push(promise);
+		},
 		storage: {
 			kv,
 			async setAlarm(at: number | Date) {
@@ -119,6 +123,9 @@ export function channelTest(
 		autoResponses,
 		seed: (state: ChannelState) => kv.put("channel", state),
 		alarmAt: () => alarmAt,
+		async settleBackground() {
+			await Promise.all(background.splice(0));
+		},
 		wake() {
 			channel = new LiveChannel(context, env);
 		},

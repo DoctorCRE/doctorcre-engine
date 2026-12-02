@@ -126,8 +126,16 @@ const earliest = (times: Iterable<number>) => {
 	for (const t of times) if (min === null || t < min) min = t;
 	return min;
 };
-export const nextAlarmAt = (due: Readonly<Record<string, DueEntry>>) =>
-	earliest(Object.values(due).map((e) => e.dueAt));
+const alarmTime = (entry: DueEntry, workNotBefore: number) =>
+	entry.kind === "flush" || entry.kind === "day"
+		? entry.dueAt
+		: Math.max(entry.dueAt, workNotBefore);
+
+export const nextAlarmAt = (
+	due: Readonly<Record<string, DueEntry>>,
+	workNotBefore = 0,
+) =>
+	earliest(Object.values(due).map((entry) => alarmTime(entry, workNotBefore)));
 
 export function scheduleDue(state: ChannelState, entry: DueEntry) {
 	state.due[entry.key] = entry;
@@ -276,9 +284,16 @@ export function publishNotices(
 	return { sent, nextAlarm: nextAlarmAt(state.due) };
 }
 
-export function runAlarm(state: ChannelState, hub: SocketHub, now: number) {
+export function runAlarm(
+	state: ChannelState,
+	hub: SocketHub,
+	now: number,
+	workNotBefore = 0,
+) {
 	pruneLastSent(state, now);
-	const dueNow = Object.values(state.due).filter((e) => e.dueAt <= now);
+	const dueNow = Object.values(state.due).filter(
+		(entry) => alarmTime(entry, workNotBefore) <= now,
+	);
 	for (const e of dueNow) delete state.due[e.key];
 	const dueItems: WorkDue[] = [];
 	const flushed: Notice[] = [];
@@ -299,5 +314,9 @@ export function runAlarm(state: ChannelState, hub: SocketHub, now: number) {
 			flushed.push(emit(state, hub, day, now));
 		} else dueItems.push(e);
 	}
-	return { dueItems, flushed, nextAlarm: nextAlarmAt(state.due) };
+	return {
+		dueItems,
+		flushed,
+		nextAlarm: nextAlarmAt(state.due, workNotBefore),
+	};
 }

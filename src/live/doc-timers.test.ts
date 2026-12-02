@@ -91,6 +91,7 @@ async function fixture(t: TestContext) {
 		async fireAt(at: number) {
 			t.mock.timers.setTime(at);
 			await h.alarm();
+			await h.settleBackground();
 		},
 	};
 }
