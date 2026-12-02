@@ -1,4 +1,6 @@
 import { sql, type Transaction } from "kysely";
+import { livePublishContext, publishLiveNotices } from "./live/publish.ts";
+import { changeNotices, type LiveChange } from "./live/topics.ts";
 import type { DB } from "./next-database.d.ts";
 import { connect } from "./reader.ts";
 
@@ -33,29 +35,61 @@ export async function nextTransaction<T>(
 ): Promise<T> {
 	const db = connect<DB>(connectionString);
 	const settings = modes[mode];
-	try {
-		return await db
-			.transaction()
-			.setIsolationLevel(settings.isolation)
-			.setAccessMode(settings.access)
-			.execute(async (tx) => {
-				await settings.setup.execute(tx);
-				if (mode === "read") {
-					const {
-						rows: [schema],
-					} = await sql<{ protected: boolean }>`
+	const live = mode === "save" ? livePublishContext.getStore() : undefined;
+	const { result, notices } = await db
+		.transaction()
+		.setIsolationLevel(settings.isolation)
+		.setAccessMode(settings.access)
+		.execute(async (tx) => {
+			await settings.setup.execute(tx);
+			if (mode === "read") {
+				const {
+					rows: [schema],
+				} = await sql<{ protected: boolean }>`
 						select current_schema() = 'next_partner'
 							and to_regclass('next_partner.activity') is not null as protected,
 							set_config('TimeZone', 'UTC', true)
 					`.execute(tx);
-					if (!schema?.protected)
-						throw new Error("Protected reader schema is unavailable");
-				}
-				return run(tx);
-			});
-	} finally {
-		await db.destroy();
-	}
+				if (!schema?.protected)
+					throw new Error("Protected reader schema is unavailable");
+			}
+			const start = live?.LIVE_CHANNEL
+				? await tx
+						.selectFrom("change")
+						.select(({ fn }) => fn.max<string | null>("id").as("id"))
+						.executeTakeFirstOrThrow()
+				: undefined;
+			const result = await run(tx);
+			return {
+				result,
+				notices: start ? await collectNotices(tx, start.id ?? "0") : [],
+			};
+		})
+		.finally(() => db.destroy());
+	if (live) await publishLiveNotices(live, notices);
+	return result;
+}
+
+async function collectNotices(tx: Transaction<DB>, start: string) {
+	const { rows } = await sql<LiveChange>`
+		select c.id, c.table_name, c.record,
+			case when c.table_name = 'home_update' then coalesce(
+				c.new_value ->> 'user_id', c.old_value ->> 'user_id',
+				(select user_id::text from home_update where id = (c.record ->> 'id')::uuid)
+			) else c.record ->> 'user_id' end as user_id,
+			case when c.table_name = 'activity' then coalesce(
+				c.new_value ->> 'kind', c.old_value ->> 'kind',
+				(select kind from activity where id = (c.record ->> 'id')::uuid)
+			) = 'meeting' end as is_meeting,
+			case when c.table_name = 'reply_draft' and c.action = 'update' and c.new_value ? 'revision'
+				then exists (select from reply_draft where id = (c.record ->> 'id')::uuid
+					and revision = (c.new_value ->> 'revision')::integer and status = 'approved')
+				else false end as is_reply_approval
+		from change c
+		where c.id > ${start} and c.saved_in = pg_current_xact_id_if_assigned()
+		order by c.id
+	`.execute(tx);
+	return rows.flatMap(changeNotices);
 }
 
 export function setNextReadViewer(tx: Transaction<DB>, id: string) {

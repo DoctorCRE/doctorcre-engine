@@ -4,9 +4,13 @@ import {
 	type ChannelState,
 	connectSocket,
 	createChannelState,
+	jobTags,
 	type LiveSocket,
 	macLinkTag,
 	macTags,
+	type NoticeInput,
+	publishNotices,
+	runAlarm,
 	tabTags,
 } from "./core.ts";
 
@@ -16,6 +20,7 @@ export const tabHeaders = {
 	expiry: "x-live-expiry",
 };
 export const macHeaders = { user: tabHeaders.user, link: "x-live-link" };
+export const jobSlugHeader = "x-live-job";
 
 export function isWebSocketUpgrade(request: Request) {
 	return request.headers.get("Upgrade")?.toLowerCase() === "websocket";
@@ -40,6 +45,7 @@ const tabAttachment = z.object({
 	userId: z.guid(),
 	sessionExpiresAt: z.int().positive(),
 });
+const jobAttachment = z.object({ jobSlug: z.string().min(1) });
 const credentialHash = z.string().regex(/^[a-f0-9]{64}$/);
 const session = tabAttachment.pick({ sessionExpiresAt: true }).extend({
 	hash: credentialHash,
@@ -53,10 +59,33 @@ const macReadinessMessage = z.strictObject({
 	readiness: docReadiness,
 });
 
+const noticeBatch = z.object({
+	notices: z.array(
+		z.object({
+			topic: z.string().min(1),
+			id: z.string().min(1),
+			version: z.int().positive().nullable(),
+			audience: z.discriminatedUnion("kind", [
+				z.object({ kind: z.literal("tabs") }),
+				z.object({ kind: z.literal("user_tabs"), userId: z.guid() }),
+				z.object({ kind: z.literal("user_mac"), userId: z.guid() }),
+				z.object({ kind: z.literal("job"), slug: z.string().min(1) }),
+			]),
+		}) satisfies z.ZodType<NoticeInput>,
+	),
+});
+
 type RevokedSessions = Record<string, number>;
 
 export class LiveChannel {
 	readonly #ctx: ChannelContext;
+	readonly #openSockets = {
+		getWebSockets: (tag?: string) =>
+			this.#ctx
+				.getWebSockets(tag)
+				.filter((socket) => socket.readyState === WebSocket.OPEN),
+		getTags: (socket: ChannelSocket) => this.#ctx.getTags(socket),
+	};
 
 	constructor(ctx: ChannelContext, _env: LiveChannelEnv) {
 		this.#ctx = ctx;
@@ -68,6 +97,21 @@ export class LiveChannel {
 	async fetch(request: Request) {
 		const { pathname, searchParams } = new URL(request.url);
 		if (pathname === "/mac") return this.#mac(request);
+		if (pathname === "/publish" && request.method === "POST")
+			return this.#publish(request);
+		if (pathname === "/job") {
+			if (request.method !== "GET" || !isWebSocketUpgrade(request))
+				return new Response(null, { status: 426 });
+			const job = jobAttachment.safeParse({
+				jobSlug: request.headers.get(jobSlugHeader),
+			});
+			if (!job.success) return new Response(null, { status: 400 });
+			return this.#connect(
+				jobTags(job.data.jobSlug),
+				job.data,
+				searchParams.get("after"),
+			);
+		}
 		if (pathname !== "/tab" && pathname !== "/session")
 			return new Response(null, { status: 404 });
 		const identity = session.safeParse({
@@ -107,7 +151,6 @@ export class LiveChannel {
 			sessionExpiresAt,
 		});
 		if (!tab.success) return new Response(null, { status: 400 });
-
 		const response = this.#connect(
 			tabTags(tab.data.userId, hash),
 			tab.data,
@@ -151,7 +194,10 @@ export class LiveChannel {
 
 	#connect(
 		tags: string[],
-		attachment: z.infer<typeof tabAttachment> | z.infer<typeof macAttachment>,
+		attachment:
+			| z.infer<typeof tabAttachment>
+			| z.infer<typeof macAttachment>
+			| z.infer<typeof jobAttachment>,
 		after?: string | null,
 	) {
 		const pair = new WebSocketPair();
@@ -171,10 +217,34 @@ export class LiveChannel {
 		});
 	}
 
+	async #publish(request: Request) {
+		const batch = noticeBatch.safeParse(await request.json().catch(() => null));
+		if (!batch.success) return new Response(null, { status: 400 });
+		const now = Date.now();
+		this.#expireTabs(now);
+		const { kv } = this.#ctx.storage;
+		const state =
+			kv.get<ChannelState>("channel") ??
+			createChannelState(crypto.randomUUID());
+		publishNotices(state, this.#openSockets, batch.data.notices, now);
+		kv.put("channel", state);
+		await this.alarm();
+		return new Response(null, { status: 204 });
+	}
+
 	async alarm() {
 		const now = Date.now();
+		let next = this.#expireTabs(now);
 		const { storage } = this.#ctx;
-		let next = Infinity;
+		const state = storage.kv.get<ChannelState>("channel");
+		const flushAt = state?.due.flush?.dueAt;
+		if (state && flushAt !== undefined && flushAt <= now) {
+			const { nextAlarm } = runAlarm(state, this.#openSockets, now);
+			next = Math.min(next, nextAlarm ?? Infinity);
+			storage.kv.put("channel", state);
+		} else if (flushAt !== undefined) {
+			next = Math.min(next, flushAt);
+		}
 		const revoked = storage.kv.get<RevokedSessions>("revoked-sessions");
 		if (revoked) {
 			let changed = false;
@@ -186,23 +256,30 @@ export class LiveChannel {
 			}
 			if (changed) storage.kv.put("revoked-sessions", revoked);
 		}
+		if (next === Infinity) await storage.deleteAlarm();
+		else await storage.setAlarm(next);
+	}
+
+	#expireTabs(now: number) {
+		let next = Infinity;
 		for (const socket of this.#ctx.getWebSockets("tab")) {
 			if (socket.readyState !== WebSocket.OPEN) continue;
 			const expiry = tabExpiry(socket);
 			if (expiry <= now) socket.close(1008, "Session expired");
 			else next = Math.min(next, expiry);
 		}
-		if (next === Infinity) await storage.deleteAlarm();
-		else await storage.setAlarm(next);
+		return next;
 	}
 
 	webSocketMessage(socket: ChannelSocket, message: string | ArrayBuffer) {
-		if (this.#ctx.getTags(socket).includes("mac")) {
+		const tags = this.#ctx.getTags(socket);
+		if (tags.includes("mac")) {
 			if (socket.readyState === WebSocket.OPEN)
 				setMacReadiness(socket, message);
 			return;
 		}
-		if (tabExpiry(socket) <= Date.now()) return this.alarm();
+		if (tags.includes("tab") && tabExpiry(socket) <= Date.now())
+			return this.alarm();
 	}
 
 	webSocketClose() {
