@@ -1,20 +1,20 @@
 # Brokerage knowledge, rule gates, and company templates
 
-This target drawing specifies Project Batch [#1817](https://github.com/DoctorCRE/doctorcre-engine/issues/1817) (*Doc searches, follows, and drafts from brokerage knowledge and company templates*). It covers six v1 build slices ([#1818](https://github.com/DoctorCRE/doctorcre-engine/issues/1818)–[#1823](https://github.com/DoctorCRE/doctorcre-engine/issues/1823), steps `BK-1`–`BK-17`) and reserves the v2 in-chat knowledge drafting follow-up ([#1824](https://github.com/DoctorCRE/doctorcre-engine/issues/1824), step `BK-18`) without building it in `#1817`.
+This target drawing specifies Project Batch [#1817](https://github.com/DoctorCRE/doctorcre-engine/issues/1817) (_Doc searches, follows, and drafts from brokerage knowledge and company templates_). It covers six v1 build slices ([#1818](https://github.com/DoctorCRE/doctorcre-engine/issues/1818)–[#1823](https://github.com/DoctorCRE/doctorcre-engine/issues/1823), steps `BK-1`–`BK-17`) and reserves the v2 in-chat knowledge drafting follow-up ([#1824](https://github.com/DoctorCRE/doctorcre-engine/issues/1824), step `BK-18`) without building it in `#1817`.
 
 Ask Doc searches brokerage playbooks, company rules, rules of thumb, market observations, dated lender snapshots, and sealed lessons in two steps, enforces applicable compliance rules and company templates mechanically before saving or answering, populates Word and Excel templates inside the Worker, and blocks mailbox approval whenever unfilled template markers remain.
 
-| Page | What it covers |
-| --- | --- |
-| [Blueprint HTML](index.html) | Preserved standalone Foreman-style HTML blueprint with pan/zoom Mermaid ELK statechart SVGs (`views/*.mmd`, `views/*.svg`) |
-| [Flows](flows.md) | Drawn steps `BK-1`–`BK-18`, inputs, outputs, typed saved fields, error codes, shared state, and access boundaries |
+| Page                              | What it covers                                                                                                                                           |
+| --------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| [Blueprint HTML](index.html)      | Preserved standalone Foreman-style HTML blueprint with pan/zoom Mermaid ELK statechart SVGs (`views/*.mmd`, `views/*.svg`)                               |
+| [Flows](flows.md)                 | Drawn steps `BK-1`–`BK-18`, inputs, outputs, typed saved fields, error codes, shared state, and access boundaries                                        |
 | [Current state](current-state.md) | Pinned engine base `9a51a442`, keep-or-drop reconciliation, `#1816` preservation, executable 40-probe inventory, 3 negative controls, and mounted routes |
-| [Slices](slices.md) | Build slices `#1818`–`#1823` (plus reserved `#1824`), drawn step IDs, file scope, dependencies, and acceptance proofs |
-| [Lanes](lanes.md) | Parallel build lanes under the 3-builder cap, exclusive write ownership, serialized shared files, and integration order |
-| [Questions](questions.md) | Open owner decisions (none open; all `#1817` choices are settled) |
-| [Decisions](decisions.md) | Settled owner rulings and code-reconciled invariants carried into this drawing |
-| [Glossary](glossary.md) | Domain terms and schema/API nouns introduced or reused in this batch |
-| [Verification](verification.md) | Drawing probe + negative-control checks, cohesive synthetic scenario (`BK-1`–`BK-17`), and integrated response/contract projection assertions |
+| [Slices](slices.md)               | Build slices `#1818`–`#1823` (plus reserved `#1824`), drawn step IDs, file scope, dependencies, and acceptance proofs                                    |
+| [Lanes](lanes.md)                 | Parallel build lanes under the 3-builder cap, exclusive write ownership, serialized shared files, and integration order                                  |
+| [Questions](questions.md)         | Open owner decisions (none open; all `#1817` choices are settled)                                                                                        |
+| [Decisions](decisions.md)         | Settled owner rulings and code-reconciled invariants carried into this drawing                                                                           |
+| [Glossary](glossary.md)           | Domain terms and schema/API nouns introduced or reused in this batch                                                                                     |
+| [Verification](verification.md)   | Drawing probe + negative-control checks, cohesive synthetic scenario (`BK-1`–`BK-17`), and integrated response/contract projection assertions            |
 
 ## Scope and system boundaries
 

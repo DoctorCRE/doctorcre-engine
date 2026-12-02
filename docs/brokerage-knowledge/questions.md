@@ -4,6 +4,6 @@ Every owner decision affecting Project Batch [#1817](https://github.com/DoctorCR
 
 If a builder or trace writer encounters an undrawn choice, stop only the affected step and record it in the table below with drawing reference, current behavior, concrete example, options, costs, and recommendation.
 
-| ID | Drawing ref | Current behavior and concrete example | Options and costs | Recommendation | Status |
-| --- | --- | --- | --- | --- | --- |
-| — | — | None open — all `#1817` design choices are settled in [Decisions](decisions.md). | — | — | Settled |
+| ID  | Drawing ref | Current behavior and concrete example                                            | Options and costs | Recommendation | Status  |
+| --- | ----------- | -------------------------------------------------------------------------------- | ----------------- | -------------- | ------- |
+| —   | —           | None open — all `#1817` design choices are settled in [Decisions](decisions.md). | —                 | —              | Settled |

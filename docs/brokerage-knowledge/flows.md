@@ -24,26 +24,26 @@ flowchart TD
 
 ## Drawn step index (`BK-1`–`BK-18`)
 
-| ID | Issue | Summary | Primary touchpoints |
-| --- | --- | --- | --- |
-| `BK-1` | `#1818` | Five thin PostgreSQL brokerage ontology tables with checks, FKs, trigram indexes, stamps, RLS, and `change` exclusion | `schema/next.sql`, `schema/add-brokerage-ontology.sql` |
-| `BK-2` | `#1818` | `knowledge_scope.(phase, concept)` and `knowledge_revision.(gate_on, search_vector)` extensions + partner Knowledge review/draft parity | `schema/next.sql`, `src/knowledge/review.ts`, `src/knowledge/drafts.ts` |
-| `BK-3` | `#1818` | `live_knowledge_revision(uuid, date)`, `doc_knowledge_owner` `'reference'` lesson RLS, and shared-chat knowledge source visibility | `schema/next.sql`, `schema/add-doc-shared-chats.sql` |
-| `BK-4` | `#1818` | Deterministic SQL `deal_active_concepts(uuid)` deriving structural postures and data-driven synonym postures | `schema/next.sql` |
-| `BK-5` | `#1818` | Idempotent migration, `catalog.test.ts` rewind, `next-database.test.ts` grant audit, Kysely types, and DB drawings | `schema/add-brokerage-ontology.sql`, `src/ontology/catalog.test.ts`, `src/next-database.test.ts`, `src/next-database.d.ts`, `docs/database/` |
-| `BK-6` | `#1819` | Dual `4 + 4` read-slot pools (`reads`, `knowledge_reads`), `withDocTools` persistence fix, Mac allowlist, and prompt boundary `"4"` | `src/doc-tools.ts`, `src/doc-queue.ts`, `src/doc-tool-session.ts`, `scripts/doc-link-backends.ts`, `src/doc-prompt.ts` |
-| `BK-7` | `#1819` | Synonym- and posture-expanded `search_knowledge` returning at most 8 compact cards with 4-tier recency-wins precedence | `src/doc-knowledge.ts`, `src/doc-tools.ts` |
-| `BK-8` | `#1819` | `read_knowledge_items` (1–3 IDs), evidence registration, `dated_lender_snapshot` / `historical_lesson` labels, and `prepareDocShareTurn` knowledge links | `src/doc-knowledge.ts`, `src/doc-reads.ts`, `src/doc-tools.ts` |
-| `BK-9` | `#1820` | **Gate 1**: No skim-citing (`422 unread_knowledge_citation` when citing unread knowledge) | `src/doc-knowledge-gates.ts`, `src/doc-tools.ts` |
-| `BK-10` | `#1820` | **Gate 2**: Deal `brokerage_context` on `read(deal)` + action-scoped mandatory rules (`422 mandatory_rules_unread`) | `src/doc-reads.ts`, `src/doc-knowledge-gates.ts`, `src/doc-tools.ts`, `src/doc-queue.ts` |
-| `BK-11` | `#1820` | **Gate 3**: Concept-matched advisory compliance fence (`422 mandatory_advisory_rules_unread`) + 1-shot `DocAnswerRefusal` recovery loop | `src/doc-knowledge-gates.ts`, `src/doc-tools.ts`, `src/doc-queue.ts`, `src/doc-link-routes.ts`, `scripts/doc-link.ts`, `src/doc-backup.ts` |
-| `BK-12` | `#1820` | **Gate 6**: Dated lender snapshot and stale knowledge caveat check (`422 dated_snapshot_requires_caveat`) + structured `caveats` badge | `src/doc-knowledge-gates.ts`, `src/doc-tools.ts` |
-| `BK-13` | `#1821` | **Gate 4**: Mandatory QuickPart gate (`422 template_required` / `422 template_variant_undecided`) + universal `draft_from_template` | `src/email-templates/draft.ts`, `src/email-templates/template.ts`, `src/doc-tools.ts`, `src/doc-queue.ts` |
-| `BK-14` | `#1821` | **Gate 5**: Verbatim `[[FILL: ...]]` / `[[CHOOSE: ...]]` preservation + `409 unfilled_template_slots` fence on email and reply approval | `src/email-templates/template.ts`, `src/doc-email.ts`, `src/reply-drafts.ts`, `src/doc-record-save.ts`, `src/doc-confirmation.ts` |
-| `BK-15` | `#1822` | Worker-native `.docx`/`.xlsx` template population (`422 formula_cell_protected`, `fullCalcOnLoad`, red `[[FILL]]`, clause injection) + R2 loader | `src/doc-workbook.ts`, `src/doc-file-templates.ts`, `src/doc-skill-results.ts`, `src/doc-tools.ts`, `src/doc-confirmation.ts`, `scripts/load-document-templates.ts` |
-| `BK-16` | `#1823` | Idempotent offline ontology, scope, supersession, and `gate_on` import in `schema/copy-knowledge.sql` | `schema/copy-knowledge.sql`, `docs/knowledge/import.md` |
-| `BK-17` | `#1823` | Partner-stamped, SHA-256 fingerprint-verified batch approval CLI and library (`scripts/approve-knowledge-batch.ts`) | `scripts/approve-knowledge-batch.ts` |
-| `BK-18` | `#1824` | v2 reservation only: in-chat `propose_save(kind: "knowledge_draft")` card with **Save draft for review** and **Approve live now** | Deferred to `#1824` (not built in `#1817`) |
+| ID      | Issue   | Summary                                                                                                                                                  | Primary touchpoints                                                                                                                                                 |
+| ------- | ------- | -------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `BK-1`  | `#1818` | Five thin PostgreSQL brokerage ontology tables with checks, FKs, trigram indexes, stamps, RLS, and `change` exclusion                                    | `schema/next.sql`, `schema/add-brokerage-ontology.sql`                                                                                                              |
+| `BK-2`  | `#1818` | `knowledge_scope.(phase, concept)` and `knowledge_revision.(gate_on, search_vector)` extensions + partner Knowledge review/draft parity                  | `schema/next.sql`, `src/knowledge/review.ts`, `src/knowledge/drafts.ts`                                                                                             |
+| `BK-3`  | `#1818` | `live_knowledge_revision(uuid, date)`, `doc_knowledge_owner` `'reference'` lesson RLS, and shared-chat knowledge source visibility                       | `schema/next.sql`, `schema/add-doc-shared-chats.sql`                                                                                                                |
+| `BK-4`  | `#1818` | Deterministic SQL `deal_active_concepts(uuid)` deriving structural postures and data-driven synonym postures                                             | `schema/next.sql`                                                                                                                                                   |
+| `BK-5`  | `#1818` | Idempotent migration, `catalog.test.ts` rewind, `next-database.test.ts` grant audit, Kysely types, and DB drawings                                       | `schema/add-brokerage-ontology.sql`, `src/ontology/catalog.test.ts`, `src/next-database.test.ts`, `src/next-database.d.ts`, `docs/database/`                        |
+| `BK-6`  | `#1819` | Dual `4 + 4` read-slot pools (`reads`, `knowledge_reads`), `withDocTools` persistence fix, Mac allowlist, and prompt boundary `"4"`                      | `src/doc-tools.ts`, `src/doc-queue.ts`, `src/doc-tool-session.ts`, `scripts/doc-link-backends.ts`, `src/doc-prompt.ts`                                              |
+| `BK-7`  | `#1819` | Synonym- and posture-expanded `search_knowledge` returning at most 8 compact cards with 4-tier recency-wins precedence                                   | `src/doc-knowledge.ts`, `src/doc-tools.ts`                                                                                                                          |
+| `BK-8`  | `#1819` | `read_knowledge_items` (1–3 IDs), evidence registration, `dated_lender_snapshot` / `historical_lesson` labels, and `prepareDocShareTurn` knowledge links | `src/doc-knowledge.ts`, `src/doc-reads.ts`, `src/doc-tools.ts`                                                                                                      |
+| `BK-9`  | `#1820` | **Gate 1**: No skim-citing (`422 unread_knowledge_citation` when citing unread knowledge)                                                                | `src/doc-knowledge-gates.ts`, `src/doc-tools.ts`                                                                                                                    |
+| `BK-10` | `#1820` | **Gate 2**: Deal `brokerage_context` on `read(deal)` + action-scoped mandatory rules (`422 mandatory_rules_unread`)                                      | `src/doc-reads.ts`, `src/doc-knowledge-gates.ts`, `src/doc-tools.ts`, `src/doc-queue.ts`                                                                            |
+| `BK-11` | `#1820` | **Gate 3**: Concept-matched advisory compliance fence (`422 mandatory_advisory_rules_unread`) + 1-shot `DocAnswerRefusal` recovery loop                  | `src/doc-knowledge-gates.ts`, `src/doc-tools.ts`, `src/doc-queue.ts`, `src/doc-link-routes.ts`, `scripts/doc-link.ts`, `src/doc-backup.ts`                          |
+| `BK-12` | `#1820` | **Gate 6**: Dated lender snapshot and stale knowledge caveat check (`422 dated_snapshot_requires_caveat`) + structured `caveats` badge                   | `src/doc-knowledge-gates.ts`, `src/doc-tools.ts`                                                                                                                    |
+| `BK-13` | `#1821` | **Gate 4**: Mandatory QuickPart gate (`422 template_required` / `422 template_variant_undecided`) + universal `draft_from_template`                      | `src/email-templates/draft.ts`, `src/email-templates/template.ts`, `src/doc-tools.ts`, `src/doc-queue.ts`                                                           |
+| `BK-14` | `#1821` | **Gate 5**: Verbatim `[[FILL: ...]]` / `[[CHOOSE: ...]]` preservation + `409 unfilled_template_slots` fence on email and reply approval                  | `src/email-templates/template.ts`, `src/doc-email.ts`, `src/reply-drafts.ts`, `src/doc-record-save.ts`, `src/doc-confirmation.ts`                                   |
+| `BK-15` | `#1822` | Worker-native `.docx`/`.xlsx` template population (`422 formula_cell_protected`, `fullCalcOnLoad`, red `[[FILL]]`, clause injection) + R2 loader         | `src/doc-workbook.ts`, `src/doc-file-templates.ts`, `src/doc-skill-results.ts`, `src/doc-tools.ts`, `src/doc-confirmation.ts`, `scripts/load-document-templates.ts` |
+| `BK-16` | `#1823` | Idempotent offline ontology, scope, supersession, and `gate_on` import in `schema/copy-knowledge.sql`                                                    | `schema/copy-knowledge.sql`, `docs/knowledge/import.md`                                                                                                             |
+| `BK-17` | `#1823` | Partner-stamped, SHA-256 fingerprint-verified batch approval CLI and library (`scripts/approve-knowledge-batch.ts`)                                      | `scripts/approve-knowledge-batch.ts`                                                                                                                                |
+| `BK-18` | `#1824` | v2 reservation only: in-chat `propose_save(kind: "knowledge_draft")` card with **Save draft for review** and **Approve live now**                        | Deferred to `#1824` (not built in `#1817`)                                                                                                                          |
 
 ---
 
@@ -110,6 +110,7 @@ Create five tables in `next` (`schema/next.sql` and `schema/add-brokerage-ontolo
      - Rejects cycles: walks `with recursive reach(id) as (select new.supersedes_item_id union select s.supersedes_item_id from reach r join knowledge_supersession s on s.item_id = r.id)` and raises `check_violation` (`'Knowledge supersession cannot form a cycle'`) if `new.item_id` is reachable.
 
 **Stamps, RLS, grants, and history protection across all five tables:**
+
 - Add the standard four change-stamp columns (`changed_by_user_id`, `changed_by_job`, `changed_for_user_id`, `changed_at`), `stamp_change`, and `record_change` to all five tables.
 - `enable row level security` and `force row level security` on all five tables, with owner policy `knowledge_owner` (`using (true) with check (true)` to table owner).
 - Partner read policies (`for select to engine, engine_reader`):
@@ -139,6 +140,7 @@ Create five tables in `next` (`schema/next.sql` and `schema/add-brokerage-ontolo
 
 2. **`knowledge_revision` extensions**
    - Add `gate_on text[] not null default '{}'::text[]` with constraint `knowledge_revision_gate_on_check`:
+
      ```sql
      check (
        coalesce(array_ndims(gate_on), 0) <= 1
@@ -150,6 +152,7 @@ Create five tables in `next` (`schema/next.sql` and `schema/add-brokerage-ontolo
      - Only `item.kind = 'company_rule'` may carry non-empty `gate_on` (`cardinality(new.gate_on) = 0 or item.kind = 'company_rule'`); otherwise raise `check_violation`.
      - In `guard_knowledge_revision()`, include `new.gate_on` in the sealed-proposal tuple (`if old.status = 'proposed' and (..., new.gate_on) is distinct from (..., old.gate_on)`).
    - Add stored generated column:
+
      ```sql
      search_vector tsvector generated always as (
        setweight(to_tsvector('english', coalesce(title, '')), 'A') ||
@@ -170,6 +173,7 @@ Create five tables in `next` (`schema/next.sql` and `schema/add-brokerage-ontolo
 
 1. **`live_knowledge_revision(wanted_item uuid, on_day date default knowledge_business_day())`**
    - Returns `setof knowledge_revision` (`language sql stable`, `search_path = pg_catalog, next, pg_temp`, granted to `engine, engine_reader`):
+
      ```sql
      select r.* from current_knowledge_revision(wanted_item, on_day) r
      where not exists (
@@ -183,6 +187,7 @@ Create five tables in `next` (`schema/next.sql` and `schema/add-brokerage-ontolo
 
 2. **`doc_knowledge_owner` RLS policy (`schema/next.sql:7092`)**
    - Replace `and r.status = 'approved'` with:
+
      ```sql
      and r.status in ('approved', 'reference')
      and exists (select from knowledge_item i where i.id = r.item_id)
@@ -192,6 +197,7 @@ Create five tables in `next` (`schema/next.sql` and `schema/add-brokerage-ontolo
 3. **Shared Doc chat source tracking and recipient visibility (`schema/next.sql:4620–4697`, `schema/add-doc-shared-chats.sql`)**
    - In `remember_doc_share_sources()`:
      - Replace the single-pool `reads` delta check with the combined delta across both pools:
+
        ```sql
        if (
          coalesce((new.claim_state ->> 'reads')::int, 0) - coalesce((old.claim_state ->> 'reads')::int, 0) +
@@ -201,6 +207,7 @@ Create five tables in `next` (`schema/next.sql` and `schema/add-brokerage-ontolo
          return new;
        end if;
        ```
+
    - Add helper `knowledge_source_accessible_to(viewer uuid, source_activity uuid, source_document uuid, source_deal uuid) returns boolean` (`stable`, `search_path = pg_catalog, next, pg_temp`) that evaluates mailbox and document access against explicit `viewer` (never `knowledge_partner()`, because during `POST /conversations/:id/shares/preview` `current_setting('engine.user_id')` is the sender while `recipient` is the target partner!).
    - In `doc_share_visible_turns(history jsonb, recipient uuid)`, extend `case kind`:
      - `when 'knowledge'`: `exists (select from knowledge_item i join knowledge_revision r on r.item_id = i.id where i.id = ref.id and (i.private_to_user_id is null or i.private_to_user_id = recipient) and r.status in ('approved', 'reference') and (not (evidence ? 'version') or (pg_input_is_valid(evidence ->> 'version', 'integer') and r.version = (evidence ->> 'version')::integer)) and exists (select from knowledge_source s where (s.item_id, s.version) = (r.item_id, r.version) and knowledge_source_accessible_to(recipient, s.activity_id, s.document_id, s.deal_id)))`
@@ -242,6 +249,7 @@ Create `deal_active_concepts(wanted_deal uuid) returns table (concept text, labe
 
 1. **`DocClaimState` (`src/doc-tools.ts`, `src/doc-queue.ts`)**
    - Extend `DocClaimState`:
+
      ```ts
      export type DocClaimState = {
        reads: number;
@@ -267,6 +275,7 @@ Create `deal_active_concepts(wanted_deal uuid) returns table (concept text, labe
 Register `search_knowledge` on both general and skill turns in `registerDocTools`:
 
 - **Input (`z.strictObject`):**
+
   ```ts
   {
     query: z.string().trim().min(1).max(200).optional(),
@@ -280,6 +289,7 @@ Register `search_knowledge` on both general and skill turns in `registerDocTools
     include_lessons: z.boolean().optional(),
   }
   ```
+
   Requires at least one of `query`, `deal_id`, `topic`, `concept`, `phase`, `deal_kind`, or `practice_type`. If `deal_id` is supplied and `!canReadDeal(deal_id)`, returns `{ status: "unavailable" }`. When `deal_id` is supplied, derives `deal_kind`, `practice_type`, `practice_stage`, `phase`, market/town geography, and `deal_active_concepts(deal_id)`, and returns `{ status: "unavailable" }` if explicit `deal_kind`, `practice_type`, or `phase` conflicts with the deal's known trait.
 - **Query and posture expansion:**
   - Expands `query` through `knowledge_concept_synonym` (`alias = lower(query)`, word-boundary substring match, or `length(alias) >= 4 and public.word_similarity(alias, lower(query)) >= 0.6`), unions with explicit `concept` and `deal_active_concepts(deal_id)`.
@@ -298,6 +308,7 @@ Register `search_knowledge` on both general and skill turns in `registerDocTools
 - **Recency winner annotation:**
   - Group live candidates by `(coalesce(primary_concept, primary_topic, ''), i.kind)`. The first candidate in that group sets `recency_winner: true, newer_peer: null`. Any lower-ranked live peer in the same group sets `recency_winner: false, newer_peer: { item_id, version, title, effective_on }`. Lessons (`Tier 4`) set `recency_winner: false, newer_peer: null`.
 - **Compact card output (max 8 cards):**
+
   ```ts
   {
     cards: Array<{
@@ -330,6 +341,7 @@ Register `search_knowledge` on both general and skill turns in `registerDocTools
 Register `read_knowledge_items` on both general and skill turns in `registerDocTools`:
 
 - **Input (`z.strictObject`):**
+
   ```ts
   {
     item_ids: z.array(z.string().regex(UUID).transform((id) => id.toLowerCase()))
@@ -352,7 +364,7 @@ Register `read_knowledge_items` on both general and skill turns in `registerDocT
   - `knowledge:<item_id>:<version>` storing `{ ref: { kind: "knowledge", id: item_id }, label: title, href: "/api/engine/knowledge/" + item_id + "/" + version, version, evidence_label, snapshot_date }` (with `citation()` projecting `{ ref, label, href, version }` on saved `doc_turn.answer.sources` so wire shape stays clean while `claim_state.sources` retains `evidence_label` and `snapshot_date` for Gate 6).
   - Each accessible source as `knowledge_source:<source.id>` (recording `parent_knowledge_key: "knowledge:<item_id>:<version>"` on the in-memory `ClaimSource` so citing a `knowledge_source` also pins the owning `(item_id, version)` in `doc_knowledge_revision` and triggers Gate 6 when applicable!).
   - Numeric chart facts via `rememberGuidanceFacts`.
-- In `src/doc-reads.ts` (`prepareDocShareTurn`), preserve optional `version: z.number().int().positive().optional()` on `shareAnswer` source items and emit `href: ref.kind === "knowledge" && version ? \`/api/engine/knowledge/${ref.id}/${version}\` : kind ? recordLink[kind] + ref.id : ""`, while including `version` in `evidence` for `knowledge` refs.
+- In `src/doc-reads.ts` (`prepareDocShareTurn`), preserve optional `version: z.number().int().positive().optional()` on `shareAnswer` source items and emit `href: ref.kind === "knowledge" && version ? \`/api/engine/knowledge/${ref.id}/${version}\` : kind ? recordLink[kind] + ref.id : ""`, while including `version`in`evidence`for`knowledge` refs.
 
 ---
 
@@ -360,15 +372,15 @@ Register `read_knowledge_items` on both general and skill turns in `registerDocT
 
 ### Refusal error summary
 
-| Gate | Step | Enforced in | Status | Error code | Structured body fields |
-| --- | --- | --- | --- | --- | --- |
-| Gate 1 | `BK-9` | `validate_answer`, `finishDocTurn` | `422` (`DocAnswerRefusal`) | `unread_knowledge_citation` | `missing_keys: string[]` |
-| Gate 2 | `BK-10` | `propose_save`, `draft_from_file_template`, `validate_answer`, `finishDocTurn` | `422` (`DocAnswerRefusal` / tool error) | `mandatory_rules_unread` | `missing_rules: Array<{ item_id: string; version: number; title: string; concept: string \| null }>` |
-| Gate 3 | `BK-11` | `validate_answer`, `finishDocTurn` | `422` (`DocAnswerRefusal`) | `mandatory_advisory_rules_unread` | `missing_rules: Array<{ item_id: string; version: number; title: string; concept: string }>` |
-| Gate 4 | `BK-13` | `propose_save`, `validate_answer`, `finishDocTurn` | `422` (`DocAnswerRefusal` / tool error) | `template_required` / `template_variant_undecided` | `template_key: string`, `template_name: string`, `unresolved_axes?: string[]` |
-| Gate 5 | `BK-14` | `POST /doc/email-drafts/:id/approval`, `POST /reply-drafts/:id/submission` | `409` (`SaveRefusal`) | `unfilled_template_slots` | `slots: Array<{ field: "subject" \| "body"; marker: string }>`, `version: number` |
-| Gate 6 | `BK-12` | `validate_answer`, `finishDocTurn` | `422` (`DocAnswerRefusal`) | `dated_snapshot_requires_caveat` | `items: Array<{ item_id: string; version: number; title: string; evidence_label: string; snapshot_date: string }>` |
-| File cell | `BK-15` | `draft_from_file_template` | `422` (tool error) | `formula_cell_protected` | `sheet: string`, `cell: string` |
+| Gate      | Step    | Enforced in                                                                    | Status                                  | Error code                                         | Structured body fields                                                                                             |
+| --------- | ------- | ------------------------------------------------------------------------------ | --------------------------------------- | -------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------ |
+| Gate 1    | `BK-9`  | `validate_answer`, `finishDocTurn`                                             | `422` (`DocAnswerRefusal`)              | `unread_knowledge_citation`                        | `missing_keys: string[]`                                                                                           |
+| Gate 2    | `BK-10` | `propose_save`, `draft_from_file_template`, `validate_answer`, `finishDocTurn` | `422` (`DocAnswerRefusal` / tool error) | `mandatory_rules_unread`                           | `missing_rules: Array<{ item_id: string; version: number; title: string; concept: string \| null }>`               |
+| Gate 3    | `BK-11` | `validate_answer`, `finishDocTurn`                                             | `422` (`DocAnswerRefusal`)              | `mandatory_advisory_rules_unread`                  | `missing_rules: Array<{ item_id: string; version: number; title: string; concept: string }>`                       |
+| Gate 4    | `BK-13` | `propose_save`, `validate_answer`, `finishDocTurn`                             | `422` (`DocAnswerRefusal` / tool error) | `template_required` / `template_variant_undecided` | `template_key: string`, `template_name: string`, `unresolved_axes?: string[]`                                      |
+| Gate 5    | `BK-14` | `POST /doc/email-drafts/:id/approval`, `POST /reply-drafts/:id/submission`     | `409` (`SaveRefusal`)                   | `unfilled_template_slots`                          | `slots: Array<{ field: "subject" \| "body"; marker: string }>`, `version: number`                                  |
+| Gate 6    | `BK-12` | `validate_answer`, `finishDocTurn`                                             | `422` (`DocAnswerRefusal`)              | `dated_snapshot_requires_caveat`                   | `items: Array<{ item_id: string; version: number; title: string; evidence_label: string; snapshot_date: string }>` |
+| File cell | `BK-15` | `draft_from_file_template`                                                     | `422` (tool error)                      | `formula_cell_protected`                           | `sheet: string`, `cell: string`                                                                                    |
 
 ### `BK-9` · Gate 1 — No skim-citing
 
@@ -382,6 +394,7 @@ Register `read_knowledge_items` on both general and skill turns in `registerDocT
 
 1. **Compact `brokerage_context` on `read({ source: "deal:<id>" })` (`src/doc-reads.ts`)**
    - Every deal read in `readDocRecord` (general chat, clause context, and deal skills) and `readCatchUpDeal` attaches `brokerage_context`:
+
      ```ts
      brokerage_context: {
        active_concepts: Array<{ concept: string; label: string; kind: string; matched_by: string }>;
@@ -425,7 +438,7 @@ Register `read_knowledge_items` on both general and skill turns in `registerDocT
 2. **Concept-matched advisory compliance evaluation (`src/doc-knowledge-gates.ts`)**
    - When `kind === "answer"` (skipping `clarification` and `refusal`):
      - First resolve `question_concepts` from `knowledge_concept_synonym` matches on `turn.question` (exact alias, word-boundary phrase match, or `length(alias) >= 5 and public.word_similarity(alias, lower(question)) >= 0.65`).
-     - **Zero-false-positive rule (`D-BK-06`, `D-BK-12` / `DG-1`):** If `question_concepts` is empty, **Gate 3 passes immediately with 0 extra reads and 0 false positives** (plain factual lookups such as *"Who owns this deal and what phase is it in?"* never fire Gate 3 even on deals carrying active postures; Gate 2 still always enforces deal postures on `propose_save` and `draft_from_file_template`).
+     - **Zero-false-positive rule (`D-BK-06`, `D-BK-12` / `DG-1`):** If `question_concepts` is empty, **Gate 3 passes immediately with 0 extra reads and 0 false positives** (plain factual lookups such as _"Who owns this deal and what phase is it in?"_ never fire Gate 3 even on deals carrying active postures; Gate 2 still always enforces deal postures on `propose_save` and `draft_from_file_template`).
      - When `question_concepts` is non-empty, set `matched_concepts = question_concepts ∪ deal_active_concepts(deal_id)` for any deal in `context` or read into `claim_state.sources`.
      - Query live `company_rule` revisions (`live_knowledge_revision`) whose scopes match the turn's deal/traits (or are unscoped) AND `'advisory' = any(r.gate_on)` AND the rule is tied to at least one `c in matched_concepts` via `s.concept = c` on a matching `knowledge_scope` row or `(l.knowledge_item_id = i.id and l.concept = c and l.enforcement in ('advisory', 'mandatory_read'))` in `knowledge_concept_link`.
      - If any matched advisory rule is absent from `claim_state.sources`, throw `new DocAnswerRefusal("mandatory_advisory_rules_unread", { missing_rules })`.
@@ -448,6 +461,7 @@ Register `read_knowledge_items` on both general and skill turns in `registerDocT
     2. Matches explicit live-verification caveat wording: `/\b(?:verify|confirm|re-?verify|re-?check|check)\b[^.!?\n]{0,80}\b(?:live|current|latest|lender|today|updated|terms|rates)\b|\bsubject to change\b|\bbefore relying\b/i`.
   - If either condition is missing on any cited item, throw `new DocAnswerRefusal("dated_snapshot_requires_caveat", { items: missing.map(({ id, version, label, evidence_label, snapshot_date }) => ({ item_id: id, version, title: label, evidence_label, snapshot_date })) })`.
   - When all cited items pass, attach structured `caveats` to the validated answer whenever at least one such item was cited:
+
     ```ts
     caveats: Array<{
       item_id: string;
@@ -458,6 +472,7 @@ Register `read_knowledge_items` on both general and skill turns in `registerDocT
       text: string;
     }>
     ```
+
     where `text` is `"Snapshot from <snapshot_date> — verify live terms with lender"` for `dated_lender_snapshot` and `"Last checked <snapshot_date> — verify current source before relying"` for `stale_approved_knowledge`.
 
 ### `BK-13` · Gate 4 — Mandatory QuickPart gate and universal `draft_from_template`
@@ -465,6 +480,7 @@ Register `read_knowledge_items` on both general and skill turns in `registerDocT
 1. **Universal `draft_from_template` registration (`src/doc-tools.ts`, `src/email-templates/draft.ts`, `src/email-templates/template.ts`)**
    - Register `draft_from_template` on all non-`readOnly` turns (both `skill` sessions and general/vendor/reply chats), consuming 1 `knowledge_reads` slot.
    - Input schema (`z.strictObject`):
+
      ```ts
      {
        template_key: z.string().regex(/^[a-z][a-z0-9_]*$/).optional(),
@@ -541,6 +557,7 @@ Register `read_knowledge_items` on both general and skill turns in `registerDocT
 
 - Register `draft_from_file_template` on non-`readOnly` turns when `turnId` and `skillBindings?.DEAL_DOCUMENTS` are present:
   - **Input (`z.strictObject`):**
+
     ```ts
     {
       template_key: z.string().regex(/^[a-z][a-z0-9_]*$/),
@@ -575,6 +592,7 @@ Register `read_knowledge_items` on both general and skill turns in `registerDocT
        - Inject required and requested `clause_library` blocks at `[[CLAUSE: <slug>]]` anchors (or append under the designated clauses section in `schema_spec`).
        - Repack ZIP and verify `await isCompleteWordDocument(outputBytes)` is `true`.
     8. Stage `outputBytes` to R2 `doc-skills/${turnId}/${outputSha256}` and store on `state.skill_artifact`:
+
        ```ts
        {
          kind: "document_template",
@@ -614,6 +632,7 @@ Register `read_knowledge_items` on both general and skill turns in `registerDocT
 
 - Export `approveKnowledgeBatch(connectionString: string, manifest: BatchApprovalManifest)` and CLI entry point `DATABASE_URL=... node scripts/approve-knowledge-batch.ts <manifest.json>`, plus `canonicalRevisionSha256(db, itemId, version)` helper so offline review manifests compute the exact same digest.
 - **Manifest schema (`z.strictObject`):**
+
   ```ts
   {
     approving_partner: z.string().regex(/^[a-z][a-z0-9_-]*$/), // slug of is_account_partner = true user
