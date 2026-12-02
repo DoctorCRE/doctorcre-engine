@@ -11,6 +11,7 @@ import {
 	setDocActionLock,
 	setDocActionPreference,
 } from "./doc-preferences.ts";
+import { docLinkPromptBoundary } from "./doc-prompt.ts";
 import { claimDocWork, finishDocJudgment, finishDocTurn } from "./doc-queue.ts";
 import { withPartnerAuth } from "./partner-auth.ts";
 import { copyTest, readSchema } from "./test-copy.ts";
@@ -414,7 +415,13 @@ test("Doc preferences are shared or private by key and restore defaults on remov
 			assert.equal(requests.length, 1);
 			const request = z
 				.object({
-					system: z.string(),
+					system: z.tuple([
+						z.object({
+							type: z.literal("text"),
+							text: z.string(),
+							cache_control: z.object({ type: z.literal("ephemeral") }),
+						}),
+					]),
 					messages: z.tuple([z.object({ content: z.string() })]),
 				})
 				.parse(requests[0]);
@@ -423,11 +430,11 @@ test("Doc preferences are shared or private by key and restore defaults on remov
 				joePreferences,
 			);
 			assert.match(
-				request.system,
+				request.system[0].text,
 				/Use a preference only when it fits the current request\./,
 			);
 			assert.match(
-				request.system,
+				request.system[0].text,
 				/A different choice in the current question takes priority for this answer only\./,
 			);
 		},
@@ -655,7 +662,7 @@ test("Doc preferences are shared or private by key and restore defaults on remov
 				}>();
 				assert.equal(queued.turns[0]?.state, "queued");
 				assert.equal(queued.turns[0]?.waiting_reason, "Update Doc on this Mac");
-				const polled = await poll("4");
+				const polled = await poll(docLinkPromptBoundary);
 				assert.equal(polled.status, 200);
 				const work = await polled.json<{
 					claim_id: string;

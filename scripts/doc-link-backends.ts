@@ -38,7 +38,7 @@ export const nativeSessionId = z
 	.max(256)
 	.regex(/^[A-Za-z0-9][A-Za-z0-9._:-]*$/);
 
-export type NativeSession =
+type NativeSession =
 	| { mode: "fresh" | "ephemeral" }
 	| { mode: "resume" | "fork"; id: string };
 

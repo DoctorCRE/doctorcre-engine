@@ -17,6 +17,7 @@ import {
 	progressDocLink,
 } from "./doc-link-routes.ts";
 import { docMcp } from "./doc-mcp.ts";
+import { docLinkPromptBoundary } from "./doc-prompt.ts";
 import { homeInbox } from "./home-inbox.ts";
 import { jobStamp, type NextSaveEnv, userStamp } from "./next-door.ts";
 import { replyDrafts, replyJobs } from "./reply-drafts.ts";
@@ -301,7 +302,8 @@ const poll = async (
 			headers: {
 				Authorization: `Bearer ${credential}`,
 				...(promptBoundary && {
-					"Doc-Link-Prompt-Boundary": promptBoundary === "1" ? "1" : "4",
+					"Doc-Link-Prompt-Boundary":
+						promptBoundary === "1" ? "1" : docLinkPromptBoundary,
 				}),
 				...(readiness === null ? {} : { "Doc-Link-Readiness": readiness }),
 				"Doc-Link-Work": [work, questionFiles ? "question_files" : null]
@@ -380,7 +382,9 @@ const complete = (credential: string, body: object, promptBoundary = true) =>
 			method: "POST",
 			headers: {
 				Authorization: `Bearer ${credential}`,
-				...(promptBoundary && { "Doc-Link-Prompt-Boundary": "4" }),
+				...(promptBoundary && {
+					"Doc-Link-Prompt-Boundary": docLinkPromptBoundary,
+				}),
 				"Content-Type": "application/json",
 			},
 			body: JSON.stringify(body),
@@ -537,7 +541,7 @@ function pollOpinionMac(
 			method: "POST",
 			headers: {
 				Authorization: `Bearer ${credential}`,
-				"Doc-Link-Prompt-Boundary": "4",
+				"Doc-Link-Prompt-Boundary": docLinkPromptBoundary,
 				"Doc-Link-Backend": "claude",
 			},
 			body: JSON.stringify({

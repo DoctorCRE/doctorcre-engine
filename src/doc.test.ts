@@ -13,6 +13,7 @@ import {
 	issueDocLink,
 	recordDocPoll,
 } from "./doc-link.ts";
+import { docLinkPromptBoundary } from "./doc-prompt.ts";
 import { findDocRecords } from "./doc-reads.ts";
 import { nextTransaction } from "./next-connection.ts";
 import type { DB as NextDB } from "./next-database.d.ts";
@@ -3343,7 +3344,7 @@ for (const outcome of [
 					method: "POST",
 					headers: {
 						Authorization: `Bearer ${credential}`,
-						"Doc-Link-Prompt-Boundary": "4",
+						"Doc-Link-Prompt-Boundary": docLinkPromptBoundary,
 					},
 					body: JSON.stringify({
 						kind: "request",
@@ -4174,7 +4175,7 @@ test("reloads a multi-turn conversation with hoisted docLinkState, batched email
 					method: "POST",
 					headers: {
 						Authorization: `Bearer ${credential}`,
-						"Doc-Link-Prompt-Boundary": "4",
+						"Doc-Link-Prompt-Boundary": docLinkPromptBoundary,
 						"Doc-Link-Backend": "claude",
 					},
 					body: JSON.stringify({

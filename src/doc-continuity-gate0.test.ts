@@ -1,6 +1,11 @@
 import assert from "node:assert/strict";
 import { createHash, randomUUID } from "node:crypto";
 import { test as nodeTest, type TestContext } from "node:test";
+import {
+	type DocWorkingState,
+	projectDocWorkingState,
+} from "./doc-continuity.ts";
+import { withDocLink } from "./doc-link.ts";
 import { docLinkPromptBoundary } from "./doc-prompt.ts";
 import {
 	claim,
@@ -472,5 +477,129 @@ test("Link returns structured refusals when working state cannot be frozen", asy
 			[id],
 		);
 		assert.deepEqual(pending.rows, [{ answer: null, working_state: null }]);
+	}
+});
+
+test("current evidence invalidates only the pin whose authoritative record changed", async () => {
+	const { credential } = await issue(owner);
+	const property = randomUUID();
+	const offer = randomUUID();
+	const activity = randomUUID();
+	const phaseDeal = randomUUID();
+	await db.query(`begin; set local engine.job = 'old_system';
+		insert into deal (id, name, owner_user_id) values ('${phaseDeal}', 'Synthetic phase control', '${owner}');
+		insert into property (id, address) values ('${property}', '1 Synthetic Way');
+		insert into deal_property (deal_id, property_id) values ('${deal}', '${property}');
+		insert into offer (id, deal_id, property_id, round, from_party_id, from_role, offered_at)
+		values ('${offer}', '${deal}', '${property}', 1, '${client}', 'client', '2026-01-01');
+		insert into activity (id, kind, happened_at, summary)
+		values ('${activity}', 'note', '2026-01-01', 'Synthetic control note');
+		insert into activity_about (activity_id, deal_id) values ('${activity}', '${deal}');
+		commit;`);
+
+	const cases = [
+		{
+			kind: "party",
+			id: client,
+			tables: ["party", "party_role"],
+			keys: ["id", "party_id"],
+			change:
+				"update party set name = 'Synthetic renamed company' where id = $1",
+		},
+		{
+			kind: "deal",
+			id: phaseDeal,
+			tables: ["deal", "deal_phase_change", "deal_party"],
+			keys: ["id", "deal_id"],
+			change:
+				"insert into deal_phase_change (deal_id, happened_at, phase) values ($1, '2026-01-02', 'pending')",
+		},
+		{
+			kind: "offer",
+			id: offer,
+			tables: ["offer"],
+			keys: ["id"],
+			change: "update offer set status = 'rejected' where id = $1",
+		},
+		{
+			kind: "activity_link",
+			id: activity,
+			tables: ["activity", "activity_about"],
+			keys: ["id", "activity_id"],
+			change: "delete from activity_about where activity_id = $1",
+		},
+		{
+			kind: "email",
+			id: mail,
+			tables: ["activity", "email", "email_mailbox", "email_recipient"],
+			keys: ["id", "activity_id"],
+			change:
+				"update email set body = 'Synthetic updated mail evidence' where activity_id = $1",
+		},
+	] as const;
+	for (const { kind, id, tables, keys, change } of cases) {
+		const { rows } = await db.query<{ id: string }>(
+			`
+			select id from change
+			where table_name = any($1::text[]) and exists (
+				select from unnest($2::text[]) key where record ->> key = $3
+			) order by id`,
+			[tables, keys, id],
+		);
+		assert.ok(rows.length, kind);
+		const checkpoint: DocWorkingState = {
+			version: 1,
+			active_entities: [],
+			hypotheses: [],
+			verified_refs: [
+				{
+					kind,
+					id,
+					last_position: 4,
+					revision: {
+						change_sha256: createHash("sha256")
+							.update(rows.map((row) => row.id).join(","))
+							.digest("hex"),
+					},
+				},
+			],
+			pending_decisions: [],
+		};
+		const original = structuredClone(checkpoint);
+		const project = () =>
+			withDocLink(
+				env().DATABASE_WRITER.connectionString,
+				credential,
+				(tx, partner) => projectDocWorkingState(tx, partner, checkpoint, []),
+			);
+		const current = {
+			working_state: checkpoint,
+			stale_refs: [],
+			required_refs: [],
+		};
+		assert.deepEqual(await project(), current, kind);
+		await db.query("begin; set local engine.job = 'old_system'");
+		try {
+			if (kind === "email") {
+				await db.query(
+					"insert into email_mailbox (activity_id, user_id) values ($1, $2)",
+					[id, other],
+				);
+				await db.query("commit");
+				assert.deepEqual(await project(), current);
+				await db.query("begin; set local engine.job = 'old_system'");
+			}
+			await db.query(change, [id]);
+			await db.query("commit");
+		} catch (error) {
+			await db.query("rollback");
+			throw error;
+		}
+		assert.deepEqual(await project(), {
+			working_state: { ...checkpoint, verified_refs: [] },
+			stale_refs: [`${kind}:${id}`],
+			required_refs: [],
+		});
+		assert.deepEqual(checkpoint, original);
 	}
 });

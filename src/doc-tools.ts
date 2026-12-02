@@ -1131,17 +1131,15 @@ export function registerDocTools(
 			join jsonb_to_recordset(${JSON.stringify(revisions)}::jsonb) as seen(item_id uuid, version integer)
 				using (item_id, version)
 		`.execute(db);
-		const observations: ObservedKnowledge[] = [
-			...revisions.map(({ item_id, version }) => ({
-				kind: "knowledge" as const,
-				id: item_id,
-				version,
-			})),
-			...rows.map(({ id }) => ({ kind: "knowledge_source" as const, id })),
-		];
+		const observations = revisions.map(({ item_id, version }) => ({
+			kind: "knowledge" as const,
+			id: item_id,
+			version,
+		}));
 		state.observed_knowledge = [
 			...(state.observed_knowledge ?? []),
 			...observations,
+			...rows.map(({ id }) => ({ kind: "knowledge_source" as const, id })),
 		];
 		for (const ref of observations) observe(ref);
 	}

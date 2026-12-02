@@ -43,6 +43,7 @@ function trace(entry: object) {
 		);
 }
 type FixtureInput = {
+	correction?: unknown;
 	readiness?: boolean;
 	turn?: { question: string; context?: unknown };
 	subject?: string;
@@ -166,13 +167,24 @@ if (args.includes("auth")) {
 		});
 	}
 	const fixture =
-		doc && input.turn && new URL(doc.url).hostname === "127.0.0.1"
+		doc &&
+		(input.turn || settings.fixtureContinuity) &&
+		new URL(doc.url).hostname === "127.0.0.1"
 			? await import("./fake-doc-codex.ts")
 			: undefined;
 	const traced = await fixture?.fixtureWorkflow(input.turn);
 	if (probe) {
 		assert.ok(!("open-diagram" in servers));
 		finished({ ready: true });
+	} else if (fixture && settings.fixtureContinuity) {
+		finished(
+			await fixture.answerContinuity(
+				settings.fixtureContinuity,
+				Boolean(input.correction),
+				doc.url,
+				doc.headers["Doc-Claim-Id"],
+			),
+		);
 	} else if (fixture && traced) {
 		finished(
 			await fixture.answerWorkflow(

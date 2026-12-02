@@ -63,13 +63,13 @@ li { margin-bottom: 6px; }
     <section class="page" id="overview">
       <header><h1>Continue an Ask Doc conversation across models</h1><p>The engine resolves the conversation, selects the runner, checks the answer, and saves it with the eligible turn state.</p></header>
       <figure class="diagram" aria-label="Overview">
-        <div class="diagram-tools">
+        <div class="diagram-tools" role="toolbar" aria-label="Diagram controls">
           <button type="button" data-view="out" aria-label="Zoom out">−</button>
           <button type="button" data-view="in" aria-label="Zoom in">+</button>
           <button type="button" data-view="reset">Fit</button>
           <small>Drag to pan. Scroll or pinch to zoom. Focus the controls to use arrow keys.</small>
         </div>
-        <div class="canvas">
+        <div class="canvas" role="application" aria-label="Diagram viewport">
           <img src="views/overview.svg" draggable="false" alt="Overview statechart">
         </div>
       </figure>
@@ -79,13 +79,13 @@ li { margin-bottom: 6px; }
     <section class="page" id="delta_sync">
       <header><h2>Delta sync and branch history</h2><p>A warm session gets only the turns after its cursor. Fresh runs receive the authorized history and the branch's frozen checkpoint.</p></header>
       <figure class="diagram" aria-label="Delta sync and branch history">
-        <div class="diagram-tools">
+        <div class="diagram-tools" role="toolbar" aria-label="Diagram controls">
           <button type="button" data-view="out" aria-label="Zoom out">−</button>
           <button type="button" data-view="in" aria-label="Zoom in">+</button>
           <button type="button" data-view="reset">Fit</button>
           <small>Drag to pan. Scroll or pinch to zoom. Focus the controls to use arrow keys.</small>
         </div>
-        <div class="canvas">
+        <div class="canvas" role="application" aria-label="Diagram viewport">
           <img src="views/delta_sync.svg" draggable="false" alt="Delta sync and branch history statechart">
         </div>
       </figure>
@@ -95,13 +95,13 @@ li { margin-bottom: 6px; }
     <section class="page" id="rls_eviction">
       <header><h2>Live access and Gate 0</h2><p>Claim-time access determines whether a native session can start. Current-claim evidence determines whether the answer can be accepted.</p></header>
       <figure class="diagram" aria-label="Live access and Gate 0">
-        <div class="diagram-tools">
+        <div class="diagram-tools" role="toolbar" aria-label="Diagram controls">
           <button type="button" data-view="out" aria-label="Zoom out">−</button>
           <button type="button" data-view="in" aria-label="Zoom in">+</button>
           <button type="button" data-view="reset">Fit</button>
           <small>Drag to pan. Scroll or pinch to zoom. Focus the controls to use arrow keys.</small>
         </div>
-        <div class="canvas">
+        <div class="canvas" role="application" aria-label="Diagram viewport">
           <img src="views/rls_eviction.svg" draggable="false" alt="Live access and Gate 0 statechart">
         </div>
       </figure>
@@ -109,15 +109,15 @@ li { margin-bottom: 6px; }
     </section>
 
     <section class="page" id="cli_adapters">
-      <header><h2>Claude and Codex adapters</h2><p>Each invocation binds tools to the active claim. When native resume fails before release, the Link can try fresh once under the same claim.</p></header>
+      <header><h2>Claude and Codex adapters</h2><p>Each invocation binds tools to the active claim. Codex app-server opens the thread, then takes the prompt after the Engine acknowledges startup. If native resume fails before release, the Link can try fresh once under the same claim.</p></header>
       <figure class="diagram" aria-label="Claude and Codex adapters">
-        <div class="diagram-tools">
+        <div class="diagram-tools" role="toolbar" aria-label="Diagram controls">
           <button type="button" data-view="out" aria-label="Zoom out">−</button>
           <button type="button" data-view="in" aria-label="Zoom in">+</button>
           <button type="button" data-view="reset">Fit</button>
           <small>Drag to pan. Scroll or pinch to zoom. Focus the controls to use arrow keys.</small>
         </div>
-        <div class="canvas">
+        <div class="canvas" role="application" aria-label="Diagram viewport">
           <img src="views/cli_adapters.svg" draggable="false" alt="Claude and Codex adapters statechart">
         </div>
       </figure>

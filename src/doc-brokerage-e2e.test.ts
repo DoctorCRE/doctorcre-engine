@@ -17,6 +17,7 @@ import {
 	isCompleteWordDocument,
 	templateMime,
 } from "./doc-file-templates.ts";
+import { docLinkPromptBoundary } from "./doc-prompt.ts";
 import type { DocSkillBindings } from "./doc-skill-results.ts";
 import type { DocClaimState } from "./doc-tools.ts";
 import {
@@ -641,7 +642,11 @@ test("Brokerage knowledge synthetic trace S1–S5", async (t) => {
 	};
 
 	const { credential } = await issue(owner);
-	const mac = (path: string, body?: object, boundary = "4") =>
+	const mac = (
+		path: string,
+		body?: object,
+		boundary: string = docLinkPromptBoundary,
+	) =>
 		worker.request(
 			`${api}/doc/link/${path}`,
 			{
@@ -1197,7 +1202,7 @@ test("Brokerage knowledge synthetic trace S1–S5", async (t) => {
 	await t.test("R06 plain lookup and outdated Doc link", async () => {
 		const first = await queue(`Who owns ${dealName} and what phase is it in?`);
 		conversation = first.conversation_id;
-		await status(await mac("claim", undefined, "3"), 204);
+		await status(await mac("claim", undefined, "4"), 204);
 		assert.equal((await state(first.turn.id)).state, "queued");
 		assert.partialDeepStrictEqual(await json<object>(browser("/doc/link")), {
 			reason: "Update Doc on this Mac",

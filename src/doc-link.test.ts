@@ -7,6 +7,7 @@ import { backends } from "../scripts/doc-link-backends.ts";
 import { dispatchDocBackup } from "./doc-backup.ts";
 import { docLinkOwnerTransaction } from "./doc-link.ts";
 import type { DocProviderReport } from "./doc-models.ts";
+import { docLinkPromptBoundary } from "./doc-prompt.ts";
 import { claimDocWork } from "./doc-queue.ts";
 import { withPartnerAuth } from "./partner-auth.ts";
 import { isArguments } from "./save-door.ts";
@@ -140,7 +141,7 @@ async function exerciseDocLink(
 				method: "POST",
 				headers: {
 					Authorization: `Bearer ${credential}`,
-					"Doc-Link-Prompt-Boundary": "4",
+					"Doc-Link-Prompt-Boundary": docLinkPromptBoundary,
 					...headers,
 				},
 			});
@@ -456,7 +457,7 @@ async function exerciseDocLink(
 					method: "POST",
 					headers: {
 						"Content-Type": "application/json",
-						"Doc-Link-Prompt-Boundary": "4",
+						"Doc-Link-Prompt-Boundary": docLinkPromptBoundary,
 						...headers,
 					},
 					body: JSON.stringify(payload),
@@ -889,7 +890,7 @@ async function exerciseDocLink(
 							method: "POST",
 							headers: {
 								...bearer,
-								"Doc-Link-Prompt-Boundary": "4",
+								"Doc-Link-Prompt-Boundary": docLinkPromptBoundary,
 								"Doc-Link-Backend": "codex",
 								"Content-Type": "application/json",
 							},
@@ -1358,7 +1359,7 @@ async function exerciseDocLink(
 							headers: {
 								Authorization: `Bearer ${credential}`,
 								"Content-Type": "application/json",
-								"Doc-Link-Prompt-Boundary": "4",
+								"Doc-Link-Prompt-Boundary": docLinkPromptBoundary,
 							},
 							body: JSON.stringify({
 								claim_id: turn.claim_id,
@@ -1457,7 +1458,7 @@ async function exerciseDocLink(
 						headers: {
 							Authorization: `Bearer ${credential}`,
 							"Content-Type": "application/json",
-							"Doc-Link-Prompt-Boundary": "4",
+							"Doc-Link-Prompt-Boundary": docLinkPromptBoundary,
 						},
 						body: JSON.stringify({ claim_id, kind }),
 					});
@@ -2219,7 +2220,7 @@ test("Doc link claim projects authorized email quote context and withholds it wh
 					method: "POST",
 					headers: {
 						Authorization: `Bearer ${credential}`,
-						"Doc-Link-Prompt-Boundary": "4",
+						"Doc-Link-Prompt-Boundary": docLinkPromptBoundary,
 						"Doc-Link-Readiness": "ready",
 					},
 				},
@@ -2255,7 +2256,7 @@ test("Doc link claim projects authorized email quote context and withholds it wh
 				method: "POST",
 				headers: {
 					Authorization: `Bearer ${credential}`,
-					"Doc-Link-Prompt-Boundary": "4",
+					"Doc-Link-Prompt-Boundary": docLinkPromptBoundary,
 					"Content-Type": "application/json",
 				},
 				body: JSON.stringify({

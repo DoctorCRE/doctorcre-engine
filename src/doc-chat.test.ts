@@ -1,7 +1,14 @@
 import assert from "node:assert/strict";
 import { createHash, randomUUID } from "node:crypto";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
-import { mkdtempDisposable } from "node:fs/promises";
+import {
+	copyFile,
+	mkdir,
+	mkdtempDisposable,
+	readFile,
+	writeFile,
+} from "node:fs/promises";
+import { createServer } from "node:http";
 import { join } from "node:path";
 import { test } from "node:test";
 import { URL } from "node:url";
@@ -9,17 +16,17 @@ import { Hono } from "hono";
 import { sql } from "kysely";
 import { z } from "zod";
 import { prepareDocFileWrite } from "../scripts/doc-file-write.ts";
+import { runDocLink } from "../scripts/doc-link.ts";
 import { docRoutes } from "./doc.ts";
 import {
-	captureDocReadEvidence,
-	type DocObservation,
+	type DocWorkingState,
+	projectDocWorkingState,
 } from "./doc-continuity.ts";
 import { docLinkOwnerTransaction, withDocLink } from "./doc-link.ts";
 import { docLinkPromptBoundary } from "./doc-prompt.ts";
 import {
 	claimDocWork,
 	type DocTurnClaim,
-	type DocTurnClaimState,
 	finishDocTurn,
 	retryDocTurnFresh,
 } from "./doc-queue.ts";
@@ -58,6 +65,7 @@ import {
 	type Turn,
 	tick,
 } from "./test-doc.ts";
+import { claude, codex, managedSettingsIn } from "./test-doc-link.ts";
 import worker from "./worker.ts";
 
 test("chat waits for the reported startup blocker and excludes an isolated legacy poll", async (t) => {
@@ -81,7 +89,7 @@ test("chat waits for the reported startup blocker and excludes an isolated legac
 				method: "POST",
 				headers: {
 					Authorization: `Bearer ${credential}`,
-					"Doc-Link-Prompt-Boundary": "4",
+					"Doc-Link-Prompt-Boundary": docLinkPromptBoundary,
 					"Doc-Link-Backend": "codex",
 				},
 				body: JSON.stringify({
@@ -179,7 +187,7 @@ test("the F6 HTTP route accepts a full JSON-escaped preview and rejects larger d
 				method: "POST",
 				headers: {
 					Authorization: `Bearer ${credential}`,
-					"Doc-Link-Prompt-Boundary": "4",
+					"Doc-Link-Prompt-Boundary": docLinkPromptBoundary,
 					"Content-Type": "application/json",
 				},
 				body: JSON.stringify({
@@ -224,7 +232,7 @@ test("an exact file approval admits only the bound action on the originating liv
 				method: "POST",
 				headers: {
 					Authorization: `Bearer ${key}`,
-					"Doc-Link-Prompt-Boundary": "4",
+					"Doc-Link-Prompt-Boundary": docLinkPromptBoundary,
 					"Content-Type": "application/json",
 				},
 				body: JSON.stringify(body),
@@ -1860,16 +1868,37 @@ test("question attachments reach only the live answering Mac through HTTP and MC
 		await next();
 	});
 	app.route("/", api);
-	const pdf = readFileSync(
-		new URL("./fixtures/doc-question.pdf", import.meta.url),
+	const fileCanary = "SYNTH_FILE_2A_28AC";
+	const fileResult = { ...refusal, text: "SYNTH_FILE_DERIVED_2A_97F0" };
+	const pdf = Buffer.concat([
+		readFileSync(new URL("./fixtures/doc-question.pdf", import.meta.url)),
+		Buffer.from(`\n% ${fileCanary}\n`),
+	]);
+	const credential = await issue(owner);
+	const prior = await askDoc();
+	const accepted = await continuityClaim(credential);
+	await startContinuity(credential, accepted.claim_id);
+	const session = randomUUID();
+	assert.equal(
+		await finishContinuity(credential, accepted.claim_id, session),
+		204,
 	);
+	const pointers = await nativeRows(prior.conversation_id);
 	const photo = readFileSync(
 		new URL("./fixtures/doc-question.png", import.meta.url),
 	);
 	const key = randomUUID();
 	const form = (type = "application/pdf", bytes = pdf) => {
 		const body = new FormData();
-		body.set("ask", JSON.stringify({ ...question, idempotency_key: key }));
+		body.set(
+			"ask",
+			JSON.stringify({
+				...question,
+				idempotency_key: key,
+				conversation_id: prior.conversation_id,
+				question: "Read this synthetic attachment.",
+			}),
+		);
 		body.append("files", new Blob([bytes], { type }), "question.pdf");
 		body.append(
 			"files",
@@ -1889,7 +1918,7 @@ test("question attachments reach only the live answering Mac through HTTP and MC
 	assert.equal(turn.has_question_files, true);
 	const chat = chatPath(conversation_id);
 	const reloaded = await client()(chat, 200);
-	assert.equal(reloaded.turns[0]?.has_question_files, true);
+	assert.equal(reloaded.turns.at(-1)?.has_question_files, true);
 	await client("dell")(chat, 404);
 	assert.equal(files.size, 2);
 	assert.equal((await upload(form())).status, 202);
@@ -1911,7 +1940,6 @@ test("question attachments reach only the live answering Mac through HTTP and MC
 	await docLinkOwnerTransaction(connectionString, owner, async (tx) => {
 		assert.equal(await claimDocWork(tx, owner, "backup"), null);
 	});
-	const credential = await issue(owner);
 	const foreign = await issue(other);
 	assert.equal(
 		(await poll(credential, "ready", undefined, undefined, true, false)).status,
@@ -2027,7 +2055,7 @@ test("question attachments reach only the live answering Mac through HTTP and MC
 				kind: "answered",
 				provider: "claude",
 				claim_id: claimed.claim_id,
-				answer: refusal,
+				answer: fileResult,
 			})
 		).status,
 		204,
@@ -2044,11 +2072,34 @@ test("question attachments reach only the live answering Mac through HTTP and MC
 	const history = await client()(chat, 200);
 	assert.deepEqual(
 		history.turns.map((turn) => turn.has_question_files),
-		[true, false],
+		[false, true, false],
 	);
-	assert.deepEqual(await nativeRows(conversation_id), []);
+	assert.deepEqual(await nativeRows(conversation_id), pointers);
+	assert.partialDeepStrictEqual(history.turns[1]?.answer, {
+		text: fileResult.text,
+	});
 	const later = await continuityClaim(credential);
-	assert.equal(later.working_state, null);
+	assert.equal(later.mode, "resume");
+	if (later.mode !== "resume") assert.fail("Expected native resume");
+	assert.equal(later.native_session_id, session);
+	assert.deepEqual(later.delta_turns, []);
+	assert.deepEqual(later.fallback_history, [
+		{ question: prior.turn.question, answer: refusal },
+	]);
+	assert.deepEqual(later.working_state, {
+		version: 1,
+		active_entities: [],
+		hypotheses: [],
+		verified_refs: [],
+		pending_decisions: [],
+	});
+	for (const secret of [
+		file.id,
+		fileCanary,
+		fileResult.text,
+		claimed.turn.question,
+	])
+		assert.equal(JSON.stringify(later).includes(secret), false);
 	assert.equal(
 		(await complete(credential, { kind: "started", claim_id: later.claim_id }))
 			.status,
@@ -2058,14 +2109,17 @@ test("question attachments reach only the live answering Mac through HTTP and MC
 		(await fetchBytes(file.id, headers(credential, later.claim_id))).status,
 		404,
 	);
-	assert.deepEqual(later.history, []);
+	assert.equal(Object.hasOwn(later, "history"), false);
 	const preview = await client()(
 		`/conversations/${conversation_id}/shares/preview`,
 		200,
 		{ recipient_user_id: other },
 	);
 	assert.equal(preview.withheld_turn_count, 1);
-	assert.deepEqual(preview.turns, []);
+	assert.deepEqual(
+		preview.turns.map(({ id }) => id),
+		[prior.turn.id],
+	);
 	assert.equal(
 		(
 			await complete(credential, {
@@ -2171,50 +2225,22 @@ async function startContinuity(credential: string, claim_id: string) {
 	);
 }
 
-async function recordContinuityRead(
-	credential: string,
-	claim_id: string,
-	observed: DocObservation[],
-	verified: DocObservation[] = [],
-	complete = true,
-) {
-	await withDocLink(connectionString, credential, async (tx) => {
-		const turn = await tx
-			.selectFrom("doc_turn")
-			.select(["position", sql<DocTurnClaimState>`claim_state`.as("claim")])
-			.where("claim_id", "=", claim_id)
-			.executeTakeFirstOrThrow();
-		const evidence = turn.claim.continuity?.evidence;
-		assert.ok(evidence);
-		await captureDocReadEvidence(tx, owner, turn.position, evidence, {
-			observed,
-			verified,
-			complete,
-			reads: turn.claim.reads + (turn.claim.knowledge_reads ?? 0),
-		});
-		await tx
-			.updateTable("doc_turn")
-			.set({ claim_state: sql`${JSON.stringify(turn.claim)}::jsonb` })
-			.where("claim_id", "=", claim_id)
-			.execute();
-	});
-}
-
-function finishContinuity(
+async function finishContinuity(
 	credential: string,
 	claim_id: string,
 	native_session_id?: string,
 	answer: unknown = refusal,
+	provider: "claude" | "codex" = "claude",
 ) {
-	return withDocLink(connectionString, credential, (tx, id) =>
-		finishDocTurn(tx, id, {
+	return (
+		await complete(credential, {
 			kind: "answered",
 			claim_id,
-			provider: "claude",
+			provider,
 			...(native_session_id !== undefined && { native_session_id }),
 			answer,
-		}),
-	);
+		})
+	).status;
 }
 
 async function nativeRows(conversation_id: string) {
@@ -2226,19 +2252,38 @@ async function nativeRows(conversation_id: string) {
 	return rows;
 }
 
-async function approveContinuityKnowledge(itemId: string, version: number) {
+async function approveContinuityKnowledge(
+	itemId: string,
+	version: number,
+	options: {
+		retire?: boolean;
+		supersedes?: string;
+		expiry?: { vendor: string; date: string };
+	} = {},
+) {
 	const source = randomUUID();
 	await db.query("begin");
 	try {
 		await db.query("select set_config('engine.user_id', $1, true)", [owner]);
 		if (version === 1)
-			await db.query(
-				"insert into knowledge_item (id, kind) values ($1, 'doctrine')",
-				[itemId],
-			);
+			await db.query("insert into knowledge_item (id, kind) values ($1, $2)", [
+				itemId,
+				options.expiry ? "lender_term" : "doctrine",
+			]);
 		await db.query(
-			"insert into knowledge_revision (item_id, version, title, notes) values ($1, $2, 'Synthetic guidance', 'Synthetic fixture notes.')",
-			[itemId, version],
+			`insert into knowledge_revision
+				(item_id, version, title, notes, expires_on, vendor_party_id, loan_program, measure, unit, amount)
+			 values ($1, $2, 'Synthetic guidance', 'Synthetic fixture notes.', $3, $4::uuid,
+				case when $4 is not null then 'Synthetic Program' end,
+				case when $4 is not null then 'loan_amount' end,
+				case when $4 is not null then 'usd' end,
+				case when $4 is not null then 100000 end)`,
+			[
+				itemId,
+				version,
+				options.expiry?.date ?? null,
+				options.expiry?.vendor ?? null,
+			],
 		);
 		await db.query(
 			"insert into knowledge_source (id, item_id, version, locator, observed_on) values ($1, $2, $3, 'Synthetic fixture source', knowledge_business_day())",
@@ -2248,13 +2293,18 @@ async function approveContinuityKnowledge(itemId: string, version: number) {
 			"insert into knowledge_revision_topic (item_id, version, topic) values ($1, $2, 'negotiation')",
 			[itemId, version],
 		);
+		if (options.supersedes)
+			await db.query(
+				"insert into knowledge_supersession (item_id, version, supersedes_item_id) values ($1, $2, $3)",
+				[itemId, version, options.supersedes],
+			);
 		await db.query(
 			"select decide_knowledge_revision($1, $2, 'draft', 'proposed')",
 			[itemId, version],
 		);
 		await db.query(
-			"select decide_knowledge_revision($1, $2, 'proposed', 'approved', knowledge_business_day(), knowledge_business_day())",
-			[itemId, version],
+			"select decide_knowledge_revision($1, $2, 'proposed', $3, knowledge_business_day(), knowledge_business_day())",
+			[itemId, version, options.retire ? "retired" : "approved"],
 		);
 		await db.query("commit");
 		return source;
@@ -2263,6 +2313,525 @@ async function approveContinuityKnowledge(itemId: string, version: number) {
 		throw error;
 	}
 }
+
+test("an approved knowledge pin becomes stale on retirement, supersession, or expiry", async () => {
+	const credential = await issue(owner);
+	const vendor = randomUUID();
+	await db.query(`begin; set local engine.job = 'old_system';
+		insert into role (slug, label) values ('vendor', 'Vendor') on conflict (slug) do nothing;
+		insert into party (id, kind, name) values ('${vendor}', 'company', 'Synthetic Lender');
+		insert into party_role (party_id, role) values ('${vendor}', 'vendor');
+		insert into vendor_loan_program (party_id, loan_program) values ('${vendor}', 'Synthetic Program');
+		commit;`);
+	const setDay = (day: "2026-12-01" | "2026-12-02") =>
+		db.query(
+			`create or replace function next.knowledge_business_day() returns date language sql stable return date '${day}'`,
+		);
+	const original = await db.query<{ definition: string }>(
+		"select pg_get_functiondef('next.knowledge_business_day()'::regprocedure) as definition",
+	);
+	assert.ok(original.rows[0]);
+	try {
+		await setDay("2026-12-01");
+		for (const transition of [
+			"retirement",
+			"supersession",
+			"expiry",
+		] as const) {
+			const id = randomUUID();
+			await approveContinuityKnowledge(
+				id,
+				1,
+				transition === "expiry"
+					? { expiry: { vendor, date: "2026-12-02" } }
+					: {},
+			);
+			const checkpoint: DocWorkingState = {
+				version: 1,
+				active_entities: [],
+				hypotheses: [],
+				pending_decisions: [],
+				verified_refs: [
+					{ kind: "knowledge", id, last_position: 4, revision: { version: 1 } },
+				],
+			};
+			const project = () =>
+				withDocLink(connectionString, credential, (tx, partner) =>
+					projectDocWorkingState(tx, partner, checkpoint, []),
+				);
+			assert.deepEqual(
+				await project(),
+				{ working_state: checkpoint, stale_refs: [], required_refs: [] },
+				transition,
+			);
+			if (transition === "retirement")
+				await approveContinuityKnowledge(id, 2, { retire: true });
+			if (transition === "supersession")
+				await approveContinuityKnowledge(randomUUID(), 1, { supersedes: id });
+			if (transition === "expiry") await setDay("2026-12-02");
+			assert.deepEqual(
+				await project(),
+				{
+					working_state: { ...checkpoint, verified_refs: [] },
+					stale_refs: [`knowledge:${id}`],
+					required_refs: [],
+				},
+				transition,
+			);
+		}
+	} finally {
+		await db.query(original.rows[0].definition);
+	}
+});
+
+test("Doc continuity sends real Link claims through Claude and Codex CLI stubs", async (t) => {
+	const credential = await issue(owner);
+	const dealName = "Synthetic Deal One";
+	const { ref } = await sharedDeal(dealName);
+	const itemId = randomUUID();
+	await approveContinuityKnowledge(itemId, 1);
+	const { conversation_id } = await client()("/turns", 202, {
+		...question,
+		question: "What synthetic deal and guidance are on file?",
+		context: ref,
+	});
+
+	await using temp = await mkdtempDisposable(join(process.cwd(), ".scratch."));
+	const codexHome = join(temp.path, "codex");
+	const claudeBin = join(temp.path, "fake-doc-claude.ts");
+	const codexBin = join(temp.path, "fake-doc-codex.ts");
+	await mkdir(codexHome);
+	await Promise.all([copyFile(claude, claudeBin), copyFile(codex, codexBin)]);
+	const env = {
+		DATABASE_WRITER: { connectionString },
+		DATABASE: { connectionString },
+	};
+	const prefix = "/api/engine/doc";
+	const mcpHits: string[] = [];
+	let serverError: unknown;
+	const server = createServer(async (request, response) => {
+		if (request.url !== `${prefix}/mcp` || request.method !== "POST") {
+			response.writeHead(405).end();
+			return;
+		}
+		try {
+			const headers = new Headers();
+			for (const [name, value] of Object.entries(request.headers))
+				if (typeof value === "string") headers.set(name, value);
+			request.setEncoding("utf8");
+			let body = "";
+			for await (const chunk of request) body += chunk;
+			mcpHits.push(headers.get("Doc-Claim-Id") ?? "");
+			const result = await mac.request(
+				"/mcp",
+				{ method: "POST", headers, body },
+				env,
+			);
+			response.writeHead(result.status, Object.fromEntries(result.headers));
+			response.end(await result.text());
+		} catch (error) {
+			serverError = error;
+			response.writeHead(500).end();
+		}
+	});
+	await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+	t.after(() => server.close());
+	const address = server.address();
+	assert.ok(address && typeof address === "object");
+	const engine = `http://127.0.0.1:${address.port}`;
+	const stop = new Error("Fixture complete");
+
+	async function run(
+		provider: "claude" | "codex",
+		fixture: { dealName: string; text: string; refuse?: "first" | "always" },
+		failure?:
+			| "missingSession"
+			| "coldStartup"
+			| "beforeReleaseAfterTool"
+			| "afterRelease"
+			| "afterReleaseAfterTool",
+	) {
+		const directory = provider === "claude" ? temp.path : codexHome;
+		const tracePath = join(directory, "trace.jsonl");
+		await writeFile(tracePath, "");
+		await writeFile(
+			join(directory, "user-settings.json"),
+			JSON.stringify({
+				fixtureTrace: true,
+				fixtureContinuity: { ...fixture, itemId },
+				fixtureMissingSession:
+					failure === "missingSession" ||
+					failure === "coldStartup" ||
+					failure === "beforeReleaseAfterTool",
+				fixtureColdStartupFails: failure === "coldStartup",
+				fixturePostReleaseFailure:
+					failure === "afterRelease" || failure === "afterReleaseAfterTool",
+				fixtureToolBeforeCrash: failure === "afterReleaseAfterTool",
+			}),
+		);
+		const trace = async () =>
+			(await readFile(tracePath, "utf8"))
+				.trim()
+				.split("\n")
+				.filter(Boolean)
+				.map((line) => JSON.parse(line));
+		const claims: DocTurnClaim[] = [];
+		const results: [string, number][] = [];
+		const newToolCalls = mcpHits.length;
+		let waits = 0;
+		await assert.rejects(
+			runDocLink(
+				{
+					engine,
+					credential,
+					default_backend: provider,
+					codex_home: codexHome,
+					backends: [
+						{
+							backend: provider,
+							binary: provider === "claude" ? claudeBin : codexBin,
+						},
+					],
+				},
+				{
+					managedSettings: managedSettingsIn(join(temp.path, "managed")),
+					managedCodexPolicy: [],
+					now: Date.now,
+					async wait() {
+						if (++waits === 2) throw stop;
+					},
+					async fetch(url, init) {
+						const request = new Request(url, init);
+						const path = new URL(request.url).pathname;
+						const route = path
+							.replace(`${prefix}/link/`, "/")
+							.replace(prefix, "");
+						const body =
+							route === "/result"
+								? z
+										.looseObject({ kind: z.string(), claim_id: z.uuid() })
+										.parse(await request.clone().json())
+								: undefined;
+						if (body?.kind === "started" || body?.kind === "retry_fresh") {
+							assert.ok(
+								(await trace()).every(
+									(event) => !Object.hasOwn(event, "input"),
+								),
+							);
+							assert.equal(mcpHits.length, newToolCalls);
+						}
+						if (
+							body?.kind === "retry_fresh" &&
+							failure === "beforeReleaseAfterTool"
+						) {
+							const found = await opinionTool(
+								credential,
+								body.claim_id,
+								"find",
+								{ kind: "deal", query: fixture.dealName },
+							);
+							assert.partialDeepStrictEqual(
+								JSON.parse(found.content[0]?.text ?? "null"),
+								[{ source: `deal:${ref.id}` }],
+							);
+						}
+						const response = await mac.fetch(
+							new Request(`${engine}${route}`, request),
+							env,
+						);
+						if (route === "/claim" && response.status === 200)
+							claims.push(await response.clone().json());
+						if (body) {
+							results.push([body.kind, response.status]);
+							if (response.status === 422) {
+								assert.deepEqual(await response.clone().json(), {
+									status: 422,
+									error: "follow_up_requires_read",
+								});
+								if (
+									results.filter(([, status]) => status === 422).length === 1
+								) {
+									const candidate = z
+										.record(z.string(), z.unknown())
+										.parse(body.answer);
+									const refused = await opinionTool(
+										credential,
+										body.claim_id,
+										"validate_answer",
+										candidate,
+									);
+									assert.equal(refused.isError, true);
+									assert.deepEqual(
+										JSON.parse(refused.content[0]?.text ?? "null"),
+										{
+											status: 422,
+											error: "follow_up_requires_read",
+										},
+									);
+								}
+							}
+							if (body.kind === "retry_fresh" && response.status === 204)
+								assert.deepEqual(
+									(await nativeRows(conversation_id)).map(
+										({ provider }) => provider,
+									),
+									["claude"],
+								);
+						}
+						return response;
+					},
+				},
+			),
+			(error) => error === stop,
+		);
+		if (serverError) throw serverError;
+		assert.equal(claims.length, 1);
+		const [claim] = claims;
+		assert.ok(claim);
+		assert.equal(claim.run_with?.provider, provider);
+		const reads =
+			failure === "afterReleaseAfterTool"
+				? 1
+				: fixture.refuse === "always" ||
+						(failure && failure !== "missingSession")
+					? 0
+					: 3;
+		assert.deepEqual(
+			mcpHits.slice(newToolCalls),
+			Array(reads).fill(claim.claim_id),
+		);
+		return { claim, results, events: await trace() };
+	}
+
+	const first = await run("claude", {
+		dealName,
+		text: "Synthetic guidance version 1 applies.",
+	});
+	assert.deepEqual(first.results, [
+		["started", 204],
+		["answered", 204],
+	]);
+	assert.equal(first.claim.mode, "fresh");
+	assert.deepEqual(first.events[1]?.input.history, []);
+	assert.equal(first.events[1]?.input.working_state, null);
+	const [claudePointer] = await nativeRows(conversation_id);
+	assert.equal(claudePointer.native_session_id, first.events[0]?.sessionId);
+	assert.equal(claudePointer.last_synced_turn_id, first.claim.turn.id);
+
+	const updatedName = "Synthetic Deal Two";
+	await db.query(
+		`with stamp as (select set_config('engine.job', 'old_system', true))
+		update deal set name = $2 from stamp where id = $1`,
+		[ref.id, updatedName],
+	);
+	await approveContinuityKnowledge(itemId, 2);
+	await client()("/turns", 202, { ...followUp(conversation_id), context: ref });
+	const current = {
+		dealName: updatedName,
+		text: "Synthetic guidance version 2 applies.",
+	};
+	const second = await run("claude", { ...current, refuse: "first" });
+	assert.deepEqual(second.results, [
+		["started", 204],
+		["answered", 422],
+		["answered", 204],
+	]);
+	assert.equal(second.claim.mode, "resume");
+	assert.deepEqual(second.claim.stale_refs, [
+		`deal:${ref.id}`,
+		`knowledge:${itemId}`,
+	]);
+	assert.deepEqual(second.events[1]?.input.delta_turns, []);
+	assert.equal(
+		Object.hasOwn(second.events[1]?.input ?? {}, "fallback_history"),
+		false,
+	);
+	assert.equal(second.events[2]?.sessionId, claudePointer.native_session_id);
+	assert.equal(
+		second.events[3]?.input.correction.error,
+		"follow_up_requires_read",
+	);
+	const [currentClaude] = await nativeRows(conversation_id);
+	assert.equal(currentClaude.last_synced_turn_id, second.claim.turn.id);
+
+	await db.query(
+		"insert into doc_model_choice (owner_user_id, first_provider) values ($1, 'codex')",
+		[owner],
+	);
+	t.after(() =>
+		db.query("delete from doc_model_choice where owner_user_id = $1", [owner]),
+	);
+	const ask = () =>
+		client()("/turns", 202, { ...followUp(conversation_id), context: ref });
+	await ask();
+	const third = await run("codex", current);
+	assert.deepEqual(third.results, first.results);
+	assert.equal(third.claim.mode, "fresh");
+	assert.equal(third.events[0]?.method, "thread/start");
+	assert.equal(third.events[1]?.input.history.length, 2);
+	assert.equal(
+		JSON.stringify(third.events[1]?.input).includes(
+			claudePointer.native_session_id,
+		),
+		false,
+	);
+
+	await ask();
+	const fourth = await run("codex", current);
+	assert.deepEqual(fourth.results, first.results);
+	assert.equal(fourth.claim.mode, "resume");
+	assert.equal(fourth.events[0]?.method, "thread/resume");
+	assert.equal(fourth.events[0]?.params.threadId, third.events[0]?.sessionId);
+	assert.deepEqual(fourth.events[1]?.input.delta_turns, []);
+	assert.equal(Object.hasOwn(fourth.events[1]?.input ?? {}, "history"), false);
+	const [unchangedClaude, syncedCodex] = await nativeRows(conversation_id);
+	assert.deepEqual(unchangedClaude, currentClaude);
+	assert.equal(syncedCodex.last_synced_turn_id, fourth.claim.turn.id);
+
+	await ask();
+	const retry = await run("codex", current, "missingSession");
+	assert.deepEqual(retry.results, [["retry_fresh", 204], ...first.results]);
+	assert.equal(retry.claim.mode, "resume");
+	assert.deepEqual(
+		retry.events.map(({ method }: { method?: string }) => method),
+		["thread/resume", "thread/start", undefined],
+	);
+	assert.equal(retry.events[2]?.input.history.length, 4);
+	const [keptClaude, recoveredCodex] = await nativeRows(conversation_id);
+	assert.deepEqual(keptClaude, currentClaude);
+	assert.equal(recoveredCodex.native_session_id, retry.events[1]?.sessionId);
+	assert.notEqual(
+		recoveredCodex.native_session_id,
+		syncedCodex.native_session_id,
+	);
+	assert.equal(recoveredCodex.last_synced_turn_id, retry.claim.turn.id);
+
+	const answered = {
+		claim_id: retry.claim.claim_id,
+		kind: "answered",
+		provider: "codex",
+		native_session_id: recoveredCodex.native_session_id,
+		answer: {
+			kind: "answer",
+			text: current.text,
+			sources: [`deal:${ref.id}`, `knowledge:${itemId}:2`],
+		},
+	};
+	const replay = await complete(credential, answered);
+	assert.equal(replay.status, 404);
+	assert.equal(replay.headers.get("Cache-Control"), "no-store");
+	assert.equal(await replay.text(), "");
+	assert.deepEqual(await nativeRows(conversation_id), [
+		keptClaude,
+		recoveredCodex,
+	]);
+
+	const {
+		rows: [nativeSnapshot],
+	} = await db.query(
+		"select to_jsonb(t) as value from doc_provider_thread t where conversation_id = $1 and provider = 'codex'",
+		[conversation_id],
+	);
+	assert.ok(nativeSnapshot);
+	for (const fault of [
+		"coldStartup",
+		"afterRelease",
+		"afterReleaseAfterTool",
+		"beforeReleaseAfterTool",
+	] as const) {
+		const { turn } = await ask();
+		const rejected = await run("codex", current, fault);
+		assert.equal(rejected.claim.mode, "resume");
+		assert.deepEqual(
+			rejected.results,
+			fault === "coldStartup"
+				? [
+						["retry_fresh", 204],
+						["startup_failed", 204],
+					]
+				: fault === "beforeReleaseAfterTool"
+					? [
+							["retry_fresh", 404],
+							["failed", 204],
+						]
+					: [
+							["started", 204],
+							["failed", 204],
+						],
+		);
+		assert.equal(
+			rejected.events.filter((event) => Object.hasOwn(event, "method")).length,
+			fault === "coldStartup" ? 2 : 1,
+		);
+		assert.equal(
+			rejected.events.filter((event) => Object.hasOwn(event, "input")).length,
+			fault.startsWith("afterRelease") ? 1 : 0,
+		);
+		const { rows } = await db.query(
+			"select state, answer, working_state, claim_id, claim_until from doc_turn where id = $1",
+			[turn.id],
+		);
+		assert.deepEqual(rows, [
+			{
+				state: fault === "coldStartup" ? "queued" : "failed",
+				answer: null,
+				working_state: null,
+				claim_id: null,
+				claim_until: null,
+			},
+		]);
+		assert.deepEqual(await nativeRows(conversation_id), [keptClaude]);
+		if (fault === "coldStartup")
+			await client()(`/turns/${turn.id}/cancel`, 200, {});
+		await db.query(
+			"insert into doc_provider_thread select * from jsonb_populate_record(null::doc_provider_thread, $1)",
+			[nativeSnapshot.value],
+		);
+	}
+
+	await db.query(
+		`update doc_provider_thread set expires_at = clock_timestamp() - interval '1 millisecond'
+		where conversation_id = $1 and provider = 'codex'`,
+		[conversation_id],
+	);
+	await ask();
+	const expired = await continuityClaim(credential, ["codex"]);
+	assert.equal(expired.mode, "fresh");
+	assert.deepEqual(expired.stale_refs, []);
+	assert.equal(expired.history?.length, 5);
+	assert.equal(Object.hasOwn(expired, "native_session_id"), false);
+	assert.deepEqual(await nativeRows(conversation_id), [keptClaude]);
+	assert.equal(
+		(
+			await complete(credential, {
+				kind: "failed",
+				provider: "codex",
+				claim_id: expired.claim_id,
+			})
+		).status,
+		204,
+	);
+
+	await ask();
+	const stopped = await run("codex", { ...current, refuse: "always" });
+	assert.deepEqual(stopped.results, [
+		["started", 204],
+		["answered", 422],
+		["answered", 422],
+		["failed", 204],
+	]);
+	assert.equal(
+		stopped.events.filter((event) => Object.hasOwn(event, "input")).length,
+		2,
+	);
+	const { turns } = await client()(chatPath(conversation_id), 200);
+	assert.partialDeepStrictEqual(turns.at(-1), {
+		id: stopped.claim.turn.id,
+		state: "failed",
+		answer: null,
+	});
+	assert.deepEqual(await nativeRows(conversation_id), [keptClaude]);
+});
 
 test("Doc freezes authoritative read markers and resumes the exact cursor until startup fails", async () => {
 	const credential = await issue(owner);
@@ -2313,10 +2882,6 @@ test("Doc freezes authoritative read markers and resumes the exact cursor until 
 			items: [{ item_id: item, version: 1, sources: [{ id: locator }] }],
 		},
 	);
-	await recordContinuityRead(credential, first.claim_id, evidence, [
-		ref,
-		knowledge,
-	]);
 
 	const ledger = await db.query<{ id: string }>(
 		"select id from change where table_name = 'deal' and record ->> 'id' = $1",
@@ -2437,6 +3002,7 @@ test("uncitable private observations cut off downstream history and evict the se
 	);
 
 	const email = await replyEmail();
+	await storeJobDraft(email);
 	const privateTurn = await send("/turns", 202, {
 		...followUp(conversation_id),
 		question: "Check the synthetic message.",
@@ -2444,9 +3010,17 @@ test("uncitable private observations cut off downstream history and evict the se
 	const second = await continuityClaim(credential);
 	assert.equal(second.mode, "resume");
 	await startContinuity(credential, second.claim_id);
-	await recordContinuityRead(credential, second.claim_id, [
-		{ kind: "email", id: email },
-	]);
+	const mailRead = await opinionTool(credential, second.claim_id, "read_mail", {
+		activity_id: email,
+	});
+	assert.equal(mailRead.isError, undefined);
+	assert.partialDeepStrictEqual(
+		JSON.parse(mailRead.content[0]?.text ?? "null"),
+		{
+			source: `email:${email}`,
+			body: mailQuote,
+		},
+	);
 	const mailCanary = { ...refusal, text: "SYNTH_PRIVATE_EXCERPT" };
 	assert.equal(
 		await finishContinuity(credential, second.claim_id, nativeId, mailCanary),
@@ -2490,6 +3064,7 @@ test("uncitable private observations cut off downstream history and evict the se
 		assert.equal(JSON.stringify(next).includes(secret), false);
 	}
 	assert.deepEqual(await nativeRows(conversation_id), []);
+	assert.equal(await opinionMailRead(credential, next.claim_id, email), null);
 	const { turns } = await send(chatPath(conversation_id), 200);
 	assert.deepEqual(
 		turns.find(({ id }) => id === privateTurn.turn.id)?.answer,
@@ -2527,6 +3102,199 @@ test("resume expiry rejects results and retires its uncertain native cursor", as
 		).rows[0]?.working_state,
 		null,
 	);
+});
+
+test("a confirmed sourced visual stays with the sender while the recipient starts fresh", async () => {
+	const dealName = "Synthetic Share Deal";
+	const { ref, href } = await sharedDeal(dealName);
+	const dealSource = `deal:${ref.id}`;
+	const credential = await issue(owner);
+	const send = client();
+	const { conversation_id, turn } = await send("/turns", 202, {
+		...question,
+		question: "What synthetic deal is on file?",
+		context: ref,
+	});
+	const first = await continuityClaim(credential);
+	await startContinuity(credential, first.claim_id);
+	const found = await opinionTool(credential, first.claim_id, "find", {
+		kind: "deal",
+		query: dealName,
+	});
+	assert.partialDeepStrictEqual(JSON.parse(found.content[0]?.text ?? "null"), [
+		{ source: dealSource, ref, label: dealName, href },
+	]);
+	assert.equal(
+		(
+			await opinionTool(credential, first.claim_id, "read", {
+				source: dealSource,
+			})
+		).isError,
+		undefined,
+	);
+	const proposal = await opinionTool(
+		credential,
+		first.claim_id,
+		"propose_save",
+		{
+			kind: "note",
+			source: dealSource,
+			text: "Synthetic parent receipt note.",
+		},
+	);
+	assert.equal(proposal.isError, undefined);
+	const table = {
+		kind: "table",
+		title: "Synthetic deal table",
+		columns: ["Record", "Value"],
+		rows: [
+			[{ text: "Synthetic deal", source: dealSource }, { text: "On file" }],
+		],
+	};
+	const senderNative = randomUUID();
+	assert.equal(
+		await finishContinuity(credential, first.claim_id, senderNative, {
+			kind: "answer",
+			text: "Synthetic deal is on file.",
+			sources: [dealSource],
+			proposal: JSON.parse(proposal.content[0]?.text ?? "null"),
+			visuals: [table],
+		}),
+		204,
+	);
+	const receiptKey = randomUUID();
+	const { result: receipt } = await send(
+		`/turns/${turn.id}/confirmation`,
+		200,
+		{
+			idempotency_key: receiptKey,
+			edits: {},
+		},
+	);
+	assert.partialDeepStrictEqual(receipt, { kind: "note", href });
+	assert.deepEqual(
+		(
+			await db.query(
+				`select answer->'result' as result from save_receipt
+		where idempotency_key = $1 and verb = 'doc-confirmation'`,
+				[receiptKey],
+			)
+		).rows,
+		[{ result: receipt }],
+	);
+	const saved = await chatTurn(conversation_id);
+	assert.partialDeepStrictEqual(saved, {
+		answered_by: "claude",
+		confirmation: receipt,
+		answer: {
+			visuals: [
+				{
+					...table,
+					rows: [
+						[
+							{ text: "Synthetic deal", source: { label: dealName, href } },
+							{ text: "On file" },
+						],
+					],
+				},
+			],
+		},
+	});
+
+	const mail = await replyEmail();
+	await storeJobDraft(mail);
+	await send("/turns", 202, {
+		...followUp(conversation_id),
+		question: "What did my synthetic message say?",
+	});
+	const privateClaim = await continuityClaim(credential);
+	await startContinuity(credential, privateClaim.claim_id);
+	assert.equal(
+		(await opinionMailRead(credential, privateClaim.claim_id, mail))?.source,
+		`email:${mail}`,
+	);
+	assert.equal(
+		await finishContinuity(credential, privateClaim.claim_id, senderNative, {
+			kind: "answer",
+			text: "SYNTH_PRIVATE_SHARE_MAIL",
+			sources: [`email:${mail}`],
+		}),
+		204,
+	);
+	const preview = await send(sharePreview(conversation_id), 200, {
+		recipient_user_id: other,
+	});
+	assert.equal(preview.withheld_turn_count, 1);
+	assert.deepEqual(
+		preview.turns.map(({ id }) => id),
+		[turn.id],
+	);
+	const { share_id } = await send(shareCreate(conversation_id), 201, {
+		recipient_user_id: other,
+		review_token: preview.review_token,
+	});
+	const recipient = client("dell");
+	const share = await recipient(sharePath(share_id), 200);
+	const { conversation_id: copiedId } = await recipient(
+		`${sharePath(share_id)}/continue`,
+		201,
+		{
+			review_token: share.review_token,
+		},
+	);
+	await recipient(chatPath(conversation_id), 404);
+	const copied = await chatTurn(copiedId, "dell");
+	assert.notEqual(copied?.id, turn.id);
+	assert.partialDeepStrictEqual(copied, {
+		question: turn.question,
+		confirmation: null,
+		answer: { text: "Synthetic deal is on file." },
+	});
+	assert.equal(share.turns[0]?.answer.proposal, null);
+	for (const key of ["visuals", "working_state"])
+		assert.equal(Object.hasOwn(share.turns[0]?.answer ?? {}, key), false);
+	const otherLink = await issue(other);
+	await recipient("/turns", 202, { ...followUp(copiedId), context: ref });
+	const fresh = await continuityClaim(otherLink);
+	assert.equal(fresh.mode, "fresh");
+	assert.equal(fresh.working_state, null);
+	assert.deepEqual(fresh.stale_refs, [dealSource]);
+	assert.equal(fresh.history?.length, 1);
+	for (const privateValue of [
+		mail,
+		"SYNTH_PRIVATE_SHARE_MAIL",
+		senderNative,
+		"Synthetic parent receipt note.",
+	])
+		assert.equal(JSON.stringify(fresh).includes(privateValue), false);
+	await startContinuity(otherLink, fresh.claim_id);
+	assert.equal(await opinionMailRead(otherLink, fresh.claim_id, mail), null);
+	assert.equal(
+		(
+			await opinionTool(otherLink, fresh.claim_id, "find", {
+				kind: "deal",
+				query: dealName,
+			})
+		).isError,
+		undefined,
+	);
+	assert.equal(
+		(
+			await opinionTool(otherLink, fresh.claim_id, "read", {
+				source: dealSource,
+			})
+		).isError,
+		undefined,
+	);
+	assert.equal(
+		await finishContinuity(otherLink, fresh.claim_id, randomUUID(), {
+			kind: "answer",
+			text: "Synthetic deal is ready for review.",
+			sources: [dealSource],
+		}),
+		204,
+	);
+	assert.deepEqual(await chatTurn(conversation_id), saved);
 });
 
 test("an exact-predecessor edit can fork and an advanced parent cursor uses fresh history", async () => {
@@ -2657,6 +3425,107 @@ test("a stateless backup keeps the Mac cursor and the next Claude claim starts f
 	assert.equal(returned.mode, "fresh");
 	assert.equal(returned.history?.length, 2);
 	assert.deepEqual(await nativeRows(conversation_id), original);
+});
+
+test("continuity resumes a twelve-answer delta and uses bounded history when the delta is larger", async () => {
+	const credential = await issue(owner);
+	const send = client();
+	const history = Array.from({ length: 14 }, (_, index) => ({
+		question: `Synthetic history H${index}?`,
+		answer: { ...refusal, text: `Synthetic history H${index} is filed.` },
+	}));
+	const nativeId = randomUUID();
+	const { conversation_id } = await send("/turns", 202, {
+		idempotency_key: randomUUID(),
+		question: history[0]?.question,
+	});
+	const cursors: string[] = [];
+	for (const [index, pair] of history.entries()) {
+		if (index === 7) {
+			await send("/turns", 202, {
+				...followUp(conversation_id),
+				question: "Synthetic failed question?",
+			});
+			const failed = await continuityClaim(credential);
+			await startContinuity(credential, failed.claim_id);
+			assert.equal(
+				(
+					await complete(credential, {
+						kind: "failed",
+						provider: "claude",
+						claim_id: failed.claim_id,
+					})
+				).status,
+				204,
+			);
+		}
+		if (index > 0)
+			await send("/turns", 202, {
+				...followUp(conversation_id),
+				question: pair.question,
+			});
+		const current = await continuityClaim(credential);
+		await startContinuity(credential, current.claim_id);
+		assert.equal(
+			await finishContinuity(
+				credential,
+				current.claim_id,
+				nativeId,
+				pair.answer,
+			),
+			204,
+		);
+		cursors.push(current.turn.id);
+	}
+
+	const {
+		rows: [pointer],
+	} = await db.query(
+		"select to_jsonb(t) as value from doc_provider_thread t where conversation_id = $1 and provider = 'claude'",
+		[conversation_id],
+	);
+	assert.ok(pointer);
+	for (const [cursor, expectedMode] of [
+		[cursors[1], "resume"],
+		[cursors[0], "fresh"],
+	] as const) {
+		const moved = await db.query(
+			`insert into doc_provider_thread select * from jsonb_populate_record(null::doc_provider_thread, $1)
+			on conflict (conversation_id, provider) do update set last_synced_turn_id = excluded.last_synced_turn_id`,
+			[{ ...pointer.value, last_synced_turn_id: cursor }],
+		);
+		assert.equal(moved.rowCount, 1);
+		const { turn } = await send("/turns", 202, {
+			...followUp(conversation_id),
+			question: "Synthetic current question?",
+		});
+		const current = await continuityClaim(credential);
+		assert.equal(current.mode, expectedMode);
+		assert.equal(current.turn.id, turn.id);
+		assert.deepEqual(current.stale_refs, []);
+		assert.deepEqual(
+			current.mode === "resume" ? current.delta_turns : current.history,
+			history.slice(2),
+		);
+		if (current.mode === "resume") {
+			assert.equal(current.native_session_id, nativeId);
+			assert.deepEqual(current.fallback_history, history.slice(2));
+			assert.equal(
+				(
+					await complete(credential, {
+						claim_id: current.claim_id,
+						kind: "failed",
+						provider: "claude",
+					})
+				).status,
+				204,
+			);
+			assert.deepEqual(await nativeRows(conversation_id), []);
+		} else {
+			assert.equal(Object.hasOwn(current, "native_session_id"), false);
+			assert.deepEqual(await nativeRows(conversation_id), []);
+		}
+	}
 });
 
 for (const invalidation of [
@@ -2825,6 +3694,12 @@ test("a superseded draft revision cannot advance the native cursor", async () =>
 	const claim = await continuityClaim(credential);
 	assert.equal(claim.mode, "resume");
 	await startContinuity(credential, claim.claim_id);
+	const key = `deal:${deal.id}`;
+	assert.equal(
+		(await opinionTool(credential, claim.claim_id, "read", { source: key }))
+			.isError,
+		undefined,
+	);
 	await db.query("update doc_email_draft set version = 2 where id = $1", [
 		first.turn.id,
 	]);
@@ -2832,7 +3707,7 @@ test("a superseded draft revision cannot advance the native cursor", async () =>
 		await finishContinuity(credential, claim.claim_id, nativeId, {
 			kind: "answer",
 			text: "I changed the synthetic draft.",
-			sources: [],
+			sources: [key],
 			proposal: { kind: "new_email_revision", subject: "Synthetic case" },
 		}),
 		204,

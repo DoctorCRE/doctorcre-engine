@@ -118,6 +118,46 @@ async function workflowTool(endpoint: string, claim: string) {
 	};
 }
 
+export async function answerContinuity(
+	fixture: {
+		dealName: string;
+		itemId: string;
+		text: string;
+		refuse?: "first" | "always";
+	},
+	isCorrection: boolean,
+	endpoint: string,
+	claim: string,
+) {
+	const candidate = { kind: "answer", text: fixture.text, sources: [] };
+	if (
+		fixture.refuse === "always" ||
+		(fixture.refuse === "first" && !isCorrection)
+	)
+		return candidate;
+	const tool = await workflowTool(endpoint, claim);
+	const { z } = await import("zod");
+	const source = z.object({ source: z.string() });
+	const [deal] = z
+		.array(source.extend({ ref: z.object({ id: z.uuid() }) }))
+		.parse(await tool("find", { query: fixture.dealName, kind: "deal" }));
+	assert.ok(deal);
+	assert.ok(await tool("read", { source: deal.source }));
+	const { items } = z
+		.object({ items: z.array(z.object({ evidence: source })) })
+		.parse(
+			await tool("read_knowledge_items", {
+				item_ids: [fixture.itemId],
+				deal_id: deal.ref.id,
+			}),
+		);
+	assert.equal(items.length, 1);
+	return {
+		...candidate,
+		sources: [deal.source, ...items.map((item) => item.evidence.source)],
+	};
+}
+
 export async function answerWorkflow(
 	turn: NonNullable<Awaited<ReturnType<typeof fixtureWorkflow>>>,
 	url: string,
@@ -409,18 +449,34 @@ async function serveChat(mcp: string) {
 			]);
 			const input = JSON.parse(params.input[0].text);
 			trace({ input });
-			if (settings.fixturePostReleaseFailure) process.exit(1);
 			const endpoint = mcp.match(/url="([^"]+)"/)?.[1];
+			if (settings.fixturePostReleaseFailure) {
+				if (settings.fixtureToolBeforeCrash && endpoint) {
+					const tool = await workflowTool(endpoint, claim);
+					await tool("find", {
+						kind: "deal",
+						query: settings.fixtureContinuity.dealName,
+					});
+				}
+				process.exit(1);
+			}
 			const workflow = await fixtureWorkflow(input.turn);
 			const answer =
-				workflow && endpoint && new URL(endpoint).hostname === "127.0.0.1"
-					? await answerWorkflow(workflow, endpoint, claim)
-					: {
-							kind: "answer",
-							text: "The requested record is open.",
-							sources: ["deal:example"],
-							proposal: null,
-						};
+				settings.fixtureContinuity && endpoint
+					? await answerContinuity(
+							settings.fixtureContinuity,
+							Boolean(input.correction),
+							endpoint,
+							claim,
+						)
+					: workflow && endpoint && new URL(endpoint).hostname === "127.0.0.1"
+						? await answerWorkflow(workflow, endpoint, claim)
+						: {
+								kind: "answer",
+								text: "The requested record is open.",
+								sources: ["deal:example"],
+								proposal: null,
+							};
 			const turnId = "synthetic-turn";
 			emit({ id, result: { turn: { id: turnId } } });
 			emit({

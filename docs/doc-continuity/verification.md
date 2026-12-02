@@ -53,6 +53,8 @@ Use two synthetic partners, an invented deal and knowledge item, and a synthetic
 | V9 · MC-8 to MC-10            | Reject twice in the same claim. Verify the runner stops with no accepted answer or cursor movement. Repeat with a cancelled or expired claim, an old MCP claim ID, and a duplicate completion.                                                                                                                                                                                           |
 | V10 · MC-2, MC-6, MC-7, MC-11 | Change the prompt boundary and rotate the Link in separate fixtures. Neither old ID can resume. A legacy Link receives its compatible fresh shape. File-bearing turns are ephemeral and their attachment references never appear in later hydration.                                                                                                                                     |
 
+For Codex CLI 0.172.0, record the `codex app-server` request and response for `thread/start`, `thread/resume`, or `thread/fork`. Capture the Engine's empty 204 for `kind: "started"` before the stub receives `turn/start`. Check the returned thread ID, read-only sandbox, actual process cwd, and a current MCP claim header. Check that an unsafe or unverifiable `CODEX_HOME` blocks startup before prompt release.
+
 ## Project the integrated contracts
 
 Run `npm run check` before opening the integrated review. Exercise both migration paths and the real route handlers with synthetic fixtures. Capture server and model-facing responses separately, since a warm claim contains fallback history intended only for the Link.
