@@ -2,7 +2,9 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { after, before, test } from "node:test";
 import { URL } from "node:url";
+import { exportJWK, generateKeyPair, SignJWT } from "jose";
 import pg from "pg";
+import { z } from "zod";
 import {
 	asAdmin,
 	dropTestDatabase,
@@ -369,4 +371,104 @@ test("intake answers only through its own Access application", async () => {
 		),
 		[401, "unauthorized"],
 	);
+});
+
+test("Friday intake publishes committed media and post changes once and skips a rollback", async (t) => {
+	const team = "https://intake.example.cloudflareaccess.com";
+	const audience = "made-up-intake-audience";
+	const { publicKey, privateKey } = await generateKeyPair("RS256", {
+		extractable: true,
+	});
+	const kid = "made-up-intake-key";
+	const jwk = { ...(await exportJWK(publicKey)), kid };
+	t.mock.method(globalThis, "fetch", async () =>
+		Response.json({ keys: [jwk] }),
+	);
+	const token = await new SignJWT({})
+		.setProtectedHeader({ alg: "RS256", kid })
+		.setIssuer(team)
+		.setAudience(audience)
+		.setExpirationTime("5 minutes")
+		.sign(privateKey);
+	const observer = new pg.Client({ connectionString: target.href });
+	await observer.connect();
+	t.after(() => observer.end());
+	const batches: { payload: unknown; visibleVersion: number }[] = [];
+	const bindings = {
+		...env(),
+		ACCESS_TEAM_DOMAIN: team,
+		INTAKE_ACCESS_AUD: audience,
+		LIVE_CHANNEL: {
+			getByName: () => ({
+				async fetch(request: Request) {
+					const {
+						rows: [change],
+					} = await observer.query<{ id: string }>(
+						"select id from change order by id desc limit 1",
+					);
+					batches.push({
+						payload: await request.json(),
+						visibleVersion: Number(change?.id),
+					});
+					return new Response(null, { status: 204 });
+				},
+			}),
+		},
+	};
+	const send = (path: string, init: RequestInit = {}) => {
+		const headers = new Headers(init.headers);
+		headers.set("Cf-Access-Jwt-Assertion", token);
+		return app.request(`/intake${path}`, { ...init, headers }, bindings);
+	};
+	const media = await send("/media?name=Example.jpg", {
+		method: "POST",
+		body: jpeg,
+		headers: { "content-length": String(jpeg.length) },
+	});
+	assert.equal(media.status, 201);
+	const { document_id } = z
+		.object({ document_id: z.uuid() })
+		.parse(await media.json());
+	assert.equal(batches.length, 1);
+	const [mediaBatch] = batches;
+	assert.ok(mediaBatch);
+	assert.deepEqual(mediaBatch.payload, {
+		notices: [
+			{
+				topic: "document",
+				id: document_id,
+				version: mediaBatch.visibleVersion,
+				audience: { kind: "tabs" },
+			},
+		],
+	});
+
+	const post = photoPost(60, [document_id], {
+		scheduled_at: "2027-01-18T15:00:00Z",
+	});
+	const save = (body: typeof post) =>
+		send("/posts", { method: "POST", body: JSON.stringify(body) });
+	assert.equal((await save(post)).status, 201);
+	assert.equal(batches.length, 2);
+	const [, postBatch] = batches;
+	assert.ok(postBatch);
+	assert.partialDeepStrictEqual(postBatch.payload, {
+		notices: [
+			{ topic: "post", id: post.id, audience: { kind: "tabs" } },
+			{ topic: "post_text", audience: { kind: "tabs" } },
+			{
+				topic: "post_media",
+				version: postBatch.visibleVersion,
+				audience: { kind: "tabs" },
+			},
+		],
+	});
+	assert.deepEqual(await refusal(await save(post)), [409, "post_exists"]);
+	const rejected = { ...post, id: id(61), media: [id(99)] };
+	assert.deepEqual(await refusal(await save(rejected)), [
+		422,
+		"unknown_document",
+	]);
+	assert.equal((await send(`/posts/${rejected.id}`)).status, 404);
+	assert.equal(batches.length, 2);
 });

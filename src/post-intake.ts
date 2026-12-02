@@ -1,8 +1,12 @@
 import { type Context, Hono } from "hono";
+import { sql, type Transaction } from "kysely";
+import { jsonArrayFrom, jsonObjectFrom } from "kysely/helpers/postgres";
 import pg from "pg";
 import { isInstant } from "./calendar-date.ts";
+import { nextTransaction } from "./next-connection.ts";
+import type { DB } from "./next-database.d.ts";
 import { storeMedia } from "./post-media.ts";
-import { DATABASE_UNAVAILABLE } from "./reader.ts";
+import { asText, DATABASE_UNAVAILABLE } from "./reader.ts";
 import { isUuid } from "./uuid.ts";
 
 export type IntakeEnv = {
@@ -32,16 +36,38 @@ const REFUSALS: Record<string, string> = {
 	post_media_type_fits_format: "media_type_does_not_fit_format",
 };
 
-const POST = `select jsonb_build_object(
-	'id', p.id, 'social_account_id', p.social_account_id, 'platform', p.platform, 'format', p.format,
-	'scheduled_at', p.scheduled_at, 'status', p.status, 'reason', p.reason,
-	'platform_post_id', p.platform_post_id, 'published_at', p.published_at,
-	'text', (select jsonb_build_object('version', t.version, 'body', t.body)
-		from post_text t where t.post_id = p.id order by t.version desc limit 1),
-	'media', coalesce((select jsonb_agg(jsonb_build_object('position', m.position,
-		'document_id', m.document_id, 'content_type', m.content_type) order by m.position)
-		from post_media m where m.post_id = p.id), '[]')
-) as post from post p`;
+function selectPosts(db: Transaction<DB>) {
+	return db
+		.selectFrom("post")
+		.select([
+			"id",
+			"social_account_id",
+			"platform",
+			"format",
+			"status",
+			"reason",
+			"platform_post_id",
+		])
+		.select((eb) => [
+			asText(eb.ref("scheduled_at")).$notNull().as("scheduled_at"),
+			asText(eb.ref("published_at")).as("published_at"),
+			jsonObjectFrom(
+				eb
+					.selectFrom("post_text")
+					.select(["version", "body"])
+					.whereRef("post_text.post_id", "=", "post.id")
+					.orderBy("version", "desc")
+					.limit(1),
+			).as("text"),
+			jsonArrayFrom(
+				eb
+					.selectFrom("post_media")
+					.select(["position", "document_id", "content_type"])
+					.whereRef("post_media.post_id", "=", "post.id")
+					.orderBy("position"),
+			).as("media"),
+		]);
+}
 
 // JavaScript rolls 2027-02-30 into March, so a date must read back as written.
 function calendarDay(date: string) {
@@ -83,30 +109,30 @@ class Refused extends Error {}
 
 async function inTransaction<T>(
 	c: Context<IntakeEnv>,
-	run: (db: pg.Client) => Promise<T>,
+	mode: "job" | "save",
+	run: (db: Transaction<DB>) => Promise<T>,
 ): Promise<T | Response> {
 	const database = c.env.NEXT_DATABASE;
 	if (!database) return c.json(DATABASE_UNAVAILABLE, 503);
-	const db = new pg.Client({ connectionString: database.connectionString });
-	db.on("error", () => {});
-	await db.connect();
 	try {
-		await db.query(
-			"begin; set local time zone 'UTC'; set local engine.job = 'intake'",
+		return await nextTransaction(
+			database.connectionString,
+			mode,
+			async (db) => {
+				// Preserve the connection's read-only default when save mode starts read-write.
+				await sql`select set_config('engine.job', 'intake', true),
+				case when current_setting('default_transaction_read_only') = 'on'
+					then set_config('transaction_read_only', 'on', true) end`.execute(db);
+				return run(db);
+			},
 		);
-		const result = await run(db);
-		await db.query("commit");
-		return result;
 	} catch (error) {
-		await db.query("rollback");
 		const refusal =
 			error instanceof Refused
 				? error.message
 				: error instanceof pg.DatabaseError && REFUSALS[error.constraint ?? ""];
 		if (!refusal) throw error;
 		return c.json({ error: refusal }, refusal === "post_exists" ? 409 : 422);
-	} finally {
-		await db.end();
 	}
 }
 
@@ -138,11 +164,17 @@ intake.post("/media", async (c) => {
 	if ("refused" in stored) return c.json({ error: stored.refused }, 422);
 	// Stored before its row, so a document never names a missing file.
 	try {
-		return await inTransaction(c, async (db) => {
-			await db.query(
-				"insert into document (id, name, r2_key, content_type) values ($1, $2, $3, $4)",
-				[id, name, stored.key, stored.type],
-			);
+		return await inTransaction(c, "save", async (db) => {
+			await db
+				.insertInto("document")
+				.values({
+					id,
+					name,
+					r2_key: stored.key,
+					content_type: stored.type,
+					changed_at: sql<string>`now()`,
+				})
+				.execute();
 			return c.json({ document_id: id, content_type: stored.type }, 201);
 		});
 	} catch (error) {
@@ -155,51 +187,99 @@ intake.post("/media", async (c) => {
 intake.post("/posts", async (c) => {
 	const post = parsePost(await c.req.json().catch(() => undefined));
 	if (!post) return c.json({ error: "invalid_post" }, 400);
-	return inTransaction(c, async (db) => {
-		const created = await db.query(
-			`insert into post (id, social_account_id, platform, format, scheduled_at)
-			select $1, id, platform, $3, $4 from social_account where id = $2`,
-			[post.id, post.social_account_id, post.format, post.scheduled_at],
-		);
-		if (created.rowCount === 0) throw new Refused("unknown_account");
-		await db.query(
-			"insert into post_text (post_id, version, body) values ($1, 1, $2)",
-			[post.id, post.text],
-		);
-		const media = await db.query(
-			`insert into post_media (post_id, format, position, document_id, content_type)
-			select $1, $2, m.position, d.id, d.content_type
-			from unnest($3::uuid[]) with ordinality m (document_id, position)
-			join document d on d.id = m.document_id and d.content_type is not null`,
-			[post.id, post.format, post.media],
-		);
+	return inTransaction(c, "save", async (db) => {
+		const created = await db
+			.insertInto("post")
+			.columns([
+				"id",
+				"social_account_id",
+				"platform",
+				"format",
+				"scheduled_at",
+			])
+			.expression((eb) =>
+				eb
+					.selectFrom("social_account")
+					.select([
+						eb.val(post.id).as("id"),
+						"id as social_account_id",
+						"platform",
+						eb.val(post.format).as("format"),
+						eb.val(post.scheduled_at).as("scheduled_at"),
+					])
+					.where("id", "=", post.social_account_id),
+			)
+			.executeTakeFirstOrThrow();
+		if (created.numInsertedOrUpdatedRows === 0n)
+			throw new Refused("unknown_account");
+		await db
+			.insertInto("post_text")
+			.values({
+				post_id: post.id,
+				version: 1,
+				body: post.text,
+				changed_at: sql<string>`now()`,
+			})
+			.execute();
+		const requested = sql<{ document_id: string; position: string }>`
+			unnest(${post.media}::uuid[]) with ordinality
+		`.as<"requested">(sql`requested(document_id, position)`);
+		const media = await db
+			.insertInto("post_media")
+			.columns(["post_id", "format", "position", "document_id", "content_type"])
+			.expression((eb) =>
+				eb
+					.selectFrom(requested)
+					.innerJoin("document", "document.id", "requested.document_id")
+					.select([
+						eb.val(post.id).as("post_id"),
+						eb.val(post.format).as("format"),
+						"requested.position",
+						"document.id as document_id",
+						"document.content_type",
+					])
+					.where("document.content_type", "is not", null),
+			)
+			.executeTakeFirstOrThrow();
 		// Only a file intake stored has a type.
-		if (media.rowCount !== post.media.length)
+		if (media.numInsertedOrUpdatedRows !== BigInt(post.media.length))
 			throw new Refused("unknown_document");
-		const { rows } = await db.query(`${POST} where p.id = $1`, [post.id]);
-		return c.json(rows[0].post, 201);
+		const saved = await selectPosts(db)
+			.where("post.id", "=", post.id)
+			.executeTakeFirstOrThrow();
+		return c.json(saved, 201);
 	});
 });
 
 intake.get("/posts", async (c) => {
 	const week = c.req.query("week");
 	if (!isMonday(week)) return c.json({ error: "invalid_week" }, 400);
-	return inTransaction(c, async (db) => {
-		const { rows } = await db.query(
-			`${POST} where p.scheduled_at >= $1::date::timestamp at time zone 'America/Chicago'
-				and p.scheduled_at < ($1::date + 7)::timestamp at time zone 'America/Chicago'
-			order by p.scheduled_at, p.id`,
-			[week],
-		);
-		return c.json({ posts: rows.map((row) => row.post) });
+	return inTransaction(c, "job", async (db) => {
+		const posts = await selectPosts(db)
+			.where(
+				"post.scheduled_at",
+				">=",
+				sql<string>`${week}::date::timestamp at time zone 'America/Chicago'`,
+			)
+			.where(
+				"post.scheduled_at",
+				"<",
+				sql<string>`(${week}::date + 7)::timestamp at time zone 'America/Chicago'`,
+			)
+			.orderBy("post.scheduled_at")
+			.orderBy("post.id")
+			.execute();
+		return c.json({ posts });
 	});
 });
 
 intake.get("/posts/:id", async (c) => {
 	const id = c.req.param("id");
 	if (!isUuid(id)) return c.json({ error: "not_found" }, 404);
-	return inTransaction(c, async (db) => {
-		const { rows } = await db.query(`${POST} where p.id = $1`, [id]);
-		return rows[0] ? c.json(rows[0].post) : c.json({ error: "not_found" }, 404);
+	return inTransaction(c, "job", async (db) => {
+		const post = await selectPosts(db)
+			.where("post.id", "=", id)
+			.executeTakeFirst();
+		return post ? c.json(post) : c.json({ error: "not_found" }, 404);
 	});
 });
