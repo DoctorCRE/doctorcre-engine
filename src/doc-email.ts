@@ -337,12 +337,15 @@ export async function checkDocEmailDestination(
 	}
 	const {
 		rows: [held],
-	} = await sql<{ reason: string }>`
+	} = await sql<{ reason: string | null }>`
 		with parties as (
 			select party_id from party_email where address = any(${recipients}::text[])
 			union select ${draft.target_id}::uuid where ${draft.target_kind} <> 'deal'
 		)
-		select h.reason from active_do_not_contact h where h.party_id in (
+		select case when visible.id is not null then h.reason end as reason
+		from active_do_not_contact h
+		left join party visible on visible.id = h.party_id
+		where h.party_id in (
 			select party_id from parties
 			union select company_id from party_company link join parties p on p.party_id = link.person_id
 			where (started_on is null or started_on <= current_date) and (ended_on is null or ended_on > current_date)

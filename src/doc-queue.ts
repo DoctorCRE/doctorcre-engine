@@ -598,7 +598,9 @@ async function claimDocTurn(
 		};
 	} else {
 		dispatch = {
-			history: await recentDocTurns(tx, conversation_id, turn.position),
+			history: access?.unavailable
+				? []
+				: await recentDocTurns(tx, conversation_id, turn.position),
 		};
 	}
 	const clause = documentClause ?? opinionClause;

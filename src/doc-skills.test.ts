@@ -544,13 +544,37 @@ test("Catch me up saves a private sourced tour, binds each ask, and offers Rewri
 		async (test) => {
 			const stop = refresh.stops[0];
 			assert.ok(stop);
-			const queue = async () =>
+			const queue = (conversation_id?: string) =>
 				joe("/turns", 202, {
 					...question,
 					idempotency_key: randomUUID(),
 					context: stop.ask_about_this,
+					...(conversation_id && { conversation_id }),
 				});
-			const queued = [await queue(), await queue(), await queue()];
+			const { conversation_id } = await queue();
+			const earlier = await claim(firstLink);
+			await useTool(firstLink, earlier.claim_id, "read", { source });
+			const answerText = `Earlier tour answer: ${stop.text}`;
+			const result = await complete(firstLink, {
+				kind: "answered",
+				claim_id: earlier.claim_id,
+				answer: { kind: "answer", text: answerText, sources: [source] },
+			});
+			assert.equal(result.status, 204, await result.text());
+			assert.partialDeepStrictEqual(
+				(await joe(chatPath(conversation_id), 200)).turns[0],
+				{
+					answer: {
+						text: answerText,
+						sources: [{ label: "Example Call Prep Clinic" }],
+					},
+				},
+			);
+			const queued = [
+				await queue(),
+				await queue(),
+				await queue(conversation_id),
+			];
 			await db.query(`alter table deal enable row level security;
 			create policy synthetic_tour_visibility on deal for select to engine, engine_reader
 			using (id <> '${deal.ref.id}'::uuid)`);
@@ -1645,6 +1669,79 @@ test("the Doc email fence refuses a changed destination or a new contact hold", 
 		);
 	}
 });
+
+for (const step of ["approval", "dispatch"]) {
+	test(`a hidden employer blocks company-vendor email ${step} without exposing its hold reason`, async (t) => {
+		const send = client();
+		const address = `${randomUUID()}@example.test`;
+		const { vendor, free } = await exampleOutreachVendor(address);
+		const employer = randomUUID();
+		const hold = "Synthetic affiliated employer hold.";
+		await db.query(`begin; set local engine.job = 'old_system';
+		insert into party (id, kind, name) values ('${employer}', 'company', 'Example Employer');
+		insert into party_company (person_id, company_id) values ('${free}', '${employer}');
+		commit;`);
+		await db.query(`alter table party enable row level security;
+		create policy synthetic_employer_visibility on party for select to engine, engine_reader
+		using (id <> '${employer}'::uuid)`);
+		t.after(() =>
+			db.query(
+				"drop policy synthetic_employer_visibility on party; alter table party disable row level security",
+			),
+		);
+		const addHold = () =>
+			db.query(
+				`with stamp as (select set_config('engine.job', 'old_system', true))
+			insert into do_not_contact (party_id, reason) select $1, $2 from stamp`,
+				[employer, hold],
+			);
+		const { read, path } = await newDocEmail(send, {
+			kind: "vendor",
+			id: vendor,
+			skill: "vendor_outreach",
+		});
+		const draft = await read();
+		const approve = (status: number) =>
+			send(`${path}/approval`, status, {
+				idempotency_key: randomUUID(),
+				version: draft.version,
+				subject: draft.subject,
+				body: draft.body,
+				recipients: [address],
+			});
+		const blocked = {
+			error: "draft_changed",
+			reason: "recipient_blocked",
+			hold_reason: null,
+		};
+		if (step === "approval") {
+			await addHold();
+			assert.partialDeepStrictEqual(await approve(409), blocked);
+			assert.deepEqual(await read(), { ...draft, copies: [] });
+			return;
+		}
+		const [copy] = docEmailCard.parse(await approve(200)).copies;
+		assert.ok(copy);
+		const base = `/reply-drafts/${copy.draft_id}`;
+		const { version } = copy;
+		const lease = await docEmailJob(`${base}/claim`, 200, { version });
+		await addHold();
+		assert.partialDeepStrictEqual(
+			await docEmailJob(`${base}/dispatch`, 409, {
+				version,
+				claim_token: lease.claim_token,
+				manifest_sha256: lease.manifest_sha256,
+				attempt_id: randomUUID(),
+			}),
+			blocked,
+		);
+		assert.partialDeepStrictEqual((await read()).copies[0], {
+			outcome: "failed",
+			failure_reason: "recipient_blocked",
+			refusal_reason: "recipient_blocked",
+		});
+	});
+}
 
 async function skillTool(
 	credential: string,
