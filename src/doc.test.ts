@@ -1045,7 +1045,7 @@ test("the claim-state migration preserves old turns and enforces one queued or w
 		drop table doc_knowledge_revision, doc_skill_session, doc_chat_share;
 		alter table home_update drop constraint home_update_doc_child, drop constraint home_update_doc_turn;
 		drop table doc_standing_occurrence, doc_standing_job, doc_turn_attachment;
-		drop table doc_child_job, doc_turn, doc_conversation`);
+		drop table doc_provider_thread, doc_child_job, doc_turn, doc_conversation`);
 	await old.db.query(await readSchema("add-doc-conversations.sql"));
 	const partner = randomUUID();
 	const chat = randomUUID();

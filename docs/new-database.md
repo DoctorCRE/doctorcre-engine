@@ -2216,6 +2216,12 @@ The engine queues a new turn when the chat has no active or waiting turn. The en
 
 The signed-in owner's turn receipt from `POST /api/engine/doc/turns` and turns from `GET /api/engine/doc/conversations/{id}` include `has_question_files`. The boolean is true when the partner attached files to that question and false for a plain question. Shared read-only copies omit the field.
 
+### Continuity storage
+
+Apply [the continuity migration](../schema/add-doc-continuity.sql) after the child job migration on an existing database. Fresh installs include both. `doc_turn.working_state` is SQL null for older turns and turns awaiting an answer. An answered turn can store a closed version 1 checkpoint with four arrays and a limit of 2,048 UTF-8 bytes in PostgreSQL's JSONB text form. The [working-state contract](doc-continuity/flows.md#2a-g1-working-state-and-freshness) defines the fields, how settlement fits a snapshot, and how claims recheck its references.
+
+`doc_provider_thread` holds one native Claude or Codex session per conversation and provider. The foreign keys tie the row to a partner-owned conversation and `last_synced_turn_id` to a turn in that exact conversation. Each row holds the native session ID, Link credential hash, prompt boundary, unique typed source refs, and expiry. `stale_reason` stays SQL null. The [claim and settlement contract](doc-continuity/flows.md#mc-1-through-mc-3-ownership-and-source-inventory) governs reuse and deletion. Only the stamped owner transaction on the engine writer can access either storage field. Partner and share responses omit both.
+
 ### Lead child jobs
 
 The [child job migration](../schema/add-doc-child-jobs.sql) adds `doc_child_job`. Each attempt binds a stamped partner, an exact conversation and parent turn, and the lead's canonical `party_id`. Foreign keys enforce those links, including the original attempt on a retry. Each chat assigns increasing positions to show submission order. Jobs enter a partner-wide queue in submission order. Five slots cover all queued, working and needs-answer attempts across that partner's chats. PostgreSQL enforces two working slots per partner. Ordinary turns keep their own active and waiting slots and get first pick at each poll.

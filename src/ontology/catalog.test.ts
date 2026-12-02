@@ -9,6 +9,10 @@ before(async () => {
 	await setup();
 	// Rewind the current database to the schema the historical publications describe.
 	await db.query(`
+		drop table next.doc_provider_thread;
+		alter table next.doc_turn drop column working_state;
+		drop type next.doc_native_provider;
+		drop function next.valid_doc_working_state(jsonb), next.valid_doc_observed_sources(jsonb);
 		drop function next.deal_active_concepts(uuid), next.live_knowledge_revision(uuid, date),
 			next.knowledge_source_accessible_to(uuid, uuid, uuid, uuid),
 			next.guard_knowledge_supersession() cascade;

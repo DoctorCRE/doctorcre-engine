@@ -102,16 +102,29 @@ flowchart LR
   center --- center
   n2["Doc email draft"]
   center --- n2
-  n3["Doc skill session"]
+  n3["Doc provider thread"]
   center --- n3
-  n4["Doc standing job"]
+  n4["Doc skill session"]
   center --- n4
-  n5["Doc standing occurrence"]
+  n5["Doc standing job"]
   center --- n5
-  n6["Doc turn"]
+  n6["Doc standing occurrence"]
   center --- n6
-  n7["Users and jobs (area)"]
+  n7["Doc turn"]
   center --- n7
+```
+
+```mermaid
+---
+config:
+  layout: elk
+  flowchart:
+    htmlLabels: false
+---
+flowchart LR
+  center["Doc conversation"]
+  n0["Users and jobs (area)"]
+  center --- n0
 ```
 
 ### Doc email draft
@@ -254,6 +267,23 @@ flowchart LR
   center --- n0
 ```
 
+### Doc provider thread
+
+```mermaid
+---
+config:
+  layout: elk
+  flowchart:
+    htmlLabels: false
+---
+flowchart LR
+  center["Doc provider thread"]
+  n0["Doc conversation"]
+  center --- n0
+  n1["Doc turn"]
+  center --- n1
+```
+
 ### Doc skill session
 
 ```mermaid
@@ -334,11 +364,11 @@ flowchart LR
   center --- n3
   n4["Doc knowledge revision"]
   center --- n4
-  n5["Doc skill session"]
+  n5["Doc provider thread"]
   center --- n5
-  n6["Doc standing occurrence"]
+  n6["Doc skill session"]
   center --- n6
-  n7["Doc turn attachment"]
+  n7["Doc standing occurrence"]
   center --- n7
 ```
 
@@ -351,10 +381,12 @@ config:
 ---
 flowchart LR
   center["Doc turn"]
-  n0["Email (area)"]
+  n0["Doc turn attachment"]
   center --- n0
-  n1["Home and calendar (area)"]
+  n1["Email (area)"]
   center --- n1
+  n2["Home and calendar (area)"]
+  center --- n2
 ```
 
 ### Doc turn attachment
@@ -487,6 +519,8 @@ flowchart LR
 | [doc_link](next.doc_link.md) (`owner_user_id`, `is_account_partner`)                                                 | [app_user](next.app_user.md) (`id`, `is_account_partner`)                                                      |
 | [doc_link_provider](next.doc_link_provider.md) (`owner_user_id`)                                                     | [doc_link](next.doc_link.md) (`owner_user_id`)                                                                 |
 | [doc_model_choice](next.doc_model_choice.md) (`owner_user_id`, `is_account_partner`)                                 | [app_user](next.app_user.md) (`id`, `is_account_partner`)                                                      |
+| [doc_provider_thread](next.doc_provider_thread.md) (`conversation_id`, `owner_user_id`)                              | [doc_conversation](next.doc_conversation.md) (`id`, `owner_user_id`)                                           |
+| [doc_provider_thread](next.doc_provider_thread.md) (`last_synced_turn_id`, `owner_user_id`, `conversation_id`)       | [doc_turn](next.doc_turn.md) (`id`, `owner_user_id`, `conversation_id`)                                        |
 | [doc_skill_push_event](next.doc_skill_push_event.md) (`user_id`, `event_key`)                                        | [home_update](next.home_update.md) (`user_id`, `event_key`)                                                    |
 | [doc_skill_session](next.doc_skill_session.md) (`deal_id`)                                                           | [deal](next.deal.md) (`id`)                                                                                    |
 | [doc_skill_session](next.doc_skill_session.md) (`conversation_id`, `owner_user_id`)                                  | [doc_conversation](next.doc_conversation.md) (`id`, `owner_user_id`)                                           |
@@ -534,6 +568,7 @@ Numbers count foreign keys between the two areas.
 - [Doc link](next.doc_link.md)
 - [Doc link provider](next.doc_link_provider.md)
 - [Doc model choice](next.doc_model_choice.md)
+- [Doc provider thread](next.doc_provider_thread.md)
 - [Doc skill session](next.doc_skill_session.md)
 - [Doc standing job](next.doc_standing_job.md)
 - [Doc standing occurrence](next.doc_standing_occurrence.md)

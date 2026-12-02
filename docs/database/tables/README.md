@@ -103,11 +103,12 @@
 | [next.doc_link](next.doc_link.md)                                                           | 8       |         | BASE TABLE |
 | [next.doc_link_provider](next.doc_link_provider.md)                                         | 8       |         | BASE TABLE |
 | [next.doc_model_choice](next.doc_model_choice.md)                                           | 9       |         | BASE TABLE |
+| [next.doc_provider_thread](next.doc_provider_thread.md)                                     | 10      |         | BASE TABLE |
 | [next.doc_skill_push_event](next.doc_skill_push_event.md)                                   | 3       |         | BASE TABLE |
 | [next.doc_skill_session](next.doc_skill_session.md)                                         | 10      |         | BASE TABLE |
 | [next.doc_standing_job](next.doc_standing_job.md)                                           | 12      |         | BASE TABLE |
 | [next.doc_standing_occurrence](next.doc_standing_occurrence.md)                             | 14      |         | BASE TABLE |
-| [next.doc_turn](next.doc_turn.md)                                                           | 20      |         | BASE TABLE |
+| [next.doc_turn](next.doc_turn.md)                                                           | 21      |         | BASE TABLE |
 | [next.doc_turn_attachment](next.doc_turn_attachment.md)                                     | 12      |         | BASE TABLE |
 | [next.document](next.document.md)                                                           | 18      |         | BASE TABLE |
 | [next.document_extraction](next.document_extraction.md)                                     | 17      |         | BASE TABLE |
@@ -652,6 +653,8 @@
 | next.trimmed_texts                               | bool                | items text[]                                                                                                                                                                                                                | FUNCTION |
 | next.ts_dist                                     | interval            | timestamp without time zone, timestamp without time zone                                                                                                                                                                    | FUNCTION |
 | next.tstz_dist                                   | interval            | timestamp with time zone, timestamp with time zone                                                                                                                                                                          | FUNCTION |
+| next.valid_doc_observed_sources                  | bool                | sources jsonb                                                                                                                                                                                                               | FUNCTION |
+| next.valid_doc_working_state                     | bool                | snapshot jsonb                                                                                                                                                                                                              | FUNCTION |
 | next.valid_evidence_locators                     | bool                | locators text[]                                                                                                                                                                                                             | FUNCTION |
 | next.valid_knowledge_amounts                     | bool                | metric text, quantity numeric, upper_quantity numeric, base_quantity numeric                                                                                                                                                | FUNCTION |
 | next.valid_warning_offsets                       | bool                | offsets smallint[]                                                                                                                                                                                                          | FUNCTION |
@@ -699,6 +702,12 @@
 | public.word_similarity_dist_commutator_op        | float4              | text, text                                                                                                                                                                                                                  | FUNCTION |
 | public.word_similarity_dist_op                   | float4              | text, text                                                                                                                                                                                                                  | FUNCTION |
 | public.word_similarity_op                        | bool                | text, text                                                                                                                                                                                                                  | FUNCTION |
+
+## Enums
+
+| Name                     | Values        |
+| ------------------------ | ------------- |
+| next.doc_native_provider | claude, codex |
 
 ---
 
