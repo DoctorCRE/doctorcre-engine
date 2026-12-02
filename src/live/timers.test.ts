@@ -221,3 +221,50 @@ function queueFlush(h: ReturnType<typeof channelTest>, at: number) {
 	publishNotices(state, noSockets, [{ ...notice, version: 2 }], at + 1);
 	h.seed(state);
 }
+
+test("a claim expires on schedule while another backup is running", async (t) => {
+	const start = Date.parse("2026-03-08T12:00:00Z");
+	t.mock.timers.enable({ apis: ["Date"], now: start });
+	const model = Promise.withResolvers<boolean>();
+	const calls: { kinds: string[]; allowBackup: boolean }[] = [];
+	t.after(() => model.resolve(false));
+	const h = channelTest(t, {
+		LIVE_DOOR: {
+			due(items, allowBackup) {
+				calls.push({ kinds: items.map(({ kind }) => kind), allowBackup });
+				return calls.length === 1 ? model.promise : Promise.resolve(false);
+			},
+		},
+	});
+	const dueAt = start + 10_000;
+	const response = await h.fetch(
+		new Request("https://live-channel.internal/timers", {
+			method: "POST",
+			body: JSON.stringify([
+				{ kind: "sweep", dueAt: start },
+				{ kind: "claim_expiry", queue: "turn", userId, workId, dueAt },
+			]),
+		}),
+	);
+	assert.equal(response.status, 204);
+	await h.alarm();
+	assert.equal(h.alarmAt(), dueAt);
+
+	t.mock.timers.setTime(dueAt);
+	await h.alarm();
+	assert.deepEqual(calls, [
+		{ kinds: ["sweep"], allowBackup: true },
+		{ kinds: ["claim_expiry"], allowBackup: false },
+	]);
+	await setImmediate();
+
+	t.mock.timers.setTime(start + 45_000);
+	model.resolve(false);
+	await h.settleBackground();
+	assert.equal(h.alarmAt(), dueAt);
+	await h.alarm();
+	await h.settleBackground();
+	assert.deepEqual(calls.slice(2), [
+		{ kinds: ["claim_pickup"], allowBackup: true },
+	]);
+});

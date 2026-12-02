@@ -22,7 +22,7 @@ import {
 import type { WorkDue } from "./live/core.ts";
 import { DocNotices } from "./live/doc-notices.ts";
 import type { LiveChannelBinding } from "./live/session.ts";
-import { requestTimers, type WorkTimer } from "./live/timers.ts";
+import { requestTimers } from "./live/timers.ts";
 import { nextTransaction } from "./next-connection.ts";
 import type { WriterEnv } from "./save.ts";
 
@@ -310,9 +310,7 @@ export async function dispatchDueDocBackup(
 	const writer = env.DATABASE_WRITER?.connectionString;
 	if (!writer) return false;
 	const work = Map.groupBy(
-		items.filter(
-			(item): item is WorkTimer & { key: string } => "userId" in item,
-		),
+		items.filter((item) => "userId" in item),
 		(item) => item.userId,
 	);
 	const owners = [];
@@ -337,6 +335,7 @@ export async function dispatchDueDocBackup(
 					)
 				)
 					await expireDocTurns(tx, owner);
+				if (!allowBackup) return false;
 
 				for (const timer of timers) {
 					if (timer.queue === "child") continue;

@@ -10,8 +10,8 @@ import {
 	type LiveSocket,
 	macLinkTag,
 	macTags,
-	nextAlarmAt,
 	type NoticeInput,
+	nextAlarmAt,
 	publishNotices,
 	runAlarm,
 	scheduleDue,
@@ -287,26 +287,43 @@ export class LiveChannel {
 		}
 		if (!dueItems.length) return this.#armAlarm(now, tabAlarmAt);
 
-		this.#workRetryAt = retryAt;
+		const expiries = dueItems.filter((item) => item.kind === "claim_expiry");
+		const backup = dueItems.filter((item) => item.kind !== "claim_expiry");
+		if (backup.length) this.#workRetryAt = retryAt;
 		try {
 			await this.#armAlarm(now, tabAlarmAt);
 		} catch (error) {
-			this.#workRetryAt = undefined;
+			if (backup.length) this.#workRetryAt = undefined;
 			throw error;
 		}
-		this.#ctx.waitUntil(this.#dispatchDue(dueItems, !cooling, retryAt));
+		if (expiries.length)
+			this.#ctx.waitUntil(this.#dispatchDue(expiries, retryAt, "expire"));
+		if (backup.length)
+			this.#ctx.waitUntil(
+				this.#dispatchDue(backup, retryAt, cooling ? "cooldown" : "backup"),
+			);
 	}
 
-	async #dispatchDue(items: WorkDue[], allowBackup: boolean, retryAt: number) {
+	async #dispatchDue(
+		items: WorkDue[],
+		retryAt: number,
+		mode: "expire" | "cooldown" | "backup",
+	) {
 		const { kv } = this.#ctx.storage;
 		try {
-			const exhausted = await this.#door.due(items, allowBackup);
+			const exhausted = await this.#door.due(items, mode === "backup");
 			const current =
 				kv.get<ChannelState>("channel") ??
 				createChannelState(crypto.randomUUID());
 			for (const item of items) {
-				if (current.due[item.key]?.dueAt === retryAt)
-					delete current.due[item.key];
+				if (current.due[item.key]?.dueAt !== retryAt) continue;
+				delete current.due[item.key];
+				if (item.kind === "claim_expiry" && item.queue !== "child")
+					scheduleDue(current, {
+						...item,
+						queue: item.queue,
+						kind: "claim_pickup",
+					});
 			}
 			if (exhausted)
 				scheduleDue(current, {
@@ -318,7 +335,7 @@ export class LiveChannel {
 		} catch (error) {
 			console.warn("live_due_failed", failureKind(error));
 		}
-		this.#workRetryAt = undefined;
+		if (mode !== "expire") this.#workRetryAt = undefined;
 		await this.#armAlarm(Date.now()).catch((error: unknown) =>
 			console.warn("live_alarm_rearm_failed", failureKind(error)),
 		);

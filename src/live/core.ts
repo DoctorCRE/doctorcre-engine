@@ -1,5 +1,5 @@
 import type { DealPresenceSnapshot } from "./deal-presence.ts";
-import type { TimerRequest } from "./timers.ts";
+import type { TimerRequest, WorkTimer } from "./timers.ts";
 
 export const REPLAY_WINDOW_MS = 24 * 60 * 60 * 1000;
 export const MAX_REPLAY_NOTICES = 2_000;
@@ -42,6 +42,9 @@ export type ServerMessage =
 
 export type WorkDue = (
 	| TimerRequest
+	| (Omit<Extract<WorkTimer, { kind: "backup" }>, "kind"> & {
+			readonly kind: "claim_pickup";
+	  })
 	| { readonly kind: "credit_retry"; readonly dueAt: number }
 ) & { readonly key: string };
 
@@ -127,7 +130,9 @@ const earliest = (times: Iterable<number>) => {
 	return min;
 };
 const alarmTime = (entry: DueEntry, workNotBefore: number) =>
-	entry.kind === "flush" || entry.kind === "day"
+	entry.kind === "flush" ||
+	entry.kind === "day" ||
+	entry.kind === "claim_expiry"
 		? entry.dueAt
 		: Math.max(entry.dueAt, workNotBefore);
 

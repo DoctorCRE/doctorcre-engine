@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { AsyncLocalStorage } from "node:async_hooks";
 import { randomUUID } from "node:crypto";
 import { registerHooks } from "node:module";
 import { type TestContext, test } from "node:test";
@@ -37,8 +38,14 @@ async function fixture(t: TestContext) {
 	const { LiveDoor } = await import("../worker-entry.ts");
 	const wallNow = Date.now();
 	const now = Date.parse("2026-11-20T16:00:00Z");
-	let shift = now - wallNow;
 	t.mock.timers.enable({ apis: ["Date"], now });
+	const objectNow = Date.now.bind(Date);
+	const workerClock = new AsyncLocalStorage<true>();
+	// Postgres keeps its real clock while the Durable Object advances independently.
+	t.mock.method(Date, "now", () =>
+		workerClock.getStore() ? wallNow : objectNow(),
+	);
+	const objectTime = (millis: number) => millis + objectNow() - wallNow;
 	let refuseTimer = false;
 	const LIVE_CHANNEL: LiveChannelBinding = {
 		getByName: () => ({
@@ -47,13 +54,18 @@ async function fixture(t: TestContext) {
 				if (pathname === "/publish") return new Response(null, { status: 204 });
 				if (refuseTimer) return new Response(null, { status: 503 });
 				const timers = timerRequests.parse(await request.json());
-				return h.fetch(
-					new Request(request.url, {
-						method: "POST",
-						body: JSON.stringify(
-							timers.map((timer) => ({ ...timer, dueAt: timer.dueAt + shift })),
-						),
-					}),
+				return workerClock.exit(() =>
+					h.fetch(
+						new Request(request.url, {
+							method: "POST",
+							body: JSON.stringify(
+								timers.map((timer) => ({
+									...timer,
+									dueAt: objectTime(timer.dueAt),
+								})),
+							),
+						}),
+					),
 				);
 			},
 		}),
@@ -65,16 +77,8 @@ async function fixture(t: TestContext) {
 	assert.ok(live instanceof LiveDoor);
 	const h = channelTest(t, {
 		LIVE_DOOR: {
-			async due(items, allowBackup) {
-				const alarmTime = Date.now();
-				// The fake alarm advances independently of Postgres and the Worker holding the lease.
-				shift = alarmTime - wallNow;
-				t.mock.timers.setTime(wallNow);
-				try {
-					return await live.due(items, allowBackup);
-				} finally {
-					t.mock.timers.setTime(alarmTime);
-				}
+			due(items, allowBackup) {
+				return workerClock.run(true, () => live.due(items, allowBackup));
 			},
 		},
 	});
@@ -82,7 +86,7 @@ async function fixture(t: TestContext) {
 	return {
 		h,
 		LIVE_CHANNEL,
-		objectTime: (millis: number) => millis + shift,
+		objectTime,
 		refuseTimer() {
 			refuseTimer = true;
 		},
@@ -185,6 +189,32 @@ test("an accepted timer for a rolled-back turn makes no backup request", async (
 	assert.ok((f.h.alarmAt() ?? 0) > due + minute);
 });
 
+test("the claim-expiry alarm settles a lost turn before any backup pickup", async (t) => {
+	const f = await fixture(t);
+	const { turn } = await f.question();
+	const notices = new DocNotices(f.LIVE_CHANNEL);
+	const claim = await docLinkOwnerTransaction(
+		connectionString,
+		owner,
+		notices.watch((tx) => claimDocWork(tx, owner, "backup")),
+	);
+	assert.ok(claim && claim.kind === "turn");
+	const due = f.h.alarmAt();
+	assert.ok(due);
+	await db.query(
+		"update doc_turn set claim_until = now() - interval '1 second' where id = $1",
+		[turn.id],
+	);
+	const fetch = t.mock.method(globalThis, "fetch", async () => reply());
+	await f.fireAt(due);
+	assert.equal(
+		(await db.query("select state from doc_turn where id = $1", [turn.id]))
+			.rows[0]?.state,
+		"failed",
+	);
+	assert.equal(fetch.mock.callCount(), 0);
+});
+
 test("an expired mail claim is retaken at its claim deadline", async (t) => {
 	const f = await fixture(t);
 	const { id } = await queueMailJudgment();
@@ -213,6 +243,8 @@ test("an expired mail claim is retaken at its claim deadline", async (t) => {
 	);
 	await f.fireAt(due - 1);
 	assert.equal(fetch.mock.callCount(), 0);
+	await f.fireAt(due);
+	assert.equal(f.h.alarmAt(), due);
 	await f.fireAt(due);
 	assert.equal(fetch.mock.callCount(), 1);
 	assert.equal(
@@ -248,8 +280,11 @@ test("credit retry makes one request a minute and ends when the queue clears", a
 	await f.fireAt(retry);
 	assert.equal(fetch.mock.callCount(), 2);
 	await client("joe")(`/turns/${turn.id}/cancel`, 200, {});
-	await f.fireAt(retry + minute);
+	const stopAt = retry + minute;
+	await f.fireAt(stopAt);
+	const pickup = f.h.alarmAt();
+	if (pickup !== null && pickup <= stopAt) await f.fireAt(stopAt);
 	assert.equal(fetch.mock.callCount(), 2);
 	const next = f.h.alarmAt();
-	assert.ok(next && next > retry + minute);
+	assert.ok(next && next > stopAt);
 });
