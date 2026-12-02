@@ -31,6 +31,7 @@ const domainName = id(19);
 const clientRoleOnly = id(20);
 const sameName = [id(21), id(22)];
 const privateCall = id(23);
+const referencedDeal = id(31);
 const rankedLeads = Array.from({ length: 12 }, (_, n) => id(200 + n));
 const rankedContacts = [id(212), id(213)];
 const rankedName = "Synthetic Ranked Contact";
@@ -93,11 +94,16 @@ before(async () => {
 		insert into party_role (party_id, role) values ('${pastCompany}', 'client'), ('${futureCompany}', 'client'), ('${currentCompany}', 'client');
 		insert into client (party_id) values ('${pastCompany}'), ('${futureCompany}'), ('${currentCompany}');
 		insert into deal (id, name, owner_user_id) values
-			('${deal}', 'Orchard Clinic Lease', '${joe}'), ('${copied}', 'Maple Lease', '${joe}');
+			('${deal}', 'Orchard Clinic Lease', '${joe}'), ('${copied}', 'Maple Lease', '${joe}'),
+			('${referencedDeal}', 'Parcel Lease', '${joe}');
 		insert into deal_party (deal_id, party_id, role) values
 			('${deal}', '${clinic}', 'client'), ('${deal}', '${lead}', 'client_contact'),
-			('${copied}', '${clinic}', 'client');
-		insert into outside_id (source, value, deal_id) values ('old_system', '${oldDeal}', '${copied}');
+			('${copied}', '${clinic}', 'client'), ('${referencedDeal}', '${clinic}', 'client');
+		insert into outside_id (source, value, deal_id) values
+			('old_system', '${oldDeal}', '${copied}'),
+			('deal_register', 'A0000000-0000-4000-8000-000000000008', '${copied}'),
+			('old_system', '${referencedDeal}', '${referencedDeal}'),
+			('deal_register', 'D-104', '${referencedDeal}');
 		insert into outside_id (source, value, party_id) values
 			('old_system_ref', 'V-EXAMPLE', '${vendor}'),
 			('old_system_ref', 'C-EXAMPLE', '${copiedClient}'),
@@ -302,6 +308,45 @@ test("Global Search returns a party once with its roles and openable deal matche
 			parties: [{ id: dental, lead_id: id(18) }],
 		},
 	);
+});
+
+test("Global Search gives matching deals canonical IDs and readable references when available", async () => {
+	const result = await searchRecords("lease");
+	assert.ok(result && typeof result === "object" && "deals" in result);
+	assert.deepStrictEqual(result.deals, [
+		{ id: copied, name: "Maple Lease", phase: null, owner: "dell" },
+		{ id: deal, name: "Orchard Clinic Lease", phase: null, owner: "joe" },
+		{
+			id: referencedDeal,
+			name: "Parcel Lease",
+			phase: null,
+			owner: "joe",
+			ref: "D-104",
+		},
+	]);
+});
+
+test("Global Search gives linked deals canonical IDs and readable references when available", async () => {
+	assert.deepStrictEqual(await searchRecords(clinic), {
+		schema_version: "search.v1",
+		parties: [
+			{
+				id: clinic,
+				kind: "company",
+				name: "Orchard Clinic",
+				city: null,
+				lead_id: null,
+				roles: ["client"],
+				deals: [
+					{ id: copied, name: "Maple Lease" },
+					{ id: deal, name: "Orchard Clinic Lease" },
+					{ id: referencedDeal, name: "Parcel Lease", ref: "D-104" },
+				],
+			},
+		],
+		deals: [],
+		files: [],
+	});
 });
 
 test("Global Search labels a lead only when it opens on Leads", async () => {

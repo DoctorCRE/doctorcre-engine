@@ -1,4 +1,5 @@
 import {
+	type Expression,
 	type InferResult,
 	type RawBuilder,
 	sql,
@@ -9,7 +10,7 @@ import { selectNextDeals } from "../deals/next-board.ts";
 import type { DB } from "../next-database.d.ts";
 import { matchingDealFiles } from "./next-find.ts";
 
-type DealLink = { id: string; name: string };
+type DealLink = { id: string; name: string; ref?: string };
 type SearchRecords = {
 	parties: {
 		id: string;
@@ -79,6 +80,20 @@ export function searchRecordsQuery(
 		"in",
 		sql<string>`(select id from matched_deals)`,
 	);
+	const dealRefs = connector
+		? sql``
+		: sql`, deal_refs as materialized (
+			select deal_id, min(value) as ref from outside_id
+			where deal_id is not null
+				and value !~* '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$'
+			group by deal_id
+		)`;
+	const dealRefJson = (id: Expression<string>) =>
+		connector
+			? sql``
+			: sql` || coalesce((
+				select jsonb_build_object('ref', ref) from deal_refs where deal_id = ${id}
+			), '{}'::jsonb)`;
 
 	return sql<SearchRecords>`
 		with matched_parties as materialized (
@@ -98,7 +113,7 @@ export function searchRecordsQuery(
 			)))`
 			}
 			order by lower(name), id limit ${connector?.limit ?? 5}
-		)
+		) ${dealRefs}
 		select coalesce((
 			select jsonb_agg(to_jsonb(result) - '{exact_name,score}'::text[]
 				order by result.exact_name desc, result.score desc, lower(result.name), result.id) from (
@@ -113,16 +128,20 @@ export function searchRecordsQuery(
 					), p.id::text)
 					from party_role r where r.party_id = p.id and ${searchableLead}
 				) as lead_id, coalesce((
-					select jsonb_agg(to_jsonb(link) order by lower(link.name), link.id) from (
-						select d.id, d.name from deal d where d.id in (${partySearchDealIds(sql`p.id`)})
+					select jsonb_agg(to_jsonb(link) ${dealRefJson(sql.ref("link.id"))}
+						order by lower(link.name), link.id) from (
+						select d.id, d.name
+						from deal d where d.id in (${partySearchDealIds(sql`p.id`)})
 						order by lower(d.name), d.id limit ${connector?.limit ?? 20}
 					) link
 				), '[]') as deals
 				from matched_parties p
 			) result
 		), '[]') as parties, coalesce((
-			select jsonb_agg(to_jsonb(result) order by lower(result.name), result.id)
-			from (select id, name, phase, owner from (${deals}) current_deals) result
+			select jsonb_agg(to_jsonb(result) ${dealRefJson(sql.ref("result.id"))}
+				order by lower(result.name), result.id)
+			from (select id, name, phase, owner
+				from (${deals}) current_deals) result
 		), '[]') as deals, ${files} as files
 	`;
 }
