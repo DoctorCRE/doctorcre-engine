@@ -9,12 +9,18 @@ import {
 } from "./deals/date-warnings.ts";
 import { dispatchStandingJobs } from "./doc.ts";
 import { cleanQuestionFiles } from "./doc-attachments.ts";
-import { type DocBackupBindings, dispatchDocBackup } from "./doc-backup.ts";
+import {
+	type DocBackupBindings,
+	dispatchClaudeBackup,
+	dispatchDocBackup,
+	dispatchDueDocBackup,
+} from "./doc-backup.ts";
 import {
 	type DocSkillPushBindings,
 	dispatchDocSkillPush,
 } from "./doc-skill-push.ts";
 import { failureKind } from "./failure.ts";
+import type { WorkDue } from "./live/core.ts";
 import { livePublishContext } from "./live/publish.ts";
 import {
 	type MorningDigestBindings,
@@ -43,7 +49,7 @@ export default Object.assign(worker, {
 		const scheduledAt = new Date(controller.scheduledTime);
 		const dispatch = () =>
 			Promise.all([
-				dispatchDocBackup(env),
+				dispatchDocBackup(env, true),
 				env.DATABASE_WRITER &&
 					dispatchStandingJobs(
 						env.DATABASE_WRITER.connectionString,
@@ -80,6 +86,22 @@ export default Object.assign(worker, {
 		return livePublishContext.run(env, dispatch);
 	},
 });
+
+export class LiveDoor extends WorkerEntrypoint<DocBackupBindings> {
+	due(items: readonly WorkDue[], allowBackup: boolean) {
+		return livePublishContext.run(this.env, () =>
+			dispatchDueDocBackup(this.env, items, allowBackup),
+		);
+	}
+
+	dealWatch(_ids: readonly string[]) {}
+
+	macGone(userId: string) {
+		return livePublishContext.run(this.env, () =>
+			dispatchClaudeBackup(this.env, { owners: [userId] }),
+		);
+	}
+}
 
 export class PartnerApp extends WorkerEntrypoint<WorkerEnv["Bindings"]> {
 	fetch(request: Request) {

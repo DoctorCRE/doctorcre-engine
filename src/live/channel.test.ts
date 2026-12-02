@@ -211,7 +211,7 @@ test("an idle tab expires at its session deadline even after hibernation", async
 	t.mock.timers.setTime(now + 2000);
 	await h.alarm();
 	assert.equal(later.closed?.code, 1008);
-	assert.equal(h.alarmAt(), null);
+	assert.equal(h.alarmAt(), Date.parse("2030-03-18T05:00:00Z"));
 });
 
 test("sign-out closes only the matching session and refuses a late upgrade", async (t) => {

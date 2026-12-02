@@ -33,6 +33,7 @@ import {
 	tabTags,
 } from "./core.ts";
 import type { LiveChannelBinding } from "./session.ts";
+import { type TimerRequest, timerRequests } from "./timers.ts";
 
 const turn = (userId: string, id: string): NoticeInput => ({
 	topic: "doc_turn",
@@ -53,6 +54,7 @@ function fixture() {
 	let seq = 0;
 	const notices: NoticeInput[] = [];
 	const committed: unknown[] = [];
+	const scheduled: TimerRequest[] = [];
 	const sockets = [owner, other].flatMap((userId) =>
 		[tabTags(userId, "session"), macTags(userId, "link")].map((tags) => {
 			const frames: unknown[] = [];
@@ -74,7 +76,12 @@ function fixture() {
 			assert.equal(name, "partners");
 			return {
 				async fetch(request) {
-					assert.equal(new URL(request.url).pathname, "/publish");
+					const { pathname } = new URL(request.url);
+					if (pathname === "/timers") {
+						scheduled.push(...timerRequests.parse(await request.json()));
+						return new Response(null, { status: 204 });
+					}
+					assert.equal(pathname, "/publish");
 					assert.equal(request.method, "POST");
 					const payload: { notices: NoticeInput[] } = await request.json();
 					assert.deepEqual(Object.keys(payload), ["notices"]);
@@ -110,6 +117,7 @@ function fixture() {
 	};
 	return {
 		env: { LIVE_CHANNEL: binding },
+		timers: () => scheduled.splice(0),
 		expect(expected: NoticeInput[], ordered = true) {
 			const sent = notices.splice(0);
 			const byKey = (a: NoticeInput, b: NoticeInput) =>
@@ -639,6 +647,15 @@ test("mail capture wakes only the mailbox Mac for newly committed judgment jobs"
 	const first = await jobs(owner);
 	assert.equal(first.length, 2);
 	assert.deepEqual(
+		live.timers().map(({ dueAt: _dueAt, ...timer }) => timer),
+		first.map(({ id }) => ({
+			kind: "backup",
+			queue: "mail",
+			userId: owner,
+			workId: id,
+		})),
+	);
+	assert.deepEqual(
 		live.expect(first.map(({ id }) => work(owner, id))),
 		first.map(() => ({ owner_user_id: owner, state: "queued" })),
 	);
@@ -649,6 +666,7 @@ test("mail capture wakes only the mailbox Mac for newly committed judgment jobs"
 		201,
 	);
 	live.expect([]);
+	assert.deepEqual(live.timers(), []);
 
 	assert.equal(
 		(await capture("dell", { ...request, idempotency_key: randomUUID() }))
@@ -681,7 +699,9 @@ test("a failed publish leaves the committed turn available", async (t: TestConte
 	let attempts = 0;
 	const binding: LiveChannelBinding = {
 		getByName: () => ({
-			async fetch() {
+			async fetch(request) {
+				if (new URL(request.url).pathname === "/timers")
+					return new Response(null, { status: 204 });
 				attempts += 1;
 				throw new Error("Private synthetic error");
 			},

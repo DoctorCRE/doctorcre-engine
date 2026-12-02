@@ -78,7 +78,12 @@ import {
 	DocVisualRefusal,
 	validateDocAnswerAsync,
 } from "./doc-tools.ts";
-import { recordDocTurnChange, recordDocWorkReady } from "./live/doc-notices.ts";
+import {
+	recordDocClaim,
+	recordDocTurnChange,
+	recordDocWorkReady,
+} from "./live/doc-notices.ts";
+import { backupGraceMinutes } from "./live/timers.ts";
 import type { DB } from "./next-database.d.ts";
 
 const clearClaim = { claim_id: null, claim_until: null, claim_state: null };
@@ -606,6 +611,7 @@ async function claimDocTurn(
 				({ kind, id }) => kind === "deal" && id === clause.id,
 			));
 	recordDocTurnChange(tx, turn.id, "working");
+	recordDocClaim(tx, "turn", turn.id, claim_until);
 	return {
 		kind: "turn" as const,
 		claim_id,
@@ -807,7 +813,7 @@ export async function claimDocWork(
 	}
 	const eligible = (queuedAt: RawBuilder<unknown>, kind: DocWorkKind) =>
 		runner === "backup" || runner === "backup_mail"
-			? sql`${queuedAt} <= statement_timestamp() - interval '2 minutes'
+			? sql`${queuedAt} <= statement_timestamp() - ${backupGraceMinutes} * interval '1 minute'
 				or (select status from ${docLinkState(owner, kind)} link) <> 'ready'`
 			: sql`${readiness === undefined || readiness[kind] === "ready"}::boolean`;
 	const suffixes = runner.startsWith(macPrefix)
@@ -955,6 +961,7 @@ export async function claimDocWork(
 			.returning(claimUntilText)
 			.executeTakeFirst();
 		if (!valid || !claimed) continue;
+		recordDocClaim(tx, "mail", candidate.id, claimed.claim_until);
 		return {
 			activity_id,
 			subject,
@@ -1162,7 +1169,7 @@ export async function saveDocJudgment(
 		))`)
 		.executeTakeFirst();
 	if (!saved.numUpdatedRows) return 404;
-	if (state === "queued") recordDocWorkReady(tx, job.id);
+	if (state === "queued") recordDocWorkReady(tx, job.id, "mail");
 	if (job.kind === "email_filing" && state !== "queued")
 		await saveFilingJudgment(
 			tx,
