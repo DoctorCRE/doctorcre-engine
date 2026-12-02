@@ -12,6 +12,8 @@ const partner = id(1);
 const other = id(2);
 const deal = id(3);
 const suggestedDeal = id(69);
+const otherSuggestedDeal = id(79);
+const otherFiling = id(80);
 const call = id(4);
 const meeting = id(5);
 const unstampedCall = id(6);
@@ -41,13 +43,14 @@ before(async () => {
 		insert into stage (role, slug, label) values ('lead', 'new', 'New'), ('lead', 'qualified', 'Qualified');
 		insert into party (id, kind, name) values
 			('${partner}', 'person', 'Example Partner'), ('${other}', 'person', 'Other Partner');
-		insert into app_user (id, slug) values ('${partner}', 'example'), ('${other}', 'other');
+		insert into app_user (id, slug) values ('${partner}', 'joe'), ('${other}', 'dell');
 		insert into party (id, kind, name) values ('${knownContact}', 'person', 'Known Contact');
 		insert into party_email (party_id, address, label) values ('${knownContact}', 'known-cc@example.test', 'work'),
 			('${knownContact}', 'pat@example.test', 'work'),
 			('${knownContact}', 'shared@example.test', 'work'), ('${other}', 'shared@example.test', 'work');
 		insert into deal (id, name, owner_user_id) values
-			('${deal}', 'Example Dental', '${partner}'), ('${suggestedDeal}', 'Example Orthodontics', '${partner}');
+			('${deal}', 'Example Dental', '${partner}'), ('${suggestedDeal}', 'Example Orthodontics', '${partner}'),
+			('${otherSuggestedDeal}', 'Example Second Orthodontics', '${other}');
 		insert into activity (id, kind, happened_at)
 			select id, 'email', '2026-01-01'::date + offset_days::int
 			from unnest(array[${[10, 11, 12, 13, 14, 15, 16, 19].map((n) => `'${id(n)}'`).join(",")}]::uuid[])
@@ -103,7 +106,8 @@ before(async () => {
 				('${id(36)}', 'next_step', '${meeting}', 'meeting', 'Please check the date.', 'old_system', '${deal}', 'Check the date', '${partner}', '2026-01-04', null),
 				('${id(37)}', 'next_step', '${unstampedCall}', 'call', 'Please check the floor plan.', 'old_system', '${deal}', 'Check the floor plan', null, '2026-01-04', null);
 		insert into proposal (id, kind, activity_id, activity_kind, evidence, proposed_by_job, deal_id, created_at)
-			values ('${id(38)}', 'file_to_deal', '${id(11)}', 'email', 'Please file this.', 'old_system', '${suggestedDeal}', '2026-01-02');
+			values ('${id(38)}', 'file_to_deal', '${id(11)}', 'email', 'Please file this.', 'old_system', '${suggestedDeal}', '2026-01-02'),
+			('${otherFiling}', 'file_to_deal', '${id(11)}', 'email', 'Please file this.', 'old_system', '${otherSuggestedDeal}', '2026-01-02');
 		select set_config('engine.job', '', true), set_config('engine.user_id', '${partner}', true);
 		update proposal set status = 'dismissed' where id = '${id(35)}';
 		update proposal set status = 'accepted' where id = '${id(36)}';
@@ -111,9 +115,10 @@ before(async () => {
 		insert into party (id, kind, name) values ('${evidenceReviewer}', 'person', 'Example Reviewer');
 		insert into app_user (id, slug) values ('${evidenceReviewer}', 'evidence-reviewer');
 		insert into email_mailbox (activity_id, user_id) values ('${id(12)}', '${evidenceReviewer}');
-		select set_config('engine.user_id', '${evidenceReviewer}', true);
+		select set_config('engine.user_id', '${other}', true);
 		insert into proposal (id, kind, activity_id, activity_kind, evidence, proposed_by_job, deal_id)
 			values ('${filingWithPhone}', 'file_to_deal', '${id(13)}', 'email', 'Please call (202) 555-0142.', 'old_system', '${deal}');
+		select set_config('engine.user_id', '${evidenceReviewer}', true);
 		insert into reply_draft (id, email_activity_id, owner_user_id, proposed_by_job, subject, body, evidence)
 			values ('${tourReply}', '${id(12)}', '${evidenceReviewer}', 'old_system', 'Tour', 'See you then.', 'November 8 works for the tour.');
 		commit;`);
@@ -123,7 +128,7 @@ after(async () => {
 	await cleanup();
 });
 
-async function inbox(user = "example") {
+async function inbox(user = "joe") {
 	const response = await request(
 		{ user },
 		"home/inbox",
@@ -147,7 +152,7 @@ async function inbox(user = "example") {
 	return items;
 }
 
-async function dashboard(user = "example", contract = "") {
+async function dashboard(user = "joe", contract = "") {
 	const response = await request(
 		{ user },
 		`home/inbox?view=dashboard${contract && `&contract=${contract}`}`,
@@ -173,7 +178,7 @@ async function dashboard(user = "example", contract = "") {
 	};
 }
 
-function linkedCard(itemId: string, user = "example") {
+function linkedCard(itemId: string, user = "joe") {
 	return request(
 		{ user },
 		`home/cards/${encodeURIComponent(itemId)}`,
@@ -210,7 +215,7 @@ test("the v6 dashboard answers every reply draft, suggestion and call review in 
 		reminders,
 		inbox = [],
 		waiting,
-	} = await dashboard("example", "home-inbox.v6");
+	} = await dashboard("joe", "home-inbox.v6");
 	assert.deepEqual(
 		new Set(reminders.map((card) => [card.kind_label, card.tile].join())),
 		new Set(["Task,reminders"]),
@@ -249,7 +254,7 @@ test("linked reviews show only the recorded disposition once finished", async ()
 });
 
 test("another partner's linked reviews look the same as an unknown item", async () => {
-	const unknown = await linkedCard(`reply_draft:${id(999)}`, "other");
+	const unknown = await linkedCard(`reply_draft:${id(999)}`, "dell");
 	assert.equal(unknown.status, 404);
 	const body = await unknown.json();
 	assert.ok(isArguments(body));
@@ -263,7 +268,7 @@ test("another partner's linked reviews look the same as an unknown item", async 
 		`reply_draft:${id(23)}`,
 		`suggestion:${id(36)}`,
 	]) {
-		const response = await linkedCard(itemId, "other");
+		const response = await linkedCard(itemId, "dell");
 		assert.equal(response.status, 404);
 		const body = await response.json();
 		assert.ok(isArguments(body));
@@ -312,19 +317,22 @@ test("both Home views count days late when a reply draft leads an overdue decisi
 });
 
 test("dashboard keeps one conversation card while delivery is unconfirmed", async () => {
-	const proposer = id(69);
-	const user = "waiting-reviewer";
+	const proposer = other;
+	const user = "dell";
 	const draft = id(70);
 	const suggestion = id(71);
+	const source = id(78);
 	await db.query(`begin;
 		select set_config('engine.job', 'old_system', true);
-		insert into party (id, kind, name) values ('${proposer}', 'person', 'Example Waiting Reviewer');
-		insert into app_user (id, slug) values ('${proposer}', '${user}');
-		insert into email_mailbox (activity_id, user_id) values ('${id(11)}', '${proposer}');
+		insert into activity (id, kind, happened_at) values ('${source}', 'email', '2026-01-03');
+		insert into email (activity_id, message_id, conversation_id, sender, subject, body)
+		values ('${source}', 'waiting-example@example.test', 'Waiting thread', 'pat@example.test', 'Floor plan', 'Please send the plan.');
+		insert into activity_about (activity_id, deal_id) values ('${source}', '${deal}');
+		insert into email_mailbox (activity_id, user_id) values ('${source}', '${proposer}');
 		insert into reply_draft (id, email_activity_id, owner_user_id, proposed_by_job, subject, body, evidence)
-			values ('${draft}', '${id(11)}', '${proposer}', 'old_system', 'Floor plan', 'Here it is.', 'Please send the plan.');
+			values ('${draft}', '${source}', '${proposer}', 'old_system', 'Floor plan', 'Here it is.', 'Please send the plan.');
 		insert into proposal (id, kind, activity_id, activity_kind, evidence, proposed_by_job, deal_id, what, owner_party_id)
-			values ('${suggestion}', 'next_step', '${id(11)}', 'email', 'Please send the plan.', 'old_system',
+			values ('${suggestion}', 'next_step', '${source}', 'email', 'Please send the plan.', 'old_system',
 				'${deal}', 'Send the plan', '${proposer}');
 		commit;`);
 	const before = await dashboard(user);
@@ -340,9 +348,10 @@ test("dashboard keeps one conversation card while delivery is unconfirmed", asyn
 		update reply_draft set status = 'failed', failure_reason = 'unconfirmed_after_3' where id = '${draft}';
 		commit;`);
 	const { reminders, waiting } = await dashboard(user);
-	assert.deepEqual(reminders, []);
-	assert.equal(waiting.length, 1);
-	assert.partialDeepStrictEqual(waiting[0], {
+	assert.ok(reminders.every((card) => card.card_id !== pending.card_id));
+	const matches = waiting.filter((card) => card.card_id === pending.card_id);
+	assert.equal(matches.length, 1);
+	assert.partialDeepStrictEqual(matches[0], {
 		card_id: pending.card_id,
 		proposal_id: suggestion,
 		suggestions: [{ id: suggestion }],
@@ -352,7 +361,7 @@ test("dashboard keeps one conversation card while delivery is unconfirmed", asyn
 	});
 	const linked = await linkedCard(`reply_draft:${draft}`, user);
 	assert.equal(linked.status, 200);
-	assert.deepEqual(await linked.json(), waiting[0]);
+	assert.deepEqual(await linked.json(), matches[0]);
 });
 
 test("a failed reply leaves Home once its owner replies from Outlook, while an unconfirmed one keeps waiting", async () => {
@@ -416,8 +425,8 @@ test("a failed reply leaves Home once its owner replies from Outlook, while an u
 });
 
 test("only a reply to the draft's recipient replaces it, and hides the conversation's older draft and fallback", async () => {
-	const owner = id(110);
-	const user = "outlook-forwarder";
+	const owner = other;
+	const user = "dell";
 	const [older, failed, suggestion] = [id(111), id(112), id(113)];
 	const [olderEmail, newerEmail, forward, reply] = [
 		id(114),
@@ -437,8 +446,6 @@ test("only a reply to the draft's recipient replaces it, and hides the conversat
 		commit;`);
 	await db.query(`begin;
 		select set_config('engine.job', 'old_system', true);
-		insert into party (id, kind, name) values ('${owner}', 'person', 'Example Forwarder');
-		insert into app_user (id, slug) values ('${owner}', '${user}');
 		insert into party_email (party_id, address, label) values ('${owner}', 'forwarder@example.test', 'work');
 		insert into activity (id, kind, happened_at) values
 			('${olderEmail}', 'email', '2026-01-01'), ('${newerEmail}', 'email', '2026-01-02');
@@ -463,7 +470,13 @@ test("only a reply to the draft's recipient replaces it, and hides the conversat
 		proposal_id: suggestion,
 		fallback_reply_draft: { id: failed, status: "failed" },
 	};
-	const cards = async () => (await dashboard(user)).reminders;
+	const cards = async () =>
+		(await dashboard(user)).reminders.filter(
+			(card) =>
+				card.proposal_id === suggestion ||
+				card.reply_draft_id === older ||
+				card.reply_draft_id === failed,
+		);
 	assert.equal((await cards()).length, 1);
 	assert.partialDeepStrictEqual((await cards())[0], withFallback);
 	await sent(forward, "FW: Plan", "colleague@example.test");
@@ -514,7 +527,7 @@ test("Home shows only its partner's active drafts and one per known conversation
 		},
 	);
 	assert.deepEqual(
-		(await inbox("other"))
+		(await inbox("dell"))
 			.filter((card) => card.kind_label === "Reply draft")
 			.map((card) => card.reply_draft_id),
 		[id(22)],
@@ -567,7 +580,7 @@ test("Home list and exact card keep a legacy heuristic send pending", async (t) 
 
 for (const item_id of [`suggestion:${id(32)}`, `reply_draft:${id(21)}`]) {
 	test(`Home snoozes and undoes ${item_id.split(":")[0]} through its card version`, async () => {
-		const user = { user: "example" };
+		const user = { user: "joe" };
 		const card = async () =>
 			(await inbox()).find((item) => item.item_id === item_id);
 		const original = await card();
@@ -580,7 +593,7 @@ for (const item_id of [`suggestion:${id(32)}`, `reply_draft:${id(21)}`]) {
 			action: "snooze",
 			until,
 		};
-		const [foreign] = await save({ user: "other" }, "home/marks", snooze);
+		const [foreign] = await save({ user: "dell" }, "home/marks", snooze);
 		assert.equal(foreign, 404);
 		const [status, answer] = await save(user, "home/marks", snooze);
 		assert.equal(status, 200);
@@ -650,12 +663,11 @@ for (const item_id of [`suggestion:${id(32)}`, `reply_draft:${id(21)}`]) {
 }
 
 test("A new suggestion keeps the conversation snoozed and unsnooze returns it to the inbox", async () => {
-	const user = { user: "mail-reviewer" };
-	const reviewer = id(9);
+	const user = { user: "dell" };
+	const reviewer = other;
 	await db.query(`begin;
 		select set_config('engine.job', 'old_system', true);
-		insert into party (id, kind, name) values ('${reviewer}', 'person', 'Example Mail Reviewer');
-		insert into app_user (id, slug) values ('${reviewer}', '${user.user}');
+
 		select set_config('engine.user_id', '${reviewer}', true);
 		insert into activity (id, kind, happened_at) values
 			('${id(17)}', 'email', '2026-01-10'), ('${id(18)}', 'email', '2026-01-11');
@@ -669,7 +681,9 @@ test("A new suggestion keeps the conversation snoozed and unsnooze returns it to
 				('${id(51)}', 'possible_new_deal', '${id(17)}', 'email', 'Another example suite.', 'old_system', null);
 		commit;`);
 	const card = async () => {
-		const [item] = await inbox(user.user);
+		const item = (await inbox(user.user)).find(({ proposal_id }) =>
+			[50, 51, 52].map(id).includes(String(proposal_id)),
+		);
 		assert.ok(item);
 		return item;
 	};
@@ -721,7 +735,7 @@ test("Home groups pending suggestions from each email conversation or call and k
 	);
 	assert.deepEqual(
 		suggestions.flatMap((card) => card.merged_source_ids).sort(),
-		[21, 30, 31, 32, 33, 34, 38].map(id),
+		[21, 30, 31, 32, 33, 34, 37, 38].map(id),
 	);
 	assert.partialDeepStrictEqual(
 		suggestions.find((card) => card.reply_draft_id === id(21)),
@@ -746,11 +760,27 @@ test("Home groups pending suggestions from each email conversation or call and k
 			source_activity: { kind: "call", id: call },
 		},
 	);
+	const otherCards = await inbox("dell");
+	assert.partialDeepStrictEqual(
+		otherCards.find((card) => card.proposal_id === otherFiling),
+		{
+			merged_source_ids: [otherFiling],
+			ball_user_id: other,
+			ball_display_name: "Other Partner",
+			routing_revision: "0",
+		},
+	);
 	assert.deepEqual(
-		(await inbox("other"))
-			.filter((card) => Array.isArray(card.suggestions))
-			.map((card) => card.merged_source_ids),
-		[[id(22), id(32)], [id(38)]],
+		otherCards.find((card) => card.reply_draft_id === id(22))
+			?.merged_source_ids,
+		[id(22)],
+	);
+	assert.ok(
+		otherCards.every(
+			({ merged_source_ids }) =>
+				!Array.isArray(merged_source_ids) ||
+				!merged_source_ids.includes(id(38)),
+		),
 	);
 });
 
@@ -761,7 +791,7 @@ test("Home names the deal and proposed phase even when the meeting proposal has 
 			values ('${proposal}', 'phase_move', '${meeting}', 'meeting', 'We received the LOI.', 'old_system', '${deal}', 'negotiation');
 		commit;`);
 	assert.partialDeepStrictEqual(
-		(await inbox("other")).find((card) => card.proposal_id === proposal),
+		(await inbox("joe")).find((card) => card.proposal_id === proposal),
 		{
 			title: "Review moving Example Dental to Negotiating",
 			why: "Meeting on Jan 3, 2026. We received the LOI. Proposed: Move Example Dental to Negotiating.",
@@ -780,7 +810,7 @@ test("Home names the deal and proposed phase even when the meeting proposal has 
 
 for (const decision of ["accept", "dismiss"]) {
 	test(`The mailbox partner can ${decision} a new sender's suggestion from Home`, async () => {
-		const user = { user: "example" };
+		const user = { user: "joe" };
 		const job = { job: "mail_capture", for_user: user.user };
 		const address = `new-${decision}@example.test`;
 		const quote =
@@ -815,7 +845,7 @@ for (const decision of ["accept", "dismiss"]) {
 				],
 			},
 		]);
-		assert.deepEqual(await findCards("other"), []);
+		assert.deepEqual(await findCards("dell"), []);
 		const detail = await request(user, path, { method: "GET" });
 		assert.equal(detail.status, 200);
 		assert.partialDeepStrictEqual(await detail.json(), {
@@ -836,7 +866,7 @@ for (const decision of ["accept", "dismiss"]) {
 			},
 		});
 		assert.equal(
-			(await request({ user: "other" }, path, { method: "GET" })).status,
+			(await request({ user: "dell" }, path, { method: "GET" })).status,
 			404,
 		);
 		const decide = (caller: typeof user | typeof job) =>
@@ -846,7 +876,7 @@ for (const decision of ["accept", "dismiss"]) {
 				...(decision === "dismiss" && { reason: "Outside our market" }),
 			});
 		assert.equal((await decide(job))[0], 403);
-		assert.equal((await decide({ user: "other" }))[0], 404);
+		assert.equal((await decide({ user: "dell" }))[0], 404);
 		const [decided, receipt] = await decide(user);
 		assert.equal(decided, 200);
 		assert.equal(
@@ -870,7 +900,7 @@ for (const decision of ["accept", "dismiss"]) {
 test("Home stops offering a lead when its sender is verified as a partner", async () => {
 	const address = "example-partner-address@example.test";
 	const [status, proposal] = await save(
-		{ job: "mail_capture", for_user: "example" },
+		{ job: "mail_capture", for_user: "joe" },
 		"proposals/email-lead",
 		{
 			idempotency_key: randomUUID(),
@@ -888,11 +918,9 @@ test("Home stops offering a lead when its sender is verified as a partner", asyn
 		(await inbox()).find((row) => row.proposal_id === proposal.proposal_id);
 	assert.ok(await card());
 
-	const account = randomUUID();
+	const account = other;
 	await db.query(`begin;
 		select set_config('engine.job', 'old_system', true);
-		insert into party (id, kind, name) values ('${account}', 'person', 'Example Account Partner');
-		insert into app_user (id, slug) values ('${account}', 'joe');
 		insert into party_email (party_id, address, label) values ('${account}', '${address}', 'personal');
 		commit;`);
 	assert.equal(await card(), undefined);
@@ -901,7 +929,7 @@ test("Home stops offering a lead when its sender is verified as a partner", asyn
 test("Home keeps a possible lead when a partner shares the sender address with an outside party", async () => {
 	const address = "shared-address@example.test";
 	const [status, proposal] = await save(
-		{ job: "mail_capture", for_user: "example" },
+		{ job: "mail_capture", for_user: "joe" },
 		"proposals/email-lead",
 		{
 			idempotency_key: randomUUID(),
@@ -916,11 +944,9 @@ test("Home keeps a possible lead when a partner shares the sender address with a
 	);
 	assert.equal(status, 201);
 
-	const account = randomUUID();
+	const account = other;
 	await db.query(`begin;
 		select set_config('engine.job', 'old_system', true);
-		insert into party (id, kind, name) values ('${account}', 'person', 'Another Example Account Partner');
-		insert into app_user (id, slug) values ('${account}', 'dell');
 		insert into party_email (party_id, address, label) values
 			('${account}', '${address}', 'personal'), ('${knownContact}', '${address}', 'work');
 		commit;`);
@@ -936,9 +962,9 @@ for (const match of [
 	"mismatch",
 ]) {
 	test(`Home groups a new sender's filing and lead suggestions by verified mail identity (${match})`, async () => {
-		const user = { user: "example" };
+		const user = { user: "joe" };
 		const job = { job: "mail_capture", for_user: user.user };
-		const otherMailbox = { ...job, for_user: "other" };
+		const otherMailbox = { ...job, for_user: "dell" };
 		const sender = `${match}@example.test`.replaceAll("_", "-");
 		const messageId = `Exact-${sender}`;
 		const conversationId = `Outlook-${match}`;
@@ -1011,9 +1037,12 @@ for (const match of [
 						(id) => id === lead.proposal_id || id === filing.proposal_id,
 					),
 			);
-		assert.partialDeepStrictEqual(await relevantCards("other"), [
-			{ suggestions: [{ id: filing.proposal_id, kind: "file_to_deal" }] },
-		]);
+		const otherCards = await relevantCards("dell");
+		if (match === "other_mailbox") {
+			assert.partialDeepStrictEqual(otherCards, [
+				{ suggestions: [{ id: filing.proposal_id, kind: "file_to_deal" }] },
+			]);
+		} else assert.deepEqual(otherCards, []);
 		const cards = await relevantCards();
 		const dashboardCards = await dashboard();
 		assert.ok(
@@ -1023,11 +1052,32 @@ for (const match of [
 					card.merged_source_ids.every((member) => member !== lead.proposal_id),
 			),
 		);
-		if (match === "other_mailbox" || match === "mismatch") {
+		if (match === "other_mailbox") {
+			assert.deepEqual(cards, []);
+			assert.equal(
+				(await linkedCard(`suggestion:${lead.proposal_id}`, user.user)).status,
+				404,
+			);
+			assert.equal(
+				(
+					await save(
+						{ user: "dell" },
+						`proposals/${filing.proposal_id}/decision`,
+						{
+							idempotency_key: randomUUID(),
+							decision: "dismiss",
+						},
+					)
+				)[0],
+				200,
+			);
+			return;
+		}
+		if (match === "mismatch") {
 			const standalone = cards.find(
 				(card) => card.proposal_id === lead.proposal_id,
 			);
-			assert.equal(cards.length, match === "other_mailbox" ? 1 : 2);
+			assert.equal(cards.length, 2);
 			assert.partialDeepStrictEqual(standalone, {
 				title: "Review adding New Sender as a lead",
 				source_activity: null,
@@ -1037,7 +1087,7 @@ for (const match of [
 			});
 			for (const [caller, proposal] of [
 				[user, lead],
-				[{ user: "other" }, filing],
+				[user, filing],
 			] as const) {
 				assert.equal(
 					(
@@ -1110,7 +1160,7 @@ async function suggestOnEachMessage(
 	kind: string,
 	days = [11, 12, 13],
 ) {
-	const job = { job: "mail_capture", for_user: "example" };
+	const job = { job: "mail_capture", for_user: "joe" };
 	const ids: string[] = [];
 	for (const day of days) {
 		const [stored, email] = await save(job, "activities", {
@@ -1141,7 +1191,7 @@ async function suggestOnEachMessage(
 }
 
 test("Home shows a filing suggested on every message of a conversation once and settles it for the thread", async () => {
-	const user = { user: "example" };
+	const user = { user: "joe" };
 	const conversation = "Outlook-repeat-filing";
 	const filings = await suggestOnEachMessage(
 		conversation,
@@ -1164,7 +1214,7 @@ test("Home shows a filing suggested on every message of a conversation once and 
 		...currentCard,
 		requested_item_id,
 	});
-	assert.equal((await linkedCard(requested_item_id, "other")).status, 404);
+	assert.equal((await linkedCard(requested_item_id, "dell")).status, 404);
 	const choices = await suggestOnEachMessage(
 		"Outlook-repeat-choice",
 		"possible_new_deal",
@@ -1223,7 +1273,7 @@ test("Two accepts of different suggestions in one filing settle it once", async 
 		await suggestOnEachMessage("Outlook-racing-filing", "file_to_deal")
 	).sort();
 	const accept = (proposal: string | undefined) =>
-		save({ user: "example" }, `proposals/${proposal}/decision`, {
+		save({ user: "joe" }, `proposals/${proposal}/decision`, {
 			idempotency_key: randomUUID(),
 			decision: "accept",
 			reason: "The thread is about this deal.",
@@ -1362,7 +1412,7 @@ test("Home shows the newest next step per person on a thread, and a partner's de
 		[newerNamesake, { decision: "dismiss", reason: "Sam already has it." }],
 	] as const) {
 		const [status] = await save(
-			{ user: "example" },
+			{ user: "joe" },
 			`proposals/${clicked.proposal}/decision`,
 			{
 				idempotency_key: randomUUID(),
@@ -1428,7 +1478,7 @@ test("On a meeting or a call, accepting the newest next step for a person settle
 			newer: step("2026-03-02", `Newer ${kind} step`),
 		};
 	});
-	await db.query(`begin; select set_config('engine.job', 'old_system', true);
+	await db.query(`begin; select set_config('engine.job', 'old_system', true), set_config('engine.user_id', '${partner}', true);
 		${sources
 			.map(
 				({ kind, activity, person, older, newer }) => `
@@ -1455,7 +1505,7 @@ test("On a meeting or a call, accepting the newest next step for a person settle
 	assert.deepEqual(await shown(), sources.map(({ newer }) => newer.id).sort());
 	for (const { newer } of sources) {
 		const [status] = await save(
-			{ user: "example" },
+			{ user: "joe" },
 			`proposals/${newer.id}/decision`,
 			{ idempotency_key: randomUUID(), decision: "accept" },
 		);
@@ -1494,10 +1544,10 @@ test("A copied email lead suggestion keeps its mailbox and intake reading on Hom
 		commit;`);
 	assert.ok(!(await inbox()).some((card) => card.proposal_id === proposalId));
 	assert.partialDeepStrictEqual(
-		(await inbox("other")).find((card) => card.proposal_id === proposalId),
+		(await inbox("dell")).find((card) => card.proposal_id === proposalId),
 		{ suggestions: [{ id: proposalId, candidate_id: candidateId }] },
 	);
-	const detail = await request({ user: "other" }, `proposals/${proposalId}`, {
+	const detail = await request({ user: "dell" }, `proposals/${proposalId}`, {
 		method: "GET",
 	});
 	assert.equal(detail.status, 200);
@@ -1509,12 +1559,11 @@ test("A copied email lead suggestion keeps its mailbox and intake reading on Hom
 });
 
 test("Home shows one pending call log with the proposal to decide", async () => {
-	const user = { user: "call-reviewer" };
-	const reviewer = id(7);
+	const user = { user: "dell" };
+	const reviewer = other;
 	const callId = id(8);
 	await db.query(`begin; select set_config('engine.job', 'old_system', true);
-		insert into party (id, kind, name) values ('${reviewer}', 'person', 'Example Reviewer');
-		insert into app_user (id, slug) values ('${reviewer}', '${user.user}');
+
 		select set_config('engine.job', '', true), set_config('engine.user_id', '${reviewer}', true);
 		insert into activity (id, kind, happened_at) values ('${callId}', 'call', '2026-01-06T12:00Z');
 		insert into activity_about (activity_id, deal_id) values ('${callId}', '${deal}');
@@ -1580,25 +1629,26 @@ test("Home uses the copied call log's reviewer when the call has no partner stam
 			(await inbox(user)).filter(
 				(card) => card.open_url === `/calls?session=${callId}`,
 			);
-		assert.partialDeepStrictEqual(await calls("example"), [
-			{ proposal_id: copied, merged_source_ids: [copied] },
-		]);
 		assert.deepEqual(
-			await calls("other"),
+			new Set((await calls("joe")).flatMap((card) => card.merged_source_ids)),
+			new Set([copied, unassigned, newLog, id(37)]),
+		);
+		assert.deepEqual(
+			await calls("dell"),
 			[],
 			"A new suggestion needs its call's partner stamp",
 		);
 		assert.deepEqual(
-			await calls("other", call),
+			await calls("dell", call),
 			[],
 			"A copied proposal cannot override its call's partner stamp",
 		);
 		for (const [user, proposal, status] of [
-			["example", copied, 200],
-			["other", copied, 404],
-			["example", unassigned, 404],
-			["other", newLog, 404],
-			["other", copiedForOther, 404],
+			["joe", copied, 200],
+			["dell", copied, 404],
+			["joe", unassigned, 200],
+			["dell", newLog, 404],
+			["dell", copiedForOther, 404],
 		] as const) {
 			const detail = await request({ user }, `proposals/${proposal}`, {
 				method: "GET",
@@ -1606,7 +1656,7 @@ test("Home uses the copied call log's reviewer when the call has no partner stam
 			assert.equal(detail.status, status);
 		}
 		const [status] = await save(
-			{ user: "example" },
+			{ user: "joe" },
 			`proposals/${copied}/decision`,
 			{
 				idempotency_key: randomUUID(),
@@ -1614,7 +1664,13 @@ test("Home uses the copied call log's reviewer when the call has no partner stam
 			},
 		);
 		assert.equal(status, 200);
-		assert.deepEqual(await calls("example"), []);
+		assert.ok(
+			(await calls("joe")).every(
+				({ merged_source_ids }) =>
+					!Array.isArray(merged_source_ids) ||
+					!merged_source_ids.includes(copied),
+			),
+		);
 	} finally {
 		await db.query(`begin; select set_config('engine.job', 'old_system', true);
 			delete from proposal where id in ('${copied}', '${unassigned}', '${copiedForOther}', '${newLog}'); commit;`);
@@ -1622,12 +1678,12 @@ test("Home uses the copied call log's reviewer when the call has no partner stam
 });
 
 test("Home uses recorded sender names and matches an unambiguous address", async () => {
-	const filing = (await inbox("other")).find(
-		(card) => card.proposal_id === id(38),
+	const filing = (await inbox("dell")).find(
+		(card) => card.proposal_id === otherFiling,
 	);
 	assert.partialDeepStrictEqual(filing, {
 		title: "Choose the deal for Pat Example's email",
-		why: "Pat Example asked for tour times at Cedar Suite. Please file this. Suggested deal is Example Orthodontics.",
+		why: "Pat Example asked for tour times at Cedar Suite. Please file this. Suggested deal is Example Second Orthodontics.",
 		primary_action: "Choose deal",
 	});
 });
@@ -1652,10 +1708,10 @@ test("Home reads the action title and summary from the exact leading message", a
 			},
 		);
 		assert.partialDeepStrictEqual(
-			(await inbox("other")).find((card) => card.proposal_id === id(38)),
+			(await inbox("dell")).find((card) => card.proposal_id === otherFiling),
 			{
 				title: "Confirm the Friday tour with Pat",
-				why: "Pat asked for a Friday tour. Please file this. Suggested deal is Example Orthodontics.",
+				why: "Pat asked for a Friday tour. Please file this. Suggested deal is Example Second Orthodontics.",
 				primary_action: "Choose deal",
 			},
 		);
@@ -1667,7 +1723,7 @@ test("Home reads the action title and summary from the exact leading message", a
 });
 
 test("Home uses the shortest saved request before signatures and quoted headers", async () => {
-	const draft = (await inbox("other")).find(
+	const draft = (await inbox("dell")).find(
 		(card) => card.reply_draft_id === id(22),
 	);
 	assert.partialDeepStrictEqual(draft, {
@@ -1678,7 +1734,7 @@ test("Home uses the shortest saved request before signatures and quoted headers"
 });
 
 test("Home omits callback numbers from titles built from saved proposal evidence", async () => {
-	const card = (await inbox("evidence-reviewer")).find(
+	const card = (await inbox("dell")).find(
 		(card) => card.proposal_id === filingWithPhone,
 	);
 	assert.equal(card?.title, "Choose the deal for Pat Example's email");
@@ -1741,12 +1797,12 @@ test("Home names the proposed phase, lead and lead stage for email decisions", a
 				('${id(65)}', 'lead_stage_move', '${id(15)}', 'email', 'Confirmed their plans.', 'old_system', '${partner}', 'qualified', null, 'new', 'weak');
 		commit;`);
 	try {
-		const cards = await inbox("other");
+		const cards = await inbox("dell");
 		assert.partialDeepStrictEqual(
 			cards.find((card) => card.proposal_id === id(63)),
 			{
 				title: "Review moving Example Dental to Negotiating",
-				why: "Email from Pat Example received on Jan 4, 2026. The LOI arrived. Proposed phase is Negotiating.",
+				why: "Email from Pat Example received on Jan 4, 2026. The LOI arrived. Proposed phase is Negotiating. 2 decisions to review.",
 				primary_action: "Review phase change",
 			},
 		);
@@ -1773,7 +1829,7 @@ test("Home names the proposed phase, lead and lead stage for email decisions", a
 });
 
 test("Home opens each visible suggestion with its original evidence and proposed fields", async () => {
-	const read = (n: number, user = "example") =>
+	const read = (n: number, user = "joe") =>
 		request({ user }, `proposals/${id(n)}`, { method: "GET" });
 	const email = await read(30);
 	assert.equal(email.status, 200);
@@ -1806,9 +1862,10 @@ test("Home opens each visible suggestion with its original evidence and proposed
 			happened_at: "2026-01-03T02:00:00.000Z",
 		},
 	});
-	assert.equal((await read(38, "other")).status, 200);
-	assert.equal((await read(30, "other")).status, 404);
-	assert.equal((await read(33, "other")).status, 404);
+	assert.equal((await read(38)).status, 200);
+	assert.equal((await read(38, "dell")).status, 404);
+	assert.equal((await read(30, "dell")).status, 404);
+	assert.equal((await read(33, "dell")).status, 404);
 	assert.equal((await read(35)).status, 404);
 	assert.equal((await read(41)).status, 404);
 });
@@ -1821,6 +1878,7 @@ test("a review card and a reply draft name the one contact who owns a nameless s
 		insert into email (activity_id, message_id, sender, subject, body)
 			values ('${noMailbox}', '<no-mailbox@example.test>', 'pat@example.test', 'Floor plan', 'Please send the plan.');
 		insert into activity_about (activity_id, deal_id) values ('${noMailbox}', '${deal}');
+		select set_config('engine.user_id', '${partner}', true);
 		insert into proposal (id, kind, activity_id, activity_kind, evidence, proposed_by_job, deal_id, what, owner_party_id)
 			values ('${id(121)}', 'next_step', '${noMailbox}', 'email', 'Please send the plan.', 'old_system', '${deal}', 'Send the plan', '${partner}');
 		insert into reply_draft (id, email_activity_id, owner_user_id, proposed_by_job, subject, body, evidence)
@@ -1836,16 +1894,16 @@ test("a review card and a reply draft name the one contact who owns a nameless s
 	const pat = { sender: "pat@example.test", sender_name: "Known Contact" };
 	try {
 		const reads: [string, string][] = [
-			[`proposals/${id(32)}`, "example"],
-			[`reply-drafts/${id(22)}`, "other"],
-			[`proposals/${id(121)}`, "example"],
-			[`reply-drafts/${id(122)}`, "example"],
+			[`proposals/${id(32)}`, "joe"],
+			[`reply-drafts/${id(22)}`, "dell"],
+			[`proposals/${id(121)}`, "joe"],
+			[`reply-drafts/${id(122)}`, "joe"],
 		];
 		for (const [path, user] of reads) {
 			assert.partialDeepStrictEqual(await source(path, user), pat, path);
 		}
 		assert.partialDeepStrictEqual(
-			await source(`reply-drafts/${id(26)}`, "example"),
+			await source(`reply-drafts/${id(26)}`, "joe"),
 			{ sender: "shared@example.test", sender_name: null },
 		);
 	} finally {
@@ -1857,7 +1915,7 @@ test("a review card and a reply draft name the one contact who owns a nameless s
 });
 
 test("draft and proposal details return only the viewer's distinct messages in the exact Outlook thread", async () => {
-	const get = async (path: string, user = "example") => {
+	const get = async (path: string, user = "joe") => {
 		const response = await request({ user }, path, { method: "GET" });
 		assert.equal(response.status, 200);
 		const detail: unknown = await response.json();
@@ -1882,7 +1940,7 @@ test("draft and proposal details return only the viewer's distinct messages in t
 	];
 	assert.deepEqual(await get(`proposals/${id(30)}`), thread);
 	assert.deepEqual(await get(`reply-drafts/${id(21)}`), thread);
-	assert.deepEqual(await get(`proposals/${id(38)}`, "other"), [
+	assert.deepEqual(await get(`proposals/${otherFiling}`, "dell"), [
 		thread[1],
 		{
 			activity_id: id(14),
@@ -1908,12 +1966,18 @@ test("dashboard hides proposals and drafts when their source is in another mailb
 	const reviewer = id(72);
 	const proposal = id(73);
 	const draft = id(74);
+	const privateMail = id(82);
 	await db.query(`begin;
 		select set_config('engine.job', 'old_system', true);
 		insert into party (id, kind, name) values ('${reviewer}', 'person', 'Example Private Source Reviewer');
 		insert into app_user (id, slug) values ('${reviewer}', '${user.user}');
+		insert into activity (id, kind, happened_at) values ('${privateMail}', 'email', '2026-01-09');
+		insert into email (activity_id, message_id, sender, subject, body)
+		values ('${privateMail}', 'private-example@example.test', 'pat@example.test', 'Private example', 'Please send the plan.');
+		insert into activity_about (activity_id, deal_id) values ('${privateMail}', '${deal}');
+		insert into email_mailbox (activity_id, user_id) values ('${privateMail}', '${partner}');
 		insert into proposal (id, kind, activity_id, activity_kind, evidence, proposed_by_job, deal_id, what, owner_party_id)
-			values ('${proposal}', 'next_step', '${id(10)}', 'email', 'Please send the plan.', 'old_system',
+			values ('${proposal}', 'next_step', '${privateMail}', 'email', 'Please send the plan.', 'old_system',
 				'${deal}', 'Send the plan', '${reviewer}');
 		insert into reply_draft (id, email_activity_id, owner_user_id, proposed_by_job, subject, body, evidence)
 			values ('${draft}', '${id(12)}', '${reviewer}', 'old_system', 'Floor plan', 'Here it is.', 'Please send the plan.');
@@ -1925,8 +1989,8 @@ test("dashboard hides proposals and drafts when their source is in another mailb
 });
 
 test("Home email reviews return each message with its visible and folded text", async () => {
-	const reviewer = randomUUID();
-	const user = { user: "clean-thread-reviewer" };
+	const reviewer = other;
+	const user = { user: "dell" };
 	const [ask, answer, confirm, later] = [
 		randomUUID(),
 		randomUUID(),
@@ -1978,8 +2042,7 @@ test("Home email reviews return each message with its visible and folded text", 
 	];
 	await db.query(`begin;
 		select set_config('engine.job', 'old_system', true);
-		insert into party (id, kind, name) values ('${reviewer}', 'person', 'Example Thread Partner');
-		insert into app_user (id, slug) values ('${reviewer}', '${user.user}');`);
+`);
 	for (const [index, message] of messages.entries()) {
 		await db.query(
 			"insert into activity (id, kind, happened_at) values ($1, 'email', '2026-01-05'::date + $2::int)",
@@ -2046,7 +2109,7 @@ test("Home email reviews return each message with its visible and folded text", 
 });
 
 test("Mail priorities ranks inbound work once per Outlook conversation and opens the same Home card", async () => {
-	const user = { user: "example" };
+	const user = { user: "joe" };
 	const url = "home/mail-priorities";
 	const get = (viewer = user, enabled = true) =>
 		request(
@@ -2094,36 +2157,50 @@ test("Mail priorities ranks inbound work once per Outlook conversation and opens
 		priorities.find((row) => row.proposal_id === id(32))?.title,
 		"Known Contact · Floor plan",
 	);
-	const other: unknown = await (await get({ user: "other" })).json();
-	assert.ok(isArguments(other) && Array.isArray(other.items));
+	const otherPage: unknown = await (await get({ user: "dell" })).json();
+	assert.ok(isArguments(otherPage) && Array.isArray(otherPage.items));
 	assert.partialDeepStrictEqual(
-		other.items
+		otherPage.items
 			.filter(isArguments)
 			.filter((row) => row.conversation_id === "Thread"),
-		[{ item_id: `suggestion:${id(38)}`, proposal_id: id(38) }],
+		[
+			{
+				item_id: `suggestion:${otherFiling}`,
+				proposal_id: otherFiling,
+				ball_user_id: other,
+				routing_revision: "0",
+			},
+		],
 	);
 });
 
 test("Home falls back to suggestions and keeps delivery feedback on their card", async () => {
-	const user = { user: "draft-reviewer" };
-	const reviewer = id(57);
+	const user = { user: "dell" };
+	const reviewer = other;
 	const draft = id(58);
 	const declinedDraft = id(59);
+	const standalone = id(81);
 	await db.query(`begin;
 		select set_config('engine.job', 'old_system', true);
-		insert into party (id, kind, name) values ('${reviewer}', 'person', 'Example Draft Reviewer');
-		insert into app_user (id, slug) values ('${reviewer}', '${user.user}');
+
 		select set_config('engine.user_id', '${reviewer}', true);
+		insert into activity (id, kind, happened_at) values ('${standalone}', 'email', '2026-01-05');
+		insert into email (activity_id, message_id, sender, sender_name, subject, body)
+		values ('${standalone}', 'fall-back-unkeyed@example.test', 'pat@example.test', 'Pat Example', 'Floor plan', 'Please send the plan.');
+		insert into activity_about (activity_id, party_id) values ('${standalone}', '${knownContact}');
 		insert into reply_draft (id, email_activity_id, owner_user_id, proposed_by_job, subject, body, evidence)
 			values ('${draft}', '${id(11)}', '${reviewer}', 'old_system', 'Floor plan', 'Here it is.', 'Please send the plan.'),
-				('${declinedDraft}', '${id(13)}', '${reviewer}', 'old_system', 'Floor plan', 'Here it is.', 'Reply suggested.');
-		insert into email_mailbox (activity_id, user_id) values ('${id(10)}', '${reviewer}'), ('${id(11)}', '${reviewer}');
+				('${declinedDraft}', '${standalone}', '${reviewer}', 'old_system', 'Floor plan', 'Here it is.', 'Reply suggested.');
+		insert into email_mailbox (activity_id, user_id) values ('${id(10)}', '${reviewer}');
+		insert into party_email (party_id, address, label) values ('${reviewer}', 'fall-back@example.test', 'work');
+		insert into email_recipient (activity_id, position, address, kind)
+		values ('${id(11)}', 0, 'fall-back@example.test', 'to');
 		insert into proposal (id, kind, activity_id, activity_kind, evidence, proposed_by_job, created_at, deal_id, what, owner_party_id, due_on)
 			values ('${id(60)}', 'next_step', '${id(10)}', 'email', 'Please send the plan.', 'old_system', '2026-01-07',
 				'${deal}', '**Send the plan** (loop #7)', '${reviewer}', '2026-01-09');
 		insert into proposal (id, kind, activity_id, activity_kind, evidence, proposed_by_job, created_at)
 			values ('${id(61)}', 'possible_new_deal', '${id(11)}', 'email', 'Review the suite.', 'old_system', '2026-01-06'),
-				('${id(62)}', 'possible_new_deal', '${id(13)}', 'email', 'Review the other suite.', 'old_system', '2026-01-06');
+				('${id(62)}', 'possible_new_deal', '${standalone}', 'email', 'Review the other suite.', 'old_system', '2026-01-06');
 		commit;`);
 	const cards = () => inbox(user.user);
 	const activeCard = async (emailIds: string[]) => {
@@ -2138,7 +2215,7 @@ test("Home falls back to suggestions and keeps delivery feedback on their card",
 		return active[0];
 	};
 	const thread = () => activeCard([10, 11, 14].map(id));
-	const unkeyed = () => activeCard([id(13)]);
+	const unkeyed = () => activeCard([standalone]);
 	const dashboardBefore = await dashboard(user.user);
 	const beforeCard = dashboardBefore.reminders.find(
 		(card) => card.item_id === `reply_draft:${draft}`,
@@ -2155,7 +2232,7 @@ test("Home falls back to suggestions and keeps delivery feedback on their card",
 		why: "Pat Example asked for tour times at Cedar Suite.",
 		primary_action: "Review reply",
 		due_on: "2026-01-09",
-		suggestions: [{ id: id(60) }, { id: id(61) }, { id: id(38) }],
+		suggestions: [{ id: id(60) }, { id: id(61) }, { id: otherFiling }],
 	});
 	const [declined] = await save(
 		user,
@@ -2202,7 +2279,7 @@ test("Home falls back to suggestions and keeps delivery feedback on their card",
 			status: "approved",
 			failure_reason: null,
 		},
-		suggestions: [{ id: id(60) }, { id: id(61) }, { id: id(38) }],
+		suggestions: [{ id: id(60) }, { id: id(61) }, { id: otherFiling }],
 	});
 	await setDraft(
 		"old_system",
@@ -2247,13 +2324,12 @@ test("Home falls back to suggestions and keeps delivery feedback on their card",
 });
 
 test("Mail priorities keeps two emails without conversation IDs in separate groups", async () => {
-	const user = { user: "unkeyed-reviewer" };
-	const reviewer = id(53);
+	const user = { user: "dell" };
+	const reviewer = other;
 	await db.query(`begin;
 		select set_config('engine.job', 'old_system', true);
-		insert into party (id, kind, name) values ('${reviewer}', 'person', 'Example Reviewer');
-		insert into app_user (id, slug) values ('${reviewer}', '${user.user}');
-		insert into email_mailbox (activity_id, user_id) values ('${id(12)}', '${reviewer}');
+
+
 		select set_config('engine.user_id', '${reviewer}', true);
 		insert into proposal (id, kind, activity_id, activity_kind, evidence, proposed_by_job)
 			values ('${id(54)}', 'possible_new_deal', '${id(12)}', 'email', 'Review the first suite.', 'old_system'),
@@ -2274,13 +2350,18 @@ test("Mail priorities keeps two emails without conversation IDs in separate grou
 	});
 });
 
-test("Mail priorities caps inbound groups at 25 and skips snoozed cards and partner-sent mail", async () => {
-	const user = { user: "priority-reviewer" };
-	const reviewer = id(56);
+test("Mail priorities caps inbound groups at 25 and skips snoozed cards and partner-sent mail", async (t) => {
+	const { db, request, save, setup, cleanup } = doorTest();
+	await setup();
+	t.after(cleanup);
+	const user = { user: "dell" };
+	const reviewer = other;
 	await db.query(`begin;
 		select set_config('engine.job', 'old_system', true);
 		insert into party (id, kind, name) values ('${reviewer}', 'person', 'Example Priority Reviewer');
-		insert into app_user (id, slug) values ('${reviewer}', '${user.user}');
+		insert into app_user (id, slug) values ('${reviewer}', 'dell');
+		insert into deal (id, name, owner_user_id) values ('${deal}', 'Example Priorities Deal', '${reviewer}');
+
 		insert into party_email (party_id, address, label) values ('${reviewer}', 'reviewer@example.test', 'work');
 		select set_config('engine.user_id', '${reviewer}', true);
 		insert into activity (id, kind, happened_at)

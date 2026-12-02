@@ -85,11 +85,37 @@ type SuggestionReference = {
 	party_id: string | null;
 	property_id: string | null;
 	candidate_id: string | null;
+	partner_ask_id: string | null;
+} & ProposalRouting;
+
+type ProposalRouting = {
+	ball_user_id: string;
+	ball_display_name: string;
+	routing_revision: string;
 };
+
+export const authorizedProposalRoutes = sql<
+	ProposalRouting & { proposal_id: string; deal_id: string | null }
+>`(
+	select route.proposal_id, route.deal_id, route.ball_user_id,
+		holder.name as ball_display_name, route.routing_revision::text as routing_revision
+	from attention_proposal_routes() route
+	join party holder on holder.id = route.ball_user_id
+)`;
+
+export const isAuthorizedProposalHolder = (
+	proposalId: Expression<string>,
+	userId: string | Expression<string>,
+) => sql<boolean>`
+	${proposalId} in (select proposal_id from attention_proposal_routes()
+		where ball_user_id = ${userId}::uuid)
+`;
 
 type Suggestion = ReviewRow &
 	EmailContext &
+	ProposalRouting &
 	Pick<SuggestionReference, "activity_kind" | "kind"> & {
+		partner_ask_id: string | null;
 		activity_id: string | null;
 		source_at: string | null;
 		contact_name: string | null;
@@ -187,6 +213,7 @@ function draftRows(
 
 export const visibleSuggestion = (
 	userId: string | Expression<string>,
+	isHolder = isAuthorizedProposalHolder(sql.ref("p.id"), userId),
 ) => sql<boolean>`
 	case
 		when p.kind = 'workflow_step' then false
@@ -201,6 +228,13 @@ export const visibleSuggestion = (
 			${hasFiledFacts(sql.ref("p.activity_id"), true)} or
 			(${filingScope("p")} is not null and ${hasFiledFacts(sql.ref("p.activity_id"))})
 		) then false
+		when p.kind = 'email_lead' and p.status = 'pending' and exists (
+			select from candidate c join party_email pe on pe.address = c.source_row->>'address'
+			left join app_user u on u.id = pe.party_id where c.id = p.candidate_id
+			having count(*) = 1 and bool_or(u.is_account_partner)
+		) then false
+		when p.status = 'pending' then ${isHolder}
+		when p.decided_by_user_id = ${userId}::uuid then true
 		when p.kind = 'next_step' and p.owner_party_id is not null then p.owner_party_id = ${userId}::uuid
 		when p.kind = 'email_lead' then p.changed_for_user_id = ${userId}::uuid
 		-- A call's follow-up goes to whoever recorded the call, whoever edited it since.
@@ -223,6 +257,8 @@ export const visibleProposalDetail = (
 	and ${sourceInMailbox(sql.ref("p.activity_id"), userId, { requireMailbox })}
 	and case when p.kind = 'next_step_done'
 		then step.owner_party_id = ${userId}::uuid and step.status = 'open'
+		when p.kind = 'workflow_step'
+		then ${isAuthorizedProposalHolder(sql.ref("p.id"), userId)}
 		else ${visibleSuggestion(userId)} end
 `;
 
@@ -246,6 +282,11 @@ export async function readProposal(
 		.selectFrom("proposal as p")
 		.leftJoin("activity as a", "a.id", "p.activity_id")
 		.leftJoin("next_step as step", "step.id", "p.next_step_id")
+		.innerJoin(authorizedProposalRoutes.as("route"), (join) =>
+			join
+				.onRef("route.proposal_id", "=", "p.id")
+				.on("route.ball_user_id", "=", userId),
+		)
 		.where("p.id", "=", id)
 		.where(visibleProposalDetail(userId, mailActivityId !== undefined));
 	if (filingDealId) {
@@ -265,6 +306,9 @@ export async function readProposal(
 			), '') not in ('closed', 'dead')`)
 			.select([
 				"selected.name as deal_name",
+				"route.ball_user_id",
+				"route.ball_display_name",
+				"route.routing_revision",
 				sql<string>`coalesce(nullif(p.evidence, ${filingReviewEvidence}), left(e.body, 2000))`.as(
 					"evidence",
 				),
@@ -288,12 +332,21 @@ export async function readProposal(
 		};
 	}
 	const proposal = await visible
+		.leftJoin("partner_ask as ask", (join) =>
+			join
+				.onRef("ask.proposal_id", "=", "p.id")
+				.on("ask.resolved_at", "is", null),
+		)
 		.leftJoin("candidate", "candidate.id", "p.candidate_id")
 		.leftJoin("deal as d", "d.id", "p.deal_id")
 		.leftJoin("party", "party.id", "p.party_id")
 		.leftJoin("property", "property.id", "p.property_id")
 		.select([
 			"p.id as proposal_id",
+			"route.ball_user_id",
+			"route.ball_display_name",
+			"route.routing_revision",
+			"ask.id as partner_ask_id",
 			"p.kind",
 			"p.next_step_id",
 			"p.deal_id",
@@ -382,6 +435,7 @@ function visibleSuggestions(
 ) {
 	return sql`
 			select p.id, p.kind, p.status, a.id as activity_id,
+				route.ball_user_id, route.ball_display_name, route.routing_revision, ask.id as partner_ask_id,
 				case when lead_email.activity_id is not null then 'email' else coalesce(a.kind, p.activity_kind) end as activity_kind,
 				p.created_at as activity_at, p.due_on,
 				p.deal_id is not null or exists (
@@ -429,9 +483,14 @@ function visibleSuggestions(
 				jsonb_build_object(
 					'id', p.id, 'kind', p.kind, 'activity_id', p.activity_id,
 					'activity_kind', p.activity_kind, 'deal_id', p.deal_id, 'party_id', p.party_id,
-					'property_id', p.property_id, 'candidate_id', p.candidate_id
+					'property_id', p.property_id, 'candidate_id', p.candidate_id,
+					'ball_user_id', route.ball_user_id, 'ball_display_name', route.ball_display_name,
+					'routing_revision', route.routing_revision, 'partner_ask_id', ask.id
 				) as reference
 			from proposal p
+			left join ${authorizedProposalRoutes} route on route.proposal_id = p.id
+				and route.ball_user_id = ${userId}::uuid
+			left join partner_ask ask on ask.proposal_id = p.id and ask.resolved_at is null
 			left join candidate on candidate.id = p.candidate_id
 			left join lateral (
 				select matched.activity_id, matched.conversation_id, mail.happened_at,
@@ -457,13 +516,8 @@ function visibleSuggestions(
 			left join stage lead_stage on lead_stage.role = 'lead' and lead_stage.slug = p.to_stage
 			where p.kind <> 'next_step_done'
 				${mailGroups ? sql`and ${mailSource} in (${mailGroups})` : sql``}
-				and ${visibleSuggestion(userId)}
+				and ${visibleSuggestion(userId, sql<boolean>`route.proposal_id is not null`)}
 				and ${sourceInMailbox(sql.ref("p.activity_id"), userId)}
-				and (p.kind <> 'email_lead' or not exists (
-					select from party_email pe left join app_user u on u.id = pe.party_id
-					where pe.address = candidate.source_row->>'address'
-					having count(*) = 1 and bool_or(u.is_account_partner)
-				))
 	`;
 }
 
@@ -1025,6 +1079,10 @@ export async function readHomeReviewCards(
 				deal_id: null,
 				due_on: suggestion.due_on,
 				proposal_id: suggestion.id,
+				ball_user_id: suggestion.ball_user_id,
+				ball_display_name: suggestion.ball_display_name,
+				routing_revision: suggestion.routing_revision,
+				partner_ask_id: suggestion.partner_ask_id,
 				merged_source_ids: suggestion.suggestions.map(({ id }) => id),
 				suggestions: suggestion.suggestions,
 				...(fallback && { fallback_reply_draft: fallback }),
@@ -1151,8 +1209,14 @@ type MailPriority = MailReview & {
 				kind: "next_step" | "file_to_deal" | "possible_new_deal" | "phase_move";
 				proposal_id: string;
 				reply_draft_id: null;
+				routing: ProposalRouting & { partner_ask_id: string | null };
 		  }
-		| { kind: "reply_draft"; proposal_id: null; reply_draft_id: string }
+		| {
+				kind: "reply_draft";
+				proposal_id: null;
+				reply_draft_id: string;
+				routing: null;
+		  }
 	);
 
 const mailPriorityKinds = sql`('next_step', 'file_to_deal', 'possible_new_deal', 'phase_move')`;
@@ -1249,6 +1313,10 @@ async function homeMailPriorityRows(
 				case when draft.id is not null then 'reply_draft' else ref.kind end as kind,
 				ref.activity_id, coalesce(draft.email_activity_id, ref.activity_id) as review_activity_id,
 				ref.due_on,
+				case when draft.id is null then jsonb_build_object(
+					'ball_user_id', ref.ball_user_id, 'ball_display_name', ref.ball_display_name,
+					'routing_revision', ref.routing_revision, 'partner_ask_id', ref.partner_ask_id
+				) end as routing,
 				case when draft.id is not null then 'Review reply draft' else ref.suggestion_title end as suggestion
 			from suggestion_groups card
 			join visible_suggestions ref using (activity_kind, source_key)
@@ -1260,7 +1328,7 @@ async function homeMailPriorityRows(
 				and ref.kind in ${mailPriorityKinds}
 			union all
 			select 'reply_draft:' || card.id, card.source_change_id, card.id, 'reply_draft', array[card.id],
-				card.email_activity_id, null, card.id, 'reply_draft', card.email_activity_id, card.email_activity_id, null, 'Review reply draft'
+				card.email_activity_id, null, card.id, 'reply_draft', card.email_activity_id, card.email_activity_id, null, null, 'Review reply draft'
 			from pending_drafts card
 		), eligible as (
 			select cards.*, e.conversation_id, a.happened_at, review.happened_at as review_happened_at,
@@ -1299,7 +1367,7 @@ async function homeMailPriorityRows(
 			order by due_on nulls last, happened_at, item_id limit ${limit}
 		)
 		select item_id, source_change_id || ':' || coalesce(mark_version, 0) || ':inbox' as base_version,
-			proposal_id, reply_draft_id, kind, suggestion, due_on,
+			proposal_id, reply_draft_id, kind, suggestion, due_on, routing,
 			conversation_id, ${senderLabel("title_email")} as sender,
 			coalesce(nullif(btrim(subject), ''), 'No subject') as subject, review_activity_id, review_happened_at
 		from picked title_email
@@ -1325,9 +1393,11 @@ export async function readHomeMailPriorities(
 					review_happened_at,
 					sender,
 					subject,
+					routing,
 					...row
 				}) => ({
 					...row,
+					...routing,
 					title: `${sender} · ${subject}`,
 					sender,
 					subject,

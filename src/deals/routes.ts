@@ -9,6 +9,7 @@ import {
 } from "../answer.ts";
 import { documentTextRequest } from "../attachments.ts";
 import { failureKind } from "../failure.ts";
+import { authorizedProposalRoutes } from "../home-inbox-review.ts";
 import type { NextSaveEnv } from "../next-door.ts";
 import { readLocalOpenDeals } from "../ontology/open-deals.ts";
 import { type DatabaseEnv, readSnapshot } from "../reader.ts";
@@ -224,9 +225,44 @@ deals.get("/deals/:deal{.+}", async (c): Promise<Response> => {
 			const detail = isUuid(deal)
 				? await readNextDealDetail(db, deal, userId)
 				: null;
-			return !detail || "error" in detail
-				? new Refusal(404, "not_found")
-				: detail;
+			if (!detail || "error" in detail) return new Refusal(404, "not_found");
+			const { rows } = await sql<{
+				proposal_id: string;
+				user_id: string;
+				display_name: string;
+				routing_revision: string;
+			}>`
+				select proposal_id, ball_user_id as user_id, ball_display_name as display_name, routing_revision
+				from ${authorizedProposalRoutes} route where deal_id = ${deal}::uuid
+				order by proposal_id
+			`.execute(db);
+			const actions = new Map(
+				rows
+					.filter(({ user_id }) => user_id === userId)
+					.map((route) => [
+						route.proposal_id,
+						{
+							ball_user_id: route.user_id,
+							ball_display_name: route.display_name,
+							routing_revision: route.routing_revision,
+						},
+					]),
+			);
+			function project<T extends { proposal_id: string | null }>(
+				proposals: T[],
+			) {
+				return proposals.flatMap((proposal) => {
+					const route =
+						proposal.proposal_id && actions.get(proposal.proposal_id);
+					return route ? [{ ...proposal, ...route }] : [];
+				});
+			}
+			return {
+				...detail,
+				proposal_ball_holders: rows,
+				email_follow_ups: project(detail.email_follow_ups),
+				workflow_suggestions: project(detail.workflow_suggestions),
+			};
 		});
 	}
 	return answer(c, "get-deal-room", async (db) => {

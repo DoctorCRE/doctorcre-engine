@@ -1,0 +1,726 @@
+import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
+import { after, before, test } from "node:test";
+import { Hono } from "hono";
+import { readHomeReviewCards } from "./home-inbox-review.ts";
+import { nextPartnerRead } from "./next-connection.ts";
+import type { NextSaveEnv } from "./next-door.ts";
+import { proposalHandoffs } from "./proposals.ts";
+import { isArguments } from "./save-door.ts";
+import { doorTest } from "./test-door.ts";
+import { blockedBy } from "./test-lock.ts";
+
+const { db, request, save, setup, cleanup, readerUrl, writerUrl } = doorTest();
+const a = "00000000-0000-4000-8000-000000000001";
+const b = "00000000-0000-4000-8000-000000000002";
+const outsider = "00000000-0000-4000-8000-000000000003";
+const aUser = { user: "joe" };
+const bUser = { user: "dell" };
+const mailJob = { job: "mail_capture", for_user: aUser.user };
+const seenAt = "2026-01-10 15:05:00+00";
+
+const app = new Hono<NextSaveEnv>();
+app.use("/home/*", async (c, next) => {
+	const user = c.req.header("x-test-partner");
+	if (user) c.set("stamp", { user });
+	await next();
+});
+app.route("/", proposalHandoffs);
+
+before(async () => {
+	await setup();
+	await db.query(`
+		begin;
+		set local engine.job = 'old_system';
+		insert into party (id, kind, name) values
+			('${a}', 'person', 'Example A'), ('${b}', 'person', 'Example B'),
+			('${outsider}', 'person', 'Example Outsider');
+		insert into app_user (id, slug) values
+			('${a}', 'joe'), ('${b}', 'dell'), ('${outsider}', 'example');
+		insert into party_email (party_id, address, label) values
+			('${a}', 'a@example.test', 'work'), ('${a}', 'alias-a@example.test', 'work'),
+			('${b}', 'b@example.test', 'work');
+		insert into todo values ('example_check', 'partner_checked');
+		commit;
+	`);
+});
+after(cleanup);
+
+type RoutingRequest = {
+	proposal_id: string;
+	expected_ball_user_id: string;
+	expected_routing_revision: string;
+	recipient_id: string;
+	idempotency_key: string;
+};
+
+function transfer(
+	proposal_id: string,
+	from = a,
+	revision = "0",
+): RoutingRequest {
+	return {
+		proposal_id,
+		expected_ball_user_id: from,
+		expected_routing_revision: revision,
+		recipient_id: from === a ? b : a,
+		idempotency_key: randomUUID(),
+	};
+}
+
+async function handoff(
+	user: string | undefined,
+	args: Partial<RoutingRequest>,
+) {
+	const response = await app.request(
+		"/home/handoff",
+		{
+			method: "POST",
+			...(user && { headers: { "x-test-partner": user } }),
+			body: JSON.stringify(args),
+		},
+		{ DATABASE_WRITER: { connectionString: writerUrl } },
+	);
+	const body: Record<string, unknown> = await response.json();
+	return [response.status, body] as const;
+}
+
+async function deal(owner = a) {
+	const id = randomUUID();
+	await db.query(
+		`with stamp as (select set_config('engine.job', 'old_system', true))
+		insert into deal (id, name, owner_user_id) select $1::uuid, 'Example Deal ' || $1::uuid::text, $2 from stamp`,
+		[id, owner],
+	);
+	return id;
+}
+
+async function mail({
+	mailboxes = [a, b],
+	to = [],
+	cc = [],
+	thread,
+}: {
+	mailboxes?: string[];
+	to?: string[];
+	cc?: string[];
+	thread?: string;
+} = {}) {
+	const id = randomUUID();
+	await db.query("begin");
+	try {
+		await db.query(
+			`set local engine.job = 'mail_capture'; set local engine.user_id = '${a}'`,
+		);
+		await db.query(
+			`insert into activity (id, kind, happened_at) values ($1, 'email', '2026-01-10T15:00:00Z')`,
+			[id],
+		);
+		await db.query(
+			`insert into email (activity_id, message_id, sender, subject, body, conversation_id)
+			values ($1, $2, 'sender@example.test', 'Example plans', 'Please send the plans.', $3)`,
+			[id, `${id}@example.test`, thread ?? id],
+		);
+		await db.query(
+			`insert into activity_about (activity_id, party_id) values ($1, $2)`,
+			[id, outsider],
+		);
+		await db.query(
+			`insert into email_mailbox (activity_id, user_id)
+			select $1, unnest($2::uuid[])`,
+			[id, mailboxes],
+		);
+		await db.query(
+			`insert into email_recipient (activity_id, position, address, kind)
+			select $1, position - 1, address, case when position <= cardinality($2::text[]) then 'to' else 'cc' end
+			from unnest($2::text[] || $3::text[]) with ordinality as recipients(address, position)`,
+			[id, to, cc],
+		);
+		await db.query("commit");
+	} catch (error) {
+		await db.query("rollback");
+		throw error;
+	}
+	return id;
+}
+
+async function proposal(activity_id: string, args: object = {}) {
+	const [status, body] = await save(mailJob, "proposals", {
+		idempotency_key: randomUUID(),
+		activity_id,
+		kind: "possible_new_deal",
+		evidence: "Please send the plans.",
+		...args,
+	});
+	assert.equal(status, 201, JSON.stringify(body));
+	const id = body.proposal_id;
+	assert.ok(typeof id === "string");
+	return id;
+}
+
+async function snapshot(id: string) {
+	const {
+		rows: [proposal],
+	} = await db.query<{
+		status: string;
+		ball_user_id: string | null;
+		routing_revision: string;
+	}>(
+		`select status, ball_user_id, routing_revision::text from proposal where id = $1`,
+		[id],
+	);
+	assert.ok(proposal);
+	const { rows: asks } = await db.query<{
+		id: string;
+		recipient_id: string;
+		first_read_at: string | null;
+		resolved_at: string | null;
+		target_kind: string;
+		deal_id: string | null;
+		party_id: string | null;
+		note_id: string | null;
+		step_id: string | null;
+	}>(
+		`select id, recipient_id, first_read_at::text, resolved_at::text, target_kind,
+		deal_id, party_id, note_id, step_id
+		from partner_ask where proposal_id = $1 order by created_at, id`,
+		[id],
+	);
+	return { proposal, asks };
+}
+
+async function receiptExists(key: string) {
+	return (
+		(
+			await db.query("select 1 from save_receipt where idempotency_key = $1", [
+				key,
+			])
+		).rowCount !== 0
+	);
+}
+
+const read = (user: string, id: string) =>
+	save({ user }, `proposals/${id}`, {}, "GET");
+const decide = (
+	id: string,
+	decision: "accept" | "dismiss",
+	user = bUser,
+	args = {},
+) =>
+	save(user, `proposals/${id}/decision`, {
+		idempotency_key: randomUUID(),
+		decision,
+		...args,
+	});
+
+async function markAskRead(id: unknown) {
+	await db.query(`update partner_ask set first_read_at = $2 where id = $1`, [
+		id,
+		seenAt,
+	]);
+}
+
+async function failAskWrite(operation: "insert" | "update", id: string) {
+	await db.query(`
+		create function fail_test_ask_write() returns trigger language plpgsql as $$
+		begin
+			if new.proposal_id = '${id}' then
+				raise check_violation using constraint = 'example_ask_write_failure';
+			end if;
+			return new;
+		end $$;
+		create trigger fail_test_ask_write before ${operation} on partner_ask
+			for each row execute function fail_test_ask_write();
+	`);
+	return () =>
+		db.query(
+			"drop trigger fail_test_ask_write on partner_ask; drop function fail_test_ask_write()",
+		);
+}
+
+test("initial routes use the Deal owner, an explicit assignee, and a sole To partner across aliases", async () => {
+	const target = await deal(b);
+	const source = await mail({
+		to: ["a@example.test", "alias-a@example.test"],
+		cc: ["b@example.test"],
+	});
+	const owned = await proposal(source, {
+		kind: "file_to_deal",
+		deal_id: target,
+	});
+	const explicit = await proposal(source, {
+		kind: "next_step",
+		deal_id: target,
+		owner_party_id: a,
+		what: "Send the plan.",
+	});
+	const unfiled = await proposal(source);
+	for (const [id, holder, name, user] of [
+		[owned, b, "Example B", bUser.user],
+		[explicit, a, "Example A", aUser.user],
+		[unfiled, a, "Example A", aUser.user],
+	] as const) {
+		assert.deepEqual(await snapshot(id), {
+			proposal: {
+				status: "pending",
+				ball_user_id: holder,
+				routing_revision: "0",
+			},
+			asks: [],
+		});
+		assert.partialDeepStrictEqual(await read(user, id), [
+			200,
+			{
+				proposal_id: id,
+				ball_user_id: holder,
+				ball_display_name: name,
+				routing_revision: "0",
+			},
+		]);
+		assert.partialDeepStrictEqual(
+			await read(user === aUser.user ? bUser.user : aUser.user, id),
+			[404, { error: "not_found" }],
+		);
+	}
+});
+
+test("fallback uses the smallest authorized UUID and current access even after a mailbox is removed", async () => {
+	const shared = await mail({ to: ["b@example.test", "a@example.test"] });
+	const privateMail = await mail({ to: ["b@example.test"], mailboxes: [a] });
+	const hidden = await mail({ to: ["b@example.test"], mailboxes: [outsider] });
+	const ambiguous = await proposal(shared);
+	const privateProposal = await proposal(privateMail, {
+		deal_id: await deal(b),
+		kind: "file_to_deal",
+	});
+	const unavailable = await proposal(hidden);
+	assert.equal((await snapshot(ambiguous)).proposal.ball_user_id, a);
+	assert.equal((await snapshot(privateProposal)).proposal.ball_user_id, a);
+	assert.equal((await snapshot(unavailable)).proposal.ball_user_id, null);
+	for (const user of [aUser.user, bUser.user, "example"]) {
+		assert.equal((await read(user, unavailable))[0], 404);
+	}
+	await db.query(
+		`with stamp as (select set_config('engine.job', 'old_system', true))
+		delete from email_mailbox using stamp where activity_id = $1 and user_id = $2`,
+		[shared, a],
+	);
+	assert.equal((await read(aUser.user, ambiguous))[0], 404);
+	assert.partialDeepStrictEqual(await read(bUser.user, ambiguous), [
+		200,
+		{
+			ball_user_id: b,
+			routing_revision: "0",
+		},
+	]);
+	await db.query(
+		`with stamp as (select set_config('engine.job', 'old_system', true))
+		delete from email_mailbox using stamp where activity_id = $1`,
+		[shared],
+	);
+	assert.equal((await read(bUser.user, ambiguous))[0], 404);
+});
+
+test("handoff preserves Deal ownership, replays exactly, and rejects ABA after a return handoff", async () => {
+	const target = await deal();
+	const id = await proposal(await mail(), {
+		deal_id: target,
+		kind: "file_to_deal",
+	});
+	const firstRequest = transfer(id);
+	const first = await handoff(aUser.user, firstRequest);
+	assert.equal(first[0], 200, JSON.stringify(first[1]));
+	assert.deepEqual(first[1], {
+		ok: true,
+		proposal_id: id,
+		ball_user_id: b,
+		ask_id: first[1].ask_id,
+		routing_revision: "1",
+	});
+	assert.equal(typeof first[1].ask_id, "string");
+	const assigned = await snapshot(id);
+	assert.deepEqual(assigned.asks, [
+		{
+			id: first[1].ask_id,
+			recipient_id: b,
+			first_read_at: null,
+			resolved_at: null,
+			target_kind: "deal",
+			deal_id: target,
+			party_id: null,
+			note_id: null,
+			step_id: null,
+		},
+	]);
+	assert.deepEqual(await handoff(aUser.user, firstRequest), first);
+	assert.deepEqual(await snapshot(id), assigned);
+	assert.equal((await read(aUser.user, id))[0], 404);
+	assert.partialDeepStrictEqual(await decide(id, "dismiss", aUser), [
+		404,
+		{ error: "not_found" },
+	]);
+	assert.partialDeepStrictEqual(await read(bUser.user, id), [
+		200,
+		{
+			ball_user_id: b,
+			routing_revision: "1",
+			partner_ask_id: first[1].ask_id,
+		},
+	]);
+	assert.deepEqual(
+		(await db.query("select owner_user_id from deal where id = $1", [target]))
+			.rows,
+		[{ owner_user_id: a }],
+	);
+	await db.query(
+		`with stamp as (select set_config('engine.job', 'old_system', true))
+		update deal set owner_user_id = $2 from stamp where id = $1`,
+		[target, b],
+	);
+	await db.query(
+		`with stamp as (select set_config('engine.job', 'old_system', true))
+		update deal set owner_user_id = $2 from stamp where id = $1`,
+		[target, a],
+	);
+	assert.partialDeepStrictEqual(await read(bUser.user, id), [
+		200,
+		{ ball_user_id: b },
+	]);
+	await markAskRead(first[1].ask_id);
+	const secondRequest = transfer(id, b, "1");
+	const second = await handoff(bUser.user, secondRequest);
+	assert.partialDeepStrictEqual(second, [
+		200,
+		{ ball_user_id: a, routing_revision: "2" },
+	]);
+	const returned = await snapshot(id);
+	assert.equal(returned.asks.length, 2);
+	const oldAsk = returned.asks.find((ask) => ask.id === first[1].ask_id);
+	assert.ok(oldAsk?.resolved_at);
+	assert.equal(oldAsk.first_read_at, seenAt);
+	assert.equal(oldAsk.recipient_id, b);
+	assert.partialDeepStrictEqual(
+		returned.asks.find((ask) => ask.id === second[1].ask_id),
+		{
+			recipient_id: a,
+			first_read_at: null,
+			resolved_at: null,
+		},
+	);
+	const stale = transfer(id);
+	assert.partialDeepStrictEqual(await handoff(aUser.user, stale), [
+		409,
+		{ error: "handoff_changed" },
+	]);
+	assert.equal(await receiptExists(stale.idempotency_key), false);
+	assert.deepEqual(await handoff(aUser.user, firstRequest), first);
+	assert.deepEqual(await handoff(bUser.user, secondRequest), second);
+	assert.deepEqual(await snapshot(id), returned);
+});
+
+test("missing or malformed revisions, a private recipient, and an unauthenticated caller leave no writes", async () => {
+	const id = await proposal(await mail({ mailboxes: [a] }));
+	const prior = await snapshot(id);
+	const { expected_routing_revision: _, ...oldClient } = transfer(id);
+	assert.partialDeepStrictEqual(await handoff(aUser.user, oldClient), [
+		400,
+		{ error: "missing_required", fields: ["expected_routing_revision"] },
+	]);
+	for (const expected_routing_revision of [
+		"-1",
+		"01",
+		"9223372036854775808",
+		"0.0",
+	]) {
+		assert.partialDeepStrictEqual(
+			await handoff(aUser.user, { ...oldClient, expected_routing_revision }),
+			[
+				400,
+				{ error: "invalid_field_value", fields: ["expected_routing_revision"] },
+			],
+		);
+	}
+	assert.partialDeepStrictEqual(await handoff(aUser.user, transfer(id)), [
+		404,
+		{ error: "not_found" },
+	]);
+	assert.partialDeepStrictEqual(
+		await handoff(aUser.user, transfer(randomUUID())),
+		[404, { error: "not_found" }],
+	);
+	assert.partialDeepStrictEqual(await handoff(bUser.user, transfer(id, b)), [
+		404,
+		{ error: "not_found" },
+	]);
+	assert.partialDeepStrictEqual(await handoff(undefined, transfer(id)), [
+		403,
+		{ error: "AUTHORIZATION_REFUSED" },
+	]);
+	assert.partialDeepStrictEqual(await handoff("example", transfer(id)), [
+		403,
+		{ error: "AUTHORIZATION_REFUSED" },
+	]);
+	assert.partialDeepStrictEqual(
+		await handoff(aUser.user, { ...transfer(id), recipient_id: a }),
+		[400, { error: "invalid_field_value", fields: ["recipient_id"] }],
+	);
+	assert.equal(await receiptExists(oldClient.idempotency_key), false);
+	assert.deepEqual(await snapshot(id), prior);
+});
+
+test("a proposal-only handoff stores one ask and a failed replacement rolls back its resolution", async (t) => {
+	const id = await proposal(await mail());
+	const [status, body] = await handoff(aUser.user, transfer(id));
+	assert.equal(status, 200, JSON.stringify(body));
+	const reviews = (caller: { user: string }) =>
+		nextPartnerRead(readerUrl, caller.user, async (tx, userId) => {
+			assert.ok(userId);
+			return (await readHomeReviewCards(tx, userId, null, true)).filter(
+				(card) => "proposal_id" in card && card.proposal_id === id,
+			);
+		});
+	assert.deepEqual(await reviews(aUser), []);
+	assert.partialDeepStrictEqual(await reviews(bUser), [
+		{
+			proposal_id: id,
+			ball_user_id: b,
+			ball_display_name: "Example B",
+			routing_revision: "1",
+			partner_ask_id: body.ask_id,
+		},
+	]);
+	const cover = await request(
+		aUser,
+		"home/inbox?view=dashboard&contract=home-inbox.v6&cover=other",
+		{ method: "GET" },
+		{ HOME_INBOX_READ_SCHEMA: "next" },
+	);
+	assert.equal(cover.status, 200);
+	const coverPage: unknown = await cover.json();
+	assert.ok(isArguments(coverPage));
+	assert.partialDeepStrictEqual(coverPage, {
+		inbox: { count: 0, items: [] },
+		cover: { user_id: b },
+	});
+	assert.equal(Object.hasOwn(coverPage, "attention_sweep"), false);
+	await markAskRead(body.ask_id);
+	const prior = await snapshot(id);
+	assert.deepEqual(prior.asks, [
+		{
+			id: body.ask_id,
+			recipient_id: b,
+			first_read_at: seenAt,
+			resolved_at: null,
+			target_kind: "proposal",
+			deal_id: null,
+			party_id: null,
+			note_id: null,
+			step_id: null,
+		},
+	]);
+	t.after(await failAskWrite("insert", id));
+	const retry = transfer(id, b, "1");
+	assert.partialDeepStrictEqual(await handoff(bUser.user, retry), [
+		422,
+		{ rule: "example_ask_write_failure" },
+	]);
+	assert.deepEqual(await snapshot(id), prior);
+	assert.equal(await receiptExists(retry.idempotency_key), false);
+});
+
+test("one of two concurrent handoffs wins and acceptance resolves the unread ask", async () => {
+	const target = await deal();
+	const source = await mail();
+	const id = await proposal(source, {
+		deal_id: target,
+		kind: "file_to_deal",
+	});
+	const results = await Promise.all([
+		handoff(aUser.user, transfer(id)),
+		handoff(aUser.user, transfer(id)),
+	]);
+	assert.deepEqual(results.map(([status]) => status).sort(), [200, 409]);
+	assert.equal(
+		results.find(([status]) => status === 409)?.[1].error,
+		"handoff_changed",
+	);
+	assert.equal((await snapshot(id)).asks.length, 1);
+	const accept = () =>
+		decide(id, "accept", bUser, {
+			reason: "Confirmed this example filing.",
+		});
+	const pending = await snapshot(id);
+	const clearFailure = await failAskWrite("update", id);
+	try {
+		assert.partialDeepStrictEqual(await accept(), [
+			422,
+			{ rule: "example_ask_write_failure" },
+		]);
+		assert.deepEqual(await snapshot(id), pending);
+	} finally {
+		await clearFailure();
+	}
+	await db.query("begin");
+	const actions = async () => {
+		try {
+			await db.query("select pg_advisory_xact_lock(hashtextextended($1, 0))", [
+				`email ${source}@example.test`,
+			]);
+			const accepting = accept();
+			assert.ok(await blockedBy(db, accepting));
+			const competing = handoff(bUser.user, transfer(id, b, "1"));
+			await db.query("commit");
+			return await Promise.all([accepting, competing]);
+		} finally {
+			await db.query("rollback");
+		}
+	};
+	const [accepted, stale] = await actions();
+	assert.partialDeepStrictEqual(accepted, [200, { status: "accepted" }]);
+	assert.partialDeepStrictEqual(stale, [409, { error: "handoff_changed" }]);
+	const settled = await snapshot(id);
+	assert.equal(settled.proposal.status, "accepted");
+	assert.equal(settled.asks[0]?.recipient_id, b);
+	assert.equal(settled.asks[0]?.first_read_at, null);
+	assert.ok(settled.asks[0]?.resolved_at);
+	assert.equal((await read(bUser.user, id))[0], 404);
+	assert.partialDeepStrictEqual(
+		await handoff(bUser.user, transfer(id, b, "1")),
+		[409, { error: "handoff_changed" }],
+	);
+	assert.deepEqual(await snapshot(id), settled);
+});
+
+test("dismissal rolls back with an ask resolution failure and then preserves the read history", async () => {
+	const id = await proposal(await mail());
+	const [status, body] = await handoff(aUser.user, transfer(id));
+	assert.equal(status, 200, JSON.stringify(body));
+	await markAskRead(body.ask_id);
+	const prior = await snapshot(id);
+	const clearFailure = await failAskWrite("update", id);
+	try {
+		assert.partialDeepStrictEqual(await decide(id, "dismiss"), [
+			422,
+			{ rule: "example_ask_write_failure" },
+		]);
+		assert.deepEqual(await snapshot(id), prior);
+	} finally {
+		await clearFailure();
+	}
+	assert.partialDeepStrictEqual(await decide(id, "dismiss"), [
+		200,
+		{ status: "dismissed" },
+	]);
+	const settled = await snapshot(id);
+	assert.equal(settled.asks[0]?.recipient_id, b);
+	assert.equal(settled.asks[0]?.first_read_at, seenAt);
+	assert.ok(settled.asks[0]?.resolved_at);
+});
+
+test("a grouped filing supersedes its handed-off sibling and rolls both proposals back if the ask fails", async () => {
+	const source = await mail();
+	const sibling = await proposal(source);
+	const clicked = await proposal(source, {
+		kind: "file_to_deal",
+		deal_id: await deal(),
+	});
+	const [status, body] = await handoff(aUser.user, transfer(sibling));
+	assert.equal(status, 200, JSON.stringify(body));
+	await markAskRead(body.ask_id);
+	const beforeSibling = await snapshot(sibling);
+	const beforeClicked = await snapshot(clicked);
+	const clearFailure = await failAskWrite("update", sibling);
+	try {
+		assert.partialDeepStrictEqual(await decide(clicked, "dismiss", aUser), [
+			422,
+			{ rule: "example_ask_write_failure" },
+		]);
+		assert.deepEqual(await snapshot(sibling), beforeSibling);
+		assert.deepEqual(await snapshot(clicked), beforeClicked);
+	} finally {
+		await clearFailure();
+	}
+	assert.partialDeepStrictEqual(await decide(clicked, "dismiss", aUser), [
+		200,
+		{ status: "dismissed" },
+	]);
+	const result = await snapshot(sibling);
+	assert.equal(result.proposal.status, "superseded");
+	assert.equal(result.asks[0]?.first_read_at, seenAt);
+	assert.equal(result.asks[0]?.recipient_id, b);
+	assert.ok(result.asks[0]?.resolved_at);
+	assert.equal((await read(bUser.user, sibling))[0], 404);
+});
+
+test("the workflow job resolves a withdrawn proposal's ask and preserves unrelated asks", async () => {
+	const control = await proposal(await mail());
+	assert.equal((await handoff(aUser.user, transfer(control)))[0], 200);
+	const untouched = await snapshot(control);
+	const target = await deal();
+	const workflow = randomUUID();
+	const note = randomUUID();
+	const noteAsk = randomUUID();
+	const step = randomUUID();
+	const stepAsk = randomUUID();
+	await db.query(`
+		begin; set local engine.job = 'workflow_suggestions';
+		insert into proposal (id, kind, proposed_by_job, deal_id, todo_key, what, evidence)
+		values ('${workflow}', 'workflow_step', 'workflow_suggestions', '${target}',
+			'example_check', 'Check the plan.', 'Example workflow evidence.');
+		set local engine.job = ''; set local engine.user_id = '${a}';
+		insert into activity (id, kind, happened_at, summary)
+		values ('${note}', 'note', '2026-01-10', 'Example note for the other partner.');
+		insert into activity_about (activity_id, deal_id) values ('${note}', '${target}');
+		insert into partner_ask (id, author_id, recipient_id, target_kind, deal_id, note_id)
+		values ('${noteAsk}', '${a}', '${b}', 'deal', '${target}', '${note}');
+		insert into next_step (id, deal_id, owner_party_id, what)
+		values ('${step}', '${target}', '${b}', 'Check the example schedule.');
+		insert into partner_ask (id, author_id, recipient_id, target_kind, deal_id, step_id, assignment_change_id)
+		select '${stepAsk}', '${a}', '${b}', 'deal', '${target}', '${step}', id
+		from change where table_name = 'next_step' and action = 'insert'
+			and record = jsonb_build_object('id', '${step}'::uuid);
+		commit;
+	`);
+	const [status, body] = await handoff(aUser.user, transfer(workflow));
+	assert.equal(status, 200, JSON.stringify(body));
+	const pending = await snapshot(workflow);
+	const withdraw = () =>
+		save({ job: "workflow_suggestions" }, "deals/workflow-suggestions", {
+			idempotency_key: randomUUID(),
+		});
+	const clearFailure = await failAskWrite("update", workflow);
+	try {
+		assert.partialDeepStrictEqual(await withdraw(), [
+			422,
+			{ rule: "example_ask_write_failure" },
+		]);
+		assert.deepEqual(await snapshot(workflow), pending);
+	} finally {
+		await clearFailure();
+	}
+	assert.equal((await withdraw())[0], 200);
+	const withdrawn = await snapshot(workflow);
+	assert.equal(withdrawn.proposal.status, "withdrawn");
+	assert.ok(withdrawn.asks[0]?.resolved_at);
+	assert.equal(withdrawn.asks[0]?.first_read_at, null);
+	assert.equal(withdrawn.asks[0]?.recipient_id, b);
+	assert.deepEqual(await snapshot(control), untouched);
+	assert.deepEqual(
+		(
+			await db.query(
+				"select note_id, proposal_id, step_id, resolved_at from partner_ask where id = $1",
+				[noteAsk],
+			)
+		).rows,
+		[{ note_id: note, proposal_id: null, step_id: null, resolved_at: null }],
+	);
+	assert.deepEqual(
+		(
+			await db.query(
+				"select note_id, proposal_id, step_id, resolved_at from partner_ask where id = $1",
+				[stepAsk],
+			)
+		).rows,
+		[{ note_id: null, proposal_id: null, step_id: step, resolved_at: null }],
+	);
+});
