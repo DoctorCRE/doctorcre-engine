@@ -43,6 +43,7 @@ export type DocReadinessCode =
 	| "doc_ready";
 type DocLinkState = {
 	issued_at: string | null;
+	recent_claim: boolean;
 	status: DocLinkStatus;
 	backend: DocLinkBackend | null;
 	provider: DocProvider | null;
@@ -68,6 +69,7 @@ export function docLinkState(
 		when 'ready' then 'doc_ready'
 	end as readiness_code from (
 	select ${asText(sql.ref("issued_at"))} as issued_at, backend,
+		(${recentClaim}) is true as recent_claim,
 		coalesce(selected.provider, backend) as provider,
 		to_jsonb(selected.resets_at) #>> '{}' as resets_at,
 		case when ${recentClaim} then
@@ -172,37 +174,36 @@ export async function issueDocLink(
 export async function docLinkPresence(
 	tx: Transaction<DB>,
 	owner: string,
-	binding?: LiveChannelBinding,
+	settings?: { liveChannel: LiveChannelBinding | undefined },
 ) {
-	const { reason, ...link } = await tx
+	const { reason, recent_claim, ...link } = await tx
 		.selectFrom(docLinkState(owner).as("link"))
 		.selectAll()
 		.executeTakeFirstOrThrow();
+	const binding = settings?.liveChannel;
 	const current =
-		binding && link.status === "mac_off"
+		binding && link.status === "mac_off" && !recent_claim
 			? await tx
 					.selectFrom("doc_link")
-					.select([
-						"credential_hash",
-						sql<boolean>`(${recentClaim}) is true`.as("recent_claim"),
-					])
+					.select("credential_hash")
 					.where("owner_user_id", "=", owner)
 					.executeTakeFirst()
 			: undefined;
 	const socketOpen =
-		binding && current && !current.recent_claim
-			? await liveMacPresent(binding, current.credential_hash)
-			: false;
+		binding &&
+		current &&
+		(await liveMacPresent(binding, current.credential_hash));
+	const status =
+		link.status === "mac_off" && settings && (recent_claim || socketOpen)
+			? "ready"
+			: link.status;
 	const providers = await readDocCatalog(tx, owner);
 	return {
 		...link,
-		...(socketOpen &&
-			({ status: "ready", readiness_code: "doc_ready" } as const)),
+		status,
+		readiness_code: status === "ready" ? "doc_ready" : link.readiness_code,
 		...(reason && { reason }),
-		connected:
-			socketOpen ||
-			current?.recent_claim === true ||
-			(link.status !== "not_set_up" && link.status !== "mac_off"),
+		connected: status !== "not_set_up" && status !== "mac_off",
 		providers:
 			reason === updateRequiredReason
 				? providers.map((provider) => ({

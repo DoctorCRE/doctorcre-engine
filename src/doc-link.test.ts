@@ -286,7 +286,11 @@ async function exerciseDocLink(
 				).status,
 				204,
 			);
-			assert.equal((await presence(first)).connected, true);
+			assert.partialDeepStrictEqual(await presence(first), {
+				connected: true,
+				status: "ready",
+				readiness_code: "doc_ready",
+			});
 			await db.query(
 				"update next.doc_link set last_seen_at = statement_timestamp() - interval '31 seconds' where owner_user_id = $1",
 				[appUserId],
@@ -302,14 +306,15 @@ async function exerciseDocLink(
 			assert.equal(upgrade.headers.has("Authorization"), false);
 			const linkId = createHash("sha256").update(credential).digest("hex");
 			const tags = channel.context.getTags(mac);
-			for (const tag of [
-				"mac",
-				`user:${appUserId}`,
-				`link:${linkId}`,
-				`mac:${linkId}`,
-				`user:${appUserId}:mac`,
-			])
-				assert.ok(tags.includes(tag), `Missing ${tag}`);
+			assert.deepEqual(
+				new Set(tags),
+				new Set([
+					"mac",
+					`user:${appUserId}`,
+					`mac:${linkId}`,
+					`user:${appUserId}:mac`,
+				]),
+			);
 			assert.partialDeepStrictEqual(mac.frames[0], { type: "hello", seq: 0 });
 			assert.equal((await presence(first)).connected, true);
 			assert.equal((await presence(second)).connected, false);

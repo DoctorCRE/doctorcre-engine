@@ -23,11 +23,11 @@ The engine Worker gains one Durable Object class, `LiveChannel`, and uses one in
 
 One instance, not one per partner. The two partners see the same business records (decision 210), so most notices go to every tab. One instance gives every notice one order and one sequence number. Notices for one partner or one program reach only their sockets through socket tags: each socket carries up to 10 tags and `getWebSockets(tag)` returns the sockets with one ([state API](https://developers.cloudflare.com/durable-objects/api/state/)). The limit of 32,768 sockets per object is far above two partners' tabs and Macs.
 
-| Socket         | Door                            | Tags                                                                                         | Attachment              |
-| -------------- | ------------------------------- | -------------------------------------------------------------------------------------------- | ----------------------- |
-| App tab        | `GET /api/engine/live`          | `tab`, `user:<user id>`, `session:<session hash>`                                            | user id, session expiry |
-| Doc link       | `GET /api/engine/doc/link/live` | `mac`, `user:<user id>`, `link:<credential id>`, `mac:<credential id>`, `user:<user id>:mac` | user id, readiness      |
-| Studio program | `GET /jobs/live`                | `job`, `job:<job slug>`                                                                      | job slug                |
+| Socket         | Door                            | Tags                                                                 | Attachment              |
+| -------------- | ------------------------------- | -------------------------------------------------------------------- | ----------------------- |
+| App tab        | `GET /api/engine/live`          | `tab`, `user:<user id>`, `session:<session hash>`                    | user id, session expiry |
+| Doc link       | `GET /api/engine/doc/link/live` | `mac`, `user:<user id>`, `mac:<credential id>`, `user:<user id>:mac` | user id, readiness      |
+| Studio program | `GET /jobs/live`                | `job`, `job:<job slug>`                                              | job slug                |
 
 The object never reads the database and never calls another service. Its storage holds recent notices and its due-time table. When something must happen in the database or outside the engine, the object calls back into the engine Worker through one door, `LiveDoor`, a named [RPC entrypoint](https://developers.cloudflare.com/workers/runtime-apis/bindings/service-bindings/rpc/) of the engine Worker reached by a service binding to itself. A named entrypoint has no public URL, so only the object can call it. The class gets its SQLite storage and the `LIVE_DOOR` binding and nothing else; its code is typed against an environment with only that binding. Because the database work runs in the Worker, the Worker's placement (decision 207) covers it, and the object needs no placement of its own.
 

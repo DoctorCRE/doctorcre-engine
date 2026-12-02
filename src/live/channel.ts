@@ -5,6 +5,7 @@ import {
 	connectSocket,
 	createChannelState,
 	type LiveSocket,
+	macLinkTag,
 	macTags,
 	tabTags,
 } from "./core.ts";
@@ -119,7 +120,7 @@ export class LiveChannel {
 	#mac(request: Request) {
 		const link = credentialHash.safeParse(request.headers.get(macHeaders.link));
 		if (!link.success) return new Response(null, { status: 400 });
-		const tag = `mac:${link.data}`;
+		const tag = macLinkTag(link.data);
 		const { kv } = this.#ctx.storage;
 		const revokedKey = `revoked-${tag}`;
 		if (request.method === "DELETE") {
@@ -145,11 +146,7 @@ export class LiveChannel {
 			readiness: null,
 		});
 		if (!mac.success) return new Response(null, { status: 400 });
-		const { userId } = mac.data;
-		return this.#connect(
-			[...macTags(userId, link.data), tag, `user:${userId}:mac`],
-			mac.data,
-		);
+		return this.#connect(macTags(mac.data.userId, link.data), mac.data);
 	}
 
 	#connect(

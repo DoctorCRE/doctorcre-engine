@@ -121,7 +121,13 @@ function saveLinkChoice(c: Context<NextSaveEnv>) {
 
 export const docLinkRoutes = new Hono<DocLinkEnv>()
 	.onError(unavailable)
-	.get("/link", async (c) => c.json(await manageLink(c, docLinkPresence)))
+	.get("/link", async (c) =>
+		c.json(
+			await manageLink(c, (tx, owner, liveChannel) =>
+				docLinkPresence(tx, owner, { liveChannel }),
+			),
+		),
+	)
 	.post("/link/choice", userStamp, saveLinkChoice)
 	.post("/link", async (c) => c.json(await manageLink(c, issueDocLink), 201))
 	.post("/link/revoke", async (c) => {
