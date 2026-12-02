@@ -1241,6 +1241,21 @@ test("G02 Home reminder filter ignores malformed contract-date-warning refs with
 	assert.ok(Array.isArray(reminders));
 });
 
+test("a warning ID collision rejects the sweep and rolls back its inserts", async (t) => {
+	const fx = await warningFixture(t);
+	await fx.addConfirmedDate(fx.deal, "other", "2026-12-09");
+	await fx.addConfirmedDate(fx.dealTwo, "other", "2026-12-09");
+	await fx.db.query(`alter table contract_date_warning
+		alter column id set default '${randomUUID()}'::uuid`);
+
+	await assert.rejects(
+		fx.runAt("2026-12-02T14:00:00Z"),
+		/Unexpected conflict inserting a contract date warning/,
+	);
+	const { rows } = await fx.db.query("select id from contract_date_warning");
+	assert.deepEqual(rows, []);
+});
+
 test("overlapping sweeps complete with one warning and one push per occurrence", async (t) => {
 	const fx = await warningFixture(t);
 	const dateId = await fx.addConfirmedDate(fx.deal, "other", "2026-12-09");

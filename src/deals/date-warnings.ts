@@ -205,6 +205,7 @@ async function sweepContractDateWarnings(
 		order by e.critical_date_id, e.offset_days, e.owner_id
 	`.execute(tx);
 
+	const dedupeKeys = candidates.map(contractDateWarningDedupeKey);
 	// The occurrence columns and their derived dedupe key can both conflict.
 	const inserted = await sql<{ id: string }>`
 		insert into contract_date_warning (
@@ -221,7 +222,7 @@ async function sweepContractDateWarnings(
 			${candidates.map((row) => row.owner_id)}::uuid[],
 			${candidates.map((row) => row.warning_on)}::date[],
 			${candidates.map((row) => row.scheduled_for)}::timestamptz[],
-			${candidates.map((row) => contractDateWarningDedupeKey(row))}::text[]
+			${dedupeKeys}::text[]
 		) as rows(
 			critical_date_id, deal_id, applicable_due_on, offset_days,
 			owner_id, warning_on, scheduled_for, dedupe_key
@@ -229,6 +230,16 @@ async function sweepContractDateWarnings(
 		on conflict do nothing
 		returning id
 	`.execute(tx);
+	const existing = candidates.length - inserted.rows.length;
+	if (existing > 0) {
+		// A separate statement can see the concurrent sweep's committed rows.
+		const { rows } = await sql<{ count: number }>`
+			select count(*)::int as count from contract_date_warning
+			where dedupe_key = any(${dedupeKeys}::text[])
+		`.execute(tx);
+		if (rows[0]?.count !== dedupeKeys.length)
+			throw new Error("Unexpected conflict inserting a contract date warning");
+	}
 
 	const { rows: urgent } = await sql<{ user_id: string; id: string }>`
 		with occurrences as (
@@ -283,10 +294,7 @@ async function sweepContractDateWarnings(
 		);
 	}
 
-	return {
-		created: inserted.rows.length,
-		existing: candidates.length - inserted.rows.length,
-	};
+	return { created: inserted.rows.length, existing };
 }
 
 function warningJobTransaction<T>(
