@@ -3335,7 +3335,8 @@ test("expiry after provenance staging rolls back completion and leaves the nativ
 });
 
 async function verifyPublicContinuity(schema: "clean" | "double-upgraded") {
-	if (schema === "double-upgraded") {
+	const upgrading = schema === "double-upgraded";
+	if (upgrading) {
 		await db.query(`drop table doc_provider_thread;
 		drop type doc_native_provider;
 		drop trigger keep_doc_working_state on doc_turn;
@@ -3343,9 +3344,6 @@ async function verifyPublicContinuity(schema: "clean" | "double-upgraded") {
 		alter table doc_turn drop column working_state;
 		drop function valid_doc_working_state(jsonb), valid_doc_observed_sources(jsonb)`);
 		await db.query(await readSchema("add-doc-shared-chats.sql"));
-		const migration = await readSchema("add-doc-continuity.sql");
-		await db.query(migration);
-		await db.query(migration);
 	}
 	const dealName = `Synthetic Share Deal ${schema}`;
 	const { ref, href } = await sharedDeal(dealName);
@@ -3361,27 +3359,29 @@ async function verifyPublicContinuity(schema: "clean" | "double-upgraded") {
 	);
 	assert.ok(recipientIdentity);
 	const recipientSlug = recipientIdentity.slug;
-	await db.query("begin; set local engine.job = 'old_system'");
-	await db.query(
-		"insert into party (id, kind, name) values ($1, 'person', 'Synthetic listing agent')",
-		[listingAgent],
-	);
-	await db.query(
-		"insert into role (slug, label) values ('listing_agent', 'Listing agent') on conflict do nothing",
-	);
-	await db.query(
-		"insert into deal_party (deal_id, party_id, role) values ($1, $2, 'listing_agent')",
-		[ref.id, listingAgent],
-	);
-	await db.query(
-		"insert into activity (id, kind, happened_at, summary) values ($1, 'note', now(), 'Synthetic share activity')",
-		[related],
-	);
-	await db.query(
-		"insert into activity_about (activity_id, deal_id) values ($1, $2)",
-		[related, ref.id],
-	);
-	await db.query("commit");
+	if (!upgrading) {
+		await db.query("begin; set local engine.job = 'old_system'");
+		await db.query(
+			"insert into party (id, kind, name) values ($1, 'person', 'Synthetic listing agent')",
+			[listingAgent],
+		);
+		await db.query(
+			"insert into role (slug, label) values ('listing_agent', 'Listing agent') on conflict do nothing",
+		);
+		await db.query(
+			"insert into deal_party (deal_id, party_id, role) values ($1, $2, 'listing_agent')",
+			[ref.id, listingAgent],
+		);
+		await db.query(
+			"insert into activity (id, kind, happened_at, summary) values ($1, 'note', now(), 'Synthetic share activity')",
+			[related],
+		);
+		await db.query(
+			"insert into activity_about (activity_id, deal_id) values ($1, $2)",
+			[related, ref.id],
+		);
+		await db.query("commit");
+	}
 	const credential = await issue(owner);
 	const send = client();
 	const { conversation_id, turn } = await send("/turns", 202, {
@@ -3390,6 +3390,7 @@ async function verifyPublicContinuity(schema: "clean" | "double-upgraded") {
 		context: ref,
 	});
 	const first = await continuityClaim(credential);
+	assert.equal(first.mode, upgrading ? undefined : "fresh");
 	await startContinuity(credential, first.claim_id);
 	const found = await opinionTool(credential, first.claim_id, "find", {
 		kind: "deal",
@@ -3426,14 +3427,22 @@ async function verifyPublicContinuity(schema: "clean" | "double-upgraded") {
 		],
 	};
 	const senderNative = randomUUID();
+	const answerText = upgrading
+		? "Synthetic deal is on file."
+		: "Synthetic deal is on file. Synthetic share activity is linked.";
 	assert.equal(
-		await finishContinuity(credential, first.claim_id, senderNative, {
-			kind: "answer",
-			text: "Synthetic deal is on file. Synthetic share activity is linked.",
-			sources: [dealSource],
-			proposal: JSON.parse(proposal.content[0]?.text ?? "null"),
-			visuals: [table],
-		}),
+		await finishContinuity(
+			credential,
+			first.claim_id,
+			upgrading ? undefined : senderNative,
+			{
+				kind: "answer",
+				text: answerText,
+				sources: [dealSource],
+				proposal: JSON.parse(proposal.content[0]?.text ?? "null"),
+				visuals: [table],
+			},
+		),
 		204,
 	);
 	const receiptKey = randomUUID();
@@ -3446,16 +3455,16 @@ async function verifyPublicContinuity(schema: "clean" | "double-upgraded") {
 		},
 	);
 	assert.partialDeepStrictEqual(receipt, { kind: "note", href });
-	assert.deepEqual(
+	const readReceipt = async () =>
 		(
 			await db.query(
 				`select answer->'result' as result from save_receipt
 	where idempotency_key = $1 and verb = 'doc-confirmation'`,
 				[receiptKey],
 			)
-		).rows,
-		[{ result: receipt }],
-	);
+		).rows;
+	const savedReceipt = await readReceipt();
+	assert.deepEqual(savedReceipt, [{ result: receipt }]);
 	const saved = await chatTurn(conversation_id);
 	assert.partialDeepStrictEqual(saved, {
 		answered_by: "claude",
@@ -3488,11 +3497,16 @@ async function verifyPublicContinuity(schema: "clean" | "double-upgraded") {
 		`email:${mail}`,
 	);
 	assert.equal(
-		await finishContinuity(credential, privateClaim.claim_id, senderNative, {
-			kind: "answer",
-			text: "SYNTH_PRIVATE_SHARE_MAIL",
-			sources: [`email:${mail}`],
-		}),
+		await finishContinuity(
+			credential,
+			privateClaim.claim_id,
+			upgrading ? undefined : senderNative,
+			{
+				kind: "answer",
+				text: "SYNTH_PRIVATE_SHARE_MAIL",
+				sources: [`email:${mail}`],
+			},
+		),
 		204,
 	);
 	const preview = await send(sharePreview(conversation_id), 200, {
@@ -3510,10 +3524,16 @@ async function verifyPublicContinuity(schema: "clean" | "double-upgraded") {
 	const recipient = client(recipientSlug);
 	const share = await recipient(sharePath(share_id), 200);
 	assert.equal(share.withheld_turn_count, 1);
-	assert.equal(
-		share.turns[0]?.answer.text,
-		"Synthetic deal is on file. Synthetic share activity is linked.",
-	);
+	assert.equal(share.turns[0]?.answer.text, answerText);
+	if (upgrading) {
+		const migration = await readSchema("add-doc-continuity.sql");
+		await db.query(migration);
+		await db.query(migration);
+		assert.deepEqual(await chatTurn(conversation_id), saved);
+		assert.deepEqual(await readReceipt(), savedReceipt);
+		assert.deepEqual(await recipient(sharePath(share_id), 200), share);
+		return;
+	}
 	const { conversation_id: copiedId } = await recipient(
 		`${sharePath(share_id)}/continue`,
 		201,
@@ -3528,7 +3548,7 @@ async function verifyPublicContinuity(schema: "clean" | "double-upgraded") {
 		question: turn.question,
 		confirmation: null,
 		answer: {
-			text: "Synthetic deal is on file. Synthetic share activity is linked.",
+			text: answerText,
 		},
 	});
 	assert.equal(share.turns[0]?.answer.proposal, null);
@@ -3540,7 +3560,9 @@ async function verifyPublicContinuity(schema: "clean" | "double-upgraded") {
 	assert.equal(fresh.mode, "fresh");
 	assert.equal(fresh.working_state, null);
 	assert.deepEqual(fresh.stale_refs, [dealSource]);
-	assert.equal(fresh.history?.length, 1);
+	assert.partialDeepStrictEqual(fresh.history, [
+		{ answer: { text: answerText } },
+	]);
 	for (const privateValue of [
 		mail,
 		"SYNTH_PRIVATE_SHARE_MAIL",
@@ -3584,12 +3606,17 @@ async function verifyPublicContinuity(schema: "clean" | "double-upgraded") {
 	const revoked = await recipient(sharePath(share_id), 200);
 	assert.deepEqual(revoked.turns, []);
 	assert.equal(revoked.withheld_turn_count, 2);
+	await recipient("/turns", 202, { ...followUp(copiedId), context: ref });
+	const afterRevocation = await continuityClaim(otherLink);
+	assert.equal(afterRevocation.mode, "fresh");
+	assert.deepEqual(afterRevocation.history, []);
+	assert.equal(JSON.stringify(afterRevocation).includes(answerText), false);
 }
 
-for (const schema of ["clean", "double-upgraded"] as const) {
-	test(`a confirmed sourced visual and recipient share on the ${schema} schema`, () =>
-		verifyPublicContinuity(schema));
-}
+test("a continued copy withholds activity prose when the original share loses its last link", () =>
+	verifyPublicContinuity("clean"));
+test("the continuity migration preserves an existing sourced visual, confirmed save receipt and share", () =>
+	verifyPublicContinuity("double-upgraded"));
 
 test("an exact-predecessor edit can fork and an advanced parent cursor uses fresh history", async () => {
 	const credential = await issue(owner);
@@ -4046,6 +4073,100 @@ test("mounted clarification and template choices become frozen and resolve in la
 	);
 	const resolved = await queue();
 	assert.deepEqual(resolved.working_state?.pending_decisions, []);
+});
+
+test("a vendor template withholds rendered contact details after the contact becomes inaccessible", async (t) => {
+	const credential = await issue(owner);
+	const dealName = "Synthetic vendor template deal";
+	const { ref } = await sharedDeal(dealName);
+	const source = `deal:${ref.id}`;
+	const vendor = randomUUID();
+	const contact = randomUUID();
+	const variant = randomUUID();
+	const key = "synthetic_vendor_contact";
+	const email = "synthetic-contact@example.test";
+	await db.query(`begin; set local engine.job = 'old_system';
+		insert into party (id, kind, name) values
+			('${vendor}', 'company', 'Synthetic vendor'), ('${contact}', 'person', 'Synthetic contact');
+		insert into role (slug, label) values ('vendor', 'Vendor') on conflict do nothing;
+		insert into party_role (party_id, role) values ('${vendor}', 'vendor');
+		insert into party_company (person_id, company_id) values ('${contact}', '${vendor}');
+		insert into party_email (party_id, address, label, is_primary)
+			values ('${contact}', '${email}', 'work', true);
+		insert into email_template (key, name) values ('${key}', 'Synthetic vendor template');
+		insert into email_template_trigger (template_key, event, recipients) values ('${key}', 'synthetic_event', '{vendor}');
+		insert into email_template_variant (id, template_key, source_file)
+			values ('${variant}', '${key}', 'synthetic.emltpl');
+		insert into email_template_part (variant_id, field, position, kind, text, label, fills_from) values
+			('${variant}', 'subject', 0, 'text', 'Synthetic subject', null, null),
+			('${variant}', 'body', 0, 'fill', null, 'Vendor email', 'party.vendor.email');
+		commit;`);
+	const send = client();
+	const { conversation_id } = await send("/turns", 202, {
+		...question,
+		context: ref,
+	});
+	const first = await continuityClaim(credential);
+	await startContinuity(credential, first.claim_id);
+	const found = await opinionTool(credential, first.claim_id, "find", {
+		kind: "deal",
+		query: dealName,
+	});
+	assert.partialDeepStrictEqual(JSON.parse(found.content[0]?.text ?? "null"), [
+		{ source, ref },
+	]);
+	assert.equal(
+		(await opinionTool(credential, first.claim_id, "read", { source })).isError,
+		undefined,
+	);
+	const drafted = await opinionTool(
+		credential,
+		first.claim_id,
+		"draft_from_template",
+		{
+			template_key: key,
+			vendor_party_id: vendor,
+		},
+	);
+	assert.partialDeepStrictEqual(
+		JSON.parse(drafted.content[0]?.text ?? "null"),
+		{
+			status: "drafted",
+			body: email,
+		},
+	);
+	const nativeId = randomUUID();
+	const answer = `Send the draft to ${email}.`;
+	assert.equal(
+		await finishContinuity(credential, first.claim_id, nativeId, {
+			kind: "answer",
+			text: answer,
+			sources: [source],
+		}),
+		204,
+	);
+	assert.partialDeepStrictEqual(await chatTurn(conversation_id), {
+		answer: { text: answer },
+	});
+	assert.equal(
+		(await nativeRows(conversation_id))[0]?.native_session_id,
+		nativeId,
+	);
+
+	await db.query(`alter table party enable row level security;
+		create policy synthetic_contact_visibility on party for select to engine, engine_reader
+		using (id <> '${contact}'::uuid)`);
+	t.after(() =>
+		db.query(
+			"drop policy synthetic_contact_visibility on party; alter table party disable row level security",
+		),
+	);
+	await send("/turns", 202, followUp(conversation_id));
+	const next = await continuityClaim(credential);
+	assert.equal(next.mode, "fresh");
+	assert.deepEqual(next.history, []);
+	assert.equal(Object.hasOwn(next, "native_session_id"), false);
+	assert.equal(JSON.stringify(next).includes(email), false);
 });
 
 test("a saved draft stays in the checkpoint until approval and a superseded revision cannot advance the cursor", async () => {

@@ -1601,6 +1601,8 @@ export function registerDocTools(
 					if (result?.status === "drafted") {
 						if (effectiveVendor)
 							observe({ kind: "vendor", id: effectiveVendor });
+						if (result.vendor_contact_id)
+							observe({ kind: "party", id: result.vendor_contact_id });
 						if (effectiveDeal) {
 							observe({ kind: "deal", id: effectiveDeal });
 							const parties = await db
@@ -1642,7 +1644,9 @@ export function registerDocTools(
 										}
 									: { ...about, status: result.status };
 					}
-					return result;
+					if (result?.status !== "drafted") return result;
+					const { vendor_contact_id: _contact, ...drafted } = result;
+					return drafted;
 				});
 			},
 		);

@@ -64,10 +64,11 @@ function fakeMac(
 	const oldAgent = join(scratch, "old-agent");
 	let invocationNumber = 0;
 	const codex = join(bin, "codex cli");
-	const codexHome = join(home, ".codex");
+	const docCodexHome = join(home, "doc-codex");
 
 	mkdirSync(bin);
 	mkdirSync(join(home, ".local/bin"), { recursive: true });
+	mkdirSync(docCodexHome, { mode: 0o700 });
 	writeFileSync(commands, "");
 	const claudeFixture = join(scratch, "claude-fixture");
 	writeFileSync(
@@ -293,7 +294,7 @@ if (polls) assert.equal(polls.length, 0);
 		return { child, done };
 	}
 	function runCodex({
-		codexDirectory,
+		codexDirectory = docCodexHome,
 		defaultBackend = "codex",
 		input = firstCredential,
 		polls,
@@ -301,7 +302,7 @@ if (polls) assert.equal(polls.length, 0);
 		plan = "plus",
 		signedIn = true,
 	}: {
-		codexDirectory?: string;
+		codexDirectory?: string | null;
 		defaultBackend?: "claude" | "codex";
 		input?: string;
 		polls?: [string, number, string?][];
@@ -313,7 +314,7 @@ if (polls) assert.equal(polls.length, 0);
 			codex,
 			`#!/bin/sh
 printf 'codex %s\n' "$1" >> "${commands}"
-[ "$CODEX_HOME" = "${codexDirectory ?? codexHome}" ] || exit 3
+[ "$CODEX_HOME" = "${codexDirectory ?? join(home, ".codex")}" ] || exit 3
 case "$1" in
 	--version) printf '%s\n' '${version}' ;;
 	login)
@@ -336,11 +337,11 @@ esac
 		);
 		if (defaultBackend === "claude") {
 			symlinkSync(codex, join(bin, "codex"));
-			return run(input, { codexDirectory, polls });
+			return run(input, { codexDirectory: codexDirectory ?? undefined, polls });
 		}
 		return run(input, {
 			args: ["--codex", codex, engine],
-			codexDirectory,
+			codexDirectory: codexDirectory ?? undefined,
 			polls,
 		});
 	}
@@ -353,6 +354,7 @@ esac
 		env,
 		claude,
 		codex,
+		docCodexHome,
 		agent,
 		config,
 		commands,
@@ -381,7 +383,7 @@ describe("Doc Link setup", { concurrency: 3 }, () => {
 			credential: firstCredential,
 			default_backend: "codex",
 			backends: [{ backend: "codex", binary: mac.codex }],
-			codex_home: join(mac.home, ".codex"),
+			codex_home: mac.docCodexHome,
 		});
 		const commands = readFileSync(mac.commands, "utf8");
 		assert.match(
@@ -401,6 +403,7 @@ describe("Doc Link setup", { concurrency: 3 }, () => {
 		test(`setup registers both signed-in CLIs with ${defaultBackend} as default`, async (t) => {
 			const mac = fakeMac(t);
 			const codexDirectory = join(mac.home, "Codex & tools");
+			mkdirSync(codexDirectory, { mode: 0o700 });
 			const result = await mac.runCodex({
 				defaultBackend,
 				codexDirectory,
@@ -431,9 +434,43 @@ describe("Doc Link setup", { concurrency: 3 }, () => {
 		});
 	}
 
+	for (const home of ["unset", "missing", "personal"] as const) {
+		for (const defaultBackend of ["claude", "codex"] as const) {
+			test(`Codex stays unstarted during ${defaultBackend} setup when its home is ${home}`, async (t) => {
+				const mac = fakeMac(t);
+				const personal = join(mac.home, ".codex");
+				mkdirSync(personal, { mode: 0o700 });
+				const homes = {
+					unset: null,
+					missing: join(mac.home, "missing"),
+					personal,
+				};
+				const result = await mac.runCodex({
+					defaultBackend,
+					codexDirectory: homes[home],
+				});
+				assert.doesNotMatch(
+					readFileSync(mac.commands, "utf8"),
+					/^codex app-server$/m,
+				);
+				if (defaultBackend === "codex") {
+					assert.equal(result.status, 1);
+					assert.match(result.stderr, /dedicated Codex home/);
+					assert.throws(() => statSync(mac.config), { code: "ENOENT" });
+				} else {
+					assert.equal(result.status, 0, result.stderr);
+					assert.partialDeepStrictEqual(await readDocLinkConfig(mac.config), {
+						backends: [{ backend: "claude", binary: mac.claude }],
+					});
+				}
+			});
+		}
+	}
+
 	test("switching to Claude from a fresh shell keeps the saved custom Codex home", async (t) => {
 		const mac = fakeMac(t);
 		const codexDirectory = join(mac.home, "Codex & tools");
+		mkdirSync(codexDirectory, { mode: 0o700 });
 		assert.equal((await mac.runCodex({ codexDirectory })).status, 0);
 		const result = await mac.run();
 		assert.equal(result.status, 0, result.stderr);
@@ -514,6 +551,7 @@ describe("Doc Link setup", { concurrency: 3 }, () => {
 	test("switching a legacy Codex link preserves the home saved only in launchd", async (t) => {
 		const mac = fakeMac(t);
 		const codexDirectory = join(mac.home, "Codex & tools");
+		mkdirSync(codexDirectory, { mode: 0o700 });
 		assert.equal((await mac.runCodex({ codexDirectory })).status, 0);
 		writeFileSync(
 			mac.config,
@@ -618,6 +656,7 @@ describe("Doc Link setup", { concurrency: 3 }, () => {
 			credential: firstCredential,
 			default_backend: "claude",
 			backends: [{ backend: "claude", binary: mac.claude }],
+			codex_home: mac.docCodexHome,
 		});
 	});
 
@@ -753,7 +792,7 @@ printf '%s\n' "$@"
 			engine,
 			credential: firstCredential,
 			default_backend: "codex",
-			codex_home: join(mac.home, ".codex"),
+			codex_home: mac.docCodexHome,
 			backends: [
 				{ backend: "codex", binary: mac.codex },
 				{ backend: "claude", binary: mac.claude },

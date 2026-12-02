@@ -148,6 +148,7 @@ async function readTemplateVendor(db: Transaction<DB>, id: string) {
 		outreach && vendorOutreachReadiness(outreach).eligible_contacts[0];
 	return {
 		...vendor,
+		contact_id: recipient?.contact_id ?? null,
 		contact_name: recipient?.name ?? null,
 		email: vendor.email ?? recipient?.email ?? null,
 	};
@@ -341,6 +342,7 @@ export async function draftFromTemplate(
 			variant,
 			recipients: template.recipients,
 			copies: template.copies,
+			...(vendor?.contact_id && { vendor_contact_id: vendor.contact_id }),
 			...filled,
 		};
 	} catch (error) {

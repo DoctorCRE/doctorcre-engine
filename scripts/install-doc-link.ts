@@ -31,7 +31,7 @@ import {
 } from "./doc-link.ts";
 import {
 	checkCodexSignIn,
-	codexHome,
+	codexHomeIssue,
 	codexVersion,
 	ownClaudePlanMessage,
 	signInStatus,
@@ -345,8 +345,7 @@ async function readSetup(plutil: string, engine: string) {
 		agent,
 		config,
 		previousCredential,
-		customHome,
-		home: customHome ? resolve(customHome) : codexHome(),
+		codexDirectory: customHome ? resolve(customHome) : undefined,
 	};
 }
 
@@ -417,9 +416,10 @@ async function prepareClaude(
 
 async function prepareCodex(
 	binary: string,
-	home: string,
+	home: string | undefined,
 ): Promise<RegisteredBackend> {
 	const status = await checkCodexSignIn(binary, home);
+	if (!home || status === "invalid_home") throw new SetupError(codexHomeIssue);
 	if (status === "wrong_version")
 		throw new SetupError(
 			`Pass the absolute path to Codex CLI ${codexVersion} or newer after --codex.`,
@@ -442,7 +442,7 @@ async function prepareCodex(
 async function discoverBackend(
 	name: RegisteredBackend["backend"],
 	paths: (string | undefined)[],
-	home: string,
+	home: string | undefined,
 ): Promise<RegisteredBackend | undefined> {
 	for (const binary of new Set(paths)) {
 		if (!binary) continue;
@@ -470,8 +470,15 @@ async function configureLink(
 				"Use the HTTPS engine origin supplied with your Doc setup command.",
 			);
 		snapshot = await readSetup(plutil, engine.data);
-		const { home, domain, service, configPath, agentPath, support, agents } =
-			snapshot;
+		const {
+			codexDirectory,
+			domain,
+			service,
+			configPath,
+			agentPath,
+			support,
+			agents,
+		} = snapshot;
 		const registrations = snapshot.config
 			? configuredBackends(snapshot.config)
 			: [];
@@ -480,26 +487,21 @@ async function configureLink(
 
 		const selected =
 			setup.kind === "codex"
-				? await prepareCodex(setup.binary, home)
+				? await prepareCodex(setup.binary, codexDirectory)
 				: await prepareClaude(recorded("claude"));
 		const other =
 			setup.kind === "codex"
 				? await discoverBackend(
 						"claude",
 						[await findClaude(), recorded("claude")],
-						home,
+						codexDirectory,
 					)
 				: await discoverBackend(
 						"codex",
 						[findOnPath("codex"), recorded("codex")],
-						home,
+						codexDirectory,
 					);
 		const registered = other ? [selected, other] : [selected];
-		const codexDirectory =
-			snapshot.customHome ||
-			registered.some(({ backend }) => backend === "codex")
-				? home
-				: undefined;
 
 		if (launchctl("print", domain) !== 0)
 			throw new SetupError(

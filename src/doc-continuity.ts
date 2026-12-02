@@ -214,8 +214,8 @@ function workingSourceCases(owner: string) {
 			or exists (select from merged_party m join party p on p.id = m.survivor_id where m.id = wanted.id)
 		when 'offer' then exists (select from offer o join deal d on d.id = o.deal_id where o.id = wanted.id)
 		when 'activity_link' then exists (
-			select from activity a where a.id = wanted.id and
-				(a.kind <> 'email' or ${mailbox(sql.ref("a.id"), owner)})
+			select from activity a join activity_about link on link.activity_id = a.id
+			where a.id = wanted.id and (a.kind <> 'email' or ${mailbox(sql.ref("a.id"), owner)})
 		)
 		when 'email' then exists (
 			select from email e join activity a on a.id = e.activity_id

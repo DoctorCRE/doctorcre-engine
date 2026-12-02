@@ -513,7 +513,7 @@ function claudeOutcome(
 	return { kind: "failed", ...(readinessIssue && { readinessIssue }) };
 }
 
-export function codexHome() {
+function codexHome() {
 	return process.env.CODEX_HOME
 		? resolve(process.env.CODEX_HOME)
 		: join(homedir(), ".codex");
@@ -797,9 +797,11 @@ function isSupportedCodexVersion(stdout: string) {
 
 export async function checkCodexSignIn(
 	binary: string,
-	home?: string,
-): Promise<SignInStatus | "wrong_version"> {
-	const env = codexEnvironment(home);
+	home: string | undefined,
+): Promise<SignInStatus | "wrong_version" | "invalid_home"> {
+	const isolatedHome = await isolatedCodexHome(home);
+	if (!isolatedHome) return "invalid_home";
+	const env = codexEnvironment(isolatedHome);
 	const version = await runCli(binary, ["--version"], 5_000, { env, cwd: "/" });
 	if (!version.ok || !isSupportedCodexVersion(version.stdout))
 		return "wrong_version";
@@ -1205,7 +1207,8 @@ export const backends = {
 	codex: {
 		signIn: async (binary, _allowTools, home?: string) => {
 			const status = await checkCodexSignIn(binary, home);
-			return status === "wrong_version" ? undefined : status;
+			if (status === "wrong_version" || status === "invalid_home") return;
+			return status;
 		},
 		run: runCodex,
 		models: listCodexModels,

@@ -614,7 +614,8 @@ test("current evidence invalidates only the pin whose authoritative record chang
 		values ('${offer}', '${deal}', '${property}', 1, '${client}', 'client', '2026-01-01');
 		insert into activity (id, kind, happened_at, summary)
 		values ('${activity}', 'note', '2026-01-01', 'Synthetic control note');
-		insert into activity_about (activity_id, deal_id) values ('${activity}', '${deal}');
+		insert into activity_about (activity_id, deal_id)
+		values ('${activity}', '${deal}'), ('${activity}', '${phaseDeal}');
 		commit;`);
 
 	const cases = [
@@ -646,7 +647,7 @@ test("current evidence invalidates only the pin whose authoritative record chang
 			id: activity,
 			tables: ["activity", "activity_about"],
 			keys: ["id", "activity_id"],
-			change: "delete from activity_about where activity_id = $1",
+			change: `delete from activity_about where activity_id = $1 and deal_id = '${phaseDeal}'`,
 		},
 		{
 			kind: "email",

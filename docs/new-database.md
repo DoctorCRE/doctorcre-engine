@@ -2480,7 +2480,7 @@ cd "$doc_checkout" && npm ci
 ```
 
 1. Use the absolute path to a stable Codex CLI 0.172.0 or newer as `DOC_CODEX_BIN`. Build metadata is accepted. [Codex CLI releases](https://github.com/openai/codex/releases)
-2. If Codex asks you to sign in, use `"$DOC_CODEX_BIN" login` with your personal ChatGPT plan. Keep plan usage credits off. Setup uses the `CODEX_HOME` you set in Terminal, the home saved in the LaunchAgent, the home saved in the link configuration, or `~/.codex` in that order.
+2. Set `CODEX_HOME` to a [dedicated private directory](doc-harness/setup.md) and run `"$DOC_CODEX_BIN" login` in that shell with your personal ChatGPT plan. Keep plan usage credits off. Setup checks for a dedicated home before launching Codex. It uses the `CODEX_HOME` you set in Terminal, the home saved in the LaunchAgent, or the home saved in the link configuration, in that order.
 3. Run setup. If it prompts for a credential, issue one in the app and paste it at the hidden prompt. Issuing a new credential revokes the previous one.
 
    ```sh
