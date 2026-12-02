@@ -3,6 +3,8 @@ import { sql, type Transaction } from "kysely";
 import { z } from "zod";
 import { Refusal } from "./answer.ts";
 import type { DocFileCommand } from "./doc-file-binding.ts";
+import { DocNotices, recordDocTurnChange } from "./live/doc-notices.ts";
+import type { LiveChannelBinding } from "./live/session.ts";
 import type { DB } from "./next-database.d.ts";
 import { answerNextSave, type NextSaveEnv } from "./next-door.ts";
 import { ACTING_USER } from "./next-save.ts";
@@ -69,7 +71,7 @@ export async function docFileApproval(
 	if (kind === "request") {
 		const {
 			rows: [pending],
-		} = await sql<{ id: string }>`
+		} = await sql<{ id: string; turn_id: string }>`
 			with locked as (${liveTurn})
 			insert into doc_approval_request as a (owner_user_id, turn_id, claim_id, capability, target, limits, file_binding)
 			select t.owner_user_id, t.id, t.claim_id, 'file_write', ${target}, ${fileWriteScope}, ${JSON.stringify(binding)}::jsonb
@@ -77,9 +79,11 @@ export async function docFileApproval(
 				and t.claim_state @> '{"prompt_released":true}'::jsonb
 				and not (t.claim_state @> '{"cancel_requested":true}'::jsonb)
 			on conflict (turn_id, claim_id) where decision is null do nothing
-			returning a.id
+			returning a.id, a.turn_id
 		`.execute(tx);
-		return pending;
+		if (!pending) return;
+		recordDocTurnChange(tx, pending.turn_id);
+		return { id: pending.id };
 	}
 	const {
 		rows: [authorized],
@@ -113,11 +117,15 @@ function reject(status: 404 | 409 | 503, error: Refusal["error"]): never {
 	throw new SaveRefusal(new Refusal(status, error));
 }
 
-export function decideDocApproval(
-	c: Context<NextSaveEnv, "/approvals/:id/decision">,
+export async function decideDocApproval(
+	c: Context<
+		NextSaveEnv & { Bindings: { LIVE_CHANNEL?: LiveChannelBinding } },
+		"/approvals/:id/decision"
+	>,
 ) {
 	const id = c.req.param("id");
-	return answerNextSave(
+	const live = new DocNotices(c.env.LIVE_CHANNEL);
+	const response = await answerNextSave(
 		c,
 		"doc-approval-decision",
 		(body) => {
@@ -127,7 +135,7 @@ export function decideDocApproval(
 				? { ...request, id }
 				: new Refusal(422, "invalid_field_value");
 		},
-		async (tx, { id, decision }) => {
+		live.watch(async (tx, { id, decision }) => {
 			if (!(await docApprovalInstalled(tx)))
 				reject(503, "doc_approval_unavailable");
 			const {
@@ -141,19 +149,24 @@ export function decideDocApproval(
 			if (!request) reject(404, "not_found");
 			if (request.decision) reject(409, "doc_approval_decided");
 
-			const { rows } = await sql`
-			update doc_approval_request a set decision = ${decision}
-			from doc_turn t where a.id = ${id} and t.id = a.turn_id and ${liveClaim}
-			returning a.id
-		`.execute(tx);
-			if (!rows.length) reject(409, "doc_approval_expired");
+			const {
+				rows: [saved],
+			} = await sql<{ turn_id: string }>`
+				update doc_approval_request a set decision = ${decision}
+				from doc_turn t where a.id = ${id} and t.id = a.turn_id and ${liveClaim}
+				returning a.turn_id
+			`.execute(tx);
+			if (!saved) reject(409, "doc_approval_expired");
 			if (decision === "approve")
 				await sql`insert into doc_grant (id, owner_user_id) values (${id}, ${ACTING_USER})`.execute(
 					tx,
 				);
+			recordDocTurnChange(tx, saved.turn_id);
 			return { result: { id, decision } };
-		},
+		}),
 	);
+	if (response.ok) await live.publish();
+	return response;
 }
 
 export function revokeDocGrant(c: Context<NextSaveEnv, "/grants/:id/revoke">) {

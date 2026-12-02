@@ -4,9 +4,11 @@ import { type TestContext, test } from "node:test";
 import { Hono } from "hono";
 import { activityDoor } from "../activity/next-record.ts";
 import { childClaim } from "../doc-child-protocol.ts";
+import { docFileBytes } from "../doc-file-binding.ts";
 import { jobStamp, type NextSaveEnv } from "../next-door.ts";
 import { readSchema } from "../test-copy.ts";
 import {
+	addApprovals,
 	backupEnv,
 	client,
 	connectionString,
@@ -443,6 +445,80 @@ test("child job transitions refresh the parent turn only for its owner's tabs", 
 	live.expect([parentNotice]);
 	assert.equal((await browser(cancelPath, {})).status, 200);
 	live.expect([]);
+});
+
+test("file approval changes refresh only the owning turn in the owner's tabs", async () => {
+	await addApprovals();
+	const live = fixture();
+	const send = ask(live.env);
+	const run = mac(await issue(owner), live.env);
+	const { turn: queued, conversation_id } = await send(
+		"/turns",
+		202,
+		question(),
+	);
+	const refresh = [turn(owner, queued.id)];
+	const chat = `/conversations/${conversation_id}` as const;
+	live.expect([...refresh, work(owner, queued.id)]);
+	const claim = await run("claim");
+	assert.equal(claim.status, 200);
+	const { claim_id } = await claim.json<{ claim_id: string }>();
+	live.expect(refresh);
+
+	const text = "Private synthetic file preview";
+	const request = {
+		kind: "request",
+		claim_id,
+		target: "/fixture/approval-notice.txt",
+		binding: {
+			file: { kind: "missing", device: "1", inode: "2" },
+			...docFileBytes(Buffer.from(text)),
+			text,
+		},
+	};
+	assert.equal((await run("file-write", request)).status, 404);
+	assert.equal(
+		(await run("result", { claim_id, kind: "started" })).status,
+		204,
+	);
+	live.expect([]);
+
+	const requestApproval = async () => {
+		const response = await run("file-write", request);
+		assert.equal(response.status, 201);
+		const { id } = await response.json<{ id: string }>();
+		live.expect(refresh);
+		assert.partialDeepStrictEqual((await send(chat, 200)).turns[0]?.approval, {
+			id,
+		});
+		live.expect([]);
+		return `/approvals/${id}/decision` as const;
+	};
+
+	for (const decision of ["deny", "approve"] as const) {
+		const path = await requestApproval();
+		assert.equal((await run("file-write", request)).status, 404);
+		const reply = { idempotency_key: randomUUID(), decision };
+		await ask(live.env, "dell")(path, 404, reply);
+		live.expect([]);
+		await send(path, 200, reply);
+		live.expect(refresh);
+		assert.equal((await send(chat, 200)).turns[0]?.approval, undefined);
+		await send(path, 200, reply);
+		await send(path, 409, { ...reply, idempotency_key: randomUUID() });
+		live.expect([]);
+	}
+
+	const stale = await requestApproval();
+	await expire(queued.id);
+	const rejected = await send(stale, 409, {
+		idempotency_key: randomUUID(),
+		decision: "deny",
+	});
+	assert.equal(rejected.error, "doc_approval_expired");
+	live.expect([]);
+	assert.equal((await send(chat, 200)).turns[0]?.approval, undefined);
+	live.expect(refresh);
 });
 
 const captureDoor = new Hono<NextSaveEnv>()
