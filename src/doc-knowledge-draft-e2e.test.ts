@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { createHmac, randomBytes, randomUUID } from "node:crypto";
 import { type TestContext, test } from "node:test";
-import type pg from "pg";
+import pg from "pg";
 import type { JsonObject } from "./database.d.ts";
 import { dispatchDocBackup } from "./doc-backup.ts";
 import { docLinkOwnerTransaction, issueDocLink } from "./doc-link.ts";
@@ -622,18 +622,22 @@ async function rig(t: TestContext) {
 
 type Rig = Awaited<ReturnType<typeof rig>>;
 
-async function waitForLock(db: pg.Client, type: string, minimum = 1) {
+async function waitForLock(
+	db: pg.Client,
+	type: string,
+	minimum = 1,
+	blocker: number | null = null,
+) {
 	const deadline = AbortSignal.timeout(5_000);
 	while (!deadline.aborted) {
-		const {
-			rows: [result],
-		} = await db.query<{ waiting: number }>(
+		const { rows } = await db.query<{ pid: number }>(
 			`
-			select count(*)::int as waiting from pg_locks
-			where locktype = $1 and not granted and pg_backend_pid() = any(pg_blocking_pids(pid))`,
-			[type],
+			select pid from pg_locks
+			where locktype = $1 and not granted
+				and coalesce($2, pg_backend_pid()) = any(pg_blocking_pids(pid))`,
+			[type, blocker],
 		);
-		if (result && result.waiting >= minimum) return;
+		if (rows.length >= minimum) return rows.map(({ pid }) => pid);
 	}
 	assert.fail(`Expected ${minimum} blocked ${type} lock(s)`);
 }
@@ -1233,13 +1237,49 @@ test("R09 checks model provenance and rechecks a shared document after mailbox r
 	);
 });
 
-test("KD-01 rolls back confirmation when the other partner loses source access while it waits", async (t) => {
+test("KD-01 locks every distinct requested source on fresh and upgraded schemas", async (t) => {
 	const r = await rig(t);
 	const migration = await readSchema("add-doc-knowledge-draft-source-lock.sql");
+	const definition = () =>
+		r.store(
+			"select pg_get_functiondef('lock_knowledge_draft_sources(jsonb)'::regprocedure)",
+		);
+	const fresh = await definition();
 	await r.db.query("drop function lock_knowledge_draft_sources(jsonb)");
 	await r.db.query(migration);
 	await r.db.query(migration);
+	assert.deepEqual(await definition(), fresh);
 
+	const sources = [
+		{ deal_id: r.deal },
+		{ activity_id: r.sharedMail },
+		{ document_id: r.document },
+	];
+	await r.db.query("begin; set local role engine");
+	try {
+		await r.db.query("select set_config('engine.user_id', $1, true)", [
+			r.actors.a,
+		]);
+		const lock = (requested: typeof sources) =>
+			r.store("select lock_knowledge_draft_sources($1::jsonb) as locked", [
+				JSON.stringify(requested),
+			]);
+		assert.deepEqual(await lock([...sources, ...sources]), [{ locked: true }]);
+		const missing = randomUUID();
+		for (const source of [
+			{ deal_id: missing },
+			{ activity_id: missing },
+			{ document_id: missing },
+		]) {
+			assert.deepEqual(await lock([...sources, source]), [{ locked: false }]);
+		}
+	} finally {
+		await r.db.query("rollback");
+	}
+});
+
+test("KD-01 rolls back confirmation when the other partner loses source access while it waits", async (t) => {
+	const r = await rig(t);
 	const opened = await r.pending("a");
 	const payload = request("approve_live", {
 		sources: [{ document_id: r.document }, { activity_id: r.sharedMail }],
@@ -1272,6 +1312,63 @@ test("KD-01 rolls back confirmation when the other partner loses source access w
 	]);
 	await r.refused(response, 422, "knowledge_source_unavailable");
 	await r.unchanged(baseline, opened, r.rule);
+});
+
+test("KD-01 mailbox revocation waits for confirmation to commit", async (t) => {
+	const r = await rig(t);
+	await installTransitionProbe(r);
+	const opened = await r.pending("a");
+	const payload = request("approve_live", {
+		...approvalEdits,
+		sources: [{ document_id: r.document }, { activity_id: r.sharedMail }],
+	});
+	assert.deepEqual(await r.access(r.sharedMail, r.document), [
+		{ a: true, b: true },
+	]);
+	const revoker = new pg.Client({
+		connectionString: r.connectionString,
+		options: "-c search_path=next -c engine.job=old_system",
+	});
+	await revoker.connect();
+	try {
+		const {
+			rows: [revokerBackend],
+		} = await revoker.query<{ pid: number }>("select pg_backend_pid() as pid");
+		assert.ok(revokerBackend);
+		await r.db.query("select pg_advisory_lock(1824, 23)");
+		const confirming = r.browser(confirmation(opened.turn.id), payload);
+		const confirmed = Promise.allSettled([confirming]);
+		let revoked: Promise<[PromiseSettledResult<pg.QueryResult>]> | undefined;
+		try {
+			const [confirmationPid] = await waitForLock(r.db, "advisory");
+			assert.ok(confirmationPid);
+			revoked = Promise.allSettled([
+				revoker.query(
+					"delete from email_mailbox where activity_id = $1 and user_id = $2",
+					[r.sharedMail, r.actors.b],
+				),
+			]);
+			assert.deepEqual(
+				await waitForLock(r.db, "transactionid", 1, confirmationPid),
+				[revokerBackend.pid],
+			);
+		} finally {
+			await r.db.query("select pg_advisory_unlock(1824, 23)");
+			await Promise.all([confirmed, revoked]);
+		}
+
+		const [revocation] = await revoked;
+		assert.equal(revocation?.status, "fulfilled");
+		assert.equal(revocation.value.rowCount, 1);
+		const receipt = await json<Receipt>(confirming);
+		exactResult(receipt, "approve_live", "approved");
+		await receiptState(r, opened, "a", receipt, payload);
+		assert.deepEqual(await r.access(r.sharedMail, r.document), [
+			{ a: true, b: false },
+		]);
+	} finally {
+		await revoker.end();
+	}
 });
 
 for (const control of [

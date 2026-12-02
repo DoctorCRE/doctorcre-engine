@@ -5740,7 +5740,7 @@ language sql stable as $$
 		);
 $$;
 
-create function lock_knowledge_draft_sources(sources jsonb) returns boolean
+create or replace function lock_knowledge_draft_sources(sources jsonb) returns boolean
 language plpgsql security definer set search_path = pg_catalog, next, pg_temp as $$
 declare
 	activities uuid[];
@@ -5748,10 +5748,11 @@ declare
 	deals uuid[];
 	emails uuid[];
 	partner_count integer;
+	locked_count integer;
 begin
-	select array_agg(activity_id) filter (where activity_id is not null),
-		array_agg(document_id) filter (where document_id is not null),
-		array_agg(deal_id) filter (where deal_id is not null)
+	select array_agg(distinct activity_id) filter (where activity_id is not null),
+		array_agg(distinct document_id) filter (where document_id is not null),
+		array_agg(distinct deal_id) filter (where deal_id is not null)
 	into activities, documents, deals
 	from jsonb_to_recordset(sources) as source(activity_id uuid, document_id uuid, deal_id uuid);
 
@@ -5769,9 +5770,24 @@ begin
 	end if;
 
 	perform from deal where id = any(deals) order by id for key share;
+	get diagnostics locked_count = row_count;
+	if locked_count <> coalesce(cardinality(deals), 0) then
+		return false;
+	end if;
+
 	-- Exclusive row locks hold back inserts of foreign-key links that can change access.
 	perform from activity where id = any(activities) order by id for update;
+	get diagnostics locked_count = row_count;
+	if locked_count <> coalesce(cardinality(activities), 0) then
+		return false;
+	end if;
+
 	perform from document where id = any(documents) order by id for update;
+	get diagnostics locked_count = row_count;
+	if locked_count <> coalesce(cardinality(documents), 0) then
+		return false;
+	end if;
+
 	perform from party_document where document_id = any(documents)
 		order by party_id, document_id for share;
 	emails := coalesce(activities, '{}') || array(
@@ -6073,6 +6089,52 @@ create index playbook_override_client on playbook_override (client_party_id) whe
 
 alter table change add column coalesced_into jsonb
 	check (coalesced_into is null or (action = 'delete' and merge_of is not null));
+
+-- Keep deal watch transaction IDs in step with add-deal-watch-xid8.sql.
+alter table change add column if not exists saved_in xid8 default pg_current_xact_id();
+
+create or replace function record_change() returns trigger
+language plpgsql security definer set search_path = next, pg_temp as $$
+declare
+	stamp constant text[] := array['changed_by_user_id', 'changed_by_job', 'changed_for_user_id', 'changed_at'];
+	hidden text[] := case when tg_table_name = 'deal_client_website' then stamp || array['password_hash'] else stamp end;
+	was jsonb := to_jsonb(old) - hidden;
+	became jsonb := to_jsonb(new) - hidden;
+	whole jsonb := coalesce(was, became);
+	row_key jsonb := coalesce((select jsonb_object_agg(k, whole -> k) from unnest(tg_argv) k), whole);
+begin
+	if tg_op = 'UPDATE' then
+		select jsonb_object_agg(field, value), jsonb_object_agg(field, became -> field) into was, became
+		from jsonb_each(was) as fields (field, value) where value is distinct from became -> field;
+		-- A statement that changes nothing leaves no history.
+		if was is null then
+			return null;
+		end if;
+		if tg_table_name = 'weekly_review' then
+			was := was || jsonb_build_object('week_of', whole -> 'week_of');
+			became := became || jsonb_build_object('week_of', whole -> 'week_of');
+		end if;
+	end if;
+	insert into change (table_name, record, action, old_value, new_value, merge_of, saved_in)
+	values (tg_table_name, row_key, lower(tg_op), was, became, (
+		-- Only a merge saved in this transaction, so a setting alone cannot pass a change off as a merge's.
+		select id from merged_party where id = nullif(current_setting('engine.merge', true), '')::uuid and created_at = now()
+	), pg_current_xact_id());
+	return null;
+end $$;
+
+create or replace view next_partner.deal_watch_change as
+	select id, saved_in from next.change
+	where saved_in is not null and action <> 'erase' and table_name in (
+		'deal', 'deal_phase_change', 'next_step', 'critical_date', 'proposal', 'lease_version', 'lease_option'
+	);
+
+grant select on next_partner.deal_watch_change to engine_reader;
+
+create index if not exists change_deal_watch_saved_in on change (saved_in)
+	where saved_in is not null and action <> 'erase' and table_name in (
+		'deal', 'deal_phase_change', 'next_step', 'critical_date', 'proposal', 'lease_version', 'lease_option'
+	);
 
 create function workflow_baseline()
 returns table (todo_key text, phase text, label text, templates text[], completion_mode text, placement integer)
@@ -10157,3 +10219,107 @@ create policy knowledge_partner_access on knowledge_concept_link for select to e
 );
 revoke all on knowledge_concept_link from public;
 grant select on knowledge_concept_link to engine, engine_reader;
+
+-- Morning summary (G15). Keep this section in step with add-morning-digest.sql.
+insert into job (slug, label) values ('morning_digest', 'Morning summary')
+on conflict (slug) do nothing;
+
+create table if not exists morning_digest_preference (
+	user_id uuid primary key references app_user,
+	is_account_partner boolean not null generated always as (true) stored,
+	created_at timestamptz not null default now(),
+	enabled boolean not null default false,
+	delivery_time time not null default time '07:30'
+		constraint morning_digest_delivery_time_morning check (delivery_time < time '12:00'),
+	effective_from timestamptz,
+	revision integer not null default 1 check (revision >= 1),
+	foreign key (user_id, is_account_partner) references app_user (id, is_account_partner)
+);
+
+alter table morning_digest_preference enable row level security;
+drop policy if exists morning_digest_preference_read on morning_digest_preference;
+create policy morning_digest_preference_read on morning_digest_preference for select to engine using (
+	current_setting('engine.job', true) = 'morning_digest'
+	or (
+		user_id = nullif(current_setting('engine.user_id', true), '')::uuid
+		and nullif(current_setting('engine.job', true), '') is null
+	)
+);
+drop policy if exists morning_digest_preference_reader on morning_digest_preference;
+create policy morning_digest_preference_reader on morning_digest_preference for select to engine_reader using (
+	user_id = nullif(current_setting('engine.user_id', true), '')::uuid
+);
+drop policy if exists morning_digest_preference_insert on morning_digest_preference;
+create policy morning_digest_preference_insert on morning_digest_preference for insert to engine with check (
+	user_id = nullif(current_setting('engine.user_id', true), '')::uuid
+	and nullif(current_setting('engine.job', true), '') is null
+);
+drop policy if exists morning_digest_preference_update on morning_digest_preference;
+create policy morning_digest_preference_update on morning_digest_preference for update to engine using (
+	user_id = nullif(current_setting('engine.user_id', true), '')::uuid
+	and nullif(current_setting('engine.job', true), '') is null
+) with check (
+	user_id = nullif(current_setting('engine.user_id', true), '')::uuid
+	and nullif(current_setting('engine.job', true), '') is null
+);
+
+revoke all on morning_digest_preference from public, engine_reader;
+grant select on morning_digest_preference to engine, engine_reader;
+grant insert (
+	user_id, enabled, delivery_time, effective_from
+) on morning_digest_preference to engine;
+grant update (
+	enabled, delivery_time, effective_from, revision
+) on morning_digest_preference to engine;
+
+create table if not exists morning_digest_delivery (
+	id uuid primary key default gen_random_uuid(),
+	created_at timestamptz not null default now(),
+	user_id uuid not null references app_user,
+	is_account_partner boolean not null generated always as (true) stored,
+	summary_on date not null,
+	scheduled_for timestamptz not null,
+	dedupe_key text not null unique check (dedupe_key ~ '\S'),
+	push_state text not null default 'pending'
+		check (push_state in ('pending', 'retry_ready', 'reserved', 'delivered', 'skipped', 'cancelled')),
+	push_reserved_at timestamptz,
+	push_delivered_at timestamptz,
+	push_attempt_count integer not null default 0 check (push_attempt_count >= 0),
+	push_payload jsonb,
+	push_error text check (push_error is null or push_error ~ '\S'),
+	foreign key (user_id, is_account_partner) references app_user (id, is_account_partner),
+	constraint morning_digest_delivery_day unique (user_id, summary_on),
+	constraint morning_digest_delivery_push_reserved check (
+		(push_state in ('reserved', 'delivered') and push_reserved_at is not null and push_payload is not null and push_attempt_count >= 1)
+		or (push_state = 'retry_ready' and push_reserved_at is null and push_delivered_at is null and push_payload is not null and push_attempt_count >= 1)
+		or (push_state in ('pending', 'skipped', 'cancelled') and push_reserved_at is null and push_delivered_at is null)
+	),
+	constraint morning_digest_delivery_push_delivered check (
+		(push_state = 'delivered') = (push_delivered_at is not null)
+	)
+);
+
+create index if not exists morning_digest_delivery_pending
+	on morning_digest_delivery (summary_on, scheduled_for, id)
+	where push_state in ('pending', 'retry_ready', 'reserved');
+
+alter table morning_digest_delivery enable row level security;
+drop policy if exists morning_digest_delivery_job on morning_digest_delivery;
+create policy morning_digest_delivery_job on morning_digest_delivery to engine using (
+	current_setting('engine.job', true) = 'morning_digest'
+) with check (
+	current_setting('engine.job', true) = 'morning_digest'
+);
+drop policy if exists morning_digest_delivery_reader on morning_digest_delivery;
+create policy morning_digest_delivery_reader on morning_digest_delivery for select to engine_reader using (
+	user_id = nullif(current_setting('engine.user_id', true), '')::uuid
+);
+
+revoke all on morning_digest_delivery from public, engine_reader;
+grant select on morning_digest_delivery to engine, engine_reader;
+grant insert (
+	user_id, summary_on, scheduled_for, dedupe_key
+) on morning_digest_delivery to engine;
+grant update (
+	push_state, push_reserved_at, push_delivered_at, push_attempt_count, push_payload, push_error
+) on morning_digest_delivery to engine;

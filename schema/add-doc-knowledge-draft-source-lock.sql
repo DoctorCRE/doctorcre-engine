@@ -10,10 +10,11 @@ declare
 	deals uuid[];
 	emails uuid[];
 	partner_count integer;
+	locked_count integer;
 begin
-	select array_agg(activity_id) filter (where activity_id is not null),
-		array_agg(document_id) filter (where document_id is not null),
-		array_agg(deal_id) filter (where deal_id is not null)
+	select array_agg(distinct activity_id) filter (where activity_id is not null),
+		array_agg(distinct document_id) filter (where document_id is not null),
+		array_agg(distinct deal_id) filter (where deal_id is not null)
 	into activities, documents, deals
 	from jsonb_to_recordset(sources) as source(activity_id uuid, document_id uuid, deal_id uuid);
 
@@ -31,9 +32,24 @@ begin
 	end if;
 
 	perform from deal where id = any(deals) order by id for key share;
+	get diagnostics locked_count = row_count;
+	if locked_count <> coalesce(cardinality(deals), 0) then
+		return false;
+	end if;
+
 	-- Exclusive row locks hold back inserts of foreign-key links that can change access.
 	perform from activity where id = any(activities) order by id for update;
+	get diagnostics locked_count = row_count;
+	if locked_count <> coalesce(cardinality(activities), 0) then
+		return false;
+	end if;
+
 	perform from document where id = any(documents) order by id for update;
+	get diagnostics locked_count = row_count;
+	if locked_count <> coalesce(cardinality(documents), 0) then
+		return false;
+	end if;
+
 	perform from party_document where document_id = any(documents)
 		order by party_id, document_id for share;
 	emails := coalesce(activities, '{}') || array(

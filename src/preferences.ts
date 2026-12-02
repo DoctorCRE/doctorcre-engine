@@ -7,6 +7,10 @@ import {
 	INITIAL_WARNING_OFFSETS,
 	type WarningOffsetGroup,
 } from "./deals/date-warnings.ts";
+import {
+	DEFAULT_MORNING_DIGEST_DELIVERY_TIME,
+	MORNING_DIGEST_CUTOFF_TIME,
+} from "./morning-digest.ts";
 import type { DB } from "./next-database.d.ts";
 import { answerNextSave, type NextSaveEnv } from "./next-door.ts";
 import { ACTING_USER } from "./next-save.ts";
@@ -333,12 +337,168 @@ async function saveWarningPreferences(
 	};
 }
 
+const isMorningClock = (value: unknown): value is string =>
+	typeof value === "string" && /^(0\d|1[01]):[0-5]\d$/.test(value);
+
+type StoredMorningSummaryPreference = {
+	enabled: boolean | null;
+	delivery_time: string | null;
+	effective_from: string | null;
+	revision: number | null;
+	push_to_device: boolean;
+	quiet_from: string | null;
+	quiet_until: string | null;
+	time_zone: string;
+};
+
+function formatMorningSummaryPreference(row?: StoredMorningSummaryPreference) {
+	return {
+		enabled: row?.enabled ?? false,
+		delivery_time: row?.delivery_time ?? DEFAULT_MORNING_DIGEST_DELIVERY_TIME,
+		cutoff_time: MORNING_DIGEST_CUTOFF_TIME,
+		effective_from: row?.effective_from
+			? new Date(row.effective_from).toISOString()
+			: null,
+		revision: row?.revision ?? 0,
+		push_to_device: row?.push_to_device ?? false,
+		quiet_from: row?.quiet_from ?? null,
+		quiet_until: row?.quiet_until ?? null,
+		time_zone: row?.time_zone ?? defaultPartnerTimeZone,
+	};
+}
+
+async function readMorningSummaryPreferences(
+	db: Transaction<DB>,
+	userId: string,
+) {
+	const {
+		rows: [storage],
+	} = await sql<{ installed: boolean }>`
+		select to_regclass('next.morning_digest_preference') is not null as installed
+	`.execute(db);
+	if (!storage?.installed) {
+		const {
+			rows: [up],
+		} = await sql<typeof DEFAULTS>`
+			select time_zone, to_char(quiet_from, 'HH24:MI') as quiet_from,
+				to_char(quiet_until, 'HH24:MI') as quiet_until, push_to_device
+			from user_preference where user_id = ${userId}::uuid
+		`.execute(db);
+		return formatMorningSummaryPreference({
+			enabled: null,
+			delivery_time: null,
+			effective_from: null,
+			revision: null,
+			push_to_device: up?.push_to_device ?? false,
+			quiet_from: up?.quiet_from ?? null,
+			quiet_until: up?.quiet_until ?? null,
+			time_zone: up?.time_zone ?? defaultPartnerTimeZone,
+		});
+	}
+	const { rows } = await sql<StoredMorningSummaryPreference>`
+		select m.enabled, to_char(m.delivery_time, 'HH24:MI') as delivery_time,
+			m.effective_from::text, m.revision,
+			coalesce(u.push_to_device, false) as push_to_device,
+			to_char(u.quiet_from, 'HH24:MI') as quiet_from,
+			to_char(u.quiet_until, 'HH24:MI') as quiet_until,
+			coalesce(u.time_zone::text, ${defaultPartnerTimeZone}) as time_zone
+		from app_user a
+		left join user_preference u on u.user_id = a.id
+		left join morning_digest_preference m on m.user_id = a.id
+		where a.id = ${userId}::uuid
+	`.execute(db);
+	return formatMorningSummaryPreference(rows[0]);
+}
+
+const morningSummaryPreferenceShape = {
+	idempotency_key: isUuid,
+	enabled: isBoolean,
+	delivery_time: optional(isMorningClock),
+	expected_revision: optional(isChangeId),
+};
+
+function parseMorningSummaryPreferences(body: JsonObject) {
+	return fit(body, morningSummaryPreferenceShape, [
+		"idempotency_key",
+		"enabled",
+	]);
+}
+
+type MorningSummaryPreferenceSave = Exclude<
+	ReturnType<typeof parseMorningSummaryPreferences>,
+	Refusal
+>;
+
+async function saveMorningSummaryPreferences(
+	tx: Transaction<DB>,
+	request: MorningSummaryPreferenceSave,
+) {
+	const {
+		rows: [user],
+	} = await sql<{ id: string }>`select ${ACTING_USER} as id`.execute(tx);
+	if (!user) throw new Error("The acting user was unavailable");
+	await sql`
+		select pg_advisory_xact_lock(hashtextextended(${`morning_digest_preference:${user.id}`}, 0))
+	`.execute(tx);
+	const current = await readMorningSummaryPreferences(tx, user.id);
+	if (
+		request.expected_revision !== undefined &&
+		request.expected_revision !== current.revision
+	) {
+		throw new SaveRefusal(
+			new Refusal(409, "version_conflict", {
+				current_revision: current.revision,
+			}),
+		);
+	}
+	const deliveryTime = request.delivery_time ?? current.delivery_time;
+	const scheduleChanged =
+		deliveryTime !== current.delivery_time ||
+		(request.enabled && !current.enabled);
+	// Q24: enabling or changing the morning time applies to future slots only.
+	const effectiveFrom = scheduleChanged
+		? new Date().toISOString()
+		: current.effective_from;
+	const nextRevision = current.revision + 1;
+	await sql`
+		insert into morning_digest_preference (
+			user_id, enabled, delivery_time, effective_from
+		)
+		values (
+			${user.id},
+			${request.enabled},
+			${deliveryTime}::time,
+			${effectiveFrom}::timestamptz
+		)
+		on conflict (user_id) do update set
+			enabled = excluded.enabled,
+			delivery_time = excluded.delivery_time,
+			effective_from = excluded.effective_from,
+			revision = ${nextRevision}
+	`.execute(tx);
+	return {
+		ok: true,
+		enabled: request.enabled,
+		delivery_time: deliveryTime,
+		cutoff_time: MORNING_DIGEST_CUTOFF_TIME,
+		effective_from: effectiveFrom,
+		revision: nextRevision,
+		push_to_device: current.push_to_device,
+		quiet_from: current.quiet_from,
+		quiet_until: current.quiet_until,
+		time_zone: current.time_zone,
+	};
+}
+
 export const preferences = new Hono<DatabaseEnv>()
 	.get("/preferences", (c) =>
 		answerNextRead(c, "read-preferences", readPreferences),
 	)
 	.get("/preferences/contract-date-warnings", (c) =>
 		answerNextRead(c, "read-preferences", readWarningPreferences),
+	)
+	.get("/preferences/morning-summary", (c) =>
+		answerNextRead(c, "read-preferences", readMorningSummaryPreferences),
 	);
 
 export const preferenceSaves = new Hono<NextSaveEnv>()
@@ -351,5 +511,13 @@ export const preferenceSaves = new Hono<NextSaveEnv>()
 			"save-contract-date-warning-preferences",
 			parseWarningPreferences,
 			saveWarningPreferences,
+		),
+	)
+	.post("/preferences/morning-summary", (c) =>
+		answerNextSave(
+			c,
+			"save-morning-summary-preferences",
+			parseMorningSummaryPreferences,
+			saveMorningSummaryPreferences,
 		),
 	);

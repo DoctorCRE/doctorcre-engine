@@ -2904,6 +2904,20 @@ const CHANGEABLE: Record<string, string[]> = {
 		"push_reserved_at",
 		"push_state",
 	],
+	morning_digest_preference: [
+		"delivery_time",
+		"effective_from",
+		"enabled",
+		"revision",
+	],
+	morning_digest_delivery: [
+		"push_attempt_count",
+		"push_delivered_at",
+		"push_error",
+		"push_payload",
+		"push_reserved_at",
+		"push_state",
+	],
 	home_mark: [
 		"disposition",
 		"drop_reason",
@@ -2951,6 +2965,18 @@ const DEFAULTED: Record<string, string[]> = {
 	contract_date_warning: [
 		"created_at",
 		"id",
+		"push_attempt_count",
+		"push_delivered_at",
+		"push_error",
+		"push_payload",
+		"push_reserved_at",
+		"push_state",
+	],
+	morning_digest_preference: ["created_at", "is_account_partner", "revision"],
+	morning_digest_delivery: [
+		"created_at",
+		"id",
+		"is_account_partner",
 		"push_attempt_count",
 		"push_delivered_at",
 		"push_error",
@@ -4668,6 +4694,12 @@ test("a native owner handoff and a native removal show in the deal's history", (
 		await db.query(`update deal set owner_user_id = '${TEAMMATE}' where id = '${DEAL}';
 			insert into deal_party values ('${DEAL}', '${LENDERS[0]}', 'lender');
 			delete from deal_party where (deal_id, party_id) = ('${DEAL}', '${LENDERS[0]}')`);
+		const {
+			rows: [stamp],
+		} = await db.query<{ saved_in: string }>(
+			"select pg_current_xact_id()::text as saved_in",
+		);
+		assert.ok(stamp);
 		const lender = { deal_id: DEAL, party_id: LENDERS[0], role: "lender" };
 		assert.deepEqual(
 			(await readDeal()).history
@@ -4680,6 +4712,7 @@ test("a native owner handoff and a native removal show in the deal's history", (
 				{
 					table_name: "deal",
 					coalesced_into: null,
+					saved_in: stamp.saved_in,
 					record: { id: DEAL },
 					action: "update",
 					old_value: { owner_user_id: USER },
@@ -4688,6 +4721,7 @@ test("a native owner handoff and a native removal show in the deal's history", (
 				{
 					table_name: "deal_party",
 					coalesced_into: null,
+					saved_in: stamp.saved_in,
 					record: lender,
 					action: "insert",
 					old_value: null,
@@ -4696,6 +4730,7 @@ test("a native owner handoff and a native removal show in the deal's history", (
 				{
 					table_name: "deal_party",
 					coalesced_into: null,
+					saved_in: stamp.saved_in,
 					record: lender,
 					action: "delete",
 					old_value: { ...lender, client_role: null },
