@@ -1,0 +1,29 @@
+{
+  "write": true,
+  "producer": {
+    "repository": "jbookout/carr-system",
+    "source_commit": "599669d7a144355f5e205ef95c264354629f6acf"
+  },
+  "inputSchema": {
+    "type": "object",
+    "additionalProperties": false,
+    "properties": {
+      "idempotency_key": {
+        "type": "string"
+      },
+      "deal": {
+        "type": "string"
+      },
+      "item_id": {
+        "type": "string",
+        "format": "uuid"
+      }
+    },
+    "required": [
+      "idempotency_key",
+      "deal",
+      "item_id"
+    ]
+  },
+  "effect": "Mark exactly one deal checklist item done. Other items, due dates, and the deal next_step stay unchanged."
+}

@@ -1,0 +1,183 @@
+/* Dr. CRE chats — page layer over css/system.css, on the V2 tokens.
+ *
+ * This page adds only what the shared sheet leaves to a page:
+ *
+ *  1. PRIVATE VERSUS SHARED, drawn as the strongest distinction on the page.
+ *     Each state has its own word, its own glyph and its own border style
+ *     (private solid, shared double), so the difference survives a monochrome
+ *     screen and a reader who cannot tell hues apart. Colour is never data.
+ *  2. The one-column transcript, authored at 360px and widened once. A turn is
+ *     a sentence somebody said, not a table row, and a long body wraps rather
+ *     than pushing a horizontal scrollbar onto a phone.
+ *  3. The 44px floor on every control this page adds, and full-width buttons in
+ *     the action rows, because every one of them is a thumb target first.
+ *  4. Nothing in the transcript card draws a control. There is no door that
+ *     appends a turn from here, and a greyed-out box would be a lie with a
+ *     cursor in it.
+ */
+
+.topbar { flex-wrap: wrap; }
+.turn, .turn-answer, .answer-table { min-width: 0; max-width: 100%; }
+.answer-table { margin-block: 1rem; }
+.answer-table input { max-width: 100%; min-height: var(--touch); }
+.answer-table button, .answer-source summary { min-height: var(--touch); }
+.answer-scroll { overflow-x: auto; max-width: 100%; }
+.answer-scroll table { border-collapse: collapse; width: 100%; }
+.answer-scroll th, .answer-scroll td { padding: .5rem; text-align: left; vertical-align: top; overflow-wrap: anywhere; }
+.answer-scroll td { min-width: 7rem; }
+.answer-source { font-size: .8rem; }
+.answer-source span { display: block; max-width: 15rem; overflow-wrap: anywhere; }
+.answer-chart { margin: 1rem 0; overflow-wrap: anywhere; }
+.answer-chart svg { display: block; width: 100%; height: auto; }
+.answer-chart :focus { outline: 3px solid currentColor; }
+.global-controls { flex-wrap: wrap; justify-content: flex-end; }
+
+.hero { display: flex; flex-wrap: wrap; align-items: flex-start; justify-content: space-between; gap: var(--space-3); }
+.hero-meta { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); }
+.hero-card { display: grid; gap: var(--space-3); }
+
+.headline { margin: 0 0 var(--space-3); color: var(--fg-muted); font: var(--font-size-2) / var(--line-height-body) var(--font-text); }
+.caption { margin: 0; color: var(--fg-muted); font-size: var(--font-size-1); line-height: var(--line-height-body); }
+.mono { font-family: var(--font-mono); font-size: var(--font-size-1); overflow-wrap: anywhere; }
+
+.btn { min-height: var(--touch); }
+.chip { min-height: var(--touch); overflow-wrap: anywhere; }
+.field input, .field select { min-height: var(--touch); }
+
+/* The slice's central distinction: a word, a glyph and a border style, never a hue alone. */
+.visibility-badge { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); min-height: var(--touch); margin: 0; padding: var(--space-2) var(--space-3); border-radius: var(--radius-round); font: var(--font-weight-strong) var(--font-size-1) / 1.3 var(--font-text); overflow-wrap: anywhere; }
+.visibility-badge[data-visibility="private"] { border: var(--hairline-width) solid var(--fg); color: var(--fg); background: var(--surface-2); }
+.visibility-badge[data-visibility="shared"] { border: 3px double var(--hairline-strong); color: var(--fg); background: transparent; }
+.visibility-badge[data-visibility="none"] { border: var(--hairline-width) dashed var(--hairline-strong); color: var(--fg-muted); background: transparent; }
+.lock-glyph { font-size: var(--font-size-2); line-height: 1; }
+
+.hero-facts { display: grid; gap: var(--space-1); margin: 0; padding: 0; color: var(--fg-muted); font-size: var(--font-size-1); list-style: none; }
+.hero-facts li { overflow-wrap: anywhere; }
+
+/* One column, always: a turn is a sentence, not a table row. */
+.turn-list { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--space-2); margin: 0; padding: 0; list-style: none; }
+.turn { padding: var(--space-3); border: var(--hairline-width) solid var(--hairline); border-left-width: 3px; border-radius: var(--radius-2); }
+.turn[data-role="human"] { border-left-color: var(--fg); }
+.turn[data-role="assistant"] { border-left-color: var(--hairline-strong); border-left-style: double; }
+.turn-top { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--space-2); color: var(--fg-muted); font-size: var(--font-size-1); }
+.turn-role { color: var(--fg); font-weight: var(--font-weight-strong); }
+.turn-body { margin: var(--space-1) 0 0; font: var(--font-weight-regular) var(--font-size-2) / var(--line-height-body) var(--font-text); overflow-wrap: anywhere; white-space: pre-wrap; }
+
+#conversationList { grid-template-columns: minmax(0, 1fr); }
+#conversationList .work-item, #archivedList .work-item { grid-template-columns: minmax(0, 1fr); }
+.list-title { margin: 0; font: var(--font-weight-strong) var(--font-size-2) / 1.25 var(--font-text); overflow-wrap: anywhere; }
+.list-meta { margin: var(--space-1) 0 0; color: var(--fg-muted); font-size: var(--font-size-1); font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+.list-open { margin-top: var(--space-3); }
+.list-open .btn { width: 100%; }
+
+.access-row { margin: 0; overflow-wrap: anywhere; }
+.action-row { display: grid; gap: var(--space-2); margin-top: var(--space-3); }
+.action-row .btn { width: 100%; }
+.note-act { margin-top: var(--space-3); }
+.note-act .btn { width: 100%; }
+.share-toggle[aria-pressed="true"] { border-color: var(--fg); color: var(--fg); background: var(--surface-3); }
+.share-toggle[aria-pressed="false"] { border-color: var(--hairline-strong); color: var(--fg-muted); }
+
+.state-block { margin-bottom: var(--space-3); padding: var(--space-3); border: var(--hairline-width) dashed var(--hairline-strong); border-radius: var(--radius-2); color: var(--fg-muted); }
+.state-block[data-state="ready"] { display: none; }
+.state-block[data-state="not_found"] { border-style: solid; border-color: var(--status-warn); color: var(--fg); }
+
+@media (min-width: 720px) {
+  .action-row { grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); }
+}
+
+@media (max-width: 480px) {
+  .hero { flex-direction: column; align-items: stretch; }
+  .hero-meta { justify-content: flex-start; }
+  .turn-top { flex-direction: column; align-items: flex-start; }
+}
+
+/* --------------------------------------------- V5-UX-B09 outcome cards
+ * V2 motion rule: motion only on a state change, opacity and transform only.
+ * Cards arrive in place (no entrance), hover is a border step (no lift), the
+ * freshness dot and flow line are still, and the one animation left is the
+ * field that just changed settling in from half opacity, because that marks a
+ * real change the server reported.
+ */
+.outcome-card { transition: border-color var(--duration-hover) var(--ease-out); }
+@media (hover: hover) { .outcome-card:hover { border-color: var(--hairline-strong); } }
+.outcome-card:active { border-color: var(--fg-muted); }
+
+/* A changed field settles in rather than cutting. js/conversations.js adds
+ * `.is-changed` only to the specific field that differed from the previous read. */
+.outcome-field { display: inline; }
+.outcome-field.is-changed { animation: outcome-field-flash var(--duration-panel) var(--ease-out); text-decoration: underline; text-decoration-color: var(--hairline-strong); text-underline-offset: 3px; }
+@keyframes outcome-field-flash { from { opacity: 0.4; } to { opacity: 1; } }
+
+/* Freshness is the server's own `source_freshness.state`: fresh is a filled
+ * dot, stale is hollow. Shape carries it; nothing pulses. */
+.outcome-live-dot { display: inline-block; width: 8px; height: 8px; margin-right: 2px; border: var(--hairline-width) solid var(--status-ok); border-radius: 50%; background: var(--status-ok); vertical-align: middle; }
+.outcome-live-dot[data-fresh="stale"] { border-color: var(--fg-quiet); background: transparent; }
+
+/* The recommendation → submission → outcome flow line. A reached stage is a
+ * filled node joined by a solid segment; an unreached stage is hollow behind a
+ * dashed segment. The text row under it carries the same meaning in words. */
+.outcome-flow { display: block; width: 100%; max-width: 220px; height: 20px; margin: var(--space-2) 0 2px; overflow: visible; }
+.outcome-flow-node { fill: var(--surface-1); stroke: var(--hairline-strong); stroke-width: 1.5; }
+.outcome-flow-node[data-reached="true"] { fill: var(--fg); stroke: var(--fg); }
+.outcome-flow-path { fill: none; stroke: var(--hairline-strong); stroke-width: 2; stroke-dasharray: 4 6; }
+.outcome-flow-path[data-active="true"] { stroke: var(--fg); stroke-dasharray: none; }
+.outcome-flow-labels { display: flex; flex-wrap: wrap; gap: 2px; margin: 2px 0 0; color: var(--fg-muted); font-size: var(--font-size-1); }
+.outcome-flow-labels span[data-reached="true"] { color: var(--fg); font-weight: var(--font-weight-strong); }
+
+@media (prefers-reduced-motion: reduce) {
+  .outcome-card { animation: none; transition: none; }
+  .outcome-field.is-changed { animation: none; }
+}
+:root[data-motion="reduced"] .outcome-card { animation: none; transition: none; }
+:root[data-motion="reduced"] .outcome-field.is-changed { animation: none; }
+
+/* B08: source → suggestion → choice → canonical work/proposal. The visual
+ * shows the structure; it is not a row of icons masquerading as a diagram. */
+.suggestion-section { position: relative; }
+.suggestion-list { position: relative; }
+.suggestion-card { transition: border-color var(--duration-hover) var(--ease-out); }
+@media (hover: hover) { .suggestion-card:hover { border-color: var(--hairline-strong); } }
+.suggestion-card[data-disposition="dismissed"], .suggestion-card[data-disposition="snoozed"] { opacity: .7; }
+.suggestion-content { width: 100%; min-width: 0; }
+.suggestion-heading { display: flex; align-items: flex-start; gap: var(--space-3); }
+.suggestion-heading h3 { margin: 0; font: var(--font-weight-strong) var(--font-size-3) / var(--line-height-heading) var(--font-text); }
+.suggestion-beacon { flex: 0 0 10px; width: 10px; height: 10px; margin-top: 7px; border: 2px solid var(--fg); border-radius: 50%; background: var(--fg); }
+.suggestion-card[data-disposition="dismissed"] .suggestion-beacon,
+.suggestion-card[data-disposition="snoozed"] .suggestion-beacon { background: transparent; border-color: var(--fg-quiet); }
+.suggestion-uncertainty { margin: var(--space-2) 0; color: var(--status-warn-ink); }
+.suggestion-flow { margin: var(--space-4) 0 var(--space-3); padding: var(--space-3) var(--space-4); border: var(--hairline-width) solid var(--hairline); border-radius: var(--radius-2); }
+.suggestion-flow svg { display: block; width: 100%; height: 42px; }
+.suggestion-flow-line { fill: none; stroke: var(--hairline-strong); stroke-width: 2; }
+.suggestion-flow-node { fill: var(--surface-1); stroke: var(--fg); stroke-width: 2; }
+.suggestion-flow-labels { display: grid; grid-template-columns: repeat(4, 1fr); gap: var(--space-1); color: var(--fg-muted); font-size: var(--font-size-1); text-align: center; }
+.suggestion-original { margin: var(--space-2) 0 var(--space-4); padding: var(--space-3); border: var(--hairline-width) solid var(--hairline); border-radius: var(--radius-2); }
+.suggestion-original summary { color: var(--fg); cursor: pointer; }
+.suggestion-original ul { padding-left: 18px; }
+.suggestion-original li { margin: var(--space-1) 0; }
+.suggestion-original li span { color: var(--fg-muted); }
+.suggestion-decisions { display: flex; flex-wrap: wrap; gap: var(--space-2); }
+.suggestion-fields { display: flex; flex-wrap: wrap; align-items: end; gap: var(--space-3); margin: var(--space-3) 0; font-size: var(--font-size-1); }
+.suggestion-fields label { display: grid; gap: var(--space-1); min-width: 190px; }
+.suggestion-fields input { min-height: var(--touch); }
+.suggestion-fields a { padding-bottom: var(--space-3); }
+.suggestion-correction textarea { display: block; width: 100%; min-height: 80px; margin: var(--space-2) 0; }
+.suggestion-conflict { margin: var(--space-3) 0; padding: var(--space-2) var(--space-3); border-left: 3px solid var(--status-warn); background: var(--surface-2); }
+.suggestion-conflict p { margin: var(--space-1) 0; }
+.suggestion-conflict-only { grid-template-columns: minmax(0, 1fr); border-left: 3px solid var(--status-warn); background: var(--surface-2); }
+.suggestion-conflict-only p { margin: var(--space-1) 0 0; overflow-wrap: anywhere; }
+.suggestion-proposals { margin-top: var(--space-4); padding: var(--space-3) var(--space-4); border: var(--hairline-width) solid var(--hairline-strong); border-radius: var(--radius-2); background: var(--surface-2); }
+.suggestion-proposals strong { color: var(--fg); }
+.suggestion-proposals ul { margin: var(--space-2) 0 0; padding-left: 18px; }
+.suggestion-proposals li { margin-top: var(--space-2); }
+.suggestion-proposals p { margin: 0 0 3px; }
+.suggestion-proposals span { color: var(--fg-muted); font-size: var(--font-size-1); }
+@media (max-width: 600px) { .suggestion-flow { padding: var(--space-2); } }
+@media (prefers-reduced-motion: reduce) { .suggestion-card { transition: none; } }
+:root[data-motion="reduced"] .suggestion-card { transition: none; }
+
+/* Section headings sit one step under the page title the shell already shows,
+   and a hero card whose header moved into the shell's sidebar does not leave
+   an empty panel behind. */
+main.shell .card h2 { font-size: var(--font-size-3); }
+.hero-card:not(:has(> :not([hidden]))) { display: none; }

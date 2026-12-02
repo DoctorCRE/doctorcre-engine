@@ -1,0 +1,25 @@
+/* Correspondence evidence: a read-only, sourced timeline. Token roles only (css/tokens.css). */
+.correspondence-evidence { min-width: 0; margin-block: var(--space-5); padding: var(--space-4); border: var(--hairline-width) solid var(--hairline); border-radius: var(--radius-3); background: var(--surface-1); color: var(--fg); }
+.correspondence-evidence h3 { margin: 0 0 var(--space-4); font-family: var(--font-text); font-size: var(--font-size-3); font-weight: var(--font-weight-strong); line-height: var(--line-height-heading); }
+.correspondence-evidence h4 { margin: 0 0 var(--space-2); font-family: var(--font-text); font-size: var(--font-size-2); font-weight: var(--font-weight-strong); }
+.evidence-state { margin-block: var(--space-3); padding: var(--space-3); border-left: 2px solid var(--hairline-strong); background: var(--surface-2); }
+.evidence-state[data-state="loading"] { border-left-color: var(--status-info); }
+.correspondence-evidence p { margin: var(--space-2) 0; overflow-wrap: anywhere; font-size: var(--font-size-1); line-height: var(--line-height-body); }
+.correspondence-evidence .evidence-source { color: var(--fg-muted); font-size: var(--font-size-1); }
+.evidence-timeline { list-style: none; padding: 0 0 0 var(--space-3); margin: 0; border-left: var(--hairline-width) solid var(--hairline-strong); }
+.evidence-group + .evidence-group { margin-top: var(--space-4); }
+.evidence-item { min-width: 0; padding: var(--space-2) 0 var(--space-3); border-bottom: var(--hairline-width) solid var(--hairline); }
+.evidence-item summary { min-height: var(--touch); min-width: var(--touch); padding: var(--space-2); cursor: pointer; border-radius: var(--radius-2); overflow-wrap: anywhere; transition: background-color var(--duration-hover) var(--ease-out); }
+@media (hover: hover) { .evidence-item summary:hover { background: var(--surface-2); } }
+.evidence-item summary:active { background: var(--surface-2); }
+.evidence-item summary:focus-visible { outline: var(--focus-width) solid var(--focus-ring); outline-offset: 2px; }
+.evidence-item time { display: block; margin-top: var(--space-1); color: var(--fg-muted); font-size: var(--font-size-1); }
+.evidence-item details[open] { border-left: 2px solid var(--hairline-strong); padding-left: var(--space-2); }
+@media (max-width: 480px) { .correspondence-evidence { padding: var(--space-3); } .evidence-timeline { padding-left: var(--space-2); } }
+@media (prefers-reduced-motion: reduce) { .evidence-item summary { transition: none; } }
+html[data-motion="reduced"] .evidence-item summary { transition: none; }
+
+.correspondence-evidence :is(button, a) { display: inline-flex; align-items: center; justify-content: center; min-height: var(--touch); min-width: var(--touch); padding: var(--space-2); }
+
+[data-detail-read="correspondence"] .evidence-item { overflow-wrap: anywhere; }
+.meeting-caption { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

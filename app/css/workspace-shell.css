@@ -1,0 +1,67 @@
+.workspace-shell,
+.workspace-split,
+.workspace-branch,
+.workspace-group {
+  min-width: 0;
+  min-height: 0;
+}
+.workspace-shell,
+.workspace-split,
+.workspace-branch {
+  display: flex;
+  flex: 1;
+}
+.workspace-shell,
+.workspace-branch,
+.workspace-split[data-axis="vertical"],
+.workspace-group {
+  flex-direction: column;
+}
+.workspace-shell {
+  width: 100%;
+}
+.workspace-divider {
+  flex: 0 0 var(--space-2);
+  background: var(--hairline);
+  cursor: col-resize;
+  touch-action: none;
+  user-select: none;
+}
+.workspace-split[data-axis="vertical"] > .workspace-divider {
+  cursor: row-resize;
+}
+.workspace-divider:hover,
+.workspace-divider:focus-visible {
+  background: var(--fg-muted);
+  outline: var(--hairline-width) solid var(--fg);
+  outline-offset: -1px;
+}
+.workspace-group {
+  display: flex;
+  flex: 1;
+}
+.workspace-tabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-1);
+}
+.workspace-panel-slot {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+}
+.workspace-panel-slot > [hidden] {
+  display: none;
+}
+.app-layout.is-react-workspace {
+  display: block;
+  height: calc(100dvh - var(--layout-bottom));
+  min-height: 0;
+}
+.is-react-workspace > [data-app-workspace],
+.is-react-workspace .workspace-shell {
+  height: 100%;
+}
+.is-react-workspace .workspace-tabs:has(> button:only-child) {
+  display: none;
+}

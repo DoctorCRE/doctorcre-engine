@@ -1,0 +1,67 @@
+/* Property evidence panel (V2): jurisdiction and site facts for the selected
+   stop. Each fact is a button that opens its provenance. State is a word in
+   the fact title plus a border style: reviewed solid, conflicted double,
+   unavailable dashed, unknown dotted. No ambient or looping motion. */
+
+.property-evidence-card { grid-column: 1 / -1; }
+.property-panel-head { display: flex; flex-wrap: wrap; align-items: flex-end; gap: var(--space-4); margin-bottom: var(--space-4); }
+.property-panel-head > div { margin-right: auto; }
+.property-panel-head h3 { font-size: var(--font-size-3); }
+.property-panel-head label { min-width: 160px; margin: 0; }
+.property-panel-head select { max-width: min(320px, 70vw); }
+.property-panel-body { position: relative; }
+
+/* Layer diagram: a static token-matched SVG; data nodes, hairline links. */
+.property-layer-diagram { display: block; width: 100%; height: auto; max-height: 250px; margin: 0 auto var(--space-4); overflow: visible; }
+.property-flow { fill: none; stroke: var(--hairline-strong); stroke-width: 1.5; }
+.property-layer-node rect { fill: var(--surface-2); stroke: var(--hairline-strong); stroke-width: 1; }
+.property-layer-node circle { fill: var(--data-1); }
+.property-layer-node .node-label { fill: var(--fg-muted); font: 13px var(--font-text); }
+.property-layer-node .node-value { fill: var(--fg); font: var(--font-weight-strong) 16px var(--font-text); }
+.property-layer-node.unavailable rect { stroke-dasharray: 5 4; }
+.property-layer-node.unknown rect { stroke-dasharray: 2 3; }
+.property-layer-node.unavailable circle, .property-layer-node.unknown circle { fill: var(--fg-quiet); }
+.property-layer-node.conflicted rect { stroke: var(--status-warn); stroke-width: 2; }
+.property-layer-node.conflicted circle { fill: var(--status-warn); }
+
+.property-fact-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: var(--space-2); }
+.property-fact { display: grid; align-content: start; gap: var(--space-1); min-width: 0; min-height: 104px; padding: var(--space-3) var(--space-4); border: var(--hairline-width) solid var(--hairline); border-radius: var(--radius-3); background: var(--surface-2); color: var(--fg); font-weight: var(--font-weight-regular); text-align: left; justify-content: stretch; }
+.property-fact:hover:not(:disabled) { border-color: var(--fg-quiet); background: var(--surface-3); }
+.property-fact.reviewed { border-color: var(--hairline-strong); }
+.property-fact.conflicted { border: 3px double var(--status-warn); padding: calc(var(--space-3) - 2px) calc(var(--space-4) - 2px); }
+.property-fact.unavailable { border-style: dashed; }
+.property-fact.unknown { border-style: dotted; border-color: var(--hairline-strong); }
+.property-fact-title { display: flex; justify-content: space-between; gap: var(--space-2); color: var(--fg-muted); font-size: var(--font-size-1); font-weight: var(--font-weight-strong); }
+.property-fact-title span { color: var(--fg-muted); font-weight: var(--font-weight-regular); white-space: nowrap; }
+.property-fact.reviewed .property-fact-title span { color: var(--status-ok-ink); }
+.property-fact.reviewed .property-fact-title span::before { content: "✓ "; }
+.property-fact.conflicted .property-fact-title span { color: var(--status-warn-ink); }
+.property-fact.conflicted .property-fact-title span::before { content: "! "; }
+.property-fact strong { color: var(--fg); font-size: var(--font-size-2); font-weight: var(--font-weight-strong); line-height: 1.25; overflow-wrap: anywhere; font-variant-numeric: tabular-nums; }
+.property-fact small { color: var(--fg-muted); font-size: var(--font-size-1); line-height: 1.35; overflow-wrap: anywhere; }
+.property-context-note { margin: var(--space-4) 0 0; padding: var(--space-2) var(--space-3); border-left: 2px solid var(--hairline-strong); color: var(--fg-muted); font-size: var(--font-size-1); line-height: var(--line-height-body); }
+.property-context-note b { color: var(--fg); }
+
+/* Provenance dialog. */
+.property-evidence-dialog { width: min(560px, calc(100vw - 32px)); max-height: min(80vh, 750px); padding: var(--space-5); overflow: auto; border: var(--hairline-width) solid var(--hairline-strong); border-radius: var(--panel-radius); background: var(--surface-1); color: var(--fg); box-shadow: var(--shadow-overlay); }
+.property-evidence-dialog::backdrop { background: var(--scrim); }
+.property-evidence-dialog h3 { margin: 0 0 var(--space-2); font-size: var(--font-size-4); }
+.property-evidence-dialog strong { font-size: var(--font-size-3); font-weight: var(--font-weight-strong); }
+.property-dialog-close { position: absolute; top: var(--space-3); right: var(--space-3); border-color: transparent; background: transparent; color: var(--fg-muted); font-size: var(--font-size-3); line-height: 1; }
+.property-provenance { display: grid; gap: 0; margin: var(--space-5) 0 0; }
+.property-provenance div { display: grid; grid-template-columns: 130px 1fr; gap: var(--space-3); padding: var(--space-2) 0; border-top: var(--hairline-width) solid var(--hairline); }
+.property-provenance dt { color: var(--fg-muted); font-size: var(--font-size-1); }
+.property-provenance dd { margin: 0; font-size: var(--font-size-2); overflow-wrap: anywhere; }
+.property-provenance a { display: inline-flex; align-items: center; min-width: var(--touch); min-height: var(--touch); max-width: 100%; color: var(--fg); overflow-wrap: anywhere; }
+.property-conflicts { margin-top: var(--space-4); padding: var(--space-3) var(--space-4); border: 3px double var(--status-warn); border-radius: var(--radius-2); }
+.property-conflicts b { color: var(--status-warn-ink); }
+.property-conflicts section { margin-top: var(--space-3); padding-top: var(--space-3); border-top: var(--hairline-width) solid var(--hairline); }
+.property-conflicts h4 { margin: 0; font-size: var(--font-size-2); }
+
+@media (max-width: 900px) { .property-fact-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+@media (max-width: 580px) {
+  .property-fact-grid { grid-template-columns: minmax(0, 1fr); }
+  .property-panel-body { overflow-x: auto; }
+  .property-layer-diagram { min-width: 650px; }
+  .property-provenance div { grid-template-columns: 100px 1fr; }
+}

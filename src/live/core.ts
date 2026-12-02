@@ -1,3 +1,4 @@
+import type { LiveFrame, LiveNotice } from "../../shared/live.ts";
 import type { DealPresenceSnapshot } from "./deal-presence.ts";
 import type { TimerRequest, WorkTimer } from "./timers.ts";
 
@@ -17,28 +18,17 @@ export type Audience =
 	| { readonly kind: "user_mac"; readonly userId: string }
 	| { readonly kind: "job"; readonly slug: string };
 
-type Body = {
-	readonly topic: string;
-	readonly id: string;
-	readonly version: number | null;
+export type NoticeInput = Omit<LiveNotice, "seq"> & {
+	readonly audience: Audience;
 };
-export type NoticeInput = Body & { readonly audience: Audience };
-export type Notice = Body & { readonly seq: number };
-type StoredNotice = Notice & {
+type StoredNotice = LiveNotice & {
 	readonly audience: Audience;
 	readonly emittedAt: number;
 };
 type PendingNotice = NoticeInput & {
 	readonly flushAt: number;
 };
-export type ServerMessage =
-	| {
-			readonly type: "hello" | "reset";
-			readonly epoch: string;
-			readonly seq: number;
-	  }
-	| ({ readonly type: "notice" } & Notice)
-	| DealPresenceSnapshot;
+export type ServerMessage = LiveFrame | DealPresenceSnapshot;
 
 export type WorkDue = (
 	| TimerRequest
@@ -191,9 +181,9 @@ function emit(
 	hub: SocketHub,
 	input: NoticeInput,
 	now: number,
-): Notice {
+): LiveNotice {
 	state.seq += 1;
-	const notice: Notice = {
+	const notice: LiveNotice = {
 		seq: state.seq,
 		topic: input.topic,
 		id: input.id,
@@ -212,7 +202,7 @@ function sendTracked(
 	key: string,
 	input: NoticeInput,
 	now: number,
-): Notice {
+): LiveNotice {
 	delete state.pending[key];
 	state.lastSent[key] = now;
 	return emit(state, hub, input, now);
@@ -242,7 +232,7 @@ export function connectSocket(
 		return { epoch, seq };
 	}
 	const tags = hub.getTags(socket);
-	const latest = new Map<string, Notice>();
+	const latest = new Map<string, LiveNotice>();
 	for (const n of state.notices) {
 		if (n.seq <= cursor.seq || !matchesAudience(tags, n.audience)) continue;
 		const key = `${n.topic}\0${n.id}`;
@@ -262,7 +252,7 @@ export function publishNotices(
 	notices: readonly NoticeInput[],
 	now: number,
 ) {
-	const sent: Notice[] = [];
+	const sent: LiveNotice[] = [];
 	if (notices.length === 0) return { sent, nextAlarm: nextAlarmAt(state.due) };
 	pruneLastSent(state, now);
 	const batch = new Map<string, NoticeInput>();
@@ -301,7 +291,7 @@ export function runAlarm(
 	);
 	for (const e of dueNow) delete state.due[e.key];
 	const dueItems: WorkDue[] = [];
-	const flushed: Notice[] = [];
+	const flushed: LiveNotice[] = [];
 	for (const e of dueNow) {
 		if (e.kind === "flush") {
 			for (const [key, p] of Object.entries(state.pending)) {

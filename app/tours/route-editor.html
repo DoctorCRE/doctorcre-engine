@@ -1,0 +1,87 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <script src="/js/theme-boot.js"></script>
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Itinerary · DoctorCRE</title>
+  <link rel="stylesheet" href="/tours/app.css">
+  <link rel="preload" as="style" data-font-stylesheet href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;600&display=swap">
+  <link rel="stylesheet" href="/tours/vendor/maplibre-gl-6.4.1/maplibre-gl.css">
+  <link rel="stylesheet" href="/tours/property-panel.css">
+  <script type="module" src="/tours/app.js"></script>
+  <link rel="stylesheet" href="/css/app-shell.css">
+<link rel="stylesheet" href="/css/coordinate-review.css">
+</head>
+<body>
+  <div id="appShell"></div>
+  <a class="skip-link" href="#tour-detail">Skip to tour workspace</a>
+  <header class="tours-heading"><h1>Itinerary</h1><p id="status" role="status" aria-live="polite">Loading tours…</p><div id="tour-recovery" hidden></div></header>
+  <main class="layout">
+    <aside data-layout-slot="sidebar" class="library" aria-label="Tour library"><div class="section-head"><h2>Tours</h2><button data-layout-refresh id="refresh" type="button" aria-label="Refresh" title="Refresh"><span aria-hidden="true">↻</span></button></div><ul id="tour-list" class="tour-list" aria-busy="true"></ul></aside>
+    <section id="tour-detail" class="workspace" tabindex="-1">
+      <section hidden class="discovery" aria-labelledby="discovery-title">
+        <header class="discovery-heading"><h2 id="discovery-title">Find properties for a tour</h2></header>
+        <div class="discovery-grid">
+          <section class="card search-card" aria-labelledby="search-title"><div class="section-head"><h3 id="search-title">Search properties</h3><span id="search-count" class="badge">Ready to search</span></div>
+            <form id="property-search-form" class="property-search-form">
+              <label for="property-query">Name or address<input id="property-query" type="search" maxlength="200" placeholder="Search the five counties"></label>
+              <div class="filter-grid"><label for="property-county">County<select id="property-county"><option value="">All five counties</option><option>Escambia</option><option>Santa Rosa</option><option>Okaloosa</option><option>Walton</option><option>Bay</option></select></label><label for="property-type">Property type<input id="property-type" maxlength="64" placeholder="e.g. Medical office"></label><label for="property-availability">Availability<select id="property-availability"><option value="">Any, including unknown</option><option value="available">Available</option><option value="coming_soon">Coming soon</option><option value="under_contract">Under contract</option><option value="unknown">Unknown</option></select></label><label for="property-sort">Sort<select id="property-sort"><option value="updated_desc">Recently updated</option><option value="address_asc">Address A–Z</option><option value="size_asc">Smallest first</option><option value="size_desc">Largest first</option></select></label><label for="property-min-size">Minimum square feet<input id="property-min-size" type="number" min="0" max="100000000" inputmode="numeric"></label><label for="property-max-size">Maximum square feet<input id="property-max-size" type="number" min="0" max="100000000" inputmode="numeric"></label><label for="property-entrance">Entrance verification<select id="property-entrance"><option value="">Any state</option><option value="true">Verified entrance</option><option value="false">Not verified</option></select></label></div>
+              <div class="search-actions"><button class="primary" type="submit">Find properties</button><button id="clear-search" type="button">Clear filters</button></div>
+            </form>
+            <div class="territory" aria-label="Five-county search result distribution"><svg id="territory-visual" viewBox="0 0 760 145" role="group" aria-labelledby="territory-title territory-desc"><title id="territory-title">Five-county result overview</title><desc id="territory-desc">County blocks show the number of loaded search results, west to east. This is a schematic, not property coordinates.</desc><path class="territory-coast" d="M20 112 C85 102 122 120 174 108 S270 116 322 104 S420 113 474 102 S574 111 626 101 S711 107 740 94"/><g class="county" data-county="Escambia" transform="translate(20 18)"><rect width="138" height="72" rx="9"/><text x="12" y="29">Escambia</text><text class="county-count" x="12" y="55">0 results</text></g><g class="county" data-county="Santa Rosa" transform="translate(164 18)"><rect width="138" height="72" rx="9"/><text x="12" y="29">Santa Rosa</text><text class="county-count" x="12" y="55">0 results</text></g><g class="county" data-county="Okaloosa" transform="translate(308 18)"><rect width="138" height="72" rx="9"/><text x="12" y="29">Okaloosa</text><text class="county-count" x="12" y="55">0 results</text></g><g class="county" data-county="Walton" transform="translate(452 18)"><rect width="138" height="72" rx="9"/><text x="12" y="29">Walton</text><text class="county-count" x="12" y="55">0 results</text></g><g class="county" data-county="Bay" transform="translate(596 18)"><rect width="138" height="72" rx="9"/><text x="12" y="29">Bay</text><text class="county-count" x="12" y="55">0 results</text></g><text class="territory-note" x="20" y="137">West to east · counts from loaded results · no site pins</text></svg></div>
+            <p id="search-state" class="hint" role="status" aria-live="polite"></p><ul id="property-results" class="property-results" aria-live="polite"></ul><button id="more-properties" type="button" hidden>Load more properties</button>
+          </section>
+          <section class="card selection-card" aria-labelledby="selection-title"><div class="section-head"><h3 id="selection-title">Tour selection</h3><span id="selection-version" class="badge">No saved version</span></div><p id="selection-tour" class="selection-tour">Select a Tour from the library to save a selection.</p><ol id="selection-list" class="selection-list"></ol><p id="selection-state" class="hint" role="status" aria-live="polite">No Tour selected.</p><div class="selection-actions"><button id="save-selection" class="primary" type="button" disabled>Save selection</button><button id="undo-selection" type="button" hidden>Undo change</button></div><p class="selection-footnote">Selection keeps property identity only. Route order is saved separately.</p></section>
+        </div>
+      </section>
+      <div id="empty-state" class="empty"><h2>Choose a tour</h2><p id="empty-copy">Reading the tour library…</p><button id="retry-library" type="button" hidden>Retry tour library</button><ul id="empty-tours" class="empty-tours" aria-label="Recent tours"></ul></div>
+      <div id="tour-panel" hidden>
+        <header class="tour-heading"><div><p id="tour-state" class="badge">Draft</p><h2 id="tour-name">Tour</h2><p id="tour-meta"></p></div></header>
+        <a id="tour-day-link" class="download-button tour-day-link" hidden>Navigate tour</a>
+        <section id="coordinate-review" aria-label="Stop coordinate review"></section>
+        <section id="accepted-itinerary" class="accepted-itinerary" aria-label="Accepted itinerary" hidden></section>
+        <div class="workspace-grid">
+          <details class="card route-card" id="route-editing" open><summary>Edit route</summary>
+            <div class="section-head"><div><p class="eyebrow" id="route-version">No route version</p><h3 id="composer-title">Tour composer</h3></div><span id="composer-badge" class="badge">Draft</span></div>
+            <div class="composer-toolbar"><button id="add-cart-stops" type="button">Add cart properties as stops</button><button id="undo-route" type="button" hidden>Undo last edit</button></div>
+            <details id="route-endpoint-editor" class="route-endpoint-editor" hidden><summary>Route endpoints</summary><div class="endpoint-grid">
+              <fieldset><legend>Start</legend><label for="edit-start-latitude">Latitude<input id="edit-start-latitude" type="number" min="-90" max="90" step="any"></label><label for="edit-start-longitude">Longitude<input id="edit-start-longitude" type="number" min="-180" max="180" step="any"></label><label for="edit-start-source">Location reference<input id="edit-start-source" maxlength="240"></label></fieldset>
+              <fieldset><legend>End</legend><label for="edit-end-latitude">Latitude<input id="edit-end-latitude" type="number" min="-90" max="90" step="any"></label><label for="edit-end-longitude">Longitude<input id="edit-end-longitude" type="number" min="-180" max="180" step="any"></label><label for="edit-end-source">Location reference<input id="edit-end-source" maxlength="240"></label></fieldset>
+            </div><p class="hint">Enter approximate manual endpoints for this new version. Use location references without contact information.</p></details>
+            <ol id="route-stops" class="stop-list"></ol>
+            <section class="route-review" aria-labelledby="route-review-title"><h4 id="route-review-title">Changes to review</h4><ul id="route-changes"></ul></section>
+            <p id="composer-state" class="hint" role="status" aria-live="polite"></p>
+            <div class="route-actions"><button id="save-composer" class="primary" type="button">Save draft</button><button id="reconcile-composer" type="button" hidden>Reconcile outcome</button><button id="retry-composer" type="button" hidden>Retry same request</button><button id="reload-composer" type="button">Reload saved route</button></div>
+            <div class="route-acceptance"><label><input id="route-reviewed" type="checkbox"> I reviewed every stop, changed order and exclusion</label><button id="accept-route" class="primary" type="button" disabled>Accept route</button></div>
+            <p class="hint">Saving a draft freezes that version for review. Acceptance is a separate action; later edits create a new version. Fixed appointments on an accepted route retain their times, dwell and buffer.</p>
+            <div hidden><button id="save-route" type="button">Create route version</button><button id="reorder-route" type="button">Save stop order</button></div>
+          </details>
+          <details id="internal-cheat-sheet" class="card cheat-card" open><summary>Internal cheat sheet</summary><div class="section-head"><button id="regenerate-sheet" type="button">Regenerate from accepted itinerary</button><button id="restore-sheet" type="button">Restore previous revision</button><button id="print-sheet" type="button">Print internal sheet</button></div><p>Generated facts and broker notes save together. Regeneration keeps your notes.</p><details><summary>Generated itinerary facts</summary><pre id="sheet-generated"></pre></details><label for="cheat-content">Broker notes</label><textarea id="cheat-content" rows="11" spellcheck="true" placeholder="Internal-only tour notes"></textarea><div class="sheet-footer"><span id="sheet-state" role="status" aria-live="polite">Not saved</span><button id="save-sheet" type="button">Save now</button></div><section id="sheet-conflict" hidden aria-label="Cheat sheet changes to review"><p>The saved sheet changed. Your draft is kept above. Review the current sheet before saving your draft as a new revision.</p><pre id="sheet-current"></pre><button id="refresh-sheet-conflict" type="button">Read current sheet</button><button id="review-sheet" type="button">I reviewed the current sheet; keep my draft</button></section><button id="read-sheet-history" type="button">Read saved revisions</button><p id="sheet-history-status" role="status"></p><div id="sheet-history"></div></details>
+          <details id="property-evidence-panel" class="card property-evidence-card" open><summary>Property evidence</summary><section id="property-evidence" aria-label="Property jurisdiction and site evidence"></section></details>
+          <section aria-label="Tour write recovery"><p id="tour-action-state" class="hint" role="status" aria-live="polite"></p><button id="retry-tour-action" type="button" hidden>Check outcome</button></section>
+        </div>
+      </div>
+      <details id="create-tour-panel" class="card create-tour-panel">
+        <summary>Start a tour</summary>
+        <form id="create-tour-form" class="composer-form">
+          <label for="create-tour-name">Tour name<input id="create-tour-name" maxlength="240" required></label>
+          <div class="filter-grid">
+            <label for="create-subject-type">Subject<select id="create-subject-type"><option value="client">Client</option><option value="work">Work</option><option value="deal">Deal</option></select></label>
+            <label for="create-subject-id">Subject reference<input id="create-subject-id" pattern="[A-Za-z0-9._:\-]{1,200}" maxlength="200" required></label>
+          </div>
+          <label for="create-dataset">Property dataset version<input id="create-dataset" maxlength="240" required></label>
+          <fieldset id="route-endpoints"><legend>Manual route endpoints</legend><div class="endpoint-grid">
+            <fieldset><legend>Start</legend><label for="start-latitude">Latitude<input id="start-latitude" type="number" min="-90" max="90" step="any" required></label><label for="start-longitude">Longitude<input id="start-longitude" type="number" min="-180" max="180" step="any" required></label><label for="start-source">Location reference<input id="start-source" maxlength="240" required></label></fieldset>
+            <fieldset><legend>End</legend><label for="end-latitude">Latitude<input id="end-latitude" type="number" min="-90" max="90" step="any" required></label><label for="end-longitude">Longitude<input id="end-longitude" type="number" min="-180" max="180" step="any" required></label><label for="end-source">Location reference<input id="end-source" maxlength="240" required></label></fieldset>
+          </div><p class="hint">Manual coordinates are approximate. Use a map or site reference without contact information.</p></fieldset>
+          <button id="create-tour" class="primary" type="submit">Create tour</button>
+          <button id="reconcile-create" type="button" hidden>Reconcile creation</button>
+          <p id="create-tour-state" class="hint" role="status" aria-live="polite"></p>
+        </form>
+      </details>
+    </section>
+  </main>
+  <section id="cheat-print" aria-label="Internal broker cheat sheet"></section>
+</body>
+</html>

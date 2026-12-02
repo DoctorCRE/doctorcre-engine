@@ -1,0 +1,65 @@
+{
+  "fixture": {
+    "schema": "doctorcre-demo-board.v1",
+    "synthetic": true,
+    "purpose": "Local development and automated tests only",
+    "notice": "All organizations, events, dates, and identifiers in this file are fictional."
+  },
+  "actors": {"self":"joe","partner":"dell"},
+  "as_of": "2026-01-15",
+  "last_call_at": "2026-01-14T16:00:00Z",
+  "deals": [
+    {"id":"d01","name":"Demo Dental North","type":"Relocation","phase":"On Deck","owner":"joe","attention":{"reason":"A next step is late.","since":"2026-01-21"},"last_touch":"2026-01-14","next_step":"Confirm fictional requirements","next_date":"2026-01-20","segment":"Dental","market":"Demo City"},
+    {"id":"d02","name":"Demo Pediatrics East","type":"Renewal","phase":"Research","owner":"dell","attention":null,"last_touch":"2026-01-13","next_step":"Review sample options","next_date":"2026-01-22","segment":"Pediatrics","market":"Example Bay"},
+    {"id":"d03","name":"Demo Therapy Group","type":"Expansion","phase":"Negotiation","owner":"joe","attention":null,"last_touch":"2026-01-12","next_step":"Compare fictional proposals","next_date":"2026-01-24","segment":"Therapy","market":"Sample Point"},
+    {"id":"d04","name":"Demo Vision Center","type":"Purchase","phase":"Legal","owner":"dell","attention":{"reason":"A next step is late.","since":"2026-01-19"},"last_touch":"2026-01-10","next_step":"Review sample documents","next_date":"2026-01-18","segment":"Vision","market":"Test Harbor","items":[{"id":"demo-document-review","title":"Review sample documents","due_on":"2026-01-18","status":"open","source_ref":"fixture:document-review","bullets":[{"date":null,"kind":"promised","text":"Review the sample documents."}]}]},
+    {"id":"d05","name":"Demo Family Clinic","type":"Relocation","phase":"Closing","owner":"dell","attention":{"reason":"A next step is late.","since":"2026-01-20"},"last_touch":"2026-01-14","next_step":"Obtain fictional signature","next_date":"2026-01-19","segment":"Primary Care","market":"Example Bay"},
+    {"id":"d06","name":"Demo Orthodontics South","type":"Startup","phase":"Research","owner":"joe","attention":null,"last_touch":"2026-01-09","next_step":"Classify sample opportunity","next_date":null,"segment":"Dental","market":"Demo City"},
+    {"id":"d07","name":"Demo Imaging West","type":"Other","phase":"On Deck","owner":null,"attention":null,"last_touch":null,"next_step":"Confirm whether sample is active","next_date":null,"segment":"Imaging","market":"Test Harbor"},
+    {"id":"d08","name":"Demo Counseling Studio","type":"Renewal","phase":"On Deck","owner":"dell","attention":null,"last_touch":"2026-01-02","next_step":"Classify sample status","next_date":null,"segment":"Behavioral Health","market":"Sample Point"},
+    {"id":"d14","phase_started_on":{"legal":"2026-01-10"},"name":"Demo Surgical Practice","type":"Relocation","phase":"Legal","owner":"joe","attention":null,"last_touch":"2026-01-14","next_step":"Confirm fictional commencement","next_date":"2026-02-01","segment":"Surgery","market":"Demo City","items":[{"id":"demo-vendor-intros","title":"Vendor Introductions","due_on":"2026-02-01","status":"open","source_ref":"fixture:demo-call","bullets":[{"date":"2026-09-11","kind":"promised","text":"Introduce a lender and a healthcare attorney."},{"date":null,"kind":"suggestion","text":"Arrange the introductions."},{"date":null,"kind":"status","text":"Introductions pending."}]},{"id":"demo-market-study","title":"Prelim Market Study","due_on":null,"status":"open","source_ref":"fixture:demo-call","bullets":[{"date":"2026-09-11","kind":"call","text":"Purchase search near the sample clinic."},{"date":null,"kind":"suggestion","text":"Review the study before touring."}]},{"id":"demo-etl","title":"ETL not completed","due_on":null,"status":"open","source_ref":"fixture:demo-call","bullets":[{"date":"2026-09-11","kind":"status","text":"Agreement sent for signature."},{"date":null,"kind":"suggestion","text":"Raise it on the package call."}]}]},
+    {"id":"d20","name":"Demo Osteopathic Office","type":"Expansion","phase":"Diligence","owner":"dell","attention":null,"last_touch":"2026-01-11","next_step":"Review sample inspection","next_date":"2026-01-26","segment":"Primary Care","market":"Example Bay"},
+    {"id":"d23","name":"Demo Specialty Clinic","type":"Renewal","phase":"Negotiation","owner":"joe","attention":{"reason":"A next step is late.","since":"2026-01-18"},"last_touch":"2026-01-14","next_step":"Resolve fictional rate term","next_date":"2026-01-17","segment":"Specialty","market":"Test Harbor"},
+    {"id":"demo-missing-joe","name":"Demo West Clinic","type":"Relocation","phase":"Research","owner":"joe","attention":null,"last_touch":"2026-01-10","next_step":"","next_date":null},
+    {"id":"demo-missing-dell","name":"Demo River Practice","type":"Renewal","phase":"Negotiation","owner":"dell","attention":null,"last_touch":"2026-01-12","next_step":"","next_date":null},
+    {"id":"demo-missing-unassigned","name":"Demo Hill Office","type":"Purchase","phase":"Research","owner":null,"attention":null,"last_touch":null,"next_step":"","next_date":null}
+  ],
+  "critical_dates": {
+    "d14": [{"id":"demo-option-notice","kind":"option_notice","due_on":"2026-10-15","note":"Demo option notice","source":"Sample lease","status":"open"}]
+  },
+  "threads": {
+    "d05": [{"id":"n-d05-1","kind":"note","actor":"dell","text":"Fictional landlord response recorded for demo purposes.","recorded_at":"2026-01-14T15:30:00Z"}],
+    "d14": [
+      {"id":"n-d14-1","kind":"note","actor":"joe","text":"Fictional commencement date confirmed in the demo scenario.","recorded_at":"2026-01-14T14:20:00Z"},
+      {"id":"n-d14-2","kind":"note","actor":"dell","text":"Synthetic benefit summary follows the sample move-in.","recorded_at":"2026-01-13T11:05:00Z"}
+    ]
+  },
+  "history": {
+    "d14": [
+      {"id":"h-d14-1","actor":"joe","summary":"set fictional next step","recorded_at":"2026-01-14T14:20:00Z"},
+      {"id":"h-d14-2","actor":"joe","summary":"moved demo deal from Negotiation to Legal","recorded_at":"2026-01-10T16:00:00Z"}
+    ]
+  },
+  "notification_preference": {
+    "_note": "the DOCUMENTED default state of ops.notification_preference: no row yet. exists is false, the window is null, device push is off and the timezone is UTC at version 1, which is what read-notification-preferences answers before anything has ever been saved.",
+    "exists": false,
+    "device_opt_in": false,
+    "quiet_hours_start": null,
+    "quiet_hours_end": null,
+    "timezone": "UTC",
+    "version": 1
+  },
+  "notifications": [
+    {"id":"11111111-1111-4111-8111-111111111101","severity":"action_required","reason":"Demo lease abstract needs a decision before the demo option date","subject_type":"deal","subject_ref":"d05","deep_link":"/signals/11111111-1111-4111-8111-111111111101","created_at":"2026-01-14T15:40:00Z","read_at":null,"delivery":[{"channel":"in_app","state":"pending"},{"channel":"device","state":"suppressed_quiet_hours"}]},
+    {"id":"11111111-1111-4111-8111-111111111102","severity":"failure","reason":"Demo nightly export did not produce a generation","subject_type":"run","subject_ref":"RUN-demo-0042","deep_link":"/signals/11111111-1111-4111-8111-111111111102","created_at":"2026-01-14T14:05:00Z","read_at":null,"delivery":[{"channel":"in_app","state":"pending"}]},
+    {"id":"11111111-1111-4111-8111-111111111103","severity":"action_required","reason":"Demo counterparty asked for a fictional revised proposal","subject_type":"deal","subject_ref":"d14","deep_link":"/signals/11111111-1111-4111-8111-111111111103","created_at":"2026-01-13T18:20:00Z","read_at":"2026-01-13T19:00:00Z","delivery":[{"channel":"in_app","state":"delivered"},{"channel":"device","state":"delivered"}]},
+    {"id":"11111111-1111-4111-8111-111111111104","severity":"failure","reason":"Demo staging deploy failed twice on the sample pipeline","subject_type":"run","subject_ref":"RUN-demo-0043","deep_link":"/signals/11111111-1111-4111-8111-111111111104","created_at":"2026-01-13T09:30:00Z","read_at":null,"delivery":[{"channel":"in_app","state":"pending"},{"channel":"device","state":"failed"}]},
+    {"id":"11111111-1111-4111-8111-111111111105","severity":"action_required","reason":"Demo document conversation is waiting on your answer","subject_type":"doc_conversation","subject_ref":"dc-demo-0007","deep_link":"/doc-conversations/dc-demo-0007","created_at":"2026-01-12T16:45:00Z","read_at":null,"delivery":[{"channel":"in_app","state":"pending"}]},
+    {"id":"11111111-1111-4111-8111-111111111106","severity":"failure","reason":"Demo search read timed out under the sample load","subject_type":"run","subject_ref":"RUN-demo-0044","deep_link":"/signals/11111111-1111-4111-8111-111111111106","created_at":"2026-01-12T07:10:00Z","read_at":null,"delivery":[{"channel":"in_app","state":"delivered"},{"channel":"device","state":"suppressed_quiet_hours"}]}
+  ],
+  "seed_events": [
+    {"id":"e-seed-0","recorded_at":"2026-01-10T16:00:00Z","actor":"joe","verb":"patch-deal-field","subject_type":"deal","subject_id":"d14","field":"phase","old_value":"Negotiation","new_value":"Legal"},
+    {"id":"e-seed-1","recorded_at":"2026-01-14T14:20:00Z","actor":"joe","verb":"set-next-step","subject_type":"deal","subject_id":"d14","field":"next_step","old_value":"Review fictional redlines","new_value":"Confirm fictional commencement"},
+    {"id":"e-seed-2","recorded_at":"2026-01-14T15:30:00Z","actor":"dell","verb":"add-deal-note","subject_type":"deal","subject_id":"d05","field":null,"old_value":null,"new_value":"Fictional landlord response recorded for demo purposes."}
+  ]
+}

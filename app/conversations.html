@@ -1,0 +1,113 @@
+<!doctype html>
+<html lang="en" data-theme="dark" data-density="comfortable" data-motion="full">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+  <meta name="description" content="DoctorCRE Doc conversations — what you and Doc have said, who else can read it, and what turning sharing off can and cannot undo">
+  <title>Doc Chats · DoctorCRE</title>
+  <link rel="manifest" href="/manifest.webmanifest">
+  <link rel="apple-touch-icon" href="/icons/dealroom-192.png">
+  <link rel="icon" href="/icons/dealroom.svg" type="image/svg+xml">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <script src="/js/theme-boot.js"></script>
+  <link rel="stylesheet" href="/css/tokens.css">
+  <link rel="preload" as="style" data-font-stylesheet href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;600&display=swap">
+  <link rel="stylesheet" href="/css/system.css">
+  <link rel="stylesheet" href="/css/conversations.css">
+  <link rel="stylesheet" href="/css/app-shell.css">
+</head>
+<body>
+  <div id="appShell"></div><script type="module" src="/js/app-shell.js"></script>
+  <a class="skip" href="#main">Skip to the conversations</a>
+  <div data-layout-slot="status">
+
+
+
+    <div class="global-controls pref-icons" role="group" aria-label="Presentation">
+      <p id="prefsLive" class="sr-only" aria-live="polite"></p>
+    </div>
+  </div>
+
+  <main id="main" class="shell">
+    <section class="card glass hero-card" data-section="hero" aria-labelledby="pageTitle">
+      <div data-layout-slot="sidebar" class="hero">
+        <div>
+          <p class="eyebrow"><span class="orb" data-state="still" id="conversationOrb" aria-hidden="true"></span> <span class="mono" id="conversationId" hidden></span></p>
+          <h1 id="pageTitle">Doc Chats</h1>
+        </div>
+        <div class="hero-meta">
+          <span class="as-of" id="conversationAsOf" hidden></span>
+          <button class="btn" type="button" data-layout-refresh id="retryRead" aria-label="Refresh" title="Refresh"><span aria-hidden="true">↻</span></button>
+        </div>
+      </div>
+      <p class="visibility-badge" id="visibilityBadge" data-visibility="none" hidden><span class="lock-glyph" id="visibilityGlyph" aria-hidden="true">🔒</span> <span id="visibilityWord"></span></p>
+      <ul class="hero-facts" id="heroFacts" hidden></ul>
+      <p class="caption" id="titleHistoryLine" hidden></p>
+    </section>
+
+    <p class="sr-only" id="conversationLive" aria-live="polite" role="status">Reading this conversation…</p>
+
+    <section class="card glass" data-section="list" aria-labelledby="listTitle">
+      <div class="card-heading">
+        <div><h2 id="listTitle">Your conversations</h2></div>
+        <button class="btn" type="button" id="archivedToggle" aria-pressed="false">Show archived</button>
+      </div>
+      <p class="caption" id="listScope">unknown</p>
+      <p class="headline" id="visibleCountLine" hidden>unknown</p>
+      <div class="state-block" id="listState" data-state="loading"><h3 id="listStateTitle">Reading conversations…</h3></div>
+      <ul class="work-list" id="conversationList"></ul>
+      <div class="note-act" id="listPagingBlock" hidden><button class="btn" type="button" id="showMoreConversations">Show more conversations</button></div>
+    </section>
+
+    <section class="card glass" data-section="turns" id="turnsBlock" aria-labelledby="turnsTitle">
+      <div class="card-heading"><div><h2 id="turnsTitle">The conversation</h2></div></div>
+      <div class="state-block" id="turnsState" data-state="loading"><h3 id="turnsStateTitle">Reading this conversation…</h3></div>
+      <ol class="turn-list" id="turnList"></ol>
+    </section>
+
+    <section class="card glass" data-section="paging" id="pagingBlock" aria-labelledby="pagingTitle" hidden>
+      <div class="card-heading"><div><h2 id="pagingTitle">More turns are held</h2></div></div>
+      <div class="note-act"><button class="btn" type="button" id="showMore">Show more turns</button></div>
+    </section>
+
+    <section class="card glass" data-section="access" aria-labelledby="accessTitle">
+      <div class="card-heading"><div><h2 id="accessTitle">Access</h2></div></div>
+      <ul class="work-list" id="accessList"></ul>
+      <p class="headline" id="sharingCaveat">unknown</p>
+      <div class="action-row" id="shareControls"></div>
+    </section>
+
+    <section class="card glass" data-section="identity" aria-labelledby="identityTitle">
+      <div class="card-heading"><div><h2 id="identityTitle">Rename, pin, archive</h2></div></div>
+      <div class="field"><label for="renameInput">New title</label><input id="renameInput" type="text" autocomplete="off" maxlength="200" placeholder="A concise name for this conversation"></div>
+      <div class="action-row">
+        <button class="btn btn-primary" type="button" id="renameSave">Save the new title</button>
+        <button class="btn" type="button" id="pinToggle" aria-pressed="false">Pin this conversation</button>
+        <button class="btn" type="button" id="archiveToggle" aria-pressed="false">Archive this conversation</button>
+      </div>
+      <p class="caption" id="identityNote"></p>
+    </section>
+
+    <section class="card glass" data-section="create" aria-labelledby="createTitle">
+      <div class="card-heading"><div><h2 id="createTitle">New conversation</h2></div></div>
+      <div class="field"><label for="createTitleInput">Title</label><input id="createTitleInput" type="text" autocomplete="off" maxlength="200" placeholder="What is this conversation about?"></div>
+      <div class="field"><label for="createVisibility">Who can read it</label>
+        <select id="createVisibility">
+          <option value="private" selected>Private — only you</option>
+          <option value="shared">Shared with your partner</option>
+        </select>
+      </div>
+      <div class="action-row"><button class="btn btn-primary" type="button" id="createSave">Create this conversation</button></div>
+    </section>
+
+    <section class="card glass" data-section="exposure" aria-labelledby="exposureTitle">
+      <div class="card-heading"><div><h2 id="exposureTitle">What this page shows a passer-by</h2></div></div>
+      <p class="caption" id="exposureStatement">unknown</p>
+    </section>
+  </main>
+
+  <div id="receiptDock" class="receipt-dock" role="group" aria-label="Command feedback"></div>
+  <script type="module" src="/js/conversations.js"></script>
+</body>
+</html>

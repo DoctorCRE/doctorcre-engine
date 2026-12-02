@@ -1,0 +1,50 @@
+<!doctype html>
+<html lang="en"><head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Invoices · DoctorCRE</title><link rel="icon" href="/icons/dealroom.svg" type="image/svg+xml"><link rel="manifest" href="/manifest.webmanifest">
+<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<script src="/js/theme-boot.js"></script>
+<link rel="stylesheet" href="/css/tokens.css">
+<link rel="preload" as="style" data-font-stylesheet href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;600&display=swap">
+<link rel="stylesheet" href="/css/app-shell.css"><link rel="stylesheet" href="/css/invoice-tracker.css">
+</head><body>
+<div id="appShell"></div><script type="module" src="/js/app-shell.js"></script><a class="invoice-skip" href="#main">Skip to invoices</a>
+<main id="main" class="invoice-workspace">
+<h1 class="app-page-title" data-layout-slot="title">Invoices</h1>
+<section data-layout-slot="sidebar" class="invoice-controls"><label for="invoiceSearch">Search invoices</label><input id="invoiceSearch" type="search" placeholder="Deal name" autocomplete="off"><label for="invoiceOwner">Owner</label><select id="invoiceOwner"><option value="">Everyone</option></select><button id="clearInvoiceFilters" type="button">Clear filters</button></section>
+<div data-layout-slot="tabs" id="invoiceTabs" class="invoice-tabs" role="group" aria-label="Invoice status"><button type="button" data-status="all" aria-pressed="true">All</button><button type="button" data-status="unpaid" aria-pressed="false">Unpaid</button><button type="button" data-status="awaiting" aria-pressed="false">Awaiting invoice</button><button type="button" data-status="paid" aria-pressed="false">Paid</button></div>
+<p id="invoiceNotice" role="status" hidden></p>
+<section id="invoiceSummary" class="invoice-summary glass" aria-label="Invoice summary"><div id="invoiceTotals" class="invoice-totals"></div><div class="invoice-aging" role="group" aria-label="Outstanding"><button id="allAges" class="invoice-chip" type="button" aria-pressed="true"><span class="age-label" aria-hidden="true">Outstanding</span><strong>All ages</strong></button><div id="invoiceAging" class="invoice-aging-chips"></div></div></section>
+<section class="invoice-ledger glass" aria-label="Invoices"><div class="invoice-section-head"><h2 id="invoiceCount">Invoices</h2><span id="invoiceFiltered" aria-live="polite"></span><div data-layout-slot="status" class="invoice-updated"><span id="invoiceUpdated" role="status">Updating…</span><button id="refreshInvoices" type="button" data-layout-refresh aria-label="Refresh invoices" title="Refresh">↻</button></div></div><div class="invoice-table"><div class="invoice-column-head" aria-hidden="true"><span>Deal</span><span>Invoiced</span><span>DoctorCRE commission</span><span>Status</span><span>Outstanding</span></div><div id="invoiceRows" aria-busy="true"><p>Updating…</p></div></div></section>
+</main>
+<dialog id="invoiceDetail" class="invoice-detail" aria-labelledby="invoiceDetailTitle">
+  <article>
+    <div class="invoice-detail-heading">
+      <div><span class="invoice-eyebrow">Commission</span><h2 id="invoiceDetailTitle"></h2></div>
+      <div class="invoice-detail-actions">
+        <div id="invoiceDealAction"></div>
+        <a id="invoiceDocAction" data-ask-doc hidden>Open Doc</a>
+        <button id="closeInvoiceDetail" type="button" aria-label="Close invoice" autofocus>×</button>
+      </div>
+    </div>
+    <div class="invoice-detail-body">
+      <div id="invoiceDetailFacts"></div>
+      <div id="invoiceTimeline" class="invoice-timeline" aria-label="Invoice timeline"></div>
+      <div class="invoice-detail-bottom">
+        <form id="invoicePayment" hidden>
+          <label for="invoicePaidDate">Paid on</label>
+          <input id="invoicePaidDate" name="received_on" type="date" required>
+          <button id="markInvoicePaid" type="submit">Mark paid</button>
+          <p id="invoicePaymentNotice" role="status" hidden></p>
+        </form>
+        <section>
+          <h3>Activity</h3>
+          <p id="invoiceActivity"></p>
+          <details id="invoiceOriginal"><summary>Details</summary><dl id="invoiceOriginalFacts"></dl></details>
+        </section>
+      </div>
+    </div>
+  </article>
+</dialog>
+<script type="module" src="/js/invoice-tracker.js"></script>
+</body></html>

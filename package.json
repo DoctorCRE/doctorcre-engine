@@ -7,8 +7,13 @@
 			".foreman/mutate.ts",
 			".foreman/production-check.ts"
 		],
+		"ignore": [
+			"app/**"
+		],
 		"ignoreBinaries": [
-			"psql"
+			"psql",
+			"playwright",
+			"e2e"
 		]
 	},
 	"scripts": {
@@ -20,7 +25,8 @@
 		"test:compare": "node scripts/database-check.ts --compare",
 		"test:all": "node scripts/database-check.ts --all",
 		"build": "wrangler deploy --dry-run --outdir dist",
-		"check": "npm run lint && npm run dead && node scripts/database-check.ts && npm run build",
+		"check": "npm run check:engine && npm --prefix app run check",
+		"check:engine": "npm run lint && npm run dead && node scripts/database-check.ts && npm run build",
 		"fix": "biome check --write",
 		"schema:drift": "node scripts/schema-drift.ts",
 		"compare": "node scripts/compare-deals.ts",

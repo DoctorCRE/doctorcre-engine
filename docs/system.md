@@ -6,7 +6,7 @@ Read this page first. It names the parts, how they connect today and after the s
 
 | Part         | Where                                                                                         | What it does                                                                                                                                                                                                                                                                                                     |
 | ------------ | --------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| App          | `jbookout/doctorcre-app`, a Cloudflare Worker at app.doctorcre.com                            | The partners' screens. Its Worker currently checks page sign-in with the old API. After the [sign-in switch](sign-in.md), it checks with the engine (`src/worker.js`).                                                                                                                                           |
+| App          | `app/` here, a Cloudflare Worker at app.doctorcre.com                                         | The partners' screens. Its Worker currently checks page sign-in with the old API. After the [sign-in switch](sign-in.md), it checks with the engine (`app/src/worker.js`).                                                                                                                                       |
 | Engine       | `src/` here, the Worker `doctorcre-engine`                                                    | Partners use `/api/engine/...`. The engine checks sessions with CARR until the [sign-in switch](sign-in.md) moves that check and `/auth/*` to the engine. Studio programs and the assistant use `/jobs/...`. The Friday batch uses `/intake/...`. Those two entrances have separate Cloudflare Access audiences. |
 | Doc          | [Ask Doc](screens/doc.md) in the app shell, backed by the engine                              | The planned chat keeps private conversations in the new database. Doc uses the partner's chosen plan on their Mac first. The [prepaid backup](new-database.md#doc-backup) can answer eligible turns. A partner confirms each save.                                                                               |
 | Doc link     | Each partner's Mac, started by `launchd`                                                      | Listens on the live channel, claims work over HTTPS, and runs Claude Code or Codex for the partner's Doc questions and engine jobs that need judgment.                                                                                                                                                           |
@@ -21,6 +21,14 @@ The engine reads through its `DATABASE` binding and saves through `DATABASE_WRIT
 The staging reader and writer Hyperdrives point to the Neon rehearsal branch used for [practice sign-in](sign-in.md#serve-pages-and-partner-calls-through-the-app). Their bindings are in `env.staging` in `wrangler.jsonc`.
 
 Which old program reads and writes what, with file and line: `docs/new-database.md` § "Who reads and writes the three features' records".
+
+## Working in this repository
+
+Install the Engine with `npm ci` and the App with `npm --prefix app ci`. The Engine uses root `src/`, `schema/`, `scripts/` and `wrangler.jsonc`. App commands run in `app/` with its own package, configuration and lockfile. The live channel frame types in `shared/live.ts` compile in both packages.
+
+Run `npm run check` with disposable PostgreSQL to check the Engine and run the quick App suite. Pull requests, merge groups and pushes to main report the same required `check`. The Engine lane runs on every change. Changes that can reach the App also run its committed artifact verification, browser shards, fixture journeys, regressions and pinned CARR compatibility journeys. The local Foreman check writes `out/junit.xml` and `app/out/junit.xml`.
+
+App source came from a history-free export of `DoctorCRE/doctorcre-app`, pinned in [the import source file](../app/IMPORT-SOURCE.md). The public tree contains synthetic fixtures. Deployment stays with each Worker’s existing workflow until the combined deploy cutover.
 
 ## How they connect
 

@@ -1,0 +1,118 @@
+{
+  "schema_version": 1,
+  "producer": {
+    "repository": "DoctorCRE/carr-system",
+    "source_commit": "68d99f8a9329d921db0fa18e1ac34f26192e4f70",
+    "pull_request": "https://github.com/DoctorCRE/carr-system/pull/2732",
+    "source": "mcp-server/src/phone-call-sessions.js",
+    "follow_up": {
+      "pull_request": "https://github.com/DoctorCRE/carr-system/pull/2753",
+      "source_commit": "bd532aae9f85bd52778718c6cc595f37a2cc6d13"
+    },
+    "studio_status": {
+      "pull_request": "https://github.com/DoctorCRE/carr-system/pull/2746",
+      "source_commit": "91bbf3b4c2b516fa693dcd817fccb31c4fb4059b"
+    },
+    "questions_follow_up": {
+      "pull_request": "https://github.com/DoctorCRE/carr-system/pull/2769",
+      "source_commit": "a5434cb2269de6a846c38f74561d26875a278e0c"
+    }
+  },
+  "admission": {
+    "method": "POST",
+    "path": "/api/v1/call-sessions",
+    "fields": [
+      "sha256",
+      "byte_count",
+      "duration_seconds",
+      "mime_type",
+      "started_at",
+      "consent_announced_at"
+    ],
+    "deduplication": "Authenticated owner and audio SHA-256. Retain the original metadata across retries."
+  },
+  "transfer": {
+    "method": "PUT",
+    "path": "/api/v1/call-sessions/{id}/transfer",
+    "body": "Audio bytes with admitted MIME and exact Content-Length. The browser supplies Content-Length from the Blob.",
+    "result": "The upload response carries the current session state. A queued receipt means the Studio has yet to confirm transfer. Retain local audio until a matching upload or status response has transferred set to true. Check status before retrying. upload_state_unavailable leaves the outcome unknown."
+  },
+  "status": {
+    "method": "GET",
+    "path": "/api/v1/call-sessions/{id}",
+    "states": [
+      "pending",
+      "queued",
+      "expired",
+      "transferred",
+      "ready_review",
+      "filed",
+      "needs_attention",
+      "held_review"
+    ],
+    "fields": [
+      "schema_version",
+      "session_id",
+      "state",
+      "filed",
+      "transferred",
+      "reason",
+      "open_questions",
+      "review_questions"
+    ],
+    "studio_status": "Active Studio states take precedence over transfer states. Reasons are extraction_failed, transcript_unavailable, transient_ceiling, summary_repeats_transcript, or open_review_questions. Budget is reserved for a follow-up."
+  },
+  "report": {
+    "method": "GET",
+    "path": "/api/v1/call-sessions/{id}/report",
+    "fields": [
+      "schema_version",
+      "session_id",
+      "state",
+      "filed",
+      "transferred",
+      "reason",
+      "open_questions",
+      "review_questions",
+      "report",
+      "actions",
+      "deal_updates"
+    ],
+    "narrative": [
+      "summary",
+      "decisions",
+      "open_questions"
+    ],
+    "actions": [
+      "id",
+      "kind",
+      "deal_id",
+      "assignee",
+      "action",
+      "due_on",
+      "status",
+      "resulting_ref"
+    ],
+    "deal_updates": [
+      "id",
+      "kind",
+      "payload",
+      "status",
+      "resulting_ref"
+    ]
+  },
+  "authentication": "Same-origin partner cookie and x-carr-csrf for POST/PUT, using private-session.js. Server scopes reads to the authenticated owner. A review link provides the session ID on another authorized device; there is no session-list endpoint.",
+  "review": "Pending single-track candidates require explicit partner confirmation through existing resolve-post-call-candidate or resolve-candidate. Applied automatic changes and Undo use read-call-outcomes and undo-call-change. Those operations expose only unreviewed automatic changes and refuse human-confirmed changes. No transcript, Outlook draft creation, or automatic phone candidate application.",
+  "deployment_order": "Depends on DoctorCRE/carr-system#2721 being merged and deployed. Do not enable auto-merge.",
+  "answer": {
+    "method": "POST",
+    "path": "/api/v1/call-sessions/{id}/answers",
+    "fields": [
+      "idempotency_key",
+      "session_id",
+      "question_id",
+      "answer"
+    ],
+    "answer": "Nonempty string up to 1000 characters. Retain the key and exact answer on retry."
+  }
+}

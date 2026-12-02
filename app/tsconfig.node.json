@@ -1,0 +1,32 @@
+{
+  "extends": "./tsconfig.base.json",
+  "files": [],
+  "compilerOptions": {
+    "lib": [
+      "esnext",
+      "DOM",
+      "DOM.Iterable"
+    ],
+    "paths": {
+      "mcp-server/test/helpers/local-carr.mjs": ["./tests/live/producer-contract.d.mts"],
+      "/js/ui-phone-push.generated.js": [
+        "./src/ui/phone-push.tsx"
+      ],
+      "/js/invoice-tracker-fixture.js": [
+        "./js/invoice-tracker-fixture.d.ts"
+      ],
+      "/js/invoice-tracker-model.js": [
+        "./js/invoice-tracker-model.d.ts"
+      ],
+      "/js/ui-timeline.generated.js": [
+        "./src/ui/timeline.tsx"
+      ],
+      "/js/ui-deal-tours.generated.js": [
+        "./src/ui/deal-tours.tsx"
+
+      ]
+    },
+    "jsx": "react-jsx",
+    "resolveJsonModule": true
+  }
+}

@@ -1,0 +1,278 @@
+{
+  "schema": "doctorcre-performance-budget.v1",
+  "baseline": {
+    "measuredAt": "2026-10-12T12:00:48.153Z",
+    "sourceCommit": "7adf76628b5bb5d83c4e8a796cb8f23648b8d677",
+    "buildDigest": "39d1bda78e4970ded9eaf5aa0b7915bab4d7f7688c16a18bd4d091bcdc0f199d",
+    "browserVersion": "153.0.8010.12",
+    "nodeVersion": "v22.23.2",
+    "platform": "linux"
+  },
+  "profile": {
+    "viewport": {
+      "width": 390,
+      "height": 844
+    },
+    "deviceScaleFactor": 1,
+    "cpuSlowdown": 4,
+    "latencyMs": 150,
+    "downloadBytesPerSecond": 200000,
+    "uploadBytesPerSecond": 93750,
+    "samples": 3,
+    "aggregation": "median",
+    "interaction": "pointerdown timestamp to verified state plus two animation frames"
+  },
+  "headroom": {
+    "lcpMs": "max(50% of baseline, 750ms)",
+    "interactionMs": "max(100% of baseline, 150ms)",
+    "jsBytes": "10%",
+    "note": "Lab regression guard, not field Core Web Vitals. Timing budgets retain current slow screens; no performance fix is claimed.",
+    "usefulMs": "max(50% of baseline, 750ms)",
+    "requestCount": "No increase above the maximum measured count",
+    "criticalBytes": "10%"
+  },
+  "screens": {
+    "home": {
+      "lcpMs": {
+        "baseline": 3492
+      },
+      "interactionMs": {
+        "baseline": 113,
+        "limit": 263
+      }
+    },
+    "deals": {
+      "lcpMs": {
+        "baseline": 6400,
+        "limit": 9600
+      },
+      "jsBytes": {
+        "baseline": 776804,
+        "limit": 854485
+      },
+      "interactionMs": {
+        "baseline": 201,
+        "limit": 402
+      }
+    },
+    "vendors": {
+      "lcpMs": {
+        "baseline": 3408,
+        "limit": 5112
+      },
+      "jsBytes": {
+        "baseline": 704591,
+        "limit": 775051
+      },
+      "interactionMs": {
+        "baseline": 292,
+        "limit": 584
+      }
+    },
+    "tours": {
+      "lcpMs": {
+        "baseline": 1036,
+        "limit": 1786
+      },
+      "jsBytes": {
+        "baseline": 588963,
+        "limit": 647860
+      },
+      "interactionMs": {
+        "baseline": 75,
+        "limit": 225
+      }
+    },
+    "relationships": {
+      "lcpMs": {
+        "baseline": 4096,
+        "limit": 6144
+      },
+      "jsBytes": {
+        "baseline": 619064,
+        "limit": 680971
+      },
+      "interactionMs": {
+        "baseline": 117,
+        "limit": 267
+      }
+    },
+    "invoices": {
+      "lcpMs": {
+        "baseline": 5452,
+        "limit": 8178
+      },
+      "jsBytes": {
+        "baseline": 575159,
+        "limit": 632675
+      },
+      "interactionMs": {
+        "baseline": 80,
+        "limit": 230
+      }
+    },
+    "task-leads": {
+      "lcpMs": {
+        "baseline": 1624,
+        "limit": 2436
+      },
+      "usefulMs": {
+        "baseline": 7556,
+        "limit": 11334
+      },
+      "requestCount": {
+        "baseline": 39,
+        "limit": 39
+      },
+      "criticalBytes": {
+        "baseline": 1295580,
+        "limit": 1425138
+      }
+    },
+    "task-deal-link": {
+      "lcpMs": {
+        "baseline": 5352,
+        "limit": 8028
+      },
+      "usefulMs": {
+        "baseline": 5457,
+        "limit": 8186
+      },
+      "requestCount": {
+        "baseline": 19,
+        "limit": 19
+      },
+      "criticalBytes": {
+        "baseline": 1034940,
+        "limit": 1138434
+      }
+    },
+    "task-deal-draft": {
+      "lcpMs": {
+        "baseline": 5268,
+        "limit": 7902
+      },
+      "usefulMs": {
+        "baseline": 6018,
+        "limit": 9027
+      },
+      "requestCount": {
+        "baseline": 24,
+        "limit": 24
+      },
+      "criticalBytes": {
+        "baseline": 1034940,
+        "limit": 1138434
+      }
+    },
+    "task-tour-library": {
+      "lcpMs": {
+        "baseline": 1580,
+        "limit": 2370
+      },
+      "usefulMs": {
+        "baseline": 3881,
+        "limit": 5822
+      },
+      "requestCount": {
+        "baseline": 18,
+        "limit": 18
+      },
+      "criticalBytes": {
+        "baseline": 736330,
+        "limit": 809964
+      }
+    },
+    "task-tour-offline": {
+      "lcpMs": {
+        "baseline": 492,
+        "limit": 1242
+      },
+      "usefulMs": {
+        "baseline": 593,
+        "limit": 1343
+      },
+      "requestCount": {
+        "baseline": 17,
+        "limit": 17
+      },
+      "criticalBytes": {
+        "baseline": 1519912,
+        "limit": 1671904
+      }
+    }
+  },
+  "metricBaselines": {
+    "deals.lcpMs": {
+      "measuredAt": "2026-10-19T20:47:22.069Z",
+      "sourceCommit": "b90863aeb2e05ba3e8f8a11f0f31653c086932fa",
+      "prHeadCommit": "ac4e4ca0f93551829f375247528a91c1c9298c77",
+      "buildDigest": "89d2394c66cf1a98d140e4f419f9f4d6e1a6a713ae167fe081bb6c3d8366ce3a",
+      "browserVersion": "153.0.8010.12",
+      "nodeVersion": "v22.23.2",
+      "platform": "linux",
+      "run": "https://github.com/jbookout/doctorcre-app/actions/runs/39320651637",
+      "reason": "Phone layout now exposes deal cards: the final LCP candidate changes from static section navigation to a card. Five alternating before/after runs show unchanged card readiness (medians 6310ms and 6313ms), while LCP changes from 1812ms to 6328ms. Rebaseline only this changed visual measurement; preserve all other limits. No speedup is claimed.",
+      "comparison": {
+        "beforeCommit": "1aaa516c71c762db0bb86f473117fab6407ffb55",
+        "afterCommit": "ac4e4ca0f93551829f375247528a91c1c9298c77",
+        "alternatingPairs": 5,
+        "errors": 0,
+        "cardReadyMs": {
+          "before": {
+            "median": 6310,
+            "min": 6286,
+            "max": 6334
+          },
+          "after": {
+            "median": 6313,
+            "min": 6302,
+            "max": 6344
+          }
+        },
+        "lcpMs": {
+          "before": {
+            "median": 1812,
+            "min": 1780,
+            "max": 1848,
+            "candidate": "nav.app-section-tabs"
+          },
+          "after": {
+            "median": 6328,
+            "min": 6316,
+            "max": 6360,
+            "candidate": "button.card-open"
+          }
+        }
+      }
+    }
+  },
+  "taskBaseline": {
+    "measuredAt": "2026-10-25T15:57:35.646Z",
+    "sourceCommit": "cb741517b409675a7dedcd69c3a2947dbab8e2e1",
+    "prHeadCommit": "329f6db6c36de7f33af7b5330351311aae6b4038",
+    "buildDigest": "889e886e6d042385a29a46f175e83466f516e47cd2c4f93e56d1274b28c93415",
+    "browserVersion": "153.0.8010.12",
+    "nodeVersion": "v22.23.4",
+    "platform": "linux",
+    "measurement": {
+      "usefulMs": "Navigation start through verified useful task outcome, including scripted actions. Offline measures the same-tab reload after online preparation.",
+      "requestCount": "API, session, MCP and change-feed requests plus in-memory fixture public client calls through the useful outcome. Includes offline preparation. Maximum across cold samples.",
+      "criticalBytes": "Successful same-origin decoded response body bytes through the useful outcome, including offline shell preparation. Not compressed wire bytes. Maximum across cold samples.",
+      "policy": "Task scenarios block non-loopback resources and use synthetic adapters only. Each sample uses a cold context. Service workers are enabled only for saved-tour offline.",
+      "scenarios": {
+        "task-leads": "375 synthetic leads; board and detail reads delayed 75ms; intercepted telephone link and persisted pageshow",
+        "task-deal-link": "exact fixture deal URL; detail reads delayed 75ms",
+        "task-deal-draft": "fixture deal; unsent draft across browser Back and reopen; detail reads delayed 75ms",
+        "task-tour-library": "40 synthetic saved tours; client directory delayed 250ms",
+        "task-tour-offline": "saved same-tab itinerary; service worker enabled; HTTP cache cleared; offline reload"
+      }
+    },
+    "run": "https://github.com/jbookout/doctorcre-app/actions/runs/40207770313",
+    "reason": "Initial baselines for the six new tasks use the required Linux gate environment. The same application head passes the Mac guard; platform timing changes which shared-shell startup reads finish before the useful outcome. All preexisting budgets remain unchanged. No performance repair or speedup is claimed."
+  },
+  "homeLoad": {
+    "samples": 5,
+    "limitMs": 4000
+  }
+}
