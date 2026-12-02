@@ -686,6 +686,50 @@ test("Own Claude through the Worker doors", async (t) => {
 	);
 
 	await t.test(
+		"refresh reuse stamps revocation with the database clock when the worker is behind",
+		async (sub) => {
+			const creationTime = start - 5 * 60_000;
+			sub.mock.timers.setTime(creationTime);
+			const grant = await connect(await issueSession());
+			assert.ok(grant.refresh_token);
+			await tokens(await rotate(grant.refresh_token));
+			const reuseTime = new Date(creationTime + 1_000);
+			sub.mock.timers.setTime(reuseTime.getTime());
+
+			const {
+				rows: [beforeDbNow],
+			} = await db.query<{ at: string }>("select now()::text as at");
+			const reuse = await rotate(grant.refresh_token);
+			const {
+				rows: [afterDbNow],
+			} = await db.query<{ at: string }>("select now()::text as at");
+			assert.equal(reuse.status, 400);
+			assert.ok(beforeDbNow && afterDbNow);
+
+			const { rows } = await db.query(
+				`select g.revoked_at between $2::timestamptz and $3::timestamptz as within_db_window,
+				        g.revoked_at > g.created_at as after_creation,
+				        g.revoked_at > $4::timestamptz as after_worker_time
+				 from doctorcre_auth.claude_grant g join doctorcre_auth.claude_token t on t.grant_id = g.id
+				 where t.digest = $1`,
+				[
+					createHash("sha256").update(grant.refresh_token).digest("base64url"),
+					beforeDbNow.at,
+					afterDbNow.at,
+					reuseTime,
+				],
+			);
+			assert.deepEqual(rows, [
+				{
+					within_db_window: true,
+					after_creation: true,
+					after_worker_time: true,
+				},
+			]);
+		},
+	);
+
+	await t.test(
 		"clamps late rotation to the absolute 30-day deadline",
 		async (sub) => {
 			const session = await issueSession();
