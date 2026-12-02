@@ -184,7 +184,7 @@
 | [next.ontology_storage](next.ontology_storage.md)                                           | 7       |         | BASE TABLE |
 | [next.ontology_synonym](next.ontology_synonym.md)                                           | 7       |         | BASE TABLE |
 | [next.outside_id](next.outside_id.md)                                                       | 9       |         | BASE TABLE |
-| [next.partner_ask](next.partner_ask.md)                                                     | 17      |         | BASE TABLE |
+| [next.partner_ask](next.partner_ask.md)                                                     | 19      |         | BASE TABLE |
 | [next.party](next.party.md)                                                                 | 13      |         | BASE TABLE |
 | [next.party_company](next.party_company.md)                                                 | 13      |         | BASE TABLE |
 | [next.party_document](next.party_document.md)                                               | 7       |         | BASE TABLE |
@@ -212,7 +212,7 @@
 | [next.property](next.property.md)                                                           | 15      |         | BASE TABLE |
 | [next.property_market_city](next.property_market_city.md)                                   | 13      |         | BASE TABLE |
 | [next.property_territory](next.property_territory.md)                                       | 2       |         | VIEW       |
-| [next.proposal](next.proposal.md)                                                           | 46      |         | BASE TABLE |
+| [next.proposal](next.proposal.md)                                                           | 49      |         | BASE TABLE |
 | [next.record_seen](next.record_seen.md)                                                     | 7       |         | BASE TABLE |
 | [next.record_seen_change](next.record_seen_change.md)                                       | 6       |         | BASE TABLE |
 | [next.relationship_level](next.relationship_level.md)                                       | 3       |         | BASE TABLE |
@@ -255,7 +255,7 @@
 | [next_partner.next_step](next_partner.next_step.md)                                         | 30      |         | VIEW       |
 | [next_partner.next_step_items](next_partner.next_step_items.md)                             | 2       |         | VIEW       |
 | [next_partner.ontology_metric_definition](next_partner.ontology_metric_definition.md)       | 15      |         | VIEW       |
-| [next_partner.proposal](next_partner.proposal.md)                                           | 44      |         | VIEW       |
+| [next_partner.proposal](next_partner.proposal.md)                                           | 46      |         | VIEW       |
 
 ## Stored procedures and functions
 
@@ -279,6 +279,7 @@
 | next.check_observation_counties               | void                | wanted_item uuid                                                                                                                                                                                                            | FUNCTION |
 | next.check_workflow_approval                  | trigger             |                                                                                                                                                                                                                             | FUNCTION |
 | next.clear_party_county_on_city_change        | trigger             |                                                                                                                                                                                                                             | FUNCTION |
+| next.clear_proposal_asks                      | trigger             |                                                                                                                                                                                                                             | FUNCTION |
 | next.commission_adds_up                       | trigger             |                                                                                                                                                                                                                             | FUNCTION |
 | next.commission_ladder_holds                  | trigger             |                                                                                                                                                                                                                             | FUNCTION |
 | next.complete_deal_todo                       | playbook_completion | wanted_deal uuid, wanted_workflow uuid, wanted_version integer, wanted_todo text                                                                                                                                            | FUNCTION |
@@ -519,6 +520,7 @@
 | next.guard_knowledge_child                    | trigger             |                                                                                                                                                                                                                             | FUNCTION |
 | next.guard_knowledge_revision                 | trigger             |                                                                                                                                                                                                                             | FUNCTION |
 | next.guard_knowledge_scope                    | trigger             |                                                                                                                                                                                                                             | FUNCTION |
+| next.guard_partner_ask_proposal               | trigger             |                                                                                                                                                                                                                             | FUNCTION |
 | next.guard_playbook_override                  | trigger             |                                                                                                                                                                                                                             | FUNCTION |
 | next.guard_property_town                      | trigger             |                                                                                                                                                                                                                             | FUNCTION |
 | next.guard_todo                               | trigger             |                                                                                                                                                                                                                             | FUNCTION |
@@ -601,6 +603,8 @@
 | next.post_text_before_review_closes           | trigger             |                                                                                                                                                                                                                             | FUNCTION |
 | next.posts_at_day_7                           | jsonb               | as_of timestamp with time zone                                                                                                                                                                                              | FUNCTION |
 | next.property_town_current                    | bool                | saved property_market_city                                                                                                                                                                                                  | FUNCTION |
+| next.proposal_ball_holder                     | uuid                | proposal_kind text, deal_id uuid, source_id uuid, handoff_user_id uuid, assigned_user_id uuid DEFAULT NULL::uuid, legacy_call_user_id uuid DEFAULT NULL::uuid                                                               | FUNCTION |
+| next.proposal_partner_can_route               | bool                | proposal_kind text, source_id uuid, partner_id uuid                                                                                                                                                                         | FUNCTION |
 | next.propose_critical_dates                   | void                | wanted uuid                                                                                                                                                                                                                 | FUNCTION |
 | next.protect_knowledge_history                | void                |                                                                                                                                                                                                                             | FUNCTION |
 | next.queue_email_filing                       | void                | email_id uuid                                                                                                                                                                                                               | FUNCTION |
@@ -634,6 +638,7 @@
 | next.settle_workflow_proposal                 | trigger             |                                                                                                                                                                                                                             | FUNCTION |
 | next.stamp_change                             | trigger             |                                                                                                                                                                                                                             | FUNCTION |
 | next.stamp_doc_turn_requeue                   | trigger             |                                                                                                                                                                                                                             | FUNCTION |
+| next.stamp_proposal_handoff                   | trigger             |                                                                                                                                                                                                                             | FUNCTION |
 | next.stamp_review                             | trigger             |                                                                                                                                                                                                                             | FUNCTION |
 | next.step_items_from_bullets                  | jsonb               | bullets jsonb, prior_items jsonb                                                                                                                                                                                            | FUNCTION |
 | next.supersede_filing                         | trigger             |                                                                                                                                                                                                                             | FUNCTION |

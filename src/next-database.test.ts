@@ -2683,6 +2683,7 @@ const CHANGEABLE: Record<string, string[]> = {
 	national_account_owner: ["ended_on", "started_on"],
 
 	proposal: [
+		"ball_user_id",
 		"dismiss_reason",
 		"filed_deal_id",
 		"filed_vendor_id",
@@ -3107,6 +3108,7 @@ const DEFAULTED: Record<string, string[]> = {
 		"engine_publishes_from",
 	],
 	partner_ask: [
+		"cleared_at",
 		"created_at",
 		"first_read_at",
 		"is_account_partner",

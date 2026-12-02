@@ -149,6 +149,14 @@ Read `GET /api/engine/home/inbox?view=dashboard&contract=home-inbox.v6&cover=oth
 
 Save `POST /api/engine/next-steps/{action_id}/take` with `{ idempotency_key, base_version }`, using the selected step's `action_version` as `base_version`. Success returns `{ next_step_id, owner_party_id, change_id }`. Resend the same request with its original key to get the receipt with `replayed: true`. A stale version returns `409 version_conflict` with `current_version`. A conflicting open step returns `409 open_step_exists` with its `next_step_id`. A nonordinary or unknown step returns `404 not_found`. Marks submitted with `cover=other` return `403 AUTHORIZATION_REFUSED`. A mark submitted directly for a card still owned by the other partner returns `404 home_item_not_found`.
 
+## Proposal routing
+
+A pending proposal routes to one eligible account partner. An explicit handoff takes precedence. Existing next-step assignments and call recorders keep their routing until a handoff. Other proposals go to the deal owner, the only partner addressed in To, or the eligible partner with the lowest user ID, in that order. Mailbox access still applies. Email lead intake, call-log reviews, held-step completion and checklist suggestions keep their existing decision rules.
+
+The proposal detail and Home suggestion references include `ball_user_id` and `routing_revision`. A partner can read the current deal proposal routing at `GET /api/engine/deals/{deal_id}/proposals/{proposal_id}/routing`. The current holder can send it to the other eligible partner with `POST /api/engine/deals/{deal_id}/proposals/{proposal_id}/handoff` and `{ idempotency_key, ball_user_id, routing_revision }`. The receipt includes the updated revision and `partner_ask_id`. If the revision changed, the save returns `409 version_conflict` with `current_version` and the current `ball_user_id`. Retrying the original successful request replays its receipt.
+
+A handoff creates a partner ask for the new holder. Its source is `{ kind: "proposal", proposal_id }`. Reading it leaves it in Home until a subsequent handoff routes it away or the proposal leaves pending. Linked asks clear in the same transaction as acceptance, dismissal, supersession or withdrawal, including when acceptance completes a held step.
+
 ## Partner asks
 
 A confirmed mention of the other partner in a shared deal, lead, or vendor note creates one private notice for that partner. The note stays shared. The recipient can read it and leave it on Home until they reply or make it their step. An explicit step assignment to the other partner creates an informational notice. Reading the assignment clears it from Home.

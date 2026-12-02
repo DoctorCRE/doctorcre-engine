@@ -11,6 +11,7 @@ import { documentTextRequest } from "../attachments.ts";
 import { failureKind } from "../failure.ts";
 import type { NextSaveEnv } from "../next-door.ts";
 import { readLocalOpenDeals } from "../ontology/open-deals.ts";
+import { dealProposalHandoffs, readDealProposalRouting } from "../proposals.ts";
 import { type DatabaseEnv, readSnapshot } from "../reader.ts";
 import { isUuid } from "../uuid.ts";
 import {
@@ -42,6 +43,17 @@ import { lookupRefusal } from "./resolve.ts";
 
 export const dealSourceReads = new Hono<DatabaseEnv & NextSaveEnv>()
 	.route("/", dealDocumentComments)
+	.route("/", dealProposalHandoffs)
+	.get("/deals/:deal/proposals/:id/routing", async (c): Promise<Response> => {
+		const refused = checkFields(new URL(c.req.url).searchParams, []);
+		if (refused) return refuse(c, refused);
+		const { deal, id } = c.req.param();
+		if (!isUuid(deal) || !isUuid(id))
+			return refuse(c, new Refusal(404, "not_found"));
+		return answerNextRead(c, "read-proposal", (db) =>
+			readDealProposalRouting(db, deal, id),
+		);
+	})
 	.get("/calendar/list", async (c): Promise<Response> => {
 		const input = parseCalendarList(new URL(c.req.url).searchParams);
 		if (input instanceof Refusal) return refuse(c, input);

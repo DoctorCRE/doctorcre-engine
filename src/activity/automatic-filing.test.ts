@@ -829,7 +829,7 @@ async function claimFiling(owner: string, activity: string) {
 	};
 }
 
-test("mail sent by either partner still queues filing but asks neither partner", async () => {
+test("partner-sent mail queues filing without a review, and inbound mail routes to one partner", async () => {
 	await db.query(`begin; select set_config('engine.job', 'old_system', true);
 		insert into party_email (party_id, address, label) values
 			('${joe}', 'first-partner@example.test', 'work'), ('${dell}', 'second-partner@example.test', 'work');
@@ -867,9 +867,5 @@ test("mail sent by either partner still queues filing but asks neither partner",
 			(await mailboxCards({ user: "dell" }, filing)).length,
 		]);
 	}
-	assert.deepEqual(shown, [
-		[0, 0],
-		[0, 0],
-		[1, 1],
-	]);
+	assert.deepEqual(shown, [[0, 0], [0, 0], joe < dell ? [1, 0] : [0, 1]]);
 });

@@ -172,6 +172,7 @@ test("replaying call privacy, phase history and step upgrades matches a fresh bu
 	await applyPhaseSource();
 	await applyPhaseSource();
 	await db.query(await readSchema("add-next-step-repeat.sql"));
+	await db.query(await readSchema("add-proposal-routing.sql"));
 	await db.query(await readSchema("add-step-item-progress.sql"));
 	await db.query(await readSchema("add-deal-next-step-kinds.sql"));
 	const completionMigration = await readSchema(

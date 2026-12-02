@@ -135,12 +135,14 @@ flowchart LR
   center --- n0
   n1["Changes and preferences (area)"]
   center --- n1
-  n2["People (area)"]
+  n2["Offers (area)"]
   center --- n2
-  n3["Relationships (area)"]
+  n3["People (area)"]
   center --- n3
-  n4["Users and jobs (area)"]
+  n4["Relationships (area)"]
   center --- n4
+  n5["Users and jobs (area)"]
+  center --- n5
 ```
 
 ### Updates filing check
@@ -235,6 +237,7 @@ flowchart LR
 | [partner_ask](next.partner_ask.md) (`step_id`, `party_id`)                                                          | [next_step](next.next_step.md) (`id`, `party_id`)                                                              |
 | [partner_ask](next.partner_ask.md) (`party_id`)                                                                     | [party](next.party.md) (`id`)                                                                                  |
 | [partner_ask](next.partner_ask.md) (`party_id`, `target_kind`)                                                      | [party_role](next.party_role.md) (`party_id`, `role`)                                                          |
+| [partner_ask](next.partner_ask.md) (`proposal_id`)                                                                  | [proposal](next.proposal.md) (`id`)                                                                            |
 | [updates_filing_check](next.updates_filing_check.md) (`user_id`)                                                    | [app_user](next.app_user.md) (`id`)                                                                            |
 | [updates_filing_check](next.updates_filing_check.md) (`change_id`)                                                  | [change](next.change.md) (`id`)                                                                                |
 | [weekly_review](next.weekly_review.md) (`changed_by_user_id`)                                                       | [app_user](next.app_user.md) (`id`)                                                                            |
@@ -248,7 +251,7 @@ flowchart LR
 
 Numbers count foreign keys between the two areas.
 
-[Activity](viewpoint-activity.md) (12) · [Changes and preferences](viewpoint-changes-preferences.md) (3) · [Deals](viewpoint-deals.md) (3) · [Doc](viewpoint-doc.md) (3) · [Email](viewpoint-email.md) (1) · [Knowledge](viewpoint-knowledge.md) (1) · [Leases](viewpoint-leases.md) (1) · [Offers](viewpoint-offers.md) (1) · [People](viewpoint-people.md) (2) · [Property](viewpoint-property.md) (1) · [Relationships](viewpoint-relationships.md) (4) · [Users and jobs](viewpoint-users-jobs.md) (26) · [Vendors and territories](viewpoint-vendors-territories.md) (1)
+[Activity](viewpoint-activity.md) (12) · [Changes and preferences](viewpoint-changes-preferences.md) (3) · [Deals](viewpoint-deals.md) (3) · [Doc](viewpoint-doc.md) (3) · [Email](viewpoint-email.md) (1) · [Knowledge](viewpoint-knowledge.md) (1) · [Leases](viewpoint-leases.md) (1) · [Offers](viewpoint-offers.md) (2) · [People](viewpoint-people.md) (2) · [Property](viewpoint-property.md) (1) · [Relationships](viewpoint-relationships.md) (4) · [Users and jobs](viewpoint-users-jobs.md) (26) · [Vendors and territories](viewpoint-vendors-territories.md) (1)
 
 ## Tables
 

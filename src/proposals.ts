@@ -17,7 +17,12 @@ import {
 	decisionSource,
 	sourceInMailbox,
 } from "./home-email-thread.ts";
-import { readProposal, replacedStepReason } from "./home-inbox-review.ts";
+import {
+	proposalBallHolder,
+	proposalRoutingMatches,
+	readProposal,
+	replacedStepReason,
+} from "./home-inbox-review.ts";
 import type { DB } from "./next-database.d.ts";
 import { answerNextSave, type NextSaveEnv } from "./next-door.ts";
 import { ACTING_USER } from "./next-save.ts";
@@ -356,6 +361,7 @@ async function lockDecision(tx: Transaction<DB>, id: string) {
 		select sibling.id, coalesce(e.message_id, e.activity_id::text) as message_id
 		from proposal clicked
 		join proposal sibling on sibling.id = clicked.id or (sibling.status = 'pending'
+			and coalesce(${proposalRoutingMatches(ACTING_USER, "sibling")}, true)
 			and ${decisionKey("sibling")} = ${decisionKey("clicked")}
 			and ${decisionSource("sibling")} = ${decisionSource("clicked")}
 			and ${sourceInMailbox(sql.ref("sibling.activity_id"), sql<string>`current_setting('engine.user_id')`)})
@@ -370,6 +376,7 @@ async function lockDecision(tx: Transaction<DB>, id: string) {
 		select sibling.id from proposal sibling
 		where sibling.id = any(${rows.map((row) => row.id)}::uuid[])
 			and (sibling.id = ${id}::uuid or (sibling.status = 'pending' and
+				coalesce(${proposalRoutingMatches(ACTING_USER, "sibling")}, true) and
 				(sibling.kind <> 'file_to_deal' or
 					${filingReviewNeeded(sql.ref("sibling.activity_id"), sql.ref("sibling.deal_id"))})))
 		order by sibling.id for update
@@ -406,6 +413,8 @@ export const proposalDecisions = new Hono<NextSaveEnv>().post(
 					.selectAll("p")
 					.select(copiedCallStep.as("copied_call_step"))
 					.where("p.id", "=", r.proposal_id)
+					.where(sql<boolean>`(p.status <> 'pending' or
+						coalesce(${proposalRoutingMatches(ACTING_USER)}, true))`)
 					// A direct decision clears the mailbox stamp and records the owner as decider.
 					.where(sql<boolean>`(p.kind <> 'email_lead' or
 						coalesce(p.decided_by_user_id, p.changed_for_user_id) = ${ACTING_USER})`)
@@ -638,3 +647,107 @@ proposalDecisions.get("/proposals/:id", async (c) => {
 		readProposal(tx, userId, id, dealId),
 	);
 });
+
+function dealProposalRouting(
+	db: Transaction<DB>,
+	dealId: string,
+	proposalId: string,
+) {
+	return db
+		.selectFrom("proposal as p")
+		.select([
+			"p.id as proposal_id",
+			"p.status",
+			"p.routing_revision",
+			proposalBallHolder().as("ball_user_id"),
+		])
+		.where("p.id", "=", proposalId)
+		.where("p.deal_id", "=", dealId)
+		.where(
+			sql<boolean>`proposal_partner_can_route(p.kind, p.activity_id, ${ACTING_USER})`,
+		);
+}
+
+export async function readDealProposalRouting(
+	db: Transaction<DB>,
+	dealId: string,
+	proposalId: string,
+) {
+	const current = await dealProposalRouting(db, dealId, proposalId)
+		.where("p.status", "=", "pending")
+		.executeTakeFirst();
+	return current ?? new Refusal(404, "not_found");
+}
+
+const handoff = {
+	idempotency_key: isUuid,
+	ball_user_id: isUuid,
+	routing_revision: (value: unknown): value is number =>
+		typeof value === "number" && Number.isSafeInteger(value) && value >= 0,
+};
+
+export const dealProposalHandoffs = new Hono<NextSaveEnv>().post(
+	"/deals/:deal/proposals/:id/handoff",
+	(c) =>
+		answerNextSave(
+			c,
+			"proposal-handoff",
+			(body) => {
+				const { deal, id } = c.req.param();
+				if (!isUuid(deal) || !isUuid(id)) return new Refusal(404, "not_found");
+				const parsed = fit(body, handoff, [
+					"idempotency_key",
+					"ball_user_id",
+					"routing_revision",
+				]);
+				return parsed instanceof Refusal ? parsed : { ...parsed, deal, id };
+			},
+			async (tx, request) => {
+				const recipient = request.ball_user_id.toLowerCase();
+				const current = await dealProposalRouting(tx, request.deal, request.id)
+					.select([
+						ACTING_USER.as("actor"),
+						sql<boolean>`proposal_partner_can_route(p.kind, p.activity_id, ${recipient}::uuid)`.as(
+							"can_receive",
+						),
+					])
+					.forUpdate()
+					.executeTakeFirst();
+				if (!current) return fail(404, "not_found");
+				if (current.routing_revision !== request.routing_revision)
+					return fail(409, "version_conflict", {
+						current_version: current.routing_revision,
+						ball_user_id: current.ball_user_id,
+					});
+				if (current.status !== "pending")
+					return fail(409, "already_decided", { status: current.status });
+				if (current.actor !== current.ball_user_id)
+					return fail(404, "not_found");
+				if (!current.can_receive || recipient === current.actor)
+					return fail(400, "invalid_field_value", { fields: ["ball_user_id"] });
+
+				const saved = await tx
+					.updateTable("proposal")
+					.set({ ball_user_id: recipient })
+					.where("id", "=", current.proposal_id)
+					.returning(["id as proposal_id", "ball_user_id", "routing_revision"])
+					.executeTakeFirstOrThrow();
+				const partner_ask_id = crypto.randomUUID();
+				await tx
+					.insertInto("partner_ask")
+					.values({
+						id: partner_ask_id,
+						author_id: current.actor,
+						recipient_id: recipient,
+						target_kind: "deal",
+						deal_id: request.deal,
+						proposal_id: saved.proposal_id,
+					})
+					.execute();
+				return { ...saved, partner_ask_id };
+			},
+			200,
+			undefined,
+			{ partnerReceipt: true },
+		),
+);

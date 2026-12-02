@@ -85,6 +85,8 @@ type SuggestionReference = {
 	party_id: string | null;
 	property_id: string | null;
 	candidate_id: string | null;
+	ball_user_id: string | null;
+	routing_revision: number;
 };
 
 type Suggestion = ReviewRow &
@@ -185,6 +187,21 @@ function draftRows(
 	`;
 }
 
+export const proposalBallHolder = (alias = "p") =>
+	sql<string | null>`proposal_ball_holder(${sql.ref(`${alias}.kind`)},
+		${sql.ref(`${alias}.deal_id`)}, ${sql.ref(`${alias}.activity_id`)}, ${sql.ref(`${alias}.ball_user_id`)},
+		${sql.ref(`${alias}.owner_party_id`)}, case when ${sql.ref(`${alias}.proposed_by_job`)} = 'old_system'
+			then ${sql.ref(`${alias}.changed_for_user_id`)} end)`;
+
+export const proposalRoutingMatches = (
+	userId: string | Expression<string>,
+	alias = "p",
+) => sql<
+	boolean | null
+>`case when ${sql.ref(`${alias}.ball_user_id`)} is not null
+	or exists (select from app_user where id = ${userId}::uuid and is_account_partner)
+	then ${proposalBallHolder(alias)} = ${userId}::uuid end`;
+
 export const visibleSuggestion = (
 	userId: string | Expression<string>,
 ) => sql<boolean>`
@@ -201,6 +218,7 @@ export const visibleSuggestion = (
 			${hasFiledFacts(sql.ref("p.activity_id"), true)} or
 			(${filingScope("p")} is not null and ${hasFiledFacts(sql.ref("p.activity_id"))})
 		) then false
+		else coalesce(case when p.status = 'pending' then ${proposalRoutingMatches(userId)} end, case
 		when p.kind = 'next_step' and p.owner_party_id is not null then p.owner_party_id = ${userId}::uuid
 		when p.kind = 'email_lead' then p.changed_for_user_id = ${userId}::uuid
 		-- A call's follow-up goes to whoever recorded the call, whoever edited it since.
@@ -212,6 +230,7 @@ export const visibleSuggestion = (
 			))
 			or exists (select from email_mailbox m where m.activity_id = a.id and m.user_id = ${userId}::uuid)
 			or (p.activity_kind = 'meeting' and ${userId}::uuid in (a.changed_by_user_id, a.changed_for_user_id))
+		end)
 	end
 `;
 
@@ -294,6 +313,8 @@ export async function readProposal(
 		.leftJoin("property", "property.id", "p.property_id")
 		.select([
 			"p.id as proposal_id",
+			proposalBallHolder().as("ball_user_id"),
+			"p.routing_revision",
 			"p.kind",
 			"p.next_step_id",
 			"p.deal_id",
@@ -429,7 +450,8 @@ function visibleSuggestions(
 				jsonb_build_object(
 					'id', p.id, 'kind', p.kind, 'activity_id', p.activity_id,
 					'activity_kind', p.activity_kind, 'deal_id', p.deal_id, 'party_id', p.party_id,
-					'property_id', p.property_id, 'candidate_id', p.candidate_id
+					'property_id', p.property_id, 'candidate_id', p.candidate_id,
+					'ball_user_id', ${proposalBallHolder()}, 'routing_revision', p.routing_revision
 				) as reference
 			from proposal p
 			left join candidate on candidate.id = p.candidate_id

@@ -93,12 +93,15 @@ before(async () => {
 			step_view text := regexp_replace(pg_get_viewdef('next_partner.next_step'),
 				',[[:space:]]+(s[.])?repeat_cadence,[[:space:]]+(s[.])?repeat_predecessor_id', '');
 			deal_date_view text := pg_get_viewdef('next_partner.deal_next_date');
+			proposal_view text := regexp_replace(pg_get_viewdef('next_partner.proposal'),
+				',[[:space:]]+(p[.])?ball_user_id,[[:space:]]+(p[.])?routing_revision', '');
 		begin
-			drop view next_partner.deal_next_date, next_partner.next_step;
+			drop view next_partner.deal_next_date, next_partner.next_step, next_partner.proposal;
 			execute 'create view next_partner.next_step as ' || step_view;
+			execute 'create view next_partner.proposal as ' || proposal_view;
 			execute 'create view next_partner.deal_next_date as ' || deal_date_view;
 		end $$;
-		grant select on next_partner.next_step, next_partner.deal_next_date to engine_reader;
+		grant select on next_partner.next_step, next_partner.deal_next_date, next_partner.proposal to engine_reader;
 		drop view next_partner.next_step_items;
 		drop trigger set_next_step_items on next.next_step;
 		alter table next.next_step drop column step_items;
@@ -126,7 +129,12 @@ before(async () => {
 			drop constraint doc_judgment_job_kind_check,
 			add constraint doc_judgment_job_kind_check
 				check (kind in ('email_summary', 'email_filing', 'email_split', 'introduction'));
+		drop trigger clear_proposal_asks on next.proposal;
+		drop trigger proposal_handoff on next.proposal;
+		alter table next.proposal drop column ball_user_id, drop column ball_is_account_partner, drop column routing_revision;
 		drop table next.partner_ask;
+		drop function next.clear_proposal_asks(), next.guard_partner_ask_proposal(), next.stamp_proposal_handoff(),
+			next.proposal_ball_holder(text, uuid, uuid, uuid, uuid, uuid), next.proposal_partner_can_route(text, uuid, uuid);
 		drop table next.updates_filing_check;
 		drop index next.next_step_id_party_id, next.next_step_one_open_per_owner;
 		create unique index next_step_one_open_per_owner on next.next_step (deal_id, party_id, owner_party_id)

@@ -401,9 +401,9 @@ flowchart LR
   a-activity["Activity"]
   a-offers ---|6| a-activity
   a-home-calendar["Home and calendar"]
-  a-offers ---|1| a-home-calendar
+  a-offers ---|2| a-home-calendar
   a-users-jobs["Users and jobs"]
-  a-offers ---|14| a-users-jobs
+  a-offers ---|15| a-users-jobs
   click a-offers href "https://github.com/DoctorCRE/doctorcre-engine/blob/main/docs/database/tables/viewpoint-offers.md"
   click a-documents href "https://github.com/DoctorCRE/doctorcre-engine/blob/main/docs/database/tables/viewpoint-documents.md"
   click a-leads href "https://github.com/DoctorCRE/doctorcre-engine/blob/main/docs/database/tables/viewpoint-leads.md"

@@ -411,6 +411,7 @@ const askTargetFields = {
 export const isAskTarget = fitting(askTargetFields);
 export type AskTarget = Fitted<typeof askTargetFields>;
 type AskSource =
+	| { kind: "proposal"; proposal_id: string }
 	| { kind: "note"; activity_id: string }
 	| { kind: "assignment"; next_step_id: string; change_id: number };
 export type AskResolution =
@@ -472,6 +473,7 @@ type PartnerAskRow = {
 	note_id: string | null;
 	step_id: string | null;
 	assignment_change_id: string | null;
+	proposal_id: string | null;
 	first_read_at: string | null;
 	resolved_at: string | null;
 	reply_id: string | null;
@@ -489,7 +491,7 @@ const availableAsk = sql`not exists (
 )`;
 
 function askScope(user: RawBuilder<string>) {
-	return sql`a.recipient_id = ${user} and ${availableAsk}`;
+	return sql`a.recipient_id = ${user} and a.cleared_at is null and ${availableAsk}`;
 }
 
 export async function unreadAskCount(db: Transaction<DB>, userId: string) {
@@ -515,6 +517,12 @@ function askDestination(target: AskTarget, result: AskSource | AskResolution) {
 			: target.kind === "lead"
 				? `/leads?lead=${target.id}`
 				: `/relationships?node=party:${target.id}`;
+	if ("proposal_id" in result)
+		return {
+			target,
+			proposal_id: result.proposal_id,
+			open_url: url,
+		};
 	return "activity_id" in result
 		? {
 				target,
@@ -541,7 +549,9 @@ function askCard(row: PartnerAskRow) {
 					next_step_id: row.step_id,
 					change_id: Number(row.assignment_change_id),
 				}
-			: null;
+			: row.proposal_id
+				? { kind: "proposal", proposal_id: row.proposal_id }
+				: null;
 	if (!source) throw new Error("Partner ask has no source");
 	const resolution: AskResolution | null = row.reply_id
 		? { kind: "reply", activity_id: row.reply_id }
@@ -621,7 +631,7 @@ export async function readPartnerAsks(
 		left join party p on p.id = a.party_id
 		where ${askScope(sql`${userId}::uuid`)}
 			${id ? sql`and a.id = ${id}` : sql``}
-			${home ? sql`and a.resolved_at is null and (a.note_id is not null or a.first_read_at is null)` : sql``}
+			${home ? sql`and a.resolved_at is null and (a.note_id is not null or a.proposal_id is not null or a.first_read_at is null)` : sql``}
 			${page?.unreadOnly ? sql`and a.first_read_at is null` : sql``}
 			${afterUpdatePosition("a", page?.before)}
 		order by a.created_at desc, a.id

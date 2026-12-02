@@ -50,7 +50,9 @@ CREATE VIEW proposal AS (
     evidence,
     reason,
     dismiss_reason,
-    what
+    what,
+    ball_user_id,
+    routing_revision
    FROM proposal p
 )
 ```
@@ -63,6 +65,7 @@ CREATE VIEW proposal AS (
 | ------------------- | ------------------------ | ------- | -------- | -------- | ------- | ------- |
 | activity_id         | uuid                     |         | true     |          |         |         |
 | activity_kind       | text                     |         | true     |          |         |         |
+| ball_user_id        | uuid                     |         | true     |          |         |         |
 | call_deal_id        | uuid                     |         | true     |          |         |         |
 | candidate_id        | uuid                     |         | true     |          |         |         |
 | changed_at          | timestamp with time zone |         | true     |          |         |         |
@@ -98,6 +101,7 @@ CREATE VIEW proposal AS (
 | property_id         | uuid                     |         | true     |          |         |         |
 | proposed_by_job     | text                     |         | true     |          |         |         |
 | reason              | text                     |         | true     |          |         |         |
+| routing_revision    | integer                  |         | true     |          |         |         |
 | status              | text                     |         | true     |          |         |         |
 | step_seen_at        | timestamp with time zone |         | true     |          |         |         |
 | strength            | text                     |         | true     |          |         |         |
@@ -110,7 +114,7 @@ CREATE VIEW proposal AS (
 
 | Name                              | Columns | Comment | Type       |
 | --------------------------------- | ------- | ------- | ---------- |
-| [next.proposal](next.proposal.md) | 46      |         | BASE TABLE |
+| [next.proposal](next.proposal.md) | 49      |         | BASE TABLE |
 
 ---
 
