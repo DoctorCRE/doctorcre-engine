@@ -286,19 +286,30 @@ test("a watch delivers both phase moves when the earlier transaction commits las
 	let first: Awaited<ReturnType<typeof snapshotRead>>;
 	try {
 		const deadline = AbortSignal.timeout(15_000);
-		while (!paused && !earlySave && !deadline.aborted) {
-			const { rows } = await db.query<PausedSave>(`
-				select backend_xid::text as xid, pg_current_snapshot()::text as snapshot,
-					to_jsonb(xact_start + interval '1 microsecond') #>> '{}' as cutoff
-				from pg_stat_activity
-				where wait_event = 'advisory' and pg_backend_pid() = any(pg_blocking_pids(pid))
+		let blockedPid: number | undefined;
+		while (blockedPid === undefined && !earlySave && !deadline.aborted) {
+			const {
+				rows: [blocked],
+			} = await db.query<{ pid: number }>(`
+				select pid from pg_locks where locktype = 'advisory' and not granted
+				and pg_backend_pid() = any(pg_blocking_pids(pid))
 			`);
-			[paused] = rows;
+			blockedPid = blocked?.pid;
 		}
 		assert.ok(
-			paused,
+			blockedPid,
 			`the first save reached the gate before taking the deal lock: ${JSON.stringify(earlySave)}`,
 		);
+		// Activity stats can copy the XID before the live advisory wait starts.
+		const { rows } = await db.query<PausedSave>(
+			`select backend_xid::text as xid, pg_current_snapshot()::text as snapshot,
+				to_jsonb(xact_start + interval '1 microsecond') #>> '{}' as cutoff
+			from pg_stat_get_activity($1)
+			where backend_xid is not null and xact_start is not null`,
+			[blockedPid],
+		);
+		[paused] = rows;
+		assert.ok(paused, "the blocked save has a transaction ID and start time");
 		const [status, body] = await move("joe", null, "touring");
 		assert.equal(status, 200, JSON.stringify(body));
 		first = await snapshotRead(paused.snapshot);
