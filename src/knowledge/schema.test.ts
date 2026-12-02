@@ -2310,6 +2310,7 @@ test("BK-3: live_knowledge_revision supersession, lesson reference RLS, and shar
 				insert into email (activity_id, message_id, sender, subject, body)
 				values ('${joeOnlyEmail}', 'joe-only@example.test', 'sender@example.test', 'Private source', 'Body');
 				insert into email_mailbox (activity_id, user_id) values ('${joeOnlyEmail}', '${JOE}');
+				insert into activity_about (activity_id, party_id) values ('${joeOnlyEmail}', '${JOE}');
 				commit;
 			`);
 			const mailBackedRule = await createItem(joeActor, "doctrine");
@@ -2439,23 +2440,24 @@ test("BK-4: deal_active_concepts derives structural postures and data-driven syn
 		insert into property (id, address) values
 			('${prop1}', '100 Example Medical Pkwy'),
 			('${prop2}', '200 Example Oak Blvd');
-		insert into lease (id, property_id, tenant_party_id)
+		insert into lease (id, property_id, party_id)
 		values ('${existingLease}', '${prop1}', '${clientBrandLoc}');
 
 		insert into deal (id, name, kind, reason, renews_lease_id, owner_user_id) values
 			('${dCompeting}', 'Example Competing Deal', 'lease', null, null, '${JOE}'),
 			('${dCashStartup}', 'Example Cash Startup Deal', 'purchase', null, null, '${JOE}'),
-			('${dRenewalLease}', 'Example Lease Link Renewal', 'lease', null, '${existingLease}', '${JOE}');
+			('${dRenewalLease}', 'Example Lease Link Renewal', 'lease', 'renewal', '${existingLease}', '${JOE}');
 
 		insert into deal_party (deal_id, party_id, role) values
 			('${dCompeting}', '${clientBrandLoc}', 'client'),
 			('${dCompeting}', '${landlordParty}', 'landlord'),
 			('${dCashStartup}', '${clientPreOpen}', 'client');
 		insert into deal_property (deal_id, property_id) values
-			('${dCompeting}', '${prop1}');
+			('${dCompeting}', '${prop1}'),
+			('${dCompeting}', '${prop2}');
 		insert into offer (deal_id, property_id, round, from_party_id, from_role, offered_at, status) values
-			('${dCompeting}', '${prop1}', 1, '${landlordParty}', 'landlord', now() - interval '2 days', 'open'),
-			('${dCompeting}', '${prop2}', 1, '${landlordParty}', 'landlord', now() - interval '1 day', 'countered');
+			('${dCompeting}', '${prop1}', 1, '${clientBrandLoc}', 'client', now() - interval '2 days', 'open'),
+			('${dCompeting}', '${prop2}', 2, '${clientBrandLoc}', 'client', now() - interval '1 day', 'countered');
 		insert into introduction (vendor_id, made_by, introduced_party_id, deal_id, confirmed)
 		values ('${introVendor}', 'vendor', '${clientBrandLoc}', '${dCompeting}', true);
 		commit;
@@ -2500,7 +2502,7 @@ test("BK-4: deal_active_concepts derives structural postures and data-driven syn
 			begin;
 			set local engine.job = 'old_system';
 			insert into offer (deal_id, property_id, round, from_party_id, from_role, offered_at, status)
-			values ('${dCompeting}', '${prop2}', 2, '${landlordParty}', 'landlord', now(), 'rejected');
+			values ('${dCompeting}', '${prop2}', 3, '${clientBrandLoc}', 'client', now(), 'rejected');
 			delete from deal_party where deal_id = '${dCompeting}' and party_id = '${landlordParty}';
 			commit;
 		`);
@@ -2514,8 +2516,8 @@ test("BK-4: deal_active_concepts derives structural postures and data-driven syn
 			begin;
 			set local engine.job = 'old_system';
 			insert into offer (deal_id, property_id, round, from_party_id, from_role, offered_at, status) values
-				('${dCompeting}', '${prop2}', 3, '${landlordParty}', 'landlord', now() + interval '1 second', 'open'),
-				('${dCompeting}', '${prop1}', 2, '${landlordParty}', 'landlord', now() + interval '2 seconds', 'accepted');
+				('${dCompeting}', '${prop2}', 4, '${clientBrandLoc}', 'client', now() + interval '1 second', 'open'),
+				('${dCompeting}', '${prop1}', 5, '${clientBrandLoc}', 'client', now() + interval '2 seconds', 'accepted');
 			commit;
 		`);
 		assert.deepEqual(await conceptsOf(dCompeting), [
