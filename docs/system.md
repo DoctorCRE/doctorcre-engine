@@ -65,6 +65,8 @@ Mail capture queues a summary for each new mailbox copy of an unsummarized email
 | `calendar` | When Outlook observed the partner's latest stored agenda.                                                                                              |
 | `doc`      | The last recorded Doc Link heartbeat from the partner's Mac claim door.                                                                                |
 
+Mail freshness includes the original time of a copied Outlook filing when the filing names the signed-in partner and the email is in that partner's mailbox.
+
 ## Switches
 
 Each switch moves where requests go. None of them builds anything, and none moves records back (see "Going back").

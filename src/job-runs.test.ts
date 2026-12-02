@@ -2,9 +2,11 @@ import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { after, before, test } from "node:test";
 import pg from "pg";
+import { readSchema } from "./test-copy.ts";
 import { doorTest } from "./test-door.ts";
 
 const { db, setup, cleanup, request, save, readerUrl, writerUrl } = doorTest();
+const copiedMail = doorTest();
 const [joe, dell, lead, notice, filing] = [
 	randomUUID(),
 	randomUUID(),
@@ -51,6 +53,8 @@ before(async () => {
 		});
 });
 after(cleanup);
+before(copiedMail.setup);
+after(copiedMail.cleanup);
 
 function runs(
 	mail: string | null,
@@ -176,6 +180,63 @@ test("reports each partner's mail saves, Outlook observation, and Doc Link heart
 		200,
 		runs(transition.changed_at.toISOString(), dellAgenda, dellHeartbeat),
 	]);
+});
+
+test("reports copied mail filing time only for the attributed partner with the mailbox copy", async () => {
+	const filingTime = "2024-03-01T00:00:00.000Z";
+	const capture = randomUUID();
+	const agent = randomUUID();
+	const copyEmails = await readSchema("copy-emails.sql");
+	await copiedMail.db
+		.query(`begin; set local engine.job = 'old_system';
+		insert into public.actor (id, slug, kind, display_name) values
+			('${joe}', 'partner_one', 'human', 'Joe Example'),
+			('${dell}', 'partner_two', 'human', 'Dell Example'),
+			('${capture}', 'partner_one-local', 'automation', 'Example mail job'),
+			('${agent}', 'codex', 'automation', 'Example agent');
+		insert into public.contact_state (slug, label, contactable, sort) values ('active', 'Active', true, 1);
+		insert into public.party (id, kind, name, created_by, updated_by)
+			values ('${lead}', 'person', 'Casey Example', '${joe}', '${joe}');
+		insert into party (id, kind, name) values
+			('${joe}', 'person', 'Joe Example'), ('${dell}', 'person', 'Dell Example'),
+			('${lead}', 'person', 'Casey Example');
+		insert into app_user (id, slug) values
+			('${joe}', 'partner_one'), ('${dell}', 'partner_two');
+		insert into outside_id (source, value, party_id) values ('old_system', '${lead}', '${lead}');
+		insert into public.activity_kind (slug, label, is_contact) values ('email_in', 'Email in', true);
+		insert into public.activity
+			(kind, occurred_at, recorded_at, updated_at, actor_id, summary, party_id, email_source, email_context)
+		select 'email_in', '2024-01-01T00:00:00Z', recorded_at::timestamptz, updated_at::timestamptz,
+			author::uuid, subject, '${lead}',
+			jsonb_build_object('mailbox_owner', mailbox, 'sender_email', 'doctor@example.test'),
+			jsonb_build_object('subject', subject)
+		from (values
+			('Shared mail', 'partner_one', '2024-02-01T00:00:00Z', '${filingTime}', '${capture}'),
+			('Shared mail', 'partner_two', '2024-02-02T00:00:00Z', '2024-02-02T00:00:00Z', '${capture}'),
+			('Mail only in Dell''s mailbox', 'partner_two', '2024-02-03T00:00:00Z', '2024-04-01T00:00:00Z', '${capture}'),
+			('Mail filed by an agent', 'partner_one', '2024-02-04T00:00:00Z', '2024-05-01T00:00:00Z', '${agent}')
+		) as mail(subject, mailbox, recorded_at, updated_at, author);
+		insert into public.event (actor_id, verb, subject_type, subject_id, new_value, cause, occurred_at, sponsoring_human_slug)
+		select actor_id, 'log-activity', 'party', party_id, jsonb_build_object('activity', id),
+			case when actor_id = '${capture}' then 'ingest_email' else 'automation_job' end, occurred_at, 'partner_one'
+		from public.activity where updated_at >= '${filingTime}';
+		${copyEmails}
+		update app_user set slug = 'joe' where id = '${joe}';
+		update app_user set slug = 'dell' where id = '${dell}';
+		commit;`)
+		.catch(async (error: unknown) => {
+			await copiedMail.db.query("rollback");
+			throw error;
+		});
+
+	assert.deepEqual(
+		await copiedMail.save({ user: "joe" }, "job-runs", {}, "GET"),
+		[200, runs(filingTime, null, null)],
+	);
+	assert.deepEqual(
+		await copiedMail.save({ user: "dell" }, "job-runs", {}, "GET"),
+		[200, runs(null, null, null)],
+	);
 });
 
 test("the reader cannot access Doc Link and the engine role enforces its owner policy", async () => {

@@ -11,7 +11,7 @@ import type { DB } from "./next-database.d.ts";
 import type { WriterEnv } from "./save.ts";
 
 async function readOutlookRuns(db: Transaction<DB>, userId: string) {
-	const lastMailSave = sql`(select c.changed_at from change c
+	const lastMailChange = sql`(select c.changed_at from change c
 		where c.changed_by_job = 'mail_capture' and c.changed_for_user_id = u.id
 			and c.table_name in ('email_mailbox', 'activity_about', 'proposal')
 			and case c.table_name
@@ -23,6 +23,11 @@ async function readOutlookRuns(db: Transaction<DB>, userId: string) {
 				when 'proposal' then c.action = 'update' and c.new_value ->> 'superseded_reason' = 'Moved to Leads'
 			end
 		order by c.changed_at desc limit 1)`;
+	// The copy preserves the filing stamp on the link and audits the insert as old_system.
+	const lastMailFiling = sql`(select max(a.changed_at) from activity_about a
+		join email_mailbox m on m.activity_id = a.activity_id and m.user_id = u.id
+		where a.changed_by_job = 'mail_capture' and a.changed_for_user_id = u.id)`;
+	const lastMailSave = sql`greatest(${lastMailChange}, ${lastMailFiling})`;
 	const {
 		rows: [runs],
 	} = await sql<{ id: string; mail: string | null; calendar: string | null }>`
