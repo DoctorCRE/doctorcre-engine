@@ -19,7 +19,7 @@ const [USER, CLIENT, DEAL, EMAIL, OTHER, PARTNER, IMPORTED] = [
 	id(6),
 	id(7),
 ];
-const job = { job: "mail_capture", for_user: "alex" };
+const job = { job: "mail_capture", for_user: "joe" };
 before(async () => {
 	await setup();
 	await db.query(`begin; select set_config('engine.job', 'old_system', true);
@@ -29,9 +29,9 @@ before(async () => {
  insert into deal_kind (slug, label) values ('lease', 'Lease'), ('purchase', 'Purchase');
  insert into phase (slug, label) values ('research', 'Research'), ('site_selection', 'Site Selection'), ('negotiation', 'Negotiating'), ('legal', 'Legal'), ('closing', 'Closing');
  insert into party (id, kind, name, how_found) values ('${USER}', 'person', 'Alex Example', null), ('${CLIENT}', 'company', 'Example Clinic', 'inbound');
- insert into app_user (id, slug) values ('${USER}', 'alex');
+ insert into app_user (id, slug) values ('${USER}', 'joe');
  insert into party (id, kind, name) values ('${PARTNER}', 'person', 'Casey Example');
- insert into app_user (id, slug) values ('${PARTNER}', 'casey');
+ insert into app_user (id, slug) values ('${PARTNER}', 'dell');
  insert into party (id, kind, name, how_found, how_found_detail) values ('${IMPORTED}', 'person', 'Imported Example', 'not_recorded', 'Legacy import note');
  insert into outside_id (source, value, party_id) values ('old_system', 'example-import', '${IMPORTED}');
  insert into party_role (party_id, role) values ('${CLIENT}', 'client');
@@ -56,7 +56,7 @@ const propose = (args: object) =>
 		evidence: "The tour is confirmed.",
 		...args,
 	});
-const decide = (p: unknown, args: object, user = "alex") =>
+const decide = (p: unknown, args: object, user = "joe") =>
 	save({ user }, `proposals/${p}/decision`, {
 		idempotency_key: randomUUID(),
 		decision: "accept",
@@ -64,17 +64,8 @@ const decide = (p: unknown, args: object, user = "alex") =>
 	});
 
 test("a requirement draft line uses its exact existing deal and releases nothing on plan approval", async () => {
-	const joe = randomUUID();
-	const dell = randomUUID();
-	await db.query(
-		`with stamp as (select set_config('engine.job', 'old_system', true)), people as (
-			insert into party (id, kind, name)
-			select $1::uuid, 'person', 'Example Owner' from stamp
-			union all select $2::uuid, 'person', 'Example Partner' from stamp returning id
-		)
-		insert into app_user (id, slug) select id, case when id = $1 then 'joe' else 'dell' end from people`,
-		[joe, dell],
-	);
+	const joe = USER;
+	const dell = PARTNER;
 	const turnId = randomUUID();
 	const conversationId = randomUUID();
 	const target = {
@@ -318,7 +309,7 @@ test("mail capture stores an unknown sender once and the mailbox owner accepts i
 	assert.equal(
 		(
 			await save(
-				{ user: "casey" },
+				{ user: "dell" },
 				`proposals/${proposal.proposal_id}/decision`,
 				{
 					idempotency_key: randomUUID(),
@@ -389,13 +380,13 @@ test("two mailboxes can suggest the same sender, but only one acceptance creates
 	const [first, p] = await suggestSender(emailLead(address));
 	const [second, other] = await suggestSender(emailLead(address), {
 		...job,
-		for_user: "casey",
+		for_user: "dell",
 	});
 	assert.equal(first, 201);
 	assert.equal(second, 201);
 	const results = await Promise.all([
 		decide(p.proposal_id, {}),
-		save({ user: "casey" }, `proposals/${other.proposal_id}/decision`, {
+		save({ user: "dell" }, `proposals/${other.proposal_id}/decision`, {
 			idempotency_key: randomUUID(),
 			decision: "accept",
 		}),
@@ -419,7 +410,7 @@ test("a copied candidate keeps its place when intake proposes the same sender ag
 	const candidate = id(9);
 	await db.query(`begin; select set_config('engine.job', 'old_system', true);
 		insert into candidate (id, source, source_key, source_row, name, qualification)
-		values ('${candidate}', 'outlook-intake', 'email-sha256:alex:5dc7d19c68a369e06408a0be0edcda795d8df1225bdaa66f6a57fb803fd836b6',
+		values ('${candidate}', 'outlook-intake', 'email-sha256:joe:5dc7d19c68a369e06408a0be0edcda795d8df1225bdaa66f6a57fb803fd836b6',
 			'{}', 'Copied Example', 'Inbound email'); commit;`);
 	assert.deepEqual(
 		await suggestSender(emailLead("copied-sender@example.test")),
@@ -543,10 +534,21 @@ test("accepting a step from a recorded call keeps the proposal's original eviden
 		).rows,
 		[{ call_activity_id: call, call_evidence_quote: evidence }],
 	);
-	assert.equal((await endAcceptedStep("alex", p.proposal_id))[0], 200);
+	assert.equal((await endAcceptedStep("joe", p.proposal_id))[0], 200);
 });
 
 test("an accepted next step keeps its proposed owner or defaults to the partner who accepts it", async () => {
+	const activity = id(58);
+	await db.query(`begin;
+		set local engine.job = 'mail_capture';
+		set local engine.user_id = '${USER}';
+		insert into activity (id, kind, happened_at) values ('${activity}', 'email', '2026-01-01');
+		insert into activity_about (activity_id, party_id) values ('${activity}', '${CLIENT}');
+		insert into email (activity_id, message_id, sender, subject, body)
+		values ('${activity}', 'example-owner@example.test', 'clinic@example.test', 'Example', 'Check the dates.');
+		insert into email_mailbox (activity_id, user_id) values ('${activity}', '${USER}'), ('${activity}', '${PARTNER}');
+		update deal set owner_user_id = '${PARTNER}' where id = '${OTHER}';
+		commit;`);
 	const cases = [
 		{ owner: undefined, ownerEdit: undefined },
 		{ owner: USER, ownerEdit: undefined },
@@ -557,13 +559,14 @@ test("an accepted next step keeps its proposed owner or defaults to the partner 
 	for (const [index, { owner, ownerEdit }] of cases.entries()) {
 		const [status, proposal] = await propose({
 			kind: "next_step",
+			activity_id: activity,
 			deal_id: OTHER,
 			what: `Check the example dates ${index}`,
 			owner_party_id: owner,
 		});
 		assert.equal(status, 201);
 		const [accepted] = await save(
-			{ user: "casey" },
+			{ user: owner ? "joe" : "dell" },
 			`proposals/${proposal.proposal_id}/decision`,
 			{
 				idempotency_key: randomUUID(),
@@ -578,13 +581,13 @@ test("an accepted next step keeps its proposed owner or defaults to the partner 
 			[proposal.proposal_id],
 		);
 		assert.deepEqual(rows, [{ owner_party_id: owner ?? PARTNER }]);
-		const [ended] = await endAcceptedStep("casey", proposal.proposal_id);
+		const [ended] = await endAcceptedStep("dell", proposal.proposal_id);
 		assert.equal(ended, 200);
 	}
 });
 
 test("a conflicting next-step acceptance stays pending and can use an edited owner", async () => {
-	const [created, existing] = await save({ user: "alex" }, "next-steps", {
+	const [created, existing] = await save({ user: "joe" }, "next-steps", {
 		idempotency_key: randomUUID(),
 		party_id: CLIENT,
 		what: "Call the clinic",
@@ -699,12 +702,10 @@ for (const { label, linked, related, dealId, hint, legacy } of [
 	test(`the filing preview and save agree for ${label}`, async () => {
 		const email = randomUUID();
 		const proposal = randomUUID();
-		const owner = randomUUID();
-		const ownerSlug = `preview-${owner}`;
+		const owner = USER;
+		const ownerSlug = "joe";
 		await db.query(`begin;
 			select set_config('engine.job', 'old_system', true);
-			insert into party (id, kind, name) values ('${owner}', 'person', 'Filing Example');
-			insert into app_user (id, slug) values ('${owner}', '${ownerSlug}');
 			select set_config('engine.job', 'mail_capture', true), set_config('engine.user_id', '${owner}', true);
 			insert into activity (id, kind, happened_at) values ('${email}', 'email', now());
 			insert into email (activity_id, message_id, sender, subject, body)
@@ -735,7 +736,7 @@ for (const { label, linked, related, dealId, hint, legacy } of [
 				{ kind: "deal", label: "Choose deal" },
 			]);
 		}
-		const [otherStatus, otherResult] = await preview("casey");
+		const [otherStatus, otherResult] = await preview("dell");
 		assert.equal(otherStatus, 404);
 		assert.equal(otherResult.error, "not_found");
 		const [saved, refusal] = await decide(
@@ -790,7 +791,7 @@ for (const decision of ["accept", "dismiss"] as const) {
 		const item = `suggestion:${ids[0]}`;
 		const linked = () =>
 			request(
-				{ user: "alex" },
+				{ user: "joe" },
 				`home/cards/${encodeURIComponent(item)}`,
 				{ method: "GET" },
 				{ HOME_INBOX_READ_SCHEMA: "next" },
@@ -976,6 +977,10 @@ test("the queue pages oldest first within the mailbox stamp and excludes old mai
    ('${id(22)}', 'old@example.test', 'clinic@example.test', 'Old example', 'Example');
   insert into email_mailbox (activity_id, user_id) values
    ('${id(21)}', '${USER}'), ('${id(22)}', '${USER}');
+  alter table email_mailbox disable trigger stamp_change;
+  update email_mailbox set changed_at = now() - interval '31 days'
+  where user_id = '${USER}' and activity_id not in ('${EMAIL}', '${id(21)}', '${id(22)}');
+  alter table email_mailbox enable trigger stamp_change;
   select set_config('engine.user_id', '${PARTNER}', true);
   insert into email_mailbox (activity_id, user_id) values ('${EMAIL}', '${PARTNER}');
   alter table email_mailbox disable trigger stamp_change;
@@ -996,9 +1001,9 @@ test("the queue pages oldest first within the mailbox stamp and excludes old mai
 	assert.equal(body.emails.length, 1);
 	assert.equal(body.emails[0].activity_id, EMAIL);
 	assert.equal(body.emails[0].sender.party_id, CLIENT);
-	assert.equal(body.emails[0].mailbox_user, "alex");
+	assert.equal(body.emails[0].mailbox_user, "joe");
 	const [partnerStatus, partner] = await save(
-		{ ...job, for_user: "casey" },
+		{ ...job, for_user: "dell" },
 		"router-queue",
 		{},
 		"GET",
@@ -1008,8 +1013,8 @@ test("the queue pages oldest first within the mailbox stamp and excludes old mai
 	assert.deepEqual(
 		partner.emails.map((e) => [e.activity_id, e.mailbox_user]),
 		[
-			[EMAIL, "casey"],
-			[id(23), "casey"],
+			[EMAIL, "dell"],
+			[id(23), "dell"],
 		],
 	);
 	assert.equal(body.next_cursor, EMAIL);
@@ -1025,10 +1030,10 @@ test("the queue pages oldest first within the mailbox stamp and excludes old mai
 	assert.equal(page.next_cursor, null);
 	assert.equal((await save(job, "router-queue?days=8", {}, "GET"))[0], 400);
 	assert.equal(
-		(await save({ user: "alex" }, "router-queue", {}, "GET"))[0],
+		(await save({ user: "joe" }, "router-queue", {}, "GET"))[0],
 		404,
 	);
-	assert.equal((await save({ user: "alex" }, "proposals", {}, "POST"))[0], 404);
+	assert.equal((await save({ user: "joe" }, "proposals", {}, "POST"))[0], 404);
 });
 
 test("the queue suppresses only automatic filings removed by a partner", async () => {
@@ -1192,6 +1197,7 @@ test("dismissing any proposal kind persists a nonblank reason and refuses a blan
 		insert into email (activity_id, message_id, sender, subject, body)
 			values ('${freshEmail}', 'dismiss-test@example.test', 'clinic@example.test', 'Dismiss test', 'Example'),
 			('${newDealEmail}', 'dismiss-new-deal@example.test', 'clinic@example.test', 'New deal dismiss test', 'Example');
+		insert into email_mailbox (activity_id, user_id) values ('${freshEmail}', '${USER}'), ('${newDealEmail}', '${USER}');
 		insert into activity_about (activity_id, deal_id) values ('${call}', '${DEAL}'), ('${call}', '${heldDeal}');
 		insert into activity_about (activity_id, party_id) values
 			('${call}', '${leadParty}'), ('${freshEmail}', '${CLIENT}'), ('${newDealEmail}', '${CLIENT}');
