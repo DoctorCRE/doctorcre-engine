@@ -1,10 +1,13 @@
 import assert from 'node:assert/strict';
-import { execFile } from 'node:child_process';
+import { execFile, execFileSync, spawnSync } from 'node:child_process';
+import { copyFileSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 import { startFixture } from '../scripts/fixture-http.mjs';
-import { verifyAppRelease } from '../scripts/verify-app-release.mjs';
+import { temporaryDirectory } from '../scripts/temp-directory.mjs';
+import { verifyAppPages, verifyAppRelease } from '../scripts/verify-app-release.mjs';
 
 const sha = '0123456789abcdef0123456789abcdef01234567';
 const identity = { service: 'doctorcre-app', source_commit: sha, environment: 'staging', provider_version_id: 'synthetic-version' };
@@ -116,4 +119,372 @@ test('staging probe rejects an HTTP release response with the wrong SHA', async 
   const { url } = await serveRelease(t, [[releasePath, releaseResponse({ ...identity, source_commit: 'f'.repeat(40) })]]);
   await assert.rejects(verifyAppRelease(url, sha, 'staging', { pause: async () => {} }),
     /did not serve the expected staging source/);
+});
+
+const before = '00000000-0000-4000-8000-000000000001';
+const uploaded = '00000000-0000-4000-8000-000000000002';
+const another = '00000000-0000-4000-8000-000000000003';
+const repo = 'Example/monorepo';
+const repository = { full_name: repo };
+
+function fixture(t) {
+  const dir = temporaryDirectory('doctorcre-cutover-', t);
+  const root = join(dir, 'repo');
+  const app = join(root, 'app');
+  const bin = join(dir, 'bin');
+  const legacyRepo = join(dir, 'old');
+  const output = join(dir, 'output');
+  const config = join(dir, 'state.json');
+  const trace = join(dir, 'trace');
+  const eventPath = join(dir, 'event.json');
+  const put = (path, value) => writeFileSync(path, JSON.stringify(value));
+  const runGit = (cwd, ...args) => execFileSync('git', args, { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim();
+  const git = (...args) => runGit(root, ...args);
+  const install = (cwd) => {
+    runGit(cwd, 'init', '-b', 'main');
+    runGit(cwd, 'config', 'user.name', 'Fixture');
+    runGit(cwd, 'config', 'user.email', 'fixture@example.invalid');
+    runGit(cwd, 'config', 'commit.gpgSign', 'false');
+  };
+  const wrangler = join(app, 'node_modules/wrangler');
+  for (const path of [join(app, 'scripts'), wrangler, bin, legacyRepo]) mkdirSync(path, { recursive: true });
+  install(legacyRepo);
+  runGit(legacyRepo, 'commit', '--allow-empty', '-m', 'Legacy App history');
+  const legacy = runGit(legacyRepo, 'rev-parse', 'HEAD');
+
+  for (const entry of ['production-candidate.py', 'release-production.mjs', 'release-staging.mjs', 'release-staging.py',
+    'release-command.mjs', 'provider-version.mjs', 'provider-release.mjs', 'live-app-version.mts', 'release-environment.mjs']) {
+    copyFileSync(new URL(`../scripts/${entry}`, import.meta.url), join(app, 'scripts', entry));
+  }
+  for (const [key, row] of [
+    [join(app, 'package.json'), { devDependencies: { wrangler: '1.0.0' } }],
+    [join(app, 'package-lock.json'), { packages: { '': { devDependencies: { wrangler: '1.0.0' } },
+      'node_modules/wrangler': { version: '1.0.0', bin: { wrangler: './runner.cjs' } } } }],
+    [join(wrangler, 'package.json'), { name: 'wrangler', version: '1.0.0', bin: { wrangler: './runner.cjs' } }],
+  ]) put(key, row);
+
+  writeFileSync(join(root, '.gitignore'), 'node_modules/\n');
+  writeFileSync(join(app, 'IMPORT-SOURCE.md'), `Legacy App source: ${legacy}\n`);
+  writeFileSync(join(app, 'scripts/build-artifact.mjs'), `
+    import assert from 'node:assert/strict';
+    assert.equal(process.argv[2], 'prepare-deployment');
+    for (const name of ['CLOUDFLARE_ACCOUNT_ID', 'CLOUDFLARE_API_TOKEN', 'APP_LEGACY_SOURCE_SHA', 'EXTRA_CANARY']) assert.equal(process.env[name], undefined);
+  `);
+  install(root);
+  git('add', '.');
+  git('commit', '-m', 'Import App');
+  const parent = git('rev-parse', 'HEAD');
+  git('commit', '--allow-empty', '-m', 'First combined release');
+  const candidate = git('rev-parse', 'HEAD');
+  git('commit', '--allow-empty', '-m', 'Second combined release');
+  const next = git('rev-parse', 'HEAD');
+  git('checkout', '--detach', parent);
+  git('commit', '--allow-empty', '-m', 'Off main');
+  const unrelated = git('rev-parse', 'HEAD');
+  git('checkout', '--detach', candidate);
+  git('remote', 'add', 'origin', root);
+  git('fetch', 'origin', 'main');
+  assert.equal(spawnSync('git', ['cat-file', '-e', `${legacy}^{commit}`], { cwd: root }).status, 128);
+
+  for (const name of ['gh', 'curl']) {
+    writeFileSync(join(bin, name), `#!${process.execPath}
+const state = require(${JSON.stringify(config)});
+const target = process.argv.at(-1);
+if (process.env.CLOUDFLARE_ACCOUNT_ID || process.env.CLOUDFLARE_API_TOKEN) process.exit(97);
+if (state.unavailable === '${name}') process.exit(96);
+if ('${name}' === 'gh') {
+  if (target !== 'repos/${repo}/actions/runs/23') process.exit(98);
+  console.log(JSON.stringify(state.latest));
+} else if (target.endsWith('/health')) {
+  console.log(JSON.stringify(state.engine));
+} else {
+  if (target !== 'https://app.doctorcre.com/app-release') process.exit(99);
+  console.log(JSON.stringify(state.public));
+}
+`, { mode: 0o755 });
+  }
+  writeFileSync(join(wrangler, 'runner.cjs'), `
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = ${JSON.stringify(config)};
+const state = JSON.parse(fs.readFileSync(path));
+const args = process.argv.slice(2);
+assert.equal(process.env.CLOUDFLARE_ACCOUNT_ID, 'fixture-account');
+assert.equal(process.env.CLOUDFLARE_API_TOKEN, 'fixture-token');
+assert.equal(process.env.EXTRA_CANARY, undefined);
+fs.appendFileSync(${JSON.stringify(trace)}, JSON.stringify(args) + '\\n');
+const [group, action, target] = args;
+if (group === 'deployments' && action === 'status') {
+  console.log(JSON.stringify({versions: state.traffic}));
+} else if (group === 'versions' && action === 'view') {
+  console.log(JSON.stringify({ id: target, resources: {bindings: [{name: 'GIT_SHA', type: 'plain_text', text: state.sources[target]}]} }));
+} else if (group === 'versions' && action === 'upload') {
+  state.sources['${uploaded}'] = args.find(value => value.startsWith('GIT_SHA:')).slice(8);
+  if (state.switchOnUpload) state.traffic = [{version_id: '${another}', percentage: 100}];
+  fs.writeFileSync(path, JSON.stringify(state));
+  console.log('Worker Version ID: ${uploaded}');
+} else if (group === 'versions' && action === 'deploy') {
+  state.traffic = [{version_id: target.split('@')[0], percentage: 100}];
+  fs.writeFileSync(path, JSON.stringify(state));
+} else {
+  process.exit(99);
+}
+`);
+  const run = {
+    id: 23, run_attempt: 1, head_sha: candidate, head_branch: 'main', event: 'push', status: 'completed',
+    conclusion: 'success', name: 'check', path: '.github/workflows/check.yml', repository, head_repository: repository,
+  };
+  const at = (version_id) => [{ version_id, percentage: 100 }];
+  const state = {
+    latest: run,
+    public: { service: 'doctorcre-app', environment: 'production', source_commit: legacy, provider_version_id: before },
+    engine: { ok: true, version: before },
+    traffic: at(before),
+    sources: { [before]: legacy, [another]: legacy },
+  };
+  put(eventPath, { action: 'completed', repository, workflow_run: run });
+  const env = {
+    PATH: `${bin}:${process.env.PATH}`, HOME: dir, GITHUB_REPOSITORY: repo, GITHUB_EVENT_PATH: eventPath,
+    GITHUB_OUTPUT: output, APP_LEGACY_SOURCE_SHA: legacy, APP_LEGACY_VERSION_ID: before,
+  };
+  const providerEnv = { CLOUDFLARE_ACCOUNT_ID: 'fixture-account', CLOUDFLARE_API_TOKEN: 'fixture-token', EXTRA_CANARY: 'extra' };
+  writeFileSync(trace, '');
+  const call = (command, args, extra = {}) => {
+    writeFileSync(output, '');
+    const value = spawnSync(command, args, { cwd: app, env: { ...env, ...extra }, encoding: 'utf8', timeout: 10_000 });
+    return { ...value, output: readFileSync(output, 'utf8') };
+  };
+  return {
+    app, git, parent, candidate, next, unrelated, legacy, state, at, save: () => put(config, state),
+    event: (run, wrapper = {}) => put(eventPath, { action: 'completed', repository, ...wrapper, workflow_run: run }),
+    select: (extra = {}, args = []) => call('python3', ['scripts/production-candidate.py', ...args], extra),
+    publish: (extra = {}) => call(process.execPath, ['scripts/release-production.mjs'], { ...providerEnv, ...extra }),
+    staging: (extra = {}) => call(process.execPath, ['scripts/release-staging.mjs', '--source-sha', candidate], { ...providerEnv, ...extra }),
+    capture: (lane) => call(process.execPath, ['scripts/live-app-version.mts', 'capture', lane], providerEnv),
+    restore: (...args) => call(process.execPath, ['scripts/live-app-version.mts', 'restore', ...args], providerEnv),
+    mutations: () => readFileSync(trace, 'utf8').split('\n').filter(Boolean).map(JSON.parse)
+      .filter(call => call[0] === 'versions' && ['upload', 'deploy'].includes(call[1])),
+  };
+}
+
+function passes(result, assertion) {
+  assert.equal(result.status, 0, result.stderr);
+  if (assertion) assert.match(result.output, assertion);
+}
+
+function refuses(result, assertion) {
+  assert.equal(result.status, 1, result.stdout + result.stderr);
+  assert.match(result.stderr, assertion);
+}
+
+test('read-only selection defers the frozen pair to production and first cutover publishes the exact SHA', t => {
+  const f = fixture(t);
+  f.save();
+  passes(f.select({ APP_LEGACY_SOURCE_SHA: '', APP_LEGACY_VERSION_ID: '' }), /needs-legacy-authorization/);
+  passes(f.select({}, ['--authorize', '--engine-source', f.parent]), /disposition=eligible/);
+  passes(f.publish({ APP_EXPECTED_SOURCE: f.legacy, APP_EXPECTED_VERSION: before }), /disposition=published/);
+  assert.deepEqual(f.mutations().map(args => args[1]), ['upload', 'deploy']);
+  assert.ok(f.mutations()[0].includes(`GIT_SHA:${f.candidate}`));
+  passes(f.publish({ APP_LEGACY_SOURCE_SHA: '', APP_LEGACY_VERSION_ID: '' }), /disposition=already-live/);
+  assert.equal(f.mutations().length, 2);
+});
+
+for (const [label, env] of [
+  ['missing SHA', { APP_LEGACY_SOURCE_SHA: '' }],
+  ['missing ID', { APP_LEGACY_VERSION_ID: '' }],
+  ['wrong SHA', { APP_LEGACY_SOURCE_SHA: '9'.repeat(40) }],
+  ['wrong ID', { APP_LEGACY_VERSION_ID: another }],
+]) {
+  test(`both App guards refuse a legacy predecessor with ${label}`, t => {
+    const f = fixture(t);
+    f.save();
+    refuses(f.select(env, ['--authorize']), /frozen legacy SHA and version/);
+    refuses(f.publish(env), /frozen legacy SHA and version/);
+    assert.deepEqual(f.mutations(), []);
+  });
+}
+
+test('a matching pair cannot override a known unrelated source', t => {
+  const f = fixture(t);
+  f.state.public.source_commit = f.unrelated;
+  f.state.sources[before] = f.unrelated;
+  f.save();
+  const env = { APP_LEGACY_SOURCE_SHA: f.unrelated };
+  refuses(f.select(env, ['--authorize']), /unrelated to main/);
+  refuses(f.publish(env), /not an ancestor/);
+  assert.deepEqual(f.mutations(), []);
+});
+
+test('a matching pair must agree with committed import provenance', t => {
+  const f = fixture(t);
+  f.state.public.source_commit = '9'.repeat(40);
+  f.state.sources[before] = '9'.repeat(40);
+  f.save();
+  refuses(f.select({ APP_LEGACY_SOURCE_SHA: '9'.repeat(40) }, ['--authorize']), /frozen legacy SHA and version/);
+  refuses(f.publish({ APP_LEGACY_SOURCE_SHA: '9'.repeat(40) }), /frozen legacy SHA and version/);
+  assert.deepEqual(f.mutations(), []);
+});
+
+test('split or mismatched provider traffic cannot pass production or staging', t => {
+  const f = fixture(t);
+  f.state.traffic = [{ version_id: before, percentage: 75 }, { version_id: another, percentage: 25 }];
+  f.save();
+  refuses(f.publish(), /exactly one known version at 100%/);
+  refuses(f.staging({ APP_EXPECTED_VERSION: before }), /does not serve the expected version at 100%/);
+  f.state.traffic = f.at(another);
+  f.save();
+  refuses(f.publish({ APP_EXPECTED_VERSION: before }), /verified production predecessor/);
+  assert.deepEqual(f.mutations(), []);
+});
+
+test('predecessor is re-read after upload and any change stops promotion', t => {
+  const f = fixture(t);
+  f.state.switchOnUpload = true;
+  f.save();
+  refuses(f.publish(), /frozen legacy SHA and version/);
+  assert.deepEqual(f.mutations().map(args => args[1]), ['upload']);
+});
+
+test('a second deploy uses Git ancestry with both legacy variables absent', t => {
+  const f = fixture(t);
+  f.state.public.source_commit = f.parent;
+  f.state.sources[before] = f.parent;
+  f.save();
+  const noLegacy = { APP_LEGACY_SOURCE_SHA: '', APP_LEGACY_VERSION_ID: '' };
+  passes(f.select(noLegacy, ['--authorize']), /disposition=eligible/);
+  passes(f.publish(noLegacy), /disposition=published/);
+});
+
+test('a rerun, merge group, fork, wrong workflow and mismatched checkout are rejected', t => {
+  const f = fixture(t);
+  const trusted = { ...f.state.latest };
+  for (const untrusted of [
+    { run_attempt: 2 }, { event: 'merge_group' }, { head_repository: { full_name: 'Example/fork' } },
+    { path: '.github/workflows/other.yml' }, { name: 'other' }, { head_sha: f.next },
+    { status: 'in_progress', conclusion: null }, { conclusion: 'failure' },
+  ]) {
+    f.state.latest = { ...trusted, ...untrusted };
+    f.save();
+    refuses(f.select(), /Latest check attempt/);
+  }
+  f.state.latest = trusted;
+  f.save();
+  f.git('checkout', '--detach', f.next);
+  refuses(f.select(), /Checkout differs/);
+});
+
+test('only a completed same-repository main push check can select a source', t => {
+  const f = fixture(t);
+  const trusted = f.state.latest;
+  f.save();
+  for (const untrusted of [
+    { event: 'pull_request' }, { event: 'merge_group' }, { head_branch: 'feature' },
+    { status: 'in_progress' }, { conclusion: 'failure' }, { conclusion: 'cancelled' },
+    { conclusion: 'timed_out' }, { repository: { full_name: 'Example/fork' } },
+    { head_repository: { full_name: 'Example/fork' } },
+  ]) {
+    f.event({ ...trusted, ...untrusted });
+    refuses(f.select(), /not a successful same-repository main push check/);
+  }
+  f.event(trusted, { repository: { full_name: 'Example/fork' } });
+  refuses(f.select(), /Invalid check completion identity/);
+
+  f.git('checkout', '--detach', f.unrelated);
+  f.state.latest = { ...trusted, head_sha: f.unrelated };
+  f.save();
+  f.event(f.state.latest);
+  refuses(f.select(), /outside current main/);
+});
+
+test('candidate handles the recorded GitHub transport shape and fails closed without evidence', t => {
+  const f = fixture(t);
+  const recorded = JSON.parse(readFileSync(new URL('./fixtures/workflow-run-main-success.json', import.meta.url), 'utf8'));
+  f.state.latest = { ...recorded.workflow_run, ...f.state.latest };
+  f.event(f.state.latest);
+  f.save();
+  passes(f.select({}, ['--authorize']), /disposition=eligible/);
+
+  for (const unavailable of ['gh', 'curl']) {
+    f.state.unavailable = unavailable;
+    f.save();
+    refuses(f.select(), /returned non-zero exit status/);
+  }
+  delete f.state.unavailable;
+  for (const release of [{}, { ...f.state.public, source_commit: 'unknown' }]) {
+    f.state.public = release;
+    f.save();
+    refuses(f.select(), /Invalid App/);
+  }
+});
+
+test('an older candidate is skipped when either production Worker has advanced', t => {
+  const f = fixture(t);
+  f.state.public.source_commit = f.next;
+  f.state.sources[before] = f.next;
+  f.save();
+  passes(f.select(), /skipped-superseded/);
+  refuses(f.select({}, ['--authorize']), /superseded/);
+  refuses(f.publish(), /not an ancestor/);
+  f.state.public.source_commit = f.legacy;
+  f.state.engine.release = f.next;
+  f.save();
+  passes(f.select({}, ['--engine-source', f.parent]), /skipped-superseded/);
+  assert.deepEqual(f.mutations(), []);
+});
+
+test('an unhealthy Engine defers its live ancestry proof to the authenticated provider check', t => {
+  const f = fixture(t);
+  f.state.engine = { ok: false };
+  f.save();
+  passes(f.select({}, ['--authorize', '--engine-source', f.parent]), /disposition=eligible/);
+  passes(f.select({}, ['--engine-source', f.next]), /skipped-superseded/);
+});
+
+test('staging captures the promoted ID and can restore only a version it changed', t => {
+  const f = fixture(t);
+  f.save();
+  const captured = f.capture('staging');
+  passes(captured);
+  assert.equal(captured.output, `version=${before}\nsource=${f.legacy}\n`);
+  passes(f.staging({ APP_EXPECTED_VERSION: before }), new RegExp(`provider_version_id=${uploaded}`));
+  passes(f.restore('staging', before, uploaded));
+  assert.deepEqual(f.mutations().map(args => [args[1], args[args.indexOf('--env') + 1]]),
+    [['upload', 'staging'], ['deploy', 'staging'], ['deploy', 'staging']]);
+  f.state.traffic = f.at(another);
+  f.save();
+  refuses(f.restore('staging', before, uploaded), /outside this deployment/);
+  assert.equal(f.mutations().length, 3);
+});
+
+test('release verification requires the exact version and verifies status and a live signed-out Engine route', async () => {
+  const origin = 'https://app.example.invalid';
+  const sha = '1'.repeat(40);
+  const release = { service: 'doctorcre-app', environment: 'staging', source_commit: sha, provider_version_id: before };
+  let reads = 0;
+  await assert.rejects(verifyAppRelease(`${origin}/app-release`, sha, 'staging', {
+    fetchRelease: async () => { reads++; return Response.json(release); },
+    pause: async () => {},
+    providerVersion: another,
+  }), /did not serve the expected/);
+  assert.equal(reads, 12);
+  assert.equal((await verifyAppRelease(`${origin}/app-release`, sha, 'staging', {
+    fetchRelease: async () => Response.json(release),
+    providerVersion: before,
+  })).provider_version_id, before);
+  const pages = {
+    '/status': new Response('Status', { headers: { 'content-type': 'text/html' } }),
+    '/deals': Response.redirect(`${origin}/auth/login?return_to=%2Fdeals`),
+    '/auth/session': Response.json({ state: 'sign_in_required' }, {
+      status: 401, headers: { 'x-doctorcre-partner-sign-in': 'engine' },
+    }),
+  };
+  await verifyAppPages(origin, {
+    environment: 'staging',
+    fetchPage: async (url, options) => {
+      assert.equal(url.origin, origin);
+      assert.equal(options.redirect, 'manual');
+      assert.ok(pages[url.pathname]);
+      return pages[url.pathname];
+    },
+  });
 });

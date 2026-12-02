@@ -28,7 +28,13 @@ Install the Engine with `npm ci` and the App with `npm --prefix app ci`. The Eng
 
 Run `npm run check` with disposable PostgreSQL to check the Engine and run the quick App suite. Pull requests, merge groups and pushes to main report the same required `check`. The Engine lane runs on every change. Changes that can reach the App also run its committed artifact verification, browser shards, fixture journeys, regressions and pinned CARR compatibility journeys. The local Foreman check writes `out/junit.xml` and `app/out/junit.xml`.
 
-App source came from a history-free export of `DoctorCRE/doctorcre-app`, pinned in [the import source file](../app/IMPORT-SOURCE.md). The public tree contains synthetic fixtures. Deployment stays with each Worker’s existing workflow until the combined deploy cutover.
+App source came from a history-free export of `DoctorCRE/doctorcre-app`, pinned in [the import source file](../app/IMPORT-SOURCE.md). The public tree contains synthetic fixtures.
+
+## Releasing the App and Engine
+
+A successful main-push `check` triggers one deploy of the checked commit. GitHub Actions publishes Engine staging, App staging, Engine production, and App production in that order. Staging must pass before production changes. The workflow records each prior Worker version. It verifies the Engine through `/health` and the App through `/app-release`, `/status`, signed-out route checks, and production Chromium smoke.
+
+A failed App release restores that App Worker's prior version when the attempted version is active. A healthy Engine can stay live if it is compatible with the restored App. Durable Object migration failures require a forward fix. Foreman confirms production when both live version IDs match the verification of the merge commit or a descendant.
 
 ## How they connect
 

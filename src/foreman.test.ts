@@ -15,8 +15,8 @@ import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, test } from "node:test";
-import { fileURLToPath, URL } from "node:url";
-import { checkProduction } from "../.foreman/production-check.ts";
+import { fileURLToPath, pathToFileURL, URL } from "node:url";
+import { checkEnginePush as checkProduction } from "../.foreman/production-check.ts";
 
 const target = "a".repeat(40);
 const later = "b".repeat(40);
@@ -199,9 +199,9 @@ async function isolatedProduction(
 				`--allow-fs-read=${checkout.path}`,
 				"--import",
 				`data:text/javascript,${encodeURIComponent(preload)}`,
-				script,
-				target,
-				"0",
+				"--input-type=module",
+				"--eval",
+				`const {checkEnginePush} = await import(${JSON.stringify(pathToFileURL(script).href)}); process.exit(await checkEnginePush("${target}", "0"));`,
 			],
 			{
 				cwd: checkout.path,
@@ -272,11 +272,9 @@ describe("Foreman checks", { concurrency: 4 }, () => {
 			const child = spawn(process.execPath, [
 				"--import",
 				`data:text/javascript,${encodeURIComponent(preload)}`,
-				fileURLToPath(
-					new URL("../.foreman/production-check.ts", import.meta.url),
-				),
-				target,
-				"1",
+				"--input-type=module",
+				"--eval",
+				`const {checkEnginePush} = await import(${JSON.stringify(new URL("../.foreman/production-check.ts", import.meta.url).href)}); process.exit(await checkEnginePush("${target}", "1"));`,
 			]);
 			let stderr = "";
 			child.stderr.setEncoding("utf8").on("data", (chunk) => {

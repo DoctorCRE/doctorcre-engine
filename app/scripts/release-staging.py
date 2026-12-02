@@ -43,6 +43,17 @@ def release(node, args):
             sys.stderr.flush()
         return result
 
+    def single_version(reply, expected, step):
+        try:
+            versions = json.loads(reply["stdout"])["versions"]
+            if (reply["status"] == 0 and len(versions) == 1 and
+                    versions[0]["version_id"] == expected and versions[0]["percentage"] == 100):
+                return
+        except (IndexError, TypeError, KeyError, ValueError):
+            pass
+        raise ReleaseFailure(step, "staging does not serve the expected version at 100%",
+                             "inspect the active staging version before retrying")
+
     usage = "run npm run release:staging -- --source-sha <exact-HEAD-SHA>, or omit --source-sha for origin/main"
     if args and (len(args) != 2 or args[0] != "--source-sha"
                  or not re.fullmatch(r"[0-9a-f]{40}", args[1])):
@@ -52,7 +63,7 @@ def release(node, args):
                  "restore a valid Git checkout, then retry", capture=True)["stdout"].strip()
     main = run("source-main", "git", ["rev-parse", "origin/main"],
                "fetch origin/main, then retry from the intended source", capture=True)["stdout"].strip()
-    status = run("source-cleanliness", "git", ["status", "--porcelain", "--untracked-files=all"],
+    status = run("source-cleanliness", "git", ["status", "--porcelain", "--untracked-files=all", ":/"],
                  "inspect git status and restore a clean checkout", capture=True)["stdout"].strip()
     if not re.fullmatch(r"[0-9a-f]{40}", source):
         raise ReleaseFailure("source-head", "HEAD is not a full Git commit", "restore a valid Git checkout")
@@ -72,7 +83,10 @@ def release(node, args):
                   inspect, capture=True, allow_failure=True)
     if current.get("error"):
         raise ReleaseFailure("provider-preflight", current["error"],
-                             "run npm ci for locked Wrangler and provision the Cloudflare release credentials")
+                             "run npm ci for locked Wrangler and provision CLOUDFLARE_API_TOKEN for publication")
+    expected = os.environ.get("APP_EXPECTED_VERSION")
+    if expected:
+        single_version(current, expected, "deployment-status")
     tag = f"staging-{source[:12]}"
     message = f"DoctorCRE staging {source}"
     if current["status"] == 0:
@@ -84,7 +98,14 @@ def release(node, args):
         version = run("uploaded-version-identity", "uploaded-version", [upload["stdout"]],
                       "inspect staging versions for this source SHA; do not promote an ambiguous upload",
                       capture=True)["stdout"]
-        print(upload["stdout"], end="", flush=True)
+        if expected:
+            latest = run("deployment-status", "provider",
+                         ["deployments", "status", "--env", "staging", "--json"],
+                         inspect, capture=True)
+            single_version(latest, expected, "deployment-status")
+            with Path(os.environ["GITHUB_OUTPUT"]).open("a") as output:
+                output.write(f"attempted_version_id={version}\n")
+            print(f"Promoting App staging version {version}", flush=True)
         run("version-promotion", "provider",
             ["versions", "deploy", f"{version}@100%", "--env", "staging",
              "--message", message, "--yes"],
@@ -96,8 +117,13 @@ def release(node, args):
             "inspect staging deployment state before retrying; the first-use deploy may have succeeded")
     else:
         raise ReleaseFailure("deployment-status", "could not establish the current DoctorCRE staging deployment state", inspect)
-    run("deployment-readback", "provider", ["deployments", "status", "--env", "staging", "--json"],
-        "inspect the active staging version; publication may have succeeded, so verify before retrying or use npm run rollback:staging -- <exact-version-id>")
+    readback = run("deployment-readback", "provider", ["deployments", "status", "--env", "staging", "--json"],
+        "inspect the active staging version; publication may have succeeded, so verify before retrying or use npm run rollback:staging -- <exact-version-id>",
+        capture=bool(expected))
+    if expected:
+        single_version(readback, version, "deployment-readback")
+        with Path(os.environ["GITHUB_OUTPUT"]).open("a") as output:
+            output.write(f"provider_version_id={version}\n")
 
 
 if __name__ == "__main__":
