@@ -141,13 +141,13 @@ The move from polling to the socket happens in this order, so a Mac is never sho
 
 ## Timers instead of the minute cron
 
-When a turn is queued or requeued, or a mail judgment job is created, the engine asks the object for a timer at the time the backup may take it (decision 204), before the transaction commits. A failed timer request fails the save, so no work commits without a timer. A timer for work that rolled back finds nothing and stops. The object stores due times and keeps its one alarm at the earliest ([alarms](https://developers.cloudflare.com/durable-objects/api/alarms/)). When it fires, it calls `LiveDoor.due` with what is due and the Worker runs the backup dispatcher for that partner. The handler catches its own errors and sets the next alarm itself, because the platform retries a failing alarm only six times.
+When a turn is queued or requeued, or a mail judgment job is created, the engine asks the object for a timer at the end of the backup grace period (decision 204), before the transaction commits. A failed timer request fails the save. A timer for work that rolled back finds nothing and stops. The object stores due times and keeps its one alarm at the earliest ([alarms](https://developers.cloudflare.com/durable-objects/api/alarms/)). When it fires, it calls `LiveDoor.due` and the Worker checks the database and runs the backup dispatcher for the partners with due work. The object closes expired tabs before delivering notices. It rearms the earliest deadline before starting the Worker call in the background, so a slow model cannot delay a notice, a session expiry, or settlement of an expired claim. Backup pickup still waits for the active provider call. It keeps the batch scheduled for retry until the Worker acknowledges it.
 
 - A claim sets a timer at its `claim_until`. When the timer fires, the engine fails an expired chat claim with "Doc lost this turn; ask again". The partner can select **Retry**. A runner can still reclaim an expired mail claim.
 - When the Mac's socket closes or its readiness turns unready while work waits, the object calls `LiveDoor.macGone` at once (from unit U9).
 - While prepaid credits are exhausted and work waits, the dispatcher tries one request a minute, as decision 204 allows today. It stops when no work waits.
-- The once-a-second flush and the `day` notice share the same table.
-- The `* * * * *` Cron Trigger is removed in unit U9.
+- The once-a-second flush and the `day` notice share the same table. Each `day` alarm schedules the next midnight in America/Chicago, accounting for daylight saving time.
+- Until U9 removes the `* * * * *` Cron Trigger, it requests a backup queue check through the same table. This preserves the earlier pickup for Macs that are already unready and shares the credit retry interval with due-time checks.
 
 ## What stays scheduled
 
@@ -157,7 +157,9 @@ Only work whose cause is the clock keeps a clock: the `day` notice at midnight C
 
 The first Durable Object migration only adds the class. The owner approves the exact head SHA before it merges. The deploy workflow compares migrations with the last successful deploy on main, so a failed run leaves migration changes pending. For a migration change, the workflow runs `wrangler deploy` on staging and waits for `/health` to report the deployed version before it deploys and checks production.
 
-If Foreman cannot confirm the deploy, it compares the production and staging migration lists in each commit through the target merge with the last successful deploy on main. A migration change or an unavailable comparison leaves production unconfirmed and blocks an automatic revert. If Foreman halts with `production_unconfirmed`, read the deploy run before retrying. After a failed direct deploy, turn the live channel setting off to restore polling, then fix forward.
+For deploys without migration changes, the workflow records the previous live version for each Worker. It checks a version preview before promoting it when Wrangler provides a URL. When Wrangler returns no preview URL, as happens for Workers that implement Durable Objects, it deploys directly and checks the exact version at the live `/health` endpoint. A failed live check rolls back that Worker to its previous version and stops the run. Staging must pass before production deploys.
+
+If Foreman cannot confirm the deploy, it compares the production and staging migration lists in each commit through the target merge with the last successful deploy on main. A migration change or an unavailable comparison leaves production unconfirmed and blocks an automatic revert. If Foreman halts with `production_unconfirmed`, read the deploy run before retrying. After a failed migration deploy, turn the live channel setting off to restore polling, then fix forward.
 
 The workflow applies the configured triggers after each Worker's exact-version live check on every deploy. Direct deploys and Worker creation omit cron schedules until that check passes. When U9 removes the minute cron, set `triggers.crons` to `[]` in both environments to clear the deployed schedules.
 
@@ -166,7 +168,7 @@ The workflow applies the configured triggers after each Worker's exact-version l
 Tests stay hermetic.
 
 - The object's logic is plain functions in `src/live/`: routing by tag, the once-a-second merge and its flush, `seq`, `epoch`, replay and `reset`, and the due-time table that picks the next alarm. Tests give them fake sockets and a fake clock. The runtime adapter tests cover upgrade, replay, hibernation, expiry and sign-out, and `npm run build` checks the class binding and migration.
-- `LiveDoor` is tested by calling its methods with a fake dispatcher.
+- Fake-clock tests exercise the alarm and `LiveDoor` against synthetic Doc work in a test database. The Worker build checks the self binding.
 - A database test saves a deal and checks the notices listed. It also writes a row inside a released savepoint and checks its notice is listed, writes one inside a rolled-back savepoint and checks it is not, and checks that another transaction's rows are left out.
 - The topic table test fails on a stamped table with no topic.
 - Doc queue tests check the exact notice payload and socket tags for both partners, including a rollback and a failed publish.

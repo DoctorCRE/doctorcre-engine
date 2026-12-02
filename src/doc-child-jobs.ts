@@ -15,7 +15,11 @@ import type { DocChoice, DocChoices } from "./doc-models.ts";
 import { readDocClaimPreferences } from "./doc-preferences.ts";
 import { readDocRecord, readDocRecordPick } from "./doc-reads.ts";
 import { saveDocSkillUpdate } from "./doc-skill-updates.ts";
-import { recordDocTurnChange, recordDocWorkReady } from "./live/doc-notices.ts";
+import {
+	recordDocClaim,
+	recordDocTurnChange,
+	recordDocWorkReady,
+} from "./live/doc-notices.ts";
 import { nextTransaction, setNextReadViewer } from "./next-connection.ts";
 import type { DB } from "./next-database.d.ts";
 import { ACTING_USER } from "./next-save.ts";
@@ -87,16 +91,16 @@ async function expireChildren(tx: Tx, owner: Owner) {
 		recordDocTurnChange(tx, parent_turn_id);
 }
 
-async function expireChildrenOnRead(tx: Tx) {
+export async function expireDocChildren(tx: Tx, owner: Owner) {
 	const expired = await tx
 		.selectFrom("doc_child_job")
 		.select("id")
-		.where(expiredChildren(ACTING_USER))
+		.where(expiredChildren(owner))
 		.limit(1)
 		.executeTakeFirst();
 	if (!expired) return;
-	await lockChildren(tx, ACTING_USER);
-	await expireChildren(tx, ACTING_USER);
+	await lockChildren(tx, owner);
+	await expireChildren(tx, owner);
 }
 
 const jobsFor = (tx: Tx, owner: Owner) =>
@@ -113,7 +117,7 @@ export async function listChildJobs(tx: Tx, conversation: string) {
 		rows: [storage],
 	} = await docChildStorage.execute(tx);
 	if (!storage?.installed) return [];
-	await expireChildrenOnRead(tx);
+	await expireDocChildren(tx, ACTING_USER);
 	const rows = await jobsFor(tx, ACTING_USER)
 		.where("conversation_id", "=", conversation)
 		.where(eligibleLead)
@@ -132,7 +136,7 @@ async function ownedChild(tx: Tx, id: string) {
 }
 
 export async function readChildJob(tx: Tx, id: string) {
-	await expireChildrenOnRead(tx);
+	await expireDocChildren(tx, ACTING_USER);
 	return view(await ownedChild(tx, id));
 }
 
@@ -373,6 +377,7 @@ export async function claimChildJob(
 			.returning(sql<string>`to_jsonb(claim_until) #>> '{}'`.as("claim_until"))
 			.executeTakeFirstOrThrow();
 		recordDocTurnChange(tx, job.parent_turn_id);
+		recordDocClaim(tx, "child", job.id, claim_until);
 		const exchange = clarification.safeParse(job.clarification).data;
 		return {
 			kind: "lead_child" as const,
