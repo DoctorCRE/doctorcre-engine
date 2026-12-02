@@ -6,6 +6,7 @@ import { everythingAboutMarket } from "../knowledge/market.ts";
 import { nextPartnerRead } from "../next-connection.ts";
 import type { NextSaveEnv } from "../next-door.ts";
 import { isArguments } from "../save-door.ts";
+import { useFixturePartners } from "../test-copy.ts";
 import { doorTest } from "../test-door.ts";
 import { nextChecklistStep } from "./checklist.ts";
 import { workflowSuggestions } from "./workflow-suggestions.ts";
@@ -14,8 +15,8 @@ const { db, setup, cleanup, save, request, readerUrl } = doorTest();
 const id = (n: number) =>
 	`00000000-0000-4000-8000-${String(n).padStart(12, "0")}`;
 const [
-	joe,
-	dell,
+	partnerA,
+	partnerB,
 	lease,
 	pending,
 	stepped,
@@ -41,26 +42,27 @@ const evidence = `From the checklist · ${what} is next in Negotiating`;
 
 before(async () => {
 	await setup();
+	await useFixturePartners(db);
 	await db
 		.query(`begin;
 		select set_config('engine.job', 'old_system', true), set_config('engine.user_id', '', true);
-		insert into party (id, kind, name) values ('${joe}', 'person', 'Joe Example'), ('${dell}', 'person', 'Dell Example');
-		insert into app_user (id, slug) values ('${joe}', 'joe'), ('${dell}', 'dell');
-		select set_config('engine.user_id', '${joe}', true);
+		insert into party (id, kind, name) values ('${partnerA}', 'person', 'Partner A Example'), ('${partnerB}', 'person', 'Partner B Example');
+		insert into app_user (id, slug) values ('${partnerA}', 'partner_a'), ('${partnerB}', 'partner_b');
+		select set_config('engine.user_id', '${partnerA}', true);
 		insert into deal_kind (slug, label) values ('lease', 'Lease');
 		insert into phase (slug, label) values
 			('pending', 'Prospective Client'), ('negotiation', 'Negotiating'), ('research', 'Research'),
 			('site_selection', 'Site Selection'), ('closed', 'Closed'), ('dead', 'Lost');
 		insert into deal (id, name, kind, owner_user_id, parking_reason) values
-			('${lease}', 'Example Lease', 'lease', '${joe}', null),
-			('${pending}', 'Example Pending', 'lease', '${joe}', null),
-			('${stepped}', 'Example With Step', 'lease', '${joe}', null),
-			('${suggested}', 'Example With Suggestion', 'lease', '${joe}', null),
-			('${moved}', 'Example Phase Move', 'lease', '${dell}', null),
-			('${parked}', 'Example Parked', 'lease', '${joe}', 'client_paused'),
-			('${closed}', 'Example Closed', 'lease', '${joe}', null),
-			('${dead}', 'Example Dead', 'lease', '${joe}', null),
-			('${invoiced}', 'Example Invoiced', 'lease', '${joe}', null);
+			('${lease}', 'Example Lease', 'lease', '${partnerA}', null),
+			('${pending}', 'Example Pending', 'lease', '${partnerA}', null),
+			('${stepped}', 'Example With Step', 'lease', '${partnerA}', null),
+			('${suggested}', 'Example With Suggestion', 'lease', '${partnerA}', null),
+			('${moved}', 'Example Phase Move', 'lease', '${partnerB}', null),
+			('${parked}', 'Example Parked', 'lease', '${partnerA}', 'client_paused'),
+			('${closed}', 'Example Closed', 'lease', '${partnerA}', null),
+			('${dead}', 'Example Dead', 'lease', '${partnerA}', null),
+			('${invoiced}', 'Example Invoiced', 'lease', '${partnerA}', null);
 		insert into deal_phase_change (deal_id, happened_at, phase, reason) values
 			('${lease}', '2026-01-01T12:00:00Z', 'negotiation', null),
 			('${pending}', '2026-01-01T12:00:00Z', 'pending', null),
@@ -73,9 +75,9 @@ before(async () => {
 			('${invoiced}', '2026-01-01T12:00:00Z', 'negotiation', null);
 		insert into typical_length (deal_kind, todo, days) values ('lease', 'loi_submission', 14);
 		insert into next_step (id, deal_id, what, item_title, source_ref, owner_party_id) values
-			('${itemStep}', '${lease}', 'Example checklist', 'Read the plan', 'example:plan', '${joe}');
+			('${itemStep}', '${lease}', 'Example checklist', 'Read the plan', 'example:plan', '${partnerA}');
 		insert into next_step (id, deal_id, what, owner_party_id) values
-			('${openStep}', '${stepped}', 'Call the clinic', '${joe}');
+			('${openStep}', '${stepped}', 'Call the clinic', '${partnerA}');
 		insert into imported_deal_invoiced (deal_id, invoiced_on) values ('${invoiced}', '2026-01-15');
 		select set_config('engine.job', 'agent', true), set_config('engine.user_id', '', true);
 		insert into activity (id, kind, happened_at) values
@@ -197,7 +199,7 @@ test("the deal read shows the suggestion and Home does not", async () => {
 	);
 	assert.ok(row);
 	const response = await request(
-		{ user: "joe" },
+		{ user: "partner_a" },
 		`deals/${lease}`,
 		{ method: "GET" },
 		{ DEALS_READ_SCHEMA: "next" },
@@ -206,10 +208,18 @@ test("the deal read shows the suggestion and Home does not", async () => {
 	const page: unknown = await response.json();
 	assert.ok(isArguments(page));
 	assert.deepEqual(page.workflow_suggestions, [
-		{ proposal_id: row.id, what, evidence, due_on: row.due_on },
+		{
+			proposal_id: row.id,
+			what,
+			evidence,
+			due_on: row.due_on,
+			ball_user_id: partnerA,
+			ball_display_name: "Partner A Example",
+			routing_revision: "0",
+		},
 	]);
 	const home = await request(
-		{ user: "joe" },
+		{ user: "partner_a" },
 		"home/inbox?view=dashboard&contract=home-inbox.v6",
 		{ method: "GET" },
 		{ HOME_INBOX_READ_SCHEMA: "next" },
@@ -238,7 +248,7 @@ test("Accept saves the clicking partner's step, and a decided to-do is never pro
 	assert.ok(dismissed);
 	assert.equal(
 		(
-			await save({ user: "joe" }, `proposals/${dismissed}/decision`, {
+			await save({ user: "partner_b" }, `proposals/${dismissed}/decision`, {
 				idempotency_key: randomUUID(),
 				decision: "dismiss",
 			})
@@ -250,7 +260,7 @@ test("Accept saves the clicking partner's step, and a decided to-do is never pro
 	assert.ok(again);
 	assert.equal(await pendingWhat(moved), counters);
 	const [accepted, answer] = await save(
-		{ user: "joe" },
+		{ user: "partner_b" },
 		`proposals/${again}/decision`,
 		{ idempotency_key: randomUUID(), decision: "accept" },
 	);
@@ -264,7 +274,7 @@ test("Accept saves the clicking partner's step, and a decided to-do is never pro
 		[again],
 	);
 	assert.deepEqual(step, {
-		owner: "joe",
+		owner: "partner_b",
 		what: counters,
 		due_on: (
 			await db.query<{ due_on: string }>(
@@ -276,7 +286,7 @@ test("Accept saves the clicking partner's step, and a decided to-do is never pro
 	const edited = await proposalId(lease);
 	assert.ok(edited);
 	const [editStatus, edit] = await save(
-		{ user: "dell" },
+		{ user: "partner_a" },
 		`proposals/${edited}/decision`,
 		{
 			idempotency_key: randomUUID(),
@@ -284,7 +294,7 @@ test("Accept saves the clicking partner's step, and a decided to-do is never pro
 			edits: {
 				what: "Send the RFP",
 				due_on: "2030-04-01",
-				owner_party_id: joe,
+				owner_party_id: partnerB,
 			},
 		},
 	);
@@ -298,7 +308,7 @@ test("Accept saves the clicking partner's step, and a decided to-do is never pro
 		[edited],
 	);
 	assert.deepEqual(owned, {
-		owner: "joe",
+		owner: "partner_b",
 		what: "Send the RFP",
 		due_on: "2030-04-01",
 	});
@@ -323,10 +333,10 @@ test("the keyed writer preserves old pending proposals and uses stable keys for 
 		set local engine.job = 'old_system';
 		set local engine.user_id = '';
 		insert into deal (id, name, kind, owner_user_id) values
-			('${oldPendingDeal}', 'Example Old Pending', 'lease', '${joe}'),
-			('${keyedDeal}', 'Example Renamed To-do', 'lease', '${joe}'),
-			('${legacyDecisionDeal}', 'Example Old Decision', 'lease', '${joe}'),
-			('${unworkedDeal}', 'Example New Work', 'lease', '${joe}');
+			('${oldPendingDeal}', 'Example Old Pending', 'lease', '${partnerA}'),
+			('${keyedDeal}', 'Example Renamed To-do', 'lease', '${partnerA}'),
+			('${legacyDecisionDeal}', 'Example Old Decision', 'lease', '${partnerA}'),
+			('${unworkedDeal}', 'Example New Work', 'lease', '${partnerA}');
 		insert into deal_phase_change (deal_id, happened_at, phase)
 		select id, '2026-01-01T12:00:00Z', 'negotiation'
 		from deal where id in ('${oldPendingDeal}', '${keyedDeal}', '${legacyDecisionDeal}', '${unworkedDeal}');
@@ -339,7 +349,7 @@ test("the keyed writer preserves old pending proposals and uses stable keys for 
 			('${oldDecision}', 'workflow_step', 'Example old decision', 'workflow_suggestions',
 				'${legacyDecisionDeal}', '${what}', null);
 		set local engine.job = '';
-		set local engine.user_id = '${joe}';
+		set local engine.user_id = '${partnerA}';
 		update proposal set status = 'dismissed' where id in ('${keyedDecision}', '${oldDecision}');
 		commit;`);
 	assert.equal((await run())[0], 200);
@@ -412,7 +422,7 @@ test("the workflow job saves one sourced draft for partner approval", async () =
 
 	const partnerOnly = new Hono<NextSaveEnv>();
 	partnerOnly.use(async (c, next) => {
-		c.set("stamp", { user: "joe" });
+		c.set("stamp", { user: "partner_a" });
 		await next();
 	});
 	partnerOnly.route("/", workflowSuggestions);
@@ -457,7 +467,7 @@ test("the workflow job saves one sourced draft for partner approval", async () =
 	);
 
 	const observationRead = () =>
-		nextPartnerRead(readerUrl, "joe", (tx) =>
+		nextPartnerRead(readerUrl, "partner_a", (tx) =>
 			everythingAboutMarket(tx, { market_id: market }),
 		);
 	assert.deepEqual((await observationRead())?.observations, []);
@@ -469,7 +479,7 @@ test("the workflow job saves one sourced draft for partner approval", async () =
 		{ ...saved, status: "draft", changed_by_job: "workflow_knowledge_draft" },
 	]);
 
-	await db.query("select set_config('engine.user_id', $1, false)", [joe]);
+	await db.query("select set_config('engine.user_id', $1, false)", [partnerA]);
 	const decide = (from: string, to: string) =>
 		db.query(
 			`select decide_knowledge_revision($1, 1, $2, $3,
@@ -494,10 +504,10 @@ test("a keyed suggestion that becomes ineligible leaves pending reads and is ret
 	const deal = randomUUID();
 	await db.query("begin");
 	try {
-		await db.query("select set_config('engine.user_id', $1, true)", [joe]);
+		await db.query("select set_config('engine.user_id', $1, true)", [partnerA]);
 		await db.query(
 			"insert into deal (id, name, kind, owner_user_id) values ($1, 'Example Withdrawal', 'lease', $2)",
-			[deal, joe],
+			[deal, partnerA],
 		);
 		await db.query(
 			"insert into deal_phase_change (deal_id, happened_at, phase) values ($1, '2026-01-01T12:00:00Z', 'negotiation')",
@@ -515,7 +525,7 @@ test("a keyed suggestion that becomes ineligible leaves pending reads and is ret
 		);
 	const suggestions = async () => {
 		const response = await request(
-			{ user: "joe" },
+			{ user: "partner_a" },
 			`deals/${deal}`,
 			{ method: "GET" },
 			{ DEALS_READ_SCHEMA: "next" },
@@ -528,7 +538,9 @@ test("a keyed suggestion that becomes ineligible leaves pending reads and is ret
 	const park = async (reason: string | null) => {
 		await db.query("begin");
 		try {
-			await db.query("select set_config('engine.user_id', $1, true)", [joe]);
+			await db.query("select set_config('engine.user_id', $1, true)", [
+				partnerA,
+			]);
 			await db.query("update deal set parking_reason = $2 where id = $1", [
 				deal,
 				reason,
@@ -549,7 +561,7 @@ test("a keyed suggestion that becomes ineligible leaves pending reads and is ret
 
 	assert.deepEqual(await suggestions(), []);
 	const [stale] = await save(
-		{ user: "joe" },
+		{ user: "partner_a" },
 		`proposals/${original.id}/decision`,
 		{
 			idempotency_key: randomUUID(),

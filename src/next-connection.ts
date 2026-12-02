@@ -16,7 +16,7 @@ const modes = {
 		isolation: "read committed",
 		access: "read write",
 		setup: sql.raw(
-			"set local role engine; set local search_path = next, pg_temp; set local TimeZone = 'UTC'",
+			"set local role engine; set local search_path = next, pg_temp; set local TimeZone = 'UTC'; set local engine.attention_sweep_holds = 'on'",
 		),
 	},
 	job: {

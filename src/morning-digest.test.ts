@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { type TestContext, test } from "node:test";
+import type { AttentionSweepPush } from "./attention-sweeps.ts";
 import { runContractDateWarnings } from "./deals/date-warnings.ts";
 import {
 	DEFAULT_MORNING_DIGEST_DELIVERY_TIME,
@@ -12,19 +13,21 @@ import {
 	morningDigestDedupeKey,
 	runMorningDigest,
 } from "./morning-digest.ts";
-import { readSchema } from "./test-copy.ts";
+import { readSchema, useFixturePartners } from "./test-copy.ts";
+import { workingDocTurn } from "./test-doc-skill-update.ts";
 import { doorTest } from "./test-door.ts";
 
-const joeCaller = { user: "joe" };
-const dellCaller = { user: "dell" };
+const joeCaller = { user: "partner_a" };
+const dellCaller = { user: "partner_b" };
 const digestJob = { job: "morning_digest" };
 
 async function digestFixture(t: TestContext) {
 	const door = doorTest();
 	await door.setup();
+	await useFixturePartners(door.db);
 	t.after(door.cleanup);
-	const joe = randomUUID();
-	const dell = randomUUID();
+	const partnerA = randomUUID();
+	const partnerB = randomUUID();
 	const deal = randomUUID();
 	const dealTwo = randomUUID();
 	const dellDeal = randomUUID();
@@ -33,15 +36,15 @@ async function digestFixture(t: TestContext) {
 		insert into phase (slug, label) values ('negotiation', 'Negotiating'), ('closed', 'Closed');
 		insert into deal_kind (slug, label) values ('lease', 'Lease');
 		insert into party (id, kind, name) values
-			('${joe}', 'person', 'Example Joe'),
-			('${dell}', 'person', 'Example Dell');
+			('${partnerA}', 'person', 'Example Partner A'),
+			('${partnerB}', 'person', 'Example Partner B');
 		insert into app_user (id, slug) values
-			('${joe}', 'joe'),
-			('${dell}', 'dell');
+			('${partnerA}', 'partner_a'),
+			('${partnerB}', 'partner_b');
 		insert into deal (id, name, kind, owner_user_id) values
-			('${deal}', 'Example Clinic Lease', 'lease', '${joe}'),
-			('${dealTwo}', 'Example Dental Expansion', 'lease', '${joe}'),
-			('${dellDeal}', 'Example Surgery Center', 'lease', '${dell}');
+			('${deal}', 'Example Clinic Lease', 'lease', '${partnerA}'),
+			('${dealTwo}', 'Example Dental Expansion', 'lease', '${partnerA}'),
+			('${dellDeal}', 'Example Surgery Center', 'lease', '${partnerB}');
 		insert into deal_phase_change (deal_id, happened_at, phase) values
 			('${deal}', '2026-01-01T12:00:00Z', 'negotiation'),
 			('${dealTwo}', '2026-01-01T12:00:00Z', 'negotiation'),
@@ -327,8 +330,8 @@ async function digestFixture(t: TestContext) {
 
 	return {
 		...door,
-		joe,
-		dell,
+		partnerA,
+		partnerB,
 		deal,
 		dealTwo,
 		dellDeal,
@@ -349,8 +352,8 @@ test("G15 defaults off and sends independently at each partner's chosen Central 
 	assert.equal(DEFAULT_MORNING_DIGEST_DELIVERY_TIME, "07:30");
 	assert.equal(MORNING_DIGEST_CUTOFF_TIME, "12:00");
 
-	await fx.setPushPreference(fx.joe, { pushToDevice: true });
-	await fx.setPushPreference(fx.dell, { pushToDevice: true });
+	await fx.setPushPreference(fx.partnerA, { pushToDevice: true });
+	await fx.setPushPreference(fx.partnerB, { pushToDevice: true });
 
 	const delivered: MorningDigestPushPayload[] = [];
 	const sender: MorningDigestPushSender = {
@@ -366,7 +369,7 @@ test("G15 defaults off and sends independently at each partner's chosen Central 
 	assert.equal(defaultOff.push.delivered, 0);
 	assert.equal(delivered.length, 0);
 
-	// Enable Joe at 07:30 Central and Dell at 08:15 Central on 2026-06-09 (effective before 2026-06-10).
+	// Enable Partner A at 07:30 Central and Partner B at 08:15 Central on 2026-06-09 (effective before 2026-06-10).
 	t.mock.timers.enable({
 		apis: ["Date"],
 		now: Date.parse("2026-06-09T15:00:00Z"),
@@ -380,11 +383,11 @@ test("G15 defaults off and sends independently at each partner's chosen Central 
 		deliveryTime: "08:15",
 	});
 
-	// Seed Joe's authorized Home facts for 2026-06-10 (CDT, UTC-5):
+	// Seed Partner A's authorized Home facts for 2026-06-10 (CDT, UTC-5):
 	// - 2 meetings today (1 tomorrow should NOT count)
 	// - 1 late step (due 2026-06-08), 1 due today (2026-06-10), 1 future (2026-06-12), 1 held, 1 snoozed, 1 dropped
 	// - 1 pending reply draft (1 dropped reply draft should NOT count)
-	await fx.seedAgenda(fx.joe, "2026-06-10T11:00:00Z", [
+	await fx.seedAgenda(fx.partnerA, "2026-06-10T11:00:00Z", [
 		{
 			start: "2026-06-10T14:00:00Z",
 			end: "2026-06-10T14:30:00Z",
@@ -403,61 +406,61 @@ test("G15 defaults off and sends independently at each partner's chosen Central 
 	]);
 	await fx.addStep({
 		dealId: fx.deal,
-		ownerId: fx.joe,
+		ownerId: fx.partnerA,
 		what: "Send revised LOI",
 		dueOn: "2026-06-08",
 	});
 	await fx.addStep({
 		dealId: fx.dealTwo,
-		ownerId: fx.joe,
+		ownerId: fx.partnerA,
 		what: "Confirm tour time",
 		dueOn: "2026-06-10",
 	});
 	await fx.addStep({
-		dealId: await fx.addDeal("Example Future Deal", fx.joe),
-		ownerId: fx.joe,
+		dealId: await fx.addDeal("Example Future Deal", fx.partnerA),
+		ownerId: fx.partnerA,
 		what: "Future follow-up",
 		dueOn: "2026-06-12",
 	});
 	await fx.addStep({
-		dealId: await fx.addDeal("Example Held Deal", fx.joe),
-		ownerId: fx.joe,
+		dealId: await fx.addDeal("Example Held Deal", fx.partnerA),
+		ownerId: fx.partnerA,
 		what: "Held step",
 		dueOn: "2026-06-07",
 		holdUntil: "2026-06-15",
 	});
 	await fx.addStep({
-		dealId: await fx.addDeal("Example Snoozed Deal", fx.joe),
-		ownerId: fx.joe,
+		dealId: await fx.addDeal("Example Snoozed Deal", fx.partnerA),
+		ownerId: fx.partnerA,
 		what: "Snoozed step",
 		dueOn: "2026-06-07",
 		snoozedUntil: "2026-06-11T14:00:00Z",
 	});
 	await fx.addStep({
-		dealId: await fx.addDeal("Example Dropped Deal", fx.joe),
-		ownerId: fx.joe,
+		dealId: await fx.addDeal("Example Dropped Deal", fx.partnerA),
+		ownerId: fx.partnerA,
 		what: "Dropped step",
 		dueOn: "2026-06-07",
 		dropped: true,
 	});
 	await fx.addPendingReplyDraft({
-		ownerId: fx.joe,
+		ownerId: fx.partnerA,
 		dealId: fx.deal,
 		happenedAt: "2026-06-10T10:00:00Z",
 		subject: "Lease comments",
 	});
 	await fx.addPendingReplyDraft({
-		ownerId: fx.joe,
+		ownerId: fx.partnerA,
 		dealId: fx.deal,
 		happenedAt: "2026-06-10T10:05:00Z",
 		subject: "Dismissed draft",
 		dismissed: true,
 	});
 
-	// Dell has 0 meetings, 1 late step on dellDeal, and 0 waiting replies (Joe's facts must never leak to Dell).
+	// Partner B has 0 meetings, 1 late step on dellDeal, and 0 waiting replies (Partner A's facts must never leak to Partner B).
 	await fx.addStep({
 		dealId: fx.dellDeal,
-		ownerId: fx.dell,
+		ownerId: fx.partnerB,
 		what: "Call attorney",
 		dueOn: "2026-06-09",
 	});
@@ -467,15 +470,15 @@ test("G15 defaults off and sends independently at each partner's chosen Central 
 	assert.deepEqual(beforeJoe.sweep, { created: 2, existing: 0 });
 	assert.equal(beforeJoe.push.delivered, 0);
 
-	// 2026-06-10 07:30 CDT (12:30Z): Joe sends; Dell still waits for 08:15.
+	// 2026-06-10 07:30 CDT (12:30Z): Partner A sends; Partner B still waits for 08:15.
 	const atJoe = await fx.runAt("2026-06-10T12:30:00Z", sender);
 	assert.deepEqual(atJoe.sweep, { created: 0, existing: 2 });
 	assert.equal(atJoe.push.delivered, 1);
 	assert.equal(delivered.length, 1);
 	assert.deepEqual(delivered[0], {
-		dedupe_key: morningDigestDedupeKey(fx.joe, "2026-06-10"),
+		dedupe_key: morningDigestDedupeKey(fx.partnerA, "2026-06-10"),
 		delivery_id: delivered[0]?.delivery_id,
-		user_id: fx.joe,
+		user_id: fx.partnerA,
 		summary_on: "2026-06-10",
 		scheduled_for: "2026-06-10T12:30:00.000Z",
 		title: "Morning summary",
@@ -491,16 +494,16 @@ test("G15 defaults off and sends independently at each partner's chosen Central 
 		contract_warning_line: null,
 	});
 
-	// Repeated tick at 07:31 CDT: Joe is never sent twice.
+	// Repeated tick at 07:31 CDT: Partner A is never sent twice.
 	const repeatJoe = await fx.runAt("2026-06-10T12:31:00Z", sender);
 	assert.equal(repeatJoe.push.delivered, 0);
 	assert.equal(delivered.length, 1);
 
-	// 2026-06-10 08:15 CDT (13:15Z): Dell sends with only Dell's authorized facts.
+	// 2026-06-10 08:15 CDT (13:15Z): Partner B sends with only Partner B's authorized facts.
 	const atDell = await fx.runAt("2026-06-10T13:15:00Z", sender);
 	assert.equal(atDell.push.delivered, 1);
 	assert.equal(delivered.length, 2);
-	assert.equal(delivered[1]?.user_id, fx.dell);
+	assert.equal(delivered[1]?.user_id, fx.partnerB);
 	assert.equal(delivered[1]?.open_url, "/");
 	assert.deepEqual(delivered[1]?.counts, {
 		meetings_today: 0,
@@ -529,7 +532,7 @@ test("G15 formats 0, 1, and multiple same-day contract date warnings per Q24 and
 		"2 contract date warnings due today",
 	);
 
-	await fx.setPushPreference(fx.joe, { pushToDevice: true });
+	await fx.setPushPreference(fx.partnerA, { pushToDevice: true });
 	t.mock.timers.enable({
 		apis: ["Date"],
 		now: Date.parse("2026-03-07T15:00:00Z"),
@@ -619,8 +622,8 @@ test("G15 holds during quiet hours before noon Central and expires cleanly at 12
 		apis: ["Date"],
 		now: Date.parse("2026-06-14T15:00:00Z"),
 	});
-	// Joe: quiet hours 22:00-09:00 (ends before noon -> delayed delivery at 09:00 CDT).
-	await fx.setPushPreference(fx.joe, {
+	// Partner A: quiet hours 22:00-09:00 (ends before noon -> delayed delivery at 09:00 CDT).
+	await fx.setPushPreference(fx.partnerA, {
 		pushToDevice: true,
 		quietFrom: "22:00",
 		quietUntil: "09:00",
@@ -629,8 +632,8 @@ test("G15 holds during quiet hours before noon Central and expires cleanly at 12
 		enabled: true,
 		deliveryTime: "07:30",
 	});
-	// Dell: quiet hours 22:00-13:00 (extends past noon -> expires at 12:00 CDT and NEVER sends).
-	await fx.setPushPreference(fx.dell, {
+	// Partner B: quiet hours 22:00-13:00 (extends past noon -> expires at 12:00 CDT and NEVER sends).
+	await fx.setPushPreference(fx.partnerB, {
 		pushToDevice: true,
 		quietFrom: "22:00",
 		quietUntil: "13:00",
@@ -653,24 +656,24 @@ test("G15 holds during quiet hours before noon Central and expires cleanly at 12
 	assert.equal(at730.push.held_quiet, 2);
 	assert.equal(at730.push.delivered, 0);
 
-	// 2026-06-15 09:00 CDT (14:00Z): Joe's quiet hours end before noon -> Joe delivers; Dell still held.
+	// 2026-06-15 09:00 CDT (14:00Z): Partner A's quiet hours end before noon -> Partner A delivers; Partner B still held.
 	const at900 = await fx.runAt("2026-06-15T14:00:00Z", sender);
 	assert.equal(at900.push.delivered, 1);
 	assert.equal(at900.push.held_quiet, 1);
 	assert.equal(delivered.length, 1);
-	assert.equal(delivered[0]?.user_id, fx.joe);
+	assert.equal(delivered[0]?.user_id, fx.partnerA);
 
-	// 2026-06-15 11:59 CDT (16:59Z): Dell still held.
+	// 2026-06-15 11:59 CDT (16:59Z): Partner B still held.
 	const at1159 = await fx.runAt("2026-06-15T16:59:00Z", sender);
 	assert.equal(at1159.push.held_quiet, 1);
 	assert.equal(at1159.push.skipped_expired, 0);
 
-	// 2026-06-15 12:00 CDT (17:00Z): noon cutoff expires Dell cleanly!
+	// 2026-06-15 12:00 CDT (17:00Z): noon cutoff expires Partner B cleanly!
 	const atNoon = await fx.runAt("2026-06-15T17:00:00Z", sender);
 	assert.equal(atNoon.push.skipped_expired, 1);
 	assert.equal(atNoon.push.delivered, 0);
 
-	// 2026-06-15 13:05 CDT (18:05Z): after quiet hours end in afternoon, Dell is NEVER sent.
+	// 2026-06-15 13:05 CDT (18:05Z): after quiet hours end in afternoon, Partner B is NEVER sent.
 	const afternoon = await fx.runAt("2026-06-15T18:05:00Z", sender);
 	assert.equal(afternoon.push.delivered, 0);
 	assert.equal(delivered.length, 1);
@@ -679,7 +682,7 @@ test("G15 holds during quiet hours before noon Central and expires cleanly at 12
 		rows: [dellRow],
 	} = await fx.db.query<{ push_state: string; push_error: string | null }>(
 		`select push_state, push_error from morning_digest_delivery where user_id = $1 and summary_on = '2026-06-15'`,
-		[fx.dell],
+		[fx.partnerB],
 	);
 	assert.deepEqual(dellRow, {
 		push_state: "skipped",
@@ -687,7 +690,7 @@ test("G15 holds during quiet hours before noon Central and expires cleanly at 12
 	});
 
 	// Outage past noon on next day (2026-06-16): first tick at 12:05 CDT skips cleanly without sending.
-	await fx.setPushPreference(fx.joe, { pushToDevice: true });
+	await fx.setPushPreference(fx.partnerA, { pushToDevice: true });
 	const outageRun = await fx.runAt("2026-06-16T17:05:00Z", sender);
 	assert.equal(outageRun.push.skipped_expired, 2);
 	assert.equal(outageRun.push.delivered, 0);
@@ -696,8 +699,8 @@ test("G15 holds during quiet hours before noon Central and expires cleanly at 12
 
 test("G15 honors same-day delivery_time edits, future-only effective_from, opt-out, and unconfigured push sender", async (t) => {
 	const fx = await digestFixture(t);
-	await fx.setPushPreference(fx.joe, { pushToDevice: true });
-	await fx.setPushPreference(fx.dell, { pushToDevice: true });
+	await fx.setPushPreference(fx.partnerA, { pushToDevice: true });
+	await fx.setPushPreference(fx.partnerB, { pushToDevice: true });
 	t.mock.timers.enable({
 		apis: ["Date"],
 		now: Date.parse("2026-07-09T15:00:00Z"),
@@ -724,8 +727,8 @@ test("G15 honors same-day delivery_time edits, future-only effective_from, opt-o
 	assert.equal(midnight.sweep.created, 2);
 
 	// At 07:00 CDT (12:00Z):
-	// - Joe moves delivery_time 07:30 -> 09:00 (future slot: must wait until 09:00 CDT).
-	// - Dell moves delivery_time 07:30 -> 06:00 (passed slot < effective_from 07:00: must skip).
+	// - Partner A moves delivery_time 07:30 -> 09:00 (future slot: must wait until 09:00 CDT).
+	// - Partner B moves delivery_time 07:30 -> 06:00 (passed slot < effective_from 07:00: must skip).
 	t.mock.timers.setTime(Date.parse("2026-07-10T12:00:00Z"));
 	await fx.setMorningPreference(joeCaller, {
 		enabled: true,
@@ -738,23 +741,23 @@ test("G15 honors same-day delivery_time edits, future-only effective_from, opt-o
 		expectedRevision: 1,
 	});
 
-	// At 07:30 CDT: Joe must NOT send yet; Dell's passed 06:00 slot is skipped.
+	// At 07:30 CDT: Partner A must NOT send yet; Partner B's passed 06:00 slot is skipped.
 	const at730 = await fx.runAt("2026-07-10T12:30:00Z", sender);
 	assert.equal(at730.push.delivered, 0);
 	assert.equal(at730.push.skipped_expired, 1);
 
-	// No push sender bound at 09:00 CDT: leaves Joe's row unreserved (pending).
+	// No push sender bound at 09:00 CDT: leaves Partner A's row unreserved (pending).
 	const noSender = await fx.runAt("2026-07-10T14:00:00Z");
 	assert.equal(noSender.push.delivered, 0);
 
-	// With push sender at 09:00 CDT: Joe delivers with updated scheduled_for (09:00 CDT = 14:00Z).
+	// With push sender at 09:00 CDT: Partner A delivers with updated scheduled_for (09:00 CDT = 14:00Z).
 	const at900 = await fx.runAt("2026-07-10T14:00:00Z", sender);
 	assert.equal(at900.push.delivered, 1);
 	assert.equal(delivered.length, 1);
-	assert.equal(delivered[0]?.user_id, fx.joe);
+	assert.equal(delivered[0]?.user_id, fx.partnerA);
 	assert.equal(delivered[0]?.scheduled_for, "2026-07-10T14:00:00.000Z");
 
-	// Next day 2026-07-11: Joe disables before delivery -> skipped_opted_out while Dell's future 06:00 slot delivers.
+	// Next day 2026-07-11: Partner A disables before delivery -> skipped_opted_out while Partner B's future 06:00 slot delivers.
 	await fx.runAt("2026-07-11T05:01:00Z", sender);
 	t.mock.timers.setTime(Date.parse("2026-07-11T13:00:00Z"));
 	await fx.setMorningPreference(joeCaller, {
@@ -765,13 +768,13 @@ test("G15 honors same-day delivery_time edits, future-only effective_from, opt-o
 	const optedOut = await fx.runAt("2026-07-11T14:00:00Z", sender);
 	assert.equal(optedOut.push.skipped_opted_out, 1);
 	assert.equal(optedOut.push.delivered, 1);
-	assert.equal(delivered[1]?.user_id, fx.dell);
+	assert.equal(delivered[1]?.user_id, fx.partnerB);
 
 	const {
 		rows: [joeOptOutRow],
 	} = await fx.db.query<{ push_state: string; push_error: string | null }>(
 		`select push_state, push_error from morning_digest_delivery where user_id = $1 and summary_on = '2026-07-11'`,
-		[fx.joe],
+		[fx.partnerA],
 	);
 	assert.deepEqual(joeOptOutRow, {
 		push_state: "skipped",
@@ -779,7 +782,7 @@ test("G15 honors same-day delivery_time edits, future-only effective_from, opt-o
 	});
 
 	// Device-level push_to_device = false also skips delivery cleanly on 2026-07-12.
-	await fx.setPushPreference(fx.dell, { pushToDevice: false });
+	await fx.setPushPreference(fx.partnerB, { pushToDevice: false });
 	const deviceOff = await fx.runAt("2026-07-12T11:00:00Z", sender);
 	assert.equal(deviceOff.push.skipped_opted_out, 1);
 	assert.equal(deviceOff.push.delivered, 0);
@@ -787,7 +790,7 @@ test("G15 honors same-day delivery_time edits, future-only effective_from, opt-o
 
 test("G15 sender boundary prevents overlapping double-sends, preserves frozen payloads on retry, and reconciles stale leases with CAS", async (t) => {
 	const fx = await digestFixture(t);
-	await fx.setPushPreference(fx.joe, { pushToDevice: true });
+	await fx.setPushPreference(fx.partnerA, { pushToDevice: true });
 	t.mock.timers.enable({
 		apis: ["Date"],
 		now: Date.parse("2026-08-09T15:00:00Z"),
@@ -815,7 +818,7 @@ test("G15 sender boundary prevents overlapping double-sends, preserves frozen pa
 	// Add a new late step AFTER refusal — retry MUST still send the frozen payload!
 	await fx.addStep({
 		dealId: fx.deal,
-		ownerId: fx.joe,
+		ownerId: fx.partnerA,
 		what: "Late step added after payload froze",
 		dueOn: "2026-08-01",
 	});
@@ -943,7 +946,7 @@ test("G15 sender boundary prevents overlapping double-sends, preserves frozen pa
 		`select push_state, push_error, push_attempt_count
 		from morning_digest_delivery
 		where user_id = $1 and summary_on = '2026-08-12'`,
-		[fx.joe],
+		[fx.partnerA],
 	);
 	assert.deepEqual(staleRow, {
 		push_state: "delivered",
@@ -1023,7 +1026,7 @@ test("G15 sender boundary prevents overlapping double-sends, preserves frozen pa
 		rows: [missedRow],
 	} = await fx.db.query<{ push_state: string; push_error: string | null }>(
 		`select push_state, push_error from morning_digest_delivery where user_id = $1 and summary_on = '2026-08-15'`,
-		[fx.joe],
+		[fx.partnerA],
 	);
 	assert.deepEqual(missedRow, {
 		push_state: "skipped",
@@ -1050,4 +1053,200 @@ test("G15 job route enforces morning_digest job identity and schema/add-morning-
 	const migration = await readSchema("add-morning-digest.sql");
 	await fx.db.query(migration);
 	await fx.db.query(migration);
+});
+
+test("Morning summary sends earlier on its own and combines only when the sweep and summary are both due", async (t) => {
+	for (const [quietUntil, retryReady] of [
+		["07:00", false],
+		["08:30", false],
+		["08:30", true],
+	] as const) {
+		await t.test(
+			`quiet hours end at ${quietUntil} Central, retry ready ${retryReady}`,
+			async (subtest) => {
+				const fx = await digestFixture(subtest);
+				await fx.setPushPreference(fx.partnerA, {
+					pushToDevice: true,
+					quietFrom: "22:00",
+					quietUntil,
+				});
+				await fx.db.query(
+					`insert into morning_digest_preference (user_id, enabled, delivery_time)
+				values ($1, true, '07:30')`,
+					[fx.partnerA],
+				);
+				const doc = await workingDocTurn(
+					fx.db,
+					fx.writerUrl,
+					fx.partnerA,
+					"deal",
+				);
+				assert.equal(await doc.finish("result"), 204);
+				await fx.db.query(`begin; set local engine.user_id = '${fx.partnerA}';
+				update home_update set created_at = '2026-12-02T07:00:00Z' where event_key = '${doc.turn_id}';
+				commit;`);
+				const summary: MorningDigestPushPayload[] = [];
+				const sweep: AttentionSweepPush[] = [];
+				let committed: unknown;
+				const tick = (instant: string) =>
+					runMorningDigest(
+						{
+							DATABASE: { connectionString: fx.readerUrl },
+							DATABASE_WRITER: { connectionString: fx.writerUrl },
+							ATTENTION_SWEEP_PUSH: {
+								deliverSummary: async (payload) => {
+									summary.push(payload);
+									if (quietUntil === "08:30") {
+										const { rows } = await fx.db.query(
+											`
+								select m.push_state, s.window_at = m.sweep_window_at as fenced,
+									e.reserved_at = m.push_reserved_at as consumed
+								from morning_digest_delivery m
+								join attention_sweep_delivery s on s.user_id = m.user_id
+								join doc_skill_push_event e on e.user_id = m.user_id
+								where m.user_id = $1
+							`,
+											[fx.partnerA],
+										);
+										committed = rows;
+										return {
+											status: "pre_dispatch_refusal",
+											reason: "Synthetic refusal",
+										};
+									}
+									return { status: "delivered" };
+								},
+								deliver: async (payload) => {
+									sweep.push(payload);
+								},
+							},
+						},
+						new Date(instant),
+					);
+				await tick("2026-12-02T13:30:00Z");
+				assert.equal(summary.length, quietUntil === "07:00" ? 1 : 0);
+				assert.deepEqual(sweep, []);
+				await tick("2026-12-02T14:00:00Z");
+				assert.equal(sweep.length, quietUntil === "07:00" ? 1 : 0);
+				if (quietUntil === "08:30") {
+					if (retryReady) {
+						await fx.db.query(
+							`
+							update morning_digest_delivery
+							set push_state = 'retry_ready', push_attempt_count = 1,
+								push_payload = jsonb_build_object(
+									'dedupe_key', dedupe_key, 'delivery_id', id, 'user_id', user_id,
+									'summary_on', summary_on, 'scheduled_for', scheduled_for,
+									'title', 'Morning summary', 'body', 'Example previously prepared summary.',
+									'open_url', '/', 'counts', jsonb_build_object(), 'contract_warning_line', null
+								)
+							where user_id = $1
+						`,
+							[fx.partnerA],
+						);
+					}
+					const due = "2026-12-02T14:30:00Z";
+					if (!retryReady) {
+						await fx.db.query(`
+							create function refuse_example_sweep() returns trigger language plpgsql as $$
+								begin raise exception 'Synthetic reservation refusal'; end
+							$$;
+							create trigger refuse_example_sweep before update of reserved_at on doc_skill_push_event
+								for each row execute function refuse_example_sweep()
+						`);
+						await assert.rejects(tick(due), /Synthetic reservation refusal/);
+						await fx.db.query(
+							"drop trigger refuse_example_sweep on doc_skill_push_event; drop function refuse_example_sweep()",
+						);
+						const { rows } = await fx.db.query(
+							`
+							select push_state, (select count(*)::int from attention_sweep_delivery where user_id = $1) as sweeps
+							from morning_digest_delivery where user_id = $1
+						`,
+							[fx.partnerA],
+						);
+						assert.deepEqual(rows, [{ push_state: "pending", sweeps: 0 }]);
+						assert.equal(summary.length, 0);
+					}
+
+					await Promise.all([tick(due), tick(due)]);
+					assert.deepEqual(committed, [
+						{ push_state: "combined", fenced: true, consumed: true },
+					]);
+				}
+				await tick("2026-12-02T14:31:00Z");
+				assert.equal(summary.length, 1);
+				assert.deepEqual(
+					summary[0]?.attention_sweep,
+					quietUntil === "07:00"
+						? undefined
+						: { scheduled_at: "2026-12-02T14:00:00.000Z", item_count: 1 },
+				);
+				assert.equal(sweep.length, quietUntil === "07:00" ? 1 : 0);
+			},
+		);
+	}
+});
+
+test("An opted-out or expired summary leaves the Morning Sweep independently eligible", async (t) => {
+	for (const enabled of [false, true]) {
+		await t.test(
+			enabled ? "after the Central noon cutoff" : "summary off",
+			async (subtest) => {
+				const fx = await digestFixture(subtest);
+				await fx.setPushPreference(fx.partnerA, {
+					pushToDevice: true,
+					quietFrom: "22:00",
+					quietUntil: "07:00",
+				});
+				await fx.db.query(
+					"insert into morning_digest_preference (user_id, enabled) values ($1, $2)",
+					[fx.partnerA, enabled],
+				);
+				const doc = await workingDocTurn(
+					fx.db,
+					fx.writerUrl,
+					fx.partnerA,
+					"deal",
+				);
+				assert.equal(await doc.finish("result"), 204);
+				await fx.db.query(`begin; set local engine.user_id = '${fx.partnerA}';
+				update home_update set created_at = '2026-12-02T07:00:00Z' where event_key = '${doc.turn_id}';
+				commit;`);
+				const summary: MorningDigestPushPayload[] = [];
+				const sweep: AttentionSweepPush[] = [];
+				await runMorningDigest(
+					{
+						DATABASE: { connectionString: fx.readerUrl },
+						DATABASE_WRITER: { connectionString: fx.writerUrl },
+						MORNING_DIGEST_PUSH: {
+							deliver: async (payload) => {
+								summary.push(payload);
+								return undefined;
+							},
+						},
+						ATTENTION_SWEEP_PUSH: {
+							deliver: async (payload) => {
+								sweep.push(payload);
+							},
+						},
+					},
+					new Date(enabled ? "2026-12-02T18:10:00Z" : "2026-12-02T14:00:00Z"),
+				);
+				assert.deepEqual(summary, []);
+				assert.deepEqual(
+					sweep.map(({ window_at, item_count }) => [window_at, item_count]),
+					[["2026-12-02T14:00:00.000Z", 1]],
+				);
+				const { rows } = await fx.db.query(
+					"select push_state, push_error from morning_digest_delivery where user_id = $1",
+					[fx.partnerA],
+				);
+				assert.deepEqual(
+					rows,
+					enabled ? [{ push_state: "skipped", push_error: "noon_cutoff" }] : [],
+				);
+			},
+		);
+	}
 });

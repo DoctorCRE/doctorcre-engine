@@ -30,6 +30,7 @@ const preferences = {
 	quiet_from: "22:00",
 	quiet_until: "07:00",
 	push_to_device: true,
+	sweep_times: ["09:00", "13:00", "17:00"],
 };
 
 test("A partner with no saved preferences reads the defaults", async () => {
@@ -38,6 +39,7 @@ test("A partner with no saved preferences reads the defaults", async () => {
 		quiet_from: null,
 		quiet_until: null,
 		push_to_device: false,
+		sweep_times: ["08:00", "12:30", "16:30"],
 		base_version: 0,
 	});
 });
@@ -62,12 +64,28 @@ test("Saving preferences checks the zone, quiet hours and version", async () => 
 	await refused({ quiet_until: "22:00" }, "invalid_field_value");
 	await refused({ quiet_until: null }, "invalid_field_value");
 	await refused({ quiet_from: "24:00" }, "invalid_field_value");
+	for (const sweep_times of [
+		[],
+		["08:00", "08:00"],
+		["13:00", "08:00"],
+		["08:00:01"],
+		["06:00", "07:00", "08:00", "09:00", "10:00"],
+		["24:00"],
+		["8:00"],
+		null,
+	]) {
+		assert.deepEqual(
+			(await refused({ sweep_times }, "invalid_field_value")).fields,
+			["sweep_times"],
+		);
+	}
 
-	const [status, saved] = await save(alex, "preferences", {
+	const request = {
 		idempotency_key: randomUUID(),
 		base_version: 0,
 		...preferences,
-	});
+	};
+	const [status, saved] = await save(alex, "preferences", request);
 	assert.equal(status, 200);
 	assert.equal(typeof saved.base_version, "number");
 	assert.deepEqual(await read(alex), {
@@ -81,14 +99,20 @@ test("Saving preferences checks the zone, quiet hours and version", async () => 
 			.current_version,
 		saved.base_version,
 	);
+	const { sweep_times, ...oldApp } = preferences;
 	const [, cleared] = await save(alex, "preferences", {
 		idempotency_key: randomUUID(),
 		base_version: saved.base_version,
-		...preferences,
+		...oldApp,
 		quiet_from: null,
 		quiet_until: null,
 	});
 	assert.equal((await read(alex)).quiet_from, null);
+	assert.deepEqual(cleared.sweep_times, sweep_times);
+	assert.deepEqual(await save(alex, "preferences", request), [
+		200,
+		{ ...saved, replayed: true },
+	]);
 	assert.ok(Number(cleared.base_version) > Number(saved.base_version));
 });
 

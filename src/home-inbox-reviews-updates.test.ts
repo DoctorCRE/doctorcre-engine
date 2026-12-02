@@ -97,7 +97,11 @@ async function checkCompletionReview(callFollowUp: boolean) {
 			id: call,
 			quote: "I received the survey.",
 		},
-		completion_review: { next_step_id: step, can_resolve: true },
+		completion_review: {
+			next_step_id: step,
+			can_resolve: true,
+			routing_revision: "0",
+		},
 	});
 	const today = await request(
 		alex,

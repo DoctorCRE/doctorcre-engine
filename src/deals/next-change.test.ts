@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { after, before, test } from "node:test";
 import { isArguments } from "../save-door.ts";
+import { useFixturePartners } from "../test-copy.ts";
 import { type Caller, doorTest } from "../test-door.ts";
 
 const { db, setup, cleanup, save: saveAt, request } = doorTest();
@@ -9,15 +10,16 @@ const id = (n: number) =>
 	`00000000-0000-4000-8000-${String(n).padStart(12, "0")}`;
 const [ALEX, BLAIR] = [id(1), id(2)];
 const [CLIENT, MARKET, LEASE, PROPERTY] = [id(3), id(4), id(5), id(6)];
-const partner = { user: "alex" };
-const assistant = { job: "agent", for_user: "blair" };
+const partner = { user: "partner_a" };
+const assistant = { job: "agent", for_user: "partner_b" };
 
 before(async () => {
 	await setup();
+	await useFixturePartners(db);
 	await db.query(`begin; select set_config('engine.job', 'old_system', true);
 		insert into job values ('call_capture', 'Example call capture');
 		insert into party (id, kind, name) values ('${ALEX}', 'person', 'Alex Example'), ('${BLAIR}', 'person', 'Blair Example');
-		insert into app_user (id, slug) values ('${ALEX}', 'alex'), ('${BLAIR}', 'blair');
+		insert into app_user (id, slug) values ('${ALEX}', 'partner_a'), ('${BLAIR}', 'partner_b');
 		insert into phase values ('touring', 'Touring'), ('negotiation', 'Negotiation'), ('closed', 'Closed'), ('dead', 'Dead');
 		insert into how_found values ('referral', 'Referral');
 		insert into role values ('client', 'Client'), ('client_contact', 'Client contact'), ('lead', 'Lead');
@@ -81,9 +83,14 @@ const dealNow = async (deal: string) =>
 test("the database reserves open names across partners and allows reuse after closing", async () => {
 	const original = id(27);
 	const name = "  example deal 27  ";
-	const args = { name, client_id: CLIENT, owner: "blair", phase: "touring" };
+	const args = {
+		name,
+		client_id: CLIENT,
+		owner: "partner_b",
+		phase: "touring",
+	};
 	const add = () =>
-		saveAt({ user: "blair" }, "deals", {
+		saveAt({ user: "partner_b" }, "deals", {
 			...args,
 			idempotency_key: randomUUID(),
 		});
@@ -122,10 +129,10 @@ test("a partner's field change and phase move land once, stamped with the partne
 	const args = {
 		idempotency_key: randomUUID(),
 		seen_change_id: await seen(deal),
-		fields: { owner: "blair", needs_attention: true },
+		fields: { owner: "partner_b", needs_attention: true },
 		phase: { from: "touring", to: "negotiation" },
 	};
-	const [status, answer] = await save({ user: "alex" }, deal, args);
+	const [status, answer] = await save({ user: "partner_a" }, deal, args);
 	assert.deepEqual(
 		[status, answer],
 		[
@@ -139,18 +146,18 @@ test("a partner's field change and phase move land once, stamped with the partne
 	);
 	assert.ok(String(answer.phase_changed_at) > "2026-01-05");
 	assert.deepEqual(await dealNow(deal), {
-		owner: "blair",
+		owner: "partner_b",
 		needs_attention: true,
-		by_user: "alex",
+		by_user: "partner_a",
 		by_job: null,
 		for_user: null,
 		phase: "negotiation",
 	});
-	assert.deepEqual(await save({ user: "alex" }, deal, args), [
+	assert.deepEqual(await save({ user: "partner_a" }, deal, args), [
 		200,
 		{ replayed: true, ...answer },
 	]);
-	const [reused, refusal] = await save({ user: "alex" }, deal, {
+	const [reused, refusal] = await save({ user: "partner_a" }, deal, {
 		...args,
 		fields: { needs_attention: false },
 	});
@@ -160,8 +167,10 @@ test("a partner's field change and phase move land once, stamped with the partne
 test("a move from a phase the deal has left is refused with the deal's phase", async () => {
 	const deal = id(11);
 	const from = { from: "touring", to: "negotiation" };
-	await change({ user: "alex" }, deal, { phase: from });
-	const [status, body] = await change({ user: "blair" }, deal, { phase: from });
+	await change({ user: "partner_a" }, deal, { phase: from });
+	const [status, body] = await change({ user: "partner_b" }, deal, {
+		phase: from,
+	});
 	assert.deepEqual(
 		[status, body.error, body.current_phase],
 		[409, "version_conflict", "negotiation"],
@@ -171,7 +180,7 @@ test("a move from a phase the deal has left is refused with the deal's phase", a
 test("only an automatic phase move shows its source call and can be undone", async () => {
 	const automaticDeal = id(28);
 	const suggestedDeal = id(29);
-	const caller = { job: "call_capture", for_user: "alex" };
+	const caller = { job: "call_capture", for_user: "partner_a" };
 	const happened_at = "2026-01-06T01:15:00+00:00";
 	const [logged, call] = await saveAt(caller, "activities", {
 		idempotency_key: randomUUID(),
@@ -325,11 +334,11 @@ test("a partner can undo the current copied move once with a fresh card version"
 		[wrongEventStatus, wrongEvent.error, wrongEvent.current_version],
 		[409, "version_conflict", fresh.base_version],
 	);
-	const [status, answer] = await saveAt({ user: "blair" }, path, fresh);
+	const [status, answer] = await saveAt({ user: "partner_b" }, path, fresh);
 	assert.equal(status, 200, JSON.stringify(answer));
 	assert.partialDeepStrictEqual(answer, { deal_id: deal, phase: "touring" });
 	assert.equal((await dealNow(deal)).phase, "touring");
-	assert.deepEqual(await saveAt({ user: "blair" }, path, fresh), [
+	assert.deepEqual(await saveAt({ user: "partner_b" }, path, fresh), [
 		200,
 		{ ...answer, replayed: true },
 	]);
@@ -545,16 +554,16 @@ test("a job alone cannot park or flag a deal, but one working for a partner can"
 	);
 	const fields = { fields: { name: "Example" } };
 	assert.equal((await change({ job: "lead_stage" }, deal, fields))[0], 200);
-	const parked = await change({ job: "agent", for_user: "blair" }, deal, {
+	const parked = await change({ job: "agent", for_user: "partner_b" }, deal, {
 		fields: { parking_reason: "client_paused" },
 	});
 	assert.equal(parked[0], 200);
 	assert.deepEqual(await dealNow(deal), {
-		owner: "alex",
+		owner: "partner_a",
 		needs_attention: false,
 		by_user: null,
 		by_job: "agent",
-		for_user: "blair",
+		for_user: "partner_b",
 		phase: "touring",
 	});
 	const [unknown, refusal] = await change({ job: "made_up_job" }, deal, fields);
@@ -600,7 +609,7 @@ test("a dated move lands on its day in Central time, never before the current ph
 
 const addArgs = {
 	client_id: CLIENT,
-	owner: "blair",
+	owner: "partner_b",
 	phase: "touring",
 };
 
@@ -661,9 +670,9 @@ test("turning a prospect into its own deal keeps its notes and follow-ups and ca
 	]);
 	assert.equal(await inLane(), false);
 	assert.deepEqual(await dealNow(String(answer.deal_id)), {
-		owner: "blair",
+		owner: "partner_b",
 		needs_attention: false,
-		by_user: "alex",
+		by_user: "partner_a",
 		by_job: null,
 		for_user: null,
 		phase: "touring",
@@ -746,7 +755,7 @@ test("a new client, the deal and its prospect contact save together", async () =
 	const args = {
 		idempotency_key: randomUUID(),
 		name: "Example New Client Deal",
-		owner: "blair",
+		owner: "partner_b",
 		phase: "touring",
 		prospect_id: prospect.party_id,
 		client: {
@@ -803,7 +812,7 @@ test("Client Fit counts a prospect deal closed won with a new client", async () 
 	const [created, deal] = await saveAt(partner, "deals", {
 		idempotency_key: randomUUID(),
 		name,
-		owner: "blair",
+		owner: "partner_b",
 		phase: "touring",
 		kind: "lease",
 		market_id: MARKET,
@@ -927,8 +936,8 @@ for (const { title, caller, extras } of [
 				changed_by_job: "job" in caller ? "agent" : null,
 				party_id: CLIENT,
 				phase: "touring",
-				owner: "blair",
-				acting_user: "user" in caller ? "alex" : null,
+				owner: "partner_b",
+				acting_user: "user" in caller ? "partner_a" : null,
 			},
 		]);
 		assert.equal(answer.change_id, await seen(String(answer.deal_id)));
@@ -1110,7 +1119,7 @@ for (const [number, label, phase, value, status, refusal] of [
 
 test("a request missing or misnaming its arguments, or naming no known deal or owner, is refused", async () => {
 	const refusal = async (deal: string, args: object) => {
-		const [status, body] = await save({ user: "alex" }, deal, args);
+		const [status, body] = await save({ user: "partner_a" }, deal, args);
 		return [status, body.error, body.fields];
 	};
 	const key = randomUUID();

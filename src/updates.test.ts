@@ -497,6 +497,16 @@ test("Asks read for the recipient by notice ID and retain the exact source and r
 	);
 	assert.equal(counterpartStatus, 201);
 	assert.equal((await list(alex, "?tab=asks")).unread_count, 1);
+	const immediate = await list(blair, "?attention_tier=1");
+	assert.equal(immediate.unread_count, 2);
+	assert.deepEqual(
+		new Set(immediate.updates.map((row) => row.source_id)),
+		new Set([ask.partner_ask_id, step.partner_ask_id]),
+	);
+	assert.deepEqual(
+		(await list(alex, "?attention_tier=1")).updates.map((row) => row.source_id),
+		[counterpartAsk.partner_ask_id],
+	);
 	const inbox = await list(blair, "?tab=asks");
 	assert.equal(inbox.unread_count, 2);
 	assert.partialDeepStrictEqual(
@@ -831,6 +841,8 @@ test("Doc push delivers committed events once and applies Central quiet hours an
 		insert into user_preference (user_id, time_zone, quiet_from, quiet_until, push_to_device)
 		values ('${owner}', 'America/Chicago', '22:00', '07:00', true),
 			('${other}', 'UTC', null, null, false);
+		update home_update set created_at = '2026-03-01T11:00:00Z' where event_key is not null;
+		update doc_skill_push_event set sweep_exempt = true;
 		commit;`);
 	const doc = docRoutes();
 	const open = new Hono<typeof doc extends Hono<infer Env> ? Env : never>()
@@ -899,4 +911,62 @@ test("Doc push delivers committed events once and applies Central quiet hours an
 			);
 		}),
 	);
+});
+
+test("attention tiers keep compatible paging and bind a cursor to its tier", async () => {
+	await fixture.db.query(`begin;
+		set local engine.job = 'old_system';
+		insert into home_update (user_id, deal_id, what, created_at)
+		select '${owner}', '${deal}', 'Decide on the example', '2001-01-03T15:00:00Z'::timestamptz + i * interval '1 microsecond'
+		from generate_series(1, 101) i;
+		insert into attention_release_assignment (recipient_id, source_kind, source_id, tier)
+		select user_id, 'home_update', id, 1 from home_update where what = 'Decide on the example';
+		insert into attention_release_assignment (recipient_id, source_kind, source_id, tier)
+		values ('${owner}', 'home_update', '${older}', 2);
+		commit;`);
+	const tier1 = await list(alex, "?attention_tier=1");
+	assert.equal(tier1.unread_count, 101);
+	assert.equal(tier1.updates.length, 100);
+	assert.equal(typeof tier1.next_before, "string");
+	const cursor = encodeURIComponent(String(tier1.next_before));
+	assert.deepEqual(
+		await fixture.save(alex, "updates/count?attention_tier=1", {}, "GET"),
+		[200, { unread_count: 101 }],
+	);
+
+	const tierPage2 = await list(alex, `?attention_tier=1&before=${cursor}`);
+	assert.equal(tierPage2.unread_count, 101);
+	assert.equal(tierPage2.updates.length, 1);
+	assert.equal(tierPage2.next_before, null);
+	assert.deepEqual(
+		(await list(alex, "?attention_tier=2")).updates.map(
+			({ source_id }) => source_id,
+		),
+		[older],
+	);
+	assert.deepEqual((await list(blair, "?attention_tier=1")).updates, []);
+	for (const query of ["attention_tier=2", "unread_only=false"]) {
+		const [status, body] = await fixture.save(
+			alex,
+			`updates?${query}&before=${cursor}`,
+			{},
+			"GET",
+		);
+		assert.equal(status, 400);
+		assert.match(String(body.correlation_id), /^[0-9a-f-]{36}$/);
+		assert.deepEqual(body, {
+			error: "invalid_field_value",
+			correlation_id: body.correlation_id,
+			hint: "Check the named fields against the tool's documented input.",
+			fields: ["before"],
+		});
+	}
+
+	const legacy = await list(alex, "?unread_only=false");
+	assert.equal(typeof legacy.next_before, "string");
+	const legacyPage2 = await list(
+		alex,
+		`?unread_only=false&before=${encodeURIComponent(String(legacy.next_before))}`,
+	);
+	assert.ok(legacyPage2.updates.length > 0);
 });

@@ -13,6 +13,11 @@ export function readSchema(file: string): Promise<string> {
 	return readFile(new URL(`../schema/${file}`, import.meta.url), "utf8");
 }
 
+export function useFixturePartners(db: pg.Client) {
+	return db.query(`alter table app_user alter column is_account_partner
+		set expression as (slug in ('partner_a', 'partner_b'))`);
+}
+
 export function copyTest(databaseCreated?: () => void) {
 	const name = testDatabaseName();
 	const url = new URL(

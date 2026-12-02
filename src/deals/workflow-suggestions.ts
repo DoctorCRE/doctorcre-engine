@@ -3,6 +3,7 @@ import { createMiddleware } from "hono/factory";
 import { sql, type Transaction } from "kysely";
 import { z } from "zod";
 import { Refusal, refuse } from "../answer.ts";
+import { assignProposalRelease } from "../attention-sweeps.ts";
 import { isCalendarDate } from "../calendar-date.ts";
 import type { DB } from "../next-database.d.ts";
 import { answerNextSave, type NextSaveEnv } from "../next-door.ts";
@@ -67,15 +68,23 @@ async function propose(db: Transaction<DB>) {
 		}
 		if (!step) continue;
 		const evidence = `From the checklist · ${step.label} is next in ${step.phaseLabel}`;
-		const inserted = await sql<{ id: string }>`
+		const {
+			rows: [proposal],
+		} = await sql<{
+			id: string;
+			ball_user_id: string | null;
+			created_at: string;
+		}>`
 			insert into proposal (kind, evidence, proposed_by_job, deal_id, what, todo_key, due_on)
 			values ('workflow_step', ${evidence}, ${JOB}, ${deal.id}::uuid, ${step.label},
 				${step.todo}, ${await dueOn(db, deal.today, deal.kind, step.todo)}::date)
 			on conflict (deal_id) where kind = 'workflow_step' and status = 'pending' do nothing
-			returning id
+			returning id, ball_user_id, created_at
 		`.execute(db);
-		if (inserted.rows.length > 0) proposed += 1;
-		else already_proposed += 1;
+		if (proposal) {
+			await assignProposalRelease(db, proposal);
+			proposed += 1;
+		} else already_proposed += 1;
 	}
 	return { proposed, already_proposed };
 }
