@@ -3,6 +3,7 @@ import { randomUUID } from "node:crypto";
 import { type TestContext, test } from "node:test";
 import { Hono } from "hono";
 import { activityDoor } from "../activity/next-record.ts";
+import { childClaim } from "../doc-child-protocol.ts";
 import { jobStamp, type NextSaveEnv } from "../next-door.ts";
 import { readSchema } from "../test-copy.ts";
 import {
@@ -155,7 +156,11 @@ function mac(credential: string, env: object, requestedWork?: string) {
 				},
 				...(body && { body: JSON.stringify(body) }),
 			},
-			{ DATABASE_WRITER: { connectionString }, ...env },
+			{
+				DATABASE_WRITER: { connectionString },
+				DATABASE: { connectionString },
+				...env,
+			},
 		);
 }
 
@@ -309,7 +314,7 @@ test("the backup publishes its claim and answer to the owner's tab", async (t) =
 	);
 });
 
-test("a new lead child job wakes the owning Mac once", async () => {
+test("child job transitions refresh the parent turn only for its owner's tabs", async () => {
 	const live = fixture();
 	const send = ask(live.env);
 	const { turn: parent, conversation_id } = await send(
@@ -317,30 +322,126 @@ test("a new lead child job wakes the owning Mac once", async () => {
 		202,
 		question(),
 	);
-	live.expect([turn(owner, parent.id), work(owner, parent.id)]);
+	const parentNotice = turn(owner, parent.id);
+	const run = mac(await issue(owner), live.env, "lead_children");
+	live.expect([parentNotice, work(owner, parent.id)]);
+	const parentClaim = await run("claim");
+	assert.equal(parentClaim.status, 200);
+	const { claim_id: parentClaimId } = await parentClaim.json<{
+		claim_id: string;
+	}>();
+	live.expect([parentNotice]);
+	const answerParent = await run("result", {
+		claim_id: parentClaimId,
+		kind: "answered",
+		answer: refusal,
+	});
+	assert.equal(answerParent.status, 204);
+	live.expect([parentNotice]);
+
 	const lead = await exampleLead("Example lead job");
-	const path =
-		`/conversations/${conversation_id}/turns/${parent.id}/child-jobs` as const;
-	const request = {
-		jobs: [
-			{
-				idempotency_key: randomUUID(),
-				lead_id: lead.ref.id,
-				prompt: "Private lead question",
-			},
-		],
-	};
-	const queue = docClientRequest("joe", connectionString, live.env);
-	const response = await queue(path, request);
-	assert.equal(response.status, 202);
+	const path = `/conversations/${conversation_id}/turns/${parent.id}/child-jobs`;
+	const jobRequest = (lead_id: string) => ({
+		idempotency_key: randomUUID(),
+		lead_id,
+		prompt: "Private lead question",
+	});
+	const request = { jobs: [jobRequest(lead.ref.id), jobRequest(lead.ref.id)] };
+	const browser = docClientRequest("joe", connectionString, live.env);
+
+	const rolledBack = await browser(path, {
+		jobs: [jobRequest(lead.ref.id), jobRequest(randomUUID())],
+	});
+	assert.equal(rolledBack.status, 404);
+	live.expect([]);
+
+	const queued = await browser(path, request);
+	assert.equal(queued.status, 202);
 	const {
-		child_jobs: [job],
-	} = await response.json<{ child_jobs: { id: string }[] }>();
-	assert.ok(job);
-	assert.deepEqual(live.expect([work(owner, job.id)]), [
-		{ owner_user_id: owner, state: "queued" },
-	]);
-	assert.equal((await queue(path, request)).status, 202);
+		child_jobs: [first, second],
+	} = await queued.json<{ child_jobs: { id: string }[] }>();
+	assert.ok(first && second);
+	live.expect([parentNotice, work(owner, first.id), work(owner, second.id)]);
+	assert.equal((await browser(path, request)).status, 202);
+	live.expect([]);
+
+	const claimChild = async (id: string) => {
+		const response = await run("claim");
+		assert.equal(response.status, 200);
+		const claim = childClaim.parse(await response.json());
+		assert.equal(claim.job.id, id);
+		live.expect([parentNotice]);
+		return claim.claim_id;
+	};
+	const firstPath = `/child-jobs/${first.id}`;
+	const claimId = await claimChild(first.id);
+	const result = (claim_id: string, outcome: object) =>
+		run("result", {
+			claim_id,
+			kind: "lead_child",
+			outcome,
+		});
+	const clarification = {
+		kind: "needs_answer",
+		text: "Private timing question",
+	};
+	assert.equal((await result(claimId, clarification)).status, 204);
+	live.expect([parentNotice]);
+	assert.equal((await result(claimId, clarification)).status, 204);
+	live.expect([]);
+	const answer = { question_id: claimId, answer: "Private timing answer" };
+	const foreign = docClientRequest("dell", connectionString, live.env);
+	assert.equal((await foreign(`${firstPath}/answer`, answer)).status, 404);
+	assert.equal(
+		(
+			await browser(`${firstPath}/answer`, {
+				...answer,
+				question_id: randomUUID(),
+			})
+		).status,
+		409,
+	);
+	live.expect([]);
+	assert.equal((await browser(`${firstPath}/answer`, answer)).status, 202);
+	live.expect([parentNotice, work(owner, first.id)]);
+
+	const resumed = await claimChild(first.id);
+	assert.equal((await result(resumed, { kind: "failed" })).status, 204);
+	live.expect([parentNotice]);
+	const retry = await browser(`${firstPath}/retry`, {
+		idempotency_key: randomUUID(),
+	});
+	assert.equal(retry.status, 202);
+	const { id: retriedId } = await retry.json<{ id: string }>();
+	live.expect([parentNotice, work(owner, retriedId)]);
+
+	const secondClaim = await claimChild(second.id);
+	assert.equal(
+		(await result(secondClaim, { kind: "ready", text: "Private lead result" }))
+			.status,
+		204,
+	);
+	live.expect([parentNotice]);
+	await claimChild(retriedId);
+	const retryPath = `/child-jobs/${retriedId}`;
+	await db.query(
+		"update doc_child_job set claim_until = '-infinity' where id = $1",
+		[retriedId],
+	);
+	const expired = await browser(retryPath);
+	assert.equal(expired.status, 200);
+	assert.equal((await expired.json<{ state: string }>()).state, "failed");
+	live.expect([parentNotice]);
+	const last = await browser(`${retryPath}/retry`, {
+		idempotency_key: randomUUID(),
+	});
+	assert.equal(last.status, 202);
+	const { id: lastId } = await last.json<{ id: string }>();
+	live.expect([parentNotice, work(owner, lastId)]);
+	const cancelPath = `/child-jobs/${lastId}/cancel`;
+	assert.equal((await browser(cancelPath, {})).status, 200);
+	live.expect([parentNotice]);
+	assert.equal((await browser(cancelPath, {})).status, 200);
 	live.expect([]);
 });
 

@@ -8,19 +8,23 @@ import type { LiveChannelBinding } from "./session.ts";
 type Tx = Transaction<DB>;
 type Change = { id: string; topic: "doc_turn" | "doc_work" };
 
-const changesByTransaction = new WeakMap<Tx, Change[]>();
+const changesByTransaction = new WeakMap<Tx, Map<string, Change>>();
 
 export function collectingDocNotices(tx: Tx) {
 	return changesByTransaction.has(tx);
 }
 
-export function recordDocTurnChange(tx: Tx, id: string, state: string) {
-	changesByTransaction.get(tx)?.push({ topic: "doc_turn", id });
+export function recordDocTurnChange(tx: Tx, id: string, state?: string) {
+	changesByTransaction
+		.get(tx)
+		?.set(`doc_turn:${id}`, { topic: "doc_turn", id });
 	if (state === "queued") recordDocWorkReady(tx, id);
 }
 
 export function recordDocWorkReady(tx: Tx, id: string) {
-	changesByTransaction.get(tx)?.push({ topic: "doc_work", id });
+	changesByTransaction
+		.get(tx)
+		?.set(`doc_work:${id}`, { topic: "doc_work", id });
 }
 
 export class DocNotices {
@@ -36,12 +40,12 @@ export class DocNotices {
 	) {
 		return async (tx: Tx, ...args: Args) => {
 			if (!this.#binding) return save(tx, ...args);
-			const changes: Change[] = [];
+			const changes = new Map<string, Change>();
 			changesByTransaction.set(tx, changes);
 			const result = await save(tx, ...args);
 			changesByTransaction.delete(tx);
 			this.#notices = [];
-			if (changes.length) {
+			if (changes.size) {
 				const {
 					rows: [owner],
 				} = await sql<{
@@ -49,7 +53,7 @@ export class DocNotices {
 				}>`select ${ACTING_USER} as id`.execute(tx);
 				const userId = owner?.id;
 				if (userId)
-					this.#notices = changes.map(({ id, topic }) => ({
+					this.#notices = Array.from(changes.values(), ({ id, topic }) => ({
 						id,
 						topic,
 						version: null,
