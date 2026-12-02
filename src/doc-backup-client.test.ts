@@ -5,12 +5,26 @@ import { createTestHarness } from "wrangler";
 import { askDocBackup } from "./doc-backup-client.ts";
 
 const inputSchema = { type: "object" as const };
+const readSchema = {
+	type: "object" as const,
+	properties: { source: { type: "string" } },
+	required: ["source"],
+	additionalProperties: false,
+};
 const request = {
 	apiKey: "fake-key",
 	model: "claude-sonnet-5-5",
 	system: "You are Doc.",
 	messages: [{ role: "user", content: "Find the record." }] as const,
-	tools: [{ name: "find", inputSchema }],
+	tools: [
+		{
+			name: "read",
+			description: "Read a synthetic record.",
+			inputSchema: readSchema,
+		},
+		{ name: "find", inputSchema },
+		{ name: "validate_answer", inputSchema },
+	],
 	timeoutMs: 30_000,
 	runTool: () => {
 		throw new Error("Unexpected tool call");
@@ -30,6 +44,31 @@ const use = {
 	input: { query: "Example" },
 };
 const failure = (reason: string) => ({ kind: "failed", reason });
+const expectedPayload = {
+	model: request.model,
+	system: [
+		{
+			type: "text",
+			text: request.system,
+			cache_control: { type: "ephemeral" },
+		},
+	],
+	messages: request.messages,
+	max_tokens: 4096,
+	tools: [
+		{
+			name: "read",
+			description: "Read a synthetic record.",
+			input_schema: readSchema,
+		},
+		{ name: "find", input_schema: inputSchema },
+		{
+			name: "validate_answer",
+			input_schema: inputSchema,
+			cache_control: { type: "ephemeral" },
+		},
+	],
+};
 
 function message(content: unknown[], stop_reason = "end_turn", tokens = 20) {
 	return Response.json({
@@ -57,6 +96,7 @@ function endpoint(...responses: Response[]) {
 		return response;
 	};
 	return {
+		fetch,
 		requests,
 		ask: (
 			runTool: Parameters<typeof askDocBackup>[0]["runTool"] = request.runTool,
@@ -64,18 +104,19 @@ function endpoint(...responses: Response[]) {
 	};
 }
 
-test("returns final text from one Messages request", async () => {
+test("caches the stable system block and only the final tool in request order", async () => {
 	const { requests, ask } = endpoint(message([answer]));
 	assert.deepEqual(await ask(), answered);
-	const [payload] = requests;
-	assert.equal(requests.length, 1);
-	assert.deepEqual(payload, {
-		model: request.model,
-		system: request.system,
-		messages: request.messages,
-		max_tokens: 4096,
-		tools: [{ name: "find", input_schema: inputSchema }],
-	});
+	assert.deepEqual(requests, [expectedPayload]);
+});
+
+test("caches only the system block when the request has no tools", async () => {
+	const { requests, fetch } = endpoint(message([answer]));
+	assert.deepEqual(
+		await askDocBackup({ ...request, fetch, tools: [] }),
+		answered,
+	);
+	assert.deepEqual(requests, [{ ...expectedPayload, tools: [] }]);
 });
 
 test("continues with the assistant tool call and its MCP result", async () => {
@@ -96,14 +137,18 @@ test("continues with the assistant tool call and its MCP result", async () => {
 		content,
 		is_error: true,
 	};
-	assert.partialDeepStrictEqual(requests[1], {
-		max_tokens: 3996,
-		messages: [
-			...request.messages,
-			{ role: "assistant", content: [use] },
-			{ role: "user", content: [tool_result] },
-		],
-	});
+	assert.deepEqual(requests, [
+		expectedPayload,
+		{
+			...expectedPayload,
+			max_tokens: 3996,
+			messages: [
+				...request.messages,
+				{ role: "assistant", content: [use] },
+				{ role: "user", content: [tool_result] },
+			],
+		},
+	]);
 });
 
 test("returns only answer text after signed thinking", async () => {

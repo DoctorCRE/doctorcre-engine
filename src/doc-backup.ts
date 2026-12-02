@@ -3,7 +3,7 @@ import { sql } from "kysely";
 import { askDocBackup } from "./doc-backup-client.ts";
 import { judgmentTask } from "./doc-judgment-prompt.ts";
 import { docLinkOwnerTransaction } from "./doc-link.ts";
-import { docPrompt } from "./doc-prompt.ts";
+import { docLinkPromptBoundary, docPrompt } from "./doc-prompt.ts";
 import { claimDocWork, finishDocTurn, saveDocJudgment } from "./doc-queue.ts";
 import { withDocTools } from "./doc-tool-session.ts";
 import { DocAnswerRefusal, DocVisualRefusal } from "./doc-tools.ts";
@@ -62,7 +62,13 @@ function parseAnswer(text: string): unknown {
 async function answerTurn(
 	{ apiKey, model, reader, writer }: BackupConfig,
 	owner: string,
-	{ claim_id, turn, history, preference_details: preferences }: TurnClaim,
+	{
+		claim_id,
+		turn,
+		history,
+		working_state,
+		preference_details: preferences,
+	}: TurnClaim,
 ) {
 	const { Client } = await import("@modelcontextprotocol/sdk/client/index.js");
 	const { InMemoryTransport } = await import(
@@ -99,7 +105,13 @@ async function answerTurn(
 			messages: [
 				{
 					role: "user",
-					content: JSON.stringify({ turn, history, preferences, correction }),
+					content: JSON.stringify({
+						turn,
+						history,
+						working_state,
+						preferences,
+						correction,
+					}),
 				},
 			],
 			tools: session.tools,
@@ -138,7 +150,7 @@ async function answerTurn(
 	}
 
 	let result = await ask();
-	let retriedRefusal = false;
+	let correction: Correction | undefined;
 	try {
 		while (result?.kind === "answer") {
 			const answer = parseAnswer(result.text);
@@ -151,15 +163,13 @@ async function answerTurn(
 				)
 			)
 				return false;
-			if (retriedRefusal) break;
-			retriedRefusal = true;
+			if (correction) break;
 			const { status: _status, ...details } = status.body;
-			result = await ask({ ...details, answer });
+			correction = { ...details, answer };
+			result = await ask(correction);
 		}
 		const kind =
-			!retriedRefusal &&
-			result?.kind === "credits_exhausted" &&
-			result.beforeTools
+			!correction && result?.kind === "credits_exhausted" && result.beforeTools
 				? "backup_credit_refused"
 				: "failed";
 		await backupOwnerTransaction(writer, owner, (tx) =>
@@ -240,7 +250,11 @@ async function dispatchClaudeBackup(env: DocBackupBindings) {
 			if (attempted.has(owner)) continue;
 			try {
 				const claim = await backupOwnerTransaction(writer, owner, (tx) =>
-					claimDocWork(tx, owner, runner),
+					runner === "backup"
+						? claimDocWork(tx, owner, runner, undefined, undefined, false, {
+								boundary: docLinkPromptBoundary,
+							})
+						: claimDocWork(tx, owner, runner),
 				);
 				if (!claim) continue;
 				attempted.add(owner);

@@ -97,11 +97,10 @@ async function exchange(
 		openTelemetry: false,
 	});
 	const tools = request.tools.map(
-		({
-			name,
-			description,
-			inputSchema: { properties, required, ...schema },
-		}): Anthropic.Tool => ({
+		(
+			{ name, description, inputSchema: { properties, required, ...schema } },
+			index,
+		): Anthropic.Tool => ({
 			name,
 			...(description === undefined ? {} : { description }),
 			input_schema: {
@@ -109,6 +108,9 @@ async function exchange(
 				...(properties === undefined ? {} : { properties }),
 				...(required === undefined ? {} : { required }),
 			},
+			...(index === request.tools.length - 1 && {
+				cache_control: { type: "ephemeral" },
+			}),
 		}),
 	);
 	const messages = [...request.messages];
@@ -122,7 +124,13 @@ async function exchange(
 			raw = await client.messages.create(
 				{
 					model: request.model,
-					system: request.system,
+					system: [
+						{
+							type: "text",
+							text: request.system,
+							cache_control: { type: "ephemeral" },
+						},
+					],
 					messages,
 					tools,
 					max_tokens: remainingTokens,
