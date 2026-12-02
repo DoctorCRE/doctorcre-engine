@@ -1,5 +1,5 @@
 import { Hono } from "hono";
-import { sql, type Transaction } from "kysely";
+import { type RawBuilder, sql, type Transaction } from "kysely";
 import { answerNextRead, checkFields, Refusal, refuse } from "./answer.ts";
 import { replacedStepReason } from "./home-inbox-review.ts";
 import type { DB } from "./next-database.d.ts";
@@ -62,6 +62,20 @@ const systemStepReasons = [
 const tidy = (column: string) =>
 	sql`regexp_replace(regexp_replace(${sql.ref(column)}, '\\s+', ' ', 'g'), '^ | $', '', 'g')`;
 
+// The partner view can use the timestamp index before comparing the JSON record key.
+const dropChangeId = (
+	table: string,
+	record: RawBuilder<unknown>,
+	row: string,
+	field: string,
+	stamp = sql.ref(`${row}.changed_at`),
+) => sql`(
+	select max(id) from next_partner.change
+	where table_name = ${table} and record = ${record}
+		and changed_at = ${stamp}
+		and new_value ->> ${field} = ${sql.ref(`${row}.${field}`)}
+)`;
+
 async function readDropReasons(
 	db: Transaction<DB>,
 	userId: string,
@@ -69,41 +83,58 @@ async function readDropReasons(
 ) {
 	const { drops, starters } = dropCategories[category];
 	const { rows } = await sql<{ text: string }>`
-		with dropped as (
+		with cancelled_steps as materialized (
+			-- A plain timestamp column lets the security-barrier change view use its index.
+			select id, resolution_reason, coalesce(resolved_at, changed_at) as drop_at
+			from next_partner.next_step
+			where status = 'cancelled' and changed_by_user_id = ${userId}
+				and resolution_reason <> all(${[...systemStepReasons]}::text[])
+		), dropped as (
 			(
 				select distinct on (p.changed_at, p.dismiss_reason)
-					'proposal:' || p.kind as source, p.dismiss_reason as reason, p.decided_at as at
+					'proposal:' || p.kind as source, p.dismiss_reason as reason, p.decided_at as at,
+					${dropChangeId("proposal", sql`jsonb_build_object('id', p.id)`, "p", "dismiss_reason")} as change_id
 				from next_partner.proposal p
 				where p.status = 'dismissed' and p.decided_by_user_id = ${userId}
 					and 'proposal:' || p.kind = any(${[...drops]}::text[])
 					and p.dismiss_reason <> ${replacedStepReason}
-				order by p.changed_at, p.dismiss_reason, p.decided_at desc
+				order by p.changed_at, p.dismiss_reason, p.decided_at desc, change_id desc nulls last
 			)
 			union all
-			select 'next_step', s.resolution_reason, coalesce(s.resolved_at, s.changed_at)
-			from next_partner.next_step s
-			where s.status = 'cancelled' and s.changed_by_user_id = ${userId}
-				and s.resolution_reason <> all(${[...systemStepReasons]}::text[])
+			select 'next_step', s.resolution_reason, s.drop_at,
+				${dropChangeId("next_step", sql`jsonb_build_object('id', s.id)`, "s", "resolution_reason", sql.ref("s.drop_at"))}
+			from cancelled_steps s
 			union all
-			select 'reply_draft', r.dismiss_reason, r.decided_at from reply_draft r
+			select 'reply_draft', r.dismiss_reason, r.decided_at,
+				${dropChangeId("reply_draft", sql`jsonb_build_object('id', r.id)`, "r", "dismiss_reason")}
+			from reply_draft r
 			where r.status = 'dismissed' and r.owner_user_id = ${userId}
 				and r.dismiss_reason <> ${replacedDraftReason}
 			union all
-			select coalesce('home_update:' || u.kind, m.item_kind), m.drop_reason, m.changed_at
+			select coalesce('home_update:' || u.kind, m.item_kind), m.drop_reason, m.changed_at,
+				${dropChangeId(
+					"home_mark",
+					sql`jsonb_build_object('user_id', m.user_id, 'item_kind', m.item_kind, 'item_id', m.item_id)`,
+					"m",
+					"drop_reason",
+				)}
 			from home_mark m left join next_partner.home_update u on u.id = m.home_update_id
 			where m.disposition = 'dropped' and m.user_id = ${userId}
 		), used as (
-			select lower(${tidy("reason")}) as key, count(*) as uses, max(at) as last_at,
-				(array_agg(${tidy("reason")} order by at desc))[1] as text
-			from dropped where source = any(${[...drops]}::text[])
-			group by 1
+			select distinct on (lower(text)) lower(text) as key,
+				count(*) over (partition by lower(text)) as uses, text, at, change_id
+			from (
+				select ${tidy("reason")} as text, at, change_id
+				from dropped where source = any(${[...drops]}::text[])
+			) normalized
+			order by lower(text), at desc, change_id desc nulls last, text collate "C"
 		), starter as (
 			select s.text, s.position from unnest(${[...starters]}::text[]) with ordinality s(text, position)
 		)
 		select coalesce(s.text, u.text) as text
 		from used u full join starter s on u.key = lower(${tidy("s.text")})
 		where s.text is not null or u.uses >= ${REPEATED}
-		order by coalesce(u.uses, 0) desc, u.last_at desc nulls last, s.position
+		order by coalesce(u.uses, 0) desc, u.at desc nulls last, u.change_id desc nulls last, s.position, u.key collate "C"
 		limit ${CHOICES}
 	`.execute(db);
 	return { category, reasons: rows.map((row) => row.text) };
