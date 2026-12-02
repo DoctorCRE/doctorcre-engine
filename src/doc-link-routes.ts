@@ -42,6 +42,9 @@ import {
 } from "./doc-queue.ts";
 import type { DocSkillBindings } from "./doc-skill-results.ts";
 import { DocAnswerRefusal, DocVisualRefusal } from "./doc-tools.ts";
+import { isWebSocketUpgrade } from "./live/channel.ts";
+import { connectLiveMac } from "./live/mac.ts";
+import type { LiveChannelBinding } from "./live/session.ts";
 import type { DB } from "./next-database.d.ts";
 import { answerNextSave, type NextSaveEnv, userStamp } from "./next-door.ts";
 import { ACTING_USER } from "./next-save.ts";
@@ -64,13 +67,17 @@ const unauthorized = () =>
 
 function manageLink<T>(
 	c: Context<DocLinkEnv>,
-	run: (tx: Transaction<DB>, owner: string) => Promise<T>,
+	run: (
+		tx: Transaction<DB>,
+		owner: string,
+		binding: LiveChannelBinding | undefined,
+	) => Promise<T>,
 ) {
 	const writer = c.env.DATABASE_WRITER;
 	if (!writer) throw new Error("Doc link database unavailable");
 	const owner = c.get("partnerSession").appUserId;
 	return docLinkOwnerTransaction(writer.connectionString, owner, (tx) =>
-		run(tx, owner),
+		run(tx, owner, c.env.LIVE_CHANNEL),
 	);
 }
 
@@ -114,7 +121,13 @@ function saveLinkChoice(c: Context<NextSaveEnv>) {
 
 export const docLinkRoutes = new Hono<DocLinkEnv>()
 	.onError(unavailable)
-	.get("/link", async (c) => c.json(await manageLink(c, docLinkPresence)))
+	.get("/link", async (c) =>
+		c.json(
+			await manageLink(c, (tx, owner, liveChannel) =>
+				docLinkPresence(tx, owner, { liveChannel }),
+			),
+		),
+	)
 	.post("/link/choice", userStamp, saveLinkChoice)
 	.post("/link", async (c) => c.json(await manageLink(c, issueDocLink), 201))
 	.post("/link/revoke", async (c) => {
@@ -141,7 +154,11 @@ function supportsPromptBoundary(boundary: string | undefined) {
 
 async function withMac(
 	c: Pick<Context<WriterEnv>, "req" | "env">,
-	run: (tx: Transaction<DB>, owner: string) => Promise<Response>,
+	run: (
+		tx: Transaction<DB>,
+		owner: string,
+		linkId: string,
+	) => Promise<Response>,
 ) {
 	const credential = docLinkCredential(c);
 	if (!credential) return unauthorized();
@@ -155,6 +172,15 @@ async function withMac(
 	} catch {
 		return unavailable();
 	}
+}
+
+export function openDocLinkSocket(c: Context<DocLinkEnv>) {
+	return withMac(c, async (_tx, owner, linkId) => {
+		if (c.req.raw.method !== "GET" || !isWebSocketUpgrade(c.req.raw))
+			return c.body(null, 426, { ...noStore, Upgrade: "websocket" });
+		const binding = c.env.LIVE_CHANNEL;
+		return binding ? connectLiveMac(binding, owner, linkId) : unavailable();
+	});
 }
 
 export async function readDocLinkAttachment(
