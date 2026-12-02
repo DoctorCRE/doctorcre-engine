@@ -66,6 +66,8 @@ Use made-up partner IDs A and B, a Deal fixture owned by A, a Lead fixture and s
 
 Keep released work and its marks. Keep held alerts at their existing `held_until` and existing delivery path without duplicate assignments or pushes. Classify new events forward.
 
+During migration pre-apply, the old Worker still supersedes same-activity filing alternatives and can save routine proposals and eligible reply drafts without sweep assignments. The new Worker shows those items as already released and scopes filing settlement to the deciding holder. The pre-applied migration supports both Workers.
+
 | Producer and status                                                                                                  | Contract                                                                                                                                                     |
 | -------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------ |
 | Open confirmed critical date due in 0–3 Central days                                                                 | Tier 1. Deduplicate against the existing warning using the stable occurrence key.                                                                            |

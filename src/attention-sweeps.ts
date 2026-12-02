@@ -1,11 +1,7 @@
 import { type RawBuilder, sql, type Transaction } from "kysely";
 import { pendingFilingReviewEligible } from "./activity/filing-evidence.ts";
 import { openDealExists } from "./deals/next-read.ts";
-import {
-	repliedFromOutlook,
-	replyDraftNeedsMailbox,
-	sourceInMailbox,
-} from "./home-email-thread.ts";
+import { repliedFromOutlook, sourceInMailbox } from "./home-email-thread.ts";
 import { nextTransaction, setNextReadViewer } from "./next-connection.ts";
 import type { DB } from "./next-database.d.ts";
 import { searchableLead } from "./search/records.ts";
@@ -227,7 +223,7 @@ export type ReleasedAttentionItem = {
 	unseen: boolean;
 };
 
-// Apply current authorization and marks to frozen assignments on both the signed-in and job reads.
+// Eligible work saved by the old Worker during pre-apply has no assignment and is already released.
 export function releasedAttentionRows(
 	tx: Transaction<DB>,
 	partner: string,
@@ -238,38 +234,37 @@ export function releasedAttentionRows(
 		with assignments as (
 			select a.* from attention_release_assignment a
 			where a.recipient_id = ${partner}::uuid
-				and (a.release_at is null or a.release_at <= ${at}::timestamptz)
-				${tier ? sql`and a.tier = ${tier}` : sql``}
-				and ${attentionMarkAllows(sql.ref("a.recipient_id"), sql.ref("a.source_kind"), sql.ref("a.source_id"), sql`${at}::timestamptz`)}
 		), released as (
-			select a.source_kind, a.source_id, 'suggestion:' || pr.id as item_id, a.tier,
-				a.release_at, pr.created_at, (a.release_at is not null or a.tier = 1) as unseen,
+			select 'proposal' as source_kind, pr.id as source_id, 'suggestion:' || pr.id as item_id, coalesce(a.tier, 2) as tier,
+				a.release_at, pr.created_at, (a.release_at is not null or a.tier is not distinct from 1) as unseen,
 				'/api/engine/proposals/' || pr.id as open_url, pr.id as proposal_id, r.routing_revision::text as routing_revision
-			from assignments a
-			join proposal pr on a.source_kind = 'proposal' and pr.id = a.source_id
-			join attention_proposal_routes() r on r.proposal_id = pr.id and r.ball_user_id = a.recipient_id
+			from attention_proposal_routes() r
+			join proposal pr on pr.id = r.proposal_id
+			left join assignments a on a.source_kind = 'proposal' and pr.id = a.source_id
 			where pr.status = 'pending' and pr.created_at <= ${at}::timestamptz
+				and r.ball_user_id = ${partner}::uuid
+				and (a.release_at is null or a.release_at <= ${at}::timestamptz)
+				and (a.source_id is not null or pr.kind <> 'workflow_step')
+				and ${attentionMarkAllows(sql.ref("r.ball_user_id"), sql`'proposal'`, sql.ref("pr.id"), sql`${at}::timestamptz`)}
 				and ${pendingFilingReviewEligible("pr")}
 				and (pr.deal_id is null or ${openDealExists(tx, sql.ref("pr.deal_id"), { activeOnly: true })})
 				and not exists (
-				select from partner_ask ask where ask.proposal_id = pr.id and ask.recipient_id = a.recipient_id
+				select from partner_ask ask where ask.proposal_id = pr.id and ask.recipient_id = r.ball_user_id
 					and ask.resolved_at is null
 			)
 			union all
 			select 'reply_draft', r.id, 'reply_draft:' || r.id, case
-				when blocked.id is not null then 1 else a.tier end,
+				when blocked.id is not null then 1 else 2 end,
 				case when blocked.id is null then a.release_at end,
 				r.created_at, (blocked.id is not null or a.release_at is not null), '/api/engine/home/cards/reply_draft:' || r.id, null, null
 			from reply_draft r
 			left join assignments a on a.source_kind = 'reply_draft' and r.id = a.source_id
-			left join reply_draft_release release on release.draft_id = r.id and release.approved_revision = r.revision
 			left join (${actionRequiredReplies(partner, at)}) blocked on blocked.id = r.id
 			where r.owner_user_id = ${partner}::uuid and r.created_at <= ${at}::timestamptz
-				and ${sourceInMailbox(sql.ref("r.email_activity_id"), partner, {
-					requireMailbox: replyDraftNeedsMailbox,
-				})}
+				and ${sourceInMailbox(sql.ref("r.email_activity_id"), partner, { requireMailbox: true })}
 				and ${attentionMarkAllows(sql.ref("r.owner_user_id"), sql`'reply_draft'`, sql.ref("r.id"), sql`${at}::timestamptz`)}
-				and (a.tier = 2 and r.status = 'pending' or blocked.id is not null)
+				and (blocked.id is not null or r.status = 'pending' and coalesce(a.tier, 2) = 2
+					and (a.release_at is null or a.release_at <= ${at}::timestamptz))
 			union all
 			select a.source_kind, a.source_id, 'notification:' || u.id, a.tier,
 				u.held_until, u.created_at, u.read_at is null, null, null, null
@@ -278,6 +273,7 @@ export function releasedAttentionRows(
 				and u.user_id = a.recipient_id
 			where (u.held_until is null or u.held_until <= ${at}::timestamptz)
 				and u.event_key is null
+				and ${attentionMarkAllows(sql.ref("a.recipient_id"), sql.ref("a.source_kind"), sql.ref("a.source_id"), sql`${at}::timestamptz`)}
 				and (u.deal_id is null or ${openDealExists(tx, sql.ref("u.deal_id"), { activeOnly: true })})
 				and (coalesce(u.checklist_item_ref, '') !~ '^(contract-date-warning|critical-date):' or exists (
 					select from critical_date cd join deal d on d.id = cd.deal_id

@@ -1,5 +1,8 @@
 import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
 import { after, before, type TestContext, test } from "node:test";
+import { readReleasedAttention } from "./attention-sweeps.ts";
+import { nextPartnerRead } from "./next-connection.ts";
 import { copyTest, readSchema, useFixturePartners } from "./test-copy.ts";
 import { doorTest } from "./test-door.ts";
 
@@ -517,7 +520,7 @@ test("visit receipts are canonical, owner-scoped, reusable and expire after exac
 	await refuses("select prune_record_visit_snapshots()", { code: "42501" });
 });
 
-test("the populated upgrade backfills once and preserves stamps, marks and held alerts", async (t) => {
+async function beforeAttentionUpgrade(t: TestContext) {
 	const previous = doorTest();
 	await previous.setup();
 	t.after(previous.cleanup);
@@ -533,6 +536,11 @@ test("the populated upgrade backfills once and preserves stamps, marks and held 
 	await db.query("create schema next");
 	await db.query(schema.slice(0, section));
 	await useFixturePartners(db);
+	return { previous, db, migration };
+}
+
+test("the populated upgrade backfills once and preserves stamps, marks and held alerts", async (t) => {
+	const { previous, db, migration } = await beforeAttentionUpgrade(t);
 	const mail = id(25);
 	const legacyDraft = id(26);
 	await db.query(`begin; ${seed}
@@ -602,5 +610,167 @@ test("the populated upgrade backfills once and preserves stamps, marks and held 
 				},
 			],
 		);
+	}
+});
+
+test("old Worker writes after pre-apply appear once as released and explicit holds still wait", async (t) => {
+	const { previous, db, migration } = await beforeAttentionUpgrade(t);
+	await db.query(`begin; ${seed} commit;`);
+	await db.query(migration);
+	const mail = id(25);
+	const draft = id(26);
+	const routine = id(27);
+	const heldMail = id(28);
+	const heldDraft = id(29);
+	const heldProposal = id(30);
+	const sharedMail = id(31);
+	const rerouted = id(32);
+	const release = "2026-12-02T18:30:00Z";
+	await db.query(`begin;
+		set local engine.job = 'old_system';
+		set local engine.user_id = '${a}';
+		insert into activity (id, kind, happened_at)
+		values ('${mail}', 'email', '${window}'), ('${heldMail}', 'email', '${window}'), ('${sharedMail}', 'email', '${window}');
+		insert into email (activity_id, message_id, sender, subject, body)
+		select id, id || '@example.test', 'sender@example.test', 'Example mail', 'Example body'
+		from activity where id in ('${mail}', '${heldMail}', '${sharedMail}');
+		insert into activity_about (activity_id, party_id)
+		values ('${mail}', '${outsider}'), ('${heldMail}', '${outsider}'), ('${sharedMail}', '${outsider}');
+		insert into email_mailbox (activity_id, user_id)
+		values ('${mail}', '${a}'), ('${heldMail}', '${a}'), ('${sharedMail}', '${a}'), ('${sharedMail}', '${b}');
+		insert into proposal (id, kind, activity_id, activity_kind, deal_id, what, evidence, proposed_by_job, created_at)
+		values
+			('${routine}', 'next_step', '${mail}', 'email', '${deal}', 'Review plans', 'Example evidence', 'old_system', '${window}'),
+			('${heldProposal}', 'next_step', '${heldMail}', 'email', '${deal}', 'Review costs', 'Example evidence', 'old_system', '${window}'),
+			('${rerouted}', 'possible_new_deal', '${sharedMail}', 'email', null, null, 'Example evidence', 'old_system', '${window}');
+		delete from email_mailbox where activity_id = '${sharedMail}' and user_id = '${a}';
+		insert into reply_draft (id, email_activity_id, owner_user_id, proposed_by_job, subject, body, evidence, created_at)
+		values
+			('${draft}', '${mail}', '${a}', 'old_system', 'Example reply', 'Example body', 'Example evidence', '${window}'),
+			('${heldDraft}', '${heldMail}', '${a}', 'old_system', 'Example reply', 'Example body', 'Example evidence', '${window}');
+		insert into attention_release_assignment (recipient_id, source_kind, source_id, tier, release_at)
+		values ('${a}', 'proposal', '${heldProposal}', 2, '${release}'),
+			('${a}', 'reply_draft', '${heldDraft}', 2, '${release}');
+		commit;
+	`);
+	const read = (at: string, user = "partner_a") =>
+		nextPartnerRead(previous.readerUrl, user, async (tx, partner) => {
+			assert.ok(partner);
+			const items = await readReleasedAttention(tx, partner, at, 2);
+			return items
+				.filter(({ source_id }) => source_id !== proposal)
+				.map(({ source_id, unseen }) => [source_id, unseen]);
+		});
+	const alreadyReleased = [
+		[draft, false],
+		[routine, false],
+	];
+	assert.deepEqual(await read(readAt), alreadyReleased);
+	assert.deepEqual(await read(readAt, "partner_b"), [[rerouted, false]]);
+	await db.query(migration);
+	assert.deepEqual(await read(readAt), alreadyReleased);
+	assert.deepEqual(await read(readAt, "partner_b"), [[rerouted, false]]);
+	assert.deepEqual(await read(release), [
+		...alreadyReleased,
+		[heldDraft, true],
+		[heldProposal, true],
+	]);
+});
+
+test("pre-apply keeps legacy filing settlement and new Worker decisions scope it to the holder", async (t) => {
+	const { previous, db, migration } = await beforeAttentionUpgrade(t);
+	await db.query(`begin; ${seed}
+		set local engine.job = 'old_system';
+		insert into deal (id, name, owner_user_id) values ('${id(31)}', 'Other example deal', '${b}');
+		commit;
+	`);
+	await db.query(migration);
+	for (const newWorker of [false, true]) {
+		const mail = randomUUID();
+		const clicked = randomUUID();
+		const alternative = randomUUID();
+		await db.query(`begin;
+			set local engine.job = 'old_system';
+			insert into activity (id, kind, happened_at) values ('${mail}', 'email', '${window}');
+			insert into email (activity_id, message_id, sender, subject, body)
+			values ('${mail}', '${mail}@example.test', 'sender@example.test', 'Example mail', 'Example body');
+			insert into activity_about (activity_id, party_id) values ('${mail}', '${outsider}');
+			insert into email_mailbox (activity_id, user_id) values ('${mail}', '${a}'), ('${mail}', '${b}');
+			insert into proposal (id, kind, activity_id, activity_kind, deal_id, evidence, proposed_by_job)
+			values
+				('${clicked}', 'possible_new_deal', '${mail}', 'email', null, 'Example evidence', 'old_system'),
+				('${alternative}', 'file_to_deal', '${mail}', 'email', '${id(31)}', 'Example evidence', 'old_system');
+			commit;
+		`);
+		if (newWorker) {
+			const [status, body] = await previous.save(
+				{ user: "partner_a" },
+				`proposals/${clicked}/decision`,
+				{ idempotency_key: randomUUID(), decision: "dismiss" },
+			);
+			assert.equal(status, 200, JSON.stringify(body));
+		} else {
+			await db.query(`begin;
+				set local role engine;
+				set local engine.user_id = '${a}';
+				update proposal set status = 'dismissed' where id = '${clicked}';
+				commit;
+			`);
+		}
+		const { rows } = await db.query(
+			"select ball_user_id, status from proposal where id = $1",
+			[alternative],
+		);
+		assert.deepEqual(rows, [
+			{ ball_user_id: b, status: newWorker ? "pending" : "superseded" },
+		]);
+	}
+});
+
+test("a hold whose step ended before upgrade returns its stale-step refusal only to the authorized note or meeting owner", async (t) => {
+	const { previous, db, migration } = await beforeAttentionUpgrade(t);
+	await db.query(`begin; ${seed} commit;`);
+	const holds = ["note", "meeting", "call"].map((kind) => ({
+		kind,
+		proposal: randomUUID(),
+		deal: randomUUID(),
+		step: randomUUID(),
+		activity: randomUUID(),
+	}));
+	for (const hold of holds) {
+		await db.query(`begin;
+			set local engine.job = 'old_system';
+			set local engine.user_id = '${a}';
+			insert into deal (id, name, owner_user_id) values ('${hold.deal}', 'Example ${hold.kind} deal', '${a}');
+			insert into activity (id, kind, happened_at) values ('${hold.activity}', '${hold.kind}', '${window}');
+			insert into activity_about (activity_id, deal_id) values ('${hold.activity}', '${hold.deal}');
+			insert into next_step (id, deal_id, owner_party_id, what, due_on)
+			values ('${hold.step}', '${hold.deal}', '${a}', 'Review plans', '2026-12-01');
+			insert into proposal (id, kind, activity_id, activity_kind, deal_id, next_step_id, evidence, proposed_by_job)
+			values ('${hold.proposal}', 'next_step_done', '${hold.activity}', '${hold.kind}', '${hold.deal}', '${hold.step}', 'Example evidence', 'old_system');
+			set local engine.job = '';
+			select complete_next_step('${hold.step}', clock_timestamp(), null);
+			commit;
+		`);
+	}
+	await db.query(migration);
+	for (const hold of holds) {
+		const { rows } = await db.query(
+			"select status, ball_user_id from proposal where id = $1",
+			[hold.proposal],
+		);
+		assert.deepEqual(rows, [{ status: "pending", ball_user_id: null }]);
+		for (const user of ["partner_a", "partner_b"]) {
+			const [status, body] = await previous.save(
+				{ user },
+				`proposals/${hold.proposal}/decision`,
+				{ idempotency_key: randomUUID(), decision: "accept" },
+			);
+			if (user === "partner_a" && hold.kind !== "call") {
+				assert.deepEqual([status, body.rule], [422, "proposal_step_changed"]);
+			} else {
+				assert.deepEqual([status, body.error], [404, "not_found"]);
+			}
+		}
 	}
 });

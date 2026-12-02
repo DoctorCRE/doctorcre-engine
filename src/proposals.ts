@@ -560,15 +560,16 @@ export const proposalDecisions = new Hono<NextSaveEnv>().post(
 							or (p.kind = 'next_step_done' and step.owner_party_id = ${ACTING_USER}
 								and (p.status <> 'pending' or step.status = 'open')))`,
 					)
-					// A stale note or meeting acceptance retains the database's step conflict.
+					// A stale note or meeting hold can predate holder backfill.
 					.where(
-						sql<boolean>`(p.status <> 'pending' or p.ball_user_id = knowledge_partner()
-							and proposal_partner_can_route(case
-								when ${r.decision} = 'accept' and p.kind = 'next_step_done'
-									and p.activity_kind in ('note', 'meeting')
-									and step.status <> 'open' and step.owner_party_id = knowledge_partner()
-								then jsonb_populate_record(p, '{"status":"accepted"}')
-								else p end, knowledge_partner()))`,
+						sql<boolean>`(p.status <> 'pending' or case
+							when ${r.decision} = 'accept' and p.kind = 'next_step_done'
+								and p.activity_kind in ('note', 'meeting')
+								and step.status <> 'open' and step.owner_party_id = knowledge_partner()
+							then coalesce(p.ball_user_id, step.owner_party_id) = knowledge_partner()
+								and proposal_partner_can_route(jsonb_populate_record(p, '{"status":"accepted"}'), knowledge_partner())
+							else p.ball_user_id = knowledge_partner()
+								and proposal_partner_can_route(p, knowledge_partner()) end)`,
 					)
 					.executeTakeFirst();
 				if (!p) return fail(404, "not_found");
@@ -645,6 +646,10 @@ export const proposalDecisions = new Hono<NextSaveEnv>().post(
 					accepts && p.kind === "next_step"
 						? members.filter((id) => id !== p.id)
 						: [];
+				if (filing)
+					await sql`select set_config('engine.attention_holder_settlement', 'on', true)`.execute(
+						tx,
+					);
 				const updateDecision = () =>
 					sql<{
 						id: string;

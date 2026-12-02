@@ -528,9 +528,11 @@ begin
 	return null;
 end $$;
 
+-- Old Worker mailbox changes keep work released during pre-apply.
 create or replace trigger reconcile_proposal_release after update of ball_user_id on proposal
 	for each row when (old.ball_user_id is distinct from new.ball_user_id
-		and new.ball_user_id is not null and new.kind <> 'workflow_step')
+		and new.ball_user_id is not null and new.kind <> 'workflow_step'
+		and current_setting('engine.attention_sweep_holds', true) = 'on')
 	execute function reconcile_proposal_release();
 
 create or replace function reconcile_mailbox_proposals() returns trigger
@@ -560,7 +562,7 @@ language plpgsql as $$
 begin
 	update proposal p set status = 'superseded'
 	where activity_id = new.activity_id and status = 'pending' and kind in ('file_to_deal', 'possible_new_deal')
-		and (nullif(current_setting('engine.job', true), '') is not null or p.ball_user_id = knowledge_partner()
+		and (current_setting('engine.attention_holder_settlement', true) is distinct from 'on' or p.ball_user_id = knowledge_partner()
 			and proposal_partner_can_route(p, knowledge_partner()));
 	return null;
 end $$;

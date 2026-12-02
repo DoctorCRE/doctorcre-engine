@@ -289,7 +289,8 @@ test("fallback uses the smallest authorized UUID and current access even after a
 		assert.equal((await read(user, unavailable))[0], 404);
 	}
 	await db.query(
-		`with stamp as (select set_config('engine.job', 'old_system', true))
+		`with stamp as (select set_config('engine.job', 'old_system', true),
+			set_config('engine.attention_sweep_holds', 'on', true))
 		delete from email_mailbox using stamp where activity_id = $1 and user_id = $2`,
 		[shared, a],
 	);
