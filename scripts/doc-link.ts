@@ -607,7 +607,12 @@ type LiveRuntime = {
 	connect: (url: string, headers: Record<string, string>) => DocSocket;
 	signal: AbortSignal;
 };
-type ClaimResult = "more" | "empty" | "retry" | "unauthorized";
+type ClaimResult =
+	| "more"
+	| "empty"
+	| "retry"
+	| "unauthorized"
+	| { retryAfter: number };
 const docWorkNotice = z.object({ topic: z.literal("doc_work") });
 const wakeFrame = z.union([
 	z.object({ type: z.enum(["hello", "reset"]) }),
@@ -630,6 +635,7 @@ function liveDocLink(
 	let socket: DocSocket | undefined;
 	let ping: ReturnType<typeof setInterval> | undefined;
 	let reconnect: ReturnType<typeof setTimeout> | undefined;
+	let leaseWake: ReturnType<typeof setTimeout> | undefined;
 	let backoff = 1_000;
 	let sentReadiness: DocLinkReadiness | null = null;
 	let pending: "refresh" | "drain" | undefined;
@@ -651,6 +657,7 @@ function liveDocLink(
 
 	function disconnect() {
 		clearInterval(ping);
+		clearTimeout(leaseWake);
 		ping = undefined;
 		sentReadiness = null;
 		const previous = socket;
@@ -741,10 +748,19 @@ function liveDocLink(
 				if (signal.aborted || socket?.readyState !== WebSocket.OPEN) continue;
 				const recovered = await work.refresh();
 				if (next !== "drain" && !recovered) continue;
+				clearTimeout(leaseWake);
 				while (!signal.aborted && socket?.readyState === WebSocket.OPEN) {
 					const result = await work.claim();
 					if (result === "unauthorized") return;
 					if (result === "empty") break;
+					if (typeof result === "object") {
+						if (!signal.aborted && socket?.readyState === WebSocket.OPEN)
+							leaseWake = setTimeout(
+								() => request("drain"),
+								result.retryAfter * 1_000,
+							);
+						break;
+					}
 					if (result === "retry") {
 						await work.wait();
 						request("drain");
@@ -812,7 +828,16 @@ export async function runDocLink(config: Config, runtime: LinkRuntime) {
 		);
 		if (signal?.aborted) return "empty";
 		if (response?.status === 401) return "unauthorized";
-		if (response?.status === 204) return "empty";
+		if (response?.status === 204) {
+			const seconds = response.headers.get("Retry-After");
+			const retryAfter = Number(seconds);
+			return seconds &&
+				/^\d+$/.test(seconds) &&
+				retryAfter > 0 &&
+				retryAfter <= 60
+				? { retryAfter }
+				: "empty";
+		}
 		if (response?.status !== 200) return "retry";
 
 		const claim = claimSchema.safeParse(

@@ -259,7 +259,7 @@ async function dispatchClaudeBackup(env: DocBackupBindings) {
 			if (attempted.has(owner)) continue;
 			try {
 				const claim = await backupOwnerTransaction(config, owner, (tx) =>
-					claimDocWork(tx, owner, runner),
+					claimDocWork(tx, owner, runner, { liveChannel: config.live }),
 				);
 				if (!claim) continue;
 				attempted.add(owner);

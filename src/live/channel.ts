@@ -19,7 +19,11 @@ export const tabHeaders = {
 	session: "x-live-session",
 	expiry: "x-live-expiry",
 };
-export const macHeaders = { user: tabHeaders.user, link: "x-live-link" };
+export const macHeaders = {
+	user: tabHeaders.user,
+	link: "x-live-link",
+	readiness: "x-live-mac-readiness",
+};
 export const jobSlugHeader = "x-live-job";
 
 export function isWebSocketUpgrade(request: Request) {
@@ -178,8 +182,20 @@ export class LiveChannel {
 		if (request.method === "HEAD") {
 			const open = this.#ctx
 				.getWebSockets(tag)
-				.some((socket) => socket.readyState === WebSocket.OPEN);
-			return new Response(null, { status: open ? 204 : 404 });
+				.filter((socket) => socket.readyState === WebSocket.OPEN);
+			if (!open.length) return new Response(null, { status: 404 });
+			const reports = open.map(
+				(socket) =>
+					macAttachment.safeParse(socket.deserializeAttachment()).data
+						?.readiness,
+			);
+			const readiness = reports.includes("ready")
+				? "ready"
+				: reports.find(Boolean);
+			return new Response(null, {
+				status: 204,
+				...(readiness && { headers: { [macHeaders.readiness]: readiness } }),
+			});
 		}
 		if (request.method !== "GET" || !isWebSocketUpgrade(request))
 			return new Response(null, { status: 426 });

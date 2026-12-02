@@ -9,7 +9,7 @@ import {
 	readDocCatalog,
 	readSavedDocChoices,
 } from "./doc-models.ts";
-import { liveMacPresent, revokeLiveMac } from "./live/mac.ts";
+import { liveMacPresent, liveMacReadiness, revokeLiveMac } from "./live/mac.ts";
 import type { LiveChannelBinding } from "./live/session.ts";
 import { nextTransaction } from "./next-connection.ts";
 import type { DB } from "./next-database.d.ts";
@@ -53,13 +53,19 @@ type DocLinkState = {
 };
 
 const recentClaim = sql<boolean>`last_seen_at >= statement_timestamp() - interval '30 seconds'`;
+type LiveMacGrace = { credentialHash: string; ready: boolean };
 
 export function docLinkState(
 	owner: string | RawBuilder<string>,
 	kind: DocWorkKind = "chat",
+	grace?: LiveMacGrace,
 ) {
 	const updateRequired = sql`${kind}::text = 'chat' and doc_link.readiness is null
 		and readiness_by_kind ->> 'chat' = 'signed_out'`;
+	const present = grace
+		? sql<boolean>`case when doc_link.credential_hash = ${grace.credentialHash}
+			then ${grace.ready}::boolean else (${recentClaim}) is true end`
+		: sql<boolean>`(${recentClaim}) is true`;
 	return sql<DocLinkState>`(select link.*, case status
 		when 'not_set_up' then 'doc_not_set_up'
 		when 'mac_off' then 'doc_mac_off'
@@ -78,7 +84,7 @@ export function docLinkState(
 		end as reason,
 		case
 			when doc_link.owner_user_id is null then 'not_set_up'
-			when (${recentClaim}) is not true then 'mac_off'
+			when not (${present}) then 'mac_off'
 			when ${updateRequired} then 'unavailable'
 			when selected.provider is not null then selected.readiness
 			when readiness_by_kind is not null then coalesce(readiness_by_kind ->> ${kind}::text, 'mac_off')
@@ -100,6 +106,27 @@ export function docLinkState(
 				report.resets_at nulls last, picks.position
 			limit 1
 		) selected on true) link)`;
+}
+
+export async function readLiveMacGrace(
+	tx: Transaction<DB>,
+	owner: string,
+	binding: LiveChannelBinding,
+): Promise<LiveMacGrace | undefined> {
+	const link = await tx
+		.selectFrom("doc_link")
+		.select("credential_hash")
+		.where("owner_user_id", "=", owner)
+		.executeTakeFirst();
+	if (!link) return;
+	const readiness = await liveMacReadiness(binding, link.credential_hash).catch(
+		() => undefined,
+	);
+	if (readiness)
+		return {
+			credentialHash: link.credential_hash,
+			ready: readiness === "ready",
+		};
 }
 
 const presenceDue = sql<boolean>`last_seen_at is null or last_seen_at <= clock_timestamp() - interval '15 seconds'`;

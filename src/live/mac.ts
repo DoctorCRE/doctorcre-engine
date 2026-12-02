@@ -1,3 +1,4 @@
+import { docReadiness } from "../doc-models.ts";
 import { macHeaders } from "./channel.ts";
 import type { LiveChannelBinding } from "./session.ts";
 
@@ -33,18 +34,31 @@ export async function revokeLiveMac(
 		throw new Error("Live Doc link revocation unavailable");
 }
 
-export async function liveMacPresent(
-	binding: LiveChannelBinding,
-	linkId: string,
-) {
+async function readLiveMac(binding: LiveChannelBinding, linkId: string) {
 	const response = await binding.getByName("partners").fetch(
 		new Request(macDoor, {
 			method: "HEAD",
 			headers: { [macHeaders.link]: linkId },
 		}),
 	);
-	if (response.status === 404) return false;
+	if (response.status === 404) return null;
 	if (response.status !== 204)
 		throw new Error("Live Doc link presence unavailable");
-	return true;
+	return response;
+}
+
+export async function liveMacPresent(
+	binding: LiveChannelBinding,
+	linkId: string,
+) {
+	return (await readLiveMac(binding, linkId)) !== null;
+}
+
+export async function liveMacReadiness(
+	binding: LiveChannelBinding,
+	linkId: string,
+) {
+	const response = await readLiveMac(binding, linkId);
+	return docReadiness.safeParse(response?.headers.get(macHeaders.readiness))
+		.data;
 }
