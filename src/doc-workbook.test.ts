@@ -1,0 +1,116 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import {
+	isCompleteWorkbook,
+	openXmlPackage,
+	openXmlPart,
+	packOpenXml,
+	populateWorkbook,
+} from "./doc-workbook.ts";
+
+const workbookPart = "xl/workbook.xml";
+const sheetPart = "xl/worksheets/intro.xml";
+const sheetNs = "http://schemas.openxmlformats.org/spreadsheetml/2006/main";
+const relNs =
+	"http://schemas.openxmlformats.org/officeDocument/2006/relationships";
+const rel = (content: string) =>
+	`<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">${content}</Relationships>`;
+const worksheet = (data: string) =>
+	`<x:worksheet xmlns:x="${sheetNs}">${data}</x:worksheet>`;
+
+function workbook(data: string, calc = "") {
+	return packOpenXml(
+		new Map(
+			Object.entries({
+				"[Content_Types].xml": `<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">
+			<Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/>
+			<Override PartName="/${sheetPart}" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>
+			<Override PartName="/xl/worksheets/sheet2.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>
+		</Types>`,
+				"_rels/.rels": rel(
+					`<Relationship Id="rId1" Type="${relNs}/officeDocument" Target="${workbookPart}"/>`,
+				),
+				[workbookPart]: `<workbook xmlns="${sheetNs}" xmlns:r="${relNs}"><sheets><sheet name="Summary" sheetId="1" r:id="rId1"/><sheet name="Details" sheetId="2" r:id="rId2"/></sheets>${calc}<extLst/></workbook>`,
+				"xl/_rels/workbook.xml.rels": rel(
+					`<Relationship Id="rId1" Type="${relNs}/worksheet" Target="worksheets/intro.xml"/><Relationship Id="rId2" Type="${relNs}/worksheet" Target="/xl/worksheets/sheet2.xml"/>`,
+				),
+				[sheetPart]: worksheet(data),
+				"xl/worksheets/sheet2.xml": worksheet("<x:sheetData/>"),
+			}).map(([name, xml]) => [name, Buffer.from(xml)]),
+		),
+	);
+}
+const formula =
+	'<x:c r="B10" s="2"><x:f t="shared" si="0">SUM(B4:B9)</x:f><x:v>0</x:v></x:c>';
+const data =
+	'<x:dimension ref="B4:D10"/><x:sheetData><x:row r="4"><x:c r="B4" s="4"/><x:c r="D4"><x:v>9</x:v></x:c></x:row><x:row r="9"/>' +
+	`<x:row r="10">${formula}</x:row></x:sheetData>`;
+
+test("Excel refuses all writes when a mapped or direct target contains a formula", async () => {
+	for (const [key, cells] of [
+		["Summary!B10", {}],
+		["B10", {}],
+		["amount", { amount: { cell: "b10" } }],
+	] as const) {
+		assert.deepEqual(
+			await populateWorkbook(workbook(data), { B4: 21, [key]: 40 }, cells),
+			{
+				status: 422,
+				error: "formula_cell_protected",
+				sheet: "Summary",
+				cell: "B10",
+			},
+		);
+	}
+});
+
+test("Excel preserves styles and formulas, writes ordered cells and sets calculation on open", async () => {
+	const result = await populateWorkbook(
+		workbook(data, '<calcPr calcId="191029" fullCalcOnLoad="0"/>'),
+		{
+			amount: 14.75,
+			"Summary!C4": ' A & <B> " ',
+			B5: true,
+			A2: 1,
+			B9: null,
+			"Details!A1": "Case",
+		},
+		{ amount: { sheet: "Summary", cell: "B4" } },
+	);
+	assert.ok("bytes" in result);
+	assert.equal(await isCompleteWorkbook(result.bytes), true);
+	const parts = openXmlPackage(result.bytes);
+	const summary = (await openXmlPart(parts?.get(sheetPart))).toString();
+	assert.ok(summary.includes(formula));
+	assert.match(summary, /<x:dimension ref="A2:D10"\/>/);
+	assert.ok(summary.includes('<x:c r="B4" s="4"><x:v>14.75</x:v></x:c>'));
+	assert.ok(
+		summary.includes(
+			'<x:c r="C4" t="inlineStr"><x:is><x:t xml:space="preserve"> A &amp; &lt;B&gt; &quot; </x:t></x:is></x:c><x:c r="D4"><x:v>9</x:v></x:c>',
+		),
+	);
+	assert.ok(
+		summary.includes(
+			'<x:row r="5"><x:c r="B5" t="b"><x:v>1</x:v></x:c></x:row><x:row r="9"><x:c r="B9"/></x:row>',
+		),
+	);
+	assert.match(
+		(await openXmlPart(parts?.get(workbookPart))).toString(),
+		/<calcPr calcId="191029" fullCalcOnLoad="1"\/>/,
+	);
+	assert.match(
+		(await openXmlPart(parts?.get("xl/worksheets/sheet2.xml"))).toString(),
+		/<x:row r="1"><x:c r="A1" t="inlineStr">/,
+	);
+});
+
+test("Excel adds calcPr before trailing workbook elements", async () => {
+	const result = await populateWorkbook(workbook(data), {}, {});
+	assert.ok("bytes" in result);
+	assert.match(
+		(
+			await openXmlPart(openXmlPackage(result.bytes)?.get(workbookPart))
+		).toString(),
+		/<\/sheets><calcPr fullCalcOnLoad="1"\/><extLst\/>/,
+	);
+});
