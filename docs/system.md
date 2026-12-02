@@ -55,6 +55,16 @@ Outlook stays the source of mail and calendar. Which mail the database keeps, an
 
 Mail capture queues a summary for each new mailbox copy of an unsummarized email, except lead notices. The mailbox partner's Doc link can supply the summary and an action title for Home, with [prepaid backup](new-database.md#doc-backup) for eligible jobs. Enqueueing starts once the judgment queue and [summary enqueue migration](../schema/add-queue-email-summary.sql) are installed. An email stored without its message and earlier text split also gets one split job, run only on the partner's own Mac ([Split by judgment](new-database.md#split-by-judgment)). [Mail judgment jobs](new-database.md#mail-judgment-jobs)
 
+## When mail, calendar, and Doc last ran
+
+`GET /api/engine/job-runs` returns `{ jobs: [{ job, last_success_at, source }] }` for the signed-in partner. Each entry gives a UTC timestamp in ISO 8601 format, or `null` if the read has no recorded stamp. Signed-out requests return `401`.
+
+| Job        | What the timestamp records                                                                                                                             |
+| ---------- | ------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `mail`     | The latest Outlook mail copy or filing save for the partner's mailbox, including filing moved to Leads. Quiet runs with no new mail do not advance it. |
+| `calendar` | When Outlook observed the partner's latest stored agenda.                                                                                              |
+| `doc`      | The last recorded Doc Link heartbeat from the partner's Mac claim door.                                                                                |
+
 ## Switches
 
 Each switch moves where requests go. None of them builds anything, and none moves records back (see "Going back").

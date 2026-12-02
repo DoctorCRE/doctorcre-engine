@@ -1,0 +1,208 @@
+import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
+import { after, before, test } from "node:test";
+import pg from "pg";
+import { doorTest } from "./test-door.ts";
+
+const { db, setup, cleanup, request, save, readerUrl, writerUrl } = doorTest();
+const [joe, dell, lead, notice, filing] = [
+	randomUUID(),
+	randomUUID(),
+	randomUUID(),
+	randomUUID(),
+	randomUUID(),
+];
+const joeAgenda = "2026-01-02T15:00:00.000Z";
+const dellAgenda = "2026-01-03T15:00:00.000Z";
+const joeHeartbeat = "2026-01-04T15:00:00.000Z";
+const dellHeartbeat = "2026-01-05T15:00:00.000Z";
+
+before(async () => {
+	await setup();
+	await db
+		.query(`begin; set local engine.job = 'old_system';
+		insert into how_found (slug, label) values ('inbound', 'Inbound');
+		insert into party (id, kind, name, how_found) values
+			('${joe}', 'person', 'Joe Example', null), ('${dell}', 'person', 'Dell Example', null),
+			('${lead}', 'person', 'Casey Example', 'inbound');
+		insert into app_user (id, slug) values ('${joe}', 'joe'), ('${dell}', 'dell');
+		insert into role (slug, label) values ('lead', 'Lead');
+		insert into stage (role, slug, label) values ('lead', 'new', 'New');
+		insert into party_role (party_id, role, stage) values ('${lead}', 'lead', 'new');
+		insert into lead_source_sender (address, name, fields) values
+			('intake@example.test', 'Example sender', '{"name":"Contact","email":"Email"}');
+		insert into activity (id, kind, happened_at) values ('${notice}', 'email', '2026-01-01T15:00:00Z');
+		insert into email (activity_id, message_id, sender, subject, body) values
+			('${notice}', 'example-notice', 'intake@example.test', 'Example notice',
+				'New request Contact: Casey Example · Email: casey@example.test');
+		insert into email_mailbox (activity_id, user_id) values ('${notice}', '${dell}');
+		insert into activity_about (activity_id, party_id) values ('${notice}', '${lead}');
+		insert into lead_email_source (activity_id, party_id, mailbox_user_id, prospect, evidence)
+			values ('${notice}', '${lead}', '${dell}',
+				'{"name":"Casey Example","email":"casey@example.test"}', 'New request');
+		insert into proposal (id, kind, activity_id, activity_kind, evidence, proposed_by_job)
+			values ('${filing}', 'possible_new_deal', '${notice}', 'email', 'New request', 'old_system');
+		insert into doc_link (owner_user_id, credential_hash)
+			values ('${joe}', repeat('a', 64)), ('${dell}', repeat('b', 64));
+		commit;`)
+		.catch(async (error: unknown) => {
+			await db.query("rollback");
+			throw error;
+		});
+});
+after(cleanup);
+
+function runs(
+	mail: string | null,
+	calendar: string | null,
+	doc: string | null,
+) {
+	return {
+		jobs: [
+			{
+				job: "mail",
+				last_success_at: mail,
+				source:
+					"Latest recorded Outlook mail save. Quiet runs with no new mail do not advance it.",
+			},
+			{
+				job: "calendar",
+				last_success_at: calendar,
+				source: "Observation time of the latest stored Outlook agenda.",
+			},
+			{
+				job: "doc",
+				last_success_at: doc,
+				source: "Latest recorded Doc Link heartbeat from the Mac claim door.",
+			},
+		],
+	};
+}
+
+const read = (user: string) => save({ user }, "job-runs", {}, "GET");
+
+async function publishAgenda(for_user: string, observed_at: string) {
+	const [status, body] = await save(
+		{ job: "mail_capture", for_user },
+		"calendar/agenda",
+		{
+			schema: "carr-calendar-agenda.v1",
+			observed_at,
+			items: [],
+			follow_up_reviews: [],
+			warnings: [],
+		},
+		"PUT",
+	);
+	assert.equal(status, 200, JSON.stringify(body));
+}
+
+test("requires a signed-in partner", async () => {
+	const response = await request({ user: "joe" }, "job-runs", {
+		method: "GET",
+		headers: { Cookie: "" },
+	});
+	assert.equal(response.status, 401);
+});
+
+test("reports each partner's mail saves, Outlook observation, and Doc Link heartbeat", async () => {
+	assert.deepEqual(await read("joe"), [200, runs(null, null, null)]);
+	assert.deepEqual(await read("dell"), [200, runs(null, null, null)]);
+
+	await publishAgenda("joe", joeAgenda);
+	await publishAgenda("dell", dellAgenda);
+	await db.query(
+		"update doc_link set last_seen_at = $1 where owner_user_id = $2",
+		[joeHeartbeat, joe],
+	);
+	await db.query(
+		"update doc_link set last_seen_at = $1 where owner_user_id = $2",
+		[dellHeartbeat, dell],
+	);
+	await db.query(`begin;
+		set local engine.job = 'mail_capture';
+		set local engine.user_id = '${joe}';
+		insert into email_mailbox (activity_id, user_id) values ('${notice}', '${joe}');
+		commit;`);
+	const {
+		rows: [copy],
+	} = await db.query<{ changed_at: Date }>(
+		"select changed_at from email_mailbox where activity_id = $1 and user_id = $2",
+		[notice, joe],
+	);
+	assert.ok(copy);
+	assert.deepEqual(await read("joe"), [
+		200,
+		runs(copy.changed_at.toISOString(), joeAgenda, joeHeartbeat),
+	]);
+	assert.deepEqual(await read("dell"), [
+		200,
+		runs(null, dellAgenda, dellHeartbeat),
+	]);
+
+	const [linkStatus, linkBody] = await save(
+		{ job: "mail_capture", for_user: "joe" },
+		`activities/${notice}/about`,
+		{ idempotency_key: randomUUID(), about: [{ party_id: joe }] },
+	);
+	assert.equal(linkStatus, 200, JSON.stringify(linkBody));
+	const {
+		rows: [link],
+	} = await db.query<{ changed_at: Date }>(
+		"select changed_at from activity_about where activity_id = $1 and party_id = $2",
+		[notice, joe],
+	);
+	assert.ok(link);
+
+	const [status, body] = await save(
+		{ job: "mail_capture", for_user: "dell" },
+		"leads/email-reconcile",
+		{ activity_id: notice, idempotency_key: randomUUID() },
+	);
+	assert.equal(status, 200, JSON.stringify(body));
+	assert.equal(body.filing_decisions, 1);
+	const {
+		rows: [transition],
+	} = await db.query<{ changed_at: Date }>(
+		"select changed_at from proposal where id = $1 and superseded_reason = 'Moved to Leads'",
+		[filing],
+	);
+	assert.ok(transition);
+	assert.deepEqual(await read("joe"), [
+		200,
+		runs(link.changed_at.toISOString(), joeAgenda, joeHeartbeat),
+	]);
+	assert.deepEqual(await read("dell"), [
+		200,
+		runs(transition.changed_at.toISOString(), dellAgenda, dellHeartbeat),
+	]);
+});
+
+test("the reader cannot access Doc Link and the engine role enforces its owner policy", async () => {
+	const reader = new pg.Client({ connectionString: readerUrl });
+	const writer = new pg.Client({ connectionString: writerUrl });
+	await reader.connect();
+	await writer.connect();
+	try {
+		await reader.query("set role engine_reader");
+		await reader.query("select changed_at from next.email_mailbox");
+		await reader.query("select observed_at from next.calendar_agenda");
+		await assert.rejects(
+			reader.query("select last_seen_at from next.doc_link"),
+			{ code: "42501" },
+		);
+		await writer.query("begin read only; set local role engine");
+		const visible = "select owner_user_id from next.doc_link";
+		assert.deepEqual((await writer.query(visible)).rows, []);
+		for (const owner of [joe, dell]) {
+			await writer.query("select set_config('engine.user_id', $1, true)", [
+				owner,
+			]);
+			assert.deepEqual((await writer.query(visible)).rows, [
+				{ owner_user_id: owner },
+			]);
+		}
+	} finally {
+		await Promise.all([reader.end(), writer.end()]);
+	}
+});
