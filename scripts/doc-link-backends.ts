@@ -1,4 +1,5 @@
 import { type ChildProcess, execFile } from "node:child_process";
+import { randomUUID } from "node:crypto";
 import { lstat, readFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { join, resolve } from "node:path";
@@ -13,9 +14,13 @@ import {
 } from "../src/doc-models.ts";
 
 export type LinkOutcome = (
-	| { kind: "answered"; answer: Record<string, unknown> }
+	| {
+			kind: "answered";
+			answer: Record<string, unknown>;
+			nativeSessionId?: string;
+	  }
 	| { kind: "failed" | "signed_out" }
-	| { kind: "startup_failed"; reason?: string }
+	| { kind: "startup_failed"; reason?: string; parentUnusable?: true }
 	| { kind: "plan_limited"; resetsAt: number | undefined }
 ) & { readinessIssue?: string };
 
@@ -27,6 +32,16 @@ type SignInStatus =
 
 export type DiagramTool = { binary: string; out: string };
 
+export const nativeSessionId = z
+	.string()
+	.min(1)
+	.max(256)
+	.regex(/^[A-Za-z0-9][A-Za-z0-9._:-]*$/);
+
+export type NativeSession =
+	| { mode: "fresh" | "ephemeral" }
+	| { mode: "resume" | "fork"; id: string };
+
 export type ModelTask = {
 	input: string;
 	prompt: string;
@@ -37,6 +52,8 @@ export type ModelTask = {
 		credential: string;
 		diagrams?: DiagramTool;
 	};
+	nativeSession?: NativeSession;
+	codexHome?: string;
 	beforePrompt?: () => Promise<boolean>;
 	remainingTime?: () => number;
 	model?: DocChoice["model"];
@@ -208,7 +225,10 @@ async function runClaude(
 	allowTools: boolean,
 	task?: ModelTask,
 ) {
-	const args = ["--no-session-persistence"];
+	const session =
+		task?.nativeSession?.mode === "ephemeral" ? undefined : task?.nativeSession;
+	const freshId = session?.mode === "fresh" ? randomUUID() : undefined;
+	const args = session ? [] : ["--no-session-persistence"];
 	if (!allowTools)
 		args.push(
 			"--setting-sources",
@@ -224,6 +244,14 @@ async function runClaude(
 	if (task) {
 		args.push(
 			"-p",
+			...(freshId ? ["--session-id", freshId] : []),
+			...(session && "id" in session
+				? [
+						"--resume",
+						session.id,
+						...(session.mode === "fork" ? ["--fork-session"] : []),
+					]
+				: []),
 			"--output-format",
 			"stream-json",
 			"--verbose",
@@ -289,7 +317,7 @@ async function runClaude(
 			...(task?.chat ? { DOC_LINK_CREDENTIAL: task.chat.credential } : {}),
 		},
 	});
-	return { ...result, released };
+	return { ...result, released, freshId };
 }
 
 export async function signInStatus(
@@ -399,21 +427,39 @@ function gateClaudeChat(
 }
 
 function claudeOutcome(
-	{ ok, stdout, released }: CliResult & { released: boolean },
-	needsDoc: boolean,
+	{
+		ok,
+		stdout,
+		stderr,
+		released,
+		freshId,
+	}: Awaited<ReturnType<typeof runClaude>>,
+	{ chat, nativeSession: session }: ModelTask,
 ): LinkOutcome {
-	if (!released) return { kind: "startup_failed", reason: docMcpIssue };
+	if (!released)
+		return {
+			kind: "startup_failed",
+			reason: docMcpIssue,
+			...(session?.mode === "fork" &&
+				stderr.includes(
+					`No conversation found with session ID: ${session.id}`,
+				) && {
+					parentUnusable: true,
+				}),
+		};
 	let blocker: LinkOutcome | undefined;
 	let completed: Record<string, unknown> | undefined;
 	let initialized = false;
+	let sessionId: string | undefined;
 	let readinessIssue: string | undefined;
 	for (const line of stdout.split("\n")) {
 		const event = fields.safeParse(readJson(line)).data;
 		if (!event) continue;
-		if (event.type === "system" && event.subtype === "init") {
+		if (!initialized && event.type === "system" && event.subtype === "init") {
 			initialized = true;
+			sessionId = nativeSessionId.safeParse(event.session_id).data;
 			if (
-				needsDoc &&
+				chat &&
 				!mcpConnections
 					.safeParse(event.mcp_servers)
 					.data?.some(
@@ -437,12 +483,23 @@ function claudeOutcome(
 		typeof completed.result === "string"
 	) {
 		const answer = fields.safeParse(readJson(completed.result)).data;
-		if (answer)
+		if (answer) {
+			const persistent = session && session.mode !== "ephemeral";
+			if (
+				persistent &&
+				(!sessionId ||
+					(session.mode === "fresh" && sessionId !== freshId) ||
+					(session.mode === "resume" && sessionId !== session.id) ||
+					(session.mode === "fork" && sessionId === session.id))
+			)
+				return { kind: "failed" };
 			return {
 				kind: "answered",
 				answer,
+				...(persistent && sessionId && { nativeSessionId: sessionId }),
 				...(readinessIssue && { readinessIssue }),
 			};
+		}
 	}
 	if (blocker) return blocker;
 	if (completed?.api_error_status === 401) return { kind: "signed_out" };
@@ -452,7 +509,7 @@ function claudeOutcome(
 		/^(?:Not logged in\b|Invalid API key\b).*\/login/i.test(completed.result)
 	)
 		return { kind: "signed_out" };
-	if (!needsDoc && !initialized && !ok) return { kind: "startup_failed" };
+	if (!chat && !initialized && !ok) return { kind: "startup_failed" };
 	return { kind: "failed", ...(readinessIssue && { readinessIssue }) };
 }
 
@@ -542,6 +599,25 @@ export async function isCodexCatalogValid(path = codexCatalog) {
 
 function codexEnvironment(home = codexHome()) {
 	return { ...childEnvironment(), CODEX_HOME: home, TZ: "UTC" };
+}
+
+const codexHomeIssue =
+	"Use a dedicated Codex home for Doc without config.toml, rules, or home instructions.";
+
+async function isCodexHomeIsolated(home = codexHome()) {
+	const paths = ["config.toml", "rules", "AGENTS.md", "AGENTS.override.md"];
+	for (const path of paths) {
+		try {
+			await lstat(join(home, path));
+			return false;
+		} catch (error) {
+			if (
+				!(error instanceof Error && "code" in error && error.code === "ENOENT")
+			)
+				return false;
+		}
+	}
+	return true;
 }
 
 const codexAccount = z.object({
@@ -644,10 +720,10 @@ const codexModels = z.object({
 	}),
 });
 
-async function listCodexModels(binary: string) {
+async function listCodexModels(binary: string, home?: string) {
 	const response = await codexRequest(
 		binary,
-		codexEnvironment(),
+		codexEnvironment(home),
 		{
 			method: "model/list",
 			params: { limit: 32, includeHidden: false },
@@ -761,16 +837,8 @@ function codexOutcome({ ok, stdout, stderr }: CliResult): LinkOutcome {
 		if (event.type === "turn.completed") completed = true;
 		if (event.type === "turn.failed") {
 			const message = fields.safeParse(event.error).data?.message;
-			if (typeof message === "string") {
-				if (/^You[’']ve hit your usage limit\b/.test(message))
-					return { kind: "plan_limited", resetsAt: codexReset(message) };
-				if (
-					/^Your access token could not be refreshed\b|^unexpected status 401\b/i.test(
-						message,
-					)
-				)
-					return { kind: "signed_out" };
-			}
+			const failure = codexTurnFailure(message);
+			if (failure.kind !== "failed") return failure;
 			break;
 		}
 	}
@@ -784,6 +852,20 @@ function codexOutcome({ ok, stdout, stderr }: CliResult): LinkOutcome {
 	return { kind: !ok && !started ? "startup_failed" : "failed" };
 }
 
+function codexTurnFailure(message: unknown): LinkOutcome {
+	if (typeof message === "string") {
+		if (/^You[’']ve hit your usage limit\b/.test(message))
+			return { kind: "plan_limited", resetsAt: codexReset(message) };
+		if (
+			/^Your access token could not be refreshed\b|^unexpected status 401\b/i.test(
+				message,
+			)
+		)
+			return { kind: "signed_out" };
+	}
+	return { kind: "failed" };
+}
+
 function codexProgress(report: (text: string) => void) {
 	return (line: string) => {
 		const event = fields.safeParse(readJson(line)).data;
@@ -795,29 +877,19 @@ function codexProgress(report: (text: string) => void) {
 	};
 }
 
-async function runCodex(binary: string, timeout: number, task: ModelTask) {
-	const env = codexEnvironment();
+function codexRunConfig(task: ModelTask, env: NodeJS.ProcessEnv) {
 	const args = [
-		"exec",
-		"--json",
-		"--ephemeral",
-		"--skip-git-repo-check",
 		...codexAuthConfig,
 		"-c",
 		'forced_login_method="chatgpt"',
 		"-c",
 		`developer_instructions=${JSON.stringify(task.prompt)}`,
 	];
-	if (task.model) args.push("--model", task.model);
 	if (task.effort)
 		args.push("-c", `model_reasoning_effort=${JSON.stringify(task.effort)}`);
 	if (!task.allowTools)
 		args.push(
-			"--ignore-user-config",
-			"--ignore-rules",
 			"--strict-config",
-			"--sandbox",
-			"read-only",
 			...codexIsolationConfig,
 			"-c",
 			`model_catalog_json=${JSON.stringify(codexCatalog)}`,
@@ -839,6 +911,24 @@ async function runCodex(binary: string, timeout: number, task: ModelTask) {
 	} else if (!task.allowTools) {
 		args.push("-c", "mcp_servers={}");
 	}
+	return args;
+}
+
+async function runCodex(binary: string, timeout: number, task: ModelTask) {
+	if (task.nativeSession)
+		return runCodexChat(binary, timeout, task, task.nativeSession);
+	const env = codexEnvironment(task.codexHome);
+	const args = [
+		"exec",
+		"--json",
+		"--ephemeral",
+		"--skip-git-repo-check",
+		...codexRunConfig(task, env),
+		...(task.model ? ["--model", task.model] : []),
+		...(task.allowTools
+			? []
+			: ["--ignore-user-config", "--ignore-rules", "--sandbox", "read-only"]),
+	];
 	const ready = !task.beforePrompt || (await task.beforePrompt());
 	const remaining = task.remainingTime?.() ?? timeout;
 	if (remaining <= 0) return { kind: "failed" } as const;
@@ -860,21 +950,228 @@ async function runCodex(binary: string, timeout: number, task: ModelTask) {
 	return outcome;
 }
 
+const codexChatThread = z.object({
+	thread: z.object({ id: nativeSessionId, ephemeral: z.boolean() }),
+	cwd: z.literal("/"),
+	approvalPolicy: z.literal("never"),
+	modelProvider: z.literal("openai"),
+	instructionSources: z.array(z.never()).length(0),
+	sandbox: z.object({
+		type: z.literal("readOnly"),
+		networkAccess: z.literal(false),
+	}),
+});
+const codexTurnStart = z.object({ turn: z.object({ id: z.string().min(1) }) });
+const codexChatMessage = z.object({
+	type: z.literal("agentMessage"),
+	text: z.string(),
+});
+
+async function runCodexChat(
+	binary: string,
+	timeout: number,
+	task: ModelTask,
+	session: NativeSession,
+): Promise<LinkOutcome> {
+	const env = codexEnvironment(task.codexHome);
+	if (!task.chat || !task.beforePrompt) return { kind: "startup_failed" };
+	if (!(await isCodexHomeIsolated(task.codexHome)))
+		return { kind: "startup_failed", reason: codexHomeIssue };
+	const remaining = task.remainingTime?.() ?? timeout;
+	if (remaining <= 0 || task.signal?.aborted) return { kind: "failed" };
+
+	const ephemeral = session.mode === "ephemeral";
+	const reuse = "id" in session;
+	const method = reuse ? `thread/${session.mode}` : "thread/start";
+	const params = {
+		cwd: "/",
+		approvalPolicy: "never",
+		sandbox: "read-only",
+		modelProvider: "openai",
+		...(task.model && { model: task.model }),
+		...(reuse ? { threadId: session.id, excludeTurns: true } : { ephemeral }),
+		...(session.mode === "fork" && { deferGoalContinuation: true }),
+	};
+	Object.assign(env, {
+		CODEX_INTERNAL_APP_SERVER_REMOTE_CONTROL_DISABLED: "1",
+	});
+	let outcome: LinkOutcome | undefined;
+	let startupFailure: LinkOutcome = { kind: "startup_failed" };
+	let released = false;
+	const result = await runCli(
+		binary,
+		[
+			"app-server",
+			...codexRunConfig(task, env),
+			"-c",
+			'sandbox_mode="read-only"',
+			"--listen",
+			"stdio://",
+		],
+		remaining,
+		{
+			cwd: "/",
+			env,
+			...(task.signal && { signal: task.signal }),
+			input: (child) => {
+				if (!child.stdout || !child.stdin) return;
+				const { stdin } = child;
+				const lines = createInterface({ input: child.stdout });
+				const send = (message: object) => {
+					if (stdin.destroyed || stdin.writableEnded || child.exitCode !== null)
+						return false;
+					stdin.write(`${JSON.stringify(message)}\n`);
+					return true;
+				};
+				const finish = () => {
+					lines.close();
+					stdin.end();
+				};
+				const stop = () => child.kill("SIGKILL");
+				let threadId: string | undefined;
+				let turnId: string | undefined;
+				let text: string | undefined;
+				let partial = "";
+				let partialItem: unknown;
+				const beforePrompt = task.beforePrompt;
+				lines.on("line", (line) => {
+					const event = fields.safeParse(readJson(line)).data;
+					if (!event) return;
+					if (event.method && event.id !== undefined) {
+						stop();
+						return;
+					}
+					if (event.id === 1) {
+						if (!event.result || event.error) return finish();
+						send({ method: "initialized" });
+						send({ id: 2, method, params });
+						return;
+					}
+					if (event.id === 2) {
+						if (threadId) return;
+						const opened = codexChatThread.safeParse(event.result).data;
+						if (!opened) {
+							const message = fields.safeParse(event.error).data?.message;
+							if (typeof message === "string") {
+								if (
+									session.mode === "fork" &&
+									message.includes(
+										`no rollout found for thread id ${session.id}`,
+									)
+								)
+									startupFailure = {
+										kind: "startup_failed",
+										parentUnusable: true,
+									};
+								if (/required MCP servers failed to initialize/i.test(message))
+									startupFailure = {
+										kind: "startup_failed",
+										reason: docMcpIssue,
+									};
+							}
+							return finish();
+						}
+						const { id } = opened.thread;
+						if (
+							opened.thread.ephemeral !== ephemeral ||
+							(session.mode === "resume" && id !== session.id) ||
+							(session.mode === "fork" && id === session.id)
+						)
+							return finish();
+						threadId = id;
+						void (async () => {
+							if (!(await beforePrompt?.()) || task.signal?.aborted)
+								return finish();
+							released = send({
+								id: 3,
+								method: "turn/start",
+								params: {
+									threadId: id,
+									input: [
+										{ type: "text", text: task.input, text_elements: [] },
+									],
+								},
+							});
+						})().catch(stop);
+						return;
+					}
+					if (event.id === 3) {
+						turnId = codexTurnStart.safeParse(event.result).data?.turn.id;
+						if (!turnId) {
+							outcome = codexTurnFailure(
+								fields.safeParse(event.error).data?.message,
+							);
+							finish();
+						}
+						return;
+					}
+					const notice = fields.safeParse(event.params).data;
+					if (!threadId || !turnId || notice?.threadId !== threadId) return;
+					if (event.method === "turn/completed") {
+						const turn = fields.safeParse(notice.turn).data;
+						if (turn?.id !== turnId) return;
+						const answer =
+							turn.status === "completed" && text !== undefined
+								? fields.safeParse(readJson(text)).data
+								: undefined;
+						outcome = answer
+							? {
+									kind: "answered",
+									answer,
+									...(!ephemeral && { nativeSessionId: threadId }),
+								}
+							: codexTurnFailure(fields.safeParse(turn.error).data?.message);
+						finish();
+						return;
+					}
+					if (notice.turnId !== turnId) return;
+					if (event.method === "item/completed") {
+						const item = codexChatMessage.safeParse(notice.item).data;
+						if (!item) return;
+						text = item.text;
+						const progress = partialAnswer(text);
+						if (progress !== undefined) task.onProgress?.(progress);
+					}
+					if (
+						event.method === "item/agentMessage/delta" &&
+						typeof notice.delta === "string"
+					) {
+						if (partialItem !== notice.itemId) partial = "";
+						partialItem = notice.itemId;
+						partial = (partial + notice.delta).slice(0, 100_000);
+						const progress = partialAnswer(partial);
+						if (progress !== undefined) task.onProgress?.(progress);
+					}
+				});
+				send({
+					id: 1,
+					method: "initialize",
+					params: {
+						clientInfo: { name: "doctorcre_doc", version: "1" },
+					},
+				});
+			},
+		},
+	);
+	if (result.ok && outcome) return outcome;
+	return released ? { kind: "failed" } : startupFailure;
+}
+
 export const backends = {
 	claude: {
 		signIn: signInStatus,
 		run: async (binary, timeout, task) =>
 			claudeOutcome(
 				await runClaude(binary, timeout, task.allowTools, task),
-				Boolean(task.chat),
+				task,
 			),
 		personalPlanMessage: ownClaudePlanMessage,
 		settingsMessage: "Check your Claude Code settings, then rerun setup.",
 		policyMessage: "Doc link needs a Mac without managed Claude Code settings.",
 	},
 	codex: {
-		signIn: async (binary) => {
-			const status = await checkCodexSignIn(binary);
+		signIn: async (binary, _allowTools, home?: string) => {
+			const status = await checkCodexSignIn(binary, home);
 			return status === "wrong_version" ? undefined : status;
 		},
 		run: runCodex,
@@ -883,6 +1180,6 @@ export const backends = {
 		settingsMessage:
 			"Codex could not check your settings. Fix or reset them, then rerun setup.",
 		policyMessage:
-			"Mail judgment needs a Mac without managed Codex settings or Codex home instructions.",
+			"Doc needs a Mac without managed Codex settings and a dedicated Codex home without config.toml, rules, or home instructions.",
 	},
 } satisfies Record<string, Backend>;
