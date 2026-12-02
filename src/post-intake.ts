@@ -1,6 +1,9 @@
 import { type Context, Hono } from "hono";
+import { type Selectable, sql, type Transaction } from "kysely";
 import pg from "pg";
 import { isInstant } from "./calendar-date.ts";
+import { nextTransaction } from "./next-connection.ts";
+import type { DB } from "./next-database.d.ts";
 import { storeMedia } from "./post-media.ts";
 import { DATABASE_UNAVAILABLE } from "./reader.ts";
 import { isUuid } from "./uuid.ts";
@@ -32,7 +35,28 @@ const REFUSALS: Record<string, string> = {
 	post_media_type_fits_format: "media_type_does_not_fit_format",
 };
 
-const POST = `select jsonb_build_object(
+type PostResult = {
+	post: Pick<
+		Selectable<DB["post"]>,
+		| "id"
+		| "social_account_id"
+		| "platform"
+		| "format"
+		| "scheduled_at"
+		| "status"
+		| "reason"
+		| "platform_post_id"
+		| "published_at"
+	> & {
+		text: Pick<Selectable<DB["post_text"]>, "version" | "body"> | null;
+		media: Pick<
+			Selectable<DB["post_media"]>,
+			"position" | "document_id" | "content_type"
+		>[];
+	};
+};
+
+const POST = sql`select jsonb_build_object(
 	'id', p.id, 'social_account_id', p.social_account_id, 'platform', p.platform, 'format', p.format,
 	'scheduled_at', p.scheduled_at, 'status', p.status, 'reason', p.reason,
 	'platform_post_id', p.platform_post_id, 'published_at', p.published_at,
@@ -83,30 +107,30 @@ class Refused extends Error {}
 
 async function inTransaction<T>(
 	c: Context<IntakeEnv>,
-	run: (db: pg.Client) => Promise<T>,
+	mode: "job" | "save",
+	run: (db: Transaction<DB>) => Promise<T>,
 ): Promise<T | Response> {
 	const database = c.env.NEXT_DATABASE;
 	if (!database) return c.json(DATABASE_UNAVAILABLE, 503);
-	const db = new pg.Client({ connectionString: database.connectionString });
-	db.on("error", () => {});
-	await db.connect();
 	try {
-		await db.query(
-			"begin; set local time zone 'UTC'; set local engine.job = 'intake'",
+		return await nextTransaction(
+			database.connectionString,
+			mode,
+			async (db) => {
+				// Preserve the connection's read-only default when save mode starts read-write.
+				await sql`select set_config('engine.job', 'intake', true),
+				case when current_setting('default_transaction_read_only') = 'on'
+					then set_config('transaction_read_only', 'on', true) end`.execute(db);
+				return run(db);
+			},
 		);
-		const result = await run(db);
-		await db.query("commit");
-		return result;
 	} catch (error) {
-		await db.query("rollback");
 		const refusal =
 			error instanceof Refused
 				? error.message
 				: error instanceof pg.DatabaseError && REFUSALS[error.constraint ?? ""];
 		if (!refusal) throw error;
 		return c.json({ error: refusal }, refusal === "post_exists" ? 409 : 422);
-	} finally {
-		await db.end();
 	}
 }
 
@@ -138,11 +162,9 @@ intake.post("/media", async (c) => {
 	if ("refused" in stored) return c.json({ error: stored.refused }, 422);
 	// Stored before its row, so a document never names a missing file.
 	try {
-		return await inTransaction(c, async (db) => {
-			await db.query(
-				"insert into document (id, name, r2_key, content_type) values ($1, $2, $3, $4)",
-				[id, name, stored.key, stored.type],
-			);
+		return await inTransaction(c, "save", async (db) => {
+			await sql`insert into document (id, name, r2_key, content_type)
+				values (${id}, ${name}, ${stored.key}, ${stored.type})`.execute(db);
 			return c.json({ document_id: id, content_type: stored.type }, 201);
 		});
 	} catch (error) {
@@ -155,42 +177,40 @@ intake.post("/media", async (c) => {
 intake.post("/posts", async (c) => {
 	const post = parsePost(await c.req.json().catch(() => undefined));
 	if (!post) return c.json({ error: "invalid_post" }, 400);
-	return inTransaction(c, async (db) => {
-		const created = await db.query(
-			`insert into post (id, social_account_id, platform, format, scheduled_at)
-			select $1, id, platform, $3, $4 from social_account where id = $2`,
-			[post.id, post.social_account_id, post.format, post.scheduled_at],
-		);
-		if (created.rowCount === 0) throw new Refused("unknown_account");
-		await db.query(
-			"insert into post_text (post_id, version, body) values ($1, 1, $2)",
-			[post.id, post.text],
-		);
-		const media = await db.query(
-			`insert into post_media (post_id, format, position, document_id, content_type)
-			select $1, $2, m.position, d.id, d.content_type
-			from unnest($3::uuid[]) with ordinality m (document_id, position)
-			join document d on d.id = m.document_id and d.content_type is not null`,
-			[post.id, post.format, post.media],
-		);
+	return inTransaction(c, "save", async (db) => {
+		const created =
+			await sql`insert into post (id, social_account_id, platform, format, scheduled_at)
+			select ${post.id}, id, platform, ${post.format}, ${post.scheduled_at}
+			from social_account where id = ${post.social_account_id}`.execute(db);
+		if (created.numAffectedRows === 0n) throw new Refused("unknown_account");
+		await sql`insert into post_text (post_id, version, body)
+			values (${post.id}, 1, ${post.text})`.execute(db);
+		const media =
+			await sql`insert into post_media (post_id, format, position, document_id, content_type)
+			select ${post.id}, ${post.format}, m.position, d.id, d.content_type
+			from unnest(${post.media}::uuid[]) with ordinality m (document_id, position)
+			join document d on d.id = m.document_id and d.content_type is not null`.execute(
+				db,
+			);
 		// Only a file intake stored has a type.
-		if (media.rowCount !== post.media.length)
+		if (media.numAffectedRows !== BigInt(post.media.length))
 			throw new Refused("unknown_document");
-		const { rows } = await db.query(`${POST} where p.id = $1`, [post.id]);
-		return c.json(rows[0].post, 201);
+		const {
+			rows: [saved],
+		} = await sql<PostResult>`${POST} where p.id = ${post.id}`.execute(db);
+		if (!saved) throw new Error("Saved post is missing");
+		return c.json(saved.post, 201);
 	});
 });
 
 intake.get("/posts", async (c) => {
 	const week = c.req.query("week");
 	if (!isMonday(week)) return c.json({ error: "invalid_week" }, 400);
-	return inTransaction(c, async (db) => {
-		const { rows } = await db.query(
-			`${POST} where p.scheduled_at >= $1::date::timestamp at time zone 'America/Chicago'
-				and p.scheduled_at < ($1::date + 7)::timestamp at time zone 'America/Chicago'
-			order by p.scheduled_at, p.id`,
-			[week],
-		);
+	return inTransaction(c, "job", async (db) => {
+		const { rows } = await sql<PostResult>`
+			${POST} where p.scheduled_at >= ${week}::date::timestamp at time zone 'America/Chicago'
+				and p.scheduled_at < (${week}::date + 7)::timestamp at time zone 'America/Chicago'
+			order by p.scheduled_at, p.id`.execute(db);
 		return c.json({ posts: rows.map((row) => row.post) });
 	});
 });
@@ -198,8 +218,10 @@ intake.get("/posts", async (c) => {
 intake.get("/posts/:id", async (c) => {
 	const id = c.req.param("id");
 	if (!isUuid(id)) return c.json({ error: "not_found" }, 404);
-	return inTransaction(c, async (db) => {
-		const { rows } = await db.query(`${POST} where p.id = $1`, [id]);
+	return inTransaction(c, "job", async (db) => {
+		const { rows } = await sql<PostResult>`${POST} where p.id = ${id}`.execute(
+			db,
+		);
 		return rows[0] ? c.json(rows[0].post) : c.json({ error: "not_found" }, 404);
 	});
 });
