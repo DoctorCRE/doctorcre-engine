@@ -1,0 +1,563 @@
+export const DEAL_BOARD_VERSION = "local-deals-board.v2";
+export const DEAL_TIMELINE_VERSION = "deal-timeline.v1";
+export const DEAL_ITEMS_VERSION = "deal-items.v1";
+export const WORKSPACES = ["team", "national_account", "all"] as const;
+export type Workspace = (typeof WORKSPACES)[number];
+
+type NullableText = string | null;
+
+export type DealBoardRequest = {
+	workspace?: Workspace | null;
+	account_client_id?: NullableText;
+};
+
+type DealSummary = {
+	id: NullableText;
+	name: NullableText;
+	owner: NullableText;
+	phase: NullableText;
+};
+
+type BoardAccount = {
+	account_client_id: NullableText;
+	account_name: NullableText;
+	account_owner: NullableText;
+};
+
+export type DealBoard = {
+	schema_version: typeof DEAL_BOARD_VERSION;
+	actor: string;
+	deals: DealSummary[];
+	closed_deals: (DealSummary & { outcome: NullableText })[];
+	lost_deals: (DealSummary & { outcome: NullableText })[];
+	accounts: BoardAccount[];
+	open_session: {
+		session_id: NullableText;
+		workspace_kind: NullableText;
+		account_client_id: NullableText;
+		started_at: NullableText;
+	} | null;
+};
+
+type PhaseChange = {
+	event_id: NullableText;
+	phase: NullableText;
+	prior_phase: NullableText;
+	reason: NullableText;
+	evidence_date: NullableText;
+	recorded_at: NullableText;
+	automatic: boolean;
+	source: string;
+	undoable: boolean;
+	call: { activity_id: string; happened_at: string } | null;
+};
+
+type NextDealSummary = DealSummary & {
+	id: string;
+	name: string;
+	seen: number;
+	operating_state: string;
+	phase_change: PhaseChange | null;
+};
+
+export type NextDealBoard = DealBoard & {
+	deals: (NextDealSummary & {
+		item_schema_version: typeof DEAL_ITEMS_VERSION;
+		next_step_required: boolean;
+		open_actions: {
+			id: string;
+			item_id: string;
+			kind: "ordinary" | "call_follow_up";
+			owner: NullableText;
+			due_on: NullableText;
+			seen_change_id: number;
+			date_writable: boolean;
+			description: string;
+			client_step?: true;
+		}[];
+	})[];
+	closed_deals: (NextDealSummary & { outcome: NullableText })[];
+	lost_deals: (NextDealSummary & { outcome: NullableText })[];
+	open_session: null;
+};
+
+export type DealNote = {
+	id: NullableText;
+	kind: NullableText;
+	actor: NullableText;
+	text: NullableText;
+	created_at: NullableText;
+};
+
+export type DealActivity = {
+	id: NullableText;
+	kind: NullableText;
+	actor: NullableText;
+	occurred_at: NullableText;
+	summary: NullableText;
+};
+
+type DealChangeEvent = {
+	id: NullableText;
+	recorded_at: NullableText;
+	actor: NullableText;
+	verb: NullableText;
+	field: NullableText;
+	old_value: unknown;
+	new_value: unknown;
+};
+
+export type NextDealChangeEvent = DealChangeEvent & {
+	id: string;
+	activity_id: NullableText;
+	recorded_at: string;
+};
+
+type DealSendOutcome = {
+	outcome: "pending" | "confirmed_sent" | "failed";
+	draft_id: string;
+	version: number;
+	attempt_id: NullableText;
+	email_activity_id: NullableText;
+	failure_reason: NullableText;
+	retry_eligible: boolean;
+};
+
+export type DealCorrespondence = {
+	activity_id: string;
+	happened_at: string;
+} & (
+	| {
+			kind: "email";
+			sender: string;
+			sender_name: NullableText;
+			subject: string;
+			summary: NullableText;
+			send_outcome?: DealSendOutcome;
+	  }
+	| {
+			kind: "meeting";
+			title: NullableText;
+			properties?: { id: string; name: NullableText; address: string }[];
+	  }
+);
+
+export type DealStep = {
+	id: NullableText;
+	title: NullableText;
+	description: NullableText;
+	due_on: NullableText;
+	status: NullableText;
+	updated_at: NullableText;
+};
+
+type DealTimeline = DealSummary & {
+	schema_version: typeof DEAL_TIMELINE_VERSION;
+	item_schema_version: typeof DEAL_ITEMS_VERSION;
+	deal_id: string;
+	thread: DealNote[];
+	activities: DealActivity[];
+	next_actions: DealStep[];
+	documents: { id: NullableText; prepared_at: NullableText }[];
+};
+
+export type LegacyDealTimeline = DealTimeline & {
+	checklist: unknown;
+	lease: unknown;
+	phase_started_on: Record<string, NullableText>;
+	short_name: NullableText;
+	thread_truncated: boolean;
+	critical_dates: {
+		id: NullableText;
+		kind: NullableText;
+		due_on: NullableText;
+		source: NullableText;
+		note: NullableText;
+		status: NullableText;
+	}[];
+	activities_truncated: boolean;
+	email_threads: {
+		conversation_id: NullableText;
+		subject: NullableText;
+		latest_message_at: NullableText;
+	}[];
+	participants: {
+		role: NullableText;
+		name: NullableText;
+		actor: NullableText;
+		party_id: NullableText;
+	}[];
+	premises: unknown[];
+	negotiation_rounds: unknown[];
+	events_truncated: boolean;
+	events: DealChangeEvent[];
+	items: (Pick<DealStep, "id" | "title" | "due_on" | "status"> & {
+		bullets: unknown;
+		source_ref: NullableText;
+	})[];
+};
+
+export type NextDealTimeline = DealTimeline &
+	NextDealSummary & {
+		correspondence: DealCorrespondence[];
+		events: NextDealChangeEvent[];
+		imported_deal_history: unknown;
+		documents: {
+			id: string;
+			name: string;
+			actor: NullableText;
+			prepared_at: NullableText;
+		}[];
+		email_follow_ups: { kind: string; proposal_id: NullableText }[];
+	};
+
+export type DealChangesFeed = {
+	events: (DealChangeEvent & {
+		id: string;
+		recorded_at: string;
+		subject_type: NullableText;
+		subject_id: NullableText;
+	})[];
+	presence: {
+		actor: NullableText;
+		deal_id: NullableText;
+		field: NullableText;
+		expires_at: NullableText;
+	}[];
+	capture_sessions: {
+		session_id: NullableText;
+		device_id: NullableText;
+		state: NullableText;
+		started_at: NullableText;
+		state_at: NullableText;
+	}[];
+	cursor: string;
+};
+
+export type DealSaveRequest = { idempotency_key: string };
+
+export type DealFields = {
+	name?: string;
+	kind?: NullableText;
+	reason?: NullableText;
+	owner?: string;
+	market_id?: NullableText;
+	closed_value?: number | null;
+	parking_reason?: NullableText;
+	parking_note?: NullableText;
+	needs_attention?: boolean;
+};
+
+export type DealPhaseMove = {
+	from: NullableText;
+	to: string;
+	on?: NullableText;
+	reason?: NullableText;
+	activity_id?: string;
+};
+
+export type DealChangeRequest = DealSaveRequest & {
+	seen_change_id: number;
+	fields?: DealFields;
+	phase?: DealPhaseMove;
+};
+
+type DealOpeningRequest = DealSaveRequest & {
+	name: string;
+	owner: string;
+	phase: string;
+	kind?: NullableText;
+	reason?: NullableText;
+	market_id?: NullableText;
+	renews_lease_id?: NullableText;
+};
+
+export type DealPhaseUndoRequest = DealSaveRequest & {
+	event_id: string;
+	base_version: number;
+};
+export type DealPhaseUndoReceipt = {
+	deal_id: string;
+	phase: string;
+	phase_changed_at: string;
+};
+type ChangeVersionReceipt =
+	| { change_id: number }
+	| { rebased: boolean; intervening_change_ids: number[] };
+
+export type DealChangeReceipt = {
+	deal_id: string;
+	phase_changed_at?: string;
+} & ChangeVersionReceipt;
+
+export type DealCreateRequest = DealOpeningRequest & { client_id: string };
+export type ConvertDealProspectRequest = DealOpeningRequest & {
+	prospect_id: string;
+} & (
+		| { client_id: string }
+		| {
+				client: { name: string; kind: "person" | "company"; how_found: string };
+		  }
+	);
+export type MarketDealRequest = DealOpeningRequest & {
+	national_account_id: string;
+	market_id: string;
+	market_agent_id?: string;
+} & (
+		| { client_id: string }
+		| { new_location: { name: string; kind: "person" | "company" } }
+	);
+
+export type DealParty = { deal_id: string; party_id: string; role: string };
+export type DealPartyRequest = DealSaveRequest & Omit<DealParty, "deal_id">;
+
+export const CRITICAL_DATE_RESOLUTIONS = ["done", "dropped", "passed"] as const;
+export type CriticalDateAddRequest = DealSaveRequest & {
+	kind: string;
+	due_on: string;
+	source: string;
+	note?: NullableText;
+};
+export type CriticalDateResolveRequest = DealSaveRequest & {
+	resolution: (typeof CRITICAL_DATE_RESOLUTIONS)[number];
+	reason: string;
+};
+export type CriticalDateReceipt = { critical_date_id: string; status: string };
+
+export type NationalAccountOwner = "joe" | "dell";
+export type NationalAccountAddRequest = DealSaveRequest & {
+	name: string;
+	owner: NationalAccountOwner;
+	company_id?: string;
+	force_new?: boolean;
+};
+export type NationalAccountOwnerRequest = DealSaveRequest & {
+	owner: NationalAccountOwner;
+	base_version: number;
+};
+export type NationalAccountOwnerReceipt = {
+	account_client_id: string;
+	owner: NationalAccountOwner;
+};
+export type NationalAccountAddReceipt = NationalAccountOwnerReceipt & {
+	name: string;
+};
+
+export const STEP_BULLET_KINDS = [
+	"promised",
+	"call",
+	"suggestion",
+	"status",
+] as const;
+export const STEP_REPEAT_CADENCES = [
+	"every_week",
+	"every_2_weeks",
+	"every_month",
+	"every_quarter",
+	"every_year",
+] as const;
+
+export type StepBullet =
+	| string
+	| {
+			date: NullableText;
+			kind: (typeof STEP_BULLET_KINDS)[number];
+			text: string;
+	  };
+export type StepItemEdit = { id?: string; bullet: StepBullet };
+export type SeenStep = { next_step_id: string; change_id: number };
+export type StepSubject = {
+	deal_id?: string;
+	party_id?: string;
+	old_role?: { kind: "lead" | "client" | "vendor"; id: string };
+};
+type StepFields = {
+	repeat_cadence?: (typeof STEP_REPEAT_CADENCES)[number] | null;
+	what?: string;
+	owner_party_id?: NullableText;
+	due_on?: NullableText;
+	hold_until?: NullableText;
+};
+export type StepCreateRequest = DealSaveRequest &
+	StepSubject &
+	StepFields & {
+		property_id?: string;
+		owner?: string;
+		replaces?: "current";
+		seen_current_step?: SeenStep | null;
+		what: string;
+		item?: { title: string; bullets: StepBullet[]; source_ref: string };
+		call?: { activity_id: string; evidence_quote: string };
+	};
+export type StepCompleteRequest = DealSaveRequest &
+	StepSubject & { seen_current_step?: SeenStep };
+export type StepChangeRequest = DealSaveRequest &
+	StepFields & {
+		seen_change_id: number;
+		strict_version?: true;
+		require_open?: true;
+		undo_move?: boolean;
+		item_bullets?: StepBullet[];
+		step_items?: StepItemEdit[];
+	};
+export type StepTakeRequest = DealSaveRequest & { base_version: number };
+export type StepReopenRequest = DealSaveRequest & { base_version?: number };
+export type StepEndRequest = StepReopenRequest & {
+	resolution: "done" | "cancelled";
+	done_at?: string;
+	reason?: string;
+};
+export type StepUndoRequest = DealSaveRequest & { change_id: number };
+
+type StepReceipt = { next_step_id: string };
+export type StepCreateReceipt = StepReceipt & {
+	change_id: number | null;
+	party_id?: string;
+	partner_ask_id?: string;
+};
+export type StepChangeReceipt = StepReceipt & {
+	partner_ask_id?: string;
+	write_change_id?: number;
+} & (
+		| { change_id: number }
+		| { rebased: boolean; intervening_change_ids: number[] }
+	);
+export type StepTakeReceipt = StepReceipt & {
+	owner_party_id: string;
+	change_id: number | null;
+};
+export type StepEndReceipt = StepReceipt & {
+	status: "done" | "cancelled";
+	party_id?: string;
+	change_id?: number | null;
+	successor?: {
+		next_step_id: string;
+		due_on: NullableText;
+		activity_id: string;
+	};
+};
+export type StepOpenReceipt = StepReceipt & { status: "open" };
+
+export type StepItemProgressRequest = DealSaveRequest & {
+	base_version: number;
+	completed: boolean;
+};
+export type StepItemProgressReceipt = {
+	next_step_id: string;
+	item_id: string;
+	change_id: number | null;
+};
+
+export type HeldSteps = {
+	proposals: {
+		proposal_id: string;
+		deal_id: string;
+		deal_name: string;
+		next_step_id: string;
+		what: string;
+		due_on: NullableText;
+		evidence: NullableText;
+		activity_id: NullableText;
+		activity_kind: NullableText;
+		happened_at: NullableText;
+		summary: NullableText;
+		can_resolve: boolean;
+	}[];
+	automatic_resolutions: {
+		next_step_id: string;
+		what: string;
+		done_at: NullableText;
+		change_id: number;
+		changed_by_job: NullableText;
+		deal_id: string;
+		deal_name: string;
+	}[];
+};
+
+export type ActivityLink =
+	| { deal_id: string }
+	| { party_id: string }
+	| { property_id: string };
+export type ActivityLinksRequest = DealSaveRequest & { about: ActivityLink[] };
+
+export type SentActivityCapture = {
+	sent_item_id: string;
+	binding_id: NullableText;
+	sent_at: NullableText;
+};
+export type CapturedActivityEmail = {
+	message_id: string;
+	conversation_id?: NullableText;
+	sender: string;
+	sender_name?: NullableText;
+	recipients: { address: string; kind: "to" | "cc" }[];
+	subject: string;
+	body: string;
+	sent_capture?: SentActivityCapture;
+} & (
+	| { authored: string; history: string }
+	| { authored?: never; history?: never }
+);
+
+export type RecordActivityRequest = DealSaveRequest & {
+	kind: string;
+	happened_at?: string;
+	summary?: NullableText;
+	from_party_id?: NullableText;
+	reached?: boolean | null;
+	about?: ActivityLink[];
+	email?: CapturedActivityEmail | null;
+	calendar_review_key?: string;
+	target?: { kind: "deal" | "lead" | "vendor"; id: string };
+	addressed_partner_id?: string;
+};
+
+export type ActivityLinksReceipt = {
+	activity_id: string;
+	about: ActivityLink[];
+};
+export type RecordActivityReceipt<ActivityId extends string | null = string> = {
+	activity_id: ActivityId;
+	existing: boolean;
+	about: ActivityLink[];
+	unmatched: string[];
+	partner_ask_id?: string;
+};
+
+export type CallProposalStatus =
+	| "pending"
+	| "accepted"
+	| "dismissed"
+	| "superseded";
+export type CallProposalKind =
+	| "next_step"
+	| "next_step_done"
+	| "phase_move"
+	| "log_call"
+	| "lead_stage_move";
+
+export type DealCall = {
+	activity_id: string;
+	started_at: string;
+	call_date: string;
+	proposals: {
+		proposal_id: string;
+		kind: CallProposalKind;
+		status: CallProposalStatus;
+		evidence: NullableText;
+		from_phase: NullableText;
+		to_phase: NullableText;
+		phase_on: NullableText;
+		next_step_id: NullableText;
+		owner: NullableText;
+		what: NullableText;
+		due_on: NullableText;
+		accept_blocked: "open_step_exists" | null;
+	}[];
+};
+
+export type DealCallOutcomes = {
+	deal_id: string;
+	deal_name: string;
+	calls: DealCall[];
+};

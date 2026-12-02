@@ -6,6 +6,28 @@ import {
 	type Transaction,
 } from "kysely";
 import pg from "pg";
+import {
+	type SeenStep,
+	STEP_BULLET_KINDS,
+	STEP_REPEAT_CADENCES,
+	type StepBullet,
+	type StepChangeReceipt,
+	type StepChangeRequest,
+	type StepCompleteRequest,
+	type StepCreateReceipt,
+	type StepCreateRequest,
+	type StepEndReceipt,
+	type StepEndRequest,
+	type StepItemEdit,
+	type StepItemProgressReceipt,
+	type StepItemProgressRequest,
+	type StepOpenReceipt,
+	type StepReopenRequest,
+	type StepSubject,
+	type StepTakeReceipt,
+	type StepTakeRequest,
+	type StepUndoRequest,
+} from "../shared/deals.ts";
 import { Refusal } from "./answer.ts";
 import { isCalendarDate } from "./calendar-date.ts";
 import type { JsonObject } from "./database.d.ts";
@@ -21,7 +43,6 @@ import { saveOpenStep } from "./open-step.ts";
 import {
 	type Check,
 	clearable,
-	type Fitted,
 	fit,
 	fitting,
 	isBoolean,
@@ -31,7 +52,6 @@ import {
 	isUuid,
 	optional,
 	orNull,
-	type Shape,
 } from "./request-shape.ts";
 import { SaveRefusal } from "./save.ts";
 import { latestChange, seenAnswer, unseenChanges } from "./seen-change.ts";
@@ -58,38 +78,27 @@ function currentSubject(
 	if (party_id && !deal_id) return { kind: "party", id: party_id };
 }
 
-const BULLET_KINDS = ["promised", "call", "suggestion", "status"] as const;
 // A bullet is text, or the dated fact the old system writes and the copy keeps.
 const FACT = {
 	date: orNull(isCalendarDate),
-	kind: (value: unknown): value is (typeof BULLET_KINDS)[number] =>
-		BULLET_KINDS.some((kind) => kind === value),
+	kind: (value: unknown): value is (typeof STEP_BULLET_KINDS)[number] =>
+		STEP_BULLET_KINDS.some((kind) => kind === value),
 	text: isText,
 };
-type Bullet = string | Fitted<typeof FACT>;
-const isBullet: Check<Bullet> = (value): value is Bullet =>
+const isBullet: Check<StepBullet> = (value): value is StepBullet =>
 	isText(value) || fitting(FACT)(value);
-const isBullets: Check<Bullet[]> = (value): value is Bullet[] =>
+const isBullets: Check<StepBullet[]> = (value): value is StepBullet[] =>
 	Array.isArray(value) && value.every(isBullet);
 
 const STEP_ITEM = { id: optional(isUuid), bullet: isBullet };
-const isStepItems: Check<Fitted<typeof STEP_ITEM>[]> = (
-	value,
-): value is Fitted<typeof STEP_ITEM>[] =>
+const isStepItems: Check<StepItemEdit[]> = (value): value is StepItemEdit[] =>
 	Array.isArray(value) && value.every(fitting(STEP_ITEM));
 
 // The database checks the rest: an item only on a deal, a reason only for a cancel.
-const REPEAT_CADENCES = [
-	"every_week",
-	"every_2_weeks",
-	"every_month",
-	"every_quarter",
-	"every_year",
-] as const;
-const isRepeatCadence: Check<(typeof REPEAT_CADENCES)[number]> = (
+const isRepeatCadence: Check<(typeof STEP_REPEAT_CADENCES)[number]> = (
 	value,
-): value is (typeof REPEAT_CADENCES)[number] =>
-	REPEAT_CADENCES.some((cadence) => cadence === value);
+): value is (typeof STEP_REPEAT_CADENCES)[number] =>
+	STEP_REPEAT_CADENCES.some((cadence) => cadence === value);
 
 const STEP_FIELDS = {
 	repeat_cadence: clearable(isRepeatCadence),
@@ -165,7 +174,7 @@ const ITEM_PROGRESS = {
 const STEP_UNDO = { idempotency_key: isUuid, change_id: isChangeId };
 const STEP_TAKE = { idempotency_key: isUuid, base_version: isChangeId };
 
-type StepRequest<S extends Shape> = Fitted<S> & { next_step_id: string };
+type StepRequest<T> = T & { next_step_id: string };
 
 export const ordinarySharedStep = sql<boolean>`s.item_title is null and s.call_activity_id is null`;
 
@@ -190,7 +199,7 @@ async function resolveOldRole(
 		deal_id,
 		party_id,
 		property_id,
-	}: Fitted<typeof STEP_SUBJECT> & {
+	}: StepSubject & {
 		property_id?: string;
 	},
 ) {
@@ -234,7 +243,7 @@ export async function cancelCurrentStep(
 	tx: Transaction<DB>,
 	subject: CurrentSubject,
 	owner: string | null,
-	seen?: Fitted<typeof SEEN_CURRENT_STEP> | null,
+	seen?: SeenStep | null,
 	callFollowUp = false,
 ) {
 	const prospect = subject.kind === "party" && seen !== undefined;
@@ -309,8 +318,8 @@ function jobStepWording(what: string): string {
 // Written out, because the generated row type asks for the stamp the database sets.
 export async function createStep(
 	tx: Transaction<DB>,
-	request: Omit<Fitted<typeof NEW_STEP>, "idempotency_key">,
-) {
+	request: Omit<StepCreateRequest, "idempotency_key">,
+): Promise<StepCreateReceipt> {
 	const { deal_id, property_id, what, item, call, replaces } = request;
 	const { due_on, hold_until, seen_current_step, repeat_cadence } = request;
 	if (seen_current_step !== undefined) {
@@ -383,7 +392,7 @@ async function stepAssignmentNotice(
 		next_step_id,
 		change_id,
 	}: { next_step_id: string; change_id: number | null },
-	oldRole?: Fitted<typeof OLD_ROLE>["kind"],
+	oldRole?: NonNullable<StepSubject["old_role"]>["kind"],
 ) {
 	if (change_id === null)
 		throw new Error("Step assignment has no recorded change");
@@ -441,7 +450,7 @@ async function lockStep(tx: Transaction<DB>, id: string) {
 	return step;
 }
 
-function editStepItems(items: StepItem[], edits: Fitted<typeof STEP_ITEM>[]) {
+function editStepItems(items: StepItem[], edits: StepItemEdit[]) {
 	const current = new Map(items.map((item) => [item.id, item]));
 	return edits.map(({ id, bullet }): StepItem => {
 		if (id === undefined)
@@ -463,9 +472,9 @@ function editStepItems(items: StepItem[], edits: Fitted<typeof STEP_ITEM>[]) {
 
 async function changeStep(
 	tx: Transaction<DB>,
-	request: StepRequest<typeof STEP_CHANGES>,
+	request: StepRequest<StepChangeRequest>,
 	stamp: Stamp,
-): Promise<JsonObject> {
+): Promise<StepChangeReceipt> {
 	const {
 		idempotency_key: _,
 		next_step_id,
@@ -583,9 +592,9 @@ async function setItemProgress(
 		item_id,
 		base_version,
 		completed,
-	}: StepRequest<typeof ITEM_PROGRESS> & { item_id: string },
+	}: StepItemProgressRequest & { next_step_id: string; item_id: string },
 	stamp: Stamp,
-) {
+): Promise<StepItemProgressReceipt> {
 	if (!stamp.user) throw new SaveRefusal(new Refusal(403, "user_decides"));
 	const step = await lockStepForLifecycle(tx, next_step_id);
 	await checkStepVersion(tx, next_step_id, base_version, false);
@@ -623,9 +632,9 @@ async function setItemProgress(
 
 async function takeStep(
 	tx: Transaction<DB>,
-	{ next_step_id, base_version }: StepRequest<typeof STEP_TAKE>,
+	{ next_step_id, base_version }: StepRequest<StepTakeRequest>,
 	stamp: Stamp,
-) {
+): Promise<StepTakeReceipt> {
 	const partners = stamp.user
 		? await tx
 				.selectFrom("app_user")
@@ -713,8 +722,8 @@ async function completeStep(
 }
 
 type ReviewedSteps = readonly [
-	ordinary: Fitted<typeof SEEN_CURRENT_STEP> | null,
-	callFollowUp: Fitted<typeof SEEN_CURRENT_STEP> | null,
+	ordinary: SeenStep | null,
+	callFollowUp: SeenStep | null,
 ];
 
 async function lockReviewedDealSteps(
@@ -787,9 +796,9 @@ export async function completeReviewedDealActions(
 
 async function endStep(
 	tx: Transaction<DB>,
-	request: StepRequest<typeof STEP_END>,
+	request: StepRequest<StepEndRequest>,
 	stamp: Stamp,
-): Promise<JsonObject> {
+): Promise<StepEndReceipt> {
 	const { next_step_id, resolution, done_at, reason, base_version } = request;
 	const { status, item_title } = await lockStepForLifecycle(tx, next_step_id);
 	await checkStepVersion(
@@ -830,8 +839,8 @@ async function endStep(
 
 async function completeCurrentStep(
 	tx: Transaction<DB>,
-	request: Fitted<typeof SUBJECT_COMPLETE>,
-) {
+	request: StepCompleteRequest,
+): Promise<StepEndReceipt> {
 	const copiedParty = await resolveOldRole(tx, request);
 	const subject = currentSubject(
 		request.deal_id,
@@ -952,9 +961,9 @@ async function lockRepeatSuccessor(tx: Transaction<DB>, next_step_id: string) {
 
 async function reopenStep(
 	tx: Transaction<DB>,
-	request: StepRequest<typeof STEP_REOPEN>,
+	request: StepRequest<StepReopenRequest>,
 	stamp: Stamp,
-): Promise<JsonObject> {
+): Promise<StepOpenReceipt> {
 	const { next_step_id } = request;
 	const step = await lockStepForLifecycle(tx, next_step_id);
 	const successor =
@@ -1000,8 +1009,8 @@ async function reopenStep(
 
 async function undoAutomaticResolution(
 	tx: Transaction<DB>,
-	{ next_step_id, change_id }: StepRequest<typeof STEP_UNDO>,
-): Promise<JsonObject> {
+	{ next_step_id, change_id }: StepRequest<StepUndoRequest>,
+): Promise<StepOpenReceipt> {
 	const step = await lockStepForLifecycle(tx, next_step_id);
 	const completion = await automaticResolutions(tx)
 		.select("h.id")
@@ -1022,7 +1031,7 @@ async function reopenLockedStep(
 	next_step_id: string,
 	step: Awaited<ReturnType<typeof lockStep>>,
 	successor: Awaited<ReturnType<typeof lockRepeatSuccessor>>,
-): Promise<JsonObject> {
+): Promise<StepOpenReceipt> {
 	if (step.status === "done" && (step.repeat_cadence || successor)) {
 		const {
 			rows: [state],
@@ -1097,7 +1106,7 @@ export const nextSteps = new Hono<NextSaveEnv>()
 			c,
 			"next-step-create",
 			(body) => {
-				const request = fit(
+				const request: StepCreateRequest | Refusal = fit(
 					body,
 					NEW_STEP,
 					["idempotency_key", "what"],
@@ -1124,7 +1133,7 @@ export const nextSteps = new Hono<NextSaveEnv>()
 					c.get("stamp").user && (request.owner || request.owner_party_id)
 						? await stepAssignmentNotice(tx, step, request.old_role?.kind)
 						: {};
-				return { ...step, ...notice };
+				return { ...step, ...notice } satisfies StepCreateReceipt;
 			},
 			201,
 		),

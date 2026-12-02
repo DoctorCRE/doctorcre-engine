@@ -10,6 +10,11 @@ import {
 	jsonBuildObject,
 	jsonObjectFrom,
 } from "kysely/helpers/postgres";
+import {
+	DEAL_BOARD_VERSION,
+	DEAL_ITEMS_VERSION,
+	type NextDealBoard,
+} from "../../shared/deals.ts";
 import { checkInWording, stepCopy, stepItemId } from "../home-steps.ts";
 import type { DB } from "../next-database.d.ts";
 import {
@@ -301,13 +306,17 @@ export const selectNextDeals = (
 							),
 							batched
 								? sql<
-										| InferResult<
+										| (InferResult<
 												ReturnType<typeof automaticPhaseReceipt>
-										  >[number]
+										  >[number] & { undoable: boolean })
 										| null
 									>`(select row_to_json(r) from (select receipt.event_id, receipt.prior_phase, receipt.reason, receipt.phase, receipt.evidence_date, receipt.recorded_at, receipt.automatic, receipt.source, receipt.undoable, receipt.call) r where receipt.deal_id is not null)`
 								: jsonObjectFrom(
-										automaticPhaseReceipt(db, eb.ref("d.id"), phaseAt),
+										automaticPhaseReceipt(
+											db,
+											eb.ref("d.id"),
+											phaseAt,
+										).$narrowType<{ undoable: boolean }>(),
 									),
 						),
 					)
@@ -1007,7 +1016,7 @@ export async function readNextBoardWithHeadline(
 			account.attention_deals += 1;
 	}
 	const board = {
-		schema_version: "local-deals-board.v2",
+		schema_version: DEAL_BOARD_VERSION,
 		actor: input.partner,
 		deals: deals.map(({ client_actions, timeline_facts, ...deal }) => {
 			const open_actions = shownOpenActions(
@@ -1037,7 +1046,7 @@ export async function readNextBoardWithHeadline(
 						})
 					: { timeline: null }),
 				open_actions,
-				item_schema_version: "deal-items.v1",
+				item_schema_version: DEAL_ITEMS_VERSION,
 				// The list row shows these steps. A date is not required, and a
 				// borrowed client step counts when it is the step on the row.
 				next_step_required: !open_actions.some(
@@ -1049,7 +1058,7 @@ export async function readNextBoardWithHeadline(
 		lost_deals: lost_deals.map(checkInNextStep(names)),
 		accounts,
 		open_session: null,
-	};
+	} satisfies NextDealBoard;
 	return { board, headline };
 }
 

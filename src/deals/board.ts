@@ -1,5 +1,11 @@
 import { type Kysely, sql } from "kysely";
 import { jsonArrayFrom, jsonObjectFrom } from "kysely/helpers/postgres";
+import {
+	DEAL_BOARD_VERSION,
+	type DealBoard,
+	type DealBoardRequest,
+	type Workspace,
+} from "../../shared/deals.ts";
 import type { DB } from "../database.d.ts";
 import { asText, inJsonbOrder } from "../reader.ts";
 import {
@@ -13,14 +19,9 @@ import {
 	vendorsOf,
 } from "./shared.ts";
 
-export const WORKSPACES = ["team", "national_account", "all"] as const;
-export type Workspace = (typeof WORKSPACES)[number];
+export { WORKSPACES, type Workspace } from "../../shared/deals.ts";
 
-export type BoardInputs = {
-	partner: string;
-	workspace?: Workspace | null;
-	account_client_id?: string | null;
-};
+export type BoardInputs = DealBoardRequest & { partner: string };
 export type Scope = { workspace: Workspace; account: string | null };
 
 const EDITABLE_FIELDS = [
@@ -44,7 +45,7 @@ export async function readBoard(
 	const session = await openSession(db, partner, scope).executeTakeFirst();
 
 	return {
-		schema_version: "local-deals-board.v2",
+		schema_version: DEAL_BOARD_VERSION,
 		actor: partner,
 		deals: deals.map((deal) => ({
 			...deal,
@@ -60,7 +61,7 @@ export async function readBoard(
 		lost_deals: closed.filter((deal) => deal.outcome === "lost"),
 		accounts,
 		open_session: session ?? null,
-	};
+	} satisfies DealBoard;
 }
 
 const openDeals = (db: Kysely<DB>, { workspace, account }: Scope) =>

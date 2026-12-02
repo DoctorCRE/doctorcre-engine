@@ -1,5 +1,6 @@
 import { Hono } from "hono";
 import { sql, type Transaction } from "kysely";
+import type { HeldSteps } from "../shared/deals.ts";
 import { Refusal, refuse } from "./answer.ts";
 import { failureKind } from "./failure.ts";
 import { checkInWording } from "./home-steps.ts";
@@ -93,19 +94,23 @@ export const heldStepReviews = new Hono<NextSaveEnv>().get(
 		if (!reader) return refuse(c, new Refusal(503, "database_unavailable"));
 		try {
 			return c.json(
-				await nextTransaction(reader.connectionString, "read", async (tx) => {
-					await stampNextSave(tx, c.get("stamp"));
-					const proposals = await heldSteps(tx).execute();
-					const resolutions = await recentAutomaticResolutions(tx);
-					const names = await readOldRecordNames(
-						tx,
-						[...proposals, ...resolutions].map(({ what }) => what),
-					);
-					return {
-						proposals: proposals.map(checkInStep(names)),
-						automatic_resolutions: resolutions.map(checkInStep(names)),
-					};
-				}),
+				await nextTransaction(
+					reader.connectionString,
+					"read",
+					async (tx): Promise<HeldSteps> => {
+						await stampNextSave(tx, c.get("stamp"));
+						const proposals = await heldSteps(tx).execute();
+						const resolutions = await recentAutomaticResolutions(tx);
+						const names = await readOldRecordNames(
+							tx,
+							[...proposals, ...resolutions].map(({ what }) => what),
+						);
+						return {
+							proposals: proposals.map(checkInStep(names)),
+							automatic_resolutions: resolutions.map(checkInStep(names)),
+						};
+					},
+				),
 			);
 		} catch (error) {
 			if (error instanceof SaveRefusal) return refuse(c, error.refusal);
