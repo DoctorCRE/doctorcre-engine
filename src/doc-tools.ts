@@ -59,6 +59,7 @@ import {
 import {
 	docDueOn,
 	docPlanInputLines,
+	docPlanLineId,
 	normalizeDocSavePlan,
 } from "./doc-record-save.ts";
 import {
@@ -1371,24 +1372,46 @@ export function registerDocTools(
 			"draft_from_template",
 			{
 				description:
-					"Draft an email from a company template. Pass the deal, event or vendor when applicable. Use the partner's answers for choices, add wording through custom_blocks and propose the rendered subject and body. List the unfilled slots for the partner.",
-				inputSchema: templateDraftInput,
+					"Draft an email from a company template. Pass the deal, event or vendor when applicable. For a reply, pass the exact email_id from read_mail. For a requirement email targeting an earlier new_deal plan line, pass that line_id and the template_key. Use the partner's answers for choices, add wording through custom_blocks and propose the rendered subject and body. List the unfilled slots for the partner.",
+				inputSchema: templateDraftInput.extend({
+					email_id: z
+						.string()
+						.regex(UUID)
+						.transform((id) => id.toLowerCase())
+						.optional(),
+					line_id: docPlanLineId.optional(),
+				}),
 			},
-			(args) => {
+			({ email_id, line_id, ...args }) => {
 				if (skill?.kind === "deal" && !state.skill_read)
 					throw new Error("Read the exact skill record first");
 				return readKnowledge(async (db) => {
+					const mail = state.exact_mail ?? {};
+					const mailIds = Object.keys(mail);
+					if (
+						email_id &&
+						(!Object.hasOwn(mail, email_id) ||
+							(state.reply_email && state.reply_email !== email_id))
+					)
+						return null;
+					const reply =
+						state.reply_email ??
+						email_id ??
+						(mailIds.length === 1 ? mailIds[0] : undefined);
 					const draftDeals =
 						draft && Object.hasOwn(state.sources, `reply_draft:${draft.id}`)
 							? await emailDeals(db, draft.activity_id)
 							: [];
 					const mailDeals = new Set([
 						...draftDeals,
-						...Object.values(state.exact_mail ?? {}).flatMap(({ deal_id }) =>
+						...Object.values(mail).flatMap(({ deal_id }) =>
 							deal_id === null ? [] : [deal_id],
 						),
 					]);
-					const [mailDeal] = mailDeals.size === 1 ? mailDeals : [];
+					const [singleMailDeal] = mailDeals.size === 1 ? mailDeals : [];
+					const mailDeal = email_id
+						? (mail[email_id]?.deal_id ?? undefined)
+						: singleMailDeal;
 					const effectiveDeal =
 						args.deal_id ??
 						deal ??
@@ -1407,19 +1430,17 @@ export function registerDocTools(
 					if (result?.template) {
 						const { key, name } = result.template;
 						const effectiveVendor = args.vendor_party_id ?? vendor;
-						const mailIds = Object.keys(state.exact_mail ?? {});
-						const reply =
-							state.reply_email ??
-							(mailIds.length === 1 ? mailIds[0] : undefined);
-						const target: TemplateTarget = effectiveVendor
-							? { kind: "vendor", id: effectiveVendor }
-							: reply
-								? { kind: "email", id: reply }
-								: effectiveDeal
-									? { kind: "deal", id: effectiveDeal }
-									: skill?.kind === "lead"
-										? { kind: "lead", id: skill.id }
-										: null;
+						const target: TemplateTarget = line_id
+							? { kind: "line", id: line_id }
+							: effectiveVendor
+								? { kind: "vendor", id: effectiveVendor }
+								: reply
+									? { kind: "email", id: reply }
+									: effectiveDeal
+										? { kind: "deal", id: effectiveDeal }
+										: skill?.kind === "lead"
+											? { kind: "lead", id: skill.id }
+											: null;
 						const about = { template_key: key, template_name: name, target };
 						state.template_drafts ??= {};
 						state.template_drafts[key] =

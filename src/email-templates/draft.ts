@@ -322,7 +322,7 @@ export async function draftFromTemplate(
 }
 
 export type TemplateTarget = {
-	kind: "deal" | "vendor" | "email" | "lead";
+	kind: "deal" | "vendor" | "email" | "lead" | "line";
 	id: string;
 } | null;
 

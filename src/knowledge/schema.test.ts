@@ -2013,6 +2013,39 @@ test("disjoint concurrent supersession writes cannot close a cycle", () =>
 		}
 	}));
 
+test("a repeatable read writer with an older snapshot cannot commit a supersession cycle", () =>
+	asPartner(async (first) => {
+		const items: string[] = [];
+		for (const title of ["Example A", "Example B", "Example C", "Example D"]) {
+			const item = await createItem(first, "doctrine");
+			await draft(first, { item, version: 1, title });
+			items.push(item);
+		}
+		const [a, b, c, d] = items;
+		const insert =
+			"insert into knowledge_supersession (item_id, version, supersedes_item_id) values ($1, 1, $2)";
+		await first.query(insert, [b, c]);
+		await first.query(insert, [d, a]);
+
+		const second = await as(DELL, "engine");
+		try {
+			await first.query("begin");
+			await first.query(insert, [a, b]);
+			await second.query("begin isolation level repeatable read");
+			const edge =
+				"select from knowledge_supersession where item_id = $1 and supersedes_item_id = $2";
+			assert.equal((await second.query(edge, [a, b])).rowCount, 0);
+			await first.query("commit");
+			assert.equal((await second.query(edge, [a, b])).rowCount, 0);
+			await assert.rejects(second.query(insert, [c, d]), { code: "40001" });
+			assert.equal((await second.query("commit")).command, "ROLLBACK");
+			assert.equal((await first.query(edge, [c, d])).rowCount, 0);
+		} finally {
+			await first.query("rollback");
+			await second.end();
+		}
+	}));
+
 test("BK-2: knowledge_scope.(phase, concept), merge coalescing, gate_on enforcement, and weighted search_vector", () =>
 	asPartner(async (actor) => {
 		await db.query(`

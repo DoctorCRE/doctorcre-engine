@@ -258,15 +258,19 @@ function plannedEmail(proposal: Record<string, unknown>) {
 				phase: line.fields.phase,
 				kind: typeof line.fields.kind === "string" ? line.fields.kind : null,
 			});
-		if (line.kind === "requirement_email" && isArguments(line.target))
+		if (line.kind === "requirement_email" && isArguments(line.target)) {
+			const line_id =
+				typeof line.target.line_id === "string"
+					? line.target.line_id
+					: undefined;
 			return {
 				target: targetRef(line.target),
 				content: line.fields,
+				line_id,
 				new_deal:
-					typeof line.target.line_id === "string"
-						? earlier.get(line.target.line_id)
-						: undefined,
+					typeof line_id === "string" ? earlier.get(line_id) : undefined,
 			};
+		}
 	}
 }
 
@@ -289,6 +293,7 @@ export async function checkMandatoryProposalTemplate(
 			: {
 					target: targetRef(proposal.target),
 					content: proposal,
+					line_id: undefined,
 					new_deal: undefined,
 				};
 	if (!email) return null;
@@ -296,14 +301,16 @@ export async function checkMandatoryProposalTemplate(
 	if (typeof subject !== "string" || typeof body !== "string") return null;
 	const ref = email.target;
 	const target: TemplateTarget =
-		isArguments(ref) &&
-		isUuid(ref.id) &&
-		(ref.kind === "deal" ||
-			ref.kind === "vendor" ||
-			ref.kind === "email" ||
-			ref.kind === "lead")
-			? { kind: ref.kind, id: ref.id.toLowerCase() }
-			: null;
+		email.line_id !== undefined
+			? { kind: "line", id: email.line_id }
+			: isArguments(ref) &&
+					isUuid(ref.id) &&
+					(ref.kind === "deal" ||
+						ref.kind === "vendor" ||
+						ref.kind === "email" ||
+						ref.kind === "lead")
+				? { kind: ref.kind, id: ref.id.toLowerCase() }
+				: null;
 	const deals =
 		kind === "reply_draft" ? await emailDeals(db, target?.id ?? null) : [];
 	if (!deals.length) {
@@ -314,9 +321,7 @@ export async function checkMandatoryProposalTemplate(
 	const concepts = await matchingQuestionConcepts(db, question);
 	const meetingEvent = "partner_asks_to_meet_vendor";
 	const event =
-		target?.kind === "vendor" &&
-		(concepts.includes("vendor_meeting_request") ||
-			(isArguments(context) && context.event === meetingEvent))
+		target?.kind === "vendor" && concepts.includes("vendor_meeting_request")
 			? meetingEvent
 			: undefined;
 	for (const deal_id of deals.length ? deals : [undefined]) {

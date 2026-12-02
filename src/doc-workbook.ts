@@ -125,7 +125,7 @@ export function partName(base: string, target: string) {
 	return name;
 }
 
-async function validWorkbookParts(entries: Map<string, WorkbookEntry>) {
+async function validateWorkbookParts(entries: Map<string, WorkbookEntry>) {
 	const readXml = async (
 		name: string,
 		root: string,
@@ -174,8 +174,10 @@ async function validWorkbookParts(entries: Map<string, WorkbookEntry>) {
 		))
 	)
 		return false;
+	const contentType = (name: string) =>
+		contentTypes.get(name) ?? defaults.get(posix.extname(name).slice(1));
 	const hasType = (name: string, type: string) =>
-		(contentTypes.get(name) ?? defaults.get(posix.extname(name).slice(1))) ===
+		contentType(name) ===
 		`application/vnd.openxmlformats-officedocument.spreadsheetml.${type}+xml`;
 	if (!hasType(workbookPart, "sheet.main")) return false;
 
@@ -321,7 +323,7 @@ async function validWorkbookParts(entries: Map<string, WorkbookEntry>) {
 		)
 			return false;
 	}
-	if (largestStringIndex < 0) return true;
+	if (largestStringIndex < 0) return contentType;
 	const stringLinks = [...workbookLinks.values()].filter(
 		({ type }) => type === `${relationshipNamespace}/sharedStrings`,
 	);
@@ -342,7 +344,7 @@ async function validWorkbookParts(entries: Map<string, WorkbookEntry>) {
 			else if (tag.local !== "extLst") malformed();
 		},
 	);
-	return valid && largestStringIndex < strings;
+	return valid && largestStringIndex < strings && contentType;
 }
 
 async function validPayload(
@@ -506,16 +508,25 @@ export function openXmlPackage(bytes: Buffer) {
 	return entries;
 }
 
+const xmlMediaType = /(?:[+/]xml|\.vmlDrawing)(?: *;|$)/i;
+const xmlStart = /^(?:\xef\xbb\xbf|\xff\xfe|\xfe\xff)?[ \t\r\n]*</;
+
 export async function isCompleteWorkbook(bytes: Buffer) {
 	const entries = openXmlPackage(bytes);
 	if (!entries) return false;
 
 	try {
-		if (!(await validWorkbookParts(entries))) return false;
+		const contentType = await validateWorkbookParts(entries);
+		if (!contentType) return false;
 		for (const [name, entry] of entries) {
-			if (/\.(?:xml|rels)$/i.test(name)) {
-				scanOpenXml(xmlText(await openXmlPart(entry)), {});
-			} else if (!(await validPayload(entry))) return false;
+			const part = await openXmlPart(entry);
+			const type = contentType(name);
+			if (
+				/\.(?:xml|rels|vml)$/i.test(name) ||
+				xmlMediaType.test(type?.trim() ?? "") ||
+				xmlStart.test(part.toString("latin1").replaceAll("\0", ""))
+			)
+				scanOpenXml(xmlText(part), {});
 		}
 		return true;
 	} catch {

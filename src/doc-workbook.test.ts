@@ -27,6 +27,7 @@ function workbook(
 		new Map(
 			Object.entries({
 				"[Content_Types].xml": `<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">
+			<Default Extension="custom" ContentType="application/example+xml"/>
 			<Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/>
 			<Override PartName="/${sheetPart}" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>
 			<Override PartName="/xl/worksheets/sheet2.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>
@@ -120,8 +121,14 @@ test("Excel adds calcPr before trailing workbook elements", async () => {
 	);
 });
 
-test("Excel rejects DTDs in auxiliary XML and relationship parts", async () => {
-	for (const name of ["xl/styles.xml", "xl/worksheets/_rels/intro.xml.rels"]) {
+test("Excel rejects DTDs in auxiliary XML, relationship and drawing parts", async () => {
+	for (const name of [
+		"xl/styles.xml",
+		"xl/worksheets/_rels/intro.xml.rels",
+		"xl/drawings/comments.vml",
+		"xl/auxiliary/example.part",
+		"xl/auxiliary/example.custom",
+	]) {
 		assert.equal(
 			await isCompleteWorkbook(workbook(data, "", { [name]: "<example/>" })),
 			true,
@@ -134,6 +141,20 @@ test("Excel rejects DTDs in auxiliary XML and relationship parts", async () => {
 			name,
 		);
 	}
+});
+
+test("Excel validates XML content types and leaves binary parts intact", async () => {
+	const contents = "Example non-XML content";
+	assert.equal(
+		await isCompleteWorkbook(
+			workbook(data, "", { "xl/data.custom": contents }),
+		),
+		false,
+	);
+	assert.equal(
+		await isCompleteWorkbook(workbook(data, "", { "xl/data.bin": contents })),
+		true,
+	);
 });
 
 test("Excel rejects unsafe entry paths", async () => {

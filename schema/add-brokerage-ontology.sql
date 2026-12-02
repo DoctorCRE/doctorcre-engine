@@ -410,6 +410,10 @@ begin
 		raise exception 'Knowledge supersession cannot cross privacy boundaries'
 			using errcode = 'check_violation', constraint = 'knowledge_supersession_privacy';
 	end if;
+	if current_setting('transaction_isolation') = 'repeatable read' then
+		raise exception 'knowledge supersession writes require read committed or serializable isolation'
+			using errcode = '40001';
+	end if;
 	if exists (
 		with recursive reach(id) as (
 			select new.supersedes_item_id

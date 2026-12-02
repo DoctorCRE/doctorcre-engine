@@ -427,24 +427,21 @@ const sessions = new Map<string, { Cookie: string; "x-carr-csrf": string }>();
 
 async function signIn() {
 	await db.query(await readSchema("partner-auth.sql"));
-	for (const [slug, id] of [
-		["joe", owner],
-		["dell", other],
-	] as const) {
+	for (const id of [owner, other]) {
 		await db.query(
 			`insert into doctorcre_auth."user" (id, partner_user_id, name, email, "emailVerified", "createdAt", "updatedAt")
 			values ($1, $2, 'Example Partner', $1 || '@example.test', true, now(), now())`,
-			[slug, id],
+			[id, id],
 		);
 		await db.query(
 			`insert into doctorcre_auth.account (id, "userId", "providerId", "accountId", "createdAt", "updatedAt")
 			values ($1, $1, 'google', $1, now(), now())`,
-			[slug],
+			[id],
 		);
 		const session = await withPartnerAuth(
 			{ appOrigin: origin, connectionString, secret: authSecret },
 			async ({ auth }) =>
-				(await auth.$context).internalAdapter.createSession(slug),
+				(await auth.$context).internalAdapter.createSession(id),
 		);
 		const {
 			rows: [row],
@@ -456,7 +453,7 @@ async function signIn() {
 		const signature = createHmac("sha256", authSecret)
 			.update(session.token)
 			.digest("base64");
-		sessions.set(slug, {
+		sessions.set(id, {
 			Cookie: `__Host-doctorcre_session=${encodeURIComponent(`${session.token}.${signature}`)}`,
 			"x-carr-csrf": row.csrfToken,
 		});
@@ -466,7 +463,7 @@ async function signIn() {
 function browser(
 	path: string,
 	body?: object,
-	slug: "joe" | "dell" | null = "joe",
+	partner: string | null = owner,
 	bindings: DocSkillBindings = {},
 ) {
 	return partnerApp.request(
@@ -474,7 +471,7 @@ function browser(
 		{
 			method: body === undefined ? "GET" : "POST",
 			headers: {
-				...(slug && sessions.get(slug)),
+				...(partner && sessions.get(partner)),
 				Origin: origin,
 				"Sec-Fetch-Site": "same-origin",
 				"Content-Type": "application/json",
@@ -584,6 +581,13 @@ test("Brokerage knowledge synthetic trace S1–S5", async (t) => {
 	t.after(cleanup);
 	await seed();
 	await signIn();
+	const {
+		rows: [ownerUser],
+	} = await db.query<{ slug: string }>(
+		"select slug from app_user where id = $1",
+		[owner],
+	);
+	assert.ok(ownerUser);
 	const previous = Object.getOwnPropertyDescriptor(
 		globalThis,
 		"FixedLengthStream",
@@ -629,7 +633,7 @@ test("Brokerage knowledge synthetic trace S1–S5", async (t) => {
 			items.push({ item_id, version: 1, expected_sha256 });
 		}
 		return {
-			approving_partner: "joe",
+			approving_partner: ownerUser.slug,
 			effective_on,
 			last_checked_on: today,
 			items,
@@ -1300,6 +1304,7 @@ test("Brokerage knowledge synthetic trace S1–S5", async (t) => {
 		newer_peer: object | null;
 	};
 	await t.test("R07 rank uncitable search cards", async () => {
+		await db.query(await readSchema("add-doc-shared-chats.sql"));
 		const turn = await queue(
 			"What buildout allowance, financing snapshot, and example partner rules apply to our competing LOIs?",
 			undefined,
@@ -1377,6 +1382,17 @@ test("Brokerage knowledge synthetic trace S1–S5", async (t) => {
 				effective_on: today,
 			},
 		});
+		const { share_sources } = await state(turn.turn.id);
+		for (const item_id of [peer.item_id, standard.item_id])
+			assert.ok(
+				share_sources?.some((ref) =>
+					isDeepStrictEqual(ref, {
+						kind: "knowledge",
+						id: item_id,
+						version: 1,
+					}),
+				),
+			);
 		assert.deepEqual(card("advisory").gate_on, ["advisory"]);
 		assert.deepEqual(card("gate").gate_on, ["email_draft", "document_draft"]);
 		assert.partialDeepStrictEqual(card("lender"), {
@@ -1620,7 +1636,7 @@ test("Brokerage knowledge synthetic trace S1–S5", async (t) => {
 			201,
 		);
 		const shared = await json<Shared>(
-			browser(`/doc/shares/${share_id}`, undefined, "dell"),
+			browser(`/doc/shares/${share_id}`, undefined, other),
 		);
 		assert.equal(shared.turns[1]?.id, advisoryClaim.turn.id);
 		assert.equal(shared.turns.length, 2);
@@ -1674,12 +1690,12 @@ test("Brokerage knowledge synthetic trace S1–S5", async (t) => {
 		);
 		const sharedPath = `/doc/shares/${expandedShare.share_id}`;
 		const beforeRevocation = await json<Shared>(
-			browser(sharedPath, undefined, "dell"),
+			browser(sharedPath, undefined, other),
 		);
 		assert.equal(beforeRevocation.turns.length, 3);
 		await membership(false);
 		const afterRevocation = await json<Shared>(
-			browser(sharedPath, undefined, "dell"),
+			browser(sharedPath, undefined, other),
 		);
 		assert.equal(afterRevocation.turns.length, 2);
 		assert.equal(afterRevocation.withheld_turn_count, 1);
@@ -1688,7 +1704,7 @@ test("Brokerage knowledge synthetic trace S1–S5", async (t) => {
 				browser(
 					`${sharedPath}/continue`,
 					{ review_token: beforeRevocation.review_token },
-					"dell",
+					other,
 				),
 				409,
 			),
@@ -1697,8 +1713,9 @@ test("Brokerage knowledge synthetic trace S1–S5", async (t) => {
 	});
 
 	await t.test(
-		"share withholds a turn that only saw private knowledge and its suffix",
+		"share withholds private knowledge observations and their suffix after migration replay",
 		async () => {
+			await db.query(await readSchema("add-doc-shared-chats.sql"));
 			const rule = randomUUID();
 			const source = randomUUID();
 			await db.query(`begin;
@@ -1808,7 +1825,7 @@ test("Brokerage knowledge synthetic trace S1–S5", async (t) => {
 					201,
 				);
 				const shared = await json<Shared>(
-					browser(`/doc/shares/${share_id}`, undefined, "dell"),
+					browser(`/doc/shares/${share_id}`, undefined, other),
 				);
 				assert.deepEqual(
 					shared.turns.map(({ id }) => id),
@@ -1833,7 +1850,7 @@ test("Brokerage knowledge synthetic trace S1–S5", async (t) => {
 			commit;`);
 			await status(await browser(`/knowledge/${lesson}/1`), 200);
 			await status(
-				await browser(`/knowledge/${lesson}/1`, undefined, "dell"),
+				await browser(`/knowledge/${lesson}/1`, undefined, other),
 				404,
 			);
 		},
@@ -2132,7 +2149,7 @@ test("Brokerage knowledge synthetic trace S1–S5", async (t) => {
 						client: clientKey,
 						fields: {
 							name: "Example new deal",
-							owner: "joe",
+							owner: ownerUser.slug,
 							phase: " due_diligence ",
 							kind: ` ${kind} `,
 						},
@@ -2172,8 +2189,19 @@ test("Brokerage knowledge synthetic trace S1–S5", async (t) => {
 				required,
 				[clientKey, cashKey],
 			);
+			const unbound = await call<Draft>(claim, "draft_from_template", {
+				template_key: "due_diligence_timeline",
+			});
+			assert.equal(unbound.status, "drafted");
+			await allProposalPaths(
+				claim,
+				plan("purchase", unbound.subject, unbound.body),
+				required,
+				[clientKey, cashKey],
+			);
 			const rendered = await call<Draft>(claim, "draft_from_template", {
 				template_key: "due_diligence_timeline",
+				line_id: "deal",
 			});
 			assert.equal(rendered.status, "drafted");
 			const matched = plan("purchase", rendered.subject, rendered.body);
@@ -2182,6 +2210,41 @@ test("Brokerage knowledge synthetic trace S1–S5", async (t) => {
 				claim,
 				answer("Review the plan.", [clientKey, cashKey], matched),
 			);
+		},
+	);
+
+	await t.test(
+		"an unbound reply binds its selected exact email after two mail reads",
+		async () => {
+			const pending = await queue("Reply about the example offer.");
+			const claim = await claimNext(pending.turn.id);
+			await call(claim, "read_mail", { activity_id: mail });
+			await call(claim, "read_mail", { activity_id: legacyMail });
+			await readItems(claim, [item("gate")], deal);
+			assert.equal(
+				await call(claim, "draft_from_template", {
+					template_key: "rfp_loi",
+					email_id: randomUUID(),
+				}),
+				null,
+			);
+			const rendered = await call<Draft>(claim, "draft_from_template", {
+				template_key: "rfp_loi",
+				email_id: legacyMail,
+				answers: { space: "new_construction" },
+			});
+			assert.equal(rendered.status, "drafted");
+			const sources = [`email:${mail}`, `email:${legacyMail}`];
+			const proposal = (id: string) => ({
+				kind: "reply_draft",
+				source: `email:${id}`,
+				subject: rendered.subject,
+				body: rendered.body,
+			});
+			await allProposalPaths(claim, proposal(mail), templateRefusal(), sources);
+			const reply = proposal(legacyMail);
+			await call(claim, "propose_save", reply);
+			await finish(claim, answer("Review the reply.", sources, reply));
 		},
 	);
 
@@ -2215,12 +2278,12 @@ test("Brokerage knowledge synthetic trace S1–S5", async (t) => {
 			401,
 		);
 		await status(
-			await browser(`${emailRoute()}/approval`, docApproval(), "dell"),
+			await browser(`${emailRoute()}/approval`, docApproval(), other),
 			404,
 		);
 		assert.partialDeepStrictEqual(
 			await json<object>(
-				browser(replyPath(managed), replySubmission(1, true, fill), "dell"),
+				browser(replyPath(managed), replySubmission(1, true, fill), other),
 				403,
 			),
 			{ error: "not_mailbox_owner" },
@@ -2523,7 +2586,7 @@ test("Brokerage knowledge synthetic trace S1–S5", async (t) => {
 		bytes: Buffer,
 	) => {
 		const response = await status(
-			await browser(artifactPath(artifact), undefined, "joe", bucket.bindings),
+			await browser(artifactPath(artifact), undefined, owner, bucket.bindings),
 			200,
 		);
 		assert.equal(
@@ -2548,7 +2611,7 @@ test("Brokerage knowledge synthetic trace S1–S5", async (t) => {
 			browser(
 				`/doc/turns/${claim.turn.id}/confirmation`,
 				body,
-				"joe",
+				owner,
 				bucket.bindings,
 			),
 		);
@@ -2571,10 +2634,7 @@ test("Brokerage knowledge synthetic trace S1–S5", async (t) => {
 	await t.test("R22 download and file Excel once", async () => {
 		const path = artifactPath(gridArtifact);
 		assert.partialDeepStrictEqual(
-			await json<object>(
-				browser(path, undefined, "dell", bucket.bindings),
-				404,
-			),
+			await json<object>(browser(path, undefined, other, bucket.bindings), 404),
 			{ error: "not_found" },
 		);
 		const key = stagedKey(gridClaim, gridArtifact.sha256);
@@ -2584,7 +2644,7 @@ test("Brokerage knowledge synthetic trace S1–S5", async (t) => {
 		try {
 			assert.partialDeepStrictEqual(
 				await json<object>(
-					browser(path, undefined, "joe", bucket.bindings),
+					browser(path, undefined, owner, bucket.bindings),
 					409,
 				),
 				{ error: "target_changed" },
@@ -2677,7 +2737,7 @@ test("Brokerage knowledge synthetic trace S1–S5", async (t) => {
 			),
 			201,
 		);
-		await status(await browser(comments, undefined, "dell"), 200);
+		await status(await browser(comments, undefined, other), 200);
 		const turn = await queue("What does the anchored clause say?", {
 			kind: "deal",
 			id: deal,
