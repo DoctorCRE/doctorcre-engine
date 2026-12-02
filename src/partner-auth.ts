@@ -341,40 +341,58 @@ async function listSessions(
 	);
 }
 
+export type SessionToRevoke = Pick<PartnerSession, "id" | "expiresAt">;
+type CloseLiveSession = (session: SessionToRevoke) => Promise<void>;
+
+async function revokeSessions(
+	pool: QueryPool,
+	origin: string,
+	sessions: SessionToRevoke[],
+	closeLiveSession: CloseLiveSession,
+) {
+	if (sessions.length === 0) return;
+	for (const session of sessions) await closeLiveSession(session);
+	await pool.query(
+		"delete from doctorcre_auth.session where id = any($1) and origin = $2",
+		[sessions.map(({ id }) => id), origin],
+	);
+}
+
 async function revokeChosenSession(
 	pool: QueryPool,
 	origin: string,
 	currentId: string,
 	chosenId: string,
+	closeLiveSession: CloseLiveSession,
 ) {
-	const { rows } = await pool.query<{ refused: boolean }>(
-		`with chosen as (
-		     select target.id,
-		            target."userId" = caller."userId" and target.origin = caller.origin as owned
-		     from doctorcre_auth.session target cross join doctorcre_auth.session caller
-		     where target.id = $2 and caller.id = $1 and caller.origin = $3
-		       and caller."expiresAt" > $4
-		 ), revoked as (
-		     delete from doctorcre_auth.session where id in (select id from chosen where owned)
-		 )
-		 select exists (select from chosen where not owned) as refused`,
+	const { rows } = await pool.query<SessionToRevoke & { owned: boolean }>(
+		`select target.id, target."expiresAt",
+		        target."userId" = caller."userId" and target.origin = caller.origin as owned
+		 from doctorcre_auth.session target cross join doctorcre_auth.session caller
+		 where target.id = $2 and caller.id = $1 and caller.origin = $3
+		   and caller."expiresAt" > $4`,
 		[currentId, chosenId, origin, new Date()],
 	);
-	return rows[0]?.refused === true ? "refused" : "revoked";
+	if (rows[0]?.owned === false) return "refused";
+	await revokeSessions(pool, origin, rows, closeLiveSession);
+	return "revoked";
 }
 
 async function revokeOtherSessions(
 	pool: QueryPool,
 	origin: string,
 	currentId: string,
+	closeLiveSession: CloseLiveSession,
 ) {
-	await pool.query(
-		`delete from doctorcre_auth.session target using doctorcre_auth.session caller
+	const { rows } = await pool.query<SessionToRevoke>(
+		`select target.id, target."expiresAt"
+		 from doctorcre_auth.session target cross join doctorcre_auth.session caller
 		 where caller.id = $1 and caller.origin = $2 and caller."expiresAt" > $3
 		   and target."userId" = caller."userId" and target.origin = caller.origin
 		   and target.id <> caller.id`,
 		[currentId, origin, new Date()],
 	);
+	await revokeSessions(pool, origin, rows, closeLiveSession);
 }
 
 export async function withPartnerAuth<T>(
@@ -396,9 +414,16 @@ export async function withPartnerAuth<T>(
 		revokeChosenSession: (
 			currentId: string,
 			chosenId: string,
+			closeLiveSession: CloseLiveSession,
 		) => ReturnType<typeof revokeChosenSession>;
-		revokeOtherSessions: (currentId: string) => Promise<void>;
-		revokeSession: (id: string) => Promise<void>;
+		revokeOtherSessions: (
+			currentId: string,
+			closeLiveSession: CloseLiveSession,
+		) => Promise<void>;
+		revokeSession: (
+			session: SessionToRevoke,
+			closeLiveSession: CloseLiveSession,
+		) => Promise<void>;
 	}) => Promise<T>,
 ): Promise<T> {
 	const { secret } = config;
@@ -439,10 +464,21 @@ export async function withPartnerAuth<T>(
 			noteSessionUse: (session) => noteSessionUse(pool, session),
 			listSessions: (currentId) =>
 				listSessions(pool, config.appOrigin, currentId),
-			revokeChosenSession: (currentId, chosenId) =>
-				revokeChosenSession(pool, config.appOrigin, currentId, chosenId),
-			revokeOtherSessions: (currentId) =>
-				revokeOtherSessions(pool, config.appOrigin, currentId),
+			revokeChosenSession: (currentId, chosenId, closeLiveSession) =>
+				revokeChosenSession(
+					pool,
+					config.appOrigin,
+					currentId,
+					chosenId,
+					closeLiveSession,
+				),
+			revokeOtherSessions: (currentId, closeLiveSession) =>
+				revokeOtherSessions(
+					pool,
+					config.appOrigin,
+					currentId,
+					closeLiveSession,
+				),
 			startGoogle: (callbackURL, sessionId) => {
 				flow.startingSessionId = sessionId;
 				return auth.api.signInSocial({
@@ -470,12 +506,8 @@ export async function withPartnerAuth<T>(
 					return { response, reauthReturn: returnURL };
 				return { response };
 			},
-			revokeSession: async (id) => {
-				await pool.query(
-					"delete from doctorcre_auth.session where id = $1 and origin = $2",
-					[id, config.appOrigin],
-				);
-			},
+			revokeSession: (session, closeLiveSession) =>
+				revokeSessions(pool, config.appOrigin, [session], closeLiveSession),
 		});
 	} finally {
 		await pool.end();

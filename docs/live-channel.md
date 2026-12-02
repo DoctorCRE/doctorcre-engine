@@ -108,7 +108,7 @@ The app banned `EventSource` and `WebSocket` on 2026-10-31 and 2026-11-01 (app #
 
 ## Who may connect
 
-A tab connects to `GET /api/engine/live` with an upgrade, through the app Worker's `ENGINE` binding like every engine call. The engine applies the usual partner session check and also requires `Origin` to be `PARTNER_APP_ORIGIN`, because a browser sends a WebSocket request cross-site without a preflight. The object closes a tab's socket when its session expires. Sign-out closes the sockets tagged with that session. The object keeps the revoked session hash until expiry so an upgrade already checked by the Worker cannot reopen it.
+A tab connects to `GET /api/engine/live` with an upgrade, through the app Worker's `ENGINE` binding like every engine call. The engine applies the usual partner session check and also requires `Origin` to be `PARTNER_APP_ORIGIN`, because a browser sends a WebSocket request cross-site without a preflight. The object closes a tab's socket when its session expires. On sign-out or device revocation, the object closes the affected sockets and keeps the revoked session hashes until expiry to refuse upgrades the Worker already checked. The engine waits for the object before deleting the session rows. If revocation fails, the engine returns 503 and keeps the session rows so the request can be retried.
 
 A Doc link connects to `GET /api/engine/doc/link/live` with `Authorization: Bearer <credential>` and no cookies, under the same rules as a claim. Revoking or replacing the credential closes the sockets tagged with it.
 

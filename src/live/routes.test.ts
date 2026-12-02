@@ -4,6 +4,7 @@ import { test } from "node:test";
 import { withPartnerAuth } from "../partner-auth.ts";
 import { copyTest, readSchema } from "../test-copy.ts";
 import { partnerApp } from "../worker.ts";
+import { channelTest } from "./test-channel.ts";
 
 const appOrigin = "https://app.example.test";
 const liveURL = `${appOrigin}/api/engine/live`;
@@ -27,23 +28,25 @@ test("partner live door requires the exact browser Origin and a WebSocket upgrad
 	assert.equal(response.status, 426);
 });
 
-test("the partner live door forwards a verified session and sign-out closes it after revocation", async (t) => {
+test("partner live upgrades and session revocation", async (t) => {
 	const { db, setup, cleanup, connectionString } = copyTest();
 	await setup();
 	t.after(cleanup);
 	await db.query(await readSchema("partner-auth.sql"));
 	const userId = "00000000-0000-4000-8000-000000000001";
+	const otherUserId = "00000000-0000-4000-8000-000000000002";
 	await db.query(
 		`begin;
 		 select set_config('engine.job', 'old_system', true);
-		 insert into next.party (id, kind, name) values ('${userId}', 'person', 'Example Partner');
-		 insert into next.app_user (id, slug) values ('${userId}', 'joe');
+		 insert into next.party (id, kind, name) values ('${userId}', 'person', 'Example Partner'), ('${otherUserId}', 'person', 'Other Partner');
+		 insert into next.app_user (id, slug) values ('${userId}', 'joe'), ('${otherUserId}', 'dell');
 		 insert into doctorcre_auth."user"
 		 (id, partner_user_id, name, email, "emailVerified", "createdAt", "updatedAt")
-		 values ('fixture', '${userId}', 'Example Partner', 'fixture@example.test', true, now(), now());
+		 values ('fixture', '${userId}', 'Example Partner', 'fixture@example.test', true, now(), now()),
+		        ('other', '${otherUserId}', 'Other Partner', 'other@example.test', true, now(), now());
 		 insert into doctorcre_auth.account
 		 (id, "userId", "providerId", "accountId", "createdAt", "updatedAt")
-		 values ('fixture', 'fixture', 'google', 'fixture', now(), now());
+		 values ('fixture', 'fixture', 'google', 'fixture', now(), now()), ('other', 'other', 'google', 'other', now(), now());
 		 commit;`,
 	);
 	const secret = randomBytes(32).toString("hex");
@@ -53,9 +56,9 @@ test("the partner live door forwards a verified session and sign-out closes it a
 		PARTNER_AUTH_DATABASE: { connectionString },
 		PARTNER_AUTH_SECRET: secret,
 	};
-	const makeSession = async () => {
+	const makeSession = async (authUser = "fixture") => {
 		const session = await withPartnerAuth(config, async ({ auth }) =>
-			(await auth.$context).internalAdapter.createSession("fixture"),
+			(await auth.$context).internalAdapter.createSession(authUser),
 		);
 		const signature = createHmac("sha256", secret)
 			.update(session.token)
@@ -70,84 +73,142 @@ test("the partner live door forwards a verified session and sign-out closes it a
 		assert.ok(resolved);
 		return { session, headers, csrfToken: resolved.csrfToken };
 	};
-	const { session, headers, csrfToken } = await makeSession();
-	const calls: Request[] = [];
-	let revokedAtClose = false;
-	const env = {
-		...authBindings,
-		LIVE_CHANNEL: {
-			getByName(name: string) {
-				assert.equal(name, "partners");
-				return {
-					async fetch(request: Request) {
-						calls.push(request);
-						if (request.method === "DELETE") {
-							const revoked = await withPartnerAuth(
-								config,
-								({ resolveSession }) =>
-									resolveSession({ origin: appOrigin, headers }),
-							);
-							revokedAtClose = revoked === null;
-						}
-						return new Response(null, { status: 204 });
+	for (const action of [
+		"sign-out",
+		"revoke device",
+		"revoke other devices",
+	] as const) {
+		await t.test(
+			`${action} closes only the targeted sockets and can be retried`,
+			async (t) => {
+				t.after(() => db.query("delete from doctorcre_auth.session"));
+				const caller = await makeSession();
+				const chosen = action === "sign-out" ? caller : await makeSession();
+				const sibling = await makeSession();
+				const otherPartner = await makeSession("other");
+				const channel = channelTest(t);
+				const upgrades: Request[] = [];
+				let revocationsBeforeFailure =
+					action === "revoke other devices" ? 1 : 0;
+				let channelUnavailable = true;
+				let observeRetry = async () => {};
+				const env = {
+					...authBindings,
+					LIVE_CHANNEL: {
+						getByName(name: string) {
+							assert.equal(name, "partners");
+							return {
+								async fetch(request: Request) {
+									if (request.method === "GET") upgrades.push(request);
+									if (request.method === "DELETE") {
+										if (
+											channelUnavailable &&
+											revocationsBeforeFailure-- === 0
+										) {
+											if (action === "sign-out")
+												throw new Error("Channel unavailable");
+											return new Response(null, { status: 500 });
+										}
+										if (!channelUnavailable) await observeRetry();
+									}
+									return channel.fetch(request);
+								},
+							};
+						},
 					},
 				};
+				const connect = (headers: HeadersInit) =>
+					partnerApp.request(
+						`${liveURL}?after=epoch%3A7&ignored=example`,
+						{ headers },
+						env,
+					);
+				const openTab = async (headers: Headers) => {
+					assert.equal((await connect(headers)).status, 101);
+					const [, socket] = channel.lastPair();
+					const request = upgrades.at(-1);
+					assert.ok(socket && request);
+					return { socket, request, headers };
+				};
+				assert.equal((await connect(upgrade)).status, 401);
+				assert.equal(upgrades.length, 0);
+				for (const name of ["x-live-user", "x-live-session", "x-live-expiry"])
+					chosen.headers.set(name, "forged");
+				const target = await openTab(chosen.headers);
+				assert.equal(new URL(target.request.url).search, "?after=epoch%3A7");
+				assert.deepEqual(Object.fromEntries(target.request.headers), {
+					upgrade: "websocket",
+					"x-live-user": userId,
+					"x-live-session": createHash("sha256")
+						.update(chosen.session.id)
+						.digest("hex"),
+					"x-live-expiry": String(chosen.session.expiresAt.getTime()),
+				});
+				const siblingTab = await openTab(sibling.headers);
+				const ended =
+					action === "revoke other devices" ? [target, siblingTab] : [target];
+				const kept = [await openTab(otherPartner.headers)];
+				if (action !== "sign-out") kept.push(await openTab(caller.headers));
+				if (action !== "revoke other devices") kept.push(siblingTab);
+
+				const path = {
+					"sign-out": "/auth/signout",
+					"revoke device": `/auth/sessions/${encodeURIComponent(chosen.session.id)}/revoke`,
+					"revoke other devices": "/auth/sessions/revoke-others",
+				}[action];
+				const revoke = (csrfToken: string) => {
+					const headers = new Headers(caller.headers);
+					headers.set("Sec-Fetch-Site", "same-origin");
+					headers.set("x-carr-csrf", csrfToken);
+					return partnerApp.request(
+						`${appOrigin}${path}`,
+						{ method: "POST", headers },
+						env,
+					);
+				};
+				const sessionStatus = async (headers: Headers) =>
+					(
+						await partnerApp.request(
+							`${appOrigin}/auth/session`,
+							{ headers },
+							env,
+						)
+					).status;
+
+				assert.equal((await revoke("wrong-proof")).status, 403);
+				const failed = await revoke(caller.csrfToken);
+				assert.equal(failed.status, 503);
+				assert.equal(failed.headers.get("Set-Cookie"), null);
+				assert.ok(
+					ended.some(({ socket }) => socket.readyState === WebSocket.OPEN),
+				);
+				for (const { headers } of ended)
+					assert.equal(await sessionStatus(headers), 200);
+
+				if (action === "revoke other devices") {
+					observeRetry = async () => {
+						observeRetry = async () => {};
+						const newDevice = await makeSession();
+						kept.push(await openTab(newDevice.headers));
+					};
+				}
+				channelUnavailable = false;
+				const response = await revoke(caller.csrfToken);
+				assert.equal(response.status, action === "sign-out" ? 303 : 204);
+				if (action === "sign-out")
+					assert.match(response.headers.get("Set-Cookie") ?? "", /Max-Age=0/);
+				channel.wake();
+				for (const { socket, request, headers } of ended) {
+					assert.equal(socket.closed?.code, 1000);
+					assert.equal(await sessionStatus(headers), 401);
+					assert.equal((await connect(headers)).status, 401);
+					assert.equal((await channel.fetch(request)).status, 401);
+				}
+				for (const { socket, headers } of kept) {
+					assert.equal(socket.readyState, WebSocket.OPEN);
+					assert.equal(await sessionStatus(headers), 200);
+				}
 			},
-		},
-	};
-	const connect = (headers: HeadersInit) =>
-		partnerApp.request(
-			`${liveURL}?after=epoch%3A7&ignored=example`,
-			{ headers },
-			env,
 		);
-	assert.equal((await connect(upgrade)).status, 401);
-	assert.equal(calls.length, 0);
-	for (const [name, value] of [
-		["x-live-user", "forged-user"],
-		["x-live-session", "forged-session"],
-		["x-live-expiry", "1"],
-	] as const)
-		headers.set(name, value);
-	assert.equal((await connect(headers)).status, 204);
-	const [connected] = calls;
-	assert.ok(connected);
-	const sessionHash = createHash("sha256").update(session.id).digest("hex");
-	assert.equal(new URL(connected.url).search, "?after=epoch%3A7");
-	assert.deepEqual(Object.fromEntries(connected.headers), {
-		upgrade: "websocket",
-		"x-live-user": userId,
-		"x-live-session": sessionHash,
-		"x-live-expiry": String(session.expiresAt.getTime()),
-	});
-	const signOut = (
-		headers: Headers,
-		csrfToken: string,
-		bindings = authBindings,
-	) => {
-		const proof = new Headers(headers);
-		proof.set("Sec-Fetch-Site", "same-origin");
-		proof.set("x-carr-csrf", csrfToken);
-		return partnerApp.request(
-			`${appOrigin}/auth/signout`,
-			{ method: "POST", headers: proof },
-			bindings,
-		);
-	};
-	assert.equal((await signOut(headers, "wrong-proof", env)).status, 403);
-	assert.equal(calls.length, 1);
-	const response = await signOut(headers, csrfToken, env);
-	assert.equal(response.status, 303);
-	assert.equal(revokedAtClose, true);
-	assert.match(response.headers.get("Set-Cookie") ?? "", /Max-Age=0/);
-	const closed = calls[1];
-	assert.equal(closed?.method, "DELETE");
-	assert.equal(closed?.headers.get("x-live-session"), sessionHash);
-	assert.equal(
-		closed?.headers.get("x-live-expiry"),
-		String(session.expiresAt.getTime()),
-	);
-	assert.equal((await connect(headers)).status, 401);
-	const another = await makeSession();
-	assert.equal((await signOut(another.headers, another.csrfToken)).status, 303);
+	}
 });
