@@ -424,12 +424,10 @@ Register `read_knowledge_items` on both general and skill turns in `registerDocT
 
 2. **Concept-matched advisory compliance evaluation (`src/doc-knowledge-gates.ts`)**
    - When `kind === "answer"` (skipping `clarification` and `refusal`):
-     - Resolve `matched_concepts` from:
-       1. `knowledge_concept_synonym` matches on `turn.question` (exact alias, word-boundary phrase match, or `length(alias) >= 5 and public.word_similarity(alias, lower(question)) >= 0.65`), AND
-       2. `deal_active_concepts(deal_id)` for any deal in `context` or read into `claim_state.sources`.
-     - If `matched_concepts` is empty, **0 SQL rule rows match and Gate 3 passes immediately with 0 extra reads**.
-     - Otherwise query live `company_rule` revisions (`live_knowledge_revision`) whose scopes match the turn's deal/traits (or are unscoped) AND `'advisory' = any(r.gate_on)` AND the rule is tied to at least one `c in matched_concepts` via `s.concept = c` on a matching `knowledge_scope` row or `(l.knowledge_item_id = i.id and l.concept = c and l.enforcement in ('advisory', 'mandatory_read'))` in `knowledge_concept_link`.
-     - Plain factual deal/client/vendor lookups on deals with no triggered advisory rule pass with **0 extra reads** and **0 false positives**.
+     - First resolve `question_concepts` from `knowledge_concept_synonym` matches on `turn.question` (exact alias, word-boundary phrase match, or `length(alias) >= 5 and public.word_similarity(alias, lower(question)) >= 0.65`).
+     - **Zero-false-positive rule (`D-BK-06`, `D-BK-12` / `DG-1`):** If `question_concepts` is empty, **Gate 3 passes immediately with 0 extra reads and 0 false positives** (plain factual lookups such as *"Who owns this deal and what phase is it in?"* never fire Gate 3 even on deals carrying active postures; Gate 2 still always enforces deal postures on `propose_save` and `draft_from_file_template`).
+     - When `question_concepts` is non-empty, set `matched_concepts = question_concepts ∪ deal_active_concepts(deal_id)` for any deal in `context` or read into `claim_state.sources`.
+     - Query live `company_rule` revisions (`live_knowledge_revision`) whose scopes match the turn's deal/traits (or are unscoped) AND `'advisory' = any(r.gate_on)` AND the rule is tied to at least one `c in matched_concepts` via `s.concept = c` on a matching `knowledge_scope` row or `(l.knowledge_item_id = i.id and l.concept = c and l.enforcement in ('advisory', 'mandatory_read'))` in `knowledge_concept_link`.
      - If any matched advisory rule is absent from `claim_state.sources`, throw `new DocAnswerRefusal("mandatory_advisory_rules_unread", { missing_rules })`.
 
 3. **Generalized 1-shot `DocAnswerRefusal` recovery loop**
@@ -591,7 +589,7 @@ Register `read_knowledge_items` on both general and skill turns in `registerDocT
          ...(supersedes_id && { supersedes_id }),
        }
        ```
-    9. Extend `openDocSkillArtifact` (`GET /api/engine/doc/turns/:id/skill-artifact/:sha256`), `validateDocAnswer` (allowing `document_template` proposals on both deal skill turns and general deal turns), and `confirmDocSave` (`edits: { kind: "document_template", deal_id, sha256 }` -> `fileDocTemplateArtifact` re-validating `isCompleteWorkbook` / `isCompleteWordDocument` and filing via `storeFile` + `fileDealVersion`).
+    9. Extend `openDocSkillArtifact` (`GET /api/engine/doc/turns/:id/skill-artifact/:sha256`), `validateDocAnswer` (when `state.skill_artifact?.kind === "document_template"` on `kind === "answer"` for either deal skill turns or general deal turns, accept `proposal` omitted or matching `state.skill_artifact`, bypass the `compare_lois`/`client_website`-only `recordSkill` guard, and persist `state.skill_artifact` into `doc_turn.answer.proposal` per `D-BK-12` / `DG-2`), and `confirmDocSave` (`edits: { kind: "document_template", deal_id, sha256 }` -> `fileDocTemplateArtifact` re-validating `isCompleteWorkbook` / `isCompleteWordDocument` and filing via `storeFile` + `fileDealVersion`).
 
 ---
 
@@ -608,6 +606,7 @@ Register `read_knowledge_items` on both general and skill turns in `registerDocT
   - `scopes` elements carrying `phase text` and `concept text`
   - `concept_links jsonb` (`[{ concept, enforcement }]` -> inserted into `knowledge_concept_link` for `saved_item` on `first_copy` or idempotently reconciled)
   - `supersedes jsonb` (`[{ source_key, child_key }]` or `uuid[]` -> resolved after the destination loop via `pg_temp.knowledge_copy_target` or existing `knowledge_revision.import_key` and inserted into `knowledge_supersession` in topological order).
+- When a destination entry supplies explicit `d.sources` record references (`activity_id`, `document_id`, or `deal_id`), omit inserting a synthetic `locator`-only `knowledge_source` row (`D-BK-12` / `DG-3`) so recipient-scoped shared-chat checks (`doc_share_visible_turns`) evaluate strictly against the backing record's access permissions.
 - Keep `source_fingerprint` and `copy_fingerprint` SHA-256 checks untouched: re-running with identical `knowledge_inventory_input` is a zero-mutation no-op; re-running with altered `source_record`, `source_locator`, or `destinations` under an existing `source_key` raises `check_violation`.
 - Disable and re-enable `stamp_change` cleanly on `knowledge_concept`, `knowledge_concept_synonym`, `knowledge_concept_link`, and `knowledge_supersession` alongside existing knowledge tables.
 
