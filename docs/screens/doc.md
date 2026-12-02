@@ -93,6 +93,16 @@ Doc can use company QuickParts in deal, vendor and reply chats. Missing details 
 
 The engine fills company Word and Excel templates and gives the partner a private download to review before filing it in Deal Documents. Word retains missing fields in red and inserts applicable clauses. Excel preserves formulas and recalculates when opened.
 
+### Save shared knowledge from chat
+
+When a partner asks to capture brokerage knowledge, Doc can prepare an editable card. The partner reviews the text and sources for shared Knowledge. Record sources must be accessible to both partners. The engine checks them again at confirmation.
+
+- [ ] **Save draft for review** opens the exact draft in Knowledge. Doc guidance continues to use existing approved revisions.
+- [ ] **Approve live now** makes the revision effective on the current business day. For a lesson, the action saves a historical reference. Lessons cannot name predecessors, and the card cannot set concept enforcement links.
+- [ ] A saved card shows the original action and links to its exact revision after reload. If the save response is lost, retry sends the same action, edits, and key.
+
+The app opts in with `knowledge_draft=1` on turn creation, historical edits, and owner history. Older callers receive `null` for the new proposal and receipt. A reviewed shared chat has a null proposal, omits the receipt, and withholds turns starting at the first turn whose evidence the recipient cannot read. [Knowledge draft flows](../knowledge-draft-v2/flows.md)
+
 ### Attach a file
 
 - [ ] The paperclip adds a PDF, JPEG, PNG, or WebP as a removable chip. Send only the files still in the composer.

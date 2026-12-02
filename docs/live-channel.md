@@ -1,6 +1,8 @@
 # Live channel
 
-A partner's screen changes the moment the other partner's save lands, and Doc's Mac starts on a question the moment it is asked. Today the app re-reads each open page once a minute, each Mac asks the engine for Doc work every 2 seconds, a cron checks for waiting Doc work every minute, and Ask Doc re-reads a waiting answer every 5 to 120 seconds. The live channel replaces those reads with one pushed notice per change. This page is the design. None of it is built yet. Decision 222 records the choice.
+A partner's screen changes the moment the other partner's save lands, and Doc's Mac starts on a question the moment it is asked. Today the app re-reads each open page once a minute, each Mac asks the engine for Doc work every 2 seconds, a cron checks for waiting Doc work every minute, and Ask Doc re-reads a waiting answer every 5 to 120 seconds. The live channel replaces those reads with one pushed notice per change. Decision 222 records the choice.
+
+The engine has the first `LiveChannel` migration and the signed-in tab door. Publishing notices, app tab connections, and Mac and Studio connections come in later units.
 
 ## What it replaces
 
@@ -106,7 +108,7 @@ The app banned `EventSource` and `WebSocket` on 2026-10-31 and 2026-11-01 (app #
 
 ## Who may connect
 
-A tab connects to `GET /api/engine/live` with an upgrade, through the app Worker's `ENGINE` binding like every engine call. The engine applies the usual partner session check and also requires `Origin` to be `PARTNER_APP_ORIGIN`, because a browser sends a WebSocket request cross-site without a preflight. The object closes a tab's socket when its session expires. Sign-out closes the sockets tagged with that session.
+A tab connects to `GET /api/engine/live` with an upgrade, through the app Worker's `ENGINE` binding like every engine call. The engine applies the usual partner session check and also requires `Origin` to be `PARTNER_APP_ORIGIN`, because a browser sends a WebSocket request cross-site without a preflight. The object closes a tab's socket when its session expires. On sign-out or device revocation, the object closes the affected sockets and keeps the revoked session hashes until expiry to refuse upgrades the Worker already checked. The engine waits for the object before deleting the session rows. If revocation fails, the engine returns 503 and keeps the session rows so the request can be retried.
 
 A Doc link connects to `GET /api/engine/doc/link/live` with `Authorization: Bearer <credential>` and no cookies, under the same rules as a claim. Revoking or replacing the credential closes the sockets tagged with it.
 
@@ -159,7 +161,7 @@ The workflow applies the configured triggers after each Worker's exact-version l
 
 Tests stay hermetic.
 
-- The object's logic is plain functions in `src/live/`: routing by tag, the once-a-second merge and its flush, `seq`, `epoch`, replay and `reset`, and the due-time table that picks the next alarm. Tests give them fake sockets and a fake clock. The class itself only adapts them to the runtime, and `npm run build` checks its binding and migration.
+- The object's logic is plain functions in `src/live/`: routing by tag, the once-a-second merge and its flush, `seq`, `epoch`, replay and `reset`, and the due-time table that picks the next alarm. Tests give them fake sockets and a fake clock. The runtime adapter tests cover upgrade, replay, hibernation, expiry and sign-out, and `npm run build` checks the class binding and migration.
 - `LiveDoor` is tested by calling its methods with a fake dispatcher.
 - A database test saves a deal and checks the notices listed. It also writes a row inside a released savepoint and checks its notice is listed, writes one inside a rolled-back savepoint and checks it is not, and checks that another transaction's rows are left out.
 - The topic table test fails on a stamped table with no topic.

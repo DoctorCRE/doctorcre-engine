@@ -104,39 +104,11 @@ console.log(value.replace(/&(amp|lt|gt);/g, (_, name) => entities[name]));
 	);
 	command("plutil", `exec "${process.execPath}" "${plistFixture}" "$@"`);
 	command("uname", "printf '%s\\n' Darwin");
+	command("launchctl", "exit 3");
 	command(
 		"curl",
 		`printf 'curl %s\n' "$*" >> "${commands}"
 printf '%s\n' '/bin/cp "${claudeFixture}" "${claude}"'`,
-	);
-	command(
-		"launchctl",
-		`printf 'launchctl %s\n' "$*" >> "${commands}"
-finish_stop() {
-	if [ -f "${stopping}" ] && [ "${bootout}" = delayed ]; then
-		unlink "${stopping}" && unlink "${loaded}"
-	fi
-}
-case "$1" in
-	print)
-		case "$2" in
-			*/${label}) [ -f "${loaded}" ] || exit 113; finish_stop ;;
-			*) exit 0 ;;
-		esac ;;
-	enable) exit 0 ;;
-	bootout)
-		[ -f "${loaded}" ] || exit 3
-		if [ "${bootout}" = immediate ]; then unlink "${loaded}"; else : > "${stopping}"; fi ;;
-	bootstrap)
-		if [ -f "${loaded}" ]; then finish_stop; exit 5; fi
-		if [ -f "${rejectBootstrap}" ] &&
-			{ ! cmp -s "${config}" "${oldConfig}" || ! cmp -s "${agent}" "${oldAgent}"; }; then
-			if [ "${registerRejectedJob}" = true ]; then cp "${agent}" "${loaded}"; fi
-			exit 7
-		fi
-		[ "$3" = "${agent}" ] && cp "${agent}" "${loaded}" ;;
-	*) exit 3 ;;
-esac`,
 	);
 	if (installed)
 		writeFileSync(claude, readFileSync(claudeFixture), { mode: 0o700 });
@@ -181,9 +153,59 @@ esac`,
 			invocation,
 			`
 import assert from "node:assert/strict";
+import childProcess from "node:child_process";
 import { once } from "node:events";
-import { appendFileSync } from "node:fs";
-import { installDocLink } from ${JSON.stringify(installer.href)};
+import { appendFileSync, copyFileSync, existsSync, readFileSync, unlinkSync, writeFileSync } from "node:fs";
+import { syncBuiltinESMExports } from "node:module";
+const paths = ${JSON.stringify({ commands, agent, config, loaded, stopping, rejectBootstrap, oldConfig, oldAgent })};
+function finishStop() {
+	if (${bootout === "delayed"} && existsSync(paths.stopping)) {
+		unlinkSync(paths.stopping);
+		unlinkSync(paths.loaded);
+	}
+}
+function matchesSnapshot(current, saved) {
+	return existsSync(current) && existsSync(saved) &&
+		readFileSync(current).equals(readFileSync(saved));
+}
+function launchctl(args) {
+	appendFileSync(paths.commands, "launchctl " + args.join(" ") + "\\n");
+	switch (args[0]) {
+		case "print":
+			if (!args[1]?.endsWith("/${label}")) return 0;
+			if (!existsSync(paths.loaded)) return 113;
+			finishStop();
+			return 0;
+		case "enable":
+			return 0;
+		case "bootout":
+			if (!existsSync(paths.loaded)) return 3;
+			if (${bootout === "immediate"}) unlinkSync(paths.loaded);
+			else writeFileSync(paths.stopping, "");
+			return 0;
+		case "bootstrap":
+			if (existsSync(paths.loaded)) {
+				finishStop();
+				return 5;
+			}
+			if (existsSync(paths.rejectBootstrap) && (
+				!matchesSnapshot(paths.config, paths.oldConfig) ||
+				!matchesSnapshot(paths.agent, paths.oldAgent)
+			)) {
+				if (${registerRejectedJob}) copyFileSync(paths.agent, paths.loaded);
+				return 7;
+			}
+			if (args[2] !== paths.agent) return 1;
+			copyFileSync(paths.agent, paths.loaded);
+			return 0;
+		default:
+			return 3;
+	}
+}
+const spawnSync = childProcess.spawnSync;
+childProcess.spawnSync = (command, args, options) =>
+	command === "launchctl" ? { status: launchctl(args) } : spawnSync(command, args, options);
+syncBuiltinESMExports();
 const polls = ${JSON.stringify(polls ?? null)};
 let fetchError;
 let paused = false;
@@ -222,6 +244,7 @@ globalThis.fetch = async (url, init) => {
 		throw error;
 	}
 };
+const { installDocLink } = await import(${JSON.stringify(installer.href)});
 await installDocLink(process.argv.slice(2), {
 	plutil: ${JSON.stringify(join(bin, "plutil"))},
 	wait: async () => {},

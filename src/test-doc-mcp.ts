@@ -35,22 +35,35 @@ function env() {
 	return { DATABASE: binding, DATABASE_WRITER: binding };
 }
 
-async function setup() {
-	fixture = copyTest();
-	({ db, connectionString } = fixture);
-	await fixture.setup();
-	await db.query(`begin; set local engine.job = 'old_system';
-		insert into how_found values ('referral', 'Referral');
+const otherParties = `insert into how_found values ('referral', 'Referral');
 		insert into party (id, kind, name, city, how_found) values
-			('${owner}', 'person', 'Example One', null, null), ('${other}', 'person', 'Example Two', null, null),
 			('${lead}', 'person', 'Example Juniper', 'Sample North', 'referral'),
 			('${duplicate}', 'person', 'Example Juniper', 'Sample South', 'referral'),
 			('${client}', 'company', 'Example Elm Clinic', null, 'referral'),
 			('${listingAgent}', 'person', 'Example Alder Broker', null, null),
 			('${secondListingAgent}', 'person', 'Example Birch Broker', null, null),
 			('${sameNameContact}', 'person', 'Example Alder Broker', null, null),
-			('${otherDealAgent}', 'person', 'Example Maple Broker', null, null);
+			('${otherDealAgent}', 'person', 'Example Maple Broker', null, null);`;
+
+export async function seedDocTestPartners(
+	db: typeof fixture.db,
+	owner: string,
+	other: string,
+) {
+	await db.query(`begin; set local engine.job = 'old_system';
+		insert into party (id, kind, name) values
+			('${owner}', 'person', 'Example One'), ('${other}', 'person', 'Example Two');
 		insert into app_user (id, slug) values ('${owner}', 'joe'), ('${other}', 'dell');
+		commit;`);
+}
+
+async function setup() {
+	fixture = copyTest();
+	({ db, connectionString } = fixture);
+	await fixture.setup();
+	await seedDocTestPartners(db, owner, other);
+	await db.query(`begin; set local engine.job = 'old_system';
+		${otherParties}
 		insert into phase values ('pending', 'Pending'), ('closed', 'Closed');
 		insert into role values ('lead', 'Lead'), ('client', 'Client'), ('listing_agent', 'Listing agent'),
 			('market_agent', 'Market agent'), ('client_contact', 'Client contact');

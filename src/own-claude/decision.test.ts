@@ -3,6 +3,7 @@ import { spawnSync } from "node:child_process";
 import { createHmac, randomBytes, randomUUID } from "node:crypto";
 import { type TestContext, test } from "node:test";
 import { fileURLToPath, URL } from "node:url";
+import pg from "pg";
 import { z } from "zod";
 import { withPartnerAuth } from "../partner-auth.ts";
 import { readSchema } from "../test-copy.ts";
@@ -23,11 +24,16 @@ async function decisions(t: TestContext, upgraded: boolean) {
 	const door = doorTest();
 	await door.setup();
 	const { db } = door;
+	const lockObserver = new pg.Client({
+		connectionString: door.connectionString,
+	});
 	const authRole = `decision_${randomUUID().replaceAll("-", "")}`;
 	t.after(async () => {
+		await lockObserver.end();
 		await db.query(`rollback; drop role if exists ${authRole}`);
 		await door.cleanup();
 	});
+	await lockObserver.connect();
 	await db.query(await readSchema("partner-auth.sql"));
 	const authUrl = new URL(door.connectionString);
 	authUrl.username = authRole;
@@ -604,16 +610,15 @@ async function decisions(t: TestContext, upgraded: boolean) {
 
 	async function waitForLocks(fragment: string | string[], count: number) {
 		const deadline = Date.now() + 5_000;
+		const patterns = (typeof fragment === "string" ? [fragment] : fragment).map(
+			(part) => `%${part}%`,
+		);
+		// Each autocommit query gets fresh activity while the test holds its locks.
 		while (Date.now() < deadline) {
-			await db.query("select pg_stat_clear_snapshot()");
-			const { rows } = await db.query<{ query: string }>(
+			const { rows } = await lockObserver.query<{ query: string }>(
 				`select query from pg_stat_activity where datname = current_database()
 					and pid <> pg_backend_pid() and wait_event_type = 'Lock' and query like any($1)`,
-				[
-					(typeof fragment === "string" ? [fragment] : fragment).map(
-						(part) => `%${part}%`,
-					),
-				],
+				[patterns],
 			);
 			if (rows.length === count) return rows;
 		}

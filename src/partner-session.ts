@@ -1,5 +1,6 @@
 import type { Context } from "hono";
 import { createMiddleware } from "hono/factory";
+import { type LiveChannelBinding, revokeLiveSession } from "./live/session.ts";
 import {
 	type PartnerSession,
 	SESSION_COOKIE,
@@ -11,6 +12,7 @@ const FRESHNESS_MS = 10 * 60 * 1000;
 
 export type PartnerSessionEnv = {
 	Bindings: {
+		LIVE_CHANNEL?: LiveChannelBinding;
 		PARTNER_APP_ORIGIN?: string;
 		PARTNER_AUTH_DATABASE?: { connectionString: string };
 		PARTNER_AUTH_SECRET?: string;
@@ -99,7 +101,11 @@ export async function partnerRevokeSession(
 		const result = await withPartnerAuth(
 			sessionConfig(c.env),
 			({ revokeChosenSession }) =>
-				revokeChosenSession(c.get("partnerSession").id, c.req.param("id")),
+				revokeChosenSession(
+					c.get("partnerSession").id,
+					c.req.param("id"),
+					revokeLiveSession.bind(null, c.env.LIVE_CHANNEL),
+				),
 		);
 		if (result === "refused") return c.json({ error: "not_found" }, 404);
 		return c.body(null, 204);
@@ -113,7 +119,10 @@ export async function partnerRevokeOtherSessions(
 ) {
 	try {
 		await withPartnerAuth(sessionConfig(c.env), ({ revokeOtherSessions }) =>
-			revokeOtherSessions(c.get("partnerSession").id),
+			revokeOtherSessions(
+				c.get("partnerSession").id,
+				revokeLiveSession.bind(null, c.env.LIVE_CHANNEL),
+			),
 		);
 		return c.body(null, 204);
 	} catch {
@@ -124,7 +133,10 @@ export async function partnerRevokeOtherSessions(
 export async function partnerSignOut(c: Context<PartnerSessionEnv>) {
 	try {
 		await withPartnerAuth(sessionConfig(c.env), ({ revokeSession }) =>
-			revokeSession(c.get("partnerSession").id),
+			revokeSession(
+				c.get("partnerSession"),
+				revokeLiveSession.bind(null, c.env.LIVE_CHANNEL),
+			),
 		);
 	} catch {
 		return c.json(sessionRefusals[503](), 503);

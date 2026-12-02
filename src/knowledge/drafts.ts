@@ -22,7 +22,7 @@ const amount = z.union([
 	z.number().finite(),
 	z.string().regex(/^\d+(\.\d+)?$/),
 ]);
-const kind = z.enum([
+export const knowledgeKind = z.enum([
 	"playbook",
 	"rule_of_thumb",
 	"market_observation",
@@ -50,6 +50,9 @@ const gateAction = z.enum([
 	"deal_save",
 	"document_draft",
 ]);
+export const knowledgeGates = z
+	.array(gateAction)
+	.refine((values) => new Set(values).size === values.length);
 const revision = z.strictObject({
 	title: text,
 	notes: text.nullish(),
@@ -63,10 +66,7 @@ const revision = z.strictObject({
 	vendor_party_id: uuid.nullish(),
 	loan_program: text.nullish(),
 	expires_on: date.nullish(),
-	gate_on: z
-		.array(gateAction)
-		.refine((values) => new Set(values).size === values.length)
-		.optional(),
+	gate_on: knowledgeGates.optional(),
 });
 const source = z
 	.strictObject({
@@ -101,8 +101,7 @@ const step = z.strictObject({
 	common: z.boolean(),
 	notes: text.nullish(),
 });
-const draftBody = z.strictObject({
-	idempotency_key: uuid,
+export const knowledgeDraftFields = z.strictObject({
 	revision,
 	sources: z.array(source).min(1),
 	scopes: z.array(scope),
@@ -112,17 +111,18 @@ const draftBody = z.strictObject({
 		.refine((ids) => new Set(ids).size === ids.length)
 		.optional(),
 });
-const createBody = draftBody.extend({ kind });
+const draftBody = knowledgeDraftFields.extend({ idempotency_key: uuid });
+const createBody = draftBody.extend({ kind: knowledgeKind });
 const editBody = draftBody.extend({
 	version: z.int32().positive(),
 	steps: z.array(step).min(1).optional(),
 });
-type DraftBody = z.infer<typeof editBody> | z.infer<typeof createBody>;
+type DraftFields = z.infer<typeof knowledgeDraftFields>;
 
 async function writeDraft(
 	tx: Transaction<DB>,
 	item_id: string,
-	draft: DraftBody,
+	draft: DraftFields,
 	steps: z.infer<typeof step>[],
 ) {
 	const {
@@ -187,6 +187,19 @@ async function writeDraft(
 	return { item_id, version };
 }
 
+export async function createSharedKnowledgeDraft(
+	tx: Transaction<DB>,
+	draft: DraftFields & { kind: z.infer<typeof knowledgeKind> },
+) {
+	const {
+		rows: [item],
+	} = await sql<{ id: string }>`
+		insert into knowledge_item (kind) values (${draft.kind}) returning id
+	`.execute(tx);
+	if (!item) throw new Error("Knowledge item was not saved");
+	return writeDraft(tx, item.id, draft, []);
+}
+
 function parse<T>(schema: z.ZodType<T>, body: object) {
 	const parsed = schema.safeParse(body);
 	return parsed.success
@@ -208,15 +221,7 @@ export const knowledgeDrafts = new Hono<NextSaveEnv>()
 			c,
 			"create-knowledge-draft",
 			(body) => parse(createBody, body),
-			async (tx, draft) => {
-				const {
-					rows: [item],
-				} = await sql<{ id: string }>`
-					insert into knowledge_item (kind) values (${draft.kind}) returning id
-				`.execute(tx);
-				if (!item) throw new Error("Knowledge item was not saved");
-				return writeDraft(tx, item.id, draft, []);
-			},
+			createSharedKnowledgeDraft,
 			201,
 			undefined,
 			{ partnerReceipt: true },

@@ -62,8 +62,8 @@ function readMigrations(text: string) {
 	return [production, array(staging.migrations ?? production)];
 }
 
-function printForwardOnly() {
-	console.error(
+function printForwardOnly(error: (message: string) => void) {
+	error(
 		"Recovery is forward only: do not revert; turn the live channel setting off and fix forward.",
 	);
 }
@@ -154,16 +154,44 @@ async function hasMigration(get: Get, target: string) {
 	return false;
 }
 
-async function check(commit: string, waitSeconds: number) {
-	const deadline = performance.now() + waitSeconds * 1_000;
+export async function checkProduction(
+	commit: string | undefined,
+	wait: string | undefined,
+	{
+		now = () => performance.now(),
+		sleep = delay,
+		fetch = globalThis.fetch,
+		log = console.log,
+		error = console.error,
+		token = (process.env.GH_TOKEN || process.env.GITHUB_TOKEN || "").trim(),
+	}: {
+		now?: () => number;
+		sleep?: (ms: number) => Promise<void>;
+		fetch?: typeof globalThis.fetch;
+		log?: (message: string) => void;
+		error?: (message: unknown) => void;
+		token?: string;
+	} = {},
+) {
+	if (
+		!isSha(commit) ||
+		!wait ||
+		!/^\d+$/u.test(wait) ||
+		!Number.isSafeInteger(Number(wait))
+	) {
+		error("Expected a full commit SHA and a wait in seconds");
+		printForwardOnly(error);
+		return 3;
+	}
+	const waitSeconds = Number(wait);
+	const deadline = now() + waitSeconds * 1_000;
 	let requestDeadline = deadline;
 	const compared = new Map<string, boolean>();
-	const token = (process.env.GH_TOKEN || process.env.GITHUB_TOKEN || "").trim();
 	const get: Get = async (path, accept) => {
 		const budget =
 			waitSeconds === 0
 				? 5_000
-				: Math.ceil(Math.min(5_000, requestDeadline - performance.now()));
+				: Math.ceil(Math.min(5_000, requestDeadline - now()));
 		if (budget < 1) throw new Error("Deploy confirmation timed out");
 		const headers: Record<string, string> = {
 			Accept: accept ?? "application/vnd.github+json",
@@ -188,12 +216,12 @@ async function check(commit: string, waitSeconds: number) {
 		return contains;
 	};
 	const confirm = (head: string) => {
-		console.log(`Deploy and live health check passed for ${head}`);
+		log(`Deploy and live health check passed for ${head}`);
 		return 0;
 	};
 
 	for (;;) {
-		const finalSample = performance.now() >= deadline;
+		const finalSample = now() >= deadline;
 		// Leave one second of the wrapper's grace period for the process to exit.
 		if (finalSample) requestDeadline = deadline + 4_000;
 		try {
@@ -229,36 +257,28 @@ async function check(commit: string, waitSeconds: number) {
 			}
 			if (failed || finalSample) {
 				if (failed)
-					console.error(
+					error(
 						`Latest deploy for ${deployed?.head_sha} concluded ${deployed?.conclusion}`,
 					);
 				if (await hasMigration(get, commit)) {
-					printForwardOnly();
+					printForwardOnly(error);
 					return 3;
 				}
 				if (failed) return 1;
 			}
-		} catch (error) {
-			console.error(error instanceof Error ? error.message : error);
-			if (finalSample) printForwardOnly();
+		} catch (cause) {
+			error(cause instanceof Error ? cause.message : cause);
+			if (finalSample) printForwardOnly(error);
 		}
 		if (finalSample) break;
-		const remaining = deadline - performance.now();
-		if (remaining > 0) await delay(Math.min(10_000, Math.ceil(remaining)));
+		const remaining = deadline - now();
+		if (remaining > 0) await sleep(Math.min(10_000, Math.ceil(remaining)));
 	}
-	console.log(`No successful deploy includes ${commit} yet`);
+	log(`No successful deploy includes ${commit} yet`);
 	return 3;
 }
 
-const [, , commit, wait] = process.argv;
-if (
-	!isSha(commit) ||
-	!wait ||
-	!/^\d+$/u.test(wait) ||
-	!Number.isSafeInteger(Number(wait))
-) {
-	console.error("Expected a full commit SHA and a wait in seconds");
-	printForwardOnly();
-	process.exit(3);
+if (import.meta.main) {
+	const [, , commit, wait] = process.argv;
+	process.exit(await checkProduction(commit, wait));
 }
-process.exit(await check(commit, Number(wait)));

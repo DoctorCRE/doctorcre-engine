@@ -42,6 +42,7 @@ import {
 	saveDocEmailResult,
 } from "./doc-email.ts";
 import type { judgmentClaimSchema } from "./doc-judgment-prompt.ts";
+import { withoutKnowledgeDraftContext } from "./doc-knowledge-draft.ts";
 import {
 	type DocWorkKind,
 	type DocWorkReadiness,
@@ -475,9 +476,10 @@ async function claimDocTurn(
 		return null;
 	}
 	const preference_details = await readDocClaimPreferences(tx);
-	const revision = docEmailContext.safeParse(turn.context).data;
-	const emailQuote = emailQuoteContext.safeParse(turn.context).data;
-	const documentClause = documentClauseContext.safeParse(turn.context).data;
+	const context = withoutKnowledgeDraftContext(turn.context);
+	const revision = docEmailContext.safeParse(context).data;
+	const emailQuote = emailQuoteContext.safeParse(context).data;
+	const documentClause = documentClauseContext.safeParse(context).data;
 	const input = revision
 		? {
 				...turn,
@@ -541,7 +543,7 @@ async function claimDocTurn(
 			runner,
 			model?.run_with.provider,
 			Boolean(opinionContext),
-			opinionContext ?? turn.context,
+			opinionContext ?? context,
 		);
 		dispatch = projected;
 		if (inaccessible_context && !emailQuote && !opinionQuote) {
@@ -662,8 +664,10 @@ async function promoteWaiting(
 		const answer =
 			has_question_files ||
 			standing_run ||
-			emailQuoteContext.safeParse(context).success ||
-			documentClauseContext.safeParse(context).success
+			emailQuoteContext.safeParse(withoutKnowledgeDraftContext(context))
+				.success ||
+			documentClauseContext.safeParse(withoutKnowledgeDraftContext(context))
+				.success
 				? null
 				: await proposeDocPreference(tx, question);
 		await tx
@@ -1378,7 +1382,9 @@ export async function finishDocTurn(
 	let proposal: unknown;
 	let update: DocSkillUpdateKind | undefined;
 	if (kind === "answered") {
-		const comparison = comparisonContext.safeParse(turn.context).data;
+		const comparison = comparisonContext.safeParse(
+			withoutKnowledgeDraftContext(turn.context),
+		).data;
 		if (comparison) turn.claim_state.comparison = comparison.records;
 		try {
 			const tour = catchUpContext.safeParse(turn.context).data;

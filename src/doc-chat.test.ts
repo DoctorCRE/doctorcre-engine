@@ -3245,6 +3245,38 @@ for (const kind of [
 	});
 }
 
+test("the draft card opt-in keeps an otherwise source-free turn in native history", async () => {
+	const credential = await issue(owner);
+	const nativeId = randomUUID();
+	const send = client();
+	await send("/turns?knowledge_draft=1", 202, question);
+	const first = await continuityClaim(credential);
+	assert.deepEqual(first.turn.context, { knowledge_draft: true });
+	await startContinuity(credential, first.claim_id);
+	assert.equal(
+		await finishContinuity(credential, first.claim_id, nativeId),
+		204,
+	);
+	await send("/turns?knowledge_draft=1", 202, followUp(first.conversation_id));
+	const next = await continuityClaim(credential);
+	if (next.mode !== "resume") assert.fail("Expected the same native cursor");
+	assert.equal(next.native_session_id, nativeId);
+	assert.deepEqual(
+		next.fallback_history.map(({ question }) => question),
+		[first.turn.question],
+	);
+	await send(`/turns/${next.turn.id}/cancel`, 200, {});
+	assert.equal(
+		(
+			await complete(credential, {
+				kind: "cancelled",
+				claim_id: next.claim_id,
+			})
+		).status,
+		204,
+	);
+});
+
 test("resume expiry rejects results and retires its uncertain native cursor", async () => {
 	const credential = await issue(owner);
 	const nativeId = randomUUID();

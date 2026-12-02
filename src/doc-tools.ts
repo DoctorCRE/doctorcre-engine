@@ -35,6 +35,12 @@ import {
 	searchDocKnowledge,
 } from "./doc-knowledge.ts";
 import {
+	allowsKnowledgeDraft,
+	knowledgeDraftProposal,
+	knowledgeDraftSourcesAvailable,
+	withoutKnowledgeDraftContext,
+} from "./doc-knowledge-draft.ts";
+import {
 	checkMandatoryActionRules,
 	checkMandatoryProposalTemplate,
 	emailDeals,
@@ -298,6 +304,12 @@ const proposal = z.strictObject({
 	what: text.optional(),
 	due_on: docDueOn.optional(),
 });
+const legacyProposalTool = proposal.omit({ target: true });
+const knowledgeProposalTool = legacyProposalTool.extend({
+	...z.strictObject(knowledgeDraftProposal.shape).omit({ kind: true }).partial()
+		.shape,
+	kind: z.enum([...proposal.shape.kind.options, "knowledge_draft"]),
+});
 const answer = z.strictObject({
 	kind: z.enum(["answer", "clarification", "refusal"]),
 	text,
@@ -378,6 +390,7 @@ export type DocClaimState = {
 type ClaimRead = {
 	turnId?: string;
 	position?: number;
+	ownerDb?: Transaction<DB>;
 	skillBindings?: DocSkillBindings;
 	context?: unknown;
 	question?: string;
@@ -605,6 +618,14 @@ function propose(payload: unknown, state: DocClaimState, context: unknown) {
 	if (state.failed) throw new Error("A Doc read failed");
 	if (state.filing) throw new Error("Open Home to decide this filing");
 	if (state.choices) throw new Error("Choose an authorized source first");
+	if (isArguments(payload) && payload.kind === "knowledge_draft") {
+		if (!allowsKnowledgeDraft(context))
+			throw new Error("Knowledge draft unavailable");
+		const draft = knowledgeDraftProposal.parse(payload);
+		if (draft.concept_links?.length)
+			throw new DocAnswerRefusal("knowledge_concept_links_unavailable", {});
+		return draft;
+	}
 	if (recordSkill.safeParse(context).success) {
 		if (!state.skill_read && !docEmailContext.safeParse(context).success)
 			throw new Error("Read the exact skill record first");
@@ -903,7 +924,11 @@ export function validateDocAnswer(
 		kind === "answer" &&
 		!cited.length &&
 		((proposal != null &&
-			!(isArguments(proposal) && proposal.kind === "new_email_revision")) ||
+			!(
+				isArguments(proposal) &&
+				(proposal.kind === "new_email_revision" ||
+					proposal.kind === "knowledge_draft")
+			)) ||
 			savedArtifact ||
 			(skill && !revision) ||
 			state.returned_record ||
@@ -951,7 +976,23 @@ async function enforceProposalRules(
 	context: unknown,
 	state: DocClaimState,
 	question: string,
+	sourceDb = db,
 ) {
+	if (isArguments(proposal) && proposal.kind === "knowledge_draft") {
+		const draft = knowledgeDraftProposal.parse(proposal);
+		const references = Object.values(state.sources).map(({ ref }) => ref);
+		const ids = (kind: string) =>
+			references.flatMap((ref) => (ref.kind === kind ? [ref.id] : []));
+		if (
+			!(await knowledgeDraftSourcesAvailable(sourceDb, draft.sources, {
+				deals: ids("deal"),
+				emails: Object.keys(state.exact_mail ?? {}),
+				documents: ids("document"),
+				sources: ids("knowledge_source"),
+			}))
+		)
+			throw new DocAnswerRefusal("knowledge_source_unavailable", {});
+	}
 	const missing_rules = await checkMandatoryActionRules(
 		db,
 		proposal,
@@ -982,11 +1023,13 @@ export async function validateDocAnswerAsync(
 		context,
 		tourDeal,
 		readOnly,
+		sourceDb,
 	}: {
 		question: string;
 		context: unknown;
 		tourDeal: string | undefined;
 		readOnly: boolean;
+		sourceDb?: Transaction<DB> | undefined;
 	},
 ) {
 	const validated = validateDocAnswer(
@@ -1003,6 +1046,7 @@ export async function validateDocAnswerAsync(
 			context,
 			state,
 			question,
+			sourceDb,
 		);
 	if (validated.kind === "answer") {
 		const deals = new Set(
@@ -1034,6 +1078,7 @@ export function registerDocTools(
 	server: McpServer,
 	{
 		readConnection,
+		ownerDb,
 		turnId,
 		position,
 		skillBindings,
@@ -1052,15 +1097,20 @@ export function registerDocTools(
 	const deadline = timeout === null ? null : Date.now() + timeout;
 	const skill = recordSkill.safeParse(context).data;
 	const tour = catchUpContext.safeParse(context).data;
-	const tourAsk = boundTourAskContext.safeParse(context).data;
+	const tourAsk = boundTourAskContext.safeParse(
+		withoutKnowledgeDraftContext(context),
+	).data;
 	const {
 		second_opinion_of: _opinionOf,
 		opinion_model: _opinionModel,
 		...baseContext
 	} = isArguments(context) ? context : {};
-	const clauseContext = documentClauseContext.safeParse(baseContext).data;
+	const clauseContext = documentClauseContext.safeParse(
+		withoutKnowledgeDraftContext(baseContext),
+	).data;
 	const readOnly =
 		isArguments(context) && Object.hasOwn(context, "second_opinion_of");
+	const knowledgeDraft = allowsKnowledgeDraft(context);
 	function registerSource(record: ClaimSource) {
 		const source =
 			record.ref.kind === "knowledge" && "version" in record
@@ -1236,7 +1286,7 @@ export function registerDocTools(
 		return answerTool(async () => {
 			const proposal = propose(args, state, context);
 			await readTransaction((db) =>
-				enforceProposalRules(db, proposal, context, state, question),
+				enforceProposalRules(db, proposal, context, state, question, ownerDb),
 			);
 			return hideMailAnswerReviewLinks({ proposal }).proposal;
 		});
@@ -1430,6 +1480,7 @@ export function registerDocTools(
 								context,
 								tourDeal: tour?.id,
 								readOnly,
+								sourceDb: ownerDb,
 							}),
 						),
 					),
@@ -1717,7 +1768,7 @@ export function registerDocTools(
 				{
 					description:
 						"Prepare the exact new email or requested draft revision for the partner to edit and approve.",
-					inputSchema: proposal.omit({ target: true }),
+					inputSchema: legacyProposalTool,
 				},
 				proposeSave,
 			);
@@ -2101,7 +2152,7 @@ export function registerDocTools(
 		{
 			description:
 				"Propose a note, next step, reply_draft, reply_revision, or save_plan for partner confirmation. Use new_email with the exact skill source, recipients, subject and body. Use new_email_revision with only the fields requested for that revision. For a save_plan pass ordered lines with unique line_id values. A new_deal line takes a client source and fields {name, owner, phase, kind?, reason?}. A client_contact line takes an exact person from a lead, client, or company contact source as contact. A critical_date line takes fields {kind, due_on, source, note?}. A plan may include one requirement_email line with fields {recipients, subject, body}. For client_contact, critical_date, and requirement_email, target is a deal source or {line_id} of an earlier new_deal. Use source keys from your current claim. The requirement_email line creates a separate draft review on confirmation.",
-			inputSchema: proposal.omit({ target: true }),
+			inputSchema: knowledgeDraft ? knowledgeProposalTool : legacyProposalTool,
 		},
 		proposeSave,
 	);

@@ -1,0 +1,31 @@
+flowchart TD
+  n0(["Owner submits action, edits, and UUID key"]):::terminal
+  n1{{"KD-8 · Does the key already have a receipt?"}}:::gate
+  n2(["Replay result or refuse key reuse"]):::terminal
+  n3{{"KD-3 · Lock and validate the owned turn"}}:::gate
+  n4(["Show refusal on the pending card"]):::terminal
+  n5["KD-4 · Write item, draft, and children"]:::step
+  n6{{"Save draft or approve live?"}}:::gate
+  n7["KD-6 · Run the SQL decision"]:::step
+  n8{{"KD-5 and KD-8 · Commit rows, turn key, and receipt?"}}:::gate
+  n9(["200 · Show saved status and Knowledge link"]):::terminal
+  n10(["Roll back the draft, turn key, and receipt"]):::terminal
+
+  n0 -->|"Partner session and valid request envelope"| n1
+  n1 -->|"Same request: 200 replay · Changed request: 409"| n2
+  n1 -->|"New key"| n3
+  n3 -->|"400 invalid edits · 404 unknown turn · 409 conflict"| n4
+  n4 -.->|"Owner resubmits with corrected edits and a fresh key"| n3
+  n3 -->|"Valid unconfirmed card"| n5
+  n5 -->|"Eligible draft written"| n6
+  n6 -->|"save_draft: status draft"| n8
+  n6 -->|"approve_live"| n7
+  n7 -->|"Approved or reference"| n8
+  n8 -->|"Commit succeeds"| n9
+  n8 -->|"409 stale or 422 from any write"| n10
+
+  classDef stage fill:#dcebf8,stroke:#315675,color:#233b52;
+  classDef step fill:#edf3f8,stroke:#597187,color:#233b52;
+  classDef worker fill:#d7f0e8,stroke:#357369,color:#214942;
+  classDef gate fill:#fff0c9,stroke:#89641f,color:#5b410f;
+  classDef terminal fill:#f0f0f0,stroke:#666666,color:#303030;

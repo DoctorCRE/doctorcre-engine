@@ -1,0 +1,10 @@
+# Lane and release plan
+
+| Wave | Lane        | Work                                                                                                                                               | Integration condition                                                                                          |
+| ---- | ----------- | -------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------- |
+| 0    | Coordinator | Reconcile the exact landed `#1817` base. Record the owner rulings and approval of the drawing SHA and keep-or-drop table.                          | Confirm that the deployed Engine has the Knowledge schema and retrieval prerequisites.                         |
+| 1    | Engine      | Implement the proposal and compatibility projection, then the confirmation and Knowledge writer. One lane owns both slices and their shared tests. | The current app can keep opening Doc chats. Engine tests verify both confirmation results and atomic rollback. |
+| 1    | App         | Implement the paired card against the approved request, proposal, and receipt shapes. The app lane owns its repository's files.                    | The mock contract covers the same three outcomes as Engine tests.                                              |
+| 2    | Coordinator | Run the paired synthetic scenario with both candidate builds. Release the Engine, verify the current app, then release the paired app.             | A partner can save and reopen a draft, approve a replacement, and save a lesson as historical reference.       |
+
+The build plan has at most two concurrent builders, one per repository. Engine edits run in slice order. Before starting the app lane, pin the Engine contract and shared fixture by commit and digest. Review, merge, and post-release verification follow each repository's existing workflow. [Slice ownership](slices.md) · [Paired verification](verification.md)

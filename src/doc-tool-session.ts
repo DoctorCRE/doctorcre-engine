@@ -2,6 +2,7 @@ import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { sql, type Transaction } from "kysely";
 import type { Json } from "./database.d.ts";
 import { draftContext } from "./doc-confirmation.ts";
+import { withoutKnowledgeDraftContext } from "./doc-knowledge-draft.ts";
 import type { DocTurnClaimState } from "./doc-queue.ts";
 import { comparisonContext } from "./doc-reads.ts";
 import type { DocSkillBindings } from "./doc-skill-results.ts";
@@ -53,11 +54,12 @@ export async function withDocTools<T>(
 	const { McpServer } = await import("@modelcontextprotocol/sdk/server/mcp.js");
 	const server = new McpServer({ name: "doctorcre-doc", version: "1.0.0" });
 	const beforeHash = sortedHash(turn.state);
+	const contextWithoutCapability = withoutKnowledgeDraftContext(turn.context);
 	const {
 		second_opinion_of: _originalTurn,
 		opinion_model: _opinionModel,
 		...sourceContext
-	} = isArguments(turn.context) ? turn.context : {};
+	} = isArguments(contextWithoutCapability) ? contextWithoutCapability : {};
 	if (!turn.state.comparison) {
 		const picked = comparisonContext.safeParse(sourceContext).data;
 		if (picked) turn.state.comparison = picked.records;
@@ -77,6 +79,7 @@ export async function withDocTools<T>(
 	if (filingProposal) turn.state.filing = true;
 	registerDocTools(server, {
 		...turn,
+		ownerDb: tx,
 		turnId: turn.id,
 		...(skillBindings && { skillBindings }),
 		partnerId: owner,
