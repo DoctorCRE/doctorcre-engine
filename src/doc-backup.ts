@@ -292,11 +292,12 @@ export async function dispatchClaudeBackup(
 			if (attempted.has(owner)) continue;
 			try {
 				const claim = await backupOwnerTransaction(config, owner, (tx) =>
-					runner === "backup"
-						? claimDocWork(tx, owner, runner, undefined, undefined, false, {
-								boundary: docLinkPromptBoundary,
-							})
-						: claimDocWork(tx, owner, runner),
+					claimDocWork(tx, owner, runner, {
+						liveChannel: config.live,
+						...(runner === "backup" && {
+							continuity: { boundary: docLinkPromptBoundary },
+						}),
+					}),
 				);
 				if (!claim) continue;
 				attempted.add(owner);

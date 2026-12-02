@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { docReadiness } from "../doc-models.ts";
+import { docLiveReady, docReadiness } from "../doc-models.ts";
 import { failureKind } from "../failure.ts";
 import type { LiveDoor } from "../worker-entry.ts";
 import {
@@ -25,7 +25,12 @@ export const tabHeaders = {
 	session: "x-live-session",
 	expiry: "x-live-expiry",
 };
-export const macHeaders = { user: tabHeaders.user, link: "x-live-link" };
+export const macHeaders = {
+	user: tabHeaders.user,
+	link: "x-live-link",
+	readiness: "x-live-mac-readiness",
+	ready: "x-live-mac-ready-for",
+};
 export const jobSlugHeader = "x-live-job";
 
 export function isWebSocketUpgrade(request: Request) {
@@ -62,10 +67,16 @@ const session = tabAttachment.pick({ sessionExpiresAt: true }).extend({
 const macAttachment = z.object({
 	userId: z.guid(),
 	readiness: docReadiness.nullable(),
+	ready: docLiveReady.optional(),
 });
 const macReadinessMessage = z.strictObject({
 	type: z.literal("readiness"),
 	readiness: docReadiness,
+});
+const macWorkReadinessMessage = z.strictObject({
+	type: z.literal("readiness"),
+	readiness: docReadiness.nullable(),
+	ready: docLiveReady,
 });
 
 const noticeBatch = z.object({
@@ -192,8 +203,24 @@ export class LiveChannel {
 		if (request.method === "HEAD") {
 			const open = this.#ctx
 				.getWebSockets(tag)
-				.some((socket) => socket.readyState === WebSocket.OPEN);
-			return new Response(null, { status: open ? 204 : 404 });
+				.filter((socket) => socket.readyState === WebSocket.OPEN);
+			if (!open.length) return new Response(null, { status: 404 });
+			const reports = open.flatMap((socket) => {
+				const mac = macAttachment.safeParse(socket.deserializeAttachment());
+				return mac.success ? [mac.data] : [];
+			});
+			const readiness = reports.some(({ readiness }) => readiness === "ready")
+				? "ready"
+				: reports.find(({ readiness }) => readiness)?.readiness;
+			const detailed = reports.filter(({ ready }) => ready !== undefined);
+			const ready = new Set(detailed.flatMap(({ ready }) => ready ?? []));
+			const headers = new Headers();
+			if (readiness) headers.set(macHeaders.readiness, readiness);
+			if (detailed.length) headers.set(macHeaders.ready, [...ready].join(","));
+			return new Response(null, {
+				status: 204,
+				headers,
+			});
 		}
 		if (request.method !== "GET" || !isWebSocketUpgrade(request))
 			return new Response(null, { status: 426 });
@@ -415,11 +442,14 @@ function setMacReadiness(socket: ChannelSocket, message: string | ArrayBuffer) {
 	} catch {
 		return;
 	}
-	const update = macReadinessMessage.safeParse(input);
+	const update =
+		macWorkReadinessMessage.safeParse(input).data ??
+		macReadinessMessage.safeParse(input).data;
 	const mac = macAttachment.safeParse(socket.deserializeAttachment());
-	if (update.success && mac.success)
+	if (update && mac.success)
 		socket.serializeAttachment({
-			...mac.data,
-			readiness: update.data.readiness,
+			userId: mac.data.userId,
+			readiness: update.readiness,
+			...("ready" in update && { ready: update.ready }),
 		});
 }

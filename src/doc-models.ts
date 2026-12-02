@@ -48,6 +48,10 @@ export const defaultDocChoices: DocChoices = {
 	second: null,
 };
 export const docReadiness = z.enum(["ready", "signed_out", "plan_limited"]);
+export const docLiveReady = z
+	.array(z.union([docProvider, z.literal("mail")]))
+	.max(docProvider.options.length + 1);
+export type DocLiveReady = z.infer<typeof docLiveReady>;
 export const docResetTime = z.iso.datetime({ offset: true }).nullable();
 const providerReport = z
 	.strictObject({

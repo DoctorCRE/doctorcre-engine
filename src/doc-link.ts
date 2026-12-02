@@ -3,13 +3,14 @@ import { type RawBuilder, sql, type Transaction } from "kysely";
 import { z } from "zod";
 import type { Json } from "./database.d.ts";
 import {
+	type DocLiveReady,
 	type DocProvider,
 	defaultDocChoices,
 	docReadiness,
 	readDocCatalog,
 	readSavedDocChoices,
 } from "./doc-models.ts";
-import { liveMacPresent, revokeLiveMac } from "./live/mac.ts";
+import { liveMacPresent, liveMacReadiness, revokeLiveMac } from "./live/mac.ts";
 import type { LiveChannelBinding } from "./live/session.ts";
 import { nextTransaction } from "./next-connection.ts";
 import type { DB } from "./next-database.d.ts";
@@ -53,13 +54,38 @@ type DocLinkState = {
 };
 
 const recentClaim = sql<boolean>`last_seen_at >= statement_timestamp() - interval '30 seconds'`;
+type LiveMacGrace = { credentialHash: string } & (
+	| { ready: boolean }
+	| { readyFor: DocLiveReady }
+);
 
 export function docLinkState(
 	owner: string | RawBuilder<string>,
 	kind: DocWorkKind = "chat",
+	grace?: LiveMacGrace,
 ) {
 	const updateRequired = sql`${kind}::text = 'chat' and doc_link.readiness is null
 		and readiness_by_kind ->> 'chat' = 'signed_out'`;
+	const present =
+		grace && "ready" in grace
+			? sql<boolean>`case when doc_link.credential_hash = ${grace.credentialHash}
+			then ${grace.ready}::boolean or ${kind}::text = 'mail' or exists (
+				select from doc_link_provider report
+				where report.owner_user_id = doc_link.owner_user_id and report.readiness = 'ready'
+					and report.provider <> coalesce(backend, 'claude')
+					and report.provider in (coalesce(choice.first_provider, 'claude'), choice.second_provider)
+			) else (${recentClaim}) is true end`
+			: sql<boolean>`(${recentClaim}) is true`;
+	const reportedWork =
+		grace && "readyFor" in grace
+			? sql`when doc_link.credential_hash = ${grace.credentialHash}
+				and (${updateRequired}) is not true then
+			case when (${kind}::text = 'mail' and 'mail' = any(${grace.readyFor}::text[]))
+				or (${kind}::text = 'chat' and (
+					coalesce(choice.first_provider, 'claude') = any(${grace.readyFor}::text[])
+					or choice.second_provider = any(${grace.readyFor}::text[])
+				)) then 'ready' else 'mac_off' end`
+			: sql``;
 	return sql<DocLinkState>`(select link.*, case status
 		when 'not_set_up' then 'doc_not_set_up'
 		when 'mac_off' then 'doc_mac_off'
@@ -78,7 +104,8 @@ export function docLinkState(
 		end as reason,
 		case
 			when doc_link.owner_user_id is null then 'not_set_up'
-			when (${recentClaim}) is not true then 'mac_off'
+			${reportedWork}
+			when not (${present}) then 'mac_off'
 			when ${updateRequired} then 'unavailable'
 			when selected.provider is not null then selected.readiness
 			when readiness_by_kind is not null then coalesce(readiness_by_kind ->> ${kind}::text, 'mac_off')
@@ -100,6 +127,29 @@ export function docLinkState(
 				report.resets_at nulls last, picks.position
 			limit 1
 		) selected on true) link)`;
+}
+
+export async function readLiveMacGrace(
+	tx: Transaction<DB>,
+	owner: string,
+	binding: LiveChannelBinding,
+): Promise<LiveMacGrace | undefined> {
+	const link = await tx
+		.selectFrom("doc_link")
+		.select("credential_hash")
+		.where("owner_user_id", "=", owner)
+		.executeTakeFirst();
+	if (!link) return;
+	const report = await liveMacReadiness(binding, link.credential_hash).catch(
+		() => undefined,
+	);
+	if (report?.ready)
+		return { credentialHash: link.credential_hash, readyFor: report.ready };
+	if (report?.readiness)
+		return {
+			credentialHash: link.credential_hash,
+			ready: report.readiness === "ready",
+		};
 }
 
 const presenceDue = sql<boolean>`last_seen_at is null or last_seen_at <= clock_timestamp() - interval '15 seconds'`;

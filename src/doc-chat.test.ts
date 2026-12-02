@@ -4001,15 +4001,9 @@ test("a stateless backup keeps the Mac cursor and the next Claude claim starts f
 		[turn.id],
 	);
 	await docLinkOwnerTransaction(connectionString, owner, async (tx) => {
-		const claim = await claimDocWork(
-			tx,
-			owner,
-			"backup",
-			undefined,
-			undefined,
-			false,
-			{ boundary: docLinkPromptBoundary },
-		);
+		const claim = await claimDocWork(tx, owner, "backup", {
+			continuity: { boundary: docLinkPromptBoundary },
+		});
 		assert.equal(claim?.kind, "turn");
 		assert.equal(claim.mode, "fresh");
 		assert.deepEqual(claim.history, [
