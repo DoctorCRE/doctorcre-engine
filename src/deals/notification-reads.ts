@@ -153,6 +153,27 @@ async function queueChecklistReminders(
 	return answer;
 }
 
+function isWatchSnapshot(cursor: string): boolean {
+	if (cursor === "initial") return true;
+	const match =
+		/^([1-9]\d{0,19}):([1-9]\d{0,19}):([1-9]\d{0,19}(?:,[1-9]\d{0,19})*)?$/u.exec(
+			cursor,
+		);
+	if (!match?.[1] || !match[2]) return false;
+	const xmin = BigInt(match[1]);
+	const xmax = BigInt(match[2]);
+	if (xmin < 3n || xmax < xmin || xmax > 18_446_744_073_709_551_615n)
+		return false;
+	if (match[3] === undefined) return true;
+	let previous = xmin - 1n;
+	for (const value of match[3].split(",")) {
+		const xip = BigInt(value);
+		if (xip <= previous || xip >= xmax) return false;
+		previous = xip;
+	}
+	return true;
+}
+
 const watchQuery = z.union([
 	z.strictObject({
 		subscriber: z.string().min(1),
@@ -160,9 +181,7 @@ const watchQuery = z.union([
 	}),
 	z.strictObject({
 		subscriber: z.string().min(1),
-		after_snapshot: z
-			.string()
-			.regex(/^(?:initial|\d+:\d+:(?:\d+(?:,\d+)*)?)$/u),
+		after_snapshot: z.string().refine(isWatchSnapshot),
 	}),
 ]);
 type Watch = z.infer<typeof watchQuery> & {
@@ -184,17 +203,11 @@ type WatchChange = {
 
 async function dealWatch(db: Transaction<DB>, watch: Watch) {
 	if ("after_snapshot" in watch && watch.after_snapshot !== "initial") {
-		const cursor = watch.after_snapshot;
 		const {
 			rows: [input],
 		} = await sql<{ valid: boolean }>`
-			with cursor as (
-				select (case when pg_input_is_valid(${cursor}, 'pg_snapshot')
-					then ${cursor}::text end)::pg_snapshot as snapshot
-			)
-			select snapshot::text = ${cursor}
-				and pg_snapshot_xmax(snapshot) <= pg_snapshot_xmax(pg_current_snapshot()) as valid
-			from cursor`.execute(db);
+			select pg_snapshot_xmax(${watch.after_snapshot}::pg_snapshot)
+				<= pg_snapshot_xmax(pg_current_snapshot()) as valid`.execute(db);
 		if (!input?.valid) return new Refusal(400, "invalid_field_value");
 	}
 	const subscriber = await db

@@ -68,7 +68,7 @@ test("the watch door validates snapshot cursors before accessing the database bi
 			const { status, body, databaseAccesses } = await read(cursor);
 			assert.equal(databaseAccesses, 0);
 			assert.equal(status, 400);
-			assert.equal(body.error, "invalid_field_value");
+			assert.partialDeepStrictEqual(body, { error: "invalid_field_value" });
 		});
 	}
 
@@ -83,7 +83,7 @@ test("the watch door validates snapshot cursors before accessing the database bi
 			const { status, body, databaseAccesses } = await read(cursor);
 			assert.equal(databaseAccesses, 1);
 			assert.equal(status, 503);
-			assert.equal(body.error, "database_unavailable");
+			assert.partialDeepStrictEqual(body, { error: "database_unavailable" });
 		});
 	}
 });
