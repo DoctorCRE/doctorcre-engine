@@ -18,6 +18,7 @@ import {
 	checkDocEmailDestination,
 	freezeDocEmailCopy,
 	lockDocEmailCopy,
+	requireFilledEmail,
 } from "./doc-email.ts";
 import { sqlState } from "./failure.ts";
 import {
@@ -322,25 +323,32 @@ export const replyDrafts = new Hono<AttachmentEnv>().post(
 			},
 			async (tx, request) => {
 				const draft = await locked(tx, c, request.draft_id);
-				if (request.delivery_contract === "managed")
-					return approveRelease(tx, draft, request, c.env);
-				if (request.scheduled_for !== undefined)
-					fail(
-						new Refusal(400, "invalid_field_value", {
-							fields: ["scheduled_for"],
-						}),
-					);
-				if (
-					request.review_activity_id ||
-					(await hasManagedRelease(tx, draft.id))
-				)
-					fail(draftChanged(draft.revision));
-				if (draft.status === "dismissed")
-					fail(new Refusal(409, "draft_changed", { version: draft.revision }));
+				const managed = request.delivery_contract === "managed";
+				if (!managed) {
+					if (request.scheduled_for !== undefined)
+						fail(
+							new Refusal(400, "invalid_field_value", {
+								fields: ["scheduled_for"],
+							}),
+						);
+					if (
+						request.review_activity_id ||
+						(await hasManagedRelease(tx, draft.id)) ||
+						draft.status === "dismissed"
+					)
+						fail(draftChanged(draft.revision));
+				}
 				if (draft.revision !== request.version)
 					fail(
 						new Refusal(409, "version_conflict", { version: draft.revision }),
 					);
+				if (managed && draft.status !== "pending") {
+					const release = await currentRelease(tx, draft);
+					if (!release?.review_required_at || !request.review_activity_id)
+						fail(draftChanged(draft.revision));
+				}
+				requireFilledEmail(request, draft.revision);
+				if (managed) return approveRelease(tx, draft, request, c.env);
 				// Attachments must change while the database still sees the editable draft.
 				await tx
 					.deleteFrom("reply_draft_document")
@@ -1008,14 +1016,6 @@ async function approveRelease(
 	request: Fitted<typeof submission>,
 	env: AttachmentEnv["Bindings"],
 ) {
-	if (draft.revision !== request.version)
-		fail(new Refusal(409, "version_conflict", { version: draft.revision }));
-	const release = await currentRelease(tx, draft);
-	if (
-		draft.status !== "pending" &&
-		(!release?.review_required_at || !request.review_activity_id)
-	)
-		fail(draftChanged(draft.revision));
 	const scheduled_for =
 		request.scheduled_for && new Date(request.scheduled_for).toISOString();
 	if (scheduled_for && Date.parse(scheduled_for) <= Date.now())
