@@ -11,7 +11,13 @@ import {
 import { createPortal } from "react-dom";
 import { createRoot } from "react-dom/client";
 import { z } from "zod";
-import type { DocConversationDetail, DocConversationList } from "../../../shared/doc.ts";
+import {
+  DOC_CHILD_JOB_STATES,
+  type DocChildJob,
+  type DocConversationDetail,
+  type DocConversationList,
+  type DocTurn,
+} from "../../../shared/doc.ts";
 import type { DocumentExtraction } from "../../../shared/documents.ts";
 import { centralToday } from "./central-time";
 import { documentRefusalMessages, fileExtensions, fileRefusal, sendDocument } from "./deal-document-upload";
@@ -534,7 +540,7 @@ const chatTurn = z
     has_question_files: z.boolean().optional(),
     waiting_reason: z.string().nullable(),
     waiting_reason_code: z.string().nullish(),
-    backend: z.unknown().optional(),
+    backend: z.string().nullish().catch(null),
     waiting_provider: docProvider.nullish(),
     waiting_resets_at: z.string().nullish(),
   })
@@ -546,7 +552,7 @@ const chatTurn = z
       turn.waiting_provider ?? docProvider.safeParse(turn.backend).data ?? null,
       turn.waiting_resets_at,
     ),
-  }));
+  })) satisfies z.ZodType<DocTurn>;
 const conversationList = z.object({
   conversations: z.array(conversation),
   next_before: z.guid().nullable(),
@@ -559,19 +565,19 @@ const childJob = z.object({
   lead_id: z.guid(),
   queue_position: z.int().positive(),
   prompt: z.string(),
-  state: z.enum(["queued", "working", "ready", "needs_answer", "failed", "cancelled"]),
+  state: z.enum(DOC_CHILD_JOB_STATES),
   // eslint-disable-next-line no-restricted-syntax -- The wire field only identifies the prior failed attempt.
   retry_of: z.guid().nullable(),
   question: z.object({ id: z.guid(), text: z.string() }).nullable(),
   result: z.object({ text: z.string(), href: z.string() }).nullable(),
-});
+}) satisfies z.ZodType<DocChildJob>;
 const childBatch = z.object({ child_jobs: z.array(childJob) });
 const conversationDetail = z.object({
   conversation,
   turns: z.array(chatTurn),
   child_jobs: childBatch.shape.child_jobs.default([]),
   forked_from: forkOrigin.nullish(),
-}) satisfies z.ZodType<DocConversationDetail<z.output<typeof chatTurn>, z.output<typeof childJob>>>;
+}) satisfies z.ZodType<DocConversationDetail>;
 const shareSummary = z.object({ share_id: z.guid(), created_at: conversation.shape.created_at });
 const incomingShares = z.object({ shares: z.array(shareSummary) });
 const outgoingShares = incomingShares.extend({

@@ -4,6 +4,7 @@ import { fetchPartnerIdentity, sessionFetch } from './private-session.js';
 import { observeDocClient } from './doc-context.js';
 import { createMcpRequests, unknownMcpOutcome } from "./mcp-requests.mjs";
 import { createEngagementWriter } from './prospect-engagement.mjs';
+import { hasLeadWorkspaceEnvelope } from "./ui-record-contracts.generated.js";
 
 /** A deliberately small MCP client for Home reads and the versioned Leads workspace.
  * Authentication remains the host's
@@ -127,7 +128,7 @@ function validateLead(lead, parseTiming) {
   return lead;
 }
 export function validateLeadWorkspace(payload, parseTiming) {
-  projection(object(payload) && payload.schema_version === "lead-workspace.v1" && leadTimestamp(payload.generated_at) !== null && Array.isArray(payload.leads));
+  projection(hasLeadWorkspaceEnvelope(payload) && leadTimestamp(payload.generated_at) !== null);
   const failedFields = new Set();
   const leads = payload.leads.filter(lead => {
     try { validateLead(lead, parseTiming); return true; }

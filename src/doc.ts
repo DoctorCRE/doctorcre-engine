@@ -14,6 +14,7 @@ import type {
 	DocForkOrigin,
 	DocStandingJob,
 	DocStandingJobOccurrence,
+	DocTurn,
 } from "../shared/doc.ts";
 import {
 	answerNextRead,
@@ -93,7 +94,6 @@ import {
 	validateEmailQuoteContext,
 } from "./doc-mail.ts";
 import {
-	type DocChoice,
 	type DocProvider,
 	docChoice,
 	secondOpinionChoice,
@@ -370,25 +370,19 @@ type Turn = Pick<
 	| "context"
 	| "answer"
 	| "idempotency_key"
-> & {
-	state: "queued" | "working" | "waiting" | "failed" | "answered" | "cancelled";
-	answered_by: DocProvider | "mac" | "backup" | null;
-	answered_model: DocChoice | null;
-	second_opinion_of: string | null;
-	confirmation: JsonObject | null;
-	waiting_reason: string | null;
-	waiting_reason_code: DocReadinessCode | null;
-	waiting_provider: DocProvider | null;
-	waiting_resets_at: string | null;
-	failure_reason: string | null;
-	progress: { text: string; step: string | null } | null;
-	backend: DocLinkBackend | null;
-	draft_review: {
-		draft_id: string;
-		version: number;
-		current: "pending_same" | "changed" | "gone";
-	} | null;
-};
+> &
+	Required<Pick<DocTurn, "state" | "waiting_reason" | "draft_review">> & {
+		answered_by: DocProvider | "mac" | "backup" | null;
+		answered_model: NonNullable<DocTurn["answered_model"]> | null;
+		second_opinion_of: NonNullable<DocTurn["second_opinion_of"]> | null;
+		confirmation: JsonObject | null;
+		waiting_reason_code: DocReadinessCode | null;
+		waiting_provider: DocProvider | null;
+		waiting_resets_at: NonNullable<DocTurn["waiting_resets_at"]> | null;
+		failure_reason: NonNullable<DocTurn["failure_reason"]> | null;
+		progress: NonNullable<DocTurn["progress"]> | null;
+		backend: DocLinkBackend | null;
+	};
 
 function projectKnowledgeDraft(turn: Turn, compatible: boolean): Turn {
 	if (compatible) return turn;
@@ -510,9 +504,9 @@ const turnFields = sql`t.id, to_jsonb(t.created_at) #>> '{}' as created_at, t.po
 		and pg_input_is_valid(t.context ->> 'id', 'uuid')
 		and jsonb_typeof(t.context -> 'version') = 'number'
 	then jsonb_build_object(
-		'draft_id', t.context -> 'id',
-		'version', t.context -> 'version',
-		'current', coalesce((
+		${sql.lit("draft_id" satisfies keyof NonNullable<DocTurn["draft_review"]>)}, t.context -> 'id',
+		${sql.lit("version" satisfies keyof NonNullable<DocTurn["draft_review"]>)}, t.context -> 'version',
+		${sql.lit("current" satisfies keyof NonNullable<DocTurn["draft_review"]>)}, coalesce((
 			select case when to_jsonb(d.revision) = t.context -> 'version' then 'pending_same' else 'changed' end
 			from reply_draft d join email_mailbox m on (m.activity_id, m.user_id) = (d.email_activity_id, d.owner_user_id)
 			where d.id = (t.context ->> 'id')::uuid and d.status = 'pending'
@@ -2061,7 +2055,7 @@ export function docRoutes() {
 								...(email_draft && { email_draft }),
 							};
 						}),
-					} satisfies DocConversationDetail<Turn, unknown>;
+					} satisfies DocConversationDetail;
 				}),
 			);
 		})

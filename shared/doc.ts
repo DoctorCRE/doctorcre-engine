@@ -12,10 +12,70 @@ export type DocForkOrigin = {
 	revised_turn_id: string;
 };
 
-export type DocConversationDetail<Turn, ChildJob> = {
+type DocJson =
+	| string
+	| number
+	| boolean
+	| null
+	| DocJson[]
+	| { [key: string]: DocJson | undefined };
+
+export type DocTurn = {
+	id: string;
+	position: number;
+	created_at: string;
+	question: string;
+	idempotency_key: string;
+	context: DocJson;
+	draft_review: {
+		draft_id: string;
+		version: number;
+		current: "pending_same" | "changed" | "gone";
+	} | null;
+	state: "queued" | "working" | "waiting" | "failed" | "answered" | "cancelled";
+	answer: DocJson;
+	answered_by?: string | null | undefined;
+	answered_model?: DocChoice | null | undefined;
+	second_opinion_of?: string | null | undefined;
+	confirmation: DocJson;
+	approval?: DocJson | undefined;
+	email_draft?: DocJson | undefined;
+	progress?: { text: string; step: string | null } | null | undefined;
+	failure_reason?: string | null | undefined;
+	has_question_files?: boolean | undefined;
+	waiting_reason: string | null;
+	waiting_reason_code?: string | null | undefined;
+	backend?: string | null | undefined;
+	waiting_provider?: DocProvider | null | undefined;
+	waiting_resets_at?: string | null | undefined;
+};
+
+export const DOC_CHILD_JOB_STATES = [
+	"queued",
+	"working",
+	"ready",
+	"needs_answer",
+	"failed",
+	"cancelled",
+] as const;
+
+export type DocChildJob = {
+	id: string;
+	conversation_id: string;
+	parent_turn_id: string;
+	lead_id: string;
+	queue_position: number;
+	prompt: string;
+	state: (typeof DOC_CHILD_JOB_STATES)[number];
+	retry_of: string | null;
+	question: { id: string; text: string } | null;
+	result: { text: string; href: string } | null;
+};
+
+export type DocConversationDetail = {
 	conversation: DocConversation;
-	turns: Turn[];
-	child_jobs: ChildJob[];
+	turns: DocTurn[];
+	child_jobs: DocChildJob[];
 	forked_from?: DocForkOrigin | null | undefined;
 };
 

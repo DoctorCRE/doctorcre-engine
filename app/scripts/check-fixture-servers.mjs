@@ -1,5 +1,5 @@
 import { build } from 'esbuild';
-import { isSharedSource, uiAssets } from './ui-bundle.mjs';
+import { SHARED_SOURCE, uiAssets } from './ui-bundle.mjs';
 import { parseSync, traverse } from '@babel/core';
 import { execFileSync } from 'node:child_process';
 import { readFile } from 'node:fs/promises';
@@ -266,7 +266,9 @@ async function generatedLoads(source, filename, root) {
 }
 
 export async function checkFixtureServers(root = fileURLToPath(new URL('../', import.meta.url))) {
-  const files = execFileSync('git', ['ls-files', '--cached', '--others', '--exclude-standard', '-z'], { cwd: root, encoding: 'utf8' })
+  const git = args => execFileSync('git', args, { cwd: root, encoding: 'utf8' });
+  const scope = git(['rev-parse', '--show-prefix']).trimEnd() === 'app/' ? ['.', SHARED_SOURCE] : ['.'];
+  const files = git(['ls-files', '--cached', '--others', '--exclude-standard', '-z', '--', ...scope])
     .split('\0').filter(f => /\.[cm]?[jt]sx?$|\.json$/.test(f));
   const results = new Map(), sources = new Map(), loadResolutions = new Map();
   for (const file of new Set(files)) {
@@ -284,7 +286,7 @@ export async function checkFixtureServers(root = fileURLToPath(new URL('../', im
   if (sources.has('scripts/ui-bundle.mjs')) {
     try {
       for (const [file, bytes] of await uiAssets(async file => {
-        const source = isSharedSource(file) ? await readFile(resolve(root, file), 'utf8') : sources.get(file);
+        const source = sources.get(file);
         if (source === undefined) throw new Error(`Missing generated module input ${file}`);
         return source;
       })) {
