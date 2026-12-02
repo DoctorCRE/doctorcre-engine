@@ -539,25 +539,6 @@ test("Catch me up saves a private sourced tour, binds each ask, and offers Rewri
 		rewrite_suggested: true,
 	});
 
-	const claimAtBoundary4 = async (body?: string) => {
-		const response = await mac.request(
-			"/claim",
-			{
-				method: "POST",
-				headers: {
-					Authorization: `Bearer ${firstLink}`,
-					"Doc-Link-Prompt-Boundary": "4",
-					"Doc-Link-Backend": "claude",
-					"Doc-Link-Readiness": "ready",
-				},
-				...(body === undefined ? {} : { body }),
-			},
-			{ DATABASE_WRITER: { connectionString } },
-		);
-		assert.equal(response.status, 200, await response.clone().text());
-		return response.json<Claim>();
-	};
-
 	await t.test(
 		"boundary 4 rechecks tour evidence and context-free follow-up history",
 		async (test) => {
@@ -596,7 +577,7 @@ test("Catch me up saves a private sourced tour, binds each ask, and offers Rewri
 					conversation_id,
 				});
 			const claimPlainFollowUp = async (id: string) => {
-				const work = await claimAtBoundary4();
+				const work = await claimAtBoundary4(firstLink);
 				assert.equal(work.turn.id, id);
 				assert.equal(work.turn.context, null);
 				assert.equal(Object.hasOwn(work, "mode"), false);
@@ -673,7 +654,7 @@ test("Catch me up saves a private sourced tour, binds each ask, and offers Rewri
 						),
 					);
 				}
-				const work = await claimAtBoundary4(body);
+				const work = await claimAtBoundary4(firstLink, body);
 				assert.equal(work.turn.id, queued[index]?.turn.id);
 				assert.deepEqual(work.turn.context, {
 					kind: "deal",
@@ -701,6 +682,192 @@ test("Catch me up saves a private sourced tour, binds each ask, and offers Rewri
 			assert.deepEqual(await claimPlainFollowUp(revoked.turn.id), []);
 		},
 	);
+});
+
+async function claimAtBoundary4(credential: string, body?: string) {
+	const response = await mac.request(
+		"/claim",
+		{
+			method: "POST",
+			headers: {
+				Authorization: `Bearer ${credential}`,
+				"Doc-Link-Prompt-Boundary": "4",
+				"Doc-Link-Backend": "claude",
+				"Doc-Link-Readiness": "ready",
+			},
+			...(body === undefined ? {} : { body }),
+		},
+		{ DATABASE_WRITER: { connectionString } },
+	);
+	assert.equal(response.status, 200, await response.clone().text());
+	return response.json<Claim>();
+}
+
+async function plainBoundary4History(
+	conversation_id: string,
+	credential: string,
+) {
+	const { turn } = await client("dell")("/turns", 202, {
+		conversation_id,
+		question: "What should I do next?",
+		idempotency_key: randomUUID(),
+	});
+	const work = await claimAtBoundary4(credential);
+	assert.equal(work.turn.id, turn.id);
+	assert.equal(work.turn.context, null);
+	assert.equal(Object.hasOwn(work, "mode"), false);
+	assert.equal(
+		(await complete(credential, { kind: "failed", claim_id: work.claim_id }))
+			.status,
+		204,
+	);
+	return work.history;
+}
+
+test("legacy Boundary 4 rechecks a continued share before carrying copied history", async (t) => {
+	const deal = await sharedDeal("Example Copied Deal");
+	const citation = { ...deal, label: "Example Copied Deal" };
+	const turns = [
+		{
+			question: "What is on the agenda?",
+			text: "Review the examples.",
+			sources: [],
+		},
+		{
+			question: "What did the copied deal say?",
+			text: "Example copied deal terms.",
+			sources: [citation],
+		},
+		{
+			question: "Anything else from the copy?",
+			text: "Follow up on those terms.",
+			sources: [],
+		},
+	].map(({ question, text, sources }) => ({
+		question,
+		answer: { kind: "answer", text, sources, proposal: null },
+	}));
+	const chat = randomUUID();
+	await db.query(
+		"insert into doc_conversation (id, owner_user_id) values ($1, $2)",
+		[chat, owner],
+	);
+	await db.query(
+		`insert into doc_turn (conversation_id, owner_user_id, position, idempotency_key,
+			request_hash, question, state, answer, share_sources)
+		select $1, $2, position, gen_random_uuid(), 'example', turn ->> 'question',
+			'answered', turn -> 'answer', case when position = 2 then $4::jsonb else '[]'::jsonb end
+		from jsonb_array_elements($3::jsonb) with ordinality as history(turn, position)`,
+		[chat, owner, JSON.stringify(turns), JSON.stringify([deal.ref])],
+	);
+	const send = client();
+	const recipient = client("dell");
+	const sharePath = `/conversations/${chat}/shares` as const;
+	const { review_token } = await send(`${sharePath}/preview`, 200, {
+		recipient_user_id: other,
+	});
+	const { share_id } = await send(sharePath, 201, {
+		recipient_user_id: other,
+		review_token,
+	});
+	const share = await recipient(`/shares/${share_id}`, 200);
+	const { conversation_id } = await recipient(
+		`/shares/${share_id}/continue`,
+		201,
+		{
+			review_token: share.review_token,
+		},
+	);
+	const copied = await recipient(chatPath(conversation_id), 200);
+	assert.equal(copied.turns[1]?.context, null);
+	const credential = await issue(other);
+	await db.query(
+		"alter table doc_provider_thread rename to saved_provider_thread",
+	);
+	t.after(() =>
+		db.query("alter table saved_provider_thread rename to doc_provider_thread"),
+	);
+	assert.deepEqual(
+		await plainBoundary4History(conversation_id, credential),
+		turns,
+	);
+	await db.query(`alter table deal enable row level security;
+		create policy synthetic_copied_deal_visibility on deal for select to engine
+		using (id <> '${deal.ref.id}'::uuid)`);
+	t.after(() =>
+		db.query(
+			"drop policy synthetic_copied_deal_visibility on deal; alter table deal disable row level security",
+		),
+	);
+	assert.deepEqual(
+		await plainBoundary4History(conversation_id, credential),
+		turns.slice(0, 1),
+	);
+});
+
+test("legacy Boundary 4 checks captured evidence and citations independently", async (t) => {
+	const lead = await exampleLead("Example Historical Lead");
+	const citation = { ...lead, label: "Example Historical Lead" };
+	await db.query(`alter table doc_provider_thread rename to saved_provider_thread;
+		alter table party enable row level security;
+		create policy synthetic_history_party_visibility on party for select to engine
+		using (id <> '${lead.ref.id}'::uuid)`);
+	t.after(() =>
+		db.query(`alter table saved_provider_thread rename to doc_provider_thread;
+		drop policy synthetic_history_party_visibility on party;
+		alter table party disable row level security`),
+	);
+	for (const { name, shareSources, sources } of [
+		{
+			name: "inaccessible lead evidence",
+			shareSources: [lead.ref],
+			sources: [],
+		},
+		{
+			name: "inaccessible lead citation",
+			shareSources: null,
+			sources: [citation],
+		},
+		{
+			name: "unknown evidence kind",
+			shareSources: [{ ...lead.ref, kind: "unknown_kind" }],
+			sources: [],
+		},
+		{
+			name: "malformed citation",
+			shareSources: [],
+			sources: [{ ...citation, ref: { ...lead.ref, id: "invalid" } }],
+		},
+	]) {
+		await t.test(name, async () => {
+			const credential = await issue(other);
+			const {
+				rows: [chat],
+			} = await db.query<{ id: string }>(
+				"insert into doc_conversation (owner_user_id) values ($1) returning id",
+				[other],
+			);
+			assert.ok(chat);
+			await db.query(
+				`insert into doc_turn (conversation_id, owner_user_id, position, idempotency_key,
+					request_hash, question, state, answer, share_sources)
+				values ($1, $2, 1, gen_random_uuid(), 'example', 'What did the lead say?',
+					'answered', $3, $4::jsonb)`,
+				[
+					chat.id,
+					other,
+					{
+						kind: "answer",
+						text: "Example lead terms.",
+						sources,
+						proposal: null,
+					},
+					shareSources && JSON.stringify(shareSources),
+				],
+			);
+			assert.deepEqual(await plainBoundary4History(chat.id, credential), []);
+		});
+	}
 });
 
 async function exampleOutreachVendor(address = "second@example.test") {

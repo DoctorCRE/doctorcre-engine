@@ -612,6 +612,33 @@ const turnInChat = (id: string) => sql`from doc_turn t
 	where t.conversation_id = ${id} and t.owner_user_id = ${ACTING_USER}`;
 
 type PriorTurn = { question: string; answer: JsonObject };
+type StoredPriorTurn = PriorTurn & { context: unknown; share_sources: unknown };
+
+function priorTurnBindings(
+	turn: StoredPriorTurn,
+	captured: DocObservation[] | null,
+) {
+	const context = docContextRefs(withoutKnowledgeDraftContext(turn.context));
+	const delivered = docAnswerRefs(turn.answer.sources);
+	return captured && context && delivered
+		? unionDocObservations(captured, context, delivered)
+		: null;
+}
+
+async function firstUnsafePriorTurn(
+	tx: DocTransaction,
+	owner: string,
+	bindings: (DocObservation[] | null)[],
+) {
+	const visible = await visibleDocSources(
+		tx,
+		owner,
+		unionDocObservations(bindings.flatMap((refs) => refs ?? [])),
+	);
+	return bindings.findIndex(
+		(refs) => !refs?.every((source) => hasDocSource(visible, source)),
+	);
+}
 
 export async function recentDocTurns(
 	tx: DocTransaction,
@@ -619,25 +646,22 @@ export async function recentDocTurns(
 	conversation: string,
 	position: number,
 ) {
-	const { rows } = await sql<
-		PriorTurn & { context: unknown }
-	>`${branchHistory(conversation)}
-		select question, answer - 'answered_model' as answer, t.context ${turnsOnBranch}
+	const { rows } = await sql<StoredPriorTurn>`${branchHistory(conversation)}
+		select question, answer - 'answered_model' as answer, t.context,
+			to_jsonb(t) -> 'share_sources' as share_sources ${turnsOnBranch}
 		and position < ${position} and state = 'answered' and not has_question_files
 		and not coalesce(t.context ? 'second_opinion_of', false) order by position`.execute(
 		tx,
 	);
-	const bindings = rows.map(({ context }) =>
-		docContextRefs(withoutKnowledgeDraftContext(context)),
+	const bindings = rows.map((turn) =>
+		priorTurnBindings(
+			turn,
+			turn.share_sources === null
+				? []
+				: parseDocObservations(turn.share_sources),
+		),
 	);
-	const visible = await visibleDocSources(
-		tx,
-		owner,
-		unionDocObservations(bindings.flatMap((refs) => refs ?? [])),
-	);
-	const unsafe = bindings.findIndex((refs) =>
-		refs?.some((source) => !hasDocSource(visible, source)),
-	);
+	const unsafe = await firstUnsafePriorTurn(tx, owner, bindings);
 	const prefix = unsafe < 0 ? rows : rows.slice(0, unsafe);
 	return prefix.slice(-12).map(({ question, answer }) => ({
 		question,
@@ -651,10 +675,8 @@ type ContinuityTurn = {
 	position: number;
 	answered_by: string | null;
 	working_state: unknown;
-	share_sources: unknown;
 	continuity_sources_complete: boolean;
-	context: unknown;
-} & PriorTurn;
+} & StoredPriorTurn;
 
 export async function docContinuityPrefix(
 	tx: DocTransaction,
@@ -691,30 +713,16 @@ export async function docContinuityPrefix(
 					preferenceAnswer.safeParse(candidate.answer).success
 				? []
 				: null;
-		const context = docContextRefs(
-			withoutKnowledgeDraftContext(candidate.context),
-		);
-		const delivered = docAnswerRefs(candidate.answer.sources);
 		return {
 			...candidate,
 			answer: hideMailAnswerReviewLinks(candidate.answer),
-			observed:
-				captured && context && delivered
-					? unionDocObservations(captured, context, delivered)
-					: null,
+			observed: priorTurnBindings(candidate, captured),
 		};
 	});
-	const observed: DocObservation[] = candidates.flatMap(
-		(candidate) => candidate.observed ?? [],
-	);
-	const visible = await visibleDocSources(
+	const unsafe = await firstUnsafePriorTurn(
 		tx,
 		owner,
-		unionDocObservations(observed),
-	);
-	const unsafe = candidates.findIndex(
-		(candidate) =>
-			!candidate.observed?.every((source) => hasDocSource(visible, source)),
+		candidates.map(({ observed }) => observed),
 	);
 	return {
 		parent_id: current.parent_id,
