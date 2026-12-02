@@ -124,6 +124,31 @@ test("the partner's most-used reasons rise above the starters", async () => {
 	]);
 });
 
+test("drop reasons saved at the same time use the last save for wording and order", async () => {
+	const [casey, followUp] = [randomUUID(), randomUUID()];
+	await db.query(`begin; select set_config('engine.job', 'old_system', true);
+		insert into party (id, kind, name) values ('${casey}', 'person', 'Casey Example');
+		insert into app_user (id, slug) values ('${casey}', 'casey');
+		insert into next_step (id, owner_party_id, deal_id, what, call_activity_id, call_evidence_quote)
+			values ('${followUp}', '${casey}', '${deal}', 'Follow up', '${call}', 'Said on the call');
+		select set_config('engine.job', '', true), set_config('engine.user_id', '${casey}', true);
+		insert into next_step (deal_id, what, resolution, resolved_at, resolution_reason) values
+			('${deal}', 'Review the survey', 'cancelled', now(), 'Waiting on the landlord'),
+			('${deal}', 'Check the lease', 'cancelled', now(), 'Client paused'),
+			('${deal}', 'Confirm the dates', 'cancelled', now(), 'Client paused');
+		insert into home_mark (user_id, call_follow_up_id, disposition, drop_reason)
+			values ('${casey}', '${followUp}', 'dropped', 'waiting on the landlord');
+		commit;`);
+
+	assert.deepEqual(await choices("next_step", "casey"), [
+		"waiting on the landlord",
+		"Client paused",
+		"Already handled",
+		"Not needed",
+		"Duplicate",
+	]);
+});
+
 test("a dismissed reply draft teaches the reply draft choices", async () => {
 	await dismissDraft("Sent from my phone");
 	await dismissDraft("Sent from my phone");
