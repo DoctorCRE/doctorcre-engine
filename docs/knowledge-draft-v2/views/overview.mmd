@@ -1,0 +1,28 @@
+flowchart TD
+  n0(["Partner asks Doc to capture knowledge"]):::terminal
+  n1(["KD-1 · Doc prepares a proposal"]):::worker
+  n2["KD-2 · Partner reviews the card"]:::stage
+  n3{{"KD-3 · Which action did the partner select?"}}:::gate
+  n4["KD-4 and KD-5 · Write the draft"]:::step
+  n5["KD-4 and KD-6 · Write and decide atomically"]:::step
+  n6(["Draft in Knowledge review"]):::terminal
+  n7(["Approved guidance or historical reference"]):::terminal
+  n8["KD-7 · Apply existing retrieval rules"]:::stage
+  n9(["KD-8 · Saved card and exact revision link"]):::terminal
+
+  n0 -->|"Explicit request in an eligible turn"| n1
+  n1 -->|"Validated proposal on the answer"| n2
+  n2 -->|"Partner submits edits and a key"| n3
+  n3 -->|"save_draft"| n4
+  n3 -->|"approve_live"| n5
+  n4 -->|"Commit status draft and receipt"| n6
+  n5 -->|"Commit status approved or reference and receipt"| n7
+  n7 -->|"Fresh eligible search or full read"| n8
+  n6 -->|"Return or reload receipt"| n9
+  n7 -->|"Return or reload receipt"| n9
+
+  classDef stage fill:#dcebf8,stroke:#315675,color:#233b52;
+  classDef step fill:#edf3f8,stroke:#597187,color:#233b52;
+  classDef worker fill:#d7f0e8,stroke:#357369,color:#214942;
+  classDef gate fill:#fff0c9,stroke:#89641f,color:#5b410f;
+  classDef terminal fill:#f0f0f0,stroke:#666666,color:#303030;
