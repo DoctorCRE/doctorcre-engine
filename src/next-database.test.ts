@@ -4683,6 +4683,12 @@ test("a native owner handoff and a native removal show in the deal's history", (
 		await db.query(`update deal set owner_user_id = '${TEAMMATE}' where id = '${DEAL}';
 			insert into deal_party values ('${DEAL}', '${LENDERS[0]}', 'lender');
 			delete from deal_party where (deal_id, party_id) = ('${DEAL}', '${LENDERS[0]}')`);
+		const {
+			rows: [stamp],
+		} = await db.query<{ saved_in: string }>(
+			"select pg_current_xact_id()::text as saved_in",
+		);
+		assert.ok(stamp);
 		const lender = { deal_id: DEAL, party_id: LENDERS[0], role: "lender" };
 		assert.deepEqual(
 			(await readDeal()).history
@@ -4695,6 +4701,7 @@ test("a native owner handoff and a native removal show in the deal's history", (
 				{
 					table_name: "deal",
 					coalesced_into: null,
+					saved_in: stamp.saved_in,
 					record: { id: DEAL },
 					action: "update",
 					old_value: { owner_user_id: USER },
@@ -4703,6 +4710,7 @@ test("a native owner handoff and a native removal show in the deal's history", (
 				{
 					table_name: "deal_party",
 					coalesced_into: null,
+					saved_in: stamp.saved_in,
 					record: lender,
 					action: "insert",
 					old_value: null,
@@ -4711,6 +4719,7 @@ test("a native owner handoff and a native removal show in the deal's history", (
 				{
 					table_name: "deal_party",
 					coalesced_into: null,
+					saved_in: stamp.saved_in,
 					record: lender,
 					action: "delete",
 					old_value: { ...lender, client_role: null },

@@ -153,11 +153,40 @@ async function queueChecklistReminders(
 	return answer;
 }
 
-type Watch = {
+function isWatchSnapshot(cursor: string): boolean {
+	if (cursor === "initial") return true;
+	const match =
+		/^([1-9]\d{0,19}):([1-9]\d{0,19}):([1-9]\d{0,19}(?:,[1-9]\d{0,19})*)?$/u.exec(
+			cursor,
+		);
+	if (!match?.[1] || !match[2]) return false;
+	const xmin = BigInt(match[1]);
+	const xmax = BigInt(match[2]);
+	if (xmin < 3n || xmax < xmin || xmax > 18_446_744_073_709_551_615n)
+		return false;
+	if (match[3] === undefined) return true;
+	let previous = xmin - 1n;
+	for (const value of match[3].split(",")) {
+		const xip = BigInt(value);
+		if (xip <= previous || xip >= xmax) return false;
+		previous = xip;
+	}
+	return true;
+}
+
+const watchQuery = z.union([
+	z.strictObject({
+		subscriber: z.string().min(1),
+		since: z.iso.datetime({ offset: true }),
+	}),
+	z.strictObject({
+		subscriber: z.string().min(1),
+		after_snapshot: z.string().refine(isWatchSnapshot),
+	}),
+]);
+type Watch = z.infer<typeof watchQuery> & {
 	kind: "deal" | "lease";
 	id: string;
-	subscriber: string;
-	since: string;
 };
 type WatchChange = {
 	change_id: string;
@@ -173,6 +202,14 @@ type WatchChange = {
 };
 
 async function dealWatch(db: Transaction<DB>, watch: Watch) {
+	if ("after_snapshot" in watch && watch.after_snapshot !== "initial") {
+		const {
+			rows: [input],
+		} = await sql<{ valid: boolean }>`
+			select pg_snapshot_xmax(${watch.after_snapshot}::pg_snapshot)
+				<= pg_snapshot_xmax(pg_current_snapshot()) as valid`.execute(db);
+		if (!input?.valid) return new Refusal(400, "invalid_field_value");
+	}
 	const subscriber = await db
 		.selectFrom("app_user")
 		.select("id")
@@ -194,7 +231,22 @@ async function dealWatch(db: Transaction<DB>, watch: Watch) {
 	if (!target) return new Refusal(404, "not_found");
 	const dealId = target.deal_id;
 	const leaseId = watch.kind === "lease" ? watch.id : null;
-	const { rows: changes } = await sql<WatchChange>`
+	const filter =
+		"since" in watch
+			? sql`c.changed_at >= ${watch.since}::timestamptz`
+			: watch.after_snapshot === "initial"
+				? sql`false`
+				: sql`c.id in (
+					select id from (
+						select id, saved_in from deal_watch_change
+						where saved_in >= pg_snapshot_xmax(${watch.after_snapshot}::pg_snapshot)
+						union all
+						select id, saved_in from deal_watch_change
+						where saved_in = any(array(select pg_snapshot_xip(${watch.after_snapshot}::pg_snapshot)))
+					) candidates
+					where not pg_visible_in_snapshot(saved_in, ${watch.after_snapshot}::pg_snapshot)
+				)`;
+	const changes = sql<WatchChange>`
 		with versions as (
 			select v.id from lease_version v join lease l on l.id = v.lease_id
 			where l.id = ${leaseId} or (${leaseId}::uuid is null and l.deal_id = ${dealId})
@@ -221,7 +273,7 @@ async function dealWatch(db: Transaction<DB>, watch: Watch) {
 		cross join lateral jsonb_object_keys(coalesce(c.new_value, c.old_value)) as edit(field)
 		left join app_user actor on actor.id = c.changed_by_user_id
 		left join app_user sponsor on sponsor.id = c.changed_for_user_id
-		where c.changed_at >= ${watch.since}::timestamptz and c.action <> 'erase'
+		where ${filter} and c.action <> 'erase'
 			and field = any(w.fields)
 			and case c.table_name
 				when 'deal' then c.record = jsonb_build_object('id', ${dealId}::uuid)
@@ -245,7 +297,29 @@ async function dealWatch(db: Transaction<DB>, watch: Watch) {
 				when 'lease_version' then (c.record ->> 'id')::uuid in (select id from versions)
 				when 'lease_option' then (c.record ->> 'lease_version_id')::uuid in (select id from versions)
 			end
-		order by c.changed_at, c.id, field`.execute(db);
+		order by c.changed_at, c.id, field`;
+	const header = {
+		kind: watch.kind,
+		id: watch.id,
+		deal_id: dealId,
+		href: target.party_id
+			? `/clients?record=${target.party_id}`
+			: `/deals?deal=${watch.id}`,
+	};
+	if ("after_snapshot" in watch) {
+		const {
+			rows: [batch],
+		} = await sql<{
+			next_snapshot: string;
+			changes: WatchChange[];
+		}>`
+			select pg_current_snapshot()::text as next_snapshot,
+				coalesce((select jsonb_agg(edit) from (${changes}) edit), '[]'::jsonb) as changes
+		`.execute(db);
+		if (!batch) throw new Error("Deal watch snapshot is unavailable");
+		return { ...header, ...batch };
+	}
+	const { rows: history } = await changes.execute(db);
 	const { rows: replies } = await sql<{ activity_id: string }>`
 		select e.activity_id from email e join email_mailbox m using (activity_id)
 		where m.user_id = ${subscriber.id}
@@ -254,21 +328,11 @@ async function dealWatch(db: Transaction<DB>, watch: Watch) {
 		and not exists (select from party_email pe join app_user u on u.id = pe.party_id where pe.address = e.sender)
 		order by e.activity_id`.execute(db);
 	return {
-		kind: watch.kind,
-		id: watch.id,
-		deal_id: dealId,
-		href: target.party_id
-			? `/clients?record=${target.party_id}`
-			: `/deals?deal=${watch.id}`,
-		changes,
+		...header,
+		changes: history,
 		reply_activity_ids: replies.map((reply) => reply.activity_id),
 	};
 }
-
-const watchQuery = z.strictObject({
-	subscriber: z.string().min(1),
-	since: z.iso.datetime({ offset: true }),
-});
 
 export const notificationReads = new Hono<NextSaveEnv>()
 	.post("/deals/checklist-reminders", async (c) => {

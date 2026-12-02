@@ -9,6 +9,12 @@ before(async () => {
 	await setup();
 	// Rewind the current database to the schema the historical publications describe.
 	await db.query(`
+		drop view next_partner.deal_watch_change;
+		alter table next.change drop column saved_in;
+		do $$ begin
+			execute replace(replace(pg_get_functiondef('next.record_change()'::regprocedure),
+				', saved_in)', ')'), ', pg_current_xact_id());', ');');
+		end $$;
 		drop table next.morning_digest_delivery, next.morning_digest_preference;
 		drop table next.record_seen_change, next.record_seen, next.deal_field_restore,
 			next.activity_document_citation, next.deal_document_comment;
