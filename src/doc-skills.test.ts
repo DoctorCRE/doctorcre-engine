@@ -825,8 +825,13 @@ test("legacy Boundary 4 checks captured evidence and citations independently", a
 		},
 		{
 			name: "inaccessible lead citation",
-			shareSources: null,
+			shareSources: [],
 			sources: [citation],
+		},
+		{
+			name: "missing captured evidence",
+			shareSources: null,
+			sources: [],
 		},
 		{
 			name: "unknown evidence kind",
@@ -848,11 +853,18 @@ test("legacy Boundary 4 checks captured evidence and citations independently", a
 				[other],
 			);
 			assert.ok(chat);
+			const safeAnswer = {
+				kind: "answer",
+				text: "Example answer.",
+				sources: [],
+				proposal: null,
+			};
 			await db.query(
 				`insert into doc_turn (conversation_id, owner_user_id, position, idempotency_key,
 					request_hash, question, state, answer, share_sources)
-				values ($1, $2, 1, gen_random_uuid(), 'example', 'What did the lead say?',
-					'answered', $3, $4::jsonb)`,
+				values ($1, $2, 1, gen_random_uuid(), 'example', 'First question', 'answered', $5, '[]'::jsonb),
+					($1, $2, 2, gen_random_uuid(), 'example', 'What did the lead say?', 'answered', $3, $4::jsonb),
+					($1, $2, 3, gen_random_uuid(), 'example', 'Third question', 'answered', $5, '[]'::jsonb)`,
 				[
 					chat.id,
 					other,
@@ -863,9 +875,12 @@ test("legacy Boundary 4 checks captured evidence and citations independently", a
 						proposal: null,
 					},
 					shareSources && JSON.stringify(shareSources),
+					safeAnswer,
 				],
 			);
-			assert.deepEqual(await plainBoundary4History(chat.id, credential), []);
+			assert.deepEqual(await plainBoundary4History(chat.id, credential), [
+				{ question: "First question", answer: safeAnswer },
+			]);
 		});
 	}
 });

@@ -1018,10 +1018,11 @@ test("only the latest 12 private answered turns provide follow-up context", asyn
 	);
 	await db.query(
 		`insert into doc_turn (conversation_id, owner_user_id, position, idempotency_key, request_hash,
-			question, state, answer)
+			question, state, answer, share_sources)
 		select $1, $2, position, gen_random_uuid(), 'example', 'Question ' || position,
 			case when position = 15 then 'failed' else 'answered' end,
-			case when position <> 15 then '{"kind":"refusal","text":"Sample","sources":[],"proposal":null}'::jsonb end
+			case when position <> 15 then '{"kind":"refusal","text":"Sample","sources":[],"proposal":null}'::jsonb end,
+			'[]'::jsonb
 		from generate_series(1, 16) position`,
 		[conversation, owner],
 	);

@@ -654,12 +654,7 @@ export async function recentDocTurns(
 		tx,
 	);
 	const bindings = rows.map((turn) =>
-		priorTurnBindings(
-			turn,
-			turn.share_sources === null
-				? []
-				: parseDocObservations(turn.share_sources),
-		),
+		priorTurnBindings(turn, parseDocObservations(turn.share_sources)),
 	);
 	const unsafe = await firstUnsafePriorTurn(tx, owner, bindings);
 	const prefix = unsafe < 0 ? rows : rows.slice(0, unsafe);
