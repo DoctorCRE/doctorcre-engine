@@ -3,19 +3,26 @@ import { AsyncLocalStorage } from "node:async_hooks";
 import { randomUUID } from "node:crypto";
 import { registerHooks } from "node:module";
 import { type TestContext, test } from "node:test";
+import { childClaim } from "../doc-child-protocol.ts";
 import { docLinkOwnerTransaction } from "../doc-link.ts";
 import { claimDocWork } from "../doc-queue.ts";
 import {
+	answeredProposal,
 	backupEnv,
 	chatTurn,
 	client,
 	connectionString,
 	db,
+	docClientRequest,
+	exampleLead,
+	issue,
+	mac,
 	mailQuote,
 	owner,
 	queueMailJudgment,
 	reply,
 } from "../test-doc.ts";
+import type { NoticeInput } from "./core.ts";
 import { DocNotices } from "./doc-notices.ts";
 import type { LiveChannelBinding } from "./session.ts";
 import { channelTest } from "./test-channel.ts";
@@ -47,11 +54,16 @@ async function fixture(t: TestContext) {
 	);
 	const objectTime = (millis: number) => millis + objectNow() - wallNow;
 	let refuseTimer = false;
+	const published: NoticeInput[] = [];
 	const LIVE_CHANNEL: LiveChannelBinding = {
 		getByName: () => ({
 			async fetch(request) {
 				const { pathname } = new URL(request.url);
-				if (pathname === "/publish") return new Response(null, { status: 204 });
+				if (pathname === "/publish") {
+					const { notices }: { notices: NoticeInput[] } = await request.json();
+					published.push(...notices);
+					return new Response(null, { status: 204 });
+				}
 				if (refuseTimer) return new Response(null, { status: 503 });
 				const timers = timerRequests.parse(await request.json());
 				return workerClock.exit(() =>
@@ -87,6 +99,7 @@ async function fixture(t: TestContext) {
 		h,
 		LIVE_CHANNEL,
 		objectTime,
+		takeNotices: () => published.splice(0),
 		refuseTimer() {
 			refuseTimer = true;
 		},
@@ -213,6 +226,75 @@ test("the claim-expiry alarm settles a lost turn before any backup pickup", asyn
 		"failed",
 	);
 	assert.equal(fetch.mock.callCount(), 0);
+});
+
+test("the claim-expiry alarm fails a child job and publishes its parent notice", async (t) => {
+	const f = await fixture(t);
+	const env = { ...backupEnv, LIVE_CHANNEL: f.LIVE_CHANNEL };
+	const { id: parent, conversation_id } = await answeredProposal({});
+	const lead = await exampleLead("Synthetic child expiry lead");
+	const queued = await docClientRequest(
+		"joe",
+		connectionString,
+		env,
+	)(`/conversations/${conversation_id}/turns/${parent}/child-jobs`, {
+		jobs: [
+			{
+				idempotency_key: randomUUID(),
+				lead_id: lead.ref.id,
+				prompt: "Check this synthetic lead",
+			},
+		],
+	});
+	assert.equal(queued.status, 202);
+	const response = await mac.request(
+		"/claim",
+		{
+			method: "POST",
+			headers: {
+				Authorization: `Bearer ${await issue(owner)}`,
+				"Doc-Link-Readiness": "ready",
+				"Doc-Link-Prompt-Boundary": "4",
+				"Doc-Link-Work": "lead_children",
+			},
+		},
+		env,
+	);
+	assert.equal(response.status, 200);
+	const { job } = childClaim.parse(await response.json());
+	const {
+		rows: [claimed],
+	} = await db.query<{ due: number }>(
+		"select ceil(extract(epoch from claim_until) * 1000)::float8 as due from doc_child_job where id = $1",
+		[job.id],
+	);
+	assert.ok(claimed);
+	const due = f.objectTime(claimed.due);
+	assert.equal(f.h.alarmAt(), due);
+	f.takeNotices();
+
+	// Postgres uses its own clock for the lease check.
+	await db.query(
+		"update doc_child_job set claim_until = '-infinity' where id = $1",
+		[job.id],
+	);
+	await f.fireAt(due - 1);
+	const state = async () =>
+		(await db.query("select state from doc_child_job where id = $1", [job.id]))
+			.rows[0]?.state;
+	assert.equal(await state(), "working");
+	assert.deepEqual(f.takeNotices(), []);
+
+	await f.fireAt(due);
+	assert.equal(await state(), "failed");
+	assert.deepEqual(f.takeNotices(), [
+		{
+			topic: "doc_turn",
+			id: parent,
+			version: null,
+			audience: { kind: "user_tabs", userId: owner },
+		},
+	]);
 });
 
 test("an expired mail claim is retaken at its claim deadline", async (t) => {
