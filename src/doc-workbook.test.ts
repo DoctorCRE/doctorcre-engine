@@ -31,6 +31,7 @@ function workbook(
 			<Default Extension="drawing" ContentType="application/vnd.openxmlformats-officedocument.vmlDrawing"/>
 			<Default Extension="bin" ContentType="application/octet-stream"/>
 			<Default Extension="preview" ContentType="application/vnd.example.vml-preview"/>
+			<Override PartName="/XL/data.part" ContentType="application/octet-stream"/>
 			<Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/>
 			<Override PartName="/${sheetPart}" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>
 			<Override PartName="/xl/worksheets/sheet2.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>
@@ -182,7 +183,16 @@ test("Excel leaves declared binary parts beginning with a markup byte intact", a
 test("Excel recognizes binary content types with uppercase extensions", async () => {
 	assert.equal(
 		await isCompleteWorkbook(
-			workbook(data, "", { "xl/data.BIN": Buffer.from([0x3c]) }),
+			workbook(data, "", { "xl/data.BIN": Buffer.from([0x3c, 0x61, 0xff]) }),
+		),
+		true,
+	);
+});
+
+test("Excel recognizes binary content type overrides with different part name casing", async () => {
+	assert.equal(
+		await isCompleteWorkbook(
+			workbook(data, "", { "xl/DATA.part": Buffer.from([0x3c, 0x61, 0xff]) }),
 		),
 		true,
 	);
