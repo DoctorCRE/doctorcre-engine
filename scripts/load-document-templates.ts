@@ -6,6 +6,7 @@ import pg from "pg";
 import { z } from "zod";
 import { docFileBytes } from "../src/doc-file-binding.ts";
 import {
+	documentTemplateSchemaSpec,
 	isCompleteWordDocument,
 	templateMime,
 } from "../src/doc-file-templates.ts";
@@ -49,7 +50,13 @@ const manifest = z.array(
 			.optional(),
 		deal_kind: key.optional(),
 		todo_key: key.optional(),
-		schema_spec: z.record(z.string(), z.json()).optional(),
+		schema_spec: z
+			.record(z.string(), z.json())
+			.refine(
+				(spec) => documentTemplateSchemaSpec.safeParse(spec).success,
+				"Invalid document template schema",
+			)
+			.optional(),
 		retired_on: z.iso.date().optional(),
 	}),
 );

@@ -4644,6 +4644,8 @@ begin
 				else coalesce(source -> 'ref', 'null'::jsonb) end
 				from jsonb_each(new.claim_state -> 'sources') as seen(key, source)
 			union all
+			select value from jsonb_array_elements(new.claim_state -> 'observed_knowledge')
+			union all
 			select jsonb_build_object('kind', 'mail_priority_review', 'id', new.owner_user_id)
 				where new.claim_state @> '{"saw_mail_priority_review":true}'::jsonb
 			union all
@@ -5738,6 +5740,59 @@ language sql stable as $$
 		);
 $$;
 
+create function lock_knowledge_draft_sources(sources jsonb) returns boolean
+language plpgsql security definer set search_path = pg_catalog, next, pg_temp as $$
+declare
+	activities uuid[];
+	documents uuid[];
+	deals uuid[];
+	emails uuid[];
+	partner_count integer;
+begin
+	select array_agg(activity_id) filter (where activity_id is not null),
+		array_agg(document_id) filter (where document_id is not null),
+		array_agg(deal_id) filter (where deal_id is not null)
+	into activities, documents, deals
+	from jsonb_to_recordset(sources) as source(activity_id uuid, document_id uuid, deal_id uuid);
+
+	if knowledge_partner() is null then
+		return false;
+	end if;
+	if activities is null and documents is null and deals is null then
+		return true;
+	end if;
+
+	perform from app_user where is_account_partner order by id for share;
+	get diagnostics partner_count = row_count;
+	if partner_count < 2 then
+		return false;
+	end if;
+
+	perform from deal where id = any(deals) order by id for key share;
+	-- Exclusive row locks hold back inserts of foreign-key links that can change access.
+	perform from activity where id = any(activities) order by id for update;
+	perform from document where id = any(documents) order by id for update;
+	perform from party_document where document_id = any(documents)
+		order by party_id, document_id for share;
+	emails := coalesce(activities, '{}') || array(
+		select email_activity_id from email_document where document_id = any(documents)
+		order by email_activity_id, document_id for share
+	);
+	perform from reply_draft_document where document_id = any(documents)
+		order by reply_draft_id, document_id for share;
+	perform from reply_draft r where exists (
+		select from reply_draft_document d where d.reply_draft_id = r.id and d.document_id = any(documents)
+	) order by r.id for share;
+	perform from email where activity_id = any(emails) order by activity_id for update;
+	perform from email_mailbox where activity_id = any(emails)
+		order by activity_id, user_id for share;
+	return true;
+end;
+$$;
+
+revoke execute on function lock_knowledge_draft_sources(jsonb) from public;
+grant execute on function lock_knowledge_draft_sources(jsonb) to engine;
+
 create function current_knowledge_revision(wanted_item uuid, on_day date default knowledge_business_day())
 returns setof knowledge_revision
 language sql stable as $$
@@ -6152,12 +6207,13 @@ create trigger guard_knowledge_child before insert or update or delete on knowle
 create trigger guard_knowledge_child before insert or update or delete on knowledge_supersession
 	for each row execute function guard_knowledge_child();
 
-create function guard_knowledge_supersession() returns trigger
+create or replace function guard_knowledge_supersession() returns trigger
 language plpgsql security definer as $$
 declare
 	owning_owner uuid;
 	target_owner uuid;
 begin
+	perform pg_advisory_xact_lock(hashtextextended('knowledge_supersession', 0));
 	perform from knowledge_item where id in (new.item_id, new.supersedes_item_id) order by id for update;
 	select private_to_user_id into owning_owner from knowledge_item where id = new.item_id;
 	select private_to_user_id into target_owner from knowledge_item where id = new.supersedes_item_id;
@@ -6168,6 +6224,10 @@ begin
 	if owning_owner is distinct from target_owner then
 		raise exception 'Knowledge supersession cannot cross privacy boundaries'
 			using errcode = 'check_violation', constraint = 'knowledge_supersession_privacy';
+	end if;
+	if current_setting('transaction_isolation') = 'repeatable read' then
+		raise exception 'knowledge supersession writes require read committed or serializable isolation'
+			using errcode = '40001';
 	end if;
 	if exists (
 		with recursive reach(id) as (
@@ -6187,7 +6247,7 @@ begin
 	return new;
 end $$;
 
-create trigger guard_knowledge_supersession before insert or update on knowledge_supersession
+create or replace trigger guard_knowledge_supersession before insert or update on knowledge_supersession
 	for each row execute function guard_knowledge_supersession();
 
 create function guard_workflow_placement() returns trigger

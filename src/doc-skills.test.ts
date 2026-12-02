@@ -498,7 +498,7 @@ test("Catch me up saves a private sourced tour, binds each ask, and offers Rewri
 		assert.equal((await send(otherPath, 200)).tour, null);
 	for (const stop of first.stops) {
 		assert.ok(stop);
-		const ask = await joe("/turns", 202, {
+		const ask = await client()("/turns?knowledge_draft=1", 202, {
 			...question,
 			idempotency_key: randomUUID(),
 			context: stop.ask_about_this,
@@ -508,8 +508,13 @@ test("Catch me up saves a private sourced tour, binds each ask, and offers Rewri
 		assert.deepEqual(work.turn.context, {
 			...ask_about_this,
 			tour_evidence: { kind, ...evidence },
+			knowledge_draft: true,
 		});
-		assert.equal(work.turn.id, ask.turn.id);
+		assert.partialDeepStrictEqual(ask, { turn: { id: work.turn.id } });
+		assert.partialDeepStrictEqual(
+			await useTool(joeLink, work.claim_id, "read", { source }),
+			{ ref: deal.ref, last_offer: { id: offer, round: 1 } },
+		);
 		assert.equal(
 			(await complete(joeLink, { kind: "failed", claim_id: work.claim_id }))
 				.status,

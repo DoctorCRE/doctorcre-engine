@@ -125,7 +125,7 @@ export function partName(base: string, target: string) {
 	return name;
 }
 
-async function validWorkbookParts(entries: Map<string, WorkbookEntry>) {
+async function validateWorkbookParts(entries: Map<string, WorkbookEntry>) {
 	const readXml = async (
 		name: string,
 		root: string,
@@ -157,13 +157,13 @@ async function validWorkbookParts(entries: Map<string, WorkbookEntry>) {
 				switch (tag.local) {
 					case "Override":
 						contentTypes.set(
-							partName("", attribute(tag, "PartName")),
+							partName("", attribute(tag, "PartName")).toLowerCase(),
 							attribute(tag, "ContentType"),
 						);
 						break;
 					case "Default":
 						defaults.set(
-							attribute(tag, "Extension"),
+							attribute(tag, "Extension").toLowerCase(),
 							attribute(tag, "ContentType"),
 						);
 						break;
@@ -174,8 +174,11 @@ async function validWorkbookParts(entries: Map<string, WorkbookEntry>) {
 		))
 	)
 		return false;
+	const contentType = (name: string) =>
+		contentTypes.get(name.toLowerCase()) ??
+		defaults.get(posix.extname(name).slice(1).toLowerCase());
 	const hasType = (name: string, type: string) =>
-		(contentTypes.get(name) ?? defaults.get(posix.extname(name).slice(1))) ===
+		contentType(name) ===
 		`application/vnd.openxmlformats-officedocument.spreadsheetml.${type}+xml`;
 	if (!hasType(workbookPart, "sheet.main")) return false;
 
@@ -321,7 +324,7 @@ async function validWorkbookParts(entries: Map<string, WorkbookEntry>) {
 		)
 			return false;
 	}
-	if (largestStringIndex < 0) return true;
+	if (largestStringIndex < 0) return contentType;
 	const stringLinks = [...workbookLinks.values()].filter(
 		({ type }) => type === `${relationshipNamespace}/sharedStrings`,
 	);
@@ -342,7 +345,7 @@ async function validWorkbookParts(entries: Map<string, WorkbookEntry>) {
 			else if (tag.local !== "extLst") malformed();
 		},
 	);
-	return valid && largestStringIndex < strings;
+	return valid && largestStringIndex < strings && contentType;
 }
 
 async function validPayload(
@@ -474,7 +477,15 @@ export function openXmlPackage(bytes: Buffer) {
 			return null;
 
 		const name = bytes.toString("latin1", nameStart, nameEnd);
-		if (entries.has(name)) return null;
+		if (
+			entries.has(name) ||
+			name.startsWith("/") ||
+			/^[a-z]:/i.test(name) ||
+			name.includes("\\") ||
+			name.includes("\0") ||
+			name.split("/").includes("..")
+		)
+			return null;
 		entries.set(name, {
 			utf8: flags & 0x0800,
 			start: local,
@@ -498,19 +509,38 @@ export function openXmlPackage(bytes: Buffer) {
 	return entries;
 }
 
+const xmlMediaType =
+	/^(?:[^;]*[+/]xml|application\/vnd\.openxmlformats-officedocument\.vmlDrawing)(?=\s*;|$)/i;
+const xmlStart =
+	/^(?:\xef\xbb\xbf|\xff\xfe|\xfe\xff)?[ \t\r\n]*<(?:!DOCTYPE\b|!--|\??[a-z_:\x80-\xff])/i;
+
 export async function isCompleteWorkbook(bytes: Buffer) {
 	const entries = openXmlPackage(bytes);
 	if (!entries) return false;
 
 	try {
-		if (!(await validWorkbookParts(entries))) return false;
+		const contentType = await validateWorkbookParts(entries);
+		if (!contentType) return false;
+		for (const [name, entry] of entries) {
+			const part = await openXmlPart(entry);
+			const type = contentType(name);
+			if (
+				/\.(?:xml|rels|vml)$/i.test(name) ||
+				xmlMediaType.test(type?.trim() ?? "") ||
+				(type === undefined &&
+					xmlStart.test(part.toString("latin1").replaceAll("\0", "")))
+			) {
+				const [first, second] = part;
+				let encoding = "utf-8";
+				if (first === 0xff && second === 0xfe) encoding = "utf-16le";
+				if (first === 0xfe && second === 0xff) encoding = "utf-16be";
+				scanOpenXml(xmlText(part, encoding), {});
+			}
+		}
+		return true;
 	} catch {
 		return false;
 	}
-	for (const range of entries.values()) {
-		if (!(await validPayload(range))) return false;
-	}
-	return true;
 }
 
 export async function openXmlPart(entry: WorkbookEntry | undefined) {
@@ -588,8 +618,8 @@ export function editXml(xml: string, edits: XmlEdit[]) {
 	return pieces.join("");
 }
 
-export const xmlText = (bytes: Buffer) =>
-	new TextDecoder("utf-8", { fatal: true, ignoreBOM: false }).decode(bytes);
+export const xmlText = (bytes: Buffer, encoding = "utf-8") =>
+	new TextDecoder(encoding, { fatal: true, ignoreBOM: false }).decode(bytes);
 
 export function escapeXml(text: string) {
 	return text

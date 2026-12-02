@@ -134,7 +134,15 @@ export async function saveKnowledgeDraftConfirmation(
 		);
 	if (draft.knowledge_kind === "lesson" && draft.supersedes_item_ids?.length)
 		throw new SaveRefusal(new Refusal(422, "lesson_supersession_unavailable"));
-	if (!(await knowledgeDraftSourcesAvailable(tx, draft.sources)))
+	const {
+		rows: [lock],
+	} = await sql<{ locked: boolean }>`
+		select lock_knowledge_draft_sources(${JSON.stringify(draft.sources)}::jsonb) as locked
+	`.execute(tx);
+	if (
+		!lock?.locked ||
+		!(await knowledgeDraftSourcesAvailable(tx, draft.sources))
+	)
 		throw new SaveRefusal(new Refusal(422, "knowledge_source_unavailable"));
 
 	const { item_id, version } = await createSharedKnowledgeDraft(tx, {

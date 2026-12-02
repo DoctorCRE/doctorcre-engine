@@ -8,6 +8,7 @@ import { docLinkOwnerTransaction, issueDocLink } from "./doc-link.ts";
 import { withPartnerAuth } from "./partner-auth.ts";
 import { sortedHash } from "./save.ts";
 import { copyTest, readSchema } from "./test-copy.ts";
+import { seedDocTestPartners } from "./test-doc-mcp.ts";
 import worker, { partnerApp } from "./worker.ts";
 
 const origin = "https://app.example.test";
@@ -28,7 +29,7 @@ const answer = (
 	sources: string[] = [],
 	text = "Please review the renewal guidance.",
 ) => ({ kind: "answer", text, sources, proposal });
-type Partner = "joe" | "dell";
+type Partner = "a" | "b";
 type Turn = {
 	id: string;
 	state: string;
@@ -109,7 +110,7 @@ async function rig(t: TestContext) {
 	await fixture.setup();
 	const binding = { connectionString };
 	const secret = randomBytes(32).toString("hex");
-	const actors = { joe: randomUUID(), dell: randomUUID() };
+	const actors = { a: randomUUID(), b: randomUUID() };
 	const predecessor = randomUUID();
 	const deal = randomUUID();
 	const aMail = randomUUID();
@@ -128,12 +129,21 @@ async function rig(t: TestContext) {
 		PARTNER_APP_ORIGIN: origin,
 		PARTNER_AUTH_SECRET: secret,
 	};
+	await seedDocTestPartners(db, actors.a, actors.b);
+	const accountSlug = async (actor: Partner) => {
+		const {
+			rows: [account],
+		} = await db.query<{ slug: string }>(
+			"select slug from app_user where id = $1 and is_account_partner",
+			[actors[actor]],
+		);
+		assert.ok(account);
+		return account.slug;
+	};
+	const jobOwnerSlug = await accountSlug("a");
 	await db.query(`
 		begin; set local engine.job = 'old_system';
-		insert into party (id, kind, name) values
-			('${actors.joe}', 'person', 'Example Partner A'), ('${actors.dell}', 'person', 'Example Partner B');
-		insert into app_user (id, slug) values ('${actors.joe}', 'joe'), ('${actors.dell}', 'dell');
-		insert into deal (id, name, owner_user_id) values ('${deal}', 'Example Renewal', '${actors.joe}');
+		insert into deal (id, name, owner_user_id) values ('${deal}', 'Example Renewal', '${actors.a}');
 		insert into knowledge_topic (slug, label) values ('renewal_review', 'Renewal review');
 		insert into knowledge_concept (slug, label, definition, kind)
 			values ('renewal_posture', 'Renewal posture', 'Synthetic renewal guidance.', 'posture')
@@ -144,32 +154,33 @@ async function rig(t: TestContext) {
 			select id, id || '@example.test', 'sender@example.test', 'Example renewal', 'Synthetic private evidence.'
 			from activity where id in ('${aMail}', '${bMail}', '${sharedMail}');
 		insert into activity_about (activity_id, party_id) values
-			('${aMail}', '${actors.joe}'), ('${bMail}', '${actors.dell}'),
-			('${sharedMail}', '${actors.joe}'), ('${sharedMail}', '${actors.dell}');
+			('${aMail}', '${actors.a}'), ('${bMail}', '${actors.b}'),
+			('${sharedMail}', '${actors.a}'), ('${sharedMail}', '${actors.b}');
 		insert into email_mailbox (activity_id, user_id) values
-			('${aMail}', '${actors.joe}'), ('${bMail}', '${actors.dell}'),
-			('${sharedMail}', '${actors.joe}'), ('${sharedMail}', '${actors.dell}');
+			('${aMail}', '${actors.a}'), ('${bMail}', '${actors.b}'),
+			('${sharedMail}', '${actors.a}'), ('${sharedMail}', '${actors.b}');
 		insert into document (id, name, r2_key) values ('${document}', 'Example training note', 'synthetic-training');
 		insert into email_document (email_activity_id, document_id) values ('${sharedMail}', '${document}');
 		insert into reply_draft (email_activity_id, owner_user_id, proposed_by_job, subject, body, evidence)
-			values ('${aMail}', '${actors.joe}', 'old_system', 'Example reply', 'Example draft.', 'Synthetic private evidence.');
+			values ('${aMail}', '${actors.a}', 'old_system', 'Example reply', 'Example draft.', 'Synthetic private evidence.');
 		commit;`);
 	await db.query(await readSchema("partner-auth.sql"));
-	for (const slug of ["joe", "dell"] as const) {
+	for (const actor of ["a", "b"] as const) {
+		const authId = `fixture-partner-${actor}`;
 		await db.query(
 			`insert into doctorcre_auth."user" (id, partner_user_id, name, email, "emailVerified", "createdAt", "updatedAt")
 			values ($1, $2, 'Example Partner', $1 || '@example.test', true, now(), now())`,
-			[slug, actors[slug]],
+			[authId, actors[actor]],
 		);
 		await db.query(
 			`insert into doctorcre_auth.account (id, "userId", "providerId", "accountId", "createdAt", "updatedAt")
 			values ($1, $1, 'google', $1, now(), now())`,
-			[slug],
+			[authId],
 		);
 		const session = await withPartnerAuth(
 			{ appOrigin: origin, connectionString, secret },
 			async ({ auth }) =>
-				(await auth.$context).internalAdapter.createSession(slug),
+				(await auth.$context).internalAdapter.createSession(authId),
 		);
 		const {
 			rows: [saved],
@@ -181,21 +192,21 @@ async function rig(t: TestContext) {
 		const signature = createHmac("sha256", secret)
 			.update(session.token)
 			.digest("base64");
-		sessions.set(slug, {
+		sessions.set(actor, {
 			Cookie: `__Host-doctorcre_session=${encodeURIComponent(`${session.token}.${signature}`)}`,
 			"x-carr-csrf": saved.csrfToken,
 		});
 		const { credential } = await docLinkOwnerTransaction(
 			connectionString,
-			actors[slug],
-			(tx) => issueDocLink(tx, actors[slug]),
+			actors[actor],
+			(tx) => issueDocLink(tx, actors[actor]),
 		);
-		credentials.set(slug, credential);
+		credentials.set(actor, credential);
 	}
 	async function browser(
 		path: string,
 		body?: object | string,
-		slug: Partner | "invalid" | "job" | null = "joe",
+		slug: Partner | "invalid" | "job" | null = "a",
 		writer = true,
 	) {
 		return partnerApp.request(
@@ -203,14 +214,14 @@ async function rig(t: TestContext) {
 			{
 				method: body === undefined ? "GET" : "POST",
 				headers: {
-					...(slug === "joe" || slug === "dell"
+					...(slug === "a" || slug === "b"
 						? sessions.get(slug)
 						: slug === "invalid"
 							? { Cookie: "__Host-doctorcre_session=invalid" }
 							: slug === "job"
 								? {
 										"Engine-Job": "workflow_knowledge_draft",
-										"Engine-For-User": "joe",
+										"Engine-For-User": jobOwnerSlug,
 									}
 								: {}),
 					Origin: origin,
@@ -266,7 +277,7 @@ async function rig(t: TestContext) {
 		await db.query("begin");
 		try {
 			await db.query("select set_config('engine.user_id', $1, true)", [
-				actors.joe,
+				actors.a,
 			]);
 			const kind = options.lesson
 				? "lesson"
@@ -560,7 +571,7 @@ async function rig(t: TestContext) {
 			await tool<{ cards: Card[] }>(slug, claimed, "search_knowledge", params)
 		).cards;
 	};
-	const reader = async (slug: Partner = "joe") =>
+	const reader = async (slug: Partner = "a") =>
 		claim(slug, (await ask(slug, question)).turn);
 	const fullRead = (slug: Partner, claimed: Claim, item_id: string) =>
 		tool<Items>(slug, claimed, "read_knowledge_items", { item_ids: [item_id] });
@@ -569,13 +580,14 @@ async function rig(t: TestContext) {
 			`
 		select knowledge_source_accessible_to($1, $3, $4, null) as a,
 			knowledge_source_accessible_to($2, $3, $4, null) as b`,
-			[actors.joe, actors.dell, activity, sourceDocument],
+			[actors.a, actors.b, activity, sourceDocument],
 		);
 	return {
 		db,
 		env,
 		connectionString,
 		actors,
+		accountSlug,
 		predecessor,
 		deal,
 		aMail,
@@ -719,7 +731,7 @@ async function receiptState(
 			knowledge_user_id: r.actors[slug],
 			request_hash: sortedHash({
 				verb,
-				stamp: { user: slug },
+				stamp: { user: await r.accountSlug(slug) },
 				args: { ...args, turn_id: opened.turn.id },
 			}),
 			answer: saved,
@@ -790,7 +802,7 @@ async function storedGraph(
 }
 async function shared(r: Rig, opened: Chat) {
 	const path = `${chat(opened.conversation_id)}/shares`;
-	const recipient_user_id = r.actors.dell;
+	const recipient_user_id = r.actors.b;
 	const preview = await json<{ review_token: string }>(
 		r.browser(`${path}/preview`, { recipient_user_id }),
 	);
@@ -802,7 +814,7 @@ async function shared(r: Rig, opened: Chat) {
 		201,
 	);
 	const response = await json<{ turns: Turn[]; withheld_turn_count: number }>(
-		r.browser(`/doc/shares/${share_id}`, undefined, "dell"),
+		r.browser(`/doc/shares/${share_id}`, undefined, "b"),
 	);
 	for (const turn of response.turns) {
 		assert.equal(turn.answer?.proposal, null);
@@ -817,19 +829,19 @@ test("Knowledge draft trace R01–R41 commits three exact revisions through Doc 
 	const key = randomUUID();
 	const capture = "Capture the renewal guidance as shared Knowledge.";
 	const baseline = await r.snapshot();
-	const dTurn = await r.ask("joe", capture, { key });
-	const claim = await r.claim("joe", dTurn.turn);
+	const dTurn = await r.ask("a", capture, { key });
+	const claim = await r.claim("a", dTurn.turn);
 	assert.deepEqual(claim.turn.context, { knowledge_draft: true });
-	const prepared = await r.tool("joe", claim, "propose_save", r.rule);
+	const prepared = await r.tool("a", claim, "propose_save", r.rule);
 	assert.deepEqual(prepared, r.rule);
 	await r.unchanged(baseline);
 	assert.deepEqual(
-		await r.tool("joe", claim, "validate_answer", answer(prepared)),
+		await r.tool("a", claim, "validate_answer", answer(prepared)),
 		answer(prepared),
 	);
-	await status(r.finish("joe", claim, answer(prepared)), 204);
+	await status(r.finish("a", claim, answer(prepared)), 204);
 	await r.unchanged(baseline, dTurn, r.rule);
-	const pendingDraft = (await r.history("joe", dTurn)).turns[0];
+	const pendingDraft = (await r.history("a", dTurn)).turns[0];
 	assert.deepEqual(pendingDraft?.answer?.proposal, r.rule);
 	assert.equal(pendingDraft?.confirmation, null);
 
@@ -840,7 +852,7 @@ test("Knowledge draft trace R01–R41 commits three exact revisions through Doc 
 		unauthorized,
 	);
 	await r.refused(
-		r.browser(confirmation(dTurn.turn.id), saveDraft, "dell"),
+		r.browser(confirmation(dTurn.turn.id), saveDraft, "b"),
 		404,
 		"not_found",
 	);
@@ -885,20 +897,20 @@ test("Knowledge draft trace R01–R41 commits three exact revisions through Doc 
 	);
 	await r.unchanged(baseline, dTurn, r.rule);
 
-	const dReceipt = await r.confirm("joe", dTurn, saveDraft);
+	const dReceipt = await r.confirm("a", dTurn, saveDraft);
 	const d = exactResult(dReceipt, "save_draft", "draft");
-	await receiptState(r, dTurn, "joe", dReceipt, saveDraft);
+	await receiptState(r, dTurn, "a", dReceipt, saveDraft);
 	const dGraph = await storedGraph(
 		r,
 		d,
-		"joe",
+		"a",
 		draftEdits.revision.title,
 		null,
 		[],
 		true,
 	);
-	await transitions(r, d, "joe", ["draft"]);
-	const { revision: review } = await r.read("joe", d);
+	await transitions(r, d, "a", ["draft"]);
+	const { revision: review } = await r.read("a", d);
 	assert.partialDeepStrictEqual(review, {
 		item_id: d.item_id,
 		version: d.version,
@@ -913,17 +925,17 @@ test("Knowledge draft trace R01–R41 commits three exact revisions through Doc 
 	});
 	const draftReader = await r.reader();
 	assert.deepEqual(
-		(await r.search("joe", draftReader)).map(({ item_id, version }) => [
+		(await r.search("a", draftReader)).map(({ item_id, version }) => [
 			item_id,
 			version,
 		]),
 		[[r.predecessor, 1]],
 	);
-	assert.deepEqual(await r.fullRead("joe", draftReader, d.item_id), {
+	assert.deepEqual(await r.fullRead("a", draftReader, d.item_id), {
 		items: [],
 		unavailable_ids: [d.item_id],
 	});
-	await status(r.finish("joe", draftReader, answer(null)), 204);
+	await status(r.finish("a", draftReader, answer(null)), 204);
 
 	const afterDraft = await r.snapshot();
 	await r.db.query("begin");
@@ -931,7 +943,7 @@ test("Knowledge draft trace R01–R41 commits three exact revisions through Doc 
 		await r.db.query("select id from doc_turn where id = $1 for update", [
 			dTurn.turn.id,
 		]);
-		assert.deepEqual(await r.confirm("joe", dTurn, saveDraft), {
+		assert.deepEqual(await r.confirm("a", dTurn, saveDraft), {
 			...dReceipt,
 			replayed: true,
 		});
@@ -941,9 +953,9 @@ test("Knowledge draft trace R01–R41 commits three exact revisions through Doc 
 	await r.unchanged(afterDraft);
 
 	const replacement = { ...r.rule, concept_links: [] };
-	const rTurn = await r.pending("dell", replacement);
+	const rTurn = await r.pending("b", replacement);
 	await r.unchanged(afterDraft, rTurn, replacement);
-	assert.equal((await r.history("dell", rTurn)).turns[0]?.confirmation, null);
+	assert.equal((await r.history("b", rTurn)).turns[0]?.confirmation, null);
 	await r.refused(
 		r.browser(
 			confirmation(rTurn.turn.id),
@@ -951,7 +963,7 @@ test("Knowledge draft trace R01–R41 commits three exact revisions through Doc 
 				...approvalEdits,
 				topics: [],
 			}),
-			"dell",
+			"b",
 		),
 		422,
 		"database_refused_the_statement",
@@ -963,7 +975,7 @@ test("Knowledge draft trace R01–R41 commits three exact revisions through Doc 
 			request("approve_live", {
 				revision: { notes: null },
 			}),
-			"dell",
+			"b",
 		),
 		422,
 		"database_refused_the_statement",
@@ -978,7 +990,7 @@ test("Knowledge draft trace R01–R41 commits three exact revisions through Doc 
 
 	const approve = request("approve_live", approvalEdits);
 	await r.db.query("select pg_advisory_lock(1824, 23)");
-	const committing = r.confirm("dell", rTurn, approve);
+	const committing = r.confirm("b", rTurn, approve);
 	try {
 		await waitForLock(r.db, "advisory");
 		assert.deepEqual(await r.snapshot(), afterDraft);
@@ -988,26 +1000,26 @@ test("Knowledge draft trace R01–R41 commits three exact revisions through Doc 
 	}
 	const rReceipt = await committing;
 	const live = exactResult(rReceipt, "approve_live", "approved");
-	await receiptState(r, rTurn, "dell", rReceipt, approve);
+	await receiptState(r, rTurn, "b", rReceipt, approve);
 	const rGraph = await storedGraph(
 		r,
 		live,
-		"dell",
+		"b",
 		approvalEdits.revision.title,
 		r.rule.revision.notes,
 		["advisory"],
 		true,
 	);
-	await transitions(r, live, "dell", ["draft", "proposed", "approved"]);
+	await transitions(r, live, "b", ["draft", "proposed", "approved"]);
 
 	const liveReader = await r.reader();
-	const liveCards = await r.search("joe", liveReader);
+	const liveCards = await r.search("a", liveReader);
 	assert.deepEqual(
 		liveCards.map(({ item_id, version }) => [item_id, version]),
 		[[live.item_id, live.version]],
 	);
 	assert.partialDeepStrictEqual(liveCards[0], { concepts: [concept] });
-	const full = await r.fullRead("joe", liveReader, live.item_id);
+	const full = await r.fullRead("a", liveReader, live.item_id);
 	assert.deepEqual(full.unavailable_ids, []);
 	assert.partialDeepStrictEqual(full.items, [
 		{
@@ -1018,7 +1030,7 @@ test("Knowledge draft trace R01–R41 commits three exact revisions through Doc 
 			supersedes: [r.predecessor],
 		},
 	]);
-	assert.partialDeepStrictEqual((await r.read("joe", live)).revision.scopes, [
+	assert.partialDeepStrictEqual((await r.read("a", live)).revision.scopes, [
 		{ id: rGraph.scope, concept },
 	]);
 	const evidence = `knowledge:${live.item_id}:${live.version}`;
@@ -1030,7 +1042,7 @@ test("Knowledge draft trace R01–R41 commits three exact revisions through Doc 
 		ref: { kind: "knowledge", id: live.item_id },
 		version: live.version,
 	});
-	await status(r.finish("joe", liveReader, answer(null, [evidence])), 204);
+	await status(r.finish("a", liveReader, answer(null, [evidence])), 204);
 	const [{ answer: cited }] = await r.store(
 		"select answer from doc_turn where id = $1",
 		[liveReader.turn.id],
@@ -1040,14 +1052,14 @@ test("Knowledge draft trace R01–R41 commits three exact revisions through Doc 
 	]);
 
 	const afterLive = await r.snapshot();
-	assert.deepEqual(await r.confirm("dell", rTurn, approve), {
+	assert.deepEqual(await r.confirm("b", rTurn, approve), {
 		...rReceipt,
 		replayed: true,
 	});
 	await r.unchanged(afterLive);
-	const lTurn = await r.pending("joe", r.lesson);
+	const lTurn = await r.pending("a", r.lesson);
 	await r.unchanged(afterLive, lTurn, r.lesson);
-	assert.equal((await r.history("joe", lTurn)).turns[0]?.confirmation, null);
+	assert.equal((await r.history("a", lTurn)).turns[0]?.confirmation, null);
 	await r.refused(
 		r.browser(
 			confirmation(lTurn.turn.id),
@@ -1060,22 +1072,22 @@ test("Knowledge draft trace R01–R41 commits three exact revisions through Doc 
 	);
 	await r.unchanged(afterLive, lTurn, r.lesson);
 	const approveLesson = request("approve_live", lessonEdits);
-	const lReceipt = await r.confirm("joe", lTurn, approveLesson);
+	const lReceipt = await r.confirm("a", lTurn, approveLesson);
 	const lesson = exactResult(lReceipt, "approve_live", "reference");
-	await receiptState(r, lTurn, "joe", lReceipt, approveLesson);
+	await receiptState(r, lTurn, "a", lReceipt, approveLesson);
 	await storedGraph(
 		r,
 		lesson,
-		"joe",
+		"a",
 		r.lesson.revision.title,
 		r.lesson.revision.notes,
 		[],
 		false,
 	);
-	await transitions(r, lesson, "joe", ["draft", "reference"]);
+	await transitions(r, lesson, "a", ["draft", "reference"]);
 	const final = await r.snapshot();
 	const lessonReader = await r.reader();
-	const historical = await r.search("joe", lessonReader, {
+	const historical = await r.search("a", lessonReader, {
 		topic,
 		concept,
 		include_lessons: true,
@@ -1090,7 +1102,7 @@ test("Knowledge draft trace R01–R41 commits three exact revisions through Doc 
 		},
 	);
 	assert.deepEqual(
-		(await r.search("joe", lessonReader)).map(({ item_id }) => item_id),
+		(await r.search("a", lessonReader)).map(({ item_id }) => item_id),
 		[live.item_id],
 	);
 	const historyView = await shared(r, dTurn);
@@ -1100,9 +1112,9 @@ test("Knowledge draft trace R01–R41 commits three exact revisions through Doc 
 	);
 	assert.equal(historyView.withheld_turn_count, 0);
 	for (const [slug, turn, proposal, receipt] of [
-		["joe", dTurn, r.rule, dReceipt],
-		["dell", rTurn, replacement, rReceipt],
-		["joe", lTurn, r.lesson, lReceipt],
+		["a", dTurn, r.rule, dReceipt],
+		["b", rTurn, replacement, rReceipt],
+		["a", lTurn, r.lesson, lReceipt],
 	] as const) {
 		const stored = (await r.history(slug, turn)).turns[0];
 		assert.deepEqual(stored?.answer?.proposal, proposal);
@@ -1141,15 +1153,15 @@ test("R04 refuses a Knowledge write on a real second-opinion claim", async (t) =
 	};
 	const poll = () =>
 		json<Claim>(
-			r.mac("link/claim", "joe", report, { "Doc-Link-Backend": "claude" }),
+			r.mac("link/claim", "a", report, { "Doc-Link-Backend": "claude" }),
 		);
 	const initial = await r.ask(
-		"joe",
+		"a",
 		"Capture the renewal guidance as shared Knowledge.",
 	);
 	const start = await poll();
 	assert.equal(start.turn.id, initial.turn.id);
-	await status(r.finish("joe", start, answer(r.rule)), 204);
+	await status(r.finish("a", start, answer(r.rule)), 204);
 	const opinion = await json<Chat>(
 		r.browser(`/doc/turns/${initial.turn.id}/second-opinion`, {
 			idempotency_key: randomUUID(),
@@ -1165,12 +1177,12 @@ test("R04 refuses a Knowledge write on a real second-opinion claim", async (t) =
 	);
 	const old = await r.snapshot();
 	assert.equal(
-		await (await status(r.finish("joe", claim, answer(r.rule)), 422)).text(),
+		await (await status(r.finish("a", claim, answer(r.rule)), 422)).text(),
 		"",
 	);
 	await r.unchanged(old, opinion);
 	assert.equal((await r.inspect(opinion)).answer, null);
-	await status(r.finish("joe", claim, answer(null)), 204);
+	await status(r.finish("a", claim, answer(null)), 204);
 });
 
 test("R09 checks model provenance and rechecks a shared document after mailbox revocation", async (t) => {
@@ -1184,28 +1196,28 @@ test("R09 checks model provenance and rechecks a shared document after mailbox r
 	const proposal = { ...r.rule, sources: [{ document_id: r.document }] };
 	const baseline = await r.snapshot();
 	const opened = await r.ask(
-		"joe",
+		"a",
 		"Capture shared knowledge from the training record.",
 	);
-	const claim = await r.claim("joe", opened.turn);
-	const error = await r.tool("joe", claim, "propose_save", proposal, true);
+	const claim = await r.claim("a", opened.turn);
+	const error = await r.tool("a", claim, "propose_save", proposal, true);
 	assert.partialDeepStrictEqual(error, {
 		error: "knowledge_source_unavailable",
 	});
-	const item = (await r.fullRead("joe", claim, guide)).items[0];
+	const item = (await r.fullRead("a", claim, guide)).items[0];
 	assert.ok(item);
 	assert.partialDeepStrictEqual(item.sources, [{ document_id: r.document }]);
 	assert.deepEqual(
-		await r.tool("joe", claim, "propose_save", proposal),
+		await r.tool("a", claim, "propose_save", proposal),
 		proposal,
 	);
 	await status(
-		r.finish("joe", claim, answer(proposal, [`knowledge:${guide}:1`])),
+		r.finish("a", claim, answer(proposal, [`knowledge:${guide}:1`])),
 		204,
 	);
 	await r.unchanged(baseline, opened, proposal);
 	await r.db.query(`begin; set local engine.job = 'old_system';
-		delete from email_mailbox where (activity_id, user_id) = ('${r.sharedMail}', '${r.actors.joe}');
+		delete from email_mailbox where (activity_id, user_id) = ('${r.sharedMail}', '${r.actors.a}');
 		commit;`);
 	assert.deepEqual(await r.access(null, r.document), [{ a: false, b: true }]);
 	await r.refused(
@@ -1215,10 +1227,51 @@ test("R09 checks model provenance and rechecks a shared document after mailbox r
 	);
 	await r.unchanged(baseline, opened, proposal);
 	await r.confirm(
-		"joe",
+		"a",
 		opened,
 		request("save_draft", { sources: r.rule.sources }),
 	);
+});
+
+test("KD-01 rolls back confirmation when the other partner loses source access while it waits", async (t) => {
+	const r = await rig(t);
+	const migration = await readSchema("add-doc-knowledge-draft-source-lock.sql");
+	await r.db.query("drop function lock_knowledge_draft_sources(jsonb)");
+	await r.db.query(migration);
+	await r.db.query(migration);
+
+	const opened = await r.pending("a");
+	const payload = request("approve_live", {
+		sources: [{ document_id: r.document }, { activity_id: r.sharedMail }],
+	});
+	const baseline = await r.snapshot();
+	assert.deepEqual(await r.access(r.sharedMail, r.document), [
+		{ a: true, b: true },
+	]);
+
+	await r.db.query("begin; set local engine.job = 'old_system'");
+	let response: Promise<Response>;
+	try {
+		await r.db.query("select from document where id = $1 for update", [
+			r.document,
+		]);
+		response = r.browser(confirmation(opened.turn.id), payload);
+		await waitForLock(r.db, "transactionid");
+		await r.db.query(
+			"delete from email_mailbox where activity_id = $1 and user_id = $2",
+			[r.sharedMail, r.actors.b],
+		);
+		await r.db.query("commit");
+	} catch (error) {
+		await r.db.query("rollback");
+		throw error;
+	}
+
+	assert.deepEqual(await r.access(r.sharedMail, r.document), [
+		{ a: true, b: false },
+	]);
+	await r.refused(response, 422, "knowledge_source_unavailable");
+	await r.unchanged(baseline, opened, r.rule);
 });
 
 for (const control of [
@@ -1268,7 +1321,7 @@ for (const control of [
 		}
 		const baseline = await r.snapshot();
 		const cards = await r.search(
-			"joe",
+			"a",
 			await r.reader(),
 			control === "expired"
 				? { ...searchInput, kinds: ["company_rule", "lender_term"] }
@@ -1288,8 +1341,8 @@ test("R42 projects create, historical edit and reload for old and opted-in owner
 	const r = await rig(t);
 	const question = "Capture the renewal guidance as shared Knowledge.";
 	const key = randomUUID();
-	const opened = await r.pending("joe", r.rule, { key });
-	const confirmed = await r.confirm("joe", opened, request("save_draft"));
+	const opened = await r.pending("a", r.rule, { key });
+	const confirmed = await r.confirm("a", opened, request("save_draft"));
 	const baseline = await r.snapshot();
 	const verifyProjection = (
 		legacy: Turn | undefined,
@@ -1303,47 +1356,43 @@ test("R42 projects create, historical edit and reload for old and opted-in owner
 		assert.deepEqual(compatible.confirmation, confirmed.result);
 	};
 	verifyProjection(
-		(await r.ask("joe", question, { key, optIn: false, replay: true })).turn,
-		(await r.ask("joe", question, { key, replay: true })).turn,
+		(await r.ask("a", question, { key, optIn: false, replay: true })).turn,
+		(await r.ask("a", question, { key, replay: true })).turn,
 	);
 	verifyProjection(
-		(await r.history("joe", opened, false)).turns[0],
-		(await r.history("joe", opened)).turns[0],
+		(await r.history("a", opened, false)).turns[0],
+		(await r.history("a", opened)).turns[0],
 	);
 	assert.deepEqual((await r.inspect(opened)).answer.proposal, r.rule);
 	await r.unchanged(baseline);
-	const legacy = await r.ask("joe", "Add a synthetic deal note.", {
+	const legacy = await r.ask("a", "Add a synthetic deal note.", {
 		optIn: false,
 	});
-	const legacyClaim = await r.claim("joe", legacy.turn);
+	const legacyClaim = await r.claim("a", legacy.turn);
 	assert.equal(legacyClaim.turn.context, null);
-	await r.tool("joe", legacyClaim, "propose_save", r.rule, true);
+	await r.tool("a", legacyClaim, "propose_save", r.rule, true);
 	assert.equal(
 		await (
-			await status(r.finish("joe", legacyClaim, answer(r.rule)), 422)
+			await status(r.finish("a", legacyClaim, answer(r.rule)), 422)
 		).text(),
 		"",
 	);
-	await r.tool("joe", legacyClaim, "find", { query: r.deal, kind: "deal" });
+	await r.tool("a", legacyClaim, "find", { query: r.deal, kind: "deal" });
 	const legacyProposal = {
 		kind: "note",
 		source: `deal:${r.deal}`,
 		text: "Example renewal note.",
 	};
 	await status(
-		r.finish(
-			"joe",
-			legacyClaim,
-			answer(legacyProposal, [legacyProposal.source]),
-		),
+		r.finish("a", legacyClaim, answer(legacyProposal, [legacyProposal.source])),
 		204,
 	);
-	const oldCard = (await r.history("joe", legacy, false)).turns[0];
+	const oldCard = (await r.history("a", legacy, false)).turns[0];
 	assert.partialDeepStrictEqual(oldCard?.answer?.proposal, {
 		kind: "note",
 		text: legacyProposal.text,
 	});
-	assert.deepEqual(oldCard, (await r.history("joe", legacy)).turns[0]);
+	assert.deepEqual(oldCard, (await r.history("a", legacy)).turns[0]);
 
 	const edit = `${chat(opened.conversation_id)}/turns/${opened.turn.id}/edit`;
 	const correction = { question, idempotency_key: randomUUID() };
@@ -1355,10 +1404,10 @@ test("R42 projects create, historical edit and reload for old and opted-in owner
 		knowledge_draft: true,
 	});
 	await status(
-		r.finish("joe", await r.claim("joe", edited.turn), answer(r.rule)),
+		r.finish("a", await r.claim("a", edited.turn), answer(r.rule)),
 		204,
 	);
-	const editReceipt = await r.confirm("joe", edited, request("save_draft"));
+	const editReceipt = await r.confirm("a", edited, request("save_draft"));
 	const olderEdit = await json<Chat>(r.browser(edit, correction));
 	const compatibleEdit = await json<Chat>(
 		r.browser(`${edit}?knowledge_draft=1`, correction),
@@ -1376,10 +1425,10 @@ test("R42 projects create, historical edit and reload for old and opted-in owner
 
 test("R43 refuses changed action, edit or turn under the same committed key", async (t) => {
 	const r = await rig(t);
-	const first = await r.pending("dell");
-	const second = await r.pending("dell");
+	const first = await r.pending("b");
+	const second = await r.pending("b");
 	const approval = request("approve_live", approvalEdits);
-	const receipt = await r.confirm("dell", first, approval);
+	const receipt = await r.confirm("b", first, approval);
 	const before = await r.snapshot();
 	for (const [turn, payload] of [
 		[first, { ...approval, action: "save_draft" }],
@@ -1387,21 +1436,21 @@ test("R43 refuses changed action, edit or turn under the same committed key", as
 		[second, approval],
 	] as const) {
 		await r.refused(
-			r.browser(confirmation(turn.turn.id), payload, "dell"),
+			r.browser(confirmation(turn.turn.id), payload, "b"),
 			409,
 			"key_reuse",
 		);
 		await r.unchanged(before, second, r.rule);
 	}
 	assert.deepEqual(
-		(await r.history("dell", first)).turns[0]?.confirmation,
+		(await r.history("b", first)).turns[0]?.confirmation,
 		receipt.result,
 	);
 });
 
 test("R44 competing actions produce one committed revision and receipt", async (t) => {
 	const r = await rig(t);
-	const opened = await r.pending("joe");
+	const opened = await r.pending("a");
 	const attempts = [request("save_draft"), request("approve_live")];
 	await r.db.query("begin");
 	let requests: Promise<Response>[] = [];
@@ -1429,11 +1478,11 @@ test("R44 competing actions produce one committed revision and receipt", async (
 		const status = attempt.action === "save_draft" ? "draft" : "approved";
 		const receipt = await json<Receipt>(response);
 		const saved = exactResult(receipt, attempt.action, status);
-		await receiptState(r, opened, "joe", receipt, attempt);
+		await receiptState(r, opened, "a", receipt, attempt);
 		await storedGraph(
 			r,
 			saved,
-			"joe",
+			"a",
 			r.rule.revision.title,
 			r.rule.revision.notes,
 			["advisory"],
@@ -1452,22 +1501,22 @@ test("R44 competing actions produce one committed revision and receipt", async (
 
 test("R45 reviewed share withholds the private evidence turn and later otherwise-safe card", async (t) => {
 	const r = await rig(t);
-	const prefix = await r.ask("joe", "A shareable opening.");
+	const prefix = await r.ask("a", "A shareable opening.");
 	await status(
-		r.finish("joe", await r.claim("joe", prefix.turn), answer(null)),
+		r.finish("a", await r.claim("a", prefix.turn), answer(null)),
 		204,
 	);
 	const { conversation_id } = prefix;
-	const unsafe = await r.ask("joe", "Review a private source.", {
+	const unsafe = await r.ask("a", "Review a private source.", {
 		conversation_id,
 	});
-	const claim = await r.claim("joe", unsafe.turn);
+	const claim = await r.claim("a", unsafe.turn);
 	const source = `email:${r.aMail}`;
-	await r.tool("joe", claim, "read_mail", { activity_id: r.aMail });
+	await r.tool("a", claim, "read_mail", { activity_id: r.aMail });
 	assert.deepEqual(await r.access(r.aMail, null), [{ a: true, b: false }]);
 	assert.partialDeepStrictEqual(
 		await r.tool(
-			"joe",
+			"a",
 			claim,
 			"propose_save",
 			{
@@ -1480,18 +1529,18 @@ test("R45 reviewed share withholds the private evidence turn and later otherwise
 	);
 	await status(
 		r.finish(
-			"joe",
+			"a",
 			claim,
 			answer(r.rule, [source], "Synthetic private first suffix."),
 		),
 		204,
 	);
-	await r.confirm("joe", unsafe, request("save_draft"));
-	const later = await r.pending("joe", r.lesson, {
+	await r.confirm("a", unsafe, request("save_draft"));
+	const later = await r.pending("a", r.lesson, {
 		conversation_id,
 		text: "Synthetic private later suffix.",
 	});
-	await r.confirm("joe", later, request("approve_live"));
+	await r.confirm("a", later, request("approve_live"));
 	const before = await r.snapshot();
 	const saved = [await r.inspect(unsafe), await r.inspect(later)];
 	assert.deepEqual(saved[0]?.share_sources, [{ kind: "email", id: r.aMail }]);
@@ -1509,7 +1558,7 @@ test("R45 reviewed share withholds the private evidence turn and later otherwise
 
 test("R46–R50 reject malformed requests, identity, missing and unknown fields, and wrong proposals without writes", async (t) => {
 	const r = await rig(t);
-	const opened = await r.pending("joe");
+	const opened = await r.pending("a");
 	const path = confirmation(opened.turn.id);
 	const valid = request("save_draft");
 	const baseline = await r.snapshot();
@@ -1546,18 +1595,18 @@ test("R46–R50 reject malformed requests, identity, missing and unknown fields,
 		assert.deepEqual(violation.fields, [field]);
 		await r.unchanged(baseline, opened, r.rule);
 	}
-	const noProposal = await r.ask("joe", "Answer a synthetic question.");
+	const noProposal = await r.ask("a", "Answer a synthetic question.");
 	await status(
-		r.finish("joe", await r.claim("joe", noProposal.turn), answer(null)),
+		r.finish("a", await r.claim("a", noProposal.turn), answer(null)),
 		204,
 	);
-	const old = await r.ask("joe", "Add one synthetic note.");
-	const claim = await r.claim("joe", old.turn);
-	await r.tool("joe", claim, "find", { query: r.deal, kind: "deal" });
+	const old = await r.ask("a", "Add one synthetic note.");
+	const claim = await r.claim("a", old.turn);
+	await r.tool("a", claim, "find", { query: r.deal, kind: "deal" });
 	const source = `deal:${r.deal}`;
 	await status(
 		r.finish(
-			"joe",
+			"a",
 			claim,
 			answer({ kind: "note", source, text: "Example note." }, [source]),
 		),
@@ -1571,14 +1620,14 @@ test("R46–R50 reject malformed requests, identity, missing and unknown fields,
 		);
 	}
 	await r.unchanged(baseline, opened, r.rule);
-	await r.confirm("joe", opened, request("save_draft"));
+	await r.confirm("a", opened, request("save_draft"));
 });
 
 test("R51–R52 real SQL decision and writer faults roll back and leave a retryable card", async (t) => {
 	const r = await rig(t);
-	const stale = await r.pending("joe");
-	const absentWriter = await r.pending("joe");
-	const failedWriter = await r.pending("joe");
+	const stale = await r.pending("a");
+	const absentWriter = await r.pending("a");
+	const failedWriter = await r.pending("a");
 	const baseline = await r.snapshot();
 	await r.db.query(`
 		create function force_stale_decision() returns trigger language plpgsql as $$
@@ -1595,7 +1644,7 @@ test("R51–R52 real SQL decision and writer faults roll back and leave a retrya
 	await r.db.query("drop trigger force_stale_decision on knowledge_revision");
 	const missing = request("approve_live");
 	await r.refused(
-		r.browser(confirmation(absentWriter.turn.id), missing, "joe", false),
+		r.browser(confirmation(absentWriter.turn.id), missing, "a", false),
 		503,
 		"database_unavailable",
 	);
@@ -1619,8 +1668,8 @@ test("R51–R52 real SQL decision and writer faults roll back and leave a retrya
 		[absentWriter, missing],
 		[failedWriter, failed],
 	] as const) {
-		const receipt = await r.confirm("joe", turn, payload);
-		await receiptState(r, turn, "joe", receipt, payload);
+		const receipt = await r.confirm("a", turn, payload);
+		await receiptState(r, turn, "a", receipt, payload);
 	}
 	assert.deepEqual(
 		await r.store("select count(*)::int as count from save_receipt"),
@@ -1691,7 +1740,7 @@ async function hosted(
 test("R02 and R53 use shared Mac and hosted answer validation and enforce the skill allowlist", async (t) => {
 	const r = await rig(t);
 	const baseline = await r.snapshot();
-	const good = await r.ask("joe", "Capture a shareable rule.");
+	const good = await r.ask("a", "Capture a shareable rule.");
 	await hosted(r, t, good, answer(r.rule));
 	assert.partialDeepStrictEqual(await r.inspect(good), {
 		state: "answered",
@@ -1699,15 +1748,15 @@ test("R02 and R53 use shared Mac and hosted answer validation and enforce the sk
 		confirmation_key: null,
 	});
 	const invalid = { ...r.rule, sources: [] };
-	const macInvalid = await r.ask("joe", "Capture a shareable rule.");
-	const claimed = await r.claim("joe", macInvalid.turn);
+	const macInvalid = await r.ask("a", "Capture a shareable rule.");
+	const claimed = await r.claim("a", macInvalid.turn);
 	assert.equal(
-		await (await status(r.finish("joe", claimed, answer(invalid)), 422)).text(),
+		await (await status(r.finish("a", claimed, answer(invalid)), 422)).text(),
 		"",
 	);
 	assert.equal((await r.inspect(macInvalid)).answer, null);
-	await status(r.finish("joe", claimed, answer(r.rule)), 204);
-	const hostedInvalid = await r.ask("joe", "Capture a shareable rule.");
+	await status(r.finish("a", claimed, answer(r.rule)), 204);
+	const hostedInvalid = await r.ask("a", "Capture a shareable rule.");
 	await hosted(r, t, hostedInvalid, answer(invalid));
 	assert.partialDeepStrictEqual(await r.inspect(hostedInvalid), {
 		state: "failed",
@@ -1722,20 +1771,18 @@ test("R02 and R53 use shared Mac and hosted answer validation and enforce the sk
 		turns: [skillTurn],
 	} = await json<{ turns: Turn[] }>(r.browser(chat(conversation_id)));
 	assert.ok(skillTurn);
-	const skillClaim = await r.claim("joe", skillTurn);
+	const skillClaim = await r.claim("a", skillTurn);
 	const source = `deal:${r.deal}`;
-	await r.tool("joe", skillClaim, "read", { source });
+	await r.tool("a", skillClaim, "read", { source });
 	const skillAnswer = answer(r.rule, [source]);
 	assert.equal(
-		await (await status(r.finish("joe", skillClaim, skillAnswer), 422)).text(),
+		await (await status(r.finish("a", skillClaim, skillAnswer), 422)).text(),
 		"",
 	);
-	await status(r.finish("joe", skillClaim, answer(null, [source])), 204);
-	const optedInSkill = await r.ask(
-		"joe",
-		"Draft an example requirement email.",
-		{ conversation_id },
-	);
+	await status(r.finish("a", skillClaim, answer(null, [source])), 204);
+	const optedInSkill = await r.ask("a", "Draft an example requirement email.", {
+		conversation_id,
+	});
 	assert.equal(
 		Object.hasOwn((await r.inspect(optedInSkill)).context, "knowledge_draft"),
 		false,
