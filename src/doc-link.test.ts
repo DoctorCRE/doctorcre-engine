@@ -12,6 +12,7 @@ import { docLinkOwnerTransaction } from "./doc-link.ts";
 import type { DocProviderReport } from "./doc-models.ts";
 import { docLinkPromptBoundary } from "./doc-prompt.ts";
 import { claimDocWork } from "./doc-queue.ts";
+import { channelTest } from "./live/test-channel.ts";
 import { withPartnerAuth } from "./partner-auth.ts";
 import { isArguments } from "./save-door.ts";
 import { copyTest, readSchema } from "./test-copy.ts";
@@ -48,7 +49,7 @@ async function runSubtest(
 
 async function exerciseDocLink(
 	t: TestContext,
-	scenario: "journey" | "polling" | "judgment" | "stop",
+	scenario: "journey" | "polling" | "judgment" | "stop" | "live",
 ) {
 	const { db, setup, cleanup, connectionString } = copyTest();
 	const reader = `doc_read_${randomUUID().replaceAll("-", "")}`;
@@ -121,13 +122,13 @@ async function exerciseDocLink(
 		readDatabase.username = reader;
 		const writeDatabase = new URL(connectionString);
 		writeDatabase.username = writer;
-		const env = {
+		const env: Partial<WorkerEnv["Bindings"]> = {
 			DATABASE: { connectionString: readDatabase.href },
 			DATABASE_WRITER: { connectionString: writeDatabase.href },
 			PARTNER_AUTH_DATABASE: { connectionString },
 			PARTNER_APP_ORIGIN: appOrigin,
 			PARTNER_AUTH_SECRET: secret,
-		} satisfies Partial<WorkerEnv["Bindings"]>;
+		};
 		const request = async (input: RequestInfo | URL, init?: RequestInit) => {
 			const request = new Request(input, init);
 			const app =
@@ -188,6 +189,31 @@ async function exerciseDocLink(
 		}
 		const revoke = (partner: typeof first, suffix = "") =>
 			send({ ...partner, ...proof }, "POST", `/revoke${suffix}`);
+		async function queueLinkRequests<First, Second>(
+			startFirst: () => Promise<First>,
+			startSecond: () => Promise<Second>,
+		) {
+			await db.query("begin");
+			await db.query(
+				"select 1 from next.doc_link where owner_user_id = $1 for update",
+				[appUserId],
+			);
+			const firstRequest = startFirst();
+			let secondRequest: Promise<Second> | undefined;
+			try {
+				const firstPid = await blockedBy(db, firstRequest);
+				assert.ok(firstPid, "First request did not wait for the lock");
+				secondRequest = startSecond();
+				assert.ok(
+					await blockedBy(db, secondRequest, firstPid),
+					"Second request did not wait for the lock",
+				);
+			} finally {
+				await db.query("rollback");
+				await Promise.allSettled([firstRequest, secondRequest]);
+			}
+			return Promise.all([firstRequest, secondRequest]);
+		}
 
 		const readinessMigration = await readSchema(
 			"add-doc-link-readiness-by-kind.sql",
@@ -195,6 +221,159 @@ async function exerciseDocLink(
 		const restoreProviderLink = () =>
 			db.query(`alter table next.doc_link_provider
 			add foreign key (owner_user_id) references next.doc_link on delete cascade`);
+		if (scenario === "live") {
+			await db.query(await readSchema("add-doc-link.sql"));
+			await db.query(await readSchema("add-doc-link-readiness.sql"));
+			await db.query(await readSchema("add-doc-link-backend.sql"));
+			await db.query(readinessMigration);
+			await restoreProviderLink();
+
+			const channel = channelTest(t);
+			const upgrades: Request[] = [];
+			let failure: "response" | "throw" | null = null;
+			env.LIVE_CHANNEL = {
+				getByName(name) {
+					assert.equal(name, "partners");
+					return {
+						async fetch(request) {
+							if (request.headers.has("Upgrade")) upgrades.push(request);
+							if (request.method === "DELETE" && failure === "response")
+								return new Response(null, { status: 500 });
+							if (request.method === "DELETE" && failure === "throw")
+								throw new Error("Channel unavailable");
+							return channel.fetch(request);
+						},
+					};
+				},
+			};
+			const connect = (headers?: Record<string, string>) =>
+				request(`${engineOrigin}${linkPath}/live`, {
+					headers: { Upgrade: "websocket", ...headers },
+				});
+			const bearer = (credential: string) => ({
+				Authorization: `Bearer ${credential}`,
+			});
+			const openMac = async (credential: string) => {
+				const response = await connect({
+					...bearer(credential),
+					"x-live-user": "forged",
+					"x-live-link": "forged",
+				});
+				assert.equal(response.status, 101);
+				assert.equal(response.headers.get("Cache-Control"), "no-store");
+				const [client, socket] = channel.lastPair();
+				assert.equal(response.webSocket, client);
+				assert.ok(socket);
+				return socket;
+			};
+			const credential = await issue(first);
+			assert.equal((await connect()).status, 401);
+			assert.equal((await connect(bearer("malformed"))).status, 401);
+			assert.equal((await connect(bearer("X".repeat(43)))).status, 401);
+			assert.equal(
+				(await connect({ ...bearer(credential), Upgrade: "invalid" })).status,
+				426,
+			);
+			assert.equal(
+				(await connect({ ...bearer(credential), Cookie: first.Cookie })).status,
+				401,
+			);
+			assert.equal(upgrades.length, 0);
+			assert.equal((await presence(first)).connected, false);
+			assert.equal((await poll(credential)).status, 204);
+			assert.equal((await presence(first)).connected, true);
+			assert.equal(
+				(
+					await poll(credential, {
+						"Doc-Link-Work-Readiness": '{"chat":null,"mail":null}',
+					})
+				).status,
+				204,
+			);
+			assert.partialDeepStrictEqual(await presence(first), {
+				connected: true,
+				status: "ready",
+				readiness_code: "doc_ready",
+			});
+			await db.query(
+				"update next.doc_link set last_seen_at = statement_timestamp() - interval '31 seconds' where owner_user_id = $1",
+				[appUserId],
+			);
+			assert.equal((await presence(first)).connected, false);
+
+			const disconnected = await openMac(credential);
+			disconnected.close(1000);
+			assert.equal((await presence(first)).connected, false);
+			const mac = await openMac(credential);
+			const upgrade = upgrades.at(-1);
+			assert.ok(upgrade);
+			assert.equal(upgrade.headers.has("Authorization"), false);
+			const linkId = createHash("sha256").update(credential).digest("hex");
+			const tags = channel.context.getTags(mac);
+			assert.deepEqual(
+				new Set(tags),
+				new Set([
+					"mac",
+					`user:${appUserId}`,
+					`mac:${linkId}`,
+					`user:${appUserId}:mac`,
+				]),
+			);
+			assert.partialDeepStrictEqual(mac.frames[0], { type: "hello", seq: 0 });
+			assert.equal((await presence(first)).connected, true);
+			assert.equal((await presence(second)).connected, false);
+			channel.message(mac, '{"type":"readiness","readiness":"ready"}');
+			channel.wake();
+			assert.deepEqual(mac.deserializeAttachment(), {
+				userId: appUserId,
+				readiness: "ready",
+			});
+			channel.message(mac, '{"type":"readiness","readiness":"plan_limited"}');
+			channel.message(mac, '{"type":"readiness","readiness":"invalid"}');
+			channel.message(mac, "not JSON");
+			assert.deepEqual(mac.deserializeAttachment(), {
+				userId: appUserId,
+				readiness: "plan_limited",
+			});
+
+			const anotherMac = await openMac(credential);
+			const otherMac = await openMac(await issue(second));
+			failure = "response";
+			const failedRotation = await send({ ...first, ...proof }, "POST");
+			assert.equal(failedRotation.status, 503);
+			assert.deepEqual(await failedRotation.json(), {
+				error: "doc_link_unavailable",
+			});
+			assert.equal((await connect(bearer(credential))).status, 101);
+			assert.equal(mac.readyState, WebSocket.OPEN);
+			failure = null;
+			const [replacement, competingUpgrade] = await queueLinkRequests(
+				() => issue(first),
+				() => connect(bearer(credential)),
+			);
+			assert.equal(competingUpgrade.status, 401);
+			for (const socket of [mac, anotherMac])
+				assert.equal(socket.closed?.code, 1000);
+			assert.equal(otherMac.readyState, WebSocket.OPEN);
+			assert.equal((await connect(bearer(credential))).status, 401);
+			channel.wake();
+			assert.equal((await channel.fetch(upgrade)).status, 401);
+			assert.equal((await presence(first)).connected, false);
+
+			const replacementMac = await openMac(replacement);
+			failure = "throw";
+			assert.equal((await revoke(first)).status, 503);
+			assert.equal(replacementMac.readyState, WebSocket.OPEN);
+			assert.equal((await presence(first)).connected, true);
+			failure = null;
+			assert.equal((await revoke(first)).status, 204);
+			assert.equal(replacementMac.closed?.code, 1000);
+			assert.equal(otherMac.readyState, WebSocket.OPEN);
+			assert.equal((await connect(bearer(replacement))).status, 401);
+			assert.equal((await presence(first)).connected, false);
+			assert.equal((await presence(second)).connected, true);
+			return;
+		}
 		if (scenario === "stop") {
 			await db.query(await readSchema("add-doc-link.sql"));
 			await db.query(await readSchema("add-doc-link-readiness.sql"));
@@ -1878,32 +2057,6 @@ async function exerciseDocLink(
 			provider: "claude",
 		});
 
-		async function queueLinkRequests<First, Second>(
-			startFirst: () => Promise<First>,
-			startSecond: () => Promise<Second>,
-		) {
-			await db.query("begin");
-			await db.query(
-				"select 1 from next.doc_link where owner_user_id = $1 for update",
-				[appUserId],
-			);
-			const firstRequest = startFirst();
-			let secondRequest: Promise<Second> | undefined;
-			try {
-				const firstPid = await blockedBy(db, firstRequest);
-				assert.ok(firstPid, "First request did not wait for the lock");
-				secondRequest = startSecond();
-				assert.ok(
-					await blockedBy(db, secondRequest, firstPid),
-					"Second request did not wait for the lock",
-				);
-			} finally {
-				await db.query("rollback");
-				await Promise.allSettled([firstRequest, secondRequest]);
-			}
-			return Promise.all([firstRequest, secondRequest]);
-		}
-
 		const [replacement, pollDuringRotation] = await queueLinkRequests(
 			() => issue(first),
 			() => poll(credential),
@@ -1989,7 +2142,13 @@ async function exerciseDocLink(
 	}
 }
 
-for (const scenario of ["journey", "polling", "judgment", "stop"] as const) {
+for (const scenario of [
+	"journey",
+	"polling",
+	"judgment",
+	"stop",
+	"live",
+] as const) {
 	test(`Doc link ${scenario}`, (t) => exerciseDocLink(t, scenario));
 }
 
