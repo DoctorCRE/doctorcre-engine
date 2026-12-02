@@ -384,18 +384,20 @@ test("due-time table picks the earliest alarm across flush, day and work items",
 	const backup: live.DueEntry = {
 		key: "backup:u-a",
 		kind: "backup",
+		queue: "turn",
+		workId: "w-1",
 		userId: "u-a",
 		dueAt: 25_000,
 	};
 	const retry: live.DueEntry = {
 		key: "retry:u-a",
 		kind: "credit_retry",
-		userId: "u-a",
 		dueAt: 26_000,
 	};
 	const claim: live.DueEntry = {
 		key: "claim:w-1",
 		kind: "claim_expiry",
+		queue: "turn",
 		userId: "u-a",
 		workId: "w-1",
 		dueAt: 22_000,
