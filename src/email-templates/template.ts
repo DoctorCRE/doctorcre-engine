@@ -167,6 +167,7 @@ export type DealFacts = {
 		kind: "person" | "company";
 		name: string;
 		email: string | null;
+		contact_name?: string | null;
 	}[];
 	confirmed_dates: { kind: string; due_on: string }[];
 };
@@ -229,8 +230,11 @@ function resolve(source: string, facts: DealFacts): string | null {
 	const person = people.length === 1 ? people[0] : undefined;
 	if (!person) return null;
 	if (match.party === "email") return person.email;
-	if (match.party === "first_name")
-		return person.kind === "person" ? firstName(person.name) : null;
+	if (match.party === "first_name") {
+		const name =
+			person.contact_name ?? (person.kind === "person" ? person.name : null);
+		return name === null ? null : firstName(name);
+	}
 	return person.name;
 }
 

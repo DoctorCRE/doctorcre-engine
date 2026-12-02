@@ -111,8 +111,9 @@ async function decisions(t: TestContext, upgraded: boolean) {
 		await db.query(
 			`insert into doctorcre_auth.claude_grant
 			(id, partner_id, client_id, client_name, callback, issuer, resource, scopes, created_at, expires_at)
-			values ($1, $2, 'example', 'Example Claude', 'https://example.test/callback', $3, $4,
-				array['mcp:propose'], now(), now() + interval '720 hours')`,
+			select $1, $2, 'example', 'Example Claude', 'https://example.test/callback', $3, $4,
+				array['mcp:propose'], issued_at, issued_at + interval '720 hours'
+			from (select now() - interval '1 minute' as issued_at) fixture_clock`,
 			[id, joe, issuer, resource],
 		);
 		return id;

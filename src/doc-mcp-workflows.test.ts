@@ -1562,13 +1562,7 @@ test("each record skill starts from its exact bound record with a minimal tool s
 			deal,
 			sameNameDeal,
 			"requirement_email",
-			[
-				"draft_from_template",
-				"read",
-				"read_document_text",
-				"propose_save",
-				"validate_answer",
-			],
+			["read", "read_document_text", "propose_save", "validate_answer"],
 		],
 		[
 			"deal",
@@ -1593,7 +1587,12 @@ test("each record skill starts from its exact bound record with a minimal tool s
 		}>();
 		assert.deepEqual(
 			result.tools.map(({ name }) => name).sort(),
-			[...wanted, "search_knowledge", "read_knowledge_items"].sort(),
+			[
+				...wanted,
+				"search_knowledge",
+				"read_knowledge_items",
+				"draft_from_template",
+			].sort(),
 		);
 		const source = `${kind}:${id}`;
 		const clarify = {

@@ -1,7 +1,7 @@
 import { sql, type Transaction } from "kysely";
 import { z } from "zod";
 import { boardPhase } from "../deals/shared.ts";
-import { docText } from "../doc-record-save.ts";
+import { docText } from "../doc-text.ts";
 import type { DB } from "../next-database.d.ts";
 import { isUuid } from "../uuid.ts";
 import {
@@ -143,13 +143,12 @@ async function readTemplateVendor(db: Transaction<DB>, id: string) {
 	if (!vendor) return null;
 	const outreach =
 		vendor.email === null ? await readVendorOutreach(db, id) : undefined;
+	const recipient =
+		outreach && vendorOutreachReadiness(outreach).eligible_contacts[0];
 	return {
 		...vendor,
-		email:
-			vendor.email ??
-			(outreach &&
-				vendorOutreachReadiness(outreach).eligible_contacts[0]?.email) ??
-			null,
+		contact_name: recipient?.name ?? null,
+		email: vendor.email ?? recipient?.email ?? null,
 	};
 }
 
@@ -295,6 +294,7 @@ export async function draftFromTemplate(
 			kind: vendor.kind === "person" ? "person" : "company",
 			name: vendor.name,
 			email: vendor.email,
+			contact_name: vendor.contact_name,
 		};
 		facts.parties = [
 			...facts.parties.filter(({ role }) => role !== "vendor"),

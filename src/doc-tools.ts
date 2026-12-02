@@ -14,6 +14,10 @@ import {
 } from "./doc-confirmation.ts";
 import { docEmailContext, validateDocEmail } from "./doc-email.ts";
 import {
+	draftFromFileTemplate,
+	fileTemplateInput,
+} from "./doc-file-templates.ts";
+import {
 	type GuidancePage,
 	type KnowledgeEvidence,
 	knowledgeFilters,
@@ -26,6 +30,8 @@ import {
 } from "./doc-knowledge.ts";
 import {
 	checkMandatoryActionRules,
+	checkMandatoryProposalTemplate,
+	emailDeals,
 	unreadAdvisoryRules,
 } from "./doc-knowledge-gates.ts";
 import {
@@ -54,7 +60,6 @@ import {
 	docDueOn,
 	docPlanInputLines,
 	normalizeDocSavePlan,
-	docText as text,
 } from "./doc-record-save.ts";
 import {
 	type DocSkillBindings,
@@ -63,8 +68,11 @@ import {
 	stageSkillInput,
 	stageSkillResult,
 } from "./doc-skill-results.ts";
-import { draftFromTemplate } from "./email-templates/draft.ts";
-import { variantAxes } from "./email-templates/template.ts";
+import { docText as text } from "./doc-text.ts";
+import {
+	draftFromTemplate,
+	templateDraftInput,
+} from "./email-templates/draft.ts";
 import { readNextLeadDocumentText } from "./leads/detail.ts";
 import { nextTransaction, setNextReadViewer } from "./next-connection.ts";
 import type { DB } from "./next-database.d.ts";
@@ -327,9 +335,23 @@ const guidanceChartUnits = new Map<string, NumericFact["unit"]>([
 	["fraction", null],
 	["ratio", null],
 ]);
+type TemplateDraft = Extract<
+	Awaited<ReturnType<typeof draftFromTemplate>>,
+	{ template: object }
+>;
+type TemplateDraftRecord = {
+	template_key: string;
+	template_name: string;
+	status: TemplateDraft["status"];
+	unresolved_axes?: Extract<
+		TemplateDraft,
+		{ status: "choose_variant" }
+	>["questions"][number]["axis"][];
+};
 export type DocClaimState = {
 	reads: number;
 	knowledge_reads?: number;
+	template_drafts?: Record<string, TemplateDraftRecord>;
 	skill_read?: true;
 	skill_artifact?: SkillArtifact;
 	step?: string;
@@ -777,18 +799,30 @@ export function validateDocAnswer(
 		throw new Error("Read the exact skill record first");
 	const candidate = artifact ?? proposal;
 	const staged = state.skill_artifact;
+	const documentTemplate =
+		!readOnly && kind === "answer" && staged?.kind === "document_template";
+	if (
+		documentTemplate &&
+		(artifact !== undefined ||
+			(proposal !== undefined &&
+				(!isArguments(proposal) ||
+					sortedHash(proposal) !== sortedHash(staged))))
+	)
+		throw new Error("Use the exact staged document template");
 	const savedArtifact =
-		kind === "answer" &&
-		staged &&
-		isArguments(candidate) &&
-		!(artifact !== undefined && proposal != null) &&
-		sortedHash(candidate) === sortedHash(staged)
+		documentTemplate ||
+		(kind === "answer" &&
+			staged &&
+			isArguments(candidate) &&
+			!(artifact !== undefined && proposal != null) &&
+			sortedHash(candidate) === sortedHash(staged))
 			? staged
 			: undefined;
 	if (artifact !== undefined && savedArtifact?.kind !== "website_preview")
 		throw new Error("Use the exact staged website preview");
 	if (
 		savedArtifact &&
+		savedArtifact.kind !== "document_template" &&
 		(!skill ||
 			skill.id !== savedArtifact.deal_id ||
 			skill.skill !==
@@ -798,7 +832,10 @@ export function validateDocAnswer(
 	)
 		throw new Error("Use the artifact from this skill");
 	const tour = tourDeal !== undefined && kind === "answer";
-	if (tour !== (stops !== undefined) || (tour && proposal != null))
+	if (
+		tour !== (stops !== undefined) ||
+		(tour && (proposal != null || documentTemplate))
+	)
 		throw new Error("Invalid deal tour answer");
 	const savedStops = stops?.map((stop, index) => {
 		const record = sourceFor(state, stop.sources[0]);
@@ -881,11 +918,12 @@ export function validateDocAnswer(
 	};
 }
 
-async function enforceActionRules(
+async function enforceProposalRules(
 	db: Transaction<DB>,
 	proposal: unknown,
 	context: unknown,
 	state: DocClaimState,
+	question: string,
 ) {
 	const missing_rules = await checkMandatoryActionRules(
 		db,
@@ -895,6 +933,17 @@ async function enforceActionRules(
 	);
 	if (missing_rules.length)
 		throw new DocAnswerRefusal("mandatory_rules_unread", { missing_rules });
+	const refusal = await checkMandatoryProposalTemplate(
+		db,
+		proposal,
+		context,
+		state.template_drafts,
+		question,
+	);
+	if (refusal) {
+		const { error, status: _status, ...details } = refusal;
+		throw new DocAnswerRefusal(error, details);
+	}
 }
 
 export async function validateDocAnswerAsync(
@@ -921,7 +970,13 @@ export async function validateDocAnswerAsync(
 		context,
 	);
 	if (validated.proposal != null)
-		await enforceActionRules(db, validated.proposal, context, state);
+		await enforceProposalRules(
+			db,
+			validated.proposal,
+			context,
+			state,
+			question,
+		);
 	if (validated.kind === "answer") {
 		const deals = new Set(
 			Object.values(state.sources).flatMap(({ ref }) =>
@@ -994,8 +1049,8 @@ export function registerDocTools(
 
 	function canReadDeal(id: string) {
 		return (
-			id === deal ||
-			state.sources[`deal:${id}`] ||
+			(id === deal && (!skill || state.skill_read === true)) ||
+			Object.hasOwn(state.sources, `deal:${id}`) ||
 			Object.values(state.exact_mail ?? {}).some(
 				({ deal_id }) => deal_id === id,
 			)
@@ -1069,7 +1124,7 @@ export function registerDocTools(
 		return answerTool(async () => {
 			const proposal = propose(args, state, context);
 			await readTransaction((db) =>
-				enforceActionRules(db, proposal, context, state),
+				enforceProposalRules(db, proposal, context, state, question),
 			);
 			return hideMailAnswerReviewLinks({ proposal }).proposal;
 		});
@@ -1275,41 +1330,93 @@ export function registerDocTools(
 		);
 	}
 
-	function registerTemplateDraft(deal: string) {
-		const answer = <T extends readonly [string, ...string[]]>(values: T) =>
-			z.enum(values).optional();
+	if (!readOnly) {
 		server.registerTool(
 			"draft_from_template",
 			{
 				description:
-					"Draft this deal's email from a company template. Pass template_key, or leave it out to use the template for the deal's phase. Pass answers only with what the partner said when asked to choose. Unfilled slots stay in the text as [[FILL: ...]] or [[CHOOSE: ...]] and come back in unfilled: list each one for the partner and never invent a value. Propose the result with new_email.",
-				inputSchema: z.strictObject({
-					template_key: z
-						.string()
-						.regex(/^[a-z][a-z0-9_]*$/)
-						.optional(),
-					answers: z
-						.strictObject({
-							property_type: answer(variantAxes.property_type),
-							financing: answer(variantAxes.financing),
-							space: answer(variantAxes.space),
-							tone: answer(variantAxes.tone),
-						})
-						.optional(),
-				}),
+					"Draft an email from a company template. Pass the deal, event or vendor when applicable. Use the partner's answers for variant choices and list the unfilled slots for the partner.",
+				inputSchema: templateDraftInput,
 			},
-			({ template_key, answers }) => {
-				if (!state.skill_read || state.failed)
+			(args) => {
+				if (skill?.kind === "deal" && !state.skill_read)
 					throw new Error("Read the exact skill record first");
-				return readKnowledge((db) =>
-					draftFromTemplate(db, {
-						deal,
-						...(template_key !== undefined && { template_key }),
-						...(answers !== undefined && { answers }),
-					}),
-				);
+				return readKnowledge(async (db) => {
+					const draftDeals =
+						draft && Object.hasOwn(state.sources, `reply_draft:${draft.id}`)
+							? await emailDeals(db, draft.activity_id)
+							: [];
+					const mailDeals = new Set([
+						...draftDeals,
+						...Object.values(state.exact_mail ?? {}).flatMap(({ deal_id }) =>
+							deal_id === null ? [] : [deal_id],
+						),
+					]);
+					const [mailDeal] = mailDeals.size === 1 ? mailDeals : [];
+					const effectiveDeal =
+						args.deal_id ??
+						deal ??
+						(skill?.kind === "deal" ? skill.id : mailDeal);
+					if (
+						effectiveDeal &&
+						!canReadDeal(effectiveDeal) &&
+						!draftDeals.includes(effectiveDeal)
+					)
+						return null;
+					const result = await draftFromTemplate(db, {
+						...args,
+						...(effectiveDeal && { deal: effectiveDeal }),
+						...(vendor && { vendor }),
+					});
+					if (result?.template) {
+						const { key, name } = result.template;
+						state.template_drafts = {
+							...state.template_drafts,
+							[key]: {
+								template_key: key,
+								template_name: name,
+								status: result.status,
+								...(result.status === "choose_variant" && {
+									unresolved_axes: result.questions.map(({ axis }) => axis),
+								}),
+							},
+						};
+					}
+					return result;
+				});
 			},
 		);
+		if (turnId && skillBindings?.DEAL_DOCUMENTS)
+			server.registerTool(
+				"draft_from_file_template",
+				{
+					description:
+						"Fill a company Word or Excel template for an authorized deal and stage the resulting file for the partner to review and confirm.",
+					inputSchema: fileTemplateInput,
+				},
+				async (args) => {
+					if (state.failed || state.choices)
+						throw new Error("Choose an authorized source first");
+					const result = await readTransaction((db) =>
+						draftFromFileTemplate(db, args, {
+							turnId,
+							bindings: skillBindings,
+							state,
+							canReadDeal,
+							missingRules: (db, { concepts, ...target }) =>
+								checkMandatoryActionRules(
+									db,
+									{ kind: "draft_from_file_template", ...target },
+									context,
+									state.sources,
+									concepts,
+								),
+						}),
+					);
+					const response = toolResult(result);
+					return "error" in result ? { ...response, isError: true } : response;
+				},
+			);
 	}
 
 	if (skill) {
@@ -1349,7 +1456,6 @@ export function registerDocTools(
 				},
 				proposeSave,
 			);
-			if (skill.kind === "deal") registerTemplateDraft(skill.id);
 		} else if (!readOnly && turnId && skillBindings) {
 			server.registerTool(
 				"stage_skill_result",

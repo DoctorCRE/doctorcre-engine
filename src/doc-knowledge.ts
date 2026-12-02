@@ -368,6 +368,7 @@ export async function readKnowledgeItems(
 ) {
 	const { rows } = await sql<{
 		item: ReadRevision & {
+			status: "approved" | "reference";
 			vendor_party_id: string | null;
 			loan_program: string | null;
 			gate_on: string[];
@@ -383,7 +384,7 @@ export async function readKnowledgeItems(
 	}>`
 		select to_jsonb(revision) || jsonb_build_object(
 			'freshness', ${nullableFreshness}, 'vendor_party_id', r.vendor_party_id,
-			'loan_program', r.loan_program, 'gate_on', r.gate_on,
+			'loan_program', r.loan_program, 'gate_on', r.gate_on, 'status', r.status,
 			'overrides', (select coalesce(jsonb_agg(o order by o.todo_key, o.deal_id nulls last, o.id), '[]')
 				from (${activeOverrides(deal_id ?? null)}) o),
 			'supersedes', array(select edge.supersedes_item_id from knowledge_supersession edge

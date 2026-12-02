@@ -106,7 +106,7 @@ test("copies each reply draft with its decision and failed try, and on a rerun a
 	]);
 	// biome-ignore format: one row per line
 	assert.deepEqual(await rows(`select record ->> 'id' as id, action, new_value ->> 'status' as status, changed_by_user_id, changed_by_job, changed_for_user_id,
-  changed_at::text from change where table_name = 'reply_draft' order by record ->> 'id', id`), [
+  changed_at::text from change where table_name = 'reply_draft' order by record ->> 'id', change.id`), [
 		"#70 insert pending - old_system - 2024-01-01 15:00:00+00",
 		"#71 insert pending - old_system - 2024-01-01 15:00:00+00",
 		"#71 update dismissed #01 - - 2024-01-02 00:00:00+00",

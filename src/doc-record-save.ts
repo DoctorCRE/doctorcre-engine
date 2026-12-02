@@ -9,6 +9,7 @@ import { addDeal, dealOpeningPhaseRefusal } from "./deals/next-change.ts";
 import { addDealParty, removeDealParty } from "./deals/participants.ts";
 import { createDocEmailDraft, docEmailValues } from "./doc-email.ts";
 import { selectDocClientContacts } from "./doc-reads.ts";
+import { docText } from "./doc-text.ts";
 import { sqlState } from "./failure.ts";
 import type { DB } from "./next-database.d.ts";
 import { ACTING_USER } from "./next-save.ts";
@@ -17,12 +18,6 @@ import { SaveRefusal, sortedHash } from "./save.ts";
 import { searchableLead } from "./search/records.ts";
 import { isUuid } from "./uuid.ts";
 
-export const docText = z
-	.string()
-	.trim()
-	.min(1)
-	.max(4000)
-	.refine((value) => value.isWellFormed() && !value.includes("\0"));
 export const docDueOn = z
 	.string()
 	.nullable()

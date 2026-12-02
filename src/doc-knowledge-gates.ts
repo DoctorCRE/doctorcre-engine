@@ -5,6 +5,7 @@ import {
 	matchingDealScope,
 	phaseOfDeal,
 } from "./doc-knowledge.ts";
+import { checkMandatoryEmailTemplate } from "./email-templates/draft.ts";
 import { dealKnowledgeTraits } from "./knowledge/market.ts";
 import type { DB } from "./next-database.d.ts";
 import { isArguments } from "./save-door.ts";
@@ -45,14 +46,16 @@ const dealContext = (ids: string[]) => sql`
 async function applicableRules(
 	db: Transaction<DB>,
 	deals: string[],
-	gate: { actions: MandatoryAction[] | null } | { questionConcepts: string[] },
+	gate:
+		| { actions: MandatoryAction[] | null; concepts?: readonly string[] }
+		| { questionConcepts: string[] },
 ) {
 	const advisory = "questionConcepts" in gate;
-	const questionConcepts = advisory ? gate.questionConcepts : [];
+	const concepts = advisory ? gate.questionConcepts : (gate.concepts ?? []);
 	const actions = advisory ? null : gate.actions;
 	const { rows } = await sql<Rule>`
 		with ${dealContext(deals)}, matched as (
-			select concept from active union select unnest(${questionConcepts}::text[])
+			select concept from active union select unnest(${[...concepts]}::text[])
 		)
 		select r.item_id, r.version, r.title, r.gate_on,
 			coalesce(scope.concept, linked.concept) as concept
@@ -136,6 +139,16 @@ function contextDeal(value: unknown) {
 const targetRef = (target: unknown) =>
 	isArguments(target) ? target.ref : undefined;
 
+export async function emailDeals(db: Transaction<DB>, activity: string | null) {
+	const { rows } = await sql<{ deal_id: string }>`
+		select distinct about.deal_id
+		from activity_about about join deal d on d.id = about.deal_id
+		where about.activity_id = ${activity}::uuid
+		order by about.deal_id
+	`.execute(db);
+	return rows.map(({ deal_id }) => deal_id);
+}
+
 async function actionTargets(
 	db: Transaction<DB>,
 	proposal: unknown,
@@ -157,17 +170,18 @@ async function actionTargets(
 		case "reply_draft":
 		case "reply_revision": {
 			const id = isArguments(target) && isUuid(target.id) ? target.id : null;
-			const { rows } = await sql<{ deal_id: string }>`
-				select distinct about.deal_id
-				from activity_about about join deal d on d.id = about.deal_id
-				where about.activity_id = ${
-					proposal.kind === "reply_draft"
-						? sql`${id}::uuid`
-						: sql`(select email_activity_id from reply_draft where id = ${id}::uuid)`
-				}
-				order by about.deal_id
-			`.execute(db);
-			for (const { deal_id } of rows) targets.set(deal_id, ["email_draft"]);
+			const activity =
+				id && proposal.kind === "reply_revision"
+					? ((
+							await db
+								.selectFrom("reply_draft")
+								.select("email_activity_id")
+								.where("id", "=", id)
+								.executeTakeFirst()
+						)?.email_activity_id ?? null)
+					: id;
+			for (const dealId of await emailDeals(db, activity))
+				targets.set(dealId, ["email_draft"]);
 			if (!targets.size) targets.set(contextDeal(context), ["email_draft"]);
 			break;
 		}
@@ -200,22 +214,71 @@ export async function checkMandatoryActionRules(
 	proposal: unknown,
 	context: unknown,
 	sources: object,
+	concepts?: readonly string[],
 ) {
+	if (
+		concepts === undefined &&
+		isArguments(proposal) &&
+		proposal.kind === "document_template" &&
+		typeof proposal.template_key === "string"
+	) {
+		const links = await db
+			.selectFrom("knowledge_concept_link")
+			.select("concept")
+			.where("document_template_key", "=", proposal.template_key)
+			.execute();
+		concepts = links.map(({ concept }) => concept);
+	}
 	const missing = new Map<string, RuleRef>();
 	for (const [deal, actions] of await actionTargets(db, proposal, context)) {
-		const rules = await applicableRules(db, deal ? [deal] : [], { actions });
+		const rules = await applicableRules(db, deal ? [deal] : [], {
+			actions,
+			...(concepts && { concepts }),
+		});
 		for (const rule of unreadRules(rules, sources))
 			missing.set(knowledgeKey(rule.item_id, rule.version), rule);
 	}
 	return [...missing.values()];
 }
 
-export async function unreadAdvisoryRules(
+export async function checkMandatoryProposalTemplate(
 	db: Transaction<DB>,
+	proposal: unknown,
+	context: unknown,
+	template_drafts: Parameters<
+		typeof checkMandatoryEmailTemplate
+	>[1]["template_drafts"],
 	question: string,
-	deals: string[],
-	sources: object,
 ) {
+	if (!isArguments(proposal)) return null;
+	const { kind } = proposal;
+	if (kind !== "new_email" && kind !== "reply_draft" && kind !== "save_plan")
+		return null;
+	const targets = [...(await actionTargets(db, proposal, context))].filter(
+		([, actions]) => actions.includes("email_draft"),
+	);
+	if (!targets.length) return null;
+	const concepts = await matchingQuestionConcepts(db, question);
+	const event =
+		isArguments(context) &&
+		context.kind === "vendor" &&
+		context.skill === "vendor_outreach"
+			? "partner_asks_to_meet_vendor"
+			: undefined;
+	for (const [deal] of targets) {
+		const refusal = await checkMandatoryEmailTemplate(db, {
+			kind: kind === "save_plan" ? "requirement_email" : kind,
+			deal_id: deal ?? undefined,
+			event,
+			concepts,
+			template_drafts,
+		});
+		if (refusal) return refusal;
+	}
+	return null;
+}
+
+async function matchingQuestionConcepts(db: Transaction<DB>, question: string) {
 	const { rows } = await sql<{ concept: string }>`
 		with question as (
 			select lower(${question}) as text,
@@ -229,8 +292,17 @@ export async function unreadAdvisoryRules(
 			)
 			or (length(alias) >= 5 and public.word_similarity(alias, question.text) >= 0.65)
 	`.execute(db);
-	if (!rows.length) return [];
-	const questionConcepts = rows.map(({ concept }) => concept);
+	return rows.map(({ concept }) => concept);
+}
+
+export async function unreadAdvisoryRules(
+	db: Transaction<DB>,
+	question: string,
+	deals: string[],
+	sources: object,
+) {
+	const questionConcepts = await matchingQuestionConcepts(db, question);
+	if (!questionConcepts.length) return [];
 	return unreadRules(
 		await applicableRules(db, deals, { questionConcepts }),
 		sources,
