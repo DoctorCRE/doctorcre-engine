@@ -438,8 +438,7 @@ type Candidate = OutreachContact & { hold_reason: string | null };
 type VendorOutreach = {
 	id: string;
 	name: string;
-	firm_hold: string | null;
-	firm_hold_party_id: string | null;
+	firm_hold: { party_id: string | null; reason: string | null } | null;
 	contacts: Candidate[];
 };
 
@@ -461,8 +460,9 @@ export async function readVendorOutreach(db: Transaction<NextDB>, id: string) {
 				and (started_on is null or started_on <= current_date)
 				and (ended_on is null or ended_on > current_date)
 		)
-		select p.id, p.name, coalesce(hold.reason, company_hold.reason) as firm_hold,
-			coalesce(hold.party_id, company_hold.party_id) as firm_hold_party_id,
+		select p.id, p.name, case when hold.party_id is not null
+			then jsonb_build_object('party_id', p.id, 'reason', hold.reason)
+			else company_hold.hold end as firm_hold,
 		coalesce((
 			select jsonb_agg(contact order by lower(contact.name), contact.contact_id, contact.email)
 			from (
@@ -480,8 +480,11 @@ export async function readVendorOutreach(db: Transaction<NextDB>, id: string) {
 		from party p join party_role r on r.party_id = p.id and r.role = 'vendor'
 		left join active_do_not_contact hold on hold.party_id = p.id
 		left join lateral (
-			select h.party_id, h.reason from current_company link
+			select jsonb_build_object(
+				'party_id', employer.id, 'reason', case when employer.id is not null then h.reason end
+			) as hold from current_company link
 			join active_do_not_contact h on h.party_id = link.company_id
+			left join party employer on employer.id = h.party_id
 			where link.person_id = p.id order by h.party_id limit 1
 		) company_hold on hold.party_id is null
 		where p.id = ${id}
@@ -491,7 +494,7 @@ export async function readVendorOutreach(db: Transaction<NextDB>, id: string) {
 
 const ready = { readiness: "ready", hold_reason: null } as const;
 const noEmail = { readiness: "no_email", hold_reason: null } as const;
-const blocked = (hold_reason: string) =>
+const blocked = (hold_reason: string | null) =>
 	({ readiness: "blocked", hold_reason }) as const;
 
 export function vendorOutreachReadiness(vendor: VendorOutreach) {
@@ -501,18 +504,18 @@ export function vendorOutreachReadiness(vendor: VendorOutreach) {
 				hold_reason === null ? [contact] : [],
 			);
 	const first = vendor.contacts[0];
-	const hold = vendor.firm_hold ?? first?.hold_reason;
+	const hold =
+		vendor.firm_hold ??
+		(first?.hold_reason
+			? { party_id: first.contact_id, reason: first.hold_reason }
+			: null);
 	const readiness = eligible_contacts.length
 		? ready
 		: hold
-			? blocked(hold)
+			? blocked(hold.reason)
 			: noEmail;
 	const hold_party_id =
-		readiness.readiness === "blocked"
-			? vendor.firm_hold
-				? vendor.firm_hold_party_id
-				: first?.contact_id
-			: undefined;
+		readiness.readiness === "blocked" ? hold?.party_id : undefined;
 	return { hold_party_id, ...readiness, eligible_contacts };
 }
 
@@ -528,8 +531,8 @@ export async function checkVendorOutreachRecipient(
 			contact_id === recipient.contact_id && email === recipient.email,
 	);
 	if (!contact) return "ineligible" as const;
-	const hold = vendor.firm_hold ?? contact.hold_reason;
-	return hold ? blocked(hold) : ready;
+	if (vendor.firm_hold) return blocked(vendor.firm_hold.reason);
+	return contact.hold_reason ? blocked(contact.hold_reason) : ready;
 }
 
 type OutreachSession = {

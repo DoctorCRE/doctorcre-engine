@@ -43,6 +43,7 @@ import {
 	connectionString,
 	db,
 	docEmailValues,
+	exampleClient,
 	exampleLead,
 	expire,
 	followUp,
@@ -3410,14 +3411,32 @@ test("vendor outreach withholds history and evicts the native cursor when one el
 test("vendor outreach withholds history and evicts the native cursor when a held contact becomes inaccessible", (t) =>
 	verifyVendorContactRevocation(t, true));
 
-test("an approved share withholds a party hidden from the recipient even when the lock owner bypasses RLS", async (t) => {
-	const party = randomUUID();
-	const label = "Synthetic private party information.";
-	await db.query(
-		`with stamp as (select set_config('engine.job', 'old_system', true))
-		insert into party (id, kind, name) select $1, 'person', $2 from stamp`,
-		[party, label],
-	);
+async function verifySharedPartyVisibility(
+	t: TestContext,
+	kind: "party" | "client" | "lead" | "contact",
+) {
+	const label = `Synthetic private ${kind} information.`;
+	let party: string;
+	if (kind === "client") {
+		party = await exampleClient(label);
+	} else if (kind === "lead") {
+		party = (await exampleLead(label)).ref.id;
+	} else {
+		party = randomUUID();
+		await db.query(
+			`with stamp as (select set_config('engine.job', 'old_system', true))
+			insert into party (id, kind, name) select $1, 'person', $2 from stamp`,
+			[party, label],
+		);
+		if (kind === "contact") {
+			const company = await exampleClient("Synthetic Contact Employer");
+			await db.query(
+				`with stamp as (select set_config('engine.job', 'old_system', true))
+				insert into party_company (person_id, company_id) select $1, $2 from stamp`,
+				[party, company],
+			);
+		}
+	}
 	const { conversation_id, turn } = await askDoc();
 	await db.query(
 		`update doc_turn set state = 'answered', answered_by = 'claude', answer = $2,
@@ -3425,7 +3444,7 @@ test("an approved share withholds a party hidden from the recipient even when th
 		[
 			turn.id,
 			{ ...refusal, text: label },
-			JSON.stringify([{ kind: "party", id: party }]),
+			JSON.stringify([{ kind, id: party }]),
 		],
 	);
 	const send = client();
@@ -3484,7 +3503,11 @@ test("an approved share withholds a party hidden from the recipient even when th
 		).turns,
 		[],
 	);
-});
+}
+
+for (const kind of ["party", "client", "lead", "contact"] as const)
+	test(`an approved share withholds a hidden ${kind} even when the lock owner bypasses RLS`, (t) =>
+		verifySharedPartyVisibility(t, kind));
 
 test("the draft card opt-in keeps an otherwise source-free turn in native history", async () => {
 	const credential = await issue(owner);

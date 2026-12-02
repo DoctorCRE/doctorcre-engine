@@ -550,7 +550,7 @@ test("Catch me up saves a private sourced tour, binds each ask, and offers Rewri
 					idempotency_key: randomUUID(),
 					context: stop.ask_about_this,
 				});
-			const queued = [await queue(), await queue()];
+			const queued = [await queue(), await queue(), await queue()];
 			await db.query(`alter table deal enable row level security;
 			create policy synthetic_tour_visibility on deal for select to engine, engine_reader
 			using (id <> '${deal.ref.id}'::uuid)`);
@@ -559,20 +559,32 @@ test("Catch me up saves a private sourced tour, binds each ask, and offers Rewri
 					"drop policy synthetic_tour_visibility on deal; alter table deal disable row level security",
 				),
 			);
-			for (const [index, body] of [
-				JSON.stringify({
-					providers: [
-						{
-							provider: "claude",
-							readiness: "ready",
-							mail_readiness: "ready",
-							resets_at: null,
-							models: [],
-						},
-					],
-				}),
-				undefined,
+			const catalog = JSON.stringify({
+				providers: [
+					{
+						provider: "claude",
+						readiness: "ready",
+						mail_readiness: "ready",
+						resets_at: null,
+						models: [],
+					},
+				],
+			});
+			for (const [index, { body, installed }] of [
+				{ body: catalog, installed: true },
+				{ body: undefined, installed: true },
+				{ body: undefined, installed: false },
 			].entries()) {
+				if (!installed) {
+					await db.query(
+						"alter table doc_provider_thread rename to saved_provider_thread",
+					);
+					test.after(() =>
+						db.query(
+							"alter table saved_provider_thread rename to doc_provider_thread",
+						),
+					);
+				}
 				const response = await mac.request(
 					"/claim",
 					{
@@ -705,6 +717,62 @@ test("vendor outreach rechecks the selected contact and firm after launch", asyn
 		blocked,
 	);
 	assert.equal((await otherPartner(path, 200)).conversation_id, null);
+});
+
+test("a hidden employer still blocks person-vendor outreach without exposing its hold reason", async (t) => {
+	const vendor = randomUUID();
+	const employer = randomUUID();
+	const email = "person-vendor@example.test";
+	const hold = "Synthetic employer hold reason.";
+	await db.query(`begin; set local engine.job = 'old_system';
+		insert into role (slug, label) values ('vendor', 'Vendor') on conflict do nothing;
+		insert into party (id, kind, name) values
+			('${vendor}', 'person', 'Synthetic Person Vendor'),
+			('${employer}', 'company', 'Synthetic Employer');
+		insert into party_role (party_id, role) values ('${vendor}', 'vendor');
+		insert into party_company (person_id, company_id) values ('${vendor}', '${employer}');
+		insert into party_email (party_id, address, label) values ('${vendor}', '${email}', 'work');
+		commit;`);
+	const send = client();
+	const path = `/skill-sessions/vendor/${vendor}/vendor_outreach` as const;
+	await send(path, 200, { idempotency_key: randomUUID() });
+	const credential = await issue(owner);
+	const work = await claim(credential);
+	const read = () =>
+		skillTool(credential, work.claim_id, "read", {
+			source: `vendor:${vendor}`,
+		});
+	await db.query(
+		`with stamp as (select set_config('engine.job', 'old_system', true))
+		insert into do_not_contact (party_id, reason) select $1, $2 from stamp`,
+		[employer, hold],
+	);
+	assert.partialDeepStrictEqual(await read(), {
+		readiness: "blocked",
+		hold_reason: hold,
+		eligible_contacts: [],
+	});
+
+	await db.query(`alter table party enable row level security;
+		create policy synthetic_employer_visibility on party for select to engine, engine_reader
+		using (id <> '${employer}'::uuid)`);
+	t.after(() =>
+		db.query(
+			"drop policy synthetic_employer_visibility on party; alter table party disable row level security",
+		),
+	);
+	const current = await read();
+	assert.partialDeepStrictEqual(current, {
+		readiness: "blocked",
+		hold_reason: null,
+		eligible_contacts: [],
+	});
+	assert.equal(JSON.stringify(current).includes(hold), false);
+	assert.equal(JSON.stringify(current).includes(employer), false);
+	assert.partialDeepStrictEqual(
+		await send(`${path}/recipient`, 409, { contact_id: vendor, email }),
+		{ readiness: "blocked", hold_reason: null },
+	);
 });
 
 test("vendor outreach refuses to launch when every address is held or missing", async () => {

@@ -557,15 +557,11 @@ async function claimDocTurn(
 		rows: [storage],
 	} = await continuityStorage.execute(tx);
 	const hasContinuityPlan = storage?.installed && (runner.continuity || model);
+	const claimContext = opinionContext ?? context;
 	// Tour stops carry saved prose even on legacy claims without a catalog.
 	const access =
-		storage?.installed &&
-		(hasContinuityPlan || boundTourAskContext.safeParse(context).success)
-			? await readClaimContextAccess(
-					tx,
-					owner_user_id,
-					opinionContext ?? context,
-				)
+		hasContinuityPlan || boundTourAskContext.safeParse(claimContext).success
+			? await readClaimContextAccess(tx, owner_user_id, claimContext)
 			: null;
 	if (access && hasContinuityPlan) {
 		const { dispatch: projected, continuity } = await planDocContinuity(

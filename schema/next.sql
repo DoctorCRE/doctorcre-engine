@@ -10549,15 +10549,19 @@ begin
 								else exists (select from party where party.id = d.target_id)
 							end
 					)
-					when 'client' then exists (select from client where party_id = ref.id)
+					when 'client' then exists (
+						select from client c join party p on p.id = c.party_id where c.party_id = ref.id
+					)
 					when 'lead' then exists (
-						select from party_role r where party_id = ref.id and role = 'lead'
-						and stage not in ('active_deal', 'closed_won') and lead_client_id is null
+						select from party_role r join party p on p.id = r.party_id
+						where r.party_id = ref.id and r.role = 'lead'
+						and r.stage not in ('active_deal', 'closed_won') and r.lead_client_id is null
 						and not exists (select from client where party_id = ref.id)
 						and not exists (select from deal_party where party_id = ref.id and role in ('client', 'client_contact'))
 					)
 					when 'contact' then exists (
 						select from party_company pc join client c on c.party_id = pc.company_id
+						join party p on p.id = pc.person_id
 						where pc.person_id = ref.id and (pc.started_on is null or pc.started_on <= current_date)
 						and (pc.ended_on is null or pc.ended_on > current_date)
 					)

@@ -327,13 +327,12 @@ export async function checkDocEmailDestination(
 		)
 			return {
 				reason: "recipient_blocked",
-				hold_reason:
-					vendor.firm_hold ??
-					vendor.contacts.find(
-						({ email, hold_reason }) =>
-							hold_reason && recipients.includes(email),
-					)?.hold_reason ??
-					null,
+				hold_reason: vendor.firm_hold
+					? vendor.firm_hold.reason
+					: (vendor.contacts.find(
+							({ email, hold_reason }) =>
+								hold_reason && recipients.includes(email),
+						)?.hold_reason ?? null),
 			};
 	}
 	const {
