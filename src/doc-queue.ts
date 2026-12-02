@@ -451,7 +451,7 @@ async function claimWork(
 	`
 		: sql``;
 	while (true) {
-		// Choose work and read the blocking lease from the same statement snapshot.
+		// A chat still working after settlement may have expired before this statement.
 		const {
 			rows: [candidate],
 		} = await sql<
@@ -471,7 +471,7 @@ async function claimWork(
 				${mailQueue}
 			), blocked as (
 				select max(claim_until) as until from pending
-				where claim_until > statement_timestamp()
+				where claim_until > statement_timestamp() or (queue = 'turn' and state = 'working')
 			), candidate as (
 				select queue, id, state, claim_id, claim_until::text from pending
 				where eligible and (queue = 'turn' or kind = any(${kinds}::text[]))
@@ -482,7 +482,8 @@ async function claimWork(
 			select queue, id, state, claim_id, claim_until, null::int as retry_after from candidate
 			union all
 			select null, null, null, null, null,
-				case when isfinite(until)
+				case when until <= statement_timestamp() then 1
+					when isfinite(until)
 					then least(60, ceil(extract(epoch from until - statement_timestamp())))::int
 				end
 			from blocked where until is not null

@@ -1,4 +1,4 @@
-import { docReadiness } from "../doc-models.ts";
+import { docLiveReady, docReadiness } from "../doc-models.ts";
 import { macHeaders } from "./channel.ts";
 import type { LiveChannelBinding } from "./session.ts";
 
@@ -59,6 +59,14 @@ export async function liveMacReadiness(
 	linkId: string,
 ) {
 	const response = await readLiveMac(binding, linkId);
-	return docReadiness.safeParse(response?.headers.get(macHeaders.readiness))
-		.data;
+	const ready = response?.headers.get(macHeaders.ready);
+	return {
+		readiness: docReadiness.safeParse(
+			response?.headers.get(macHeaders.readiness),
+		).data,
+		ready:
+			ready == null
+				? undefined
+				: docLiveReady.safeParse(ready ? ready.split(",") : []).data,
+	};
 }

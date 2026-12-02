@@ -3,6 +3,7 @@ import { createHash, randomUUID } from "node:crypto";
 import { test } from "node:test";
 import { setImmediate } from "node:timers/promises";
 import { Hono } from "hono";
+import { type CompiledQuery, PostgresDriver } from "kysely";
 import { runDocLink } from "../scripts/doc-link.ts";
 import { backends } from "../scripts/doc-link-backends.ts";
 import { claimDocLink, completeDocLink } from "./doc-link-routes.ts";
@@ -119,6 +120,126 @@ for (const kind of ["chat", "mail"] as const) {
 			kind: "turn",
 			turn: { id: queued.turn.id },
 		});
+	});
+}
+
+test("an unreleased chat lease expiring after settlement still wakes the Mac", async (t) => {
+	const credential = await issue(owner);
+	const previous = await askDoc();
+	await claim(credential);
+	let expired = false;
+	const acquire = PostgresDriver.prototype.acquireConnection;
+	t.mock.method(
+		PostgresDriver.prototype,
+		"acquireConnection",
+		async function (this: PostgresDriver) {
+			const connection = await acquire.call(this);
+			const execute = connection.executeQuery.bind(connection);
+			t.mock.method(
+				connection,
+				"executeQuery",
+				async <Row>(query: CompiledQuery) => {
+					const result = await execute<Row>(query);
+					if (
+						!expired &&
+						query.sql.startsWith('update "doc_turn"') &&
+						query.sql.includes('"conversation_id", "state"')
+					) {
+						await db.query(
+							"update doc_turn set claim_until = clock_timestamp() where id = $1",
+							[previous.turn.id],
+						);
+						expired = true;
+					}
+					return result;
+				},
+			);
+			return connection;
+		},
+	);
+	const blocked = await poll(credential);
+	assert.ok(expired, "The lease expired between settlement and selection");
+	assert.equal(blocked.status, 204);
+	assert.equal(blocked.headers.get("Retry-After"), "1");
+	assert.equal((await claim(credential)).turn.id, previous.turn.id);
+});
+
+for (const kind of ["fallback chat", "mail"] as const) {
+	test(`a signed-out default chat does not take the grace period from ready ${kind}`, async (t) => {
+		const credential = await issue(owner);
+		const mail = kind === "mail";
+		if (!mail)
+			await db.query(
+				"insert into doc_model_choice (owner_user_id, first_provider, second_provider) values ($1, 'claude', 'codex')",
+				[owner],
+			);
+		const report = await mac.request(
+			"/api/engine/doc/link/claim",
+			{
+				method: "POST",
+				headers: {
+					Authorization: `Bearer ${credential}`,
+					"Doc-Link-Prompt-Boundary": "4",
+					"Doc-Link-Backend": "claude",
+				},
+				body: JSON.stringify({
+					providers: [
+						{
+							provider: "claude",
+							readiness: "signed_out",
+							mail_readiness: mail ? "ready" : null,
+							resets_at: null,
+							models: [],
+						},
+						{
+							provider: "codex",
+							readiness: mail ? null : "ready",
+							resets_at: null,
+							models: [],
+						},
+					],
+				}),
+			},
+			backupEnv,
+		);
+		assert.equal(report.status, 204);
+		await db.query(
+			"update doc_link set last_seen_at = clock_timestamp() - interval '31 seconds' where owner_user_id = $1",
+			[owner],
+		);
+		const channel = channelTest(t);
+		const LIVE_CHANNEL = { getByName: () => ({ fetch: channel.fetch }) };
+		const linkId = createHash("sha256").update(credential).digest("hex");
+		assert.equal(
+			(await connectLiveMac(LIVE_CHANNEL, owner, linkId)).status,
+			101,
+		);
+		const [, socket] = channel.lastPair();
+		assert.ok(socket);
+		await channel.message(
+			socket,
+			JSON.stringify({ type: "readiness", readiness: "signed_out" }),
+		);
+		if (mail) await queueMailJudgment();
+		else await askDoc();
+		const model = t.mock.method(globalThis, "fetch", async () => reply());
+		const env = { ...backupEnv, LIVE_CHANNEL };
+		await tick(env);
+		assert.equal(
+			model.mock.callCount(),
+			0,
+			"A scalar report describes default chat only",
+		);
+		await channel.message(
+			socket,
+			JSON.stringify({
+				type: "readiness",
+				readiness: "signed_out",
+				ready: [mail ? "mail" : "codex"],
+			}),
+		);
+		await tick(env);
+		assert.equal(model.mock.callCount(), 0);
 	});
 }
 

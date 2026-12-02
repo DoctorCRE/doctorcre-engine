@@ -4,7 +4,7 @@ import { setImmediate } from "node:timers/promises";
 import { runDocLink } from "../scripts/doc-link.ts";
 import { backends } from "../scripts/doc-link-backends.ts";
 import type { DocLinkReadiness } from "./doc-link.ts";
-import { docCatalogReport } from "./doc-models.ts";
+import { type DocLiveReady, docCatalogReport } from "./doc-models.ts";
 
 const engine = "https://engine.example.test/";
 const credential = "a".repeat(43);
@@ -135,8 +135,11 @@ function start(
 	};
 }
 
-function readinessFrame(readiness: DocLinkReadiness) {
-	return JSON.stringify({ type: "readiness", readiness });
+function readinessFrame(
+	readiness: DocLinkReadiness,
+	ready: DocLiveReady = readiness === "ready" ? ["claude", "mail"] : [],
+) {
+	return JSON.stringify({ type: "readiness", readiness, ready });
 }
 
 test("the Mac opens an authenticated socket and claims once before going idle", async (t) => {
@@ -413,7 +416,11 @@ test("mail recovery wakes the drain while default chat stays ready", async (t) =
 	await link.advance(30_000);
 	assert.equal(link.claims.length, 2);
 	assert.match(link.claims[1]?.headers.get("Doc-Link-Work") ?? "", /judgment/);
-	assert.deepEqual(socket.sent, [readinessFrame("ready"), "ping"]);
+	assert.deepEqual(socket.sent, [
+		readinessFrame("ready", ["claude"]),
+		"ping",
+		readinessFrame("ready"),
+	]);
 	await link.advance(300_000);
 	assert.equal(link.claims.length, 2);
 });
@@ -469,7 +476,11 @@ test("alternate chat recovery wakes the drain while default chat stays ready", a
 		docCatalogReport.parse(await recovered.json()).providers[1]?.readiness,
 		"ready",
 	);
-	assert.deepEqual(socket.sent, [readinessFrame("ready"), "ping"]);
+	assert.deepEqual(socket.sent, [
+		readinessFrame("ready"),
+		"ping",
+		readinessFrame("ready", ["claude", "codex", "mail"]),
+	]);
 });
 
 for (const delayed of ["response", "body"]) {

@@ -15,6 +15,7 @@ import {
 } from "../src/doc-judgment-prompt.ts";
 import type { DocLinkReadiness, DocWorkKind } from "../src/doc-link.ts";
 import {
+	type DocLiveReady,
 	type DocModel,
 	type DocProviderReport,
 	docChoice,
@@ -626,7 +627,10 @@ function liveDocLink(
 	work: {
 		refresh: () => Promise<boolean>;
 		claim: () => Promise<ClaimResult>;
-		readiness: () => DocLinkReadiness | null;
+		readiness: () => {
+			readiness: DocLinkReadiness | null;
+			ready: DocLiveReady;
+		};
 		wait: LinkRuntime["wait"];
 	},
 ) {
@@ -637,7 +641,7 @@ function liveDocLink(
 	let reconnect: ReturnType<typeof setTimeout> | undefined;
 	let leaseWake: ReturnType<typeof setTimeout> | undefined;
 	let backoff = 1_000;
-	let sentReadiness: DocLinkReadiness | null = null;
+	let sentReadiness: string | undefined;
 	let pending: "refresh" | "drain" | undefined;
 	let wake = Promise.withResolvers<void>();
 
@@ -647,19 +651,20 @@ function liveDocLink(
 	}
 
 	function publishReadiness() {
-		const readiness = work.readiness();
-		if (socket?.readyState !== WebSocket.OPEN || readiness === sentReadiness)
-			return;
-		sentReadiness = readiness;
-		if (readiness)
-			socket.send(JSON.stringify({ type: "readiness", readiness }));
+		if (socket?.readyState !== WebSocket.OPEN) return;
+		const { readiness, ready } = work.readiness();
+		if (sentReadiness === undefined && !readiness && !ready.length) return;
+		const message = JSON.stringify({ type: "readiness", readiness, ready });
+		if (message === sentReadiness) return;
+		socket.send(message);
+		sentReadiness = message;
 	}
 
 	function disconnect() {
 		clearInterval(ping);
 		clearTimeout(leaseWake);
 		ping = undefined;
-		sentReadiness = null;
+		sentReadiness = undefined;
 		const previous = socket;
 		socket = undefined;
 		if (previous && previous.readyState < WebSocket.CLOSING) previous.close();
@@ -780,8 +785,11 @@ function liveDocLink(
 export async function runDocLink(config: Config, runtime: LinkRuntime) {
 	const { fetch, now, wait } = runtime;
 	const signal = runtime.live?.signal;
+	let refreshing = false;
 	const drivers = configuredBackends(config).map((registration) =>
-		linkBackend(config, registration, runtime, () => live?.publishReadiness()),
+		linkBackend(config, registration, runtime, () => {
+			if (!refreshing) live?.publishReadiness();
+		}),
 	);
 	const mailDriver =
 		"default_backend" in config
@@ -790,10 +798,16 @@ export async function runDocLink(config: Config, runtime: LinkRuntime) {
 	if (!mailDriver) throw new Error("Choose a registered Doc link backend.");
 	const runningChildren = new Set<Promise<void>>();
 	async function refresh() {
-		const recovered = await Promise.all(
-			drivers.map((driver) => driver.refresh(driver === mailDriver)),
-		);
-		return recovered.includes(true);
+		refreshing = true;
+		try {
+			const recovered = await Promise.all(
+				drivers.map((driver) => driver.refresh(driver === mailDriver)),
+			);
+			return recovered.includes(true);
+		} finally {
+			refreshing = false;
+			live?.publishReadiness();
+		}
 	}
 	const claimOne = async (): Promise<ClaimResult> => {
 		const mail = mailDriver.report();
@@ -1040,7 +1054,13 @@ export async function runDocLink(config: Config, runtime: LinkRuntime) {
 		liveDocLink(config, runtime.live, {
 			refresh,
 			claim: claimOne,
-			readiness: () => mailDriver.checks.chat.status,
+			readiness: () => {
+				const ready: DocLiveReady = drivers
+					.filter((driver) => driver.checks.chat.status === "ready")
+					.map(({ name }) => name);
+				if (mailDriver.checks.mail.status === "ready") ready.push("mail");
+				return { readiness: mailDriver.checks.chat.status, ready };
+			},
 			wait,
 		});
 	if (live) await live.run();
