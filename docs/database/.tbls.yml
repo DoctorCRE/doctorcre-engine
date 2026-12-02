@@ -207,6 +207,8 @@ viewpoints:
     desc: Tables in this area and their foreign keys, including links to other areas.
     distance: 0
     tables:
+      - next.attention_release_assignment
+      - next.attention_sweep_delivery
       - next.calendar_agenda
       - next.calendar_review_dismissal
       - next.contract_date_warning
@@ -315,6 +317,7 @@ viewpoints:
       - next.morning_digest_preference
       - next.record_seen
       - next.record_seen_change
+      - next.record_visit_snapshot
       - next.save_receipt
       - next.user_preference
   - id: ontology

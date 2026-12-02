@@ -39,7 +39,7 @@ CREATE VIEW workflow_suggestion AS (
 
 | Name                              | Columns | Comment | Type       |
 | --------------------------------- | ------- | ------- | ---------- |
-| [next.proposal](next.proposal.md) | 46      |         | BASE TABLE |
+| [next.proposal](next.proposal.md) | 49      |         | BASE TABLE |
 
 ## Viewpoints
 
