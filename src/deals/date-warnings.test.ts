@@ -1241,6 +1241,87 @@ test("G02 Home reminder filter ignores malformed contract-date-warning refs with
 	assert.ok(Array.isArray(reminders));
 });
 
+test("a warning ID collision rejects the sweep and rolls back its inserts", async (t) => {
+	const fx = await warningFixture(t);
+	await fx.addConfirmedDate(fx.deal, "other", "2026-12-09");
+	await fx.addConfirmedDate(fx.dealTwo, "other", "2026-12-09");
+	await fx.db.query(`alter table contract_date_warning
+		alter column id set default '${randomUUID()}'::uuid`);
+
+	await assert.rejects(
+		fx.runAt("2026-12-02T14:00:00Z"),
+		/Unexpected conflict inserting a contract date warning/,
+	);
+	const { rows } = await fx.db.query("select id from contract_date_warning");
+	assert.deepEqual(rows, []);
+});
+
+test("overlapping sweeps complete with one warning and one push per occurrence", async (t) => {
+	const fx = await warningFixture(t);
+	const dateId = await fx.addConfirmedDate(fx.deal, "other", "2026-12-09");
+	await fx.setPushPreference(fx.partnerA, { pushToDevice: true });
+	const sends: ContractDateWarningPushPayload[] = [];
+	const sender: ContractDateWarningPushSender = {
+		deliver: async (payload) => {
+			sends.push(payload);
+			return { status: "delivered" };
+		},
+	};
+	const now = "2026-12-02T14:00:00Z";
+	const gate = 1866;
+	// Index order lets the second sweep insert after the first checks for conflicts.
+	await fx.db.query(`
+		create sequence warning_insert_order;
+		grant usage on sequence warning_insert_order to engine;
+		create function pause_first_warning_insert(warning_id uuid) returns uuid
+		language plpgsql immutable as $$
+		begin
+			if nextval('warning_insert_order') = 1 then
+				perform pg_advisory_xact_lock(${gate});
+			end if;
+			return warning_id;
+		end $$;
+		grant execute on function pause_first_warning_insert(uuid) to engine;
+		alter table contract_date_warning drop constraint contract_date_warning_dedupe_key_key,
+			drop constraint contract_date_warning_occurrence;
+		create index warning_insert_gate on contract_date_warning (pause_first_warning_insert(id));
+		alter table contract_date_warning add unique (dedupe_key),
+			add constraint contract_date_warning_occurrence
+				unique (critical_date_id, applicable_due_on, offset_days, owner_id);
+		select pg_advisory_lock(${gate});
+	`);
+	const [paused, overlapping] = await Promise.allSettled([
+		fx.runAt(now, sender),
+		(async () => {
+			try {
+				const deadline = AbortSignal.timeout(15_000);
+				while (!deadline.aborted) {
+					const { rowCount } = await fx.db.query(`
+						select from pg_locks where locktype = 'advisory' and not granted
+							and pg_backend_pid() = any(pg_blocking_pids(pid))
+					`);
+					if (rowCount) return await fx.runAt(now, sender);
+				}
+				assert.fail("the first sweep did not wait at the index gate");
+			} finally {
+				await fx.db.query("select pg_advisory_unlock($1)", [gate]);
+			}
+		})(),
+	]);
+	if (overlapping.status === "rejected") throw overlapping.reason;
+	if (paused.status === "rejected") throw paused.reason;
+	assert.deepEqual(overlapping.value.sweep, { created: 1, existing: 0 });
+	assert.deepEqual(paused.value.sweep, { created: 0, existing: 1 });
+	const { rows } = await fx.db.query(
+		"select id, push_state from contract_date_warning where critical_date_id = $1",
+		[dateId],
+	);
+	assert.equal(sends.length, 1);
+	assert.deepEqual(rows, [
+		{ id: sends[0]?.warning_id, push_state: "delivered" },
+	]);
+});
+
 test("confirmed warnings at three Central days use the same occurrence for immediate attention and push", async (t) => {
 	const fx = await warningFixture(t);
 	const urgent = await fx.addConfirmedDate(fx.deal, "loi_expiry", "2026-12-05");
