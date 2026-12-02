@@ -524,12 +524,10 @@ test("the populated upgrade backfills once and preserves stamps, marks and held 
 	]);
 	const section = schema.indexOf("-- Partner Attention OS.");
 	assert.ok(section > 0);
-	await db.query(`
-		drop schema next_partner cascade;
-		drop schema next cascade;
-		create schema next;
-		${schema.slice(0, section)}
-	`);
+	await db.query("drop schema next_partner cascade");
+	await db.query("drop schema next cascade");
+	await db.query("create schema next");
+	await db.query(schema.slice(0, section));
 	await db.query(`begin; ${seed}
 		insert into home_mark (user_id, proposal_id, disposition, snoozed_until)
 		values ('${a}', '${proposal}', 'snoozed', '${readAt}');

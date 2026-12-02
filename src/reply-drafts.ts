@@ -13,6 +13,7 @@ import {
 	replyAttachmentBytes,
 	verifyReplyAttachment,
 } from "./attachments.ts";
+import { assignAttentionRelease } from "./attention-sweeps.ts";
 import type { JsonObject } from "./database.d.ts";
 import {
 	checkDocEmailDestination,
@@ -209,7 +210,7 @@ export async function storeReplyDraft(
 		limit 1
 	`.execute(tx);
 	if (existing) return { ...existing, existing: true };
-	const draft = await tx
+	const { created_at, ...draft } = await tx
 		.insertInto("reply_draft")
 		.values({
 			email_activity_id: activity_id,
@@ -218,8 +219,21 @@ export async function storeReplyDraft(
 			evidence,
 			changed_at: sql<string>`now()`,
 		})
-		.returning(["id", "revision"])
+		.returning(["id", "revision", "created_at"])
 		.executeTakeFirstOrThrow();
+	const partner = await tx
+		.selectFrom("app_user")
+		.select("id")
+		.where("id", "=", owner_user_id)
+		.where("is_account_partner", "=", true)
+		.executeTakeFirst();
+	if (partner)
+		await assignAttentionRelease(
+			tx,
+			owner_user_id,
+			{ kind: "reply_draft", id: draft.id, tier: 2 },
+			new Date(created_at),
+		);
 	const observed = await replyEvidence(tx, draft.id);
 	await tx
 		.insertInto("reply_draft_review_basis")

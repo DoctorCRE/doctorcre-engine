@@ -48,8 +48,8 @@ before(async () => {
 			select id, 'next_step', id, 'email', '${deal}', owner, 'old_system', 'Check the plan', 'Please review the plan.',
 				'2026-01-01'::date + n, '2026-01-01'::date + n
 			from fixture_mail where m = 1;
-		insert into proposal (kind, activity_id, activity_kind, deal_id, owner_party_id, proposed_by_job, what, evidence)
-			values ('next_step', '${id(1002)}', 'email', '${deal}', '${dell}', 'old_system', 'Check the plan', 'Please review the plan.');
+		insert into proposal (kind, activity_id, activity_kind, deal_id, owner_party_id, proposed_by_job, what, evidence, created_at)
+			values ('next_step', '${id(1102)}', 'email', '${deal}', '${dell}', 'old_system', 'Check the plan', 'Please review the plan.', '2025-01-01');
 		set local engine.job = '';
 		set local engine.user_id = '${joe}';
 		insert into home_mark (user_id, proposal_id, disposition, snoozed_until)

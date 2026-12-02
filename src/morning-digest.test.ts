@@ -1087,8 +1087,8 @@ test("Morning summary sends earlier on its own and combines only when the sweep 
 						{
 							DATABASE: { connectionString: fx.readerUrl },
 							DATABASE_WRITER: { connectionString: fx.writerUrl },
-							MORNING_DIGEST_PUSH: {
-								deliver: async (payload) => {
+							ATTENTION_SWEEP_PUSH: {
+								deliverSummary: async (payload) => {
 									summary.push(payload);
 									if (quietUntil === "08:30") {
 										const { rows } = await fx.db.query(
@@ -1110,8 +1110,6 @@ test("Morning summary sends earlier on its own and combines only when the sweep 
 									}
 									return { status: "delivered" };
 								},
-							},
-							ATTENTION_SWEEP_PUSH: {
 								deliver: async (payload) => {
 									sweep.push(payload);
 								},

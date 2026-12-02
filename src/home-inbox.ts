@@ -7,10 +7,18 @@ import {
 	refuse,
 	type Verb,
 } from "./answer.ts";
+import {
+	attentionReleaseAllows,
+	attentionSweepCard,
+	type ReleasedAttentionItem,
+	readActionableDocAttention,
+	releasedAttentionRows,
+} from "./attention-sweeps.ts";
 import { isCalendarDate } from "./calendar-date.ts";
 import { draftSendOutcome, type SendOutcome } from "./home-email-thread.ts";
 import {
 	type HomeReviewLink,
+	isAuthorizedProposalHolder,
 	readHomeMailPriorities,
 	readHomeReviewCards,
 	readHomeReviewDisposition,
@@ -488,8 +496,16 @@ async function readHomeMailCards(
 	dashboard: boolean,
 	link?: HomeReviewLink,
 	preloadedDeliveries?: ReadonlyMap<string, DraftDelivery>,
+	at?: string,
 ) {
-	const cards = await readHomeReviewCards(db, userId, limit, dashboard, link);
+	const cards = await readHomeReviewCards(
+		db,
+		userId,
+		limit,
+		dashboard,
+		link,
+		at,
+	);
 	const draftIds = cards.flatMap((card) => {
 		if ("reply_draft_id" in card) return [card.reply_draft_id];
 		return card.fallback_reply_draft ? [card.fallback_reply_draft.id] : [];
@@ -627,6 +643,7 @@ export async function readHomeInbox(
 	userId: string,
 	view: HomeView,
 	now: string,
+	writer?: string,
 ) {
 	const dashboard = view !== "list";
 	const day = homeDayAt(sql`${now}::timestamptz`);
@@ -637,6 +654,7 @@ export async function readHomeInbox(
 		steps: Step[];
 		completion_reviews: CompletionReview[];
 		draft_deliveries: DraftDelivery[];
+		attention: ReleasedAttentionItem[];
 	}>`
 		with visible_steps as materialized (
 			select s.*,
@@ -684,6 +702,8 @@ export async function readHomeInbox(
 					join deal d on d.id = p.deal_id
 					left join activity a on a.id = p.activity_id
 					where p.status = 'pending'
+						and ${isAuthorizedProposalHolder(sql.ref("p.id"), userId)}
+						${view === "home-inbox.v6" ? sql`and ${attentionReleaseAllows(userId, "proposal", sql.ref("p.id"), now)}` : sql``}
 				) review
 			), '[]'::jsonb) as completion_reviews,
 			coalesce((
@@ -704,7 +724,12 @@ export async function readHomeInbox(
 							or (r.status = 'sent' and (release.outcome is distinct from 'confirmed_sent' or r.sent_at >= now() - interval '7 days'))
 						)
 				) delivery
-			), '[]'::jsonb) as draft_deliveries
+			), '[]'::jsonb) as draft_deliveries,
+			${
+				view === "home-inbox.v6"
+					? sql`coalesce((select jsonb_agg(a) from (${releasedAttentionRows(db, userId, now)}) a), '[]'::jsonb)`
+					: sql`'[]'::jsonb`
+			} as attention
 	`.execute(db);
 	const today = bundle?.today ?? "";
 	const rows = bundle?.steps ?? [];
@@ -757,18 +782,79 @@ export async function readHomeInbox(
 		dashboard ? "dashboard" : "inbox",
 		day,
 	);
+	const mail = await readHomeMailCards(
+		db,
+		userId,
+		limit,
+		dashboard,
+		undefined,
+		preloadedDeliveries,
+		view === "home-inbox.v6" ? now : undefined,
+	);
+	const attention = bundle?.attention ?? [];
+	const docAttention =
+		view === "home-inbox.v6" && writer
+			? await readActionableDocAttention(writer, userId, now)
+			: [];
+	const attentionByItem = new Map(
+		attention.map((item) => [
+			item.proposal_id ? `suggestion:${item.proposal_id}` : item.item_id,
+			item,
+		]),
+	);
+	const mailProposals = new Set(mail.flatMap((card) => card.merged_source_ids));
+	const asks = await readPartnerAsks(db, userId, { home: true, limit });
 	const items = [
 		...steps,
 		...updates,
-		...(await readPartnerAsks(db, userId, { home: true, limit })),
-		...(await readHomeMailCards(
-			db,
-			userId,
-			limit,
-			dashboard,
-			undefined,
-			preloadedDeliveries,
-		)),
+		...asks.filter(
+			(ask) => !("proposal_id" in ask) || !mailProposals.has(ask.proposal_id),
+		),
+		...mail.map((card) => {
+			const released = [
+				attentionByItem.get(card.item_id),
+				...card.merged_source_ids.map((id) =>
+					attentionByItem.get(`suggestion:${id}`),
+				),
+			];
+			const ask = released.find((item) => item?.source_kind === "partner_ask");
+			return {
+				...card,
+				unseen: released.some((item) => item?.unseen) || card.unseen,
+				...(ask && { partner_ask_id: ask.source_id }),
+			};
+		}),
+		...docAttention
+			.filter((item) => item.source_kind === "doc_child_job")
+			.map((item) => ({
+				item_id: item.item_id,
+				source_id: item.source_id,
+				source_type: "notification",
+				kind: item.source_kind,
+				title: "Doc follow-up needs a retry",
+				activity_at: iso(item.created_at),
+				open_url: item.open_url,
+				unseen: item.unseen,
+				source_version: "0",
+				base_version: "0:0:inbox",
+				disposition: "inbox",
+				completed_at: null,
+				context_label: null,
+				kind_label: "Update",
+				action_id: null,
+				action_version: null,
+				deal_id: null,
+				merged_source_ids: [item.source_id],
+				waiting_version: 0,
+				waiting_on: null,
+				tile: "inbox" as const,
+				section: "inbox",
+				source_state: "needs_attention",
+				due_on: null,
+				snoozed_until: null,
+				hold_until: null,
+				primary_action: "Open",
+			})),
 		...(view === "home-inbox.v6" ? await readHomeKnowledge(db, userId) : []),
 	].sort(
 		(a, b) =>
@@ -794,6 +880,9 @@ export async function readHomeInbox(
 		return {
 			...contract,
 			schema_version: view,
+			...(view === "home-inbox.v6" && {
+				attention_sweep: attentionSweepCard(attention),
+			}),
 			...tiles,
 			waiting: group(cards.filter((card) => card.waiting_reason)),
 		};
@@ -812,7 +901,12 @@ export async function readHomeInbox(
 }
 
 export const homeInbox = new Hono<
-	DatabaseEnv & { Bindings: { HOME_INBOX_READ_SCHEMA?: string } }
+	DatabaseEnv & {
+		Bindings: {
+			HOME_INBOX_READ_SCHEMA?: string;
+			DATABASE_WRITER?: { connectionString: string };
+		};
+	}
 >();
 
 homeInbox.get("/home/inbox", (c) => {
@@ -844,7 +938,13 @@ homeInbox.get("/home/inbox", (c) => {
 		);
 	}
 	return answerNextRead(c, view.verb, (db, userId) =>
-		readHomeInbox(db, userId, view.view, now),
+		readHomeInbox(
+			db,
+			userId,
+			view.view,
+			now,
+			c.env.DATABASE_WRITER?.connectionString,
+		),
 	);
 });
 

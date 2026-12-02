@@ -212,3 +212,239 @@ test("a held reply contributes nothing after its mailbox access is removed", asy
 		commit;`);
 	assert.deepEqual(await fx.readAt("2026-12-02T14:15:00Z"), []);
 });
+
+test("V2 commits proposal and reply holds, opens exact cards, and releases only pending work", async (t) => {
+	const fx = await setup(t);
+	const deal = randomUUID();
+	const [liveMail, settledMail, replyMail] = Array.from({ length: 3 }, () =>
+		randomUUID(),
+	);
+	await fx.db.query(
+		`begin;
+			set local engine.job = 'old_system';
+			insert into deal (id, name, owner_user_id) values ('${deal}', 'Example Sweep Deal', '${fx.owner}');
+			insert into activity (id, kind, happened_at)
+			select id, 'email', '2026-11-30T15:00:00Z' from unnest(array['${liveMail}', '${settledMail}', '${replyMail}']::uuid[]) id;
+			insert into email (activity_id, message_id, sender, subject, body)
+			select id, id || '@example.test', 'sender@example.test', 'Example mail', 'Please send the plans.' from activity;
+			insert into email_mailbox (activity_id, user_id) select id, '${fx.owner}' from activity;
+			insert into activity_about (activity_id, deal_id) select id, '${deal}' from activity;
+			commit;`,
+	);
+	await fx.saveSchedule(["09:00"]);
+	const producer = { job: "mail_capture", for_user: partner.user };
+	const propose = async (activity_id: string | undefined) => {
+		const [status, saved] = await fx.save(producer, "proposals", {
+			idempotency_key: randomUUID(),
+			activity_id,
+			kind: "next_step",
+			evidence: "Please send the plans.",
+			deal_id: deal,
+			what: "Review the example plans",
+		});
+		assert.equal(status, 201, JSON.stringify(saved));
+		assert.equal(typeof saved.proposal_id, "string");
+		return String(saved.proposal_id);
+	};
+	const live = await propose(liveMail);
+	const settled = await propose(settledMail);
+	const [draftStatus, draft] = await fx.save(producer, "reply-drafts", {
+		idempotency_key: randomUUID(),
+		activity_id: replyMail,
+		subject: "Example reply",
+		body: "Example reply body.",
+		evidence: "Please send the plans.",
+	});
+	assert.equal(draftStatus, 201, JSON.stringify(draft));
+	const { rows: assignments } = await fx.db.query<{
+		source_id: string;
+		tier: number;
+		release_at: string;
+	}>(
+		`select source_id, tier, release_at::text
+		from attention_release_assignment where recipient_id = $1 order by source_id`,
+		[fx.owner],
+	);
+	const release = assignments[0]?.release_at;
+	assert.ok(release);
+	assert.deepEqual(
+		assignments.map((row) => row.source_id).sort(),
+		[live, settled, draft.draft_id].sort(),
+	);
+	assert.ok(
+		assignments.every((row) => row.tier === 2 && row.release_at === release),
+	);
+	const openAt = new Date(release);
+	const fmt = new Intl.DateTimeFormat("en-US", {
+		timeZone: "America/Chicago",
+		hourCycle: "h23",
+		hour: "2-digit",
+		minute: "2-digit",
+	});
+	assert.equal(fmt.format(openAt), "09:00");
+
+	const [dismissed, decision] = await fx.save(
+		partner,
+		`proposals/${settled}/decision`,
+		{
+			idempotency_key: randomUUID(),
+			decision: "dismiss",
+		},
+	);
+	assert.equal(dismissed, 200, JSON.stringify(decision));
+	const home = async (at: Date) => {
+		t.mock.timers.setTime(at.getTime());
+		const response = await fx.request(
+			partner,
+			"home/inbox?view=dashboard&contract=home-inbox.v6",
+			{},
+			{ HOME_INBOX_READ_SCHEMA: "next" },
+		);
+		assert.equal(response.status, 200);
+		return response.json<{
+			attention_sweep: { item_ids: string[] } | null;
+			inbox: { items: { item_id: string }[] };
+		}>();
+	};
+	const tickEnv = {
+		DATABASE_WRITER: { connectionString: fx.writerUrl },
+		ATTENTION_SWEEP_PUSH: {
+			deliver: async (payload: AttentionSweepPush) => {
+				pushes.push(payload);
+			},
+		},
+	};
+	const pushes: AttentionSweepPush[] = [];
+	const before = new Date(openAt.getTime() - 1);
+	t.mock.timers.enable({ apis: ["Date"], now: before });
+	const held = await home(before);
+	assert.equal(held.attention_sweep, null);
+	assert.deepEqual(held.inbox.items, []);
+	assert.equal(
+		(
+			await fx.request(
+				partner,
+				`home/cards/suggestion:${live}`,
+				{},
+				{ HOME_INBOX_READ_SCHEMA: "next" },
+			)
+		).status,
+		200,
+	);
+	assert.deepEqual(
+		await fx.save(partner, "updates/count?attention_tier=2", {}, "GET"),
+		[200, { unread_count: 0 }],
+	);
+	await runMorningDigest(tickEnv, before);
+	assert.equal(pushes.length, 0);
+
+	const released = await home(openAt);
+	const itemIds = [
+		`suggestion:${live}`,
+		`reply_draft:${draft.draft_id}`,
+	].sort();
+	assert.partialDeepStrictEqual(released.attention_sweep, {
+		scheduled_at: openAt.toISOString(),
+		label: "Sweep",
+		item_count: 2,
+	});
+	assert.deepEqual(released.attention_sweep?.item_ids.slice().sort(), itemIds);
+	assert.deepEqual(
+		released.inbox.items.map(({ item_id }) => item_id).sort(),
+		itemIds,
+	);
+	assert.deepEqual(
+		await fx.save(partner, "updates/count?attention_tier=2", {}, "GET"),
+		[200, { unread_count: 2 }],
+	);
+	await Promise.all([
+		runMorningDigest(tickEnv, openAt),
+		runMorningDigest(tickEnv, openAt),
+	]);
+	assert.deepEqual(
+		pushes.map(({ user_id, window_at, item_count }) => [
+			user_id,
+			window_at,
+			item_count,
+		]),
+		[[fx.owner, openAt.toISOString(), 2]],
+	);
+});
+
+test("a direct ask enters Decide now and reserves one phone attempt after quiet hours", async (t) => {
+	const fx = await setup(t);
+	const deal = randomUUID();
+	await fx.db.query(`begin; set local engine.job = 'old_system';
+		insert into deal (id, name, owner_user_id) values ('${deal}', 'Example Ask Deal', '${fx.owner}');
+		commit;`);
+	const [status, ask] = await fx.save(partner, "activities", {
+		idempotency_key: randomUUID(),
+		kind: "note",
+		summary: "Review the example plans",
+		target: { kind: "deal", id: deal },
+		addressed_partner_id: fx.other,
+	});
+	assert.equal(status, 201, JSON.stringify(ask));
+	const recipient = { user: "dell" };
+	assert.deepEqual(
+		await fx.save(partner, "updates/count?attention_tier=1", {}, "GET"),
+		[200, { unread_count: 0 }],
+	);
+	assert.deepEqual(
+		await fx.save(recipient, "updates/count?attention_tier=1", {}, "GET"),
+		[200, { unread_count: 1 }],
+	);
+
+	const [, preferences] = await fx.save(recipient, "preferences", {}, "GET");
+	assert.equal(
+		(
+			await fx.save(recipient, "preferences", {
+				idempotency_key: randomUUID(),
+				base_version: preferences.base_version,
+				time_zone: "America/Chicago",
+				quiet_from: "22:00",
+				quiet_until: "06:00",
+				push_to_device: true,
+			})
+		)[0],
+		200,
+	);
+	const { rows } = await fx.db.query<{ quiet: string; end: string }>(
+		`select (tomorrow + time '05:59') at time zone 'America/Chicago' as quiet,
+			(tomorrow + time '06:00') at time zone 'America/Chicago' as "end"
+		from (select (now() at time zone 'America/Chicago')::date + 1 as tomorrow) d`,
+	);
+	assert.ok(rows[0]);
+	const push: unknown[] = [];
+	const env = {
+		DATABASE_WRITER: { connectionString: fx.writerUrl },
+		ATTENTION_SWEEP_PUSH: {
+			deliver: async () => {},
+			deliverInterrupt: async (payload: unknown) => {
+				assert.equal(
+					(
+						await fx.db.query(
+							"select from attention_interrupt_delivery where user_id = $1 and source_id = $2",
+							[fx.other, ask.partner_ask_id],
+						)
+					).rowCount,
+					1,
+				);
+				push.push(payload);
+			},
+		},
+	};
+	await runMorningDigest(env, new Date(rows[0].quiet));
+	assert.deepEqual(push, []);
+	const due = new Date(rows[0].end);
+	await Promise.all([runMorningDigest(env, due), runMorningDigest(env, due)]);
+	assert.deepEqual(push, [
+		{
+			user_id: fx.other,
+			kind: "partner_ask",
+			event_key: ask.partner_ask_id,
+			title: "Partner ask",
+			open_url: "/",
+		},
+	]);
+});

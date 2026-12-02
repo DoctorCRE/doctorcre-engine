@@ -4,7 +4,7 @@ import { isArguments } from "./save-door.ts";
 import { doorTest } from "./test-door.ts";
 
 const { db, setup, cleanup, request, save } = doorTest();
-const caller = { user: "thread-reviewer" };
+const caller = { user: "joe" };
 const id = (n: number) =>
 	`00000000-0000-4000-8000-${String(n).padStart(12, "0")}`;
 const viewer = id(1);
@@ -170,7 +170,7 @@ before(async () => {
 		insert into party (id, kind, name) values
 			('${viewer}', 'person', 'Example Reviewer'), ('${other}', 'person', 'Other Reviewer'), ('${dell}', 'person', 'Wayne Example'),
 			('${sharedPartners[0]}', 'person', 'Shared One'), ('${sharedPartners[1]}', 'person', 'Shared Two');
-		insert into app_user (id, slug) values ('${viewer}', 'thread-reviewer'), ('${other}', 'other-reviewer'), ('${dell}', 'dell'),
+		insert into app_user (id, slug) values ('${viewer}', 'joe'), ('${other}', 'other-reviewer'), ('${dell}', 'dell'),
 			('${sharedPartners[0]}', 'shared-one'), ('${sharedPartners[1]}', 'shared-two');
 		insert into party_email (party_id, address, label) values
 			('${sharedPartners[0]}', 'shared@example.test', 'work'), ('${sharedPartners[1]}', 'shared@example.test', 'work');

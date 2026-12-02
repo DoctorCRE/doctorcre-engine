@@ -29,7 +29,8 @@ before(async () => {
 			drop column routing_revision;
 		alter table next.user_preference drop column sweep_times;
 		drop function next.valid_sweep_times(time[]);
-		drop table next.attention_sweep_delivery, next.attention_release_assignment, next.record_visit_snapshot;
+		drop table next.attention_interrupt_delivery, next.attention_sweep_delivery,
+			next.attention_release_assignment, next.record_visit_snapshot;
 		drop table next.record_seen_change, next.record_seen, next.deal_field_restore,
 			next.activity_document_citation, next.deal_document_comment;
 		drop function next.record_seen_monotonic(), next.keep_activity_document_citation(),

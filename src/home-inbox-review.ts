@@ -15,6 +15,7 @@ import {
 	hasFiledFacts,
 } from "./activity/filing-evidence.ts";
 import { isoMillis, Refusal } from "./answer.ts";
+import { attentionReleaseAllows } from "./attention-sweeps.ts";
 import {
 	decisionPosition,
 	decisionSource,
@@ -160,6 +161,7 @@ function draftRows(
 	userId: string,
 	mailGroups: RawBuilder<unknown> | undefined,
 	draftId: string | undefined,
+	at: string | undefined,
 ) {
 	return sql`
 		with drafts as (
@@ -196,6 +198,7 @@ function draftRows(
 				having count(*) = 1
 			)
 			where r.owner_user_id = ${userId}::uuid
+				${at ? sql`and (r.status <> 'pending' or ${attentionReleaseAllows(userId, "reply_draft", sql.ref("r.id"), at)})` : sql``}
 				${draftId ? sql`and r.id = ${draftId}` : sql``}
 				${mailGroups ? sql`and ${mailGroup} in (${mailGroups})` : sql``}
 				and ${sourceInMailbox(sql.ref("r.email_activity_id"), userId, {
@@ -432,6 +435,7 @@ export async function readProposal(
 function visibleSuggestions(
 	userId: string,
 	mailGroups: RawBuilder<unknown> | undefined,
+	at: string | undefined,
 ) {
 	return sql`
 			select p.id, p.kind, p.status, a.id as activity_id,
@@ -515,6 +519,7 @@ function visibleSuggestions(
 			left join phase on phase.slug = p.to_phase
 			left join stage lead_stage on lead_stage.role = 'lead' and lead_stage.slug = p.to_stage
 			where p.kind <> 'next_step_done'
+				${at ? sql`and (p.status <> 'pending' or ${attentionReleaseAllows(userId, "proposal", sql.ref("p.id"), at)})` : sql``}
 				${mailGroups ? sql`and ${mailSource} in (${mailGroups})` : sql``}
 				and ${visibleSuggestion(userId, sql<boolean>`route.proposal_id is not null`)}
 				and ${sourceInMailbox(sql.ref("p.activity_id"), userId)}
@@ -548,18 +553,20 @@ function homeReviewGroups(
 		dashboard = false,
 		emailActivityIds,
 		draftId,
+		at,
 	}: {
 		dashboard?: boolean;
 		emailActivityIds?: string[] | undefined;
 		draftId?: string | undefined;
+		at?: string | undefined;
 	} = {},
 ) {
 	const mailGroups =
 		emailActivityIds &&
 		sql`select ${mailGroup} from email e where e.activity_id = any(${emailActivityIds}::uuid[])`;
 	return sql`
-		with draft_groups as (${draftRows(userId, mailGroups, draftId)}),
-		visible_suggestions as (${visibleSuggestions(userId, mailGroups)}),
+		with draft_groups as (${draftRows(userId, mailGroups, draftId, at)}),
+		visible_suggestions as (${visibleSuggestions(userId, mailGroups, at)}),
 		suggestion_groups as (${suggestionRows(dashboard)}),
 		draft_cards as (
 			select d.*, greatest(d.draft_change_id, s.suggestion_change_id)::text as source_change_id,
@@ -946,6 +953,7 @@ export async function readHomeReviewCards(
 	limit: number | null,
 	dashboard: boolean,
 	scope?: HomeReviewLink | { kind: "email_sources"; activityIds: string[] },
+	at?: string,
 ) {
 	const emailActivityIds =
 		scope?.kind === "email_sources" ? scope.activityIds : undefined;
@@ -954,6 +962,7 @@ export async function readHomeReviewCards(
 		dashboard,
 		emailActivityIds,
 		draftId,
+		at,
 	});
 	const bySuggestion =
 		scope?.kind === "suggestion"

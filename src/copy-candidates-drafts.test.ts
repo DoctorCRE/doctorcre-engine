@@ -248,28 +248,28 @@ test("a copied email lead can be decided by its own mailbox partner", async (t) 
 		});
 	await door.db.query(`begin; select set_config('engine.job', 'old_system', true);
  insert into public.actor (id, slug, kind, display_name) values
-  ('${user}', 'partner_one', 'human', 'Example User'),
-  ('${helper}', 'partner_two', 'human', 'Example Partner'),
+  ('${user}', 'joe', 'human', 'Example User'),
+  ('${helper}', 'dell', 'human', 'Example Partner'),
   ('${sweep}', 'mail-example', 'automation', 'Example Mail Capture');
  insert into party (id, kind, name)
   values ('${user}', 'person', 'Example User'), ('${helper}', 'person', 'Example Partner');
- insert into app_user (id, slug) values ('${user}', 'partner_one'), ('${helper}', 'partner_two');
+ insert into app_user (id, slug) values ('${user}', 'joe'), ('${helper}', 'dell');
  insert into outside_id (source, value, party_id) values ('old_system', '${user}', '${user}');
  insert into how_found (slug, label) values ('inbound', 'Inbound');
  insert into role (slug, label) values ('lead', 'Lead');
  insert into stage (role, slug, label) values ('lead', 'new', 'New');
  insert into party_email (party_id, address, label)
   values ('${helper}', 'sender-65@example.test', 'work');
- ${pending(61, "partner_one", " Applies to open deal Example deal.", reading)}
- ${pending(62, "partner_two", "")}
- ${pending(63, "partner_one", " Possible new lead or matter.", { applies_to: "new_matter" })}
+ ${pending(61, "joe", " Applies to open deal Example deal.", reading)}
+ ${pending(62, "dell", "")}
+ ${pending(63, "joe", " Possible new lead or matter.", { applies_to: "new_matter" })}
  ${pending(64, "unknown-mailbox", "")}
- ${pending(65, "partner_one", "", undefined, {
+ ${pending(65, "joe", "", undefined, {
 		email: "Sender-65@EXAMPLE.TEST",
 		confirmed_at: "2025-01-03",
 		confirmed_by: user,
  })}
- ${pending(66, "partner_one", "", undefined, { email: "invalid" })}
+ ${pending(66, "joe", "", undefined, { email: "invalid" })}
  commit;`);
 	const refusals = await run(door.db);
 	assert.deepEqual(
@@ -321,18 +321,16 @@ test("a copied email lead can be decided by its own mailbox partner", async (t) 
 			...decision,
 		});
 	assert.equal(
-		(await decide("partner_two", accept.id, { decision: "accept" }))[0],
+		(await decide("dell", accept.id, { decision: "accept" }))[0],
 		404,
 	);
 	assert.equal(
-		(await decide("partner_one", accept.id, { decision: "accept" }))[0],
+		(await decide("joe", accept.id, { decision: "accept" }))[0],
 		200,
 	);
 	const reason = "This sender is already working with another broker";
 	assert.equal(
-		(
-			await decide("partner_two", dismiss.id, { decision: "dismiss", reason })
-		)[0],
+		(await decide("dell", dismiss.id, { decision: "dismiss", reason }))[0],
 		200,
 	);
 	assert.deepEqual(

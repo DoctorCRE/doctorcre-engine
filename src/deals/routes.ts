@@ -252,8 +252,8 @@ deals.get("/deals/:deal{.+}", async (c): Promise<Response> => {
 				proposals: T[],
 			) {
 				return proposals.flatMap((proposal) => {
-					const route =
-						proposal.proposal_id && actions.get(proposal.proposal_id);
+					if (!proposal.proposal_id) return [proposal];
+					const route = actions.get(proposal.proposal_id);
 					return route ? [{ ...proposal, ...route }] : [];
 				});
 			}

@@ -2,6 +2,21 @@
 
 Each line shows a connection. The foreign keys below name the exact columns.
 
+### Attention interrupt delivery
+
+```mermaid
+---
+config:
+  layout: elk
+  flowchart:
+    htmlLabels: false
+---
+flowchart LR
+  center["Attention interrupt delivery"]
+  n0["Users and jobs (area)"]
+  center --- n0
+```
+
 ### Attention release assignment
 
 ```mermaid
@@ -219,6 +234,7 @@ flowchart LR
 
 | From table and columns                                                                                              | To table and columns                                                                                           |
 | ------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------- |
+| [attention_interrupt_delivery](next.attention_interrupt_delivery.md) (`user_id`)                                    | [app_user](next.app_user.md) (`id`)                                                                            |
 | [attention_release_assignment](next.attention_release_assignment.md) (`recipient_id`, `is_account_partner`)         | [app_user](next.app_user.md) (`id`, `is_account_partner`)                                                      |
 | [attention_sweep_delivery](next.attention_sweep_delivery.md) (`user_id`, `is_account_partner`)                      | [app_user](next.app_user.md) (`id`, `is_account_partner`)                                                      |
 | [calendar_agenda](next.calendar_agenda.md) (`changed_by_user_id`)                                                   | [app_user](next.app_user.md) (`id`)                                                                            |
@@ -288,10 +304,11 @@ flowchart LR
 
 Numbers count foreign keys between the two areas.
 
-[Activity](viewpoint-activity.md) (12) · [Changes and preferences](viewpoint-changes-preferences.md) (3) · [Deals](viewpoint-deals.md) (3) · [Doc](viewpoint-doc.md) (3) · [Email](viewpoint-email.md) (1) · [Knowledge](viewpoint-knowledge.md) (1) · [Leases](viewpoint-leases.md) (1) · [Offers](viewpoint-offers.md) (2) · [People](viewpoint-people.md) (2) · [Property](viewpoint-property.md) (1) · [Relationships](viewpoint-relationships.md) (4) · [Users and jobs](viewpoint-users-jobs.md) (28) · [Vendors and territories](viewpoint-vendors-territories.md) (1)
+[Activity](viewpoint-activity.md) (12) · [Changes and preferences](viewpoint-changes-preferences.md) (3) · [Deals](viewpoint-deals.md) (3) · [Doc](viewpoint-doc.md) (3) · [Email](viewpoint-email.md) (1) · [Knowledge](viewpoint-knowledge.md) (1) · [Leases](viewpoint-leases.md) (1) · [Offers](viewpoint-offers.md) (2) · [People](viewpoint-people.md) (2) · [Property](viewpoint-property.md) (1) · [Relationships](viewpoint-relationships.md) (4) · [Users and jobs](viewpoint-users-jobs.md) (29) · [Vendors and territories](viewpoint-vendors-territories.md) (1)
 
 ## Tables
 
+- [Attention interrupt delivery](next.attention_interrupt_delivery.md)
 - [Attention release assignment](next.attention_release_assignment.md)
 - [Attention sweep delivery](next.attention_sweep_delivery.md)
 - [Calendar agenda](next.calendar_agenda.md)

@@ -4,6 +4,7 @@ import { sql, type Transaction } from "kysely";
 import { filingReviewNeeded, filingScope } from "./activity/filing-evidence.ts";
 import { lockEmail } from "./activity/next-record.ts";
 import { answerNextRead, Refusal, refuse } from "./answer.ts";
+import { assignProposalRelease } from "./attention-sweeps.ts";
 import { isCalendarDate } from "./calendar-date.ts";
 import type { JsonObject } from "./database.d.ts";
 import {
@@ -248,7 +249,7 @@ export const proposalJobs = new Hono<NextSaveEnv>()
 					where not exists (select from party_email where address = ${address}::email_address)
 					on conflict (source, source_key) do nothing returning id`.execute(tx);
 				if (candidate) {
-					return tx
+					const proposal = await tx
 						.insertInto("proposal")
 						.values({
 							kind: "email_lead",
@@ -257,8 +258,10 @@ export const proposalJobs = new Hono<NextSaveEnv>()
 							evidence: r.summary,
 							changed_at: sql<string>`now()`,
 						})
-						.returning(["id as proposal_id", "status"])
+						.returning(["id", "status", "ball_user_id", "created_at"])
 						.executeTakeFirstOrThrow();
+					await assignProposalRelease(tx, proposal);
+					return { proposal_id: proposal.id, status: proposal.status };
 				}
 				const prior = await tx
 					.selectFrom("candidate")
@@ -323,7 +326,8 @@ export const proposalJobs = new Hono<NextSaveEnv>()
 				const { rows } = await sql<{
 					id: string;
 					status: string;
-					existing: boolean;
+					ball_user_id: string | null;
+					created_at: string;
 				}>`
    insert into proposal (kind, activity_id, activity_kind, evidence, proposed_by_job, deal_id, party_id, property_id,
     what, owner_party_id, due_on, from_phase, to_phase, phase_stated, phase_on, how_found, from_stage, to_stage, strength, reason, next_step_id)
@@ -331,8 +335,13 @@ export const proposalJobs = new Hono<NextSaveEnv>()
     ${r.deal_id ?? null}::uuid, ${r.party_id ?? null}::uuid, ${r.property_id ?? null}::uuid,
     ${r.what ?? null}, ${owner ?? null}::uuid, ${r.due_on ?? null}::date, ${from}, ${to}, ${stated}, ${r.on ?? null}::date,
     ${r.how_found ?? null}, ${r.from_stage ?? null}, ${toStage}, ${r.strength ?? null}, ${r.reason ?? null}, ${r.next_step_id ?? null}::uuid)
-   on conflict do nothing returning id, status, false as existing`.execute(tx);
-				if (rows[0]) return { proposal_id: rows[0].id, status: rows[0].status };
+   on conflict do nothing returning id, status, ball_user_id, created_at`.execute(
+					tx,
+				);
+				if (rows[0]) {
+					await assignProposalRelease(tx, rows[0]);
+					return { proposal_id: rows[0].id, status: rows[0].status };
+				}
 				const prior = await tx
 					.selectFrom("proposal")
 					.select(["id", "status"])
@@ -474,11 +483,11 @@ export const proposalHandoffs = new Hono<NextSaveEnv>().post(
 						sql<string>`routing_revision::text`.as("routing_revision"),
 					])
 					.executeTakeFirstOrThrow();
-				const ask_id = crypto.randomUUID();
+				const partner_ask_id = crypto.randomUUID();
 				await tx
 					.insertInto("partner_ask")
 					.values({
-						id: ask_id,
+						id: partner_ask_id,
 						author_id: actor,
 						recipient_id: recipient,
 						target_kind: p.target_kind,
@@ -487,7 +496,12 @@ export const proposalHandoffs = new Hono<NextSaveEnv>().post(
 						proposal_id: updated.proposal_id,
 					})
 					.execute();
-				return { ok: true, ...updated, ball_user_id: recipient, ask_id };
+				return {
+					ok: true,
+					...updated,
+					ball_user_id: recipient,
+					partner_ask_id,
+				};
 			},
 			(result) => {
 				// The handoff contract returns the same body on a save-key replay.

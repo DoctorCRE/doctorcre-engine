@@ -193,6 +193,8 @@ Overview answers four questions on one screen: which dates matter, where the dea
 - [ ] Clicking a phase name asks "Move this deal to Legal?" with an optional "What changed" line, **Move to Legal** and **Cancel**. Nothing moves without the second click. It asks for no next step and no critical date.
 - [ ] Clicking Closed asks Won or Lost and the date. Won asks the closed value, which may stay empty until known and is never zero. Lost asks the reason.
 
+The deal read returns `proposal_ball_holders` for the exact proposals the signed-in partner may observe. Each entry gives the current holder and decimal routing revision. The holder can hand off the exact proposal with the current revision using [the Home handoff door](../attention-os/flows.md#ao-6--ask-the-other-partner-to-take-a-proposal).
+
 #### Next steps
 
 - [ ] **Ask Doc for an update** opens the existing Ask Doc composer for this exact deal and starts the deal follow-up workflow. The partner sends the question from the composer.

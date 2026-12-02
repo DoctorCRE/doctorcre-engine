@@ -9805,7 +9805,7 @@ language sql stable set search_path = pg_catalog, next, pg_temp as $$
 			exists (select from email_mailbox m where (m.activity_id, m.user_id) = (p.activity_id, partner_id))
 			or (p.proposed_by_job = 'old_system' and p.changed_for_user_id = partner_id
 				and not exists (select from email_mailbox where activity_id = p.activity_id))
-		when p.activity_kind = 'meeting' then exists (
+		when p.activity_kind = 'meeting' then coalesce(p.changed_for_user_id = partner_id, false) or exists (
 			select from activity a where a.id = p.activity_id and partner_id in (a.changed_by_user_id, a.changed_for_user_id))
 		else true end
 		and (p.kind <> 'next_step_done' or exists (
@@ -10025,6 +10025,20 @@ create policy attention_sweep_job on attention_sweep_delivery to engine
 revoke all on attention_sweep_delivery from public, engine_reader;
 grant select on attention_sweep_delivery to engine;
 grant insert (user_id, window_at, reserved_at) on attention_sweep_delivery to engine;
+
+create table if not exists attention_interrupt_delivery (
+	user_id uuid not null references app_user on delete cascade,
+	source_kind text not null check (source_kind in ('partner_ask', 'doc_child_job')),
+	source_id uuid not null,
+	reserved_at timestamptz not null,
+	primary key (user_id, source_kind, source_id)
+);
+alter table attention_interrupt_delivery enable row level security;
+drop policy if exists attention_interrupt_owner on attention_interrupt_delivery;
+create policy attention_interrupt_owner on attention_interrupt_delivery to engine
+	using (user_id = knowledge_partner());
+revoke all on attention_interrupt_delivery from public, engine_reader;
+grant select, insert on attention_interrupt_delivery to engine;
 
 alter table doc_skill_push_event
 	add column if not exists sweep_window_at timestamptz,

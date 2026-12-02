@@ -2,6 +2,10 @@ import { Hono } from "hono";
 import { sql, type Transaction } from "kysely";
 import { Refusal, refuse } from "./answer.ts";
 import {
+	type AttentionInterruptPush,
+	dispatchAttentionInterrupts,
+} from "./attention-interrupts.ts";
+import {
 	type AttentionSweepPush,
 	lockAttentionDelivery,
 	reserveDueAttentionSweep,
@@ -86,6 +90,8 @@ export type MorningDigestBindings = {
 	MORNING_DIGEST_PUSH?: MorningDigestPushSender;
 	ATTENTION_SWEEP_PUSH?: {
 		deliver(payload: AttentionSweepPush): Promise<void>;
+		deliverInterrupt?(payload: AttentionInterruptPush): Promise<void>;
+		deliverSummary?: MorningDigestPushSender["deliver"];
 	};
 };
 
@@ -728,11 +734,26 @@ export async function runMorningDigest(
 			push: await dispatchMorningDigestPushes(bindings, now),
 		};
 	}
-	const sweep = await digestJobTransaction(
-		bindings.DATABASE_WRITER.connectionString,
-		(tx) => sweepMorningDigests(tx, now),
+	const writer = bindings.DATABASE_WRITER.connectionString;
+	const sender = bindings.ATTENTION_SWEEP_PUSH;
+	if (sender?.deliverInterrupt)
+		await dispatchAttentionInterrupts(
+			writer,
+			sender.deliverInterrupt.bind(sender),
+			now,
+		);
+	const sweep = await digestJobTransaction(writer, (tx) =>
+		sweepMorningDigests(tx, now),
 	);
-	const push = await dispatchMorningDigestPushes(bindings, now);
+	const push = await dispatchMorningDigestPushes(
+		!bindings.MORNING_DIGEST_PUSH && sender?.deliverSummary
+			? {
+					...bindings,
+					MORNING_DIGEST_PUSH: { deliver: sender.deliverSummary.bind(sender) },
+				}
+			: bindings,
+		now,
+	);
 	return { sweep, push };
 }
 

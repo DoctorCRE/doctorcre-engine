@@ -37,7 +37,7 @@ function nextSweep(partner: string | RawBuilder<string>, at: string) {
 	)`;
 }
 
-export async function nextAttentionSweepAt(
+async function nextAttentionSweepAt(
 	tx: Transaction<DB>,
 	partner: string,
 	at: Date,
@@ -86,7 +86,20 @@ export async function assignAttentionRelease(
 	}
 }
 
-function quietAt(clock: RawBuilder<unknown>) {
+export async function assignProposalRelease(
+	tx: Transaction<DB>,
+	proposal: { id: string; ball_user_id: string | null; created_at: string },
+) {
+	if (!proposal.ball_user_id) return;
+	await assignAttentionRelease(
+		tx,
+		proposal.ball_user_id,
+		{ kind: "proposal", id: proposal.id, tier: 2 },
+		new Date(proposal.created_at),
+	);
+}
+
+export function attentionQuietAt(clock: RawBuilder<unknown>) {
 	return sql`(p.quiet_from is not null and case
 		when p.quiet_from < p.quiet_until then ${clock} >= p.quiet_from and ${clock} < p.quiet_until
 		else ${clock} >= p.quiet_from or ${clock} < p.quiet_until
@@ -107,7 +120,7 @@ export async function stageDocPushEvents(
 				coalesce(p.time_zone::text, 'America/Chicago') as zone,
 				coalesce(p.sweep_times[1], time '08:00') as morning,
 				local.stamped_at,
-				coalesce(${quietAt(sql`local.stamped_at::time`)}, false) as accrued_quiet
+				coalesce(${attentionQuietAt(sql`local.stamped_at::time`)}, false) as accrued_quiet
 			from doc_skill_push_event e join home_update u using (user_id, event_key)
 			left join user_preference p on p.user_id = e.user_id
 			cross join lateral (
@@ -212,13 +225,13 @@ export type ReleasedAttentionItem = {
 };
 
 // Apply current authorization and marks to frozen assignments on both the signed-in and job reads.
-export async function readReleasedAttention(
+export function releasedAttentionRows(
 	tx: Transaction<DB>,
 	partner: string,
 	at: string,
 	tier?: AttentionTier,
 ) {
-	const { rows } = await sql<ReleasedAttentionItem>`
+	return sql<ReleasedAttentionItem>`
 		with assignments as (
 			select a.* from attention_release_assignment a
 			where a.recipient_id = ${partner}::uuid
@@ -228,8 +241,7 @@ export async function readReleasedAttention(
 		), released as (
 			select a.source_kind, a.source_id, 'suggestion:' || pr.id as item_id, a.tier,
 				a.release_at, pr.created_at, (a.release_at is not null or a.tier = 1) as unseen,
-				case when pr.kind = 'workflow_step' then '/deals?deal=' || pr.deal_id
-					else '/api/engine/home/cards/suggestion:' || pr.id end as open_url, pr.id as proposal_id
+				'/api/engine/proposals/' || pr.id as open_url, pr.id as proposal_id
 			from assignments a
 			join proposal pr on a.source_kind = 'proposal' and pr.id = a.source_id
 			join attention_proposal_routes() r on r.proposal_id = pr.id and r.ball_user_id = a.recipient_id
@@ -289,6 +301,7 @@ export async function readReleasedAttention(
 			from partner_ask a
 			where a.recipient_id = ${partner}::uuid and a.resolved_at is null
 				and a.created_at <= ${at}::timestamptz
+				and (a.proposal_id is null or ${attentionMarkAllows(sql.ref("a.recipient_id"), sql`'proposal'`, sql.ref("a.proposal_id"), sql`${at}::timestamptz`)})
 				and (a.step_id is null or (
 					${attentionMarkAllows(sql.ref("a.recipient_id"), sql`'next_step'`, sql.ref("a.step_id"), sql`${at}::timestamptz`)}
 					and ${attentionMarkAllows(sql.ref("a.recipient_id"), sql`'call_follow_up'`, sql.ref("a.step_id"), sql`${at}::timestamptz`)}
@@ -300,8 +313,29 @@ export async function readReleasedAttention(
 		from released
 		${tier ? sql`where tier = ${tier}` : sql``}
 		order by created_at desc, source_id
-	`.execute(tx);
-	return rows;
+	`;
+}
+
+export async function readReleasedAttention(
+	tx: Transaction<DB>,
+	partner: string,
+	at: string,
+	tier?: AttentionTier,
+) {
+	return (await releasedAttentionRows(tx, partner, at, tier).execute(tx)).rows;
+}
+
+export function actionableDocFailures(partner: string, at: string) {
+	return sql<ReleasedAttentionItem>`
+		select 'doc_child_job' as source_kind, j.id as source_id, 'doc_child_job:' || j.id as item_id,
+				1::smallint as tier, null::timestamptz as release_at, true as unseen,
+				'/doc-chats?chat=' || j.conversation_id || '&turn=' || j.parent_turn_id || '&child_job=' || j.id as open_url,
+				null::uuid as proposal_id, to_char(j.created_at at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') as created_at
+			from doc_child_job j join app_user actor on actor.id = j.owner_user_id and actor.is_account_partner
+			where j.owner_user_id = ${partner}::uuid and j.state = 'failed' and j.created_at <= ${at}::timestamptz
+				and exists (select from party_role r where r.party_id = j.lead_id and ${searchableLead})
+				and not exists (select from doc_child_job retry where retry.retry_of = j.id)
+	`;
 }
 
 export function readActionableDocAttention(
@@ -320,14 +354,7 @@ export function readActionableDocAttention(
 			where u.user_id = ${partner}::uuid and u.kind = 'doc_skill_question' and u.created_at <= ${at}::timestamptz
 				and ${currentDocPushSource(tx, at)}
 			union all
-			select 'doc_child_job', j.id, 'doc_child_job:' || j.id,
-				1::smallint, null, true,
-				'/doc-chats?chat=' || j.conversation_id || '&turn=' || j.parent_turn_id || '&child_job=' || j.id,
-				null, to_char(j.created_at at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"')
-			from doc_child_job j join app_user actor on actor.id = j.owner_user_id and actor.is_account_partner
-			where j.owner_user_id = ${partner}::uuid and j.state = 'failed' and j.created_at <= ${at}::timestamptz
-				and exists (select from party_role r where r.party_id = j.lead_id and ${searchableLead})
-				and not exists (select from doc_child_job retry where retry.retry_of = j.id)
+			${actionableDocFailures(partner, at)}
 		`.execute(tx);
 		return rows;
 	});
@@ -386,7 +413,7 @@ export async function reserveDueAttentionSweep(
 		rows: [preference],
 	} = await sql<{ push: boolean; quiet: boolean }>`
 		select coalesce(p.push_to_device, false) as push,
-			coalesce(${quietAt(sql`(${at}::timestamptz at time zone p.time_zone::text)::time`)}, false) as quiet
+			coalesce(${attentionQuietAt(sql`(${at}::timestamptz at time zone p.time_zone::text)::time`)}, false) as quiet
 		from app_user u left join user_preference p on p.user_id = u.id
 		where u.id = ${partner}::uuid and u.is_account_partner
 	`.execute(tx);

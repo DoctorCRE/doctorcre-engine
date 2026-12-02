@@ -206,7 +206,15 @@ test("the deal read shows the suggestion and Home does not", async () => {
 	const page: unknown = await response.json();
 	assert.ok(isArguments(page));
 	assert.deepEqual(page.workflow_suggestions, [
-		{ proposal_id: row.id, what, evidence, due_on: row.due_on },
+		{
+			proposal_id: row.id,
+			what,
+			evidence,
+			due_on: row.due_on,
+			ball_user_id: joe,
+			ball_display_name: "Joe Example",
+			routing_revision: "0",
+		},
 	]);
 	const home = await request(
 		{ user: "joe" },
@@ -238,7 +246,7 @@ test("Accept saves the clicking partner's step, and a decided to-do is never pro
 	assert.ok(dismissed);
 	assert.equal(
 		(
-			await save({ user: "joe" }, `proposals/${dismissed}/decision`, {
+			await save({ user: "dell" }, `proposals/${dismissed}/decision`, {
 				idempotency_key: randomUUID(),
 				decision: "dismiss",
 			})
@@ -250,7 +258,7 @@ test("Accept saves the clicking partner's step, and a decided to-do is never pro
 	assert.ok(again);
 	assert.equal(await pendingWhat(moved), counters);
 	const [accepted, answer] = await save(
-		{ user: "joe" },
+		{ user: "dell" },
 		`proposals/${again}/decision`,
 		{ idempotency_key: randomUUID(), decision: "accept" },
 	);
@@ -264,7 +272,7 @@ test("Accept saves the clicking partner's step, and a decided to-do is never pro
 		[again],
 	);
 	assert.deepEqual(step, {
-		owner: "joe",
+		owner: "dell",
 		what: counters,
 		due_on: (
 			await db.query<{ due_on: string }>(
@@ -276,7 +284,7 @@ test("Accept saves the clicking partner's step, and a decided to-do is never pro
 	const edited = await proposalId(lease);
 	assert.ok(edited);
 	const [editStatus, edit] = await save(
-		{ user: "dell" },
+		{ user: "joe" },
 		`proposals/${edited}/decision`,
 		{
 			idempotency_key: randomUUID(),
@@ -284,7 +292,7 @@ test("Accept saves the clicking partner's step, and a decided to-do is never pro
 			edits: {
 				what: "Send the RFP",
 				due_on: "2030-04-01",
-				owner_party_id: joe,
+				owner_party_id: dell,
 			},
 		},
 	);
@@ -298,7 +306,7 @@ test("Accept saves the clicking partner's step, and a decided to-do is never pro
 		[edited],
 	);
 	assert.deepEqual(owned, {
-		owner: "joe",
+		owner: "dell",
 		what: "Send the RFP",
 		due_on: "2030-04-01",
 	});

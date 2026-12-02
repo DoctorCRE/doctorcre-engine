@@ -465,8 +465,9 @@ type PartnerAskRow = {
 	id: string;
 	author_id: string;
 	recipient_id: string;
-	target_kind: AskKind;
-	target_id: string;
+	target_kind: AskKind | "proposal";
+	target_id: string | null;
+	proposal_id: string | null;
 	deal_id: string | null;
 	party_id: string | null;
 	note_id: string | null;
@@ -479,13 +480,14 @@ type PartnerAskRow = {
 	result_step_change_id: string | null;
 	created_at: string;
 	page_time: string;
-	record_name: string;
+	record_name: string | null;
 	title: string;
 };
 
 const availableAsk = sql`not exists (
-	select from home_mark m where m.user_id = a.recipient_id and m.item_id = a.step_id
-		and m.item_kind in ('next_step', 'call_follow_up') and m.disposition = 'dropped'
+	select from home_mark m where m.user_id = a.recipient_id and m.disposition = 'dropped'
+		and ((m.item_id = a.step_id and m.item_kind in ('next_step', 'call_follow_up'))
+			or (a.resolved_at is null and m.item_id = a.proposal_id and m.item_kind = 'proposal'))
 )`;
 
 function askScope(user: RawBuilder<string>) {
@@ -504,6 +506,7 @@ export async function markPartnerAsksRead(tx: Transaction<DB>) {
 	const result = await sql`
 		update partner_ask a set first_read_at = now()
 		where ${askScope(ACTING_USER)} and a.first_read_at is null and a.created_at <= now()
+			and (a.proposal_id is null or a.resolved_at is null)
 	`.execute(tx);
 	return Number(result.numAffectedRows ?? 0);
 }
@@ -532,16 +535,22 @@ function askDestination(target: AskTarget, result: AskSource | AskResolution) {
 }
 
 function askCard(row: PartnerAskRow) {
-	const target = { kind: row.target_kind, id: row.target_id };
-	const source: AskSource | null = row.note_id
-		? { kind: "note", activity_id: row.note_id }
-		: row.step_id && row.assignment_change_id
-			? {
-					kind: "assignment",
-					next_step_id: row.step_id,
-					change_id: Number(row.assignment_change_id),
-				}
+	const target: AskTarget | null =
+		row.target_kind !== "proposal" && row.target_id
+			? { kind: row.target_kind, id: row.target_id }
 			: null;
+	const source: AskSource | { kind: "proposal"; proposal_id: string } | null =
+		row.proposal_id
+			? { kind: "proposal", proposal_id: row.proposal_id }
+			: row.note_id
+				? { kind: "note", activity_id: row.note_id }
+				: row.step_id && row.assignment_change_id
+					? {
+							kind: "assignment",
+							next_step_id: row.step_id,
+							change_id: Number(row.assignment_change_id),
+						}
+					: null;
 	if (!source) throw new Error("Partner ask has no source");
 	const resolution: AskResolution | null = row.reply_id
 		? { kind: "reply", activity_id: row.reply_id }
@@ -552,10 +561,18 @@ function askCard(row: PartnerAskRow) {
 					change_id: Number(row.result_step_change_id),
 				}
 			: null;
-	const destination = askDestination(target, resolution ?? source);
+	const destination =
+		source.kind === "proposal"
+			? {
+					target,
+					proposal_id: source.proposal_id,
+					open_url: `/api/engine/proposals/${source.proposal_id}`,
+				}
+			: target && askDestination(target, resolution ?? source);
 	const first_read_at =
 		row.first_read_at && new Date(row.first_read_at).toISOString();
 	const isDone =
+		row.resolved_at !== null ||
 		resolution !== null ||
 		(source.kind === "assignment" && first_read_at !== null);
 	const disposition = isDone ? "done" : "inbox";
@@ -571,12 +588,12 @@ function askCard(row: PartnerAskRow) {
 		context_label: row.record_name,
 		activity_at: new Date(row.created_at).toISOString(),
 		completed_at: row.resolved_at && new Date(row.resolved_at).toISOString(),
-		open_url: destination.open_url,
+		open_url: destination?.open_url ?? null,
 		disposition: "inbox",
 		section: disposition,
 		tile: "inbox" as const,
 		kind_label: "Update",
-		unseen: first_read_at === null,
+		unseen: first_read_at === null && (row.proposal_id === null || !isDone),
 		due_on: null,
 		hold_until: null,
 		snoozed_until: null,
@@ -587,6 +604,7 @@ function askCard(row: PartnerAskRow) {
 		merged_source_ids: [row.id],
 		waiting_version: 0,
 		waiting_on: null,
+		...(row.proposal_id && { proposal_id: row.proposal_id }),
 		partner_ask: {
 			id: row.id,
 			author_id: row.author_id,
@@ -621,8 +639,8 @@ export async function readPartnerAsks(
 		left join party p on p.id = a.party_id
 		where ${askScope(sql`${userId}::uuid`)}
 			${id ? sql`and a.id = ${id}` : sql``}
-			${home ? sql`and a.resolved_at is null and (a.note_id is not null or a.first_read_at is null)` : sql``}
-			${page?.unreadOnly ? sql`and a.first_read_at is null` : sql``}
+			${home ? sql`and a.resolved_at is null and (a.proposal_id is not null or a.note_id is not null or a.first_read_at is null)` : sql``}
+			${page?.unreadOnly ? sql`and a.first_read_at is null and (a.proposal_id is null or a.resolved_at is null)` : sql``}
 			${afterUpdatePosition("a", page?.before)}
 		order by a.created_at desc, a.id
 		limit ${limit ?? null}

@@ -7,8 +7,8 @@ import { isArguments } from "../save-door.ts";
 import { doorTest } from "../test-door.ts";
 
 const { db, setup, cleanup, request, save, writerUrl } = doorTest();
-const joe = randomUUID();
-const dell = randomUUID();
+const joe = "00000000-0000-4000-8000-000000000001";
+const dell = "00000000-0000-4000-8000-000000000002";
 const contact = randomUUID();
 const vendorContact = randomUUID();
 const ambiguousContact = randomUUID();
@@ -870,6 +870,6 @@ test("mail sent by either partner still queues filing but asks neither partner",
 	assert.deepEqual(shown, [
 		[0, 0],
 		[0, 0],
-		[1, 1],
+		[1, 0],
 	]);
 });

@@ -26,7 +26,7 @@ const ALEX = id(1),
 	EMAIL = id(16),
 	EMAIL_DEAL = id(17),
 	CLIENT = id(18);
-const job = { job: "call_capture", for_user: "alex" };
+const job = { job: "call_capture", for_user: "joe" };
 
 before(async () => {
 	await setup();
@@ -36,7 +36,7 @@ before(async () => {
 	await db.query(`begin; select set_config('engine.job', 'old_system', true);
 		insert into job values ('call_capture', 'Example call capture');
 		insert into party (id, kind, name) values ('${ALEX}', 'person', 'Alex Example'), ('${BLAIR}', 'person', 'Blair Example');
-		insert into app_user (id, slug) values ('${ALEX}', 'alex'), ('${BLAIR}', 'blair');
+		insert into app_user (id, slug) values ('${ALEX}', 'joe'), ('${BLAIR}', 'dell');
 		insert into how_found values ('referral', 'Referral');
 		insert into party (id, kind, name, how_found) values ('${CLIENT}', 'company', 'Example Client', 'referral');
 		insert into role (slug, label) values ('client', 'Client');
@@ -74,7 +74,7 @@ const propose = (args: object) =>
 		...args,
 	});
 const decide = (id: unknown) =>
-	save({ user: "alex" }, `proposals/${id}/decision`, {
+	save({ user: "joe" }, `proposals/${id}/decision`, {
 		idempotency_key: randomUUID(),
 		decision: "accept",
 	});
@@ -109,14 +109,14 @@ test("accepting a copied call log leaves one call and adds one note at the call'
 	] as const) {
 		const decision = { idempotency_key: randomUUID(), decision: "accept" };
 		const accept = () =>
-			save({ user: "alex" }, `proposals/${proposalId}/decision`, decision);
+			save({ user: "joe" }, `proposals/${proposalId}/decision`, decision);
 		const [accepted, answer] = await accept();
 		assert.equal(accepted, 200);
 		assert.deepEqual(answer.created, { activity_id: proposalId });
 		assert.deepEqual(await accept(), [200, { ...answer, replayed: true }]);
 		const target = dealId ?? partyId;
 		assert.ok(target);
-		const recent = await recentActivity("blair", target);
+		const recent = await recentActivity("dell", target);
 		assert.equal(recent.status, 200);
 		const timeline = await recent.text();
 		assert.ok(timeline.includes(summary));
@@ -195,8 +195,8 @@ test("accepted call logs stay on the call and appear for both partners", async (
 				(item) => item.occurred_at === happenedAt,
 			);
 		};
-		assert.equal((await readEntry("alex"))?.actor, recorder || "alex");
-		const beforeAccept = await readEntry("blair");
+		assert.equal((await readEntry("joe"))?.actor, recorder || "joe");
+		const beforeAccept = await readEntry("dell");
 		const [stored, proposal] = await propose({
 			kind: "log_call",
 			activity_id: callId,
@@ -207,7 +207,7 @@ test("accepted call logs stay on the call and appear for both partners", async (
 		const decision = { idempotency_key: randomUUID(), decision: "accept" };
 		const accept = () =>
 			save(
-				{ user: "alex" },
+				{ user: "joe" },
 				`proposals/${proposal.proposal_id}/decision`,
 				decision,
 			);
@@ -219,14 +219,11 @@ test("accepted call logs stay on the call and appear for both partners", async (
 			? "Original summary.\n\nAgreed on timing."
 			: "Agreed on timing.";
 		for (const target of [REVIEW, CLIENT]) {
-			const entry = await readEntry("alex", target);
-			assert.equal(entry?.actor, "alex");
+			const entry = await readEntry("joe", target);
+			assert.equal(entry?.actor, "joe");
 			assert.equal(entry?.summary, acceptedSummary);
 			// Both partners see every call.
-			assert.equal(
-				(await readEntry("blair", target))?.summary,
-				acceptedSummary,
-			);
+			assert.equal((await readEntry("dell", target))?.summary, acceptedSummary);
 		}
 		assert.ok(beforeAccept, "Both partners see the call before acceptance");
 		assert.deepEqual(
@@ -261,7 +258,7 @@ test("a call log requires a linked recorded call and a summary, and dismissal wr
 	const [stored, proposal] = await propose(base);
 	assert.equal(stored, 201);
 	const [dismissed, answer] = await save(
-		{ user: "alex" },
+		{ user: "joe" },
 		`proposals/${proposal.proposal_id}/decision`,
 		{ idempotency_key: randomUUID(), decision: "dismiss" },
 	);
@@ -319,7 +316,7 @@ test("a registered job reads a deal and uses the answer to save a phase move", a
 test("a backdated phase move reports when the partner saved it", async () => {
 	const [, before] = await read(BACKDATED);
 	const [saved, moved] = await save(
-		{ user: "alex" },
+		{ user: "joe" },
 		`deals/${BACKDATED}/changes`,
 		{
 			idempotency_key: randomUUID(),
@@ -362,7 +359,7 @@ test("call capture needs a recorded call to move a phase and cannot add a deal",
 	const [status, refusal] = await post("deals", {
 		name: "Example Call Capture Deal",
 		client_id: CLIENT,
-		owner: "alex",
+		owner: "joe",
 		phase: "research",
 	});
 	assert.deepEqual(
@@ -378,7 +375,7 @@ test("call capture reads the original save time of a copied backdated phase", as
 		.query(`begin;
 		select set_config('engine.job', 'old_system', true);
 		insert into outside_id (source, value, party_id) values ('old_system', '${ALEX}', '${ALEX}');
-		insert into public.actor (id, slug, kind, display_name) values ('${ALEX}', 'alex', 'human', 'Alex Example');
+		insert into public.actor (id, slug, kind, display_name) values ('${ALEX}', 'joe', 'human', 'Alex Example');
 		insert into public.contact_state (slug, label, contactable, sort) values ('active', 'Active', true, 1);
 		insert into public.party (id, kind, name, created_by, updated_by)
 		values ('${client}', 'org', 'Example Client', '${ALEX}', '${ALEX}');
@@ -387,7 +384,7 @@ test("call capture reads the original save time of a copied backdated phase", as
 		insert into public.deal_type_ref (slug, label, sort) values ('lease', 'Lease', 1);
 		insert into public.deal_phase (slug, label) values ('legal', 'Legal');
 		insert into public.deal (id, client_id, name, deal_type, phase, owner, created_by, updated_by)
-		values ('${copiedDeal}', '${client}', 'Example copied deal', 'lease', 'legal', 'alex', '${ALEX}', '${ALEX}');
+		values ('${copiedDeal}', '${client}', 'Example copied deal', 'lease', 'legal', 'joe', '${ALEX}', '${ALEX}');
 		insert into public.event (actor_id, verb, subject_type, subject_id, field, new_value, cause, occurred_at, recorded_at)
 		values ('${ALEX}', 'update-deal', 'deal', '${copiedDeal}', 'phase', '{"phase":"legal"}', 'human_stated',
 			'2026-01-06T06:00:00Z', '2026-01-08T15:00:00Z');
@@ -471,10 +468,10 @@ test("call capture can assign a suggested next step by user slug", async () => {
 	});
 	assert.deepEqual([unknown, refusal.error], [400, "unknown_owner"]);
 	assert.equal(
-		(await propose({ ...args, owner: "blair", owner_party_id: ALEX }))[0],
+		(await propose({ ...args, owner: "dell", owner_party_id: ALEX }))[0],
 		400,
 	);
-	const [stored, proposal] = await propose({ ...args, owner: "blair" });
+	const [stored, proposal] = await propose({ ...args, owner: "dell" });
 	assert.equal(stored, 201);
 	const { rows } = await db.query(
 		"select owner_party_id from proposal where id = $1",
@@ -536,14 +533,14 @@ for (const { kind, activity, deal, edits, owner, otherOwner } of [
 			activity_id: activity,
 			deal_id: deal,
 			what: "Send the example plan",
-			...(edits && { owner: "alex" }),
+			...(edits && { owner: "joe" }),
 		});
 		assert.equal(stored, 201);
 		const path = `proposals/${proposal.proposal_id}/decision`;
 		const body = { idempotency_key: randomUUID(), decision: "accept", edits };
 		const [denied, refusal] = await save(job, path, body);
 		assert.deepEqual([denied, refusal.error], [403, "user_decides"]);
-		const partner = { user: "alex" };
+		const partner = { user: "joe" };
 		const [status, result] = await save(partner, path, body);
 		assert.equal(status, 200, JSON.stringify(result));
 		assert.equal(result.status, "accepted");
@@ -580,7 +577,7 @@ test("an email suggestion cannot replace the owner's open deal step", async () =
 	});
 	assert.equal(created, 201);
 	const [stored, proposal] = await save(
-		{ job: "mail_capture", for_user: "alex" },
+		{ job: "mail_capture", for_user: "joe" },
 		"proposals",
 		{
 			idempotency_key: randomUUID(),
@@ -608,11 +605,8 @@ test("replacement cancels the saving owner's ordinary step and clears an omitted
 	const create = (fields: object) => post("next-steps", { ...args, ...fields });
 	const [unknown, refusal] = await create({ owner: "unknown_example" });
 	assert.deepEqual([unknown, refusal.error], [400, "unknown_owner"]);
-	assert.equal(
-		(await create({ owner: "blair", owner_party_id: null }))[0],
-		400,
-	);
-	const [assigned, other] = await create({ owner: "blair" });
+	assert.equal((await create({ owner: "dell", owner_party_id: null }))[0], 400);
+	const [assigned, other] = await create({ owner: "dell" });
 	assert.equal(assigned, 201);
 	const [checklist, item] = await create({
 		item: { title: "Review example", bullets: [], source_ref: "example" },

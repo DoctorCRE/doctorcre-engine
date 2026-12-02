@@ -1,6 +1,11 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
+import { registerHooks } from "node:module";
 import { test } from "node:test";
+import {
+	type AttentionInterruptPush,
+	dispatchAttentionInterrupts,
+} from "./attention-interrupts.ts";
 import { changeChildJob, finishChildJob } from "./doc-child-jobs.ts";
 import { docLinkOwnerTransaction } from "./doc-link.ts";
 import { dispatchDocSkillPush } from "./doc-skill-push.ts";
@@ -191,6 +196,53 @@ test("26 overnight Doc events stay grouped past quiet end and one resolved child
 	);
 	assert.equal(failedStatus, 200, JSON.stringify(needsRetry));
 	assert.equal(needsRetry.unread_count, 1);
+	const interrupts: AttentionInterruptPush[] = [];
+	const interruptEnv = {
+		...writer,
+		ATTENTION_SWEEP_PUSH: {
+			deliverInterrupt: async (payload: AttentionInterruptPush) => {
+				assert.equal(
+					(
+						await fx.db.query(
+							"select from attention_interrupt_delivery where user_id = $1 and source_id = $2",
+							[owner, failed],
+						)
+					).rowCount,
+					1,
+				);
+				interrupts.push(payload);
+			},
+		},
+	};
+	const {
+		rows: [clock],
+	} = await fx.db.query<{ tick: Date }>(
+		`select ((now() at time zone 'America/Los_Angeles')::date + 1 + time '12:00')
+			at time zone 'America/Los_Angeles' as tick`,
+	);
+	assert.ok(clock);
+	const afterFailure = clock.tick;
+	await Promise.all([
+		dispatchAttentionInterrupts(
+			fx.writerUrl,
+			interruptEnv.ATTENTION_SWEEP_PUSH.deliverInterrupt,
+			afterFailure,
+		),
+		dispatchAttentionInterrupts(
+			fx.writerUrl,
+			interruptEnv.ATTENTION_SWEEP_PUSH.deliverInterrupt,
+			afterFailure,
+		),
+	]);
+	assert.deepEqual(interrupts, [
+		{
+			user_id: owner,
+			kind: "doc_child_job",
+			event_key: failed,
+			open_url: "/",
+			title: "Doc follow-up needs a retry",
+		},
+	]);
 	await docLinkOwnerTransaction(fx.writerUrl, owner, (tx) =>
 		changeChildJob(tx, failed, {
 			kind: "retry",
@@ -248,13 +300,30 @@ test("26 overnight Doc events stay grouped past quiet end and one resolved child
 	await runMorningDigest(sweep, between);
 	assert.deepEqual(ordinary, []);
 	assert.deepEqual(attempted, []);
+	const workerModule = registerHooks({
+		resolve(specifier, context, nextResolve) {
+			return specifier === "cloudflare:workers"
+				? {
+						url: "data:text/javascript,export class WorkerEntrypoint {}",
+						shortCircuit: true,
+					}
+				: nextResolve(specifier, context);
+		},
+	});
+	t.after(() => workerModule.deregister());
+	const { default: worker } = await import("./worker-entry.ts");
+	const tick = (instant: Date) =>
+		worker.scheduled(
+			{
+				cron: "* * * * *",
+				scheduledTime: instant.getTime(),
+				noRetry() {},
+			},
+			{ ...doc, ...sweep },
+		);
 	const due = at("2026-12-02T14:00:00Z");
-	await Promise.all([
-		runMorningDigest(sweep, due),
-		runMorningDigest(sweep, due),
-		dispatchDocSkillPush(doc, due),
-	]);
-	await runMorningDigest(sweep, at("2026-12-02T14:01:00Z"));
+	await Promise.all([tick(due), tick(due)]);
+	await tick(at("2026-12-02T14:01:00Z"));
 	assert.deepEqual(ordinary, []);
 	assert.equal(attempted.length, 1);
 	assert.partialDeepStrictEqual(attempted[0], {

@@ -1,16 +1,13 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { after, before, test } from "node:test";
-import { Hono } from "hono";
 import { readHomeReviewCards } from "./home-inbox-review.ts";
 import { nextPartnerRead } from "./next-connection.ts";
-import type { NextSaveEnv } from "./next-door.ts";
-import { proposalHandoffs } from "./proposals.ts";
 import { isArguments } from "./save-door.ts";
 import { doorTest } from "./test-door.ts";
 import { blockedBy } from "./test-lock.ts";
 
-const { db, request, save, setup, cleanup, readerUrl, writerUrl } = doorTest();
+const { db, request, save, setup, cleanup, readerUrl } = doorTest();
 const a = "00000000-0000-4000-8000-000000000001";
 const b = "00000000-0000-4000-8000-000000000002";
 const outsider = "00000000-0000-4000-8000-000000000003";
@@ -18,14 +15,6 @@ const aUser = { user: "joe" };
 const bUser = { user: "dell" };
 const mailJob = { job: "mail_capture", for_user: aUser.user };
 const seenAt = "2026-01-10 15:05:00+00";
-
-const app = new Hono<NextSaveEnv>();
-app.use("/home/*", async (c, next) => {
-	const user = c.req.header("x-test-partner");
-	if (user) c.set("stamp", { user });
-	await next();
-});
-app.route("/", proposalHandoffs);
 
 before(async () => {
 	await setup();
@@ -71,16 +60,13 @@ function transfer(
 async function handoff(
 	user: string | undefined,
 	args: Partial<RoutingRequest>,
+	proof?: Record<string, string>,
 ) {
-	const response = await app.request(
-		"/home/handoff",
-		{
-			method: "POST",
-			...(user && { headers: { "x-test-partner": user } }),
-			body: JSON.stringify(args),
-		},
-		{ DATABASE_WRITER: { connectionString: writerUrl } },
-	);
+	const response = await request({ user: user ?? aUser.user }, "home/handoff", {
+		method: "POST",
+		headers: user === undefined ? { Cookie: "" } : (proof ?? {}),
+		body: JSON.stringify(args),
+	});
 	const body: Record<string, unknown> = await response.json();
 	return [response.status, body] as const;
 }
@@ -334,14 +320,69 @@ test("handoff preserves Deal ownership, replays exactly, and rejects ABA after a
 		ok: true,
 		proposal_id: id,
 		ball_user_id: b,
-		ask_id: first[1].ask_id,
+		partner_ask_id: first[1].partner_ask_id,
 		routing_revision: "1",
 	});
-	assert.equal(typeof first[1].ask_id, "string");
+	assert.equal(typeof first[1].partner_ask_id, "string");
+	const notice = await request(
+		bUser,
+		`home/cards/partner_ask:${first[1].partner_ask_id}`,
+		{},
+		{
+			HOME_INBOX_READ_SCHEMA: "next",
+		},
+	);
+	assert.equal(notice.status, 200);
+	assert.partialDeepStrictEqual(await notice.json(), {
+		proposal_id: id,
+		partner_ask: {
+			source: { kind: "proposal", proposal_id: id },
+			first_read_at: null,
+		},
+	});
+	const home = await request(
+		bUser,
+		"home/inbox?view=dashboard&contract=home-inbox.v6",
+		{},
+		{
+			HOME_INBOX_READ_SCHEMA: "next",
+		},
+	);
+	assert.equal(home.status, 200);
+	const dashboard = await home.json<{
+		inbox: {
+			items: {
+				item_id: string;
+				proposal_id?: string;
+				partner_ask_id?: string;
+			}[];
+		};
+	}>();
+	assert.deepEqual(
+		dashboard.inbox.items
+			.filter(
+				(item) =>
+					item.proposal_id === id ||
+					item.item_id === `partner_ask:${first[1].partner_ask_id}`,
+			)
+			.map((item) => [item.proposal_id, item.partner_ask_id]),
+		[[id, first[1].partner_ask_id]],
+	);
+	const updates = await request(bUser, "updates?attention_tier=1", {});
+	assert.equal(updates.status, 200);
+	const feed = await updates.json<{
+		updates: { proposal_id?: string; source_id: string }[];
+	}>();
+	assert.deepEqual(
+		feed.updates
+			.filter((item) => item.proposal_id === id)
+			.map((item) => item.source_id),
+		[first[1].partner_ask_id],
+	);
 	const assigned = await snapshot(id);
 	assert.deepEqual(assigned.asks, [
 		{
-			id: first[1].ask_id,
+			id: first[1].partner_ask_id,
 			recipient_id: b,
 			first_read_at: null,
 			resolved_at: null,
@@ -364,7 +405,7 @@ test("handoff preserves Deal ownership, replays exactly, and rejects ABA after a
 		{
 			ball_user_id: b,
 			routing_revision: "1",
-			partner_ask_id: first[1].ask_id,
+			partner_ask_id: first[1].partner_ask_id,
 		},
 	]);
 	assert.deepEqual(
@@ -386,7 +427,7 @@ test("handoff preserves Deal ownership, replays exactly, and rejects ABA after a
 		200,
 		{ ball_user_id: b },
 	]);
-	await markAskRead(first[1].ask_id);
+	await markAskRead(first[1].partner_ask_id);
 	const secondRequest = transfer(id, b, "1");
 	const second = await handoff(bUser.user, secondRequest);
 	assert.partialDeepStrictEqual(second, [
@@ -395,12 +436,14 @@ test("handoff preserves Deal ownership, replays exactly, and rejects ABA after a
 	]);
 	const returned = await snapshot(id);
 	assert.equal(returned.asks.length, 2);
-	const oldAsk = returned.asks.find((ask) => ask.id === first[1].ask_id);
+	const oldAsk = returned.asks.find(
+		(ask) => ask.id === first[1].partner_ask_id,
+	);
 	assert.ok(oldAsk?.resolved_at);
 	assert.equal(oldAsk.first_read_at, seenAt);
 	assert.equal(oldAsk.recipient_id, b);
 	assert.partialDeepStrictEqual(
-		returned.asks.find((ask) => ask.id === second[1].ask_id),
+		returned.asks.find((ask) => ask.id === second[1].partner_ask_id),
 		{
 			recipient_id: a,
 			first_read_at: null,
@@ -452,10 +495,14 @@ test("missing or malformed revisions, a private recipient, and an unauthenticate
 		404,
 		{ error: "not_found" },
 	]);
-	assert.partialDeepStrictEqual(await handoff(undefined, transfer(id)), [
-		403,
-		{ error: "AUTHORIZATION_REFUSED" },
+	assert.deepEqual(await handoff(undefined, transfer(id)), [
+		401,
+		{ error: "unauthorized", state: "sign_in_required" },
 	]);
+	assert.deepEqual(
+		await handoff(aUser.user, transfer(id), { "x-carr-csrf": "invalid" }),
+		[403, { error: "forbidden" }],
+	);
 	assert.partialDeepStrictEqual(await handoff("example", transfer(id)), [
 		403,
 		{ error: "AUTHORIZATION_REFUSED" },
@@ -486,7 +533,7 @@ test("a proposal-only handoff stores one ask and a failed replacement rolls back
 			ball_user_id: b,
 			ball_display_name: "Example B",
 			routing_revision: "1",
-			partner_ask_id: body.ask_id,
+			partner_ask_id: body.partner_ask_id,
 		},
 	]);
 	const cover = await request(
@@ -503,11 +550,11 @@ test("a proposal-only handoff stores one ask and a failed replacement rolls back
 		cover: { user_id: b },
 	});
 	assert.equal(Object.hasOwn(coverPage, "attention_sweep"), false);
-	await markAskRead(body.ask_id);
+	await markAskRead(body.partner_ask_id);
 	const prior = await snapshot(id);
 	assert.deepEqual(prior.asks, [
 		{
-			id: body.ask_id,
+			id: body.partner_ask_id,
 			recipient_id: b,
 			first_read_at: seenAt,
 			resolved_at: null,
@@ -595,7 +642,7 @@ test("dismissal rolls back with an ask resolution failure and then preserves the
 	const id = await proposal(await mail());
 	const [status, body] = await handoff(aUser.user, transfer(id));
 	assert.equal(status, 200, JSON.stringify(body));
-	await markAskRead(body.ask_id);
+	await markAskRead(body.partner_ask_id);
 	const prior = await snapshot(id);
 	const clearFailure = await failAskWrite("update", id);
 	try {
@@ -626,7 +673,7 @@ test("a grouped filing supersedes its handed-off sibling and rolls both proposal
 	});
 	const [status, body] = await handoff(aUser.user, transfer(sibling));
 	assert.equal(status, 200, JSON.stringify(body));
-	await markAskRead(body.ask_id);
+	await markAskRead(body.partner_ask_id);
 	const beforeSibling = await snapshot(sibling);
 	const beforeClicked = await snapshot(clicked);
 	const clearFailure = await failAskWrite("update", sibling);

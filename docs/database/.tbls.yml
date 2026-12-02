@@ -207,6 +207,7 @@ viewpoints:
     desc: Tables in this area and their foreign keys, including links to other areas.
     distance: 0
     tables:
+      - next.attention_interrupt_delivery
       - next.attention_release_assignment
       - next.attention_sweep_delivery
       - next.calendar_agenda

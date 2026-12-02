@@ -143,10 +143,9 @@ async function readAttentionUpdates(
 ) {
 	const {
 		rows: [clock],
-	} = await sql<{ at: string; cursor: string | null; proposal_asks: boolean }>`
-		select now()::text as at, to_char(${before?.time ?? null}::timestamptz at time zone 'UTC',
-			'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') as cursor,
-			exists (select from partner_ask where recipient_id = ${userId}::uuid and proposal_id is not null) as proposal_asks
+	} = await sql<{ at: string; cursor: string | null }>`
+		select greatest(now(), ${new Date().toISOString()}::timestamptz)::text as at, to_char(${before?.time ?? null}::timestamptz at time zone 'UTC',
+			'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') as cursor
 	`.execute(db);
 	if (!clock) throw new Error("Updates clock unavailable");
 	const released = await readReleasedAttention(db, userId, clock.at, tier);
@@ -166,7 +165,7 @@ async function readAttentionUpdates(
 		(item) => item.source_kind === "partner_ask",
 	);
 	const asks =
-		tab === "tour_feedback" || !activeAsks.length || clock.proposal_asks
+		tab === "tour_feedback" || !activeAsks.length
 			? []
 			: await readPartnerAsks(db, userId, { page: {} });
 	const reviewCards =

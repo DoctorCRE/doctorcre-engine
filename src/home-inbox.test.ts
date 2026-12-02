@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
-import { after, before, test } from "node:test";
+import { after, before, type TestContext, test } from "node:test";
 import { Hono } from "hono";
 import { docRoutes } from "./doc.ts";
 import { isArguments } from "./save-door.ts";
@@ -41,8 +41,7 @@ const reader = { HOME_INBOX_READ_SCHEMA: "next" };
 const user = { user: "example-partner" };
 const titleCharacters = new Intl.Segmenter("en", { granularity: "grapheme" });
 
-before(async () => {
-	await setup();
+async function seedHome(db: ReturnType<typeof doorTest>["db"]) {
 	await db.query(`begin;
 		select set_config('engine.job', 'old_system', true);
 		insert into role (slug, label) values ('vendor', 'Vendor'), ('lead', 'Lead'), ('client', 'Client');
@@ -111,7 +110,18 @@ before(async () => {
 		commit;`);
 	const copyPreferences = await readSchema("copy-preferences.sql");
 	await db.query(`begin; ${copyPreferences}; commit;`);
+}
+before(async () => {
+	await setup();
+	await seedHome(db);
 });
+async function homeFixture(t: TestContext) {
+	const fixture = doorTest();
+	await fixture.setup();
+	t.after(fixture.cleanup);
+	await seedHome(fixture.db);
+	return fixture;
+}
 after(async () => {
 	await db.query("rollback");
 	await cleanup();
@@ -140,7 +150,8 @@ async function inbox(caller = user) {
 	return new Map(items.map((item) => [item.source_id, item]));
 }
 
-test("dashboard counts only eligible cards and separates waiting from deal and vendor reminders", async () => {
+test("dashboard counts only eligible cards and separates waiting from deal and vendor reminders", async (t) => {
+	const { db, request } = await homeFixture(t);
 	const viewer = randomUUID();
 	const dashboardDeal = randomUUID();
 	const [vendor, lead, sleepingLead, client] = Array.from(
@@ -172,7 +183,7 @@ test("dashboard counts only eligible cards and separates waiting from deal and v
 			('${lead}', 'person', 'Example Lead'), ('${sleepingLead}', 'person', 'Another Example Lead'),
 			('${client}', 'company', 'Example Company');
 		update party set how_found = 'referral' where id in ('${lead}', '${sleepingLead}');
-		insert into app_user (id, slug) values ('${viewer}', 'dashboard-viewer');
+		insert into app_user (id, slug) values ('${viewer}', 'joe');
 		insert into party_role (party_id, role, stage) values
 			('${vendor}', 'vendor', null), ('${lead}', 'lead', 'new'), ('${sleepingLead}', 'lead', 'new'),
 			('${lead}', 'client', null);
@@ -217,7 +228,7 @@ test("dashboard counts only eligible cards and separates waiting from deal and v
 			await db.query("rollback");
 			throw error;
 		});
-	const caller = { user: "dashboard-viewer" };
+	const caller = { user: "joe" };
 	const read = async (contract = "") => {
 		const response = await request(
 			caller,
@@ -495,7 +506,8 @@ test("dashboard shows each copy of a follow-up once and keeps distinct steps apa
 	});
 });
 
-test("copies share a card only in one Home state and on one record whatever their origin", async () => {
+test("copies share a card only in one Home state and on one record whatever their origin", async (t) => {
+	const { db, request } = await homeFixture(t);
 	const viewer = randomUUID();
 	const dee = randomUUID();
 	const eve = randomUUID();
@@ -534,7 +546,7 @@ test("copies share a card only in one Home state and on one record whatever thei
 		select set_config('engine.job', 'old_system', true);
 		insert into party (id, kind, name) values ('${viewer}', 'person', 'State Viewer'),
 			${people.map((id, n) => `('${id}', 'person', 'State Example ${n}')`).join(", ")};
-		insert into app_user (id, slug) values ('${viewer}', 'state-viewer');
+		insert into app_user (id, slug) values ('${viewer}', 'joe');
 		insert into party_role (party_id, role) select id, 'vendor' from party where id in (${people.map((id) => `'${id}'`).join(", ")});
 		insert into deal (id, name, owner_user_id) values
 			('${reviewedDeal}', 'Example Review Deal', '${viewer}'), ('${plainDeal}', 'Example Plain Deal', '${viewer}');
@@ -574,7 +586,7 @@ test("copies share a card only in one Home state and on one record whatever thei
 			throw error;
 		});
 	const response = await request(
-		{ user: "state-viewer" },
+		{ user: "joe" },
 		`${path}?view=dashboard`,
 		{ method: "GET" },
 		reader,
@@ -1470,8 +1482,8 @@ test("covered Home names the other partner and exposes only exact ordinary share
 	assert.equal(stored, 201);
 	const nextHome = await readDashboard(dashboard, otherCaller);
 	assert.ok(
-		nextHome.inbox.items.some(
-			(item) => item.item_id === `reply_draft:${successor.draft_id}`,
+		nextHome.inbox.items.every(
+			(item) => item.item_id !== `reply_draft:${successor.draft_id}`,
 		),
 	);
 	assert.partialDeepStrictEqual(await read(`home/cards/reply_draft:${draft}`), {

@@ -42,6 +42,7 @@
 | [next.activity_about](next.activity_about.md)                                               | 9       |         | BASE TABLE |
 | [next.activity_document_citation](next.activity_document_citation.md)                       | 16      |         | BASE TABLE |
 | [next.app_user](next.app_user.md)                                                           | 5       |         | BASE TABLE |
+| [next.attention_interrupt_delivery](next.attention_interrupt_delivery.md)                   | 4       |         | BASE TABLE |
 | [next.attention_release_assignment](next.attention_release_assignment.md)                   | 6       |         | BASE TABLE |
 | [next.attention_sweep_delivery](next.attention_sweep_delivery.md)                           | 4       |         | BASE TABLE |
 | [next.building_ownership](next.building_ownership.md)                                       | 12      |         | BASE TABLE |

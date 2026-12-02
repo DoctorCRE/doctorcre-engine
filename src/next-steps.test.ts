@@ -1815,8 +1815,9 @@ test("a step item edit replays when the item UUID changes case", async () => {
 });
 
 test("exact step items keep their progress through edits, races and repeat completion", async () => {
-	const caller = { user: "alex" };
+	const caller = { user: "joe" };
 	const stepId = await newStep({
+		owner_party_id: coverJoe,
 		what: "Review the plan.\nSend the update.",
 		due_on: "2001-01-31",
 		repeat_cadence: "every_month",
@@ -1877,7 +1878,7 @@ test("exact step items keep their progress through edits, races and repeat compl
 	const checked = await readStep(stepId);
 	assert.deepEqual(checked.row.item_progress, { completed: 1, total: 3 });
 	assert.equal(checked.items[0]?.completed_at, null);
-	assert.equal(checked.items[1]?.completed_by_user_id, ALEX);
+	assert.equal(checked.items[1]?.completed_by_user_id, coverJoe);
 	assert.equal(typeof checked.items[1]?.completed_at, "string");
 
 	const [edited, edit] = await act(stepId, "changes", {
@@ -1940,7 +1941,7 @@ test("exact step items keep their progress through edits, races and repeat compl
 	const winner = races[0][0] === 200 ? first : fact;
 	assert.equal(
 		afterRace.items.find((item) => item.id === winner.id)?.completed_by_user_id,
-		ALEX,
+		coverJoe,
 	);
 	const [unticked] = await progress(second.id, await seen(stepId), false);
 	assert.equal(unticked, 200);
@@ -1962,7 +1963,7 @@ test("exact step items keep their progress through edits, races and repeat compl
 		values ('${activity}', 'note', '2025-01-01', 'The example work was finished.');
 		insert into activity_about (activity_id, deal_id) values ('${activity}', '${deal}'); commit;`);
 	const [proposed, proposal] = await save(
-		{ job: "agent", for_user: "alex" },
+		{ job: "agent", for_user: "joe" },
 		"proposals",
 		{
 			idempotency_key: randomUUID(),
