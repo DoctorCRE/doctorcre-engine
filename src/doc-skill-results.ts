@@ -17,6 +17,11 @@ import {
 } from "./deals/client-website.ts";
 import { clientWebsiteOf } from "./deals/next-board.ts";
 import { docFileBytes, docPreviewBase64 } from "./doc-file-binding.ts";
+import {
+	documentTemplateArtifact,
+	isCompleteWordDocument,
+	templateMime,
+} from "./doc-file-templates.ts";
 import { isCompleteWorkbook } from "./doc-workbook.ts";
 import { nextTransaction } from "./next-connection.ts";
 import type { DB } from "./next-database.d.ts";
@@ -36,8 +41,7 @@ const slug = z.string().refine(isWebsiteSlug);
 const storedText = z
 	.string()
 	.refine((value) => isStoredText(value) && value.isWellFormed());
-const sheetType =
-	"application/vnd.openxmlformats-officedocument.spreadsheetml.sheet";
+const sheetType = templateMime.xlsx;
 
 export const recordSkill = z.discriminatedUnion("kind", [
 	z.object({
@@ -85,6 +89,7 @@ type StageInput = z.infer<typeof stageSkillInput>;
 const binding = { deal_id: uuid, sha256: digest };
 const artifactFields = { ...binding, preview_href: z.string() };
 const skillArtifact = z.discriminatedUnion("kind", [
+	documentTemplateArtifact,
 	z.strictObject({ kind: z.literal("website_preview"), ...artifactFields }),
 	z.strictObject({
 		kind: z.literal("website_publish"),
@@ -103,6 +108,7 @@ const skillAnswer = z.object({
 	proposal: skillArtifact.optional().nullable(),
 });
 export const skillEdits = z.discriminatedUnion("kind", [
+	z.strictObject({ kind: z.literal("document_template"), ...binding }),
 	z.strictObject({ kind: z.literal("loi_comparison"), ...binding }),
 	z.strictObject({
 		kind: z.literal("website_publish"),
@@ -259,16 +265,25 @@ export async function openDocSkillArtifact(c: Context<SkillSaveEnv>) {
 				.where("state", "=", "answered")
 				.executeTakeFirst();
 			const answer = skillAnswer.safeParse(turn?.answer).data;
-			return answer?.artifact ?? answer?.proposal;
+			return [answer?.artifact, answer?.proposal].find(
+				(entry) => entry?.sha256 === sha256,
+			);
 		},
 	);
 	if (artifact?.sha256 !== sha256) return fail(404, "not_found");
 	const { bytes } = await readArtifact(c.env, id, sha256);
-	const sheet = artifact.kind === "loi_comparison";
+	const file =
+		artifact.kind === "loi_comparison" || artifact.kind === "document_template";
+	const type =
+		artifact.kind === "document_template"
+			? templateMime[artifact.format]
+			: file
+				? sheetType
+				: "text/html; charset=utf-8";
 	return new Response(bytes, {
 		headers: {
-			"Content-Type": sheet ? sheetType : "text/html; charset=utf-8",
-			...(sheet && {
+			"Content-Type": type,
+			...(file && {
 				"Content-Disposition": documentDisposition(artifact.name),
 			}),
 			"Cache-Control": "private, no-store",
@@ -283,7 +298,7 @@ export async function openDocSkillArtifact(c: Context<SkillSaveEnv>) {
 async function requireApproval(
 	tx: Transaction<DB>,
 	turnId: string,
-	edits: SkillEdits,
+	edits: Exclude<SkillEdits, { kind: "document_template" }>,
 ) {
 	const turn = await tx
 		.selectFrom("doc_turn as t")
@@ -334,13 +349,63 @@ export async function fileDocSkillSheet(
 	if (proposal.kind !== "loi_comparison") return fail(409, "no_proposal");
 	const { bucket, bytes } = await readArtifact(env, turn, proposal.sha256);
 	if (!(await isCompleteWorkbook(bytes))) return fail(409, "invalid_workbook");
+	return fileSkillDocument(tx, bucket, bytes, proposal, sheetType);
+}
+
+export async function fileDocTemplateArtifact(
+	tx: Transaction<DB>,
+	env: DocSkillBindings,
+	turn: string,
+	edits: Extract<SkillEdits, { kind: "document_template" }>,
+) {
+	const record = await tx
+		.selectFrom("doc_turn")
+		.select(["answer", "confirmation_key"])
+		.where("id", "=", turn)
+		.where("owner_user_id", "=", ACTING_USER)
+		.where("state", "=", "answered")
+		.forUpdate()
+		.executeTakeFirst();
+	if (!record) return fail(404, "not_found");
+	if (record.confirmation_key) return fail(409, "already_confirmed");
+	const proposal = skillAnswer.safeParse(record.answer).data?.proposal;
+	if (proposal?.kind !== "document_template") return fail(409, "no_proposal");
+	if (proposal.deal_id !== edits.deal_id || proposal.sha256 !== edits.sha256)
+		return fail(409, "target_changed");
+	const { bucket, bytes } = await readArtifact(env, turn, proposal.sha256);
+	const complete =
+		proposal.format === "xlsx" ? isCompleteWorkbook : isCompleteWordDocument;
+	if (!(await complete(bytes))) return fail(409, "target_changed");
+	return fileSkillDocument(
+		tx,
+		bucket,
+		bytes,
+		proposal,
+		templateMime[proposal.format],
+	);
+}
+
+async function fileSkillDocument(
+	tx: Transaction<DB>,
+	bucket: Bucket,
+	bytes: Buffer<ArrayBuffer>,
+	proposal: Extract<
+		SkillArtifact,
+		{ kind: "loi_comparison" | "document_template" }
+	>,
+	type: string,
+) {
 	const stored = await storeFile(
 		bucket,
 		proposal.sha256,
 		new Blob([bytes]).stream(),
 		bytes.length,
 	);
-	if ("refused" in stored || stored.type !== sheetType)
+	if (
+		"refused" in stored ||
+		stored.type !== type ||
+		stored.bytes !== bytes.length
+	)
 		return fail(409, "target_changed");
 	const { document } = await fileDealVersion(
 		tx,
