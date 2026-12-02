@@ -62,7 +62,7 @@ The object sends at most one notice per topic and id each second, so Ask Doc's o
 
 ## Where notices come from
 
-Record notices come from change history, not from each save door. Every stamped row's insert, update and delete already writes a `change` row ([Change history](new-database.md#change-history)), and every save to the new database runs inside `nextTransaction` in `save` mode, except the Friday post intake (`src/post-intake.ts`), which opens its own connection and is moved onto it first. No door has to remember to announce itself, and a door added later announces itself too.
+Record notices come from change history, not from each save door. Every stamped row's insert, update and delete already writes a `change` row ([Change history](new-database.md#change-history)), and every save to the new database runs inside `nextTransaction` in `save` mode. No door has to remember to announce itself, and a door added later announces itself too.
 
 The [deal-watch migration](../schema/add-deal-watch-xid8.sql) added `change.saved_in xid8` without rewriting old history and then set its default to `pg_current_xact_id()`. The `record_change()` trigger sets the same value explicitly. It is the top-level transaction id even inside a savepoint (`src/open-step.ts`), so the closing read includes released savepoints. A rolled-back savepoint leaves no rows to collect.
 
