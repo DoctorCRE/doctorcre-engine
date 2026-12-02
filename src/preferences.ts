@@ -1,6 +1,11 @@
 import { Hono } from "hono";
 import { sql, type Transaction } from "kysely";
 import { answerNextRead, Refusal } from "./answer.ts";
+import {
+	defaultSweepTimes,
+	lockAttentionPreferences,
+	stageDocPushEvents,
+} from "./attention-sweeps.ts";
 import type { JsonObject } from "./database.d.ts";
 import {
 	DEFAULT_WARNING_DELIVERY_TIME,
@@ -34,6 +39,7 @@ const DEFAULTS = {
 	quiet_from: null,
 	quiet_until: null,
 	push_to_device: false,
+	sweep_times: defaultSweepTimes,
 };
 
 const isClock = (value: unknown): value is string =>
@@ -42,7 +48,8 @@ const isClock = (value: unknown): value is string =>
 async function readPreferences(db: Transaction<DB>, userId: string) {
 	const { rows } = await sql<typeof DEFAULTS>`
 		select time_zone, to_char(quiet_from, 'HH24:MI') as quiet_from,
-			to_char(quiet_until, 'HH24:MI') as quiet_until, push_to_device
+			to_char(quiet_until, 'HH24:MI') as quiet_until, push_to_device,
+			array(select to_char(t, 'HH24:MI') from unnest(sweep_times) t) as sweep_times
 		from user_preference where user_id = ${userId}::uuid
 	`.execute(db);
 	const version = await latestChange(db, "user_preference", {
@@ -51,6 +58,12 @@ async function readPreferences(db: Transaction<DB>, userId: string) {
 	return { ...(rows[0] ?? DEFAULTS), base_version: version ?? 0 };
 }
 
+const isSweepTimes = (value: unknown): value is string[] =>
+	Array.isArray(value) &&
+	value.length >= 1 &&
+	value.length <= 4 &&
+	value.every((time, i) => isClock(time) && (i === 0 || value[i - 1] < time));
+
 const shape = {
 	idempotency_key: isUuid,
 	base_version: isChangeId,
@@ -58,6 +71,7 @@ const shape = {
 	quiet_from: orNull(isClock),
 	quiet_until: orNull(isClock),
 	push_to_device: isBoolean,
+	sweep_times: optional(isSweepTimes),
 };
 function parse(body: JsonObject) {
 	const request = fit(body, shape, [
@@ -96,28 +110,26 @@ async function savePreferences(tx: Transaction<DB>, request: PreferenceSave) {
 			new Refusal(400, "invalid_field_value", { fields: ["time_zone"] }),
 		);
 	// A user's first save has no row to lock.
-	await sql`select pg_advisory_xact_lock(hashtextextended(${`user_preference:${user.id}`}, 0))`.execute(
-		tx,
-	);
+	await lockAttentionPreferences(tx, user.id);
 	const current_version =
 		(await latestChange(tx, "user_preference", { user_id: user.id })) ?? 0;
 	if (base_version !== current_version)
 		throw new SaveRefusal(
 			new Refusal(409, "version_conflict", { current_version }),
 		);
-	const { time_zone, quiet_from, quiet_until, push_to_device } = preference;
+	// Freeze queued Doc events under the preferences in effect before this save.
+	await stageDocPushEvents(tx, user.id, new Date(), { locked: true });
+	const { time_zone, quiet_from, quiet_until, push_to_device, sweep_times } =
+		preference;
 	await sql`
-		insert into user_preference (user_id, time_zone, quiet_from, quiet_until, push_to_device)
-		values (${user.id}, ${time_zone}, ${quiet_from}, ${quiet_until}, ${push_to_device})
-		on conflict (user_id) do update set (time_zone, quiet_from, quiet_until, push_to_device) =
-			(excluded.time_zone, excluded.quiet_from, excluded.quiet_until, excluded.push_to_device)
+		insert into user_preference (user_id, time_zone, quiet_from, quiet_until, push_to_device, sweep_times)
+		values (${user.id}, ${time_zone}, ${quiet_from}, ${quiet_until}, ${push_to_device},
+			${sweep_times ?? defaultSweepTimes}::time[])
+		on conflict (user_id) do update set (time_zone, quiet_from, quiet_until, push_to_device, sweep_times) =
+			(excluded.time_zone, excluded.quiet_from, excluded.quiet_until, excluded.push_to_device,
+				coalesce(${sweep_times ?? null}::time[], user_preference.sweep_times))
 	`.execute(tx);
-	return {
-		ok: true,
-		...preference,
-		base_version:
-			(await latestChange(tx, "user_preference", { user_id: user.id })) ?? 0,
-	};
+	return { ok: true, ...(await readPreferences(tx, user.id)) };
 }
 
 const WARNING_GROUPS: readonly WarningOffsetGroup[] = [

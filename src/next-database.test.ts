@@ -2691,6 +2691,7 @@ const CHANGEABLE: Record<string, string[]> = {
 	national_account_owner: ["ended_on", "started_on"],
 
 	proposal: [
+		"ball_user_id",
 		"dismiss_reason",
 		"filed_deal_id",
 		"filed_vendor_id",
@@ -2885,7 +2886,13 @@ const CHANGEABLE: Record<string, string[]> = {
 		"step_items",
 		"what",
 	],
-	user_preference: ["push_to_device", "quiet_from", "quiet_until", "time_zone"],
+	user_preference: [
+		"push_to_device",
+		"quiet_from",
+		"quiet_until",
+		"sweep_times",
+		"time_zone",
+	],
 	contract_date_warning_preference: [
 		"delivery_time",
 		"effective_from",
@@ -2917,6 +2924,7 @@ const CHANGEABLE: Record<string, string[]> = {
 		"push_payload",
 		"push_reserved_at",
 		"push_state",
+		"sweep_window_at",
 	],
 	home_mark: [
 		"disposition",
@@ -2926,7 +2934,12 @@ const CHANGEABLE: Record<string, string[]> = {
 		"waiting_reason",
 	],
 	home_update: ["read_at"],
-	doc_skill_push_event: ["reserved_at"],
+	doc_skill_push_event: [
+		"reserved_at",
+		"sweep_deliver_after",
+		"sweep_exempt",
+		"sweep_window_at",
+	],
 	deal_attention_alert: ["alerted_at", "owner_user_id", "reason"],
 	deal_document_comment: ["comment"],
 	document: ["bytes", "content_type", "deal_id", "kind", "name", "sha256"],
@@ -2948,6 +2961,14 @@ const STAMP_COLUMNS = [
 	"changed_for_user_id",
 ];
 const DEFAULTED: Record<string, string[]> = {
+	doc_skill_push_event: [
+		"sweep_deliver_after",
+		"sweep_exempt",
+		"sweep_window_at",
+	],
+	attention_release_assignment: ["is_account_partner"],
+	attention_sweep_delivery: ["is_account_partner"],
+	record_visit_snapshot: ["created_at", "expires_at", "is_account_partner"],
 	claude_proposal: [
 		"created_at",
 		"expires_at",
@@ -2983,6 +3004,7 @@ const DEFAULTED: Record<string, string[]> = {
 		"push_payload",
 		"push_reserved_at",
 		"push_state",
+		"sweep_window_at",
 	],
 	doc_turn_attachment: ["claim_id", "link_hash"],
 	doc_email_draft: ["approval_id", "version"],

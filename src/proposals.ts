@@ -4,6 +4,7 @@ import { sql, type Transaction } from "kysely";
 import { filingReviewNeeded, filingScope } from "./activity/filing-evidence.ts";
 import { lockEmail } from "./activity/next-record.ts";
 import { answerNextRead, Refusal, refuse } from "./answer.ts";
+import { assignProposalRelease } from "./attention-sweeps.ts";
 import { isCalendarDate } from "./calendar-date.ts";
 import type { JsonObject } from "./database.d.ts";
 import {
@@ -113,6 +114,16 @@ const decision = {
 	deal_id: optional(isUuid),
 	vendor_id: optional(isUuid),
 	reason: optional(isText),
+};
+const handoff = {
+	idempotency_key: isUuid,
+	proposal_id: isUuid,
+	expected_ball_user_id: isUuid,
+	expected_routing_revision: (v: unknown): v is string =>
+		typeof v === "string" &&
+		/^(?:0|[1-9][0-9]{0,18})$/.test(v) &&
+		BigInt(v) <= 9223372036854775807n,
+	recipient_id: isUuid,
 };
 const fail = (
 	status: 400 | 404 | 409 | 422,
@@ -238,7 +249,7 @@ export const proposalJobs = new Hono<NextSaveEnv>()
 					where not exists (select from party_email where address = ${address}::email_address)
 					on conflict (source, source_key) do nothing returning id`.execute(tx);
 				if (candidate) {
-					return tx
+					const proposal = await tx
 						.insertInto("proposal")
 						.values({
 							kind: "email_lead",
@@ -247,8 +258,10 @@ export const proposalJobs = new Hono<NextSaveEnv>()
 							evidence: r.summary,
 							changed_at: sql<string>`now()`,
 						})
-						.returning(["id as proposal_id", "status"])
+						.returning(["id", "status", "ball_user_id", "created_at"])
 						.executeTakeFirstOrThrow();
+					await assignProposalRelease(tx, proposal);
+					return { proposal_id: proposal.id, status: proposal.status };
 				}
 				const prior = await tx
 					.selectFrom("candidate")
@@ -313,7 +326,8 @@ export const proposalJobs = new Hono<NextSaveEnv>()
 				const { rows } = await sql<{
 					id: string;
 					status: string;
-					existing: boolean;
+					ball_user_id: string | null;
+					created_at: string;
 				}>`
    insert into proposal (kind, activity_id, activity_kind, evidence, proposed_by_job, deal_id, party_id, property_id,
     what, owner_party_id, due_on, from_phase, to_phase, phase_stated, phase_on, how_found, from_stage, to_stage, strength, reason, next_step_id)
@@ -321,8 +335,13 @@ export const proposalJobs = new Hono<NextSaveEnv>()
     ${r.deal_id ?? null}::uuid, ${r.party_id ?? null}::uuid, ${r.property_id ?? null}::uuid,
     ${r.what ?? null}, ${owner ?? null}::uuid, ${r.due_on ?? null}::date, ${from}, ${to}, ${stated}, ${r.on ?? null}::date,
     ${r.how_found ?? null}, ${r.from_stage ?? null}, ${toStage}, ${r.strength ?? null}, ${r.reason ?? null}, ${r.next_step_id ?? null}::uuid)
-   on conflict do nothing returning id, status, false as existing`.execute(tx);
-				if (rows[0]) return { proposal_id: rows[0].id, status: rows[0].status };
+   on conflict do nothing returning id, status, ball_user_id, created_at`.execute(
+					tx,
+				);
+				if (rows[0]) {
+					await assignProposalRelease(tx, rows[0]);
+					return { proposal_id: rows[0].id, status: rows[0].status };
+				}
 				const prior = await tx
 					.selectFrom("proposal")
 					.select(["id", "status"])
@@ -351,22 +370,32 @@ const opensStep = (kind: string) =>
 	kind === "next_step" || kind === "workflow_step";
 
 // A decision settles the pending siblings Home shows it in place of. Decisions and mail jobs take the same email locks first.
-async function lockDecision(tx: Transaction<DB>, id: string) {
+async function lockDecision(
+	tx: Transaction<DB>,
+	id: string,
+	{
+		grouped = false,
+		sourceUser = null,
+	}: { grouped?: boolean; sourceUser?: string | null },
+) {
 	const { rows } = await sql<{ id: string; message_id: string | null }>`
 		select sibling.id, coalesce(e.message_id, e.activity_id::text) as message_id
 		from proposal clicked
-		join proposal sibling on sibling.id = clicked.id or (sibling.status = 'pending'
+		join proposal sibling on sibling.id = clicked.id or (${grouped} and sibling.status = 'pending'
 			and ${decisionKey("sibling")} = ${decisionKey("clicked")}
 			and ${decisionSource("sibling")} = ${decisionSource("clicked")}
 			and ${sourceInMailbox(sql.ref("sibling.activity_id"), sql<string>`current_setting('engine.user_id')`)})
+		left join candidate on candidate.id = sibling.candidate_id and sibling.kind = 'email_lead'
 		left join email e on e.activity_id = sibling.activity_id
+			or e.message_id = candidate.source_row->>'message_id'
 		where clicked.id = ${id}::uuid
+			and (${sourceUser}::uuid is null or proposal_partner_can_route(clicked, ${sourceUser}::uuid))
 	`.execute(tx);
 	for (const messageId of [
 		...new Set(rows.map((row) => row.message_id)),
 	].sort())
 		if (messageId) await lockEmail(tx, messageId);
-	const { rows: members } = await sql<{ id: string }>`
+	const { rows: locked } = await sql<{ id: string }>`
 		select sibling.id from proposal sibling
 		where sibling.id = any(${rows.map((row) => row.id)}::uuid[])
 			and (sibling.id = ${id}::uuid or (sibling.status = 'pending' and
@@ -374,8 +403,120 @@ async function lockDecision(tx: Transaction<DB>, id: string) {
 					${filingReviewNeeded(sql.ref("sibling.activity_id"), sql.ref("sibling.deal_id"))})))
 		order by sibling.id for update
 	`.execute(tx);
+	const { rows: members } = await sql<{ id: string }>`
+		select p.id from proposal p
+		where p.id = any(${locked.map((row) => row.id)}::uuid[])
+			and (p.id = ${id}::uuid or p.ball_user_id = knowledge_partner()
+				and proposal_partner_can_route(p, knowledge_partner()))
+	`.execute(tx);
 	return members.map((row) => row.id);
 }
+
+export const proposalHandoffs = new Hono<NextSaveEnv>().post(
+	"/home/handoff",
+	async (c): Promise<Response> => {
+		if (!c.get("stamp")?.user)
+			return refuse(c, new Refusal(403, "AUTHORIZATION_REFUSED"));
+		return answerNextSave(
+			c,
+			"proposal-handoff",
+			(body) =>
+				fit(body, handoff, [
+					"idempotency_key",
+					"proposal_id",
+					"expected_ball_user_id",
+					"expected_routing_revision",
+					"recipient_id",
+				]),
+			async (tx, r) => {
+				const {
+					rows: [partner],
+				} = await sql<{ id: string | null }>`
+					select knowledge_partner() as id
+				`.execute(tx);
+				const actor = partner?.id;
+				if (!actor)
+					throw new SaveRefusal(new Refusal(403, "AUTHORIZATION_REFUSED"));
+				const recipient = r.recipient_id.toLowerCase();
+				if (actor === recipient)
+					return fail(400, "invalid_field_value", { fields: ["recipient_id"] });
+				const locked = await lockDecision(tx, r.proposal_id, {
+					sourceUser: actor,
+				});
+				if (!locked.length) return fail(404, "not_found");
+				const {
+					rows: [p],
+				} = await sql<{
+					status: string;
+					holder: string | null;
+					routing_revision: string;
+					can_receive: boolean;
+					target_kind: "deal" | "lead" | "vendor" | "proposal" | null;
+					deal_id: string | null;
+					party_id: string | null;
+				}>`
+					select p.status, p.ball_user_id as holder, p.routing_revision::text,
+						proposal_partner_can_route(p, ${recipient}::uuid) as can_receive,
+						case when p.deal_id is not null then 'deal'
+							when p.party_id is null then 'proposal' else target.role end as target_kind,
+						p.deal_id, case when p.deal_id is null then p.party_id end as party_id
+					from proposal p
+					left join lateral (
+						select role from party_role where party_id = p.party_id and role in ('lead', 'vendor')
+						order by role limit 1
+					) target on true
+					where p.id = ${r.proposal_id}::uuid and proposal_partner_can_route(p, ${actor}::uuid)
+				`.execute(tx);
+				if (!p) return fail(404, "not_found");
+				if (
+					p.status !== "pending" ||
+					p.holder !== actor ||
+					p.holder !== r.expected_ball_user_id.toLowerCase() ||
+					p.routing_revision !== r.expected_routing_revision
+				)
+					return fail(409, "version_conflict", {
+						error: "handoff_changed",
+						hint: "Refresh the proposal before handing it off.",
+					});
+				if (!p.can_receive || !p.target_kind) return fail(404, "not_found");
+
+				const updated = await tx
+					.updateTable("proposal")
+					.set({ ball_user_id: recipient })
+					.where("id", "=", r.proposal_id)
+					.returning([
+						"id as proposal_id",
+						sql<string>`routing_revision::text`.as("routing_revision"),
+					])
+					.executeTakeFirstOrThrow();
+				const partner_ask_id = crypto.randomUUID();
+				await tx
+					.insertInto("partner_ask")
+					.values({
+						id: partner_ask_id,
+						author_id: actor,
+						recipient_id: recipient,
+						target_kind: p.target_kind,
+						deal_id: p.deal_id,
+						party_id: p.party_id,
+						proposal_id: updated.proposal_id,
+					})
+					.execute();
+				return {
+					ok: true,
+					...updated,
+					ball_user_id: recipient,
+					partner_ask_id,
+				};
+			},
+			(result) => {
+				// The handoff contract returns the same body on a save-key replay.
+				delete result.replayed;
+				return 200;
+			},
+		);
+	},
+);
 
 export const proposalDecisions = new Hono<NextSaveEnv>().post(
 	"/proposals/:id/decision",
@@ -395,10 +536,11 @@ export const proposalDecisions = new Hono<NextSaveEnv>().post(
 					.select("kind")
 					.where("id", "=", r.proposal_id)
 					.executeTakeFirst();
-				const members =
-					clicked && groupedDecisionKinds.includes(clicked.kind)
-						? await lockDecision(tx, r.proposal_id)
-						: [r.proposal_id];
+				const members = await lockDecision(tx, r.proposal_id, {
+					grouped: !!clicked && groupedDecisionKinds.includes(clicked.kind),
+				});
+				if (!members.includes(r.proposal_id.toLowerCase()))
+					return fail(404, "not_found");
 				const p = await tx
 					.selectFrom("proposal as p")
 					.leftJoin("activity as a", "a.id", "p.activity_id")
@@ -412,13 +554,23 @@ export const proposalDecisions = new Hono<NextSaveEnv>().post(
 					.where(sql<boolean>`(${filingScope("p")} is null or
 						${sourceInMailbox(sql.ref("p.activity_id"), ACTING_USER)})`)
 					.where(
-						sql<boolean>`(p.activity_kind is distinct from 'call'
+						sql<boolean>`(p.status = 'pending' or p.activity_kind is distinct from 'call'
 							or ${decidableCallProposal(ACTING_USER)}
 							or (p.kind = 'next_step' and p.owner_party_id = ${ACTING_USER})
 							or (p.kind = 'next_step_done' and step.owner_party_id = ${ACTING_USER}
 								and (p.status <> 'pending' or step.status = 'open')))`,
 					)
-					.forUpdate("p")
+					// A stale note or meeting hold can predate holder backfill.
+					.where(
+						sql<boolean>`(p.status <> 'pending' or case
+							when ${r.decision} = 'accept' and p.kind = 'next_step_done'
+								and p.activity_kind in ('note', 'meeting')
+								and step.status <> 'open' and step.owner_party_id = knowledge_partner()
+							then coalesce(p.ball_user_id, step.owner_party_id) = knowledge_partner()
+								and proposal_partner_can_route(jsonb_populate_record(p, '{"status":"accepted"}'), knowledge_partner())
+							else p.ball_user_id = knowledge_partner()
+								and proposal_partner_can_route(p, knowledge_partner()) end)`,
+					)
 					.executeTakeFirst();
 				if (!p) return fail(404, "not_found");
 				if (p.status !== "pending")
@@ -494,6 +646,10 @@ export const proposalDecisions = new Hono<NextSaveEnv>().post(
 					accepts && p.kind === "next_step"
 						? members.filter((id) => id !== p.id)
 						: [];
+				if (filing)
+					await sql`select set_config('engine.attention_holder_settlement', 'on', true)`.execute(
+						tx,
+					);
 				const updateDecision = () =>
 					sql<{
 						id: string;

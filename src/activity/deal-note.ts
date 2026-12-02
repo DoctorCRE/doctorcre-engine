@@ -1,6 +1,7 @@
 import { Hono } from "hono";
 import { sql, type Transaction } from "kysely";
 import { Refusal, refuse } from "../answer.ts";
+import { assignProposalRelease } from "../attention-sweeps.ts";
 import { isCalendarDate } from "../calendar-date.ts";
 import type { DB } from "../next-database.d.ts";
 import { answerNextSave, type NextSaveEnv } from "../next-door.ts";
@@ -82,8 +83,9 @@ async function recordDealNote(
 				next_step_id: overdue.id,
 				changed_at: sql<string>`now()`,
 			})
-			.returning("id")
+			.returning(["id", "ball_user_id", "created_at"])
 			.executeTakeFirstOrThrow());
+	if (proposal) await assignProposalRelease(tx, proposal);
 	const current = await tx
 		.selectFrom("deal_next_date")
 		.select("due_on")

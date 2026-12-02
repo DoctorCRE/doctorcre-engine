@@ -13,10 +13,12 @@ CREATE VIEW change AS (
     action,
         CASE
             WHEN (table_name = 'home_update'::text) THEN (old_value - 'what'::text)
+            WHEN (table_name = 'proposal'::text) THEN (old_value - ARRAY['ball_user_id'::text, 'routing_revision'::text, 'ball_is_account_partner'::text])
             ELSE old_value
         END AS old_value,
         CASE
             WHEN (table_name = 'home_update'::text) THEN (new_value - 'what'::text)
+            WHEN (table_name = 'proposal'::text) THEN (new_value - ARRAY['ball_user_id'::text, 'routing_revision'::text, 'ball_is_account_partner'::text])
             ELSE new_value
         END AS new_value,
     merge_of,

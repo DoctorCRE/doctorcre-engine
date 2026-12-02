@@ -112,7 +112,11 @@ import { partySearch } from "./party-search.ts";
 import { type IntakeEnv, intake } from "./post-intake.ts";
 import { preferenceSaves, preferences } from "./preferences.ts";
 import { propertySearch } from "./property-search.ts";
-import { proposalDecisions, proposalJobs } from "./proposals.ts";
+import {
+	proposalDecisions,
+	proposalHandoffs,
+	proposalJobs,
+} from "./proposals.ts";
 import { prospectAdd } from "./prospects/add.ts";
 import { prospectChanges } from "./prospects/changes.ts";
 import { prospectReads } from "./prospects/read.ts";
@@ -249,6 +253,7 @@ partnerApi.route("/api/engine", automaticStepUndo);
 partnerApi.route("/api/engine", invoiceUndo);
 partnerApi.route("/api/engine", invoicePayment);
 partnerApi.route("/api/engine", proposalDecisions);
+partnerApi.route("/api/engine", proposalHandoffs);
 partnerApi.route("/api/engine", nextAgenda);
 partnerApi.route("/api/engine", calendarDismissal);
 partnerApi.route("/api/engine", jobRuns);

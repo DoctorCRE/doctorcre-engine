@@ -187,6 +187,7 @@ test("replaying call privacy, phase history and step upgrades matches a fresh bu
 	const screenIndexes = await readSchema("add-screen-query-indexes.sql");
 	await db.query(screenIndexes);
 	await db.query(screenIndexes);
+	await db.query(await readSchema("add-attention-os.sql"));
 	assert.deepEqual(await columns(db, phaseView), [
 		...previousColumns,
 		{ name: "source_event_id", type: "uuid" },

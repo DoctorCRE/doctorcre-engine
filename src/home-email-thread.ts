@@ -37,6 +37,28 @@ export function sourceInMailbox(
 		from email_mailbox where activity_id = ${source}), not (${requireMailbox}))`;
 }
 
+export const replyDraftNeedsMailbox = sql<boolean>`release.draft_id is not null or exists (
+	select from attention_release_assignment a
+	where (a.recipient_id, a.source_kind, a.source_id) = (r.owner_user_id, 'reply_draft', r.id)
+) or exists (
+	select from change
+	where table_name = 'email_mailbox' and action = 'delete'
+		and record @> jsonb_build_object('activity_id', r.email_activity_id)
+)`;
+
+// The owner answered a draft that can never send by replying to its recipient from Outlook; an unconfirmed one waits for the Sent check.
+export const repliedFromOutlook = sql<boolean>`r.status = 'failed'
+	and r.failure_reason !~ '^unconfirmed_after_[0-9]+$'
+	and exists (
+		select from email reply
+		join activity sent on sent.id = reply.activity_id
+		join email_mailbox m on (m.activity_id, m.user_id) = (reply.activity_id, r.owner_user_id)
+		join party_email pe on (pe.party_id, pe.address) = (r.owner_user_id, reply.sender)
+		join email_recipient er on (er.activity_id, er.address) = (reply.activity_id, r.to_address)
+		where reply.conversation_id = (select conversation_id from email where activity_id = r.email_activity_id)
+			and sent.happened_at > r.decided_at
+	)`;
+
 export type SendOutcome = {
 	outcome: "pending" | "confirmed_sent" | "failed";
 	draft_id: string;

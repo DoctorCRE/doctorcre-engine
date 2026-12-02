@@ -1,0 +1,34 @@
+---
+config:
+  layout: elk
+  flowchart:
+    htmlLabels: false
+---
+flowchart TD
+    n0(["Exact record opened in full or beside"]):::worker
+    n1["AO-8 · Read one authorized snapshot"]:::step
+    n2{{"Previously acknowledged?"}}:::gate
+    n3["First open · zero-row baseline"]:::step
+    n4["Later open · subtract exact seen keys"]:::step
+    n5{{"AO-9 · Visible record and valid receipt?"}}:::gate
+    n6(["Wait for a visible record"]):::terminal
+    n7(["400 invalid_field_value"]):::terminal
+    n8["Union native and imported identities"]:::step
+    n9(["Per-partner baseline or delta acknowledged"]):::terminal
+    n0 -->|"GET exact kind and ID"| n1
+    n1 -->|"One repeatable-read transaction"| n2
+    n2 -->|"No visit row"| n3
+    n2 -->|"Existing visit row"| n4
+    n3 -->|"Represented baseline receipt"| n5
+    n4 -->|"Receipt covers represented detail rows"| n5
+    n5 -->|"Background or hidden"| n6
+    n6 -.->|"Record becomes visible"| n0
+    n5 -->|"Invalid receipt"| n7
+    n5 -->|"Authenticated receipt and current access"| n8
+    n8 -->|"Save key commits or replays result"| n9
+
+    classDef stage fill:#dcebf8,stroke:#315675,color:#10283b
+    classDef step fill:#edf3f8,stroke:#597187,color:#132638
+    classDef worker fill:#d7f0e8,stroke:#357369,color:#133c36
+    classDef gate fill:#fff0c9,stroke:#89641f,color:#3f2b0b
+    classDef terminal fill:#f0f0f0,stroke:#666666,color:#202020

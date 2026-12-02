@@ -1,10 +1,10 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
-import { after, before, test } from "node:test";
+import { after, before, type TestContext, test } from "node:test";
 import { Hono } from "hono";
 import { docRoutes } from "./doc.ts";
 import { isArguments } from "./save-door.ts";
-import { readSchema } from "./test-copy.ts";
+import { readSchema, useFixturePartners } from "./test-copy.ts";
 import { doorTest } from "./test-door.ts";
 
 const { db, setup, cleanup, request, save, writerUrl } = doorTest();
@@ -41,8 +41,7 @@ const reader = { HOME_INBOX_READ_SCHEMA: "next" };
 const user = { user: "example-partner" };
 const titleCharacters = new Intl.Segmenter("en", { granularity: "grapheme" });
 
-before(async () => {
-	await setup();
+async function seedHome(db: ReturnType<typeof doorTest>["db"]) {
 	await db.query(`begin;
 		select set_config('engine.job', 'old_system', true);
 		insert into role (slug, label) values ('vendor', 'Vendor'), ('lead', 'Lead'), ('client', 'Client');
@@ -111,7 +110,20 @@ before(async () => {
 		commit;`);
 	const copyPreferences = await readSchema("copy-preferences.sql");
 	await db.query(`begin; ${copyPreferences}; commit;`);
+}
+before(async () => {
+	await setup();
+	await useFixturePartners(db);
+	await seedHome(db);
 });
+async function homeFixture(t: TestContext) {
+	const fixture = doorTest();
+	await fixture.setup();
+	await useFixturePartners(fixture.db);
+	t.after(fixture.cleanup);
+	await seedHome(fixture.db);
+	return fixture;
+}
 after(async () => {
 	await db.query("rollback");
 	await cleanup();
@@ -140,7 +152,8 @@ async function inbox(caller = user) {
 	return new Map(items.map((item) => [item.source_id, item]));
 }
 
-test("dashboard counts only eligible cards and separates waiting from deal and vendor reminders", async () => {
+test("dashboard counts only eligible cards and separates waiting from deal and vendor reminders", async (t) => {
+	const { db, request } = await homeFixture(t);
 	const viewer = randomUUID();
 	const dashboardDeal = randomUUID();
 	const [vendor, lead, sleepingLead, client] = Array.from(
@@ -172,7 +185,7 @@ test("dashboard counts only eligible cards and separates waiting from deal and v
 			('${lead}', 'person', 'Example Lead'), ('${sleepingLead}', 'person', 'Another Example Lead'),
 			('${client}', 'company', 'Example Company');
 		update party set how_found = 'referral' where id in ('${lead}', '${sleepingLead}');
-		insert into app_user (id, slug) values ('${viewer}', 'dashboard-viewer');
+		insert into app_user (id, slug) values ('${viewer}', 'partner_a');
 		insert into party_role (party_id, role, stage) values
 			('${vendor}', 'vendor', null), ('${lead}', 'lead', 'new'), ('${sleepingLead}', 'lead', 'new'),
 			('${lead}', 'client', null);
@@ -217,7 +230,7 @@ test("dashboard counts only eligible cards and separates waiting from deal and v
 			await db.query("rollback");
 			throw error;
 		});
-	const caller = { user: "dashboard-viewer" };
+	const caller = { user: "partner_a" };
 	const read = async (contract = "") => {
 		const response = await request(
 			caller,
@@ -495,7 +508,8 @@ test("dashboard shows each copy of a follow-up once and keeps distinct steps apa
 	});
 });
 
-test("copies share a card only in one Home state and on one record whatever their origin", async () => {
+test("copies share a card only in one Home state and on one record whatever their origin", async (t) => {
+	const { db, request } = await homeFixture(t);
 	const viewer = randomUUID();
 	const dee = randomUUID();
 	const eve = randomUUID();
@@ -534,7 +548,7 @@ test("copies share a card only in one Home state and on one record whatever thei
 		select set_config('engine.job', 'old_system', true);
 		insert into party (id, kind, name) values ('${viewer}', 'person', 'State Viewer'),
 			${people.map((id, n) => `('${id}', 'person', 'State Example ${n}')`).join(", ")};
-		insert into app_user (id, slug) values ('${viewer}', 'state-viewer');
+		insert into app_user (id, slug) values ('${viewer}', 'partner_a');
 		insert into party_role (party_id, role) select id, 'vendor' from party where id in (${people.map((id) => `'${id}'`).join(", ")});
 		insert into deal (id, name, owner_user_id) values
 			('${reviewedDeal}', 'Example Review Deal', '${viewer}'), ('${plainDeal}', 'Example Plain Deal', '${viewer}');
@@ -574,7 +588,7 @@ test("copies share a card only in one Home state and on one record whatever thei
 			throw error;
 		});
 	const response = await request(
-		{ user: "state-viewer" },
+		{ user: "partner_a" },
 		`${path}?view=dashboard`,
 		{ method: "GET" },
 		reader,
@@ -1086,7 +1100,7 @@ test("a partner can undo their own current completion after reloading Home", asy
 });
 
 test("covered Home names the other partner and exposes only exact ordinary shared steps", async () => {
-	const [joe, dell] = [randomUUID(), randomUUID()];
+	const [partnerA, partnerB] = [randomUUID(), randomUUID()];
 	const [firstDeal, secondDeal, thirdDeal] = [
 		randomUUID(),
 		randomUUID(),
@@ -1108,46 +1122,46 @@ test("covered Home names the other partner and exposes only exact ordinary share
 	await db.query(`begin;
 		select set_config('engine.job', 'old_system', true);
 		insert into party (id, kind, name) values
-			('${joe}', 'person', 'Example Joe'), ('${dell}', 'person', 'Example Dell');
-		insert into app_user (id, slug) values ('${joe}', 'joe'), ('${dell}', 'dell');
+			('${partnerA}', 'person', 'Example Partner A'), ('${partnerB}', 'person', 'Example Partner B');
+		insert into app_user (id, slug) values ('${partnerA}', 'partner_a'), ('${partnerB}', 'partner_b');
 		insert into deal (id, name, owner_user_id) values
-			('${firstDeal}', 'Example First Deal', '${dell}'),
-			('${secondDeal}', 'Example Second Deal', '${dell}'),
-			('${thirdDeal}', 'Example Third Deal', '${dell}');
+			('${firstDeal}', 'Example First Deal', '${partnerB}'),
+			('${secondDeal}', 'Example Second Deal', '${partnerB}'),
+			('${thirdDeal}', 'Example Third Deal', '${partnerB}');
 		insert into activity (id, kind, happened_at) values
 			('${meeting}', 'meeting', '2026-01-02T12:00Z'),
 			('${call}', 'call', '2026-01-02T12:00Z'),
 			('${email}', 'email', '2026-01-02T12:00Z');
 		insert into email (activity_id, message_id, sender, subject, body)
 			values ('${email}', '<${email}@example.test>', 'sender@example.test', '${note}', '${note}');
-		insert into email_mailbox (activity_id, user_id) values ('${email}', '${dell}');
-		insert into activity_about (activity_id, party_id) values ('${email}', '${dell}');
+		insert into email_mailbox (activity_id, user_id) values ('${email}', '${partnerB}');
+		insert into activity_about (activity_id, party_id) values ('${email}', '${partnerB}');
 		insert into reply_draft (id, email_activity_id, owner_user_id, proposed_by_job, subject, body, evidence)
-			values ('${draft}', '${email}', '${dell}', 'old_system', '${note}', '${note}', '${note}');
-		insert into doc_conversation (id, owner_user_id) values ('${conversation}', '${dell}');
+			values ('${draft}', '${email}', '${partnerB}', 'old_system', '${note}', '${note}', '${note}');
+		insert into doc_conversation (id, owner_user_id) values ('${conversation}', '${partnerB}');
 		insert into doc_turn (conversation_id, owner_user_id, position, idempotency_key, request_hash, question, state)
-			values ('${conversation}', '${dell}', 1, '${randomUUID()}', 'example', 'Private Doc question', 'queued');
+			values ('${conversation}', '${partnerB}', 1, '${randomUUID()}', 'example', 'Private Doc question', 'queued');
 		insert into activity_about (activity_id, deal_id) values
 			('${meeting}', '${firstDeal}'), ('${meeting}', '${secondDeal}'),
 			('${meeting}', '${deal}'), ('${call}', '${secondDeal}');
 		insert into home_update (id, user_id, deal_id, what)
-			values ('${jobNotice}', '${dell}', '${firstDeal}', 'Private Home notice');
+			values ('${jobNotice}', '${partnerB}', '${firstDeal}', 'Private Home notice');
 		insert into proposal (id, kind, activity_id, activity_kind, evidence, proposed_by_job, deal_id, what, owner_party_id)
 			values ('${ordinary}', 'next_step', '${meeting}', 'meeting', 'Discussed access.', 'old_system',
-					'${firstDeal}', 'Send the floor plan', '${dell}'),
+					'${firstDeal}', 'Send the floor plan', '${partnerB}'),
 				('${followUp}', 'next_step', '${meeting}', 'meeting', 'Discussed access.', 'old_system',
-					'${secondDeal}', 'Send the floor plan', '${dell}'),
+					'${secondDeal}', 'Send the floor plan', '${partnerB}'),
 				('${secondOrdinary}', 'next_step', '${meeting}', 'meeting', 'Discussed access.', 'old_system',
-					'${deal}', 'Send the floor plan', '${dell}'),
+					'${deal}', 'Send the floor plan', '${partnerB}'),
 				('${emailStep}', 'next_step', '${email}', 'email', '${note}', 'old_system',
-					'${thirdDeal}', 'Check the suite', '${dell}');
-		select set_config('engine.job', '', true), set_config('engine.user_id', '${dell}', true);
+					'${thirdDeal}', 'Check the suite', '${partnerB}');
+		select set_config('engine.job', '', true), set_config('engine.user_id', '${partnerB}', true);
 		update proposal set status = 'accepted' where id in ('${ordinary}', '${followUp}', '${secondOrdinary}', '${emailStep}');
 		update next_step set call_activity_id = '${call}', call_evidence_quote = 'Check access' where id = '${followUp}';
 		commit;`);
 	const dashboard = `${path}?view=dashboard&contract=home-inbox.v6`;
-	const caller = { user: "joe" };
-	const otherCaller = { user: "dell" };
+	const caller = { user: "partner_a" };
+	const otherCaller = { user: "partner_b" };
 	const get = (route: string, session = caller) =>
 		request(session, route, { method: "GET" }, reader);
 	const readDashboard = async (route: string, session = caller) => {
@@ -1184,15 +1198,18 @@ test("covered Home names the other partner and exposes only exact ordinary share
 	assert.ok(
 		own.inbox.items.some((item) => item.item_id === `reply_draft:${draft}`),
 	);
-	await db.query(`begin; select set_config('engine.user_id', '${dell}', true);
+	await db.query(`begin; select set_config('engine.user_id', '${partnerB}', true);
 		insert into home_mark (user_id, next_step_id, disposition, snoozed_until)
-		values ('${dell}', '${ordinary}', 'snoozed', '2999-01-01T00:00Z'); commit;`);
+		values ('${partnerB}', '${ordinary}', 'snoozed', '2999-01-01T00:00Z'); commit;`);
 	const ownMarked = await readDashboard(dashboard, otherCaller);
 	assert.ok(
 		ownMarked.waiting.items.some((item) => item.action_id === ordinary),
 	);
 	const covered = await readDashboard(`${dashboard}&cover=other`);
-	assert.deepEqual(covered.cover, { user_id: dell, name: "Example Dell" });
+	assert.deepEqual(covered.cover, {
+		user_id: partnerB,
+		name: "Example Partner B",
+	});
 	assert.deepEqual(covered.inbox, { count: 0, items: [] });
 	assert.deepEqual(covered.waiting, { count: 0, items: [] });
 	assert.deepEqual(
@@ -1293,7 +1310,10 @@ test("covered Home names the other partner and exposes only exact ordinary share
 		returned.reminders.items.some((item) => item.action_id === ordinary),
 	);
 	const reverse = await readDashboard(`${dashboard}&cover=other`, otherCaller);
-	assert.deepEqual(reverse.cover, { user_id: joe, name: "Example Joe" });
+	assert.deepEqual(reverse.cover, {
+		user_id: partnerA,
+		name: "Example Partner A",
+	});
 	assert.ok(
 		reverse.reminders.items.some((item) => item.action_id === ordinary),
 	);
@@ -1314,9 +1334,9 @@ test("covered Home names the other partner and exposes only exact ordinary share
 				'Same subject', 'Same body', 'sample-private-thread'
 			from activity where id in ('${leading}', '${outgoing}', '${lookalike}');
 		insert into email_mailbox (activity_id, user_id)
-			values ('${leading}', '${dell}'), ('${outgoing}', '${dell}'), ('${lookalike}', '${dell}');
+			values ('${leading}', '${partnerB}'), ('${outgoing}', '${partnerB}'), ('${lookalike}', '${partnerB}');
 		insert into activity_about (activity_id, party_id)
-			values ('${leading}', '${dell}'), ('${outgoing}', '${dell}'), ('${lookalike}', '${dell}');
+			values ('${leading}', '${partnerB}'), ('${outgoing}', '${partnerB}'), ('${lookalike}', '${partnerB}');
 		commit;`);
 	const [approved] = await save(
 		otherCaller,
@@ -1399,11 +1419,11 @@ test("covered Home names the other partner and exposes only exact ordinary share
 		insert into proposal (id, kind, activity_id, activity_kind, evidence, proposed_by_job, deal_id)
 			values ('${decision}', 'file_to_deal', '${leading}', 'email', 'Same body', 'old_system', '${thirdDeal}');
 		set local engine.job = 'mail_capture';
-		set local engine.user_id = '${dell}';
+		set local engine.user_id = '${partnerB}';
 		update reply_draft_release set attempt_id = '${attempt}', claim_token = '${claim}',
 			claim_expires_at = now(), dispatched_at = now(), binding_id = 'sample-private-binding'
 		where draft_id = '${draft}' and approved_revision = 3;
-		select record_reply_sent_capture('${dell}', 'sample-private-sent', 'sample-private-binding', now(), '${outgoing}');
+		select record_reply_sent_capture('${partnerB}', 'sample-private-sent', 'sample-private-binding', now(), '${outgoing}');
 		commit;`);
 	const read = async (route: string) => {
 		const result = await get(route, otherCaller);
@@ -1470,8 +1490,8 @@ test("covered Home names the other partner and exposes only exact ordinary share
 	assert.equal(stored, 201);
 	const nextHome = await readDashboard(dashboard, otherCaller);
 	assert.ok(
-		nextHome.inbox.items.some(
-			(item) => item.item_id === `reply_draft:${successor.draft_id}`,
+		nextHome.inbox.items.every(
+			(item) => item.item_id !== `reply_draft:${successor.draft_id}`,
 		),
 	);
 	assert.partialDeepStrictEqual(await read(`home/cards/reply_draft:${draft}`), {
@@ -1479,7 +1499,7 @@ test("covered Home names the other partner and exposes only exact ordinary share
 	});
 
 	await db.query(`begin; set local engine.job = 'old_system';
-		delete from email_mailbox where activity_id = '${email}' and user_id = '${dell}'; commit`);
+		delete from email_mailbox where activity_id = '${email}' and user_id = '${partnerB}'; commit`);
 	for (const route of [
 		`home/cards/reply_draft:${draft}`,
 		`reply-drafts/${draft}`,

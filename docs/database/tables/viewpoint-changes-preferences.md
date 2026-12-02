@@ -102,6 +102,21 @@ flowchart LR
   center --- n0
 ```
 
+### Record visit snapshot
+
+```mermaid
+---
+config:
+  layout: elk
+  flowchart:
+    htmlLabels: false
+---
+flowchart LR
+  center["Record visit snapshot"]
+  n0["Users and jobs (area)"]
+  center --- n0
+```
+
 ### Save receipt
 
 ```mermaid
@@ -160,6 +175,7 @@ flowchart LR
 | [partner_ask](next.partner_ask.md) (`result_step_change_id`)                                                   | [change](next.change.md) (`id`)                                            |
 | [record_seen](next.record_seen.md) (`user_id`, `is_account_partner`)                                           | [app_user](next.app_user.md) (`id`, `is_account_partner`)                  |
 | [record_seen_change](next.record_seen_change.md) (`user_id`, `record_kind`, `record_id`)                       | [record_seen](next.record_seen.md) (`user_id`, `record_kind`, `record_id`) |
+| [record_visit_snapshot](next.record_visit_snapshot.md) (`user_id`, `is_account_partner`)                       | [app_user](next.app_user.md) (`id`, `is_account_partner`)                  |
 | [save_receipt](next.save_receipt.md) (`knowledge_user_id`)                                                     | [app_user](next.app_user.md) (`id`)                                        |
 | [save_receipt](next.save_receipt.md) (`knowledge_item_id`)                                                     | [knowledge_item](next.knowledge_item.md) (`id`)                            |
 | [updates_filing_check](next.updates_filing_check.md) (`change_id`)                                             | [change](next.change.md) (`id`)                                            |
@@ -172,7 +188,7 @@ flowchart LR
 
 Numbers count foreign keys between the two areas.
 
-[Deals](viewpoint-deals.md) (1) · [Doc](viewpoint-doc.md) (3) · [Home and calendar](viewpoint-home-calendar.md) (3) · [Invoices](viewpoint-invoices.md) (1) · [Knowledge](viewpoint-knowledge.md) (1) · [People](viewpoint-people.md) (1) · [Users and jobs](viewpoint-users-jobs.md) (16)
+[Deals](viewpoint-deals.md) (1) · [Doc](viewpoint-doc.md) (3) · [Home and calendar](viewpoint-home-calendar.md) (3) · [Invoices](viewpoint-invoices.md) (1) · [Knowledge](viewpoint-knowledge.md) (1) · [People](viewpoint-people.md) (1) · [Users and jobs](viewpoint-users-jobs.md) (17)
 
 ## Tables
 
@@ -182,5 +198,6 @@ Numbers count foreign keys between the two areas.
 - [Morning digest preference](next.morning_digest_preference.md)
 - [Record seen](next.record_seen.md)
 - [Record seen change](next.record_seen_change.md)
+- [Record visit snapshot](next.record_visit_snapshot.md)
 - [Save receipt](next.save_receipt.md)
 - [User preference](next.user_preference.md)

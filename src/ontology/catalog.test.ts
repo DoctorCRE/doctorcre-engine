@@ -21,6 +21,24 @@ before(async () => {
 				', saved_in)', ')'), ', pg_current_xact_id());', ');');
 		end $$;
 		drop table next.morning_digest_delivery, next.morning_digest_preference;
+		drop trigger resolve_proposal_ask on next.proposal;
+		drop trigger require_handoff_ask on next.proposal;
+		drop trigger zz_keep_attention_proposal_route on next.proposal;
+		drop trigger reconcile_proposal_release on next.proposal;
+		drop trigger zz_reconcile_mailbox_proposals on next.email_mailbox;
+		drop function next.attention_proposal_routes(), next.can_read_proposal_ask(uuid, boolean) cascade;
+		drop function next.attention_proposal_holder(next.proposal),
+			next.proposal_partner_can_route(next.proposal, uuid), next.keep_attention_proposal_route(),
+			next.require_handoff_ask(), next.resolve_proposal_ask(),
+			next.keep_morning_digest_sweep(), next.reserve_attention_sweep(uuid, timestamptz, timestamptz, uuid),
+			next.attention_sweep_window(date, time), next.next_attention_sweep(uuid, timestamptz),
+			next.reconcile_proposal_release(), next.reconcile_mailbox_proposals(), next.prune_record_visit_snapshots();
+		alter table next.proposal drop column ball_user_id, drop column ball_is_account_partner,
+			drop column routing_revision;
+		alter table next.user_preference drop column sweep_times;
+		drop function next.valid_sweep_times(time[]);
+		drop table next.attention_interrupt_delivery, next.attention_sweep_delivery,
+			next.attention_release_assignment, next.record_visit_snapshot;
 		drop table next.record_seen_change, next.record_seen, next.deal_field_restore,
 			next.activity_document_citation, next.deal_document_comment;
 		drop function next.record_seen_monotonic(), next.keep_activity_document_citation(),
@@ -46,6 +64,7 @@ before(async () => {
 		drop trigger admit_doc_skill_push on next.home_update;
 		drop function next.admit_doc_skill_push();
 		drop table next.doc_skill_push_event;
+		drop function next.keep_doc_push_sweep_window();
 		drop policy home_update_engine on next.home_update;
 		alter table next.home_update disable row level security;
 		do $$
@@ -138,6 +157,7 @@ before(async () => {
 			add constraint doc_judgment_job_kind_check
 				check (kind in ('email_summary', 'email_filing', 'email_split', 'introduction'));
 		drop table next.partner_ask;
+		drop function next.keep_proposal_ask();
 		drop table next.updates_filing_check;
 		drop index next.next_step_id_party_id, next.next_step_one_open_per_owner;
 		create unique index next_step_one_open_per_owner on next.next_step (deal_id, party_id, owner_party_id)

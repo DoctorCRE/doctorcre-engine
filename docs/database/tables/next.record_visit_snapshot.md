@@ -1,0 +1,59 @@
+# next.record_visit_snapshot
+
+## Columns
+
+| Name               | Type                     | Default                                        | Nullable | Extra Definition                | Children | Parents                           | Comment |
+| ------------------ | ------------------------ | ---------------------------------------------- | -------- | ------------------------------- | -------- | --------------------------------- | ------- |
+| created_at         | timestamp with time zone | statement_timestamp()                          | false    |                                 |          |                                   |         |
+| expires_at         | timestamp with time zone | (statement_timestamp() + '24:00:00'::interval) | false    |                                 |          |                                   |         |
+| imported_keys      | uuid[]                   |                                                | false    |                                 |          |                                   |         |
+| is_account_partner | boolean                  |                                                | false    | GENERATED ALWAYS AS true STORED |          | [next.app_user](next.app_user.md) |         |
+| is_baseline        | boolean                  |                                                | false    |                                 |          |                                   |         |
+| native_change_ids  | bigint[]                 |                                                | false    |                                 |          |                                   |         |
+| record_id          | uuid                     |                                                | false    |                                 |          |                                   |         |
+| record_kind        | text                     |                                                | false    |                                 |          |                                   |         |
+| snapshot_change_id | bigint                   |                                                | false    |                                 |          |                                   |         |
+| token              | text                     |                                                | false    |                                 |          |                                   |         |
+| user_id            | uuid                     |                                                | false    |                                 |          | [next.app_user](next.app_user.md) |         |
+
+## Viewpoints
+
+| Name                                                        | Definition                                                                  |
+| ----------------------------------------------------------- | --------------------------------------------------------------------------- |
+| [Changes and preferences](viewpoint-changes-preferences.md) | Tables in this area and their foreign keys, including links to other areas. |
+
+## Constraints
+
+| Name                                                  | Type        | Definition                                                                                                                                                                                                                                                                                                       |
+| ----------------------------------------------------- | ----------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| record_visit_snapshot_created_at_not_null             | n           | NOT NULL created_at                                                                                                                                                                                                                                                                                              |
+| record_visit_snapshot_expires_at_not_null             | n           | NOT NULL expires_at                                                                                                                                                                                                                                                                                              |
+| record_visit_snapshot_imported_keys_check             | CHECK       | CHECK (<br />CASE<br />    WHEN (cardinality(imported_keys) = 0) THEN true<br />    WHEN ((array_ndims(imported_keys) = 1) AND (array_lower(imported_keys, 1) = 1)) THEN (array_position(imported_keys, NULL::uuid) IS NULL)<br />    ELSE false<br />END)                                                       |
+| record_visit_snapshot_imported_keys_not_null          | n           | NOT NULL imported_keys                                                                                                                                                                                                                                                                                           |
+| record_visit_snapshot_is_account_partner_not_null     | n           | NOT NULL is_account_partner                                                                                                                                                                                                                                                                                      |
+| record_visit_snapshot_is_baseline_not_null            | n           | NOT NULL is_baseline                                                                                                                                                                                                                                                                                             |
+| record_visit_snapshot_lifetime                        | CHECK       | CHECK ((isfinite(created_at) AND isfinite(expires_at) AND ((expires_at - created_at) = '24:00:00'::interval)))                                                                                                                                                                                                   |
+| record_visit_snapshot_native_change_ids_check         | CHECK       | CHECK (<br />CASE<br />    WHEN (cardinality(native_change_ids) = 0) THEN true<br />    WHEN ((array_ndims(native_change_ids) = 1) AND (array_lower(native_change_ids, 1) = 1)) THEN ((array_position(native_change_ids, NULL::bigint) IS NULL) AND (0 < ALL (native_change_ids)))<br />    ELSE false<br />END) |
+| record_visit_snapshot_native_change_ids_not_null      | n           | NOT NULL native_change_ids                                                                                                                                                                                                                                                                                       |
+| record_visit_snapshot_pkey                            | PRIMARY KEY | PRIMARY KEY (token)                                                                                                                                                                                                                                                                                              |
+| record_visit_snapshot_record_id_not_null              | n           | NOT NULL record_id                                                                                                                                                                                                                                                                                               |
+| record_visit_snapshot_record_kind_check               | CHECK       | CHECK ((record_kind = ANY (ARRAY['deal'::text, 'lead'::text, 'client'::text, 'vendor'::text])))                                                                                                                                                                                                                  |
+| record_visit_snapshot_record_kind_not_null            | n           | NOT NULL record_kind                                                                                                                                                                                                                                                                                             |
+| record_visit_snapshot_snapshot_change_id_check        | CHECK       | CHECK ((snapshot_change_id >= 0))                                                                                                                                                                                                                                                                                |
+| record_visit_snapshot_snapshot_change_id_not_null     | n           | NOT NULL snapshot_change_id                                                                                                                                                                                                                                                                                      |
+| record_visit_snapshot_token_check                     | CHECK       | CHECK (((token COLLATE "C") ~ '^[A-Za-z0-9_-]{42}[AEIMQUYcgkosw048]$'::text))                                                                                                                                                                                                                                    |
+| record_visit_snapshot_token_not_null                  | n           | NOT NULL token                                                                                                                                                                                                                                                                                                   |
+| record_visit_snapshot_user_id_is_account_partner_fkey | FOREIGN KEY | FOREIGN KEY (user_id, is_account_partner) REFERENCES app_user(id, is_account_partner)                                                                                                                                                                                                                            |
+| record_visit_snapshot_user_id_not_null                | n           | NOT NULL user_id                                                                                                                                                                                                                                                                                                 |
+
+## Indexes
+
+| Name                                | Definition                                                                                                |
+| ----------------------------------- | --------------------------------------------------------------------------------------------------------- |
+| record_visit_snapshot_expiry        | CREATE INDEX record_visit_snapshot_expiry ON next.record_visit_snapshot USING btree (user_id, expires_at) |
+| record_visit_snapshot_global_expiry | CREATE INDEX record_visit_snapshot_global_expiry ON next.record_visit_snapshot USING btree (expires_at)   |
+| record_visit_snapshot_pkey          | CREATE UNIQUE INDEX record_visit_snapshot_pkey ON next.record_visit_snapshot USING btree (token)          |
+
+---
+
+> Generated by [tbls](https://github.com/k1LoW/tbls)

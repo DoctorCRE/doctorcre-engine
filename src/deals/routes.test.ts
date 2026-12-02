@@ -4,6 +4,7 @@ import { mock, type TestContext, test } from "node:test";
 import { Kysely, PostgresDialect, sql } from "kysely";
 import pg from "pg";
 import { withSnapshot } from "../../scripts/test-database.ts";
+import { PARTNERS } from "../clients/read.ts";
 import type { DB } from "../database.d.ts";
 import { nextPartnerRead } from "../next-connection.ts";
 import { readSnapshot } from "../reader.ts";
@@ -766,6 +767,50 @@ test("a signed-in partner can choose the exact roster owner for a suggested step
 			])
 		).rows,
 		[{ owner_party_id: dellId }],
+	);
+});
+
+test("Deal holder badges include only proposals whose source the viewer can access", async (t) => {
+	const { db, get } = await dealsBoardFixture(t);
+	const [shared, privateMail, publicProposal, privateProposal] = [
+		61, 62, 63, 64,
+	].map(boardId);
+	await db.query(`begin;
+		set local engine.job = 'mail_capture'; set local engine.user_id = '${joeId}';
+		insert into activity (id, kind, happened_at) values
+			('${shared}', 'email', '2026-01-02T12:00Z'), ('${privateMail}', 'email', '2026-01-03T12:00Z');
+		insert into email (activity_id, message_id, sender, subject, body)
+		select id, id || '@example.test', 'sender@example.test', 'Example plan', 'Please review the plan.'
+		from activity where id in ('${shared}', '${privateMail}');
+		insert into activity_about (activity_id, party_id) values
+			('${shared}', '${localClient}'), ('${privateMail}', '${localClient}');
+		insert into email_mailbox (activity_id, user_id) values
+			('${shared}', '${joeId}'), ('${shared}', '${dellId}'), ('${privateMail}', '${joeId}');
+		insert into proposal (id, kind, activity_id, activity_kind, deal_id, proposed_by_job, evidence, what)
+		values ('${publicProposal}', 'next_step', '${shared}', 'email', '${joeDeal}',
+			'mail_capture', 'Public example evidence', 'Review the shared plan'),
+			('${privateProposal}', 'next_step', '${privateMail}', 'email', '${joeDeal}',
+			'mail_capture', 'Private example evidence', 'Review the private plan');
+		commit;`);
+	const [firstPartner, secondPartner] = PARTNERS;
+	const detail = (user: (typeof PARTNERS)[number]) =>
+		get(`deals/${joeDeal}`, user);
+	const sharedBadge = {
+		proposal_id: publicProposal,
+		user_id: joeId,
+		display_name: "Example Partner One",
+		routing_revision: "0",
+	};
+	assert.deepEqual((await detail(firstPartner)).proposal_ball_holders, [
+		sharedBadge,
+		{ ...sharedBadge, proposal_id: privateProposal },
+	]);
+	const observer = await detail(secondPartner);
+	assert.deepEqual(observer.proposal_ball_holders, [sharedBadge]);
+	assert.deepEqual(observer.email_follow_ups, []);
+	assert.equal(
+		JSON.stringify(observer).includes("Private example evidence"),
+		false,
 	);
 });
 

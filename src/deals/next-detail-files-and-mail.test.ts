@@ -4,6 +4,7 @@ import { after, before, test } from "node:test";
 import { sql } from "kysely";
 import { nextPartnerRead, nextTransaction } from "../next-connection.ts";
 import { isArguments } from "../save-door.ts";
+import { useFixturePartners } from "../test-copy.ts";
 import { doorTest } from "../test-door.ts";
 import { nextDealDetailQuery, readNextDealDetail } from "./next-detail.ts";
 
@@ -18,11 +19,12 @@ const listingPartyId = id(4);
 const documents = Array.from({ length: 21 }, (_, i) => id(100 + i));
 const otherDealDocument = id(121);
 const bindings = { DEALS_READ_SCHEMA: "next" };
-const alex = { user: "alex" };
-const casey = { user: "casey" };
+const alex = { user: "partner_a" };
+const casey = { user: "partner_b" };
 
 before(async () => {
 	await setup();
+	await useFixturePartners(db);
 	await db.query(`begin;
 		select set_config('engine.job', 'old_system', true);
 		insert into how_found (slug, label) values ('inbound', 'Inbound');
@@ -31,7 +33,7 @@ before(async () => {
 			('${listingPartyId}', 'company', 'Example Owner LLC');
 		insert into party (id, kind, name, how_found)
 			values ('${id(3)}', 'company', 'Example Clinic', 'inbound');
-		insert into app_user (id, slug) values ('${id(1)}', 'alex'), ('${id(2)}', 'casey');
+		insert into app_user (id, slug) values ('${id(1)}', 'partner_a'), ('${id(2)}', 'partner_b');
 		insert into role (slug, label) values ('client', 'Client'), ('listing_agent', 'Listing agent');
 		insert into party_role (party_id, role) values ('${id(3)}', 'client');
 		insert into deal_kind (slug, label) values ('lease', 'Lease');
@@ -326,7 +328,7 @@ test("both partners can list every deal file and open an earlier version", async
 		assert.partialDeepStrictEqual(page.documents[0], {
 			version: 2,
 			bytes: 15,
-			actor: "alex",
+			actor: "partner_a",
 		});
 		const first = page.documents.at(-1);
 		assert.partialDeepStrictEqual(first, {
@@ -363,12 +365,12 @@ test("both partners see who saved a critical date or next step", async () => {
 	for (const caller of [alex, casey]) {
 		assert.partialDeepStrictEqual(await detail(caller), {
 			critical_dates: [
-				{ id: id(40), actor: "alex", updated_at: rows[0].saved_at },
+				{ id: id(40), actor: "partner_a", updated_at: rows[0].saved_at },
 				{ id: id(41), actor: "old_system" },
 			],
 			next_actions: [
-				{ id: id(42), owner: "casey", actor: "alex" },
-				{ id: id(43), owner: "alex", actor: "old_system" },
+				{ id: id(42), owner: "partner_b", actor: "partner_a" },
+				{ id: id(43), owner: "partner_a", actor: "old_system" },
 			],
 		});
 	}
@@ -397,7 +399,7 @@ test("deal follow-up uses the Home action title for the exact reply", async () =
 	assert.ok("email_follow_ups" in page && Array.isArray(page.email_follow_ups));
 	assert.deepEqual(
 		page.email_follow_ups.filter(isArguments).map(({ title }) => title),
-		["Choose the deal for sam@example.test's email", card.title],
+		[card.title],
 	);
 });
 
@@ -524,7 +526,7 @@ test("the deal read refuses an unknown deal or an unrecognized partner", async (
 	}
 });
 
-test("both partners see individual correspondence and can decide email suggestions", async () => {
+test("both partners see shared correspondence and only the holder can decide each email suggestion", async () => {
 	const expected = [
 		{
 			activity_id: id(24),
@@ -565,42 +567,43 @@ test("both partners see individual correspondence and can decide email suggestio
 		assert.ok(
 			"email_follow_ups" in page && Array.isArray(page.email_follow_ups),
 		);
-		assert.equal(page.email_follow_ups.length, 2);
+		assert.equal(page.email_follow_ups.length, 1);
 		assert.partialDeepStrictEqual(page, {
 			email_follow_ups: [
-				{
-					proposal_id: id(34),
-					kind: "file_to_deal",
-					deal_id: dealId,
-					evidence: "I attached the plan.",
-					email: {
-						activity_id: id(21),
-						sender: "sam@example.test",
-						sender_name: null,
-						subject: "Example attached plan",
-						summary: "The plan is attached.",
-					},
-				},
-				{
-					proposal_id: id(30),
-					kind: "next_step",
-					deal_id: dealId,
-					what: "Send the plan",
-					owner: "alex",
-					due_on: "2026-02-01",
-					email: {
-						activity_id: id(20),
-						sender: "pat@example.test",
-						sender_name: "Pat Example",
-						subject: "Re: Example plan request",
-						happened_at: "2026-01-10T16:00:00+00:00",
-					},
-				},
+				caller === casey
+					? {
+							proposal_id: id(34),
+							kind: "file_to_deal",
+							deal_id: dealId,
+							evidence: "I attached the plan.",
+							email: {
+								activity_id: id(21),
+								sender: "sam@example.test",
+								sender_name: null,
+								subject: "Example attached plan",
+								summary: "The plan is attached.",
+							},
+						}
+					: {
+							proposal_id: id(30),
+							kind: "next_step",
+							deal_id: dealId,
+							what: "Send the plan",
+							owner: "partner_a",
+							due_on: "2026-02-01",
+							email: {
+								activity_id: id(20),
+								sender: "pat@example.test",
+								sender_name: "Pat Example",
+								subject: "Re: Example plan request",
+								happened_at: "2026-01-10T16:00:00+00:00",
+							},
+						},
 			],
 		});
 	}
 	assert.partialDeepStrictEqual(await detail(alex, otherDealId), {
-		email_follow_ups: [{ proposal_id: id(31), owner: null }],
+		email_follow_ups: [],
 	});
 	const other = await detail(alex, otherDealId);
 	assert.ok("correspondence" in other);
@@ -612,12 +615,16 @@ test("both partners see individual correspondence and can decide email suggestio
 			title: null,
 		},
 	]);
-	const decide = (proposal: string, decision: "accept" | "dismiss") =>
-		save(casey, `proposals/${proposal}/decision`, {
+	const decide = (
+		caller: typeof alex,
+		proposal: string,
+		decision: "accept" | "dismiss",
+	) =>
+		save(caller, `proposals/${proposal}/decision`, {
 			decision,
 			idempotency_key: randomUUID(),
 		});
-	assert.partialDeepStrictEqual(await decide(id(34), "accept"), [
+	assert.partialDeepStrictEqual(await decide(casey, id(34), "accept"), [
 		200,
 		{
 			proposal_id: id(34),
@@ -625,7 +632,8 @@ test("both partners see individual correspondence and can decide email suggestio
 			created: { activity_id: id(21) },
 		},
 	]);
-	assert.partialDeepStrictEqual(await decide(id(30), "dismiss"), [
+	assert.equal((await decide(casey, id(30), "dismiss"))[0], 404);
+	assert.partialDeepStrictEqual(await decide(alex, id(30), "dismiss"), [
 		200,
 		{ proposal_id: id(30), status: "dismissed" },
 	]);
@@ -665,6 +673,7 @@ test("a deal email with no saved sender name names the one contact who owns its 
 		insert into email (activity_id, message_id, sender, subject, body) values
 			('${id(74)}', 'named@example.test', 'robin@example.test', 'Example tour times', 'Tuesday works.'),
 			('${id(75)}', 'shared-sender@example.test', 'shared@example.test', 'Example shared inbox', 'Hello.');
+		insert into email_mailbox (activity_id, user_id) values ('${id(74)}', '${id(1)}'), ('${id(75)}', '${id(1)}');
 		insert into activity_about (activity_id, deal_id) values ('${id(74)}', '${deal}'), ('${id(75)}', '${deal}');
 		insert into proposal (id, kind, activity_id, activity_kind, evidence, proposed_by_job, deal_id, what, created_at)
 			values ('${id(76)}', 'next_step', '${id(74)}', 'email', 'Tuesday works.', 'old_system',

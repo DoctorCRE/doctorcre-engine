@@ -9,16 +9,19 @@ import {
 	refuse,
 } from "./answer.ts";
 import type { JsonObject, JsonValue } from "./database.d.ts";
+import { failureKind } from "./failure.ts";
 import { dealStepUrl } from "./home-steps.ts";
+import { nextTransaction, setNextReadViewer } from "./next-connection.ts";
 import type { DB } from "./next-database.d.ts";
 import { answerNextSave, type NextSaveEnv } from "./next-door.ts";
-import { ACTING_USER } from "./next-save.ts";
-import type { DatabaseEnv } from "./reader.ts";
+import { ACTING_USER, stampNextSave } from "./next-save.ts";
 import { fit, isUuid, optional } from "./request-shape.ts";
-import { SaveRefusal } from "./save.ts";
+import { SaveRefusal, type WriterEnv } from "./save.ts";
 
 const DEFAULT_LIMIT = 100;
 const MAX_LIMIT = 200;
+const MAX_LIVE_SNAPSHOTS = 512;
+const MAX_LIVE_SNAPSHOT_KEYS = 256_000;
 const BIGINT_MAX = 9223372036854775807n;
 
 export type RecordKind = "deal" | "lead" | "client" | "vendor";
@@ -228,11 +231,6 @@ function isNonNegativeInt64(text: string): boolean {
 	return BigInt(text) <= BIGINT_MAX;
 }
 
-function isPositiveInt64(text: string): boolean {
-	if (!/^[1-9]\d{0,18}$/.test(text)) return false;
-	return BigInt(text) <= BIGINT_MAX;
-}
-
 function parseSnapshotChangeId(value: unknown): string | null {
 	if (typeof value === "number") {
 		if (!Number.isSafeInteger(value) || value < 0) return null;
@@ -242,63 +240,17 @@ function parseSnapshotChangeId(value: unknown): string | null {
 	return null;
 }
 
-type DecodedReceipt = {
-	v: 1;
-	u: string;
-	k: RecordKind;
-	r: string;
-	b: boolean;
-	s: string;
-	c: string[];
-	i: string[];
+type VisitKeys = {
+	native_change_ids: string[];
+	imported_keys: string[];
 };
 
-function encodeReceipt(payload: DecodedReceipt): string {
-	return Buffer.from(JSON.stringify(payload), "utf8").toString("base64url");
-}
+type VisitReceipt = VisitKeys & { snapshot_change_id: string };
 
-function decodeReceipt(token: string): DecodedReceipt | null {
-	if (token.length === 0 || token.length > 262_144) return null;
-	if (!/^[A-Za-z0-9_-]+$/.test(token)) return null;
-	let parsed: unknown;
-	try {
-		parsed = JSON.parse(Buffer.from(token, "base64url").toString("utf8"));
-	} catch {
-		return null;
-	}
-	if (!parsed || typeof parsed !== "object" || Array.isArray(parsed))
-		return null;
-	const obj = parsed as Record<string, unknown>;
-	if (
-		obj.v !== 1 ||
-		typeof obj.u !== "string" ||
-		!isUuid(obj.u) ||
-		!isRecordKind(obj.k) ||
-		typeof obj.r !== "string" ||
-		!isUuid(obj.r) ||
-		typeof obj.b !== "boolean" ||
-		typeof obj.s !== "string" ||
-		!isNonNegativeInt64(obj.s) ||
-		!Array.isArray(obj.c) ||
-		!Array.isArray(obj.i)
-	)
-		return null;
-	if (
-		!obj.c.every((id) => typeof id === "string" && isPositiveInt64(id)) ||
-		!obj.i.every((id) => typeof id === "string" && isUuid(id))
-	)
-		return null;
-	return {
-		v: 1,
-		u: obj.u.toLowerCase(),
-		k: obj.k,
-		r: obj.r.toLowerCase(),
-		b: obj.b,
-		s: obj.s,
-		c: [...new Set(obj.c)],
-		i: [...new Set(obj.i.map((id) => id.toLowerCase()))],
-	};
-}
+const isReceiptToken = (value: unknown): value is string =>
+	typeof value === "string" &&
+	value.length === 43 &&
+	/^[A-Za-z0-9_-]{42}[AEIMQUYcgkosw048]$/.test(value);
 
 type NativeChangeRow = {
 	id: string;
@@ -790,6 +742,7 @@ async function readNativeDealChanges(
 	db: Transaction<DB>,
 	userId: string,
 	dealId: string,
+	keys?: string[],
 ): Promise<NativeChangeRow[]> {
 	const { rows } = await sql<NativeChangeRow>`
 		select c.id::text as id, c.table_name, c.action, c.record, c.old_value, c.new_value,
@@ -842,6 +795,7 @@ async function readNativeDealChanges(
 		left join email em on act.kind = 'email' and em.activity_id = act.id
 		left join party dp_party on c.table_name = 'deal_party' and dp_party.id = (c.record ->> 'party_id')::uuid
 		where c.changed_by_job is distinct from 'old_system'
+			${keys ? sql`and c.id = any(${keys}::bigint[])` : sql``}
 			and (
 				(c.table_name = 'deal' and c.record = jsonb_build_object('id', ${dealId}::text)
 					and (c.action = 'insert' or (c.action = 'update' and c.new_value ?| ${sql.val([...DEAL_FIELDS])}::text[])))
@@ -867,6 +821,7 @@ async function readNativePartyChanges(
 	userId: string,
 	kind: Exclude<RecordKind, "deal">,
 	partyId: string,
+	keys?: string[],
 ): Promise<NativeChangeRow[]> {
 	const roleFields =
 		kind === "lead"
@@ -899,6 +854,7 @@ async function readNativePartyChanges(
 			and act.id = (c.record ->> 'activity_id')::uuid
 		left join email em on act.kind = 'email' and em.activity_id = act.id
 		where c.changed_by_job is distinct from 'old_system'
+			${keys ? sql`and c.id = any(${keys}::bigint[])` : sql``}
 			and (
 				(c.table_name = 'party' and c.action = 'update'
 					and c.record = jsonb_build_object('id', ${partyId}::text)
@@ -926,6 +882,7 @@ async function readImportedRecordChanges(
 	userId: string,
 	kind: RecordKind,
 	recordId: string,
+	keys?: string[],
 ): Promise<ImportedChangeRow[]> {
 	const importedKeys = Object.keys(IMPORTED_LABELS);
 	const recordScope =
@@ -957,6 +914,7 @@ async function readImportedRecordChanges(
 		left join party author on author.id = i.changed_by_user_id
 		left join activity act on i.table_name = 'activity' and act.id = (i.record ->> 'id')::uuid
 		where i.changed_by_job is distinct from 'old_system'
+			${keys ? sql`and i.id = any(${keys}::uuid[])` : sql``}
 			and (i.changed_by_user_id is null or i.source_event ->> 'cause' <> all(${sql.val(AUTOMATIC_CAUSES)}::text[]))
 			and i.table_name || '.' || i.field = any(${sql.val(importedKeys)}::text[])
 			and ${recordScope}
@@ -970,16 +928,29 @@ async function readAuthorizedEntries(
 	userId: string,
 	kind: RecordKind,
 	recordId: string,
+	keys?: VisitKeys,
 ): Promise<AuthorizedEntry[]> {
 	const nativeRows =
 		kind === "deal"
-			? await readNativeDealChanges(db, userId, recordId)
-			: await readNativePartyChanges(db, userId, kind, recordId);
+			? await readNativeDealChanges(
+					db,
+					userId,
+					recordId,
+					keys?.native_change_ids,
+				)
+			: await readNativePartyChanges(
+					db,
+					userId,
+					kind,
+					recordId,
+					keys?.native_change_ids,
+				);
 	const importedRows = await readImportedRecordChanges(
 		db,
 		userId,
 		kind,
 		recordId,
+		keys?.imported_keys,
 	);
 	const baseUrl = recordUrl(kind, recordId);
 	const entries: AuthorizedEntry[] = [];
@@ -1059,13 +1030,16 @@ function maxBigIntString(ids: readonly string[], fallback: string): string {
 	return best.toString();
 }
 
-export async function readRecordSinceLastVisit(
+async function readRecordSinceLastVisit(
 	db: Transaction<DB>,
 	rawUserId: string,
 	kind: RecordKind,
 	rawRecordId: string,
-	options: { limit?: number } = {},
-): Promise<RecordVisitSnapshot | Refusal> {
+	limit: number,
+): Promise<
+	| { response: Omit<RecordVisitSnapshot, "snapshot_receipt">; keys: VisitKeys }
+	| Refusal
+> {
 	const userId = rawUserId.toLowerCase();
 	const recordId = rawRecordId.toLowerCase();
 	if (!(await isAccountPartner(db, userId)))
@@ -1073,10 +1047,6 @@ export async function readRecordSinceLastVisit(
 	if (!(await recordExists(db, kind, recordId)))
 		return new Refusal(404, "not_found");
 
-	const limit = Math.min(
-		Math.max(1, options.limit ?? DEFAULT_LIMIT),
-		MAX_LIMIT,
-	);
 	const seenRow = await db
 		.selectFrom("record_seen")
 		.select([
@@ -1093,97 +1063,156 @@ export async function readRecordSinceLastVisit(
 
 	const entries = await readAuthorizedEntries(db, userId, kind, recordId);
 
-	if (!seenRow) {
-		const nativeIds = entries
-			.filter((entry) => entry.source_kind === "change")
-			.map((entry) => entry.change_key)
-			.sort((a, b) => (BigInt(a) < BigInt(b) ? -1 : 1));
-		const importedIds = entries
-			.filter((entry) => entry.source_kind === "imported")
-			.map((entry) => entry.change_key)
-			.sort();
-		const snapshotChangeId = maxBigIntString(nativeIds, "0");
-		const snapshotReceipt = encodeReceipt({
-			v: 1,
-			u: userId.toLowerCase(),
-			k: kind,
-			r: recordId.toLowerCase(),
-			b: true,
-			s: snapshotChangeId,
-			c: nativeIds,
-			i: importedIds,
-		});
-		return {
-			record_kind: kind,
-			record_id: recordId,
-			baseline: true,
-			last_seen_change_id: "0",
-			last_seen_at: null,
-			baseline_established_at: null,
-			snapshot_change_id: snapshotChangeId,
-			snapshot_receipt: snapshotReceipt,
-			unseen_count: 0,
-			has_more: false,
-			changed_fields: [],
-			changes: [],
-		};
-	}
-
-	const seenChanges = await db
-		.selectFrom("record_seen_change")
-		.select(["change_source", "change_key"])
-		.where("user_id", "=", userId)
-		.where("record_kind", "=", kind)
-		.where("record_id", "=", recordId)
-		.execute();
+	const seenChanges = seenRow
+		? await db
+				.selectFrom("record_seen_change")
+				.select(["change_source", "change_key"])
+				.where("user_id", "=", userId)
+				.where("record_kind", "=", kind)
+				.where("record_id", "=", recordId)
+				.execute()
+		: [];
 	const seenSet = new Set(
 		seenChanges.map((row) => `${row.change_source}:${row.change_key}`),
 	);
-
-	const unseenAll = entries.filter(
-		(entry) => !seenSet.has(`${entry.source_kind}:${entry.change_key}`),
-	);
-	const visible = unseenAll.slice(0, limit);
-	const nativeIds = visible
-		.filter((entry) => entry.source_kind === "change")
-		.map((entry) => entry.change_key)
-		.sort((a, b) => (BigInt(a) < BigInt(b) ? -1 : 1));
-	const importedIds = visible
-		.filter((entry) => entry.source_kind === "imported")
-		.map((entry) => entry.change_key)
-		.sort();
-	const snapshotChangeId =
-		nativeIds.length > 0
-			? maxBigIntString(nativeIds, "0")
-			: seenRow.last_seen_change_id;
-	const snapshotReceipt = encodeReceipt({
-		v: 1,
-		u: userId.toLowerCase(),
-		k: kind,
-		r: recordId.toLowerCase(),
-		b: false,
-		s: snapshotChangeId,
-		c: nativeIds,
-		i: importedIds,
-	});
-	const changedFields = [
-		...new Set(visible.flatMap((entry) => entry.change.fields)),
-	];
-
+	const unseen = seenRow
+		? entries.filter(
+				(entry) => !seenSet.has(`${entry.source_kind}:${entry.change_key}`),
+			)
+		: [];
+	const visible = unseen.slice(0, limit);
+	const keys = visitKeys(seenRow ? visible : entries);
+	const lastSeenChangeId = seenRow?.last_seen_change_id ?? "0";
+	const snapshotChangeId = keys.native_change_ids.length
+		? maxBigIntString(keys.native_change_ids, "0")
+		: lastSeenChangeId;
 	return {
-		record_kind: kind,
-		record_id: recordId,
-		baseline: false,
-		last_seen_change_id: seenRow.last_seen_change_id,
-		last_seen_at: seenRow.last_seen_at,
-		baseline_established_at: seenRow.baseline_established_at,
-		snapshot_change_id: snapshotChangeId,
-		snapshot_receipt: snapshotReceipt,
-		unseen_count: unseenAll.length,
-		has_more: unseenAll.length > limit,
-		changed_fields: changedFields,
-		changes: visible.map((entry) => entry.change),
+		keys,
+		response: {
+			record_kind: kind,
+			record_id: recordId,
+			baseline: !seenRow,
+			last_seen_change_id: lastSeenChangeId,
+			last_seen_at: seenRow?.last_seen_at ?? null,
+			baseline_established_at: seenRow?.baseline_established_at ?? null,
+			snapshot_change_id: snapshotChangeId,
+			unseen_count: unseen.length,
+			has_more: unseen.length > limit,
+			changed_fields: [
+				...new Set(visible.flatMap((entry) => entry.change.fields)),
+			],
+			changes: visible.map((entry) => entry.change),
+		},
 	};
+}
+
+function visitKeys(entries: AuthorizedEntry[]): VisitKeys {
+	return {
+		native_change_ids: entries
+			.filter((entry) => entry.source_kind === "change")
+			.map((entry) => entry.change_key),
+		imported_keys: entries
+			.filter((entry) => entry.source_kind === "imported")
+			.map((entry) => entry.change_key),
+	};
+}
+
+async function issueVisitReceipt(
+	writer: string,
+	userId: string,
+	response: Omit<RecordVisitSnapshot, "snapshot_receipt">,
+	keys: VisitKeys,
+): Promise<RecordVisitSnapshot | Refusal> {
+	const token = Buffer.from(
+		crypto.getRandomValues(new Uint8Array(32)),
+	).toString("base64url");
+	const issued = await nextTransaction(writer, "save", async (tx) => {
+		await setNextReadViewer(tx, userId);
+		await sql`select pg_advisory_xact_lock(hashtextextended('record_visit_snapshot:' || ${userId}, 0))`.execute(
+			tx,
+		);
+		await sql`select prune_record_visit_snapshots()`.execute(tx);
+		const incomingKeys =
+			keys.native_change_ids.length + keys.imported_keys.length;
+		const {
+			rows: [quota],
+		} = await sql<{ within_quota: boolean }>`
+			select count(*) < ${MAX_LIVE_SNAPSHOTS}
+				and coalesce(sum(cardinality(native_change_ids)::bigint + cardinality(imported_keys)), 0)
+					+ ${incomingKeys} <= ${MAX_LIVE_SNAPSHOT_KEYS} as within_quota
+			from record_visit_snapshot where user_id = ${userId}::uuid
+		`.execute(tx);
+		if (!quota?.within_quota) return false;
+		await sql`
+			insert into record_visit_snapshot (
+				token, user_id, record_kind, record_id, native_change_ids,
+				imported_keys, snapshot_change_id, is_baseline
+			) values (
+				${token}, ${userId}::uuid, ${response.record_kind}, ${response.record_id}::uuid,
+				${keys.native_change_ids}::bigint[], ${keys.imported_keys}::uuid[],
+				${response.snapshot_change_id}::bigint, ${response.baseline}
+			)
+		`.execute(tx);
+		return true;
+	});
+	return issued
+		? { ...response, snapshot_receipt: token }
+		: new Refusal(429, "visit_snapshot_quota");
+}
+
+function invalidReceipt(field = "snapshot_receipt") {
+	return new SaveRefusal(
+		new Refusal(400, "invalid_field_value", { fields: [field] }),
+	);
+}
+
+async function validateVisitReceipt(
+	db: Transaction<DB>,
+	userId: string,
+	kind: RecordKind,
+	recordId: string,
+	input: AcknowledgeVisitInput,
+): Promise<VisitReceipt> {
+	if (!(await isAccountPartner(db, userId)))
+		throw new SaveRefusal(new Refusal(403, "AUTHORIZATION_REFUSED"));
+	if (!(await recordExists(db, kind, recordId)))
+		throw new SaveRefusal(new Refusal(404, "not_found"));
+
+	if (input.snapshot_receipt === undefined)
+		throw new SaveRefusal(
+			new Refusal(400, "missing_required", { fields: ["snapshot_receipt"] }),
+		);
+	if (!isReceiptToken(input.snapshot_receipt)) throw invalidReceipt();
+
+	const {
+		rows: [receipt],
+	} = await sql<VisitReceipt>`
+		select native_change_ids::text[] as native_change_ids, imported_keys,
+			snapshot_change_id::text as snapshot_change_id
+		from record_visit_snapshot
+		where token = ${input.snapshot_receipt} and user_id = ${userId}::uuid
+			and record_kind = ${kind} and record_id = ${recordId}::uuid
+			and expires_at > statement_timestamp()
+	`.execute(db);
+	if (!receipt) throw invalidReceipt();
+	if (
+		input.snapshot_change_id !== undefined &&
+		parseSnapshotChangeId(input.snapshot_change_id) !==
+			receipt.snapshot_change_id
+	)
+		throw invalidReceipt("snapshot_change_id");
+
+	const authorized = visitKeys(
+		await readAuthorizedEntries(db, userId, kind, recordId, receipt),
+	);
+	const native = new Set(authorized.native_change_ids);
+	const imported = new Set(authorized.imported_keys);
+	if (
+		receipt.native_change_ids.some((id) => !native.has(id)) ||
+		receipt.imported_keys.some((id) => !imported.has(id))
+	)
+		throw invalidReceipt();
+	return receipt;
 }
 
 export async function acknowledgeRecordVisit(
@@ -1195,81 +1224,7 @@ export async function acknowledgeRecordVisit(
 ): Promise<AcknowledgeVisitResult> {
 	const userId = rawUserId.toLowerCase();
 	const recordId = rawRecordId.toLowerCase();
-	if (!(await isAccountPartner(db, userId)))
-		throw new SaveRefusal(new Refusal(403, "AUTHORIZATION_REFUSED"));
-	if (!(await recordExists(db, kind, recordId)))
-		throw new SaveRefusal(new Refusal(404, "not_found"));
-
-	if (input.snapshot_receipt === undefined) {
-		throw new SaveRefusal(
-			new Refusal(400, "missing_required", { fields: ["snapshot_receipt"] }),
-		);
-	}
-
-	const entries = await readAuthorizedEntries(db, userId, kind, recordId);
-	const authorizedNative = new Set(
-		entries
-			.filter((entry) => entry.source_kind === "change")
-			.map((entry) => entry.change_key),
-	);
-	const authorizedImported = new Set(
-		entries
-			.filter((entry) => entry.source_kind === "imported")
-			.map((entry) => entry.change_key),
-	);
-	const existing = await db
-		.selectFrom("record_seen")
-		.select(sql<string>`last_seen_change_id::text`.as("last_seen_change_id"))
-		.where("user_id", "=", userId)
-		.where("record_kind", "=", kind)
-		.where("record_id", "=", recordId)
-		.executeTakeFirst();
-
-	const decoded =
-		typeof input.snapshot_receipt === "string"
-			? decodeReceipt(input.snapshot_receipt)
-			: null;
-	if (
-		!decoded ||
-		decoded.u !== userId ||
-		decoded.k !== kind ||
-		decoded.r !== recordId
-	) {
-		throw new SaveRefusal(
-			new Refusal(400, "invalid_field_value", {
-				fields: ["snapshot_receipt"],
-			}),
-		);
-	}
-	if (input.snapshot_change_id !== undefined) {
-		const parsedId = parseSnapshotChangeId(input.snapshot_change_id);
-		if (parsedId === null || parsedId !== decoded.s) {
-			throw new SaveRefusal(
-				new Refusal(400, "invalid_field_value", {
-					fields: ["snapshot_change_id"],
-				}),
-			);
-		}
-	}
-	const watermarkOk =
-		decoded.s === "0" ||
-		authorizedNative.has(decoded.s) ||
-		(existing !== undefined &&
-			BigInt(decoded.s) <= BigInt(existing.last_seen_change_id));
-	if (
-		!watermarkOk ||
-		decoded.c.some((id) => !authorizedNative.has(id)) ||
-		decoded.i.some((id) => !authorizedImported.has(id))
-	) {
-		throw new SaveRefusal(
-			new Refusal(400, "invalid_field_value", {
-				fields: ["snapshot_receipt"],
-			}),
-		);
-	}
-	const targetWatermark = decoded.s;
-	const coverNative = decoded.c;
-	const coverImported = decoded.i;
+	const receipt = await validateVisitReceipt(db, userId, kind, recordId, input);
 
 	const {
 		rows: [saved],
@@ -1283,7 +1238,7 @@ export async function acknowledgeRecordVisit(
 			user_id, record_kind, record_id, last_seen_change_id, last_seen_at, baseline_established_at
 		)
 		values (
-			${userId}::uuid, ${kind}, ${recordId}::uuid, ${targetWatermark}::bigint, now(), now()
+			${userId}::uuid, ${kind}, ${recordId}::uuid, ${receipt.snapshot_change_id}::bigint, now(), now()
 		)
 		on conflict (user_id, record_kind, record_id) do update set
 			last_seen_change_id = greatest(record_seen.last_seen_change_id, excluded.last_seen_change_id),
@@ -1295,29 +1250,16 @@ export async function acknowledgeRecordVisit(
 	`.execute(db);
 	if (!saved) throw new Error("Failed to persist record visit watermark");
 
-	const pairs: ["change" | "imported", string][] = [
-		...coverNative.map((key): ["change", string] => ["change", key]),
-		...coverImported.map((key): ["imported", string] => ["imported", key]),
-	].sort((a, b) =>
-		a[0] !== b[0]
-			? a[0] < b[0]
-				? -1
-				: 1
-			: a[1] < b[1]
-				? -1
-				: a[1] > b[1]
-					? 1
-					: 0,
-	);
-
 	let acknowledgedCount = 0;
-	if (pairs.length > 0) {
-		const sources = pairs.map(([source]) => source);
-		const keys = pairs.map(([, key]) => key);
+	if (receipt.native_change_ids.length || receipt.imported_keys.length) {
 		const inserted = await sql`
 			insert into record_seen_change (user_id, record_kind, record_id, change_source, change_key)
-			select ${userId}::uuid, ${kind}, ${recordId}::uuid, v.change_source, v.change_key
-			from unnest(${sources}::text[], ${keys}::text[]) as v(change_source, change_key)
+			select ${userId}::uuid, ${kind}, ${recordId}::uuid, keys.source, keys.key
+			from (
+				select 'change' as source, unnest(${receipt.native_change_ids}::text[]) as key
+				union all
+				select 'imported', unnest(${receipt.imported_keys}::text[])
+			) as keys
 			on conflict (user_id, record_kind, record_id, change_source, change_key) do nothing
 		`.execute(db);
 		acknowledgedCount = Number(inserted.numAffectedRows ?? 0);
@@ -1345,9 +1287,6 @@ function parseLimit(raw: string | null): number | Refusal | undefined {
 	return value;
 }
 
-const isReceiptString = (value: unknown): value is string =>
-	typeof value === "string" && value.length > 0 && value.length <= 262_144;
-
 const isSnapshotChangeIdInput = (value: unknown): value is string | number =>
 	parseSnapshotChangeId(value) !== null;
 
@@ -1356,14 +1295,24 @@ function parseAckBody(body: JsonObject) {
 		body,
 		{
 			idempotency_key: isUuid,
-			snapshot_receipt: isReceiptString,
+			snapshot_receipt: isReceiptToken,
 			snapshot_change_id: optional(isSnapshotChangeIdInput),
 		},
 		["idempotency_key", "snapshot_receipt"],
 	);
 }
 
-export const recordVisitReads = new Hono<DatabaseEnv>().get(
+async function visitActor(tx: Transaction<DB>): Promise<string> {
+	const {
+		rows: [actor],
+	} = await sql<{ id: string | null }>`
+		select ${ACTING_USER} as id
+	`.execute(tx);
+	if (!actor?.id) throw new SaveRefusal(new Refusal(422, "unauthenticated"));
+	return actor.id;
+}
+
+export const recordVisitReads = new Hono<WriterEnv>().get(
 	"/records/:kind/:id/visits",
 	async (c): Promise<Response> => {
 		const params = new URL(c.req.url).searchParams;
@@ -1380,15 +1329,27 @@ export const recordVisitReads = new Hono<DatabaseEnv>().get(
 		const id = rawId.toLowerCase();
 		const limit = parseLimit(params.get("limit"));
 		if (limit instanceof Refusal) return refuse(c, limit);
-		return answerNextRead(c, "read-changes", (db, userId) =>
-			readRecordSinceLastVisit(
+		return answerNextRead(c, "read-changes", async (db, userId) => {
+			const writer = c.env.DATABASE_WRITER;
+			if (!writer)
+				return new Refusal(503, "unhandled_verb_failure", {
+					verb: "read-changes",
+				});
+			const snapshot = await readRecordSinceLastVisit(
 				db,
 				userId,
 				kind,
 				id,
-				limit !== undefined ? { limit } : undefined,
-			),
-		);
+				limit ?? DEFAULT_LIMIT,
+			);
+			if (snapshot instanceof Refusal) return snapshot;
+			return issueVisitReceipt(
+				writer.connectionString,
+				userId,
+				snapshot.response,
+				snapshot.keys,
+			);
+		});
 	},
 );
 
@@ -1404,36 +1365,39 @@ export const recordVisitSaves = new Hono<NextSaveEnv>().post(
 		const rawId = c.req.param("id");
 		if (!isUuid(rawId)) return refuse(c, new Refusal(404, "not_found"));
 		const id = rawId.toLowerCase();
-		return answerNextSave(
+		let replayed = false;
+		let visit: AcknowledgeVisitInput | undefined;
+		const response = await answerNextSave(
 			c,
 			"acknowledge-record-visit",
 			parseAckBody,
-			async (tx, request) => {
-				const {
-					rows: [actor],
-				} = await sql<{
-					id: string | null;
-				}>`select ${ACTING_USER} as id`.execute(tx);
-				if (!actor?.id)
-					throw new SaveRefusal(new Refusal(422, "unauthenticated"));
-				return acknowledgeRecordVisit(tx, actor.id, kind, id, {
-					snapshot_receipt: request.snapshot_receipt,
-					...(request.snapshot_change_id !== undefined && {
-						snapshot_change_id: request.snapshot_change_id,
-					}),
-				});
+			async (tx, request) =>
+				acknowledgeRecordVisit(tx, await visitActor(tx), kind, id, request),
+			(result) => {
+				replayed = result.replayed === true;
+				return 200;
 			},
-			200,
-			(request) => ({
-				idempotency_key: request.idempotency_key,
-				record_kind: kind,
-				record_id: id,
-				snapshot_receipt: request.snapshot_receipt,
-				...(request.snapshot_change_id !== undefined && {
-					snapshot_change_id: request.snapshot_change_id,
-				}),
-			}),
+			(request) => {
+				visit = request;
+				return { ...request, record_kind: kind, record_id: id };
+			},
 			{ partnerReceipt: true },
 		);
+		const writer = c.env.DATABASE_WRITER;
+		const replay = visit;
+		if (!replayed || !replay || !writer) return response;
+
+		// The shared save door skips the change callback on same-key replays.
+		try {
+			await nextTransaction(writer.connectionString, "save", async (tx) => {
+				await stampNextSave(tx, c.get("stamp"));
+				await validateVisitReceipt(tx, await visitActor(tx), kind, id, replay);
+			});
+			return response;
+		} catch (error) {
+			if (error instanceof SaveRefusal) return refuse(c, error.refusal);
+			console.warn("visit replay validation failed:", failureKind(error));
+			return refuse(c, new Refusal(503, "database_unavailable"));
+		}
 	},
 );

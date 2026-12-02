@@ -3,21 +3,23 @@ import { randomUUID } from "node:crypto";
 import { after, before, test } from "node:test";
 import { readNextDealDetail } from "./deals/next-detail.ts";
 import { nextTransaction } from "./next-connection.ts";
+import { useFixturePartners } from "./test-copy.ts";
 import { type Caller, doorTest } from "./test-door.ts";
 
 const { db, readerUrl, setup, cleanup, save } = doorTest();
-const alex = { user: "alex" };
-const blair = { user: "blair" };
-const job = { job: "call_capture", for_user: "alex" };
+const alex = { user: "partner_a" };
+const blair = { user: "partner_b" };
+const job = { job: "call_capture", for_user: "partner_a" };
 const ownerId = randomUUID();
 const teammateId = randomUUID();
 
 before(async () => {
 	await setup();
+	await useFixturePartners(db);
 	await db.query(`begin; select set_config('engine.job', 'old_system', true);
 		insert into job values ('call_capture', 'Example call capture');
 		insert into party (id, kind, name) values ('${ownerId}', 'person', 'Alex Example'), ('${teammateId}', 'person', 'Blair Example');
-		insert into app_user (id, slug) values ('${ownerId}', 'alex'), ('${teammateId}', 'blair');
+		insert into app_user (id, slug) values ('${ownerId}', 'partner_a'), ('${teammateId}', 'partner_b');
 		commit;`);
 });
 after(cleanup);
@@ -116,7 +118,7 @@ test("a hold cites the activity and exact step, and the same pair is stored once
 });
 
 const assistantNote = (args: object) =>
-	save({ job: "agent", for_user: "alex" }, "activities/deal-note", args);
+	save({ job: "agent", for_user: "partner_a" }, "activities/deal-note", args);
 
 async function dealWithoutStep() {
 	const id = randomUUID();
@@ -128,7 +130,7 @@ async function dealWithoutStep() {
 test("a deal note with a plan requires an agent with a sponsoring partner", async () => {
 	const deal_id = await dealWithoutStep();
 	for (const caller of [
-		{ job: "mail_capture", for_user: "alex" },
+		{ job: "mail_capture", for_user: "partner_a" },
 		{ job: "agent" },
 	]) {
 		const [status, answer] = await save(caller, "activities/deal-note", {
@@ -257,7 +259,7 @@ test("a deal note with a plan replaces the owner's step and keeps the partner's"
 test("a job cannot hold another partner's step or a step due the day of the update", async () => {
 	const source = await fixture("note");
 	assert.equal(
-		(await hold(source, { ...job, for_user: "blair" }))[1].rule,
+		(await hold(source, { ...job, for_user: "partner_b" }))[1].rule,
 		"proposal_step_overdue",
 	);
 	const [created, step] = await save(alex, "next-steps", {
@@ -348,10 +350,7 @@ test("only the step's partner can dismiss it and dismissal leaves the step open"
 	assert.equal((await decide(p.proposal_id, "dismiss", job))[0], 403);
 	for (const decision of ["accept", "dismiss"] as const) {
 		const [status, refusal] = await decide(p.proposal_id, decision, blair);
-		assert.deepEqual(
-			[status, refusal.rule],
-			[422, "proposal_step_owner_decides"],
-		);
+		assert.deepEqual([status, refusal.error], [404, "not_found"]);
 	}
 	assert.equal((await decide(p.proposal_id, "dismiss"))[1].status, "dismissed");
 	assert.equal((await decide(p.proposal_id, "accept"))[0], 409);
@@ -747,7 +746,10 @@ test("a proposal racing a direct end creates one repeating occurrence and one Ac
 		}),
 	]);
 	assert.equal(results.filter(([status]) => status === 200).length, 1);
-	assert.ok(results.every(([status]) => [200, 409, 422].includes(status)));
+	assert.ok(
+		results.every(([status]) => [200, 409, 422].includes(status)),
+		JSON.stringify(results),
+	);
 	assert.equal(
 		(
 			await db.query("select from next_step where repeat_predecessor_id = $1", [
@@ -764,6 +766,27 @@ test("a proposal racing a direct end creates one repeating occurrence and one Ac
 		).rowCount,
 		2,
 	);
+});
+
+test("a directly ended step keeps the existing note, meeting, and call refusals", async () => {
+	for (const kind of ["note", "meeting", "call"] as const) {
+		const source = await repeatingFixture(kind, "2001-02-01");
+		const [stored, proposal] = await hold(source);
+		assert.equal(stored, 201);
+		assert.equal((await end(source.next_step_id))[0], 200);
+		const [hidden, missing] = await decide(
+			proposal.proposal_id,
+			"accept",
+			blair,
+		);
+		assert.deepEqual([hidden, missing.error], [404, "not_found"]);
+		const [status, refusal] = await decide(proposal.proposal_id, "accept");
+		if (kind === "call") {
+			assert.deepEqual([status, refusal.error], [404, "not_found"]);
+		} else {
+			assert.deepEqual([status, refusal.rule], [422, "proposal_step_changed"]);
+		}
+	}
 });
 
 test("dismissing a hold leaves the repeating occurrence open and creates no Activity line", async () => {

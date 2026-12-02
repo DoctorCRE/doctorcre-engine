@@ -62,6 +62,25 @@ export function filingReviewNeeded(
 	)} and not ${hasFiledFacts(activityId, true)}`;
 }
 
+export function pendingFilingReviewEligible(alias: string) {
+	const kind = sql.ref(`${alias}.kind`);
+	const activity = sql.ref<string | null>(`${alias}.activity_id`);
+	const deal = sql.ref<string | null>(`${alias}.deal_id`);
+	return sql<boolean>`case
+		when ${kind} in ('file_to_deal', 'possible_new_deal') and exists (
+			select from email sent join party_email pe on pe.address = sent.sender
+			join app_user u on u.id = pe.party_id and u.is_account_partner
+			where sent.activity_id = ${activity}
+		) then false
+		when ${kind} = 'file_to_deal'
+			and not (${filingReviewNeeded(activity, deal)}) then false
+		when ${kind} = 'possible_new_deal' and (
+			${hasFiledFacts(activity, true)} or
+			(${filingScope(alias)} is not null and ${hasFiledFacts(activity)})
+		) then false
+		else true end`;
+}
+
 export async function eligibleMailLinks(
 	tx: Transaction<DB>,
 	activityId: string,

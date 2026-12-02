@@ -64,7 +64,7 @@ export default Object.assign(worker, {
 				cleanQuestionFiles(env.DEAL_DOCUMENTS).catch((error: unknown) => {
 					console.warn("Doc question file cleanup failed:", failureKind(error));
 				}),
-				dispatchDocSkillPush(env).catch((error: unknown) => {
+				dispatchDocSkillPush(env, scheduledAt).catch((error: unknown) => {
 					console.warn("Doc skill push dispatch failed:", failureKind(error));
 				}),
 				runContractDateWarnings(env, scheduledAt)
