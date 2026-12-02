@@ -84,6 +84,8 @@ test("the engine speaks MCP only to the link credential and its current private 
 	assert.deepEqual(
 		tools.map(({ name }) => name),
 		[
+			"search_knowledge",
+			"read_knowledge_items",
 			"find",
 			"find_vendors",
 			"read",

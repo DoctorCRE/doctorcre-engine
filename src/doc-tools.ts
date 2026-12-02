@@ -17,8 +17,12 @@ import {
 	type GuidancePage,
 	type KnowledgeEvidence,
 	knowledgeFilters,
+	knowledgeItemsInput,
 	knowledgeKey,
+	knowledgeSearchInput,
 	readDocKnowledge,
+	readKnowledgeItems,
+	searchDocKnowledge,
 } from "./doc-knowledge.ts";
 import {
 	type FilingSource,
@@ -310,6 +314,7 @@ const guidanceChartUnits = new Map<string, NumericFact["unit"]>([
 ]);
 export type DocClaimState = {
 	reads: number;
+	knowledge_reads?: number;
 	skill_read?: true;
 	skill_artifact?: SkillArtifact;
 	step?: string;
@@ -380,6 +385,15 @@ function sourceFor(state: DocClaimState, value: unknown) {
 }
 
 function citation(record: ClaimSource) {
+	if (isKnowledgeEvidence(record)) {
+		const { ref, label, href } = record;
+		return {
+			ref,
+			label,
+			href,
+			...("version" in record && { version: record.version }),
+		};
+	}
 	if (!("city" in record)) return record;
 	const { ref, label, href } = record;
 	return { ref, label, href };
@@ -534,10 +548,10 @@ function propose(payload: unknown, state: DocClaimState, context: unknown) {
 		isFilingSource(record)
 	)
 		throw new Error("Choose an authorized source first");
-	const target = citation(record);
 	const replyOnly =
 		text === undefined && what === undefined && due_on === undefined;
-	if (isMailSource(target)) {
+	if (isMailSource(record)) {
+		const target = record;
 		if (
 			kind === "reply_draft" &&
 			(!state.reply_email || target.ref.id === state.reply_email) &&
@@ -550,6 +564,7 @@ function propose(payload: unknown, state: DocClaimState, context: unknown) {
 			return { kind, target, subject, body };
 		throw new Error("Invalid save proposal");
 	}
+	const target = citation(record);
 	if (
 		kind === "reply_revision" &&
 		"version" in target &&
@@ -688,7 +703,11 @@ export function validateDocAnswer(
 	return {
 		kind,
 		text,
-		sources: kind === "clarification" ? unique : unique.map(citation),
+		sources: unique.map((record) =>
+			kind === "clarification" && !isKnowledgeEvidence(record)
+				? record
+				: citation(record),
+		),
 		proposal: savedArtifact
 			? savedArtifact.kind === "website_preview"
 				? null
@@ -762,9 +781,20 @@ export function registerDocTools(
 	}
 
 	function rememberGuidanceFacts(
-		result: Awaited<ReturnType<typeof readDocKnowledge>>,
+		items: Pick<
+			NonNullable<
+				Awaited<ReturnType<typeof readDocKnowledge>>["guidance"]
+			>[number],
+			| "item_id"
+			| "version"
+			| "amount"
+			| "unit"
+			| "upper_amount"
+			| "denominator"
+			| "denominator_unit"
+		>[],
 	) {
-		for (const item of result.guidance ?? []) {
+		for (const item of items) {
 			const key = knowledgeKey(item.item_id, item.version);
 			const facts: NumericFact[] = [];
 			for (const [amount, storedUnit] of [
@@ -783,24 +813,39 @@ export function registerDocTools(
 			state.numeric_facts ??= {};
 			state.numeric_facts[key] = facts;
 		}
-		return result;
 	}
 
 	function read(
 		run: (db: Transaction<DB>) => Promise<unknown>,
-		{ optional = false, limit = 4 } = {},
+		{
+			optional = false,
+			limit = 4,
+			pool = "reads",
+		}: {
+			optional?: boolean;
+			limit?: number;
+			pool?: "reads" | "knowledge_reads";
+		} = {},
 	) {
 		if (state.failed) throw new Error("A Doc read failed");
 		if (state.choices) throw new Error("Choose a record to continue");
-		if (state.reads >= limit) throw new Error("Doc read limit exceeded");
+		const used = state[pool] ?? 0;
+		if (used >= limit)
+			throw new Error(
+				pool === "reads"
+					? "Doc read limit exceeded"
+					: "Doc knowledge read limit exceeded",
+			);
 		if (Object.keys(state.sources).length) state.returned_record = true;
-		state.reads++;
+		state[pool] = used + 1;
 		const before = optional
 			? {
 					...state,
 					sources: { ...state.sources },
 					numeric_facts: state.numeric_facts && { ...state.numeric_facts },
-					knowledge_pages: { ...state.knowledge_pages },
+					knowledge_pages: state.knowledge_pages && {
+						...state.knowledge_pages,
+					},
 				}
 			: undefined;
 		return nextTransaction(readConnection, "read", async (db) => {
@@ -821,13 +866,58 @@ export function registerDocTools(
 				if (before.returned_record)
 					state.returned_record = before.returned_record;
 				else delete state.returned_record;
-				state.knowledge_pages = before.knowledge_pages;
+				if (before.knowledge_pages)
+					state.knowledge_pages = before.knowledge_pages;
+				else delete state.knowledge_pages;
 				return toolResult({ status: "unavailable" });
 			}
 			state.failed = true;
 			throw new Error("A Doc read failed");
 		});
 	}
+
+	function readKnowledge(
+		run: (db: Transaction<DB>) => Promise<unknown>,
+		{ optional = false } = {},
+	) {
+		return read(run, { optional, pool: "knowledge_reads" });
+	}
+
+	server.registerTool(
+		"search_knowledge",
+		{
+			description:
+				"Find up to eight ranked knowledge cards by query, deal, or filter. Load selected items with read_knowledge_items before citing them.",
+			inputSchema: knowledgeSearchInput,
+		},
+		(filters) =>
+			readKnowledge(
+				async (db) =>
+					filters.deal_id && !canReadDeal(filters.deal_id)
+						? { status: "unavailable" }
+						: searchDocKnowledge(db, filters),
+				{ optional: true },
+			),
+	);
+	server.registerTool(
+		"read_knowledge_items",
+		{
+			description:
+				"Load one to three knowledge items in order, including their full text, typed values, and citable evidence.",
+			inputSchema: knowledgeItemsInput,
+		},
+		(args) =>
+			readKnowledge(
+				async (db) => {
+					if (args.deal_id && !canReadDeal(args.deal_id))
+						return { status: "unavailable" };
+					const result = await readKnowledgeItems(db, args, remember);
+					rememberGuidanceFacts(result.items);
+					return result;
+				},
+				{ optional: true },
+			),
+	);
 
 	function registerAnswerTool() {
 		server.registerTool(
@@ -958,7 +1048,7 @@ export function registerDocTools(
 			({ template_key, answers }) => {
 				if (!state.skill_read || state.failed)
 					throw new Error("Read the exact skill record first");
-				return read((db) =>
+				return readKnowledge((db) =>
 					draftFromTemplate(db, {
 						deal,
 						...(template_key !== undefined && { template_key }),
@@ -1290,7 +1380,7 @@ export function registerDocTools(
 			}),
 		},
 		({ playbook_id, ...filters }) =>
-			read(
+			readKnowledge(
 				(db) =>
 					filters.deal_id && !canReadDeal(filters.deal_id)
 						? Promise.resolve({ status: "unavailable" })
@@ -1311,25 +1401,25 @@ export function registerDocTools(
 			inputSchema: knowledgeFilters.extend({ cursor: z.uuid().optional() }),
 		},
 		({ cursor, ...filters }) =>
-			read(
+			readKnowledge(
 				async (db) => {
 					if (filters.deal_id && !canReadDeal(filters.deal_id))
 						return Promise.resolve({
 							status: cursor ? "restart" : "unavailable",
 						});
 					state.knowledge_pages ??= {};
-					return rememberGuidanceFacts(
-						await readDocKnowledge(
-							db,
-							filters,
-							{
-								kind: "guidance",
-								...(cursor && { cursor }),
-								pages: state.knowledge_pages,
-							},
-							remember,
-						),
+					const result = await readDocKnowledge(
+						db,
+						filters,
+						{
+							kind: "guidance",
+							...(cursor && { cursor }),
+							pages: state.knowledge_pages,
+						},
+						remember,
 					);
+					rememberGuidanceFacts(result.guidance ?? []);
+					return result;
 				},
 				{ optional: true },
 			),

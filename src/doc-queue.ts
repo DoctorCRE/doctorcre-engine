@@ -61,7 +61,11 @@ const clearJudgmentClaim = {
 	claim_until: null,
 	claim_source_hash: null,
 };
-const initialClaim = { reads: 0, sources: {} } satisfies DocClaimState;
+const initialClaim = {
+	reads: 0,
+	knowledge_reads: 0,
+	sources: {},
+} satisfies DocClaimState;
 const unexpired = sql<boolean>`claim_until > clock_timestamp()`;
 const released = sql<boolean>`coalesce(claim_state @> '{"prompt_released":true}'::jsonb, false)`;
 const unreleased = sql<boolean>`coalesce(claim_state @> '{"prompt_released":false}'::jsonb, false)`;

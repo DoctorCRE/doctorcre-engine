@@ -6,6 +6,7 @@ import { comparisonContext } from "./doc-reads.ts";
 import type { DocSkillBindings } from "./doc-skill-results.ts";
 import { type DocClaimState, registerDocTools } from "./doc-tools.ts";
 import type { DB } from "./next-database.d.ts";
+import { sortedHash } from "./save.ts";
 import { isArguments } from "./save-door.ts";
 import { isUuid } from "./uuid.ts";
 
@@ -47,13 +48,13 @@ export async function withDocTools<T>(
 	// Load the SDK after Wrangler's bundled Zod constructors have initialized.
 	const { McpServer } = await import("@modelcontextprotocol/sdk/server/mcp.js");
 	const server = new McpServer({ name: "doctorcre-doc", version: "1.0.0" });
-	const { comparison, reads, skill_artifact } = turn.state;
+	const beforeHash = sortedHash(turn.state);
 	const {
 		second_opinion_of: _originalTurn,
 		opinion_model: _opinionModel,
 		...sourceContext
 	} = isArguments(turn.context) ? turn.context : {};
-	if (!comparison) {
+	if (!turn.state.comparison) {
 		const picked = comparisonContext.safeParse(sourceContext).data;
 		if (picked) turn.state.comparison = picked.records;
 	}
@@ -93,11 +94,7 @@ export async function withDocTools<T>(
 	});
 	try {
 		const result = await run(server, turn.timeout, turn.has_question_files);
-		if (
-			turn.state.reads !== reads ||
-			turn.state.comparison !== comparison ||
-			turn.state.skill_artifact !== skill_artifact
-		) {
+		if (sortedHash(turn.state) !== beforeHash) {
 			const saved = await tx
 				.updateTable("doc_turn")
 				.set({ claim_state: turn.state })

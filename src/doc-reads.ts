@@ -210,7 +210,12 @@ const recordLink = {
 	contact: "/relationships?node=party:",
 };
 
-const shareRef = z.object({ kind: z.string(), id: exactId });
+const shareVersion = z.number().int().positive().optional();
+const shareRef = z.object({
+	kind: z.string(),
+	id: exactId,
+	version: shareVersion,
+});
 const sharingContext = z.union([
 	comparisonContext,
 	z.strictObject({
@@ -254,7 +259,13 @@ const recordSkillAnswer = z.union([
 const shareAnswer = z.object({
 	kind: z.enum(["answer", "clarification", "refusal"]),
 	text: z.string(),
-	sources: z.array(z.object({ ref: shareRef, label: z.string() })),
+	sources: z.array(
+		z.object({
+			ref: shareRef.omit({ version: true }),
+			label: z.string(),
+			version: shareVersion,
+		}),
+	),
 });
 
 type ShareTurn = {
@@ -284,15 +295,24 @@ export function prepareDocShareTurn(turn: ShareTurn) {
 		: "records" in context
 			? context.records
 			: [context];
-	const sources = answer.sources.map(({ ref, label }) => {
+	const sources = answer.sources.map(({ ref, label, version }) => {
 		const kind = sharedRecordKind.safeParse(ref.kind).data;
+		if (ref.kind === "knowledge" && version)
+			return {
+				ref,
+				label,
+				version,
+				href: `/api/engine/knowledge/${ref.id}/${version}`,
+			};
 		return { ref, label, href: kind ? recordLink[kind] + ref.id : "" };
 	});
 	return {
 		evidence: [
 			...captured,
 			...selected.map(({ kind, id }) => ({ kind, id })),
-			...sources.map(({ ref }) => ref),
+			...sources.map(({ ref, version }) =>
+				version ? { ...ref, version } : ref,
+			),
 		],
 		view: {
 			id: turn.id,
