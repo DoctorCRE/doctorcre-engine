@@ -1,10 +1,12 @@
 import assert from "node:assert/strict";
+import { mkdtempDisposable } from "node:fs/promises";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { z } from "zod";
 import { runDocLink } from "../scripts/doc-link.ts";
 import type { DiagramTool } from "../scripts/doc-link-backends.ts";
 import { docCatalogReport } from "./doc-models.ts";
+import { docLinkPromptBoundary } from "./doc-prompt.ts";
 
 export const credential = "x".repeat(43);
 export const engine = "https://engine.example.test";
@@ -99,10 +101,20 @@ export async function runLink(
 	const maxWaits = replies.length;
 	let waits = 0;
 	const requests: Request[] = [];
+	await using codexHome =
+		backend === "codex"
+			? await mkdtempDisposable(join(process.cwd(), ".scratch."))
+			: undefined;
 	await runDocLink(
 		backend === "claude"
 			? { engine, claude: binary, credential }
-			: { engine, backend, binary, credential },
+			: {
+					engine,
+					default_backend: backend,
+					backends: [{ backend, binary }],
+					credential,
+					...(codexHome && { codex_home: codexHome.path }),
+				},
 		{
 			...(directory
 				? {
@@ -150,7 +162,10 @@ export async function runLink(
 	for (const request of requests) {
 		assert.equal(request.method, "POST");
 		assert.equal(request.headers.get("Authorization"), `Bearer ${credential}`);
-		assert.equal(request.headers.get("Doc-Link-Prompt-Boundary"), "4");
+		assert.equal(
+			request.headers.get("Doc-Link-Prompt-Boundary"),
+			docLinkPromptBoundary,
+		);
 		assert.equal(request.headers.get("Cookie"), null);
 		assert.equal(request.redirect, "error");
 		if (new URL(request.url).pathname.endsWith("/claim"))

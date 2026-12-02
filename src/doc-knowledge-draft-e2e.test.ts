@@ -5,6 +5,7 @@ import pg from "pg";
 import type { JsonObject } from "./database.d.ts";
 import { dispatchDocBackup } from "./doc-backup.ts";
 import { docLinkOwnerTransaction, issueDocLink } from "./doc-link.ts";
+import { docLinkPromptBoundary } from "./doc-prompt.ts";
 import { withPartnerAuth } from "./partner-auth.ts";
 import { sortedHash } from "./save.ts";
 import { copyTest, readSchema } from "./test-copy.ts";
@@ -251,7 +252,7 @@ async function rig(t: TestContext) {
 					Authorization: `Bearer ${credential}`,
 					"Content-Type": "application/json",
 					"Doc-Link-Readiness": "ready",
-					"Doc-Link-Prompt-Boundary": "4",
+					"Doc-Link-Prompt-Boundary": docLinkPromptBoundary,
 					...headers,
 				},
 				...(body && { body: JSON.stringify(body) }),

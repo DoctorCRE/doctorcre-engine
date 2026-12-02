@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 import assert from "node:assert/strict";
-import { appendFileSync, readFileSync } from "node:fs";
+import { randomUUID } from "node:crypto";
+import { appendFileSync, existsSync, readFileSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
 import { createInterface } from "node:readline";
 import { URL } from "node:url";
@@ -114,6 +115,46 @@ async function workflowTool(endpoint: string, claim: string) {
 		const [result] = envelope.parse(payload).result.content;
 		assert.ok(result, name);
 		return JSON.parse(result.text);
+	};
+}
+
+export async function answerContinuity(
+	fixture: {
+		dealName: string;
+		itemId: string;
+		text: string;
+		refuse?: "first" | "always";
+	},
+	isCorrection: boolean,
+	endpoint: string,
+	claim: string,
+) {
+	const candidate = { kind: "answer", text: fixture.text, sources: [] };
+	if (
+		fixture.refuse === "always" ||
+		(fixture.refuse === "first" && !isCorrection)
+	)
+		return candidate;
+	const tool = await workflowTool(endpoint, claim);
+	const { z } = await import("zod");
+	const source = z.object({ source: z.string() });
+	const [deal] = z
+		.array(source.extend({ ref: z.object({ id: z.uuid() }) }))
+		.parse(await tool("find", { query: fixture.dealName, kind: "deal" }));
+	assert.ok(deal);
+	assert.ok(await tool("read", { source: deal.source }));
+	const { items } = z
+		.object({ items: z.array(z.object({ evidence: source })) })
+		.parse(
+			await tool("read_knowledge_items", {
+				item_ids: [fixture.itemId],
+				deal_id: deal.ref.id,
+			}),
+		);
+	assert.equal(items.length, 1);
+	return {
+		...candidate,
+		sources: [deal.source, ...items.map((item) => item.evidence.source)],
 	};
 }
 
@@ -309,6 +350,168 @@ const emit = (event: unknown) =>
 	process.stdout.write(`${JSON.stringify(event)}\n`);
 const variant = basename(process.argv[1] ?? "");
 
+async function serveChat(mcp: string) {
+	const home = process.env.CODEX_HOME ?? "";
+	const settingsFile = join(home, "user-settings.json");
+	const settings = existsSync(settingsFile)
+		? JSON.parse(readFileSync(settingsFile, "utf8"))
+		: {};
+	function trace(entry: object) {
+		if (settings.fixtureTrace)
+			appendFileSync(join(home, "trace.jsonl"), `${JSON.stringify(entry)}\n`);
+	}
+	assert.equal(process.cwd(), "/");
+	assert.ok(args.includes("--strict-config"));
+	assert.ok(
+		args.some(
+			(arg, index) =>
+				arg === "-c" && args[index + 1] === 'sandbox_mode="read-only"',
+		),
+	);
+	assert.equal(args[args.indexOf("--listen") + 1], "stdio://");
+	assert.ok(
+		["--ephemeral", "--sandbox", "--cd"].every((flag) => !args.includes(flag)),
+	);
+	assert.equal(
+		process.env.CODEX_INTERNAL_APP_SERVER_REMOTE_CONTROL_DISABLED,
+		"1",
+	);
+	assert.equal(process.env.OPENAI_API_KEY, undefined);
+	assert.match(process.env.DOC_LINK_CREDENTIAL ?? "", /^[A-Za-z0-9_-]{43}$/);
+	assert.match(
+		mcp,
+		/required=true, bearer_token_env_var="DOC_LINK_CREDENTIAL"/,
+	);
+	const claim = mcp.match(/"Doc-Claim-Id"="([a-f0-9-]{36})"/)?.[1];
+	assert.ok(claim);
+
+	let sessionId: string | undefined;
+	let initialized = false;
+	for await (const line of createInterface({ input: process.stdin })) {
+		const { id, method, params } = JSON.parse(line);
+		if (method === "initialize") {
+			emit({ id, result: {} });
+		} else if (method === "initialized") {
+			initialized = true;
+		} else if (
+			["thread/start", "thread/resume", "thread/fork"].includes(method)
+		) {
+			assert.ok(initialized);
+			assert.equal(params.cwd, "/");
+			assert.equal(params.sandbox, "read-only");
+			assert.equal(params.approvalPolicy, "never");
+			assert.equal(params.modelProvider, "openai");
+			assert.equal(
+				params.excludeTurns,
+				method === "thread/start" ? undefined : true,
+			);
+			sessionId = method === "thread/resume" ? params.threadId : randomUUID();
+			trace({
+				args: [command, ...args],
+				cwd: process.cwd(),
+				sessionId,
+				method,
+				params,
+			});
+			if (params.threadId && settings.fixtureMissingSession) {
+				emit({
+					id,
+					error: {
+						code: -32600,
+						message: `no rollout found for thread id ${params.threadId}`,
+					},
+				});
+				continue;
+			}
+			if (!params.threadId && settings.fixtureColdStartupFails) process.exit(1);
+			const thread = {
+				id: settings.fixtureUnexpectedSession ?? sessionId,
+				ephemeral: params.ephemeral ?? false,
+			};
+			emit({
+				id,
+				result: {
+					thread,
+					cwd: "/",
+					approvalPolicy: "never",
+					modelProvider: "openai",
+					instructionSources: [],
+					sandbox: { type: "readOnly", networkAccess: false },
+				},
+			});
+			emit({ method: "thread/started", params: { thread } });
+		} else {
+			assert.equal(method, "turn/start");
+			assert.ok(sessionId);
+			assert.equal(params.threadId, sessionId);
+			assert.deepEqual(params.input, [
+				{ type: "text", text: params.input[0].text, text_elements: [] },
+			]);
+			const input = JSON.parse(params.input[0].text);
+			trace({ input });
+			const endpoint = mcp.match(/url="([^"]+)"/)?.[1];
+			if (settings.fixturePostReleaseFailure) {
+				if (settings.fixtureToolBeforeCrash && endpoint) {
+					const tool = await workflowTool(endpoint, claim);
+					await tool("find", {
+						kind: "deal",
+						query: settings.fixtureContinuity.dealName,
+					});
+				}
+				process.exit(1);
+			}
+			const workflow = await fixtureWorkflow(input.turn);
+			const answer =
+				settings.fixtureContinuity && endpoint
+					? await answerContinuity(
+							settings.fixtureContinuity,
+							Boolean(input.correction),
+							endpoint,
+							claim,
+						)
+					: workflow && endpoint && new URL(endpoint).hostname === "127.0.0.1"
+						? await answerWorkflow(workflow, endpoint, claim)
+						: {
+								kind: "answer",
+								text: "The requested record is open.",
+								sources: ["deal:example"],
+								proposal: null,
+							};
+			const turnId = "synthetic-turn";
+			emit({ id, result: { turn: { id: turnId } } });
+			emit({
+				method: "item/completed",
+				params: {
+					threadId: sessionId,
+					turnId,
+					item: { type: "agentMessage", text: JSON.stringify(answer) },
+				},
+			});
+			emit({
+				method: "item/completed",
+				params: {
+					threadId: "foreign",
+					turnId,
+					item: { type: "agentMessage", text: '{"text":"Wrong thread"}' },
+				},
+			});
+			emit({
+				method: "turn/completed",
+				params: {
+					threadId: sessionId,
+					turn: {
+						id: turnId,
+						status:
+							input.turn?.question === "Interrupted"
+								? "interrupted"
+								: "completed",
+					},
+				},
+			});
+		}
+	}
+}
+
 if (import.meta.main && command === "--version") {
 	console.log(
 		variant === "unsupported" ? "codex-cli 0.171.0" : "codex-cli 0.172.0",
@@ -333,6 +536,11 @@ if (import.meta.main && command === "--version") {
 	);
 	process.exitCode = variant === "signed-out" ? 1 : 0;
 } else if (import.meta.main && command === "app-server") {
+	const mcp = args.find((arg) => arg.startsWith("mcp_servers.doc="));
+	if (mcp) {
+		await serveChat(mcp);
+		process.exit(0);
+	}
 	assert.equal(process.env.DOC_LINK_CREDENTIAL, undefined);
 	for await (const line of createInterface({ input: process.stdin })) {
 		const request = JSON.parse(line);

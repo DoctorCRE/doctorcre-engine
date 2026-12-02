@@ -3,9 +3,10 @@ import { sql, type Transaction } from "kysely";
 import type { Json } from "./database.d.ts";
 import { draftContext } from "./doc-confirmation.ts";
 import { withoutKnowledgeDraftContext } from "./doc-knowledge-draft.ts";
+import type { DocTurnClaimState } from "./doc-queue.ts";
 import { comparisonContext } from "./doc-reads.ts";
 import type { DocSkillBindings } from "./doc-skill-results.ts";
-import { type DocClaimState, registerDocTools } from "./doc-tools.ts";
+import { registerDocTools } from "./doc-tools.ts";
 import type { DB } from "./next-database.d.ts";
 import { sortedHash } from "./save.ts";
 import { isArguments } from "./save-door.ts";
@@ -22,6 +23,7 @@ export async function withDocTools<T>(
 		server: McpServer,
 		timeout: number,
 		hasQuestionFiles: boolean,
+		markToolCall?: () => void,
 	) => Promise<T>,
 	skillBindings?: DocSkillBindings,
 ) {
@@ -29,7 +31,8 @@ export async function withDocTools<T>(
 		rows: [turn],
 	} = await sql<{
 		id: string;
-		state: DocClaimState;
+		position: number;
+		state: DocTurnClaimState;
 		partner: string;
 		timeout: number;
 		has_question_files: boolean;
@@ -37,12 +40,12 @@ export async function withDocTools<T>(
 		question: string;
 	}>`
 	with locked as (
-		select t.id, claim_state, claim_until, t.context, t.question, t.has_question_files, u.slug
+		select t.id, t.position, claim_state, claim_until, t.context, t.question, t.has_question_files, u.slug
 		from doc_turn t join app_user u on u.id = t.owner_user_id
 		where t.owner_user_id = ${owner} and t.claim_id = ${claim} and t.state = 'working'
 		for update of t
 	)
-	select id, claim_state as state, slug as partner, context, question, has_question_files,
+	select id, position, claim_state as state, slug as partner, context, question, has_question_files,
 		least(45000, ceil(extract(epoch from claim_until - clock_timestamp()) * 1000) - 15000)::int as timeout
 	from locked where ${available} and not (claim_state @> '{"cancel_requested":true}'::jsonb)
 `.execute(tx);
@@ -97,7 +100,19 @@ export async function withDocTools<T>(
 		readConnection,
 	});
 	try {
-		const result = await run(server, turn.timeout, turn.has_question_files);
+		const markToolCall =
+			turn.state.prompt_released === false &&
+			turn.state.continuity?.native?.reuse
+				? () => {
+						turn.state.mcp_used = true;
+					}
+				: undefined;
+		const result = await run(
+			server,
+			turn.timeout,
+			turn.has_question_files,
+			markToolCall,
+		);
 		if (sortedHash(turn.state) !== beforeHash) {
 			const saved = await tx
 				.updateTable("doc_turn")

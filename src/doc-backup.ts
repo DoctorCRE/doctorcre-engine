@@ -4,7 +4,7 @@ import { askDocBackup } from "./doc-backup-client.ts";
 import { docChildStorage, expireDocChildren } from "./doc-child-jobs.ts";
 import { judgmentTask } from "./doc-judgment-prompt.ts";
 import { docLinkOwnerTransaction } from "./doc-link.ts";
-import { docPrompt } from "./doc-prompt.ts";
+import { docLinkPromptBoundary, docPrompt } from "./doc-prompt.ts";
 import {
 	claimDocWork,
 	expireDocTurns,
@@ -82,7 +82,13 @@ function parseAnswer(text: string): unknown {
 async function answerTurn(
 	config: BackupConfig,
 	owner: string,
-	{ claim_id, turn, history, preference_details: preferences }: TurnClaim,
+	{
+		claim_id,
+		turn,
+		history,
+		working_state,
+		preference_details: preferences,
+	}: TurnClaim,
 ) {
 	const { apiKey, model, reader } = config;
 	const { Client } = await import("@modelcontextprotocol/sdk/client/index.js");
@@ -120,7 +126,13 @@ async function answerTurn(
 			messages: [
 				{
 					role: "user",
-					content: JSON.stringify({ turn, history, preferences, correction }),
+					content: JSON.stringify({
+						turn,
+						history,
+						working_state,
+						preferences,
+						correction,
+					}),
 				},
 			],
 			tools: session.tools,
@@ -159,7 +171,7 @@ async function answerTurn(
 	}
 
 	let result = await ask();
-	let retriedRefusal = false;
+	let correction: Correction | undefined;
 	try {
 		while (result?.kind === "answer") {
 			const answer = parseAnswer(result.text);
@@ -172,15 +184,13 @@ async function answerTurn(
 				)
 			)
 				return false;
-			if (retriedRefusal) break;
-			retriedRefusal = true;
+			if (correction) break;
 			const { status: _status, ...details } = status.body;
-			result = await ask({ ...details, answer });
+			correction = { ...details, answer };
+			result = await ask(correction);
 		}
 		const kind =
-			!retriedRefusal &&
-			result?.kind === "credits_exhausted" &&
-			result.beforeTools
+			!correction && result?.kind === "credits_exhausted" && result.beforeTools
 				? "backup_credit_refused"
 				: "failed";
 		await backupOwnerTransaction(config, owner, (tx) =>
@@ -282,7 +292,12 @@ export async function dispatchClaudeBackup(
 			if (attempted.has(owner)) continue;
 			try {
 				const claim = await backupOwnerTransaction(config, owner, (tx) =>
-					claimDocWork(tx, owner, runner, { liveChannel: config.live }),
+					claimDocWork(tx, owner, runner, {
+						liveChannel: config.live,
+						...(runner === "backup" && {
+							continuity: { boundary: docLinkPromptBoundary },
+						}),
+					}),
 				);
 				if (!claim) continue;
 				attempted.add(owner);

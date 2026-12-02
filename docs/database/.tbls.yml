@@ -243,6 +243,7 @@ viewpoints:
       - next.doc_link
       - next.doc_link_provider
       - next.doc_model_choice
+      - next.doc_provider_thread
       - next.doc_skill_session
       - next.doc_standing_job
       - next.doc_standing_occurrence

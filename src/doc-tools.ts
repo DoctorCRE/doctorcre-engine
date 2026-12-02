@@ -12,6 +12,12 @@ import {
 	readDocDraft,
 	revisionEdits,
 } from "./doc-confirmation.ts";
+import {
+	captureDocReadEvidence,
+	type DocObservation,
+	docSourceKey,
+	docWorkingSource,
+} from "./doc-continuity.ts";
 import { docEmailContext, validateDocEmail } from "./doc-email.ts";
 import {
 	draftFromFileTemplate,
@@ -49,6 +55,7 @@ import {
 	readDocMail,
 	readDocMailPriorities,
 } from "./doc-mail.ts";
+import type { DocTurnClaimState } from "./doc-queue.ts";
 import {
 	boundTourAskContext,
 	type ComparisonPicks,
@@ -358,6 +365,8 @@ type ObservedKnowledge =
 export type DocClaimState = {
 	reads: number;
 	knowledge_reads?: number;
+	mcp_used?: true;
+	read_source_refs?: Record<string, string[]>;
 	observed_knowledge?: ObservedKnowledge[];
 	template_drafts?: Record<string, TemplateDraftRecord>;
 	skill_read?: true;
@@ -380,6 +389,7 @@ export type DocClaimState = {
 };
 type ClaimRead = {
 	turnId?: string;
+	position?: number;
 	ownerDb?: Transaction<DB>;
 	skillBindings?: DocSkillBindings;
 	context?: unknown;
@@ -391,7 +401,7 @@ type ClaimRead = {
 	deal?: string | undefined;
 	vendor?: string | undefined;
 	filingProposal?: string | undefined;
-	state: DocClaimState;
+	state: DocTurnClaimState;
 	timeout: number | null;
 };
 
@@ -774,7 +784,7 @@ function requiredCaveats(
 
 export function validateDocAnswer(
 	payload: unknown,
-	state: DocClaimState,
+	state: DocTurnClaimState,
 	tourDeal?: string,
 	readOnly = false,
 	context?: unknown,
@@ -810,6 +820,27 @@ export function validateDocAnswer(
 	}
 	const { kind, text, sources, proposal, artifact, stops, visuals } =
 		answer.parse(payload);
+	if (kind === "answer" && state.continuity) {
+		const { required_refs, stale_refs } = state.continuity;
+		const needed = new Set(required_refs.length ? required_refs : stale_refs);
+		if (
+			needed.size &&
+			!sources.some((source) => {
+				const key = sourceKey(state, source);
+				const record = sourceFor(state, key);
+				if (!key || !record) return false;
+				return (
+					needed.has(docSourceKey(docWorkingSource(record.ref))) ||
+					("parent_knowledge_key" in record &&
+						needed.has(
+							record.parent_knowledge_key.split(":").slice(0, 2).join(":"),
+						)) ||
+					(state.read_source_refs?.[key] ?? []).some((ref) => needed.has(ref))
+				);
+			})
+		)
+			throw new DocAnswerRefusal("follow_up_requires_read", {});
+	}
 	const skill = recordSkill.safeParse(context).data;
 	const revision = docEmailContext.safeParse(context).success;
 	if (skill && kind !== "refusal" && !state.skill_read && !revision)
@@ -986,7 +1017,7 @@ async function enforceProposalRules(
 export async function validateDocAnswerAsync(
 	db: Transaction<DB>,
 	payload: unknown,
-	state: DocClaimState,
+	state: DocTurnClaimState,
 	{
 		question,
 		context,
@@ -1049,6 +1080,7 @@ export function registerDocTools(
 		readConnection,
 		ownerDb,
 		turnId,
+		position,
 		skillBindings,
 		context,
 		question = "",
@@ -1079,7 +1111,7 @@ export function registerDocTools(
 	const readOnly =
 		isArguments(context) && Object.hasOwn(context, "second_opinion_of");
 	const knowledgeDraft = allowsKnowledgeDraft(context);
-	function remember(record: ClaimSource) {
+	function registerSource(record: ClaimSource) {
 		const source =
 			record.ref.kind === "knowledge" && "version" in record
 				? knowledgeKey(record.ref.id, record.version)
@@ -1093,9 +1125,52 @@ export function registerDocTools(
 		return { ...record, source };
 	}
 
+	async function captureRecordFacts(
+		db: Transaction<DB>,
+		record: Source,
+		facts: NonNullable<Awaited<ReturnType<typeof readDocRecord>>>,
+		{ observe, bind, incomplete }: ReadEvidence,
+	) {
+		if (!state.continuity) return;
+		if ("listing_agents" in facts && facts.listing_agents) {
+			for (const { id } of facts.listing_agents) observe({ kind: "party", id });
+			for (const { party_id } of facts.market_agents ?? [])
+				observe({ kind: "party", id: party_id });
+			if (facts.client) observe({ kind: "client", id: facts.client.id });
+			for (const { document_id } of facts.documents ?? [])
+				observe({ kind: "document", id: document_id });
+		}
+		if ("recent_contact" in facts)
+			for (const { id, kind } of facts.recent_contact ?? [])
+				observe(
+					{ kind: kind === "email" ? "email" : "activity_link", id },
+					true,
+				);
+		if (!facts.activity.length) return;
+		const { kind, id } = record.ref;
+		// The record projection omits activity IDs. Resolve its same five rows in this snapshot.
+		const rows = await db
+			.selectFrom("activity_about as link")
+			.innerJoin("activity as a", "a.id", "link.activity_id")
+			.select("a.id")
+			.where(kind === "deal" ? "link.deal_id" : "link.party_id", "=", id)
+			.where("a.kind", "!=", "email")
+			.where("a.summary", "is not", null)
+			.orderBy("a.happened_at", "desc")
+			.orderBy("a.id", "desc")
+			.limit(5)
+			.execute();
+		if (rows.length !== facts.activity.length) incomplete();
+		bind(
+			docSourceKey(record.ref),
+			rows.map(({ id }) => ({ kind: "activity_link", id })),
+		);
+	}
+
 	async function observeKnowledge(
 		db: Transaction<DB>,
 		revisions: readonly { item_id: string; version: number }[],
+		observe: ReadEvidence["observe"],
 	) {
 		if (!revisions.length) return;
 		const { rows } = await sql<{ id: string }>`
@@ -1104,21 +1179,31 @@ export function registerDocTools(
 			join jsonb_to_recordset(${JSON.stringify(revisions)}::jsonb) as seen(item_id uuid, version integer)
 				using (item_id, version)
 		`.execute(db);
+		const observations = revisions.map(({ item_id, version }) => ({
+			kind: "knowledge" as const,
+			id: item_id,
+			version,
+		}));
 		state.observed_knowledge = [
 			...(state.observed_knowledge ?? []),
-			...revisions.map(({ item_id, version }) => ({
-				kind: "knowledge" as const,
-				id: item_id,
-				version,
-			})),
+			...observations,
 			...rows.map(({ id }) => ({ kind: "knowledge_source" as const, id })),
 		];
+		for (const ref of observations) observe(ref);
 	}
 
-	async function readRecord(db: Transaction<DB>, record: Source) {
+	async function readRecord(
+		db: Transaction<DB>,
+		record: Source,
+		{ observe }: ReadEvidence,
+	) {
 		const facts = await readDocRecord(db, record, partner, skill?.skill);
 		if (facts && "brokerage_context" in facts)
-			await observeKnowledge(db, facts.brokerage_context.mandatory_rules);
+			await observeKnowledge(
+				db,
+				facts.brokerage_context.mandatory_rules,
+				observe,
+			);
 		return facts;
 	}
 
@@ -1191,6 +1276,8 @@ export function registerDocTools(
 				)
 			)
 				throw error;
+			if (state.continuity && "missing_rules" in error.body)
+				state.continuity.evidence.incomplete = true;
 			return { ...toolResult(error.body), isError: true };
 		}
 	}
@@ -1205,8 +1292,15 @@ export function registerDocTools(
 		});
 	}
 
+	type ReadEvidence = {
+		remember: typeof registerSource;
+		observe: (ref: DocObservation, verify?: boolean) => void;
+		bind: (key: string, refs: DocObservation[]) => void;
+		incomplete: () => void;
+	};
+
 	function read(
-		run: (db: Transaction<DB>) => Promise<unknown>,
+		run: (db: Transaction<DB>, evidence: ReadEvidence) => Promise<unknown>,
 		{
 			optional = false,
 			limit = 4,
@@ -1238,8 +1332,57 @@ export function registerDocTools(
 					},
 				}
 			: undefined;
-		return readTransaction(async (db) => toolResult(await run(db))).catch(
-			() => {
+		const evidence = state.continuity?.evidence;
+		const observed: DocObservation[] = [];
+		const verified: DocObservation[] = [];
+		const related = new Map<string, DocObservation[]>();
+		let complete = true;
+		function observe(ref: DocObservation, verify = false) {
+			observed.push(ref);
+			if (verify) verified.push(ref);
+		}
+		return readTransaction(async (db) => {
+			const result = toolResult(
+				await run(db, {
+					observe,
+					bind: (key, refs) => {
+						related.set(key, refs);
+						for (const ref of refs) observe(ref, true);
+					},
+					remember: (record) => {
+						const ref = {
+							...record.ref,
+							...(record.ref.kind === "knowledge" &&
+								"version" in record && {
+									version: record.version,
+								}),
+						};
+						observe(ref, true);
+						return registerSource(record);
+					},
+					incomplete: () => {
+						complete = false;
+					},
+				}),
+			);
+			if (evidence && position !== undefined)
+				await captureDocReadEvidence(db, partnerId, position, evidence, {
+					observed,
+					verified,
+					complete,
+				});
+			return result;
+		})
+			.then((result) => {
+				if (evidence && related.size) {
+					state.read_source_refs ??= {};
+					for (const [key, refs] of related)
+						state.read_source_refs[key] = refs.map(docSourceKey);
+				}
+				return result;
+			})
+			.catch(() => {
+				if (evidence) evidence.incomplete = true;
 				if (before) {
 					state.sources = before.sources;
 					if (before.observed_knowledge)
@@ -1257,12 +1400,11 @@ export function registerDocTools(
 				}
 				state.failed = true;
 				throw new Error("A Doc read failed");
-			},
-		);
+			});
 	}
 
 	function readKnowledge(
-		run: (db: Transaction<DB>) => Promise<unknown>,
+		run: Parameters<typeof read>[0],
 		{ optional = false } = {},
 	) {
 		return read(run, { optional, pool: "knowledge_reads" });
@@ -1277,7 +1419,7 @@ export function registerDocTools(
 		},
 		(filters) =>
 			readKnowledge(
-				async (db) => {
+				async (db, { observe, incomplete }) => {
 					if (filters.deal_id && !canReadDeal(filters.deal_id))
 						return { status: "unavailable" };
 					const result = await searchDocKnowledge(db, filters);
@@ -1287,7 +1429,9 @@ export function registerDocTools(
 							result.cards.flatMap((card) =>
 								card.newer_peer ? [card, card.newer_peer] : [card],
 							),
+							observe,
 						);
+					else incomplete();
 					return result;
 				},
 				{ optional: true },
@@ -1302,11 +1446,16 @@ export function registerDocTools(
 		},
 		(args) =>
 			readKnowledge(
-				async (db) => {
+				async (db, { remember, observe, incomplete }) => {
 					if (args.deal_id && !canReadDeal(args.deal_id))
 						return { status: "unavailable" };
 					const result = await readKnowledgeItems(db, args, remember);
 					rememberGuidanceFacts(result.items);
+					for (const item of result.items) {
+						if (item.vendor_party_id)
+							observe({ kind: "vendor", id: item.vendor_party_id });
+						if (item.overrides.length) incomplete();
+					}
 					return result;
 				},
 				{ optional: true },
@@ -1354,7 +1503,7 @@ export function registerDocTools(
 				if (skill && !state.skill_read)
 					throw new Error("Read the exact skill record first");
 				return read(
-					async (db) => {
+					async (db, { remember, observe }) => {
 						const docId = document_id.toLowerCase();
 						const extId = extraction_id?.toLowerCase() ?? null;
 						if (!skill && clauseContext) {
@@ -1365,6 +1514,7 @@ export function registerDocTools(
 								extraction: { id: extId },
 							});
 							if (!file || !("extraction_id" in file)) return null;
+							observe({ kind: "document", id: docId });
 							if (extId === null)
 								return { ...file, extraction_id: null, pages: [] };
 							if (file.extraction_id === null) return null;
@@ -1408,6 +1558,7 @@ export function registerDocTools(
 										lead: activeSkill.id,
 									});
 						if (!file || !("extraction_id" in file)) return null;
+						observe({ kind: "document", id: docId });
 						return extraction_id === null
 							? { ...file, extraction_id: null, pages: [] }
 							: file;
@@ -1436,7 +1587,7 @@ export function registerDocTools(
 			({ email_id, line_id, ...args }) => {
 				if (skill?.kind === "deal" && !state.skill_read)
 					throw new Error("Read the exact skill record first");
-				return readKnowledge(async (db) => {
+				return readKnowledge(async (db, { observe }) => {
 					const mail = state.exact_mail ?? {};
 					const mailIds = Object.keys(mail);
 					if (
@@ -1467,20 +1618,55 @@ export function registerDocTools(
 						args.deal_id ??
 						deal ??
 						(skill?.kind === "deal" ? skill.id : mailDeal);
+					const effectiveVendor = args.vendor_party_id ?? vendor;
 					if (
 						effectiveDeal &&
 						!canReadDeal(effectiveDeal) &&
 						!draftDeals.includes(effectiveDeal)
 					)
 						return null;
-					const result = await draftFromTemplate(db, {
-						...args,
-						...(effectiveDeal && { deal: effectiveDeal }),
-						...(vendor && { vendor }),
-					});
+					const evidence = state.continuity?.evidence;
+					const result = await draftFromTemplate(
+						db,
+						{
+							...args,
+							...(effectiveDeal && { deal: effectiveDeal }),
+							...(vendor && { vendor }),
+						},
+						(key, decision) => {
+							if (!evidence) return;
+							evidence.pending_decisions = (
+								evidence.pending_decisions ?? []
+							).filter(
+								(entry) => entry.kind !== "template" || entry.key !== key,
+							);
+							evidence.closed_decisions = (
+								evidence.closed_decisions ?? []
+							).filter(
+								(entry) => entry.kind !== "template" || entry.key !== key,
+							);
+							if (decision) evidence.pending_decisions.push(decision);
+							else evidence.closed_decisions.push({ kind: "template", key });
+						},
+					);
+					if (result?.status === "drafted") {
+						if (effectiveVendor)
+							observe({ kind: "vendor", id: effectiveVendor });
+						if (result.vendor_contact_id)
+							observe({ kind: "party", id: result.vendor_contact_id });
+						if (effectiveDeal) {
+							observe({ kind: "deal", id: effectiveDeal });
+							const parties = await db
+								.selectFrom("deal_party")
+								.select("party_id")
+								.where("deal_id", "=", effectiveDeal)
+								.execute();
+							for (const { party_id } of parties)
+								observe({ kind: "party", id: party_id });
+						}
+					}
 					if (result?.template) {
 						const { key, name } = result.template;
-						const effectiveVendor = args.vendor_party_id ?? vendor;
 						const target: TemplateTarget = line_id
 							? { kind: "line", id: line_id }
 							: effectiveVendor
@@ -1509,7 +1695,9 @@ export function registerDocTools(
 										}
 									: { ...about, status: result.status };
 					}
-					return result;
+					if (result?.status !== "drafted") return result;
+					const { vendor_contact_id: _contact, ...drafted } = result;
+					return drafted;
 				});
 			},
 		);
@@ -1540,6 +1728,7 @@ export function registerDocTools(
 								),
 						}),
 					);
+					if (state.continuity) state.continuity.evidence.incomplete = true;
 					const response = toolResult(result);
 					return "error" in result ? { ...response, isError: true } : response;
 				},
@@ -1555,9 +1744,9 @@ export function registerDocTools(
 			},
 			({ source }) => {
 				if (source !== `${skill.kind}:${skill.id}`) return toolResult(null);
-				return read(async (db) => {
+				return read(async (db, evidence) => {
 					const record = await readDocRecordPick(db, skill);
-					const facts = record && (await readRecord(db, record));
+					const facts = record && (await readRecord(db, record, evidence));
 					if (!record || !facts) {
 						delete state.sources[source];
 						delete state.skill_read;
@@ -1565,7 +1754,8 @@ export function registerDocTools(
 					}
 					state.skill_read = true;
 					state.step = `Looking up ${record.label}`;
-					return { ...facts, ...remember(record) };
+					await captureRecordFacts(db, record, facts, evidence);
+					return { ...facts, ...evidence.remember(record) };
 				});
 			},
 		);
@@ -1618,7 +1808,7 @@ export function registerDocTools(
 		"find",
 		{ description: "Find records by name or ID.", inputSchema: find },
 		({ query, kind }) =>
-			read(async (db) => {
+			read(async (db, { remember, observe }) => {
 				const matches = await findDocRecords(db, query, kind, {
 					includeContacts: kind === "all",
 				});
@@ -1632,6 +1822,11 @@ export function registerDocTools(
 					new Set(choices.map(({ label }) => name(label))).size === 1
 				) {
 					state.choices = await describeDocMatches(db, choices, true);
+					for (const { ref } of state.choices) observe(ref);
+					if (state.continuity)
+						state.continuity.evidence.hypotheses = state.choices.map(
+							({ ref }) => ref,
+						);
 					return validateDocAnswer(null, state);
 				}
 				if (choices.length === 1 && choices[0])
@@ -1654,7 +1849,7 @@ export function registerDocTools(
 			}),
 		},
 		({ query, category, vertical, geography, mvp }) =>
-			read(async (db) => {
+			read(async (db, { remember }) => {
 				const vendors = await findVendorsForDoc(db, {
 					q: query ?? null,
 					category: category ?? null,
@@ -1676,23 +1871,39 @@ export function registerDocTools(
 			inputSchema: z.strictObject({ source }),
 		},
 		({ source }) =>
-			read(async (db) => {
+			read(async (db, evidence) => {
+				const { remember, bind, observe, incomplete } = evidence;
 				const tourDeal = tour ?? tourAsk;
 				if (tourDeal && source === `deal:${tourDeal.id}`) {
 					const record = await readDocRecordPick(db, tourDeal);
 					const facts = record && (await readCatchUpDeal(db, tourDeal.id));
 					if (!record || !facts) return null;
-					await observeKnowledge(db, facts.brokerage_context.mandatory_rules);
-					return { ...remember(record), ...facts };
+					const cited = remember(record);
+					const { last_offer } = facts;
+					if (last_offer) {
+						bind(cited.source, [{ kind: "offer", id: last_offer.id }]);
+						for (const { document_id } of last_offer.documents)
+							observe({ kind: "document", id: document_id });
+						if (last_offer.from_party_id)
+							observe({ kind: "party", id: last_offer.from_party_id });
+					}
+					await observeKnowledge(
+						db,
+						facts.brokerage_context.mandatory_rules,
+						observe,
+					);
+					if (facts.activity.length) incomplete();
+					return { ...cited, ...facts };
 				}
 				if (clauseContext && source === `deal:${clauseContext.id}`) {
 					const record = await readDocRecordPick(db, {
 						kind: "deal",
 						id: clauseContext.id,
 					});
-					const facts = record && (await readRecord(db, record));
+					const facts = record && (await readRecord(db, record, evidence));
 					if (!record || !facts) return null;
 					state.step = `Looking up ${record.label}`;
+					await captureRecordFacts(db, record, facts, evidence);
 					return { ...facts, ...remember(record) };
 				}
 				if (vendor && source === `vendor:${vendor}`) {
@@ -1704,7 +1915,7 @@ export function registerDocTools(
 					const activity = await db
 						.selectFrom("activity_about as link")
 						.innerJoin("activity as a", "a.id", "link.activity_id")
-						.select(["a.kind", "a.happened_at", "a.summary"])
+						.select(["a.id", "a.kind", "a.happened_at", "a.summary"])
 						.where("link.party_id", "=", vendor)
 						.where("a.summary", "is not", null)
 						.orderBy("a.happened_at", "desc")
@@ -1713,10 +1924,31 @@ export function registerDocTools(
 						.execute();
 					const resolved = vendorOutreachSource(record);
 					state.step = `Looking up ${resolved.label}`;
+					const cited = remember(resolved);
+					const { hold_party_id, ...readiness } =
+						vendorOutreachReadiness(record);
+					if (readiness.readiness === "blocked" && !hold_party_id) incomplete();
+					bind(cited.source, [
+						...(hold_party_id
+							? [{ kind: "party" as const, id: hold_party_id }]
+							: []),
+						...activity.map(
+							({ id, kind }): DocObservation => ({
+								kind: kind === "email" ? "email" : "activity_link",
+								id,
+							}),
+						),
+						...readiness.eligible_contacts.map(
+							({ contact_id }): DocObservation => ({
+								kind: "party",
+								id: contact_id,
+							}),
+						),
+					]);
 					return {
-						...remember(resolved),
-						...vendorOutreachReadiness(record),
-						activity,
+						...cited,
+						...readiness,
+						activity: activity.map(({ id: _id, ...entry }) => entry),
 					};
 				}
 				if (draft && source === `reply_draft:${draft.id}`) {
@@ -1732,8 +1964,10 @@ export function registerDocTools(
 						version: draft.version,
 					};
 					state.step = `Looking up ${target.label}`;
+					const cited = remember(target);
+					bind(cited.source, [{ kind: "email", id: draft.activity_id }]);
 					return {
-						...remember(target),
+						...cited,
 						draft: { subject: row.subject, body: row.body },
 						email: row.email,
 					};
@@ -1755,14 +1989,16 @@ export function registerDocTools(
 					return null;
 				const facts =
 					record && !("version" in record)
-						? await readRecord(db, record)
+						? await readRecord(db, record, evidence)
 						: null;
 				if (!facts) {
 					delete state.sources[source];
 					if (pick) state.comparison_unavailable = true;
-				} else if (record) {
+				} else if (record && !("version" in record)) {
 					state.step = `Looking up ${record.label}`;
 					if (pick) remember(record);
+					else observe(record.ref, true);
+					await captureRecordFacts(db, record, facts, evidence);
 				}
 				return facts;
 			}),
@@ -1775,7 +2011,7 @@ export function registerDocTools(
 			inputSchema: z.strictObject({}),
 		},
 		() =>
-			read(async (db) => {
+			read(async (db, { remember }) => {
 				const priorities = await readDocMailPriorities(db, partnerId);
 				if (priorities.length) state.saw_mail_priority_review = true;
 				return priorities.map(({ record, ...facts }) => ({
@@ -1798,7 +2034,7 @@ export function registerDocTools(
 			}),
 		},
 		({ activity_id, workflow, proposal_id, deal_id }) =>
-			read(async (db) => {
+			read(async (db, { remember, observe, bind, incomplete }) => {
 				const id = activity_id.toLowerCase();
 				if (workflow || filingProposal || proposal_id || deal_id) {
 					state.filing = true;
@@ -1823,10 +2059,13 @@ export function registerDocTools(
 						}
 						return null;
 					}
+					incomplete();
 					if (result.kind === "preview") {
 						const { kind, record, ...preview } = result;
 						const key = `filing_review:${record.ref.id}`;
-						return { ...remember(state.sources[key] ?? record), ...preview };
+						const cited = remember(state.sources[key] ?? record);
+						bind(cited.source, [{ kind: "email", id }]);
+						return { ...cited, ...preview };
 					}
 					const { kind, record, reviews, ...facts } = result;
 					if (reviews.length > 1)
@@ -1834,10 +2073,11 @@ export function registerDocTools(
 					return {
 						...hideMailReviewLink(remember(record)),
 						...facts,
-						reviews: reviews.map(({ record, ...review }) => ({
-							...remember(record),
-							...review,
-						})),
+						reviews: reviews.map(({ record, ...review }) => {
+							const cited = remember(record);
+							bind(cited.source, [{ kind: "email", id }]);
+							return { ...cited, ...review };
+						}),
 					};
 				}
 				const mail = await readDocMail(db, partnerId, id, !state.reply_email);
@@ -1849,6 +2089,9 @@ export function registerDocTools(
 				const { record, ...facts } = mail;
 				state.exact_mail ??= {};
 				state.exact_mail[id] = { deal_id: facts.deal_id };
+				if (facts.deal_id) observe({ kind: "deal", id: facts.deal_id });
+				for (const { activity_id } of facts.other_messages ?? [])
+					observe({ kind: "email", id: activity_id }, true);
 				return { ...hideMailReviewLink(remember(record)), ...facts };
 			}),
 	);
@@ -1867,15 +2110,20 @@ export function registerDocTools(
 		},
 		({ playbook_id, ...filters }) =>
 			readKnowledge(
-				(db) =>
-					filters.deal_id && !canReadDeal(filters.deal_id)
-						? Promise.resolve({ status: "unavailable" })
-						: readDocKnowledge(
-								db,
-								filters,
-								{ kind: "playbook", ...(playbook_id && { playbook_id }) },
-								remember,
-							),
+				async (db, { remember, observe }) => {
+					if (filters.deal_id && !canReadDeal(filters.deal_id))
+						return { status: "unavailable" };
+					const result = await readDocKnowledge(
+						db,
+						filters,
+						{ kind: "playbook", ...(playbook_id && { playbook_id }) },
+						remember,
+					);
+					for (const match of result.playbooks ?? [])
+						for (const { item_id, version } of match.choices ?? [])
+							observe({ kind: "knowledge", id: item_id, version });
+					return result;
+				},
 				{ optional: true },
 			),
 	);
@@ -1888,7 +2136,7 @@ export function registerDocTools(
 		},
 		({ cursor, ...filters }) =>
 			readKnowledge(
-				async (db) => {
+				async (db, { remember, incomplete }) => {
 					if (filters.deal_id && !canReadDeal(filters.deal_id))
 						return Promise.resolve({
 							status: cursor ? "restart" : "unavailable",
@@ -1905,6 +2153,8 @@ export function registerDocTools(
 						remember,
 					);
 					rememberGuidanceFacts(result.guidance ?? []);
+					if (result.guidance?.some((item) => item.overrides?.length))
+						incomplete();
 					return result;
 				},
 				{ optional: true },

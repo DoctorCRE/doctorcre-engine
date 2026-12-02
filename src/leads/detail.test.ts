@@ -5,6 +5,7 @@ import { Hono } from "hono";
 import { sql } from "kysely";
 import { docRoutes } from "../doc.ts";
 import { docLinkOwnerTransaction, issueDocLink } from "../doc-link.ts";
+import { docLinkPromptBoundary } from "../doc-prompt.ts";
 import type { Reader } from "../reader.ts";
 import { isArguments } from "../save-door.ts";
 import { doorTest } from "../test-door.ts";
@@ -460,7 +461,7 @@ test("lead detail exposes the saved Doc result to its owner on the exact lead", 
 					method: "POST",
 					headers: {
 						Authorization: `Bearer ${credential}`,
-						"Doc-Link-Prompt-Boundary": "4",
+						"Doc-Link-Prompt-Boundary": docLinkPromptBoundary,
 						"Doc-Link-Readiness": "ready",
 						"Doc-Link-Work": "lead_children",
 					},

@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { test as nodeTest } from "node:test";
+import { docLinkPromptBoundary } from "./doc-prompt.ts";
 import {
 	cleanup,
 	db,
@@ -49,7 +50,7 @@ async function openClaim(question: string, context: object | null = null) {
 					headers: {
 						Authorization: `Bearer ${credential}`,
 						"Content-Type": "application/json",
-						"Doc-Link-Prompt-Boundary": "4",
+						"Doc-Link-Prompt-Boundary": docLinkPromptBoundary,
 					},
 					body: JSON.stringify({ claim_id: id, kind: "answered", answer }),
 				},
@@ -546,7 +547,7 @@ test("dated and stale sources require each calendar date and an explicit verific
 	);
 });
 
-test("Mac chat claims require boundary 4 and mark boundary 3 for update", async () => {
+test("Mac chat marks boundary 3 for update and accepts the current boundary", async () => {
 	const { credential } = await issue(owner);
 	await db.query(
 		`
@@ -592,7 +593,7 @@ test("Mac chat claims require boundary 4 and mark boundary 3 for update", async 
 		).rows,
 		[{ readiness: null, chat: "signed_out" }],
 	);
-	const current = await poll("4");
+	const current = await poll(docLinkPromptBoundary);
 	assert.equal(current.status, 200);
 	assert.partialDeepStrictEqual(await current.json(), {
 		kind: "turn",

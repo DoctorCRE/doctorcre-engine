@@ -9,6 +9,12 @@ before(async () => {
 	await setup();
 	// Rewind the current database to the schema the historical publications describe.
 	await db.query(`
+		drop table next.doc_provider_thread;
+		drop trigger keep_doc_working_state on next.doc_turn;
+		drop function next.keep_doc_working_state();
+		alter table next.doc_turn drop column working_state;
+		drop type next.doc_native_provider;
+		drop function next.valid_doc_working_state(jsonb), next.valid_doc_observed_sources(jsonb);
 		drop function next.lock_knowledge_draft_sources(jsonb);
 		drop function next.deal_active_concepts(uuid), next.live_knowledge_revision(uuid, date),
 			next.knowledge_source_accessible_to(uuid, uuid, uuid, uuid),
@@ -100,11 +106,12 @@ before(async () => {
 		drop function next.lead_document_stored(), next.keep_lead_document_scope();
 		drop function next.vendor_outreach_session(uuid);
 		drop table next.doc_skill_session;
-		drop function next.read_doc_chat_share(uuid), next.doc_share_visible_turns(jsonb, uuid);
+		drop function next.read_doc_chat_share(uuid), next.doc_share_visible_turns(jsonb, uuid),
+			next.read_doc_chat_share_v2(uuid), next.doc_share_visible_turns_v2(jsonb, uuid);
 		drop table next.doc_chat_share;
 		drop trigger remember_doc_share_sources on next.doc_turn;
 		drop function next.remember_doc_share_sources();
-		alter table next.doc_turn drop column share_sources;
+		alter table next.doc_turn drop column continuity_sources_complete, drop column share_sources;
 		alter table next.doc_conversation drop column forked_from_turn_id, drop column forked_from_conversation_id;
 		drop trigger check_doc_waiting_question on next.doc_turn;
 		drop function next.check_doc_waiting_question();

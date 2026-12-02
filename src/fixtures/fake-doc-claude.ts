@@ -28,7 +28,22 @@ const diagramsFail =
 const connectionFails = Boolean(
 	settings.fixtureDisconnected && doc?.headers["Doc-Claim-Id"] !== "readiness",
 );
+const resumed = args.includes("--resume") ? valueAfter("--resume") : undefined;
+const sessionId = args.includes("--session-id")
+	? valueAfter("--session-id")
+	: args.includes("--fork-session") || !resumed
+		? "b1f086a8-3f64-4b11-8bb3-e2a06f6b657b"
+		: resumed;
+const isClaim = doc && doc.headers["Doc-Claim-Id"] !== "readiness";
+function trace(entry: object) {
+	if (isClaim && settings.fixtureTrace)
+		appendFileSync(
+			join(import.meta.dirname, "trace.jsonl"),
+			`${JSON.stringify(entry)}\n`,
+		);
+}
 type FixtureInput = {
+	correction?: unknown;
 	readiness?: boolean;
 	turn?: { question: string; context?: unknown };
 	subject?: string;
@@ -39,10 +54,18 @@ type FixtureInput = {
 let streamedInput: FixtureInput | undefined;
 if (args.includes("--input-format")) {
 	assert.equal(valueAfter("--input-format"), "stream-json");
+	trace({ args, cwd: process.cwd(), sessionId });
+	if (isClaim && resumed && settings.fixtureMissingSession) {
+		console.error(`No conversation found with session ID: ${resumed}`);
+		process.exit(1);
+	}
+	if (isClaim && !resumed && settings.fixtureColdStartupFails) process.exit(1);
 	for await (const line of createInterface({ input: process.stdin })) {
 		const message = JSON.parse(line);
 		if (message.type === "user") {
 			streamedInput = JSON.parse(message.message.content);
+			trace({ input: streamedInput });
+			if (isClaim && settings.fixturePostReleaseFailure) process.exit(1);
 			break;
 		}
 		assert.equal(message.type, "control_request");
@@ -129,6 +152,7 @@ if (args.includes("auth")) {
 		emit({
 			type: "system",
 			subtype: "init",
+			session_id: settings.fixtureUnexpectedSession ?? sessionId,
 			mcp_servers: [
 				{
 					name: "doc",
@@ -143,13 +167,24 @@ if (args.includes("auth")) {
 		});
 	}
 	const fixture =
-		doc && input.turn && new URL(doc.url).hostname === "127.0.0.1"
+		doc &&
+		(input.turn || settings.fixtureContinuity) &&
+		new URL(doc.url).hostname === "127.0.0.1"
 			? await import("./fake-doc-codex.ts")
 			: undefined;
 	const traced = await fixture?.fixtureWorkflow(input.turn);
 	if (probe) {
 		assert.ok(!("open-diagram" in servers));
 		finished({ ready: true });
+	} else if (fixture && settings.fixtureContinuity) {
+		finished(
+			await fixture.answerContinuity(
+				settings.fixtureContinuity,
+				Boolean(input.correction),
+				doc.url,
+				doc.headers["Doc-Claim-Id"],
+			),
+		);
 	} else if (fixture && traced) {
 		finished(
 			await fixture.answerWorkflow(

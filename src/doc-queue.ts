@@ -14,13 +14,31 @@ import {
 	documentClauseContext,
 	projectDocumentClauseContext,
 } from "./deals/document-comments.ts";
-import { recentDocTurns } from "./doc.ts";
+import { docContinuityPrefix, recentDocTurns } from "./doc.ts";
 import { claimedQuestionFiles } from "./doc-attachments.ts";
 import { claimChildJob, docChildStorage } from "./doc-child-jobs.ts";
+import {
+	buildDocWorkingState,
+	type DocContinuityEvidence,
+	type DocObservation,
+	type DocSourceRef,
+	type DocWorkingState,
+	docContextRefs,
+	docSourceKey,
+	docWorkingSource,
+	hasDocSource,
+	isAccountableDocSource,
+	parseDocObservations,
+	parseProviderSources,
+	projectDocWorkingState,
+	unionDocObservations,
+	visibleDocSources,
+} from "./doc-continuity.ts";
 import {
 	applyDocEmailRevision,
 	docEmailContext,
 	docEmailRevisionInput,
+	newDocEmailResult,
 	saveDocEmailResult,
 } from "./doc-email.ts";
 import type { judgmentClaimSchema } from "./doc-judgment-prompt.ts";
@@ -45,7 +63,12 @@ import {
 	proposeDocPreference,
 	readDocClaimPreferences,
 } from "./doc-preferences.ts";
-import { catchUpContext, comparisonContext } from "./doc-reads.ts";
+import { docLinkPromptBoundary } from "./doc-prompt.ts";
+import {
+	boundTourAskContext,
+	catchUpContext,
+	comparisonContext,
+} from "./doc-reads.ts";
 import {
 	type DocSkillUpdateKind,
 	saveDocSkillUpdate,
@@ -92,14 +115,345 @@ const judgmentStorage = sql<{ installed: boolean }>`
 `;
 
 type ChatClaimChoice = { choice: DocChoices; run_with: DocChoice };
+type NativeProvider = "claude" | "codex";
+type DocHistory = Awaited<ReturnType<typeof recentDocTurns>>;
+
+/** @public */
+export type DocContinuityDispatch = {
+	working_state: DocWorkingState | null;
+	stale_refs: string[];
+} & (
+	| { mode: "fresh"; history: DocHistory; ephemeral?: true }
+	| {
+			mode: "resume" | "fork";
+			native_session_id: string;
+			delta_turns: DocHistory;
+			fallback_history: DocHistory;
+			history?: never;
+	  }
+);
+type LegacyDispatch = {
+	history: DocHistory;
+	mode?: never;
+	working_state?: never;
+	stale_refs?: never;
+};
+
+type Reuse = {
+	mode: "resume" | "fork";
+	conversation_id: string;
+	native_session_id: string;
+};
+
+export type DocTurnClaimState = DocClaimState & {
+	run_with?: DocChoice;
+	continuity?: {
+		legacy?: true;
+		working_state: DocWorkingState | null;
+		stale_refs: string[];
+		required_refs: string[];
+		selection?: DocSourceRef;
+		inherited: DocObservation[];
+		evidence: DocContinuityEvidence;
+		native?: {
+			provider: NativeProvider;
+			link_hash: string;
+			prompt_boundary: string;
+			reuse?: Reuse;
+			fallback_sources: DocObservation[];
+		};
+	};
+};
+
+type ClaimTurn = {
+	id: string;
+	conversation_id: string;
+	owner_user_id: string;
+	has_question_files: boolean;
+	context: unknown;
+};
+type TurnRunner = { mac: boolean; continuity: boolean; boundary: string };
+
+const historyLimit = 12;
+const continuityStorage = sql<{ installed: boolean }>`
+	select to_regclass('next.doc_provider_thread') is not null as installed
+`;
+const linkHash = sql<
+	string | null
+>`nullif(current_setting('engine.doc_link_hash', true), '')`;
+const nativeSessionId = z
+	.string()
+	.min(1)
+	.max(256)
+	.regex(/^[A-Za-z0-9][A-Za-z0-9._:-]*$/);
+
+async function getProviderThread(
+	tx: Transaction<DB>,
+	owner: Owner,
+	conversation: string,
+	provider: NativeProvider,
+) {
+	return tx
+		.selectFrom("doc_provider_thread")
+		.select([
+			"native_session_id",
+			"last_synced_turn_id",
+			"link_credential_hash",
+			"prompt_boundary",
+			"observed_sources",
+			sql<boolean>`expires_at > clock_timestamp()`.as("unexpired"),
+		])
+		.where("conversation_id", "=", conversation)
+		.where("owner_user_id", "=", owner)
+		.where("provider", "=", provider)
+		.executeTakeFirst();
+}
+
+async function deleteProviderThread(
+	tx: Transaction<DB>,
+	owner: Owner,
+	conversation: string,
+	provider: NativeProvider,
+	nativeSession?: string,
+) {
+	let remove = tx
+		.deleteFrom("doc_provider_thread")
+		.where("conversation_id", "=", conversation)
+		.where("owner_user_id", "=", owner)
+		.where("provider", "=", provider);
+	if (nativeSession !== undefined)
+		remove = remove.where("native_session_id", "=", nativeSession);
+	await remove.execute();
+}
+
+export async function discardDocReuse(
+	tx: Transaction<DB>,
+	owner: Owner,
+	state: DocTurnClaimState | null,
+	unusableParent = false,
+) {
+	const native = state?.continuity?.native;
+	const reuse = native?.reuse;
+	if (reuse && (reuse.mode === "resume" || unusableParent))
+		await deleteProviderThread(
+			tx,
+			owner,
+			reuse.conversation_id,
+			native.provider,
+			reuse.native_session_id,
+		);
+}
+
+async function readClaimContextAccess(
+	tx: Transaction<DB>,
+	owner: string,
+	context: unknown,
+) {
+	const refs = docContextRefs(context);
+	const compared = comparisonContext.safeParse(context).data;
+	const record = compared ? undefined : refs?.[0];
+	const visible = await visibleDocSources(tx, owner, refs ?? []);
+	const visibleContext =
+		refs?.filter((source) => hasDocSource(visible, source)) ?? [];
+	const unavailable =
+		refs && visibleContext.length !== refs.length
+			? {
+					kind: compared?.kind ?? record?.kind ?? "record",
+					unavailable: true as const,
+				}
+			: null;
+	return {
+		record,
+		visibleContext,
+		unavailable,
+		complete: refs !== null && unavailable === null,
+	};
+}
+
+async function planDocContinuity(
+	tx: Transaction<DB>,
+	turn: ClaimTurn,
+	runner: TurnRunner,
+	provider: DocProvider | undefined,
+	opinion: boolean,
+	{
+		record,
+		visibleContext,
+		complete: contextComplete,
+	}: Awaited<ReturnType<typeof readClaimContextAccess>>,
+): Promise<{
+	dispatch: DocContinuityDispatch;
+	continuity: NonNullable<DocTurnClaimState["continuity"]>;
+}> {
+	const { owner_user_id: owner, conversation_id } = turn;
+	const prefix = opinion ? null : await docContinuityPrefix(tx, owner, turn);
+	const { turns = [], parent_id, complete } = prefix ?? {};
+	const window = turns.slice(-historyLimit);
+	const pairs = (items: typeof turns) =>
+		items.map(({ question, answer }) => ({ question, answer }));
+	const history = pairs(window);
+	const projection = runner.continuity
+		? await projectDocWorkingState(
+				tx,
+				owner,
+				turns.findLast(({ working_state }) => working_state != null)
+					?.working_state,
+				visibleContext,
+			)
+		: { working_state: null, stale_refs: [], required_refs: [] };
+	const { working_state, stale_refs, required_refs } = projection;
+	const claim = { working_state, stale_refs };
+	const projectedRefs: DocObservation[] = working_state
+		? [
+				...working_state.active_entities.map(({ kind, id }) => ({ kind, id })),
+				...working_state.hypotheses.map(({ kind, id }) => ({ kind, id })),
+				...working_state.pending_decisions.flatMap(({ kind, key }) =>
+					kind === "draft" ? [{ kind: "doc_email_draft", id: key }] : [],
+				),
+				...working_state.verified_refs.map(({ kind, id, revision }) => ({
+					kind,
+					id,
+					...("version" in revision && { version: revision.version }),
+				})),
+			]
+		: [];
+	const freshSources = unionDocObservations(
+		...window.map(({ observed }) => observed ?? []),
+		projectedRefs,
+	);
+	const continuity: NonNullable<DocTurnClaimState["continuity"]> = {
+		...claim,
+		...(!runner.continuity && { legacy: true }),
+		required_refs,
+		inherited: freshSources,
+		evidence: {
+			covered_reads: 0,
+			verified: [],
+			observed: visibleContext,
+			...(!contextComplete && {
+				incomplete: true,
+			}),
+		},
+	};
+	if (
+		record &&
+		visibleContext.some((item) => docSourceKey(item) === docSourceKey(record))
+	) {
+		const { kind, id } = docWorkingSource(record);
+		if (kind === "deal" || kind === "party")
+			continuity.selection = { kind, id };
+	}
+	const standing = z
+		.object({ standing_job: z.literal(true) })
+		.safeParse(turn.context).success;
+	const isolated = opinion || standing || turn.has_question_files;
+	const fresh = {
+		dispatch: {
+			...claim,
+			mode: "fresh" as const,
+			history,
+			...(isolated && { ephemeral: true as const }),
+		},
+		continuity,
+	};
+	if (
+		!runner.continuity ||
+		!runner.mac ||
+		isolated ||
+		(provider !== "claude" && provider !== "codex")
+	)
+		return fresh;
+
+	const {
+		rows: [link],
+	} = await sql<{ hash: string | null }>`select ${linkHash} as hash`.execute(
+		tx,
+	);
+	if (!link?.hash) return fresh;
+	const native: NonNullable<typeof continuity.native> = {
+		provider,
+		link_hash: link.hash,
+		prompt_boundary: runner.boundary,
+		fallback_sources: freshSources,
+	};
+	continuity.native = native;
+	const own = await getProviderThread(tx, owner, conversation_id, provider);
+	const prior = turns.at(-1);
+	const parent =
+		!own && parent_id && complete && prefix?.last_answered_by === provider
+			? await getProviderThread(tx, owner, parent_id, provider)
+			: undefined;
+	const candidate = own ?? parent;
+	if (!candidate) return fresh;
+	const candidateChat = own ? conversation_id : parent_id;
+	if (!candidateChat) return fresh;
+	const cursor = turns.findIndex(
+		({ id, conversation_id }) =>
+			id === candidate.last_synced_turn_id && conversation_id === candidateChat,
+	);
+	const sources = parseProviderSources(candidate.observed_sources);
+	const sourceVisibility =
+		sources && (await visibleDocSources(tx, owner, sources));
+	const sourceKeys = new Set(sources?.map(docSourceKey));
+	const cursorSources = turns[cursor]?.observed;
+	const invalid =
+		!candidate.unexpired ||
+		candidate.link_credential_hash !== native.link_hash ||
+		candidate.prompt_boundary !== native.prompt_boundary ||
+		!nativeSessionId.safeParse(candidate.native_session_id).success ||
+		!sources ||
+		!sourceVisibility ||
+		!sources.every((source) => hasDocSource(sourceVisibility, source)) ||
+		(cursorSources &&
+			!cursorSources.every((source) => sourceKeys.has(docSourceKey(source))));
+	if (
+		invalid ||
+		(own &&
+			(cursor < 0 || !complete || turns.length - cursor - 1 > historyLimit))
+	) {
+		await deleteProviderThread(tx, owner, candidateChat, provider);
+		return fresh;
+	}
+	if (
+		prefix?.last_answered_by !== provider ||
+		continuity.evidence.incomplete ||
+		cursor < 0 ||
+		(parent && prior?.id !== candidate.last_synced_turn_id)
+	)
+		return fresh;
+
+	const mode = own ? "resume" : "fork";
+	native.reuse = {
+		mode,
+		conversation_id: candidateChat,
+		native_session_id: candidate.native_session_id,
+	};
+	const delta = turns.slice(cursor + 1);
+	continuity.inherited = unionDocObservations(
+		sources,
+		...delta.map(({ observed }) => observed ?? []),
+		projectedRefs,
+	);
+	return {
+		dispatch: {
+			...claim,
+			mode,
+			native_session_id: native.reuse.native_session_id,
+			delta_turns: pairs(delta),
+			fallback_history: history,
+		},
+		continuity,
+	};
+}
 
 async function claimDocTurn(
 	tx: Transaction<DB>,
 	eligible: RawBuilder<boolean>,
-	mac: boolean,
+	runner: TurnRunner,
 	model?: ChatClaimChoice,
 	opinionContext?: JsonObject,
 ) {
+	const { mac } = runner;
 	const claim_id = crypto.randomUUID();
 	const comparison = comparisonContext.safeParse(opinionContext).data;
 	const claimed = await tx
@@ -152,9 +506,6 @@ async function claimDocTurn(
 		await promoteWaiting(tx, owner_user_id, [conversation_id]);
 		return null;
 	}
-	const history = opinionContext
-		? []
-		: await recentDocTurns(tx, conversation_id, turn.position);
 	const preference_details = await readDocClaimPreferences(tx);
 	const context = withoutKnowledgeDraftContext(turn.context);
 	const revision = docEmailContext.safeParse(context).data;
@@ -196,6 +547,83 @@ async function claimDocTurn(
 		: opinionClause
 			? await projectDocumentClauseContext(tx, opinionClause)
 			: opinionContext;
+	const modelTurn = claimedOpinionContext
+		? {
+				...turn,
+				context: {
+					...claimedOpinionContext,
+					instruction:
+						"Give an independent informational answer using current reads. Do not propose or make a save.",
+				},
+			}
+		: attachments.length
+			? { ...input, attachments }
+			: input;
+	let dispatch: DocContinuityDispatch | LegacyDispatch;
+	const {
+		rows: [storage],
+	} = await continuityStorage.execute(tx);
+	const hasContinuityPlan = storage?.installed && (runner.continuity || model);
+	const claimContext = opinionContext ?? context;
+	const legacyDeal =
+		!storage?.installed &&
+		docContextRefs(claimContext)?.some(({ kind }) => kind === "deal");
+	// Tour stops carry saved prose even on legacy claims without a catalog.
+	const access =
+		hasContinuityPlan ||
+		legacyDeal ||
+		boundTourAskContext.safeParse(claimContext).success
+			? await readClaimContextAccess(tx, owner_user_id, claimContext)
+			: null;
+	if (access && hasContinuityPlan) {
+		const { dispatch: projected, continuity } = await planDocContinuity(
+			tx,
+			claimed,
+			runner,
+			model?.run_with.provider,
+			Boolean(opinionContext),
+			access,
+		);
+		dispatch = runner.continuity
+			? projected
+			: { history: projected.history ?? projected.fallback_history };
+		await tx
+			.updateTable("doc_turn")
+			.set({
+				claim_state: sql`claim_state || jsonb_build_object('continuity', ${JSON.stringify(continuity)}::jsonb)`,
+			})
+			.where("id", "=", turn.id)
+			.execute();
+	} else if (opinionContext) {
+		dispatch = { history: [] };
+	} else if (storage?.installed) {
+		const { turns } = await docContinuityPrefix(tx, owner_user_id, claimed);
+		dispatch = {
+			history: turns
+				.slice(-historyLimit)
+				.map(({ question, answer }) => ({ question, answer })),
+		};
+	} else {
+		dispatch = {
+			history: access?.unavailable
+				? []
+				: await recentDocTurns(
+						tx,
+						owner_user_id,
+						conversation_id,
+						turn.position,
+					),
+		};
+	}
+	const clause = documentClause ?? opinionClause;
+	const unavailable =
+		access?.unavailable &&
+		!emailQuote &&
+		!opinionQuote &&
+		(!clause ||
+			!access.visibleContext.some(
+				({ kind, id }) => kind === "deal" && id === clause.id,
+			));
 	recordDocTurnChange(tx, turn.id, "working");
 	recordDocClaim(tx, "turn", turn.id, claim_until);
 	return {
@@ -203,23 +631,19 @@ async function claimDocTurn(
 		claim_id,
 		claim_until,
 		conversation_id,
-		turn: claimedOpinionContext
-			? {
-					...turn,
-					context: {
-						...claimedOpinionContext,
-						instruction:
-							"Give an independent informational answer using current reads. Do not propose or make a save.",
-					},
-				}
-			: attachments.length
-				? { ...input, attachments }
-				: input,
-		history,
+		turn: unavailable
+			? { ...modelTurn, context: access.unavailable }
+			: modelTurn,
 		preference_details,
 		...model,
+		...dispatch,
 	};
 }
+
+/** @public */
+export type DocTurnClaim = NonNullable<
+	Awaited<ReturnType<typeof claimDocTurn>>
+>;
 
 type JudgmentKind = z.infer<typeof judgmentClaimSchema>["kind"];
 type JudgmentInput = {
@@ -327,6 +751,14 @@ export async function expireDocTurns(tx: Transaction<DB>, owner: Owner) {
 }
 
 async function settleExpiredDocTurns(tx: Transaction<DB>, owner: Owner) {
+	const expired = await tx
+		.selectFrom("doc_turn")
+		.select(["id", sql<DocTurnClaimState | null>`claim_state`.as("claim")])
+		.where(expiredTurns(owner))
+		.forUpdate()
+		.execute();
+	if (!expired.length) return;
+	for (const { claim } of expired) await discardDocReuse(tx, owner, claim);
 	const settled = await tx
 		.updateTable("doc_turn")
 		.set({
@@ -335,7 +767,11 @@ async function settleExpiredDocTurns(tx: Transaction<DB>, owner: Owner) {
 				then 'queued' else 'failed' end`,
 			...clearClaim,
 		})
-		.where(expiredTurns(owner))
+		.where(
+			"id",
+			"in",
+			expired.map(({ id }) => id),
+		)
 		.returning(["id", "conversation_id", "state"])
 		.execute();
 	for (const { id, state } of settled) recordDocTurnChange(tx, id, state);
@@ -360,6 +796,7 @@ type ClaimOptions = {
 	routing?: WorkRouting | undefined;
 	acceptsQuestionFiles?: boolean;
 	liveChannel?: LiveChannelBinding | undefined;
+	continuity?: { boundary: string } | undefined;
 };
 
 export async function claimDocWork(
@@ -381,6 +818,7 @@ async function claimWork(
 		routing,
 		acceptsQuestionFiles = false,
 		liveChannel,
+		continuity,
 	}: ClaimOptions = {},
 ) {
 	await lockDocQueue(tx, owner);
@@ -525,7 +963,11 @@ async function claimWork(
 			const turn = await claimDocTurn(
 				tx,
 				stillEligible(canClaimTurn),
-				runner !== "backup",
+				{
+					mac: runner !== "backup",
+					continuity: continuity !== undefined,
+					boundary: continuity?.boundary ?? docLinkPromptBoundary,
+				},
 				routing && runWith
 					? { choice: routing.choice, run_with: runWith }
 					: undefined,
@@ -603,6 +1045,9 @@ export async function claimMacDocWork(
 		readiness,
 		routing,
 		acceptsQuestionFiles: asked.has("question_files"),
+		continuity: asked.has("continuity")
+			? { boundary: docLinkPromptBoundary }
+			: undefined,
 	});
 	if (!("retryAfter" in ordinary)) return { work: ordinary };
 	if (!reader || !asked.has("lead_children") || readiness.chat !== "ready")
@@ -816,15 +1261,66 @@ export async function saveDocJudgment(
 	return 204;
 }
 
-type DocResult = {
+export type DocResult = {
 	claim_id: string;
 	provider?: DocProvider;
 	resets_at?: string | null;
 } & (
-	| { kind: "answered"; answer: unknown; answered_by?: "backup" }
+	| {
+			kind: "answered";
+			answer: unknown;
+			answered_by?: "backup";
+			native_session_id?: string;
+	  }
 	| { kind: "backup_credit_refused" | "cancelled" }
 	| { kind: "failed" | "startup_failed" | "signed_out" | "plan_limited" }
 );
+
+/** @public */
+export async function retryDocTurnFresh(
+	tx: Transaction<DB>,
+	owner: string,
+	claimId: string,
+	failedSessionId: string,
+	parentUnusable = false,
+): Promise<204 | 404> {
+	await lockDocQueue(tx, owner);
+	const turn = await tx
+		.selectFrom("doc_turn")
+		.select(["id", sql<DocTurnClaimState>`claim_state`.as("claim")])
+		.where("owner_user_id", "=", owner)
+		.where("claim_id", "=", claimId)
+		.where("state", "=", "working")
+		.where(unreleased)
+		.where(sql<boolean>`not ${cancelRequested}`)
+		.where(
+			sql<boolean>`claim_state #>> '{continuity,native,link_hash}' = ${linkHash}`,
+		)
+		.where(unexpired)
+		.forUpdate()
+		.executeTakeFirst();
+	const continuity = turn?.claim.continuity;
+	const native = continuity?.native;
+	if (
+		!turn ||
+		!continuity ||
+		!native?.reuse ||
+		native.reuse.native_session_id !== failedSessionId ||
+		turn.claim.reads ||
+		turn.claim.knowledge_reads ||
+		Object.keys(turn.claim.sources).length
+	)
+		return 404;
+	await discardDocReuse(tx, owner, turn.claim, parentUnusable);
+	delete native.reuse;
+	continuity.inherited = native.fallback_sources;
+	await tx
+		.updateTable("doc_turn")
+		.set({ claim_state: sql`${JSON.stringify(turn.claim)}::jsonb` })
+		.where("id", "=", turn.id)
+		.execute();
+	return 204;
+}
 
 export async function startDocTurn(
 	tx: Transaction<DB>,
@@ -940,7 +1436,9 @@ export async function finishDocTurn(
 	} = await sql<{
 		id: string;
 		conversation_id: string;
-		claim_state: DocClaimState & { run_with?: DocChoice };
+		position: number;
+		share_sources: unknown;
+		claim_state: DocTurnClaimState;
 		context: unknown;
 		question: string;
 		read_only: boolean;
@@ -948,18 +1446,42 @@ export async function finishDocTurn(
 		cancel_requested: boolean | null;
 	}>`
 		with locked as (
-			select id, conversation_id, claim_state, claim_until, context, question, has_question_files from doc_turn
+			select t.id, t.conversation_id, t.position, to_jsonb(t) -> 'share_sources' as share_sources,
+				t.claim_state, t.claim_until, t.context, t.question, t.has_question_files from doc_turn t
 			where owner_user_id = ${owner} and claim_id = ${claim_id} and state = 'working'
 			for update
 		)
-		select id, conversation_id, claim_state, context, question, has_question_files, ${cancelRequested} as cancel_requested,
+		select id, conversation_id, position, share_sources, claim_state, context, question, has_question_files, ${cancelRequested} as cancel_requested,
 			${opinionTurn} as read_only
 		from locked where ${unexpired}
 	`.execute(tx);
 	if (!turn) return 404;
 	if ((kind === "cancelled") !== Boolean(turn.cancel_requested)) return 404;
-	const { provider, run_with } = turn.claim_state;
+	const { provider, run_with, continuity } = turn.claim_state;
 	if (kind !== "cancelled" && provider !== result.provider) return 422;
+	const native = continuity?.native;
+	const reportedId = kind === "answered" && result.native_session_id;
+	if (kind === "answered" && reportedId !== undefined) {
+		if (
+			!native ||
+			result.answered_by === "backup" ||
+			!nativeSessionId.safeParse(reportedId).success ||
+			turn.claim_state.prompt_released !== true ||
+			(native.reuse?.mode === "resume" &&
+				reportedId !== native.reuse.native_session_id) ||
+			(native.reuse?.mode === "fork" &&
+				reportedId === native.reuse.native_session_id)
+		)
+			return 422;
+		const {
+			rows: [link],
+		} = await sql<{ hash: string | null }>`select ${linkHash} as hash`.execute(
+			tx,
+		);
+		if (link?.hash !== native.link_hash) return 404;
+	} else if (kind === "answered" && native?.reuse) {
+		return 422;
+	}
 
 	let answer: JsonObject | RawBuilder<JsonObject> | null = null;
 	let proposal: unknown;
@@ -1023,40 +1545,109 @@ export async function finishDocTurn(
 				? "failed"
 				: kind;
 	const answeredBy = kind === "answered" && (result.answered_by ?? provider);
-	const saved = await tx
+	if (kind === "answered") await sql`savepoint doc_answer`.execute(tx);
+	const transcriptAccepted =
+		kind === "answered" && (await applyDocEmailRevision(tx, turn, proposal));
+	if (kind === "answered" && !transcriptAccepted)
+		answer = {
+			kind: "answer",
+			text: "The email draft changed. Reopen the card to revise its current version.",
+			sources: [],
+			proposal: null,
+			...(run_with && { answered_model: run_with }),
+		};
+	let workingState: DocWorkingState | undefined;
+	let observedSources: DocObservation[] | null = null;
+	if (kind === "answered" && continuity && !turn.read_only) {
+		const captured = parseDocObservations(turn.share_sources);
+		const { evidence } = continuity;
+		if (transcriptAccepted && !continuity.legacy) {
+			const draft = newDocEmailResult(proposal);
+			if (draft) {
+				evidence.pending_decisions ??= [];
+				evidence.pending_decisions.push({
+					kind: "draft",
+					key: turn.id,
+					resolved_choices: [],
+					slot_keys: [],
+				});
+			}
+			const fitted = await buildDocWorkingState(
+				tx,
+				owner,
+				turn.position,
+				turn.has_question_files ? null : continuity.working_state,
+				continuity.selection,
+				evidence,
+				draft && turn.id,
+			);
+			if ("error" in fitted) {
+				await sql`rollback to savepoint doc_answer`.execute(tx);
+				await sql`release savepoint doc_answer`.execute(tx);
+				throw new DocAnswerRefusal(fitted.error, {});
+			}
+			workingState = fitted.state;
+		}
+		const counted =
+			turn.claim_state.reads + (turn.claim_state.knowledge_reads ?? 0);
+		const provenance =
+			captured &&
+			unionDocObservations(captured, continuity.inherited, evidence.observed);
+		observedSources =
+			provenance &&
+			!evidence.incomplete &&
+			evidence.covered_reads === counted &&
+			provenance.every(isAccountableDocSource)
+				? provenance
+				: null;
+		// Feed the existing provenance trigger in this transaction, then clear the private lease.
+		const storedProvenance = observedSources ?? [
+			{ kind: "unknown_inventory", id: owner },
+		];
+		const privateSources = Object.fromEntries(
+			storedProvenance.map((ref, index) => [
+				`__continuity_${index}`,
+				ref.version === undefined
+					? { ref: { kind: ref.kind, id: ref.id } }
+					: { ref: { kind: ref.kind, id: ref.id }, version: ref.version },
+			]),
+		);
+		await tx
+			.updateTable("doc_turn")
+			.set({
+				claim_state: sql`claim_state || jsonb_build_object('sources', ${JSON.stringify(privateSources)}::jsonb)`,
+			})
+			.where("id", "=", turn.id)
+			.execute();
+	}
+	const saveTurn = tx
 		.updateTable("doc_turn")
 		.set({
 			state,
 			...clearClaim,
 			answer,
+			...(workingState !== undefined && {
+				working_state: sql`${JSON.stringify(workingState)}::jsonb`,
+			}),
+			...(observedSources !== null && { continuity_sources_complete: true }),
 			...(answeredBy && { answered_by: answeredBy }),
 		})
 		.where("id", "=", turn.id)
 		.where("owner_user_id", "=", owner)
-		.where(unexpired)
-		.executeTakeFirst();
+		.where(unexpired);
+	const saved = await saveTurn.executeTakeFirst();
+	if (kind === "answered") {
+		if (!saved.numUpdatedRows)
+			await sql`rollback to savepoint doc_answer`.execute(tx);
+		await sql`release savepoint doc_answer`.execute(tx);
+	}
 	if (!saved.numUpdatedRows) return 404;
 	recordDocTurnChange(tx, turn.id, state);
 	if (state !== "queued")
 		await promoteWaiting(tx, owner, [turn.conversation_id]);
 	if (state === "answered") {
-		await saveDocEmailResult(tx, turn, proposal);
-		const current = await applyDocEmailRevision(tx, turn, proposal);
-		if (!current)
-			await tx
-				.updateTable("doc_turn")
-				.set({
-					answer: {
-						kind: "answer",
-						text: "The email draft changed. Reopen the card to revise its current version.",
-						sources: [],
-						proposal: null,
-						...(run_with && { answered_model: run_with }),
-					},
-				})
-				.where("id", "=", turn.id)
-				.execute();
-		if (current && update)
+		if (transcriptAccepted) await saveDocEmailResult(tx, turn, proposal);
+		if (transcriptAccepted && update)
 			await saveDocSkillUpdate(tx, update, { turn_id: turn.id, owner });
 		const revisions = Object.values(turn.claim_state.sources).flatMap(
 			(source) =>
@@ -1072,6 +1663,39 @@ export async function finishDocTurn(
 		);
 		if (revisions.length)
 			await tx.insertInto("doc_knowledge_revision").values(revisions).execute();
+	}
+	if (
+		native &&
+		kind === "answered" &&
+		transcriptAccepted &&
+		reportedId &&
+		observedSources
+	) {
+		const observed = unionDocObservations(
+			observedSources.map(({ kind, id }) => ({ kind, id })),
+		);
+		const session = {
+			native_session_id: reportedId,
+			last_synced_turn_id: turn.id,
+			link_credential_hash: native.link_hash,
+			prompt_boundary: native.prompt_boundary,
+			observed_sources: JSON.stringify(observed),
+			expires_at: sql<string>`clock_timestamp() + interval '24 hours'`,
+		};
+		await tx
+			.insertInto("doc_provider_thread")
+			.values({
+				conversation_id: turn.conversation_id,
+				owner_user_id: owner,
+				provider: native.provider,
+				...session,
+			})
+			.onConflict((conflict) =>
+				conflict.columns(["conversation_id", "provider"]).doUpdateSet(session),
+			)
+			.execute();
+	} else if (native) {
+		await discardDocReuse(tx, owner, turn.claim_state);
 	}
 	if (provider && blocked)
 		await tx

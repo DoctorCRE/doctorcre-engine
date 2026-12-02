@@ -17,6 +17,7 @@ import {
 	isCompleteWordDocument,
 	templateMime,
 } from "./doc-file-templates.ts";
+import { docLinkPromptBoundary } from "./doc-prompt.ts";
 import type { DocSkillBindings } from "./doc-skill-results.ts";
 import type { DocClaimState } from "./doc-tools.ts";
 import {
@@ -641,7 +642,11 @@ test("Brokerage knowledge synthetic trace S1–S5", async (t) => {
 	};
 
 	const { credential } = await issue(owner);
-	const mac = (path: string, body?: object, boundary = "4") =>
+	const mac = (
+		path: string,
+		body?: object,
+		boundary: string = docLinkPromptBoundary,
+	) =>
 		worker.request(
 			`${api}/doc/link/${path}`,
 			{

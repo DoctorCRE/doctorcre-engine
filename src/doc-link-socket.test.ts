@@ -1,4 +1,7 @@
 import assert from "node:assert/strict";
+import { mkdtempDisposable } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { type TestContext, test } from "node:test";
 import { setImmediate } from "node:timers/promises";
 import { runDocLink } from "../scripts/doc-link.ts";
@@ -426,6 +429,7 @@ test("mail recovery wakes the drain while default chat stays ready", async (t) =
 });
 
 test("alternate chat recovery wakes the drain while default chat stays ready", async (t) => {
+	await using codexHome = await mkdtempDisposable(join(tmpdir(), "doc-codex-"));
 	const initialClaim = Promise.withResolvers<void>();
 	const recoveredProbe = Promise.withResolvers<void>();
 	let codexReady = false;
@@ -439,6 +443,7 @@ test("alternate chat recovery wakes the drain while default chat stays ready", a
 			engine,
 			credential,
 			default_backend: "claude",
+			codex_home: codexHome.path,
 			backends: [
 				{ backend: "claude", binary: "/synthetic/claude" },
 				{ backend: "codex", binary: "/synthetic/codex" },

@@ -118,6 +118,7 @@ for (const kind of ["chat", "mail"] as const) {
 		assert.equal(claimed.status, 200);
 		assert.partialDeepStrictEqual(await claimed.json(), {
 			kind: "turn",
+			mode: "fresh",
 			turn: { id: queued.turn.id },
 		});
 	});
@@ -139,19 +140,14 @@ test("an unreleased chat lease expiring after settlement still wakes the Mac", a
 				connection,
 				"executeQuery",
 				async <Row>(query: CompiledQuery) => {
-					const result = await execute<Row>(query);
-					if (
-						!expired &&
-						query.sql.startsWith('update "doc_turn"') &&
-						query.sql.includes('"conversation_id", "state"')
-					) {
+					if (!expired && query.sql.trimStart().startsWith("with pending as")) {
 						await db.query(
 							"update doc_turn set claim_until = clock_timestamp() where id = $1",
 							[previous.turn.id],
 						);
 						expired = true;
 					}
-					return result;
+					return execute<Row>(query);
 				},
 			);
 			return connection;

@@ -1,5 +1,8 @@
 import assert from "node:assert/strict";
 import { createHash, createHmac, randomBytes, randomUUID } from "node:crypto";
+import { mkdtempDisposable } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { type TestContext, test } from "node:test";
 import { z } from "zod";
 import { runDocLink } from "../scripts/doc-link.ts";
@@ -7,6 +10,7 @@ import { backends } from "../scripts/doc-link-backends.ts";
 import { dispatchDocBackup } from "./doc-backup.ts";
 import { docLinkOwnerTransaction } from "./doc-link.ts";
 import type { DocProviderReport } from "./doc-models.ts";
+import { docLinkPromptBoundary } from "./doc-prompt.ts";
 import { claimDocWork } from "./doc-queue.ts";
 import { channelTest } from "./live/test-channel.ts";
 import { withPartnerAuth } from "./partner-auth.ts";
@@ -141,7 +145,7 @@ async function exerciseDocLink(
 				method: "POST",
 				headers: {
 					Authorization: `Bearer ${credential}`,
-					"Doc-Link-Prompt-Boundary": "4",
+					"Doc-Link-Prompt-Boundary": docLinkPromptBoundary,
 					...headers,
 				},
 			});
@@ -635,7 +639,7 @@ async function exerciseDocLink(
 					method: "POST",
 					headers: {
 						"Content-Type": "application/json",
-						"Doc-Link-Prompt-Boundary": "4",
+						"Doc-Link-Prompt-Boundary": docLinkPromptBoundary,
 						...headers,
 					},
 					body: JSON.stringify(payload),
@@ -1068,7 +1072,7 @@ async function exerciseDocLink(
 							method: "POST",
 							headers: {
 								...bearer,
-								"Doc-Link-Prompt-Boundary": "4",
+								"Doc-Link-Prompt-Boundary": docLinkPromptBoundary,
 								"Doc-Link-Backend": "codex",
 								"Content-Type": "application/json",
 							},
@@ -1537,7 +1541,7 @@ async function exerciseDocLink(
 							headers: {
 								Authorization: `Bearer ${credential}`,
 								"Content-Type": "application/json",
-								"Doc-Link-Prompt-Boundary": "4",
+								"Doc-Link-Prompt-Boundary": docLinkPromptBoundary,
 							},
 							body: JSON.stringify({
 								claim_id: turn.claim_id,
@@ -1636,7 +1640,7 @@ async function exerciseDocLink(
 						headers: {
 							Authorization: `Bearer ${credential}`,
 							"Content-Type": "application/json",
-							"Doc-Link-Prompt-Boundary": "4",
+							"Doc-Link-Prompt-Boundary": docLinkPromptBoundary,
 						},
 						body: JSON.stringify({ claim_id, kind }),
 					});
@@ -1931,11 +1935,15 @@ async function exerciseDocLink(
 								};
 							},
 						);
+						await using codexHome = await mkdtempDisposable(
+							join(tmpdir(), "doc-link-"),
+						);
 						await runDocLink(
 							{
 								engine: engineOrigin,
 								credential,
 								default_backend: "codex",
+								codex_home: codexHome.path,
 								backends: [
 									{ backend: "claude", binary: "/fake-claude" },
 									{ backend: "codex", binary: "/fake-codex" },
@@ -2144,17 +2152,19 @@ for (const scenario of [
 	test(`Doc link ${scenario}`, (t) => exerciseDocLink(t, scenario));
 }
 
-test("Codex does not run a correction when its MCP preflight exhausts the original budget", async () => {
+test("Codex does not run a fresh-read correction when MCP preflight exhausts the original budget", async () => {
 	let now = 60_000;
 	let polls = 0;
 	let preflights = 0;
 	let answers = 0;
+	await using codexHome = await mkdtempDisposable(join(tmpdir(), "doc-link-"));
 	await runDocLink(
 		{
 			engine: testEngine,
 			credential: testCredential,
-			backend: "codex",
-			binary: codex,
+			default_backend: "codex",
+			backends: [{ backend: "codex", binary: codex }],
+			codex_home: codexHome.path,
 		},
 		{
 			now: () => now,
@@ -2185,7 +2195,7 @@ test("Codex does not run a correction when its MCP preflight exhausts the origin
 				if (++answers > 1) return status(204);
 				now = 104_000;
 				return Response.json(
-					{ status: 422, fields: ["visuals.1.mermaid"] },
+					{ status: 422, error: "follow_up_requires_read" },
 					{ status: 422 },
 				);
 			},
@@ -2199,12 +2209,14 @@ test("the Mac runs an exact lead child without MCP and reports the result for it
 	const done = Promise.withResolvers<void>();
 	const completions: unknown[] = [];
 	let polls = 0;
+	await using codexHome = await mkdtempDisposable(join(tmpdir(), "doc-link-"));
 	await runDocLink(
 		{
 			engine: testEngine,
 			credential: testCredential,
-			backend: "codex",
-			binary: codex,
+			default_backend: "codex",
+			backends: [{ backend: "codex", binary: codex }],
+			codex_home: codexHome.path,
 		},
 		{
 			now: () => 60_000,
@@ -2378,7 +2390,7 @@ test("Doc link claim projects authorized email quote context and withholds it wh
 					method: "POST",
 					headers: {
 						Authorization: `Bearer ${credential}`,
-						"Doc-Link-Prompt-Boundary": "4",
+						"Doc-Link-Prompt-Boundary": docLinkPromptBoundary,
 						"Doc-Link-Readiness": "ready",
 					},
 				},
@@ -2414,7 +2426,7 @@ test("Doc link claim projects authorized email quote context and withholds it wh
 				method: "POST",
 				headers: {
 					Authorization: `Bearer ${credential}`,
-					"Doc-Link-Prompt-Boundary": "4",
+					"Doc-Link-Prompt-Boundary": docLinkPromptBoundary,
 					"Content-Type": "application/json",
 				},
 				body: JSON.stringify({

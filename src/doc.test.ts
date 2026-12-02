@@ -13,6 +13,7 @@ import {
 	issueDocLink,
 	recordDocPoll,
 } from "./doc-link.ts";
+import { docLinkPromptBoundary } from "./doc-prompt.ts";
 import { findDocRecords } from "./doc-reads.ts";
 import { nextTransaction } from "./next-connection.ts";
 import type { DB as NextDB } from "./next-database.d.ts";
@@ -465,10 +466,11 @@ test("a foreign, expired or replaced claim cannot finish a turn", async () => {
 		idempotency_key: randomUUID(),
 	});
 	assert.equal((await poll(foreign)).status, 204);
-	const first = await claim(credential);
+	const first = await claimOpinion(credential);
 	const response = {
 		kind: "answered",
 		claim_id: first.claim_id,
+		provider: first.run_with.provider,
 		answer: refusal,
 	};
 	assert.equal((await complete(foreign, response)).status, 404);
@@ -478,7 +480,7 @@ test("a foreign, expired or replaced claim cannot finish a turn", async () => {
 		...question,
 		idempotency_key: turn.idempotency_key,
 	});
-	const second = await claim(credential);
+	const second = await claimOpinion(credential);
 	assert.equal((await complete(credential, response)).status, 404);
 	const completion = { ...response, claim_id: second.claim_id };
 	assert.equal(
@@ -507,7 +509,7 @@ test("a foreign, expired or replaced claim cannot finish a turn", async () => {
 		conversation_id,
 	});
 	assert.equal(next.turn.position, 2);
-	const followUp = await claim(credential);
+	const followUp = await claimOpinion(credential);
 	assert.equal(followUp.turn.id, next.turn.id);
 	assert.deepEqual(followUp.history, [
 		{ question: question.question, answer: refusal },
@@ -1016,16 +1018,17 @@ test("only the latest 12 private answered turns provide follow-up context", asyn
 	);
 	await db.query(
 		`insert into doc_turn (conversation_id, owner_user_id, position, idempotency_key, request_hash,
-			question, state, answer)
+			question, state, answer, share_sources)
 		select $1, $2, position, gen_random_uuid(), 'example', 'Question ' || position,
 			case when position = 15 then 'failed' else 'answered' end,
-			case when position <> 15 then '{"kind":"refusal","text":"Sample","sources":[],"proposal":null}'::jsonb end
+			case when position <> 15 then '{"kind":"refusal","text":"Sample","sources":[],"proposal":null}'::jsonb end,
+			'[]'::jsonb
 		from generate_series(1, 16) position`,
 		[conversation, owner],
 	);
 	const history = (user: string) =>
 		docLinkOwnerTransaction(connectionString, user, (tx) =>
-			recentDocTurns(tx, conversation, 16),
+			recentDocTurns(tx, user, conversation, 16),
 		);
 	assert.deepEqual(await history(other), []);
 	const own = await history(owner);
@@ -1045,7 +1048,7 @@ test("the claim-state migration preserves old turns and enforces one queued or w
 		drop table doc_knowledge_revision, doc_skill_session, doc_chat_share;
 		alter table home_update drop constraint home_update_doc_child, drop constraint home_update_doc_turn;
 		drop table doc_standing_occurrence, doc_standing_job, doc_turn_attachment;
-		drop table doc_child_job, doc_turn, doc_conversation`);
+		drop table doc_provider_thread, doc_child_job, doc_turn, doc_conversation`);
 	await old.db.query(await readSchema("add-doc-conversations.sql"));
 	const partner = randomUUID();
 	const chat = randomUUID();
@@ -1155,13 +1158,14 @@ test("a first question and follow-ups cite the exact records and ask which lead 
 			...(chat && { conversation_id: chat }),
 		});
 		chat = queued.conversation_id;
-		const work = await claim(credential);
+		const work = await claimOpinion(credential);
 		assert.equal(work.turn.question, question);
 		const cited = work.history.at(-1)?.answer.sources ?? [];
 		const answer = await model(mcp(work.claim_id), cited);
 		const finished = await complete(credential, {
 			kind: "answered",
 			claim_id: work.claim_id,
+			provider: work.run_with.provider,
 			answer,
 		});
 		assert.equal(finished.status, 204);
@@ -3343,7 +3347,7 @@ for (const outcome of [
 					method: "POST",
 					headers: {
 						Authorization: `Bearer ${credential}`,
-						"Doc-Link-Prompt-Boundary": "4",
+						"Doc-Link-Prompt-Boundary": docLinkPromptBoundary,
 					},
 					body: JSON.stringify({
 						kind: "request",
@@ -4174,7 +4178,7 @@ test("reloads a multi-turn conversation with hoisted docLinkState, batched email
 					method: "POST",
 					headers: {
 						Authorization: `Bearer ${credential}`,
-						"Doc-Link-Prompt-Boundary": "4",
+						"Doc-Link-Prompt-Boundary": docLinkPromptBoundary,
 						"Doc-Link-Backend": "claude",
 					},
 					body: JSON.stringify({

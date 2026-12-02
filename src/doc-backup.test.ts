@@ -41,6 +41,30 @@ import {
 	quietEmail,
 } from "./test-follow-up.ts";
 
+function dealToolCalls(ref: { id: string }, query: string) {
+	return [
+		{
+			type: "tool_use",
+			id: "synthetic-find",
+			name: "find",
+			input: { kind: "deal", query },
+		},
+		{
+			type: "tool_use",
+			id: "synthetic-read",
+			name: "read",
+			input: { source: `deal:${ref.id}` },
+		},
+	];
+}
+
+function backupRequest(init?: RequestInit) {
+	assert.equal(typeof init?.body, "string");
+	if (typeof init?.body !== "string")
+		throw new Error("Expected JSON model input");
+	return JSON.parse(init.body);
+}
+
 const creditsExhausted = () =>
 	Response.json(
 		{
@@ -482,6 +506,293 @@ test("backup answers an unready partner's turn using Doc's read tools", async (t
 	assert.equal((await chatTurn(conversation_id))?.answered_by, "backup");
 });
 
+test("backup uses the fresh projection and settles without changing either Mac cursor", async (t) => {
+	const { conversation_id, turn: prior } = await askDoc();
+	const name = "Synthetic Backup Continuity Deal";
+	const { ref } = await sharedDeal(name);
+	const projection = {
+		version: 1,
+		active_entities: [{ ...ref, last_position: 1 }],
+		hypotheses: [],
+		verified_refs: [],
+		pending_decisions: [],
+	};
+	await db.query(
+		`update doc_turn set state = 'answered', answered_by = 'codex', answer = $2,
+			share_sources = '[]', continuity_sources_complete = true, working_state = $3 where id = $1`,
+		[
+			prior.id,
+			refusal,
+			{
+				...projection,
+				active_entities: [
+					...projection.active_entities,
+					{ kind: "deal", id: randomUUID(), last_position: 1 },
+				],
+			},
+		],
+	);
+	const history = [
+		{ question: prior.question, answer: refusal },
+		{
+			question: "Synthetic history question two",
+			answer: { ...refusal, text: "Synthetic history answer two" },
+		},
+		{
+			question: "Synthetic history question three",
+			answer: { ...refusal, text: "Synthetic history answer three" },
+		},
+		{
+			question: "Synthetic history question four",
+			answer: { ...refusal, text: "Synthetic history answer four" },
+		},
+	];
+	for (const [index, pair] of history.entries()) {
+		if (index === 0) continue;
+		await db.query(
+			`insert into doc_turn (conversation_id, owner_user_id, position, idempotency_key,
+			request_hash, question, state, answer, answered_by, share_sources, continuity_sources_complete)
+			values ($1, $2, $3, gen_random_uuid(), 'example', $4, 'answered', $5, 'codex', '[]', true)`,
+			[conversation_id, owner, index + 1, pair.question, pair.answer],
+		);
+	}
+	const nativeIds = [randomUUID(), randomUUID()];
+	await db.query(
+		`insert into doc_provider_thread
+			(conversation_id, owner_user_id, provider, native_session_id, last_synced_turn_id,
+				link_credential_hash, prompt_boundary, observed_sources, expires_at)
+		 values ($1, $2, 'claude', $3, $5, repeat('a', 64), '5', '[]', now() + interval '1 hour'),
+		        ($1, $2, 'codex', $4, $5, repeat('a', 64), '5', '[]', now() + interval '1 hour')`,
+		[conversation_id, owner, ...nativeIds, prior.id],
+	);
+	const nativeRows = () =>
+		db.query(
+			"select to_jsonb(p) as pointer from doc_provider_thread p where conversation_id = $1 order by provider",
+			[conversation_id],
+		);
+	const before = await nativeRows();
+	assert.equal(before.rowCount, 2);
+
+	const ask = "Who owns the synthetic deal?";
+	const { turn } = await client()("/turns", 202, {
+		conversation_id,
+		idempotency_key: randomUUID(),
+		question: ask,
+		context: ref,
+	});
+	const answer = { kind: "answer", text: name, sources: [`deal:${ref.id}`] };
+	const calls = [
+		...dealToolCalls(ref, name),
+		{
+			type: "tool_use",
+			id: "synthetic-validate",
+			name: "validate_answer",
+			input: answer,
+		},
+	];
+	const fetch = t.mock.method(globalThis, "fetch", async () => {
+		const call = calls[fetch.mock.callCount()];
+		return call ? modelReply([call], "tool_use") : reply(answer);
+	});
+	await tick();
+	assert.equal(fetch.mock.callCount(), 4);
+	const requests = fetch.mock.calls.map(({ arguments: [, init] }) =>
+		backupRequest(init),
+	);
+	const [first, ...later] = requests;
+	assert.equal(first.messages[0].role, "user");
+	assert.deepEqual(JSON.parse(first.messages[0].content), {
+		turn: { id: turn.id, position: 5, question: ask, context: ref },
+		history,
+		working_state: projection,
+		preferences: [
+			{
+				key: "deal_comparison_format",
+				label: "Deal comparison format",
+				scope: "team",
+				value: "side_by_side_table",
+				value_label: "Side-by-side table",
+			},
+			{
+				key: "draft_length",
+				label: "Draft length",
+				scope: "personal",
+				value: "standard",
+				value_label: "Standard",
+			},
+		],
+	});
+	assert.deepEqual(
+		first.tools.map(({ name }: { name: string }) => name),
+		[
+			"search_knowledge",
+			"read_knowledge_items",
+			"draft_from_template",
+			"find",
+			"find_vendors",
+			"read",
+			"mail_priorities",
+			"read_document_text",
+			"read_mail",
+			"read_playbook",
+			"read_guidance",
+			"propose_save",
+			"validate_answer",
+		],
+	);
+	for (const [index, payload] of later.entries()) {
+		const previous = requests[index];
+		const call = calls[index];
+		assert.ok(call);
+		assert.deepEqual(payload.messages.slice(0, -2), previous.messages);
+		assert.deepEqual(payload.messages.at(-2), {
+			role: "assistant",
+			content: [call],
+		});
+		assert.partialDeepStrictEqual(payload.messages.at(-1), {
+			role: "user",
+			content: [{ type: "tool_result", tool_use_id: call.id }],
+		});
+		assert.notEqual(payload.messages.at(-1).content[0].is_error, true);
+		assert.deepEqual(payload.messages[0], first.messages[0]);
+		assert.deepEqual(payload.tools, first.tools);
+		assert.deepEqual(payload.system, first.system);
+	}
+	const chat = await client()(`/conversations/${conversation_id}`, 200);
+	assert.partialDeepStrictEqual(chat.turns[4], {
+		id: turn.id,
+		state: "answered",
+		answered_by: "backup",
+		answer: { text: name },
+	});
+	const {
+		rows: [saved],
+	} = await db.query(
+		"select answered_by, working_state from doc_turn where id = $1",
+		[turn.id],
+	);
+	assert.partialDeepStrictEqual(saved, {
+		answered_by: "backup",
+		working_state: {
+			version: 1,
+			active_entities: [{ ...ref, last_position: 5 }],
+			hypotheses: [],
+			pending_decisions: [],
+		},
+	});
+	assert.deepEqual((await nativeRows()).rows, before.rows);
+});
+
+for (const outcome of [
+	"corrects with fresh reads",
+	"stops after another Gate 0 refusal",
+	"stops after a visual refusal",
+]) {
+	test(`backup ${outcome} within one correction on the same claim`, async (t) => {
+		const name = `Synthetic Backup Gate Deal that ${outcome}`;
+		const { ref } = await sharedDeal(name);
+		const { conversation_id, turn } = await client()("/turns", 202, {
+			question: "Who owns the synthetic deal?",
+			idempotency_key: randomUUID(),
+			context: ref,
+		});
+		const initial = { kind: "answer", text: name, sources: [] };
+		const calls = dealToolCalls(ref, name);
+		const leases: { id: string; until: string }[] = [];
+		const fetch = t.mock.method(
+			globalThis,
+			"fetch",
+			async (_input: RequestInfo | URL, init?: RequestInit) => {
+				const payload = backupRequest(init);
+				const input = JSON.parse(payload.messages[0].content);
+				const {
+					rows: [live],
+				} = await db.query(
+					`select claim_id, claim_until::text, claim_state, working_state, answer
+					from doc_turn where id = $1`,
+					[turn.id],
+				);
+				assert.ok(live.claim_id);
+				assert.equal(live.answer, null);
+				assert.equal(live.working_state, null);
+				leases.push({ id: live.claim_id, until: live.claim_until });
+				const round = leases.length - 1;
+				if (round <= 1) {
+					assert.partialDeepStrictEqual(live.claim_state, {
+						reads: 0,
+						knowledge_reads: 0,
+					});
+					assert.deepEqual(live.claim_state.sources, {});
+				}
+				if (round === 0) {
+					assert.equal(input.correction, undefined);
+					return Response.json({
+						type: "message",
+						role: "assistant",
+						stop_reason: "end_turn",
+						content: [{ type: "text", text: JSON.stringify(initial) }],
+						usage: { output_tokens: 10, cache_read_input_tokens: 4096 },
+					});
+				}
+				assert.partialDeepStrictEqual(input.correction, {
+					error: "follow_up_requires_read",
+					answer: initial,
+				});
+				if (outcome === "stops after another Gate 0 refusal")
+					return reply(initial);
+				const call = calls[round - 1];
+				if (call) return modelReply([call], "tool_use");
+				return reply({
+					...initial,
+					sources: [`deal:${ref.id}`],
+					...(outcome === "stops after a visual refusal" && {
+						visuals: [{ kind: "table", title: "", columns: [], rows: [] }],
+					}),
+				});
+			},
+		);
+		await tick();
+		const corrected = outcome === "corrects with fresh reads";
+		assert.equal(
+			fetch.mock.callCount(),
+			outcome === "stops after another Gate 0 refusal" ? 2 : 4,
+		);
+		assert.deepEqual(
+			leases,
+			Array.from({ length: fetch.mock.callCount() }, () => leases[0]),
+		);
+		if (outcome !== "stops after another Gate 0 refusal") {
+			const lastRequest = backupRequest(fetch.mock.calls.at(-1)?.arguments[1]);
+			const lastMessage = lastRequest.messages.at(-1);
+			assert.partialDeepStrictEqual(lastMessage, {
+				role: "user",
+				content: [{ type: "tool_result", tool_use_id: "synthetic-read" }],
+			});
+			assert.notEqual(lastMessage.content[0].is_error, true);
+		}
+		assert.partialDeepStrictEqual(
+			await chatTurn(conversation_id),
+			corrected
+				? { state: "answered", answered_by: "backup", answer: { text: name } }
+				: { state: "failed", answered_by: null, answer: null },
+		);
+		if (!corrected) {
+			const { rows } = await db.query(
+				"select working_state, claim_id, claim_until, claim_state from doc_turn where id = $1",
+				[turn.id],
+			);
+			assert.deepEqual(rows, [
+				{
+					working_state: null,
+					claim_id: null,
+					claim_until: null,
+					claim_state: null,
+				},
+			]);
+		}
+	});
+}
+
 test("a backend-only Codex poll clears stale presence so backup can take fresh work", async (t) => {
 	const credential = await issue(owner);
 	assert.equal((await poll(credential)).status, 204);
@@ -887,10 +1198,7 @@ test("backup corrects an advisory refusal on the same claim once and settles a s
 			globalThis,
 			"fetch",
 			async (...[, init]: Parameters<typeof globalThis.fetch>) => {
-				assert.equal(typeof init?.body, "string");
-				if (typeof init?.body !== "string")
-					throw new Error("Expected JSON model input");
-				const payload = JSON.parse(init.body);
+				const payload = backupRequest(init);
 				const input = JSON.parse(payload.messages[0].content);
 				const { rows } = await db.query(
 					"select claim_id from doc_turn where id = $1",

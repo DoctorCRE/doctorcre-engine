@@ -87,6 +87,8 @@ const targetRef = z.object({
 const storedNewEmail = newEmail.omit({ source: true, target: true }).extend({
 	target: z.object({ ref: targetRef, label: z.string(), href: z.string() }),
 });
+export const newDocEmailResult = (payload: unknown) =>
+	storedNewEmail.safeParse(payload).data;
 export function validateDocEmail(
 	payload: unknown,
 	context: unknown,
@@ -201,7 +203,7 @@ export async function saveDocEmailResult(
 	turn: { id: string; conversation_id: string },
 	payload: unknown,
 ) {
-	const proposal = storedNewEmail.safeParse(payload).data;
+	const proposal = newDocEmailResult(payload);
 	if (!proposal) return;
 	const {
 		target: { ref },
@@ -325,23 +327,25 @@ export async function checkDocEmailDestination(
 		)
 			return {
 				reason: "recipient_blocked",
-				hold_reason:
-					vendor.firm_hold ??
-					vendor.contacts.find(
-						({ email, hold_reason }) =>
-							hold_reason && recipients.includes(email),
-					)?.hold_reason ??
-					null,
+				hold_reason: vendor.firm_hold
+					? vendor.firm_hold.reason
+					: (vendor.contacts.find(
+							({ email, hold_reason }) =>
+								hold_reason && recipients.includes(email),
+						)?.hold_reason ?? null),
 			};
 	}
 	const {
 		rows: [held],
-	} = await sql<{ reason: string }>`
+	} = await sql<{ reason: string | null }>`
 		with parties as (
 			select party_id from party_email where address = any(${recipients}::text[])
 			union select ${draft.target_id}::uuid where ${draft.target_kind} <> 'deal'
 		)
-		select h.reason from active_do_not_contact h where h.party_id in (
+		select case when visible.id is not null then h.reason end as reason
+		from active_do_not_contact h
+		left join party visible on visible.id = h.party_id
+		where h.party_id in (
 			select party_id from parties
 			union select company_id from party_company link join parties p on p.party_id = link.person_id
 			where (started_on is null or started_on <= current_date) and (ended_on is null or ended_on > current_date)

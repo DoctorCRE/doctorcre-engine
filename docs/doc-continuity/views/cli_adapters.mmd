@@ -1,0 +1,23 @@
+flowchart TD
+    n0(["Mac receives an authorized claim"]):::terminal
+    n1["Build current MCP config<br/>with Doc-Claim-Id"]:::stage
+    n2(["Claude Code<br/>Capture system/init session_id"]):::worker
+    n3(["Codex app-server<br/>Open thread and capture its ID"]):::worker
+    n4{{"Native startup and prompt release accepted?"}}:::gate
+    n5["Discard failed pointer<br/>and select fresh history"]:::step
+    n6(["Return candidate and eligible native ID"]):::terminal
+    n7(["Use existing failure or requeue path"]):::terminal
+    n0 -->|"Fresh, resume, fork, or ephemeral"| n1
+    n1 -->|"Claude uses pinned prompt boundary"| n2
+    n1 -->|"Isolated CODEX_HOME and read-only sandbox"| n3
+    n2 -->|"Originating invocation"| n4
+    n3 -->|"Thread open response"| n4
+    n4 -->|"Engine acknowledges started, then release prompt"| n6
+    n4 -->|"First resume or fork failure before release"| n5
+    n5 -.->|"One fresh try on the same claim"| n1
+    n4 -->|"Fallback unavailable or exhausted"| n7
+    classDef stage fill:#dcebf8,stroke:#315675,color:#10283b
+    classDef step fill:#edf3f8,stroke:#597187,color:#132638
+    classDef worker fill:#d7f0e8,stroke:#357369,color:#133c36
+    classDef gate fill:#fff0c9,stroke:#89641f,color:#3f2b0b
+    classDef terminal fill:#f0f0f0,stroke:#666666,color:#202020

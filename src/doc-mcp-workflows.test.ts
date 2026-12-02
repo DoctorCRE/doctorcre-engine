@@ -1547,6 +1547,71 @@ test("filing resolves the exact pending review and previews the selected open de
 	);
 });
 
+test("knowledge search records delivered cards while the exact read creates the citation and version pin", async () => {
+	const title = "Synthetic continuity reference";
+	const item = await knowledgeRevision({ title, activity: mail });
+	const { credential } = await issue(owner);
+	const id = await claim(owner);
+	await db.query(
+		`update doc_turn set claim_state = claim_state || jsonb_build_object('continuity', jsonb_build_object(
+			'required_refs', '[]'::jsonb, 'stale_refs', jsonb_build_array($2::text),
+			'evidence', '{"covered_reads":0,"observed":[],"verified":[]}'::jsonb)) where claim_id = $1`,
+		[id, `knowledge:${item}`],
+	);
+	const request = send(credential, id);
+	const load = async () =>
+		(
+			await db.query("select claim_state from doc_turn where claim_id = $1", [
+				id,
+			])
+		).rows[0].claim_state;
+	const ref = { kind: "knowledge", id: item, version: 1 };
+	const key = `knowledge:${item}:1`;
+	const answer = {
+		kind: "answer",
+		text: "Synthetic continuity facts.",
+		sources: [key],
+	};
+	assert.partialDeepStrictEqual(
+		await tool(request, "search_knowledge", { query: title }),
+		{
+			cards: [{ item_id: item, version: 1, title }],
+		},
+	);
+	const searched = await load();
+	assert.deepEqual(searched.sources, {});
+	assert.deepEqual(searched.continuity.evidence, {
+		observed: [ref],
+		verified: [],
+		covered_reads: 1,
+	});
+	assert.equal(
+		JSON.parse(await tool(request, "validate_answer", answer, true)).error,
+		"follow_up_requires_read",
+	);
+
+	await tool(request, "read_knowledge_items", { item_ids: [item] });
+	assert.partialDeepStrictEqual(
+		await tool(request, "validate_answer", answer),
+		{
+			kind: "answer",
+			sources: [{ ref: { kind: "knowledge", id: item }, version: 1 }],
+		},
+	);
+	assert.deepEqual((await load()).continuity.evidence.verified, [
+		{ kind: "knowledge", id: item, last_position: 1, revision: { version: 1 } },
+	]);
+	await tool(request, "find", { query: deal, kind: "deal" });
+	assert.deepEqual(
+		await tool(request, "search_knowledge", {
+			deal_id: deal,
+			phase: "closed",
+		}),
+		{ status: "unavailable" },
+	);
+	assert.equal((await load()).continuity.evidence.incomplete, true);
+});
+
 test("each record skill starts from its exact bound record with a minimal tool surface", async () => {
 	const { credential } = await issue(owner);
 	for (const [kind, id, neighbor, skill, wanted] of [
