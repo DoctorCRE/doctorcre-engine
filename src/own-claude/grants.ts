@@ -221,11 +221,12 @@ export function revokeToken(
 	{ token, client_id }: { token: string; client_id: string },
 ) {
 	return db.query(
-		`update doctorcre_auth.claude_grant g set revoked_at = $5
+		`update doctorcre_auth.claude_grant g
+		 set revoked_at = greatest(g.created_at, statement_timestamp())
 		 from doctorcre_auth.claude_token t
 		 where t.digest = $1 and g.id = t.grant_id and g.client_id = $2
 		   and g.issuer = $3 and g.resource = $4 and g.revoked_at is null`,
-		[digest(token), client_id, issuer, resource, new Date()],
+		[digest(token), client_id, issuer, resource],
 	);
 }
 
@@ -271,9 +272,9 @@ export async function revokeConnection(
 ) {
 	const { rowCount } = await db.query(
 		`update doctorcre_auth.claude_grant
-		 set revoked_at = coalesce(revoked_at, $5)
+		 set revoked_at = coalesce(revoked_at, greatest(created_at, statement_timestamp()))
 		 where id = $1 and partner_id = $2 and issuer = $3 and resource = $4`,
-		[id, partnerId, issuer, resource, new Date()],
+		[id, partnerId, issuer, resource],
 	);
 	return rowCount === 1;
 }
