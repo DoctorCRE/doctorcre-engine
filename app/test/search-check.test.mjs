@@ -440,6 +440,7 @@ test('Search deals retain their own optional reference and open by ID', () => {
   assert.ok(validSearchRecords({ ...dentalSearch, deals, parties }));
   assert.equal(validSearchRecords({ ...dentalSearch, deals: [{ ...deals[0], ref: 10 }] }), false);
   assert.ok(validSearchRecords(dentalSearch));
+  assert.equal(validSearchRecords({ ...dentalSearch, parties: [{ ...parties[0], roles: ["deal"] }] }), false);
 });
 
 test('Search deal display filters UUID-shaped references and trims readable references', () => {

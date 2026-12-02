@@ -1,5 +1,7 @@
 import { Hono } from "hono";
 import { sql, type Transaction } from "kysely";
+import type { Partner } from "../../shared/directory.ts";
+import type { VendorRelationships } from "../../shared/relationships.ts";
 import { answerNextRead, checkFields, Refusal, refuse } from "../answer.ts";
 import { onDealAsVendor } from "../clients/deals.ts";
 import { isOpenBoardDeal, selectNextDeals } from "../deals/next-board.ts";
@@ -8,31 +10,7 @@ import type { DatabaseEnv } from "../reader.ts";
 import { isUuid } from "../uuid.ts";
 import { isVendorRole } from "./track-record.ts";
 
-type Partner = "joe" | "dell";
-type Party = { party_id: string; name: string };
-type Deal = { id: string; name: string; open: boolean };
-type Introduction = {
-	introduction_id: string;
-	client: Party;
-	deal: Deal | null;
-	introduced_on: string | null;
-};
-type IntroductionWithChoice = Introduction & { chosen: boolean };
-type TeamIntroduction = IntroductionWithChoice & {
-	introduced_by: Partner | null;
-};
-type Network = {
-	sent_us: Introduction[];
-	we_sent_them: TeamIntroduction[];
-	client_brought_in: IntroductionWithChoice[];
-	worked_with: (Deal & { client: Party | null })[];
-	knows: Party[];
-	can_introduce: Party[];
-};
-export type VendorRelationships = Network & {
-	relationship_partner: Partner | null;
-	counts: Record<"sent_us" | "we_sent_them" | "chosen" | "knows", number>;
-};
+type Network = Omit<VendorRelationships, "relationship_partner" | "counts">;
 
 // A partner by sign-in name, from app_user `u`; any other user is not a partner, so unknown.
 const partner = sql<Partner | null>`case when u.is_account_partner then u.slug end`;
