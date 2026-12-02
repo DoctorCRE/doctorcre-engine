@@ -18,4 +18,6 @@
 | Quick switcher | `GET /relationships?contract=relationship-network.v1` | Party IDs and destinations. The new schema includes the party's `city` and most recently started current `company_name`, when recorded. |
 | Quick switcher | Deals board and Home inbox                            | Task destinations. Both reads exclude cancelled steps.                                                                                  |
 
+Deal matches and linked deals in `search.v1` include `ref` when the deal has a readable non-UUID copied reference. The response omits `ref` otherwise. Links open the deal by `id`.
+
 On the new database, the signed-in Search read returns up to 15 filed deal documents in `files`. It matches part or all of the stored filename, ignoring case. Each result gives the filename and document ID as `name` and `id`, plus `deal_id` and `deal_name` for the deal page. Both partners can find files on either partner's deals.

@@ -13,7 +13,7 @@ export function readSchema(file: string): Promise<string> {
 	return readFile(new URL(`../schema/${file}`, import.meta.url), "utf8");
 }
 
-export function copyTest() {
+export function copyTest(databaseCreated?: () => void) {
 	const name = testDatabaseName();
 	const url = new URL(
 		process.env.TEST_DATABASE_URL ?? "postgres://postgres@127.0.0.1/postgres",
@@ -28,6 +28,9 @@ export function copyTest() {
 		assert.ok(template, "Run npm run check");
 		await asAdmin(
 			`create database "${name}" template "${template}" strategy file_copy`,
+		);
+		databaseCreated?.();
+		await asAdmin(
 			// Compiling the copy queries costs more than running them on small fixtures.
 			`alter database "${name}" set jit = off;
 			alter database "${name}" set synchronous_commit = off`,

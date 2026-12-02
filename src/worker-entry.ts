@@ -15,6 +15,10 @@ import {
 	dispatchDocSkillPush,
 } from "./doc-skill-push.ts";
 import { failureKind } from "./failure.ts";
+import {
+	type MorningDigestBindings,
+	runMorningDigest,
+} from "./morning-digest.ts";
 import type { WriterEnv } from "./save.ts";
 import worker, {
 	partnerApp,
@@ -27,11 +31,13 @@ export default Object.assign(worker, {
 		controller: ScheduledController,
 		env: DocBackupBindings &
 			DocSkillPushBindings &
-			ContractDateWarningBindings & {
+			ContractDateWarningBindings &
+			MorningDigestBindings & {
 				DEAL_DOCUMENTS?: Parameters<typeof cleanQuestionFiles>[0];
 			},
 	) {
 		controller.noRetry();
+		const scheduledAt = new Date(controller.scheduledTime);
 		return Promise.all([
 			dispatchDocBackup(env),
 			env.DATABASE_WRITER &&
@@ -47,14 +53,21 @@ export default Object.assign(worker, {
 			dispatchDocSkillPush(env).catch((error: unknown) => {
 				console.warn("Doc skill push dispatch failed:", failureKind(error));
 			}),
-			runContractDateWarnings(env, new Date(controller.scheduledTime)).catch(
-				(error: unknown) => {
+			runContractDateWarnings(env, scheduledAt)
+				.catch((error: unknown) => {
 					console.warn(
 						"Contract date warnings dispatch failed:",
 						failureKind(error),
 					);
-				},
-			),
+				})
+				.then(() =>
+					runMorningDigest(env, scheduledAt).catch((error: unknown) => {
+						console.warn(
+							"Morning summary dispatch failed:",
+							failureKind(error),
+						);
+					}),
+				),
 		]);
 	},
 });
