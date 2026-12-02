@@ -1695,3 +1695,857 @@ test("client merges keep one identical sourced scope and override and refuse con
 			],
 		);
 	}));
+
+test("BK-1 & BK-5: ontology tables enforce constraints, acyclic same-privacy supersession, forced RLS, change exclusion, and idempotent migration", async () => {
+	const migration = await readSchema("add-brokerage-ontology.sql");
+	await db.query(migration);
+	await db.query(migration);
+
+	const { rows: seeded } = await db.query(
+		"select slug, label, definition, kind from knowledge_concept order by slug",
+	);
+	assert.deepEqual(seeded, [
+		{
+			slug: "cash_deal_cya",
+			label: "Cash purchase protection",
+			definition:
+				"Purchase transaction with no financing lender recorded on the deal.",
+			kind: "posture",
+		},
+		{
+			slug: "competing_leverage",
+			label: "Competing leverage",
+			definition:
+				"Two or more active property options give negotiating leverage across landlords or sellers.",
+			kind: "posture",
+		},
+		{
+			slug: "de_novo_startup",
+			label: "De novo start-up",
+			definition: "First-location or start-up practice transaction.",
+			kind: "posture",
+		},
+		{
+			slug: "renewal_posture",
+			label: "Lease renewal posture",
+			definition:
+				"Renewal deal or deal linked to an existing lease being renewed.",
+			kind: "posture",
+		},
+	]);
+
+	const { rows: linkColumns } = await db.query<{ column_name: string }>(
+		`select column_name from information_schema.columns
+		where table_schema = 'next' and table_name = 'knowledge_concept_link'
+		order by column_name`,
+	);
+	assert.deepEqual(
+		linkColumns.map((col) => col.column_name),
+		[
+			"changed_at",
+			"changed_by_job",
+			"changed_by_user_id",
+			"changed_for_user_id",
+			"concept",
+			"document_template_key",
+			"email_template_key",
+			"enforcement",
+			"id",
+			"knowledge_item_id",
+		],
+	);
+
+	const sha = "a".repeat(64);
+	const rejectOwner = async (statement: string, code = "23514") => {
+		await db.query("begin; set local engine.job = 'old_system'");
+		try {
+			await assert.rejects(db.query(statement), { code });
+		} finally {
+			await db.query("rollback");
+		}
+	};
+
+	await rejectOwner(
+		"insert into knowledge_concept (slug, label, definition, kind) values ('Bad-Slug', 'Bad', 'Def', 'term')",
+	);
+	await rejectOwner(
+		"insert into knowledge_concept (slug, label, definition, kind) values ('untrimmed_label', ' Leading', 'Def', 'term')",
+	);
+	await rejectOwner(
+		"insert into knowledge_concept (slug, label, definition, kind) values ('bad_kind', 'Bad kind', 'Def', 'other')",
+	);
+	await rejectOwner(
+		"insert into knowledge_concept_synonym (alias, concept) values ('MixedCase', 'competing_leverage')",
+	);
+	await rejectOwner(
+		"insert into knowledge_concept_synonym (alias, concept) values (' trailing ', 'competing_leverage')",
+	);
+	await rejectOwner(
+		`insert into company_document_template (key, name, file_name, format, role, r2_key, sha256, bytes)
+		values ('bad_ext', 'Bad Ext', 'template.docx', 'xlsx', 'loi', 'company-templates/${sha}', '${sha}', 100)`,
+	);
+	await rejectOwner(
+		`insert into company_document_template (key, name, file_name, format, role, r2_key, sha256, bytes)
+		values ('bad_r2', 'Bad R2', 'template.docx', 'docx', 'loi', 'other/${sha}', '${sha}', 100)`,
+	);
+	await rejectOwner(
+		`insert into company_document_template (key, name, file_name, format, role, r2_key, sha256, bytes)
+		values ('bad_role', 'Bad Role', 'template.docx', 'docx', 'unknown', 'company-templates/${sha}', '${sha}', 100)`,
+	);
+
+	await db.query(`
+		begin;
+		set local engine.job = 'old_system';
+		insert into knowledge_concept (slug, label, definition, kind)
+		values ('ti_allowance', 'TI allowance', 'Tenant improvement allowance terms.', 'term');
+		insert into knowledge_concept_synonym (alias, concept)
+		values ('buildout allowance', 'ti_allowance');
+		insert into company_document_template (key, name, file_name, format, role, r2_key, sha256, bytes)
+		values ('example_loi_doc', 'Example LOI', 'example_loi.docx', 'docx', 'loi', 'company-templates/${sha}', '${sha}', 2048);
+		commit;
+	`);
+
+	await rejectOwner(
+		`insert into knowledge_concept_link (concept, email_template_key, document_template_key, enforcement)
+		values ('ti_allowance', 'rfp_loi', 'example_loi_doc', 'advisory')`,
+	);
+	await rejectOwner(
+		`insert into knowledge_concept_link (concept, email_template_key, enforcement)
+		values ('ti_allowance', 'rfp_loi', 'mandatory_read')`,
+	);
+
+	await asPartner(async (joeActor) => {
+		const sharedA = await createItem(joeActor, "doctrine");
+		const sharedB = await createItem(joeActor, "doctrine");
+		const sharedC = await createItem(joeActor, "doctrine");
+		const joePrivate1 = await createItem(joeActor, "doctrine", JOE);
+		const joePrivate2 = await createItem(joeActor, "doctrine", JOE);
+		await draft(joeActor, { item: sharedA, version: 1, title: "Shared A" });
+		await draft(joeActor, { item: sharedB, version: 1, title: "Shared B" });
+		await draft(joeActor, { item: sharedC, version: 1, title: "Shared C" });
+		await draft(joeActor, {
+			item: joePrivate1,
+			version: 1,
+			title: "Joe private 1",
+		});
+		await draft(joeActor, {
+			item: joePrivate2,
+			version: 1,
+			title: "Joe private 2",
+		});
+
+		const dellActor = await as(DELL, "engine");
+		const dellReader = await as(DELL, "engine_reader");
+		try {
+			const dellPrivate = await createItem(dellActor, "doctrine", DELL);
+			await draft(dellActor, {
+				item: dellPrivate,
+				version: 1,
+				title: "Dell private",
+			});
+
+			await rejectOwner(
+				`insert into knowledge_concept_link (concept, knowledge_item_id, enforcement)
+				values ('ti_allowance', '${sharedA}', 'mandatory_template')`,
+			);
+
+			await db.query(`
+				begin;
+				set local engine.job = 'old_system';
+				insert into knowledge_concept_link (concept, knowledge_item_id, enforcement)
+				values ('ti_allowance', '${sharedA}', 'mandatory_read'),
+					('ti_allowance', '${joePrivate1}', 'advisory');
+				commit;
+			`);
+
+			await rejectOwner(
+				`insert into knowledge_concept_link (concept, knowledge_item_id, enforcement)
+				values ('ti_allowance', '${sharedA}', 'advisory')`,
+				"23505",
+			);
+
+			// RLS hides Joe's private concept link from Dell while showing the shared link.
+			assert.deepEqual(
+				(
+					await dellReader.query(
+						"select knowledge_item_id from knowledge_concept_link where concept = 'ti_allowance'",
+					)
+				).rows,
+				[{ knowledge_item_id: sharedA }],
+			);
+
+			// Self-supersession, cross-privacy supersession, and cycles are all rejected.
+			await assert.rejects(
+				joeActor.query(
+					"insert into knowledge_supersession (item_id, version, supersedes_item_id) values ($1, 1, $1)",
+					[sharedA],
+				),
+				{ code: "23514" },
+			);
+			await assert.rejects(
+				joeActor.query(
+					"insert into knowledge_supersession (item_id, version, supersedes_item_id) values ($1, 1, $2)",
+					[sharedA, joePrivate1],
+				),
+				{ code: "23514" },
+			);
+			await assert.rejects(
+				joeActor.query(
+					"insert into knowledge_supersession (item_id, version, supersedes_item_id) values ($1, 1, $2)",
+					[joePrivate1, sharedA],
+				),
+				{ code: "23514" },
+			);
+			await assert.rejects(
+				joeActor.query(
+					"insert into knowledge_supersession (item_id, version, supersedes_item_id) values ($1, 1, $2)",
+					[joePrivate1, dellPrivate],
+				),
+				{
+					code: "23514",
+					message: "Knowledge supersession cannot cross privacy boundaries",
+				},
+			);
+
+			// Same-privacy supersession succeeds for both shared-to-shared and same-owner private.
+			await joeActor.query(
+				"insert into knowledge_supersession (item_id, version, supersedes_item_id) values ($1, 1, $2)",
+				[joePrivate2, joePrivate1],
+			);
+			assert.equal(
+				(
+					await dellReader.query(
+						"select from knowledge_supersession where item_id = $1",
+						[joePrivate2],
+					)
+				).rowCount,
+				0,
+			);
+
+			await joeActor.query(
+				"insert into knowledge_supersession (item_id, version, supersedes_item_id) values ($1, 1, $2), ($2, 1, $3)",
+				[sharedC, sharedB, sharedA],
+			);
+			await assert.rejects(
+				joeActor.query(
+					"insert into knowledge_supersession (item_id, version, supersedes_item_id) values ($1, 1, $2)",
+					[sharedA, sharedC],
+				),
+				{
+					code: "23514",
+					message: "Knowledge supersession cannot form a cycle",
+				},
+			);
+
+			// Sealed revisions forbid supersession edits.
+			await decide(joeActor, sharedC, 1, "draft", "proposed");
+			await assert.rejects(
+				joeActor.query(
+					"delete from knowledge_supersession where item_id = $1 and version = 1",
+					[sharedC],
+				),
+				{ code: "P0002" },
+			);
+
+			// Zero rows from the 5 ontology tables leak through change or next_partner.change.
+			const ontologyTables = [
+				"knowledge_concept",
+				"knowledge_concept_synonym",
+				"company_document_template",
+				"knowledge_concept_link",
+				"knowledge_supersession",
+			];
+			assert.equal(
+				(
+					await joeActor.query(
+						"select from change where table_name = any($1::text[])",
+						[ontologyTables],
+					)
+				).rowCount,
+				0,
+			);
+			assert.equal(
+				(
+					await dellReader.query(
+						"select from next_partner.change where table_name = any($1::text[])",
+						[ontologyTables],
+					)
+				).rowCount,
+				0,
+			);
+		} finally {
+			await Promise.all([dellActor.end(), dellReader.end()]);
+		}
+	});
+});
+
+test("BK-2: knowledge_scope.(phase, concept), merge coalescing, gate_on enforcement, and weighted search_vector", () =>
+	asPartner(async (actor) => {
+		await db.query(`
+			begin;
+			set local engine.job = 'old_system';
+			insert into phase (slug, label) values ('dead', 'Dead') on conflict (slug) do nothing;
+			insert into knowledge_concept (slug, label, definition, kind)
+			values ('exclusivity_clause', 'Exclusivity clause', 'Exclusive dental use protection.', 'clause')
+			on conflict (slug) do nothing;
+			commit;
+		`);
+
+		// Non-company_rule rejects non-empty gate_on.
+		const doctrine = await createItem(actor, "doctrine");
+		await assert.rejects(
+			actor.query(
+				"insert into knowledge_revision (item_id, title, notes, gate_on) values ($1, 'Bad gate', 'Notes', array['advisory'])",
+				[doctrine],
+			),
+			{ code: "23514" },
+		);
+
+		// Company rule accepts gate_on, phase-only scope, and concept-only scope; seals gate_on once proposed.
+		const rule = await createItem(actor, "company_rule");
+		await actor.query(
+			"insert into knowledge_revision (item_id, title, notes, gate_on) values ($1, 'Exclusivity negotiation rule', 'Check landlord exclusivity language.', array['advisory', 'email_draft'])",
+			[rule],
+		);
+		await actor.query(
+			"insert into knowledge_source (item_id, version, locator) values ($1, 1, 'Example Policy')",
+			[rule],
+		);
+		await actor.query(
+			"insert into knowledge_revision_topic values ($1, 1, 'negotiation')",
+			[rule],
+		);
+		await actor.query(
+			"insert into knowledge_scope (item_id, version, phase) values ($1, 1, 'negotiation')",
+			[rule],
+		);
+		await actor.query(
+			"insert into knowledge_scope (item_id, version, concept) values ($1, 1, 'exclusivity_clause')",
+			[rule],
+		);
+		await assert.rejects(
+			actor.query(
+				"insert into knowledge_scope (item_id, version, phase) values ($1, 1, 'dead')",
+				[rule],
+			),
+			{ code: "23514" },
+		);
+		await decide(actor, rule, 1, "draft", "proposed");
+		await assert.rejects(
+			actor.query(
+				"update knowledge_revision set gate_on = array['deal_save'] where item_id = $1 and version = 1",
+				[rule],
+			),
+			{ code: "23514", message: "Knowledge proposal content is sealed" },
+		);
+		await decide(actor, rule, 1, "proposed", "approved", CHECKED);
+
+		// Weighted search_vector ranks title matches (A) above body-only matches (B).
+		const bodyOnly = await createItem(actor, "playbook");
+		await actor.query(
+			"insert into knowledge_revision (item_id, title, notes) values ($1, 'General lease guidance', 'Contains exclusivity discussion in the body.')",
+			[bodyOnly],
+		);
+		const { rows: ranked } = await actor.query<{ item_id: string }>(
+			`select item_id from knowledge_revision
+			where item_id = any($1::uuid[])
+				and search_vector @@ websearch_to_tsquery('english', 'exclusivity')
+			order by ts_rank_cd(search_vector, websearch_to_tsquery('english', 'exclusivity')) desc`,
+			[[rule, bodyOnly]],
+		);
+		assert.deepEqual(
+			ranked.map((r) => r.item_id),
+			[rule, bodyOnly],
+		);
+
+		// Deal-scoped phase must match deal's current phase on save, and client merge coalesces (phase, concept).
+		const dupClient = "15198800-0000-4000-8000-000000000001";
+		const survClient = "15198800-0000-4000-8000-000000000002";
+		const phaseDeal = "15198800-0000-4000-8000-000000000003";
+		await db.query(`
+			begin;
+			set local engine.job = 'old_system';
+			insert into party (id, kind, name, how_found) values
+				('${dupClient}', 'company', 'Example Merge Dup', 'referral'),
+				('${survClient}', 'company', 'Example Merge Surv', 'referral');
+			insert into party_role (party_id, role, practice_stage) values
+				('${dupClient}', 'client', 'starting'),
+				('${survClient}', 'client', 'starting');
+			insert into deal (id, name, kind, owner_user_id) values ('${phaseDeal}', 'Example Phase Deal', 'lease', '${JOE}');
+			insert into deal_party (deal_id, party_id, role) values ('${phaseDeal}', '${dupClient}', 'client');
+			insert into deal_phase_change (deal_id, happened_at, phase) values ('${phaseDeal}', now() - interval '1 hour', 'negotiation');
+			commit;
+		`);
+
+		const dealRule = await createItem(actor, "company_rule");
+		await actor.query(
+			"insert into knowledge_revision (item_id, title, notes) values ($1, 'Deal phase rule', 'Notes')",
+			[dealRule],
+		);
+		await actor.query(
+			"insert into knowledge_source (item_id, version, locator) values ($1, 1, 'Example Source')",
+			[dealRule],
+		);
+		await actor.query(
+			"insert into knowledge_revision_topic values ($1, 1, 'negotiation')",
+			[dealRule],
+		);
+		await assert.rejects(
+			actor.query(
+				"insert into knowledge_scope (item_id, version, deal_id, phase) values ($1, 1, $2, 'closing')",
+				[dealRule, phaseDeal],
+			),
+			{
+				code: "23514",
+				message: "Knowledge scope selectors do not match the deal",
+			},
+		);
+		await actor.query(
+			`insert into knowledge_scope (item_id, version, client_party_id, deal_id, phase, concept) values
+				($1, 1, $2, null, 'negotiation', 'exclusivity_clause'),
+				($1, 1, $3, null, 'negotiation', 'exclusivity_clause'),
+				($1, 1, $2, $4, 'negotiation', 'exclusivity_clause')`,
+			[dealRule, dupClient, survClient, phaseDeal],
+		);
+		await decide(actor, dealRule, 1, "draft", "proposed");
+		await decide(actor, dealRule, 1, "proposed", "approved", CHECKED);
+
+		// Even if the deal moves to 'legal' after approval, client merge still rekeys and coalesces scopes cleanly.
+		await db.query(`
+			begin;
+			set local engine.job = 'old_system';
+			insert into deal_phase_change (deal_id, happened_at, phase) values ('${phaseDeal}', now(), 'legal');
+			commit;
+		`);
+		await actor.query("select merge_party($1, $2)", [dupClient, survClient]);
+		const { rows: mergedScopes } = await actor.query(
+			`select client_party_id, deal_id, phase, concept from knowledge_scope
+			where item_id = $1 and version = 1 order by deal_id nulls first`,
+			[dealRule],
+		);
+		assert.deepEqual(mergedScopes, [
+			{
+				client_party_id: survClient,
+				deal_id: null,
+				phase: "negotiation",
+				concept: "exclusivity_clause",
+			},
+			{
+				client_party_id: survClient,
+				deal_id: phaseDeal,
+				phase: "negotiation",
+				concept: "exclusivity_clause",
+			},
+		]);
+	}));
+
+test("BK-3: live_knowledge_revision supersession, lesson reference RLS, and shared-chat recipient visibility", () =>
+	asPartner(async (joeActor) => {
+		const dellActor = await as(DELL, "engine");
+		try {
+			// 1. live_knowledge_revision lifecycle: draft -> future effective_on -> live -> retired.
+			const oldRule = await createItem(joeActor, "doctrine");
+			await draft(joeActor, {
+				item: oldRule,
+				version: 1,
+				title: "Old TI rule",
+			});
+			await decide(joeActor, oldRule, 1, "draft", "proposed");
+			await decide(joeActor, oldRule, 1, "proposed", "approved", CHECKED);
+
+			const newRule = await createItem(joeActor, "doctrine");
+			await draft(joeActor, {
+				item: newRule,
+				version: 1,
+				title: "New TI rule",
+			});
+			await joeActor.query(
+				"insert into knowledge_supersession (item_id, version, supersedes_item_id) values ($1, 1, $2)",
+				[newRule, oldRule],
+			);
+
+			const liveVersions = async (
+				viewer: pg.Client,
+				item: string,
+				day = CHECKED,
+			) =>
+				(
+					await viewer.query<{ version: number }>(
+						`select version from live_knowledge_revision($1, ${day})`,
+						[item],
+					)
+				).rows.map((r) => r.version);
+
+			// Draft superseder does not hide oldRule.
+			assert.deepEqual(await liveVersions(joeActor, oldRule), [1]);
+			await decide(joeActor, newRule, 1, "draft", "proposed");
+			assert.deepEqual(await liveVersions(joeActor, oldRule), [1]);
+
+			// Future effective_on hides oldRule only once effective.
+			await decide(joeActor, newRule, 1, "proposed", "approved", TOMORROW);
+			assert.deepEqual(await liveVersions(joeActor, oldRule, CHECKED), [1]);
+			assert.deepEqual(await liveVersions(joeActor, oldRule, TOMORROW), []);
+			assert.deepEqual(await liveVersions(joeActor, newRule, TOMORROW), [1]);
+
+			// Retiring newRule restores oldRule.
+			await draft(joeActor, {
+				item: newRule,
+				version: 2,
+				title: "Retired TI rule",
+			});
+			await decide(joeActor, newRule, 2, "draft", "proposed");
+			await decide(joeActor, newRule, 2, "proposed", "retired", AFTER);
+			assert.deepEqual(await liveVersions(joeActor, oldRule, AFTER), [1]);
+
+			// 2. doc_knowledge_owner accepts 'approved' and 'reference' (lesson), rejecting draft/proposed/retired/other-private.
+			const lesson = await createItem(joeActor, "lesson");
+			await draft(joeActor, {
+				item: lesson,
+				version: 1,
+				title: "Historical HVAC lesson",
+				topic: false,
+			});
+			await decide(joeActor, lesson, 1, "draft", "reference");
+
+			const draftOnly = await createItem(joeActor, "doctrine");
+			await draft(joeActor, {
+				item: draftOnly,
+				version: 1,
+				title: "Unapproved draft",
+			});
+			const dellPrivate = await createItem(dellActor, "lesson", DELL);
+			await draft(dellActor, {
+				item: dellPrivate,
+				version: 1,
+				title: "Dell private lesson",
+				topic: false,
+			});
+			await decide(dellActor, dellPrivate, 1, "draft", "reference");
+
+			const convId = "15198810-0000-4000-8000-000000000001";
+			const turnId = "15198810-0000-4000-8000-000000000002";
+			const claimId = "15198810-0000-4000-8000-000000000003";
+			await joeActor.query(
+				"insert into doc_conversation (id, owner_user_id) values ($1, $2)",
+				[convId, JOE],
+			);
+			await joeActor.query(
+				`insert into doc_turn (id, conversation_id, owner_user_id, position, idempotency_key, request_hash,
+					question, state)
+				values ($1, $2, $3, 1, $1, 'hash1', 'Question?', 'queued')`,
+				[turnId, convId, JOE],
+			);
+			await joeActor.query(
+				`update doc_turn set state = 'working', claim_id = $2, claim_until = now() + interval '5 minutes',
+					claim_state = '{"reads":0,"knowledge_reads":0,"sources":{}}'::jsonb
+				where id = $1`,
+				[turnId, claimId],
+			);
+
+			// 3. remember_doc_share_sources tracks reads + knowledge_reads step-by-step and nulls batched jumps > 1.
+			await joeActor.query(
+				`update doc_turn set claim_state = jsonb_build_object(
+					'reads', 0, 'knowledge_reads', 1,
+					'sources', jsonb_build_object(
+						'knowledge:' || $2::text || ':1',
+						jsonb_build_object('ref', jsonb_build_object('kind', 'knowledge', 'id', $2::text), 'version', 1)
+					)
+				) where id = $1`,
+				[turnId, oldRule],
+			);
+			const { rows: stepSources } = await joeActor.query<{
+				share_sources: unknown;
+			}>("select share_sources from doc_turn where id = $1", [turnId]);
+			assert.deepEqual(stepSources[0]?.share_sources, [
+				{ kind: "knowledge", id: oldRule, version: 1 },
+			]);
+
+			// Jumping knowledge_reads from 1 to 3 in one update nulls share_sources.
+			await joeActor.query(
+				`update doc_turn set claim_state = jsonb_set(claim_state, '{knowledge_reads}', '3'::jsonb)
+				where id = $1`,
+				[turnId],
+			);
+			assert.equal(
+				(
+					await joeActor.query(
+						"select share_sources from doc_turn where id = $1",
+						[turnId],
+					)
+				).rows[0]?.share_sources,
+				null,
+			);
+
+			// Settle turn as answered and test doc_knowledge_revision RLS.
+			await joeActor.query(
+				`update doc_turn set state = 'answered', claim_id = null, claim_until = null, claim_state = null,
+					answer = '{"kind":"answer","text":"Example","sources":[],"proposal":null}'::jsonb
+				where id = $1`,
+				[turnId],
+			);
+			await joeActor.query(
+				"insert into doc_knowledge_revision (turn_id, item_id, version) values ($1, $2, 1), ($1, $3, 1)",
+				[turnId, oldRule, lesson],
+			);
+			for (const [badItem, badVersion] of [
+				[draftOnly, 1],
+				[newRule, 2],
+				[dellPrivate, 1],
+			] as const) {
+				await assert.rejects(
+					joeActor.query(
+						"insert into doc_knowledge_revision (turn_id, item_id, version) values ($1, $2, $3)",
+						[turnId, badItem, badVersion],
+					),
+					{ code: "42501" },
+				);
+			}
+
+			// 4. doc_share_visible_turns evaluates recipient access even when called by sender (JOE -> DELL).
+			const joeOnlyEmail = "15198810-0000-4000-8000-000000000010";
+			await db.query(`
+				begin;
+				set local engine.job = 'old_system';
+				insert into activity (id, kind, happened_at) values ('${joeOnlyEmail}', 'email', now());
+				insert into email (activity_id, message_id, sender, subject, body)
+				values ('${joeOnlyEmail}', 'joe-only@example.test', 'sender@example.test', 'Private source', 'Body');
+				insert into email_mailbox (activity_id, user_id) values ('${joeOnlyEmail}', '${JOE}');
+				commit;
+			`);
+			const mailBackedRule = await createItem(joeActor, "doctrine");
+			await joeActor.query(
+				"insert into knowledge_revision (item_id, title, notes) values ($1, 'Mail-backed rule', 'Notes')",
+				[mailBackedRule],
+			);
+			const { rows: mailSrcRows } = await joeActor.query<{ id: string }>(
+				"insert into knowledge_source (item_id, version, activity_id) values ($1, 1, $2) returning id",
+				[mailBackedRule, joeOnlyEmail],
+			);
+			const mailSourceId = mailSrcRows[0]?.id;
+			assert.ok(mailSourceId);
+			await joeActor.query(
+				"insert into knowledge_revision_topic values ($1, 1, 'negotiation')",
+				[mailBackedRule],
+			);
+			await decide(joeActor, mailBackedRule, 1, "draft", "proposed");
+			await decide(
+				joeActor,
+				mailBackedRule,
+				1,
+				"proposed",
+				"approved",
+				CHECKED,
+			);
+
+			const { rows: lessonSrcRows } = await joeActor.query<{ id: string }>(
+				"select id from knowledge_source where item_id = $1 and version = 1",
+				[lesson],
+			);
+			const lessonSourceId = lessonSrcRows[0]?.id;
+			assert.ok(lessonSourceId);
+
+			const history = [
+				{
+					id: "turn-shared",
+					evidence: [
+						{ kind: "knowledge", id: oldRule, version: 1 },
+						{ kind: "knowledge", id: lesson, version: 1 },
+						{ kind: "knowledge_source", id: lessonSourceId },
+					],
+				},
+				{
+					id: "turn-private-mail",
+					evidence: [
+						{ kind: "knowledge", id: mailBackedRule, version: 1 },
+						{ kind: "knowledge_source", id: mailSourceId },
+					],
+				},
+				{
+					id: "turn-after-withheld",
+					evidence: [{ kind: "knowledge", id: oldRule, version: 1 }],
+				},
+			];
+			const { rows: visibleForDell } = await joeActor.query<{
+				turns: Array<{ id: string }>;
+			}>("select doc_share_visible_turns($1::jsonb, $2::uuid) as turns", [
+				JSON.stringify(history),
+				DELL,
+			]);
+			assert.deepEqual(
+				visibleForDell[0]?.turns.map((t) => t.id),
+				["turn-shared"],
+			);
+		} finally {
+			await dellActor.end();
+		}
+	}));
+
+test("BK-4: deal_active_concepts derives structural postures and data-driven synonym postures without firm hardcoding", async () => {
+	const dCompeting = "15198820-0000-4000-8000-000000000001";
+	const dCashStartup = "15198820-0000-4000-8000-000000000002";
+	const dRenewalLease = "15198820-0000-4000-8000-000000000003";
+	const clientBrandLoc = "15198820-0000-4000-8000-000000000010";
+	const brandOrg = "15198820-0000-4000-8000-000000000011";
+	const clientPreOpen = "15198820-0000-4000-8000-000000000012";
+	const introVendor = "15198820-0000-4000-8000-000000000013";
+	const lenderParty = "15198820-0000-4000-8000-000000000014";
+	const landlordParty = "15198820-0000-4000-8000-000000000015";
+	const prop1 = "15198820-0000-4000-8000-000000000021";
+	const prop2 = "15198820-0000-4000-8000-000000000022";
+	const existingLease = "15198820-0000-4000-8000-000000000030";
+
+	await db.query(`
+		begin;
+		set local engine.job = 'old_system';
+		insert into deal_reason (slug, label) values ('start_up', 'Start-up') on conflict (slug) do nothing;
+		insert into practice_stage (slug, label) values ('pre_opening', 'Pre-opening') on conflict (slug) do nothing;
+		insert into role (slug, label, category_of) values
+			('lender', 'Lender', 'vendor'),
+			('landlord', 'Landlord', null)
+		on conflict (slug) do nothing;
+
+		insert into knowledge_concept (slug, label, definition, kind) values
+			('example_partner_program', 'Example Partner Program', 'Data-driven partner program posture.', 'posture'),
+			('example_intro_program', 'Example Intro Program', 'Data-driven intro vendor posture.', 'posture'),
+			('example_referral_posture', 'Example Referral Posture', 'Data-driven referral detail posture.', 'posture'),
+			('non_posture_term', 'Non-posture term', 'Should not fire as a deal posture.', 'term')
+		on conflict (slug) do nothing;
+		insert into knowledge_concept_synonym (alias, concept) values
+			('example partner', 'example_partner_program'),
+			('example intro advisors', 'example_intro_program'),
+			('example dental network', 'example_referral_posture'),
+			('competing option alias', 'competing_leverage'),
+			('example nonposture', 'non_posture_term')
+		on conflict (alias) do nothing;
+
+		insert into party (id, kind, name, how_found, how_found_detail) values
+			('${clientBrandLoc}', 'company', 'Example Metro Dental', 'referral', 'Example Partnership & Nonposture'),
+			('${brandOrg}', 'company', 'Example Partner Group', null, null),
+			('${clientPreOpen}', 'company', 'Example Startup Dental', 'referral', 'Referred via Example Dental Network!'),
+			('${introVendor}', 'company', 'Example Intro Advisors LLC', 'referral', null),
+			('${lenderParty}', 'company', 'Example Practice Bank', 'referral', null),
+			('${landlordParty}', 'company', 'Competing Option Alias Holdings', null, null);
+		insert into party_role (party_id, role, practice_stage) values
+			('${clientBrandLoc}', 'client', 'established'),
+			('${clientPreOpen}', 'client', 'pre_opening'),
+			('${introVendor}', 'vendor', null),
+			('${lenderParty}', 'vendor', null),
+			('${lenderParty}', 'lender', null),
+			('${landlordParty}', 'landlord', null);
+		insert into client (party_id) values ('${clientBrandLoc}'), ('${clientPreOpen}');
+		insert into client_brand (location_id, brand_id, started_on)
+		values ('${clientBrandLoc}', '${brandOrg}', date '2025-01-01');
+
+		insert into property (id, address) values
+			('${prop1}', '100 Example Medical Pkwy'),
+			('${prop2}', '200 Example Oak Blvd');
+		insert into lease (id, property_id, tenant_party_id)
+		values ('${existingLease}', '${prop1}', '${clientBrandLoc}');
+
+		insert into deal (id, name, kind, reason, renews_lease_id, owner_user_id) values
+			('${dCompeting}', 'Example Competing Deal', 'lease', null, null, '${JOE}'),
+			('${dCashStartup}', 'Example Cash Startup Deal', 'purchase', null, null, '${JOE}'),
+			('${dRenewalLease}', 'Example Lease Link Renewal', 'lease', null, '${existingLease}', '${JOE}');
+
+		insert into deal_party (deal_id, party_id, role) values
+			('${dCompeting}', '${clientBrandLoc}', 'client'),
+			('${dCompeting}', '${landlordParty}', 'landlord'),
+			('${dCashStartup}', '${clientPreOpen}', 'client');
+		insert into deal_property (deal_id, property_id) values
+			('${dCompeting}', '${prop1}');
+		insert into offer (deal_id, property_id, round, from_party_id, from_role, offered_at, status) values
+			('${dCompeting}', '${prop1}', 1, '${landlordParty}', 'landlord', now() - interval '2 days', 'open'),
+			('${dCompeting}', '${prop2}', 1, '${landlordParty}', 'landlord', now() - interval '1 day', 'countered');
+		insert into introduction (vendor_id, made_by, introduced_party_id, deal_id, confirmed)
+		values ('${introVendor}', 'vendor', '${clientBrandLoc}', '${dCompeting}', true);
+		commit;
+	`);
+
+	// Non-partner / job caller gets zero rows.
+	const jobCaller = await as(JOE, "engine", "workflow_suggestions");
+	try {
+		assert.deepEqual(
+			(
+				await jobCaller.query("select * from deal_active_concepts($1)", [
+					dCompeting,
+				])
+			).rows,
+			[],
+		);
+	} finally {
+		await jobCaller.end();
+	}
+
+	await asPartner(async (actor) => {
+		const conceptsOf = async (dealId: string) =>
+			(
+				await actor.query<{
+					concept: string;
+					matched_by: string;
+				}>("select concept, matched_by from deal_active_concepts($1)", [dealId])
+			).rows;
+
+		// dCompeting has 2 active properties (deal_property + offer), active client_brand ('Example Partner Group'),
+		// confirmed introduction ('Example Intro Advisors LLC'), and landlord matching 'competing option alias'
+		// (where 'structural' wins over 'synonym'!), while 'Example Partnership' respects word boundaries.
+		assert.deepEqual(await conceptsOf(dCompeting), [
+			{ concept: "competing_leverage", matched_by: "structural" },
+			{ concept: "example_intro_program", matched_by: "synonym" },
+			{ concept: "example_partner_program", matched_by: "synonym" },
+		]);
+
+		// Rejecting prop2 drops active properties to 1 -> competing_leverage switches from structural to synonym (from landlord name),
+		// and removing landlord drops competing_leverage completely.
+		await db.query(`
+			begin;
+			set local engine.job = 'old_system';
+			insert into offer (deal_id, property_id, round, from_party_id, from_role, offered_at, status)
+			values ('${dCompeting}', '${prop2}', 2, '${landlordParty}', 'landlord', now(), 'rejected');
+			delete from deal_party where deal_id = '${dCompeting}' and party_id = '${landlordParty}';
+			commit;
+		`);
+		assert.deepEqual(await conceptsOf(dCompeting), [
+			{ concept: "example_intro_program", matched_by: "synonym" },
+			{ concept: "example_partner_program", matched_by: "synonym" },
+		]);
+
+		// Accepting prop1 also suppresses competing_leverage even if prop2 were open.
+		await db.query(`
+			begin;
+			set local engine.job = 'old_system';
+			insert into offer (deal_id, property_id, round, from_party_id, from_role, offered_at, status) values
+				('${dCompeting}', '${prop2}', 3, '${landlordParty}', 'landlord', now() + interval '1 second', 'open'),
+				('${dCompeting}', '${prop1}', 2, '${landlordParty}', 'landlord', now() + interval '2 seconds', 'accepted');
+			commit;
+		`);
+		assert.deepEqual(await conceptsOf(dCompeting), [
+			{ concept: "example_intro_program", matched_by: "synonym" },
+			{ concept: "example_partner_program", matched_by: "synonym" },
+		]);
+
+		// dCashStartup has purchase without lender -> cash_deal_cya, client practice_stage = 'pre_opening' -> de_novo_startup,
+		// and how_found_detail -> example_referral_posture.
+		assert.deepEqual(await conceptsOf(dCashStartup), [
+			{ concept: "cash_deal_cya", matched_by: "structural" },
+			{ concept: "de_novo_startup", matched_by: "structural" },
+			{ concept: "example_referral_posture", matched_by: "synonym" },
+		]);
+
+		// Adding a lender removes cash_deal_cya.
+		await db.query(`
+			begin;
+			set local engine.job = 'old_system';
+			insert into deal_party (deal_id, party_id, role) values ('${dCashStartup}', '${lenderParty}', 'lender');
+			commit;
+		`);
+		assert.deepEqual(await conceptsOf(dCashStartup), [
+			{ concept: "de_novo_startup", matched_by: "structural" },
+			{ concept: "example_referral_posture", matched_by: "synonym" },
+		]);
+
+		// dRenewalLease has renews_lease_id set -> renewal_posture.
+		assert.deepEqual(await conceptsOf(dRenewalLease), [
+			{ concept: "renewal_posture", matched_by: "structural" },
+		]);
+	});
+});

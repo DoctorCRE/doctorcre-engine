@@ -852,3 +852,205 @@ test("a full replacement refuses hidden source rows and accepts the same revisio
 	assert.equal(earlier.revision.latest_version, 2);
 	await answer(await request(`${path}/2`, "dell"), 404);
 });
+
+test("partner drafts and review endpoints round-trip gate_on, supersedes, and phase/concept scopes and flag deal phase staleness", async () => {
+	const phaseDeal = randomUUID();
+	await db.query(`
+		begin;
+		set local engine.job = 'old_system';
+		insert into deal_kind (slug, label) values ('lease', 'Lease') on conflict (slug) do nothing;
+		insert into phase (slug, label) values
+			('negotiation', 'Negotiation'),
+			('legal', 'Legal'),
+			('dead', 'Dead')
+		on conflict (slug) do nothing;
+		insert into deal (id, name, kind, owner_user_id)
+		values ('${phaseDeal}', 'Example Phase Parity Deal', 'lease', '${joe}');
+		insert into deal_phase_change (deal_id, happened_at, phase)
+		values ('${phaseDeal}', now() - interval '2 hours', 'negotiation');
+		commit;
+	`);
+
+	// Create two base shared rules to supersede (out of UUID order to prove sorted output).
+	const createRule = async (title: string) =>
+		z.object({ item_id: z.uuid(), version: z.literal(1) }).parse(
+			await answer(
+				await request("knowledge/drafts", "joe", {
+					idempotency_key: randomUUID(),
+					kind: "company_rule",
+					revision: { title, notes: "Example rule notes" },
+					sources: [{ locator: "Example Policy Manual" }],
+					scopes: [{ phase: "negotiation" }],
+					topics: ["negotiation"],
+				}),
+				201,
+			),
+		);
+	const priorOne = await createRule("Prior rule one");
+	const priorTwo = await createRule("Prior rule two");
+	const expectedSupersedes = [priorOne.item_id, priorTwo.item_id].sort();
+
+	// Reject dead phase and duplicate supersedes_item_ids with 400, and non-company_rule gate_on with 422.
+	assert.partialDeepStrictEqual(
+		await answer(
+			await request("knowledge/drafts", "joe", {
+				idempotency_key: randomUUID(),
+				kind: "company_rule",
+				revision: { title: "Bad dead scope", notes: "Notes" },
+				sources: [{ locator: "Example Policy Manual" }],
+				scopes: [{ phase: "dead" }],
+				topics: ["negotiation"],
+			}),
+			400,
+		),
+		{ error: "invalid_field_value", fields: ["scopes"] },
+	);
+	assert.partialDeepStrictEqual(
+		await answer(
+			await request("knowledge/drafts", "joe", {
+				idempotency_key: randomUUID(),
+				kind: "company_rule",
+				revision: { title: "Duplicate supersedes", notes: "Notes" },
+				sources: [{ locator: "Example Policy Manual" }],
+				scopes: [{ phase: "negotiation" }],
+				topics: ["negotiation"],
+				supersedes_item_ids: [priorOne.item_id, priorOne.item_id],
+			}),
+			400,
+		),
+		{ error: "invalid_field_value", fields: ["supersedes_item_ids"] },
+	);
+	assert.partialDeepStrictEqual(
+		await answer(
+			await request("knowledge/drafts", "joe", {
+				idempotency_key: randomUUID(),
+				kind: "playbook",
+				revision: {
+					title: "Playbook with gate_on",
+					notes: "Notes",
+					gate_on: ["advisory"],
+				},
+				sources: [{ locator: "Example Policy Manual" }],
+				scopes: [],
+				topics: ["negotiation"],
+			}),
+			422,
+		),
+		{ error: "database_refused_the_statement" },
+	);
+
+	// Create company_rule with gate_on, phase + concept scopes, and supersedes_item_ids, then revise to v2.
+	const created = z.object({ item_id: z.uuid(), version: z.literal(1) }).parse(
+		await answer(
+			await request("knowledge/drafts", "joe", {
+				idempotency_key: randomUUID(),
+				kind: "company_rule",
+				revision: {
+					title: "Competing leverage email gate",
+					notes: "Verify leverage posture before sending stage email.",
+					gate_on: ["email_draft"],
+				},
+				sources: [{ locator: "Example Brokerage Standard" }],
+				scopes: [{ concept: "competing_leverage" }],
+				topics: ["negotiation"],
+				supersedes_item_ids: [priorTwo.item_id, priorOne.item_id],
+			}),
+			201,
+		),
+	);
+
+	await answer(
+		await request(`knowledge/${created.item_id}/revisions`, "dell", {
+			idempotency_key: randomUUID(),
+			version: 1,
+			revision: {
+				title: "Competing leverage email & save gate",
+				notes: "Verify leverage posture before sending or saving.",
+				gate_on: ["email_draft", "deal_save"],
+			},
+			sources: [{ locator: "Example Brokerage Standard v2" }],
+			scopes: [
+				{
+					deal_id: phaseDeal,
+					phase: "negotiation",
+					concept: "competing_leverage",
+				},
+			],
+			topics: ["negotiation"],
+			supersedes_item_ids: [priorTwo.item_id, priorOne.item_id],
+		}),
+		201,
+	);
+
+	const today = await businessDay();
+	await answer(
+		await request(`knowledge/${created.item_id}/2/decision`, "joe", {
+			idempotency_key: randomUUID(),
+			decision: "submit",
+		}),
+	);
+	await answer(
+		await request(`knowledge/${created.item_id}/2/decision`, "joe", {
+			idempotency_key: randomUUID(),
+			decision: "approve",
+			effective_on: today,
+			last_checked_on: today,
+		}),
+	);
+
+	const parityShape = z.object({
+		revision: revision.extend({
+			gate_on: z.array(z.string()),
+			supersedes: z.array(z.string()),
+			scopes: z.array(
+				z.looseObject({
+					deal_id: z.string().nullable(),
+					phase: z.string().nullable(),
+					concept: z.string().nullable(),
+				}),
+			),
+		}),
+	});
+	const detail = await read(
+		parityShape,
+		await request(`knowledge/${created.item_id}/2`, "dell"),
+	);
+	assert.deepEqual(detail.revision.gate_on, ["email_draft", "deal_save"]);
+	assert.deepEqual(detail.revision.supersedes, expectedSupersedes);
+	assert.deepEqual(detail.revision.scopes, [
+		{
+			id: detail.revision.scopes[0]?.id,
+			deal_kind: null,
+			practice_type: null,
+			practice_stage: null,
+			market_id: null,
+			market_city: null,
+			client_party_id: null,
+			deal_id: phaseDeal,
+			workflow_id: null,
+			todo_key: null,
+			phase: "negotiation",
+			concept: "competing_leverage",
+		},
+	]);
+	assert.deepEqual(detail.revision.stale_reasons, []);
+
+	// Moving the deal out of 'negotiation' marks the approved revision stale with deal_scope_changed.
+	await db.query(`
+		begin;
+		set local engine.job = 'old_system';
+		insert into deal_phase_change (deal_id, happened_at, phase)
+		values ('${phaseDeal}', now() - interval '1 hour', 'legal');
+		commit;
+	`);
+	const staleAfterPhaseMove = await read(
+		staleRead,
+		await request("knowledge/stale", "dell"),
+	);
+	assert.deepEqual(
+		staleAfterPhaseMove.revisions.find(
+			({ item_id }) => item_id === created.item_id,
+		)?.stale_reasons,
+		["deal_scope_changed"],
+	);
+});

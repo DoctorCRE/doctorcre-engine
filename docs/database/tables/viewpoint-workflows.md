@@ -191,6 +191,7 @@ flowchart LR
 
 | From table and columns                                                                    | To table and columns                                                          |
 | ----------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------- |
+| [company_document_template](next.company_document_template.md) (`todo_key`)               | [todo](next.todo.md) (`key`)                                                  |
 | [deal_plan_date](next.deal_plan_date.md) (`todo`)                                         | [todo](next.todo.md) (`key`)                                                  |
 | [deal_todo_progress](next.deal_todo_progress.md) (`changed_by_user_id`)                   | [app_user](next.app_user.md) (`id`)                                           |
 | [deal_todo_progress](next.deal_todo_progress.md) (`changed_for_user_id`)                  | [app_user](next.app_user.md) (`id`)                                           |
@@ -238,7 +239,7 @@ flowchart LR
 
 Numbers count foreign keys between the two areas.
 
-[Deals](viewpoint-deals.md) (7) · [Knowledge](viewpoint-knowledge.md) (6) · [Offers](viewpoint-offers.md) (1) · [Relationships](viewpoint-relationships.md) (1) · [Users and jobs](viewpoint-users-jobs.md) (20)
+[Deals](viewpoint-deals.md) (7) · [Knowledge](viewpoint-knowledge.md) (7) · [Offers](viewpoint-offers.md) (1) · [Relationships](viewpoint-relationships.md) (1) · [Users and jobs](viewpoint-users-jobs.md) (20)
 
 ## Tables
 
