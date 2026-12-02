@@ -1,0 +1,34 @@
+{
+  "schema": "doctorcre-leads-map.v1",
+  "contract": "carr-map-tour-v1",
+  "component_version": "1.3.0",
+  "mode": "search",
+  "default_frame": "Fit the existing Census place points for Mobile AL, Tallahassee FL and Dothan AL. Explicit market sets retain their own fit. Filters and refresh preserve the camera.",
+  "renderer": "MapLibre GL JS 6.4.1 (existing vendored distribution)",
+  "geometry": {
+    "url": "https://www2.census.gov/geo/tiger/GENZ2025/shp/cb_2025_us_state_500k.zip",
+    "download_sha256": "9cbfe171dad1555e11770c981d8f4db9e687a65c86f5bdae684eeb487e2e9b80",
+    "as_of": "2025",
+    "crs": "EPSG:4326",
+    "precision": "1:500,000 cartographic outline, clipped to lon -94..-77 and lat 23.5..37.5, simplified 0.0015 degrees for territory states and 0.01 for context states, coordinates rounded to 4 decimals, polygons under 0.00002 square degrees dropped",
+    "roles": "territory: Alabama, Florida, Georgia, Mississippi painted as land. context: neighbouring states painted as muted land. The background is water, so only the Gulf and Atlantic read as sea.",
+    "rights": "US Census public data; attribution displayed",
+    "purpose": "context only, no navigation"
+  },
+  "market_locations": {
+    "url": "https://www2.census.gov/geo/docs/maps-data/data/gazetteer/2025_Gazetteer/2025_Gaz_place_national.zip",
+    "download_sha256": "49644173a453469d9bd77fb7a493b027f87567e209edaf2078aac7543ac2ee29",
+    "precision": "place representative point, never a lead address"
+  },
+  "events": [
+    "market_select",
+    "filter_change",
+    "lead_select"
+  ],
+  "unknown_market": "Retained in the board and map member list with No location; never guessed, geocoded or placed at 0,0. Missing, malformed and ambiguous market points are unlocated.",
+  "membership": "Exact canonical lead IDs and counts from the current search, owner, stage and market filters; marker members plus no-location members equal the board.",
+  "selection": "One selected lead ID highlights its board card, map member and containing market marker; retain it through matching filters and clear it when excluded. A city group or terminal cluster exposes every member in a bounded map chooser. Opening a record preserves camera and closing restores the member focus. Census place groups never offer entrance navigation.",
+  "preview": "Hover or focus a marker to see its current count, place context and up to three lead titles. Escape dismisses without moving focus. Activation keeps the existing zoom, chooser and record behavior.",
+  "precision": "Market area only. Census place points never claim lead-address coordinates.",
+  "phone_stage": "All stages shows all filtered lanes; both stage selectors apply the same filter."
+}

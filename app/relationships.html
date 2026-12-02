@@ -1,0 +1,135 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta
+      name="viewport"
+      content="width=device-width,initial-scale=1,viewport-fit=cover"
+    />
+    <title>Relationships · DoctorCRE</title>
+    <link rel="icon" href="/icons/dealroom.svg" type="image/svg+xml" />
+    <script src="/js/theme-boot.js"></script>
+    <link rel="stylesheet" href="/css/tokens.css">
+    <link
+      rel="preload" as="style" data-font-stylesheet
+      href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;600&display=swap"
+    />
+    <link rel="stylesheet" href="/css/workspace.css" />
+    <link rel="stylesheet" href="/css/app-shell.css">
+    <link rel="stylesheet" href="/css/relationship-network.css" />
+  </head>
+  <body>
+    <div id="appShell"></div><script type="module" src="/js/app-shell.js"></script>
+    <a class="skip" href="#main">Skip to relationships</a>
+    <section data-layout-slot="sidebar" class="relationship-filters">
+      <label for="networkSearch">Find a relationship</label
+      ><input
+        id="networkSearch"
+        type="search"
+        maxlength="160"
+        placeholder="Name or practice"
+      /><details id="networkFilters" open>
+        <summary>Filter</summary>
+        <div>
+          <div id="networkKindFilter"></div>
+          <label for="networkTerritory">Territory</label
+          ><select id="networkTerritory">
+            <option value="">All territories</option></select
+          ><label for="networkVertical">Vertical</label
+          ><select id="networkVertical">
+            <option value="">All verticals</option></select
+          ><button type="button" id="networkReset">Clear filters</button
+          ><a href="/vendors">Vendors ↗</a><a href="/clients">Clients ↗</a>
+        </div>
+      </details>
+      <div data-layout-slot="status">
+        <time id="networkUpdated">Updating…</time
+        ><button
+          type="button"
+          id="networkRefresh"
+          data-layout-refresh
+          aria-label="Refresh relationships"
+        >
+          ↻
+        </button>
+      </div>
+    </section>
+    <div
+      data-layout-slot="tabs"
+      class="relationship-tabs"
+      role="tablist"
+      aria-label="Relationship views"
+    >
+      <button
+        type="button"
+        role="tab"
+        id="graphTab"
+        aria-selected="true"
+        aria-controls="graphView"
+      >
+        Network</button
+      ><button
+        type="button"
+        role="tab"
+        id="referralsTab"
+        aria-selected="false"
+        aria-controls="referralsView"
+        tabindex="-1"
+      >
+        Referrals
+      </button>
+    </div>
+    <main id="main" class="relationship-page">
+      <h1 class="app-page-title" data-layout-slot="title">Relationships</h1>
+      <p id="networkNotice" role="status" hidden></p>
+      <section id="graphView" role="tabpanel" aria-labelledby="graphTab">
+        <div class="relationship-graph-panel" data-relationship-surface>
+          <h2 id="networkHeading" class="sr-only" tabindex="-1">Relationship network</h2>
+          <div class="relationship-graph-head">
+            <div id="networkLegend" class="relationship-legend">
+              <span data-kind="vendor">◇ Vendors</span
+              ><span data-kind="client">○ Clients</span
+              ><span data-kind="lead">◎ Leads</span
+              ><span data-kind="deal">▣ Deals</span>
+            </div>
+            <div class="relationship-graph-tools">
+              <button id="networkZoomOut" type="button" aria-label="Zoom out">
+                −</button
+              ><button id="networkZoomIn" type="button" aria-label="Zoom in">
+                +</button
+              ><button id="networkFit" type="button">Fit</button>
+            </div>
+          </div>
+          <div
+            id="networkCanvas"
+            class="relationship-canvas"
+            aria-label="Relationship network"
+          ></div>
+          <button id="networkMore" type="button" hidden>
+            More connections
+          </button>
+        </div>
+        <section class="relationship-intros" data-relationship-surface>
+          <h2 tabindex="-1">Suggested introductions</h2>
+          <div id="networkIntroductions"></div>
+        </section>
+        <section class="relationship-directory" data-relationship-surface>
+          <h2 tabindex="-1">Directory <span id="networkCount"></span></h2>
+          <div id="networkNodes"></div>
+          <button id="networkMoreNodes" type="button" hidden>Show more</button>
+        </section>
+      </section>
+      <section
+        id="referralsView"
+        role="tabpanel"
+        aria-labelledby="referralsTab"
+        data-relationship-surface
+        hidden
+      >
+        <h2 tabindex="-1">Deals sent</h2>
+        <div id="networkReferrals"></div>
+      </section>
+    </main>
+    <script type="module" src="/js/relationship-network.js"></script>
+  </body>
+</html>

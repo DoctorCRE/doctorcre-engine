@@ -1,0 +1,88 @@
+<!doctype html>
+<html lang="en" data-theme="dark" data-density="comfortable" data-motion="full">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+  <meta name="description" content="DoctorCRE status — an independently reachable read of whether the app is serving and whether the record layer answered">
+  <title>Status · DoctorCRE</title>
+  <link rel="manifest" href="/manifest.webmanifest">
+  <link rel="apple-touch-icon" href="/icons/dealroom-192.png">
+  <link rel="icon" href="/icons/dealroom.svg" type="image/svg+xml">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <script src="/js/theme-boot.js"></script>
+  <link rel="stylesheet" href="/css/tokens.css">
+  <link rel="preload" as="style" data-font-stylesheet href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;600&display=swap">
+  <link rel="stylesheet" href="/css/system.css">
+  <link rel="stylesheet" href="/css/status.css">
+  <link rel="stylesheet" href="/css/app-shell.css">
+</head>
+<body>
+  <div id="appShell"></div><script type="module" src="/js/app-shell.js"></script>
+  <a class="skip" href="#main">Skip to the status</a>
+  <div data-layout-slot="status">
+    <a class="brand" href="/status" aria-label="DoctorCRE Status"><span class="brand-mark" aria-hidden="true">D</span><span>DoctorCRE <small>status</small></span></a>
+    <div class="global-controls pref-icons" role="group" aria-label="Presentation">
+      <p id="prefsLive" class="sr-only" aria-live="polite"></p>
+    </div>
+  </div>
+
+  <main id="main" class="shell">
+    <section class="card glass hero-card" aria-labelledby="pageTitle">
+      <div data-layout-slot="sidebar" class="hero">
+        <div>
+          <p class="eyebrow"><span class="orb" data-state="still" id="statusOrb" aria-hidden="true"></span> Reachable without signing in</p>
+          <h1 id="pageTitle">Status</h1>
+        </div>
+        <div class="hero-meta">
+          <button class="btn" type="button" data-layout-refresh id="retryRead" aria-label="Refresh" title="Refresh"><span aria-hidden="true">↻</span></button>
+        </div>
+      </div>
+      <p class="headline" id="statusHeadline">Updating…</p>
+      <p class="caption" id="statusAction">Nothing to do yet.</p>
+    </section>
+
+    <p class="sr-only" id="statusLive" aria-live="polite" role="status">Updating…</p>
+
+    <section class="card glass" data-section="coverage" aria-labelledby="coverageTitle">
+      <div class="card-heading"><div><p class="eyebrow">Coverage</p><h2 id="coverageTitle">Last updated</h2></div></div>
+      <div class="chip-bar" id="statusChips" aria-label="Coverage by read">
+        <span class="chip-label">Last updated</span>
+      </div>
+    </section>
+
+    <section class="card glass" data-section="lastKnown" id="lastKnownBlock" aria-labelledby="lastKnownTitle" hidden>
+      <div class="card-heading">
+        <div><p class="eyebrow">Stored on this device</p><h2 id="lastKnownTitle">Last known</h2></div>
+        <span class="as-of" id="lastKnownAsOf">unknown</span>
+      </div>
+      <div class="chip-bar" id="lastKnownChips" aria-label="Last known coverage"></div>
+      <p class="small">Last known availability</p>
+    </section>
+
+    <section class="card glass" data-section="providers" aria-labelledby="providersTitle">
+      <div class="card-heading"><div><p class="eyebrow">Outside this app</p><h2 id="providersTitle">Provider status pages</h2></div></div>
+      <ul class="link-list" id="providerLinks"></ul>
+      <p class="small">Links only. This page never calls them, so an outage here cannot be hidden by one there.</p>
+    </section>
+
+    <section class="card glass" data-section="integration_gaps" aria-labelledby="gapsTitle">
+      <div class="card-heading"><div><p class="eyebrow">Scoped evidence</p><h2 id="gapsTitle">Assurance health</h2></div></div>
+      <div id="assuranceScope" class="assurance-scope" role="group" aria-label="Assurance scope">
+        <label>Workflow<input id="assuranceWorkflow" type="text" maxlength="255" autocomplete="off" spellcheck="false"></label>
+        <label>Version<input id="assuranceVersion" type="number" min="1" step="1" inputmode="numeric"></label>
+        <label>Work request (optional)<input id="assuranceWorkRequest" type="text" maxlength="15" autocomplete="off" spellcheck="false"></label>
+        <button class="btn" id="readAssurance" type="button">Availability</button>
+      </div>
+      <p id="assuranceLive" class="sr-only" role="status" aria-live="polite" aria-atomic="true"></p>
+      <div id="integrationGaps"></div>
+    </section>
+  </main>
+
+  <footer class="shell">
+    <p class="small" id="statusIdentity">App build unknown</p>
+    <p class="small">DoctorCRE · Status · </p>
+  </footer>
+  <script type="module" src="/js/status.js"></script>
+</body>
+</html>

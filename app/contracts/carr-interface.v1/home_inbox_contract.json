@@ -1,0 +1,87 @@
+{
+  "schema_version": "home-inbox.v5",
+  "command_schema_version": "home-inbox-command.v1",
+  "producer": {
+    "repository": "DoctorCRE/carr-system",
+    "source_commit": "7aed79d0e4ebae9f39fd439bed9d2a25c78a4eb9"
+  },
+  "read": "read-home-inbox-v5",
+  "commands": [
+    "snooze-home-inbox",
+    "settle-home-inbox",
+    "unsettle-home-inbox"
+  ],
+  "max_items": 1000,
+  "max_notification_rows": 10000,
+  "command_min_items": 1,
+  "command_max_items": 100,
+  "versions": "opaque strings",
+  "retry": "same idempotency key and exact arguments",
+  "merge_dependency": "Server contract must be deployed before this application is merged.",
+  "projection": {
+    "schema_version": "home-inbox.v5",
+    "read_verb": "read-home-inbox-v5",
+    "item_fields": {
+      "context_label": "string|null; deal or notification subject name",
+      "due_on": "YYYY-MM-DD|null; canonical action due date",
+      "open_url": "string|null; relative destination or source notification deep link",
+      "kind_label": "Task|Call follow-up|Call|Reply draft|Update|Fact review|Tour feedback",
+      "merged_source_ids": "UUID[]; canonical source IDs collapsed into this card",
+      "action_id": "UUID|null; next_action or capture_post_call_action ID for complete-one-action",
+      "action_version": "integer|null; canonical action version, sent as complete-one-action base_version",
+      "deal_id": "UUID|null; owning deal for completion readback, null for non-deal work",
+      "auto_settled": "boolean; canonical resolution placed this item in Settled without a disposition write",
+      "review_reference": "Optional or null home-review.v1 reference. Only open actions, pending reply drafts and pending fact reviews. Missing references preserve source links.",
+      "completed_at": "UTC ISO-8601 instant|null; proven canonical completion, never activity or ingestion time",
+      "waiting_on": "null|{identity:{kind:party|actor,id:UUID,display_name:string|null,available:boolean},reason:string,evidence:string[],version:integer}; explicit canonical identity only, null for unknown or completed work",
+      "waiting_version": "integer; independent relationship version, 0 before the first command; pass as waiting command base_version"
+    },
+    "sections": [
+      "inbox",
+      "working",
+      "held",
+      "done",
+      "snoozed",
+      "settled"
+    ],
+    "done_window_days": 7,
+    "notification_subject_types": [
+      "deal",
+      "loop",
+      "call",
+      "email",
+      "doc_conversation_request"
+    ],
+    "limit": 1000,
+    "truncated": "boolean; the item limit or 10000-notification scan bound was exceeded",
+    "ordering": "Unfinished first, newest activity first, item ID as tie breaker",
+    "completion": "Only task items have action_id and action_version. Complete the representative action only; merged_source_ids are display provenance, never a bulk completion instruction. No task reopening verb is added.",
+    "auto_settle_source_types": [
+      "next_action",
+      "capture_post_call_action",
+      "email_proposal",
+      "fact_review",
+      "tour_feedback"
+    ],
+    "settlement": "Canonical done tasks, sent replies, resolved fact reviews and received tour feedback settle automatically. A future snooze and explicit un-settle take precedence. Notification completion and call-processing completion do not prove all underlying work resolved. Tour feedback resolves only for the exact share grant that received a client shortlist or comment. Versions remain the existing disposition-command authority; retry exact requests and hydrate receipts through this read.",
+    "completion_time": "Done ordinary tasks use the exact complete-one-action, complete-action or complete-deal-item event, superseded by reopen-one-action. Done call actions use completed_at. Sent replies use send_result.sent_at. Open work, unsupported sources and unproven legacy completions return null. Later notifications never move completion. Clients group by America/Chicago."
+  },
+  "fallback": {
+    "read": "read-home-inbox-v4",
+    "schema_version": "home-inbox.v4",
+    "condition": "unknown_tool only",
+    "notice": "Waiting identity unavailable. Showing cards without waiting controls.",
+    "fallback": {
+      "read": "read-home-inbox-v3",
+      "schema_version": "home-inbox.v3",
+      "condition": "unknown_tool only",
+      "notice": "Completion times unavailable. Showing completed work without claiming a completion date.",
+      "fallback": {
+        "read": "read-home-inbox-v2",
+        "schema_version": "home-inbox.v2",
+        "condition": "unknown_tool only",
+        "notice": "Automatic settlement unavailable. Showing the earlier inbox; completed items may still need review."
+      }
+    }
+  }
+}

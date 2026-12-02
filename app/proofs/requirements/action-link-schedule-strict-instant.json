@@ -1,0 +1,21 @@
+{
+  "schema": "carr-production-proof-plan.v1",
+  "requirement_id": "action-link-schedule-strict-instant",
+  "targets": ["app"],
+  "assertions": [{
+    "id": "deployed-action-link-strict-schedule",
+    "predicate": "After matching the merged source to /app-release, run node scripts/prove-action-link-schedule-strict-instant.mjs --origin https://app.doctorcre.com --timeout-ms 30000. Read artifact-manifest.json, require matching source identity, select js/ui-action.generated.js and its imported graph from the manifest and verify every executed asset digest. Execute mountActionLink with synthetic ports. Invalid calendars, missing zones, nonfinite values and invalid offsets must show unavailable with only Reload. Valid UTC, numeric offsets, leap dates, fractional seconds and null schedules preserve independent IANA formatting. Observe manual recovery, no automatic approval, exact retry keys, authorization retirement and disposal. Retain the release identity, manifest hash, asset hashes and every executed assertion. No business writes or private records are used. The registered app live-walk runner binds deployed release identity; this CLI receipt is additionally required for behavioral proof.",
+    "runner": "app-release-live-walk.v1",
+    "expected_result": "Exit 0 with passed receipt and executed assertions. Contradictions exit 1. Missing release or asset evidence and deadlines exit 78 and leave the unit landed-unproven. Fixture execution alone does not prove production.",
+    "input_class": "Read-only deployed module bytes with synthetic browser request ports and draft records",
+    "deadline_seconds": 30
+  }],
+  "safety": {
+    "read_only": true,
+    "no_sends": true,
+    "max_requests": 10,
+    "max_records": 30,
+    "max_runtime_seconds": 30,
+    "max_artifact_bytes": 65536
+  }
+}

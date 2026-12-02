@@ -1,0 +1,13 @@
+/* Public shell (signed-out home, offline, refusal): the same token roles as the app. */
+@import url("/css/tokens.css");
+:root { font: var(--font-size-2)/var(--line-height-body) var(--font-text); }
+body { margin: 0; min-height: 100vh; display: grid; place-items: center; background: var(--ground); color: var(--fg); }
+.shell-home main { max-width: 32rem; padding: var(--space-6); text-align: center; }
+.shell-offline main { max-width: 30rem; padding: var(--space-6); text-align: center; }
+.shell-refusal main { max-width: 32rem; padding: var(--space-6); }
+.shell-home .mark { width: 5rem; height: 5rem; border-radius: var(--radius-3); }
+.shell-home h1, .shell-refusal h1 { margin: var(--space-4) 0 var(--space-2); font-size: var(--font-size-4); font-weight: var(--font-weight-strong); line-height: var(--line-height-heading); }
+.shell-home p, .shell-offline p, .shell-refusal p { color: var(--fg-muted); }
+.shell-home a, .shell-refusal a { color: var(--fg); text-decoration-color: var(--accent); text-decoration-thickness: 2px; text-underline-offset: 3px; }
+.shell-offline strong { color: var(--fg); }
+a:focus-visible { outline: var(--focus-width) solid var(--focus-ring); outline-offset: 2px; }

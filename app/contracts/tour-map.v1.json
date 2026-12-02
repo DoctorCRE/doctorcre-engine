@@ -1,0 +1,39 @@
+{
+  "schema": "doctorcre-tour-map.v1",
+  "contract": "carr-map-tour-v1",
+  "version": "1.2.0",
+  "producer": {
+    "repository": "jbookout/carr-system",
+    "pull_request": "https://github.com/jbookout/carr-system/pull/1443",
+    "source_commit": "edf9c2d74a7e64070f8c2dc5189ea8b6181af435",
+    "contract_path": "workspace/contracts/market-map-route-planning.v1.json",
+    "module_path": "mcp-server/src/tour-map-route-state.js",
+    "sha256": "22ce47404fe11be4f0fa4d4d6b1f5c89b131ecac6e14332471e854bf27e6d2c2"
+  },
+  "consumer_module": "tours/vendor/tour-map-route-state.js",
+  "read_adapter": "accepted routes from /api/tours/detail; missing geometry remains unknown",
+  "read_compatibility": {
+    "version": "1.0.0",
+    "module": "tours/itinerary-map.js",
+    "appointment_producer_contract": "contracts/tour-composer.v1.json",
+    "equal_appointment_instants": "Producer-legal equal ISO UTC instants retain their exact start/end strings and fixed state. All other appointment validation remains in the unchanged pinned canonical module.",
+    "optional_geometry": "Unusable optional stop coordinates become unknown non-navigable locations; route identity and order still require canonical validation."
+  },
+  "navigation_requirements": "Approved entrance evidence from the pinned authenticated Tour detail contract, exact-route complete promotion receipt, current rendered component version and authenticated user_ref. Navigation is hidden on missing, mismatched or expired evidence.",
+  "maplibre": {
+    "version": "6.4.1",
+    "source": "tours/vendor/maplibre-gl-6.4.1 vendored distribution",
+    "style": "ordered-stop fallback until a basemap style is configured; no paid key or external tiles"
+  },
+  "navigation_evidence": {
+    "schema": "tour-navigation-evidence.v1",
+    "producer_repository": "DoctorCRE/carr-system",
+    "producer_commit": "838237d3cef0c4e783ccc26aff180759890b3818",
+    "producer_contract": "mcp-server/src/tour-navigation-contract.ts",
+    "producer_fixture": "mcp-server/test/fixtures/tour-navigation-evidence.ts",
+    "consumer": "src/ui/tour-navigation.ts",
+    "component_registry_version": "maplibre-6.4.1",
+    "max_age_ms": 300000,
+    "return_binding": "user, session, tour, route UUID and version, projection version/digest, promotion receipt UUID/digest"
+  }
+}

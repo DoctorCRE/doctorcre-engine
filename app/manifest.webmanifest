@@ -1,0 +1,12 @@
+{
+  "name": "DoctorCRE Workspace",
+  "short_name": "DoctorCRE",
+  "description": "Joe and Dell's shared CRE workspace",
+  "id": "/",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "background_color": "#111419",
+  "theme_color": "#111419",
+  "lang": "en"
+}

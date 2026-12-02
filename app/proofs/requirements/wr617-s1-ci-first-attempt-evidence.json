@@ -1,0 +1,31 @@
+{
+  "schema": "carr-production-proof-plan.v1",
+  "requirement_id": "wr617-s1-ci-first-attempt-evidence",
+  "targets": ["app"],
+  "assertions": [
+    {
+      "id": "release-includes-ci-evidence-change",
+      "predicate": "After merge and deployment, the registered app observer verifies that the production app release source commit contains this PR's merge commit. Release ancestry alone does not prove CI evidence retention.",
+      "runner": "app-release-live-walk.v1",
+      "expected_result": "The observer records verified production app release ancestry. This assertion remains unproven until that observation runs.",
+      "input_class": "read-only public app release identity and immutable app Git history",
+      "deadline_seconds": 300
+    },
+    {
+      "id": "main-first-attempt-evidence-retained",
+      "predicate": "As an explicit pending observation step of the app runner, a reviewer reads a later CI push run on main containing this PR's merge commit, at run_attempt 1. The run retains four browser-results artifacts for 14 days, with per-shard native JUnit XML at out/browser-results/junit.xml. Artifact names bind the tested SHA, run ID, attempt 1 and native shard number. All four native shard jobs and the required test aggregate succeed. Each shard's critical-scenario assertion succeeds; the native XML collectively records exactly one passing, unskipped observation for each of the 23 required critical identities, including nested identities. Missing, duplicate, unsuccessful or rerun-only evidence fails this first-attempt observation. Read metadata and bounded native JUnit summaries only; if the budget cannot establish every condition, leave the observation pending. Artifacts are diagnostics, never inputs to aggregate success. Failed-only reruns use GitHub-retained successful job results without requiring those shards to emit new artifacts.",
+      "runner": "app-release-live-walk.v1",
+      "expected_result": "A read-only reviewer records the main run URL, tested SHA, run ID, attempt 1, four shard job conclusions, required test aggregate conclusion, artifact IDs, retention metadata and the 23 passing critical identities from per-shard native JUnit XML. The app runner's automatic release check cannot establish this condition; its explicit observation step stays pending until that evidence is inspected. No existing PR run or synthetic report is claimed as main execution proof.",
+      "input_class": "read-only GitHub CI job metadata and retained first-attempt per-shard native JUnit XML; explicit pending observation step",
+      "deadline_seconds": 300
+    }
+  ],
+  "safety": {
+    "read_only": true,
+    "no_sends": true,
+    "max_requests": 20,
+    "max_records": 1000,
+    "max_runtime_seconds": 300,
+    "max_artifact_bytes": 1048576
+  }
+}

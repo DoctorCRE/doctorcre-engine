@@ -1,0 +1,140 @@
+/* Tour day (V2): the in-car view of one tour. Stops, the open property, notes
+   and the capture dock. Every value is a token role (tokens arrive through
+   css/app-shell.css). The accent marks the record
+   action; recording is a word plus a double danger border, never a pulse.
+   The dock geometry below is load-bearing for the shared status band. */
+
+* { box-sizing: border-box; }
+body { min-height: 100dvh; margin: 0; background: var(--ground); color: var(--fg); font: var(--font-size-2) / var(--line-height-body) var(--font-text); }
+button, a, summary { touch-action: manipulation; }
+button { min-height: 48px; padding: var(--space-2) var(--space-4); border: var(--hairline-width) solid var(--hairline-strong); border-radius: var(--radius-2); background: var(--surface-2); color: var(--fg); font: inherit; cursor: pointer; transition: background-color var(--duration-hover) var(--ease-out), border-color var(--duration-hover) var(--ease-out); }
+button:hover:not(:disabled) { border-color: var(--fg-quiet); background: var(--surface-3); }
+button:disabled { opacity: 0.45; cursor: default; }
+button:focus-visible, a:focus-visible, summary:focus-visible { outline: var(--focus-width) solid var(--focus-ring); outline-offset: 2px; }
+a { color: var(--fg); }
+h1, h2, h3 { margin: 0; color: var(--fg); font-family: var(--font-text); font-weight: var(--font-weight-strong); line-height: var(--line-height-heading); }
+h1 { font-size: var(--font-size-5); letter-spacing: -0.02em; }
+h2 { margin: 0 0 var(--space-4); font-size: var(--font-size-3); }
+h3 { margin: 0 0 var(--space-2); font-size: var(--font-size-2); }
+p { margin: var(--space-2) 0; }
+
+#tour-day { display: grid; grid-template-areas: "title" "status" "content" "capture"; grid-template-rows: auto auto minmax(0, 1fr) auto; height: calc(100dvh - var(--layout-bottom, 0px) - var(--space-6) - var(--space-4)); width: 100%; min-width: 0; padding: var(--space-4); }
+.day-title { grid-area: title; }
+#day-status { grid-area: status; }
+#day-empty, .day-grid { grid-area: content; }
+.day-title { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--space-3); }
+.freshness { display: flex; align-items: center; gap: var(--space-2); color: var(--fg-muted); font-size: var(--font-size-1); font-variant-numeric: tabular-nums; }
+.freshness button { width: 48px; padding: 0; border-color: transparent; background: transparent; color: var(--fg-muted); font-size: var(--font-size-3); }
+#day-status { min-height: 24px; color: var(--fg-muted); }
+
+/* A tour in hand shows the route, the stop and the capture dock; without one
+   the page shows a single authored panel that says why and where to go. */
+#tour-day:not([data-state="ready"]) :is(.day-grid, .capture-dock) { display: none; }
+.day-empty { display: none; max-width: 560px; margin-top: var(--space-4); }
+#tour-day[data-state="unavailable"] .day-empty { display: block; }
+.day-empty p { color: var(--fg-muted); }
+.day-empty-link { display: inline-flex; align-items: center; min-height: 48px; margin-top: var(--space-3); padding: var(--space-2) var(--space-4); border: var(--hairline-width) solid var(--hairline-strong); border-radius: var(--radius-2); background: var(--surface-2); font-weight: var(--font-weight-strong); text-decoration: none; }
+.day-empty-link:hover { border-color: var(--fg-quiet); background: var(--surface-3); }
+
+.day-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 300px), 1fr)); gap: var(--panel-gap); align-items: start; min-height: 0; overflow-y: auto; overscroll-behavior: contain; }
+.day-panel { min-width: 0; padding: var(--space-5); border: var(--hairline-width) solid var(--hairline); border-radius: var(--panel-radius); background: var(--surface-1); }
+
+/* Stops retain a shape cue for the current property. */
+#day-stops { display: grid; gap: var(--space-1); margin: var(--space-4) 0 0; padding: 0; list-style: none; }
+.day-stop { display: grid; grid-template-columns: 44px minmax(0, 1fr); gap: var(--space-3); width: 100%; padding: var(--space-3); border-color: transparent; background: transparent; text-align: left; }
+.day-stop:hover:not(:disabled) { border-color: transparent; background: var(--surface-2); }
+.day-stop[aria-current] { border-color: var(--hairline-strong); background: var(--surface-2); box-shadow: inset 3px 0 0 var(--fg-muted); }
+.stop-letter { display: grid; place-items: center; height: 44px; border: var(--hairline-width) solid var(--hairline-strong); border-radius: 50%; color: var(--fg); font-size: var(--font-size-2); font-weight: var(--font-weight-strong); }
+.day-stop[aria-current] .stop-letter { border: 2px solid var(--fg); color: var(--fg); }
+.day-stop strong, .day-stop small { display: block; overflow-wrap: anywhere; }
+.day-stop strong { font-weight: var(--font-weight-strong); }
+.day-stop small { margin-top: 2px; color: var(--fg-muted); font-size: var(--font-size-1); }
+.day-stop .stop-contact { color: var(--fg); }
+.stop-eyebrow { color: var(--fg-muted); font-size: var(--font-size-1); font-variant-numeric: tabular-nums; }
+
+/* The open property. */
+.property-open { display: block; width: 100%; margin: var(--space-2) 0 var(--space-4); padding: 0; border: 0; background: transparent; text-align: left; }
+.property-open:hover:not(:disabled) { background: transparent; }
+.property-open h2 { margin-bottom: var(--space-2); font-size: var(--font-size-4); letter-spacing: -0.01em; }
+.property-address { color: var(--fg-muted); overflow-wrap: anywhere; }
+.property-facts { display: grid; grid-template-columns: 1fr 1fr; gap: 0 var(--space-4); margin: var(--space-4) 0; }
+.property-facts div { min-width: 0; padding: var(--space-3) 0; border-top: var(--hairline-width) solid var(--hairline); overflow-wrap: anywhere; }
+.property-facts dt { color: var(--fg-muted); font-size: var(--font-size-1); }
+.property-facts dd { margin: 2px 0 0; font-variant-numeric: tabular-nums; }
+.property-actions { display: flex; flex-wrap: wrap; gap: var(--space-2); }
+.property-actions a { display: inline-flex; align-items: center; min-height: 48px; padding: var(--space-2) var(--space-4); border: var(--hairline-width) solid var(--hairline-strong); border-radius: var(--radius-2); background: var(--surface-2); text-decoration: none; }
+.property-actions a:hover { border-color: var(--fg-quiet); background: var(--surface-3); }
+.property-actions a.primary { background: var(--fg); color: var(--ground); border-color: var(--fg); font-weight: var(--font-weight-strong); }
+.property-actions a.navigation-alternate { border-color: transparent; background: transparent; text-decoration: underline; }
+.access-note { padding: var(--space-3) var(--space-4); border-left: 2px solid var(--status-info); border-radius: 0 var(--radius-2) var(--radius-2) 0; background: var(--surface-2); overflow-wrap: anywhere; }
+
+/* Notes. */
+.note-card { display: block; width: 100%; margin-top: var(--space-3); padding: var(--space-4); border-color: var(--hairline); background: var(--surface-2); text-align: left; }
+.note-card p { color: var(--fg); overflow-wrap: anywhere; }
+.note-card small, .note-state { color: var(--fg-muted); font-size: var(--font-size-1); }
+
+/* Capture has its own row above the shared status band. */
+.capture-dock { grid-area: capture; display: grid; grid-template-columns: 48px minmax(160px, 340px) 48px; gap: var(--space-3); width: min(540px, 100%); margin: var(--space-3) auto 0; padding: var(--space-2); border: var(--hairline-width) solid var(--hairline-strong); border-radius: var(--radius-3); background: var(--surface-1); }
+.capture-dock button, body.has-app-layout .capture-dock button { min-height: 62px; }
+.capture-dock #day-record { border-color: var(--accent); background: var(--accent); color: var(--on-accent); font-size: var(--font-size-2); font-weight: var(--font-weight-strong); }
+.capture-dock #day-record:hover:not(:disabled) { border-color: var(--accent-hover); background: var(--accent-hover); }
+.capture-dock #day-record[data-recording] { border: 3px double var(--status-danger); background: var(--surface-3); color: var(--status-danger-ink); }
+.capture-dock #day-record span { margin-right: var(--space-2); }
+
+/* Dialogs. */
+dialog { width: min(1100px, calc(100% - 32px)); max-height: 88dvh; padding: var(--space-5); border: var(--hairline-width) solid var(--hairline-strong); border-radius: var(--panel-radius); background: var(--surface-1); color: var(--fg); box-shadow: var(--shadow-overlay); }
+dialog::backdrop { background: var(--scrim); }
+.dialog-heading { display: flex; align-items: center; justify-content: space-between; gap: var(--space-5); margin-bottom: var(--space-5); }
+.dialog-heading h2 { margin: 0; }
+.dialog-heading button { border-color: transparent; background: transparent; color: var(--fg-muted); font-size: var(--font-size-3); }
+.dialog-grid { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: var(--space-5); }
+details { padding: var(--space-3) 0; border-top: var(--hairline-width) solid var(--hairline); }
+summary { display: flex; align-items: center; min-height: 48px; color: var(--fg); font-weight: var(--font-weight-strong); cursor: pointer; }
+details p { white-space: pre-wrap; overflow-wrap: anywhere; }
+audio { width: 100%; max-width: 100%; margin: var(--space-3) 0; }
+
+/* Map chrome only; the MapLibre style is untouched. Pins carry no transform
+   of their own because MapLibre positions markers with one. */
+.itinerary-stage { position: relative; height: 280px; overflow: hidden; border: var(--hairline-width) solid var(--hairline); border-radius: var(--radius-3); background: var(--surface-2); }
+.itinerary-map { width: 100%; height: 100%; }
+.itinerary-pin { min-width: 44px; min-height: 44px; padding: var(--space-1); border: 2px solid var(--fg); border-radius: 50%; background: var(--surface-1); color: var(--fg); font-size: var(--font-size-2); font-weight: var(--font-weight-strong); transition: none; }
+.itinerary-pin:hover:not(:disabled) { background: var(--surface-3); }
+.itinerary-pin.selected { border-color: var(--accent); background: var(--accent); color: var(--on-accent); }
+.itinerary-pin.approximate { border-style: dashed; }
+.day-map-state { margin: var(--space-1) 0; color: var(--fg-muted); font-size: var(--font-size-1); }
+.maplibregl-ctrl-attrib { color: var(--fg-muted); }
+.maplibregl-ctrl-attrib a { color: inherit; }
+
+#day-notes { margin-top: var(--space-5); }
+
+/* Color Assist: the current stop and recording gain a second, shape cue. */
+:root[data-color-assist="on"] .day-stop[aria-current] { border-style: double; border-width: 3px; }
+:root[data-color-assist="on"] .itinerary-pin.selected { border-style: double; border-width: 4px; }
+
+@media (max-width: 720px) {
+  #tour-day { padding: var(--space-3); }
+  .day-title { align-items: start; }
+  h1 { font-size: var(--font-size-4); }
+  .freshness { gap: var(--space-1); }
+  .day-grid { display: flex; flex-direction: column; gap: var(--space-4); }
+  .day-panel { width: 100%; padding: var(--space-4); }
+  .stop-panel { order: 0; }
+  .route-panel { order: 1; }
+  .property-open h2 { font-size: var(--font-size-4); }
+  .itinerary-stage { height: 220px; }
+  .capture-dock { grid-template-columns: 44px minmax(0, 1fr) 44px; gap: var(--space-2); padding: var(--space-2); }
+  .capture-dock button, body.has-app-layout .capture-dock button { min-height: 60px; padding: var(--space-2); }
+  dialog { width: calc(100% - 20px); padding: var(--space-4); }
+  .dialog-grid { grid-template-columns: 1fr; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { animation: none !important; transition: none !important; scroll-behavior: auto !important; }
+}
+
+#day-dialog { width: min(1100px, calc(100vw - 20px)); max-width: none; }
+
+.day-grid :is(button, a, summary) { scroll-margin-block: var(--space-3); }
+
+.has-app-layout:has(#tour-day) .app-layout { grid-template-columns: minmax(0, 1fr); }
+.has-app-layout:has(#tour-day) :is(#appSidebar, #appToday, .app-layout-tabbar, #appSidebarToggle, #appTodayToggle) { display: none; }

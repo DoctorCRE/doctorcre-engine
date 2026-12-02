@@ -1,0 +1,88 @@
+<!doctype html>
+<html lang="en" data-theme="dark" data-density="comfortable" data-motion="full">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+  <meta name="description" content="DoctorCRE updates">
+  <title>Updates · DoctorCRE</title>
+  <link rel="manifest" href="/manifest.webmanifest">
+  <link rel="apple-touch-icon" href="/icons/dealroom-192.png">
+  <link rel="icon" href="/icons/dealroom.svg" type="image/svg+xml">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <script src="/js/theme-boot.js"></script>
+  <link rel="stylesheet" href="/css/tokens.css">
+  <link rel="preload" as="style" data-font-stylesheet href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;600&display=swap">
+  <link rel="stylesheet" href="/css/system.css">
+  <link rel="stylesheet" href="/css/notifications.css">
+  <link rel="stylesheet" href="/css/record-panel.css">
+  <link rel="stylesheet" href="/css/since-last-visit.css">
+  <link rel="stylesheet" href="/css/app-shell.css">
+</head>
+<body>
+  <div id="appShell"></div><script type="module" src="/js/app-shell.js"></script>
+  <a class="skip" href="#main">Skip to the notifications</a>
+  <div data-layout-slot="status">
+
+
+
+    <div class="global-controls pref-icons" role="group" aria-label="Presentation">
+      <p id="prefsLive" class="sr-only" aria-live="polite"></p>
+    </div>
+  </div>
+
+  <main id="main" class="shell updates-shell">
+    <h1 id="pageTitle" tabindex="-1" data-layout-slot="title">Updates <span class="title-count" id="unreadLine"></span></h1>
+
+    <nav class="updates-tabs" id="updatesTabs" data-layout-slot="tabs" aria-label="Updates views" hidden>
+      <button class="btn" type="button" data-updates-tab="all" aria-pressed="true">All updates</button>
+      <button class="btn" type="button" data-updates-tab="decide" data-attention-tab aria-pressed="false" hidden>Decide now</button>
+      <button class="btn" type="button" data-updates-tab="sweep" data-attention-tab aria-pressed="false" hidden>Sweeps</button>
+      <button class="btn" type="button" data-updates-tab="quiet" data-attention-tab aria-pressed="false" hidden>Quiet activity</button>
+      <button class="btn" type="button" data-updates-tab="partner" aria-pressed="false">Your partner</button>
+      <button class="btn" type="button" data-updates-tab="filings" aria-pressed="false">Filed by the assistant</button>
+      <button class="btn" type="button" data-updates-tab="client_portal" aria-pressed="false">Client portal</button>
+      <button class="btn" type="button" data-updates-tab="tour_feedback" aria-pressed="false">Tour feedback<span data-scope-count></span></button>
+      <button class="btn" type="button" data-updates-tab="asks" aria-pressed="false">Asks<span data-scope-count></span></button>
+    </nav>
+    <p class="sr-only" id="feedLive" aria-live="polite" role="status">Loading notifications…</p>
+
+    <section class="updates-panel" data-section="feed" id="feedBlock" aria-labelledby="feedTitle">
+      <div class="panel-head">
+        <h2 id="feedTitle">Notifications</h2>
+        <span class="as-of" id="feedAsOf"></span>
+        <button class="btn icon-btn" type="button" data-layout-refresh id="retryRead" aria-label="Refresh" title="Refresh">↻</button>
+        <button class="btn" type="button" id="unreadOnly" aria-pressed="false">Unread only</button>
+        <button class="btn" type="button" id="markAllRead" hidden>Mark all read</button>
+      </div>
+      <div class="panel-more" id="filingControls" hidden>
+        <label>Filing day <input type="date" id="filingDay"></label>
+        <p class="caption" id="filingCount" role="status"></p>
+        <p class="caption" id="filingStatus" role="status"></p>
+      </div>
+      <p class="quiet-banner" id="quietNowBanner" data-quiet="off" hidden></p>
+      <div class="state-block" id="feedState" data-state="loading"><h3 id="feedStateTitle">Loading notifications…</h3><p class="state-hint" id="feedStateHint"></p></div>
+      <ul class="update-list" id="feedList"></ul>
+      <div class="panel-more">
+        <button class="btn" type="button" id="feedMore" hidden>Show more</button>
+        <button class="btn" type="button" id="reopenUpdate" hidden>Reopen last record</button>
+        <p class="caption" id="feedMoreState" role="status"></p>
+      </div>
+    </section>
+
+    <section class="updates-panel" data-section="activity" id="activityBlock" aria-labelledby="activityTitle" hidden>
+      <div class="panel-head">
+        <h2 id="activityTitle">Who did what</h2>
+      </div>
+      <div class="state-block" id="activityState" data-state="unavailable" hidden><h3>Recent activity is unavailable</h3><button class="btn" type="button" id="retryActivity" hidden>Retry</button></div>
+      <ul class="update-list" id="activityList"></ul>
+      <div class="panel-more"><button class="btn" type="button" id="activityMore" hidden>Show more</button><p class="caption" id="activityMoreState" role="status" aria-live="polite"></p></div>
+    </section>
+    <dialog id="updateRecord"></dialog>
+  </main>
+
+  <div id="receiptDock" class="receipt-dock" role="group" aria-label="Command feedback"></div>
+  <footer class="shell"><p class="small">DoctorCRE · Updates</p></footer>
+  <script type="module" src="/js/notifications.js"></script>
+</body>
+</html>

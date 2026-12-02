@@ -1,0 +1,27 @@
+{
+  "schema": "doctorcre-notification-preferences-synthetic.v1",
+  "captures": [
+    {
+      "verb": "read-notification-preferences",
+      "payload": {
+        "ok": true,
+        "exists": true,
+        "device_opt_in": false,
+        "quiet_hours_start": null,
+        "quiet_hours_end": null,
+        "timezone": "UTC",
+        "version": 3,
+        "quiet_now": false
+      }
+    },
+    {
+      "verb": "notification-feed",
+      "payload": {
+        "ok": true,
+        "unread_count": 0,
+        "quiet_now": false,
+        "notifications": []
+      }
+    }
+  ]
+}

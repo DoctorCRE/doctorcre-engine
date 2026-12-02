@@ -1,0 +1,26 @@
+.DS_Store
+.env
+.env.*
+!.env.example
+node_modules/
+dist/
+build/
+coverage/
+.venv/
+__pycache__/
+*.pyc
+
+test-artifacts/
+/tours/day-shell.generated.js
+/js/ui-*.generated.js
+/out/
+# Ad-hoc screen captures; the journeys write their evidence under /.e2e/.
+mobile-a11y-evidence/
+
+# e2e runner output (report, artifacts, logs, local replay cache).
+/.e2e/
+/playwright/.auth/
+
+/public-shell/sw.js
+
+/tsconfig.*.generated.json
