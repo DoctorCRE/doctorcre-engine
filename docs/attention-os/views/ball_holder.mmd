@@ -1,0 +1,31 @@
+---
+config:
+  layout: elk
+  flowchart:
+    htmlLabels: false
+---
+flowchart TD
+    n0(["Eligible proposal created"]):::terminal
+    n1["AO-5 · Assign one authorized partner"]:::step
+    n2(["Holder opens exact proposal"]):::worker
+    n3{{"AO-6 · Pending, current holder and access?"}}:::gate
+    n4["Transfer and write one ask atomically"]:::step
+    n5(["409 handoff_changed · reload"]):::terminal
+    n6(["404 not_found · withhold"]):::terminal
+    n7["AO-7 · Pending proposal settles"]:::stage
+    n8(["Proposal inactive and ask cleared"]):::terminal
+    n0 -->|"Use explicit routing, Deal owner or sole To partner"| n1
+    n1 -->|"Persist ball_user_id and recheck source"| n2
+    n2 -->|"Pass with expected holder and save key"| n3
+    n3 -->|"All checks pass"| n4
+    n3 -->|"Holder or status changed"| n5
+    n3 -->|"Missing source or access"| n6
+    n5 -.->|"Read current proposal"| n2
+    n4 -->|"Terminal proposal state committed"| n7
+    n7 -->|"Resolve open ask in same transaction"| n8
+
+    classDef stage fill:#dcebf8,stroke:#315675,color:#10283b
+    classDef step fill:#edf3f8,stroke:#597187,color:#132638
+    classDef worker fill:#d7f0e8,stroke:#357369,color:#133c36
+    classDef gate fill:#fff0c9,stroke:#89641f,color:#3f2b0b
+    classDef terminal fill:#f0f0f0,stroke:#666666,color:#202020
