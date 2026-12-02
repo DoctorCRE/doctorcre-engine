@@ -508,8 +508,9 @@ export function openXmlPackage(bytes: Buffer) {
 	return entries;
 }
 
-const xmlMediaType = /(?:[+/]xml|\.vmlDrawing)(?: *;|$)/i;
-const xmlStart = /^(?:\xef\xbb\xbf|\xff\xfe|\xfe\xff)?[ \t\r\n]*</;
+const xmlMediaType = /^(?:[^;]*[+/]xml(?=\s*;|$)|[^;]*vml)/i;
+const xmlStart =
+	/^(?:\xef\xbb\xbf|\xff\xfe|\xfe\xff)?[ \t\r\n]*<(?:!DOCTYPE\b|!--|\??[a-z_:\x80-\xff])/i;
 
 export async function isCompleteWorkbook(bytes: Buffer) {
 	const entries = openXmlPackage(bytes);
@@ -524,9 +525,15 @@ export async function isCompleteWorkbook(bytes: Buffer) {
 			if (
 				/\.(?:xml|rels|vml)$/i.test(name) ||
 				xmlMediaType.test(type?.trim() ?? "") ||
-				xmlStart.test(part.toString("latin1").replaceAll("\0", ""))
-			)
-				scanOpenXml(xmlText(part), {});
+				(type === undefined &&
+					xmlStart.test(part.toString("latin1").replaceAll("\0", "")))
+			) {
+				const [first, second] = part;
+				let encoding = "utf-8";
+				if (first === 0xff && second === 0xfe) encoding = "utf-16le";
+				if (first === 0xfe && second === 0xff) encoding = "utf-16be";
+				scanOpenXml(xmlText(part, encoding), {});
+			}
 		}
 		return true;
 	} catch {
@@ -609,8 +616,8 @@ export function editXml(xml: string, edits: XmlEdit[]) {
 	return pieces.join("");
 }
 
-export const xmlText = (bytes: Buffer) =>
-	new TextDecoder("utf-8", { fatal: true, ignoreBOM: false }).decode(bytes);
+export const xmlText = (bytes: Buffer, encoding = "utf-8") =>
+	new TextDecoder(encoding, { fatal: true, ignoreBOM: false }).decode(bytes);
 
 export function escapeXml(text: string) {
 	return text

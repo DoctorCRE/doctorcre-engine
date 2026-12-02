@@ -21,13 +21,15 @@ const worksheet = (data: string) =>
 function workbook(
 	data: string,
 	calc = "",
-	auxiliary: Record<string, string> = {},
+	auxiliary: Record<string, string | Buffer> = {},
 ) {
 	return packOpenXml(
 		new Map(
 			Object.entries({
 				"[Content_Types].xml": `<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">
 			<Default Extension="custom" ContentType="application/example+xml"/>
+			<Default Extension="drawing" ContentType="application/vnd.openxmlformats-officedocument.vmlDrawing"/>
+			<Default Extension="bin" ContentType="application/octet-stream"/>
 			<Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/>
 			<Override PartName="/${sheetPart}" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>
 			<Override PartName="/xl/worksheets/sheet2.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>
@@ -42,7 +44,10 @@ function workbook(
 				[sheetPart]: worksheet(data),
 				"xl/worksheets/sheet2.xml": worksheet("<x:sheetData/>"),
 				...auxiliary,
-			}).map(([name, xml]) => [name, Buffer.from(xml)]),
+			}).map(([name, part]) => [
+				name,
+				typeof part === "string" ? Buffer.from(part) : part,
+			]),
 		),
 	);
 }
@@ -126,6 +131,7 @@ test("Excel rejects DTDs in auxiliary XML, relationship and drawing parts", asyn
 		"xl/styles.xml",
 		"xl/worksheets/_rels/intro.xml.rels",
 		"xl/drawings/comments.vml",
+		"xl/drawings/comments.drawing",
 		"xl/auxiliary/example.part",
 		"xl/auxiliary/example.custom",
 	]) {
@@ -141,6 +147,35 @@ test("Excel rejects DTDs in auxiliary XML, relationship and drawing parts", asyn
 			name,
 		);
 	}
+});
+
+test("Excel scans BOM-encoded VML drawings for DTDs", async () => {
+	for (const [doctype, valid] of [
+		["", true],
+		["<!DOCTYPE xml>", false],
+	] as const) {
+		const drawing = `<?xml version="1.0" encoding="UTF-16"?>${doctype}<xml xmlns:v="urn:schemas-microsoft-com:vml"><v:shape/></xml>`;
+		const utf16le = Buffer.from(`\uFEFF${drawing}`, "utf16le");
+		const utf16be = Buffer.from(utf16le).swap16();
+		for (const [encoding, part] of Object.entries({ utf16le, utf16be })) {
+			assert.equal(
+				await isCompleteWorkbook(
+					workbook(data, "", { "xl/drawings/comments.vml": part }),
+				),
+				valid,
+				`${encoding} VML ${doctype || "without a DTD"}`,
+			);
+		}
+	}
+});
+
+test("Excel leaves declared binary parts beginning with a markup byte intact", async () => {
+	assert.equal(
+		await isCompleteWorkbook(
+			workbook(data, "", { "xl/data.bin": Buffer.from([0x3c, 0x61, 0xff]) }),
+		),
+		true,
+	);
 });
 
 test("Excel validates XML content types and leaves binary parts intact", async () => {
