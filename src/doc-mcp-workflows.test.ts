@@ -566,7 +566,7 @@ test("an authorized deal uses exact scope precedence and the app's typed workflo
 	});
 	const validated = await tool(request, "validate_answer", {
 		kind: "answer",
-		text: "The source says 123. The partner override is 145 for the recorded deal reason.",
+		text: `The source checked on ${reported.guidance[0].snapshot_date} says 123. The partner override is 145 for the recorded deal reason. Verify the current source before relying on it.`,
 		sources: [reported.guidance[0].sources[0].evidence.source],
 	});
 	const turn = await saveAnswer(credential, id, validated);

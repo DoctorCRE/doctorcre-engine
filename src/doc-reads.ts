@@ -7,6 +7,7 @@ import {
 	nextDealDetailQuery,
 	readNextDealDetail,
 } from "./deals/next-detail.ts";
+import { readBrokerageContext } from "./doc-knowledge-gates.ts";
 import { docChoice } from "./doc-models.ts";
 import type { RecordSkill } from "./doc-skill-results.ts";
 import { checkInWording } from "./home-steps.ts";
@@ -167,6 +168,7 @@ export async function readCatchUpDeal(db: Transaction<DB>, id: string) {
 		phase,
 		owner,
 		operating_state,
+		brokerage_context: await readBrokerageContext(db, id),
 		last_offer: offers.at(-1) ?? null,
 		late_work: next_actions.filter(
 			({ status, due_on, hold_until }) =>
@@ -532,6 +534,7 @@ async function recordFacts(
 			return {
 				owner,
 				phase: deal.phase,
+				brokerage_context: await readBrokerageContext(db, id),
 				client:
 					client_id !== null && client_name !== null
 						? { id: client_id, name: client_name }

@@ -150,7 +150,7 @@ export async function runLink(
 	for (const request of requests) {
 		assert.equal(request.method, "POST");
 		assert.equal(request.headers.get("Authorization"), `Bearer ${credential}`);
-		assert.equal(request.headers.get("Doc-Link-Prompt-Boundary"), "3");
+		assert.equal(request.headers.get("Doc-Link-Prompt-Boundary"), "4");
 		assert.equal(request.headers.get("Cookie"), null);
 		assert.equal(request.redirect, "error");
 		if (new URL(request.url).pathname.endsWith("/claim"))

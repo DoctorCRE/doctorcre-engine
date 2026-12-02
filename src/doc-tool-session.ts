@@ -33,14 +33,15 @@ export async function withDocTools<T>(
 		timeout: number;
 		has_question_files: boolean;
 		context: Json;
+		question: string;
 	}>`
 	with locked as (
-		select t.id, claim_state, claim_until, t.context, t.has_question_files, u.slug
+		select t.id, claim_state, claim_until, t.context, t.question, t.has_question_files, u.slug
 		from doc_turn t join app_user u on u.id = t.owner_user_id
 		where t.owner_user_id = ${owner} and t.claim_id = ${claim} and t.state = 'working'
 		for update of t
 	)
-	select id, claim_state as state, slug as partner, context, has_question_files,
+	select id, claim_state as state, slug as partner, context, question, has_question_files,
 		least(45000, ceil(extract(epoch from claim_until - clock_timestamp()) * 1000) - 15000)::int as timeout
 	from locked where ${available} and not (claim_state @> '{"cancel_requested":true}'::jsonb)
 `.execute(tx);

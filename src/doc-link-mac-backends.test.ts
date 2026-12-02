@@ -702,6 +702,11 @@ describe("Doc link optional diagram tools", { concurrency: 4 }, () => {
 		"read_mail",
 		"read_playbook",
 		"read_guidance",
+		"search_knowledge",
+		"read_knowledge_items",
+		"draft_from_template",
+		"draft_from_file_template",
+		"stage_skill_result",
 		"propose_save",
 		"validate_answer",
 	];

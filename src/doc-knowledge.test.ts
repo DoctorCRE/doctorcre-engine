@@ -324,18 +324,21 @@ test("Doc search applies all four tiers and returns uncitable compact cards", as
 		knowledge_reads: 1,
 	});
 	assert.deepEqual((await claimState(id)).sources, {});
-	assert.match(
-		await tool(
-			request,
-			"validate_answer",
-			{
-				kind: "answer",
-				text: "Example allowance.",
-				sources: [`knowledge:${winner.id}:1`],
-			},
-			true,
+	const unread = `knowledge:${winner.id}:1`;
+	assert.deepEqual(
+		JSON.parse(
+			await tool(
+				request,
+				"validate_answer",
+				{
+					kind: "answer",
+					text: "Example allowance.",
+					sources: [unread],
+				},
+				true,
+			),
 		),
-		/unread record/,
+		{ status: 422, error: "unread_knowledge_citation", missing_keys: [unread] },
 	);
 	assert.deepEqual(
 		await tool(request, "search_knowledge", {
@@ -511,7 +514,7 @@ test("Doc loads exact citable revisions, pins reference lessons, and keeps share
 	});
 	const answer = await tool(request, "validate_answer", {
 		kind: "answer",
-		text: "The example lender snapshot and a historical source.",
+		text: `The example lender snapshot from ${lender.source.observed_on} and a historical source. Verify current terms with the lender.`,
 		sources: [lenderKey, lessonSource],
 	});
 	const href = `/api/engine/knowledge/${lender.id}/1`;

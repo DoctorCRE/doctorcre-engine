@@ -129,10 +129,23 @@ const retryReadinessAfter = 30_000;
 const checkReadyEvery = 300_000;
 const pollEvery = 2_000;
 const allowMailTools = false;
-const visualRefusal = z.object({
-	status: z.literal(422),
-	fields: z.array(z.string().regex(/^visuals(?:\.\w+)*$/)).min(1),
-});
+const turnRefusal = z.union([
+	z.object({
+		status: z.literal(422),
+		fields: z.array(z.string().regex(/^visuals(?:\.\w+)*$/)).min(1),
+	}),
+	z.looseObject({
+		status: z.literal(422),
+		error: z.enum([
+			"unread_knowledge_citation",
+			"mandatory_rules_unread",
+			"mandatory_advisory_rules_unread",
+			"dated_snapshot_requires_caveat",
+			"template_required",
+			"template_variant_undecided",
+		]),
+	}),
+]);
 const probePrompt =
 	'This is a Doc readiness check. Return exactly {"ready":true} as JSON. Do not use any tools.';
 
@@ -737,7 +750,7 @@ export async function runDocLink(config: Config, runtime: LinkRuntime) {
 			let outcome = await execute();
 			if (!progress?.signal.aborted) driver.rememberBlocker(kind, outcome);
 			const { claim_id } = claim;
-			let retriedVisual = false;
+			let retriedRefusal = false;
 			while (now() < expires) {
 				const cancelled = progress?.signal.aborted;
 				const { kind } = outcome;
@@ -781,19 +794,17 @@ export async function runDocLink(config: Config, runtime: LinkRuntime) {
 				if (result?.status === 404 && !cancelled && progress?.signal.aborted)
 					continue;
 				if (result?.status === 422 && !cancelled && kind === "answered") {
-					if (retriedVisual) break;
 					const refusal =
+						!retriedRefusal &&
 						turnInput &&
-						visualRefusal.safeParse(await result.json().catch(() => undefined))
+						turnRefusal.safeParse(await result.json().catch(() => undefined))
 							.data;
-					if (refusal) {
-						const remainingTime = () => startedAt + timeout - now();
-						const remaining = remainingTime();
-						if (remaining <= 0) break;
-						const correction = {
-							fields: refusal.fields,
-							answer: outcome.answer,
-						};
+					const remainingTime = () => startedAt + timeout - now();
+					const remaining = remainingTime();
+					if (refusal && remaining > 0) {
+						retriedRefusal = true;
+						const { status: _status, ...details } = refusal;
+						const correction = { ...details, answer: outcome.answer };
 						outcome = await driver.run(remaining, {
 							...task,
 							remainingTime,
@@ -801,9 +812,7 @@ export async function runDocLink(config: Config, runtime: LinkRuntime) {
 						});
 						if (progress?.signal.aborted) continue;
 						driver.rememberBlocker("chat", outcome);
-						if (outcome.kind !== "answered") break;
-						retriedVisual = true;
-						continue;
+						if (outcome.kind === "answered") continue;
 					}
 					outcome = { kind: "failed" };
 					continue;

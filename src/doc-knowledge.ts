@@ -139,7 +139,7 @@ export type GuidancePage = { signature: string; after: RevisionKey };
 export const knowledgeKey = (id: string, version: number) =>
 	`knowledge:${id}:${version}`;
 
-const phaseOfDeal = sql`
+export const phaseOfDeal = sql`
 	select ${boardPhase} as phase
 	from deal d
 	left join lateral (
@@ -149,7 +149,7 @@ const phaseOfDeal = sql`
 	left join imported_deal_board imported on imported.deal_id = d.id
 	where d.id = traits.deal_id`;
 
-const matchingDealScope = sql`${matchingKnowledgeTraits()}
+export const matchingDealScope = sql`${matchingKnowledgeTraits()}
 	and (num_nonnulls(s.workflow_id, s.todo_key) = 0 or exists (
 		select from workflow_steps_for_deal(traits.deal_id) step
 		where (s.workflow_id is null or s.workflow_id = step.workflow_id)
@@ -439,7 +439,7 @@ type SearchRow = Pick<
 	concepts: string[];
 	peer: RevisionKey & Pick<ReadRevision, "title" | "effective_on">;
 };
-type ActiveConcept = {
+export type ActiveConcept = {
 	concept: string;
 	label: string;
 	kind: string;
