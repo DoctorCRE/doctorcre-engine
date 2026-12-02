@@ -163,6 +163,7 @@ async function production(
 
 async function isolatedProduction(
 	tempDirectory: string,
+	replies: Pick<Reply, "path" | "body" | "text" | "headers">[],
 ): Promise<ProductionResult> {
 	await using checkout = await mkdtempDisposable(
 		join(await realpath(tempDirectory), "foreman-production-"),
@@ -173,11 +174,15 @@ async function isolatedProduction(
 		script,
 	);
 	const preload = `
-		const replies = [${JSON.stringify(list)}];
+		const replies = ${JSON.stringify(replies)};
 		globalThis.fetch = async (url) => {
-			if (url !== "https://api.github.com/repos/DoctorCRE/doctorcre-engine" + replies.shift())
+			const reply = replies.shift();
+			if (!reply || url !== "https://api.github.com/repos/DoctorCRE/doctorcre-engine" + reply.path)
 				process.exit(99);
-			return Response.json(${JSON.stringify(deploys(run(target, 1, "success")))});
+			const init = { headers: reply.headers };
+			return reply.text === undefined
+				? Response.json(reply.body, init)
+				: new Response(reply.text, init);
 		};
 		process.on("exit", () => {
 			if (replies.length) process.exitCode = 99;
@@ -231,8 +236,18 @@ describe("Foreman checks", { concurrency: 4 }, () => {
 		const linked = join(scratch.path, "linked");
 		await mkdir(join(scratch.path, "actual"));
 		await symlink("actual", linked, "dir");
-		const result = await isolatedProduction(linked);
+		const result = await isolatedProduction(linked, [
+			{ path: list, body: deploys(run(target, 1, "success")) },
+		]);
 		assert.equal(result.status, 0, result.stdout + result.stderr);
+	});
+
+	test("the isolated production check requests a revert with exit code 1", async () => {
+		const result = await isolatedProduction(tmpdir(), [
+			{ path: list, body: deploys(run(target, 2, "failure")) },
+			...ordinaryRange(),
+		]);
+		assert.equal(result.status, 1, result.stdout + result.stderr);
 	});
 
 	test("a stalled final TLS read exits within the wrapper grace", async () => {

@@ -54,6 +54,17 @@ const comparisonFormat = (value: keyof typeof comparisonFormats) => ({
 	value_label: comparisonFormats[value],
 });
 
+async function waitForPartners<T>(
+	tasks: [Promise<T>, Promise<T>],
+): Promise<[T, T]> {
+	try {
+		return await Promise.all(tasks);
+	} catch (error) {
+		await Promise.allSettled(tasks);
+		throw error;
+	}
+}
+
 test("Doc preferences are shared or private by key and restore defaults on removal", async (t) => {
 	const { db, setup, cleanup, connectionString } = copyTest();
 	await setup();
@@ -578,7 +589,7 @@ test("Doc preferences are shared or private by key and restore defaults on remov
 				docLinkOwnerTransaction(connectionString, owner, (tx) =>
 					issueDocLink(tx, owner),
 				);
-			const [joeLink, dellLink] = await Promise.all([
+			const [joeLink, dellLink] = await waitForPartners([
 				issue(users.joe),
 				issue(users.dell),
 			]);
@@ -720,12 +731,12 @@ test("Doc preferences are shared or private by key and restore defaults on remov
 			const table =
 				"| Example East | Example West |\n| --- | --- |\n| Deal owner: Dell | Deal owner: Dell |";
 			const sections = "## Example East\n\n## Example West";
-			await Promise.all([
+			await waitForPartners([
 				compare("joe", "side_by_side_table", table),
 				compare("dell", "side_by_side_table", table),
 			]);
 			await edit(joe, "deal_comparison_format", "one_section_per_deal");
-			await Promise.all([
+			await waitForPartners([
 				compare("joe", "one_section_per_deal", sections),
 				compare("dell", "one_section_per_deal", sections),
 			]);
