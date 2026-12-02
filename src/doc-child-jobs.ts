@@ -15,6 +15,7 @@ import type { DocChoice, DocChoices } from "./doc-models.ts";
 import { readDocClaimPreferences } from "./doc-preferences.ts";
 import { readDocRecord, readDocRecordPick } from "./doc-reads.ts";
 import { saveDocSkillUpdate } from "./doc-skill-updates.ts";
+import { recordDocWorkReady } from "./live/doc-notices.ts";
 import { nextTransaction, setNextReadViewer } from "./next-connection.ts";
 import type { DB } from "./next-database.d.ts";
 import { ACTING_USER } from "./next-save.ts";
@@ -212,6 +213,7 @@ async function enqueue(
 			})
 			.returningAll()
 			.executeTakeFirstOrThrow();
+		recordDocWorkReady(tx, job.id);
 		byKey.set(request.idempotency_key, job);
 		queued.push(view(job));
 	}
@@ -276,19 +278,19 @@ export async function changeChildJob(tx: Tx, id: string, action: ChildChange) {
 				!exchange
 			)
 				throw conflict();
-			return view(
-				await update
-					.set({
-						state: "queued",
-						claim_id: null,
-						clarification: {
-							question: exchange.question,
-							answer: action.answer,
-						},
-					})
-					.returningAll()
-					.executeTakeFirstOrThrow(),
-			);
+			const queued = await update
+				.set({
+					state: "queued",
+					claim_id: null,
+					clarification: {
+						question: exchange.question,
+						answer: action.answer,
+					},
+				})
+				.returningAll()
+				.executeTakeFirstOrThrow();
+			recordDocWorkReady(tx, queued.id);
+			return view(queued);
 		}
 		case "retry": {
 			if (job.state !== "failed") throw conflict();

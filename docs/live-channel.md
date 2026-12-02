@@ -70,7 +70,7 @@ The [deal-watch migration](../schema/add-deal-watch-xid8.sql) added `change.save
 
 After commit, the save sends the notices to the object's internal `POST /publish` door before it answers. A failed send is retried twice within the request, then logged as `live_publish_failed`. The save itself stands. A tab catches up when it next becomes visible or reconnects if the Worker stops after committing or the sends fail.
 
-Doc tables keep no change history, because conversations are private. The Doc queue code sends `doc_turn` and `doc_work` itself, at the same points it changes a turn's or job's state.
+Doc tables keep no change history, because conversations are private. After commit, a turn reservation, claim, progress save, answer, failure or stop sends `doc_turn` to the owner's tabs. A turn that enters the queue or a Mac job that becomes ready also sends `doc_work` to the owner's Mac. These notices carry the record ID and a null version. Mail capture sends a notice for each new job in the newly captured mailbox copy. Apply [the mail work migration](../schema/add-doc-mail-work-ready.sql) to enable mail capture notices on an existing database.
 
 Saves that skip the engine send no notice. That covers every save the old system makes to its own tables, every engine save routed into the old tables before the switch (those tables keep no `change` rows), and a repair applied by hand on the database, which is seen at the next reconnect or `day`.
 
@@ -167,6 +167,7 @@ Tests stay hermetic.
 - `LiveDoor` is tested by calling its methods with a fake dispatcher.
 - A database test saves a deal and checks the notices listed. It also writes a row inside a released savepoint and checks its notice is listed, writes one inside a rolled-back savepoint and checks it is not, and checks that another transaction's rows are left out.
 - The topic table test fails on a stamped table with no topic.
+- Doc queue tests check the exact notice payload and socket tags for both partners, including a rollback and a failed publish.
 - The Doc link's reconnect schedule and claim-on-notice are tested with a fake socket and a fake clock.
 - The app's live module is tested with a fake socket, a fake page visibility and a fake clock, including the "Not live" state and the one re-read when it gives up.
 

@@ -4944,7 +4944,8 @@ grant select on doc_judgment_job to engine;
 grant update (state, claim_id, claim_until, claim_source_hash, result) on doc_judgment_job to engine;
 
 create function queue_email_summary(email_id uuid) returns void
-language sql security definer as $$
+language plpgsql security definer as $$
+begin
 	insert into doc_judgment_job (owner_user_id, activity_id, idempotency_key, kind)
 	select m.user_id, e.activity_id, e.activity_id, 'email_summary'
 	from email e join email_mailbox m using (activity_id)
@@ -4959,6 +4960,16 @@ language sql security definer as $$
 			where lower(s.address) = e.sender or s.domain = split_part(e.sender, '@', 2)
 		)
 	on conflict (owner_user_id, idempotency_key) do nothing;
+
+	if current_setting('engine.doc_mail_work_ready', true) = '[]'
+		and current_setting('engine.job', true) = 'mail_capture' then
+		perform set_config('engine.doc_mail_work_ready', coalesce((
+			select jsonb_agg(j.id order by j.id)::text from doc_judgment_job j
+			where j.owner_user_id = nullif(current_setting('engine.user_id', true), '')::uuid
+				and j.activity_id = email_id and j.state = 'queued' and j.kind <> 'follow_up_draft'
+		), '[]'), true);
+	end if;
+end;
 $$;
 
 do $$ begin

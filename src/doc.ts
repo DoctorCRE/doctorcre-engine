@@ -105,6 +105,8 @@ import {
 	saveStandingJob,
 } from "./doc-standing-jobs.ts";
 import { failureKind } from "./failure.ts";
+import { DocNotices, recordDocTurnChange } from "./live/doc-notices.ts";
+import type { LiveChannelBinding } from "./live/session.ts";
 import { nextTransaction } from "./next-connection.ts";
 import type { DB } from "./next-database.d.ts";
 import { userStamp } from "./next-door.ts";
@@ -709,6 +711,7 @@ async function requestSecondOpinion(c: Context<DocEnv>, id: string) {
 			), ${actingLink}
 			select ${turnFields} from t cross join link`.execute(tx);
 		if (!turn) throw new Error("Doc reservation returned no turn");
+		recordDocTurnChange(tx, turn.id, "queued");
 		return { conversation_id, turn: await projectTurnContext(tx, turn) };
 	});
 	return c.json(result, result.turn.state === "answered" ? 200 : 202);
@@ -924,12 +927,14 @@ async function forkChat(
 			}),
 		);
 
-	if (pending.length)
+	if (pending.length) {
 		await sql`update doc_turn set state = 'cancelled', cancelled_while_waiting = state = 'waiting',
 			claim_id = null, claim_until = null, claim_state = null
 			where owner_user_id = ${ACTING_USER} and id = any(${pending.map(({ id }) => id)}::uuid[])`.execute(
 			tx,
 		);
+		for (const { id } of pending) recordDocTurnChange(tx, id, "cancelled");
+	}
 
 	const branch = await tx
 		.insertInto("doc_conversation")
@@ -1038,6 +1043,7 @@ async function reserve(
 			), ${actingLink}
 			select ${turnFields} from t cross join link`.execute(tx);
 		if (!queued.rows[0]) throw new Error("Doc retry returned no turn");
+		recordDocTurnChange(tx, turn.id, "queued");
 		return {
 			conversation_id,
 			turn: await projectTurnContext(tx, queued.rows[0]),
@@ -1188,6 +1194,7 @@ async function reserve(
 		if (!bucket) return reject(503, "database_unavailable");
 		await storeQuestionFiles(tx, turn.id, files, bucket);
 	}
+	recordDocTurnChange(tx, turn.id, state);
 	return { conversation_id, turn: await projectTurnContext(tx, turn) };
 }
 
@@ -1372,11 +1379,18 @@ function transact<T>(
 ) {
 	const writer = c.env.DATABASE_WRITER;
 	if (!writer) return reject(503, "database_unavailable");
-	return nextTransaction(writer.connectionString, "save", async (tx) => {
-		await stampNextSave(tx, { user: c.get("partner").slug });
-		if (expire) await expireDocTurns(tx, ACTING_USER);
-		return action(tx);
-	});
+	const live = new DocNotices(c.env.LIVE_CHANNEL);
+	return live.afterCommit(
+		nextTransaction(
+			writer.connectionString,
+			"save",
+			live.watch(async (tx) => {
+				await stampNextSave(tx, { user: c.get("partner").slug });
+				if (expire) await expireDocTurns(tx, ACTING_USER);
+				return action(tx);
+			}),
+		),
+	);
 }
 
 const shareRecipient = z.strictObject({ recipient_user_id: contextId });
@@ -1710,6 +1724,7 @@ async function queueStandingJob(
 export async function dispatchStandingJobs(
 	connection: string,
 	scheduledTime: number,
+	binding?: LiveChannelBinding,
 ) {
 	const now = new Date(scheduledTime).toISOString();
 	const owners = await nextTransaction(connection, "job", (tx) =>
@@ -1730,10 +1745,17 @@ export async function dispatchStandingJobs(
 		);
 		for (const { id } of jobs) {
 			try {
-				await docLinkOwnerTransaction(connection, owner, async (tx) => {
-					await expireDocTurns(tx, owner);
-					await queueStandingJob(tx, id, now);
-				});
+				const live = new DocNotices(binding);
+				await live.afterCommit(
+					docLinkOwnerTransaction(
+						connection,
+						owner,
+						live.watch(async (tx) => {
+							await expireDocTurns(tx, owner);
+							await queueStandingJob(tx, id, now);
+						}),
+					),
+				);
 			} catch (error) {
 				if (!(error instanceof DocTurnConflict))
 					console.warn("Doc standing job failed:", failureKind(error));

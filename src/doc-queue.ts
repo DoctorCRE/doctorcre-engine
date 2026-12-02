@@ -55,6 +55,7 @@ import {
 	DocVisualRefusal,
 	validateDocAnswerAsync,
 } from "./doc-tools.ts";
+import { recordDocTurnChange, recordDocWorkReady } from "./live/doc-notices.ts";
 import type { DB } from "./next-database.d.ts";
 
 const clearClaim = { claim_id: null, claim_until: null, claim_state: null };
@@ -140,6 +141,7 @@ async function claimDocTurn(
 			.set({ state: "failed", ...clearClaim })
 			.where("id", "=", turn.id)
 			.execute();
+		recordDocTurnChange(tx, turn.id, "failed");
 		await promoteWaiting(tx, owner_user_id, [conversation_id]);
 		return null;
 	}
@@ -187,6 +189,7 @@ async function claimDocTurn(
 		: opinionClause
 			? await projectDocumentClauseContext(tx, opinionClause)
 			: opinionContext;
+	recordDocTurnChange(tx, turn.id, "working");
 	return {
 		kind: "turn" as const,
 		claim_id,
@@ -295,6 +298,7 @@ async function promoteWaiting(
 			)
 			.where("id", "=", id)
 			.execute();
+		recordDocTurnChange(tx, id, answer ? "answered" : "queued");
 	}
 }
 
@@ -324,8 +328,9 @@ async function settleExpiredDocTurns(tx: Transaction<DB>, owner: Owner) {
 			...clearClaim,
 		})
 		.where(expiredTurns(owner))
-		.returning(["conversation_id", "state"])
+		.returning(["id", "conversation_id", "state"])
 		.execute();
+	for (const { id, state } of settled) recordDocTurnChange(tx, id, state);
 	await promoteWaiting(
 		tx,
 		owner,
@@ -727,6 +732,7 @@ export async function saveDocJudgment(
 		))`)
 		.executeTakeFirst();
 	if (!saved.numUpdatedRows) return 404;
+	if (state === "queued") recordDocWorkReady(tx, job.id);
 	if (job.kind === "email_filing" && state !== "queued")
 		await saveFilingJudgment(
 			tx,
@@ -817,8 +823,8 @@ export async function stopDocTurn(
 			return "turn_finished";
 		case "cancelled":
 			return "ok";
-		case "working":
-			await tx
+		case "working": {
+			const saved = await tx
 				.updateTable("doc_turn")
 				.set({
 					claim_state: sql`claim_state || '{"cancel_requested":true}'::jsonb`,
@@ -826,8 +832,10 @@ export async function stopDocTurn(
 				.where("id", "=", id)
 				.where("owner_user_id", "=", owner)
 				.where(sql<boolean>`not ${cancelRequested}`)
-				.execute();
+				.executeTakeFirst();
+			if (saved.numUpdatedRows) recordDocTurnChange(tx, id, "working");
 			return "ok";
+		}
 	}
 	await tx
 		.updateTable("doc_turn")
@@ -839,6 +847,7 @@ export async function stopDocTurn(
 		.where("id", "=", id)
 		.where("owner_user_id", "=", owner)
 		.execute();
+	recordDocTurnChange(tx, id, "cancelled");
 	if (turn.state === "queued")
 		await promoteWaiting(tx, owner, [turn.conversation_id]);
 	return "ok";
@@ -850,7 +859,7 @@ export async function saveDocProgress(
 	claimId: string,
 	text: string,
 ) {
-	return tx
+	const saved = await tx
 		.updateTable("doc_turn")
 		.set({
 			claim_state: sql`case when ${cancelRequested} then claim_state
@@ -862,8 +871,14 @@ export async function saveDocProgress(
 		.where("claim_id", "=", claimId)
 		.where("state", "=", "working")
 		.where(unexpired)
-		.returning(sql<boolean>`coalesce(${cancelRequested}, false)`.as("cancel"))
+		.returning([
+			"id",
+			sql<boolean>`coalesce(${cancelRequested}, false)`.as("cancel"),
+		])
 		.executeTakeFirst();
+	if (!saved) return;
+	if (!saved.cancel) recordDocTurnChange(tx, saved.id, "working");
+	return { cancel: saved.cancel };
 }
 
 export async function finishDocTurn(
@@ -974,6 +989,7 @@ export async function finishDocTurn(
 		.where(unexpired)
 		.executeTakeFirst();
 	if (!saved.numUpdatedRows) return 404;
+	recordDocTurnChange(tx, turn.id, state);
 	if (state !== "queued")
 		await promoteWaiting(tx, owner, [turn.conversation_id]);
 	if (state === "answered") {

@@ -11,6 +11,12 @@ import {
 	requireAskTarget,
 	savePartnerAsk,
 } from "../home-inbox-reviews-updates.ts";
+import {
+	collectingDocNotices,
+	DocNotices,
+	recordDocWorkReady,
+} from "../live/doc-notices.ts";
+import type { LiveChannelBinding } from "../live/session.ts";
 import type { DB } from "../next-database.d.ts";
 import { answerNextSave, type NextSaveEnv } from "../next-door.ts";
 import { ACTING_USER, type Stamp } from "../next-save.ts";
@@ -482,8 +488,6 @@ export async function recordEmail(
 				to_regprocedure('next.queue_email_split(uuid)') is not null as split,
 				to_regprocedure('next.queue_introduction(uuid)') is not null as introduction
 		`.execute(tx);
-		if (storage?.installed)
-			await sql`select queue_email_summary(${activity_id})`.execute(tx);
 		if (storage?.split)
 			await sql`select queue_email_split(${activity_id})`.execute(tx);
 		if (storage?.introduction && (await introductionMail(tx, activity_id)))
@@ -496,6 +500,23 @@ export async function recordEmail(
 			`.execute(tx);
 			if (filing?.installed)
 				await sql`select queue_email_filing(${activity_id})`.execute(tx);
+		}
+		if (storage?.installed) {
+			// The summary door runs last so it can see all jobs for the new mailbox copy.
+			const collect = collectingDocNotices(tx);
+			if (collect)
+				await sql`select set_config('engine.doc_mail_work_ready', '[]', true)`.execute(
+					tx,
+				);
+			await sql`select queue_email_summary(${activity_id})`.execute(tx);
+			if (collect) {
+				const {
+					rows: [ready],
+				} = await sql<{ ids: string[] }>`
+					select current_setting('engine.doc_mail_work_ready')::jsonb as ids
+				`.execute(tx);
+				for (const id of ready?.ids ?? []) recordDocWorkReady(tx, id);
+			}
 		}
 	}
 	return {
@@ -658,14 +679,20 @@ async function addLinks(
 }
 
 export const activityDoor = new Hono<
-	NextSaveEnv & { Bindings: { EMAIL_FILING_JUDGMENT?: string } }
+	NextSaveEnv & {
+		Bindings: {
+			EMAIL_FILING_JUDGMENT?: string;
+			LIVE_CHANNEL?: LiveChannelBinding;
+		};
+	}
 >()
-	.post("/activities", (c) =>
-		answerNextSave(
+	.post("/activities", async (c) => {
+		const live = new DocNotices(c.env.LIVE_CHANNEL);
+		const response = await answerNextSave(
 			c,
 			"record-activity",
 			(body) => parseActivity(body, c.get("stamp")),
-			async (tx, activity) => {
+			live.watch(async (tx, activity) => {
 				try {
 					return await recordActivity(
 						tx,
@@ -688,10 +715,12 @@ export const activityDoor = new Hono<
 						unmatched: error.unmatched,
 					};
 				}
-			},
+			}),
 			201,
-		),
-	)
+		);
+		if (response.ok) await live.publish();
+		return response;
+	})
 	.post("/activities/:activity_id/about", (c) =>
 		answerNextSave(
 			c,
