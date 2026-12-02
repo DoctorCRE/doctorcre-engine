@@ -81,7 +81,7 @@ import { leadEmailIntake } from "./leads/email-intake.ts";
 import { leads } from "./leads/routes.ts";
 import { leadSourceSenders } from "./leads/source-senders.ts";
 import { livePublishContext } from "./live/publish.ts";
-import { partnerLive } from "./live/routes.ts";
+import { jobLive, partnerLive } from "./live/routes.ts";
 import { mondayReviewMarks } from "./monday-review/marks.ts";
 import { mondayReviewReads } from "./monday-review/read.ts";
 import { morningDigestJobs } from "./morning-digest.ts";
@@ -332,6 +332,7 @@ app.use(
 	accessDoor("jobs", (env) => env.JOBS_ACCESS_AUD),
 	jobStamp,
 );
+app.route("/jobs", jobLive);
 app.route("/jobs", cadence);
 app.route("/jobs", nextDeals);
 app.route("/jobs", notificationReads);

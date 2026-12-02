@@ -173,6 +173,8 @@ export const eventAudiences = {
 	doc_turn: (userId: string): Audience => ({ kind: "user_tabs", userId }),
 	doc_work: (userId: string): Audience => ({ kind: "user_mac", userId }),
 	partner_ping: (userId: string): Audience => ({ kind: "user_mac", userId }),
+	reply_delivery: { kind: "job", slug: "outlook-outbox" },
+	meeting_record: { kind: "job", slug: "capture" },
 	day: { kind: "tabs" },
 } satisfies Record<string, Audience | ((userId: string) => Audience)>;
 
@@ -182,6 +184,7 @@ export type LiveChange = {
 	record: Record<string, unknown>;
 	user_id: string | null;
 	is_meeting: boolean | null;
+	is_reply_approval: boolean;
 };
 
 export function changeNotices(change: LiveChange): NoticeInput[] {
@@ -206,5 +209,12 @@ export function changeNotices(change: LiveChange): NoticeInput[] {
 		notices.push({ topic: "lead", id, version, audience });
 	if (change.is_meeting)
 		notices.push({ topic: "meeting", id, version, audience });
+	if (change.is_reply_approval)
+		notices.push({
+			topic: "reply_delivery",
+			id,
+			version,
+			audience: eventAudiences.reply_delivery,
+		});
 	return notices;
 }
