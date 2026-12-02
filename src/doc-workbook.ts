@@ -157,13 +157,13 @@ async function validateWorkbookParts(entries: Map<string, WorkbookEntry>) {
 				switch (tag.local) {
 					case "Override":
 						contentTypes.set(
-							partName("", attribute(tag, "PartName")),
+							partName("", attribute(tag, "PartName")).toLowerCase(),
 							attribute(tag, "ContentType"),
 						);
 						break;
 					case "Default":
 						defaults.set(
-							attribute(tag, "Extension"),
+							attribute(tag, "Extension").toLowerCase(),
 							attribute(tag, "ContentType"),
 						);
 						break;
@@ -175,7 +175,8 @@ async function validateWorkbookParts(entries: Map<string, WorkbookEntry>) {
 	)
 		return false;
 	const contentType = (name: string) =>
-		contentTypes.get(name) ?? defaults.get(posix.extname(name).slice(1));
+		contentTypes.get(name.toLowerCase()) ??
+		defaults.get(posix.extname(name).slice(1).toLowerCase());
 	const hasType = (name: string, type: string) =>
 		contentType(name) ===
 		`application/vnd.openxmlformats-officedocument.spreadsheetml.${type}+xml`;
@@ -508,7 +509,8 @@ export function openXmlPackage(bytes: Buffer) {
 	return entries;
 }
 
-const xmlMediaType = /^(?:[^;]*[+/]xml(?=\s*;|$)|[^;]*vml)/i;
+const xmlMediaType =
+	/^(?:[^;]*[+/]xml|application\/vnd\.openxmlformats-officedocument\.vmlDrawing)(?=\s*;|$)/i;
 const xmlStart =
 	/^(?:\xef\xbb\xbf|\xff\xfe|\xfe\xff)?[ \t\r\n]*<(?:!DOCTYPE\b|!--|\??[a-z_:\x80-\xff])/i;
 
