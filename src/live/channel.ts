@@ -7,6 +7,9 @@ import {
 	type LiveSocket,
 	macLinkTag,
 	macTags,
+	type NoticeInput,
+	publishNotices,
+	runAlarm,
 	tabTags,
 } from "./core.ts";
 
@@ -53,6 +56,22 @@ const macReadinessMessage = z.strictObject({
 	readiness: docReadiness,
 });
 
+const noticeBatch = z.object({
+	notices: z.array(
+		z.object({
+			topic: z.string().min(1),
+			id: z.string().min(1),
+			version: z.int().positive().nullable(),
+			audience: z.discriminatedUnion("kind", [
+				z.object({ kind: z.literal("tabs") }),
+				z.object({ kind: z.literal("user_tabs"), userId: z.guid() }),
+				z.object({ kind: z.literal("user_mac"), userId: z.guid() }),
+				z.object({ kind: z.literal("job"), slug: z.string().min(1) }),
+			]),
+		}) satisfies z.ZodType<NoticeInput>,
+	),
+});
+
 type RevokedSessions = Record<string, number>;
 
 export class LiveChannel {
@@ -68,6 +87,8 @@ export class LiveChannel {
 	async fetch(request: Request) {
 		const { pathname, searchParams } = new URL(request.url);
 		if (pathname === "/mac") return this.#mac(request);
+		if (pathname === "/publish" && request.method === "POST")
+			return this.#publish(request);
 		if (pathname !== "/tab" && pathname !== "/session")
 			return new Response(null, { status: 404 });
 		const identity = session.safeParse({
@@ -171,10 +192,29 @@ export class LiveChannel {
 		});
 	}
 
+	async #publish(request: Request) {
+		const batch = noticeBatch.safeParse(await request.json().catch(() => null));
+		if (!batch.success) return new Response(null, { status: 400 });
+		const { kv } = this.#ctx.storage;
+		const state =
+			kv.get<ChannelState>("channel") ??
+			createChannelState(crypto.randomUUID());
+		publishNotices(state, this.#ctx, batch.data.notices, Date.now());
+		kv.put("channel", state);
+		await this.alarm();
+		return new Response(null, { status: 204 });
+	}
+
 	async alarm() {
 		const now = Date.now();
 		const { storage } = this.#ctx;
-		let next = Infinity;
+		const state = storage.kv.get<ChannelState>("channel");
+		const flushAt = state?.due.flush?.dueAt;
+		let next = flushAt ?? Infinity;
+		if (state && flushAt !== undefined && flushAt <= now) {
+			next = runAlarm(state, this.#ctx, now).nextAlarm ?? Infinity;
+			storage.kv.put("channel", state);
+		}
 		const revoked = storage.kv.get<RevokedSessions>("revoked-sessions");
 		if (revoked) {
 			let changed = false;

@@ -108,6 +108,49 @@ test("a reconnect replays matching notices then says hello, or resets an invalid
 	]);
 });
 
+test("internal publishes validate notices, persist them and flush the last version after wake", async (t) => {
+	const h = harness(t);
+	const tab = await h.tab({ expires: now + 2000 });
+	const send = (notices: unknown) =>
+		h.fetch(
+			new Request("https://live-channel.internal/publish", {
+				method: "POST",
+				body: JSON.stringify({ notices }),
+			}),
+		);
+	const notice = {
+		topic: "deal",
+		id: "deal-1",
+		version: 4,
+		audience: { kind: "tabs" },
+	};
+	assert.equal(
+		(await send([{ ...notice, audience: { kind: "unknown" } }])).status,
+		400,
+	);
+	assert.equal((await send([notice])).status, 204);
+	assert.deepEqual(tab.frames[1], {
+		type: "notice",
+		seq: 1,
+		topic: "deal",
+		id: "deal-1",
+		version: 4,
+	});
+	assert.equal((await send([{ ...notice, version: 5 }])).status, 204);
+	assert.equal(h.alarmAt(), now + 1000);
+	assert.equal(tab.frames.length, 2);
+	h.wake();
+	t.mock.timers.setTime(now + 1000);
+	await h.alarm();
+	assert.deepEqual(tab.frames[2], {
+		type: "notice",
+		seq: 2,
+		topic: "deal",
+		id: "deal-1",
+		version: 5,
+	});
+});
+
 test("an idle tab expires at its session deadline even after hibernation", async (t) => {
 	const h = harness(t);
 	const first = await h.tab();
