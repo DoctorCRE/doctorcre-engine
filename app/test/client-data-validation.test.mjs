@@ -219,3 +219,24 @@ test('CLI scans changed whole files, omits deleted files, and never prints match
     assert.doesNotMatch(result.stdout, /Planted|Fictional|Dental|987654/);
   } finally { rmSync(root, { recursive: true, force: true }); }
 });
+
+test('a nested App scan sees only App files and reports App-relative paths', t => {
+  const root = temporaryDirectory('privacy-nested-', t);
+  const app = join(root, 'app');
+  mkdirSync(app);
+  const git = (...args) => execFileSync('git', args, { cwd: root, encoding: 'utf8', stdio: 'pipe' }).trim();
+  const commit = () => {
+    git('add', '--', '.');
+    git('-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.invalid', 'commit', '-qm', 'synthetic tree');
+    return git('rev-parse', 'HEAD');
+  };
+  git('init', '-q');
+  writeFileSync(join(app, 'old.txt'), 'synthetic');
+  const base = commit();
+  writeFileSync(join(root, 'engine.txt'), 'Planted Fictional Dental');
+  writeFileSync(join(app, 'new.txt'), 'clean\nPlanted Fictional Dental');
+  rmSync(join(app, 'old.txt'));
+  commit();
+  assert.deepEqual(changedFiles(app), ['new.txt']);
+  assert.deepEqual(changedFiles(app, base), ['new.txt']);
+});

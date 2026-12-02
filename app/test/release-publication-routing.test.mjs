@@ -14,7 +14,7 @@ test('provider runner owns credential routing across status, upload, promotion a
     const result = f.run(`release-${lane}`);
     assert.equal(result.status, 0, result.stderr);
     assert.equal(f.rows().length, lane === 'production' ? 5 : 4);
-    assert.ok(f.rows().every(row => row.deploy && !row.unrelated && row.color === '1'));
+    assert.ok(f.rows().every(row => row.deploy && row.account && !row.unrelated && row.color === '1'));
     if (lane === 'staging') {
       writeFileSync(join(f.parent, 'bootstrap'), 'synthetic missing Worker');
       const bootstrap = f.run('release-staging');

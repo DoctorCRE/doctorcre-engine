@@ -5,6 +5,7 @@ import {
 	globSync,
 	readFileSync,
 	realpathSync,
+	statSync,
 	writeFileSync,
 } from "node:fs";
 import { dirname, relative, resolve } from "node:path";
@@ -35,31 +36,102 @@ function mutation(statement: string) {
 	const condition = /^if \((.+)\) \{$/u.exec(statement);
 	if (condition)
 		return { kind: "negate", replacement: `if (!(${condition[1]})) {` };
+	if (statement === "return true;" || statement === "return false;")
+		return {
+			kind: "return",
+			replacement:
+				statement === "return true;" ? "return false;" : "return true;",
+		};
 	if (/^return .+;$/u.test(statement) && statement !== "return undefined;")
 		return { kind: "return", replacement: "return undefined;" };
 }
 
-function testsFor(file: string, tests: string[]) {
-	return tests.filter((test) => {
-		if (test === file.replace(/\.ts$/u, ".test.ts")) return true;
-		const specifier = relative(dirname(test), file);
-		const path = specifier.startsWith("../") ? specifier : `./${specifier}`;
-		return readFileSync(test, "utf8").includes(`"${path}"`);
+const projects = [
+	{ cwd: ".", tests: ["src/**/*.test.ts"], source: ["src/**/*.ts"] },
+	{
+		cwd: "app",
+		tests: ["{test,src}/**/*.test.ts", "test/*-check.test.mjs"],
+		source: ["{src,js,scripts,tours,public-shell}/**/*.{js,mjs,ts,tsx}"],
+	},
+];
+
+function sourceFile(file: string) {
+	return (
+		/^(?:src|shared|app\/(?:js|src|scripts|tours|public-shell))\//u.test(
+			file,
+		) &&
+		!file
+			.split("/")
+			.some((part) =>
+				[
+					"",
+					".",
+					"..",
+					"test",
+					"tests",
+					"fixtures",
+					"vendor",
+					"generated",
+					"node_modules",
+					"dist",
+				].includes(part),
+			) &&
+		file !== "app/public-shell/sw.js" &&
+		!/\.(?:d|test|spec|generated|browser)\.[^.]+$/u.test(file)
+	);
+}
+
+function imports(source: string, importer: string, target: string) {
+	const path = relative(dirname(importer), target);
+	const specifier = path.startsWith("../") ? path : `./${path}`;
+	return ['"', "'", "`"].some((quote) =>
+		source.includes(`${quote}${specifier}${quote}`),
+	);
+}
+
+function testsFor(file: string, project: (typeof projects)[number]) {
+	const cwd = resolve(project.cwd);
+	const path = resolve(file);
+	const targets = [path];
+	if (file.startsWith("shared/")) {
+		for (const source of globSync(project.source, { cwd })) {
+			const candidate = resolve(cwd, source);
+			if (
+				sourceFile(relative(process.cwd(), candidate)) &&
+				imports(readFileSync(candidate, "utf8"), candidate, path)
+			)
+				targets.push(candidate);
+		}
+	}
+	return globSync(project.tests, { cwd }).filter((test) => {
+		const candidate = resolve(cwd, test);
+		const source = readFileSync(candidate, "utf8");
+		return targets.some(
+			(target) =>
+				candidate === target.replace(/\.[^.]+$/u, ".test.ts") ||
+				imports(source, candidate, target) ||
+				['"', "'", "`"].some((quote) =>
+					source.includes(`${quote}${relative(cwd, target)}${quote}`),
+				),
+		);
 	});
 }
 
-function runTests(tests: string[]) {
+function runTests(cwd: string, tests: string[]) {
 	stop.signal.throwIfAborted();
 	return new Promise<{ passed: boolean; output: string }>((resolve, reject) => {
 		execFile(
 			process.execPath,
-			["--test", ...tests],
+			["--test", "--test-concurrency=4", ...tests],
 			{
+				cwd,
 				env: {
 					...process.env,
+					NODE_TEST_CONTEXT: undefined,
 					TEST_COPY_SNAPSHOT: process.env.TEST_COPY_SNAPSHOT ?? "engine_verify",
 				},
-				timeout: 60_000,
+				timeout: 75_000,
+				maxBuffer: 4 * 1024 * 1024,
 				signal: stop.signal,
 			},
 			(error, stdout, stderr) => {
@@ -72,20 +144,18 @@ function runTests(tests: string[]) {
 
 try {
 	const samples = readFileSync(0, "utf8").trim().split(/\r?\n/u);
-	const tests = samples[0] ? globSync("src/**/*.test.ts") : [];
 	const baselines = new Set<string>();
 	for (const line of samples) {
 		stop.signal.throwIfAborted();
 		const [, file, number] =
-			/^(src\/[\w./-]+\.ts):([1-9]\d*)$/u.exec(line) ?? [];
+			/^([\w./-]+\.(?:js|mjs|ts|tsx)):([1-9]\d*)$/u.exec(line) ?? [];
+		if (!file || !number || !sourceFile(file)) continue;
 		if (
-			!file ||
-			!number ||
-			file.split("/").includes("..") ||
-			/\.(?:d|test|spec)\.ts$/u.test(file)
+			!existsSync(file) ||
+			realpathSync(file) !== resolve(file) ||
+			!statSync(file).isFile()
 		)
 			continue;
-		if (!existsSync(file) || realpathSync(file) !== resolve(file)) continue;
 		const original = readFileSync(file, "utf8");
 		const lines = original.split("\n");
 		const index = Number(number) - 1;
@@ -94,14 +164,23 @@ try {
 		if (!content || !statement) continue;
 		const change = mutation(statement);
 		if (!change) continue;
-		const matching = testsFor(file, tests);
+		const matching = projects
+			.filter(
+				({ cwd }) =>
+					file.startsWith("shared/") ||
+					(cwd === "app") === file.startsWith("app/"),
+			)
+			.map((project) => ({ cwd: project.cwd, tests: testsFor(file, project) }))
+			.filter(({ tests }) => tests.length);
 		if (!matching.length) continue;
 		if (!baselines.has(file)) {
-			const baseline = await runTests(matching);
-			if (!baseline.passed)
-				throw new Error(
-					`Tests failed before mutating ${file}\n${baseline.output}`,
-				);
+			for (const { cwd, tests } of matching) {
+				const baseline = await runTests(cwd, tests);
+				if (!baseline.passed)
+					throw new Error(
+						`Tests failed before mutating ${file}\n${baseline.output}`,
+					);
+			}
 			baselines.add(file);
 		}
 		lines[index] = content.replace(statement, change.replacement);
@@ -110,7 +189,10 @@ try {
 		modified = { file, original };
 		try {
 			writeFileSync(file, lines.join("\n"));
-			result = (await runTests(matching)).passed ? "survived" : "killed";
+			result = "survived";
+			for (const { cwd, tests } of matching) {
+				if (!(await runTests(cwd, tests)).passed) result = "killed";
+			}
 		} finally {
 			restoreSource();
 		}

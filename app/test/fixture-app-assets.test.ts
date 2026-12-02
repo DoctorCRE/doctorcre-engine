@@ -1,5 +1,4 @@
 import assert from "node:assert/strict";
-import { execFileSync } from "node:child_process";
 import { existsSync } from "node:fs";
 import { chmod, readFile, rm, symlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
@@ -8,6 +7,7 @@ import { fileURLToPath } from "node:url";
 import { artifactInputFingerprint, buildArtifact } from "../scripts/artifact.mjs";
 import { appAssetSnapshot } from "../scripts/fixture-app-assets.mjs";
 import { temporaryDirectory } from "../scripts/temp-directory.mjs";
+import { cloneCommittedApp } from "./committed-app-fixture.ts";
 import { proofAssetSnapshot } from "./proof-asset-snapshot.mjs";
 
 const ROOT = fileURLToPath(new URL("../", import.meta.url));
@@ -73,8 +73,7 @@ test("appAssetSnapshot isolates entry and buffer mutations across callers", asyn
 });
 
 test("appAssetSnapshot invalidates when any tracked source input changes", async (t) => {
-  const clone = temporaryDirectory("app-asset-invalidation-", t);
-  execFileSync("git", ["clone", "--quiet", "--shared", "--no-hardlinks", ROOT, clone], { stdio: "pipe" });
+  const clone = cloneCommittedApp(ROOT, temporaryDirectory("app-asset-invalidation-", t));
   await symlink(join(ROOT, "node_modules"), join(clone, "node_modules"), "dir");
 
   const beforeHash = await artifactInputFingerprint(clone);

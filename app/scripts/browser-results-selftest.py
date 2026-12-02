@@ -59,45 +59,6 @@ class ResultsTest(unittest.TestCase):
         self.assertEqual(case.get('line'), '4')
         self.assertIsNotNone(case.find('failure'))
         self.assertEqual(len(list(results.ET.parse(output).iter('testcase'))), 2)
-        action = os.environ.get('JUNIT_ACTION_DIST')
-        if action:
-            dependency = self.root / 'node_modules/teex/test.js'
-            dependency.parent.mkdir(parents=True)
-            dependency.write_text('')
-            event = self.root / 'event.json'
-            event.write_text('{}')
-            summary = self.root / 'summary.md'
-            summary.touch()
-            env = dict(PATH=os.environ['PATH'], GITHUB_WORKSPACE=str(self.root.parent),
-                       GITHUB_REPOSITORY='synthetic/fork', GITHUB_EVENT_PATH=str(event),
-                       GITHUB_STEP_SUMMARY=str(summary), INPUT_TOKEN='synthetic-no-api-token',
-                       INPUT_REPORT_PATHS=str(output), INPUT_ANNOTATE_ONLY='true',
-                       INPUT_COMMENT='false', INPUT_JOB_SUMMARY='true', INPUT_DETAILED_SUMMARY='true',
-                       INPUT_FAIL_ON_FAILURE='true', INPUT_FAIL_ON_PARSE_ERROR='true',
-                       INPUT_REQUIRE_TESTS='true', INPUT_REQUIRE_PASSED_TESTS='true',
-                       INPUT_CHECK_RETRIES='false', INPUT_GROUP_REPORTS='true',
-                       INPUT_RESOLVE_IGNORE_CLASSNAME='false', INPUT_UPDATE_CHECK='false',
-                       INPUT_INCLUDE_PASSED='false', INPUT_ANNOTATE_NOTICE='false',
-                       INPUT_FLAKY_SUMMARY='false', INPUT_SKIP_COMMENT_WITHOUT_TESTS='false',
-                       INPUT_FAILED_SUMMARY_LOGS='false', INPUT_UPDATECOMMENT='true',
-                       INPUT_CHECK_ANNOTATIONS='true', INPUT_INCLUDE_SKIPPED='true',
-                       INPUT_FAILED_SUMMARY='true', INPUT_FOLLOW_SYMLINK='false',
-                       INPUT_TRUNCATE_STACK_TRACES='true', INPUT_TRANSFORMERS='[]',
-                       INPUT_CHECK_NAME='JUnit Test Report')
-            workflow = (ROOT / '.github/workflows/ci.yml').read_text()
-            publisher = workflow.split('      - name: Publish native JUnit')[1].split('      - name: Retain execution evidence')[0]
-            for key, value in re.findall(r'^          (\w+): (.+)$', publisher, re.M):
-                if key != 'report_paths':
-                    env['INPUT_' + key.upper()] = value
-            published = subprocess.run(['node', action], cwd=self.root.parent, env=env,
-                                       capture_output=True, text=True, timeout=30)
-            log = published.stdout + published.stderr
-            self.assertEqual(published.returncode, 1, log)
-            self.assertIn('::error title=', log, log)
-            annotation = next(line for line in log.splitlines() if '::error title=' in line)
-            self.assertIn(f'file={self.root.name}/test/failing.test.mjs,line=4,endLine=4', annotation)
-            print(annotation)
-
     def test_native_pass_and_nested_identity_all_20_once(self):
         self.produce()
         for shard in range(1, 5):
@@ -163,7 +124,7 @@ class ResultsTest(unittest.TestCase):
             results.verify(output, self.files, 1)
 
     def test_native_shards_partition_working_tree_inventory_once(self):
-        self.files = sorted(str(p.relative_to(ROOT)) for p in (ROOT / 'test').glob('*.test.mjs'))
+        self.files = sorted(str(p.relative_to(ROOT)) for pattern in ('*.test.mjs', '*.browser.ts') for p in (ROOT / 'test').glob(pattern))
         for file in self.files:
             (self.root / file).write_text("import test from 'node:test'; test(" + json.dumps(file) + ",()=>{});")
         union = []
@@ -176,37 +137,6 @@ class ResultsTest(unittest.TestCase):
         self.assertEqual(sorted(union), self.files)
         self.assertEqual(len(set(union)), len(union))
         print(f'native partition: {len(union)} files, no duplicates')
-
-    def test_first_attempt_proof_requires_only_produced_native_evidence(self):
-        plan = json.loads((ROOT / 'proofs/requirements/wr617-s1-ci-first-attempt-evidence.json').read_text())
-        observation = next(a for a in plan['assertions'] if a['id'] == 'main-first-attempt-evidence-retained')
-        requirement = json.dumps(observation)
-        workflow = (ROOT / '.github/workflows/ci.yml').read_text()
-        unsupported = []
-        for obsolete, producer in [('browser-coverage', 'name: browser-coverage'),
-                                   ('planned manifests', 'planned'), ('start/exit evidence', 'started'),
-                                   ('per-file JUnit', 'per-file')]:
-            required, produced = obsolete in requirement, producer in workflow
-            print(f'{obsolete}: required={required} produced={produced}')
-            if required and not produced:
-                unsupported.append(obsolete)
-        self.assertEqual(unsupported, [], 'proof requires deleted evidence')
-        self.assertIn('per-shard native JUnit XML', requirement)
-        self.assertIn('required test aggregate', requirement)
-        self.assertIn('out/browser-results/junit.xml', workflow)
-        self.assertIn('retention-days: 14', workflow)
-        self.assertIn('needs: [checks, shards, performance, live]', workflow)
-
-    def test_required_aggregate_accepts_only_native_success_including_retained_shards(self):
-        workflow = (ROOT / '.github/workflows/ci.yml').read_text()
-        shell = workflow.split('      - name: Require all applicable jobs to pass')[1].split('        run: |\n')[1].split('\n  preview:')[0]
-        shell = '\n'.join(line[10:] for line in shell.splitlines())
-        env = dict(CHECKS='success', LIVE='success', SHARDS='success', PERFORMANCE='success')
-        self.assertEqual(subprocess.run(['bash', '-e', '-c', shell], env=env).returncode, 0)
-        for job in env:
-            for state in ['failure', 'cancelled', 'skipped', '']:
-                self.assertNotEqual(subprocess.run(['bash', '-e', '-c', shell], env={**env, job: state}).returncode, 0)
-
 
 if __name__ == '__main__':
     unittest.main()

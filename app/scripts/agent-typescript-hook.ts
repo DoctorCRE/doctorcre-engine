@@ -50,9 +50,13 @@ if (files.length) {
       process.exitCode = 1;
     }
   }
-  const result = spawnSync(resolve("node_modules/.bin/biome"), ["check", "--error-on-warnings", ...files], {
-    stdio: "inherit",
-    timeout: 120_000,
-  });
+  const result = spawnSync(
+    resolve("node_modules/.bin/biome"),
+    ["check", "--config-path", "biome.json", "--error-on-warnings", ...files],
+    {
+      stdio: "inherit",
+      timeout: 120_000,
+    },
+  );
   if (result.status !== 0) process.exitCode = 1;
 }

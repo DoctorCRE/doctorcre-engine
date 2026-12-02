@@ -1,3 +1,4 @@
+import { cloneCommittedApp } from './committed-app-fixture.ts';
 import { temporaryDirectory } from '../scripts/temp-directory.mjs';
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
@@ -82,9 +83,8 @@ test("every contracted page is present in the deployment and archive", async (t)
 });
 
 async function committedFixture(t) {
-  const root = await temporaryDirectory("doctorcre-source-fixture-", t);
+  const root = cloneCommittedApp(ROOT, temporaryDirectory("doctorcre-source-fixture-", t));
   const git = (args) => execFileSync("git", args, { cwd: root, encoding: "utf8", stdio: "pipe" }).trim();
-  git(["clone", "--quiet", "--shared", "--no-hardlinks", ROOT, "."]);
   await symlink(join(ROOT, 'node_modules'), join(root, 'node_modules'), 'dir');
   // Exercise the code under test, including edits not yet committed by the maker.
   for (const path of ["scripts/artifact.mjs", "scripts/carr-interface.mjs", "scripts/build-artifact.mjs", "scripts/ui-bundle.mjs", "src/ui/index.tsx", "src/ui/node-host.tsx", "js/navigation.js", "js/app-shell.js", "js/routes.js", "package.json", "package-lock.json"]) { await mkdir(dirname(join(root, path)), { recursive: true }); await copyFile(join(ROOT, path), join(root, path)); }
@@ -111,9 +111,8 @@ test("a retired UI bundle left by a previous build stays out of the verified art
 });
 
 test("one contract path declaration drives both assembly and committed-source verification", async (t) => {
-  const root = await temporaryDirectory("doctorcre-contract-membership-", t);
+  const root = cloneCommittedApp(ROOT, temporaryDirectory("doctorcre-contract-membership-", t));
   const git = (args) => execFileSync("git", args, { cwd: root, encoding: "utf8", stdio: "pipe" }).trim();
-  git(["clone", "--quiet", "--shared", "--no-hardlinks", ROOT, "."]);
   await symlink(join(ROOT, 'node_modules'), join(root, 'node_modules'), 'dir');
   for (const path of ["scripts/artifact.mjs", "scripts/carr-interface.mjs", "scripts/build-artifact.mjs", "scripts/ui-bundle.mjs", "src/ui/index.tsx", "src/ui/node-host.tsx", "js/navigation.js", "js/app-shell.js", "js/routes.js", "package.json", "package-lock.json"]) { await mkdir(dirname(join(root, path)), { recursive: true }); await copyFile(join(ROOT, path), join(root, path)); }
   const contracts = [
@@ -196,11 +195,14 @@ test("an empty or misnamed digest sidecar cannot turn off digest verification", 
   }
 });
 
-test('provider preparation replaces poisoned cache output with verified committed bytes', async t => {
+test('verification refuses stale deployment output and provider preparation restores verified bytes', async t => {
   const {root,outDir} = await committedFixture(t);
+  await writeFile(join(outDir,'site','workspace.html'), 'synthetic cache poison');
+  await assert.rejects(runCli(root,['verify']), /deployment site bytes mismatch/);
   await writeFile(join(outDir,'site','marker.sh'), '#!/bin/sh\nexit 99\n');
   await writeFile(join(outDir,'site','workspace.html'), 'synthetic cache poison');
   await writeFile(join(outDir,'site','artifact-manifest.json'), 'synthetic stale manifest');
+  await assert.rejects(runCli(root,['verify']), /deployment site input set mismatch/);
   await runCli(root,['prepare-deployment']);
   assert.deepEqual(await readFile(join(outDir,'site','artifact-manifest.json')), await readFile(join(outDir,'doctorcre-app.manifest.json')));
   await assert.rejects(readFile(join(outDir,'site','marker.sh')), /ENOENT/);

@@ -1,19 +1,19 @@
-# DoctorCRE Engine
+# DoctorCRE
 
-The engine behind the DoctorCRE app. It serves the partners' business records (deals, clients, leads, contacts, vendors, activity) to the app, to background jobs and to agents. It is replacing the old system in `DoctorCRE/carr-system` one piece at a time. Both run against the same database until the old one serves nothing.
+The partners’ App lives in `app/`. The Engine stays at the repository root, with its Worker in `src/`. Shared wire types live in `shared/`. It serves the partners' business records (deals, clients, leads, contacts, vendors, activity) to the app, to background jobs and to agents. It is replacing the old system in `DoctorCRE/carr-system` one piece at a time. Both run against the same database until the old one serves nothing.
 
 Read `docs/system.md` first, and the matching file in `docs/screens/` for screen work. A brief or pull request never makes a design decision the docs do not already make; it reports it instead. A pull request that changes what a doc describes updates that doc in the same pull request.
 
 ## This repo is public
 
-Code, issues, pull requests, commit messages and CI logs are visible to anyone. Never put a real client, contact, deal, address, email, phone number or secret in any of them. Tests use made-up data. Refer to a real record only by its ID.
+Code, issues, pull requests, commit messages and CI logs are visible to anyone. Never put a real client, contact, deal, address, email, phone number or secret in any of them. Tests use made-up data. Refer to a real record only by its ID. Before committing an import, remove live captures and run the private name and secret scans on the source you will publish.
 
 ## How work happens
 
 1. Work starts from a GitHub issue, and the issue number is the job's ID. If the owner asks for something in chat, open the issue first.
 2. An issue title says the outcome in plain words the owner would use, such as "Deals board loads from the new engine". No IDs, file names or jargon in titles.
 3. One issue gets one branch named `<issue>-<short-name>` and one pull request that says `Closes #<issue>`.
-4. Run `npm run check` before pushing. CI runs the same command and nothing else.
+4. Run `npm run check` before pushing. CI reports one required `check`, with Engine checks on every change and App checks and browser suites on changes that can affect the App.
 5. Once the review passes, the coordinator turns on auto-merge, pinned to the head that was reviewed. The merge queue merges the pull request when the check is green. Never push to main.
 6. Work is done when it is merged and you have checked the result where it runs. Say what you checked in the pull request.
 
@@ -68,11 +68,11 @@ Start from the Graphify code maps, built locally in code-only mode outside this 
 
 ## Code
 
-- TypeScript, strict. One Cloudflare Worker in `src/`.
+- TypeScript, strict. The Engine Worker is in `src/` and the App Worker is in `app/src/`. Each package has its own lockfile and TypeScript projects.
 - Write code a senior developer would be glad to inherit: lean, small functions, precise types, names from `docs/glossary.md`. Delete before adding.
 - Comment only what the code cannot say: a non-obvious reason, a rule kept from the old system, or a trap. One short line; never restate the code.
 - Every behavior change comes with a test that fails without it.
 - Tests are hermetic: no network, no production data, no sleeps, no order dependence. A test that fails and then passes on a rerun is a bug to fix that day, not to retry.
-- The check must stay under 3 minutes. CI stops it at 8.
+- The Engine check must stay under 3 minutes. CI stops the Engine job at 8 minutes.
 - Business rules that must always hold belong in database constraints, not only in code.
 - Lasting decisions go in `docs/decisions.md`, one short paragraph each.

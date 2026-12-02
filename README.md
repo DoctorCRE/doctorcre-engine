@@ -1,10 +1,10 @@
-# doctorcre-engine
+# DoctorCRE
 
-Engine for the DoctorCRE app. See `AGENTS.md` for how work happens here.
+The App is in [app/](app/README.md). The Engine stays at the root. See [the system docs](docs/system.md#working-in-this-repository) for the layout.
 
-Run `npm ci` once, then `npm run check` before every push. CI runs the same command.
+Run `npm ci` and `npm --prefix app ci` first, then `npm run check` before every push. Run `npm run check:engine` for the Engine alone. GitHub reports one required `check` for the applicable Engine, App and browser lanes.
 
-`npm run check` excludes the migration tests in `src/copy-*.test.ts` and the
+The Engine check excludes the migration tests in `src/copy-*.test.ts` and the
 comparison tests in `src/compare/`. Run `npm run test:migration` after a copy change
 and `npm run test:compare` after a comparison change. To run every test file, use
 `npm run test:all`.

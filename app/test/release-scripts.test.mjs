@@ -50,7 +50,7 @@ import { credentialFreeEnv } from '../scripts/release-environment.mjs';
 
 const canary = 'synthetic-deploy-canary-fix19';
 test('credential-free environment stays closed when an unrelated secret is added', () => {
-  assert.deepEqual(credentialFreeEnv({ PATH: '/fixture', CLOUDFLARE_API_TOKEN: canary, GH_TOKEN: canary, NEW_SECRET: canary }), { PATH: '/fixture' });
+  assert.deepEqual(credentialFreeEnv({ PATH: '/fixture', CLOUDFLARE_API_TOKEN: canary, CLOUDFLARE_ACCOUNT_ID: canary, GH_TOKEN: canary, NEW_SECRET: canary }), { PATH: '/fixture' });
 });
 
 // Unless a test writes published.json, production serves liveVersion built from liveSource.
@@ -75,7 +75,7 @@ function releaseFixture(t, { mainCommit = '1'.repeat(40), history = [liveSource,
     writeFileSync(path, `#!${process.execPath}
 const fs = require('node:fs');
 const args = process.argv.slice(2);
-fs.appendFileSync(${JSON.stringify(trace)}, JSON.stringify({ tool: '${tool}', args, deploy: !!process.env.CLOUDFLARE_API_TOKEN, unrelated: !!process.env.NEW_SECRET })+'\\n');
+fs.appendFileSync(${JSON.stringify(trace)}, JSON.stringify({ tool: '${tool}', args, deploy: !!process.env.CLOUDFLARE_API_TOKEN, hasAccount: !!process.env.CLOUDFLARE_ACCOUNT_ID, unrelated: !!process.env.NEW_SECRET })+'\\n');
 if ('${tool}' === 'git' && args[0] === 'rev-parse') console.log(args[1] === 'origin/main' ? ${JSON.stringify(mainCommit)} : '${'1'.repeat(40)}');
 if ('${tool}' === 'git' && args[0] === 'status') console.log(${JSON.stringify(dirty)});
 if ('${tool}' === 'git' && args[0] === 'merge-base') { const order = ${JSON.stringify(history)}, [older, newer] = args.slice(2); process.exit(order.includes(older) && order.indexOf(older) <= order.indexOf(newer) ? 0 : 1); }
@@ -91,7 +91,7 @@ if (fs.existsSync(${JSON.stringify(join(root, 'fail'))}) && ('${tool}' === 'node
 `);
     chmodSync(path, 0o755);
   }
-  return { root, trace, env: { ...process.env, PATH: `${join(root, 'bin')}:${process.env.PATH}`, CLOUDFLARE_API_TOKEN: canary, NEW_SECRET: canary } };
+  return { root, trace, env: { ...process.env, PATH: `${join(root, 'bin')}:${process.env.PATH}`, CLOUDFLARE_API_TOKEN: canary, CLOUDFLARE_ACCOUNT_ID: '00000000000000000000000000000001', NEW_SECRET: canary } };
 }
 
 test('staging accepts one exact clean candidate without weakening default main or production gates', t => {
@@ -153,8 +153,8 @@ test('tests cannot see deploy credentials; only provider commands can', t => {
   const raw = readFileSync(trace, 'utf8');
   const rows = raw.trim().split('\n').map(JSON.parse);
   assert.ok(rows.some(r => r.tool === 'npm' && r.args[0] === 'test'));
-  assert.ok(rows.some(r => r.tool === 'wrangler' && r.args.includes('upload') && r.deploy));
-  assert.ok(rows.filter(r => r.tool !== 'wrangler').every(r => !r.deploy && !r.unrelated));
+  assert.ok(rows.some(r => r.tool === 'wrangler' && r.args.includes('upload') && r.deploy && r.hasAccount));
+  assert.ok(rows.filter(r => r.tool !== 'wrangler').every(r => !r.deploy && !r.hasAccount && !r.unrelated));
   assert.ok(rows.every(r => !r.unrelated));
   assert.equal(raw.includes(canary), false);
 });

@@ -9,7 +9,7 @@
   "scripts": {
     "build": "node scripts/build-artifact.mjs build",
     "artifact:verify": "node scripts/build-artifact.mjs verify",
-    "check": "export PYTHONDONTWRITEBYTECODE=1 && node scripts/check-production-workflow.ts && npm run typecheck && node scripts/check-typescript.ts && node scripts/check-cdp-fixtures.ts && knip && node --test \"**/*.test.ts\" && node scripts/prepare-offline-tour.mjs && node --test --test-concurrency=4 \"test/*-check.test.mjs\" && node scripts/check-javascript.ts && node scripts/check-client-safety.ts && node scripts/check-repository.mjs && node scripts/check-fixture-servers.mjs && npm run copy:check",
+    "check": "export PYTHONDONTWRITEBYTECODE=1 && npm run typecheck && node scripts/check-typescript.ts && node scripts/check-cdp-fixtures.ts && knip && node scripts/prepare-offline-tour.mjs && node --test --test-concurrency=4 \"**/*.test.ts\" \"test/*-check.test.mjs\" && node scripts/check-javascript.ts && node scripts/check-client-safety.ts && node scripts/check-repository.mjs && node scripts/check-fixture-servers.mjs && npm run copy:check",
     "deployment:check": "npm run deployment:check:staging && npm run deployment:check:production",
     "deployment:check:staging": "wrangler versions upload --env staging --strict --dry-run --var GIT_SHA:0000000000000000000000000000000000000000",
     "deployment:check:production": "wrangler versions upload --env \"\" --strict --dry-run --var GIT_SHA:0000000000000000000000000000000000000000",
@@ -33,11 +33,10 @@
     "preserve": "node scripts/prepare-offline-tour.mjs",
     "predeployment:check:staging": "node scripts/prepare-offline-tour.mjs",
     "predeployment:check:production": "node scripts/prepare-offline-tour.mjs",
-    "ci:fast": "node scripts/check-action-pins.mjs",
     "docs:check": "node scripts/check-docs.mjs",
     "copy:check": "node scripts/check-ui-copy.mjs *.html js src/ui css data public-shell tours test/fixtures tests/fixtures",
     "typecheck": "tsc --noEmit -p tsconfig.json && tsc --noEmit -p tsconfig.worker.json",
-    "fix": "biome check --write .",
+    "fix": "biome check --config-path biome.json --write .",
     "check:shared-lists": "node scripts/check-shared-project-merge.ts",
     "check:shared-lists:clean": "node scripts/check-shared-project-clean-checkout.ts"
   },
@@ -77,7 +76,6 @@
     "tar-stream": "3.2.2",
     "typescript": "7.0.2",
     "wrangler": "4.149.0",
-    "yaml": "2.9.1",
     "zod": "4.6.7"
   },
   "overrides": {

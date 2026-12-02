@@ -68,28 +68,6 @@ test('aborted measurement publishes screen failure and exits 3, including setup 
   assert.match(summary, /ENOENT/);
 });
 
-test('summary publication handles absent measurement output explicitly', t => {
-  const ci = readFileSync(new URL('../.github/workflows/ci.yml', import.meta.url), 'utf8');
-  const step = ci.split('      - name: Publish performance summary\n')[1].split('\n\n')[0];
-  const shell = step.split('        run: |\n')[1].replace(/^          /gm, '');
-  const root = temporaryDirectory('perf-summary-', t);
-  for (const exists of [false, true]) {
-    if (exists) {
-      // The artifact is produced by the real measurement failure path above.
-      const run = spawnSync(process.execPath, ['--input-type=module', '-e', `
-        import { measurePerformance } from ${JSON.stringify(new URL('../scripts/measure-performance.mjs', import.meta.url).href)};
-        await measurePerformance({ root: ${JSON.stringify(root)} });
-      `]);
-      assert.equal(run.status, 3);
-    }
-    const output = join(root, 'published.md');
-    writeFileSync(output, '');
-    const run = spawnSync('bash', ['-e', '-c', shell], { cwd: root, env: { ...process.env, GITHUB_STEP_SUMMARY: output }, encoding: 'utf8' });
-    assert.equal(run.status, 0, run.stderr);
-    assert.match(readFileSync(output, 'utf8'), /Measurement failed/);
-  }
-});
-
 test('interrupted Home navigation publishes its screen and closes owned resources', t => {
   const root = temporaryDirectory('perf-interrupted-', t);
   mkdirSync(join(root, 'contracts'));

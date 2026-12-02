@@ -193,3 +193,16 @@ Captures are not redacted, so no capture, log excerpt or screenshot may show a s
 ## Cleanup
 
 Stop the Worker as in Start. Stop and remove only a PostgreSQL server you started, with its data volume. Leave any other listener alone.
+
+## Verify App and shared wire changes
+
+Install the App dependency lock with `npm --prefix app ci`. Run `npm --prefix app run check` and inspect the targeted results for the affected screen or contract. With the App’s locked Chromium and WebKit installed, run fixture and live-channel cases from `app/`:
+
+```sh
+npm run build
+npm run artifact:verify
+node --test test/live-channel.test.ts test/live-channel.browser.ts test/live-page-refresh.browser.ts
+node_modules/.bin/playwright test --project=fixtures
+```
+
+For a shared live wire change, run the Engine live tests and both typechecks. Temporarily change a field in `shared/live.ts` to an incompatible type and confirm both typecheck commands reject it. Restore the source before recording the final green run. Run `.foreman/check.sh` and confirm the Engine and App JUnit reports each contain passing tests.

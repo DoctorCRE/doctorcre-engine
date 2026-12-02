@@ -59,8 +59,8 @@ export function scanText(text, path, corpus, options) {
 
 export function changedFiles(root, base) {
   const args = base
-    ? ['diff', '--name-only', '--diff-filter=ACMRT', '-z', base, '--']
-    : ['ls-files', '-z'];
+    ? ['diff', '--relative', '--no-renames', '--name-only', '--diff-filter=ACMT', '-z', base, '--', '.']
+    : ['ls-files', '-z', '--', '.'];
   return execFileSync('git', args, { cwd: root, stdio: ['ignore', 'pipe', 'pipe'] })
     .toString('utf8').split('\0').filter(Boolean);
 }

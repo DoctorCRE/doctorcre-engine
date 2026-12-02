@@ -186,3 +186,20 @@ test('Home load gate uses five cold LCP samples and reports JS without a byte li
   measured.screens.home.samples.pop();
   assert.throws(() => compareBudget(policy, measured), /samples/);
 });
+
+test('unchanged Home budget rejects a genuine five-sample load regression', () => {
+  const budget = JSON.parse(readFileSync(new URL('../contracts/performance-budget.v1.json', import.meta.url)));
+  assert.deepEqual(budget.homeLoad, { samples: 5, limitMs: 4000 });
+  const screens = Object.fromEntries(Object.entries(budget.screens).map(([id, metrics]) => [id,
+    Object.fromEntries(Object.entries(metrics).map(([metric, value]) => [metric, value.baseline]))]));
+  screens.home.jsBytes = 695298;
+  screens.home.samples = [3992, 4000, 4008, 4008, 4036].map(lcpMs => ({ lcpMs }));
+  screens.home.lcpMs = 4008;
+  const report = { schema: 'doctorcre-performance-report.v1', profile: budget.profile, screens };
+  const regression = compareBudget(budget, report);
+  assert.equal(regression.passed, false);
+  assert.deepEqual(regression.rows.filter(row => !row.passed).map(row => [row.screen, row.metric]), [['home', 'lcpMs']]);
+  screens.home.samples = [3700, 3750, 3780, 3800, 3900].map(lcpMs => ({ lcpMs }));
+  screens.home.lcpMs = 3780;
+  assert.equal(compareBudget(budget, report).passed, true);
+});

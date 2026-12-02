@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 set -euo pipefail
-pg_ctlcluster 18 main status >/dev/null 2>&1 || pg_ctlcluster 18 main start >/dev/null 2>&1 || {
+[[ -n "${TEST_DATABASE_URL:-}" ]] || pg_ctlcluster 18 main status >/dev/null 2>&1 || pg_ctlcluster 18 main start >/dev/null 2>&1 || {
   echo 'Failed to start PostgreSQL cluster.' >&2
   exit 126
 }

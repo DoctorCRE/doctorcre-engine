@@ -1,7 +1,6 @@
 # DoctorCRE
 
-DoctorCRE is the independently built human application for CARR. CARR remains
-the authority for business records, domain behavior, control, and assurance.
+The DoctorCRE App serves the partners’ screens. See the [system docs](../docs/system.md) for record ownership and the Engine connection. Run the commands below from `app/`.
 
 The application reads and changes real business data through authenticated
 CARR and engine interfaces. It never connects to the database directly.
@@ -12,11 +11,11 @@ The product remains a no-framework static application. Its small edge Worker
 serves the immutable static build and uses private Cloudflare service bindings
 for the reviewed CARR and engine routes.
 
-Local development and the e2e runner require Node.js 22.22.3 or newer on Node 22, or 24.8.0 or newer.
+Use Node.js 26.12.1 for local development and the e2e runner.
 
 ```bash
 npm ci
-npx playwright install chromium
+node_modules/.bin/playwright install chromium webkit
 npm test
 npm run check
 npm run build
@@ -28,7 +27,7 @@ npm run dev:staging
 `npm run privacy:check` requires the private name-hash corpus in
 `~/.config/doctorcre-app/private-name-hashes.json`, or an explicit
 `DOCTORCRE_PRIVACY_CORPUS_FILE` path. CI reads the
-`DOCTORCRE_PRIVACY_CORPUS_JSON` Actions secret. Keep this record-derived lookup
+`DOCTORCRE_PRIVACY_CORPUS_JSON` Actions secret on trusted refs. The scan is scoped to App files in both full and changed-file modes. Keep this record-derived lookup
 material outside the public repository. Missing or malformed input fails the check.
 
 ### End-to-end journeys
@@ -183,7 +182,7 @@ set `INVOICES_READ_SCHEMA=next` so invoices and payments use the same records.
 from its verified source bytes, and runs only provider upload, promotion and
 readback commands. It refuses a missing `CLOUDFLARE_API_TOKEN`. Run publication from a clean
 checkout at exactly `origin/main`
-under the authorized release workflow. It uploads and promotes an
+under the authorized release workflow, with `CLOUDFLARE_ACCOUNT_ID` selecting the account. It uploads and promotes an
 immutable production version through the same checks as staging; it never
 creates a Worker on first use. `npm run rollback:production -- <version-id>`
 restores one explicit earlier production version. Attaching `app.doctorcre.com`
@@ -191,9 +190,7 @@ or moving the hostname stays outside these scripts and outside `wrangler.jsonc`.
 
 `npm run build` produces a deterministic `dist/doctorcre-app.tar`, its complete
 file-and-contract manifest, a SHA-256 sidecar, and the exact `dist/site` static
-deployment directory. Tagged `app-v*` releases run
-the same checks and publish those three files. Consumers pin the exact source
-commit and archive digest; they never import this repository's source tree.
+deployment directory. The unified check verifies the archive and deployment directory against the committed App inputs. Consumers pin the exact source commit and archive digest.
 
 The pinned consumer contract is `contracts/carr-interface.v1/`, one file per
 entry so that two branches adding verbs never edit the same lines.

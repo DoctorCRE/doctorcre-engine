@@ -1,5 +1,5 @@
 check: bash .foreman/check.sh
-test_report: out/junit.xml
+test_report: [out/junit.xml, app/out/junit.xml]
 image: node:26.12.1-bookworm@sha256:3b764117159bda01d2396391e7789b6a9106af9729cfd001ef55e98557868310
 # The check and start bring PostgreSQL 18 up themselves (a no-op when it already runs) at the default TEST_DATABASE_URL, postgres://postgres@127.0.0.1:5432/postgres. Setup leaves no server running.
 setup:
@@ -11,6 +11,7 @@ setup:
   # Tests compare sorted text, so the server sorts in en_US.UTF-8 like CI's postgres:18 image.
   - pg_createcluster 18 main --locale en_US.UTF-8 -o max_locks_per_transaction=256 -- --auth=trust
   - npm ci
+  - npm --prefix app ci
   # The database start serves: the engine schema and the partner sign-in tables, as production applies them. The server runs only while this command does.
   - >-
     pg_ctlcluster 18 main start &&

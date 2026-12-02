@@ -1,3 +1,5 @@
+import type { LiveFrame, LiveNoticeFrame } from "../../../shared/live.ts";
+
 const IDLE_MS = 30 * 60_000;
 const PING_MS = 30_000;
 const MAX_TRIES = 8;
@@ -51,16 +53,8 @@ const topics = {
 
 type Topic = keyof typeof topics;
 type QueryKey = (typeof topics)[Exclude<Topic, "day">][number];
-type Notice = {
-  readonly type: "notice";
-  readonly seq: number;
-  readonly topic: string;
-  readonly id: string;
-  readonly version: number | null;
-};
 type Cursor = { epoch: string; seq: number };
-type Frame = Notice | (Cursor & { type: "hello" | "reset" });
-type Reader = (notice?: Notice) => void | Promise<void>;
+type Reader = (notice?: LiveNoticeFrame) => void | Promise<void>;
 type View = { keys: readonly QueryKey[]; read: Reader; onResume?: () => void | Promise<void> };
 
 const tabs = new WeakMap<Document, { views: Set<View>; mounted: boolean }>();
@@ -91,7 +85,7 @@ function isTopic(topic: string): topic is Topic {
   return Object.hasOwn(topics, topic);
 }
 
-function reread(views: Set<View>, notice?: Notice) {
+function reread(views: Set<View>, notice?: LiveNoticeFrame) {
   const keys: readonly QueryKey[] | "all" = notice ? (isTopic(notice.topic) ? topics[notice.topic] : []) : "all";
   notify(
     [...views].filter((view) => keys === "all" || view.keys.some((key) => keys.includes(key))).map((view) => view.read),
@@ -99,7 +93,7 @@ function reread(views: Set<View>, notice?: Notice) {
   );
 }
 
-function notify(readers: readonly Reader[], notice?: Notice) {
+function notify(readers: readonly Reader[], notice?: LiveNoticeFrame) {
   for (const read of new Set(readers)) {
     try {
       void Promise.resolve(notice ? read(notice) : read()).catch(() => {});
@@ -113,7 +107,7 @@ function isSequence(value: unknown): value is number {
   return typeof value === "number" && Number.isSafeInteger(value) && value >= 0;
 }
 
-function parseFrame(data: string): Frame | undefined {
+function parseFrame(data: string): LiveFrame | undefined {
   let frame: unknown;
   try {
     frame = JSON.parse(data);

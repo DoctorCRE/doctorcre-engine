@@ -1,8 +1,10 @@
 #!/usr/bin/env bash
 # A script, because the factory's Claude grant matches one simple command, not a compound one.
 set -euo pipefail
-pg_ctlcluster 18 main status || pg_ctlcluster 18 main start
-mkdir -p out
-# NODE_OPTIONS reaches the node --test run inside scripts/database-check.ts, so JUnit needs no script change.
+if [[ -z "${TEST_DATABASE_URL:-}" ]]; then
+  pg_ctlcluster 18 main status || pg_ctlcluster 18 main start
+fi
+mkdir -p out app/out
+# Each package runs Node from its own directory, so the report paths stay distinct.
 export NODE_OPTIONS='--test-reporter=spec --test-reporter-destination=stdout --test-reporter=junit --test-reporter-destination=out/junit.xml'
 exec npm run check

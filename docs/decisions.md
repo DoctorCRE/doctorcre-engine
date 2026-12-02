@@ -6,7 +6,7 @@
 
 3. **GitHub is the engineering dashboard (2026-11-11).** Issues, pull requests and a Projects board track all work. Work is not tracked in the database.
 
-4. **One check (2026-11-11).** Pull requests and the merge queue run the identical command, `npm run check`, with no secrets and no network, capped at 5 minutes. A change that passes on its pull request cannot meet a different test in the queue.
+4. **One required check (updated 2026-12-02).** Pull requests, merge groups and pushes to main report `check`. Every run checks the Engine. Changes that can affect the App also run its artifact, browser and CARR compatibility checks. Local `npm run check` runs the Engine and quick App suites. Trusted CI uses the private name corpus for App input scans.
 
 5. **Stack (2026-11-11).** TypeScript on one Cloudflare Worker with Hono for routing. Node's built-in test runner, so tests need no framework. Biome for lint and format, knip to fail the check on unused code, `tsc` for types.
 
@@ -511,3 +511,5 @@ Doc link requires an individual plan confirmed by `claude auth status`. It refus
 **Doc follows brokerage knowledge and company templates (2026-12-01).** A thin Postgres ontology links concepts, revisions and templates to the brokerage's deal records. Doc has four record reads and four knowledge reads per turn. Six engine gates enforce full reads before citation, action rules, advisory rules, required QuickParts, filled mailbox drafts and caveats for dated knowledge. The Worker fills Word and Excel templates, stages private previews and files the verified document on partner confirmation. [Brokerage knowledge flows](brokerage-knowledge/flows.md) (#1817).
 
 **Partners can save shared Knowledge from Ask Doc (2026-12-02).** The owner approved a draft-for-review action and an explicit live approval action. Live approval saves lessons as historical references without predecessor edges. Concept enforcement links stay outside the card. The partner reviews the shared content and the engine refuses record sources that either partner cannot access. [Knowledge draft decisions](knowledge-draft-v2/questions.md) (#1824).
+
+90. **App and Engine share a repository (2026-12-02).** Import redacted App source into `app/` from one App commit, with its own lockfile and toolchain. Keep the Engine at root through the first combined deploy and share public wire types from `shared/`. Live captures and old App history stay outside the import. See [the source pin and verification commands](system.md#working-in-this-repository).

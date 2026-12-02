@@ -277,7 +277,8 @@ function readCommittedBlobs(root, commit, paths) {
   for (const path of paths) {
     if (path.includes("\n") || path.includes("\r")) throw new Error(`invalid committed path: ${path}`);
   }
-  const input = paths.map(path => `${commit}:${path}\n`).join("");
+  const prefix = execFileSync("git", ["rev-parse", "--show-prefix"], { cwd: root, encoding: "utf8" }).trimEnd();
+  const input = paths.map(path => `${commit}:${prefix}${path}\n`).join("");
   const output = execFileSync("git", ["cat-file", "--batch"], { cwd: root, input, maxBuffer: 256 * 1024 * 1024 });
   let offset = 0;
   for (const path of paths) {
@@ -302,7 +303,7 @@ async function verifyCommittedSource(root, archive, result = null) {
   const commit = sourceCommit(root);
   if (result.manifest.source_commit !== commit) throw new Error("artifact source commit mismatch");
   const { paths, sourceContracts, sourcePaths } = await artifactSourcePaths(root);
-  const committedPaths = execFileSync("git", ["ls-tree", "-r", "--name-only", "-z", commit],
+  const committedPaths = execFileSync("git", ["ls-tree", "-r", "--name-only", "-z", commit, "--", "."],
     { cwd: root, encoding: "utf8" }).split("\0").filter(path => path && !isGenerated(path) && (
       ROOT_FILES.includes(path) || isContractPath(path) || path.startsWith(UI_SOURCE + "/") || ROOT_DIRECTORIES.some(directory => path.startsWith(directory + "/"))
       || (!path.includes("/") && path.endsWith(".html"))
@@ -330,6 +331,20 @@ async function verifyCommittedSource(root, archive, result = null) {
   return expected;
 }
 
+async function verifySite(siteDir, { files, manifestContent }) {
+  if (!(await lstat(siteDir)).isDirectory()) throw new Error("deployment site must be a directory");
+  const expected = new Map([...files, ["artifact-manifest.json", manifestContent]]);
+  const paths = await walk(siteDir, "");
+  if (paths.length !== expected.size || paths.some(path => !expected.has(path))) {
+    throw new Error("deployment site input set mismatch");
+  }
+  await Promise.all(paths.map(async path => {
+    if (!(await readFile(join(siteDir, path))).equals(expected.get(path))) {
+      throw new Error(`deployment site bytes mismatch: ${path}`);
+    }
+  }));
+}
+
 export async function runCli(root, args = process.argv.slice(2)) {
   const outDir = join(root, "dist");
   const command = args[0] || "build";
@@ -353,9 +368,11 @@ export async function runCli(root, args = process.argv.slice(2)) {
     if (!(await readFile(join(outDir, "doctorcre-app.manifest.json"))).equals(expected.manifestContent)) {
       throw new Error("published manifest mismatch");
     }
-    if (command === "prepare-deployment") {
+    const siteDir = join(outDir, "site");
+    if (command === "verify") {
+      await verifySite(siteDir, expected);
+    } else {
       // Use the reconstructed, committed source bytes, never a restored dist/site.
-      const siteDir = join(outDir, "site");
       await rm(siteDir, { recursive: true, force: true });
       await mkdir(siteDir, { recursive: true });
       await writeFile(join(siteDir, "artifact-manifest.json"), expected.manifestContent);

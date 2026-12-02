@@ -22,7 +22,7 @@ def add_failure_locations(path, repository):
     repository = repository.resolve()
     for case in tree.iter('testcase'):
         for issue in [*case.findall('failure'), *case.findall('error')]:
-            for filename, line in re.findall(r'(?:file://)?(/[^\n()]+\.test\.mjs):(\d+):\d+', issue.text or ''):
+            for filename, line in re.findall(r'(?:file://)?(/[^\n()]+\.(?:test\.mjs|browser\.ts)):(\d+):\d+', issue.text or ''):
                 source = Path(unquote(filename)).resolve()
                 if not source.is_relative_to(repository / 'test') or not source.is_file():
                     continue
