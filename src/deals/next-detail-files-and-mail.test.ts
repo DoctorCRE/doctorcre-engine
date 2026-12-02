@@ -4,6 +4,7 @@ import { after, before, test } from "node:test";
 import { sql } from "kysely";
 import { nextPartnerRead, nextTransaction } from "../next-connection.ts";
 import { isArguments } from "../save-door.ts";
+import { useFixturePartners } from "../test-copy.ts";
 import { doorTest } from "../test-door.ts";
 import { nextDealDetailQuery, readNextDealDetail } from "./next-detail.ts";
 
@@ -18,11 +19,12 @@ const listingPartyId = id(4);
 const documents = Array.from({ length: 21 }, (_, i) => id(100 + i));
 const otherDealDocument = id(121);
 const bindings = { DEALS_READ_SCHEMA: "next" };
-const alex = { user: "joe" };
-const casey = { user: "dell" };
+const alex = { user: "partner_a" };
+const casey = { user: "partner_b" };
 
 before(async () => {
 	await setup();
+	await useFixturePartners(db);
 	await db.query(`begin;
 		select set_config('engine.job', 'old_system', true);
 		insert into how_found (slug, label) values ('inbound', 'Inbound');
@@ -31,7 +33,7 @@ before(async () => {
 			('${listingPartyId}', 'company', 'Example Owner LLC');
 		insert into party (id, kind, name, how_found)
 			values ('${id(3)}', 'company', 'Example Clinic', 'inbound');
-		insert into app_user (id, slug) values ('${id(1)}', 'joe'), ('${id(2)}', 'dell');
+		insert into app_user (id, slug) values ('${id(1)}', 'partner_a'), ('${id(2)}', 'partner_b');
 		insert into role (slug, label) values ('client', 'Client'), ('listing_agent', 'Listing agent');
 		insert into party_role (party_id, role) values ('${id(3)}', 'client');
 		insert into deal_kind (slug, label) values ('lease', 'Lease');
@@ -326,7 +328,7 @@ test("both partners can list every deal file and open an earlier version", async
 		assert.partialDeepStrictEqual(page.documents[0], {
 			version: 2,
 			bytes: 15,
-			actor: "joe",
+			actor: "partner_a",
 		});
 		const first = page.documents.at(-1);
 		assert.partialDeepStrictEqual(first, {
@@ -363,12 +365,12 @@ test("both partners see who saved a critical date or next step", async () => {
 	for (const caller of [alex, casey]) {
 		assert.partialDeepStrictEqual(await detail(caller), {
 			critical_dates: [
-				{ id: id(40), actor: "joe", updated_at: rows[0].saved_at },
+				{ id: id(40), actor: "partner_a", updated_at: rows[0].saved_at },
 				{ id: id(41), actor: "old_system" },
 			],
 			next_actions: [
-				{ id: id(42), owner: "dell", actor: "joe" },
-				{ id: id(43), owner: "joe", actor: "old_system" },
+				{ id: id(42), owner: "partner_b", actor: "partner_a" },
+				{ id: id(43), owner: "partner_a", actor: "old_system" },
 			],
 		});
 	}
@@ -587,7 +589,7 @@ test("both partners see shared correspondence and only the holder can decide eac
 							kind: "next_step",
 							deal_id: dealId,
 							what: "Send the plan",
-							owner: "joe",
+							owner: "partner_a",
 							due_on: "2026-02-01",
 							email: {
 								activity_id: id(20),

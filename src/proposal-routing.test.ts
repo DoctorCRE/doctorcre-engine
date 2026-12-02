@@ -4,6 +4,7 @@ import { after, before, test } from "node:test";
 import { readHomeReviewCards } from "./home-inbox-review.ts";
 import { nextPartnerRead } from "./next-connection.ts";
 import { isArguments } from "./save-door.ts";
+import { useFixturePartners } from "./test-copy.ts";
 import { doorTest } from "./test-door.ts";
 import { blockedBy } from "./test-lock.ts";
 
@@ -11,13 +12,14 @@ const { db, request, save, setup, cleanup, readerUrl } = doorTest();
 const a = "00000000-0000-4000-8000-000000000001";
 const b = "00000000-0000-4000-8000-000000000002";
 const outsider = "00000000-0000-4000-8000-000000000003";
-const aUser = { user: "joe" };
-const bUser = { user: "dell" };
+const aUser = { user: "partner_a" };
+const bUser = { user: "partner_b" };
 const mailJob = { job: "mail_capture", for_user: aUser.user };
 const seenAt = "2026-01-10 15:05:00+00";
 
 before(async () => {
 	await setup();
+	await useFixturePartners(db);
 	await db.query(`
 		begin;
 		set local engine.job = 'old_system';
@@ -25,7 +27,7 @@ before(async () => {
 			('${a}', 'person', 'Example A'), ('${b}', 'person', 'Example B'),
 			('${outsider}', 'person', 'Example Outsider');
 		insert into app_user (id, slug) values
-			('${a}', 'joe'), ('${b}', 'dell'), ('${outsider}', 'example');
+			('${a}', 'partner_a'), ('${b}', 'partner_b'), ('${outsider}', 'example');
 		insert into party_email (party_id, address, label) values
 			('${a}', 'a@example.test', 'work'), ('${a}', 'alias-a@example.test', 'work'),
 			('${b}', 'b@example.test', 'work');
@@ -296,7 +298,7 @@ test("fallback uses the smallest authorized UUID and current access even after a
 		200,
 		{
 			ball_user_id: b,
-			routing_revision: "0",
+			routing_revision: "1",
 		},
 	]);
 	await db.query(
@@ -305,6 +307,32 @@ test("fallback uses the smallest authorized UUID and current access even after a
 		[shared],
 	);
 	assert.equal((await read(bUser.user, ambiguous))[0], 404);
+	assert.partialDeepStrictEqual((await snapshot(ambiguous)).proposal, {
+		ball_user_id: null,
+		routing_revision: "2",
+	});
+	await db.query(
+		`with stamp as (select set_config('engine.job', 'mail_capture', true))
+		insert into email_mailbox (activity_id, user_id) select $1, $2 from stamp`,
+		[shared, a],
+	);
+	assert.partialDeepStrictEqual((await snapshot(ambiguous)).proposal, {
+		ball_user_id: a,
+		routing_revision: "3",
+	});
+	assert.partialDeepStrictEqual(await read(aUser.user, ambiguous), [
+		200,
+		{ ball_user_id: a, routing_revision: "3" },
+	]);
+	const { rows } = await db.query(
+		`select recipient_id, release_at is not null as scheduled
+		from attention_release_assignment where source_kind = 'proposal' and source_id = $1 order by recipient_id`,
+		[ambiguous],
+	);
+	assert.deepEqual(rows, [
+		{ recipient_id: a, scheduled: true },
+		{ recipient_id: b, scheduled: true },
+	]);
 });
 
 test("handoff preserves Deal ownership, replays exactly, and rejects ABA after a return handoff", async () => {
@@ -335,6 +363,7 @@ test("handoff preserves Deal ownership, replays exactly, and rejects ABA after a
 	assert.equal(notice.status, 200);
 	assert.partialDeepStrictEqual(await notice.json(), {
 		proposal_id: id,
+		routing_revision: "1",
 		partner_ask: {
 			source: { kind: "proposal", proposal_id: id },
 			first_read_at: null,
@@ -638,6 +667,48 @@ test("one of two concurrent handoffs wins and acceptance resolves the unread ask
 	assert.deepEqual(await snapshot(id), settled);
 });
 
+test("settling an unread ask clears the badge and revoking source access hides its history", async () => {
+	const source = await mail();
+	const id = await proposal(source);
+	const [status, ask] = await handoff(aUser.user, transfer(id));
+	assert.equal(status, 200);
+	const direct = `home/cards/partner_ask:${ask.partner_ask_id}`;
+	assert.equal(
+		(await request(bUser, direct, {}, { HOME_INBOX_READ_SCHEMA: "next" }))
+			.status,
+		200,
+	);
+	assert.equal((await decide(id, "dismiss"))[0], 200);
+	const settled = await snapshot(id);
+	assert.equal(settled.asks[0]?.first_read_at, null);
+	assert.ok(settled.asks[0]?.resolved_at);
+	const list = (query = "") => request(bUser, `updates?tab=asks${query}`, {});
+	const unread = await list("&unread_only=true");
+	assert.partialDeepStrictEqual(await unread.json(), {
+		unread_count: 0,
+		updates: [],
+	});
+	const history = await list();
+	const body = await history.json<{ updates: { source_id: string }[] }>();
+	assert.ok(body.updates.some((item) => item.source_id === ask.partner_ask_id));
+	await db.query(
+		`with stamp as (select set_config('engine.job', 'mail_capture', true))
+		delete from email_mailbox using stamp where activity_id = $1 and user_id = $2`,
+		[source, b],
+	);
+	const revoked = await list();
+	const filtered = await revoked.json<{ updates: { source_id: string }[] }>();
+	assert.ok(
+		!filtered.updates.some((item) => item.source_id === ask.partner_ask_id),
+	);
+	assert.equal(
+		(await request(bUser, direct, {}, { HOME_INBOX_READ_SCHEMA: "next" }))
+			.status,
+		404,
+	);
+	assert.deepEqual(await snapshot(id), settled);
+});
+
 test("dismissal rolls back with an ask resolution failure and then preserves the read history", async () => {
 	const id = await proposal(await mail());
 	const [status, body] = await handoff(aUser.user, transfer(id));
@@ -664,39 +735,33 @@ test("dismissal rolls back with an ask resolution failure and then preserves the
 	assert.ok(settled.asks[0]?.resolved_at);
 });
 
-test("a grouped filing supersedes its handed-off sibling and rolls both proposals back if the ask fails", async () => {
-	const source = await mail();
-	const sibling = await proposal(source);
+test("a grouped filing leaves both siblings and their open asks with the other holder", async () => {
+	const thread = randomUUID();
+	const source = await mail({ thread });
+	const target = await deal();
 	const clicked = await proposal(source, {
 		kind: "file_to_deal",
-		deal_id: await deal(),
+		deal_id: target,
 	});
-	const [status, body] = await handoff(aUser.user, transfer(sibling));
-	assert.equal(status, 200, JSON.stringify(body));
-	await markAskRead(body.partner_ask_id);
-	const beforeSibling = await snapshot(sibling);
-	const beforeClicked = await snapshot(clicked);
-	const clearFailure = await failAskWrite("update", sibling);
-	try {
-		assert.partialDeepStrictEqual(await decide(clicked, "dismiss", aUser), [
-			422,
-			{ rule: "example_ask_write_failure" },
-		]);
-		assert.deepEqual(await snapshot(sibling), beforeSibling);
-		assert.deepEqual(await snapshot(clicked), beforeClicked);
-	} finally {
-		await clearFailure();
+	const siblings = [
+		await proposal(source),
+		await proposal(await mail({ thread }), {
+			kind: "file_to_deal",
+			deal_id: target,
+		}),
+	];
+	for (const id of siblings) {
+		const [status, body] = await handoff(aUser.user, transfer(id));
+		assert.equal(status, 200, JSON.stringify(body));
+		await markAskRead(body.partner_ask_id);
 	}
+	const before = await Promise.all(siblings.map(snapshot));
 	assert.partialDeepStrictEqual(await decide(clicked, "dismiss", aUser), [
 		200,
 		{ status: "dismissed" },
 	]);
-	const result = await snapshot(sibling);
-	assert.equal(result.proposal.status, "superseded");
-	assert.equal(result.asks[0]?.first_read_at, seenAt);
-	assert.equal(result.asks[0]?.recipient_id, b);
-	assert.ok(result.asks[0]?.resolved_at);
-	assert.equal((await read(bUser.user, sibling))[0], 404);
+	assert.deepEqual(await Promise.all(siblings.map(snapshot)), before);
+	for (const id of siblings) assert.equal((await read(bUser.user, id))[0], 200);
 });
 
 test("the workflow job resolves a withdrawn proposal's ask and preserves unrelated asks", async () => {
@@ -770,4 +835,48 @@ test("the workflow job resolves a withdrawn proposal's ask and preserves unrelat
 		).rows,
 		[{ note_id: null, proposal_id: null, step_id: step, resolved_at: null }],
 	);
+});
+
+test("tiered Updates hydrates only released decisions on a shared thread and sends the fallback revision", async (t) => {
+	const source = await mail();
+	const released = await proposal(source);
+	const held = await proposal(source, {
+		kind: "next_step",
+		what: "Review the example plans",
+		deal_id: await deal(),
+	});
+	const {
+		rows: [clock],
+	} = await db.query<{ later: Date }>(
+		`select now() + interval '1 day' as later`,
+	);
+	assert.ok(clock);
+	await db.query(
+		`update attention_release_assignment
+		set release_at = case when source_id = $1 then now() - interval '1 minute' else $3 end
+		where recipient_id = $4 and source_id in ($1, $2)`,
+		[released, held, clock.later, a],
+	);
+	const updates = async () => {
+		const response = await request(aUser, "updates?attention_tier=2", {});
+		assert.equal(response.status, 200);
+		return response.json<{ updates: Record<string, unknown>[] }>();
+	};
+	const before = await updates();
+	const openCard = before.updates.find((card) => card.source_id === released);
+	assert.ok(openCard);
+	assert.ok(JSON.stringify(openCard).includes(released));
+	assert.ok(!JSON.stringify(openCard).includes(held));
+	assert.ok(!before.updates.some((card) => card.source_id === held));
+	t.mock.timers.enable({ apis: ["Date"], now: clock.later });
+	const after = await updates();
+	const pair = after.updates.filter(
+		(card) => card.source_id === held || card.source_id === released,
+	);
+	assert.equal(pair.length, 2);
+	const fallback = pair.find((card) => card.kind === "proposal");
+	assert.partialDeepStrictEqual(fallback, { routing_revision: "0" });
+	const grouped = pair.find((card) => card.kind !== "proposal");
+	assert.ok(JSON.stringify(grouped).includes(held));
+	assert.ok(JSON.stringify(grouped).includes(released));
 });

@@ -327,6 +327,7 @@ async function claimNextMorningDigestPush(
 	reader: string,
 	now: Date,
 	heldQuietIds: string[],
+	aggregateAvailable: boolean,
 ): Promise<ClaimedDigest> {
 	await lockAttentionDelivery(tx);
 	const nowIso = now.toISOString();
@@ -456,7 +457,9 @@ async function claimNextMorningDigestPush(
 		};
 	}
 
-	const sweep = await reserveDueAttentionSweep(tx, row.user_id, now, row.id);
+	const sweep = aggregateAvailable
+		? await reserveDueAttentionSweep(tx, row.user_id, now, row.id)
+		: null;
 	if (sweep) {
 		return {
 			action: "combined",
@@ -632,7 +635,13 @@ export async function dispatchMorningDigestPushes(
 	const nowIso = now.toISOString();
 	for (let processed = 0; processed < 50; processed++) {
 		const claimed = await digestJobTransaction(writer, (tx) =>
-			claimNextMorningDigestPush(tx, reader, now, skipIds),
+			claimNextMorningDigestPush(
+				tx,
+				reader,
+				now,
+				skipIds,
+				!!ATTENTION_SWEEP_PUSH,
+			),
 		);
 		if (claimed.action === "none") break;
 		if (claimed.action === "held_quiet") {
@@ -742,9 +751,17 @@ export async function runMorningDigest(
 			sender.deliverInterrupt.bind(sender),
 			now,
 		);
-	const sweep = await digestJobTransaction(writer, (tx) =>
-		sweepMorningDigests(tx, now),
-	);
+	const sweep = await digestJobTransaction(writer, async (tx) => {
+		const result = await sweepMorningDigests(tx, now);
+		const {
+			rows: [storage],
+		} = await sql<{ installed: boolean }>`
+			select to_regprocedure('prune_record_visit_snapshots()') is not null as installed
+		`.execute(tx);
+		if (storage?.installed)
+			await sql`select prune_record_visit_snapshots()`.execute(tx);
+		return result;
+	});
 	const push = await dispatchMorningDigestPushes(
 		!bindings.MORNING_DIGEST_PUSH && sender?.deliverSummary
 			? {

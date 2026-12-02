@@ -48,10 +48,11 @@
 
 ## Indexes
 
-| Name                         | Definition                                                                                                |
-| ---------------------------- | --------------------------------------------------------------------------------------------------------- |
-| record_visit_snapshot_expiry | CREATE INDEX record_visit_snapshot_expiry ON next.record_visit_snapshot USING btree (user_id, expires_at) |
-| record_visit_snapshot_pkey   | CREATE UNIQUE INDEX record_visit_snapshot_pkey ON next.record_visit_snapshot USING btree (token)          |
+| Name                                | Definition                                                                                                |
+| ----------------------------------- | --------------------------------------------------------------------------------------------------------- |
+| record_visit_snapshot_expiry        | CREATE INDEX record_visit_snapshot_expiry ON next.record_visit_snapshot USING btree (user_id, expires_at) |
+| record_visit_snapshot_global_expiry | CREATE INDEX record_visit_snapshot_global_expiry ON next.record_visit_snapshot USING btree (expires_at)   |
+| record_visit_snapshot_pkey          | CREATE UNIQUE INDEX record_visit_snapshot_pkey ON next.record_visit_snapshot USING btree (token)          |
 
 ---
 

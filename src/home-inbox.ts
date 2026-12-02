@@ -18,7 +18,6 @@ import { isCalendarDate } from "./calendar-date.ts";
 import { draftSendOutcome, type SendOutcome } from "./home-email-thread.ts";
 import {
 	type HomeReviewLink,
-	isAuthorizedProposalHolder,
 	readHomeMailPriorities,
 	readHomeReviewCards,
 	readHomeReviewDisposition,
@@ -692,17 +691,17 @@ export async function readHomeInbox(
 			coalesce((
 				select jsonb_agg(to_jsonb(review))
 				from (
-					select p.id, p.next_step_id, p.deal_id, d.name as deal_name,
+					select p.id, p.next_step_id, p.deal_id, d.name as deal_name, route.routing_revision::text as routing_revision,
 						s.what, s.due_on, p.created_at as activity_at,
 						s.changed_at = p.step_seen_at as can_resolve,
 						a.id as activity_id, a.kind as activity_kind, a.happened_at, a.summary,
 						case when a.id is not null then p.evidence end as evidence
 					from latest_completion_review p
+					join attention_proposal_routes() route on route.proposal_id = p.id and route.ball_user_id = ${userId}::uuid
 					join visible_steps s on s.id = p.next_step_id
 					join deal d on d.id = p.deal_id
 					left join activity a on a.id = p.activity_id
 					where p.status = 'pending'
-						and ${isAuthorizedProposalHolder(sql.ref("p.id"), userId)}
 						${view === "home-inbox.v6" ? sql`and ${attentionReleaseAllows(userId, "proposal", sql.ref("p.id"), now)}` : sql``}
 				) review
 			), '[]'::jsonb) as completion_reviews,

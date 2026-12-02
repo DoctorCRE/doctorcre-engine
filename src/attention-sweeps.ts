@@ -1,6 +1,11 @@
 import { type RawBuilder, sql, type Transaction } from "kysely";
+import { pendingFilingReviewEligible } from "./activity/filing-evidence.ts";
 import { openDealExists } from "./deals/next-read.ts";
-import { sourceInMailbox } from "./home-email-thread.ts";
+import {
+	repliedFromOutlook,
+	replyDraftNeedsMailbox,
+	sourceInMailbox,
+} from "./home-email-thread.ts";
 import { nextTransaction, setNextReadViewer } from "./next-connection.ts";
 import type { DB } from "./next-database.d.ts";
 import { searchableLead } from "./search/records.ts";
@@ -20,23 +25,6 @@ export function lockAttentionPreferences(tx: Transaction<DB>, partner: string) {
 	);
 }
 
-function nextSweep(partner: string | RawBuilder<string>, at: string) {
-	return sql`(
-		select min(window_at) from generate_series(0, 1) as days(offset_days)
-		cross join lateral unnest(coalesce(
-			(select p.sweep_times from user_preference p where p.user_id = ${partner}::uuid),
-			${defaultSweepTimes}::time[]
-		)) as hours(wall_time)
-		cross join lateral (
-			select attention_sweep_window(
-				(${at}::timestamptz at time zone 'America/Chicago')::date + days.offset_days,
-				hours.wall_time
-			) as window_at
-		) scheduled
-		where window_at > ${at}::timestamptz
-	)`;
-}
-
 async function nextAttentionSweepAt(
 	tx: Transaction<DB>,
 	partner: string,
@@ -46,7 +34,7 @@ async function nextAttentionSweepAt(
 	const {
 		rows: [window],
 	} = await sql<{ window_at: string }>`
-		select ${nextSweep(partner, at.toISOString())}::text as window_at
+		select next_attention_sweep(${partner}::uuid, ${at.toISOString()}::timestamptz)::text as window_at
 	`.execute(tx);
 	if (!window) throw new Error("Attention sweep window unavailable");
 	return new Date(window.window_at).toISOString();
@@ -212,10 +200,25 @@ export function attentionReleaseAllows(
 	})`;
 }
 
+export function actionRequiredReplies(partner: string, at: string) {
+	return sql`
+		select r.id, r.revision
+		from reply_draft r join reply_draft_release release
+			on release.draft_id = r.id and release.approved_revision = r.revision
+		where r.owner_user_id = ${partner}::uuid and r.created_at <= ${at}::timestamptz
+			and ((r.status = 'approved' and release.review_required_at <= ${at}::timestamptz)
+				or (r.status in ('approved', 'failed') and release.outcome = 'failed' and release.failed_at <= ${at}::timestamptz))
+			and (${repliedFromOutlook}) is not true
+			and ${sourceInMailbox(sql.ref("r.email_activity_id"), partner, { requireMailbox: true })}
+			and ${attentionMarkAllows(sql.ref("r.owner_user_id"), sql`'reply_draft'`, sql.ref("r.id"), sql`${at}::timestamptz`)}
+	`;
+}
+
 export type ReleasedAttentionItem = {
 	source_kind: ReleaseSource["kind"] | "partner_ask" | "doc_child_job";
 	open_url: string | null;
 	proposal_id: string | null;
+	routing_revision: string | null;
 	source_id: string;
 	item_id: string;
 	tier: AttentionTier;
@@ -241,11 +244,12 @@ export function releasedAttentionRows(
 		), released as (
 			select a.source_kind, a.source_id, 'suggestion:' || pr.id as item_id, a.tier,
 				a.release_at, pr.created_at, (a.release_at is not null or a.tier = 1) as unseen,
-				'/api/engine/proposals/' || pr.id as open_url, pr.id as proposal_id
+				'/api/engine/proposals/' || pr.id as open_url, pr.id as proposal_id, r.routing_revision::text as routing_revision
 			from assignments a
 			join proposal pr on a.source_kind = 'proposal' and pr.id = a.source_id
 			join attention_proposal_routes() r on r.proposal_id = pr.id and r.ball_user_id = a.recipient_id
 			where pr.status = 'pending' and pr.created_at <= ${at}::timestamptz
+				and ${pendingFilingReviewEligible("pr")}
 				and (pr.deal_id is null or ${openDealExists(tx, sql.ref("pr.deal_id"), { activeOnly: true })})
 				and not exists (
 				select from partner_ask ask where ask.proposal_id = pr.id and ask.recipient_id = a.recipient_id
@@ -253,28 +257,22 @@ export function releasedAttentionRows(
 			)
 			union all
 			select 'reply_draft', r.id, 'reply_draft:' || r.id, case
-				when blocked.requires_action then 1 else a.tier end,
-				case when not blocked.requires_action then a.release_at end,
-				r.created_at, (blocked.requires_action or a.release_at is not null), '/api/engine/home/cards/reply_draft:' || r.id, null
+				when blocked.id is not null then 1 else a.tier end,
+				case when blocked.id is null then a.release_at end,
+				r.created_at, (blocked.id is not null or a.release_at is not null), '/api/engine/home/cards/reply_draft:' || r.id, null, null
 			from reply_draft r
 			left join assignments a on a.source_kind = 'reply_draft' and r.id = a.source_id
 			left join reply_draft_release release on release.draft_id = r.id and release.approved_revision = r.revision
-			cross join lateral (
-				select coalesce(
-					(r.status = 'approved' and release.review_required_at <= ${at}::timestamptz)
-					or (r.status in ('approved', 'failed') and release.outcome = 'failed' and release.failed_at <= ${at}::timestamptz),
-					false
-				) as requires_action
-			) blocked
+			left join (${actionRequiredReplies(partner, at)}) blocked on blocked.id = r.id
 			where r.owner_user_id = ${partner}::uuid and r.created_at <= ${at}::timestamptz
 				and ${sourceInMailbox(sql.ref("r.email_activity_id"), partner, {
-					requireMailbox: sql<boolean>`release.draft_id is not null or a.release_at is not null`,
+					requireMailbox: replyDraftNeedsMailbox,
 				})}
 				and ${attentionMarkAllows(sql.ref("r.owner_user_id"), sql`'reply_draft'`, sql.ref("r.id"), sql`${at}::timestamptz`)}
-				and (a.tier = 2 and r.status = 'pending' or blocked.requires_action)
+				and (a.tier = 2 and r.status = 'pending' or blocked.id is not null)
 			union all
 			select a.source_kind, a.source_id, 'notification:' || u.id, a.tier,
-				u.held_until, u.created_at, u.read_at is null, null, null
+				u.held_until, u.created_at, u.read_at is null, null, null, null
 			from assignments a
 			join next_partner.home_update u on a.source_kind = 'home_update' and u.id = a.source_id
 				and u.user_id = a.recipient_id
@@ -297,8 +295,9 @@ export function releasedAttentionRows(
 					when a.deal_id is not null then '/deals?deal=' || a.deal_id
 					when a.target_kind = 'lead' then '/leads?lead=' || a.party_id
 					when a.party_id is not null then '/relationships?node=party:' || a.party_id
-				end, a.proposal_id
+				end, a.proposal_id, route.routing_revision::text
 			from partner_ask a
+			left join attention_proposal_routes() route on route.proposal_id = a.proposal_id and route.ball_user_id = a.recipient_id
 			where a.recipient_id = ${partner}::uuid and a.resolved_at is null
 				and a.created_at <= ${at}::timestamptz
 				and (a.proposal_id is null or ${attentionMarkAllows(sql.ref("a.recipient_id"), sql`'proposal'`, sql.ref("a.proposal_id"), sql`${at}::timestamptz`)})
@@ -309,7 +308,7 @@ export function releasedAttentionRows(
 
 		)
 		select source_kind, source_id, item_id, tier, release_at::text,
-			to_char(created_at at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') as created_at, unseen, open_url, proposal_id
+			to_char(created_at at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') as created_at, unseen, open_url, proposal_id, routing_revision
 		from released
 		${tier ? sql`where tier = ${tier}` : sql``}
 		order by created_at desc, source_id
@@ -330,7 +329,7 @@ export function actionableDocFailures(partner: string, at: string) {
 		select 'doc_child_job' as source_kind, j.id as source_id, 'doc_child_job:' || j.id as item_id,
 				1::smallint as tier, null::timestamptz as release_at, true as unseen,
 				'/doc-chats?chat=' || j.conversation_id || '&turn=' || j.parent_turn_id || '&child_job=' || j.id as open_url,
-				null::uuid as proposal_id, to_char(j.created_at at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') as created_at
+				null::uuid as proposal_id, null::text as routing_revision, to_char(j.created_at at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') as created_at
 			from doc_child_job j join app_user actor on actor.id = j.owner_user_id and actor.is_account_partner
 			where j.owner_user_id = ${partner}::uuid and j.state = 'failed' and j.created_at <= ${at}::timestamptz
 				and exists (select from party_role r where r.party_id = j.lead_id and ${searchableLead})
@@ -348,7 +347,7 @@ export function readActionableDocAttention(
 		const { rows } = await sql<ReleasedAttentionItem>`
 			select 'home_update' as source_kind, u.id as source_id, 'notification:' || u.id as item_id,
 				1::smallint as tier, null as release_at, u.read_at is null as unseen,
-				null as open_url, null as proposal_id,
+				null as open_url, null as proposal_id, null as routing_revision,
 				to_char(u.created_at at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') as created_at
 			from home_update u join app_user actor on actor.id = u.user_id and actor.is_account_partner
 			where u.user_id = ${partner}::uuid and u.kind = 'doc_skill_question' and u.created_at <= ${at}::timestamptz
@@ -424,9 +423,7 @@ export async function reserveDueAttentionSweep(
 		tx,
 	);
 	await stageDocPushEvents(tx, partner, now, { locked: true });
-	const released = preference.push
-		? await readReleasedAttention(tx, partner, at, 2)
-		: [];
+	const released = await readReleasedAttention(tx, partner, at, 2);
 	const { rows: docs } = await sql<{
 		window_at: string;
 		ready: boolean;

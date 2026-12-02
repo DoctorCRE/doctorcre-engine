@@ -395,13 +395,19 @@ async function lockDecision(
 		...new Set(rows.map((row) => row.message_id)),
 	].sort())
 		if (messageId) await lockEmail(tx, messageId);
-	const { rows: members } = await sql<{ id: string }>`
+	const { rows: locked } = await sql<{ id: string }>`
 		select sibling.id from proposal sibling
 		where sibling.id = any(${rows.map((row) => row.id)}::uuid[])
 			and (sibling.id = ${id}::uuid or (sibling.status = 'pending' and
 				(sibling.kind <> 'file_to_deal' or
 					${filingReviewNeeded(sql.ref("sibling.activity_id"), sql.ref("sibling.deal_id"))})))
 		order by sibling.id for update
+	`.execute(tx);
+	const { rows: members } = await sql<{ id: string }>`
+		select p.id from proposal p
+		where p.id = any(${locked.map((row) => row.id)}::uuid[])
+			and (p.id = ${id}::uuid or p.ball_user_id = knowledge_partner()
+				and proposal_partner_can_route(p, knowledge_partner()))
 	`.execute(tx);
 	return members.map((row) => row.id);
 }
@@ -449,7 +455,7 @@ export const proposalHandoffs = new Hono<NextSaveEnv>().post(
 					deal_id: string | null;
 					party_id: string | null;
 				}>`
-					select p.status, attention_proposal_holder(p) as holder, p.routing_revision::text,
+					select p.status, p.ball_user_id as holder, p.routing_revision::text,
 						proposal_partner_can_route(p, ${recipient}::uuid) as can_receive,
 						case when p.deal_id is not null then 'deal'
 							when p.party_id is null then 'proposal' else target.role end as target_kind,
@@ -555,7 +561,8 @@ export const proposalDecisions = new Hono<NextSaveEnv>().post(
 								and (p.status <> 'pending' or step.status = 'open')))`,
 					)
 					.where(
-						sql<boolean>`(p.status <> 'pending' or attention_proposal_holder(p) = knowledge_partner())`,
+						sql<boolean>`(p.status <> 'pending' or p.ball_user_id = knowledge_partner()
+							and proposal_partner_can_route(p, knowledge_partner()))`,
 					)
 					.executeTakeFirst();
 				if (!p) return fail(404, "not_found");

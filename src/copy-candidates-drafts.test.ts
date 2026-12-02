@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { after, before, test } from "node:test";
-import { copyTest, readSchema } from "./test-copy.ts";
+import { copyTest, readSchema, useFixturePartners } from "./test-copy.ts";
 import { doorTest } from "./test-door.ts";
 
 const id = (n: number) =>
@@ -64,6 +64,7 @@ let report: CopyRefusal[];
 
 before(async () => {
 	await setup();
+	await useFixturePartners(db);
 	await db.query(`begin; select set_config('engine.job','old_system',true);
  insert into public.actor (id,slug,kind,display_name) values ('${user}','partner_one','human','Example User'),
   ('${agent}','claude','automation','Example agent'), ('${sweep}','example_sweep','automation','Example sweep'),
@@ -218,6 +219,7 @@ test("a rerun lists the same values and leaves copied rows, stamps and history u
 test("a copied email lead can be decided by its own mailbox partner", async (t) => {
 	const door = doorTest();
 	await door.setup();
+	await useFixturePartners(door.db);
 	t.after(async () => {
 		await door.db.query("rollback");
 		await door.cleanup();
@@ -248,28 +250,28 @@ test("a copied email lead can be decided by its own mailbox partner", async (t) 
 		});
 	await door.db.query(`begin; select set_config('engine.job', 'old_system', true);
  insert into public.actor (id, slug, kind, display_name) values
-  ('${user}', 'joe', 'human', 'Example User'),
-  ('${helper}', 'dell', 'human', 'Example Partner'),
+  ('${user}', 'partner_a', 'human', 'Example User'),
+  ('${helper}', 'partner_b', 'human', 'Example Partner'),
   ('${sweep}', 'mail-example', 'automation', 'Example Mail Capture');
  insert into party (id, kind, name)
   values ('${user}', 'person', 'Example User'), ('${helper}', 'person', 'Example Partner');
- insert into app_user (id, slug) values ('${user}', 'joe'), ('${helper}', 'dell');
+ insert into app_user (id, slug) values ('${user}', 'partner_a'), ('${helper}', 'partner_b');
  insert into outside_id (source, value, party_id) values ('old_system', '${user}', '${user}');
  insert into how_found (slug, label) values ('inbound', 'Inbound');
  insert into role (slug, label) values ('lead', 'Lead');
  insert into stage (role, slug, label) values ('lead', 'new', 'New');
  insert into party_email (party_id, address, label)
   values ('${helper}', 'sender-65@example.test', 'work');
- ${pending(61, "joe", " Applies to open deal Example deal.", reading)}
- ${pending(62, "dell", "")}
- ${pending(63, "joe", " Possible new lead or matter.", { applies_to: "new_matter" })}
+ ${pending(61, "partner_a", " Applies to open deal Example deal.", reading)}
+ ${pending(62, "partner_b", "")}
+ ${pending(63, "partner_a", " Possible new lead or matter.", { applies_to: "new_matter" })}
  ${pending(64, "unknown-mailbox", "")}
- ${pending(65, "joe", "", undefined, {
+ ${pending(65, "partner_a", "", undefined, {
 		email: "Sender-65@EXAMPLE.TEST",
 		confirmed_at: "2025-01-03",
 		confirmed_by: user,
  })}
- ${pending(66, "joe", "", undefined, { email: "invalid" })}
+ ${pending(66, "partner_a", "", undefined, { email: "invalid" })}
  commit;`);
 	const refusals = await run(door.db);
 	assert.deepEqual(
@@ -321,16 +323,16 @@ test("a copied email lead can be decided by its own mailbox partner", async (t) 
 			...decision,
 		});
 	assert.equal(
-		(await decide("dell", accept.id, { decision: "accept" }))[0],
+		(await decide("partner_b", accept.id, { decision: "accept" }))[0],
 		404,
 	);
 	assert.equal(
-		(await decide("joe", accept.id, { decision: "accept" }))[0],
+		(await decide("partner_a", accept.id, { decision: "accept" }))[0],
 		200,
 	);
 	const reason = "This sender is already working with another broker";
 	assert.equal(
-		(await decide("dell", dismiss.id, { decision: "dismiss", reason }))[0],
+		(await decide("partner_b", dismiss.id, { decision: "dismiss", reason }))[0],
 		200,
 	);
 	assert.deepEqual(

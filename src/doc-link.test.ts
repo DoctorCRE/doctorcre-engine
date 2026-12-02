@@ -140,7 +140,7 @@ async function exerciseDocLink(
 				method: "POST",
 				headers: {
 					Authorization: `Bearer ${credential}`,
-					"Doc-Link-Prompt-Boundary": "3",
+					"Doc-Link-Prompt-Boundary": "4",
 					...headers,
 				},
 			});
@@ -456,7 +456,7 @@ async function exerciseDocLink(
 					method: "POST",
 					headers: {
 						"Content-Type": "application/json",
-						"Doc-Link-Prompt-Boundary": "3",
+						"Doc-Link-Prompt-Boundary": "4",
 						...headers,
 					},
 					body: JSON.stringify(payload),
@@ -889,7 +889,7 @@ async function exerciseDocLink(
 							method: "POST",
 							headers: {
 								...bearer,
-								"Doc-Link-Prompt-Boundary": "3",
+								"Doc-Link-Prompt-Boundary": "4",
 								"Doc-Link-Backend": "codex",
 								"Content-Type": "application/json",
 							},
@@ -1358,7 +1358,7 @@ async function exerciseDocLink(
 							headers: {
 								Authorization: `Bearer ${credential}`,
 								"Content-Type": "application/json",
-								"Doc-Link-Prompt-Boundary": "3",
+								"Doc-Link-Prompt-Boundary": "4",
 							},
 							body: JSON.stringify({
 								claim_id: turn.claim_id,
@@ -1457,7 +1457,7 @@ async function exerciseDocLink(
 						headers: {
 							Authorization: `Bearer ${credential}`,
 							"Content-Type": "application/json",
-							"Doc-Link-Prompt-Boundary": "3",
+							"Doc-Link-Prompt-Boundary": "4",
 						},
 						body: JSON.stringify({ claim_id, kind }),
 					});
@@ -2021,7 +2021,7 @@ test("Codex does not run a correction when its MCP preflight exhausts the origin
 				const { kind } = z
 					.object({ kind: z.string() })
 					.parse(await request.json());
-				if (kind === "started") return status(204);
+				if (kind === "started" || kind === "failed") return status(204);
 				assert.equal(kind, "answered");
 				if (++answers > 1) return status(204);
 				now = 104_000;
@@ -2219,7 +2219,7 @@ test("Doc link claim projects authorized email quote context and withholds it wh
 					method: "POST",
 					headers: {
 						Authorization: `Bearer ${credential}`,
-						"Doc-Link-Prompt-Boundary": "3",
+						"Doc-Link-Prompt-Boundary": "4",
 						"Doc-Link-Readiness": "ready",
 					},
 				},
@@ -2255,7 +2255,7 @@ test("Doc link claim projects authorized email quote context and withholds it wh
 				method: "POST",
 				headers: {
 					Authorization: `Bearer ${credential}`,
-					"Doc-Link-Prompt-Boundary": "3",
+					"Doc-Link-Prompt-Boundary": "4",
 					"Content-Type": "application/json",
 				},
 				body: JSON.stringify({

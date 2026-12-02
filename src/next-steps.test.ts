@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { after, before, test } from "node:test";
+import { PARTNERS } from "./clients/read.ts";
 import { isArguments } from "./save-door.ts";
 import { readSchema } from "./test-copy.ts";
 import { type Caller, doorTest } from "./test-door.ts";
@@ -1815,7 +1816,7 @@ test("a step item edit replays when the item UUID changes case", async () => {
 });
 
 test("exact step items keep their progress through edits, races and repeat completion", async () => {
-	const caller = { user: "joe" };
+	const caller = { user: PARTNERS[0] };
 	const stepId = await newStep({
 		owner_party_id: coverJoe,
 		what: "Review the plan.\nSend the update.",
@@ -1963,7 +1964,7 @@ test("exact step items keep their progress through edits, races and repeat compl
 		values ('${activity}', 'note', '2025-01-01', 'The example work was finished.');
 		insert into activity_about (activity_id, deal_id) values ('${activity}', '${deal}'); commit;`);
 	const [proposed, proposal] = await save(
-		{ job: "agent", for_user: "joe" },
+		{ job: "agent", for_user: caller.user },
 		"proposals",
 		{
 			idempotency_key: randomUUID(),

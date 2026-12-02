@@ -460,7 +460,7 @@ test("lead detail exposes the saved Doc result to its owner on the exact lead", 
 					method: "POST",
 					headers: {
 						Authorization: `Bearer ${credential}`,
-						"Doc-Link-Prompt-Boundary": "3",
+						"Doc-Link-Prompt-Boundary": "4",
 						"Doc-Link-Readiness": "ready",
 						"Doc-Link-Work": "lead_children",
 					},

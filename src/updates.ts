@@ -175,7 +175,15 @@ async function readAttentionUpdates(
 				item.source_kind === "proposal" || item.source_kind === "reply_draft",
 		)
 			? []
-			: await readHomeReviewCards(db, userId, null, false);
+			: await readHomeReviewCards(
+					db,
+					userId,
+					null,
+					false,
+					undefined,
+					clock.at,
+					released,
+				);
 	const cards = new Map(
 		[...updates, ...asks, ...reviewCards].map((card) => [card.item_id, card]),
 	);
@@ -211,6 +219,9 @@ async function readAttentionUpdates(
 					item_id: item.item_id,
 					source_id: item.source_id,
 					proposal_id: item.proposal_id,
+					...(item.routing_revision !== null && {
+						routing_revision: item.routing_revision,
+					}),
 					title,
 					kind: item.source_kind,
 					open_url: item.open_url,

@@ -6,6 +6,7 @@ import { comparisonContext } from "./doc-reads.ts";
 import type { DocSkillBindings } from "./doc-skill-results.ts";
 import { type DocClaimState, registerDocTools } from "./doc-tools.ts";
 import type { DB } from "./next-database.d.ts";
+import { sortedHash } from "./save.ts";
 import { isArguments } from "./save-door.ts";
 import { isUuid } from "./uuid.ts";
 
@@ -32,14 +33,15 @@ export async function withDocTools<T>(
 		timeout: number;
 		has_question_files: boolean;
 		context: Json;
+		question: string;
 	}>`
 	with locked as (
-		select t.id, claim_state, claim_until, t.context, t.has_question_files, u.slug
+		select t.id, claim_state, claim_until, t.context, t.question, t.has_question_files, u.slug
 		from doc_turn t join app_user u on u.id = t.owner_user_id
 		where t.owner_user_id = ${owner} and t.claim_id = ${claim} and t.state = 'working'
 		for update of t
 	)
-	select id, claim_state as state, slug as partner, context, has_question_files,
+	select id, claim_state as state, slug as partner, context, question, has_question_files,
 		least(45000, ceil(extract(epoch from claim_until - clock_timestamp()) * 1000) - 15000)::int as timeout
 	from locked where ${available} and not (claim_state @> '{"cancel_requested":true}'::jsonb)
 `.execute(tx);
@@ -47,13 +49,13 @@ export async function withDocTools<T>(
 	// Load the SDK after Wrangler's bundled Zod constructors have initialized.
 	const { McpServer } = await import("@modelcontextprotocol/sdk/server/mcp.js");
 	const server = new McpServer({ name: "doctorcre-doc", version: "1.0.0" });
-	const { comparison, reads, skill_artifact } = turn.state;
+	const beforeHash = sortedHash(turn.state);
 	const {
 		second_opinion_of: _originalTurn,
 		opinion_model: _opinionModel,
 		...sourceContext
 	} = isArguments(turn.context) ? turn.context : {};
-	if (!comparison) {
+	if (!turn.state.comparison) {
 		const picked = comparisonContext.safeParse(sourceContext).data;
 		if (picked) turn.state.comparison = picked.records;
 	}
@@ -93,11 +95,7 @@ export async function withDocTools<T>(
 	});
 	try {
 		const result = await run(server, turn.timeout, turn.has_question_files);
-		if (
-			turn.state.reads !== reads ||
-			turn.state.comparison !== comparison ||
-			turn.state.skill_artifact !== skill_artifact
-		) {
+		if (sortedHash(turn.state) !== beforeHash) {
 			const saved = await tx
 				.updateTable("doc_turn")
 				.set({ claim_state: turn.state })

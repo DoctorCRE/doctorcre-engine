@@ -1,0 +1,564 @@
+import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
+import { test as nodeTest } from "node:test";
+import { docLinkOwnerTransaction } from "./doc-link.ts";
+import { claimDocWork } from "./doc-queue.ts";
+import { prepareDocShareTurn } from "./doc-reads.ts";
+import {
+	claim,
+	cleanup,
+	client,
+	connectionString,
+	db,
+	deal,
+	foreignMail,
+	issue,
+	other,
+	owner,
+	saveAnswer,
+	send,
+	setup,
+	tool,
+} from "./test-doc-mcp.ts";
+
+function test(name: string, run: () => Promise<void>) {
+	nodeTest(name, async (t) => {
+		t.after(cleanup);
+		await setup();
+		await run();
+	});
+}
+
+const topic = "negotiation";
+const notes =
+	"# Manual\n## Review terms\nCheck the signed letter.\n### Verify dates\nConfirm with the broker.";
+const vendor = randomUUID();
+
+async function seedLender() {
+	await db.query(`
+		begin;
+		set local engine.job = 'old_system';
+		insert into role (slug, label) values ('vendor', 'Vendor') on conflict do nothing;
+		insert into party (id, kind, name, how_found) values ('${vendor}', 'company', 'Example Lender', 'referral');
+		insert into party_role (party_id, role) values ('${vendor}', 'vendor');
+		insert into vendor_loan_program (party_id, loan_program) values ('${vendor}', 'Example Program');
+		commit;
+	`);
+}
+
+async function revision({
+	id = randomUUID(),
+	version = 1,
+	kind = "doctrine",
+	title = "Example Allowance",
+	text = notes,
+	age = 1,
+	status = kind === "lesson" ? "reference" : "approved",
+	activity = null,
+	privateTo = null,
+	supersedes = null,
+	phase = null,
+	concept = null,
+	expiresIn = null,
+}: {
+	id?: string;
+	version?: number;
+	kind?:
+		| "playbook"
+		| "doctrine"
+		| "rule_of_thumb"
+		| "lender_term"
+		| "lesson"
+		| "procedure";
+	title?: string;
+	text?: string;
+	age?: number;
+	status?: "draft" | "approved" | "reference" | "retired";
+	activity?: string | null;
+	privateTo?: string | null;
+	supersedes?: string | null;
+	phase?: string | null;
+	concept?: string | null;
+	expiresIn?: number | null;
+} = {}) {
+	await db.query("begin");
+	try {
+		await db.query("select set_config('engine.user_id', $1, true)", [
+			privateTo ?? owner,
+		]);
+		if (version === 1)
+			await db.query(
+				"insert into knowledge_item (id, kind, private_to_user_id) values ($1, $2, $3)",
+				[id, kind, privateTo],
+			);
+		await db.query(
+			`
+			insert into knowledge_revision (item_id, version, title, notes, measure, unit,
+				amount, vendor_party_id, loan_program, expires_on)
+			values ($1, $2, $3, $4,
+				case $5 when 'rule_of_thumb' then 'space_per_operatory' when 'lender_term' then 'loan_amount' end,
+				case $5 when 'rule_of_thumb' then 'square_feet_per_operatory' when 'lender_term' then 'usd' end,
+				case $5 when 'rule_of_thumb' then 120 when 'lender_term' then 250000 end,
+				case when $5 = 'lender_term' then $6::uuid end,
+				case when $5 = 'lender_term' then 'Example Program' end, knowledge_business_day() + $7::int)
+		`,
+			[id, version, title, text, kind, vendor, expiresIn],
+		);
+		const {
+			rows: [source],
+		} = await db.query<{ id: string; observed_on: string }>(
+			`
+			insert into knowledge_source (item_id, version, locator, activity_id, observed_on)
+			values ($1, $2, case when $3::uuid is null then 'Example manual' end,
+				$3, knowledge_business_day() - ($4::int + 1)) returning id, observed_on::text
+		`,
+			[id, version, activity, age],
+		);
+		assert.ok(source);
+		await db.query(
+			"insert into knowledge_revision_topic (item_id, version, topic) values ($1, $2, $3)",
+			[id, version, topic],
+		);
+		if (phase || concept)
+			await db.query(
+				"insert into knowledge_scope (item_id, version, phase, concept) values ($1, $2, $3, $4)",
+				[id, version, phase, concept],
+			);
+		if (supersedes)
+			await db.query(
+				"insert into knowledge_supersession (item_id, version, supersedes_item_id) values ($1, $2, $3)",
+				[id, version, supersedes],
+			);
+		if (status === "reference") {
+			await db.query(
+				"select decide_knowledge_revision($1, $2, 'draft', 'reference')",
+				[id, version],
+			);
+		} else if (status !== "draft") {
+			await db.query(
+				"select decide_knowledge_revision($1, $2, 'draft', 'proposed')",
+				[id, version],
+			);
+			await db.query(
+				`select decide_knowledge_revision($1, $2, 'proposed', $3,
+				knowledge_business_day() - $4::int, knowledge_business_day() - $4::int)`,
+				[id, version, status, age],
+			);
+		}
+		await db.query("commit");
+		return { id, source };
+	} catch (error) {
+		await db.query("rollback");
+		throw error;
+	}
+}
+
+async function claimState(id: string) {
+	const {
+		rows: [row],
+	} = await db.query("select claim_state from doc_turn where claim_id = $1", [
+		id,
+	]);
+	return row?.claim_state;
+}
+
+async function claimQueuedTurn() {
+	await db.query(
+		`
+		with chat as (insert into doc_conversation (owner_user_id) values ($1) returning id)
+		insert into doc_turn (conversation_id, owner_user_id, position, idempotency_key,
+			request_hash, question, state, created_at)
+		select id, $1, 1, gen_random_uuid(), 'example', 'Sample', 'queued', now() - interval '3 minutes' from chat
+	`,
+		[owner],
+	);
+	const result = await docLinkOwnerTransaction(connectionString, owner, (tx) =>
+		claimDocWork(tx, owner, "backup"),
+	);
+	assert.equal(result?.kind, "turn");
+	return result.claim_id;
+}
+
+test("Doc spends independent read pools across HTTP calls on older claims", async () => {
+	const { credential } = await issue(owner);
+	const newClaim = await claimQueuedTurn();
+	assert.equal((await claimState(newClaim)).knowledge_reads, 0);
+	const id = await claim(owner);
+	assert.equal((await claimState(id)).knowledge_reads, undefined);
+	const request = send(credential, id);
+	for (let read = 0; read < 4; read++) {
+		assert.ok(
+			Array.isArray(await tool(request, "find", { query: deal, kind: "deal" })),
+		);
+	}
+	assert.match(
+		await tool(request, "find", { query: deal, kind: "deal" }, true),
+		/Doc read limit exceeded/,
+	);
+	assert.deepEqual(await tool(request, "search_knowledge", { topic }), {
+		cards: [],
+		active_concepts: [],
+		total_matches: 0,
+		truncated: false,
+	});
+	assert.equal((await claimState(id)).knowledge_reads, 1);
+	await tool(request, "read_playbook", { topic });
+	await tool(request, "read_guidance", { topic });
+	await tool(request, "read_knowledge_items", { item_ids: [randomUUID()] });
+	assert.match(
+		await tool(request, "search_knowledge", { topic }, true),
+		/Doc knowledge read limit exceeded/,
+	);
+	assert.partialDeepStrictEqual(await claimState(id), {
+		reads: 4,
+		knowledge_reads: 4,
+	});
+	const reverse = send(credential, newClaim);
+	for (let read = 0; read < 4; read++)
+		await tool(reverse, "search_knowledge", { topic });
+	for (let read = 0; read < 4; read++) {
+		assert.ok(
+			Array.isArray(await tool(reverse, "find", { query: deal, kind: "deal" })),
+		);
+	}
+	assert.partialDeepStrictEqual(await claimState(newClaim), {
+		reads: 4,
+		knowledge_reads: 4,
+	});
+});
+
+test("Doc search applies all four tiers and returns uncitable compact cards", async () => {
+	await seedLender();
+	const superseded = await revision({ age: 12 });
+	const override = await revision({ kind: "rule_of_thumb", age: 300 });
+	const scoped = await revision({
+		phase: "pending",
+		concept: "cash_deal_cya",
+		age: 6,
+	});
+	const winner = await revision({ age: 1, supersedes: superseded.id });
+	const peer = await revision({ age: 2 });
+	const distinct = await revision({ kind: "procedure", age: 3 });
+	const stale = await revision({ age: 400 });
+	const lender = await revision({ kind: "lender_term", age: 100 });
+	const lesson = await revision({ kind: "lesson", age: 3 });
+	await revision({ kind: "lesson", age: 4 });
+	await revision({ kind: "lesson", age: 5 });
+	await revision({ kind: "lesson", status: "draft" });
+	await revision({ activity: foreignMail });
+	await db.query(`
+		begin;
+		select set_config('engine.user_id', '${owner}', true);
+		insert into deal_kind (slug, label) values ('purchase', 'Purchase') on conflict do nothing;
+		update deal set kind = 'purchase' where id = '${deal}';
+		insert into playbook_override (todo_key, client_party_id, item_id, version, amount, reason)
+		values ('requirements', '${client}', '${override.id}', 1, 140, 'Example exception');
+		commit;
+	`);
+	const { credential } = await issue(owner);
+	const id = await claim(owner, { kind: "deal", id: deal });
+	const request = send(credential, id);
+	const result = await tool(request, "search_knowledge", {
+		topic,
+		query: "allowance",
+		deal_id: deal,
+	});
+	assert.equal(result.total_matches, 10);
+	assert.equal(result.truncated, true);
+	assert.deepEqual(
+		result.active_concepts.map(
+			({ concept, matched_by }: { concept: string; matched_by: string }) => [
+				concept,
+				matched_by,
+			],
+		),
+		[["cash_deal_cya", "structural"]],
+	);
+	assert.deepEqual(
+		result.cards.map(
+			({
+				item_id,
+				precedence_tier,
+			}: {
+				item_id: string;
+				precedence_tier: string;
+			}) => [item_id, precedence_tier],
+		),
+		[
+			[override.id, "partner_override"],
+			[scoped.id, "current_carr_standard"],
+			[winner.id, "current_carr_standard"],
+			[peer.id, "current_carr_standard"],
+			[distinct.id, "current_carr_standard"],
+			[lender.id, "dated_snapshot"],
+			[stale.id, "dated_snapshot"],
+			[lesson.id, "historical_lesson"],
+		],
+	);
+	const winnerCard = result.cards[2];
+	assert.partialDeepStrictEqual(winnerCard, {
+		version: 1,
+		headings: ["Review terms", "Verify dates"],
+		recency_winner: true,
+		newer_peer: null,
+		evidence_label: "approved_knowledge",
+	});
+	assert.match(winnerCard.snippet, /Check the signed letter/);
+	assert.equal(Object.hasOwn(winnerCard, "notes"), false);
+	assert.partialDeepStrictEqual(result.cards[3], {
+		recency_winner: false,
+		newer_peer: {
+			item_id: winner.id,
+			version: 1,
+			title: "Example Allowance",
+			effective_on: winnerCard.effective_on,
+		},
+	});
+	assert.partialDeepStrictEqual(result.cards[7], {
+		evidence_label: "historical_lesson",
+		recency_winner: false,
+		newer_peer: null,
+	});
+	assert.partialDeepStrictEqual(await claimState(id), {
+		reads: 0,
+		knowledge_reads: 1,
+	});
+	assert.deepEqual((await claimState(id)).sources, {});
+	const unread = `knowledge:${winner.id}:1`;
+	assert.deepEqual(
+		JSON.parse(
+			await tool(
+				request,
+				"validate_answer",
+				{
+					kind: "answer",
+					text: "Example allowance.",
+					sources: [unread],
+				},
+				true,
+			),
+		),
+		{ status: 422, error: "unread_knowledge_citation", missing_keys: [unread] },
+	);
+	assert.deepEqual(
+		await tool(request, "search_knowledge", {
+			topic,
+			deal_id: deal,
+			phase: "legal",
+		}),
+		{ status: "unavailable" },
+	);
+	const current = await tool(request, "search_knowledge", {
+		topic,
+		include_lessons: false,
+	});
+	assert.equal(current.total_matches, 6);
+	assert.ok(
+		current.cards.every((card: { kind: string }) => card.kind !== "lesson"),
+	);
+	const loaded = await tool(request, "read_knowledge_items", {
+		item_ids: [winner.id, override.id],
+		deal_id: deal,
+	});
+	assert.deepEqual(loaded.items[0].supersedes, [superseded.id]);
+	assert.partialDeepStrictEqual(loaded.items[1].overrides[0], {
+		amount: "140",
+		evidence_label: "partner_override",
+		target: "client",
+	});
+});
+
+test("Doc search expands synonyms, keeps scope selectors together, and matches note text", async () => {
+	await db.query(`
+		begin;
+		set local engine.job = 'old_system';
+		insert into knowledge_concept (slug, label, definition, kind)
+		values ('buildout_review', 'Buildout review', 'Example concept', 'term');
+		insert into knowledge_concept_synonym (concept, alias)
+		values ('buildout_review', 'construction allowance'), ('buildout_review', 'ti');
+		commit;
+	`);
+	const both = await revision({
+		title: "Example scoped review",
+		concept: "buildout_review",
+		phase: "pending",
+	});
+	const concept = await revision({
+		title: "Example scoped advice",
+		concept: "buildout_review",
+	});
+	const fullText = await revision({
+		title: "Example timing",
+		text: "## Process\nVerify insurance before occupancy.",
+	});
+	const { credential } = await issue(owner);
+	const request = send(credential, await claim(owner));
+	const forQuery = async (query: string, phase?: string) =>
+		(
+			await tool(request, "search_knowledge", {
+				query,
+				topic,
+				...(phase && { phase }),
+			})
+		).cards.map(({ item_id }: { item_id: string }) => item_id);
+	assert.deepEqual(await forQuery("Review (TI) terms", "pending"), [
+		both.id,
+		concept.id,
+	]);
+	assert.deepEqual(await forQuery("constructon allowanc"), [concept.id]);
+	assert.deepEqual(await forQuery("anticipated"), []);
+	assert.deepEqual(await forQuery("insurance"), [fullText.id]);
+});
+
+test("Doc loads exact citable revisions, pins reference lessons, and keeps share links", async () => {
+	await seedLender();
+	const lender = await revision({ kind: "lender_term" });
+	const stale = await revision({ age: 400 });
+	const lesson = await revision({ kind: "lesson", age: 12 });
+	const reference = await revision({
+		id: lesson.id,
+		version: 2,
+		kind: "lesson",
+		age: 9,
+	});
+	await revision({
+		id: lesson.id,
+		version: 3,
+		kind: "lesson",
+		status: "draft",
+	});
+	const noAccess = await revision({ activity: foreignMail });
+	const privateItem = await revision({ privateTo: other });
+	const superseded = await revision({ kind: "playbook" });
+	const livePlaybook = await revision({
+		kind: "playbook",
+		supersedes: superseded.id,
+	});
+	const expired = await revision({
+		kind: "lender_term",
+		age: 10,
+		expiresIn: -1,
+	});
+	const retired = await revision({ age: 10 });
+	await revision({ id: retired.id, version: 2, status: "retired" });
+	const { credential } = await issue(owner);
+	const id = await claimQueuedTurn();
+	const request = send(credential, id);
+	const full = (item_ids: string[], error = false) =>
+		tool(request, "read_knowledge_items", { item_ids }, error);
+	await full([], true);
+	await full([lesson.id, lender.id, noAccess.id, randomUUID()], true);
+	await full([lesson.id, lesson.id.toUpperCase()], true);
+	assert.deepEqual(
+		await tool(request, "read_knowledge_items", {
+			item_ids: [lesson.id],
+			deal_id: deal,
+		}),
+		{ status: "unavailable" },
+	);
+	const { items, unavailable_ids } = await full([
+		lender.id,
+		stale.id,
+		lesson.id.toUpperCase(),
+	]);
+	assert.deepEqual(unavailable_ids, []);
+	assert.deepEqual(
+		items.map(({ item_id }: { item_id: string }) => item_id),
+		[lender.id, stale.id, lesson.id],
+	);
+	assert.partialDeepStrictEqual(items[0], {
+		item_id: lender.id,
+		version: 1,
+		notes,
+		amount: "250000",
+		unit: "usd",
+		evidence_label: "dated_lender_snapshot",
+		snapshot_date: lender.source.observed_on,
+		sources: [{ id: lender.source.id }],
+	});
+	assert.partialDeepStrictEqual(items[1], {
+		evidence_label: "stale_approved_knowledge",
+		snapshot_date: items[1].last_checked_on,
+	});
+	assert.partialDeepStrictEqual(items[2], {
+		item_id: lesson.id,
+		version: 2,
+		evidence_label: "historical_lesson",
+		snapshot_date: reference.source.observed_on,
+		freshness: null,
+	});
+	const hiddenIds = [privateItem.id, superseded.id, noAccess.id];
+	assert.deepEqual(await full(hiddenIds), {
+		items: [],
+		unavailable_ids: hiddenIds,
+	});
+	const unavailableIds = [expired.id, retired.id, randomUUID()];
+	assert.deepEqual(await full(unavailableIds), {
+		items: [],
+		unavailable_ids: unavailableIds,
+	});
+	const lenderKey = `knowledge:${lender.id}:1`;
+	const lessonSource = `knowledge_source:${reference.source.id}`;
+	const state = await claimState(id);
+	assert.partialDeepStrictEqual(state, {
+		reads: 0,
+		knowledge_reads: 4,
+		sources: {
+			[lenderKey]: {
+				evidence_label: "dated_lender_snapshot",
+				snapshot_date: lender.source.observed_on,
+			},
+			[lessonSource]: { parent_knowledge_key: `knowledge:${lesson.id}:2` },
+		},
+		numeric_facts: { [lenderKey]: [{ value: 250000, unit: "usd" }] },
+	});
+	const answer = await tool(request, "validate_answer", {
+		kind: "answer",
+		text: `The example lender snapshot from ${lender.source.observed_on} and a historical source. Verify current terms with the lender.`,
+		sources: [lenderKey, lessonSource],
+	});
+	const href = `/api/engine/knowledge/${lender.id}/1`;
+	assert.deepEqual(answer.sources[0], {
+		ref: { kind: "knowledge", id: lender.id },
+		version: 1,
+		label: "Example Allowance",
+		href,
+	});
+	assert.equal(Object.hasOwn(answer.sources[1], "parent_knowledge_key"), false);
+	const turn = await saveAnswer(credential, id, answer);
+	const { rows: pinned } = await db.query(
+		"select item_id, version from doc_knowledge_revision where turn_id = $1",
+		[turn],
+	);
+	assert.deepEqual(
+		pinned.find(({ item_id }) => item_id === lesson.id),
+		{ item_id: lesson.id, version: 2 },
+	);
+	assert.deepEqual(
+		pinned.find(({ item_id }) => item_id === lender.id),
+		{ item_id: lender.id, version: 1 },
+	);
+	const {
+		rows: [saved],
+	} = await db.query("select * from doc_turn where id = $1", [turn]);
+	const shared = prepareDocShareTurn(saved);
+	assert.ok(
+		shared.evidence?.some(
+			(evidence) =>
+				evidence.kind === "knowledge" &&
+				evidence.id === lender.id &&
+				"version" in evidence &&
+				evidence.version === 1,
+		),
+	);
+	const {
+		rows: [visible],
+	} = await db.query("select doc_share_visible_turns($1, $2) as turns", [
+		JSON.stringify([shared]),
+		other,
+	]);
+	assert.equal(visible?.turns[0]?.view.answer.sources[0].href, href);
+	const legacy = send(credential, await claim(owner));
+	const { playbooks } = await tool(legacy, "read_playbook", { topic });
+	assert.equal(playbooks[0].playbook.item_id, livePlaybook.id);
+});

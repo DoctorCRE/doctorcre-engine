@@ -4,6 +4,7 @@ import { mock, type TestContext, test } from "node:test";
 import { Kysely, PostgresDialect, sql } from "kysely";
 import pg from "pg";
 import { withSnapshot } from "../../scripts/test-database.ts";
+import { PARTNERS } from "../clients/read.ts";
 import type { DB } from "../database.d.ts";
 import { nextPartnerRead } from "../next-connection.ts";
 import { readSnapshot } from "../reader.ts";
@@ -791,18 +792,20 @@ test("Deal holder badges include only proposals whose source the viewer can acce
 			('${privateProposal}', 'next_step', '${privateMail}', 'email', '${joeDeal}',
 			'mail_capture', 'Private example evidence', 'Review the private plan');
 		commit;`);
-	const detail = (user: "joe" | "dell") => get(`deals/${joeDeal}`, user);
+	const [firstPartner, secondPartner] = PARTNERS;
+	const detail = (user: (typeof PARTNERS)[number]) =>
+		get(`deals/${joeDeal}`, user);
 	const sharedBadge = {
 		proposal_id: publicProposal,
 		user_id: joeId,
 		display_name: "Example Partner One",
 		routing_revision: "0",
 	};
-	assert.deepEqual((await detail("joe")).proposal_ball_holders, [
+	assert.deepEqual((await detail(firstPartner)).proposal_ball_holders, [
 		sharedBadge,
 		{ ...sharedBadge, proposal_id: privateProposal },
 	]);
-	const observer = await detail("dell");
+	const observer = await detail(secondPartner);
 	assert.deepEqual(observer.proposal_ball_holders, [sharedBadge]);
 	assert.deepEqual(observer.email_follow_ups, []);
 	assert.equal(

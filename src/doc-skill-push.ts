@@ -1,6 +1,7 @@
 import { sql, type Transaction } from "kysely";
 import {
 	currentDocPushSource,
+	lockAttentionPreferences,
 	stageDocPushEvents,
 } from "./attention-sweeps.ts";
 import { docLinkOwnerTransaction } from "./doc-link.ts";
@@ -10,6 +11,7 @@ import {
 	docSkillTarget,
 } from "./doc-skill-updates.ts";
 import { failureKind } from "./failure.ts";
+import type { MorningDigestBindings } from "./morning-digest.ts";
 import { nextTransaction } from "./next-connection.ts";
 import type { DB } from "./next-database.d.ts";
 
@@ -20,14 +22,23 @@ type Delivery = ReturnType<typeof docSkillDestination> & {
 	title: string;
 };
 
-export type DocSkillPushBindings = {
+export type DocSkillPushBindings = Pick<
+	MorningDigestBindings,
+	"ATTENTION_SWEEP_PUSH"
+> & {
 	DATABASE_WRITER?: { connectionString: string };
 	DOC_SKILL_PUSH?: {
 		deliver(event: Delivery): Promise<void>;
 	};
 };
 
-async function reservePush(tx: Transaction<DB>, owner: string, now: Date) {
+async function reservePush(
+	tx: Transaction<DB>,
+	owner: string,
+	now: Date,
+	groupQuiet: boolean,
+) {
+	await lockAttentionPreferences(tx, owner);
 	const { rows } = await sql<DocSkillEvent & { push: boolean; title: string }>`
 		with preference as (
 			select coalesce(p.push_to_device, false) as push, p.quiet_from, p.quiet_until,
@@ -40,7 +51,8 @@ async function reservePush(tx: Transaction<DB>, owner: string, now: Date) {
 			join home_update u using (user_id, event_key)
 			cross join preference p
 			where e.user_id = ${owner} and e.reserved_at is null
-				and e.sweep_exempt and e.sweep_window_at is null
+				and (case when ${groupQuiet} then e.sweep_exempt and e.sweep_window_at is null
+					else e.sweep_deliver_after is null or e.sweep_deliver_after <= ${now.toISOString()}::timestamptz end)
 				and u.created_at <= ${now.toISOString()}::timestamptz
 				and (not p.push or p.quiet_from is null or not case
 					when p.quiet_from < p.quiet_until then p.local_time >= p.quiet_from and p.local_time < p.quiet_until
@@ -49,7 +61,7 @@ async function reservePush(tx: Transaction<DB>, owner: string, now: Date) {
 			order by u.created_at, e.event_key
 			limit 1 for update of e skip locked
 		), reserved as (
-			update doc_skill_push_event e set reserved_at = clock_timestamp()
+			update doc_skill_push_event e set reserved_at = greatest(clock_timestamp(), ${now.toISOString()}::timestamptz)
 			from pending p where (e.user_id, e.event_key) = (p.user_id, p.event_key)
 			returning e.user_id, e.event_key, p.push
 		)
@@ -61,7 +73,11 @@ async function reservePush(tx: Transaction<DB>, owner: string, now: Date) {
 }
 
 export async function dispatchDocSkillPush(
-	{ DATABASE_WRITER, DOC_SKILL_PUSH }: DocSkillPushBindings,
+	{
+		DATABASE_WRITER,
+		DOC_SKILL_PUSH,
+		ATTENTION_SWEEP_PUSH,
+	}: DocSkillPushBindings,
 	now = new Date(),
 ) {
 	if (!DATABASE_WRITER || !DOC_SKILL_PUSH) return;
@@ -74,12 +90,13 @@ export async function dispatchDocSkillPush(
 			.execute(),
 	);
 	for (const { id: owner } of owners) {
-		await docLinkOwnerTransaction(writer, owner, (tx) =>
-			stageDocPushEvents(tx, owner, now),
-		);
+		if (ATTENTION_SWEEP_PUSH)
+			await docLinkOwnerTransaction(writer, owner, (tx) =>
+				stageDocPushEvents(tx, owner, now),
+			);
 		for (let sent = 0; sent < 25; sent++) {
 			const event = await docLinkOwnerTransaction(writer, owner, (tx) =>
-				reservePush(tx, owner, now),
+				reservePush(tx, owner, now, !!ATTENTION_SWEEP_PUSH),
 			);
 			if (!event) break;
 			if (!event.push) continue;

@@ -10,21 +10,26 @@ import {
 import { docLinkOwnerTransaction } from "./doc-link.ts";
 import { runMorningDigest } from "./morning-digest.ts";
 import { nextPartnerRead } from "./next-connection.ts";
+import { useFixturePartners } from "./test-copy.ts";
 import { doorTest } from "./test-door.ts";
 
-const partner = { user: "joe" };
+const partner = { user: "partner_a" };
 
 async function setup(t: TestContext) {
 	const fx = doorTest();
 	await fx.setup();
-	t.after(fx.cleanup);
+	t.after(async () => {
+		await fx.db.query("rollback");
+		await fx.cleanup();
+	});
+	await useFixturePartners(fx.db);
 	const owner = randomUUID();
 	const other = randomUUID();
 	await fx.db.query(`begin;
 		set local engine.job = 'old_system';
 		insert into party (id, kind, name) values ('${owner}', 'person', 'Example Partner'),
 			('${other}', 'person', 'Other Partner');
-		insert into app_user (id, slug) values ('${owner}', 'joe'), ('${other}', 'dell');
+		insert into app_user (id, slug) values ('${owner}', 'partner_a'), ('${other}', 'partner_b');
 		commit;`);
 	const addProposal = async (createdAt: string, assign = true) => {
 		const id = randomUUID();
@@ -122,7 +127,7 @@ test("assigned sources retain their original schedule and recheck holder, status
 		[next, original, preCutover],
 	);
 	assert.deepEqual(
-		await fx.readAt("2026-12-02T15:00:00Z", { user: "dell" }),
+		await fx.readAt("2026-12-02T15:00:00Z", { user: "partner_b" }),
 		[],
 	);
 	assert.deepEqual(
@@ -208,9 +213,33 @@ test("a held reply contributes nothing after its mailbox access is removed", asy
 		[draft],
 	);
 	await fx.db.query(`begin; set local engine.job = 'mail_capture';
-		delete from email_mailbox where activity_id = '${email}' and user_id = '${fx.owner}';
+		delete from email_mailbox where activity_id = '${email}';
 		commit;`);
 	assert.deepEqual(await fx.readAt("2026-12-02T14:15:00Z"), []);
+	const home = async (path: string) =>
+		fx.request(partner, path, {}, { HOME_INBOX_READ_SCHEMA: "next" });
+	assert.equal((await home(`home/cards/reply_draft:${draft}`)).status, 404);
+	const dashboard = await home(
+		"home/inbox?view=dashboard&contract=home-inbox.v6",
+	);
+	assert.equal(dashboard.status, 200);
+	assert.ok(!(await dashboard.text()).includes(draft));
+	assert.deepEqual(
+		await fx.save(partner, "updates/count?attention_tier=2", {}, "GET"),
+		[200, { unread_count: 0 }],
+	);
+
+	const legacy = randomUUID();
+	const legacyEmail = randomUUID();
+	await fx.db.query(`begin; set local engine.job = 'old_system';
+		insert into activity (id, kind, happened_at) values ('${legacyEmail}', 'email', '${at}');
+		insert into email (activity_id, message_id, sender, subject, body)
+		values ('${legacyEmail}', '${legacyEmail}@example.test', 'sender@example.test', 'Example legacy mail', 'Example body');
+		insert into activity_about (activity_id, deal_id) values ('${legacyEmail}', '${deal}');
+		insert into reply_draft (id, email_activity_id, owner_user_id, proposed_by_job, subject, body, evidence)
+		values ('${legacy}', '${legacyEmail}', '${fx.owner}', 'old_system', 'Example legacy reply', 'Example body', 'Example evidence');
+		commit;`);
+	assert.equal((await home(`home/cards/reply_draft:${legacy}`)).status, 200);
 });
 
 test("V2 commits proposal and reply holds, opens exact cards, and releases only pending work", async (t) => {
@@ -385,7 +414,7 @@ test("a direct ask enters Decide now and reserves one phone attempt after quiet 
 		addressed_partner_id: fx.other,
 	});
 	assert.equal(status, 201, JSON.stringify(ask));
-	const recipient = { user: "dell" };
+	const recipient = { user: "partner_b" };
 	assert.deepEqual(
 		await fx.save(partner, "updates/count?attention_tier=1", {}, "GET"),
 		[200, { unread_count: 0 }],
@@ -447,4 +476,168 @@ test("a direct ask enters Decide now and reserves one phone attempt after quiet 
 			open_url: "/",
 		},
 	]);
+});
+
+test("an already-filed source contributes nothing to the released sweep or push", async (t) => {
+	const fx = await setup(t);
+	const when = "2026-12-02T13:55:00Z";
+	const email = randomUUID();
+	const deal = randomUUID();
+	const filing = randomUUID();
+	await fx.db.query(`begin; set local engine.job = 'mail_capture';
+		insert into deal (id, name, owner_user_id) values ('${deal}', 'Example filing', '${fx.owner}');
+		insert into activity (id, kind, happened_at) values ('${email}', 'email', '${when}');
+		insert into email (activity_id, message_id, sender, subject, body)
+		values ('${email}', '${email}@example.test', 'sender@example.test', 'Example filing', 'Example body');
+		insert into email_mailbox (activity_id, user_id) values ('${email}', '${fx.owner}');
+		insert into activity_about (activity_id, party_id) values ('${email}', '${fx.owner}');
+		insert into proposal (id, activity_id, activity_kind, created_at, kind, deal_id, evidence, proposed_by_job)
+		values ('${filing}', '${email}', 'email', '${when}', 'file_to_deal', '${deal}', 'Example evidence', 'mail_capture');
+		commit;`);
+	await fx.saveSchedule(["08:00"]);
+	await docLinkOwnerTransaction(fx.writerUrl, fx.owner, (tx) =>
+		assignAttentionRelease(
+			tx,
+			fx.owner,
+			{ kind: "proposal", id: filing, tier: 2 },
+			new Date(when),
+		),
+	);
+	const due = "2026-12-02T14:00:00Z";
+	assert.deepEqual(
+		(await fx.readAt(due)).map((row) => row.source_id),
+		[filing],
+	);
+	await fx.db.query(`begin; set local engine.job = 'mail_capture';
+		insert into activity_about (activity_id, deal_id) values ('${email}', '${deal}');
+		commit;`);
+	assert.deepEqual(await fx.readAt(due), []);
+	const pushes: AttentionSweepPush[] = [];
+	await runMorningDigest(
+		{
+			DATABASE_WRITER: { connectionString: fx.writerUrl },
+			ATTENTION_SWEEP_PUSH: {
+				deliver: async (push) => {
+					pushes.push(push);
+				},
+			},
+		},
+		new Date(due),
+	);
+	assert.deepEqual(pushes, []);
+	assert.deepEqual(
+		(await fx.db.query("select status from proposal where id = $1", [filing]))
+			.rows,
+		[{ status: "pending" }],
+	);
+});
+
+test("an opted-out routine sweep is consumed and stays silent after opt-in", async (t) => {
+	const fx = await setup(t);
+	await fx.addProposal("2026-12-02T13:55:00Z");
+	const tick = new Date("2026-12-02T14:00:00Z");
+	const pushes: AttentionSweepPush[] = [];
+	const env = {
+		DATABASE_WRITER: { connectionString: fx.writerUrl },
+		ATTENTION_SWEEP_PUSH: {
+			deliver: async (push: AttentionSweepPush) => {
+				pushes.push(push);
+			},
+		},
+	};
+	await runMorningDigest(env, tick);
+	assert.deepEqual(pushes, []);
+	assert.deepEqual(
+		(
+			await fx.db.query(
+				"select user_id, window_at from attention_sweep_delivery",
+			)
+		).rows,
+		[{ user_id: fx.owner, window_at: tick }],
+	);
+	await fx.saveSchedule(["08:00"]);
+	await runMorningDigest(env, new Date("2026-12-02T14:01:00Z"));
+	assert.deepEqual(pushes, []);
+	assert.equal((await fx.readAt("2026-12-02T14:01:00Z")).length, 1);
+});
+
+test("structured reply interrupts respect quiet hours, opt-in and resolution and reserve by revision", async (t) => {
+	const fx = await setup(t);
+	const [blocked, failed, resolved, optedOut] = Array.from({ length: 4 }, () =>
+		randomUUID(),
+	);
+	const quiet = "2026-12-02T05:59:00Z";
+	const due = "2026-12-02T06:00:00Z";
+	assert.ok(blocked && failed && resolved && optedOut);
+	const addReply = async (
+		id: string,
+		owner: string,
+		outcome: "pending" | "failed",
+	) => {
+		const email = randomUUID();
+		await fx.db.query(`begin; set local engine.job = 'mail_capture';
+			insert into activity (id, kind, happened_at) values ('${email}', 'email', '${quiet}');
+			insert into email (activity_id, message_id, sender, subject, body)
+			values ('${email}', '${email}@example.test', 'sender@example.test', 'Example mail', 'Example body');
+			insert into email_mailbox (activity_id, user_id) values ('${email}', '${owner}');
+			insert into activity_about (activity_id, party_id) values ('${email}', '${owner}');
+			insert into reply_draft (id, email_activity_id, owner_user_id, created_at, proposed_by_job, subject, body, evidence)
+			values ('${id}', '${email}', '${owner}', '${quiet}', 'mail_capture', 'Example reply', 'Example body', 'Example evidence');
+			set local engine.job = ''; set local engine.user_id = '${owner}';
+			update reply_draft set status = 'approved', to_address = 'sender@example.test', cc_address = 'copy@example.test' where id = '${id}';
+			insert into reply_draft_release (draft_id, approved_revision, mailbox_user_id, manifest, manifest_sha256,
+				ready_at, review_required_at, outcome, attempt_id, failure_reason, failed_at)
+			values ('${id}', 2, '${owner}', jsonb_build_object('draft_id', '${id}', 'approved_revision', 2,
+				'mailbox_user_id', '${owner}', 'source_activity_id', '${email}', 'subject', 'Example reply',
+				'body', 'Example body', 'to', 'sender@example.test', 'cc', 'copy@example.test', 'attachments', '[]'::jsonb),
+				repeat('a', 64), '${quiet}',
+				${outcome === "pending" ? `'${quiet}', 'pending', null, null, null` : `null, 'failed', gen_random_uuid(), 'Example failure', '${quiet}'`});
+			commit;`);
+	};
+	await addReply(blocked, fx.owner, "pending");
+	await addReply(failed, fx.owner, "failed");
+	await addReply(resolved, fx.owner, "pending");
+	await addReply(optedOut, fx.other, "pending");
+	await fx.db.query(`begin; set local engine.job = 'old_system';
+		insert into user_preference (user_id, time_zone, push_to_device, quiet_from, quiet_until)
+		values ('${fx.owner}', 'UTC', true, '22:00', '06:00'), ('${fx.other}', 'UTC', false, null, null);
+		commit;`);
+	const pushes: string[] = [];
+	const env = {
+		DATABASE_WRITER: { connectionString: fx.writerUrl },
+		ATTENTION_SWEEP_PUSH: {
+			deliver: async () => {},
+			deliverInterrupt: async ({
+				event_key,
+				kind,
+			}: {
+				event_key: string;
+				kind: string;
+			}) => {
+				assert.equal(kind, "reply_draft");
+				pushes.push(event_key);
+			},
+		},
+	};
+	await runMorningDigest(env, new Date(quiet));
+	assert.deepEqual(pushes, []);
+	await fx.db.query(`begin; set local engine.user_id = '${fx.owner}';
+		update reply_draft set body = 'Example reviewed reply' where id = '${resolved}';
+		insert into reply_draft_release (draft_id, approved_revision, mailbox_user_id, manifest, manifest_sha256, ready_at)
+		select draft_id, 3, mailbox_user_id, manifest || '{"approved_revision": 3, "body": "Example reviewed reply"}'::jsonb,
+			repeat('b', 64), '${due}' from reply_draft_release where draft_id = '${resolved}' and approved_revision = 2;
+		commit;`);
+	await runMorningDigest(env, new Date(due));
+	await runMorningDigest(env, new Date("2026-12-02T06:01:00Z"));
+	assert.deepEqual(pushes.sort(), [`${blocked}:2`, `${failed}:2`].sort());
+	assert.deepEqual(
+		(
+			await fx.db.query(
+				`select source_id, source_revision from attention_interrupt_delivery
+		where source_id = $1`,
+				[optedOut],
+			)
+		).rows,
+		[{ source_id: optedOut, source_revision: 2 }],
+	);
 });

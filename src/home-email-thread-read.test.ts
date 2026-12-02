@@ -1,10 +1,11 @@
 import assert from "node:assert/strict";
 import { after, before, test } from "node:test";
 import { isArguments } from "./save-door.ts";
+import { useFixturePartners } from "./test-copy.ts";
 import { doorTest } from "./test-door.ts";
 
 const { db, setup, cleanup, request, save } = doorTest();
-const caller = { user: "joe" };
+const caller = { user: "partner_a" };
 const id = (n: number) =>
 	`00000000-0000-4000-8000-${String(n).padStart(12, "0")}`;
 const viewer = id(1);
@@ -16,7 +17,7 @@ const draft = id(6);
 const duplicateProposal = id(7);
 const duplicateDraft = id(8);
 const partnerProposal = id(61);
-const dell = id(70);
+const partnerB = id(70);
 const sharedProposal = id(63);
 const sharedPartners = [id(71), id(72)];
 const start = "2026-01-05T15:00:00.000001Z";
@@ -143,7 +144,7 @@ const messages: {
 		body: authored,
 		messageId: "<partner@example.test>",
 		conversation: "Partner thread",
-		sender: ["dell@example.test", "Wayne Example"],
+		sender: ["partner_b@example.test", "Wayne Example"],
 	},
 	{
 		id: 64,
@@ -165,16 +166,17 @@ const messages: {
 
 before(async () => {
 	await setup();
+	await useFixturePartners(db);
 	await db.query(`begin;
 		select set_config('engine.job', 'old_system', true);
 		insert into party (id, kind, name) values
-			('${viewer}', 'person', 'Example Reviewer'), ('${other}', 'person', 'Other Reviewer'), ('${dell}', 'person', 'Wayne Example'),
+			('${viewer}', 'person', 'Example Reviewer'), ('${other}', 'person', 'Other Reviewer'), ('${partnerB}', 'person', 'Wayne Example'),
 			('${sharedPartners[0]}', 'person', 'Shared One'), ('${sharedPartners[1]}', 'person', 'Shared Two');
-		insert into app_user (id, slug) values ('${viewer}', 'joe'), ('${other}', 'other-reviewer'), ('${dell}', 'dell'),
+		insert into app_user (id, slug) values ('${viewer}', 'partner_a'), ('${other}', 'other-reviewer'), ('${partnerB}', 'partner_b'),
 			('${sharedPartners[0]}', 'shared-one'), ('${sharedPartners[1]}', 'shared-two');
 		insert into party_email (party_id, address, label) values
 			('${sharedPartners[0]}', 'shared@example.test', 'work'), ('${sharedPartners[1]}', 'shared@example.test', 'work');
-		insert into party_email (party_id, address, label) values ('${dell}', 'dell@example.test', 'work');
+		insert into party_email (party_id, address, label) values ('${partnerB}', 'partner_b@example.test', 'work');
 		insert into deal (id, name, owner_user_id) values ('${deal}', 'Example Dental', '${viewer}');`);
 	// Current insert rules prevent creating these historical duplicates.
 	await db.query(`alter table email drop constraint email_message_id_key;
@@ -324,7 +326,7 @@ test("names a message from a partner's mailbox address by the partner, not its d
 	const names = (await thread(`proposals/${partnerProposal}`)).map(
 		({ sender_name }) => sender_name,
 	);
-	assert.deepEqual(names, [null, "Dell"]);
+	assert.deepEqual(names, [null, "Partner_B"]);
 });
 
 test("reads a thread when one address belongs to two partners, naming no partner", async () => {

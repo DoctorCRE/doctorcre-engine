@@ -69,7 +69,7 @@ test("chat waits for the reported startup blocker and excludes an isolated legac
 				method: "POST",
 				headers: {
 					Authorization: `Bearer ${credential}`,
-					"Doc-Link-Prompt-Boundary": "3",
+					"Doc-Link-Prompt-Boundary": "4",
 					"Doc-Link-Backend": "codex",
 				},
 				body: JSON.stringify({
@@ -167,7 +167,7 @@ test("the F6 HTTP route accepts a full JSON-escaped preview and rejects larger d
 				method: "POST",
 				headers: {
 					Authorization: `Bearer ${credential}`,
-					"Doc-Link-Prompt-Boundary": "3",
+					"Doc-Link-Prompt-Boundary": "4",
 					"Content-Type": "application/json",
 				},
 				body: JSON.stringify({
@@ -212,7 +212,7 @@ test("an exact file approval admits only the bound action on the originating liv
 				method: "POST",
 				headers: {
 					Authorization: `Bearer ${key}`,
-					"Doc-Link-Prompt-Boundary": "3",
+					"Doc-Link-Prompt-Boundary": "4",
 					"Content-Type": "application/json",
 				},
 				body: JSON.stringify(body),

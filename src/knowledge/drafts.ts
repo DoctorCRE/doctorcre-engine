@@ -33,6 +33,23 @@ const kind = z.enum([
 	"rubric",
 	"lesson",
 ]);
+const phase = z.enum([
+	"pending",
+	"research",
+	"site_selection",
+	"negotiation",
+	"legal",
+	"due_diligence",
+	"closing",
+	"closed",
+]);
+const gateAction = z.enum([
+	"advisory",
+	"email_draft",
+	"save_plan",
+	"deal_save",
+	"document_draft",
+]);
 const revision = z.strictObject({
 	title: text,
 	notes: text.nullish(),
@@ -46,6 +63,10 @@ const revision = z.strictObject({
 	vendor_party_id: uuid.nullish(),
 	loan_program: text.nullish(),
 	expires_on: date.nullish(),
+	gate_on: z
+		.array(gateAction)
+		.refine((values) => new Set(values).size === values.length)
+		.optional(),
 });
 const source = z
 	.strictObject({
@@ -69,19 +90,12 @@ const scope = z.strictObject({
 	deal_id: uuid.nullish(),
 	workflow_id: uuid.nullish(),
 	todo_key: key.nullish(),
+	phase: phase.nullish(),
+	concept: key.nullish(),
 });
 const step = z.strictObject({
 	todo_key: key,
-	phase: z.enum([
-		"pending",
-		"research",
-		"site_selection",
-		"negotiation",
-		"legal",
-		"due_diligence",
-		"closing",
-		"closed",
-	]),
+	phase,
 	position: z.int32().positive(),
 	label: text,
 	common: z.boolean(),
@@ -93,6 +107,10 @@ const draftBody = z.strictObject({
 	sources: z.array(source).min(1),
 	scopes: z.array(scope),
 	topics: z.array(key),
+	supersedes_item_ids: z
+		.array(uuid)
+		.refine((ids) => new Set(ids).size === ids.length)
+		.optional(),
 });
 const createBody = draftBody.extend({ kind });
 const editBody = draftBody.extend({
@@ -111,9 +129,10 @@ async function writeDraft(
 		rows: [saved],
 	} = await sql<{ version: number }>`
 		insert into knowledge_revision (item_id, title, notes, measure, unit, amount, upper_amount,
-			denominator, denominator_unit, age_band, vendor_party_id, loan_program, expires_on)
+			denominator, denominator_unit, age_band, vendor_party_id, loan_program, expires_on, gate_on)
 		select ${item_id}::uuid, r.title, r.notes, r.measure, r.unit, r.amount, r.upper_amount,
-			r.denominator, r.denominator_unit, r.age_band, r.vendor_party_id, r.loan_program, r.expires_on
+			r.denominator, r.denominator_unit, r.age_band, r.vendor_party_id, r.loan_program, r.expires_on,
+			coalesce(r.gate_on, '{}'::text[])
 		from jsonb_populate_record(null::knowledge_revision, ${JSON.stringify(draft.revision)}::jsonb) r
 		returning version
 	`.execute(tx);
@@ -149,15 +168,21 @@ async function writeDraft(
 	if (draft.scopes.length)
 		await sql`
 			insert into knowledge_scope (item_id, version, deal_kind, practice_type, practice_stage, market_id,
-				market_city, client_party_id, deal_id, workflow_id, todo_key)
+				market_city, client_party_id, deal_id, workflow_id, todo_key, phase, concept)
 			select ${item_id}::uuid, ${version}, deal_kind, practice_type, practice_stage, market_id,
-				market_city, client_party_id, deal_id, workflow_id, todo_key
+				market_city, client_party_id, deal_id, workflow_id, todo_key, phase, concept
 			from jsonb_populate_recordset(null::knowledge_scope, ${JSON.stringify(draft.scopes)}::jsonb)
 		`.execute(tx);
 	if (draft.topics.length)
 		await sql`
 			insert into knowledge_revision_topic (item_id, version, topic)
 			select ${item_id}::uuid, ${version}, topic from unnest(${draft.topics}::text[]) topic
+		`.execute(tx);
+	if (draft.supersedes_item_ids?.length)
+		await sql`
+			insert into knowledge_supersession (item_id, version, supersedes_item_id)
+			select ${item_id}::uuid, ${version}, target_id
+			from unnest(${draft.supersedes_item_ids}::uuid[]) as target_id
 		`.execute(tx);
 	return { item_id, version };
 }

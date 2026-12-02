@@ -14,12 +14,26 @@ import {
 } from "./doc-confirmation.ts";
 import { docEmailContext, validateDocEmail } from "./doc-email.ts";
 import {
+	draftFromFileTemplate,
+	fileTemplateInput,
+} from "./doc-file-templates.ts";
+import {
 	type GuidancePage,
 	type KnowledgeEvidence,
 	knowledgeFilters,
+	knowledgeItemsInput,
 	knowledgeKey,
+	knowledgeSearchInput,
 	readDocKnowledge,
+	readKnowledgeItems,
+	searchDocKnowledge,
 } from "./doc-knowledge.ts";
+import {
+	checkMandatoryActionRules,
+	checkMandatoryProposalTemplate,
+	emailDeals,
+	unreadAdvisoryRules,
+} from "./doc-knowledge-gates.ts";
 import {
 	type FilingSource,
 	hideMailAnswerReviewLinks,
@@ -45,8 +59,8 @@ import {
 import {
 	docDueOn,
 	docPlanInputLines,
+	docPlanLineId,
 	normalizeDocSavePlan,
-	docText as text,
 } from "./doc-record-save.ts";
 import {
 	type DocSkillBindings,
@@ -55,8 +69,14 @@ import {
 	stageSkillInput,
 	stageSkillResult,
 } from "./doc-skill-results.ts";
-import { draftFromTemplate } from "./email-templates/draft.ts";
-import { variantAxes } from "./email-templates/template.ts";
+import { docText as text } from "./doc-text.ts";
+import {
+	draftFromTemplate,
+	normalizeTemplateEmail,
+	type TemplateDraftRecord,
+	type TemplateTarget,
+	templateDraftInput,
+} from "./email-templates/draft.ts";
 import { readNextLeadDocumentText } from "./leads/detail.ts";
 import { nextTransaction, setNextReadViewer } from "./next-connection.ts";
 import type { DB } from "./next-database.d.ts";
@@ -75,7 +95,17 @@ const visualCitation = z.strictObject({
 	label: z.string(),
 	href: z.string().regex(/^\/(?!\/)[^\\\s]*$/),
 });
-const visualSource = z.union([source, visualCitation]);
+const visualSource = z.union([
+	source,
+	visualCitation,
+	z.object({
+		ref: z.object({
+			kind: z.enum(["knowledge", "knowledge_source"]),
+			id: z.string().regex(UUID),
+		}),
+		version: z.int().positive().optional(),
+	}),
+]);
 const visualTitle = z.string().min(1).max(80);
 const chartUnit = z.enum(["usd", "sqft", "percent", "days"]).nullable();
 const month = /^\d{4}-(?:0[1-9]|1[0-2])$/;
@@ -278,6 +308,7 @@ const answer = z.strictObject({
 		.length(tourStopKind.options.length)
 		.optional(),
 	visuals: z.unknown().optional(),
+	caveats: z.unknown().optional(),
 });
 
 type DraftSource = Omit<Source, "ref"> & {
@@ -308,8 +339,15 @@ const guidanceChartUnits = new Map<string, NumericFact["unit"]>([
 	["fraction", null],
 	["ratio", null],
 ]);
+type ObservedKnowledge =
+	| { kind: "knowledge"; id: string; version: number }
+	| { kind: "knowledge_source"; id: string };
+
 export type DocClaimState = {
 	reads: number;
+	knowledge_reads?: number;
+	observed_knowledge?: ObservedKnowledge[];
+	template_drafts?: Record<string, TemplateDraftRecord>;
 	skill_read?: true;
 	skill_artifact?: SkillArtifact;
 	step?: string;
@@ -332,6 +370,7 @@ type ClaimRead = {
 	turnId?: string;
 	skillBindings?: DocSkillBindings;
 	context?: unknown;
+	question?: string;
 	readConnection: string;
 	partner: string;
 	partnerId: string;
@@ -365,21 +404,49 @@ function isDocumentSource(record: ClaimSource): record is DocumentSource {
 	return record.ref.kind === "document";
 }
 
-function sourceFor(state: DocClaimState, value: unknown) {
+function sourceKey(state: DocClaimState, value: unknown) {
+	if (typeof value === "string") return value;
 	const ref = isArguments(value) && value.ref;
-	const key =
-		isArguments(ref) && typeof ref.kind === "string" && isUuid(ref.id)
-			? ref.kind === "knowledge" &&
-				isArguments(value) &&
-				typeof value.version === "number"
-				? knowledgeKey(ref.id, value.version)
-				: `${ref.kind}:${ref.id}`
-			: value;
-	if (typeof key === "string" && Object.hasOwn(state.sources, key))
-		return state.sources[key];
+	if (!isArguments(ref) || typeof ref.kind !== "string" || !isUuid(ref.id))
+		return;
+	const key = `${ref.kind}:${ref.id.toLowerCase()}`;
+	if (ref.kind !== "knowledge") return key;
+	if (isArguments(value) && typeof value.version === "number")
+		return knowledgeKey(ref.id.toLowerCase(), value.version);
+	const versions = Object.keys(state.sources).filter((source) =>
+		source.startsWith(`${key}:`),
+	);
+	return versions.length === 1 ? versions[0] : key;
+}
+
+function sourceFor(state: DocClaimState, value: unknown) {
+	const key = sourceKey(state, value);
+	if (key && Object.hasOwn(state.sources, key)) return state.sources[key];
+}
+
+function visualSourceKey(
+	state: DocClaimState,
+	value: z.infer<typeof visualSource>,
+) {
+	if (typeof value === "string" || "ref" in value)
+		return sourceKey(state, value);
+	const matches = Object.entries(state.sources).filter(
+		([, candidate]) =>
+			candidate.label === value.label && candidate.href === value.href,
+	);
+	return matches.length === 1 ? matches[0]?.[0] : undefined;
 }
 
 function citation(record: ClaimSource) {
+	if (isKnowledgeEvidence(record)) {
+		const { ref, label, href } = record;
+		return {
+			ref,
+			label,
+			href,
+			...("version" in record && { version: record.version }),
+		};
+	}
 	if (!("city" in record)) return record;
 	const { ref, label, href } = record;
 	return { ref, label, href };
@@ -394,34 +461,64 @@ export class DocVisualRefusal extends Error {
 	}
 }
 
-function validateVisuals(payload: unknown, state: DocClaimState) {
-	const parsed = visualsSchema.safeParse(payload);
-	if (!parsed.success) {
-		const issue = parsed.error.issues[0];
-		const path = issue?.path ?? [];
-		const field = path.length
-			? `.${path.join(".")}`
-			: issue?.code === "too_big"
-				? ".3"
-				: "";
-		throw new DocVisualRefusal(`visuals${field}`);
-	}
+export class DocAnswerRefusal extends Error {
+	readonly body: { status: 422; error: string; [key: string]: unknown };
 
-	function resolve(value: z.infer<typeof visualSource>, path: string) {
-		if (typeof value === "string") {
-			const record = sourceFor(state, value);
-			const link =
-				record &&
-				visualCitation.safeParse({ label: record.label, href: record.href });
-			if (!link?.success) throw new DocVisualRefusal(path);
-			return { key: value, link: link.data };
+	constructor(error: string, details: Record<string, unknown>) {
+		super(error);
+		this.body = { ...details, status: 422, error };
+	}
+}
+
+function parseVisuals(payload: unknown) {
+	const parsed = visualsSchema.safeParse(payload);
+	if (parsed.success) return parsed.data;
+	const issue = parsed.error.issues[0];
+	const path = issue?.path ?? [];
+	const field = path.length
+		? `.${path.join(".")}`
+		: issue?.code === "too_big"
+			? ".3"
+			: "";
+	throw new DocVisualRefusal(`visuals${field}`);
+}
+
+function visualKeys(
+	visuals: z.infer<typeof visualsSchema>,
+	state: DocClaimState,
+) {
+	return visuals.flatMap((block) => {
+		switch (block.kind) {
+			case "table":
+				return block.rows.flatMap((row) =>
+					row.map(({ source }) =>
+						source === undefined ? undefined : visualSourceKey(state, source),
+					),
+				);
+			case "chart":
+				return block.points.flatMap(({ sources }) =>
+					sources.map((value) => visualSourceKey(state, value)),
+				);
+			case "diagram":
+				return block.sources.map((value) => visualSourceKey(state, value));
+			default:
+				return block satisfies never;
 		}
-		const { label, href } = value;
-		const matches = Object.entries(state.sources).filter(
-			([, candidate]) => candidate.label === label && candidate.href === href,
-		);
-		if (matches.length !== 1 || !matches[0]) throw new DocVisualRefusal(path);
-		return { key: matches[0][0], link: value };
+	});
+}
+
+function validateVisuals(
+	visuals: z.infer<typeof visualsSchema>,
+	state: DocClaimState,
+) {
+	function resolve(value: z.infer<typeof visualSource>, path: string) {
+		const key = visualSourceKey(state, value);
+		const record = sourceFor(state, key);
+		const link =
+			record &&
+			visualCitation.safeParse({ label: record.label, href: record.href });
+		if (!key || !link?.success) throw new DocVisualRefusal(path);
+		return { key, link: link.data };
 	}
 
 	function resolveSources(
@@ -436,7 +533,7 @@ function validateVisuals(payload: unknown, state: DocClaimState) {
 		return distinct;
 	}
 
-	return parsed.data.map((block, index) => {
+	return visuals.map((block, index) => {
 		const path = `visuals.${index}`;
 		switch (block.kind) {
 			case "table":
@@ -534,10 +631,10 @@ function propose(payload: unknown, state: DocClaimState, context: unknown) {
 		isFilingSource(record)
 	)
 		throw new Error("Choose an authorized source first");
-	const target = citation(record);
 	const replyOnly =
 		text === undefined && what === undefined && due_on === undefined;
-	if (isMailSource(target)) {
+	if (isMailSource(record)) {
+		const target = record;
 		if (
 			kind === "reply_draft" &&
 			(!state.reply_email || target.ref.id === state.reply_email) &&
@@ -550,6 +647,7 @@ function propose(payload: unknown, state: DocClaimState, context: unknown) {
 			return { kind, target, subject, body };
 		throw new Error("Invalid save proposal");
 	}
+	const target = citation(record);
 	if (
 		kind === "reply_revision" &&
 		"version" in target &&
@@ -574,6 +672,83 @@ function propose(payload: unknown, state: DocClaimState, context: unknown) {
 	)
 		return { kind, target, what, due_on };
 	throw new Error("Invalid save proposal");
+}
+
+const liveVerification =
+	/\b(?:verify|confirm|re-?verify|re-?check|check)\b[^.!?\n]{0,80}\b(?:live|current|latest|lender|today|updated|terms|rates)\b|\bsubject to change\b|\bbefore relying\b/i;
+
+const calendarDates = ["long", "short"].map(
+	(month) =>
+		new Intl.DateTimeFormat("en-US", {
+			month: month === "long" ? "long" : "short",
+			day: "numeric",
+			year: "numeric",
+			timeZone: "UTC",
+		}),
+);
+
+function mentionsSnapshotDate(text: string, date: string | null) {
+	if (!day.safeParse(date).success || date === null) return false;
+	const formats = [
+		date,
+		...calendarDates.map((format) => format.format(new Date(date))),
+	];
+	return formats.some((value) => new RegExp(`\\b${value}\\b`, "i").test(text));
+}
+
+function requiredCaveats(
+	text: string,
+	keys: (string | undefined)[],
+	state: DocClaimState,
+) {
+	const revisions = new Set(
+		keys.map((key) => {
+			const source = sourceFor(state, key);
+			return source && "parent_knowledge_key" in source
+				? source.parent_knowledge_key
+				: key;
+		}),
+	);
+	const items = [...revisions].flatMap((key) => {
+		const record = sourceFor(state, key);
+		if (
+			record?.ref.kind !== "knowledge" ||
+			!("evidence_label" in record) ||
+			!("version" in record)
+		)
+			return [];
+		if (
+			record.evidence_label !== "dated_lender_snapshot" &&
+			record.evidence_label !== "stale_approved_knowledge"
+		)
+			return [];
+		return [
+			{
+				item_id: record.ref.id,
+				version: record.version,
+				title: record.label,
+				evidence_label: record.evidence_label,
+				snapshot_date: record.snapshot_date ?? null,
+			},
+		];
+	});
+	const live = liveVerification.test(text);
+	const missing = items.filter(
+		({ snapshot_date }) => !live || !mentionsSnapshotDate(text, snapshot_date),
+	);
+	if (missing.length)
+		throw new DocAnswerRefusal("dated_snapshot_requires_caveat", {
+			items: missing,
+		});
+	return items.map(({ evidence_label: kind, snapshot_date, ...item }) => ({
+		...item,
+		kind,
+		snapshot_date,
+		text:
+			kind === "dated_lender_snapshot"
+				? `Snapshot from ${snapshot_date} — verify live terms with lender`
+				: `Last checked ${snapshot_date} — verify current source before relying`,
+	}));
 }
 
 export function validateDocAnswer(
@@ -620,18 +795,30 @@ export function validateDocAnswer(
 		throw new Error("Read the exact skill record first");
 	const candidate = artifact ?? proposal;
 	const staged = state.skill_artifact;
+	const documentTemplate =
+		!readOnly && kind === "answer" && staged?.kind === "document_template";
+	if (
+		documentTemplate &&
+		(artifact !== undefined ||
+			(proposal !== undefined &&
+				(!isArguments(proposal) ||
+					sortedHash(proposal) !== sortedHash(staged))))
+	)
+		throw new Error("Use the exact staged document template");
 	const savedArtifact =
-		kind === "answer" &&
-		staged &&
-		isArguments(candidate) &&
-		!(artifact !== undefined && proposal != null) &&
-		sortedHash(candidate) === sortedHash(staged)
+		documentTemplate ||
+		(kind === "answer" &&
+			staged &&
+			isArguments(candidate) &&
+			!(artifact !== undefined && proposal != null) &&
+			sortedHash(candidate) === sortedHash(staged))
 			? staged
 			: undefined;
 	if (artifact !== undefined && savedArtifact?.kind !== "website_preview")
 		throw new Error("Use the exact staged website preview");
 	if (
 		savedArtifact &&
+		savedArtifact.kind !== "document_template" &&
 		(!skill ||
 			skill.id !== savedArtifact.deal_id ||
 			skill.skill !==
@@ -641,7 +828,10 @@ export function validateDocAnswer(
 	)
 		throw new Error("Use the artifact from this skill");
 	const tour = tourDeal !== undefined && kind === "answer";
-	if (tour !== (stops !== undefined) || (tour && proposal != null))
+	if (
+		tour !== (stops !== undefined) ||
+		(tour && (proposal != null || documentTemplate))
+	)
 		throw new Error("Invalid deal tour answer");
 	const savedStops = stops?.map((stop, index) => {
 		const record = sourceFor(state, stop.sources[0]);
@@ -655,16 +845,29 @@ export function validateDocAnswer(
 	});
 	if (visuals !== undefined && kind !== "answer")
 		throw new DocVisualRefusal("visuals");
+	const parsedVisuals =
+		visuals === undefined ? undefined : parseVisuals(visuals);
+	const keys =
+		kind === "refusal" ? [] : sources.map((value) => sourceKey(state, value));
+	const allKeys = [
+		...keys,
+		...(parsedVisuals ? visualKeys(parsedVisuals, state) : []),
+	];
+	const missing_keys = [...new Set(allKeys)].filter(
+		(key): key is string =>
+			key !== undefined &&
+			/^(?:knowledge|knowledge_source):/.test(key) &&
+			!Object.hasOwn(state.sources, key),
+	);
+	if (missing_keys.length)
+		throw new DocAnswerRefusal("unread_knowledge_citation", { missing_keys });
 	const validatedVisuals =
-		visuals === undefined ? undefined : validateVisuals(visuals, state);
-	const cited =
-		kind === "refusal"
-			? []
-			: sources.map((value) => {
-					const record = sourceFor(state, value);
-					if (!record) throw new Error("Doc cited an unread record");
-					return record;
-				});
+		parsedVisuals && validateVisuals(parsedVisuals, state);
+	const cited = keys.map((key) => {
+		const record = sourceFor(state, key);
+		if (!record) throw new Error("Doc cited an unread record");
+		return record;
+	});
 	if (
 		kind === "answer" &&
 		!cited.length &&
@@ -685,10 +888,17 @@ export function validateDocAnswer(
 		)
 	)
 		throw new Error("A comparison needs both picked sources");
+	const caveats =
+		kind === "answer" ? requiredCaveats(text, allKeys, state) : [];
 	return {
 		kind,
 		text,
-		sources: kind === "clarification" ? unique : unique.map(citation),
+		...(caveats.length > 0 && { caveats }),
+		sources: unique.map((record) =>
+			kind === "clarification" && !isKnowledgeEvidence(record)
+				? record
+				: citation(record),
+		),
 		proposal: savedArtifact
 			? savedArtifact.kind === "website_preview"
 				? null
@@ -704,6 +914,87 @@ export function validateDocAnswer(
 	};
 }
 
+async function enforceProposalRules(
+	db: Transaction<DB>,
+	proposal: unknown,
+	context: unknown,
+	state: DocClaimState,
+	question: string,
+) {
+	const missing_rules = await checkMandatoryActionRules(
+		db,
+		proposal,
+		context,
+		state.sources,
+	);
+	if (missing_rules.length)
+		throw new DocAnswerRefusal("mandatory_rules_unread", { missing_rules });
+	const refusal = await checkMandatoryProposalTemplate(
+		db,
+		proposal,
+		context,
+		state.template_drafts,
+		question,
+	);
+	if (refusal) {
+		const { error, status: _status, ...details } = refusal;
+		throw new DocAnswerRefusal(error, details);
+	}
+}
+
+export async function validateDocAnswerAsync(
+	db: Transaction<DB>,
+	payload: unknown,
+	state: DocClaimState,
+	{
+		question,
+		context,
+		tourDeal,
+		readOnly,
+	}: {
+		question: string;
+		context: unknown;
+		tourDeal: string | undefined;
+		readOnly: boolean;
+	},
+) {
+	const validated = validateDocAnswer(
+		payload,
+		state,
+		tourDeal,
+		readOnly,
+		context,
+	);
+	if (validated.proposal != null)
+		await enforceProposalRules(
+			db,
+			validated.proposal,
+			context,
+			state,
+			question,
+		);
+	if (validated.kind === "answer") {
+		const deals = new Set(
+			Object.values(state.sources).flatMap(({ ref }) =>
+				ref.kind === "deal" ? [ref.id] : [],
+			),
+		);
+		if (isArguments(context) && context.kind === "deal" && isUuid(context.id))
+			deals.add(context.id);
+		const missing_rules = await unreadAdvisoryRules(
+			db,
+			question,
+			[...deals],
+			state.sources,
+		);
+		if (missing_rules.length)
+			throw new DocAnswerRefusal("mandatory_advisory_rules_unread", {
+				missing_rules,
+			});
+	}
+	return validated;
+}
+
 const toolResult = (value: unknown) => ({
 	content: [{ type: "text" as const, text: JSON.stringify(value) }],
 });
@@ -715,6 +1006,7 @@ export function registerDocTools(
 		turnId,
 		skillBindings,
 		context,
+		question = "",
 		partner,
 		partnerId,
 		draft,
@@ -751,10 +1043,39 @@ export function registerDocTools(
 		return { ...record, source };
 	}
 
+	async function observeKnowledge(
+		db: Transaction<DB>,
+		revisions: readonly { item_id: string; version: number }[],
+	) {
+		if (!revisions.length) return;
+		const { rows } = await sql<{ id: string }>`
+			select distinct source.id
+			from knowledge_source source
+			join jsonb_to_recordset(${JSON.stringify(revisions)}::jsonb) as seen(item_id uuid, version integer)
+				using (item_id, version)
+		`.execute(db);
+		state.observed_knowledge = [
+			...(state.observed_knowledge ?? []),
+			...revisions.map(({ item_id, version }) => ({
+				kind: "knowledge" as const,
+				id: item_id,
+				version,
+			})),
+			...rows.map(({ id }) => ({ kind: "knowledge_source" as const, id })),
+		];
+	}
+
+	async function readRecord(db: Transaction<DB>, record: Source) {
+		const facts = await readDocRecord(db, record, partner, skill?.skill);
+		if (facts && "brokerage_context" in facts)
+			await observeKnowledge(db, facts.brokerage_context.mandatory_rules);
+		return facts;
+	}
+
 	function canReadDeal(id: string) {
 		return (
-			id === deal ||
-			state.sources[`deal:${id}`] ||
+			(id === deal && (!skill || state.skill_read === true)) ||
+			Object.hasOwn(state.sources, `deal:${id}`) ||
 			Object.values(state.exact_mail ?? {}).some(
 				({ deal_id }) => deal_id === id,
 			)
@@ -762,9 +1083,20 @@ export function registerDocTools(
 	}
 
 	function rememberGuidanceFacts(
-		result: Awaited<ReturnType<typeof readDocKnowledge>>,
+		items: Pick<
+			NonNullable<
+				Awaited<ReturnType<typeof readDocKnowledge>>["guidance"]
+			>[number],
+			| "item_id"
+			| "version"
+			| "amount"
+			| "unit"
+			| "upper_amount"
+			| "denominator"
+			| "denominator_unit"
+		>[],
 	) {
-		for (const item of result.guidance ?? []) {
+		for (const item of items) {
 			const key = knowledgeKey(item.item_id, item.version);
 			const facts: NumericFact[] = [];
 			for (const [amount, storedUnit] of [
@@ -783,26 +1115,9 @@ export function registerDocTools(
 			state.numeric_facts ??= {};
 			state.numeric_facts[key] = facts;
 		}
-		return result;
 	}
 
-	function read(
-		run: (db: Transaction<DB>) => Promise<unknown>,
-		{ optional = false, limit = 4 } = {},
-	) {
-		if (state.failed) throw new Error("A Doc read failed");
-		if (state.choices) throw new Error("Choose a record to continue");
-		if (state.reads >= limit) throw new Error("Doc read limit exceeded");
-		if (Object.keys(state.sources).length) state.returned_record = true;
-		state.reads++;
-		const before = optional
-			? {
-					...state,
-					sources: { ...state.sources },
-					numeric_facts: state.numeric_facts && { ...state.numeric_facts },
-					knowledge_pages: { ...state.knowledge_pages },
-				}
-			: undefined;
+	function readTransaction<T>(run: (db: Transaction<DB>) => Promise<T>) {
 		return nextTransaction(readConnection, "read", async (db) => {
 			if (deadline !== null) {
 				const remaining = deadline - Date.now();
@@ -812,22 +1127,141 @@ export function registerDocTools(
 				);
 			}
 			await setNextReadViewer(db, partnerId);
-			return toolResult(await run(db));
-		}).catch(() => {
-			if (before) {
-				state.sources = before.sources;
-				if (before.numeric_facts) state.numeric_facts = before.numeric_facts;
-				else delete state.numeric_facts;
-				if (before.returned_record)
-					state.returned_record = before.returned_record;
-				else delete state.returned_record;
-				state.knowledge_pages = before.knowledge_pages;
-				return toolResult({ status: "unavailable" });
-			}
-			state.failed = true;
-			throw new Error("A Doc read failed");
+			return run(db);
 		});
 	}
+
+	async function answerTool(run: () => Promise<unknown>) {
+		try {
+			return toolResult(await run());
+		} catch (error) {
+			if (
+				!(
+					error instanceof DocVisualRefusal || error instanceof DocAnswerRefusal
+				)
+			)
+				throw error;
+			return { ...toolResult(error.body), isError: true };
+		}
+	}
+
+	function proposeSave(args: unknown) {
+		return answerTool(async () => {
+			const proposal = propose(args, state, context);
+			await readTransaction((db) =>
+				enforceProposalRules(db, proposal, context, state, question),
+			);
+			return hideMailAnswerReviewLinks({ proposal }).proposal;
+		});
+	}
+
+	function read(
+		run: (db: Transaction<DB>) => Promise<unknown>,
+		{
+			optional = false,
+			limit = 4,
+			pool = "reads",
+		}: {
+			optional?: boolean;
+			limit?: number;
+			pool?: "reads" | "knowledge_reads";
+		} = {},
+	) {
+		if (state.failed) throw new Error("A Doc read failed");
+		if (state.choices) throw new Error("Choose a record to continue");
+		const used = state[pool] ?? 0;
+		if (used >= limit)
+			throw new Error(
+				pool === "reads"
+					? "Doc read limit exceeded"
+					: "Doc knowledge read limit exceeded",
+			);
+		if (Object.keys(state.sources).length) state.returned_record = true;
+		state[pool] = used + 1;
+		const before = optional
+			? {
+					...state,
+					sources: { ...state.sources },
+					numeric_facts: state.numeric_facts && { ...state.numeric_facts },
+					knowledge_pages: state.knowledge_pages && {
+						...state.knowledge_pages,
+					},
+				}
+			: undefined;
+		return readTransaction(async (db) => toolResult(await run(db))).catch(
+			() => {
+				if (before) {
+					state.sources = before.sources;
+					if (before.observed_knowledge)
+						state.observed_knowledge = before.observed_knowledge;
+					else delete state.observed_knowledge;
+					if (before.numeric_facts) state.numeric_facts = before.numeric_facts;
+					else delete state.numeric_facts;
+					if (before.returned_record)
+						state.returned_record = before.returned_record;
+					else delete state.returned_record;
+					if (before.knowledge_pages)
+						state.knowledge_pages = before.knowledge_pages;
+					else delete state.knowledge_pages;
+					return toolResult({ status: "unavailable" });
+				}
+				state.failed = true;
+				throw new Error("A Doc read failed");
+			},
+		);
+	}
+
+	function readKnowledge(
+		run: (db: Transaction<DB>) => Promise<unknown>,
+		{ optional = false } = {},
+	) {
+		return read(run, { optional, pool: "knowledge_reads" });
+	}
+
+	server.registerTool(
+		"search_knowledge",
+		{
+			description:
+				"Find up to eight ranked knowledge cards by query, deal, or filter. Load selected items with read_knowledge_items before citing them.",
+			inputSchema: knowledgeSearchInput,
+		},
+		(filters) =>
+			readKnowledge(
+				async (db) => {
+					if (filters.deal_id && !canReadDeal(filters.deal_id))
+						return { status: "unavailable" };
+					const result = await searchDocKnowledge(db, filters);
+					if (result.cards)
+						await observeKnowledge(
+							db,
+							result.cards.flatMap((card) =>
+								card.newer_peer ? [card, card.newer_peer] : [card],
+							),
+						);
+					return result;
+				},
+				{ optional: true },
+			),
+	);
+	server.registerTool(
+		"read_knowledge_items",
+		{
+			description:
+				"Load one to three knowledge items in order, including their full text, typed values, and citable evidence.",
+			inputSchema: knowledgeItemsInput,
+		},
+		(args) =>
+			readKnowledge(
+				async (db) => {
+					if (args.deal_id && !canReadDeal(args.deal_id))
+						return { status: "unavailable" };
+					const result = await readKnowledgeItems(db, args, remember);
+					rememberGuidanceFacts(result.items);
+					return result;
+				},
+				{ optional: true },
+			),
+	);
 
 	function registerAnswerTool() {
 		server.registerTool(
@@ -838,18 +1272,19 @@ export function registerDocTools(
 					: "Check an answer and optional visual blocks against this turn's sources.",
 				inputSchema: answer,
 			},
-			(args) => {
-				try {
-					return toolResult(
+			(args) =>
+				answerTool(() =>
+					readTransaction(async (db) =>
 						hideMailAnswerReviewLinks(
-							validateDocAnswer(args, state, tour?.id, readOnly, context),
+							await validateDocAnswerAsync(db, args, state, {
+								question,
+								context,
+								tourDeal: tour?.id,
+								readOnly,
+							}),
 						),
-					);
-				} catch (error) {
-					if (!(error instanceof DocVisualRefusal)) throw error;
-					return { ...toolResult(error.body), isError: true };
-				}
-			},
+					),
+				),
 		);
 	}
 	function registerDocumentRead() {
@@ -932,41 +1367,132 @@ export function registerDocTools(
 		);
 	}
 
-	function registerTemplateDraft(deal: string) {
-		const answer = <T extends readonly [string, ...string[]]>(values: T) =>
-			z.enum(values).optional();
+	if (!readOnly) {
 		server.registerTool(
 			"draft_from_template",
 			{
 				description:
-					"Draft this deal's email from a company template. Pass template_key, or leave it out to use the template for the deal's phase. Pass answers only with what the partner said when asked to choose. Unfilled slots stay in the text as [[FILL: ...]] or [[CHOOSE: ...]] and come back in unfilled: list each one for the partner and never invent a value. Propose the result with new_email.",
-				inputSchema: z.strictObject({
-					template_key: z
+					"Draft an email from a company template. Pass the deal, event or vendor when applicable. For a reply, pass the exact email_id from read_mail. For a requirement email targeting an earlier new_deal plan line, pass that line_id and the template_key. Use the partner's answers for choices, add wording through custom_blocks and propose the rendered subject and body. List the unfilled slots for the partner.",
+				inputSchema: templateDraftInput.extend({
+					email_id: z
 						.string()
-						.regex(/^[a-z][a-z0-9_]*$/)
+						.regex(UUID)
+						.transform((id) => id.toLowerCase())
 						.optional(),
-					answers: z
-						.strictObject({
-							property_type: answer(variantAxes.property_type),
-							financing: answer(variantAxes.financing),
-							space: answer(variantAxes.space),
-							tone: answer(variantAxes.tone),
-						})
-						.optional(),
+					line_id: docPlanLineId.optional(),
 				}),
 			},
-			({ template_key, answers }) => {
-				if (!state.skill_read || state.failed)
+			({ email_id, line_id, ...args }) => {
+				if (skill?.kind === "deal" && !state.skill_read)
 					throw new Error("Read the exact skill record first");
-				return read((db) =>
-					draftFromTemplate(db, {
-						deal,
-						...(template_key !== undefined && { template_key }),
-						...(answers !== undefined && { answers }),
-					}),
-				);
+				return readKnowledge(async (db) => {
+					const mail = state.exact_mail ?? {};
+					const mailIds = Object.keys(mail);
+					if (
+						email_id &&
+						(!Object.hasOwn(mail, email_id) ||
+							(state.reply_email && state.reply_email !== email_id))
+					)
+						return null;
+					const reply =
+						state.reply_email ??
+						email_id ??
+						(mailIds.length === 1 ? mailIds[0] : undefined);
+					const draftDeals =
+						draft && Object.hasOwn(state.sources, `reply_draft:${draft.id}`)
+							? await emailDeals(db, draft.activity_id)
+							: [];
+					const mailDeals = new Set([
+						...draftDeals,
+						...Object.values(mail).flatMap(({ deal_id }) =>
+							deal_id === null ? [] : [deal_id],
+						),
+					]);
+					const [singleMailDeal] = mailDeals.size === 1 ? mailDeals : [];
+					const mailDeal = email_id
+						? (mail[email_id]?.deal_id ?? undefined)
+						: singleMailDeal;
+					const effectiveDeal =
+						args.deal_id ??
+						deal ??
+						(skill?.kind === "deal" ? skill.id : mailDeal);
+					if (
+						effectiveDeal &&
+						!canReadDeal(effectiveDeal) &&
+						!draftDeals.includes(effectiveDeal)
+					)
+						return null;
+					const result = await draftFromTemplate(db, {
+						...args,
+						...(effectiveDeal && { deal: effectiveDeal }),
+						...(vendor && { vendor }),
+					});
+					if (result?.template) {
+						const { key, name } = result.template;
+						const effectiveVendor = args.vendor_party_id ?? vendor;
+						const target: TemplateTarget = line_id
+							? { kind: "line", id: line_id }
+							: effectiveVendor
+								? { kind: "vendor", id: effectiveVendor }
+								: reply
+									? { kind: "email", id: reply }
+									: effectiveDeal
+										? { kind: "deal", id: effectiveDeal }
+										: skill?.kind === "lead"
+											? { kind: "lead", id: skill.id }
+											: null;
+						const about = { template_key: key, template_name: name, target };
+						state.template_drafts ??= {};
+						state.template_drafts[key] =
+							result.status === "drafted"
+								? {
+										...about,
+										status: result.status,
+										content: normalizeTemplateEmail(result),
+									}
+								: result.status === "choose_variant"
+									? {
+											...about,
+											status: result.status,
+											unresolved_axes: result.questions.map(({ axis }) => axis),
+										}
+									: { ...about, status: result.status };
+					}
+					return result;
+				});
 			},
 		);
+		if (turnId && skillBindings?.DEAL_DOCUMENTS)
+			server.registerTool(
+				"draft_from_file_template",
+				{
+					description:
+						"Fill a company Word or Excel template for an authorized deal and stage the resulting file for the partner to review and confirm.",
+					inputSchema: fileTemplateInput,
+				},
+				async (args) => {
+					if (state.failed || state.choices)
+						throw new Error("Choose an authorized source first");
+					const result = await readTransaction((db) =>
+						draftFromFileTemplate(db, args, {
+							turnId,
+							bindings: skillBindings,
+							state,
+							canReadDeal,
+							missingRules: (db, { concepts, ...target }) =>
+								checkMandatoryActionRules(
+									db,
+									{ kind: "draft_from_file_template", ...target },
+									context,
+									state.sources,
+									concepts,
+								),
+						}),
+					);
+					const response = toolResult(result);
+					return "error" in result ? { ...response, isError: true } : response;
+				},
+			);
 	}
 
 	if (skill) {
@@ -980,8 +1506,7 @@ export function registerDocTools(
 				if (source !== `${skill.kind}:${skill.id}`) return toolResult(null);
 				return read(async (db) => {
 					const record = await readDocRecordPick(db, skill);
-					const facts =
-						record && (await readDocRecord(db, record, partner, skill.skill));
+					const facts = record && (await readRecord(db, record));
 					if (!record || !facts) {
 						delete state.sources[source];
 						delete state.skill_read;
@@ -1004,9 +1529,8 @@ export function registerDocTools(
 						"Prepare the exact new email or requested draft revision for the partner to edit and approve.",
 					inputSchema: proposal.omit({ target: true }),
 				},
-				(args) => toolResult(propose(args, state, context)),
+				proposeSave,
 			);
-			if (skill.kind === "deal") registerTemplateDraft(skill.id);
 		} else if (!readOnly && turnId && skillBindings) {
 			server.registerTool(
 				"stage_skill_result",
@@ -1107,6 +1631,7 @@ export function registerDocTools(
 					const record = await readDocRecordPick(db, tourDeal);
 					const facts = record && (await readCatchUpDeal(db, tourDeal.id));
 					if (!record || !facts) return null;
+					await observeKnowledge(db, facts.brokerage_context.mandatory_rules);
 					return { ...remember(record), ...facts };
 				}
 				if (clauseContext && source === `deal:${clauseContext.id}`) {
@@ -1114,7 +1639,7 @@ export function registerDocTools(
 						kind: "deal",
 						id: clauseContext.id,
 					});
-					const facts = record && (await readDocRecord(db, record, partner));
+					const facts = record && (await readRecord(db, record));
 					if (!record || !facts) return null;
 					state.step = `Looking up ${record.label}`;
 					return { ...facts, ...remember(record) };
@@ -1179,7 +1704,7 @@ export function registerDocTools(
 					return null;
 				const facts =
 					record && !("version" in record)
-						? await readDocRecord(db, record, partner)
+						? await readRecord(db, record)
 						: null;
 				if (!facts) {
 					delete state.sources[source];
@@ -1290,7 +1815,7 @@ export function registerDocTools(
 			}),
 		},
 		({ playbook_id, ...filters }) =>
-			read(
+			readKnowledge(
 				(db) =>
 					filters.deal_id && !canReadDeal(filters.deal_id)
 						? Promise.resolve({ status: "unavailable" })
@@ -1311,25 +1836,25 @@ export function registerDocTools(
 			inputSchema: knowledgeFilters.extend({ cursor: z.uuid().optional() }),
 		},
 		({ cursor, ...filters }) =>
-			read(
+			readKnowledge(
 				async (db) => {
 					if (filters.deal_id && !canReadDeal(filters.deal_id))
 						return Promise.resolve({
 							status: cursor ? "restart" : "unavailable",
 						});
 					state.knowledge_pages ??= {};
-					return rememberGuidanceFacts(
-						await readDocKnowledge(
-							db,
-							filters,
-							{
-								kind: "guidance",
-								...(cursor && { cursor }),
-								pages: state.knowledge_pages,
-							},
-							remember,
-						),
+					const result = await readDocKnowledge(
+						db,
+						filters,
+						{
+							kind: "guidance",
+							...(cursor && { cursor }),
+							pages: state.knowledge_pages,
+						},
+						remember,
 					);
+					rememberGuidanceFacts(result.guidance ?? []);
+					return result;
 				},
 				{ optional: true },
 			),
@@ -1341,11 +1866,7 @@ export function registerDocTools(
 				"Propose a note, next step, reply_draft, reply_revision, or save_plan for partner confirmation. Use new_email with the exact skill source, recipients, subject and body. Use new_email_revision with only the fields requested for that revision. For a save_plan pass ordered lines with unique line_id values. A new_deal line takes a client source and fields {name, owner, phase, kind?, reason?}. A client_contact line takes an exact person from a lead, client, or company contact source as contact. A critical_date line takes fields {kind, due_on, source, note?}. A plan may include one requirement_email line with fields {recipients, subject, body}. For client_contact, critical_date, and requirement_email, target is a deal source or {line_id} of an earlier new_deal. Use source keys from your current claim. The requirement_email line creates a separate draft review on confirmation.",
 			inputSchema: proposal.omit({ target: true }),
 		},
-		(args) =>
-			toolResult(
-				hideMailAnswerReviewLinks({ proposal: propose(args, state, context) })
-					.proposal,
-			),
+		proposeSave,
 	);
 	registerAnswerTool();
 }

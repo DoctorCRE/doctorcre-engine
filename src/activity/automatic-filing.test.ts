@@ -4,11 +4,12 @@ import { after, before, test } from "node:test";
 import { docLinkOwnerTransaction } from "../doc-link.ts";
 import { claimDocWork, finishDocJudgment } from "../doc-queue.ts";
 import { isArguments } from "../save-door.ts";
+import { useFixturePartners } from "../test-copy.ts";
 import { doorTest } from "../test-door.ts";
 
 const { db, setup, cleanup, request, save, writerUrl } = doorTest();
-const joe = "00000000-0000-4000-8000-000000000001";
-const dell = "00000000-0000-4000-8000-000000000002";
+const partnerA = "00000000-0000-4000-8000-000000000001";
+const partnerB = "00000000-0000-4000-8000-000000000002";
 const contact = randomUUID();
 const vendorContact = randomUUID();
 const ambiguousContact = randomUUID();
@@ -18,23 +19,24 @@ const vendor = randomUUID();
 const otherVendor = randomUUID();
 const deal = randomUUID();
 const otherDeal = randomUUID();
-const capture = { job: "mail_capture", for_user: "joe" };
-const secondMailbox = { ...capture, for_user: "dell" };
-const partner = { user: "joe" };
+const capture = { job: "mail_capture", for_user: "partner_a" };
+const secondMailbox = { ...capture, for_user: "partner_b" };
+const partner = { user: "partner_a" };
 
 before(async () => {
 	await setup();
+	await useFixturePartners(db);
 	await db.query(`begin;
 		select set_config('engine.job', 'old_system', true);
 		insert into party (id, kind, name) values
-			('${joe}', 'person', 'Example Partner'), ('${dell}', 'person', 'Second Partner'),
+			('${partnerA}', 'person', 'Example Partner'), ('${partnerB}', 'person', 'Second Partner'),
 			('${contact}', 'person', 'Example Contact'),
 			('${vendorContact}', 'person', 'Example Vendor Contact'),
 			('${ambiguousContact}', 'person', 'Second Vendor Contact'),
 			('${movingContact}', 'person', 'Moving Contact'),
 			('${formerContact}', 'person', 'Former Vendor Contact'),
 			('${vendor}', 'company', 'Example Vendor'), ('${otherVendor}', 'company', 'Second Vendor');
-		insert into app_user (id, slug) values ('${joe}', 'joe'), ('${dell}', 'dell');
+		insert into app_user (id, slug) values ('${partnerA}', 'partner_a'), ('${partnerB}', 'partner_b');
 		insert into role (slug, label) values ('vendor', 'Vendor');
 		insert into party_role (party_id, role) values ('${vendor}', 'vendor'), ('${otherVendor}', 'vendor');
 		insert into party_company (person_id, company_id) values
@@ -48,7 +50,7 @@ before(async () => {
 			('${formerContact}', 'former-contact@example.test', 'work'),
 			('${ambiguousContact}', 'ambiguous-contact@example.test', 'work');
 		insert into deal (id, name, owner_user_id) values
-			('${deal}', 'Example Deal', '${joe}'), ('${otherDeal}', 'Other Deal', '${joe}');
+			('${deal}', 'Example Deal', '${partnerA}'), ('${otherDeal}', 'Other Deal', '${partnerA}');
 		commit;`);
 });
 after(cleanup);
@@ -320,7 +322,7 @@ test("a partner's unlink prevents filing again and hides the same filing questio
 	const saved = await store(message);
 	const filing = await propose(saved.activity_id);
 	const otherFiling = await propose(saved.activity_id, otherDeal);
-	await db.query(`begin; select set_config('engine.user_id', '${joe}', true);
+	await db.query(`begin; select set_config('engine.user_id', '${partnerA}', true);
 		delete from activity_about where activity_id = '${saved.activity_id}' and deal_id = '${deal}';
 		commit;`);
 	const again = await store(
@@ -389,8 +391,8 @@ test("judgment files verified facts once across mailboxes and leaves the reply",
 		subject: "Re: Floor plan",
 	});
 	assert.ok(typeof draft.draft_id === "string");
-	const first = await claimFiling(joe, activity);
-	const second = await claimFiling(dell, activity);
+	const first = await claimFiling(partnerA, activity);
+	const second = await claimFiling(partnerB, activity);
 	assert.deepEqual(second.destinations, first.destinations);
 	const facts = [
 		fact("deal", deal, "Floor plan requested"),
@@ -409,14 +411,14 @@ test("judgment files verified facts once across mailboxes and leaves the reply",
 		{
 			summary: "Floor plan requested",
 			changed_by_job: "mail_capture",
-			changed_for_user_id: joe,
+			changed_for_user_id: partnerA,
 			deal_id: deal,
 			party_id: null,
 		},
 		{
 			summary: "Vendor needs the floor plan",
 			changed_by_job: "mail_capture",
-			changed_for_user_id: joe,
+			changed_for_user_id: partnerA,
 			deal_id: null,
 			party_id: vendor,
 		},
@@ -449,9 +451,9 @@ for (const reason of ["unlink", "dismissal", "conflict", "unverified"]) {
 		const activity = await captureForJudgment(
 			mail(`judge-${reason}`, thread, conflict ? [] : [{ deal_id: deal }]),
 		);
-		const claim = await claimFiling(joe, activity);
+		const claim = await claimFiling(partnerA, activity);
 		if (reason === "unlink")
-			await db.query(`begin; select set_config('engine.user_id', '${joe}', true);
+			await db.query(`begin; select set_config('engine.user_id', '${partnerA}', true);
 				delete from activity_about where activity_id = '${activity}' and deal_id = '${deal}'; commit`);
 		if (reason === "dismissal") {
 			const proposal = await propose(activity);
@@ -558,8 +560,8 @@ for (const decision of ["dismiss", "accept"]) {
 		const activity = await captureForJudgment(message);
 		assert.equal(await captureForJudgment(message, secondMailbox), activity);
 		const pendingDeal = await propose(activity, otherDeal);
-		const first = await claimFiling(joe, activity);
-		const second = await claimFiling(dell, activity);
+		const first = await claimFiling(partnerA, activity);
+		const second = await claimFiling(partnerB, activity);
 		assert.equal(await first.answer([]), 204);
 		const proposal = (await filingProposals(activity)).find(
 			(id) => id !== pendingDeal,
@@ -576,9 +578,9 @@ for (const decision of ["dismiss", "accept"]) {
 			)[0],
 			200,
 		);
-		const remaining = await mailboxCards({ user: "dell" }, pendingDeal);
+		const remaining = await mailboxCards({ user: "partner_b" }, pendingDeal);
 		const [status, refusal] = await save(
-			{ user: "dell" },
+			{ user: "partner_b" },
 			`proposals/${pendingDeal}/decision`,
 			{
 				idempotency_key: randomUUID(),
@@ -599,7 +601,7 @@ for (const decision of ["dismiss", "accept"]) {
 					[pendingDeal],
 				)
 			).rows,
-			[{ status: "superseded", decided_by_user_id: joe }],
+			[{ status: "superseded", decided_by_user_id: partnerA }],
 		);
 		assert.equal(
 			(await db.query("select from activity where summary = $1", [text]))
@@ -616,7 +618,7 @@ for (const decision of ["dismiss", "accept"]) {
 			0,
 		);
 		assert.deepEqual(await filingProposals(activity), []);
-		assert.deepEqual(await mailboxCards({ user: "dell" }, proposal), []);
+		assert.deepEqual(await mailboxCards({ user: "partner_b" }, proposal), []);
 	});
 }
 
@@ -624,7 +626,7 @@ test("an affiliation ending before the email was sent leaves filing for review",
 	const message = mail("former-contact", "Former vendor");
 	message.email.sender = "former-contact@example.test";
 	const activity = await captureForJudgment(message);
-	const claim = await claimFiling(joe, activity);
+	const claim = await claimFiling(partnerA, activity);
 	await db.query(`begin; select set_config('engine.job', 'old_system', true);
 		update party_company set ended_on = '2026-11-02'
 		where person_id = '${formerContact}' and company_id = '${vendor}'; commit`);
@@ -650,7 +652,7 @@ test("a vendor-only fallback offers and accepts a vendor choice", async () => {
 	const message = mail("vendor-review", "Vendor filing review");
 	message.email.sender = "ambiguous-contact@example.test";
 	const activity = await captureForJudgment(message);
-	assert.equal(await (await claimFiling(joe, activity)).answer([]), 204);
+	assert.equal(await (await claimFiling(partnerA, activity)).answer([]), 204);
 	const [proposal] = await filingProposals(activity);
 	assert.ok(proposal);
 	assert.partialDeepStrictEqual(await cards(proposal), [
@@ -698,14 +700,14 @@ test("a vendor-only fallback offers and accepts a vendor choice", async () => {
 	const survivor = randomUUID();
 	await db.query("begin");
 	try {
-		await db.query(`select set_config('engine.user_id', '${joe}', true);
+		await db.query(`select set_config('engine.user_id', '${partnerA}', true);
 			insert into party (id, kind, name) values ('${survivor}', 'company', 'Surviving Vendor');
 			select merge_party('${selectedVendor}', '${survivor}');`);
 		const { rows } = await db.query(
 			`select p.filed_vendor_id from proposal p join activity_about a
 				on a.activity_id = p.activity_id and a.party_id = p.filed_vendor_id
 				where p.id = $1 and p.status = 'accepted' and p.decided_by_user_id = $2`,
-			[proposal, joe],
+			[proposal, partnerA],
 		);
 		assert.deepEqual(rows, [{ filed_vendor_id: survivor }]);
 	} finally {
@@ -719,7 +721,7 @@ test("Home offers both filing choices when the email has both kinds of destinati
 	const message = mail("mixed-review", thread);
 	message.email.sender = "vendor-contact@example.test";
 	const activity = await captureForJudgment(message);
-	assert.equal(await (await claimFiling(joe, activity)).answer([]), 204);
+	assert.equal(await (await claimFiling(partnerA, activity)).answer([]), 204);
 	assert.partialDeepStrictEqual(
 		await cards(...(await filingProposals(activity))),
 		[
@@ -748,7 +750,7 @@ test("judgment can file to a vendor the sender worked for on the sent date", asy
 	const activity = await captureForJudgment(message);
 	const text = "Fact for the vendor on the sent date";
 	assert.equal(
-		await (await claimFiling(joe, activity)).answer([
+		await (await claimFiling(partnerA, activity)).answer([
 			fact("vendor", vendor, text),
 		]),
 		204,
@@ -764,7 +766,7 @@ test("a completed judgment's vendor destination follows a vendor merge", async (
 	const message = mail("merge-judgment", "Merge filing vendor");
 	message.email.sender = "vendor-contact@example.test";
 	const activity = await captureForJudgment(message);
-	const claim = await claimFiling(joe, activity);
+	const claim = await claimFiling(partnerA, activity);
 	assert.deepEqual(claim.destinations, [{ kind: "vendor", id: vendor }]);
 	assert.equal(
 		await claim.answer([
@@ -774,7 +776,7 @@ test("a completed judgment's vendor destination follows a vendor merge", async (
 	);
 	await db.query("begin");
 	try {
-		await db.query(`select set_config('engine.user_id', '${joe}', true);
+		await db.query(`select set_config('engine.user_id', '${partnerA}', true);
 			select merge_party('${vendor}', '${otherVendor}');
 			set constraints all immediate;`);
 		const { rows } = await db.query(
@@ -832,7 +834,7 @@ async function claimFiling(owner: string, activity: string) {
 test("mail sent by either partner still queues filing but asks neither partner", async () => {
 	await db.query(`begin; select set_config('engine.job', 'old_system', true);
 		insert into party_email (party_id, address, label) values
-			('${joe}', 'first-partner@example.test', 'work'), ('${dell}', 'second-partner@example.test', 'work');
+			('${partnerA}', 'first-partner@example.test', 'work'), ('${partnerB}', 'second-partner@example.test', 'work');
 		commit;`);
 	const senders = [
 		"first-partner@example.test",
@@ -859,12 +861,12 @@ test("mail sent by either partner still queues filing but asks neither partner",
 		);
 		assert.deepEqual(
 			rows.map((row) => row.owner_user_id),
-			[joe, dell].sort(),
+			[partnerA, partnerB].sort(),
 		);
 		const filing = await propose(activity);
 		shown.push([
 			(await cards(filing)).length,
-			(await mailboxCards({ user: "dell" }, filing)).length,
+			(await mailboxCards({ user: "partner_b" }, filing)).length,
 		]);
 	}
 	assert.deepEqual(shown, [

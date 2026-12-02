@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { after, before, type TestContext, test } from "node:test";
-import { copyTest, readSchema } from "./test-copy.ts";
+import { copyTest, readSchema, useFixturePartners } from "./test-copy.ts";
 
 const { db, setup, cleanup } = copyTest();
 const id = (suffix: number) =>
@@ -16,14 +16,17 @@ const window = "2026-12-02T14:00:00Z";
 const readAt = "2026-12-02T14:05:00Z";
 const token = "A".repeat(43);
 
-before(setup);
+before(async () => {
+	await setup();
+	await useFixturePartners(db);
+});
 after(cleanup);
 
 const seed = `
 		set local engine.job = 'old_system';
 		insert into party (id, kind, name) values
 			('${a}', 'person', 'Example A'), ('${b}', 'person', 'Example B'), ('${outsider}', 'person', 'Example C');
-		insert into app_user (id, slug) values ('${a}', 'joe'), ('${b}', 'dell'), ('${outsider}', 'example');
+		insert into app_user (id, slug) values ('${a}', 'partner_a'), ('${b}', 'partner_b'), ('${outsider}', 'example');
 		insert into deal (id, name, owner_user_id) values ('${deal}', 'Example Deal', '${a}');
 		insert into user_preference (user_id, time_zone) values ('${a}', 'America/Chicago');
 		set local engine.user_id = '${a}';
@@ -149,7 +152,7 @@ test("authorized routing preserves a handoff and hides inaccessible sources", as
 		await rows(`
 		select ball_user_id, routing_revision from proposal where id = '${filing}'
 	`),
-		[{ ball_user_id: b, routing_revision: "0" }],
+		[{ ball_user_id: a, routing_revision: "1" }],
 	);
 	assert.deepEqual(
 		await rows(`select id, attention_proposal_holder(p) as holder from proposal p
@@ -387,7 +390,7 @@ test("source assignments preserve a fixed release and have partner-scoped reads"
 	);
 });
 
-test("grouped Doc events retain their window and are reserved on the sweep path", async (t) => {
+test("grouped Doc events retain their window and cannot be reserved early", async (t) => {
 	await fixture(t);
 	const conversation = id(22);
 	const event = id(23);
@@ -419,7 +422,7 @@ test("grouped Doc events retain their window and are reserved on the sweep path"
 	await refuses("update doc_skill_push_event set sweep_exempt = true", {
 		constraint: "doc_skill_push_event_sweep_window",
 	});
-	await refuses(`update doc_skill_push_event set reserved_at = '${readAt}'`, {
+	await refuses(`update doc_skill_push_event set reserved_at = '${window}'`, {
 		constraint: "doc_skill_push_event_sweep_reservation",
 	});
 	await db.query("set local engine.job = 'morning_digest'");
@@ -528,6 +531,7 @@ test("the populated upgrade backfills once and preserves stamps, marks and held 
 	await db.query("drop schema next cascade");
 	await db.query("create schema next");
 	await db.query(schema.slice(0, section));
+	await useFixturePartners(db);
 	await db.query(`begin; ${seed}
 		insert into home_mark (user_id, proposal_id, disposition, snoozed_until)
 		values ('${a}', '${proposal}', 'snoozed', '${readAt}');

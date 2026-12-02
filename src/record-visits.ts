@@ -20,6 +20,8 @@ import { SaveRefusal, type WriterEnv } from "./save.ts";
 
 const DEFAULT_LIMIT = 100;
 const MAX_LIMIT = 200;
+const MAX_LIVE_SNAPSHOTS = 512;
+const MAX_LIVE_SNAPSHOT_KEYS = 256_000;
 const BIGINT_MAX = 9223372036854775807n;
 
 export type RecordKind = "deal" | "lead" | "client" | "vendor";
@@ -1120,13 +1122,27 @@ async function issueVisitReceipt(
 	userId: string,
 	response: Omit<RecordVisitSnapshot, "snapshot_receipt">,
 	keys: VisitKeys,
-): Promise<RecordVisitSnapshot> {
+): Promise<RecordVisitSnapshot | Refusal> {
 	const token = Buffer.from(
 		crypto.getRandomValues(new Uint8Array(32)),
 	).toString("base64url");
-	await nextTransaction(writer, "save", async (tx) => {
+	const issued = await nextTransaction(writer, "save", async (tx) => {
 		await setNextReadViewer(tx, userId);
+		await sql`select pg_advisory_xact_lock(hashtextextended('record_visit_snapshot:' || ${userId}, 0))`.execute(
+			tx,
+		);
 		await sql`select prune_record_visit_snapshots()`.execute(tx);
+		const incomingKeys =
+			keys.native_change_ids.length + keys.imported_keys.length;
+		const {
+			rows: [quota],
+		} = await sql<{ within_quota: boolean }>`
+			select count(*) < ${MAX_LIVE_SNAPSHOTS}
+				and coalesce(sum(cardinality(native_change_ids)::bigint + cardinality(imported_keys)), 0)
+					+ ${incomingKeys} <= ${MAX_LIVE_SNAPSHOT_KEYS} as within_quota
+			from record_visit_snapshot where user_id = ${userId}::uuid
+		`.execute(tx);
+		if (!quota?.within_quota) return false;
 		await sql`
 			insert into record_visit_snapshot (
 				token, user_id, record_kind, record_id, native_change_ids,
@@ -1137,8 +1153,11 @@ async function issueVisitReceipt(
 				${response.snapshot_change_id}::bigint, ${response.baseline}
 			)
 		`.execute(tx);
+		return true;
 	});
-	return { ...response, snapshot_receipt: token };
+	return issued
+		? { ...response, snapshot_receipt: token }
+		: new Refusal(429, "visit_snapshot_quota");
 }
 
 function invalidReceipt(field = "snapshot_receipt") {

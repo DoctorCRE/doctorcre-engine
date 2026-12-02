@@ -3,7 +3,7 @@ import { randomUUID } from "node:crypto";
 import { type TestContext, test } from "node:test";
 import { nextTransaction } from "../next-connection.ts";
 import { isArguments } from "../save-door.ts";
-import { readSchema } from "../test-copy.ts";
+import { readSchema, useFixturePartners } from "../test-copy.ts";
 import { doorTest } from "../test-door.ts";
 import { readNextCalendarDates } from "./calendar.ts";
 import {
@@ -15,16 +15,17 @@ import {
 	runContractDateWarnings,
 } from "./date-warnings.ts";
 
-const joeCaller = { user: "joe" };
-const dellCaller = { user: "dell" };
+const joeCaller = { user: "partner_a" };
+const dellCaller = { user: "partner_b" };
 const warningJob = { job: "contract_date_warnings" };
 
 async function warningFixture(t: TestContext) {
 	const door = doorTest();
 	await door.setup();
+	await useFixturePartners(door.db);
 	t.after(door.cleanup);
-	const joe = randomUUID();
-	const dell = randomUUID();
+	const partnerA = randomUUID();
+	const partnerB = randomUUID();
 	const deal = randomUUID();
 	const dealTwo = randomUUID();
 	const parkedDeal = randomUUID();
@@ -34,18 +35,18 @@ async function warningFixture(t: TestContext) {
 		insert into phase (slug, label) values ('negotiation', 'Negotiating'), ('closed', 'Closed');
 		insert into deal_kind (slug, label) values ('lease', 'Lease');
 		insert into party (id, kind, name) values
-			('${joe}', 'person', 'Example Joe'),
-			('${dell}', 'person', 'Example Dell');
+			('${partnerA}', 'person', 'Example Partner A'),
+			('${partnerB}', 'person', 'Example Partner B');
 		insert into app_user (id, slug) values
-			('${joe}', 'joe'),
-			('${dell}', 'dell');
+			('${partnerA}', 'partner_a'),
+			('${partnerB}', 'partner_b');
 		insert into deal (id, name, kind, owner_user_id) values
-			('${deal}', 'Example Clinic Lease', 'lease', '${joe}'),
-			('${dealTwo}', 'Example Dental Expansion', 'lease', '${joe}'),
-			('${closedDeal}', 'Example Closed Deal', 'lease', '${joe}');
-		set local engine.user_id = '${joe}';
+			('${deal}', 'Example Clinic Lease', 'lease', '${partnerA}'),
+			('${dealTwo}', 'Example Dental Expansion', 'lease', '${partnerA}'),
+			('${closedDeal}', 'Example Closed Deal', 'lease', '${partnerA}');
+		set local engine.user_id = '${partnerA}';
 		insert into deal (id, name, kind, owner_user_id, parking_reason) values
-			('${parkedDeal}', 'Example Parked Deal', 'lease', '${joe}', 'client_paused');
+			('${parkedDeal}', 'Example Parked Deal', 'lease', '${partnerA}', 'client_paused');
 		set local engine.user_id = '';
 		insert into deal_phase_change (deal_id, happened_at, phase) values
 			('${deal}', '2026-01-01T12:00:00Z', 'negotiation'),
@@ -154,8 +155,8 @@ async function warningFixture(t: TestContext) {
 
 	return {
 		...door,
-		joe,
-		dell,
+		partnerA,
+		partnerB,
 		deal,
 		dealTwo,
 		parkedDeal,
@@ -170,7 +171,7 @@ async function warningFixture(t: TestContext) {
 
 test("G02 exercises all initial offsets on deterministic Central dates and skips proposed, parked, and closed deals", async (t) => {
 	const fx = await warningFixture(t);
-	await fx.setPushPreference(fx.joe, { pushToDevice: true });
+	await fx.setPushPreference(fx.partnerA, { pushToDevice: true });
 
 	const optionId = await fx.addConfirmedDate(
 		fx.deal,
@@ -266,14 +267,14 @@ test("G02 exercises all initial offsets on deterministic Central dates and skips
 		assert.equal(last.offset_days, offsetDays);
 		assert.equal(last.due_on, dueOn);
 		assert.equal(last.warning_on, warningOn);
-		assert.equal(last.user_id, fx.joe);
+		assert.equal(last.user_id, fx.partnerA);
 		assert.equal(
 			last.dedupe_key,
 			contractDateWarningDedupeKey({
 				critical_date_id: criticalDateId,
 				applicable_due_on: dueOn,
 				offset_days: offsetDays,
-				owner_id: fx.joe,
+				owner_id: fx.partnerA,
 			}),
 		);
 	}
@@ -282,7 +283,7 @@ test("G02 exercises all initial offsets on deterministic Central dates and skips
 
 test("G02 respects DST spring-forward and fall-back 8 AM Central boundaries cleanly", async (t) => {
 	const fx = await warningFixture(t);
-	await fx.setPushPreference(fx.joe, { pushToDevice: true });
+	await fx.setPushPreference(fx.partnerA, { pushToDevice: true });
 
 	// Spring forward: 2026-03-08 (CDT starts at 02:00, so 08:00 CDT = 13:00Z)
 	// 2026-06-06 minus 90 calendar days = 2026-03-08
@@ -339,7 +340,7 @@ test("G02 respects DST spring-forward and fall-back 8 AM Central boundaries clea
 
 test("G02 handles two same-day critical dates distinctly and replays without duplication across Home, Updates, Calendar, and Push", async (t) => {
 	const fx = await warningFixture(t);
-	await fx.setPushPreference(fx.joe, { pushToDevice: true });
+	await fx.setPushPreference(fx.partnerA, { pushToDevice: true });
 
 	const firstDate = await fx.addConfirmedDate(
 		fx.deal,
@@ -445,7 +446,7 @@ test("G02 handles two same-day critical dates distinctly and replays without dup
 
 	// Calendar surfaces both distinct date_warnings linking to exact critical dates
 	const calendar = await nextTransaction(fx.readerUrl, "read", (tx) =>
-		readNextCalendarDates(tx, fx.joe, "2026-07-08T14:00:00Z"),
+		readNextCalendarDates(tx, fx.partnerA, "2026-07-08T14:00:00Z"),
 	);
 	assert.ok("date_warnings" in calendar);
 	assert.equal(calendar.date_warnings.length, 2);
@@ -456,7 +457,7 @@ test("G02 handles two same-day critical dates distinctly and replays without dup
 	assert.ok(
 		calendar.date_warnings.every(
 			(w) =>
-				w.owner === "joe" &&
+				w.owner === "partner_a" &&
 				w.due_on === "2026-07-15" &&
 				w.offset_days === 7 &&
 				w.warning_on === "2026-07-08" &&
@@ -470,8 +471,8 @@ test("G02 handles two same-day critical dates distinctly and replays without dup
 
 test("G02 handles deal reassignment and deadline resolution cleanly", async (t) => {
 	const fx = await warningFixture(t);
-	await fx.setPushPreference(fx.joe, { pushToDevice: true });
-	await fx.setPushPreference(fx.dell, { pushToDevice: true });
+	await fx.setPushPreference(fx.partnerA, { pushToDevice: true });
+	await fx.setPushPreference(fx.partnerB, { pushToDevice: true });
 
 	const optionId = await fx.addConfirmedDate(
 		fx.deal,
@@ -492,7 +493,7 @@ test("G02 handles deal reassignment and deadline resolution cleanly", async (t) 
 		},
 	};
 
-	// Day 1 (90 days before 2026-12-01 = 2026-09-02): Joe owns deal -> Joe gets 90-day warning & push.
+	// Day 1 (90 days before 2026-12-01 = 2026-09-02): Partner A owns deal -> Partner A gets 90-day warning & push.
 	// Also 2026-09-02 is 3 days before 2026-09-05 (loiId) -> pending before 8 AM!
 	const earlyRun = await fx.runAt("2026-09-02T12:00:00Z", sender); // 07:00 CDT (before 8 AM)
 	assert.equal(earlyRun.sweep.created, 2);
@@ -510,24 +511,24 @@ test("G02 handles deal reassignment and deadline resolution cleanly", async (t) 
 	);
 	assert.equal(resolvedStatus, 200);
 
-	// Reassign deal from Joe to Dell BEFORE 8 AM push fires!
+	// Reassign deal from Partner A to Partner B BEFORE 8 AM push fires!
 	await fx.db.query(`begin;
-		set local engine.user_id = '${fx.joe}';
-		update deal set owner_user_id = '${fx.dell}' where id = '${fx.deal}';
+		set local engine.user_id = '${fx.partnerA}';
+		update deal set owner_user_id = '${fx.partnerB}' where id = '${fx.deal}';
 		commit;`);
 
 	// At 08:00 CDT (13:00Z):
-	// - Joe's pending push for optionId is cancelled (no longer owner)
-	// - Joe's pending push for loiId is cancelled (resolved)
-	// - Dell (new owner) gets fresh 90-day warning & push for optionId!
+	// - Partner A's pending push for optionId is cancelled (no longer owner)
+	// - Partner A's pending push for loiId is cancelled (resolved)
+	// - Partner B (new owner) gets fresh 90-day warning & push for optionId!
 	const at8am = await fx.runAt("2026-09-02T13:00:00Z", sender);
 	assert.equal(at8am.sweep.created, 1);
 	assert.equal(at8am.push.delivered, 1);
 	assert.equal(delivered.length, 1);
-	assert.equal(delivered[0]?.user_id, fx.dell);
+	assert.equal(delivered[0]?.user_id, fx.partnerB);
 	assert.equal(delivered[0]?.critical_date_id, optionId);
 
-	// Joe sees ZERO active warnings on Home; Dell sees optionId's warning!
+	// Partner A sees ZERO active warnings on Home; Partner B sees optionId's warning!
 	t.mock.timers.enable({
 		apis: ["Date"],
 		now: Date.parse("2026-09-02T14:00:00Z"),
@@ -541,7 +542,7 @@ test("G02 handles deal reassignment and deadline resolution cleanly", async (t) 
 	assert.equal(joeReminders.length, 0);
 	assert.equal(dellReminders.length, 1);
 
-	// Next offset (30 days before 2026-12-01 = 2026-11-01): only Dell gets it; loiId 1-day offset never fires!
+	// Next offset (30 days before 2026-12-01 = 2026-11-01): only Partner B gets it; loiId 1-day offset never fires!
 	const loi1Day = await fx.runAt("2026-09-04T14:00:00Z", sender);
 	assert.equal(loi1Day.sweep.created, 0);
 	assert.equal(delivered.length, 1);
@@ -550,23 +551,23 @@ test("G02 handles deal reassignment and deadline resolution cleanly", async (t) 
 	assert.equal(option30Day.sweep.created, 1);
 	assert.equal(option30Day.push.delivered, 1);
 	assert.equal(delivered.length, 2);
-	assert.equal(delivered[1]?.user_id, fx.dell);
+	assert.equal(delivered[1]?.user_id, fx.partnerB);
 	assert.equal(delivered[1]?.offset_days, 30);
 });
 
 test("G02 respects quiet hours, opted-out delivery, and leaves unreserved when no push sender is bound", async (t) => {
 	const fx = await warningFixture(t);
-	// Joe: opted in, quiet hours 22:00 to 09:30 Central
-	await fx.setPushPreference(fx.joe, {
+	// Partner A: opted in, quiet hours 22:00 to 09:30 Central
+	await fx.setPushPreference(fx.partnerA, {
 		pushToDevice: true,
 		quietFrom: "22:00",
 		quietUntil: "09:30",
 	});
-	// Dell: opted out (default push_to_device = false)
-	await fx.setPushPreference(fx.dell, { pushToDevice: false });
+	// Partner B: opted out (default push_to_device = false)
+	await fx.setPushPreference(fx.partnerB, { pushToDevice: false });
 	await fx.db.query(`begin;
-		set local engine.user_id = '${fx.joe}';
-		update deal set owner_user_id = '${fx.dell}' where id = '${fx.dealTwo}';
+		set local engine.user_id = '${fx.partnerA}';
+		update deal set owner_user_id = '${fx.partnerB}' where id = '${fx.dealTwo}';
 		commit;`);
 
 	const joeDate = await fx.addConfirmedDate(fx.deal, "other", "2026-08-17");
@@ -599,23 +600,23 @@ test("G02 respects quiet hours, opted-out delivery, and leaves unreserved when n
 		},
 	};
 
-	// At 08:30 CDT (13:30Z): Joe is still in quiet hours (until 09:30); Dell is opted out -> skipped!
+	// At 08:30 CDT (13:30Z): Partner A is still in quiet hours (until 09:30); Partner B is opted out -> skipped!
 	const duringQuiet = await fx.runAt("2026-08-10T13:30:00Z", sender);
 	assert.equal(duringQuiet.push.held_quiet, 1);
 	assert.equal(duringQuiet.push.skipped_opted_out, 1);
 	assert.equal(delivered.length, 0);
 
-	// Even if Dell opts in later at 09:30 CDT, Dell's already-skipped push does NOT backfill!
-	await fx.setPushPreference(fx.dell, { pushToDevice: true });
+	// Even if Partner B opts in later at 09:30 CDT, Partner B's already-skipped push does NOT backfill!
+	await fx.setPushPreference(fx.partnerB, { pushToDevice: true });
 
-	// At 09:30 CDT (14:30Z): Joe's quiet hours end -> Joe's push delivers; Dell's stays skipped!
+	// At 09:30 CDT (14:30Z): Partner A's quiet hours end -> Partner A's push delivers; Partner B's stays skipped!
 	const afterQuiet = await fx.runAt("2026-08-10T14:30:00Z", sender);
 	assert.equal(afterQuiet.push.delivered, 1);
 	assert.equal(delivered.length, 1);
-	assert.equal(delivered[0]?.user_id, fx.joe);
+	assert.equal(delivered[0]?.user_id, fx.partnerA);
 	assert.equal(delivered[0]?.critical_date_id, joeDate);
 
-	// Dell still sees their Home reminder even though phone push was opted out!
+	// Partner B still sees their Home reminder even though phone push was opted out!
 	t.mock.timers.enable({
 		apis: ["Date"],
 		now: Date.parse("2026-08-10T15:00:00Z"),
@@ -629,7 +630,7 @@ test("G02 respects quiet hours, opted-out delivery, and leaves unreserved when n
 	assert.equal(dellWarning.critical_date_id, dellDate);
 
 	// Missed-day rollover: a warning held through quiet hours past Central midnight is skipped next day.
-	await fx.setPushPreference(fx.joe, {
+	await fx.setPushPreference(fx.partnerA, {
 		pushToDevice: true,
 		quietFrom: "00:00",
 		quietUntil: "23:59",
@@ -638,7 +639,7 @@ test("G02 respects quiet hours, opted-out delivery, and leaves unreserved when n
 	const quietAllDay = await fx.runAt("2026-08-12T13:00:00Z", sender);
 	assert.equal(quietAllDay.sweep.created, 1);
 	assert.equal(quietAllDay.push.held_quiet, 1);
-	await fx.setPushPreference(fx.joe, { pushToDevice: true });
+	await fx.setPushPreference(fx.partnerA, { pushToDevice: true });
 	const nextDay = await fx.runAt("2026-08-13T13:00:00Z", sender);
 	assert.equal(nextDay.push.skipped_missed, 1);
 	assert.equal(nextDay.push.delivered, 0);
@@ -647,7 +648,7 @@ test("G02 respects quiet hours, opted-out delivery, and leaves unreserved when n
 
 test("G02 sender boundary handles pre-dispatch refusal, uncertain outcomes, and reconciliation without duplicate sends", async (t) => {
 	const fx = await warningFixture(t);
-	await fx.setPushPreference(fx.joe, { pushToDevice: true });
+	await fx.setPushPreference(fx.partnerA, { pushToDevice: true });
 
 	const retryDate = await fx.addConfirmedDate(fx.deal, "other", "2026-08-20");
 	const uncertainDeliveredDate = await fx.addConfirmedDate(
@@ -706,13 +707,13 @@ test("G02 sender boundary handles pre-dispatch refusal, uncertain outcomes, and 
 		critical_date_id: uncertainDeliveredDate,
 		applicable_due_on: "2026-08-20",
 		offset_days: 7,
-		owner_id: fx.joe,
+		owner_id: fx.partnerA,
 	});
 	const notSentKey = contractDateWarningDedupeKey({
 		critical_date_id: uncertainNotSentDate,
 		applicable_due_on: "2026-08-20",
 		offset_days: 7,
-		owner_id: fx.joe,
+		owner_id: fx.partnerA,
 	});
 
 	const unknownSender: ContractDateWarningPushSender = {
@@ -763,7 +764,7 @@ test("G02 sender boundary handles pre-dispatch refusal, uncertain outcomes, and 
 
 test("G02 Q23 applies schedule edits to future occurrences only and leaves missed days unsent", async (t) => {
 	const fx = await warningFixture(t);
-	await fx.setPushPreference(fx.joe, { pushToDevice: true });
+	await fx.setPushPreference(fx.partnerA, { pushToDevice: true });
 
 	// Read default contract-date warning preferences
 	const [readStatus, defaults] = await fx.save(
@@ -842,7 +843,7 @@ test("G02 Q23 applies schedule edits to future occurrences only and leaves misse
 	assert.equal(saved.base_version, 1);
 	assert.equal(saved.effective_from, "2026-06-10T15:00:00.000Z");
 
-	// Partner preference isolation: Dell still sees default offsets.
+	// Partner preference isolation: Partner B still sees default offsets.
 	const [dellPrefStatus, dellPref] = await fx.save(
 		dellCaller,
 		"preferences/contract-date-warnings",
@@ -935,7 +936,7 @@ test("schema/add-contract-date-warnings.sql is idempotent", async (t) => {
 
 test("G02 does not double-send during overlapping cron ticks and still reconciles stale and past-day reservations", async (t) => {
 	const fx = await warningFixture(t);
-	await fx.setPushPreference(fx.joe, { pushToDevice: true });
+	await fx.setPushPreference(fx.partnerA, { pushToDevice: true });
 
 	// 1) Overlapping in-flight delivery: Tick 2 must not reconcile or re-deliver Tick 1's active reservation.
 	await fx.addConfirmedDate(fx.deal, "other", "2026-08-20");
@@ -1091,7 +1092,7 @@ test("G02 does not double-send during overlapping cron ticks and still reconcile
 		critical_date_id: rolloverDeliveredId,
 		applicable_due_on: "2026-08-22",
 		offset_days: 7,
-		owner_id: fx.joe,
+		owner_id: fx.partnerA,
 	});
 	const rolloverReconcileDelivered: ContractDateWarningPushPayload[] = [];
 	const rolloverSender: ContractDateWarningPushSender = {
@@ -1135,11 +1136,11 @@ test("G02 does not double-send during overlapping cron ticks and still reconcile
 
 test("G02 honors same-day delivery_time edits made before delivery while enforcing Q23", async (t) => {
 	const fx = await warningFixture(t);
-	await fx.setPushPreference(fx.joe, { pushToDevice: true });
-	await fx.setPushPreference(fx.dell, { pushToDevice: true });
+	await fx.setPushPreference(fx.partnerA, { pushToDevice: true });
+	await fx.setPushPreference(fx.partnerB, { pushToDevice: true });
 	await fx.db.query(`begin;
-		set local engine.user_id = '${fx.joe}';
-		update deal set owner_user_id = '${fx.dell}' where id = '${fx.dealTwo}';
+		set local engine.user_id = '${fx.partnerA}';
+		update deal set owner_user_id = '${fx.partnerB}' where id = '${fx.dealTwo}';
 		commit;`);
 
 	// Warning day is 2026-09-13 (CDT, UTC-5): 06:00 = 11:00Z, 07:30 = 12:30Z, 08:00 = 13:00Z, 10:00 = 15:00Z.
@@ -1165,8 +1166,8 @@ test("G02 honors same-day delivery_time edits made before delivery while enforci
 	assert.equal(delivered.length, 0);
 
 	// At 07:30 CDT (before 08:00 delivery):
-	// - Joe moves delivery_time 08:00 -> 10:00 (future slot: must wait until 10:00 CDT).
-	// - Dell moves delivery_time 08:00 -> 06:00 (passed slot < effective_from 07:30: must skip under Q23).
+	// - Partner A moves delivery_time 08:00 -> 10:00 (future slot: must wait until 10:00 CDT).
+	// - Partner B moves delivery_time 08:00 -> 06:00 (passed slot < effective_from 07:30: must skip under Q23).
 	t.mock.timers.enable({
 		apis: ["Date"],
 		now: Date.parse("2026-09-13T12:30:00Z"),
@@ -1197,22 +1198,22 @@ test("G02 honors same-day delivery_time edits made before delivery while enforci
 	);
 	assert.equal(dellSaveStatus, 200);
 
-	// At 08:00 CDT: Joe must NOT send yet; Dell's passed 06:00 slot is skipped under Q23.
+	// At 08:00 CDT: Partner A must NOT send yet; Partner B's passed 06:00 slot is skipped under Q23.
 	const at8am = await fx.runAt("2026-09-13T13:00:00Z", sender);
 	assert.equal(at8am.push.delivered, 0);
 	assert.equal(at8am.push.skipped_missed, 1);
 	assert.equal(delivered.length, 0);
 
-	// At 09:59 CDT: Joe still waits.
+	// At 09:59 CDT: Partner A still waits.
 	const at959am = await fx.runAt("2026-09-13T14:59:00Z", sender);
 	assert.equal(at959am.push.delivered, 0);
 	assert.equal(delivered.length, 0);
 
-	// At 10:00 CDT: Joe delivers with updated scheduled_for (10:00 CDT = 15:00Z); Dell never delivers.
+	// At 10:00 CDT: Partner A delivers with updated scheduled_for (10:00 CDT = 15:00Z); Partner B never delivers.
 	const at10am = await fx.runAt("2026-09-13T15:00:00Z", sender);
 	assert.equal(at10am.push.delivered, 1);
 	assert.equal(delivered.length, 1);
-	assert.equal(delivered[0]?.user_id, fx.joe);
+	assert.equal(delivered[0]?.user_id, fx.partnerA);
 	assert.equal(delivered[0]?.critical_date_id, joeDateId);
 	assert.equal(delivered[0]?.scheduled_for, "2026-09-13T15:00:00.000Z");
 
@@ -1231,7 +1232,7 @@ test("G02 Home reminder filter ignores malformed contract-date-warning refs with
 	await fx.db.query(`begin;
 		set local engine.job = 'old_system';
 		insert into home_update (user_id, deal_id, checklist_item_ref, due_on, what)
-		values ('${fx.joe}', '${fx.deal}', 'contract-date-warning:------------------------------------:7', '2026-09-20', 'Malformed warning ref');
+		values ('${fx.partnerA}', '${fx.deal}', 'contract-date-warning:------------------------------------:7', '2026-09-20', 'Malformed warning ref');
 		commit;`);
 
 	const [updatesStatus] = await fx.save(joeCaller, "updates", {}, "GET");
@@ -1244,7 +1245,7 @@ test("confirmed warnings at three Central days use the same occurrence for immed
 	const fx = await warningFixture(t);
 	const urgent = await fx.addConfirmedDate(fx.deal, "loi_expiry", "2026-12-05");
 	const longer = await fx.addConfirmedDate(fx.dealTwo, "other", "2026-12-06");
-	await fx.setPushPreference(fx.joe, { pushToDevice: true });
+	await fx.setPushPreference(fx.partnerA, { pushToDevice: true });
 	const [, current] = await fx.save(
 		joeCaller,
 		"preferences/contract-date-warnings",
@@ -1268,7 +1269,7 @@ test("confirmed warnings at three Central days use the same occurrence for immed
 	assert.equal(saved, 200);
 	await fx.db.query(
 		"update contract_date_warning_preference set effective_from = '2026-12-01T00:00:00Z' where user_id = $1",
-		[fx.joe],
+		[fx.partnerA],
 	);
 	const sends: ContractDateWarningPushPayload[] = [];
 	const sender: ContractDateWarningPushSender = {
@@ -1292,7 +1293,7 @@ test("confirmed warnings at three Central days use the same occurrence for immed
 		from attention_release_assignment a join home_update u on u.id = a.source_id
 		where a.recipient_id = $1
 	`,
-		[fx.joe],
+		[fx.partnerA],
 	);
 	assert.deepEqual(rows, [
 		{

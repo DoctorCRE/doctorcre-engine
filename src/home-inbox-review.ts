@@ -9,18 +9,22 @@ import { callFollowUpFor } from "./activity/call-recorder.ts";
 import {
 	filingChoices,
 	filingReviewEvidence,
-	filingReviewNeeded,
 	filingReviewTitle,
 	filingScope,
-	hasFiledFacts,
+	pendingFilingReviewEligible,
 } from "./activity/filing-evidence.ts";
 import { isoMillis, Refusal } from "./answer.ts";
-import { attentionReleaseAllows } from "./attention-sweeps.ts";
+import {
+	attentionReleaseAllows,
+	type ReleasedAttentionItem,
+} from "./attention-sweeps.ts";
 import {
 	decisionPosition,
 	decisionSource,
 	mailGroup,
 	readHomeEmailThread,
+	repliedFromOutlook,
+	replyDraftNeedsMailbox,
 	senderLabel,
 	sourceInMailbox,
 } from "./home-email-thread.ts";
@@ -104,7 +108,7 @@ export const authorizedProposalRoutes = sql<
 	join party holder on holder.id = route.ball_user_id
 )`;
 
-export const isAuthorizedProposalHolder = (
+const isAuthorizedProposalHolder = (
 	proposalId: Expression<string>,
 	userId: string | Expression<string>,
 ) => sql<boolean>`
@@ -144,24 +148,12 @@ const mailSource = sql<
 >`coalesce(${mailGroup}, 'conversation:' || lead_email.conversation_id)`;
 const sourceKey = decisionSource("p", mailSource);
 
-// The owner answered a draft that can never send by replying to its recipient from Outlook; an unconfirmed one waits for the Sent check.
-const repliedFromOutlook = sql<boolean>`r.status = 'failed'
-	and r.failure_reason !~ '^unconfirmed_after_[0-9]+$'
-	and exists (
-		select from email reply
-		join activity sent on sent.id = reply.activity_id
-		join email_mailbox m on (m.activity_id, m.user_id) = (reply.activity_id, r.owner_user_id)
-		join party_email pe on (pe.party_id, pe.address) = (r.owner_user_id, reply.sender)
-		join email_recipient er on (er.activity_id, er.address) = (reply.activity_id, r.to_address)
-		where reply.conversation_id = (select conversation_id from email where activity_id = r.email_activity_id)
-			and sent.happened_at > r.decided_at
-	)`;
-
 function draftRows(
 	userId: string,
 	mailGroups: RawBuilder<unknown> | undefined,
 	draftId: string | undefined,
 	at: string | undefined,
+	releasedIds?: string[],
 ) {
 	return sql`
 		with drafts as (
@@ -200,9 +192,10 @@ function draftRows(
 			where r.owner_user_id = ${userId}::uuid
 				${at ? sql`and (r.status <> 'pending' or ${attentionReleaseAllows(userId, "reply_draft", sql.ref("r.id"), at)})` : sql``}
 				${draftId ? sql`and r.id = ${draftId}` : sql``}
+				${releasedIds ? sql`and r.id = any(${releasedIds}::uuid[])` : sql``}
 				${mailGroups ? sql`and ${mailGroup} in (${mailGroups})` : sql``}
 				and ${sourceInMailbox(sql.ref("r.email_activity_id"), userId, {
-					requireMailbox: sql<boolean>`release.draft_id is not null`,
+					requireMailbox: replyDraftNeedsMailbox,
 				})}
 				and (
 					r.status in ('pending', 'approved', 'failed')
@@ -220,17 +213,7 @@ export const visibleSuggestion = (
 ) => sql<boolean>`
 	case
 		when p.kind = 'workflow_step' then false
-		when p.kind in ('file_to_deal', 'possible_new_deal') and p.status = 'pending' and exists (
-			select from email sent join party_email pe on pe.address = sent.sender
-			join app_user u on u.id = pe.party_id and u.is_account_partner
-			where sent.activity_id = p.activity_id
-		) then false
-		when p.kind = 'file_to_deal' and p.status = 'pending'
-			and not (${filingReviewNeeded(sql.ref("p.activity_id"), sql.ref("p.deal_id"))}) then false
-		when p.kind = 'possible_new_deal' and p.status = 'pending' and (
-			${hasFiledFacts(sql.ref("p.activity_id"), true)} or
-			(${filingScope("p")} is not null and ${hasFiledFacts(sql.ref("p.activity_id"))})
-		) then false
+		when p.status = 'pending' and not ${pendingFilingReviewEligible("p")} then false
 		when p.kind = 'email_lead' and p.status = 'pending' and exists (
 			select from candidate c join party_email pe on pe.address = c.source_row->>'address'
 			left join app_user u on u.id = pe.party_id where c.id = p.candidate_id
@@ -436,6 +419,7 @@ function visibleSuggestions(
 	userId: string,
 	mailGroups: RawBuilder<unknown> | undefined,
 	at: string | undefined,
+	releasedIds?: string[],
 ) {
 	return sql`
 			select p.id, p.kind, p.status, a.id as activity_id,
@@ -519,6 +503,7 @@ function visibleSuggestions(
 			left join phase on phase.slug = p.to_phase
 			left join stage lead_stage on lead_stage.role = 'lead' and lead_stage.slug = p.to_stage
 			where p.kind <> 'next_step_done'
+				${releasedIds ? sql`and p.id = any(${releasedIds}::uuid[])` : sql``}
 				${at ? sql`and (p.status <> 'pending' or ${attentionReleaseAllows(userId, "proposal", sql.ref("p.id"), at)})` : sql``}
 				${mailGroups ? sql`and ${mailSource} in (${mailGroups})` : sql``}
 				and ${visibleSuggestion(userId, sql<boolean>`route.proposal_id is not null`)}
@@ -554,19 +539,36 @@ function homeReviewGroups(
 		emailActivityIds,
 		draftId,
 		at,
+		released,
 	}: {
 		dashboard?: boolean;
 		emailActivityIds?: string[] | undefined;
 		draftId?: string | undefined;
 		at?: string | undefined;
+		released?: readonly ReleasedAttentionItem[] | undefined;
 	} = {},
 ) {
 	const mailGroups =
 		emailActivityIds &&
 		sql`select ${mailGroup} from email e where e.activity_id = any(${emailActivityIds}::uuid[])`;
 	return sql`
-		with draft_groups as (${draftRows(userId, mailGroups, draftId, at)}),
-		visible_suggestions as (${visibleSuggestions(userId, mailGroups, at)}),
+		with draft_groups as (${draftRows(
+			userId,
+			mailGroups,
+			draftId,
+			at,
+			released
+				?.filter((item) => item.source_kind === "reply_draft")
+				.map((item) => item.source_id),
+		)}),
+		visible_suggestions as (${visibleSuggestions(
+			userId,
+			mailGroups,
+			at,
+			released
+				?.filter((item) => item.source_kind === "proposal")
+				.map((item) => item.source_id),
+		)}),
 		suggestion_groups as (${suggestionRows(dashboard)}),
 		draft_cards as (
 			select d.*, greatest(d.draft_change_id, s.suggestion_change_id)::text as source_change_id,
@@ -954,6 +956,7 @@ export async function readHomeReviewCards(
 	dashboard: boolean,
 	scope?: HomeReviewLink | { kind: "email_sources"; activityIds: string[] },
 	at?: string,
+	released?: readonly ReleasedAttentionItem[],
 ) {
 	const emailActivityIds =
 		scope?.kind === "email_sources" ? scope.activityIds : undefined;
@@ -963,6 +966,7 @@ export async function readHomeReviewCards(
 		emailActivityIds,
 		draftId,
 		at,
+		released,
 	});
 	const bySuggestion =
 		scope?.kind === "suggestion"
@@ -1142,7 +1146,7 @@ export async function readHomeReviewDisposition(
 			.where("r.owner_user_id", "=", userId)
 			.where(
 				sourceInMailbox(sql.ref("r.email_activity_id"), userId, {
-					requireMailbox: sql<boolean>`release.draft_id is not null`,
+					requireMailbox: replyDraftNeedsMailbox,
 				}),
 			)
 			.executeTakeFirst();

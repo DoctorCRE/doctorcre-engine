@@ -18,6 +18,7 @@ import {
 	completeDocArtifact,
 	type DocSkillBindings,
 	fileDocSkillSheet,
+	fileDocTemplateArtifact,
 	publishDocSkillWebsite,
 	skillEdits,
 } from "./doc-skill-results.ts";
@@ -182,6 +183,11 @@ export async function confirmDocSave(
 				return { result };
 			};
 			const skill = skillEdits.safeParse(edits).data;
+			if (skill?.kind === "document_template") {
+				const result = await fileDocTemplateArtifact(tx, c.env, turn_id, skill);
+				await completeDocArtifact(tx, turn_id);
+				return confirm(result);
+			}
 			if (skill?.kind === "loi_comparison") {
 				const result = await fileDocSkillSheet(tx, c.env, turn_id, skill);
 				await completeDocArtifact(tx, turn_id);

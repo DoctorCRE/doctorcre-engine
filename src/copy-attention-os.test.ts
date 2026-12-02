@@ -55,6 +55,48 @@ test("a clean Attention OS install matches two applications of the upgrade", asy
 	await db.query(schema.slice(0, boundary));
 	await db.query(attribution);
 	await db.query(migration);
+	const privateTables = [
+		"knowledge_concept",
+		"knowledge_concept_synonym",
+		"knowledge_concept_link",
+		"knowledge_supersession",
+		"company_document_template",
+	];
+	await db.query("select set_config('engine.job', 'old_system', false)");
+	await db.query(
+		`
+		insert into change (table_name, record, action, old_value, new_value)
+		select name, '{}'::jsonb, 'update', '{"routing_revision": 0, "what": "Example before"}',
+			'{"routing_revision": 1, "ball_user_id": null, "ball_is_account_partner": true, "what": "Example after"}'
+		from unnest($1::text[]) name
+	`,
+		[[...privateTables, "proposal"]],
+	);
+	const checkView = async () => {
+		await db.query("set role engine_reader");
+		try {
+			const { rows } = await db.query(
+				`
+				select table_name, old_value, new_value from next_partner.change
+				where table_name = any($1::text[])
+			`,
+				[[...privateTables, "proposal"]],
+			);
+			assert.deepEqual(rows, [
+				{
+					table_name: "proposal",
+					old_value: { what: "Example before" },
+					new_value: { what: "Example after" },
+				},
+			]);
+		} finally {
+			await db.query("reset role");
+		}
+	};
+	await checkView();
+	await db.query("select protect_knowledge_history()");
+	await checkView();
+
 	await db.query(migration);
 	await db.query(ontology);
 	assert.deepEqual(await catalog(), clean);

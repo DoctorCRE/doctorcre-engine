@@ -49,9 +49,10 @@ import {
 	saveDocSkillUpdate,
 } from "./doc-skill-updates.ts";
 import {
+	DocAnswerRefusal,
 	type DocClaimState,
 	DocVisualRefusal,
-	validateDocAnswer,
+	validateDocAnswerAsync,
 } from "./doc-tools.ts";
 import type { DB } from "./next-database.d.ts";
 
@@ -61,7 +62,11 @@ const clearJudgmentClaim = {
 	claim_until: null,
 	claim_source_hash: null,
 };
-const initialClaim = { reads: 0, sources: {} } satisfies DocClaimState;
+const initialClaim = {
+	reads: 0,
+	knowledge_reads: 0,
+	sources: {},
+} satisfies DocClaimState;
 const unexpired = sql<boolean>`claim_until > clock_timestamp()`;
 const released = sql<boolean>`coalesce(claim_state @> '{"prompt_released":true}'::jsonb, false)`;
 const unreleased = sql<boolean>`coalesce(claim_state @> '{"prompt_released":false}'::jsonb, false)`;
@@ -871,16 +876,17 @@ export async function finishDocTurn(
 		conversation_id: string;
 		claim_state: DocClaimState & { run_with?: DocChoice };
 		context: unknown;
+		question: string;
 		read_only: boolean;
 		has_question_files: boolean;
 		cancel_requested: boolean | null;
 	}>`
 		with locked as (
-			select id, conversation_id, claim_state, claim_until, context, has_question_files from doc_turn
+			select id, conversation_id, claim_state, claim_until, context, question, has_question_files from doc_turn
 			where owner_user_id = ${owner} and claim_id = ${claim_id} and state = 'working'
 			for update
 		)
-		select id, conversation_id, claim_state, context, has_question_files, ${cancelRequested} as cancel_requested,
+		select id, conversation_id, claim_state, context, question, has_question_files, ${cancelRequested} as cancel_requested,
 			${opinionTurn} as read_only
 		from locked where ${unexpired}
 	`.execute(tx);
@@ -897,12 +903,16 @@ export async function finishDocTurn(
 		if (comparison) turn.claim_state.comparison = comparison.records;
 		try {
 			const tour = catchUpContext.safeParse(turn.context).data;
-			const validated = validateDocAnswer(
+			const validated = await validateDocAnswerAsync(
+				tx,
 				result.answer,
 				turn.claim_state,
-				tour?.id,
-				turn.read_only,
-				turn.context,
+				{
+					question: turn.question,
+					context: turn.context,
+					tourDeal: tour?.id,
+					readOnly: turn.read_only,
+				},
 			);
 			proposal = validated.proposal;
 			if (!turn.read_only) {
@@ -922,7 +932,11 @@ export async function finishDocTurn(
 							jsonb_build_object('skill_preview_saved_at', clock_timestamp())`
 						: attributed;
 		} catch (error) {
-			if (error instanceof DocVisualRefusal) throw error;
+			if (
+				error instanceof DocVisualRefusal ||
+				error instanceof DocAnswerRefusal
+			)
+				throw error;
 			return 422;
 		}
 	}

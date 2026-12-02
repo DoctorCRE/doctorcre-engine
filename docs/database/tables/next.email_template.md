@@ -2,10 +2,10 @@
 
 ## Columns
 
-| Name | Type | Default | Nullable | Children                                                                                                                    | Parents | Comment |
-| ---- | ---- | ------- | -------- | --------------------------------------------------------------------------------------------------------------------------- | ------- | ------- |
-| key  | text |         | false    | [next.email_template_trigger](next.email_template_trigger.md) [next.email_template_variant](next.email_template_variant.md) |         |         |
-| name | text |         | false    |                                                                                                                             |         |         |
+| Name | Type | Default | Nullable | Children                                                                                                                                                                                  | Parents | Comment |
+| ---- | ---- | ------- | -------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------- | ------- |
+| key  | text |         | false    | [next.email_template_trigger](next.email_template_trigger.md) [next.email_template_variant](next.email_template_variant.md) [next.knowledge_concept_link](next.knowledge_concept_link.md) |         |         |
+| name | text |         | false    |                                                                                                                                                                                           |         |         |
 
 ## Viewpoints
 

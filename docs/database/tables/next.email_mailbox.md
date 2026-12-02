@@ -40,10 +40,11 @@
 
 ## Triggers
 
-| Name          | Definition                                                                                                                                                |
-| ------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| record_change | CREATE TRIGGER record_change AFTER INSERT OR DELETE OR UPDATE ON next.email_mailbox FOR EACH ROW EXECUTE FUNCTION record_change('activity_id', 'user_id') |
-| stamp_change  | CREATE TRIGGER stamp_change BEFORE INSERT OR UPDATE ON next.email_mailbox FOR EACH ROW EXECUTE FUNCTION stamp_change()                                    |
+| Name                           | Definition                                                                                                                                                |
+| ------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| record_change                  | CREATE TRIGGER record_change AFTER INSERT OR DELETE OR UPDATE ON next.email_mailbox FOR EACH ROW EXECUTE FUNCTION record_change('activity_id', 'user_id') |
+| stamp_change                   | CREATE TRIGGER stamp_change BEFORE INSERT OR UPDATE ON next.email_mailbox FOR EACH ROW EXECUTE FUNCTION stamp_change()                                    |
+| zz_reconcile_mailbox_proposals | CREATE TRIGGER zz_reconcile_mailbox_proposals AFTER INSERT OR DELETE ON next.email_mailbox FOR EACH ROW EXECUTE FUNCTION reconcile_mailbox_proposals()    |
 
 ---
 

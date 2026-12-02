@@ -182,8 +182,8 @@ export function rotateRefresh(
 		);
 		if (spent.rowCount === 0) {
 			await db.query(
-				"update doctorcre_auth.claude_grant set revoked_at = $2 where id = $1",
-				[grant.id, now],
+				"update doctorcre_auth.claude_grant set revoked_at = greatest(created_at, statement_timestamp()) where id = $1",
+				[grant.id],
 			);
 			return null;
 		}

@@ -46,6 +46,8 @@ const HINTS = {
 	lead_not_linkable: "Choose an eligible lead without a client link.",
 	client_not_found: "Choose the exact existing client to link.",
 	client_not_suggested: "Refresh the lead and choose a suggested client.",
+	visit_snapshot_quota:
+		"Wait for an earlier visit snapshot to expire before loading another.",
 	not_found: "The requested record was not found.",
 	portal_deal_not_found: "Choose a deal with a current client.",
 	portal_slug_taken: "Choose a different website name.",
@@ -137,7 +139,7 @@ const HINTS = {
 };
 
 export class Refusal {
-	readonly status: 400 | 403 | 404 | 409 | 411 | 422 | 500 | 501 | 503;
+	readonly status: 400 | 403 | 404 | 409 | 411 | 422 | 429 | 500 | 501 | 503;
 	readonly error: keyof typeof HINTS;
 	readonly extra: Record<string, unknown>;
 	constructor(

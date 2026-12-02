@@ -2,12 +2,13 @@
 
 ## Columns
 
-| Name        | Type                     | Default | Nullable | Children | Parents                           | Comment |
-| ----------- | ------------------------ | ------- | -------- | -------- | --------------------------------- | ------- |
-| reserved_at | timestamp with time zone |         | false    |          |                                   |         |
-| source_id   | uuid                     |         | false    |          |                                   |         |
-| source_kind | text                     |         | false    |          |                                   |         |
-| user_id     | uuid                     |         | false    |          | [next.app_user](next.app_user.md) |         |
+| Name            | Type                     | Default | Nullable | Children | Parents                           | Comment |
+| --------------- | ------------------------ | ------- | -------- | -------- | --------------------------------- | ------- |
+| reserved_at     | timestamp with time zone |         | false    |          |                                   |         |
+| source_id       | uuid                     |         | false    |          |                                   |         |
+| source_kind     | text                     |         | false    |          |                                   |         |
+| source_revision | integer                  | 0       | false    |          |                                   |         |
+| user_id         | uuid                     |         | false    |          | [next.app_user](next.app_user.md) |         |
 
 ## Viewpoints
 
@@ -17,21 +18,23 @@
 
 ## Constraints
 
-| Name                                              | Type        | Definition                                                                      |
-| ------------------------------------------------- | ----------- | ------------------------------------------------------------------------------- |
-| attention_interrupt_delivery_pkey                 | PRIMARY KEY | PRIMARY KEY (user_id, source_kind, source_id)                                   |
-| attention_interrupt_delivery_reserved_at_not_null | n           | NOT NULL reserved_at                                                            |
-| attention_interrupt_delivery_source_id_not_null   | n           | NOT NULL source_id                                                              |
-| attention_interrupt_delivery_source_kind_check    | CHECK       | CHECK ((source_kind = ANY (ARRAY['partner_ask'::text, 'doc_child_job'::text]))) |
-| attention_interrupt_delivery_source_kind_not_null | n           | NOT NULL source_kind                                                            |
-| attention_interrupt_delivery_user_id_fkey         | FOREIGN KEY | FOREIGN KEY (user_id) REFERENCES app_user(id) ON DELETE CASCADE                 |
-| attention_interrupt_delivery_user_id_not_null     | n           | NOT NULL user_id                                                                |
+| Name                                                  | Type        | Definition                                                                                                                                    |
+| ----------------------------------------------------- | ----------- | --------------------------------------------------------------------------------------------------------------------------------------------- |
+| attention_interrupt_delivery_check                    | CHECK       | CHECK ((((source_kind = 'reply_draft'::text) AND (source_revision > 0)) OR ((source_kind <> 'reply_draft'::text) AND (source_revision = 0)))) |
+| attention_interrupt_delivery_pkey                     | PRIMARY KEY | PRIMARY KEY (user_id, source_kind, source_id, source_revision)                                                                                |
+| attention_interrupt_delivery_reserved_at_not_null     | n           | NOT NULL reserved_at                                                                                                                          |
+| attention_interrupt_delivery_source_id_not_null       | n           | NOT NULL source_id                                                                                                                            |
+| attention_interrupt_delivery_source_kind_check        | CHECK       | CHECK ((source_kind = ANY (ARRAY['partner_ask'::text, 'doc_child_job'::text, 'reply_draft'::text])))                                          |
+| attention_interrupt_delivery_source_kind_not_null     | n           | NOT NULL source_kind                                                                                                                          |
+| attention_interrupt_delivery_source_revision_not_null | n           | NOT NULL source_revision                                                                                                                      |
+| attention_interrupt_delivery_user_id_fkey             | FOREIGN KEY | FOREIGN KEY (user_id) REFERENCES app_user(id) ON DELETE CASCADE                                                                               |
+| attention_interrupt_delivery_user_id_not_null         | n           | NOT NULL user_id                                                                                                                              |
 
 ## Indexes
 
-| Name                              | Definition                                                                                                                               |
-| --------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------- |
-| attention_interrupt_delivery_pkey | CREATE UNIQUE INDEX attention_interrupt_delivery_pkey ON next.attention_interrupt_delivery USING btree (user_id, source_kind, source_id) |
+| Name                              | Definition                                                                                                                                                |
+| --------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| attention_interrupt_delivery_pkey | CREATE UNIQUE INDEX attention_interrupt_delivery_pkey ON next.attention_interrupt_delivery USING btree (user_id, source_kind, source_id, source_revision) |
 
 ---
 

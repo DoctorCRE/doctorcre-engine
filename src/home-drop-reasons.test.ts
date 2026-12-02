@@ -4,6 +4,7 @@ import { after, before, test } from "node:test";
 import { replacedStepReason } from "./home-inbox-review.ts";
 import { replacedNextStepReason } from "./next-steps.ts";
 import { replacedDraftReason } from "./reply-drafts.ts";
+import { useFixturePartners } from "./test-copy.ts";
 import { doorTest } from "./test-door.ts";
 
 const { db, setup, cleanup, request, save } = doorTest();
@@ -16,9 +17,10 @@ const [alex, blair, deal, call] = [
 
 before(async () => {
 	await setup();
+	await useFixturePartners(db);
 	await db.query(`begin; select set_config('engine.job', 'old_system', true);
 		insert into party (id, kind, name) values ('${alex}', 'person', 'Alex Example'), ('${blair}', 'person', 'Blair Example');
-		insert into app_user (id, slug) values ('${alex}', 'joe'), ('${blair}', 'dell');
+		insert into app_user (id, slug) values ('${alex}', 'partner_a'), ('${blair}', 'partner_b');
 		insert into deal (id, name, owner_user_id) values ('${deal}', 'Example Deal', '${alex}');
 		insert into activity (id, kind, happened_at) values ('${call}', 'call', '2026-01-02T12:00:00Z');
 		insert into activity_about (activity_id, deal_id) values ('${call}', '${deal}');
@@ -64,7 +66,7 @@ function dismissDraft(reason: string) {
 		commit;`);
 }
 
-async function choices(category: string, user = "joe") {
+async function choices(category: string, user = "partner_a") {
 	const response = await request(
 		{ user },
 		`home/drop-reasons?category=${category}`,
@@ -109,7 +111,7 @@ test("the partner's most-used reasons rise above the starters", async () => {
 		"Already handled",
 		"Duplicate",
 	]);
-	assert.deepEqual(await choices("next_step", "dell"), [
+	assert.deepEqual(await choices("next_step", "partner_b"), [
 		"Blair only",
 		"Already handled",
 		"Not needed",
@@ -202,7 +204,7 @@ test("refuses a missing or unknown category", async () => {
 	] as const;
 	for (const [query, expected] of cases) {
 		const response = await request(
-			{ user: "joe" },
+			{ user: "partner_a" },
 			`home/drop-reasons${query}`,
 			{ method: "GET" },
 		);
@@ -218,14 +220,18 @@ test("partner-dropped Reminders next steps teach next_step while system cancella
 		await db.query(`begin; select set_config('engine.job', 'old_system', true);
 			insert into deal (id, name, owner_user_id) values ('${own}', 'Reminder Deal ${own}', '${alex}');
 			commit;`);
-		const [createdStatus, created] = await save({ user: "joe" }, "next-steps", {
-			idempotency_key: randomUUID(),
-			deal_id: own,
-			what: "Call the landlord",
-		});
+		const [createdStatus, created] = await save(
+			{ user: "partner_a" },
+			"next-steps",
+			{
+				idempotency_key: randomUUID(),
+				deal_id: own,
+				what: "Call the landlord",
+			},
+		);
 		assert.equal(createdStatus, 201, JSON.stringify(created));
 		const [endedStatus, ended] = await save(
-			{ user: "joe" },
+			{ user: "partner_a" },
 			`next-steps/${String(created.next_step_id)}/end`,
 			{
 				idempotency_key: randomUUID(),
@@ -242,22 +248,30 @@ test("partner-dropped Reminders next steps teach next_step while system cancella
 		await db.query(`begin; select set_config('engine.job', 'old_system', true);
 			insert into deal (id, name, owner_user_id) values ('${own}', 'Replace Deal ${own}', '${alex}');
 			commit;`);
-		const [firstStatus, first] = await save({ user: "joe" }, "next-steps", {
-			idempotency_key: randomUUID(),
-			deal_id: own,
-			what: "First step",
-		});
-		assert.equal(firstStatus, 201, JSON.stringify(first));
-		const [secondStatus, second] = await save({ user: "joe" }, "next-steps", {
-			idempotency_key: randomUUID(),
-			deal_id: own,
-			what: "Second step",
-			replaces: "current",
-			seen_current_step: {
-				next_step_id: first.next_step_id,
-				change_id: first.change_id,
+		const [firstStatus, first] = await save(
+			{ user: "partner_a" },
+			"next-steps",
+			{
+				idempotency_key: randomUUID(),
+				deal_id: own,
+				what: "First step",
 			},
-		});
+		);
+		assert.equal(firstStatus, 201, JSON.stringify(first));
+		const [secondStatus, second] = await save(
+			{ user: "partner_a" },
+			"next-steps",
+			{
+				idempotency_key: randomUUID(),
+				deal_id: own,
+				what: "Second step",
+				replaces: "current",
+				seen_current_step: {
+					next_step_id: first.next_step_id,
+					change_id: first.change_id,
+				},
+			},
+		);
 		assert.equal(secondStatus, 201, JSON.stringify(second));
 	};
 
@@ -346,7 +360,7 @@ test("a grouped proposal drop across 3 siblings counts as one use", async () => 
 	}
 
 	const [status, result] = await save(
-		{ user: "joe" },
+		{ user: "partner_a" },
 		`proposals/${groupProposals[0]}/decision`,
 		{
 			idempotency_key: randomUUID(),
@@ -366,7 +380,7 @@ test("a grouped proposal drop across 3 siblings counts as one use", async () => 
 	const secondProposal = randomUUID();
 	await makeFilingProposal(secondProposal, `conv-${randomUUID()}`);
 	const [secondStatus, secondResult] = await save(
-		{ user: "joe" },
+		{ user: "partner_a" },
 		`proposals/${secondProposal}/decision`,
 		{
 			idempotency_key: randomUUID(),

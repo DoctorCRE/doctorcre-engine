@@ -655,7 +655,7 @@ test("Doc preferences are shared or private by key and restore defaults on remov
 				}>();
 				assert.equal(queued.turns[0]?.state, "queued");
 				assert.equal(queued.turns[0]?.waiting_reason, "Update Doc on this Mac");
-				const polled = await poll("3");
+				const polled = await poll("4");
 				assert.equal(polled.status, 200);
 				const work = await polled.json<{
 					claim_id: string;

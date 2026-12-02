@@ -21,18 +21,20 @@ language sql stable set search_path = pg_catalog, next, pg_temp as $$
 		and case
 		when p.kind = 'email_lead' then exists (
 			select from candidate c left join email e on e.message_id = c.source_row->>'message_id'
-			where c.id = p.candidate_id and c.status = 'unreviewed' and c.source = 'outlook-intake'
+			where c.id = p.candidate_id and (p.status <> 'pending' or c.status = 'unreviewed') and c.source = 'outlook-intake'
 				and c.changed_for_user_id = partner_id
 				and (e.activity_id is null or exists (
 					select from email_mailbox m where (m.activity_id, m.user_id) = (e.activity_id, partner_id))))
 		when p.activity_kind = 'email' then
 			exists (select from email_mailbox m where (m.activity_id, m.user_id) = (p.activity_id, partner_id))
 			or (p.proposed_by_job = 'old_system' and p.changed_for_user_id = partner_id
-				and not exists (select from email_mailbox where activity_id = p.activity_id))
+				and not exists (select from email_mailbox where activity_id = p.activity_id)
+				and not exists (select from change where table_name = 'email_mailbox' and action = 'delete'
+					and record @> jsonb_build_object('activity_id', p.activity_id)))
 		when p.activity_kind = 'meeting' then coalesce(p.changed_for_user_id = partner_id, false) or exists (
 			select from activity a where a.id = p.activity_id and partner_id in (a.changed_by_user_id, a.changed_for_user_id))
 		else true end
-		and (p.kind <> 'next_step_done' or exists (
+		and (p.kind <> 'next_step_done' or p.status <> 'pending' or exists (
 			select from next_step s where s.id = p.next_step_id and s.status = 'open' and s.owner_party_id = partner_id));
 $$;
 
@@ -63,9 +65,10 @@ $$;
 create or replace function attention_proposal_routes()
 returns table (proposal_id uuid, deal_id uuid, ball_user_id uuid, routing_revision bigint)
 language sql stable security definer set search_path = pg_catalog, next, pg_temp as $$
-	select p.id, p.deal_id, holder.id, p.routing_revision
-	from proposal p cross join lateral (select attention_proposal_holder(p) as id) holder
-	where p.status = 'pending' and proposal_partner_can_route(p, knowledge_partner()) and holder.id is not null;
+	select p.id, p.deal_id, p.ball_user_id, p.routing_revision
+	from proposal p
+	where p.status = 'pending' and proposal_partner_can_route(p, knowledge_partner())
+		and proposal_partner_can_route(p, p.ball_user_id);
 $$;
 
 create or replace function keep_attention_proposal_route() returns trigger
@@ -78,10 +81,17 @@ begin
 		new.routing_revision := 0;
 	elsif new.ball_user_id is distinct from old.ball_user_id then
 		actor := knowledge_partner();
-		if old.status <> 'pending' or new.status <> 'pending'
-			or actor is null or actor is distinct from attention_proposal_holder(old)
-			or new.ball_user_id is not distinct from actor
-			or proposal_partner_can_route(old, new.ball_user_id) is not true then
+		if old.status <> 'pending' or new.status <> 'pending' then
+			raise check_violation using constraint = 'proposal_handoff';
+		end if;
+		if pg_trigger_depth() > 1 and new.ball_user_id is not distinct from attention_proposal_holder(old) then
+			-- A mailbox change reroutes the proposal without taking ownership of its source.
+			new.changed_by_user_id := old.changed_by_user_id;
+			new.changed_by_job := old.changed_by_job;
+			new.changed_for_user_id := old.changed_for_user_id;
+			new.changed_at := old.changed_at;
+		elsif (actor is not null and actor = old.ball_user_id and proposal_partner_can_route(old, actor)
+			and new.ball_user_id is distinct from actor and proposal_partner_can_route(old, new.ball_user_id)) is not true then
 			raise check_violation using constraint = 'proposal_handoff';
 		end if;
 		new.routing_revision := old.routing_revision + 1;
@@ -169,17 +179,25 @@ create or replace trigger resolve_proposal_ask after update of status, ball_user
 		and (new.status <> 'pending' or new.ball_user_id is distinct from old.ball_user_id))
 	execute function resolve_proposal_ask();
 
+create or replace function can_read_proposal_ask(id uuid, resolved boolean) returns boolean
+language sql stable security definer set search_path = pg_catalog, next, pg_temp as $$
+	select exists (
+		select from proposal p where p.id = can_read_proposal_ask.id
+			and proposal_partner_can_route(p, knowledge_partner())
+			and (resolved or (p.status = 'pending' and p.ball_user_id = knowledge_partner()))
+	);
+$$;
+
 alter policy partner_ask_recipient on partner_ask using (
 	recipient_id = knowledge_partner()
-	and (proposal_id is null or resolved_at is not null or proposal_id in (
-		select proposal_id from attention_proposal_routes() where ball_user_id = knowledge_partner()))
+	and (proposal_id is null or can_read_proposal_ask(proposal_id, resolved_at is not null))
 );
 
 revoke execute on function proposal_partner_can_route(proposal, uuid), attention_proposal_holder(proposal),
-	attention_proposal_routes(), keep_attention_proposal_route(), keep_proposal_ask(), resolve_proposal_ask(), require_handoff_ask()
+	attention_proposal_routes(), can_read_proposal_ask(uuid, boolean), keep_attention_proposal_route(), keep_proposal_ask(), resolve_proposal_ask(), require_handoff_ask()
 	from public;
 grant execute on function proposal_partner_can_route(proposal, uuid), attention_proposal_holder(proposal) to engine;
-grant execute on function attention_proposal_routes() to engine, engine_reader;
+grant execute on function attention_proposal_routes(), can_read_proposal_ask(uuid, boolean) to engine, engine_reader;
 grant update (ball_user_id) on proposal to engine;
 grant insert (proposal_id) on partner_ask to engine;
 
@@ -210,6 +228,22 @@ language sql immutable strict set search_path = pg_catalog, pg_temp as $$
 $$;
 revoke execute on function valid_sweep_times(time[]), attention_sweep_window(date, time) from public;
 grant execute on function valid_sweep_times(time[]), attention_sweep_window(date, time) to engine, engine_reader;
+
+create or replace function next_attention_sweep(partner_id uuid, at timestamptz) returns timestamptz
+language sql stable set search_path = pg_catalog, next, pg_temp as $$
+	select min(window_at)
+	from generate_series(0, 1) as days(offset_days)
+	cross join lateral unnest(coalesce(
+		(select sweep_times from user_preference where user_id = partner_id),
+		array[time '08:00', time '12:30', time '16:30']
+	)) as hours(wall_time)
+	cross join lateral (
+		select attention_sweep_window((at at time zone 'America/Chicago')::date + days.offset_days, hours.wall_time) as window_at
+	) scheduled
+	where window_at > at;
+$$;
+revoke execute on function next_attention_sweep(uuid, timestamptz) from public;
+grant execute on function next_attention_sweep(uuid, timestamptz) to engine;
 
 create table if not exists attention_release_assignment (
 	recipient_id uuid not null,
@@ -252,10 +286,13 @@ grant insert (user_id, window_at, reserved_at) on attention_sweep_delivery to en
 
 create table if not exists attention_interrupt_delivery (
 	user_id uuid not null references app_user on delete cascade,
-	source_kind text not null check (source_kind in ('partner_ask', 'doc_child_job')),
+	source_kind text not null check (source_kind in ('partner_ask', 'doc_child_job', 'reply_draft')),
 	source_id uuid not null,
+	source_revision integer not null default 0 check (
+		(source_kind = 'reply_draft' and source_revision > 0)
+		or (source_kind <> 'reply_draft' and source_revision = 0)),
 	reserved_at timestamptz not null,
-	primary key (user_id, source_kind, source_id)
+	primary key (user_id, source_kind, source_id, source_revision)
 );
 alter table attention_interrupt_delivery enable row level security;
 drop policy if exists attention_interrupt_owner on attention_interrupt_delivery;
@@ -293,7 +330,8 @@ begin
 	end if;
 	if new.sweep_window_at is not null and new.reserved_at is distinct from old.reserved_at
 		and (old.reserved_at is not null or new.reserved_at < new.sweep_deliver_after
-			or current_setting('engine.job', true) is distinct from 'morning_digest') then
+			or (current_setting('engine.job', true) is distinct from 'morning_digest'
+				and next.knowledge_partner() is distinct from new.user_id)) then
 		raise check_violation using constraint = 'doc_skill_push_event_sweep_reservation';
 	end if;
 	return new;
@@ -387,6 +425,7 @@ create table if not exists record_visit_snapshot (
 	foreign key (user_id, is_account_partner) references app_user (id, is_account_partner)
 );
 create index if not exists record_visit_snapshot_expiry on record_visit_snapshot (user_id, expires_at);
+create index if not exists record_visit_snapshot_global_expiry on record_visit_snapshot (expires_at);
 alter table record_visit_snapshot enable row level security;
 drop policy if exists record_visit_snapshot_read on record_visit_snapshot;
 create policy record_visit_snapshot_read on record_visit_snapshot for select to engine
@@ -403,7 +442,8 @@ create or replace function prune_record_visit_snapshots() returns integer
 language sql volatile security definer set search_path = pg_catalog, next, pg_temp as $$
 	with expired as (
 		select token from record_visit_snapshot
-		where user_id = knowledge_partner() and expires_at <= statement_timestamp()
+		where expires_at <= statement_timestamp()
+			and (user_id = knowledge_partner() or current_setting('engine.job', true) = 'morning_digest')
 		order by expires_at limit 256 for update skip locked
 	), removed as (
 		delete from record_visit_snapshot s using expired e where s.token = e.token returning 1
@@ -413,6 +453,8 @@ $$;
 revoke execute on function prune_record_visit_snapshots() from public;
 grant execute on function prune_record_visit_snapshots() to engine;
 
+create or replace function protect_knowledge_history() returns void
+language sql as $$
 create or replace view next_partner.change with (security_barrier = true) as
 	select c.id, c.table_name, c.record, c.action,
 		case when c.table_name = 'home_update' then c.old_value - 'what'
@@ -433,8 +475,16 @@ create or replace view next_partner.change with (security_barrier = true) as
 		then c.record ->> 'user_id' = current_setting('engine.user_id', true)
 			and nullif(current_setting('engine.job', true), '') is null
 	else c.table_name not in ('knowledge_item', 'knowledge_revision', 'knowledge_source', 'knowledge_topic', 'knowledge_revision_topic',
-		'knowledge_scope', 'workflow', 'todo', 'playbook_step', 'property_market_city', 'deal_town_history', 'deal_town_history_agent',
-		'deal_todo_progress', 'playbook_completion', 'playbook_override') end;
+		'knowledge_scope', 'knowledge_concept', 'knowledge_concept_synonym', 'knowledge_concept_link', 'knowledge_supersession',
+		'company_document_template', 'workflow', 'todo', 'playbook_step', 'property_market_city', 'deal_town_history',
+		'deal_town_history_agent', 'deal_todo_progress', 'playbook_completion', 'playbook_override') end;
+$$;
+
+do $$ begin
+	execute format('alter function protect_knowledge_history() set search_path = pg_catalog, %I, pg_temp', current_schema());
+end $$;
+revoke execute on function protect_knowledge_history() from public;
+select protect_knowledge_history();
 
 do $$ begin
 	if not exists (
@@ -460,10 +510,57 @@ end $$;
 
 drop trigger if exists require_handoff_ask on proposal;
 create constraint trigger require_handoff_ask after update on proposal deferrable initially deferred
-	for each row when (old.ball_user_id is distinct from new.ball_user_id)
+	for each row when (old.ball_user_id is distinct from new.ball_user_id and pg_trigger_depth() = 0)
 	execute function require_handoff_ask();
 
 create or replace trigger zz_keep_attention_proposal_route before insert or update of ball_user_id, routing_revision on proposal
 	for each row execute function keep_attention_proposal_route();
+
+create or replace function reconcile_proposal_release() returns trigger
+language plpgsql security definer set search_path = pg_catalog, next, pg_temp as $$
+begin
+	perform pg_advisory_xact_lock(hashtextextended('user_preference:' || new.ball_user_id, 0));
+	insert into attention_release_assignment (recipient_id, source_kind, source_id, tier, release_at)
+	values (new.ball_user_id, 'proposal', new.id, 2, next_attention_sweep(new.ball_user_id, statement_timestamp()))
+	on conflict do nothing;
+	return null;
+end $$;
+
+create or replace trigger reconcile_proposal_release after update of ball_user_id on proposal
+	for each row when (old.ball_user_id is distinct from new.ball_user_id
+		and new.ball_user_id is not null and new.kind <> 'workflow_step')
+	execute function reconcile_proposal_release();
+
+create or replace function reconcile_mailbox_proposals() returns trigger
+language plpgsql security definer set search_path = pg_catalog, next, pg_temp as $$
+declare
+	source_id uuid := coalesce(new.activity_id, old.activity_id);
+	message text;
+begin
+	select coalesce(message_id, activity_id::text) into message from email where activity_id = source_id;
+	if message is null then return null; end if;
+	perform pg_advisory_xact_lock(hashtextextended('email ' || message, 0));
+	update proposal p set ball_user_id = attention_proposal_holder(p)
+	where p.status = 'pending'
+		and (p.activity_id = source_id or (p.kind = 'email_lead' and exists (
+			select from candidate c where c.id = p.candidate_id and c.source_row->>'message_id' = message)))
+		and p.ball_user_id is distinct from attention_proposal_holder(p);
+	return null;
+end $$;
+
+create or replace trigger zz_reconcile_mailbox_proposals after insert or delete on email_mailbox
+	for each row execute function reconcile_mailbox_proposals();
+
+revoke execute on function reconcile_proposal_release(), reconcile_mailbox_proposals() from public;
+
+create or replace function settle_filing_proposals() returns trigger
+language plpgsql as $$
+begin
+	update proposal p set status = 'superseded'
+	where activity_id = new.activity_id and status = 'pending' and kind in ('file_to_deal', 'possible_new_deal')
+		and (nullif(current_setting('engine.job', true), '') is not null or p.ball_user_id = knowledge_partner()
+			and proposal_partner_can_route(p, knowledge_partner()));
+	return null;
+end $$;
 
 commit;

@@ -654,6 +654,27 @@ test("Own Claude through the Worker doors", async (t) => {
 	);
 
 	await t.test(
+		"refresh reuse revokes a grant issued ahead of the revoking worker's clock",
+		async (sub) => {
+			sub.mock.timers.setTime(start + 60_000);
+			const grant = await connect(await issueSession());
+			assert.ok(grant.refresh_token);
+			const rotated = await tokens(await rotate(grant.refresh_token));
+			sub.mock.timers.setTime(start);
+			assert.equal((await rotate(grant.refresh_token)).status, 400);
+			const { rows } = await db.query(
+				`select g.revoked_at = greatest(g.created_at, statement_timestamp()) as clamped
+			from doctorcre_auth.claude_grant g join doctorcre_auth.claude_token t on t.grant_id = g.id
+			where t.digest = $1`,
+				[createHash("sha256").update(grant.refresh_token).digest("base64url")],
+			);
+			assert.deepEqual(rows, [{ clamped: true }]);
+			sub.mock.timers.setTime(start + 60_000);
+			assert.equal((await mcp(rotated.access_token)).status, 401);
+		},
+	);
+
+	await t.test(
 		"clamps late rotation to the absolute 30-day deadline",
 		async (sub) => {
 			const session = await issueSession();

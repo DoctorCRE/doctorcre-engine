@@ -815,3 +815,135 @@ test("the Worker scheduled entry dispatches prepaid follow-ups independently of 
 	assert.equal(noRetry.mock.callCount(), 2);
 	assert.equal((await db.query("select from reply_draft_release")).rowCount, 0);
 });
+
+test("backup corrects an advisory refusal on the same claim once and settles a second refusal", async (t) => {
+	const item = randomUUID();
+	const title = "Example authorization rule";
+	await db.query("begin");
+	try {
+		await db.query("select set_config('engine.job', 'old_system', true)");
+		await db.query(`
+			insert into knowledge_concept (slug, label, definition, kind)
+			values ('example_authorization', 'Example authorization', 'Example concept', 'term');
+			insert into knowledge_concept_synonym (concept, alias)
+			values ('example_authorization', 'example authorization review');
+		`);
+		await db.query(
+			"select set_config('engine.job', '', true), set_config('engine.user_id', $1, true)",
+			[owner],
+		);
+		await db.query(
+			"insert into knowledge_item (id, kind) values ($1, 'company_rule')",
+			[item],
+		);
+		await db.query(
+			`insert into knowledge_revision (item_id, version, title, notes, gate_on)
+			values ($1, 1, $2, 'Review the authorization record.', '{advisory}')`,
+			[item, title],
+		);
+		await db.query(
+			"insert into knowledge_source (item_id, version, locator) values ($1, 1, 'Example handbook')",
+			[item],
+		);
+		await db.query(
+			"insert into knowledge_scope (item_id, version, concept) values ($1, 1, 'example_authorization')",
+			[item],
+		);
+		await db.query(
+			"insert into knowledge_topic (slug, label) values ('example_authorization', 'Example authorization')",
+		);
+		await db.query(
+			"insert into knowledge_revision_topic (item_id, version, topic) values ($1, 1, 'example_authorization')",
+			[item],
+		);
+		await db.query(
+			"select decide_knowledge_revision($1, 1, 'draft', 'proposed')",
+			[item],
+		);
+		await db.query(
+			"select decide_knowledge_revision($1, 1, 'proposed', 'approved', knowledge_business_day(), knowledge_business_day())",
+			[item],
+		);
+		await db.query("commit");
+	} catch (error) {
+		await db.query("rollback");
+		throw error;
+	}
+
+	const initial = {
+		kind: "answer",
+		text: "Review the authorization record.",
+		sources: [],
+		proposal: null,
+	};
+	const key = `knowledge:${item}:1`;
+	for (const recovers of [true, false]) {
+		const { conversation_id, turn } = await client()("/turns", 202, {
+			question: "What does the example authorization review require?",
+			idempotency_key: randomUUID(),
+		});
+		const claims: string[] = [];
+		const fetch = t.mock.method(
+			globalThis,
+			"fetch",
+			async (...[, init]: Parameters<typeof globalThis.fetch>) => {
+				assert.equal(typeof init?.body, "string");
+				if (typeof init?.body !== "string")
+					throw new Error("Expected JSON model input");
+				const payload = JSON.parse(init.body);
+				const input = JSON.parse(payload.messages[0].content);
+				const { rows } = await db.query(
+					"select claim_id from doc_turn where id = $1",
+					[turn.id],
+				);
+				claims.push(rows[0]?.claim_id);
+				if (claims.length === 1) {
+					assert.equal(input.correction, undefined);
+					return reply(initial);
+				}
+				assert.deepEqual(input.correction, {
+					error: "mandatory_advisory_rules_unread",
+					missing_rules: [
+						{
+							item_id: item,
+							version: 1,
+							title,
+							concept: "example_authorization",
+						},
+					],
+					answer: initial,
+				});
+				if (!recovers) return reply(initial);
+				if (claims.length === 2)
+					return modelReply(
+						[
+							{
+								type: "tool_use",
+								name: "read_knowledge_items",
+								id: "read-advisory",
+								input: { item_ids: [item] },
+							},
+						],
+						"tool_use",
+					);
+				assert.match(
+					JSON.stringify(payload.messages.at(-1)),
+					/Review the authorization record/,
+				);
+				return reply({ ...initial, sources: [key] });
+			},
+		);
+		try {
+			await tick();
+			assert.equal(fetch.mock.callCount(), recovers ? 3 : 2);
+			assert.ok(claims[0]);
+			assert.equal(new Set(claims).size, 1);
+			assert.equal(
+				(await chatTurn(conversation_id))?.state,
+				recovers ? "answered" : "failed",
+			);
+		} finally {
+			fetch.mock.restore();
+		}
+	}
+});

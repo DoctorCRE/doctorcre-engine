@@ -36,9 +36,31 @@ In one owner database session, create `pg_temp.knowledge_inventory_input (docume
 - A `copied` entry supplies a `destinations` array. Each destination has a distinct `child_key`, knowledge `kind`, `title`, and `visibility` of `shared` or `private`. A private destination supplies its reviewed `private_to_user_id`. Supply notes and typed values from the [revision drawing](tables.md#practice-traits-and-knowledge). Optional arrays hold `topics`, `scopes`, and additional `sources` in their table shapes. Use `historical: true` for reference history and retain recorded `observed_on`, `author_id`, `event_id`, or `changed_at` when known.
 - A `represented` entry supplies the retained `represented_item_id` and `represented_version`. An `archived` or `unresolved` entry supplies its review `reason`.
 
-Run [the copy](../../schema/copy-knowledge.sql) in that session after the schema upgrade, [the topic upgrade](../../schema/add-brokerage-knowledge-topics.sql) and attribution setup. It returns counts by disposition and a row for each source and destination. Keep the output with the private input. Each copied revision keeps the source key, child key, and approved input fingerprint in its import key. `knowledge_import_reconciliation` records represented, archived, and unresolved keys. Its fingerprint covers the original source locator and JSON record. Locators, source content, and review reasons stay with the private input and report.
+Supply optional `gate_on` values on company rules and `phase` or `concept` selectors in a destination's scopes. A destination can bind the saved item to concepts with `concept_links` entries containing `concept` and `enforcement`. Use `supersedes` with saved item UUIDs or `{ source_key, child_key }` references to copied destinations in this inventory or a previous one. The copy loads dependencies first and rolls back if a supersession is invalid.
+
+When `sources` names an activity, document, or deal, the copy uses those record references as evidence and keeps the inventory locator in the reconciliation report. An undated record source inherits the destination's `observed_on` if supplied. Shared Doc history checks the recipient's access to the backing evidence.
+
+To load ontology data in the same session, create `pg_temp.knowledge_ontology_input (document jsonb not null)` as a temporary table and load a JSON object with these optional arrays:
+
+- `concepts` entries have `slug`, `label`, `definition`, and `kind`.
+- `synonyms` entries have a lowercase, trimmed `alias` and a `concept` slug.
+- `template_links` entries have a `concept` slug, `enforcement`, and either `email_template_key` or `document_template_key`. Load the named templates before the copy.
+
+Run [the copy](../../schema/copy-knowledge.sql) in that session after the [ontology upgrade](../../schema/add-brokerage-ontology.sql), [topic upgrade](../../schema/add-brokerage-knowledge-topics.sql), and attribution setup. It returns counts by disposition and a row for each source and destination. Keep the output with the private input. Each copied revision keeps the source key, child key, and approved input fingerprint in its import key. `knowledge_import_reconciliation` records represented, archived, and unresolved keys. Its fingerprint covers the original source locator and JSON record. Locators, source content, and review reasons stay with the private input and report.
 
 A replay checks the revision import keys and the reconciliation fingerprints before writing. A changed source under a reused key aborts the copy and preserves earlier results and partner edits. If a new review changes the outcome for the same source, update only the outcome. If the source now copies successfully, its revision import keys take over replay verification.
+
+### Approve a reviewed batch
+
+Prepare a private JSON manifest with the account partner's `approving_partner` sign-in slug, `effective_on` and `last_checked_on` dates (YYYY-MM-DD), and a nonempty `items` array. Each item supplies `item_id`, `version`, and `expected_sha256`. The optional `decision` defaults to `reference` for lessons and `approve` for other kinds.
+
+During review, use `canonicalRevisionSha256(db, itemId, version)` from [the approval script](../../scripts/approve-knowledge-batch.ts) with an owner connection to record each digest. It includes the stored revision content, gates, topics, scopes, sources, and supersessions. If a digest changes, review that revision again before updating the manifest.
+
+```sh
+DATABASE_URL="$OWNER_DATABASE_URL" node scripts/approve-knowledge-batch.ts /path/to/private-manifest.json
+```
+
+The command verifies every digest before making any decision. A mismatch aborts the transaction and reports the item ID, version, and expected and actual hashes. Successful decisions and receipts use the specified partner's identity. A replay counts already-approved revisions with matching dates and lessons already sealed as reference. The JSON result reports `decided`, `already_decided`, and the partner's user ID as `approver`.
 
 ### Require a stable proposal key
 

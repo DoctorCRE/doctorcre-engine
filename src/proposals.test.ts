@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { createHmac, randomBytes, randomUUID } from "node:crypto";
 import { after, before, test } from "node:test";
 import { withPartnerAuth } from "./partner-auth.ts";
-import { readSchema } from "./test-copy.ts";
+import { readSchema, useFixturePartners } from "./test-copy.ts";
 import { doorTest } from "./test-door.ts";
 import { partnerApp } from "./worker.ts";
 
@@ -19,9 +19,10 @@ const [USER, CLIENT, DEAL, EMAIL, OTHER, PARTNER, IMPORTED] = [
 	id(6),
 	id(7),
 ];
-const job = { job: "mail_capture", for_user: "joe" };
+const job = { job: "mail_capture", for_user: "partner_a" };
 before(async () => {
 	await setup();
+	await useFixturePartners(db);
 	await db.query(`begin; select set_config('engine.job', 'old_system', true);
  insert into how_found (slug, label) values ('inbound', 'Inbound'), ('not_recorded', 'Not recorded');
  insert into role (slug, label) values ('client', 'Client'), ('lead', 'Lead');
@@ -29,9 +30,9 @@ before(async () => {
  insert into deal_kind (slug, label) values ('lease', 'Lease'), ('purchase', 'Purchase');
  insert into phase (slug, label) values ('research', 'Research'), ('site_selection', 'Site Selection'), ('negotiation', 'Negotiating'), ('legal', 'Legal'), ('closing', 'Closing');
  insert into party (id, kind, name, how_found) values ('${USER}', 'person', 'Alex Example', null), ('${CLIENT}', 'company', 'Example Clinic', 'inbound');
- insert into app_user (id, slug) values ('${USER}', 'joe');
+ insert into app_user (id, slug) values ('${USER}', 'partner_a');
  insert into party (id, kind, name) values ('${PARTNER}', 'person', 'Casey Example');
- insert into app_user (id, slug) values ('${PARTNER}', 'dell');
+ insert into app_user (id, slug) values ('${PARTNER}', 'partner_b');
  insert into party (id, kind, name, how_found, how_found_detail) values ('${IMPORTED}', 'person', 'Imported Example', 'not_recorded', 'Legacy import note');
  insert into outside_id (source, value, party_id) values ('old_system', 'example-import', '${IMPORTED}');
  insert into party_role (party_id, role) values ('${CLIENT}', 'client');
@@ -56,7 +57,7 @@ const propose = (args: object) =>
 		evidence: "The tour is confirmed.",
 		...args,
 	});
-const decide = (p: unknown, args: object, user = "joe") =>
+const decide = (p: unknown, args: object, user = "partner_a") =>
 	save({ user }, `proposals/${p}/decision`, {
 		idempotency_key: randomUUID(),
 		decision: "accept",
@@ -64,8 +65,8 @@ const decide = (p: unknown, args: object, user = "joe") =>
 	});
 
 test("a requirement draft line uses its exact existing deal and releases nothing on plan approval", async () => {
-	const joe = USER;
-	const dell = PARTNER;
+	const partnerA = USER;
+	const partnerB = PARTNER;
 	const turnId = randomUUID();
 	const conversationId = randomUUID();
 	const target = {
@@ -95,7 +96,7 @@ test("a requirement draft line uses its exact existing deal and releases nothing
 			request_hash, question, state, answer)
 		select $3, id, $2, 1, gen_random_uuid(), 'example', 'Sample', 'answered', $4
 		from conversation`,
-		[conversationId, joe, turnId, answer],
+		[conversationId, partnerA, turnId, answer],
 	);
 	await db.query(await readSchema("partner-auth.sql"));
 	const appOrigin = "https://app.example.test";
@@ -135,8 +136,8 @@ test("a requirement draft line uses its exact existing deal and releases nothing
 			"Sec-Fetch-Site": "same-origin",
 		};
 	};
-	const ownerHeaders = await login("joe", joe);
-	const otherHeaders = await login("dell", dell);
+	const ownerHeaders = await login("partner_a", partnerA);
+	const otherHeaders = await login("partner_b", partnerB);
 	const callDoc = async (headers: HeadersInit, path: string, args?: object) => {
 		const response = await partnerApp.request(
 			`${appOrigin}/api/engine/${path}`,
@@ -309,7 +310,7 @@ test("mail capture stores an unknown sender once and the mailbox owner accepts i
 	assert.equal(
 		(
 			await save(
-				{ user: "dell" },
+				{ user: "partner_b" },
 				`proposals/${proposal.proposal_id}/decision`,
 				{
 					idempotency_key: randomUUID(),
@@ -380,13 +381,13 @@ test("two mailboxes can suggest the same sender, but only one acceptance creates
 	const [first, p] = await suggestSender(emailLead(address));
 	const [second, other] = await suggestSender(emailLead(address), {
 		...job,
-		for_user: "dell",
+		for_user: "partner_b",
 	});
 	assert.equal(first, 201);
 	assert.equal(second, 201);
 	const results = await Promise.all([
 		decide(p.proposal_id, {}),
-		save({ user: "dell" }, `proposals/${other.proposal_id}/decision`, {
+		save({ user: "partner_b" }, `proposals/${other.proposal_id}/decision`, {
 			idempotency_key: randomUUID(),
 			decision: "accept",
 		}),
@@ -410,7 +411,7 @@ test("a copied candidate keeps its place when intake proposes the same sender ag
 	const candidate = id(9);
 	await db.query(`begin; select set_config('engine.job', 'old_system', true);
 		insert into candidate (id, source, source_key, source_row, name, qualification)
-		values ('${candidate}', 'outlook-intake', 'email-sha256:joe:5dc7d19c68a369e06408a0be0edcda795d8df1225bdaa66f6a57fb803fd836b6',
+		values ('${candidate}', 'outlook-intake', 'email-sha256:partner_a:5dc7d19c68a369e06408a0be0edcda795d8df1225bdaa66f6a57fb803fd836b6',
 			'{}', 'Copied Example', 'Inbound email'); commit;`);
 	assert.deepEqual(
 		await suggestSender(emailLead("copied-sender@example.test")),
@@ -534,7 +535,7 @@ test("accepting a step from a recorded call keeps the proposal's original eviden
 		).rows,
 		[{ call_activity_id: call, call_evidence_quote: evidence }],
 	);
-	assert.equal((await endAcceptedStep("joe", p.proposal_id))[0], 200);
+	assert.equal((await endAcceptedStep("partner_a", p.proposal_id))[0], 200);
 });
 
 test("an accepted next step keeps its proposed owner or defaults to the partner who accepts it", async () => {
@@ -566,7 +567,7 @@ test("an accepted next step keeps its proposed owner or defaults to the partner 
 		});
 		assert.equal(status, 201);
 		const [accepted] = await save(
-			{ user: owner ? "joe" : "dell" },
+			{ user: owner ? "partner_a" : "partner_b" },
 			`proposals/${proposal.proposal_id}/decision`,
 			{
 				idempotency_key: randomUUID(),
@@ -581,13 +582,13 @@ test("an accepted next step keeps its proposed owner or defaults to the partner 
 			[proposal.proposal_id],
 		);
 		assert.deepEqual(rows, [{ owner_party_id: owner ?? PARTNER }]);
-		const [ended] = await endAcceptedStep("dell", proposal.proposal_id);
+		const [ended] = await endAcceptedStep("partner_b", proposal.proposal_id);
 		assert.equal(ended, 200);
 	}
 });
 
 test("a conflicting next-step acceptance stays pending and can use an edited owner", async () => {
-	const [created, existing] = await save({ user: "joe" }, "next-steps", {
+	const [created, existing] = await save({ user: "partner_a" }, "next-steps", {
 		idempotency_key: randomUUID(),
 		party_id: CLIENT,
 		what: "Call the clinic",
@@ -703,7 +704,7 @@ for (const { label, linked, related, dealId, hint, legacy } of [
 		const email = randomUUID();
 		const proposal = randomUUID();
 		const owner = USER;
-		const ownerSlug = "joe";
+		const ownerSlug = "partner_a";
 		await db.query(`begin;
 			select set_config('engine.job', 'old_system', true);
 			select set_config('engine.job', 'mail_capture', true), set_config('engine.user_id', '${owner}', true);
@@ -736,7 +737,7 @@ for (const { label, linked, related, dealId, hint, legacy } of [
 				{ kind: "deal", label: "Choose deal" },
 			]);
 		}
-		const [otherStatus, otherResult] = await preview("dell");
+		const [otherStatus, otherResult] = await preview("partner_b");
 		assert.equal(otherStatus, 404);
 		assert.equal(otherResult.error, "not_found");
 		const [saved, refusal] = await decide(
@@ -791,7 +792,7 @@ for (const decision of ["accept", "dismiss"] as const) {
 		const item = `suggestion:${ids[0]}`;
 		const linked = () =>
 			request(
-				{ user: "joe" },
+				{ user: "partner_a" },
 				`home/cards/${encodeURIComponent(item)}`,
 				{ method: "GET" },
 				{ HOME_INBOX_READ_SCHEMA: "next" },
@@ -1001,9 +1002,9 @@ test("the queue pages oldest first within the mailbox stamp and excludes old mai
 	assert.equal(body.emails.length, 1);
 	assert.equal(body.emails[0].activity_id, EMAIL);
 	assert.equal(body.emails[0].sender.party_id, CLIENT);
-	assert.equal(body.emails[0].mailbox_user, "joe");
+	assert.equal(body.emails[0].mailbox_user, "partner_a");
 	const [partnerStatus, partner] = await save(
-		{ ...job, for_user: "dell" },
+		{ ...job, for_user: "partner_b" },
 		"router-queue",
 		{},
 		"GET",
@@ -1013,8 +1014,8 @@ test("the queue pages oldest first within the mailbox stamp and excludes old mai
 	assert.deepEqual(
 		partner.emails.map((e) => [e.activity_id, e.mailbox_user]),
 		[
-			[EMAIL, "dell"],
-			[id(23), "dell"],
+			[EMAIL, "partner_b"],
+			[id(23), "partner_b"],
 		],
 	);
 	assert.equal(body.next_cursor, EMAIL);
@@ -1030,10 +1031,13 @@ test("the queue pages oldest first within the mailbox stamp and excludes old mai
 	assert.equal(page.next_cursor, null);
 	assert.equal((await save(job, "router-queue?days=8", {}, "GET"))[0], 400);
 	assert.equal(
-		(await save({ user: "joe" }, "router-queue", {}, "GET"))[0],
+		(await save({ user: "partner_a" }, "router-queue", {}, "GET"))[0],
 		404,
 	);
-	assert.equal((await save({ user: "joe" }, "proposals", {}, "POST"))[0], 404);
+	assert.equal(
+		(await save({ user: "partner_a" }, "proposals", {}, "POST"))[0],
+		404,
+	);
 });
 
 test("the queue suppresses only automatic filings removed by a partner", async () => {

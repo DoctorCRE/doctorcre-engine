@@ -1,6 +1,7 @@
 import { sql, type Transaction } from "kysely";
 import {
 	actionableDocFailures,
+	actionRequiredReplies,
 	attentionQuietAt,
 	lockAttentionPreferences,
 } from "./attention-sweeps.ts";
@@ -10,8 +11,9 @@ import { nextTransaction } from "./next-connection.ts";
 import type { DB } from "./next-database.d.ts";
 
 type Interrupt = {
-	source_kind: "partner_ask" | "doc_child_job";
+	source_kind: "partner_ask" | "doc_child_job" | "reply_draft";
 	source_id: string;
+	source_revision: number;
 };
 
 export type AttentionInterruptPush = {
@@ -35,7 +37,7 @@ async function reserveInterrupts(
 			from app_user u left join user_preference p on p.user_id = u.id
 			where u.id = ${owner}::uuid and u.is_account_partner
 		), eligible as (
-			select 'partner_ask' as source_kind, a.id as source_id
+			select 'partner_ask' as source_kind, a.id as source_id, 0 as source_revision
 			from partner_ask a
 			where a.recipient_id = ${owner}::uuid and a.created_at <= ${at}::timestamptz
 				and a.first_read_at is null and a.resolved_at is null
@@ -44,13 +46,15 @@ async function reserveInterrupts(
 						or (m.item_id = a.proposal_id and m.item_kind = 'proposal'))
 					and (m.disposition = 'dropped' or m.snoozed_until > ${at}::timestamptz))
 			union all
-			select source_kind, source_id from (${actionableDocFailures(owner, at)}) retryable
+			select source_kind, source_id, 0 from (${actionableDocFailures(owner, at)}) retryable
+			union all
+			select 'reply_draft', id, revision from (${actionRequiredReplies(owner, at)}) replies
 		), reserved as (
-			insert into attention_interrupt_delivery (user_id, source_kind, source_id, reserved_at)
-			select ${owner}::uuid, e.source_kind, e.source_id, ${at}::timestamptz
+			insert into attention_interrupt_delivery (user_id, source_kind, source_id, source_revision, reserved_at)
+			select ${owner}::uuid, e.source_kind, e.source_id, e.source_revision, ${at}::timestamptz
 			from eligible e cross join preference p where not p.push or not p.quiet
 			on conflict do nothing
-			returning source_kind, source_id
+			returning source_kind, source_id, source_revision
 		)
 		select r.*, p.push from reserved r cross join preference p
 	`.execute(tx);
@@ -78,11 +82,16 @@ export async function dispatchAttentionInterrupts(
 				await sink({
 					user_id: id,
 					kind: item.source_kind,
-					event_key: item.source_id,
+					event_key:
+						item.source_kind === "reply_draft"
+							? `${item.source_id}:${item.source_revision}`
+							: item.source_id,
 					title:
 						item.source_kind === "partner_ask"
 							? "Partner ask"
-							: "Doc follow-up needs a retry",
+							: item.source_kind === "reply_draft"
+								? "Reply draft needs review"
+								: "Doc follow-up needs a retry",
 					open_url: "/",
 				});
 			} catch (error) {

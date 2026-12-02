@@ -83,6 +83,7 @@ function noticeCard(
 }
 
 export type CompletionReview = Omit<DealNotice, "title"> & {
+	routing_revision: string;
 	what: string;
 	next_step_id: string;
 	can_resolve: boolean;
@@ -104,12 +105,13 @@ export async function readCompletionReviews(
 			where p.kind = 'next_step_done' and p.next_step_id = any(${stepIds}::uuid[])
 			order by p.next_step_id, p.created_at desc, p.id desc
 		)
-		select p.id, p.next_step_id, p.deal_id, d.name as deal_name,
+		select p.id, p.next_step_id, p.deal_id, d.name as deal_name, route.routing_revision::text as routing_revision,
 			s.what, s.due_on, p.created_at as activity_at,
 			s.changed_at = p.step_seen_at as can_resolve,
 			a.id as activity_id, a.kind as activity_kind, a.happened_at, a.summary,
 			case when a.id is not null then p.evidence end as evidence
 		from latest p
+		join attention_proposal_routes() route on route.proposal_id = p.id and route.ball_user_id = knowledge_partner()
 		join next_step s on s.id = p.next_step_id
 		join deal d on d.id = p.deal_id
 		left join activity a on a.id = p.activity_id
@@ -161,6 +163,7 @@ export function completionReviewCard(
 		primary_action: "Review completion",
 		completion_review: {
 			proposal_id: review.id,
+			routing_revision: review.routing_revision,
 			next_step_id: review.next_step_id,
 			can_resolve: review.can_resolve,
 		},
@@ -468,6 +471,7 @@ type PartnerAskRow = {
 	target_kind: AskKind | "proposal";
 	target_id: string | null;
 	proposal_id: string | null;
+	routing_revision: string | null;
 	deal_id: string | null;
 	party_id: string | null;
 	note_id: string | null;
@@ -494,10 +498,12 @@ function askScope(user: RawBuilder<string>) {
 	return sql`a.recipient_id = ${user} and ${availableAsk}`;
 }
 
+const unreadAsk = sql`a.first_read_at is null and (a.proposal_id is null or a.resolved_at is null)`;
+
 export async function unreadAskCount(db: Transaction<DB>, userId: string) {
 	const count = await sql<{ count: number }>`
 		select count(*)::int as count from partner_ask a
-		where ${askScope(sql`${userId}::uuid`)} and a.first_read_at is null
+		where ${askScope(sql`${userId}::uuid`)} and ${unreadAsk}
 	`.execute(db);
 	return count.rows[0]?.count ?? 0;
 }
@@ -505,8 +511,7 @@ export async function unreadAskCount(db: Transaction<DB>, userId: string) {
 export async function markPartnerAsksRead(tx: Transaction<DB>) {
 	const result = await sql`
 		update partner_ask a set first_read_at = now()
-		where ${askScope(ACTING_USER)} and a.first_read_at is null and a.created_at <= now()
-			and (a.proposal_id is null or a.resolved_at is null)
+		where ${askScope(ACTING_USER)} and ${unreadAsk} and a.created_at <= now()
 	`.execute(tx);
 	return Number(result.numAffectedRows ?? 0);
 }
@@ -605,6 +610,9 @@ function askCard(row: PartnerAskRow) {
 		waiting_version: 0,
 		waiting_on: null,
 		...(row.proposal_id && { proposal_id: row.proposal_id }),
+		...(row.routing_revision !== null && {
+			routing_revision: row.routing_revision,
+		}),
 		partner_ask: {
 			id: row.id,
 			author_id: row.author_id,
@@ -629,10 +637,12 @@ export async function readPartnerAsks(
 	}: { home?: boolean; id?: string; limit?: number | null; page?: UpdatePage },
 ) {
 	const { rows } = await sql<PartnerAskRow>`
-		select a.*, ${updatePageTime("a")} as page_time, coalesce(a.deal_id, a.party_id) as target_id,
+		select a.*, case when a.resolved_at is null then route.routing_revision::text end as routing_revision,
+			${updatePageTime("a")} as page_time, coalesce(a.deal_id, a.party_id) as target_id,
 			coalesce(d.name, p.name) as record_name,
 			coalesce(nullif(btrim(n.summary), ''), s.what, 'Partner ask') as title
 		from partner_ask a
+		left join attention_proposal_routes() route on route.proposal_id = a.proposal_id and route.ball_user_id = a.recipient_id
 		left join activity n on n.id = a.note_id
 		left join next_step s on s.id = a.step_id
 		left join deal d on d.id = a.deal_id
@@ -640,7 +650,7 @@ export async function readPartnerAsks(
 		where ${askScope(sql`${userId}::uuid`)}
 			${id ? sql`and a.id = ${id}` : sql``}
 			${home ? sql`and a.resolved_at is null and (a.proposal_id is not null or a.note_id is not null or a.first_read_at is null)` : sql``}
-			${page?.unreadOnly ? sql`and a.first_read_at is null and (a.proposal_id is null or a.resolved_at is null)` : sql``}
+			${page?.unreadOnly ? sql`and ${unreadAsk}` : sql``}
 			${afterUpdatePosition("a", page?.before)}
 		order by a.created_at desc, a.id
 		limit ${limit ?? null}

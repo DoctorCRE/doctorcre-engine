@@ -3,21 +3,23 @@ import { randomUUID } from "node:crypto";
 import { after, before, test } from "node:test";
 import { readNextDealDetail } from "./deals/next-detail.ts";
 import { nextTransaction } from "./next-connection.ts";
+import { useFixturePartners } from "./test-copy.ts";
 import { type Caller, doorTest } from "./test-door.ts";
 
 const { db, readerUrl, setup, cleanup, save } = doorTest();
-const alex = { user: "joe" };
-const blair = { user: "dell" };
-const job = { job: "call_capture", for_user: "joe" };
+const alex = { user: "partner_a" };
+const blair = { user: "partner_b" };
+const job = { job: "call_capture", for_user: "partner_a" };
 const ownerId = randomUUID();
 const teammateId = randomUUID();
 
 before(async () => {
 	await setup();
+	await useFixturePartners(db);
 	await db.query(`begin; select set_config('engine.job', 'old_system', true);
 		insert into job values ('call_capture', 'Example call capture');
 		insert into party (id, kind, name) values ('${ownerId}', 'person', 'Alex Example'), ('${teammateId}', 'person', 'Blair Example');
-		insert into app_user (id, slug) values ('${ownerId}', 'joe'), ('${teammateId}', 'dell');
+		insert into app_user (id, slug) values ('${ownerId}', 'partner_a'), ('${teammateId}', 'partner_b');
 		commit;`);
 });
 after(cleanup);
@@ -116,7 +118,7 @@ test("a hold cites the activity and exact step, and the same pair is stored once
 });
 
 const assistantNote = (args: object) =>
-	save({ job: "agent", for_user: "joe" }, "activities/deal-note", args);
+	save({ job: "agent", for_user: "partner_a" }, "activities/deal-note", args);
 
 async function dealWithoutStep() {
 	const id = randomUUID();
@@ -128,7 +130,7 @@ async function dealWithoutStep() {
 test("a deal note with a plan requires an agent with a sponsoring partner", async () => {
 	const deal_id = await dealWithoutStep();
 	for (const caller of [
-		{ job: "mail_capture", for_user: "joe" },
+		{ job: "mail_capture", for_user: "partner_a" },
 		{ job: "agent" },
 	]) {
 		const [status, answer] = await save(caller, "activities/deal-note", {
@@ -257,7 +259,7 @@ test("a deal note with a plan replaces the owner's step and keeps the partner's"
 test("a job cannot hold another partner's step or a step due the day of the update", async () => {
 	const source = await fixture("note");
 	assert.equal(
-		(await hold(source, { ...job, for_user: "dell" }))[1].rule,
+		(await hold(source, { ...job, for_user: "partner_b" }))[1].rule,
 		"proposal_step_overdue",
 	);
 	const [created, step] = await save(alex, "next-steps", {

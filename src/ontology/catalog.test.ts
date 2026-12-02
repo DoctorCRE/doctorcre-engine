@@ -9,6 +9,10 @@ before(async () => {
 	await setup();
 	// Rewind the current database to the schema the historical publications describe.
 	await db.query(`
+		drop function next.deal_active_concepts(uuid), next.live_knowledge_revision(uuid, date),
+			next.knowledge_source_accessible_to(uuid, uuid, uuid, uuid),
+			next.guard_knowledge_supersession() cascade;
+		drop table next.knowledge_concept_link, next.company_document_template;
 		drop view next_partner.deal_watch_change;
 		alter table next.change drop column saved_in;
 		do $$ begin
@@ -19,12 +23,15 @@ before(async () => {
 		drop trigger resolve_proposal_ask on next.proposal;
 		drop trigger require_handoff_ask on next.proposal;
 		drop trigger zz_keep_attention_proposal_route on next.proposal;
-		drop function next.attention_proposal_routes() cascade;
+		drop trigger reconcile_proposal_release on next.proposal;
+		drop trigger zz_reconcile_mailbox_proposals on next.email_mailbox;
+		drop function next.attention_proposal_routes(), next.can_read_proposal_ask(uuid, boolean) cascade;
 		drop function next.attention_proposal_holder(next.proposal),
 			next.proposal_partner_can_route(next.proposal, uuid), next.keep_attention_proposal_route(),
 			next.require_handoff_ask(), next.resolve_proposal_ask(),
 			next.keep_morning_digest_sweep(), next.reserve_attention_sweep(uuid, timestamptz, timestamptz, uuid),
-			next.attention_sweep_window(date, time), next.prune_record_visit_snapshots();
+			next.attention_sweep_window(date, time), next.next_attention_sweep(uuid, timestamptz),
+			next.reconcile_proposal_release(), next.reconcile_mailbox_proposals(), next.prune_record_visit_snapshots();
 		alter table next.proposal drop column ball_user_id, drop column ball_is_account_partner,
 			drop column routing_revision;
 		alter table next.user_preference drop column sweep_times;
@@ -227,7 +234,8 @@ before(async () => {
 				or (status = 'superseded' and decided_at is not null and kind in ('file_to_deal', 'possible_new_deal')));
 		alter table next.proposal drop column todo_key;
 		drop table next.knowledge_import_reconciliation, next.knowledge_item, next.knowledge_revision, next.knowledge_source,
-			next.knowledge_topic, next.knowledge_revision_topic, next.practice_stage, next.workflow,
+			next.knowledge_topic, next.knowledge_revision_topic, next.knowledge_supersession,
+			next.knowledge_concept_synonym, next.knowledge_concept, next.practice_stage, next.workflow,
 			next.todo, next.playbook_step, next.knowledge_scope cascade;
 		alter table next.client_vertical drop constraint client_vertical_listed_type;
 		drop function next.copied_practice_type(text);
