@@ -160,7 +160,9 @@ const watchQuery = z.union([
 	}),
 	z.strictObject({
 		subscriber: z.string().min(1),
-		after_snapshot: z.string().min(1),
+		after_snapshot: z
+			.string()
+			.regex(/^(?:initial|\d+:\d+:(?:\d+(?:,\d+)*)?)$/u),
 	}),
 ]);
 type Watch = z.infer<typeof watchQuery> & {

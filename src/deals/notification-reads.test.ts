@@ -378,6 +378,10 @@ test("a watch snapshot rejects malformed and future cursors", async () => {
 	for (const cursor of [
 		"",
 		"yesterday",
+		"\0",
+		"initial\0",
+		"3:4:\0",
+		"3:4:\n",
 		"9:8:",
 		"3:4:4",
 		"3:5:4,3",
@@ -389,7 +393,7 @@ test("a watch snapshot rejects malformed and future cursors", async () => {
 		const [status, body] = await read(
 			`${path}&after_snapshot=${encodeURIComponent(cursor)}`,
 		);
-		assert.equal(status, 400, cursor);
+		assert.equal(status, 400, JSON.stringify(cursor));
 		assert.equal(body.error, "invalid_field_value");
 	}
 	const [mixed] = await read(

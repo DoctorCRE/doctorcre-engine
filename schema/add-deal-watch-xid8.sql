@@ -5,6 +5,8 @@ set local lock_timeout = '50ms';
 set local statement_timeout = '250ms';
 
 alter table change add column if not exists saved_in xid8;
+-- An audit trigger already running at cutover can insert without naming saved_in.
+alter table change alter column saved_in set default pg_current_xact_id();
 
 create or replace function record_change() returns trigger
 language plpgsql security definer set search_path = next, pg_temp as $$

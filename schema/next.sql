@@ -5809,7 +5809,7 @@ alter table change add column coalesced_into jsonb
 	check (coalesced_into is null or (action = 'delete' and merge_of is not null));
 
 -- Keep deal watch transaction IDs in step with add-deal-watch-xid8.sql.
-alter table change add column if not exists saved_in xid8;
+alter table change add column if not exists saved_in xid8 default pg_current_xact_id();
 
 create or replace function record_change() returns trigger
 language plpgsql security definer set search_path = next, pg_temp as $$
