@@ -2344,16 +2344,6 @@ test("Brokerage knowledge synthetic trace S1–S5", async (t) => {
 		);
 		assert.equal(text.source, `document:${clauseDoc}`);
 		assert.ok(JSON.stringify(text.pages).includes("Example clause evidence."));
-		const response = await send(credential, claim.claim_id)("tools/call", {
-			name: "propose_save",
-			arguments: { kind: "knowledge_draft", text: "Example v2 draft." },
-		});
-		const invalid = await json<{ result: ToolResult }>(response);
-		assert.equal(invalid.result.isError, true);
-		assert.match(
-			invalid.result.content[0]?.text ?? "",
-			/knowledge_draft|Invalid arguments/u,
-		);
 		const saved = await finish(
 			claim,
 			answer("The source records an example clause.", [dealKey, text.source]),

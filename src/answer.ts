@@ -94,6 +94,9 @@ const HINTS = {
 	version_conflict: "Re-read the record and ask the human before retrying.",
 	hidden_rows: "This revision has source or scope rows outside your access.",
 	knowledge_source_unavailable: "Use a source you can access.",
+	knowledge_concept_links_unavailable:
+		"Remove concept enforcement links from this card.",
+	lesson_supersession_unavailable: "Remove predecessor items from this lesson.",
 	playbook_unavailable: "Open a deal with an approved workflow.",
 	preview_changed: "Prepare a new preview before releasing this copy.",
 	invoice_not_found: "Choose an invoice with a commission payment.",
