@@ -15,6 +15,7 @@ import {
 	dispatchDocSkillPush,
 } from "./doc-skill-push.ts";
 import { failureKind } from "./failure.ts";
+import { livePublishContext } from "./live/publish.ts";
 import {
 	type MorningDigestBindings,
 	runMorningDigest,
@@ -36,41 +37,46 @@ export default Object.assign(worker, {
 			ContractDateWarningBindings &
 			MorningDigestBindings & {
 				DEAL_DOCUMENTS?: Parameters<typeof cleanQuestionFiles>[0];
-			},
+			} & Pick<WorkerEnv["Bindings"], "LIVE_CHANNEL">,
 	) {
 		controller.noRetry();
 		const scheduledAt = new Date(controller.scheduledTime);
-		return Promise.all([
-			dispatchDocBackup(env),
-			env.DATABASE_WRITER &&
-				dispatchStandingJobs(
-					env.DATABASE_WRITER.connectionString,
-					controller.scheduledTime,
-				).catch((error: unknown) => {
-					console.warn("Doc standing job dispatch failed:", failureKind(error));
-				}),
-			cleanQuestionFiles(env.DEAL_DOCUMENTS).catch((error: unknown) => {
-				console.warn("Doc question file cleanup failed:", failureKind(error));
-			}),
-			dispatchDocSkillPush(env, scheduledAt).catch((error: unknown) => {
-				console.warn("Doc skill push dispatch failed:", failureKind(error));
-			}),
-			runContractDateWarnings(env, scheduledAt)
-				.catch((error: unknown) => {
-					console.warn(
-						"Contract date warnings dispatch failed:",
-						failureKind(error),
-					);
-				})
-				.then(() =>
-					runMorningDigest(env, scheduledAt).catch((error: unknown) => {
+		const dispatch = () =>
+			Promise.all([
+				dispatchDocBackup(env),
+				env.DATABASE_WRITER &&
+					dispatchStandingJobs(
+						env.DATABASE_WRITER.connectionString,
+						controller.scheduledTime,
+					).catch((error: unknown) => {
 						console.warn(
-							"Morning summary dispatch failed:",
+							"Doc standing job dispatch failed:",
 							failureKind(error),
 						);
 					}),
-				),
-		]);
+				cleanQuestionFiles(env.DEAL_DOCUMENTS).catch((error: unknown) => {
+					console.warn("Doc question file cleanup failed:", failureKind(error));
+				}),
+				dispatchDocSkillPush(env, scheduledAt).catch((error: unknown) => {
+					console.warn("Doc skill push dispatch failed:", failureKind(error));
+				}),
+				runContractDateWarnings(env, scheduledAt)
+					.catch((error: unknown) => {
+						console.warn(
+							"Contract date warnings dispatch failed:",
+							failureKind(error),
+						);
+					})
+					.then(() =>
+						runMorningDigest(env, scheduledAt).catch((error: unknown) => {
+							console.warn(
+								"Morning summary dispatch failed:",
+								failureKind(error),
+							);
+						}),
+					),
+			]);
+		return livePublishContext.run(env, dispatch);
 	},
 });
 

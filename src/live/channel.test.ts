@@ -41,6 +41,13 @@ function harness(t: TestContext) {
 			assert.ok(socket);
 			return socket;
 		},
+		publish: (notices: unknown) =>
+			channel.fetch(
+				new Request("https://live-channel.internal/publish", {
+					method: "POST",
+					body: JSON.stringify({ notices }),
+				}),
+			),
 		signOut: (session = sameSession) =>
 			channel.fetch(
 				new Request("https://live-channel.internal/session", {
@@ -106,6 +113,83 @@ test("a reconnect replays matching notices then says hello, or resets an invalid
 	assert.deepEqual((await h.tab({ after: "different-epoch:0" })).frames, [
 		{ type: "reset", epoch: "saved-epoch", seq: 2 },
 	]);
+});
+
+test("internal publishes validate notices, persist them and flush the last version after wake", async (t) => {
+	const h = harness(t);
+	const tab = await h.tab({ expires: now + 2000 });
+	const notice = {
+		topic: "deal",
+		id: "deal-1",
+		version: 4,
+		audience: { kind: "tabs" },
+	};
+	assert.equal(
+		(await h.publish([{ ...notice, audience: { kind: "unknown" } }])).status,
+		400,
+	);
+	assert.equal((await h.publish([notice])).status, 204);
+	assert.deepEqual(tab.frames[1], {
+		type: "notice",
+		seq: 1,
+		topic: "deal",
+		id: "deal-1",
+		version: 4,
+	});
+	assert.equal((await h.publish([{ ...notice, version: 5 }])).status, 204);
+	assert.equal(h.alarmAt(), now + 1000);
+	assert.equal(tab.frames.length, 2);
+	h.wake();
+	t.mock.timers.setTime(now + 1000);
+	await h.alarm();
+	assert.deepEqual(tab.frames[2], {
+		type: "notice",
+		seq: 2,
+		topic: "deal",
+		id: "deal-1",
+		version: 5,
+	});
+});
+
+test("a publish after session expiry skips the expired tab before its alarm runs", async (t) => {
+	const h = harness(t);
+	const expired = await h.tab();
+	const active = await h.tab({ session: otherSession, expires: now + 2000 });
+	t.mock.timers.setTime(now + 1001);
+	assert.equal(expired.readyState, WebSocket.OPEN);
+	const notice = { topic: "deal", id: "deal-1", version: 4 };
+	assert.equal(
+		(await h.publish([{ ...notice, audience: { kind: "tabs" } }])).status,
+		204,
+	);
+	assert.equal(expired.closed?.code, 1008);
+	assert.equal(expired.frames.length, 1);
+	assert.deepEqual(active.frames[1], { type: "notice", seq: 1, ...notice });
+});
+
+test("a pending notice due at session expiry skips the expired tab", async (t) => {
+	const h = harness(t);
+	const expiring = await h.tab();
+	const active = await h.tab({ session: otherSession, expires: now + 2000 });
+	const notice = { topic: "home_mark", id: "mark-1", version: 4 };
+	const audience = { kind: "user_tabs", userId: user };
+	assert.equal((await h.publish([{ ...notice, audience }])).status, 204);
+	assert.equal(
+		(await h.publish([{ ...notice, version: 5, audience }])).status,
+		204,
+	);
+	assert.equal(h.alarmAt(), now + 1000);
+	h.wake();
+	t.mock.timers.setTime(now + 1000);
+	await h.alarm();
+	assert.equal(expiring.closed?.code, 1008);
+	assert.equal(expiring.frames.length, 2);
+	assert.deepEqual(active.frames[2], {
+		type: "notice",
+		seq: 2,
+		...notice,
+		version: 5,
+	});
 });
 
 test("an idle tab expires at its session deadline even after hibernation", async (t) => {

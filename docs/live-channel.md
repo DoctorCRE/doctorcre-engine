@@ -2,7 +2,7 @@
 
 A partner's screen changes the moment the other partner's save lands, and Doc's Mac starts on a question the moment it is asked. Today the app re-reads each open page once a minute, each Mac asks the engine for Doc work every 2 seconds, a cron checks for waiting Doc work every minute, and Ask Doc re-reads a waiting answer every 5 to 120 seconds. The live channel replaces those reads with one pushed notice per change. Decision 222 records the choice.
 
-The engine has the first `LiveChannel` migration, the signed-in tab door, and the Mac socket door. The Mac runner still polls until its socket rollout.
+The engine has the first `LiveChannel` migration, the signed-in tab and Mac socket doors, and publishing from new-database saves. The Mac runner still polls until its socket rollout. The app's subscription and the Studio socket door come in later units.
 
 ## What it replaces
 
@@ -46,7 +46,7 @@ The engine keeps one table, `src/live/topics.ts`, mapping each stamped table to 
 | Topic                                                                                                                                     | Source                                                        | Goes to                    |
 | ----------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------- | -------------------------- |
 | Record topics: `deal`, `lead`, `party`, `activity`, `next_step`, `email`, `meeting`, `critical_date`, `invoice` and the rest of the table | `change` rows of shared records                               | `tab` (both partners)      |
-| `home_mark`, `user_preference`                                                                                                            | `change` rows of rows keyed to one partner                    | `user:<that partner>` tabs |
+| `home_mark`, `home_update`, `user_preference`, `calendar_agenda`, `calendar_review_dismissal`                                             | `change` rows of records keyed to one partner                 | `user:<that partner>` tabs |
 | `doc_turn`                                                                                                                                | Doc queue code, at each turn state change                     | `user:<turn owner>` tabs   |
 | `doc_work`                                                                                                                                | Doc queue code, when a turn or judgment job is ready to claim | `user:<owner>` Mac         |
 | `partner_ping`                                                                                                                            | A save that creates work for the other partner (row C1)       | `user:<that partner>` Mac  |
@@ -54,7 +54,9 @@ The engine keeps one table, `src/live/topics.ts`, mapping each stamped table to 
 | `meeting_record`                                                                                                                          | `change` rows of a stored meeting recording                   | `job:capture`              |
 | `day`                                                                                                                                     | The due-time table, at midnight Central                       | `tab` (both partners)      |
 
-A record notice may go to more than one audience: an approved reply is both a `reply_draft` record notice to the tabs and a `reply_delivery` notice to the outbox.
+Unit U10 adds the Studio job notices. An approved reply will send a `reply_delivery` notice to the outbox in addition to its `reply_draft` record notice to the tabs.
+
+A notice uses an opaque key when a table's key can contain an address or an external identifier. Knowledge tables whose history the writer role cannot read have an explicit protected entry in the topic table.
 
 The object sends at most one notice per topic and id each second, so Ask Doc's once-a-second progress does not flood a tab. The first notice in a second goes out at once. Later ones in that second are held, and the object puts a flush time in its due-time table for the end of the second, so the last notice is always delivered, even if the object is evicted in between.
 
@@ -62,11 +64,11 @@ The object sends at most one notice per topic and id each second, so Ask Doc's o
 
 Record notices come from change history, not from each save door. Every stamped row's insert, update and delete already writes a `change` row ([Change history](new-database.md#change-history)), and every save to the new database runs inside `nextTransaction` in `save` mode, except the Friday post intake (`src/post-intake.ts`), which opens its own connection and is moved onto it first. No door has to remember to announce itself, and a door added later announces itself too.
 
-Each `change` row gains a column, `saved_in xid8`, set by `record_change()` to `pg_current_xact_id()`. That function returns the top-level transaction id even inside a savepoint, so rows written inside a savepoint carry the same value as the rest of the transaction. Matching a row's `xmin` instead would miss them, because a row written inside a savepoint carries the subtransaction's id, and the engine uses savepoints (`src/open-step.ts`). Rows of a savepoint that was rolled back are gone and send nothing. The column is added without a default, so the existing history is not rewritten, and old rows stay empty.
+The [deal-watch migration](../schema/add-deal-watch-xid8.sql) added `change.saved_in xid8` without rewriting old history and then set its default to `pg_current_xact_id()`. The `record_change()` trigger sets the same value explicitly. It is the top-level transaction id even inside a savepoint (`src/open-step.ts`), so the closing read includes released savepoints. A rolled-back savepoint leaves no rows to collect.
 
 `nextTransaction` reads the largest `change` id when the transaction opens. Just before commit, it reads the rows above that id whose `saved_in` is the current transaction, and maps their tables and keys to notices. The opening read stays because it bounds the closing read to the primary key's newest rows; without it the closing read would need a new index on `saved_in` that every save pays to maintain. A row with a smaller id than the opening read cannot belong to this transaction, because its id was handed out before the transaction wrote anything.
 
-After commit, the save sends the notices to the object before it answers. A failed send is retried twice within the request, then logged as `live_publish_failed`; the save itself stands. If the object is unreachable, the tabs' sockets to it break too, and each tab reconnects and re-reads. The only notice that can be lost for good is one whose Worker stopped between commit and send. That tab catches up when it next becomes visible or reconnects.
+After commit, the save sends the notices to the object's internal `POST /publish` door before it answers. A failed send is retried twice within the request, then logged as `live_publish_failed`. The save itself stands. A tab catches up when it next becomes visible or reconnects if the Worker stops after committing or the sends fail.
 
 Doc tables keep no change history, because conversations are private. The Doc queue code sends `doc_turn` and `doc_work` itself, at the same points it changes a turn's or job's state.
 
