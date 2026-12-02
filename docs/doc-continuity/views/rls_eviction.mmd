@@ -1,0 +1,29 @@
+flowchart TD
+    n0(["Claim finds a native session candidate"]):::terminal
+    n1{{"Every observed ref still visible?<br/>Check partner RLS and mailbox membership"}}:::gate
+    n2["Remove native session pointer"]:::step
+    n3["Project authorized history and state"]:::step
+    n4["Keep the authorized native pointer"]:::step
+    n5(["Fresh model input"]):::worker
+    n6(["Resume or fork input"]):::worker
+    n7{{"Follow-up requires a fresh read<br/>and has no current sources?"}}:::gate
+    n8(["422 follow_up_requires_read"]):::terminal
+    n9(["Run current-claim reader once"]):::worker
+    n10(["Proceed to remaining answer checks"]):::terminal
+    n0 -->|"Before model dispatch"| n1
+    n1 -->|"Any denied or unproven ref"| n2
+    n1 -->|"Every ref verified"| n4
+    n2 -->|"In the claim transaction"| n3
+    n3 -->|"Withhold unsafe suffix"| n5
+    n4 -->|"Boundary and cursor checks also pass"| n6
+    n5 -->|"Candidate answer"| n7
+    n6 -->|"Candidate answer"| n7
+    n7 -->|"Yes"| n8
+    n7 -->|"No"| n10
+    n8 -->|"Correction still available"| n9
+    n9 -.->|"Resubmit under the same claim"| n7
+    classDef stage fill:#dcebf8,stroke:#315675,color:#10283b
+    classDef step fill:#edf3f8,stroke:#597187,color:#132638
+    classDef worker fill:#d7f0e8,stroke:#357369,color:#133c36
+    classDef gate fill:#fff0c9,stroke:#89641f,color:#3f2b0b
+    classDef terminal fill:#f0f0f0,stroke:#666666,color:#202020
