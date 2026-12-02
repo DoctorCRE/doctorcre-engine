@@ -48,6 +48,7 @@ export default Object.assign(worker, {
 					dispatchStandingJobs(
 						env.DATABASE_WRITER.connectionString,
 						controller.scheduledTime,
+						env.LIVE_CHANNEL,
 					).catch((error: unknown) => {
 						console.warn(
 							"Doc standing job dispatch failed:",

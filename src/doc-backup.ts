@@ -12,6 +12,8 @@ import {
 	dispatchFollowUp,
 	type FollowUpOpenAiBindings,
 } from "./follow-up-openai.ts";
+import { DocNotices } from "./live/doc-notices.ts";
+import type { LiveChannelBinding } from "./live/session.ts";
 import { nextTransaction } from "./next-connection.ts";
 import type { WriterEnv } from "./save.ts";
 
@@ -20,6 +22,7 @@ export type DocBackupBindings = Pick<WriterEnv["Bindings"], "DATABASE"> &
 		DOC_BACKUP?: string;
 		DOC_BACKUP_API_KEY?: string;
 		DOC_BACKUP_MODEL?: string;
+		LIVE_CHANNEL?: LiveChannelBinding;
 	};
 
 type Claim = NonNullable<Awaited<ReturnType<typeof claimDocWork>>>;
@@ -30,6 +33,7 @@ type BackupConfig = {
 	model: string;
 	reader: string;
 	writer: string;
+	live: LiveChannelBinding | undefined;
 };
 const backupPrompt = docPrompt.replace("The JSON on stdin", "The input JSON");
 type Correction = (
@@ -41,14 +45,21 @@ type Correction = (
 const backupLockTimeout = sql`set local lock_timeout = '1s'`;
 
 function backupOwnerTransaction<T>(
-	writer: string,
+	{ writer, live: binding }: Pick<BackupConfig, "writer" | "live">,
 	owner: string,
 	run: Parameters<typeof docLinkOwnerTransaction<T>>[2],
 ) {
-	return docLinkOwnerTransaction(writer, owner, async (tx) => {
-		await backupLockTimeout.execute(tx);
-		return run(tx);
-	});
+	const live = new DocNotices(binding);
+	return live.afterCommit(
+		docLinkOwnerTransaction(
+			writer,
+			owner,
+			live.watch(async (tx) => {
+				await backupLockTimeout.execute(tx);
+				return run(tx);
+			}),
+		),
+	);
 }
 
 function parseAnswer(text: string): unknown {
@@ -60,10 +71,11 @@ function parseAnswer(text: string): unknown {
 }
 
 async function answerTurn(
-	{ apiKey, model, reader, writer }: BackupConfig,
+	config: BackupConfig,
 	owner: string,
 	{ claim_id, turn, history, preference_details: preferences }: TurnClaim,
 ) {
+	const { apiKey, model, reader } = config;
 	const { Client } = await import("@modelcontextprotocol/sdk/client/index.js");
 	const { InMemoryTransport } = await import(
 		"@modelcontextprotocol/sdk/inMemory.js"
@@ -74,7 +86,7 @@ async function answerTurn(
 	const toolSession = <T>(
 		run: (client: Client, timeout: number) => Promise<T>,
 	) =>
-		backupOwnerTransaction(writer, owner, (tx) =>
+		backupOwnerTransaction(config, owner, (tx) =>
 			withDocTools(tx, owner, claim_id, reader, async (server, timeout) => {
 				const [clientSide, serverSide] = InMemoryTransport.createLinkedPair();
 				const client = new Client({ name: "doc-backup", version: "1.0.0" });
@@ -119,7 +131,7 @@ async function answerTurn(
 	};
 	async function saveAnswer(answer: unknown) {
 		try {
-			return await backupOwnerTransaction(writer, owner, (tx) =>
+			return await backupOwnerTransaction(config, owner, (tx) =>
 				finishDocTurn(tx, owner, {
 					claim_id,
 					kind: "answered",
@@ -162,7 +174,7 @@ async function answerTurn(
 			result.beforeTools
 				? "backup_credit_refused"
 				: "failed";
-		await backupOwnerTransaction(writer, owner, (tx) =>
+		await backupOwnerTransaction(config, owner, (tx) =>
 			finishDocTurn(tx, owner, { claim_id, kind }),
 		);
 	} catch (error) {
@@ -172,10 +184,11 @@ async function answerTurn(
 }
 
 async function answerMail(
-	{ apiKey, model, writer }: BackupConfig,
+	config: BackupConfig,
 	owner: string,
 	claim: Exclude<Claim, TurnClaim>,
 ) {
+	const { apiKey, model } = config;
 	const { input, prompt } = judgmentTask(claim);
 	const result = await askDocBackup({
 		apiKey,
@@ -190,7 +203,7 @@ async function answerMail(
 	});
 	const creditsExhausted = result.kind === "credits_exhausted";
 	const save = (outcome: Parameters<typeof saveDocJudgment>[3]) =>
-		backupOwnerTransaction(writer, owner, (tx) =>
+		backupOwnerTransaction(config, owner, (tx) =>
 			saveDocJudgment(tx, owner, claim.claim_id, outcome),
 		);
 	try {
@@ -224,7 +237,13 @@ async function dispatchClaudeBackup(env: DocBackupBindings) {
 	)
 		return;
 	const writer = DATABASE_WRITER.connectionString;
-	const config = { apiKey, model, writer, reader: DATABASE.connectionString };
+	const config = {
+		apiKey,
+		model,
+		writer,
+		reader: DATABASE.connectionString,
+		live: env.LIVE_CHANNEL,
+	};
 	const owners = await nextTransaction(writer, "save", async (tx) => {
 		await backupLockTimeout.execute(tx);
 		return tx
@@ -239,7 +258,7 @@ async function dispatchClaudeBackup(env: DocBackupBindings) {
 		for (const { id: owner } of owners) {
 			if (attempted.has(owner)) continue;
 			try {
-				const claim = await backupOwnerTransaction(writer, owner, (tx) =>
+				const claim = await backupOwnerTransaction(config, owner, (tx) =>
 					claimDocWork(tx, owner, runner),
 				);
 				if (!claim) continue;
