@@ -32,6 +32,7 @@ import {
 	result,
 	runLink,
 	secondClaim,
+	signedInFixture,
 	status,
 	summaryClaim,
 } from "./test-doc-link.ts";
@@ -480,10 +481,11 @@ for (const backend of ["claude", "codex"] as const) {
 				await using directory = await mkdtempDisposable(
 					join(process.cwd(), ".scratch."),
 				);
-				const binary = join(directory.path, `${backend}.ts`);
+				const model = join(directory.path, `${backend}.ts`);
 				const tracePath = join(directory.path, "trace.jsonl");
-				if (backend === "codex") await symlink(codex, binary);
-				else await copyFile(claude, binary);
+				if (backend === "codex") await symlink(codex, model);
+				else await copyFile(claude, model);
+				const binary = await signedInFixture(backend, model, directory.path);
 				await writeFile(tracePath, "");
 				await writeFile(
 					join(directory.path, "user-settings.json"),
@@ -1165,7 +1167,11 @@ describe("Doc link optional diagram tools", { concurrency: 4 }, () => {
 				const installed = install === "file";
 				const [claim, completion, next] = await runLink(
 					[claimed("Inspect"), status(204)],
-					backend === "claude" ? claude : codex,
+					await signedInFixture(
+						backend,
+						backend === "claude" ? claude : codex,
+						directory.path,
+					),
 					undefined,
 					backend,
 					true,
@@ -1236,7 +1242,11 @@ describe("Doc link optional diagram tools", { concurrency: 4 }, () => {
 			assert.deepEqual(
 				await runLink(
 					[status(204)],
-					backend === "claude" ? claude : codex,
+					await signedInFixture(
+						backend,
+						backend === "claude" ? claude : codex,
+						directory.path,
+					),
 					undefined,
 					backend,
 					true,
@@ -1259,7 +1269,11 @@ describe("Doc link optional diagram tools", { concurrency: 4 }, () => {
 			assert.deepEqual(
 				await runLink(
 					[summaryClaim("Tour"), status(204)],
-					backend === "claude" ? claude : codex,
+					await signedInFixture(
+						backend,
+						backend === "claude" ? claude : codex,
+						directory.path,
+					),
 					undefined,
 					backend,
 					true,

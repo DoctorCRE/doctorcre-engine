@@ -86,23 +86,7 @@ exit ${signedIn ? 0 : 1}
 	function command(name: string, body: string) {
 		writeFileSync(join(bin, name), `#!/bin/sh\n${body}\n`, { mode: 0o700 });
 	}
-	const plistFixture = join(scratch, "plutil.mjs");
-	writeFileSync(
-		plistFixture,
-		String.raw`
-import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
-assert.deepEqual(process.argv.slice(2), [
-	"-extract", "EnvironmentVariables.CODEX_HOME", "raw", "-o", "-", "--", "-",
-]);
-const plist = readFileSync(0, "utf8");
-const value = /<key>EnvironmentVariables<\/key>\s*<dict>[^]*?<key>CODEX_HOME<\/key>\s*<string>(.*?)<\/string>/s.exec(plist)?.[1];
-if (value === undefined) process.exit(1);
-const entities = { amp: "&", lt: "<", gt: ">" };
-console.log(value.replace(/&(amp|lt|gt);/g, (_, name) => entities[name]));
-`,
-	);
-	command("plutil", `exec "${process.execPath}" "${plistFixture}" "$@"`);
+	const plutil = join(bin, "plutil");
 	command("uname", "printf '%s\\n' Darwin");
 	command("launchctl", "exit 3");
 	command(
@@ -203,8 +187,17 @@ function launchctl(args) {
 	}
 }
 const spawnSync = childProcess.spawnSync;
-childProcess.spawnSync = (command, args, options) =>
-	command === "launchctl" ? { status: launchctl(args) } : spawnSync(command, args, options);
+childProcess.spawnSync = (command, args, options) => {
+	if (command === "launchctl") return { status: launchctl(args) };
+	if (command !== ${JSON.stringify(plutil)}) return spawnSync(command, args, options);
+	assert.deepEqual(args, [
+		"-extract", "EnvironmentVariables.CODEX_HOME", "raw", "-o", "-", "--", "-",
+	]);
+	const value = /<key>EnvironmentVariables<\\/key>\\s*<dict>[^]*?<key>CODEX_HOME<\\/key>\\s*<string>(.*?)<\\/string>/s.exec(options.input)?.[1];
+	if (value === undefined) return { status: 1 };
+	const entities = { amp: "&", lt: "<", gt: ">" };
+	return { status: 0, stdout: value.replace(/&(amp|lt|gt);/g, (_, name) => entities[name]) + "\\n" };
+};
 syncBuiltinESMExports();
 const polls = ${JSON.stringify(polls ?? null)};
 let fetchError;
@@ -246,7 +239,7 @@ globalThis.fetch = async (url, init) => {
 };
 const { installDocLink } = await import(${JSON.stringify(installer.href)});
 await installDocLink(process.argv.slice(2), {
-	plutil: ${JSON.stringify(join(bin, "plutil"))},
+	plutil: ${JSON.stringify(plutil)},
 	wait: async () => {},
 });
 if (fetchError) throw fetchError;

@@ -23,11 +23,12 @@ function serverUrl() {
 }
 
 // Parallel test processes need the connection slots while tests run (#241).
-async function withAdmin<T>(run: (admin: pg.Client) => Promise<T>) {
+export async function withAdmin<T>(run: (admin: pg.Client) => Promise<T>) {
 	const url = serverUrl();
 	const admin = new pg.Client({
 		connectionString: url.href,
 		application_name: process.env.TEST_DATABASE_PREFIX,
+		options: "-c synchronous_commit=off",
 	});
 	await admin.connect().catch((error: unknown) => {
 		if (!(error instanceof Error && "code" in error)) throw error;

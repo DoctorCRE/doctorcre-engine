@@ -49,13 +49,9 @@ export function doorTest({
 			Response.json({ keys: [jwk] }),
 		);
 		await copy.setup();
-		await copy.db.query(
-			`create role ${writer} login; grant engine to ${writer}`,
-		);
+		await copy.db.query(`create role ${writer} login in role engine`);
 		created?.("writer");
-		await copy.db.query(
-			`create role ${reader} login; grant engine_reader to ${reader}`,
-		);
+		await copy.db.query(`create role ${reader} login in role engine_reader`);
 		created?.("reader");
 	};
 	const cleanup = async () => {

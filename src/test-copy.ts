@@ -3,9 +3,9 @@ import { readFile } from "node:fs/promises";
 import { URL } from "node:url";
 import pg from "pg";
 import {
-	asAdmin,
 	dropTestDatabase,
 	testDatabaseName,
+	withAdmin,
 } from "../scripts/test-database.ts";
 import { closeTestPools } from "./test-pool.ts";
 
@@ -37,15 +37,17 @@ export function copyTest({
 	const setup = async () => {
 		const snapshot = template ?? process.env.TEST_COPY_SNAPSHOT;
 		assert.ok(snapshot, "Run npm run check");
-		await asAdmin(
-			`create database "${name}" template "${snapshot}" strategy file_copy`,
-		);
-		databaseCreated?.();
-		await asAdmin(
+		await withAdmin(async (admin) => {
+			await admin.query(
+				`create database "${name}" template "${snapshot}" strategy file_copy`,
+			);
+			databaseCreated?.();
 			// Compiling the copy queries costs more than running them on small fixtures.
-			`alter database "${name}" set jit = off;
-			alter database "${name}" set synchronous_commit = off`,
-		);
+			await admin.query(
+				`alter database "${name}" set jit = off;
+				alter database "${name}" set synchronous_commit = off`,
+			);
+		});
 		await db.connect();
 	};
 	const cleanup = async () => {

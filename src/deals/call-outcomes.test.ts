@@ -554,6 +554,9 @@ test("the latest 50 calls bound proposal aggregation", async (t) => {
 		select set_config('engine.job', 'call_capture', true), set_config('engine.user_id', '${joe}', true);
 		insert into deal (id, name, owner_user_id) values ('${historyDeal}', 'Example long history', '${joe}');
 		select set_config('engine.job', 'old_system', true), set_config('engine.user_id', '', true);
+		-- The aggregation reads the call and proposal rows, so the bulk fixture needs no audit entries.
+		alter table activity disable trigger record_change;
+		alter table proposal disable trigger record_change;
 		with history as (
 			insert into activity (kind, happened_at)
 			select 'call', '2000-01-01'::timestamptz + n * interval '1 day'
@@ -570,6 +573,9 @@ test("the latest 50 calls bound proposal aggregation", async (t) => {
 		insert into proposal (kind, activity_id, activity_kind, proposed_by_job, deal_id, what, evidence)
 			select 'log_call', activity_id, 'call', 'old_system', deal_id, 'Example note', 'Example evidence'
 			from activity_about where deal_id = '${historyDeal}';
+		set constraints all immediate;
+		alter table activity enable trigger record_change;
+		alter table proposal enable trigger record_change;
 		commit;
 		analyze activity;
 		analyze activity_about;

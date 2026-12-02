@@ -41,6 +41,7 @@ import {
 	result,
 	runLink,
 	secondClaim,
+	signedInFixture,
 	splitClaim,
 	status,
 	summaryClaim,
@@ -934,27 +935,7 @@ describe("Doc link job kinds", { concurrency: 2 }, () => {
 					}),
 				);
 			}
-			const binary = join(directory.path, "cli");
-			const readiness =
-				backend === "codex"
-					? `case "$1" in
-	--version) printf '%s\n' 'codex-cli 0.172.0'; exit 0 ;;
-	login)
-		test "$2" = status && test -z "\${DOC_LINK_CREDENTIAL+x}" &&
-			test -z "\${OPENAI_API_KEY+x}" || exit 1
-		printf '%s\n' 'Logged in using ChatGPT' >&2
-		exit 0 ;;
-esac`
-					: `case "$*" in
-	*" auth status")
-		printf '%s\n' '{"loggedIn":true,"authMethod":"claude.ai","subscriptionType":"pro"}'
-		exit 0 ;;
-esac`;
-			await writeFile(
-				binary,
-				`#!/bin/sh\n${readiness}\nexec "${process.execPath}" "${model}" "$@"\n`,
-				{ mode: 0o700 },
-			);
+			const binary = await signedInFixture(backend, model, directory.path);
 			const destination = { kind: "deal", id: context.id };
 			const mail = {
 				claim_id: firstClaim,
