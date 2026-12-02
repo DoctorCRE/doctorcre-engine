@@ -78,6 +78,7 @@ import { leadChanges } from "./leads/changes.ts";
 import { leadEmailIntake } from "./leads/email-intake.ts";
 import { leads } from "./leads/routes.ts";
 import { leadSourceSenders } from "./leads/source-senders.ts";
+import { type LiveEnv, partnerLive, signOutPartnerTab } from "./live/routes.ts";
 import { mondayReviewMarks } from "./monday-review/marks.ts";
 import { mondayReviewReads } from "./monday-review/read.ts";
 import { morningDigestJobs } from "./morning-digest.ts";
@@ -100,7 +101,6 @@ import {
 	partnerRevokeSession,
 	partnerSessionStatus,
 	partnerSessions,
-	partnerSignOut,
 	requirePartnerSession,
 } from "./partner-session.ts";
 import { partySearch } from "./party-search.ts";
@@ -133,6 +133,7 @@ export type WorkerEnv = NextSaveEnv &
 	OwnClaudeEnv &
 	CompareEnv &
 	DealWatchEnv &
+	LiveEnv &
 	SignInFixtureEnv &
 	IntakeEnv & {
 		Bindings: DocSkillBindings & {
@@ -290,7 +291,8 @@ partnerApp.post(
 	requirePartnerSession,
 	partnerRevokeOtherSessions,
 );
-partnerApp.post("/auth/signout", requirePartnerSession, partnerSignOut);
+partnerApp.post("/auth/signout", requirePartnerSession, signOutPartnerTab);
+partnerApp.route("/api/engine", partnerLive);
 partnerApp.use("/api/engine/*", requirePartnerSession);
 partnerApp.route("/api/engine/doc", docPreferenceRoutes);
 partnerApp.route("/api/engine", actionLinks);
