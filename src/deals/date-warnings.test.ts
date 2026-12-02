@@ -554,7 +554,7 @@ test("G02 handles deal reassignment and deadline resolution cleanly", async (t) 
 	assert.equal(delivered[1]?.offset_days, 30);
 });
 
-test("G02 respects quiet hours, opted-out delivery, and leaves unreserved when no push sender is bound", async (t) => {
+test("Tier 1 contract warnings pass through quiet hours and honor device opt-out", async (t) => {
 	const fx = await warningFixture(t);
 	// Joe: opted in, quiet hours 22:00 to 09:30 Central
 	await fx.setPushPreference(fx.joe, {
@@ -599,18 +599,18 @@ test("G02 respects quiet hours, opted-out delivery, and leaves unreserved when n
 		},
 	};
 
-	// At 08:30 CDT (13:30Z): Joe is still in quiet hours (until 09:30); Dell is opted out -> skipped!
+	// At 08:30 Central, the opted-in partner is still in quiet hours.
 	const duringQuiet = await fx.runAt("2026-08-10T13:30:00Z", sender);
-	assert.equal(duringQuiet.push.held_quiet, 1);
+	assert.equal(duringQuiet.push.delivered, 1);
 	assert.equal(duringQuiet.push.skipped_opted_out, 1);
-	assert.equal(delivered.length, 0);
+	assert.equal(delivered.length, 1);
 
 	// Even if Dell opts in later at 09:30 CDT, Dell's already-skipped push does NOT backfill!
 	await fx.setPushPreference(fx.dell, { pushToDevice: true });
 
-	// At 09:30 CDT (14:30Z): Joe's quiet hours end -> Joe's push delivers; Dell's stays skipped!
+	// The next tick leaves both prior outcomes in place.
 	const afterQuiet = await fx.runAt("2026-08-10T14:30:00Z", sender);
-	assert.equal(afterQuiet.push.delivered, 1);
+	assert.equal(afterQuiet.push.delivered, 0);
 	assert.equal(delivered.length, 1);
 	assert.equal(delivered[0]?.user_id, fx.joe);
 	assert.equal(delivered[0]?.critical_date_id, joeDate);
@@ -628,16 +628,15 @@ test("G02 respects quiet hours, opted-out delivery, and leaves unreserved when n
 	assert.ok(isArguments(dellWarning));
 	assert.equal(dellWarning.critical_date_id, dellDate);
 
-	// Missed-day rollover: a warning held through quiet hours past Central midnight is skipped next day.
+	// An eligible warning with no sender on its Central day is still skipped the next day.
 	await fx.setPushPreference(fx.joe, {
 		pushToDevice: true,
 		quietFrom: "00:00",
 		quietUntil: "23:59",
 	});
 	await fx.addConfirmedDate(fx.deal, "other", "2026-08-19");
-	const quietAllDay = await fx.runAt("2026-08-12T13:00:00Z", sender);
-	assert.equal(quietAllDay.sweep.created, 1);
-	assert.equal(quietAllDay.push.held_quiet, 1);
+	const noSender = await fx.runAt("2026-08-12T13:00:00Z");
+	assert.equal(noSender.sweep.created, 1);
 	await fx.setPushPreference(fx.joe, { pushToDevice: true });
 	const nextDay = await fx.runAt("2026-08-13T13:00:00Z", sender);
 	assert.equal(nextDay.push.skipped_missed, 1);

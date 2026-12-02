@@ -1051,3 +1051,189 @@ test("G15 job route enforces morning_digest job identity and schema/add-morning-
 	await fx.db.query(migration);
 	await fx.db.query(migration);
 });
+
+type AttentionFixture = Awaited<ReturnType<typeof digestFixture>>;
+
+async function addAttentionUpdates(
+	fx: AttentionFixture,
+	at: string,
+	count: number,
+	kind: "update" | "tour_feedback" = "update",
+	urgent = false,
+) {
+	await fx.db.query("begin");
+	try {
+		await fx.db.query("select set_config('engine.user_id', $1, true)", [
+			fx.joe,
+		]);
+		await fx.db.query(
+			`insert into home_update (user_id, deal_id, kind, what, created_at, attention_urgent)
+			select $1, $2, $3, 'Synthetic update', $4, $5 from generate_series(1, $6)`,
+			[fx.joe, fx.deal, kind, at, urgent, count],
+		);
+		await fx.db.query("commit");
+	} catch (error) {
+		await fx.db.query("rollback");
+		throw error;
+	}
+}
+
+function attentionSender() {
+	const pushes: MorningDigestPushPayload[] = [];
+	const sender: MorningDigestPushSender = {
+		deliver: async (payload) => {
+			pushes.push(payload);
+			return { status: "delivered" };
+		},
+	};
+	return { pushes, sender };
+}
+
+test("The morning job groups a quiet-hours backlog into one push with the opted-in morning summary", async (t) => {
+	const fx = await digestFixture(t);
+	const { pushes, sender } = attentionSender();
+	t.mock.timers.enable({
+		apis: ["Date"],
+		now: Date.parse("2026-06-09T19:00:00Z"),
+	});
+	await fx.setPushPreference(fx.joe, {
+		pushToDevice: true,
+		quietFrom: "22:00",
+		quietUntil: "09:00",
+	});
+	await fx.setMorningPreference(joeCaller, { enabled: true });
+	await addAttentionUpdates(fx, "2026-06-10T04:00:00Z", 25);
+	await addAttentionUpdates(fx, "2026-06-10T13:15:00Z", 1, "tour_feedback");
+	await addAttentionUpdates(fx, "2026-06-10T04:15:00Z", 1, "update", true);
+
+	const note = randomUUID();
+	await fx.db.query(`begin;
+		set local engine.user_id = '${fx.dell}';
+		insert into activity (id, kind, happened_at, summary)
+			values ('${note}', 'note', '2026-06-10T04:15:00Z', 'Synthetic note');
+		insert into activity_about (activity_id, deal_id) values ('${note}', '${fx.deal}');
+		insert into partner_ask (id, author_id, recipient_id, target_kind, deal_id, note_id, created_at)
+			values ('${randomUUID()}', '${fx.dell}', '${fx.joe}', 'deal', '${fx.deal}', '${note}', '2026-06-10T04:15:00Z');
+		commit;`);
+
+	await fx.runAt("2026-06-10T04:30:00Z", sender);
+	assert.deepEqual(pushes.map((push) => push.title).sort(), [
+		"Partner handoff",
+		"Urgent update",
+	]);
+	await fx.runAt("2026-06-10T13:59:00Z", sender);
+	assert.equal(pushes.length, 2);
+
+	t.mock.timers.setTime(Date.parse("2026-06-10T14:00:00Z"));
+	const [status] = await fx.save(digestJob, "morning-summary", {
+		idempotency_key: randomUUID(),
+	});
+	assert.equal(status, 200);
+	await Promise.all([
+		fx.runAt("2026-06-10T14:00:00Z", sender),
+		fx.runAt("2026-06-10T14:00:00Z", sender),
+	]);
+	await fx.runAt("2026-06-10T17:30:00Z", sender);
+	assert.equal(pushes.length, 3);
+	const grouped = pushes[2];
+	assert.equal(grouped?.title, "Morning Sweep");
+	assert.equal(grouped?.attention_count, 26);
+	assert.match(
+		grouped?.body ?? "",
+		/^26 deal updates to review\.\n0 meetings today/,
+	);
+	assert.equal(grouped?.open_url, "/");
+});
+
+test("A daytime overflow collapses for a partner who leaves the optional summary off", async (t) => {
+	const fx = await digestFixture(t);
+	const { pushes, sender } = attentionSender();
+	await fx.setPushPreference(fx.joe, { pushToDevice: true });
+	await addAttentionUpdates(fx, "2026-06-10T16:00:00Z", 25);
+	await addAttentionUpdates(fx, "2026-06-10T16:05:00Z", 1, "tour_feedback");
+	await fx.runAt("2026-06-10T17:29:00Z", sender);
+	assert.equal(pushes.length, 0);
+	await fx.runAt("2026-06-10T17:30:00Z", sender);
+	await fx.runAt("2026-06-10T21:30:00Z", sender);
+	assert.deepEqual(
+		pushes.map(({ title, attention_count, open_url }) => [
+			title,
+			attention_count,
+			open_url,
+		]),
+		[["Morning Sweep", 26, "/updates"]],
+	);
+});
+
+test("Custom Central sweeps follow DST and keep low-priority events for the first daily slot", async (t) => {
+	const fx = await digestFixture(t);
+	const { pushes, sender } = attentionSender();
+	const [status, saved] = await fx.save(joeCaller, "preferences", {
+		idempotency_key: randomUUID(),
+		base_version: 0,
+		time_zone: "America/New_York",
+		quiet_from: null,
+		quiet_until: null,
+		push_to_device: true,
+		sweep_slots: ["02:30", "12:00"],
+	});
+	assert.equal(status, 200);
+	await addAttentionUpdates(fx, "2026-03-08T07:00:00Z", 1);
+	await fx.runAt("2026-03-08T08:29:00Z", sender);
+	assert.equal(pushes.length, 0);
+	await fx.runAt("2026-03-08T08:30:00Z", sender);
+	assert.equal(pushes.length, 1);
+
+	await addAttentionUpdates(fx, "2026-03-08T14:00:00Z", 1, "tour_feedback");
+	await fx.runAt("2026-03-08T17:00:00Z", sender);
+	assert.equal(pushes.length, 1);
+	await fx.runAt("2026-03-09T07:30:00Z", sender);
+	assert.equal(pushes.length, 2);
+
+	const [changed] = await fx.save(joeCaller, "preferences", {
+		idempotency_key: randomUUID(),
+		base_version: saved.base_version,
+		time_zone: "America/New_York",
+		quiet_from: null,
+		quiet_until: null,
+		push_to_device: true,
+		sweep_slots: ["01:30"],
+	});
+	assert.equal(changed, 200);
+	await addAttentionUpdates(fx, "2026-11-01T05:45:00Z", 1);
+	await fx.runAt("2026-11-01T06:30:00Z", sender);
+	assert.equal(pushes.length, 2);
+	await fx.runAt("2026-11-01T07:30:00Z", sender);
+	await fx.runAt("2026-11-01T07:31:00Z", sender);
+	assert.deepEqual(
+		pushes.map(({ scheduled_for }) => scheduled_for),
+		[
+			"2026-03-08T08:30:00.000Z",
+			"2026-03-09T07:30:00.000Z",
+			"2026-11-01T07:30:00.000Z",
+		],
+	);
+});
+
+test("The sweep migration reapplies and rejects an invalid schedule in storage", async (t) => {
+	const fx = await digestFixture(t);
+	const migration = await readSchema("add-attention-sweeps.sql");
+	await fx.db.query(migration);
+	await fx.db.query(migration);
+	await fx.setPushPreference(fx.joe, { pushToDevice: true });
+	await fx.db.query("begin");
+	try {
+		await fx.db.query("select set_config('engine.user_id', $1, true)", [
+			fx.joe,
+		]);
+		await assert.rejects(
+			fx.db.query(
+				"update user_preference set sweep_slots = array['08:00', '08:00'] where user_id = $1",
+				[fx.joe],
+			),
+			{ code: "23514", constraint: "user_preference_sweep_slots" },
+		);
+	} finally {
+		await fx.db.query("rollback");
+	}
+});

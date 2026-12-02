@@ -2877,7 +2877,13 @@ const CHANGEABLE: Record<string, string[]> = {
 		"step_items",
 		"what",
 	],
-	user_preference: ["push_to_device", "quiet_from", "quiet_until", "time_zone"],
+	user_preference: [
+		"push_to_device",
+		"quiet_from",
+		"quiet_until",
+		"sweep_slots",
+		"time_zone",
+	],
 	contract_date_warning_preference: [
 		"delivery_time",
 		"effective_from",
@@ -2903,12 +2909,15 @@ const CHANGEABLE: Record<string, string[]> = {
 		"revision",
 	],
 	morning_digest_delivery: [
+		"attention_count",
+		"attention_kind",
 		"push_attempt_count",
 		"push_delivered_at",
 		"push_error",
 		"push_payload",
 		"push_reserved_at",
 		"push_state",
+		"scheduled_for",
 	],
 	home_mark: [
 		"disposition",
@@ -3120,6 +3129,7 @@ const DEFAULTED: Record<string, string[]> = {
 	record_seen_change: ["acknowledged_at"],
 };
 const REMOVABLE = [
+	"attention_push_event",
 	"deal_document_comment",
 	"doc_action_preference",
 	"doc_standing_job",
@@ -4774,6 +4784,7 @@ test("the engine adds, changes and removes only what its grants name, and emptie
 			table,
 			changeable: CHANGEABLE[table] ?? null,
 			addable: ![
+				"attention_push_event",
 				"census_county",
 				"corporate_vendor",
 				"corporate_vendor_category",

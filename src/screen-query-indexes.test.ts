@@ -318,7 +318,8 @@ test("migration upgrades an older database and is idempotent when applied twice"
 	await door.db.query(`begin;
 		drop index if exists ${dropList};
 		create or replace view next_partner.home_update with (security_barrier = true) as
-			select visible.* from next.home_update u left join next.next_step s on s.deal_id = u.deal_id
+			select ${EXPECTED_HOME_UPDATE_COLUMNS.map((name) => `visible.${name}`).join(", ")}
+			from next.home_update u left join next.next_step s on s.deal_id = u.deal_id
 				and 'deal-item:' || s.id = u.checklist_item_ref
 			cross join lateral jsonb_populate_record(u, jsonb_build_object('what',
 				case when u.checklist_item_ref like 'deal-item:%' and s.id is null

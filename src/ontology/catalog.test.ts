@@ -9,6 +9,13 @@ before(async () => {
 	await setup();
 	// Rewind the current database to the schema the historical publications describe.
 	await db.query(`
+		drop trigger queue_attention_home_update on next.home_update;
+		drop trigger queue_attention_partner_ask on next.partner_ask;
+		drop table next.attention_push_event;
+		alter table next.home_update drop column attention_urgent;
+		alter table next.user_preference drop column sweep_slots;
+		drop function next.queue_attention_push_event(), next.valid_sweep_slots(text[]),
+			next.attention_quiet_end(timestamptz, text, time, time);
 		drop table next.morning_digest_delivery, next.morning_digest_preference;
 		drop table next.record_seen_change, next.record_seen, next.deal_field_restore,
 			next.activity_document_citation, next.deal_document_comment;

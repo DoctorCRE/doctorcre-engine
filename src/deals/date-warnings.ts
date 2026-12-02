@@ -131,7 +131,6 @@ export type ContractDateWarningSweep = {
 
 export type ContractDateWarningPushSummary = {
 	delivered: number;
-	held_quiet: number;
 	skipped_opted_out: number;
 	skipped_missed: number;
 	cancelled: number;
@@ -263,7 +262,6 @@ function warningJobTransaction<T>(
 type ClaimedWarning =
 	| { action: "none" }
 	| { action: "skipped_missed" | "cancelled" | "skipped_opted_out" }
-	| { action: "held_quiet"; id: string }
 	| {
 			action: "deliver";
 			id: string;
@@ -289,7 +287,6 @@ type WarningCandidateRow = {
 	still_eligible: boolean;
 	passed_effective_from: boolean;
 	opted_in: boolean;
-	in_quiet_hours: boolean;
 };
 
 function buildPushPayload(
@@ -366,15 +363,7 @@ async function claimNextWarningPush(
 				and pref.effective_from is not null
 				and w.effective_scheduled_for < pref.effective_from
 			) as passed_effective_from,
-			(coalesce(up.push_to_device, false) and coalesce(pref.push_enabled, true)) as opted_in,
-			coalesce(
-				up.quiet_from is not null and case
-					when up.quiet_from < up.quiet_until
-						then local_clock.local_time >= up.quiet_from and local_clock.local_time < up.quiet_until
-					else local_clock.local_time >= up.quiet_from or local_clock.local_time < up.quiet_until
-				end,
-				false
-			) as in_quiet_hours
+			(coalesce(up.push_to_device, false) and coalesce(pref.push_enabled, true)) as opted_in
 		from next_row w
 		cross join clock
 		join critical_date cd on cd.id = w.critical_date_id
@@ -382,9 +371,6 @@ async function claimNextWarningPush(
 		join app_user owner on owner.id = w.owner_id
 		left join user_preference up on up.user_id = w.owner_id
 		left join contract_date_warning_preference pref on pref.user_id = w.owner_id
-		cross join lateral (
-			select (clock.now_at at time zone coalesce(up.time_zone::text, 'America/Chicago'))::time as local_time
-		) local_clock
 	`.execute(tx);
 
 	if (!row) return { action: "none" };
@@ -420,7 +406,6 @@ async function claimNextWarningPush(
 		`.execute(tx);
 		return { action: "skipped_opted_out" };
 	}
-	if (row.in_quiet_hours) return { action: "held_quiet", id: row.id };
 
 	const payload = buildPushPayload(row);
 	const {
@@ -519,7 +504,6 @@ export async function dispatchContractDateWarningPushes(
 ): Promise<ContractDateWarningPushSummary> {
 	const summary: ContractDateWarningPushSummary = {
 		delivered: 0,
-		held_quiet: 0,
 		skipped_opted_out: 0,
 		skipped_missed: 0,
 		cancelled: 0,
@@ -545,11 +529,7 @@ export async function dispatchContractDateWarningPushes(
 			claimNextWarningPush(tx, now, skipIds),
 		);
 		if (claimed.action === "none") break;
-		if (claimed.action === "held_quiet") {
-			skipIds.push(claimed.id);
-			summary.held_quiet += 1;
-			continue;
-		}
+
 		if (claimed.action !== "deliver") {
 			summary[claimed.action] += 1;
 			continue;

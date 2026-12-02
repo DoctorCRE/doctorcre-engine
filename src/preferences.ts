@@ -8,6 +8,11 @@ import {
 	type WarningOffsetGroup,
 } from "./deals/date-warnings.ts";
 import {
+	DEFAULT_SWEEP_SLOTS,
+	isNotificationClock as isClock,
+	isSweepSlots,
+} from "./doc-preferences.ts";
+import {
 	DEFAULT_MORNING_DIGEST_DELIVERY_TIME,
 	MORNING_DIGEST_CUTOFF_TIME,
 } from "./morning-digest.ts";
@@ -34,15 +39,13 @@ const DEFAULTS = {
 	quiet_from: null,
 	quiet_until: null,
 	push_to_device: false,
+	sweep_slots: [...DEFAULT_SWEEP_SLOTS],
 };
-
-const isClock = (value: unknown): value is string =>
-	typeof value === "string" && /^([01]\d|2[0-3]):[0-5]\d$/.test(value);
 
 async function readPreferences(db: Transaction<DB>, userId: string) {
 	const { rows } = await sql<typeof DEFAULTS>`
 		select time_zone, to_char(quiet_from, 'HH24:MI') as quiet_from,
-			to_char(quiet_until, 'HH24:MI') as quiet_until, push_to_device
+			to_char(quiet_until, 'HH24:MI') as quiet_until, push_to_device, sweep_slots
 		from user_preference where user_id = ${userId}::uuid
 	`.execute(db);
 	const version = await latestChange(db, "user_preference", {
@@ -58,6 +61,7 @@ const shape = {
 	quiet_from: orNull(isClock),
 	quiet_until: orNull(isClock),
 	push_to_device: isBoolean,
+	sweep_slots: optional(isSweepSlots),
 };
 function parse(body: JsonObject) {
 	const request = fit(body, shape, [
@@ -106,15 +110,23 @@ async function savePreferences(tx: Transaction<DB>, request: PreferenceSave) {
 			new Refusal(409, "version_conflict", { current_version }),
 		);
 	const { time_zone, quiet_from, quiet_until, push_to_device } = preference;
-	await sql`
-		insert into user_preference (user_id, time_zone, quiet_from, quiet_until, push_to_device)
-		values (${user.id}, ${time_zone}, ${quiet_from}, ${quiet_until}, ${push_to_device})
-		on conflict (user_id) do update set (time_zone, quiet_from, quiet_until, push_to_device) =
-			(excluded.time_zone, excluded.quiet_from, excluded.quiet_until, excluded.push_to_device)
+	const sweepSlots = preference.sweep_slots?.toSorted();
+	const {
+		rows: [saved],
+	} = await sql<{ sweep_slots: string[] }>`
+		insert into user_preference (user_id, time_zone, quiet_from, quiet_until, push_to_device, sweep_slots)
+		values (${user.id}, ${time_zone}, ${quiet_from}, ${quiet_until}, ${push_to_device},
+			coalesce(${sweepSlots ?? null}::text[], ${DEFAULTS.sweep_slots}::text[]))
+		on conflict (user_id) do update set (time_zone, quiet_from, quiet_until, push_to_device, sweep_slots) =
+			(excluded.time_zone, excluded.quiet_from, excluded.quiet_until, excluded.push_to_device,
+				coalesce(${sweepSlots ?? null}::text[], user_preference.sweep_slots))
+		returning sweep_slots
 	`.execute(tx);
+	if (!saved) throw new Error("Preferences were not saved");
 	return {
 		ok: true,
 		...preference,
+		sweep_slots: saved.sweep_slots,
 		base_version:
 			(await latestChange(tx, "user_preference", { user_id: user.id })) ?? 0,
 	};

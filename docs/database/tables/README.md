@@ -42,6 +42,7 @@
 | [next.activity_about](next.activity_about.md)                                               | 9       |         | BASE TABLE |
 | [next.activity_document_citation](next.activity_document_citation.md)                       | 16      |         | BASE TABLE |
 | [next.app_user](next.app_user.md)                                                           | 5       |         | BASE TABLE |
+| [next.attention_push_event](next.attention_push_event.md)                                   | 5       |         | BASE TABLE |
 | [next.building_ownership](next.building_ownership.md)                                       | 12      |         | BASE TABLE |
 | [next.calendar_agenda](next.calendar_agenda.md)                                             | 7       |         | BASE TABLE |
 | [next.calendar_review_dismissal](next.calendar_review_dismissal.md)                         | 7       |         | BASE TABLE |
@@ -124,7 +125,7 @@
 | [next.follow_up_dispatch](next.follow_up_dispatch.md)                                       | 3       |         | BASE TABLE |
 | [next.home_mark](next.home_mark.md)                                                         | 20      |         | BASE TABLE |
 | [next.home_next_step](next.home_next_step.md)                                               | 24      |         | VIEW       |
-| [next.home_update](next.home_update.md)                                                     | 23      |         | BASE TABLE |
+| [next.home_update](next.home_update.md)                                                     | 24      |         | BASE TABLE |
 | [next.how_found](next.how_found.md)                                                         | 6       |         | BASE TABLE |
 | [next.idea](next.idea.md)                                                                   | 9       |         | BASE TABLE |
 | [next.imported_automatic_phase_move](next.imported_automatic_phase_move.md)                 | 5       |         | BASE TABLE |
@@ -163,7 +164,7 @@
 | [next.market_county](next.market_county.md)                                                 | 7       |         | BASE TABLE |
 | [next.measurement](next.measurement.md)                                                     | 11      |         | BASE TABLE |
 | [next.merged_party](next.merged_party.md)                                                   | 7       |         | BASE TABLE |
-| [next.morning_digest_delivery](next.morning_digest_delivery.md)                             | 13      |         | BASE TABLE |
+| [next.morning_digest_delivery](next.morning_digest_delivery.md)                             | 15      |         | BASE TABLE |
 | [next.morning_digest_preference](next.morning_digest_preference.md)                         | 7       |         | BASE TABLE |
 | [next.national_account](next.national_account.md)                                           | 8       |         | BASE TABLE |
 | [next.national_account_owner](next.national_account_owner.md)                               | 11      |         | BASE TABLE |
@@ -236,7 +237,7 @@
 | [next.tour_stop](next.tour_stop.md)                                                         | 9       |         | BASE TABLE |
 | [next.typical_length](next.typical_length.md)                                               | 7       |         | BASE TABLE |
 | [next.updates_filing_check](next.updates_filing_check.md)                                   | 3       |         | BASE TABLE |
-| [next.user_preference](next.user_preference.md)                                             | 10      |         | BASE TABLE |
+| [next.user_preference](next.user_preference.md)                                             | 11      |         | BASE TABLE |
 | [next.vendor_loan_program](next.vendor_loan_program.md)                                     | 8       |         | BASE TABLE |
 | [next.vendor_track_record](next.vendor_track_record.md)                                     | 6       |         | VIEW       |
 | [next.vendor_vertical](next.vendor_vertical.md)                                             | 9       |         | BASE TABLE |
@@ -264,6 +265,7 @@
 | next.activity_entry                           | jsonb               | a activity                                                                                                                                                                                                                  | FUNCTION |
 | next.admit_doc_skill_push                     | trigger             |                                                                                                                                                                                                                             | FUNCTION |
 | next.apply_lead_stage_move                    | trigger             |                                                                                                                                                                                                                             | FUNCTION |
+| next.attention_quiet_end                      | timestamptz         | at_time timestamp with time zone, zone text, starts time without time zone, ends time without time zone                                                                                                                     | FUNCTION |
 | next.bind_doc_turn_attachments                | trigger             |                                                                                                                                                                                                                             | FUNCTION |
 | next.calendar_agenda_monotonic                | trigger             |                                                                                                                                                                                                                             | FUNCTION |
 | next.candidate_review                         | trigger             |                                                                                                                                                                                                                             | FUNCTION |
@@ -603,6 +605,7 @@
 | next.property_town_current                    | bool                | saved property_market_city                                                                                                                                                                                                  | FUNCTION |
 | next.propose_critical_dates                   | void                | wanted uuid                                                                                                                                                                                                                 | FUNCTION |
 | next.protect_knowledge_history                | void                |                                                                                                                                                                                                                             | FUNCTION |
+| next.queue_attention_push_event               | trigger             |                                                                                                                                                                                                                             | FUNCTION |
 | next.queue_email_filing                       | void                | email_id uuid                                                                                                                                                                                                               | FUNCTION |
 | next.queue_email_split                        | void                | email_id uuid                                                                                                                                                                                                               | FUNCTION |
 | next.queue_email_summary                      | void                | email_id uuid                                                                                                                                                                                                               | FUNCTION |
@@ -647,6 +650,7 @@
 | next.tstz_dist                                | interval            | timestamp with time zone, timestamp with time zone                                                                                                                                                                          | FUNCTION |
 | next.valid_evidence_locators                  | bool                | locators text[]                                                                                                                                                                                                             | FUNCTION |
 | next.valid_knowledge_amounts                  | bool                | metric text, quantity numeric, upper_quantity numeric, base_quantity numeric                                                                                                                                                | FUNCTION |
+| next.valid_sweep_slots                        | bool                | slots text[]                                                                                                                                                                                                                | FUNCTION |
 | next.valid_warning_offsets                    | bool                | offsets smallint[]                                                                                                                                                                                                          | FUNCTION |
 | next.validate_workflow_placements             | void                | wanted uuid, wanted_version integer                                                                                                                                                                                         | FUNCTION |
 | next.vendor_outreach_session                  | record              | wanted_vendor uuid                                                                                                                                                                                                          | FUNCTION |

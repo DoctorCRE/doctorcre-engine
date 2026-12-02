@@ -2,18 +2,19 @@
 
 ## Columns
 
-| Name                | Type                     | Default | Nullable | Children | Parents                           | Comment |
-| ------------------- | ------------------------ | ------- | -------- | -------- | --------------------------------- | ------- |
-| changed_at          | timestamp with time zone |         | false    |          |                                   |         |
-| changed_by_job      | text                     |         | true     |          | [next.job](next.job.md)           |         |
-| changed_by_user_id  | uuid                     |         | true     |          | [next.app_user](next.app_user.md) |         |
-| changed_for_user_id | uuid                     |         | true     |          | [next.app_user](next.app_user.md) |         |
-| created_at          | timestamp with time zone | now()   | false    |          |                                   |         |
-| push_to_device      | boolean                  | false   | false    |          |                                   |         |
-| quiet_from          | time without time zone   |         | true     |          |                                   |         |
-| quiet_until         | time without time zone   |         | true     |          |                                   |         |
-| time_zone           | time_zone                |         | false    |          |                                   |         |
-| user_id             | uuid                     |         | false    |          | [next.app_user](next.app_user.md) |         |
+| Name                | Type                     | Default                                            | Nullable | Children | Parents                           | Comment |
+| ------------------- | ------------------------ | -------------------------------------------------- | -------- | -------- | --------------------------------- | ------- |
+| changed_at          | timestamp with time zone |                                                    | false    |          |                                   |         |
+| changed_by_job      | text                     |                                                    | true     |          | [next.job](next.job.md)           |         |
+| changed_by_user_id  | uuid                     |                                                    | true     |          | [next.app_user](next.app_user.md) |         |
+| changed_for_user_id | uuid                     |                                                    | true     |          | [next.app_user](next.app_user.md) |         |
+| created_at          | timestamp with time zone | now()                                              | false    |          |                                   |         |
+| push_to_device      | boolean                  | false                                              | false    |          |                                   |         |
+| quiet_from          | time without time zone   |                                                    | true     |          |                                   |         |
+| quiet_until         | time without time zone   |                                                    | true     |          |                                   |         |
+| sweep_slots         | text[]                   | ARRAY['08:00'::text, '12:30'::text, '16:30'::text] | false    |          |                                   |         |
+| time_zone           | time_zone                |                                                    | false    |          |                                   |         |
+| user_id             | uuid                     |                                                    | false    |          | [next.app_user](next.app_user.md) |         |
 
 ## Viewpoints
 
@@ -34,6 +35,8 @@
 | user_preference_pkey                       | PRIMARY KEY | PRIMARY KEY (user_id)                                                                                                                |
 | user_preference_push_to_device_not_null    | n           | NOT NULL push_to_device                                                                                                              |
 | user_preference_quiet_hours                | CHECK       | CHECK ((((quiet_from IS NULL) = (quiet_until IS NULL)) AND (quiet_from <> quiet_until)))                                             |
+| user_preference_sweep_slots                | CHECK       | CHECK (valid_sweep_slots(sweep_slots))                                                                                               |
+| user_preference_sweep_slots_not_null       | n           | NOT NULL sweep_slots                                                                                                                 |
 | user_preference_time_zone_not_null         | n           | NOT NULL time_zone                                                                                                                   |
 | user_preference_user_id_fkey               | FOREIGN KEY | FOREIGN KEY (user_id) REFERENCES app_user(id)                                                                                        |
 | user_preference_user_id_not_null           | n           | NOT NULL user_id                                                                                                                     |

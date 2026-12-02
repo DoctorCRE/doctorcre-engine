@@ -11,6 +11,21 @@ import type { PartnerSessionEnv } from "./partner-session.ts";
 import { fit, isUuid, orNull } from "./request-shape.ts";
 import { SaveRefusal } from "./save.ts";
 
+export const DEFAULT_SWEEP_SLOTS = ["08:00", "12:30", "16:30"] as const;
+
+export const isNotificationClock = (value: unknown): value is string =>
+	typeof value === "string" && /^([01]\d|2[0-3]):[0-5]\d$/.test(value);
+
+export function isSweepSlots(value: unknown): value is string[] {
+	return (
+		Array.isArray(value) &&
+		value.length > 0 &&
+		value.length <= 24 * 60 &&
+		value.every(isNotificationClock) &&
+		new Set(value).size === value.length
+	);
+}
+
 type DocPreference = {
 	key: z.infer<typeof preferenceProposal>["key"];
 	label: string;

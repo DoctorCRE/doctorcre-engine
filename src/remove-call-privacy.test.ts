@@ -40,6 +40,7 @@ before(async () => {
 		drop function keep_call_recorder();
 		alter table activity drop column call_owner_user_id;
 		alter table next_step drop column completion_outcome;
+		alter table home_update drop column attention_urgent;
 		drop function complete_next_step(uuid, timestamptz, text, text),
 			lock_claude_decision_grant(uuid, uuid, text, text);
 		${OLD_CALL_VISIBLE_TO}
@@ -182,6 +183,7 @@ test("replaying call privacy, phase history and step upgrades matches a fresh bu
 	const screenIndexes = await readSchema("add-screen-query-indexes.sql");
 	await db.query(screenIndexes);
 	await db.query(screenIndexes);
+	await db.query(await readSchema("add-attention-sweeps.sql"));
 	assert.deepEqual(await columns(db, phaseView), [
 		...previousColumns,
 		{ name: "source_event_id", type: "uuid" },

@@ -7,7 +7,11 @@ import type { DB } from "../next-database.d.ts";
 import { answerNextSave, type NextSaveEnv } from "../next-door.ts";
 import { fit } from "../request-shape.ts";
 import { isUuid } from "../uuid.ts";
-import { activeOpenDeal, dealAttention } from "./attention.ts";
+import {
+	activeOpenDeal,
+	criticalDateAttentionReason,
+	dealAttention,
+} from "./attention.ts";
 import { selectDealState } from "./next-board.ts";
 import { hasForecastDate, planFactsOf, planForRead } from "./plan-read.ts";
 
@@ -199,8 +203,9 @@ export async function sweepDealAttentionAlerts(
 		);
 		await sql`
 			with inserted as (
-				insert into home_update (user_id, deal_id, what, held_until)
-				select user_id, deal_id, what, held_until
+				insert into home_update (user_id, deal_id, what, held_until, attention_urgent)
+				select user_id, deal_id, what, case when what <> ${criticalDateAttentionReason} then held_until end,
+					what = ${criticalDateAttentionReason}
 				from unnest(
 					${toAlert.map((target) => target.owner_user_id)}::uuid[],
 					${toAlert.map((target) => target.deal_id)}::uuid[],

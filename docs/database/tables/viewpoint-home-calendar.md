@@ -2,6 +2,21 @@
 
 Each line shows a connection. The foreign keys below name the exact columns.
 
+### Attention push event
+
+```mermaid
+---
+config:
+  layout: elk
+  flowchart:
+    htmlLabels: false
+---
+flowchart LR
+  center["Attention push event"]
+  n0["Users and jobs (area)"]
+  center --- n0
+```
+
 ### Calendar agenda
 
 ```mermaid
@@ -183,6 +198,7 @@ flowchart LR
 
 | From table and columns                                                                                              | To table and columns                                                                                           |
 | ------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------- |
+| [attention_push_event](next.attention_push_event.md) (`user_id`)                                                    | [app_user](next.app_user.md) (`id`)                                                                            |
 | [calendar_agenda](next.calendar_agenda.md) (`changed_by_user_id`)                                                   | [app_user](next.app_user.md) (`id`)                                                                            |
 | [calendar_agenda](next.calendar_agenda.md) (`changed_for_user_id`)                                                  | [app_user](next.app_user.md) (`id`)                                                                            |
 | [calendar_agenda](next.calendar_agenda.md) (`user_id`)                                                              | [app_user](next.app_user.md) (`id`)                                                                            |
@@ -248,10 +264,11 @@ flowchart LR
 
 Numbers count foreign keys between the two areas.
 
-[Activity](viewpoint-activity.md) (12) · [Changes and preferences](viewpoint-changes-preferences.md) (3) · [Deals](viewpoint-deals.md) (3) · [Doc](viewpoint-doc.md) (3) · [Email](viewpoint-email.md) (1) · [Knowledge](viewpoint-knowledge.md) (1) · [Leases](viewpoint-leases.md) (1) · [Offers](viewpoint-offers.md) (1) · [People](viewpoint-people.md) (2) · [Property](viewpoint-property.md) (1) · [Relationships](viewpoint-relationships.md) (4) · [Users and jobs](viewpoint-users-jobs.md) (26) · [Vendors and territories](viewpoint-vendors-territories.md) (1)
+[Activity](viewpoint-activity.md) (12) · [Changes and preferences](viewpoint-changes-preferences.md) (3) · [Deals](viewpoint-deals.md) (3) · [Doc](viewpoint-doc.md) (3) · [Email](viewpoint-email.md) (1) · [Knowledge](viewpoint-knowledge.md) (1) · [Leases](viewpoint-leases.md) (1) · [Offers](viewpoint-offers.md) (1) · [People](viewpoint-people.md) (2) · [Property](viewpoint-property.md) (1) · [Relationships](viewpoint-relationships.md) (4) · [Users and jobs](viewpoint-users-jobs.md) (27) · [Vendors and territories](viewpoint-vendors-territories.md) (1)
 
 ## Tables
 
+- [Attention push event](next.attention_push_event.md)
 - [Calendar agenda](next.calendar_agenda.md)
 - [Calendar review dismissal](next.calendar_review_dismissal.md)
 - [Contract date warning](next.contract_date_warning.md)

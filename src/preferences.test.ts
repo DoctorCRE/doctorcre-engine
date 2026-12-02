@@ -38,6 +38,7 @@ test("A partner with no saved preferences reads the defaults", async () => {
 		quiet_from: null,
 		quiet_until: null,
 		push_to_device: false,
+		sweep_slots: ["08:00", "12:30", "16:30"],
 		base_version: 0,
 	});
 });
@@ -62,16 +63,30 @@ test("Saving preferences checks the zone, quiet hours and version", async () => 
 	await refused({ quiet_until: "22:00" }, "invalid_field_value");
 	await refused({ quiet_until: null }, "invalid_field_value");
 	await refused({ quiet_from: "24:00" }, "invalid_field_value");
+	for (const sweep_slots of [
+		[],
+		["08:00", "08:00"],
+		["8:00"],
+		["24:00"],
+		null,
+	]) {
+		assert.deepEqual(
+			(await refused({ sweep_slots }, "invalid_field_value")).fields,
+			["sweep_slots"],
+		);
+	}
 
 	const [status, saved] = await save(alex, "preferences", {
 		idempotency_key: randomUUID(),
 		base_version: 0,
 		...preferences,
+		sweep_slots: ["14:10", "06:45"],
 	});
 	assert.equal(status, 200);
 	assert.equal(typeof saved.base_version, "number");
 	assert.deepEqual(await read(alex), {
 		...preferences,
+		sweep_slots: ["06:45", "14:10"],
 		base_version: saved.base_version,
 	});
 	assert.deepEqual((await read(blair)).time_zone, "America/Chicago");
@@ -89,6 +104,12 @@ test("Saving preferences checks the zone, quiet hours and version", async () => 
 		quiet_until: null,
 	});
 	assert.equal((await read(alex)).quiet_from, null);
+	assert.deepEqual((await read(alex)).sweep_slots, ["06:45", "14:10"]);
+	assert.deepEqual((await read(blair)).sweep_slots, [
+		"08:00",
+		"12:30",
+		"16:30",
+	]);
 	assert.ok(Number(cleared.base_version) > Number(saved.base_version));
 });
 

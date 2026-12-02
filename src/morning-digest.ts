@@ -1,6 +1,11 @@
 import { Hono } from "hono";
 import { sql, type Transaction } from "kysely";
 import { Refusal, refuse } from "./answer.ts";
+import {
+	type AttentionPushKind,
+	attentionBacklog,
+	sweepAttentionPushes,
+} from "./attention-sweeps.ts";
 import { warningKindLabel } from "./deals/date-warnings.ts";
 import { openDealExists } from "./deals/next-read.ts";
 import { failureKind } from "./failure.ts";
@@ -52,7 +57,8 @@ export type MorningDigestPushPayload = {
 	scheduled_for: string;
 	title: string;
 	body: string;
-	open_url: "/";
+	open_url: "/" | "/updates";
+	attention_count?: number;
 	counts: MorningDigestCounts;
 	contract_warning_line: string | null;
 };
@@ -172,8 +178,6 @@ async function sweepMorningDigests(
 		order by e.user_id
 	`.execute(tx);
 
-	if (candidates.length === 0) return { created: 0, existing: 0 };
-
 	const inserted = await sql<{ id: string }>`
 		insert into morning_digest_delivery (
 			user_id, summary_on, scheduled_for, dedupe_key
@@ -189,6 +193,7 @@ async function sweepMorningDigests(
 		returning id
 	`.execute(tx);
 
+	await sweepAttentionPushes(tx, nowIso);
 	return {
 		created: inserted.rows.length,
 		existing: candidates.length - inserted.rows.length,
@@ -278,6 +283,34 @@ async function readAuthorizedDigestFacts(
 	});
 }
 
+const emptyDigestCounts: MorningDigestCounts = {
+	meetings_today: 0,
+	late_steps: 0,
+	due_today_steps: 0,
+	waiting_replies: 0,
+	contract_warnings_due_today: 0,
+};
+
+function attentionPushContent(kind: AttentionPushKind, count: number | null) {
+	switch (kind) {
+		case "urgent":
+			return { title: "Urgent update", body: "Open Updates for details." };
+		case "critical_date":
+			return { title: "Critical date", body: "Open Updates for details." };
+		case "direct_handoff":
+			return {
+				title: "Partner handoff",
+				body: "A partner sent you a direct handoff.",
+			};
+		case "deal_sweep":
+		case "morning_sweep":
+			return {
+				title: kind === "morning_sweep" ? "Morning Sweep" : "Deal Sweep",
+				body: `${plural(count ?? 0, "deal update")} to review.`,
+			};
+	}
+}
+
 type ClaimedDigest =
 	| { action: "none" }
 	| { action: "skipped_expired" | "cancelled" | "skipped_opted_out" }
@@ -304,6 +337,10 @@ type DigestCandidateRow = {
 	passed_effective_from: boolean;
 	opted_in: boolean;
 	in_quiet_hours: boolean;
+	has_attention_backlog: boolean;
+	attention_kind: AttentionPushKind | null;
+	attention_count: number | null;
+	include_summary: boolean;
 };
 
 async function claimNextMorningDigestPush(
@@ -327,7 +364,7 @@ async function claimNextMorningDigestPush(
 			left join morning_digest_preference pref on pref.user_id = d.user_id
 			cross join lateral (
 				select case
-					when d.push_state = 'pending' then
+					when d.push_state = 'pending' and d.attention_kind is null then
 						(d.summary_on + coalesce(pref.delivery_time, time '07:30'))
 							at time zone 'America/Chicago'
 					else d.scheduled_for
@@ -335,42 +372,37 @@ async function claimNextMorningDigestPush(
 			) schedule
 			where d.push_state in ('pending', 'retry_ready')
 				and (
-					d.summary_on < clock.today
-					or clock.now_at >= (d.summary_on + time '12:00') at time zone 'America/Chicago'
-					or schedule.effective_scheduled_for <= clock.now_at
+					schedule.effective_scheduled_for <= clock.now_at
+					or (d.attention_kind is null and clock.now_at >= (d.summary_on + time '12:00') at time zone 'America/Chicago')
 				)
 				and not (d.id = any(${heldQuietIds}::uuid[]))
-			order by d.summary_on, schedule.effective_scheduled_for, d.id
+			order by case when d.attention_kind in ('urgent', 'critical_date', 'direct_handoff') then 0 else 1 end,
+				d.summary_on, schedule.effective_scheduled_for, d.id
 			limit 1
 			for update of d skip locked
 		)
-		select d.id, d.user_id, u.slug as user_slug, d.summary_on::text,
+		select d.id, d.user_id, u.slug as user_slug, coalesce(d.summary_on, clock.today)::text as summary_on,
 			d.effective_scheduled_for::text as scheduled_for, d.dedupe_key, d.push_payload,
-			(d.summary_on < clock.today) as missed_day,
-			(clock.now_at >= d.cutoff_at) as past_noon_cutoff,
+			d.attention_kind, d.attention_count,
+			(d.attention_kind is null and d.summary_on < clock.today) as missed_day,
+			(d.attention_kind is null and clock.now_at >= d.cutoff_at) as past_noon_cutoff,
 			u.is_account_partner as still_partner,
 			(
-				d.push_state = 'pending'
+				d.attention_kind is null and d.push_state = 'pending'
 				and pref.effective_from is not null
 				and d.effective_scheduled_for < pref.effective_from
 			) as passed_effective_from,
-			(coalesce(up.push_to_device, false) and coalesce(pref.enabled, false)) as opted_in,
-			coalesce(
-				up.quiet_from is not null and case
-					when up.quiet_from < up.quiet_until
-						then local_clock.local_time >= up.quiet_from and local_clock.local_time < up.quiet_until
-					else local_clock.local_time >= up.quiet_from or local_clock.local_time < up.quiet_until
-				end,
-				false
-			) as in_quiet_hours
+			(coalesce(p.push_to_device, false) and (d.attention_kind is not null or coalesce(pref.enabled, false))) as opted_in,
+			(d.summary_on = clock.today and clock.now_at < d.cutoff_at and pref.enabled
+				and (pref.effective_from is null or pref.effective_from <= d.effective_scheduled_for)) as include_summary,
+			(attention_quiet_end(clock.now_at, p.time_zone::text, p.quiet_from, p.quiet_until) is not null)
+				as in_quiet_hours,
+			(d.attention_kind is null and d.push_state = 'pending' and ${attentionBacklog(nowIso)}) as has_attention_backlog
 		from next_row d
 		cross join clock
 		join app_user u on u.id = d.user_id
-		left join user_preference up on up.user_id = d.user_id
+		left join user_preference p on p.user_id = d.user_id
 		left join morning_digest_preference pref on pref.user_id = d.user_id
-		cross join lateral (
-			select (clock.now_at at time zone coalesce(up.time_zone::text, 'America/Chicago'))::time as local_time
-		) local_clock
 	`.execute(tx);
 
 	if (!row) return { action: "none" };
@@ -414,28 +446,49 @@ async function claimNextMorningDigestPush(
 		`.execute(tx);
 		return { action: "skipped_opted_out" };
 	}
-	if (row.in_quiet_hours) return { action: "held_quiet", id: row.id };
+	const grouped =
+		row.attention_kind === "morning_sweep" ||
+		row.attention_kind === "deal_sweep";
+	if (
+		(row.in_quiet_hours && (grouped || !row.attention_kind)) ||
+		row.has_attention_backlog
+	)
+		return { action: "held_quiet", id: row.id };
 
 	let payload = row.push_payload;
 	if (!payload) {
-		const { counts, contractWarningLine } = await readAuthorizedDigestFacts(
-			reader,
-			row.user_id,
-			row.user_slug,
-			row.summary_on,
-			nowIso,
-		);
+		const includeSummary = !row.attention_kind || row.include_summary;
+		const { counts, contractWarningLine } = includeSummary
+			? await readAuthorizedDigestFacts(
+					reader,
+					row.user_id,
+					row.user_slug,
+					row.summary_on,
+					nowIso,
+				)
+			: { counts: emptyDigestCounts, contractWarningLine: null };
+		const summaryBody = includeSummary
+			? formatDigestBody(counts, contractWarningLine)
+			: null;
+		const attention =
+			row.attention_kind &&
+			attentionPushContent(row.attention_kind, row.attention_count);
 		payload = {
 			dedupe_key: row.dedupe_key,
 			delivery_id: row.id,
 			user_id: row.user_id,
 			summary_on: row.summary_on,
 			scheduled_for: new Date(row.scheduled_for).toISOString(),
-			title: "Morning summary",
-			body: formatDigestBody(counts, contractWarningLine),
-			open_url: "/",
+			title: attention ? attention.title : "Morning summary",
+			body: [attention ? attention.body : null, summaryBody]
+				.filter(Boolean)
+				.join("\n"),
+			open_url: attention && !summaryBody ? "/updates" : "/",
 			counts,
 			contract_warning_line: contractWarningLine,
+			...(row.attention_count !== null && {
+				attention_count: row.attention_count,
+			}),
 		};
 	}
 
@@ -479,7 +532,7 @@ async function reconcileReservedPushes(
 			select d.id, d.dedupe_key, d.push_reserved_at::text as reserved_at, d.push_attempt_count
 			from morning_digest_delivery d
 			where d.push_state = 'reserved'
-				and d.summary_on <= (${nowIso}::timestamptz at time zone 'America/Chicago')::date
+				and d.scheduled_for <= ${nowIso}::timestamptz
 				and (
 					d.push_error is not null
 					or d.push_reserved_at <= ${nowIso}::timestamptz - interval '5 minutes'

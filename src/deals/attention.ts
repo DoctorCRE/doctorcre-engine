@@ -73,6 +73,9 @@ export const unansweredBoardMail = unansweredMail(
 	sql<boolean>`true`,
 );
 
+export const criticalDateAttentionReason =
+	"A critical date is within 7 days or past and not done.";
+
 export const attentionFrom = ({
 	lastActivity = sql`(select max(a.happened_at) from activity_about ab
 		join activity a on a.id = ab.activity_id where ab.deal_id = d.id)`,
@@ -90,7 +93,7 @@ export const attentionFrom = ({
 				and s.due_on < days.today
 			having min(s.due_on) is not null
 			union all
-			select 2, 'A critical date is within 7 days or past and not done.',
+			select 2, ${criticalDateAttentionReason}::text,
 				(min(cd.due_on) - 7)::text
 			from critical_date cd
 			where cd.deal_id = d.id and cd.status in ('proposed', 'open')
