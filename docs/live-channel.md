@@ -50,11 +50,11 @@ The engine keeps one table, `src/live/topics.ts`, mapping each stamped table to 
 | `doc_turn`                                                                                                                                | Doc queue code, at each turn state change                     | `user:<turn owner>` tabs   |
 | `doc_work`                                                                                                                                | Doc queue code, when a turn or judgment job is ready to claim | `user:<owner>` Mac         |
 | `partner_ping`                                                                                                                            | A save that creates work for the other partner (row C1)       | `user:<that partner>` Mac  |
-| `reply_delivery`                                                                                                                          | `change` rows of an approved `reply_draft`                    | `job:outlook-outbox`       |
-| `meeting_record`                                                                                                                          | `activity` inserts for meetings stamped `call_capture`        | `job:capture`              |
+| `reply_delivery`                                                                                                                          | Committed approval of a `reply_draft`                         | `job:outlook-outbox`       |
+| `meeting_record`                                                                                                                          | Published after a meeting recording is stored (C3)            | `job:capture`              |
 | `day`                                                                                                                                     | The due-time table, at midnight Central                       | `tab` (both partners)      |
 
-Unit U10 adds the Studio job notices. An approved reply will send a `reply_delivery` notice to the outbox in addition to its `reply_draft` record notice to the tabs.
+An approved reply sends a `reply_delivery` notice to the outbox and a `reply_draft` record notice to the tabs. Meeting activity saves send the ordinary `meeting` notice to tabs.
 
 A notice uses an opaque key when a table's key can contain an address or an external identifier. Knowledge tables whose history the writer role cannot read have an explicit protected entry in the topic table.
 
@@ -116,7 +116,7 @@ A Doc link connects to `GET /api/engine/doc/link/live` with `Authorization: Bear
 
 A Studio program upgrades `GET /jobs/live` behind the `/jobs` Cloudflare Access audience. It uses the Studio service token and names its registered job in `Engine-Job`, as other job calls do. The engine tags the socket with that slug. Jobs can reconnect with `after=<epoch>:<seq>` to replay their own notices or receive a reset.
 
-Before enabling the Studio listeners, register `outlook-outbox` and `capture` in `next.job` following the existing job registration rules. The outbox's reply reads and delivery saves keep their existing `mail_capture` stamp. The current capture poll still reads confirmed meeting records from the old Worker's `/capture/session`. C3 needs to cover that source before retiring the poll.
+Before enabling the Studio listeners, register `outlook-outbox` and `capture` in `next.job` following the existing job registration rules. The outbox's reply reads and delivery saves keep their existing `mail_capture` stamp. Meeting recordings still land through the old Worker, where the capture poll reads confirmed records from `/capture/session`. C3 needs to connect that source before retiring the poll.
 
 ## Deal presence
 

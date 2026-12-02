@@ -1,9 +1,10 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { after, before, test } from "node:test";
-import { z } from "zod";
 import { doorTest } from "../test-door.ts";
+import { publishLiveNotices } from "./publish.ts";
 import { channelTest } from "./test-channel.ts";
+import { eventAudiences } from "./topics.ts";
 
 const { db, setup, cleanup, request, save } = doorTest();
 const outbox = { job: "outlook-outbox" };
@@ -55,7 +56,7 @@ test("the Studio live door requires Jobs Access, a registered job and an upgrade
 	}
 });
 
-test("approved reply and capture saves reach only their Studio job, including on reconnect", async (t) => {
+test("job sockets isolate reply approvals and published recording notices, including replay", async (t) => {
 	const channel = channelTest(t);
 	const bindings = {
 		LIVE_CHANNEL: {
@@ -169,13 +170,7 @@ test("approved reply and capture saves reach only their Studio job, including on
 	);
 	const meetingBody = await meeting.json();
 	assert.equal(meeting.status, 201, JSON.stringify(meetingBody));
-	const { activity_id } = z
-		.object({ activity_id: z.guid() })
-		.parse(meetingBody);
-	assert.partialDeepStrictEqual(captureSocket.frames, [
-		hello,
-		{ type: "notice", topic: "meeting_record", id: activity_id },
-	]);
+	assert.deepEqual(captureSocket.frames, [hello]);
 	assert.equal(outboxSocket.frames.length, 2);
 	assert.deepEqual(mailSocket.frames, [hello]);
 	assert.deepEqual(
@@ -187,15 +182,36 @@ test("approved reply and capture saves reach only their Studio job, including on
 		[undefined, "reply_draft", "activity", "meeting"],
 	);
 
+	const recordingId = randomUUID();
+	const tabFrames = tab.frames.slice();
+	await publishLiveNotices(bindings, [
+		{
+			topic: "meeting_record",
+			id: recordingId,
+			version: null,
+			audience: eventAudiences.meeting_record,
+		},
+	]);
+	assert.equal(captureSocket.frames.length, 2);
+	assert.partialDeepStrictEqual(captureSocket.frames[1], {
+		type: "notice",
+		topic: "meeting_record",
+		id: recordingId,
+	});
+	assert.equal(outboxSocket.frames.length, 2);
+	assert.deepEqual(mailSocket.frames, [hello]);
+	assert.deepEqual(tab.frames, tabFrames);
+
 	channel.wake();
 	const resumed = await connect(
 		outbox,
 		`live?after=${encodeURIComponent(`${hello.epoch}:0`)}`,
 	);
-	assert.partialDeepStrictEqual(resumed.frames, [
-		outboxSocket.frames[1],
-		{ type: "hello", epoch: hello.epoch },
-	]);
+	assert.deepEqual(resumed.frames.slice(0, -1), [outboxSocket.frames[1]]);
+	assert.partialDeepStrictEqual(resumed.frames.at(-1), {
+		type: "hello",
+		epoch: hello.epoch,
+	});
 	const reset = await connect(outbox, "live?after=wrong-epoch%3A0");
 	assert.partialDeepStrictEqual(reset.frames, [
 		{ type: "reset", epoch: hello.epoch },

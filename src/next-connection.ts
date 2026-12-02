@@ -80,7 +80,11 @@ async function collectNotices(tx: Transaction<DB>, start: string) {
 			case when c.table_name = 'activity' then coalesce(
 				c.new_value ->> 'kind', c.old_value ->> 'kind',
 				(select kind from activity where id = (c.record ->> 'id')::uuid)
-			) = 'meeting' end as is_meeting
+			) = 'meeting' end as is_meeting,
+			case when c.table_name = 'reply_draft' and c.action = 'update' and c.new_value ? 'revision'
+				then exists (select from reply_draft where id = (c.record ->> 'id')::uuid
+					and revision = (c.new_value ->> 'revision')::integer and status = 'approved')
+				else false end as is_reply_approval
 		from change c
 		where c.id > ${start} and c.saved_in = pg_current_xact_id_if_assigned()
 		order by c.id

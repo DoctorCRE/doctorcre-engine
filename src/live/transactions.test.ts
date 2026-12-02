@@ -178,7 +178,7 @@ test("the Doc, partner ping and day topics name their documented audiences", () 
 	assert.deepEqual(eventAudiences.day, { kind: "tabs" });
 });
 
-test("a meeting saved by capture publishes activity and meeting notices to tabs", async () => {
+test("a capture meeting without a recording publishes only tab notices", async () => {
 	const live = liveCapture();
 	const meeting = randomUUID();
 	await db.query(
@@ -203,7 +203,7 @@ test("a meeting saved by capture publishes activity and meeting notices to tabs"
 	]);
 });
 
-test("an approved reply publishes its record notice to tabs", async () => {
+test("a pending reply edit stays on tabs and a committed approval also notifies the outbox", async () => {
 	const live = liveCapture();
 	const email = randomUUID();
 	const draft = randomUUID();
@@ -238,12 +238,39 @@ test("an approved reply publishes its record notice to tabs", async () => {
 		await sql`select set_config('engine.user_id', ${partner}, true)`.execute(
 			tx,
 		);
-		await sql`update reply_draft set status = 'approved', to_address = 'sender@example.test',
-			cc_address = 'copy@example.test' where id = ${draft}`.execute(tx);
+		await sql`update reply_draft set subject = 'Example revised reply' where id = ${draft}`.execute(
+			tx,
+		);
 	});
 	assert.equal(live.batches[1]?.notices.length, 1);
 	assert.partialDeepStrictEqual(live.batches[1], {
 		notices: [{ topic: "reply_draft", id: draft, audience: { kind: "tabs" } }],
+	});
+	await live.save(async (tx) => {
+		await sql`select set_config('engine.user_id', ${partner}, true)`.execute(
+			tx,
+		);
+		await sql`update reply_draft set status = 'approved', to_address = 'sender@example.test',
+			cc_address = 'copy@example.test' where id = ${draft}`.execute(tx);
+	});
+	const {
+		rows: [approval],
+	} = await db.query<{ id: string }>(
+		"select max(id) as id from change where table_name = 'reply_draft' and record ->> 'id' = $1",
+		[draft],
+	);
+	assert.ok(approval);
+	assert.equal(live.batches[2]?.notices.length, 2);
+	assert.partialDeepStrictEqual(live.batches[2], {
+		notices: [
+			{ topic: "reply_draft", id: draft, audience: { kind: "tabs" } },
+			{
+				topic: "reply_delivery",
+				id: draft,
+				version: Number(approval.id),
+				audience: { kind: "job", slug: "outlook-outbox" },
+			},
+		],
 	});
 });
 
