@@ -7,7 +7,8 @@ import { doorTest } from "./test-door.ts";
 import { closeTestPools } from "./test-pool.ts";
 
 function feedTest(registerCleanup: (cleanup: () => Promise<void>) => void) {
-	const feed = doorTest();
+	const created = new Set<"database" | "writer" | "reader">();
+	const feed = doorTest((resource) => created.add(resource));
 	const database = new URL(feed.connectionString).pathname.slice(1);
 	const writer = new URL(feed.writerUrl).username;
 	const reader = new URL(feed.readerUrl).username;
@@ -15,8 +16,9 @@ function feedTest(registerCleanup: (cleanup: () => Promise<void>) => void) {
 		mock.restoreAll();
 		await feed.db.end();
 		await closeTestPools(database);
-		await dropTestDatabase(database);
-		await asAdmin(`drop role if exists ${writer}, ${reader}`);
+		if (created.has("database")) await dropTestDatabase(database);
+		if (created.has("writer")) await asAdmin(`drop role ${writer}`);
+		if (created.has("reader")) await asAdmin(`drop role ${reader}`);
 	});
 	return feed;
 }
@@ -239,7 +241,9 @@ test("A failed feed setup drops its database and any created role", async (t) =>
 	const feed = feedTest((cleanup) => t.after(cleanup));
 	const database = new URL(feed.connectionString).pathname.slice(1);
 	const writer = new URL(feed.writerUrl).username;
-	await asAdmin(`create role ${writer}`);
+	const reader = new URL(feed.readerUrl).username;
+	await asAdmin(`create role ${reader}`);
+	t.after(() => asAdmin(`drop role ${reader}`));
 	await assert.rejects(feed.setup(), { code: "42710" });
 	t.after(async () => {
 		const { rows } = await db.query<{ remains: boolean }>(
