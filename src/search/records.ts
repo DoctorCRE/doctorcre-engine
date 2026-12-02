@@ -84,12 +84,16 @@ export function searchRecordsQuery(
 		? sql``
 		: sql`, deal_refs as materialized (
 			select deal_id, min(value) as ref from outside_id
-			where source = 'old_system' and deal_id is not null group by deal_id
+			where deal_id is not null
+				and value !~* '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$'
+			group by deal_id
 		)`;
-	const dealRefColumn = (id: Expression<string>) =>
+	const dealRefJson = (id: Expression<string>) =>
 		connector
 			? sql``
-			: sql`, coalesce((select ref from deal_refs where deal_id = ${id}), ${id}::text) as ref`;
+			: sql` || coalesce((
+				select jsonb_build_object('ref', ref) from deal_refs where deal_id = ${id}
+			), '{}'::jsonb)`;
 
 	return sql<SearchRecords>`
 		with matched_parties as materialized (
@@ -124,8 +128,9 @@ export function searchRecordsQuery(
 					), p.id::text)
 					from party_role r where r.party_id = p.id and ${searchableLead}
 				) as lead_id, coalesce((
-					select jsonb_agg(to_jsonb(link) order by lower(link.name), link.id) from (
-						select d.id, d.name ${dealRefColumn(sql.ref("d.id"))}
+					select jsonb_agg(to_jsonb(link) ${dealRefJson(sql.ref("link.id"))}
+						order by lower(link.name), link.id) from (
+						select d.id, d.name
 						from deal d where d.id in (${partySearchDealIds(sql`p.id`)})
 						order by lower(d.name), d.id limit ${connector?.limit ?? 20}
 					) link
@@ -133,8 +138,9 @@ export function searchRecordsQuery(
 				from matched_parties p
 			) result
 		), '[]') as parties, coalesce((
-			select jsonb_agg(to_jsonb(result) order by lower(result.name), result.id)
-			from (select id, name, phase, owner ${dealRefColumn(sql.ref("current_deals.id"))}
+			select jsonb_agg(to_jsonb(result) ${dealRefJson(sql.ref("result.id"))}
+				order by lower(result.name), result.id)
+			from (select id, name, phase, owner
 				from (${deals}) current_deals) result
 		), '[]') as deals, ${files} as files
 	`;
