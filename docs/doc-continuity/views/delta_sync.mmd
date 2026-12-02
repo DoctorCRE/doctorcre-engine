@@ -1,0 +1,26 @@
+flowchart TD
+    n0(["Eligible Mac chat claim"]):::terminal
+    n1["Find authorized branch prefix<br/>and frozen predecessor state"]:::stage
+    n2{{"Native pointer passes claim checks?"}}:::gate
+    n3["Project full safe history<br/>and working state"]:::step
+    n4{{"Cursor relative to this branch?"}}:::gate
+    n5["Send delta after exact cursor"]:::step
+    n6["Use parent pointer at exact predecessor"]:::step
+    n7(["Fresh input"]):::terminal
+    n8(["Resume input"]):::terminal
+    n9(["Fork input with a new native ID"]):::terminal
+    n0 -->|"Identify AppThread and runner"| n1
+    n1 -->|"Owner, branch, boundary, TTL, live sources"| n2
+    n2 -->|"Unavailable, revoked, or provider switch"| n3
+    n2 -->|"Eligible pointer"| n4
+    n4 -->|"Current branch and safe delta"| n5
+    n4 -->|"Parent exactly at predecessor"| n6
+    n4 -->|"Past anchor or delta unavailable"| n3
+    n3 -->|"Authorized history and state"| n7
+    n5 -->|"Current turn, delta, and state"| n8
+    n6 -->|"Keep parent unchanged"| n9
+    classDef stage fill:#dcebf8,stroke:#315675,color:#10283b
+    classDef step fill:#edf3f8,stroke:#597187,color:#132638
+    classDef worker fill:#d7f0e8,stroke:#357369,color:#133c36
+    classDef gate fill:#fff0c9,stroke:#89641f,color:#3f2b0b
+    classDef terminal fill:#f0f0f0,stroke:#666666,color:#202020
