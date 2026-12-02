@@ -1,0 +1,23 @@
+flowchart TD
+  n0["KD-4 · Store draft and its predecessor edges"]:::step
+  n1{{"KD-5 and KD-6 · Result of confirmation"}}:::gate
+  n2(["Saved draft · Predecessor stays eligible"]):::terminal
+  n3(["Reference lesson · Historical retrieval only"]):::terminal
+  n4["Approved revision · Effective on business day"]:::step
+  n5{{"KD-7 · Is this the reader’s qualifying current revision?"}}:::gate
+  n6(["Predecessor evaluated on its own eligibility"]):::terminal
+  n7(["Return eligible replacement · Suppress predecessor"]):::terminal
+
+  n0 -->|"Validated draft rows"| n1
+  n1 -->|"save_draft commits draft"| n2
+  n1 -->|"approve_live commits lesson as reference"| n3
+  n1 -->|"approve_live commits approved"| n4
+  n4 -->|"Fresh search or full read"| n5
+  n5 -->|"Noncurrent, expired, or inaccessible"| n6
+  n5 -->|"Current, effective, visible, and exact edge version"| n7
+
+  classDef stage fill:#dcebf8,stroke:#315675,color:#233b52;
+  classDef step fill:#edf3f8,stroke:#597187,color:#233b52;
+  classDef worker fill:#d7f0e8,stroke:#357369,color:#214942;
+  classDef gate fill:#fff0c9,stroke:#89641f,color:#5b410f;
+  classDef terminal fill:#f0f0f0,stroke:#666666,color:#303030;

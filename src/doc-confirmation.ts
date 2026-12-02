@@ -3,6 +3,13 @@ import { type Expression, sql, type Transaction } from "kysely";
 import { z } from "zod";
 import { Refusal } from "./answer.ts";
 import type { Json, JsonObject } from "./database.d.ts";
+import {
+	knowledgeDraftAction,
+	knowledgeDraftEdits,
+	knowledgeDraftProposal,
+	saveKnowledgeDraftConfirmation,
+	withoutKnowledgeDraftContext,
+} from "./doc-knowledge-draft.ts";
 import { preferenceAnswer, writeDocPreference } from "./doc-preferences.ts";
 import {
 	docPlanLineId,
@@ -28,6 +35,7 @@ import { ACTING_USER } from "./next-save.ts";
 import { changePendingDraft, storeReplyDraft } from "./reply-drafts.ts";
 import { fit, isStoredText } from "./request-shape.ts";
 import { SaveRefusal } from "./save.ts";
+import { isArguments } from "./save-door.ts";
 import { isUuid } from "./uuid.ts";
 
 const uuid = z.string().refine(isUuid);
@@ -126,8 +134,17 @@ const editsSchema = z.union([
 ]);
 const confirmation = {
 	idempotency_key: isUuid,
-	edits: (value: unknown): value is z.infer<typeof editsSchema> =>
-		editsSchema.safeParse(value).success,
+	edits: (value: unknown): value is z.infer<typeof editsSchema> | undefined =>
+		editsSchema.optional().safeParse(value).success,
+};
+const knowledgeConfirmation = {
+	idempotency_key: isUuid,
+	action: (value: unknown): value is z.infer<typeof knowledgeDraftAction> =>
+		knowledgeDraftAction.safeParse(value).success,
+	edits: (
+		value: unknown,
+	): value is z.infer<typeof knowledgeDraftEdits> | undefined =>
+		knowledgeDraftEdits.optional().safeParse(value).success,
 };
 
 export async function confirmDocSave(
@@ -151,7 +168,9 @@ export async function confirmDocSave(
 		(body) => {
 			const id = c.req.param("id");
 			if (!isUuid(id)) return new Refusal(404, "not_found");
-			const args = fit(body, confirmation, ["idempotency_key", "edits"]);
+			const args = Object.hasOwn(body, "action")
+				? fit(body, knowledgeConfirmation, ["idempotency_key", "action"])
+				: fit(body, confirmation, ["idempotency_key"]);
 			if (args instanceof Refusal) return args;
 			return {
 				...args,
@@ -159,7 +178,8 @@ export async function confirmDocSave(
 				idempotency_key: args.idempotency_key.toLowerCase(),
 			};
 		},
-		async (tx, { turn_id, idempotency_key, edits }) => {
+		async (tx, request) => {
+			const { turn_id, idempotency_key, edits } = request;
 			const {
 				rows: [turn],
 			} = await sql<{
@@ -168,8 +188,9 @@ export async function confirmDocSave(
 				conversation_id: string;
 				owner_user_id: string;
 				confirmation_key: string | null;
+				state: string;
 			}>`
-				select answer, context, conversation_id, owner_user_id, confirmation_key from doc_turn
+				select answer, context, conversation_id, owner_user_id, confirmation_key, state from doc_turn
 				where id = ${turn_id} and owner_user_id = ${ACTING_USER} for update
 			`.execute(tx);
 			if (!turn) return fail(404, "not_found");
@@ -182,6 +203,33 @@ export async function confirmDocSave(
 				await markConfirmed();
 				return { result };
 			};
+			const knowledge =
+				isArguments(turn.answer) &&
+				isArguments(turn.answer.proposal) &&
+				turn.answer.proposal.kind === "knowledge_draft";
+			if ("action" in request) {
+				const proposal =
+					turn.state === "answered" &&
+					isArguments(turn.answer) &&
+					turn.answer.kind === "answer"
+						? knowledgeDraftProposal.safeParse(turn.answer.proposal).data
+						: undefined;
+				if (!proposal) return fail(409, "no_proposal");
+				return confirm(
+					await saveKnowledgeDraftConfirmation(
+						tx,
+						proposal,
+						request.action,
+						request.edits,
+					),
+				);
+			}
+			if (knowledge || edits === undefined)
+				throw new SaveRefusal(
+					new Refusal(400, "missing_required", {
+						fields: [knowledge ? "action" : "edits"],
+					}),
+				);
 			const skill = skillEdits.safeParse(edits).data;
 			if (skill?.kind === "document_template") {
 				const result = await fileDocTemplateArtifact(tx, c.env, turn_id, skill);
@@ -234,7 +282,9 @@ export async function confirmDocSave(
 					result: { kind: proposal.kind, id, existing, href: draftHref(id) },
 				};
 			}
-			const context = draftContext.safeParse(turn.context).data;
+			const context = draftContext.safeParse(
+				withoutKnowledgeDraftContext(turn.context),
+			).data;
 			if (
 				!context ||
 				proposal.target.ref.id !== context.id ||

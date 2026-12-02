@@ -59,6 +59,7 @@ import {
 	readDocEmailCards,
 	requireDocEmailRevision,
 } from "./doc-email.ts";
+import { withoutKnowledgeDraftContext } from "./doc-knowledge-draft.ts";
 import {
 	type DocLinkBackend,
 	type DocReadinessCode,
@@ -231,6 +232,7 @@ const skillTitles = {
 type Ask = {
 	files?: Awaited<ReturnType<typeof parseQuestionFiles>>;
 	key: string;
+	knowledgeDraft?: boolean;
 	edit?: HistoricalEdit;
 	args: {
 		question: string;
@@ -314,6 +316,7 @@ async function parseAsk(
 	const request = {
 		key,
 		args,
+		knowledgeDraft: c.req.query("knowledge_draft") === "1",
 		...(files && { files }),
 		...(historical && { edit: historical }),
 	};
@@ -365,6 +368,33 @@ type Turn = Pick<
 		current: "pending_same" | "changed" | "gone";
 	} | null;
 };
+
+function projectKnowledgeDraft(turn: Turn, compatible: boolean): Turn {
+	if (compatible) return turn;
+	const { answer, confirmation } = turn;
+	return {
+		...turn,
+		answer:
+			isArguments(answer) &&
+			isArguments(answer.proposal) &&
+			answer.proposal.kind === "knowledge_draft"
+				? { ...answer, proposal: null }
+				: answer,
+		confirmation:
+			confirmation?.kind === "knowledge_draft" ? null : confirmation,
+	};
+}
+
+function reservedTurnResponse(
+	c: Context<DocEnv>,
+	{ conversation_id, turn }: { conversation_id: string; turn: Turn },
+	compatible = false,
+) {
+	return c.json(
+		{ conversation_id, turn: projectKnowledgeDraft(turn, compatible) },
+		turn.state === "answered" ? 200 : 202,
+	);
+}
 
 const latestTurn = (
 	conversation: string | RawBuilder<unknown>,
@@ -419,9 +449,7 @@ const queued = sql`t.state = 'queued'`;
 const actingLink = sql`link as materialized (select * from ${docLinkState(ACTING_USER)} l)`;
 const turnFields = sql`t.id, to_jsonb(t.created_at) #>> '{}' as created_at, t.position, t.question,
 	t.has_question_files,
-	case when t.context ? 'second_opinion_of'
-		then nullif(t.context - 'second_opinion_of' - 'opinion_model', '{}'::jsonb)
-		else t.context end as context,
+	nullif(t.context - 'second_opinion_of' - 'opinion_model' - 'knowledge_draft', '{}'::jsonb) as context,
 	t.answer - 'answered_model' as answer, t.idempotency_key,
 	t.context ->> 'second_opinion_of' as second_opinion_of,
 	t.answer -> 'answered_model' as answered_model,
@@ -688,7 +716,11 @@ async function requestSecondOpinion(c: Context<DocEnv>, id: string) {
 
 function opinionContext(context: Turn["context"]) {
 	if (!isArguments(context)) return null;
-	const { tour_evidence: _tourEvidence, ...current } = context;
+	const {
+		tour_evidence: _tourEvidence,
+		knowledge_draft: _knowledgeDraft,
+		...current
+	} = context;
 	return current;
 }
 
@@ -913,7 +945,7 @@ async function forkChat(
 
 async function reserve(
 	tx: DocTransaction,
-	{ key, args, edit, files }: Ask,
+	{ key, args, edit, files, knowledgeDraft }: Ask,
 	{
 		skillLaunch = false,
 		bucket,
@@ -1032,7 +1064,9 @@ async function reserve(
 			order by t.position desc limit 1`.execute(tx)
 		: { rows: [latest] };
 	const previousTurn = standing ? undefined : (fork?.anchor ?? previousAsk);
-	const previous = draftContext.safeParse(previousTurn?.context).data;
+	const previous = draftContext.safeParse(
+		withoutKnowledgeDraftContext(previousTurn?.context),
+	).data;
 	const previousRevision = docEmailContext.safeParse(
 		previousTurn?.context,
 	).data;
@@ -1118,6 +1152,13 @@ async function reserve(
 				},
 			}
 		: context;
+	const turnContext =
+		knowledgeDraft &&
+		!standing &&
+		!skillLaunch &&
+		!(boundContext && "skill" in boundContext)
+			? { ...boundContext, knowledge_draft: true }
+			: boundContext;
 	const answer =
 		active || revision || files || standing || emailQuote || documentClause
 			? null
@@ -1137,7 +1178,7 @@ async function reserve(
 				(conversation_id, owner_user_id, position, idempotency_key, request_hash, question, context, state, answer, has_question_files
 					${answer ? sql`, answered_by` : sql``})
 			values (${conversation_id}, ${ACTING_USER}, ${position}, ${key},
-				${request_hash}, ${args.question}, ${boundContext}, ${state}, ${answer}, ${Boolean(files)}
+				${request_hash}, ${args.question}, ${turnContext}, ${state}, ${answer}, ${Boolean(files)}
 				${answer ? sql`, null` : sql``})
 			returning *
 		), ${actingLink}
@@ -1452,7 +1493,14 @@ async function previewOrCreateShare(
 			select t.id, to_jsonb(t.created_at) #>> '{}' as created_at, t.question,
 				t.answer, t.context, t.share_sources, t.has_question_files ${turnsOnBranch}
 			and t.state = 'answered' order by t.position`.execute(tx);
-			const history = JSON.stringify(rows.map(prepareDocShareTurn));
+			const history = JSON.stringify(
+				rows.map((turn) =>
+					prepareDocShareTurn({
+						...turn,
+						context: withoutKnowledgeDraftContext(turn.context),
+					}),
+				),
+			);
 			const {
 				rows: [projection],
 			} = await sql`
@@ -1557,10 +1605,11 @@ function editedQuestionHash(turn: WaitingAsk, question: string) {
 	if (sortedHash(args) === turn.request_hash)
 		return sortedHash({ ...args, question });
 	// Saved context can be inherited or expanded from a draft reference.
-	const draft = draftContext.safeParse(turn.context).data;
+	const storedContext = withoutKnowledgeDraftContext(turn.context);
+	const draft = draftContext.safeParse(storedContext).data;
 	const context = draft
 		? { kind: draft.kind, id: draft.id, version: draft.version }
-		: turn.context;
+		: storedContext;
 	const explicit = { ...args, context };
 	if (sortedHash(explicit) !== turn.request_hash)
 		throw new Error("Waiting Doc question has inconsistent request arguments");
@@ -1802,6 +1851,7 @@ export function docRoutes() {
 		)
 		.get("/conversations/:id", async (c) => {
 			const id = c.req.param("id");
+			const compatible = c.req.query("knowledge_draft") === "1";
 			if (!isUuid(id)) return reject(404, "not_found");
 			return c.json(
 				await transact(c, async (tx) => {
@@ -1854,7 +1904,7 @@ export function docRoutes() {
 									)
 								: undefined;
 							return {
-								...turn,
+								...projectKnowledgeDraft(turn, compatible),
 								...(approval && { approval }),
 								...(email_draft && { email_draft }),
 							};
@@ -1966,7 +2016,7 @@ export function docRoutes() {
 				const result = await transact(c, (tx) =>
 					reserve(tx, request, { bucket: c.env.DEAL_DOCUMENTS }),
 				);
-				return c.json(result, result.turn.state === "answered" ? 200 : 202);
+				return reservedTurnResponse(c, result, request.knowledgeDraft);
 			},
 		)
 		.post("/turns/:id/second-opinion", (c) =>
@@ -1987,7 +2037,7 @@ export function docRoutes() {
 			const result = await transact(c, (tx) => reserve(tx, request), {
 				expire: false,
 			});
-			return c.json(result, result.turn.state === "answered" ? 200 : 202);
+			return reservedTurnResponse(c, result, request.knowledgeDraft);
 		})
 		.get("/turns/:id/skill-artifact/:sha256", userStamp, openDocSkillArtifact)
 		.post("/turns/:id/confirmation", userStamp, confirmDocSave)

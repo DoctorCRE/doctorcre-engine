@@ -9,6 +9,7 @@ before(async () => {
 	await setup();
 	// Rewind the current database to the schema the historical publications describe.
 	await db.query(`
+		drop function next.lock_knowledge_draft_sources(jsonb);
 		drop function next.deal_active_concepts(uuid), next.live_knowledge_revision(uuid, date),
 			next.knowledge_source_accessible_to(uuid, uuid, uuid, uuid),
 			next.guard_knowledge_supersession() cascade;
