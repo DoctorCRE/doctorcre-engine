@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { createHmac, randomBytes, randomUUID } from "node:crypto";
-import { type TestContext, test } from "node:test";
+import type { TestContext } from "node:test";
 import { fileURLToPath, URL } from "node:url";
 import pg from "pg";
 import { z } from "zod";
@@ -16,11 +16,7 @@ const issuer = "https://app.example.test";
 const resource = "https://engine.example.test/mcp";
 const job = { job: "agent", for_user: "joe" };
 
-test("signed-in Claude decisions", (t) => decisions(t, false));
-test("signed-in Claude decisions on an upgraded copy", (t) =>
-	decisions(t, true));
-
-async function decisions(t: TestContext, upgraded: boolean) {
+export async function decisions(t: TestContext, upgraded: boolean) {
 	const door = doorTest();
 	await door.setup();
 	const { db } = door;
