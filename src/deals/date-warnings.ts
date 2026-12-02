@@ -205,8 +205,6 @@ async function sweepContractDateWarnings(
 		order by e.critical_date_id, e.offset_days, e.owner_id
 	`.execute(tx);
 
-	if (candidates.length === 0) return { created: 0, existing: 0 };
-
 	const inserted = await sql<{ id: string }>`
 		insert into contract_date_warning (
 			critical_date_id, deal_id, applicable_due_on, offset_days,
@@ -231,18 +229,58 @@ async function sweepContractDateWarnings(
 		returning id
 	`.execute(tx);
 
-	await sql`
-		insert into home_update (user_id, deal_id, checklist_item_ref, due_on, what)
-		select user_id, deal_id, checklist_item_ref, due_on, what
-		from unnest(
-			${candidates.map((row) => row.owner_id)}::uuid[],
-			${candidates.map((row) => row.deal_id)}::uuid[],
-			${candidates.map((row) => contractDateWarningRef(row.critical_date_id, row.offset_days))}::text[],
-			${candidates.map((row) => row.applicable_due_on)}::date[],
-			${candidates.map((row) => warningWording(row.kind, row.offset_days))}::text[]
-		) as rows(user_id, deal_id, checklist_item_ref, due_on, what)
-		on conflict (user_id, deal_id, checklist_item_ref, due_on) do nothing
+	const { rows: urgent } = await sql<{ user_id: string; id: string }>`
+		with occurrences as (
+			select user_id, deal_id, checklist_item_ref, due_on, what, urgent
+			from unnest(
+				${candidates.map((row) => row.owner_id)}::uuid[],
+				${candidates.map((row) => row.deal_id)}::uuid[],
+				${candidates.map((row) => contractDateWarningRef(row.critical_date_id, row.offset_days))}::text[],
+				${candidates.map((row) => row.applicable_due_on)}::date[],
+				${candidates.map((row) => warningWording(row.kind, row.offset_days))}::text[],
+				${candidates.map((row) => row.offset_days <= 3)}::boolean[]
+			) as rows(user_id, deal_id, checklist_item_ref, due_on, what, urgent)
+		), near_deadlines as (
+			select d.owner_user_id as user_id, d.id as deal_id, 'critical-date:' || cd.id as checklist_item_ref,
+				cd.due_on, 'Critical date needs attention' as what, true as urgent
+			from (${activeDeals}) d
+			join app_user owner on owner.id = d.owner_user_id and owner.is_account_partner
+			join critical_date cd on cd.deal_id = d.id and cd.status = 'open'
+			cross join lateral (select (${nowIso}::timestamptz at time zone 'America/Chicago')::date as today) clock
+			where cd.due_on between clock.today and clock.today + 3
+				and not exists (
+					select from contract_date_warning w where w.critical_date_id = cd.id
+						and w.applicable_due_on = cd.due_on and w.owner_id = d.owner_user_id
+						and w.offset_days <= 3 and w.warning_on <= clock.today
+				)
+		), notices as (
+			select * from occurrences union all select * from near_deadlines
+		), added as (
+			insert into home_update (user_id, deal_id, checklist_item_ref, due_on, what)
+			select user_id, deal_id, checklist_item_ref, due_on, what from notices
+			on conflict (user_id, deal_id, checklist_item_ref, due_on) do nothing
+			returning user_id, deal_id, checklist_item_ref, due_on, id
+		)
+		select a.user_id, a.id from added a join notices n using (user_id, deal_id, checklist_item_ref, due_on)
+		where n.urgent
 	`.execute(tx);
+
+	if (urgent.length) {
+		// The actual contract warning row owns delivery for its occurrence.
+		await sql`select set_config('engine.job', 'morning_digest', true)`.execute(
+			tx,
+		);
+		await sql`
+			insert into attention_release_assignment (recipient_id, source_kind, source_id, tier)
+			select user_id, 'home_update', id, 1
+			from unnest(${urgent.map((row) => row.user_id)}::uuid[], ${urgent.map((row) => row.id)}::uuid[])
+				as updates(user_id, id)
+			on conflict do nothing
+		`.execute(tx);
+		await sql`select set_config('engine.job', 'contract_date_warnings', true)`.execute(
+			tx,
+		);
+	}
 
 	return {
 		created: inserted.rows.length,

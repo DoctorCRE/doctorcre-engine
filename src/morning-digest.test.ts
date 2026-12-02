@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { type TestContext, test } from "node:test";
+import type { AttentionSweepPush } from "./attention-sweeps.ts";
 import { runContractDateWarnings } from "./deals/date-warnings.ts";
 import {
 	DEFAULT_MORNING_DIGEST_DELIVERY_TIME,
@@ -13,6 +14,7 @@ import {
 	runMorningDigest,
 } from "./morning-digest.ts";
 import { readSchema } from "./test-copy.ts";
+import { workingDocTurn } from "./test-doc-skill-update.ts";
 import { doorTest } from "./test-door.ts";
 
 const joeCaller = { user: "joe" };
@@ -1050,4 +1052,192 @@ test("G15 job route enforces morning_digest job identity and schema/add-morning-
 	const migration = await readSchema("add-morning-digest.sql");
 	await fx.db.query(migration);
 	await fx.db.query(migration);
+});
+
+test("Morning summary sends earlier on its own and combines only when the sweep and summary are both due", async (t) => {
+	for (const [quietUntil, retryReady] of [
+		["07:00", false],
+		["08:30", false],
+		["08:30", true],
+	] as const) {
+		await t.test(
+			`quiet hours end at ${quietUntil} Central, retry ready ${retryReady}`,
+			async (subtest) => {
+				const fx = await digestFixture(subtest);
+				await fx.setPushPreference(fx.joe, {
+					pushToDevice: true,
+					quietFrom: "22:00",
+					quietUntil,
+				});
+				await fx.db.query(
+					`insert into morning_digest_preference (user_id, enabled, delivery_time)
+				values ($1, true, '07:30')`,
+					[fx.joe],
+				);
+				const doc = await workingDocTurn(fx.db, fx.writerUrl, fx.joe, "deal");
+				assert.equal(await doc.finish("result"), 204);
+				await fx.db.query(`begin; set local engine.user_id = '${fx.joe}';
+				update home_update set created_at = '2026-12-02T07:00:00Z' where event_key = '${doc.turn_id}';
+				commit;`);
+				const summary: MorningDigestPushPayload[] = [];
+				const sweep: AttentionSweepPush[] = [];
+				let committed: unknown;
+				const tick = (instant: string) =>
+					runMorningDigest(
+						{
+							DATABASE: { connectionString: fx.readerUrl },
+							DATABASE_WRITER: { connectionString: fx.writerUrl },
+							MORNING_DIGEST_PUSH: {
+								deliver: async (payload) => {
+									summary.push(payload);
+									if (quietUntil === "08:30") {
+										const { rows } = await fx.db.query(
+											`
+								select m.push_state, s.window_at = m.sweep_window_at as fenced,
+									e.reserved_at = m.push_reserved_at as consumed
+								from morning_digest_delivery m
+								join attention_sweep_delivery s on s.user_id = m.user_id
+								join doc_skill_push_event e on e.user_id = m.user_id
+								where m.user_id = $1
+							`,
+											[fx.joe],
+										);
+										committed = rows;
+										return {
+											status: "pre_dispatch_refusal",
+											reason: "Synthetic refusal",
+										};
+									}
+									return { status: "delivered" };
+								},
+							},
+							ATTENTION_SWEEP_PUSH: {
+								deliver: async (payload) => {
+									sweep.push(payload);
+								},
+							},
+						},
+						new Date(instant),
+					);
+				await tick("2026-12-02T13:30:00Z");
+				assert.equal(summary.length, quietUntil === "07:00" ? 1 : 0);
+				assert.deepEqual(sweep, []);
+				await tick("2026-12-02T14:00:00Z");
+				assert.equal(sweep.length, quietUntil === "07:00" ? 1 : 0);
+				if (quietUntil === "08:30") {
+					if (retryReady) {
+						await fx.db.query(
+							`
+							update morning_digest_delivery
+							set push_state = 'retry_ready', push_attempt_count = 1,
+								push_payload = jsonb_build_object(
+									'dedupe_key', dedupe_key, 'delivery_id', id, 'user_id', user_id,
+									'summary_on', summary_on, 'scheduled_for', scheduled_for,
+									'title', 'Morning summary', 'body', 'Example previously prepared summary.',
+									'open_url', '/', 'counts', jsonb_build_object(), 'contract_warning_line', null
+								)
+							where user_id = $1
+						`,
+							[fx.joe],
+						);
+					}
+					const due = "2026-12-02T14:30:00Z";
+					if (!retryReady) {
+						await fx.db.query(`
+							create function refuse_example_sweep() returns trigger language plpgsql as $$
+								begin raise exception 'Synthetic reservation refusal'; end
+							$$;
+							create trigger refuse_example_sweep before update of reserved_at on doc_skill_push_event
+								for each row execute function refuse_example_sweep()
+						`);
+						await assert.rejects(tick(due), /Synthetic reservation refusal/);
+						await fx.db.query(
+							"drop trigger refuse_example_sweep on doc_skill_push_event; drop function refuse_example_sweep()",
+						);
+						const { rows } = await fx.db.query(
+							`
+							select push_state, (select count(*)::int from attention_sweep_delivery where user_id = $1) as sweeps
+							from morning_digest_delivery where user_id = $1
+						`,
+							[fx.joe],
+						);
+						assert.deepEqual(rows, [{ push_state: "pending", sweeps: 0 }]);
+						assert.equal(summary.length, 0);
+					}
+
+					await Promise.all([tick(due), tick(due)]);
+					assert.deepEqual(committed, [
+						{ push_state: "combined", fenced: true, consumed: true },
+					]);
+				}
+				await tick("2026-12-02T14:31:00Z");
+				assert.equal(summary.length, 1);
+				assert.deepEqual(
+					summary[0]?.attention_sweep,
+					quietUntil === "07:00"
+						? undefined
+						: { scheduled_at: "2026-12-02T14:00:00.000Z", item_count: 1 },
+				);
+				assert.equal(sweep.length, quietUntil === "07:00" ? 1 : 0);
+			},
+		);
+	}
+});
+
+test("An opted-out or expired summary leaves the Morning Sweep independently eligible", async (t) => {
+	for (const enabled of [false, true]) {
+		await t.test(
+			enabled ? "after the Central noon cutoff" : "summary off",
+			async (subtest) => {
+				const fx = await digestFixture(subtest);
+				await fx.setPushPreference(fx.joe, {
+					pushToDevice: true,
+					quietFrom: "22:00",
+					quietUntil: "07:00",
+				});
+				await fx.db.query(
+					"insert into morning_digest_preference (user_id, enabled) values ($1, $2)",
+					[fx.joe, enabled],
+				);
+				const doc = await workingDocTurn(fx.db, fx.writerUrl, fx.joe, "deal");
+				assert.equal(await doc.finish("result"), 204);
+				await fx.db.query(`begin; set local engine.user_id = '${fx.joe}';
+				update home_update set created_at = '2026-12-02T07:00:00Z' where event_key = '${doc.turn_id}';
+				commit;`);
+				const summary: MorningDigestPushPayload[] = [];
+				const sweep: AttentionSweepPush[] = [];
+				await runMorningDigest(
+					{
+						DATABASE: { connectionString: fx.readerUrl },
+						DATABASE_WRITER: { connectionString: fx.writerUrl },
+						MORNING_DIGEST_PUSH: {
+							deliver: async (payload) => {
+								summary.push(payload);
+								return undefined;
+							},
+						},
+						ATTENTION_SWEEP_PUSH: {
+							deliver: async (payload) => {
+								sweep.push(payload);
+							},
+						},
+					},
+					new Date(enabled ? "2026-12-02T18:10:00Z" : "2026-12-02T14:00:00Z"),
+				);
+				assert.deepEqual(summary, []);
+				assert.deepEqual(
+					sweep.map(({ window_at, item_count }) => [window_at, item_count]),
+					[["2026-12-02T14:00:00.000Z", 1]],
+				);
+				const { rows } = await fx.db.query(
+					"select push_state, push_error from morning_digest_delivery where user_id = $1",
+					[fx.joe],
+				);
+				assert.deepEqual(
+					rows,
+					enabled ? [{ push_state: "skipped", push_error: "noon_cutoff" }] : [],
+				);
+			},
+		);
+	}
 });

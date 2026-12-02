@@ -1,8 +1,14 @@
 import { Hono } from "hono";
 import { type RawBuilder, sql, type Transaction } from "kysely";
 import { answerNextRead, Refusal, refuse } from "./answer.ts";
+import {
+	type AttentionTier,
+	readActionableDocAttention,
+	readReleasedAttention,
+} from "./attention-sweeps.ts";
 import { isCalendarDate } from "./calendar-date.ts";
 import type { JsonObject } from "./database.d.ts";
+import { readHomeReviewCards } from "./home-inbox-review.ts";
 import {
 	homeUpdateAvailable,
 	homeUpdateScope,
@@ -24,6 +30,10 @@ const LIMIT = 100;
 
 type PersonalTab = "tour_feedback" | "asks";
 type UpdatesTab = PersonalTab | "client_portal";
+const isAttentionTier = (
+	value: string | undefined,
+): AttentionTier | undefined =>
+	value === "1" ? 1 : value === "2" ? 2 : undefined;
 const isPersonalTab = (value: unknown): value is PersonalTab =>
 	value === "tour_feedback" || value === "asks";
 
@@ -47,16 +57,19 @@ type UpdatesQuery = {
 	unreadOnly: boolean;
 	before?: UpdatePosition;
 	paged: boolean;
+	tier?: AttentionTier;
 };
 
 function parseUpdatesQuery(
 	tabs: string[],
 	filters: string[],
 	cursors: string[],
+	tiers: string[],
 ) {
 	const [tab] = tabs;
 	const [unread] = filters;
 	const [cursor] = cursors;
+	const tier = isAttentionTier(tiers[0]);
 	const validTab = (
 		value: string | undefined,
 	): value is UpdatesTab | undefined =>
@@ -69,20 +82,22 @@ function parseUpdatesQuery(
 		(unread !== undefined && unread !== "true" && unread !== "false")
 	)
 		return invalid("unread_only");
+	if (tiers.length && (!tier || tiers.length > 1))
+		return invalid("attention_tier");
 	if (cursors.length > 1) return invalid("before");
 	const unreadOnly = unread === "true";
-	const scope = `${tab ?? "all"}~${unreadOnly ? "unread" : "all"}`;
+	const scope = `${tab ?? "all"}~${unreadOnly ? "unread" : "all"}${tier ? `~tier-${tier}` : ""}`;
 	const paged =
-		tab !== undefined || unread !== undefined || cursor !== undefined;
-	const query = { tab, unreadOnly, scope, paged };
+		tab !== undefined ||
+		unread !== undefined ||
+		cursor !== undefined ||
+		tier !== undefined;
+	const query = { tab, unreadOnly, scope, paged, ...(tier && { tier }) };
 	if (cursor === undefined) return query;
-	const [cursorTab, cursorFilter, time, id, ...extra] = cursor.split("~");
-	if (
-		`${cursorTab}~${cursorFilter}` !== scope ||
-		!isInstant(time) ||
-		!isUuid(id) ||
-		extra.length
-	)
+	const parts = cursor.split("~");
+	const id = parts.pop();
+	const time = parts.pop();
+	if (parts.join("~") !== scope || !isInstant(time) || !isUuid(id))
 		return invalid("before");
 	return { ...query, before: { time, id } };
 }
@@ -111,6 +126,121 @@ async function readUpdates(
 		...((paged || last) && {
 			next_before: last ? `${scope}~${last.page_time}~${last.source_id}` : null,
 		}),
+	};
+}
+
+async function readAttentionUpdates(
+	db: Transaction<DB>,
+	userId: string,
+	{
+		tab,
+		unreadOnly,
+		before,
+		scope,
+		tier,
+	}: UpdatesQuery & { scope: string; tier: AttentionTier },
+	writer?: string,
+) {
+	const {
+		rows: [clock],
+	} = await sql<{ at: string; cursor: string | null; proposal_asks: boolean }>`
+		select now()::text as at, to_char(${before?.time ?? null}::timestamptz at time zone 'UTC',
+			'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') as cursor,
+			exists (select from partner_ask where recipient_id = ${userId}::uuid and proposal_id is not null) as proposal_asks
+	`.execute(db);
+	if (!clock) throw new Error("Updates clock unavailable");
+	const released = await readReleasedAttention(db, userId, clock.at, tier);
+	if (tier === 1 && writer && !tab) {
+		released.push(
+			...(await readActionableDocAttention(writer, userId, clock.at)),
+		);
+	}
+	const updates =
+		tab === "asks" ||
+		!released.some((item) => item.source_kind === "home_update")
+			? []
+			: await readHomeUpdates(db, userId, null, "updates", undefined, {
+					kind: tab === "tour_feedback" ? tab : undefined,
+				});
+	const activeAsks = released.filter(
+		(item) => item.source_kind === "partner_ask",
+	);
+	const asks =
+		tab === "tour_feedback" || !activeAsks.length || clock.proposal_asks
+			? []
+			: await readPartnerAsks(db, userId, { page: {} });
+	const reviewCards =
+		tab ||
+		!released.some(
+			(item) =>
+				item.source_kind === "proposal" || item.source_kind === "reply_draft",
+		)
+			? []
+			: await readHomeReviewCards(db, userId, null, false);
+	const cards = new Map(
+		[...updates, ...asks, ...reviewCards].map((card) => [card.item_id, card]),
+	);
+	const rows = released.flatMap<{
+		time: string;
+		card: { source_id: string; unseen: boolean; [key: string]: unknown };
+	}>((item) => {
+		const card = cards.get(item.item_id);
+		if (card) {
+			const { page_time: _, ...rest } = { page_time: undefined, ...card };
+			return [
+				{ time: item.created_at, card: { ...rest, unseen: item.unseen } },
+			];
+		}
+		if (
+			!item.open_url ||
+			tab === "tour_feedback" ||
+			(tab === "asks" && item.source_kind !== "partner_ask")
+		)
+			return [];
+		const title =
+			item.source_kind === "partner_ask"
+				? "Partner ask"
+				: item.source_kind === "reply_draft"
+					? "Review reply draft"
+					: item.source_kind === "doc_child_job"
+						? "Doc follow-up needs a retry"
+						: "Review suggestion";
+		return [
+			{
+				time: item.created_at,
+				card: {
+					item_id: item.item_id,
+					source_id: item.source_id,
+					proposal_id: item.proposal_id,
+					title,
+					kind: item.source_kind,
+					open_url: item.open_url,
+					unseen: item.unseen,
+					activity_at: new Date(item.created_at).toISOString(),
+				},
+			},
+		];
+	});
+	const unread_count = rows.filter(({ card }) => card.unseen).length;
+	const page = rows
+		.filter(
+			({ time, card }) =>
+				(!unreadOnly || card.unseen) &&
+				(!before ||
+					!clock.cursor ||
+					time < clock.cursor ||
+					(time === clock.cursor && card.source_id > before.id.toLowerCase())),
+		)
+		.sort(
+			(a, b) =>
+				b.time.localeCompare(a.time) ||
+				a.card.source_id.localeCompare(b.card.source_id),
+		);
+	const last = page.length > LIMIT ? page[LIMIT - 1] : undefined;
+	return {
+		unread_count,
+		updates: page.slice(0, LIMIT).map(({ card }) => card),
+		next_before: last ? `${scope}~${last.time}~${last.card.source_id}` : null,
 	};
 }
 
@@ -271,25 +401,49 @@ async function markAllRead(
 	};
 }
 
-export const updates = new Hono<DatabaseEnv>()
+export const updates = new Hono<
+	DatabaseEnv & { Bindings: NextSaveEnv["Bindings"] }
+>()
 	.get("/updates", async (c) => {
 		const query = parseUpdatesQuery(
 			c.req.queries("tab") ?? [],
 			c.req.queries("unread_only") ?? [],
 			c.req.queries("before") ?? [],
+			c.req.queries("attention_tier") ?? [],
 		);
 		if (query instanceof Refusal) return refuse(c, query);
 		return answerNextRead(c, "read-updates", (db, userId) =>
 			query.tab === "client_portal"
 				? Promise.resolve({ available: false })
-				: readUpdates(db, userId, { ...query, tab: query.tab }),
+				: query.tier
+					? readAttentionUpdates(
+							db,
+							userId,
+							{ ...query, tab: query.tab, tier: query.tier },
+							c.env.DATABASE_WRITER?.connectionString,
+						)
+					: readUpdates(db, userId, { ...query, tab: query.tab }),
 		);
 	})
-	.get("/updates/count", (c) =>
-		answerNextRead(c, "read-updates", (db, userId) =>
-			unreadCount(db, sql`${userId}::uuid`),
-		),
-	)
+	.get("/updates/count", async (c) => {
+		const query = parseUpdatesQuery(
+			[],
+			[],
+			[],
+			c.req.queries("attention_tier") ?? [],
+		);
+		if (query instanceof Refusal) return refuse(c, query);
+		return answerNextRead(c, "read-updates", async (db, userId) => {
+			if (!query.tier) return unreadCount(db, sql`${userId}::uuid`);
+			const { unread_count } = await readAttentionUpdates(
+				db,
+				userId,
+				{ ...query, tab: undefined, tier: query.tier },
+				c.env.DATABASE_WRITER?.connectionString,
+			);
+			return { unread_count };
+		});
+	})
 	.get("/updates/filings", async (c) => {
 		const [day, ...extra] = c.req.queries("day") ?? [];
 		if (!isCalendarDate(day) || day < "0001-01-01" || extra.length)

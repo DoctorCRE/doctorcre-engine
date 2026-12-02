@@ -1,4 +1,8 @@
 import { sql, type Transaction } from "kysely";
+import {
+	currentDocPushSource,
+	stageDocPushEvents,
+} from "./attention-sweeps.ts";
 import { docLinkOwnerTransaction } from "./doc-link.ts";
 import {
 	type DocSkillEvent,
@@ -18,7 +22,9 @@ type Delivery = ReturnType<typeof docSkillDestination> & {
 
 export type DocSkillPushBindings = {
 	DATABASE_WRITER?: { connectionString: string };
-	DOC_SKILL_PUSH?: { deliver(event: Delivery): Promise<void> };
+	DOC_SKILL_PUSH?: {
+		deliver(event: Delivery): Promise<void>;
+	};
 };
 
 async function reservePush(tx: Transaction<DB>, owner: string, now: Date) {
@@ -29,11 +35,13 @@ async function reservePush(tx: Transaction<DB>, owner: string, now: Date) {
 			from app_user a left join user_preference p on p.user_id = a.id
 			where a.id = ${owner}
 		), pending as (
-			select e.user_id, e.event_key, p.push
+			select e.user_id, e.event_key, p.push and u.read_at is null and ${currentDocPushSource(tx, now.toISOString())} as push
 			from doc_skill_push_event e
 			join home_update u using (user_id, event_key)
 			cross join preference p
 			where e.user_id = ${owner} and e.reserved_at is null
+				and e.sweep_exempt and e.sweep_window_at is null
+				and u.created_at <= ${now.toISOString()}::timestamptz
 				and (not p.push or p.quiet_from is null or not case
 					when p.quiet_from < p.quiet_until then p.local_time >= p.quiet_from and p.local_time < p.quiet_until
 					else p.local_time >= p.quiet_from or p.local_time < p.quiet_until
@@ -66,6 +74,9 @@ export async function dispatchDocSkillPush(
 			.execute(),
 	);
 	for (const { id: owner } of owners) {
+		await docLinkOwnerTransaction(writer, owner, (tx) =>
+			stageDocPushEvents(tx, owner, now),
+		);
 		for (let sent = 0; sent < 25; sent++) {
 			const event = await docLinkOwnerTransaction(writer, owner, (tx) =>
 				reservePush(tx, owner, now),
