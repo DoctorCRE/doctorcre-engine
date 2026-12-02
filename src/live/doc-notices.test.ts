@@ -78,7 +78,10 @@ function fixture() {
 					assert.equal(request.method, "POST");
 					const payload: { notices: NoticeInput[] } = await request.json();
 					assert.deepEqual(Object.keys(payload), ["notices"]);
-					for (const notice of payload.notices) {
+					const docNotices = payload.notices.filter(
+						({ topic }) => topic === "doc_turn" || topic === "doc_work",
+					);
+					for (const notice of docNotices) {
 						const {
 							rows: [row],
 						} = await db.query<{
@@ -97,9 +100,9 @@ function fixture() {
 								: row,
 						);
 					}
-					notices.push(...payload.notices);
+					notices.push(...docNotices);
 					now += 1000;
-					publishNotices(state, hub, payload.notices, now);
+					publishNotices(state, hub, docNotices, now);
 					return new Response(null, { status: 204 });
 				},
 			};
