@@ -4,6 +4,7 @@ import {
 	type ChannelState,
 	connectSocket,
 	createChannelState,
+	jobTags,
 	type LiveSocket,
 	macLinkTag,
 	macTags,
@@ -19,6 +20,7 @@ export const tabHeaders = {
 	expiry: "x-live-expiry",
 };
 export const macHeaders = { user: tabHeaders.user, link: "x-live-link" };
+export const jobSlugHeader = "x-live-job";
 
 export function isWebSocketUpgrade(request: Request) {
 	return request.headers.get("Upgrade")?.toLowerCase() === "websocket";
@@ -43,6 +45,7 @@ const tabAttachment = z.object({
 	userId: z.guid(),
 	sessionExpiresAt: z.int().positive(),
 });
+const jobAttachment = z.object({ jobSlug: z.string().min(1) });
 const credentialHash = z.string().regex(/^[a-f0-9]{64}$/);
 const session = tabAttachment.pick({ sessionExpiresAt: true }).extend({
 	hash: credentialHash,
@@ -96,6 +99,19 @@ export class LiveChannel {
 		if (pathname === "/mac") return this.#mac(request);
 		if (pathname === "/publish" && request.method === "POST")
 			return this.#publish(request);
+		if (pathname === "/job") {
+			if (request.method !== "GET" || !isWebSocketUpgrade(request))
+				return new Response(null, { status: 426 });
+			const job = jobAttachment.safeParse({
+				jobSlug: request.headers.get(jobSlugHeader),
+			});
+			if (!job.success) return new Response(null, { status: 400 });
+			return this.#connect(
+				jobTags(job.data.jobSlug),
+				job.data,
+				searchParams.get("after"),
+			);
+		}
 		if (pathname !== "/tab" && pathname !== "/session")
 			return new Response(null, { status: 404 });
 		const identity = session.safeParse({
@@ -135,7 +151,6 @@ export class LiveChannel {
 			sessionExpiresAt,
 		});
 		if (!tab.success) return new Response(null, { status: 400 });
-
 		const response = this.#connect(
 			tabTags(tab.data.userId, hash),
 			tab.data,
@@ -179,7 +194,10 @@ export class LiveChannel {
 
 	#connect(
 		tags: string[],
-		attachment: z.infer<typeof tabAttachment> | z.infer<typeof macAttachment>,
+		attachment:
+			| z.infer<typeof tabAttachment>
+			| z.infer<typeof macAttachment>
+			| z.infer<typeof jobAttachment>,
 		after?: string | null,
 	) {
 		const pair = new WebSocketPair();
@@ -254,12 +272,14 @@ export class LiveChannel {
 	}
 
 	webSocketMessage(socket: ChannelSocket, message: string | ArrayBuffer) {
-		if (this.#ctx.getTags(socket).includes("mac")) {
+		const tags = this.#ctx.getTags(socket);
+		if (tags.includes("mac")) {
 			if (socket.readyState === WebSocket.OPEN)
 				setMacReadiness(socket, message);
 			return;
 		}
-		if (tabExpiry(socket) <= Date.now()) return this.alarm();
+		if (tags.includes("tab") && tabExpiry(socket) <= Date.now())
+			return this.alarm();
 	}
 
 	webSocketClose() {
