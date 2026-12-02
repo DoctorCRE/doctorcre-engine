@@ -8,7 +8,7 @@ export type SocketTag =
 	| "tab"
 	| "mac"
 	| "job"
-	| `${"user" | "session" | "link" | "job"}:${string}`;
+	| `${"user" | "session" | "mac" | "job"}:${string}`;
 
 export type Audience =
 	| { readonly kind: "tabs" }
@@ -89,10 +89,12 @@ export const tabTags = (userId: string, session: string): SocketTag[] => [
 	`user:${userId}`,
 	`session:${session}`,
 ];
+export const macLinkTag = (linkId: string): SocketTag => `mac:${linkId}`;
 export const macTags = (userId: string, linkId: string): SocketTag[] => [
 	"mac",
 	`user:${userId}`,
-	`link:${linkId}`,
+	macLinkTag(linkId),
+	`user:${userId}:mac`,
 ];
 export const jobTags = (slug: string): SocketTag[] => ["job", `job:${slug}`];
 

@@ -1,9 +1,12 @@
 import { z } from "zod";
+import { docReadiness } from "../doc-models.ts";
 import {
 	type ChannelState,
 	connectSocket,
 	createChannelState,
 	type LiveSocket,
+	macLinkTag,
+	macTags,
 	tabTags,
 } from "./core.ts";
 
@@ -12,32 +15,42 @@ export const tabHeaders = {
 	session: "x-live-session",
 	expiry: "x-live-expiry",
 };
+export const macHeaders = { user: tabHeaders.user, link: "x-live-link" };
 
 export function isWebSocketUpgrade(request: Request) {
 	return request.headers.get("Upgrade")?.toLowerCase() === "websocket";
 }
 
 type LiveChannelEnv = { LIVE_DOOR?: Service };
-type TabSocket = Pick<
+type ChannelSocket = Pick<
 	WebSocket,
-	"close" | "readyState" | "deserializeAttachment"
+	"close" | "readyState" | "deserializeAttachment" | "serializeAttachment"
 > &
 	LiveSocket;
 type ChannelContext = Pick<DurableObjectState, "setWebSocketAutoResponse"> & {
-	acceptWebSocket(socket: TabSocket, tags: string[]): void;
-	getWebSockets(tag?: string): readonly TabSocket[];
-	getTags(socket: TabSocket): readonly string[];
+	acceptWebSocket(socket: ChannelSocket, tags: string[]): void;
+	getWebSockets(tag?: string): readonly ChannelSocket[];
+	getTags(socket: ChannelSocket): readonly string[];
 	storage: Pick<DurableObjectStorage, "setAlarm" | "deleteAlarm"> & {
 		kv: Pick<SyncKvStorage, "get" | "put">;
 	};
 };
 
-const attachment = z.object({
+const tabAttachment = z.object({
 	userId: z.guid(),
 	sessionExpiresAt: z.int().positive(),
 });
-const session = attachment.pick({ sessionExpiresAt: true }).extend({
-	hash: z.string().regex(/^[a-f0-9]{64}$/),
+const credentialHash = z.string().regex(/^[a-f0-9]{64}$/);
+const session = tabAttachment.pick({ sessionExpiresAt: true }).extend({
+	hash: credentialHash,
+});
+const macAttachment = z.object({
+	userId: z.guid(),
+	readiness: docReadiness.nullable(),
+});
+const macReadinessMessage = z.strictObject({
+	type: z.literal("readiness"),
+	readiness: docReadiness,
 });
 
 type RevokedSessions = Record<string, number>;
@@ -54,6 +67,7 @@ export class LiveChannel {
 
 	async fetch(request: Request) {
 		const { pathname, searchParams } = new URL(request.url);
+		if (pathname === "/mac") return this.#mac(request);
 		if (pathname !== "/tab" && pathname !== "/session")
 			return new Response(null, { status: 404 });
 		const identity = session.safeParse({
@@ -88,22 +102,68 @@ export class LiveChannel {
 			return new Response(null, { status: 426 });
 		if (sessionExpiresAt <= now || (revoked[hash] ?? 0) > now)
 			return new Response(null, { status: 401 });
-		const tab = attachment.safeParse({
+		const tab = tabAttachment.safeParse({
 			userId: request.headers.get(tabHeaders.user),
 			sessionExpiresAt,
 		});
 		if (!tab.success) return new Response(null, { status: 400 });
 
+		const response = this.#connect(
+			tabTags(tab.data.userId, hash),
+			tab.data,
+			searchParams.get("after"),
+		);
+		await this.alarm();
+		return response;
+	}
+
+	#mac(request: Request) {
+		const link = credentialHash.safeParse(request.headers.get(macHeaders.link));
+		if (!link.success) return new Response(null, { status: 400 });
+		const tag = macLinkTag(link.data);
+		const { kv } = this.#ctx.storage;
+		const revokedKey = `revoked-${tag}`;
+		if (request.method === "DELETE") {
+			// A failed fetch can leave an authorized upgrade in flight.
+			kv.put(revokedKey, true);
+			for (const socket of this.#ctx.getWebSockets(tag)) {
+				if (socket.readyState === WebSocket.OPEN)
+					socket.close(1000, "Doc link ended");
+			}
+			return new Response(null, { status: 204 });
+		}
+		if (request.method === "HEAD") {
+			const open = this.#ctx
+				.getWebSockets(tag)
+				.some((socket) => socket.readyState === WebSocket.OPEN);
+			return new Response(null, { status: open ? 204 : 404 });
+		}
+		if (request.method !== "GET" || !isWebSocketUpgrade(request))
+			return new Response(null, { status: 426 });
+		if (kv.get<boolean>(revokedKey)) return new Response(null, { status: 401 });
+		const mac = macAttachment.safeParse({
+			userId: request.headers.get(macHeaders.user),
+			readiness: null,
+		});
+		if (!mac.success) return new Response(null, { status: 400 });
+		return this.#connect(macTags(mac.data.userId, link.data), mac.data);
+	}
+
+	#connect(
+		tags: string[],
+		attachment: z.infer<typeof tabAttachment> | z.infer<typeof macAttachment>,
+		after?: string | null,
+	) {
 		const pair = new WebSocketPair();
 		const socket = pair[1];
-		this.#ctx.acceptWebSocket(socket, tabTags(tab.data.userId, hash));
-		socket.serializeAttachment(tab.data);
+		this.#ctx.acceptWebSocket(socket, tags);
+		socket.serializeAttachment(attachment);
+		const { kv } = this.#ctx.storage;
 		const saved = kv.get<ChannelState>("channel");
 		const state = saved ?? createChannelState(crypto.randomUUID());
 		const evictedSeq = state.evictedSeq;
-		connectSocket(state, this.#ctx, socket, now, searchParams.get("after"));
+		connectSocket(state, this.#ctx, socket, Date.now(), after);
 		if (!saved || state.evictedSeq !== evictedSeq) kv.put("channel", state);
-		await this.alarm();
 		return new Response(null, {
 			status: 101,
 			webSocket: pair[0],
@@ -136,7 +196,12 @@ export class LiveChannel {
 		else await storage.setAlarm(next);
 	}
 
-	webSocketMessage(socket: TabSocket) {
+	webSocketMessage(socket: ChannelSocket, message: string | ArrayBuffer) {
+		if (this.#ctx.getTags(socket).includes("mac")) {
+			if (socket.readyState === WebSocket.OPEN)
+				setMacReadiness(socket, message);
+			return;
+		}
 		if (tabExpiry(socket) <= Date.now()) return this.alarm();
 	}
 
@@ -144,14 +209,31 @@ export class LiveChannel {
 		return this.alarm();
 	}
 
-	webSocketError(socket: TabSocket) {
+	webSocketError(socket: ChannelSocket) {
 		if (socket.readyState === WebSocket.OPEN)
 			socket.close(1011, "WebSocket error");
 		return this.alarm();
 	}
 }
 
-function tabExpiry(socket: TabSocket) {
-	const tab = attachment.safeParse(socket.deserializeAttachment());
+function tabExpiry(socket: ChannelSocket) {
+	const tab = tabAttachment.safeParse(socket.deserializeAttachment());
 	return tab.success ? tab.data.sessionExpiresAt : 0;
+}
+
+function setMacReadiness(socket: ChannelSocket, message: string | ArrayBuffer) {
+	if (typeof message !== "string" || message.length > 128) return;
+	let input: unknown;
+	try {
+		input = JSON.parse(message);
+	} catch {
+		return;
+	}
+	const update = macReadinessMessage.safeParse(input);
+	const mac = macAttachment.safeParse(socket.deserializeAttachment());
+	if (update.success && mac.success)
+		socket.serializeAttachment({
+			...mac.data,
+			readiness: update.data.readiness,
+		});
 }
