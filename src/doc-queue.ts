@@ -409,6 +409,7 @@ async function claimWork(
 		}
 	}
 	const backup = runner === "backup" || runner === "backup_mail";
+	// Read socket readiness once before the row lock. A later recovery leaves one backup answer and a 204 for the Mac.
 	const grace =
 		backup && liveChannel
 			? await readLiveMacGrace(tx, owner, liveChannel)

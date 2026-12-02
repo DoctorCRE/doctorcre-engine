@@ -132,6 +132,8 @@ The Mac keeps its socket open all day and sends a text `ping` every 30 seconds. 
 
 The Mac sends `{ type: "readiness", readiness, ready }` when readiness changes. The default chat provider reports `ready`, `signed_out`, `plan_limited`, or `null` while unknown. The `ready` list names each ready chat provider and includes `mail` when mail is ready. The object keeps the latest value in the socket's attachment across hibernation. The first value is `null` until the Mac sends a report.
 
+Backup reads socket readiness once before taking the claim row lock, so when the Mac becomes ready after that read and backup claims the work, Doc shows one "Answered by backup" reply and the Mac gets `204`.
+
 The move from polling to the socket happens in this order, so a Mac is never shown as off while it still polls:
 
 1. Unit U6 adds the socket door. `GET /api/engine/doc/link` counts a Mac as present when its socket is open or its last claim is recent, as today.
