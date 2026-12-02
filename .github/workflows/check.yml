@@ -9,7 +9,7 @@ on:
 permissions:
   contents: read
 concurrency:
-  group: check-${{ github.event_name }}-${{ github.event.pull_request.number || github.ref }}
+  group: check-${{ github.event_name }}-${{ github.event.pull_request.number || github.sha }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 jobs:
   changes:
@@ -32,7 +32,7 @@ jobs:
             app=false
             while IFS= read -r -d '' path; do
               case "$path" in
-                src/*.test.ts|docs/*.md) ;;
+                src/*|schema/*|scripts/*|docs/*) ;;
                 *) app=true; break ;;
               esac
             done < "$paths"
