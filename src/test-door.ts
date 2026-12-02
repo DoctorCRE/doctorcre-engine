@@ -1,4 +1,5 @@
-import { randomUUID } from "node:crypto";
+import { createPrivateKey, createPublicKey, randomUUID } from "node:crypto";
+import { readFile } from "node:fs/promises";
 import { mock } from "node:test";
 import { exportJWK, generateKeyPair, SignJWT } from "jose";
 import { copyTest } from "./test-copy.ts";
@@ -6,35 +7,41 @@ import { closeTestPools } from "./test-pool.ts";
 import worker from "./worker.ts";
 
 const AUDIENCE = "made-up-jobs-audience";
-// Reuse one ephemeral test keypair per worker process instead of generating RS256 keys per doorTest.
-let sharedAccess:
-	| Promise<{
-			privateKey: Awaited<ReturnType<typeof generateKeyPair>>["privateKey"];
-			jwk: Awaited<ReturnType<typeof exportJWK>> & { kid: string };
-	  }>
-	| undefined;
-function accessKeys() {
-	sharedAccess ??= generateKeyPair("RS256", { extractable: true }).then(
-		async ({ publicKey, privateKey }) => ({
-			privateKey,
-			jwk: { ...(await exportJWK(publicKey)), kid: "made-up-kid" },
-		}),
-	);
-	return sharedAccess;
+let sharedAccess: ReturnType<typeof loadAccessKeys> | undefined;
+async function loadAccessKeys() {
+	const keyFile = process.env.TEST_ACCESS_KEY_FILE;
+	const { privateKey, publicKey } = keyFile
+		? await readFile(keyFile).then((contents) => {
+				const privateKey = createPrivateKey(contents);
+				return { privateKey, publicKey: createPublicKey(privateKey) };
+			})
+		: await generateKeyPair("RS256", { extractable: true });
+	return {
+		privateKey,
+		jwk: { ...(await exportJWK(publicKey)), kid: "made-up-kid" },
+	};
 }
 
 export type Caller = { user: string } | { job: string; for_user?: string };
 type Body = Record<string, unknown>;
 
 // A copy of the new section behind both door entrances: a partner's session or a Studio job's token.
-export function doorTest(
-	created?: (resource: "database" | "writer" | "reader") => void,
-) {
-	const copy = copyTest(() => created?.("database"));
+export function doorTest({
+	created,
+	template,
+}: {
+	created?: (resource: "database" | "writer" | "reader") => void;
+	template?: string;
+} = {}) {
+	const copy = copyTest({
+		databaseCreated: () => created?.("database"),
+		...(template && { template }),
+	});
 	const writer = `door_${randomUUID().replaceAll("-", "")}`;
 	const reader = `${writer}_reader`;
 	const team = `https://${randomUUID()}.example.cloudflareaccess.com`;
-	const access = accessKeys();
+	sharedAccess ??= loadAccessKeys();
+	const access = sharedAccess;
 
 	const setup = async () => {
 		const { jwk } = await access;

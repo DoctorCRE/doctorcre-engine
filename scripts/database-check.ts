@@ -1,10 +1,11 @@
 import { spawn } from "node:child_process";
 import { once } from "node:events";
 import { globSync } from "node:fs";
-import { mkdtempDisposable, readFile } from "node:fs/promises";
+import { mkdtempDisposable, readFile, writeFile } from "node:fs/promises";
 import { availableParallelism, tmpdir } from "node:os";
 import { join } from "node:path";
 import { URL } from "node:url";
+import { exportPKCS8, generateKeyPair } from "jose";
 import pg from "pg";
 import {
 	NoDatabase,
@@ -105,6 +106,13 @@ await withCheckDatabases(() =>
 				await using cache = await mkdtempDisposable(
 					join(tmpdir(), "doctorcre-test-"),
 				);
+				const accessKey = join(cache.path, "access-key.pem");
+				const { privateKey } = await generateKeyPair("RS256", {
+					extractable: true,
+				});
+				await writeFile(accessKey, await exportPKCS8(privateKey), {
+					mode: 0o600,
+				});
 				const mode = process.argv[2];
 				const allTests = globSync("src/**/*.test.ts").sort();
 				const selectedTests =
@@ -125,6 +133,7 @@ await withCheckDatabases(() =>
 					{
 						...env,
 						NODE_COMPILE_CACHE: cache.path,
+						TEST_ACCESS_KEY_FILE: accessKey,
 						TEST_CONNECTION_POOL: "1",
 						TEST_COPY_SNAPSHOT: copySnapshot,
 					},

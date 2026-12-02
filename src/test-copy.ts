@@ -18,7 +18,13 @@ export function useFixturePartners(db: pg.Client) {
 		set expression as (slug in ('partner_a', 'partner_b'))`);
 }
 
-export function copyTest(databaseCreated?: () => void) {
+export function copyTest({
+	databaseCreated,
+	template,
+}: {
+	databaseCreated?: () => void;
+	template?: string;
+} = {}) {
 	const name = testDatabaseName();
 	const url = new URL(
 		process.env.TEST_DATABASE_URL ?? "postgres://postgres@127.0.0.1/postgres",
@@ -29,10 +35,10 @@ export function copyTest(databaseCreated?: () => void) {
 		options: "-c search_path=next -c TimeZone=UTC",
 	});
 	const setup = async () => {
-		const template = process.env.TEST_COPY_SNAPSHOT;
-		assert.ok(template, "Run npm run check");
+		const snapshot = template ?? process.env.TEST_COPY_SNAPSHOT;
+		assert.ok(snapshot, "Run npm run check");
 		await asAdmin(
-			`create database "${name}" template "${template}" strategy file_copy`,
+			`create database "${name}" template "${snapshot}" strategy file_copy`,
 		);
 		databaseCreated?.();
 		await asAdmin(

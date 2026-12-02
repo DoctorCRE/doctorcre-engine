@@ -520,23 +520,36 @@ test("visit receipts are canonical, owner-scoped, reusable and expire after exac
 	await refuses("select prune_record_visit_snapshots()", { code: "42501" });
 });
 
-async function beforeAttentionUpgrade(t: TestContext) {
-	const previous = doorTest();
-	await previous.setup();
-	t.after(previous.cleanup);
-	const { db } = previous;
+const preUpgrade = copyTest();
+let preUpgradeMigration: Promise<string> | undefined;
+after(() => preUpgradeMigration && preUpgrade.cleanup());
+
+async function preparePreUpgrade() {
 	const [schema, migration] = await Promise.all([
 		readSchema("next.sql"),
 		readSchema("add-attention-os.sql"),
 	]);
 	const section = schema.indexOf("-- Partner Attention OS.");
 	assert.ok(section > 0);
+	await preUpgrade.setup();
+	const { db } = preUpgrade;
 	await db.query("drop schema next_partner cascade");
 	await db.query("drop schema next cascade");
 	await db.query("create schema next");
 	await db.query(schema.slice(0, section));
 	await useFixturePartners(db);
-	return { previous, db, migration };
+	// PostgreSQL requires the template to have no connected sessions.
+	await db.end();
+	return migration;
+}
+
+async function beforeAttentionUpgrade(t: TestContext) {
+	preUpgradeMigration ??= preparePreUpgrade();
+	const migration = await preUpgradeMigration;
+	const previous = doorTest({ template: preUpgrade.database });
+	await previous.setup();
+	t.after(previous.cleanup);
+	return { previous, db: previous.db, migration };
 }
 
 test("the populated upgrade backfills once and preserves stamps, marks and held alerts", async (t) => {

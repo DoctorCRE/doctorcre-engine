@@ -8,7 +8,7 @@ import { closeTestPools } from "./test-pool.ts";
 
 function feedTest(registerCleanup: (cleanup: () => Promise<void>) => void) {
 	const created = new Set<"database" | "writer" | "reader">();
-	const feed = doorTest((resource) => created.add(resource));
+	const feed = doorTest({ created: (resource) => created.add(resource) });
 	const database = new URL(feed.connectionString).pathname.slice(1);
 	const writer = new URL(feed.writerUrl).username;
 	const reader = new URL(feed.readerUrl).username;
