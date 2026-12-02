@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { after, before, type TestContext, test } from "node:test";
 import { copyTest, readSchema, useFixturePartners } from "./test-copy.ts";
+import { doorTest } from "./test-door.ts";
 
 const { db, setup, cleanup } = copyTest();
 const id = (suffix: number) =>
@@ -517,7 +518,7 @@ test("visit receipts are canonical, owner-scoped, reusable and expire after exac
 });
 
 test("the populated upgrade backfills once and preserves stamps, marks and held alerts", async (t) => {
-	const previous = copyTest();
+	const previous = doorTest();
 	await previous.setup();
 	t.after(previous.cleanup);
 	const { db } = previous;
@@ -532,13 +533,31 @@ test("the populated upgrade backfills once and preserves stamps, marks and held 
 	await db.query("create schema next");
 	await db.query(schema.slice(0, section));
 	await useFixturePartners(db);
+	const mail = id(25);
+	const legacyDraft = id(26);
 	await db.query(`begin; ${seed}
 		insert into home_mark (user_id, proposal_id, disposition, snoozed_until)
 		values ('${a}', '${proposal}', 'snoozed', '${readAt}');
 		insert into home_update (user_id, deal_id, what, held_until)
 		values ('${a}', '${deal}', 'Example held alert', '${window}');
+		set local engine.job = 'old_system';
+		insert into activity (id, kind, happened_at) values ('${mail}', 'email', '${window}');
+		insert into email (activity_id, message_id, sender, subject, body)
+		values ('${mail}', '<legacy@example.test>', 'sender@example.test', 'Example legacy mail', 'Example body');
+		insert into activity_about (activity_id, deal_id) values ('${mail}', '${deal}');
+		insert into reply_draft (id, email_activity_id, owner_user_id, proposed_by_job, subject, body, evidence)
+		values ('${legacyDraft}', '${mail}', '${a}', 'old_system', 'Example legacy reply', 'Example body', 'Example evidence');
 		commit;
 	`);
+	const home = (path: string) =>
+		previous.request(
+			{ user: "partner_a" },
+			path,
+			{},
+			{
+				HOME_INBOX_READ_SCHEMA: "next",
+			},
+		);
 	const readHistory = async () =>
 		(
 			await db.query(`
@@ -551,6 +570,16 @@ test("the populated upgrade backfills once and preserves stamps, marks and held 
 	const before = await readHistory();
 	for (let pass = 0; pass < 2; pass++) {
 		await db.query(migration);
+		const card = await home(`home/cards/reply_draft:${legacyDraft}`);
+		assert.equal(card.status, 200, await card.text());
+		const dashboard = await home(
+			"home/inbox?view=dashboard&contract=home-inbox.v6",
+		);
+		assert.equal(dashboard.status, 200);
+		assert.match(
+			await dashboard.text(),
+			new RegExp(`reply_draft:${legacyDraft}`),
+		);
 		assert.deepEqual(await readHistory(), before);
 		assert.deepEqual(
 			(await db.query("select ball_user_id, routing_revision from proposal"))

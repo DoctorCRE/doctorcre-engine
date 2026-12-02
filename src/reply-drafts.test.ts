@@ -695,6 +695,24 @@ commit;`);
 		return draft(n);
 	}
 
+	test("draft detail hides an assigned pending reply after its last mailbox copy is removed", async () => {
+		const d = await managedDraft(315);
+		const detail = () => save(managedOwner, `reply-drafts/${d}`, {}, "GET");
+		const [status, visible] = await detail();
+		assert.equal(status, 200);
+		assert.partialDeepStrictEqual(visible, {
+			status: "pending",
+			body: mail.body,
+			source_activity: { id: id(315), body: "Exact reply" },
+		});
+		await db.query(`begin; set local engine.job = 'mail_capture';
+			delete from email_mailbox where activity_id = '${id(315)}'; commit;`);
+		const [hiddenStatus, hidden] = await detail();
+		assert.equal(hiddenStatus, 404);
+		assert.equal(hidden.error, "not_found");
+		assert.ok(!("body" in hidden || "source_activity" in hidden));
+	});
+
 	for (const [n, contract] of [
 		[901, managed],
 		[902, {}],

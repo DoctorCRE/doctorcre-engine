@@ -26,6 +26,7 @@ import {
 	draftSendOutcome,
 	lockReplyReviewConversation,
 	readHomeEmailThread,
+	replyDraftNeedsMailbox,
 	senderLabel,
 	sourceInMailbox,
 } from "./home-email-thread.ts";
@@ -482,7 +483,7 @@ replyDrafts
 				])
 				.select((eb) => [
 					sourceInMailbox(eb.ref("e.activity_id"), userId, {
-						requireMailbox: sql<boolean>`release.draft_id is not null or cancelled.manifest is not null`,
+						requireMailbox: sql<boolean>`${replyDraftNeedsMailbox} or cancelled.manifest is not null`,
 					}).as("source_visible"),
 					jsonObjectFrom(
 						eb

@@ -21,7 +21,6 @@ const callback = "https://claude.ai/api/mcp/auth_callback";
 const secret = randomBytes(32).toString("hex");
 const verifier = "x".repeat(43);
 const challenge = createHash("sha256").update(verifier).digest("base64url");
-const start = Date.parse("2030-01-01T00:00:00Z");
 const day = 86_400_000;
 
 function form(params: Record<string, string>) {
@@ -51,6 +50,11 @@ test("Own Claude through the Worker doors", async (t) => {
 	const { db, setup, cleanup, connectionString } = copyTest();
 	await setup();
 	t.after(cleanup);
+	const {
+		rows: [clock],
+	} = await db.query<{ at: Date }>("select statement_timestamp() as at");
+	assert.ok(clock);
+	const start = clock.at.getTime();
 	const role = `claude_${randomUUID().replaceAll("-", "")}`;
 	await db.query(await readSchema("partner-auth.sql"));
 	await db.query(`create role ${role} login in role engine_partner_auth`);
@@ -656,20 +660,27 @@ test("Own Claude through the Worker doors", async (t) => {
 	await t.test(
 		"refresh reuse revokes a grant issued ahead of the revoking worker's clock",
 		async (sub) => {
-			sub.mock.timers.setTime(start + 60_000);
+			const {
+				rows: [clock],
+			} = await db.query<{ at: Date }>(
+				"select statement_timestamp() + interval '5 minutes' as at",
+			);
+			assert.ok(clock);
+			const ahead = clock.at.getTime();
+			sub.mock.timers.setTime(ahead);
 			const grant = await connect(await issueSession());
 			assert.ok(grant.refresh_token);
 			const rotated = await tokens(await rotate(grant.refresh_token));
 			sub.mock.timers.setTime(start);
 			assert.equal((await rotate(grant.refresh_token)).status, 400);
 			const { rows } = await db.query(
-				`select g.revoked_at = greatest(g.created_at, statement_timestamp()) as clamped
+				`select g.revoked_at = g.created_at as clamped
 			from doctorcre_auth.claude_grant g join doctorcre_auth.claude_token t on t.grant_id = g.id
 			where t.digest = $1`,
 				[createHash("sha256").update(grant.refresh_token).digest("base64url")],
 			);
 			assert.deepEqual(rows, [{ clamped: true }]);
-			sub.mock.timers.setTime(start + 60_000);
+			sub.mock.timers.setTime(ahead);
 			assert.equal((await mcp(rotated.access_token)).status, 401);
 		},
 	);

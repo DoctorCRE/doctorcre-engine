@@ -440,6 +440,12 @@ export async function reserveDueAttentionSweep(
 	await sql`select set_config('engine.user_id', '', true), set_config('engine.job', 'morning_digest', true)`.execute(
 		tx,
 	);
+	await sql`
+		update doc_skill_push_event e set reserved_at = ${at}::timestamptz
+		from attention_sweep_delivery d
+		where e.user_id = ${partner}::uuid and (d.user_id, d.window_at) = (e.user_id, e.sweep_window_at)
+			and e.reserved_at is null and e.sweep_deliver_after <= ${at}::timestamptz
+	`.execute(tx);
 
 	const windows = new Map<
 		string,

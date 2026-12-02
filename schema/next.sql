@@ -10756,6 +10756,8 @@ do $$ begin
 		select r.owner_user_id, 'reply_draft', r.id, 2, null
 		from reply_draft r join app_user u on u.id = r.owner_user_id
 		where u.is_account_partner and r.status in ('pending', 'approved', 'failed')
+			and (r.status <> 'pending' or exists (
+				select from email_mailbox m where m.activity_id = r.email_activity_id))
 		on conflict do nothing;
 	end if;
 end $$;

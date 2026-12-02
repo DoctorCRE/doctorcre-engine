@@ -409,6 +409,66 @@ test("a late sweep includes all 26 eligible Doc rows and does not deliver for op
 	assert.equal(sent.length, 1);
 });
 
+test("a quiet-hours Doc event committed after its sweep reservation is consumed without another push", async (t) => {
+	const fx = doorTest();
+	await fx.setup();
+	t.after(fx.cleanup);
+	await useFixturePartners(fx.db);
+	const owner = randomUUID();
+	await fx.db.query(`begin; set local engine.job = 'old_system';
+		insert into party (id, kind, name) values ('${owner}', 'person', 'Example Partner');
+		insert into app_user (id, slug) values ('${owner}', 'partner_a');
+		insert into user_preference (user_id, time_zone, quiet_from, quiet_until, push_to_device)
+		values ('${owner}', 'America/Chicago', '22:00', '07:00', true);
+		commit;`);
+	const finishOvernight = async () => {
+		const turn = await workingDocTurn(fx.db, fx.writerUrl, owner, "deal");
+		assert.equal(await turn.finish("result"), 204);
+		await fx.db.query(`begin; set local engine.user_id = '${owner}';
+			update home_update set created_at = '2026-12-02T07:00:00Z' where event_key = '${turn.turn_id}';
+			commit;`);
+		return turn.turn_id;
+	};
+	const sweeps: unknown[] = [];
+	const ordinary: unknown[] = [];
+	const env = {
+		DATABASE_WRITER: { connectionString: fx.writerUrl },
+		ATTENTION_SWEEP_PUSH: {
+			deliver: async (event: unknown) => {
+				sweeps.push(event);
+			},
+		},
+		DOC_SKILL_PUSH: {
+			deliver: async (event: unknown) => {
+				ordinary.push(event);
+			},
+		},
+	};
+	const tick = async (at: string) => {
+		const now = new Date(at);
+		await dispatchDocSkillPush(env, now);
+		await runMorningDigest(env, now);
+	};
+	const window = "2026-12-02T14:00:00Z";
+	await finishOvernight();
+	await tick(window);
+	assert.equal(sweeps.length, 1);
+	assert.partialDeepStrictEqual(sweeps[0], { item_count: 1 });
+
+	const late = await finishOvernight();
+	const nextTick = "2026-12-02T14:01:00Z";
+	await tick(nextTick);
+	await tick("2026-12-02T14:02:00Z");
+	assert.equal(sweeps.length, 1);
+	assert.deepEqual(ordinary, []);
+	const { rows } = await fx.db.query(
+		`select sweep_window_at = $2::timestamptz as same_window,
+			reserved_at = $3::timestamptz as consumed from doc_skill_push_event where event_key = $1`,
+		[late, window, nextTick],
+	);
+	assert.deepEqual(rows, [{ same_window: true, consumed: true }]);
+});
+
 test("the checked-in Doc-only scheduled binding delivers quiet-hours events after quiet hours", async (t) => {
 	const config = await readFile(
 		new URL("../wrangler.jsonc", import.meta.url),

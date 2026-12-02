@@ -228,18 +228,6 @@ test("a held reply contributes nothing after its mailbox access is removed", asy
 		await fx.save(partner, "updates/count?attention_tier=2", {}, "GET"),
 		[200, { unread_count: 0 }],
 	);
-
-	const legacy = randomUUID();
-	const legacyEmail = randomUUID();
-	await fx.db.query(`begin; set local engine.job = 'old_system';
-		insert into activity (id, kind, happened_at) values ('${legacyEmail}', 'email', '${at}');
-		insert into email (activity_id, message_id, sender, subject, body)
-		values ('${legacyEmail}', '${legacyEmail}@example.test', 'sender@example.test', 'Example legacy mail', 'Example body');
-		insert into activity_about (activity_id, deal_id) values ('${legacyEmail}', '${deal}');
-		insert into reply_draft (id, email_activity_id, owner_user_id, proposed_by_job, subject, body, evidence)
-		values ('${legacy}', '${legacyEmail}', '${fx.owner}', 'old_system', 'Example legacy reply', 'Example body', 'Example evidence');
-		commit;`);
-	assert.equal((await home(`home/cards/reply_draft:${legacy}`)).status, 200);
 });
 
 test("V2 commits proposal and reply holds, opens exact cards, and releases only pending work", async (t) => {
