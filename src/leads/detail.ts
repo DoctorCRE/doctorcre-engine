@@ -1,4 +1,14 @@
 import { type RawBuilder, sql, type Transaction } from "kysely";
+import type {
+	LeadBoardEntry,
+	LeadCorrespondenceCursor,
+	LeadDetail,
+	LeadDetailFields,
+	LeadWorkspace,
+	NextLeadCorrespondence,
+	NextLeadDetail,
+	NextLeadWorkspace,
+} from "../../shared/leads.ts";
 import { isCalendarDate } from "../calendar-date.ts";
 import { readFiledSendOutcomes } from "../home-email-thread.ts";
 import type { DB as NextDB } from "../next-database.d.ts";
@@ -13,56 +23,18 @@ import { searchableLead } from "../search/records.ts";
 import { UUID } from "../uuid.ts";
 import { readLeadBoard, readNextLeadBoard } from "./board.ts";
 
-type CorrespondenceCursor = { occurred_at: string; id: string };
 export type HistoryCursors = {
-	correspondence: CorrespondenceCursor | null;
+	correspondence: LeadCorrespondenceCursor | null;
 	stageHistory: string | null;
 };
-type Page<Cursor> = {
-	total: number;
-	has_more: boolean;
-	next_cursor: Cursor | null;
-};
-
-// One captured activity and one stage change, as `jsonb` printed them.
-type Correspondence = CorrespondenceCursor & {
-	kind: string;
-	summary: string | null;
-	detail: string | null;
-	source: string | null;
-	connected: boolean | null;
-};
-type StageChange = {
-	event_id: string;
-	mutation_order: string;
-	occurred_at: string;
-	prior_stage: string | null;
-	stage: string;
-	[key: string]: unknown;
-};
-type DetailFields = {
-	phone: string | null;
-	email: string | null;
-	notes: string | null;
-	correspondence_coverage: "captured_entries_only";
-	history_limit: 100;
-	correspondence: Correspondence[];
-	source_email: Correspondence | null;
-	stage_history: StageChange[];
-	correspondence_page: Page<CorrespondenceCursor>;
-	stage_history_page: Page<string>;
-};
-
-type Board = Exclude<
-	Awaited<ReturnType<typeof readLeadBoard>>,
-	{ error: string }
->;
-type BoardLead = Board["leads"][number];
 
 const INSTANT =
 	/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,6})?(?:Z|[+-]\d{2}:\d{2})$/;
 const BIGINT_MAX = 9223372036854775807n;
-const NEXT_STEP: Record<BoardLead["reachability"]["research_state"], string> = {
+const NEXT_STEP: Record<
+	LeadBoardEntry["reachability"]["research_state"],
+	string
+> = {
 	needs_review:
 		"Review discrepancies against original sources before working this record.",
 	verified:
@@ -146,7 +118,7 @@ const detailFields = (
 		: sql`mutation_order < ${stageHistory}::bigint`;
 	return sql<{
 		id: string;
-		fields: DetailFields;
+		fields: LeadDetailFields;
 	}>`with opened_lead as materialized (${sources.lead}),
 	correspondence as materialized (
 		${sources.correspondence}
@@ -240,7 +212,10 @@ const nextDetail = (leadId: string, exact: boolean) => ({
 
 // The old detail merged the board row and the detail fields as one jsonb
 // object, then appended the advice, the label and the research summary.
-function openLead(lead: BoardLead, fields: DetailFields) {
+function openLead<Lead extends LeadBoardEntry>(
+	lead: Lead,
+	fields: LeadDetailFields,
+) {
 	const { handling_advice, strategy, reachability, ...row } = lead;
 	return {
 		...inJsonbOrder({ ...row, ...fields }),
@@ -254,7 +229,7 @@ function openLead(lead: BoardLead, fields: DetailFields) {
 			external_search_performed: false,
 			next_step: NEXT_STEP[reachability.research_state],
 		},
-	};
+	} satisfies LeadDetail;
 }
 
 // The whole board with one lead opened. A lead off the board opens as null.
@@ -272,7 +247,7 @@ export async function readLeadDetail(
 	return {
 		...board,
 		detail: opened && lead ? openLead(lead, opened.fields) : null,
-	};
+	} satisfies LeadWorkspace & { detail: LeadDetail | null };
 }
 
 const filedLeadDocuments = (db: Transaction<NextDB>, lead: string) =>
@@ -343,7 +318,10 @@ export async function readNextLeadDetail(
 	const board = await readNextLeadBoard(db, { partyId: opened?.id ?? null });
 	if ("error" in board) return board;
 	const [lead] = board.leads;
-	if (!opened || !lead) return { ...board, detail: null };
+	if (!opened || !lead)
+		return { ...board, detail: null } satisfies NextLeadWorkspace & {
+			detail: NextLeadDetail | null;
+		};
 	const note_entries = await db
 		.selectFrom("activity_about as link")
 		.innerJoin("activity as a", "a.id", "link.activity_id")
@@ -377,7 +355,7 @@ export async function readNextLeadDetail(
 			.map(({ id }) => id),
 		...(source_email ? [source_email.id] : []),
 	]);
-	const marked = (entry: Correspondence) => {
+	const marked = (entry: NextLeadCorrespondence): NextLeadCorrespondence => {
 		const send_outcome = sendOutcomes.get(entry.id);
 		return send_outcome ? { ...entry, send_outcome } : entry;
 	};
@@ -450,5 +428,5 @@ export async function readNextLeadDetail(
 						: detail.research.next_step,
 			},
 		},
-	};
+	} satisfies NextLeadWorkspace & { detail: NextLeadDetail | null };
 }

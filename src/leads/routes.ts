@@ -1,4 +1,11 @@
 import { Hono } from "hono";
+import type {
+	LeadDetail,
+	LeadWorkspace,
+	NextLeadDetail,
+	NextLeadWorkspace,
+	QuietFollowUps,
+} from "../../shared/leads.ts";
 import {
 	answer,
 	answerNextRead,
@@ -19,6 +26,11 @@ import {
 } from "./detail.ts";
 import { DEFAULT_CADENCE, readQuietFollowUps } from "./quiet-follow-ups.ts";
 import { readReasonsToReachOut } from "./reasons-to-reach-out.ts";
+
+type LeadWorkspaceRead = LeadWorkspace & { detail?: LeadDetail | null };
+type NextLeadWorkspaceRead = NextLeadWorkspace & {
+	detail?: NextLeadDetail | null;
+};
 
 const BOARD_FIELDS = [
 	"workspace",
@@ -52,7 +64,7 @@ leads.get("/leads", async (c) => {
 				: await readNextLeadBoard(db);
 			return "error" in board
 				? new Refusal(422, "unhandled_verb_failure")
-				: board;
+				: (board satisfies NextLeadWorkspaceRead);
 		});
 	return answer(c, "lead-board", async (db) => {
 		const board = leadId
@@ -60,7 +72,7 @@ leads.get("/leads", async (c) => {
 			: await readLeadBoard(db);
 		return "error" in board
 			? new Refusal(422, "unhandled_verb_failure")
-			: board;
+			: (board satisfies LeadWorkspaceRead);
 	});
 });
 
@@ -97,7 +109,7 @@ leads.get("/leads/:lead", async (c) => {
 		const board = await readNextLeadDetail(db, lead, cursors, { exact: true });
 		if ("error" in board) return new Refusal(422, "unhandled_verb_failure");
 		return "detail" in board && board.detail
-			? board
+			? (board satisfies NextLeadWorkspaceRead)
 			: new Refusal(404, "not_found");
 	});
 });
@@ -130,7 +142,7 @@ leads.get("/quiet-follow-ups", async (c) => {
 		);
 		return "error" in quiet
 			? new Refusal(422, "unhandled_verb_failure")
-			: quiet;
+			: (quiet satisfies QuietFollowUps);
 	});
 });
 
