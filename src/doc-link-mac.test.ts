@@ -23,7 +23,7 @@ import {
 	runDocLink,
 } from "../scripts/doc-link.ts";
 import { backends, type LinkOutcome } from "../scripts/doc-link-backends.ts";
-import { macDocPrompt } from "./doc-prompt.ts";
+import { docLinkPromptBoundary, macDocPrompt } from "./doc-prompt.ts";
 import {
 	answered,
 	claimed,
@@ -35,9 +35,9 @@ import {
 	firstClaim,
 	history,
 	judgment,
+	poll as legacyPoll,
 	link,
 	managedSettingsIn,
-	poll,
 	result,
 	runLink,
 	secondClaim,
@@ -48,6 +48,13 @@ import {
 
 before(() => mock.timers.enable({ apis: ["setInterval"] }));
 after(() => mock.timers.reset());
+
+function poll(readiness: string | null, mailReadiness = readiness) {
+	const response = legacyPoll(readiness, mailReadiness);
+	return readiness === "ready"
+		? { ...response, work: `${response.work}, continuity` }
+		: response;
+}
 
 const traceEmail = "72000000-0000-4000-8000-000000000031";
 const traceProposal = "72000000-0000-4000-8000-000000000041";
@@ -738,7 +745,7 @@ test("Doc link leaves a mail job unrun if policy appears after the poll", async 
 	);
 	assert.equal(
 		requests[0]?.headers.get("Doc-Link-Work"),
-		"judgment, email_split, introduction, lead_children, question_files",
+		"judgment, email_split, introduction, lead_children, question_files, continuity",
 	);
 	assert.equal(requests[1]?.headers.get("Doc-Link-Work"), null);
 	assert.equal(errors.mock.calls.length, 1);
@@ -1169,8 +1176,13 @@ test("a native write previews complete long text and exact binary bytes before d
 	}
 });
 
-for (const recovers of [true, false]) {
-	test(`Mac Doc Link ${recovers ? "corrects" : "fails after"} one brokerage refusal on the live claim`, async (t) => {
+for (const { recovers, gateZero } of [
+	{ recovers: true, gateZero: false },
+	{ recovers: false, gateZero: false },
+	{ recovers: true, gateZero: true },
+	{ recovers: false, gateZero: true },
+]) {
+	test(`Mac Doc Link ${recovers ? "corrects" : "fails after"} a ${gateZero ? "fresh read" : "brokerage"} refusal on the live claim`, async (t) => {
 		const item_id = "72000000-0000-4000-8000-000000000073";
 		const source = `knowledge:${item_id}:1`;
 		const question = "How do we handle the construction allowance?";
@@ -1180,18 +1192,23 @@ for (const recovers of [true, false]) {
 			sources: [],
 			proposal: null,
 		};
-		const refusal = {
-			error: "mandatory_advisory_rules_unread",
-			missing_rules: [
-				{
-					item_id,
-					version: 1,
-					title: "Example allowance rule",
-					concept: "example_allowance",
-				},
-			],
-		};
+		const refusal = gateZero
+			? { error: "follow_up_requires_read" }
+			: {
+					error: "mandatory_advisory_rules_unread",
+					missing_rules: [
+						{
+							item_id,
+							version: 1,
+							title: "Example allowance rule",
+							concept: "example_allowance",
+						},
+					],
+				};
 		const fixed = { ...answer, sources: [source] };
+		const sessionId = "946bc5d5-953f-4bc8-8cd7-99e601a0da6b";
+		const captured = gateZero ? { nativeSessionId: sessionId } : {};
+		const reported = gateZero ? { native_session_id: sessionId } : {};
 		const completions: unknown[] = [];
 		let polled = false;
 		let attempts = 0;
@@ -1204,10 +1221,20 @@ for (const recovers of [true, false]) {
 				const request = new Request(url, init);
 				const path = new URL(request.url).pathname;
 				if (path.endsWith("/claim")) {
-					assert.equal(request.headers.get("Doc-Link-Prompt-Boundary"), "4");
+					assert.equal(
+						request.headers.get("Doc-Link-Prompt-Boundary"),
+						docLinkPromptBoundary,
+					);
 					if (polled) return status(401);
 					polled = true;
-					return claimed(question);
+					const response = claimed(question);
+					if (!gateZero) return response;
+					return Response.json({
+						...z.looseObject({}).parse(await response.json()),
+						mode: "fresh",
+						working_state: null,
+						stale_refs: [],
+					});
 				}
 				if (path.endsWith("/mcp")) {
 					assert.equal(request.headers.get("Doc-Claim-Id"), firstClaim);
@@ -1237,7 +1264,15 @@ for (const recovers of [true, false]) {
 				assert.equal(body.claim_id, firstClaim);
 				completions.push(body);
 				return body.kind === "answered" && !read
-					? Response.json({ status: 422, ...refusal }, { status: 422 })
+					? Response.json(
+							{
+								status: 422,
+								...(gateZero && attempts === 2
+									? { fields: ["visuals.0"] }
+									: refusal),
+							},
+							{ status: 422 },
+						)
 					: status(204);
 			},
 		};
@@ -1255,10 +1290,18 @@ for (const recovers of [true, false]) {
 				const input = JSON.parse(task.input);
 				if (++attempts === 1) {
 					assert.equal(input.correction, undefined);
-					return { kind: "answered", answer };
+					if (gateZero) assert.deepEqual(task.nativeSession, { mode: "fresh" });
+					return { kind: "answered", answer, ...captured };
 				}
 				assert.deepEqual(input.correction, { ...refusal, answer });
-				if (!recovers) return { kind: "answered", answer };
+				if (gateZero) {
+					assert.deepEqual(task.nativeSession, {
+						mode: "resume",
+						id: sessionId,
+					});
+					assert.deepEqual(Object.keys(input), ["correction"]);
+				}
+				if (!recovers) return { kind: "answered", answer, ...captured };
 				assert.ok(task.chat);
 				await runtime.fetch(task.chat.url, {
 					method: "POST",
@@ -1271,18 +1314,19 @@ for (const recovers of [true, false]) {
 						},
 					}),
 				});
-				return { kind: "answered", answer: fixed };
+				return { kind: "answered", answer: fixed, ...captured };
 			},
 		);
 		await runDocLink({ engine, claude, credential }, runtime);
 		assert.equal(attempts, 2);
 		assert.deepEqual(completions, [
 			{ claim_id: firstClaim, kind: "started" },
-			{ claim_id: firstClaim, kind: "answered", answer },
+			{ claim_id: firstClaim, kind: "answered", answer, ...reported },
 			{
 				claim_id: firstClaim,
 				kind: "answered",
 				answer: recovers ? fixed : answer,
+				...reported,
 			},
 			...(recovers ? [] : [{ claim_id: firstClaim, kind: "failed" }]),
 		]);

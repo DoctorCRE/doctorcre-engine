@@ -27,6 +27,7 @@ import {
 	isCodexCatalogValid,
 	type LinkOutcome,
 	type ModelTask,
+	nativeSessionId,
 	readJson,
 } from "./doc-link-backends.ts";
 
@@ -76,8 +77,32 @@ export function configuredBackends(config: Config): RegisteredBackend[] {
 		: [{ backend: config.backend, binary: config.binary }];
 }
 
-const claimSchema = z.discriminatedUnion("kind", [
+const turnHistory = z
+	.array(z.object({ question: z.string(), answer: z.json() }))
+	.max(12);
+const projectedState = {
+	working_state: z.json().nullable(),
+	stale_refs: z.array(z.string()),
+};
+const turnDispatch = z.discriminatedUnion("mode", [
+	z.object({ mode: z.undefined().optional(), history: turnHistory }),
 	z.object({
+		mode: z.literal("fresh"),
+		history: turnHistory,
+		ephemeral: z.literal(true).optional(),
+		...projectedState,
+	}),
+	z.object({
+		mode: z.enum(["resume", "fork"]),
+		native_session_id: nativeSessionId,
+		delta_turns: turnHistory,
+		fallback_history: turnHistory,
+		...projectedState,
+	}),
+]);
+
+const turnClaim = z
+	.object({
 		kind: z.literal("turn"),
 		claim_id: z.uuid(),
 		claim_until: z.iso.datetime({ offset: true }),
@@ -111,13 +136,36 @@ const claimSchema = z.discriminatedUnion("kind", [
 				.max(4)
 				.optional(),
 		}),
-		history: z
-			.array(z.object({ question: z.string(), answer: z.json() }))
-			.max(12),
-	}),
-	judgmentClaimSchema,
-	childClaim,
-]);
+	})
+	.and(turnDispatch);
+const claimSchema = z.union([turnClaim, judgmentClaimSchema, childClaim]);
+
+function chatInput(claim: z.infer<typeof turnClaim>, cold = false) {
+	const current = {
+		turn: claim.turn,
+		preferences: claim.preference_details,
+	};
+	if (!claim.mode) return { ...current, history: claim.history };
+	if (claim.mode === "fresh")
+		return {
+			...current,
+			history: claim.history,
+			working_state: claim.working_state,
+			stale_refs: claim.stale_refs,
+		};
+	return cold
+		? {
+				...current,
+				history: claim.fallback_history,
+				working_state: claim.working_state,
+				stale_refs: claim.stale_refs,
+			}
+		: {
+				...current,
+				delta_turns: claim.delta_turns,
+				working_state: claim.working_state,
+			};
+}
 
 type ReadinessCheck = {
 	status: DocLinkReadiness | null;
@@ -143,6 +191,7 @@ const turnRefusal = z.union([
 			"dated_snapshot_requires_caveat",
 			"template_required",
 			"template_variant_undecided",
+			"follow_up_requires_read",
 		]),
 	}),
 ]);
@@ -254,7 +303,7 @@ async function hasPolicyFiles(paths: string[]) {
 	return false;
 }
 
-function macCodexPolicyPaths() {
+function macCodexPolicyPaths(home = codexHome()) {
 	const preferences = "/Library/Managed Preferences";
 	const domain = "com.openai.codex.plist";
 	return [
@@ -263,8 +312,8 @@ function macCodexPolicyPaths() {
 		"/etc/codex/requirements.toml",
 		join(preferences, userInfo().username, domain),
 		join(preferences, domain),
-		...["AGENTS.md", "AGENTS.override.md"].map((file) =>
-			join(codexHome(), file),
+		...["config.toml", "rules", "AGENTS.md", "AGENTS.override.md"].map((file) =>
+			join(home, file),
 		),
 	];
 }
@@ -390,6 +439,7 @@ function linkBackend(
 ) {
 	const { now, managedSettings, managedCodexPolicy, codexCatalog } = runtime;
 	const backend = backends[name];
+	const codexDirectory = "codex_home" in config ? config.codex_home : undefined;
 	let policyError: string | undefined;
 	let models: DocModel[] = [];
 	async function canIsolate() {
@@ -421,7 +471,11 @@ function linkBackend(
 		checks[kind] = next;
 	}
 	async function verifyPlan(kind: DocWorkKind) {
-		const status = await backend.signIn(binary, usesTools(kind));
+		const status = await backend.signIn(
+			binary,
+			usesTools(kind),
+			codexDirectory,
+		);
 		if (status === "ready") return true;
 		remember(kind, {
 			status: status ? "signed_out" : null,
@@ -460,7 +514,7 @@ function linkBackend(
 	async function probe(kind: DocWorkKind) {
 		if (!(await verifyPlan(kind))) return;
 		if (kind === "chat" && "models" in backend)
-			models = await backend.models(binary);
+			models = await backend.models(binary, codexDirectory);
 		const input = '{"readiness":true}';
 		const task =
 			kind === "chat"
@@ -475,7 +529,7 @@ function linkBackend(
 						prompt: probePrompt,
 						input,
 					};
-		const outcome = await backend.run(binary, 15_000, task);
+		const outcome = await run(15_000, task);
 		if (
 			outcome.kind === "answered" &&
 			outcome.answer.ready === true &&
@@ -522,6 +576,13 @@ function linkBackend(
 		};
 	}
 
+	function run(timeout: number, task: ModelTask) {
+		return backend.run(binary, timeout, {
+			...task,
+			...(name === "codex" && codexDirectory && { codexHome: codexDirectory }),
+		});
+	}
+
 	return {
 		name,
 		refresh,
@@ -530,8 +591,7 @@ function linkBackend(
 		verifyPlan,
 		rememberBlocker,
 		checks,
-		run: (timeout: number, task: ModelTask) =>
-			backend.run(binary, timeout, task),
+		run,
 	};
 }
 
@@ -623,7 +683,7 @@ export async function runDocLink(config: Config, runtime: LinkRuntime) {
 				: [];
 		if (drivers.some((driver) => driver.checks.chat.status === "ready")) {
 			if (runningChildren.size < 2) work.push("lead_children");
-			work.push("question_files");
+			work.push("question_files", "continuity");
 		}
 		if (work.length) headers.set("Doc-Link-Work", work.join(", "));
 		const poll = await postDocLink(
@@ -679,18 +739,13 @@ export async function runDocLink(config: Config, runtime: LinkRuntime) {
 		const startedAt = now();
 		const timeout = Math.min(45_000, expires - 15_000 - startedAt);
 		if (!(timeout > 0)) continue;
+		const remainingTime = () => startedAt + timeout - now();
 
 		const heartbeat = setInterval(async () => {
 			if ((!chat && allowMailTools) || (await driver.canIsolate()))
 				void postDocLink(config, "claim", {}, fetch);
 		}, 10_000);
-		const turnInput = chat
-			? {
-					turn: claim.turn,
-					history: claim.history,
-					preferences: claim.preference_details,
-				}
-			: null;
+		let turnInput = chat ? chatInput(claim) : undefined;
 		const progress = chat
 			? watchDocProgress(config, claim.claim_id, fetch)
 			: undefined;
@@ -703,23 +758,33 @@ export async function runDocLink(config: Config, runtime: LinkRuntime) {
 						macDocPrompt,
 						await claimDiagrams(runtime.diagrams, claim.claim_id),
 					),
+					remainingTime,
 					...(progress && {
 						signal: progress.signal,
 						onProgress: progress.onProgress,
 					}),
 				}
 			: { ...judgmentTask(claim), allowTools: allowMailTools };
+		if (chat && claim.mode === "fresh")
+			task.nativeSession = { mode: claim.ephemeral ? "ephemeral" : "fresh" };
+		if (chat && (claim.mode === "resume" || claim.mode === "fork"))
+			task.nativeSession = { mode: claim.mode, id: claim.native_session_id };
 		let released = false;
-		if (task.chat)
+		let startRequested = false;
+		const chatConfig = task.chat;
+		if (chatConfig)
 			task.beforePrompt = async () => {
+				const canRelease = () =>
+					!progress?.signal.aborted && remainingTime() > 0;
 				if (!(await driver.canIsolate())) return false;
 				if (
 					(driver.name === "codex" || released) &&
-					task.chat &&
-					!(await connectsToDocMcp(task.chat, fetch))
+					!(await connectsToDocMcp(chatConfig, fetch))
 				)
 					return false;
+				if (!canRelease()) return false;
 				if (released) return true;
+				startRequested = true;
 				const begun = await postDocLink(
 					config,
 					"result",
@@ -733,7 +798,7 @@ export async function runDocLink(config: Config, runtime: LinkRuntime) {
 					fetch,
 				);
 				released = begun?.status === 204;
-				return released;
+				return released && canRelease();
 			};
 		if (runWith) {
 			task.model = runWith.model;
@@ -744,10 +809,45 @@ export async function runDocLink(config: Config, runtime: LinkRuntime) {
 				return driver.checks[kind].status === "signed_out"
 					? { kind: "signed_out" }
 					: { kind: "startup_failed" };
-			return driver.run(timeout, task);
+			const remaining = chat ? remainingTime() : timeout;
+			return remaining > 0 ? driver.run(remaining, task) : { kind: "failed" };
 		};
 		try {
 			let outcome = await execute();
+			if (
+				chat &&
+				verified &&
+				(claim.mode === "resume" || claim.mode === "fork") &&
+				outcome.kind === "startup_failed" &&
+				!startRequested &&
+				!progress?.signal.aborted &&
+				remainingTime() > 0
+			) {
+				const retry = await postDocLink(
+					config,
+					"result",
+					{
+						headers: { "Content-Type": "application/json" },
+						body: JSON.stringify({
+							claim_id: claim.claim_id,
+							kind: "retry_fresh",
+							native_session_id: claim.native_session_id,
+							...(outcome.parentUnusable && { parent_unusable: true }),
+						}),
+					},
+					fetch,
+				);
+				if (retry?.status === 204) {
+					if (remainingTime() > 0 && !progress?.signal.aborted) {
+						turnInput = chatInput(claim, true);
+						task.input = JSON.stringify(turnInput);
+						task.nativeSession = { mode: "fresh" };
+						outcome = await execute();
+					}
+				} else {
+					outcome = { kind: "failed" };
+				}
+			}
 			if (!progress?.signal.aborted) driver.rememberBlocker(kind, outcome);
 			const { claim_id } = claim;
 			let retriedRefusal = false;
@@ -768,7 +868,15 @@ export async function runDocLink(config: Config, runtime: LinkRuntime) {
 						: cancelled
 							? { claim_id, kind: "cancelled" }
 							: kind === "answered"
-								? { claim_id, kind, answer: outcome.answer, ...attribution }
+								? {
+										claim_id,
+										kind,
+										answer: outcome.answer,
+										...attribution,
+										...(outcome.nativeSessionId && {
+											native_session_id: outcome.nativeSessionId,
+										}),
+									}
 								: {
 										claim_id,
 										kind,
@@ -799,16 +907,20 @@ export async function runDocLink(config: Config, runtime: LinkRuntime) {
 						turnInput &&
 						turnRefusal.safeParse(await result.json().catch(() => undefined))
 							.data;
-					const remainingTime = () => startedAt + timeout - now();
 					const remaining = remainingTime();
 					if (refusal && remaining > 0) {
 						retriedRefusal = true;
 						const { status: _status, ...details } = refusal;
 						const correction = { ...details, answer: outcome.answer };
+						const nativeSession = outcome.nativeSessionId;
 						outcome = await driver.run(remaining, {
 							...task,
-							remainingTime,
-							input: JSON.stringify({ ...turnInput, correction }),
+							...(nativeSession && {
+								nativeSession: { mode: "resume", id: nativeSession },
+							}),
+							input: JSON.stringify(
+								nativeSession ? { correction } : { ...turnInput, correction },
+							),
 						});
 						if (progress?.signal.aborted) continue;
 						driver.rememberBlocker("chat", outcome);
@@ -861,12 +973,15 @@ if (import.meta.main) {
 	const path = process.argv[2];
 	try {
 		if (!path) throw new Error("Doc link needs a configuration file path.");
-		await runDocLink(await readDocLinkConfig(path), {
+		const config = await readDocLinkConfig(path);
+		await runDocLink(config, {
 			fetch: globalThis.fetch,
 			now: Date.now,
 			wait: () => delay(pollEvery),
 			managedSettings: macManagedSettingsPaths(),
-			managedCodexPolicy: macCodexPolicyPaths(),
+			managedCodexPolicy: macCodexPolicyPaths(
+				"codex_home" in config ? config.codex_home : undefined,
+			),
 			diagrams: {
 				binary: join(homedir(), ".local", "bin", "open-diagram"),
 				out: join(dirname(resolve(path)), "Diagrams"),

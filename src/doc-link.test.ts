@@ -1985,7 +1985,7 @@ for (const scenario of ["journey", "polling", "judgment", "stop"] as const) {
 	test(`Doc link ${scenario}`, (t) => exerciseDocLink(t, scenario));
 }
 
-test("Codex does not run a correction when its MCP preflight exhausts the original budget", async () => {
+test("Codex does not run a fresh-read correction when MCP preflight exhausts the original budget", async () => {
 	let now = 60_000;
 	let polls = 0;
 	let preflights = 0;
@@ -2026,7 +2026,7 @@ test("Codex does not run a correction when its MCP preflight exhausts the origin
 				if (++answers > 1) return status(204);
 				now = 104_000;
 				return Response.json(
-					{ status: 422, fields: ["visuals.1.mermaid"] },
+					{ status: 422, error: "follow_up_requires_read" },
 					{ status: 422 },
 				);
 			},
