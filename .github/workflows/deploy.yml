@@ -132,9 +132,10 @@ jobs:
             WRANGLER_OUTPUT_FILE_PATH=$out npx wrangler versions upload "${cfg[@]}" \
               --tag "${GITHUB_SHA::7}" --message "$GITHUB_SHA" 2>&1 | hide
             version=$(jq -er 'select(.type == "version-upload") | .version_id' "$out")
-            if ! preview=$(jq -er 'select(.type == "version-upload") | .preview_url' "$out"); then
-              log "$name: uploaded $version, but Wrangler returned no preview URL, so version previews are off; live traffic never moved"
-              return 1
+            if ! preview=$(jq -er 'select(.type == "version-upload") | .preview_url | strings | select(length > 0)' "$out"); then
+              log "$name: Wrangler returned no preview URL. Deploying directly."
+              direct_deploy "$1" "$name" "$before" "$tries"
+              return
             fi
             live="https://${preview#"https://${version::8}-"}"
             host=${live#"https://$name."}
@@ -150,17 +151,24 @@ jobs:
             log "$name: live check passed"
           }
           direct_deploy() {
-            local name=$2 out="$RUNNER_TEMP/$2-deploy.jsonl" version host
-            log "$name: direct deploy (migration)"
-            WRANGLER_OUTPUT_FILE_PATH=$out deploy_without_crons --env "$1" --name "$name"
+            local name=$2 out="$RUNNER_TEMP/$2-deploy.jsonl" before=${3:-} tries=${4:-60} version host
+            local cfg=(--env "$1" --name "$name")
+            if [ "$MIGRATION" = true ]; then
+              log "$name: direct deploy (migration)"
+            fi
+            WRANGLER_OUTPUT_FILE_PATH=$out deploy_without_crons "${cfg[@]}"
             version=$(jq -er 'select(.type == "deploy") | .version_id' "$out")
             host=$(jq -er --arg name "$name" '
               select(.type == "deploy") | .targets[] | sub("^https://"; "") |
               select(startswith($name + ".") and endswith(".workers.dev"))
             ' "$out")
             echo "::add-mask::$host"
-            if ! healthy "https://$host" "$version" 60; then
-              log "$name: live check failed for $version after migration"
+            if ! healthy "https://$host" "$version" "$tries"; then
+              if [ -n "$before" ]; then
+                roll_back "live check failed"
+              else
+                log "$name: live check failed for $version after migration"
+              fi
               return 1
             fi
             log "$name: live check passed for $version"
