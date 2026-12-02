@@ -107,9 +107,15 @@ function fixture() {
 	};
 	return {
 		env: { LIVE_CHANNEL: binding },
-		expect(expected: NoticeInput[]) {
-			assert.deepEqual(notices.splice(0), expected);
-			const deliveries = expected.map(({ topic, id, version, audience }) => ({
+		expect(expected: NoticeInput[], ordered = true) {
+			const sent = notices.splice(0);
+			const byKey = (a: NoticeInput, b: NoticeInput) =>
+				`${a.topic}:${a.id}`.localeCompare(`${b.topic}:${b.id}`);
+			assert.deepEqual(
+				ordered ? sent : sent.toSorted(byKey),
+				ordered ? expected : expected.toSorted(byKey),
+			);
+			const deliveries = sent.map(({ topic, id, version, audience }) => ({
 				audience,
 				frame: { type: "notice", seq: ++seq, topic, id, version },
 			}));
@@ -272,7 +278,7 @@ test("failure and cancellation refresh the owning tab, and waiting work wakes it
 	]);
 });
 
-test("a Mac startup refusal and an unreleased lease requeue the turn", async () => {
+test("an unreleased turn wakes the Mac only if it stays queued after expiry", async () => {
 	const live = fixture();
 	const { turn: queued, conversation_id } = await ask(live.env)(
 		"/turns",
@@ -294,6 +300,37 @@ test("a Mac startup refusal and an unreleased lease requeue the turn", async () 
 
 	assert.equal((await run("claim")).status, 200);
 	live.expect([turn(owner, queued.id)]);
+	await expire(queued.id);
+
+	const reclaimed = await run("claim");
+	assert.equal(reclaimed.status, 200);
+	const body = await reclaimed.json<{ turn: { id: string } }>();
+	assert.equal(body.turn.id, queued.id);
+	assert.deepEqual(live.expect([turn(owner, queued.id)]), [
+		{ owner_user_id: owner, state: "working" },
+	]);
+
+	const { turn: sibling } = await ask(live.env)("/turns", 202, question());
+	live.expect([turn(owner, sibling.id), work(owner, sibling.id)]);
+	await db.query(
+		`update doc_turn set state = 'working', claim_id = gen_random_uuid(),
+			claim_until = '-infinity',
+			claim_state = (select claim_state from doc_turn where id = $1)
+		where id = $2`,
+		[queued.id, sibling.id],
+	);
+	await expire(queued.id);
+	const next = await run("claim");
+	assert.equal(next.status, 200);
+	assert.equal(
+		(await next.json<{ turn: { id: string } }>()).turn.id,
+		queued.id,
+	);
+	live.expect(
+		[turn(owner, queued.id), turn(owner, sibling.id), work(owner, sibling.id)],
+		false,
+	);
+
 	await expire(queued.id);
 	const chat = await ask(live.env)(`/conversations/${conversation_id}`, 200);
 	assert.equal(chat.turns[0]?.state, "queued");

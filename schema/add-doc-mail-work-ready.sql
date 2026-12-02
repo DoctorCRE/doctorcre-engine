@@ -1,4 +1,5 @@
 begin;
+set local lock_timeout = '1s';
 set local search_path = next, pg_temp;
 
 create or replace function queue_email_summary(email_id uuid) returns void

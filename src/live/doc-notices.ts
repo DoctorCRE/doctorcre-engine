@@ -15,10 +15,10 @@ export function collectingDocNotices(tx: Tx) {
 }
 
 export function recordDocTurnChange(tx: Tx, id: string, state?: string) {
-	changesByTransaction
-		.get(tx)
-		?.set(`doc_turn:${id}`, { topic: "doc_turn", id });
+	const changes = changesByTransaction.get(tx);
+	changes?.set(`doc_turn:${id}`, { topic: "doc_turn", id });
 	if (state === "queued") recordDocWorkReady(tx, id);
+	else if (state !== undefined) changes?.delete(`doc_work:${id}`);
 }
 
 export function recordDocWorkReady(tx: Tx, id: string) {
