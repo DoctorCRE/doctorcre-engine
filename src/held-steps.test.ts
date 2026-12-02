@@ -746,7 +746,10 @@ test("a proposal racing a direct end creates one repeating occurrence and one Ac
 		}),
 	]);
 	assert.equal(results.filter(([status]) => status === 200).length, 1);
-	assert.ok(results.every(([status]) => [200, 409, 422].includes(status)));
+	assert.ok(
+		results.every(([status]) => [200, 409, 422].includes(status)),
+		JSON.stringify(results),
+	);
 	assert.equal(
 		(
 			await db.query("select from next_step where repeat_predecessor_id = $1", [
@@ -763,6 +766,27 @@ test("a proposal racing a direct end creates one repeating occurrence and one Ac
 		).rowCount,
 		2,
 	);
+});
+
+test("a directly ended step keeps the existing note, meeting, and call refusals", async () => {
+	for (const kind of ["note", "meeting", "call"] as const) {
+		const source = await repeatingFixture(kind, "2001-02-01");
+		const [stored, proposal] = await hold(source);
+		assert.equal(stored, 201);
+		assert.equal((await end(source.next_step_id))[0], 200);
+		const [hidden, missing] = await decide(
+			proposal.proposal_id,
+			"accept",
+			blair,
+		);
+		assert.deepEqual([hidden, missing.error], [404, "not_found"]);
+		const [status, refusal] = await decide(proposal.proposal_id, "accept");
+		if (kind === "call") {
+			assert.deepEqual([status, refusal.error], [404, "not_found"]);
+		} else {
+			assert.deepEqual([status, refusal.rule], [422, "proposal_step_changed"]);
+		}
+	}
 });
 
 test("dismissing a hold leaves the repeating occurrence open and creates no Activity line", async () => {
