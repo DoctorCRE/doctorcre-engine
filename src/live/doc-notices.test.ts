@@ -278,6 +278,37 @@ test("failure and cancellation refresh the owning tab, and waiting work wakes it
 	]);
 });
 
+test("a waiting question edit refreshes only the owner's tabs", async () => {
+	const live = fixture();
+	const send = ask(live.env);
+	const { turn: first, conversation_id } = await send(
+		"/turns",
+		202,
+		question(),
+	);
+	live.expect([turn(owner, first.id), work(owner, first.id)]);
+	const { turn: waiting } = await send("/turns", 202, {
+		...question(),
+		conversation_id,
+	});
+	assert.equal(waiting.state, "waiting");
+	live.expect([turn(owner, waiting.id)]);
+
+	const path = `/turns/${waiting.id.toUpperCase()}/question` as const;
+	const edit = { question: "Revised synthetic question" };
+	await ask(live.env, "dell")(path, 404, edit);
+	live.expect([]);
+	assert.equal((await send(path, 200, edit)).turn.question, edit.question);
+	live.expect([turn(owner, waiting.id)]);
+	const { turns } = await send(`/conversations/${conversation_id}`, 200);
+	assert.equal(
+		turns.find(({ id }) => id === waiting.id)?.question,
+		edit.question,
+	);
+	await send(path, 200, edit);
+	live.expect([]);
+});
+
 test("an unreleased turn wakes the Mac only if it stays queued after expiry", async () => {
 	const live = fixture();
 	const { turn: queued, conversation_id } = await ask(live.env)(

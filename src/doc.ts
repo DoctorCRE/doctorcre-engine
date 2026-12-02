@@ -1673,6 +1673,8 @@ async function changeTurn(
 				const requestHash = editedQuestionHash(current, question);
 				await sql`update doc_turn as t set question = ${question}, request_hash = ${requestHash}
 					where ${target}`.execute(tx);
+				if (question !== current.question)
+					recordDocTurnChange(tx, id.toLowerCase());
 			} else {
 				const status = await stopDocTurn(tx, ACTING_USER, id);
 				if (status === "not_found") return reject(404, "not_found");
