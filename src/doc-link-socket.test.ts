@@ -4,6 +4,7 @@ import { setImmediate } from "node:timers/promises";
 import { runDocLink } from "../scripts/doc-link.ts";
 import { backends } from "../scripts/doc-link-backends.ts";
 import type { DocLinkReadiness } from "./doc-link.ts";
+import { docCatalogReport } from "./doc-models.ts";
 
 const engine = "https://engine.example.test/";
 const credential = "a".repeat(43);
@@ -26,6 +27,7 @@ class FakeSocket extends EventTarget {
 	readyState = 0;
 	sent: string[] = [];
 	closes = 0;
+	answerPings = true;
 
 	open() {
 		this.readyState = 1;
@@ -34,14 +36,17 @@ class FakeSocket extends EventTarget {
 	}
 
 	receive(frame: object) {
-		this.dispatchEvent(
-			new MessageEvent("message", { data: JSON.stringify(frame) }),
-		);
+		this.receiveText(JSON.stringify(frame));
+	}
+
+	receiveText(data: string) {
+		this.dispatchEvent(new MessageEvent("message", { data }));
 	}
 
 	send(message: string) {
 		assert.equal(this.readyState, 1);
 		this.sent.push(message);
+		if (message === "ping" && this.answerPings) this.receiveText("pong");
 	}
 
 	close() {
@@ -58,6 +63,11 @@ class FakeSocket extends EventTarget {
 function start(
 	t: TestContext,
 	reply: (request: Request) => Response | Promise<Response> = empty,
+	config: Parameters<typeof runDocLink>[0] = {
+		engine,
+		credential,
+		claude: "/synthetic/claude",
+	},
 ) {
 	t.mock.timers.enable({ apis: ["Date", "setTimeout", "setInterval"], now: 0 });
 	let signIn: "ready" | "signed_out" | undefined = "ready";
@@ -101,10 +111,7 @@ function start(
 			},
 		},
 	};
-	const run = runDocLink(
-		{ engine, credential, claude: "/synthetic/claude" },
-		runtime,
-	);
+	const run = runDocLink(config, runtime);
 	t.after(async () => {
 		stop.abort();
 		await run;
@@ -320,7 +327,7 @@ for (const { unready, checkAfter } of [
 	});
 }
 
-test("reconnect delays cap at a minute and restart at one second after success", async (t) => {
+test("reconnect delays cap at a minute and restart at one second after a verified pong", async (t) => {
 	const link = start(t);
 	const delays = [1, 2, 4, 8, 16, 32, 60, 60, 60, 60, 60, 60];
 	for (const [index, seconds] of delays.entries()) {
@@ -338,12 +345,169 @@ test("reconnect delays cap at a minute and restart at one second after success",
 	socket.open();
 	await setImmediate();
 	assert.equal(link.claims.length, 1);
+	await link.advance(30_000);
+	assert.equal(socket.sent.at(-1), "ping");
 	socket.close();
 	await link.advance(999);
 	assert.equal(link.sockets.length, delays.length + 1);
 	await link.advance(1);
 	assert.equal(link.sockets.length, delays.length + 2);
 });
+
+test("opening and receiving unsolicited pongs does not reset backoff on a flapping socket", async (t) => {
+	const link = start(t);
+	for (const [index, delay] of [1_000, 2_000, 4_000].entries()) {
+		const socket = link.sockets[index];
+		assert.ok(socket);
+		socket.open();
+		socket.receiveText("pong");
+		socket.close();
+		await link.advance(delay - 1);
+		assert.equal(link.sockets.length, index + 1);
+		await link.advance(1);
+		assert.equal(link.sockets.length, index + 2);
+	}
+});
+
+test("a socket missing a pong closes and reconnects without an external close", async (t) => {
+	const link = start(t);
+	const [socket] = link.sockets;
+	assert.ok(socket);
+	socket.answerPings = false;
+	socket.open();
+	await setImmediate();
+	await link.advance(30_000);
+	assert.equal(socket.sent.at(-1), "ping");
+	await link.advance(29_999);
+	assert.equal(socket.closes, 0);
+	await link.advance(1);
+	assert.equal(socket.closes, 1);
+	assert.deepEqual(socket.sent, [readinessFrame("ready"), "ping"]);
+	await link.advance(999);
+	assert.equal(link.sockets.length, 1);
+	await link.advance(1);
+	const replacement = link.sockets[1];
+	assert.ok(replacement);
+	replacement.open();
+	await setImmediate();
+	assert.equal(link.claims.length, 2);
+});
+
+test("mail recovery wakes the drain while default chat stays ready", async (t) => {
+	const link = start(t);
+	let mailReady = false;
+	const signIn: typeof backends.claude.signIn = async (_binary, tools) =>
+		tools || mailReady ? "ready" : "signed_out";
+	t.mock.method(backends.claude, "signIn", signIn);
+	const [socket] = link.sockets;
+	assert.ok(socket);
+	socket.open();
+	await setImmediate();
+	assert.equal(link.claims.length, 1);
+	assert.doesNotMatch(
+		link.claims[0]?.headers.get("Doc-Link-Work") ?? "",
+		/judgment/,
+	);
+
+	mailReady = true;
+	await link.advance(30_000);
+	assert.equal(link.claims.length, 2);
+	assert.match(link.claims[1]?.headers.get("Doc-Link-Work") ?? "", /judgment/);
+	assert.deepEqual(socket.sent, [readinessFrame("ready"), "ping"]);
+	await link.advance(300_000);
+	assert.equal(link.claims.length, 2);
+});
+
+test("alternate chat recovery wakes the drain while default chat stays ready", async (t) => {
+	const initialClaim = Promise.withResolvers<void>();
+	const recoveredProbe = Promise.withResolvers<void>();
+	let codexReady = false;
+	const link = start(
+		t,
+		() => {
+			initialClaim.resolve();
+			return empty();
+		},
+		{
+			engine,
+			credential,
+			default_backend: "claude",
+			backends: [
+				{ backend: "claude", binary: "/synthetic/claude" },
+				{ backend: "codex", binary: "/synthetic/codex" },
+			],
+		},
+	);
+	t.mock.method(backends.codex, "signIn", async () =>
+		codexReady ? "ready" : "signed_out",
+	);
+	t.mock.method(backends.codex, "models", async () => []);
+	t.mock.method(backends.codex, "run", async () => {
+		recoveredProbe.resolve();
+		return { kind: "answered", answer: { ready: true } };
+	});
+	const [socket] = link.sockets;
+	assert.ok(socket);
+	socket.open();
+	await initialClaim.promise;
+	assert.equal(link.claims.length, 1);
+	const [initial] = link.claims;
+	assert.ok(initial);
+	assert.equal(
+		docCatalogReport.parse(await initial.json()).providers[1]?.readiness,
+		"signed_out",
+	);
+
+	codexReady = true;
+	await link.advance(30_000);
+	await recoveredProbe.promise;
+	await setImmediate();
+	assert.equal(link.claims.length, 2);
+	const recovered = link.claims[1];
+	assert.ok(recovered);
+	assert.equal(
+		docCatalogReport.parse(await recovered.json()).providers[1]?.readiness,
+		"ready",
+	);
+	assert.deepEqual(socket.sent, [readinessFrame("ready"), "ping"]);
+});
+
+for (const delayed of ["response", "body"]) {
+	test(`shutdown discards a successful claim when its ${delayed} arrives late`, async (t) => {
+		const active = Promise.withResolvers<Response>();
+		const body = Promise.withResolvers<unknown>();
+		t.after(() => {
+			active.resolve(empty());
+			body.resolve(undefined);
+		});
+		const link = start(t, ({ url }) =>
+			url.endsWith("/claim") ? active.promise : empty(),
+		);
+		const model = t.mock.method(backends.claude, "run", async () => ({
+			kind: "answered",
+			answer: { ready: true },
+		}));
+		const [socket] = link.sockets;
+		assert.ok(socket);
+		socket.open();
+		await setImmediate();
+		assert.equal(link.claims.length, 1);
+		const probes = model.mock.callCount();
+		const response = turnClaim();
+		if (delayed === "body") {
+			const read = t.mock.method(response, "json", () => body.promise);
+			active.resolve(response);
+			await setImmediate();
+			assert.equal(read.mock.callCount(), 1);
+		}
+		link.stop.abort();
+		active.resolve(response);
+		body.resolve(await turnClaim().json());
+		await link.run;
+		assert.equal(model.mock.callCount(), probes);
+		assert.equal(link.results.length, 0);
+	});
+}
 
 test("shutdown closes an open socket and stops claims, pings, and reconnects", async (t) => {
 	const active = Promise.withResolvers<Response>();

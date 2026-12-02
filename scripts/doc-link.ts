@@ -496,6 +496,7 @@ function linkBackend(
 			);
 	}
 	async function refresh(mail: boolean) {
+		const previous = { ...checks };
 		const isolated = await canIsolate();
 		const mailPolicy = mail && (allowMailTools || isolated);
 		if (!isolated) checks.chat = { status: null, checkAt: 0 };
@@ -509,6 +510,10 @@ function linkBackend(
 						now() >= checks[kind].checkAt,
 				)
 				.map(probe),
+		);
+		return kinds.some(
+			(kind) =>
+				previous[kind].status !== "ready" && checks[kind].status === "ready",
 		);
 	}
 
@@ -614,7 +619,7 @@ function liveDocLink(
 	config: Config,
 	{ connect, signal }: LiveRuntime,
 	work: {
-		refresh: () => Promise<void>;
+		refresh: () => Promise<boolean>;
 		claim: () => Promise<ClaimResult>;
 		readiness: () => DocLinkReadiness | null;
 		wait: LinkRuntime["wait"];
@@ -669,13 +674,17 @@ function liveDocLink(
 			return;
 		}
 		socket = current;
+		let awaitingPong = false;
 		function opened() {
 			if (socket !== current || ping !== undefined) return;
-			backoff = 1_000;
 			publishReadiness();
 			request("drain");
 			ping = setInterval(() => {
-				if (current.readyState !== WebSocket.OPEN) return;
+				if (awaitingPong || current.readyState !== WebSocket.OPEN) {
+					closed();
+					return;
+				}
+				awaitingPong = true;
 				current.send("ping");
 				request("refresh");
 			}, pingEvery);
@@ -696,7 +705,10 @@ function liveDocLink(
 			)
 				return;
 			if (event.data === "pong") {
-				backoff = 1_000;
+				if (awaitingPong) {
+					awaitingPong = false;
+					backoff = 1_000;
+				}
 				return;
 			}
 			const frame = wakeFrame.safeParse(readJson(event.data)).data;
@@ -727,9 +739,7 @@ function liveDocLink(
 				const next = pending;
 				pending = undefined;
 				if (signal.aborted || socket?.readyState !== WebSocket.OPEN) continue;
-				const wasReady = work.readiness() === "ready";
-				await work.refresh();
-				const recovered = !wasReady && work.readiness() === "ready";
+				const recovered = await work.refresh();
 				if (next !== "drain" && !recovered) continue;
 				while (!signal.aborted && socket?.readyState === WebSocket.OPEN) {
 					const result = await work.claim();
@@ -753,6 +763,7 @@ function liveDocLink(
 
 export async function runDocLink(config: Config, runtime: LinkRuntime) {
 	const { fetch, now, wait } = runtime;
+	const signal = runtime.live?.signal;
 	const drivers = configuredBackends(config).map((registration) =>
 		linkBackend(config, registration, runtime, () => live?.publishReadiness()),
 	);
@@ -763,9 +774,10 @@ export async function runDocLink(config: Config, runtime: LinkRuntime) {
 	if (!mailDriver) throw new Error("Choose a registered Doc link backend.");
 	const runningChildren = new Set<Promise<void>>();
 	async function refresh() {
-		await Promise.all(
+		const recovered = await Promise.all(
 			drivers.map((driver) => driver.refresh(driver === mailDriver)),
 		);
+		return recovered.includes(true);
 	}
 	const claimOne = async (): Promise<ClaimResult> => {
 		const mail = mailDriver.report();
@@ -798,6 +810,7 @@ export async function runDocLink(config: Config, runtime: LinkRuntime) {
 			},
 			fetch,
 		);
+		if (signal?.aborted) return "empty";
 		if (response?.status === 401) return "unauthorized";
 		if (response?.status === 204) return "empty";
 		if (response?.status !== 200) return "retry";
@@ -805,6 +818,7 @@ export async function runDocLink(config: Config, runtime: LinkRuntime) {
 		const claim = claimSchema.safeParse(
 			await response.json().catch(() => undefined),
 		).data;
+		if (signal?.aborted) return "empty";
 		if (!claim) return "retry";
 		if (claim.kind === "lead_child") {
 			const driver = claim.run_with
@@ -835,12 +849,18 @@ export async function runDocLink(config: Config, runtime: LinkRuntime) {
 			((chat || !allowMailTools) && !(await driver.canIsolate()))
 		)
 			return "more";
+		if (signal?.aborted) return "empty";
 		const verified = await driver.verifyPlan(kind);
 		if (
 			(!runWith && !verified) ||
 			((chat || !allowMailTools) && !(await driver.canIsolate()))
 		)
 			return "more";
+		if (signal?.aborted) return "empty";
+		const diagrams = chat
+			? await claimDiagrams(runtime.diagrams, claim.claim_id)
+			: undefined;
+		if (signal?.aborted) return "empty";
 		const expires = Date.parse(claim.claim_until);
 		const startedAt = now();
 		const timeout = Math.min(45_000, expires - 15_000 - startedAt);
@@ -867,7 +887,7 @@ export async function runDocLink(config: Config, runtime: LinkRuntime) {
 						claim.claim_id,
 						JSON.stringify(turnInput),
 						macDocPrompt,
-						await claimDiagrams(runtime.diagrams, claim.claim_id),
+						diagrams,
 					),
 					...(progress && {
 						signal: progress.signal,
