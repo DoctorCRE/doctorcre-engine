@@ -131,9 +131,16 @@ test("Doc preferences are shared or private by key and restore defaults on remov
 			env,
 		);
 	}
+	async function assertStatus(response: Response, status: number) {
+		assert.equal(
+			response.status,
+			status,
+			response.status === status ? "" : await response.text(),
+		);
+	}
 	async function read(headers: HeadersInit, key: string) {
 		const response = await request(headers);
-		assert.equal(response.status, 200, await response.clone().text());
+		await assertStatus(response, 200);
 		assert.equal(response.headers.get("Cache-Control"), "no-store");
 		const { preferences } = await response.json<{
 			preferences: Preference[];
@@ -153,7 +160,7 @@ test("Doc preferences are shared or private by key and restore defaults on remov
 			key,
 			value,
 		});
-		assert.equal(response.status, status, await response.text());
+		await assertStatus(response, status);
 	}
 	const doc = (headers: HeadersInit, suffix: string, body: object) =>
 		partnerApp.request(
@@ -173,7 +180,7 @@ test("Doc preferences are shared or private by key and restore defaults on remov
 			idempotency_key: randomUUID(),
 			question,
 		});
-		assert.equal(submitted.status, 202, await submitted.text());
+		await assertStatus(submitted, 202);
 		return docLinkOwnerTransaction(
 			connectionString,
 			users[partner],
@@ -209,7 +216,7 @@ test("Doc preferences are shared or private by key and restore defaults on remov
 				403,
 			);
 			const saved = await doc(joe, "action-preferences", action);
-			assert.equal(saved.status, 200, await saved.clone().text());
+			await assertStatus(saved, 200);
 			assert.deepEqual(await saved.json(), { ok: true });
 			for (const [headers, choice] of [
 				[joe, "always_ask"],
@@ -285,7 +292,7 @@ test("Doc preferences are shared or private by key and restore defaults on remov
 				action_kind: "next_step",
 				choice: "always_ask",
 			});
-			assert.equal(saved.status, 200, await saved.clone().text());
+			await assertStatus(saved, 200);
 
 			const deal = randomUUID();
 			const label = "Example next step deal";
@@ -350,7 +357,7 @@ test("Doc preferences are shared or private by key and restore defaults on remov
 				idempotency_key: randomUUID(),
 				edits: {},
 			});
-			assert.equal(confirmed.status, 200, await confirmed.clone().text());
+			await assertStatus(confirmed, 200);
 			assert.deepEqual(await steps(), [{ what }]);
 			const lock = { action_kind: "next_step", choice: "always_ask" };
 			await docLinkOwnerTransaction(connectionString, users.joe, async (tx) => {
@@ -361,7 +368,7 @@ test("Doc preferences are shared or private by key and restore defaults on remov
 					...lock,
 					choice: "current_rules",
 				});
-				assert.equal(refused.status, 409, await refused.clone().text());
+				await assertStatus(refused, 409);
 			}
 		},
 	);
@@ -457,7 +464,7 @@ test("Doc preferences are shared or private by key and restore defaults on remov
 				assert.ok(question && key);
 				const request = { idempotency_key: randomUUID(), question };
 				const pending = await doc(joe, "turns", request);
-				assert.equal(pending.status, 200, await pending.clone().text());
+				await assertStatus(pending, 200);
 				const { conversation_id, turn } = await pending.json<{
 					conversation_id: string;
 					turn: {
@@ -567,38 +574,21 @@ test("Doc preferences are shared or private by key and restore defaults on remov
 			returning id, name`,
 				[users.dell],
 			);
-			const comparisons = [
-				{
-					partner: "joe",
-					format: "side_by_side_table",
-					text: "| Example East | Example West |\n| --- | --- |\n| Deal owner: Dell | Deal owner: Dell |",
-				},
-				{
-					partner: "dell",
-					format: "side_by_side_table",
-					text: "| Example East | Example West |\n| --- | --- |\n| Deal owner: Dell | Deal owner: Dell |",
-				},
-				{
-					partner: "joe",
-					format: "one_section_per_deal",
-					text: "## Example East\n\n## Example West",
-				},
-				{
-					partner: "dell",
-					format: "one_section_per_deal",
-					text: "## Example East\n\n## Example West",
-				},
-			] as const;
-			for (const { partner, format, text } of comparisons) {
-				if (partner === "joe" && format === "one_section_per_deal")
-					await edit(joe, "deal_comparison_format", format);
-				const headers = partner === "joe" ? joe : dell;
-				const owner = users[partner];
-				const { credential } = await docLinkOwnerTransaction(
-					connectionString,
-					owner,
-					(tx) => issueDocLink(tx, owner),
+			const issue = (owner: string) =>
+				docLinkOwnerTransaction(connectionString, owner, (tx) =>
+					issueDocLink(tx, owner),
 				);
+			const [joeLink, dellLink] = await Promise.all([
+				issue(users.joe),
+				issue(users.dell),
+			]);
+			async function compare(
+				partner: keyof typeof users,
+				format: keyof typeof comparisonFormats,
+				text: string,
+			) {
+				const headers = partner === "joe" ? joe : dell;
+				const { credential } = partner === "joe" ? joeLink : dellLink;
 				const submitted = await ask(
 					headers,
 					"Compare the Example East and Example West deals.",
@@ -727,6 +717,18 @@ test("Doc preferences are shared or private by key and restore defaults on remov
 					deals.map(({ id }) => id),
 				);
 			}
+			const table =
+				"| Example East | Example West |\n| --- | --- |\n| Deal owner: Dell | Deal owner: Dell |";
+			const sections = "## Example East\n\n## Example West";
+			await Promise.all([
+				compare("joe", "side_by_side_table", table),
+				compare("dell", "side_by_side_table", table),
+			]);
+			await edit(joe, "deal_comparison_format", "one_section_per_deal");
+			await Promise.all([
+				compare("joe", "one_section_per_deal", sections),
+				compare("dell", "one_section_per_deal", sections),
+			]);
 		},
 	);
 
@@ -766,7 +768,7 @@ test("Doc preferences are shared or private by key and restore defaults on remov
 		"Ask Doc confirms only the current partner's named preference",
 		async () => {
 			const pending = await ask(joe, "Remember that I prefer short drafts.");
-			assert.equal(pending.status, 200, await pending.clone().text());
+			await assertStatus(pending, 200);
 			const { turn } = await pending.json<{
 				turn: {
 					id: string;
@@ -799,7 +801,7 @@ test("Doc preferences are shared or private by key and restore defaults on remov
 			);
 			assert.equal((await read(joe, "draft_length")).saved, false);
 			const saved = await doc(joe, suffix, request);
-			assert.equal(saved.status, 200, await saved.clone().text());
+			await assertStatus(saved, 200);
 			assert.deepEqual(await saved.json(), { result: { kind: "preference" } });
 			assert.deepEqual(await (await doc(joe, suffix, request)).json(), {
 				replayed: true,
@@ -850,7 +852,7 @@ test("Doc preferences are shared or private by key and restore defaults on remov
 				joe,
 				"Remember our deal comparison format as Bullet list.",
 			);
-			assert.equal(invalid.status, 200, await invalid.clone().text());
+			await assertStatus(invalid, 200);
 			assert.equal(
 				(
 					await invalid.json<{
@@ -861,7 +863,7 @@ test("Doc preferences are shared or private by key and restore defaults on remov
 			);
 			assert.equal((await read(joe, "draft_length")).value, "short");
 			const removal = await ask(joe, "Forget my draft length.");
-			assert.equal(removal.status, 200, await removal.clone().text());
+			await assertStatus(removal, 200);
 			const reset = await removal.json<{ turn: typeof turn }>();
 			assert.deepEqual(reset.turn.answer.proposal, {
 				kind: "preference",
@@ -906,7 +908,7 @@ test("Doc preferences are shared or private by key and restore defaults on remov
 			value: "one_section_per_deal",
 		};
 		const first = await request(joe, save);
-		assert.equal(first.status, 200, await first.clone().text());
+		await assertStatus(first, 200);
 		await edit(dell, "deal_comparison_format", "side_by_side_table");
 		const replay = await request(joe, save);
 		assert.equal(replay.status, 200);
