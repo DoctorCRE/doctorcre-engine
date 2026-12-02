@@ -188,11 +188,31 @@ const mailbox = (
 	select from email_mailbox m where m.activity_id = ${source} and m.user_id = ${owner}::uuid
 )`;
 
-function accessibleSources(owner: string) {
-	return sql`case wanted.kind
+function workingSourceCases(owner: string) {
+	return sql`
 		when 'deal' then exists (select from deal where id = wanted.id)
 		when 'party' then exists (select from party where id = wanted.id)
 			or exists (select from merged_party m join party p on p.id = m.survivor_id where m.id = wanted.id)
+		when 'offer' then exists (select from offer o join deal d on d.id = o.deal_id where o.id = wanted.id)
+		when 'activity_link' then exists (
+			select from activity a where a.id = wanted.id and
+				(a.kind <> 'email' or ${mailbox(sql.ref("a.id"), owner)})
+		)
+		when 'email' then exists (
+			select from email e join activity a on a.id = e.activity_id
+			where e.activity_id = wanted.id and ${mailbox(sql.ref("e.activity_id"), owner)}
+		)
+		when 'knowledge' then exists (
+			select from knowledge_revision r join knowledge_source s on (s.item_id, s.version) = (r.item_id, r.version)
+			where r.item_id = wanted.id and r.status in ('approved', 'reference')
+				and (wanted.version is null or r.version = wanted.version)
+				and knowledge_source_accessible_to(${owner}::uuid, s.activity_id, s.document_id, s.deal_id)
+		)`;
+}
+
+function accessibleSources(owner: string) {
+	return sql`case wanted.kind
+		${workingSourceCases(owner)}
 		when 'client' then exists (select from client c join party p on p.id = c.party_id where c.party_id = wanted.id)
 		when 'lead' then exists (
 			select from party_role r join party p on p.id = r.party_id
@@ -211,15 +231,6 @@ function accessibleSources(owner: string) {
 			select from party p join party_role r on r.party_id = p.id
 			where p.id = wanted.id and r.role in ('vendor', 'corporate_vendor')
 		)
-		when 'offer' then exists (select from offer o join deal d on d.id = o.deal_id where o.id = wanted.id)
-		when 'activity_link' then exists (
-			select from activity a where a.id = wanted.id and
-				(a.kind <> 'email' or ${mailbox(sql.ref("a.id"), owner)})
-		)
-		when 'email' then exists (
-			select from email e join activity a on a.id = e.activity_id
-			where e.activity_id = wanted.id and ${mailbox(sql.ref("e.activity_id"), owner)}
-		)
 		when 'reply_draft' then exists (
 			select from reply_draft r where r.id = wanted.id and r.owner_user_id = ${owner}::uuid
 				and r.status = 'pending' and ${mailbox(sql.ref("r.email_activity_id"), owner)}
@@ -233,12 +244,6 @@ function accessibleSources(owner: string) {
 		when 'document' then exists (
 			select from document d where d.id = wanted.id and
 				knowledge_source_accessible_to(${owner}::uuid, null, d.id, d.deal_id)
-		)
-		when 'knowledge' then exists (
-			select from knowledge_revision r join knowledge_source s on (s.item_id, s.version) = (r.item_id, r.version)
-			where r.item_id = wanted.id and r.status in ('approved', 'reference')
-				and (wanted.version is null or r.version = wanted.version)
-				and knowledge_source_accessible_to(${owner}::uuid, s.activity_id, s.document_id, s.deal_id)
 		)
 		when 'knowledge_source' then exists (
 			select from knowledge_source s join knowledge_revision r on (r.item_id, r.version) = (s.item_id, s.version)
@@ -346,13 +351,15 @@ async function liveWorkingRefs(
 		) end as marker, case when wanted.kind = 'knowledge' then (
 			select version from live_knowledge_revision(wanted.id) where status = 'approved'
 		) end as version
-		from ${requestedSources(sources)} where case when wanted.kind = 'knowledge' then (
+		from ${requestedSources(sources)}
+		cross join lateral (select case wanted.kind ${workingSourceCases(owner)} else false end as visible) access
+		where case when wanted.kind = 'knowledge' then (
 			exists (select from knowledge_item i where i.id = wanted.id)
 			and (exists (select from live_knowledge_revision(wanted.id))
 				or not exists (select from knowledge_source s where s.item_id = wanted.id)
 					and not exists (select from knowledge_item i where i.id = wanted.id and i.private_to_user_id is not null)
-				or ${accessibleSources(owner)})
-		) else ${accessibleSources(owner)} end
+				or access.visible)
+		) else access.visible end
 	`.execute(tx);
 	return new Map(rows.map((source) => [docSourceKey(source), source]));
 }

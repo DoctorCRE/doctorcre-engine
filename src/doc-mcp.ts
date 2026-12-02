@@ -7,6 +7,7 @@ import { docLinkCredential } from "./doc-link-routes.ts";
 import type { DocSkillBindings } from "./doc-skill-results.ts";
 import { withDocTools } from "./doc-tool-session.ts";
 import type { WriterEnv } from "./save.ts";
+import { isArguments } from "./save-door.ts";
 import { isUuid } from "./uuid.ts";
 
 export async function docMcp(
@@ -66,7 +67,7 @@ export async function docMcp(
 						owner,
 						claim,
 						reader.connectionString,
-						async (server, _timeout, hasQuestionFiles) => {
+						async (server, _timeout, hasQuestionFiles, markToolCall) => {
 							if (hasQuestionFiles)
 								server.registerTool(
 									"read_attachment",
@@ -109,7 +110,23 @@ export async function docMcp(
 										};
 									},
 								);
-							return reply(server);
+							const call: unknown =
+								markToolCall && request.method === "POST"
+									? await request
+											.clone()
+											.json()
+											.catch(() => null)
+									: null;
+							const response = await reply(server);
+							if (
+								response.ok &&
+								(Array.isArray(call) ? call : [call]).some(
+									(entry: unknown) =>
+										isArguments(entry) && entry.method === "tools/call",
+								)
+							)
+								markToolCall?.();
+							return response;
 						},
 						c.env,
 					)) ?? c.body(null, 404)

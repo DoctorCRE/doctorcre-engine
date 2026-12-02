@@ -1,5 +1,6 @@
 import { type Context, Hono } from "hono";
-import type { Transaction } from "kysely";
+import { sql, type Transaction } from "kysely";
+import { z } from "zod";
 import { Refusal } from "./answer.ts";
 import { documentDisposition } from "./attachments.ts";
 import { docApprovalInstalled, docFileApproval } from "./doc-approval.ts";
@@ -37,6 +38,8 @@ import {
 	expireDocTurns,
 	finishDocJudgment,
 	finishDocTurn,
+	lockDocQueue,
+	retryDocTurnFresh,
 	saveDocProgress,
 	startDocTurn,
 } from "./doc-queue.ts";
@@ -54,6 +57,12 @@ import { isUuid } from "./uuid.ts";
 type DocLinkEnv = PartnerSessionEnv & WriterEnv;
 
 const noStore = { "Cache-Control": "no-store" };
+const freshRetry = z.strictObject({
+	claim_id: z.string(),
+	kind: z.literal("retry_fresh"),
+	native_session_id: z.string().min(1).max(256),
+	parent_unusable: z.boolean().optional(),
+});
 const unavailable = () =>
 	Response.json(
 		{ error: "doc_link_unavailable" },
@@ -131,7 +140,10 @@ export function docLinkCredential(c: Pick<Context<WriterEnv>, "req">) {
 
 function supportsIsolatedPrompt(boundary: string | undefined) {
 	return (
-		boundary === "2" || boundary === "3" || boundary === docLinkPromptBoundary
+		boundary === "2" ||
+		boundary === "3" ||
+		boundary === "4" ||
+		boundary === docLinkPromptBoundary
 	);
 }
 
@@ -318,6 +330,30 @@ export async function completeDocLink(c: Context<WriterEnv>) {
 				headers: noStore,
 			});
 		const boundary = c.req.header("Doc-Link-Prompt-Boundary");
+		if (kind === "retry_fresh") {
+			const retry = freshRetry.safeParse(body).data;
+			if (!retry || boundary !== docLinkPromptBoundary)
+				return new Response(null, { status: 400, headers: noStore });
+			await lockDocQueue(tx, owner);
+			const turn = await tx
+				.selectFrom("doc_turn")
+				.select("id")
+				.where("owner_user_id", "=", owner)
+				.where("claim_id", "=", claim_id)
+				.where(sql<boolean>`not (claim_state @> '{"mcp_used":true}'::jsonb)`)
+				.forUpdate()
+				.executeTakeFirst();
+			const status = turn
+				? await retryDocTurnFresh(
+						tx,
+						owner,
+						claim_id,
+						retry.native_session_id,
+						retry.parent_unusable,
+					)
+				: 404;
+			return new Response(null, { status, headers: noStore });
+		}
 		if (
 			kind === "lead_child" &&
 			boundary === docLinkPromptBoundary &&
@@ -341,13 +377,25 @@ export async function completeDocLink(c: Context<WriterEnv>) {
 			const status = await finishDocJudgment(tx, owner, claim_id, body.outcome);
 			return new Response(null, { status, headers: noStore });
 		}
-		const { provider: rawProvider, resets_at } = body;
+		const { provider: rawProvider, resets_at, native_session_id } = body;
 		const provider = docProvider.safeParse(rawProvider).data;
 		const resultFields = fields - Number(provider !== undefined);
 		const attribution = provider ? { provider } : {};
+		const nativeReported = Object.hasOwn(body, "native_session_id");
 		const result: Parameters<typeof finishDocTurn>[2] | null =
-			kind === "answered" && resultFields === 3 && Object.hasOwn(body, "answer")
-				? { claim_id, kind, answer: body.answer, ...attribution }
+			kind === "answered" &&
+			resultFields === 3 + Number(nativeReported) &&
+			Object.hasOwn(body, "answer") &&
+			(!nativeReported ||
+				(boundary === docLinkPromptBoundary &&
+					typeof native_session_id === "string"))
+				? {
+						claim_id,
+						kind,
+						answer: body.answer,
+						...attribution,
+						...(typeof native_session_id === "string" && { native_session_id }),
+					}
 				: (kind === "failed" ||
 							kind === "startup_failed" ||
 							kind === "signed_out" ||
