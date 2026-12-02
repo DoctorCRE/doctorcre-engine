@@ -1,11 +1,15 @@
 import { Hono } from "hono";
 import { sql, type Transaction } from "kysely";
+import type { InvoiceTracker } from "../shared/invoices.ts";
 import { answer, answerNextRead, checkFields, refuse } from "./answer.ts";
 import { selectNextDeals } from "./deals/next-board.ts";
 import type { DB } from "./next-database.d.ts";
 import { asText, type DatabaseEnv, type Reader } from "./reader.ts";
 
-function trackerAnswer<Entry>(actor: string, entries: Entry[]) {
+function trackerAnswer(
+	actor: string,
+	entries: InvoiceTracker["entries"],
+): InvoiceTracker {
 	return {
 		schema_version: "invoice-tracker.v1",
 		actor,

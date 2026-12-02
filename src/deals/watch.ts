@@ -1,94 +1,15 @@
 import { Hono } from "hono";
-import { z } from "zod";
+import {
+	type DealWatchRead,
+	dealWatchCommand,
+	dealWatchReadResult,
+	dealWatchWriteResult,
+	type WatchCommand,
+} from "../../shared/watches.ts";
 import { failureKind } from "../failure.ts";
 import { nextTransaction } from "../next-connection.ts";
 import type { PartnerSessionEnv } from "../partner-session.ts";
 import { isUuid } from "../uuid.ts";
-
-const uuid = z.uuid();
-const lowerUuid = uuid.refine((value) => value === value.toLowerCase());
-const version = z.int32().positive();
-const changeKind = z.enum([
-	"reply_arrived",
-	"lease_threshold_crossed",
-	"listing_status_changed",
-]);
-const distinct = <T>(values: T[]) => new Set(values).size === values.length;
-const thresholds = (max: number) =>
-	z.array(z.int().min(0).max(max)).min(1).max(20).refine(distinct).optional();
-const policy = z
-	.object({
-		change_kinds: z.array(changeKind).min(1).max(3).refine(distinct),
-		include_self_changes: z.boolean().optional(),
-		lease_threshold_days: thresholds(3650),
-		lease_threshold_months: thresholds(120),
-	})
-	.refine(
-		(value) =>
-			!value.change_kinds.includes("lease_threshold_crossed") ||
-			value.lease_threshold_days !== undefined ||
-			value.lease_threshold_months !== undefined,
-	);
-const requestPolicy = policy.strict();
-const edit = {
-	idempotency_key: lowerUuid,
-	subscription_id: lowerUuid,
-	base_version: version,
-};
-const writeCommand = z.discriminatedUnion("command", [
-	z.strictObject({
-		command: z.literal("watch"),
-		idempotency_key: lowerUuid,
-		policy: requestPolicy,
-	}),
-	z.strictObject({
-		command: z.literal("replace-policy"),
-		...edit,
-		policy: requestPolicy,
-	}),
-	z.strictObject({ command: z.enum(["pause", "resume", "unwatch"]), ...edit }),
-]);
-type WatchCommand = { command: "read" } | z.infer<typeof writeCommand>;
-
-const timestamp = z.iso.datetime({ offset: true });
-const dealSubject = { subject_type: z.literal("deal"), subject_id: uuid };
-const watch = z.object({
-	...dealSubject,
-	id: uuid,
-	actor_id: uuid,
-	state: z.enum(["watching", "paused", "removed"]),
-	policy: policy.safeExtend({ include_self_changes: z.boolean() }),
-	lifecycle_version: version,
-	baseline: z.object({
-		...dealSubject,
-		schema_version: z.literal("subject-watch-baseline.v1"),
-		version: z.int().positive(),
-	}),
-	subscribed_at: timestamp,
-});
-const success = z.object({
-	ok: z.literal(true),
-	schema_version: z.literal("subject-watch.v2"),
-	watch: watch.nullable(),
-	health: z
-		.object({
-			status: z.enum(["healthy", "delayed", "needs_repair"]),
-			pending_count: z.int().min(0).max(1001),
-			last_success_at: timestamp.nullable(),
-			oldest_pending_at: timestamp.nullable(),
-		})
-		.nullable(),
-});
-const refusal = z.object({ ok: z.literal(false), error: z.string() });
-const readResult = z.discriminatedUnion("ok", [success, refusal]);
-const writeResult = z.discriminatedUnion("ok", [
-	success.extend({
-		watch,
-		rows_changed: z.literal([0, 1]),
-		replayed: z.literal(true).optional(),
-	}),
-	refusal,
-]);
 
 export type DealWatchEnv = PartnerSessionEnv & {
 	Bindings: {
@@ -133,7 +54,7 @@ export const dealWatch = new Hono<DealWatchEnv>().on(
 		let input: WatchCommand = { command: "read" };
 		if (c.req.method === "POST") {
 			const body: unknown = await c.req.json().catch(() => undefined);
-			const parsed = writeCommand.safeParse(body);
+			const parsed = dealWatchCommand.safeParse(body);
 			if (!parsed.success) return c.json(errorBody("invalid_request"), 400);
 			input = parsed.data;
 		}
@@ -164,7 +85,8 @@ export const dealWatch = new Hono<DealWatchEnv>().on(
 		const service = c.env.CARR_WATCH_SETTINGS;
 		if (!service) return unavailable();
 		try {
-			const schema = input.command === "read" ? readResult : writeResult;
+			const schema =
+				input.command === "read" ? dealWatchReadResult : dealWatchWriteResult;
 			const result = schema.safeParse(await service.run(partner, deal, input));
 			if (!result.success) return unavailable();
 			const answer = result.data;
@@ -173,7 +95,10 @@ export const dealWatch = new Hono<DealWatchEnv>().on(
 				return status ? c.json(answer, status) : unavailable();
 			}
 			return input.command === "read"
-				? c.json({ watch: answer.watch, health: answer.health })
+				? c.json({
+						watch: answer.watch,
+						health: answer.health,
+					} satisfies DealWatchRead)
 				: c.json(answer);
 		} catch (error) {
 			console.warn("deal watch RPC failed:", failureKind(error));

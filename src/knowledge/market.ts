@@ -1,5 +1,9 @@
 import { Hono } from "hono";
 import { type Expression, sql, type Transaction } from "kysely";
+import type {
+	KnowledgeRevisionKey,
+	KnowledgeSource,
+} from "../../shared/knowledge.ts";
 import { answerNextRead, checkFields, Refusal, refuse } from "../answer.ts";
 import type { DB } from "../next-database.d.ts";
 import type { DatabaseEnv } from "../reader.ts";
@@ -11,18 +15,7 @@ type MarketRequest = {
 	deal_id?: string;
 };
 
-type Source = {
-	id: string;
-	observed_on: string | null;
-	locator: string | null;
-	document_id: string | null;
-	activity_id: string | null;
-	deal_id: string | null;
-};
-
-export type SourcedRevision = {
-	item_id: string;
-	version: number;
+export type SourcedRevision = KnowledgeRevisionKey & {
 	kind: string;
 	title: string;
 	notes: string | null;
@@ -37,7 +30,7 @@ export type SourcedRevision = {
 	effective_on: string;
 	last_checked_on: string;
 	expires_on: string | null;
-	sources: Source[];
+	sources: KnowledgeSource[];
 	observed_on: string | null;
 	freshness: { due_on: string; stale: boolean };
 };

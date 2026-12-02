@@ -2,6 +2,10 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { flushSync } from "react-dom";
 import { createRoot } from "react-dom/client";
 import { z } from "zod";
+import type {
+  MorningSummaryPreferences,
+  DateWarningPreferences as WarningPreferences,
+} from "../../../shared/updates.ts";
 
 // Settings run on pages whose Content Security Policy blocks eval.
 z.config({ jitless: true });
@@ -65,7 +69,7 @@ const warningPreferencesSchema = z.object({
   push_to_device: z.boolean(),
   effective_from: z.iso.datetime({ offset: true }).nullable(),
   base_version: z.int().nonnegative(),
-});
+}) satisfies z.ZodType<WarningPreferences>;
 
 const warningPreferenceSaveResponseSchema = warningPreferencesSchema.extend({
   ok: z.literal(true),
@@ -81,7 +85,7 @@ const morningSummaryPreferencesSchema = z.object({
   quiet_from: z.string().regex(CLOCK_PATTERN).nullable(),
   quiet_until: z.string().regex(CLOCK_PATTERN).nullable(),
   time_zone: z.string().min(1),
-});
+}) satisfies z.ZodType<MorningSummaryPreferences>;
 
 const morningSummarySaveResponseSchema = morningSummaryPreferencesSchema.extend({
   ok: z.literal(true),
@@ -91,9 +95,6 @@ const refusalBodySchema = z.object({
   error: z.string().optional(),
   fields: z.array(z.string()).optional(),
 });
-
-type WarningPreferences = z.infer<typeof warningPreferencesSchema>;
-type MorningSummaryPreferences = z.infer<typeof morningSummaryPreferencesSchema>;
 
 type DraftState = {
   offsets: DraftOffsets;

@@ -1,4 +1,5 @@
 import * as z from "zod";
+import type { UpdateChanges, UpdatesPage } from "../../../shared/updates.ts";
 import { createPageBudget } from "../../js/read-budget.mjs";
 import { pageScroller, TOUCH_LAYOUT } from "../../js/touch-layout.js";
 import { emailConversation } from "./deal-suggestion-email.ts";
@@ -84,7 +85,10 @@ async function findSource(
 ) {
   const scope = sourceScope[kind];
   const path = scope === "partner" ? "/api/engine/updates/changes" : "/api/engine/updates";
-  const field = scope === "partner" ? "changes" : "updates";
+  const field =
+    scope === "partner"
+      ? ("changes" satisfies keyof UpdateChanges<{ id: string }>)
+      : ("updates" satisfies keyof UpdatesPage<{ source_id: string }>);
   const idField = scope === "partner" ? "id" : "source_id";
   const query = new URLSearchParams(
     scope === "partner" ? (quiet ? undefined : { scope }) : scope ? { tab: scope } : undefined,

@@ -11,6 +11,8 @@ import {
 import { createPortal } from "react-dom";
 import { createRoot } from "react-dom/client";
 import { z } from "zod";
+import type { DocConversationDetail, DocConversationList } from "../../../shared/doc.ts";
+import type { DocumentExtraction } from "../../../shared/documents.ts";
 import { centralToday } from "./central-time";
 import { documentRefusalMessages, fileExtensions, fileRefusal, sendDocument } from "./deal-document-upload";
 import { dealSkill, dealSkillNames, dealSkillSession, tourAskContext, tourStopLabels } from "./deal-overview-side";
@@ -119,8 +121,12 @@ const filedReceipt = filedDocument.omit({ extraction_id: true }).extend({
   lead_id: z.guid().optional(),
 });
 const filedText = filedDocument.omit({ name: true }).extend({
-  pages: z.array(z.string()).transform((pages) => pages.map((text, index) => ({ number: index + 1, text }))),
-});
+  pages: z.array(z.string()),
+}) satisfies z.ZodType<Pick<DocumentExtraction, "document_id" | "extraction_id" | "pages">>;
+const displayedFiledText = filedText.transform((text) => ({
+  ...text,
+  pages: text.pages.map((page, index) => ({ number: index + 1, text: page })),
+}));
 type FiledDocument = z.infer<typeof filedDocument>;
 type DocumentSkill = z.infer<typeof documentSkill>;
 type DocumentUpload = { file: File; key: string };
@@ -541,7 +547,10 @@ const chatTurn = z
       turn.waiting_resets_at,
     ),
   }));
-const conversationList = z.object({ conversations: z.array(conversation), next_before: z.guid().nullable() });
+const conversationList = z.object({
+  conversations: z.array(conversation),
+  next_before: z.guid().nullable(),
+}) satisfies z.ZodType<DocConversationList>;
 const forkOrigin = z.object({ conversation_id: z.guid(), turn_id: z.guid(), revised_turn_id: z.guid() });
 const childJob = z.object({
   id: z.guid(),
@@ -562,7 +571,7 @@ const conversationDetail = z.object({
   turns: z.array(chatTurn),
   child_jobs: childBatch.shape.child_jobs.default([]),
   forked_from: forkOrigin.nullish(),
-});
+}) satisfies z.ZodType<DocConversationDetail<z.output<typeof chatTurn>, z.output<typeof childJob>>>;
 const shareSummary = z.object({ share_id: z.guid(), created_at: conversation.shape.created_at });
 const incomingShares = z.object({ shares: z.array(shareSummary) });
 const outgoingShares = incomingShares.extend({
@@ -1055,7 +1064,7 @@ async function readFiledText(
     signal: AbortSignal.any([signal, AbortSignal.timeout(12_000)]),
   });
   if (!response.ok) throw Error("Document text could not be read");
-  const text = filedText.parse(await response.json());
+  const text = displayedFiledText.parse(await response.json());
   if (text.document_id !== documentId || (extractionId && text.extraction_id !== extractionId))
     throw Error("Document text does not match the filed version");
   return text;
@@ -1064,7 +1073,7 @@ async function readFiledText(
 function FiledDocumentText({ record, file, onClose }: { record: DocumentSkill; file: FiledDocument; onClose(): void }) {
   const dialog = useRef<HTMLDialogElement>(null);
   const headingId = useId();
-  const [text, setText] = useState<z.infer<typeof filedText> | null>();
+  const [text, setText] = useState<z.infer<typeof displayedFiledText> | null>();
   const { kind, id } = record;
   const { document_id, extraction_id } = file;
   useEffect(() => {

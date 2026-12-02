@@ -7,6 +7,14 @@ import {
 	type Transaction,
 } from "kysely";
 import { z } from "zod";
+import type {
+	DocConversation,
+	DocConversationDetail,
+	DocConversationList,
+	DocForkOrigin,
+	DocStandingJob,
+	DocStandingJobOccurrence,
+} from "../shared/doc.ts";
 import {
 	answerNextRead,
 	Refusal,
@@ -348,10 +356,7 @@ async function parseAsk(
 	return { ...request, args: { ...args, context: parsed.data } };
 }
 
-type Conversation = {
-	id: string;
-	created_at: string;
-	title: string;
+type Conversation = Required<DocConversation> & {
 	last_message_at: string;
 	state: "working" | "waiting_ok" | null;
 };
@@ -522,7 +527,7 @@ async function listChats(
 	tx: DocTransaction,
 	before?: string,
 	requestedIds?: string,
-) {
+): Promise<DocConversationList> {
 	const ids = requestedIds?.split(",");
 	if (
 		ids &&
@@ -596,7 +601,9 @@ async function listChats(
 	`.execute(tx);
 	return {
 		conversations: rows.slice(0, chatPageSize),
-		next_before: rows[chatPageSize] ? rows[chatPageSize - 1]?.id : null,
+		next_before: rows[chatPageSize]
+			? (rows[chatPageSize - 1]?.id ?? null)
+			: null,
 	};
 }
 
@@ -1911,7 +1918,10 @@ async function changeStandingJob(c: Context<DocEnv>, rawId?: string) {
 	);
 	switch (result.kind) {
 		case "saved":
-			return c.json({ job: result.job }, id ? 200 : 201);
+			return c.json(
+				{ job: result.job satisfies DocStandingJob },
+				id ? 200 : 201,
+			);
 		case "invalid":
 			return reject(422, "invalid_field_value");
 		case "not_found":
@@ -1932,9 +1942,9 @@ export function docRoutes() {
 		})
 		.get("/standing-jobs", async (c) =>
 			c.json({
-				jobs: await transact(c, (tx) => listStandingJobs(tx), {
+				jobs: (await transact(c, (tx) => listStandingJobs(tx), {
 					expire: false,
-				}),
+				})) satisfies DocStandingJob[],
 			}),
 		)
 		.post("/standing-jobs", (c) => changeStandingJob(c))
@@ -1968,7 +1978,7 @@ export function docRoutes() {
 			);
 			if (result.kind === "reserved" || result.kind === "replayed")
 				return c.json(
-					{ occurrence: result.occurrence },
+					{ occurrence: result.occurrence satisfies DocStandingJobOccurrence },
 					result.kind === "reserved" ? 202 : 200,
 				);
 			if (result.kind === "not_found") return reject(404, "not_found");
@@ -2005,11 +2015,7 @@ export function docRoutes() {
 						rows: [chat],
 					} = await sql<
 						Conversation & {
-							forked_from: {
-								conversation_id: string;
-								turn_id: string;
-								revised_turn_id: string;
-							} | null;
+							forked_from: DocForkOrigin | null;
 						}
 					>`select ${conversationFields},
 						case when c.forked_from_turn_id is not null then jsonb_build_object(
@@ -2055,7 +2061,7 @@ export function docRoutes() {
 								...(email_draft && { email_draft }),
 							};
 						}),
-					};
+					} satisfies DocConversationDetail<Turn, unknown>;
 				}),
 			);
 		})

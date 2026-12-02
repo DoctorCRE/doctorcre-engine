@@ -1,0 +1,127 @@
+export type DocConversation = {
+	id: string;
+	title: string;
+	created_at: string;
+	last_message_at?: string | undefined;
+	state?: "working" | "waiting_ok" | null | undefined;
+};
+
+export type DocForkOrigin = {
+	conversation_id: string;
+	turn_id: string;
+	revised_turn_id: string;
+};
+
+export type DocConversationDetail<Turn, ChildJob> = {
+	conversation: DocConversation;
+	turns: Turn[];
+	child_jobs: ChildJob[];
+	forked_from?: DocForkOrigin | null | undefined;
+};
+
+export type DocConversationList = {
+	conversations: DocConversation[];
+	next_before: string | null;
+};
+
+export type DocPreference = {
+	key: string;
+	label: string;
+	scope: "personal" | "team";
+	value: string;
+	default_value: string;
+	options: { value: string; label: string }[];
+	saved: boolean;
+};
+
+export type DocPreferences<Preference = DocPreference> = {
+	preferences: Preference[];
+};
+
+type DocActionChoice = "current_rules" | "always_ask";
+
+export type DocActionPreference =
+	| {
+			action_kind: "filing" | "next_step";
+			choice: DocActionChoice;
+			locked: boolean;
+			fixed: false;
+	  }
+	| {
+			action_kind: "send_email";
+			choice: "always_ask";
+			locked: false;
+			fixed: true;
+	  };
+
+export type DocLinkCredential = { credential: string };
+
+export type DocLinkStatus =
+	| "not_set_up"
+	| "mac_off"
+	| "signed_out"
+	| "unavailable"
+	| "plan_limited"
+	| "ready";
+export type DocReadinessCode =
+	| "doc_not_set_up"
+	| "doc_mac_off"
+	| "doc_signed_out"
+	| "doc_unavailable"
+	| "doc_plan_limit"
+	| "doc_ready";
+
+export type DocProvider = "claude" | "codex" | "grok" | "gemini";
+type DocEffort = "minimal" | "low" | "medium" | "high" | "xhigh" | "max";
+export type DocChoice = {
+	provider: DocProvider;
+	model: string | null;
+	effort: DocEffort | null;
+};
+export type DocChoices = { first: DocChoice; second: DocChoice | null };
+export type DocPicker = {
+	choice: DocChoices;
+	providers: {
+		provider: DocProvider;
+		readiness: "ready" | "signed_out" | "plan_limited" | null;
+		models: { id: string; label: string; efforts: DocEffort[] }[];
+	}[];
+};
+
+export type DocLinkPresence = DocPicker & {
+	issued_at: string | null;
+	connected: boolean;
+	status: DocLinkStatus;
+	readiness_code: DocReadinessCode;
+	reason?: string | null;
+	backend: DocProvider | null;
+	provider: DocProvider | null;
+	resets_at: string | null;
+};
+
+type StandingJobDestination =
+	| { kind: "new_chat" }
+	| { kind: "existing_chat"; conversation_id: string };
+export type DocStandingJobOccurrence = {
+	id: string;
+	job_version: number;
+	instruction: string;
+	destination: StandingJobDestination;
+	scheduled_for: string | null;
+	skipped: number;
+	queued_at: string;
+	finished_at: string | null;
+	result_conversation_id: string | null;
+	state: "queued" | "completed" | "failed";
+};
+export type DocStandingJob = {
+	id: string;
+	version: number;
+	instruction: string;
+	paused: boolean;
+	schedule:
+		| { kind: "once"; start_on: string; start_time: string }
+		| { kind: "weekly"; weekdays: number[]; time: string };
+	destination: StandingJobDestination;
+	last_run: DocStandingJobOccurrence | null;
+};

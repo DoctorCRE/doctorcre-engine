@@ -1,14 +1,12 @@
 import { type FormEvent, type ReactNode, useEffect, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
-import {
-  type KnowledgeSource,
-  KnowledgeSources,
-  type KnowledgeValue,
-  knowledgeDate,
-  knowledgeSaveError,
-  shownValue,
-  words,
-} from "./knowledge-values.tsx";
+import { z } from "zod";
+import type {
+  KnowledgeRevisionDetail,
+  KnowledgeList as List,
+  KnowledgeRevisionKey as RevisionKey,
+} from "../../../shared/knowledge.ts";
+import { KnowledgeSources, knowledgeDate, knowledgeSaveError, shownValue, words } from "./knowledge-values.tsx";
 
 const filterFields = {
   topic: "Topic",
@@ -81,46 +79,84 @@ const staleLabels: Record<string, string> = {
   geography_changed: "Geography changed",
 };
 
-type RevisionKey = { item_id: string; version: number };
-type Revision = RevisionKey &
-  KnowledgeValue &
-  Partial<
-    Record<Exclude<(typeof revisionFields)[number][0], "amount" | "upper_amount" | "denominator">, string | null>
-  > & {
-    title: string;
-    kind: string;
-    status: string;
-    current: boolean;
-    changed_by: "joe" | "dell" | null;
-    approved_by: "joe" | "dell" | null;
-    changed_by_job: string | null;
-    changed_at: string;
-    approved_at: string | null;
-    private: boolean;
-    due_on: string | null;
-    stale_reasons: string[];
-    topics: { topic: string }[];
-    sources: KnowledgeSource[];
-    scopes: (Record<string, string | null | undefined> & { id: string })[];
-    steps?: {
-      todo_key: string;
-      phase: string;
-      position: number;
-      label: string;
-      common: boolean;
-      notes?: string | null;
-    }[];
-  };
-type ExactRevision = Revision & { latest_version: number };
-type Town = {
-  property_id: string;
-  market_id: string;
-  city: string;
-  source_locator: string;
-  due_on: string;
-  stale_reasons: string[];
-};
-type List = { revisions: Revision[]; town_confirmations?: Town[] };
+type Revision = List["revisions"][number];
+type Town = NonNullable<List["town_confirmations"]>[number];
+
+const nullableText = z.string().nullable();
+const optionalText = nullableText.optional();
+const optionalAmount = z.union([z.string(), z.number(), z.null()]).optional();
+const sourceSchema = z.object({
+  id: z.string(),
+  locator: nullableText.default(null),
+  observed_on: nullableText.default(null),
+  document_id: nullableText.default(null),
+  activity_id: nullableText.default(null),
+  deal_id: nullableText.default(null),
+});
+const revisionSchema = z.object({
+  item_id: z.string(),
+  version: z.int(),
+  title: z.string(),
+  kind: z.string(),
+  status: z.string(),
+  current: z.boolean(),
+  private: z.boolean(),
+  notes: optionalText,
+  measure: optionalText,
+  age_band: optionalText,
+  vendor_party_id: optionalText,
+  loan_program: optionalText,
+  unit: optionalText,
+  amount: optionalAmount,
+  upper_amount: optionalAmount,
+  denominator: optionalAmount,
+  denominator_unit: optionalText,
+  ratio: optionalText,
+  effective_on: optionalText,
+  last_checked_on: optionalText,
+  expires_on: optionalText,
+  due_on: nullableText.default(null),
+  changed_by: nullableText.default(null),
+  approved_by: nullableText.default(null),
+  changed_by_job: nullableText.default(null),
+  changed_at: z.string().default(""),
+  approved_at: nullableText.default(null),
+  stale_reasons: z.array(z.string()).default([]),
+  topics: z.array(z.object({ topic: z.string() })),
+  sources: z.array(sourceSchema),
+  scopes: z.array(z.object({ id: z.string() }).catchall(nullableText)),
+  steps: z
+    .array(
+      z.object({
+        todo_key: z.string(),
+        phase: z.string(),
+        position: z.int(),
+        label: z.string(),
+        common: z.boolean(),
+        notes: optionalText,
+      }),
+    )
+    .optional(),
+}) satisfies z.ZodType<Revision>;
+const revisionDetailSchema = z.object({
+  revision: revisionSchema.extend({ latest_version: z.int().default(0) }),
+}) satisfies z.ZodType<KnowledgeRevisionDetail>;
+const knowledgeListSchema = z.object({
+  revisions: z.array(revisionSchema),
+  town_confirmations: z
+    .array(
+      z.object({
+        property_id: z.string(),
+        market_id: z.string(),
+        city: z.string(),
+        source_locator: z.string(),
+        due_on: z.string(),
+        stale_reasons: z.array(z.string()),
+      }),
+    )
+    .optional(),
+}) satisfies z.ZodType<List>;
+type ExactRevision = KnowledgeRevisionDetail["revision"];
 type TownReviewCard = {
   item_id: string;
   title: string;
@@ -128,26 +164,20 @@ type TownReviewCard = {
   knowledge_review: Town & { kind: "town_confirmation" };
 };
 type Client = {
-  listKnowledge: (filters: Record<string, string>) => Promise<List>;
-  getKnowledge: (itemId: string, version: number) => Promise<{ revision: ExactRevision }>;
-  getStaleKnowledge: () => Promise<List>;
+  listKnowledge: (filters: Record<string, string>) => Promise<unknown>;
+  getKnowledge: (itemId: string, version: number) => Promise<unknown>;
+  getStaleKnowledge: () => Promise<unknown>;
   getTownConfirmation: (id: string) => Promise<TownReviewCard>;
   decideKnowledge: (itemId: string, version: number, args: object) => Promise<unknown>;
   saveKnowledgeDraft: (itemId: string, args: object) => Promise<RevisionKey>;
 };
-const partnerName = (slug: "joe" | "dell") => (slug === "joe" ? "Joe" : "Dell");
+const partnerName = (slug: string) => (slug === "joe" ? "Joe" : "Dell");
 type Read<T> = { state: "loading" | "failed" } | { state: "ready"; data: T };
 async function readRevision(client: Client, { item_id, version }: RevisionKey) {
-  const { revision } = await client.getKnowledge(item_id, version);
-  if (
-    revision?.item_id !== item_id ||
-    revision.version !== version ||
-    !Array.isArray(revision.sources) ||
-    !Array.isArray(revision.topics) ||
-    !Array.isArray(revision.scopes)
-  )
+  const result = revisionDetailSchema.safeParse(await client.getKnowledge(item_id, version), { jitless: true });
+  if (!result.success || result.data.revision.item_id !== item_id || result.data.revision.version !== version)
     throw new Error("Revision unavailable");
-  return revision;
+  return result.data.revision;
 }
 
 function editAction(revision: Revision) {
@@ -507,11 +537,12 @@ function Knowledge({ client, today }: { client: Client; today: string }) {
     let active = true;
     setList({ state: "loading" });
     void (stale ? client.getStaleKnowledge() : client.listKnowledge(filters)).then(
-      (data) => {
+      (value) => {
         if (!active) return;
-        if (!Array.isArray(data?.revisions)) return setList({ state: "failed" });
-        if (!stale && !Object.keys(filters).length) setCatalog(data.revisions);
-        setList({ state: "ready", data });
+        const result = knowledgeListSchema.safeParse(value, { jitless: true });
+        if (!result.success) return setList({ state: "failed" });
+        if (!stale && !Object.keys(filters).length) setCatalog(result.data.revisions);
+        setList({ state: "ready", data: result.data });
       },
       () => {
         if (active) setList({ state: "failed" });
