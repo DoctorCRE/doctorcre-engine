@@ -80,6 +80,8 @@ begin
 				else coalesce(source -> 'ref', 'null'::jsonb) end
 				from jsonb_each(new.claim_state -> 'sources') as seen(key, source)
 			union all
+			select value from jsonb_array_elements(new.claim_state -> 'observed_knowledge')
+			union all
 			select jsonb_build_object('kind', 'mail_priority_review', 'id', new.owner_user_id)
 				where new.claim_state @> '{"saw_mail_priority_review":true}'::jsonb
 			union all

@@ -107,6 +107,7 @@ Create five tables in `next` (`schema/next.sql` and `schema/add-brokerage-ontolo
    - Add `guard_knowledge_supersession()` (`before insert or update`, `security definer`):
      - Locks both `item_id` and `supersedes_item_id` in UUID order (`order by id for key share` / `for update` on `item_id`) to prevent concurrent cycle insertion.
      - Rejects cross-privacy supersession: if `supersedes_item.private_to_user_id` is non-null and distinct from `owning_item.private_to_user_id` (or if a private item attempts to supersede a shared item, or vice versa across partners), raises `check_violation`.
+     - Supersession writes support `READ COMMITTED` and `SERIALIZABLE`. The cycle check rejects `REPEATABLE READ` with SQLSTATE `40001` because the transaction snapshot can predate a concurrent edge.
      - Rejects cycles: walks `with recursive reach(id) as (select new.supersedes_item_id union select s.supersedes_item_id from reach r join knowledge_supersession s on s.item_id = r.id)` and raises `check_violation` (`'Knowledge supersession cannot form a cycle'`) if `new.item_id` is reachable.
 
 **Stamps, RLS, grants, and history protection across all five tables:**
@@ -487,6 +488,8 @@ Register `read_knowledge_items` on both general and skill turns in `registerDocT
        deal_id: z.string().regex(UUID).transform((id) => id.toLowerCase()).optional(),
        event: z.string().regex(/^[a-z][a-z0-9_]*$/).optional(),
        vendor_party_id: z.string().regex(UUID).transform((id) => id.toLowerCase()).optional(),
+       email_id: z.string().regex(UUID).transform((id) => id.toLowerCase()).optional(),
+       line_id: docPlanLineId.optional(),
        answers: z.strictObject({
          property_type: z.enum(variantAxes.property_type).optional(),
          financing: z.enum(variantAxes.financing).optional(),
@@ -506,8 +509,10 @@ Register `read_knowledge_items` on both general and skill turns in `registerDocT
      }
      ```
    - Target resolution:
-     - Resolve `effectiveDealId = deal_id ?? deal ?? (skill?.kind === "deal" ? skill.id : undefined) ?? singleMailDealId(state)`. If `effectiveDealId` is present, verify `canReadDeal(effectiveDealId)` (or `state.skill_read` in a deal skill session). Templates whose triggers require no deal (`vendor_meeting_request`, `speaking_opportunities`) work with `effectiveDealId === undefined`.
+     - Resolve `effectiveDealId = deal_id ?? deal ?? (skill?.kind === "deal" ? skill.id : undefined) ?? mailDealId`. Use the selected email's deal when `email_id` is supplied, or the sole deal across the claim's mail reads otherwise. If `effectiveDealId` is present, verify `canReadDeal(effectiveDealId)` (or `state.skill_read` in a deal skill session). Templates whose triggers require no deal (`vendor_meeting_request`, `speaking_opportunities`) work with `effectiveDealId === undefined`.
      - Resolve `effectiveVendorId = vendor_party_id ?? vendor`. When `effectiveVendorId` is supplied, read the authorized vendor `party` (`party_role.role = 'vendor'` or `corporate_vendor`, plus primary/sole email or first eligible outreach contact email) and bind it into `DealFacts.parties` under role `"vendor"` (and its specific vendor category role when single and absent from `deal_party`), enabling `party.vendor.{name,first_name,email}` before `deal_party` assignment exists!
+     - Use `email_id` to bind a reply template to an exact message already read with `read_mail`. A reply turn already bound to one email accepts only that message.
+     - For a `requirement_email` targeting an earlier `new_deal` in a save plan, pass that deal line's `line_id` and the applicable `template_key`. Gate 4 compares the rendered target with the proposal's line ID and uses the earlier line's phase and deal kind to determine the required template.
    - **Deterministic phase-collision resolution (`src/email-templates/draft.ts`):**
      - When `template_key` is omitted:
        1. If `event` is supplied, filter `t.event = event` (and `(t.phase is null or t.phase = deal.phase)` and `(t.deal_kind is null or t.deal_kind = deal.kind)`).
@@ -524,7 +529,7 @@ Register `read_knowledge_items` on both general and skill turns in `registerDocT
 2. **Gate 4 enforcement (`propose_save`, `validate_answer`, `finishDocTurn`)**
    - When an email proposal (`new_email`, `reply_draft`, or `save_plan` `requirement_email`; note: `new_email_revision` and `reply_revision` edit an already-created draft and are exempt unless switching templates) targets a deal/vendor/context where a loaded `email_template` (`exists (select from email_template_variant v where v.template_key = e.key)`) is mandated by:
      1. `knowledge_concept_link` (`enforcement = 'mandatory_template'` on an active concept of the deal/turn), OR
-     2. An exact stage trigger (`email_template_trigger` with `event is null` matching the deal's `phase` and `deal_kind` on a `new_email` / `requirement_email` draft, or `vendor_meeting_request` when matched by concept/event):
+     2. An exact stage trigger (`email_template_trigger` with `event is null` matching the deal's `phase` and `deal_kind` on a `new_email` / `requirement_email` draft, or the `vendor_meeting_request` event trigger when the vendor-targeted question matches the meeting concept):
    - Check `claim_state.template_drafts?.[required.key]`:
      - If missing: refuse `422` `{ status: 422, error: "template_required", template_key: required.key, template_name: required.name }`.
      - If `status === "choose_variant"`: refuse `422` `{ status: 422, error: "template_variant_undecided", template_key: required.key, template_name: required.name, unresolved_axes }`.
@@ -579,6 +584,7 @@ Register `read_knowledge_items` on both general and skill turns in `registerDocT
     4. Load active `company_document_template` (`key = template_key and retired_on is null`), fetch `company-templates/<sha256>` from `DEAL_DOCUMENTS`, and verify exact `bytes` and `sha256`.
     5. Resolve deal auto-fill facts (`deal.name`, `deal.property_address`, `deal.partner_name`, `party.<role>.{name,first_name,email}`, `date.<kind>`) and merge explicit `values` + mandatory/requested `clause_library` text blocks (from `schema_spec.clauses` and live approved `company_rule`/`playbook` items linked via `knowledge_concept_link`).
     6. **Excel (`.xlsx`) population (`src/doc-workbook.ts`):**
+       - Reject DTDs and custom entities in every XML part, including VML drawings and parts identified by content type or XML markup.
        - Map `schema_spec.cells` (`field -> { sheet?, cell }`) and direct `Sheet!A1` / `A1` keys in `values`.
        - Parse target worksheets with `saxes`. If any targeted cell contains a formula element (`<f>`), abort immediately and return `{ ...toolResult({ status: 422, error: "formula_cell_protected", sheet, cell }), isError: true }`.
        - Write numeric values as `<c r="..." s="..."><v>...</v></c>` and text values as `<c r="..." s="..." t="inlineStr"><is><t xml:space="preserve">...</t></is></c>` (preserving cell style `s` attributes and all untouched cells/formulas).

@@ -4,6 +4,7 @@ import { mkdtempDisposable, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
+import { isDeepStrictEqual } from "node:util";
 import {
 	approveKnowledgeBatch,
 	type BatchApprovalManifest,
@@ -237,7 +238,8 @@ async function seed() {
 		insert into email_template_variant (template_key, space, source_file) values
 			('rfp_loi', 'existing', 'Example Existing.emltpl'), ('rfp_loi', 'new_construction', 'Example New.emltpl'),
 			('financials', null, 'Example Financials.emltpl'), ('closing_documents', null, 'Example Closing.emltpl'),
-			('lease_execution', null, 'Example Execution.emltpl'), ('vendor_meeting_request', null, 'Example Vendor.emltpl');
+			('lease_execution', null, 'Example Execution.emltpl'), ('vendor_meeting_request', null, 'Example Vendor.emltpl'),
+			('due_diligence_timeline', null, 'Example Timeline.emltpl');
 		insert into email_template_part (variant_id, field, position, kind, text, label, fills_from, options)
 		select v.id, p.field, p.position, p.kind, p.text, p.label, p.fills_from, p.options
 		from email_template_variant v cross join (values
@@ -260,6 +262,10 @@ async function seed() {
 		insert into email_template_part (variant_id, field, position, kind, text)
 		select id, 'body', 0, 'text', template_key from email_template_variant
 		where template_key in ('financials', 'closing_documents', 'lease_execution');
+		insert into email_template_part (variant_id, field, position, kind, text)
+		select id, field, 0, 'text', wording from email_template_variant
+		cross join (values ('subject', 'Example timeline'), ('body', 'Please review the due diligence timeline.')) as part(field, wording)
+		where template_key = 'due_diligence_timeline';
 		insert into document_kind (slug, label) values ('loi', 'LOI'), ('comparison_grid', 'Comparison grid') on conflict do nothing;
 		insert into document (id, deal_id, name, r2_key, r2_bucket, content_type, sha256, bytes, kind)
 		values ('${clauseDoc}', '${deal}', 'Example Clause.pdf', 'sha256/${clauseHash}', 'deal_documents', 'application/pdf', '${clauseHash}', 120, 'loi');
@@ -327,7 +333,7 @@ const corpus = {
 		title: "Partner A Private Negotiation Note",
 		visibility: "private",
 		private_to_user_id: owner,
-		scopes: [tiScope],
+		scopes: [{ deal_id: cash }],
 	},
 	lender: {
 		kind: "lender_term",
@@ -421,24 +427,21 @@ const sessions = new Map<string, { Cookie: string; "x-carr-csrf": string }>();
 
 async function signIn() {
 	await db.query(await readSchema("partner-auth.sql"));
-	for (const [slug, id] of [
-		["joe", owner],
-		["dell", other],
-	] as const) {
+	for (const id of [owner, other]) {
 		await db.query(
 			`insert into doctorcre_auth."user" (id, partner_user_id, name, email, "emailVerified", "createdAt", "updatedAt")
 			values ($1, $2, 'Example Partner', $1 || '@example.test', true, now(), now())`,
-			[slug, id],
+			[id, id],
 		);
 		await db.query(
 			`insert into doctorcre_auth.account (id, "userId", "providerId", "accountId", "createdAt", "updatedAt")
 			values ($1, $1, 'google', $1, now(), now())`,
-			[slug],
+			[id],
 		);
 		const session = await withPartnerAuth(
 			{ appOrigin: origin, connectionString, secret: authSecret },
 			async ({ auth }) =>
-				(await auth.$context).internalAdapter.createSession(slug),
+				(await auth.$context).internalAdapter.createSession(id),
 		);
 		const {
 			rows: [row],
@@ -450,7 +453,7 @@ async function signIn() {
 		const signature = createHmac("sha256", authSecret)
 			.update(session.token)
 			.digest("base64");
-		sessions.set(slug, {
+		sessions.set(id, {
 			Cookie: `__Host-doctorcre_session=${encodeURIComponent(`${session.token}.${signature}`)}`,
 			"x-carr-csrf": row.csrfToken,
 		});
@@ -460,7 +463,7 @@ async function signIn() {
 function browser(
 	path: string,
 	body?: object,
-	slug: "joe" | "dell" | null = "joe",
+	partner: string | null = owner,
 	bindings: DocSkillBindings = {},
 ) {
 	return partnerApp.request(
@@ -468,7 +471,7 @@ function browser(
 		{
 			method: body === undefined ? "GET" : "POST",
 			headers: {
-				...(slug && sessions.get(slug)),
+				...(partner && sessions.get(partner)),
 				Origin: origin,
 				"Sec-Fetch-Site": "same-origin",
 				"Content-Type": "application/json",
@@ -578,6 +581,13 @@ test("Brokerage knowledge synthetic trace S1–S5", async (t) => {
 	t.after(cleanup);
 	await seed();
 	await signIn();
+	const {
+		rows: [ownerUser],
+	} = await db.query<{ slug: string }>(
+		"select slug from app_user where id = $1",
+		[owner],
+	);
+	assert.ok(ownerUser);
 	const previous = Object.getOwnPropertyDescriptor(
 		globalThis,
 		"FixedLengthStream",
@@ -623,7 +633,7 @@ test("Brokerage knowledge synthetic trace S1–S5", async (t) => {
 			items.push({ item_id, version: 1, expected_sha256 });
 		}
 		return {
-			approving_partner: "joe",
+			approving_partner: ownerUser.slug,
 			effective_on,
 			last_checked_on: today,
 			items,
@@ -1114,6 +1124,35 @@ test("Brokerage knowledge synthetic trace S1–S5", async (t) => {
 			[],
 		);
 		await writeFile(join(folder.path, grid.file_name), binaries.xlsx);
+		const invalid = {
+			...templates[1],
+			schema_spec: { clauses: ["Not a clause key"] },
+		};
+		await writeFile(
+			join(folder.path, "manifest.json"),
+			JSON.stringify([templates[0], invalid]),
+		);
+		let puts = 0;
+		await assert.rejects(
+			loadDocumentTemplates(
+				db,
+				async (...args) => {
+					puts++;
+					return bucket.put(...args);
+				},
+				folder.path,
+			),
+			/Invalid document template schema/,
+		);
+		assert.equal(puts, 0);
+		assert.deepEqual(
+			await report("select key from company_document_template"),
+			[],
+		);
+		await writeFile(
+			join(folder.path, "manifest.json"),
+			JSON.stringify(templates),
+		);
 		assert.deepEqual(await loadDocumentTemplates(db, bucket.put, folder.path), {
 			changed: [grid.key, letter.key],
 		});
@@ -1226,9 +1265,18 @@ test("Brokerage knowledge synthetic trace S1–S5", async (t) => {
 		]);
 		assert.ok(!Object.hasOwn(saved, "caveats"));
 		assert.equal(saved.proposal, null);
-		assert.deepEqual((await state(first.turn.id)).share_sources, [
-			{ kind: "deal", id: deal },
-		]);
+		const ruleSources = await report(
+			"select id from knowledge_source where item_id = $1",
+			[item("gate")],
+		);
+		assert.deepEqual(
+			new Set((await state(first.turn.id)).share_sources),
+			new Set([
+				{ kind: "deal", id: deal },
+				{ kind: "knowledge", id: item("gate"), version: 1 },
+				...ruleSources.map(({ id }) => ({ kind: "knowledge_source", id })),
+			]),
+		);
 		await pins(first.turn.id, []);
 		const second = await queue("Who owns the cash purchase?");
 		const cashClaim = await claimNext(second.turn.id);
@@ -1256,6 +1304,7 @@ test("Brokerage knowledge synthetic trace S1–S5", async (t) => {
 		newer_peer: object | null;
 	};
 	await t.test("R07 rank uncitable search cards", async () => {
+		await db.query(await readSchema("add-doc-shared-chats.sql"));
 		const turn = await queue(
 			"What buildout allowance, financing snapshot, and example partner rules apply to our competing LOIs?",
 			undefined,
@@ -1333,6 +1382,17 @@ test("Brokerage knowledge synthetic trace S1–S5", async (t) => {
 				effective_on: today,
 			},
 		});
+		const { share_sources } = await state(turn.turn.id);
+		for (const item_id of [peer.item_id, standard.item_id])
+			assert.ok(
+				share_sources?.some((ref) =>
+					isDeepStrictEqual(ref, {
+						kind: "knowledge",
+						id: item_id,
+						version: 1,
+					}),
+				),
+			);
 		assert.deepEqual(card("advisory").gate_on, ["advisory"]);
 		assert.deepEqual(card("gate").gate_on, ["email_draft", "document_draft"]);
 		assert.partialDeepStrictEqual(card("lender"), {
@@ -1576,7 +1636,7 @@ test("Brokerage knowledge synthetic trace S1–S5", async (t) => {
 			201,
 		);
 		const shared = await json<Shared>(
-			browser(`/doc/shares/${share_id}`, undefined, "dell"),
+			browser(`/doc/shares/${share_id}`, undefined, other),
 		);
 		assert.equal(shared.turns[1]?.id, advisoryClaim.turn.id);
 		assert.equal(shared.turns.length, 2);
@@ -1630,12 +1690,12 @@ test("Brokerage knowledge synthetic trace S1–S5", async (t) => {
 		);
 		const sharedPath = `/doc/shares/${expandedShare.share_id}`;
 		const beforeRevocation = await json<Shared>(
-			browser(sharedPath, undefined, "dell"),
+			browser(sharedPath, undefined, other),
 		);
 		assert.equal(beforeRevocation.turns.length, 3);
 		await membership(false);
 		const afterRevocation = await json<Shared>(
-			browser(sharedPath, undefined, "dell"),
+			browser(sharedPath, undefined, other),
 		);
 		assert.equal(afterRevocation.turns.length, 2);
 		assert.equal(afterRevocation.withheld_turn_count, 1);
@@ -1644,13 +1704,157 @@ test("Brokerage knowledge synthetic trace S1–S5", async (t) => {
 				browser(
 					`${sharedPath}/continue`,
 					{ review_token: beforeRevocation.review_token },
-					"dell",
+					other,
 				),
 				409,
 			),
 			{ error: "version_conflict" },
 		);
 	});
+
+	await t.test(
+		"share withholds private knowledge observations and their suffix after migration replay",
+		async () => {
+			await db.query(await readSchema("add-doc-shared-chats.sql"));
+			const rule = randomUUID();
+			const source = randomUUID();
+			await db.query(`begin;
+			select set_config('engine.user_id', '${owner}', true);
+			insert into knowledge_item (id, kind, private_to_user_id)
+			values ('${rule}', 'company_rule', '${owner}');
+			insert into knowledge_revision (item_id, version, title, notes, gate_on)
+			values ('${rule}', 1, 'Example private auction rule', 'Example rule.', '{deal_save}');
+			insert into knowledge_scope (item_id, version, deal_id) values ('${rule}', 1, '${cash}');
+			insert into knowledge_source (id, item_id, version, locator)
+			values ('${source}', '${rule}', 1, 'Example private guidance');
+			insert into knowledge_revision_topic (item_id, version, topic) values ('${rule}', 1, 'deal_follow_up');
+			select decide_knowledge_revision('${rule}', 1, 'draft', 'proposed');
+			select decide_knowledge_revision('${rule}', 1, 'proposed', 'approved', knowledge_business_day(), knowledge_business_day());
+			commit;`);
+			for (const observedBy of ["search", "deal read"] as const) {
+				const safe = await queue("Find the closing deal.");
+				const safeClaim = await claimNext(safe.turn.id);
+				await readDeal(safeClaim, closing);
+				await finish(
+					safeClaim,
+					answer("The example deal is closing.", [`deal:${closing}`]),
+				);
+
+				const observed = await queue(
+					"Check example guidance.",
+					undefined,
+					safe.conversation_id,
+				);
+				const claim = await claimNext(observed.turn.id);
+				await call(claim, "find", { query: cash, kind: "deal" });
+				const key = `deal:${cash}`;
+				const seen =
+					observedBy === "search"
+						? (
+								await call<{ cards: { item_id: string }[] }>(
+									claim,
+									"search_knowledge",
+									{
+										deal_id: cash,
+										query: "private auction rule",
+									},
+								)
+							).cards
+						: (
+								await call<{
+									brokerage_context: { mandatory_rules: { item_id: string }[] };
+								}>(claim, "read", {
+									source: key,
+								})
+							).brokerage_context.mandatory_rules;
+				assert.ok(
+					seen.some(({ item_id }) => item_id === rule),
+					observedBy,
+				);
+				await refuse(
+					claim,
+					"validate_answer",
+					answer("Example guidance.", [key, k(rule)]),
+					{
+						status: 422,
+						error: "unread_knowledge_citation",
+						missing_keys: [k(rule)],
+					},
+				);
+				await finish(claim, answer("I found the example record.", [key]));
+				await pins(observed.turn.id, []);
+				const { share_sources } = await state(observed.turn.id);
+				assert.ok(
+					share_sources?.some((ref) =>
+						isDeepStrictEqual(ref, { kind: "knowledge", id: rule, version: 1 }),
+					),
+				);
+				assert.ok(
+					share_sources?.some((ref) =>
+						isDeepStrictEqual(ref, { kind: "knowledge_source", id: source }),
+					),
+				);
+
+				const suffix = await queue(
+					"Check the closing deal again.",
+					undefined,
+					safe.conversation_id,
+				);
+				const suffixClaim = await claimNext(suffix.turn.id);
+				await readDeal(suffixClaim, closing);
+				await finish(
+					suffixClaim,
+					answer("The example deal is still closing.", [`deal:${closing}`]),
+				);
+
+				const shareRoute = `/doc/conversations/${safe.conversation_id}/shares`;
+				const recipient = { recipient_user_id: other };
+				const preview = await json<Shared>(
+					browser(`${shareRoute}/preview`, recipient),
+				);
+				assert.deepEqual(
+					preview.turns.map(({ id }) => id),
+					[safe.turn.id],
+				);
+				assert.equal(preview.withheld_turn_count, 2);
+				const { share_id } = await json<{ share_id: string }>(
+					browser(shareRoute, {
+						...recipient,
+						review_token: preview.review_token,
+					}),
+					201,
+				);
+				const shared = await json<Shared>(
+					browser(`/doc/shares/${share_id}`, undefined, other),
+				);
+				assert.deepEqual(
+					shared.turns.map(({ id }) => id),
+					[safe.turn.id],
+				);
+				assert.equal(shared.withheld_turn_count, 2);
+			}
+		},
+	);
+
+	await t.test(
+		"a shared reference lesson requires access to its sole mailbox source",
+		async () => {
+			const lesson = randomUUID();
+			await db.query(`begin;
+			select set_config('engine.user_id', '${owner}', true);
+			insert into knowledge_item (id, kind) values ('${lesson}', 'lesson');
+			insert into knowledge_revision (item_id, version, title, notes)
+			values ('${lesson}', 1, 'Example mailbox lesson', 'Example private lesson evidence.');
+			insert into knowledge_source (item_id, version, activity_id) values ('${lesson}', 1, '${mail}');
+			select decide_knowledge_revision('${lesson}', 1, 'draft', 'reference');
+			commit;`);
+			await status(await browser(`/knowledge/${lesson}/1`), 200);
+			await status(
+				await browser(`/knowledge/${lesson}/1`, undefined, other),
+				404,
+			);
+		},
+	);
 
 	let emailClaim: Claim;
 	const makeEmail = (subject: string, body: string) => ({
@@ -1723,7 +1927,7 @@ test("Brokerage knowledge synthetic trace S1–S5", async (t) => {
 			[dealKey, k(item("gate"))],
 		);
 		const vendor = await call<Draft>(emailClaim, "draft_from_template", {
-			template_key: "vendor_meeting_request",
+			event: "partner_asks_to_meet_vendor",
 			deal_id: deal,
 			vendor_party_id: planner,
 		});
@@ -1744,6 +1948,7 @@ test("Brokerage knowledge synthetic trace S1–S5", async (t) => {
 				template_name: templateName,
 				status: "choose_variant",
 				unresolved_axes: ["space"],
+				target: { kind: "deal", id: deal },
 			},
 		);
 	});
@@ -1792,6 +1997,19 @@ test("Brokerage knowledge synthetic trace S1–S5", async (t) => {
 			{ kind: "fill", field: "body", label: "Tenant improvement allowance" },
 		]);
 		const proposal = makeEmail(draft.subject, draft.body);
+		for (const changed of [
+			makeEmail("Discarded subject", draft.body),
+			makeEmail(draft.subject, "Discarded body"),
+		])
+			await allProposalPaths(emailClaim, changed, templateRefusal(), [
+				dealKey,
+				k(item("gate")),
+			]);
+		await call(
+			emailClaim,
+			"propose_save",
+			makeEmail(` ${draft.subject} `, draft.body.replaceAll("\n", "\r\n")),
+		);
 		await call(emailClaim, "propose_save", proposal);
 		assert.deepEqual(
 			(await pools(emailClaim.turn.id, 1, 4)).template_drafts?.rfp_loi,
@@ -1799,6 +2017,8 @@ test("Brokerage knowledge synthetic trace S1–S5", async (t) => {
 				template_key: "rfp_loi",
 				template_name: templateName,
 				status: "drafted",
+				target: { kind: "deal", id: deal },
+				content: { subject: draft.subject, body: draft.body },
 			},
 		);
 		const overBudget = await json<{ result: ToolResult }>(
@@ -1831,6 +2051,203 @@ test("Brokerage knowledge synthetic trace S1–S5", async (t) => {
 		);
 	});
 
+	await t.test(
+		"vendor outreach requires the meeting QuickPart only for matched meetings",
+		async () => {
+			await db.query(`begin; set local engine.job = 'old_system';
+		insert into knowledge_concept (slug, label, definition, kind)
+		values ('vendor_meeting_request', 'Vendor meeting request', 'A request to meet a vendor.', 'term');
+		insert into knowledge_concept_synonym (alias, concept) values ('meet the vendor', 'vendor_meeting_request');
+		commit;`);
+			const { conversation_id } = await json<{ conversation_id: string }>(
+				browser(
+					`/doc/skill-sessions/vendor/${planner}/vendor_outreach`,
+					save({}),
+				),
+			);
+			const {
+				turns: [first],
+			} = await json<{ turns: { id: string }[] }>(
+				browser(`/doc/conversations/${conversation_id}`),
+			);
+			assert.ok(first);
+			const vendorKey = `vendor:${planner}`;
+			const initial = await claimNext(first.id);
+			await call(initial, "read", { source: vendorKey });
+			await finish(initial, answer("I found the vendor.", [vendorKey]));
+			const launch = async (question: string) => {
+				const turn = await queue(question, undefined, conversation_id);
+				const claim = await claimNext(turn.turn.id);
+				await call(claim, "read", { source: vendorKey });
+				return claim;
+			};
+			const proposal = (subject: string, body: string) => ({
+				kind: "new_email",
+				source: vendorKey,
+				recipients: ["taylor@example-planners.test"],
+				subject,
+				body,
+			});
+			const quote = await launch("Ask for a quote on space planning.");
+			const quoteDraft = proposal(
+				"Request for quote",
+				"Please send a quote for space planning.",
+			);
+			await call(quote, "propose_save", quoteDraft);
+			await finish(
+				quote,
+				answer("Review the quote request.", [vendorKey], quoteDraft),
+			);
+
+			const meeting = await launch("I'd like to meet the vendor.");
+			const required = {
+				status: 422,
+				error: "template_required",
+				template_key: "vendor_meeting_request",
+				template_name: "Vendor meeting request",
+			};
+			await allProposalPaths(meeting, quoteDraft, required, [vendorKey]);
+			const wrong = await call<Draft>(meeting, "draft_from_template", {
+				event: "partner_asks_to_meet_vendor",
+				vendor_party_id: bank,
+			});
+			assert.equal(wrong.status, "drafted");
+			await allProposalPaths(
+				meeting,
+				proposal(wrong.subject, wrong.body),
+				required,
+				[vendorKey],
+			);
+			const rendered = await call<Draft>(meeting, "draft_from_template", {
+				event: "partner_asks_to_meet_vendor",
+			});
+			assert.equal(rendered.status, "drafted");
+			const matched = proposal(rendered.subject, rendered.body);
+			await call(meeting, "propose_save", matched);
+			await finish(
+				meeting,
+				answer("Review the meeting request.", [vendorKey], matched),
+			);
+		},
+	);
+
+	await t.test(
+		"an ordered requirement email uses its earlier new deal's stage and kind",
+		async () => {
+			const pending = await queue("Prepare a new deal and its email.");
+			const claim = await claimNext(pending.turn.id);
+			const clientKey = `client:${client}`;
+			const cashKey = `deal:${cash}`;
+			await call(claim, "find", { query: "Example Dental", kind: "client" });
+			await call(claim, "find", { query: cash, kind: "deal" });
+			const plan = (kind: string, subject: string, body: string) => ({
+				kind: "save_plan",
+				lines: [
+					{
+						line_id: "deal",
+						kind: "new_deal",
+						client: clientKey,
+						fields: {
+							name: "Example new deal",
+							owner: ownerUser.slug,
+							phase: " due_diligence ",
+							kind: ` ${kind} `,
+						},
+					},
+					{
+						line_id: "email",
+						kind: "requirement_email",
+						target: { line_id: "deal" },
+						fields: { subject, body, recipients: approvalFields.recipients },
+					},
+				],
+			});
+			const required = {
+				status: 422,
+				error: "template_required",
+				template_key: "due_diligence_timeline",
+				template_name: "Due diligence timeline",
+			};
+			await call(
+				claim,
+				"propose_save",
+				plan("lease", "Freehand", "Example draft."),
+			);
+			await allProposalPaths(
+				claim,
+				plan("purchase", "Freehand", "Example draft."),
+				required,
+				[clientKey, cashKey],
+			);
+			const wrong = await call<Draft>(claim, "draft_from_template", {
+				deal_id: cash,
+			});
+			assert.equal(wrong.status, "drafted");
+			await allProposalPaths(
+				claim,
+				plan("purchase", wrong.subject, wrong.body),
+				required,
+				[clientKey, cashKey],
+			);
+			const unbound = await call<Draft>(claim, "draft_from_template", {
+				template_key: "due_diligence_timeline",
+			});
+			assert.equal(unbound.status, "drafted");
+			await allProposalPaths(
+				claim,
+				plan("purchase", unbound.subject, unbound.body),
+				required,
+				[clientKey, cashKey],
+			);
+			const rendered = await call<Draft>(claim, "draft_from_template", {
+				template_key: "due_diligence_timeline",
+				line_id: "deal",
+			});
+			assert.equal(rendered.status, "drafted");
+			const matched = plan("purchase", rendered.subject, rendered.body);
+			await call(claim, "propose_save", matched);
+			await finish(
+				claim,
+				answer("Review the plan.", [clientKey, cashKey], matched),
+			);
+		},
+	);
+
+	await t.test(
+		"an unbound reply binds its selected exact email after two mail reads",
+		async () => {
+			const pending = await queue("Reply about the example offer.");
+			const claim = await claimNext(pending.turn.id);
+			await call(claim, "read_mail", { activity_id: mail });
+			await call(claim, "read_mail", { activity_id: legacyMail });
+			await readItems(claim, [item("gate")], deal);
+			assert.equal(
+				await call(claim, "draft_from_template", {
+					template_key: "rfp_loi",
+					email_id: randomUUID(),
+				}),
+				null,
+			);
+			const rendered = await call<Draft>(claim, "draft_from_template", {
+				template_key: "rfp_loi",
+				email_id: legacyMail,
+				answers: { space: "new_construction" },
+			});
+			assert.equal(rendered.status, "drafted");
+			const sources = [`email:${mail}`, `email:${legacyMail}`];
+			const proposal = (id: string) => ({
+				kind: "reply_draft",
+				source: `email:${id}`,
+				subject: rendered.subject,
+				body: rendered.body,
+			});
+			await allProposalPaths(claim, proposal(mail), templateRefusal(), sources);
+			const reply = proposal(legacyMail);
+			await call(claim, "propose_save", reply);
+			await finish(claim, answer("Review the reply.", sources, reply));
+		},
+	);
+
 	const replyPath = (id: string) => `/reply-drafts/${id}/submission`;
 	const fillError = (version: number, marker = fill) => ({
 		error: "unfilled_template_slots",
@@ -1861,12 +2278,12 @@ test("Brokerage knowledge synthetic trace S1–S5", async (t) => {
 			401,
 		);
 		await status(
-			await browser(`${emailRoute()}/approval`, docApproval(), "dell"),
+			await browser(`${emailRoute()}/approval`, docApproval(), other),
 			404,
 		);
 		assert.partialDeepStrictEqual(
 			await json<object>(
-				browser(replyPath(managed), replySubmission(1, true, fill), "dell"),
+				browser(replyPath(managed), replySubmission(1, true, fill), other),
 				403,
 			),
 			{ error: "not_mailbox_owner" },
@@ -2169,7 +2586,7 @@ test("Brokerage knowledge synthetic trace S1–S5", async (t) => {
 		bytes: Buffer,
 	) => {
 		const response = await status(
-			await browser(artifactPath(artifact), undefined, "joe", bucket.bindings),
+			await browser(artifactPath(artifact), undefined, owner, bucket.bindings),
 			200,
 		);
 		assert.equal(
@@ -2194,7 +2611,7 @@ test("Brokerage knowledge synthetic trace S1–S5", async (t) => {
 			browser(
 				`/doc/turns/${claim.turn.id}/confirmation`,
 				body,
-				"joe",
+				owner,
 				bucket.bindings,
 			),
 		);
@@ -2217,10 +2634,7 @@ test("Brokerage knowledge synthetic trace S1–S5", async (t) => {
 	await t.test("R22 download and file Excel once", async () => {
 		const path = artifactPath(gridArtifact);
 		assert.partialDeepStrictEqual(
-			await json<object>(
-				browser(path, undefined, "dell", bucket.bindings),
-				404,
-			),
+			await json<object>(browser(path, undefined, other, bucket.bindings), 404),
 			{ error: "not_found" },
 		);
 		const key = stagedKey(gridClaim, gridArtifact.sha256);
@@ -2230,7 +2644,7 @@ test("Brokerage knowledge synthetic trace S1–S5", async (t) => {
 		try {
 			assert.partialDeepStrictEqual(
 				await json<object>(
-					browser(path, undefined, "joe", bucket.bindings),
+					browser(path, undefined, owner, bucket.bindings),
 					409,
 				),
 				{ error: "target_changed" },
@@ -2323,7 +2737,7 @@ test("Brokerage knowledge synthetic trace S1–S5", async (t) => {
 			),
 			201,
 		);
-		await status(await browser(comments, undefined, "dell"), 200);
+		await status(await browser(comments, undefined, other), 200);
 		const turn = await queue("What does the anchored clause say?", {
 			kind: "deal",
 			id: deal,

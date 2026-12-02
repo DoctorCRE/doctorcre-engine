@@ -3,6 +3,7 @@ import { after, before, test } from "node:test";
 import pg from "pg";
 import { checklistOf, checklistType } from "../deals/checklist.ts";
 import { copyTest, readSchema } from "../test-copy.ts";
+import { blockedBy } from "../test-lock.ts";
 
 const { db, setup, cleanup, connectionString } = copyTest();
 const JOE = "15190000-0000-4000-8000-000000000001";
@@ -1826,12 +1827,12 @@ test("BK-1 & BK-5: ontology tables enforce constraints, acyclic same-privacy sup
 		await draft(joeActor, {
 			item: joePrivate1,
 			version: 1,
-			title: "Joe private 1",
+			title: "Partner A private 1",
 		});
 		await draft(joeActor, {
 			item: joePrivate2,
 			version: 1,
-			title: "Joe private 2",
+			title: "Partner A private 2",
 		});
 
 		const dellActor = await as(DELL, "engine");
@@ -1841,7 +1842,7 @@ test("BK-1 & BK-5: ontology tables enforce constraints, acyclic same-privacy sup
 			await draft(dellActor, {
 				item: dellPrivate,
 				version: 1,
-				title: "Dell private",
+				title: "Partner B private",
 			});
 
 			await rejectOwner(
@@ -1864,7 +1865,7 @@ test("BK-1 & BK-5: ontology tables enforce constraints, acyclic same-privacy sup
 				"23505",
 			);
 
-			// RLS hides Joe's private concept link from Dell while showing the shared link.
+			// RLS hides Partner A's private concept link from Partner B while showing the shared link.
 			assert.deepEqual(
 				(
 					await dellReader.query(
@@ -1978,6 +1979,72 @@ test("BK-1 & BK-5: ontology tables enforce constraints, acyclic same-privacy sup
 		}
 	});
 });
+
+test("disjoint concurrent supersession writes cannot close a cycle", () =>
+	asPartner(async (first) => {
+		const items: string[] = [];
+		for (const title of ["Example A", "Example B", "Example C", "Example D"]) {
+			const item = await createItem(first, "doctrine");
+			await draft(first, { item, version: 1, title });
+			items.push(item);
+		}
+		const [a, b, c, d] = items;
+		const insert =
+			"insert into knowledge_supersession (item_id, version, supersedes_item_id) values ($1, 1, $2)";
+		await first.query(insert, [b, c]);
+		await first.query(insert, [d, a]);
+
+		const second = await as(DELL, "engine");
+		try {
+			await first.query("begin");
+			await second.query("begin; set local statement_timeout = '10s'");
+			await first.query(insert, [a, b]);
+			const closingEdge = second.query(insert, [c, d]);
+			const waiting = await blockedBy(first, closingEdge);
+			await first.query("commit");
+			await assert.rejects(closingEdge, {
+				code: "23514",
+				constraint: "knowledge_supersession_acyclic",
+			});
+			assert.ok(waiting);
+		} finally {
+			await first.query("rollback");
+			await second.end();
+		}
+	}));
+
+test("a repeatable read writer with an older snapshot cannot commit a supersession cycle", () =>
+	asPartner(async (first) => {
+		const items: string[] = [];
+		for (const title of ["Example A", "Example B", "Example C", "Example D"]) {
+			const item = await createItem(first, "doctrine");
+			await draft(first, { item, version: 1, title });
+			items.push(item);
+		}
+		const [a, b, c, d] = items;
+		const insert =
+			"insert into knowledge_supersession (item_id, version, supersedes_item_id) values ($1, 1, $2)";
+		await first.query(insert, [b, c]);
+		await first.query(insert, [d, a]);
+
+		const second = await as(DELL, "engine");
+		try {
+			await first.query("begin");
+			await first.query(insert, [a, b]);
+			await second.query("begin isolation level repeatable read");
+			const edge =
+				"select from knowledge_supersession where item_id = $1 and supersedes_item_id = $2";
+			assert.equal((await second.query(edge, [a, b])).rowCount, 0);
+			await first.query("commit");
+			assert.equal((await second.query(edge, [a, b])).rowCount, 0);
+			await assert.rejects(second.query(insert, [c, d]), { code: "40001" });
+			assert.equal((await second.query("commit")).command, "ROLLBACK");
+			assert.equal((await first.query(edge, [c, d])).rowCount, 0);
+		} finally {
+			await first.query("rollback");
+			await second.end();
+		}
+	}));
 
 test("BK-2: knowledge_scope.(phase, concept), merge coalescing, gate_on enforcement, and weighted search_vector", () =>
 	asPartner(async (actor) => {
@@ -2217,7 +2284,7 @@ test("BK-3: live_knowledge_revision supersession, lesson reference RLS, and shar
 			await draft(dellActor, {
 				item: dellPrivate,
 				version: 1,
-				title: "Dell private lesson",
+				title: "Partner B private lesson",
 				topic: false,
 			});
 			await decide(dellActor, dellPrivate, 1, "draft", "reference");
@@ -2301,14 +2368,14 @@ test("BK-3: live_knowledge_revision supersession, lesson reference RLS, and shar
 				);
 			}
 
-			// 4. doc_share_visible_turns evaluates recipient access even when called by sender (JOE -> DELL).
+			// 4. doc_share_visible_turns checks the recipient even when the sender calls it.
 			const joeOnlyEmail = "15198810-0000-4000-8000-000000000010";
 			await db.query(`
 				begin;
 				set local engine.job = 'old_system';
 				insert into activity (id, kind, happened_at) values ('${joeOnlyEmail}', 'email', now());
 				insert into email (activity_id, message_id, sender, subject, body)
-				values ('${joeOnlyEmail}', 'joe-only@example.test', 'sender@example.test', 'Private source', 'Body');
+				values ('${joeOnlyEmail}', 'partner-a-only@example.test', 'sender@example.test', 'Private source', 'Body');
 				insert into email_mailbox (activity_id, user_id) values ('${joeOnlyEmail}', '${JOE}');
 				insert into activity_about (activity_id, party_id) values ('${joeOnlyEmail}', '${JOE}');
 				commit;

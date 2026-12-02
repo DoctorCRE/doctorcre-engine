@@ -273,6 +273,15 @@ test("Word package validation refuses missing, external, DTD, and oversized XML 
 	);
 });
 
+test("Word rejects an unsafe entry path", async () => {
+	assert.equal(
+		await isCompleteWordDocument(
+			word(documentXml(""), { "word/../part.xml": "<example/>" }),
+		),
+		false,
+	);
+});
+
 test("Word drafting gates the read, coalesces split runs, injects clauses, and downloads and files the staged bytes", async () => {
 	const {
 		ref: { id: dealId },
