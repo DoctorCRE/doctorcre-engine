@@ -128,7 +128,7 @@ The deployed socket, exact deal access check, heartbeat handling, and expiry ala
 
 ## The Doc link
 
-The Mac keeps its socket open all day, sends a WebSocket ping every 30 seconds, and reconnects after 1, 2, 4 and up to 60 seconds, without a cap, because it has no one to wake it. On connect and on each `doc_work`, it claims over HTTPS as today until the claim answers `204`. The claim, lease, 10-second heartbeat, progress and result requests are unchanged.
+The Mac keeps its socket open all day, sends a WebSocket ping every 30 seconds, and reconnects after 1, 2, 4 and up to 60 seconds, without a cap, because it has no one to wake it. It claims over HTTPS until the claim answers `204` when it connects or receives `doc_work` or `reset`. It also claims when its readiness returns to `ready` so it can pick up work that arrived while it was unready. The claim, lease, 10-second heartbeat, progress and result requests are unchanged.
 
 The Mac sends `{ type: "readiness", readiness }` when readiness changes. The value is `ready`, `signed_out` or `plan_limited`. The object keeps the latest value in the socket's attachment across hibernation. The first value is `null` until the Mac sends a report.
 

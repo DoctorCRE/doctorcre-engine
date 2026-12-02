@@ -127,7 +127,8 @@ type ReadinessCheck = {
 };
 const retryReadinessAfter = 30_000;
 const checkReadyEvery = 300_000;
-const pollEvery = 2_000;
+const retryRequestAfter = 2_000;
+const pingEvery = 30_000;
 const allowMailTools = false;
 const turnRefusal = z.union([
 	z.object({
@@ -273,6 +274,7 @@ type LinkRuntime = {
 	fetch: typeof globalThis.fetch;
 	now: () => number;
 	wait: () => Promise<void>;
+	live?: LiveRuntime;
 	managedSettings?: Parameters<typeof hasManagedPolicy>[0];
 	managedCodexPolicy?: string[];
 	codexCatalog?: string;
@@ -387,6 +389,7 @@ function linkBackend(
 	config: Config,
 	{ backend: name, binary }: RegisteredBackend,
 	runtime: LinkRuntime,
+	readinessChanged: () => void,
 ) {
 	const { now, managedSettings, managedCodexPolicy, codexCatalog } = runtime;
 	const backend = backends[name];
@@ -419,6 +422,7 @@ function linkBackend(
 		if (next.reason && next.reason !== checks[kind].reason)
 			console.error(`Doc ${kind}: ${next.reason}`);
 		checks[kind] = next;
+		readinessChanged();
 	}
 	async function verifyPlan(kind: DocWorkKind) {
 		const status = await backend.signIn(binary, usesTools(kind));
@@ -496,6 +500,7 @@ function linkBackend(
 		const mailPolicy = mail && (allowMailTools || isolated);
 		if (!isolated) checks.chat = { status: null, checkAt: 0 };
 		if (!mailPolicy) checks.mail = { status: null, checkAt: 0 };
+		readinessChanged();
 		await Promise.all(
 			kinds
 				.filter(
@@ -589,24 +594,180 @@ async function runLeadChild(
 	}
 }
 
+type DocSocket = Pick<
+	WebSocket,
+	"addEventListener" | "close" | "readyState" | "send"
+>;
+type LiveRuntime = {
+	connect: (url: string, headers: Record<string, string>) => DocSocket;
+	signal: AbortSignal;
+};
+type ClaimResult = "more" | "empty" | "retry" | "unauthorized";
+const docWorkNotice = z.object({ topic: z.literal("doc_work") });
+const wakeFrame = z.union([
+	z.object({ type: z.enum(["hello", "reset"]) }),
+	docWorkNotice.extend({ type: z.literal("notice") }),
+	z.object({ type: z.literal("batch"), notices: z.array(z.unknown()) }),
+]);
+
+function liveDocLink(
+	config: Config,
+	{ connect, signal }: LiveRuntime,
+	work: {
+		refresh: () => Promise<void>;
+		claim: () => Promise<ClaimResult>;
+		readiness: () => DocLinkReadiness | null;
+		wait: LinkRuntime["wait"];
+	},
+) {
+	const url = new URL("/api/engine/doc/link/live", config.engine);
+	url.protocol = url.protocol === "https:" ? "wss:" : "ws:";
+	let socket: DocSocket | undefined;
+	let ping: ReturnType<typeof setInterval> | undefined;
+	let reconnect: ReturnType<typeof setTimeout> | undefined;
+	let backoff = 1_000;
+	let sentReadiness: DocLinkReadiness | null = null;
+	let pending: "refresh" | "drain" | undefined;
+	let wake = Promise.withResolvers<void>();
+
+	function request(next: "refresh" | "drain") {
+		if (pending !== "drain") pending = next;
+		wake.resolve();
+	}
+
+	function publishReadiness() {
+		const readiness = work.readiness();
+		if (socket?.readyState !== WebSocket.OPEN || readiness === sentReadiness)
+			return;
+		sentReadiness = readiness;
+		if (readiness)
+			socket.send(JSON.stringify({ type: "readiness", readiness }));
+	}
+
+	function disconnect() {
+		clearInterval(ping);
+		ping = undefined;
+		sentReadiness = null;
+		const previous = socket;
+		socket = undefined;
+		if (previous && previous.readyState < WebSocket.CLOSING) previous.close();
+	}
+
+	function retry() {
+		reconnect = setTimeout(open, backoff);
+		backoff = Math.min(backoff * 2, 60_000);
+	}
+
+	function open() {
+		let current: DocSocket;
+		try {
+			current = connect(url.href, {
+				Authorization: `Bearer ${config.credential}`,
+			});
+		} catch {
+			retry();
+			return;
+		}
+		socket = current;
+		function opened() {
+			if (socket !== current || ping !== undefined) return;
+			backoff = 1_000;
+			publishReadiness();
+			request("drain");
+			ping = setInterval(() => {
+				if (current.readyState !== WebSocket.OPEN) return;
+				current.send("ping");
+				request("refresh");
+			}, pingEvery);
+		}
+		function closed() {
+			if (socket !== current) return;
+			disconnect();
+			retry();
+		}
+		current.addEventListener("open", opened);
+		current.addEventListener("close", closed);
+		current.addEventListener("error", closed);
+		current.addEventListener("message", (event) => {
+			if (
+				socket !== current ||
+				!("data" in event) ||
+				typeof event.data !== "string"
+			)
+				return;
+			if (event.data === "pong") {
+				backoff = 1_000;
+				return;
+			}
+			const frame = wakeFrame.safeParse(readJson(event.data)).data;
+			if (!frame) return;
+			if (frame.type === "hello") opened();
+			else if (
+				frame.type !== "batch" ||
+				frame.notices.some((notice) => docWorkNotice.safeParse(notice).success)
+			)
+				request("drain");
+		});
+	}
+
+	function stop() {
+		clearTimeout(reconnect);
+		disconnect();
+		wake.resolve();
+	}
+
+	async function run() {
+		if (signal.aborted) return;
+		signal.addEventListener("abort", stop, { once: true });
+		try {
+			open();
+			while (!signal.aborted) {
+				await wake.promise;
+				wake = Promise.withResolvers();
+				const next = pending;
+				pending = undefined;
+				if (signal.aborted || socket?.readyState !== WebSocket.OPEN) continue;
+				const wasReady = work.readiness() === "ready";
+				await work.refresh();
+				const recovered = !wasReady && work.readiness() === "ready";
+				if (next !== "drain" && !recovered) continue;
+				while (!signal.aborted && socket?.readyState === WebSocket.OPEN) {
+					const result = await work.claim();
+					if (result === "unauthorized") return;
+					if (result === "empty") break;
+					if (result === "retry") {
+						await work.wait();
+						request("drain");
+						break;
+					}
+				}
+			}
+		} finally {
+			stop();
+			signal.removeEventListener("abort", stop);
+		}
+	}
+
+	return { run, publishReadiness, requestDrain: () => request("drain") };
+}
+
 export async function runDocLink(config: Config, runtime: LinkRuntime) {
-	const registrations = configuredBackends(config);
-	const selected =
-		"default_backend" in config
-			? registrations.find(({ backend }) => backend === config.default_backend)
-			: registrations[0];
-	if (!selected) throw new Error("Choose a registered Doc link backend.");
 	const { fetch, now, wait } = runtime;
-	const drivers = registrations.map((registration) =>
-		linkBackend(config, registration, runtime),
+	const drivers = configuredBackends(config).map((registration) =>
+		linkBackend(config, registration, runtime, () => live?.publishReadiness()),
 	);
-	const mailDriver = drivers.find(({ name }) => name === selected.backend);
+	const mailDriver =
+		"default_backend" in config
+			? drivers.find(({ name }) => name === config.default_backend)
+			: drivers[0];
 	if (!mailDriver) throw new Error("Choose a registered Doc link backend.");
 	const runningChildren = new Set<Promise<void>>();
-	for (; ; await wait()) {
+	async function refresh() {
 		await Promise.all(
 			drivers.map((driver) => driver.refresh(driver === mailDriver)),
 		);
+	}
+	const claimOne = async (): Promise<ClaimResult> => {
 		const mail = mailDriver.report();
 		const headers = new Headers({
 			"Content-Type": "application/json",
@@ -626,7 +787,7 @@ export async function runDocLink(config: Config, runtime: LinkRuntime) {
 			work.push("question_files");
 		}
 		if (work.length) headers.set("Doc-Link-Work", work.join(", "));
-		const poll = await postDocLink(
+		const response = await postDocLink(
 			config,
 			"claim",
 			{
@@ -637,13 +798,14 @@ export async function runDocLink(config: Config, runtime: LinkRuntime) {
 			},
 			fetch,
 		);
-		if (poll?.status === 401) break;
-		if (poll?.status !== 200) continue;
+		if (response?.status === 401) return "unauthorized";
+		if (response?.status === 204) return "empty";
+		if (response?.status !== 200) return "retry";
 
 		const claim = claimSchema.safeParse(
-			await poll.json().catch(() => undefined),
+			await response.json().catch(() => undefined),
 		).data;
-		if (!claim) continue;
+		if (!claim) return "retry";
 		if (claim.kind === "lead_child") {
 			const driver = claim.run_with
 				? drivers.find(({ name }) => name === claim.run_with?.provider)
@@ -653,10 +815,14 @@ export async function runDocLink(config: Config, runtime: LinkRuntime) {
 					.catch(() => {
 						console.error("Doc lead job could not run.");
 					})
-					.finally(() => runningChildren.delete(running));
+					.finally(() => {
+						const atCapacity = runningChildren.size === 2;
+						runningChildren.delete(running);
+						if (atCapacity) live?.requestDrain();
+					});
 				runningChildren.add(running);
 			}
-			continue;
+			return "more";
 		}
 		const chat = claim.kind === "turn";
 		const kind = chat ? "chat" : "mail";
@@ -668,17 +834,17 @@ export async function runDocLink(config: Config, runtime: LinkRuntime) {
 			driver?.checks[kind].status !== "ready" ||
 			((chat || !allowMailTools) && !(await driver.canIsolate()))
 		)
-			continue;
+			return "more";
 		const verified = await driver.verifyPlan(kind);
 		if (
 			(!runWith && !verified) ||
 			((chat || !allowMailTools) && !(await driver.canIsolate()))
 		)
-			continue;
+			return "more";
 		const expires = Date.parse(claim.claim_until);
 		const startedAt = now();
 		const timeout = Math.min(45_000, expires - 15_000 - startedAt);
-		if (!(timeout > 0)) continue;
+		if (!(timeout > 0)) return "more";
 
 		const heartbeat = setInterval(async () => {
 			if ((!chat && allowMailTools) || (await driver.canIsolate()))
@@ -787,10 +953,7 @@ export async function runDocLink(config: Config, runtime: LinkRuntime) {
 					},
 					fetch,
 				);
-				if (result?.status === 401) {
-					await Promise.all(runningChildren);
-					return;
-				}
+				if (result?.status === 401) return "unauthorized";
 				if (result?.status === 404 && !cancelled && progress?.signal.aborted)
 					continue;
 				if (result?.status === 422 && !cancelled && kind === "answered") {
@@ -823,6 +986,23 @@ export async function runDocLink(config: Config, runtime: LinkRuntime) {
 		} finally {
 			clearInterval(heartbeat);
 			await progress?.stop();
+		}
+		return "more";
+	};
+
+	const live =
+		runtime.live &&
+		liveDocLink(config, runtime.live, {
+			refresh,
+			claim: claimOne,
+			readiness: () => mailDriver.checks.chat.status,
+			wait,
+		});
+	if (live) await live.run();
+	else {
+		for (; ; await wait()) {
+			await refresh();
+			if ((await claimOne()) === "unauthorized") break;
 		}
 	}
 	await Promise.all(runningChildren);
@@ -859,12 +1039,23 @@ export async function readDocLinkConfig(path: string) {
 
 if (import.meta.main) {
 	const path = process.argv[2];
+	const stop = new AbortController();
+	const shutdown = () => stop.abort();
+	process.once("SIGINT", shutdown);
+	process.once("SIGTERM", shutdown);
 	try {
 		if (!path) throw new Error("Doc link needs a configuration file path.");
 		await runDocLink(await readDocLinkConfig(path), {
 			fetch: globalThis.fetch,
 			now: Date.now,
-			wait: () => delay(pollEvery),
+			wait: () => delay(retryRequestAfter),
+			live: {
+				signal: stop.signal,
+				connect(url, headers) {
+					// @ts-expect-error Cloudflare's WebSocket types omit Node's headers option.
+					return new WebSocket(url, { headers });
+				},
+			},
 			managedSettings: macManagedSettingsPaths(),
 			managedCodexPolicy: macCodexPolicyPaths(),
 			diagrams: {
@@ -875,5 +1066,8 @@ if (import.meta.main) {
 	} catch (error) {
 		console.error(error instanceof Error ? error.message : "Doc link failed.");
 		process.exitCode = 1;
+	} finally {
+		process.removeListener("SIGINT", shutdown);
+		process.removeListener("SIGTERM", shutdown);
 	}
 }
