@@ -80,6 +80,7 @@ The owner approved this design on 2026-11-25. Check each line on a signed-in app
 - [ ] If an answer fails, the question stays visible. The latest failed question offers **Retry** when `draft_review` is null or `current` is `pending_same`. Retry uses the same question and fills in its answer once. For `current` of `changed` or `gone`, the failed draft turn asks the partner to open a fresh review. The engine checks the saved draft version again on retry.
 - [ ] An unsupported action gets a plain explanation and makes no business change. Mail content cannot authorize a save or access to another mailbox.
 - [ ] Reloading an open chat brings back the saved conversation and each question's current state. Switching partners clears the previous partner's chat from the screen. A signed-out tab asks the partner to sign in again.
+- [ ] A follow-up stays in the same chat when Doc switches models or uses backup. When an earlier source becomes unavailable, Doc only uses the authorized prefix for the next answer. The owner can still reopen their saved conversation. [How Doc continues a chat](../new-database.md#continuity-storage)
 - [ ] While the chats list or an open chat loads, the page says it is loading. If the read fails, it says the chats could not be loaded and offers **Retry**. An old `/doc-chats?id=…` or exact-turn link to an old conversation says "This older conversation wasn't kept" and offers **New chat**. An unknown new link says "Conversation unavailable".
 
 ### Use brokerage knowledge and company templates
@@ -95,7 +96,7 @@ The engine fills company Word and Excel templates and gives the partner a privat
 ### Attach a file
 
 - [ ] The paperclip adds a PDF, JPEG, PNG, or WebP as a removable chip. Send only the files still in the composer.
-- [ ] Use the multipart form on `POST /api/engine/doc/turns`. Put the normal JSON ask in `ask` and append each selected file as `files`. Send up to four files with a combined limit of 5,000,000 bytes. The answering Mac reads the files through its active claim. [Upload and Mac read contract](../new-database.md#question-attachments)
+- [ ] Use the multipart form on `POST /api/engine/doc/turns`. Put the normal JSON ask in `ask` and append each selected file as `files`. Send up to four files with a combined limit of 5,000,000 bytes. The answering Mac reads the files through its active claim. Later questions start without that file question or its answer in their model history. [Upload and Mac read contract](../new-database.md#question-attachments)
 
 ### Run standing jobs
 

@@ -10,8 +10,19 @@ import { sql } from "kysely";
 import { z } from "zod";
 import { prepareDocFileWrite } from "../scripts/doc-file-write.ts";
 import { docRoutes } from "./doc.ts";
-import { docLinkOwnerTransaction } from "./doc-link.ts";
-import { claimDocWork } from "./doc-queue.ts";
+import {
+	captureDocReadEvidence,
+	type DocObservation,
+} from "./doc-continuity.ts";
+import { docLinkOwnerTransaction, withDocLink } from "./doc-link.ts";
+import { docLinkPromptBoundary } from "./doc-prompt.ts";
+import {
+	claimDocWork,
+	type DocTurnClaim,
+	type DocTurnClaimState,
+	finishDocTurn,
+	retryDocTurnFresh,
+} from "./doc-queue.ts";
 import { copyTest, readSchema } from "./test-copy.ts";
 import {
 	addApprovals,
@@ -24,6 +35,7 @@ import {
 	complete,
 	connectionString,
 	db,
+	docEmailValues,
 	expire,
 	followUp,
 	issue,
@@ -730,6 +742,10 @@ test("historical edit keeps both branches and confirmed saves, and sends only th
 		edits: {},
 	});
 	assert.ok(result);
+	await db.query("update doc_turn set share_sources = $2 where id = $1", [
+		id,
+		JSON.stringify([target.ref]),
+	]);
 	const selected = await appendAnswered(conversation_id, "Original question");
 	const later = await appendAnswered(
 		conversation_id,
@@ -1901,7 +1917,11 @@ test("question attachments reach only the live answering Mac through HTTP and MC
 		(await poll(credential, "ready", undefined, undefined, true, false)).status,
 		204,
 	);
-	const claimed = await claim(credential);
+	const claimed = await continuityClaim(credential);
+	assert.equal(claimed.mode, "fresh");
+	if (claimed.mode !== "fresh") assert.fail("Expected an isolated file claim");
+	assert.equal(claimed.ephemeral, true);
+	assert.equal("native_session_id" in claimed, false);
 	assert.equal(claimed.turn.id, turn.id);
 	const attachments = z
 		.array(
@@ -2005,6 +2025,7 @@ test("question attachments reach only the live answering Mac through HTTP and MC
 		(
 			await complete(credential, {
 				kind: "answered",
+				provider: "claude",
 				claim_id: claimed.claim_id,
 				answer: refusal,
 			})
@@ -2025,7 +2046,9 @@ test("question attachments reach only the live answering Mac through HTTP and MC
 		history.turns.map((turn) => turn.has_question_files),
 		[true, false],
 	);
-	const later = await claim(credential);
+	assert.deepEqual(await nativeRows(conversation_id), []);
+	const later = await continuityClaim(credential);
+	assert.equal(later.working_state, null);
 	assert.equal(
 		(await complete(credential, { kind: "started", claim_id: later.claim_id }))
 			.status,
@@ -2044,8 +2067,13 @@ test("question attachments reach only the live answering Mac through HTTP and MC
 	assert.equal(preview.withheld_turn_count, 1);
 	assert.deepEqual(preview.turns, []);
 	assert.equal(
-		(await complete(credential, { kind: "failed", claim_id: later.claim_id }))
-			.status,
+		(
+			await complete(credential, {
+				kind: "failed",
+				provider: "claude",
+				claim_id: later.claim_id,
+			})
+		).status,
 		204,
 	);
 
@@ -2104,4 +2132,721 @@ test("question attachments reach only the live answering Mac through HTTP and MC
 			);
 		}
 	}
+});
+
+async function continuityClaim(
+	credential: string,
+	providers: ("claude" | "codex")[] = ["claude"],
+) {
+	const response = await mac.request(
+		"/claim",
+		{
+			method: "POST",
+			headers: {
+				Authorization: `Bearer ${credential}`,
+				"Doc-Link-Prompt-Boundary": docLinkPromptBoundary,
+				"Doc-Link-Backend": providers[0] ?? "claude",
+				"Doc-Link-Work": "continuity, question_files",
+			},
+			body: JSON.stringify({
+				providers: providers.map((provider) => ({
+					provider,
+					readiness: "ready",
+					mail_readiness: "ready",
+					resets_at: null,
+					models: [],
+				})),
+			}),
+		},
+		{ DATABASE_WRITER: { connectionString }, DATABASE: { connectionString } },
+	);
+	assert.equal(response.status, 200, await response.clone().text());
+	return response.json<DocTurnClaim>();
+}
+
+async function startContinuity(credential: string, claim_id: string) {
+	assert.equal(
+		(await complete(credential, { kind: "started", claim_id })).status,
+		204,
+	);
+}
+
+async function recordContinuityRead(
+	credential: string,
+	claim_id: string,
+	observed: DocObservation[],
+	verified: DocObservation[] = [],
+	complete = true,
+) {
+	await withDocLink(connectionString, credential, async (tx) => {
+		const turn = await tx
+			.selectFrom("doc_turn")
+			.select(["position", sql<DocTurnClaimState>`claim_state`.as("claim")])
+			.where("claim_id", "=", claim_id)
+			.executeTakeFirstOrThrow();
+		const evidence = turn.claim.continuity?.evidence;
+		assert.ok(evidence);
+		await captureDocReadEvidence(tx, owner, turn.position, evidence, {
+			observed,
+			verified,
+			complete,
+			reads: turn.claim.reads + (turn.claim.knowledge_reads ?? 0),
+		});
+		await tx
+			.updateTable("doc_turn")
+			.set({ claim_state: sql`${JSON.stringify(turn.claim)}::jsonb` })
+			.where("claim_id", "=", claim_id)
+			.execute();
+	});
+}
+
+function finishContinuity(
+	credential: string,
+	claim_id: string,
+	native_session_id?: string,
+	answer: unknown = refusal,
+) {
+	return withDocLink(connectionString, credential, (tx, id) =>
+		finishDocTurn(tx, id, {
+			kind: "answered",
+			claim_id,
+			provider: "claude",
+			...(native_session_id !== undefined && { native_session_id }),
+			answer,
+		}),
+	);
+}
+
+async function nativeRows(conversation_id: string) {
+	const { rows } = await db.query(
+		`select native_session_id, provider, last_synced_turn_id, observed_sources, expires_at::text, stale_reason
+		 from doc_provider_thread where conversation_id = $1 order by provider`,
+		[conversation_id],
+	);
+	return rows;
+}
+
+async function approveContinuityKnowledge(itemId: string, version: number) {
+	const source = randomUUID();
+	await db.query("begin");
+	try {
+		await db.query("select set_config('engine.user_id', $1, true)", [owner]);
+		if (version === 1)
+			await db.query(
+				"insert into knowledge_item (id, kind) values ($1, 'doctrine')",
+				[itemId],
+			);
+		await db.query(
+			"insert into knowledge_revision (item_id, version, title, notes) values ($1, $2, 'Synthetic guidance', 'Synthetic fixture notes.')",
+			[itemId, version],
+		);
+		await db.query(
+			"insert into knowledge_source (id, item_id, version, locator, observed_on) values ($1, $2, $3, 'Synthetic fixture source', knowledge_business_day())",
+			[source, itemId, version],
+		);
+		await db.query(
+			"insert into knowledge_revision_topic (item_id, version, topic) values ($1, $2, 'negotiation')",
+			[itemId, version],
+		);
+		await db.query(
+			"select decide_knowledge_revision($1, $2, 'draft', 'proposed')",
+			[itemId, version],
+		);
+		await db.query(
+			"select decide_knowledge_revision($1, $2, 'proposed', 'approved', knowledge_business_day(), knowledge_business_day())",
+			[itemId, version],
+		);
+		await db.query("commit");
+		return source;
+	} catch (error) {
+		await db.query("rollback");
+		throw error;
+	}
+}
+
+test("Doc freezes authoritative read markers and resumes the exact cursor until startup fails", async () => {
+	const credential = await issue(owner);
+	const nativeId = randomUUID();
+	const { ref } = await sharedDeal("Synthetic Continuity Deal");
+	const item = randomUUID();
+	const locator = await approveContinuityKnowledge(item, 1);
+	const knowledge = { kind: "knowledge", id: item, version: 1 };
+	const evidence = [ref, knowledge, { kind: "knowledge_source", id: locator }];
+	const send = client();
+	const { conversation_id, turn } = await send("/turns", 202, {
+		...question,
+		context: ref,
+	});
+	const first = await continuityClaim(credential);
+	assert.deepEqual(first.history, []);
+	assert.equal(first.mode, "fresh");
+	assert.equal(first.working_state, null);
+	assert.deepEqual(first.stale_refs, [`deal:${ref.id}`]);
+	assert.equal("native_session_id" in first, false);
+	await startContinuity(credential, first.claim_id);
+	const finding = await opinionTool(credential, first.claim_id, "find", {
+		query: "Synthetic Continuity Deal",
+		kind: "deal",
+	});
+	assert.equal(finding.isError, undefined);
+	assert.equal(
+		(
+			await opinionTool(credential, first.claim_id, "read", {
+				source: `deal:${ref.id}`,
+			})
+		).isError,
+		undefined,
+	);
+	const guidance = await opinionTool(
+		credential,
+		first.claim_id,
+		"read_knowledge_items",
+		{
+			item_ids: [item],
+			deal_id: ref.id,
+		},
+	);
+	assert.equal(guidance.isError, undefined);
+	assert.partialDeepStrictEqual(
+		JSON.parse(guidance.content[0]?.text ?? "null"),
+		{
+			items: [{ item_id: item, version: 1, sources: [{ id: locator }] }],
+		},
+	);
+	await recordContinuityRead(credential, first.claim_id, evidence, [
+		ref,
+		knowledge,
+	]);
+
+	const ledger = await db.query<{ id: string }>(
+		"select id from change where table_name = 'deal' and record ->> 'id' = $1",
+		[ref.id],
+	);
+	const marker = createHash("sha256")
+		.update(ledger.rows.map(({ id }) => id).join(","))
+		.digest("hex");
+	await db.query("select set_config('engine.job', 'old_system', false)");
+	try {
+		await db.query("update deal set name = $2 where id = $1", [
+			ref.id,
+			"Synthetic Updated Deal",
+		]);
+	} finally {
+		await db.query("reset engine.job");
+	}
+	const answer = {
+		kind: "answer",
+		text: "Synthetic deal verified.",
+		sources: [`deal:${ref.id}`, `knowledge:${item}:1`],
+	};
+	assert.equal(
+		await finishContinuity(credential, first.claim_id, nativeId, answer),
+		204,
+	);
+	const {
+		rows: [saved],
+	} = await db.query(
+		"select working_state, answered_by, octet_length(convert_to(working_state::text, 'UTF8')) as bytes from doc_turn where id = $1",
+		[turn.id],
+	);
+	assert.deepEqual(saved, {
+		answered_by: "claude",
+		bytes: 481,
+		working_state: {
+			version: 1,
+			active_entities: [{ ...ref, last_position: 1 }],
+			hypotheses: [],
+			verified_refs: [
+				{ ...ref, last_position: 1, revision: { change_sha256: marker } },
+				{
+					kind: "knowledge",
+					id: item,
+					last_position: 1,
+					revision: { version: 1 },
+				},
+			],
+			pending_decisions: [],
+		},
+	});
+	const [pointer] = await nativeRows(conversation_id);
+	assert.ok(pointer);
+	assert.partialDeepStrictEqual(pointer, {
+		native_session_id: nativeId,
+		last_synced_turn_id: turn.id,
+		observed_sources: evidence.map(({ kind, id }) => ({ kind, id })),
+		stale_reason: null,
+	});
+	assert.equal(
+		await finishContinuity(credential, first.claim_id, nativeId, answer),
+		404,
+	);
+	assert.deepEqual(await nativeRows(conversation_id), [pointer]);
+	const publicTurn = await chatTurn(conversation_id);
+	assert.equal(publicTurn?.answered_by, "claude");
+	assert.ok(publicTurn);
+	assert.equal("working_state" in publicTurn, false);
+	assert.equal(JSON.stringify(publicTurn).includes(nativeId), false);
+
+	await approveContinuityKnowledge(item, 2);
+	await send("/turns", 202, { ...followUp(conversation_id), context: ref });
+	const warm = await continuityClaim(credential);
+	assert.equal(warm.mode, "resume");
+	assert.equal(warm.history, undefined);
+	if (warm.mode !== "resume") assert.fail("Expected the same native cursor");
+	assert.equal(warm.native_session_id, nativeId);
+	assert.deepEqual(warm.delta_turns, []);
+	assert.deepEqual(
+		warm.fallback_history.map(({ question }) => question),
+		[first.turn.question],
+	);
+	assert.deepEqual(warm.stale_refs, [`deal:${ref.id}`, `knowledge:${item}`]);
+	assert.deepEqual(warm.working_state, {
+		...saved.working_state,
+		verified_refs: [],
+	});
+	assert.equal(
+		await withDocLink(connectionString, credential, (tx, id) =>
+			retryDocTurnFresh(tx, id, warm.claim_id, nativeId),
+		),
+		204,
+	);
+	assert.deepEqual(await nativeRows(conversation_id), []);
+	assert.equal(
+		await withDocLink(connectionString, credential, (tx, id) =>
+			retryDocTurnFresh(tx, id, warm.claim_id, nativeId),
+		),
+		404,
+	);
+	await startContinuity(credential, warm.claim_id);
+	assert.equal(
+		await finishContinuity(credential, warm.claim_id, randomUUID()),
+		204,
+	);
+});
+
+test("uncitable private observations cut off downstream history and evict the selected pointer", async () => {
+	const credential = await issue(owner);
+	const nativeId = randomUUID();
+	const send = client();
+	const { conversation_id } = await askDoc();
+	const first = await continuityClaim(credential);
+	await startContinuity(credential, first.claim_id);
+	assert.equal(
+		await finishContinuity(credential, first.claim_id, nativeId),
+		204,
+	);
+
+	const email = await replyEmail();
+	const privateTurn = await send("/turns", 202, {
+		...followUp(conversation_id),
+		question: "Check the synthetic message.",
+	});
+	const second = await continuityClaim(credential);
+	assert.equal(second.mode, "resume");
+	await startContinuity(credential, second.claim_id);
+	await recordContinuityRead(credential, second.claim_id, [
+		{ kind: "email", id: email },
+	]);
+	const mailCanary = { ...refusal, text: "SYNTH_PRIVATE_EXCERPT" };
+	assert.equal(
+		await finishContinuity(credential, second.claim_id, nativeId, mailCanary),
+		204,
+	);
+
+	await send("/turns", 202, followUp(conversation_id));
+	const third = await continuityClaim(credential);
+	assert.equal(third.mode, "resume");
+	await startContinuity(credential, third.claim_id);
+	const derivative = { ...refusal, text: "SYNTH_PRIVATE_DERIVATIVE" };
+	assert.equal(
+		await finishContinuity(credential, third.claim_id, nativeId, derivative),
+		204,
+	);
+	assert.deepEqual((await nativeRows(conversation_id))[0]?.observed_sources, [
+		{ kind: "email", id: email },
+	]);
+
+	const share = await send(sharePreview(conversation_id), 200, {
+		recipient_user_id: other,
+	});
+	assert.equal(share.withheld_turn_count, 2);
+	assert.deepEqual(
+		share.turns.map(({ id }) => id),
+		[first.turn.id],
+	);
+
+	await db.query(
+		`with stamp as (select set_config('engine.job', 'old_system', true))
+		delete from email_mailbox using stamp where activity_id = $1 and user_id = $2`,
+		[email, owner],
+	);
+	await send("/turns", 202, followUp(conversation_id));
+	const next = await continuityClaim(credential);
+	assert.equal(next.mode, "fresh");
+	assert.deepEqual(next.history, [
+		{ question: first.turn.question, answer: refusal },
+	]);
+	for (const secret of [email, mailCanary.text, derivative.text]) {
+		assert.equal(JSON.stringify(next).includes(secret), false);
+	}
+	assert.deepEqual(await nativeRows(conversation_id), []);
+	const { turns } = await send(chatPath(conversation_id), 200);
+	assert.deepEqual(
+		turns.find(({ id }) => id === privateTurn.turn.id)?.answer,
+		mailCanary,
+	);
+});
+
+test("resume expiry rejects results and retires its uncertain native cursor", async () => {
+	const credential = await issue(owner);
+	const nativeId = randomUUID();
+	const { conversation_id } = await askDoc();
+	const first = await continuityClaim(credential);
+	await startContinuity(credential, first.claim_id);
+	assert.equal(
+		await finishContinuity(credential, first.claim_id, nativeId),
+		204,
+	);
+	const { turn } = await client()("/turns", 202, followUp(conversation_id));
+	const next = await continuityClaim(credential);
+	assert.equal(next.mode, "resume");
+	await startContinuity(credential, next.claim_id);
+	await expire(turn.id);
+	assert.equal(
+		await finishContinuity(credential, next.claim_id, nativeId),
+		404,
+	);
+	const { turns } = await client()(chatPath(conversation_id), 200);
+	assert.equal(turns.at(-1)?.state, "failed");
+	assert.deepEqual(await nativeRows(conversation_id), []);
+	assert.equal(
+		(
+			await db.query("select working_state from doc_turn where id = $1", [
+				turn.id,
+			])
+		).rows[0]?.working_state,
+		null,
+	);
+});
+
+test("an exact-predecessor edit can fork and an advanced parent cursor uses fresh history", async () => {
+	const credential = await issue(owner);
+	const parentSession = randomUUID();
+	const send = client();
+	const { conversation_id } = await askDoc();
+	const first = await continuityClaim(credential);
+	await startContinuity(credential, first.claim_id);
+	assert.equal(
+		await finishContinuity(credential, first.claim_id, parentSession),
+		204,
+	);
+	const { turn: anchor } = await send("/turns", 202, followUp(conversation_id));
+	const failed = await claim(credential);
+	assert.equal(
+		(await complete(credential, { kind: "failed", claim_id: failed.claim_id }))
+			.status,
+		204,
+	);
+	const original = await nativeRows(conversation_id);
+	const branch = await send(
+		editPath(conversation_id, anchor.id),
+		202,
+		revisedQuestion(),
+	);
+	const fork = await continuityClaim(credential);
+	assert.equal(fork.mode, "fork");
+	if (fork.mode !== "fork") assert.fail("Expected a native fork");
+	assert.equal(fork.native_session_id, parentSession);
+	assert.equal(fork.turn.id, branch.turn.id);
+	assert.deepEqual(fork.delta_turns, []);
+	assert.deepEqual(fork.fallback_history, [
+		{ question: first.turn.question, answer: refusal },
+	]);
+	await startContinuity(credential, fork.claim_id);
+	const childSession = randomUUID();
+	assert.equal(
+		await finishContinuity(credential, fork.claim_id, childSession),
+		204,
+	);
+	assert.deepEqual(await nativeRows(conversation_id), original);
+	assert.partialDeepStrictEqual((await nativeRows(branch.conversation_id))[0], {
+		native_session_id: childSession,
+		last_synced_turn_id: branch.turn.id,
+	});
+
+	const { turn: later } = await send("/turns", 202, followUp(conversation_id));
+	const resume = await continuityClaim(credential);
+	assert.equal(resume.mode, "resume");
+	await startContinuity(credential, resume.claim_id);
+	assert.equal(
+		await finishContinuity(credential, resume.claim_id, parentSession),
+		204,
+	);
+	const advanced = await nativeRows(conversation_id);
+	assert.equal(advanced[0]?.last_synced_turn_id, later.id);
+
+	const revised = await send(
+		editPath(conversation_id, anchor.id),
+		202,
+		revisedQuestion(),
+	);
+	const fresh = await continuityClaim(credential);
+	assert.equal(fresh.mode, "fresh");
+	assert.equal(fresh.turn.position, fork.turn.position);
+	assert.notEqual(fresh.turn.id, fork.turn.id);
+	assert.equal(fresh.turn.id, revised.turn.id);
+	assert.deepEqual(fresh.history, fork.fallback_history);
+	assert.deepEqual(await nativeRows(conversation_id), advanced);
+});
+
+test("a stateless backup keeps the Mac cursor and the next Claude claim starts fresh", async () => {
+	const credential = await issue(owner);
+	const { conversation_id } = await askDoc();
+	const first = await continuityClaim(credential);
+	await startContinuity(credential, first.claim_id);
+	assert.equal(
+		await finishContinuity(credential, first.claim_id, randomUUID()),
+		204,
+	);
+	const original = await nativeRows(conversation_id);
+
+	const { turn } = await client()("/turns", 202, followUp(conversation_id));
+	await db.query(
+		"update doc_turn set created_at = now() - interval '3 minutes' where id = $1",
+		[turn.id],
+	);
+	await docLinkOwnerTransaction(connectionString, owner, async (tx) => {
+		const claim = await claimDocWork(
+			tx,
+			owner,
+			"backup",
+			undefined,
+			undefined,
+			false,
+			{ boundary: docLinkPromptBoundary },
+		);
+		assert.equal(claim?.kind, "turn");
+		assert.equal(claim.mode, "fresh");
+		assert.deepEqual(claim.history, [
+			{ question: first.turn.question, answer: refusal },
+		]);
+		assert.deepEqual(claim.working_state, {
+			version: 1,
+			active_entities: [],
+			hypotheses: [],
+			verified_refs: [],
+			pending_decisions: [],
+		});
+		assert.equal(
+			await finishDocTurn(tx, owner, {
+				kind: "answered",
+				claim_id: claim.claim_id,
+				answered_by: "backup",
+				answer: refusal,
+			}),
+			204,
+		);
+	});
+	assert.deepEqual(await nativeRows(conversation_id), original);
+	assert.equal(
+		(await client()(chatPath(conversation_id), 200)).turns.at(-1)?.answered_by,
+		"backup",
+	);
+	await client()("/turns", 202, followUp(conversation_id));
+	const returned = await continuityClaim(credential);
+	assert.equal(returned.mode, "fresh");
+	assert.equal(returned.history?.length, 2);
+	assert.deepEqual(await nativeRows(conversation_id), original);
+});
+
+for (const invalidation of [
+	"TTL",
+	"prompt boundary",
+	"Link rotation",
+	"unknown inventory",
+]) {
+	test(`a ${invalidation} mismatch deletes the old session before issuing a fresh claim`, async () => {
+		let credential = await issue(owner);
+		const { conversation_id } = await askDoc();
+		const accepted = await continuityClaim(credential);
+		assert.equal(
+			(
+				await complete(credential, {
+					kind: "started",
+					claim_id: accepted.claim_id,
+				})
+			).status,
+			204,
+		);
+		assert.equal(
+			await finishContinuity(credential, accepted.claim_id, randomUUID()),
+			204,
+		);
+		assert.equal((await nativeRows(conversation_id)).length, 1);
+		if (invalidation === "Link rotation") {
+			const old = credential;
+			credential = await issue(owner);
+			assert.equal((await poll(old)).status, 401);
+		} else {
+			const replacement =
+				invalidation === "TTL"
+					? "expires_at = '-infinity'"
+					: invalidation === "prompt boundary"
+						? "prompt_boundary = 'synthetic-old-boundary'"
+						: "observed_sources = jsonb_build_array(jsonb_build_object('kind', 'unknown_inventory', 'id', owner_user_id))";
+			await db.query(
+				`update doc_provider_thread set ${replacement} where conversation_id = $1`,
+				[conversation_id],
+			);
+		}
+		await client()("/turns", 202, followUp(conversation_id));
+		const fresh = await continuityClaim(credential);
+		assert.equal(fresh.mode, "fresh");
+		assert.deepEqual(fresh.history, [
+			{ question: accepted.turn.question, answer: refusal },
+		]);
+		assert.equal("native_session_id" in fresh, false);
+		assert.deepEqual(await nativeRows(conversation_id), []);
+	});
+}
+
+test("a modern second opinion leaves the ordinary cursor and history intact", async () => {
+	const credential = await issue(owner);
+	const { conversation_id } = await askDoc();
+	const first = await continuityClaim(credential, ["claude", "codex"]);
+	await startContinuity(credential, first.claim_id);
+	const nativeId = randomUUID();
+	assert.equal(
+		await finishContinuity(credential, first.claim_id, nativeId),
+		204,
+	);
+	const original = await nativeRows(conversation_id);
+	const send = client();
+	const { turn } = await send(`/turns/${first.turn.id}/second-opinion`, 202, {
+		idempotency_key: randomUUID(),
+		model: { provider: "codex", model: null, effort: null },
+	});
+	const opinion = await continuityClaim(credential, ["claude", "codex"]);
+	assert.equal(opinion.mode, "fresh");
+	if (opinion.mode !== "fresh") assert.fail("Expected an isolated opinion");
+	assert.equal(opinion.ephemeral, true);
+	assert.equal(opinion.turn.id, turn.id);
+	assert.deepEqual(opinion.history, []);
+	assert.equal(opinion.working_state, null);
+	assert.equal("native_session_id" in opinion, false);
+	await startContinuity(credential, opinion.claim_id);
+	assert.equal(
+		(
+			await complete(credential, {
+				claim_id: opinion.claim_id,
+				kind: "answered",
+				provider: "codex",
+				answer: { ...refusal, text: "Synthetic independent opinion." },
+			})
+		).status,
+		204,
+	);
+	assert.deepEqual(await nativeRows(conversation_id), original);
+	assert.equal(
+		(await send(chatPath(conversation_id), 200)).turns.at(-1)?.answered_by,
+		"codex",
+	);
+	await send("/turns", 202, followUp(conversation_id));
+	const next = await continuityClaim(credential);
+	assert.equal(next.mode, "resume");
+	if (next.mode !== "resume") assert.fail("Expected the ordinary cursor");
+	assert.equal(next.native_session_id, nativeId);
+	assert.deepEqual(next.delta_turns, []);
+	assert.deepEqual(next.fallback_history, [
+		{ question: first.turn.question, answer: refusal },
+	]);
+});
+
+test("a superseded draft revision cannot advance the native cursor", async () => {
+	const credential = await issue(owner);
+	const { ref: deal } = await sharedDeal();
+	const { conversation_id } = await client()("/turns", 202, {
+		...question,
+		context: deal,
+	});
+	const first = await continuityClaim(credential);
+	await startContinuity(credential, first.claim_id);
+	const nativeId = randomUUID();
+	assert.equal(
+		await finishContinuity(credential, first.claim_id, nativeId),
+		204,
+	);
+	await db.query(
+		"update doc_turn set context = $2, answer = $3 where id = $1",
+		[
+			first.turn.id,
+			{ ...deal, skill: "requirement_email" },
+			{
+				kind: "answer",
+				text: "Synthetic draft.",
+				sources: [],
+				proposal: {
+					kind: "new_email",
+					...docEmailValues,
+					target: { ref: deal },
+				},
+			},
+		],
+	);
+	await db.query(
+		`insert into doc_email_draft
+		(id, owner_user_id, conversation_id, target_kind, target_id, recipients, subject, body)
+		values ($1, $2, $3, 'deal', $4, $5, $6, $7)`,
+		[
+			first.turn.id,
+			owner,
+			conversation_id,
+			deal.id,
+			docEmailValues.recipients,
+			docEmailValues.subject,
+			docEmailValues.body,
+		],
+	);
+
+	const send = client();
+	const revision = await send("/turns", 202, {
+		...followUp(conversation_id),
+		question: "Revise the synthetic draft subject.",
+		context: {
+			...deal,
+			skill: "requirement_email",
+			email_revision: {
+				draft_id: first.turn.id,
+				version: 1,
+				fields: ["subject"],
+			},
+		},
+	});
+	const claim = await continuityClaim(credential);
+	assert.equal(claim.mode, "resume");
+	await startContinuity(credential, claim.claim_id);
+	await db.query("update doc_email_draft set version = 2 where id = $1", [
+		first.turn.id,
+	]);
+	assert.equal(
+		await finishContinuity(credential, claim.claim_id, nativeId, {
+			kind: "answer",
+			text: "I changed the synthetic draft.",
+			sources: [],
+			proposal: { kind: "new_email_revision", subject: "Synthetic case" },
+		}),
+		204,
+	);
+	const {
+		rows: [saved],
+	} = await db.query(
+		"select answer ->> 'text' as message, working_state from doc_turn where id = $1",
+		[revision.turn.id],
+	);
+	assert.deepEqual(saved, {
+		message:
+			"The email draft changed. Reopen the card to revise its current version.",
+		working_state: null,
+	});
+	assert.deepEqual(await nativeRows(conversation_id), []);
 });

@@ -53,6 +53,14 @@ import {
 	undoDocSave,
 } from "./doc-confirmation.ts";
 import {
+	type DocObservation,
+	docContextRefs,
+	hasDocSource,
+	parseDocObservations,
+	unionDocObservations,
+	visibleDocSources,
+} from "./doc-continuity.ts";
+import {
 	changeDocEmail,
 	docEmailContext,
 	readDocEmailCard,
@@ -80,8 +88,13 @@ import {
 	docChoice,
 	secondOpinionChoice,
 } from "./doc-models.ts";
-import { proposeDocPreference } from "./doc-preferences.ts";
-import { expireDocTurns, lockDocQueue, stopDocTurn } from "./doc-queue.ts";
+import { preferenceAnswer, proposeDocPreference } from "./doc-preferences.ts";
+import {
+	discardDocReuse,
+	expireDocTurns,
+	lockDocQueue,
+	stopDocTurn,
+} from "./doc-queue.ts";
 import {
 	catchUpContext,
 	comparisonContext,
@@ -382,7 +395,7 @@ const branchHistory = (
 	union all
 	select c.id, anchor.position, c.forked_from_turn_id
 	from branch b join doc_turn anchor on anchor.id = b.fork
-	join doc_conversation c on c.id = anchor.conversation_id
+	join doc_conversation c on c.id = anchor.conversation_id and c.owner_user_id = anchor.owner_user_id
 	where c.owner_user_id = ${ACTING_USER}
 )`;
 
@@ -576,13 +589,87 @@ export async function recentDocTurns(
 ) {
 	const { rows } = await sql<PriorTurn>`${branchHistory(conversation)}
 		select question, answer - 'answered_model' as answer ${turnsOnBranch}
-		and position < ${position} and state = 'answered' and not has_question_files order by position desc limit 12`.execute(
+		and position < ${position} and state = 'answered' and not has_question_files
+		and not coalesce(t.context ? 'second_opinion_of', false) order by position desc limit 12`.execute(
 		tx,
 	);
 	return rows.reverse().map(({ question, answer }) => ({
 		question,
 		answer: hideMailAnswerReviewLinks(answer),
 	}));
+}
+
+type ContinuityTurn = {
+	id: string;
+	conversation_id: string;
+	position: number;
+	answered_by: string | null;
+	working_state: unknown;
+	share_sources: unknown;
+	context: unknown;
+} & PriorTurn;
+
+export async function docContinuityPrefix(
+	tx: DocTransaction,
+	owner: string,
+	turn: { conversation_id: string; id: string },
+) {
+	const {
+		rows: [current],
+	} = await sql<{
+		position: number;
+		parent_id: string | null;
+	}>`
+		select t.position, anchor.conversation_id as parent_id
+		from doc_turn t join doc_conversation c on (c.id, c.owner_user_id) = (t.conversation_id, t.owner_user_id)
+		left join doc_turn anchor on (anchor.id, anchor.owner_user_id) = (c.forked_from_turn_id, c.owner_user_id)
+		where t.id = ${turn.id} and t.conversation_id = ${turn.conversation_id}
+			and t.owner_user_id = ${owner} and t.owner_user_id = ${ACTING_USER}
+	`.execute(tx);
+	if (!current) throw new Error("Doc continuity requires an owned turn");
+	const { rows } =
+		await sql<ContinuityTurn>`${branchHistory(turn.conversation_id)}
+		select t.id, t.conversation_id, t.position, to_jsonb(t) ->> 'answered_by' as answered_by, t.working_state,
+			t.share_sources, t.context, t.question, t.answer - 'answered_model' as answer
+		${turnsOnBranch}
+		and t.position < ${current.position} and t.state = 'answered' and not t.has_question_files
+		and not coalesce(t.context ? 'second_opinion_of', false)
+		and not coalesce(t.context @> '{"standing_job":true}'::jsonb, false)
+		order by t.position
+	`.execute(tx);
+	const candidates = rows.map((candidate) => {
+		const captured =
+			parseDocObservations(candidate.share_sources) ??
+			(candidate.answered_by === null &&
+			preferenceAnswer.safeParse(candidate.answer).success
+				? []
+				: null);
+		const context = docContextRefs(candidate.context);
+		return {
+			...candidate,
+			answer: hideMailAnswerReviewLinks(candidate.answer),
+			observed:
+				captured && context ? unionDocObservations(captured, context) : null,
+		};
+	});
+	const observed: DocObservation[] = candidates.flatMap(
+		(candidate) => candidate.observed ?? [],
+	);
+	const visible = await visibleDocSources(
+		tx,
+		owner,
+		unionDocObservations(observed),
+	);
+	const unsafe = candidates.findIndex(
+		(candidate) =>
+			!candidate.observed?.every((source) => hasDocSource(visible, source)),
+	);
+	return {
+		parent_id: current.parent_id,
+		last_answered_by: rows.at(-1)?.answered_by ?? null,
+		turns: unsafe < 0 ? candidates : candidates.slice(0, unsafe),
+		complete: unsafe < 0,
+	};
 }
 
 async function requestSecondOpinion(c: Context<DocEnv>, id: string) {
@@ -868,10 +955,11 @@ async function forkChat(
 		question: string;
 		state: Turn["state"];
 		claim_id: string | null;
+		claim_state: Parameters<typeof discardDocReuse>[2];
 		confirmation_key: string | null;
 		requeued_at: string | null;
 		cancel_requested: boolean | null;
-	}>`select t.id, t.question, t.state, t.claim_id, t.confirmation_key, t.requeued_at::text,
+	}>`select t.id, t.question, t.state, t.claim_id, t.claim_state, t.confirmation_key, t.requeued_at::text,
 		t.claim_state @> '{"cancel_requested":true}' as cancel_requested
 		${turnInChat(conversation)} and t.position > ${anchor.position}
 		order by t.position for no key update of t`.execute(tx);
@@ -892,12 +980,17 @@ async function forkChat(
 			}),
 		);
 
-	if (pending.length)
+	if (pending.length) {
+		for (const { state, claim_state } of later) {
+			if (state === "working")
+				await discardDocReuse(tx, ACTING_USER, claim_state);
+		}
 		await sql`update doc_turn set state = 'cancelled', cancelled_while_waiting = state = 'waiting',
 			claim_id = null, claim_until = null, claim_state = null
 			where owner_user_id = ${ACTING_USER} and id = any(${pending.map(({ id }) => id)}::uuid[])`.execute(
 			tx,
 		);
+	}
 
 	const branch = await tx
 		.insertInto("doc_conversation")
@@ -1451,7 +1544,8 @@ async function previewOrCreateShare(
 			>`${branchHistory(id)}
 			select t.id, to_jsonb(t.created_at) #>> '{}' as created_at, t.question,
 				t.answer, t.context, t.share_sources, t.has_question_files ${turnsOnBranch}
-			and t.state = 'answered' order by t.position`.execute(tx);
+			and t.state = 'answered' and not coalesce(t.context ? 'second_opinion_of', false)
+			order by t.position`.execute(tx);
 			const history = JSON.stringify(rows.map(prepareDocShareTurn));
 			const {
 				rows: [projection],
