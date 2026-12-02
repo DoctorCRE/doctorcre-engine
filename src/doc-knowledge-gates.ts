@@ -5,7 +5,10 @@ import {
 	matchingDealScope,
 	phaseOfDeal,
 } from "./doc-knowledge.ts";
-import { checkMandatoryEmailTemplate } from "./email-templates/draft.ts";
+import {
+	checkMandatoryEmailTemplate,
+	type TemplateTarget,
+} from "./email-templates/draft.ts";
 import { dealKnowledgeTraits } from "./knowledge/market.ts";
 import type { DB } from "./next-database.d.ts";
 import { isArguments } from "./save-door.ts";
@@ -241,6 +244,32 @@ export async function checkMandatoryActionRules(
 	return [...missing.values()];
 }
 
+function plannedEmail(proposal: Record<string, unknown>) {
+	if (!Array.isArray(proposal.lines)) return;
+	const earlier = new Map<string, { phase: string; kind: string | null }>();
+	for (const line of proposal.lines) {
+		if (!isArguments(line) || !isArguments(line.fields)) continue;
+		if (
+			line.kind === "new_deal" &&
+			typeof line.line_id === "string" &&
+			typeof line.fields.phase === "string"
+		)
+			earlier.set(line.line_id, {
+				phase: line.fields.phase,
+				kind: typeof line.fields.kind === "string" ? line.fields.kind : null,
+			});
+		if (line.kind === "requirement_email" && isArguments(line.target))
+			return {
+				target: targetRef(line.target),
+				content: line.fields,
+				new_deal:
+					typeof line.target.line_id === "string"
+						? earlier.get(line.target.line_id)
+						: undefined,
+			};
+	}
+}
+
 export async function checkMandatoryProposalTemplate(
 	db: Transaction<DB>,
 	proposal: unknown,
@@ -254,21 +283,49 @@ export async function checkMandatoryProposalTemplate(
 	const { kind } = proposal;
 	if (kind !== "new_email" && kind !== "reply_draft" && kind !== "save_plan")
 		return null;
-	const targets = [...(await actionTargets(db, proposal, context))].filter(
-		([, actions]) => actions.includes("email_draft"),
-	);
-	if (!targets.length) return null;
+	const email =
+		kind === "save_plan"
+			? plannedEmail(proposal)
+			: {
+					target: targetRef(proposal.target),
+					content: proposal,
+					new_deal: undefined,
+				};
+	if (!email) return null;
+	const { subject, body } = email.content;
+	if (typeof subject !== "string" || typeof body !== "string") return null;
+	const ref = email.target;
+	const target: TemplateTarget =
+		isArguments(ref) &&
+		isUuid(ref.id) &&
+		(ref.kind === "deal" ||
+			ref.kind === "vendor" ||
+			ref.kind === "email" ||
+			ref.kind === "lead")
+			? { kind: ref.kind, id: ref.id.toLowerCase() }
+			: null;
+	const deals =
+		kind === "reply_draft" ? await emailDeals(db, target?.id ?? null) : [];
+	if (!deals.length) {
+		const deal =
+			contextDeal(ref) ?? (kind === "save_plan" ? null : contextDeal(context));
+		if (deal) deals.push(deal);
+	}
 	const concepts = await matchingQuestionConcepts(db, question);
+	const meetingEvent = "partner_asks_to_meet_vendor";
 	const event =
-		isArguments(context) &&
-		context.kind === "vendor" &&
-		context.skill === "vendor_outreach"
-			? "partner_asks_to_meet_vendor"
+		target?.kind === "vendor" &&
+		(concepts.includes("vendor_meeting_request") ||
+			(isArguments(context) && context.event === meetingEvent))
+			? meetingEvent
 			: undefined;
-	for (const [deal] of targets) {
+	for (const deal_id of deals.length ? deals : [undefined]) {
 		const refusal = await checkMandatoryEmailTemplate(db, {
 			kind: kind === "save_plan" ? "requirement_email" : kind,
-			deal_id: deal ?? undefined,
+			target,
+			content: { subject, body },
+			deal_id,
+			new_deal: email.new_deal,
 			event,
 			concepts,
 			template_drafts,

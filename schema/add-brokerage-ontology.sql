@@ -398,6 +398,7 @@ declare
 	owning_owner uuid;
 	target_owner uuid;
 begin
+	perform pg_advisory_xact_lock(hashtextextended('knowledge_supersession', 0));
 	perform from knowledge_item where id in (new.item_id, new.supersedes_item_id) order by id for update;
 	select private_to_user_id into owning_owner from knowledge_item where id = new.item_id;
 	select private_to_user_id into target_owner from knowledge_item where id = new.supersedes_item_id;
@@ -785,6 +786,8 @@ begin
 					then (source -> 'ref') || jsonb_build_object('version', source -> 'version')
 				else coalesce(source -> 'ref', 'null'::jsonb) end
 				from jsonb_each(new.claim_state -> 'sources') as seen(key, source)
+			union all
+			select value from jsonb_array_elements(new.claim_state -> 'observed_knowledge')
 			union all
 			select jsonb_build_object('kind', 'mail_priority_review', 'id', new.owner_user_id)
 				where new.claim_state @> '{"saw_mail_priority_review":true}'::jsonb

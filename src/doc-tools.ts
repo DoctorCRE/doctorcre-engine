@@ -71,6 +71,9 @@ import {
 import { docText as text } from "./doc-text.ts";
 import {
 	draftFromTemplate,
+	normalizeTemplateEmail,
+	type TemplateDraftRecord,
+	type TemplateTarget,
 	templateDraftInput,
 } from "./email-templates/draft.ts";
 import { readNextLeadDocumentText } from "./leads/detail.ts";
@@ -335,22 +338,14 @@ const guidanceChartUnits = new Map<string, NumericFact["unit"]>([
 	["fraction", null],
 	["ratio", null],
 ]);
-type TemplateDraft = Extract<
-	Awaited<ReturnType<typeof draftFromTemplate>>,
-	{ template: object }
->;
-type TemplateDraftRecord = {
-	template_key: string;
-	template_name: string;
-	status: TemplateDraft["status"];
-	unresolved_axes?: Extract<
-		TemplateDraft,
-		{ status: "choose_variant" }
-	>["questions"][number]["axis"][];
-};
+type ObservedKnowledge =
+	| { kind: "knowledge"; id: string; version: number }
+	| { kind: "knowledge_source"; id: string };
+
 export type DocClaimState = {
 	reads: number;
 	knowledge_reads?: number;
+	observed_knowledge?: ObservedKnowledge[];
 	template_drafts?: Record<string, TemplateDraftRecord>;
 	skill_read?: true;
 	skill_artifact?: SkillArtifact;
@@ -1047,6 +1042,35 @@ export function registerDocTools(
 		return { ...record, source };
 	}
 
+	async function observeKnowledge(
+		db: Transaction<DB>,
+		revisions: readonly { item_id: string; version: number }[],
+	) {
+		if (!revisions.length) return;
+		const { rows } = await sql<{ id: string }>`
+			select distinct source.id
+			from knowledge_source source
+			join jsonb_to_recordset(${JSON.stringify(revisions)}::jsonb) as seen(item_id uuid, version integer)
+				using (item_id, version)
+		`.execute(db);
+		state.observed_knowledge = [
+			...(state.observed_knowledge ?? []),
+			...revisions.map(({ item_id, version }) => ({
+				kind: "knowledge" as const,
+				id: item_id,
+				version,
+			})),
+			...rows.map(({ id }) => ({ kind: "knowledge_source" as const, id })),
+		];
+	}
+
+	async function readRecord(db: Transaction<DB>, record: Source) {
+		const facts = await readDocRecord(db, record, partner, skill?.skill);
+		if (facts && "brokerage_context" in facts)
+			await observeKnowledge(db, facts.brokerage_context.mandatory_rules);
+		return facts;
+	}
+
 	function canReadDeal(id: string) {
 		return (
 			(id === deal && (!skill || state.skill_read === true)) ||
@@ -1167,6 +1191,9 @@ export function registerDocTools(
 			() => {
 				if (before) {
 					state.sources = before.sources;
+					if (before.observed_knowledge)
+						state.observed_knowledge = before.observed_knowledge;
+					else delete state.observed_knowledge;
 					if (before.numeric_facts) state.numeric_facts = before.numeric_facts;
 					else delete state.numeric_facts;
 					if (before.returned_record)
@@ -1199,10 +1226,19 @@ export function registerDocTools(
 		},
 		(filters) =>
 			readKnowledge(
-				async (db) =>
-					filters.deal_id && !canReadDeal(filters.deal_id)
-						? { status: "unavailable" }
-						: searchDocKnowledge(db, filters),
+				async (db) => {
+					if (filters.deal_id && !canReadDeal(filters.deal_id))
+						return { status: "unavailable" };
+					const result = await searchDocKnowledge(db, filters);
+					if (result.cards)
+						await observeKnowledge(
+							db,
+							result.cards.flatMap((card) =>
+								card.newer_peer ? [card, card.newer_peer] : [card],
+							),
+						);
+					return result;
+				},
 				{ optional: true },
 			),
 	);
@@ -1335,7 +1371,7 @@ export function registerDocTools(
 			"draft_from_template",
 			{
 				description:
-					"Draft an email from a company template. Pass the deal, event or vendor when applicable. Use the partner's answers for variant choices and list the unfilled slots for the partner.",
+					"Draft an email from a company template. Pass the deal, event or vendor when applicable. Use the partner's answers for choices, add wording through custom_blocks and propose the rendered subject and body. List the unfilled slots for the partner.",
 				inputSchema: templateDraftInput,
 			},
 			(args) => {
@@ -1370,17 +1406,36 @@ export function registerDocTools(
 					});
 					if (result?.template) {
 						const { key, name } = result.template;
-						state.template_drafts = {
-							...state.template_drafts,
-							[key]: {
-								template_key: key,
-								template_name: name,
-								status: result.status,
-								...(result.status === "choose_variant" && {
-									unresolved_axes: result.questions.map(({ axis }) => axis),
-								}),
-							},
-						};
+						const effectiveVendor = args.vendor_party_id ?? vendor;
+						const mailIds = Object.keys(state.exact_mail ?? {});
+						const reply =
+							state.reply_email ??
+							(mailIds.length === 1 ? mailIds[0] : undefined);
+						const target: TemplateTarget = effectiveVendor
+							? { kind: "vendor", id: effectiveVendor }
+							: reply
+								? { kind: "email", id: reply }
+								: effectiveDeal
+									? { kind: "deal", id: effectiveDeal }
+									: skill?.kind === "lead"
+										? { kind: "lead", id: skill.id }
+										: null;
+						const about = { template_key: key, template_name: name, target };
+						state.template_drafts ??= {};
+						state.template_drafts[key] =
+							result.status === "drafted"
+								? {
+										...about,
+										status: result.status,
+										content: normalizeTemplateEmail(result),
+									}
+								: result.status === "choose_variant"
+									? {
+											...about,
+											status: result.status,
+											unresolved_axes: result.questions.map(({ axis }) => axis),
+										}
+									: { ...about, status: result.status };
 					}
 					return result;
 				});
@@ -1430,8 +1485,7 @@ export function registerDocTools(
 				if (source !== `${skill.kind}:${skill.id}`) return toolResult(null);
 				return read(async (db) => {
 					const record = await readDocRecordPick(db, skill);
-					const facts =
-						record && (await readDocRecord(db, record, partner, skill.skill));
+					const facts = record && (await readRecord(db, record));
 					if (!record || !facts) {
 						delete state.sources[source];
 						delete state.skill_read;
@@ -1556,6 +1610,7 @@ export function registerDocTools(
 					const record = await readDocRecordPick(db, tourDeal);
 					const facts = record && (await readCatchUpDeal(db, tourDeal.id));
 					if (!record || !facts) return null;
+					await observeKnowledge(db, facts.brokerage_context.mandatory_rules);
 					return { ...remember(record), ...facts };
 				}
 				if (clauseContext && source === `deal:${clauseContext.id}`) {
@@ -1563,7 +1618,7 @@ export function registerDocTools(
 						kind: "deal",
 						id: clauseContext.id,
 					});
-					const facts = record && (await readDocRecord(db, record, partner));
+					const facts = record && (await readRecord(db, record));
 					if (!record || !facts) return null;
 					state.step = `Looking up ${record.label}`;
 					return { ...facts, ...remember(record) };
@@ -1628,7 +1683,7 @@ export function registerDocTools(
 					return null;
 				const facts =
 					record && !("version" in record)
-						? await readDocRecord(db, record, partner)
+						? await readRecord(db, record)
 						: null;
 				if (!facts) {
 					delete state.sources[source];

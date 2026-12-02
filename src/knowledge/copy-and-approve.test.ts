@@ -168,7 +168,7 @@ test("offline copy loads ontology, ordered supersessions and recipient-scoped ev
 			{ target: middle.item_id, enforcement: "mandatory_read" },
 			{ target: "example_document", enforcement: "advisory" },
 			{ target: "example_email", enforcement: "mandatory_template" },
-		].sort((a, b) => a.target.localeCompare(b.target)),
+		],
 	);
 	assert.deepEqual(
 		(

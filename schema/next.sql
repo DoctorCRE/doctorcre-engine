@@ -4644,6 +4644,8 @@ begin
 				else coalesce(source -> 'ref', 'null'::jsonb) end
 				from jsonb_each(new.claim_state -> 'sources') as seen(key, source)
 			union all
+			select value from jsonb_array_elements(new.claim_state -> 'observed_knowledge')
+			union all
 			select jsonb_build_object('kind', 'mail_priority_review', 'id', new.owner_user_id)
 				where new.claim_state @> '{"saw_mail_priority_review":true}'::jsonb
 			union all
@@ -6152,12 +6154,13 @@ create trigger guard_knowledge_child before insert or update or delete on knowle
 create trigger guard_knowledge_child before insert or update or delete on knowledge_supersession
 	for each row execute function guard_knowledge_child();
 
-create function guard_knowledge_supersession() returns trigger
+create or replace function guard_knowledge_supersession() returns trigger
 language plpgsql security definer as $$
 declare
 	owning_owner uuid;
 	target_owner uuid;
 begin
+	perform pg_advisory_xact_lock(hashtextextended('knowledge_supersession', 0));
 	perform from knowledge_item where id in (new.item_id, new.supersedes_item_id) order by id for update;
 	select private_to_user_id into owning_owner from knowledge_item where id = new.item_id;
 	select private_to_user_id into target_owner from knowledge_item where id = new.supersedes_item_id;
@@ -6187,7 +6190,7 @@ begin
 	return new;
 end $$;
 
-create trigger guard_knowledge_supersession before insert or update on knowledge_supersession
+create or replace trigger guard_knowledge_supersession before insert or update on knowledge_supersession
 	for each row execute function guard_knowledge_supersession();
 
 create function guard_workflow_placement() returns trigger

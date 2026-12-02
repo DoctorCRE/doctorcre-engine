@@ -18,7 +18,11 @@ const rel = (content: string) =>
 const worksheet = (data: string) =>
 	`<x:worksheet xmlns:x="${sheetNs}">${data}</x:worksheet>`;
 
-function workbook(data: string, calc = "") {
+function workbook(
+	data: string,
+	calc = "",
+	auxiliary: Record<string, string> = {},
+) {
 	return packOpenXml(
 		new Map(
 			Object.entries({
@@ -36,6 +40,7 @@ function workbook(data: string, calc = "") {
 				),
 				[sheetPart]: worksheet(data),
 				"xl/worksheets/sheet2.xml": worksheet("<x:sheetData/>"),
+				...auxiliary,
 			}).map(([name, xml]) => [name, Buffer.from(xml)]),
 		),
 	);
@@ -113,4 +118,36 @@ test("Excel adds calcPr before trailing workbook elements", async () => {
 		).toString(),
 		/<\/sheets><calcPr fullCalcOnLoad="1"\/><extLst\/>/,
 	);
+});
+
+test("Excel rejects DTDs in auxiliary XML and relationship parts", async () => {
+	for (const name of ["xl/styles.xml", "xl/worksheets/_rels/intro.xml.rels"]) {
+		assert.equal(
+			await isCompleteWorkbook(workbook(data, "", { [name]: "<example/>" })),
+			true,
+		);
+		assert.equal(
+			await isCompleteWorkbook(
+				workbook(data, "", { [name]: "<!DOCTYPE example><example/>" }),
+			),
+			false,
+			name,
+		);
+	}
+});
+
+test("Excel rejects unsafe entry paths", async () => {
+	for (const name of [
+		"../part.xml",
+		"xl/../part.xml",
+		"/part.xml",
+		"xl\\part.xml",
+		"C:part.xml",
+		"part\0.xml",
+	])
+		assert.equal(
+			await isCompleteWorkbook(workbook(data, "", { [name]: "<example/>" })),
+			false,
+			JSON.stringify(name),
+		);
 });

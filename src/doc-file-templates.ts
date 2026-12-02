@@ -548,7 +548,7 @@ export const fileTemplateInput = z.strictObject({
 	document_kind: documentMetadata.document_kind.optional(),
 	supersedes_id: documentMetadata.supersedes_id,
 });
-const schemaSpec = z.object({
+export const documentTemplateSchemaSpec = z.object({
 	cells: z
 		.record(
 			z.string(),
@@ -737,7 +737,7 @@ export async function draftFromFileTemplate(
 	)
 		return { status: 409 as const, error: "target_changed" as const };
 	const format = documentFormat.parse(template.format);
-	const spec = schemaSpec.parse(template.schema_spec);
+	const spec = documentTemplateSchemaSpec.parse(template.schema_spec);
 	const facts = await readTemplateFacts(db, deal_id);
 	if (!facts) return { status: 404 as const, error: "not_found" as const };
 	const values = input.values ?? {};

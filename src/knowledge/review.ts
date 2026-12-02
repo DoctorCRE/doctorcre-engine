@@ -205,7 +205,7 @@ function reviewRows(db: Transaction<DB>, filter?: URLSearchParams) {
 				select from knowledge_revision_topic t
 				where (t.item_id, t.version, t.topic) = (r.item_id, r.version, ${value("topic")})
 			))
-			and ((${value("source_id")}::uuid is null and r.status not in ('approved', 'retired')) or exists (
+			and ((${value("source_id")}::uuid is null and r.status not in ('approved', 'retired', 'reference')) or exists (
 				select from knowledge_source source where (source.item_id, source.version) = (r.item_id, r.version)
 					and (${value("source_id")}::uuid is null or source.id = ${value("source_id")}::uuid)
 			))

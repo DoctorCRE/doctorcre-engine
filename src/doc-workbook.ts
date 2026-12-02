@@ -474,7 +474,15 @@ export function openXmlPackage(bytes: Buffer) {
 			return null;
 
 		const name = bytes.toString("latin1", nameStart, nameEnd);
-		if (entries.has(name)) return null;
+		if (
+			entries.has(name) ||
+			name.startsWith("/") ||
+			/^[a-z]:/i.test(name) ||
+			name.includes("\\") ||
+			name.includes("\0") ||
+			name.split("/").includes("..")
+		)
+			return null;
 		entries.set(name, {
 			utf8: flags & 0x0800,
 			start: local,
@@ -504,13 +512,15 @@ export async function isCompleteWorkbook(bytes: Buffer) {
 
 	try {
 		if (!(await validWorkbookParts(entries))) return false;
+		for (const [name, entry] of entries) {
+			if (/\.(?:xml|rels)$/i.test(name)) {
+				scanOpenXml(xmlText(await openXmlPart(entry)), {});
+			} else if (!(await validPayload(entry))) return false;
+		}
+		return true;
 	} catch {
 		return false;
 	}
-	for (const range of entries.values()) {
-		if (!(await validPayload(range))) return false;
-	}
-	return true;
 }
 
 export async function openXmlPart(entry: WorkbookEntry | undefined) {

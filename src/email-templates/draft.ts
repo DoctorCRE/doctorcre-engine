@@ -321,35 +321,52 @@ export async function draftFromTemplate(
 	}
 }
 
+export type TemplateTarget = {
+	kind: "deal" | "vendor" | "email" | "lead";
+	id: string;
+} | null;
+
+type EmailText = { subject: string; body: string };
+
+export function normalizeTemplateEmail({
+	subject,
+	body,
+}: EmailText): EmailText {
+	return {
+		subject: subject.replace(/\r\n?/g, "\n").trim(),
+		body: body.replace(/\r\n?/g, "\n").trim(),
+	};
+}
+
+export type TemplateDraftRecord = {
+	template_key: string;
+	template_name: string;
+	target: TemplateTarget;
+} & (
+	| { status: "drafted"; content: EmailText }
+	| { status: "choose_variant"; unresolved_axes: (keyof VariantFacts)[] }
+	| { status: "not_loaded" | "ambiguous_variant" }
+);
+
 type MandatoryTemplateRequest = {
 	kind: "new_email" | "reply_draft" | "requirement_email";
+	target: TemplateTarget;
+	content: EmailText;
 	deal_id?: string | undefined;
+	new_deal?: { phase: string; kind: string | null } | undefined;
 	event?: string | undefined;
 	concepts?: readonly string[] | undefined;
-	template_drafts?:
-		| Readonly<
-				Record<
-					string,
-					{
-						template_key?: string;
-						template_name?: string;
-						status:
-							| "drafted"
-							| "choose_variant"
-							| "not_loaded"
-							| "ambiguous_variant";
-						unresolved_axes?: readonly (keyof VariantFacts)[];
-					}
-				>
-		  >
-		| undefined;
+	template_drafts?: Readonly<Record<string, TemplateDraftRecord>> | undefined;
 };
 
 export async function checkMandatoryEmailTemplate(
 	db: Transaction<DB>,
 	{
 		kind,
+		target,
+		content,
 		deal_id,
+		new_deal,
 		event,
 		concepts = [],
 		template_drafts,
@@ -379,7 +396,9 @@ export async function checkMandatoryEmailTemplate(
 		.orderBy("e.key")
 		.execute();
 
-	const deal = deal_id === undefined ? undefined : await readDeal(db, deal_id);
+	const deal =
+		new_deal ??
+		(deal_id === undefined ? undefined : await readDeal(db, deal_id));
 	const triggers = templateTriggers(db, deal?.kind ?? null).where(
 		({ exists, selectFrom }) =>
 			exists(
@@ -413,13 +432,25 @@ export async function checkMandatoryEmailTemplate(
 			template_key: key,
 			template_name: name,
 		};
-		if (recorded?.status === "choose_variant")
+		if (
+			!recorded ||
+			recorded.target === undefined ||
+			recorded.target?.kind !== target?.kind ||
+			recorded.target?.id !== target?.id
+		)
+			return { ...template, error: "template_required" as const };
+		if (recorded.status === "choose_variant")
 			return {
 				...template,
 				error: "template_variant_undecided" as const,
-				unresolved_axes: recorded.unresolved_axes ?? [],
+				unresolved_axes: recorded.unresolved_axes,
 			};
-		if (recorded?.status !== "drafted")
+		const { subject, body } = normalizeTemplateEmail(content);
+		if (
+			recorded.status !== "drafted" ||
+			recorded.content.subject !== subject ||
+			recorded.content.body !== body
+		)
 			return { ...template, error: "template_required" as const };
 	}
 	return null;

@@ -513,12 +513,17 @@ test("the mandatory-template check requires loaded stage and concept wording and
 			('cash_deal_cya', 'due_diligence_timeline', 'mandatory_template'),
 			('cash_deal_cya', 'closing_documents', 'mandatory_template');
 		commit;`);
+	const content = { subject: "Example subject", body: "Example body" };
+	const target = { kind: "deal", id: deal } as const;
 	const requireTemplate = (
-		request: Parameters<typeof checkMandatoryEmailTemplate>[1],
+		request: Omit<
+			Parameters<typeof checkMandatoryEmailTemplate>[1],
+			"content" | "target"
+		>,
 	) =>
 		nextTransaction(connectionString, "read", async (tx) => {
 			await setNextReadViewer(tx, partner);
-			return checkMandatoryEmailTemplate(tx, request);
+			return checkMandatoryEmailTemplate(tx, { target, content, ...request });
 		});
 	const timeline = {
 		status: 422,
@@ -549,6 +554,9 @@ test("the mandatory-template check requires loaded stage and concept wording and
 			deal_id: deal,
 			template_drafts: {
 				due_diligence_timeline: {
+					target,
+					template_key: timeline.template_key,
+					template_name: timeline.template_name,
 					status: "choose_variant",
 					unresolved_axes: ["financing"],
 				},
@@ -564,7 +572,15 @@ test("the mandatory-template check requires loaded stage and concept wording and
 		await requireTemplate({
 			kind: "reply_draft",
 			concepts: ["cash_deal_cya"],
-			template_drafts: { due_diligence_timeline: { status: "drafted" } },
+			template_drafts: {
+				due_diligence_timeline: {
+					target,
+					template_key: timeline.template_key,
+					template_name: timeline.template_name,
+					status: "drafted",
+					content,
+				},
+			},
 		}),
 		null,
 	);
