@@ -128,9 +128,11 @@ The deployed socket, exact deal access check, heartbeat handling, and expiry ala
 
 ## The Doc link
 
-The Mac keeps its socket open all day, sends a WebSocket ping every 30 seconds, and reconnects after 1, 2, 4 and up to 60 seconds, without a cap, because it has no one to wake it. On connect and on each `doc_work`, it claims over HTTPS as today until the claim answers `204`. The claim, lease, 10-second heartbeat, progress and result requests are unchanged.
+The Mac keeps its socket open all day and sends a text `ping` every 30 seconds. If the next ping is due and the previous one has no `pong`, the Mac closes the socket and reconnects. Reconnect delays double from 1 second up to 60 seconds without a retry limit. A `pong` that answers a ping resets the delay to 1 second. The Mac claims over HTTPS until the claim answers `204` when it connects or receives `doc_work` or `reset`. It also claims when mail or any chat provider becomes `ready` so it can pick up work that arrived while that channel was unready. If a chat or mail lease holds the claim slot, the engine includes `Retry-After` on its `204` response. The Mac uses that delay to claim again when the lease ends. The claim, lease, 10-second heartbeat, progress and result requests are unchanged.
 
-The Mac sends `{ type: "readiness", readiness }` when readiness changes. The value is `ready`, `signed_out` or `plan_limited`. The object keeps the latest value in the socket's attachment across hibernation. The first value is `null` until the Mac sends a report.
+The Mac sends `{ type: "readiness", readiness, ready }` when readiness changes. The default chat provider reports `ready`, `signed_out`, `plan_limited`, or `null` while unknown. The `ready` list names each ready chat provider and includes `mail` when mail is ready. The object keeps the latest value in the socket's attachment across hibernation. The first value is `null` until the Mac sends a report.
+
+Backup reads socket readiness once before taking the claim row lock, so when the Mac becomes ready after that read and backup claims the work, Doc shows one "Answered by backup" reply and the Mac gets `204`.
 
 The move from polling to the socket happens in this order, so a Mac is never shown as off while it still polls:
 

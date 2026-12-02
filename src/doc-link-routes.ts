@@ -299,9 +299,14 @@ export function claimDocLink(c: Context<WriterEnv & DatabaseEnv>) {
 					}
 				: undefined,
 		);
-		return work
-			? Response.json(work, { headers: noStore })
-			: new Response(null, { status: 204, headers: noStore });
+		if ("work" in work) return Response.json(work.work, { headers: noStore });
+		return new Response(null, {
+			status: 204,
+			headers:
+				work.retryAfter === null
+					? noStore
+					: { ...noStore, "Retry-After": String(work.retryAfter) },
+		});
 	});
 }
 

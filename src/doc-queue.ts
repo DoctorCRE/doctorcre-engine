@@ -29,6 +29,7 @@ import {
 	type DocWorkKind,
 	type DocWorkReadiness,
 	docLinkState,
+	readLiveMacGrace,
 	recordDocPoll,
 } from "./doc-link.ts";
 import { emailQuoteContext, projectEmailQuoteContext } from "./doc-mail.ts";
@@ -60,6 +61,7 @@ import {
 	recordDocTurnChange,
 	recordDocWorkReady,
 } from "./live/doc-notices.ts";
+import type { LiveChannelBinding } from "./live/session.ts";
 import { backupGraceMinutes } from "./live/timers.ts";
 import type { DB } from "./next-database.d.ts";
 
@@ -353,13 +355,33 @@ type WorkRouting = {
 	mail: DocChoice | null;
 };
 
+type ClaimOptions = {
+	readiness?: DocWorkReadiness;
+	routing?: WorkRouting | undefined;
+	acceptsQuestionFiles?: boolean;
+	liveChannel?: LiveChannelBinding | undefined;
+};
+
 export async function claimDocWork(
 	tx: Transaction<DB>,
 	owner: string,
 	runner: MacRunner | "backup" | "backup_mail",
-	readiness?: DocWorkReadiness,
-	routing?: WorkRouting,
-	acceptsQuestionFiles = false,
+	options?: ClaimOptions,
+) {
+	const claim = await claimWork(tx, owner, runner, options);
+	return "retryAfter" in claim ? null : claim;
+}
+
+async function claimWork(
+	tx: Transaction<DB>,
+	owner: string,
+	runner: MacRunner | "backup" | "backup_mail",
+	{
+		readiness,
+		routing,
+		acceptsQuestionFiles = false,
+		liveChannel,
+	}: ClaimOptions = {},
 ) {
 	await lockDocQueue(tx, owner);
 	await settleExpiredDocTurns(tx, owner);
@@ -386,10 +408,16 @@ export async function claimDocWork(
 				opinions.set(row.id, { run_with: selected, context: row.context });
 		}
 	}
+	const backup = runner === "backup" || runner === "backup_mail";
+	// Read socket readiness once before the row lock. A later recovery leaves one backup answer and a 204 for the Mac.
+	const grace =
+		backup && liveChannel
+			? await readLiveMacGrace(tx, owner, liveChannel)
+			: undefined;
 	const eligible = (queuedAt: RawBuilder<unknown>, kind: DocWorkKind) =>
-		runner === "backup" || runner === "backup_mail"
+		backup
 			? sql`${queuedAt} <= statement_timestamp() - ${backupGraceMinutes} * interval '1 minute'
-				or (select status from ${docLinkState(owner, kind)} link) <> 'ready'`
+				or (select status from ${docLinkState(owner, kind, grace)} link) <> 'ready'`
 			: sql`${readiness === undefined || readiness[kind] === "ready"}::boolean`;
 	const suffixes = runner.startsWith(macPrefix)
 		? runner.slice(macPrefix.length).split("_and_")
@@ -430,29 +458,47 @@ export async function claimDocWork(
 	`
 		: sql``;
 	while (true) {
+		// A chat still working after settlement may have expired before this statement.
 		const {
 			rows: [candidate],
-		} = await sql<{
-			queue: "turn" | "mail";
-			id: string;
-			state: "queued" | "working";
-			claim_id: string | null;
-			claim_until: string | null;
-		}>`
+		} = await sql<
+			| {
+					queue: "turn" | "mail";
+					id: string;
+					state: "queued" | "working";
+					claim_id: string | null;
+					claim_until: string | null;
+			  }
+			| { queue: null; retry_after: number | null }
+		>`
 			with pending as (
 				select 'turn' as queue, null as kind, id, created_at, state, claim_id, claim_until,
 					(state = 'queued' and ${canClaimTurn}) as eligible from doc_turn
 				where owner_user_id = ${owner} and state in ('queued', 'working')
 				${mailQueue}
+			), blocked as (
+				select max(claim_until) as until from pending
+				where claim_until > statement_timestamp() or (queue = 'turn' and state = 'working')
+			), candidate as (
+				select queue, id, state, claim_id, claim_until::text from pending
+				where eligible and (queue = 'turn' or kind = any(${kinds}::text[]))
+				  and (select until from blocked) is null
+				order by queue <> 'turn', created_at, id
+				limit 1
 			)
-			select queue, id, state, claim_id, claim_until::text from pending
-			where eligible and (queue = 'turn' or kind = any(${kinds}::text[]))
-			  and not exists (select 1 from pending where claim_until > statement_timestamp())
-			order by queue <> 'turn', created_at, id
-			limit 1
+			select queue, id, state, claim_id, claim_until, null::int as retry_after from candidate
+			union all
+			select null, null, null, null, null,
+				case when until <= statement_timestamp() then 1
+					when isfinite(until)
+					then least(60, ceil(extract(epoch from until - statement_timestamp())))::int
+				end
+			from blocked where until is not null
 		`.execute(tx);
-		if (!candidate) return null;
-		if (candidate.queue === "turn" && runner === "backup_mail") return null;
+		if (!candidate) return { retryAfter: null };
+		if (candidate.queue === null) return { retryAfter: candidate.retry_after };
+		if (candidate.queue === "turn" && runner === "backup_mail")
+			return { retryAfter: null };
 
 		const table = candidate.queue === "turn" ? "doc_turn" : "doc_judgment_job";
 		// The guarded write needs a fresh snapshot after any wait for the row lock.
@@ -553,30 +599,24 @@ export async function claimMacDocWork(
 	reader?: string,
 	routing?: WorkRouting,
 ) {
-	const ordinary = await claimDocWork(
-		tx,
-		owner,
-		macRunner(asked),
+	const ordinary = await claimWork(tx, owner, macRunner(asked), {
 		readiness,
 		routing,
-		asked.has("question_files"),
-	);
-	if (
-		ordinary ||
-		!reader ||
-		!asked.has("lead_children") ||
-		readiness.chat !== "ready"
-	)
+		acceptsQuestionFiles: asked.has("question_files"),
+	});
+	if (!("retryAfter" in ordinary)) return { work: ordinary };
+	if (!reader || !asked.has("lead_children") || readiness.chat !== "ready")
 		return ordinary;
 	const {
 		rows: [storage],
 	} = await docChildStorage.execute(tx);
-	if (!storage?.installed) return null;
+	if (!storage?.installed) return ordinary;
 	const model = routing?.run_with && {
 		choice: routing.choice,
 		run_with: routing.run_with,
 	};
-	return claimChildJob(tx, owner, reader, model || undefined);
+	const child = await claimChildJob(tx, owner, reader, model || undefined);
+	return child ? { work: child } : ordinary;
 }
 
 const judgmentOutcome = z.discriminatedUnion("kind", [
