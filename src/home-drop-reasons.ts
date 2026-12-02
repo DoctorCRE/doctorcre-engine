@@ -82,9 +82,14 @@ async function readDropReasons(
 	category: DropCategory,
 ) {
 	const { drops, starters } = dropCategories[category];
-	const stepDropAt = sql`coalesce(s.resolved_at, s.changed_at)`;
 	const { rows } = await sql<{ text: string }>`
-		with dropped as (
+		with cancelled_steps as materialized (
+			-- A plain timestamp column lets the security-barrier change view use its index.
+			select id, resolution_reason, coalesce(resolved_at, changed_at) as drop_at
+			from next_partner.next_step
+			where status = 'cancelled' and changed_by_user_id = ${userId}
+				and resolution_reason <> all(${[...systemStepReasons]}::text[])
+		), dropped as (
 			(
 				select distinct on (p.changed_at, p.dismiss_reason)
 					'proposal:' || p.kind as source, p.dismiss_reason as reason, p.decided_at as at,
@@ -96,11 +101,9 @@ async function readDropReasons(
 				order by p.changed_at, p.dismiss_reason, p.decided_at desc, change_id desc nulls last
 			)
 			union all
-			select 'next_step', s.resolution_reason, ${stepDropAt},
-				${dropChangeId("next_step", sql`jsonb_build_object('id', s.id)`, "s", "resolution_reason", stepDropAt)}
-			from next_partner.next_step s
-			where s.status = 'cancelled' and s.changed_by_user_id = ${userId}
-				and s.resolution_reason <> all(${[...systemStepReasons]}::text[])
+			select 'next_step', s.resolution_reason, s.drop_at,
+				${dropChangeId("next_step", sql`jsonb_build_object('id', s.id)`, "s", "resolution_reason", sql.ref("s.drop_at"))}
+			from cancelled_steps s
 			union all
 			select 'reply_draft', r.dismiss_reason, r.decided_at,
 				${dropChangeId("reply_draft", sql`jsonb_build_object('id', r.id)`, "r", "dismiss_reason")}
