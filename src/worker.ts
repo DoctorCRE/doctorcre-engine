@@ -80,6 +80,7 @@ import { leadChanges } from "./leads/changes.ts";
 import { leadEmailIntake } from "./leads/email-intake.ts";
 import { leads } from "./leads/routes.ts";
 import { leadSourceSenders } from "./leads/source-senders.ts";
+import { livePublishContext } from "./live/publish.ts";
 import { partnerLive } from "./live/routes.ts";
 import { mondayReviewMarks } from "./monday-review/marks.ts";
 import { mondayReviewReads } from "./monday-review/read.ts";
@@ -156,9 +157,9 @@ function workerRouter() {
 	const router = new Hono<WorkerEnv>({
 		getPath: (request) => new URL(request.url).pathname,
 	});
-	router.use("*", (_c, next) => {
+	router.use("*", (c, next) => {
 		recordWorkerStart();
-		return next();
+		return livePublishContext.run(c.env, next);
 	});
 	router.notFound((c) => c.json({ error: "not_found" }, 404));
 	return router;
