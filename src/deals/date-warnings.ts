@@ -205,6 +205,7 @@ async function sweepContractDateWarnings(
 		order by e.critical_date_id, e.offset_days, e.owner_id
 	`.execute(tx);
 
+	// The occurrence columns and their derived dedupe key can both conflict.
 	const inserted = await sql<{ id: string }>`
 		insert into contract_date_warning (
 			critical_date_id, deal_id, applicable_due_on, offset_days,
@@ -225,7 +226,7 @@ async function sweepContractDateWarnings(
 			critical_date_id, deal_id, applicable_due_on, offset_days,
 			owner_id, warning_on, scheduled_for, dedupe_key
 		)
-		on conflict (critical_date_id, applicable_due_on, offset_days, owner_id) do nothing
+		on conflict do nothing
 		returning id
 	`.execute(tx);
 
