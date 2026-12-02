@@ -308,6 +308,7 @@ export async function draftFromTemplate(
 		.orderBy("position")
 		.execute();
 	const { id: _id, ...variant } = pick.variant;
+	const vendorParties: DealFacts["parties"] = [];
 	if (vendor) {
 		const party: DealFacts["parties"][number] = {
 			role: "vendor",
@@ -320,17 +321,23 @@ export async function draftFromTemplate(
 			...facts.parties.filter(({ role }) => role !== "vendor"),
 			party,
 		];
+		vendorParties.push(party);
 		if (
 			vendor.category &&
 			!facts.parties.some(({ role }) => role === vendor.category)
-		)
-			facts.parties.push({ ...party, role: vendor.category });
+		) {
+			const categorized = { ...party, role: vendor.category };
+			facts.parties.push(categorized);
+			vendorParties.push(categorized);
+		}
 	}
 	try {
 		const slots: string[] = [];
+		const filledPartyContacts = new Set<DealFacts["parties"][number]>();
 		const filled = fillTemplate(rows.map(partFromRow), facts, {
 			...request,
 			recordUnfilledSlot: (key) => slots.push(key),
+			recordPartyContactFill: (party) => filledPartyContacts.add(party),
 		});
 		recordDecision?.(
 			template.key,
@@ -342,7 +349,10 @@ export async function draftFromTemplate(
 			variant,
 			recipients: template.recipients,
 			copies: template.copies,
-			...(vendor?.contact_id && { vendor_contact_id: vendor.contact_id }),
+			...(vendor?.contact_id &&
+				vendorParties.some((party) => filledPartyContacts.has(party)) && {
+					vendor_contact_id: vendor.contact_id,
+				}),
 			...filled,
 		};
 	} catch (error) {

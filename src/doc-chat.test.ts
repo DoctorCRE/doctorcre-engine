@@ -10,7 +10,7 @@ import {
 } from "node:fs/promises";
 import { createServer } from "node:http";
 import { join } from "node:path";
-import { test } from "node:test";
+import { type TestContext, test } from "node:test";
 import { URL } from "node:url";
 import { Hono } from "hono";
 import { sql } from "kysely";
@@ -4075,31 +4075,35 @@ test("mounted clarification and template choices become frozen and resolve in la
 	assert.deepEqual(resolved.working_state?.pending_decisions, []);
 });
 
-test("a vendor template withholds rendered contact details after the contact becomes inaccessible", async (t) => {
+async function checkVendorTemplateHistory(
+	t: TestContext,
+	fill: "name" | "email" | "first_name",
+	field: "subject" | "body",
+	value: string,
+) {
 	const credential = await issue(owner);
-	const dealName = "Synthetic vendor template deal";
+	const dealName = `Synthetic vendor template deal for ${fill}`;
 	const { ref } = await sharedDeal(dealName);
 	const source = `deal:${ref.id}`;
 	const vendor = randomUUID();
 	const contact = randomUUID();
 	const variant = randomUUID();
-	const key = "synthetic_vendor_contact";
-	const email = "synthetic-contact@example.test";
+	const key = `synthetic_vendor_${fill}`;
 	await db.query(`begin; set local engine.job = 'old_system';
 		insert into party (id, kind, name) values
-			('${vendor}', 'company', 'Synthetic vendor'), ('${contact}', 'person', 'Synthetic contact');
+			('${vendor}', 'company', 'Synthetic vendor'), ('${contact}', 'person', 'Rivermint Example');
 		insert into role (slug, label) values ('vendor', 'Vendor') on conflict do nothing;
 		insert into party_role (party_id, role) values ('${vendor}', 'vendor');
 		insert into party_company (person_id, company_id) values ('${contact}', '${vendor}');
 		insert into party_email (party_id, address, label, is_primary)
-			values ('${contact}', '${email}', 'work', true);
+			values ('${contact}', 'synthetic-contact@example.test', 'work', true);
 		insert into email_template (key, name) values ('${key}', 'Synthetic vendor template');
 		insert into email_template_trigger (template_key, event, recipients) values ('${key}', 'synthetic_event', '{vendor}');
 		insert into email_template_variant (id, template_key, source_file)
 			values ('${variant}', '${key}', 'synthetic.emltpl');
 		insert into email_template_part (variant_id, field, position, kind, text, label, fills_from) values
-			('${variant}', 'subject', 0, 'text', 'Synthetic subject', null, null),
-			('${variant}', 'body', 0, 'fill', null, 'Vendor email', 'party.vendor.email');
+			('${variant}', '${field === "subject" ? "body" : "subject"}', 0, 'text', 'Synthetic draft', null, null),
+			('${variant}', '${field}', 0, 'fill', null, 'Vendor detail', 'party.vendor.${fill}');
 		commit;`);
 	const send = client();
 	const { conversation_id } = await send("/turns", 202, {
@@ -4132,11 +4136,11 @@ test("a vendor template withholds rendered contact details after the contact bec
 		JSON.parse(drafted.content[0]?.text ?? "null"),
 		{
 			status: "drafted",
-			body: email,
+			[field]: value,
 		},
 	);
 	const nativeId = randomUUID();
-	const answer = `Send the draft to ${email}.`;
+	const answer = `Drafted for ${value}.`;
 	assert.equal(
 		await finishContinuity(credential, first.claim_id, nativeId, {
 			kind: "answer",
@@ -4148,10 +4152,8 @@ test("a vendor template withholds rendered contact details after the contact bec
 	assert.partialDeepStrictEqual(await chatTurn(conversation_id), {
 		answer: { text: answer },
 	});
-	assert.equal(
-		(await nativeRows(conversation_id))[0]?.native_session_id,
-		nativeId,
-	);
+	const [native] = await nativeRows(conversation_id);
+	assert.equal(native?.native_session_id, nativeId);
 
 	await db.query(`alter table party enable row level security;
 		create policy synthetic_contact_visibility on party for select to engine, engine_reader
@@ -4163,11 +4165,40 @@ test("a vendor template withholds rendered contact details after the contact bec
 	);
 	await send("/turns", 202, followUp(conversation_id));
 	const next = await continuityClaim(credential);
-	assert.equal(next.mode, "fresh");
-	assert.deepEqual(next.history, []);
-	assert.equal(Object.hasOwn(next, "native_session_id"), false);
-	assert.equal(JSON.stringify(next).includes(email), false);
-});
+	if (fill === "name") {
+		if (next.mode !== "resume") assert.fail("Expected the vendor-only history");
+		assert.equal(next.native_session_id, nativeId);
+		assert.partialDeepStrictEqual(next.fallback_history, [
+			{ question: first.turn.question, answer: { text: answer } },
+		]);
+	} else {
+		if (next.mode !== "fresh")
+			assert.fail("Expected contact history to be withheld");
+		assert.deepEqual(next.history, []);
+		assert.equal(Object.hasOwn(next, "native_session_id"), false);
+		assert.equal(JSON.stringify(next).includes(value), false);
+	}
+	assert.deepEqual(
+		native.observed_sources.filter(
+			({ kind }: { kind: string }) => kind === "party",
+		),
+		fill === "name" ? [] : [{ kind: "party", id: contact }],
+	);
+}
+
+test("a company-name-only vendor template retains history after the fallback contact becomes inaccessible", (t) =>
+	checkVendorTemplateHistory(t, "name", "body", "Synthetic vendor"));
+
+test("a vendor template withholds rendered contact email after the contact becomes inaccessible", (t) =>
+	checkVendorTemplateHistory(
+		t,
+		"email",
+		"body",
+		"synthetic-contact@example.test",
+	));
+
+test("a vendor template withholds a rendered contact greeting after the contact becomes inaccessible", (t) =>
+	checkVendorTemplateHistory(t, "first_name", "subject", "Rivermint"));
 
 test("a saved draft stays in the checkpoint until approval and a superseded revision cannot advance the cursor", async () => {
 	const credential = await issue(owner);

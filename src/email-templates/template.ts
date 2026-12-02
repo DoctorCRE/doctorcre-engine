@@ -214,8 +214,14 @@ function firstName(raw: string): string | null {
 	return candidate;
 }
 
+type RecordPartyContactFill = (party: DealFacts["parties"][number]) => void;
+
 // A value comes from exactly one record; none or several leaves the slot for the partner.
-function resolve(source: string, facts: DealFacts): string | null {
+function resolve(
+	source: string,
+	facts: DealFacts,
+	recordPartyContactFill?: RecordPartyContactFill,
+): string | null {
 	const match = fillSource.exec(source)?.groups;
 	if (!match) return null;
 	if (match.deal === "name") return facts.name;
@@ -229,11 +235,16 @@ function resolve(source: string, facts: DealFacts): string | null {
 	const people = facts.parties.filter((p) => p.role === match.role);
 	const person = people.length === 1 ? people[0] : undefined;
 	if (!person) return null;
-	if (match.party === "email") return person.email;
+	if (match.party === "email") {
+		if (person.email) recordPartyContactFill?.(person);
+		return person.email;
+	}
 	if (match.party === "first_name") {
 		const name =
 			person.contact_name ?? (person.kind === "person" ? person.name : null);
-		return name === null ? null : firstName(name);
+		const value = name === null ? null : firstName(name);
+		if (value && person.contact_name != null) recordPartyContactFill?.(person);
+		return value;
 	}
 	return person.name;
 }
@@ -325,10 +336,12 @@ export function fillTemplate(
 		resolved_choices = [],
 		custom_blocks,
 		recordUnfilledSlot,
+		recordPartyContactFill,
 	}: {
 		resolved_choices?: Choice[] | undefined;
 		custom_blocks?: CustomBlocks | undefined;
 		recordUnfilledSlot?: (key: string) => void;
+		recordPartyContactFill?: RecordPartyContactFill;
 	} = {},
 ) {
 	const text = { subject: "", body: "" };
@@ -343,7 +356,8 @@ export function fillTemplate(
 		const value =
 			part.kind === "choose"
 				? resolved.get(choice++)
-				: part.fills_from && resolve(part.fills_from, facts);
+				: part.fills_from &&
+					resolve(part.fills_from, facts, recordPartyContactFill);
 		if (value) {
 			text[part.field] += value;
 		} else if (part.kind === "fill") {
