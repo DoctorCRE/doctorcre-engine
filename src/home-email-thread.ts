@@ -40,6 +40,10 @@ export function sourceInMailbox(
 export const replyDraftNeedsMailbox = sql<boolean>`release.draft_id is not null or exists (
 	select from attention_release_assignment a
 	where (a.recipient_id, a.source_kind, a.source_id) = (r.owner_user_id, 'reply_draft', r.id)
+) or exists (
+	select from change
+	where table_name = 'email_mailbox' and action = 'delete'
+		and record @> jsonb_build_object('activity_id', r.email_activity_id)
 )`;
 
 // The owner answered a draft that can never send by replying to its recipient from Outlook; an unconfirmed one waits for the Sent check.

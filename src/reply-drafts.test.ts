@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { createHash, randomUUID } from "node:crypto";
 import { after, before, describe, test } from "node:test";
+import { readReleasedAttention } from "./attention-sweeps.ts";
 import { dispatchDocBackup } from "./doc-backup.ts";
 import sendLater from "./fixtures/home-mail-send-later.json" with {
 	type: "json",
@@ -8,6 +9,7 @@ import sendLater from "./fixtures/home-mail-send-later.json" with {
 import fixture from "./fixtures/home-mail-send-outcomes.json" with {
 	type: "json",
 };
+import { nextPartnerRead } from "./next-connection.ts";
 import { sortedHash } from "./save.ts";
 import { isArguments } from "./save-door.ts";
 import { readSchema } from "./test-copy.ts";
@@ -626,7 +628,7 @@ test("an invalid-recipient failure can be approved with corrected recipients and
 });
 
 describe("managed releases", () => {
-	const { db, setup, cleanup, save, request } = doorTest();
+	const { db, setup, cleanup, save, request, readerUrl } = doorTest();
 	before(async () => {
 		await setup();
 		await db.query(`begin; select set_config('engine.job', 'old_system', true);
@@ -711,6 +713,54 @@ commit;`);
 		assert.equal(hiddenStatus, 404);
 		assert.equal(hidden.error, "not_found");
 		assert.ok(!("body" in hidden || "source_activity" in hidden));
+	});
+
+	test("an old Worker draft without a sweep assignment disappears after its last mailbox copy is removed", async () => {
+		const activity = id(316);
+		const draftId = randomUUID();
+		await managedMail(activity, "OverlapThread");
+		await db.query(`begin; set local engine.job = 'old_system';
+			insert into reply_draft (id, email_activity_id, owner_user_id, proposed_by_job, subject, body, evidence, created_at)
+			values ('${draftId}', '${activity}', '${fixture.attempts.confirmed.mailbox_user_id}',
+				'old_system', 'Example reply', 'Draft text', 'Example evidence', '2026-01-02T13:00:00Z');
+			commit;`);
+		const tierTwo = () =>
+			nextPartnerRead(readerUrl, managedOwner.user, async (tx, userId) => {
+				assert.ok(userId);
+				const items = await readReleasedAttention(
+					tx,
+					userId,
+					"2026-01-02T14:00:00Z",
+					2,
+				);
+				return items
+					.filter((item) => item.source_id === draftId)
+					.map((item) => item.unseen);
+			});
+		const read = (path: string) =>
+			request(managedOwner, path, {}, { HOME_INBOX_READ_SCHEMA: "next" });
+		const card = `home/cards/reply_draft:${draftId}`;
+		const detail = `reply-drafts/${draftId}`;
+		assert.deepEqual(await tierTwo(), [false]);
+		assert.equal((await read(card)).status, 200);
+		assert.equal((await read(detail)).status, 200);
+
+		await db.query(`begin; set local engine.job = 'mail_capture';
+			delete from email_mailbox where activity_id = '${activity}'; commit;`);
+		assert.deepEqual(await tierTwo(), []);
+		const [hiddenCard, hiddenDetail] = await Promise.all([
+			read(card),
+			read(detail),
+		]);
+		assert.deepEqual([hiddenCard.status, hiddenDetail.status], [404, 404]);
+		for (const response of [hiddenCard, hiddenDetail]) {
+			const body: unknown = await response.json();
+			assert.ok(isArguments(body));
+			assert.equal(body.error, "not_found");
+			assert.ok(
+				!("body" in body || "source_activity" in body || "thread" in body),
+			);
+		}
 	});
 
 	for (const [n, contract] of [
