@@ -8062,7 +8062,7 @@ for (const [format, label, extensionMime, action] of [
             },
           });
         case `/api/engine/deals/${deal.ref.id}`:
-          return Response.json({ deal: { id: deal.ref.id, name: deal.label } });
+          return Response.json({ deal_id: deal.ref.id, name: deal.label });
         case confirmationPath: {
           assert.equal(request.method, "POST");
           assert.equal(request.headers.get("cookie"), `${session.name}=${session.value}`);

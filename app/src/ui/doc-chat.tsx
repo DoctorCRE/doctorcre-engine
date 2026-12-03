@@ -3083,7 +3083,7 @@ const templateFormat = {
   docx: { label: "Word", mime: "application/vnd.openxmlformats-officedocument.wordprocessingml.document" },
   xlsx: { label: "Excel", mime: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" },
 };
-const destinationDeal = z.object({ deal: z.object({ id: z.guid(), name: z.string().min(1) }) });
+const destinationDeal = z.object({ deal_id: z.guid(), name: z.string().min(1) });
 
 function SkillResultCard({
   turnId,
@@ -3129,8 +3129,8 @@ function SkillResultCard({
     const controller = new AbortController();
     const { signal } = controller;
     void docFetch(`/api/engine/deals/${deal_id}`, destinationDeal, { signal, boundRead: true })
-      .then(({ deal }) => {
-        if (!signal.aborted) setLegacyDealName(deal.id === deal_id ? deal.name : null);
+      .then((deal) => {
+        if (!signal.aborted) setLegacyDealName(deal.deal_id === deal_id ? deal.name : null);
       })
       .catch(() => {
         if (!signal.aborted) setLegacyDealName(null);
