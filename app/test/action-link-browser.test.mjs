@@ -57,10 +57,16 @@ test('a saved reply link reads the current draft at phone and desktop widths and
       assert.equal(await send.isEnabled(), true);
       assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
       denied = true;
-      await assert.rejects(page.evaluate(async () => {
-        const { privateSession } = await import('/js/private-session.js');
-        await privateSession().verify({ fresh: true });
-      }), /Sign in to continue/);
+      await Promise.all([
+        page.waitForResponse(response => new URL(response.url()).pathname === '/auth/session' && response.status() === 401),
+        page.evaluate(() => {
+          // Session retirement replaces the document while verification is settling.
+          void import('/js/private-session.js')
+            .then(({ privateSession }) => privateSession().verify({ fresh: true }))
+            .catch(() => {});
+        }),
+      ]);
+      await page.getByRole('heading', { name: 'Session ended', exact: true }).waitFor();
       await page.getByText(draft.body, { exact: true }).waitFor({ state: 'detached' });
       assert.equal(await send.count(), 0);
       assert.deepEqual(writes, []);
