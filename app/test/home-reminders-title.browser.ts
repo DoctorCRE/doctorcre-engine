@@ -259,9 +259,10 @@ test("a click on the right of a Reminders title opens it, and the sticky header 
   const { page, region } = await openHome(browser, { reminders: 30 });
   const row = region.locator("article.inbox-row").first();
   const link = row.locator("h3 a");
+  await link.scrollIntoViewIfNeeded();
   const linkBox = (await link.boundingBox()) ?? assert.fail("the title link is not drawn");
   const actionsBox = (await row.locator(".inbox-actions").boundingBox()) ?? assert.fail("actions are not drawn");
-  const clickX = actionsBox.x - 4;
+  const clickX = Math.min(actionsBox.x, linkBox.x + linkBox.width) - 4;
   assert.ok(clickX > linkBox.x + linkBox.width / 2, "the click lands on the right half of the title");
   const y = linkBox.y + 8;
   await page.mouse.move(clickX, y);

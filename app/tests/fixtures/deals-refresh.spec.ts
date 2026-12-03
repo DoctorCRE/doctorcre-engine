@@ -1,5 +1,4 @@
 import { expect, type Page, test } from "@playwright/test";
-import worker from "../../src/worker.js";
 import { ownedServer } from "../../test/fixture-probe.ts";
 
 const empty = { state: "empty", items: [] };
@@ -12,58 +11,59 @@ test.afterAll(async () => {
   await server?.stop();
 });
 
-async function mockReads(page: Page, { engine = true, savesFromEngine = false, overnight = false } = {}) {
-  const requests = { engine, feed: 0, forwarded: 0, confirms: 0, saves: 0, title: "Demo Practice Deal" };
-  const env = {
-    GIT_SHA: "0".repeat(40),
-    APP_ENV: "staging",
-    ENGINE_ROUTING: { get: async (key: string) => (key === "deals-from-engine" && requests.engine ? "on" : "off") },
-    CARR: {
-      fetch: async (request: Request) => {
-        requests.forwarded++;
-        const cursor = new URL(request.url).searchParams.get("cursor");
-        const events =
-          overnight && cursor && cursor !== "synthetic"
-            ? [
-                {
-                  id: "demo-event",
-                  subject_type: "deal",
-                  subject_id: "d14",
-                  field: "next_step",
-                  verb: "set-next-step",
-                  actor: "dell",
-                  new_value: "Review the demo layout",
-                  recorded_at: "2026-11-20T14:00:00Z",
-                },
-              ]
-            : [];
-        return Response.json({ events, cursor: "synthetic" }, { status: requests.engine ? 503 : 200 });
-      },
-    },
-  };
+async function mockReads(page: Page) {
+  const requests = { feed: 0, saves: 0, title: "Demo Practice Deal", updates: 0, activity: 0 };
   await page.route("**/*", async (route) => {
     const url = new URL(route.request().url());
     if (url.origin !== server.url) return route.abort();
     if (url.pathname === "/pipeline/changes") {
       requests.feed++;
-      const response = await worker.fetch(new Request(url), env);
-      return route.fulfill({ status: response.status, body: await response.text() });
+      return route.fulfill({ status: 503 });
     }
     if (["/auth/session", "/api/system-work/session"].includes(url.pathname)) {
       return route.fulfill({ json: { actor: { slug: "joe" }, csrf_token: "synthetic-session" } });
     }
+    if (url.pathname === "/api/engine/updates") {
+      requests.updates++;
+      return route.fulfill({ json: { unread_count: 0, updates: [] } });
+    }
+    if (url.pathname === "/api/engine/updates/changes") {
+      requests.activity++;
+      return route.fulfill({
+        json: {
+          changes: [
+            {
+              id: "demo-change",
+              changed_at: "2026-11-20T14:00:00Z",
+              who: "Dell",
+              record: "Demo Practice",
+              what: "Review the demo layout",
+              open_url: "/deals?deal=d14",
+            },
+          ],
+          next_before: null,
+        },
+      });
+    }
     if (url.pathname === "/mcp") {
       const {
         id,
-        params: { name },
+        params: { name, arguments: args },
       } = route.request().postDataJSON();
-      const deal = { id: "d14", name: requests.title, phase: "legal", owner: "joe", version: 1 };
+      const deal = {
+        id: "d14",
+        name: requests.title,
+        phase: "legal",
+        owner: "joe",
+        version: 1,
+        ...(args?.workspace !== "team" && account),
+      };
       let result = {};
       if (name === "deal-room-board") {
         result = {
           actor: "joe",
-          board_from_engine: requests.engine,
-          next_deal_saves: savesFromEngine,
+          board_from_engine: true,
+          next_deal_saves: true,
           deals: [deal],
           accounts: [account],
         };
@@ -73,9 +73,6 @@ async function mockReads(page: Page, { engine = true, savesFromEngine = false, o
         requests.saves++;
         requests.title = "Demo Practice After Save";
         result = { ok: true, note_id: "saved-demo-note" };
-      } else if (name === "capture-queue") {
-        requests.confirms++;
-        result = { candidates: [{ id: "demo-confirm", kind: "new_deal", payload: { name: "Demo Capture" } }] };
       } else if (name === "morning-brief") {
         result = {
           sponsor: "joe",
@@ -85,13 +82,6 @@ async function mockReads(page: Page, { engine = true, savesFromEngine = false, o
       return route.fulfill({
         json: { jsonrpc: "2.0", id, result: { content: [{ type: "text", text: JSON.stringify(result) }] } },
       });
-    }
-    if ((requests.engine || savesFromEngine) && route.request().resourceType() === "document") {
-      const response = await route.fetch();
-      const reads = requests.engine ? " data-deals-from-engine" : "";
-      const saves = savesFromEngine ? " data-deals-saves-from-engine" : "";
-      const body = (await response.text()).replace("<html", `<html${reads}${saves}`);
-      return route.fulfill({ response, body });
     }
     return route.continue();
   });
@@ -105,7 +95,7 @@ const updated = /^Updated \d{1,2}:\d{2} [AP]M$/i;
 test.use({ locale: "en-US", timezoneId: "America/Chicago" });
 
 test("a Client website link keeps Overview selected when the deal read fails", async ({ page }) => {
-  await mockReads(page, { engine: false });
+  await mockReads(page);
   const detailRequested = Promise.withResolvers<void>();
   const releaseDetail = Promise.withResolvers<void>();
   await page.route("**/mcp", async (route) => {
@@ -134,7 +124,7 @@ for (const [path, ready] of [
   ["/search?mode=live", "#appSyncTime"],
   ["/notifications?mode=live", "#feedState"],
 ] as const) {
-  test(`switch on skips the legacy feed at ${path}`, async ({ page }) => {
+  test(`Engine pages skip the old activity feed at ${path}`, async ({ page }) => {
     const requests = await mockReads(page);
     await page.goto(server.url + path);
     if (ready === "#feedState") {
@@ -147,8 +137,8 @@ for (const [path, ready] of [
   });
 }
 
-test("Local Deals hides legacy recent changes when Deals switches are on", async ({ page }) => {
-  await mockReads(page, { savesFromEngine: true });
+test("Local Deals hides legacy recent changes after cutover", async ({ page }) => {
+  await mockReads(page);
   await page.goto(server.url + local);
   await expect(page.locator("#boardAsOf")).toHaveText(updated);
   await expect(page.locator('[data-layout-slot="moves"]')).toHaveCount(0);
@@ -160,10 +150,8 @@ test("Local Deals hides legacy recent changes when Deals switches are on", async
   await expect(opener).toHaveCSS("display", "none");
 });
 
-test("National Accounts hides its moves slot outside the pulse wrapper when Deals switches are on", async ({
-  page,
-}) => {
-  await mockReads(page, { savesFromEngine: true });
+test("National Accounts hides its moves slot outside the pulse wrapper after cutover", async ({ page }) => {
+  await mockReads(page);
   await page.goto(server.url + national);
   await expect(page.locator("#syncStatus")).toHaveText(updated);
   const moves = page.locator('[data-layout-slot="moves"]');
@@ -174,52 +162,27 @@ test("National Accounts hides its moves slot outside the pulse wrapper when Deal
   await expect(moves).toHaveCSS("display", "none");
 });
 
-test("Notifications hides Who did what once old activity is retired", async ({ page }) => {
-  await mockReads(page);
+test("The Notifications bookmark opens Updates and refreshes its Engine activity", async ({ page }) => {
+  const requests = await mockReads(page);
   await page.goto(server.url + "/notifications?mode=live");
-  await expect(page.locator("#feedState")).toHaveAttribute("data-state", /^(?!loading$)/);
-  await expect(page.getByRole("heading", { name: "Who did what" })).toBeHidden();
-});
-
-test("Updates reads Who did what from the engine when Deals saves switch on by themselves", async ({ page }) => {
-  await mockReads(page, { engine: false, savesFromEngine: true });
-  let reads = 0;
-  await page.route("**/api/engine/updates/changes", (route) => {
-    reads++;
-    return route.fulfill({ json: { changes: [], next_before: null } });
-  });
-  await page.goto(server.url + "/updates?mode=live");
-  await expect(page.getByText("No recent activity", { exact: true })).toBeVisible();
-  expect(reads).toBeGreaterThan(0);
-});
-
-test("an open Notifications tab stops reaching CARR after the switch flips", async ({ page }) => {
-  const requests = await mockReads(page, { engine: false });
-  await page.goto(server.url + "/notifications?mode=live");
-  await expect(page.getByText("No recent activity", { exact: true })).toBeVisible();
-  requests.engine = true;
-  const forwarded = requests.forwarded;
-  const feed = requests.feed;
+  await expect(page).toHaveURL(/\/updates\?mode=live$/);
+  await expect(page.getByRole("heading", { name: "Who did what" })).toBeVisible();
+  await expect(page.locator("#activityList")).toContainText("Review the demo layout");
+  const { activity, updates } = requests;
   await page.locator("#retryRead").click();
-  await expect(page.getByRole("heading", { name: "Who did what" })).toBeHidden();
-  expect(requests.feed).toBeGreaterThan(feed);
-  expect(requests.forwarded).toBe(forwarded);
-  const afterRetirement = requests.feed;
-  const refreshed = page.waitForResponse(
-    (response) =>
-      new URL(response.url()).pathname === "/mcp" &&
-      response.request().postDataJSON()?.params?.name === "notification-feed",
-  );
-  await page.locator("#retryRead").click();
-  await refreshed;
-  expect(requests.feed).toBe(afterRetirement);
+  await expect.poll(() => requests.activity).toBeGreaterThan(activity);
+  await expect.poll(() => requests.updates).toBeGreaterThan(updates);
+  expect(requests.feed).toBe(0);
 });
 
-test("National Accounts loads pending captures even with the legacy feed down", async ({ page }) => {
+test("National Accounts opens an account while the old activity feed is unavailable", async ({ page }) => {
   const requests = await mockReads(page);
   await page.goto(server.url + national);
-  await expect(page.locator("#confirmDock")).toContainText("Demo Capture");
-  expect(requests.confirms).toBeGreaterThan(0);
+  await page.getByRole("button", { name: /Demo National Practice/ }).click();
+  await expect(page.locator("#workspaceTitle")).toHaveText(account.account_name);
+  await expect(page.getByText(requests.title, { exact: true })).toBeVisible();
+  await expect(page.locator("#syncStatus")).toHaveText(updated);
+  expect(requests.feed).toBe(0);
 });
 
 for (const width of [1440, 390]) {
@@ -270,11 +233,3 @@ for (const trigger of ["focus", "visibility", "interval", "save"]) {
     await expect(dealName(page)).toHaveText(requests.title);
   });
 }
-
-test("switch off keeps the legacy feed and its capture queue", async ({ page }) => {
-  const requests = await mockReads(page, { engine: false });
-  await page.goto(server.url + national);
-  await expect(page.locator("#syncStatus")).toHaveText(/^Updated /);
-  await expect(page.locator("#confirmDock")).toContainText("Demo Capture");
-  expect(requests.feed).toBeGreaterThan(0);
-});

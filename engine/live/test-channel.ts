@@ -43,6 +43,7 @@ export function channelTest(
 	const env = {
 		LIVE_DOOR: {
 			due: async () => false,
+			phonePush: async () => {},
 			dueReplies: async () => ({ notices: [], nextReadyAt: undefined }),
 			...overrides?.LIVE_DOOR,
 		},

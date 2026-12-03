@@ -400,8 +400,7 @@ test('blocking 2: shared transport clears private workspace on authorization hea
  for (const status of [401, 403]) for (const surface of ['actor', 'workspace', 'detail', 'review', 'mutation']) {
   const board = workspace(); let deny = false, bodyReads = 0;
   const client = createLeadBoardClient({ timeoutMs: 20, fetchImpl: async (_path, init) => {
-   if (_path === '/auth/session') return Response.json({ actor: { slug: 'example-partner' } });
-   const session = _path === '/api/system-work/session';
+   const session = _path === '/auth/session';
    const { name, arguments: args } = session ? { name: 'session', arguments: {} } : JSON.parse(init.body).params;
    const denied = deny && (surface === 'mutation' ? name === 'update-lead' : surface === 'actor' ? session :
     name === 'lead-board' && (surface === 'workspace' ? !args.lead_id : Boolean(args.lead_id)));

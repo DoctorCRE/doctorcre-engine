@@ -274,10 +274,6 @@ export async function sessionFetch(path, init, options) {
   }
 }
 
-export async function fetchPartnerIdentity(init, fetchImpl = sessionFetch) {
-  const response = await fetchImpl('/auth/session', init);
-  if (!response.ok || response.headers.get(PARTNER_SIGN_IN_HEADER) === 'engine') return response;
-  void response.body?.cancel().catch(() => {});
-  init.signal?.throwIfAborted();
-  return fetchImpl('/api/system-work/session', init);
+export function fetchPartnerIdentity(init, fetchImpl = sessionFetch) {
+  return fetchImpl('/auth/session', init);
 }

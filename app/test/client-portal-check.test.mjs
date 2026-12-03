@@ -1,7 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createClientPortalClient } from '../js/client-portal-client.js';
-import { carrInterface } from "./carr-contract.mjs";
 
 const portal = {
   slug: 'demo-practice',
@@ -47,16 +46,6 @@ test('portal projection never exposes additional internal fields from a response
     materials: [{ ...portal.materials[0], internal_note: 'Not shared' }],
   } }) });
   assert.deepEqual(await client.read({ slug: 'demo-practice', password: 'synthetic-password' }), {...portal,roadmap:{current_phase:null,phases:[]},publications:[]});
-});
-
-test('portal read pins the exact isolated server contract without widening other consumers', async () => {
-  const { readFile } = await import('node:fs/promises');
-  const contract = carrInterface;
-  assert.ok(contract.mcp_operations.includes('read-client-portal'));
-  assert.equal(contract.mcp_read_contracts['read-client-portal'].write, true);
-  assert.equal(contract.mcp_read_contracts['read-client-portal'].schema_version, 'client-portal.v1');
-  assert.equal(contract.mcp_read_contracts['read-client-portal'].producer.source_commit, '274bb5cc6bcc06c93edd2e4c4162b60554fda165');
-  assert.deepEqual(contract.mcp_read_contracts['read-client-portal'].arguments, ['slug', 'password']);
 });
 
 test('portal transport never returns material after refusal, HTTP outage or an expired read', async () => {

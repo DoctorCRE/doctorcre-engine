@@ -30,18 +30,14 @@ async function fixture(t, mode) {
       ? value.body.toString().replace(/(networkCount"\)\.textContent=)`\$\{\w+\.nodes\.length\}`/, '$1"12"') : value.body,
   }]));
   const server = await startWorkerFixture({ assets: snapshot, env: {
-    APP_ENV: 'production', GIT_SHA: released,
-    CARR: { fetch: async request => {
+    APP_ENV: 'production', GIT_SHA: released, WORKSPACE_COMMAND_CENTER_READ_ENABLED: 'true',
+    PARTNER_APP: { fetch: async request => {
       const url = new URL(request.url);
-      if (url.pathname === '/api/v1/business/relationships') return Response.json({...recording, observed_at:new Date().toISOString(), valid_until:new Date(Date.now()+120000).toISOString()});
-      if (url.pathname === '/mcp') {
-        const body = await request.json();
-        if (body.params?.name === "list-verbs") return Response.json({result:{content:[{type:"text",text:JSON.stringify(registry)}]}});
-        return Response.json({ jsonrpc: '2.0', id: body.id, result: { content: [{ type: 'text', text:
-          JSON.stringify({ error: 'fixture_read_unavailable' }),
-        }] } });
-      }
-      return Response.json({ actor: { slug: 'example-partner' }, csrf_token: 'synthetic-test-token' });
+      if (url.pathname === '/api/engine/relationships')
+        return Response.json({...recording, observed_at:new Date().toISOString(), valid_until:new Date(Date.now()+120000).toISOString()});
+      if (url.pathname === '/auth/session')
+        return Response.json({ actor: { slug: 'example-partner' }, csrf_token: 'synthetic-test-token' });
+      return Response.json({ error: 'not_found' }, { status: 404 });
     } },
   } });
   t.after(() => server.close());
@@ -192,78 +188,67 @@ for (const acquisition of ['unreachable', 'connection rejection', 'page rejectio
   });
 });
 
-const registry = JSON.parse(await readFile(new URL("./fixtures/walk-verb-registry.json", import.meta.url))).response;
-
-for (const mode of ['extra read', 'future read', 'write', 'unknown', 'unreadable', 'malformed', 'incomplete', 'empty', 'cleanup write', 'cleanup unknown']) test(`registry CLI ${mode}`, async t => {
+for (const mode of ['extra read', 'write', 'retired tool', 'cleanup write', 'cleanup retired tool']) test(`Engine proof CLI ${mode}`, async t => {
   const f = await fixture(t, 'equal');
-  const scratch = temporaryDirectory('registry-cli-', t);
+  const scratch = temporaryDirectory('proof-read-cli-', t);
   const preload = resolve(scratch, 'preload.mjs');
   const marker = resolve(scratch, 'forwarded');
-  const live = structuredClone(registry);
-  live.verbs.push({ name: 'future-proof-read', write: false }); live.count++;
-  const name = mode.endsWith('write') ? live.verbs.find(row => row.write).name : mode.endsWith('unknown') ? 'unregistered-proof-call' : mode === 'future read' ? 'future-proof-read' : 'read-doctrine';
-  if (mode === 'malformed') delete live.verbs[0].write;
-  if (mode === 'incomplete') live.count++;
-  if (mode === 'empty') { live.verbs = []; live.count = 0; }
+  const request = mode.endsWith('write')
+    ? { path: '/api/engine/leads/selection', method: 'POST', body: '{}' }
+    : mode.endsWith('tool')
+      ? { path: '/mcp', method: 'POST', body: JSON.stringify({ jsonrpc: '2.0', id: 90, method: 'tools/call', params: { name: 'list-verbs', arguments: { names_only: true } } }) }
+      : { path: '/api/engine/leads/counts?proof=1', method: 'GET' };
   await writeFile(preload, `
     import { chromium } from ${JSON.stringify(import.meta.resolve('playwright'))};
     import { appendFile } from 'node:fs/promises';
+    const probe = ${JSON.stringify(request)};
+    const send = ({path,method,body}) => fetch(path, {method,body,headers:{'content-type':'application/json'}}).catch(() => {});
     const connect = chromium.connectOverCDP.bind(chromium);
     chromium.connectOverCDP = async (...args) => {
       const connection = await connect(...args), context = connection.contexts()[0];
-      await context.route('**/mcp', async route => {
-        const call = route.request().postDataJSON().params;
-        if (call.name === 'list-verbs') {
-          await appendFile(${JSON.stringify(marker + '.registry')}, '1');
-          if (call.arguments.names_only !== true) throw Error('names_only registry required');
-          if (${JSON.stringify(mode)} === 'unreadable') return route.fulfill({status:503,body:'Unavailable'});
-          return route.fulfill({json:{result:{content:[{type:'text',text:JSON.stringify(${JSON.stringify(live)})}]}}});
-        }
-        if (call.name === ${JSON.stringify(name)}) {
-          await appendFile(${JSON.stringify(marker)}, call.name);
-          return route.fulfill({json:{result:{content:[{type:'text',text:'{}'}]}}});
-        }
-        return route.fallback();
+      await context.route('**' + probe.path, async route => {
+        if (route.request().method() !== probe.method || (route.request().postData() || undefined) !== probe.body)
+          return route.fallback();
+        await appendFile(${JSON.stringify(marker)}, probe.path);
+        return route.fulfill({json:{}});
       });
-      if (${JSON.stringify(mode)}.startsWith('cleanup')) {
+      if (${JSON.stringify(mode.startsWith('cleanup'))}) {
         const newPage = context.newPage.bind(context);
         context.newPage = async (...args) => {
           const page = await newPage(...args), close = page.close.bind(page);
           page.close = async (...options) => {
-            await page.evaluate(async name => {
-              await fetch('/mcp', {method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({jsonrpc:'2.0',id:91,method:'tools/call',params:{name,arguments:{}}})}).catch(() => {});
-            }, ${JSON.stringify(name)}).catch(() => {});
+            await page.evaluate(send, probe).catch(() => {});
             return close(...options);
           };
           return page;
         };
+      } else {
+        await context.addInitScript(({path,method,body}) => {
+          document.addEventListener('DOMContentLoaded', () => {
+            void fetch(path, {method,body,headers:{'content-type':'application/json'}}).catch(() => {});
+          });
+        }, probe);
       }
-      await context.addInitScript(({name, cleanup}) => {
-        if (cleanup) return;
-        document.addEventListener('DOMContentLoaded', () => {
-          void fetch('/mcp', {method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({jsonrpc:'2.0',id:90,method:'tools/call',params:{name,arguments:{}}})}).catch(() => {});
-        });
-      }, {name: ${JSON.stringify(name)}, cleanup: ${JSON.stringify(mode)}.startsWith('cleanup')});
       return connection;
     };
   `);
 
-  const { chromium: owner } = await import('../scripts/proof-browser.mjs');
   const browserFixture = await ownedCdpFixture(); t.after(() => browserFixture.close());
   const browser = browserFixture.browser;
   t.after(() => browser.close());
   const cliArgs = ['--import', preload, 'scripts/prove-network-kind-focus.mjs', '--origin', f.origin, '--expected-commit', f.expectedCommit, '--cdp-url', browserFixture.endpoint];
   const execution = promisify(execFile)(process.execPath, cliArgs);
-  if (['extra read', 'future read'].includes(mode)) {
+  if (mode === 'extra read') {
     assert.equal(JSON.parse((await execution).stdout).status, 'passed');
-    assert.equal(await readFile(marker, 'utf8'), name);
+    assert.equal(await readFile(marker, 'utf8'), request.path);
   } else {
     await assert.rejects(execution, error => {
       assert.equal(error.code, mode.endsWith('write') ? 1 : 78, error.stdout);
+      assert.equal(JSON.parse(error.stdout).error, mode.endsWith('write')
+        ? 'no writes: non-MCP request' : 'Unapproved MCP call: list-verbs');
       return true;
     });
     await assert.rejects(readFile(marker), {code:'ENOENT'});
   }
-  assert.equal(await readFile(marker + '.registry', 'utf8'), '1', 'one registry read');
   assert.ok(browser.isConnected());
 });

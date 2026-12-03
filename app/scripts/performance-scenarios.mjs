@@ -1,3 +1,37 @@
+import { homeReminder, homeReminderDashboard } from '../test/fixtures/home-reminder.ts';
+
+const toursRoute = '/deals?deal=d23&tab=tours';
+const toursPath = '/api/engine/deals/d23/tours';
+const tourId = '11111111-1111-4111-8111-111111111111';
+const plannedOn = '2026-11-26';
+const tourStop = 'Demo waterfront office, 100 Example Way';
+const tourSummary = '.tour-plan > summary';
+const tourStopList = '.tour-plan[open] [aria-label="Tour stops"]';
+
+export async function seedPerformanceScreen(page, screen) {
+  if (screen === 'home') {
+    await page.route('**/api/engine/home/inbox?view=dashboard&contract=home-inbox.v6', route => route.fulfill({
+      json: { ...homeReminderDashboard, reminders: { count: 1, items: [{ ...homeReminder, due_on: null }] } },
+    }));
+  }
+  if (screen === 'tours') {
+    await page.route('**' + toursRoute, async route => {
+      const response = await route.fetch();
+      await route.fulfill({ response, body: (await response.text()).replace('<html', '<html data-deal-tours-from-engine') });
+    });
+    await page.route('**' + toursPath, route => route.fulfill({ json: {
+      tours: Array.from({ length: 40 }, (_, index) => ({
+        id: index ? `33333333-3333-4333-8333-${String(index).padStart(12, '0')}` : tourId,
+        planned_on: plannedOn,
+      })), past_tours: [],
+    } }));
+    await page.route('**' + toursPath + '/' + tourId, route => route.fulfill({ json: {
+      id: tourId, revision: 1, planned_on: plannedOn, notes: null, completed_activity_id: null, cancelled_at: null,
+      stops: [{ property_id: '22222222-2222-4222-8222-222222222222', name: 'Demo waterfront office', address: '100 Example Way' }],
+    } }));
+  }
+}
+
 // Representative interactions from the deterministic V1 journeys. All data is synthetic.
 export const profile = Object.freeze({ viewport: { width: 390, height: 844 }, deviceScaleFactor: 1,
   cpuSlowdown: 4, latencyMs: 150, downloadBytesPerSecond: 200000, uploadBytesPerSecond: 93750,
@@ -17,7 +51,7 @@ export const screens = [
   { id: 'home', route: '/', ready: '.home-slice [data-inbox-row] h3 a:visible', tap: '.home-slice [data-inbox-row] h3 a:visible', complete: () => Boolean(document.querySelector('.home-inline-review')) },
   { id: 'deals', route: '/deals', ready: '.kanban-card[data-id="d23"] .card-open', tap: '.kanban-card[data-id="d23"] .card-open', complete: () => document.querySelector('#detailUpdateForm')?.getClientRects().length > 0 },
   { id: 'vendors', route: '/vendors?all=true', ready: '.record-row', tap: '.record-row', complete: () => document.querySelector('#recordPanel')?.getClientRects().length > 0 },
-  { id: 'tours', route: '/tours', ready: '#tour-filter', tap: '#planner-refresh', complete: () => document.querySelector('#planner-updated')?.textContent !== 'Updating…' },
+  { id: 'tours', route: toursRoute, ready: tourSummary, tap: tourSummary, complete: () => Boolean(document.querySelector('.tour-plan[open] [aria-label="Tour stops"] li')) },
   { id: 'relationships', route: '/relationships', ready: '#networkNodes [data-node="party:demo-lender"]', tap: '#networkNodes [data-node="party:demo-lender"]', complete: () => document.querySelector('.relationship-dialog')?.getClientRects().length > 0 },
   { id: 'invoices', route: '/invoices', ready: '[data-invoice]', tap: '#invoiceAging [data-age="2"]', complete: () => document.querySelectorAll('[data-invoice]').length === 1 },
 ];
@@ -60,36 +94,15 @@ export const tasks = [
       await page.waitForFunction(() => !document.querySelector('#recordPanel').hidden && document.querySelector('#dealUpdate')?.value === 'Synthetic unsent phone update');
       if (!await page.locator('#detailUpdateStatus').textContent().then(text => text.includes('Unsent'))) throw Error('Restored draft is not labeled unsent');
     } },
-  { id: 'task-tour-library', route: '/tours', fixture: 'tours', conditions: '40 synthetic saved tours; client directory delayed 250ms',
-    ready: '#appSidebarToggle',
+  { id: 'task-tour-library', route: toursRoute, fixture: 'tours', conditions: '40 synthetic planned tours on one deal; open the saved stop list',
+    ready: tourSummary,
     async verify(page) {
-      await page.locator('#upcoming-tours .tour-button').first().tap();
-      await page.waitForFunction(() => document.querySelector('#tour-dialog').open && document.querySelector('#detail-title').textContent === 'Synthetic tour');
-      await page.locator('#detail-content').getByText('Demo waterfront office', { exact: false }).waitFor();
-    } },
-  { id: 'task-tour-offline', route: '/tours/day.html?tour=11111111-1111-4111-8111-111111111111', fixture: 'tours', conditions: 'saved same-tab itinerary; service worker enabled; HTTP cache cleared; offline reload',
-    ready: '#day-current .property-open',
-    async verify(page, context, cdp) {
-      await page.waitForFunction(() => document.querySelector('#day-offline').textContent === 'Available offline' && navigator.serviceWorker.controller);
-      await page.waitForLoadState('networkidle');
-      await cdp.send('Network.clearBrowserCache');
-      await page.unroute('**/api/**');
-      await page.unroute('**/auth/session');
-      await page.unroute('**/mcp');
-      await context.setOffline(true);
-      await cdp.send('Network.enable');
-      await cdp.send('Network.emulateNetworkConditions', { offline: true, latency: 0,
-        downloadThroughput: 0, uploadThroughput: 0 });
-      const started = performance.now();
-      await page.reload({ waitUntil: 'domcontentloaded' });
-      await page.waitForFunction(() => document.querySelector('#day-status')?.textContent.includes('Offline') && document.querySelectorAll('.day-stop').length === 2);
-      if (!await page.locator('#day-current').textContent().then(text => text.includes('Demo waterfront office'))) throw Error('Saved tour lost its current property');
-      if (!await page.evaluate(() => getComputedStyle(document.documentElement).getPropertyValue('--surface-1').trim())) throw Error('Saved shell is missing required styles');
-      return Math.ceil(performance.now() - started);
+      await page.locator(tourSummary).first().tap();
+      await page.locator(tourStopList).getByText(tourStop, { exact: true }).waitFor();
     } },
 ];
 
-export async function runTaskScenario({ page, context, origin, task, cdp }) {
+export async function runTaskScenario({ page, context, origin, task }) {
   const reads = [], bodies = [], resources = [], errors = [];
   page.on('pageerror', error => errors.push(error.message));
   const onRequest = request => {
@@ -148,10 +161,9 @@ export async function runTaskScenario({ page, context, origin, task, cdp }) {
     }`;
     await route.fulfill({ response, body: source });
   });
-  if (task.fixture === 'leads' || task.fixture === 'tours') {
-    const [{ workspace, lead, detail: leadDetail, emptyQuietFollowUps }, { detail: tourDetail }] = await Promise.all([
-      import('../test/leads-workspace-fixture.mjs'), import('../test/fixtures/tour-day.synthetic.mjs'),
-    ]);
+  await seedPerformanceScreen(page, task.fixture);
+  if (task.fixture === 'leads') {
+    const { workspace, lead, detail: leadDetail, emptyQuietFollowUps } = await import('../test/leads-workspace-fixture.mjs');
     const board = { ...workspace(), leads: Array.from({ length: 375 }, (_, index) => lead(index + 1)) };
     await page.route('**/mcp', async route => {
       const params = route.request().postDataJSON().params;
@@ -166,12 +178,6 @@ export async function runTaskScenario({ page, context, origin, task, cdp }) {
     await page.route('**/api/**', async route => {
       const url = new URL(route.request().url());
       if (url.pathname.endsWith('/session')) return route.fulfill({ json: { actor: { slug: 'example-partner' }, csrf_token: 'synthetic-performance-session' } });
-      if (url.pathname === '/api/tours/detail') return route.fulfill({ json: { data: tourDetail, csrf_token: 'synthetic-performance-session' } });
-      if (url.pathname === '/api/tours/library') return route.fulfill({ json: { data: { tours: Array.from({ length: 40 }, (_, index) => ({ id: index ? `33333333-3333-4333-8333-${String(index).padStart(12, '0')}` : tourDetail.id, name: index ? `Synthetic tour ${index}` : tourDetail.name, status: 'scheduled' })) }, csrf_token: 'synthetic-performance-session' } });
-      if (url.pathname === '/api/v1/business/clients') {
-        await new Promise(resolve => setTimeout(resolve, 250));
-        return route.fulfill({ json: { rows: [], page: 1, page_count: 1, csrf_token: 'synthetic-performance-session' } });
-      }
       return route.fulfill({ json: { items: [], counts: {} } });
     });
     await page.route('**/auth/session', route => route.fulfill({
@@ -182,9 +188,9 @@ export async function runTaskScenario({ page, context, origin, task, cdp }) {
   const started = performance.now();
   await page.goto(origin + task.route, { waitUntil: 'domcontentloaded' });
   await page.locator(task.ready).first().waitFor({ state: 'visible' });
-  const taskMs = await task.verify(page, context, cdp);
+  await task.verify(page);
   await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
-  const usefulMs = taskMs ?? Math.ceil(performance.now() - started);
+  const usefulMs = Math.ceil(performance.now() - started);
   await page.waitForFunction(() => window.__taskLcp > 0);
   const lcpMs = Math.ceil(await page.evaluate(() => window.__taskLcp));
   page.off('request', onRequest);

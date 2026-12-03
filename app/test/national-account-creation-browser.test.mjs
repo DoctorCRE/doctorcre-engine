@@ -108,7 +108,7 @@ for (const width of [390, 1440]) test(`use a company on file as a national accou
   const account = (id, name) => ({account_client_id:id, account_name:name, account_owner:'dell',
     base_version:0, open_deals:0, overdue_deals:0, parked_deals:0});
   const accounts = [account(existing, candidates[1].name)], writes = [];
-  const env = {ENGINE_ROUTING:{get:async () => 'on'}, ENGINE:{fetch:async request => {
+  const env = {ENGINE_ROUTING:{get:async () => 'on'}, PARTNER_APP:{fetch:async request => {
     if (new URL(request.url).pathname === '/api/engine/deals')
       return Response.json({schema_version:'local-deals-board.v2',actor:'joe',deals:[],accounts});
     const args = await request.json();
@@ -212,7 +212,7 @@ test('engine-backed national accounts confirm separate companies and save owner 
     account_client_ref:'C-999999', account_owner:'joe', base_version:0, open_deals:0, overdue_deals:0, parked_deals:0};
   const accounts = [], writes = [];
   let ownerAttempts = 0;
-  const env = {ENGINE_ROUTING:{get:async () => 'on'}, ENGINE:{fetch:async request => {
+  const env = {ENGINE_ROUTING:{get:async () => 'on'}, PARTNER_APP:{fetch:async request => {
     const path = new URL(request.url).pathname;
     if (path === '/api/engine/deals')
       return Response.json({schema_version:'local-deals-board.v2',actor:'joe',deals:[],accounts});
@@ -278,7 +278,7 @@ test('engine-backed market deals use account locations and an optional existing 
   const [account, market, location, agent] = [1, 2, 3, 4].map(id);
   const deals = [], writes = [];
   let marketReadFailed = false;
-  const env = {ENGINE_ROUTING:{get:async () => 'on'}, ENGINE:{fetch:async request => {
+  const env = {ENGINE_ROUTING:{get:async () => 'on'}, PARTNER_APP:{fetch:async request => {
     const {pathname,search} = new URL(request.url);
     if (pathname === '/api/engine/deals' && request.method === 'GET')
       return Response.json({schema_version:'local-deals-board.v2',actor:'joe',deals,

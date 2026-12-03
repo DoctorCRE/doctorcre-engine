@@ -4,6 +4,7 @@ import { pathToFileURL } from "node:url";
 import type { Page } from "playwright";
 import { chromium } from "playwright";
 import { proofFetch, readAppRelease } from "./app-release-reader.mjs";
+import { guardProofReads } from "./proof-read-guard.ts";
 
 type ProofPage = Pick<Page, "setDefaultTimeout" | "evaluate" | "goto" | "locator" | "close"> & {
   route(pattern: string, handler: Parameters<Page["route"]>[1]): Promise<unknown>;
@@ -53,6 +54,7 @@ export async function prove({
     if (ms <= 0) throw unavailable("Total proof deadline exceeded");
     return ms;
   };
+  let guard: Awaited<ReturnType<typeof guardProofReads>> | undefined;
   let page: ProofPage | undefined,
     connection: Connection | undefined,
     pendingConnection: Promise<Connection> | undefined,
@@ -101,67 +103,12 @@ export async function prove({
     page = await pendingPage;
     controller.signal.throwIfAborted();
     page.setDefaultTimeout(remaining());
-    let calls = 0,
-      registryFailure: Error | undefined;
-    let verbWrites: Map<string, boolean> | undefined;
-    let registryRead: Promise<Map<string, boolean>> | undefined;
-    const activePage = page;
-    const readRegistry = () =>
-      (registryRead ||= activePage
-        .evaluate(async () => {
-          const { createMcpRequests } = await import(String("/js/mcp-requests.mjs"));
-          return createMcpRequests()("list-verbs", { names_only: true });
-        })
-        .then((outcome: unknown) => {
-          if (!object(outcome)) throw unavailable("Verb metadata unreadable");
-          const registry: unknown = outcome.payload;
-          if (
-            outcome.kind !== "payload" ||
-            outcome.isError ||
-            !object(registry) ||
-            registry.ok !== true ||
-            !Array.isArray(registry.verbs) ||
-            !registry.verbs.length ||
-            registry.count !== registry.verbs.length ||
-            !registry.verbs.every(
-              (verb: unknown) =>
-                object(verb) && typeof verb.name === "string" && verb.name && typeof verb.write === "boolean",
-            ) ||
-            new Set(registry.verbs.map((verb: unknown) => (object(verb) ? verb.name : undefined))).size !==
-              registry.verbs.length
-          )
-            throw unavailable("Verb metadata unreadable");
-          return new Map(
-            registry.verbs.map((verb: unknown) => {
-              assert.ok(object(verb) && typeof verb.name === "string" && typeof verb.write === "boolean");
-              return [verb.name, verb.write];
-            }),
-          );
-        }));
-    await page.route("**/*", async (route) => {
-      const req = route.request(),
-        url = new URL(req.url());
-      if (url.origin !== base.origin) return route.abort();
-      if (req.method() === "POST") {
-        if (url.pathname !== "/mcp") return route.abort();
-        calls++;
-        try {
-          const body: unknown = req.postDataJSON();
-          if (!object(body) || !object(body.params) || typeof body.params.name !== "string")
-            throw unavailable("Unknown RPC request");
-          const name = body.params.name;
-          if (body.method !== "tools/call") throw unavailable("Unknown RPC request");
-          if (name !== "list-verbs") {
-            verbWrites ||= await readRegistry();
-            if (verbWrites.get(name) !== false) throw unavailable("Write or unknown verb refused");
-          }
-        } catch (error) {
-          registryFailure = unavailable(messageOf(error));
-          return route.abort();
-        }
-      } else if (!["GET", "HEAD"].includes(req.method())) return route.abort();
-      return route.continue();
+    let calls = 0;
+    await page.route("**/mcp", (route) => {
+      if (route.request().method() === "POST") calls++;
+      return route.fallback();
     });
+    guard = await guardProofReads(page, base.origin, ["lead-board", "quiet-follow-ups"]);
     await page.goto(new URL("/leads", base).href, { timeout: remaining() }).catch(() => {
       throw unavailable("Natural lead page unavailable");
     });
@@ -180,7 +127,7 @@ export async function prove({
       .catch(() => {
         throw unavailable("Signed-in business read unavailable");
       });
-    if (registryFailure) throw registryFailure;
+    guard.assertSafe();
     if (!detail) throw unavailable("No eligible natural subject in first 20 loaded leads");
     assert.ok(
       object(detail) &&
@@ -242,6 +189,7 @@ export async function prove({
     assert.equal(calls, beforeCalls, "selection performs no RPC");
     const after = await release();
     assert.deepEqual(after, before, "stable release");
+    guard.assertSafe();
     return { status: "passed", before, after, subject: detail.id, source, count: evidence.length };
   };
   try {
@@ -255,6 +203,7 @@ export async function prove({
       }),
     ]);
   } catch (error) {
+    guard?.assertSafe();
     if (controller.signal.aborted) throw unavailable("Total proof deadline exceeded");
     throw error;
   } finally {
@@ -264,6 +213,7 @@ export async function prove({
     await acquiredPage?.close().catch(() => {});
     const acquiredConnection = connection || (await pendingConnection?.catch(() => undefined));
     await acquiredConnection?.close().catch(() => {});
+    guard?.assertSafe();
   }
 }
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {

@@ -9,7 +9,7 @@ import { isArguments } from "../save-door.ts";
 import { doorTest } from "../test-door.ts";
 import { planNodes, readWithPlans } from "../test-read-plan.ts";
 import { withRollback } from "../test-rollback.ts";
-import worker from "../worker.ts";
+import worker from "../test-worker.ts";
 import { projectNetwork, readNetwork } from "./network.ts";
 import { readNextNetwork } from "./next-network.ts";
 
@@ -147,9 +147,9 @@ const get = async (
 ) => {
 	const response = await worker.request(
 		`https://app.example.test/api/engine/relationships${search}`,
-		{ method, headers: { Cookie: "__Host-dealroom_session=made-up-session" } },
+		{ method, headers: { Cookie: "__Host-example_session=made-up-session" } },
 		{
-			CARR: {
+			TEST_SESSION: {
 				fetch: async () =>
 					Response.json({
 						actor: { slug, display: "Example Partner" },

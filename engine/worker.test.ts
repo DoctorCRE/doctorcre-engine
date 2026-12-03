@@ -26,107 +26,43 @@ test("Doc link accepts request bodies up to 512 KiB before authentication", asyn
 });
 
 const ORIGIN = "https://app.example.test";
-const signedIn = {
-	CARR: {
-		fetch: async () =>
-			Response.json({
-				actor: { slug: "joe", display: "Example Partner" },
-				csrf_token: "made-up-csrf",
-			}),
-	},
-};
-const ask = (path: string, method = "GET", env: object = signedIn) =>
+const ask = (path: string, method = "GET", env: object = {}) =>
 	app.request(
 		`${ORIGIN}/api/engine/${path}`,
-		{
-			method,
-			headers: {
-				Cookie: "__Host-dealroom_session=made-up-session",
-				Origin: ORIGIN,
-				"Sec-Fetch-Site": "same-origin",
-				"x-carr-csrf": "made-up-csrf",
-			},
-		},
+		{ method, headers: { Cookie: "__Host-dealroom_session=made-up-session" } },
 		env,
 	);
 
-test("the former presence route returns not found", async () => {
-	const response = await ask("presence", "POST");
-	assert.deepEqual(
-		[response.status, await response.json()],
-		[404, { error: "not_found" }],
-	);
-});
-
-test("the workflow saves run behind the partner session", async () => {
-	const deal = "00000000-0000-4000-8000-000000000001";
-	for (const path of [
-		`deals/${deal}/workflow/todos/example/skip`,
-		`deals/${deal}/workflow/todos/example/complete`,
-		`deals/${deal}/workflow/todos/example/reopen`,
-		"knowledge/workflow-overrides",
-	]) {
-		const signedOut = await ask(path, "POST", {
-			CARR: { fetch: async () => new Response(null, { status: 401 }) },
-		});
-		assert.equal(signedOut.status, 401, path);
-		const signedIn = await ask(path, "POST");
-		assert.equal(signedIn.status, 400, path);
-	}
-});
-
-test("the former vendor market route returns not found", async () => {
-	const response = await ask("vendor-markets?market=%3C%2Fmarket%3E");
-	assert.deepEqual(
-		[response.status, await response.json()],
-		[404, { error: "not_found" }],
-	);
-});
-
-test("the former Today and meeting prep routes return not found", async () => {
-	for (const path of [
-		"today-triage?unknown=value",
-		"calendar-meeting-prep?unknown=value",
-	]) {
+test("public partner routes refuse requests", async () => {
+	for (const path of ["whoami", "%63lients", "knowledge/workflow-overrides"]) {
 		const response = await ask(path);
-		assert.deepEqual(
-			[response.status, await response.json()],
-			[404, { error: "not_found" }],
-			path,
-		);
+		assert.equal(response.status, 401, path);
+		assert.deepEqual(await response.json(), {
+			error: "unauthorized",
+			state: "sign_in_required",
+		});
 	}
 });
 
-// The old door matched the raw path, so an encoded address served nothing.
-test("a percent-encoded address answers the old not-found body", async () => {
-	const uuid = "00000000-0000-4000-8000-000000000001";
-	for (const [method, path] of [
-		["GET", "%63lients"],
-		["GET", `clients/${uuid.slice(0, -1)}%31`],
-		["GET", `%76endors/${uuid}`],
-		["GET", "%72elationships"],
-		["GET", "%64eals"],
-		["GET", "deals%2FExample"],
-		["GET", "%64eals/Example%20Deal"],
-		["GET", "pipeline/%63hanges"],
-		["GET", "%66ind?query=Example"],
-		["POST", "pre%73ence"],
-	] as const) {
-		const response = await ask(path, method);
-		assert.deepEqual(
-			[response.status, await response.text()],
-			[404, '{"error":"not_found"}'],
-			`${method} ${path}`,
-		);
-	}
+test("the retired comparison route no longer consults Access or CARR", async () => {
+	const response = await app.request("/compare/joe/old/mcp/example");
+	assert.equal(response.status, 404);
 });
 
-test("a signed-out encoded address is refused before its path is checked", async () => {
-	const response = await ask("%63lients", "GET", {
-		CARR: { fetch: async () => new Response(null, { status: 401 }) },
+test("a legacy cookie cannot reach the public partner API", async () => {
+	let lookups = 0;
+	const response = await ask("whoami", "GET", {
+		CARR: {
+			fetch: async () => {
+				lookups++;
+				return Response.json({
+					actor: { slug: "joe", display: "Joe" },
+					csrf_token: "example",
+				});
+			},
+		},
 	});
-	assert.deepEqual(await response.json(), {
-		error: "unauthorized",
-		state: "sign_in_required",
-	});
+	assert.equal(response.status, 401);
+	assert.equal(response.headers.get("Cache-Control"), "no-store");
+	assert.equal(lookups, 0);
 });

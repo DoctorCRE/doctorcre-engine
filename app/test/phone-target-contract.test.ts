@@ -19,7 +19,7 @@ const complete = () =>
 
 test("Absolute phone contract requires every state and rejects every observed offender", () => {
   assert.doesNotThrow(() => assertPhoneTargets(complete()));
-  assert.throws(() => assertPhoneTargets(complete().slice(1)), /nine phone states/);
+  assert.throws(() => assertPhoneTargets(complete().slice(1)), /Every phone state/);
   const row = complete()[0];
   assert.ok(row);
   for (const kind of ["small", "covered"] as const) {

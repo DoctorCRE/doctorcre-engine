@@ -190,7 +190,7 @@ select id, 'contact_state', concat_ws(' until ', contact_state, contact_state_un
 		when contact_state = 'paused' then 'paused without an end date'
 		else 'no place in the new database' end
 from chain where contact_state not in ('active', 'nurture') and not (contact_state in ('do_not_contact', 'paused')
-	and contact_state_reason ~ '\S' and (contact_state <> 'paused' or contact_state_until is not null));
+	and coalesce(contact_state_reason ~ '\S', false) and (contact_state <> 'paused' or contact_state_until is not null));
 
 insert into not_copied
 select s.id, 'contact_state', concat_ws(' until ', s.contact_state, s.contact_state_until),

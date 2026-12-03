@@ -51,6 +51,8 @@ async function setup(t, width = 1440, theme = 'light', review = false, card = nu
     await route.fulfill({ json: { result: { content: [{ type: 'text', text: JSON.stringify(payload) }] } } });
   });
   page.setDefaultTimeout(5000);
+  const markup = await (await import('node:fs/promises')).readFile(join(outDir, 'site', 'workspace.html'));
+  await page.route(url => url.pathname === '/', route => route.fulfill({ contentType: 'text/html', body: markup }));
   await page.goto(`${server.origin}/?mode=live${card ? `&card=${encodeURIComponent(card)}` : ''}`);
   await page.getByRole('region', { name: 'Reminders', exact: true }).waitFor();
   return { page, fixture, calls, update: value => { snapshot = fixture.parseSnapshot(value); } };

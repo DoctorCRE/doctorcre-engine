@@ -13,15 +13,13 @@ import { chromium } from "../scripts/proof-browser.mjs";
 import { prove } from "../scripts/prove-research-source.ts";
 import { temporaryDirectory } from "../scripts/temp-directory.mjs";
 import recording from "./fixtures/research-source/recordings.json" with { type: "json" };
+import { emptyQuietFollowUps } from "./leads-workspace-fixture.mjs";
 import { ownedCdpFixture } from "./owned-cdp-fixture.ts";
 import { unreachableCdpEndpoint } from "./unreachable-cdp-fixture.ts";
 
 validateLeadWorkspace(recording);
 validateLeadDetail(recording.detail, recording.detail.id);
 
-import registryRecording from "./fixtures/walk-verb-registry.json" with { type: "json" };
-
-const registry = registryRecording.response;
 const assets = await appAssetSnapshot();
 async function fixture(t: TestContext, mode: string) {
   const history = temporaryDirectory("research-source-history-", t);
@@ -73,48 +71,20 @@ async function fixture(t: TestContext, mode: string) {
     env: {
       APP_ENV: "production",
       GIT_SHA: released,
-      CARR: {
+      PARTNER_APP: {
         fetch: async (request) => {
-          const url = new URL(request.url);
-          if (url.pathname === "/mcp") {
-            const body: unknown = await request.json();
-            assert.ok(body && typeof body === "object" && "id" in body && "params" in body);
-            assert.ok(body.params && typeof body.params === "object" && "name" in body.params);
-            return Response.json({
-              jsonrpc: "2.0",
-              id: body.id,
-              result: {
-                content: [
-                  {
-                    type: "text",
-                    text: JSON.stringify(
-                      body.params?.name === "lead-board"
-                        ? recording
-                        : body.params?.name === "list-verbs"
-                          ? mode === "metadata"
-                            ? {}
-                            : mode === "write"
-                              ? {
-                                  ...registry,
-                                  verbs: registry.verbs.map((verb) =>
-                                    verb.name === "lead-board" ? { ...verb, write: true } : verb,
-                                  ),
-                                }
-                              : registry
-                          : { error: "fixture_read_unavailable" },
-                    ),
-                  },
-                ],
-              },
-            });
-          }
-          return Response.json({ actor: { slug: "example-partner" }, csrf_token: "synthetic-test-token" });
+          const path = new URL(request.url).pathname;
+          if (path === "/api/engine/leads") return Response.json(recording);
+          if (path === "/api/engine/quiet-follow-ups") return Response.json(emptyQuietFollowUps());
+          if (path === "/auth/session")
+            return Response.json({ actor: { slug: "example-partner" }, csrf_token: "synthetic-test-token" });
+          return Response.json({ error: "not_found" }, { status: 404 });
         },
       },
     },
   });
   t.after(() => server.close());
-  return { origin: server.origin, expectedCommit, ancestryCwd: history };
+  return { origin: server.origin, expectedCommit, ancestryCwd: history, server };
 }
 for (const mode of ["equal", "descendant", "older", "unrelated", "unknown", "failure", "session"])
   test(`proof ${mode}`, async (t) => {
@@ -381,12 +351,31 @@ for (const acquisition of ["unreachable", "connection rejection", "page rejectio
     );
   });
 
-for (const mode of ["metadata", "write"])
-  test(`proof refuses ${mode} before business RPC`, async (t) => {
-    const options = await fixture(t, mode);
-    const { cdpUrl } = await borrowedBrowser(t);
-    await assert.rejects(
-      prove({ ...options, cdpUrl, timeoutMs: 3000 }),
-      (error) => error instanceof Error && "exitCode" in error && error.exitCode === 78,
-    );
+for (const probe of [
+  { path: "/api/engine/leads/selection", body: "{}", exitCode: 1, error: "no writes: non-MCP request" },
+  {
+    path: "/mcp?retired-proof-call=1",
+    body: JSON.stringify({
+      jsonrpc: "2.0",
+      id: 90,
+      method: "tools/call",
+      params: { name: "list-verbs", arguments: {} },
+    }),
+    exitCode: 78,
+    error: "Unapproved MCP call: list-verbs",
+  },
+]) {
+  test(`research source proof blocks ${probe.path}`, async (t) => {
+    const options = await fixture(t, "equal");
+    const { cdpUrl, connection } = await borrowedBrowser(t);
+    const context = connection.contexts()[0];
+    assert.ok(context);
+    await context.addInitScript(({ path, body }) => {
+      document.addEventListener("DOMContentLoaded", () => {
+        void fetch(path, { method: "POST", headers: { "content-type": "application/json" }, body }).catch(() => {});
+      });
+    }, probe);
+    await assert.rejects(prove({ ...options, cdpUrl }), { exitCode: probe.exitCode, message: probe.error });
+    assert.ok(!options.server.requests.some(({ target }) => target === probe.path));
   });
+}

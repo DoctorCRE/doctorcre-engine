@@ -6,6 +6,7 @@ import { workspace as leadWorkspace, detail as leadDetail, id as leadId, emptyQu
 import { directoryFixture } from '../test/fixtures/vendor-directory.synthetic.mjs';
 import { parseViewState, PAGE_SIZE } from '../js/workspace-business-model.js';
 import { PHASES } from '../js/client.js';
+import { homeReminder, homeReminderDashboard } from '../test/fixtures/home-reminder.ts';
 import { businessDay } from '../js/business-date.js';
 
 const cookieName = 'doctorcre_qa';
@@ -115,7 +116,7 @@ export function createQaDispatcher({ seed, assets: snapshot }) {
     if(typeof client[method]!=='function')refusal('fixture_operation_unavailable');
     return client[method](args);
   }
-  async function carr(request) {
+  async function fixtureBackend(request) {
     const url=new URL(request.url);const identity=identify(request);
     if(url.pathname==='/auth/signout') {
       if(request.method!=='POST')return json({error:'method_not_allowed'},405);
@@ -165,13 +166,50 @@ export function createQaDispatcher({ seed, assets: snapshot }) {
       return json({synthetic:true,namespace,viewer,variant,counts:{deals:state.dealStore.deals.size,leads:state.leads.length,invoices:(await state.invoices.getInvoiceTracker()).entries.length},cookie:{name:cookieName,value,url:url.origin,httpOnly:true,sameSite:'Lax'}},200,{'set-cookie':`${cookieName}=${value}; Path=/; HttpOnly; SameSite=Lax`});
     }
     if(url.pathname==='/api/test/identity')return identify(request)?json({synthetic:true,...identify(request)}):json({error:'not_authenticated'},401);
+    const docPath = '/api/engine/doc/conversations';
+    if (request.method === 'GET' && (url.pathname === docPath || url.pathname.startsWith(docPath + '/'))) {
+      if (!identify(request)) return json({ error: 'not_authenticated' }, 401);
+      const conversations = ['Sample lease chat', 'Sample timing chat'].map((title, index) => ({
+        id: `11111111-1111-4111-8111-11111111111${index}`, title, created_at: '2026-11-15T18:00:00Z',
+      }));
+      if (url.pathname === docPath) return json({ conversations, next_before: null });
+      const conversation = conversations.find(chat => url.pathname === `${docPath}/${chat.id}`);
+      return conversation ? json({ conversation, turns: [] }) : json({ error: 'not_found' }, 404);
+    }
+    const homeReads = {
+      '/api/engine/updates/count': { unread_count: 0 },
+      '/api/engine/leads/counts': { schema_version: 'lead-counts.v1', new_from_email: 0, follow_ups_late: 0 },
+      '/api/engine/home/held-steps': { automatic_resolutions: [] },
+      '/api/engine/calendar/critical-dates': { schema_version: 'calendar-critical-dates.v1', critical_dates: [] },
+      '/api/engine/weekly-reviews': { items: [] },
+      '/api/engine/calendar/meetings': { ok: true, schema_version: 'calendar-meetings.v1', meetings: [] },
+    };
+    if (request.method === 'GET' && Object.hasOwn(homeReads, url.pathname))
+      return identify(request) ? json(homeReads[url.pathname]) : json({ error: 'not_authenticated' }, 401);
+    if (url.pathname === '/api/engine/home/inbox' && request.method === 'GET') {
+      const identity = identify(request);
+      if (!identity) return json({ error: 'not_authenticated' }, 401);
+      const items = stateFor(identity.namespace).variant === 'empty' ? [] : [{ ...homeReminder, due_on: null }];
+      return json({ ...homeReminderDashboard, reminders: { count: items.length, items } });
+    }
     if (url.pathname === '/api/engine/home/today' && request.method === 'GET') {
       const identity = identify(request);
       if (!identity) return json({ error: 'not_authenticated' }, 401);
       return json({ ok: true, schema_version: 'home-today.v1', today: businessDay(), viewer: identity.viewer,
         meetings: { state: 'empty', items: [] }, reminders: { state: 'empty', late: [], upcoming: [] } });
     }
-    return handleDoctorcreRequest(request,{ASSETS:{fetch:assets},CARR:{fetch:carr},APP_ENV:'fixture',GIT_SHA:'0'.repeat(40)});
+    if (url.pathname === '/mcp' || url.pathname === '/pipeline/changes' || url.pathname.startsWith('/api/v1/') || url.pathname.startsWith('/auth/'))
+      return fixtureBackend(request);
+    const PARTNER_APP = { fetch: input => {
+      const headers = new Headers(input.headers);
+      const cookie = request.headers.get('cookie');
+      if (cookie) headers.set('cookie', cookie);
+      return fixtureBackend(new Request(input, { headers }));
+    }};
+    return handleDoctorcreRequest(request, {
+      ASSETS: { fetch: assets }, PARTNER_APP, APP_ENV: 'fixture', GIT_SHA: '0'.repeat(40),
+      WORKSPACE_COMMAND_CENTER_READ_ENABLED: 'true',
+    });
   }
   return dispatch;
 }

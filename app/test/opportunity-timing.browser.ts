@@ -17,7 +17,7 @@ test("Retirement clears each timing view and fences late detail responses", asyn
   t.after(() => browser.close());
   const page = await browser.newPage();
   for (const selection of ["board", "supported", "unknown"]) {
-    await page.goto(`${server.origin}/leads`);
+    await page.goto(`${server.origin}/leads?mode=live`);
     await page.locator("[data-open]").first().waitFor();
     if (selection !== "board") {
       await page
@@ -29,7 +29,7 @@ test("Retirement clears each timing view and fences late detail responses", asyn
     await page.evaluate(() => window.dispatchEvent(new Event("doctorcre-session-invalidated")));
     assert.equal(await page.locator(".lead-timing").count(), 0);
   }
-  await page.goto(`${server.origin}/leads`);
+  await page.goto(`${server.origin}/leads?mode=live`);
   await page.locator("[data-open]").first().waitFor();
   let release: () => void = () => {};
   const gate = new Promise<void>((resolve) => {
@@ -92,7 +92,11 @@ async function setup(t: { after(fn: () => unknown): void }, corrupt = false) {
   }
   const server = await startWorkerFixture({
     assets,
-    env: { APP_ENV: "staging", CARR: { fetch: fixture.fetch } },
+    env: {
+      APP_ENV: "production",
+      WORKSPACE_COMMAND_CENTER_READ_ENABLED: "true",
+      PARTNER_APP: { fetch: fixture.fetch },
+    },
     routes: new Map([
       [
         "/app-release",
@@ -117,7 +121,7 @@ test("Selected detail replaces revisions, withdraws and restores support, closes
   const browser = await chromium.launch({ args: [...CHROMIUM_SAFETY_ARGS] });
   t.after(() => browser.close());
   const page = await browser.newPage({ viewport: { width: 390, height: 844 }, timezoneId: "Asia/Tokyo" });
-  await page.goto(`${server.origin}/leads`);
+  await page.goto(`${server.origin}/leads?mode=live`);
   await page.locator("[data-open]").first().click();
   const panel = page.locator("#detailBody .lead-timing");
   await panel.waitFor();

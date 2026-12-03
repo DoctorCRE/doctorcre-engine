@@ -84,7 +84,7 @@ test('guidance refresh preserves correspondence and focus, clears missing fields
   await page.locator('#refreshBoard').evaluate(button => button.click());
   await page.getByRole('heading', { name: 'Handling advice', exact: true }).waitFor({ state: 'hidden' });
   assert.doesNotMatch(await page.locator('#leadGuidance').innerText(), /2028-05-19/);
-  await page.route('http://localhost/api/system-work/session', route => route.fulfill({ status: 401, json: { error: 'not_authenticated' } }));
+  await page.route('http://localhost/auth/session', route => route.fulfill({ status: 401, json: { error: 'not_authenticated' } }));
   await page.locator('#refreshBoard').evaluate(button => button.click());
   await page.waitForFunction(() => !document.querySelector('#leadDetail').open);
   assert.equal(await page.locator('#leadGuidance').count(), 0);
@@ -141,7 +141,11 @@ test('online resume preserves the open strategy and dialog scroll on a phone', a
   await page.locator('#leadBoard[aria-busy="false"]').waitFor();
   await page.locator('[data-open]').first().click();
   await page.locator('#leadGuidance summary').click();
-  const scroll = await page.locator('#leadDetail').evaluate(el => { el.scrollTop = 600; return el.scrollTop; });
+  const scroll = await page.locator('#leadDetail').evaluate(el => {
+    document.activeElement.blur();
+    el.scrollTop = 600;
+    return el.scrollTop;
+  });
   assert.equal(scroll, 600);
   current = { ...guidance, handling_advice: 'Advice refreshed after online resume.' };
   await page.evaluate(() => window.dispatchEvent(new Event('online')));
@@ -251,7 +255,7 @@ for (const width of [1280, 390]) for (const theme of ['light', 'dark']) {
     assert.equal(await page.locator('.lead-guidance-unavailable').count(), 0);
     assert.equal(await page.locator('.lead-guidance-restriction').count(), 0);
     assert.doesNotMatch(await page.locator('#leadGuidance').innerText(), /Respect the recorded timing/);
-    await page.route('http://localhost/api/system-work/session', route => route.fulfill({ status: 401, json: { error: 'not_authenticated' } }));
+    await page.route('http://localhost/auth/session', route => route.fulfill({ status: 401, json: { error: 'not_authenticated' } }));
     await page.locator('#refreshBoard').evaluate(button => button.click());
     await page.waitForFunction(() => !document.querySelector('#leadDetail').open);
     assert.equal(await page.locator('#leadGuidance').count(), 0);

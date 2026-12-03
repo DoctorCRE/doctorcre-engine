@@ -31,6 +31,8 @@ const id = "00000000-0000-4000-8000-000000000001";
 const drawnPagesWithoutToday = new Set([
   "/",
   "/client-portal",
+  "/a/:ref",
+  "/calls",
   "/calendar",
   "/deals",
   "/deal-workflow",
@@ -63,7 +65,6 @@ async function open(
   {
     enabled = true,
     width = 1440,
-    recentChanges = false,
     malformedEndedReminder = false,
     meetingState = "ready",
     meetingItems = true,
@@ -73,7 +74,6 @@ async function open(
   }: {
     enabled?: boolean;
     width?: number;
-    recentChanges?: boolean;
     malformedEndedReminder?: boolean;
     meetingState?: string;
     meetingItems?: boolean;
@@ -89,29 +89,6 @@ async function open(
     timezoneId: "America/Chicago",
     reducedMotion: "reduce",
   });
-  if (recentChanges) {
-    await page.clock.setFixedTime(new Date("2026-11-19T17:00:00Z"));
-    await page.route("**/pipeline/changes*", (route) =>
-      route.fulfill({
-        json: {
-          cursor: "1",
-          events: new URL(route.request().url()).searchParams.has("cursor")
-            ? []
-            : [
-                {
-                  id: "example-change",
-                  subject_type: "deal",
-                  subject_id: id,
-                  field: "next_step",
-                  actor: "dell",
-                  new_value: "Review sample terms",
-                  recorded_at: "2026-11-19T16:59:00Z",
-                },
-              ],
-        },
-      }),
-    );
-  }
   const legacy: string[] = [];
   const readToday: string[] = [];
   await page.addInitScript(
@@ -130,12 +107,7 @@ async function open(
   await page.route("**/mcp", (route) => {
     const { name } = route.request().postDataJSON().params;
     if (legacyVerbs.has(name)) legacy.push(name);
-    const payload =
-      name === "deal-room-board"
-        ? { actor: "joe", deals: recentChanges ? [{ id, name: "Example Deal", phase: "pending", owner: "joe" }] : [] }
-        : name === "capture-queue" && recentChanges
-          ? { candidates: [{ id: "example-capture", kind: "meeting_record" }] }
-          : { items: [] };
+    const payload = name === "deal-room-board" ? { actor: "joe", deals: [] } : { items: [] };
     return route.fulfill({ json: { result: { content: [{ type: "text", text: JSON.stringify(payload) }] } } });
   });
   await page.route("**/api/engine/home/inbox?view=dashboard&contract=home-inbox.v6", (route) =>
@@ -240,9 +212,6 @@ async function open(
     return route.fulfill({ response, body: withHomeSwitch(await response.text()) });
   });
   const navigation = await page.goto(url.href, { waitUntil: "domcontentloaded" });
-  // The rendered suggestion confirms the initial feed read finished before reconnecting.
-  if (recentChanges)
-    await page.locator('#confirmDock [data-proposal="example-capture"]').waitFor({ state: "attached" });
   assert.equal(navigation?.status(), 200);
   return { page, today: page.getByRole("complementary", { name: "Today", exact: true }), legacy, readToday };
 }
@@ -309,7 +278,7 @@ test("Today rejects a reminder with a malformed ended-deal marker", async (t) =>
 test("Today uses the engine without the former page marker and the shell omits Morning brief", async (t) => {
   const { page, today, legacy, readToday } = await open(t, "/invoices", { enabled: false });
   await today.getByText("Example site visit", { exact: true }).waitFor({ timeout: 3000 });
-  assert.equal(await page.getByRole("button", { name: "Workspace sidebar", exact: true }).isVisible(), true);
+  assert.equal(await today.isVisible(), true);
   assert.equal(await page.locator("#docOpen").count(), 0);
   assert.deepEqual(readToday, ["GET"]);
   assert.deepEqual(legacy, []);
@@ -436,20 +405,6 @@ for (const width of [1440, 390])
     }
   });
 
-for (const width of [1440, 390]) {
-  test(`National Recent changes stays visible with Home on and Deals off at ${width}px`, async (t) => {
-    const { page } = await open(t, "/deals?view=national", { width, recentChanges: true });
-    await page.evaluate(() => window.dispatchEvent(new Event("online")));
-    const jump = page.getByRole("button", { name: /Go to recent changes/ });
-    await jump.click({ timeout: 10000 });
-    const receipts = page.getByRole("region", { name: "Recent changes", exact: true });
-    await receipts.getByText(/Review sample terms/).waitFor();
-    assert.equal(await page.locator("#receiptsTitle").evaluate((title) => title === document.activeElement), true);
-    assert.equal(await receipts.evaluate((panel) => Boolean(panel.closest("#appMainSlot"))), true);
-    assert.equal(await receipts.evaluate((panel) => panel.getBoundingClientRect().top < innerHeight), true);
-  });
-}
-
 for (const [path, settled, isRefreshRequest] of [
   [
     "/deals",
@@ -457,7 +412,7 @@ for (const [path, settled, isRefreshRequest] of [
     (url: URL, body: { params?: { name?: string } } | null) =>
       url.pathname === "/mcp" && body?.params?.name === "deal-room-board",
   ],
-  ["/leads", "#boardUpdated", (url: URL) => url.pathname === "/api/system-work/session"],
+  ["/leads", "#boardUpdated", (url: URL) => url.pathname === "/auth/session"],
 ] as const) {
   test(`Phone account menu refresh works on drawn ${path} without generic Today`, async (t) => {
     const { page, readToday } = await open(t, path, { width: 390 });

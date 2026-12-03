@@ -1,18 +1,10 @@
 import assert from "node:assert/strict";
 import type { WebRoute } from "@e2e-dev/web";
 import { expect } from "e2e";
-import { proveVisibleFailure, reproTest } from "./support.mjs";
+import { reproTest } from "./support.mjs";
 
 const test = reproTest();
 const surfaces = [
-  {
-    name: "Tours",
-    path: "/tours?mode=live",
-    failure: "#tour-library-state",
-    freshness: "#planner-updated",
-    refresh: "#planner-refresh",
-    settled: /unavailable|sign in/i,
-  },
   {
     name: "Leads",
     path: "/leads?mode=live",
@@ -36,7 +28,7 @@ for (const viewport of [
 ])
   for (const surface of surfaces)
     for (const status of [503, 401, 403]) {
-      test(`QA-008 ${surface.name} freshness settles after ${status} retry${surface.name === "Tours" ? "" : " and recovers"} at ${viewport.width}px`, {
+      test(`QA-008 ${surface.name} freshness settles after ${status} retry and recovers at ${viewport.width}px`, {
         tags: ["regression"],
         requires: ["browser"],
         retries: 0,
@@ -49,14 +41,8 @@ for (const viewport of [
         let refusedReads = 0;
         let retryGate: Promise<void> | null = null;
         const reject = async (route: WebRoute) => {
-          if (
-            surface.name === "Tours"
-              ? route.request.url.includes("/api/tours/library")
-              : surface.name === "Leads"
-                ? route.request.url.includes("/api/system-work/session")
-                : JSON.parse(route.request.postData || "{}").params?.name === "deal-room-board"
-          )
-            refusedReads += 1;
+          const verb = JSON.parse(route.request.postData || "{}").params?.name;
+          if (verb === (surface.name === "Leads" ? "lead-board" : "deal-room-board")) refusedReads += 1;
           if (retryGate) await retryGate;
           return route.fulfill({
             status,
@@ -79,7 +65,7 @@ for (const viewport of [
           await browser.unroute(`${origin}/mcp`);
           await app.open(surface.path);
           await expect(browser.locator("#selfAvatar")).toHaveText("J");
-          if (surface.name !== "Tours") await expect(browser.locator(surface.freshness)).toContainText(/Updated/i);
+          await expect(browser.locator(surface.freshness)).toContainText(/Updated/i);
           return;
         }
         await expect(browser.locator(failure)).toContainText(surface.settled);
@@ -99,7 +85,6 @@ for (const viewport of [
             .toBe(true);
           failedBeforeRetry = (await boardRead()).failed;
         }
-        if (surface.name === "Tours") await proveVisibleFailure(browser, failure);
         const beforeRetry = refusedReads;
         const { promise, resolve: releaseRetry } = Promise.withResolvers<void>();
         retryGate = promise;
@@ -113,37 +98,23 @@ for (const viewport of [
         if (surface.name === "Leads") await expect(browser.locator("#leadBoard")).toHaveAttribute("aria-busy", "true");
         if (surface.name === "Deals")
           await expect.poll(async () => (await boardRead()).board_read_in_flight).toBe(true);
-        if (surface.name === "Tours") {
-          await expect(browser.locator(surface.freshness)).toHaveText("Updating…");
-          const response = browser.waitForResponse("**/api/tours/library");
-          releaseRetry();
-          const refused = await response;
-          expect(refused.status).toBe(status);
-          await refused.json();
-        } else {
-          releaseRetry();
-          if (surface.name === "Leads")
-            await expect(browser.locator("#leadBoard")).toHaveAttribute("aria-busy", "false");
-          if (surface.name === "Deals")
-            await expect
-              .poll(async () => {
-                const read = await boardRead();
-                return read.failed > failedBeforeRetry && !read.board_read_in_flight && !read.refresh_pending;
-              })
-              .toBe(true);
-        }
+        releaseRetry();
+        if (surface.name === "Leads") await expect(browser.locator("#leadBoard")).toHaveAttribute("aria-busy", "false");
+        if (surface.name === "Deals")
+          await expect
+            .poll(async () => {
+              const read = await boardRead();
+              return read.failed > failedBeforeRetry && !read.board_read_in_flight && !read.refresh_pending;
+            })
+            .toBe(true);
         retryGate = null;
         await expect(browser.locator(failure)).toContainText(surface.settled);
         await expect(browser.locator(surface.freshness)).toContainText(/unavailable/i);
-        if (surface.name === "Tours") await proveVisibleFailure(browser, failure);
         if (surface.name === "Leads") await expect(browser.locator("#leadSearch")).toBeHidden();
         // Switching to the list repaints the settled failed deal read.
         if (surface.name === "Deals") await browser.locator("#listView").tap();
         await expect(browser.locator(surface.freshness)).toContainText(/unavailable/i);
-        // The fixture server does not implement Tours' legacy library transport;
-        // its existing regression covers failed retries, while Leads/Deals recover.
         if (status === 503) await app.screenshot(`failed-freshness-${surface.name}-${viewport.width}`);
-        if (surface.name === "Tours") return;
         await browser.unroute(`${origin}/api/**`);
         await browser.unroute(`${origin}/mcp`);
         if (viewport.width < 760) await browser.locator("#selfAvatar").tap();

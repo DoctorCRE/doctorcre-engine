@@ -11,9 +11,9 @@ async function sessionPage(browser, { baseline, actor = () => 'example-partner',
   const board = { ...workspace(), leads: Array.from({ length: 375 }, (_, i) => lead(i + 1)) };
   const reads = { session: 0, board: 0, workspace: 0 };
   await routeLeads(page, { getBoard: getBoard || (() => board), onRead: () => reads.workspace++ });
-  await page.route('http://localhost/api/system-work/session', route => {
+  await page.route('http://localhost/auth/session', route => {
     reads.session++;
-    return route.fulfill({ json: { actor: { slug: actor() } } });
+    return route.fulfill({ json: { actor: { slug: actor() }, csrf_token: 'synthetic-session' } });
   });
   await page.route('http://localhost/mcp', async route => {
     const request = route.request().postDataJSON().params;

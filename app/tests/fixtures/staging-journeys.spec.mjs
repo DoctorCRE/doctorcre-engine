@@ -1,4 +1,4 @@
-import { test } from '@playwright/test';
+import { expect, test } from '@playwright/test';
 import assert from 'node:assert/strict';
 import { get } from 'node:http';
 import { temporaryDirectory } from '../../scripts/temp-directory.mjs';
@@ -7,31 +7,38 @@ import { startWorkerFixture } from '../../scripts/fixture-http.mjs';
 import { appAssetSnapshot } from '../../scripts/fixture-app-assets.mjs';
 import { mkdir, writeFile } from 'node:fs/promises';
 import { detail } from '../../test/fixtures/tour-day.synthetic.mjs';
-import { tourDay, itinerary } from '../staging/journey-flows.mjs';
 
-export const fixture = {
-  tour: { id: detail.id, name: 'Synthetic staging QA accepted tour', route_id: detail.routes[0].id,
-    property_ids: detail.stops.map(stop => stop.property_id), stop_ids: detail.stops.map(stop => stop.id),
-    property_names: detail.stops.map(stop => stop.property_name) },
+const deal = { id: '22222222-2222-4222-8222-222222222222', name: 'Synthetic tour deal', phase: 'research', owner: 'joe' };
+const tour = {
+  id: detail.id, deal_id: deal.id, planned_on: '2026-11-26', planned_start_time: null, revision: 1,
+  notes: 'Meet at the north lobby.', completed_activity_id: null, cancelled_at: null,
+  stops: detail.stops.map((stop, index) => ({
+    property_id: stop.property_id, name: stop.property_name, address: stop.property_address,
+    position: index + 1, planned_start_time: null,
+  })),
 };
+const toursPath = `/api/engine/deals/${deal.id}/tours`;
+const tourPath = `${toursPath}/${tour.id}`;
+const labels = tour.stops.map(({ name, address }) => `${name}, ${address}`);
 
 export async function localFixture(browser) {
-  const tour = structuredClone(detail);
-  Object.assign(tour, { name: fixture.tour.name, route_version_id: fixture.tour.route_id, route_version_state: 'accepted',
-    accepted_route_version: 1 });
-  tour.stops.forEach(stop => { stop.locked_appointment = false; });
-  tour.routes[0].acceptance_digest = 'sha256:' + 'a'.repeat(64);
-  const assets = await appAssetSnapshot();
-  const server = await startWorkerFixture({ assets, env:{ APP_ENV:'staging', CARR:{fetch:async req => {
-    const url = new URL(req.url);
-    const json = (body, status = 200) => Response.json(body,{status});
-    if (url.pathname === '/api/tours/detail') return json({ data: tour, csrf_token: 'synthetic' });
-    if (url.pathname === '/api/tours/library') return json({ data: { tours: [{ id: tour.id, name: tour.name, status: 'active' }] }, csrf_token: 'synthetic' });
-    if (['/api/system-work/session','/auth/session'].includes(url.pathname)) return json({ actor: { slug: 'joe' }, csrf_token: 'synthetic' });
-    if (url.pathname === '/mcp') return json({ result: { content: [{ type: 'text', text: '{"ok":true,"deals":[],"items":[],"notifications":[],"state":"unavailable"}' }] } });
-    if (url.pathname.startsWith('/api/') || url.pathname === '/app-release') return json({});
-    return new Response(null);
-  }}} });
+  const server = await startWorkerFixture({
+    assets: await appAssetSnapshot(),
+    env: {
+      ENGINE_ROUTING: { get: async key => key === 'deal-tours-from-engine' ? 'on' : null },
+      PARTNER_APP: { fetch: async request => {
+        const { pathname } = new URL(request.url);
+        if (request.method === 'GET') {
+          if (pathname === '/auth/session') return Response.json({ actor: { slug: 'joe' }, csrf_token: 'synthetic' });
+          if (pathname === '/api/engine/deals') return Response.json({ schema_version: 'local-deals-board.v2', actor: 'joe', deals: [deal] });
+          if (pathname === `/api/engine/deals/${deal.id}`) return Response.json({ ...deal, deal_id: deal.id, email_follow_ups: [] });
+          if (pathname === toursPath) return Response.json({ tours: [{ id: tour.id, planned_on: tour.planned_on }], past_tours: [] });
+          if (pathname === tourPath) return Response.json(tour);
+        }
+        return new Response(null, { status: 404 });
+      } },
+    },
+  });
   const origin = server.origin;
   const context = await browser.newContext({ baseURL: origin });
   await context.route('**/*', route => new URL(route.request().url()).origin === origin ? route.continue() : route.abort());
@@ -49,12 +56,46 @@ export async function localFixture(browser) {
   return { page: await context.newPage(), server, close };
 }
 
-for (const [name, flow] of Object.entries({ tourDay, itinerary })) {
-  test(`staging acceptance logic against synthetic HTTP fixtures: ${name}`, async ({ browser }) => {
-    const local = await localFixture(browser);
-    try { await flow(local.page, fixture); } finally { await local.close(); }
-  });
+async function openSavedTour(page) {
+  await page.locator('.tour-plan > summary').filter({ hasText: 'November 26, 2026' }).click();
+  await expect(page.getByRole('list', { name: 'Tour stops' }).getByRole('listitem')).toHaveText(labels);
 }
+
+test('Tour Day bookmark opens the saved itinerary on the deal', async ({ browser }) => {
+  const { page, server, close } = await localFixture(browser);
+  try {
+    await page.goto(`/tours/day.html?deal=${deal.id}&tour=${tour.id}&mode=live`);
+    await expect(page).toHaveURL(`/deals?deal=${deal.id}&tab=tours&tour=${tour.id}&mode=live`);
+    await expect(page.getByRole('tab', { name: 'Tours', selected: true })).toBeVisible();
+    await openSavedTour(page);
+    await expect(page.getByText(tour.notes, { exact: true })).toBeVisible();
+    await page.reload();
+    await openSavedTour(page);
+    expect(server.requests.filter(({ path }) => path.startsWith('/api/tours/'))).toEqual([]);
+  } finally { await close(); }
+});
+
+test('Discarding itinerary edits restores the saved Engine stop order', async ({ browser }) => {
+  const { page, server, close } = await localFixture(browser);
+  try {
+    await page.goto(`/tours/route-editor.html?deal=${deal.id}&tour=${tour.id}&mode=live`);
+    await openSavedTour(page);
+    await page.getByRole('button', { name: 'Edit tour', exact: true }).click();
+    const stops = page.getByRole('list', { name: 'Tour stops' }).getByRole('listitem');
+    await stops.first().getByRole('button', { name: 'Move down' }).click();
+    await expect(stops.nth(0)).toContainText(labels[1]);
+    await expect(stops.nth(1)).toContainText(labels[0]);
+    page.once('dialog', dialog => dialog.accept());
+    await page.getByRole('button', { name: 'Back to tours' }).click();
+    await expect(stops).toHaveText(labels);
+    await page.reload();
+    await openSavedTour(page);
+    const saved = await page.request.get(tourPath);
+    expect(saved.ok()).toBe(true);
+    expect(await saved.json()).toEqual(tour);
+    expect(server.requests.filter(({ method, path }) => path.startsWith(toursPath) && method !== 'GET')).toEqual([]);
+  } finally { await close(); }
+});
 
 test('Fixture cleanup releases its server when context disposal fails', async ({ browser }) => {
   const local = await localFixture(browser);
@@ -119,7 +160,7 @@ test('Fixture cleanup tolerates a target closing during disposal', async ({ brow
 
 
 test('Journey fixture refuses outside-root file URLs and raw encoded traversal', async ({ browser }) => {
-  const directory = temporaryDirectory('/tmp/WR622.S20.J7-path-probe-');
+  const directory = await temporaryDirectory('journey-path-probe-');
   const marker = `${directory}/outside.txt`;
   const sentinel = 'SYNTHETIC_OUTSIDE_ROOT_WR622_S20_J7';
   await writeFile(marker, sentinel);

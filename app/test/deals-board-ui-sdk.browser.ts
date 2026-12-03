@@ -64,7 +64,7 @@ const axeSource = () => {
   return axeSourcePromise;
 };
 
-async function openBoard(page: Page, theme: "light" | "dark", { timelineEnabled = true } = {}) {
+async function openBoard(page: Page, theme: "light" | "dark") {
   const session = { actor: { slug: "joe" }, csrf_token: "synthetic-joe" };
   const boardPayload = {
     schema_version: "local-deals-board.v2",
@@ -77,26 +77,13 @@ async function openBoard(page: Page, theme: "light" | "dark", { timelineEnabled 
   const env = {
     GIT_SHA: "0".repeat(40),
     APP_ENV: "fixture",
-    ENGINE_ROUTING: { get: async () => (timelineEnabled ? "on" : "off") },
-    CARR: {
-      fetch: async (request: Request) => {
-        if (new URL(request.url).pathname === "/mcp") {
-          const payload: unknown = await request.json();
-          const id = typeof payload === "object" && payload !== null && "id" in payload ? payload.id : 1;
-          return Response.json({
-            jsonrpc: "2.0",
-            id,
-            result: { content: [{ type: "text", text: JSON.stringify(boardPayload) }] },
-          });
-        }
-        return Response.json(session);
+    PARTNER_APP: {
+      async fetch(request: Request) {
+        const path = new URL(request.url).pathname;
+        if (path === "/auth/session") return Response.json(session);
+        if (path.endsWith("/prospects")) return Response.json({ count: 0, prospects: [] });
+        return Response.json(boardPayload);
       },
-    },
-    ENGINE: {
-      fetch: async (request: Request) =>
-        new URL(request.url).pathname.endsWith("/prospects")
-          ? Response.json({ count: 0, prospects: [] })
-          : Response.json(boardPayload),
     },
   };
   const server = await startWorkerFixture({ assets: await appAssetSnapshot(), env });
@@ -351,30 +338,5 @@ test("List options Escape exit transition does not collide with non-exact List o
   await listOptionsButton.click();
   await popover.waitFor();
   assert.equal(await popover.isVisible(), true);
-  assert.deepEqual(errors, []);
-});
-
-test("View ToggleGroup omits timeline and keeps arrow navigation unblocked when timeline is disabled", async (t) => {
-  const browser = await chromium.launch();
-  t.after(() => browser.close());
-  const context = await browser.newContext({ viewport: { width: 1440, height: 900 } });
-  t.after(() => context.close());
-  const page = await context.newPage();
-  const { server, errors } = await openBoard(page, "light", { timelineEnabled: false });
-  t.after(() => server.close());
-
-  assert.equal(await page.locator("#timelineView").count(), 0, "omits #timelineView when timeline is disabled");
-
-  const listToggle = page.locator('#listView[data-slot="toggle"]');
-  const closedToggle = page.locator('#closedView[data-slot="toggle"]');
-  const lostToggle = page.locator('#lostView[data-slot="toggle"]');
-
-  await listToggle.focus();
-  await page.keyboard.press("ArrowRight");
-  assert.equal(await closedToggle.evaluate((el) => el === document.activeElement), true);
-  assert.equal(await closedToggle.getAttribute("tabindex"), "0");
-
-  await page.keyboard.press("ArrowRight");
-  assert.equal(await lostToggle.evaluate((el) => el === document.activeElement), true);
   assert.deepEqual(errors, []);
 });

@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { mock, test } from "node:test";
 import pg from "pg";
 import { withSnapshot } from "../../scripts/test-database.ts";
-import worker from "../worker.ts";
+import worker from "../test-worker.ts";
 
 const PARTNER = "00000000-0000-4000-8000-000000000001";
 const OTHER = "00000000-0000-4000-8000-000000000002";
@@ -64,7 +64,7 @@ const signedIn = {
 			csrf_token: "made-up-csrf",
 		}),
 };
-const cookie = "__Host-dealroom_session=made-up-session";
+const cookie = "__Host-example_session=made-up-session";
 // biome-ignore lint/suspicious/noExplicitAny: test bodies are read loosely
 const json = (response: Response): Promise<any> => response.json();
 const feed = (
@@ -75,7 +75,7 @@ const feed = (
 	worker.request(
 		`https://app.example.test/api/engine/pipeline/changes${query}`,
 		init,
-		{ CARR: signedIn, ...env },
+		{ TEST_SESSION: signedIn, ...env },
 	);
 
 test("the change feed pages events and lists live presence and capture sessions", () =>

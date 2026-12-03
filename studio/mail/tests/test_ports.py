@@ -56,18 +56,19 @@ class BoundaryTests(unittest.TestCase):
                 sender_ready(config, run)
 
     def test_policy_denies_unavailable_duplicate_and_blocked_recipients(self):
-        config = SimpleNamespace(**vars(CONFIG), contact_policy=Path("/opt/example-check"))
         draft = {"to": SENDER, "cc": PARTNER}
-        for entries, error in [
-            ([{"email": SENDER, "blocked": False}, {"email": SENDER, "blocked": False}], "policy_unreadable"),
-            ([{"email": SENDER, "blocked": True}, {"email": PARTNER, "blocked": False}], "blocks_recipient"),
+        for reply, error in [
+            (Reply(503), "policy_unavailable"),
+            (Reply(200, {"recipients": [{"email": SENDER, "blocked": False}] * 2}), "policy_unreadable"),
+            (Reply(200, {"recipients": [{"email": SENDER, "blocked": True}, {"email": PARTNER, "blocked": False}]}),
+             "blocks_recipient"),
         ]:
-            def run(cmd, **kwargs):
-                self.assertEqual(cmd, ["/opt/example-check"])
-                self.assertEqual(json.loads(kwargs["input"]), {"emails": sorted([SENDER, PARTNER])})
-                return SimpleNamespace(stdout=json.dumps({"recipients": entries}))
+            def door(method, path, body):
+                self.assertEqual((method, path, body),
+                                 ("POST", "/jobs/mail-contact-policy", {"emails": sorted([SENDER, PARTNER])}))
+                return reply
             with self.assertRaisesRegex(JobError, error):
-                policy(config, draft, run)
+                policy(CONFIG, draft, door, lambda *_args, **_kwargs: self.fail("sender should stay idle"))
 
     def test_http_uses_owner_and_job_stamp_and_surfaces_errors(self):
         with TemporaryDirectory() as directory:

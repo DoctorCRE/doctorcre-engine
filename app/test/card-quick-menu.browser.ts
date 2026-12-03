@@ -4,6 +4,7 @@ import type { Locator, Page } from "playwright";
 import { appAssetSnapshot } from "../scripts/fixture-app-assets.mjs";
 import { startWorkerFixture } from "../scripts/fixture-http.mjs";
 import { chromium } from "./browser-harness.mjs";
+import { homeReminder, homeReminderDashboard } from "./fixtures/home-reminder.ts";
 import { directoryFixture } from "./fixtures/vendor-directory.synthetic.mjs";
 import { routeLeads } from "./leads-browser-fixture.mjs";
 
@@ -111,7 +112,7 @@ async function assertInsideViewport(page: Page, menu: Locator) {
 test("right-click on a Deals card opens a menu of that card's own controls", async (t) => {
   const server = await startWorkerFixture({
     assets: await appAssetSnapshot(),
-    env: { APP_ENV: "fixture", CARR: { fetch: async () => new Response("synthetic") } },
+    env: { APP_ENV: "fixture", PARTNER_APP: { fetch: async () => new Response("synthetic") } },
   });
   t.after(() => server.close());
   const browser = await chromium.launch();
@@ -213,7 +214,7 @@ test("right-click on a Deals card opens a menu of that card's own controls", asy
 test("a long-press on a phone opens the card menu without opening the deal or dragging", async (t) => {
   const server = await startWorkerFixture({
     assets: await appAssetSnapshot(),
-    env: { APP_ENV: "fixture", CARR: { fetch: async () => new Response("synthetic") } },
+    env: { APP_ENV: "fixture", PARTNER_APP: { fetch: async () => new Response("synthetic") } },
   });
   t.after(() => server.close());
   const browser = await chromium.launch();
@@ -282,6 +283,12 @@ async function openHome(page: Page, origin: string, theme: string) {
       localStorage.setItem("doctorcre.visual-preferences", JSON.stringify({ theme, walkthroughSeen: { joe: true } })),
     theme,
   );
+  const markup = (await appAssetSnapshot()).get("/workspace.html");
+  assert.ok(markup);
+  await page.route(
+    (url) => url.pathname === "/",
+    (route) => route.fulfill({ contentType: "text/html", body: markup.body }),
+  );
   await page.goto(`${origin}/?mode=fixture`);
   await page.locator(`[data-inbox-row="${REVIEW.id}"] h3 a`).waitFor();
   assert.equal(await page.locator("html").getAttribute("data-theme"), theme);
@@ -290,15 +297,19 @@ async function openHome(page: Page, origin: string, theme: string) {
 const homeRow = (page: Page, id: string) => page.locator(`[data-inbox-row="${id}"]`);
 const rowLabels = (row: Locator) =>
   row
-    .locator(":scope > button.home-done:not(:disabled), :scope > .inbox-actions > button:not(:disabled)")
-    .evaluateAll((buttons) => buttons.map((button) => button.textContent?.trim() ?? ""));
+    .locator(
+      ":scope > .home-done > input:not(:disabled), :scope > button.home-done:not(:disabled), :scope > .inbox-actions > button:not(:disabled)",
+    )
+    .evaluateAll((controls) =>
+      controls.map((control) => control.getAttribute("aria-label") ?? control.textContent?.trim() ?? ""),
+    );
 const focusedIsTitleOf = (page: Page, id: string) =>
   page.evaluate((id) => document.activeElement === document.querySelector(`[data-inbox-row="${id}"] h3 a`), id);
 
 test("right-click on a Home card opens a menu of that card's own actions", async (t) => {
   const server = await startWorkerFixture({
     assets: await appAssetSnapshot(),
-    env: { APP_ENV: "fixture", CARR: { fetch: async () => new Response("synthetic") } },
+    env: { APP_ENV: "fixture", PARTNER_APP: { fetch: async () => new Response("synthetic") } },
   });
   t.after(() => server.close());
   const browser = await chromium.launch();
@@ -386,7 +397,7 @@ test("right-click on a Home card opens a menu of that card's own actions", async
 test("a long-press on a Home card opens its menu without opening, completing or snoozing it", async (t) => {
   const server = await startWorkerFixture({
     assets: await appAssetSnapshot(),
-    env: { APP_ENV: "fixture", CARR: { fetch: async () => new Response("synthetic") } },
+    env: { APP_ENV: "fixture", PARTNER_APP: { fetch: async () => new Response("synthetic") } },
   });
   t.after(() => server.close());
   const browser = await chromium.launch();
@@ -470,7 +481,7 @@ test("a long-press on a Home card opens its menu without opening, completing or 
 test("a long-press never turns into a swipe, a slow one included, and lets later keys act", async (t) => {
   const server = await startWorkerFixture({
     assets: await appAssetSnapshot(),
-    env: { APP_ENV: "fixture", CARR: { fetch: async () => new Response("synthetic") } },
+    env: { APP_ENV: "fixture", PARTNER_APP: { fetch: async () => new Response("synthetic") } },
   });
   t.after(() => server.close());
   const browser = await chromium.launch();
@@ -540,31 +551,15 @@ test("a long-press never turns into a swipe, a slow one included, and lets later
 const DROPPABLE = { id: "00000000-0000-0000-0000-000000000001", title: "Send the sample terms" };
 
 async function openEngineHome(page: Page, origin: string) {
+  const id = `next_action:${DROPPABLE.id}`;
   const card = {
-    item_id: `next_action:${DROPPABLE.id}`,
-    source_type: "next_action",
-    source_id: DROPPABLE.id,
-    source_version: "7",
-    source_state: "needs_attention",
-    title: DROPPABLE.title,
-    activity_at: "2026-11-03T12:00:00Z",
-    hold_until: null,
-    due_on: null,
-    unseen: false,
-    disposition: "inbox",
-    snoozed_until: null,
-    section: "inbox",
-    base_version: "7:0:inbox",
-    context_label: "Example Dental",
-    open_url: null,
-    kind_label: "Task",
-    merged_source_ids: [DROPPABLE.id],
+    ...homeReminder,
+    card_id: id,
+    item_id: id,
     action_id: DROPPABLE.id,
-    action_version: 7,
-    deal_id: null,
-    completed_at: null,
-    waiting_version: 0,
-    waiting_on: null,
+    source_id: DROPPABLE.id,
+    title: DROPPABLE.title,
+    due_on: null,
   };
   await page.addInitScript(() =>
     localStorage.setItem("doctorcre.visual-preferences", JSON.stringify({ walkthroughSeen: { joe: true } })),
@@ -572,22 +567,9 @@ async function openEngineHome(page: Page, origin: string) {
   await page.route("**/auth/session", (route) =>
     route.fulfill({ json: { actor: { slug: "joe" }, csrf_token: "synthetic" } }),
   );
-  await page.route("**/mcp", (route) => {
-    const { name } = route.request().postDataJSON().params;
-    const payload =
-      name === "read-home-inbox-v5"
-        ? {
-            ok: true,
-            schema_version: "home-inbox.v5",
-            engine_marks: true,
-            working_collapsed: true,
-            truncated: false,
-            limit: 1000,
-            items: [card],
-          }
-        : { items: [] };
-    return route.fulfill({ json: { result: { content: [{ type: "text", text: JSON.stringify(payload) }] } } });
-  });
+  await page.route("**/api/engine/home/inbox?view=dashboard&contract=home-inbox.v6", (route) =>
+    route.fulfill({ json: { ...homeReminderDashboard, home_mark_drop: true, reminders: { count: 1, items: [card] } } }),
+  );
   await page.goto(`${origin}/?mode=live`);
   const row = homeRow(page, card.item_id);
   // Snooze and Drop show while the pointer is on the row.
@@ -599,7 +581,7 @@ async function openEngineHome(page: Page, origin: string) {
 test("the Home menu's Drop opens the same drop dialog as the card's Drop button", async (t) => {
   const server = await startWorkerFixture({
     assets: await appAssetSnapshot(),
-    env: { APP_ENV: "fixture", CARR: { fetch: async () => new Response("synthetic") } },
+    env: { APP_ENV: "fixture", PARTNER_APP: { fetch: async () => new Response("synthetic") } },
   });
   t.after(() => server.close());
   const browser = await chromium.launch();
@@ -642,7 +624,11 @@ test("the Home menu's Drop opens the same drop dialog as the card's Drop button"
 test("directory row menus copy the exact record link without opening the row", async (t) => {
   const server = await startWorkerFixture({
     assets: await appAssetSnapshot(),
-    env: { APP_ENV: "fixture", CARR: { fetch: async () => new Response("synthetic") } },
+    env: {
+      APP_ENV: "fixture",
+      WORKSPACE_COMMAND_CENTER_READ_ENABLED: "true",
+      PARTNER_APP: { fetch: async () => new Response("synthetic") },
+    },
   });
   t.after(() => server.close());
   const browser = await chromium.launch();
@@ -690,7 +676,11 @@ test("directory row menus copy the exact record link without opening the row", a
 test("directory row actions open beside and as page while preserving linked-name preview", async (t) => {
   const server = await startWorkerFixture({
     assets: await appAssetSnapshot(),
-    env: { APP_ENV: "fixture", CARR: { fetch: async () => new Response("synthetic") } },
+    env: {
+      APP_ENV: "fixture",
+      WORKSPACE_COMMAND_CENTER_READ_ENABLED: "true",
+      PARTNER_APP: { fetch: async () => new Response("synthetic") },
+    },
   });
   t.after(() => server.close());
   const browser = await chromium.launch();

@@ -7,7 +7,7 @@ import { Refusal } from "./answer.ts";
 import type { JsonObject } from "./database.d.ts";
 import { addDealUpdate } from "./deal-update.ts";
 import { runSave } from "./save.ts";
-import worker from "./worker.ts";
+import worker from "./test-worker.ts";
 
 const id = (n: number) =>
 	`00000000-0000-4000-8000-${String(n).padStart(12, "0")}`;
@@ -74,7 +74,7 @@ const request = (url: string, args: JsonObject) =>
 		{
 			method: "POST",
 			headers: {
-				Cookie: "__Host-dealroom_session=example",
+				Cookie: "__Host-example_session=example",
 				Origin: origin,
 				"Sec-Fetch-Site": "same-origin",
 				"x-carr-csrf": "example",
@@ -84,7 +84,7 @@ const request = (url: string, args: JsonObject) =>
 		},
 		{
 			DATABASE_WRITER: { connectionString: url },
-			CARR: {
+			TEST_SESSION: {
 				fetch: async () =>
 					Response.json({
 						actor: { slug: "partner_one", display: "Example Partner" },

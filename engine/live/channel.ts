@@ -38,7 +38,9 @@ export function isWebSocketUpgrade(request: Request) {
 	return request.headers.get("Upgrade")?.toLowerCase() === "websocket";
 }
 
-type LiveChannelEnv = { LIVE_DOOR: Pick<LiveDoor, "due" | "dueReplies"> };
+type LiveChannelEnv = {
+	LIVE_DOOR: Pick<LiveDoor, "due" | "dueReplies" | "phonePush">;
+};
 type ChannelSocket = Pick<
 	WebSocket,
 	"close" | "readyState" | "deserializeAttachment" | "serializeAttachment"
@@ -82,6 +84,7 @@ const macWorkReadinessMessage = z.strictObject({
 
 const noticeBatch = z.object({
 	replyDueAt: z.int().nonnegative().optional(),
+	phonePushDueAt: z.int().nonnegative().optional(),
 	notices: z.array(
 		z.object({
 			topic: z.string().min(1),
@@ -285,6 +288,16 @@ export class LiveChannel {
 			createChannelState(crypto.randomUUID());
 		if (batch.data.replyDueAt !== undefined)
 			scheduleReply(state, batch.data.replyDueAt);
+		const pushDueAt = batch.data.phonePushDueAt;
+		if (
+			pushDueAt !== undefined &&
+			(state.due.phone_push?.dueAt ?? Infinity) > pushDueAt
+		)
+			scheduleDue(state, {
+				key: "phone_push",
+				kind: "phone_push",
+				dueAt: pushDueAt,
+			});
 		publishNotices(state, this.#openSockets, batch.data.notices, now);
 		kv.put("channel", state);
 		await this.#armAlarm(now, tabAlarmAt);
@@ -327,10 +340,13 @@ export class LiveChannel {
 		const expiries: WorkDue[] = [];
 		const replies: ReplyDue[] = [];
 		const backup: WorkDue[] = [];
+		let phonePushDue = false;
 		if (state && (dueItems.length || flushed.length)) {
 			// Keep a durable retry until the Worker acknowledges the batch.
 			for (const item of dueItems) {
-				if (item.kind === "reply_delivery") {
+				if (item.kind === "phone_push") {
+					phonePushDue = true;
+				} else if (item.kind === "reply_delivery") {
 					replies.push(item);
 					// Leave the next deadline free for approvals during the read.
 					scheduleDue(state, {
@@ -354,6 +370,14 @@ export class LiveChannel {
 			if (backup.length) this.#workRetryAt = undefined;
 			throw error;
 		}
+		if (phonePushDue)
+			this.#ctx.waitUntil(
+				this.#door
+					.phonePush()
+					.catch((error: unknown) =>
+						console.warn("live_phone_push_failed", failureKind(error)),
+					),
+			);
 		if (expiries.length)
 			this.#ctx.waitUntil(this.#dispatchDue(expiries, retryAt, "expire"));
 		if (replies.length)

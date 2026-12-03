@@ -7,7 +7,7 @@ import sendOutcomes from "../fixtures/home-mail-send-outcomes.json" with {
 };
 import { copyTest, readSchema } from "../test-copy.ts";
 import { withTestClient } from "../test-pool.ts";
-import app from "../worker.ts";
+import app from "../test-worker.ts";
 
 const { db, setup, cleanup, connectionString } = copyTest();
 const writer = `activity_door_${randomUUID().replaceAll("-", "")}`;
@@ -76,7 +76,7 @@ async function ask(
 			DATABASE_WRITER: { connectionString: url.href },
 			DATABASE: { connectionString: url.href },
 			HOME_INBOX_READ_SCHEMA: "next",
-			CARR: { fetch: async () => Response.json(session) },
+			TEST_SESSION: { fetch: async () => Response.json(session) },
 		},
 	);
 	const answer = (await response.json()) as Answer["body"];
@@ -96,7 +96,7 @@ const appRequest = (path: string, body?: object, user?: string) =>
 		`/api/engine/${path}`,
 		body,
 		{
-			Cookie: "__Host-dealroom_session=made-up",
+			Cookie: "__Host-example_session=made-up",
 			Origin: ORIGIN,
 			"Sec-Fetch-Site": "same-origin",
 			"x-carr-csrf": "x",
@@ -388,7 +388,7 @@ test("reconciliation moves exact filings to Leads and keeps other Home work", as
 		suggestedDeal,
 	);
 	const home = await ask("/api/engine/home/inbox?view=dashboard", undefined, {
-		Cookie: "__Host-dealroom_session=made-up",
+		Cookie: "__Host-example_session=made-up",
 	});
 	assert.equal(home.status, 200);
 	const cards = JSON.stringify(home.body);

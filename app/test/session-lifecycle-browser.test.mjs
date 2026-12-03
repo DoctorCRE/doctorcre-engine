@@ -1,11 +1,10 @@
 import { temporaryDirectory } from '../scripts/temp-directory.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { rm, readFile } from 'node:fs/promises';
+import { rm } from 'node:fs/promises';
 import { join } from 'node:path';
 import { buildArtifact } from '../scripts/artifact.mjs';
 import { createQaServer } from '../scripts/qa-fixture-server.mjs';
-import { createFixtureClient } from '../js/fixture-client.js';
 import { chromium } from './browser-harness.mjs';
 const root=new URL('../',import.meta.url);
 async function open(t) {
@@ -17,24 +16,27 @@ async function open(t) {
  const browser=await chromium.launch();t.after(()=>browser.close());
  const page=await browser.newPage(),context=page.context(),errors=[];
  let actor='joe',denied=false,writes=0;
- const fixture=await createFixtureClient({seedUrl:`data:application/json;base64,${Buffer.from(await readFile(new URL('data/board-seed.json',root))).toString('base64')}`});
+ const id='11111111-1111-4111-8111-111111111111';
+ const title='Demo — Crestview';
  context.on('page',p=>p.on('pageerror',e=>errors.push(e.message)));page.on('pageerror',e=>errors.push(e.message));
- await context.route('**/{api/system-work/session,auth/session}',route=>route.fulfill({status:actor?200:401,json:actor?{actor:{slug:actor},csrf_token:`synthetic-${actor}`}:{}}));
  await context.route('**/auth/signout',route=>{actor=null;return route.fulfill({status:302,headers:{location:'/'}});});
+ // This fixture exercises expiry and account changes in a previously opened tab.
  await context.route('**/auth/session',route=>route.fulfill({status:actor?200:401,json:actor?{actor:{slug:actor},csrf_token:`synthetic-${actor}`}:{}}));
- await context.route('**/mcp',async route=>{
-   // Like the old system, refuse a POST whose CSRF token is not the cookie session's.
-   if(route.request().headers()['x-carr-csrf']!==`synthetic-${actor}`)return route.fulfill({status:403,json:{error:'forbidden'}});
-   const {name,arguments:args}=route.request().postDataJSON().params;
-   if(name==='list-doc-conversations' && denied)return route.fulfill({status:403,json:{error:'forbidden'}});
-   if(name==='rename-doc-conversation')writes++;
-   let payload={};
-   if(name==='list-doc-conversations')payload=await fixture.listDocConversations({...args,limit:2});
-   if(name==='list-feature-switches')payload={switches:[]};
-   return route.fulfill({json:{result:{content:[{type:'text',text:JSON.stringify(payload)}]}}});
+ await context.routeWebSocket('**/api/engine/live*', () => {});
+ await context.route('**/api/engine/doc/**',route=>{
+   const url=new URL(route.request().url());
+   if(route.request().method()!=='GET') {
+     writes++;
+     return route.fulfill({status:403,json:{error:'forbidden'}});
+   }
+   if(url.searchParams.has('before') && denied) return route.fulfill({status:403,json:{error:'forbidden'}});
+   return route.fulfill({json:{conversations:[{id,title,created_at:'2026-01-01T00:00:00Z'}],next_before:id}});
  });
  await page.request.post(`${origin}/api/test/seed`,{data:{namespace:'session-test',reset:true}});
- const visit=async p=>{await p.goto(`${origin}/doc-chats?mode=live`);await p.waitForFunction(()=>document.body.textContent.includes('Demo — Crestview'));};
+ const visit=async p=>{
+   await p.goto(`${origin}/doc-chats?mode=live`);
+   await p.getByRole('link',{name:title}).waitFor();
+ };
  await visit(page);
  return {page,context,origin,visit,errors,get writes(){return writes;},get actor(){return actor;},switchActor(){actor='dell';},deny(){denied=true;}};
 }
@@ -76,13 +78,21 @@ test('S1 browser: sign-out retires both tabs and offline access while retaining 
 test('S1 browser: account switch with an old editor prevents its write and retires previous-session access',async t=>{
  const app=await open(t);await seedPrivate(app.page);
  app.switchActor();
- await app.page.evaluate(()=>{void import('/js/private-session.js').then(({sessionFetch})=>sessionFetch('/mcp',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({params:{name:'rename-doc-conversation',arguments:{title:'Joe private edit'}}})}));});
+ await app.page.evaluate(() => {
+   void import('/js/private-session.js').then(async ({privateSession, sessionFetch}) => {
+     const session = await privateSession().verify({fresh:true});
+     await sessionFetch('/api/engine/doc/conversations/11111111-1111-4111-8111-111111111111', {
+       method:'PATCH', headers:{'content-type':'application/json','x-carr-csrf':session.csrf_token},
+       body:JSON.stringify({title:'Joe private edit'}),
+     });
+   }).catch(() => {});
+ });
  await app.page.waitForURL('**/public-shell/session-ended.html');
  assert.equal(app.writes,0);await assertPreviousSessionRetired(app.page);assert.deepEqual(app.errors,[]);
 });
 test('S1 browser: denied later Doc Chat page clears the view and retires previous-session access',async t=>{
  const app=await open(t);await seedPrivate(app.page);app.deny();
- await app.page.locator('#showMoreConversations').click();
+ await app.page.getByRole('button',{name:'Older chats',exact:true}).click();
  await app.page.waitForURL('**/public-shell/session-ended.html');
  await assertPreviousSessionRetired(app.page);assert.deepEqual(app.errors,[]);
 });

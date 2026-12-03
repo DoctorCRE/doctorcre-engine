@@ -178,6 +178,8 @@ const switchDayKeys = new Set([
   "deals-saves-from-engine",
 ]);
 
+const partnerModes: ("engine" | "carr")[] = ["engine"];
+
 async function app(
   t: TestContext,
   {
@@ -303,34 +305,6 @@ async function app(
         return key === "deal-cutover-date" ? "2026-11-20" : switchDayKeys.has(key) ? "on" : null;
       },
     },
-    ...(switchDay && {
-      ENGINE: {
-        async fetch(input: Request) {
-          const url = new URL(input.url);
-          const path = url.pathname;
-          assert.equal(input.headers.get("cookie"), "__Host-dealroom_session=directory-fixture");
-          if (signIn === "carr") {
-            const response = await dealDocumentsResponse(input, "fixture-carr");
-            if (response) return response;
-          }
-          if (path !== "/api/engine/clients" && path !== "/api/engine/vendors") {
-            assert.ok(env?.PARTNER_APP);
-            return env.PARTNER_APP.fetch(input);
-          }
-          url.pathname = path.replace("/api/engine", "/api/v1/business");
-          const payload = directoryFixture(url.href);
-          if (path === "/api/engine/vendors" && Array.isArray(payload.rows)) {
-            for (const row of payload.rows) {
-              const note = vendorContactNotes[Number(row.ref.split("-").at(-1)) - 1];
-              if (note === undefined) continue;
-              row.relationship.last_contacted_at = note === null ? null : "2026-10-01T01:30:00Z";
-              row.relationship.last_contact_note = note;
-            }
-          }
-          return Response.json(payload);
-        },
-      },
-    }),
     CARR: {
       fetch: async (input) => {
         const path = new URL(input.url).pathname;
@@ -614,7 +588,16 @@ async function app(
         if (/^\/api\/engine\/(clients|vendors)(?:\/|$)/.test(path)) {
           assert.equal(input.headers.get("cookie"), `${cookieName}=${token}`);
           url.pathname = path.replace("/api/engine", "/api/v1/business");
-          return Response.json(directoryFixture(url.href));
+          const payload = directoryFixture(url.href);
+          if (path === "/api/engine/vendors" && Array.isArray(payload.rows)) {
+            for (const row of payload.rows) {
+              const note = vendorContactNotes[Number(row.ref.split("-").at(-1)) - 1];
+              if (note === undefined) continue;
+              row.relationship.last_contacted_at = note === null ? null : "2026-10-01T01:30:00Z";
+              row.relationship.last_contact_note = note;
+            }
+          }
+          return Response.json(payload);
         }
         if (path === "/api/engine/leads" && url.searchParams.get("workspace") === "leads") {
           assert.equal(
@@ -653,20 +636,28 @@ async function app(
   };
   assets ??= appAssetSnapshot();
   const site = new Map(await assets);
+  const routes = new Map();
   if (legacyDayAssets) {
+    const switcher = "/js/ui-switcher-history.generated.js";
+    const switcherAsset = site.get(switcher);
+    assert.ok(switcherAsset);
+    site.delete(switcher);
+    routes.set(switcher, switcherAsset);
     for (const [path, body] of Object.entries(legacyTourDay)) {
-      const asset = site.get(path);
-      assert.ok(asset);
-      site.set(path, { ...asset, body: Buffer.from(body) });
+      site.delete(path);
+      routes.set(path, {
+        body: Buffer.from(body),
+        contentType: path.endsWith(".html") ? "text/html" : "text/javascript",
+      });
     }
   }
-  const routes = new Map();
   if (keepLegacyDayWorker) {
     const workerPath = "/tours/day-sw.js";
-    const worker = site.get(workerPath);
-    assert.ok(worker);
     site.delete(workerPath);
-    routes.set(workerPath, { ...worker, body: Buffer.from(legacyTourDay[workerPath]) });
+    routes.set(workerPath, {
+      body: Buffer.from(legacyTourDay[workerPath]),
+      contentType: "text/javascript",
+    });
   }
   const server = await startWorkerFixture({ assets: site, env, port, routes });
   t.after(() => server.close());
@@ -742,7 +733,7 @@ for (const lookup of ["stalled", "unknown", "on"]) {
       assets: await assets,
       env: {
         APP_ENV: "production",
-        PARTNER_SIGN_IN: "carr",
+        WORKSPACE_COMMAND_CENTER_READ_ENABLED: "true",
         ENGINE_ROUTING: {
           async get(key: string) {
             if (key !== "home-from-engine" && key !== "frame-from-engine") return productionRouting.get(key);
@@ -750,18 +741,13 @@ for (const lookup of ["stalled", "unknown", "on"]) {
             return lookup === "stalled" ? held.promise : lookup === "unknown" ? "ON" : "on";
           },
         },
-        CARR: {
-          async fetch(request: Request) {
-            const path = new URL(request.url).pathname;
-            if (path === "/auth/session") return Response.json({ actor: { slug: "joe" }, csrf_token: "synthetic" });
-            if (path === "/mcp") return Response.json({ error: "legacy_read" }, { status: 503 });
-            return new Response(null, { status: request.headers.get("sec-fetch-mode") === "navigate" ? 200 : 404 });
-          },
-        },
-        ENGINE: {
+        PARTNER_APP: {
           async fetch(request: Request) {
             const url = new URL(request.url);
+            if (url.pathname === "/auth/session")
+              return Response.json({ actor: { slug: "joe" }, csrf_token: "synthetic" });
             if (url.pathname === "/api/engine/deals") return Response.json(dealBoard);
+            if (url.pathname === "/api/engine/calendar/meetings") return Response.json({ meetings: [] });
             if (url.pathname === "/api/engine/home/today")
               return Response.json({
                 ok: true,
@@ -935,34 +921,9 @@ test("Closing anniversaries rejects an engine response with a missing record ID 
   }
 });
 
-test("Closing anniversaries on CARR keeps its bounded Lease Radar snapshot", async (t) => {
-  const { more } = JSON.parse(
-    await readFile(new URL("./fixtures/client-anniversary-panel/recordings.json", import.meta.url), "utf8"),
-  );
-  const requests: string[] = [];
-  const { server, context, partnerReads } = await app(t, {
-    signIn: "carr",
-    readAnniversaries: (request) => {
-      const url = new URL(request.url);
-      requests.push(url.pathname + url.search);
-      return Response.json(more.output);
-    },
-  });
-  const page = await context.newPage();
-  await page.goto(server.origin + "/leases?mode=live");
-  const panel = page.getByRole("region", { name: "Closing anniversaries" });
-  await panel
-    .getByText("More anniversary rows exist. This first slice shows at most 20.", { exact: true })
-    .waitFor({ timeout: 5000 });
-  assert.equal(await panel.getByRole("listitem").count(), 20);
-  await panel.getByText(/As of .* Scanned .* Skipped invalid/).waitFor({ timeout: 5000 });
-  assert.deepEqual(requests, [carrAnniversaries + "?horizon_days=30&limit=20&offset=0"]);
-  assert.equal(partnerReads.size, 0);
-});
-
 for (const width of [1440, 390]) {
   test(`Review workflows guides partners back to Home at ${width}px`, async (t) => {
-    const { server, context } = await app(t, { width, signIn: "carr", touch: width === 390 });
+    const { server, context } = await app(t, { width, touch: width === 390 });
     const page = await context.newPage();
     const response = await page.goto(server.origin + "/review-workflows?email=example#homeEmailFollowups");
     assert.equal(response?.status(), 200);
@@ -1136,19 +1097,6 @@ for (const width of [390, 1440]) {
     await send.click();
     assert.equal((await sent).postDataJSON().question, maximum);
   });
-
-  test(`Open Doc follows Ask Doc availability on switched CARR sign-in at ${width}px`, async (t) => {
-    const { context, server, carrTools } = await app(t, { width, signIn: "carr", switchDay: true });
-    const page = await context.newPage();
-    await page.goto(server.origin + "/invoices?mode=live");
-    await page.getByRole("button", { name: "Joe: account and settings" }).waitFor({ timeout: 5000 });
-    assert.equal(await page.getByRole("link", { name: "Ask Doc", exact: true }).count(), 0);
-    await firstInvoiceRow(page).click({ timeout: 5000 });
-    const drawer = page.getByRole("dialog", { name: invoiceName });
-    await drawer.getByRole("button", { name: "Close invoice", exact: true }).waitFor();
-    assert.equal(await drawer.getByRole("link", { name: "Open Doc", exact: true }).count(), 0);
-    assert.ok(!carrTools.includes("read-invoice-tracker"));
-  });
 }
 
 test("engine sign-in shows historical client fit with the charts switch off", async (t) => {
@@ -1163,16 +1111,6 @@ test("engine sign-in shows historical client fit with the charts switch off", as
   await fit.getByRole("button", { name: "Refresh history" }).click();
   await fit.getByRole("alert").filter({ hasText: "Historical client fit unavailable" }).waitFor();
   assert.deepEqual(carrTools, []);
-});
-
-test("CARR sign-in still reads invoices and client fit and saves payments through CARR with switches off", async (t) => {
-  const { context, server, partnerReads, carrTools } = await app(t, { signIn: "carr" });
-  const page = await context.newPage();
-  await recordInvoicePayment(page, server.origin);
-  await openHistoricalFit(page, server.origin);
-  for (const name of ["read-invoice-tracker", "record-commission-receipt", "ideal-client-profile"])
-    assert.ok(carrTools.includes(name), name);
-  assert.equal(partnerReads.size, 0);
 });
 
 test("an engine action link opens the successor reply with Home review controls", async (t) => {
@@ -1224,9 +1162,9 @@ test("unavailable engine action links show the same page for missing and retired
   assert.equal(carrChecks(), 0);
 });
 
-test("retired action links show Home at both screen sizes and sign-ins", async (t) => {
+test("retired action links show Home at both screen sizes", async (t) => {
   const id = "44444444-4444-4444-8444-444444444444";
-  for (const signIn of ["engine", "carr"] as const) {
+  for (const signIn of partnerModes) {
     const { server, context } = await app(t, { signIn });
     const page = await context.newPage();
     for (const width of [390, 1440]) {
@@ -1239,17 +1177,6 @@ test("retired action links show Home at both screen sizes and sign-ins", async (
       }
     }
   }
-});
-
-test("a CARR action link still opens the approval screen through its legacy resolver", async (t) => {
-  const { server, context, partnerReads } = await app(t, { signIn: "carr" });
-  const page = await context.newPage();
-  const path = `/a/${carrReply.ref}?mode=live`;
-  await page.goto(server.origin + path);
-  await page.getByRole("heading", { name: carrReply.card.subject }).waitFor({ timeout: 5000 });
-  await page.getByRole("button", { name: "Submit reply for sending", exact: true }).waitFor({ timeout: 5000 });
-  assert.equal(page.url(), server.origin + path);
-  assert.equal(partnerReads.size, 0);
 });
 
 test("Home filing searches vendors on the engine session", async (t) => {
@@ -1388,8 +1315,8 @@ test("A refused clipboard selects the Doc link code for Cmd+C", async (t) => {
   assert.equal(await settings.getByText("Press Cmd+C to copy.", { exact: true }).count(), 0);
 });
 
-test("phone alerts ask the Engine for configuration only when Updates uses the Engine", async (t) => {
-  for (const signIn of ["engine", "carr"] as const) {
+test("phone alerts ask the Engine for its configuration", async (t) => {
+  for (const signIn of partnerModes) {
     const { server, context } = await app(t, { signIn });
     const page = await context.newPage();
     const configMethods: string[] = [];
@@ -1423,8 +1350,8 @@ test("phone alerts ask the Engine for configuration only when Updates uses the E
   }
 });
 
-test("Doc link settings are available only with engine sign-in", async (t) => {
-  for (const signIn of ["engine", "carr"] as const) {
+test("Doc link settings use engine sign-in", async (t) => {
+  for (const signIn of partnerModes) {
     const { server, context } = await app(t, { signIn });
     const page = await context.newPage();
     if (signIn === "carr") {
@@ -1543,7 +1470,7 @@ test("the served install manifests omit the old phone share target", async (t) =
   }
 });
 
-for (const signIn of ["engine", "carr"] as const) {
+for (const signIn of partnerModes) {
   test(`Deal Documents files, reads and downloads through the engine with ${signIn} sign-in`, async (t) => {
     const text = "Synthetic lease page.";
     const { server, context } = await app(t, { signIn, switchDay: true, documentText: [text], documents: [] });
@@ -1640,26 +1567,6 @@ test("the engine document text close icon leaves Back ready to return to the boa
   await page.goBack();
   await dealCard.waitFor({ timeout: 4000 });
   assert.equal(new URL(page.url()).searchParams.has("deal"), false);
-});
-
-test("CARR deal Documents still reads document text through the existing verb", async (t) => {
-  const { server, context, partnerReads } = await app(t, { signIn: "carr", documentText: [] });
-  const page = await context.newPage();
-  await page.goto(server.origin + dealPage);
-  await page.getByRole("tab", { name: "Documents", exact: true }).click();
-  const open = page.getByRole("button", { name: `Open text for ${filedDocument.name}`, exact: true });
-  const reading = page.waitForRequest(
-    (request) => request.url().endsWith("/mcp") && request.postDataJSON()?.params?.name === "read-deal-document-text",
-  );
-  await open.click();
-  assert.deepEqual((await reading).postDataJSON().params.arguments, {
-    deal_id: dealId,
-    attachment_id: filedDocument.id,
-    content_hash: carrDocumentText.content_hash,
-  });
-  const text = page.getByRole("region", { name: "Document text", exact: true });
-  await text.getByText("first", { exact: true }).waitFor();
-  assert.equal(partnerReads.has(documentTextPath), false);
 });
 
 const tour = "33333333-3333-4333-8333-333333333333";
@@ -2441,8 +2348,8 @@ test("a saved Leads link with a second copied UUID opens the lead and supports c
 });
 
 for (const width of [390, 1440]) {
-  test(`Vendor rows show only the contact date on switched CARR sign-in at ${width}px`, async (t) => {
-    const { context, server } = await app(t, { width, signIn: "carr", switchDay: true });
+  test(`Vendor rows show only the contact date on partner sign-in at ${width}px`, async (t) => {
+    const { context, server } = await app(t, { width, switchDay: true });
     const page = await context.newPage();
     await page.goto(server.origin + "/vendors?all=true&sort=name");
     for (const [index, note] of vendorContactNotes.entries()) {
@@ -2458,8 +2365,8 @@ for (const width of [390, 1440]) {
     }
   });
 
-  test(`Clients has one level-one heading on switched CARR sign-in at ${width}px`, async (t) => {
-    const { context, server } = await app(t, { width, signIn: "carr", switchDay: true });
+  test(`Clients has one level-one heading on partner sign-in at ${width}px`, async (t) => {
+    const { context, server } = await app(t, { width, switchDay: true });
     const page = await context.newPage();
     await page.goto(server.origin + "/clients?all=true");
     await page.getByRole("link", { name: /^Demo Practice 01\b/ }).waitFor({ timeout: 5000 });
@@ -2467,8 +2374,8 @@ for (const width of [390, 1440]) {
   });
 }
 
-test("the Vendor card shows deal-history metrics with no rating in either sign-in", async (t) => {
-  for (const signIn of ["engine", "carr"] as const) {
+test("the Vendor card shows deal-history metrics with no rating", async (t) => {
+  for (const signIn of partnerModes) {
     const { server, context, carrChecks } = await app(t, { signIn });
     await context.addCookies([
       {
@@ -2494,15 +2401,6 @@ test("the Vendor card shows deal-history metrics with no rating in either sign-i
     if (signIn === "engine") assert.equal(carrChecks(), 0);
   }
 });
-
-// The old read still lists its history under Updates.
-function carrAttributionButton(page: Page, update: string) {
-  return page
-    .getByRole("region", { name: "Deal updates" })
-    .getByRole("article")
-    .filter({ hasText: update })
-    .getByRole("button", { name: "Show deal attribution" });
-}
 
 // A history entry opens beside Activity, where its deal attribution is offered.
 async function attributionButton(page: Page, update: string) {
@@ -2604,28 +2502,6 @@ test("an attribution timeout aborts the read and shows a sign-in prompt", async 
   await cancelled.promise;
   await page.getByRole("heading", { name: dealName }).waitFor();
   assert.equal(await page.getByText("1 credited activities", { exact: true }).count(), 0);
-});
-
-test("CARR deal history uses its existing reads", async (t) => {
-  const { server, context } = await app(t, { signIn: "carr" });
-  const page = await context.newPage();
-  await page.goto(server.origin + dealPage);
-  await page.locator(".updates-history summary").click();
-  await page.getByRole("region", { name: "Deal updates" }).getByText(noteSummary, { exact: true }).waitFor();
-  assert.equal(await carrAttributionButton(page, noteSummary).count(), 0);
-  const reading = page.waitForRequest(
-    (request) =>
-      request.url().endsWith("/mcp") && request.postDataJSON()?.params?.name === "read-activity-deal-attribution",
-  );
-  await carrAttributionButton(page, callSummary).click();
-  assert.deepEqual((await reading).postDataJSON().params.arguments, { activity_id: activityId });
-  await page.getByRole("heading", { name: "Activity attribution unknown" }).waitFor();
-  await page.getByText("Version evidence", { exact: true }).waitFor();
-  await page.getByRole("button", { name: "Close attribution" }).click();
-  assert.equal(
-    server.requests.some(({ path }) => path === attributionPath || path === noteAttributionPath),
-    false,
-  );
 });
 
 for (const width of [390, 1440])
@@ -3008,19 +2884,6 @@ test("settled call proposals open as a completed review without a write", async 
   assert.deepEqual(methods, ["GET"]);
 });
 
-test("Carr sign-in keeps its deal page and makes no engine call review request", async (t) => {
-  const { server, context } = await app(t, { signIn: "carr" });
-  const page = await context.newPage();
-  const requests: string[] = [];
-  page.on("request", (request) => {
-    if (new URL(request.url()).pathname.endsWith("/call-outcomes")) requests.push(request.url());
-  });
-  await page.goto(server.origin + dealPage);
-  await page.getByRole("region", { name: "Deal snapshot" }).waitFor();
-  assert.equal(await page.getByText("Review calls", { exact: true }).count(), 0);
-  assert.deepEqual(requests, []);
-});
-
 const recorderSummary = "Private synthetic recorder summary.";
 const recorderSource = "11111111-1111-4111-8111-111111111112";
 const recorderGrant = `9999999999.${"a".repeat(64)}`;
@@ -3284,7 +3147,7 @@ test("engine phone capture bookmark recovers the partner's recordings without ca
   assert.equal(carrChecks(), 0);
 });
 
-for (const signIn of ["engine", "carr"] as const) {
+for (const signIn of partnerModes) {
   test(`${signIn} menu and quick switcher list the right phone capture destination`, async (t) => {
     const { server, context } = await app(t, { signIn, switchDay: signIn === "carr" });
     const page = await context.newPage();
@@ -3399,36 +3262,23 @@ test("the recorder opens every filed deal from the Deals board", async (t) => {
   assert.deepEqual(reads.sort(), [callOutcomesPath, secondPath].sort());
 });
 
-test("the recorder waits for engine filing with either Deals save setting", async (t) => {
-  for (const callSavesOn of [false, true]) {
-    await t.test(callSavesOn ? "engine saves on" : "engine saves off", async (t) => {
-      let statusReads = 0;
-      const { server, context } = await app(t, { callReview: () => callOutcomes("pending") });
-      const page = await context.newPage();
-      if (callSavesOn)
-        await page.route("**/deals?*", async (route) => {
-          const response = await route.fetch();
-          await route.fulfill({
-            response,
-            body: (await response.text()).replace("<html ", "<html data-deals-saves-from-engine "),
-          });
-        });
-      await page.clock.install();
-      await routeRecorder(page, () => ({
-        status: { state: "ready_review" },
-        report: ++statusReads > 1 ? { engine_call: recorderReceipt } : { report: { summary: recorderSummary } },
-      }));
-      await page.goto(server.origin + dealPage);
-      await page.getByRole("region", { name: "Deal snapshot" }).waitFor();
-      assert.equal(await page.locator("html[data-deals-saves-from-engine]").count(), Number(callSavesOn));
-      const firstStatus = page.waitForResponse((response) => response.url().includes("/api/engine-capture/status?"));
-      const dialog = await openRecorder(page);
-      await firstStatus;
-      await page.clock.runFor(61_000);
-      await dialog.getByText(callEvidence, { exact: true }).waitFor({ timeout: 6_000 });
-      assert.ok(statusReads > 1);
-    });
-  }
+test("the recorder waits for engine filing", async (t) => {
+  let statusReads = 0;
+  const { server, context } = await app(t, { callReview: () => callOutcomes("pending") });
+  const page = await context.newPage();
+  await page.clock.install();
+  await routeRecorder(page, () => ({
+    status: { state: "ready_review" },
+    report: ++statusReads > 1 ? { engine_call: recorderReceipt } : { report: { summary: recorderSummary } },
+  }));
+  await page.goto(server.origin + dealPage);
+  await page.getByRole("region", { name: "Deal snapshot" }).waitFor();
+  const firstStatus = page.waitForResponse((response) => response.url().includes("/api/engine-capture/status?"));
+  const dialog = await openRecorder(page);
+  await firstStatus;
+  await page.clock.runFor(61_000);
+  await dialog.getByText(callEvidence, { exact: true }).waitFor({ timeout: 6_000 });
+  assert.ok(statusReads > 1);
 });
 
 test("an uncertain call decision keeps its key after leaving and reopening the deal", async (t) => {
@@ -3462,7 +3312,7 @@ test("an uncertain call decision keeps its key after leaving and reopening the d
   assert.deepEqual(writes[1], writes[0]);
 });
 
-for (const signIn of ["engine", "carr"] as const) {
+for (const signIn of partnerModes) {
   test(`${signIn} sign-out preserves the original retired bookmark at login`, async (t) => {
     const { server, context } = await app(t, { signIn, switchDay: signIn === "carr" });
     const page = await context.newPage();
@@ -3485,17 +3335,13 @@ for (const signIn of ["engine", "carr"] as const) {
 for (const [signIn, width] of [
   ["engine", 390],
   ["engine", 1440],
-  ["carr", 390],
-  ["carr", 1440],
 ] as const) {
   test(`${signIn} sign-in opens retired bookmarks on Home and renders the kept business pages at ${width}px`, async (t) => {
     const { server, context } = await app(t, {
       width,
       signIn,
-      switchDay: signIn === "carr",
       tourPlans: true,
-      readAnniversaries: () =>
-        Response.json(signIn === "engine" ? anniversaries.ready.output.rows : anniversaries.ready.output),
+      readAnniversaries: () => Response.json(anniversaries.ready.output.rows),
     });
     const page = await context.newPage();
     page.setDefaultTimeout(5000);
@@ -3526,19 +3372,14 @@ for (const [signIn, width] of [
       ["/clients?all=true", page.getByRole("link", { name: /^Demo Practice 01\b/ })],
       ["/calendar?day=2026-11-24", page.locator("#dayPanelBody").getByText(dealName, { exact: false }).first()],
       ["/invoices", page.getByText(invoiceName, { exact: true }).first()],
-      [
-        "/doc-chats",
-        signIn === "engine"
-          ? page.getByRole("complementary", { name: "Chats" }).getByText(chat.title, { exact: true })
-          : page.getByRole("heading", { name: chat.title, exact: true }),
-      ],
+      ["/doc-chats", page.getByRole("complementary", { name: "Chats" }).getByText(chat.title, { exact: true })],
       ["/leases", page.getByText("Synthetic Clinic", { exact: true })],
     ] as const;
     for (const [path, ready] of screens) {
       const url = new URL(path, server.origin);
       url.searchParams.set("mode", "live");
       assert.equal((await page.goto(url.href))?.status(), 200, path);
-      if (path === "/doc-chats" && signIn === "engine" && width === 390)
+      if (path === "/doc-chats" && width === 390)
         await page.getByRole("button", { name: "Recent chats", exact: true }).click();
       await ready.waitFor().catch(async (error) => {
         throw new Error(`${path} did not render its fixture. ${await page.locator("main").first().textContent()}`, {
@@ -3645,8 +3486,8 @@ test("old Tours bookmarks open Deals with local recovery and no old Tours reques
   assert.deepEqual(oldRequests, []);
 });
 
-test("the quick switcher offers the standalone Tours page only in CARR mode", async (t) => {
-  for (const signIn of ["engine", "carr"] as const) {
+test("the quick switcher omits the retired standalone Tours page", async (t) => {
+  for (const signIn of partnerModes) {
     const { server, context } = await app(t, { signIn });
     const page = await context.newPage();
     await page.request.get(server.origin + "/auth/callback/google?fixture=first");
@@ -3671,143 +3512,51 @@ test("an old deal bookmark opens the overview with the engine tour planner off",
   assert.equal(new URL(page.url()).searchParams.has("tab"), false);
 });
 
-for (const openDay of [true, false]) {
-  test(
-    openDay
-      ? "an in-flight CARR day refresh keeps the recording before the storage event"
-      : "a first bookmark visit escapes the installed CARR day cache",
-    async (t) => {
-      const carr = await app(t, { signIn: "carr", legacyDayAssets: !openDay });
-      const day = await carr.context.newPage();
-      if (openDay) {
-        await day.addInitScript(() => {
-          window.addEventListener(
-            "storage",
-            (event) => {
-              if (event.key !== "doctorcre-tour-sign-in-epoch-v1") return;
-              event.stopImmediatePropagation();
-              document.documentElement.dataset.cutoverSignalHeld = "true";
-            },
-            true,
-          );
-        });
-      }
-      const path = `/tours/day.html?tour=${tour}&mode=live`;
-      await day.goto(carr.server.origin + (openDay ? path : "/tours/property-panel.css"));
-      if (openDay) await day.getByText("Tour unavailable", { exact: true }).waitFor();
-      await day.evaluate(
-        async ({ tourId, openDay, engineBinding }) => {
-          const scope = "a".repeat(64);
-          localStorage.setItem("doctorcre-session-binding-v1", openDay ? "0".repeat(64) : engineBinding);
-          sessionStorage.setItem(
-            "doctorcre-tour-day-session-v1",
-            JSON.stringify({
-              scope,
-              userRef: "joe",
-              tourId,
-              epoch: "initial",
-            }),
-          );
-          if (openDay) {
-            sessionStorage.setItem(
-              "doctorcre-tour-pending-v1",
-              JSON.stringify({ sessionBinding: `sha256:${scope}`, composer: { rows: [] } }),
-            );
-            const request = indexedDB.open("doctorcre-tour-day-drafts-v1", 1);
-            await new Promise<void>((resolve, reject) => {
-              request.onerror = () => reject(request.error);
-              request.onsuccess = () => {
-                const db = request.result;
-                const tx = db.transaction("notes", "readwrite");
-                tx.objectStore("notes").put({ scope, id: "recording", tour_id: tourId, audio: new Blob(["audio"]) });
-                tx.oncomplete = () => {
-                  db.close();
-                  resolve();
-                };
-              };
-            });
-          } else {
-            const worker = await navigator.serviceWorker.register("/tours/day-sw.js");
-            await navigator.serviceWorker.ready;
-            if (!worker.active) throw new Error("Offline day worker did not install");
-          }
-        },
-        {
-          tourId: tour,
-          openDay,
-          engineBinding: createHash("sha256")
-            .update(JSON.stringify(["joe", "fixture-first"]))
-            .digest("hex"),
-        },
+test("a first bookmark visit escapes the installed CARR day cache", async (t) => {
+  const carr = await app(t, { legacyDayAssets: true });
+  const day = await carr.context.newPage();
+  await day.goto(carr.server.origin + "/tours/property-panel.css");
+  const binding = createHash("sha256")
+    .update(JSON.stringify(["joe", "fixture-first"]))
+    .digest("hex");
+  await day.evaluate(
+    async ({ tourId, binding }) => {
+      localStorage.setItem("doctorcre-session-binding-v1", binding);
+      sessionStorage.setItem(
+        "doctorcre-tour-day-session-v1",
+        JSON.stringify({ scope: "a".repeat(64), userRef: "joe", tourId, epoch: "initial" }),
       );
-      if (!openDay) {
-        await day.waitForFunction(() => navigator.serviceWorker.controller);
-        const cachedSession = await day.evaluate(async () => {
-          const cached = await caches.match("/js/private-session.js");
-          return await cached?.text();
-        });
-        assert.equal(cachedSession, legacyTourDay["/js/private-session.js"]);
-      }
-      const oldRead = Promise.withResolvers<void>();
-      const releaseRead = Promise.withResolvers<void>();
-      if (openDay) {
-        const partner = await carr.context.newPage();
-        await partner.goto(carr.server.origin + "/tours/property-panel.css");
-        await day.route("**/auth/session", async (route) => {
-          const response = await route.fetch();
-          oldRead.resolve();
-          await releaseRead.promise;
-          await route.fulfill({ response });
-        });
-        await day.locator("#day-refresh").click();
-        await oldRead.promise;
-        await partner.evaluate(() => localStorage.setItem("doctorcre-tour-sign-in-epoch-v1", "fixture-new-epoch"));
-        await day.locator('html[data-cutover-signal-held="true"]').waitFor({ state: "attached", timeout: 1500 });
-        releaseRead.resolve();
-        await day.waitForURL("**/public-shell/session-ended.html", { timeout: 5000 });
-        const saved = await day.evaluate(async () => {
-          const binding = sessionStorage.getItem("doctorcre-tour-day-session-v1");
-          const draft = sessionStorage.getItem("doctorcre-tour-pending-v1");
-          const notes = await new Promise<number>((resolve, reject) => {
-            const request = indexedDB.open("doctorcre-tour-day-drafts-v1", 1);
-            request.onerror = () => reject(request.error);
-            request.onsuccess = () => {
-              const db = request.result;
-              const read = db.transaction("notes").objectStore("notes").count();
-              read.onsuccess = () => {
-                db.close();
-                resolve(read.result);
-              };
-            };
-          });
-          return { binding, draft, notes };
-        });
-        assert.equal(saved.notes, 1);
-        assert.ok(saved.binding);
-        assert.ok(saved.draft);
-      } else {
-        const port = Number(new URL(carr.server.origin).port);
-        await carr.server.close();
-        const engine = await app(t, { port, tourPlans: true, keepLegacyDayWorker: true });
-        assert.equal(engine.server.origin, carr.server.origin);
-        await day.request.get(engine.server.origin + "/auth/callback/google?fixture=first", { maxRedirects: 0 });
-        const navigation = day.waitForResponse((response) => new URL(response.url()).pathname === "/tours/day.html");
-        await day.evaluate((path) => {
-          location.href = path;
-        }, `${path}&deal=${dealId}`);
-        assert.equal((await navigation).fromServiceWorker(), true);
-        await day.waitForURL(
-          (url) =>
-            url.pathname === "/deals" &&
-            url.searchParams.get("deal") === dealId &&
-            url.searchParams.get("tab") === "tours",
-          { timeout: 5000 },
-        );
-        assert.ok(engine.server.requests.some(({ path }) => path === "/js/ui-switcher-history.generated.js"));
-        assert.ok(!engine.server.requests.some(({ path }) => path.startsWith("/api/tours/")));
-        assert.equal(engine.carrChecks(), 0);
-        assert.ok(await day.evaluate(() => sessionStorage.getItem("doctorcre-tour-day-session-v1")));
-      }
+      const worker = await navigator.serviceWorker.register("/tours/day-sw.js");
+      await navigator.serviceWorker.ready;
+      if (!worker.active) throw new Error("Offline day worker did not install");
     },
+    { tourId: tour, binding },
   );
-}
+  await day.waitForFunction(() => navigator.serviceWorker.controller);
+  const cachedSession = await day.evaluate(async () => {
+    const cached = await caches.match("/js/private-session.js");
+    return await cached?.text();
+  });
+  assert.equal(cachedSession, legacyTourDay["/js/private-session.js"]);
+
+  const port = Number(new URL(carr.server.origin).port);
+  await carr.server.close();
+  const engine = await app(t, { port, tourPlans: true, keepLegacyDayWorker: true });
+  assert.equal(engine.server.origin, carr.server.origin);
+  await day.request.get(engine.server.origin + "/auth/callback/google?fixture=first", { maxRedirects: 0 });
+  const navigation = day.waitForResponse((response) => new URL(response.url()).pathname === "/tours/day.html");
+  const path = `/tours/day.html?tour=${tour}&mode=live&deal=${dealId}`;
+  await day.evaluate((path) => {
+    location.href = path;
+  }, path);
+  assert.equal((await navigation).fromServiceWorker(), true);
+  await day.waitForURL(
+    (url) =>
+      url.pathname === "/deals" && url.searchParams.get("deal") === dealId && url.searchParams.get("tab") === "tours",
+    { timeout: 5000 },
+  );
+  assert.ok(engine.server.requests.some(({ path }) => path === "/js/ui-switcher-history.generated.js"));
+  assert.ok(!engine.server.requests.some(({ path }) => path.startsWith("/api/tours/")));
+  assert.equal(engine.carrChecks(), 0);
+  assert.ok(await day.evaluate(() => sessionStorage.getItem("doctorcre-tour-day-session-v1")));
+});

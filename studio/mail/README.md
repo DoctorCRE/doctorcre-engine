@@ -4,7 +4,7 @@ Use a private checkout of this repository on the Mac Studio. Each configured job
 
 ## Prepare the new jobs
 
-1. Provision the `outlook-outbox` job slug in `next.job` through the grants owner. The live connection needs `Engine-Job: outlook-outbox`. Mail and reply requests use the existing `mail_capture` job with `Engine-For-User` set to the configured partner.
+1. Apply [the job registration migration](../../schema/add-carr-retirement-jobs.sql). The live connection needs `Engine-Job: outlook-outbox`. Mail and reply requests use the existing `mail_capture` job with `Engine-For-User` set to the configured partner.
 2. Obtain the approved `hxprobe` executable for the profile. The existing installation builds it outside the old checkout. Keep its tested version and record its SHA-256 for the rehearsal. Set `decoder` to the absolute path of that executable. The runtime uses its `db <store-copy> <database> <files-copy>` command.
 3. Use an independent Python 3.11 or later environment on the Studio. Install the pinned WebSocket client from [requirements.txt](requirements.txt). Give the exact interpreter executable in the rendered plists Full Disk Access. Grant Outlook Automation to the launchd sender as part of the approved consent procedure. A copied plist does not transfer the old helper's Full Disk Access.
 4. Create a 0700 work directory on the Outlook profile's APFS volume, a 0700 log directory, and a 0600 JSON config file. Keep these outside the repository. Use the existing signed-in Claude CLI for the Engine router. Use the installed `engine_credentials` file if it is private and still valid. It carries `ENGINE_URL`, `ENGINE_ACCESS_CLIENT_ID`, and `ENGINE_ACCESS_CLIENT_SECRET`.
@@ -29,7 +29,6 @@ This example shows private settings with synthetic values.
 	"work_root": "~/studio-local/joe/work",
 	"claude": "~/studio-local/tools/claude",
 	"model": "haiku",
-	"contact_policy": "~/studio-local/tools/mail-contact-policy",
 	"attachment_max_bytes": 26214400
 }
 ```
@@ -42,7 +41,7 @@ The state paths have these migration sources.
 | `router_state` | The old checkout's `out/email-router/state.json`.                                                                                                                                                                   |
 | `send_state`   | The directory named by the old `send_state` setting. Keep `ledger.jsonl`, `outbox/engine-reconcile-cursor`, saved receipts, and the managed attempt records. Point both runners at the same directory for rollback. |
 
-Use the contact policy from the approved replacement for the old `mail-contact-policy` verb. The runtime invokes the configured executable with `{"emails":[...]}` on stdin. It requires a JSON `recipients` array on stdout with exactly one `{"email":"…","blocked":false}` per address. Unreadable policy or an active hold prevents dispatch. The Engine has no Studio mail contact-policy door at this revision. Verify the replacement with the grants owner before enabling the sender.
+The runtime checks each recipient through the Engine's Jobs Access door at `POST /jobs/mail-contact-policy` under the `mail_capture` job. A failed check, missing answer, or active do-not-contact restriction prevents dispatch. Verify the door against both copied mailboxes before enabling the sender.
 
 The AppleScript sender supports the existing approved-draft path. Managed drafts, including scheduled replies, need a saved-item transport whose binding the Outlook decoder can prove in the selected account's Sent folder. The installed decoder does not yet emit that binding. The runtime reports `managed_transport_unavailable` for due managed releases. Complete and rehearse that transport before switching managed delivery. The Engine owns the due time and publishes the wake notice.
 
@@ -62,6 +61,8 @@ The AppleScript sender supports the existing approved-draft path. Managed drafts
    ```
 
    The two `print` commands should report that the services are absent. The old launch command was `~/carr-local/bin/outlook-intake-copy`. Keep that helper and its consent for rollback until verification finishes.
+
+   Complete the [final copy reconciliation](../../docs/system.md#retirement-rollout). Before starting the new sender, verify that its Engine contact policy blocks recipients with reconciled active holds.
 5. Install the rendered plists with mode 0600 in `~/Library/LaunchAgents`. Bootstrap and kickstart them in the GUI domain. The outbox starts at load and stays up through `KeepAlive`.
 
    ```sh

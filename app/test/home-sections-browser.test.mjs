@@ -26,7 +26,7 @@ let outDir;
 before(async () => { outDir = temporaryDirectory('home-sections-'); await buildArtifact({ root: process.cwd(), outDir }); });
 after(async () => { await rm(outDir, { recursive: true, force: true }); });
 
-for (const [enabled, width] of [[false, 1440], [true, 1440], [true, 390]]) test(`Home opens inbox cards with plain wording and source excerpts when the engine switch is ${enabled ? 'on' : 'off'} at ${width}px`, async t => {
+for (const width of [1440, 390]) test(`Home opens inbox cards with plain wording and source excerpts at ${width}px`, async t => {
   const { page, open, hold } = await scenario(t, { root: join(outDir, 'site'), now: NOW, page: { viewport: { width, height: 900 } } });
   page.setDefaultTimeout(5000);
   await page.addInitScript(() => localStorage.setItem('doctorcre.visual-preferences', JSON.stringify({ walkthroughSeen: { joe: true } })));
@@ -36,24 +36,24 @@ for (const [enabled, width] of [[false, 1440], [true, 1440], [true, 390]]) test(
   const callId = '00000000-0000-0000-0000-000000000002';
   const partyId = '00000000-0000-0000-0000-000000000003';
   const tasks = [
-    { title: 'Read the sample lease', label: 'Example Dental', path: `/deals?deal=${dealId}&focus=next-step${enabled ? '&step=00000000-0000-0000-0000-000000000010' : ''}`, dealId },
+    { title: 'Read the sample lease', label: 'Example Dental', path: `/deals?deal=${dealId}&focus=next-step&step=00000000-0000-0000-0000-000000000010`, dealId },
     { title: 'Send the sample floor plan', label: 'Call summary', path: `/calls?session=${callId}`, dealId, call: true },
     { title: 'Check in about the sample site', label: 'Example Contact',
       path: `/relationships?node=party:${partyId}` },
   ];
   const records = () => ({
     ok: true, schema_version: 'home-inbox.v5', truncated: false, limit: 1000, working_collapsed: true,
-    ...(enabled ? { home_proposal_drop: true, home_mark_drop: true } : { auto_settle_enabled: true }),
+    home_proposal_drop: true, home_mark_drop: true,
     items: tasks.map((task, index) => {
       const id = `00000000-0000-0000-0000-00000000001${index}`;
       const source = task.call ? 'capture_post_call_action' : 'next_action';
       return {
-        item_id: `${source}:${id}`, source_type: source, source_id: id, source_version: enabled ? '2147483648' : '7',
-        source_state: 'needs_attention', base_version: enabled ? '2147483648:0:inbox' : 'legacy:7', title: index === 0 && !enabled ? `**${task.title}**` : task.title,
+        item_id: `${source}:${id}`, source_type: source, source_id: id, source_version: '2147483648',
+        source_state: 'needs_attention', base_version: '2147483648:0:inbox', title: task.title,
         activity_at: '2026-11-02T12:00:00.000Z', completed_at: null, due_on: '2026-11-03',
         hold_until: null, snoozed_until: null, disposition: 'inbox', section: 'inbox', unseen: false,
-        ...(!enabled && { explicit_unsettle: false, auto_settled: false }), context_label: task.call ? 'Example Dental' : task.label,
-        open_url: task.path, kind_label: task.call ? 'Call follow-up' : 'Task', action_id: id, action_version: enabled ? 2147483648 : 7,
+        context_label: task.call ? 'Example Dental' : task.label,
+        open_url: task.path, kind_label: task.call ? 'Call follow-up' : 'Task', action_id: id, action_version: 2147483648,
         deal_id: task.dealId ?? null, merged_source_ids: [id], waiting_version: 0, waiting_on: null,
         source_activity: task.call ? { kind: 'call', id: callId, happened_at: '2026-11-03T02:00:00.000Z',
           contact: 'Example Contact', summary: 'Discussed plans &amp; schedules.', quote: 'Send the plan <today> to R&D.' } : null,
@@ -61,11 +61,11 @@ for (const [enabled, width] of [[false, 1440], [true, 1440], [true, 390]]) test(
     }),
   });
   const state = records();
-  if (enabled) state.items.push({
+  state.items.push({
     ...state.items[0], item_id: `notification:${partyId}`, source_type: 'notification', source_id: partyId,
     action_id: null, action_version: null, due_on: null, kind_label: 'Update', title: 'The sample deal moved ahead',
   });
-  if (enabled) {
+  {
     const id = '00000000-0000-0000-0000-000000000013';
     state.items.push({
       ...state.items[0], item_id: `next_action:${id}`, source_id: id, action_id: id, merged_source_ids: [id],
@@ -90,8 +90,8 @@ for (const [enabled, width] of [[false, 1440], [true, 1440], [true, 390]]) test(
     return { ok: true, item_id, base_version, previous, item: snapshot(reader).items.find(item => item.item_id === item_id) };
   }
   const env = {
-    APP_ENV: enabled ? 'production' : 'fixture',
-    ENGINE: { fetch: async request => {
+    APP_ENV: 'production',
+    PARTNER_APP: { fetch: async request => {
       const path = new URL(request.url).pathname;
       if (path === '/api/engine/home/inbox') {
         reads.push('GET /api/engine/home/inbox');
@@ -170,18 +170,6 @@ for (const [enabled, width] of [[false, 1440], [true, 1440], [true, 390]]) test(
       }
       return Response.json(mark(args, 'new inbox'));
     } },
-    CARR: { fetch: async request => {
-      if (request.method === 'GET') return Response.json({ error: 'not_found' }, { status: 404 });
-      const { id, params: { name, arguments: args } } = await request.json();
-      if (name === 'read-home-inbox-v5') reads.push(name);
-      let payload = name === 'read-home-inbox-v5' ? snapshot('current inbox') : { ok: true, items: [], deals: [] };
-      if (['snooze-home-inbox', 'settle-home-inbox', 'unsettle-home-inbox'].includes(name)) {
-        writes.push([name, args]);
-        payload = { ok: true, schema_version: 'home-inbox-command.v1',
-          results: args.items.map(item => mark({ ...item, action: name.split('-')[0], until: args.until }, 'current inbox')) };
-      }
-      return Response.json({ jsonrpc: '2.0', id, result: { content: [{ type: 'text', text: JSON.stringify(payload) }] } });
-    } },
   };
   const routeWorker = async route => {
     const request = route.request();
@@ -194,14 +182,14 @@ for (const [enabled, width] of [[false, 1440], [true, 1440], [true, 390]]) test(
     reads.push('dashboard');
     return route.fulfill({ json: dashboardOf(snapshot('new inbox').items.map(item => ({ why: null, ...item }))) });
   });
-  if (enabled) await page.route(/\/\?mode=live$/, async route => {
+  await page.route(/\/\?mode=live$/, async route => {
     const response = await route.fetch();
     const html = (await response.text()).replace('<html ', '<html data-home-today-from-engine ');
     await route.fulfill({ response, body: html });
   });
   await page.clock.install({ time: NOW });
-  await open(enabled ? '/?mode=live#homeEmailFollowups' : '/?mode=live');
-  const reader = enabled ? 'new inbox' : 'current inbox';
+  await open('/?mode=live#homeEmailFollowups');
+  const reader = 'new inbox';
   const inbox = page.getByRole('region', { name: 'Inbox cards', exact: true });
   // One item is open at a time and on a computer it covers the other Inbox rows, so another open item closes first.
   const closeOther = async row => {
@@ -235,42 +223,36 @@ for (const [enabled, width] of [[false, 1440], [true, 1440], [true, 390]]) test(
   assert.equal(await inbox.getByText(/Completed today in Chicago/).count(), 0);
   assert.equal(await page.locator('#appWorkingList').count(), 0);
   assert.equal(await first.textContent(), `${tasks[0].title} (${reader})`);
-  if (enabled) {
-    assert.equal(new URL(page.url()).pathname, '/');
-    assert.equal(new URL(page.url()).hash, '');
-    assert.equal(await inbox.getByRole('navigation', { name: 'Review workflows' }).count(), 0);
-  }
-  if (enabled) {
-    const held = waiting.locator('[data-inbox-row]');
-    await held.getByText(/On hold until Nov 5, 2026/).waitFor();
-    assert.doesNotMatch(await held.innerText(), /needs attention|Ready for your attention/i);
-    assert.equal(await held.getByRole('button').count(), 0);
-    assert.match(await held.getByRole('link', { name: /^Wait for sample terms/ }).getAttribute('href'), /^\/inbox\/card\//);
-  }
+  assert.equal(new URL(page.url()).pathname, '/');
+  assert.equal(new URL(page.url()).hash, '');
+  assert.equal(await inbox.getByRole('navigation', { name: 'Review workflows' }).count(), 0);
+  const held = waiting.locator('[data-inbox-row]');
+  await held.getByText(/On hold until Nov 5, 2026/).waitFor();
+  assert.doesNotMatch(await held.innerText(), /needs attention|Ready for your attention/i);
+  assert.equal(await held.getByRole('button').count(), 0);
+  assert.match(await held.getByRole('link', { name: /^Wait for sample terms/ }).getAttribute('href'), /^\/inbox\/card\//);
   assert.equal(await inbox.locator('[data-inbox-row]').count(), state.items.length);
   assert.equal(await inbox.getByText('needs attention', { exact: true }).count(), 0);
-  assert.equal(await inbox.getByText(/Ready for your attention/).count(), enabled ? 0 : tasks.length);
+  assert.equal(await inbox.getByText(/Ready for your attention/).count(), 0);
   for (const task of tasks) {
     const title = `${task.title} (${reader})`;
     const link = inbox.getByRole('link', { name: title, exact: true });
     assert.equal(await link.count(), 1);
     const card = inbox.locator('[data-inbox-row]').filter({ has: page.getByRole('link', { name: title, exact: true }) });
-    assert.deepEqual(await card.getByRole('button').allTextContents(), enabled
-      ? ['Snooze', 'Drop']
-      : ['Mark done', 'Snooze']);
-    if (enabled) assert.ok(await card.getByRole('checkbox', { name: 'Mark done' }).isEnabled());
+    assert.deepEqual(await card.getByRole('button').allTextContents(), ['Snooze', 'Drop']);
+    assert.ok(await card.getByRole('checkbox', { name: 'Mark done' }).isEnabled());
     assert.equal(await card.getByText('Today', { exact: true }).count(), 1);
     await link.click();
-    const details = (enabled ? page : card).getByRole('region', { name: `Details for ${title}` });
+    const details = page.getByRole('region', { name: `Details for ${title}` });
     assert.equal(await details.getByRole('link', { name: task.label, exact: true }).getAttribute('href'), task.path);
-    if (enabled && task.call) {
+    if (task.call) {
       assert.equal(await details.getByText(/Discussed plans/).textContent(), 'Discussed plans & schedules.');
       assert.equal(await details.locator('blockquote').textContent(), 'Send the plan <today> to R&D.');
     }
     await details.getByRole('button', { name: closeItem }).click();
   }
-  assert.deepEqual(reads, [enabled ? 'dashboard' : 'read-home-inbox-v5']);
-  const today = inbox.getByRole('region', { name: enabled ? 'Your Moves' : 'Reminders', exact: true });
+  assert.deepEqual(reads, ['dashboard']);
+  const today = inbox.getByRole('region', { name: 'Your Moves', exact: true });
   const card = today.locator('[data-inbox-row]').filter({ has: page.getByRole('link', { name: /^Read the sample lease/ }) });
   const undo = page.getByRole('button', { name: 'Undo', exact: true });
   const clickSnooze = async () => {
@@ -284,24 +266,16 @@ for (const [enabled, width] of [[false, 1440], [true, 1440], [true, 390]]) test(
   await card.waitFor({ state: 'detached' });
   assert.equal(writes.length, 1);
   const [door, applied] = writes[0];
-  if (enabled) assert.deepEqual(applied, { item_id: id, base_version: original, action: 'snooze', until: applied.until, idempotency_key: applied.idempotency_key });
-  else assert.deepEqual(applied.items, [{ item_id: id, base_version: original }]);
-  assert.equal(door, enabled ? '/api/engine/home/marks' : 'snooze-home-inbox');
-  if (enabled) {
-    const snoozed = waiting.locator('[data-inbox-row]').filter({ has: page.getByRole('link', { name: /^Read the sample lease/ }) });
-    await snoozed.getByText(/^Snoozed until .* [AP]M$/).waitFor();
-    assert.deepEqual(await snoozed.getByRole('button').allTextContents(), ['Wake']);
-  }
+  assert.deepEqual(applied, { item_id: id, base_version: original, action: 'snooze', until: applied.until, idempotency_key: applied.idempotency_key });
+  assert.equal(door, '/api/engine/home/marks');
+  const snoozed = waiting.locator('[data-inbox-row]').filter({ has: page.getByRole('link', { name: /^Read the sample lease/ }) });
+  await snoozed.getByText(/^Snoozed until .* [AP]M$/).waitFor();
+  assert.deepEqual(await snoozed.getByRole('button').allTextContents(), ['Wake']);
   const snoozedVersion = state.items[0].base_version;
   await undo.click();
   await card.waitFor();
   assert.equal(writes.length, 2);
   assert.notEqual(writes[1][1].idempotency_key, applied.idempotency_key);
-  if (!enabled) {
-    assert.equal(writes[1][0], 'unsettle-home-inbox');
-    assert.deepEqual(writes[1][1].items, [{ item_id: id, base_version: snoozedVersion }]);
-    return;
-  }
   assert.deepEqual(writes[1][1], { item_id: id, base_version: snoozedVersion, action: 'unsnooze', idempotency_key: writes[1][1].idempotency_key });
   assert.equal(await inbox.getByRole('region', { name: 'Action Queue' }).getByRole('checkbox').count(), 0);
   assert.equal(await page.getByRole('button', { name: 'Snooze selected', exact: true }).count(), 0);
@@ -311,7 +285,7 @@ for (const [enabled, width] of [[false, 1440], [true, 1440], [true, 390]]) test(
   await today.getByRole('link', { name: /Read the revised sample lease/ }).waitFor();
   assert.equal(writes.length, 3);
   const notice = { ...state.items[3] };
-  const update = inbox.getByRole('region', { name: enabled ? 'Action Queue' : 'Inbox', exact: true }).locator('[data-inbox-row]')
+  const update = inbox.getByRole('region', { name: 'Action Queue', exact: true }).locator('[data-inbox-row]')
     .filter({ has: page.getByRole('link', { name: /The sample deal moved ahead/ }) });
   await update.getByRole('button', { name: 'Drop', exact: true }).click();
   await confirmDrop('Already reviewed.');
@@ -778,8 +752,11 @@ for (const [width, theme, planner] of [[390, 'light'], [390, 'dark'], [1440, 'li
   const legacy = row(16, 'email_proposal', 'Pat Example · Sample lease', undefined, undefined,
     { item_id: `suggestion:${id(16)}`, kind_label: 'Suggestion', deal_id: null, suggestions: [{ id: id(17) }] });
   let items = [task, followUp, reminder, requirement, completion, meeting, call, feedback, legacy, ownDone, otherDone];
+  let shown;
   let savedStepDescription = 'Send the signed lease';
   const writes = [];
+  await page.route('**/api/engine/home/inbox?view=dashboard&contract=home-inbox.v6', route =>
+    route.fulfill({ json: dashboardOf(shown ? items.filter(item => item.item_id === shown) : items) }));
   await page.route('**/mcp', route => {
     const { name, arguments: args } = route.request().postDataJSON().params;
     let result = { ok: true, items: [], deals: [] };
@@ -826,10 +803,15 @@ for (const [width, theme, planner] of [[390, 'light'], [390, 'dark'], [1440, 'li
   };
   const section = name => page.getByRole('region', { name, exact: true });
   const reminder_ = item => item.action_id !== null;
-  const button = item => reminder_(item) ? card(item).getByRole('button', { name: 'Mark done', exact: true }) : card(item).locator('h3 a');
+  const button = item => reminder_(item) ? card(item).getByRole('checkbox', { name: 'Mark done', exact: true }) : card(item).locator('h3 a');
   await card(task).waitFor();
-  const seeAll = section('Inbox').getByRole('button', { name: /^See all/ });
-  if (await seeAll.count()) await seeAll.click();
+  const gone = item => page.waitForFunction(id =>
+    ![...document.querySelectorAll('[data-inbox-row]')].some(row => row.dataset.inboxRow === id), item.item_id);
+  const show = async item => {
+    shown = item.item_id;
+    await open('/?mode=live');
+    await card(item).waitFor();
+  };
   if (process.env.HOME_CARD_SCREENSHOTS) {
     await mkdir(process.env.HOME_CARD_SCREENSHOTS, { recursive: true });
     await page.evaluate(() => window.scrollTo(0, 0));
@@ -837,6 +819,7 @@ for (const [width, theme, planner] of [[390, 'light'], [390, 'dark'], [1440, 'li
   }
 
   for (const item of [task, followUp, reminder, requirement, completion, meeting, call, feedback]) {
+    await show(item);
     const title = card(item).getByRole('heading', { name: item.title, exact: true });
     assert.ok((await title.evaluate(heading => heading.nextElementSibling?.textContent)).endsWith(item.why));
     const box = await (reminder_(item) ? button(item) : card(item).getByRole('button').first()).boundingBox();
@@ -850,35 +833,42 @@ for (const [width, theme, planner] of [[390, 'light'], [390, 'dark'], [1440, 'li
     assert.deepEqual(violations, []);
   }
   for (const item of [task, followUp, reminder, requirement, completion, meeting, call, feedback]) {
+    await show(item);
     const actions = await card(item).getByRole('button').allTextContents();
-    if (reminder_(item)) assert.deepEqual(actions, ['Mark done', 'Snooze', 'Drop']);
+    if (reminder_(item)) assert.deepEqual(actions, ['Snooze', 'Drop']);
     else assert.ok(actions.includes('Snooze') && !actions.includes('Review'), `${item.title} snoozes from its row: ${actions}`);
   }
+  await show(task);
   await card(task).getByText('1 day late', { exact: false }).waitFor();
   assert.equal(await card(ownDone).count(), 0);
   assert.equal(await card(otherDone).count(), 0);
+  await show(legacy);
   assert.deepEqual(await card(legacy).getByRole('button').allTextContents(), ['Snooze', 'Drop']);
 
+  await show(meeting);
   await button(meeting).click();
-  await card(meeting).getByText(/From this meeting.*Nov 2/).waitFor();
-  await card(meeting).getByRole('button', { name: closeAny }).click();
+  await page.getByText(/From this meeting.*Nov 2/).waitFor();
+  await page.getByRole('region', { name: /Details for/ }).getByRole('button', { name: closeAny }).click();
+  await show(call);
   await button(call).click();
-  await card(call).getByText(/From your call.*Nov 2/).waitFor();
+  await page.getByText(/From your call.*Nov 2/).waitFor();
   assert.equal(await card(meeting).getByRole('region', { name: /Details for/ }).count(), 0);
-  await card(call).getByRole('button', { name: 'Accept', exact: true }).click();
-  await card(call).waitFor({ state: 'detached' });
+  await page.getByRole('region', { name: /Details for/ }).getByRole('button', { name: 'Accept', exact: true }).click();
+  await gone(call);
   assert.deepEqual(writes.at(-1), ['decide-engine-home-proposal', id(13), 'accept']);
   await closeOpen();
+  await show(completion);
   await button(completion).click();
-  const detail = card(completion).getByRole('region', { name: /Details for/ });
+  const detail = page.getByRole('region', { name: /Details for/ });
   await detail.getByText('Discussed the plan.', { exact: true }).waitFor();
   assert.equal(await detail.getByRole('link', { name: 'Example Dental', exact: true }).getAttribute('href'), stepUrl(reviewStep));
   await detail.getByRole('button', { name: 'Yes, it’s done', exact: true }).click();
-  await card(completion).waitFor({ state: 'detached' });
+  await gone(completion);
   await closeOpen();
   assert.deepEqual(writes.at(-1), ['decide-engine-home-proposal', id(8), 'accept']);
+  await show(feedback);
   await button(feedback).click();
-  const feedbackReview = card(feedback).getByRole('region', { name: /Details for/ });
+  const feedbackReview = page.getByRole('region', { name: /Details for/ });
   await feedbackReview.getByText(feedback.why, { exact: true }).waitFor();
   await feedbackReview.getByRole('link', { name: 'Open property', exact: true }).click();
   if (planner) await page.locator('html[data-deal-tours-from-engine]').waitFor({ state: 'attached' });
@@ -888,21 +878,25 @@ for (const [width, theme, planner] of [[390, 'light'], [390, 'dark'], [1440, 'li
   assert.equal(await propertyView.getByText('200 Other Suite', { exact: true }).count(), 0);
   assert.deepEqual(tourRequests, []);
   await open('/?mode=live');
+  await show(feedback);
   await button(feedback).click();
   await feedbackReview.getByRole('button', { name: 'Done', exact: true }).click();
-  await card(feedback).waitFor({ state: 'detached' });
+  await gone(feedback);
   await closeOpen();
   assert.deepEqual(writes.at(-1), ['save-engine-home-mark', feedback.item_id, 'done']);
+  await show(task);
   await button(task).click();
-  await card(task).waitFor({ state: 'detached' });
+  await gone(task);
   assert.deepEqual(writes.at(-1), ['end-engine-home-step', step, 'done']);
   // A checklist item opens beside the list; its record link opens the item on the deal page.
+  await show(reminder);
   await button(reminder).click();
-  await card(reminder).locator('a.inbox-source').click();
+  await page.locator('.home-inline-review a.inbox-source').click();
   await page.getByRole('dialog', { name: 'Review lease clauses', exact: true }).waitFor();
   await open('/?mode=live');
+  await show(requirement);
   await button(requirement).click();
-  await card(requirement).locator('a.inbox-source').click();
+  await page.locator('.home-inline-review a.inbox-source').click();
   await page.getByText('Example attorney memo', { exact: true }).waitFor();
   await open(`${stepUrl(step)}&mode=live`);
   const completedStep = page.getByRole('region', { name: 'Completed step', exact: true });
@@ -952,6 +946,8 @@ for (const width of [390, 1440]) test(`Follow-up destinations retain exact steps
   };
   await page.addInitScript(() => localStorage.setItem('doctorcre.visual-preferences', JSON.stringify({ walkthroughSeen: { joe: true } })));
   await page.route('**/auth/session', route => route.fulfill({ json: { actor: { slug: 'joe' }, csrf_token: 'synthetic' } }));
+  await page.route('**/api/engine/home/inbox?view=dashboard&contract=home-inbox.v6', route =>
+    route.fulfill({ json: dashboardOf(inbox.items) }));
   await page.route('**/mcp', route => {
     const { id, params } = route.request().postDataJSON();
     const board = { schema_version: 'local-deals-board.v2', actor: 'joe', deals: [], board_from_engine: true, engine_prospects: true, next_deal_saves: true };
@@ -983,8 +979,8 @@ for (const width of [390, 1440]) test(`Follow-up destinations retain exact steps
     const isProspect = id !== relationshipStep;
     await open('/?mode=live');
     const link = page.getByRole('link', { name: title, exact: true });
-    if (isProspect) {
-      await page.getByRole('region', { name: 'Reminders', exact: true }).waitFor();
+    if (id === completedStep) {
+      await page.getByRole('region', { name: 'Your Moves', exact: true }).waitFor();
       assert.equal(await link.count(), 0);
       await open(tasks.find(([stepId]) => stepId === id)[2]);
     } else {
@@ -1016,8 +1012,8 @@ for (const fragment of ['homeCallTasks', 'homeEmailFollowups', 'homeOverdueRevie
   const run = await scenario(t, { root: join(outDir, 'site'), now: NOW, page: {} });
   const { page } = run;
   await run.open(`/?review=2#${fragment}`);
-  await page.waitForURL(`**/review-workflows?review=2#${fragment}`, { timeout: 5000 });
-  await page.getByRole('main').getByRole('link', { name: 'Home', exact: true }).waitFor();
+  await page.waitForURL(url => url.pathname === '/' && url.search === '?review=2' && !url.hash, { timeout: 5000 });
+  await page.locator('#homeRoot[data-home-ready]').waitFor();
 });
 
 test('Calendar rail stays empty with no Page tools at narrow desktop sizes', async t => {
@@ -1297,7 +1293,7 @@ for (const scenario of ['after refreshing a conflict', 'without a current step',
     if (request.postDataJSON().params.name !== 'decide-engine-home-proposal') return route.fallback();
     const response = await worker.fetch(new Request(request.url(), {
       method: request.method(), headers: request.headers(), body: request.postData(),
-    }), { APP_ENV: 'production', ENGINE: { fetch: async engineRequest => {
+    }), { APP_ENV: 'production', PARTNER_APP: { fetch: async engineRequest => {
       assert.equal(new URL(engineRequest.url).pathname, `/api/engine/proposals/${proposalId}/decision`);
       const body = await engineRequest.json();
       writes.push(body);
@@ -3098,7 +3094,7 @@ for (const width of [390, 1440]) test(`Home links open exact mailbox reviews wit
         method: request.method(), headers: request.headers(), body: request.postData(),
       }), {
         APP_ENV: 'production',
-        ENGINE: { fetch: async request => {
+        PARTNER_APP: { fetch: async request => {
           const [, , , collection, reviewId, action] = new URL(request.url).pathname.split('/');
           if (collection === 'home') {
             if (reviewId !== 'cards') return Response.json(snapshot([]));
@@ -3819,7 +3815,7 @@ async function homeDropFixture(t, width, { items, invalidDrop = false, theme, pa
   const writes = [];
   const env = {
     APP_ENV: 'production',
-    ENGINE: { fetch: async request => {
+    PARTNER_APP: { fetch: async request => {
       const path = new URL(request.url).pathname;
       if (path === '/api/engine/home/inbox') return Response.json({
         ok: true, schema_version: 'home-inbox.v5', truncated: false, limit: 1000, working_collapsed: true,
@@ -3860,12 +3856,6 @@ async function homeDropFixture(t, width, { items, invalidDrop = false, theme, pa
         return Response.json({ draft_id: draftId, version: body.version + 1, status: 'dismissed' });
       }
       assert.fail(`Unexpected engine write: ${path}`);
-    } },
-    CARR: { fetch: async request => {
-      if (request.method === 'GET') return Response.json({ error: 'not_found' }, { status: 404 });
-      const { id: rpc } = await request.json();
-      const payload = { ok: true, items: [], deals: [] };
-      return Response.json({ jsonrpc: '2.0', id: rpc, result: { content: [{ type: 'text', text: JSON.stringify(payload) }] } });
     } },
   };
   await page.route('**/mcp', async route => {

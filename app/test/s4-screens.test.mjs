@@ -46,27 +46,25 @@ async function national(t){
   const browser=await chromium.launch();t.after(()=>browser.close());
   const page=await browser.newPage();
   const source=await read('js/app.js');
-  await page.route('**/js/app.js',route=>route.fulfill({contentType:'text/javascript',body:source+'\nglobalThis.s4App={state,startAgenda,advanceAgenda,finishAgenda,renderConfirms,loadConfirms};'}));
+  await page.route('**/js/app.js',route=>route.fulfill({contentType:'text/javascript',body:source+'\nglobalThis.s4App={state,startAgenda,advanceAgenda,finishAgenda};'}));
   await page.route('**/api/**',route=>route.fulfill({json:{}}));
   await page.goto(`${server.origin}/deals?view=national&mode=fixture`);
   await page.waitForFunction(()=>window.s4App?.state.deals.size>0);
   await page.evaluate(()=>{const a=window.s4App;a.state.accountId='demo-account';a.state.deals=new Map([['demo-deal',{id:'demo-deal',name:'Synthetic agenda deal',account_client_id:'demo-account',workspace_kind:'national_account',phase:'active'}]]);});
   return page;
 }
-for(const operation of ['startReview','reviewDeal','endReview','resolveConfirm']) test(`F04 ${operation} rejection is visible and outcome check reuses the request`,async t=>{
+for(const operation of ['startReview','reviewDeal','endReview']) test(`F04 ${operation} rejection is visible and outcome check reuses the request`,async t=>{
   const page=await national(t);
   const errors=[];page.on('pageerror',e=>errors.push(e.message));
   await page.evaluate(async operation=>{
     const a=window.s4App;
     if(operation==='reviewDeal'||operation==='endReview') await a.startAgenda();
     a.state.client[operation]=async args=>{window.s4Requests??=[];window.s4Requests.push(args);throw new Error('synthetic network failure');};
-    if(operation==='resolveConfirm'){a.state.confirms=[{id:'demo-proposal',label:'Demo suggestion'}];a.renderConfirms();}
   },operation);
   if(operation==='reviewDeal'||operation==='endReview') assert.equal(await page.locator('#agendaPanel').isVisible(),true,await page.locator('#screenActionStatus').textContent());
   if(operation==='startReview') await page.evaluate(()=>{void window.s4App.startAgenda();});
   if(operation==='reviewDeal') await page.locator('#agendaReviewed').click();
   if(operation==='endReview') await page.locator('#agendaEnd').click();
-  if(operation==='resolveConfirm') await page.locator('[data-confirm=yes]').dispatchEvent('click');
   await page.locator('[data-screen-outcome]').waitFor({state:'visible',timeout:2500});
   assert.match(await page.locator('[data-screen-outcome]').textContent(),/not be confirmed|unknown/i);
   await page.locator('[data-screen-retry]').click();
@@ -108,38 +106,4 @@ for(const failure of [401,403,503,'malformed','refusal','timeout']) test(`F04 ag
     assert.equal(await page.evaluate(()=>window.s4App.state.deals.size),0);
   }
   assert.deepEqual(errors,[]);
-});
-
-test('the save switch hides existing call confirmations on National Accounts', async t => {
-  const page = await national(t);
-  const dock = page.locator('#confirmDock');
-  await page.evaluate(async () => {
-    window.s4App.state.client.getPendingConfirms = async () => ({ proposals: [{ id: 'demo', label: 'Demo call suggestion' }] });
-    await window.s4App.loadConfirms();
-  });
-  await dock.getByText('Demo call suggestion').waitFor();
-  await page.evaluate(async () => {
-    document.documentElement.setAttribute('data-deals-saves-from-engine', '');
-    await window.s4App.loadConfirms();
-  });
-  assert.equal(await dock.isVisible(), false);
-});
-
-test('F06 capture queue failure has visible retry; a late success cannot restore denied suggestions',async t=>{
-  const page=await national(t);
-  await page.evaluate(async()=>{
-    window.s4App.state.client.getPendingConfirms=async()=>{throw Object.assign(new Error('synthetic failure'),{status:503});};
-    await window.s4App.loadConfirms();
-  });
-  assert.match(await page.locator('#confirmDock').textContent(),/Suggestions unavailable/);
-  await page.evaluate(()=>{
-    window.s4App.state.client.getPendingConfirms=()=>new Promise(resolve=>{window.s4LateConfirms=resolve;});
-    void window.s4App.loadConfirms();
-    window.s4App.state.client.startReview=async()=>{throw Object.assign(new Error('denied'),{status:401});};
-    void window.s4App.startAgenda();
-  });
-  await page.locator('[data-screen-outcome] a').waitFor();
-  await page.evaluate(()=>window.s4LateConfirms({proposals:[{id:'late-private',label:'Previous private suggestion'}]}));
-  await page.waitForTimeout(30);
-  assert.doesNotMatch(await page.locator('#confirmDock').textContent(),/Previous private suggestion/);
 });

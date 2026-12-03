@@ -17,7 +17,6 @@ import type { DocLinkRequest } from "../doc-link";
 import { mountLiveRefresh } from "../live-channel";
 import type { mountRecordPanel } from "../record-panel";
 import { SendOutcomeBadge } from "../send-outcome-badge";
-import { HomeWatchDetail } from "../watches/home-detail.tsx";
 import { HomeActions, inQueue, MovesFilters, type QueueFilter, QueueFilters } from "./actions";
 import {
   type AttentionFilter,
@@ -1524,7 +1523,6 @@ function Inbox({
     const deepLinked = item_id === item.item_id && !open && (
       <>
         {!directUrl && linkedRecord}
-        {item.source_type === "notification" && <HomeWatchDetail open_url={item.open_url} />}
         {item.open_url && !source && <p role="status">This link can't be opened here.</p>}
       </>
     );
@@ -1690,7 +1688,6 @@ function Inbox({
             {item.source_type === "email_proposal" && !reviewClient && (
               <p>The email and draft are unavailable for this card.</p>
             )}
-            {item.source_type === "notification" && <HomeWatchDetail open_url={item.open_url} />}
           </>
         )}
       </ReviewCard>

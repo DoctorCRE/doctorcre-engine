@@ -7,7 +7,7 @@ import { expect as baseExpect } from "@playwright/test";
 import { buildArtifact } from "../scripts/artifact.mjs";
 import { createQaServer } from "../scripts/qa-fixture-server.mjs";
 import { temporaryDirectory } from "../scripts/temp-directory.mjs";
-import { chromium, WAIT_MS } from "./browser-harness.mjs";
+import { chromium, quietLiveSocket, WAIT_MS } from "./browser-harness.mjs";
 
 const expect = baseExpect.configure({ timeout: WAIT_MS });
 const root = fileURLToPath(new URL("../", import.meta.url));
@@ -31,8 +31,12 @@ test("Calendar reads once and shows dates and next steps in the visible period",
   for (const width of [390, 1440])
     for (const theme of ["light", "dark"]) {
       await t.test(`${width} ${theme}`, async (t) => {
-        const page = await browser.newPage({ viewport: { width, height: 900 }, reducedMotion: "reduce" });
+        const { page, close } = await browser.newRoutedPage({
+          viewport: { width, height: 900 },
+          reducedMotion: "reduce",
+        });
         const reads: string[] = [];
+        await quietLiveSocket(page);
         await page.clock.install({ time: new Date("2026-10-20T15:00:00Z") });
         await page.addInitScript((theme) => {
           localStorage.setItem("doctorcre.visual-preferences", JSON.stringify({ theme }));
@@ -385,7 +389,7 @@ test("Calendar reads once and shows dates and next steps in the visible period",
             await expect(updated).toHaveCount(0);
           });
         } finally {
-          await page.close();
+          await close();
         }
       });
     }

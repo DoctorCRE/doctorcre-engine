@@ -6180,6 +6180,16 @@ for (const width of [1440, 1280, 390]) {
                 : [];
             return Response.json({ ...result, detail: { ...detail(exact), correspondence: filed } });
           }
+          if (pathname === "/api/engine/home/inbox") {
+            const empty = { count: 0, items: [] };
+            return Response.json({
+              ok: true,
+              schema_version: "home-inbox.v6",
+              reminders: empty,
+              inbox: empty,
+              waiting: empty,
+            });
+          }
           if (pathname === "/api/engine/quiet-follow-ups") return Response.json(emptyQuietFollowUps());
           const leadVisitMatch = /^\/api\/engine\/records\/lead\/([^/]+)\/visits$/.exec(pathname);
           if (leadVisitMatch) {

@@ -1164,7 +1164,7 @@ test("cover take saves once with the signed-in partner stamp and refuses stale s
 		attempts.map(async (args) => {
 			const response = await request(actor, path, {
 				method: "POST",
-				headers: { Cookie: `__Host-dealroom_session=${args.idempotency_key}` },
+				headers: { Cookie: `__Host-example_session=${args.idempotency_key}` },
 				body: JSON.stringify(args),
 			});
 			return [

@@ -7,7 +7,7 @@ import { expect as baseExpect } from "@playwright/test";
 import { buildArtifact } from "../scripts/artifact.mjs";
 import { createQaServer } from "../scripts/qa-fixture-server.mjs";
 import { temporaryDirectory } from "../scripts/temp-directory.mjs";
-import { chromium, WAIT_MS } from "./browser-harness.mjs";
+import { chromium, quietLiveSocket, WAIT_MS } from "./browser-harness.mjs";
 
 const expect = baseExpect.configure({ timeout: WAIT_MS });
 const root = fileURLToPath(new URL("../", import.meta.url));
@@ -56,6 +56,7 @@ test("The whole month fits on one screen, with or without the day sheet beside i
         try {
           await page.clock.install({ time: new Date("2026-10-20T15:00:00Z") });
           await page.addInitScript(() => localStorage.setItem("doctorcre:today", "closed"));
+          await quietLiveSocket(page);
           await page.route("**/*", async (route) => {
             const request = route.request();
             const url = new URL(request.url());

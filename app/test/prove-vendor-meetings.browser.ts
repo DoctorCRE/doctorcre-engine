@@ -62,26 +62,23 @@ async function fixture(t: import("node:test").TestContext, mode = "ready", sourc
     env: {
       APP_ENV: "production",
       GIT_SHA: source,
-      CARR: {
-        fetch: async (request) => {
+      WORKSPACE_COMMAND_CENTER_READ_ENABLED: "true",
+      PARTNER_APP: {
+        async fetch(request: Request) {
           const url = new URL(request.url);
-          if (url.pathname.startsWith("/api/v1/business/")) return Response.json(directoryFixture(request.url));
-          if (url.pathname === "/mcp") {
-            const body = await request.json();
-            if (
-              mode === "research-429" &&
-              body.params.name === "read-vendor-meetings" &&
-              body.params.arguments.view === "research"
-            )
-              return new Response("Too many requests", { status: 429 });
-            const payload = body.params.name === "read-vendor-meetings" ? recordings[body.params.arguments.view] : {};
-            return Response.json({
-              jsonrpc: "2.0",
-              id: body.id,
-              result: { content: [{ type: "text", text: JSON.stringify(payload) }] },
-            });
+          if (url.pathname === "/auth/session")
+            return Response.json({ actor: { slug: "joe" }, csrf_token: "synthetic" });
+          if (url.pathname.startsWith("/api/engine/vendors")) {
+            url.pathname = url.pathname.replace("/api/engine", "/api/v1/business");
+            return Response.json(directoryFixture(url.href));
           }
-          return new Response("signed in");
+          if (url.pathname === "/api/engine/vendor-meetings") {
+            const view = url.searchParams.get("view");
+            if (mode === "research-429" && view === "research")
+              return new Response("Too many requests", { status: 429 });
+            if (view === "research" || view === "suggested") return Response.json(recordings[view]);
+          }
+          return Response.json({ error: "not_found" }, { status: 404 });
         },
       },
     },

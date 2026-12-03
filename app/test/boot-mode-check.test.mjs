@@ -15,9 +15,10 @@ test('reviewed DoctorCRE hosts boot as live and identify the production surface'
   }
 });
 
-test('the legacy Deal Room hostname stays outside the live boot allowlist', () => {
-  const boot = resolveDealroomBoot({ hostname: 'dealroom.doctorcre.com', search: '' });
-  assert.equal(boot.mode, 'fixture');
+test('retired CARR hosts stay outside the live boot allowlist', () => {
+  for (const hostname of ['dealroom.doctorcre.com', 'carr-mcp-staging.joe-bookout-carr-us.workers.dev']) {
+    assert.equal(resolveDealroomBoot({ hostname, search: '' }).mode, 'fixture');
+  }
 });
 
 test('local and unknown hosts stay explicitly fixture-only', () => {

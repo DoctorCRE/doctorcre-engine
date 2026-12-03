@@ -63,18 +63,23 @@ test("views, keyboard selection, refresh, source change and retirement at both w
     assets,
     env: {
       APP_ENV: "fixture",
-      CARR: {
+      PARTNER_APP: {
         fetch: async (request: Request) => {
-          if (new URL(request.url).pathname !== "/mcp")
+          const url = new URL(request.url);
+          if (url.pathname === "/auth/session")
             return Response.json({ actor: { slug: "example-partner" }, csrf_token: "synthetic" });
-          const body = await request.json();
-          const name = body.params.name;
+          const name =
+            url.pathname === "/api/engine/leads"
+              ? "lead-board"
+              : url.pathname === "/api/engine/quiet-follow-ups"
+                ? "quiet-follow-ups"
+                : url.pathname;
           calls.push(name);
           if (name === "lead-board" && ["denied", "stale"].includes(failure))
             return failure === "denied" ? new Response("", { status: 403 }) : new Response("", { status: 503 });
           const payload =
             name === "lead-board"
-              ? { ...board(), ...(body.params.arguments.lead_id ? { detail: current } : {}) }
+              ? { ...board(), ...(url.searchParams.has("lead_id") ? { detail: current } : {}) }
               : name === "quiet-follow-ups"
                 ? {
                     schema_version: "quiet-follow-ups.v1",
@@ -102,11 +107,7 @@ test("views, keyboard selection, refresh, source change and retirement at both w
             mutate(invalid.reachability);
             payload.leads.push(research, invalid);
           }
-          return Response.json({
-            jsonrpc: "2.0",
-            id: body.id,
-            result: { content: [{ type: "text", text: JSON.stringify(payload) }] },
-          });
+          return Response.json(payload);
         },
       },
     },
@@ -293,25 +294,15 @@ test("natural production proof observer checks real fixture UI and refuses a cha
       ]),
       env: {
         APP_ENV: "fixture",
-        CARR: {
+        PARTNER_APP: {
           fetch: async (request: Request) => {
-            if (new URL(request.url).pathname !== "/mcp")
+            const url = new URL(request.url);
+            if (url.pathname === "/auth/session")
               return Response.json({ actor: { slug: "example-partner" }, csrf_token: "synthetic" });
-            const body = await request.json();
-            const payload =
-              body.params.name === "lead-board"
-                ? {
-                    ...board,
-                    ...(body.params.arguments.lead_id
-                      ? { detail: leads.find((row) => row.id === body.params.arguments.lead_id) }
-                      : {}),
-                  }
-                : { error: "unsupported_fixture_read" };
-            return Response.json({
-              jsonrpc: "2.0",
-              id: body.id,
-              result: { content: [{ type: "text", text: JSON.stringify(payload) }] },
-            });
+            const id = url.searchParams.get("lead_id");
+            if (url.pathname === "/api/engine/leads")
+              return Response.json({ ...board, ...(id && { detail: leads.find((row) => row.id === id) }) });
+            return Response.json({ error: "unsupported_fixture_read" }, { status: 404 });
           },
         },
       },

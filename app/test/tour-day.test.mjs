@@ -29,7 +29,7 @@ test("accepted route order, stable property identity, safe call links and honest
   const calls = [], client = createDayClient({ fetchImpl: async path => { calls.push(path); return Response.json({ actor: { slug: "synthetic-partner" }, csrf_token: "synthetic-token" }); } });
   const session = await client.session(); assert.match(session.scope, /^[a-f0-9]{64}$/); assert.equal(client.scope, session.scope);
   assert.equal(client.capabilities.voiceNotes, false); assert.equal(client.submitNote, undefined);
-  assert.deepEqual(calls, ["/auth/session", "/api/system-work/session"]);
+  assert.deepEqual(calls, ["/auth/session"]);
   assert.match(noteState(base()), /Saved on phone.*Filing unavailable/);
 });
 

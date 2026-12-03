@@ -1,5 +1,6 @@
 import { fileURLToPath } from 'node:url';
 import { realpath } from 'node:fs/promises';
+import { homeReminder, homeReminderDashboard } from '../test/fixtures/home-reminder.ts';
 import { businessDay } from '../js/business-date.js';
 import { appAssetSnapshot } from './fixture-app-assets.mjs';
 import { startWorkerFixture } from './fixture-http.mjs';
@@ -12,7 +13,28 @@ assets.set('/api/engine/home/today', { contentType: 'application/json', body: JS
   meetings: { state: 'empty', items: [] },
   reminders: { state: 'empty', late: [], upcoming: [] },
 }) });
+assets.set('/api/engine/home/inbox', { contentType: 'application/json', body: JSON.stringify({
+  ...homeReminderDashboard, reminders: { count: 1, items: [{ ...homeReminder, due_on: null }] },
+}) });
+assets.set('/api/engine/weekly-reviews', { contentType: 'application/json', body: JSON.stringify({ items: [] }) });
+const chats = ['Sample lease chat', 'Sample timing chat'].map((title, index) => ({
+  id: `11111111-1111-4111-8111-11111111111${index}`, title, created_at: '2026-11-15T18:00:00Z',
+}));
+const partner = {
+  async fetch(request) {
+    const path = new URL(request.url).pathname;
+    if (path === '/api/engine/deals') return Response.json({ schema_version: 'local-deals-board.v2', actor: 'joe', deals: [] });
+    if (path === '/api/engine/doc/conversations') return Response.json({ conversations: chats, next_before: null });
+    const conversation = chats.find(chat => path === `/api/engine/doc/conversations/${chat.id}`);
+    if (conversation) return Response.json({ conversation, turns: [{
+      id: '22222222-2222-4222-8222-222222222222', idempotency_key: '33333333-3333-4333-8333-333333333333', position: 1, created_at: conversation.created_at,
+      question: conversation.title, state: 'answered', context: null, draft_review: null, waiting_reason: null,
+      answer: { kind: 'answer', text: 'Here is the synthetic answer.', sources: [], proposal: null }, confirmation: null,
+    }] });
+    return new Response(null);
+  },
+};
 const server = await startWorkerFixture({routes:assets,demo:true,port:Number(process.env.PORT || 8787),
-  env:{APP_ENV:'fixture',GIT_SHA:'0'.repeat(40),CARR:{fetch:async () => new Response(null)}}});
+  env:{APP_ENV:'fixture',GIT_SHA:'0'.repeat(40),PARTNER_APP:partner,WORKSPACE_COMMAND_CENTER_READ_ENABLED:'true'}});
 console.log(`DoctorCRE fixture server: ${server.origin}`);
 for (const signal of ['SIGTERM','SIGINT']) process.on(signal,() => server.close().then(() => process.exit(0)));

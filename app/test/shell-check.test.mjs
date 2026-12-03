@@ -43,7 +43,7 @@ function withBadgeDocument(id, run) {
 }
 
 test("B12b-shell-1: a positive unread_count shows the badge with the number and a plural aria-label", () => withBadgeDocument("navUnreadBadge", async (badge) => {
-  const client = { notificationFeed: async (args) => { assert.deepEqual(args, { limit: 1 }); return { unread_count: 3, notifications: [] }; } };
+  const client = { updatesCount: async () => { return { unread_count: 3, notifications: [] }; } };
   await mountNotificationBadge(client);
   assert.equal(badge.hidden, false);
   assert.equal(badge.textContent, "3");
@@ -60,7 +60,7 @@ test("the badge counts engine updates from the lightweight count endpoint once u
     };
     try {
       await mountNotificationBadge({
-        notificationFeed: async () => { throw new Error("the old feed is not read"); },
+        updatesCount: async () => { throw new Error("the old feed is not read"); },
         updates: async () => { throw new Error("the full updates feed is not read for the badge"); },
         updatesCount: async () => ({ unread_count: 2 }),
       });
@@ -166,7 +166,7 @@ test("engine badge visibility return polls /api/engine/updates/count and never /
 });
 
 test("B12b-shell-2: exactly one unread notification gets the singular aria-label", () => withBadgeDocument("navUnreadBadge", async (badge) => {
-  const client = { notificationFeed: async () => ({ unread_count: 1, notifications: [] }) };
+  const client = { updatesCount: async () => ({ unread_count: 1, notifications: [] }) };
   await mountNotificationBadge(client);
   assert.equal(badge.hidden, false);
   assert.equal(badge.textContent, "1");
@@ -174,7 +174,7 @@ test("B12b-shell-2: exactly one unread notification gets the singular aria-label
 }));
 
 test("B12b-shell-3: zero unread hides the badge and clears any label — a zero is never printed", () => withBadgeDocument("navUnreadBadge", async (badge) => {
-  const client = { notificationFeed: async () => ({ unread_count: 0, notifications: [] }) };
+  const client = { updatesCount: async () => ({ unread_count: 0, notifications: [] }) };
   await mountNotificationBadge(client);
   assert.equal(badge.hidden, true);
   assert.equal(badge.textContent, "");
@@ -182,7 +182,7 @@ test("B12b-shell-3: zero unread hides the badge and clears any label — a zero 
 }));
 
 test("B12b-shell-4: a rejected read hides the badge instead of drawing an error or a stale number", () => withBadgeDocument("navUnreadBadge", async (badge) => {
-  const client = { notificationFeed: async () => { throw new Error("refused"); } };
+  const client = { updatesCount: async () => { throw new Error("refused"); } };
   await mountNotificationBadge(client);
   assert.equal(badge.hidden, true);
   assert.equal(badge.textContent, "");
@@ -190,7 +190,7 @@ test("B12b-shell-4: a rejected read hides the badge instead of drawing an error 
 }));
 
 test("B12b-shell-5: a malformed payload (no integer unread_count) hides the badge rather than printing NaN or undefined", () => withBadgeDocument("navUnreadBadge", async (badge) => {
-  const client = { notificationFeed: async () => ({ unread_count: "3", notifications: [] }) };
+  const client = { updatesCount: async () => ({ unread_count: "3", notifications: [] }) };
   await mountNotificationBadge(client);
   assert.equal(badge.hidden, true);
   assert.equal(badge.textContent, "");
@@ -198,14 +198,14 @@ test("B12b-shell-5: a malformed payload (no integer unread_count) hides the badg
 
 test("B12b-shell-6: a page with no badge element in its markup is a silent no-op, and a client that is never called is never polled", () => withBadgeDocument("otherId", async () => {
   let calls = 0;
-  const client = { notificationFeed: async () => { calls += 1; return { unread_count: 5, notifications: [] }; } };
+  const client = { updatesCount: async () => { calls += 1; return { unread_count: 5, notifications: [] }; } };
   await mountNotificationBadge(client, { elementId: "navUnreadBadge" });
   assert.equal(calls, 0, "no element, no request — this is the pages that carry no shared shell at all");
 }));
 
 test("B12b-shell-7: one call, one read — nothing here polls", () => withBadgeDocument("navUnreadBadge", async () => {
   let calls = 0;
-  const client = { notificationFeed: async () => { calls += 1; return { unread_count: 2, notifications: [] }; } };
+  const client = { updatesCount: async () => { calls += 1; return { unread_count: 2, notifications: [] }; } };
   await mountNotificationBadge(client);
   assert.equal(calls, 1);
 }));
@@ -224,7 +224,7 @@ test("returning to an open page refreshes its unread badge once, and a failed re
   globalThis.document = document;
   globalThis.window = { setTimeout, clearTimeout, addEventListener: (name, listener) => listeners.set(`win:${name}`, listener) };
   let calls = 0;
-  const client = { notificationFeed: async () => {
+  const client = { updatesCount: async () => {
     calls += 1;
     if (calls === 2) throw new Error("synthetic refusal");
     return { unread_count: calls === 1 ? 3 : 1 };
@@ -270,7 +270,7 @@ test("an older initial unread response cannot overwrite the returned page's newe
   globalThis.window = { setTimeout, clearTimeout, addEventListener: (name, listener) => listeners.set(`win:${name}`, listener) };
   let finishFirst;
   let calls = 0;
-  const client = { notificationFeed: () => {
+  const client = { updatesCount: () => {
     calls += 1;
     return calls === 1
       ? new Promise((resolve) => { finishFirst = resolve; })

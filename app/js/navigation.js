@@ -83,9 +83,7 @@ export function mountNavigation(root = document, pathname = root.defaultView?.lo
     else root.defaultView.addEventListener("load", activate, { once: true });
   }
   if (!root.documentElement.hasAttribute("data-first-paint") || !host.firstElementChild) {
-    const engineSignIn = root.documentElement.dataset.partnerSignIn === "engine";
-    const items = engineSignIn ? navigationItems.filter(item => !item.carrOnly) : navigationItems;
-    host.innerHTML = appShellMarkup(pathname, location?.search || "", items);
+    host.innerHTML = appShellMarkup(pathname, location?.search || "");
   }
   const moreButton = host.querySelector(".app-shell-more-toggle");
   const moreList = host.querySelector(".app-shell-more-list");

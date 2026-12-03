@@ -1148,7 +1148,6 @@ const FOLLOW_UP_SENDERS = {
   'resolve-critical-date': request => state.client.resolveCriticalDate(request),
   'decide-engine-deal-email': request => state.client.decideDealEmail(request),
   'update-deal': (request) => state.client.updateDeal(request),
-  'register-client-portal': (request) => state.client.registerClientPortal(request),
   'undo-invoice-close': (request) => state.client.undoInvoiceClose(request),
 };
 const newItemKey = deal => `new-item:${deal}`;
@@ -1260,16 +1259,7 @@ async function runFollowUp(operationKey, step) {
     newKey: uuidv4,
     call: (request) => send(request),
   });
-  if (step.verb === 'register-client-portal' && result.started) {
-    const entry = operations.get(operationKey);
-    if (entry?.args?.password) delete entry.args.password;
-  }
   if (updateActor !== null && updateActor !== state.selfActor) return result;
-  let dockRequest = result.request;
-  if (step.verb === 'register-client-portal' && dockRequest) {
-    dockRequest = { ...dockRequest };
-    delete dockRequest.password;
-  }
   const reload = decidesEmail
     ? ['already_decided', 'not_found', 'deal_email_routing_changed'].includes(result.code)
     : fromEngine && result.code === 'version_conflict';
@@ -1278,9 +1268,8 @@ async function runFollowUp(operationKey, step) {
     status: result.status === 'blocked' ? 'unknown' : result.status,
     reason: (fromEngine && result.hint) || result.message || null,
     // eslint-disable-next-line no-restricted-syntax -- Only another dock action can resend the retained follow-up; this receipt exposes retry state.
-    retry: !reload && (result.status === 'blocked' || result.retry), reload, canDispatch: !decidesEmail, undo: false, request: dockRequest,
+    retry: !reload && (result.status === 'blocked' || result.retry), reload, canDispatch: !decidesEmail, undo: false, request: result.request,
   });
-  if (step.verb === 'register-client-portal' && result.status === 'ok') state.boardSync.requestRefresh('client-portal');
   if (fromEngine && result.status === 'ok') {
     state.boardSync?.requestRefresh('after-write');
     if (state.panelDeal === args.deal) await refreshPanel({ changed: true });
@@ -2846,8 +2835,6 @@ function workspaceHtml(detail, engineMode = privateSession()?.engineSignIn) {
   const controlsAvailable = (state.deals.has(d.id) || (state.nextDealSaves && Number.isSafeInteger(d.seen))) && !ended;
   const canAddCriticalDate = canAddDealDate(detail);
   const phaseMove = !fromEngine && !ended ? autoHtml(d) : '';
-  const websiteSetup = !fromEngine && !d.client_portal_url && controlsAvailable
-    ? clientPortalSetupHtml() : '';
   const stepsHtml = (tail = '') => `<section class="deal-opening-snapshot" aria-label="Deal snapshot">
       <div data-detail-read="step-overview">
       ${renderInvoiceClose(d, state.nextDealSaves)}
@@ -2893,7 +2880,6 @@ function workspaceHtml(detail, engineMode = privateSession()?.engineSignIn) {
     <section id="panelEmailFollowups" aria-label="Email follow-ups"><p role="status">Updating email follow-ups…</p></section>
     ${engineMode ? `${callReviewHtml}\n    ` : ''}${requirementEmailHtml(d)}
     <div data-detail-read="vendors">${renderDealVendors(d.vendors)}</div>${ownerHtml}${prospectHtml}
-    <div data-detail-read="client-portal">${websiteSetup}</div>
     <div data-detail-read="updates">${renderDealUpdates(detail, Date.now(), { engineSignIn: engineMode, noteHtml: text => linkRecordNames(text, detail.record_links) })}</div>`}</section>
     <section id="workspace-documents" role="tabpanel" aria-labelledby="tab-documents" hidden>${fromEngine ? `<div class="workspace-tab-heading"><h2>Documents</h2></div>${detail.next_deal_saves ? '<div id="deal-document-upload"></div>' : ''}<div data-detail-read="filed-documents">${filedDocumentsHtml(detail.documents)}</div><div id="dealOfferRounds"></div>` : ''}</section>
     <section id="workspace-client-portal" role="tabpanel" aria-labelledby="tab-client-portal" hidden>${fromEngine ? `<div data-detail-read="client-website">${clientPortalHtml({ deal: d.id, url: d.client_portal_url, clientName: d.client_name })}</div>${engineMode ? '<div id="dealPortalWebsiteSkill"></div>' : ''}<div id="deal-client-copy"></div>` : ''}</section>
@@ -3108,24 +3094,6 @@ async function addCriticalDate(deal, form, values) {
   }
 }
 
-function clientPortalSetupHtml() {
-  return `<details class="client-portal-register"><summary>Set up client website</summary><form id="detailClientPortalForm" class="client-portal-form"><label for="clientPortalSlug">Website name</label><input id="clientPortalSlug" name="slug" required maxlength="63" pattern="[a-z0-9][a-z0-9\\-]*" autocomplete="off" autocapitalize="none" spellcheck="false" placeholder="practice-name" data-detail-focus="client-portal-slug"><label for="clientPortalPassword">Password</label><input id="clientPortalPassword" type="password" name="password" required maxlength="1024" autocomplete="off" autocapitalize="none" spellcheck="false" data-detail-focus="client-portal-password"><button class="btn" type="submit">Register website</button></form></details><p id="detailClientPortalStatus" role="status"></p>`;
-}
-async function registerClientPortal(id, form) {
-  const slug = String(form.get('slug')).trim().toLowerCase();
-  const status = $('detailClientPortalStatus');
-  status.textContent = 'Registering…';
-  const result = await runFollowUp(`client-portal:${id}`, {
-    verb: 'register-client-portal', args: { deal: id, slug, password: String(form.get('password')) },
-    summary: 'Client website',
-  });
-  if (state.panelDeal !== id) return;
-  if (result?.status === 'ok') {
-    await refreshPanel();
-  } else if ($('detailClientPortalStatus')) {
-    $('detailClientPortalStatus').textContent = result?.message || 'Client website not confirmed';
-  }
-}
 function restoreDetailFocus(root, focused) {
   if (!focused) return;
   if (root.contains(focused)) {
@@ -4562,7 +4530,6 @@ function wire() {
     if (e.target.id === 'detailInactiveForm') await markProspectInactive(e.target,id,String(form.get('reason')).trim());
     if (['activityNoteForm', 'overviewNoteForm'].includes(e.target.id)) { await saveActivityNote(id, e.target.id); return; }
     if (e.target.id === 'detailUpdateForm') await saveUpdate(id);
-    if (e.target.id === 'detailClientPortalForm') await registerClientPortal(id, form);
   });
 
   // eslint-disable-next-line no-restricted-syntax -- Online events only update board-sync connectivity; the shared capped poller owns reads.
@@ -4586,7 +4553,7 @@ function mountDock() {
       if (entry?.kind === 'field') retryFieldWrite(operationKey);
       else if (entry?.kind === 'outcome-read') return runOutcomeWrite(operationKey, entry.step, entry.intent);
       else if (entry?.kind === 'follow-up-read') return runFollowUp(operationKey, entry.step);
-      else if (entry?.args) runFollowUp(operationKey, { verb: entry.verb, args: entry.verb === 'register-client-portal' ? pendingCommand(commandState, operationKey)?.request || entry.args : entry.args, summary: entry.summary });
+      else if (entry?.args) runFollowUp(operationKey, { verb: entry.verb, args: entry.args, summary: entry.summary });
     },
     onReconcile: (operationKey) => {
       const entry = operations.get(operationKey);
@@ -4595,7 +4562,7 @@ function mountDock() {
       else if (entry?.kind === 'outcome-read') return runOutcomeWrite(operationKey, entry.step, entry.intent);
       else if (entry?.kind === 'follow-up-read') return runFollowUp(operationKey, entry.step);
       else if (entry?.args && entry?.send) {
-        runFollowUp(operationKey, { verb: entry.verb, args: entry.verb === 'register-client-portal' ? pendingCommand(commandState, operationKey)?.request || entry.args : entry.args, summary: entry.summary });
+        runFollowUp(operationKey, { verb: entry.verb, args: entry.args, summary: entry.summary });
       }
     },
     onUndo: null,

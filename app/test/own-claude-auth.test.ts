@@ -36,16 +36,6 @@ const tokenForm = new URLSearchParams({
   resource,
 }).toString();
 const formType = "application/x-www-form-urlencoded";
-const claudePaths = [
-  "/.well-known/oauth-authorization-server",
-  authorizePath,
-  `/claude/resume/${flowId}`,
-  `/claude/consent/${flowId}`,
-  "/auth/oauth2/token",
-  "/auth/oauth2/revoke",
-  "/auth/claude-connections",
-  `/auth/claude-connections/${connection}/revoke`,
-];
 
 type Engine = (input: Request) => Response | Promise<Response>;
 
@@ -317,23 +307,6 @@ test("engine outages fail closed: pages for browser steps, JSON for clients and 
     assert.equal(token.status, 503);
     assert.deepEqual(calls.carr, []);
     assert.deepEqual(calls.engine, []);
-  }
-});
-
-test("Claude routes never fall back to CARR", async (t) => {
-  for (const mode of ["carr", undefined]) {
-    await t.test(`sign-in setting ${mode ?? "unset"}`, async () => {
-      const { send, calls } = fixture(() => Response.json({ engine: true }), { PARTNER_SIGN_IN: mode });
-      for (const path of claudePaths) {
-        for (const method of ["GET", "POST"]) {
-          const response = await send(path, { method, headers: { cookie: session, accept: "application/json" } });
-          assert.equal(response.status, 404, `${method} ${path}`);
-        }
-      }
-      assert.deepEqual(calls.carr, []);
-      assert.deepEqual(calls.engine, []);
-      assert.deepEqual(calls.partner, []);
-    });
   }
 });
 

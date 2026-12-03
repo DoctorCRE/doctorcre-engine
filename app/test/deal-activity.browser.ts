@@ -168,17 +168,17 @@ test("a deal's Activity is one filtered history, and an empty one says nothing i
   let variant: "many" | "none" | "saved" = "many";
   const server = await startWorkerFixture({
     assets: await appAssetSnapshot(),
-    env: { CARR: { fetch: async () => Response.json(session) }, ENGINE_ROUTING: { get: async () => "on" } },
+    env: { PARTNER_APP: { fetch: async () => Response.json(session) }, ENGINE_ROUTING: { get: async () => "on" } },
   });
   t.after(() => server.close());
   const env = {
     GIT_SHA: "0".repeat(40),
     APP_ENV: "fixture",
     ENGINE_ROUTING: { get: async () => "on" },
-    CARR: { fetch: async () => Response.json(session) },
-    ENGINE: {
-      fetch: async (request: Request) => {
+    PARTNER_APP: {
+      async fetch(request: Request) {
         const path = new URL(request.url).pathname;
+        if (path === "/auth/session") return Response.json(session);
         if (request.method === "POST" && path === "/api/engine/activities") {
           const body = await request.json();
           assert.equal(body.kind, "note");
@@ -456,10 +456,10 @@ test("an Activity row opens beside the list, an email as its cleaned conversatio
     GIT_SHA: "0".repeat(40),
     APP_ENV: "fixture",
     ENGINE_ROUTING: { get: async () => "on" },
-    CARR: { fetch: async () => Response.json(session) },
-    ENGINE: {
-      fetch: async (request: Request) => {
+    PARTNER_APP: {
+      async fetch(request: Request) {
         const path = new URL(request.url).pathname;
+        if (path === "/auth/session") return Response.json(session);
         if (path.startsWith(`/api/engine/deals/${dealId}/emails/`)) {
           reads.push(path);
           return Response.json(conversation);
@@ -634,15 +634,15 @@ test("an Activity row opens beside the list, an email as its cleaned conversatio
   assert.equal(reads.length, 12, "each page reads each opened conversation once");
 });
 
-test("an opened imported change shows each fact once, and suggestions wait for saves", async (t) => {
+test("an opened imported change shows each fact once, and native suggestions are ready to review", async (t) => {
   const env = {
     GIT_SHA: "0".repeat(40),
     APP_ENV: "fixture",
-    ENGINE_ROUTING: { get: async (key: string) => (key === "deals-saves-from-engine" ? null : "on") },
-    CARR: { fetch: async () => Response.json(session) },
-    ENGINE: {
-      fetch: async (request: Request) => {
+    ENGINE_ROUTING: { get: async () => "on" },
+    PARTNER_APP: {
+      async fetch(request: Request) {
         const path = new URL(request.url).pathname;
+        if (path === "/auth/session") return Response.json(session);
         if (path.startsWith(`/api/engine/deals/${dealId}/emails/`)) return Response.json(conversation);
         if (path === `/api/engine/deals/${dealId}`) return Response.json(opened());
         if (path === "/api/engine/deals")
@@ -687,7 +687,7 @@ test("an opened imported change shows each fact once, and suggestions wait for s
   const pane = activity.getByRole("region", { name: "Example suite floor plan" });
   await pane.getByText("Here is the plan.", { exact: true }).waitFor();
   await pane.getByRole("listitem", { name: "Send Rob the signed plan" }).waitFor();
-  assert.equal(await pane.getByRole("button", { name: "Accept" }).count(), 0, "no dead buttons while saves are off");
+  assert.equal(await pane.getByRole("button", { name: "Accept" }).isEnabled(), true);
 });
 
 test("Deal notes continue dash bullets and reopen as plain text", async (t) => {
@@ -696,11 +696,11 @@ test("Deal notes continue dash bullets and reopen as plain text", async (t) => {
   const server = await startWorkerFixture({
     assets: await appAssetSnapshot(),
     env: {
-      CARR: { fetch: async () => Response.json(session) },
       ENGINE_ROUTING: { get: async () => "on" },
-      ENGINE: {
-        fetch: async (request: Request) => {
+      PARTNER_APP: {
+        async fetch(request: Request) {
           const path = new URL(request.url).pathname;
+          if (path === "/auth/session") return Response.json(session);
           if (request.method === "POST" && path === "/api/engine/activities") {
             const body = await request.json();
             if (saved.length === 0) await allowOverviewSave.promise;
@@ -724,7 +724,11 @@ test("Deal notes continue dash bullets and reopen as plain text", async (t) => {
     await browser.close();
     await server.close();
   });
-  await page.route("**/api/engine/**", (route) => route.continue());
+  // Reproduce the refresh with the previous bundle's independently editable note forms.
+  await page.route("**/deals?mode=live&deal=*", async (route) => {
+    const response = await route.fetch();
+    await route.fulfill({ response, body: (await response.text()).replace(' data-home-today-from-engine=""', "") });
+  });
   await page.clock.setFixedTime(new Date(now));
   await page.goto(`${server.origin}/deals?mode=live&deal=${dealId}`);
 
@@ -1063,17 +1067,17 @@ test("deep-linking an Activity note focuses its pane title even when the board r
   });
   const server = await startWorkerFixture({
     assets: await appAssetSnapshot(),
-    env: { CARR: { fetch: async () => Response.json(session) }, ENGINE_ROUTING: { get: async () => "on" } },
+    env: { PARTNER_APP: { fetch: async () => Response.json(session) }, ENGINE_ROUTING: { get: async () => "on" } },
   });
   t.after(() => server.close());
   const env = {
     GIT_SHA: "0".repeat(40),
     APP_ENV: "fixture",
     ENGINE_ROUTING: { get: async () => "on" },
-    CARR: { fetch: async () => Response.json(session) },
-    ENGINE: {
-      fetch: async (request: Request) => {
+    PARTNER_APP: {
+      async fetch(request: Request) {
         const path = new URL(request.url).pathname;
+        if (path === "/auth/session") return Response.json(session);
         if (path === `/api/engine/deals/${dealId}`) {
           detailCalls++;
           if (detailCalls === 2) {
@@ -1213,10 +1217,10 @@ test("#1730 selecting text in an authorized Deal Activity email quotes exact raw
     GIT_SHA: "0".repeat(40),
     APP_ENV: "fixture",
     ENGINE_ROUTING: { get: async () => "on" },
-    CARR: { fetch: async () => Response.json(session) },
-    ENGINE: {
+    PARTNER_APP: {
       async fetch(request: Request) {
         const { pathname } = new URL(request.url);
+        if (pathname === "/auth/session") return Response.json(session);
         if (pathname === "/api/engine/deals")
           return Response.json({ schema_version: "local-deals-board.v2", actor: "joe", deals: [detail] });
         if (pathname === `/api/engine/deals/${dealId}`) return Response.json(detail);

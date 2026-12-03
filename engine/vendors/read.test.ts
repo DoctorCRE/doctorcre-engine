@@ -7,7 +7,7 @@ import { PAGE_SIZE } from "../clients/read.ts";
 import type { DB } from "../next-database.d.ts";
 import { isArguments } from "../save-door.ts";
 import { doorTest } from "../test-door.ts";
-import worker from "../worker.ts";
+import worker from "../test-worker.ts";
 import { readNextVendor, readNextVendorList } from "./read.ts";
 
 const id = (n: number) =>
@@ -561,9 +561,9 @@ const get = (
 ) =>
 	worker.request(
 		`https://app.example.test/api/engine/vendors${search}`,
-		{ headers: { Cookie: "__Host-dealroom_session=made-up-session" } },
+		{ headers: { Cookie: "__Host-example_session=made-up-session" } },
 		{
-			CARR: {
+			TEST_SESSION: {
 				fetch: async () =>
 					Response.json({
 						actor: { slug: "joe", display: "Example Partner" },

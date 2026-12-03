@@ -3,16 +3,8 @@ import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { chromium, waitForAsync } from './browser-harness.mjs';
 import { ownedFixtureServer as fixtureServer } from './fixture-probe.ts';
-import { pathToFileURL } from 'node:url';
-import { resolve } from 'node:path';
-import { store, CONVERSATION, JOE_ASK, ANSWER } from './doc-request-fixture.mjs';
-let path = JSON.parse(await readFile(new URL('../contracts/carr-interface.v1/doc_request_links.json', import.meta.url), 'utf8')).examples[0].deep_link;
-if (process.env.CARR_CHECKOUT) {
-  const {docConversationTools} = await import(pathToFileURL(resolve(process.env.CARR_CHECKOUT, 'mcp-server/src/doc-conversation.js')));
-  const producer = store(docConversationTools);
-  await producer.complete({request_msg_id: JOE_ASK, outcome: 'answered', answer_msg_id: ANSWER});
-  path = producer.notifications[0].deep_link;
-}
+import { CONVERSATION, ANSWER } from './doc-request-fixture.mjs';
+const path = `/doc/conversations/${CONVERSATION}/turns/${ANSWER}`;
 let server;
 before(async () => { server = await fixtureServer(); });
 after(() => server?.close());
@@ -20,7 +12,11 @@ async function open(t, { total = 60, answerAt = 59, failure = false, hold = fals
   const browser = await chromium.launch();
   t.after(() => browser.close());
   const page = await browser.newPage({ viewport: { width: 390, height: 844 } });
-  await page.route('**/{api/system-work/session,auth/session}', r => r.fulfill({json: {actor: {slug: 'joe'}, csrf_token: 'synthetic'}}));
+  await page.route(server.origin + path, async route => route.fulfill({
+    contentType: 'text/html',
+    body: await readFile(new URL('../conversations.html', import.meta.url), 'utf8'),
+  }));
+  await page.route('**/auth/session', r => r.fulfill({json: {actor: {slug: 'joe'}, csrf_token: 'synthetic'}}));
   await page.route('**/js/fixture-client.js', async r => {
     let source = await readFile(new URL('../js/fixture-client.js', import.meta.url), 'utf8');
     source = source.replace('export async function createFixtureClient', 'async function originalFixture');

@@ -24,7 +24,7 @@ const task = {
   title: "Send the sample floor plan",
   activity_at: "2026-11-02T12:00:00.000Z",
   completed_at: null,
-  due_on: "2026-11-03",
+  due_on: null,
   hold_until: null,
   snoozed_until: null,
   disposition: "inbox",
@@ -107,15 +107,6 @@ type Screen = {
 };
 const screens: Screen[] = [
   {
-    name: "Home",
-    path: "/?mode=live",
-    held: "read-home-inbox-v5",
-    answers: { "read-home-inbox-v5": inbox },
-    shape: ".home-placeholder",
-    status: "Loading your inbox…",
-    content: (page) => page.getByRole("link", { name: /^Send the sample floor plan/ }),
-  },
-  {
     name: "Deals board",
     path: "/deals?mode=live",
     held: "deal-room-board",
@@ -167,7 +158,8 @@ test("Deals and Clients keep the rail steady and show controls only after the pa
     assets: await appAssetSnapshot(join(outDir, "site")),
     env: {
       APP_ENV: "production",
-      CARR: { fetch: async () => new Response(null) },
+      WORKSPACE_COMMAND_CENTER_READ_ENABLED: "true",
+      PARTNER_APP: { fetch: async () => new Response(null) },
       ENGINE_ROUTING: { get: async (key: string) => (key === "deals-from-engine" ? "on" : null) },
     },
   });
@@ -291,7 +283,7 @@ test("Deals and Clients keep the rail steady and show controls only after the pa
 test("Deals and Clients offer Reload when their page entry script fails", async (t) => {
   const server = await startWorkerFixture({
     assets: await appAssetSnapshot(join(outDir, "site")),
-    env: { CARR: { fetch: async () => new Response(null) } },
+    env: { WORKSPACE_COMMAND_CENTER_READ_ENABLED: "true", PARTNER_APP: { fetch: async () => new Response(null) } },
   });
   t.after(() => server.close());
   const failures = {
@@ -332,7 +324,8 @@ test("A startup error offers Reload until the page mounts", async (t) => {
   const server = await startWorkerFixture({
     assets: await appAssetSnapshot(join(outDir, "site")),
     env: {
-      CARR: { fetch: async () => new Response(null) },
+      WORKSPACE_COMMAND_CENTER_READ_ENABLED: "true",
+      PARTNER_APP: { fetch: async () => new Response(null) },
       ENGINE_ROUTING: { get: async (key: string) => (key === "clients-vendors-from-engine" ? "on" : null) },
     },
   });
@@ -411,7 +404,7 @@ test("A Plan deep link waits for the engine deal before showing optional tabs", 
   const server = await startWorkerFixture({
     assets: await appAssetSnapshot(join(outDir, "site")),
     env: {
-      CARR: { fetch: async () => new Response(null) },
+      PARTNER_APP: { fetch: async () => new Response(null) },
       ENGINE_ROUTING: { get: async (key: string) => (key === "deals-from-engine" ? "on" : null) },
     },
   });
@@ -482,7 +475,6 @@ async function open(
   prepare = async (_page: Page) => {},
 ) {
   const page = await browser.newPage(options);
-  await prepare(page);
   t.after(() => page.close());
   const errors: string[] = [];
   page.on("pageerror", (error) => errors.push(error.message));
@@ -493,7 +485,13 @@ async function open(
   await page.route("**/auth/session", (route) =>
     route.fulfill({ json: { actor: { slug: "joe" }, csrf_token: "synthetic-placeholders" } }),
   );
+  if (path.startsWith("/?")) {
+    await page.route("**/api/engine/home/inbox?view=dashboard&contract=home-inbox.v6", (route) =>
+      answer(route, "home-dashboard"),
+    );
+  }
   await page.route("**/mcp", (route) => answer(route, route.request().postDataJSON().params.name));
+  await prepare(page);
   await page.goto(`${origin}${path}`);
   return { page, errors };
 }
@@ -516,7 +514,9 @@ for (const screen of screens)
           { viewport, colorScheme: theme, reducedMotion },
           async (route, name) => {
             if (name === screen.held) await held;
-            await reply(route, screen.answers[name] ?? { ok: true, items: [], deals: [] });
+            const payload = screen.answers[name] ?? { ok: true, items: [], deals: [] };
+            if (name === "home-dashboard") await route.fulfill({ json: payload });
+            else await reply(route, payload);
           },
           theme,
         );
@@ -554,6 +554,40 @@ for (const screen of screens)
         assert.equal(await shapes.count(), 0, "The placeholders leave once the content arrives");
         assert.deepEqual(errors, []);
       });
+
+for (const width of [1440, 390]) {
+  for (const theme of ["light", "dark"] as const) {
+    test(`Home shows work is loading before the dashboard read returns at ${width}px ${theme}`, async (t) => {
+      const held = Promise.withResolvers<void>();
+      t.after(() => held.resolve());
+      const { page } = await open(
+        t,
+        "/?mode=live",
+        {
+          viewport: { width, height: 900 },
+          colorScheme: theme,
+          reducedMotion: theme === "dark" ? "reduce" : "no-preference",
+        },
+        (route) => reply(route, { items: [] }),
+        theme,
+        async (page) => {
+          await page.route("**/api/engine/home/inbox?view=dashboard&contract=home-inbox.v6", async (route) => {
+            await held.promise;
+            await route.fulfill({ json: dashboard });
+          });
+        },
+      );
+      const moves = page.getByRole("region", { name: "Your Moves", exact: true });
+      await moves.getByText("Loading your steps…", { exact: true }).waitFor();
+      assert.equal(await moves.getByRole("link", { name: task.title, exact: true }).count(), 0);
+      assert.equal(await moves.getByText("No steps due.", { exact: true }).count(), 0);
+      assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+      held.resolve();
+      await moves.getByRole("link", { name: task.title, exact: true }).waitFor();
+      assert.equal(await moves.getByText("Loading your steps…", { exact: true }).count(), 0);
+    });
+  }
+}
 
 test("Engine Home holds a grey tile where Today's meetings will appear while the calendar reads", async (t) => {
   let release = () => {};
@@ -594,7 +628,10 @@ test("Engine Home holds a grey tile where Today's meetings will appear while the
       });
     },
   );
-  await page.getByRole("link", { name: /^Send the sample floor plan/ }).waitFor();
+  await page
+    .getByRole("link", { name: /^Send the sample floor plan|Confirm the sample showing/ })
+    .first()
+    .waitFor();
   assert.equal(await page.locator(".home-bento-grid .home-placeholder").count(), 1);
   release();
   await page.getByRole("region", { name: "Today's Schedule" }).waitFor();
@@ -603,14 +640,27 @@ test("Engine Home holds a grey tile where Today's meetings will appear while the
 });
 
 test("A failed first board read leaves the board empty, not grey", async (t) => {
-  const { page } = await open(t, "/deals?mode=live", { viewport: { width: 1440, height: 900 } }, (route, name) =>
-    name === "deal-room-board"
-      ? route.fulfill({ status: 500, json: { error: "synthetic" } })
-      : reply(route, { ok: true, items: [], deals: [] }),
+  let reads = 0;
+  const { page } = await open(
+    t,
+    "/deals?mode=live",
+    { viewport: { width: 1440, height: 900 } },
+    (route, name) => {
+      if (name !== "deal-room-board") return reply(route, { ok: true, items: [], deals: [] });
+      reads += 1;
+      return route.fulfill({ status: 500, json: { error: "synthetic" } });
+    },
+    "light",
+    (page) =>
+      page.routeWebSocket(
+        (url) => url.pathname === "/api/engine/live",
+        () => {},
+      ),
   );
   await page.getByText(/The board could not be read/).waitFor();
   assert.equal(await page.locator(".board-placeholder").count(), 0);
   assert.equal(await page.locator("#kanban").getAttribute("aria-busy"), "false");
+  assert.equal(reads, 1);
 });
 
 async function heldBoard(t: { after: (fn: () => unknown) => void }, path: string, width: number) {

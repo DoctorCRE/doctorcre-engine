@@ -74,22 +74,17 @@ for (const width of [390, 1280]) for (const theme of ['dark', 'light']) {
   });
 }
 
-for (const theme of ['dark', 'light']) for (const sidebarOpen of [false, true]) {
-  test(`Account columns stay readable with the sidebar ${sidebarOpen ? 'open' : 'closed'} in ${theme}`, async t => {
+for (const theme of ['dark', 'light']) {
+  test(`Account columns stay readable beside the workspace tools in ${theme}`, async t => {
     const page = await accountPage(t, 1280, theme);
     await page.locator('.account-card').first().click();
-    if (sidebarOpen) await page.getByRole('button', { name: 'Workspace sidebar', exact: true }).click();
-    assert.equal(await page.locator('.app-layout').getAttribute('data-sidebar'), sidebarOpen ? 'open' : 'closed');
-    const captureName = sidebarOpen ? 'columns-sidebar' : 'columns';
+    assert.equal(await page.getByRole('button', { name: 'Workspace sidebar', exact: true }).count(), 0);
+    const captureName = 'columns';
     await screenshot(page, captureName, 1280, theme);
     const headings = page.locator('#tableFrame thead');
     assert.match(await headings.textContent(), /Deal.*Phase.*Next step.*Next date/s);
-    if (sidebarOpen) {
-      assert.equal(await page.locator('#rows tr').first().locator('td').nth(2).evaluate(node => getComputedStyle(node, '::before').content), 'none');
-    } else {
-      const geometry = await headings.boundingBox();
-      assert.ok(geometry && geometry.height >= 24 && geometry.width > 400, 'wide workspace column headings remain visible');
-    }
+    const geometry = await headings.boundingBox();
+    assert.ok(geometry && geometry.height >= 24 && geometry.width > 400, 'wide workspace column headings remain visible');
     const rows = await page.locator('#rows tr').evaluateAll(rows => rows.map(row => {
       const step = row.querySelector('.step-button');
       const nameRange = document.createRange();

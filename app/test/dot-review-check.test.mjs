@@ -219,11 +219,20 @@ test("Dot 15: an old call status cannot replace the new session review pack", as
   assert.equal(state.postCall.session,"B");assert.equal(state.postCall.report,null);assert.equal(stops,0);
 });
 
-test("Dot 16: Calendar uses an admitted CARR authentication gate", async () => {
-  const {handleDoctorcreRequest}=await import("../src/worker.js");let path;
-  const env={APP_ENV:"fixture",GIT_SHA:"1".repeat(40),CARR:{fetch:async request=>{path=new URL(request.url).pathname;return path==="/business" ? new Response("signed in") : new Response("OAuth fallback",{status:404});}},ASSETS:{fetch:async request=>new Response(new URL(request.url).pathname)}};
-  const res=await handleDoctorcreRequest(new Request("https://doctorcre-app-staging.joe-bookout-carr-us.workers.dev/calendar"),env);
-  assert.equal(res.status,200);assert.equal(await res.text(),"/calendar.html");assert.equal(path,"/business");
+test("Calendar uses the partner session before serving assets", async () => {
+  const { handleDoctorcreRequest } = await import("../src/worker.js");
+  const { FixtureHtmlRewriter } = await import("./fixtures/worker-html.ts");
+  Object.defineProperty(globalThis, "HTMLRewriter", { configurable: true, value: FixtureHtmlRewriter });
+  const calls = [];
+  const env = {
+    WORKSPACE_COMMAND_CENTER_READ_ENABLED: "true",
+    PARTNER_APP: { fetch: async request => { calls.push(new URL(request.url).pathname); return new Response(null); } },
+    ASSETS: { fetch: async request => new Response(new URL(request.url).pathname) },
+  };
+  const response = await handleDoctorcreRequest(new Request("https://app.example.test/calendar"), env);
+  assert.equal(response.status, 200);
+  assert.equal(await response.text(), "/calendar.html");
+  assert.deepEqual(calls, ["/auth/session"]);
 });
 
 test("Dot 9: phase reconciliation resumes the originally requested follow-up writes", async () => {

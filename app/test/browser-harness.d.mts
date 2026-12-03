@@ -19,6 +19,8 @@ export function fixtureServer(
 
 export function settles<T>(check: () => T | Promise<T>, budgetMs?: number): Promise<T>;
 
+export function quietLiveSocket(page: Page): Promise<void>;
+
 export declare const WAIT_MS: number;
 
 export function pausedClock(page: Page, time: number | Date): Promise<void>;

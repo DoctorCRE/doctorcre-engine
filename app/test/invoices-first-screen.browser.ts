@@ -8,6 +8,9 @@ import { CHROMIUM_SAFETY_ARGS } from "../scripts/chromium-safety-args.mjs";
 import { appAssetSnapshot } from "../scripts/fixture-app-assets.mjs";
 import worker from "../src/worker.js";
 import { chromium } from "./browser-harness.mjs";
+import { FixtureHtmlRewriter } from "./fixtures/worker-html.ts";
+
+Object.defineProperty(globalThis, "HTMLRewriter", { configurable: true, value: FixtureHtmlRewriter });
 
 const today = "2026-10-02";
 const daysAgo = (days: number) => new Date(Date.parse(today) - days * 86_400_000).toISOString().slice(0, 10);
@@ -46,23 +49,17 @@ async function openInvoices(width: number, height: number, { partial = false } =
   await page.clock.install({ time: new Date(`${today}T17:00:00Z`) });
   await page.addInitScript(() => localStorage.setItem("doctorcre:today:/invoices", "open"));
   const tracker = longTracker(partial);
-  const answers: Record<string, unknown> = {
-    "read-invoice-tracker": tracker,
-    "deal-room-board": { actor: "joe", deals: [] },
-    "lead-board": { leads: [] },
-    "read-home-agenda": { schema_version: "home-agenda.v1", actor: "joe", deals: [] },
-  };
   const env = {
     APP_ENV: "fixture",
     GIT_SHA: "",
-    CARR: {
-      fetch: async (request: Request) => {
-        if (new URL(request.url).pathname === "/mcp") {
-          const { name } = (await request.json()).params;
-          const text = JSON.stringify(answers[name] ?? { ok: true });
-          return Response.json({ jsonrpc: "2.0", id: 1, result: { content: [{ type: "text", text }] } });
-        }
-        return Response.json({ actor: { slug: "joe" }, csrf_token: "synthetic-session", items: [], counts: {} });
+    WORKSPACE_COMMAND_CENTER_READ_ENABLED: "true",
+    PARTNER_APP: {
+      async fetch(request: Request) {
+        const path = new URL(request.url).pathname;
+        if (path === "/auth/session") return Response.json({ actor: { slug: "joe" }, csrf_token: "synthetic-session" });
+        if (path === "/api/engine/invoices") return Response.json(tracker);
+        if (path === "/api/engine/deals") return Response.json({ actor: "joe", deals: [] });
+        return new Response(null, { status: 404 });
       },
     },
     ASSETS: {

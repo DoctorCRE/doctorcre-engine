@@ -4,6 +4,7 @@ import test, { type TestContext } from "node:test";
 import type { Locator, Page } from "playwright";
 import { createQaServer } from "../scripts/qa-fixture-server.mjs";
 import { chromium } from "./browser-harness.mjs";
+import { homeReminder, homeReminderDashboard } from "./fixtures/home-reminder.ts";
 
 const captures = "out/test-artifacts/keyboard-shortcuts";
 const server = await (await createQaServer()).start();
@@ -20,6 +21,72 @@ async function open(t: TestContext, path: string, { width = 1280, theme = "light
     reducedMotion: "reduce",
   });
   t.after(() => page.close());
+  if (path === "/?mode=live" || path === "/") {
+    const first = { ...homeReminder, due_on: null };
+    const second = {
+      ...first,
+      item_id: "next_action:11111111-1111-4111-8111-111111111112",
+      card_id: "next_action:11111111-1111-4111-8111-111111111112",
+      source_id: "11111111-1111-4111-8111-111111111112",
+      action_id: "11111111-1111-4111-8111-111111111112",
+      title: "Review the sample lease",
+    };
+    const completed = new Set<string>();
+    await page.route("**/mcp", async (route) => {
+      const { name, arguments: args } = route.request().postDataJSON().params;
+      let receipt: object;
+      if (name === "end-engine-home-step") {
+        assert.equal(args.resolution, "done");
+        completed.add(args.id);
+        receipt = { next_step_id: args.id, status: "done", change_id: 2 };
+      } else if (name === "read-home-inbox-v5") {
+        const items = [first, second].map((card) =>
+          completed.has(card.action_id)
+            ? {
+                ...card,
+                source_state: "done",
+                section: "done",
+                disposition: "settled",
+                action_version: 2,
+                completed_at: "2026-11-05T15:00:00Z",
+              }
+            : card,
+        );
+        receipt = {
+          ok: true,
+          schema_version: "home-inbox.v5",
+          engine_marks: true,
+          limit: 1000,
+          truncated: false,
+          working_collapsed: true,
+          items,
+        };
+      } else return route.fallback();
+      return route.fulfill({
+        json: {
+          result: {
+            content: [
+              {
+                type: "text",
+                text: JSON.stringify(receipt),
+              },
+            ],
+          },
+        },
+      });
+    });
+    await page.route("**/api/engine/home/inbox?view=dashboard&contract=home-inbox.v6", (route) =>
+      route.fulfill({
+        json: {
+          ...homeReminderDashboard,
+          reminders: {
+            count: 2 - completed.size,
+            items: [first, second].filter((card) => !completed.has(card.action_id)),
+          },
+        },
+      }),
+    );
+  }
   await before?.(page);
   await page.addInitScript((theme) => {
     localStorage.setItem(
@@ -674,7 +741,7 @@ test("j and k do nothing while the shortcut list is open", async (t) => {
 });
 
 test("E on a focused Home row sends the Done save", async (t) => {
-  const page = await open(t, "/");
+  const page = await open(t, "/?mode=live");
   const titles = page.locator("[data-inbox-row] h3 a:visible");
   await titles.first().waitFor();
   const name = (await titles.first().textContent())?.trim() ?? "";
@@ -764,7 +831,7 @@ test("E and S do nothing on another row while an item is open", async (t) => {
   await page.keyboard.press("Enter");
   await page.locator(".home-inline-review").waitFor();
   await page.keyboard.press("j");
-  assert.equal(await page.evaluate(() => document.activeElement?.closest("[data-inbox-row]") !== null), true);
+  assert.equal(await page.evaluate(() => document.activeElement?.closest(".home-inline-review") !== null), true);
   await page.keyboard.press("e");
   await page.keyboard.press("s");
   await page.waitForTimeout(400);
@@ -992,8 +1059,6 @@ for (const width of [390, 1440]) {
           for (const action of ["Step", "Note"]) {
             await plus.click();
             const picker = page.getByRole("dialog", { name: "Add a record" });
-            assert.equal(await picker.getByRole("button", { name: "Critical date", exact: true }).isDisabled(), true);
-            await picker.getByText("Critical date saves are unavailable.", { exact: true }).waitFor();
             await picker.getByRole("button", { name: action, exact: true }).click();
             const editor = page.getByRole("dialog", { name: `Add ${action.toLowerCase()}` });
             await editor.getByText(title, { exact: true }).waitFor();

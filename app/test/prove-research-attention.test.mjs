@@ -30,15 +30,12 @@ async function fixture(t, mode) {
   }]));
   const server = await startWorkerFixture({ assets: snapshot, env: {
     APP_ENV: 'production', GIT_SHA: released,
-    CARR: { fetch: async request => {
-      const url = new URL(request.url);
-      if (url.pathname === '/mcp') {
-        const body = await request.json();
-        return Response.json({ jsonrpc: '2.0', id: body.id, result: { content: [{ type: 'text', text:
-          JSON.stringify(body.params?.name === 'lead-board' ? recording : { error: 'fixture_read_unavailable' }),
-        }] } });
-      }
-      return Response.json({ actor: { slug: 'example-partner' }, csrf_token: 'synthetic-test-token' });
+    WORKSPACE_COMMAND_CENTER_READ_ENABLED: 'true',
+    PARTNER_APP: { fetch: async request => {
+      const { pathname } = new URL(request.url);
+      if (pathname === '/api/engine/leads') return Response.json(recording);
+      if (pathname === '/auth/session') return Response.json({ actor: { slug: 'example-partner' }, csrf_token: 'synthetic-test-token' });
+      return new Response(null, { status: 404 });
     } },
   } });
   t.after(() => server.close());

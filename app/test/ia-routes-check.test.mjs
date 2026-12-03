@@ -13,7 +13,6 @@ const origin = "https://app.doctorcre.com";
 const originalPaths = [
   "/", "/workspace", "/deals", "/leads",
   "/clients", "/vendors", "/calendar",
-  "/tours",
   "/pipeline", "/business", "/status", "/notifications",
   "/conversations",
 ];
@@ -28,7 +27,8 @@ const newHomes = {
 
 const html = (path) => readFile(new URL(`../${path}`, import.meta.url), "utf8");
 const env = {
-  CARR: { fetch: async () => new Response("admitted") },
+  WORKSPACE_COMMAND_CENTER_READ_ENABLED: "true",
+  PARTNER_APP: { fetch: async () => new Response("admitted") },
   ASSETS: { fetch: async (request) => {
     const asset = new URL(request.url).pathname.slice(1);
     return new Response(await html(asset), { headers: { "content-type": "text/html" } });
@@ -60,6 +60,12 @@ test("the approved map accounts for every original path with a permanent home", 
   }
 });
 
+test("the old Tours index leads to the Deals board", async () => {
+  const response = await handleDoctorcreRequest(new Request(`${origin}/tours`), env);
+  assert.equal(response.status, 302);
+  assert.equal(response.headers.get("location"), "/deals?tours-moved=1");
+});
+
 test("the menu shows Calendar once, between Leads and Vendors, and marks it current on Calendar", () => {
   const shell = appShellMarkup("/calendar");
   const menu = shell.slice(shell.indexOf('aria-label="Primary navigation"'), shell.indexOf('class="app-shell-more-list"'));
@@ -73,7 +79,7 @@ test("the menu shows Calendar once, between Leads and Vendors, and marks it curr
 
 test("the shell lists secondary destinations under More", () => {
   const shell = appShellMarkup("/calendar");
-  for (const name of ["Updates", "Phone capture", "Relationships", "Invoices", "Closing anniversaries"]) {
+  for (const name of ["Updates", "Relationships", "Invoices", "Closing anniversaries"]) {
     assert.match(shell, new RegExp(`aria-label="${name}"[^>]*href="[^"]+".*?<span class="app-shell-nav-label">${name}</span>`));
   }
 });

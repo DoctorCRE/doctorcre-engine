@@ -204,8 +204,7 @@ for (const [width, height] of [
       assert.equal(await opener.evaluate((node) => node === document.activeElement), true);
 
       await plus.click();
-      assert.equal(await picker.getByRole("button", { name: "Prospect" }).isDisabled(), true);
-      assert.equal(await picker.getByText("Prospect creation is unavailable.").isVisible(), true);
+      assert.equal(await picker.getByRole("button", { name: "Prospect" }).isEnabled(), true);
       await picker.getByRole("button", { name: "Deal", exact: true }).click();
       await page.waitForURL("**/deals");
       await page.getByRole("dialog", { name: "Add deal", exact: true }).waitFor();

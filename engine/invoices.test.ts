@@ -3,7 +3,7 @@ import { test } from "node:test";
 import pg from "pg";
 import { withSnapshot } from "../scripts/test-database.ts";
 import { copyTest } from "./test-copy.ts";
-import worker from "./worker.ts";
+import worker from "./test-worker.ts";
 
 const id = (n: number) =>
 	`00000000-0000-4000-8000-${String(n).padStart(12, "0")}`;
@@ -106,10 +106,10 @@ const delta = deal(34, "Example Delta", { phase: "invoices-open" });
 const get = (url: string, slug: string, schema?: string) =>
 	worker.request(
 		"https://app.example.test/api/engine/invoices",
-		{ headers: { Cookie: "__Host-dealroom_session=made-up-session" } },
+		{ headers: { Cookie: "__Host-example_session=made-up-session" } },
 		{
 			INVOICES_READ_SCHEMA: schema,
-			CARR: {
+			TEST_SESSION: {
 				fetch: async () =>
 					Response.json({
 						actor: { slug, display: "Example Partner" },

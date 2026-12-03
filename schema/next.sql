@@ -93,6 +93,7 @@ insert into job values
 insert into job values ('nightly_checklist', 'Nightly checklist reminders');
 insert into job values ('attention_alerts', 'Deal attention alerts');
 insert into job values ('workflow_suggestions', 'Workflow suggestions');
+insert into job values ('outlook-outbox', 'Outlook reply delivery'), ('deal_watch', 'Deal watch updates');
 
 -- The engine names who acts once per transaction: set_config('engine.user_id', <id>, true) for a user, and
 -- set_config('engine.job', <slug>, true) for a job, with engine.user_id then the user it works for, if any.

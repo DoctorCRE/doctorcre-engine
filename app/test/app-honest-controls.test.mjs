@@ -8,6 +8,9 @@ import { startWorkerFixture } from '../scripts/fixture-http.mjs';
 import { componentDocument, chromium, animationsSettled, settles } from './browser-harness.mjs';
 import { ownedFixtureServer as fixtureServer } from './fixture-probe.ts';
 import { handleDoctorcreRequest } from '../src/worker.js';
+import { FixtureHtmlRewriter } from './fixtures/worker-html.ts';
+
+Object.defineProperty(globalThis, 'HTMLRewriter', { configurable: true, value: FixtureHtmlRewriter });
 import { appShellMarkup } from '../js/navigation.js';
 import { mountGlobalCallMode } from '../js/global-call-mode.js';
 
@@ -22,16 +25,17 @@ test('direct Doc Chats route checks the gate and serves the asset', async () => 
   const destination = new URL('/doc-chats', 'https://example.test/deals');
   const gates = [], assets = [];
   const response = await handleDoctorcreRequest(new Request(destination), {
-    CARR: { fetch: async (request) => { gates.push(new URL(request.url).pathname); return new Response('signed in'); } },
+    WORKSPACE_COMMAND_CENTER_READ_ENABLED: 'true',
+    PARTNER_APP: { fetch: async (request) => { gates.push(new URL(request.url).pathname); return new Response('signed in'); } },
     ASSETS: { fetch: async (request) => {
       assets.push(new URL(request.url).pathname);
-      return new Response(await read('conversations.html'), { headers: { 'content-type': 'text/html' } });
+      return new Response(await read('doc-chats.html'), { headers: { 'content-type': 'text/html' } });
     } },
   });
   assert.equal(response.status, 200);
-  assert.deepEqual(gates, ['/conversations']);
-  assert.deepEqual(assets, ['/conversations.html']);
-  assert.match(await response.text(), /Doc Chats/);
+  assert.deepEqual(gates, ['/auth/session']);
+  assert.deepEqual(assets, ['/doc-chats.html']);
+  assert.match(await response.text(), /Ask Doc/);
 });
 
 async function callSurface(fetchImpl, check) {
@@ -187,7 +191,7 @@ test('a pending recorder recheck coalesces presses and remains retryable after a
 test('honest controls fit 320px, 390px and iPad in both motion settings with 44px touch targets', async t => {
   const server = await startWorkerFixture({
     assets: await appAssetSnapshot(),
-    env: { CARR: { fetch: async () => new Response('signed in') } },
+    env: { WORKSPACE_COMMAND_CENTER_READ_ENABLED: 'true', PARTNER_APP: { fetch: async () => new Response('signed in') } },
   });
   t.after(()=>server.close());
   const base=server.origin;
@@ -210,7 +214,7 @@ test('honest controls fit 320px, 390px and iPad in both motion settings with 44p
       await page.keyboard.press('Escape');
       await page.goto(`${base}/doc-chats`);
       await page.waitForURL('**/doc-chats');
-      await page.locator('#conversationList').waitFor({ state: 'attached' });
+      await page.getByRole('heading', { name: 'Ask Doc', exact: true }).waitFor();
 
       await page.goto(`${base}/deals`);
       await page.getByRole('region', { name: 'App controls' }).waitFor();
@@ -233,7 +237,7 @@ test('honest controls fit 320px, 390px and iPad in both motion settings with 44p
       await page.locator('#callModeDialog[open]').waitFor();
       await page.locator('#callModeStarts').waitFor({ state: 'visible' });
       for (const selector of ['#callModeClose', '[data-call-mode-start]', '#callModeConsentRow', '#callModeStandalone']) {
-        for (const locator of await page.locator(selector).all()) {
+        for (const locator of await page.locator(selector).filter({ visible: true }).all()) {
           const box = await touchTargetBox(locator);
           const style = await locator.evaluate(el => { const s=getComputedStyle(el); return {minWidth:s.minWidth,minHeight:s.minHeight,transform:s.transform}; });
           assert.ok(box.width >= 44 && box.height >= 44, `${width}: ${selector} touch target ${JSON.stringify({box,style})}`);
@@ -375,7 +379,7 @@ test('held recording review keeps the next call available on desktop and phone i
       await page.locator('#callModeDialog[open]').waitFor();
       assert.equal(await page.locator('#callModeTimer').textContent(), 'Waiting for your review');
       assert.equal(await page.locator('#callModeState').textContent(), 'An earlier recording is waiting for your review. You can start another call.');
-      for (const button of await page.locator('[data-call-mode-start]').all()) {
+      for (const button of await page.locator('[data-call-mode-start]:visible').all()) {
         assert.equal(await button.isVisible(), true);
         assert.equal(await button.isEnabled(), true);
       }

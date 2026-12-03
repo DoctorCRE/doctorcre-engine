@@ -9,7 +9,11 @@ import { routeLeads } from "./leads-browser-fixture.mjs";
 const server = await startWorkerFixture({
   routes: await appAssetSnapshot(),
   demo: true,
-  env: { APP_ENV: "fixture", CARR: { fetch: async () => new Response(null) } },
+  env: {
+    APP_ENV: "fixture",
+    WORKSPACE_COMMAND_CENTER_READ_ENABLED: "true",
+    PARTNER_APP: { fetch: async () => new Response(null) },
+  },
 });
 test.after(() => server.close());
 

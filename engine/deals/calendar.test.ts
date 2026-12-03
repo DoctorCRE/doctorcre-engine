@@ -5,7 +5,7 @@ import { nextTransaction } from "../next-connection.ts";
 import { isArguments } from "../save-door.ts";
 import { copyTest, readSchema } from "../test-copy.ts";
 import { doorTest } from "../test-door.ts";
-import worker from "../worker.ts";
+import worker from "../test-worker.ts";
 import {
 	parseCalendarList,
 	readCalendarList,
@@ -168,12 +168,12 @@ const get = (
 ) =>
 	worker.request(
 		`https://app.example.test/api/engine/${path}`,
-		{ headers: partner ? { Cookie: "__Host-dealroom_session=example" } : {} },
+		{ headers: partner ? { Cookie: "__Host-example_session=example" } : {} },
 		{
 			DEALS_READ_SCHEMA: schema,
 			HOME_INBOX_READ_SCHEMA: path === "home/today" ? schema : undefined,
 			DATABASE: { connectionString },
-			CARR: {
+			TEST_SESSION: {
 				fetch: async () =>
 					Response.json({
 						actor: { slug: partner, display: "Example Partner" },

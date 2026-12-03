@@ -15,7 +15,7 @@ import {
 	drainPhonePush,
 } from "./outbox.ts";
 import { phonePushRoutes } from "./routes.ts";
-import { dealWatchJob, evaluateDealWatches, setDealWatch } from "./watches.ts";
+import { evaluateDealWatches, setDealWatch } from "./watches.ts";
 
 const {
 	db,
@@ -82,7 +82,6 @@ before(async () => {
 	await db.query(await readSchema("partner-auth.sql"));
 	await db.query(await readSchema("add-partner-push-devices.sql"));
 	await db.query(`
-    insert into job values ('${dealWatchJob}', 'Deal watch updates');
     begin; set local engine.job = 'old_system';
     insert into party (id,kind,name) values
       ('${principal.appUserId}','person','Example One'), ('${other.appUserId}','person','Example Two');

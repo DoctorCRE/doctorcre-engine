@@ -91,7 +91,7 @@ for (const width of [390, 1440]) for (const theme of ['light', 'dark']) test(`ve
   const record = page.locator('.relationship-section');
   await record.waitFor();
   assert.doesNotMatch(await page.locator('#recordBody').innerText(), /track record|working relationship|Trial|Proven|Established|Unrated|Synthetic hand-set reason|Trust rating|Save rating/);
-  assert.equal(await page.locator('#recordBody form, #recordBody select, #recordBody input').count(), 0);
+  assert.equal(await record.locator('form, select, input').count(), 0);
   assert.equal(await record.locator('.relationship-metric').count(), 4);
   assert.equal(await page.locator('html').getAttribute('data-theme'), theme);
   assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);

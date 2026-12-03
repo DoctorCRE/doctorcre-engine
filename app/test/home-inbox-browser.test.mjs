@@ -431,14 +431,13 @@ test('collapsed nonempty shelves do not intercept empty-list Refresh focus', asy
 });
 
 
-test('snoozing or settling a lease watch card keeps the watch and its saved link', async t => {
+test('snoozing or settling a lease update keeps its saved link', async t => {
  const lease='a593ce5f-a245-432b-a829-329a7a461a34';
  const notification=row('lease-alert',{source_type:'notification',kind_label:'Update',action_id:null,action_version:null,deal_id:null,open_url:`/leases?lease=${lease}`});
  const {page,calls}=await open(t,{card:'lease-alert',extra:[notification]});
  const card=page.locator('[data-inbox-row="lease-alert"]');
  assert.equal(await card.locator('.inbox-source').getAttribute('href'),`/leases?lease=${lease}`);
- await card.getByText('This alert is separate from its watch. Snoozing or settling the card keeps the watch.',{exact:true}).waitFor();
- await card.getByText('Lease watch settings',{exact:true}).waitFor();
+ assert.equal(await card.getByText('Lease watch settings',{exact:true}).count(),0);
  await card.getByRole('button',{name:'Snooze',exact:true}).click();
  await page.getByRole('button',{name:/^Tomorrow/}).click();
  await page.getByRole('button',{name:'Undo',exact:true}).click();
@@ -448,13 +447,6 @@ test('snoozing or settling a lease watch card keeps the watch and its saved link
  assert.equal(await card.locator('.inbox-source').getAttribute('href'),`/leases?lease=${lease}`);
 });
 
-
-test('a lease card whose watch settings fail to download keeps the rest of the inbox', async t => {
- const notification=row('lease-alert',{source_type:'notification',kind_label:'Update',action_id:null,action_version:null,deal_id:null,open_url:'/leases?lease=a593ce5f-a245-432b-a829-329a7a461a34'});
- const {page}=await open(t,{card:'lease-alert',extra:[notification],blocked:'**/js/ui-watches.generated.js'});
- await page.locator('[data-inbox-row="lease-alert"]').getByText('Watch settings unavailable. Refresh to try again.',{exact:true}).waitFor();
- for(const id of ['a','b']) assert.equal(await page.locator(`[data-inbox-row="${id}"]`).count(),1,`row ${id} stays`);
-});
 
 for(const destination of ['/leases','/leases?lease=demo','/leases?lease=a593ce5f-a245-432b-a829-329a7a461a34&lease=a593ce5f-a245-432b-a829-329a7a461a34','//foreign.example/leases?lease=a593ce5f-a245-432b-a829-329a7a461a34']) test(`lease card refuses ambiguous or foreign destination ${destination}`,async t=>{
  const {page}=await open(t,{card:'invalid-lease',extra:[row('invalid-lease',{source_type:'notification',kind_label:'Update',action_id:null,action_version:null,deal_id:null,open_url:destination})]});

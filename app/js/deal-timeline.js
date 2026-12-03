@@ -380,7 +380,7 @@ export function updateCountdowns(root, now = Date.now()) {
   }
 }
 
-export function createActivityAttributionRead(options = {}) {
+function createActivityAttributionRead(options = {}) {
   const request = createMcpRequests(options);
   return async (activityId, signal) => {
     const result = await request('read-activity-deal-attribution', { activity_id: activityId }, { signal });

@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import pg from "pg";
 import { withSnapshot } from "../../scripts/test-database.ts";
-import worker from "../worker.ts";
+import worker from "../test-worker.ts";
 
 const CORRELATION = "0b3c2a6e-1d4f-4a5b-9c8d-7e6f5a4b3c2d";
 const id = (n: number) =>
@@ -18,12 +18,12 @@ const get = (
 		{
 			method,
 			headers: {
-				Cookie: "__Host-dealroom_session=made-up-session",
+				Cookie: "__Host-example_session=made-up-session",
 				"x-correlation-id": ` ${CORRELATION.toUpperCase()} `,
 			},
 		},
 		{
-			CARR: {
+			TEST_SESSION: {
 				fetch: async () =>
 					Response.json({
 						actor: { slug, display: "Example Partner" },

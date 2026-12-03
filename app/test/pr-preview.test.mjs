@@ -8,6 +8,7 @@ import { mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'nod
 import { join } from 'node:path';
 import { previewRepository, downloadPreview, checkedSiteFiles, cleanTargets, liveComment, parseArgs, previewConfig, prNumber, workerName } from '../scripts/pr-preview.mjs';
 import preview from '../src/preview-worker.js';
+import { FixtureHtmlRewriter } from './fixtures/worker-html.ts';
 
 const base = JSON.parse(await readFile(new URL('../wrangler.jsonc', import.meta.url), 'utf8'));
 const sha = 'a'.repeat(40);
@@ -85,6 +86,7 @@ test('the PR comment names the URL and commit under one stable marker', () => {
 });
 
 test('the preview serves pages from its own gate and refuses everything that could reach CARR', async () => {
+  globalThis.HTMLRewriter ??= FixtureHtmlRewriter;
   const page = await preview.fetch(new Request('https://preview.test/leads'), env);
   assert.equal(page.status, 200);
   assert.match(page.headers.get('content-security-policy'), /connect-src 'self'(;|$)/);

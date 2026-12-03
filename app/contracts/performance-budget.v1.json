@@ -182,24 +182,6 @@
         "baseline": 736330,
         "limit": 809964
       }
-    },
-    "task-tour-offline": {
-      "lcpMs": {
-        "baseline": 492,
-        "limit": 1242
-      },
-      "usefulMs": {
-        "baseline": 593,
-        "limit": 1343
-      },
-      "requestCount": {
-        "baseline": 17,
-        "limit": 17
-      },
-      "criticalBytes": {
-        "baseline": 1519912,
-        "limit": 1671904
-      }
     }
   },
   "metricBaselines": {
@@ -264,8 +246,7 @@
         "task-leads": "375 synthetic leads; board and detail reads delayed 75ms; intercepted telephone link and persisted pageshow",
         "task-deal-link": "exact fixture deal URL; detail reads delayed 75ms",
         "task-deal-draft": "fixture deal; unsent draft across browser Back and reopen; detail reads delayed 75ms",
-        "task-tour-library": "40 synthetic saved tours; client directory delayed 250ms",
-        "task-tour-offline": "saved same-tab itinerary; service worker enabled; HTTP cache cleared; offline reload"
+        "task-tour-library": "40 synthetic saved tours; client directory delayed 250ms"
       }
     },
     "run": "https://github.com/jbookout/doctorcre-app/actions/runs/40207770313",

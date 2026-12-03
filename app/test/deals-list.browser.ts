@@ -145,10 +145,11 @@ async function listFixture(t: TestContext, boardDeals: object[], actor = () => "
     GIT_SHA: "0".repeat(40),
     APP_ENV: "fixture",
     ENGINE_ROUTING: { get: async () => "on" },
-    CARR: { fetch: async () => Response.json({ ...session, actor: { slug: actor() } }) },
-    ENGINE: {
-      fetch: async (request: Request) =>
-        new URL(request.url).pathname.endsWith("/prospects")
+    PARTNER_APP: {
+      async fetch(request: Request) {
+        const path = new URL(request.url).pathname;
+        if (path === "/auth/session") return Response.json({ ...session, actor: { slug: actor() } });
+        return path.endsWith("/prospects")
           ? Response.json({ count: 0, prospects: [] })
           : Response.json({
               schema_version: "local-deals-board.v2",
@@ -156,7 +157,8 @@ async function listFixture(t: TestContext, boardDeals: object[], actor = () => "
               deals: boardDeals,
               closed_deals: [],
               lost_deals: [],
-            }),
+            });
+      },
     },
   };
   const server = await startWorkerFixture({ assets: await appAssetSnapshot(), env });
@@ -356,7 +358,7 @@ test("Deals List shows copied moves and vendor links on the same row", async (t)
   const seed = JSON.parse(await readFile("data/board-seed.json", "utf8"));
   const server = await startWorkerFixture({
     assets: await appAssetSnapshot(),
-    env: { CARR: { fetch: async () => Response.json(session) } },
+    env: { PARTNER_APP: { fetch: async () => Response.json(session) } },
   });
   t.after(() => server.close());
   const browser = await chromium.launch();

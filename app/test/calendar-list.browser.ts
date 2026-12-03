@@ -6,7 +6,7 @@ import { expect as baseExpect, type Page } from "@playwright/test";
 import { buildArtifact } from "../scripts/artifact.mjs";
 import { createQaServer } from "../scripts/qa-fixture-server.mjs";
 import { temporaryDirectory } from "../scripts/temp-directory.mjs";
-import { chromium, WAIT_MS } from "./browser-harness.mjs";
+import { chromium, quietLiveSocket, WAIT_MS } from "./browser-harness.mjs";
 
 const expect = baseExpect.configure({ timeout: WAIT_MS });
 const root = fileURLToPath(new URL("../", import.meta.url));
@@ -75,6 +75,7 @@ const timeRank = (day: string | null, asOf: string) =>
   !day ? 5 : day < asOf ? 0 : day === asOf ? 1 : day <= "2026-10-23" ? 2 : day <= "2026-10-30" ? 3 : 4;
 
 async function open(page: Page, server: { origin: string }, theme: string) {
+  await quietLiveSocket(page);
   await page.clock.setFixedTime(new Date("2026-10-21T04:59:59Z"));
   await page.addInitScript((theme) => {
     localStorage.setItem("doctorcre.visual-preferences", JSON.stringify({ theme }));

@@ -1002,11 +1002,11 @@ async function boot() {
   render();
   client = resolved.mode === "live" ? liveCalendarClient() : await (await import("./fixture-client.js")).createFixtureClient(resolved.options);
   mountNotificationBadge(client);
+  await refreshCalendar();
   mountAutoRefresh({
     document, window: globalThis.window, refresh: refreshCalendar,
     shouldRefresh: () => view.state.view !== "list" || view.today !== localToday(),
   });
-  await refreshCalendar();
 }
 
 const { refresh: refreshCalendar } = mountLiveRefresh({

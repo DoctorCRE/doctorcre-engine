@@ -336,6 +336,7 @@ export function screenFor(
   } = {},
 ) {
   const url = new URL(view, origin);
+  if (live) url.searchParams.set("mode", "live");
   const query = url.searchParams;
   const category = query.get("category");
   const noCategory = query.has("no_category");

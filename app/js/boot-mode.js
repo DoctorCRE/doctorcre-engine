@@ -3,7 +3,6 @@
 // Unknown preview hosts remain fixtures even if a caller asks for `mode=live`.
 const REVIEWED_DEALROOM_HOSTS = Object.freeze([
   "app.doctorcre.com",
-  "carr-mcp-staging.joe-bookout-carr-us.workers.dev",
   "doctorcre-app-staging.joe-bookout-carr-us.workers.dev",
 ]);
 const LIVE_HOSTS = new Set(REVIEWED_DEALROOM_HOSTS);
@@ -29,8 +28,8 @@ export function resolveDealroomBoot(locationLike) {
   const reviewedDeployment = LIVE_HOSTS.has(hostname);
   const explicitLocalLive = LOCAL_HOSTS.has(hostname) && requested === "live";
 
-  // A reviewed deployment is authoritative: request input cannot make real
-  // CARR work look like a fixture or supply an actor. Local/unreviewed hosts
+  // A reviewed deployment is authoritative: request input cannot make partner
+  // work look like a fixture or supply an actor. Local/unreviewed hosts
   // retain fixture controls, and only an exact local host may opt into live.
   if (reviewedDeployment || explicitLocalLive) return { mode: "live", options: {} };
   const selfActor = params.get("actor") || undefined;
@@ -47,10 +46,6 @@ export function dealToursFromEngine(root = document) {
 
 export function markPageEntryLoaded() {
   document.querySelector('script[data-page-entry]')?.removeAttribute('data-page-entry');
-}
-
-export function updatesFromEngine(root = document) {
-  return root.documentElement?.hasAttribute('data-updates-from-engine') || dealsSaveToEngine(root);
 }
 
 export const AWAITING_INVOICE_PREFIX = 'awaiting:';

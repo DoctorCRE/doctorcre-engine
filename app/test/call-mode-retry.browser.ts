@@ -8,7 +8,7 @@ import { chromium } from "./browser-harness.mjs";
 test("Shell Retry declares its button owner and reconnects from text, decoration and keyboard", async (t) => {
   const server = await startWorkerFixture({
     assets: await appAssetSnapshot(),
-    env: { APP_ENV: "fixture", CARR: { fetch: async () => new Response("synthetic") } },
+    env: { APP_ENV: "fixture", PARTNER_APP: { fetch: async () => new Response("synthetic") } },
   });
   t.after(() => server.close());
   const browser = await chromium.launch();
@@ -68,7 +68,7 @@ test("Shell Retry declares its button owner and reconnects from text, decoration
 test("Shell Retry handles click and keyboard activation while global-call-mode is still downloading", async (t) => {
   const server = await startWorkerFixture({
     assets: await appAssetSnapshot(),
-    env: { APP_ENV: "fixture", CARR: { fetch: async () => new Response("synthetic") } },
+    env: { APP_ENV: "fixture", PARTNER_APP: { fetch: async () => new Response("synthetic") } },
   });
   t.after(() => server.close());
   const browser = await chromium.launch();

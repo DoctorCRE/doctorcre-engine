@@ -7,7 +7,7 @@ import { expect as baseExpect, type Locator, type Page } from "@playwright/test"
 import { buildArtifact } from "../scripts/artifact.mjs";
 import { createQaServer } from "../scripts/qa-fixture-server.mjs";
 import { temporaryDirectory } from "../scripts/temp-directory.mjs";
-import { chromium, WAIT_MS } from "./browser-harness.mjs";
+import { chromium, quietLiveSocket, WAIT_MS } from "./browser-harness.mjs";
 
 const expect = baseExpect.configure({ timeout: WAIT_MS });
 const root = fileURLToPath(new URL("../", import.meta.url));
@@ -54,6 +54,7 @@ async function expectSheetOnScreen(page: Page, day: RegExp) {
 }
 
 async function openCalendar(page: Page, server: { origin: string }, namespace: string, theme: string, query: string) {
+  await quietLiveSocket(page);
   await page.clock.install({ time: new Date("2026-10-20T15:00:00Z") });
   await page.addInitScript((theme) => {
     localStorage.setItem("doctorcre.visual-preferences", JSON.stringify({ theme }));
@@ -92,7 +93,10 @@ test("A chosen day opens on screen from every entry point and closing it returns
 
   for (const theme of ["light", "dark"])
     await t.test(`1440 ${theme}`, async (t) => {
-      const page = await browser.newPage({ viewport: { width: 1440, height: 900 }, reducedMotion: "reduce" });
+      const { page, close } = await browser.newRoutedPage({
+        viewport: { width: 1440, height: 900 },
+        reducedMotion: "reduce",
+      });
       try {
         await openCalendar(page, server, `1440-${theme}`, theme, month);
         const full = page.locator(`#calGrid .cal-day[data-day="${fullDay}"]`);
@@ -163,13 +167,16 @@ test("A chosen day opens on screen from every entry point and closing it returns
           await expect(page.locator("#dayPanel")).toBeHidden();
         });
       } finally {
-        await page.close();
+        await close();
       }
     });
 
   for (const theme of ["light", "dark"])
     await t.test(`390 ${theme}`, async (t) => {
-      const page = await browser.newPage({ viewport: { width: 390, height: 844 }, reducedMotion: "reduce" });
+      const { page, close } = await browser.newRoutedPage({
+        viewport: { width: 390, height: 844 },
+        reducedMotion: "reduce",
+      });
       try {
         await openCalendar(page, server, `390-${theme}`, theme, month);
 
@@ -212,7 +219,7 @@ test("A chosen day opens on screen from every entry point and closing it returns
           await page.screenshot({ path: join(evidence, `week-390-${theme}.png`), fullPage: true });
         });
       } finally {
-        await page.close();
+        await close();
       }
     });
 });
@@ -245,8 +252,11 @@ test("Calendar counts each proposed and confirmed date once while its day panel 
   ] as const) {
     for (const view of ["month", "week"]) {
       await t.test(`${view} at ${width}x900 with the day panel ${panelOpen ? "open" : "closed"}`, async (t) => {
-        const page = await browser.newPage({ viewport: { width, height: 900 }, reducedMotion: "reduce" });
-        t.after(() => page.close());
+        const { page, close } = await browser.newRoutedPage({
+          viewport: { width, height: 900 },
+          reducedMotion: "reduce",
+        });
+        t.after(close);
         const query = `view=${view}&d=${date.due_on}${panelOpen ? `&day=${date.due_on}` : ""}`;
         await openCalendar(page, server, `badge-fit-${width}-${view}`, "light", query);
         await page.route("**/api/engine/calendar/critical-dates", (route) =>
@@ -281,8 +291,8 @@ test("Calendar counts each proposed and confirmed date once while its day panel 
   ] as const) {
     for (const theme of ["light", "dark"]) {
       await t.test(`${width}x${height} ${theme}`, async (t) => {
-        const page = await browser.newPage({ viewport: { width, height }, reducedMotion: "reduce" });
-        t.after(() => page.close());
+        const { page, close } = await browser.newRoutedPage({ viewport: { width, height }, reducedMotion: "reduce" });
+        t.after(close);
         await openCalendar(page, server, `count-${width}-${theme}`, theme, "view=day&d=2026-10-21");
         await page.route("**/api/engine/calendar/critical-dates", (route) =>
           route.fulfill({ json: { schema_version: calendar.schema_version, critical_dates } }),
@@ -397,7 +407,10 @@ test("The open day alone decides the sheet through month moves, Escape, a late c
 
   await t.test("a width between the phone and wide breakpoints still keeps the sheet off the grid", async () => {
     // A viewport is whole CSS pixels; a frame zoomed to 2 lays its page out at 640.5 px.
-    const host = await browser.newPage({ viewport: { width: 1440, height: 900 }, reducedMotion: "reduce" });
+    const { page: host, close: closeHost } = await browser.newRoutedPage({
+      viewport: { width: 1440, height: 900 },
+      reducedMotion: "reduce",
+    });
     try {
       await openCalendar(host, server, "sheet-fraction", "light", "view=month&d=2026-10-01");
       await host.route(`${app}/calendar?**`, async (route) => {
@@ -426,7 +439,7 @@ test("The open day alone decides the sheet through month moves, Escape, a late c
       assert.ok(fit.between, "the frame sits between the two whole-pixel breakpoints");
       assert.ok(fit.modal || fit.gridRight <= fit.sheetLeft, `a beside sheet clears the grid: ${JSON.stringify(fit)}`);
     } finally {
-      await host.close();
+      await closeHost();
     }
   });
 

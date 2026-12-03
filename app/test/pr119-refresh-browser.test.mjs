@@ -12,7 +12,7 @@ after(()=>server?.close());
 async function open(t,{smallChats=false,clientHooks=''}={}){
  const browser=await chromium.launch();t.after(()=>browser.close());const page=await browser.newPage();await page.clock.install({time:new Date('2026-10-01T15:00:00Z')});
  const errors=[];page.on('pageerror',e=>errors.push(e.message));
- await page.route('**/{api/system-work/session,auth/session}',r=>r.fulfill({json:{actor:{slug:'joe'},csrf_token:'synthetic'}}));
+ await page.route('**/auth/session',r=>r.fulfill({json:{actor:{slug:'joe'},csrf_token:'synthetic'}}));
  if(smallChats || clientHooks)await page.route('**/js/fixture-client.js',async r=>{
   let src=await readFile(new URL('../js/fixture-client.js',import.meta.url),'utf8');src=src.replace('export async function createFixtureClient','async function originalFixture');
   src+=`\nexport async function createFixtureClient(opts){const c=await originalFixture(opts);${smallChats ? "for(const name of ['listDocConversations','readDocConversation']){const f=c[name];c[name]=args=>f({...args,limit:1});}" : ''}${clientHooks}return c;}`;
@@ -33,7 +33,7 @@ test('PR119 finding 8: loaded Doc Chats traversal expires as a whole and can rec
   if(window.holdChats)await new Promise(resolve=>window.chatResponses.push(resolve));
   return p;
  };`;
- const {page,errors}=await open(t,{clientHooks:hooks});await page.goto(origin+'/doc-chats', {waitUntil:'domcontentloaded'});
+ const {page,errors}=await open(t,{clientHooks:hooks});await page.goto(origin+'/conversations.html', {waitUntil:'domcontentloaded'});
  for(let count=2;count<=4;count++){
   await page.locator('#showMoreConversations').click();
   await page.waitForFunction(n=>document.querySelectorAll('#conversationList [data-conversation]').length===n,count);
@@ -68,7 +68,7 @@ test('all legacy deal links open the shared addressable snapshot',async t=>{
 
 
 test('PR119 finding 5: Doc Chats refresh keeps loaded conversations and turns',async t=>{
- const {page,errors}=await open(t,{smallChats:true});await page.goto(origin+'/doc-chats', {waitUntil:'domcontentloaded'});
+ const {page,errors}=await open(t,{smallChats:true});await page.goto(origin+'/conversations.html', {waitUntil:'domcontentloaded'});
  await page.locator('#showMoreConversations').click();await page.waitForFunction(()=>document.querySelectorAll('#conversationList [data-conversation]').length===2);
  await online(page);await waitForAsync(page, async()=> (await import('/js/conversations.js')).view.list.state==='read');
  assert.equal(await page.locator('#conversationList [data-conversation]').count(),2);

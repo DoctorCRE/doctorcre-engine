@@ -5,7 +5,7 @@ import { sql } from "kysely";
 import pg from "pg";
 import { nextTransaction } from "./next-connection.ts";
 import { copyTest } from "./test-copy.ts";
-import worker from "./worker.ts";
+import worker from "./test-worker.ts";
 
 const { db, setup, cleanup, connectionString } = copyTest();
 const reader = `next_read_${randomUUID().replaceAll("-", "")}`;
@@ -171,10 +171,10 @@ for (const { name, readable, setup, cleanup } of [
 			const connectionString = await setup();
 			const response = await worker.request(
 				"https://app.example.test/api/engine/database",
-				{ headers: { Cookie: "__Host-dealroom_session=made-up-session" } },
+				{ headers: { Cookie: "__Host-example_session=made-up-session" } },
 				{
 					DATABASE: { connectionString },
-					CARR: {
+					TEST_SESSION: {
 						fetch: async () =>
 							Response.json({
 								actor: { slug: "example", display: "Example" },

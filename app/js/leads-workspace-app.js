@@ -377,12 +377,14 @@ export function mountLeadsWorkspace(doc = document, client = createLeadBoardClie
     const dragHandle = editable ? '<span class="drag-handle" data-drag-handle aria-hidden="true"></span>' : "";
     const badge = lead.new_from_email && emailAcknowledgements.get(lead.id) !== "cleared"
       ? '<span class="lead-email-badge">New from email</span>' : "";
+    const outreachAction = reachOutButton(lead);
+    const cardActions = `${selectionControl(lead)}${claimButton(lead)}<button type="button" data-quick-menu="${esc(lead.id)}" aria-label="Quick actions"><span aria-hidden="true">⋯</span></button>`;
     return workCard({ variant: "tile", className: "lead-card", attributes: `data-lead-id="${esc(lead.id)}" data-selected="${lead.id === state.selectedId}" draggable="${editable}"`,
       title: `${dragHandle}<button class="lead-open" data-open="${esc(lead.id)}" aria-pressed="${lead.id === state.selectedId}"><span data-lead-name>${esc(leadTitle(lead))}</span></button>`,
       meta: esc(ownerName(lead.owner)),
       status: followUp(lead)?.days_overdue > 0 ? "Follow-up late" : "",
       body: badge + (editable ? "" : `<p>${readOnlyMessage}</p>`),
-      actions: reachOutButton(lead) + selectionControl(lead) + claimButton(lead) + `<button type="button" data-quick-menu="${esc(lead.id)}" aria-label="Quick actions"><span aria-hidden="true">⋯</span></button>` });
+      actions: `${outreachAction ? `<div class="lead-card-outreach">${outreachAction}</div>` : ""}<div class="lead-card-tools">${cardActions}</div>` });
   }
   function focusIdentity(node) {
     const container = node?.closest?.("#leadBoard, #detailBody, #marketCounts, #territoryMapFrame");

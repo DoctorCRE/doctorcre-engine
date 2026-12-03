@@ -57,10 +57,11 @@ async function openBoard(page: Page, view: "board" | "list" | "national" = "boar
     GIT_SHA: "0".repeat(40),
     APP_ENV: "fixture",
     ENGINE_ROUTING: { get: async () => "on" },
-    CARR: { fetch: async () => Response.json(session) },
-    ENGINE: {
-      fetch: async (request: Request) =>
-        new URL(request.url).pathname.endsWith("/prospects")
+    PARTNER_APP: {
+      async fetch(request: Request) {
+        const path = new URL(request.url).pathname;
+        if (path === "/auth/session") return Response.json(session);
+        return path.endsWith("/prospects")
           ? Response.json({ count: prospects.length, prospects })
           : Response.json({
               schema_version: "local-deals-board.v2",
@@ -69,7 +70,8 @@ async function openBoard(page: Page, view: "board" | "list" | "national" = "boar
               closed_deals: [],
               lost_deals: [],
               accounts,
-            }),
+            });
+      },
     },
   };
   const server = await startWorkerFixture({ assets: await appAssetSnapshot(), env });

@@ -4,18 +4,18 @@ import { test } from "node:test";
 import pg from "pg";
 import { withSnapshot } from "../scripts/test-database.ts";
 import { url } from "./test-rollback.ts";
-import worker from "./worker.ts";
+import worker from "./test-worker.ts";
 
 const actor = { slug: "test-partner", display: "Test Partner" };
-const CARR = {
+const TEST_SESSION = {
 	fetch: async () => Response.json({ actor, csrf_token: "made-up-csrf" }),
 };
 
 async function ask(database?: { connectionString: string }) {
 	const response = await worker.request(
 		"https://app.example.test/api/engine/database",
-		{ headers: { Cookie: "__Host-dealroom_session=made-up-session" } },
-		{ CARR, DATABASE: database },
+		{ headers: { Cookie: "__Host-example_session=made-up-session" } },
+		{ TEST_SESSION, DATABASE: database },
 	);
 	return { status: response.status, body: await response.json() };
 }
@@ -76,7 +76,7 @@ test("the database check needs a signed-in partner", async () => {
 	const response = await worker.request(
 		"https://app.example.test/api/engine/database",
 		{},
-		{ CARR, DATABASE: { connectionString: url } },
+		{ TEST_SESSION, DATABASE: { connectionString: url } },
 	);
 	assert.equal(response.status, 401);
 });

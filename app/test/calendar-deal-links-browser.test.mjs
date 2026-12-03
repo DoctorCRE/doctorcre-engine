@@ -7,7 +7,7 @@ import { expect as baseExpect } from '@playwright/test';
 import { temporaryDirectory } from '../scripts/temp-directory.mjs';
 import { buildArtifact } from '../scripts/artifact.mjs';
 import { createQaServer } from '../scripts/qa-fixture-server.mjs';
-import { chromium, WAIT_MS } from './browser-harness.mjs';
+import { chromium, quietLiveSocket, WAIT_MS } from './browser-harness.mjs';
 
 const expect = baseExpect.configure({ timeout: WAIT_MS });
 const root = fileURLToPath(new URL('../', import.meta.url));
@@ -34,13 +34,21 @@ test('Calendar opens each owning deal and Back restores the selected period and 
       const roomReads = [];
       let empty = false;
       let missingDestination = false;
+      await quietLiveSocket(page);
       page.on('pageerror', error => errors.push(error.message));
       await page.addInitScript(theme => {
+        // Chrome may focus a new test window after Calendar has already loaded.
+        window.addEventListener('focus', event => {
+          if (event.isTrusted && event.target === window) event.stopImmediatePropagation();
+        }, true);
         localStorage.setItem('doctorcre.visual-preferences', JSON.stringify({ theme }));
       }, theme);
       await page.route('**/*', async route => {
         const url = new URL(route.request().url());
         if (url.hostname !== 'doctorcre-app-staging.joe-bookout-carr-us.workers.dev') return route.abort();
+        // The calendar still shows undated historical rows if the dated projection is unavailable.
+        if (url.pathname === '/api/engine/calendar/critical-dates')
+          return route.fulfill({ status: 404, json: { error: 'not_found' } });
         const request = url.pathname === '/mcp' ? route.request().postDataJSON() : null;
         const originalDeal = request?.params.arguments?.deal;
         if (originalDeal === undatedId || originalDeal === '') request.params.arguments.deal = 'qa-deal-3';

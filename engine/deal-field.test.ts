@@ -4,7 +4,7 @@ import { test } from "node:test";
 import pg from "pg";
 import { withSnapshot } from "../scripts/test-database.ts";
 import { PARTNERS } from "./clients/read.ts";
-import worker from "./worker.ts";
+import worker from "./test-worker.ts";
 
 const A = "00000000-0000-4000-8000-000000000001";
 const B = "00000000-0000-4000-8000-000000000002";
@@ -28,7 +28,7 @@ const request = (url: string, args: Record<string, unknown>) =>
 		{
 			method: "POST",
 			headers: {
-				Cookie: "__Host-dealroom_session=example",
+				Cookie: "__Host-example_session=example",
 				Origin: origin,
 				"Sec-Fetch-Site": "same-origin",
 				"x-carr-csrf": "example",
@@ -38,7 +38,7 @@ const request = (url: string, args: Record<string, unknown>) =>
 		},
 		{
 			DATABASE_WRITER: { connectionString: url },
-			CARR: {
+			TEST_SESSION: {
 				fetch: async () =>
 					Response.json({
 						actor: { slug: "partner_one", display: "Example Partner" },
