@@ -2710,6 +2710,9 @@ test('Home keeps a filing reason through Back and reload and clears it on Cancel
   await reason.fill(text);
   await review.getByRole('button', { name: 'Back', exact: true }).click();
   assert.equal(await selectDeal(), text);
+  await page.goto(new URL('/deals?mode=live', page.url()).href);
+  await page.goBack();
+  assert.equal(await selectDeal(), text);
   await destination.selectOption({ label: 'Sample dental office' });
   assert.equal(await reason.inputValue(), '');
   await destination.selectOption({ label: 'Sample clinic' });
