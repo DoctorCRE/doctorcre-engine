@@ -21,7 +21,7 @@ const deals = Array.from({ length: 70 }, (_, n) => ({
   owner: n % 2 ? "joe" : "dell",
   phase: phases[n % phases.length],
   operating_state: "active",
-  attention: n % 5 === 0,
+  attention: n % 5 === 0 ? { reason: "The revised proposal needs a decision." } : null,
   open_actions: [
     {
       id: `step-${n}`,
@@ -427,6 +427,19 @@ const shortTargets = (page: Page) =>
       return node.checkVisibility() && box.height > 0 && box.height < 44 ? [node.textContent?.trim()] : [];
     }),
   );
+
+test("a Deals board attention badge reads as a badge and opens its reason", async (t) => {
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const page = await browser.newPage({ viewport: { width: 1280, height: 640 } });
+  const server = await openBoard(page);
+  t.after(() => server.close());
+  const button = page.getByRole("button", { name: /^Needs attention:/ }).first();
+  const badge = button.getByText("Needs attention", { exact: true });
+  assert.equal(await badge.evaluate((node) => getComputedStyle(node).textDecorationLine), "none");
+  await button.click();
+  assert.equal(await button.getAttribute("aria-expanded"), "true");
+});
 
 test("on a phone National Accounts names itself once and every tap target is full size", async (t) => {
   const browser = await chromium.launch();
