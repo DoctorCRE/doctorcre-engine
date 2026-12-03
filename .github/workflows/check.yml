@@ -196,10 +196,10 @@ jobs:
           path: |
             app/.e2e/fixture-playwright/
             app/.e2e/report.json
-            app/.e2e/artifacts/
+            app/.e2e/results/
             app/.e2e/logs/
             app/.e2e/regressions/report.json
-            app/.e2e/regressions/artifacts/
+            app/.e2e/regressions/results/
           retention-days: 7
       - if: matrix.lane == 'performance'
         run: npm run performance:check
