@@ -111,6 +111,7 @@
     "tests/walks/48-unit-client-fit-charts.spec.ts",
     "tests/walks/52-unit-qa-fixture-signout.spec.ts",
     "tests/walks/auth.setup.ts",
+    "tests/walks/deal-data-hydration.spec.ts",
     "tests/walks/playwright.config.ts",
     "tours/app.js",
     "tours/day.js",
