@@ -108,6 +108,10 @@ test('deal email note survives Back and reload and clears on Cancel or submit', 
   await page.locator('.kanban-column [data-id="qa-deal-2"] .card-open').click();
   await edit.click();
   assert.equal(await note.inputValue(), text);
+  await page.goto(`${origin}/deals?mode=live`);
+  await page.goBack();
+  await edit.click();
+  assert.equal(await note.inputValue(), text);
   await page.reload();
   await edit.click();
   assert.equal(await note.inputValue(), text);
