@@ -1,4 +1,17 @@
 import { sql, type Transaction } from "kysely";
+import {
+	CONTACT_FRESHNESS_DAYS,
+	EVIDENCE_LIMIT,
+	LEAD_TIMING_CONTRACT,
+	LEAD_WORKSPACE_VERSION,
+	type LeadContactInputs,
+	type LeadFinding,
+	type LeadHandlingAdvice,
+	type LeadWorkspace,
+	type LeadWorkspaceRow,
+	type NextLeadWorkspace,
+	type NextLeadWorkspaceRow,
+} from "../../shared/leads.ts";
 import type { DB as NextDB } from "../next-database.d.ts";
 import type { Reader } from "../reader.ts";
 import {
@@ -8,39 +21,11 @@ import {
 } from "./follow-up-reads.ts";
 import {
 	isServable,
-	type OpportunityTiming,
 	opportunityTiming,
 	timingEvents,
 } from "./opportunity-timing.ts";
-import {
-	CONTACT_FRESHNESS_DAYS,
-	type ContactInputs,
-	EVIDENCE_LIMIT,
-	type Finding,
-	reachability,
-} from "./reachability.ts";
+import { reachability } from "./reachability.ts";
 import { leadVersions } from "./versions.ts";
-
-// One `v_lead_workspace` row with its prospect fields and timing, as the old
-// system serialized it. Only the fields the engine reads are named.
-type WorkspaceLead = {
-	[key: string]: unknown;
-	id: string;
-	base_version: number;
-	stage: string;
-	party_id?: string;
-	stage_label?: string | null;
-	owner_label?: string | null;
-	new_from_email?: boolean;
-	contact_state: string;
-	est_lease_event: string | null;
-	event_confidence: string | null;
-	next_action_date: string | null;
-	opportunity_timing: OpportunityTiming;
-};
-// The new read also places each lead in one market, or none.
-type NextLead = WorkspaceLead & { market: { id: string; name: string } | null };
-type Hold = { reason: "contact_ineligible" | "unsupported_stage" };
 
 const CONTACTABLE_STATES = new Set(["active", "nurture"]);
 export const STAGE_ORDER = [
@@ -97,7 +82,7 @@ const DISCOVERY = [
 ];
 
 // Each list fetches one row past the limit so an overflow can refuse the board.
-const partyFindings = sql<Finding[]>`coalesce((select jsonb_agg(to_jsonb(f)
+const partyFindings = sql<LeadFinding[]>`coalesce((select jsonb_agg(to_jsonb(f)
 		order by f.observed_at desc, f.flag_id)
 	from (select flag_id, kind, found, expired, proposes_correction, source, observed_at,
 		expires_on, value from v_record_flag_subject f
@@ -105,7 +90,7 @@ const partyFindings = sql<Finding[]>`coalesce((select jsonb_agg(to_jsonb(f)
 			or exists (select from v_ref_index r where r.party_id = b.party_id
 				and r.subject_type = f.subject_type and r.subject_id = f.subject_id)
 		order by observed_at desc, flag_id limit ${EVIDENCE_LIMIT + 1}) f), '[]')`;
-const contactInputs = sql<ContactInputs>`jsonb_build_object('party_id', b.party_id,
+const contactInputs = sql<LeadContactInputs>`jsonb_build_object('party_id', b.party_id,
 	'created_at', b.created_at, 'email', party.email, 'cell', null, 'phone', party.phone,
 	'activities', coalesce((select jsonb_agg(to_jsonb(a) order by a.occurred_at desc, a.id)
 	from (select id, lead_id, kind, connected, occurred_at, source, detail
@@ -133,7 +118,7 @@ const leadsInBoardOrder = (db: Reader) =>
 				.as("b"),
 		)
 		.innerJoin("party", "party.id", "b.party_id")
-		.select(sql<WorkspaceLead>`to_jsonb(b)`.as("lead"))
+		.select(sql<LeadWorkspaceRow>`to_jsonb(b)`.as("lead"))
 		.select([partyFindings.as("findings"), contactInputs.as("contact")])
 		.orderBy("b.stage_sort")
 		.orderBy("b.score", (ob) => ob.desc().nullsLast())
@@ -143,11 +128,11 @@ const leadsInBoardOrder = (db: Reader) =>
 
 // The view drops suppressed leads, and a do-not-contact stage is always
 // suppressed, so neither old check can fail here.
-function advise<Lead extends WorkspaceLead>(lead: Lead) {
+function advise<Lead extends LeadWorkspaceRow>(lead: Lead) {
 	const contact_eligible = CONTACTABLE_STATES.has(lead.contact_state);
 	const open = OPEN_OBJECTIVES.get(lead.stage);
 	const closed = CLOSED_OBJECTIVES.get(lead.stage);
-	const hold: Hold | null = !contact_eligible
+	const hold: LeadHandlingAdvice["strategy"]["hold"] = !contact_eligible
 		? { reason: "contact_ineligible" }
 		: !open && !closed
 			? { reason: "unsupported_stage" }
@@ -178,10 +163,10 @@ function advise<Lead extends WorkspaceLead>(lead: Lead) {
 			risk: "Do not infer personal circumstances, intent, or a confirmed lease expiry from a sourcing signal.",
 			sent: false,
 		},
-	};
+	} satisfies LeadHandlingAdvice;
 }
 
-type Row<Lead extends WorkspaceLead = WorkspaceLead> = Omit<
+type Row<Lead extends LeadWorkspaceRow = LeadWorkspaceRow> = Omit<
 	Awaited<ReturnType<typeof leadsInBoardOrder>>[number],
 	"lead"
 > & { lead: Lead };
@@ -221,7 +206,7 @@ export async function readNextLeadBoard(
 	scope?: { partyId: string | null },
 ) {
 	const partyId = scope && sql`${scope.partyId}::uuid`;
-	const { rows } = await sql<Row<NextLead>>`
+	const { rows } = await sql<Row<NextLeadWorkspaceRow>>`
 		with board as (
 			select coalesce(legacy.value, p.id::text) as id,
 				p.id as party_id, p.name, p.name as entity_name,
@@ -257,7 +242,7 @@ export async function readNextLeadBoard(
 				null as prospect_client_version, null as prospect_engagement_status,
 				coalesce(client.party_id, r.lead_client_id) as client_id,
 				coalesce(client.party_id, r.lead_client_id) is not null as linked_client,
-				jsonb_build_object('contract', 'lead-opportunity-timing.v1', 'record_added_at', r.created_at,
+				jsonb_build_object('contract', ${sql.lit(LEAD_TIMING_CONTRACT)}, 'record_added_at', r.created_at,
 					'status', 'unknown', 'events', '[]'::jsonb) as opportunity_timing
 			from party_role r join party p on p.id = r.party_id
 			left join (${leadVersions(partyId)}) versions on versions.party_id = p.id::text
@@ -316,15 +301,15 @@ export async function readNextLeadBoard(
 			...market,
 			count: counts.get(market.id)?.length ?? 0,
 		})),
-	};
+	} satisfies NextLeadWorkspace;
 }
 
-async function leadBoard<Lead extends WorkspaceLead>(rows: Row<Lead>[]) {
+async function leadBoard<Lead extends LeadWorkspaceRow>(rows: Row<Lead>[]) {
 	const error = refusal(rows);
 	if (error) return { error } as const;
 	const now = Date.now();
 	return {
-		schema_version: "lead-workspace.v1",
+		schema_version: LEAD_WORKSPACE_VERSION,
 		generated_at: new Date(now).toISOString(),
 		leads: await Promise.all(
 			rows.map(async ({ lead, findings, contact }) => {
@@ -337,5 +322,5 @@ async function leadBoard<Lead extends WorkspaceLead>(rows: Row<Lead>[]) {
 		),
 		last_search_at: null,
 		search_run_coverage: "unavailable",
-	};
+	} satisfies LeadWorkspace;
 }

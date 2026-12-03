@@ -1,29 +1,13 @@
 import { AWAITING_INVOICE_PREFIX } from './boot-mode.js';
 import { localToday, isCalendarDay as date } from './calendar-model.js';
+import { isInvoiceBaseVersion, validateInvoiceSnapshot } from './ui-record-contracts.generated.js';
 const DAY = 86_400_000;
 export const AGES = ['0–30 days', '31–60 days', '61–90 days', '91+ days'];
 export { invoiceHref } from './boot-mode.js';
 const invoiceKey = row => row.commission_id || `${AWAITING_INVOICE_PREFIX}${row.deal_id}`;
-const nullableDate = value => value === null || date(value);
-export const isInvoiceBaseVersion = value => value === null || (Number.isInteger(value) && value > 0);
+export { isInvoiceBaseVersion };
 export function validInvoiceTracker(payload) {
-  const ids = new Set();
-  return payload?.schema_version === 'invoice-tracker.v1' && typeof payload.actor === 'string'
-    && Number.isFinite(Date.parse(payload.observed_at)) && Array.isArray(payload.entries)
-    && payload.entries.every(row => {
-      if (!row || typeof row.deal_id !== 'string' || !row.deal_id || typeof row.name !== 'string'
-        || !['closed_on', 'invoiced_on', 'commission_invoiced_on', 'received_on', 'due_on'].every(key => nullableDate(row[key]))
-        || !date(row.as_of) || !['owner','lane','outcome'].every(key => row[key] === null || typeof row[key] === 'string')) return false;
-      if (row.commission_id !== null && (typeof row.commission_id !== 'string' || !row.commission_id
-        || !['expected','invoiced','received'].includes(row.status) || !isInvoiceBaseVersion(row.base_version))) return false;
-      if (row.gross_amount !== null && !(typeof row.gross_amount === 'number' || typeof row.gross_amount === 'string')) return false;
-      if (row.gross_amount !== null && (!/^\d+(\.\d{1,2})?$/.test(String(row.gross_amount)) || !Number.isFinite(Number(row.gross_amount)))) return false;
-      if (row.status === 'received' && (!date(row.received_on) || !date(row.commission_invoiced_on) || row.received_on < row.commission_invoiced_on)) return false;
-      if (row.status === 'invoiced' && !date(row.commission_invoiced_on)) return false;
-      const key = invoiceKey(row);
-      if (ids.has(key)) return false;
-      ids.add(key); return true;
-    });
+  return validateInvoiceSnapshot(payload, date, invoiceKey);
 }
 // One projection decides status, invoice age and Home attention. Client-benefit
 // values are deliberately outside this contract, including unknown amounts.

@@ -11,9 +11,10 @@
 //
 // It also never fills a blank. A missing value reads "Not recorded", never 0,
 // never an empty string that reads as "none", and never a guessed label.
-
 import { isLegacyDirectoryRef } from "./routes.js";
 import { partnerName } from "./visual-system.js";
+import { directoryName } from "./ui-relationship-shapes.generated.js";
+
 
 const DATASETS = ["clients", "vendors"];
 export const DATASET_ROUTE = { clients: "/clients", vendors: "/vendors" };
@@ -512,7 +513,7 @@ const validRevision = revision => revision === undefined || (typeof revision ===
 
 function rowValid(row, dataset) {
   return extendedKeys(row, LIST_ROW_KEYS[dataset], dataset === "vendors" ? ["relationship", "vertical", "deal_type", "last_deal_at", "territory", ...NEW_VENDOR_ROW_KEYS] : ["deal_type", "last_deal_at", "active_deals"]) && typeof row.id === "string" && UUID.test(row.id) &&
-    typeof row.name === "string" && row.name.length > 0 && validRevision(row.revision) && relationshipValid(row.relationship) && activeDealsValid(row.active_deals) && (row.markets === undefined || validMarkets(row.markets));
+    directoryName(row) !== null && validRevision(row.revision) && relationshipValid(row.relationship) && activeDealsValid(row.active_deals) && (row.markets === undefined || validMarkets(row.markets));
 }
 
 export function relationshipValid(value) {
@@ -623,7 +624,7 @@ export function validRecordPayload(payload, dataset, id = null, { people = false
         term.sources.every(source => source && (source.locator == null || typeof source.locator === "string")))))) return false;
   if (!activeDealsValid(record.active_deals)) return false;
   if (withPeople && !peopleValid(record.people)) return false;
-  if (typeof record.name !== "string" || !record.name) return false;
+  if (directoryName(record) === null) return false;
   if (!validRevision(record.revision) || !relationshipValid(record.relationship) || (record.loan_programs !== undefined && record.loan_programs !== null && (!Array.isArray(record.loan_programs) || !record.loan_programs.every(program => typeof program === 'string')))) return false;
   return id === null || record.id.toLowerCase() === id.toLowerCase() || isLegacyDirectoryRef(dataset, id);
 }

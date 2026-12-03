@@ -84,6 +84,53 @@ test("a failed due call leaves the next alarm armed and the work can retry", asy
 	assert.equal(h.alarmAt(), Date.parse("2026-03-09T05:00:00Z"));
 });
 
+test("a reply deadline retries after restart and keeps approvals made during the read", async (t) => {
+	const start = Date.parse("2026-03-08T12:00:00Z");
+	t.mock.timers.enable({ apis: ["Date"], now: start });
+	const failed = Promise.withResolvers<never>();
+	t.mock.method(console, "warn", () => {});
+	const dueReplies = t.mock.fn((from: number, now: number) =>
+		from === now && from === start
+			? failed.promise
+			: Promise.resolve({ notices: [], nextReadyAt: undefined }),
+	);
+	const h = channelTest(t, { LIVE_DOOR: { dueReplies } });
+	const approve = async (replyDueAt: number) => {
+		const response = await h.fetch(
+			new Request("https://live-channel.internal/publish", {
+				method: "POST",
+				body: JSON.stringify({ notices: [], replyDueAt }),
+			}),
+		);
+		assert.equal(response.status, 204);
+	};
+	await approve(start);
+	await h.alarm();
+	assert.equal(dueReplies.mock.callCount(), 1);
+	const second = start + 10_000;
+	await approve(second);
+	failed.reject(new Error("transient"));
+	await h.settleBackground();
+	assert.equal(h.alarmAt(), second);
+	h.wake();
+	t.mock.timers.setTime(second);
+	await h.alarm();
+	await h.settleBackground();
+	assert.equal(h.alarmAt(), start + minute);
+	t.mock.timers.setTime(start + minute);
+	await h.alarm();
+	await h.settleBackground();
+	assert.deepEqual(
+		dueReplies.mock.calls.map(({ arguments: args }) => args),
+		[
+			[start, start],
+			[second, second],
+			[start, start + minute],
+		],
+	);
+	assert.equal(h.alarmAt(), Date.parse("2026-03-09T05:00:00Z"));
+});
+
 test("tabs expiring at midnight receive neither the day notice nor a pending flush", async (t) => {
 	const midnight = Date.parse("2026-03-08T06:00:00Z");
 	t.mock.timers.enable({ apis: ["Date"], now: midnight - 1_000 });

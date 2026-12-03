@@ -1,6 +1,10 @@
 import { Hono } from "hono";
 import { sql, type Transaction } from "kysely";
 import { z } from "zod";
+import type {
+	DocumentClauseContext,
+	DocumentText,
+} from "../../shared/documents.ts";
 import { recordActivity } from "../activity/next-record.ts";
 import {
 	answerNextRead,
@@ -65,8 +69,8 @@ export const documentClauseContext = z.strictObject({
 	kind: z.literal("deal"),
 	id: uuid,
 	clause: clauseAnchor,
-});
-export type DocumentClauseContext = z.infer<typeof documentClauseContext>;
+}) satisfies z.ZodType<DocumentClauseContext>;
+export type { DocumentClauseContext };
 
 const createCommentBody = z
 	.strictObject({
@@ -242,14 +246,13 @@ function openTextHref(
 	return `/api/engine/deals/${dealId}/documents/${documentId}/text?extraction_id=${extractionId}`;
 }
 
-type ExtractionRecord = {
+type ExtractionRecord = DocumentText & {
 	deal_id: string;
 	document_id: string;
 	document_name: string;
 	sha256: string | null;
 	extraction_id: string;
 	status: string;
-	pages: string[];
 };
 
 async function loadExtractionRecord(

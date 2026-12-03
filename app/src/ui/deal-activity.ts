@@ -1,4 +1,12 @@
 import { z } from "zod";
+import type {
+  DealActivity,
+  DealCorrespondence,
+  DealNote,
+  DealStep,
+  NextDealChangeEvent,
+  NextDealTimeline,
+} from "../../../shared/deals.ts";
 import { buildDocQuoteHref, type EmailQuoteSelection, extractEmailQuote } from "./home/email-quote.ts";
 import type { EmailThread } from "./home/email-thread.ts";
 import { mapConversationParagraphs, sourceExcerptText } from "./home/source-excerpt.ts";
@@ -79,7 +87,15 @@ const EMPTY_LINE = new Map([
 const plainEmail: EmailFold = (body) => ({ text: body });
 const activityOf = (id: unknown) => (typeof id === "string" && id ? { activity: id } : {});
 
-function propertyLine(property: Record<string, unknown>): string[] {
+type WireFields<T> = { [K in T extends unknown ? keyof T : never]?: unknown };
+type ActivityDetail = WireFields<Omit<NextDealTimeline, "events"> & { history: NextDealTimeline["events"] }>;
+type ActivityNote = WireFields<DealNote> & { at?: unknown; recorded_at?: unknown };
+type ActivityEntry = WireFields<DealActivity> & { detail?: unknown; sender_name?: unknown; sender?: unknown };
+type ActivityStep = WireFields<DealStep> & { actor?: unknown };
+
+function propertyLine(
+  property: WireFields<NonNullable<Extract<DealCorrespondence, { kind: "meeting" }>["properties"]>[number]>,
+): string[] {
   const address = text(property.address);
   const name = text(property.name);
   return address ? [name ? `${name}, ${address}` : address] : [];
@@ -90,14 +106,14 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null;
 }
 
-function record(value: unknown): Record<string, unknown> | null {
+function record<T extends object = Record<string, unknown>>(value: unknown): WireFields<T> | null {
   return isRecord(value) ? value : null;
 }
 
-function rows(value: unknown): Record<string, unknown>[] {
+function rows<T extends object = Record<string, unknown>>(value: unknown): WireFields<T>[] {
   if (!Array.isArray(value)) return [];
   return value.flatMap((item) => {
-    const row = record(item);
+    const row = record<T>(item);
     return row ? [row] : [];
   });
 }
@@ -106,7 +122,7 @@ function text(value: unknown): string | null {
   return typeof value === "string" ? value : null;
 }
 
-function values(list: readonly Record<string, unknown>[], key: string): Set<string> {
+function values<T extends object>(list: readonly T[], key: keyof T): Set<string> {
   return new Set(
     list.flatMap((item) => {
       const value = text(item[key]);
@@ -156,7 +172,7 @@ function stamped(
   };
 }
 
-function sameDocument(event: Record<string, unknown>, ids: Set<string>, names: Set<string>): boolean {
+function sameDocument(event: WireFields<NextDealChangeEvent>, ids: Set<string>, names: Set<string>): boolean {
   const activityId = text(event.activity_id);
   if (activityId && ids.has(activityId)) return true;
   const field = `${text(event.verb) ?? ""} ${text(event.field) ?? ""}`;
@@ -179,16 +195,16 @@ export function activityItems(
   detail: unknown,
   options: { planTours?: boolean; now?: Date; fold?: EmailFold; ports: ActivityPorts },
 ): ActivityItem[] {
-  const source = record(detail) ?? {};
+  const source: ActivityDetail = record<NextDealTimeline>(detail) ?? {};
   const now = options.now ?? new Date();
   const fold = options.fold ?? plainEmail;
   const { ports } = options;
   const planTours = options.planTours ?? false;
-  const notes = rows(source.thread);
+  const notes: ActivityNote[] = rows<DealNote>(source.thread);
   const noteIds = values(notes, "id");
-  const correspondence = rows(source.correspondence);
+  const correspondence = rows<DealCorrespondence>(source.correspondence);
   const correspondenceIds = values(correspondence, "activity_id");
-  const activities = rows(source.activities);
+  const activities: ActivityEntry[] = rows<DealActivity>(source.activities);
   const activityIds = values(activities, "id");
   const activityActors = new Map(
     activities.flatMap((activity) => {
@@ -202,7 +218,7 @@ export function activityItems(
       return id ? [[id, ports.noteText(activity.summary)] as const] : [];
     }),
   );
-  const documents = rows(source.documents);
+  const documents = rows<NextDealTimeline["documents"][number]>(source.documents);
   const documentIds = values(documents, "id");
   const documentNames = values(documents, "name");
   const items: ActivityItem[] = [];
@@ -296,7 +312,8 @@ export function activityItems(
       ports,
     );
   }
-  for (const step of rows(source.next_actions)) {
+  const steps: ActivityStep[] = rows<DealStep>(source.next_actions);
+  for (const step of steps) {
     const status = ENDED_STEPS.get(text(step.status) ?? "");
     const name = text(step.title) || text(step.description);
     if (!status || !name) continue;
@@ -316,7 +333,7 @@ export function activityItems(
       ports,
     );
   }
-  for (const event of rows(source.history)) {
+  for (const event of rows<NextDealChangeEvent>(source.history)) {
     const activityId = text(event.activity_id);
     if (
       (activityId && (noteIds.has(activityId) || correspondenceIds.has(activityId) || activityIds.has(activityId))) ||
@@ -418,9 +435,13 @@ export function renderDealActivity(
   const opened = items.find((item) => item.key === options.open) ?? null;
   const selected = knownFilter(options.filter);
   const anyVisible = selected === "all" ? items.length > 0 : items.some((item) => item.filter === selected);
-  const source = record(detail);
+  const source = record<NextDealTimeline>(detail);
   const known = Array.isArray(source?.correspondence);
-  const waiting = known ? rows(source?.email_follow_ups).filter((row) => row.kind === "file_to_deal").length : 0;
+  const waiting = known
+    ? rows<NextDealTimeline["email_follow_ups"][number]>(source?.email_follow_ups).filter(
+        (row) => row.kind === "file_to_deal",
+      ).length
+    : 0;
   const waitingLine =
     !items.length && waiting
       ? `No emails or meetings filed yet. ${waiting} email${waiting === 1 ? " is" : "s are"} waiting to be filed on Overview.`
@@ -476,7 +497,7 @@ export function renderLatestActivity(
   options: { planTours?: boolean; now?: Date; failed?: boolean; ports: ActivityPorts },
 ): string {
   const esc = options.ports.escapeText;
-  const source = record(detail);
+  const source = record<NextDealTimeline>(detail);
   const known = !options.failed && Array.isArray(source?.correspondence);
   const rows = activityItems(detail, options)
     .slice(0, 8)

@@ -3,17 +3,18 @@ import { failureKind } from "../failure.ts";
 import type { NoticeInput } from "./core.ts";
 import type { LiveChannelBinding } from "./session.ts";
 
-type LivePublishEnv = { LIVE_CHANNEL?: LiveChannelBinding };
+export type LivePublishEnv = { LIVE_CHANNEL?: LiveChannelBinding };
 
 export const livePublishContext = new AsyncLocalStorage<LivePublishEnv>();
 
 export async function publishLiveNotices(
 	env: LivePublishEnv,
 	notices: readonly NoticeInput[],
+	replyDueAt?: number,
 ) {
 	const binding = env.LIVE_CHANNEL;
-	if (!binding || !notices.length) return;
-	const body = JSON.stringify({ notices });
+	if (!binding || (!notices.length && replyDueAt === undefined)) return;
+	const body = JSON.stringify({ notices, replyDueAt });
 	const attempts = 3;
 	let failure: { status: number } | { error: string } | undefined;
 	for (let attempt = 1; attempt <= attempts; attempt++) {

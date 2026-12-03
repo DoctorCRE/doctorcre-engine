@@ -1,21 +1,10 @@
-export type KnowledgeValue = {
-  amount?: string | number | null;
-  upper_amount?: string | number | null;
-  unit?: string | null;
-  denominator?: string | number | null;
-  denominator_unit?: string | null;
-  ratio?: string | null;
-  effective_on?: string | null;
-  last_checked_on?: string | null;
-};
-export type KnowledgeSource = {
-  id: string;
-  locator: string | null;
-  observed_on: string | null;
-  document_id: string | null;
-  activity_id: string | null;
-  deal_id: string | null;
-};
+import type { KnowledgeList, KnowledgeSource } from "../../../shared/knowledge.ts";
+
+export type { KnowledgeSource };
+export type KnowledgeValue = Pick<
+  KnowledgeList["revisions"][number],
+  "amount" | "upper_amount" | "unit" | "denominator" | "denominator_unit" | "ratio" | "effective_on" | "last_checked_on"
+>;
 
 export function words(value: string | null | undefined) {
   return (value ?? "").replaceAll("_", " ").replace(/^./, (letter) => letter.toUpperCase());

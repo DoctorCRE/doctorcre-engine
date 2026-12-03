@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { after, before, test } from "node:test";
+import type { DocumentText } from "../../shared/documents.ts";
 import { doorTest } from "../test-door.ts";
 
 const { db, setup, cleanup, request } = doorTest();
@@ -135,7 +136,7 @@ test("either partner can read the ordered pages, including blank pages", async (
 	for (const caller of [partner, { user: "casey" }]) {
 		const response = await read(deal, id(20), caller);
 		assert.equal(response.status, 200);
-		assert.deepEqual(await response.json(), { pages });
+		assert.deepEqual(await response.json(), { pages } satisfies DocumentText);
 	}
 });
 

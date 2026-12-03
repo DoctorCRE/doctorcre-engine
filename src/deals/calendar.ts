@@ -1,5 +1,12 @@
 import { sql, type Transaction } from "kysely";
 import { z } from "zod";
+import type {
+	CalendarCriticalDates,
+	CalendarList,
+	CalendarListScope,
+	CalendarListScopeChanged,
+	NextCalendarCriticalDates,
+} from "../../shared/calendar.ts";
 import { checkFields, Refusal } from "../answer.ts";
 import {
 	datedPartnerSteps,
@@ -35,7 +42,7 @@ function kindLabel(kind: string | null) {
 
 function calendarDates<Row extends { kind: string | null }>(rows: Row[]) {
 	return {
-		schema_version: "calendar-critical-dates.v1",
+		schema_version: "calendar-critical-dates.v1" as const,
 		critical_dates: rows.map((row) => ({
 			...row,
 			kind: kindLabel(row.kind),
@@ -44,7 +51,9 @@ function calendarDates<Row extends { kind: string | null }>(rows: Row[]) {
 	};
 }
 
-export async function readCalendarDates(db: Reader) {
+export async function readCalendarDates(
+	db: Reader,
+): Promise<CalendarCriticalDates> {
 	const rows = await db
 		.selectFrom("v_open_deal_room_board as d")
 		.innerJoin("v_deal_room_critical_date as cd", "cd.deal_id", "d.id")
@@ -69,7 +78,7 @@ export async function readNextCalendarDates(
 	db: Transaction<DB>,
 	viewerId: string,
 	now = new Date().toISOString(),
-) {
+): Promise<NextCalendarCriticalDates | Refusal> {
 	const viewer = await db
 		.selectFrom("app_user")
 		.select("is_account_partner")
@@ -163,7 +172,7 @@ async function readCalendarSteps(db: Transaction<DB>, now: string) {
 		db,
 		shown.map(({ what }) => what),
 	);
-	return shown.map((step) => {
+	return shown.map((step): NextCalendarCriticalDates["next_steps"][number] => {
 		const { title, instruction } = stepCopy(step, names);
 		const record_kind = recordKind(step);
 		return {
@@ -187,8 +196,12 @@ async function readCalendarSteps(db: Transaction<DB>, now: string) {
 	});
 }
 
-const listOwner = z.enum(["both", "joe", "dell"]);
-const listGroup = z.enum(["time", "deal"]);
+const listOwner = z.enum(["both", "joe", "dell"]) satisfies z.ZodType<
+	CalendarListScope["owner"]
+>;
+const listGroup = z.enum(["time", "deal"]) satisfies z.ZodType<
+	CalendarListScope["group"]
+>;
 const listSourceKind = z.enum(["next_step", "critical_date"]);
 const listId = z.string().refine(isUuid);
 const listSource = z.tuple([listSourceKind, listId]);
@@ -393,7 +406,7 @@ export async function readCalendarList(
 	viewerId: string,
 	input: ListInput,
 	now = new Date().toISOString(),
-) {
+): Promise<CalendarList | Refusal> {
 	const viewer = await db
 		.selectFrom("app_user")
 		.select(homeDayAt(sql`${now}::timestamptz`).as("as_of"))
@@ -410,7 +423,8 @@ export async function readCalendarList(
 	)
 		return new Refusal(409, "invalid_field_value", {
 			fields: ["cursor"],
-			reason: "cursor_scope_changed",
+			reason:
+				"cursor_scope_changed" satisfies CalendarListScopeChanged["reason"],
 		});
 
 	const rows = await readListRows(db, input, as_of);

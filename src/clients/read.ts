@@ -1,5 +1,22 @@
 import { type Kysely, type RawBuilder, sql, type Transaction } from "kysely";
 import { jsonArrayFrom, jsonObjectFrom } from "kysely/helpers/postgres";
+import {
+	type ClientDirectoryRecord,
+	type ClientDirectoryRow,
+	type ClientQuery,
+	type Contract,
+	type Dataset,
+	DIRECTORY_CONTRACTS,
+	type DirectoryIdentity,
+	type DirectoryList,
+	type DirectoryPartial,
+	type DirectoryQuery,
+	type DirectoryRecord,
+	type DirectorySource,
+	NO_DEAL_YET,
+	PAGE_SIZE,
+	PARTNERS,
+} from "../../shared/directory.ts";
 import { Refusal } from "../answer.ts";
 import type { DB } from "../database.d.ts";
 import {
@@ -16,52 +33,7 @@ import {
 import { asText } from "../reader.ts";
 import { UUID } from "../uuid.ts";
 
-export const PARTNERS = ["joe", "dell"] as const;
-export const SORTS = [
-	"name",
-	"recent",
-	"vertical",
-	"deal_type",
-	"last_deal_desc",
-	"last_deal_asc",
-] as const;
-export const CLIENT_SORTS = [...SORTS, "status", "owner", "territory"] as const;
-// The tiles' third count, as a status filter: every client without an open deal or a closed one.
-export const NO_DEAL_YET = "no_deal_yet";
-export const PIPELINES = ["any", "active", "other", "unknown"] as const;
-export const CONTRACTS = [
-	"vendor-directory.v1",
-	"vendor-directory.v2",
-] as const;
-export const PAGE_SIZE = 25;
-
-export type Contract = (typeof CONTRACTS)[number];
-export type Dataset = keyof typeof DATASETS;
-// The old query echo, in its key order.
-export type ListQuery<D extends Dataset, Sort extends string> = {
-	dataset: D;
-	contract?: Contract;
-	scope: "team" | "mine";
-	q: string | null;
-	owner: "all" | (typeof PARTNERS)[number];
-	territory: string | null;
-	sort: Sort;
-	page: number;
-	page_size: typeof PAGE_SIZE;
-};
-export type ClientQuery = ListQuery<
-	"clients",
-	(typeof CLIENT_SORTS)[number]
-> & {
-	status: string | null;
-	type: string | null;
-	pipeline: (typeof PIPELINES)[number];
-	// "" asks for clients with no practice type.
-	practice_type?: string;
-	// "any", or one account's party id.
-	national_account?: string;
-	tiles?: true;
-};
+export { type ClientQuery, PAGE_SIZE, PARTNERS };
 export type Stamp = { observedAt: Date; correlationId: string };
 
 const STATUS = {
@@ -152,7 +124,7 @@ const NOT_IN_THIS_READ = [
 ];
 
 type Column = RawBuilder<unknown>;
-type ActiveDeal = { id: string; name: string };
+type ActiveDeal = DirectoryIdentity;
 
 const oldActiveDeals = sql<ActiveDeal[]>`coalesce((
 	select jsonb_agg(jsonb_build_object('id', d.id, 'name', d.name) order by d.name, d.id)
@@ -228,7 +200,7 @@ const nextClientDataset = {
 const source = (
 	dataset: (typeof DATASETS)[Dataset],
 	{ observedAt, correlationId }: Stamp,
-) => ({
+): DirectorySource => ({
 	source: dataset.source,
 	source_ref: dataset.source_ref,
 	observed_at: observedAt.toISOString(),
@@ -241,10 +213,10 @@ const source = (
 
 // The old list envelope, with the rows, facets and partial signal in between.
 export function listAnswer<
-	Body extends { rows: unknown[]; facets: object; partial: object | null },
+	Body extends Pick<DirectoryList, "rows" | "facets" | "partial">,
 >(
 	viewer: string,
-	query: ListQuery<Dataset, string>,
+	query: DirectoryQuery<Dataset, string>,
 	total: number,
 	body: Body,
 	stamp: Stamp,
@@ -264,18 +236,18 @@ export function listAnswer<
 		...body,
 		recorded_field_note: dataset.note,
 		source: source(dataset, stamp),
-	};
+	} satisfies DirectoryList;
 }
 
 // The old single-record envelope.
-export const recordAnswer = <Row>(
+export const recordAnswer = <Row extends DirectoryRecord["record"]>(
 	dataset: Dataset,
 	viewer: string,
 	record: Row,
-	partial: object | null,
+	partial: DirectoryPartial,
 	stamp: Stamp,
 	metadata = DATASETS[dataset],
-) => ({
+): DirectoryRecord<Row> => ({
 	viewer,
 	dataset,
 	record,
@@ -371,7 +343,7 @@ export async function readClientList(
 			ownedByViewer(sql.ref("c.owner_id"), ownerId).as("owned_by_viewer"),
 			asText(eb.ref("c.updated_at")).as("updated_at"),
 		])
-		.$if(query.contract === "vendor-directory.v2", (q) =>
+		.$if(query.contract === DIRECTORY_CONTRACTS[1], (q) =>
 			q.select(oldActiveDeals.as("active_deals")),
 		)
 		.orderBy(ORDER[query.sort])
@@ -397,7 +369,9 @@ export async function readClientList(
 		query,
 		total,
 		{
-			rows: rows.map((row) => shaped(row, query.contract)),
+			rows: rows.map(
+				(row) => shaped(row, query.contract) satisfies ClientDirectoryRow,
+			),
 			facets: { statuses, types },
 			// The status and type foreign keys always find a label, so the old
 			// signal for an unlabelled code is always null.
@@ -459,12 +433,18 @@ export async function readClient(
 			asText(eb.ref("c.created_at")).as("created_at"),
 			asText(eb.ref("c.updated_at")).as("updated_at"),
 		])
-		.$if(contract === "vendor-directory.v2", (q) =>
+		.$if(contract === DIRECTORY_CONTRACTS[1], (q) =>
 			q.select(oldActiveDeals.as("active_deals")),
 		)
 		.executeTakeFirst();
 	if (!record) throw new BusinessRefusal({ error: "RECORD_NOT_FOUND" });
-	return recordAnswer("clients", viewer, shaped(record, contract), null, stamp);
+	return recordAnswer(
+		"clients",
+		viewer,
+		shaped(record, contract) satisfies ClientDirectoryRecord,
+		null,
+		stamp,
+	);
 }
 
 const nextStatuses = [
@@ -827,7 +807,7 @@ export async function readNextClientList(
 	const sortsByLastDeal =
 		query.sort === "last_deal_desc" || query.sort === "last_deal_asc";
 	const needsLastDeal = sortsByLastDeal || Boolean(query.contract);
-	const needsActiveDeals = query.contract === "vendor-directory.v2";
+	const needsActiveDeals = query.contract === DIRECTORY_CONTRACTS[1];
 	const label = query.practice_type;
 
 	const withMatching = db
@@ -1016,7 +996,9 @@ export async function readNextClientList(
 		query,
 		result.total,
 		{
-			rows: result.rows.map((row) => shaped(row, query.contract)),
+			rows: result.rows.map(
+				(row) => shaped(row, query.contract) satisfies ClientDirectoryRow,
+			),
 			facets: { statuses: nextStatuses, types: result.types },
 			...("tile_types" in result &&
 				"tile_accounts" in result && {
@@ -1053,7 +1035,7 @@ export async function readNextClient(
 				eb("client.party_id", "=", alias),
 			]),
 		)
-		.$if(contract === "vendor-directory.v2", (q) =>
+		.$if(contract === DIRECTORY_CONTRACTS[1], (q) =>
 			q.select(nextActiveDeals.as("active_deals")),
 		)
 		.orderBy(sql`client.party_id = ${requestedUuid}::uuid`, "desc")
@@ -1123,7 +1105,7 @@ export async function readNextClient(
 				record_links: recordLinks(names),
 			},
 			contract,
-		),
+		) satisfies ClientDirectoryRecord,
 		null,
 		stamp,
 		nextClientDataset,

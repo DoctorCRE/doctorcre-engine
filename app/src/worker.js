@@ -3,6 +3,7 @@ import carrVersion from "../contracts/carr-interface.v1/version.json" with { typ
 import { routeContract, routeKey, actionLinkRoute, isRetiredPage, isLegacyDirectoryRef } from "../js/routes.js";
 import { appShellMarkup, navigationItems } from '../js/navigation.js';
 import { isEngineDealDetail } from '../js/local-deals-model.js';
+import { addDealDate, dealParty, decideDealDate, leadSaveBody, phaseUndo, readActionLinkTarget, readEngineBoard } from './engine-wire.ts';
 import {
   claudeCookieHeader, claudeRoute, hasClaudeWriteProof, hasRequestBody, isClaudeBrowserRequest, isConsentPage, isSameOriginRedirect,
 } from './own-claude.ts';
@@ -636,8 +637,9 @@ async function engineResponse(request, env, call) {
           return copySessionCookies(response, new Response(text, { status: response.status, headers: JSON_HEADERS }));
         }
         if (call.params.name === 'deal-room-board' && response.ok) {
-          const board = JSON.parse(text);
-          if (board?.schema_version === 'local-deals-board.v2') {
+          const board = readEngineBoard(JSON.parse(text));
+          if (board === null) return null;
+          if (board) {
             const saves = await cutoverOn();
             const prospects = saves && (!engineSignIn(env) ||
               (await switchedOn(env, DEALS) && await switchedOn(env, NEXT_DEAL_SAVES)));
@@ -713,9 +715,7 @@ function nextDealSave(verb, args) {
   const changes = patch => post(`/deals/${deal}/changes`, { seen_change_id, ...patch });
   switch (verb) {
     case 'undo-automatic-phase-move':
-      return isUuid(args.event_id) ? post(`/deals/${deal}/phase/undo`, {
-        event_id: args.event_id, base_version: seen_change_id,
-      }) : null;
+      return isUuid(args.event_id) ? phaseUndo(deal, idempotency_key, args.event_id, seen_change_id) : null;
     case 'undo-invoice-close':
       return isUuid(args.invoice_id) ? post(`/invoice-emails/${args.invoice_id}/undo`) : null;
     case 'set-market-agent':
@@ -723,20 +723,15 @@ function nextDealSave(verb, args) {
       const party_id = verb === 'set-market-agent' ? args.agent_party_id : args.party_id;
       const role = verb === 'set-market-agent' ? 'market_agent' : args.role;
       if (!isUuid(party_id)) return null;
-      const suffix = verb === 'remove-deal-participant' ? '/remove' : '';
-      return post(`/deals/${deal}/parties${suffix}`, { party_id, role });
+      return dealParty(deal, idempotency_key, party_id, role, verb === 'remove-deal-participant');
     }
-    case 'add-critical-date': {
-      const { kind, due_on, source, note } = args;
-      return post(`/deals/${deal}/critical-dates`, { kind, due_on, source, note });
-    }
+    case 'add-critical-date':
+      return addDealDate(deal, idempotency_key, args);
     case 'confirm-critical-date':
     case 'resolve-critical-date': {
-      const { critical_date_id, resolution, reason } = args;
+      const { critical_date_id } = args;
       if (!isUuid(critical_date_id)) return null;
-      return verb === 'confirm-critical-date'
-        ? post(`/critical-dates/${critical_date_id}/confirm`, {})
-        : post(`/critical-dates/${critical_date_id}/resolve`, { resolution, reason });
+      return decideDealDate(critical_date_id, idempotency_key, verb === 'confirm-critical-date', args);
     }
     case 'update-deal': {
       const { outcome, closed_on, won_value, lost_reason } = args.fields || {};
@@ -928,17 +923,8 @@ async function routeLeadSave(request, env, call, action) {
     return carrResponse(new Request(request, { body: JSON.stringify({ ...call, params }) }), env);
   }
 
-  const { base_version, expected_actor, idempotency_key, fields, stage_review, client_id, confirmed } = legacy;
-  const body = { action, base_version, expected_actor, idempotency_key };
-  if (action === 'stage') {
-    if (!isObject(fields) || Object.keys(fields).length !== 1 || !isString(fields.stage) ||
-        stage_review?.undo_event_id !== undefined) {
-      return engineSignIn(env) ? saveRefusal(call, 'invalid_arguments', 'Reload Leads.') : null;
-    }
-    body.stage = fields.stage;
-    if (body.stage === 'archived') body.reason = stage_review?.reason;
-  }
-  if (action === 'link') Object.assign(body, { client_id, confirmed });
+  const body = leadSaveBody(action, legacy);
+  if (!body) return engineSignIn(env) ? saveRefusal(call, 'invalid_arguments', 'Reload Leads.') : null;
   return engineAnswer(request, env, call, { path: `/api/engine/leads/${lead_id}/changes` },
     { allowHandoff: false, body, uncertainServerError: true });
 }
@@ -1170,8 +1156,9 @@ function release(env) {
   });
 }
 
-function actionLinkDestination(result, ref) {
-  if (!isObject(result) || !isString(result.path)) return null;
+function actionLinkDestination(payload, ref) {
+  const result = readActionLinkTarget(payload);
+  if (!result) return null;
   if (decodeActionLink(ref)?.startsWith('ds:') && result.kind !== 'doc_skill') return null;
   const draftPath = '/api/engine/home/cards/';
   if (result.kind === 'reply_draft' && result.path.startsWith(draftPath)) {

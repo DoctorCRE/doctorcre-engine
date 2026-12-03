@@ -407,6 +407,15 @@ for (const value of [null, "off", "ON", "", new Error("KV failed")]) {
   });
 }
 
+test("an unreadable versioned Engine board follows the existing read fallback", async () => {
+  for (const deals of [undefined, {}, [{ phase: 42 }]]) {
+    const f = fixture(dealsReadOn, async () => Response.json({ schema_version: "local-deals-board.v2", deals }));
+    const response = await f.send(call());
+    assert.equal(await response.text(), "old");
+    assert.equal(f.carr.length, 1);
+  }
+});
+
 test("on routes declared board arguments on app host and wraps verbatim body", async () => {
   const f = fixture();
   const response = await f.send(call("deal-room-board", { workspace: "all deals", account_client_id: "demo&id" }));

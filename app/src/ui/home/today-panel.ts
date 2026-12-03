@@ -1,3 +1,4 @@
+import type { HomeTodayMeetings } from "../../../../shared/calendar.ts";
 import { readDashboardGroups } from "./dashboard-read";
 
 const text = (value: unknown): value is string => typeof value === "string" && value.trim().length > 0;
@@ -14,7 +15,12 @@ function localHref(value: unknown) {
   return typeof value === "string" && /^\/[a-z]/.test(value) && URL.parse(value, base)?.origin === base ? value : null;
 }
 
-type Meeting = Record<string, unknown> & { title: string; start: string; end: string };
+type MeetingSection = HomeTodayMeetings["meetings"];
+type Meeting = Record<string, unknown> & Pick<MeetingSection["items"][number], "title" | "start" | "end">;
+const availableStates: readonly string[] = ["ready", "empty", "partial"] satisfies Exclude<
+  MeetingSection["state"],
+  "unavailable"
+>[];
 function meeting(value: unknown): value is Meeting {
   return object(value) && text(value.title) && instant(value.start) && instant(value.end);
 }
@@ -22,7 +28,7 @@ function meeting(value: unknown): value is Meeting {
 function readMeetings(section: unknown) {
   if (
     !object(section) ||
-    !["ready", "empty", "partial"].includes(String(section.state)) ||
+    !availableStates.includes(String(section.state)) ||
     !Array.isArray(section.items) ||
     !section.items.every(meeting)
   )
@@ -259,7 +265,7 @@ export async function mountHomeTodayPanel(
       if (
         !object(answer) ||
         answer.ok !== true ||
-        answer.schema_version !== "home-today.v1" ||
+        answer.schema_version !== ("home-today.v1" satisfies HomeTodayMeetings["schema_version"]) ||
         !dates.isCalendarDay(answer.today)
       ) {
         clear();

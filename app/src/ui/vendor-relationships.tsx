@@ -1,5 +1,10 @@
 import { type ReactNode, type RefObject, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
+import type { Partner } from "../../../shared/directory.ts";
+import type {
+  VendorRelationships as EngineVendorRelationships,
+  RelationshipParty,
+} from "../../../shared/relationships.ts";
 import { type CardSectionProps, mountCardSection, OpenControl, OpenedFrame, useRead } from "./client-deals.tsx";
 import {
   Box,
@@ -14,32 +19,70 @@ import {
 } from "./deal-diagram.tsx";
 import { RELATIONSHIP_SHAPES } from "./relationship-shapes.ts";
 
-type Partner = "joe" | "dell";
-interface Party {
-  party_id: string;
-  name: string;
-}
-interface DealRef {
-  id: string;
-  name: string;
-  open: boolean;
-}
-interface Introduction {
-  introduction_id: string;
-  client: Party;
-  deal: DealRef | null;
-  introduced_on: string | null;
-}
-// The engine's read of one vendor, GET /api/engine/vendors/{id}/relationships.
-export interface VendorRelationships {
-  relationship_partner: Partner | null;
-  sent_us: Introduction[];
-  we_sent_them: (Introduction & { introduced_by: Partner | null; chosen: boolean })[];
-  client_brought_in?: (Introduction & { chosen: boolean })[];
-  worked_with: (DealRef & { client: Party | null })[];
-  knows: Party[];
-  can_introduce: Party[];
-  counts: { sent_us: number; we_sent_them: number; chosen: number; knows: number };
+export type VendorRelationships = Omit<EngineVendorRelationships, "client_brought_in"> &
+  Partial<Pick<EngineVendorRelationships, "client_brought_in">>;
+
+type Introduction = VendorRelationships["sent_us"][number];
+type ChosenIntroduction = NonNullable<VendorRelationships["client_brought_in"]>[number];
+type TeamIntroduction = VendorRelationships["we_sent_them"][number];
+type Deal = NonNullable<Introduction["deal"]>;
+
+const object = (value: unknown): value is Record<string, unknown> => typeof value === "object" && value !== null;
+const partner = (value: unknown): value is Partner | null => value === "joe" || value === "dell" || value === null;
+const partyRecord = (value: unknown): value is RelationshipParty =>
+  object(value) && typeof value.party_id === "string" && typeof value.name === "string";
+const dealRecord = (value: unknown): value is Deal =>
+  object(value) && typeof value.id === "string" && typeof value.name === "string" && typeof value.open === "boolean";
+const introduction = (value: unknown): value is Introduction =>
+  object(value) &&
+  typeof value.introduction_id === "string" &&
+  partyRecord(value.client) &&
+  (value.deal === null || dealRecord(value.deal)) &&
+  (value.introduced_on === null || typeof value.introduced_on === "string");
+const chosenIntroduction = (value: unknown): value is ChosenIntroduction =>
+  introduction(value) && "chosen" in value && typeof value.chosen === "boolean";
+const teamIntroduction = (value: unknown): value is TeamIntroduction =>
+  chosenIntroduction(value) && "introduced_by" in value && partner(value.introduced_by);
+const workedDeal = (value: unknown): value is VendorRelationships["worked_with"][number] =>
+  dealRecord(value) && "client" in value && (value.client === null || partyRecord(value.client));
+
+function parseRelationships(value: unknown): VendorRelationships {
+  if (
+    !object(value) ||
+    !partner(value.relationship_partner) ||
+    !Array.isArray(value.sent_us) ||
+    !value.sent_us.every(introduction) ||
+    !Array.isArray(value.we_sent_them) ||
+    !value.we_sent_them.every(teamIntroduction) ||
+    (value.client_brought_in !== undefined &&
+      (!Array.isArray(value.client_brought_in) || !value.client_brought_in.every(chosenIntroduction))) ||
+    !Array.isArray(value.worked_with) ||
+    !value.worked_with.every(workedDeal) ||
+    !Array.isArray(value.knows) ||
+    !value.knows.every(partyRecord) ||
+    !Array.isArray(value.can_introduce) ||
+    !value.can_introduce.every(partyRecord) ||
+    !object(value.counts)
+  )
+    throw new Error("Invalid vendor relationships response");
+  const { sent_us, we_sent_them, chosen, knows } = value.counts;
+  if (
+    typeof sent_us !== "number" ||
+    typeof we_sent_them !== "number" ||
+    typeof chosen !== "number" ||
+    typeof knows !== "number"
+  )
+    throw new Error("Invalid vendor relationships counts");
+  return {
+    relationship_partner: value.relationship_partner,
+    sent_us: value.sent_us,
+    we_sent_them: value.we_sent_them,
+    ...(value.client_brought_in === undefined ? {} : { client_brought_in: value.client_brought_in }),
+    worked_with: value.worked_with,
+    knows: value.knows,
+    can_introduce: value.can_introduce,
+    counts: { sent_us, we_sent_them, chosen, knows },
+  };
 }
 
 interface Node {
@@ -63,7 +106,7 @@ const PARTNER: Record<Partner, string> = { joe: "Joe", dell: "Dell" };
 const word = (text: string) => <span className="deal-diagram-word">{text}</span>;
 const party =
   (mark: GlyphMark, caption: ReactNode) =>
-  (p: Party): Node => ({
+  (p: RelationshipParty): Node => ({
     key: p.party_id,
     mark,
     name: p.name,
@@ -361,5 +404,8 @@ function VendorRelationshipsSection({ subject, load, stage }: CardSectionProps<V
   );
 }
 
-export const mountVendorRelationships = (host: HTMLElement, props: CardSectionProps<VendorRelationships>) =>
-  mountCardSection(host, VendorRelationshipsSection, props);
+export const mountVendorRelationships = (host: HTMLElement, props: CardSectionProps<unknown>) =>
+  mountCardSection(host, VendorRelationshipsSection, {
+    ...props,
+    load: async (signal) => parseRelationships(await props.load(signal)),
+  });

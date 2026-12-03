@@ -4,12 +4,23 @@ import {
 	jsonBuildObject,
 	jsonObjectFrom,
 } from "kysely/helpers/postgres";
+import {
+	DEAL_ITEMS_VERSION,
+	DEAL_TIMELINE_VERSION,
+	type DealCorrespondence,
+	type NextDealChangeEvent,
+	type NextDealTimeline,
+} from "../../shared/deals.ts";
+import type {
+	DocumentExtraction,
+	DocumentText,
+	DocumentTextRequest,
+} from "../../shared/documents.ts";
 import { filingReviewNeeded } from "../activity/filing-evidence.ts";
 import {
 	decisionPosition,
 	mailGroup,
 	readHomeEmailThread,
-	type SendOutcome,
 	senderLabel,
 	sendOutcome,
 } from "../home-email-thread.ts";
@@ -20,7 +31,7 @@ import {
 } from "../home-email-title.ts";
 import { readHomeReviewCards } from "../home-inbox-review.ts";
 import { type StepItem, stepCopy, stepItemFields } from "../home-steps.ts";
-import type { DB, JsonObject, JsonValue } from "../next-database.d.ts";
+import type { DB, JsonObject } from "../next-database.d.ts";
 import {
 	nameOldRecords,
 	readOldRecordNames,
@@ -64,19 +75,8 @@ type TodoHistoryEntry = {
 	reason: string | null;
 };
 
-type DealEvent = {
-	id: string;
-	activity_id: string | null;
-	recorded_at: string;
-	actor: string;
-	verb: string;
-	field: string | null;
-	old_value: JsonValue;
-	new_value: JsonValue;
-};
-
 type ImportedDealEvent = Omit<
-	DealEvent,
+	NextDealChangeEvent,
 	"activity_id" | "old_value" | "new_value"
 > & {
 	occurred_at: string;
@@ -85,25 +85,6 @@ type ImportedDealEvent = Omit<
 	new_value: JsonObject | null;
 };
 
-type Correspondence = {
-	activity_id: string;
-	happened_at: string;
-} & (
-	| {
-			kind: "email";
-			sender: string;
-			sender_name: string | null;
-			subject: string;
-			summary: string | null;
-			send_outcome?: SendOutcome;
-	  }
-	| {
-			kind: "meeting";
-			title: string | null;
-			properties?: { id: string; name: string | null; address: string }[];
-	  }
-);
-
 export function nextDealDetailQuery(
 	db: Transaction<DB>,
 	deal: string,
@@ -111,8 +92,12 @@ export function nextDealDetailQuery(
 ) {
 	return selectNextDealsWithFacts(db)
 		.select((eb) => [
-			sql.lit("deal-timeline.v1").as("schema_version"),
-			sql.lit("deal-items.v1").as("item_schema_version"),
+			sql
+				.lit<typeof DEAL_TIMELINE_VERSION>(DEAL_TIMELINE_VERSION)
+				.as("schema_version"),
+			sql
+				.lit<typeof DEAL_ITEMS_VERSION>(DEAL_ITEMS_VERSION)
+				.as("item_schema_version"),
 			"d.id as deal_id",
 			"d.closed_value",
 			"d.renews_lease_id",
@@ -200,7 +185,7 @@ export function nextDealDetailQuery(
 				"imported_deal_history",
 			),
 			sql<
-				DealEvent[]
+				NextDealChangeEvent[]
 			>`(select coalesce(json_agg(e order by recorded_at desc, id desc), '[]') from (
 				select c.id::text, coalesce((c.source_event ->> 'recorded_at')::timestamptz, c.changed_at) as recorded_at,
 					coalesce(u.slug, c.changed_by_job) as actor,
@@ -274,8 +259,8 @@ export async function readNextDealDocumentText(
 		deal,
 		document,
 		extraction,
-	}: { deal: string; document: string; extraction?: { id: string | null } },
-) {
+	}: { deal: string; document: string } & Partial<DocumentTextRequest>,
+): Promise<DocumentText | DocumentExtraction | null> {
 	const extractionId = extraction?.id ?? null;
 	const file = await nextDealDetailQuery(db, deal)
 		.clearSelect()
@@ -309,7 +294,9 @@ export async function readNextDealDocumentText(
 	if (!file || (extractionId !== null && file.extraction_id === null))
 		return null;
 	const pages = file.pages ?? [];
-	return extraction ? { ...file, pages } : { pages };
+	return extraction
+		? ({ ...file, pages } satisfies DocumentExtraction)
+		: { pages };
 }
 
 // The conversation of an email filed to the deal, as Home shows it to the same partner.
@@ -510,7 +497,7 @@ export async function readNextDealDetail(
 		]),
 	]);
 	const named = (text: string | null) => text && nameOldRecords(text, names);
-	return {
+	const timeline = {
 		...checkInNextStep(names)(detail),
 		attention,
 		client_copy: {
@@ -583,12 +570,13 @@ export async function readNextDealDetail(
 			...(checklist.workflow && { workflow: checklist.workflow }),
 		},
 	};
+	return timeline satisfies NextDealTimeline;
 }
 
 const correspondenceOf = (
 	deal: Expression<string>,
 	userId: string | undefined,
-) => sql<Correspondence[]>`(
+) => sql<DealCorrespondence[]>`(
 	with entries as materialized (
 		select a.id, a.kind, a.happened_at, a.summary,
 			e.activity_id, e.sender, e.sender_name, e.subject

@@ -14,7 +14,9 @@ export async function observeLeadClock({ origin, board, detail }) {
   const { validateLeadWorkspace, validateLeadDetail } = await import(origin + '/js/leads-client.js');
   const assertions = [];
   const check = (ok, name) => { if (!ok) throw Error(name); assertions.push(name); };
-  check(validateLeadWorkspace(board) === board && validateLeadDetail(detail, detail.id) === detail, 'lead-workspace.v1 fixture admitted through production parsers');
+  const fixture = JSON.stringify([board, detail]);
+  const parsed = [validateLeadWorkspace(board), validateLeadDetail(detail, detail.id)];
+  check(JSON.stringify(parsed) === fixture, 'lead-workspace.v1 fixture admitted through production parsers');
   const now = Date.parse('2026-03-10T12:00:00Z');
   const review = rows => stageReview({ ...detail, correspondence: rows }, 'engaged', now);
   const entry = (occurred_at, kind = 'email_in', connected = false, id = 'synthetic') => ({ id, kind, connected, occurred_at });

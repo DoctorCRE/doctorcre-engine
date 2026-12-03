@@ -1,6 +1,19 @@
 import { Hono } from "hono";
 import { sql, type Transaction } from "kysely";
 import { jsonArrayFrom } from "kysely/helpers/postgres";
+import type {
+	CancelTourPlan,
+	CompleteTourPlan,
+	CreateTourPlan,
+	DealTours,
+	EditTourPlan,
+	TourCancellationReceipt,
+	TourCompletionReceipt,
+	TourPlanDetail,
+	TourPlanSnapshot,
+	TourStop,
+	TourStopList,
+} from "../../shared/tours.ts";
 import { recordActivity } from "../activity/next-record.ts";
 import {
 	answerNextRead,
@@ -17,7 +30,6 @@ import type { DatabaseEnv } from "../reader.ts";
 import {
 	type Check,
 	clearable,
-	type Fitted,
 	fit,
 	fitting,
 	isChangeId,
@@ -30,7 +42,6 @@ import { SaveRefusal } from "../save.ts";
 
 const existingProperty = { property_id: isUuid };
 const newProperty = { address: isStoredText, name: clearable(isStoredText) };
-type Stop = Fitted<typeof existingProperty> | Fitted<typeof newProperty>;
 const planningTime = {
 	planned_start_time: clearable(
 		(value: unknown): value is string =>
@@ -79,7 +90,16 @@ function onTour<T>(params: { deal: string; tour: string }, input: T | Refusal) {
 		: { ...input, deal_id: deal, tour_id: tour };
 }
 
-function parsePlan(body: JsonObject, deal_id: string, tour_id?: string) {
+type PlanSave = { deal_id: string } & (
+	| CreateTourPlan
+	| (EditTourPlan & { tour_id: string })
+);
+
+function parsePlan(
+	body: JsonObject,
+	deal_id: string,
+	tour_id?: string,
+): PlanSave | Refusal {
 	if (!isUuid(deal_id) || (tour_id !== undefined && !isUuid(tour_id)))
 		return new Refusal(404, "not_found");
 	if (tour_id === undefined) {
@@ -92,7 +112,6 @@ function parsePlan(body: JsonObject, deal_id: string, tour_id?: string) {
 	);
 }
 
-type PlanSave = Exclude<ReturnType<typeof parsePlan>, Refusal>;
 type Db = Transaction<DB>;
 
 const findDeal = (db: Db, id: string) =>
@@ -127,7 +146,7 @@ function requireOpenRevision(
 		);
 }
 
-async function listPlans(db: Db, deal: string) {
+async function listPlans(db: Db, deal: string): Promise<DealTours | Refusal> {
 	if (!(await findDeal(db, deal))) return new Refusal(404, "not_found");
 	const plans = db.selectFrom("tour_plan").where("deal_id", "=", deal);
 	const tours = await plans
@@ -147,7 +166,7 @@ async function listPlans(db: Db, deal: string) {
 				eb
 					.selectFrom("activity_about")
 					.innerJoin("property", "property.id", "property_id")
-					.select(["property_id", "address", "name"])
+					.select(["property.id as property_id", "address", "name"])
 					.whereRef("activity_id", "=", "activity.id")
 					.orderBy("address")
 					.orderBy("property_id"),
@@ -179,7 +198,11 @@ const planSnapshot = (db: Db, deal: string, tour: string) =>
 			).as("stops"),
 		);
 
-async function readPlan(db: Db, deal: string, tour: string) {
+async function readPlan(
+	db: Db,
+	deal: string,
+	tour: string,
+): Promise<TourPlanDetail | Refusal> {
 	return (
 		(await planSnapshot(db, deal, tour)
 			.select(["deal_id", "completed_activity_id", "cancelled_at"])
@@ -187,7 +210,10 @@ async function readPlan(db: Db, deal: string, tour: string) {
 	);
 }
 
-export async function savePlan(db: Db, request: PlanSave) {
+export async function savePlan(
+	db: Db,
+	request: PlanSave,
+): Promise<TourPlanSnapshot> {
 	const { deal_id, planned_on, planned_start_time, notes, stops } = request;
 	const fields = {
 		planned_on,
@@ -228,12 +254,15 @@ export async function savePlan(db: Db, request: PlanSave) {
 	return planSnapshot(db, deal_id, id).executeTakeFirstOrThrow();
 }
 
-const newPropertyDetails = ({ address, name }: Fitted<typeof newProperty>) => ({
+const newPropertyDetails = ({
+	address,
+	name,
+}: Extract<TourStop, { address: string }>) => ({
 	address: address.trim(),
 	name: name?.trim() ?? null,
 });
 
-async function propertyForStop(db: Db, stop: Stop) {
+async function propertyForStop(db: Db, stop: TourStop) {
 	if ("property_id" in stop) return stop.property_id.toLowerCase();
 	const { id } = await db
 		.insertInto("property")
@@ -243,15 +272,15 @@ async function propertyForStop(db: Db, stop: Stop) {
 	return id;
 }
 
-type TourRevision = Fitted<typeof revisionFields> & {
+type TourRevision = CancelTourPlan & {
 	deal_id: string;
 	tour_id: string;
 };
 
 async function completePlan(
 	db: Db,
-	request: TourRevision & Fitted<typeof completionFields>,
-) {
+	request: TourRevision & CompleteTourPlan,
+): Promise<TourCompletionReceipt> {
 	const {
 		deal_id,
 		tour_id,
@@ -304,13 +333,20 @@ async function completePlan(
 	return { id: plan.id, activity_id };
 }
 
-async function cancelPlan(db: Db, request: TourRevision) {
+async function cancelPlan(
+	db: Db,
+	request: TourRevision,
+): Promise<TourCancellationReceipt> {
 	requireOpenRevision(await lockPlan(db, request), request.revision);
 	return db
 		.updateTable("tour_plan")
 		.set({ cancelled_at: changed_at })
 		.where("id", "=", request.tour_id)
-		.returning(["id", "revision", "cancelled_at"])
+		.returning((eb) => [
+			"id",
+			"revision",
+			eb.ref("cancelled_at").$notNull().as("cancelled_at"),
+		])
 		.executeTakeFirstOrThrow();
 }
 
@@ -319,7 +355,11 @@ const stopListDate = new Intl.DateTimeFormat("en-US", {
 	timeZone: "UTC",
 });
 
-async function copyStops(db: Db, deal: string, tour: string) {
+async function copyStops(
+	db: Db,
+	deal: string,
+	tour: string,
+): Promise<TourStopList | Refusal> {
 	const plan = await readPlan(db, deal, tour);
 	if (plan instanceof Refusal) return plan;
 	const date = stopListDate.format(new Date(plan.planned_on));

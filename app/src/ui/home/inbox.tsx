@@ -1,3 +1,9 @@
+import type {
+  HomeInbox,
+  HomeMarkReceipt,
+  ProposalDecisionReceipt,
+  ReplyDraftReceipt,
+} from "../../../../shared/home.ts";
 import { proposalReviewHref } from "../../../js/routes.js";
 import { repeatMark } from "../repeat-cadence.ts";
 import type { SendOutcome } from "../send-outcome.ts";
@@ -123,13 +129,14 @@ export type Cover = Readonly<{
   action_version: number;
   record_name: string | null;
 }>;
-export type Snapshot = Readonly<{
-  ok: true;
-  truncated: boolean;
-  limit: 1000;
-  items: InboxItem[];
-  working_collapsed: true;
-}> &
+export type Snapshot = Readonly<
+  Pick<HomeInbox<InboxItem>, "items"> & {
+    ok: true;
+    truncated: boolean;
+    limit: 1000;
+    working_collapsed: true;
+  }
+> &
   (
     | Readonly<{ schema_version: "home-inbox.v5"; engine_marks: true }>
     | Readonly<{ schema_version: "home-inbox.v2"; engine_marks?: never; auto_settle_enabled: false }>
@@ -978,7 +985,7 @@ export function createInboxClient(
         await confirm(
           "dismiss-engine-home-draft",
           { id: target.id, version: target.version },
-          "draft_id",
+          "draft_id" satisfies keyof ReplyDraftReceipt,
           target.id,
           "dismissed",
         );
@@ -987,7 +994,7 @@ export function createInboxClient(
         await confirm(
           "save-engine-home-mark",
           { item_id: item.item_id, base_version: item.base_version, action: "drop" },
-          "item_id",
+          "item_id" satisfies keyof HomeMarkReceipt,
           item.item_id,
         );
         break;
@@ -997,7 +1004,7 @@ export function createInboxClient(
             confirm(
               "decide-engine-home-proposal",
               { id, decision: "dismiss", idempotency_key: cardKey(idempotency_key, index) },
-              "proposal_id",
+              "proposal_id" satisfies keyof ProposalDecisionReceipt,
               id,
               "dismissed",
             ),

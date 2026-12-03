@@ -1,5 +1,6 @@
 import { Hono } from "hono";
 import { type RawBuilder, sql, type Transaction } from "kysely";
+import type { UpdatesCount, UpdatesPage } from "../shared/updates.ts";
 import { answerNextRead, Refusal, refuse } from "./answer.ts";
 import {
 	type AttentionTier,
@@ -126,7 +127,7 @@ async function readUpdates(
 		...((paged || last) && {
 			next_before: last ? `${scope}~${last.page_time}~${last.source_id}` : null,
 		}),
-	};
+	} satisfies UpdatesPage<{ source_id: string }>;
 }
 
 async function readAttentionUpdates(
@@ -251,7 +252,7 @@ async function readAttentionUpdates(
 		unread_count,
 		updates: page.slice(0, LIMIT).map(({ card }) => card),
 		next_before: last ? `${scope}~${last.time}~${last.card.source_id}` : null,
-	};
+	} satisfies UpdatesPage<{ source_id: string }>;
 }
 
 type Filing = {
@@ -451,7 +452,7 @@ export const updates = new Hono<
 				{ ...query, tab: undefined, tier: query.tier },
 				c.env.DATABASE_WRITER?.connectionString,
 			);
-			return { unread_count };
+			return { unread_count } satisfies UpdatesCount;
 		});
 	})
 	.get("/updates/filings", async (c) => {

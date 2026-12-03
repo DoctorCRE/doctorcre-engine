@@ -1,12 +1,24 @@
+import type { StepItemProgressReceipt, StepItemProgressRequest } from "../../../shared/deals.ts";
 import { record } from "./step-checklist.ts";
 
 export { stepChecklist } from "./step-checklist.ts";
 
-type Change = { base_version: number; completed: boolean };
+type Change = Omit<StepItemProgressRequest, "idempotency_key">;
 type Sender = (path: string, init: RequestInit) => Promise<Response>;
 
 let commands = {};
 const changed = new Set(["version_conflict", "step_ended", "not_found", "reload_deals"]);
+
+function stepItemProgressReceipt(value: unknown): (StepItemProgressReceipt & { change_id: number }) | null {
+  if (!record(value)) return null;
+  const { next_step_id, item_id, change_id } = value;
+  return typeof next_step_id === "string" &&
+    typeof item_id === "string" &&
+    typeof change_id === "number" &&
+    Number.isSafeInteger(change_id)
+    ? { next_step_id, item_id, change_id }
+    : null;
+}
 
 export async function saveStepItemProgress(
   actor: string,
@@ -31,7 +43,7 @@ export async function saveStepItemProgress(
       commands = next;
     },
     newKey: () => crypto.randomUUID(),
-    call: async (body: Change & { idempotency_key: string }) => {
+    call: async (body: StepItemProgressRequest) => {
       const response = await send(
         `/api/engine/next-steps/${encodeURIComponent(stepId)}/items/${encodeURIComponent(itemId)}/progress`,
         {
@@ -44,14 +56,8 @@ export async function saveStepItemProgress(
       const receipt: unknown = await response.json().catch(() => null);
       if (!response.ok)
         throw Object.assign(Error("Item progress refused"), { status: response.status, payload: receipt });
-      if (
-        !record(receipt) ||
-        receipt.next_step_id !== stepId ||
-        receipt.item_id !== itemId ||
-        typeof receipt.change_id !== "number" ||
-        !Number.isSafeInteger(receipt.change_id) ||
-        receipt.change_id < body.base_version
-      )
+      const saved = stepItemProgressReceipt(receipt);
+      if (!saved || saved.next_step_id !== stepId || saved.item_id !== itemId || saved.change_id < body.base_version)
         throw Error("Item progress receipt unavailable");
       return { ok: true };
     },

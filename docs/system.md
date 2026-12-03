@@ -24,7 +24,7 @@ Which old program reads and writes what, with file and line: `docs/new-database.
 
 ## Working in this repository
 
-Install the Engine with `npm ci` and the App with `npm --prefix app ci`. The Engine uses root `src/`, `schema/`, `scripts/` and `wrangler.jsonc`. App commands run in `app/` with its own package, configuration and lockfile. The live channel frame types in `shared/live.ts` compile in both packages.
+Install the Engine with `npm ci` and the App with `npm --prefix app ci`. The Engine uses root `src/`, `schema/`, `scripts/` and `wrangler.jsonc`. App commands run in `app/` with its own package, configuration and lockfile. Engine response types and runtime schemas in `shared/` compile in both packages. The App artifact rebuilds its browser bundles from committed App and shared source. CARR contracts are composed from `app/contracts/carr-interface.v1/`.
 
 Run `npm run check` with disposable PostgreSQL to check the Engine and run the quick App suite. Pull requests, merge groups and pushes to main report the same required `check`. The Engine lane runs on every change. Changes that can reach the App also run its committed artifact verification, browser shards, fixture journeys, regressions and pinned CARR compatibility journeys. The local Foreman check writes `out/junit.xml` and `app/out/junit.xml`.
 

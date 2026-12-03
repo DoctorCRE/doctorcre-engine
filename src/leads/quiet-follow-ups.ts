@@ -1,4 +1,10 @@
 import { sql, type Transaction } from "kysely";
+import {
+	QUIET_FOLLOW_UPS_VERSION,
+	type QuietFollowUp,
+	type QuietFollowUpCadence,
+	type QuietFollowUps,
+} from "../../shared/leads.ts";
 import type { DB } from "../next-database.d.ts";
 import {
 	chicagoDay,
@@ -8,25 +14,9 @@ import {
 	vendorIsQuiet,
 } from "./follow-up-reads.ts";
 
-export type Cadence = { lead_days: number; vendor_days: number };
-export const DEFAULT_CADENCE: Cadence = { lead_days: 45, vendor_days: 90 };
-
-type Proposal = {
-	subject_type: "lead" | "vendor";
-	subject_id: string;
-	party_id: string;
-	ref: string | null;
-	name: string;
-	owner_id: string | null;
-	anchor_on: string;
-	basis: "created_at" | "last_contact";
-	last_contact_on: string | null;
-	next_action_date: string | null;
-	client_id: string | null;
-	interval_days: number;
-	due_on: string;
-	owner: string | null;
-	days_overdue: number;
+export const DEFAULT_CADENCE: QuietFollowUpCadence = {
+	lead_days: 45,
+	vendor_days: 90,
 };
 
 const LIMIT = 1000;
@@ -41,7 +31,7 @@ const OPEN_STAGES = [
 const today = chicagoDay(sql`now()`);
 
 export const dueQuietSubjects = (
-	cadence: Cadence,
+	cadence: QuietFollowUpCadence,
 	ownerSlug: string | null,
 	scope: "all" | "lead" = "all",
 ) => sql`with open_steps as materialized (
@@ -93,10 +83,10 @@ export const dueQuietSubjects = (
 
 export async function readQuietFollowUps(
 	db: Transaction<DB>,
-	cadence: Cadence,
+	cadence: QuietFollowUpCadence,
 	ownerSlug: string | null,
 ) {
-	const { rows } = await sql<Proposal>`
+	const { rows } = await sql<QuietFollowUp>`
 	select d.subject_type, d.subject_id, d.party_id, d.ref, d.name, d.owner_id,
 		to_char(d.anchor_on, 'YYYY-MM-DD') as anchor_on,
 		case when d.last_contact_on is null then 'created_at' else 'last_contact' end as basis,
@@ -109,10 +99,10 @@ export async function readQuietFollowUps(
 		limit ${LIMIT + 1}`.execute(db);
 	if (rows.length > LIMIT) return { error: "limit_exceeded" } as const;
 	return {
-		schema_version: "quiet-follow-ups.v1",
+		schema_version: QUIET_FOLLOW_UPS_VERSION,
 		cadence,
 		proposals: rows,
 		sent: false,
 		tasks_created: false,
-	};
+	} satisfies QuietFollowUps;
 }

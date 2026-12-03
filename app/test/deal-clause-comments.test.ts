@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import type { DocumentExtraction } from "../../shared/documents.ts";
 import {
   buildClauseAnchor,
   buildDocumentClauseContext,
@@ -80,7 +81,7 @@ test("UTF-16 surrogate pair boundary checks and snapping on astral characters", 
 
 test("parseEngineDocumentExtraction validates extraction identity and null extraction", () => {
   const produced = parseEngineDocumentExtraction(
-    { document_id: DOC_ID, content_hash: HASH, extraction_id: EXT_1, pages: ["Page one"] },
+    { document_id: DOC_ID, content_hash: HASH, extraction_id: EXT_1, pages: ["Page one"] } satisfies DocumentExtraction,
     { document_id: DOC_ID, extraction_id: EXT_1 },
   );
   assert.equal(produced.extraction_id, EXT_1);
