@@ -2,6 +2,7 @@ import { type ComponentProps, type FormEvent, type RefObject, useRef, useState }
 import { FormDate } from "./form-date.tsx";
 import { submitOnEnter } from "./keyboard-input";
 import { bindNoteBullets } from "./note-bullets";
+import { privateEditorDraft } from "./private-editor-draft";
 
 export const partners = { joe: "Joe", dell: "Dell" };
 export type Partner = keyof typeof partners;
@@ -115,7 +116,7 @@ type Props = { id: string; client: ProspectClient; saved: () => void };
 export function NoteField({
   fieldRef,
   ...props
-}: Pick<ComponentProps<"textarea">, "name" | "onChange" | "disabled"> & {
+}: Pick<ComponentProps<"textarea">, "name" | "onChange" | "disabled" | "defaultValue"> & {
   fieldRef?: RefObject<HTMLTextAreaElement | null>;
 }) {
   return (
@@ -138,12 +139,14 @@ export function NoteField({
 }
 
 export function ProspectNote({ id, client, saved }: Props) {
-  const form = useRef<HTMLFormElement>(null);
+  const [draft] = useState(() => privateEditorDraft("prospect-note", id));
+  const [initialNote] = useState(draft.read);
   const input = useRef<HTMLTextAreaElement>(null);
   const [message, setMessage] = useState("");
   const note = useProspectSave(client, `${prospects}/note`, `${id}:note`, "activity_id", (_data, sent) => {
-    if (input.current?.value.trim() === sent.summary) {
-      form.current?.reset();
+    if (draft.read().trim() === sent.summary) draft.write("");
+    if (input.current && input.current.value.trim() === sent.summary) {
+      input.current.value = "";
       setMessage("");
     } else if (input.current?.value.trim()) setMessage("Earlier note confirmed. Press Enter to save your draft.");
     saved();
@@ -155,8 +158,17 @@ export function ProspectNote({ id, client, saved }: Props) {
   }
   return (
     <>
-      <form className="field" ref={form} onSubmit={submit}>
-        <NoteField fieldRef={input} name="summary" disabled={note.blocked} onChange={() => setMessage("")} />
+      <form className="field" onSubmit={submit}>
+        <NoteField
+          fieldRef={input}
+          name="summary"
+          defaultValue={initialNote}
+          disabled={note.blocked}
+          onChange={(event) => {
+            draft.write(event.currentTarget.value);
+            setMessage("");
+          }}
+        />
       </form>
       <ProspectSaveFeedback save={note} />
       {message && <p role="status">{message}</p>}

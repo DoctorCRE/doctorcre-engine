@@ -3063,6 +3063,38 @@ for (const width of [1440, 390]) {
     assert.equal(await nextDate.inputValue(), '');
     assert.equal(await nextDate.getAttribute('type'), 'text', 'Monday Review mounts the shared typed date');
     await page.getByText('Current next date is overdue.').waitFor();
+    if (width === 1440) {
+      const editStep = page.getByText('Change next step', { exact: true });
+      await step.fill('Check the sample plan');
+      await page.route('**/draft-history-away', route => route.fulfill({ contentType: 'text/html', body: '<title>Away</title>' }));
+      await page.goto(`${origin}/draft-history-away`);
+      await page.goBack();
+      await editStep.click();
+      assert.equal(await step.inputValue(), 'Check the sample plan');
+      await page.reload();
+      await editStep.click();
+      assert.equal(await step.inputValue(), 'Check the sample plan');
+      await page.reload();
+      await page.getByText('Example deal note', { exact: true }).waitFor();
+      const heldStep = Promise.withResolvers();
+      const holdStep = async route => {
+        if (route.request().postDataJSON()?.params?.name === 'get-deal-room') await heldStep.promise;
+        await route.fallback();
+      };
+      await page.route('**/mcp', holdStep);
+      const loadingStep = page.getByText('Loading your next step…');
+      try {
+        await editStep.click();
+        await loadingStep.waitFor();
+        await editStep.click();
+        await loadingStep.waitFor({ state: 'detached' });
+      } finally {
+        heldStep.resolve();
+        await page.unroute('**/mcp', holdStep);
+      }
+      await editStep.click();
+      assert.equal(await step.inputValue(), 'Send a draft', 'closing Change next step while it loads discards the draft');
+    }
     await step.fill('Send the plan');
     await saveStep();
     await page.getByText('Next step saved.').waitFor();
@@ -3071,6 +3103,7 @@ for (const width of [1440, 390]) {
     assert.equal(writes.filter(([path]) => path === '/api/engine/activities').length, 2);
     assert.equal(writes.filter(([path]) => path === '/api/engine/next-steps').length, 2);
     await step.waitFor();
+    assert.equal(await step.inputValue(), 'Send the plan');
     await step.fill('Send the revised date');
     await nextDate.fill('Nov 18, 2026');
     const datedSave = page.waitForResponse(response => {

@@ -109,6 +109,7 @@ A prospect is someone who may become a deal but is not one yet. The owner's word
 ### Adding a prospect
 
 - [ ] **+ Add prospect** at the top of the lane opens the quick add in its place, with the name focused: a name, then an optional note. Enter saves. **Cancel** or Esc closes it and puts focus back on **+ Add prospect**.
+- [ ] Browser Back and reload keep the unsaved name and note for the signed-in session. Saving or canceling clears both.
 - [ ] For someone new, the quick add requires one tap to choose person or company and one to choose how found (owner, 2026-11-18).
 - [ ] It is never refused because the person or practice is not a client or not in the system yet. A blank name, or a save that fails, keeps the quick add open with the typed name and note and says what is missing or what went wrong.
 - [ ] While the partner types, people and companies already in the system with that name are offered. Picking one puts it in the lane, asking how found only when it has none. Picking a prospect already in the lane adds the note to it. Picking a client who is on no deal offers Add deal for them instead.
@@ -128,6 +129,7 @@ A prospect is someone who may become a deal but is not one yet. The owner's word
 - [ ] Claim makes the signed-in partner its owner. The owner can be changed to the other partner or back to Unclaimed.
 - [ ] Turn into deal opens Add deal with the prospect's name, newest note and claimed owner filled in and editable (owner, 2026-11-19, question 11). The partner sets the client, phase and owner before saving. The client may be the prospect or another party, such as the practice a doctor runs. On save, the deal opens and the prospect leaves the lane. The prospect keeps its notes and follow-ups in its history.
 - [ ] Drop asks for a reason and takes it off the lane. Its prospect page stays available, read-only, and shows "Dropped <date>: <reason>".
+- [ ] Browser Back and reload keep an unsaved note or drop reason for that prospect in the signed-in session. Saving clears that draft. Closing Drop prospect discards the reason, and closing the prospect discards both drafts.
 - [ ] If the other partner saved the same field since the prospect opened, the save says so and offers to reload. Nothing is overwritten.
 
 ## Monday review
@@ -146,6 +148,7 @@ The owner's words: every Monday they went over "all the deals we had, all the po
 - [ ] One at a time shows one deal or prospect: its name, owner, phase or "Prospect", Needs attention (a deal's when the review read gives its [attention](../new-database.md#deal-attention) a reason, a prospect's when a partner set it), next step or follow-up, its latest notes and the note box. Next and Back move through the list. An automatic check-in reads as on [Home](home-inbox.md#every-item), such as "Check in with Example Clinic (client)".
 - [ ] As a list shows the same items, one row each, with the note box and the next step or follow-up opening in place.
 - [ ] Change next step on a deal saves as **Add step** does on the deal page, and Follow-up on a prospect as it does on the prospect. A note saved here shows on the other partner's open review within five seconds, as on a prospect.
+- [ ] Browser Back and reload keep unsaved next-step text for the same deal and current step in the signed-in session. Saving, closing **Change next step**, or a change to the saved step discards that draft.
 - [ ] Reviewed marks the item reviewed this week, saying who and when, and goes to the next. Undo removes the mark, also after a reload.
 - [ ] Opening a name goes to the deal page or the prospect. Back returns to the same place in the review.
 - [ ] Opening a Dropped row goes to the read-only prospect page. The row keeps Reviewed and Undo.

@@ -2,6 +2,8 @@ import { type FormEvent, useCallback, useEffect, useId, useRef, useState } from 
 import { createRoot } from "react-dom/client";
 import { pageScroller } from "../../js/touch-layout.js";
 import { FormDate } from "./form-date.tsx";
+import { mondayStepDraft } from "./monday-step-draft";
+import { privateEditorDraft } from "./private-editor-draft";
 import { NoteField, type ProspectClient, ProspectFollowUp, ProspectNote } from "./prospect-saves";
 import { refreshWhileVisible } from "./visible-refresh";
 
@@ -165,19 +167,29 @@ function DealEditor({
   saved: () => void;
   kind: "note" | "step";
 }) {
-  const [current, setCurrent] = useState<DealStep | null | "unavailable">();
+  const note = kind === "note";
+  const [draft] = useState(() => (note ? null : privateEditorDraft("monday-review-step", row.id)));
+  const [current, setCurrent] = useState<{ step: DealStep | null; text: string } | "unavailable">();
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState("");
   const hint = useId();
-  const note = kind === "note";
-  const step = current === "unavailable" ? null : current;
-  const load = useCallback(() => {
-    setCurrent(undefined);
-    void edits.step(row.id).then(setCurrent, () => setCurrent("unavailable"));
-  }, [edits, row.id]);
+  const loaded = typeof current === "object" ? current : null;
+  const step = loaded?.step ?? null;
   useEffect(() => {
-    if (!note) load();
-  }, [note, load]);
+    if (!draft || current !== undefined) return;
+    let active = true;
+    void edits.step(row.id).then(
+      (step) => {
+        if (active) setCurrent({ step, text: mondayStepDraft(draft, step).read() ?? step?.description ?? "" });
+      },
+      () => {
+        if (active) setCurrent("unavailable");
+      },
+    );
+    return () => {
+      active = false;
+    };
+  }, [current, draft, edits, row.id]);
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -185,18 +197,19 @@ function DealEditor({
       values = new FormData(form);
     const text = String(values.get("text") ?? "").trim(),
       due = String(values.get("due") ?? "") || null;
-    if (!text || busy || (!note && (current === undefined || current === "unavailable"))) return;
+    if (!text || busy || (!note && !loaded)) return;
     if (due && due < edits.today) {
       setMessage("Next date must be today or later.");
       return;
     }
+    const submittedDraft = draft?.read();
     setBusy(true);
-    const result = await edits
-      .deal(row, note ? { kind, text } : { kind, text, due, current: step ?? null })
-      .catch(() => null);
+    const result = await edits.deal(row, note ? { kind, text } : { kind, text, due, current: step }).catch(() => null);
     if (result?.status === "ok" || result?.status === "conflict") {
-      if (!note) load();
-      else if (result.status === "ok") form.reset();
+      if (draft) {
+        if (draft.read() === submittedDraft) draft.write("");
+        setCurrent(undefined);
+      } else if (result.status === "ok") form.reset();
       saved();
     }
     setMessage(
@@ -222,13 +235,13 @@ function DealEditor({
           current === "unavailable" && (
             <p>
               Could not load your next step.{" "}
-              <button className="btn" type="button" onClick={load}>
+              <button className="btn" type="button" onClick={() => setCurrent(undefined)}>
                 Retry
               </button>
             </p>
           )
         ))}
-      {(note || current === null || step) && (
+      {(note || loaded) && (
         <form className="field" onSubmit={(event) => void submit(event)}>
           {note ? (
             <NoteField name="text" disabled={busy} />
@@ -236,7 +249,15 @@ function DealEditor({
             <>
               <label>
                 Next step
-                <input name="text" required disabled={busy} defaultValue={step?.description ?? ""} />
+                <input
+                  name="text"
+                  required
+                  disabled={busy}
+                  defaultValue={loaded?.text}
+                  onChange={(event) => {
+                    if (draft) mondayStepDraft(draft, step).write(event.currentTarget.value);
+                  }}
+                />
               </label>
               <FormDate
                 name="due"
@@ -276,6 +297,16 @@ function ReviewActions({
   const [busy, setBusy] = useState(false);
   const [failure, setFailure] = useState("");
   const [stepOpened, setStepOpened] = useState(false);
+  const stepSummary = useRef<HTMLElement>(null);
+  useEffect(() => {
+    const summary = stepSummary.current;
+    if (!summary || row.kind !== "deal") return;
+    const discardOnClose = () => {
+      if (summary.closest("details")?.open) privateEditorDraft("monday-review-step", row.id).write("");
+    };
+    summary.addEventListener("click", discardOnClose);
+    return () => summary.removeEventListener("click", discardOnClose);
+  }, [row.id, row.kind]);
   async function mark() {
     if (busy) return;
     setBusy(true);
@@ -333,10 +364,10 @@ function ReviewActions({
       )}
       <details
         onToggle={(event) => {
-          if (event.currentTarget.open) setStepOpened(true);
+          if (row.kind === "deal") setStepOpened(event.currentTarget.open);
         }}
       >
-        <summary>{row.kind === "deal" ? "Change next step" : "Follow-up"}</summary>
+        <summary ref={stepSummary}>{row.kind === "deal" ? "Change next step" : "Follow-up"}</summary>
         {row.kind === "deal" ? (
           stepOpened && <DealEditor row={row} edits={edits} saved={saved} kind="step" />
         ) : (

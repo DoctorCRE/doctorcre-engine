@@ -1,5 +1,6 @@
 import { type FormEvent, useEffect, useRef, useState } from "react";
 import { type NameMatchFacts, nameMatchDetails } from "./name-match";
+import { privateEditorDraft } from "./private-editor-draft";
 import {
   type Partner,
   type ProspectClient,
@@ -302,7 +303,10 @@ type AddProps = {
   close: () => void;
 };
 export function AddProspect({ client, sources, refresh, addDeal, close }: AddProps) {
-  const [name, setName] = useState("");
+  const [nameDraft] = useState(() => privateEditorDraft("add-prospect", "name"));
+  const [noteDraft] = useState(() => privateEditorDraft("add-prospect", "note"));
+  const [name, setName] = useState(nameDraft.read);
+  const [note, setNote] = useState(noteDraft.read);
   const [kind, setKind] = useState<PartyKind>();
   const [found, setFound] = useState("");
   const [picked, pick] = useState<Match>();
@@ -312,13 +316,17 @@ export function AddProspect({ client, sources, refresh, addDeal, close }: AddPro
   const nameInput = useRef<HTMLInputElement>(null);
   useEffect(() => nameInput.current?.focus(), []);
   const save = useProspectSave(client, prospectsPath, "add", "party_id", () => {
-    form.current?.reset();
-    setName("");
-    setKind(undefined);
-    setFound("");
-    pick(undefined);
-    setMatches([]);
-    setMessage("Prospect saved");
+    if (form.current) {
+      nameDraft.write("");
+      noteDraft.write("");
+      setName("");
+      setNote("");
+      setKind(undefined);
+      setFound("");
+      pick(undefined);
+      setMatches([]);
+      setMessage("Prospect saved");
+    }
     refresh();
   });
   useEffect(() => {
@@ -342,6 +350,12 @@ export function AddProspect({ client, sources, refresh, addDeal, close }: AddPro
     problem?.error === "not_a_prospect" && Array.isArray(problem.deal_ids) ? problem.deal_ids.filter(isId) : [];
   const clientId = problem?.error === "already_client" && isId(problem.party_id) ? problem.party_id : null;
 
+  function cancel() {
+    nameDraft.write("");
+    noteDraft.write("");
+    close();
+  }
+
   function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (!name.trim()) {
@@ -354,8 +368,8 @@ export function AddProspect({ client, sources, refresh, addDeal, close }: AddPro
     }
     setMessage("");
     const party = picked ? { party_id: picked.id } : { name: name.trim(), kind };
-    const note = String(new FormData(event.currentTarget).get("note") ?? "").trim();
-    void save.send({ ...party, ...(found && { how_found: found }), ...(note && { note }) });
+    const summary = note.trim();
+    void save.send({ ...party, ...(found && { how_found: found }), ...(summary && { note: summary }) });
   }
 
   return (
@@ -368,7 +382,7 @@ export function AddProspect({ client, sources, refresh, addDeal, close }: AddPro
         if (event.key !== "Escape" || event.nativeEvent.isComposing) return;
         event.preventDefault();
         event.stopPropagation();
-        close();
+        cancel();
       }}
     >
       <input
@@ -380,6 +394,7 @@ export function AddProspect({ client, sources, refresh, addDeal, close }: AddPro
         disabled={save.blocked}
         onChange={(event) => {
           setName(event.currentTarget.value);
+          nameDraft.write(event.currentTarget.value);
           if (picked) setFound("");
           pick(undefined);
           setMatches([]);
@@ -388,7 +403,17 @@ export function AddProspect({ client, sources, refresh, addDeal, close }: AddPro
         }}
         required
       />
-      <input name="note" aria-label="Optional first note" placeholder="Note" disabled={save.blocked} />
+      <input
+        name="note"
+        aria-label="Optional first note"
+        placeholder="Note"
+        disabled={save.blocked}
+        value={note}
+        onChange={(event) => {
+          setNote(event.currentTarget.value);
+          noteDraft.write(event.currentTarget.value);
+        }}
+      />
       {choosingKind && (
         <fieldset className="prospect-kind" aria-label="Person or company" disabled={save.blocked}>
           {kinds.map(({ value, label }) => (
@@ -425,7 +450,7 @@ export function AddProspect({ client, sources, refresh, addDeal, close }: AddPro
       <button className="btn" type="submit" disabled={save.blocked}>
         Save prospect
       </button>
-      <button className="btn" type="button" onClick={close}>
+      <button className="btn" type="button" onClick={cancel}>
         Cancel
       </button>
       {!picked && matches.length > 0 && (
@@ -439,6 +464,7 @@ export function AddProspect({ client, sources, refresh, addDeal, close }: AddPro
                 onClick={() => {
                   pick(match);
                   setName(match.display_name);
+                  nameDraft.write(match.display_name);
                   setFound("");
                   save.clear();
                 }}
@@ -488,8 +514,12 @@ type ManageProps = {
 export function ManageProspect({ row, actor, client, saved, reload, drop, turnIntoDeal }: ManageProps) {
   const [dropping, setDropping] = useState(false);
   const id = row.party_id;
+  const [reasonDraft] = useState(() => privateEditorDraft("prospect-drop", id));
   const changes = useProspectSave(client, `${prospectsPath}/${id}/changes`, `${id}:changes`, "party_id", saved);
-  const archive = useProspectSave(client, `${prospectsPath}/${id}/drop`, `${id}:drop`, "party_id", drop);
+  const archive = useProspectSave(client, `${prospectsPath}/${id}/drop`, `${id}:drop`, "party_id", () => {
+    reasonDraft.write("");
+    drop();
+  });
   const blocked = changes.blocked || archive.blocked;
   const other = actor === "joe" ? "dell" : "joe";
   const change = (fields: { owner: Partner | null } | { needs_attention: boolean }) =>
@@ -515,14 +545,27 @@ export function ManageProspect({ row, actor, client, saved, reload, drop, turnIn
         {row.owner && action("Unclaim", () => change({ owner: null }))}
         {action(attention, () => change({ needs_attention: !row.needs_attention }))}
         {action("Turn into deal", turnIntoDeal)}
-        {action("Drop prospect", () => setDropping(!dropping), dropping)}
+        {action(
+          "Drop prospect",
+          () => {
+            if (dropping) reasonDraft.write("");
+            setDropping(!dropping);
+          },
+          dropping,
+        )}
       </div>
       <ProspectSaveFeedback save={changes} reload={reload} />
       {dropping && (
         <form className="field" onSubmit={dropProspect}>
           <label>
             Reason
-            <input name="reason" required disabled={blocked} />
+            <input
+              name="reason"
+              required
+              disabled={blocked}
+              defaultValue={reasonDraft.read()}
+              onChange={(event) => reasonDraft.write(event.currentTarget.value)}
+            />
           </label>
           <button type="submit" className="btn" disabled={blocked}>
             Confirm drop
