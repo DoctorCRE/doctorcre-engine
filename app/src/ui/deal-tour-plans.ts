@@ -622,7 +622,13 @@ function pastTours(tours: z.infer<typeof plans>["past_tours"]) {
 type Request = (path: string, init?: RequestInit) => Promise<Response>;
 export function mountDealTourPlans(
   host: Element,
-  options: { dealId: string; properties?: unknown; request: Request; tourSaved: () => void },
+  options: {
+    dealId: string;
+    properties?: unknown;
+    request: Request;
+    initialTourId?: string | null;
+    tourSaved: () => void;
+  },
 ) {
   const lifetime = new AbortController();
   const path = `/api/engine/deals/${encodeURIComponent(options.dealId)}/tours`;
@@ -703,7 +709,7 @@ export function mountDealTourPlans(
       );
     }
   }
-  void load();
+  void load(options.initialTourId ?? undefined);
   return {
     confirmLeave,
     hasUnsavedChanges: () => dirty,

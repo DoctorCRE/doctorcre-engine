@@ -3504,6 +3504,7 @@ function paintPanel(detail) {
           const { mountDealTourPlans } = await import('./ui-deal-tour-plans.generated.js');
           if (!toursDisposed) toursMounted = mountDealTourPlans(root, {
             dealId: detail.deal.id, properties: state.panelDetail?.properties, request: sessionFetch,
+            initialTourId: new URLSearchParams(location.search).get('tour'),
             tourSaved: () => void refreshPanel({ changed: true }),
           });
           return;

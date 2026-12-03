@@ -725,6 +725,48 @@ for (const [width, height] of laptops)
     }
   });
 
+test("a saved tour link opens only the matching Engine tour", async (t) => {
+  const otherTour = { id: "00000000-0000-4000-8000-00000000c005", planned_on: "2026-12-03" };
+  const linkedTour = { id: "00000000-0000-4000-8000-00000000c006", planned_on: "2026-12-04" };
+  const { page, origin } = await openDeal(
+    t,
+    1440,
+    779,
+    [otherTour, linkedTour],
+    [],
+    {},
+    {},
+    {
+      actor: () => "joe",
+      async respond(request) {
+        if (new URL(request.url).pathname !== `/api/engine/deals/${dealId}/tours/${linkedTour.id}`) return;
+        return Response.json({
+          ...linkedTour,
+          revision: 1,
+          stops: [{ property_id: "00000000-0000-4000-8000-00000000c007", name: null, address: "3 Example Way" }],
+          notes: null,
+          completed_activity_id: null,
+          cancelled_at: null,
+        });
+      },
+    },
+  );
+  const toursUrl = `${origin}/deals?mode=live&deal=${dealId}&tab=tours`;
+  const tours = page.getByRole("tabpanel", { name: "Tours" });
+  const linkedRow = tours.locator("details").filter({ hasText: "December 4, 2026" });
+  const otherRow = tours.locator("details").filter({ hasText: "December 3, 2026" });
+
+  await page.goto(`${toursUrl}&tour=${linkedTour.id}`);
+  await expect(page.getByRole("tab", { name: "Tours", selected: true })).toBeVisible();
+  await expect(linkedRow).toHaveJSProperty("open", true);
+  await expect(linkedRow.getByText("3 Example Way", { exact: true })).toBeVisible();
+  await expect(otherRow).toHaveJSProperty("open", false);
+
+  await page.goto(`${toursUrl}&tour=${pastTour.id}`);
+  await expect(linkedRow).toHaveJSProperty("open", false);
+  await expect(otherRow).toHaveJSProperty("open", false);
+});
+
 for (const [width, height] of laptops)
   test(`the deal page's header, headings and rows stay compact at ${width}`, async (t) => {
     const { page } = await openDeal(t, width, height);
