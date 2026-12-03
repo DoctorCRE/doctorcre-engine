@@ -683,6 +683,7 @@ test("an opened imported change shows each fact once, and suggestions wait for s
 
 test("Deal notes continue dash bullets and reopen as plain text", async (t) => {
   const saved: { id: string; kind: string; text: string; actor: string; created_at: string }[] = [];
+  const allowOverviewSave = Promise.withResolvers<void>();
   const server = await startWorkerFixture({
     assets: await appAssetSnapshot(),
     env: {
@@ -693,6 +694,7 @@ test("Deal notes continue dash bullets and reopen as plain text", async (t) => {
           const path = new URL(request.url).pathname;
           if (request.method === "POST" && path === "/api/engine/activities") {
             const body = await request.json();
+            if (saved.length === 0) await allowOverviewSave.promise;
             const id = crypto.randomUUID();
             saved.push({ id, kind: body.kind, text: body.summary, actor: "joe", created_at: now });
             return Response.json({ activity_id: id }, { status: 201 });
@@ -708,6 +710,7 @@ test("Deal notes continue dash bullets and reopen as plain text", async (t) => {
   const browser = await chromium.launch();
   const page = await browser.newPage({ viewport: { width: 500, height: 900 } });
   t.after(async () => {
+    allowOverviewSave.resolve();
     await page.unrouteAll({ behavior: "wait" });
     await browser.close();
     await server.close();
@@ -725,20 +728,27 @@ test("Deal notes continue dash bullets and reopen as plain text", async (t) => {
   assert.equal(saved.length, 0);
   await overview.press("Enter");
   await overview.and(page.locator(":placeholder-shown")).waitFor();
-  assert.equal(saved[0]?.text, "- Call");
 
   await page.getByRole("tab", { name: "Activity" }).click();
   const activity = page.getByRole("tabpanel", { name: "Activity" });
   const note = activity.getByRole("textbox", { name: "Note", exact: true });
   const firstLine = "- Call about lease";
-  await note.fill(firstLine);
+  await note.fill(`${firstLine}!`);
+  await note.press("Backspace");
   await note.evaluate((element) => {
     if (element instanceof HTMLTextAreaElement) element.setSelectionRange(12, 12);
   });
-  await note.press("Shift+Enter");
+  allowOverviewSave.resolve();
+  await activity.getByRole("button", { name: /^- Call\b/ }).waitFor();
+  assert.equal(saved[0]?.text, "- Call");
+  await page.keyboard.press("Shift+Enter");
   assert.equal(await note.inputValue(), "- Call about\n-  lease");
   await note.press("ControlOrMeta+Z");
   assert.equal(await note.inputValue(), firstLine);
+  await note.press("ControlOrMeta+Z");
+  assert.equal(await note.inputValue(), `${firstLine}!`, "undo reaches edits made before refresh");
+  await note.press("End");
+  await note.press("Backspace");
   assert.equal(
     await note.evaluate((element) =>
       element.dispatchEvent(
