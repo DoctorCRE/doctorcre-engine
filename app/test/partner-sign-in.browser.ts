@@ -2948,22 +2948,62 @@ test("Carr sign-in keeps its deal page and makes no engine call review request",
 });
 
 const recorderSummary = "Private synthetic recorder summary.";
+const recorderSource = "11111111-1111-4111-8111-111111111112";
+const recorderGrant = `9999999999.${"a".repeat(64)}`;
 const recorderReceipt = {
   outcome: "stored",
   activity_id: activityId,
   about: [{ deal_id: dealId }],
+  source_session_id: recorderSource,
+  local_session: "demo-local-session",
 };
 
-async function routeRecorder(page: Page, status: () => object) {
-  await page.route("http://127.0.0.1:4682/**", (route) => {
+async function routeRecorder(
+  page: Page,
+  status: () => object,
+  authorize = () => true,
+  retryClaim?: (body: unknown) => void,
+) {
+  let claimPending = Boolean(retryClaim);
+  await page.route(new RegExp(`/api/engine/call-captures/${recorderSource}(?:/companion-access)?$`), async (route) => {
+    if (!authorize()) return route.fulfill({ status: 404, json: { error: "not_found" } });
     const url = new URL(route.request().url());
     return route.fulfill({
-      headers: { "access-control-allow-origin": "*", "access-control-allow-headers": "x-carr-call-mode" },
-      json:
-        url.pathname === "/api/state"
-          ? { state: "filed", session: "demo-local-session", mode: "weekly_deal_call" }
-          : status(),
+      json: url.pathname.endsWith("/companion-access")
+        ? { grant: recorderGrant }
+        : { activity_id: activityId, effects: [] },
     });
+  });
+  await page.route("http://127.0.0.1:4682/**", (route) => {
+    const request = route.request();
+    const url = new URL(request.url());
+    const headers = {
+      "access-control-allow-origin": "*",
+      "access-control-allow-methods": "GET, POST, OPTIONS",
+      "access-control-allow-headers": "x-doctorcre-call-mode, x-doctorcre-capture-grant, content-type",
+    };
+    if (request.method() === "OPTIONS") return route.fulfill({ status: 204, headers });
+    if (url.pathname === "/api/state")
+      return route.fulfill({
+        headers,
+        json: { state: "filed", session: "demo-local-session", mode: "weekly_deal_call" },
+      });
+    if (url.pathname === "/api/engine-capture/status")
+      return route.fulfill({
+        headers,
+        json: {
+          status: { state: "ready_review" },
+          ...(claimPending ? { claim_pending: true } : { source_session_id: recorderSource }),
+        },
+      });
+    if (url.pathname === "/api/engine-capture/context" && retryClaim) {
+      retryClaim(request.postDataJSON());
+      claimPending = false;
+      return route.fulfill({ headers, json: { ok: true, source_session_id: recorderSource } });
+    }
+    assert.equal(url.pathname, "/api/engine-capture/sync");
+    assert.equal(request.headers()["x-doctorcre-capture-grant"], recorderGrant);
+    return route.fulfill({ headers, json: status() });
   });
 }
 
@@ -3102,6 +3142,23 @@ test("the Call Mode report opens review for its captured activity on the selecte
   assert.equal(await dialog.getByText("Nov 10", { exact: true }).count(), 0);
 });
 
+test("the recorder resumes filing when the first claim failed", async (t) => {
+  const { server, context } = await app(t, { callReview: () => callOutcomes("pending") });
+  const page = await context.newPage();
+  const retries: unknown[] = [];
+  await routeRecorder(
+    page,
+    () => ({ status: "filed", report: { engine_call: recorderReceipt } }),
+    () => true,
+    (body) => retries.push(body),
+  );
+  await page.goto(server.origin + dealPage);
+  await page.getByRole("region", { name: "Deal snapshot" }).waitFor();
+  const dialog = await openRecorder(page);
+  await dialog.getByText(callEvidence, { exact: true }).waitFor({ timeout: 5_000 });
+  assert.deepEqual(retries, [{ session: "demo-local-session" }]);
+});
+
 test("the recorder hides the summary when the signed-in partner cannot see the activity", async (t) => {
   let visible = true;
   const { server, context } = await app(t, {
@@ -3112,7 +3169,12 @@ test("the recorder hides the summary when the signed-in partner cannot see the a
   });
   const page = await context.newPage();
   const report = { report: { summary: recorderSummary }, engine_call: recorderReceipt };
-  await routeRecorder(page, () => ({ status: "filed", report }));
+  let ownsRecording = true;
+  await routeRecorder(
+    page,
+    () => ({ status: "filed", report }),
+    () => ownsRecording,
+  );
   await page.goto(server.origin + dealPage);
   await page.getByRole("region", { name: "Deal snapshot" }).waitFor();
   const dialog = await openRecorder(page);
@@ -3124,10 +3186,11 @@ test("the recorder hides the summary when the signed-in partner cannot see the a
   assert.equal(await dialog.getByText(recorderSummary, { exact: true }).count(), 0);
 
   visible = true;
+  ownsRecording = false;
   await page.goto(server.origin + "/auth/callback/google?fixture=second&return_to=" + encodeURIComponent(dealPage));
   await page.getByRole("region", { name: "Deal snapshot" }).waitFor();
   const secondDialog = await openRecorder(page);
-  await secondDialog.getByText("No recorded calls found.", { exact: true }).waitFor({ timeout: 5_000 });
+  await secondDialog.getByText("No call summary is available.", { exact: true }).waitFor({ timeout: 5_000 });
   assert.equal(await secondDialog.getByText(recorderSummary, { exact: true }).count(), 0);
 });
 
@@ -3182,7 +3245,7 @@ test("the recorder waits for engine filing with either Deals save setting", asyn
       await page.goto(server.origin + dealPage);
       await page.getByRole("region", { name: "Deal snapshot" }).waitFor();
       assert.equal(await page.locator("html[data-deals-saves-from-engine]").count(), Number(callSavesOn));
-      const firstStatus = page.waitForResponse((response) => response.url().includes("/api/post-call?"));
+      const firstStatus = page.waitForResponse((response) => response.url().includes("/api/engine-capture/status?"));
       const dialog = await openRecorder(page);
       await firstStatus;
       await page.clock.runFor(61_000);

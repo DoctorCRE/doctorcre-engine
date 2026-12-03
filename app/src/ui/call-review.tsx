@@ -955,7 +955,15 @@ function parseEngineCall(
 }
 
 type EngineCallDecision = { proposal_id: string; decision?: "accept" | "dismiss" };
+type AppliedEffect = {
+  effect_key: string;
+  deal_id: string;
+  undone: boolean;
+  applied: { kind: "phase_move"; to: string } | { kind: "next_step"; what: string };
+};
 type EngineCallOptions = {
+  applied?: AppliedEffect[];
+  undo?(effect: string): Promise<void>;
   dealIds: string[];
   activityId?: string;
   client: {
@@ -974,6 +982,7 @@ export function mountEngineCallReview(container: HTMLElement, options: EngineCal
   let state: "loading" | "ready" | "saving" = "ready";
   let calls: (ReturnType<typeof parseEngineCall> & { dealId: string; dealName: string | null })[] = [];
   const actions = { accept: "Accept", dismiss: "Dismiss" };
+  const undone = new Set<string>();
   let pendingProposalId: string | undefined;
   let notice = "";
   let readFailed = false;
@@ -1006,6 +1015,28 @@ export function mountEngineCallReview(container: HTMLElement, options: EngineCal
               {options.dealIds.length > 1 && call.dealName && <>{call.dealName} · </>}
               <time dateTime={call.call_date}>{options.dateLabel(call.call_date) ?? call.call_date}</time>
             </h3>
+            {options.applied
+              ?.filter((effect) => effect.deal_id === call.dealId)
+              .map((effect) => (
+                <article key={effect.effect_key}>
+                  <h4>
+                    {effect.applied.kind === "phase_move"
+                      ? `Moved to ${options.phaseLabel(effect.applied.to)}`
+                      : effect.applied.what}
+                  </h4>
+                  {effect.undone || undone.has(effect.effect_key) ? (
+                    <p>Undone</p>
+                  ) : (
+                    <button
+                      type="button"
+                      disabled={!ready || !!pendingProposalId}
+                      onClick={() => void undo(effect.effect_key)}
+                    >
+                      Undo
+                    </button>
+                  )}
+                </article>
+              ))}
             {call.proposals.length === 0 && <p>No suggestions from this call.</p>}
             {call.proposals.map((proposal) => (
               <article key={proposal.proposal_id}>
@@ -1075,6 +1106,22 @@ export function mountEngineCallReview(container: HTMLElement, options: EngineCal
     state = "ready";
     options.onVisibilityChange?.(calls.length > 0);
     render();
+  }
+  async function undo(effect: string) {
+    if (disposed || state !== "ready" || !options.undo) return;
+    state = "saving";
+    notice = "";
+    render();
+    try {
+      await options.undo(effect);
+      undone.add(effect);
+    } catch {
+      notice = "Could not undo this change. Refresh the call review before retrying.";
+    }
+    if (disposed) return;
+    state = "ready";
+    render();
+    options.onChange?.();
   }
   function checkOutcome() {
     if (pendingProposalId) return send({ proposal_id: pendingProposalId });

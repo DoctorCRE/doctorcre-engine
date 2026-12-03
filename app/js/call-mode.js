@@ -14,6 +14,7 @@ export { CALL_MODE_URL, CALL_MODE_HEADER };
 export const CALL_CONTEXT_BATCH = 50;
 const CALL_MODES = Object.freeze(['weekly_deal_call', 'other_call']);
 const CALL_REVIEW_MODULE = './ui-call.generated.js';
+const UUID = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/iu;
 
 /**
  * The index the companion's validate_context accepts, from get-call-context's
@@ -27,15 +28,17 @@ export function shapeCallContextDeals(deals) {
     const participants = [];
     const seen = new Map();
     for (const party of Array.isArray(deal.participants) ? deal.participants : []) {
-      if (!party || party.party_id == null || !text(party.ref).trim()) continue;
+      if (!party || party.party_id == null) continue;
       const partyId = String(party.party_id);
+      const ref = text(party.ref).trim() || (UUID.test(partyId) ? partyId : '');
+      if (!ref) continue;
       const role = text(party.role);
       const prior = seen.get(partyId);
       if (prior) {
         if (role && !prior.role.split(', ').includes(role)) prior.role = prior.role ? `${prior.role}, ${role}` : role;
         continue;
       }
-      const shaped = { party_id: partyId, ref: text(party.ref), name: text(party.name), email: text(party.email), role };
+      const shaped = { party_id: partyId, ref, name: text(party.name), email: text(party.email), role };
       seen.set(partyId, shaped);
       participants.push(shaped);
     }
@@ -210,7 +213,7 @@ export function createCallMode(deps) {
     }
     for (const id of ['callModeButton', 'callModeStandalone']) {
       const element = $(`#${id}`);
-      if (element) element.hidden = !eligible;
+      if (element) element.hidden = !eligible || (id === 'callModeStandalone' && engineSignIn());
     }
     const recheck = $('#callModeRetry');
     if (recheck) {
@@ -383,10 +386,11 @@ export function createCallMode(deps) {
     }
   }
 
-  function draftCard(draft) {
+  function draftCard(draft, native = false) {
     const status = draft.status || draft.candidate_status || 'pending';
     const created = ['created','already_created','draft_created'].includes(status) || draft.idempotent === true;
     const skipped = status === 'skipped';
+    const needsAttention = status === 'needs_attention';
     const awaitingReceipt = !draft.candidate_id && !created;
     const busyError = state.postCall.draftErrors.get(draft.draft_id);
     const recipient = draft.recipient_name || 'Recipient needs review';
@@ -395,7 +399,7 @@ export function createCallMode(deps) {
     <h5>${esc(reportText(draft.subject || 'Deal update'))}</h5><p class="draft-body">${esc(reportText(draft.body || ''))}</p>
     ${checksNote(draft)}
     ${busyError ? `<p class="post-call-inline-error" role="alert">${esc(busyError)} Check the report before retrying.</p>` : ''}
-    <div class="post-call-card-actions"><button type="button" class="primary create-draft" data-create-outlook-draft="${esc(draft.draft_id)}" data-draft-candidate="${esc(draft.candidate_id || '')}" data-draft-status="${esc(status)}" data-content-hash="${esc(draft.content_hash || '')}"${created || skipped || awaitingReceipt ? ' disabled' : ''}>${created ? 'Created in Outlook' : skipped ? 'Skipped' : awaitingReceipt ? 'Preparing draft…' : state.uncertainDrafts?.has(draft.draft_id) ? 'Check draft outcome' : busyError ? 'Retry Outlook draft' : 'Approve and create Outlook draft'}</button>${status === 'pending' && draft.candidate_id ? `<button type="button" class="secondary" data-post-call-skip="${esc(draft.candidate_id)}" data-candidate-resolver="post_call">Skip</button>` : ''}</div>
+    <div class="post-call-card-actions"><button type="button" class="primary create-draft" data-create-outlook-draft="${esc(draft.draft_id)}" data-draft-candidate="${esc(draft.candidate_id || '')}" data-draft-status="${esc(status)}" data-content-hash="${esc(draft.content_hash || '')}"${created || skipped || awaitingReceipt || needsAttention ? ' disabled' : ''}>${created ? 'Created in Outlook' : skipped ? 'Skipped' : needsAttention ? 'Check Outlook for this draft' : awaitingReceipt ? 'Preparing draft…' : state.uncertainDrafts?.has(draft.draft_id) ? 'Check draft outcome' : busyError ? 'Retry Outlook draft' : 'Approve and create Outlook draft'}</button>${status === 'pending' && draft.candidate_id ? `<button type="button" class="secondary" ${native ? `data-dismiss-native-draft="${esc(draft.draft_id)}"` : `data-post-call-skip="${esc(draft.candidate_id)}" data-candidate-resolver="post_call"`}>Skip</button>` : ''}</div>
     <small class="human-gate">Creates a draft only. Joe or Dell reviews and sends it in Outlook.</small>
   </article>`;
   }
@@ -428,16 +432,25 @@ export function createCallMode(deps) {
       retireOutcomes();
       return;
     }
-    const scope = JSON.stringify([activityId, dealIds]);
+    const session = state.postCall.session;
+    const generation = state.callGeneration;
+    const source = receipt.source_session_id;
+    const review = receipt.local_session === session && typeof source === 'string' && UUID.test(source)
+      ? await deps.postCallClient.getCaptureReview(source).catch(() => null) : null;
+    if (disposed || generation !== state.callGeneration || state.postCall.session !== session) return;
+    const scopedReview = review?.activity_id === activityId && Array.isArray(review.effects) ? review : null;
+    const scope = JSON.stringify([activityId, dealIds, scopedReview?.effects]);
+    state.postCall.captureReview = scopedReview && { ...scopedReview, source };
     if (engineReviewScope !== scope) retireOutcomes();
     engineReviewScope = scope;
-    const generation = state.callGeneration;
     const { mountEngineCallReview } = await import(CALL_REVIEW_MODULE);
     if (disposed || generation !== state.callGeneration || engineReviewScope !== scope) return;
     const node = $('#postCallOutcomes'), client = deps.client();
     if (!node || !client) return;
     outcomes ||= mountEngineCallReview(node, { dealIds, activityId, client, dateLabel,
       phaseLabel: value => phaseLabel(PHASE_BY_SLUG[value] || value),
+      applied: scopedReview?.effects.filter(effect => effect.applied),
+      undo: scopedReview ? effect => deps.postCallClient.undoCaptureEffect(source, effect) : undefined,
       onVisibilityChange(visible) {
         engineReportVisible = visible;
         renderPostCall();
@@ -477,6 +490,17 @@ export function createCallMode(deps) {
     return `Call processed. ${appliedText}${held ? `; ${held} held change${held === 1 ? ' waits' : 's wait'} for Joe or Dell below` : ''}.`;
   }
 
+  function nativeDrafts() {
+    const review = state.postCall.captureReview;
+    if (!engineReportVisible || !review) return [];
+    const effects = new Map(review.effects.map(effect => [effect.effect_key, effect]));
+    const drafts = state.postCall.report?.draft_proposals;
+    return (Array.isArray(drafts) ? drafts : []).filter(draft => {
+      const effect = effects.get(draft.draft_id);
+      return effect?.deal_id === draft.deal_id && effect.content_hash === draft.content_hash;
+    });
+  }
+
   function renderPostCall() {
     if (state.eligibility !== 'available') {
       if ($('#postCallPanel')) $('#postCallPanel').hidden = true;
@@ -494,7 +518,9 @@ export function createCallMode(deps) {
         : ['filed', 'review_ready', 'awaiting_context', 'failed'].includes(post.status);
       $('#postCallStatus').textContent = post.error || (summary ? '' : finished
         ? 'No call summary is available.' : 'Preparing the call summary…');
-      $('#postCallReport').innerHTML = summary ? `<p class="post-call-summary">${esc(reportText(summary))}</p>` : '';
+      const drafts = nativeDrafts();
+      $('#postCallReport').innerHTML = `${summary ? `<p class="post-call-summary">${esc(reportText(summary))}</p>` : ''}
+        ${drafts.length ? reportSection('Outlook drafts', drafts, item => draftCard(item, true), '') : ''}`;
       return;
     }
     const labels = {
@@ -537,8 +563,8 @@ export function createCallMode(deps) {
 
   // --------------------------------------------------------- context index
 
-  async function publishWeeklyCallContext(session) {
-    if (engineSaves) return false;
+  async function publishWeeklyCallContext(session, selectedDeal) {
+    if (engineSaves && !selectedDeal) return false;
     if (!session) throw new Error('The recorder did not return a recording session.');
     const generation = state.callGeneration || 0;
     if (state.postCall.session && state.postCall.session !== session) return false;
@@ -547,15 +573,15 @@ export function createCallMode(deps) {
     const current = () => state.postCall.session === session && (state.callGeneration || 0) === generation && state.contextInFlight === slot;
     state.contextInFlight = slot;
     const run = (async () => {
-      state.postCall = { ...state.postCall, status: 'context_loading', session, weekly: true,
+      state.postCall = { ...state.postCall, status: 'context_loading', session, weekly: !selectedDeal,
         error: null, contextReady: false, contextAttempted: true };
       renderPostCall();
-      const deals = await readCallContextIndex(deps.client(), deps.agendaDeals());
+      const deals = await readCallContextIndex(deps.client(), selectedDeal ? [{ id: selectedDeal }] : deps.agendaDeals());
       if (!current()) return false;
-      const scope = deps.scope();
+      const scope = selectedDeal ? { workspace_kind: 'all' } : deps.scope();
       await deps.postCallClient.publishCallContext({ session, workspace_kind: scope.workspace_kind,
         ...(scope.account_client_id ? { account_client_id: scope.account_client_id } : {}),
-        generated_at: new Date(now()).toISOString(), deals });
+        generated_at: new Date(now()).toISOString(), deals }, engineSignIn());
       if (!current()) return false;
       state.postCall = { ...state.postCall, status: 'context_ready', contextReady: true, error: null };
       renderPostCall();
@@ -565,16 +591,16 @@ export function createCallMode(deps) {
     try { return await run; } finally { if (state.contextInFlight === slot) state.contextInFlight = null; }
   }
 
-  async function publishOrRecord(session) {
+  async function publishOrRecord(session, selectedDeal) {
     const generation = state.callGeneration || 0;
     try {
-      return await publishWeeklyCallContext(session);
+      return await publishWeeklyCallContext(session, selectedDeal);
     } catch (error) {
       if (state.postCall.session !== session || (state.callGeneration || 0) !== generation) return false;
       // Stop polling so the reason stays on screen: the next poll would read
       // awaiting_context again and quietly replace it. Retry resumes.
       stopPolling();
-      state.postCall = { ...state.postCall, status: 'failed', session, weekly: true, error: error.message, errorAction:'context' };
+      state.postCall = { ...state.postCall, status: 'failed', session, weekly: !selectedDeal, error: error.message, errorAction:'context' };
       renderPostCall();
       return false;
     }
@@ -600,7 +626,10 @@ export function createCallMode(deps) {
       renderPostCall();
     }
     try {
-      const payload = await deps.postCallClient.getStatus(session);
+      const payload = reviewInEngine
+        ? await deps.postCallClient.getNativeStatus(session,
+          () => !disposed && engineSignIn() && state.postCall.session === session && state.statusSequence === sequence)
+        : await deps.postCallClient.getStatus(session);
       if (state.postCall.session !== session || state.statusSequence !== sequence) return;
       const rawStatus = (typeof payload.status === 'object' ? payload.status.state : payload.status) || payload.state || 'waiting_for_transcript';
       const status = ({ ready_review: 'review_ready', blocked: 'failed' })[rawStatus] || rawStatus;
@@ -608,7 +637,7 @@ export function createCallMode(deps) {
       const report = payload.report || null;
       if (reviewInEngine) {
         const receipt = report?.engine_call;
-        const engineFilingFinished = Boolean(receipt?.outcome) || ['failed', 'needs_attention', 'held_review'].includes(status);
+        const engineFilingFinished = Boolean(receipt?.outcome || payload.outcome) || ['failed', 'needs_attention', 'held_review'].includes(status);
         state.postCall = { ...state.postCall, status, report, engineFilingFinished,
           error: reason ? `Local processing stopped: ${reason}` : null };
         if (engineFilingFinished) stopPolling();
@@ -699,13 +728,17 @@ export function createCallMode(deps) {
     const candidateId = button.dataset.draftCandidate;
     const session = state.postCall.session, contentHash = button.dataset.contentHash;
     const status = button.dataset.draftStatus;
+    const native = engineSignIn();
+    const source = state.postCall.captureReview?.source;
+    if (native && !nativeDrafts().some(draft => draft.draft_id === draftId && draft.content_hash === contentHash)) return;
     button.disabled = true;
     const uncertain = state.uncertainDrafts?.get(draftId);
     state.postCall.draftErrors.delete(draftId);
     try {
       if (uncertain) {
         if (uncertain.session !== session) throw new Error('Check the original call report before retrying this draft.');
-        const payload = await deps.postCallClient.getStatus(uncertain.session);
+        const payload = native ? await deps.postCallClient.getNativeStatus(uncertain.session)
+          : await deps.postCallClient.getStatus(uncertain.session);
         const drafts = payload.report?.draft_proposals || payload.report?.drafts;
         if (!Array.isArray(drafts)) throw new Error('Draft outcome unknown. Refresh the report before retrying.');
         const draft = drafts.find(item => item.draft_id === draftId);
@@ -718,16 +751,20 @@ export function createCallMode(deps) {
       // Pressing this button IS the partner's approval of this one draft: the
       // candidate is confirmed first, then the companion creates an Outlook
       // draft. Nothing is ever sent.
-      if (!uncertain && !['confirmed', 'created', 'already_created', 'draft_created'].includes(status)) {
+      if (!native && !uncertain && !['confirmed', 'created', 'already_created', 'draft_created'].includes(status)) {
         if (!candidateId) throw new Error('This email draft still needs a matched metadata candidate.');
         await candidateCommands.send(`post-call:${candidateId}`, { candidate_id: candidateId, accept: true }, request => deps.client().resolvePostCallCandidate(request));
       }
       if (state.postCall.session !== session) return;
-      await deps.postCallClient.syncStatus(session);
-      if (state.postCall.session !== session) return;
-      const created = await deps.postCallClient.createOutlookDraft(
-        session, draftId, contentHash,
-      );
+      let created;
+      if (native) {
+        created = await deps.postCallClient.approveAndCreateDraft(source, session, draftId, contentHash,
+          () => !disposed && engineSignIn() && state.postCall.session === session);
+      } else {
+        await deps.postCallClient.syncStatus(session);
+        if (state.postCall.session !== session) return;
+        created = await deps.postCallClient.createOutlookDraft(session, draftId, contentHash);
+      }
       if (state.postCall.session !== session) return;
       state.uncertainDrafts?.delete(draftId);
       await refreshPostCall();
@@ -771,7 +808,7 @@ export function createCallMode(deps) {
         state.postCall = {...idlePostCall(),session,weekly};
       }
       render();
-      if (session && (weekly || state.postCall.contextReady)) {
+      if (session && (weekly || state.postCall.contextReady || engineSignIn())) {
         if (callModeActive(snapshot)) {
           if (!engineSaves && changed && weekly) await publishOrRecord(session);
         } else if (changed || ['idle','context_ready','context_loading'].includes(state.postCall.status)
@@ -877,6 +914,9 @@ export function createCallMode(deps) {
           toast('Weekly deal call is recording. The agenda could not open.');
         }
       } else {
+        const selectedDeal = new URLSearchParams(root.defaultView?.location?.search).get('deal');
+        if (engineSignIn() && selectedDeal && UUID.test(selectedDeal))
+          await publishOrRecord(state.callMode.session, selectedDeal);
         toast('Call is recording.');
       }
       return true;
@@ -922,7 +962,22 @@ export function createCallMode(deps) {
       return true;
     }
     if (hit('[data-refresh-post-call]')) { await refreshPostCall(); return true; }
-    if (!engineSaves) {
+    if (engineSignIn()) {
+      const draft = hit('[data-create-outlook-draft]');
+      if (draft) { await createDraft(draft); return true; }
+      const skip = hit('[data-dismiss-native-draft]');
+      if (skip) {
+        const draft = nativeDrafts().find(item => item.draft_id === skip.dataset.dismissNativeDraft);
+        if (!draft) return true;
+        skip.disabled = true;
+        try {
+          await deps.postCallClient.dismissDraft(state.postCall.captureReview.source, draft.draft_id, draft.content_hash);
+          await refreshPostCall();
+        } catch (error) { toast(error.message); }
+        finally { skip.disabled = false; }
+        return true;
+      }
+    } else if (!engineSaves) {
       const confirm = hit('[data-post-call-confirm]');
       if (confirm) { await resolveCandidate(confirm.dataset.postCallConfirm, true, confirm); return true; }
       const skip = hit('[data-post-call-skip]');

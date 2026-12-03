@@ -375,3 +375,63 @@ for (const resolver of ["resolve-post-call-candidate", "resolve-candidate"])
     assert.equal(s.writes.length, 2);
     assert.deepEqual(s.writes[1], s.writes[0]);
   });
+
+test("native review and Outlook creation use the companion grant from the signed-in Engine", async () => {
+  const requests: [string, unknown][] = [];
+  const source = "00000000-0000-4000-8000-000000000123";
+  const session = "2026.01.07-1500";
+  const hash = "a".repeat(64);
+  const grant = `9999999999.${"b".repeat(64)}`;
+  let owner = false;
+  let approved = false;
+  type Fetch = (path: string, init: RequestInit) => Promise<Response>;
+  const createPostCallClient: (options: { fetchImpl: Fetch; engineFetch: Fetch }) => {
+    getNativeStatus(session: string): Promise<unknown>;
+    approveAndCreateDraft(source: string, session: string, effect: string, hash: string): Promise<{ status: string }>;
+  } = (await import("../js/" + "post-call-review-client.js")).createPostCallClient;
+  const client = createPostCallClient({
+    fetchImpl: async (url, init) => {
+      const path = new URL(url).pathname;
+      requests.push([path, init.body ? JSON.parse(String(init.body)) : null]);
+      assert.match(path, /^\/api\/engine-capture\//u);
+      const headers = new Headers(init.headers);
+      assert.equal(headers.get("X-DoctorCRE-Call-Mode"), "1");
+      if (path.endsWith("/status")) return Response.json({ status: { state: "filed" }, source_session_id: source });
+      assert.equal(headers.get("X-DoctorCRE-Capture-Grant"), grant);
+      if (path.endsWith("/sync"))
+        return Response.json({ status: { state: "filed" }, report: { draft: "Example body" } });
+      assert.ok(approved);
+      return Response.json({ status: "created" });
+    },
+    engineFetch: async (path, init) => {
+      requests.push([path, JSON.parse(String(init.body))]);
+      if (!owner) return new Response(null, { status: 404 });
+      if (path.endsWith("/companion-access")) return Response.json({ grant });
+      approved = true;
+      return Response.json({ status: "approved", effect_key: "draft-1" });
+    },
+  });
+  assert.deepEqual(await client.getNativeStatus(session), { status: { state: "filed" }, outcome: "unavailable" });
+  await assert.rejects(client.approveAndCreateDraft(source, session, "draft-1", hash));
+  const access = [`/api/engine/call-captures/${source}/companion-access`, {}];
+  const status = ["/api/engine-capture/status", null];
+  const approval = [
+    `/api/engine/call-captures/${source}/drafts/draft-1/decision`,
+    { decision: "approve", content_hash: hash },
+  ];
+  assert.deepEqual(requests.splice(0), [status, access, approval]);
+  owner = true;
+  assert.deepEqual(await client.getNativeStatus(session), {
+    status: { state: "filed" },
+    report: { draft: "Example body" },
+  });
+  assert.equal((await client.approveAndCreateDraft(source, session, "draft-1", hash)).status, "created");
+  assert.deepEqual(requests, [
+    status,
+    access,
+    ["/api/engine-capture/sync", { session }],
+    approval,
+    access,
+    ["/api/engine-capture/drafts/draft-1/create", { session, approved_content_hash: hash }],
+  ]);
+});

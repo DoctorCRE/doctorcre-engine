@@ -400,7 +400,7 @@ export async function changeDeal(
 	} satisfies DealChangeReceipt;
 }
 
-async function lockDeal(tx: Transaction<DB>, deal_id: string) {
+export async function lockDeal(tx: Transaction<DB>, deal_id: string) {
 	// The row lock queues crossed saves, so the later one sees the earlier one's change.
 	const deal = await tx
 		.selectFrom("deal")
@@ -450,13 +450,68 @@ async function movePhase(
 	return moved.happened_at;
 }
 
+export async function applyCapturedPhase(
+	tx: Transaction<DB>,
+	{
+		deal_id,
+		started_at,
+		activity_id,
+		to,
+		on,
+	}: {
+		deal_id: string;
+		started_at: string;
+		activity_id: string;
+		to: string;
+		on: string | null;
+	},
+) {
+	await lockDeal(tx, deal_id);
+	const current = await latestDealPhase(tx, deal_id)
+		.select(
+			sql<boolean>`changed_at < ${started_at}::timestamptz`.as("predates_call"),
+		)
+		.select(
+			sql<boolean>`${on}::date is null or ${on}::date between
+			(happened_at at time zone 'America/Chicago')::date and (now() at time zone 'America/Chicago')::date`.as(
+				"eligible_date",
+			),
+		)
+		.executeTakeFirst();
+	if (
+		!current?.predates_call ||
+		!current.eligible_date ||
+		current.phase === to ||
+		ENDED_PHASES.includes(current.phase) ||
+		ENDED_PHASES.includes(to)
+	)
+		return;
+	const target = await tx
+		.selectFrom("phase")
+		.select("slug")
+		.where("slug", "=", to)
+		.executeTakeFirst();
+	if (!target) return;
+	const event_id = crypto.randomUUID();
+	await movePhase(
+		tx,
+		deal_id,
+		{ from: current.phase, to, on, reason: null, activity_id },
+		event_id,
+	);
+	return {
+		event_id,
+		base_version: (await latestChange(tx, "deal", deal_id)) ?? 0,
+	};
+}
+
 const UNDO_PHASE_MOVE = {
 	idempotency_key: isUuid,
 	event_id: isUuid,
 	base_version: isChangeId,
 };
 
-async function undoAutomaticPhaseMove(
+export async function undoAutomaticPhaseMove(
 	tx: Transaction<DB>,
 	{
 		deal_id,

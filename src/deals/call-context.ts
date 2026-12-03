@@ -31,7 +31,7 @@ function callContextIds(url: string) {
 	return ids;
 }
 
-async function readCallContext(
+export async function readCallContext(
 	db: Transaction<DB>,
 	userId: string | Expression<string>,
 	dealIds: string[],
