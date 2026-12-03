@@ -101,6 +101,14 @@ export function nextDealDetailQuery(
 			"d.id as deal_id",
 			"d.closed_value",
 			"d.renews_lease_id",
+			jsonObjectFrom(
+				eb
+					.selectFrom("lease as source")
+					.innerJoin("property as p", "p.id", "source.property_id")
+					.leftJoin("current_lease as terms", "terms.lease_id", "source.id")
+					.select(["p.address", "terms.expiration_on"])
+					.whereRef("source.id", "=", "d.renews_lease_id"),
+			).as("renews_lease"),
 			clientWebsiteOf(db, eb.ref("d.id"), eb.ref("c.party_id")).as(
 				"client_portal_url",
 			),
@@ -499,6 +507,8 @@ export async function readNextDealDetail(
 	const named = (text: string | null) => text && nameOldRecords(text, names);
 	const timeline = {
 		...checkInNextStep(names)(detail),
+		market:
+			detail.market === "Market unspecified in source" ? null : detail.market,
 		attention,
 		client_copy: {
 			latest_released: latest_released && {
@@ -661,6 +671,7 @@ const documentsOf = (db: Transaction<DB>, deal: Expression<string>) =>
 			"doc.kind",
 			"doc.note",
 			"doc.version",
+			"doc.supersedes_id",
 			eb.ref("doc.bytes").$castTo<number>().as("bytes"),
 			"doc.content_type",
 			eb.fn.coalesce("by.slug", "doc.changed_by_job").as("actor"),
