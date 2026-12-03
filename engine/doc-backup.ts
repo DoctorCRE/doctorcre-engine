@@ -12,6 +12,7 @@ import {
 	lockDocQueue,
 	saveDocJudgment,
 } from "./doc-queue.ts";
+import type { DocSkillBindings } from "./doc-skill-results.ts";
 import { withDocTools } from "./doc-tool-session.ts";
 import { DocAnswerRefusal, DocVisualRefusal } from "./doc-tools.ts";
 import { failureKind } from "./failure.ts";
@@ -26,8 +27,11 @@ import { requestTimers } from "./live/timers.ts";
 import { nextTransaction } from "./next-connection.ts";
 import type { WriterEnv } from "./save.ts";
 
+type TemplateBindings = Pick<DocSkillBindings, "DEAL_DOCUMENTS">;
+
 export type DocBackupBindings = Pick<WriterEnv["Bindings"], "DATABASE"> &
-	FollowUpOpenAiBindings & {
+	FollowUpOpenAiBindings &
+	TemplateBindings & {
 		DOC_BACKUP?: string;
 		DOC_BACKUP_API_KEY?: string;
 		DOC_BACKUP_MODEL?: string;
@@ -43,9 +47,10 @@ type BackupConfig = {
 	reader: string;
 	writer: string;
 	live: LiveChannelBinding | undefined;
+	templateBindings: TemplateBindings | undefined;
 };
-const backupPrompt = `${docPrompt.replace("The JSON on stdin", "The input JSON")}
-The backup runner cannot fill Word or Excel templates because it has no template storage. Tell the partner when they ask for a filled Word document or Excel workbook.`;
+const backupPrompt = docPrompt.replace("The JSON on stdin", "The input JSON");
+const noTemplateStorage = `The backup runner cannot fill Word or Excel templates because it has no template storage. Tell the partner when they ask for a filled Word document or Excel workbook.`;
 type Correction = (
 	| { fields: string[] }
 	| { error: string; [key: string]: unknown }
@@ -91,7 +96,7 @@ async function answerTurn(
 		preference_details: preferences,
 	}: TurnClaim,
 ) {
-	const { apiKey, model, reader } = config;
+	const { apiKey, model, reader, templateBindings } = config;
 	const { Client } = await import("@modelcontextprotocol/sdk/client/index.js");
 	const { InMemoryTransport } = await import(
 		"@modelcontextprotocol/sdk/inMemory.js"
@@ -103,13 +108,20 @@ async function answerTurn(
 		run: (client: Client, timeout: number) => Promise<T>,
 	) =>
 		backupOwnerTransaction(config, owner, (tx) =>
-			withDocTools(tx, owner, claim_id, reader, async (server, timeout) => {
-				const [clientSide, serverSide] = InMemoryTransport.createLinkedPair();
-				const client = new Client({ name: "doc-backup", version: "1.0.0" });
-				await server.connect(serverSide);
-				await client.connect(clientSide);
-				return run(client, timeout);
-			}),
+			withDocTools(
+				tx,
+				owner,
+				claim_id,
+				reader,
+				async (server, timeout) => {
+					const [clientSide, serverSide] = InMemoryTransport.createLinkedPair();
+					const client = new Client({ name: "doc-backup", version: "1.0.0" });
+					await server.connect(serverSide);
+					await client.connect(clientSide);
+					return run(client, timeout);
+				},
+				templateBindings,
+			),
 		);
 	const start = performance.now();
 	const ask = async (correction?: Correction) => {
@@ -123,7 +135,9 @@ async function answerTurn(
 		return askDocBackup({
 			apiKey,
 			model,
-			system: backupPrompt,
+			system: templateBindings
+				? backupPrompt
+				: `${backupPrompt}\n${noTemplateStorage}`,
 			messages: [
 				{
 					role: "user",
@@ -256,6 +270,7 @@ export async function dispatchClaudeBackup(
 		DOC_BACKUP_MODEL: model,
 		DATABASE,
 		DATABASE_WRITER,
+		DEAL_DOCUMENTS,
 	} = env;
 	if (
 		env.DOC_BACKUP !== "true" ||
@@ -272,6 +287,7 @@ export async function dispatchClaudeBackup(
 		writer,
 		reader: DATABASE.connectionString,
 		live: env.LIVE_CHANNEL,
+		templateBindings: DEAL_DOCUMENTS ? { DEAL_DOCUMENTS } : undefined,
 	};
 	const owners =
 		dueOwners ??
