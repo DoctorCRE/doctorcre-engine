@@ -1,7 +1,14 @@
 import type { ReactNode } from "react";
 import { flushSync } from "react-dom";
 import { createRoot } from "react-dom/client";
-import type { CallProposalStatus, DealCall, DealCallOutcomes } from "../../../shared/deals.ts";
+import type {
+  CallProposalStatus,
+  CallSuggestionStep,
+  DealCall,
+  DealCallOutcomes,
+  SeenStep,
+} from "../../../shared/deals.ts";
+import { CurrentCallStep, callStepConflict, callSuggestionStep, seenCallStep } from "./call-suggestion-step.tsx";
 
 const partnerNames: Record<string, string> = { joe: "Joe", dell: "Dell" };
 type Payload = {
@@ -919,9 +926,13 @@ function acceptanceBlock(code: unknown) {
       return null;
   }
 }
-type ReviewProposal = Omit<DealCall["proposals"][number], "kind" | "accept_blocked" | "from_phase" | "next_step_id"> & {
+type ReviewProposal = Omit<
+  DealCall["proposals"][number],
+  "kind" | "accept_blocked" | "from_phase" | "next_step_id" | "current_step"
+> & {
   kind: string;
   block: string | null;
+  currentStep: CallSuggestionStep | null | undefined;
 };
 
 function parseReviewProposal(value: unknown): ReviewProposal {
@@ -929,10 +940,11 @@ function parseReviewProposal(value: unknown): ReviewProposal {
   const { status, accept_blocked } = proposal;
   if (status !== "pending" && status !== "accepted" && status !== "dismissed" && status !== "superseded")
     throw new Error("Call suggestion state unavailable");
+  const kind = text(proposal.kind);
   return {
     proposal_id: text(proposal.proposal_id),
     status,
-    kind: text(proposal.kind),
+    kind,
     what: optionalText(proposal.what),
     evidence: optionalText(proposal.evidence),
     owner: optionalText(proposal.owner),
@@ -940,6 +952,8 @@ function parseReviewProposal(value: unknown): ReviewProposal {
     to_phase: optionalText(proposal.to_phase),
     phase_on: optionalText(proposal.phase_on),
     block: acceptanceBlock(accept_blocked) ?? (accept_blocked == null ? null : "This suggestion cannot be accepted."),
+    currentStep:
+      kind === "next_step" && status === "pending" ? callSuggestionStep.parse(proposal.current_step) : undefined,
   };
 }
 
@@ -954,7 +968,7 @@ function parseEngineCall(
   };
 }
 
-type EngineCallDecision = { proposal_id: string; decision?: "accept" | "dismiss" };
+type EngineCallDecision = { proposal_id: string; decision?: "accept" | "dismiss"; seen_current_step?: SeenStep | null };
 type AppliedEffect = {
   effect_key: string;
   deal_id: string;
@@ -986,6 +1000,7 @@ export function mountEngineCallReview(container: HTMLElement, options: EngineCal
   let pendingProposalId: string | undefined;
   let notice = "";
   let readFailed = false;
+  let stepConflict = false;
   function title(proposal: ReviewProposal) {
     if (proposal.kind === "phase_move" && proposal.to_phase) return `Move to ${options.phaseLabel(proposal.to_phase)}`;
     if (proposal.kind === "log_call") return "File a call note";
@@ -1049,6 +1064,9 @@ export function mountEngineCallReview(container: HTMLElement, options: EngineCal
                 {proposal.evidence && <blockquote aria-label="What was said">{proposal.evidence}</blockquote>}
                 {proposal.status === "pending" && (
                   <>
+                    {proposal.currentStep !== undefined && (
+                      <CurrentCallStep step={proposal.currentStep} stale={stepConflict} />
+                    )}
                     {proposal.block && <p>{proposal.block}</p>}
                     <div className="call-review-actions">
                       {(["accept", "dismiss"] as const).map((choice) => (
@@ -1056,8 +1074,19 @@ export function mountEngineCallReview(container: HTMLElement, options: EngineCal
                           key={choice}
                           type="button"
                           className={choice === "accept" ? "primary" : undefined}
-                          disabled={!ready || !!pendingProposalId || (choice === "accept" && !!proposal.block)}
-                          onClick={() => void send({ proposal_id: proposal.proposal_id, decision: choice })}
+                          disabled={
+                            !ready || !!pendingProposalId || (choice === "accept" && (!!proposal.block || stepConflict))
+                          }
+                          onClick={() =>
+                            void send({
+                              proposal_id: proposal.proposal_id,
+                              decision: choice,
+                              ...(choice === "accept" &&
+                                proposal.currentStep !== undefined && {
+                                  seen_current_step: seenCallStep(proposal.currentStep, proposal.what),
+                                }),
+                            })
+                          }
                         >
                           {actions[choice]}
                         </button>
@@ -1085,7 +1114,7 @@ export function mountEngineCallReview(container: HTMLElement, options: EngineCal
   async function refresh() {
     if (disposed || state === "loading" || state === "saving") return;
     state = "loading";
-    if (options.onVisibilityChange) {
+    if (options.onVisibilityChange && !stepConflict) {
       calls = [];
       options.onVisibilityChange(false);
     }
@@ -1101,8 +1130,15 @@ export function mountEngineCallReview(container: HTMLElement, options: EngineCal
       }),
     );
     if (disposed) return;
-    calls = results.flatMap((result) => (result.status === "fulfilled" ? result.value : []));
+    calls = results.flatMap((result, index) =>
+      result.status === "fulfilled"
+        ? result.value
+        : stepConflict
+          ? calls.filter((call) => call.dealId === options.dealIds[index])
+          : [],
+    );
     readFailed = results.some((result) => result.status === "rejected");
+    if (!readFailed) stepConflict = false;
     state = "ready";
     options.onVisibilityChange?.(calls.length > 0);
     render();
@@ -1141,12 +1177,23 @@ export function mountEngineCallReview(container: HTMLElement, options: EngineCal
         notice = "Could not confirm your decision. Choose Check outcome to try the same decision again.";
       } else {
         const code = isObject(error) && isObject(error.payload) ? error.payload.error : null;
-        notice = acceptanceBlock(code) ?? "Could not save this decision. Check the updated call review.";
+        if (
+          isObject(error) &&
+          error.status === 409 &&
+          code === "version_conflict" &&
+          isObject(error.payload) &&
+          "current_version" in error.payload
+        ) {
+          stepConflict = true;
+          notice = callStepConflict;
+        } else {
+          notice = acceptanceBlock(code) ?? "Could not save this decision. Check the updated call review.";
+        }
       }
     }
     if (disposed) return;
     state = "ready";
-    if (pendingProposalId) render();
+    if (pendingProposalId || (stepConflict && !saved)) render();
     else await refresh();
     if (saved && !disposed) options.onChange?.();
   }

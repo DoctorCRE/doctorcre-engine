@@ -541,12 +541,12 @@ export function createLiveClient(opts = {}) {
       return engineRead(`/api/engine/deals/${encodeURIComponent(dealId)}/call-outcomes`);
     },
 
-    async decideCallProposal({ proposal_id, decision }) {
+    async decideCallProposal({ proposal_id, decision, seen_current_step }) {
       const retained = page && !opts.fetchImpl
         ? (browserCallDecisions ??= createRetainedCommands({ scope: commandSession }))
         : sessionCommands;
       const key = JSON.stringify(['call-decision', proposal_id]);
-      const args = decision ? { decision } : retained.pending(key);
+      const args = decision ? { decision, ...(seen_current_step !== undefined && { seen_current_step }) } : retained.pending(key);
       if (!args) return;
       return retained.send(key, args, async (request, binding) => {
         const receipt = await engineSave(`/api/engine/proposals/${encodeURIComponent(proposal_id)}/decision`,

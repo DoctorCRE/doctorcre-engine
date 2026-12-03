@@ -42,6 +42,7 @@ import {
 } from "./home-steps.ts";
 import { homeTitle } from "./home-title.ts";
 import type { DB } from "./next-database.d.ts";
+import { callSuggestionCurrentStep } from "./open-step.ts";
 import { replacedDraftReason } from "./reply-drafts.ts";
 
 type ReviewRow = {
@@ -350,6 +351,7 @@ export async function readProposal(
 		])
 		.select((eb) => [
 			mailFilingScope(userId).as("filing_scope"),
+			callSuggestionCurrentStep(userId).as("step_review"),
 			"p.evidence",
 			sql<
 				string | null
@@ -398,8 +400,8 @@ export async function readProposal(
 		])
 		.executeTakeFirst();
 	if (!proposal) return new Refusal(404, "not_found");
-	const { email_source_id, filing_scope, ...detail } = proposal;
-	if (!email_source_id) return detail;
+	const { email_source_id, filing_scope, step_review, ...detail } = proposal;
+	if (!email_source_id) return { ...detail, ...step_review };
 	const { thread, sourceActivity, sourceSummary } = await readHomeEmailThread(
 		db,
 		userId,

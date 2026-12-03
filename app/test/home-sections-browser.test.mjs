@@ -1271,6 +1271,63 @@ test('Home suggestion instructions submit on Enter and add a line on Shift+Enter
   ]);
 });
 
+for (const hasCurrentStep of [true, false]) test(`Home accepts a call suggestion ${hasCurrentStep ? 'after refreshing a conflict' : 'without a current step'}`, async t => {
+  const { page, open, state } = await dashboard(t, 390, 'light');
+  const proposalId = id(42);
+  const card = { ...mailCard, title: 'Review a call about the floor plan', source_type: 'capture_session',
+    kind_label: 'Call', suggestions: [{ id: proposalId }] };
+  const currentStep = { next_step_id: id(43), change_id: 41, what: 'Share the sample plan', due_on: '2026-11-08' };
+  const proposal = { deal_id: id(90), what: currentStep.what, due_on: '2026-11-10', thread: undefined,
+    evidence: 'Discussed next steps.', source_activity: { kind: 'call', id: id(44), happened_at: NOW.toISOString() },
+    current_step: hasCurrentStep ? currentStep : null };
+  state.items = [card];
+  state.proposals = { [proposalId]: proposal };
+  const writes = [];
+  await page.route('**/mcp', async route => {
+    const request = route.request();
+    if (request.postDataJSON().params.name !== 'decide-engine-home-proposal') return route.fallback();
+    const response = await worker.fetch(new Request(request.url(), {
+      method: request.method(), headers: request.headers(), body: request.postData(),
+    }), { APP_ENV: 'production', ENGINE: { fetch: async engineRequest => {
+      assert.equal(new URL(engineRequest.url).pathname, `/api/engine/proposals/${proposalId}/decision`);
+      writes.push(await engineRequest.json());
+      if (hasCurrentStep && writes.length === 1) {
+        proposal.current_step = { ...currentStep, change_id: 42, due_on: '2026-11-09' };
+        return Response.json({ error: 'version_conflict', current_version: 42 }, { status: 409 });
+      }
+      state.items = [];
+      return Response.json({ proposal_id: proposalId, status: 'accepted' });
+    } } });
+    await route.fulfill({ status: response.status, headers: Object.fromEntries(response.headers), body: await response.text() });
+  });
+  await open('/?mode=live');
+  const row = page.getByRole('link', { name: card.title, exact: true });
+  await row.click();
+  const review = page.getByRole('region', { name: `Details for ${card.title}` });
+  const draftStep = review.getByRole('textbox', { name: 'Next step', exact: true });
+  const draftDate = review.getByLabel('Due date', { exact: true });
+  const accept = review.getByRole('button', { name: 'Accept', exact: true });
+  await draftStep.fill('  SHARE the sample plan  ');
+  await draftDate.fill('2026-11-12');
+  await accept.click();
+  if (hasCurrentStep) {
+    await review.getByRole('alert').filter({ hasText: 'The deal’s next step changed before you saved.' }).waitFor();
+    assert.deepEqual(writes[0].seen_current_step, { next_step_id: currentStep.next_step_id, change_id: 41 });
+    assert.equal(await accept.isDisabled(), true);
+    await review.getByRole('button', { name: 'Refresh current next step' }).click();
+    await review.getByText(/Current next step.*Nov 9, 2026/).waitFor();
+    await review.getByText('Discussed next steps.', { exact: true }).waitFor();
+    assert.equal(await draftStep.inputValue(), '  SHARE the sample plan  ');
+    assert.equal(await draftDate.inputValue(), '2026-11-12');
+    assert.equal(writes.length, 1);
+    await accept.click();
+  }
+  await row.waitFor({ state: 'detached' });
+  assert.deepEqual(writes.at(-1).seen_current_step, hasCurrentStep ? { next_step_id: currentStep.next_step_id, change_id: 42 } : null);
+  assert.deepEqual(writes.at(-1).edits, { what: '  SHARE the sample plan  ', due_on: '2026-11-12' });
+  if (hasCurrentStep) assert.notEqual(writes[0].idempotency_key, writes[1].idempotency_key);
+});
+
 for (const available of [true, false]) test(`Home email suggestions ${available ? 'share one thread' : 'hide a missing mailbox source'}`, async t => {
   const { page, open, state } = await dashboard(t, 390, 'light');
   state.items = [mailCard];

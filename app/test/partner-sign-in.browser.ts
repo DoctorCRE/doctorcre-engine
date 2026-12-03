@@ -2809,7 +2809,12 @@ const callProposalId = "66666666-6666-4666-8666-666666666666";
 const callDecisionPath = `/api/engine/proposals/${callProposalId}/decision`;
 const callEvidence = "Please send the revised demo floor plan.";
 
-function callOutcomes(status: string, block: string | null = null, includeOlder = false) {
+function callOutcomes(
+  status: string,
+  block: string | null = null,
+  includeOlder = false,
+  currentStep: { next_step_id: string; change_id: number; what: string; due_on: string } | null = null,
+) {
   return Response.json({
     deal_id: dealId,
     deal_name: dealName,
@@ -2831,6 +2836,7 @@ function callOutcomes(status: string, block: string | null = null, includeOlder 
             to_phase: null,
             phase_on: null,
             next_step_id: null,
+            ...(status === "pending" && { current_step: currentStep }),
             evidence: callEvidence,
           },
         ],
@@ -2861,7 +2867,7 @@ test("deal call review reads the selected deal and shows dates, evidence, and pe
 });
 
 test("retrying a call decision reuses its key and refreshes the proposal state", async (t) => {
-  const writes: unknown[] = [];
+  const writes: Record<string, unknown>[] = [];
   let state = "pending";
   let reads = 0;
   const review = await openCallReview(t, async (request) => {
@@ -2886,8 +2892,53 @@ test("retrying a call decision reuses its key and refreshes the proposal state",
   await review.getByText("Accepted", { exact: true }).waitFor();
   await review.getByText("Call review complete.", { exact: true }).waitFor();
   assert.equal(writes.length, 2);
+  assert.deepEqual(writes[0]?.seen_current_step, null);
   assert.deepEqual(writes[1], writes[0]);
   assert.ok(reads > 1);
+});
+
+test("a call decision conflict keeps the suggestion visible and offers the latest step", async (t) => {
+  const step = { next_step_id: noteId, change_id: 41, what: "Send the demo floor plan", due_on: "2026-11-21" };
+  const writes: { idempotency_key: string; seen_current_step?: unknown }[] = [];
+  let state = "pending";
+  let refreshUnavailable = false;
+  const review = await openCallReview(t, async (request) => {
+    if (request.method === "GET") {
+      if (refreshUnavailable) return Response.json({ error: "unavailable" }, { status: 503 });
+      return callOutcomes(state, null, false, step);
+    }
+    writes.push(await request.json());
+    if (writes.length === 1) {
+      step.change_id = 42;
+      step.due_on = "2026-11-22";
+      return Response.json({ error: "version_conflict", current_version: 42 }, { status: 409 });
+    }
+    state = "accepted";
+    return Response.json({ proposal_id: callProposalId, status: state });
+  });
+  const accept = review.getByRole("button", { name: "Accept", exact: true });
+  await accept.click();
+  await review
+    .getByRole("alert")
+    .filter({ hasText: "The deal’s next step changed before you saved." })
+    .waitFor({ timeout: 5000 });
+  assert.deepEqual(writes[0]?.seen_current_step, { next_step_id: noteId, change_id: 41 });
+  await review.getByText(callEvidence, { exact: true }).waitFor();
+  assert.equal(await accept.isDisabled(), true);
+  const refresh = review.getByRole("button", { name: "Refresh call review", exact: true });
+  refreshUnavailable = true;
+  await refresh.click();
+  await review.getByText("Could not load all of the call review. Try refreshing.", { exact: true }).waitFor();
+  await review.getByText(callEvidence, { exact: true }).waitFor();
+  assert.equal(await accept.isDisabled(), true);
+  refreshUnavailable = false;
+  await refresh.click();
+  await review.getByText(/Current next step.*Nov 22, 2026/).waitFor();
+  assert.equal(writes.length, 1);
+  await accept.click();
+  await review.getByText("Accepted", { exact: true }).waitFor();
+  assert.deepEqual(writes[1]?.seen_current_step, { next_step_id: noteId, change_id: 42 });
+  assert.notEqual(writes[0]?.idempotency_key, writes[1]?.idempotency_key);
 });
 
 test("Check outcome replays the original call decision after a failed refresh", async (t) => {
