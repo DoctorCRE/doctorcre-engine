@@ -888,12 +888,26 @@ test("Duplicate-email Open from Clients reaches the live Vendors table with grou
   await page.locator("#recordClose").click();
   await page.getByRole("link", { name: /^All vendors/ }).click();
 
-  const checkboxes = page.getByRole("checkbox", { name: /^Select Demo Partner/ });
   const rows = page.locator(".record-row");
-  await expect(rows).toHaveCount(25);
-  const fromClients = await checkboxes.count();
+  const expectSelectionOnEveryRow = async () => {
+    await expect
+      .poll(() =>
+        rows.evaluateAll((rendered) => ({
+          enoughRows: rendered.length >= 25,
+          invalidRows: rendered.filter((row) => {
+            const checkboxes = row.parentElement?.querySelectorAll('input[type="checkbox"]');
+            const name = row.querySelector(".row-name")?.textContent;
+            return (
+              !name?.startsWith("Demo Partner ") ||
+              checkboxes?.length !== 1 ||
+              checkboxes[0]?.getAttribute("aria-label") !== `Select ${name}`
+            );
+          }).length,
+        })),
+      )
+      .toEqual({ enoughRows: true, invalidRows: 0 });
+  };
+  await expectSelectionOnEveryRow();
   await page.goto(`${server.url}/vendors?all=true&mode=live`);
-  await expect(rows).toHaveCount(25);
-  assert.equal(await checkboxes.count(), 25);
-  assert.equal(fromClients, 25);
+  await expectSelectionOnEveryRow();
 });
