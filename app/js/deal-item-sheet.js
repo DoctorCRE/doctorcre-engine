@@ -1,18 +1,24 @@
 import { renderDealItemDetail } from './deal-items.js';
 import { isClosedDeal } from './deal-review-model.js';
+import { privateSession } from './private-session.js';
 
-export function mountDealItemSheet({ document, read, send, refresh, pending = () => null, today = () => '' }) {
+export function mountDealItemSheet({ document, read, send, refresh, pending = () => null, today = () => '',
+  textDraft = (deal, item) => privateSession()?.textDraft('deal-item', deal, item) }) {
   const dialog = document.createElement('dialog');
   dialog.className = 'dialog deal-item-sheet';
   dialog.setAttribute('aria-labelledby', 'dealItemTitle');
   dialog.innerHTML = '<header><h2 id="dealItemTitle"></h2><button class="btn icon-btn" type="button" aria-label="Close item" data-close-item>×</button></header><div class="dialog-body" data-item-body></div>';
   document.body.append(dialog);
   const body = dialog.querySelector('[data-item-body]');
-  const drafts = new Map();
   let selected = null, sequence = 0, trigger = null;
   let baseVersion;
   const same = selection => selected === selection && dialog.open;
   const operationKey = (verb, selection) => `${verb}:${selection.deal}:${selection.item}`;
+  const draftFor = selection => selection.draft ??= textDraft(selection.deal, selection.item);
+  function writeDraft(selection, text) {
+    selection.text = text;
+    draftFor(selection)?.write(text, { evictOnFailure: true });
+  }
   function syncPending() {
     const completion = pending(operationKey('complete-deal-item', selected));
     const textarea = body.querySelector('textarea');
@@ -36,7 +42,8 @@ export function mountDealItemSheet({ document, read, send, refresh, pending = ()
   function paint(item, message, day) {
     dialog.querySelector('h2').textContent = item.title;
     body.innerHTML = renderDealItemDetail(item,{today:day});
-    body.querySelector('textarea').value = drafts.get(selected.item) || '';
+    selected.text ??= draftFor(selected)?.read() ?? '';
+    body.querySelector('textarea').value = selected.text;
     body.querySelector('[data-item-status]').textContent = message;
     syncPending();
   }
@@ -61,7 +68,7 @@ export function mountDealItemSheet({ document, read, send, refresh, pending = ()
     }
   }
   dialog.addEventListener('input', event => {
-    if (selected && event.target.matches('textarea')) drafts.set(selected.item, event.target.value);
+    if (selected && event.target.matches('textarea')) writeDraft(selected, event.target.value);
   });
   async function save() {
     const verb = 'complete-deal-item';
@@ -80,6 +87,7 @@ export function mountDealItemSheet({ document, read, send, refresh, pending = ()
       result = await send(key, { verb, args, summary: 'Complete item' });
     } catch { result = { message: 'Change not confirmed. Check outcome before trying again.' }; }
     if (result?.status === 'ok') {
+      if (same(selection)) writeDraft(selection, '');
       refresh();
     }
     const visible = selected;
@@ -112,6 +120,7 @@ export function mountDealItemSheet({ document, read, send, refresh, pending = ()
     }
   });
   dialog.addEventListener('close', () => {
+    if (selected) writeDraft(selected, '');
     const deal = selected?.deal;
     selected = null; ++sequence;
     const fallback = [...document.querySelectorAll('.kanban-card')].find(card => card.dataset.id === deal)?.querySelector('.card-open');
