@@ -1,0 +1,299 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Save to a Deal and a local folder</title>
+<style>
+  :root {
+    color-scheme: light;
+    font-family: system-ui, sans-serif;
+    color: #18242e;
+    background: #f6f7f6;
+    --muted: #465964;
+    --line: #c9d3d9;
+    --blue: #244d70;
+    --wash: #eef3f7;
+  }
+  * { box-sizing: border-box; }
+  body { max-width: 1260px; margin: 0 auto; padding: 24px; }
+  .shell { display: grid; grid-template-columns: 190px minmax(0, 1fr); gap: 24px; }
+  nav { align-self: start; position: sticky; top: 24px; display: grid; gap: 4px; }
+  nav a {
+    color: var(--blue);
+    padding: 9px 10px;
+    border-left: 3px solid transparent;
+    border-radius: 3px;
+    text-decoration: none;
+  }
+  nav a:hover, nav a[aria-current] { background: var(--wash); border-color: var(--blue); }
+  nav a[aria-current] { font-weight: 650; }
+  h1 { font-size: clamp(27px, 4vw, 42px); line-height: 1.12; margin: 0 0 20px; }
+  h2 { font-size: 23px; margin: 0 0 8px; }
+  p { line-height: 1.55; margin: 8px 0 14px; }
+  .page + .page { margin-top: 30px; }
+  .page[hidden] { display: none; }
+  .diagram { margin: 16px 0; border: 1px solid var(--line); border-radius: 9px; overflow: hidden; }
+  .diagram-tools { display: flex; align-items: center; gap: 8px; padding: 8px; background: var(--wash); border-bottom: 1px solid var(--line); }
+  .diagram-tools span { color: var(--muted); font-size: 13px; padding-left: 6px; }
+  button {
+    font: inherit;
+    min-width: 42px;
+    min-height: 36px;
+    background: white;
+    color: var(--blue);
+    border: 1px solid var(--line);
+    border-radius: 5px;
+    cursor: pointer;
+  }
+  button:hover { border-color: var(--blue); }
+  :focus-visible { outline: 2px solid var(--blue); outline-offset: 2px; }
+  .canvas { position: relative; background: white; height: clamp(320px, 60vh, 620px); overflow: hidden; touch-action: none; cursor: grab; }
+  .canvas:active { cursor: grabbing; }
+  .canvas:focus-visible { outline-offset: -3px; }
+  .canvas img { display: block; position: absolute; max-width: none; transform-origin: 0 0; user-select: none; pointer-events: none; }
+  dl { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 6px 14px; line-height: 1.45; }
+  dt { font-weight: 650; }
+  dd { margin: 0; overflow-wrap: anywhere; }
+  .example { margin: 16px 0; padding: 14px 16px; background: var(--wash); border-radius: 7px; }
+  .example h3 { margin: 0; font-size: 16px; }
+  footer { margin: 24px 0 0; font-size: 14px; }
+  footer a { color: var(--blue); }
+  @media (max-width: 660px) {
+    body { padding: 14px; }
+    .shell { grid-template-columns: 1fr; gap: 14px; }
+    nav { position: static; grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    .canvas { height: 460px; }
+    dl { grid-template-columns: 1fr; }
+    dd { margin-bottom: 6px; }
+  }
+</style>
+</head>
+<body>
+<h1>Save to a Deal and a local folder</h1>
+<div class="shell">
+<nav aria-label="Filing drawing">
+<a href="#overview">Overview</a>
+<a href="#path">Mac folder</a>
+<a href="#approval">File approval</a>
+<a href="#combined">Save destinations</a>
+<a href="#retry">Local recovery</a>
+<a href="#decisions">Decisions</a>
+</nav>
+<main>
+<section class="page" id="overview" aria-labelledby="overview-title">
+<h2 id="overview-title">Overview</h2>
+<p>Review the exact file and choose where it goes. A filled Word document or Excel workbook can be saved to the Deal, to the Mac’s local synced folder, or to both.</p>
+<figure class="diagram">
+<div class="diagram-tools" role="toolbar" aria-label="Document filing overview controls">
+<button type="button" data-view="out" aria-label="Zoom out">−</button>
+<button type="button" data-view="in" aria-label="Zoom in">+</button>
+<button type="button" data-view="fit" aria-label="Fit diagram">Fit</button>
+<span id="overview-help">Drag to pan. Use arrow keys, +, −, or 0 when a diagram control has focus.</span>
+</div>
+<div class="canvas" role="application"  aria-label="Document filing overview" aria-describedby="overview-help">
+<img src="views/overview.svg" draggable="false" alt="Document filing overview">
+</div>
+</figure>
+</section>
+<section class="page" id="path" aria-labelledby="path-title">
+<h2 id="path-title">Choose the folder on this Mac</h2>
+<p>Settings shows the folder Doc can use. Doc checks the destination before showing the card and again before saving. A path outside the chosen folder is refused. If a file already exists, Doc asks you to choose another name unless the exact replacement can be approved and performed safely.</p>
+<figure class="diagram">
+<div class="diagram-tools" role="toolbar" aria-label="Mac folder and path checks controls">
+<button type="button" data-view="out" aria-label="Zoom out">−</button>
+<button type="button" data-view="in" aria-label="Zoom in">+</button>
+<button type="button" data-view="fit" aria-label="Fit diagram">Fit</button>
+<span id="path-help">Drag to pan. Use arrow keys, +, −, or 0 when a diagram control has focus.</span>
+</div>
+<div class="canvas" role="application"  aria-label="Mac folder and path checks" aria-describedby="path-help">
+<img src="views/path.svg" draggable="false" alt="Mac folder and path checks">
+</div>
+</figure>
+</section>
+<section class="page" id="approval" aria-labelledby="approval-title">
+<h2 id="approval-title">Review the exact file</h2>
+<p>Open the preview or download the exact file before you confirm. The card shows the file name, format, and resolved target. A change to the file or folder requires another review. Saved results can be shown again without writing another copy.</p>
+<figure class="diagram">
+<div class="diagram-tools" role="toolbar" aria-label="Exact file review and approval controls">
+<button type="button" data-view="out" aria-label="Zoom out">−</button>
+<button type="button" data-view="in" aria-label="Zoom in">+</button>
+<button type="button" data-view="fit" aria-label="Fit diagram">Fit</button>
+<span id="approval-help">Drag to pan. Use arrow keys, +, −, or 0 when a diagram control has focus.</span>
+</div>
+<div class="canvas" role="application"  aria-label="Exact file review and approval" aria-describedby="approval-help">
+<img src="views/approval.svg" draggable="false" alt="Exact file review and approval">
+</div>
+</figure>
+</section>
+<section class="page" id="combined" aria-labelledby="combined-title">
+<h2 id="combined-title">Confirm both destinations once</h2>
+<p>The confirmation card shows the Deal and the Mac folder together. When you confirm both, Doc files on the Deal first. The Mac can save its copy after the Deal save is recorded.</p>
+<figure class="diagram">
+<div class="diagram-tools" role="toolbar" aria-label="Save destinations and partial results controls">
+<button type="button" data-view="out" aria-label="Zoom out">−</button>
+<button type="button" data-view="in" aria-label="Zoom in">+</button>
+<button type="button" data-view="fit" aria-label="Fit diagram">Fit</button>
+<span id="combined-help">Drag to pan. Use arrow keys, +, −, or 0 when a diagram control has focus.</span>
+</div>
+<div class="canvas" role="application"  aria-label="Save destinations and partial results" aria-describedby="combined-help">
+<img src="views/combined.svg" draggable="false" alt="Save destinations and partial results">
+</div>
+</figure>
+<div class="example">
+<h3>Example confirmation details</h3>
+<dl>
+<dt>File</dt><dd>Northside Lease LOI.docx (Word)</dd>
+<dt>Deal</dt><dd>Example Clinic</dd>
+<dt>Local target</dt><dd>Example Synced Folder / Leases / Northside Lease LOI.docx</dd>
+<dt>Review</dt><dd>Preview or download the exact file</dd>
+<dt>Confirm</dt><dd>Save to Deal + Local Synced Folder</dd>
+</dl>
+</div>
+</section>
+<section class="page" id="retry" aria-labelledby="retry-title">
+<h2 id="retry-title">Recover the local copy</h2>
+<p>If the Deal copy is saved, the card keeps its link and explains the local result. Use <strong>Retry local save only</strong> to check or finish the Mac copy, or <strong>Download</strong> to get the exact file.</p>
+<figure class="diagram">
+<div class="diagram-tools" role="toolbar" aria-label="Local save retry and recovery controls">
+<button type="button" data-view="out" aria-label="Zoom out">−</button>
+<button type="button" data-view="in" aria-label="Zoom in">+</button>
+<button type="button" data-view="fit" aria-label="Fit diagram">Fit</button>
+<span id="retry-help">Drag to pan. Use arrow keys, +, −, or 0 when a diagram control has focus.</span>
+</div>
+<div class="canvas" role="application"  aria-label="Local save retry and recovery" aria-describedby="retry-help">
+<img src="views/retry.svg" draggable="false" alt="Local save retry and recovery">
+</div>
+</figure>
+<div class="example">
+<h3>Example partial save</h3>
+<p>Saved to Deal. Local folder save pending because the Mac is offline.</p>
+</div>
+</section>
+<section class="page" id="decisions" aria-labelledby="decisions-title">
+<h2 id="decisions-title">Decisions for approval</h2>
+<ul>
+<li>Require an explicit confirmation for each exact file and destination choice.</li>
+<li>Use a fresh Mac filing request to review the local path on a finished template. If approval expires, review again before retrying the local copy.</li>
+<li>Offer replacement only when the Mac can safely replace the exact file shown. Otherwise ask for a new filename.</li>
+</ul>
+</section>
+<footer><a href="README.md">Engineering notes and Gate 1 proof</a></footer>
+</main>
+</div>
+<script>
+  const pages = [...document.querySelectorAll(".page")];
+  const links = [...document.querySelectorAll("nav a")];
+
+  function showPage() {
+    const active = pages.find((page) => `#${page.id}` === location.hash) ?? pages[0];
+    for (const page of pages) page.hidden = page !== active;
+    for (const link of links) {
+      if (link.hash === `#${active.id}`) link.setAttribute("aria-current", "page");
+      else link.removeAttribute("aria-current");
+    }
+  }
+
+  window.addEventListener("hashchange", showPage);
+  showPage();
+
+  for (const figure of document.querySelectorAll(".diagram")) {
+    const canvas = figure.querySelector(".canvas");
+    const drawing = canvas.querySelector("img");
+    const pointers = new Map();
+    let scale = 1;
+    let fittedScale = 0;
+    let x = 0;
+    let y = 0;
+    let moved = false;
+
+    const paint = () => {
+      drawing.style.transform = `translate(${x}px, ${y}px) scale(${scale})`;
+				};
+
+    const fit = () => {
+      if (!drawing.naturalWidth || !canvas.clientWidth) return;
+      drawing.style.width = `${drawing.naturalWidth}px`;
+      fittedScale = Math.min(
+        (canvas.clientWidth - 24) / drawing.naturalWidth,
+        (canvas.clientHeight - 24) / drawing.naturalHeight,
+        1.25,
+      );
+      scale = fittedScale;
+      x = (canvas.clientWidth - drawing.naturalWidth * scale) / 2;
+      y = (canvas.clientHeight - drawing.naturalHeight * scale) / 2;
+      moved = false;
+      paint();
+				};
+
+    const zoom = (factor, centerX = canvas.clientWidth / 2, centerY = canvas.clientHeight / 2) => {
+      if (!fittedScale) return;
+      const next = Math.max(fittedScale / 2, Math.min(fittedScale * 12, scale * factor));
+      x = centerX - (centerX - x) * next / scale;
+      y = centerY - (centerY - y) * next / scale;
+      scale = next;
+      moved = true;
+      paint();
+				};
+
+    const pan = (dx, dy) => {
+      x += dx;
+      y += dy;
+      moved = true;
+      paint();
+				};
+
+    const point = (event) => {
+      const bounds = canvas.getBoundingClientRect();
+      return { x: event.clientX - bounds.left, y: event.clientY - bounds.top };
+				};
+
+    drawing.addEventListener("load", fit);
+    new ResizeObserver(() => { if (!moved) fit(); }).observe(canvas);
+    if (drawing.complete) fit();
+
+    figure.querySelector('[data-view="fit"]').addEventListener("click", fit);
+    figure.querySelector('[data-view="in"]').addEventListener("click", () => zoom(1.3));
+    figure.querySelector('[data-view="out"]').addEventListener("click", () => zoom(1 / 1.3));
+    canvas.addEventListener("wheel", (event) => {
+      event.preventDefault();
+      const cursor = point(event);
+      zoom(event.deltaY < 0 ? 1.13 : 1 / 1.13, cursor.x, cursor.y);
+    }, { passive: false });
+    canvas.addEventListener("pointerdown", (event) => {
+      if (event.button !== 0 || pointers.size === 2) return;
+      pointers.set(event.pointerId, point(event));
+      canvas.setPointerCapture(event.pointerId);
+    });
+    canvas.addEventListener("pointermove", (event) => {
+      const previous = pointers.get(event.pointerId);
+      if (!previous) return;
+      const cursor = point(event);
+      const other = [...pointers.entries()].find(([id]) => id !== event.pointerId)?.[1];
+      pointers.set(event.pointerId, cursor);
+      if (!other) {
+        pan(cursor.x - previous.x, cursor.y - previous.y);
+        return;
+      }
+      const before = Math.hypot(previous.x - other.x, previous.y - other.y);
+      const after = Math.hypot(cursor.x - other.x, cursor.y - other.y);
+      if (!before || !after) return;
+      zoom(after / before, (previous.x + other.x) / 2, (previous.y + other.y) / 2);
+      pan((cursor.x - previous.x) / 2, (cursor.y - previous.y) / 2);
+    });
+    for (const eventName of ["pointerup", "pointercancel", "lostpointercapture"]) {
+      canvas.addEventListener(eventName, (event) => pointers.delete(event.pointerId));
+    }
+    figure.addEventListener("keydown", (event) => {
+      const shifts = { ArrowLeft: [40, 0], ArrowRight: [-40, 0], ArrowUp: [0, 40], ArrowDown: [0, -40] };
+      if (Object.hasOwn(shifts, event.key)) pan(...shifts[event.key]);
+      else if (event.key === "+" || event.key === "=") zoom(1.3);
+      else if (event.key === "-") zoom(1 / 1.3);
+      else if (event.key === "0") fit();
+      else return;
+      event.preventDefault();
+    });
+  }
+</script>
+</body>
+</html>

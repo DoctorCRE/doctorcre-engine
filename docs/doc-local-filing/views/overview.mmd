@@ -1,0 +1,13 @@
+flowchart TB
+  n0(["Doc prepares a document"]):::worker -->|Exact file ready| n1["Choose where to save"]:::stage
+  n1 -->|Deal only| n2["Review the Deal card"]:::step
+  n1 -->|Includes a local copy| n3["Review the file and Mac folder"]:::stage
+  n2 -->|Partner confirms| n4(["Saved to Deal"]):::terminal
+  n3 -->|Partner confirms| n5["Save to the chosen destinations"]:::stage
+  n5 -->|All selected saves succeed| n6(["Show the save receipt"]):::terminal
+  n5 -->|Deal saved, local incomplete| n7["Show local retry or download"]:::stage
+  classDef stage fill:#dcebf8,stroke:#315675,color:#152d43,stroke-width:2px
+  classDef step fill:#edf3f8,stroke:#597187,color:#152d43,stroke-width:1.5px
+  classDef worker fill:#d7f0e8,stroke:#357369,color:#163d37,stroke-width:1.5px
+  classDef gate fill:#fff0c9,stroke:#89641f,color:#4c3300,stroke-width:1.5px
+  classDef terminal fill:#f0f0f0,stroke:#666666,color:#252525,stroke-width:1.3px
