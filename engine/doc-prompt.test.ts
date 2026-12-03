@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { docPrompt, macDocPrompt } from "./doc-prompt.ts";
+import { docPrompt, macDocPrompt, withDocPublication } from "./doc-prompt.ts";
 
 test("both Doc runners get the same visual limits, evidence rules and correction instructions", () => {
 	for (const prompt of [docPrompt, macDocPrompt]) {
@@ -77,4 +77,20 @@ test("only the Mac prompt draws with open-diagram, checking the layout before dr
 	);
 	assert.match(macDocPrompt, /never say a picture was drawn/);
 	assert.doesNotMatch(docPrompt, /open-diagram/);
+});
+
+test("paired map arms keep identical role and scope instructions", () => {
+	const publication = { release_key: "fixture-map" };
+	for (const prompt of [docPrompt, macDocPrompt]) {
+		const baseline = withDocPublication(prompt, undefined);
+		assert.match(
+			baseline,
+			/Keep recorded clients and listing agents in their own roles/,
+		);
+		assert.match(baseline, /Ask which surface, account, owner, or shortcut/);
+		assert.equal(
+			withDocPublication(prompt, publication),
+			`${baseline}\n${JSON.stringify(publication)}`,
+		);
+	}
 });

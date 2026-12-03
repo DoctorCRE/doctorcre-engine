@@ -486,7 +486,10 @@ function visualSourceKey(
 ) {
 	if (typeof value === "string" || "ref" in value || "release_key" in value)
 		return sourceKey(state, value);
-	const matches = Object.entries(state.sources).filter(
+	const matches = [
+		...Object.entries(state.sources),
+		...Object.entries(state.ontology_citations ?? {}),
+	].filter(
 		([, candidate]) =>
 			candidate.label === value.label && candidate.href === value.href,
 	);
@@ -563,9 +566,70 @@ function visualKeys(
 	});
 }
 
+type MetricReading = Extract<
+	OntologyObservation["binding"],
+	{ kind: "metric" }
+>;
+
+function metricScopeLabel(scope: MetricReading["scope"]) {
+	switch (scope.surface) {
+		case "home":
+			return "Home";
+		case "local_deals":
+			return `Local Deals (owner ${scope.owner}, shortcut ${scope.shortcut})`;
+		case "national_accounts":
+			return `National Accounts (account ${scope.account_client_id ?? "all"})`;
+	}
+}
+
+function metricReadings(state: DocClaimState, key: string) {
+	return (state.ontology_observed ?? []).flatMap(({ definition, binding }) =>
+		binding.kind === "metric" && ontologyKey(definition) === key
+			? [binding]
+			: [],
+	);
+}
+
+function metricStatement({
+	scope,
+	count,
+	parked_count,
+	business_day,
+}: MetricReading) {
+	return `${metricScopeLabel(scope)} has ${count} open ${count === 1 ? "deal" : "deals"} and ${parked_count} parked ${parked_count === 1 ? "deal" : "deals"} on ${business_day}`.toLowerCase();
+}
+
+function supportedMetricPoint(
+	readings: MetricReading[],
+	text: string,
+	block: Extract<z.infer<typeof visualsSchema>[number], { kind: "chart" }>,
+	label: string,
+	value: number,
+) {
+	if (block.unit !== "deals") return false;
+	const caption = label.toLowerCase();
+	const title = block.title.toLowerCase();
+	const parked = /\bparked\b/.test(title) || caption.endsWith(" parked");
+	return readings.some((reading) => {
+		const scope = metricScopeLabel(reading.scope).toLowerCase();
+		const matchesLabel =
+			block.chart === "line"
+				? title.includes(scope) &&
+					(caption === reading.business_day ||
+						caption === reading.business_day.slice(0, 7))
+				: caption === scope || caption === `${scope} parked`;
+		return (
+			matchesLabel &&
+			text.toLowerCase().includes(metricStatement(reading)) &&
+			value === (parked ? reading.parked_count : reading.count)
+		);
+	});
+}
+
 function validateVisuals(
 	visuals: z.infer<typeof visualsSchema>,
 	state: DocClaimState,
+	text: string,
 ) {
 	function resolve(value: z.infer<typeof visualSource>, path: string) {
 		const key = visualSourceKey(state, value);
@@ -622,6 +686,17 @@ function validateVisuals(
 							throw new DocVisualRefusal(`${pointPath}.label`);
 						const distinct = resolveSources(sources, `${pointPath}.sources`);
 						const [key] = distinct.keys();
+						const metrics = [...distinct.keys()].flatMap((key) =>
+							metricReadings(state, key),
+						);
+						if (metrics.length) {
+							if (
+								distinct.size !== 1 ||
+								!supportedMetricPoint(metrics, text, block, label, value)
+							)
+								throw new DocVisualRefusal(`${pointPath}.value`);
+							return { label, value, sources: [...distinct.values()] };
+						}
 						const facts = key && state.numeric_facts?.[key];
 						const exact =
 							distinct.size === 1 &&
@@ -951,7 +1026,7 @@ export function validateDocAnswer(
 	if (missing_keys.length)
 		throw new DocAnswerRefusal("unread_knowledge_citation", { missing_keys });
 	const validatedVisuals =
-		parsedVisuals && validateVisuals(parsedVisuals, state);
+		parsedVisuals && validateVisuals(parsedVisuals, state, text);
 	const cited = keys.flatMap((key) => {
 		if (key ? state.ontology_citations?.[key] : undefined) return [];
 		const record = sourceFor(state, key);
@@ -1134,51 +1209,72 @@ export async function validateDocAnswerAsync(
 	);
 	if (checked.some((allowed) => !allowed))
 		throw new DocAnswerRefusal("ontology_evidence_unavailable", {});
-	for (const key of keys) {
-		const readings = observed.filter(
-			({ definition }) => ontologyKey(definition) === key,
-		);
-		const metrics = readings.flatMap(({ binding }) =>
-			binding.kind === "metric" ? [binding] : [],
-		);
+	const readings = [...keys].flatMap((key) => metricReadings(state, key));
+	if (readings.length) {
+		const supported = new Set(readings.map(metricStatement));
+		const statements = [
+			...validated.text
+				.toLowerCase()
+				.matchAll(
+					/\b(?:home|local deals|national accounts)\b[^.!?\n]*? has \d[^.!?\n]*? (?:open|parked) deals?[^.!?\n]*/g,
+				),
+		];
 		if (
-			metrics.length &&
-			!metrics.some(({ scope, count, parked_count, business_day }) => {
-				const surface = {
-					home: "Home",
-					local_deals: "Local Deals",
-					national_accounts: "National Accounts",
-				}[scope.surface];
-				const expected = `${surface} has ${count} open ${count === 1 ? "deal" : "deals"} and ${parked_count} parked ${parked_count === 1 ? "deal" : "deals"} on ${business_day}`;
-				return validated.text.includes(expected);
-			})
+			!statements.length ||
+			statements.some(([claim]) => !supported.has(claim.trim()))
 		)
 			throw new DocAnswerRefusal("unmatched_metric_result", {});
 	}
-	for (const { binding, definition } of observed) {
+
+	const rolePaths = observed.flatMap(({ binding, definition }) =>
+		binding.kind === "path" &&
+		definition.kind === "relationship" &&
+		keys.has(ontologyKey(definition)) &&
+		(binding.path === "deal_client" || binding.path === "deal_listing_agents")
+			? [binding]
+			: [],
+	);
+	if (rolePaths.length) {
+		const matchesRole = (role: string, deal: string, target: string) =>
+			rolePaths.some(
+				({ path, start_label, targets }) =>
+					path ===
+						(role.toLowerCase().endsWith("client")
+							? "deal_client"
+							: "deal_listing_agents") &&
+					start_label?.toLowerCase() === deal.trim().toLowerCase() &&
+					targets.some(
+						({ label }) => label?.toLowerCase() === target.trim().toLowerCase(),
+					),
+			);
+		const forward =
+			/(?:^|[.!?]\s+|\n)([^.!?\n]+?) (?:is|was) (?:the |a )?(recorded client|client|listing agent) (?:on|for|of) ([^.!?\n]+)/gi;
+		const reverse =
+			/(?:^|[.!?]\s+|\n)(?:the )?(recorded client|client|listing agent) (?:on|for|of) ([^.!?\n]+?) (?:is|was) ([^.!?\n]+)/gi;
+		const possessive =
+			/(?:^|[.!?]\s+|\n)([^.!?\n]+?)['’]s (recorded client|client|listing agent) (?:is|was) ([^.!?\n]+)/gi;
+		const assertions = [
+			...[...validated.text.matchAll(forward)].map(([, target, role, deal]) => [
+				role,
+				deal,
+				target,
+			]),
+			...[...validated.text.matchAll(reverse)].map(([, role, deal, target]) => [
+				role,
+				deal,
+				target,
+			]),
+			...[...validated.text.matchAll(possessive)].map(
+				([, deal, role, target]) => [role, deal, target],
+			),
+		];
 		if (
-			binding.kind !== "path" ||
-			definition.kind !== "relationship" ||
-			!keys.has(ontologyKey(definition))
-		)
-			continue;
-		const role =
-			binding.path === "deal_client"
-				? "recorded client"
-				: binding.path === "deal_listing_agents"
-					? "listing agent"
-					: undefined;
-		if (!role || !binding.start_label) continue;
-		for (const match of validated.text.matchAll(
-			/(?:^|[.!?] )([^.!?]+) is the (recorded client|listing agent) on ([^.!?]+)(?=[.!?]|$)/gi,
-		)) {
-			if (
-				match[2]?.toLowerCase() !== role ||
-				match[3]?.trim() !== binding.start_label ||
-				!binding.targets.some(({ label }) => label === match[1]?.trim())
+			assertions.some(
+				([role = "", deal = "", target = ""]) =>
+					!matchesRole(role, deal, target),
 			)
-				throw new DocAnswerRefusal("unmatched_path_result", {});
-		}
+		)
+			throw new DocAnswerRefusal("unmatched_path_result", {});
 	}
 	if (validated.proposal?.kind === "reply_draft") {
 		const target = validated.proposal.target.ref.id;
@@ -2067,11 +2163,6 @@ export function registerDocTools(
 				);
 				if (!result) return { status: "unavailable" };
 				recordOntology([result.evidence]);
-				state.numeric_facts ??= {};
-				state.numeric_facts[ontologyKey(result.evidence.definition)] = [
-					{ value: result.metric.count, unit: "deals" },
-					{ value: result.metric.parked_count, unit: "deals" },
-				];
 				return result.metric;
 			}),
 	);
@@ -2095,7 +2186,10 @@ export function registerDocTools(
 						!isUuid(id) ||
 						source !== `${kind}:${id}` ||
 						(!Object.hasOwn(state.sources, source) &&
-							!(kind === "deal" && deal === id))
+							!(kind === "deal" && deal === id) &&
+							!state.comparison?.some(
+								(pick) => pick.kind === kind && pick.id === id,
+							))
 					)
 						return { status: "unavailable" };
 					const members = state.ontology_publication?.paths.filter(
@@ -2110,9 +2204,14 @@ export function registerDocTools(
 					const result =
 						record && (await readDocPaths(db, kind, id, record.label, members));
 					if (!record || !result) return { status: "unavailable" };
+					const facts = await readRecord(db, record, evidence);
+					if (!facts) return { status: "unavailable" };
+					state.step = `Looking up ${record.label}`;
+					await captureRecordFacts(db, record, facts, evidence);
 					recordOntology(result.evidence);
 					return {
 						...remember(record),
+						...facts,
 						...result.facts,
 						path_evidence: result.evidence.map(({ definition }) => definition),
 					};

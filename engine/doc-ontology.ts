@@ -230,12 +230,13 @@ export async function readDocPaths(
 		.map(({ party_id: id, name: label }) => ({ id, label }));
 	const steps = members.some(({ key }) => key === "deal_open_steps")
 		? await db
-				.selectFrom("next_step")
-				.select(["id", "what", "due_on"])
+				.selectFrom("next_step as step")
+				.leftJoin("party as owner", "owner.id", "step.owner_party_id")
+				.select(["step.id", "step.what", "step.due_on", "owner.name as owner"])
 				.where("deal_id", "=", id)
 				.where("status", "=", "open")
 				.orderBy("due_on")
-				.orderBy("id")
+				.orderBy("step.id")
 				.execute()
 		: [];
 	const activity = members.some(({ key }) => key === "deal_recent_activity")
@@ -266,12 +267,19 @@ export async function readDocPaths(
 		deal_client: {
 			targets: client ? [{ id: client.ref.id, label: client.label }] : [],
 			facts: {
-				client: client ? { id: client.ref.id, label: client.label } : null,
+				client: client
+					? { id: client.ref.id, label: client.label, name: client.label }
+					: null,
 			},
 		},
 		deal_listing_agents: {
 			targets: listingAgents,
-			facts: { listing_agents: listingAgents },
+			facts: {
+				listing_agents: listingAgents.map((agent) => ({
+					...agent,
+					name: agent.label,
+				})),
+			},
 		},
 		deal_open_steps: {
 			targets: steps,
@@ -378,8 +386,8 @@ async function canReadPath(
 								select from deal_active_concepts(traits.deal_id) active where active.concept = s.concept))))
 					and exists (select from knowledge_source s where (s.item_id, s.version) = (r.item_id, r.version))
 					and not exists (select from knowledge_source s where (s.item_id, s.version) = (r.item_id, r.version)
-						and not knowledge_source_accessible_to(nullif(current_setting('engine.user_id', true), '')::uuid,
-							s.activity_id, s.document_id, s.deal_id))`;
+						and (not knowledge_source_accessible(s.activity_id, s.document_id)
+							or (s.deal_id is not null and not exists (select from deal d where d.id = s.deal_id))))`;
 		}
 	};
 	return (

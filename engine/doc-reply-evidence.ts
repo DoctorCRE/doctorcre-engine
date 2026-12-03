@@ -92,6 +92,13 @@ export function replyTarget(answer: unknown) {
 		: undefined;
 }
 
+export function hasReplyBasis(answer: unknown) {
+	return (
+		isArguments(answer) &&
+		replyProposal.safeParse(answer.proposal).data?.basis !== undefined
+	);
+}
+
 function evidenceIdentity(item: z.infer<typeof explanationEvidence>) {
 	if (item.kind === "ontology") return ontologyKey(item.definition);
 	return item.kind === "knowledge"
@@ -159,16 +166,12 @@ export async function docEvidenceAccess(
 	const captured = parseDocObservations(turn.share_sources) ?? [];
 	const observed = parseDocObservations(answer.reply_observed) ?? [];
 	const context = docContextRefs(turn.context) ?? [];
-	const refs = unionDocObservations(
-		captured,
-		observed,
-		docAnswerRefs(ordinary) ?? [],
-		context,
-	);
+	const cited = docAnswerRefs(ordinary) ?? [];
+	const refs = unionDocObservations(captured, observed, cited, context);
 	const available = await visibleDocSources(db, owner, refs);
 	const targetId = replyTarget(answer);
 	const mailIds = new Set(
-		refs.flatMap(({ kind, id }) => (kind === "email" ? [id] : [])),
+		cited.flatMap(({ kind, id }) => (kind === "email" ? [id] : [])),
 	);
 	if (targetId) mailIds.add(targetId);
 	const mails = new Map(
@@ -196,7 +199,7 @@ export async function docEvidenceAccess(
 		id: string;
 		version?: number | undefined;
 	}) =>
-		ref.kind === "email"
+		ref.kind === "email" && mailIds.has(ref.id)
 			? Boolean(mails.get(ref.id))
 			: hasDocSource(
 					available,

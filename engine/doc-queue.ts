@@ -76,6 +76,8 @@ import {
 	catchUpContext,
 	comparisonContext,
 } from "./doc-reads.ts";
+import { hasReplyBasis } from "./doc-reply-evidence.ts";
+import { recordSkill } from "./doc-skill-results.ts";
 import {
 	type DocSkillUpdateKind,
 	saveDocSkillUpdate,
@@ -406,6 +408,7 @@ async function planDocContinuity(
 	const cursorSources = turns[cursor]?.observed;
 	const invalid =
 		!candidate.unexpired ||
+		prefix?.reply_basis_turns.has(candidate.last_synced_turn_id) ||
 		candidate.link_credential_hash !== native.link_hash ||
 		candidate.prompt_boundary !== native.prompt_boundary ||
 		!nativeSessionId.safeParse(candidate.native_session_id).success ||
@@ -514,7 +517,10 @@ async function claimDocTurn(
 		await promoteWaiting(tx, owner_user_id, [conversation_id]);
 		return null;
 	}
-	const publication = await attempt(tx, () => readDocPublication(tx));
+	const context = withoutKnowledgeDraftContext(turn.context);
+	const publication = recordSkill.safeParse(context).success
+		? undefined
+		: await attempt(tx, () => readDocPublication(tx));
 	const ontology_publication = publication?.paths.length
 		? publication
 		: undefined;
@@ -527,7 +533,6 @@ async function claimDocTurn(
 			.where("id", "=", turn.id)
 			.execute();
 	const preference_details = await readDocClaimPreferences(tx);
-	const context = withoutKnowledgeDraftContext(turn.context);
 	const revision = docEmailContext.safeParse(context).data;
 	const emailQuote = emailQuoteContext.safeParse(context).data;
 	const documentClause = documentClauseContext.safeParse(context).data;
@@ -1733,7 +1738,8 @@ export async function finishDocTurn(
 		kind === "answered" &&
 		transcriptAccepted &&
 		reportedId &&
-		observedSources
+		observedSources &&
+		!hasReplyBasis({ proposal })
 	) {
 		const observed = unionDocObservations(
 			observedSources.map(({ kind, id }) => ({ kind, id })),

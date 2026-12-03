@@ -91,6 +91,7 @@ import {
 	hideMailAnswerReviewLinks,
 	projectEmailQuoteContext,
 	projectEmailQuoteContexts,
+	readCanonicalDocMail,
 	validateEmailQuoteContext,
 } from "./doc-mail.ts";
 import {
@@ -119,6 +120,7 @@ import {
 } from "./doc-reads.ts";
 import {
 	docEvidenceAccess,
+	hasReplyBasis,
 	needsDocEvidenceAccess,
 	projectDocEvidence,
 	stripPrivateDocEvidence,
@@ -136,7 +138,11 @@ import {
 import { failureKind } from "./failure.ts";
 import { DocNotices, recordDocTurnChange } from "./live/doc-notices.ts";
 import type { LiveChannelBinding } from "./live/session.ts";
-import { nextPartnerRead, nextTransaction } from "./next-connection.ts";
+import {
+	nextPartnerRead,
+	nextTransaction,
+	setNextReadViewer,
+} from "./next-connection.ts";
 import type { DB } from "./next-database.d.ts";
 import { userStamp } from "./next-door.ts";
 import { ACTING_USER, stampNextSave } from "./next-save.ts";
@@ -750,6 +756,9 @@ export async function docContinuityPrefix(
 		last_answered_by: rows.at(-1)?.answered_by ?? null,
 		turns: unsafe < 0 ? candidates : candidates.slice(0, unsafe),
 		complete: unsafe < 0,
+		reply_basis_turns: new Set(
+			rows.filter(({ answer }) => hasReplyBasis(answer)).map(({ id }) => id),
+		),
 	};
 }
 
@@ -1602,6 +1611,31 @@ function shareView(
 	};
 }
 
+async function projectCitedShareMail(
+	tx: DocTransaction,
+	approved: z.infer<typeof projectedShare>,
+	recipient: string,
+) {
+	const checked = new Map<string, boolean>();
+	for (const [index, { view }] of approved.turns.entries()) {
+		for (const { ref } of view.answer.sources) {
+			if (ref.kind !== "email") continue;
+			if (!checked.has(ref.id))
+				checked.set(
+					ref.id,
+					Boolean(await readCanonicalDocMail(tx, recipient, ref.id)),
+				);
+			if (!checked.get(ref.id))
+				return {
+					turns: approved.turns.slice(0, index),
+					withheld_turn_count:
+						approved.withheld_turn_count + approved.turns.length - index,
+				};
+		}
+	}
+	return approved;
+}
+
 async function shareList(c: Context<DocEnv>, conversation?: string) {
 	if (conversation !== undefined && !isUuid(conversation))
 		return reject(404, "not_found");
@@ -1658,7 +1692,7 @@ async function previewOrCreateShare(
 			await lockChat(tx, id);
 			const recipient = await tx
 				.selectFrom("app_user")
-				.select("id")
+				.select(["id", ACTING_USER.as("sender")])
 				.where("id", "=", request.recipient_user_id)
 				.where("id", "<>", ACTING_USER)
 				.where("is_account_partner", "=", true)
@@ -1687,7 +1721,16 @@ async function previewOrCreateShare(
 			select turns, ${rows.length}::integer - jsonb_array_length(turns) as withheld_turn_count
 			from doc_share_visible_turns_v2(${history}::jsonb, ${recipient.id}::uuid) as turns
 		`.execute(tx);
-			const approved = projectedShare.parse(projection);
+			let approved = projectedShare.parse(projection);
+			if (
+				approved.turns.some(({ view }) =>
+					view.answer.sources.some(({ ref }) => ref.kind === "email"),
+				)
+			) {
+				await setNextReadViewer(tx, recipient.id);
+				approved = await projectCitedShareMail(tx, approved, recipient.id);
+				await setNextReadViewer(tx, recipient.sender);
+			}
 			const view = shareView(id, recipient.id, approved);
 			if (!("review_token" in request)) return c.json(view);
 			if (request.review_token !== view.review_token)
@@ -1722,11 +1765,17 @@ async function readOrContinueShare(
 		async (tx) => {
 			const {
 				rows: [share],
-			} = await sql`select * from read_doc_chat_share_v2(${id}::uuid)`.execute(
+			} = await sql<{
+				recipient: string;
+			}>`select *, ${ACTING_USER} as recipient from read_doc_chat_share_v2(${id}::uuid)`.execute(
 				tx,
 			);
 			if (!share) return reject(404, "not_found");
-			const approved = projectedShare.parse(share);
+			const approved = await projectCitedShareMail(
+				tx,
+				projectedShare.parse(share),
+				share.recipient,
+			);
 			const view = shareView(id, null, approved);
 			if (!request) return c.json(view);
 			if (request.review_token !== view.review_token || !approved.turns.length)

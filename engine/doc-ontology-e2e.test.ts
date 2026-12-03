@@ -8,16 +8,19 @@ import {
 	claim,
 	client,
 	complete,
+	connectionString,
 	db,
 	docClientRequest,
 	exampleClient,
 	fixtureReplyReview,
 	issue,
+	mac,
 	opinionTool,
 	other,
 	owner,
 	replyEmail,
 	sharedDeal,
+	sharePreview,
 } from "./test-doc.ts";
 
 const answerShape = z.object({
@@ -184,7 +187,11 @@ test("a working Doc claim keeps its publication and a saved pin keeps exact hist
 		).status,
 		422,
 	);
-	assert.equal((await finish(candidate)).status, 204);
+	const validated = z
+		.object({ visuals: z.array(z.unknown()) })
+		.loose()
+		.parse(await call(credential, claim_id, "validate_answer", candidate));
+	assert.equal((await finish(validated)).status, 204);
 	const turn = (await send("/turns", 200, ask)).turn;
 	const [chip] = answerShape.parse(turn.answer).sources;
 	assert.ok(chip);
@@ -273,7 +280,9 @@ test("the prepared reply, exact role citation and receipt recheck current access
 	await installDocPublication();
 	const send = client();
 	const credential = await issue(owner);
-	const email = await replyEmail();
+	const thread = randomUUID();
+	const email = await replyEmail(thread);
+	const threadEntry = await replyEmail(thread);
 	await fixtureReplyReview(email);
 	const { ref: deal } = await sharedDeal("Example path deal");
 	const one = await exampleClient("Example first client");
@@ -360,6 +369,31 @@ test("the prepared reply, exact role citation and receipt recheck current access
 		idempotency_key: randomUUID(),
 		edits: { subject: "Example edited subject" },
 	};
+	const {
+		rows: [observations],
+	} = await db.query("select share_sources from doc_turn where id = $1", [
+		queued.turn.id,
+	]);
+	assert.ok(
+		observations?.share_sources.some(
+			({ id }: { id: string }) => id === threadEntry,
+		),
+	);
+	await db.query(
+		`with stamp as (select set_config('engine.job', 'old_system', true))
+		delete from email_mailbox using stamp where activity_id = $1 and user_id = $2`,
+		[threadEntry, owner],
+	);
+	assert.equal(
+		turnProjection.parse((await send("/turns", 200, ask)).turn).answer.text,
+		null,
+	);
+	await send(path, 404, edits);
+	await db.query(
+		`with stamp as (select set_config('engine.job', 'old_system', true))
+		insert into email_mailbox select $1, $2 from stamp`,
+		[threadEntry, owner],
+	);
 	const saved = await send(path, 200, edits);
 	const draft = z
 		.object({ id: z.guid(), existing: z.literal(false) })
@@ -433,4 +467,462 @@ test("the prepared reply, exact role citation and receipt recheck current access
 		).rowCount,
 		1,
 	);
+});
+
+test("one mapped read keeps ordinary deal facts and each asserted role matches its own relationship", async () => {
+	await installDocPublication();
+	const send = client();
+	const credential = await issue(owner);
+	const dealName = "Example tour site";
+	const { ref: deal } = await sharedDeal(dealName);
+	const clientId = await exampleClient("Example tenant");
+	const agentId = randomUUID();
+	const activity = randomUUID();
+	await db.query(`
+		begin;
+		set local engine.job = 'old_system';
+		insert into role (slug, label) values ('listing_agent', 'Listing agent') on conflict do nothing;
+		insert into party (id, kind, name) values ('${agentId}', 'person', 'Example broker');
+		insert into deal_party (deal_id, party_id, role) values
+			('${deal.id}', '${clientId}', 'client'), ('${deal.id}', '${agentId}', 'listing_agent');
+		insert into activity (id, kind, happened_at, summary)
+		values ('${activity}', 'note', now(), 'Example tour recap');
+		insert into activity_about (activity_id, deal_id) values ('${activity}', '${deal.id}');
+		commit;
+	`);
+	const queued = await send("/turns", 202, {
+		question: "Who is the client and who is the listing agent?",
+		idempotency_key: randomUUID(),
+	});
+	const { claim_id } = await claim(credential);
+	const source = `deal:${deal.id}`;
+	await call(credential, claim_id, "find", { kind: "deal", query: deal.id });
+	const selected = z
+		.object({
+			client: z.object({ id: z.guid() }),
+			listing_agents: z.array(z.object({ id: z.guid() })),
+			path_evidence: z.array(definitionIdentity),
+			name: z.string(),
+			brokerage_context: z.object({}),
+			activity: z.array(z.object({ summary: z.string() })),
+		})
+		.parse(
+			await call(credential, claim_id, "read", {
+				source,
+				paths: ["deal_client", "deal_listing_agents"],
+			}),
+		);
+	assert.equal(selected.name, dealName);
+	assert.equal(selected.client.id, clientId);
+	assert.deepEqual(selected.listing_agents, [{ id: agentId }]);
+	assert.deepEqual(selected.activity, [{ summary: "Example tour recap" }]);
+	assert.equal(
+		(
+			await db.query(
+				"select claim_state ->> 'reads' as reads from doc_turn where id = $1",
+				[queued.turn.id],
+			)
+		).rows[0]?.reads,
+		"2",
+	);
+
+	const answer = (text: string) => ({
+		kind: "answer",
+		text,
+		sources: [source, ...selected.path_evidence],
+		proposal: null,
+	});
+	const validate = (candidate: object) =>
+		opinionTool(credential, claim_id, "validate_answer", candidate);
+	const finish = (candidate: object) =>
+		complete(credential, { claim_id, kind: "answered", answer: candidate });
+	const ordinary = answer(
+		`The client for ${dealName} is Example tenant. ${dealName}'s listing agent is Example broker.`,
+	);
+	for (const wrong of [
+		answer(
+			`Example broker is the recorded client on ${dealName}. Example tenant is the listing agent on ${dealName}.`,
+		),
+		answer(`Example broker is the client for ${dealName}.`),
+		answer("Example tenant is the client on a different deal."),
+	]) {
+		assert.match(
+			JSON.stringify(await validate(wrong)),
+			/unmatched_path_result/,
+		);
+		const result = await finish(wrong);
+		assert.equal(result.status, 422, await result.text());
+	}
+	const pair = answer(
+		`Example tenant is the recorded client on ${dealName}. Example broker is the listing agent on ${dealName}.`,
+	);
+	assert.ok(!(await validate(pair)).isError);
+	assert.ok(!(await validate(ordinary)).isError);
+	assert.equal((await finish(ordinary)).status, 204);
+});
+
+test("metric text and chart points keep both Local Deals scopes under a single pin", async () => {
+	await installDocPublication();
+	const { ref: deal } = await sharedDeal("Example scoped deal");
+	const clientId = await exampleClient("Example scoped client");
+	await db.query(`begin; set local engine.job = 'old_system';
+		insert into phase (slug, label) values ('Research', 'Research') on conflict do nothing;
+		insert into deal_phase_change (deal_id, phase, happened_at) values ('${deal.id}', 'Research', now());
+		insert into deal_party (deal_id, party_id, role) values ('${deal.id}', '${clientId}', 'client');
+		commit;`);
+	const credential = await issue(owner);
+	await client()("/turns", 202, {
+		question: "Compare two Local Deals scopes.",
+		idempotency_key: randomUUID(),
+	});
+	const { claim_id } = await claim(credential);
+	const localResult = countResult.extend({ surface: z.literal("local_deals") });
+	const read = async (owner: string, shortcut: string) =>
+		localResult.parse(
+			await call(credential, claim_id, "read_metric", {
+				key: "open_deals",
+				scope: { surface: "local_deals", owner, shortcut },
+			}),
+		);
+	const first = await read("dell", "all");
+	const second = await read("joe", "no-next-step");
+	assert.notEqual(first.count, second.count);
+	assert.deepEqual(first.definition_pin, second.definition_pin);
+	const firstScope = "Local Deals (owner dell, shortcut all)";
+	const secondScope = "Local Deals (owner joe, shortcut no-next-step)";
+	const statement = (label: string, result: typeof first) =>
+		`${label} has ${result.count} open ${result.count === 1 ? "deal" : "deals"} and ${result.parked_count} parked ${result.parked_count === 1 ? "deal" : "deals"} on ${result.business_day}.`;
+	const candidate = {
+		kind: "answer",
+		text: `${statement(firstScope, first)} ${statement(secondScope, second)}`,
+		sources: [first.definition_pin],
+		visuals: [
+			{
+				kind: "chart",
+				title: "Open deals by selected scope",
+				chart: "bar",
+				unit: "deals",
+				points: [
+					{
+						label: firstScope,
+						value: first.count,
+						sources: [first.definition_pin],
+					},
+					{
+						label: secondScope,
+						value: second.count,
+						sources: [second.definition_pin],
+					},
+				],
+			},
+		],
+	};
+	for (const text of [
+		candidate.text.replace("owner dell", "owner joe"),
+		candidate.text.replace("shortcut all", "shortcut flagged"),
+		candidate.text.replace(first.business_day, "2001-01-01"),
+	]) {
+		const refused = await opinionTool(credential, claim_id, "validate_answer", {
+			...candidate,
+			text,
+			visuals: undefined,
+		});
+		assert.match(JSON.stringify(refused), /unmatched_metric_result/);
+	}
+	const misplaced = structuredClone(candidate);
+	const point = misplaced.visuals[0]?.points[0];
+	assert.ok(point);
+	point.value = second.count;
+	assert.match(
+		JSON.stringify(
+			await opinionTool(credential, claim_id, "validate_answer", misplaced),
+		),
+		/visuals.0.points.0.value/,
+	);
+	const canonical = z
+		.object({ visuals: z.array(z.unknown()) })
+		.loose()
+		.parse(await call(credential, claim_id, "validate_answer", candidate));
+	const result = await complete(credential, {
+		claim_id,
+		kind: "answered",
+		answer: canonical,
+	});
+	assert.equal(result.status, 204, await result.text());
+});
+
+test("email-backed guidance validates and opens its exact ontology pin as a reader while accessible", async () => {
+	await installDocPublication();
+	const { ref: deal } = await sharedDeal("Example guidance deal");
+	const email = await replyEmail();
+	const guidance = randomUUID();
+	await db.query(`
+		begin;
+		set local engine.user_id = '${owner}';
+		insert into knowledge_item (id, kind) values ('${guidance}', 'doctrine');
+		insert into knowledge_revision (item_id, version, title, notes)
+		values ('${guidance}', 1, 'Example tour guidance', 'Offer a second tour window.');
+		insert into knowledge_revision_topic (item_id, version, topic) values ('${guidance}', 1, 'deal_follow_up');
+		insert into knowledge_source (item_id, version, activity_id) values ('${guidance}', 1, '${email}');
+		update knowledge_revision set status = 'proposed' where item_id = '${guidance}';
+		update knowledge_revision set status = 'approved', effective_on = knowledge_business_day(),
+			last_checked_on = knowledge_business_day(), approved_by_user_id = '${owner}', approved_at = now()
+		where item_id = '${guidance}';
+		commit;
+	`);
+	const send = client();
+	const credential = await issue(owner);
+	const openClaim = async () => {
+		const queued = await send("/turns", 202, {
+			question: "What guidance applies to this deal?",
+			context: { kind: "deal", id: deal.id, workflow: "deal_follow_up" },
+			idempotency_key: randomUUID(),
+		});
+		const { claim_id } = await claim(credential);
+		const result = z
+			.object({
+				path_evidence: z.array(definitionIdentity),
+				guidance: z.array(z.object({ item_id: z.guid(), version: z.number() })),
+			})
+			.parse(
+				await call(credential, claim_id, "read_guidance", {
+					topic: "deal_follow_up",
+					deal_id: deal.id,
+				}),
+			);
+		assert.ok(result.guidance.some(({ item_id }) => item_id === guidance));
+		const pin = result.path_evidence.find(
+			({ key }) => key === "deal_follow_up_guidance",
+		);
+		assert.ok(pin);
+		return {
+			queued,
+			claim_id,
+			pin,
+			answer: {
+				kind: "answer",
+				text: "The guidance suggests offering a second tour window.",
+				sources: [
+					{ ref: { kind: "knowledge", id: guidance }, version: 1 },
+					pin,
+				],
+				proposal: null,
+			},
+		};
+	};
+	const allowed = await openClaim();
+	await call(credential, allowed.claim_id, "validate_answer", allowed.answer);
+	assert.equal(
+		(
+			await complete(credential, {
+				claim_id: allowed.claim_id,
+				kind: "answered",
+				answer: allowed.answer,
+			})
+		).status,
+		204,
+	);
+	const { id } = allowed.queued.turn;
+	const { release_key, kind, key, version } = allowed.pin;
+	const endpoint = `/turns/${id}/ontology/${release_key}/${kind}/${key}/${version}`;
+	assert.equal((await docClientRequest()(endpoint)).status, 200);
+	const denied = await openClaim();
+	await db.query(`begin; set local engine.job = 'old_system';
+		delete from email_mailbox where activity_id = '${email}' and user_id = '${owner}';
+		commit;`);
+	const result = await opinionTool(
+		credential,
+		denied.claim_id,
+		"validate_answer",
+		denied.answer,
+	);
+	assert.ok(result.isError, JSON.stringify(result));
+	assert.equal((await docClientRequest()(endpoint)).status, 404);
+	await db.query("begin; set local role engine_reader");
+	try {
+		await assert.rejects(db.query("select id from next.activity limit 1"), {
+			code: "42501",
+		});
+	} finally {
+		await db.query("rollback");
+	}
+});
+
+test("a restricted record skill claim advertises only its registered reads", async () => {
+	await installDocPublication();
+	const { ref: deal } = await sharedDeal("Example skill deal");
+	const send = client();
+	const credential = await issue(owner);
+	const session = await send(
+		`/skill-sessions/deal/${deal.id}/requirement_email`,
+		200,
+		{
+			idempotency_key: randomUUID(),
+		},
+	);
+	assert.ok(session.conversation_id);
+	const claimed = await claim(credential);
+	assert.equal(claimed.conversation_id, session.conversation_id);
+	assert.equal(Object.hasOwn(claimed, "ontology_publication"), false);
+	const response = await mac.request(
+		"/mcp",
+		{
+			method: "POST",
+			headers: {
+				Authorization: `Bearer ${credential}`,
+				"Doc-Claim-Id": claimed.claim_id,
+				"Content-Type": "application/json",
+				Accept: "application/json, text/event-stream",
+			},
+			body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/list" }),
+		},
+		{ DATABASE_WRITER: { connectionString }, DATABASE: { connectionString } },
+	);
+	assert.equal(response.status, 200);
+	const {
+		result: { tools },
+	} = z
+		.object({
+			result: z.object({
+				tools: z.array(
+					z.object({
+						name: z.string(),
+						inputSchema: z.object({
+							properties: z.record(z.string(), z.unknown()).optional(),
+						}),
+					}),
+				),
+			}),
+		})
+		.parse(await response.json());
+	assert.ok(
+		!tools.some(
+			({ name }) => name === "read_metric" || name === "read_guidance",
+		),
+	);
+	const read = tools.find(({ name }) => name === "read");
+	assert.ok(read?.inputSchema.properties?.source);
+	assert.equal(read.inputSchema.properties.paths, undefined);
+	const {
+		rows: [saved],
+	} = await db.query(
+		"select claim_state -> 'ontology_publication' as publication from doc_turn where id = $1",
+		[claimed.turn.id],
+	);
+	assert.equal(saved?.publication, null);
+});
+
+test("an existing shared prefix rechecks cited mail for exact review and canonical copy access", async () => {
+	const sender = client();
+	const recipient = client("dell");
+	const credential = await issue(owner);
+	const thread = randomUUID();
+	const email = await replyEmail(thread);
+	const observed = await replyEmail(thread);
+	await db.query(
+		`with stamp as (select set_config('engine.job', 'old_system', true))
+		insert into email_mailbox select activity_id, $1 from email cross join stamp where activity_id in ($2, $3)`,
+		[other, email, observed],
+	);
+	await fixtureReplyReview(email);
+	const ask = async (question: string, conversation_id?: string) => {
+		const queued = await sender("/turns", 202, {
+			question,
+			conversation_id,
+			idempotency_key: randomUUID(),
+		});
+		const { claim_id } = await claim(credential);
+		return { ...queued, claim_id };
+	};
+	const finish = async (
+		claim_id: string,
+		text: string,
+		sources: string[] = [],
+	) => {
+		const result = await complete(credential, {
+			claim_id,
+			kind: "answered",
+			answer: { kind: "answer", text, sources, proposal: null },
+		});
+		assert.equal(result.status, 204, await result.text());
+	};
+	const prefix = await ask("How can I plan a meeting?");
+	await finish(prefix.claim_id, "Choose two available times.");
+	const cited = await ask("What does the email ask?", prefix.conversation_id);
+	const seen = await call(credential, cited.claim_id, "read_mail", {
+		activity_id: email,
+	});
+	assert.match(JSON.stringify(seen), new RegExp(observed));
+	await finish(cited.claim_id, "The example email asks about meeting times.", [
+		`email:${email}`,
+	]);
+	const later = await ask("What else can I do?", prefix.conversation_id);
+	await finish(later.claim_id, "Keep a calendar note.");
+	const previewPath = sharePreview(prefix.conversation_id);
+	const review = await sender(previewPath, 200, { recipient_user_id: other });
+	assert.equal(review.turns.length, 3);
+	const { share_id } = await sender(
+		`/conversations/${prefix.conversation_id}/shares`,
+		201,
+		{
+			recipient_user_id: other,
+			review_token: review.review_token,
+		},
+	);
+	const read = () => recipient(`/shares/${share_id}`, 200);
+	const assertShortened = async () => {
+		const view = await read();
+		assert.deepEqual(
+			view.turns.map(({ id }) => id),
+			[prefix.turn.id],
+		);
+		assert.equal(view.withheld_turn_count, 2);
+		assert.ok(!JSON.stringify(view).includes(email));
+	};
+	const original = await read();
+	assert.equal(original.turns.length, 3);
+	// Thread entries with access to the mailbox need no review of their own.
+	assert.equal(
+		(await db.query("select from proposal where activity_id = $1", [observed]))
+			.rowCount,
+		0,
+	);
+	await db.query("begin; set local engine.job = 'old_system';");
+	try {
+		await db.query("delete from proposal where activity_id = $1", [email]);
+		await db.query("commit");
+	} catch (error) {
+		await db.query("rollback");
+		throw error;
+	}
+	await assertShortened();
+	await fixtureReplyReview(email);
+	assert.equal((await read()).turns.length, 3);
+
+	const copy = randomUUID();
+	await db.query(`
+		begin;
+		set local engine.job = 'old_system';
+		insert into activity (id, kind, happened_at)
+		select '${copy}', kind, happened_at from activity where id = '${email}';
+		insert into email (activity_id, conversation_id, sender, subject, body, imported, authored, history)
+		select '${copy}', conversation_id, sender, subject, body, true, body, ''
+		from email where activity_id = '${email}';
+		insert into email_mailbox values ('${copy}', '${other}');
+		insert into activity_about (activity_id, party_id) values ('${copy}', '${other}');
+		commit;
+	`);
+	assert.equal(
+		(
+			await db.query(
+				"select from email_mailbox where activity_id = $1 and user_id = $2",
+				[email, other],
+			)
+		).rowCount,
+		1,
+	);
+	await assertShortened();
+	await recipient(`/shares/${share_id}/continue`, 409, {
+		review_token: original.review_token,
+	});
 });

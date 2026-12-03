@@ -632,8 +632,8 @@ const outgoingShares = incomingShares.extend({
   recipients: z.array(z.object({ id: z.guid(), name: z.string() })),
   shares: z.array(shareSummary.extend({ recipient_user_id: z.guid() })),
 });
-const sharedSource = source.pick({ ref: true, label: true, href: true }).extend({
-  ref: recordRef.extend({ kind: z.enum(["deal", "lead", "client", "contact", "email"]) }),
+const sharedSource = source.pick({ ref: true, label: true, href: true, version: true }).extend({
+  ref: z.union([recordRef.extend({ kind: z.enum(["deal", "lead", "client", "contact", "email"]) }), knowledgeRef]),
 });
 const sharedCopy = z.object({
   read_only: z.literal(true),
@@ -3576,11 +3576,13 @@ function ProposalEditor({
   suggestion,
   storage,
   onSaved,
+  onAccessRefused,
 }: {
   turnId: string;
   suggestion: Proposal;
   storage: TextDraft;
   onSaved: (result: Confirmation) => void;
+  onAccessRefused: () => void;
 }) {
   const [draft, setDraft] = useState(() => readProposalDraft(storage, suggestion));
   const [notice, setNotice] = useState<ReturnType<typeof proposalRefusal> | null>(() =>
@@ -3635,7 +3637,15 @@ function ProposalEditor({
         location.assign(href);
     } catch (error) {
       if (controller.signal.aborted) return;
-      if (error instanceof DocRequestFailed && error.status >= 400 && error.status < 500 && error.status !== 429) {
+      if (kind === "reply_draft" && error instanceof DocRequestFailed && error.status === 404) {
+        storage.write("");
+        onAccessRefused();
+      } else if (
+        error instanceof DocRequestFailed &&
+        error.status >= 400 &&
+        error.status < 500 &&
+        error.status !== 429
+      ) {
         writeDraft({ edits });
         setNotice(proposalRefusal(error, kind === "reply_revision" ? suggestion.target.ref.id : undefined));
       } else {
@@ -5631,6 +5641,27 @@ function DocChat() {
                   setTurns((rows) => rows.map((row) => (row.id === turn.id ? { ...row, confirmation: result } : row)));
                   if (result.kind === "reply_draft" && turn.why_doc_acted && id) void load(id);
                 }
+                async function refreshRefusedReply() {
+                  saveGeneration.current += 1;
+                  setTurns((rows) =>
+                    rows.map((row) =>
+                      row.id === turn.id
+                        ? { ...row, answer: null, context: null, confirmation: null, why_doc_acted: undefined }
+                        : row,
+                    ),
+                  );
+                  if (!id) return;
+                  try {
+                    const { turns: saved } = await docFetch(conversationDetailPath(id), conversationDetail, {
+                      boundRead: true,
+                    });
+                    if (retired.current) return;
+                    const projected = saved.find((row) => row.id === turn.id);
+                    if (projected) setTurns((rows) => rows.map((row) => (row.id === turn.id ? projected : row)));
+                  } catch {
+                    // Keep the refused reply hidden if the current projection cannot be loaded.
+                  }
+                }
                 const credited = creditedModel(turn, !!opinionOf || comparedTurns.has(turn.id));
                 const offersOpinion =
                   !!id &&
@@ -5802,6 +5833,7 @@ function DocChat() {
                           suggestion={suggestion}
                           storage={storage}
                           onSaved={saveConfirmation}
+                          onAccessRefused={() => void refreshRefusedReply()}
                         />
                       )
                     )}
