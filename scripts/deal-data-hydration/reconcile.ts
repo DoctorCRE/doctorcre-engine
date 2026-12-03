@@ -99,7 +99,7 @@ export function candidateIdentity(table: Table, source: Source) {
 }
 
 export function hydrationUuid(table: Table, source: Source) {
-	const namespace = Buffer.from("6ba7b8119dad11d180b400c04fd4308c8", "hex");
+	const namespace = Buffer.from("6ba7b8119dad11d180b400c04fd430c8", "hex");
 	const hash = createHash("sha1")
 		.update(namespace)
 		.update(candidateIdentity(table, source))

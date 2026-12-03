@@ -27,9 +27,9 @@ if (import.meta.main)
 			candidateIdentity("next_step", source),
 			"urn:doctorcre:deal-hydration:v1/next_step/book%20%2F%20notes%21/item%231",
 		);
-		assert.match(
+		assert.equal(
 			hydrationUuid("next_step", source),
-			/^[0-9a-f]{8}-[0-9a-f]{4}-5[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/,
+			"9a2eb68f-e129-5e59-9f3c-982223539634",
 		);
 		assert.equal(
 			hydrationUuid("next_step", source),
