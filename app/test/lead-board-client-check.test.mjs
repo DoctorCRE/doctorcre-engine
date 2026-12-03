@@ -29,13 +29,13 @@ test("getActor reads a fresh authenticated session without loading deals", async
   let slug = "joe";
   const client = createLeadBoardClient({ fetchImpl: async (path, init) => {
     calls.push({ path, init });
-    return Response.json({ actor: { slug: path === "/auth/session" ? "auth-fixture" : slug } });
+    return Response.json({ actor: { slug } });
   } });
   assert.equal(await client.getActor(), "joe");
   slug = "dell";
   assert.equal(await client.getActor(), "dell");
   assert.deepEqual(calls.map(({ path }) => path), [
-    "/auth/session", "/api/system-work/session", "/auth/session", "/api/system-work/session",
+    "/auth/session", "/auth/session",
   ]);
   for (const { init } of calls) {
     assert.equal(init.credentials, "same-origin");

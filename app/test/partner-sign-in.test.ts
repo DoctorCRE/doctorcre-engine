@@ -80,10 +80,7 @@ const signInCookies = {
   engine: [cookie, "__Host-doctorcre_oauth_state=engine-state"],
 } as const;
 
-for (const [outgoing, incoming] of [
-  ["carr", "engine"],
-  ["engine", "carr"],
-] as const) {
+for (const [outgoing, incoming] of [["carr", "engine"]] as const) {
   for (const method of ["GET", "HEAD"]) {
     test(`switching from ${outgoing} to ${incoming} expires the outgoing cookies on ${method}`, async () => {
       const jar = new CookieJar(undefined, { prefixSecurity: "strict" });
@@ -130,39 +127,6 @@ test("engine /calls bookmarks serve the gated recording recovery page", async ()
     if (method === "HEAD") assert.equal(admitted.body, null);
   }
   assert.deepEqual(calls.carr, []);
-});
-
-test("only CARR sign-in forwards standalone call session requests", async () => {
-  const inputs = [
-    ["POST", ""],
-    ["PUT", "/demo/transfer"],
-    ["GET", "/demo"],
-    ["GET", "/demo/report"],
-    ["POST", "/demo/answers"],
-  ] as const;
-  const forwarded: string[] = [];
-  const carr = fixture(null, {
-    PARTNER_SIGN_IN: "carr",
-    CARR: {
-      async fetch(input: Request) {
-        forwarded.push(input.method + " " + new URL(input.url).pathname);
-        return Response.json({ legacy: true });
-      },
-    },
-  });
-  const engine = fixture(status);
-  for (const [method, suffix] of inputs) {
-    const path = "/api/v1/call-sessions" + suffix;
-    assert.equal((await engine.send(path, { method, headers: { cookie } })).status, 410);
-    assert.equal((await carr.send(path, { method })).status, 200);
-  }
-  assert.deepEqual(
-    forwarded,
-    inputs.map(([method, suffix]) => method + " /api/v1/call-sessions" + suffix),
-  );
-  assert.deepEqual(engine.calls.carr, []);
-  assert.deepEqual(engine.calls.engine, []);
-  assert.deepEqual(engine.calls.partner, []);
 });
 
 test("engine sign-in preserves deep links, gates redirects, and protects GET and HEAD responses", async () => {
@@ -463,34 +427,6 @@ test("Home, Today, Calendar, Updates and Doc use PartnerApp with the old routing
   }
 });
 
-test("CARR sign-in keeps Updates on CARR and uses the engine for Home by default", async () => {
-  const legacyCookie = "__Host-dealroom_session=synthetic";
-  for (const setting of [undefined, "off"]) {
-    const old: Request[] = [];
-    const { send, calls } = fixture(null, {
-      PARTNER_SIGN_IN: setting,
-      CARR: {
-        fetch: async (input: Request) => {
-          old.push(input);
-          return Response.json({ ok: true });
-        },
-      },
-    });
-    for (const name of ["read-home-inbox-v5", "notification-feed"]) {
-      const response = await send("/mcp", { ...toolsCall(name, {}), headers: { cookie: legacyCookie } });
-      assert.equal(response.status, 200);
-    }
-    assert.deepEqual(
-      old.map((input) => input.headers.get("cookie")),
-      [legacyCookie],
-    );
-    assert.equal(calls.partner.length, 0);
-    assert.equal(calls.engine.length, 1);
-    assert.equal(new URL(calls.engine[0]?.url ?? "").pathname, "/api/engine/home/inbox");
-    assert.equal(calls.engine[0]?.headers.get("cookie"), legacyCookie);
-  }
-});
-
 test("Search returns versioned results through PartnerApp with only the engine cookie", async () => {
   const results = { schema_version: "search.v1", parties: [], deals: [] };
   const { send, calls } = fixture(
@@ -601,36 +537,6 @@ test("Lead writes use the same engine session, actor proof and replay key with e
     }
     assert.equal(calls.partner.length, 4);
     assert.equal(calls.carr.length + calls.engine.length, 0);
-  }
-});
-
-test("missing, off and carr sign-in settings keep Leads and directory on CARR with their routing switches off", async () => {
-  const legacyCookie = "__Host-dealroom_session=synthetic";
-  for (const setting of [undefined, "off", "carr"]) {
-    const oldCalls: Request[] = [];
-    const { send, calls } = fixture(null, {
-      PARTNER_SIGN_IN: setting,
-      CARR: {
-        fetch: async (input: Request) => {
-          oldCalls.push(input);
-          return Response.json({ source: "carr" });
-        },
-      },
-    });
-    for (const [path, init] of [
-      ["/mcp", toolsCall("lead-board", { workspace: "leads" })],
-      ["/mcp", toolsCall("claim-lead", { lead: "L-123", lead_id: deal })],
-      [`/api/v1/business/vendors/${deal}`, { method: "GET" }],
-    ] satisfies [string, RequestInit][]) {
-      const response = await send(path, { ...init, headers: { ...proofs, cookie: legacyCookie } });
-      assert.deepEqual(await response.json(), { source: "carr" });
-    }
-    assert.equal(oldCalls.length, 3);
-    assert.ok(oldCalls.every((input) => input.headers.get("cookie") === legacyCookie));
-    const claim = oldCalls[1];
-    assert.ok(claim);
-    assert.deepEqual((await claim.json()).params.arguments, { lead: "L-123" });
-    assert.equal(calls.partner.length + calls.engine.length, 0);
   }
 });
 
@@ -801,35 +707,6 @@ test("existing Deals context and capture reads use PartnerApp with their routing
   }
 });
 
-test("legacy deal features use CARR only with CARR sign-in", async (t) => {
-  const routes = [
-    ["watch settings", "/mcp", toolsCall("read-subject-watch-v2", { subject_type: "deal", subject_id: deal })],
-    ["tours", "/api/tours/library", { method: "GET" }],
-    ["tour property", "/api/tours/property-evidence/v1?property_id=" + deal, { method: "GET" }],
-    ["compare terms", "/api/v1/market-terms/read", { method: "POST", body: "{}" }],
-    ["deal attribution", "/mcp", toolsCall("read-activity-deal-attribution", { activity_id: key })],
-  ] as const;
-  for (const mode of ["engine", "carr"]) {
-    const { send, calls } = fixture(null, { PARTNER_SIGN_IN: mode, ENGINE_ROUTING: dealsRouting("on", "on") });
-    for (const [name, path, init] of routes) {
-      await t.test(`${mode} ${name}`, async () => {
-        const before = calls.carr.length;
-        const response = await send(path, { ...init, headers: { ...proofs, cookie: mixedCookies } });
-        if (mode === "engine") {
-          assert.equal(calls.carr.length, before);
-          assert.equal(response.status, 404);
-          assert.deepEqual(await response.json(), { error: "not_available_yet" });
-        } else {
-          assert.equal(response.status, 503);
-          assert.equal(calls.carr.length, before + 1);
-          assert.equal(calls.carr.at(-1)?.headers.get("cookie"), mixedCookies);
-        }
-        assert.equal(calls.partner.length + calls.engine.length, 0);
-      });
-    }
-  }
-});
-
 test("the saved Deals page checks only the engine session cookie", async () => {
   const { send, calls } = fixture(status);
   const path = "/deals?deal=11111111-1111-4111-8111-111111111111";
@@ -882,82 +759,6 @@ test("invalid Deals reads and stale saves do not reach CARR in engine sign-in mo
   assert.equal(calls.partner.length + calls.engine.length + calls.carr.length, 0);
 });
 
-test("CARR mode keeps its existing auth, page and API destinations", async () => {
-  const { send, calls } = fixture(status, {
-    PARTNER_SIGN_IN: "carr",
-    CARR: { fetch: async (input: Request) => Response.json({ source: new URL(input.url).pathname }) },
-  });
-  assert.deepEqual(await (await send("/auth/session")).json(), { source: "/auth/session" });
-  assert.equal(await (await send("/leads")).text(), "/leads.html");
-  assert.deepEqual(await (await send("/api/engine/leads")).json(), { legacy: true });
-  assert.equal(calls.partner.length, 0);
-});
-
-test("CARR sign-in preserves Deals destinations and save guards for all switch combinations", async () => {
-  const legacyCookie = "__Host-dealroom_session=synthetic";
-  const headers = { ...proofs, cookie: legacyCookie };
-  for (const reads of [false, true]) {
-    for (const saves of [false, true]) {
-      const oldCalls: Request[] = [];
-      const newCalls: Request[] = [];
-      const { send, calls } = fixture(null, {
-        PARTNER_SIGN_IN: "carr",
-        ENGINE_ROUTING: dealsRouting(reads ? "on" : "off", saves ? "on" : "off"),
-        CARR: {
-          fetch: async (input: Request) => {
-            oldCalls.push(input);
-            return Response.json({ source: "carr" });
-          },
-        },
-        ENGINE: {
-          fetch: async (input: Request) => {
-            newCalls.push(input);
-            return Response.json({ source: "engine", activity_id: key });
-          },
-        },
-      });
-      for (const init of [toolsCall("deal-room-board", {}), toolsCall("get-deal-room", { deal })]) {
-        const response = await send("/mcp", { ...init, headers });
-        const answer = await response.json();
-        assert.equal(
-          reads ? JSON.parse(answer.result.content[0].text).source : answer.source,
-          reads ? "engine" : "carr",
-        );
-      }
-      const { seen_change_id, ...legacyNote } = dealNote;
-      const note = await send("/mcp", { ...toolsCall("add-deal-note", saves ? dealNote : legacyNote), headers });
-      const answer = await note.json();
-      if (saves) {
-        const result = JSON.parse(answer.result.content[0].text);
-        if (reads) assert.equal(result.activity_id, key);
-        else assert.equal(result.error, "version_conflict");
-      } else assert.equal(answer.source, "carr");
-      const context = await send("/mcp", { ...toolsCall("get-call-context", { deal_ids: [deal] }), headers });
-      assert.deepEqual(await context.json(), { source: "carr" });
-      const feed = await send("/pipeline/changes", { headers });
-      if (reads) assert.equal(feed.status, 204);
-      else assert.deepEqual(await feed.json(), { source: "carr" });
-      assert.equal(calls.partner.length, 0);
-      assert.equal(oldCalls.length, (reads ? 0 : 3) + (saves ? 0 : 1) + 1);
-      assert.equal(newCalls.length, reads ? (saves ? 3 : 2) : 0);
-      for (const input of [...oldCalls, ...newCalls]) assert.equal(input.headers.get("cookie"), legacyCookie);
-    }
-  }
-});
-
-test("missing, off and carr sign-in settings keep CARR's board feed", async () => {
-  const legacyCookie = "__Host-dealroom_session=synthetic";
-  for (const setting of [undefined, "off", "carr"]) {
-    const { send, calls } = fixture(null, {
-      PARTNER_SIGN_IN: setting,
-      CARR: { fetch: async (input: Request) => Response.json({ events: [], session: input.headers.get("cookie") }) },
-    });
-    const response = await send("/pipeline/changes", { headers: { cookie: legacyCookie } });
-    assert.deepEqual(await response.json(), { events: [], session: legacyCookie });
-    assert.equal(calls.partner.length + calls.engine.length, 0);
-  }
-});
-
 test("Ask Doc uses the engine page gate and forwards writes only to PartnerApp", async () => {
   const path = "/doc-chats?id=synthetic";
   const ask = "/api/engine/doc/turns";
@@ -972,10 +773,6 @@ test("Ask Doc uses the engine page gate and forwards writes only to PartnerApp",
   assert.equal((await send(ask, { method: "POST", headers: proofs })).status, 200);
   assert.equal(calls.partner.at(-1)?.headers.get("x-carr-csrf"), session.csrf_token);
   assert.equal(calls.engine.length + calls.carr.length, 0);
-
-  const legacy = fixture(status, { PARTNER_SIGN_IN: "carr" });
-  assert.equal((await legacy.send(ask, { method: "POST", headers: proofs })).status, 404);
-  assert.equal(legacy.calls.engine.length + legacy.calls.partner.length, 0);
 });
 
 const cutoverSwitches = new Map([
@@ -995,16 +792,15 @@ const cutoverSwitches = new Map([
   ["deal-cutover-date", "2026-11-20"],
 ]);
 
-for (const mode of ["engine", "carr"]) {
-  const origin = mode === "engine" ? staging : production;
+{
+  const origin = staging;
   const signIn = {
-    APP_ENV: mode === "engine" ? "staging" : "production",
-    PARTNER_SIGN_IN: mode,
+    APP_ENV: "staging",
     ENGINE_ROUTING: { get: async (name: string) => cutoverSwitches.get(name) },
   };
-  const headers = { cookie: mode === "engine" ? cookie : "__Host-dealroom_session=synthetic" };
+  const headers = { cookie };
 
-  test(`${mode} sign-in sends retired app bookmarks to Home`, async () => {
+  test("signed-in partner bookmarks for retired pages go to Home", async () => {
     const { send, calls } = fixture(status, {
       ...signIn,
       CARR: {
@@ -1050,7 +846,7 @@ for (const mode of ["engine", "carr"]) {
     assert.deepEqual(calls.assets, []);
   });
 
-  test(`${mode} sign-in closes retired HTTP and MCP proxies`, async () => {
+  test("the App closes retired HTTP and MCP proxies", async () => {
     const { send, calls } = fixture(status, {
       ...signIn,
       CARR: {
@@ -1096,36 +892,6 @@ for (const mode of ["engine", "carr"]) {
     assert.equal(calls.engine.length + calls.partner.length + calls.assets.length, 0);
   });
 }
-
-test("Legacy Home fixture still forwards calendar dismissals through both MCP call forms", async () => {
-  const dismissal = {
-    board_id: "calendar-agenda",
-    question_id: "aaaaaaaaaaaaaaaa",
-    base_version: 1,
-    answer_text: "Dismiss",
-  };
-  const proxyCalls: unknown[] = [];
-  const { send } = fixture(null, {
-    APP_ENV: "fixture",
-    PARTNER_SIGN_IN: "carr",
-    CARR: {
-      fetch: async (input: Request) => {
-        proxyCalls.push((await input.json()).params);
-        return Response.json({ accepted: true });
-      },
-    },
-  });
-  const forms = [
-    { name: "answer-board-question", arguments: dismissal },
-    { name: "call-verb", arguments: { verb: "answer-board-question", args: JSON.stringify(dismissal) } },
-  ];
-  for (const params of forms) {
-    const body = JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params });
-    const response = await send("/mcp", { method: "POST", body }, production);
-    assert.equal(response.status, 200);
-  }
-  assert.deepEqual(proxyCalls, forms);
-});
 
 test("old client portal bookmarks move in engine mode regardless of routing KV", async () => {
   for (const routing of [
@@ -1200,22 +966,6 @@ test("engine sign-in gates every old Tours page before serving assets", async ()
   const asset = await send("/tours/property-panel.js");
   assert.equal(asset.status, 200);
   assert.equal(await asset.text(), "/tours/property-panel.js");
-});
-
-test("CARR sign-in still serves the Tours library, editor and day assets", async () => {
-  const { send, calls } = fixture(null, {
-    PARTNER_SIGN_IN: "carr",
-    CARR: {
-      fetch: async () => new Response(),
-    },
-  });
-  for (const method of ["GET", "HEAD"]) {
-    for (const path of ["/tours", "/tours/route-editor.html", "/tours/day.html", "/tours/day-sw.js"]) {
-      const response = await send(path, { method });
-      assert.equal(response.status, 200);
-      assert.equal(calls.assets.at(-1), path === "/tours" ? "/tours/index.html" : path);
-    }
-  }
 });
 
 test("linked old Tours bookmarks open the deal overview when the planner is off or unset", async () => {

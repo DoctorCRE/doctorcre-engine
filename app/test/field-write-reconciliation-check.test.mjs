@@ -1,4 +1,4 @@
-import { classifyCommandOutcome, pendingCommand, performCommand } from "../js/command-feedback.mjs";
+import { classifyCommandOutcome, pendingCommand } from "../js/command-feedback.mjs";
 // Deal Room board cells: what one intended change does when the answer is late,
 // lost, refused, or never comes at all.
 //
@@ -19,7 +19,6 @@ import { readFile } from "node:fs/promises";
 
 import { createLiveClient } from "../js/live-client.js";
 import { createFixtureClient } from "../js/fixture-client.js";
-import worker from "../src/worker.js";
 
 /**
  * A board that owns one write-state and one scripted transport. `sent` is what
@@ -506,100 +505,6 @@ test("through the live client: 401 is a decision, a 5xx and a dropped connection
   assert.match(silent.message, /nothing came back from the server/);
   assert.doesNotMatch(silent.message, /HTTP/, "there was no answer to name");
 });
-
-/**
- * The engine and the old system behind this Worker, over one receipt table:
- * each replays only its own receipt of the same request and refuses any other
- * holder of the key as key_reuse, as their different request hashes do.
- */
-function twoWriters() {
-  const receipts = new Map();
-  const world = { routing: null, lost: false, written: [] };
-  const save = (system, args) => {
-    const held = receipts.get(args.idempotency_key);
-    const request = JSON.stringify(args);
-    if (held) return held.system === system && held.request === request ? '{"ok":true,"replayed":true}' : '{"error":"key_reuse"}';
-    world.written.push(system);
-    receipts.set(args.idempotency_key, { system, request });
-    if (world.lost) throw new Error("answer lost after commit");
-    return '{"ok":true}';
-  };
-  const env = {
-    ENGINE_ROUTING: { get: async key => {
-      if (key !== "deal-saves-to-engine") return null;
-      if (world.routing instanceof Error) throw world.routing;
-      return world.routing;
-    } },
-    ENGINE: { fetch: async (request) => {
-      const text = save("engine", await request.json());
-      return new Response(text, { status: text.includes("key_reuse") ? 409 : 200 });
-    } },
-    CARR: { fetch: async (request) => {
-      const body = await request.json();
-      const text = save("old", body.params.arguments);
-      const content = [{ type: "text", text }];
-      return Response.json({ jsonrpc: "2.0", id: body.id,
-        result: text.includes("key_reuse") ? { isError: true, content } : { content } });
-    } },
-  };
-  const origin = "https://app.example.test";
-  const b = liveBoard((path, init) => worker.fetch(new Request(`${origin}${path}`,
-    { ...init, headers: { ...init.headers, origin, cookie: "session=synthetic" } }), env));
-  let commands = {};
-  let minted = 0;
-  // The board's closing save: one outcome command per deal, as runOutcomeWrite sends it.
-  const closing = () => performCommand({
-    operationKey: "outcome:d1",
-    args: { deal: "d1", fields: { outcome: "won", closed_on: "2026-09-30" }, base_version: 7 },
-    getState: () => commands, setState: (next) => { commands = next; },
-    newKey: () => `key-close-${++minted}`,
-    call: (request) => b.client.updateDeal(request),
-  });
-  return { world, b, saves: { field: () => b.write(), closing } };
-}
-
-async function retriedAcrossTheSwitch(save, before, after) {
-  const { world, saves } = twoWriters();
-  world.routing = before;
-  world.lost = true;
-  const statuses = [(await saves[save]()).status];
-  world.routing = after;
-  world.lost = false;
-  while (statuses.at(-1) !== "ok" && statuses.length < 3) statuses.push((await saves[save]()).status);
-  return { statuses, written: world.written };
-}
-
-for (const save of ["field", "closing"]) {
-  test(`through the Worker: a ${save} save whose answer was lost is written once when the switch moves before the retry`, async () => {
-    for (const [before, after] of [[null, "on"], ["on", null], ["on", "off"], ["on", new Error("KV failed")]]) {
-      const { statuses, written } = await retriedAcrossTheSwitch(save, before, after);
-      const crossing = `${before} -> ${after}`;
-      assert.deepEqual(written, [before === "on" ? "engine" : "old"], `the switch's writer writes the deal once (${crossing})`);
-      assert.deepEqual(statuses, ["unknown", "ok"], `the retry gets the first writer's replay (${crossing})`);
-    }
-  });
-}
-
-const reuses = {
-  field: (client, value) => client.patchDealField({ deal: "d1", field: "owner", value, base_event_id: null, idempotency_key: "spent" }),
-  closing: (client, won) => client.updateDeal({ deal: "d1", fields: { outcome: won ? "won" : "lost" }, base_version: 7, idempotency_key: "spent" }),
-};
-
-const reuseValues = { field: ["joe", "dell"], closing: [true, false] };
-
-for (const [save, send] of Object.entries(reuses)) {
-  test(`through the Worker: a ${save} save key reused for a different change is refused by both writers`, async () => {
-    const [firstValue, secondValue] = reuseValues[save];
-    for (const [first, then] of [[null, "on"], ["on", null]]) {
-      const { world, b } = twoWriters();
-      world.routing = first;
-      await send(b.client, firstValue);
-      world.routing = then;
-      await assert.rejects(() => send(b.client, secondValue), (error) => error.payload?.error === "key_reuse");
-      assert.equal(world.written.length, 1, `nothing new is written (${first} -> ${then})`);
-    }
-  });
-}
 
 test("the board read's per-cell bases reach the caller through the live client", async () => {
   const base = { phase: { id: "e5", recorded_at: "2026-09-10T14:00:00.123456+00:00" } };

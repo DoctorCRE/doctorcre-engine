@@ -49,10 +49,6 @@ export function markPageEntryLoaded() {
   document.querySelector('script[data-page-entry]')?.removeAttribute('data-page-entry');
 }
 
-export function updatesFromEngine(root = document) {
-  return root.documentElement?.hasAttribute('data-updates-from-engine') || dealsSaveToEngine(root);
-}
-
 export const AWAITING_INVOICE_PREFIX = 'awaiting:';
 const INVOICE_ID = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
 export const invoiceHref = key => `/invoices?invoice=${encodeURIComponent(key)}`;

@@ -56,11 +56,20 @@ export const test = base.extend<{
               expect(request.headers.get("origin")).toBe(server.origin);
               expect(request.headers.get("sec-fetch-site")).toBe("same-origin");
               expect(request.headers.get("x-carr-csrf")).toBe(proof);
-              const command = (await request.json()) as Decision;
-              decisions.push(command);
+              const command: unknown = await request.json();
+              if (
+                !command ||
+                typeof command !== "object" ||
+                !("decision" in command) ||
+                !("idempotency_key" in command) ||
+                (command.decision !== "accept" && command.decision !== "dismiss") ||
+                typeof command.idempotency_key !== "string"
+              )
+                return Response.json({ error: "invalid_request" }, { status: 400 });
+              decisions.push({ decision: command.decision, idempotency_key: command.idempotency_key });
+              status = command.decision === "accept" ? "accepted" : "dismissed";
               if (lost && decisions.length === 1)
                 return Response.json({ error: "temporarily_unavailable" }, { status: 503 });
-              status = command.decision === "accept" ? "accepted" : "dismissed";
               return Response.json({ proposal_id: proposal, status });
             }
             return Response.json({ error: "not_found" }, { status: 404 });
@@ -72,7 +81,13 @@ export const test = base.extend<{
       await page.route(server.origin + "/**", async (route) => {
         const headers = await route.request().allHeaders();
         await route.fulfill({
-          response: await route.fetch({ headers: { ...headers, cookie: cookie + "=" + session } }),
+          response: await route.fetch({
+            headers: {
+              ...headers,
+              cookie: cookie + "=" + session,
+              "sec-fetch-site": headers["sec-fetch-site"] ?? "same-origin",
+            },
+          }),
         });
       });
       await use({

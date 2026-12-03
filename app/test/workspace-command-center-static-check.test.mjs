@@ -36,7 +36,7 @@ test("People offers both directories in the shared shell", () => {
 
 test("More includes workspace pages and updates", () => {
   const nav = appShellMarkup("/");
-  for (const route of ["/updates", "/calls", "/relationships", "/invoices", "/leases"]) {
+  for (const route of ["/updates", "/relationships", "/invoices", "/leases"]) {
     assert.match(nav, new RegExp(`href="${route}"`));
   }
   assert.match(nav, /href="\/search" aria-label="Search"/);

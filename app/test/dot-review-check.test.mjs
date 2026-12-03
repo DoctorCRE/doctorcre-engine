@@ -225,6 +225,7 @@ test("Calendar uses the partner session before serving assets", async () => {
   Object.defineProperty(globalThis, "HTMLRewriter", { configurable: true, value: FixtureHtmlRewriter });
   const calls = [];
   const env = {
+    WORKSPACE_COMMAND_CENTER_READ_ENABLED: "true",
     PARTNER_APP: { fetch: async request => { calls.push(new URL(request.url).pathname); return new Response(null); } },
     ASSETS: { fetch: async request => new Response(new URL(request.url).pathname) },
   };

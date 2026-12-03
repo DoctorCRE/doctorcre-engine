@@ -4,35 +4,33 @@ import test from "node:test";
 
 const config = JSON.parse(await readFile(new URL("../wrangler.jsonc", import.meta.url), "utf8"));
 
-test("production can reach CARR without making the app publicly routable", () => {
+test("production uses both Engine entrypoints and keeps its existing route settings", () => {
   assert.equal(config.name, "doctorcre-app");
   assert.equal(config.workers_dev, false);
   assert.equal(config.preview_urls, false);
   assert.deepEqual(config.routes, []);
   assert.deepEqual(config.services, [
-    { binding: "CARR", service: "carr-mcp" },
     { binding: "ENGINE", service: "doctorcre-engine" },
     { binding: "PARTNER_APP", service: "doctorcre-engine", entrypoint: "PartnerApp" },
   ]);
   assert.deepEqual(config.kv_namespaces, [{ binding: "ENGINE_ROUTING", id: "1b69f9569abb4f33b22356bd621349d4" }]);
   assert.equal(config.vars.APP_ENV, "production");
-  assert.equal(config.vars.PARTNER_SIGN_IN, "engine");
+  assert.equal("PARTNER_SIGN_IN" in config.vars, false);
 });
 
-test("staging remains isolated from production CARR and production hostnames", () => {
+test("staging points only to staging Engine entrypoints", () => {
   const staging = config.env.staging;
   assert.equal(staging.name, "doctorcre-app-staging");
   assert.equal(staging.workers_dev, true);
   assert.deepEqual(staging.routes, []);
   assert.deepEqual(staging.services, [
-    { binding: "CARR", service: "carr-mcp-staging" },
     { binding: "ENGINE", service: "doctorcre-engine-staging" },
     { binding: "PARTNER_APP", service: "doctorcre-engine-staging", entrypoint: "PartnerApp" },
   ]);
   assert.deepEqual(staging.kv_namespaces.map(({ binding }) => binding), ["ENGINE_ROUTING"]);
   assert.notEqual(staging.kv_namespaces[0].id, config.kv_namespaces[0].id, "staging read switches must not flip production");
   assert.equal(staging.vars.APP_ENV, "staging");
-  assert.equal(staging.vars.PARTNER_SIGN_IN, "engine");
+  assert.equal("PARTNER_SIGN_IN" in staging.vars, false);
 });
 
 test("a CPU cap bounds every invocation in both environments", () => {

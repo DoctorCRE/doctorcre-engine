@@ -270,7 +270,7 @@ test("an older initial unread response cannot overwrite the returned page's newe
   globalThis.window = { setTimeout, clearTimeout, addEventListener: (name, listener) => listeners.set(`win:${name}`, listener) };
   let finishFirst;
   let calls = 0;
-  const client = { notificationFeed: () => {
+  const client = { updatesCount: () => {
     calls += 1;
     return calls === 1
       ? new Promise((resolve) => { finishFirst = resolve; })

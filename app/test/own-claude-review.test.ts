@@ -278,28 +278,6 @@ test("review and decision routes fail closed with 503 on PartnerApp outages with
   }
 });
 
-test("review and decision routes return 404 without CARR or ENGINE fallback when PARTNER_SIGN_IN is not engine", async (t) => {
-  for (const mode of ["carr", undefined]) {
-    await t.test(`sign-in setting ${mode ?? "unset"}`, async () => {
-      const { send, calls } = fixture(() => Response.json({ engine: true }), { PARTNER_SIGN_IN: mode });
-      for (const path of [reviewPagePath, reviewApiPath, decisionApiPath]) {
-        for (const method of ["GET", "POST"]) {
-          const response = await send(path, {
-            method,
-            headers: { ...writeProofs, cookie: session, accept: "application/json" },
-          });
-          assert.equal(response.status, 404, `${method} ${path}`);
-          assert.equal(response.headers.get("cache-control"), "no-store", `${method} ${path}`);
-        }
-      }
-      assert.deepEqual(calls.carr, []);
-      assert.deepEqual(calls.engine, []);
-      assert.deepEqual(calls.partner, []);
-      assert.deepEqual(calls.assets, []);
-    });
-  }
-});
-
 test("signed-out browser returns to the exact review URL after Google sign-in and confirms the update", async () => {
   const sessions = new Set<string>();
   const { send } = fixture((input) => {
