@@ -8,7 +8,7 @@ import { chromium } from "./browser-harness.mjs";
 test("phone push controls at phone and desktop sizes in both themes", async (t) => {
   const server = await startWorkerFixture({
     assets: await appAssetSnapshot(),
-    env: { APP_ENV: "fixture", CARR: { fetch: async () => new Response("synthetic") } },
+    env: { APP_ENV: "fixture" },
   });
   t.after(() => server.close());
   const browser = await chromium.launch();
@@ -73,12 +73,7 @@ test("phone push controls at phone and desktop sizes in both themes", async (t) 
         await page.getByRole("button", { name: "Disable phone notifications" }).click();
         await page.getByRole("button", { name: "Enable phone notifications" }).waitFor();
         const calls: unknown = await page.evaluate(() => Reflect.get(window, "pushCalls"));
-        assert.deepEqual(calls, [
-          "permission",
-          "register-web-push-subscription-v1",
-          "revoke-web-push-subscription-v1",
-          "unsubscribe",
-        ]);
+        assert.deepEqual(calls, ["permission", "register", "revoke", "unsubscribe"]);
         await page.evaluate(() => Reflect.get(window, "pushView").retire());
         await page.getByText("Session ended. Sign in again to manage this installation.").waitFor();
         assert.equal(await page.getByRole("button").isDisabled(), true);
@@ -90,48 +85,32 @@ test("phone push controls at phone and desktop sizes in both themes", async (t) 
 
 test("real phone push startup reads authenticated configuration and stops on disabled outcomes", async (t) => {
   const config = JSON.parse(await readFile(new URL("./fixtures/phone-push/config.json", import.meta.url), "utf8"));
-  const { Ajv2020: Ajv } = await import("ajv/dist/2020.js");
-  const schema = JSON.parse(
-    await readFile(new URL("../contracts/carr-interface.v1/web-push-config.v1.json", import.meta.url), "utf8"),
-  );
-  const ajv = new Ajv({ strict: false });
-  const validate = ajv.compile(schema);
-  const registrySchema = JSON.parse(
-    await readFile(new URL("../contracts/carr-interface.v1/web-push-registry.v1.json", import.meta.url), "utf8"),
-  );
-  ajv.addFormat("uuid", /^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/);
-  const validateRegistry = ajv.compile(registrySchema);
-  assert.equal(validate(config), true);
   const server = await startWorkerFixture({
     assets: await appAssetSnapshot(),
-    env: { APP_ENV: "fixture", CARR: { fetch: async () => new Response("synthetic") } },
+    env: { APP_ENV: "fixture" },
   });
   t.after(() => server.close());
   const browser = await chromium.launch();
   t.after(() => browser.close());
-  for (const [outcome, payload, structured, expected] of [
-    ["configured", config, false, "Phone notifications are off on this installation."],
-    ["structured", config, true, "Phone notifications are off on this installation."],
+  for (const [outcome, payload, expected] of [
+    ["configured", config, "Phone notifications are off on this installation."],
     [
       "absent",
       { error: "push_not_configured" },
-      false,
       "Phone notifications are unavailable until the public notification key is configured.",
     ],
     [
       "invalid",
       { error: "push_config_invalid" },
-      false,
       "Phone notifications are unavailable because the public notification configuration is invalid.",
     ],
     [
       "wrong schema",
       { ...config, schema_version: "web-push-config.v2" },
-      false,
       "Phone notifications are unavailable because the public notification configuration is invalid.",
     ],
-    ["unavailable", { ...config }, false, "Sign in and reconnect to manage phone notifications."],
-    ["retired", { ...config }, false, "Session ended. Sign in again to manage this installation."],
+    ["unavailable", { ...config }, "Sign in and reconnect to manage phone notifications."],
+    ["retired", { ...config }, "Session ended. Sign in again to manage this installation."],
   ] as const) {
     await t.test(outcome, async () => {
       const page = await browser.newPage();
@@ -165,57 +144,58 @@ test("real phone push startup reads authenticated configuration and stops on dis
         await page.route("**/push-test.html", (route) =>
           route.fulfill({
             contentType: "text/html",
-            body: '<div id="phonePush"></div><script type="module" src="/js/ui-phone-push.generated.js"></script>',
+            body: '<html data-deals-saves-from-engine><div id="phonePush"></div><script type="module" src="/js/ui-phone-push.generated.js"></script></html>',
           }),
         );
         await page.route("**/auth/session", (route) =>
           route.fulfill({ json: { actor: { slug: "joe" }, csrf_token: "synthetic" } }),
         );
-        await page.route("**/mcp", async (route) => {
+        await page.route("**/api/engine/phone-push/*", async (route) => {
           const request = route.request();
-          assert.equal(request.headers()["x-carr-csrf"], "synthetic");
-          const body = request.postDataJSON();
-          assert.equal(body.method, "tools/call");
-          calls.push(body.params.name);
-          let response: unknown;
-          if (body.params.name === "read-web-push-config-v1") {
-            assert.deepEqual(body.params.arguments, {});
+          const door = new URL(request.url()).pathname.split("/").at(-1);
+          assert.ok(door);
+          calls.push(door);
+          if (door === "config") {
+            assert.equal(request.method(), "GET");
             if (outcome === "unavailable") {
               await route.abort("failed");
               return;
             }
             if (outcome === "retired")
               await page.evaluate(() => window.dispatchEvent(new Event("doctorcre-offline-session-revoked")));
-            response = payload;
-          } else if (body.params.name === "read-web-push-subscriptions-v1") {
-            response = { ok: true, schema_version: "web-push-registry.v1", subscriptions: [] };
+            await route.fulfill({ json: payload, status: "error" in payload ? 503 : 200 });
+          } else if (door === "devices") {
+            assert.equal(request.method(), "GET");
+            await route.fulfill({ json: { ok: true, schema_version: "web-push-registry.v1", subscriptions: [] } });
           } else {
-            assert.equal(body.params.name, "register-web-push-subscription-v1");
-            response = {
-              ok: true,
-              schema_version: "web-push-registry.v1",
-              replayed: false,
-              installation_id: body.params.arguments.installation_id,
-              generation: 1,
-              state: "active",
-            };
+            assert.ok(door === "register" || door === "revoke");
+            assert.equal(request.method(), "POST");
+            assert.equal(request.headers()["x-carr-csrf"], "synthetic");
+            const body = request.postDataJSON();
+            if (door === "register") {
+              assert.equal(body.endpoint, "https://web.push.apple.com/synthetic");
+              assert.equal(body.vapid_key_version, config.vapid_key_version);
+            } else {
+              assert.equal(body.base_generation, 1);
+              assert.equal("endpoint" in body, false);
+            }
+            await route.fulfill({
+              json: {
+                ok: true,
+                schema_version: "web-push-registry.v1",
+                replayed: false,
+                installation_id: body.installation_id,
+                generation: door === "register" ? 1 : 2,
+                state: door === "register" ? "active" : "revoked",
+              },
+            });
           }
-          if (body.params.name !== "read-web-push-config-v1")
-            assert.equal(validateRegistry(response), true, JSON.stringify(validateRegistry.errors));
-          await route.fulfill({
-            json: {
-              jsonrpc: "2.0",
-              id: body.id,
-              result: structured
-                ? { structuredContent: response }
-                : { isError: "error" in payload, content: [{ type: "text", text: JSON.stringify(response) }] },
-            },
-          });
         });
         await page.goto(`${server.origin}/push-test.html`);
         await page.getByText(expected, { exact: true }).waitFor({ timeout: 3000 });
         assert.equal(paths.includes("/public-shell/web-push-config.json"), false);
-        assert.equal(calls.filter((verb) => verb === "read-web-push-config-v1").length, 1);
+        assert.equal(paths.includes("/mcp"), false);
+        assert.equal(calls.filter((verb) => verb === "config").length, 1);
         if (payload === config) {
           await page.getByRole("button", { name: "Enable phone notifications" }).click();
           await page.getByRole("button", { name: "Disable phone notifications" }).waitFor();
@@ -223,13 +203,16 @@ test("real phone push startup reads authenticated configuration and stops on dis
             await page.evaluate(() => Reflect.get(window, "subscribedKey")),
             Array.from(Buffer.from(config.public_key, "base64url")),
           );
+          await page.getByRole("button", { name: "Disable phone notifications" }).click();
+          await page.getByText("Phone notifications are off on this installation.", { exact: true }).waitFor();
+          assert.deepEqual(calls.slice(-2), ["register", "revoke"]);
         } else {
           assert.equal(await page.getByRole("button").count(), 0);
           await page.evaluate(() => {
             window.dispatchEvent(new Event("focus"));
             document.dispatchEvent(new Event("visibilitychange"));
           });
-          assert.deepEqual(calls, ["read-web-push-config-v1"]);
+          assert.deepEqual(calls, ["config"]);
           await page.evaluate(() => window.dispatchEvent(new Event("doctorcre-offline-session-revoked")));
           await page.getByText("Session ended. Sign in again to manage this installation.", { exact: true }).waitFor();
         }
@@ -244,22 +227,7 @@ test("fresh Updates installation activates the root worker before enrollment", a
   const config = JSON.parse(await readFile(new URL("./fixtures/phone-push/config.json", import.meta.url), "utf8"));
   const server = await startWorkerFixture({
     assets: await appAssetSnapshot(),
-    env: {
-      APP_ENV: "fixture",
-      CARR: {
-        fetch: async (request: Request) => {
-          if (new URL(request.url).pathname === "/auth/session")
-            return Response.json({ actor: { slug: "joe" }, csrf_token: "synthetic" });
-          const body = await request.json();
-          assert.ok(["read-web-push-config-v1", "read-web-push-subscriptions-v1"].includes(body.params.name));
-          const value =
-            body.params.name === "read-web-push-config-v1"
-              ? config
-              : { ok: true, schema_version: "web-push-registry.v1", subscriptions: [] };
-          return Response.json({ jsonrpc: "2.0", id: body.id, result: { structuredContent: value } });
-        },
-      },
-    },
+    env: { APP_ENV: "fixture" },
   });
   t.after(() => server.close());
   const browser = await chromium.launch();
@@ -287,8 +255,15 @@ test("fresh Updates installation activates the root worker before enrollment", a
         await page.route("**/fresh-push.html", (route) =>
           route.fulfill({
             contentType: "text/html",
-            body: '<div id="phonePush"></div><script type="module" src="/js/ui-phone-push.generated.js"></script>',
+            body: '<html data-updates-from-engine><div id="phonePush"></div><script type="module" src="/js/ui-phone-push.generated.js"></script></html>',
           }),
+        );
+        await page.route("**/auth/session", (route) =>
+          route.fulfill({ json: { actor: { slug: "joe" }, csrf_token: "synthetic" } }),
+        );
+        await page.route("**/api/engine/phone-push/config", (route) => route.fulfill({ json: config }));
+        await page.route("**/api/engine/phone-push/devices", (route) =>
+          route.fulfill({ json: { ok: true, schema_version: "web-push-registry.v1", subscriptions: [] } }),
         );
         await page.goto(`${server.origin}/fresh-push.html`);
         if (outcome === "retired") {

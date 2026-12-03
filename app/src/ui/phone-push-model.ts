@@ -31,13 +31,13 @@ function parsePushReceipt(value: unknown, installation: string, state: "active" 
 }
 export function createPhonePush(options: {
   inspect?(): Promise<{ generation: number; active: boolean; matching: boolean }>;
-  confirmed?(generation: number): Promise<void>;
   supported(): boolean;
   permission(): NotificationPermission;
   requestPermission(): Promise<NotificationPermission>;
   subscribe(): Promise<Subscription>;
   unsubscribe(): Promise<boolean>;
-  call(verb: string, args: Args): Promise<unknown>;
+  keyVersion?: string;
+  call(verb: "register" | "revoke", args: Args): Promise<unknown>;
   installation: string;
   changed(state: PushState): void;
 }) {
@@ -45,7 +45,7 @@ export function createPhonePush(options: {
   let retired = false,
     busy = false,
     generation = 0;
-  let pending: { verb: string; args: Args; base: number; target: "active" | "revoked" } | null = null;
+  let pending: { verb: "register" | "revoke"; args: Args; base: number; target: "active" | "revoked" } | null = null;
   const set = (kind: PushState["kind"]) => {
     if (!retired) {
       state = { kind };
@@ -59,14 +59,6 @@ export function createPhonePush(options: {
     if (retired) return;
     generation = parsePushReceipt(value, options.installation, operation.target, operation.base);
     pending = null;
-    if (operation.target === "active") {
-      try {
-        await options.confirmed?.(generation);
-      } catch {
-        /* Local recovery storage does not invalidate a confirmed server receipt. */
-      }
-    }
-    if (retired) return;
     if (operation.target === "active") set(options.permission() === "granted" ? "enabled" : "off");
     else await cleanup();
   }
@@ -83,9 +75,9 @@ export function createPhonePush(options: {
       base_generation: generation,
       idempotency_key: crypto.randomUUID(),
     };
-    if (subscription) Object.assign(args, subscription, { vapid_key_version: "v1" });
+    if (subscription) Object.assign(args, subscription, { vapid_key_version: options.keyVersion ?? "v1" });
     pending = {
-      verb: target === "active" ? "register-web-push-subscription-v1" : "revoke-web-push-subscription-v1",
+      verb: target === "active" ? "register" : "revoke",
       args,
       base: generation,
       target,
@@ -127,6 +119,8 @@ export function createPhonePush(options: {
           }
           const subscription = await options.subscribe();
           if (retired) return;
+          if (!subscription.endpoint || !subscription.p256dh || !subscription.auth)
+            throw Error("Subscription unavailable");
           operation("active", subscription);
         }
         await send();

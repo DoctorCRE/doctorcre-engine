@@ -1,0 +1,517 @@
+import assert from "node:assert/strict";
+import { createECDH, createHmac, randomBytes, randomUUID } from "node:crypto";
+import { after, before, beforeEach, test } from "node:test";
+import { sql } from "kysely";
+import { nextTransaction } from "../next-connection.ts";
+import { SESSION_COOKIE, withPartnerAuth } from "../partner-auth.ts";
+import { readSchema } from "../test-copy.ts";
+import { workingDocTurn } from "../test-doc-skill-update.ts";
+import { doorTest } from "../test-door.ts";
+import { runPhonePushAlarm } from "./alarm.ts";
+import { pushDevices, writePushDevice } from "./devices.ts";
+import {
+	admitPhonePush,
+	commitWithPhonePushWake,
+	drainPhonePush,
+} from "./outbox.ts";
+import { phonePushRoutes } from "./routes.ts";
+import { dealWatchJob, evaluateDealWatches, setDealWatch } from "./watches.ts";
+
+const {
+	db,
+	setup,
+	cleanup,
+	connectionString: authDatabase,
+	writerUrl: connectionString,
+} = doorTest();
+const origin = "https://app.example.test";
+const at = new Date("2026-01-08T15:00:00Z");
+const principal = {
+	appUserId: randomUUID(),
+	id: "session-one",
+	origin,
+};
+const second = { ...principal, id: "session-two" };
+const signOut = { ...principal, id: "session-four" };
+const other = { ...principal, appUserId: randomUUID(), id: "session-three" };
+const deal = randomUUID();
+const newerDeal = randomUUID();
+const cutoverDeal = randomUUID();
+const keyVersion = "v1";
+const browserKey = createECDH("prime256v1");
+const devicePublic = browserKey.generateKeys().toString("base64url");
+const vapid = createECDH("prime256v1");
+const publicKey = vapid.generateKeys().toString("base64url");
+const privateKey = Buffer.alloc(32);
+vapid.getPrivateKey().copy(privateKey, 32 - vapid.getPrivateKey().length);
+const bindings = {
+	DATABASE_WRITER: { connectionString },
+	PARTNER_AUTH_DATABASE: { connectionString: authDatabase },
+	PARTNER_AUTH_SECRET: randomBytes(32).toString("hex"),
+	PARTNER_APP_ORIGIN: origin,
+	PHONE_PUSH_VAPID_PUBLIC_KEY: publicKey,
+	PHONE_PUSH_VAPID_PRIVATE_KEY: privateKey.toString("base64url"),
+	PHONE_PUSH_VAPID_SUBJECT: "mailto:alerts@example.test",
+};
+
+async function register(
+	session = principal,
+	endpoint = "first",
+	base_generation = 0,
+) {
+	const input = {
+		installation_id: "11111111-1111-4111-8111-111111111111",
+		base_generation,
+		idempotency_key: randomUUID(),
+		endpoint: `https://web.push.apple.com/${endpoint}`,
+		p256dh: devicePublic,
+		auth: "A".repeat(22),
+		vapid_key_version: keyVersion,
+	};
+	const run = () =>
+		nextTransaction(connectionString, "save", (tx) =>
+			writePushDevice(tx, session, { kind: "register", input }, at),
+		);
+	const first = await run();
+	assert.deepEqual(await run(), { ...first, replayed: true });
+	return first;
+}
+
+before(async () => {
+	await setup();
+	await db.query(await readSchema("partner-auth.sql"));
+	await db.query(await readSchema("add-partner-push-devices.sql"));
+	await db.query(`
+    insert into job values ('${dealWatchJob}', 'Deal watch updates');
+    begin; set local engine.job = 'old_system';
+    insert into party (id,kind,name) values
+      ('${principal.appUserId}','person','Example One'), ('${other.appUserId}','person','Example Two');
+    insert into app_user (id,slug) values ('${principal.appUserId}','joe'), ('${other.appUserId}','dell');
+    insert into user_preference (user_id,time_zone,push_to_device)
+      values ('${principal.appUserId}','America/Chicago',true), ('${other.appUserId}','America/Chicago',true);
+    insert into deal (id,name,owner_user_id) values
+      ('${deal}','Example Deal','${principal.appUserId}'),
+      ('${newerDeal}','Another Example Deal','${principal.appUserId}'),
+      ('${cutoverDeal}','Example Cutover Deal','${principal.appUserId}');
+    commit;
+    insert into doctorcre_auth."user"
+      (id,partner_user_id,name,email,"emailVerified","createdAt","updatedAt")
+      select slug,id,'Example Partner',slug || '@example.test',true,now(),now()
+      from app_user where id in ('${principal.appUserId}','${other.appUserId}');
+    insert into doctorcre_auth.account (id,"userId","providerId","accountId","createdAt","updatedAt")
+      select id,id,'google',id,now(),now() from doctorcre_auth."user";
+    insert into doctorcre_auth.session
+      (id,"userId",token,origin,"csrfToken","googleAuthenticatedAt","createdAt","expiresAt","updatedAt")
+      select id,owner,id,'${origin}','csrf','2026-01-01','2026-01-01','2026-01-30','2026-01-01'
+      from (values ('${principal.id}','joe'), ('${second.id}','joe'), ('${signOut.id}','joe'), ('${other.id}','dell')) s(id,owner);
+  `);
+});
+after(cleanup);
+beforeEach(async () => {
+	await db.query(`begin; set local engine.job = 'old_system';
+		delete from partner_push_device;
+		delete from partner_push_command;
+		update user_preference set quiet_from = null, quiet_until = null
+		where user_id = '${principal.appUserId}'; commit`);
+});
+
+const list = (session = principal) =>
+	nextTransaction(connectionString, "save", (tx) =>
+		pushDevices(tx, session, at),
+	);
+
+test("the push migration can be applied again with an enrolled device", async () => {
+	await register();
+	const enrolled = await list();
+	try {
+		await db.query(await readSchema("add-partner-push-devices.sql"));
+	} finally {
+		await db.query("rollback");
+	}
+	assert.equal(enrolled[0]?.state, "active");
+	assert.deepEqual(await list(), enrolled);
+});
+
+test("only the authenticated session owns a registration, with a single current owner per endpoint", async () => {
+	assert.equal((await register()).generation, 1);
+	assert.deepEqual(await list(second), []);
+	assert.equal((await register(second, "second")).generation, 1);
+	assert.equal((await register(principal, "rotated", 1)).generation, 2);
+	assert.equal((await list())[0]?.state, "active");
+	assert.equal((await register(second, "rotated", 1)).generation, 2);
+	assert.equal((await list())[0]?.state, "expired");
+	assert.equal((await list(second))[0]?.state, "active");
+	const revoke = {
+		installation_id: "11111111-1111-4111-8111-111111111111",
+		base_generation: 2,
+		idempotency_key: randomUUID(),
+	};
+	await nextTransaction(connectionString, "save", (tx) =>
+		writePushDevice(tx, second, { kind: "revoke", input: revoke }, at),
+	);
+	assert.equal((await list(second))[0]?.state, "revoked");
+});
+
+test("committed events wake the drain once per recipient/device and explicit retries survive an alarm", async () => {
+	await register(principal, "delivery");
+	await register(second, "independent");
+	await register(other, "other");
+	const event = {
+		id: randomUUID(),
+		userId: principal.appUserId,
+		targetRef: null,
+	};
+	const enqueue = (tx: Parameters<typeof admitPhonePush>[0]) =>
+		admitPhonePush(tx, event, origin, keyVersion, at);
+	const waiting: Promise<unknown>[] = [];
+	const ctx = {
+		waitUntil: (work: Promise<unknown>) => {
+			waiting.push(work);
+		},
+	};
+	await assert.rejects(
+		commitWithPhonePushWake(
+			() =>
+				nextTransaction(connectionString, "save", async (tx) => {
+					await enqueue(tx);
+					throw Error("rolled back");
+				}),
+			ctx,
+			async () => {
+				assert.fail("Rolled back save woke push");
+			},
+		),
+		/rolled back/,
+	);
+	assert.deepEqual(waiting, []);
+	const calls: string[] = [];
+	const topics = new Set<string>();
+	const timings: number[] = [];
+	const send = async ({ endpoint, id }: { endpoint: string; id: string }) => {
+		calls.push(endpoint.split("/").at(-1) ?? "");
+		topics.add(id);
+		if (calls.length === 1) return { kind: "retry", afterMs: 60_000 } as const;
+		return { kind: "accepted" } as const;
+	};
+	const alarm = async () => {
+		const due = await drainPhonePush({
+			writer: connectionString,
+			origin,
+			keyVersion,
+			now: at,
+			send,
+		});
+		if (due !== null) timings.push(due);
+	};
+	await alarm();
+	assert.deepEqual(calls, []);
+	await commitWithPhonePushWake(
+		() => nextTransaction(connectionString, "save", enqueue),
+		ctx,
+		alarm,
+	);
+	await Promise.all(waiting);
+	assert.deepEqual(calls.sort(), ["delivery", "independent"]);
+	assert.deepEqual(timings, [at.getTime() + 60_000]);
+	await nextTransaction(connectionString, "save", enqueue);
+	await alarm();
+	assert.equal(calls.length, 2);
+	await drainPhonePush({
+		writer: connectionString,
+		origin,
+		keyVersion,
+		now: new Date(at.getTime() + 60_000),
+		send,
+	});
+	assert.equal(calls.length, 3);
+	assert.equal(topics.size, 1);
+});
+
+test("quiet hours, a gone endpoint, and session deletion fence subsequent sends", async () => {
+	await register();
+	await register(signOut, "independent");
+	await nextTransaction(connectionString, "save", async (tx) => {
+		await sql`select set_config('engine.user_id', ${principal.appUserId}, true)`.execute(
+			tx,
+		);
+		await sql`update user_preference set quiet_from = '08:00', quiet_until = '10:00' where user_id = ${principal.appUserId}::uuid`.execute(
+			tx,
+		);
+	});
+	await nextTransaction(connectionString, "save", (tx) =>
+		admitPhonePush(
+			tx,
+			{ id: randomUUID(), userId: principal.appUserId, targetRef: null },
+			origin,
+			keyVersion,
+			at,
+		),
+	);
+	let sends = 0;
+	const attempt = (now: Date) =>
+		drainPhonePush({
+			writer: connectionString,
+			origin,
+			keyVersion,
+			now,
+			send: async () => {
+				sends++;
+				return { kind: "gone" };
+			},
+		});
+	assert.equal(await attempt(at), Date.parse("2026-01-08T16:00:00Z"));
+	assert.equal(sends, 0);
+	await db.query("delete from doctorcre_auth.session where id = $1", [
+		signOut.id,
+	]);
+	await attempt(new Date("2026-01-08T16:00:00Z"));
+	assert.equal(sends, 1);
+	assert.equal((await list())[0]?.state, "expired");
+});
+
+test("watch receipts follow commit visibility and dedupe across resumed overlap", async () => {
+	const run = (now: Date) =>
+		nextTransaction(connectionString, "save", (tx) =>
+			evaluateDealWatches(tx, {
+				userId: other.appUserId,
+				origin,
+				keyVersion,
+				now,
+			}),
+		);
+	const state = (state: "watching" | "paused", now: Date) =>
+		nextTransaction(connectionString, "save", (tx) =>
+			setDealWatch(tx, { userId: other.appUserId, dealId: deal, state, now }),
+		);
+	await run(at);
+	try {
+		await db.query(
+			`begin; set local engine.user_id = '${principal.appUserId}'`,
+		);
+		await db.query("update next.deal set owner_user_id = $2 where id = $1", [
+			deal,
+			other.appUserId,
+		]);
+		await nextTransaction(connectionString, "save", async (tx) => {
+			await sql`select set_config('engine.user_id', ${principal.appUserId}, true)`.execute(
+				tx,
+			);
+			await tx
+				.updateTable("deal")
+				.set({ owner_user_id: other.appUserId })
+				.where("id", "=", newerDeal)
+				.execute();
+		});
+		assert.equal(await run(at), 1);
+		await db.query("commit");
+	} finally {
+		await db.query("rollback");
+	}
+	assert.equal(await run(at), 1);
+	assert.equal(await run(at), 0);
+	await state("paused", at);
+	await state("watching", at);
+	await db.query(
+		"update deal_watch_cursor set catch_up_after = $2 where user_id = $1",
+		[other.appUserId, at],
+	);
+	assert.equal(await run(at), 0);
+	assert.equal(
+		await nextTransaction(
+			connectionString,
+			"save",
+			async (tx) =>
+				(
+					await sql<{
+						count: number;
+					}>`select count(*)::int as count from deal_watch_delivery where user_id = ${other.appUserId}::uuid`.execute(
+						tx,
+					)
+				).rows[0]?.count,
+		),
+		2,
+	);
+});
+
+test("a deal save in flight at the cutover floor alerts once after commit", async () => {
+	try {
+		await db.query(`begin; set local engine.user_id = '${other.appUserId}'`);
+		await db.query("update next.deal set owner_user_id = $2 where id = $1", [
+			cutoverDeal,
+			other.appUserId,
+		]);
+		const {
+			rows: [stamp],
+		} = await db.query<{ floor: string }>("select now()::text as floor");
+		assert.ok(stamp);
+		await nextTransaction(connectionString, "save", async (tx) => {
+			await sql`
+				insert into deal_watch_cursor (user_id, snapshot, material_floor, catch_up_after)
+				values (${principal.appUserId}::uuid, pg_current_snapshot(), ${stamp.floor}::timestamptz,
+					${stamp.floor}::timestamptz - interval '5 minutes')
+				on conflict (user_id) do update set (snapshot, material_floor, catch_up_after) =
+					(excluded.snapshot, excluded.material_floor, excluded.catch_up_after)
+			`.execute(tx);
+			await sql`
+				insert into deal_watch_subscription (user_id, deal_id, state, material_floor)
+				values (${principal.appUserId}::uuid, ${cutoverDeal}::uuid, 'watching', ${stamp.floor}::timestamptz)
+			`.execute(tx);
+		});
+		await db.query("commit");
+	} finally {
+		await db.query("rollback");
+	}
+	const sweep = () =>
+		nextTransaction(connectionString, "save", (tx) =>
+			evaluateDealWatches(tx, {
+				userId: principal.appUserId,
+				origin,
+				keyVersion,
+				now: at,
+			}),
+		);
+	assert.deepEqual([await sweep(), await sweep()], [1, 0]);
+});
+
+test("partner routes require an Engine session and its write proof", async () => {
+	const request = (door: string, init?: RequestInit) =>
+		phonePushRoutes.request(`${origin}/phone-push/${door}`, init, bindings);
+	assert.equal((await request("config")).status, 401);
+	const session = await withPartnerAuth(
+		{
+			appOrigin: origin,
+			connectionString: authDatabase,
+			secret: bindings.PARTNER_AUTH_SECRET,
+		},
+		async ({ auth }) =>
+			(await auth.$context).internalAdapter.createSession("joe"),
+	);
+	const signature = createHmac("sha256", bindings.PARTNER_AUTH_SECRET)
+		.update(session.token)
+		.digest("base64");
+	const headers = {
+		Cookie: `${SESSION_COOKIE}=${encodeURIComponent(`${session.token}.${signature}`)}`,
+		Origin: origin,
+		"Sec-Fetch-Site": "same-origin",
+		"Content-Type": "application/json",
+	};
+	const {
+		rows: [proof],
+	} = await db.query<{ csrf: string }>(
+		'select "csrfToken" as csrf from doctorcre_auth.session where id = $1',
+		[session.id],
+	);
+	assert.ok(proof);
+	const config = await request("config", { headers });
+	assert.equal(config.status, 200);
+	assert.deepEqual(await config.json(), {
+		ok: true,
+		schema_version: "web-push-config.v1",
+		public_key: publicKey,
+		vapid_key_version: keyVersion,
+	});
+	const input = {
+		installation_id: randomUUID(),
+		idempotency_key: randomUUID(),
+		base_generation: 0,
+		endpoint: "https://web.push.apple.com/route",
+		p256dh: devicePublic,
+		auth: "A".repeat(22),
+		vapid_key_version: keyVersion,
+	};
+	assert.equal(
+		(
+			await request("register", {
+				method: "POST",
+				headers,
+				body: JSON.stringify(input),
+			})
+		).status,
+		403,
+	);
+	const post = (door: string, body: object) =>
+		request(door, {
+			method: "POST",
+			headers: { ...headers, "x-carr-csrf": proof.csrf },
+			body: JSON.stringify(body),
+		});
+	assert.equal(
+		(await post("register", { ...input, session_id: principal.id })).status,
+		400,
+	);
+	assert.equal((await post("register", input)).status, 200);
+	const result = await request("devices", { headers });
+	assert.equal(result.status, 200);
+	const listed: unknown = await result.json();
+	assert.partialDeepStrictEqual(listed, {
+		subscriptions: [{ state: "active" }],
+	});
+	assert.doesNotMatch(JSON.stringify(listed), /"endpoint"|"p256dh"|"auth":/);
+	assert.equal(
+		(
+			await post("revoke", {
+				installation_id: input.installation_id,
+				idempotency_key: randomUUID(),
+				base_generation: 1,
+			})
+		).status,
+		200,
+	);
+	await db.query("delete from doctorcre_auth.session where id = $1", [
+		session.id,
+	]);
+	assert.equal((await request("devices", { headers })).status, 401);
+});
+
+test("a committed Doc event wakes the native alarm and a dropped provider response stays terminal", async () => {
+	await register();
+	const turn = await workingDocTurn(
+		db,
+		connectionString,
+		principal.appUserId,
+		"deal",
+	);
+	const pending: Promise<unknown>[] = [];
+	const armed: number[] = [];
+	const requests: Request[] = [];
+	const tick = (now: Date) =>
+		runPhonePushAlarm(bindings, {
+			now,
+			armEarlier: async (due) => {
+				armed.push(due);
+			},
+			http: async (request) => {
+				assert.ok(request instanceof Request);
+				requests.push(request);
+				throw Error("response dropped");
+			},
+		});
+	await commitWithPhonePushWake(
+		async () => {
+			assert.equal(await turn.finish("result"), 204);
+			await db.query(`begin; set local engine.user_id = '${principal.appUserId}';
+    update home_update set created_at = '${at.toISOString()}' where event_key = '${turn.turn_id}'; commit`);
+		},
+		{
+			waitUntil: (work) => {
+				pending.push(work);
+			},
+		},
+		() => tick(at),
+	);
+	await Promise.all(pending);
+	assert.equal(requests.length, 1);
+	assert.equal(requests[0]?.redirect, "manual");
+	assert.equal(requests[0]?.headers.get("content-encoding"), "aes128gcm");
+	assert.match(requests[0]?.headers.get("authorization") ?? "", /^vapid t=/);
+	assert.ok(armed.includes(at.getTime() + 60_000));
+	await tick(new Date(at.getTime() + 60_000));
+	assert.equal(requests.length, 1);
+	const { rows } = await db.query(
+		"select state, attempts, next_due_at from partner_push_delivery where event_id = $1",
+		[turn.turn_id],
+	);
+	assert.deepEqual(rows, [
+		{ state: "unknown", attempts: 1, next_due_at: null },
+	]);
+});

@@ -21,7 +21,7 @@ function notice(element: Element, text: string) {
   card.className = "card glass";
   card.setAttribute("aria-label", "Phone notifications");
   const title = document.createElement("h2");
-  title.textContent = "Phone notifications";
+  title.textContent = "Phone alerts";
   const line = document.createElement("p");
   line.textContent = text;
   card.append(title, line);
@@ -38,10 +38,10 @@ export function mountPhonePush(element: Element, options: Parameters<typeof crea
   });
   function render(state: PushState) {
     const busy = ["pending", "revoking", "retired", "unsupported"].includes(state.kind);
-    const disabling = ["enabled", "revoke-unknown", "local-cleanup"].includes(state.kind);
+    const disabling = ["enabled", "revoking", "revoke-unknown", "local-cleanup"].includes(state.kind);
     root.render(
       <section aria-label="Phone notifications" className="card glass">
-        <h2>Phone notifications</h2>
+        <h2>Phone alerts</h2>
         <p role="status" aria-live="polite">
           {messages[state.kind]}
         </p>
@@ -110,43 +110,33 @@ async function start(element: Element) {
     )
       throw Error("Session unavailable");
     const token = session.csrf_token;
-    async function call(verb: string, args: Record<string, string | number>) {
-      const current = await read("/auth/session");
-      if (!object(current) || current.csrf_token !== token) {
-        retire();
-        throw Error("Session changed");
+    async function call(verb: "config" | "devices" | "register" | "revoke", args?: Record<string, string | number>) {
+      if (args) {
+        const current = await read("/auth/session");
+        if (!object(current) || current.csrf_token !== token) {
+          retire();
+          throw Error("Session changed");
+        }
       }
-      const response = await fetch("/mcp", {
-        method: "POST",
+      const response = await fetch(`/api/engine/phone-push/${verb}`, {
+        method: args ? "POST" : "GET",
         credentials: "same-origin",
         cache: "no-store",
         redirect: "error",
-        headers: { "content-type": "application/json", "x-carr-csrf": token },
-        body: JSON.stringify({
-          jsonrpc: "2.0",
-          id: crypto.randomUUID(),
-          method: "tools/call",
-          params: { name: verb, arguments: args },
+        ...(args && {
+          headers: { "content-type": "application/json", "x-carr-csrf": token },
+          body: JSON.stringify(args),
         }),
         signal: AbortSignal.any([lifetime.signal, AbortSignal.timeout(10000)]),
       });
       if ([401, 403].includes(response.status)) retire();
-      const envelope: unknown = await response.json();
-      if (!response.ok || !object(envelope) || !object(envelope.result)) throw Error("Unconfirmed");
-      let result: unknown = envelope.result.structuredContent;
-      if (!object(result)) {
-        const content = envelope.result.content;
-        if (!Array.isArray(content) || !object(content[0]) || typeof content[0].text !== "string")
-          throw Error("Unconfirmed");
-        result = JSON.parse(content[0].text);
-      }
-      if (envelope.result.isError)
-        throw Error(object(result) && typeof result.error === "string" ? result.error : "Unconfirmed");
+      const result: unknown = await response.json();
+      if (!response.ok) throw Error(object(result) && typeof result.error === "string" ? result.error : "Unavailable");
       return result;
     }
     let config: unknown;
     try {
-      config = await call("read-web-push-config-v1", {});
+      config = await call("config");
     } catch (error) {
       if (lifetime.signal.aborted) return;
       if (error instanceof Error && error.message === "push_not_configured") {
@@ -159,7 +149,8 @@ async function start(element: Element) {
       !object(config) ||
       config.ok !== true ||
       config.schema_version !== "web-push-config.v1" ||
-      config.vapid_key_version !== "v1" ||
+      typeof config.vapid_key_version !== "string" ||
+      !/^[A-Za-z0-9_-]{1,32}$/.test(config.vapid_key_version) ||
       typeof config.public_key !== "string" ||
       !/^B[A-Za-z0-9_-]{86}$/.test(config.public_key)
     ) {
@@ -168,6 +159,7 @@ async function start(element: Element) {
     }
     if (lifetime.signal.aborted) return;
     const key = Uint8Array.from(atob(config.public_key.replace(/-/g, "+").replace(/_/g, "/")), (c) => c.charCodeAt(0));
+    const keyVersion = config.vapid_key_version;
     const storageKey = `doctorcre-push-installation-v1:${session.actor.slug}`;
     let installation = localStorage.getItem(storageKey);
     if (!installation || !/^[a-f0-9-]{36}$/.test(installation)) {
@@ -201,16 +193,17 @@ async function start(element: Element) {
     }
     const fingerprint = async () => {
       const subscription = await (await navigator.serviceWorker.ready).pushManager.getSubscription();
-      if (!subscription) return null;
+      const data = subscription?.toJSON();
+      if (!data?.endpoint || !data.keys?.p256dh || !data.keys.auth) return null;
       const hash = await crypto.subtle.digest(
         "SHA-256",
-        new TextEncoder().encode(JSON.stringify(subscription.toJSON())),
+        new TextEncoder().encode(JSON.stringify([data.endpoint, data.keys.p256dh, data.keys.auth])),
       );
       return Array.from(new Uint8Array(hash), (b) => b.toString(16).padStart(2, "0")).join("");
     };
     view = mountPhonePush(element, {
       async inspect() {
-        const response = await call("read-web-push-subscriptions-v1", {});
+        const response = await call("devices");
         if (
           !object(response) ||
           response.ok !== true ||
@@ -234,14 +227,11 @@ async function start(element: Element) {
         return {
           generation: row.generation,
           active: row.state === "active",
-          matching: hash !== null && localStorage.getItem(`${storageKey}:receipt`) === `${row.generation}:${hash}`,
+          matching: hash !== null && hash === row.subscription_hash && row.vapid_key_version === keyVersion,
         };
       },
-      async confirmed(generation) {
-        const hash = await fingerprint();
-        if (hash) localStorage.setItem(`${storageKey}:receipt`, `${generation}:${hash}`);
-      },
       call,
+      keyVersion,
       installation,
       supported,
       changed() {},
@@ -249,16 +239,20 @@ async function start(element: Element) {
       requestPermission: () => Notification.requestPermission(),
       async subscribe() {
         const registration = await navigator.serviceWorker.ready;
-        const subscription =
-          (await registration.pushManager.getSubscription()) ??
-          (await registration.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: key }));
-        const subscribedKey = subscription.options.applicationServerKey;
-        if (
-          !subscribedKey ||
-          !new Uint8Array(subscribedKey).every((byte, index) => key[index] === byte) ||
-          subscribedKey.byteLength !== key.length
-        )
-          throw Error("Notification key changed. Disable this installation before registering another key.");
+        const { pushManager } = registration;
+        let subscription = await pushManager.getSubscription();
+        if (subscription) {
+          const subscribedKey = subscription.options.applicationServerKey;
+          if (
+            !subscribedKey ||
+            subscribedKey.byteLength !== key.length ||
+            !new Uint8Array(subscribedKey).every((byte, index) => key[index] === byte)
+          ) {
+            if (!(await subscription.unsubscribe())) throw Error("Notification key changed");
+            subscription = null;
+          }
+        }
+        subscription ??= await pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: key });
         const data = subscription.toJSON();
         if (!data.endpoint || !data.keys?.p256dh || !data.keys.auth) throw Error("Subscription unavailable");
         return { endpoint: data.endpoint, p256dh: data.keys.p256dh, auth: data.keys.auth };
@@ -279,6 +273,8 @@ async function start(element: Element) {
     if (!lifetime.signal.aborted) notice(element, "Sign in and reconnect to manage phone notifications.");
   }
 }
-const element = typeof document === "undefined" ? null : document.querySelector("#phonePush");
-if (element && !document.querySelector("html[data-updates-from-engine], html[data-deals-saves-from-engine]"))
-  void start(element);
+const element =
+  typeof document === "undefined"
+    ? null
+    : document.querySelector("html:is([data-updates-from-engine], [data-deals-saves-from-engine]) #phonePush");
+if (element) void start(element);
