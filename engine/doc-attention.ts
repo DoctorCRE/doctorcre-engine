@@ -1,7 +1,8 @@
-import type { Transaction } from "kysely";
+import { sql, type Transaction } from "kysely";
 import type { AttentionTier } from "./attention-sweeps.ts";
 import { readFlaggedBoardDeals } from "./deals/next-board.ts";
 import { readHomeAttentionInbox } from "./home-inbox.ts";
+import { authorizedProposalRoutes } from "./home-inbox-review.ts";
 import { dealStepUrl } from "./home-steps.ts";
 import type { DB } from "./next-database.d.ts";
 
@@ -46,6 +47,29 @@ export async function readDocAttention(
 	const byItem = new Map(attention.map((item) => [item.item_id, item]));
 	for (const item of attention)
 		if (item.proposal_id) byItem.set(`suggestion:${item.proposal_id}`, item);
+
+	const releasedProposalIds = attention
+		.filter((item) => item.source_kind === "proposal")
+		.map((item) => item.source_id);
+	const workflows = await db
+		.selectFrom("proposal as p")
+		.innerJoin(
+			authorizedProposalRoutes.as("route"),
+			"route.proposal_id",
+			"p.id",
+		)
+		.innerJoin("deal as d", "d.id", "p.deal_id")
+		.select([
+			"p.id",
+			"p.what",
+			"p.due_on",
+			"d.name as record_name",
+			"route.ball_user_id",
+			"route.ball_display_name",
+		])
+		.where("p.kind", "=", "workflow_step")
+		.where(sql<boolean>`p.id = any(${releasedProposalIds}::uuid[])`)
+		.execute();
 
 	const items = cards.flatMap((card) => {
 		if (card.section !== "inbox") return [];
@@ -100,6 +124,20 @@ export async function readDocAttention(
 	});
 	const prioritized = [
 		...items,
+		...workflows.map(({ id, what, ...facts }) => {
+			const itemId = `suggestion:${id}`;
+			return {
+				record: attentionSource(
+					id,
+					what ?? "Review suggestion",
+					`/inbox/card/${encodeURIComponent(itemId)}?exact=1`,
+				),
+				kind: "follow_up",
+				tier: byItem.get(itemId)?.tier ?? null,
+				days_late: null,
+				...facts,
+			} satisfies Item;
+		}),
 		...deals.map(
 			({ id, name, attention }) =>
 				({

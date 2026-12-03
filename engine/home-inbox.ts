@@ -875,14 +875,14 @@ async function readInboxSnapshot(
 			b.activity_at.localeCompare(a.activity_at) ||
 			a.item_id.localeCompare(b.item_id),
 	);
-	return { items, attention, today, stepCount: rows.length };
+	return { items, attention, today, stepRows: rows };
 }
 
 export async function readHomeInbox(
 	...args: Parameters<typeof readInboxSnapshot>
 ) {
 	const [, , view] = args;
-	const { items, attention, today, stepCount } = await readInboxSnapshot(
+	const { items, attention, today, stepRows } = await readInboxSnapshot(
 		...args,
 	);
 	const contract = {
@@ -917,7 +917,7 @@ export async function readHomeInbox(
 			const { card, days_late } = homeCardTiming(item, today);
 			return { ...card, days_late };
 		}),
-		truncated: stepCount > LIMIT || items.length > LIMIT,
+		truncated: stepRows.length > LIMIT || items.length > LIMIT,
 		limit: LIMIT,
 		working_collapsed: true,
 	} satisfies HomeInbox<{ item_id: string }>;
@@ -928,7 +928,7 @@ export async function readHomeAttentionInbox(
 	userId: string,
 	at: string,
 ) {
-	const { items, attention, today } = await readInboxSnapshot(
+	const { items, attention, today, stepRows } = await readInboxSnapshot(
 		db,
 		userId,
 		"home-inbox.v6",
@@ -936,9 +936,17 @@ export async function readHomeAttentionInbox(
 		undefined,
 		true,
 	);
+	const buildingSteps = new Set(
+		stepRows.filter((step) => step.property_id !== null).map((step) => step.id),
+	);
 	const cards = items.flatMap((item) => {
 		const { reason, days_late } = homeCardTiming(item, today);
-		return reason ? [] : [{ ...item, days_late }];
+		if (reason) return [];
+		const open_url =
+			item.action_id && buildingSteps.has(item.action_id)
+				? `/?card=${encodeURIComponent(item.item_id)}`
+				: item.open_url;
+		return [{ ...item, days_late, open_url }];
 	});
 	return { cards, attention };
 }

@@ -147,3 +147,65 @@ test("Doc reads released Attention, exact links, and overdue work for its claim 
 	);
 	assert.deepEqual((await businessState()).rows, before);
 });
+
+test("Doc counts released workflow suggestions and links to their exact review", async (t) => {
+	await setup();
+	t.after(cleanup);
+	const suggestion = randomUUID();
+	const access = await issue(owner);
+	const request = send(access.credential, await claim(owner));
+	const baseline = await tool(request, "attention_summary", {});
+	await db.query(`
+		begin;
+		set local engine.job = 'workflow_suggestions';
+		insert into proposal (id, kind, deal_id, what, evidence, proposed_by_job)
+		values ('${suggestion}', 'workflow_step', '${deal}', 'Check the floor plan', 'Synthetic evidence', 'workflow_suggestions');
+		insert into attention_release_assignment (recipient_id, source_kind, source_id, tier, release_at)
+		values ('${owner}', 'proposal', '${suggestion}', 2, now() - interval '1 day');
+		commit;
+	`);
+
+	const summary = await tool(request, "attention_summary", {});
+	assert.partialDeepStrictEqual(
+		summary.items.find(
+			({ ref }: { ref: { id: string } }) => ref.id === suggestion,
+		),
+		{
+			kind: "follow_up",
+			tier: 2,
+			ball_user_id: owner,
+			ball_display_name: "Example One",
+			href: `/inbox/card/suggestion%3A${suggestion}?exact=1`,
+		},
+	);
+	assert.equal(summary.total, baseline.total + 1);
+});
+
+for (const linked of [true, false]) {
+	test(`Doc links to the exact Home card for a building follow-up ${linked ? "with" : "without"} a deal`, async (t) => {
+		await setup();
+		t.after(cleanup);
+		const building = randomUUID();
+		const step = randomUUID();
+		await db.query(`
+			begin;
+			set local engine.job = 'old_system';
+			insert into property (id, address) values ('${building}', '100 Example Way');
+			${linked ? `insert into deal_property (deal_id, property_id) values ('${deal}', '${building}');` : ""}
+			insert into next_step (id, property_id, owner_party_id, what)
+			values ('${step}', '${building}', '${owner}', 'Check the building access');
+			commit;
+		`);
+		const access = await issue(owner);
+		const summary = await tool(
+			send(access.credential, await claim(owner)),
+			"attention_summary",
+			{},
+		);
+
+		assert.partialDeepStrictEqual(
+			summary.items.find(({ ref }: { ref: { id: string } }) => ref.id === step),
+			{ kind: "follow_up", href: `/?card=next_action%3A${step}` },
+		);
+	});
+}
