@@ -46,7 +46,7 @@ import {
   takeCoveredStep,
   undoAutomaticCompletion,
 } from "./dashboard-read";
-import { DealBreakdown, DealsAttention, homeDealsQueryKey, useHomeDeals } from "./deals-tile";
+import { DealBreakdown, DealsAttention, homeDealReviewQueryKey, homeDealsQueryKey, useHomeDeals } from "./deals-tile";
 import { createDraftEdits, type DraftEdits } from "./draft-edits.ts";
 import { DropReason } from "./drop-reason.tsx";
 import { dropCategoryForItem } from "./drop-reasons.ts";
@@ -137,6 +137,7 @@ const liveTileKeys = [
   ["home-meetings"],
   ["home-tours", homeToursQueryKey],
   ["home-deals", homeDealsQueryKey],
+  ["home-deals", homeDealReviewQueryKey],
   ["home-leads"],
   ["home-coming-up"],
 ] as const;
@@ -2658,14 +2659,14 @@ function Inbox({
                 </div>
                 <strong
                   className="home-kpi-num"
-                  title={deals.data?.review.open == null ? "Active Deals unavailable" : undefined}
+                  title={deals.data?.review?.open == null ? "Active Deals count unavailable" : undefined}
                 >
-                  {deals.data?.review.open ?? "—"}
+                  {deals.data?.review?.open ?? "—"}
                 </strong>
                 <span className={(deals.data?.attention.length ?? 0) > 0 ? "home-kpi-sub warn" : "home-kpi-sub"}>
                   {deals.isError && !deals.data
                     ? "Deals unavailable."
-                    : dealsKpiSubtext(deals.data?.review.parked ?? 0, deals.data?.attention.length ?? 0)}
+                    : dealsKpiSubtext(deals.data?.review?.parked ?? 0, deals.data?.attention.length ?? 0)}
                 </span>
               </button>
               <NewLeadsKpiTile enabled={redesigned} />
