@@ -3310,6 +3310,7 @@ function LocalFilingCard({
   onBoth,
   onChoosePath,
   pendingApproval,
+  // eslint-disable-next-line no-restricted-syntax -- This ID permits a manual retry only for the same approval.
   retryApproval,
 }: {
   id: string;
