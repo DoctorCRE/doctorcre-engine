@@ -36,6 +36,7 @@ import {
 	fit,
 	fitting,
 	isAmount,
+	isChangeId,
 	isInstant,
 	isStoredText,
 	isText,
@@ -44,6 +45,7 @@ import {
 	orNull,
 } from "./request-shape.ts";
 import { SaveRefusal } from "./save.ts";
+import { latestChange } from "./seen-change.ts";
 
 const kinds = [
 	"next_step",
@@ -113,6 +115,9 @@ const decision = {
 	decision: (v: unknown): v is "accept" | "dismiss" =>
 		v === "accept" || v === "dismiss",
 	edits: optional(fitting(edits)),
+	seen_current_step: clearable(
+		fitting({ next_step_id: isUuid, change_id: isChangeId }),
+	),
 	deal_id: optional(isUuid),
 	vendor_id: optional(isUuid),
 	reason: optional(isText),
@@ -600,6 +605,15 @@ export const proposalDecisions = new Hono<NextSaveEnv>().post(
 				}
 				const accepts = r.decision === "accept";
 				const filing = filingKinds.includes(p.kind);
+				const callFollowUp = p.deal_id !== null && p.activity_kind === "call";
+				const seen = r.seen_current_step;
+				if (
+					seen !== undefined &&
+					(!accepts || !callFollowUp || p.kind !== "next_step")
+				)
+					return fail(400, "invalid_field_value", {
+						fields: ["seen_current_step"],
+					});
 				if (
 					(r.edits && !opensStep(p.kind)) ||
 					(r.deal_id && !filing) ||
@@ -647,7 +661,6 @@ export const proposalDecisions = new Hono<NextSaveEnv>().post(
 				const { owner_party_id: editedOwner, what, due_on } = r.edits ?? {};
 				const ownerEdit = isUuid(editedOwner) ? editedOwner : undefined;
 				const owner = ownerEdit ?? p.owner_party_id;
-				const callFollowUp = p.deal_id !== null && p.activity_kind === "call";
 				// Accepting saves one step, so the person's other suggested steps on the thread are recorded as replaced.
 				const replaced =
 					accepts && p.kind === "next_step"
@@ -710,6 +723,19 @@ export const proposalDecisions = new Hono<NextSaveEnv>().post(
 											: matchingOrdinary?.matches
 												? matchingOrdinary
 												: undefined;
+										if (seen !== undefined) {
+											const current_version = merged
+												? ((await latestChange(tx, "next_step", merged.id)) ??
+													0)
+												: null;
+											if (
+												seen?.next_step_id.toLowerCase() !== merged?.id ||
+												(seen && seen.change_id !== current_version)
+											)
+												return fail(409, "version_conflict", {
+													current_version,
+												});
+										}
 										if (merged) {
 											await sql`select set_config('engine.proposal_merged_step', ${merged.id}, true)`.execute(
 												tx,

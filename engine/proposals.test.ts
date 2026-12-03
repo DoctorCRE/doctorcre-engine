@@ -524,6 +524,7 @@ test("accepting a step from a recorded call keeps the proposal's original eviden
 	assert.equal(stored, 201);
 	const [accepted] = await decide(p.proposal_id, {
 		edits: { what: "Send the revised plan" },
+		seen_current_step: null,
 	});
 	assert.equal(accepted, 200);
 	assert.deepEqual(
@@ -537,6 +538,94 @@ test("accepting a step from a recorded call keeps the proposal's original eviden
 	);
 	assert.equal((await endAcceptedStep("partner_a", p.proposal_id))[0], 200);
 });
+
+for (const slot of ["ordinary step", "call follow-up"] as const) {
+	test(`accepting a call suggestion checks the version of the matching ${slot}`, async () => {
+		const deal = randomUUID();
+		const call = randomUUID();
+		const proposal = randomUUID();
+		const what = "Send the example plan";
+		await db.query(`begin;
+			select set_config('engine.job', 'old_system', true), set_config('engine.user_id', '${USER}', true);
+			insert into deal (id, name, owner_user_id) values ('${deal}', 'Example call merge with ${slot}', '${USER}');
+			insert into activity (id, kind, happened_at) values ('${call}', 'call', '2025-01-01');
+			insert into activity_about (activity_id, deal_id) values ('${call}', '${deal}');
+			insert into proposal (id, kind, activity_id, activity_kind, proposed_by_job, deal_id,
+				what, evidence, owner_party_id, due_on, due_source)
+			values ('${proposal}', 'next_step', '${call}', 'call', 'old_system', '${deal}',
+				'${what}', 'Please send the example plan.', '${USER}', '2026-12-10', 'stated');
+			commit;`);
+		const [created, step] = await save({ user: "partner_a" }, "next-steps", {
+			idempotency_key: randomUUID(),
+			deal_id: deal,
+			what,
+			due_on: "2026-12-08",
+			...(slot === "call follow-up" && {
+				call: {
+					activity_id: call,
+					evidence_quote: "Please send the example plan.",
+				},
+			}),
+		});
+		assert.equal(created, 201, JSON.stringify(step));
+		const editDate = (version: unknown, due_on: string) =>
+			save({ user: "partner_b" }, `next-steps/${step.next_step_id}/changes`, {
+				idempotency_key: randomUUID(),
+				seen_change_id: version,
+				strict_version: true,
+				due_on,
+			});
+		const [edited, edit] = await editDate(step.change_id, "2026-12-09");
+		assert.equal(edited, 200, JSON.stringify(edit));
+		assert.notEqual(edit.change_id, step.change_id);
+		const proof = {
+			next_step_id: step.next_step_id,
+			change_id: edit.change_id,
+		};
+		assert.partialDeepStrictEqual(
+			await decide(proposal, { decision: "dismiss", seen_current_step: proof }),
+			[400, { error: "invalid_field_value", fields: ["seen_current_step"] }],
+		);
+		for (const seen_current_step of [
+			{ ...proof, change_id: step.change_id },
+			{ ...proof, next_step_id: randomUUID() },
+			null,
+		]) {
+			assert.partialDeepStrictEqual(
+				await decide(proposal, { seen_current_step }),
+				[409, { error: "version_conflict", current_version: edit.change_id }],
+			);
+		}
+		const state = async () =>
+			(
+				await db.query(
+					`select p.status, s.id, s.due_on::text
+				from proposal p join next_step s on s.deal_id = p.deal_id
+				where p.id = $1`,
+					[proposal],
+				)
+			).rows;
+		assert.deepEqual(await state(), [
+			{ status: "pending", id: step.next_step_id, due_on: "2026-12-09" },
+		]);
+
+		const body = { idempotency_key: randomUUID(), seen_current_step: proof };
+		const [accepted, receipt] = await decide(proposal, body);
+		assert.equal(accepted, 200, JSON.stringify(receipt));
+		assert.deepEqual(receipt.created, { next_step_id: step.next_step_id });
+		assert.deepEqual(await state(), [
+			{ status: "accepted", id: step.next_step_id, due_on: "2026-12-10" },
+		]);
+		assert.deepEqual(await decide(proposal, body), [
+			200,
+			{ ...receipt, replayed: true },
+		]);
+		assert.partialDeepStrictEqual(
+			await decide(proposal, { ...body, seen_current_step: null }),
+			[409, { error: "key_reuse" }],
+		);
+	});
+}
 
 test("an accepted next step keeps its proposed owner or defaults to the partner who accepts it", async () => {
 	const activity = id(58);
@@ -859,6 +948,10 @@ for (const decision of ["accept", "dismiss"] as const) {
 }
 
 test("filing accepts the suggested deal, requires a correction reason, and never creates a deal", async () => {
+	const countDeals = async () =>
+		(await db.query<{ count: number }>("select count(*)::int from deal"))
+			.rows[0]?.count;
+	const before = await countDeals();
 	const [, p] = await propose({ kind: "file_to_deal", deal_id: DEAL });
 	assert.equal((await decide(p.proposal_id, {}))[0], 200);
 	const [, fresh] = await propose({ kind: "possible_new_deal" });
@@ -879,10 +972,7 @@ test("filing accepts the suggested deal, requires a correction reason, and never
 		)[0],
 		200,
 	);
-	assert.equal(
-		(await db.query("select count(*)::int as n from deal")).rows[0].n,
-		2,
-	);
+	assert.equal(await countDeals(), before);
 	assert.deepEqual(
 		(
 			await db.query(
