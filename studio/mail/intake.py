@@ -1,0 +1,406 @@
+from collections import Counter, defaultdict
+from datetime import datetime
+from hashlib import sha256
+from html import unescape
+import io
+import json
+import re
+from urllib.parse import parse_qs, unquote, urlencode, urlsplit
+from zipfile import BadZipFile, ZipFile
+
+from .agenda import agenda
+from .engine import JobError
+from .outlook import ADDRESS, addresses, iso
+from .state import key
+
+
+LEAD_LABELS = {"name": "Name", "email": "Email", "phone": "Phone",
+               "street_address": "Street Address", "city": "City", "request": "Request"}
+KEEP = 30 * 86400
+
+
+def message_id(mail):
+    return (mail.get("message_id") or "").strip().strip("<>")
+
+
+def full_text(mail):
+    return (mail.get("body_kind") in {"full", "body"}
+            and mail.get("body_completeness") not in {"preview", "partial"}
+            and mail.get("body") is not None)
+
+
+def lead_notice(body, sender, labels):
+    fields = {value.strip().casefold(): field for field, value in labels.items()}
+    names = "|".join(re.escape(name) for name in sorted(fields, key=len, reverse=True))
+    anchor = r"^[ \t]*" if labels == LEAD_LABELS else r"(?<!\S)"
+    found = list(re.finditer(rf"{anchor}({names})[ \t]*:", body, re.I | re.M))
+    facts, spans = {}, {}
+    for index, match in enumerate(found):
+        field = fields[match[1].casefold()]
+        end = found[index + 1].start() if index + 1 < len(found) else len(body)
+        value = body[match.end():end].lstrip(" \t").split("\n", 1)[0].strip()
+        chunks = re.split(r"\s+·\s+", value)
+        if field in facts:
+            return {}
+        facts[field] = chunks[0]
+        spans[field] = (match.start(1), match.end() + len(body[match.end():end].split("\n", 1)[0]))
+        for extra in chunks[1:]:
+            kind = ("email" if ADDRESS.fullmatch(extra)
+                    else "phone" if re.fullmatch(r"\+?[\d ().-]+", extra) else None)
+            if kind:
+                if kind in facts:
+                    return {}
+                facts[kind] = extra
+                spans[kind] = spans[field]
+    if not facts.get("name") or ("request" in labels and not facts.get("request")):
+        return {}
+    prospect = {"kind": "person", "name": facts["name"]}
+    address = facts.get("email", "").lower()
+    if ADDRESS.fullmatch(address) and address != sender:
+        prospect["email"] = address
+    raw_phone = facts.get("phone", "")
+    phone = re.sub(r"[ ().-]", "", raw_phone)
+    if re.fullmatch(r"[2-9]\d{2}[2-9]\d{6}", phone):
+        phone = "+1" + phone
+    elif re.fullmatch(r"1[2-9]\d{2}[2-9]\d{6}", phone):
+        phone = "+" + phone
+    if re.fullmatch(r"\+(?:1[2-9]\d{2}[2-9]\d{6}|[2-9]\d{6,14})", phone):
+        prospect["phone"] = phone
+    if facts.get("street_address") and facts.get("city"):
+        prospect.update(street_address=facts["street_address"], city=facts["city"])
+    if len(prospect) == 2:
+        return {}
+    selected = [span for field, span in spans.items() if field in prospect or field == "request"]
+    return {"kind": "lead_source", "prospect": prospect,
+            "evidence": body[min(a for a, _ in selected):max(b for _, b in selected)].strip()}
+
+
+def clean_links(text):
+    def unwrap(match):
+        token = unescape(match[0])
+        try:
+            wrapped = urlsplit(token)
+            if (wrapped.hostname or "").endswith(".safelinks.protection.outlook.com"):
+                destination = parse_qs(wrapped.query).get("url", [])
+                if len(destination) == 1 and urlsplit(destination[0]).scheme in {"http", "https"}:
+                    return destination[0]
+        except ValueError:
+            pass
+        return token
+    return re.sub(r"https?://[^\s<>\"']+", unwrap, text)
+
+
+def email_links(body):
+    links = {}
+    for raw in re.findall(r"https?://[^\s<>\"']+", clean_links(body), re.I):
+        url = raw.rstrip(".,;!?)]")
+        try:
+            parsed = urlsplit(url)
+        except ValueError:
+            continue
+        if not re.fullmatch(r"[A-Za-z0-9.-]+(?::\d+)?", parsed.netloc) or re.search(r"[\\\x00-\x1f\x7f]", unquote(url)):
+            continue
+        host = parsed.hostname
+        if host in {"loopnet.com", "costar.com", "crexi.com"} or host.endswith((".loopnet.com", ".costar.com", ".crexi.com")):
+            links[url] = "listing"
+        elif host in {"drive.google.com", "docs.google.com", "dropbox.com", "onedrive.live.com", "sharepoint.com", "box.com"} or host.endswith((".dropbox.com", ".sharepoint.com", ".box.com")):
+            links[url] = "shared_folder" if "/folders/" in parsed.path.lower() else "document"
+        if len(links) == 20:
+            break
+    return sorted((kind, url) for url, kind in links.items())
+
+
+def deal_document(data):
+    if data.startswith(b"%PDF-"):
+        return b"%%EOF" in data[-1024:]
+    if data.startswith(bytes.fromhex("d0cf11e0a1b11ae1")):
+        return True
+    if data.startswith(b"PK\x03\x04"):
+        try:
+            with ZipFile(io.BytesIO(data)) as archive:
+                names = archive.namelist()
+                return "[Content_Types].xml" in names and any(n.startswith(("word/", "xl/", "ppt/")) for n in names)
+        except BadZipFile:
+            pass
+    return False
+
+
+def linked_deal(mail, routed):
+    folder_names = set()
+    for path in mail.get("folders", []):
+        parts = path.casefold().split("/")
+        folder_names.update(parts[i + 1] for i, part in enumerate(parts[:-1]) if part == "active deals")
+    if len(folder_names) != 1 or not routed:
+        return None
+    people = [routed["sender"], *routed.get("recipients", [])]
+    clients = {ident for p in people if not p.get("internal")
+               for ident in (p.get("client_party_ids") or
+                             ([p["party_id"]] if p.get("role") == "client" and p.get("party_id") else []))}
+    if len(clients) != 1:
+        return None
+    matches = [row["deal_id"] for row in routed["open_deals"]
+               if row.get("client_party_id") in clients and (row.get("name") or "").casefold() in folder_names]
+    return matches[0] if len(matches) == 1 else None
+
+
+def sent_captures(snapshot, bindings, state):
+    by_item, by_message, by_binding = defaultdict(set), defaultdict(set), defaultdict(set)
+    captures = {}
+    for mail in snapshot.sent:
+        mid, item = message_id(mail), mail.get("sent_item_id")
+        if not mid or not item:
+            continue
+        binding, mailbox = mail.get("binding_id"), mail.get("mailbox_user_id")
+        if bindings[mailbox, binding] != 1:
+            binding = None
+        observed = mail.get("sent_at")
+        if observed:
+            try:
+                if datetime.fromisoformat(observed).utcoffset() is None:
+                    raise ValueError("naive_sent_time")
+            except ValueError:
+                binding, observed = None, None
+        by_item[item].add((mid, binding, observed))
+        by_message[mid].add(item)
+        if binding:
+            by_binding[binding].add(item)
+        captures[mail["id"]] = (mid, item, binding, observed)
+
+    ambiguity = state.setdefault("sent_capture_ambiguity", {})
+    for field, groups in (("items", by_item), ("messages", by_message), ("bindings", by_binding)):
+        ambiguity[field] = sorted(set(ambiguity.get(field, ())) | {name for name, values in groups.items() if len(values) > 1})
+    return {
+        row: {"sent_item_id": item, "sent_at": observed,
+              "binding_id": None if (item in ambiguity["items"] or mid in ambiguity["messages"]
+                                     or binding in ambiguity["bindings"]) else binding}
+        for row, (mid, item, binding, observed) in captures.items()
+        if len({details[0] for details in by_item[item]}) == 1
+    }
+
+
+class Intake:
+    def __init__(self, config, state, save, door, now):
+        self.config, self.state, self.save, self.door = config, state, save, door
+        self.at = int(now.timestamp())
+        self.scope = f"{config.owner}|{config.account}"
+        self.failed = False
+        book = state.setdefault("engine_mail", {})
+        self.emails = book.setdefault("emails", {})
+        self.notes = book.setdefault("notes", {})
+        self.files = book.setdefault("files", {})
+
+    def identity(self, *parts):
+        return key("engine", self.scope, *parts)
+
+    def answer(self, entry, reply):
+        if reply.retry or reply.error in {"email_not_stored", "file_not_uploaded"}:
+            self.failed = True
+            return
+        entry["outcome"] = reply.body.get("status", "stored") if reply.ok else "refused"
+        if reply.body.get("activity_id"):
+            entry["activity_id"] = reply.body["activity_id"]
+
+    def sources(self):
+        reply = self.door("GET", "/jobs/leads/sources", None)
+        if not reply.ok or not isinstance(reply.body.get("senders"), list):
+            self.failed = True
+            return None
+        result = {}
+        for source in reply.body["senders"]:
+            sender = source.get("address") or source.get("domain")
+            fields = source.get("fields") or LEAD_LABELS
+            if sender and "name" in fields and fields.keys() <= LEAD_LABELS.keys():
+                result[sender.lower()] = fields
+        return result
+
+    def stage(self, snapshot, sources, bindings):
+        offers = {}
+        captures = sent_captures(snapshot, bindings, self.state)
+        high = self.state.get("high_water") or self.at
+        since = min(high - 6 * 3600, self.at - 48 * 3600)
+        copied = set()
+        for request in self.state.get("requests", {}).values():
+            if (request.get("verb") == "log-activity" and request.get("acknowledged")
+                    and request.get("disposition") != "moved_to_engine"):
+                payload = json.loads(request["payload"])
+                if payload.get("kind") in {"email_in", "email_out"}:
+                    copied.add(message_id(payload))
+        for mail in snapshot.messages:
+            mid, stamp = message_id(mail), mail.get("sent_unix")
+            sender = (mail.get("sender") or "").strip().lower()
+            if (not mid or mid in copied or not ADDRESS.fullmatch(sender) or not stamp
+                    or stamp > self.at + 300 or (stamp < since and mid not in self.emails)):
+                continue
+            sent = captures.get(mail.get("id"))
+            rank = (sent is not None, full_text(mail), len(mail.get("body") or ""))
+            if mid not in offers or rank > offers[mid][0]:
+                offers[mid] = (rank, mail, sender, sent)
+        for mid, ((_, full, _), mail, sender, sent) in offers.items():
+            entry = self.emails.setdefault(mid, {"seen": self.at, "sent": mail["sent_unix"]})
+            previous = entry.get("request")
+            if previous:
+                before = previous["email"].get("sent_capture")
+                enriched = (before and sent and not before["binding_id"] and sent["binding_id"]
+                            and before["sent_item_id"] == sent["sent_item_id"]
+                            and before.get("sent_at") in (None, sent["sent_at"]))
+                if sent and previous["kind"] == "email" and (not before or enriched):
+                    entry["request"] = self.with_sent(previous, mid, sent)
+                    entry.pop("outcome", None)
+                elif (before and before.get("binding_id") and "outcome" not in entry
+                      and (mid in self.state["sent_capture_ambiguity"]["messages"]
+                           or before["binding_id"] in self.state["sent_capture_ambiguity"]["bindings"]
+                           or before["sent_item_id"] in self.state["sent_capture_ambiguity"]["items"])):
+                    entry["request"] = self.with_sent(previous, mid, {**before, "binding_id": None})
+                continue
+            recipients = [{"address": address, "kind": kind} for field, kind in
+                          (("recipients", "to"), ("cc", "cc")) for address in addresses(mail.get(field))]
+            external = sender.rpartition("@")[2] != self.config.internal_domain
+            if self.at - entry["seen"] < 7200 and not (full and (external or recipients)):
+                continue
+            if sources is None and external:
+                continue
+            body = clean_links(mail.get("body") or mail.get("preview") or "")
+            email = {"message_id": mid, "sender": sender, "recipients": recipients,
+                     "subject": mail.get("subject") or "", "body": body}
+            for name in ("sender_name", "conversation_id"):
+                if mail.get(name):
+                    email[name] = mail[name]
+            if full and all(isinstance(mail.get(name), str) for name in ("authored", "history")):
+                email.update({name: mail[name] for name in ("authored", "history")})
+            labels = (sources or {}).get(sender) or (sources or {}).get(sender.rpartition("@")[2])
+            lead = lead_notice(body, sender, labels) if labels and full and external else {}
+            request = {"idempotency_key": self.identity(mid, "lead-intake" if lead else "activity"), "kind": "email",
+                       "happened_at": iso(mail["sent_unix"]), "email": email, **lead}
+            entry["request"] = self.with_sent(request, mid, sent) if sent else request
+            if lead and "authored" in email:
+                entry["send_lead_split"] = True
+
+    def with_sent(self, request, mid, sent):
+        return {**request, "idempotency_key": self.identity(mid, "activity-sent", json.dumps(sent, sort_keys=True)),
+                "email": {**request["email"], "sent_capture": sent}}
+
+    def send_mail(self, sources):
+        for mid, entry in self.emails.items():
+            request = entry.get("request")
+            if not request or "outcome" in entry:
+                continue
+            if request["kind"] == "lead_source":
+                if sources is None:
+                    continue
+                lead_request = request
+                if not entry.get("send_lead_split"):
+                    lead_request = {**request, "email": {k: v for k, v in request["email"].items()
+                                                         if k not in {"authored", "history"}}}
+                reply = self.door("POST", "/jobs/leads/email-intake", lead_request)
+                if reply.ok or reply.retry or reply.error == "key_reuse":
+                    self.answer(entry, reply)
+                    self.save()
+                    continue
+                request = {"idempotency_key": self.identity(mid, "activity"), "kind": "email",
+                           "happened_at": request["happened_at"], "email": request["email"]}
+                entry["request"] = request
+                self.save()
+            self.answer(entry, self.door("POST", "/jobs/activities", request))
+            self.save()
+
+    def links(self):
+        cursor = self.state.get("engine_links_cursor")
+        query = {"limit": 200}
+        if cursor:
+            query["after"] = cursor
+        response = self.door("GET", "/jobs/filed-emails?" + urlencode(query), None)
+        if not response.ok or not isinstance(response.body.get("emails"), list):
+            self.failed = True
+            return
+        for mail in response.body["emails"]:
+            stamp = datetime.fromisoformat(mail["happened_at"]).timestamp()
+            links = email_links(mail.get("body") or "")
+            if not links or stamp < self.at - KEEP:
+                continue
+            for deal in mail["deal_ids"]:
+                activity = mail["activity_id"]
+                self.notes.setdefault(f"{activity}|{deal}", {"sent": stamp, "request": {
+                    "kind": "note", "idempotency_key": self.identity("links", activity, deal),
+                    "happened_at": mail["happened_at"], "about": [{"deal_id": deal}],
+                    "summary": "\n".join(["Links from matched email", *(f"{kind}: {url}" for kind, url in links)]),
+                }})
+        self.save()
+        for row in self.notes.values():
+            if "outcome" not in row:
+                self.answer(row, self.door("POST", "/jobs/activities", row["request"]))
+        if all("outcome" in row for row in self.notes.values()):
+            self.state["engine_links_cursor"] = response.body.get("next_cursor")
+        self.save()
+
+    def attachments(self, snapshot, load, routing):
+        messages = {row.get("id"): row for row in snapshot.messages}
+        total, count = 0, 0
+        for attachment in snapshot.attachments:
+            if count == 50 or total >= 100 * 1024 * 1024:
+                break
+            mail = messages[attachment["message_id"]]
+            mid = message_id(mail)
+            ident = f"{mid}/{attachment['id']}"
+            if (not mid or ident in self.files or self.at - KEEP > (mail.get("sent_unix") or 0)
+                    or not attachment.get("name_verified")):
+                continue
+            deal = linked_deal(mail, routing.get(mid))
+            if not deal or not attachment.get("name"):
+                continue
+            data = load(attachment["path"])
+            if not data or len(data) > 25 * 1024 * 1024 or len(data) != attachment["size"] or not deal_document(data):
+                continue
+            count += 1
+            total += len(data)
+            digest = sha256(data).hexdigest()
+            reply = self.door("PUT", f"/jobs/files/{digest}", data)
+            if not reply.ok:
+                self.failed |= reply.retry
+                continue
+            self.files[ident] = {"sent": self.at, "sha256": digest, "name": attachment["name"],
+                                 "message_id": mid, "deal_id": deal}
+            self.save()
+        for ident, row in list(self.files.items()):
+            if "outcome" in row:
+                continue
+            mid = row.get("message_id")
+            email = self.emails.get(mid or "", {})
+            if email and "outcome" not in email:
+                continue
+            if email.get("outcome") == "refused":
+                mid = None
+            request = {k: row[k] for k in ("sha256", "name", "deal_id")}
+            request.update(kind="other", idempotency_key=self.identity("attachment", mid or "", row["deal_id"], row["sha256"]))
+            if mid:
+                request["message_id"] = mid
+            reply = self.door("POST", "/jobs/attachments", request)
+            if reply.error == "file_not_uploaded":
+                del self.files[ident]
+                self.failed = True
+            else:
+                self.answer(row, reply)
+            self.save()
+
+
+def capture(config, state, save, door, snapshot, now, attachment, routing=None, bindings=None):
+    worker = Intake(config, state, save, door, now)
+    sources = worker.sources()
+    worker.stage(snapshot, sources, bindings if bindings is not None else Counter())
+    save()
+    worker.send_mail(sources)
+    try:
+        worker.attachments(snapshot, attachment, routing() if callable(routing) else routing or {})
+    except (OSError, JobError):
+        worker.failed = True
+    worker.links()
+    published = door("PUT", "/jobs/calendar/agenda", agenda(snapshot.events, snapshot.meta, config, now))
+    if not published.ok and published.error != "agenda_superseded":
+        worker.failed = True
+    if not worker.failed:
+        state["high_water"] = worker.at
+        for entries in (worker.emails, worker.notes, worker.files):
+            for ident, entry in list(entries.items()):
+                if "outcome" in entry and entry.get("sent", worker.at) < worker.at - KEEP:
+                    del entries[ident]
+    save()
+    return not worker.failed

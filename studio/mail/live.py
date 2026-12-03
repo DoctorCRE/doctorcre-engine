@@ -1,0 +1,106 @@
+from dataclasses import dataclass
+import json
+from random import uniform
+from queue import Empty, Full, Queue
+from threading import Thread
+from time import monotonic, sleep
+from urllib.parse import urlencode
+
+from .engine import credentials
+
+
+@dataclass(frozen=True)
+class Cursor:
+    epoch: str
+    seq: int
+
+    def after(self):
+        return f"{self.epoch}:{self.seq}"
+
+
+def listen(connect, request, *, now=monotonic, pause=sleep, jitter=uniform, errors=(OSError,)):
+    cursor, delay = None, 1
+    while True:
+        try:
+            with connect(cursor.after() if cursor else None) as socket:
+                ping_at, waiting = now() + 30, False
+                while True:
+                    remaining = ping_at - now()
+                    if remaining <= 0:
+                        if waiting:
+                            raise ConnectionError("live_heartbeat_timeout")
+                        socket.send("ping")
+                        ping_at, waiting = now() + 30, True
+                        continue
+                    try:
+                        message = socket.recv(timeout=remaining)
+                    except TimeoutError:
+                        continue
+                    if message == "pong":
+                        waiting, delay = False, 1
+                        continue
+                    try:
+                        frame = json.loads(message)
+                    except ValueError:
+                        continue
+                    if not isinstance(frame, dict):
+                        continue
+                    seq, kind, epoch = frame.get("seq"), frame.get("type"), frame.get("epoch")
+                    if type(seq) is not int or not 0 <= seq <= 2**53 - 1:
+                        continue
+                    if kind in {"reset", "hello"} and isinstance(epoch, str) and epoch and ":" not in epoch:
+                        delay = 1
+                        starting = cursor is None
+                        cursor = Cursor(epoch, seq)
+                        if starting or kind == "reset":
+                            request()
+                    elif kind == "notice" and cursor is not None and seq > cursor.seq:
+                        if frame.get("topic") == "reply_delivery":
+                            request()
+                        cursor = Cursor(cursor.epoch, seq)
+        except errors as error:
+            print(f"outlook-outbox live reconnect {type(error).__name__}", flush=True)
+            pause(jitter(delay / 2, delay))
+            delay = min(60, delay * 2)
+
+
+def run_live(credential_file, sweep):
+    from websockets.exceptions import WebSocketException
+    from websockets.sync.client import connect
+
+    requested = Queue(maxsize=1)
+
+    def request():
+        try:
+            requested.put_nowait(None)
+        except Full:
+            pass
+
+    def socket(after):
+        try:
+            url, headers = credentials(credential_file, "outlook-outbox")
+            target = url._replace(scheme="wss", path=url.path.rstrip("/") + "/jobs/live",
+                                  query=urlencode({"after": after}) if after else "")
+            return connect(target.geturl(), additional_headers=headers, user_agent_header=None, proxy=None, ping_interval=None,
+                           open_timeout=20, close_timeout=2, max_size=8192)
+        except (ValueError, KeyError):
+            raise ConnectionError("outbox_live_credentials_invalid") from None
+
+    def work():
+        delay = None
+        while True:
+            try:
+                requested.get(timeout=delay)
+            except Empty:
+                pass
+            try:
+                pending = sweep()
+                if pending:
+                    print("outlook-outbox retrying unresolved delivery", flush=True)
+                delay = 60 if pending else None
+            except Exception as error:
+                print(f"outlook-outbox sweep failed {type(error).__name__}", flush=True)
+                delay = 60
+
+    Thread(target=work, daemon=True).start()
+    listen(socket, request, errors=(OSError, WebSocketException))
