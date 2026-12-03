@@ -393,9 +393,13 @@ def capture(config, state, save, door, snapshot, now, attachment, routing=None, 
     except (OSError, JobError):
         worker.failed = True
     worker.links()
-    published = door("PUT", "/jobs/calendar/agenda", agenda(snapshot.events, snapshot.meta, config, now))
-    if not published.ok and published.error != "agenda_superseded":
+    if not snapshot.events and snapshot.meta.get("event_identities", 0) > 0:
+        print("outlook-intake calendar decode produced no events", flush=True)
         worker.failed = True
+    else:
+        published = door("PUT", "/jobs/calendar/agenda", agenda(snapshot.events, snapshot.meta, config, now))
+        if not published.ok and published.error != "agenda_superseded":
+            worker.failed = True
     if not worker.failed:
         state["high_water"] = worker.at
         for entries in (worker.emails, worker.notes, worker.files):

@@ -2,10 +2,11 @@ import json
 import sqlite3
 import unittest
 from contextlib import contextmanager
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from types import SimpleNamespace
+from unittest.mock import patch
 
 from studio.mail.agenda import agenda
 from studio.mail.engine import Reply
@@ -82,6 +83,30 @@ class SnapshotTests(unittest.TestCase):
 
 
 class IntakeTests(unittest.TestCase):
+    def test_failed_calendar_decode_keeps_saved_agenda_and_watermark(self):
+        previous = {"items": [{"title": "Existing visit"}]}
+        saved = [previous]
+
+        def replace_agenda(payload):
+            saved.append(payload)
+            return Reply(200)
+
+        door = Engine(**{"/jobs/leads/sources": {"senders": []},
+                         "/jobs/filed-emails?limit=200": {"emails": []},
+                         "/jobs/calendar/agenda": replace_agenda})
+        prior_high_water = int(NOW.timestamp()) - 60
+        state = {"high_water": prior_high_water}
+        snapshot = SimpleNamespace(messages=[], sent=[], events=[], attachments=[],
+                                   meta={"event_identities": 7, "events_decoded": 0})
+        self.assertFalse(capture(CONFIG, state, lambda: None, door, snapshot, NOW, self.fail))
+        self.assertEqual(saved, [previous])
+        self.assertEqual(state["high_water"], prior_high_water)
+
+        snapshot.meta["event_identities"] = 0
+        self.assertTrue(capture(CONFIG, state, lambda: None, door, snapshot, NOW, self.fail))
+        self.assertEqual(saved[-1]["items"], [])
+        self.assertEqual(state["high_water"], int(NOW.timestamp()))
+
     def test_retried_lead_and_note_keep_the_same_request_and_calendar_replaces(self):
         state = {}
         failures = [503, 200]
@@ -121,6 +146,32 @@ class IntakeTests(unittest.TestCase):
 
 
 class LiveTests(unittest.TestCase):
+    def test_startup_sweeps_during_upgrade_outage_and_catches_up_on_recovery(self):
+        opened, requested = [], []
+
+        @contextmanager
+        def connect(after):
+            opened.append(after)
+            if len(opened) <= 3:
+                raise ConnectionError("upgrade unavailable")
+            if len(opened) == 4:
+                self.assertEqual(requested, [1])
+            if len(opened) > 5:
+                raise LookupError("fake finished")
+            frames = iter(['{"type":"hello","epoch":"a","seq":7}'])
+
+            def receive(timeout):
+                frame = next(frames, None)
+                if frame is None:
+                    raise ConnectionError("peer closed")
+                return frame
+            yield SimpleNamespace(recv=receive)
+
+        with self.assertRaises(LookupError):
+            listen(connect, lambda: requested.append(len(opened)), pause=lambda _: None)
+        self.assertEqual(opened, [None, None, None, None, "a:7", "a:7"])
+        self.assertEqual(requested, [1, 4])
+
     def test_startup_replay_reset_and_exact_resume(self):
         opened, requested = [], []
         sets = iter([
@@ -151,6 +202,70 @@ class LiveTests(unittest.TestCase):
 
 
 class OutboxTests(unittest.TestCase):
+    def test_partial_recent_sent_defers_press_without_recording_delivery(self):
+        draft = {"draft_id": DRAFT, "version": 15, "subject": "Example reply",
+                 "body": "Thanks for the update.", "to": SENDER, "cc": PARTNER, "document_ids": []}
+        draft["sha256"] = text_digest(draft)
+        sent = {"sent_item_id": "partial-item", "sender": ACCOUNT, "subject": draft["subject"],
+                "recipients": SENDER, "cc": None, "sent_unix": int(NOW.timestamp()) - 60}
+        door = Engine(**{"/jobs/reply-drafts?limit=100": {"owner": "joe", "drafts": [draft]},
+                         "/jobs/reply-drafts?limit=100&unconfirmed=true": {"owner": "joe", "drafts": []},
+                         "/jobs/reply-draft-releases": {"releases": []}})
+        presses = []
+        with TemporaryDirectory() as directory:
+            root = Path(directory)
+            self.assertTrue(sweep(CONFIG, root, door, lambda: [sent], presses.append, lambda _: True, lambda: NOW))
+            self.assertEqual(presses, [])
+            self.assertFalse((root / "ledger.jsonl").exists())
+            self.assertFalse(any(path.endswith("/delivery") for _, path, _ in door.calls))
+
+            unrelated_mail = {**sent, "recipients": "unrelated@example.net", "cc": PARTNER}
+            distinct = [unrelated_mail, {**sent, "sent_unix": int((NOW - timedelta(days=2)).timestamp())},
+                        {**sent, "sender": PARTNER}]
+            self.assertTrue(sweep(CONFIG, root, door, lambda: distinct, presses.append, lambda _: True, lambda: NOW))
+            self.assertEqual(presses, [draft])
+
+    def test_recovers_abort_receipt_after_interruption_before_save(self):
+        reason = "aborted_before_dispatch"
+        draft = {"draft_id": DRAFT, "version": 15, "subject": "Example reply",
+                 "body": "Thanks for the update.", "to": SENDER, "cc": PARTNER, "document_ids": []}
+        draft["sha256"] = text_digest(draft)
+        endpoint = f"/jobs/reply-drafts/{DRAFT}/delivery"
+        door = Engine(**{"/jobs/reply-drafts?limit=100": {"owner": "joe", "drafts": [draft]},
+                         "/jobs/reply-drafts?limit=100&unconfirmed=true": {"owner": "joe", "drafts": []},
+                         "/jobs/reply-draft-releases": {"releases": []}, endpoint: {}})
+        presses = []
+
+        def abort(row):
+            presses.append(row)
+            return reason
+
+        def interrupt_receipt(path, value):
+            if path == receipt_path:
+                raise InterruptedError("interrupted after abort was saved to the ledger")
+            save(path, value)
+
+        with TemporaryDirectory() as directory:
+            root = Path(directory)
+            ident = key("outlook-outbox", DRAFT, "15")
+            receipt_path = root / "outbox" / (ident + ".json")
+            with patch("studio.mail.outbox.save", side_effect=interrupt_receipt):
+                with self.assertRaises(InterruptedError):
+                    sweep(CONFIG, root, door, list, abort, lambda _: True, lambda: NOW)
+            self.assertEqual(json.loads((root / "ledger.jsonl").read_text().splitlines()[-1])["state"], reason)
+            self.assertFalse(receipt_path.exists())
+            for _ in range(2):
+                self.assertFalse(sweep(CONFIG, root, door, self.fail, self.fail, self.fail, lambda: NOW))
+            approved = {**draft, "version": 19}
+            door.routes["/jobs/reply-drafts?limit=100"]["drafts"] = [approved]
+            sends = []
+            self.assertTrue(sweep(CONFIG, root, door, list, sends.append, lambda _: True, lambda: NOW))
+            self.assertEqual(sends, [approved])
+        self.assertEqual(presses, [draft])
+        self.assertEqual([body for _, path, body in door.calls if path == endpoint], [{
+            "idempotency_key": ident, "version": 15, "sha256": draft["sha256"], "status": "failed", "reason": reason,
+        }])
+
     def test_refused_legacy_receipt_blocks_a_new_revision(self):
         previous = key("outlook-outbox", DRAFT, "15")
         row = {"draft_id": DRAFT, "version": 19, "subject": "Revised example",
@@ -178,7 +293,7 @@ class OutboxTests(unittest.TestCase):
         def press(row):
             sends.append(row)
             sent.append(dict(sent_item_id="item-1", sender=ACCOUNT, subject=draft["subject"],
-                             body=draft["body"], body_kind="full", recipients=SENDER, cc=PARTNER,
+                             body=draft["body"], body_kind="full", recipients=SENDER, cc=None,
                              sent_unix=int(NOW.timestamp()), sent_at=NOW.isoformat()))
             raise OSError("the script's answer was lost")
         def record(payload):
@@ -191,7 +306,12 @@ class OutboxTests(unittest.TestCase):
             f"/jobs/reply-drafts/{DRAFT}/delivery": record,
         })
         with TemporaryDirectory() as directory:
-            for _ in range(3):
+            for _ in range(2):
+                sweep(CONFIG, Path(directory), engine, lambda: sent, press,
+                      lambda _: True, lambda: NOW)
+            self.assertEqual(receipts, [])
+            sent[0]["cc"] = PARTNER
+            for _ in range(2):
                 sweep(CONFIG, Path(directory), engine, lambda: sent, press,
                       lambda _: True, lambda: NOW)
         self.assertEqual(len(sends), 1)

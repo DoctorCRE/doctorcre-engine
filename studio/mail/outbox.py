@@ -93,6 +93,18 @@ def sent_proof(config, draft, sent, at):
     return {"sent_item_id": item["sent_item_id"], "sent_at": item.get("sent_at") or iso(item["sent_unix"])}
 
 
+def possible_recent_send(config, draft, sent, at):
+    expected = {draft["to"], draft["cc"]}
+    subject = normalize_subject(draft["subject"])
+    return any(
+        (item.get("sender") or "").lower() == config.account
+        and at - DAY <= item["sent_unix"] <= at + 5
+        and normalize_subject(item.get("subject") or "") == subject
+        and set(addresses(item.get("recipients")) + addresses(item.get("cc"))) <= expected
+        for item in sent
+    )
+
+
 def submit_receipt(door, receipt):
     body = {k: receipt[k] for k in ("idempotency_key", "sha256", "status")}
     body["version"] = receipt["base_version"]
@@ -127,17 +139,25 @@ def deliver(config, root, door, draft, rows, presses, sent, now, unconfirmed):
     return record_receipt(door, path, receipt)
 
 
+def record_abort(door, path, draft, reason):
+    receipt = {"proposal_id": draft["draft_id"], "base_version": draft["version"], "sha256": draft["sha256"],
+               "idempotency_key": draft_key(draft), "status": "failed", "reason": reason}
+    save(path, receipt)
+    return record_receipt(door, path, receipt)
+
+
 def record_receipt(door, path, receipt):
     if receipt.get("refused"):
         return False
     reply = submit_receipt(door, receipt)
     if reply.ok:
-        if receipt["status"] == "sent":
+        state = "sent" if receipt["status"] == "sent" else {
+            "aborted_before_dispatch": "not_submitted",
+            "abort_cleanup_failed": "cleanup_failed",
+        }.get(receipt.get("reason"))
+        if state:
             claim = path.parent / "claims" / (receipt["proposal_id"] + ".json")
-            save(claim, {"version": receipt["base_version"], "state": "sent"})
-        elif receipt.get("reason") == "aborted_before_dispatch":
-            claim = path.parent / "claims" / (receipt["proposal_id"] + ".json")
-            save(claim, {"version": receipt["base_version"], "state": "not_submitted"})
+            save(claim, {"version": receipt["base_version"], "state": state})
         path.unlink(missing_ok=True)
         sync(path.parent)
         return False
@@ -153,17 +173,20 @@ def check_legacy(config, draft, root, door, presses, sent, press, allowed, now, 
     ident = draft_key(draft)
     draft_id = draft["draft_id"]
     folder = root / "outbox"
-    filename = ident + ".json"
+    receipt_path = folder / (ident + ".json")
     claim = folder / "claims" / (draft_id + ".json")
-    if (folder / filename).exists() or (folder / "managed" / filename).exists():
+    if receipt_path.exists() or (folder / "managed" / receipt_path.name).exists():
         return False
     prior = read(claim)
     if prior and prior.get("state") == "sent":
         return False
     rows = [row for row in presses if row["key"] == ident]
     if rows:
-        if rows[-1]["state"] in NOT_PRESSED:
-            return False
+        reason = rows[-1]["state"]
+        if reason in NOT_PRESSED:
+            if prior and prior.get("state") in {"not_submitted", "cleanup_failed"} and prior["version"] >= draft["version"]:
+                return False
+            return record_abort(door, receipt_path, draft, reason)
         return deliver(config, root, door, draft, rows, presses, sent, now, unconfirmed)
     if unconfirmed:
         return False
@@ -174,8 +197,9 @@ def check_legacy(config, draft, root, door, presses, sent, press, allowed, now, 
         raise JobError("legacy_reply_attachments_unsupported")
     at = now.timestamp()
     print_ = fingerprint(config, draft)
-    if any(row["fingerprint"] == print_ and row["at"] >= at - DAY and row["state"] not in NOT_PRESSED
-           for row in presses):
+    latest = {row["key"]: row for row in presses}
+    if any(row["fingerprint"] == print_ and row["at"] >= at - DAY and row["state"] != "aborted_before_dispatch"
+           for row in latest.values()):
         return True
     today = now.astimezone(config.timezone).date()
     if sum(row["state"] == "pressing" and datetime.fromtimestamp(row["at"], config.timezone).date() == today
@@ -183,8 +207,8 @@ def check_legacy(config, draft, root, door, presses, sent, press, allowed, now, 
         return True
     if not allowed(draft):
         return True
-    if sent_proof(config, draft, sent(), at - DAY + 5):
-        raise JobError("reply_already_in_sent")
+    if possible_recent_send(config, draft, sent(), at):
+        raise JobError("reply_possible_match_in_sent")
     save(claim, {"key": ident, "version": draft["version"], "at": at})
     row = {"key": ident, "kind": "send", "state": "pressing", "fingerprint": print_,
            "at": int(at), "sent_item_id": None}
@@ -195,11 +219,7 @@ def check_legacy(config, draft, root, door, presses, sent, press, allowed, now, 
         return True
     if result in NOT_PRESSED:
         append_press(root, {**row, "state": result}, presses)
-        path = folder / filename
-        receipt = {"proposal_id": draft_id, "base_version": draft["version"], "sha256": draft["sha256"],
-                   "idempotency_key": ident, "status": "failed", "reason": result}
-        save(path, receipt)
-        return record_receipt(door, path, receipt)
+        return record_abort(door, receipt_path, draft, result)
     return True
 
 

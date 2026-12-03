@@ -20,6 +20,7 @@ class Cursor:
 
 def listen(connect, request, *, now=monotonic, pause=sleep, jitter=uniform, errors=(OSError,)):
     cursor, delay = None, 1
+    startup_requested = False
     while True:
         try:
             with connect(cursor.after() if cursor else None) as socket:
@@ -54,11 +55,15 @@ def listen(connect, request, *, now=monotonic, pause=sleep, jitter=uniform, erro
                         cursor = Cursor(epoch, seq)
                         if starting or kind == "reset":
                             request()
+                            startup_requested = True
                     elif kind == "notice" and cursor is not None and seq > cursor.seq:
                         if frame.get("topic") == "reply_delivery":
                             request()
                         cursor = Cursor(cursor.epoch, seq)
         except errors as error:
+            if not startup_requested:
+                request()
+                startup_requested = True
             print(f"outlook-outbox live reconnect {type(error).__name__}", flush=True)
             pause(jitter(delay / 2, delay))
             delay = min(60, delay * 2)
