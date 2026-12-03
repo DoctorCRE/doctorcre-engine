@@ -33,7 +33,11 @@ const notControls = ".card-open, a.app-layout-item, :is(h1, h2, h3, h4) a, .date
 test("body text and controls take their size from the pointer on every screen", async (t) => {
   const server = await startWorkerFixture({
     assets: await appAssetSnapshot(),
-    env: { APP_ENV: "fixture", PARTNER_APP: { fetch: async () => new Response("synthetic") } },
+    env: {
+      APP_ENV: "fixture",
+      WORKSPACE_COMMAND_CENTER_READ_ENABLED: "true",
+      PARTNER_APP: { fetch: async () => new Response("synthetic") },
+    },
   });
   t.after(() => server.close());
   const browser = await chromium.launch();
@@ -84,7 +88,11 @@ test("body text and controls take their size from the pointer on every screen", 
 test("a button whose label wraps keeps its text off the border", async (t) => {
   const server = await startWorkerFixture({
     assets: await appAssetSnapshot(),
-    env: { APP_ENV: "fixture", PARTNER_APP: { fetch: async () => new Response("synthetic") } },
+    env: {
+      APP_ENV: "fixture",
+      WORKSPACE_COMMAND_CENTER_READ_ENABLED: "true",
+      PARTNER_APP: { fetch: async () => new Response("synthetic") },
+    },
   });
   t.after(() => server.close());
   const browser = await chromium.launch();
@@ -136,7 +144,11 @@ test("a button whose label wraps keeps its text off the border", async (t) => {
 test("every left-menu label fits inside its item", async (t) => {
   const server = await startWorkerFixture({
     assets: await appAssetSnapshot(),
-    env: { APP_ENV: "fixture", PARTNER_APP: { fetch: async () => new Response("synthetic") } },
+    env: {
+      APP_ENV: "fixture",
+      WORKSPACE_COMMAND_CENTER_READ_ENABLED: "true",
+      PARTNER_APP: { fetch: async () => new Response("synthetic") },
+    },
   });
   t.after(() => server.close());
   const browser = await chromium.launch();

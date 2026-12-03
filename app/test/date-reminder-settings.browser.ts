@@ -115,7 +115,11 @@ async function mountHostPage(
 ) {
   const server = await startWorkerFixture({
     assets: await appAssetSnapshot(),
-    env: { APP_ENV: "fixture", PARTNER_APP: { fetch: async () => new Response("synthetic") } },
+    env: {
+      APP_ENV: "fixture",
+      WORKSPACE_COMMAND_CENTER_READ_ENABLED: "true",
+      PARTNER_APP: { fetch: async () => new Response("synthetic") },
+    },
   });
   t.after(() => server.close());
   const browser = await chromium.launch();

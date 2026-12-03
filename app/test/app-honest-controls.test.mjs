@@ -191,7 +191,7 @@ test('a pending recorder recheck coalesces presses and remains retryable after a
 test('honest controls fit 320px, 390px and iPad in both motion settings with 44px touch targets', async t => {
   const server = await startWorkerFixture({
     assets: await appAssetSnapshot(),
-    env: { PARTNER_APP: { fetch: async () => new Response('signed in') } },
+    env: { WORKSPACE_COMMAND_CENTER_READ_ENABLED: 'true', PARTNER_APP: { fetch: async () => new Response('signed in') } },
   });
   t.after(()=>server.close());
   const base=server.origin;
