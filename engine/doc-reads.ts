@@ -621,6 +621,54 @@ async function recordFacts(
 	}
 }
 
+type DealNote = { id: string; happened_at: string; summary: string };
+
+function noteTopic(text: string) {
+	return text.trim().toLowerCase().replace(/\s+/g, " ");
+}
+
+export async function readDealDiscrepancies(db: Transaction<DB>, deal: string) {
+	const { rows } = await sql<DealNote>`
+		select a.id, to_jsonb(a.happened_at) #>> '{}' as happened_at, a.summary
+		from activity_about link join activity a on a.id = link.activity_id
+		where link.deal_id = ${deal} and a.kind = 'note' and a.summary is not null
+		order by a.happened_at, a.id
+	`.execute(db);
+	const open: { note: DealNote; topic: string }[] = [];
+	const ids: string[] = [];
+	for (const note of rows) {
+		const text = note.summary.trim();
+		const discrepancy = /^Discrepancy:\s*(\S[\s\S]*)$/i.exec(text)?.[1];
+		if (discrepancy !== undefined) {
+			const topic = noteTopic(discrepancy.replace(/\s+differs\b[\s\S]*$/i, ""));
+			open.push({ note, topic });
+			ids.push(note.id);
+			continue;
+		}
+		const named = /^Settled:\s*(\S[\s\S]*)$/i.exec(text)?.[1];
+		if (named === undefined && !/^Settled(?:\s*—[\s\S]*)?$/i.test(text))
+			continue;
+		ids.push(note.id);
+		const topic =
+			named === undefined
+				? undefined
+				: noteTopic(named.replace(/\s+confirmed\b[\s\S]*$/i, ""));
+		const previous = open.findLastIndex(
+			({ note: earlier, topic: earlierTopic }) =>
+				earlier.happened_at !== note.happened_at &&
+				(topic === undefined || topic === earlierTopic),
+		);
+		if (previous !== -1) open.splice(previous, 1);
+	}
+	return {
+		open: open.reverse().map(({ note: { summary, happened_at } }) => ({
+			summary,
+			happened_at,
+		})),
+		ids,
+	};
+}
+
 export async function readDocRecord(
 	db: Transaction<DB>,
 	source: Source,

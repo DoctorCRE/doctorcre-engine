@@ -78,6 +78,7 @@ import {
 	describeDocMatches,
 	findDocRecords,
 	readCatchUpDeal,
+	readDealDiscrepancies,
 	readDocRecord,
 	readDocRecordPick,
 	type Source,
@@ -1428,6 +1429,7 @@ export function registerDocTools(
 		db: Transaction<DB>,
 		record: Source,
 		facts: NonNullable<Awaited<ReturnType<typeof readDocRecord>>>,
+		discrepancyIds: readonly string[],
 		{ observe, bind, incomplete }: ReadEvidence,
 	) {
 		if (!state.continuity) return;
@@ -1462,7 +1464,9 @@ export function registerDocTools(
 		if (rows.length !== facts.activity.length) incomplete();
 		bind(
 			docSourceKey(record.ref),
-			rows.map(({ id }) => ({ kind: "activity_link", id })),
+			[...new Set([...rows.map(({ id }) => id), ...discrepancyIds])].map(
+				(id) => ({ kind: "activity_link", id }),
+			),
 		);
 	}
 
@@ -1494,16 +1498,29 @@ export function registerDocTools(
 	async function readRecord(
 		db: Transaction<DB>,
 		record: Source,
-		{ observe }: ReadEvidence,
+		evidence: ReadEvidence,
 	) {
 		const facts = await readDocRecord(db, record, partner, skill?.skill);
-		if (facts && "brokerage_context" in facts)
+		if (!facts) return null;
+		if ("brokerage_context" in facts)
 			await observeKnowledge(
 				db,
 				facts.brokerage_context.mandatory_rules,
-				observe,
+				evidence.observe,
 			);
-		return facts;
+		const { kind, id } = record.ref;
+		const discrepancies =
+			kind === "deal" ? await readDealDiscrepancies(db, id) : null;
+		await captureRecordFacts(
+			db,
+			record,
+			facts,
+			discrepancies?.ids ?? [],
+			evidence,
+		);
+		return discrepancies
+			? { ...facts, open_discrepancies: discrepancies.open }
+			: facts;
 	}
 
 	function canReadDeal(id: string) {
@@ -2054,7 +2071,6 @@ export function registerDocTools(
 					}
 					state.skill_read = true;
 					state.step = `Looking up ${record.label}`;
-					await captureRecordFacts(db, record, facts, evidence);
 					return { ...facts, ...evidence.remember(record) };
 				});
 			},
@@ -2187,7 +2203,7 @@ export function registerDocTools(
 		"read",
 		{
 			description:
-				"Read a source returned by find, an exact comparison pick, or the exact deal:<id> for Catch me up, vendor:<id>, or reply_draft:<id> from turn context. For a new email use the exact skill record from turn context.",
+				"Read a source returned by find, an exact comparison pick, or the exact deal:<id> for Catch me up, vendor:<id>, or reply_draft:<id> from turn context. For a new email use the exact skill record from turn context. For deal updates, open_discrepancies lists the current discrepancies. Dated activity also includes historical notes.",
 			inputSchema: z.strictObject({
 				source,
 				paths: z.array(pathKey).min(1).optional(),
@@ -2224,7 +2240,6 @@ export function registerDocTools(
 					const facts = await readRecord(db, record, evidence);
 					if (!facts) return { status: "unavailable" };
 					state.step = `Looking up ${record.label}`;
-					await captureRecordFacts(db, record, facts, evidence);
 					recordOntology(result.evidence);
 					return {
 						...remember(record),
@@ -2263,7 +2278,6 @@ export function registerDocTools(
 					const facts = record && (await readRecord(db, record, evidence));
 					if (!record || !facts) return null;
 					state.step = `Looking up ${record.label}`;
-					await captureRecordFacts(db, record, facts, evidence);
 					return { ...facts, ...remember(record) };
 				}
 				if (vendor && source === `vendor:${vendor}`) {
@@ -2359,7 +2373,6 @@ export function registerDocTools(
 					state.step = `Looking up ${record.label}`;
 					if (pick) remember(record);
 					else observe(record.ref, true);
-					await captureRecordFacts(db, record, facts, evidence);
 				}
 				return facts;
 			}),
