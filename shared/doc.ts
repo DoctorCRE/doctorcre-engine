@@ -116,6 +116,23 @@ export type DocActionPreference =
 
 export type DocLinkCredential = { credential: string };
 
+// Versions through 5 were reported as the prompt boundary.
+export const docLinkProtocolVersion = 6;
+export type DocLinkProtocol = { installed: number | null; expected: number };
+
+export const docLinkUpdateRequiredReason = "Update Doc on this Mac";
+export const docLinkManagedCodexReason =
+	"Doc needs a Mac without managed Codex settings and a dedicated Codex home without config.toml, rules, or home instructions.";
+
+export function reportedDocLinkReason(reason: unknown) {
+	switch (reason) {
+		case docLinkUpdateRequiredReason:
+		case docLinkManagedCodexReason:
+		case "Doc link needs a Mac without managed Codex settings.":
+			return reason;
+	}
+}
+
 export type DocLinkStatus =
 	| "not_set_up"
 	| "mac_off"
@@ -157,6 +174,7 @@ export type DocLinkPresence = DocPicker & {
 	backend: DocProvider | null;
 	provider: DocProvider | null;
 	resets_at: string | null;
+	protocol?: DocLinkProtocol;
 };
 
 type StandingJobDestination =

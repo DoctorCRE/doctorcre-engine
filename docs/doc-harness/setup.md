@@ -9,6 +9,18 @@ The shared template is the Doc instructions, tool definitions, made-up test fixt
 3. Setup writes owner-only `~/Library/Application Support/DoctorCRE Doc/link.json` at mode `0600`. It records the engine origin, credential, and supported backend paths and starts or reloads the existing LaunchAgent. When reloading, setup waits for macOS to remove the old job before replacing the files. The runner reports each detected supported provider and its readiness. Rerun the appropriate command to register another CLI or update local paths. Reuse the same verified credential when the origin and link match. A rejected link needs a fresh credential. A CLI's plan and sign-in stay in that CLI.
 4. Open Ask Doc and check the available providers. On a Codex-only Mac with no saved choice, select and save Codex as first choice before sending the first question. Setup registers Codex without asking for a Claude Code install or sign-in. Send a made-up deal question and open its exact source. Repeat under Dell's login on Dell's Mac, using Dell's link and plan. Provision a future member's DoctorCRE account and record access first, then use the same steps with that member's Mac, account and plans. [Connect a Mac](../new-database.md#connect-a-mac-to-doc)
 
+## Refresh Doc link
+
+When Settings shows **Doc link update needed**, run this from the current DoctorCRE Engine checkout on the linked Mac, with the Node version and dependencies from setup.
+
+```sh
+bash scripts/install-doc-link.sh --refresh
+```
+
+Refresh verifies the saved credential and reloads the existing LaunchAgent from this checkout with the saved configuration. If the credential was revoked, use the setup instructions above to link the Mac again. Choose **Refresh Doc status** in Settings to see the new version after the Mac reports in.
+
+The Settings status comes from the Mac's most recent report. It includes the version, Claude Code and Codex chat readiness, and the synced folder projection when available. The Engine retains the last reported version while the Mac is disconnected. Apply [the protocol version migration](../../schema/add-doc-link-protocol-version.sql) before deploying the Engine that reads it.
+
 ## Mac chat sessions
 
 Use a dedicated Codex home for Doc. Create a private directory, set `CODEX_HOME` to its absolute path, and sign in there with `codex login`. Run setup from the same shell so the Link uses that home. Keep it free of `config.toml`, `rules`, `AGENTS.md`, and `AGENTS.override.md`. Codex app-server loads home configuration at startup. The Link checks the resolved directory before launching Codex. It pauses Codex if the directory is missing, is accessible to other users, resolves to the personal Codex home, or contains any of those files. Managed settings also pause Codex.

@@ -1,6 +1,11 @@
 import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
 import { type RawBuilder, sql, type Transaction } from "kysely";
 import { z } from "zod";
+import {
+	docLinkProtocolVersion,
+	docLinkUpdateRequiredReason,
+	reportedDocLinkReason,
+} from "../shared/doc.ts";
 import type { Json } from "./database.d.ts";
 import {
 	type DocLiveReady,
@@ -31,7 +36,6 @@ type DocLinkStatus =
 	| "not_set_up"
 	| "mac_off"
 	| "unavailable";
-const updateRequiredReason = "Update Doc on this Mac";
 
 export const docLinkBackends = ["claude", "codex"] as const;
 export type DocLinkBackend = (typeof docLinkBackends)[number];
@@ -44,6 +48,7 @@ export type DocReadinessCode =
 	| "doc_ready";
 type DocLinkState = {
 	issued_at: string | null;
+	protocol_version: number | null;
 	recent_claim: boolean;
 	status: DocLinkStatus;
 	backend: DocLinkBackend | null;
@@ -94,12 +99,12 @@ export function docLinkState(
 		when 'plan_limited' then 'doc_plan_limit'
 		when 'ready' then 'doc_ready'
 	end as readiness_code from (
-	select ${asText(sql.ref("issued_at"))} as issued_at, backend,
+	select ${asText(sql.ref("issued_at"))} as issued_at, backend, protocol_version,
 		(${recentClaim}) is true as recent_claim,
 		coalesce(selected.provider, backend) as provider,
 		to_jsonb(selected.resets_at) #>> '{}' as resets_at,
 		case when ${recentClaim} then
-			case when ${updateRequired} then ${updateRequiredReason}
+			case when ${updateRequired} then ${docLinkUpdateRequiredReason}
 				when selected.readiness = 'unavailable' then selected.unavailable_reason end
 		end as reason,
 		case
@@ -211,6 +216,7 @@ export async function issueDocLink(
 				readiness: null,
 				readiness_by_kind: null,
 				backend: null,
+				protocol_version: null,
 			}),
 		)
 		.execute();
@@ -226,7 +232,7 @@ export async function docLinkPresence(
 	owner: string,
 	settings?: { liveChannel: LiveChannelBinding | undefined },
 ) {
-	const { reason, recent_claim, ...link } = await tx
+	const { reason, recent_claim, protocol_version, ...link } = await tx
 		.selectFrom(docLinkState(owner).as("link"))
 		.selectAll()
 		.executeTakeFirstOrThrow();
@@ -248,14 +254,22 @@ export async function docLinkPresence(
 			? "ready"
 			: link.status;
 	const providers = await readDocCatalog(tx, owner);
+	const publicReason = settings ? reportedDocLinkReason(reason) : reason;
 	return {
 		...link,
 		status,
 		readiness_code: status === "ready" ? "doc_ready" : link.readiness_code,
-		...(reason && { reason }),
+		...(publicReason && { reason: publicReason }),
 		connected: status !== "not_set_up" && status !== "mac_off",
+		...(settings &&
+			link.issued_at && {
+				protocol: {
+					installed: protocol_version,
+					expected: docLinkProtocolVersion,
+				},
+			}),
 		providers:
-			reason === updateRequiredReason
+			reason === docLinkUpdateRequiredReason
 				? providers.map((provider) => ({
 						...provider,
 						readiness: null,
@@ -320,6 +334,7 @@ export async function recordDocPoll(
 	readiness?: Partial<DocWorkReadiness>,
 	backend?: DocLinkBackend,
 	updateRequired = false,
+	protocolVersion?: number,
 ) {
 	// A backend-only Codex poll reports a failed startup. Headerless legacy polls still refresh presence.
 	const unavailable = backend === "codex" && readiness === undefined;
@@ -341,6 +356,9 @@ export async function recordDocPoll(
 		? sql<boolean>`last_seen_at is not null`
 		: presenceDue;
 	const nextBackend = sql<DocLinkBackend | null>`coalesce(${backend ?? null}, backend)`;
+	const nextProtocol = sql<
+		number | null
+	>`coalesce(${protocolVersion ?? null}, protocol_version)`;
 	await tx
 		.updateTable("doc_link")
 		.set({
@@ -350,12 +368,14 @@ export async function recordDocPoll(
 			readiness: chatReadiness,
 			readiness_by_kind: nextReadiness,
 			backend: nextBackend,
+			protocol_version: nextProtocol,
 		})
 		.where("owner_user_id", "=", owner)
 		.where(
 			sql<boolean>`(${presenceChanged} or readiness_by_kind is distinct from ${nextReadiness}
 				or readiness is distinct from ${chatReadiness}
-				or backend is distinct from ${nextBackend})`,
+				or backend is distinct from ${nextBackend}
+				or protocol_version is distinct from ${nextProtocol})`,
 		)
 		.execute();
 }

@@ -7,6 +7,8 @@
 The owner approved this design on 2026-11-25. Check each line on a signed-in app against the practice copy, at 1280x640 and 1440x900 on a computer and at 390px on a phone, with made-up data.
 
 - [ ] **Doc link** on Settings, opened from the account menu, shows the signed-in partner's Mac status. It uses the waiting wording under [Ask a question](#ask-a-question). A ready Mac shows "Doc is ready on your Mac." The partner can make, replace or revoke their own link code. Each new code appears once.
+- [ ] Settings shows the installed Doc link version beside the Engine's expected version. An older version displays **Doc link update needed** and the [refresh command](../doc-harness/setup.md#refresh-doc-link). A link without version data shows that its version is unreported.
+- [ ] Claude Code and Codex each show their reported chat readiness. Settings shows the selected local synced folder and its status when the Mac reports a folder. When folder status is absent, Settings says no synced folder was reported. An explicit unconfigured status says no synced folder is configured. Both messages point to [Doc link setup](../doc-harness/setup.md). An offline Mac shows its last reported provider status and folder path.
 
 ## On a computer
 
