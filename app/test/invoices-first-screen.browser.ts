@@ -8,6 +8,9 @@ import { CHROMIUM_SAFETY_ARGS } from "../scripts/chromium-safety-args.mjs";
 import { appAssetSnapshot } from "../scripts/fixture-app-assets.mjs";
 import worker from "../src/worker.js";
 import { chromium } from "./browser-harness.mjs";
+import { FixtureHtmlRewriter } from "./fixtures/worker-html.ts";
+
+Object.defineProperty(globalThis, "HTMLRewriter", { configurable: true, value: FixtureHtmlRewriter });
 
 const today = "2026-10-02";
 const daysAgo = (days: number) => new Date(Date.parse(today) - days * 86_400_000).toISOString().slice(0, 10);
@@ -49,6 +52,7 @@ async function openInvoices(width: number, height: number, { partial = false } =
   const env = {
     APP_ENV: "fixture",
     GIT_SHA: "",
+    WORKSPACE_COMMAND_CENTER_READ_ENABLED: "true",
     PARTNER_APP: {
       async fetch(request: Request) {
         const path = new URL(request.url).pathname;
