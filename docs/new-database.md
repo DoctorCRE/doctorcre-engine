@@ -2395,6 +2395,10 @@ After committing the claim, the engine returns the question and up to 12 prior a
 
 A deal `read` uses one read slot and returns the current owner, phase, open next steps and up to five recent non-mail activities with summaries. From the authorized deal detail, it returns `client` as an `{ id, name }` pair or `null` and `listing_agents` as a list of `{ id, name }` pairs for participants with the `listing_agent` role. The list is empty when the deal has no listing agents. Cite these role facts with the deal's source key.
 
+The ordinary deal read, the mapped `deal_recent_activity` read, and Catch me up return the exact deal reference and a separate `open_discrepancies` list. The Engine reads saved notes linked to that deal even when they are older than the five recent activities. Each open entry keeps the note's original text and timestamp.
+
+Start a discrepancy note with `Discrepancy:`. A later `Settled` note or `Settled — confirmed with landlord` closes the most recent earlier open discrepancy. To close a specific topic, repeat the topic after `Settled:`. For example, `Settled: quoted rent confirmed at $32/sf` closes `Discrepancy: quoted rent differs`. The Engine matches the whole topic, ignoring case and repeated whitespace, and strips the `differs` or `confirmed` wording that follows the topic. A settlement must be a note on the same deal with a strictly later timestamp. A new discrepancy after settlement opens again. The saved notes stay in the deal's activity history.
+
 The tool route supports deals, leads, clients, and private mail. The signed-in route confirms note, next-step, new reply draft, and draft revision proposals.
 
 Engine code handles unattended work that can be decided from saved facts. The engine queues summaries, action titles, and filing judgments for the partner whose mail or record it is. For a shared record, use the deal or client owner, or the partner who saved the record if there is no such owner. The Mac handles [mail judgment jobs](#mail-judgment-jobs), and [Doc backup](#doc-backup) can take eligible work. Unresolved work appears on Home for a partner to handle with Doc's help.

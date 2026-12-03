@@ -78,6 +78,7 @@ import {
 	describeDocMatches,
 	findDocRecords,
 	readCatchUpDeal,
+	readDealDiscrepancies,
 	readDocRecord,
 	readDocRecordPick,
 	type Source,
@@ -1506,6 +1507,22 @@ export function registerDocTools(
 		return facts;
 	}
 
+	async function dealDiscrepancyFacts(
+		db: Transaction<DB>,
+		{ ref }: Source,
+		{ observe }: ReadEvidence,
+	) {
+		if (ref.kind !== "deal") return {};
+		const notes = await readDealDiscrepancies(db, ref.id);
+		return {
+			ref,
+			open_discrepancies: notes.map(({ id, happened_at, summary }) => {
+				observe({ kind: "activity_link", id }, true);
+				return { happened_at, summary };
+			}),
+		};
+	}
+
 	function canReadDeal(id: string) {
 		return (
 			(id === deal && (!skill || state.skill_read === true)) ||
@@ -2187,7 +2204,7 @@ export function registerDocTools(
 		"read",
 		{
 			description:
-				"Read a source returned by find, an exact comparison pick, or the exact deal:<id> for Catch me up, vendor:<id>, or reply_draft:<id> from turn context. For a new email use the exact skill record from turn context.",
+				"Read a source returned by find, an exact comparison pick, or the exact deal:<id> for Catch me up, vendor:<id>, or reply_draft:<id> from turn context. For a new email use the exact skill record from turn context. For open deal discrepancies use open_discrepancies, which includes older notes beyond recent activity.",
 			inputSchema: z.strictObject({
 				source,
 				paths: z.array(pathKey).min(1).optional(),
@@ -2230,6 +2247,7 @@ export function registerDocTools(
 						...remember(record),
 						...facts,
 						...result.facts,
+						...(await dealDiscrepancyFacts(db, record, evidence)),
 						path_evidence: result.evidence.map(({ definition }) => definition),
 					};
 				}
@@ -2253,7 +2271,11 @@ export function registerDocTools(
 						observe,
 					);
 					if (facts.activity.length) incomplete();
-					return { ...cited, ...facts };
+					return {
+						...cited,
+						...facts,
+						...(await dealDiscrepancyFacts(db, record, evidence)),
+					};
 				}
 				if (clauseContext && source === `deal:${clauseContext.id}`) {
 					const record = await readDocRecordPick(db, {
@@ -2360,6 +2382,11 @@ export function registerDocTools(
 					if (pick) remember(record);
 					else observe(record.ref, true);
 					await captureRecordFacts(db, record, facts, evidence);
+					if (record.ref.kind === "deal")
+						return {
+							...facts,
+							...(await dealDiscrepancyFacts(db, record, evidence)),
+						};
 				}
 				return facts;
 			}),
