@@ -29,6 +29,17 @@ const modes = {
 	},
 } as const;
 
+const phonePushSources = new Set([
+	"home_update",
+	"deal",
+	"deal_phase_change",
+	"next_step",
+	"critical_date",
+	"proposal",
+	"lease_version",
+	"lease_option",
+]);
+
 export async function nextTransaction<T>(
 	connectionString: string,
 	mode: keyof typeof modes,
@@ -78,6 +89,9 @@ export async function nextTransaction<T>(
 			live,
 			[...changes.flatMap(changeNotices), ...partnerPings],
 			replyDueAt === Infinity ? undefined : replyDueAt,
+			changes.some(({ table_name }) => phonePushSources.has(table_name))
+				? Date.now()
+				: undefined,
 		);
 	}
 	return result;

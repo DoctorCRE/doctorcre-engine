@@ -4,7 +4,7 @@ import { after, before, test } from "node:test";
 import { nextPartnerRead } from "../next-connection.ts";
 import { doorTest } from "../test-door.ts";
 import { readWithPlans } from "../test-read-plan.ts";
-import worker from "../worker.ts";
+import worker from "../test-worker.ts";
 import {
 	activityFindQuery,
 	decodeActivityFindCursor,
@@ -413,9 +413,9 @@ test("the Activity Find door refuses missing, repeated, overlong and invalid pag
 test("an unavailable search answers with a refusal rather than empty matches", async () => {
 	const response = await worker.request(
 		`https://engine.example.test/api/engine/deals/${deal}/activity/find?query=allowance`,
-		{ headers: { Cookie: "__Host-dealroom_session=example" } },
+		{ headers: { Cookie: "__Host-example_session=example" } },
 		{
-			CARR: {
+			TEST_SESSION: {
 				fetch: async () =>
 					Response.json({
 						actor: { slug: "joe", display: "Joe" },

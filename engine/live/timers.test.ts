@@ -315,3 +315,22 @@ test("a claim expires on schedule while another backup is running", async (t) =>
 		{ kinds: ["claim_pickup"], allowBackup: true },
 	]);
 });
+
+test("a committed push wake arms the native phone push drain", async (t) => {
+	const phonePush = t.mock.fn(async () => {});
+	const channel = channelTest(t, { LIVE_DOOR: { phonePush } });
+	const now = Date.now();
+	const response = await channel.fetch(
+		new Request("https://live-channel.internal/publish", {
+			method: "POST",
+			body: JSON.stringify({ notices: [], phonePushDueAt: now }),
+		}),
+	);
+	assert.equal(response.status, 204);
+	await channel.alarm();
+	await channel.settleBackground();
+	assert.equal(phonePush.mock.callCount(), 1);
+	await channel.alarm();
+	await channel.settleBackground();
+	assert.equal(phonePush.mock.callCount(), 1);
+});

@@ -42,7 +42,6 @@ class Config:
     work_root: Path
     claude: Path | None
     model: str
-    contact_policy: Path | None
     attachment_max_bytes: int
 
     @classmethod
@@ -61,7 +60,7 @@ class Config:
                    absolute(values["profile"]), absolute(values["decoder"]), absolute(values["engine_credentials"]),
                    absolute(values["intake_state"]), absolute(values["router_state"]), absolute(values["send_state"]),
                    absolute(values["work_root"]), absolute(values["claude"]) if values.get("claude") else None,
-                   values.get("model", "haiku"), absolute(values["contact_policy"]) if values.get("contact_policy") else None,
+                   values.get("model", "haiku"),
                    attachment_limit)
 
     @property
@@ -142,15 +141,16 @@ def run_router(config, door):
                      lambda mail, deals, today: classify(config.claude, config.model, mail, deals, today), now())
 
 
-def policy(config, draft, run=subprocess.run):
-    if config.contact_policy is None:
-        raise JobError("studio_contact_policy_required")
+def policy(config, draft, door, run=subprocess.run):
     recipients = sorted({draft["to"], draft["cc"]})
-    result = run([str(config.contact_policy)], input=json.dumps({"emails": recipients}), check=True,
-                 capture_output=True, text=True, timeout=30)
-    entries = json.loads(result.stdout)["recipients"]
-    if (len(entries) != len(recipients) or {r["email"] for r in entries} != set(recipients)
-            or any(type(r["blocked"]) is not bool for r in entries)):
+    reply = door("POST", "/jobs/mail-contact-policy", {"emails": recipients})
+    if not reply.ok:
+        raise JobError("studio_contact_policy_unavailable")
+    entries = reply.body.get("recipients")
+    if not isinstance(entries, list) or any(not isinstance(row, dict) or
+            not isinstance(row.get("email"), str) or type(row.get("blocked")) is not bool for row in entries):
+        raise JobError("studio_contact_policy_unreadable")
+    if (len(entries) != len(recipients) or {r["email"] for r in entries} != set(recipients)):
         raise JobError("studio_contact_policy_unreadable")
     if any(r["blocked"] for r in entries):
         raise JobError("studio_policy_blocks_recipient")
@@ -166,7 +166,7 @@ def run_outbox(config, door):
             return copied.sent
 
     run_live(config.credentials,
-             lambda: sweep(config, config.send_state, door, sent, press_outlook, lambda draft: policy(config, draft), now))
+             lambda: sweep(config, config.send_state, door, sent, press_outlook, lambda draft: policy(config, draft, door), now))
 
 
 def inspect(config):

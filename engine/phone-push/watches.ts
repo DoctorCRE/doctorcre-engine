@@ -5,7 +5,7 @@ import type { DB } from "../next-database.d.ts";
 import { admitPhonePush } from "./outbox.ts";
 
 type Watch = { userId: string; dealId: string; now: Date };
-export const dealWatchJob = "deal_watch";
+const dealWatchJob = "deal_watch";
 
 async function lockWatches(tx: Transaction<DB>, userId: string) {
 	await sql`select pg_advisory_xact_lock(hashtextextended('deal-watch:' || ${userId}::uuid::text, 0))`.execute(

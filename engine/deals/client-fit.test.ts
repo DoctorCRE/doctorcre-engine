@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { after, before, test } from "node:test";
 import { isArguments } from "../save-door.ts";
 import { copyTest, readSchema } from "../test-copy.ts";
-import worker from "../worker.ts";
+import worker from "../test-worker.ts";
 
 const { db, setup, cleanup, connectionString } = copyTest();
 const id = (n: number) =>
@@ -92,10 +92,10 @@ after(cleanup);
 const get = (query = "", url = connectionString) =>
 	worker.request(
 		`https://app.example.test/api/engine/client-fit${query}`,
-		{ headers: { Cookie: "__Host-dealroom_session=made-up-session" } },
+		{ headers: { Cookie: "__Host-example_session=made-up-session" } },
 		{
 			DATABASE: { connectionString: url },
-			CARR: {
+			TEST_SESSION: {
 				fetch: async () =>
 					Response.json({
 						actor: { slug: "fit-partner", display: "Example Partner" },

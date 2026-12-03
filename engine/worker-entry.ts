@@ -15,10 +15,7 @@ import {
 	dispatchDocBackup,
 	dispatchDueDocBackup,
 } from "./doc-backup.ts";
-import {
-	type DocSkillPushBindings,
-	dispatchDocSkillPush,
-} from "./doc-skill-push.ts";
+import { wakePhonePush } from "./doc-skill-push.ts";
 import { failureKind } from "./failure.ts";
 import type { WorkDue } from "./live/core.ts";
 import { livePublishContext } from "./live/publish.ts";
@@ -30,6 +27,8 @@ import {
 	type MorningDigestBindings,
 	runMorningDigest,
 } from "./morning-digest.ts";
+import { runPhonePushAlarm } from "./phone-push/alarm.ts";
+import type { PhonePushBindings } from "./phone-push/routes.ts";
 import type { WriterEnv } from "./save.ts";
 import worker, {
 	partnerApp,
@@ -43,7 +42,6 @@ export default Object.assign(worker, {
 	scheduled(
 		controller: ScheduledController,
 		env: DocBackupBindings &
-			DocSkillPushBindings &
 			ContractDateWarningBindings &
 			MorningDigestBindings & {
 				DEAL_DOCUMENTS?: Parameters<typeof cleanQuestionFiles>[0];
@@ -69,9 +67,7 @@ export default Object.assign(worker, {
 				cleanQuestionFiles(env.DEAL_DOCUMENTS).catch((error: unknown) => {
 					console.warn("Doc question file cleanup failed:", failureKind(error));
 				}),
-				dispatchDocSkillPush(env, scheduledAt).catch((error: unknown) => {
-					console.warn("Doc skill push dispatch failed:", failureKind(error));
-				}),
+				wakePhonePush(env, scheduledAt.getTime()),
 				runContractDateWarnings(env, scheduledAt)
 					.catch((error: unknown) => {
 						console.warn(
@@ -92,7 +88,11 @@ export default Object.assign(worker, {
 	},
 });
 
-export class LiveDoor extends WorkerEntrypoint<DocBackupBindings> {
+export class LiveDoor extends WorkerEntrypoint<
+	DocBackupBindings &
+		PhonePushBindings &
+		Pick<MorningDigestBindings, "ATTENTION_SWEEP_PUSH">
+> {
 	dueReplies(from: number, now: number) {
 		const connection = this.env.DATABASE_WRITER?.connectionString;
 		if (!connection) throw new Error("Reply delivery database unavailable");
@@ -105,7 +105,14 @@ export class LiveDoor extends WorkerEntrypoint<DocBackupBindings> {
 		);
 	}
 
-	dealWatch(_ids: readonly string[]) {}
+	phonePush() {
+		return livePublishContext.run(this.env, () =>
+			runPhonePushAlarm(this.env, {
+				armEarlier: (when) => wakePhonePush(this.env, when),
+				groupQuiet: Boolean(this.env.ATTENTION_SWEEP_PUSH),
+			}),
+		);
+	}
 
 	macGone(userId: string) {
 		return livePublishContext.run(this.env, () =>

@@ -48,7 +48,6 @@ export async function bootInbox(host: HTMLElement) {
     let badgeClient:
       | {
           updatesCount(): Promise<{ unread_count: number }>;
-          notificationFeed(args?: unknown): Promise<unknown>;
         }
       | undefined;
     let isSessionRevoked = () => false;
@@ -107,7 +106,6 @@ export async function bootInbox(host: HTMLElement) {
               throw Error("Invalid update count.");
             return { unread_count: payload.unread_count } satisfies UpdatesCount;
           },
-          notificationFeed: (args: unknown = {}) => rpc("notification-feed", args),
         };
       }
     }

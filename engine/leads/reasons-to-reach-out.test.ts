@@ -5,7 +5,7 @@ import pg from "pg";
 import { withSnapshot } from "../../scripts/test-database.ts";
 import type { Reader } from "../reader.ts";
 import { withRollback } from "../test-rollback.ts";
-import worker from "../worker.ts";
+import worker from "../test-worker.ts";
 import { readReasonsToReachOut } from "./reasons-to-reach-out.ts";
 
 const PARTNER = "00000000-0000-4000-8000-000000000001";
@@ -256,9 +256,9 @@ test("coverage lists every configured source, imported or not", () =>
 const reasons = (search: string, connectionString: string) =>
 	worker.request(
 		`https://app.example.test/api/engine/reasons-to-reach-out${search}`,
-		{ headers: { Cookie: "__Host-dealroom_session=made-up-session" } },
+		{ headers: { Cookie: "__Host-example_session=made-up-session" } },
 		{
-			CARR: {
+			TEST_SESSION: {
 				fetch: async () =>
 					Response.json({
 						actor: { slug: "reasons-partner", display: "Example Partner" },

@@ -1,87 +1,24 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
-import { readFile } from "node:fs/promises";
 import { registerHooks } from "node:module";
 import { test } from "node:test";
-import { URL } from "node:url";
 import {
 	type AttentionInterruptPush,
 	dispatchAttentionInterrupts,
 } from "./attention-interrupts.ts";
 import { changeChildJob, finishChildJob } from "./doc-child-jobs.ts";
 import { docLinkOwnerTransaction } from "./doc-link.ts";
-import { dispatchDocSkillPush } from "./doc-skill-push.ts";
 import { runMorningDigest } from "./morning-digest.ts";
-import { useFixturePartners } from "./test-copy.ts";
+import { admitDocPhonePush } from "./phone-push/outbox.ts";
+import { readSchema, useFixturePartners } from "./test-copy.ts";
 import { workingDocTurn } from "./test-doc-skill-update.ts";
 import { doorTest } from "./test-door.ts";
-
-test("Doc skill push leaves eligible events unreserved without a sink", async () => {
-	const fixture = doorTest();
-	await fixture.setup();
-	await useFixturePartners(fixture.db);
-	try {
-		const owner = randomUUID();
-		await fixture.db.query(`begin; set local engine.job = 'old_system';
-			insert into party (id, kind, name) values ('${owner}', 'person', 'Example Partner');
-			insert into app_user (id, slug) values ('${owner}', 'partner_a');
-			insert into user_preference (user_id, time_zone, push_to_device) values ('${owner}', 'UTC', true);
-			commit;`);
-		const turn = await workingDocTurn(
-			fixture.db,
-			fixture.writerUrl,
-			owner,
-			"deal",
-		);
-		assert.equal(await turn.finish("result"), 204);
-		await fixture.db.query(`begin; set local engine.user_id = '${owner}';
-			update home_update set created_at = '2026-12-02T13:00:00Z' where event_key = '${turn.turn_id}';
-			commit;`);
-		const tick = new Date("2026-12-02T13:01:00Z");
-		const bindings = {
-			DATABASE_WRITER: { connectionString: fixture.writerUrl },
-		};
-		await dispatchDocSkillPush(bindings, tick);
-		const { rows } = await fixture.db.query(
-			"select event_key, reserved_at from doc_skill_push_event where user_id = $1",
-			[owner],
-		);
-		assert.deepEqual(rows, [{ event_key: turn.turn_id, reserved_at: null }]);
-		const delivered: unknown[] = [];
-		await dispatchDocSkillPush(
-			{
-				...bindings,
-				DOC_SKILL_PUSH: {
-					deliver: async (event) => {
-						delivered.push(event);
-					},
-				},
-			},
-			tick,
-		);
-		assert.deepEqual(delivered, [
-			{
-				user_id: owner,
-				event_key: turn.turn_id,
-				kind: "doc_skill_result",
-				title: "Doc's result is ready",
-				open_url: `/doc-chats?chat=${turn.conversation_id}&turn=${turn.turn_id}`,
-				doc_skill: {
-					target: turn.target,
-					conversation_id: turn.conversation_id,
-					turn_id: turn.turn_id,
-				},
-			},
-		]);
-	} finally {
-		await fixture.db.query("rollback");
-		await fixture.cleanup();
-	}
-});
 
 test("26 overnight Doc events stay grouped past quiet end and one resolved child question drops out", async (t) => {
 	const fx = doorTest();
 	await fx.setup();
+	await fx.db.query(await readSchema("partner-auth.sql"));
+	await fx.db.query(await readSchema("add-partner-push-devices.sql"));
 	await useFixturePartners(fx.db);
 	t.after(fx.cleanup);
 	const owner = randomUUID();
@@ -136,26 +73,19 @@ test("26 overnight Doc events stay grouped past quiet end and one resolved child
 	);
 	await fx.db.query("commit");
 	const attempted: unknown[] = [];
-	const ordinary: unknown[] = [];
 	const writer = { DATABASE_WRITER: { connectionString: fx.writerUrl } };
-	const doc = {
-		...writer,
-		DOC_SKILL_PUSH: {
-			deliver: async (payload: unknown) => {
-				ordinary.push(payload);
-			},
-		},
-	};
 	const at = (instant: string) => new Date(instant);
-	await dispatchDocSkillPush(
-		{
-			...doc,
-			ATTENTION_SWEEP_PUSH: {
-				deliver: async () => assert.fail("Window is held"),
-			},
-		},
-		at("2026-12-02T09:30:00Z"),
-	);
+	const admit = (when: Date) =>
+		docLinkOwnerTransaction(fx.writerUrl, owner, (tx) =>
+			admitDocPhonePush(
+				tx,
+				owner,
+				{ origin: "https://app.example.test", keyVersion: "v1" },
+				when,
+				true,
+			),
+		);
+	await admit(at("2026-12-02T09:30:00Z"));
 	const { rows: held } = await fx.db.query(
 		`
 		select count(*)::int as total from doc_skill_push_event where user_id = $1
@@ -314,9 +244,8 @@ test("26 overnight Doc events stay grouped past quiet end and one resolved child
 		},
 	};
 	const between = at("2026-12-02T13:00:00Z");
-	await dispatchDocSkillPush({ ...doc, ...sweep }, between);
+	await admit(between);
 	await runMorningDigest(sweep, between);
-	assert.deepEqual(ordinary, []);
 	assert.deepEqual(attempted, []);
 	const workerModule = registerHooks({
 		resolve(specifier, context, nextResolve) {
@@ -337,12 +266,11 @@ test("26 overnight Doc events stay grouped past quiet end and one resolved child
 				scheduledTime: instant.getTime(),
 				noRetry() {},
 			},
-			{ ...doc, ...sweep },
+			sweep,
 		);
 	const due = at("2026-12-02T14:00:00Z");
 	await Promise.all([tick(due), tick(due)]);
 	await tick(at("2026-12-02T14:01:00Z"));
-	assert.deepEqual(ordinary, []);
 	assert.equal(attempted.length, 1);
 	assert.partialDeepStrictEqual(attempted[0], {
 		user_id: owner,
@@ -356,6 +284,8 @@ test("26 overnight Doc events stay grouped past quiet end and one resolved child
 test("a late sweep includes all 26 eligible Doc rows and does not deliver for opt-out or an empty group", async (t) => {
 	const fx = doorTest();
 	await fx.setup();
+	await fx.db.query(await readSchema("partner-auth.sql"));
+	await fx.db.query(await readSchema("add-partner-push-devices.sql"));
 	await useFixturePartners(fx.db);
 	t.after(fx.cleanup);
 	const enabled = randomUUID();
@@ -412,6 +342,8 @@ test("a late sweep includes all 26 eligible Doc rows and does not deliver for op
 test("a quiet-hours Doc event committed after its sweep reservation is consumed without another push", async (t) => {
 	const fx = doorTest();
 	await fx.setup();
+	await fx.db.query(await readSchema("partner-auth.sql"));
+	await fx.db.query(await readSchema("add-partner-push-devices.sql"));
 	t.after(fx.cleanup);
 	await useFixturePartners(fx.db);
 	const owner = randomUUID();
@@ -430,7 +362,6 @@ test("a quiet-hours Doc event committed after its sweep reservation is consumed 
 		return turn.turn_id;
 	};
 	const sweeps: unknown[] = [];
-	const ordinary: unknown[] = [];
 	const env = {
 		DATABASE_WRITER: { connectionString: fx.writerUrl },
 		ATTENTION_SWEEP_PUSH: {
@@ -438,15 +369,18 @@ test("a quiet-hours Doc event committed after its sweep reservation is consumed 
 				sweeps.push(event);
 			},
 		},
-		DOC_SKILL_PUSH: {
-			deliver: async (event: unknown) => {
-				ordinary.push(event);
-			},
-		},
 	};
 	const tick = async (at: string) => {
 		const now = new Date(at);
-		await dispatchDocSkillPush(env, now);
+		await docLinkOwnerTransaction(fx.writerUrl, owner, (tx) =>
+			admitDocPhonePush(
+				tx,
+				owner,
+				{ origin: "https://app.example.test", keyVersion: "v1" },
+				now,
+				true,
+			),
+		);
 		await runMorningDigest(env, now);
 	};
 	const window = "2026-12-02T14:00:00Z";
@@ -460,79 +394,10 @@ test("a quiet-hours Doc event committed after its sweep reservation is consumed 
 	await tick(nextTick);
 	await tick("2026-12-02T14:02:00Z");
 	assert.equal(sweeps.length, 1);
-	assert.deepEqual(ordinary, []);
 	const { rows } = await fx.db.query(
 		`select sweep_window_at = $2::timestamptz as same_window,
 			reserved_at = $3::timestamptz as consumed from doc_skill_push_event where event_key = $1`,
 		[late, window, nextTick],
 	);
 	assert.deepEqual(rows, [{ same_window: true, consumed: true }]);
-});
-
-test("the checked-in Doc-only scheduled binding delivers quiet-hours events after quiet hours", async (t) => {
-	const config = await readFile(
-		new URL("../wrangler.jsonc", import.meta.url),
-		"utf8",
-	);
-	assert.match(config, /"binding"\s*:\s*"DOC_SKILL_PUSH"/);
-	assert.doesNotMatch(config, /"binding"\s*:\s*"ATTENTION_SWEEP_PUSH"/);
-	const fx = doorTest();
-	await fx.setup();
-	await useFixturePartners(fx.db);
-	t.after(fx.cleanup);
-	const owner = randomUUID();
-	await fx.db.query(`begin; set local engine.job = 'old_system';
-		insert into party (id, kind, name) values ('${owner}', 'person', 'Example Partner');
-		insert into app_user (id, slug) values ('${owner}', 'partner_a');
-		insert into user_preference (user_id, time_zone, push_to_device, quiet_from, quiet_until)
-		values ('${owner}', 'UTC', true, '22:00', '06:00');
-		commit;`);
-	const event = await workingDocTurn(fx.db, fx.writerUrl, owner, "deal");
-	assert.equal(await event.finish("result"), 204);
-	await fx.db.query(`begin; set local engine.user_id = '${owner}';
-		update home_update set created_at = '2026-12-02T03:00:00Z' where event_key = '${event.turn_id}'; commit;`);
-	const hook = registerHooks({
-		resolve(specifier, context, nextResolve) {
-			return specifier === "cloudflare:workers"
-				? {
-						url: "data:text/javascript,export class WorkerEntrypoint {}",
-						shortCircuit: true,
-					}
-				: nextResolve(specifier, context);
-		},
-	});
-	t.after(() => hook.deregister());
-	const { default: worker } = await import("./worker-entry.ts");
-	const events: string[] = [];
-	const tick = (at: string) =>
-		worker.scheduled(
-			{
-				cron: "* * * * *",
-				scheduledTime: Date.parse(at),
-				noRetry() {},
-			},
-			{
-				DATABASE_WRITER: { connectionString: fx.writerUrl },
-				DOC_SKILL_PUSH: {
-					deliver: async ({ event_key }) => {
-						events.push(event_key);
-					},
-				},
-			},
-		);
-	await tick("2026-12-02T05:59:00Z");
-	assert.deepEqual(events, []);
-	assert.deepEqual(
-		(
-			await fx.db.query(
-				`select reserved_at, sweep_window_at from doc_skill_push_event
-		where event_key = $1`,
-				[event.turn_id],
-			)
-		).rows,
-		[{ reserved_at: null, sweep_window_at: null }],
-	);
-	await tick("2026-12-02T06:00:00Z");
-	await tick("2026-12-02T06:01:00Z");
-	assert.deepEqual(events, [event.turn_id]);
 });

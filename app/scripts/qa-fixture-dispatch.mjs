@@ -115,7 +115,7 @@ export function createQaDispatcher({ seed, assets: snapshot }) {
     if(typeof client[method]!=='function')refusal('fixture_operation_unavailable');
     return client[method](args);
   }
-  async function carr(request) {
+  async function fixtureBackend(request) {
     const url=new URL(request.url);const identity=identify(request);
     if(url.pathname==='/auth/signout') {
       if(request.method!=='POST')return json({error:'method_not_allowed'},405);
@@ -171,7 +171,18 @@ export function createQaDispatcher({ seed, assets: snapshot }) {
       return json({ ok: true, schema_version: 'home-today.v1', today: businessDay(), viewer: identity.viewer,
         meetings: { state: 'empty', items: [] }, reminders: { state: 'empty', late: [], upcoming: [] } });
     }
-    return handleDoctorcreRequest(request,{ASSETS:{fetch:assets},CARR:{fetch:carr},APP_ENV:'fixture',GIT_SHA:'0'.repeat(40)});
+    if (url.pathname === '/mcp' || url.pathname === '/pipeline/changes' || url.pathname.startsWith('/api/v1/') || url.pathname.startsWith('/auth/'))
+      return fixtureBackend(request);
+    const PARTNER_APP = { fetch: input => {
+      const headers = new Headers(input.headers);
+      const cookie = request.headers.get('cookie');
+      if (cookie) headers.set('cookie', cookie);
+      return fixtureBackend(new Request(input, { headers }));
+    }};
+    return handleDoctorcreRequest(request, {
+      ASSETS: { fetch: assets }, PARTNER_APP, APP_ENV: 'fixture', GIT_SHA: '0'.repeat(40),
+      WORKSPACE_COMMAND_CENTER_READ_ENABLED: 'true',
+    });
   }
   return dispatch;
 }

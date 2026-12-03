@@ -57,7 +57,6 @@ export const navigationItems = [
   { label: "Vendors", href: "/vendors" },
   { label: "Knowledge", href: "/knowledge", secondary: true },
   { label: "Clients", href: "/clients", secondary: true },
-  { label: "Phone capture", href: "/calls", secondary: true, carrOnly: true },
   { label: "Relationships", href: "/relationships", secondary: true },
   { label: "Invoices", href: "/invoices", secondary: true },
   { label: "Closing anniversaries", href: "/leases", secondary: true },

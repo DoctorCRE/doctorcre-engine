@@ -11,10 +11,17 @@ export async function publishLiveNotices(
 	env: LivePublishEnv,
 	notices: readonly NoticeInput[],
 	replyDueAt?: number,
+	phonePushDueAt?: number,
 ) {
 	const binding = env.LIVE_CHANNEL;
-	if (!binding || (!notices.length && replyDueAt === undefined)) return;
-	const body = JSON.stringify({ notices, replyDueAt });
+	if (
+		!binding ||
+		(!notices.length &&
+			replyDueAt === undefined &&
+			phonePushDueAt === undefined)
+	)
+		return;
+	const body = JSON.stringify({ notices, replyDueAt, phonePushDueAt });
 	const attempts = 3;
 	let failure: { status: number } | { error: string } | undefined;
 	for (let attempt = 1; attempt <= attempts; attempt++) {

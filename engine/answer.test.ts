@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { mock, test } from "node:test";
 import { checkFields, hasToolCallMarkup } from "./answer.ts";
-import worker from "./worker.ts";
+import worker from "./test-worker.ts";
 
 const signedIn = {
 	fetch: async () =>
@@ -14,9 +14,9 @@ const signedIn = {
 async function answered(path: string) {
 	const response = await worker.request(
 		`https://app.example.test/api/engine${path}`,
-		{ headers: { Cookie: "__Host-dealroom_session=made-up-session" } },
+		{ headers: { Cookie: "__Host-example_session=made-up-session" } },
 		{
-			CARR: signedIn,
+			TEST_SESSION: signedIn,
 			DATABASE: { connectionString: "postgres://made-up@127.0.0.1:1/none" },
 		},
 	);

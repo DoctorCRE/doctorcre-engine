@@ -1,7 +1,6 @@
 // Shared presentation preferences, notification badge and local page tabs.
 // The app shell owns header controls. Legacy preference keys migrate on entry.
 import { DEFAULT_PREFERENCES, preferenceAttributes, resolvePreferences } from "./visual-system.js";
-import { updatesFromEngine } from "./boot-mode.js";
 import { mountAutoRefresh } from "./auto-refresh.mjs";
 
 export const PREFERENCES_KEY = "doctorcre.visual-preferences";
@@ -141,38 +140,18 @@ export function renderNotificationBadge(count, badge = document.getElementById("
   else badge.removeAttribute("aria-label");
 }
 
-/**
- * V5-UX-B12b — the unread-count badge every page's top bar carries next to
- * "Notifications".
- *
- * Loaded on page entry and once for each return to the page, from
- * `notification-feed`'s own `unread_count`
- * (the count is over every row the recipient holds, never recomputed from a
- * capped list — the same field `js/notifications-model.js`'s `unreadLine`
- * prints). The return read uses the same event boundary as the Notifications
- * page; background refresh keeps the count current. It fails QUIET — a failed
- * or malformed read hides the badge rather than printing a stale or fabricated
- * number, matching `notification-feed`'s
- * B12a rule that a refusal is never drawn as an empty result.
- *
- * `client.notificationFeed` is the same method every dealroom client
- * implements (`js/live-client.js`, `js/fixture-client.js`); this function
- * takes an already-constructed client rather than building one, so it never
- * decides live vs. fixture mode itself.
- *
- * @param {{notificationFeed: (args?: object) => Promise<object>, updatesCount?: () => Promise<object>}} client
+/** @param {{updatesCount?: () => Promise<object>}} client
  * @param {{elementId?: string}} [options]
  */
 export async function mountNotificationBadge(client, { elementId = "navUnreadBadge" } = {}) {
   const badge = document.getElementById(elementId);
-  const fromEngine = updatesFromEngine();
-  if (!badge || typeof client?.[fromEngine ? "updatesCount" : "notificationFeed"] !== "function") return;
+  if (!badge || typeof client?.updatesCount !== "function") return;
   let readSequence = 0;
   const read = async () => {
     const sequence = ++readSequence;
     renderNotificationBadge(null, badge);
     try {
-      const feed = await (fromEngine ? client.updatesCount() : client.notificationFeed({ limit: 1 }));
+      const feed = await client.updatesCount();
       if (sequence !== readSequence) return;
       renderNotificationBadge(feed?.unread_count, badge);
     } catch {

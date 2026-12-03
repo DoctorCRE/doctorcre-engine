@@ -797,13 +797,13 @@ test("Partner sign-in and Own Claude through the App and Engine Worker doors", a
 	assert.equal(compareCarr.mock.callCount(), 0);
 
 	await t.test(
-		"Wave 3 gap: the public Engine still checks a legacy cookie with CARR",
+		"the public Engine refuses a legacy cookie without calling CARR",
 		async () => {
 			await expectResponse(
 				publicFetch(whoami, { headers: { cookie: legacyCookie } }),
-				503,
+				401,
 			);
-			assert.equal(engineCarr.mock.callCount(), 1);
+			assert.equal(engineCarr.mock.callCount(), 0);
 			assert.equal(compareCarr.mock.callCount(), 0);
 		},
 	);

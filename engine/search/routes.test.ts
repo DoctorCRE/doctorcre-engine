@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import pg from "pg";
 import { withSnapshot } from "../../scripts/test-database.ts";
-import worker from "../worker.ts";
+import worker from "../test-worker.ts";
 
 const signedIn = {
 	fetch: async () =>
@@ -14,8 +14,8 @@ const signedIn = {
 const find = (search: string, connectionString: string) =>
 	worker.request(
 		`https://app.example.test/api/engine/find${search}`,
-		{ headers: { Cookie: "__Host-dealroom_session=made-up-session" } },
-		{ CARR: signedIn, DATABASE: { connectionString } },
+		{ headers: { Cookie: "__Host-example_session=made-up-session" } },
+		{ TEST_SESSION: signedIn, DATABASE: { connectionString } },
 	);
 
 test("find refuses reserved fields, then unknown fields, then a missing query, before any read", async () => {

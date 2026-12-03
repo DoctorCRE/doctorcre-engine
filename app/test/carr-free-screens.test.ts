@@ -46,16 +46,6 @@ function app() {
   return { env, carr, engine, assets, open };
 }
 
-test("the CARR spy detects a request even when the App catches its exception", async () => {
-  const { env, carr, engine } = app();
-  const url = `${origin}/api/v1/fact-review/list`;
-  const legacy = { ...env, PARTNER_SIGN_IN: "legacy" };
-  const response = await worker.fetch(new Request(url), legacy);
-  assert.equal(response.status, 503);
-  assert.deepEqual(carr, [url]);
-  assert.deepEqual(engine, []);
-});
-
 for (const [path, asset] of partnerPages) {
   test(`${path} renders its signed-in shell without a direct CARR URL`, async (t) => {
     const outbound = t.mock.method(globalThis, "fetch", () =>
@@ -79,7 +69,7 @@ test("unsupported old URLs and stale tabs terminate before either backend is cal
   for (const [path, status, error] of [
     ["/api/room/today", 404, "not_found"],
     ["/api/v1/deal-deliverables", 404, "not_found"],
-    ["/api/v1/fact-review/list", 404, "not_available_yet"],
+    ["/api/v1/fact-review/list", 404, "not_found"],
     ["/api/v1/call-sessions", 410, "phone_capture_retired"],
   ] as const) {
     const response = await open(path);

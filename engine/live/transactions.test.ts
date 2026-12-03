@@ -51,7 +51,7 @@ test("every table that records a change has a live topic and audience", async ()
 });
 
 function liveCapture() {
-	const batches: { notices: NoticeInput[] }[] = [];
+	const batches: { notices: NoticeInput[]; phonePushDueAt?: number }[] = [];
 	const env = {
 		LIVE_CHANNEL: {
 			getByName: () => ({
@@ -104,7 +104,8 @@ test("a released savepoint publishes, while a rolled-back savepoint and a concur
 		version: await dealVersion(released),
 		audience: { kind: "tabs" },
 	};
-	assert.deepEqual(live.batches, [{ notices: [notice] }]);
+	assert.partialDeepStrictEqual(live.batches, [{ notices: [notice] }]);
+	assert.ok(typeof live.batches[0]?.phonePushDueAt === "number");
 	assert.ok(await dealVersion(concurrent));
 	assert.equal(await dealVersion(rolledBack), 0);
 });
@@ -327,7 +328,7 @@ for (const succeeds of [true, false]) {
 			assert.equal(response.status, 200, await response.clone().text());
 			const version = await dealVersion(deal);
 			assert.ok(version > prior);
-			assert.deepEqual(
+			assert.partialDeepStrictEqual(
 				attempts,
 				Array.from({ length: 3 }, () => ({
 					name: "partners",

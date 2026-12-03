@@ -3,10 +3,9 @@ import { randomUUID } from "node:crypto";
 import { test } from "node:test";
 import { Hono } from "hono";
 import { nextTransaction } from "../next-connection.ts";
-import type { DatabaseEnv } from "../reader.ts";
-import { requireSession } from "../session.ts";
 import { readSchema } from "../test-copy.ts";
 import { doorTest } from "../test-door.ts";
+import { requireTestPartner, type TestSessionEnv } from "../test-worker.ts";
 
 test("the site and its Tours read the same public snapshot while drafts and other sites stay private", async (t) => {
 	const fixture = doorTest();
@@ -105,8 +104,10 @@ test("the site and its Tours read the same public snapshot while drafts and othe
 
 	const { dealClientWebsiteContents, readPublishedWebsiteContents } =
 		await import("./client-website-contents.ts");
-	const app = new Hono<DatabaseEnv>();
-	app.use("*", requireSession);
+	const app = new Hono<
+		TestSessionEnv & { Bindings: { DATABASE?: { connectionString: string } } }
+	>();
+	app.use("*", requireTestPartner);
 	app.route("/api/engine", dealClientWebsiteContents);
 	const partnerRead = (
 		id: string,
@@ -117,11 +118,11 @@ test("the site and its Tours read the same public snapshot while drafts and othe
 			{
 				headers: options.signedOut
 					? {}
-					: { cookie: "__Host-dealroom_session=example" },
+					: { cookie: "__Host-example_session=example" },
 			},
 			{
 				DATABASE: { connectionString: readerUrl },
-				CARR: {
+				TEST_SESSION: {
 					fetch: async () =>
 						Response.json({
 							actor: {

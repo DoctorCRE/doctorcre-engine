@@ -666,11 +666,6 @@ export function createLiveClient(opts = {}) {
       }, { timeoutMs: opts.writeTimeoutMs || 10_000 });
     },
     async completeDealItem(args) { return write('complete-deal-item', args); },
-    // The portal password goes to CARR once, here; CARR keeps only a verifier and answers with the link.
-    async registerClientPortal(args) {
-      return write('register-client-portal', args);
-    },
-
     async addDealNote(args) {
       return write('add-deal-note', args);
     },
@@ -790,26 +785,6 @@ export function createLiveClient(opts = {}) {
       return res.json();
     },
 
-    // ------------------------------------------------ notifications page (B12a)
-    // One read and one write, passed through untouched. NEITHER takes a
-    // recipient: `ops.notification_feed_facts` resolves the caller itself, and
-    // a recipient argument is exactly what those verbs exist to refuse. The
-    // feed goes through `rpc` because it carries no idempotency key; the
-    // acknowledgement goes through `write` because it does.
-    async notificationFeed(args = {}) { return rpc('notification-feed', args); },
-    async acknowledgeNotification(args) { return write('acknowledge-notification', args); },
-
-    // ------------------------------- notification preferences (B12, WR-000116)
-    // One read and one write, passed through untouched. The read declares ZERO
-    // properties under additionalProperties:false — that is the whole defence
-    // that no caller argument names an actor, so nothing is passed to it at
-    // all, not even an empty option bag that a later edit could fill. The write
-    // goes through `write` because it carries an idempotency key, and its
-    // `base_version` is a compare-and-swap the caller must have READ: this
-    // layer never supplies, defaults or increments it.
-    async notificationPreferences() { return rpc('read-notification-preferences', {}); },
-
-    // The Updates page's engine routes, used once deal saves go to the engine (#1175).
     async updates() { return parseUpdates(await engineRead('/api/engine/updates')); },
     async updatesCount() { return parseUpdatesCount(await engineRead('/api/engine/updates/count')); },
     async markUpdatesRead(args) {
@@ -826,7 +801,6 @@ export function createLiveClient(opts = {}) {
     },
 
     async answerBoardQuestion(args) { return write('answer-board-question', args); },
-    async setNotificationPreference(args) { return write('set-notification-preference', args); },
 
     // -------------------------------------------- Doc conversations page (B07)
     // One read and three writes, passed through untouched. NONE of them names an

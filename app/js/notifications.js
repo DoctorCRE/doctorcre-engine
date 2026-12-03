@@ -5,7 +5,7 @@ import { performCommand } from "./command-feedback.mjs";
 import { mountAutoRefresh } from "./auto-refresh.mjs";
 import { createLiveClient } from "./live-client.js";
 import { privateSession, sessionFetch } from "./private-session.js";
-import { resolveDealroomBoot, updatesFromEngine } from "./boot-mode.js";
+import { resolveDealroomBoot } from "./boot-mode.js";
 import { mountNotificationBadge, mountPrefs, renderNotificationBadge } from "./shell.js";
 import { BUSINESS_TIME_ZONE, businessDay, meetingTime } from "./business-date.js";
 import {
@@ -101,7 +101,7 @@ const sources = {
     preferenceArgs: enginePreferenceArgs,
     savePreference: (request) => client.savePreferences(request),
   },
-  old: {
+  fixture: {
     feed: () => client.notificationFeed(view.after ? { after: view.after, limit: LIMIT } : { limit: LIMIT }),
     markRead: (request) => client.acknowledgeNotification(request),
     preference: () => client.notificationPreferences(),
@@ -109,7 +109,7 @@ const sources = {
     savePreference: (request) => client.setNotificationPreference(request),
   },
 };
-let source = sources.old;
+let source = sources.fixture;
 let commandState = {};
 let dock = { record: () => {}, mount: () => {}, render: () => {} };
 /** What each open operation would send again: the dock's buttons need it. */
@@ -276,7 +276,7 @@ function currentFeedState() {
     return { state: "empty", sentence: "No unread updates" };
   }
   return feedState(read, {
-    ...(source === sources.old ? { after: view.after, limit: LIMIT } : {}),
+    ...(source === sources.fixture ? { after: view.after, limit: LIMIT } : {}),
     unreadOnly: view.unreadOnly,
   });
 }
@@ -440,7 +440,7 @@ function renderActivity() {
   const payload = read.state === "read" ? read.payload : null;
   const rows = activityRowsOf(payload);
   $("activityState").hidden = read.state === "pending" || (Boolean(payload) && !read.refreshFailed);
-  $("retryActivity").hidden = source === sources.old;
+  $("retryActivity").hidden = source === sources.fixture;
   const more = $("activityMore");
   more.hidden = payload?.cursor?.kind !== "more";
   more.disabled = read.loadingMore === true;
@@ -484,7 +484,7 @@ async function takeFeed({ more = false, keepExtent = false, restoreExtent = 0 } 
   try {
     let payload = scopedUpdates ? await readScope(tab, unreadOnly, day, before) : await source.feed();
     if (view.feed !== pending) return;
-    if (source === sources.old && !validFeedPayload(payload)) throw new Error("Invalid notification feed");
+    if (source === sources.fixture && !validFeedPayload(payload)) throw new Error("Invalid notification feed");
     if (more) {
       if (payload.next_before === before) throw new Error("Updates cursor did not advance");
       payload = mergeFeed(prior.payload, payload);
@@ -712,7 +712,7 @@ async function dispatch(operationKey, args, summary, kind = "read") {
     retry: result.retry, undo: false, request: result.request,
   });
   if (result.message) announceFeed(result.message);
-  if (source === sources.old) {
+  if (source === sources.fixture) {
     if (result.status === "ok") await load();
     return;
   }
@@ -746,7 +746,7 @@ async function dispatch(operationKey, args, summary, kind = "read") {
 
 function sendRead(operationKey, args, summary, kind) {
   const send = () => dispatch(operationKey, args, summary, kind);
-  if (source === sources.old) return send();
+  if (source === sources.fixture) return send();
   readWrites = readWrites.then(send, send);
 }
 
@@ -845,7 +845,7 @@ async function sendPreference(form) {
   showPreferenceMessage("");
   renderPreference();
   for (const id of Object.values(preferenceInputs)) $(id).removeAttribute("aria-invalid");
-  if (source === sources.old && !retained) {
+  if (source === sources.fixture && !retained) {
     try {
       const payload = await source.preference(), current = preferenceView(payload);
       if (!current) throw new Error("Preferences unavailable");
@@ -896,7 +896,7 @@ async function sendPreference(form) {
     }
     // A conflict is not retried. Show the current saved values beside the
     // unsaved fields so the person can review both before another save.
-    if (failure?.kind === "conflict" || (source === sources.old && refusal.conflict)) {
+    if (failure?.kind === "conflict" || (source === sources.fixture && refusal.conflict)) {
       dirty = true;
       draftBaseVersion = null;
       sentence = `${sentence} Your draft is kept. Review the current saved preferences above before saving again.`;
@@ -1096,7 +1096,7 @@ async function boot() {
     });
   }
   const outage = params.get("outage");
-  if (updatesFromEngine()) source = sources.engine;
+  source = boot_.mode === "live" ? sources.engine : sources.fixture;
   client = boot_.mode === "live"
     ? createLiveClient()
     : await (await import("./fixture-client.js")).createFixtureClient({ ...boot_.options, ...(outage ? { outage } : {}) });

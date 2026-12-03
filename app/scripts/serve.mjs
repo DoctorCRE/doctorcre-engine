@@ -13,6 +13,6 @@ assets.set('/api/engine/home/today', { contentType: 'application/json', body: JS
   reminders: { state: 'empty', late: [], upcoming: [] },
 }) });
 const server = await startWorkerFixture({routes:assets,demo:true,port:Number(process.env.PORT || 8787),
-  env:{APP_ENV:'fixture',GIT_SHA:'0'.repeat(40),CARR:{fetch:async () => new Response(null)}}});
+  env:{APP_ENV:'fixture',GIT_SHA:'0'.repeat(40),PARTNER_APP:{fetch:async () => new Response(null)},WORKSPACE_COMMAND_CENTER_READ_ENABLED:'true'}});
 console.log(`DoctorCRE fixture server: ${server.origin}`);
 for (const signal of ['SIGTERM','SIGINT']) process.on(signal,() => server.close().then(() => process.exit(0)));

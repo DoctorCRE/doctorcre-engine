@@ -1,9 +1,8 @@
 import { resolveDealroomBoot } from './boot-mode.js';
-import { createClientPortalClient } from './client-portal-client.js';
 import { createFixtureClientPortalClient } from './client-portal-fixture.js';
 
 const live = resolveDealroomBoot(window.location).mode === 'live';
-const client = live ? createClientPortalClient() : createFixtureClientPortalClient();
+const client = createFixtureClientPortalClient();
 const form = document.querySelector('#portalForm');
 const slug = document.querySelector('#portalSlug');
 const password = document.querySelector('#portalPassword');
@@ -54,6 +53,11 @@ function setState(next) {
 
 form.addEventListener('submit', async event => {
   event.preventDefault();
+  if (live) {
+    password.value = '';
+    location.replace('/client-portal' + location.search);
+    return;
+  }
   const args = { slug: slug.value.trim(), password: password.value };
   const pending = { kind: 'loading', controller: new AbortController() };
   setState(pending);

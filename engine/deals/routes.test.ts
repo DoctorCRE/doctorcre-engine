@@ -16,13 +16,13 @@ import type { DB } from "../database.d.ts";
 import { nextPartnerRead } from "../next-connection.ts";
 import { readSnapshot } from "../reader.ts";
 import { doorTest } from "../test-door.ts";
-import worker from "../worker.ts";
+import worker from "../test-worker.ts";
 import { readBoard } from "./board.ts";
 import { readCaptureQueue } from "./capture-queue.ts";
 import { readDealDetail } from "./detail.ts";
 import { readNextBoard } from "./next-board.ts";
 
-const cookie = "__Host-dealroom_session=made-up-session";
+const cookie = "__Host-example_session=made-up-session";
 // biome-ignore lint/suspicious/noExplicitAny: test bodies are read loosely
 const json = (response: Response): Promise<any> => response.json();
 const signedIn = (slug: string) => ({
@@ -191,7 +191,7 @@ test("the deals routes answer from one snapshot and refuse like the old system",
 			worker.request(
 				`https://app.example.test/api/engine${path}`,
 				{ headers: { Cookie: cookie } },
-				{ CARR: signedIn(slug), DATABASE: { connectionString: url } },
+				{ TEST_SESSION: signedIn(slug), DATABASE: { connectionString: url } },
 			);
 		const plain = (value: unknown) => JSON.parse(JSON.stringify(value));
 		try {
@@ -396,7 +396,7 @@ test("the deal reads refuse reserved fields, then a bad workspace, then unknown 
 			`https://app.example.test/api/engine${path}`,
 			{ headers: { Cookie: cookie } },
 			{
-				CARR: signedIn("routes-agent"),
+				TEST_SESSION: signedIn("routes-agent"),
 				DATABASE: { connectionString: "postgres://made-up@127.0.0.1:1/none" },
 			},
 		);
@@ -495,7 +495,7 @@ test("without a database binding every read answers 503", async () => {
 		const response = await worker.request(
 			`https://app.example.test/api/engine${path}`,
 			{ headers: { Cookie: cookie } },
-			{ CARR: signedIn("routes-agent") },
+			{ TEST_SESSION: signedIn("routes-agent") },
 		);
 		assert.equal(response.headers.get("Cache-Control"), "no-store");
 		await refused(response, 503, failedRead(verb));
@@ -509,7 +509,7 @@ test("a request with no session is refused before any read", async () => {
 			`https://app.example.test/api/engine${path}`,
 			{},
 			{
-				CARR: {
+				TEST_SESSION: {
 					fetch: async () => {
 						sessionChecks++;
 						return Response.json({});
@@ -544,7 +544,7 @@ test("a failed read answers a fixed body and logs no input", async () => {
 				`https://app.example.test/api/engine${path}`,
 				{ headers: { Cookie: cookie } },
 				{
-					CARR: signedIn("routes-agent"),
+					TEST_SESSION: signedIn("routes-agent"),
 					DATABASE: { connectionString: "postgres://made-up@127.0.0.1:1/none" },
 				},
 			);
@@ -1129,7 +1129,7 @@ test("only the next-schema team board adds the metric across the signed-in works
 		const response = await worker.request(
 			`https://engine.example.test/api/engine/${path}`,
 			{ headers: { Cookie: cookie } },
-			{ CARR: signedIn("joe"), DATABASE: { connectionString } },
+			{ TEST_SESSION: signedIn("joe"), DATABASE: { connectionString } },
 		);
 		assert.equal(response.status, 200);
 		return json(response);

@@ -4,7 +4,7 @@ import { mock } from "node:test";
 import { exportJWK, generateKeyPair, SignJWT } from "jose";
 import { copyTest } from "./test-copy.ts";
 import { closeTestPools } from "./test-pool.ts";
-import worker from "./worker.ts";
+import worker from "./test-worker.ts";
 
 const AUDIENCE = "made-up-jobs-audience";
 let sharedAccess: ReturnType<typeof loadAccessKeys> | undefined;
@@ -72,7 +72,7 @@ export function doorTest({
 	const headers = async (caller: Caller): Promise<Record<string, string>> => {
 		if ("user" in caller)
 			return {
-				Cookie: "__Host-dealroom_session=example",
+				Cookie: "__Host-example_session=example",
 				Origin: "https://engine.example.test",
 				"Sec-Fetch-Site": "same-origin",
 				"x-carr-csrf": "example",
@@ -114,7 +114,7 @@ export function doorTest({
 				DATABASE: { connectionString: login(reader) },
 				ACCESS_TEAM_DOMAIN: team,
 				JOBS_ACCESS_AUD: AUDIENCE,
-				CARR: {
+				TEST_SESSION: {
 					fetch: async () =>
 						Response.json({
 							actor: { slug: user, display: user },

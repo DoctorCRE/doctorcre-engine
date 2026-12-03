@@ -5,7 +5,7 @@ import { createFixtureClient } from "../js/fixture-client.js";
 import { createLiveClient } from "../js/live-client.js";
 import { confirmedEngagementRefusal, engagementWriterFor } from "../js/prospect-engagement.mjs";
 
-const required = ["listPracticeOrigination", "setProspectEngagementStatus", "getInvoiceTracker", "markInvoicePaid", "getBoard", "getDeal", "getChanges", "patchDealField", "resolveConflict", "addDealNote", "setNextStep", "addCriticalDate", "createDeal", "commandCenter", "notificationFeed", "acknowledgeNotification", "notificationPreferences", "setNotificationPreference", "readDocConversation", "listDocConversations", "createDocConversation", "renameDocConversation", "shareDocConversation"];
+const required = ["listPracticeOrigination", "setProspectEngagementStatus", "getInvoiceTracker", "markInvoicePaid", "getBoard", "getDeal", "getChanges", "patchDealField", "resolveConflict", "addDealNote", "setNextStep", "addCriticalDate", "createDeal", "commandCenter", "updatesCount", "readDocConversation", "listDocConversations", "createDocConversation", "renameDocConversation", "shareDocConversation"];
 
 test('live board, archived rows and detail preserve explicit vendor cards', async () => {
   const vendors = [{ party_id: 'demo-vendor', role: 'attorney', company: { id: 'demo-company', name: 'Demo Legal' },

@@ -2246,6 +2246,11 @@ export async function createFixtureClient(opts = {}) {
     },
 
     // The authenticated caller selects the feed. unread_count covers all rows, not the limited page.
+    async updatesCount() {
+      const feed = await this.notificationFeed({ limit: 1 });
+      return { unread_count: feed.unread_count };
+    },
+
     async notificationFeed({ after = null, limit = 50 } = {}) {
       refuseIfOutage('notifications', 'notification-feed');
       const capped = clampLimit(limit);

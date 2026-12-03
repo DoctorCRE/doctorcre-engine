@@ -18,7 +18,7 @@ const upgrade = { Upgrade: "websocket" };
 before(async () => {
 	await setup();
 	await db.query(`begin;
-		insert into job values ('outlook-outbox', 'Example outbox'), ('capture', 'Example listener'), ('call_capture', 'Example capture');
+		insert into job values ('capture', 'Example listener'), ('call_capture', 'Example capture');
 		select set_config('engine.job', 'old_system', true);
 		insert into party (id, kind, name) values ('${userId}', 'person', 'Example Partner');
 		insert into app_user (id, slug) values ('${userId}', '${partner.user}');
@@ -216,4 +216,41 @@ test("job sockets isolate reply approvals and published recording notices, inclu
 	assert.partialDeepStrictEqual(reset.frames, [
 		{ type: "reset", epoch: hello.epoch },
 	]);
+});
+
+test("the mail capture job reads exact active recipient holds from the next schema", async () => {
+	const blockedId = randomUUID();
+	const expiredId = randomUUID();
+	await db.query(`begin; set local engine.job = 'old_system';
+		insert into party (id, kind, name) values ('${blockedId}', 'person', 'Example Hold'),
+			('${expiredId}', 'person', 'Example Expired Hold');
+		insert into party_email (party_id, address, label) values
+			('${blockedId}', 'held@example.test', 'work'), ('${expiredId}', 'expired@example.test', 'work');
+		insert into do_not_contact (party_id, reason, until_date) values
+			('${blockedId}', 'Example restriction', null), ('${expiredId}', 'Example restriction', current_date - 1);
+		commit;`);
+	const input = {
+		emails: [
+			" HELD@example.test ",
+			"held@example.test",
+			"unknown@example.test",
+			"expired@example.test",
+		],
+	};
+	assert.deepEqual(await save(mailCapture, "mail-contact-policy", input), [
+		200,
+		{
+			recipients: [
+				{ email: "expired@example.test", blocked: false },
+				{ email: "held@example.test", blocked: true },
+				{ email: "unknown@example.test", blocked: false },
+			],
+		},
+	]);
+	const [wrongJob] = await save(outbox, "mail-contact-policy", input);
+	assert.equal(wrongJob, 403);
+	const [invalid] = await save(mailCapture, "mail-contact-policy", {
+		emails: ["not an email"],
+	});
+	assert.equal(invalid, 400);
 });

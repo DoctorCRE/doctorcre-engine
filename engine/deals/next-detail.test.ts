@@ -3,7 +3,7 @@ import { after, before, test } from "node:test";
 import { nextPartnerRead, nextTransaction } from "../next-connection.ts";
 import { readSnapshot } from "../reader.ts";
 import { copyTest, readSchema } from "../test-copy.ts";
-import worker from "../worker.ts";
+import worker from "../test-worker.ts";
 import { readDealDetail } from "./detail.ts";
 import { readNextDealDetail } from "./next-detail.ts";
 
@@ -407,11 +407,11 @@ test("the deal read lays out its plan from the typical lengths of its kind", asy
 const get = (path: string, schema?: string, partner = "partner_one") =>
 	worker.request(
 		`https://app.example.test/api/engine${path}`,
-		{ headers: { Cookie: "__Host-dealroom_session=example" } },
+		{ headers: { Cookie: "__Host-example_session=example" } },
 		{
 			DEALS_READ_SCHEMA: schema,
 			DATABASE: { connectionString },
-			CARR: {
+			TEST_SESSION: {
 				fetch: async () =>
 					Response.json({
 						actor: { slug: partner, display: "Example Partner" },

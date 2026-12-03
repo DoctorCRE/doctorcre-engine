@@ -26,20 +26,7 @@ const token = (claims: Claims = {}, key: CryptoKey = access.privateKey) =>
 		.setExpirationTime(claims.exp ?? "5 minutes")
 		.sign(key);
 
-type Asked = { partner: string; request: Request };
-function oldSide(answer = () => Response.json({ ok: true })) {
-	const asked: Asked[] = [];
-	const CARR_READS = {
-		read: async (partner: string, request: Request) => {
-			asked.push({ partner, request });
-			return answer();
-		},
-	};
-	return {
-		asked,
-		env: { ACCESS_TEAM_DOMAIN: TEAM, ACCESS_AUD: AUD, CARR_READS },
-	};
-}
+const env = { ACCESS_TEAM_DOMAIN: TEAM, ACCESS_AUD: AUD };
 
 const ask = async (
 	path: string,
@@ -65,7 +52,6 @@ const ask = async (
 	);
 
 test("a missing, forged, misdirected or expired token is refused", async () => {
-	const { asked, env } = oldSide();
 	const now = Math.floor(Date.now() / 1000);
 	for (const [label, jwt] of [
 		["missing", ""],
@@ -78,7 +64,7 @@ test("a missing, forged, misdirected or expired token is refused", async () => {
 		],
 		["expired", await token({ exp: now - 60 })],
 	] as const) {
-		const response = await ask("joe/old/pipeline/changes", env, {
+		const response = await ask("joe/engine/whoami", env, {
 			jwt,
 			headers: { Cookie: "__Host-dealroom_session=made-up-session" },
 		});
@@ -88,18 +74,16 @@ test("a missing, forged, misdirected or expired token is refused", async () => {
 			label,
 		);
 	}
-	assert.equal(asked.length, 0);
 });
 
 test("the door stays shut until Access is configured", async () => {
-	const { asked, env } = oldSide();
 	for (const config of [
 		{ ACCESS_AUD: "" },
 		{ ACCESS_TEAM_DOMAIN: "" },
 		{ ACCESS_TEAM_DOMAIN: "example.cloudflareaccess.com" },
 		{ ACCESS_TEAM_DOMAIN: "http://example.cloudflareaccess.com" },
 	]) {
-		const response = await ask("joe/old/pipeline/changes", {
+		const response = await ask("joe/engine/whoami", {
 			...env,
 			...config,
 		});
@@ -109,14 +93,11 @@ test("the door stays shut until Access is configured", async () => {
 			JSON.stringify(config),
 		);
 	}
-	assert.equal(asked.length, 0);
 });
 
 test("no answer from the door may be cached", async () => {
-	const { env } = oldSide();
 	for (const [path, init] of [
 		["joe/engine/whoami", {}],
-		["joe/old/mcp/find", {}],
 		["joe/engine/whoami", { jwt: "" }],
 		["joe/engine/whoami", { method: "POST" }],
 		["bob/engine/whoami", {}],
@@ -136,21 +117,14 @@ test("no answer from the door may be cached", async () => {
 });
 
 test("only GET is answered", async () => {
-	const { asked, env } = oldSide();
 	for (const method of ["POST", "PUT", "DELETE", "HEAD"]) {
 		const response = await ask("joe/engine/presence", env, { method });
 		assert.equal(response.status, 405, method);
 	}
-	assert.equal(asked.length, 0);
 });
 
 test("only the two partners are answered for", async () => {
-	const { asked, env } = oldSide();
-	for (const path of [
-		"bob/engine/whoami",
-		"j%6fe/old/pipeline/changes",
-		"engine/whoami",
-	]) {
+	for (const path of ["bob/engine/whoami", "j%6fe/engine/whoami"]) {
 		const response = await ask(path, env);
 		assert.deepEqual(
 			[response.status, await response.json()],
@@ -158,11 +132,9 @@ test("only the two partners are answered for", async () => {
 			path,
 		);
 	}
-	assert.equal(asked.length, 0);
 });
 
 test("the engine answers its own routes as the named partner", async () => {
-	const { env } = oldSide();
 	const response = await ask("dell/engine/whoami", env);
 	assert.deepEqual(await response.json(), { slug: "dell", display: "dell" });
 	const refused = await ask("dell/engine/deals?workspace=made-up", env);
@@ -170,7 +142,6 @@ test("the engine answers its own routes as the named partner", async () => {
 });
 
 test("the comparison door does not serve vendor email threads", async () => {
-	const { env } = oldSide();
 	const response = await ask(
 		"dell/engine/vendors/00000000-0000-4000-8000-000000000010/emails/00000000-0000-4000-8000-000000000020",
 		env,
@@ -178,95 +149,13 @@ test("the comparison door does not serve vendor email threads", async () => {
 	assert.equal(response.status, 404);
 });
 
-test("a tool read reaches the old door as a fresh JSON-RPC call", async () => {
-	const { asked, env } = oldSide();
-	const args = { workspace: "made-up", limit: 25 };
-	const response = await ask(
-		`joe/old/mcp/deal-room-board?arguments=${encodeURIComponent(JSON.stringify(args))}`,
-		env,
-		{ headers: { Origin: "https://app.example.test", Cookie: "made-up=1" } },
-	);
-	assert.equal(response.status, 200);
-	const [sent] = asked;
-	assert.ok(sent);
-	assert.equal(sent.partner, "joe");
-	assert.equal(sent.request.method, "POST");
-	assert.equal(sent.request.url, "https://engine.example.test/mcp");
-	assert.deepEqual([...sent.request.headers.keys()].sort(), [
-		"accept",
-		"content-type",
-	]);
-	assert.deepEqual(await sent.request.json(), {
-		jsonrpc: "2.0",
-		id: 1,
-		method: "tools/call",
-		params: { name: "deal-room-board", arguments: args },
-	});
-});
-
-test("tool arguments must be a JSON object", async () => {
-	const { asked, env } = oldSide();
-	for (const text of ["[]", "null", "{"]) {
-		const response = await ask(
-			`joe/old/mcp/find?arguments=${encodeURIComponent(text)}`,
-			env,
-		);
-		assert.equal(response.status, 400, text);
-	}
-	assert.equal(asked.length, 0);
-});
-
-test("a business or feed read reaches the old door at its own address", async () => {
-	const { asked, env } = oldSide();
+test("old comparison RPC, business and cursor URLs are closed", async () => {
 	for (const path of [
-		"/api/v1/business/clients?contract=made-up.v1",
-		"/pipeline/changes?cursor=made-up",
-	]) {
-		await ask(`dell/old${path}`, env, {
-			headers: { Origin: "https://app.example.test" },
-		});
-	}
-	assert.deepEqual(
-		asked.map(({ partner, request }) => [
-			partner,
-			request.method,
-			request.url,
-			[...request.headers.keys()],
-		]),
-		[
-			[
-				"dell",
-				"GET",
-				"https://engine.example.test/api/v1/business/clients?contract=made-up.v1",
-				[],
-			],
-			[
-				"dell",
-				"GET",
-				"https://engine.example.test/pipeline/changes?cursor=made-up",
-				[],
-			],
-		],
-	);
-});
-
-test("the old door's rate limit passes through unchanged", async () => {
-	const { env } = oldSide(
-		() =>
-			new Response("made-up limit", {
-				status: 429,
-				headers: { "retry-after": "60" },
-			}),
-	);
-	const response = await ask("joe/old/mcp/find", env);
-	assert.deepEqual(
-		[
-			response.status,
-			response.headers.get("retry-after"),
-			await response.text(),
-		],
-		[429, "60", "made-up limit"],
-	);
+		"joe/old/mcp/find",
+		"joe/old/api/v1/business/clients",
+		"joe/old/pipeline/changes",
+	])
+		assert.equal((await ask(path, env)).status, 404, path);
 });
 
 test("a token for the compare audience does not open the intake door", async () => {

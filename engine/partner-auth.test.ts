@@ -666,13 +666,6 @@ test("partner sessions in PostgreSQL", async (t) => {
 				PARTNER_AUTH_DATABASE: { connectionString: config.connectionString },
 				PARTNER_AUTH_SECRET: secret,
 				DATABASE_WRITER: { connectionString: writerUrl.href },
-				CARR: {
-					fetch: async () =>
-						Response.json({
-							actor: { slug: first.slug, display: first.display },
-							csrf_token: "legacy-token",
-						}),
-				},
 			};
 			const bind = (bindings = env) => {
 				const binding: unknown = Reflect.construct(PartnerApp, [
@@ -1021,7 +1014,7 @@ test("partner sessions in PostgreSQL", async (t) => {
 								Cookie: "__Host-dealroom_session=example",
 							})
 						).status,
-						404,
+						401,
 					);
 					const ask = (headers: Headers) =>
 						binding.fetch(
@@ -1168,18 +1161,14 @@ test("partner sessions in PostgreSQL", async (t) => {
 			);
 
 			await routes.test(
-				"public dispatch accepts only CARR sign-in",
+				"public dispatch refuses both partner cookie formats",
 				async () => {
 					const { headers } = await browserSession(second);
 					assert.equal((await publicRead(statusPath, headers)).status, 404);
 					check(await publicRead(whoamiPath, headers), 401);
 					headers.set("Cookie", "__Host-dealroom_session=legacy");
 					const legacy = await publicRead(whoamiPath, headers);
-					check(legacy, 200);
-					assert.deepEqual(await legacy.json(), {
-						slug: first.slug,
-						display: first.display,
-					});
+					check(legacy, 401);
 					assert.equal((await read("/jobs/deals", headers)).status, 404);
 				},
 			);

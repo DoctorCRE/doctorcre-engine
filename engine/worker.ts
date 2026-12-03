@@ -5,6 +5,7 @@ import { activityDealAttribution } from "./activity/deal-attribution.ts";
 import { dealNoteDoor } from "./activity/deal-note.ts";
 import { emailSummary } from "./activity/email-summary.ts";
 import { filedEmails } from "./activity/filed-emails.ts";
+import { mailContactPolicy } from "./activity/mail-contact-policy.ts";
 import { activityDoor } from "./activity/next-record.ts";
 import { activity } from "./activity/routes.ts";
 import { attachmentFiles, attachments, dealDocuments } from "./attachments.ts";
@@ -13,12 +14,7 @@ import { calendarDismissal, nextAgenda } from "./calendar/next-agenda.ts";
 import { calendarMeetings } from "./calendar/range.ts";
 import { clientDeals } from "./clients/deals.ts";
 import { directory } from "./clients/routes.ts";
-import {
-	accessDoor,
-	type CompareEnv,
-	compareDoor,
-	oldReads,
-} from "./compare-door.ts";
+import { accessDoor, type CompareEnv, compareDoor } from "./compare-door.ts";
 import { connection } from "./connection.ts";
 import { dealClosing } from "./deal-closing.ts";
 import { dealField } from "./deal-field.ts";
@@ -30,6 +26,7 @@ import { dealCallOutcomes } from "./deals/call-outcomes.ts";
 import { clientLeases } from "./deals/client-leases.ts";
 import { dealClientWebsite } from "./deals/client-website.ts";
 import { openClientWebsite } from "./deals/client-website-access.ts";
+import { dealClientWebsiteContents } from "./deals/client-website-contents.ts";
 import { closingAnniversaries } from "./deals/closing-anniversaries.ts";
 import { criticalDates } from "./deals/critical-dates.ts";
 import { contractDateWarningJobs } from "./deals/date-warnings.ts";
@@ -47,7 +44,7 @@ import { dealPlanDates } from "./deals/plan-dates.ts";
 import { dealSourceReads, deals } from "./deals/routes.ts";
 import { dealTours } from "./deals/tours.ts";
 import { typicalLengths } from "./deals/typical-lengths.ts";
-import { type DealWatchEnv, dealWatch } from "./deals/watch.ts";
+import { dealWatch } from "./deals/watch.ts";
 import { workflowSuggestions } from "./deals/workflow-suggestions.ts";
 import { docRoutes } from "./doc.ts";
 import {
@@ -111,6 +108,10 @@ import {
 	requirePartnerSession,
 } from "./partner-session.ts";
 import { partySearch } from "./party-search.ts";
+import {
+	type PhonePushBindings,
+	phonePushRoutes,
+} from "./phone-push/routes.ts";
 import { type IntakeEnv, intake } from "./post-intake.ts";
 import { preferenceSaves, preferences } from "./preferences.ts";
 import { propertySearch } from "./property-search.ts";
@@ -127,7 +128,7 @@ import { relationships } from "./relationships/routes.ts";
 import { replyDrafts, replyJobs } from "./reply-drafts.ts";
 import { routerQueue } from "./router-queue.ts";
 import { search } from "./search/routes.ts";
-import { requireSession } from "./session.ts";
+import { sessionRefusals } from "./session.ts";
 import { type SignInFixtureEnv, signInFixtures } from "./sign-in-fixtures.ts";
 import { updateReads, updates } from "./updates.ts";
 import {
@@ -144,14 +145,27 @@ import { workflowPlaybook } from "./workflow/playbook-graph.ts";
 export type WorkerEnv = NextSaveEnv &
 	OwnClaudeEnv &
 	CompareEnv &
-	DealWatchEnv &
 	PartnerSessionEnv &
 	SignInFixtureEnv &
 	IntakeEnv & {
-		Bindings: DocSkillBindings & {
-			CF_VERSION_METADATA: { id: string; tag?: string };
-		};
+		Bindings: DocSkillBindings &
+			PhonePushBindings & {
+				CF_VERSION_METADATA: { id: string; tag?: string };
+			};
 	};
+
+const nextReads = Object.fromEntries(
+	[
+		"ACTIVITY_READ_SCHEMA",
+		"DEALS_READ_SCHEMA",
+		"DIRECTORY_READ_SCHEMA",
+		"HOME_INBOX_READ_SCHEMA",
+		"INVOICES_READ_SCHEMA",
+		"LEADS_READ_SCHEMA",
+		"RELATIONSHIPS_READ_SCHEMA",
+		"SEARCH_READ_SCHEMA",
+	].map((binding) => [binding, { value: "next" }]),
+);
 
 let startedAt: string | undefined;
 
@@ -166,6 +180,8 @@ function workerRouter() {
 	});
 	router.use("*", (c, next) => {
 		recordWorkerStart();
+		// A rejected request can finish before it opens a lazy binding.
+		c.env = Object.create(c.env ?? null, nextReads);
 		return livePublishContext.run(c.env, next);
 	});
 	router.notFound((c) => c.json({ error: "not_found" }, 404));
@@ -212,7 +228,7 @@ const engine = new Hono<WorkerEnv>()
 	.route("/", corporateVendorReads)
 	.route("/", vendorRelationships);
 
-const partnerApi = new Hono<WorkerEnv>();
+export const partnerApi = new Hono<WorkerEnv>();
 partnerApi.use("/api/engine/*", userStamp);
 partnerApi.route("/api/engine", dealTours);
 partnerApi.route("/api/engine", dealSourceReads);
@@ -294,8 +310,9 @@ app.post(
 app.get("/api/engine/doc/link/attachments/:id", readDocLinkAttachment);
 app.get("/api/engine/doc/link/partner-pings/:id", readDocLinkPartnerPing);
 app.all("/api/engine/doc/mcp", docLinkBodyLimit, docMcp);
-app.use("/api/engine/*", requireSession);
-app.route("/", partnerApi);
+app.all("/api/engine/*", (c) =>
+	c.json(sessionRefusals[401](), 401, { "Cache-Control": "no-store" }),
+);
 partnerApp.route("/", partnerGoogle);
 partnerApp.get("/auth/session", requirePartnerSession, partnerSessionStatus);
 partnerApp.get("/auth/sessions", requirePartnerSession, partnerSessions);
@@ -311,24 +328,25 @@ partnerApp.post(
 );
 partnerApp.post("/auth/signout", requirePartnerSession, partnerSignOut);
 partnerApp.route("/api/engine", partnerLive);
+partnerApp.route("/api/engine", phonePushRoutes);
 partnerApp.use("/api/engine/*", requirePartnerSession);
 partnerApp.route("/api/engine/doc", docPreferenceRoutes);
 partnerApp.route("/api/engine", actionLinks);
 partnerApp.route("/api/engine", activityDealAttribution);
 partnerApp.route("/api/engine", dealCallOutcomes);
 partnerApp.route("/api/engine", dealWatch);
+partnerApp.route("/api/engine", dealClientWebsiteContents);
 partnerApp.route("/", partnerApi);
 partnerApp.route("/api/engine/doc", docRoutes());
 partnerApp.route("/api/engine/doc", docLinkRoutes);
 
 // The app forwards only /api/engine/*, so this door is reached directly.
 app.use(
-	"/compare/*",
+	"/compare/:partner/engine/*",
 	accessDoor("compare", (env) => env.ACCESS_AUD),
 	compareDoor,
 );
 app.route("/compare/:partner/engine", engine);
-app.route("/compare/:partner/old", oldReads);
 
 // The Friday batch hands its posts to the engine here.
 app.use(
@@ -368,6 +386,7 @@ app.route("/jobs", filedEmails);
 app.route("/jobs", attachmentFiles);
 app.route("/jobs", attachments);
 app.route("/jobs", replyJobs);
+app.route("/jobs", mailContactPolicy);
 app.route("/jobs", invoiceEvidence);
 app.route("/jobs", signInFixtures);
 

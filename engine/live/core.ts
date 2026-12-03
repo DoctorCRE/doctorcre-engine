@@ -45,6 +45,12 @@ export type ReplyDue = {
 	readonly readyAt: number;
 };
 
+type PhonePushDue = {
+	readonly key: "phone_push";
+	readonly kind: "phone_push";
+	readonly dueAt: number;
+};
+
 export type DueEntry =
 	| { readonly key: "flush"; readonly kind: "flush"; readonly dueAt: number }
 	| {
@@ -54,7 +60,8 @@ export type DueEntry =
 			readonly day: string;
 	  }
 	| WorkDue
-	| ReplyDue;
+	| ReplyDue
+	| PhonePushDue;
 
 export type ChannelState = {
 	epoch: string;
@@ -131,7 +138,8 @@ const alarmTime = (entry: DueEntry, workNotBefore: number) =>
 	entry.kind === "flush" ||
 	entry.kind === "day" ||
 	entry.kind === "claim_expiry" ||
-	entry.kind === "reply_delivery"
+	entry.kind === "reply_delivery" ||
+	entry.kind === "phone_push"
 		? entry.dueAt
 		: Math.max(entry.dueAt, workNotBefore);
 
@@ -299,7 +307,7 @@ export function runAlarm(
 		(entry) => alarmTime(entry, workNotBefore) <= now,
 	);
 	for (const e of dueNow) delete state.due[e.key];
-	const dueItems: (WorkDue | ReplyDue)[] = [];
+	const dueItems: (WorkDue | ReplyDue | PhonePushDue)[] = [];
 	const flushed: LiveNotice[] = [];
 	for (const e of dueNow) {
 		if (e.kind === "flush") {
