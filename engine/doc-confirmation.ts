@@ -256,7 +256,6 @@ export async function confirmDocSave(
 					combined = {
 						turn: turn_id,
 						approval: skill.approval_id,
-						sha256: skill.sha256,
 					};
 				const result = await fileDocTemplateArtifact(tx, c.env, turn_id, skill);
 				await completeDocArtifact(tx, turn_id);

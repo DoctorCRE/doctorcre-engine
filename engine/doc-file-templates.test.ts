@@ -216,6 +216,11 @@ test("Word rejects an unsafe entry path", async () => {
 	);
 });
 
+function seedLoiDocumentKind() {
+	return db.query(`with stamp as (select set_config('engine.job', 'old_system', true))
+		insert into document_kind (slug, label) select 'loi', 'Example LOI' from stamp on conflict do nothing`);
+}
+
 test("Word drafting gates the read, coalesces split runs, injects clauses, and downloads and files the staged bytes", async () => {
 	const {
 		ref: { id: dealId },
@@ -506,6 +511,7 @@ test("Excel drafting returns a formula refusal without staging and serves the su
 
 async function localTemplateFixture({ inaccessible = false } = {}) {
 	await addApprovals();
+	await seedLoiDocumentKind();
 	const deal_id = inaccessible ? randomUUID() : (await sharedDeal()).ref.id;
 	const turn = randomUUID();
 	const bytes = word(documentXml(paragraph(run("Example exact file"))));
@@ -865,7 +871,7 @@ test("local-only preview loss refuses approval while denial and exact decision r
 });
 
 test("a Deal refusal persists the blocked local leg with the Deal-only response", async (t) => {
-	for (const scenario of ["access", "storage", "commit"] as const) {
+	for (const scenario of ["access", "storage", "commit", "digest"] as const) {
 		await t.test(scenario, async () => {
 			const {
 				turn,
@@ -881,7 +887,11 @@ test("a Deal refusal persists the blocked local leg with the Deal-only response"
 			});
 			const { ids, statusPath, approval_id } = await review("both");
 			const path = `/turns/${turn}/confirmation`;
-			const edits = { kind: "document_template", deal_id, sha256 };
+			const edits = {
+				kind: "document_template",
+				deal_id,
+				sha256: scenario === "digest" ? "0".repeat(64) : sha256,
+			};
 			if (scenario === "storage") {
 				bindings.DEAL_DOCUMENTS.put = async () => {
 					throw Error("Fixture R2 failure");
@@ -904,12 +914,13 @@ test("a Deal refusal persists the blocked local leg with the Deal-only response"
 					idempotency_key: randomUUID(),
 					edits: { ...edits, mode: "both", approval_id },
 				});
-				assert.equal(deal.status, scenario === "access" ? 404 : 503);
+				const expected =
+					scenario === "digest" ? 409 : scenario === "access" ? 404 : 503;
+				assert.equal(deal.status, expected);
 				assert.equal(both.status, deal.status);
-				assert.equal(
-					(await both.json<{ error: string }>()).error,
-					(await deal.json<{ error: string }>()).error,
-				);
+				const error = (await both.json<{ error: string }>()).error;
+				assert.equal(error, (await deal.json<{ error: string }>()).error);
+				if (scenario === "digest") assert.equal(error, "target_changed");
 				assert.deepEqual(
 					(await (await partner(statusPath)).json<{ local: unknown }>()).local,
 					{ state: "blocked_by_deal" },
@@ -927,13 +938,124 @@ test("a Deal refusal persists the blocked local leg with the Deal-only response"
 					).rows,
 					[],
 				);
-				assert.equal(files.has(`sha256/${sha256}`), scenario !== "storage");
+				assert.equal(
+					files.has(`sha256/${sha256}`),
+					scenario !== "storage" && scenario !== "digest",
+				);
 			} finally {
 				if (scenario === "commit")
 					await db.query("drop function reject_test_filing() cascade");
 			}
 		});
 	}
+});
+
+test("an expired blocked Deal filing can obtain a fresh review and save both destinations", async () => {
+	const { turn, deal_id, sha256, bindings, partner, sendMac, review } =
+		await localTemplateFixture();
+	const first = await review("both");
+	const path = `/turns/${turn}/confirmation`;
+	const confirm = (approval_id: string) =>
+		partner(path, {
+			idempotency_key: randomUUID(),
+			edits: {
+				kind: "document_template",
+				deal_id,
+				sha256,
+				mode: "both",
+				approval_id,
+			},
+		});
+	const { put } = bindings.DEAL_DOCUMENTS;
+	bindings.DEAL_DOCUMENTS.put = async () => {
+		throw Error("Fixture R2 failure");
+	};
+	assert.equal((await confirm(first.approval_id)).status, 503);
+	assert.deepEqual(
+		(await (await partner(first.statusPath)).json<{ local: unknown }>()).local,
+		{ state: "blocked_by_deal" },
+	);
+	bindings.DEAL_DOCUMENTS.put = put;
+	await db.query(
+		"update doc_local_filing set expires_at = clock_timestamp() where id = $1",
+		[first.operation_id],
+	);
+	const expired = await confirm(first.approval_id);
+	assert.equal(expired.status, 409);
+	assert.equal(
+		(await expired.json<{ error: string }>()).error,
+		"doc_approval_expired",
+	);
+	const declined = await partner(`/approvals/${first.approval_id}/decision`, {
+		decision: "deny",
+		idempotency_key: randomUUID(),
+	});
+	assert.equal(declined.status, 409);
+	assert.equal(
+		(await declined.json<{ error: string }>()).error,
+		"doc_approval_expired",
+	);
+	assert.deepEqual(
+		(await (await partner(first.statusPath)).json<{ local: unknown }>()).local,
+		{ state: "failed", reason: "claim_superseded" },
+	);
+	const fresh = await review("both");
+	assert.equal(fresh.operation_id, first.operation_id);
+	assert.notEqual(fresh.approval_id, first.approval_id);
+	assert.equal(
+		(await sendMac({ kind: "authorize_local", ...fresh.ids })).status,
+		404,
+	);
+	const saved = await confirm(fresh.approval_id);
+	assert.equal(saved.status, 200, await saved.clone().text());
+	assert.equal(
+		(await sendMac({ kind: "authorize_local", ...fresh.ids })).status,
+		200,
+	);
+});
+
+test("Deal-only confirmation retires an open combined review without authorizing the Mac", async () => {
+	const { turn, deal_id, sha256, partner, sendMac, review } =
+		await localTemplateFixture();
+	const { ids, statusPath, approval_id } = await review("both");
+	const path = `/turns/${turn}/confirmation`;
+	const edits = { kind: "document_template", deal_id, sha256 };
+	const deal = { idempotency_key: randomUUID(), edits };
+	const saved = await partner(path, deal);
+	assert.equal(saved.status, 200, await saved.clone().text());
+	const receipt = await saved.json<{ result: { document_id: string } }>();
+	const combined = await partner(path, {
+		idempotency_key: randomUUID(),
+		edits: { ...edits, mode: "both", approval_id },
+	});
+	assert.equal(combined.status, 409);
+	assert.equal(
+		(await combined.json<{ error: string }>()).error,
+		"already_confirmed",
+	);
+	const status = await (await partner(statusPath)).json<{
+		local: unknown;
+		deal: unknown;
+	}>();
+	assert.deepEqual(status.local, {
+		state: "failed",
+		reason: "already_confirmed",
+	});
+	assert.equal(status.deal, null);
+	assert.deepEqual(await (await partner(path, deal)).json(), {
+		...receipt,
+		replayed: true,
+	});
+	assert.deepEqual(
+		(await db.query("select id from document where deal_id = $1", [deal_id]))
+			.rows,
+		[{ id: receipt.result.document_id }],
+	);
+	assert.equal((await sendMac({ kind: "next_filing" })).status, 204);
+	assert.equal(
+		(await sendMac({ kind: "authorize_local", ...ids })).status,
+		404,
+	);
 });
 
 test("an idle live Mac can review a template while a disconnected Mac cannot start it", async () => {

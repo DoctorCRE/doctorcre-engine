@@ -104,6 +104,8 @@ After downloading the preview, choose **Save to Deal** to file the exact documen
 
 The combined save files the Deal first. A Deal filing failure leaves the local save blocked. If the Deal filing succeeds and the Mac is offline or still verifying a write, the card shows the Deal document link and the pending local result. A local error also keeps the Deal document link. **Retry local save only** uses the original file and Deal receipt. An expired approval or a changed target requires a fresh local review. **Download** serves the exact reviewed file. When the Mac cannot safely replace an existing file, choose a new filename.
 
+If the approval expires while the Deal filing is blocked, **Review local folder again** opens a fresh review for both destinations. If **Save to Deal** completes while a combined review is open, the card shows the existing Deal receipt and closes the combined confirmation.
+
 **Decline** dismisses Deal filing in the current tab. If a Deal confirmation response is lost, **Retry filing** uses the same confirmation, and the receipt opens the single filed document. If filing is refused, the card explains the refusal and you can dismiss it. If the backup has no file storage, Doc explains that template filling is unavailable.
 
 [Local filing flow](../doc-local-filing/flows.md)

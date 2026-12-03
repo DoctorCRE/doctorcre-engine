@@ -3294,6 +3294,7 @@ const filingReasons: Record<string, string> = {
   artifact_unavailable: "The exact file couldn’t be read.",
   grant_revoked: "The local approval was revoked.",
   claim_superseded: "This local approval has ended. Review it again to save.",
+  already_confirmed: "This document was already filed in Deal Documents.",
   target_conflict: "A file already has this name. Choose a new filename.",
   target_changed: "The file changed. Choose a new filename or review the current file.",
   path_rejected: "This path is outside the selected folder or no longer resolves safely.",
@@ -3309,12 +3310,14 @@ function LocalFilingCard({
   onBoth,
   onChoosePath,
   pendingApproval,
+  retryApproval,
 }: {
   id: string;
   reviewed: boolean;
   onBoth?: (id: string) => Promise<void>;
-  onChoosePath?: () => void;
+  onChoosePath?: (path?: string) => void;
   pendingApproval?: string | undefined;
+  retryApproval?: string | undefined;
 }) {
   const [filing, setFiling] = useState<z.infer<typeof localFiling>>();
   const [notice, setNotice] = useState("");
@@ -3349,6 +3352,7 @@ function LocalFilingCard({
   const reason = "reason" in local ? local.reason : undefined;
   const freshPath = reason === "target_conflict" || reason === "replace_unavailable" || reason === "path_rejected";
   const awaitingBoth = filing.mode === "both" && !deal;
+  const expired = reason === "claim_superseded";
   async function decide(choice: "approve" | "deny") {
     if (!approval_id || busy) return;
     setBusy(true);
@@ -3411,7 +3415,7 @@ function LocalFilingCard({
               <button
                 type="button"
                 className="btn btn-primary"
-                disabled={!reviewed || busy}
+                disabled={(!reviewed && retryApproval !== approval_id) || busy}
                 onClick={() => void decide("approve")}
               >
                 {local.state === "blocked_by_deal"
@@ -3437,9 +3441,9 @@ function LocalFilingCard({
             </a>
           )}
           {local.state === "denied" && <p>Local save declined.</p>}
-          {freshPath && awaitingBoth && onChoosePath && (
-            <button className="btn" type="button" onClick={onChoosePath}>
-              Choose a new filename
+          {(freshPath || expired) && awaitingBoth && onChoosePath && (
+            <button className="btn" type="button" onClick={() => onChoosePath(target?.relative_path)}>
+              {expired ? "Review local folder again" : "Choose a new filename"}
             </button>
           )}
           {freshPath && !awaitingBoth && (
@@ -3859,9 +3863,16 @@ function SkillResultCard({
         <LocalFilingCard
           key={operation}
           id={operation}
-          reviewed={reviewed || Boolean(combinedKey) || Boolean(filed)}
+          reviewed={reviewed || Boolean(filed)}
+          retryApproval={combinedKey?.approval}
           onBoth={confirm}
-          onChoosePath={() => setLocalOperation(null)}
+          {...(macFolder?.status === "ready" && {
+            onChoosePath: (path?: string) => {
+              setLocalChoice("both");
+              setLocalPath(path ?? localPath);
+              setLocalOperation(null);
+            },
+          })}
         />
       )}
       {notice && <p role="alert">{notice}</p>}

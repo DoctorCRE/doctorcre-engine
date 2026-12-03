@@ -8555,8 +8555,13 @@ test("Why Doc acted reopens a saved reply and hides revoked sources and draft li
   await expect(page.locator(`a[href="${definitionHref}"]`)).toHaveCount(0);
 });
 
-for (const format of ["docx", "xlsx"] as const) {
-  test(`a filled ${format} template confirms both destinations and retries only the local save`, async (t) => {
+for (const scenario of ["direct", "blocked", "expired"] as const) {
+  const format = scenario === "direct" ? "docx" : "xlsx";
+  const testName =
+    scenario === "expired"
+      ? "a blocked combined save gets a fresh review after approval expires"
+      : `a filled ${format} template confirms both destinations and retries only the local save`;
+  test(testName, async (t) => {
     const mime = `application/vnd.openxmlformats-officedocument.${format === "docx" ? "wordprocessingml.document" : "spreadsheetml.sheet"}`;
     const bytes = filledTemplateBytes(format, mime);
     const sha256 = createHash("sha256").update(bytes).digest("hex");
@@ -8575,7 +8580,8 @@ for (const format of ["docx", "xlsx"] as const) {
       unfilled_slots: [],
     };
     const operation_id = "00000000-0000-4000-8000-000000000091";
-    const approval_id = "00000000-0000-4000-8000-000000000092";
+    const initialApproval = "00000000-0000-4000-8000-000000000092";
+    const freshApproval = "00000000-0000-4000-8000-000000000094";
     const document_id = "00000000-0000-4000-8000-000000000093";
     const root = "/fixture/Example Folder";
     const statusPath = `/api/engine/doc/local-filing/${operation_id}`;
@@ -8587,16 +8593,17 @@ for (const format of ["docx", "xlsx"] as const) {
       href: `/api/engine/documents/${document_id}`,
       operation_id,
     };
-    let started = false;
+    let starts = 0;
     let confirms = 0;
     let retries = 0;
     let blocked = false;
+    let expired = false;
     let attempt: string | undefined;
     const status = () => ({
       operation_id,
       mode: "both",
       file: { name, format, sha256, byte_count: bytes.length },
-      approval_id,
+      approval_id: starts > 1 ? freshApproval : initialApproval,
       folder: root,
       target: { relative_path: name, canonical_target: `${root}/${name}` },
       download_href,
@@ -8605,7 +8612,9 @@ for (const format of ["docx", "xlsx"] as const) {
         ? { state: "saved", receipt: { relative_path: name } }
         : confirms
           ? { state: "failed", reason: "write_failed" }
-          : { state: blocked ? "blocked_by_deal" : "review" },
+          : expired
+            ? { state: "failed", reason: "claim_superseded" }
+            : { state: blocked ? "blocked_by_deal" : "review" },
     });
     const { page, origin } = await docChatFixture(t, async (request) => {
       switch (new URL(request.url).pathname) {
@@ -8625,7 +8634,7 @@ for (const format of ["docx", "xlsx"] as const) {
                 idempotency_key: id,
                 answer: { ...answeredTurn.answer, proposal },
                 confirmation: confirms ? receipt : null,
-                ...(started && { local_filing_id: operation_id }),
+                ...(starts && { local_filing_id: operation_id }),
               },
             ],
           });
@@ -8636,7 +8645,9 @@ for (const format of ["docx", "xlsx"] as const) {
           });
         case `/api/engine/doc/turns/${answeredTurn.id}/local-filing`:
           assert.deepEqual(await request.json(), { mode: "both", path: name, sha256 });
-          started = true;
+          starts++;
+          expired = false;
+          blocked = false;
           return Response.json({ operation_id }, { status: 201 });
         case statusPath:
           return Response.json(status());
@@ -8647,15 +8658,16 @@ for (const format of ["docx", "xlsx"] as const) {
             deal_id: deal.ref.id,
             sha256,
             mode: "both",
-            approval_id,
+            approval_id: starts > 1 ? freshApproval : initialApproval,
           });
-          if (format === "xlsx") {
+          if (scenario !== "direct") {
             if (!attempt) {
               attempt = input.idempotency_key;
               blocked = true;
               return Response.json({ error: "database_unavailable" }, { status: 503 });
             }
-            assert.equal(input.idempotency_key, attempt);
+            if (scenario === "expired") assert.notEqual(input.idempotency_key, attempt);
+            else assert.equal(input.idempotency_key, attempt);
           }
           confirms++;
           return Response.json({ result: receipt });
@@ -8685,12 +8697,27 @@ for (const format of ["docx", "xlsx"] as const) {
     await page.getByText("Full path", { exact: true }).click();
     await expect(page.getByText(`${root}/${name}`, { exact: false })).toBeVisible();
     await page.getByRole("button", { name: "Confirm Deal and local folder" }).click();
-    if (format === "xlsx") {
+    if (scenario !== "direct") {
       await expect(page.getByText("Local save blocked because the Deal filing failed.")).toBeVisible();
       await page.reload();
       await expect(page.getByText("Local save blocked because the Deal filing failed.")).toBeVisible();
       await expect(page.getByRole("button", { name: "Confirm Deal and local folder" })).toHaveCount(0);
-      await page.getByRole("button", { name: "Retry Deal and local folder" }).click();
+      if (scenario === "expired") {
+        expired = true;
+        await page.reload();
+        await expect(page.getByText("This local approval has ended.", { exact: false })).toBeVisible();
+        await expect(page.getByRole("button", { name: "Retry Deal and local folder" })).toHaveCount(0);
+        await expect(page.getByRole("button", { name: "Decline local save" })).toHaveCount(0);
+        await page.getByRole("button", { name: "Review local folder again" }).click();
+        await expect(page.getByRole("textbox", { name: "Local filename" })).toHaveValue(name);
+        await expect(page.getByRole("button", { name: "Review local target" })).toBeDisabled();
+        await page.getByRole("button", { name: "Download preview", exact: true }).click();
+        await page.getByRole("button", { name: "Review local target" }).click();
+        await page.getByRole("button", { name: "Confirm Deal and local folder" }).click();
+        assert.equal(starts, 2);
+      } else {
+        await page.getByRole("button", { name: "Retry Deal and local folder" }).click();
+      }
     }
     await expect(page.getByText("Local folder save failed.", { exact: false })).toBeVisible();
     const local = page.getByLabel("Local folder save");

@@ -84,8 +84,12 @@ async function link(tx: Tx) {
 
 async function getFiling(tx: Tx, id: string, lock = false) {
 	return (
-		await sql<Filing>`select *, expires_at > clock_timestamp() as current
-		from doc_local_filing where id = ${id} and owner_user_id = ${ACTING_USER}
+		await sql<Filing & { deal_already_confirmed: boolean }>`
+		select o.*, o.expires_at > clock_timestamp() as current,
+			o.mode = 'both' and o.deal_receipt is null and exists (
+				select from doc_turn t where t.id = o.turn_id and t.confirmation_key is not null
+			) as deal_already_confirmed
+		from doc_local_filing o where o.id = ${id} and o.owner_user_id = ${ACTING_USER}
 		${lock ? sql`for update` : sql``}`.execute(tx)
 	).rows[0];
 }
@@ -525,12 +529,13 @@ export async function decideLocalFiling(
 
 export async function recordDocDealRefusal(
 	tx: Tx,
-	input: { turn: string; approval: string; sha256: string },
+	input: { turn: string; approval: string },
 ) {
+	// The approval identifies the filing even when the submitted digest was refused.
 	const result =
 		await sql`update doc_local_filing o set outcome = '{"reason":"blocked_by_deal"}'::jsonb
 		where o.owner_user_id = ${ACTING_USER} and o.turn_id = ${input.turn}
-		and o.approval_id = ${input.approval} and o.file ->> 'sha256' = ${input.sha256}
+		and o.approval_id = ${input.approval}
 		and o.mode = 'both' and o.deal_receipt is null and o.outcome is null
 		and exists (select from doc_approval_request a where a.id = o.approval_id and a.decision is null)`.execute(
 			tx,
@@ -555,8 +560,14 @@ export async function readDocLocalStatus(
 				? reason
 				: "mac_offline",
 		);
-	const failed = (reason: DocLocalFailure) => ({ state: "failed", reason });
-	const outcome = row.outcome;
+	const failed = (reason: DocLocalFailure | "already_confirmed") => ({
+		state: "failed",
+		reason,
+	});
+	const outcome: Filing["outcome"] | { reason: "already_confirmed" } =
+		row.deal_already_confirmed && approval?.decision !== "deny"
+			? { reason: "already_confirmed" }
+			: row.outcome;
 	const local =
 		outcome && "receipt" in outcome
 			? { state: "saved", receipt: outcome.receipt }
@@ -564,10 +575,11 @@ export async function readDocLocalStatus(
 				? outcome.reason === "receipt_pending"
 					? pending(outcome.reason)
 					: outcome.reason === "blocked_by_deal"
-						? {
-								state:
-									approval?.decision === "deny" ? "denied" : "blocked_by_deal",
-							}
+						? approval?.decision === "deny"
+							? { state: "denied" }
+							: (await staleClaim(tx, row))
+								? failed("claim_superseded")
+								: { state: "blocked_by_deal" }
 						: failed(outcome.reason)
 				: row.execution_id
 					? pending("receipt_pending")
