@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { HomeTodayMeetings } from "../../../../shared/calendar.ts";
+import type { DealBoard } from "../../../../shared/deals.ts";
 import { object } from "./inbox";
 import { onDay } from "./today-lines.ts";
 
@@ -9,6 +10,7 @@ const text = (value: unknown): value is string => typeof value === "string" && v
 type MeetingSection = HomeTodayMeetings["meetings"];
 type Event = Record<string, unknown> & Pick<MeetingSection["items"][number], "title" | "start" | "end">;
 type OutcomeReview = Event & Pick<MeetingSection["follow_up_reviews"][number], "key">;
+type PickerDeal = Pick<DealBoard["deals"][number], "id" | "name" | "owner">;
 const availableStates: readonly string[] = ["ready", "empty", "partial"] satisfies Exclude<
   MeetingSection["state"],
   "unavailable"
@@ -51,15 +53,18 @@ export async function readMeetings(signal: AbortSignal) {
   const actor = text(answer.viewer) ? answer.viewer : null;
   const pending: OutcomeReview[] = actor ? meetingReviews(calendar) : [];
   const reviews = [...new Map(pending.map((review) => [review.key, review])).values()];
-  let deals: unknown[] | null = [];
+  let deals: PickerDeal[] | null = [];
   if (reviews.length) {
     const [{ createClient }, { scopedDeals }] = await Promise.all([
       sibling("./client.js"),
       sibling("./deal-review-model.js"),
     ]);
     deals = await createClient("live", { docContext: false })
-      .then(async (client: { getBoard(options: { workspace: "all"; signal: AbortSignal }): Promise<unknown> }) =>
-        scopedDeals(await client.getBoard({ workspace: "all", signal }), "team"),
+      .then(
+        async (client: { getBoard(options: { workspace: "all"; signal: AbortSignal }): Promise<unknown> }) =>
+          scopedDeals(await client.getBoard({ workspace: "all", signal }), "team")?.map(
+            ({ id, name, owner }: PickerDeal) => ({ id, name, owner }),
+          ) ?? null,
       )
       .catch(() => null);
   }
