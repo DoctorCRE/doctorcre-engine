@@ -1005,6 +1005,7 @@ async function boot() {
   await refreshCalendar();
   mountAutoRefresh({
     document, window: globalThis.window, refresh: refreshCalendar,
+    periodic: false,
     shouldRefresh: () => view.state.view !== "list" || view.today !== localToday(),
   });
 }

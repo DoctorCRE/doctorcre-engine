@@ -16,6 +16,8 @@ const confirmedName = "Example Confirmed Practice";
 const newName = "Example Updated Practice";
 const stepDay = "2026-10-20";
 const stepId = "demo-step";
+const moveDay = "2026-10-21";
+const wakeEvents = ["visibilitychange", "focus", "online"] as const;
 
 const calendarPayload = (name: string, dueOn = stepDay, version = 0) => ({
   schema_version: "calendar-critical-dates.v1",
@@ -139,6 +141,23 @@ async function frame(page: Page, detail: object) {
   );
 }
 
+async function wake(page: Page, event: (typeof wakeEvents)[number]) {
+  await page.evaluate((event) => {
+    if (event === "visibilitychange") {
+      Object.defineProperties(document, {
+        visibilityState: { configurable: true, value: "hidden" },
+        hidden: { configurable: true, value: true },
+      });
+      document.dispatchEvent(new Event(event));
+      Reflect.deleteProperty(document, "visibilityState");
+      Reflect.deleteProperty(document, "hidden");
+      document.dispatchEvent(new Event(event));
+    } else {
+      window.dispatchEvent(new Event(event));
+    }
+  }, event);
+}
+
 const hello = { type: "hello", epoch: "demo", seq: 0 };
 const notice = (topic: string, seq: number) => ({ type: "notice", seq, topic, id: "demo-record", version: seq });
 const mcp = (id: unknown, body: unknown) => ({
@@ -174,11 +193,14 @@ test("signed-in pages reread their own records on live notices", async (t) => {
           const realFetch = window.fetch;
           window.fetch = (input, init) => {
             const path = new URL(input instanceof Request ? input.url : input, location.href).pathname;
+            const data = document.documentElement.dataset;
+            if (path.startsWith("/api/engine/calendar/")) {
+              data.fixtureCalendarReads = String(Number(data.fixtureCalendarReads ?? "0") + 1);
+            }
             if (
               path === endpoint &&
               (!tool || (typeof init?.body === "string" && JSON.parse(init.body).params?.name === tool))
             ) {
-              const data = document.documentElement.dataset;
               data.fixtureReads = String(Number(data.fixtureReads ?? "0") + 1);
             }
             return realFetch(input, init);
@@ -241,10 +263,9 @@ test("signed-in pages reread their own records on live notices", async (t) => {
         assert.equal(await reads(), "4", "two clicks request one follow-up read");
 
         await t.test("confirms a moved step when its notice overlaps the save readback", async () => {
-          const destination = "2026-10-21";
           await page.route(`**/api/engine/next-steps/${stepId}/changes`, (route) => {
-            assert.equal(route.request().postDataJSON().due_on, destination);
-            payloadOverride = calendarPayload(manualName, destination, 1);
+            assert.equal(route.request().postDataJSON().due_on, moveDay);
+            payloadOverride = calendarPayload(manualName, moveDay, 1);
             return route.fulfill({ json: { next_step_id: stepId, change_id: 1 } });
           });
           await page.getByRole("button", { name: "Week", exact: true }).click();
@@ -254,7 +275,7 @@ test("signed-in pages reread their own records on live notices", async (t) => {
             .click();
           await page.getByRole("button", { name: "Move step", exact: true }).click();
           const editor = page.getByRole("dialog", { name: "Move step" });
-          await editor.getByLabel("Due date").fill(destination);
+          await editor.getByLabel("Due date").fill(moveDay);
 
           const readback = Promise.withResolvers<void>();
           const trailing = Promise.withResolvers<void>();
@@ -276,8 +297,82 @@ test("signed-in pages reread their own records on live notices", async (t) => {
             trailing.resolve();
           }
           await expect(
-            page.locator(`#calGrid [data-day="${destination}"] .cal-chip`).filter({ hasText: manualName }),
+            page.locator(`#calGrid [data-day="${moveDay}"] .cal-chip`).filter({ hasText: manualName }),
           ).toHaveCount(1);
+        });
+
+        const calendarReads = () => page.locator("html").getAttribute("data-fixture-calendar-reads");
+        await t.test("waits for a notice or wake-up instead of polling", async () => {
+          const before = await calendarReads();
+          await page.clock.runFor(61_000);
+          assert.equal(await calendarReads(), before, "a quiet minute does not read dates or meetings");
+
+          for (const event of wakeEvents) {
+            const updated = `Example Calendar after ${event}`;
+            payloadOverride = calendarPayload(updated, moveDay, 1);
+            await wake(page, event);
+            await expect(page.locator("#calGrid .cal-chip").filter({ hasText: updated })).toBeVisible();
+          }
+        });
+
+        await t.test("List updates on a Central day notice and wakes only when the day changes", async () => {
+          const listStepId = "10000000-0000-4000-8000-000000000001";
+          const listDealId = "10000000-0000-4000-8000-000000000002";
+          let asOf = stepDay;
+          let title = "Example Calendar List step";
+          await page.route("**/api/engine/calendar/list?**", (route) =>
+            route.fulfill({
+              json: {
+                schema_version: "calendar-list.v1",
+                as_of: asOf,
+                items: [
+                  {
+                    id: listStepId,
+                    source_kind: "next_step",
+                    owner: "joe",
+                    title,
+                    instruction: null,
+                    due_on: moveDay,
+                    hold_until: null,
+                    record_kind: "deal",
+                    record_id: listDealId,
+                    record_label: "Example lease",
+                    group_key: asOf === stepDay ? "this_week" : asOf === moveDay ? "today" : "late",
+                    group_label: asOf === stepDay ? "This week" : asOf === moveDay ? "Today" : "Late",
+                    beside: `deal:${listDealId}`,
+                    beside_source: `next_step:${listStepId}`,
+                    open_url: `/deals?deal=${listDealId}&focus=next-step&step=${listStepId}`,
+                  },
+                ],
+                next_cursor: null,
+              },
+            }),
+          );
+          await page.clock.setSystemTime(new Date("2026-10-21T04:50:00Z"));
+          await page.goto(new URL("/calendar?view=list&mode=live", server.origin).href);
+          const list = page.locator("#calList");
+          await expect(list.getByRole("heading", { name: "This week", exact: true })).toBeVisible();
+          await expect(page.locator("html")).toHaveAttribute("data-fixture-socket", "connected");
+          title = "Example Calendar List from live";
+          await frame(page, hello);
+          await expect(list.getByText(title, { exact: true })).toBeVisible();
+          const before = await calendarReads();
+          for (const event of ["visibilitychange", "focus"] as const) {
+            await wake(page, event);
+            assert.equal(await calendarReads(), before, `same-day ${event} does not reread List`);
+          }
+
+          await page.clock.setSystemTime(new Date("2026-10-21T05:00:00Z"));
+          asOf = moveDay;
+          await wake(page, "focus");
+          await expect(list.getByRole("heading", { name: "Today", exact: true })).toBeVisible();
+
+          await page.clock.setSystemTime(new Date("2026-10-22T05:00:00Z"));
+          asOf = "2026-10-22";
+          await frame(page, { ...notice("day", 1), id: asOf, version: null });
+          await expect(list.getByRole("heading", { name: "Late", exact: true })).toBeVisible();
+          await expect(list.getByText(title, { exact: true })).toHaveCount(1);
+          await expect(list.getByRole("heading", { name: "Today", exact: true })).toHaveCount(0);
         });
         return;
       }
@@ -297,22 +392,9 @@ test("signed-in pages reread their own records on live notices", async (t) => {
         await page.clock.runFor(61_000);
         assert.equal(await reads(), "3", "a quiet minute does not read in the background");
 
-        for (const event of ["visibilitychange", "focus", "online"]) {
+        for (const event of wakeEvents) {
           name = `Example ${event} Practice`;
-          await page.evaluate((event) => {
-            if (event === "visibilitychange") {
-              Object.defineProperties(document, {
-                visibilityState: { configurable: true, value: "hidden" },
-                hidden: { configurable: true, value: true },
-              });
-              document.dispatchEvent(new Event(event));
-              Reflect.deleteProperty(document, "visibilityState");
-              Reflect.deleteProperty(document, "hidden");
-              document.dispatchEvent(new Event(event));
-            } else {
-              window.dispatchEvent(new Event(event));
-            }
-          }, event);
+          await wake(page, event);
           await expect(page.getByText(name, { exact: true }).first()).toBeVisible();
         }
         name = "Example Manually Refreshed Practice";
