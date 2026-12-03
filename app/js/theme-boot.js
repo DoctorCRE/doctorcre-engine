@@ -1,7 +1,7 @@
 // Runs in <head> before first paint: put the saved theme and Color Assist on <html>
 // so css/tokens.css paints the right ground at once. js/shell.js keeps them current.
 (() => {
-  document.addEventListener("error", event => {
+  function showPageLoadFailure(event) {
     if (!(event.target instanceof HTMLScriptElement) || !event.target.matches("script[data-page-entry]")) return;
     const loading = document.querySelector(".app-first-loading");
     if (!loading) return;
@@ -12,8 +12,11 @@
     reload.addEventListener("click", () => location.reload());
     loading.replaceChildren("This page couldn’t load. ", reload);
     document.documentElement.setAttribute("data-first-paint", "");
-  }, true);
+  }
+  document.addEventListener("error", showPageLoadFailure, true);
   document.addEventListener("load", event => {
+    // A module can fire load after a syntax or linking error without running its code.
+    showPageLoadFailure(event);
     const link = event.target;
     if (link instanceof HTMLLinkElement && link.matches('link[data-font-stylesheet="early"][rel="preload"][as="style"]')) {
       link.rel = "stylesheet";

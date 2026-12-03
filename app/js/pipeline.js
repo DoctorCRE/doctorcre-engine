@@ -39,7 +39,7 @@ import { showScrollThumbs } from './ui-scroll-thumb.generated.js';
 import { performCommand, pendingCommand } from './command-feedback.mjs';
 import { createLiveClient, dealTypeLabel } from './live-client.js';
 import { emailSubject, emailPlaceholderText, loadEvidence, renderEvidence } from './correspondence.js';
-import { dealToursFromEngine, dealsSaveToEngine, deploymentIdentity, resolveDealroomBoot } from './boot-mode.js';
+import { dealToursFromEngine, dealsSaveToEngine, deploymentIdentity, markPageEntryLoaded, resolveDealroomBoot } from './boot-mode.js';
 import { ACTOR_LABEL, authorLabel } from './client.js';
 import { mountNotificationBadge, mountPrefs } from './shell.js';
 import { formatCalendarDate } from './visual-system.js';
@@ -4685,7 +4685,10 @@ async function boot() {
   }
 }
 
-if (globalThis.document) boot();
+if (globalThis.document) {
+  markPageEntryLoaded();
+  boot();
+}
 
 export { state };
 /** Read-only view of the command dock's entries, for tests that prove what it retains. */

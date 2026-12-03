@@ -315,8 +315,9 @@ test("Deals and Clients offer Reload when their page entry script fails", async 
         assert.match((await response?.headerValue("content-security-policy")) ?? "", /; script-src 'self';/);
         const reload = page.getByRole("button", { name: "Reload", exact: true });
         const message = page.getByRole("status").filter({ hasText: "This page couldn’t load." });
+        const loading = page.getByRole("status").filter({ hasText: /^Loading…$/ });
         assert.equal(await message.isVisible(), true);
-        assert.equal(await page.getByRole("status").filter({ hasText: /^Loading…$/ }).count(), 0);
+        assert.equal(await loading.count(), 0);
 
         await Promise.all([page.waitForEvent("load"), reload.click()]);
         assert.equal(page.url(), destination);
