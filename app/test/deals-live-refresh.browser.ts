@@ -357,11 +357,16 @@ test("a Deals reconnect resumes the cursor and rereads the board and open deal o
 });
 
 test("Deals tears down live reads on a non-persisted page exit", async (t) => {
-  const { page, data, counts, sockets, closed, heartbeat, notice } = await openDeals(t, `&deal=${dealId}`);
+  const { page, data, counts, sockets, closed, heartbeat, notice } = await openDeals(t);
+  const research = page.locator('.kanban-column[data-column="research"]');
+  const facts = page.locator("#workspaceFacts");
+  // Let the first live handshake refresh the board before opening a deal.
+  await expect.poll(() => counts.board).toBe(2);
+  await research.getByRole("button", { name, exact: true }).click();
+  await expect(facts).toContainText("Research");
   await page.clock.install();
   data.phase = "legal";
   notice("deal", dealId);
-  const facts = page.locator("#workspaceFacts");
   await expect(facts).toContainText("Legal", immediate);
   await expect(page.locator(`.kanban-column[data-column="legal"] [data-id="${dealId}"]`)).toHaveCount(1, immediate);
   const { board, detail } = counts;
