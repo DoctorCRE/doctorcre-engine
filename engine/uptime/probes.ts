@@ -109,6 +109,26 @@ function jobsHeaders(config: ProbeConfig) {
 	};
 }
 
+export function samplePublic(
+	config: ProbeConfig,
+	fetcher: typeof fetch,
+): Promise<Check[]> {
+	return Promise.all([
+		check(
+			"app-release",
+			endpoint(config.APP_ORIGIN, "/app-release"),
+			fetcher,
+			(value) => appRelease(value, config.APP_ENVIRONMENT),
+		),
+		check(
+			"engine-health",
+			endpoint(config.ENGINE_ORIGIN, "/health"),
+			fetcher,
+			engineHealth,
+		),
+	]);
+}
+
 export async function sample(
 	config: ProbeConfig,
 	fetcher: typeof fetch,
@@ -130,21 +150,11 @@ export async function sample(
 					cadencePage,
 					headers ?? undefined,
 				);
-	return Promise.all([
-		check(
-			"app-release",
-			endpoint(config.APP_ORIGIN, "/app-release"),
-			fetcher,
-			(value) => appRelease(value, config.APP_ENVIRONMENT),
-		),
-		check(
-			"engine-health",
-			endpoint(config.ENGINE_ORIGIN, "/health"),
-			fetcher,
-			engineHealth,
-		),
+	const [publicChecks, jobsCheck] = await Promise.all([
+		samplePublic(config, fetcher),
 		jobs,
 	]);
+	return [...publicChecks, jobsCheck];
 }
 
 export function configured(config: ProbeConfig) {

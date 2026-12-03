@@ -162,21 +162,31 @@ The harness restores without original owners and grants. Validate recovery
 roles, extensions and any other out-of-archive dependencies separately when
 rehearsing the deployment. [PostgreSQL pg_restore](https://www.postgresql.org/docs/18/app-pgrestore.html)
 
-### Cloud backup exit
+### Verify the cloud backup before cutover
 
-Before retiring the old system, transfer the old `.github/workflows/backup-nightly.yml`
-coverage to the approved retained backup path with a replacement read-only
-identity. Preserve off-host coverage and retention. If existing coverage makes
-the cloud path redundant, obtain the approved sunset and record its retained
-equivalent. Take an encrypted artifact from the retained path, restore it into
-a disposable database, and record its timestamp, checksum, schema and row
-checks. Capture the old workflow's last run URL and state, including whether it
-ever produced an artifact. Through the protected workflow change, disable or
-remove both the old schedule and the credentialed manual path. Remove the old
-workflow credential and revoke its backup access after checking for other
-authorized users of that identity. Verify both trigger paths are idle or
-unable to use the retired credential. Record the replacement receipt or the
-approved disabled state before Wave 4.
+The [Nightly cloud backup](../../.github/workflows/backup-nightly.yml) runs at
+02:35 UTC. It uploads an age-encrypted PostgreSQL archive and requests 90 days
+of Actions retention. Set the repository retention limit to 90 days.
+
+Set the `DOCTORCRE_BACKUP_DATABASE_URL` secret to the direct TLS connection URL
+for the replacement read-only login. It needs schema usage, reads on the
+selected tables and sequences, and permission to bypass row-level security
+where enabled. PostgreSQL aborts the dump if a policy would filter rows.
+Set `DOCTORCRE_BACKUP_AGE_RECIPIENT` to the
+recovery public key. The default schemas are `next doctorcre_auth public ops`.
+To select a subset, list those schemas separated by spaces in the
+`DOCTORCRE_BACKUP_SCHEMAS` variable.
+
+For the second off-host copy, set `DOCTORCRE_BACKUP_R2_ACCOUNT_ID` and
+`DOCTORCRE_BACKUP_R2_BUCKET` and provide the bucket-scoped read/write secrets
+`DOCTORCRE_BACKUP_R2_ACCESS_KEY_ID` and `DOCTORCRE_BACKUP_R2_SECRET_ACCESS_KEY`.
+The workflow reads the uploaded object back and compares the ciphertext.
+
+Dispatch an authorized rehearsal before setting `DOCTORCRE_CLOUD_BACKUP_ENABLED`
+to `true` for scheduled runs. Restore the artifact in a disposable database
+and record its timestamp, checksum, schemas and row checks privately. Before
+retiring the outgoing backup, record its last run and archive state, disable
+both triggers, and check for other users before revoking its credential.
 
 ## Local tests
 

@@ -1,0 +1,97 @@
+name: Nightly cloud backup
+
+on:
+  schedule:
+    - cron: "35 2 * * *"
+  workflow_dispatch: {}
+
+permissions:
+  contents: read
+
+concurrency:
+  group: doctorcre-nightly-cloud-backup
+  cancel-in-progress: false
+
+jobs:
+  backup:
+    if: github.event_name == 'workflow_dispatch' || vars.DOCTORCRE_CLOUD_BACKUP_ENABLED == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install PostgreSQL 18 client and age
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq postgresql-common age
+          sudo /usr/share/postgresql-common/pgdg/apt.postgresql.org.sh -y
+          sudo apt-get install -y -qq postgresql-client-18
+          echo "/usr/lib/postgresql/18/bin" >> "$GITHUB_PATH"
+
+      - name: Create encrypted backup
+        env:
+          BACKUP_DATABASE_URL: ${{ secrets.DOCTORCRE_BACKUP_DATABASE_URL }}
+          BACKUP_AGE_RECIPIENT: ${{ secrets.DOCTORCRE_BACKUP_AGE_RECIPIENT }}
+          BACKUP_SCHEMAS: ${{ vars.DOCTORCRE_BACKUP_SCHEMAS || 'next doctorcre_auth public ops' }}
+        run: |
+          if [[ -z "$BACKUP_DATABASE_URL" || -z "$BACKUP_AGE_RECIPIENT" ]]; then
+            echo "::error::Configure the nightly backup database URL and age recipient"
+            exit 1
+          fi
+          read -r -a schemas <<< "${BACKUP_SCHEMAS//$'\n'/ }"
+          args=()
+          for schema in "${schemas[@]}"; do
+            case "$schema" in
+              next|doctorcre_auth|public|ops) args+=(--schema "$schema") ;;
+              *) echo "::error::Unapproved backup schema"; exit 1 ;;
+            esac
+          done
+          python3 -B studio/nightly/backup.py create "$RUNNER_TEMP/doctorcre-backup.dump.age" "${args[@]}"
+
+      - name: Upload encrypted backup
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: doctorcre-backup-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/doctorcre-backup.dump.age
+          if-no-files-found: error
+          retention-days: 90
+          compression-level: 0
+
+      - name: Archive and verify encrypted backup in R2
+        env:
+          AWS_ACCESS_KEY_ID: ${{ secrets.DOCTORCRE_BACKUP_R2_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.DOCTORCRE_BACKUP_R2_SECRET_ACCESS_KEY }}
+          AWS_DEFAULT_REGION: auto
+          AWS_REQUEST_CHECKSUM_CALCULATION: when_required
+          AWS_RESPONSE_CHECKSUM_VALIDATION: when_required
+          R2_ACCOUNT_ID: ${{ vars.DOCTORCRE_BACKUP_R2_ACCOUNT_ID }}
+          R2_BUCKET: ${{ vars.DOCTORCRE_BACKUP_R2_BUCKET }}
+        run: |
+          if [[ -z "$AWS_ACCESS_KEY_ID$AWS_SECRET_ACCESS_KEY$R2_ACCOUNT_ID$R2_BUCKET" ]]; then
+            echo "R2 archive is not configured"
+            exit 0
+          fi
+          if [[ -z "$AWS_ACCESS_KEY_ID" || -z "$AWS_SECRET_ACCESS_KEY" ||
+                ! "$R2_ACCOUNT_ID" =~ ^[a-f0-9]{32}$ || -z "$R2_BUCKET" ]]; then
+            echo "::error::Configure the R2 account, bucket and both backup credentials"
+            exit 1
+          fi
+          artifact="$RUNNER_TEMP/doctorcre-backup.dump.age"
+          readback="$RUNNER_TEMP/doctorcre-backup.readback.age"
+          object="s3://$R2_BUCKET/backups/cloud/$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT.dump.age"
+          endpoint="https://$R2_ACCOUNT_ID.r2.cloudflarestorage.com"
+          if ! aws s3 cp "$artifact" "$object" --endpoint-url "$endpoint" >/dev/null 2>&1; then
+            echo "::error::R2 encrypted backup upload failed"
+            exit 1
+          fi
+          if ! aws s3 cp "$object" "$readback" --endpoint-url "$endpoint" >/dev/null 2>&1 ||
+             ! cmp -s "$artifact" "$readback"; then
+            echo "::error::R2 readback failed or ciphertext differs"
+            exit 1
+          fi
+          echo "R2 readback matched the encrypted backup"

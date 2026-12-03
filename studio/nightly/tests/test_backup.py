@@ -53,6 +53,8 @@ class BackupTests(unittest.TestCase):
             CREATE SCHEMA fixture;
             CREATE TABLE fixture.record (id integer PRIMARY KEY, note text NOT NULL);
             INSERT INTO fixture.record VALUES (1, 'synthetic example'), (2, 'fixture row');
+            CREATE TABLE public.backup_fixture (id integer PRIMARY KEY);
+            INSERT INTO public.backup_fixture VALUES (3);
         """)
         with tempfile.TemporaryDirectory(dir=os.environ.get("NIGHTLY_TEST_TMP")) as tmp:
             root = Path(tmp)
@@ -60,7 +62,7 @@ class BackupTests(unittest.TestCase):
             subprocess.run(["age-keygen", "-o", identity], capture_output=True, check=True)
             recipient = subprocess.check_output(["age-keygen", "-y", identity], text=True).strip()
             artifact = root / "fixture.dump.age"
-            backup.create(artifact, recipient, ["fixture"], {
+            backup.create(artifact, recipient, ["fixture", "public"], {
                 "PGHOST": "127.0.0.1", "PGPORT": port, "PGUSER": "postgres", "PGDATABASE": source,
             })
             ciphertext = artifact.read_bytes()
@@ -71,6 +73,7 @@ class BackupTests(unittest.TestCase):
             verify.write_text("""
                 SELECT (SELECT array_agg(note ORDER BY id) FROM fixture.record)
                        = ARRAY['synthetic example', 'fixture row']
+                       AND (SELECT array_agg(id) FROM public.backup_fixture) = ARRAY[3]
                        AND EXISTS (SELECT FROM pg_constraint
                                    WHERE conrelid = 'fixture.record'::regclass AND contype = 'p');
             """)
