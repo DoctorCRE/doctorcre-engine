@@ -7,7 +7,7 @@ import { expect as baseExpect, type Page } from "@playwright/test";
 import { buildArtifact } from "../scripts/artifact.mjs";
 import { createQaServer } from "../scripts/qa-fixture-server.mjs";
 import { temporaryDirectory } from "../scripts/temp-directory.mjs";
-import { chromium, WAIT_MS } from "./browser-harness.mjs";
+import { chromium, quietLiveSocket, WAIT_MS } from "./browser-harness.mjs";
 
 const expect = baseExpect.configure({ timeout: WAIT_MS });
 const root = fileURLToPath(new URL("../", import.meta.url));
@@ -86,6 +86,7 @@ type CalendarReply = Response | Record<string, unknown>;
 type Reply = () => CalendarReply | Promise<CalendarReply>;
 
 async function routeApp(page: Page, origin: string, ranges: string[], answer: Reply, datesAnswer: Reply = () => dates) {
+  await quietLiveSocket(page);
   await page.addInitScript(() => {
     // Tests dispatch window focus when it belongs to the scenario.
     window.addEventListener(

@@ -7,7 +7,7 @@ import { expect as baseExpect, type Locator, type Page } from "@playwright/test"
 import { buildArtifact } from "../scripts/artifact.mjs";
 import { createQaServer } from "../scripts/qa-fixture-server.mjs";
 import { temporaryDirectory } from "../scripts/temp-directory.mjs";
-import { chromium, WAIT_MS } from "./browser-harness.mjs";
+import { chromium, quietLiveSocket, WAIT_MS } from "./browser-harness.mjs";
 
 const expect = baseExpect.configure({ timeout: WAIT_MS });
 const root = fileURLToPath(new URL("../", import.meta.url));
@@ -82,6 +82,7 @@ const meetings = {
 };
 
 async function route(page: Page, origin: string, answers: Record<string, object>) {
+  await quietLiveSocket(page);
   await page.route("**/*", async (route) => {
     const request = route.request();
     const url = new URL(request.url());

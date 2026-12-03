@@ -205,6 +205,12 @@ export const chromium = browserEngine(playwrightChromium);
 export const webkit = browserEngine(playwrightWebkit);
 webkit.skip = webkitSkipReason();
 
+// The first hello triggers a reread even when the fixture has no changes.
+/** @param {import('playwright').Page} page */
+export function quietLiveSocket(page) {
+  return page.routeWebSocket(url => url.pathname === '/api/engine/live', () => {});
+}
+
 export async function returnToTab(page) {
   await page.evaluate(() => {
     for (const value of ['hidden', 'visible']) {

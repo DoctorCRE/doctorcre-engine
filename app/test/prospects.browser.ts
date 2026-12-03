@@ -54,7 +54,7 @@ test("partners see and manage prospects from Deals", async (t) => {
   t.after(() => browser.close());
 
   for (const width of [1440, 390]) {
-    const page = await browser.newPage({ viewport: { width, height: 900 } });
+    const { page, close } = await browser.newRoutedPage({ viewport: { width, height: 900 } });
     try {
       await page.clock.setFixedTime(new Date("2026-11-18T17:00:00Z"));
       let notes = [note];
@@ -862,7 +862,7 @@ test("partners see and manage prospects from Deals", async (t) => {
         assert.equal(await reason.inputValue(), "");
       }
     } finally {
-      await page.close();
+      await close();
     }
   }
 });
@@ -878,22 +878,23 @@ for (const { changed, draftName, draftNote } of [
 ]) {
   test(`checking an earlier Add prospect save keeps the draft when ${changed}`, async (t) => {
     const session = { actor: { slug: "joe" }, csrf_token: "synthetic-csrf" };
-    const CARR = { fetch: async () => Response.json(session) };
-    const server = await startWorkerFixture({ assets: await appAssetSnapshot(), env: { CARR } });
+    const PARTNER_APP = { fetch: async () => Response.json(session) };
+    const server = await startWorkerFixture({ assets: await appAssetSnapshot(), env: { PARTNER_APP } });
     t.after(() => server.close());
     const browser = await chromium.launch();
+    const { page, close } = await browser.newRoutedPage();
+    t.after(close);
     t.after(() => browser.close());
-    const page = await browser.newPage();
-    t.after(() => page.close());
     const writes: unknown[] = [];
     const env = {
       GIT_SHA: "0".repeat(40),
       APP_ENV: "fixture",
-      CARR,
       ENGINE_ROUTING: { get: async () => "on" },
-      ENGINE: {
+      PARTNER_APP: {
         fetch: async (request: Request) => {
-          if (new URL(request.url).pathname === "/api/engine/prospects") {
+          const { pathname } = new URL(request.url);
+          if (pathname === "/auth/session") return Response.json(session);
+          if (pathname === "/api/engine/prospects") {
             if (request.method === "POST") {
               writes.push(await request.json());
               if (writes.length === 1) return Response.json({ error: "engine_unavailable" }, { status: 503 });
@@ -952,7 +953,7 @@ test("an open prospect shows a partner's new note without disturbing the draft o
   t.after(() => browser.close());
 
   for (const width of [1440, 390]) {
-    const page = await browser.newPage({ viewport: { width, height: 900 } });
+    const { page, close } = await browser.newRoutedPage({ viewport: { width, height: 900 } });
     try {
       await pausedClock(page, new Date("2026-11-18T17:00:00Z").getTime());
       const oldNote = { ...note, summary: "Asked about the second location" };
@@ -1053,7 +1054,7 @@ test("an open prospect shows a partner's new note without disturbing the draft o
       await page.clock.fastForward(15_000);
       assert.equal(await detailFetchCount(), 4, "closing the dialog stops prospect detail fetches");
     } finally {
-      await page.close();
+      await close();
     }
   }
 });
@@ -1109,7 +1110,7 @@ test("an automatic check-in on a prospect says who to check in with", async (t) 
   };
 
   for (const width of [1280, 390]) {
-    const page = await browser.newPage({ viewport: { width, height: 900 } });
+    const { page, close } = await browser.newRoutedPage({ viewport: { width, height: 900 } });
     try {
       await pausedClock(page, new Date("2026-11-18T17:00:00Z").getTime());
       await routeWorker(page, env);
@@ -1127,7 +1128,7 @@ test("an automatic check-in on a prospect says who to check in with", async (t) 
       assert.equal(await dialog.getByLabel("Your follow-up").inputValue(), "");
       await page.screenshot({ path: `out/test-artifacts/prospect-check-in/detail-${width}.png` });
     } finally {
-      await page.close();
+      await close();
     }
   }
 });
@@ -1138,7 +1139,6 @@ test("a follow-up with a blank display title shows its stored wording on the lan
   const server = await startWorkerFixture({ assets: await appAssetSnapshot(), env: { PARTNER_APP } });
   t.after(() => server.close());
   const browser = await chromium.launch();
-  t.after(() => browser.close());
   const step = {
     next_step_id: "00000000-0000-4000-8000-000000000031",
     owner: "dell",
@@ -1168,8 +1168,9 @@ test("a follow-up with a blank display title shows its stored wording on the lan
           : Response.json({ schema_version: "local-deals-board.v2", actor: "joe", deals: [] }),
     },
   };
-  const page = await browser.newPage({ viewport: { width: 1280, height: 800 } });
-  t.after(() => page.close());
+  const { page, close } = await browser.newRoutedPage({ viewport: { width: 1280, height: 800 } });
+  t.after(close);
+  t.after(() => browser.close());
   await routeWorker(page, env);
   await page.goto(`${server.origin}/deals?mode=live`);
   const card = page.locator("#prospectsLane").getByRole("article");

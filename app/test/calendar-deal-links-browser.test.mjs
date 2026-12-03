@@ -7,7 +7,7 @@ import { expect as baseExpect } from '@playwright/test';
 import { temporaryDirectory } from '../scripts/temp-directory.mjs';
 import { buildArtifact } from '../scripts/artifact.mjs';
 import { createQaServer } from '../scripts/qa-fixture-server.mjs';
-import { chromium, WAIT_MS } from './browser-harness.mjs';
+import { chromium, quietLiveSocket, WAIT_MS } from './browser-harness.mjs';
 
 const expect = baseExpect.configure({ timeout: WAIT_MS });
 const root = fileURLToPath(new URL('../', import.meta.url));
@@ -34,8 +34,7 @@ test('Calendar opens each owning deal and Back restores the selected period and 
       const roomReads = [];
       let empty = false;
       let missingDestination = false;
-      // The shared fixture's initial hello can refresh Calendar during the navigation read count.
-      await page.routeWebSocket((url) => url.pathname === '/api/engine/live', () => {});
+      await quietLiveSocket(page);
       page.on('pageerror', error => errors.push(error.message));
       await page.addInitScript(theme => {
         // Chrome may focus a new test window after Calendar has already loaded.

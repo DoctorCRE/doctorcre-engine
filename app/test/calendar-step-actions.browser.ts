@@ -6,7 +6,7 @@ import { expect as baseExpect } from "@playwright/test";
 import { buildArtifact } from "../scripts/artifact.mjs";
 import { createQaServer } from "../scripts/qa-fixture-server.mjs";
 import { temporaryDirectory } from "../scripts/temp-directory.mjs";
-import { chromium, WAIT_MS } from "./browser-harness.mjs";
+import { chromium, quietLiveSocket, WAIT_MS } from "./browser-harness.mjs";
 
 const expect = baseExpect.configure({ timeout: WAIT_MS });
 const root = fileURLToPath(new URL("../", import.meta.url));
@@ -68,8 +68,11 @@ test("Calendar moves and adds exact open steps", async (t) => {
   for (const width of [1440, 390]) {
     for (const theme of ["light", "dark"]) {
       await t.test(`${width} ${theme}`, async (t) => {
-        const page = await browser.newPage({ viewport: { width, height: 900 }, reducedMotion: "reduce" });
-        t.after(() => page.close());
+        const { page, close } = await browser.newRoutedPage({
+          viewport: { width, height: 900 },
+          reducedMotion: "reduce",
+        });
+        t.after(close);
         await page.clock.setFixedTime(new Date(`${today}T15:00:00Z`));
         await page.addInitScript((theme) => {
           localStorage.setItem("doctorcre.visual-preferences", JSON.stringify({ theme }));
@@ -99,9 +102,10 @@ test("Calendar moves and adds exact open steps", async (t) => {
         let emptyCalendar = true;
         let reads = 0;
         let change = 10;
+        await quietLiveSocket(page);
         await page.route(`${app}/**/*`, async (route) => {
           const request = route.request();
-          const { pathname, search } = new URL(request.url());
+          const { pathname, search, searchParams } = new URL(request.url());
           if (pathname === "/api/engine/calendar/critical-dates") {
             reads += 1;
             return route.fulfill({
@@ -109,6 +113,25 @@ test("Calendar moves and adds exact open steps", async (t) => {
                 schema_version: "calendar-critical-dates.v1",
                 critical_dates: emptyCalendar ? [] : criticalDates,
                 next_steps: emptyCalendar ? [] : saved,
+              },
+            });
+          }
+          if (pathname === "/api/engine/calendar/meetings") {
+            return route.fulfill({
+              json: {
+                schema_version: "calendar-meetings.v1",
+                meetings:
+                  searchParams.get("from") === "2026-10-18"
+                    ? [
+                        {
+                          partner: "joe",
+                          name: "Joe Example",
+                          state: "ready",
+                          items: [{ title: "Example week meeting", start: "2026-10-24T15:00:00Z" }],
+                        },
+                      ]
+                    : [],
+                tours: { state: "empty", items: [] },
               },
             });
           }
@@ -276,6 +299,7 @@ test("Calendar moves and adds exact open steps", async (t) => {
         await closeDay();
 
         await page.getByRole("button", { name: "Week", exact: true }).click();
+        await expect(page.locator("#calGrid").getByRole("button", { name: /Example week meeting/ })).toBeVisible();
         if (width === 1440) await movingChip(today).dragTo(cell(newer).locator(".cal-day-open"));
         else await editDate(today, newer);
         await expect(page.getByRole("button", { name: "Undo", exact: true })).toBeVisible();
