@@ -9,7 +9,7 @@ const recordId = "00000000-0000-4000-8000-000000000001";
 const fallback = "Could not copy link. Copy the address from your browser.";
 
 /** Opens a made-up client or vendor drawer on a desktop viewport, with clipboard access. */
-async function openDrawer(t: TestContext, dataset: "clients" | "vendors", width = 1280) {
+async function openDrawer(t: TestContext, dataset: "clients" | "vendors", width = 1280, ref = recordId) {
   const server = await startFixtureServer();
   t.after(() => server.stop());
   const browser = await chromium.launch();
@@ -19,13 +19,15 @@ async function openDrawer(t: TestContext, dataset: "clients" | "vendors", width 
     reducedMotion: "reduce",
   });
   await page.context().grantPermissions(["clipboard-read", "clipboard-write"], { origin: server.url });
-  await page.route("**/api/v1/business/**", (route) =>
-    route.fulfill({ json: directoryFixture(route.request().url()) }),
-  );
+  await page.route("**/api/v1/business/**", (route) => {
+    const url = new URL(route.request().url());
+    if (url.pathname === `/api/v1/business/${dataset}/${ref}`) url.pathname = `/api/v1/business/${dataset}/${recordId}`;
+    return route.fulfill({ json: directoryFixture(url.href) });
+  });
   await page.route("**/auth/session", (route) =>
     route.fulfill({ json: { actor: { slug: "joe" }, csrf_token: "synthetic" } }),
   );
-  await page.goto(`${server.url}/${dataset}?record=${recordId}`);
+  await page.goto(`${server.url}/${dataset}?record=${ref}`);
   const panel = page.locator("#recordPanel");
   await panel.getByRole("heading", { name: dataset === "clients" ? "Demo Practice 01" : "Demo Partner 01" }).waitFor();
   return { page, panel, url: `${server.url}/${dataset}?record=${encodeURIComponent(recordId)}` };
@@ -38,8 +40,9 @@ async function pressCopyLink(panel: Locator) {
   await panel.getByRole("button", { name: "Copy link", exact: true }).click();
 }
 
-test("Copy link writes the client record URL and says Link copied", async (t) => {
-  const { page, panel, url } = await openDrawer(t, "clients");
+test("Copy link from an old client address writes the current client URL and says Link copied", async (t) => {
+  const { page, panel, url } = await openDrawer(t, "clients", 1280, "C-DEMO-1");
+  assert.equal(page.url(), url);
   await pressCopyLink(panel);
   await panel.getByRole("status").getByText("Link copied", { exact: true }).waitFor({ state: "visible" });
   assert.equal(await page.evaluate(() => navigator.clipboard.readText()), url);
