@@ -1769,12 +1769,22 @@ function tourFixture(t: TestContext, planned = false, cancellationGates?: Readon
   let failSave = false;
   async function open(
     actor = "joe",
-    { width = 390, linked, oldBookmark }: { width?: number; linked?: typeof properties; oldBookmark?: boolean } = {},
+    {
+      width = 390,
+      touch = width === 390,
+      linked,
+      oldBookmark,
+    }: {
+      width?: number;
+      touch?: boolean;
+      linked?: typeof properties;
+      oldBookmark?: boolean;
+    } = {},
   ) {
     const { server, context } = await app(t, {
       tourPlans: true,
       width,
-      touch: width === 390,
+      touch,
       tourDeal: () => ({ ...tourDeal(), ...(linked && { properties: linked }) }),
     });
     await context.grantPermissions(["clipboard-read", "clipboard-write"]);
@@ -1876,6 +1886,64 @@ function tourFixture(t: TestContext, planned = false, cancellationGates?: Readon
       failSave = value;
     },
   };
+}
+
+for (const { width, height, touch } of [
+  { width: 390, height: 850, touch: true },
+  { width: 700, height: 390, touch: true },
+  { width: 900, height: 450, touch: true },
+  { width: 1440, height: 850, touch: false },
+]) {
+  test(`published website properties and tour stops follow the planner layout at ${width}×${height}${touch ? " touch" : ""}`, async (t) => {
+    const page = await tourFixture(t).open("joe", { width, touch });
+    await page.setViewportSize({ width, height });
+    assert.equal(await page.evaluate(() => matchMedia("(hover: none) and (pointer: coarse)").matches), touch);
+    await page.route(`**/api/engine/deals/${dealId}/client-website`, (route) =>
+      route.fulfill({
+        json: {
+          website: { slug: "example-site", revision: 1, published_at: "2026-11-24T12:00:00Z" },
+          properties: [
+            {
+              property_id: clinic.id,
+              name: clinic.name,
+              address: clinic.address,
+              position: 1,
+              size_sf: null,
+              rate: null,
+              photo_url: null,
+            },
+          ],
+        },
+      }),
+    );
+    await page.getByRole("tab", { name: "Tours", exact: true }).click();
+    await tourButton(page, "Plan tour").click();
+    const cards = page.getByRole("list", { name: "On the client's website" });
+    const card = cards.getByRole("button", { name: /Example Clinic/ });
+    if (touch) await card.tap();
+    else await card.click();
+    const date = await page.getByLabel("Tour date").boundingBox();
+    const stop = await page
+      .getByRole("list", { name: "Tour stops" })
+      .getByText(/Example Clinic/)
+      .boundingBox();
+    const properties = await cards.boundingBox();
+    assert.ok(date && stop && properties);
+    if (touch) {
+      assert.ok(date.y + date.height <= properties.y, "the date precedes the website cards");
+      assert.ok(stop.y + stop.height <= properties.y, "the stops precede the website cards");
+      assert.equal(
+        await cards.evaluate((list) => {
+          const date = list.closest("form")?.querySelector('input[name="date"]');
+          return Boolean(date && date.compareDocumentPosition(list) & Node.DOCUMENT_POSITION_FOLLOWING);
+        }),
+        true,
+      );
+    } else {
+      assert.ok(properties.x + properties.width <= date.x, "the website cards are left of the tour");
+      assert.ok(properties.y < date.y + date.height, "the website cards and tour share the same row");
+    }
+  });
 }
 
 for (const width of [390, 1440])

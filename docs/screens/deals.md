@@ -348,7 +348,7 @@ Copied phase changes, including losses, appear when the phase row carries a lega
 
 Checked against app main at `7ca0527` (#1728) with #1730 at `e2f4bc81`. The new Deals paths depend on the switches in [The system](../system.md#switches).
 
-- Tours cannot list the properties on the client's website: the engine keeps no record of a site's contents, only its registration. Tours adds stops by search until it does.
+- Tours lists published website properties after the publisher and read are connected. Address and name search stays available with or without a website. See [Published properties on a client website](../new-database.md#published-properties-on-a-client-website).
 - With the old read, the Documents tab's Deliverables section can say "Request unavailable or version changed" when it cannot list files (old system #3232). The tab also says "retained text" and "loaded documents".
 - With the old read, email follow-ups can offer File to existing deal and New deal. They can also show "Sender unavailable", "Summary unavailable" or a role code such as `landlord_side`. The new read offers Accept and Dismiss when the new saves are on.
 - With the old read, a critical date filed as Other can show a lowercase note as its label. The countdown still uses a bare day count for future dates, such as "864 days".
