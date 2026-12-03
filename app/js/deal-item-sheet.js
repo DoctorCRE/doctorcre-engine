@@ -14,9 +14,10 @@ export function mountDealItemSheet({ document, read, send, refresh, pending = ()
   let baseVersion;
   const same = selection => selected === selection && dialog.open;
   const operationKey = (verb, selection) => `${verb}:${selection.deal}:${selection.item}`;
+  const draftFor = selection => selection.draft ??= textDraft(selection.deal, selection.item);
   function writeDraft(selection, text) {
     selection.text = text;
-    selection.draft?.write(text, { evictOnFailure: true });
+    draftFor(selection)?.write(text, { evictOnFailure: true });
   }
   function syncPending() {
     const completion = pending(operationKey('complete-deal-item', selected));
@@ -41,8 +42,7 @@ export function mountDealItemSheet({ document, read, send, refresh, pending = ()
   function paint(item, message, day) {
     dialog.querySelector('h2').textContent = item.title;
     body.innerHTML = renderDealItemDetail(item,{today:day});
-    selected.draft ??= textDraft(selected.deal, selected.item);
-    selected.text ??= selected.draft?.read() ?? '';
+    selected.text ??= draftFor(selected)?.read() ?? '';
     body.querySelector('textarea').value = selected.text;
     body.querySelector('[data-item-status]').textContent = message;
     syncPending();

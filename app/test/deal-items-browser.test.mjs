@@ -82,9 +82,11 @@ test('a signed-in deal item restores its instruction after browser Back and Forw
   await page.addInitScript(() => localStorage.setItem('doctorcre.visual-preferences', JSON.stringify({ walkthroughSeen: { joe: true } })));
   await page.request.post(`${server.origin}/api/test/seed`, { data: { namespace: 'deal-item-draft', viewer: 'joe' } });
   const item = { id: 'sample-item', title: 'Review the sample floor plan', status: 'open' };
+  let heldRead;
+  const isItemRead = request => request.url().endsWith('/mcp') && request.postDataJSON()?.params?.name === 'get-deal-room';
   await page.route('**/mcp', async route => {
-    const { name } = route.request().postDataJSON().params;
-    if (name !== 'get-deal-room') return route.continue();
+    if (!isItemRead(route.request())) return route.continue();
+    if (heldRead) await heldRead.promise;
     const response = await route.fetch();
     const rpc = await response.json();
     const content = rpc.result.content[0];
@@ -93,7 +95,8 @@ test('a signed-in deal item restores its instruction after browser Back and Forw
   });
   await page.route('**/draft-history-start', route => route.fulfill({ contentType: 'text/html', body: '<title>Start</title>' }));
   await page.goto(`${server.origin}/draft-history-start`);
-  const itemUrl = `${server.origin}/deals?mode=live&deal=qa-deal-1&item=${item.id}`;
+  const dealUrl = `${server.origin}/deals?mode=live&deal=qa-deal-1`;
+  const itemUrl = `${dealUrl}&item=${item.id}`;
   await page.goto(itemUrl);
   const sheet = page.getByRole('dialog', { name: item.title, exact: true });
   const instruction = sheet.getByRole('textbox', { name: 'Tell Dr. CRE' });
@@ -109,4 +112,26 @@ test('a signed-in deal item restores its instruction after browser Back and Forw
   await sheet.waitFor({ state: 'hidden' });
   await page.reload();
   assert.equal(await instruction.inputValue(), '');
+
+  for (const cancel of ['Close item', 'Escape']) await t.test(`${cancel} clears a retained draft before the item read finishes`, async () => {
+    await page.goto(itemUrl);
+    await instruction.fill(text);
+    await page.goto(dealUrl);
+    const openItem = page.getByRole('region', { name: 'Deal snapshot' }).getByRole('button', { name: item.title, exact: true });
+    await openItem.waitFor();
+    heldRead = Promise.withResolvers();
+    try {
+      await Promise.all([page.waitForRequest(isItemRead), openItem.click()]);
+      const loading = page.getByRole('dialog', { name: 'Deal item', exact: true });
+      await loading.getByText('Updating…', { exact: true }).waitFor();
+      if (cancel === 'Escape') await page.keyboard.press('Escape');
+      else await loading.getByRole('button', { name: cancel, exact: true }).click();
+      await page.waitForFunction(id => document.activeElement?.getAttribute('data-deal-item') === id, item.id);
+    } finally {
+      heldRead.resolve();
+      heldRead = undefined;
+    }
+    await openItem.click();
+    assert.equal(await instruction.inputValue(), '');
+  });
 });
