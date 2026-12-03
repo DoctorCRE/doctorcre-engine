@@ -22,6 +22,7 @@ import {
 import { failureKind } from "./failure.ts";
 import type { WorkDue } from "./live/core.ts";
 import { livePublishContext } from "./live/publish.ts";
+import { dueReplyDelivery } from "./live/reply-delivery.ts";
 import {
 	type MorningDigestBindings,
 	runMorningDigest,
@@ -88,6 +89,12 @@ export default Object.assign(worker, {
 });
 
 export class LiveDoor extends WorkerEntrypoint<DocBackupBindings> {
+	dueReplies(from: number, now: number) {
+		const connection = this.env.DATABASE_WRITER?.connectionString;
+		if (!connection) throw new Error("Reply delivery database unavailable");
+		return dueReplyDelivery(connection, from, now);
+	}
+
 	due(items: readonly WorkDue[], allowBackup: boolean) {
 		return livePublishContext.run(this.env, () =>
 			dispatchDueDocBackup(this.env, items, allowBackup),

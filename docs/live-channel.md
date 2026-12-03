@@ -50,7 +50,7 @@ The engine keeps one table, `src/live/topics.ts`, mapping each stamped table to 
 | `doc_turn`                                                                                                                                | Doc queue code, at each turn state change                     | `user:<turn owner>` tabs   |
 | `doc_work`                                                                                                                                | Doc queue code, when a turn or judgment job is ready to claim | `user:<owner>` Mac         |
 | `partner_ping`                                                                                                                            | A save that creates work for the other partner (row C1)       | `user:<that partner>` Mac  |
-| `reply_delivery`                                                                                                                          | Committed approval of a `reply_draft`                         | `job:outlook-outbox`       |
+| `reply_delivery`                                                                                                                          | Committed reply draft approval or scheduled send time         | `job:outlook-outbox`       |
 | `meeting_record`                                                                                                                          | Published after a meeting recording is stored (C3)            | `job:capture`              |
 | `day`                                                                                                                                     | The due-time table, at midnight Central                       | `tab` (both partners)      |
 
@@ -149,11 +149,12 @@ When a turn is queued or requeued, or a mail judgment job is created, the engine
 - When the Mac's socket closes or its readiness turns unready while work waits, the object calls `LiveDoor.macGone` at once (from unit U9).
 - While prepaid credits are exhausted and work waits, the dispatcher tries one request a minute, as decision 204 allows today. It stops when no work waits.
 - The once-a-second flush and the `day` notice share the same table. Each `day` alarm schedules the next midnight in America/Chicago, accounting for daylight saving time.
+- A committed scheduled reply approval arms the same alarm at the earliest pending `ready_at`. At the deadline, `LiveDoor` checks which scheduled releases are still waiting for delivery. The channel sends their `reply_delivery` notices and arms the next deadline returned by the database. Cancelled releases are skipped.
 - Until U9 removes the `* * * * *` Cron Trigger, it requests a backup queue check through the same table. This preserves the earlier pickup for Macs that are already unready and shares the credit retry interval with due-time checks.
 
 ## What stays scheduled
 
-Only work whose cause is the clock keeps a clock: the `day` notice at midnight Central, claim expiry, the backup's grace period, the credit retry above, nightly and weekly jobs, the page clocks kept until every writer notifies, and the old system's `launchd` jobs that have no event to wait on. The build units name each one.
+Only work whose cause is the clock keeps a clock: the `day` notice at midnight Central, scheduled reply delivery, claim expiry, the backup's grace period, the credit retry above, nightly and weekly jobs, the page clocks kept until every writer notifies, and the old system's `launchd` jobs that have no event to wait on. The build units name each one.
 
 ## Rollout
 

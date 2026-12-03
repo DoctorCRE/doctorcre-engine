@@ -10,10 +10,11 @@ export const livePublishContext = new AsyncLocalStorage<LivePublishEnv>();
 export async function publishLiveNotices(
 	env: LivePublishEnv,
 	notices: readonly NoticeInput[],
+	replyDueAt?: number,
 ) {
 	const binding = env.LIVE_CHANNEL;
 	if (!binding || !notices.length) return;
-	const body = JSON.stringify({ notices });
+	const body = JSON.stringify({ notices, replyDueAt });
 	const attempts = 3;
 	let failure: { status: number } | { error: string } | undefined;
 	for (let attempt = 1; attempt <= attempts; attempt++) {

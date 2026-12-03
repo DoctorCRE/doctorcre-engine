@@ -34,10 +34,19 @@ function replaceGlobal(t: TestContext, name: string, value: unknown) {
 
 export function channelTest(
 	t: TestContext,
-	env: ConstructorParameters<typeof LiveChannel>[1] = {
-		LIVE_DOOR: { due: async () => false },
+	overrides?: {
+		LIVE_DOOR: Partial<
+			ConstructorParameters<typeof LiveChannel>[1]["LIVE_DOOR"]
+		>;
 	},
 ) {
+	const env = {
+		LIVE_DOOR: {
+			due: async () => false,
+			dueReplies: async () => ({ notices: [], nextReadyAt: undefined }),
+			...overrides?.LIVE_DOOR,
+		},
+	};
 	const sockets = new Map<FakeSocket, string[]>();
 	const pairs: FakeSocket[] = [];
 	const values = new Map<string, string>();
