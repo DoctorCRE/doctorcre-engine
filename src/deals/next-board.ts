@@ -86,6 +86,7 @@ const legacyOpenBoardPhases = new Map<
 ]);
 
 export function normalizeBoardPhase(phase: string | null) {
+	if (phase === "Closed") return "closed";
 	return phase === null ? null : (legacyOpenBoardPhases.get(phase) ?? phase);
 }
 

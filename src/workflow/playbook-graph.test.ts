@@ -18,6 +18,7 @@ const land = randomUUID();
 const phaseMove = randomUUID();
 const clientScoped = randomUUID();
 const importedClosed = randomUUID();
+const legacyClosed = randomUUID();
 const cutoverDeal = randomUUID();
 const legacyResearch = randomUUID();
 const legacySiteSelection = randomUUID();
@@ -65,7 +66,7 @@ before(async () => {
 		insert into phase (slug, label) values ('pending', 'Prospective Client'), ('research', 'Research'),
 			('site_selection', 'Site Selection'), ('negotiation', 'Negotiating'), ('legal', 'Legal'),
 			('due_diligence', 'Due Diligence'), ('closing', 'Closing'), ('closed', 'Closed'),
-			('Research', 'Research'), ('Site selection', 'Site Selection');
+			('Research', 'Research'), ('Site selection', 'Site Selection'), ('Closed', 'Closed');
 		insert into deal_kind (slug, label) values ('lease', 'Lease'), ('purchase', 'Purchase'),
 			('other', 'Other'), ('land', 'Land');
 		select seed_knowledge_workflows();
@@ -79,6 +80,7 @@ before(async () => {
 			('${phaseMove}', 'Example pottery lease', 'lease', '${joe}'),
 			('${clientScoped}', 'Example recording studio lease', 'lease', '${joe}'),
 			('${importedClosed}', 'Example archived studio lease', 'lease', '${joe}'),
+			('${legacyClosed}', 'Example archived workshop lease', 'lease', '${joe}'),
 			('${cutoverDeal}', 'Example telescope lease', 'lease', '${joe}'),
 			('${legacyResearch}', 'Example glass studio lease', 'lease', '${joe}'),
 			('${legacySiteSelection}', 'Example dye workshop lease', 'lease', '${joe}');
@@ -89,6 +91,9 @@ before(async () => {
 		insert into imported_deal_board (deal_id, phase, phase_at)
 			select deal_id, 'Site selection', happened_at from deal_phase_change
 			where deal_id = '${legacySiteSelection}';
+		insert into imported_deal_board (deal_id, phase, phase_at)
+			select deal_id, 'Closed', happened_at from deal_phase_change
+			where deal_id = '${legacyClosed}';
 		insert into imported_deal_board (deal_id, phase, phase_at, closed_on)
 			select deal_id, phase, happened_at, '2026-01-03'::date from deal_phase_change
 			where deal_id = '${importedClosed}';
@@ -261,6 +266,20 @@ test("legacy display phases select the canonical lane while moves use the stored
 		});
 		assert.equal((await read(dealPath(example.id))).deal?.phase, "negotiation");
 	}
+});
+
+test("an imported Closed label shows a closed deal without a close date or outcome", async () => {
+	const detail = await readDetail(legacyClosed);
+	assert.equal(detail.phase, "Closed");
+	assert.equal(detail.closed_on, null);
+	assert.equal(detail.outcome, null);
+	const { deal } = await read(dealPath(legacyClosed));
+	assert.ok(deal);
+	assert.ok(deal.workflow);
+	assert.equal(deal.phase, "closed");
+	assert.deepEqual(deal.advisories, []);
+	assert.equal(deal.move, null);
+	assert.equal(deal.next_todo_key, null);
 });
 
 test("an imported closed deal with an open-looking phase cannot be moved", async () => {

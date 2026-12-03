@@ -351,9 +351,8 @@ async function readPlaybook(
 			ENDED_PHASES.includes(displayPhase)
 				? "closed"
 				: (playbookPhases.find(({ id }) => id === displayPhase)?.id ?? null);
-		const next = facts.can_move
-			? nextChecklistStep(checklist.phases, phase)
-			: null;
+		const canMove = facts.can_move && phase !== "closed";
+		const next = canMove ? nextChecklistStep(checklist.phases, phase) : null;
 		const nextPlacement = next ? statuses[next.todo]?.placement : undefined;
 		const liveGates = !workflow
 			? []
@@ -384,7 +383,7 @@ async function readPlaybook(
 					? next.todo
 					: null,
 			progress: statuses,
-			move: facts.can_move
+			move: canMove
 				? {
 						from: facts.phase_from,
 						seen_change_id: facts.seen,
