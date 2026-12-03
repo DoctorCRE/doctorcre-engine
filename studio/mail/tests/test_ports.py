@@ -148,6 +148,91 @@ class BoundaryTests(unittest.TestCase):
             self.assertEqual(list(root.iterdir()), [profile])
 
 
+class IntakeAgendaTests(unittest.TestCase):
+    def setUp(self):
+        root = Path(self.enterContext(TemporaryDirectory()))
+        self.config = SimpleNamespace(**vars(CONFIG), intake_state=root / "intake" / "state.json",
+                                      binding={"schema": "outlook-ledger-binding/v1", "mailbox_owner": "joe",
+                                               "mailbox_account": ACCOUNT}, send_state=root / "send")
+        self.path = self.config.intake_state.with_name("agenda.json")
+        self.copied = SimpleNamespace(messages=[], sent=[], events=[], attachments=[], meta={"event_identities": 0})
+        self.door = Engine(**{"/jobs/leads/sources": {"senders": []},
+                              "/jobs/filed-emails?limit=200": {"emails": []}, "/jobs/calendar/agenda": {}})
+
+    def intake(self, observed=NOW):
+        @contextmanager
+        def copy(_):
+            yield self.copied, self.fail
+
+        return run_intake(self.config, self.door, copy=copy, start=lambda: None, clock=lambda: observed)
+
+    def test_writes_and_refreshes_private_agenda_even_if_engine_rejects_refresh(self):
+        self.copied.events = [dict(goid="visit", start_unix=NOW.timestamp() + 3600,
+                                   end_unix=NOW.timestamp() + 5400, subject="Sample visit",
+                                   organizer_email=ACCOUNT, attendees=[("Sample Guest", SENDER)])]
+        self.copied.meta["event_identities"] = 1
+
+        def put(payload):
+            self.assertEqual(json.loads(self.path.read_text()), payload)
+            return Reply(200)
+
+        self.door.routes["/jobs/calendar/agenda"] = put
+        self.assertTrue(self.intake())
+        payload = json.loads(self.path.read_text())
+        self.assertEqual(self.door.calls[-1], ("PUT", "/jobs/calendar/agenda", payload))
+        self.assertEqual(payload["items"][0]["attendees"], [{"name": "Sample Guest", "email": SENDER}])
+        self.assertEqual(self.path.stat().st_mode & 0o777, 0o600)
+
+        self.copied.events.clear()
+        self.copied.meta["event_identities"] = 0
+        self.door.routes["/jobs/calendar/agenda"] = lambda _: Reply(503)
+        next_run = NOW + timedelta(minutes=30)
+        with self.path.open() as previous:
+            self.assertFalse(self.intake(next_run))
+            self.assertEqual(json.load(previous), payload)
+        refreshed = json.loads(self.path.read_text())
+        self.assertEqual(refreshed["observed_at"], next_run.isoformat())
+        self.assertEqual(refreshed["items"], [])
+        self.assertEqual(self.door.calls[-1], ("PUT", "/jobs/calendar/agenda", refreshed))
+        self.assertEqual(self.path.stat().st_mode & 0o777, 0o600)
+
+    def test_failed_calendar_decode_leaves_agenda_absent_or_untouched(self):
+        self.copied.meta["event_identities"] = 1
+        self.assertFalse(self.intake())
+        self.assertFalse(self.path.exists())
+
+        save(self.path, {"items": [{"title": "Prior visit"}]})
+        previous = self.path.read_bytes()
+        info = self.path.stat()
+        self.assertFalse(self.intake())
+        self.assertEqual(self.path.read_bytes(), previous)
+        self.assertEqual(self.path.stat().st_ino, info.st_ino)
+        self.assertEqual(self.path.stat().st_mtime_ns, info.st_mtime_ns)
+        self.assertFalse(any(path == "/jobs/calendar/agenda" for _, path, _ in self.door.calls))
+
+    def test_rejects_a_link_or_a_public_agenda_file(self):
+        self.path.parent.mkdir(mode=0o700)
+        target = self.path.parent / "target.json"
+        for target_exists in (False, True):
+            with self.subTest(target_exists=target_exists):
+                if target_exists:
+                    save(target, {"fixture": True})
+                self.path.symlink_to(target)
+                try:
+                    with self.assertRaises(PermissionError):
+                        self.intake()
+                    self.assertEqual(self.path.readlink(), target)
+                    self.assertEqual(read(target), {"fixture": True} if target_exists else None)
+                finally:
+                    self.path.unlink(missing_ok=True)
+
+        save(self.path, {"fixture": True})
+        self.path.chmod(0o644)
+        with self.assertRaises(PermissionError):
+            self.intake()
+        self.assertEqual(json.loads(self.path.read_text()), {"fixture": True})
+
+
 class FilingTests(unittest.TestCase):
     def test_sha_upload_is_tied_to_the_email_and_exact_deal_once(self):
         data = b"%PDF-example\n%%EOF"

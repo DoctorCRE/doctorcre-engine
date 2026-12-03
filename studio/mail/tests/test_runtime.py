@@ -98,13 +98,19 @@ class IntakeTests(unittest.TestCase):
         state = {"high_water": prior_high_water}
         snapshot = SimpleNamespace(messages=[], sent=[], events=[], attachments=[],
                                    meta={"event_identities": 7, "events_decoded": 0})
-        self.assertFalse(capture(CONFIG, state, lambda: None, door, snapshot, NOW, self.fail))
+        local = []
+        self.assertFalse(capture(CONFIG, state, lambda: None, door, snapshot, NOW, self.fail,
+                                 save_agenda=local.append))
         self.assertEqual(saved, [previous])
+        self.assertEqual(local, [])
         self.assertEqual(state["high_water"], prior_high_water)
 
         snapshot.meta["event_identities"] = 0
-        self.assertTrue(capture(CONFIG, state, lambda: None, door, snapshot, NOW, self.fail))
+        self.assertTrue(capture(CONFIG, state, lambda: None, door, snapshot, NOW, self.fail,
+                                save_agenda=local.append))
         self.assertEqual(saved[-1]["items"], [])
+        self.assertEqual(len(local), 1)
+        self.assertIs(local[0], saved[-1])
         self.assertEqual(state["high_water"], int(NOW.timestamp()))
 
     def test_retried_lead_and_note_keep_the_same_request_and_calendar_replaces(self):

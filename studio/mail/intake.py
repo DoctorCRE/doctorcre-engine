@@ -382,7 +382,7 @@ class Intake:
             self.save()
 
 
-def capture(config, state, save, door, snapshot, now, attachment, routing=None, bindings=None):
+def capture(config, state, save, door, snapshot, now, attachment, routing=None, bindings=None, *, save_agenda=None):
     worker = Intake(config, state, save, door, now)
     sources = worker.sources()
     worker.stage(snapshot, sources, bindings if bindings is not None else Counter())
@@ -397,7 +397,10 @@ def capture(config, state, save, door, snapshot, now, attachment, routing=None, 
         print("outlook-intake calendar decode produced no events", flush=True)
         worker.failed = True
     else:
-        published = door("PUT", "/jobs/calendar/agenda", agenda(snapshot.events, snapshot.meta, config, now))
+        payload = agenda(snapshot.events, snapshot.meta, config, now)
+        if save_agenda is not None:
+            save_agenda(payload)
+        published = door("PUT", "/jobs/calendar/agenda", payload)
         if not published.ok and published.error != "agenda_superseded":
             worker.failed = True
     if not worker.failed:

@@ -41,6 +41,8 @@ The state paths have these migration sources.
 | `router_state` | The old checkout's `out/email-router/state.json`.                                                                                                                                                                   |
 | `send_state`   | The directory named by the old `send_state` setting. Keep `ledger.jsonl`, `outbox/engine-reconcile-cursor`, saved receipts, and the managed attempt records. Point both runners at the same directory for rollback. |
 
+The intake job writes `agenda.json` beside `state.json` with mode `0600` after each successful calendar decode. Local assistants can read the same agenda, including attendees, that intake sends to the Engine. If calendar decoding fails, the last good file stays in place.
+
 The runtime checks each recipient through the Engine's Jobs Access door at `POST /jobs/mail-contact-policy` under the `mail_capture` job. A failed check, missing answer, or active do-not-contact restriction prevents dispatch. Verify the door against both copied mailboxes before enabling the sender.
 
 The AppleScript sender supports the existing approved-draft path. Managed drafts, including scheduled replies, need a saved-item transport whose binding the Outlook decoder can prove in the selected account's Sent folder. The installed decoder does not yet emit that binding. The runtime reports `managed_transport_unavailable` for due managed releases. Complete and rehearse that transport before switching managed delivery. The Engine owns the due time and publishes the wake notice.
