@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { flushSync } from "react-dom";
 import { createRoot } from "react-dom/client";
+import { privateEditorDraft } from "./private-editor-draft";
 import { AddProspect, DealClientPicker, ManageProspect } from "./prospect-management";
 import {
   type Partner,
@@ -346,8 +347,22 @@ function ProspectDetail({
     reload();
     refreshLane();
   };
+  function discardDrafts() {
+    privateEditorDraft("prospect-note", id).write("");
+    privateEditorDraft("prospect-drop", id).write("");
+  }
+  function closeDialog() {
+    discardDrafts();
+    dialog.current?.close();
+  }
   return (
-    <dialog ref={dialog} className="dialog prospect-dialog" aria-labelledby="prospect-title" onClose={close}>
+    <dialog
+      ref={dialog}
+      className="dialog prospect-dialog"
+      aria-labelledby="prospect-title"
+      onCancel={discardDrafts}
+      onClose={close}
+    >
       <header>
         <h2 id="prospect-title">{row?.name ?? "Prospect"}</h2>
       </header>
@@ -406,7 +421,7 @@ function ProspectDetail({
                 reload={reload}
                 turnIntoDeal={() => turnIntoDeal(row)}
                 drop={() => {
-                  dialog.current?.close();
+                  closeDialog();
                   refreshLane();
                 }}
               />
@@ -419,7 +434,7 @@ function ProspectDetail({
           <button type="button" className="btn" onClick={reload}>
             Reload prospect
           </button>
-          <button type="button" className="btn" onClick={() => dialog.current?.close()}>
+          <button type="button" className="btn" onClick={closeDialog}>
             {closeLabel}
           </button>
         </div>
