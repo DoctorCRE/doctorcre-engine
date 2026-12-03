@@ -22,7 +22,8 @@ def execute(command, *, env=None, output=subprocess.DEVNULL, stdin=None, timeout
         raise BackupError(f"{command[0]} failed") from None
 
 
-def create(artifact: Path, recipient: str, schemas: list[str], database_env: dict[str, str]):
+def create(artifact: Path, recipient: str, schemas: list[str], database_env: dict[str, str],
+           *, database_url: str | None = None):
     if artifact.suffix != ".age" or not schemas:
         raise ValueError("use an .age output and select the approved schemas")
     if artifact.exists():
@@ -32,6 +33,8 @@ def create(artifact: Path, recipient: str, schemas: list[str], database_env: dic
             os.fchmod(encrypted.fileno(), 0o600)
             dump_command = ["pg_dump", "--format=custom", "--no-password", "--strict-names"]
             dump_command.extend(f"--schema={name}" for name in schemas)
+            if database_url is not None:
+                dump_command.append(f"--dbname={database_url}")
             env = {**without_pg(), **database_env, "PGCONNECT_TIMEOUT": "10"}
             try:
                 with subprocess.Popen(dump_command, env=env, stdout=subprocess.PIPE,
@@ -81,8 +84,9 @@ def verify(artifact: Path, identity: Path, port: int, user: str, assertions: Pat
         execute([*psql, "-c", f'CREATE DATABASE "{db}" TEMPLATE template0'], env=env, timeout=30)
         try:
             restore_env = {**env, "PGDATABASE": db}
+            # A schema-scoped dump of public recreates the schema present in template0.
             execute(["pg_restore", "--no-password", "--dbname", db, "--no-owner", "--no-privileges",
-                     "--single-transaction"], env=restore_env, stdin=archive)
+                     "--clean", "--if-exists", "--single-transaction"], env=restore_env, stdin=archive)
             result = execute([*psql, "--single-transaction", "-f", str(assertions.resolve())],
                              env={**restore_env, "PGOPTIONS": "-c default_transaction_read_only=on"},
                              output=subprocess.PIPE, timeout=60)
@@ -107,7 +111,9 @@ def main():
     os.umask(0o077)
     try:
         if args.mode == "create":
-            size = create(args.artifact, os.environ["BACKUP_AGE_RECIPIENT"], args.schema, dict(os.environ))
+            database_url = os.environ.pop("BACKUP_DATABASE_URL", None)
+            size = create(args.artifact, os.environ["BACKUP_AGE_RECIPIENT"], args.schema,
+                          dict(os.environ), database_url=database_url)
             print(json.dumps({"status": "encrypted", "bytes": size}))
             return 0
         valid = verify(args.artifact, args.identity, args.port, args.user, args.assertions)

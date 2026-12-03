@@ -37,6 +37,24 @@ Three failing samples in consecutive monitored minutes open one incident. The Wo
 5. Independently verify `https://uptime.doctorcre.com/healthz` and a fresh production ping. Verify the authenticated Engine check outside the quiet window. Check provider request counts for the App and Engine probes and confirm the new monitor makes zero requests to CARR. Retain the deployed version and results before removing any old release fields or endpoints.
 6. If verification fails before the replacement opens an incident or sends a production failure ping, redeploy it with `"triggers": { "crons": [] }`. Verify that Cloudflare shows no replacement triggers, wait for propagation, and let any in-flight invocation finish before restoring the old hostname and redeploying the old Worker's minute cron. Once the replacement has an incident or pending alert, reconcile that record and the Healthchecks status before changing which Worker owns delivery.
 
-## Retire edge liveness separately
+## Verify cloud edge liveness before cutover
 
-CARR's `edge-liveness.yml` watches scheduled service freshness through the old backup database role. HTTP uptime coverage alone does not cover those jobs. Record the workflow's last run and any open incident issue. Before retiring it, verify healthy and failing runs on the retained service with its replacement identity and reconcile the old issue, or record the owner-approved sunset. Disable the workflow so its schedule and manual dispatch stop. Remove its access to the old role when the backup and any other retained consumer have moved. Record the final probe result and the disabled state before retiring CARR.
+The [edge liveness workflow](../../.github/workflows/edge-liveness.yml) checks
+the production App release, Engine `/health`, and the share root at 05:10,
+11:10, 17:10, and 23:10 UTC. Set `DOCTORCRE_LIVENESS_ENGINE_ORIGIN` to the
+production Engine HTTPS origin.
+
+To include the read-only cadence probe, set
+`DOCTORCRE_LIVENESS_ENGINE_JOBS_ORIGIN` and the dedicated Access token secrets
+`DOCTORCRE_LIVENESS_ACCESS_CLIENT_ID` and `DOCTORCRE_LIVENESS_ACCESS_CLIENT_SECRET`.
+The probe keeps the 01:00–06:00 Chicago quiet window. For alerts, set
+`DOCTORCRE_LIVENESS_HEALTHCHECKS_PING_URL` to a dedicated Healthchecks UUID URL.
+Configure its schedule in UTC with down and recovery notifications. A probe
+failure or rejected ping fails the workflow.
+
+Use an authorized manual dispatch to verify the probes and exercise alert
+failure, deduplication, and recovery on a rehearsal check. Set
+`DOCTORCRE_EDGE_LIVENESS_ENABLED` to `true` to start scheduled runs. Record
+the outgoing workflow's last result and reconcile its incident and its
+scheduled-service freshness coverage before disabling its triggers and
+retiring its credential. The cadence read checks Engine readiness.
