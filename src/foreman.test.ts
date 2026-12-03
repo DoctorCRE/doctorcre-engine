@@ -253,10 +253,6 @@ describe("Foreman checks", { concurrency: 4 }, () => {
 	test("a stalled final TLS read exits within the wrapper grace", async () => {
 		const server = createServer();
 		const sockets = new Set<import("node:net").Socket>();
-		server.on("connection", (socket) => {
-			sockets.add(socket);
-			socket.on("close", () => sockets.delete(socket));
-		});
 		await new Promise<void>((resolve) =>
 			server.listen(0, "127.0.0.1", resolve),
 		);
@@ -268,6 +264,7 @@ describe("Foreman checks", { concurrency: 4 }, () => {
 		const realFetch = globalThis.fetch;
 		globalThis.fetch = (url, options) => realFetch("https://127.0.0.1:${address.port}", options);
 	`;
+		let watchdog: NodeJS.Timeout | undefined;
 		try {
 			const child = spawn(process.execPath, [
 				"--import",
@@ -280,18 +277,34 @@ describe("Foreman checks", { concurrency: 4 }, () => {
 			child.stderr.setEncoding("utf8").on("data", (chunk) => {
 				stderr += chunk;
 			});
-			const timer = setTimeout(() => child.kill(), 5_000);
+			let sawTlsHandshake = false;
+			watchdog = setTimeout(() => child.kill("SIGKILL"), 15_000);
+			const tlsHandshakeRecord = 0x16;
+			server.on("connection", (socket) => {
+				sockets.add(socket);
+				socket.on("close", () => sockets.delete(socket));
+				socket.once("data", (chunk: Buffer) => {
+					if (sawTlsHandshake || chunk[0] !== tlsHandshakeRecord) return;
+					sawTlsHandshake = true;
+					clearTimeout(watchdog);
+					watchdog = setTimeout(() => child.kill("SIGKILL"), 5_000);
+				});
+			});
 			const [code, signal] = await new Promise<
 				[number | null, NodeJS.Signals | null]
 			>((resolve, reject) => {
 				child.on("error", reject);
 				child.on("close", (code, signal) => resolve([code, signal]));
 			});
-			clearTimeout(timer);
+			assert.ok(
+				sawTlsHandshake,
+				`TLS fixture did not receive a handshake from the child\n${stderr}`,
+			);
 			assert.equal(signal, null, "child exceeded the five-second grace");
 			assert.equal(code, 3);
 			assert.match(stderr, forwardOnly);
 		} finally {
+			clearTimeout(watchdog);
 			for (const socket of sockets) socket.destroy();
 			await new Promise<void>((resolve, reject) =>
 				server.close((error) => (error ? reject(error) : resolve())),
