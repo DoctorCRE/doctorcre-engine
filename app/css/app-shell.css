@@ -237,12 +237,13 @@ html[data-deals-from-engine] :is([data-layout-slot="moves"], #receiptsOpen, #rec
 #appMeetingReviews :is(button, select) { min-height: var(--touch); max-width: 100%; padding: var(--space-2); font: inherit; color: var(--fg); background: var(--surface-2); border: var(--hairline-width) solid var(--hairline-strong); border-radius: var(--radius-2); }
 #appMeetingReviews select { flex: 1; min-width: 0; }
 #appMeetingReviews button:disabled { opacity: .5; }
-#appTodayOwners { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); gap: 2px; margin-bottom: var(--space-3); }
-#appTodayOwners button { min-width: 0; height: var(--touch); padding: 0 var(--space-2); border: 0; border-radius: var(--radius-2); background: transparent; color: var(--fg-muted); font: var(--font-weight-strong) var(--font-size-1)/1 var(--font-text); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; cursor: pointer; transition: background-color var(--duration-hover) var(--ease-out), color var(--duration-hover) var(--ease-out); }
+#appTodayOwners { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); gap: var(--space-1); margin-bottom: var(--space-3); }
+#appTodayOwners button, #appTodayRetry { min-width: var(--touch); min-height: var(--touch); }
+#appTodayOwners button { padding: 0 var(--space-2); border: 0; border-radius: var(--radius-2); background: transparent; color: var(--fg-muted); font: var(--font-weight-strong) var(--font-size-1)/1 var(--font-text); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; cursor: pointer; transition: background-color var(--duration-hover) var(--ease-out), color var(--duration-hover) var(--ease-out); }
 @media (hover: hover) { #appTodayOwners button:hover { background: var(--surface-2); color: var(--fg); } }
 #appTodayOwners button[aria-pressed="true"] { background: var(--surface-3); color: var(--fg); }
 .app-layout-item strong { font-weight: var(--font-weight-strong); overflow-wrap: anywhere; }
-#appTodayRetry { min-width: var(--touch); min-height: var(--touch); padding-block: var(--space-1); align-content: center; }
+#appTodayRetry { padding-block: var(--space-1); align-content: center; }
 #appTodayOwners[hidden], .app-layout-item[hidden], .app-layout-empty[hidden] { display: none; }
 .app-layout-item span { font-size: var(--font-size-1); color: var(--fg-muted); overflow-wrap: anywhere; }
 .has-app-layout #appToday .receipt-list { padding: 0; list-style: none; }

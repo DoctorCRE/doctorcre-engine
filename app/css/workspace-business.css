@@ -397,7 +397,7 @@ body[data-directory="clients"] #applyFilters { display: none; }
   body[data-directory="vendors"] [data-fact="Relationship"] { grid-column: 1; }
   body[data-directory="vendors"] [data-fact="Territory"] { grid-column: var(--territory); }
   body[data-directory="vendors"] :is([data-fact="Category"], [data-fact="Location"]) { display: none; }
-  body[data-directory="vendors"] :is([data-fact="Territory"], [data-fact="Location"]) .fact-value { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+  body[data-directory="vendors"] :is([data-fact="Category"], [data-fact="Territory"], [data-fact="Location"]) .fact-value { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
   body[data-directory="vendors"] [data-fact="Territory"] wbr { display: none; }
 }
 /* Narrower still, as at 1024 with a card open, Territory goes too: Name, Relationship, Last contacted and Owner stay. */
