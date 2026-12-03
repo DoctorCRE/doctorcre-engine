@@ -12,14 +12,55 @@ import type { LeadChangeRequest } from "../../shared/leads.ts";
 
 type Unvalidated<T> = { [Field in keyof T]: unknown };
 
-export function isEngineBoard(value: unknown) {
-  const version = { schema_version: DEAL_BOARD_VERSION } satisfies Pick<DealBoard, "schema_version">;
+type BoardRow = DealBoard["deals"][number];
+const boardText = [
+  "id",
+  "name",
+  "owner",
+  "phase",
+  "type",
+  "next_step",
+  "market",
+  "city",
+] as const satisfies (keyof BoardRow)[];
+const boardVersions = ["version", "base_version"] as const satisfies (keyof BoardRow)[];
+const record = (value: unknown): value is Record<string, unknown> =>
+  value !== null && typeof value === "object" && !Array.isArray(value);
+
+function boardRows(value: unknown): value is Partial<BoardRow>[] {
   return (
-    value !== null &&
-    typeof value === "object" &&
-    "schema_version" in value &&
-    value.schema_version === version.schema_version
+    Array.isArray(value) &&
+    value.every(
+      (row) =>
+        record(row) &&
+        boardText.every((field) => row[field] == null || typeof row[field] === "string") &&
+        boardVersions.every((field) => row[field] == null || typeof row[field] === "number"),
+    )
   );
+}
+
+export function readEngineBoard(value: unknown) {
+  if (!record(value) || value.schema_version !== DEAL_BOARD_VERSION) return undefined;
+  const { schema_version, actor, deals, closed_deals, lost_deals } = value;
+  if (
+    !boardRows(deals) ||
+    (actor !== undefined && typeof actor !== "string") ||
+    (closed_deals !== undefined && !boardRows(closed_deals)) ||
+    (lost_deals !== undefined && !boardRows(lost_deals))
+  )
+    return null;
+  return {
+    ...value,
+    schema_version,
+    deals,
+    ...(actor !== undefined && { actor }),
+    ...(closed_deals !== undefined && { closed_deals }),
+    ...(lost_deals !== undefined && { lost_deals }),
+  } satisfies Pick<DealBoard, "schema_version"> & {
+    deals: Partial<DealBoard["deals"][number]>[];
+    closed_deals?: Partial<DealBoard["closed_deals"][number]>[];
+    lost_deals?: Partial<DealBoard["lost_deals"][number]>[];
+  } & Partial<Pick<DealBoard, "actor">>;
 }
 
 function dealSave<Body extends Unvalidated<DealSaveRequest>>(path: string, body: Body) {

@@ -16,6 +16,12 @@ type DealSummary = {
 	name: NullableText;
 	owner: NullableText;
 	phase: NullableText;
+	type?: NullableText;
+	next_step?: NullableText;
+	market?: NullableText;
+	city?: NullableText;
+	version?: number | null;
+	base_version?: number | null;
 };
 
 type BoardAccount = {

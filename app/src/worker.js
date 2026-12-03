@@ -3,7 +3,7 @@ import carrVersion from "../contracts/carr-interface.v1/version.json" with { typ
 import { routeContract, routeKey, actionLinkRoute, isRetiredPage, isLegacyDirectoryRef } from "../js/routes.js";
 import { appShellMarkup, navigationItems } from '../js/navigation.js';
 import { isEngineDealDetail } from '../js/local-deals-model.js';
-import { addDealDate, dealParty, decideDealDate, isEngineBoard, leadSaveBody, phaseUndo, readActionLinkTarget } from './engine-wire.ts';
+import { addDealDate, dealParty, decideDealDate, leadSaveBody, phaseUndo, readActionLinkTarget, readEngineBoard } from './engine-wire.ts';
 import {
   claudeCookieHeader, claudeRoute, hasClaudeWriteProof, hasRequestBody, isClaudeBrowserRequest, isConsentPage, isSameOriginRedirect,
 } from './own-claude.ts';
@@ -637,8 +637,9 @@ async function engineResponse(request, env, call) {
           return copySessionCookies(response, new Response(text, { status: response.status, headers: JSON_HEADERS }));
         }
         if (call.params.name === 'deal-room-board' && response.ok) {
-          const board = JSON.parse(text);
-          if (isEngineBoard(board)) {
+          const board = readEngineBoard(JSON.parse(text));
+          if (board === null) return null;
+          if (board) {
             const saves = await cutoverOn();
             const prospects = saves && (!engineSignIn(env) ||
               (await switchedOn(env, DEALS) && await switchedOn(env, NEXT_DEAL_SAVES)));
