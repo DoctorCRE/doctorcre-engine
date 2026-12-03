@@ -1,4 +1,4 @@
-import { sql, type Transaction } from "kysely";
+import { type NotNull, sql, type Transaction } from "kysely";
 import { z } from "zod";
 import { BusinessRefusal, readNextClient } from "./clients/read.ts";
 import type { JsonObject } from "./database.d.ts";
@@ -122,6 +122,40 @@ export async function readSavedDealTour(
 			},
 		})),
 	};
+}
+
+export async function readDealDiscrepancies(db: Transaction<DB>, id: string) {
+	const notes = await db
+		.selectFrom("activity_about as link")
+		.innerJoin("activity as a", "a.id", "link.activity_id")
+		.select(["a.id", "a.happened_at", "a.summary"])
+		.where("link.deal_id", "=", id)
+		.where("a.kind", "=", "note")
+		.where("a.summary", "is not", null)
+		.$narrowType<{ summary: NotNull }>()
+		.orderBy("a.happened_at")
+		.orderBy("a.id")
+		.execute();
+	const open: { note: (typeof notes)[number]; topic: string }[] = [];
+	for (const note of notes) {
+		const text = note.summary.trim().toLowerCase().replace(/\s+/g, " ");
+		const discrepancy = /^discrepancy\s*:\s*(.+)$/.exec(text)?.[1];
+		if (discrepancy) {
+			open.push({ note, topic: discrepancy.replace(/\s+differs\b.*$/, "") });
+			continue;
+		}
+		const named = /^settled\s*:\s*(.+)$/.exec(text)?.[1];
+		const topic = named?.replace(/\s+confirmed\b.*$/, "");
+		const bare = /^settled(?:\s*—|$)/.test(text);
+		if (!bare && !topic) continue;
+		const index = open.findLastIndex(
+			(entry) =>
+				entry.note.happened_at !== note.happened_at &&
+				(bare || entry.topic === topic),
+		);
+		if (index !== -1) open.splice(index, 1);
+	}
+	return open.reverse().map(({ note }) => note);
 }
 
 export async function readCatchUpDeal(db: Transaction<DB>, id: string) {
