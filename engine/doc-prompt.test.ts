@@ -80,6 +80,34 @@ test("only the Mac prompt draws with open-diagram, checking the layout before dr
 	assert.doesNotMatch(docPrompt, /open-diagram/);
 });
 
+test("Doc names matching records and asks who holds an unrecorded role", () => {
+	const prompt = withDocPublication(docPrompt, undefined);
+	assert.match(
+		prompt,
+		/When multiple records or role holders match, name the matches and ask which one the partner means/,
+	);
+	assert.match(
+		prompt,
+		/If no one is recorded for the requested role, say so and ask who holds that role/,
+	);
+});
+
+test("Doc keeps deal follow-ups within four combined reads", () => {
+	const prompt = withDocPublication(docPrompt, undefined);
+	assert.match(
+		prompt,
+		/For a deal follow-up, use at most four calls total across record lookups, mail reads, playbooks, and guidance/,
+	);
+	assert.match(
+		prompt,
+		/Fetch the deal in one read call when the tool accepts its exact source/,
+	);
+	assert.match(
+		prompt,
+		/Skip optional guidance if four calls are already spent or a referenced email is unavailable/,
+	);
+});
+
 test("paired map arms keep identical role and scope instructions", () => {
 	const publication = { release_key: "fixture-map" };
 	for (const prompt of [docPrompt, macDocPrompt]) {

@@ -141,12 +141,6 @@ export function createQaDispatcher({ seed, assets: snapshot }) {
     const directory=directoryRead(url,state,viewer,namespace);
     if(directory)return request.method==='GET'?directory:json({error:'fixture_method_unavailable'},405);
     if(url.pathname==='/api/v1/business/relationships')return json(relationshipNetworkFixture());
-    if(url.pathname==='/api/v1/command-center'){
-      const projection=await (await fallback(state,viewer)).commandCenter();
-      for(const metric of projection.metrics){const rows=[...state.dealStore.deals.values()].filter(row=>metric.scope==='team'||row.owner===viewer);metric.active_deals=rows.length;metric.flagged_deals=rows.filter(row=>row.attention).length;}
-      for(const need of projection.needs_you_now){if(need.kind==='team_flagged_deals')need.count=[...state.dealStore.deals.values()].filter(row=>row.attention).length;if(need.kind==='my_flagged_deals')need.count=[...state.dealStore.deals.values()].filter(row=>row.owner===viewer&&row.attention).length;}
-      return json(projection);
-    }
     if(url.pathname.startsWith('/api/'))return json({error:'fixture_endpoint_unavailable'},404);
     return new Response(null,{status:200});
   }

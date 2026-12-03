@@ -11,9 +11,6 @@ import { createInvoiceFixture } from './invoice-tracker-fixture.js';
 import { uuidv4 } from './uuid.js';
 import { observeDocClient } from './doc-context.js';
 import { PHASES } from './client.js';
-import {
-  MY_FLAGGED_DESTINATION, NEEDS_JOE_DESTINATION, TEAM_ACTIVE_DESTINATION, TEAM_FLAGGED_DESTINATION,
-} from './workspace-command-center-model.js';
 
 const EXAMPLE_LENDER = '00000000-0000-4000-8000-000000000001';
 const EXAMPLE_RATE = '00000000-0000-4000-8000-00000000b001';
@@ -2922,55 +2919,6 @@ export async function createFixtureClient(opts = {}) {
           { owner: 'claude-code', state: 'read', count: 1 },
           { owner: 'cron', state: 'unknown', count: null },
         ], jobs };
-    },
-
-    // Derive Home counts from the same fixture board. Mint timestamps with the contract
-    // 120-second window so ordinary runs exercise fresh data.
-    async commandCenter() {
-      const now = Date.now();
-      const observed_at = new Date(now).toISOString();
-      const valid_until = new Date(now + 120_000).toISOString();
-      const source = (name) => ({
-        source: name,
-        source_ref: name === 'command_center' ? 'fixture:command-center' : `fixture:${name}`,
-        observed_at,
-        valid_until,
-        freshness: 'fresh',
-        correlation_id: uuidv4(),
-        safe_explanation: 'Synthetic fixture read. No production record was read.',
-      });
-      const active = [...deals.values()].filter((deal) => deal.operating_state === 'active');
-      const mineActive = active.filter((deal) => deal.owner === selfActor);
-      const teamFlagged = active.filter((deal) => deal.attention);
-      const myFlagged = mineActive.filter((deal) => deal.attention);
-      const needs = [
-        { kind: 'team_flagged_deals', scope: 'team', count: teamFlagged.length, destination: TEAM_FLAGGED_DESTINATION },
-        { kind: 'my_flagged_deals', scope: 'mine', count: myFlagged.length, destination: MY_FLAGGED_DESTINATION },
-      ];
-      // needs_joe_work is Joe's row and only Joe's: a viewer who is not Joe is
-      // never shown work that is waiting on someone else's hands.
-      if (selfActor === 'joe') needs.push({ kind: 'needs_joe_work', scope: 'mine', count: 2, destination: NEEDS_JOE_DESTINATION });
-      return {
-        viewer: selfActor === 'dell' ? 'dell' : 'joe',
-        source: source('command_center'),
-        metrics: [
-          {
-            scope: 'team', active_deals: active.length, flagged_deals: teamFlagged.length,
-            active_destination: TEAM_ACTIVE_DESTINATION, flagged_destination: TEAM_FLAGGED_DESTINATION,
-            source: source('v_deal_room_board'),
-          },
-          {
-            scope: 'mine', active_deals: mineActive.length, flagged_deals: myFlagged.length,
-            active_destination: null, flagged_destination: MY_FLAGGED_DESTINATION,
-            source: source('v_deal_room_board'),
-          },
-        ],
-        needs_you_now: needs,
-        doc_at_work: [{ kind: 'active_nonhuman_work', count: 3, source: source('ops.work_request') }],
-        recent_activity: [{ kind: 'changed_work', count: 5, observed_at, source: source('v_deal_room_board') }],
-        this_week: [],
-        recent_calls: [],
-      };
     },
 
     async startReview({ workspace_kind, account_client_id, idempotency_key }) {
