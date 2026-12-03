@@ -615,17 +615,27 @@ test("Partner sign-in and Own Claude through the App and Engine Worker doors", a
 			.result.structuredContent;
 	}
 
-	for (const { slug, display, id, deal } of partners) {
-		await t.test(`${display} reads and confirms a Claude save`, async () => {
+	const claudeClients = [
+		{
+			name: "claude.ai",
+			client_id: "https://claude.ai/oauth/mcp-oauth-client-metadata",
+			redirect_uri: "https://claude.ai/api/mcp/auth_callback",
+		},
+		{
+			name: "Claude Code",
+			client_id: "https://claude.ai/oauth/claude-code-client-metadata",
+			redirect_uri: "http://localhost:8765/callback",
+		},
+	];
+	const claudeCases = partners.flatMap((partner) =>
+		claudeClients.map((client) => ({ partner, client })),
+	);
+	for (const { partner, client } of claudeCases) {
+		const { slug, display, id, deal } = partner;
+		const { name, client_id, redirect_uri } = client;
+		await t.test(`${display} confirms a save from ${name}`, async () => {
 			const session = await signIn(slug);
 			const proof = writeHeaders(session, (await identity(session)).csrf_token);
-			const native = slug === "dell";
-			const client_id = native
-				? "https://claude.ai/oauth/claude-code-client-metadata"
-				: "https://claude.ai/oauth/mcp-oauth-client-metadata";
-			const redirect_uri = native
-				? "http://localhost:8765/callback"
-				: "https://claude.ai/api/mcp/auth_callback";
 			const params = new URLSearchParams({
 				response_type: "code",
 				client_id,
@@ -709,7 +719,7 @@ test("Partner sign-in and Own Claude through the App and Engine Worker doors", a
 				}
 			}
 
-			const text = `Example Claude note for ${display}`;
+			const text = `Example ${name} note for ${display}`;
 			const action = { kind: "add_deal_note", deal_id: deal, text };
 			const noteRows = async () =>
 				(

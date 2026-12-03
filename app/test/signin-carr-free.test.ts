@@ -40,6 +40,7 @@ test("engine sign-in checks the live session before serving a private page", asy
 
   const stale = await request("/auth/session", { referer: `${origin}/tours/day.html` });
   assert.equal(stale.status, 503);
+  assert.equal(stale.headers.get("x-doctorcre-partner-sign-in"), "engine");
   assert.deepEqual(await stale.json(), { error: "tour_day_moved" });
   assert.equal(partner.mock.callCount(), 1);
 
