@@ -121,7 +121,8 @@ export class LiveChannel {
 		const { pathname, searchParams } = new URL(request.url);
 		if (pathname === "/timers" && request.method === "POST")
 			return this.#schedule(request);
-		if (pathname === "/mac") return this.#mac(request);
+		if (pathname === "/mac")
+			return this.#mac(request, searchParams.get("after"));
 		if (pathname === "/publish" && request.method === "POST")
 			return this.#publish(request);
 		if (pathname === "/job") {
@@ -185,7 +186,7 @@ export class LiveChannel {
 		return response;
 	}
 
-	#mac(request: Request) {
+	#mac(request: Request, after: string | null) {
 		const link = credentialHash.safeParse(request.headers.get(macHeaders.link));
 		if (!link.success) return new Response(null, { status: 400 });
 		const tag = macLinkTag(link.data);
@@ -230,7 +231,7 @@ export class LiveChannel {
 			readiness: null,
 		});
 		if (!mac.success) return new Response(null, { status: 400 });
-		return this.#connect(macTags(mac.data.userId, link.data), mac.data);
+		return this.#connect(macTags(mac.data.userId, link.data), mac.data, after);
 	}
 
 	#connect(

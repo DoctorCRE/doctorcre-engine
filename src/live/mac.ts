@@ -8,9 +8,12 @@ export function connectLiveMac(
 	binding: LiveChannelBinding,
 	userId: string,
 	linkId: string,
+	after?: string,
 ) {
+	const url = new URL(macDoor);
+	if (after !== undefined) url.searchParams.set("after", after);
 	return binding.getByName("partners").fetch(
-		new Request(macDoor, {
+		new Request(url, {
 			headers: {
 				Upgrade: "websocket",
 				[macHeaders.user]: userId,

@@ -1,8 +1,10 @@
+import { execFile } from "node:child_process";
 import { constants } from "node:fs";
 import { access, lstat, open, readdir, stat } from "node:fs/promises";
 import { homedir, userInfo } from "node:os";
 import { dirname, isAbsolute, join, resolve } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
+import { promisify } from "node:util";
 import { z } from "zod";
 import {
 	childClaim,
@@ -21,6 +23,7 @@ import {
 	docChoice,
 } from "../src/doc-models.ts";
 import { docLinkPromptBoundary, macDocPrompt } from "../src/doc-prompt.ts";
+import { MAX_REPLAY_NOTICES } from "../src/live/core.ts";
 import {
 	backends,
 	codexHomeIssue,
@@ -666,7 +669,10 @@ type DocSocket = Pick<
 	WebSocket,
 	"addEventListener" | "close" | "readyState" | "send"
 >;
+type MacNotification = { title: string; subtitle: string; message: string };
+
 type LiveRuntime = {
+	notify?: (notification: MacNotification) => Promise<void>;
 	connect: (url: string, headers: Record<string, string>) => DocSocket;
 	signal: AbortSignal;
 };
@@ -683,10 +689,83 @@ const wakeFrame = z.union([
 	z.object({ type: z.literal("batch"), notices: z.array(z.unknown()) }),
 ]);
 
+const noticeSequence = z.object({
+	type: z.literal("notice"),
+	seq: z.int().nonnegative(),
+});
+const cursorFrame = noticeSequence.omit({ type: true }).extend({
+	type: z.enum(["hello", "reset"]),
+	epoch: z.string().min(1),
+});
+const partnerPingFrame = noticeSequence.extend({
+	topic: z.literal("partner_ping"),
+	id: z.uuid(),
+});
+const partnerPingDetails = z.object({
+	kind: z.enum(["note", "assignment", "proposal"]),
+	author: z.string(),
+	message: z.string(),
+	subtitle: z.string(),
+});
+const pingLabels = {
+	note: "Note",
+	assignment: "Next step",
+	proposal: "Proposal",
+};
+
+async function readPartnerPing(
+	config: Config,
+	id: string,
+	fetch: LinkRuntime["fetch"],
+	signal: AbortSignal,
+): Promise<MacNotification | undefined> {
+	const response = await fetch(
+		new URL(`/api/engine/doc/link/partner-pings/${id}`, config.engine),
+		{
+			headers: { Authorization: `Bearer ${config.credential}` },
+			redirect: "error",
+			signal: AbortSignal.any([signal, AbortSignal.timeout(10_000)]),
+		},
+	);
+	if (response.status === 404 || response.status === 401) return;
+	if (!response.ok) throw new Error("Partner notification unavailable");
+	const { kind, author, message, subtitle } = partnerPingDetails.parse(
+		await response.json(),
+	);
+	const fyi = kind === "assignment" || /^fyi\b/i.test(message.trimStart());
+	return {
+		title: `${fyi ? "ℹ️" : "❓"} ${pingLabels[kind]} from ${author} — ${fyi ? "FYI" : "needs your answer"}`,
+		message,
+		subtitle,
+	};
+}
+
+async function displayMacNotification({
+	message,
+	title,
+	subtitle,
+}: MacNotification) {
+	await promisify(execFile)(
+		"/usr/bin/osascript",
+		[
+			"-e",
+			"on run argv",
+			"-e",
+			"display notification (item 1 of argv) with title (item 2 of argv) subtitle (item 3 of argv)",
+			"-e",
+			"end run",
+			"--",
+			...[message, title, subtitle].map((text) => text.slice(0, 220)),
+		],
+		{ timeout: 10_000 },
+	);
+}
+
 function liveDocLink(
 	config: Config,
-	{ connect, signal }: LiveRuntime,
+	{ connect, signal, notify }: LiveRuntime,
 	work: {
+		fetch: LinkRuntime["fetch"];
 		refresh: () => Promise<boolean>;
 		claim: () => Promise<ClaimResult>;
 		readiness: () => {
@@ -706,6 +785,9 @@ function liveDocLink(
 	let sentReadiness: string | undefined;
 	let pending: "refresh" | "drain" | undefined;
 	let wake = Promise.withResolvers<void>();
+	let cursor: { epoch: string; seq: number } | undefined;
+	let handling = Promise.resolve();
+	const notified = new Set<string>();
 
 	function request(next: "refresh" | "drain") {
 		if (pending !== "drain") pending = next;
@@ -740,6 +822,8 @@ function liveDocLink(
 	function open() {
 		let current: DocSocket;
 		try {
+			if (cursor)
+				url.searchParams.set("after", `${cursor.epoch}:${cursor.seq}`);
 			current = connect(url.href, {
 				Authorization: `Bearer ${config.credential}`,
 			});
@@ -785,14 +869,48 @@ function liveDocLink(
 				}
 				return;
 			}
-			const frame = wakeFrame.safeParse(readJson(event.data)).data;
-			if (!frame) return;
-			if (frame.type === "hello") opened();
+			const message = readJson(event.data);
+			const frame = wakeFrame.safeParse(message).data;
+			if (frame?.type === "hello") opened();
 			else if (
-				frame.type !== "batch" ||
-				frame.notices.some((notice) => docWorkNotice.safeParse(notice).success)
+				frame &&
+				(frame.type !== "batch" ||
+					frame.notices.some(
+						(notice) => docWorkNotice.safeParse(notice).success,
+					))
 			)
 				request("drain");
+
+			const checkpoint = cursorFrame.safeParse(message).data;
+			const notice = noticeSequence.safeParse(message).data;
+			if (!checkpoint && !notice) return;
+			handling = handling
+				.then(async () => {
+					if (socket !== current) return;
+					if (checkpoint) {
+						cursor = checkpoint;
+						return;
+					}
+					if (!notice || !cursor || notice.seq <= cursor.seq) return;
+					const ping = partnerPingFrame.safeParse(message).data;
+					if (ping && notify && !notified.has(ping.id)) {
+						const details = await readPartnerPing(
+							config,
+							ping.id,
+							work.fetch,
+							signal,
+						);
+						if (socket !== current) return;
+						if (details) await notify(details);
+						notified.add(ping.id);
+						if (notified.size > MAX_REPLAY_NOTICES) {
+							const oldest = notified.values().next();
+							if (!oldest.done) notified.delete(oldest.value);
+						}
+					}
+					cursor.seq = notice.seq;
+				})
+				.catch(closed);
 		});
 	}
 
@@ -1166,6 +1284,7 @@ export async function runDocLink(config: Config, runtime: LinkRuntime) {
 	const live =
 		runtime.live &&
 		liveDocLink(config, runtime.live, {
+			fetch,
 			refresh,
 			claim: claimOne,
 			readiness: () => {
@@ -1231,6 +1350,7 @@ if (import.meta.main) {
 			wait: () => delay(retryRequestAfter),
 			live: {
 				signal: stop.signal,
+				notify: displayMacNotification,
 				connect(url, headers) {
 					// @ts-expect-error Cloudflare's WebSocket types omit Node's headers option.
 					return new WebSocket(url, { headers });

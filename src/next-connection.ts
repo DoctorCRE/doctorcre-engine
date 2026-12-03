@@ -1,4 +1,5 @@
 import { sql, type Transaction } from "kysely";
+import { collectPartnerPings } from "./live/partner-ping.ts";
 import { livePublishContext, publishLiveNotices } from "./live/publish.ts";
 import { changeNotices, type LiveChange } from "./live/topics.ts";
 import type { DB } from "./next-database.d.ts";
@@ -62,7 +63,12 @@ export async function nextTransaction<T>(
 			const result = await run(tx);
 			return {
 				result,
-				notices: start ? await collectNotices(tx, start.id ?? "0") : [],
+				notices: start
+					? [
+							...(await collectNotices(tx, start.id ?? "0")),
+							...(await collectPartnerPings(tx)),
+						]
+					: [],
 			};
 		})
 		.finally(() => db.destroy());

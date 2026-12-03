@@ -19,6 +19,7 @@ import {
 	sourceInMailbox,
 } from "./home-email-thread.ts";
 import { readProposal, replacedStepReason } from "./home-inbox-review.ts";
+import { stagePartnerPing } from "./live/partner-ping.ts";
 import type { DB } from "./next-database.d.ts";
 import { answerNextSave, type NextSaveEnv } from "./next-door.ts";
 import { ACTING_USER } from "./next-save.ts";
@@ -502,6 +503,7 @@ export const proposalHandoffs = new Hono<NextSaveEnv>().post(
 						proposal_id: updated.proposal_id,
 					})
 					.execute();
+				await stagePartnerPing(tx, { id: partner_ask_id, recipient });
 				return {
 					ok: true,
 					...updated,

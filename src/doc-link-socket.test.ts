@@ -32,10 +32,10 @@ class FakeSocket extends EventTarget {
 	closes = 0;
 	answerPings = true;
 
-	open() {
+	open(hello: object | null = { type: "hello", epoch: "test", seq: 0 }) {
 		this.readyState = 1;
 		this.dispatchEvent(new Event("open"));
-		this.receive({ type: "hello", epoch: "test", seq: 0 });
+		if (hello) this.receive(hello);
 	}
 
 	receive(frame: object) {
@@ -85,6 +85,8 @@ function start(
 	const upgrades: { url: string; headers: Record<string, string> }[] = [];
 	const claims: Request[] = [];
 	const results: Request[] = [];
+	const pings: Request[] = [];
+	const notifications: object[] = [];
 	let retries = 0;
 	const stop = new AbortController();
 	const runtime = {
@@ -95,8 +97,13 @@ function start(
 		},
 		fetch: async (url: RequestInfo | URL, init?: RequestInit) => {
 			const request = new Request(url, init);
-			assert.equal(request.method, "POST");
 			const path = new URL(request.url).pathname;
+			if (path.startsWith("/api/engine/doc/link/partner-pings/")) {
+				assert.equal(request.method, "GET");
+				pings.push(request);
+				return reply(request);
+			}
+			assert.equal(request.method, "POST");
 			if (path === "/api/engine/doc/link/claim") claims.push(request);
 			else {
 				assert.equal(path, "/api/engine/doc/link/result");
@@ -106,6 +113,9 @@ function start(
 		},
 		live: {
 			signal: stop.signal,
+			async notify(notification: object) {
+				notifications.push(notification);
+			},
 			connect(url: string, headers: Record<string, string>) {
 				upgrades.push({ url, headers });
 				const socket = new FakeSocket();
@@ -124,6 +134,8 @@ function start(
 		upgrades,
 		claims,
 		results,
+		pings,
+		notifications,
 		retries: () => retries,
 		stop,
 		run,
@@ -572,4 +584,122 @@ test("a failed claim is retried and a rejected credential ends the runner", asyn
 	await link.run;
 	await link.advance(60_000);
 	assert.equal(link.sockets.length, 1);
+});
+
+test("partner pings display once across socket replay without waking the Doc claim loop", async (t) => {
+	const secondId = "22222222-2222-4222-8222-222222222222";
+	const link = start(t, (request) => {
+		if (request.url.endsWith(turnId))
+			return Response.json({
+				kind: "note",
+				author: "Joe",
+				message: "Can you check the example plan?",
+				subtitle: "Example Deal",
+			});
+		if (request.url.endsWith(secondId))
+			return Response.json({
+				kind: "assignment",
+				author: "Dell",
+				message: "Review the example plan",
+				subtitle: "Example Deal",
+			});
+		return empty();
+	});
+	const [socket] = link.sockets;
+	assert.ok(socket);
+	socket.open();
+	await setImmediate();
+	const ping = {
+		type: "notice",
+		topic: "partner_ping",
+		id: turnId,
+		version: null,
+		seq: 1,
+	};
+	socket.receive(ping);
+	socket.receive({ ...ping, seq: 2 });
+	await setImmediate();
+	assert.deepEqual(link.notifications, [
+		{
+			title: "❓ Note from Joe — needs your answer",
+			subtitle: "Example Deal",
+			message: "Can you check the example plan?",
+		},
+	]);
+	assert.equal(link.pings.length, 1);
+	assert.equal(
+		link.pings[0]?.headers.get("Authorization"),
+		`Bearer ${credential}`,
+	);
+	assert.equal(link.claims.length, 1);
+
+	socket.close();
+	await link.advance(1_000);
+	assert.equal(
+		new URL(link.upgrades[1]?.url ?? engine).searchParams.get("after"),
+		"test:2",
+	);
+	const reopened = link.sockets[1];
+	assert.ok(reopened);
+	reopened.open(null);
+	reopened.receive({ ...ping, seq: 3 });
+	reopened.receive({ ...ping, id: secondId, seq: 4 });
+	reopened.receive({ type: "hello", epoch: "test", seq: 4 });
+	await setImmediate();
+	assert.equal(link.notifications.length, 2);
+	assert.deepEqual(link.notifications[1], {
+		title: "ℹ️ Next step from Dell — FYI",
+		subtitle: "Example Deal",
+		message: "Review the example plan",
+	});
+	assert.equal(link.pings.length, 2);
+	assert.equal(link.claims.length, 2);
+});
+
+test("a failed partner ping read reconnects from the last handled notice", async (t) => {
+	let attempts = 0;
+	const link = start(t, (request) => {
+		if (!request.url.endsWith(turnId)) return empty();
+		if (++attempts === 1) return new Response(null, { status: 503 });
+		return Response.json({
+			kind: "note",
+			author: "Dell",
+			message: "FYI the example plan is ready",
+			subtitle: "Example Deal",
+		});
+	});
+	const [socket] = link.sockets;
+	assert.ok(socket);
+	socket.open();
+	await setImmediate();
+	const ping = {
+		type: "notice",
+		topic: "partner_ping",
+		id: turnId,
+		version: null,
+		seq: 1,
+	};
+	socket.receive(ping);
+	await setImmediate();
+	assert.equal(socket.closes, 1);
+	assert.deepEqual(link.notifications, []);
+	await link.advance(1_000);
+	assert.equal(
+		new URL(link.upgrades[1]?.url ?? engine).searchParams.get("after"),
+		"test:0",
+	);
+	const reopened = link.sockets[1];
+	assert.ok(reopened);
+	reopened.open(null);
+	reopened.receive(ping);
+	reopened.receive({ type: "hello", epoch: "test", seq: 1 });
+	await setImmediate();
+	assert.deepEqual(link.notifications, [
+		{
+			title: "ℹ️ Note from Dell — FYI",
+			subtitle: "Example Deal",
+			message: "FYI the example plan is ready",
+		},
+	]);
+	assert.equal(attempts, 2);
 });

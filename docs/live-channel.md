@@ -49,7 +49,7 @@ The engine keeps one table, `src/live/topics.ts`, mapping each stamped table to 
 | `home_mark`, `home_update`, `user_preference`, `calendar_agenda`, `calendar_review_dismissal`                                             | `change` rows of records keyed to one partner                 | `user:<that partner>` tabs |
 | `doc_turn`                                                                                                                                | Doc queue code, at each turn state change                     | `user:<turn owner>` tabs   |
 | `doc_work`                                                                                                                                | Doc queue code, when a turn or judgment job is ready to claim | `user:<owner>` Mac         |
-| `partner_ping`                                                                                                                            | A save that creates work for the other partner (row C1)       | `user:<that partner>` Mac  |
+| `partner_ping`                                                                                                                            | A save that creates a partner ask (row C1)                    | `user:<that partner>` Mac  |
 | `reply_delivery`                                                                                                                          | Committed approval of a `reply_draft`                         | `job:outlook-outbox`       |
 | `meeting_record`                                                                                                                          | Published after a meeting recording is stored (C3)            | `job:capture`              |
 | `day`                                                                                                                                     | The due-time table, at midnight Central                       | `tab` (both partners)      |
@@ -71,6 +71,8 @@ The [deal-watch migration](../schema/add-deal-watch-xid8.sql) added `change.save
 After commit, the save sends the notices to the object's internal `POST /publish` door before it answers. A failed send is retried twice within the request, then logged as `live_publish_failed`. The save itself stands. A tab catches up when it next becomes visible or reconnects if the Worker stops after committing or the sends fail.
 
 Doc tables keep no change history, because conversations are private. After commit, a turn reservation, waiting-question edit, claim, progress save, answer, failure or stop sends `doc_turn` to the owner's tabs. A child job's state change sends `doc_turn` with its parent turn ID. Creating or deciding a file approval sends `doc_turn` with the turn ID, so the conversation shows or clears the prompt. A turn that enters the queue and is still queued at commit sends `doc_work` to the owner's Mac. A Mac job that becomes ready sends the same notice for its job ID. These notices carry the record ID and a null version. Mail capture sends a notice for each new job in the newly captured mailbox copy. Apply [the mail work migration](../schema/add-doc-mail-work-ready.sql) to enable mail capture notices on an existing database.
+
+The Engine sends `partner_ping` when a confirmed note mention, explicit next-step assignment, or proposal handoff creates a partner ask. It publishes after the save commits. The notice carries the ask ID and a null version, and goes only to the recipient’s Doc link sockets.
 
 Saves that skip the engine send no notice. That covers every save the old system makes to its own tables, every engine save routed into the old tables before the switch (those tables keep no `change` rows), and a repair applied by hand on the database, which is seen at the next reconnect or `day`.
 
@@ -130,6 +132,10 @@ The deployed socket, exact deal access check, heartbeat handling, and expiry ala
 
 The Mac keeps its socket open all day and sends a text `ping` every 30 seconds. If the next ping is due and the previous one has no `pong`, the Mac closes the socket and reconnects. Reconnect delays double from 1 second up to 60 seconds without a retry limit. A `pong` that answers a ping resets the delay to 1 second. The Mac claims over HTTPS until the claim answers `204` when it connects or receives `doc_work` or `reset`. It also claims when mail or any chat provider becomes `ready` so it can pick up work that arrived while that channel was unready. If a chat or mail lease holds the claim slot, the engine includes `Retry-After` on its `204` response. The Mac uses that delay to claim again when the lease ends. The 10-second claim heartbeat and progress requests still use HTTPS. Claims and results follow the [Doc link contract](new-database.md#connect-a-mac-to-doc), including [continuity](new-database.md#continuity-storage) for capable runners.
 
+For `partner_ping`, the Doc link uses its bearer credential to read `GET /api/engine/doc/link/partner-pings/:id`. The Engine uses the recipient’s Home ask visibility rules. It returns the ask kind, the author’s display name, the first line of the ask, and the record name when available. The Mac displays a Notification Center banner. Assignments and messages beginning with “FYI” use the informational banner. Other asks use the “needs your answer” banner.
+
+The Doc link keeps its cursor in memory and sends `after=<epoch>:<seq>` when the socket reconnects. It advances the cursor after handling a ping and remembers recent ask IDs to avoid showing a repeat. A failed detail read leaves the cursor available for replay. A new process starts from the channel’s current position. When a cursor expires, the Mac accepts the reset and resumes from the new position. The asks are still available in Home.
+
 The Mac sends `{ type: "readiness", readiness, ready }` when readiness changes. The default chat provider reports `ready`, `signed_out`, `plan_limited`, or `null` while unknown. The `ready` list names each ready chat provider and includes `mail` when mail is ready. The object keeps the latest value in the socket's attachment across hibernation. The first value is `null` until the Mac sends a report.
 
 Backup reads socket readiness once before taking the claim row lock, so when the Mac becomes ready after that read and backup claims the work, Doc shows one "Answered by backup" reply and the Mac gets `204`.
@@ -157,6 +163,8 @@ Only work whose cause is the clock keeps a clock: the `day` notice at midnight C
 
 ## Rollout
 
+To retire the C1 poll, install the updated Doc link on both partners’ Macs and verify that a step saved for the other partner reaches their Notification Center. Then unload the old system’s `com.carr.partner-ping.plist` on those Macs.
+
 The first Durable Object migration only adds the class. The owner approves the exact head SHA before it merges. The deploy workflow compares migrations with the last successful deploy on main, so a failed run leaves migration changes pending. For a migration change, the workflow runs `wrangler deploy` on staging and waits for `/health` to report the deployed version before it deploys and checks production.
 
 For deploys without migration changes, the workflow records the previous live version for each Worker. It checks a version preview before promoting it when Wrangler provides a URL. When Wrangler returns no preview URL, as happens for Workers that implement Durable Objects, it deploys directly and checks the exact version at the live `/health` endpoint. A failed live check rolls back that Worker to its previous version and stops the run. Staging must pass before production deploys.
@@ -175,6 +183,7 @@ Tests stay hermetic.
 - The topic table test fails on a stamped table with no topic.
 - Doc queue tests check the exact notice payload and socket tags for both partners, including a rollback and a failed publish.
 - The Doc link's reconnect schedule and claim-on-notice are tested with a fake socket and a fake clock.
+- Partner ping tests cover committed saves, savepoint rollback, recipient-only delivery and reads, and reconnect replay with a fake Mac notifier.
 - The app's live module is tested with a fake socket, a fake page visibility and a fake clock, including the "Not live" state and the one re-read when it gives up.
 
 ## Build units
