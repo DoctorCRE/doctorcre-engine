@@ -892,11 +892,20 @@ test("Own Claude serves the signed-in read projections and exact filed text in b
 					},
 				],
 			});
+			// Rewrite the table in key order without changing the approved workflow.
+			await db.query("cluster playbook_step using playbook_step_pkey");
 			const pendingOverlay = await invoke("read_deal_playbook", {
 				deal_id: pendingPurchase,
 			});
 			assert.equal(pendingOverlay.status, "ok");
 			assert.deepEqual(pendingOverlay.steps, playbook.steps);
+			const orderedKeys = ["example_key_count", "loi_submission", "loi_grid"];
+			assert.deepEqual(
+				steps
+					.map(({ todo_key }) => todo_key)
+					.filter((key) => orderedKeys.includes(key)),
+				orderedKeys,
+			);
 			const pendingDeal = z
 				.record(z.string(), z.unknown())
 				.parse(pendingOverlay.deal);
