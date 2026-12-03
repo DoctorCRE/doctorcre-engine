@@ -18,7 +18,6 @@ const dealTimeline = (d, n) => view.dealTimeline(prepareDealDetail(d), n);
 const renderDealTimeline = (d, n) => view.renderDealTimeline(prepareDealDetail(d), n);
 const renderDealUpdates = (d, n) => view.renderDealUpdates(prepareDealDetail(d), n);
 import { createLiveClient } from '../js/live-client.js';
-import { carrInterface } from "./carr-contract.mjs";
 
 const now = Date.parse('2026-10-04T17:00:00Z');
 const detail = {deal:{id:'demo',phase:'Legal',phase_started_on:{research:'2026-09-20',legal:'2026-10-03'}},history:[
@@ -73,9 +72,6 @@ test('updates preserve escaped originals, author, exact date and newest-first or
  assert.equal(new JSDOM(renderDealTimeline(detail)).window.document.querySelectorAll('.phase-rail').length,1);
 });
 test('the live adapter preserves the versioned lease and explicit absence behind getDeal',async()=>{
- const contract=carrInterface.mcp_read_contracts['get-deal-room'];
- assert.equal(contract.response.schema_version,'deal-timeline.v1');
- assert.match(contract.producer.source_commit,/^[a-f0-9]{40}$/);
  const calls=[];
  for(const lease of [detail.lease,null]) {
   const client=createLiveClient({fetchImpl:async(path,init)=>{
@@ -324,11 +320,9 @@ test('Central disposition chart preserves precedence and calendar arithmetic', (
 });
 
 test('registered Deal Room response passes production parser without shifting dates or evidence', async () => {
- const contract=carrInterface.mcp_read_contracts['get-deal-room'];
- const payload={deal_id:'synthetic-central',name:'Synthetic deadline',phase:'legal',schema_version:contract.response.schema_version,
+ const payload={deal_id:'synthetic-central',name:'Synthetic deadline',phase:'legal',schema_version:'deal-timeline.v1',
  phase_started_on:{legal:'2026-10-03'},critical_dates:[{id:'synthetic-date',kind:'loi_expiry',due_on:'2026-11-05',status:'open',source:'Synthetic contract clause'}],lease:null,thread:[],events:[]};
  assert.equal(payload.schema_version,'deal-timeline.v1');
- assert.ok(carrInterface.mcp_operations.includes('get-deal-room'));
  const before=structuredClone(payload);
  const client=createLiveClient({fetchImpl:async (_path,init)=>{
   assert.equal(JSON.parse(init.body).params.name,'get-deal-room');

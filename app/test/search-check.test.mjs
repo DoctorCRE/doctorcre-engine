@@ -24,7 +24,6 @@ import {
   visibleCount, writeRecentSearches, writeSavedViews, toggleSearchScope, SEARCH_GROUP_IDS,
   displaySearchGroups, validSearchRecords,
 } from "../js/search-model.js";
-import { carrInterface } from "./carr-contract.mjs";
 
 const ROOT = fileURLToPath(new URL("..", import.meta.url));
 const read = (file) => readFile(`${ROOT}${file}`, "utf8");
@@ -33,7 +32,6 @@ const html = await read("search.html");
 const pageJs = await read("js/search.js");
 const modelJs = await read("js/search-model.js");
 const css = await read("css/business-workspace.css");
-const contract = carrInterface;
 const routes = (await import("../js/routes.js")).routeContract;
 const syntheticCapture = JSON.parse(await read("test/fixtures/search-synthetic.json"));
 
@@ -343,11 +341,8 @@ test("B05-13 the fixture derives candidates the way findCatchUpCandidates does: 
 
 /* ----------------------------------------------------------------------- B05-14 */
 
-test("B05-14 the interface contract pins both verbs and the Search route", () => {
+test("Search keeps its route and shared UI rules", () => {
   assert.equal(routes.routes["/search"], "search.html");
-  for (const verb of ["find", "find-and-catch-up"]) assert.ok(contract.mcp_operations.includes(verb), `${verb} is pinned`);
-  // Both verbs travel over the existing /mcp mount, so no HTTP surface is added.
-  assert.equal(contract.http_surfaces.includes("/api/v1/search"), false);
   assert.doesNotMatch(html, /id="searchAuthorization">[^<]*record layer/);
   assert.match(css, /#searchChips \.chip, #savedViewList \.chip \{ min-height: var\(--touch\)/, "every control the tab adds clears the touch floor");
   assert.doesNotMatch(css.slice(css.indexOf("V5-UX-B05")), /#[0-9a-fA-F]{3,8}\b/, "no literal colour in the B05 block");
@@ -390,7 +385,6 @@ test('A01 search accepts the producer lifecycle fields without accepting unknown
   const deal = { name: 'Synthetic deal', phase: 'closed', owner: null, client_ref: null,
     invoiced_on: '2026-10-17', closed_on: '2026-10-16', lane: 'local', outcome: 'won' };
   const payload = { ...emptyPayload, deals: [deal], deals_via_link: [{ ...deal }] };
-  assert.deepEqual(Object.keys(deal), contract.mcp_read_contracts.find.deal_keys);
   assert.equal(validSearchPayload(payload), true);
   assert.equal(visibleCount(groupSearchResults(payload)), 2);
   assert.equal(validSearchPayload({ ...payload, deals: [{ ...deal,

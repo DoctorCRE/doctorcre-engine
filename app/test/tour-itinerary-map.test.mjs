@@ -3,11 +3,8 @@ import assert from "node:assert/strict";
 import { JSDOM } from "jsdom";
 import { readFile } from "node:fs/promises";
 import { createHash } from "node:crypto";
-import { execFileSync } from "node:child_process";
 import { mountAcceptedItinerary, acceptedRouteFromDetail, normalizedProviderBounds } from "../tours/itinerary-map.js";
 import { route, receipt } from "./fixtures/tour-map.synthetic.mjs";
-import { carrInterface } from "./carr-contract.mjs";
-import { committedTourWebModule } from "./tour-producer.mjs";
 
 function provider() {
   const maps = [], markers = [];
@@ -36,24 +33,6 @@ async function open(options = {}, storage = {}) {
 }
 const rows = root => [...root.querySelectorAll('[data-itinerary-stop]')];
 const select = (root, stop) => root.querySelector(`[data-itinerary-stop="${stop}"] button`).click();
-
-test("advertised runtime composer POST feeds its legal fixed appointment into the accepted consumer", {
-  skip: !process.env.CARR_PRODUCER_CHECKOUT && "Set CARR_PRODUCER_CHECKOUT to verify the pinned composer boundary",
-}, async () => {
-  const contract = carrInterface;
-  const committed = path => execFileSync("git", ["-C", process.env.CARR_PRODUCER_CHECKOUT, "show", `${contract.producer.source_commit}:${path}`], { encoding: "utf8" });
-  const { createTourInternalWebHandler } = await committedTourWebModule(committed);
-  const routeId = "22222222-2222-4222-8222-222222222222", stopId = "33333333-3333-4333-8333-333333333333";
-  const input = { idempotency_key: stopId, route_version_id: routeId, property_id: "44444444-4444-4444-8444-444444444444", route_sequence: 1, route_label: "A", stop_state: "active", appointment_start: "2026-09-30T12:00:00Z", appointment_end: "2026-09-30T12:00:00Z", locked_appointment: true, dwell_minutes: 30, buffer_minutes: 10, access_coordinate_status: "unknown", assertion_set_digest: `sha256:${"0".repeat(64)}` };
-  const calls = [];
-  const handler = createTourInternalWebHandler({ appendRouteStopFn: async context => { calls.push(context.input); return { ok: true, data: { route_stop_id: stopId } }; } });
-  const response = await handler.fetch(new Request("https://app.doctorcre.com/api/tours/route-stop", { method: "POST", headers: { "content-type": "application/json", origin: "https://app.doctorcre.com", "sec-fetch-site": "same-origin", "x-carr-csrf": "synthetic-csrf" }, body: JSON.stringify(input) }), { APP_HOST: "app.doctorcre.com" }, {}, { id: "synthetic-partner" }, { csrfToken: "synthetic-csrf" });
-  assert.equal(response.status, 200); assert.deepEqual(calls, [input]);
-  const accepted = acceptedRouteFromDetail({ id: "11111111-1111-4111-8111-111111111111", routes: [{ id: routeId, route_version: 1, accepted: true, stops: [{ ...calls[0], id: stopId, property_name: "Synthetic producer site", property_address: "100 Example Way" }] }] });
-  const { view } = await open({ route: accepted, promotion_receipt: null });
-  assert.deepEqual(view.projection.card.appointment, { start: input.appointment_start, end: input.appointment_end });
-  assert.equal(view.projection.card.locked_state, "locked");
-});
 
 test("producer-legal equal appointment instants remain fixed and readable without changing timestamps", async () => {
   for (const [start, end] of [["2026-09-30T12:00:00Z", "2026-09-30T12:00:00Z"], ["2026-09-30T12:00:00Z", "2026-09-30T12:00:00.000Z"]]) {

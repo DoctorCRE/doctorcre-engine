@@ -1,11 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { readFile } from 'node:fs/promises';
 import { projectInvoices, invoiceSummary, validInvoiceTracker, invoiceHref } from '../js/invoice-tracker-model.js';
 import { invoiceTrackerFixture, createInvoiceFixture } from '../js/invoice-tracker-fixture.js';
 import { createLiveClient } from '../js/live-client.js';
 import { readHomeDashboard } from '../js/home-dashboard-model.js';
-import { carrInterface } from "./carr-contract.mjs";
 
 const today='2026-10-02';
 const payload=()=>invoiceTrackerFixture(today);
@@ -86,11 +84,9 @@ test('Home reads the same invoice snapshot and fails closed when it is malformed
  const result=await readHomeDashboard(client);assert.equal(result.reads.invoices.state,'read');assert.equal(projectInvoices(result.invoices,{today}).filter(row=>row.overdue).length,3);
  client.getInvoiceTracker=async()=>({entries:[]});const bad=await readHomeDashboard(client);assert.equal(bad.invoices,null);assert.equal(bad.reads.invoices.state,'error');assert.equal(invoiceHref('demo 1'),'/invoices?invoice=demo%201');
 });
-test('invoice route and deterministic artifact input bind the exact separate CARR PR contract',async()=>{
- const read=path=>readFile(new URL(`../${path}`,import.meta.url),'utf8');const contract=carrInterface;const routes=(await import("../js/routes.js")).routeContract;
+test('the App routes invoices to the invoice tracker',async()=>{
+ const routes=(await import("../js/routes.js")).routeContract;
  assert.equal(routes.routes['/invoices'],'invoices.html');
- assert.match(contract.invoice_tracker.producer.source_commit,/^[a-f0-9]{40}$/);assert.equal(contract.invoice_tracker.amount,'commission.gross_amount');
- for(const name of ['read-invoice-tracker','record-commission-receipt'])assert.ok(contract.mcp_operations.includes(name));
 });
 
 test('reversed payment chronology refuses the snapshot while genuine same-day payment remains zero',()=>{

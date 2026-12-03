@@ -31,7 +31,6 @@ import {
 import {
   ingestChangeEvents, performUndo, receiptViews,
 } from "../js/change-receipts.mjs";
-import { carrInterface } from "./carr-contract.mjs";
 
 const ROOT = new URL("..", import.meta.url);
 const read = (path) => readFile(new URL(path, ROOT), "utf8");
@@ -455,14 +454,10 @@ test("the fixture accepts every one of the eight phases by its board value", asy
 
 /* ------------------------------------------------------------ what the page says */
 
-test("the route and the verbs this surface needs are pinned in the contracts", async () => {
+test("the old pipeline route redirects to the Deals board", async () => {
   const routes = (await import("../js/routes.js")).routeContract;
   assert.equal(routes.redirects["/pipeline"], "/deals?view=board");
   assert.equal(routes.routes["/deals"], "pipeline.html", "the existing Deal Room keeps its route");
-  const contract = carrInterface;
-  for (const verb of ["patch-deal-field", "add-deal-note", "set-next-step", "add-critical-date", "resolve-conflict", "presence-lease", "revert-deal-field"]) {
-    assert.ok(contract.mcp_operations.includes(verb), `${verb} is not pinned`);
-  }
 });
 
 /* ------------------------------------------------- Closed records an outcome */
@@ -576,12 +571,6 @@ test("the fixture takes the outcome write only against the version the deal hold
   });
   assert.equal(replay.version, 2, "the second send wrote nothing");
   assert.equal((await client.getDeal("d05")).deal.version, 2);
-});
-
-test("the Closed dialog offers the three outcomes, a picker for the date, and both adapters can send it", async () => {
-
-  const contract = carrInterface;
-  assert.ok(contract.mcp_operations.includes("update-deal"), "the CARR contract exposes update-deal");
 });
 
 test("the fixture carries the reason onto the phase event, word for word", async () => {

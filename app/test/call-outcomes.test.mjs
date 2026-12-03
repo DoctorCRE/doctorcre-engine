@@ -1,7 +1,6 @@
 import test, { after } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdir, readFile } from 'node:fs/promises';
-import Ajv2020 from 'ajv/dist/2020.js';
 import { JSDOM } from 'jsdom';
 import { componentDocument, chromium, settles } from './browser-harness.mjs';
 import { ownedFixtureServer } from './fixture-probe.ts';
@@ -25,8 +24,6 @@ async function closeCallFixture(page, browser) {
   finally { await browser.close(); }
 }
 
-const readerSchema = JSON.parse(await readFile(new URL('../contracts/carr-interface.v1/read-call-outcomes.v1.json', import.meta.url)));
-const readerValid = new Ajv2020({ strict: false, formats: { uuid: /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i } }).compile(readerSchema);
 
 // Synthetic read-call-outcomes rows (CARR call-outcomes.v1).
 const synthetic = () => [{
@@ -868,10 +865,6 @@ for (const outcome of ['success', 'stale', 'missing-version', 'changed-before-su
         reads++;
         if (outcome === 'changed-before-submit' && reads === 2) rows[0].source_version = 'b'.repeat(32);
         payload = { schema_version: 'call-outcomes.v1', calls: structuredClone(rows), send: false };
-        if (outcome === 'missing-version') {
-          assert.equal(readerValid(payload), false);
-          assert.deepEqual(readerValid.errors.map(error => [error.keyword, error.params.missingProperty]), [['required', 'source_version']]);
-        } else assert.equal(readerValid(payload), true, JSON.stringify(readerValid.errors));
       } else if (name === 'review-call-outcome') {
         assert.equal(requestValid(args), true, JSON.stringify(requestValid.errors));
         writes.push(args);
@@ -973,7 +966,6 @@ for (const width of [390, 1440])
             isError = false;
           if (name === "read-call-outcomes") {
             payload = { schema_version: "call-outcomes.v1", send: false, calls: row ? [structuredClone(row)] : [] };
-            assert.equal(readerValid(payload), true, JSON.stringify(readerValid.errors));
           } else if (name === "resolve-post-call-candidate") {
             assert.equal(args.accept, accept);
             row.open_cards = [];

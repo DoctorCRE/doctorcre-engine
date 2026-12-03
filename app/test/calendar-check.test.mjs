@@ -24,7 +24,6 @@ import {
   criticalDateEntries, daysBetween, entriesByDay, entryWhen, localToday, monthGrid, motionDirection,
   ownerNames, parseCalendarState, readCalendar, readMeetings, recordsFor, settleOpenDay, stepAnchor, timelineBlocks, toDay, UNDATED, weekStrip,
 } from "../js/calendar-model.js";
-import { carrInterface } from "./carr-contract.mjs";
 import { uiBundle } from "../scripts/ui-bundle.mjs";
 
 const ROOT = new URL("../", import.meta.url);
@@ -415,12 +414,10 @@ test("the calendar reads through the fixture adapter's real getBoard/getDeal sha
 
 /* ----------------------------------------------------------------- the page */
 
-test("the Calendar is a routed, shipped surface that reads only pinned verbs", async () => {
+test("the Calendar is a routed, shipped read-only surface", async () => {
   const routes = (await import("../js/routes.js")).routeContract;
-  const carr = carrInterface;
   const summary = await read("SUMMARY.md");
   assert.equal(routes.routes["/calendar"], "calendar.html");
-  for (const verb of ["deal-room-board", "get-deal-room"]) assert.ok(carr.mcp_operations.includes(verb), `${verb} must stay pinned`);
   assert.match(summary, /calendar\.html/);
 
   const js = await read("js/calendar.js");

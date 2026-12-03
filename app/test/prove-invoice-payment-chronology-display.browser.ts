@@ -20,7 +20,7 @@ type Receipt = {
   service: string;
   environment: string;
   source_commit: string;
-  release: { carr_contract: { schema: string } };
+  release: { route_contract: { schema: string; version: string } };
   assets: { path: string; sha256: string }[];
   assertions: { name: string; passed: boolean }[];
   error?: string;
@@ -110,7 +110,7 @@ test("chronology CLI proves exact fetched model and real Worker release identity
   assert.equal(receipt.service, "doctorcre-app");
   assert.equal(receipt.environment, "production");
   assert.equal(receipt.source_commit, "a".repeat(40));
-  assert.equal(receipt.release.carr_contract.schema, "doctorcre-carr-interface.v1");
+  assert.deepEqual(receipt.release.route_contract, { schema: routeContract.schema, version: routeContract.version });
   assert.equal(
     receipt.assets.find((a) => a.path === "/js/invoice-tracker-model.js")?.sha256,
     createHash("sha256").update(model).digest("hex"),

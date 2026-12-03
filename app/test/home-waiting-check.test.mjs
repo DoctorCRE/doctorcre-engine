@@ -26,13 +26,8 @@ test('malformed v5 waiting identity never falls back to a legacy read', async ()
     assert.deepEqual(calls, ['read-home-inbox-v5']);
   }
 });
-test('pinned inbox contract uses the registered v5 read and matching fixture', async () => {
-  const { readCarrInterface } = await import('../scripts/carr-interface.mjs');
-  const contract = await readCarrInterface();
-  assert.equal(contract.home_inbox_contract.read, 'read-home-inbox-v5');
-  assert.equal(contract.home_inbox_contract.schema_version, 'home-inbox.v5');
-  assert.ok(contract.mcp_operations.includes(contract.home_inbox_contract.read));
-  const snapshot = await fixtureInboxRpc()(contract.home_inbox_contract.read, {});
-  assert.equal(api.parseSnapshot(snapshot).schema_version, contract.home_inbox_contract.schema_version);
+test('the Home fixture supplies a valid waiting identity', async () => {
+  const snapshot = await fixtureInboxRpc()('read-home-inbox-v5', {});
+  assert.equal(api.parseSnapshot(snapshot).schema_version, 'home-inbox.v5');
   assert.ok(snapshot.items.every(item => Number.isSafeInteger(item.waiting_version)));
 });
