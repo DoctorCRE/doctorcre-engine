@@ -22,21 +22,81 @@ export const docFolderReport = docLocalFolder.extend({
 });
 export type DocFolderReport = z.infer<typeof docFolderReport>;
 
-export type DocLocalTarget = {
-	link_id: string;
-	root_revision: string;
-	relative_path: string;
-	canonical_target: string;
-	root_identity: DocLocalFolder["root_identity"];
-	parent_identity: DocLocalFolder["root_identity"];
-	intent:
-		| { kind: "create"; expected: "absent" }
-		| {
-				kind: "replace";
-				expected_file: DocLocalFolder["root_identity"];
-				prior_sha256: string;
-		  };
-};
+const docLocalTarget = z.strictObject({
+	link_id: z.uuid(),
+	root_revision: z.string().min(1),
+	relative_path: z
+		.string()
+		.min(1)
+		.max(2048)
+		.refine(
+			(path) =>
+				!path.includes("\0") &&
+				path
+					.split("/")
+					.every((part) => part !== "" && part !== "." && part !== ".."),
+		),
+	canonical_target: z
+		.string()
+		.startsWith("/")
+		.max(2048)
+		.refine((path) => !path.includes("\0")),
+	root_identity: directoryIdentity,
+	parent_identity: directoryIdentity,
+	intent: z.discriminatedUnion("kind", [
+		z.strictObject({
+			kind: z.literal("create"),
+			expected: z.literal("absent"),
+		}),
+		z.strictObject({
+			kind: z.literal("replace"),
+			expected_file: directoryIdentity,
+			prior_sha256: z.string().regex(/^[a-f0-9]{64}$/),
+		}),
+	]),
+});
+export type DocLocalTarget = z.infer<typeof docLocalTarget>;
+
+export const docLocalFailure = z.enum([
+	"root_unconfigured",
+	"root_changed",
+	"folder_not_writable",
+	"path_rejected",
+	"target_conflict",
+	"target_changed",
+	"replace_unavailable",
+	"write_failed",
+	"artifact_unavailable",
+	"grant_revoked",
+	"claim_superseded",
+	"receipt_pending",
+]);
+export type DocLocalFailure = z.infer<typeof docLocalFailure>;
+
+const docExactFile = z.strictObject({
+	name: z.string().min(1).max(255),
+	format: z.string().min(1),
+	mime_type: z.string().min(1),
+	sha256: z.string().regex(/^[a-f0-9]{64}$/),
+	byte_count: z.int().min(0),
+});
+export type DocExactFile = z.infer<typeof docExactFile>;
+
+export const docLocalReceipt = z.strictObject({
+	operation_id: z.uuid(),
+	link_id: z.uuid(),
+	relative_path: docLocalTarget.shape.relative_path,
+	sha256: docExactFile.shape.sha256,
+	byte_count: docExactFile.shape.byte_count,
+	saved_at: z.iso.datetime({ offset: true }),
+	identity: directoryIdentity,
+});
+
+const docLocalOutcome = z.union([
+	z.strictObject({ receipt: docLocalReceipt }),
+	z.strictObject({ reason: docLocalFailure }),
+]);
+export type DocLocalOutcome = z.infer<typeof docLocalOutcome>;
 
 const fileIdentity = z.strictObject({
 	kind: z.enum(["file", "missing"]),
@@ -106,3 +166,89 @@ export const docFileCommand = z.discriminatedUnion("kind", [
 ]);
 export type DocFileCommand = z.infer<typeof docFileCommand>;
 export type DocFileAction = Pick<DocFileCommand, "target" | "binding">;
+
+const docFilingMode = z.enum(["local_only", "both"]);
+const filingIdentity = { operation_id: z.uuid(), claim_id: z.uuid() };
+export const docFilingTask = z.discriminatedUnion("kind", [
+	z.strictObject({ kind: z.literal("waiting_approval"), ...filingIdentity }),
+	z.strictObject({
+		kind: z.literal("probe"),
+		...filingIdentity,
+		link_id: z.uuid(),
+		path: z.string(),
+	}),
+	z.strictObject({
+		kind: z.literal("local_filing"),
+		...filingIdentity,
+		target: docLocalTarget,
+		file: docExactFile,
+		execution_id: z.uuid().optional(),
+	}),
+]);
+export type DocFilingTask = z.infer<typeof docFilingTask>;
+export const docFilingCommand = z.discriminatedUnion("kind", [
+	z.strictObject({
+		kind: z.literal("probe_result"),
+		...filingIdentity,
+		result: z.union([
+			docLocalTarget,
+			z.strictObject({ reason: docLocalFailure }),
+		]),
+	}),
+	z.strictObject({ kind: z.literal("local_bytes"), ...filingIdentity }),
+	z.strictObject({ kind: z.literal("authorize_local"), ...filingIdentity }),
+	z.strictObject({
+		kind: z.literal("artifact_unavailable"),
+		...filingIdentity,
+	}),
+	z.strictObject({
+		kind: z.literal("local_result"),
+		...filingIdentity,
+		execution_id: z.uuid(),
+		outcome: docLocalOutcome,
+	}),
+]);
+export type DocFilingCommand = z.infer<typeof docFilingCommand>;
+
+const docFilingPath = z
+	.string()
+	.min(1)
+	.max(2048)
+	.refine((path) => path.isWellFormed() && !path.includes("\0"));
+export const docFilingStart = z.strictObject({
+	mode: docFilingMode,
+	path: docFilingPath,
+	sha256: docExactFile.shape.sha256,
+});
+export const docFilingRetry = z.strictObject({
+	path: docFilingPath.optional(),
+});
+const verifiedInline = (value: z.infer<typeof exactBytes>) => {
+	if ((value.text === undefined) === (value.base64 === undefined)) return false;
+	const checked = docFileBytes(docInlineBytes(value));
+	return (
+		checked.byte_count === value.byte_count && checked.sha256 === value.sha256
+	);
+};
+export const docInlineFile = exactBytes.refine(verifiedInline);
+export const docInlineProposal = exactBytes
+	.pick({ text: true, base64: true })
+	.extend({ path: docFilingPath })
+	.refine(
+		(value) =>
+			(value.text === undefined) !== (value.base64 === undefined) &&
+			docInlineBytes(value).byteLength <= docPreviewMaxBytes,
+	);
+export const docInlineCommand = z.strictObject({
+	kind: z.literal("request"),
+	claim_id: z.uuid(),
+	path: docFilingPath,
+	exact_bytes: docInlineFile,
+});
+export function docInlineBytes(
+	input: Pick<z.infer<typeof exactBytes>, "base64" | "text">,
+) {
+	return input.text === undefined
+		? Buffer.from(input.base64 ?? "", "base64")
+		: Buffer.from(input.text);
+}

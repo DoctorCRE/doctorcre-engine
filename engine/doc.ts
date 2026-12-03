@@ -77,6 +77,7 @@ import {
 	readDocEmailCards,
 	requireDocEmailRevision,
 } from "./doc-email.ts";
+import { docFilingRetry, docFilingStart } from "./doc-file-binding.ts";
 import { withoutKnowledgeDraftContext } from "./doc-knowledge-draft.ts";
 import {
 	type DocLinkBackend,
@@ -85,6 +86,13 @@ import {
 	docLinkPresence,
 	docLinkState,
 } from "./doc-link.ts";
+import {
+	downloadDocLocalFiling,
+	readDocLocalFilingIds,
+	readDocLocalStatus,
+	retryDocLocalFiling,
+	startDocTemplateFiling,
+} from "./doc-local-filing.ts";
 import {
 	type EmailQuoteContext,
 	emailQuoteContext,
@@ -2125,6 +2133,10 @@ export function docRoutes() {
 					const approvals = turns.some((turn) => turn.state === "working")
 						? await pendingDocApprovals(tx, id)
 						: undefined;
+					const filingIds = await readDocLocalFilingIds(
+						tx,
+						turns.map(({ id }) => id),
+					);
 					const emailDrafts = await readDocEmailCards(
 						tx,
 						turns.map((turn) => turn.id),
@@ -2147,6 +2159,7 @@ export function docRoutes() {
 							return {
 								...projectKnowledgeDraft(turn, compatible),
 								...(approval && { approval }),
+								local_filing_id: filingIds.get(turn.id),
 								...(email_draft && { email_draft }),
 							};
 						}),
@@ -2304,6 +2317,45 @@ export function docRoutes() {
 			);
 			if (!definition) return reject(404, "not_found");
 			return c.json({ definition });
+		})
+		.post("/turns/:id/local-filing", async (c) => {
+			const id = c.req.param("id");
+			if (!isUuid(id)) return reject(404, "not_found");
+			const input = await shareRequest(c, docFilingStart);
+			return c.json(
+				await transact(
+					c,
+					(tx) => startDocTemplateFiling(tx, c.env, id, input),
+					{ expire: false },
+				),
+				201,
+			);
+		})
+		.get("/local-filing/:id", async (c) => {
+			const id = c.req.param("id");
+			if (!isUuid(id)) return reject(404, "not_found");
+			return c.json(
+				await transact(c, (tx) => readDocLocalStatus(tx, id), {
+					expire: false,
+				}),
+			);
+		})
+		.post("/local-filing/:id/retry", async (c) => {
+			const id = c.req.param("id");
+			if (!isUuid(id)) return reject(404, "not_found");
+			const input = await shareRequest(c, docFilingRetry);
+			return c.json(
+				await transact(c, (tx) => retryDocLocalFiling(tx, id, input.path), {
+					expire: false,
+				}),
+			);
+		})
+		.get("/local-filing/:id/download", (c) => {
+			const id = c.req.param("id");
+			if (!isUuid(id)) return reject(404, "not_found");
+			return transact(c, (tx) => downloadDocLocalFiling(tx, c.env, id), {
+				expire: false,
+			});
 		})
 		.get("/turns/:id/skill-artifact/:sha256", userStamp, openDocSkillArtifact)
 		.post("/turns/:id/confirmation", userStamp, confirmDocSave)

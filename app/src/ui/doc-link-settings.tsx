@@ -243,6 +243,11 @@ export const approvalScope = z.object({
   target: z.string(),
   limits: z.string(),
   file_write: exactFilePreview.optional(),
+  operation_id: z.guid().optional(),
+  file: z.object({ name: z.string(), format: z.string() }).optional(),
+  local_target: z.object({ relative_path: z.string(), canonical_target: z.string() }).optional(),
+  exact_text: z.string().optional(),
+  download_href: z.string().optional(),
 });
 export type ApprovalScope = z.infer<typeof approvalScope>;
 const capabilities: Record<ApprovalScope["capability"], string> = {
@@ -256,7 +261,26 @@ export function ApprovalDetails({ scope }: { scope: ApprovalScope }) {
   return (
     <>
       <p>{capabilities[scope.capability]}</p>
-      <p>{scope.target}</p>
+      {scope.local_target && scope.file ? (
+        <>
+          <p>
+            {scope.file.name} · {scope.file.format}
+          </p>
+          <p>{scope.local_target.relative_path}</p>
+          <details>
+            <summary>Full path</summary>
+            {scope.local_target.canonical_target}
+          </details>
+          {scope.exact_text !== undefined && <pre>{scope.exact_text}</pre>}
+          {scope.download_href === `/api/engine/doc/local-filing/${scope.operation_id}/download` && (
+            <a href={scope.download_href} download>
+              Download exact file
+            </a>
+          )}
+        </>
+      ) : (
+        <p>{scope.target}</p>
+      )}
       {preview && (
         <>
           <p>

@@ -8554,3 +8554,135 @@ test("Why Doc acted reopens a saved reply and hides revoked sources and draft li
   await expect(page.locator(`a[href="${reviewHref}"]`)).toHaveCount(0);
   await expect(page.locator(`a[href="${definitionHref}"]`)).toHaveCount(0);
 });
+
+for (const format of ["docx", "xlsx"] as const) {
+  test(`a filled ${format} template confirms both destinations and retries only the local save`, async (t) => {
+    const mime = `application/vnd.openxmlformats-officedocument.${format === "docx" ? "wordprocessingml.document" : "spreadsheetml.sheet"}`;
+    const bytes = filledTemplateBytes(format, mime);
+    const sha256 = createHash("sha256").update(bytes).digest("hex");
+    const name = `Example combination.${format}`;
+    const preview_href = `/api/engine/doc/turns/${answeredTurn.id}/skill-artifact/${sha256}`;
+    const proposal = {
+      kind: "document_template",
+      deal_id: deal.ref.id,
+      deal_name: deal.label,
+      template_key: "example_template",
+      format,
+      sha256,
+      preview_href,
+      name,
+      document_kind: format === "docx" ? "loi" : "other",
+      unfilled_slots: [],
+    };
+    const operation_id = "00000000-0000-4000-8000-000000000091";
+    const approval_id = "00000000-0000-4000-8000-000000000092";
+    const document_id = "00000000-0000-4000-8000-000000000093";
+    const root = "/fixture/Example Folder";
+    const statusPath = `/api/engine/doc/local-filing/${operation_id}`;
+    const download_href = `${statusPath}/download`;
+    const receipt = {
+      kind: proposal.kind,
+      deal_id: deal.ref.id,
+      document_id,
+      href: `/api/engine/documents/${document_id}`,
+      operation_id,
+    };
+    let started = false;
+    let confirms = 0;
+    let retries = 0;
+    const status = () => ({
+      operation_id,
+      mode: "both",
+      file: { name, format, sha256, byte_count: bytes.length },
+      approval_id,
+      folder: root,
+      target: { relative_path: name, canonical_target: `${root}/${name}` },
+      download_href,
+      deal: confirms ? receipt : null,
+      local: retries
+        ? { state: "saved", receipt: { relative_path: name } }
+        : confirms
+          ? { state: "failed", reason: "write_failed" }
+          : { state: "review" },
+    });
+    const { page, origin } = await docChatFixture(t, async (request) => {
+      switch (new URL(request.url).pathname) {
+        case "/api/engine/doc/link":
+          return Response.json({
+            status: "ready",
+            local_folder: { link_id: id, canonical_root: root, status: "ready" },
+          });
+        case "/api/engine/doc/conversations":
+          return Response.json({ conversations: [conversation], next_before: null });
+        case detailPath:
+          return Response.json({
+            conversation,
+            turns: [
+              {
+                ...answeredTurn,
+                idempotency_key: id,
+                answer: { ...answeredTurn.answer, proposal },
+                confirmation: confirms ? receipt : null,
+                ...(started && { local_filing_id: operation_id }),
+              },
+            ],
+          });
+        case preview_href:
+        case download_href:
+          return new Response(bytes, {
+            headers: { "content-type": mime, "content-disposition": `attachment; filename="${name}"` },
+          });
+        case `/api/engine/doc/turns/${answeredTurn.id}/local-filing`:
+          assert.deepEqual(await request.json(), { mode: "both", path: name, sha256 });
+          started = true;
+          return Response.json({ operation_id }, { status: 201 });
+        case statusPath:
+          return Response.json(status());
+        case confirmationPath: {
+          const input = await request.json();
+          assert.deepEqual(input.edits, {
+            kind: proposal.kind,
+            deal_id: deal.ref.id,
+            sha256,
+            mode: "both",
+            approval_id,
+          });
+          confirms++;
+          return Response.json({ result: receipt });
+        }
+        case `${statusPath}/retry`:
+          assert.deepEqual(await request.json(), {});
+          retries++;
+          return Response.json(status());
+        default:
+          return Response.json({}, { status: 404 });
+      }
+    });
+    await page.context().addCookies([
+      {
+        name: "__Host-doctorcre_session",
+        value: "synthetic-combination-session",
+        secure: true,
+        url: origin.replace("http:", "https:"),
+      },
+    ]);
+    await page.goto(`${origin}/doc-chats?mode=live&chat=${id}`);
+    await expect(page.getByRole("button", { name: "Save to Deal", exact: true })).toBeVisible();
+    await expect(page.getByRole("button", { name: "Save to Local Folder", exact: true })).toBeVisible();
+    await page.getByRole("button", { name: "Save to Deal + Local Synced Folder", exact: true }).click();
+    await page.getByRole("button", { name: "Download preview", exact: true }).click();
+    await page.getByRole("button", { name: "Review local target" }).click();
+    await page.getByText("Full path", { exact: true }).click();
+    await expect(page.getByText(`${root}/${name}`, { exact: false })).toBeVisible();
+    await page.getByRole("button", { name: "Confirm Deal and local folder" }).click();
+    await expect(page.getByText("Local folder save failed.", { exact: false })).toBeVisible();
+    const local = page.getByLabel("Local folder save");
+    await expect(local.getByRole("link", { name: "Open filed document" })).toHaveAttribute("href", receipt.href);
+    await expect(local.getByRole("link", { name: "Download", exact: true })).toHaveAttribute("href", download_href);
+    await page.reload();
+    await page.getByRole("button", { name: "Retry local save only" }).click();
+    await expect(page.getByText(`Saved to local folder · ${name}`)).toBeVisible();
+    assert.equal(confirms, 1);
+    assert.equal(retries, 1);
+  });
+}

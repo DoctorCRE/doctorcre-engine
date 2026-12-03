@@ -3,13 +3,14 @@ import { randomUUID } from "node:crypto";
 import { test } from "node:test";
 import { Hono } from "hono";
 import { Refusal, refuse } from "./answer.ts";
-import { docFileBytes } from "./doc-file-binding.ts";
+import { docFileBytes, docFilingTask } from "./doc-file-binding.ts";
 import {
 	draftFromFileTemplate,
 	fileTemplateInput,
 	isCompleteWordDocument,
 	templateMime,
 } from "./doc-file-templates.ts";
+import { docLinkPromptBoundary } from "./doc-prompt.ts";
 import {
 	type DocSkillBindings,
 	fileDocTemplateArtifact,
@@ -20,7 +21,16 @@ import { openXmlPackage, openXmlPart } from "./doc-workbook.ts";
 import { nextTransaction, setNextReadViewer } from "./next-connection.ts";
 import type { NextSaveEnv } from "./next-door.ts";
 import { SaveRefusal } from "./save.ts";
-import { connectionString, db, other, owner, sharedDeal } from "./test-doc.ts";
+import {
+	addApprovals,
+	connectionString,
+	db,
+	docClientRequest,
+	issue,
+	other,
+	owner,
+	sharedDeal,
+} from "./test-doc.ts";
 import {
 	bucketMemory,
 	documentXml,
@@ -35,6 +45,7 @@ import {
 	wordPart,
 	workbook,
 } from "./test-doc-file-templates.ts";
+import worker from "./worker.ts";
 
 async function approvedClause(
 	templateKey: string,
@@ -489,5 +500,217 @@ test("Excel drafting returns a formula refusal without staging and serves the su
 		}),
 		(error: unknown) =>
 			error instanceof SaveRefusal && error.refusal.error === "target_changed",
+	);
+});
+
+test("combined filing commits the Deal before local authorization and retries only the Mac leg", async () => {
+	await addApprovals();
+	const {
+		ref: { id: deal_id },
+	} = await sharedDeal("Example combined filing");
+	const turn = randomUUID();
+	const bytes = word(documentXml(paragraph(run("Example exact file"))));
+	const { sha256, byte_count } = docFileBytes(bytes);
+	const name = "Example exact file.docx";
+	const { bindings, files } = bucketMemory();
+	const staged = `doc-skills/${turn}/${sha256}`;
+	const stored = {
+		data: bytes,
+		httpMetadata: { contentType: templateMime.docx },
+	};
+	files.set(staged, stored);
+	await saveProposal(turn, {
+		kind: "document_template",
+		deal_id,
+		deal_name: "Example combined filing",
+		template_key: "example_letter",
+		format: "docx",
+		sha256,
+		preview_href: `/api/engine/doc/turns/${turn}/skill-artifact/${sha256}`,
+		name,
+		document_kind: "loi",
+		unfilled_slots: [],
+	});
+	const credential = await issue(owner);
+	const alternate = await issue(other);
+	const root = "/fixture/Example Folder";
+	const identity = { device: "1", inode: "2" };
+	const root_revision = randomUUID();
+	const {
+		rows: [macLink],
+	} = await db.query<{ id: string }>(
+		`update doc_link set last_seen_at = now(), local_folder = $2
+		where owner_user_id = $1 returning id`,
+		[
+			owner,
+			{
+				canonical_root: root,
+				root_identity: identity,
+				root_revision,
+				status: "ready",
+			},
+		],
+	);
+	assert.ok(macLink);
+	const partner = docClientRequest("joe", connectionString, bindings);
+	const sendMac = (command: object, token = credential) =>
+		worker.request(
+			"/api/engine/doc/link/file-write",
+			{
+				method: "POST",
+				headers: {
+					Authorization: `Bearer ${token}`,
+					"Doc-Link-Prompt-Boundary": docLinkPromptBoundary,
+				},
+				body: JSON.stringify(command),
+			},
+			{ ...bindings, DATABASE_WRITER: { connectionString } },
+		);
+	const response = await partner(`/turns/${turn}/local-filing`, {
+		mode: "both",
+		path: name,
+		sha256,
+	});
+	assert.equal(response.status, 201, await response.clone().text());
+	const { operation_id } = await response.json<{ operation_id: string }>();
+	const statusPath = `/local-filing/${operation_id}`;
+	const probe = docFilingTask.parse(
+		await (await sendMac({ kind: "next_filing" })).json(),
+	);
+	assert.equal(probe.kind, "probe");
+	assert.equal(probe.operation_id, operation_id);
+	const ids = { operation_id, claim_id: probe.claim_id };
+	const target = {
+		link_id: macLink.id,
+		root_revision,
+		relative_path: name,
+		canonical_target: `${root}/${name}`,
+		root_identity: identity,
+		parent_identity: identity,
+		intent: { kind: "create", expected: "absent" },
+	};
+	assert.equal(
+		(await sendMac({ kind: "probe_result", ...ids, result: target })).status,
+		204,
+	);
+	const { approval_id } = await (await partner(statusPath)).json<{
+		approval_id: string;
+	}>();
+	assert.equal((await sendMac({ kind: "local_bytes", ...ids })).status, 404);
+	assert.equal(
+		(await sendMac({ kind: "authorize_local", ...ids })).status,
+		404,
+	);
+	assert.equal(
+		(await docClientRequest("dell", connectionString, bindings)(statusPath))
+			.status,
+		404,
+	);
+	const confirmation = {
+		idempotency_key: randomUUID(),
+		edits: {
+			kind: "document_template",
+			deal_id,
+			sha256,
+			mode: "both",
+			approval_id,
+		},
+	};
+	const confirmPath = `/turns/${turn}/confirmation`;
+	const wrong = await partner(confirmPath, {
+		...confirmation,
+		idempotency_key: randomUUID(),
+		edits: { ...confirmation.edits, deal_id: randomUUID() },
+	});
+	assert.equal(wrong.status, 409, await wrong.clone().text());
+	assert.equal((await sendMac({ kind: "next_filing" })).status, 204);
+	const saved = await partner(confirmPath, confirmation);
+	assert.equal(saved.status, 200, await saved.clone().text());
+	const { result } = await saved.json<{
+		result: { operation_id: string; document_id: string };
+	}>();
+	assert.equal(result.operation_id, operation_id);
+	assert.deepEqual(
+		(
+			await (
+				await partner(confirmPath, confirmation)
+			).json<{ result: unknown }>()
+		).result,
+		result,
+	);
+	assert.equal(
+		(await sendMac({ kind: "local_bytes", ...ids }, alternate)).status,
+		404,
+	);
+	assert.equal(
+		(await sendMac({ kind: "local_bytes", ...ids, claim_id: randomUUID() }))
+			.status,
+		404,
+	);
+	files.delete(staged);
+	assert.equal((await sendMac({ kind: "local_bytes", ...ids })).status, 404);
+	assert.equal(
+		(await sendMac({ kind: "artifact_unavailable", ...ids })).status,
+		204,
+	);
+	assert.deepEqual(
+		Buffer.from(await (await partner(`${statusPath}/download`)).arrayBuffer()),
+		bytes,
+	);
+	const failed = await (await partner(statusPath)).json<{
+		deal: { document_id: string };
+		local: unknown;
+	}>();
+	assert.equal(failed.deal.document_id, result.document_id);
+	assert.deepEqual(failed.local, {
+		state: "failed",
+		reason: "artifact_unavailable",
+	});
+	files.set(staged, stored);
+	assert.equal((await partner(`${statusPath}/retry`, {})).status, 200);
+	assert.deepEqual(
+		Buffer.from(
+			await (await sendMac({ kind: "local_bytes", ...ids })).arrayBuffer(),
+		),
+		bytes,
+	);
+	const permit = await sendMac({ kind: "authorize_local", ...ids });
+	assert.equal(permit.status, 200, await permit.clone().text());
+	const { execution_id } = await permit.json<{ execution_id: string }>();
+	assert.equal(
+		(await sendMac({ kind: "authorize_local", ...ids })).status,
+		404,
+	);
+	const receipt = {
+		operation_id,
+		link_id: macLink.id,
+		relative_path: name,
+		sha256,
+		byte_count,
+		saved_at: "2026-01-01T00:00:00Z",
+		identity,
+	};
+	const ack = {
+		kind: "local_result",
+		...ids,
+		execution_id,
+		outcome: { receipt },
+	};
+	assert.equal(
+		(await sendMac({ ...ack, execution_id: randomUUID() })).status,
+		404,
+	);
+	assert.equal((await sendMac(ack)).status, 204);
+	assert.equal((await sendMac(ack)).status, 204);
+	const final = await (await partner(`${statusPath}/retry`, {})).json<{
+		deal: unknown;
+		local: unknown;
+	}>();
+	assert.deepEqual(final.deal, failed.deal);
+	assert.deepEqual(final.local, { state: "saved", receipt });
+	assert.deepEqual(
+		(await db.query("select id from document where deal_id = $1", [deal_id]))
+			.rows,
+		[{ id: result.document_id }],
 	);
 });

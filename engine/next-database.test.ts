@@ -2764,6 +2764,16 @@ const CHANGEABLE: Record<string, string[]> = {
 		"result",
 		"state",
 	],
+	doc_local_filing: [
+		"approval_id",
+		"claim_id",
+		"deal_receipt",
+		"execution_id",
+		"expires_at",
+		"outcome",
+		"requested_path",
+		"target",
+	],
 	doc_link: [
 		"backend",
 		"credential_hash",

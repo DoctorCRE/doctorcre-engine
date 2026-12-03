@@ -108,7 +108,19 @@ const skillAnswer = z.object({
 	proposal: skillArtifact.optional().nullable(),
 });
 export const skillEdits = z.discriminatedUnion("kind", [
-	z.strictObject({ kind: z.literal("document_template"), ...binding }),
+	z.discriminatedUnion("mode", [
+		z.strictObject({
+			kind: z.literal("document_template"),
+			...binding,
+			mode: z.undefined().optional(),
+		}),
+		z.strictObject({
+			kind: z.literal("document_template"),
+			...binding,
+			mode: z.literal("both"),
+			approval_id: uuid,
+		}),
+	]),
 	z.strictObject({ kind: z.literal("loi_comparison"), ...binding }),
 	z.strictObject({
 		kind: z.literal("website_publish"),
@@ -232,7 +244,7 @@ function fail(status: 404 | 409 | 503, error: Refusal["error"]): never {
 	throw new SaveRefusal(new Refusal(status, error));
 }
 
-async function readArtifact(
+export async function readDocSkillBytes(
 	env: DocSkillBindings,
 	turn: string,
 	sha256: string,
@@ -271,7 +283,7 @@ export async function openDocSkillArtifact(c: Context<SkillSaveEnv>) {
 		},
 	);
 	if (artifact?.sha256 !== sha256) return fail(404, "not_found");
-	const { bytes } = await readArtifact(c.env, id, sha256);
+	const { bytes } = await readDocSkillBytes(c.env, id, sha256);
 	const file =
 		artifact.kind === "loi_comparison" || artifact.kind === "document_template";
 	const type =
@@ -347,7 +359,7 @@ export async function fileDocSkillSheet(
 ) {
 	const { proposal } = await requireApproval(tx, turn, edits);
 	if (proposal.kind !== "loi_comparison") return fail(409, "no_proposal");
-	const { bucket, bytes } = await readArtifact(env, turn, proposal.sha256);
+	const { bucket, bytes } = await readDocSkillBytes(env, turn, proposal.sha256);
 	if (!(await isCompleteWorkbook(bytes))) return fail(409, "invalid_workbook");
 	return fileSkillDocument(tx, bucket, bytes, proposal, sheetType);
 }
@@ -372,7 +384,7 @@ export async function fileDocTemplateArtifact(
 	if (proposal?.kind !== "document_template") return fail(409, "no_proposal");
 	if (proposal.deal_id !== edits.deal_id || proposal.sha256 !== edits.sha256)
 		return fail(409, "target_changed");
-	const { bucket, bytes } = await readArtifact(env, turn, proposal.sha256);
+	const { bucket, bytes } = await readDocSkillBytes(env, turn, proposal.sha256);
 	const complete =
 		proposal.format === "xlsx" ? isCompleteWorkbook : isCompleteWordDocument;
 	if (!(await complete(bytes))) return fail(409, "target_changed");
@@ -508,7 +520,7 @@ export async function publishDocSkillWebsite(
 			return fail(409, "already_confirmed");
 		const publisher = websitePublisher(c.env);
 		if (!(await publisher.allows(target))) return fail(409, "target_changed");
-		await readArtifact(c.env, turn, sha256);
+		await readDocSkillBytes(c.env, turn, sha256);
 		const { client } = await checkWebsiteRegistration(tx, {
 			deal_id,
 			slug,
@@ -539,7 +551,7 @@ export async function publishDocSkillWebsite(
 				!(await publisher.allows(target))
 			)
 				return fail(409, "target_changed");
-			const { bytes } = await readArtifact(c.env, turn, sha256);
+			const { bytes } = await readDocSkillBytes(c.env, turn, sha256);
 			const receipt = checkedReceipt(
 				await publisher.publish(target, bytes),
 				target,

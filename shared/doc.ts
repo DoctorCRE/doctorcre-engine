@@ -41,6 +41,7 @@ export type DocTurn = {
 	why_doc_acted?: WhyDocActed | undefined;
 	evidence_unavailable?: "source" | "email_evidence" | undefined;
 	approval?: DocJson | undefined;
+	local_filing_id?: string | undefined;
 	email_draft?: DocJson | undefined;
 	progress?: { text: string; step: string | null } | null | undefined;
 	failure_reason?: string | null | undefined;

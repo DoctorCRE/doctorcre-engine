@@ -10,6 +10,7 @@ import {
 	saveKnowledgeDraftConfirmation,
 	withoutKnowledgeDraftContext,
 } from "./doc-knowledge-draft.ts";
+import { decideLocalFiling } from "./doc-local-filing.ts";
 import { readCanonicalDocMail } from "./doc-mail.ts";
 import { preferenceAnswer, writeDocPreference } from "./doc-preferences.ts";
 import {
@@ -36,6 +37,8 @@ import {
 	publishDocSkillWebsite,
 	skillEdits,
 } from "./doc-skill-results.ts";
+import { DocNotices } from "./live/doc-notices.ts";
+import type { LiveChannelBinding } from "./live/session.ts";
 import type { DB } from "./next-database.d.ts";
 import { answerNextSave, type NextSaveEnv } from "./next-door.ts";
 import { ACTING_USER } from "./next-save.ts";
@@ -156,7 +159,11 @@ const knowledgeConfirmation = {
 };
 
 export async function confirmDocSave(
-	c: Context<NextSaveEnv & { Bindings: DocSkillBindings }>,
+	c: Context<
+		NextSaveEnv & {
+			Bindings: DocSkillBindings & { LIVE_CHANNEL?: LiveChannelBinding };
+		}
+	>,
 ) {
 	const body = await c.req.json().catch(() => undefined);
 	const id = c.req.param("id");
@@ -170,7 +177,8 @@ export async function confirmDocSave(
 			parsed.idempotency_key.toLowerCase(),
 			parsed.edits,
 		);
-	return answerNextSave(
+	const live = new DocNotices(c.env.LIVE_CHANNEL);
+	const response = await answerNextSave(
 		c,
 		"doc-confirmation",
 		(body) => {
@@ -186,7 +194,7 @@ export async function confirmDocSave(
 				idempotency_key: args.idempotency_key.toLowerCase(),
 			};
 		},
-		async (tx, request) => {
+		live.watch(async (tx, request) => {
 			const { turn_id, idempotency_key, edits } = request;
 			const {
 				rows: [turn],
@@ -243,6 +251,20 @@ export async function confirmDocSave(
 			if (skill?.kind === "document_template") {
 				const result = await fileDocTemplateArtifact(tx, c.env, turn_id, skill);
 				await completeDocArtifact(tx, turn_id);
+				if (skill.mode === "both") {
+					const local = await decideLocalFiling(
+						tx,
+						skill.approval_id,
+						"approve",
+						{
+							turn: turn_id,
+							sha256: skill.sha256,
+							deal: result,
+						},
+					);
+					if (!local) return fail(409, "doc_approval_expired");
+					return confirm({ ...result, operation_id: local.operation_id });
+				}
 				return confirm(result);
 			}
 			if (skill?.kind === "loi_comparison") {
@@ -317,7 +339,7 @@ export async function confirmDocSave(
 				version: saved.version,
 				href: draftHref(id),
 			});
-		},
+		}),
 		200,
 		undefined,
 		{ partnerReceipt: true },
@@ -346,6 +368,8 @@ export async function confirmDocSave(
 			return response;
 		},
 	);
+	if (response.ok) await live.publish();
+	return response;
 }
 
 export function undoDocSave(c: Context<NextSaveEnv>) {

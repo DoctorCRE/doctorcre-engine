@@ -71,6 +71,7 @@ export type ModelTask = {
 		claimId: string;
 		credential: string;
 		diagrams?: DiagramTool;
+		localFiling?: boolean;
 	};
 	nativeSession?: NativeSession;
 	codexHome?: string;
@@ -359,6 +360,9 @@ async function runClaude(
 						"--allowedTools",
 						[
 							...docTools.map((name) => `mcp__doc__${name}`),
+							...(task.chat.localFiling
+								? ["mcp__doc__propose_local_file"]
+								: []),
 							...(task.chat.diagrams
 								? diagramTools.map((name) => `mcp__open-diagram__${name}`)
 								: []),
@@ -1046,10 +1050,10 @@ function codexRunConfig(task: ModelTask, env: NodeJS.ProcessEnv) {
 			`model_catalog_json=${JSON.stringify(codexCatalog)}`,
 		);
 	if (task.chat) {
-		const { url, claimId, credential, diagrams } = task.chat;
+		const { url, claimId, credential, diagrams, localFiling } = task.chat;
 		args.push(
 			"-c",
-			`mcp_servers.doc={url=${JSON.stringify(url)}, required=true, bearer_token_env_var="DOC_LINK_CREDENTIAL", http_headers={"Doc-Claim-Id"=${JSON.stringify(claimId)}}, enabled_tools=${JSON.stringify(docTools)}}`,
+			`mcp_servers.doc={url=${JSON.stringify(url)}, required=true, bearer_token_env_var="DOC_LINK_CREDENTIAL", http_headers={"Doc-Claim-Id"=${JSON.stringify(claimId)}}, enabled_tools=${JSON.stringify(localFiling ? [...docTools, "propose_local_file"] : docTools)}}`,
 		);
 		if (diagrams) {
 			const { command, args: serverArgs } = diagramServer(diagrams);

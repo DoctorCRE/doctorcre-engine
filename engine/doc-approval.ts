@@ -3,6 +3,7 @@ import { sql, type Transaction } from "kysely";
 import { z } from "zod";
 import { Refusal } from "./answer.ts";
 import { type DocFileCommand, docFileBinding } from "./doc-file-binding.ts";
+import { decideLocalFiling } from "./doc-local-filing.ts";
 import { DocNotices, recordDocTurnChange } from "./live/doc-notices.ts";
 import type { LiveChannelBinding } from "./live/session.ts";
 import type { DB } from "./next-database.d.ts";
@@ -42,19 +43,49 @@ export async function pendingDocApprovals(
 		ApprovalScope & {
 			turn_id: string;
 			file_binding: unknown;
+			operation_id: string | null;
+			file: unknown;
+			local_target: unknown;
+			inline_bytes: { text?: string } | null;
 		}
 	>`
-		select a.id, a.capability, a.target, a.limits, a.turn_id, a.file_binding
+		select a.id, a.capability, a.target, a.limits, a.turn_id, a.file_binding, o.id as operation_id, o.file, o.target as local_target, o.inline_bytes
 		from doc_approval_request a join doc_turn t on t.id = a.turn_id
+		left join doc_local_filing o on o.approval_id = a.id
 		where t.conversation_id = ${conversation} and a.decision is null and ${liveClaim}
+		and (o.id is null or o.expires_at > clock_timestamp())
 	`.execute(tx);
 	return new Map(
-		rows.map(({ turn_id, file_binding, ...approval }) => {
-			const binding = docFileBinding.safeParse(file_binding).data;
-			if (!binding) return [turn_id, approval];
-			const { file: _file, ...file_write } = binding;
-			return [turn_id, { ...approval, file_write }];
-		}),
+		rows.map(
+			({
+				turn_id,
+				file_binding,
+				operation_id,
+				file,
+				local_target,
+				inline_bytes,
+				...approval
+			}) => {
+				if (operation_id)
+					return [
+						turn_id,
+						{
+							...approval,
+							operation_id,
+							file,
+							local_target,
+							...(inline_bytes?.text !== undefined && {
+								exact_text: inline_bytes.text,
+							}),
+							download_href: `/api/engine/doc/local-filing/${operation_id}/download`,
+						},
+					];
+				const binding = docFileBinding.safeParse(file_binding).data;
+				if (!binding) return [turn_id, approval];
+				const { file: _file, ...file_write } = binding;
+				return [turn_id, { ...approval, file_write }];
+			},
+		),
 	);
 }
 
@@ -140,6 +171,8 @@ export async function decideDocApproval(
 		live.watch(async (tx, { id, decision }) => {
 			if (!(await docApprovalInstalled(tx)))
 				reject(503, "doc_approval_unavailable");
+			const filing = await decideLocalFiling(tx, id, decision);
+			if (filing) return { result: filing };
 			const {
 				rows: [request],
 			} = await sql<{
