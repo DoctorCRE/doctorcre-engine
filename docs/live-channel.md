@@ -42,7 +42,7 @@ The object never reads the database and never calls another service. Its storage
 
 The object sends three JSON frames: `hello` (`{ type: "hello", epoch, seq }`), `reset` (`{ type: "reset", epoch, seq }`), and `notice` (`{ type: "notice", seq, topic, id, version }`). `topic` is a record kind or one of the event topics below. `id` is the record's key. `version` is the id of the latest `change` row behind it (or `null` when no change row backs it), so a tab that already read that version skips the re-read. A notice never carries record text, names or values; a tab or program re-reads through its usual door, which applies every read rule as today.
 
-The engine keeps one table, `src/live/topics.ts`, mapping each stamped table to its topic and audience. A test fails when a stamped table in `schema/next.sql` is missing from it, so a new table cannot go silent.
+The engine keeps one table, `engine/live/topics.ts`, mapping each stamped table to its topic and audience. A test fails when a stamped table in `schema/next.sql` is missing from it, so a new table cannot go silent.
 
 | Topic                                                                                                                                     | Source                                                        | Goes to                    |
 | ----------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------- | -------------------------- |
@@ -65,7 +65,7 @@ The object sends at most one notice per topic and id each second, so Ask Doc's o
 
 Record notices come from change history, not from each save door. Every stamped row's insert, update and delete already writes a `change` row ([Change history](new-database.md#change-history)), and every save to the new database runs inside `nextTransaction` in `save` mode. No door has to remember to announce itself, and a door added later announces itself too.
 
-The [deal-watch migration](../schema/add-deal-watch-xid8.sql) added `change.saved_in xid8` without rewriting old history and then set its default to `pg_current_xact_id()`. The `record_change()` trigger sets the same value explicitly. It is the top-level transaction id even inside a savepoint (`src/open-step.ts`), so the closing read includes released savepoints. A rolled-back savepoint leaves no rows to collect.
+The [deal-watch migration](../schema/add-deal-watch-xid8.sql) added `change.saved_in xid8` without rewriting old history and then set its default to `pg_current_xact_id()`. The `record_change()` trigger sets the same value explicitly. It is the top-level transaction id even inside a savepoint (`engine/open-step.ts`), so the closing read includes released savepoints. A rolled-back savepoint leaves no rows to collect.
 
 `nextTransaction` reads the largest `change` id when the transaction opens. Just before commit, it reads the rows above that id whose `saved_in` is the current transaction, and maps their tables and keys to notices. The opening read stays because it bounds the closing read to the primary key's newest rows; without it the closing read would need a new index on `saved_in` that every save pays to maintain. A row with a smaller id than the opening read cannot belong to this transaction, because its id was handed out before the transaction wrote anything.
 
@@ -179,7 +179,7 @@ The workflow applies the configured triggers after each Worker's exact-version l
 
 Tests stay hermetic.
 
-- The object's logic is plain functions in `src/live/`: routing by tag, the once-a-second merge and its flush, `seq`, `epoch`, replay and `reset`, and the due-time table that picks the next alarm. Tests give them fake sockets and a fake clock. The runtime adapter tests cover upgrade, replay, hibernation, expiry and sign-out, and `npm run build` checks the class binding and migration.
+- The object's logic is plain functions in `engine/live/`: routing by tag, the once-a-second merge and its flush, `seq`, `epoch`, replay and `reset`, and the due-time table that picks the next alarm. Tests give them fake sockets and a fake clock. The runtime adapter tests cover upgrade, replay, hibernation, expiry and sign-out, and `npm run build` checks the class binding and migration.
 - Fake-clock tests exercise the alarm and `LiveDoor` against synthetic Doc work in a test database. The Worker build checks the self binding.
 - A database test saves a deal and checks the notices listed. It also writes a row inside a released savepoint and checks its notice is listed, writes one inside a rolled-back savepoint and checks it is not, and checks that another transaction's rows are left out.
 - The topic table test fails on a stamped table with no topic.

@@ -24,13 +24,13 @@ Implement [`BK-1`, `BK-2`, `BK-3`, `BK-4`, and `BK-5`](flows.md#1-thin-postgresq
 | `BK-2` | `knowledge_scope` accepts `phase` (excluding `dead`) and `concept`; `knowledge_revision` enforces and seals `gate_on` (`company_rule` only) and maintains weighted `search_vector` + GIN/trgm indexes; Knowledge review and drafts round-trip `gate_on`, `supersedes`, and `phase`/`concept` scopes.                                                                                              | Exercise `phase`-only and `concept`-only scopes, client merge coalescing with `(phase, concept)`, `gate_on` rejection on non-`company_rule` or sealed `'proposed'` revisions, `search_vector` title-over-notes rank, and `GET/POST /knowledge*` round-trip.                                                                                        |
 | `BK-3` | `live_knowledge_revision` hides items superseded by a live accessible revision and restores them if the superseding item retires, expires, or has future `effective_on`; `doc_knowledge_owner` accepts `'approved'` and `'reference'` only; `remember_doc_share_sources` and `doc_share_visible_turns` preserve recipient-visible knowledge turns and withhold private/inaccessible-source turns. | Approve v1 item A, approve superseding item B -> A absent from `live_knowledge_revision`; retire B -> A returns. Insert `'reference'` lesson into `doc_knowledge_revision` (passes) and `'draft'`/`'proposed'`/`'retired'` (rejected). Test multi-pool share delta and recipient visibility for shared vs private-mailbox-sourced knowledge turns. |
 | `BK-4` | `deal_active_concepts(deal_id)` derives `competing_leverage`, `cash_deal_cya`, `renewal_posture`, `de_novo_startup`, and data-driven `posture` synonym matches (`client_brand`, `how_found_detail`, `introduction`, `deal_party`).                                                                                                                                                                | Seed synthetic deals covering 1 vs 2 active property options, accepted/rejected/withdrawn offers, purchase with/without lender, renewal reason vs `renews_lease_id`, start-up reason vs client `practice_stage`, and synonym matches for `Example Partner Program`.                                                                                |
-| `BK-5` | `schema/add-brokerage-ontology.sql` is idempotent and drift-free; catalog rewind, privilege audit, Kysely types, and DB drawings are clean.                                                                                                                                                                                                                                                       | Pass `npm run schema:drift`, `npm run test:migration`, `src/ontology/catalog.test.ts`, `src/next-database.test.ts`, and `npm run check`.                                                                                                                                                                                                           |
+| `BK-5` | `schema/add-brokerage-ontology.sql` is idempotent and drift-free; catalog rewind, privilege audit, Kysely types, and DB drawings are clean.                                                                                                                                                                                                                                                       | Pass `npm run schema:drift`, `npm run test:migration`, `engine/ontology/catalog.test.ts`, `engine/next-database.test.ts`, and `npm run check`.                                                                                                                                                                                                     |
 
 ### Files
 
 - `schema/next.sql`, `schema/add-brokerage-ontology.sql`, `schema/add-doc-shared-chats.sql`
-- `src/ontology/catalog.test.ts`, `src/next-database.test.ts`, `src/next-database.d.ts`
-- `src/knowledge/schema.test.ts`, `src/knowledge/review.ts`, `src/knowledge/review.test.ts`, `src/knowledge/drafts.ts`
+- `engine/ontology/catalog.test.ts`, `engine/next-database.test.ts`, `engine/next-database.d.ts`
+- `engine/knowledge/schema.test.ts`, `engine/knowledge/review.ts`, `engine/knowledge/review.test.ts`, `engine/knowledge/drafts.ts`
 - `docs/database/*`, `docs/knowledge/tables.md`
 
 ### Depends on
@@ -61,8 +61,8 @@ Implement [`BK-6` (dual pools + `withDocTools` persistence), `BK-7`, and `BK-8`]
 
 ### Files
 
-- `src/doc-knowledge.ts`, `src/doc-tool-session.ts`, `src/doc-reads.ts`, `src/doc-tools.ts`, `src/doc-queue.ts`
-- `src/doc-mcp-workflows.test.ts` (or dedicated `src/doc-knowledge-search.test.ts`)
+- `engine/doc-knowledge.ts`, `engine/doc-tool-session.ts`, `engine/doc-reads.ts`, `engine/doc-tools.ts`, `engine/doc-queue.ts`
+- `engine/doc-mcp-workflows.test.ts` (or dedicated `engine/doc-knowledge-search.test.ts`)
 - `docs/knowledge/reads.md`
 
 ### Depends on
@@ -85,18 +85,18 @@ Implement [`BK-6` (Mac allowlist + prompt boundary `"4"`), `BK-9`, `BK-10`, `BK-
 
 ### Acceptance and proofs
 
-| Step    | Observable result                                                                                                                                                                                                                                                                                                                                            | Hermetic proof required                                                                                                                                                                                                                                                                                                                          |
-| ------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `BK-9`  | Citing an unread knowledge item or knowledge source in `answer.sources` or `visuals` after `search_knowledge` fails with `422 unread_knowledge_citation` (`missing_keys`), while unread non-knowledge refs still throw `"Doc cited an unread record"`.                                                                                                       | Run `search_knowledge` without `read_knowledge_items` and submit `validate_answer` / `finishDocTurn` citing the card's `item_id:version` -> assert `422 unread_knowledge_citation`.                                                                                                                                                              |
-| `BK-10` | `read("deal:<id>")` returns compact uncitable `brokerage_context`; `propose_save`, `validate_answer`, and `finishDocTurn` refuse `422 mandatory_rules_unread` until all matching `gate_on` / `mandatory_read` `company_rule` items are in `claim_state.sources`.                                                                                             | Read a deal with active `competing_leverage` and a `company_rule` (`gate_on = '{email_draft,deal_save}'`): verify `brokerage_context` lists the rule, `propose_save` refuses `422 mandatory_rules_unread` (consuming 0 read slots), direct `finishDocTurn` with `proposal` also refuses `422`, and calling `read_knowledge_items` unblocks both. |
-| `BK-11` | Concept-matched `'advisory'` `company_rule` items refuse unread answers (`422 mandatory_advisory_rules_unread`), plain factual lookups pass with 0 extra reads / 0 false positives, and `scripts/doc-link.ts` + `src/doc-backup.ts` perform a 1-shot `422` correction pass on `DocAnswerRefusal` and unlock the 5 tools under `docLinkPromptBoundary = "4"`. | Prove plain deal owner/phase lookup passes with 0 knowledge reads; prove an advisory question triggers `422 mandatory_advisory_rules_unread`, recovers in 1 shot in both `runDocLink` and `dispatchDocBackup` by calling `read_knowledge_items` on the same `claim_id`, and settles as `failed` if the retry still violates the gate.            |
-| `BK-12` | Citing `dated_lender_snapshot` or `stale_approved_knowledge` without both the snapshot/checked date and live-verification caveat wording refuses `422 dated_snapshot_requires_caveat`; passing answers carry structured `caveats` badges.                                                                                                                    | Cite a `lender_term` (`observed_on: 2026-10-15`) without date -> `422`; with date but no verify-live-terms caveat -> `422`; with both -> `200`/`204` and saved `answer.caveats` badge.                                                                                                                                                           |
+| Step    | Observable result                                                                                                                                                                                                                                                                                                                                               | Hermetic proof required                                                                                                                                                                                                                                                                                                                          |
+| ------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `BK-9`  | Citing an unread knowledge item or knowledge source in `answer.sources` or `visuals` after `search_knowledge` fails with `422 unread_knowledge_citation` (`missing_keys`), while unread non-knowledge refs still throw `"Doc cited an unread record"`.                                                                                                          | Run `search_knowledge` without `read_knowledge_items` and submit `validate_answer` / `finishDocTurn` citing the card's `item_id:version` -> assert `422 unread_knowledge_citation`.                                                                                                                                                              |
+| `BK-10` | `read("deal:<id>")` returns compact uncitable `brokerage_context`; `propose_save`, `validate_answer`, and `finishDocTurn` refuse `422 mandatory_rules_unread` until all matching `gate_on` / `mandatory_read` `company_rule` items are in `claim_state.sources`.                                                                                                | Read a deal with active `competing_leverage` and a `company_rule` (`gate_on = '{email_draft,deal_save}'`): verify `brokerage_context` lists the rule, `propose_save` refuses `422 mandatory_rules_unread` (consuming 0 read slots), direct `finishDocTurn` with `proposal` also refuses `422`, and calling `read_knowledge_items` unblocks both. |
+| `BK-11` | Concept-matched `'advisory'` `company_rule` items refuse unread answers (`422 mandatory_advisory_rules_unread`), plain factual lookups pass with 0 extra reads / 0 false positives, and `scripts/doc-link.ts` + `engine/doc-backup.ts` perform a 1-shot `422` correction pass on `DocAnswerRefusal` and unlock the 5 tools under `docLinkPromptBoundary = "4"`. | Prove plain deal owner/phase lookup passes with 0 knowledge reads; prove an advisory question triggers `422 mandatory_advisory_rules_unread`, recovers in 1 shot in both `runDocLink` and `dispatchDocBackup` by calling `read_knowledge_items` on the same `claim_id`, and settles as `failed` if the retry still violates the gate.            |
+| `BK-12` | Citing `dated_lender_snapshot` or `stale_approved_knowledge` without both the snapshot/checked date and live-verification caveat wording refuses `422 dated_snapshot_requires_caveat`; passing answers carry structured `caveats` badges.                                                                                                                       | Cite a `lender_term` (`observed_on: 2026-10-15`) without date -> `422`; with date but no verify-live-terms caveat -> `422`; with both -> `200`/`204` and saved `answer.caveats` badge.                                                                                                                                                           |
 
 ### Files
 
-- `src/doc-knowledge-gates.ts`, `src/doc-knowledge-gates.test.ts`
-- `src/doc-reads.ts`, `src/doc-tools.ts`, `src/doc-queue.ts`, `src/doc-link-routes.ts`, `src/doc-backup.ts`, `src/doc-backup.test.ts`
-- `scripts/doc-link.ts`, `scripts/doc-link-backends.ts`, `src/doc-link.test.ts`, `src/doc-prompt.ts`
+- `engine/doc-knowledge-gates.ts`, `engine/doc-knowledge-gates.test.ts`
+- `engine/doc-reads.ts`, `engine/doc-tools.ts`, `engine/doc-queue.ts`, `engine/doc-link-routes.ts`, `engine/doc-backup.ts`, `engine/doc-backup.test.ts`
+- `scripts/doc-link.ts`, `scripts/doc-link-backends.ts`, `engine/doc-link.test.ts`, `engine/doc-prompt.ts`
 
 ### Depends on
 
@@ -110,7 +110,7 @@ QuickPart variant/slot drafting (`#1821`) and `.docx`/`.xlsx` binary template po
 
 ## Slice 4 · [#1821](https://github.com/DoctorCRE/doctorcre-engine/issues/1821) — Draft stage emails from company QuickParts with custom context and unfilled-slot protection
 
-**Lane:** `Lane B` (QuickPart Email Templates & Mailbox Fence — starts in parallel with `Lane A` from `H_1818`; shared `src/doc-tools.ts` hook wired at Integration).
+**Lane:** `Lane B` (QuickPart Email Templates & Mailbox Fence — starts in parallel with `Lane A` from `H_1818`; shared `engine/doc-tools.ts` hook wired at Integration).
 
 ### Drawn steps
 
@@ -125,11 +125,11 @@ Implement [`BK-13` and `BK-14`](flows.md#bk-13--gate-4--mandatory-quickpart-gate
 
 ### Files
 
-- `src/email-templates/template.ts`, `src/email-templates/draft.ts`, `src/email-templates/templates.test.ts`
-- `src/doc-email.ts`, `src/doc-email.test.ts`
-- `src/reply-drafts.ts`, `src/reply-drafts.test.ts`
-- `src/doc-record-save.ts`, `src/doc-confirmation.ts`
-- Integration-serialized hook in `src/doc-tools.ts` (`registerTemplateDraft` universal registration + Gate 4 call in `propose_save` / `validateDocAnswer`)
+- `engine/email-templates/template.ts`, `engine/email-templates/draft.ts`, `engine/email-templates/templates.test.ts`
+- `engine/doc-email.ts`, `engine/doc-email.test.ts`
+- `engine/reply-drafts.ts`, `engine/reply-drafts.test.ts`
+- `engine/doc-record-save.ts`, `engine/doc-confirmation.ts`
+- Integration-serialized hook in `engine/doc-tools.ts` (`registerTemplateDraft` universal registration + Gate 4 call in `propose_save` / `validateDocAnswer`)
 
 ### Depends on
 
@@ -143,7 +143,7 @@ Changing Outlook transport schemas or building new-mail UI outside existing draf
 
 ## Slice 5 · [#1822](https://github.com/DoctorCRE/doctorcre-engine/issues/1822) — Fill company Word and Excel templates from deal facts inside the engine
 
-**Lane:** `Lane C` (File Templates & Offline Import — starts in parallel with `Lane A` and `Lane B` from `H_1818`; shared `src/doc-tools.ts` / `src/doc-confirmation.ts` hook wired at Integration).
+**Lane:** `Lane C` (File Templates & Offline Import — starts in parallel with `Lane A` and `Lane B` from `H_1818`; shared `engine/doc-tools.ts` / `engine/doc-confirmation.ts` hook wired at Integration).
 
 ### Drawn steps
 
@@ -157,11 +157,11 @@ Implement [`BK-15`](flows.md#4-worker-native-docxxlsx-template-population-1822-b
 
 ### Files
 
-- `src/doc-workbook.ts`, `src/doc-workbook.test.ts`
-- `src/doc-file-templates.ts`, `src/doc-file-templates.test.ts`
-- `src/doc-skill-results.ts`
-- `scripts/load-document-templates.ts`, `src/load-document-templates.test.ts`
-- Integration-serialized hooks in `src/doc-tools.ts` (`draft_from_file_template` tool + `document_template` artifact check) and `src/doc-confirmation.ts` (`document_template` filing branch)
+- `engine/doc-workbook.ts`, `engine/doc-workbook.test.ts`
+- `engine/doc-file-templates.ts`, `engine/doc-file-templates.test.ts`
+- `engine/doc-skill-results.ts`
+- `scripts/load-document-templates.ts`, `engine/load-document-templates.test.ts`
+- Integration-serialized hooks in `engine/doc-tools.ts` (`draft_from_file_template` tool + `document_template` artifact check) and `engine/doc-confirmation.ts` (`document_template` filing branch)
 
 ### Depends on
 
@@ -192,7 +192,7 @@ Implement [`BK-16` and `BK-17`](flows.md#5-offline-ontology-import-and-partner-b
 
 - `schema/copy-knowledge.sql`
 - `scripts/approve-knowledge-batch.ts`
-- `src/knowledge/copy-and-approve.test.ts`
+- `engine/knowledge/copy-and-approve.test.ts`
 - `docs/knowledge/import.md`
 
 ### Depends on

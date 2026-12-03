@@ -2,7 +2,7 @@ import { randomBytes, randomUUID } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import { URL } from "node:url";
 import pg from "pg";
-import { closeTestPools } from "../src/test-pool.ts";
+import { closeTestPools } from "../engine/test-pool.ts";
 
 export class NoDatabase extends Error {}
 

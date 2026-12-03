@@ -5,7 +5,7 @@ import {
 	type DocFileAction,
 	docFileBytes,
 	docPreviewMaxBytes,
-} from "../src/doc-file-binding.ts";
+} from "../engine/doc-file-binding.ts";
 
 function resolveTarget(path: string) {
 	const requested = resolve(path);

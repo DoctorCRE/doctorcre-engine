@@ -4,13 +4,13 @@ import { pathToFileURL } from "node:url";
 import { AwsClient } from "aws4fetch";
 import pg from "pg";
 import { z } from "zod";
-import { docFileBytes } from "../src/doc-file-binding.ts";
+import { docFileBytes } from "../engine/doc-file-binding.ts";
 import {
 	documentTemplateSchemaSpec,
 	isCompleteWordDocument,
 	templateMime,
-} from "../src/doc-file-templates.ts";
-import { isCompleteWorkbook } from "../src/doc-workbook.ts";
+} from "../engine/doc-file-templates.ts";
+import { isCompleteWorkbook } from "../engine/doc-workbook.ts";
 
 const key = z.string().regex(/^[a-z][a-z0-9_]*$/);
 const manifest = z.array(

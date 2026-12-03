@@ -17,7 +17,7 @@ create table if not exists deal_plan_date (
 			and (changed_by_job is not null or changed_for_user_id is null))
 );
 
--- The checklist's shared and workflow-specific to-dos (src/deals/checklist.ts).
+-- The checklist's shared and workflow-specific to-dos (engine/deals/checklist.ts).
 create or replace function check_deal_plan_todo() returns trigger
 language plpgsql as $$
 declare

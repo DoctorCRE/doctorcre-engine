@@ -114,18 +114,18 @@ await withCheckDatabases(() =>
 					mode: 0o600,
 				});
 				const mode = process.argv[2];
-				const allTests = globSync("src/**/*.test.ts").sort();
+				const allTests = globSync("engine/**/*.test.ts").sort();
 				const selectedTests =
 					mode === "--migration"
-						? allTests.filter((file) => file.startsWith("src/copy-"))
+						? allTests.filter((file) => file.startsWith("engine/copy-"))
 						: mode === "--compare"
-							? allTests.filter((file) => file.startsWith("src/compare/"))
+							? allTests.filter((file) => file.startsWith("engine/compare/"))
 							: mode === "--all"
 								? allTests
 								: allTests.filter(
 										(file) =>
-											!file.startsWith("src/copy-") &&
-											!file.startsWith("src/compare/"),
+											!file.startsWith("engine/copy-") &&
+											!file.startsWith("engine/compare/"),
 									);
 				await run(
 					process.execPath,

@@ -10,20 +10,20 @@ import {
 	childClaim,
 	childJobPrompt,
 	childOutcome,
-} from "../src/doc-child-protocol.ts";
+} from "../engine/doc-child-protocol.ts";
 import {
 	judgmentClaimSchema,
 	judgmentTask,
-} from "../src/doc-judgment-prompt.ts";
-import type { DocLinkReadiness, DocWorkKind } from "../src/doc-link.ts";
+} from "../engine/doc-judgment-prompt.ts";
+import type { DocLinkReadiness, DocWorkKind } from "../engine/doc-link.ts";
 import {
 	type DocLiveReady,
 	type DocModel,
 	type DocProviderReport,
 	docChoice,
-} from "../src/doc-models.ts";
-import { docLinkPromptBoundary, macDocPrompt } from "../src/doc-prompt.ts";
-import { MAX_REPLAY_NOTICES } from "../src/live/core.ts";
+} from "../engine/doc-models.ts";
+import { docLinkPromptBoundary, macDocPrompt } from "../engine/doc-prompt.ts";
+import { MAX_REPLAY_NOTICES } from "../engine/live/core.ts";
 import {
 	backends,
 	type CheckFailure,

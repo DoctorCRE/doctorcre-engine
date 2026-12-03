@@ -15,7 +15,7 @@ import {
 	type DocModel,
 	docEffort,
 	docModel,
-} from "../src/doc-models.ts";
+} from "../engine/doc-models.ts";
 
 export type LinkOutcome = (
 	| {

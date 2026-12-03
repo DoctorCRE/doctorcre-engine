@@ -12,8 +12,8 @@ Three failing samples in consecutive monitored minutes open one incident. The Wo
 
    ```sh
    npm ci
-   node --test src/uptime/worker.test.ts
-   ./node_modules/.bin/wrangler deploy --config src/uptime/wrangler.jsonc --dry-run
+   node --test engine/uptime/worker.test.ts
+   ./node_modules/.bin/wrangler deploy --config engine/uptime/wrangler.jsonc --dry-run
    ```
 
 2. Copy `wrangler.jsonc` beside the original for rehearsal. Use a separate Worker name, set the three release variables for staging, and attach a temporary operator-only hostname. Keep the Durable Object binding and migration in the copy. Deploy with `"triggers": { "crons": [] }` before setting credentials. Wrangler clears deployed triggers when the array is empty. [Cloudflare Worker custom domains](https://developers.cloudflare.com/workers/configuration/routing/custom-domains/) · [Durable Object migrations](https://developers.cloudflare.com/durable-objects/reference/durable-objects-migrations/) · [Remove a Cron Trigger](https://developers.cloudflare.com/workers/configuration/cron-triggers/#remove-a-cron-trigger)

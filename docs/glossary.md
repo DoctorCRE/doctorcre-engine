@@ -11,7 +11,7 @@ One of the two partners, signed in to the app.
 _Avoid_: actor
 _Database_: `actor` (rows with `kind = 'human'`; the table also holds automations). Columns that name a partner hold the actor's `slug`: `deal.owner`, `v_deal_room_board.parked_by`, `account_owner`.
 _New database_: a user (`app_user`).
-_Engine_: `partner` in `src/session.ts`, `src/deals/routes.ts` and `readBoard`; the board answer keeps the old `actor` key.
+_Engine_: `partner` in `engine/session.ts`, `engine/deals/routes.ts` and `readBoard`; the board answer keeps the old `actor` key.
 
 **User**:
 A person who uses the system: today the two partners, and any teammate added later. A user is a person in the party list, so they show on deals and timelines. Being a user is not a role on a deal; each deal's deal owner is a user.
@@ -177,13 +177,13 @@ _New database_: never stored. A deal is national exactly when its client is a lo
 The screen that lists every open deal by phase, with Local Deals and National Accounts tabs and separate lists of closed and lost deals.
 _Avoid_: Deals board, pipeline, Kanban, Deal Room
 _Database_: `v_open_deal_room_board`, `v_deal_board`, `v_deal_room_account`.
-_Engine_: `readBoard` in `src/deals/board.ts`, answer `local-deals-board.v2`.
+_Engine_: `readBoard` in `engine/deals/board.ts`, answer `local-deals-board.v2`.
 
 **Deal page**:
 The screen for one deal: its phase, deal owner, next step, vendors, critical dates, lease, history and notes.
 _Avoid_: deal room, record panel, deal detail, timeline
 _Database_: the `v_deal_room_*` views for one `deal_id`.
-_Engine_: `readDealDetail` in `src/deals/detail.ts`, answer `deal-timeline.v1`.
+_Engine_: `readDealDetail` in `engine/deals/detail.ts`, answer `deal-timeline.v1`.
 
 **Phase**:
 Where a deal stands. There are eight, in order: Prospective Client, Research, Site Selection, Negotiating, Legal, Due Diligence, Closing, Closed.
