@@ -69,7 +69,7 @@ export const UI_ENTRIES = {
   'ui-deals-board-controls': 'deals-board-controls',
   'ui-automatic-phase-undo': 'automatic-phase-undo',
   'ui-agenda': 'deal-room-agenda',
-  'ui-monday-review': 'monday-review',
+  'ui-monday-review-page': 'monday-review-page',
   'ui-lead-opportunity-timing': 'lead-opportunity-timing',
   'ui-lead-research': 'lead-research',
   'ui-lead': 'lead-guidance',
@@ -153,6 +153,7 @@ async function buildUi(readSource, options) {
         if (args.kind !== "entry-point" && args.namespace !== "ui-source") return undefined;
         const base = args.kind === "entry-point" ? posix.normalize(args.path)
           : posix.normalize(posix.join(posix.dirname(args.importer), args.path));
+        if (base === 'js/live-client.js') return { path: './live-client.js', external: true };
         if (UI_SOURCE_EXTRAS.has(base)) {
           const contents = await read(base);
           if (contents !== null) return { path: base, namespace: 'ui-source', pluginData: contents };

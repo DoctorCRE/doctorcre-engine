@@ -139,6 +139,8 @@
     "js/toast.d.ts",
     "js/touch-layout.d.ts",
     "js/business-date.d.ts",
+    "js/boot-mode.d.ts",
+    "js/live-client.d.ts",
     "src/worker.d.ts",
     "scripts/prove-*.{mjs,ts}",
     "docs/statecharts/owned-cdp/Lifecycle.map.ts"

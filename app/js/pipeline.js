@@ -37,9 +37,10 @@ import { preserveBoardFocus } from './board-focus.mjs';
 import { mountLiveRefresh } from './ui-live-channel.generated.js';
 import { showScrollThumbs } from './ui-scroll-thumb.generated.js';
 import { performCommand, pendingCommand } from './command-feedback.mjs';
-import { createLiveClient, dealTypeLabel } from './live-client.js';
+import { createLiveClient, dealTypeLabel, prospectClient, readCurrentStepDeal, readDealDetail } from './live-client.js';
 import { emailSubject, emailPlaceholderText, loadEvidence, renderEvidence } from './correspondence.js';
 import { dealToursFromEngine, dealsSaveToEngine, deploymentIdentity, markPageEntryLoaded, resolveDealroomBoot } from './boot-mode.js';
+import { dealsPageOrigin, returnToDealsPage } from './routes.js';
 import { ACTOR_LABEL, authorLabel } from './client.js';
 import { mountNotificationBadge, mountPrefs } from './shell.js';
 import { formatCalendarDate } from './visual-system.js';
@@ -60,7 +61,11 @@ import {
   moveIntent, moveSummary, moveTitle, noteText, dealName,
 } from './pipeline-model.js';
 import { attentionReason, isClosedDeal, localDeals, overdueLabel, overdueSince } from './deal-review-model.js';
-import { lostDeals, closedDeals, urgencyOrder, concise, invoiceClose, isPhaseMoveReceipt, isEngineDealDetail, prepareDealDetail, dealStepVersion, nationalMarketLabel, ordinaryOpenSteps, partnerDealStep, PARKING_REASONS, PHASE_TRIGGERS } from './local-deals-model.js';
+import {
+  lostDeals, closedDeals, urgencyOrder, concise, invoiceClose, isPhaseMoveReceipt, isEngineDealDetail,
+  dealNoteArgs, dealStepVersion, dealUpdateKey, nextStepKey, prepareNextStep,
+  nationalMarketLabel, ordinaryOpenSteps, partnerDealStep, PARKING_REASONS, PHASE_TRIGGERS,
+} from './local-deals-model.js';
 import { sourceTime, stepOriginLabel } from './email-source-line.js';
 import {
   mountActivityAttribution, renderDealTimeline, renderDealUpdates, renderCriticalDates, askDateReason,
@@ -1025,11 +1030,6 @@ function showProspects() {
   prospects?.show(state.filter, state.scopeFilter === 'flagged', state.selfActor, state.nextDealSaves, state.view === 'list' ? 'row' : 'tile');
 }
 
-function prospectClient() {
-  return { prospectRequest: fetchRead, saveProspect: (path, operation, receipt, args) =>
-    state.client.savePartnerRecord(path, `prospect:${operation}`, receipt, args) };
-}
-
 function syncProspects(enabled) {
   let lane = $('prospectsLane');
   if (!enabled) {
@@ -1047,7 +1047,7 @@ function syncProspects(enabled) {
   $('kanban').prepend(lane);
   void import('./ui-deal-prospects.generated.js').then(({ mountProspects }) => {
     if (!lane.isConnected) return;
-    prospects = mountProspects(lane, prospectClient(), count => {
+    prospects = mountProspects(lane, prospectClient(state.client), count => {
       state.prospectCount = count;
       renderBoardMessage();
     }, authorLabel, stepOriginLabel, {
@@ -1135,7 +1135,6 @@ async function sendFieldWrite(dealId, field, value, extra = null) {
   return result;
 }
 
-const nextStepKey = deal => `next-step:${deal}`;
 const FOLLOW_UP_SENDERS = {
   'resolve-conflict': request => state.client.resolveConflict(request),
   'add-deal-note': (request) => state.client.addDealNote(request),
@@ -1209,41 +1208,24 @@ async function runFollowUp(operationKey, step) {
     const seen = pending ? pending.request.seen_change_id
       : step.verb === 'add-critical-date' && !state.nextDealSaves ? undefined : deal?.seen;
     if (Number.isSafeInteger(seen)) {
-      args = { ...args, seen_change_id: seen };
-      if (step.verb === 'add-deal-note') args.happened_at = pending?.request.happened_at ?? new Date().toISOString();
+      args = step.verb === 'add-deal-note' ? dealNoteArgs(args, seen, pending) : { ...args, seen_change_id: seen };
     }
   }
   if (step.verb === 'set-next-step') {
     if (pending) args = { ...pending.request, ...args };
     else {
       operations.set(operationKey, { kind: 'follow-up-read', step, summary: step.summary });
-      const fromEngine = Number.isSafeInteger(args.seen_change_id);
-      let detail;
-      try { detail = await state.client.getDeal(args.deal); }
-      catch { /* A missing current version cannot authorize a replacement. */ }
-      const current = detail?.deal;
-      const reviewed = step.reviewed || state.deals.get(args.deal);
-      const seen = fromEngine && detail ? dealStepVersion(partnerDealStep(detail, state.selfActor)) : undefined;
-      const previous = fromEngine ? dealStepVersion(reviewed?.currentStep) : undefined;
-      if (current?.id !== args.deal || (fromEngine
-        ? !state.selfActor || seen === undefined || previous === undefined
-        : !Number.isSafeInteger(current.version) || current.version < 1)) {
-        // eslint-disable-next-line no-restricted-syntax -- Only the manual retry button can reread the step after this failure.
-        dock.record(operationKey, { summary: step.summary, status: 'failed', retry: true, undo: false,
-          reason: 'The current next step could not be read. Try again before saving it.' });
-        return null;
+      const detail = await readCurrentStepDeal(state.client, args.deal);
+      const prepared = prepareNextStep({
+        detail, actor: state.selfActor, args, reviewed: step.reviewed || state.deals.get(args.deal),
+      });
+      if (prepared.status !== 'ready') {
+        // eslint-disable-next-line no-restricted-syntax -- Only the manual retry button can reread the step after a failed read.
+        dock.record(operationKey, { summary: step.summary, status: prepared.status, retry: prepared.status === 'failed',
+          undo: false, reason: prepared.message });
+        return prepared.status === 'failed' ? null : prepared;
       }
-      const changed = fromEngine ? previous?.next_step_id !== seen?.next_step_id || previous?.change_id !== seen?.change_id
-        : !reviewed || noteText(reviewed.next_step) !== noteText(current.next_step) ||
-          (reviewed.next_date || null) !== (current.next_date || null);
-      if (changed) {
-        const message = fromEngine ? 'The next step changed. Review it before saving again.'
-          : `Current next step: ${noteText(current.next_step) || 'None'} (${current.next_date || 'no date'}). Review before retrying.`;
-        // eslint-disable-next-line no-restricted-syntax -- Conflict metadata only sets retry=false; it never automatically replaces changed next-step fields.
-        dock.record(operationKey, { summary: step.summary, status: 'conflict', retry: false, undo: false, reason: message });
-        return { status: 'conflict', message };
-      }
-      args = fromEngine ? { ...args, seen_current_step: seen } : { ...args, base_version: current.version };
+      args = prepared.args;
     }
   }
   const decidesEmail = step.verb === 'decide-engine-deal-email';
@@ -1657,7 +1639,7 @@ function bindDraftActor(actor) {
     if (key.startsWith('deal-update:')) dock.forget(key);
   }
 }
-function updateKey(id) { return `deal-update:${state.selfActor}:${id}`; }
+function updateKey(id) { return dealUpdateKey(state.selfActor, id); }
 function updateTextDraft(id) { return privateTextDraft(window, draftActor, 'deal-update', id); }
 function discardUpdate(id) {
   updateTextDraft(id).write('');
@@ -1763,17 +1745,6 @@ function syncUpdateForm() {
   discard.disabled = Boolean(pending || pendingStep);
   if (!pending) $('detailUpdateStatus').textContent = updateDraft.noteSaved ? updateDraft.message || 'Update added; next step still needs to be saved.' : updateDraft.text ? 'Unsent draft' : updateDraft.message || '';
   if (pending) $('detailUpdateStatus').textContent = pending.message || 'Saving update…';
-}
-function validateDetail(detail, id) {
-  if (!detail?.deal || detail.deal.id !== id || typeof detail.deal.name !== 'string') throw new Error('Invalid detail');
-  for (const field of ['activities','thread','next_actions','critical_dates','participants','premises','negotiation_rounds','documents','history','email_follow_ups','workflow_suggestions','correspondence']) {
-    if (detail[field] !== undefined && (!Array.isArray(detail[field]) || detail[field].some(row => !row || typeof row !== 'object'))) throw new Error('Invalid detail section');
-  }
-  return prepareDealDetail(detail);
-}
-function readDealDetail(id, signal) {
-  return readWithDeadline(current => state.client.getDeal(id, { signal: current }), { signal })
-    .then(detail => validateDetail(detail, id));
 }
 function validateUpdateStep(draft, form, day) {
   $('detailNextStepEditor').open = true;
@@ -3148,7 +3119,7 @@ function refreshPanel({ changed = false, fresh = false } = {}) {
 async function readPanel(id) {
   const seq = ++panelReadSequence;
   try {
-    const detail = await readDealDetail(id);
+    const detail = await readDealDetail(state.client, id);
     if (state.panelDeal !== id || seq !== panelReadSequence || panelRead?.again) return false;
     const wasEngineDetail = isEngineDealDetail(state.panelDetail);
     const savesChanged = state.panelDetail?.next_deal_saves !== detail.next_deal_saves;
@@ -4365,7 +4336,7 @@ function wire() {
     }
     if (e.target.closest('[data-review-update-step]') && updateDraft?.conflict) {
       const draft = updateDraft;
-      void readDealDetail(draft.id).then(detail => {
+      void readDealDetail(state.client, draft.id).then(detail => {
         if (updateDraft !== draft || draftActor !== state.selfActor) return;
         draft.reviewed = reviewedDealStep(detail);
         draft.conflict = false;
@@ -4572,84 +4543,9 @@ function mountDock() {
 
 
 let itemSheet;
-function dealsPageOrigin(view) {
-  if (!document.referrer) return null;
-  const referrer = new URL(document.referrer);
-  return referrer.origin === location.origin && referrer.pathname === '/deals'
-    && referrer.searchParams.get('view') === view ? referrer : null;
-}
-
-function returnToDealsPage(origin) {
-  if (history.length > 1) history.back();
-  else location.replace(origin);
-}
-
 async function boot() {
   mountPrefs();
   const resolved = resolveDealroomBoot(globalThis.location || { hostname: '', search: '' });
-  if ($('mondayReview')) {
-    if (resolved.mode !== 'live') return;
-    if (incomingScope.get('view') === 'dropped-prospect') {
-      const { mountDroppedProspect } = await import('./ui-deal-prospects.generated.js');
-      const origin = dealsPageOrigin('review');
-      const returnTo = origin?.href || '/deals?view=review&mode=live';
-      document.title = 'Prospect · DoctorCRE';
-      mountDroppedProspect($('mondayReview'), {
-        id: incomingScope.get('prospect'), request: fetchRead, authorLabel, returnTo,
-        back: origin ? () => returnToDealsPage(origin) : undefined,
-      });
-      return;
-    }
-    state.client = createLiveClient();
-    const { mountMondayReview } = await import('./ui-monday-review.generated.js');
-    const day = new Date(`${businessDay()}T00:00:00Z`);
-    day.setUTCDate(day.getUTCDate() - (day.getUTCDay() + 6) % 7);
-    const week = day.toISOString().slice(0, 10), path = '/api/engine/weekly-reviews';
-    mountMondayReview($('mondayReview'), {
-      async read(signal) {
-        const response = await fetchRead(`${path}?week_of=${week}`, { signal });
-        if (!response.ok) throw new Error('Review unavailable');
-        return { review: await response.json(), canEdit: response.headers.get('x-doctorcre-deal-saves') === 'on' };
-      },
-      async edits() {
-        const { actor } = await state.client.askSession();
-        state.selfActor = actor;
-        state.client = createLiveClient({ selfActor: actor });
-        return {
-          actor, prospect: prospectClient(), today: businessDay(),
-          async step(id) { return partnerDealStep(await readDealDetail(id), actor); },
-          mark(row, confirm) {
-            const markId = row.reviewed?.id;
-            const key = `weekly:${week}:${row.kind}:${row.id}:${markId ?? 'mark'}`;
-            const seen_change_id = row.reviewVersion;
-            const fields = markId ? { seen_change_id }
-              : { seen_change_id, week_of: week, [row.kind === 'deal' ? 'deal_id' : 'party_id']: row.id };
-            return state.client.savePartnerRecord(markId ? `${path}/${encodeURIComponent(markId)}/remove` : path,
-              key, 'review_id', confirm ? undefined : fields);
-          },
-          async deal(row, edit) {
-            if (!Number.isSafeInteger(row.seen)) return { status: 'failed' };
-            const isNote = edit.kind === 'note';
-            return runFollowUp(isNote ? updateKey(row.id) : nextStepKey(row.id), {
-              verb: isNote ? 'add-deal-note' : 'set-next-step',
-              args: { deal: row.id, text: edit.text, ...(!isNote && { next_date: edit.due }) },
-              summary: isNote ? 'Deal update' : 'Next step',
-              reviewed: isNote ? { seen: row.seen } : { seen: row.seen, currentStep: edit.current },
-            });
-          },
-        };
-      },
-      async dealNotes(id, signal) {
-        const detail = await readDealDetail(id, signal);
-        return detail.thread.filter(note => note.kind === 'note').slice(0, 3).map(note => ({
-          id: note.id, summary: noteText(note.text), by: note.actor, at: note.at || note.created_at || note.recorded_at,
-        }));
-      },
-      phaseLabel: phase => columnBySlug(phase)?.label,
-      authorLabel, dateLabel: formatCalendarDate, timeLabel: sourceTime,
-    });
-    return;
-  }
   if (incomingScope.has('deal') && dealsPageOrigin('review')) {
     $('panelClose').textContent = '← Back to Monday review';
     $('panelClose').setAttribute('aria-label', 'Back to Monday review');
@@ -4671,7 +4567,7 @@ async function boot() {
   wire();
   syncBoardControls();
   mountNotificationBadge(state.client);
-  itemSheet = mountDealItemSheet({document,today:() => state.boardFromEngine || isEngineDealDetail(state.panelDetail) ? businessDay() : todayIso(),read:readDealDetail,send:runFollowUp,pending:key => pendingCommand(commandState,key),refresh:() => {state.boardSync.requestRefresh('deal-item');refreshPanel();}});
+  itemSheet = mountDealItemSheet({document,today:() => state.boardFromEngine || isEngineDealDetail(state.panelDetail) ? businessDay() : todayIso(),read:(id, signal) => readDealDetail(state.client, id, signal),send:runFollowUp,pending:key => pendingCommand(commandState,key),refresh:() => {state.boardSync.requestRefresh('deal-item');refreshPanel();}});
   state.mode = state.client.mode;
   const identity = deploymentIdentity(state.mode);
   $('deploymentBadge').textContent = identity.label;

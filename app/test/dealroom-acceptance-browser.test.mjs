@@ -2588,6 +2588,66 @@ for (const width of [1440, 390]) test(`Timeline shows read-only history from the
   await timeline.locator('.activity-list').screenshot({ path: join(evidence, `imported-deal-history-${width}.png`) });
 });
 
+const bootProspect = {
+  party_id: 'd4c3a5d1-7a29-443c-b146-1370d9d85e05', name: 'Example Dropped Prospect',
+  owner: null, change_id: 1, state: 'dropped', notes: [], how_found: null,
+  needs_attention: false, follow_ups: [], latest_note: null,
+  dropped: { at: '2026-11-10T01:00:00Z', by: 'dell', reason: 'Plans changed' },
+};
+for (const [name, query, message] of [
+  ['shows the live review', 'view=review&mode=live', '0 of 0 reviewed this week'],
+  ['shows a dropped prospect', `view=dropped-prospect&mode=live&prospect=${bootProspect.party_id}`, 'Dropped Mon, Nov 9: Plans changed'],
+  ['explains non-live access', 'view=review', 'Sign in to the live DoctorCRE app to use Monday review.'],
+  ['offers Reload on script failure', 'view=review&mode=live', 'This page couldn’t load.'],
+]) {
+  test(`Monday review ${name} without loading the Deals board script`, async t => {
+    const page = await dealPages(t).newPage();
+    await page.clock.setFixedTime(new Date('2026-11-16T04:00:00Z'));
+    await page.request.post(`${origin}/api/test/seed`, { data: { namespace: `review-boot-${name.replaceAll(' ', '-')}`, viewer: 'joe', reset: true } });
+    const env = {
+      ASSETS: { fetch: async () => new Response(await readFile(join(outDir, 'site', 'monday-review.html')), {
+        headers: { 'content-type': 'text/html' },
+      }) },
+      ENGINE_ROUTING: { get: async key => ['deals-from-engine', 'deals-saves-from-engine'].includes(key) ? 'on' : null },
+      PARTNER_APP: { fetch: async request => {
+        const path = new URL(request.url).pathname;
+        if (path === '/auth/session') return Response.json({ actor: { slug: 'joe' }, csrf_token: 'fixture' });
+        if (path === '/api/engine/weekly-reviews') return Response.json({ items: [] });
+        return Response.json(bootProspect);
+      } },
+    };
+    await page.route(url => ['/deals', '/api/engine/weekly-reviews', `/api/engine/prospects/${bootProspect.party_id}`].includes(url.pathname), async route => {
+      await route.fulfill(await reviewWorkerResponse(route, env));
+    });
+    const boardScripts = [];
+    page.on('request', request => {
+      if (new URL(request.url()).pathname === '/js/pipeline.js') boardScripts.push(request.url());
+    });
+    const scriptFailure = name === 'offers Reload on script failure';
+    if (scriptFailure) await page.route('**/js/ui-monday-review-page.generated.js', route => route.abort());
+
+    const response = await page.goto(`${origin}/deals?${query}`);
+    assert.equal(response.status(), 200);
+    const main = page.locator('#mondayReview');
+    if (scriptFailure) {
+      assert.equal(await page.locator('.app-first-loading').textContent(), `${message} Reload`);
+      assert.equal(await page.getByRole('button', { name: 'Reload' }).isVisible(), true);
+    } else if (name === 'explains non-live access') {
+      assert.equal(await main.getByText(message, { exact: true }).isVisible(), true, 'the non-live page explains how to access Monday review');
+      assert.equal(await main.getByRole('link', { name: 'Back to deals' }).getAttribute('href'), '/deals');
+    } else await main.getByText(message, { exact: true }).waitFor();
+    assert.deepEqual(boardScripts, []);
+  });
+}
+
+async function reviewWorkerResponse(route, env) {
+  const request = route.request();
+  const response = await handleDoctorcreRequest(new Request(request.url(), {
+    method: request.method(), headers: await request.allHeaders(), body: request.postDataBuffer(),
+  }), env);
+  return { status: response.status, headers: Object.fromEntries(response.headers), body: Buffer.from(await response.arrayBuffer()) };
+}
+
 for (const width of [1440, 390]) {
   test(`Monday review keeps engine order and saves Central prospect and step dates at ${width}px`, async t => {
     const { origin, newPage } = await startDealFixture(t);
@@ -2701,10 +2761,7 @@ for (const width of [1440, 390]) {
       const request = route.request();
       if (new URL(request.url()).pathname === '/mcp' && !['deal-room-board', 'get-deal-room', 'add-deal-note', 'set-next-step'].includes(request.postDataJSON()?.params?.name))
         return route.continue();
-      const response = await handleDoctorcreRequest(new Request(request.url(), {
-        method: request.method(), headers: await request.allHeaders(), body: request.postDataBuffer(),
-      }), env);
-      await route.fulfill({ status: response.status, headers: Object.fromEntries(response.headers), body: Buffer.from(await response.arrayBuffer()) });
+      await route.fulfill(await reviewWorkerResponse(route, env));
     });
     await routeReview(page);
     const reviewPath = `${origin}/api/engine/weekly-reviews?week_of=2026-11-09`;
@@ -2972,6 +3029,14 @@ for (const width of [1440, 390]) {
       await step.waitFor();
       assert.equal(await step.inputValue(), 'Send the revised plan');
       assert.equal(stepBody().seen_current_step.change_id, 8);
+
+      const writesBeforeEdit = writes.length;
+      next_actions[2].change_id = 10;
+      await step.fill('Send the older plan');
+      await saveStep();
+      await page.getByRole('button', { name: 'Save next step' }).and(page.locator(':enabled')).waitFor();
+      assert.equal(writes.length, writesBeforeEdit, 'a step changed before submit never reaches the save route');
+      assert.equal(await step.inputValue(), 'Send the revised plan');
     }
     await page.getByRole('button', { name: 'Next', exact: true }).click();
     await page.getByRole('button', { name: 'Next', exact: true }).click();
@@ -3008,7 +3073,7 @@ for (const width of [1440, 390]) {
       await page.getByRole('region', { name: 'Deal snapshot' }).getByText('Send the final plan', { exact: false }).waitFor();
       assert.equal(dealNotes[0]?.text, 'Example deal page update');
       const stepChange = writes.find(([path]) => path === stepChanges)?.[1];
-      assert.equal(stepChange.seen_change_id, 9);
+      assert.equal(stepChange.seen_change_id, 10);
       assert.equal(stepChange.repeat_cadence, null);
     }
     review = review.filter(item => item.deal_id);
