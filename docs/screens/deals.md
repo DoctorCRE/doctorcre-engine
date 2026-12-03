@@ -149,7 +149,8 @@ The owner's words: every Monday they went over "all the deals we had, all the po
 - [ ] One at a time shows one deal or prospect: its name, owner, phase or "Prospect", Needs attention (a deal's when the review read gives its [attention](../new-database.md#deal-attention) a reason, a prospect's when a partner set it), next step or follow-up, its latest notes and the note box. Next and Back move through the list. An automatic check-in reads as on [Home](home-inbox.md#every-item), such as "Check in with Example Clinic (client)".
 - [ ] As a list shows the same items, one row each, with the note box and the next step or follow-up opening in place.
 - [ ] Change next step on a deal saves as **Add step** does on the deal page, and Follow-up on a prospect as it does on the prospect. A note saved here shows on the other partner's open review within five seconds, as on a prospect.
-- [ ] Browser Back and reload keep unsaved next-step text for the same deal and current step in the signed-in session. Saving, closing **Change next step**, or a change to the saved step discards that draft.
+- [ ] Review marks and deal details refresh while the review is open and when you return. The current item, scroll position, and open drafts stay in place as the rows refresh.
+- [ ] Browser Back and reload keep unsaved deal notes and next-step text and dates in the signed-in session. A successful save clears its draft. Closing **Change next step** or a change to the saved step also discards the step draft.
 - [ ] Reviewed marks the item reviewed this week, saying who and when, and goes to the next. Undo removes the mark, also after a reload.
 - [ ] Opening a name goes to the deal page or the prospect. Back returns to the same place in the review.
 - [ ] Opening a Dropped row goes to the read-only prospect page. The row keeps Reviewed and Undo.

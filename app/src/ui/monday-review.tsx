@@ -1,4 +1,4 @@
-import { type FormEvent, useCallback, useEffect, useId, useRef, useState } from "react";
+import { type FormEvent, useCallback, useEffect, useEffectEvent, useId, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
 import type { DealStep, ReviewData, ReviewEdits, ReviewNote } from "../../js/live-client.js";
 import { pageScroller } from "../../js/touch-layout.js";
@@ -32,6 +32,7 @@ const version = (value: unknown) =>
   typeof value === "number" && Number.isSafeInteger(value) && value >= 0 ? value : null;
 const stamp = (value: Record<string, unknown>) => ({ by: text(value.by), at: text(value.at) });
 const itemKey = (item: ReviewItem) => `${item.kind}-${item.id}`;
+const stepDueDraft = (id: string) => privateEditorDraft("monday-review-step-due", id);
 
 const statusLabels = {
   closed: "Closed",
@@ -146,19 +147,27 @@ function DealEditor({
   kind: "note" | "step";
 }) {
   const note = kind === "note";
-  const [draft] = useState(() => (note ? null : privateEditorDraft("monday-review-step", row.id)));
-  const [current, setCurrent] = useState<{ step: DealStep | null; text: string } | "unavailable">();
+  const [draft] = useState(() => privateEditorDraft(note ? "monday-review-note" : "monday-review-step", row.id));
+  const [initialNote] = useState(() => (note ? draft.read() : ""));
+  const [dueDraft] = useState(() => (note ? null : stepDueDraft(row.id)));
+  const [current, setCurrent] = useState<{ step: DealStep | null; text: string; due: string } | "unavailable">();
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState("");
   const hint = useId();
   const loaded = typeof current === "object" ? current : null;
   const step = loaded?.step ?? null;
   useEffect(() => {
-    if (!draft || current !== undefined) return;
+    if (!dueDraft || current !== undefined) return;
     let active = true;
     void edits.step(row.id).then(
       (step) => {
-        if (active) setCurrent({ step, text: mondayStepDraft(draft, step).read() ?? step?.description ?? "" });
+        if (!active) return;
+        const savedDue = step?.due_on && step.due_on >= edits.today ? step.due_on : "";
+        setCurrent({
+          step,
+          text: mondayStepDraft(draft, step).read() ?? step?.description ?? "",
+          due: mondayStepDraft(dueDraft, step).read() ?? savedDue,
+        });
       },
       () => {
         if (active) setCurrent("unavailable");
@@ -167,7 +176,7 @@ function DealEditor({
     return () => {
       active = false;
     };
-  }, [current, draft, edits, row.id]);
+  }, [current, draft, dueDraft, edits, row.id]);
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -180,14 +189,20 @@ function DealEditor({
       setMessage("Next date must be today or later.");
       return;
     }
-    const submittedDraft = draft?.read();
+    const submittedDraft = draft.read();
+    const submittedDue = dueDraft?.read();
     setBusy(true);
     const result = await edits.deal(row, note ? { kind, text } : { kind, text, due, current: step }).catch(() => null);
     if (result?.status === "ok" || result?.status === "conflict") {
-      if (draft) {
+      if (dueDraft) {
         if (draft.read() === submittedDraft) draft.write("");
+        if (dueDraft.read() === submittedDue) dueDraft.write("");
         setCurrent(undefined);
-      } else if (result.status === "ok") form.reset();
+      } else if (result.status === "ok") {
+        if (draft.read() === submittedDraft) draft.write("");
+        const field = form.elements.namedItem("text");
+        if (field instanceof HTMLTextAreaElement) field.value = "";
+      }
       saved();
     }
     setMessage(
@@ -222,7 +237,12 @@ function DealEditor({
       {(note || loaded) && (
         <form className="field" onSubmit={(event) => void submit(event)}>
           {note ? (
-            <NoteField name="text" disabled={busy} />
+            <NoteField
+              name="text"
+              defaultValue={initialNote}
+              disabled={busy}
+              onChange={(event) => draft.write(event.currentTarget.value)}
+            />
           ) : (
             <>
               <label>
@@ -232,9 +252,7 @@ function DealEditor({
                   required
                   disabled={busy}
                   defaultValue={loaded?.text}
-                  onChange={(event) => {
-                    if (draft) mondayStepDraft(draft, step).write(event.currentTarget.value);
-                  }}
+                  onChange={(event) => mondayStepDraft(draft, step).write(event.currentTarget.value)}
                 />
               </label>
               <FormDate
@@ -242,8 +260,11 @@ function DealEditor({
                 label="Due date"
                 min={edits.today}
                 disabled={busy}
-                value={pastDue ? "" : step?.due_on}
+                value={loaded?.due}
                 description={overdue ? hint : undefined}
+                onEdit={(value) => {
+                  if (dueDraft) mondayStepDraft(dueDraft, step).write(value);
+                }}
               />
               {overdue && <small id={hint}>Current next date is overdue.</small>}
               <button className="btn" type="submit" disabled={busy}>
@@ -280,7 +301,9 @@ function ReviewActions({
     const summary = stepSummary.current;
     if (!summary || row.kind !== "deal") return;
     const discardOnClose = () => {
-      if (summary.closest("details")?.open) privateEditorDraft("monday-review-step", row.id).write("");
+      if (!summary.closest("details")?.open) return;
+      privateEditorDraft("monday-review-step", row.id).write("");
+      stepDueDraft(row.id).write("");
     };
     summary.addEventListener("click", discardOnClose);
     return () => summary.removeEventListener("click", discardOnClose);
@@ -488,36 +511,6 @@ function Review({ data }: { data: ReviewData }) {
   useEffect(() => {
     void reload(true);
   }, [reload]);
-  const hasProspects = Array.isArray(rows) && rows.some((row) => row.kind === "prospect");
-  useEffect(() => {
-    if (!hasProspects || !revision) return;
-    return refreshWhileVisible(
-      async (signal) => {
-        const request = sequence.current;
-        try {
-          const { review } = await data.read(signal);
-          const fresh = new Map(
-            parseReview(review)
-              .filter((row) => row.kind === "prospect")
-              .map((row) => [row.id, row]),
-          );
-          if (signal.aborted || request !== sequence.current) return;
-          // Refresh notes without changing the rows, marks or versions a partner is working through.
-          setRows((current) =>
-            Array.isArray(current)
-              ? current.map((row) => {
-                  const incoming = row.kind === "prospect" ? fresh.get(row.id) : undefined;
-                  return incoming ? { ...row, note: incoming.note } : row;
-                })
-              : current,
-          );
-        } catch {
-          // Keep the last notes visible while the next read retries.
-        }
-      },
-      { immediate: false },
-    );
-  }, [data, hasProspects, revision]);
   useEffect(() => {
     if (!Array.isArray(rows) || restored.current) return;
     restored.current = true;
@@ -531,6 +524,42 @@ function Review({ data }: { data: ReviewData }) {
     visible.findIndex((row) => itemKey(row) === selected),
   );
   const item = visible[index];
+  const activeKey = item && itemKey(item);
+  const applyRows = useEffectEvent((fresh: ReviewItem[]) => {
+    setSelected((previous) => previous ?? activeKey ?? null);
+    setRows(fresh);
+  });
+  useEffect(() => {
+    if (!revision) return;
+    return refreshWhileVisible(
+      async (signal) => {
+        const request = sequence.current;
+        try {
+          const { review } = await data.read(signal);
+          if (!signal.aborted && request === sequence.current) applyRows(parseReview(review));
+        } catch {
+          // Keep the last review visible while the next read retries.
+        }
+      },
+      { immediate: false, resumeImmediately: true },
+    );
+  }, [data, revision]);
+  useEffect(() => {
+    if (!activeKey) return;
+    function rememberPlace(event: PageTransitionEvent) {
+      if (event.type === "pageshow" && !event.persisted) return;
+      const current = new URL(location.href);
+      if (!current.searchParams.has("item") && activeKey) current.searchParams.set("item", activeKey);
+      history.replaceState({ ...history.state, reviewScroll: pageScroller().scrollTop }, "", current);
+    }
+    window.addEventListener("pagehide", rememberPlace);
+    // eslint-disable-next-line no-restricted-syntax -- Save once before the private session reloads cached Back visits.
+    window.addEventListener("pageshow", rememberPlace, true);
+    return () => {
+      window.removeEventListener("pagehide", rememberPlace);
+      window.removeEventListener("pageshow", rememberPlace, true);
+    };
+  }, [activeKey]);
   function show(nextList: boolean, nextFilter: boolean, nextItem = item) {
     setMessage("");
     setList(nextList);
