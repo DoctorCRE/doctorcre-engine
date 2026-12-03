@@ -1,6 +1,10 @@
 export function refreshWhileVisible(
   refresh: (signal: AbortSignal) => Promise<void> | Promise<"stop" | undefined>,
-  { immediate = true, delay = () => 5000 }: { immediate?: boolean; delay?: (visibleMs: number) => number } = {},
+  {
+    immediate = true,
+    resumeImmediately = immediate,
+    delay = () => 5000,
+  }: { immediate?: boolean; resumeImmediately?: boolean; delay?: (visibleMs: number) => number } = {},
 ) {
   let controller: AbortController | undefined;
   let timer: number | undefined;
@@ -11,7 +15,7 @@ export function refreshWhileVisible(
     controller = undefined;
   }
 
-  function syncVisibility() {
+  function syncVisibility(readNow: boolean) {
     if (document.visibilityState !== "visible") {
       stop();
       return;
@@ -29,15 +33,16 @@ export function refreshWhileVisible(
       // eslint-disable-next-line no-restricted-syntax -- One pending timeout per visible view, cleared on hide or unmount.
       timer = window.setTimeout(read, delay(performance.now() - visibleSince));
     }
-    if (immediate) void read();
+    if (readNow) void read();
     else schedule();
   }
 
+  const onVisibility = () => syncVisibility(resumeImmediately);
   // eslint-disable-next-line no-restricted-syntax -- Visible view owns one read at a time, aborted on hide or unmount.
-  document.addEventListener("visibilitychange", syncVisibility);
-  syncVisibility();
+  document.addEventListener("visibilitychange", onVisibility);
+  syncVisibility(immediate);
   return () => {
-    document.removeEventListener("visibilitychange", syncVisibility);
+    document.removeEventListener("visibilitychange", onVisibility);
     stop();
   };
 }

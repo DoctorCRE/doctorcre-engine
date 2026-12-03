@@ -33,10 +33,23 @@ test('signed-in Calendar crosses PartnerApp and opens the recorded Tour deal', a
       } },
     },
   });
-  t.after(() => server.close());
-  const browser = await chromium.launch();
-  t.after(() => browser.close());
-  const page = await browser.newPage();
+  let browser;
+  let close;
+  t.after(async () => {
+    try {
+      try {
+        await close?.();
+      } finally {
+        await browser?.close();
+      }
+    } finally {
+      await server.close();
+    }
+  });
+  browser = await chromium.launch();
+  const routed = await browser.newRoutedPage();
+  const page = routed.page;
+  close = routed.close;
   await page.clock.setFixedTime(new Date('2026-10-21T02:00:00Z'));
   const origin = 'https://doctorcre-app-staging.joe-bookout-carr-us.workers.dev';
   const route = '/calendar?d=2026-10-01&day=2026-10-20';

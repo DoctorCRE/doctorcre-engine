@@ -8,7 +8,7 @@ import { fileURLToPath } from 'node:url';
 import { FixtureHtmlRewriter } from './fixtures/worker-html.ts';
 import { buildArtifact } from '../scripts/artifact.mjs';
 import { createQaServer } from '../scripts/qa-fixture-server.mjs';
-import { chromium } from './browser-harness.mjs';
+import { chromium, returnToTab } from './browser-harness.mjs';
 import { handleDoctorcreRequest } from '../src/worker.js';
 import { controlFloor } from "./control-floor.ts";
 
@@ -2971,11 +2971,15 @@ for (const width of [1440, 390]) {
     if (width === 1440) {
       const editStep = page.getByText('Change next step', { exact: true });
       await step.fill('Check the sample plan');
+      await nextDate.fill('Nov 19, 2026');
+      await page.getByLabel('Add note').fill('Draft note about the sample plan');
       await page.route('**/draft-history-away', route => route.fulfill({ contentType: 'text/html', body: '<title>Away</title>' }));
       await page.goto(`${origin}/draft-history-away`);
       await page.goBack();
       await editStep.click();
       assert.equal(await step.inputValue(), 'Check the sample plan');
+      assert.equal(await nextDate.inputValue(), '2026-11-19');
+      assert.equal(await page.getByLabel('Add note').inputValue(), 'Draft note about the sample plan');
       await page.reload();
       await editStep.click();
       assert.equal(await step.inputValue(), 'Check the sample plan');
@@ -2999,6 +3003,7 @@ for (const width of [1440, 390]) {
       }
       await editStep.click();
       assert.equal(await step.inputValue(), 'Send a draft', 'closing Change next step while it loads discards the draft');
+      assert.equal(await nextDate.inputValue(), '');
     }
     await step.fill('Send the plan');
     await saveStep();
@@ -3022,6 +3027,10 @@ for (const width of [1440, 390]) {
     await page.evaluate(() => scrollTo(0, 0));
     await page.screenshot({ path: join(evidence, `monday-review-saves-${width}.png`), fullPage: true });
     if (width === 1440) {
+      await page.getByRole('button', { name: 'Save next step' }).and(page.locator(':enabled')).waitFor();
+      await page.reload();
+      await page.getByText('Change next step', { exact: true }).click();
+      assert.equal(await nextDate.inputValue(), '2026-11-18', 'reopening shows the saved date');
       raceStep = true;
       await step.fill('Send the old plan');
       await saveStep();
@@ -3079,10 +3088,54 @@ for (const width of [1440, 390]) {
     review = review.filter(item => item.deal_id);
     await other.reload();
     await other.getByText('Example deal note', { exact: true }).waitFor();
-    const priorWeekReads = weeks.length;
-    const dealRefresh = other.waitForResponse(response => response.request().postDataJSON()?.params?.name === 'get-deal-room');
-    await Promise.all([dealRefresh, other.clock.runFor(5000)]);
-    assert.equal(weeks.length, priorWeekReads);
+    await other.getByText('Change next step', { exact: true }).click();
+    const otherStep = other.getByLabel('Next step', { exact: true });
+    const otherDue = other.getByLabel('Due date', { exact: true });
+    await otherStep.fill('Draft next step after a partner edit');
+    await otherDue.fill('Nov 20, 2026');
+    const mark = { review_id: crypto.randomUUID(), by: 'dell', at: '2026-11-09T16:00:00Z' };
+    Object.assign(review[0], { reviewed: mark, next_step: 'Check the sample lease' });
+    await other.clock.runFor(5000);
+    await other.getByText('Check the sample lease', { exact: false }).waitFor({ timeout: 2000 });
+    await other.getByText('1 of 2 reviewed this week').waitFor();
+    await draft.fill('Unsent note after a partner edit');
+    Object.assign(review[0], { reviewed: null, state: 'closed', next_step: 'Check the revised lease' });
+    await returnToTab(other);
+    await other.getByText('Check the revised lease', { exact: false }).waitFor({ timeout: 2000 });
+    await other.getByText('0 of 2 reviewed this week').waitFor();
+    assert.equal(await other.getByText('Current next date is overdue.').count(), 0);
+    assert.equal(await draft.inputValue(), 'Unsent note after a partner edit');
+    assert.equal(await draft.and(other.locator(':focus')).count(), 1);
+    assert.equal(await otherStep.inputValue(), 'Draft next step after a partner edit');
+    assert.equal(await otherDue.inputValue(), 'Nov 20, 2026');
+
+    await other.getByRole('button', { name: 'Next', exact: true }).click();
+    await other.getByRole('link', { name: parkedRow.name }).waitFor();
+    await other.setViewportSize({ width, height: 340 });
+    await draft.fill('Draft note for the other deal');
+    await draft.evaluate(node => node.scrollIntoView({ block: 'end', behavior: 'instant' }));
+    const otherPlace = () => other.evaluate(() => scrollY + document.getElementById('appMainSlot').scrollTop);
+    const parkedPlace = await otherPlace();
+    assert.ok(parkedPlace > 0);
+    Object.assign(parkedRow, { reviewed: mark, next_step: 'Review the parking plan' });
+    await other.evaluate(() => window.dispatchEvent(new PageTransitionEvent('pageshow', { persisted: true })));
+    await other.getByText('Review the parking plan', { exact: true }).waitFor();
+    await other.getByText('1 of 2 reviewed this week').waitFor();
+    assert.equal(await other.getByRole('link', { name: parkedRow.name }).count(), 1);
+    assert.equal(await draft.inputValue(), 'Draft note for the other deal');
+    const returnedPlace = await otherPlace();
+    assert.ok(Math.abs(returnedPlace - parkedPlace) <= 2,
+      `cached Back restores the review scroll position from ${parkedPlace} to ${returnedPlace}`);
+
+    await other.getByRole('button', { name: 'Back', exact: true }).click();
+    await other.getByRole('link', { name: row.name, exact: true }).waitFor();
+    assert.equal(await draft.inputValue(), 'Unsent note after a partner edit');
+    await draft.press('Enter');
+    await other.getByText('Note added.', { exact: true }).waitFor();
+    assert.equal(await draft.inputValue(), '');
+    await other.reload();
+    await other.getByRole('link', { name: row.name, exact: true }).waitFor();
+    assert.equal(await draft.inputValue(), '');
 
     review[0].state = 'closed';
     next_actions[2].due_on = '2026-11-10';

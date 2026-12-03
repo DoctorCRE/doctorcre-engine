@@ -7,7 +7,7 @@ type DateInputOptions = Readonly<{
   allows?: (day: string, now: Date) => boolean;
   picker?: boolean;
   required?: boolean;
-  onChange: (day: string | null | undefined) => void;
+  onChange: (day: string | null | undefined, text: string) => void;
 }>;
 
 const dateLabel = new Intl.DateTimeFormat("en-US", { dateStyle: "full", timeZone: "UTC" });
@@ -64,11 +64,12 @@ export function mountDateInput(
     field.setAttribute("aria-invalid", String(Boolean(message)));
     preview.className = message ? "field-error" : "field-hint";
     preview.textContent = day ? dateLabel.format(new Date(`${day}T00:00:00Z`)) : message;
-    if (notify) onChange(day);
+    if (notify) onChange(day, field.value);
+    return day;
   }
 
   function read(notify = true, at = instant()) {
-    show(parseBusinessDate(field.value, at), at, notify);
+    return show(parseBusinessDate(field.value, at), at, notify);
   }
 
   function select(day: string, at = instant()) {
@@ -112,5 +113,5 @@ export function mountDateInput(
   container.replaceChildren(chips, typed);
   if (picker) container.append(picked);
   container.append(preview);
-  read(false, initial);
+  return read(false, initial);
 }

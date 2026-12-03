@@ -1,9 +1,10 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { after, before, beforeEach, test } from "node:test";
+import type { NoticeInput } from "../live/core.ts";
 import { type Caller, doorTest } from "../test-door.ts";
 
-const { db, setup, cleanup, save } = doorTest();
+const { db, setup, cleanup, request, save } = doorTest();
 const alex = "00000000-0000-4000-8000-000000000001";
 const blair = "00000000-0000-4000-8000-000000000002";
 const key = "0123456789abcdef";
@@ -67,6 +68,32 @@ test("agenda replaces at the same or newer observation and refuses an older obse
 	);
 	assert.deepEqual(stamp.rows, [
 		{ changed_by_job: "mail_capture", changed_for_user_id: alex },
+	]);
+});
+
+test("an Outlook agenda update notifies both partners' tabs", async () => {
+	assert.equal((await put(agenda()))[0], 200);
+	const notices: NoticeInput[] = [];
+	const response = await request(
+		job,
+		"calendar/agenda",
+		{ method: "PUT", body: JSON.stringify(agenda("2026-01-06T15:00:00Z")) },
+		{
+			LIVE_CHANNEL: {
+				getByName: () => ({
+					async fetch(req: Request) {
+						notices.push(
+							...(await req.json<{ notices: NoticeInput[] }>()).notices,
+						);
+						return new Response(null, { status: 204 });
+					},
+				}),
+			},
+		},
+	);
+	assert.equal(response.status, 200);
+	assert.partialDeepStrictEqual(notices, [
+		{ topic: "calendar_agenda", id: alex, audience: { kind: "tabs" } },
 	]);
 });
 
