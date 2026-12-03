@@ -1,10 +1,13 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFile, mkdir } from 'node:fs/promises';
+import { fileURLToPath } from 'node:url';
 import { chromium, waitForAsync } from './browser-harness.mjs';
 import { controlFloor } from "./control-floor.ts";
 
 const root = new URL('../', import.meta.url);
+const { appAssetSnapshot } = await import('../scripts/fixture-app-assets.mjs');
+const assets = await appAssetSnapshot(undefined, fileURLToPath(root));
 const assignments = [
   { party_id: 'demo-v1', role: 'lender', company: { id: 'demo-c1', name: 'Demo Bank & Trust' }, contact: { id: 'demo-p1', name: 'Demo Contact <One>', email: 'demo.long.assigned.representative@example.invalid', phone: '+1 (555) 010-0101 <desk>' } },
   { party_id: 'demo-v2', role: 'landlord_rep', company: { id: 'demo-c2', name: 'Demo Property Group' }, contact: { id: 'demo-p2', name: 'Demo Contact Two' } },
@@ -26,10 +29,10 @@ async function open(t, width = 1280, theme = 'dark', vendors = assignments) {
     if (url.origin !== 'http://localhost') return route.abort();
     if (url.pathname === '/data/board-seed.json') return route.fulfill({ json: seed });
     if (url.pathname.startsWith('/api/') || url.pathname === '/app-release') return route.fulfill({ json: {} });
-    const file = url.pathname === '/deals' ? 'pipeline.html' : url.pathname.slice(1);
-    try {
-      return route.fulfill({ body: await readFile(new URL(file, root)), contentType: /\.m?js$/.test(file) ? 'text/javascript' : file.endsWith('.css') ? 'text/css' : file.endsWith('.json') ? 'application/json' : 'text/html' });
-    } catch { return route.fulfill({ status: 404, body: '' }); }
+    const asset = assets.get(url.pathname === '/deals' ? '/pipeline.html' : url.pathname);
+    return asset
+      ? route.fulfill({ body: asset.body, contentType: asset.contentType })
+      : route.fulfill({ status: 404, body: '' });
   });
   await page.goto('http://localhost/deals');
   await waitForAsync(page, async () => (await import('/js/pipeline.js')).state.deals.size > 0);
