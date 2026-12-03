@@ -130,19 +130,24 @@ export async function runLink(
 	const maxWaits = replies.length;
 	let waits = 0;
 	const requests: Request[] = [];
-	await using codexHome =
-		backend === "codex"
+	const useSignedInFixture = binary === (backend === "claude" ? claude : codex);
+	await using scratch =
+		backend === "codex" || useSignedInFixture
 			? await mkdtempDisposable(join(process.cwd(), ".scratch."))
 			: undefined;
+	const executable =
+		useSignedInFixture && scratch
+			? await signedInFixture(backend, binary, scratch.path)
+			: binary;
 	await runDocLink(
 		backend === "claude"
-			? { engine, claude: binary, credential }
+			? { engine, claude: executable, credential }
 			: {
 					engine,
 					default_backend: backend,
-					backends: [{ backend, binary }],
+					backends: [{ backend, binary: executable }],
 					credential,
-					...(codexHome && { codex_home: codexHome.path }),
+					...(scratch && { codex_home: scratch.path }),
 				},
 		{
 			...(directory
@@ -263,3 +268,13 @@ export const answered = (claimId: string) =>
 
 export const judgment = (outcome: object) =>
 	result({ claim_id: firstClaim, kind: "judgment", outcome });
+
+export function continuityPoll(
+	readiness: string | null,
+	mailReadiness = readiness,
+) {
+	const response = poll(readiness, mailReadiness);
+	return readiness === "ready"
+		? { ...response, work: `${response.work}, continuity` }
+		: response;
+}
