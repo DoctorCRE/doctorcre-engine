@@ -78,7 +78,6 @@ const args = process.argv.slice(2);
 fs.appendFileSync(${JSON.stringify(trace)}, JSON.stringify({ tool: '${tool}', args, deploy: !!process.env.CLOUDFLARE_API_TOKEN, hasAccount: !!process.env.CLOUDFLARE_ACCOUNT_ID, unrelated: !!process.env.NEW_SECRET })+'\\n');
 if ('${tool}' === 'git' && args[0] === 'rev-parse') console.log(args[1] === 'origin/main' ? ${JSON.stringify(mainCommit)} : '${'1'.repeat(40)}');
 if ('${tool}' === 'git' && args[0] === 'status') console.log(${JSON.stringify(dirty)});
-if ('${tool}' === 'git' && args[0] === 'cat-file') process.exit(${JSON.stringify(history)}.includes(args[2].slice(0, 40)) ? 0 : 1);
 if ('${tool}' === 'git' && args[0] === 'merge-base') { const order = ${JSON.stringify(history)}, [older, newer] = args.slice(2); process.exit(order.includes(older) && order.indexOf(older) <= order.indexOf(newer) ? 0 : 1); }
 for (const failure of [${JSON.stringify(failure)}].flat().filter(Boolean)) {
 const matchingCalls = failure ? fs.readFileSync(${JSON.stringify(trace)}, 'utf8').trim().split('\\n').map(JSON.parse).filter(row => row.tool === failure.tool && row.args.slice(0, failure.prefix.length).join(' ') === failure.prefix.join(' ')).length : 0;
@@ -374,7 +373,7 @@ test('production refuses to publish when it cannot prove the live source is olde
   for (const [label, versions, bindings, refusal] of [
     ['missing binding', at100, [], /no unique GIT_SHA/],
     ['short binding', at100, binding('2222222'), /no unique GIT_SHA/],
-    ['unknown source', at100, binding('3'.repeat(40)), /IMPORT-SOURCE/],
+    ['unknown source', at100, binding('3'.repeat(40)), /not an ancestor/],
     ['split traffic', [{ version_id: deployedVersion, percentage: 50 }, { version_id: liveVersion, percentage: 50 }], binding('2'.repeat(40)), /exactly one known version at 100%/],
     ['no live version', [], [], /exactly one known version at 100%/],
   ]) {

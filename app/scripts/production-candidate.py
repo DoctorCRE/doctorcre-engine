@@ -1,4 +1,4 @@
-"""Select a checked commit; authorize its exact App predecessor inside production."""
+"""Select a checked commit and verify live deployment ancestry."""
 import argparse
 import json
 import os
@@ -25,11 +25,6 @@ def ancestor(older, newer):
     if status > 1:
         raise ValueError("Git could not establish source ancestry")
     return status == 0
-
-
-def known(sha):
-    return subprocess.run(["git", "cat-file", "-e", f"{sha}^{{commit}}"], cwd=APP,
-                          stderr=subprocess.DEVNULL, timeout=30, check=False).returncode == 0
 
 
 def fields(value):
@@ -80,21 +75,6 @@ def checked_source():
     return sha, main
 
 
-def disposition(source, main, live, *, authorize):
-    sha, version = live
-    if known(sha):
-        if not ancestor(sha, main):
-            raise ValueError("Live App source is unrelated to main")
-        return "eligible" if ancestor(sha, source) else "skipped-superseded"
-    if not authorize:
-        return "needs-legacy-authorization"
-    pinned = re.findall(r"^Legacy App source: ([0-9a-f]{40})$", (APP / "IMPORT-SOURCE.md").read_text(), re.MULTILINE)
-    if (pinned != [sha] or os.environ.get("APP_LEGACY_SOURCE_SHA") != sha
-            or os.environ.get("APP_LEGACY_VERSION_ID") != version):
-        raise ValueError("Live App does not match the frozen legacy SHA and version")
-    return "eligible"
-
-
 def engine_current(lane, baseline, source, main):
     if not SHA.fullmatch(baseline) or not ancestor(baseline, main):
         raise ValueError("Engine deploy baseline is outside current main")
@@ -129,8 +109,10 @@ def main():
     parser.add_argument("--engine-staging-source")
     args = parser.parse_args()
     source, main_sha = checked_source()
-    live = public_app()
-    result = disposition(source, main_sha, live, authorize=args.authorize)
+    live_source, live_version = public_app()
+    if not ancestor(live_source, main_sha):
+        raise ValueError("Live App source is unrelated to main")
+    result = "eligible" if ancestor(live_source, source) else "skipped-superseded"
     for lane, baseline in (("production", args.engine_source), ("staging", args.engine_staging_source)):
         if baseline and not engine_current(lane, baseline, source, main_sha):
             result = "skipped-superseded"
@@ -138,7 +120,7 @@ def main():
         raise ValueError("Candidate was superseded before publication")
     with Path(os.environ["GITHUB_OUTPUT"]).open("a") as output:
         output.write(f"source_commit={source}\ndisposition={result}\n"
-                     f"live_source={live[0]}\nlive_version={live[1]}\n")
+                     f"live_source={live_source}\nlive_version={live_version}\n")
     print(f"{result}: {source}")
 
 

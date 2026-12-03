@@ -57,9 +57,7 @@ jobs:
   deploy:
     name: Publish Workers
     needs: candidate
-    if: >-
-      needs.candidate.outputs.disposition == 'eligible' ||
-      needs.candidate.outputs.disposition == 'needs-legacy-authorization'
+    if: needs.candidate.outputs.disposition == 'eligible'
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     environment: production
@@ -83,8 +81,6 @@ jobs:
         id: predecessor
         env: &candidate_env
           GH_TOKEN: ${{ github.token }}
-          APP_LEGACY_SOURCE_SHA: ${{ vars.APP_LEGACY_SOURCE_SHA }}
-          APP_LEGACY_VERSION_ID: ${{ vars.APP_LEGACY_VERSION_ID }}
         run: python3 app/scripts/production-candidate.py --authorize --engine-source "$ENGINE_PRODUCTION_BASELINE" --engine-staging-source "$ENGINE_STAGING_BASELINE"
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
@@ -273,8 +269,6 @@ jobs:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           APP_EXPECTED_SOURCE: ${{ steps.app_production_before.outputs.source }}
           APP_EXPECTED_VERSION: ${{ steps.app_production_before.outputs.version }}
-          APP_LEGACY_SOURCE_SHA: ${{ vars.APP_LEGACY_SOURCE_SHA }}
-          APP_LEGACY_VERSION_ID: ${{ vars.APP_LEGACY_VERSION_ID }}
           PUBLIC_SOURCE: ${{ steps.revalidate.outputs.live_source }}
           PUBLIC_VERSION: ${{ steps.revalidate.outputs.live_version }}
         run: |

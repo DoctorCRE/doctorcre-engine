@@ -1,4 +1,4 @@
-import { appendFileSync, readFileSync } from "node:fs";
+import { appendFileSync } from "node:fs";
 import { execFileSync, spawnSync } from "node:child_process";
 
 import { credentialFreeEnv } from "./release-environment.mjs";
@@ -39,18 +39,7 @@ function predecessor() {
       (process.env.APP_EXPECTED_VERSION && version !== process.env.APP_EXPECTED_VERSION)) {
     throw new Error("Live App differs from the verified production predecessor");
   }
-  const exists = spawnSync("git", ["cat-file", "-e", `${source}^{commit}`], child);
-  if (exists.status === 0) {
-    if (!ancestor(source, sourceCommit)) throw new Error("Live App source is not an ancestor of candidate");
-  } else {
-    if (exists.error || exists.signal) throw new Error("Could not establish the live App source");
-    const pin = [...readFileSync(new URL("IMPORT-SOURCE.md", cwd), "utf8")
-      .matchAll(/^Legacy App source: ([0-9a-f]{40})$/gm)];
-    if (pin.length !== 1 || pin[0][1] !== source || process.env.APP_LEGACY_SOURCE_SHA !== source ||
-        process.env.APP_LEGACY_VERSION_ID !== version) {
-      throw new Error("Live App does not match the frozen legacy SHA and version");
-    }
-  }
+  if (!ancestor(source, sourceCommit)) throw new Error("Live App source is not an ancestor of candidate");
   return { source, version };
 }
 
