@@ -10,6 +10,8 @@ import {
 import { Refusal, refuse } from "../answer.ts";
 import { PARTNERS } from "../clients/read.ts";
 import type { JsonObject } from "../database.d.ts";
+import type { NoticeInput } from "../live/core.ts";
+import { type LivePublishEnv, publishLiveNotices } from "../live/publish.ts";
 import type { DB } from "../next-database.d.ts";
 import { answerNextSave, type NextSaveEnv } from "../next-door.ts";
 import { ACTING_USER } from "../next-save.ts";
@@ -132,7 +134,7 @@ const changeLead = (tx: Transaction<DB>, partyId: string) =>
 		.where("role", "=", "lead");
 
 async function acknowledgeLeadEmail(tx: Transaction<DB>, partyId: string) {
-	await tx
+	return tx
 		.updateTable("lead_email_attention")
 		.set({
 			acknowledged_by_user_id: ACTING_USER,
@@ -140,10 +142,15 @@ async function acknowledgeLeadEmail(tx: Transaction<DB>, partyId: string) {
 		})
 		.where("party_id", "=", partyId)
 		.where("acknowledged_at", "is", null)
-		.execute();
+		.returning("party_id")
+		.executeTakeFirst();
 }
 
-async function saveLeadChange(tx: Transaction<DB>, change: LeadChange) {
+async function saveLeadChange(
+	tx: Transaction<DB>,
+	change: LeadChange,
+	notices: NoticeInput[],
+) {
 	const { lead_id, base_version } = change;
 	const party_id = await leadParty(tx, lead_id);
 	const lead = await lockLead(
@@ -155,7 +162,15 @@ async function saveLeadChange(tx: Transaction<DB>, change: LeadChange) {
 		throw new SaveRefusal(new Refusal(404, "not_found"));
 	const answer = { ok: true, lead_id } satisfies LeadChangeReceipt;
 	if (change.action === "acknowledge_email") {
-		await acknowledgeLeadEmail(tx, party_id);
+		const acknowledged = await acknowledgeLeadEmail(tx, party_id);
+		if (acknowledged) {
+			notices.push({
+				topic: "lead",
+				id: acknowledged.party_id,
+				version: null,
+				audience: { kind: "tabs" },
+			});
+		}
 		return answer;
 	}
 	const revision = await leadRevision(tx, party_id);
@@ -277,7 +292,7 @@ async function saveLeadSelection(tx: Transaction<DB>, intent: LeadSelection) {
 }
 
 export const leadChanges = new Hono<
-	NextSaveEnv & { Bindings: { LEADS_READ_SCHEMA?: string } }
+	NextSaveEnv & { Bindings: LivePublishEnv & { LEADS_READ_SCHEMA?: string } }
 >()
 	.post("/leads/selection", async (c) => {
 		if (c.env.LEADS_READ_SCHEMA !== "next")
@@ -301,10 +316,13 @@ export const leadChanges = new Hono<
 		const { user } = c.get("stamp");
 		if (!PARTNERS.some((partner) => partner === user))
 			return refuse(c, new Refusal(403, "AUTHORIZATION_REFUSED"));
-		return answerNextSave(
+		const notices: NoticeInput[] = [];
+		const response = await answerNextSave(
 			c,
 			"change-lead",
 			(body) => parseLeadChange(body, c.req.param("lead_id"), user),
-			saveLeadChange,
+			(tx, change) => saveLeadChange(tx, change, notices),
 		);
+		if (response.ok) await publishLiveNotices(c.env, notices);
+		return response;
 	});

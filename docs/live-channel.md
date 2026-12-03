@@ -72,6 +72,8 @@ The [deal-watch migration](../schema/add-deal-watch-xid8.sql) added `change.save
 
 After commit, the save sends the notices to the object's internal `POST /publish` door before it answers. A failed send is retried twice within the request, then logged as `live_publish_failed`. The save itself stands. A tab catches up when it next becomes visible or reconnects if the Worker stops after committing or the sends fail.
 
+An acknowledgement that clears a lead's **New from email** badge sends a `lead` notice to both partners' tabs after commit. The notice carries the lead's party ID and a null version.
+
 The contract date warning sweep sends a `critical_date` notice to both partners' tabs for each warning it inserts. It publishes after commit with the critical date ID and a null version. A sweep with zero inserts sends zero warning notices.
 
 Doc tables keep no change history, because conversations are private. After commit, a turn reservation, waiting-question edit, claim, progress save, answer, failure or stop sends `doc_turn` to the owner's tabs. A child job's state change sends `doc_turn` with its parent turn ID. Creating or deciding a file approval sends `doc_turn` with the turn ID, so the conversation shows or clears the prompt. A turn that enters the queue and is still queued at commit sends `doc_work` to the owner's Mac. A Mac job that becomes ready sends the same notice for its job ID. These notices carry the record ID and a null version. Mail capture sends a notice for each new job in the newly captured mailbox copy. Apply [the mail work migration](../schema/add-doc-mail-work-ready.sql) to enable mail capture notices on an existing database.
