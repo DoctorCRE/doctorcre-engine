@@ -532,20 +532,26 @@ test("Home live notices refresh matching tiles and preserve an open draft until 
   const inbox = [replyDraftCard(11, "Send reply on tour times")];
   const steps = [stepCard(100, "Check the first tour plan")];
   const { promise: connected, resolve: connect } = Promise.withResolvers<WebSocketRoute>();
+  const { promise: reconnected, resolve: reconnect } = Promise.withResolvers<WebSocketRoute>();
   const dashboard = "/api/engine/home/inbox";
   const meetings = "/api/engine/home/today";
   const tours = "/api/engine/calendar/meetings";
-  const deals = "/api/engine/weekly-reviews";
+  const board = "deal-room-board";
+  const review = "/api/engine/weekly-reviews";
   const leads = "/api/engine/leads/counts";
   const dates = "/api/engine/calendar/critical-dates";
-  const tiles = [dashboard, meetings, tours, deals, leads, dates];
+  const tiles = [dashboard, meetings, tours, board, review, leads, dates];
   const reads: string[] = [];
   let inboxReads = 0;
+  let connections = 0;
   const { promise: snapshotTaken, resolve: confirmSnapshot } = Promise.withResolvers<void>();
   const { promise: holdRead, resolve: releaseRead } = Promise.withResolvers<void>();
   let holdNextDashboard = false;
-  const isInboxRead = (request: Request) =>
-    new URL(request.url()).pathname === "/mcp" && request.postDataJSON()?.params?.name === "read-home-inbox-v5";
+  const tileRead = (request: Request) => {
+    const path = new URL(request.url()).pathname;
+    return path === "/mcp" ? request.postDataJSON()?.params?.name : path;
+  };
+  const isInboxRead = (request: Request) => tileRead(request) === "read-home-inbox-v5";
   const page = await openBentoHome(t, {
     width: 1440,
     height: 900,
@@ -558,17 +564,26 @@ test("Home live notices refresh matching tiles and preserve an open draft until 
       return holdRead;
     },
     prepare: async (page) => {
-      await page.routeWebSocket("**/api/engine/live", connect);
+      await page.routeWebSocket(
+        (url) => url.pathname === "/api/engine/live",
+        (socket) => {
+          socket.onMessage((message) => {
+            if (message === "ping") socket.send("pong");
+          });
+          if (++connections === 1) connect(socket);
+          else reconnect(socket);
+        },
+      );
       page.on("request", (request) => {
-        const path = new URL(request.url()).pathname;
-        if (tiles.includes(path)) reads.push(path);
+        const read = tileRead(request);
+        if (tiles.includes(read)) reads.push(read);
         if (isInboxRead(request)) inboxReads++;
       });
     },
   });
-  const socket = await connected;
+  let socket = await connected;
   function readResponse(path: string) {
-    return page.waitForResponse((response) => new URL(response.url()).pathname === path, { timeout: 5000 });
+    return page.waitForResponse((response) => tileRead(response.request()) === path, { timeout: 5000 });
   }
   const rereads = tiles.map(readResponse);
   reads.length = 0;
@@ -593,25 +608,25 @@ test("Home live notices refresh matching tiles and preserve an open draft until 
   try {
     await snapshotTaken;
     inbox.push(replyDraftCard(101, "Review revised availability"));
-    const refreshedDates = readResponse(dates);
+    const refreshedDealsAndDates = Promise.all([dates, board, review].map(readResponse));
     sendNotice(2, "reply_draft");
     sendNotice(3, "reply_draft");
     sendNotice(4, "critical_date");
-    await refreshedDates;
-    assert.deepEqual(reads, [dashboard, dates]);
+    await refreshedDealsAndDates;
+    assert.deepEqual(reads.toSorted(), [dashboard, dates, board, review].sort());
   } finally {
     releaseRead();
   }
   await dialog.getByRole("link", { name: "Review revised availability" }).waitFor({ timeout: 5000 });
-  assert.deepEqual(reads, [dashboard, dates, dashboard]);
+  assert.deepEqual(reads.toSorted(), [dashboard, dates, board, review, dashboard].sort());
   await expect(editor).toHaveValue("Unsaved reply");
   await expect(editor).toBeFocused();
 
   for (const [seq, topic, expected] of [
-    [5, "deal", [dashboard, deals]],
+    [5, "deal", [dashboard, board, review, dates, tours]],
     [6, "calendar_agenda", [dashboard, meetings]],
     [7, "tour_plan", [tours]],
-    [8, "lead", [dashboard, leads]],
+    [8, "lead", [dashboard, leads, board, review]],
   ] as const) {
     reads.length = 0;
     const responses = expected.map(readResponse);
@@ -627,6 +642,26 @@ test("Home live notices refresh matching tiles and preserve an open draft until 
     .getByRole("link", { name: "Send updated tour plan" })
     .waitFor({ timeout: 5000 });
 
+  reads.length = 0;
+  await page.clock.runFor(61_000);
+  for (const tile of [board, review, dates, tours]) {
+    assert.equal(reads.includes(tile), false, `a quiet minute does not read ${tile}`);
+  }
+
+  await page.evaluate(() => {
+    Object.defineProperty(navigator, "onLine", { configurable: true, value: false });
+    window.dispatchEvent(new Event("offline"));
+    Reflect.deleteProperty(navigator, "onLine");
+    window.dispatchEvent(new Event("online"));
+  });
+  await expect.poll(() => connections).toBe(2);
+  socket = await reconnected;
+  assert.equal(new URL(socket.url()).searchParams.get("after"), "test:9");
+  const replayReads = [board, review, dates, tours].map(readResponse);
+  sendNotice(10, "deal");
+  socket.send(JSON.stringify({ type: "hello", epoch: "test", seq: 10 }));
+  await Promise.all(replayReads);
+
   await page.evaluate(() => {
     history.pushState(null, "", "/inbox?mode=live");
     dispatchEvent(new PopStateEvent("popstate"));
@@ -638,7 +673,7 @@ test("Home live notices refresh matching tiles and preserve an open draft until 
   await page.locator("#homeRoot [data-inbox-row]").first().waitFor();
   const readsAfterUnmount = inboxReads;
   assert.ok(readsAfterUnmount > 0);
-  sendNotice(10, "home_update");
+  sendNotice(11, "home_update");
   await page.clock.runFor(1000);
   assert.equal(inboxReads, readsAfterUnmount);
 });

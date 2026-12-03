@@ -6,13 +6,25 @@ import { chromium } from './browser-harness.mjs';
 import { createInvoiceFixture, invoiceTrackerFixture } from '../js/invoice-tracker-fixture.js';
 import worker from '../src/worker.js';
 const root = new URL('../', import.meta.url), today = '2026-10-02';
-async function open(t, { width = 1440, theme = 'dark', reducedMotion = 'no-preference', query = '', receipt = 'ok', engine } = {}) {
+async function open(t, {
+  width = 1440, theme = 'dark', reducedMotion = 'no-preference', query = '', receipt = 'ok',
+  engine, data = invoiceTrackerFixture(today), liveNotices = false,
+} = {}) {
   const browser = await chromium.launch({ args: [...CHROMIUM_SAFETY_ARGS] }); t.after(() => browser.close());
   const page = await browser.newPage({ viewport: { width, height: 960 }, timezoneId: 'UTC', reducedMotion });
   await page.addInitScript(theme => localStorage.setItem('dealroom-theme', theme), theme);
   await page.clock.install({ time: new Date(today + 'T17:00:00Z') });
   const errors = []; page.on('pageerror', error => errors.push(error.message));
-  const data = invoiceTrackerFixture(today); let failed = false, denied = false, reads = 0, writes = 0, csrf = 'synthetic-session'; const attempts = [], signInDestinations = [];
+  let failed = false, denied = false, reads = 0, writes = 0, csrf = 'synthetic-session'; const attempts = [], signInDestinations = [];
+  const connection = Promise.withResolvers();
+  let seq = 0;
+  if (liveNotices) {
+    await page.routeWebSocket('**/api/engine/live*', socket => {
+      socket.onMessage(message => { if (message === 'ping') socket.send('pong'); });
+      socket.send(JSON.stringify({ type: 'hello', epoch: 'fixture', seq }));
+      connection.resolve(socket);
+    });
+  }
   const routes = (await import("../js/routes.js")).routeContract.routes;
   await page.route('**/*', async route => {
     const url = new URL(route.request().url());
@@ -27,7 +39,10 @@ async function open(t, { width = 1440, theme = 'dark', reducedMotion = 'no-prefe
       const href = next.href.replaceAll('&', '&amp;').replaceAll('"', '&quot;');
       return route.fulfill({ contentType: 'text/html', body: `<a href="${href}">Continue to workspace</a>` });
     }
-    if (['/api/system-work/session','/auth/session'].includes(url.pathname)) return route.fulfill({ contentType: 'application/json', body: JSON.stringify({ csrf_token:csrf, actor: { slug: 'joe', display_name: 'Demo Partner' } }) });
+    if (['/api/system-work/session','/auth/session'].includes(url.pathname)) return route.fulfill({
+      headers: liveNotices ? { 'x-doctorcre-partner-sign-in': 'engine' } : {},
+      json: { csrf_token: csrf, actor: { slug: 'joe', display_name: 'Demo Partner' } },
+    });
     if (url.pathname === '/mcp') {
       const req = route.request().postDataJSON().params; let response = {};
       if (engine && ['read-invoice-tracker', 'record-commission-receipt'].includes(req.name)) {
@@ -53,12 +68,23 @@ async function open(t, { width = 1440, theme = 'dark', reducedMotion = 'no-prefe
     }
     if (url.pathname.startsWith('/api/') || url.pathname === '/app-release') return route.fulfill({ contentType: 'application/json', body: '{}' });
     const file = routes[url.pathname] || url.pathname.slice(1);
-    try { return route.fulfill({ body: await readFile(new URL(file, root)), contentType: /\.m?js$/.test(file) ? 'text/javascript' : file.endsWith('.css') ? 'text/css' : file.endsWith('.json') ? 'application/json' : 'text/html' }); }
+    try {
+      if (liveNotices && file === 'invoices.html') {
+        const html = await readFile(new URL(file, root), 'utf8');
+        return route.fulfill({ contentType: 'text/html', body: html.replace('<html ', '<html data-partner-sign-in="engine" ') });
+      }
+      return route.fulfill({ body: await readFile(new URL(file, root)), contentType: /\.m?js$/.test(file) ? 'text/javascript' : file.endsWith('.css') ? 'text/css' : file.endsWith('.json') ? 'application/json' : 'text/html' });
+    }
     catch { return route.fulfill({ status: 404, body: '' }); }
   });
   await page.goto(`http://localhost/invoices?mode=live${query}`);
   await page.waitForFunction(() => document.querySelector('[data-invoice], #invoiceNotice:not([hidden])'));
-  return { page, errors, attempts, signInDestinations, setReceipt(value) { receipt = value; }, get reads() { return reads; }, get writes() { return writes; }, setFailed(value) { failed = value; }, setDenied(value) { denied = value; }, update(fn) { fn(data); } };
+  return { page, errors, attempts, signInDestinations, setReceipt(value) { receipt = value; }, get reads() { return reads; }, get writes() { return writes; }, setFailed(value) { failed = value; }, setDenied(value) { denied = value; }, update(fn) { fn(data); },
+    async notice(topic, id) {
+      const socket = await connection.promise;
+      socket.send(JSON.stringify({ type: 'notice', topic, id, seq: ++seq, version: seq }));
+    },
+  };
 }
 test('phone invoice keeps its title and actions in view while details scroll', async t => {
   const { page } = await open(t, { width: 390 });
@@ -95,13 +121,26 @@ for (const width of [1440, 390, 320]) test(`invoice layout and wide detail at ${
   await page.locator('[data-status="awaiting"]').click(); assert.equal(await page.locator('[data-invoice]').count(), 1); await page.locator('[data-invoice]').click(); assert.match(await page.locator('#invoiceDetailFacts').innerText(), /Awaiting invoice/); assert.equal(await page.locator('#invoicePayment').isVisible(), false);
   await page.locator('#closeInvoiceDetail').click(); await page.locator('[data-status="unpaid"]').click(); await page.locator('[data-invoice]').first().click(); await page.locator('#invoicePaidDate').fill('2026-10-01'); await page.locator('#markInvoicePaid').click(); await page.waitForFunction(() => /Paid/.test(document.querySelector('#invoiceDetailFacts').textContent)); assert.equal(await page.locator('#invoicePayment').isVisible(), false); assert.deepEqual(errors, []);
 });
-test('filters, aging and automatic refresh preserve drafts and recover failed data', async t => {
-  const h = await open(t), page = h.page;
-  await page.locator('#invoiceSearch').fill('Cedar'); await page.locator('[data-invoice]').click(); await page.locator('#invoicePaidDate').fill('2026-09-30'); await page.locator('#invoiceOriginal summary').click();
-  h.update(data => { data.entries.find(row => row.name === 'Demo Cedar Expansion').gross_amount = '10000'; }); const reads = h.reads; await page.clock.runFor(61000); await page.waitForFunction(() => /10,000/.test(document.querySelector('#invoiceDetailFacts').textContent)); assert.ok(h.reads > reads); assert.equal(await page.locator('#invoicePaidDate').inputValue(), '2026-09-30'); assert.equal(await page.locator('#invoiceOriginal').getAttribute('open'), '');
+test('filters, aging and live notices preserve drafts and recover failed data', async t => {
+  const h = await open(t, { liveNotices: true }), page = h.page;
+  await page.locator('#invoiceSearch').fill('Cedar');
+  const invoice = page.locator('[data-invoice]');
+  const id = await invoice.getAttribute('data-invoice');
+  await invoice.click(); await page.locator('#invoicePaidDate').fill('2026-09-30'); await page.locator('#invoiceOriginal summary').click();
+  h.update(data => { data.entries.find(row => row.commission_id === id).gross_amount = '10000'; });
+  await h.notice('commission', id);
+  await page.waitForFunction(() => /10,000/.test(document.querySelector('#invoiceDetailFacts').textContent));
+  assert.equal(await page.locator('#invoicePaidDate').inputValue(), '2026-09-30');
+  assert.equal(await page.locator('#invoiceOriginal').getAttribute('open'), '');
+  const reads = h.reads;
+  await page.clock.fastForward(61_000);
+  assert.equal(h.reads, reads, 'a quiet minute does not read invoices in the background');
   await page.locator('#closeInvoiceDetail').click(); await page.locator('#clearInvoiceFilters').click(); await page.locator('#invoiceAging [data-age="2"]').click(); assert.equal(await page.locator('[data-invoice]').count(), 1); assert.match(await page.locator('[data-invoice]').innerText(), /Bay/); await page.locator('#allAges').click(); assert.equal(await page.locator('[data-invoice]').count(), 4);
   h.setFailed(true); await page.locator('#refreshInvoices').click(); await page.waitForFunction(() => !document.querySelector('#invoiceNotice').hidden); assert.equal(await page.locator('[data-invoice]').count(), 4); assert.match(await page.locator('#invoiceUpdated').innerText(), /Updated/);
-  h.setFailed(false); await page.clock.runFor(61000); await page.waitForFunction(() => document.querySelector('#invoiceNotice').hidden); assert.deepEqual(h.errors, []);
+  h.setFailed(false);
+  await h.notice('commission', id);
+  await page.waitForFunction(() => document.querySelector('#invoiceNotice').hidden);
+  assert.deepEqual(h.errors, []);
 });
 test('uncertain receipt reconciles without another write; conflict keeps the draft', async t => {
   const h = await open(t, { receipt: 'uncertain' }); await h.page.locator('[data-invoice]').first().click(); await h.page.locator('#markInvoicePaid').click(); await h.page.waitForFunction(() => /Paid/.test(document.querySelector('#invoiceDetailFacts').textContent)); assert.equal(h.writes, 1);
@@ -124,7 +163,7 @@ test('Mark paid clears the pending attempt when the engine refuses its fields', 
   assert.equal(await page.locator('#invoicePaidDate').inputValue(), '2026-09-30');
 });
 test('pending receipt confirmations remain attached to each invoice across popup changes', async t => {
-  const h = await open(t, { receipt: 'pending' }), page = h.page;
+  const h = await open(t, { receipt: 'pending', liveNotices: true }), page = h.page;
   const invoices = page.locator('[data-invoice]');
   const first = await invoices.nth(0).getAttribute('data-invoice');
   await invoices.nth(0).click(); await page.locator('#markInvoicePaid').click();
@@ -134,10 +173,12 @@ test('pending receipt confirmations remain attached to each invoice across popup
   await page.locator('#closeInvoiceDetail').click(); await invoices.nth(0).click();
   assert.equal(await page.locator('#markInvoicePaid').innerText(), 'Retry payment');
   h.update(data => { data.entries.find(row => row.commission_id === first).gross_amount = '9401'; });
-  await page.clock.runFor(61000); await page.waitForFunction(() => /9,401/.test(document.querySelector('#invoiceDetailFacts').textContent));
+  await h.notice('commission', first);
+  await page.waitForFunction(() => /9,401/.test(document.querySelector('#invoiceDetailFacts').textContent));
   assert.equal(h.writes, 2);
   h.update(data => { const row = data.entries.find(row => row.commission_id === first); row.status = 'received'; row.received_on = today; });
-  await page.clock.runFor(61000); await page.waitForFunction(() => document.querySelector('#invoicePayment').hidden);
+  await h.notice('commission_payment', first);
+  await page.waitForFunction(() => document.querySelector('#invoicePayment').hidden);
   await page.locator('#closeInvoiceDetail').click(); await page.locator('[data-invoice]').filter({ hasText: 'Demo Bay' }).click();
   assert.equal(await page.locator('#markInvoicePaid').innerText(), 'Retry payment'); assert.equal(h.writes, 2);
 });
@@ -152,14 +193,14 @@ for (const [key, title] of [
   [`awaiting:${awaitingDeal}`, 'Demo Meadow Renewal'],
 ]) test(`signing in after expiry reopens ${title} from a fresh authorized read`, async t => {
   const target = `/invoices?invoice=${encodeURIComponent(key)}`;
-  const h = await open(t);
-  h.update(data => { data.entries.find(row => row.name === 'Demo Meadow Renewal').deal_id = awaitingDeal; });
-  await h.page.goto(`http://localhost${target}&mode=live`);
+  const data = invoiceTrackerFixture(today);
+  data.entries.find(row => row.name === 'Demo Meadow Renewal').deal_id = awaitingDeal;
+  const h = await open(t, { data, query: `&invoice=${encodeURIComponent(key)}`, liveNotices: true });
   const drawer = h.page.locator('#invoiceDetail[open]');
   await drawer.getByText(title, { exact: true }).waitFor();
 
   h.setDenied(true);
-  await h.page.clock.runFor(61_000);
+  await h.notice('deal', data.entries.find(row => row.name === title).deal_id);
   await h.page.waitForURL(url => url.pathname === '/public-shell/session-ended.html');
   assert.equal(await h.page.getByText(title, { exact: true }).count(), 0);
   const reads = h.reads;
@@ -313,12 +354,15 @@ test('an unpaid amount recorded as zero still displays as money', async t => {
   assert.match(await h.page.locator('#invoiceTotals .owed').innerText(), /\$0.00/);
   assert.match(await h.page.locator('#invoiceAging [data-age="1"]').innerText(), /\$0.00/);
 });
-test('payment uncertainty offers explicit immutable replay across close, polling and reload',async t=>{
- const h=await open(t,{receipt:'pending'}),page=h.page;const key=await page.locator('[data-invoice]').first().getAttribute('data-invoice');
+test('payment uncertainty offers explicit immutable replay across close, live refresh and reload',async t=>{
+ const h=await open(t,{receipt:'pending',liveNotices:true}),page=h.page;const key=await page.locator('[data-invoice]').first().getAttribute('data-invoice');
  await page.locator('[data-invoice]').first().click();await page.locator('#invoicePaidDate').fill('2026-09-30');await page.locator('#markInvoicePaid').click();
  await page.waitForFunction(()=>document.querySelector('#markInvoicePaid').textContent==='Retry payment');
  await page.locator('#closeInvoiceDetail').click();await page.locator(`[data-invoice="${key}"]`).click();assert.equal(await page.locator('#invoicePaidDate').inputValue(),'2026-09-30');
- await page.clock.runFor(93000);assert.equal(h.writes,1);assert.equal(await page.locator('#markInvoicePaid').isEnabled(),true);
+ h.update(data => { data.entries.find(row => row.commission_id === key).gross_amount = '9401'; });
+ await h.notice('commission', key);
+ await page.waitForFunction(() => /9,401/.test(document.querySelector('#invoiceDetailFacts').textContent));
+ assert.equal(h.writes,1);assert.equal(await page.locator('#markInvoicePaid').isEnabled(),true);
  await page.reload();await page.locator(`[data-invoice="${key}"]`).click();assert.equal(await page.locator('#invoicePaidDate').inputValue(),'2026-09-30');assert.equal(await page.locator('#invoicePaidDate').isDisabled(),true);
  h.setReceipt('ok');await page.locator('#markInvoicePaid').click();await page.waitForFunction(()=>document.querySelector('#invoicePayment').hidden);
  assert.equal(h.writes,2);assert.deepEqual(h.attempts[1],h.attempts[0]);assert.deepEqual(h.errors,[]);
@@ -619,9 +663,10 @@ test('hung payment becomes recoverable after the write deadline without an autom
  assert.equal(h.writes,1);assert.equal(await h.page.locator('#markInvoicePaid').isEnabled(),true);
 });
 test('phone focus survives automatic invoice removal and filtered-out row repaint',async t=>{
- const h=await open(t,{width:320}),page=h.page;
+ const h=await open(t,{width:320,liveNotices:true}),page=h.page;
  await page.locator('[data-invoice]').first().click();h.update(data=>{data.entries=data.entries.filter(row=>row.name!=='Demo Cedar Expansion');});
- await page.clock.runFor(61000);await page.waitForFunction(()=>!document.querySelector('#invoiceDetail').open);
+ await h.notice('deal', 'demo-invoice-deal-4');
+ await page.waitForFunction(()=>!document.querySelector('#invoiceDetail').open);
  assert.equal(await page.evaluate(()=>document.activeElement===document.querySelector('#refreshInvoices')),true);
  await page.locator('[data-invoice]').first().focus();await page.evaluate(()=>{const input=document.querySelector('#invoiceSearch');input.value='no match';input.dispatchEvent(new Event('input'));});
  assert.equal(await page.evaluate(()=>document.activeElement===document.querySelector('#refreshInvoices')),true);

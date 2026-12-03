@@ -356,7 +356,7 @@ export function mountSearch({ client: searchClient, storage: storageImpl } = {})
     refresh: ({ signal }) => read({ push: false, signal }),
     shouldRefresh: () => queryIsSendable(view.query),
   });
-  mountAutoRefresh({ document, window: globalThis.window, refresh: liveRefresh.refresh, shouldRefresh: () => Boolean(view.query) });
+  mountAutoRefresh({ document, window: globalThis.window, refresh: liveRefresh.refresh, shouldRefresh: () => Boolean(view.query), periodic: false });
   const address = restoreFromAddress({ reread: false, query: typedQuery || undefined });
   liveRefresh.refresh();
   return { view, address };

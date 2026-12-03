@@ -90,7 +90,7 @@ const surfaces: Record<string, Surface> = {
   },
   Invoices: {
     path: "/invoices",
-    topic: "commission_payment",
+    topic: "deal",
     endpoint: "/mcp",
     tool: "read-invoice-tracker",
     payload: (name) => {
@@ -117,6 +117,10 @@ async function liveTab(page: Page) {
             this.onmessage?.(new MessageEvent("message", { data: JSON.stringify(event.detail) }));
           }
         });
+      }
+
+      send(message: string) {
+        if (message === "ping") this.onmessage?.(new MessageEvent("message", { data: "pong" }));
       }
 
       close() {
@@ -289,6 +293,35 @@ test("signed-in pages reread their own records on live notices", async (t) => {
       }
       assert.equal(await reads(), "3");
 
+      if (label === "Search" || label === "Invoices") {
+        await page.clock.runFor(61_000);
+        assert.equal(await reads(), "3", "a quiet minute does not read in the background");
+
+        for (const event of ["visibilitychange", "focus", "online"]) {
+          name = `Example ${event} Practice`;
+          await page.evaluate((event) => {
+            if (event === "visibilitychange") {
+              Object.defineProperties(document, {
+                visibilityState: { configurable: true, value: "hidden" },
+                hidden: { configurable: true, value: true },
+              });
+              document.dispatchEvent(new Event(event));
+              Reflect.deleteProperty(document, "visibilityState");
+              Reflect.deleteProperty(document, "hidden");
+              document.dispatchEvent(new Event(event));
+            } else {
+              window.dispatchEvent(new Event(event));
+            }
+          }, event);
+          await expect(page.getByText(name, { exact: true }).first()).toBeVisible();
+        }
+        name = "Example Manually Refreshed Practice";
+        await page
+          .getByRole("button", { name: label === "Invoices" ? "Refresh invoices" : "Search", exact: true })
+          .click();
+        await expect(page.getByText(name, { exact: true }).first()).toBeVisible();
+      }
+
       if (label === "Search") {
         await t.test("keeps focus when the same party moves from Organizations to Clients", async () => {
           const party = {
@@ -320,6 +353,20 @@ test("signed-in pages reread their own records on live notices", async (t) => {
             .getByRole("link", { name: party.name, exact: true });
           await expect(client).toHaveAttribute("href", "/clients?record=demo-party");
           await expect(client).toBeFocused();
+
+          payloadOverride = {
+            ...results(["client"]),
+            files: [
+              { id: "demo-file", name: "Example floor plan.pdf", deal_id: "demo-deal", deal_name: "Example lease" },
+            ],
+          };
+          const reread = page.waitForResponse(
+            (response) =>
+              new URL(response.url()).pathname === surface.endpoint &&
+              response.request().postDataJSON()?.params?.name === surface.tool,
+          );
+          await frame(page, notice("document", 5));
+          assert.equal((await reread).ok(), true);
         });
       }
     });

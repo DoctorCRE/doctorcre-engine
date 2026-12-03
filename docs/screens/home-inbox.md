@@ -87,7 +87,7 @@ What the assistant could not settle alone. The goal is zero.
 
 ## Refresh and failures
 
-- [ ] Home checks for changes on its existing one-minute schedule while visible and online. A scheduled refresh adds new rows and removes finished rows in place. Existing rows keep their identity and relative order. The refresh preserves scroll position, keyboard focus, the open item, and unsaved edits. If an open item finishes elsewhere, the pane reports that it finished and **Next** moves on.
+- [ ] The Inbox, meetings, and Leads check for changes once a minute while visible and online. Deals, Coming up, and planned tours refresh when the live channel sends a notice. A refresh adds new rows and removes finished rows in place. Existing rows keep their identity and relative order. The refresh preserves scroll position, keyboard focus, the open item, and unsaved edits. If an open item finishes elsewhere, the pane reports that it finished and **Next** moves on.
 - [ ] If a read fails, its tile reports which information is unavailable and keeps the last successful view when one exists. One tile's failure leaves the other tiles usable.
 
 ## Every item
