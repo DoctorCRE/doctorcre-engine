@@ -132,7 +132,11 @@ function selectPlacements(
 						]),
 					])
 				: eb("s.common", "=", true),
-		);
+		)
+		.orderBy(
+			sql`array_position(${playbookPhases.map(({ id }) => id)}::text[], s.phase)`,
+		)
+		.orderBy("s.position");
 }
 
 async function dealFacts(db: Transaction<DB>, id: string) {
