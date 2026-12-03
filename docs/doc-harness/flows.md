@@ -46,6 +46,8 @@ An answered turn can hold a proposal without a business save. The app sends the 
 
 ### Why Doc acted on a reply draft
 
+A completed reply proposal stores a plain-text reason and exact evidence references including the bound email. When a partner confirms, the original result and timestamp come from the existing confirmation receipt.
+
 In F3, save a basis with the validated `reply_draft` proposal in `doc_turn.answer`. It contains one plain-text sentence, exact source references by kind and ID, and any knowledge or ontology revisions the proposal used. Require the proposal's target email in the source list. Check every source against the current claim's validated answer sources. Check knowledge references against `doc_knowledge_revision` pins and ontology references against the turn's validated [definition pins](tools.md#read-the-ontology) in the same commit. Reject invalid references under F3's completion rules. The engine supplies source labels and links. The reason describes the proposed reply, even when the partner edits it before saving.
 
 In F4, display **Why Doc acted** as an expandable detail on the reply card and on its saved result when the partner reopens the chat. The detail shows these fields.

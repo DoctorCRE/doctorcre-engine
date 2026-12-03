@@ -15,6 +15,7 @@ import { readNextLeadDetail } from "./leads/detail.ts";
 import type { DB } from "./next-database.d.ts";
 import { ACTING_USER } from "./next-save.ts";
 import { readOldRecordNames } from "./old-record-names.ts";
+import { isArguments } from "./save-door.ts";
 import {
 	partySearchDealIds,
 	readSearchRecords,
@@ -237,7 +238,9 @@ const sharingContext = z.union([
 ]);
 const privateEmailProposal = z.object({
 	proposal: z.union([
-		z.object({ kind: z.enum(["new_email", "new_email_revision"]) }),
+		z.object({
+			kind: z.enum(["new_email", "new_email_revision", "reply_draft"]),
+		}),
 		z.object({
 			kind: z.literal("save_plan"),
 			lines: z
@@ -285,6 +288,7 @@ export function prepareDocShareTurn(turn: ShareTurn) {
 	if (
 		turn.has_question_files ||
 		recordSkillAnswer.safeParse(turn.answer).success ||
+		(isArguments(turn.answer) && turn.answer.ontology_observed !== undefined) ||
 		privateEmailProposal.safeParse(turn.answer).success
 	)
 		return { evidence: null, view: null };

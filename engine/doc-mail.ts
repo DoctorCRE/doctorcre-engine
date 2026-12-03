@@ -457,3 +457,14 @@ export async function projectEmailQuoteContext(
 	);
 	return projected ?? { kind: "email", unavailable: true };
 }
+
+export async function readCanonicalDocMail(
+	db: Transaction<DB>,
+	owner: string,
+	id: string,
+) {
+	const mail = await readDocMail(db, owner, id, false);
+	if (!mail) return;
+	const { sourceActivity } = await readHomeEmailThread(db, owner, id);
+	if (sourceActivity?.id === id) return mail.record;
+}

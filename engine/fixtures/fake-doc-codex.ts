@@ -34,7 +34,14 @@ export async function fixtureWorkflow(turn?: {
 	]);
 	const recordContext = target.extend({ kind: z.enum(["deal", "email"]) });
 	const bound = workflowContext.safeParse(turn.context);
-	if (bound.success) return bound.data;
+	if (bound.success) {
+		const comparison = /^Compare fixture follow-up ([1-6])$/.exec(
+			turn.question,
+		);
+		return bound.data.kind === "deal" && comparison
+			? { ...bound.data, comparison: Number(comparison[1]) }
+			: bound.data;
+	}
 	const picked = recordContext.safeParse(turn.context).data;
 	if (!picked) return;
 	if (
@@ -158,12 +165,118 @@ export async function answerContinuity(
 	};
 }
 
+async function answerFollowUpPair(
+	tool: Awaited<ReturnType<typeof workflowTool>>,
+	id: string,
+	comparison: number,
+) {
+	const { z } = await import("zod");
+	const source = z.object({ source: z.string() });
+	const finish = (kind: string, text: string, sources: unknown[]) =>
+		tool("validate_answer", { kind, text, sources, proposal: null });
+	const matches = z
+		.array(
+			source.extend({
+				phase: z.string().optional(),
+				owner: z.string().optional(),
+			}),
+		)
+		.parse(
+			await tool("find", {
+				kind: "deal",
+				query: comparison === 4 ? "Example matching deals" : id,
+			}),
+		);
+	if (comparison === 4) {
+		assert.equal(matches.length, 2);
+		return finish(
+			"clarification",
+			matches.map(({ phase, owner }) => `${phase} · ${owner}`).join("; ") +
+				". Which deal?",
+			matches.map(({ source }) => source),
+		);
+	}
+	const match = matches[0];
+	assert.ok(match);
+	const facts = z
+		.object({
+			client: z
+				.object({ label: z.string().optional(), name: z.string().optional() })
+				.nullable(),
+			listing_agents: z.array(
+				z.object({ label: z.string().optional(), name: z.string().optional() }),
+			),
+			next_steps: z.array(z.object({ what: z.string(), due_on: z.string() })),
+			activity: z.array(z.object({ summary: z.string() })),
+			path_evidence: z.array(z.unknown()).optional(),
+		})
+		.parse(
+			await tool("read", {
+				source: match.source,
+				paths: [
+					"deal_client",
+					"deal_listing_agents",
+					"deal_open_steps",
+					"deal_recent_activity",
+				],
+			}),
+		);
+	const sources: unknown[] = [match.source, ...(facts.path_evidence ?? [])];
+	if (comparison === 6) {
+		assert.equal(
+			await tool("read_mail", {
+				activity_id: "72000000-0000-4000-8000-000000000063",
+			}),
+			null,
+		);
+		return finish(
+			"clarification",
+			"Open an accessible email review to use it for this reply.",
+			sources,
+		);
+	}
+	if (comparison === 5) {
+		const guidance = z
+			.object({
+				guidance: z.array(z.object({ notes: z.string(), evidence: source })),
+			})
+			.parse(
+				await tool("read_guidance", { topic: "deal_follow_up", deal_id: id }),
+			);
+		assert.equal(guidance.guidance.length, 1);
+		return finish(
+			"answer",
+			[
+				...facts.activity.map(({ summary }) => summary),
+				...guidance.guidance.map(({ notes }) => notes),
+			].join(" "),
+			[...sources, ...guidance.guidance.map(({ evidence }) => evidence.source)],
+		);
+	}
+	const agents = facts.listing_agents.map(({ name, label }) => label ?? name);
+	const text = [
+		facts.client?.label ?? facts.client?.name,
+		agents.length ? agents.join(", ") : "Listing agent unknown",
+		...facts.next_steps.map(({ what, due_on }) => `${what} by ${due_on}`),
+		...(agents.length !== 1 ? ["Which listing agent?"] : []),
+	]
+		.filter(Boolean)
+		.join(". ");
+	return finish(
+		agents.length === 1 ? "answer" : "clarification",
+		text,
+		sources,
+	);
+}
+
 export async function answerWorkflow(
 	turn: NonNullable<Awaited<ReturnType<typeof fixtureWorkflow>>>,
 	url: string,
 	claim: string,
 ) {
 	const tool = await workflowTool(url, claim);
+	if ("comparison" in turn && turn.comparison)
+		return answerFollowUpPair(tool, turn.id, turn.comparison);
 	const { z } = await import("zod");
 	const source = z.object({ source: z.string() });
 	const evidence = z.object({ evidence: source });
@@ -277,6 +390,10 @@ export async function answerWorkflow(
 			source: mail.source,
 			subject: `Re: ${mail.subject}`,
 			body: "Thanks. Thursday at 2 p.m. Central works for the tour.",
+			basis: {
+				reason: "The message asks to schedule a tour.",
+				evidence: [{ kind: "email", id: activityId }],
+			},
 		});
 		text = "I prepared a reply to the selected email.";
 	} else {
@@ -653,7 +770,7 @@ if (import.meta.main && command === "--version") {
 		);
 		assert.match(
 			mcp ?? "",
-			/enabled_tools=\["find","find_vendors","read","mail_priorities","read_document_text","read_attachment","read_mail","read_playbook","read_guidance","search_knowledge","read_knowledge_items","draft_from_template","draft_from_file_template","stage_skill_result","propose_save","validate_answer"\]/,
+			/enabled_tools=\["find","find_vendors","read_metric","read","mail_priorities","read_document_text","read_attachment","read_mail","read_playbook","read_guidance","search_knowledge","read_knowledge_items","draft_from_template","draft_from_file_template","stage_skill_result","propose_save","validate_answer"\]/,
 		);
 		if (!loopback)
 			assert.equal(process.env.DOC_LINK_CREDENTIAL, "x".repeat(43));

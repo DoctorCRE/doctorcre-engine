@@ -10,6 +10,7 @@ import {
 	saveKnowledgeDraftConfirmation,
 	withoutKnowledgeDraftContext,
 } from "./doc-knowledge-draft.ts";
+import { readCanonicalDocMail } from "./doc-mail.ts";
 import { preferenceAnswer, writeDocPreference } from "./doc-preferences.ts";
 import {
 	docPlanLineId,
@@ -21,6 +22,12 @@ import {
 	saveDocRecord,
 	undoDocPlanLine,
 } from "./doc-record-save.ts";
+import {
+	assertDraftReadable,
+	docEvidenceAccess,
+	replyBasis,
+	replyTarget,
+} from "./doc-reply-evidence.ts";
 import {
 	completeDocArtifact,
 	type DocSkillBindings,
@@ -64,6 +71,7 @@ const replyAnswer = z.object({
 		}),
 		revisionEdits.required().extend({
 			kind: z.literal("reply_draft"),
+			basis: replyBasis.optional(),
 			target: z.object({
 				ref: z.object({ kind: z.literal("email"), id: uuid }),
 			}),
@@ -188,9 +196,10 @@ export async function confirmDocSave(
 				conversation_id: string;
 				owner_user_id: string;
 				confirmation_key: string | null;
+				share_sources: unknown;
 				state: string;
 			}>`
-				select answer, context, conversation_id, owner_user_id, confirmation_key, state from doc_turn
+				select answer, context, conversation_id, owner_user_id, confirmation_key, share_sources, state from doc_turn
 				where id = ${turn_id} and owner_user_id = ${ACTING_USER} for update
 			`.execute(tx);
 			if (!turn) return fail(404, "not_found");
@@ -263,6 +272,8 @@ export async function confirmDocSave(
 					await saveDocRecord(tx, turn.answer, edits, idempotency_key),
 				);
 			if (proposal.kind === "reply_draft") {
+				const access = await docEvidenceAccess(tx, turn.owner_user_id, turn);
+				if (!access.safe) return fail(404, "not_found");
 				const { subject, body } = readDocEdits(revisionEdits, edits);
 				// The draft's origin trigger checks the turn's key before the insert.
 				await markConfirmed();
@@ -310,6 +321,30 @@ export async function confirmDocSave(
 		200,
 		undefined,
 		{ partnerReceipt: true },
+		async (tx, { turn_id }, response) => {
+			const { result } = response;
+			if (
+				!isArguments(result) ||
+				result.kind !== "reply_draft" ||
+				!isUuid(result.id)
+			)
+				return response;
+			const turn = await tx
+				.selectFrom("doc_turn")
+				.select(["answer", "owner_user_id"])
+				.where("id", "=", turn_id)
+				.where("owner_user_id", "=", ACTING_USER)
+				.executeTakeFirst();
+			const target = replyTarget(turn?.answer);
+			if (
+				!turn ||
+				!target ||
+				!(await readCanonicalDocMail(tx, turn.owner_user_id, target)) ||
+				!(await assertDraftReadable(tx, turn.owner_user_id, result.id))
+			)
+				return fail(404, "not_found");
+			return response;
+		},
 	);
 }
 

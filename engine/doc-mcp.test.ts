@@ -89,6 +89,7 @@ test("the engine speaks MCP only to the link credential and its current private 
 			"draft_from_template",
 			"find",
 			"find_vendors",
+			"read_metric",
 			"read",
 			"mail_priorities",
 			"read_document_text",
@@ -797,6 +798,10 @@ test("Doc cites the exact authorized mail review and treats the message as evide
 		kind: "reply_draft",
 		subject: "Re: Tour",
 		body: "See you at 3.",
+		basis: {
+			reason: "The message confirms a time.",
+			evidence: [{ kind: "email", id: mail }],
+		},
 	};
 	const proposed = await tool(request, "propose_save", { ...reply, source });
 	assert.deepEqual(proposed, { ...reply, target: answer.sources[0] });
@@ -832,7 +837,15 @@ test("Doc's link can propose a reply but cannot approve or send it", async () =>
 	const request = send(credential, await claim(other));
 	const source = `email:${foreignMail}`;
 	await tool(request, "read_mail", { activity_id: foreignMail });
-	const reply = { source, subject: "Re: Foreign subject", body: "Sent." };
+	const reply = {
+		source,
+		subject: "Re: Foreign subject",
+		body: "Sent.",
+		basis: {
+			reason: "The message requests confirmation.",
+			evidence: [{ kind: "email", id: foreignMail }],
+		},
+	};
 	const to = "tour@example.test";
 	const proposed = await tool(request, "propose_save", {
 		kind: "reply_draft",
@@ -893,6 +906,10 @@ test("a new reply requires an exact mail read and keeps the Home launch on that 
 		kind: "reply_draft",
 		subject: "Re: Tour",
 		body: "See you there.",
+		basis: {
+			reason: "The message asks for a reply.",
+			evidence: [{ kind: "email", id: foreignMail }],
+		},
 	};
 	await tool(
 		request,

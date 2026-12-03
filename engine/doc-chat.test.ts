@@ -1322,6 +1322,10 @@ test("Doc proposes a reply without revealing the existing draft ID", async () =>
 		source: message.source,
 		subject: "Re: Example email",
 		body: "Thanks for the update.",
+		basis: {
+			reason: "The message gives an update.",
+			evidence: [{ kind: "email", id: mail }],
+		},
 	});
 	assert.ok(!proposed.isError, JSON.stringify(proposed));
 	assert.ok(!JSON.stringify(proposed).includes(draft));

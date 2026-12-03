@@ -2,13 +2,13 @@
 
 ## Columns
 
-| Name            | Type    | Default | Nullable | Extra Definition                            | Children | Parents                                             | Comment |
-| --------------- | ------- | ------- | -------- | ------------------------------------------- | -------- | --------------------------------------------------- | ------- |
-| key             | text    |         | false    |                                             |          | [next.ontology_revision](next.ontology_revision.md) |         |
-| kind            | text    |         | false    |                                             |          | [next.ontology_revision](next.ontology_revision.md) |         |
-| release_key     | text    |         | false    |                                             |          | [next.ontology_release](next.ontology_release.md)   |         |
-| revision_status | text    |         | true     | GENERATED ALWAYS AS 'approved'::text STORED |          | [next.ontology_revision](next.ontology_revision.md) |         |
-| version         | integer |         | false    |                                             |          | [next.ontology_revision](next.ontology_revision.md) |         |
+| Name            | Type    | Default | Nullable | Extra Definition                            | Children                                                    | Parents                                             | Comment |
+| --------------- | ------- | ------- | -------- | ------------------------------------------- | ----------------------------------------------------------- | --------------------------------------------------- | ------- |
+| key             | text    |         | false    |                                             | [next.doc_ontology_revision](next.doc_ontology_revision.md) | [next.ontology_revision](next.ontology_revision.md) |         |
+| kind            | text    |         | false    |                                             | [next.doc_ontology_revision](next.doc_ontology_revision.md) | [next.ontology_revision](next.ontology_revision.md) |         |
+| release_key     | text    |         | false    |                                             | [next.doc_ontology_revision](next.doc_ontology_revision.md) | [next.ontology_release](next.ontology_release.md)   |         |
+| revision_status | text    |         | true     | GENERATED ALWAYS AS 'approved'::text STORED |                                                             | [next.ontology_revision](next.ontology_revision.md) |         |
+| version         | integer |         | false    |                                             | [next.doc_ontology_revision](next.doc_ontology_revision.md) | [next.ontology_revision](next.ontology_revision.md) |         |
 
 ## Viewpoints
 
@@ -20,6 +20,7 @@
 
 | Name                                                            | Type        | Definition                                                                                                 |
 | --------------------------------------------------------------- | ----------- | ---------------------------------------------------------------------------------------------------------- |
+| ontology_release_revision_exact_member                          | UNIQUE      | UNIQUE (release_key, kind, key, version)                                                                   |
 | ontology_release_revision_key_not_null                          | n           | NOT NULL key                                                                                               |
 | ontology_release_revision_kind_key_version_revision_status_fkey | FOREIGN KEY | FOREIGN KEY (kind, key, version, revision_status) REFERENCES ontology_revision(kind, key, version, status) |
 | ontology_release_revision_kind_not_null                         | n           | NOT NULL kind                                                                                              |
@@ -30,9 +31,10 @@
 
 ## Indexes
 
-| Name                           | Definition                                                                                                                |
-| ------------------------------ | ------------------------------------------------------------------------------------------------------------------------- |
-| ontology_release_revision_pkey | CREATE UNIQUE INDEX ontology_release_revision_pkey ON next.ontology_release_revision USING btree (release_key, kind, key) |
+| Name                                   | Definition                                                                                                                                 |
+| -------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------ |
+| ontology_release_revision_exact_member | CREATE UNIQUE INDEX ontology_release_revision_exact_member ON next.ontology_release_revision USING btree (release_key, kind, key, version) |
+| ontology_release_revision_pkey         | CREATE UNIQUE INDEX ontology_release_revision_pkey ON next.ontology_release_revision USING btree (release_key, kind, key)                  |
 
 ## Triggers
 

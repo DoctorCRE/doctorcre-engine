@@ -373,6 +373,10 @@ test("a picked deal scopes reply and knowledge reads for unfiled mail", async (t
 				source: message.source,
 				subject: "Re: Tour",
 				body: "See you at three.",
+				basis: {
+					reason: "The email proposes a time.",
+					evidence: [{ kind: "email", id: mail }],
+				},
 			})
 		).target.ref.id,
 		mail,

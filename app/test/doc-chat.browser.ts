@@ -8332,3 +8332,79 @@ for (const kind of ["website_preview", "website_publish", "loi_comparison"] as c
     await expect(approve).toHaveCount(0);
   });
 }
+
+test("Why Doc acted reopens a saved reply and hides revoked sources and draft links", async (t) => {
+  const email = "00000000-0000-4000-8000-000000000141";
+  const draft = "00000000-0000-4000-8000-000000000151";
+  const reviewHref = `/inbox/card/reply_draft%3A${draft}`;
+  const target = {
+    ref: { kind: "email", id: email },
+    label: "Example review marker",
+    href: "/inbox/card/suggestion%3Aexample",
+  };
+  const ontology = { release_key: "example-doc-1", kind: "relationship", key: "deal_client", version: 1 };
+  const definitionHref = `/api/engine/doc/turns/${answeredTurn.id}/ontology/example-doc-1/relationship/deal_client/1`;
+  const pin = {
+    ref: { kind: "ontology", id: "example-doc-1/relationship/deal_client/1" },
+    definition: ontology,
+    label: "Deal client",
+    href: definitionHref,
+  };
+  const reason = "The message asks for an example visit.";
+  let hidden = false;
+  const { page, origin } = await docChatFixture(t, (request) => {
+    const path = new URL(request.url).pathname;
+    if (path === definitionHref)
+      return Response.json({
+        definition: { ...ontology, label: "Deal client", definition: "The original published example definition." },
+      });
+    if (path.endsWith(`/doc/conversations/${id}`))
+      return Response.json({
+        conversation,
+        turns: [
+          {
+            ...answeredTurn,
+            idempotency_key: answeredTurn.id,
+            answer: hidden
+              ? { kind: "answer", text: null, sources: [], proposal: null }
+              : { kind: "answer", text: reason, sources: [target, pin], proposal: null },
+            confirmation: hidden ? null : { kind: "reply_draft", id: draft, href: reviewHref, existing: false },
+            why_doc_acted: {
+              target: hidden ? null : target,
+              evidence: hidden ? [] : [target, pin],
+              reason: hidden ? null : reason,
+              actor_user_id: id,
+              actor_name: "Example partner",
+              confirmed_at: created_at,
+              outcome: { kind: "saved", version: 1, ...(!hidden && { id: draft, href: reviewHref }) },
+            },
+            ...(hidden && { evidence_unavailable: "source" }),
+          },
+          { ...answeredTurn, id: draft, position: 2, idempotency_key: draft },
+        ],
+        child_jobs: [],
+      });
+    if (path.endsWith("/doc/conversations")) return Response.json({ conversations: [conversation], next_before: null });
+    return Response.json({}, { status: 404 });
+  });
+  await page.goto(`${origin}/doc-chats?mode=live&chat=${id}`);
+  const disclosure = page.getByText("Why Doc acted", { exact: true });
+  await expect(disclosure).toHaveCount(1);
+  await disclosure.focus();
+  await page.keyboard.press("Enter");
+  const card = page.locator("details").filter({ has: disclosure });
+  await expect(card.getByText("Draft saved · Version 1")).toBeVisible();
+  await expect(card.getByText("Example partner", { exact: false })).toBeVisible();
+  await expect(card.getByRole("link", { name: "Open reply review" })).toHaveAttribute("href", reviewHref);
+  await card.getByRole("link", { name: "Deal client · Version 1" }).click();
+  await expect(card.getByText("The original published example definition.")).toBeVisible();
+
+  hidden = true;
+  await page.reload();
+  await disclosure.click();
+  await expect(card.getByText("Draft unavailable", { exact: false })).toBeVisible();
+  await expect(page.getByText(reason)).toHaveCount(0);
+  await expect(page.getByText(target.label)).toHaveCount(0);
+  await expect(page.locator(`a[href="${reviewHref}"]`)).toHaveCount(0);
+  await expect(page.locator(`a[href="${definitionHref}"]`)).toHaveCount(0);
+});

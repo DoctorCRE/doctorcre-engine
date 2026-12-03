@@ -9,6 +9,7 @@ import {
 	saveIntroductions,
 	validateIntroductions,
 } from "./activity/introduction-judgment.ts";
+import { attempt } from "./calendar/snapshot.ts";
 import type { JsonObject } from "./database.d.ts";
 import {
 	documentClauseContext,
@@ -60,6 +61,12 @@ import {
 	secondOpinionChoice,
 } from "./doc-models.ts";
 import {
+	definitionOnlyEvidence,
+	type OntologyObservation,
+	ontologyKey,
+	saveDocOntologyPins,
+} from "./doc-ontology.ts";
+import {
 	proposeDocPreference,
 	readDocClaimPreferences,
 } from "./doc-preferences.ts";
@@ -87,6 +94,7 @@ import {
 import type { LiveChannelBinding } from "./live/session.ts";
 import { backupGraceMinutes } from "./live/timers.ts";
 import type { DB } from "./next-database.d.ts";
+import { readDocPublication } from "./ontology/connections.ts";
 
 const clearClaim = { claim_id: null, claim_until: null, claim_state: null };
 const clearJudgmentClaim = {
@@ -506,6 +514,18 @@ async function claimDocTurn(
 		await promoteWaiting(tx, owner_user_id, [conversation_id]);
 		return null;
 	}
+	const publication = await attempt(tx, () => readDocPublication(tx));
+	const ontology_publication = publication?.paths.length
+		? publication
+		: undefined;
+	if (ontology_publication)
+		await tx
+			.updateTable("doc_turn")
+			.set({
+				claim_state: sql`claim_state || jsonb_build_object('ontology_publication', ${JSON.stringify(ontology_publication)}::jsonb)`,
+			})
+			.where("id", "=", turn.id)
+			.execute();
 	const preference_details = await readDocClaimPreferences(tx);
 	const context = withoutKnowledgeDraftContext(turn.context);
 	const revision = docEmailContext.safeParse(context).data;
@@ -635,6 +655,7 @@ async function claimDocTurn(
 			? { ...modelTurn, context: access.unavailable }
 			: modelTurn,
 		preference_details,
+		...(ontology_publication && { ontology_publication }),
 		...model,
 		...dispatch,
 	};
@@ -1485,6 +1506,7 @@ export async function finishDocTurn(
 
 	let answer: JsonObject | RawBuilder<JsonObject> | null = null;
 	let proposal: unknown;
+	let ontologyPins: OntologyObservation[] = [];
 	let update: DocSkillUpdateKind | undefined;
 	if (kind === "answered") {
 		const comparison = comparisonContext.safeParse(
@@ -1502,17 +1524,57 @@ export async function finishDocTurn(
 					context: turn.context,
 					tourDeal: tour?.id,
 					readOnly: turn.read_only,
+					turnId: turn.id,
 				},
 			);
 			proposal = validated.proposal;
+			const observed = turn.claim_state.ontology_observed ?? [];
+			const ontology = [
+				...observed,
+				...definitionOnlyEvidence(
+					turn.claim_state.ontology_publication,
+					validated.text,
+				)
+					.map(({ observation }) => observation)
+					.filter(
+						({ definition }) =>
+							!observed.some(
+								(item) =>
+									ontologyKey(item.definition) === ontologyKey(definition),
+							),
+					),
+			];
+			const cited = new Set(
+				validated.sources.flatMap((source) =>
+					"definition" in source ? [ontologyKey(source.definition)] : [],
+				),
+			);
+			ontologyPins = ontology.filter(({ definition }) =>
+				cited.has(ontologyKey(definition)),
+			);
+			const withProvenance = {
+				...validated,
+				...(ontology.length && { ontology_observed: ontology }),
+				...(validated.proposal?.kind === "reply_draft" && {
+					reply_observed: unionDocObservations(
+						continuity?.evidence.observed ?? [],
+						turn.claim_state.observed_knowledge ?? [],
+						Object.values(turn.claim_state.sources).map((source) => ({
+							...source.ref,
+							...(source.ref.kind === "knowledge" &&
+								"version" in source && { version: source.version }),
+						})),
+					),
+				}),
+			};
 			if (!turn.read_only) {
 				if (validated.kind === "clarification") update = "doc_skill_question";
 				if (validated.kind === "answer" && proposal === null)
 					update = "doc_skill_result";
 			}
 			const attributed = run_with
-				? { ...validated, answered_model: run_with }
-				: validated;
+				? { ...withProvenance, answered_model: run_with }
+				: withProvenance;
 			answer =
 				"stops" in validated
 					? sql<JsonObject>`${JSON.stringify(attributed)}::jsonb ||
@@ -1646,6 +1708,8 @@ export async function finishDocTurn(
 	if (state !== "queued")
 		await promoteWaiting(tx, owner, [turn.conversation_id]);
 	if (state === "answered") {
+		if (transcriptAccepted && ontologyPins.length)
+			await saveDocOntologyPins(tx, turn.id, ontologyPins);
 		if (transcriptAccepted) await saveDocEmailResult(tx, turn, proposal);
 		if (transcriptAccepted && update)
 			await saveDocSkillUpdate(tx, update, { turn_id: turn.id, owner });

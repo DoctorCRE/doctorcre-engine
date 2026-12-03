@@ -99,6 +99,7 @@ type Backend = {
 const docTools = [
 	"find",
 	"find_vendors",
+	"read_metric",
 	"read",
 	"mail_priorities",
 	"read_document_text",

@@ -79,7 +79,7 @@ const introductions = sql<
 	where i.deal_id = deals.id)`;
 
 // The deals whose client is the client or one of its linked companies or people, open ones first.
-async function readClientDeals(db: Transaction<DB>, client: string) {
+export async function readClientDeals(db: Transaction<DB>, client: string) {
 	const isClient = await db
 		.selectFrom("client")
 		.select("party_id")

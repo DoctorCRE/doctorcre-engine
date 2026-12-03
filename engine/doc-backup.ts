@@ -4,7 +4,11 @@ import { askDocBackup } from "./doc-backup-client.ts";
 import { docChildStorage, expireDocChildren } from "./doc-child-jobs.ts";
 import { judgmentTask } from "./doc-judgment-prompt.ts";
 import { docLinkOwnerTransaction } from "./doc-link.ts";
-import { docLinkPromptBoundary, docPrompt } from "./doc-prompt.ts";
+import {
+	docLinkPromptBoundary,
+	docPrompt,
+	withDocPublication,
+} from "./doc-prompt.ts";
 import {
 	claimDocWork,
 	expireDocTurns,
@@ -94,6 +98,7 @@ async function answerTurn(
 		history,
 		working_state,
 		preference_details: preferences,
+		ontology_publication,
 	}: TurnClaim,
 ) {
 	const { apiKey, model, reader, templateBindings } = config;
@@ -136,9 +141,12 @@ async function answerTurn(
 		return askDocBackup({
 			apiKey,
 			model,
-			system: templateBindings
-				? backupPrompt
-				: `${backupPrompt}\n${noTemplateStorage}`,
+			system: withDocPublication(
+				templateBindings
+					? backupPrompt
+					: `${backupPrompt}\n${noTemplateStorage}`,
+				ontology_publication,
+			),
 			messages: [
 				{
 					role: "user",

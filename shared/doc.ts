@@ -38,6 +38,8 @@ export type DocTurn = {
 	answered_model?: DocChoice | null | undefined;
 	second_opinion_of?: string | null | undefined;
 	confirmation: DocJson;
+	why_doc_acted?: WhyDocActed | undefined;
+	evidence_unavailable?: "source" | "email_evidence" | undefined;
 	approval?: DocJson | undefined;
 	email_draft?: DocJson | undefined;
 	progress?: { text: string; step: string | null } | null | undefined;
@@ -202,4 +204,30 @@ export type DocStandingJob = {
 		| { kind: "weekly"; weekdays: number[]; time: string };
 	destination: StandingJobDestination;
 	last_run: DocStandingJobOccurrence | null;
+};
+
+type DocEvidenceChip = {
+	ref: { kind: string; id: string };
+	label: string;
+	href: string;
+};
+
+type DocReplyOutcome =
+	| { kind: "proposed" }
+	| {
+			kind: "saved";
+			version: 1;
+			id?: string | undefined;
+			href?: string | undefined;
+	  }
+	| { kind: "existing"; id?: string | undefined; href?: string | undefined };
+
+type WhyDocActed = {
+	target: DocEvidenceChip | null;
+	evidence: DocEvidenceChip[];
+	reason: string | null;
+	actor_user_id: string | null;
+	actor_name?: string | null | undefined;
+	confirmed_at: string | null;
+	outcome: DocReplyOutcome;
 };
