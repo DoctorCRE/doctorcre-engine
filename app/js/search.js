@@ -1,13 +1,13 @@
 import { withoutRecordCodes } from "./visual-system.js";
-import { privateSession } from './private-session.js';
+import { privateSession, sessionFetch } from './private-session.js';
 import { setDocFilters } from './doc-context.js';
-import { createCurrentRead } from "./current-read.mjs";
+import { createCurrentRead, readWithDeadline } from "./current-read.mjs";
 import { mountAutoRefresh, mountLiveRefresh } from "./auto-refresh.mjs";
 import { mountLiveRefresh as subscribeLive } from "./ui-live-channel.generated.js";
 import { columnBySlug, columnByValue, dealName } from "./pipeline-model.js";
 import { partnerName } from "./visual-system.js";
 import {
-  SAVED_VIEW_SENTENCE, SEARCH_STATE_COPY, applyScope, buildFindArguments,
+  SAVED_VIEW_SENTENCE, SEARCH_RELATIONS_VERSION, SEARCH_STATE_COPY, applyScope, buildFindArguments,
   classifySearchFailure, displaySearchGroups, parseSearchAddress, queryIsSendable,
   highlightParts, readRecentSearches, readSavedViews, recordRecentSearch, renameView, saveView,
   scopeChips, toggleSearchScope, searchAddress, usesLegacyRelationScope, validSearchPayload,
@@ -146,6 +146,16 @@ function render() {
   renderState(phase);
 }
 
+function findRelations(query, signal) {
+  const params = new URLSearchParams({ ...buildFindArguments(query), contract: SEARCH_RELATIONS_VERSION });
+  return readWithDeadline(async (signal) => {
+    const response = await sessionFetch(`/api/engine/find?${params}`, { signal });
+    const payload = await response.json().catch(() => null);
+    if (!response.ok) throw Object.assign(new Error(`Search response ${response.status}`), { status: response.status, payload });
+    return payload;
+  }, { signal });
+}
+
 async function read({ push = true, signal } = {}) {
   const query = view.query;
   setDocFilters({query, kinds:view.kinds});
@@ -162,7 +172,9 @@ async function read({ push = true, signal } = {}) {
   if (push) pushAddress();
   const searchRecords = !usesLegacyRelationScope(view.kinds);
   return searchReads.run(async ({ signal, read: step }) => {
-    const payload = await step(client.find(buildFindArguments(query), { signal, searchRecords }));
+    const payload = await step(client.mode === "live" && !searchRecords
+      ? findRelations(query, signal)
+      : client.find(buildFindArguments(query), { signal, searchRecords }));
     return validSearchRecords(payload) || validSearchPayload(payload)
       ? { status: "ready", payload }
       : { status: "unknown", payload: null };
