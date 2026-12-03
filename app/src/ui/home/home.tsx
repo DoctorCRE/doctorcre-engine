@@ -1,5 +1,6 @@
 import { QueryClient, QueryClientProvider, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
+  Component,
   type FormEvent,
   type ReactNode,
   useCallback,
@@ -21,8 +22,10 @@ import { HomeActions, inQueue, MovesFilters, type QueueFilter, QueueFilters } fr
 import {
   type AttentionFilter,
   dealsKpiSubtext,
+  type FilingQueueRow,
   type FocusModalKind,
   filterMoves,
+  groupFilingRows,
   MOVES_PREVIEW_LIMIT,
   type MovesFilter,
   movesKpiSubtext,
@@ -117,6 +120,12 @@ import {
 } from "./today-meetings.tsx";
 
 type SnoozePreview = Readonly<{ items: readonly InboxItem[]; error: string }>;
+type InboxRowOptions = {
+  inModal?: boolean;
+  renderReviewOnly?: boolean;
+  inFilingGroup?: boolean;
+  rowRef?: (node: HTMLElement | null) => void;
+};
 type Pending = { request: Command; before: readonly InboxItem[]; undoing?: true };
 type Save = "card" | "review";
 type Undo = { items: readonly InboxItem[] } & (
@@ -227,6 +236,48 @@ const cardTitle = ":is(h3 a, h3[tabindex])";
 const rowControls = ":scope > button.home-done, :scope > .home-done > input, :scope > .inbox-actions > button";
 const visibleRow = (node: HTMLElement) =>
   !node.closest("details:not([open]), [inert]") && node.getClientRects().length > 0;
+
+class FilingQueueEntry extends Component<{
+  row: FilingQueueRow<InboxItem>;
+  inModal: boolean;
+  renderRow: (item: InboxItem, options: InboxRowOptions) => ReactNode;
+}> {
+  private node: HTMLElement | null = null;
+
+  private setNode = (node: HTMLElement | null) => {
+    this.node = node;
+  };
+
+  getSnapshotBeforeUpdate(previous: Readonly<typeof this.props>): Element | null {
+    const active = document.activeElement;
+    return previous.row.kind !== this.props.row.kind && this.node?.contains(active) ? active : null;
+  }
+
+  componentDidUpdate(previous: Readonly<typeof this.props>, _state: unknown, focused: Element | null) {
+    const node = this.node;
+    if (!focused || !node) return;
+    const grouped = node instanceof HTMLDetailsElement;
+    const matchingEmail =
+      grouped && node.open && previous.row.kind === "item"
+        ? node.querySelector<HTMLElement>(`[data-inbox-row="${CSS.escape(previous.row.item.item_id)}"] h3 a`)
+        : null;
+    (matchingEmail ?? node.querySelector<HTMLElement>(grouped ? "summary" : "h3 a"))?.focus({ preventScroll: true });
+  }
+
+  render() {
+    const { row, inModal, renderRow } = this.props;
+    if (row.kind === "item") return renderRow(row.item, { inModal, rowRef: this.setNode });
+    return (
+      <details className="home-filing-group" open={inModal} ref={this.setNode}>
+        <summary>
+          Choose deals for {row.sender.name} <span>{row.emails.length} emails</span>
+        </summary>
+        {row.emails.map((item) => renderRow(item, { inModal, inFilingGroup: true }))}
+      </details>
+    );
+  }
+}
+
 const isEngineStep = (item: InboxItem) => item.engine_marks && item.source_type === "next_action";
 const isDoneStep = (item: InboxItem) =>
   item.engine_marks && item.section === "done" && item.source_state === "done" && item.action_id !== null;
@@ -1125,12 +1176,17 @@ function Inbox({
   const attentionSweep = query.data && "attentionSweep" in query.data ? query.data.attentionSweep : undefined;
   const homeLoaded = query.data != null;
   useHomeTabBadge(home, homeLoaded ? tiles.reminders.length + tiles.inbox.length : null);
-  // The open item's tile as drawn, which Next and moving on after a save walk.
-  const triage = drawn.inbox.filter((item) => inQueue(item, filter));
+  const queueRows = groupFilingRows(drawn.inbox);
+  const triageRows =
+    filter === "all" ? queueRows : groupFilingRows(drawn.inbox.filter((item) => inQueue(item, filter)));
+  // Next and moving on after a save walk the emails in their displayed order.
+  const triage = triageRows.flatMap((row) => (row.kind === "sender" ? row.emails : [row.item]));
   const queue = pinnedTile
     ? redesigned && pinnedTile === "reminders"
       ? filterMoves(drawn.reminders, movesFilter, movesUnfolded)
-      : drawn[pinnedTile].filter((item) => !redesigned || pinnedTile !== "inbox" || inQueue(item, filter))
+      : redesigned && pinnedTile === "inbox"
+        ? triage
+        : drawn[pinnedTile]
     : [];
   function position(open: InboxItem) {
     const at = queue.findIndex((item) => cardKey(item) === cardKey(open));
@@ -1242,12 +1298,14 @@ function Inbox({
     openedLink.current = route.key;
     openCard(item, opener ?? root.current);
   }, [home, openCard, openingLocked, placed.current, redesigned, route.key]);
-  function renderRow(item: InboxItem, options: { inModal?: boolean; renderReviewOnly?: boolean } = {}) {
-    const { inModal = false, renderReviewOnly = false } = options;
+  function renderRow(item: InboxItem, options: InboxRowOptions = {}) {
+    const { inModal = false, renderReviewOnly = false, inFilingGroup = false, rowRef } = options;
     if (home && reviewing && cardKey(reviewing) === cardKey(item))
       item = reviewing.checklist
         ? (items.find((current) => cardKey(current) === cardKey(reviewing)) ?? reviewing)
         : reviewing;
+    const filingEmail = inFilingGroup ? item.filingEmail : undefined;
+    const rowTitle = filingEmail?.subject ?? item.title;
     const covered = item.covers && coveredNames(item.covers);
     const primary =
       item.disposition === "settled" ? "Show in inbox" : item.disposition === "snoozed" ? "Wake" : "Hide from inbox";
@@ -1401,10 +1459,10 @@ function Inbox({
           if (!openingLocked && !directUrl) openCard(item, event.currentTarget);
         }}
       >
-        {keepWordsWhole(item.title)}
+        {keepWordsWhole(rowTitle)}
       </Link>
     ) : (
-      keepWordsWhole(item.title)
+      keepWordsWhole(rowTitle)
     );
     const snoozeButton = snoozable && (
       <button
@@ -1444,7 +1502,7 @@ function Inbox({
           ? "Today"
           : item.due_on && cardDate.format(new Date(item.due_on)));
     const repeats = tile === "reminders" && repeatsTitle(item.title, presentation?.why);
-    const queueTag = redesigned && tile === "inbox" ? queueTagForItem(item, partner) : null;
+    const queueTag = redesigned && tile === "inbox" && !filingEmail ? queueTagForItem(item, partner) : null;
     const line =
       tile === "waiting"
         ? [
@@ -1452,15 +1510,17 @@ function Inbox({
             returns,
             item.knowledgeReviewUrl && presentation?.why,
           ]
-        : [
-            item.repeatMark,
-            covered ? null : item.context_label,
-            queueTag ? null : cue,
-            item.covers && `Covers ${item.covers.length} reminders`,
-            covered,
-            repeats || reviewCue ? detail : presentation?.why || detail,
-            emailAt && `Received ${snoozeDate.format(new Date(emailAt))}`,
-          ];
+        : filingEmail
+          ? [emailAt && `Received ${snoozeDate.format(new Date(emailAt))}`, filingEmail.preview]
+          : [
+              item.repeatMark,
+              covered ? null : item.context_label,
+              queueTag ? null : cue,
+              item.covers && `Covers ${item.covers.length} reminders`,
+              covered,
+              repeats || reviewCue ? detail : presentation?.why || detail,
+              emailAt && `Received ${snoozeDate.format(new Date(emailAt))}`,
+            ];
     const deepLinked = item_id === item.item_id && !open && (
       <>
         {!directUrl && linkedRecord}
@@ -1639,6 +1699,7 @@ function Inbox({
     return (
       <article
         key={cardKey(item)}
+        ref={rowRef}
         className={
           presentation || isDoneStep(item)
             ? `inbox-row inbox-row-explained${redesigned && tile === "waiting" && !inModal ? " home-waiting-card" : ""}`
@@ -1881,9 +1942,21 @@ function Inbox({
   }
   const row = (item: InboxItem) => renderRow(item);
   const modalRow = (item: InboxItem) => renderRow(item, { inModal: true });
+  function renderQueueRow(row: FilingQueueRow<InboxItem>, inModal = false) {
+    const sender = row.kind === "sender" ? row.sender : row.item.filingEmail?.sender;
+    if (row.kind === "item" && !sender) return renderRow(row.item, { inModal });
+    return (
+      <FilingQueueEntry
+        key={`filing:${sender?.address.toLowerCase()}`}
+        row={row}
+        inModal={inModal}
+        renderRow={renderRow}
+      />
+    );
+  }
   const totalQueueCount = drawn.inbox.length + meetingOutcomes.length;
   const replyCount = drawn.inbox.filter((item) => inQueue(item, "reply")).length;
-  const queuePreviewItems = drawn.inbox.slice(0, QUEUE_PREVIEW_LIMIT);
+  const queuePreviewItems = queueRows.slice(0, QUEUE_PREVIEW_LIMIT);
   const queuePreviewOutcomes = meetingOutcomes.slice(0, Math.max(0, QUEUE_PREVIEW_LIMIT - queuePreviewItems.length));
   const queueSummaryText = queueBreakdown(drawn.inbox, partner, meetingOutcomes.length);
   const movesStats = movesSummary(drawn.reminders);
@@ -2041,7 +2114,7 @@ function Inbox({
           list={
             shownCount ? (
               <>
-                {triage.map(modalRow)}
+                {triageRows.map((row) => renderQueueRow(row, true))}
                 {modalOutcomes}
               </>
             ) : (
@@ -2636,7 +2709,7 @@ function Inbox({
                   <p className="home-tile-status">Nothing to review.</p>
                 ) : (
                   <>
-                    {queuePreviewItems.map(row)}
+                    {queuePreviewItems.map((row) => renderQueueRow(row))}
                     {queuePreviewOutcomes.map((review) => (
                       <MeetingReview key={review.key} data={meetings.data} review={review} finish={finishMeeting} />
                     ))}

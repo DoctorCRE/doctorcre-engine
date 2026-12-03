@@ -16,6 +16,29 @@ export interface BentoInboxItem {
   readonly reply_draft_id?: unknown;
   readonly fallback_reply_draft?: unknown;
   readonly send_outcome?: unknown;
+  readonly filingEmail?: { sender: { address: string; name: string } };
+}
+
+export type FilingQueueRow<Item> =
+  | { kind: "item"; item: Item }
+  | { kind: "sender"; sender: NonNullable<BentoInboxItem["filingEmail"]>["sender"]; emails: Item[] };
+
+export function groupFilingRows<Item extends BentoInboxItem>(items: readonly Item[]): FilingQueueRow<Item>[] {
+  const bySender = new Map<string, Item[]>();
+  for (const item of items) {
+    const address = item.filingEmail?.sender.address.toLowerCase();
+    if (!address) continue;
+    const emails = bySender.get(address);
+    if (emails) emails.push(item);
+    else bySender.set(address, [item]);
+  }
+  return items.flatMap<FilingQueueRow<Item>>((item) => {
+    const sender = item.filingEmail?.sender;
+    const emails = sender && bySender.get(sender.address.toLowerCase());
+    if (!sender || !emails || emails.length < 2) return [{ kind: "item", item }];
+    if (emails[0] !== item) return [];
+    return [{ kind: "sender", sender, emails }];
+  });
 }
 
 export const QUEUE_PREVIEW_LIMIT = 4;

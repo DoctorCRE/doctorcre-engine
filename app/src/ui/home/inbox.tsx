@@ -79,6 +79,7 @@ export type InboxItem = BaseItem &
     returns_at?: string;
     dashboard_tile?: HomeTileName;
     presentation?: { why: string; primaryAction: PrimaryAction };
+    filingEmail?: { sender: { address: string; name: string }; subject: string; preview: string };
     knowledgeReviewUrl?: string;
     checklistItemRef?: string;
     undo_completion?: true;
@@ -469,6 +470,7 @@ export function parseItem(value: unknown, v3 = false, v4 = false, engineMarks = 
     primary_action,
     checklist_item_ref,
     covers: _covers,
+    filingEmail: _filingEmail,
     knowledgeReviewUrl: _knowledgeReviewUrl,
     checklist: _checklist,
     ...fields
@@ -482,11 +484,29 @@ export function parseItem(value: unknown, v3 = false, v4 = false, engineMarks = 
       : primary_action;
   const primaryAction = engineMarks && primaryActions.find((action) => action === actionLabel);
   const presentation = primaryAction && text(why) ? { why, primaryAction } : undefined;
+  const activity = value.source_activity;
+  const filingEmail =
+    engineMarks &&
+    primary_action === "Choose deal" &&
+    object(activity) &&
+    activity.kind === "email" &&
+    typeof activity.sender === "string" &&
+    activity.sender.trim()
+      ? {
+          sender: {
+            address: activity.sender.trim(),
+            name: (typeof activity.sender_name === "string" && activity.sender_name.trim()) || activity.sender.trim(),
+          },
+          subject: (typeof activity.subject === "string" && activity.subject.trim()) || "No subject",
+          preview: typeof why === "string" ? why : "",
+        }
+      : undefined;
   // Version-specific checks above validate the item before normalized optional fields are added.
   return {
     ...fields,
     title: task && !presentation ? legacy.title.replace(/\*\*([^*]+)\*\*/g, "$1") : legacy.title,
     ...(presentation && { presentation }),
+    ...(filingEmail && { filingEmail }),
     ...(covers && { covers }),
     ...(engineMarks && text(checklist_item_ref) && { checklistItemRef: checklist_item_ref }),
     ...(engineMarks ? { engine_marks: true } : { explicit_unsettle, auto_settled: v3 ? auto_settled : false }),
