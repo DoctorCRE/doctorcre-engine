@@ -32,8 +32,10 @@
  * opacity only). Hover and press are a surface step, never a lift.
  */
 
-.cal-toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: 0 var(--space-2); margin-bottom: var(--space-2); padding-inline-end: var(--space-2); }
-.cal-updated { margin-inline-start: auto; color: var(--fg-muted); font-size: var(--font-size-1); white-space: nowrap; }
+.cal-toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-1) var(--space-2); margin-bottom: var(--space-2); padding-inline-end: var(--space-2); }
+.cal-actions, .cal-status { display: flex; align-items: center; gap: inherit; }
+.cal-actions { flex-wrap: wrap; margin-inline-start: auto; }
+.cal-updated { color: var(--fg-muted); font-size: var(--font-size-1); white-space: nowrap; }
 .cal-board { min-width: 0; }
 .cal-steps, .cal-view-switch { display: flex; align-items: center; gap: var(--space-2); }
 .cal-view-switch { flex: none; }
@@ -203,12 +205,10 @@
   .shell:has(> .cal-board > .cal-grid[data-view="month"]) > .cal-extras { display: none; }
 }
 @media (max-width: 640px) {
-  /* Period, then counts, then the view icons with the Updated time on one row. */
   .cal-toolbar { column-gap: var(--space-1); }
-  .cal-steps, .cal-count { flex-basis: 100%; }
+  .cal-steps, .cal-count, .cal-actions { flex-basis: 100%; }
   .cal-today { padding-inline: var(--space-2); }
-  .cal-view-switch { order: 1; }
-  :is(.cal-updated, #calRefresh) { order: 2; }
+  .cal-status { order: 1; margin-inline-start: auto; }
   .cal-segments span { display: none; }
   .cal-segments button { width: var(--touch); padding: 0; justify-content: center; }
   .cal-segments svg { width: 18px; height: 18px; }

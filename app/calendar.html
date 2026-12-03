@@ -44,15 +44,19 @@
         </div>
         <p class="cal-count" id="calCount" aria-live="polite"></p>
         <button class="cal-undated-chip" type="button" id="calUndated" hidden></button>
-        <span class="cal-updated" id="calAsOf"></span>
-        <button class="cal-icon" type="button" id="calRefresh" aria-label="Refresh Calendar" title="Refresh Calendar"><span aria-hidden="true">↻</span></button>
-        <div class="cal-view-switch" id="calViewSwitch" role="group" aria-label="Calendar view">
-          <button class="cal-today" type="button" id="calToday">Today</button>
-          <div class="cal-segments">
-            <button type="button" data-view="day" aria-label="Day" aria-pressed="false"><svg viewBox="0 0 16 16" aria-hidden="true"><rect x="1.5" y="2.5" width="13" height="12" rx="2"/><path d="M1.5 6h13M6 9h4v3H6z"/></svg><span>Day</span></button>
-            <button type="button" data-view="week" aria-label="Week" aria-pressed="false"><svg viewBox="0 0 16 16" aria-hidden="true"><rect x="1.5" y="2.5" width="13" height="12" rx="2"/><path d="M1.5 6h13M5.5 6v8.5M10.5 6v8.5"/></svg><span>Week</span></button>
-            <button type="button" data-view="month" aria-label="Month" aria-pressed="true"><svg viewBox="0 0 16 16" aria-hidden="true"><rect x="1.5" y="2.5" width="13" height="12" rx="2"/><path d="M1.5 6h13M1.5 10h13M5.5 6v8.5M10.5 6v8.5"/></svg><span>Month</span></button>
-            <button type="button" data-view="list" aria-label="List" aria-pressed="false"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M5 4h9M5 8h9M5 12h9M2 4h1M2 8h1M2 12h1"/></svg><span>List</span></button>
+        <div class="cal-actions">
+          <div class="cal-status">
+            <span class="cal-updated" id="calAsOf"></span>
+            <button class="cal-icon" type="button" id="calRefresh" aria-label="Refresh Calendar" title="Refresh Calendar"><span aria-hidden="true">↻</span></button>
+          </div>
+          <div class="cal-view-switch" id="calViewSwitch" role="group" aria-label="Calendar view">
+            <button class="cal-today" type="button" id="calToday">Today</button>
+            <div class="cal-segments">
+              <button type="button" data-view="day" aria-label="Day" aria-pressed="false"><svg viewBox="0 0 16 16" aria-hidden="true"><rect x="1.5" y="2.5" width="13" height="12" rx="2"/><path d="M1.5 6h13M6 9h4v3H6z"/></svg><span>Day</span></button>
+              <button type="button" data-view="week" aria-label="Week" aria-pressed="false"><svg viewBox="0 0 16 16" aria-hidden="true"><rect x="1.5" y="2.5" width="13" height="12" rx="2"/><path d="M1.5 6h13M5.5 6v8.5M10.5 6v8.5"/></svg><span>Week</span></button>
+              <button type="button" data-view="month" aria-label="Month" aria-pressed="true"><svg viewBox="0 0 16 16" aria-hidden="true"><rect x="1.5" y="2.5" width="13" height="12" rx="2"/><path d="M1.5 6h13M1.5 10h13M5.5 6v8.5M10.5 6v8.5"/></svg><span>Month</span></button>
+              <button type="button" data-view="list" aria-label="List" aria-pressed="false"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M5 4h9M5 8h9M5 12h9M2 4h1M2 8h1M2 12h1"/></svg><span>List</span></button>
+            </div>
           </div>
         </div>
       </header>
