@@ -502,7 +502,7 @@ const skillReceipt = z.discriminatedUnion("kind", [
     open_href: z.string(),
   }),
   fileReceipt.extend({ kind: z.literal("loi_comparison") }),
-  fileReceipt.extend({ kind: z.literal("document_template") }),
+  fileReceipt.extend({ kind: z.literal("document_template"), operation_id: z.guid().optional() }),
 ]);
 type SkillArtifact = z.infer<typeof websitePreview> | z.infer<typeof skillProposal>;
 type SkillReceipt = z.infer<typeof skillReceipt>;
@@ -584,6 +584,7 @@ const chatTurn = z
     why_doc_acted: whyDocActed.optional(),
     evidence_unavailable: z.enum(["source", "email_evidence"]).optional(),
     approval: approvalScope.nullish(),
+    local_filing_id: z.guid().optional(),
     email_draft: docEmailDraft.nullish(),
     progress: z.object({ text: z.string(), step: z.string().nullable() }).nullish(),
     failure_reason: z.string().nullish(),
@@ -2079,10 +2080,12 @@ function DocApprovalCard({ scope, onDecided }: { scope: ApprovalScope; onDecided
   }
 
   if (refusal) return <p role="status">{refusal}</p>;
+  const previewUnavailable = scope.capability === "file_write" && !scope.file_write && !scope.file;
   return (
     <section className="doc-chat__proposal doc-chat__approval" aria-labelledby={`approval-${scope.id}`}>
       <h2 id={`approval-${scope.id}`}>Approve Doc action</h2>
       <ApprovalDetails scope={scope} />
+      {previewUnavailable && <p role="status">The exact file preview is unavailable.</p>}
       <div className="doc-chat__approval-actions">
         {pending ? (
           <button
@@ -2098,7 +2101,12 @@ function DocApprovalCard({ scope, onDecided }: { scope: ApprovalScope; onDecided
             <button className="btn" type="button" onClick={() => void submit("deny")}>
               Deny
             </button>
-            <button className="btn btn-primary" type="button" onClick={() => void submit("approve")}>
+            <button
+              className="btn btn-primary"
+              type="button"
+              disabled={previewUnavailable}
+              onClick={() => void submit("approve")}
+            >
               Approve
             </button>
           </>
@@ -3252,6 +3260,210 @@ const templateFormat = {
 };
 const destinationDeal = z.object({ deal_id: z.guid(), name: z.string().min(1) });
 
+function readStoredDecision(value: string) {
+  try {
+    const parsed: unknown = JSON.parse(value);
+    return parsed;
+  } catch {
+    return undefined;
+  }
+}
+
+const localMode = z.enum(["local_only", "both"]);
+const localStart = z.object({ operation_id: z.guid() });
+const localFiling = localStart.extend({
+  mode: localMode,
+  file: z.object({ name: z.string(), format: z.string(), sha256: z.string(), byte_count: z.int().nonnegative() }),
+  target: z.object({ relative_path: z.string(), canonical_target: z.string() }).nullable(),
+  folder: z.string().optional(),
+  approval_id: z.guid().nullable(),
+  deal: fileReceipt.nullable(),
+  download_href: z.string(),
+  local: z.discriminatedUnion("state", [
+    z.object({ state: z.enum(["pending", "failed"]), reason: z.string() }),
+    z.object({ state: z.enum(["review", "denied", "blocked_by_deal"]) }),
+    z.object({ state: z.literal("saved"), receipt: z.object({ relative_path: z.string() }) }),
+  ]),
+});
+const filingReasons: Record<string, string> = {
+  mac_offline: "Your linked Mac is offline.",
+  resolving_target: "Checking the folder on your Mac…",
+  work_in_progress: "Your Mac is preparing the save.",
+  receipt_pending: "Waiting for your Mac to verify whether the file was saved.",
+  write_failed: "The Mac couldn’t write the file.",
+  artifact_unavailable: "The exact file couldn’t be read.",
+  grant_revoked: "The local approval was revoked.",
+  claim_superseded: "This local approval has ended. Review it again to save.",
+  already_confirmed: "This document was already filed in Deal Documents.",
+  target_conflict: "A file already has this name. Choose a new filename.",
+  target_changed: "The file changed. Choose a new filename or review the current file.",
+  path_rejected: "This path is outside the selected folder or no longer resolves safely.",
+  replace_unavailable: "Doc can’t safely replace this file. Choose a new filename.",
+  root_changed: "The selected folder changed. Review the new path.",
+  root_unconfigured: "Choose a synced folder in Doc Link settings.",
+  folder_not_writable: "The folder or its parent is unavailable on the Mac.",
+};
+
+function LocalFilingCard({
+  id,
+  reviewed,
+  onBoth,
+  onChoosePath,
+  pendingApproval,
+  // eslint-disable-next-line no-restricted-syntax -- This ID permits a manual retry only for the same approval.
+  retryApproval,
+}: {
+  id: string;
+  reviewed: boolean;
+  onBoth?: (id: string) => Promise<void>;
+  onChoosePath?: (path?: string) => void;
+  pendingApproval?: string | undefined;
+  retryApproval?: string | undefined;
+}) {
+  const [filing, setFiling] = useState<z.infer<typeof localFiling>>();
+  const [notice, setNotice] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [path, setPath] = useState("");
+  const decision = useRef<{ approval: string; choice: "approve" | "deny"; idempotency_key: string } | undefined>(
+    undefined,
+  );
+  const base = `/local-filing/${id}`;
+  const state = filing?.local.state;
+  useEffect(() => {
+    const controller = new AbortController();
+    const read = () =>
+      void docFetch(base, localFiling, { signal: controller.signal, boundRead: true })
+        .then((result) => {
+          if (!controller.signal.aborted && result.operation_id === id) setFiling(result);
+        })
+        .catch(() => {
+          if (!controller.signal.aborted) setNotice("Couldn’t load the local save status.");
+        });
+    read();
+    // eslint-disable-next-line no-restricted-syntax -- Refresh this filing until a terminal local result or card unmount.
+    const timer = state === "saved" || state === "denied" || state === "failed" ? undefined : setInterval(read, 2500);
+    return () => {
+      clearInterval(timer);
+      controller.abort();
+    };
+  }, [base, id, state]);
+
+  if (!filing) return <p role="status">{notice || "Checking local save…"}</p>;
+  const { approval_id, deal, file, folder, local, target, download_href } = filing;
+  const reason = "reason" in local ? local.reason : undefined;
+  const freshPath = reason === "target_conflict" || reason === "replace_unavailable" || reason === "path_rejected";
+  const awaitingBoth = filing.mode === "both" && !deal;
+  const expired = reason === "claim_superseded";
+  async function decide(choice: "approve" | "deny") {
+    if (!approval_id || busy) return;
+    setBusy(true);
+    setNotice("");
+    try {
+      if (choice === "approve" && awaitingBoth && onBoth) await onBoth(approval_id);
+      else {
+        if (decision.current?.approval !== approval_id || decision.current.choice !== choice)
+          decision.current = { approval: approval_id, choice, idempotency_key: crypto.randomUUID() };
+        await docFetch(`/approvals/${approval_id}/decision`, approvalReceipt, {
+          body: { decision: choice, idempotency_key: decision.current.idempotency_key },
+        });
+      }
+      setFiling(await docFetch(base, localFiling, { boundRead: true }));
+    } catch {
+      setNotice(
+        choice === "deny"
+          ? "Couldn’t decline the local save. Try again."
+          : "Couldn’t confirm the local save. Check its status and try again.",
+      );
+    } finally {
+      setBusy(false);
+    }
+  }
+  async function retry() {
+    setBusy(true);
+    setNotice("");
+    try {
+      setFiling(await docFetch(`${base}/retry`, localFiling, { body: path ? { path } : {} }));
+    } catch {
+      setNotice("Couldn’t retry the local save.");
+    } finally {
+      setBusy(false);
+    }
+  }
+  if (state === "review" && pendingApproval === approval_id) return null;
+  return (
+    <section className="doc-chat__proposal" aria-label="Local folder save">
+      {deal && (
+        <p>
+          Saved to Deal · <a href={deal.href}>Open filed document</a>
+        </p>
+      )}
+      {local.state === "saved" ? (
+        <p role="status">Saved to local folder · {local.receipt.relative_path}</p>
+      ) : (
+        <>
+          {local.state === "blocked_by_deal" && <p role="status">Local save blocked because the Deal filing failed.</p>}
+          {(local.state === "review" || local.state === "blocked_by_deal") && target && (
+            <>
+              <p>
+                {file.name} · {file.format.toUpperCase()}
+              </p>
+              {folder && <p>Local synced folder · {folder}</p>}
+              <p>{target.relative_path}</p>
+              <details>
+                <summary>Full path</summary>
+                {target.canonical_target}
+              </details>
+              <button
+                type="button"
+                className="btn btn-primary"
+                disabled={(!reviewed && retryApproval !== approval_id) || busy}
+                onClick={() => void decide("approve")}
+              >
+                {local.state === "blocked_by_deal"
+                  ? "Retry Deal and local folder"
+                  : awaitingBoth
+                    ? "Confirm Deal and local folder"
+                    : "Confirm local folder"}
+              </button>
+              <button type="button" className="btn" disabled={busy} onClick={() => void decide("deny")}>
+                Decline local save
+              </button>
+            </>
+          )}
+          {reason && (
+            <p role="status">
+              {local.state === "failed" ? "Local folder save failed. " : "Local folder save pending. "}
+              {filingReasons[reason]}
+            </p>
+          )}
+          {download_href === `${api}${base}/download` && (
+            <a href={download_href} download={file.name}>
+              Download
+            </a>
+          )}
+          {local.state === "denied" && <p>Local save declined.</p>}
+          {(freshPath || expired) && awaitingBoth && onChoosePath && (
+            <button className="btn" type="button" onClick={() => onChoosePath(target?.relative_path)}>
+              {expired ? "Review local folder again" : "Choose a new filename"}
+            </button>
+          )}
+          {freshPath && !awaitingBoth && (
+            <label>
+              New local filename <input value={path} onChange={(event) => setPath(event.currentTarget.value)} />
+            </label>
+          )}
+          {!awaitingBoth && (local.state === "failed" || reason === "mac_offline" || reason === "receipt_pending") && (
+            <button type="button" className="btn" disabled={busy || (freshPath && !path.trim())} onClick={retry}>
+              Retry local save only
+            </button>
+          )}
+        </>
+      )}
+      {notice && <p role="alert">{notice}</p>}
+    </section>
+  );
+}
+
 function SkillResultCard({
   turnId,
   artifact,
@@ -3259,6 +3471,8 @@ function SkillResultCard({
   dealLabel,
   storage,
   onSaved,
+  macFolder,
+  localFilingId,
 }: {
   turnId: string;
   artifact: SkillArtifact;
@@ -3266,6 +3480,8 @@ function SkillResultCard({
   dealLabel: string | undefined;
   storage: TextDraft;
   onSaved: (result: SkillReceipt) => void;
+  macFolder: DocLink["localFolder"];
+  localFilingId: string | undefined;
 }) {
   const [preview, setPreview] = useState<WebsitePreview>({ kind: "closed" });
   const [reviewed, setReviewed] = useState(false);
@@ -3273,6 +3489,9 @@ function SkillResultCard({
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState("");
   const [decision, setDecision] = useState(() => storage.read());
+  const [localChoice, setLocalChoice] = useState<z.infer<typeof localMode>>();
+  const [localPath, setLocalPath] = useState("name" in artifact ? artifact.name : "");
+  const [localOperation, setLocalOperation] = useState<string | null>();
   const [legacyDealName, setLegacyDealName] = useState<string | null>();
   const request = useRef<AbortController | null>(null);
   const { kind, deal_id, sha256, preview_href } = artifact;
@@ -3281,6 +3500,7 @@ function SkillResultCard({
   const namedDeal = template?.deal_name ?? dealLabel;
   const dealName = namedDeal ?? legacyDealName;
   const publication = kind === "website_publish";
+  const combinedKey = z.object({ id: z.guid(), approval: z.guid() }).safeParse(readStoredDecision(decision)).data;
   const pendingKey = z.guid().safeParse(decision).data;
   const canConfirm = template ? Boolean(dealName && (reviewed || pendingKey)) : reviewed;
   const confirmLabel = template
@@ -3354,6 +3574,11 @@ function SkillResultCard({
       if (!response.ok || (template && response.headers.get("content-type") !== templateFormat[template.format].mime))
         throw Error("File unavailable");
       const file = await response.blob();
+      if (template) {
+        const digest = await crypto.subtle.digest("SHA-256", await file.arrayBuffer());
+        if (Array.from(new Uint8Array(digest), (byte) => byte.toString(16).padStart(2, "0")).join("") !== sha256)
+          throw Error("The staged file changed");
+      }
       if (controller.signal.aborted) return;
       const href = URL.createObjectURL(file);
       try {
@@ -3376,17 +3601,29 @@ function SkillResultCard({
     }
   }
 
-  async function confirm() {
-    if (request.current || !canConfirm || kind === "website_preview") return;
+  async function confirm(approval?: string) {
+    if (
+      request.current ||
+      (!canConfirm && !(approval && combinedKey?.approval === approval)) ||
+      kind === "website_preview"
+    )
+      return;
     const controller = new AbortController();
     request.current = controller;
     setBusy(true);
     setNotice("");
-    const idempotency_key = pendingKey ?? crypto.randomUUID();
-    setDecision(idempotency_key);
-    storage.write(idempotency_key);
+    const idempotency_key = approval
+      ? combinedKey?.approval === approval
+        ? combinedKey.id
+        : crypto.randomUUID()
+      : (pendingKey ?? crypto.randomUUID());
+    const key = approval ? JSON.stringify({ id: idempotency_key, approval }) : idempotency_key;
+    setDecision(key);
+    storage.write(key);
     try {
-      const edits = publication ? { kind, deal_id, sha256, slug: artifact.slug, password } : { kind, deal_id, sha256 };
+      const edits = publication
+        ? { kind, deal_id, sha256, slug: artifact.slug, password }
+        : { kind, deal_id, sha256, ...(approval && { mode: "both", approval_id: approval }) };
       const { result } = await docFetch(confirmationPath(turnId), skillResult, {
         body: { edits, idempotency_key },
         signal: controller.signal,
@@ -3411,6 +3648,12 @@ function SkillResultCard({
           setReviewed(false);
         }
         const code = template && docRefusal.safeParse(error.payload).data?.error;
+        if (approval) {
+          setNotice(
+            `Couldn’t save to Deal. ${(code && documentRefusalMessages.get(code)) || proposalRefusal(error).text}`,
+          );
+          return;
+        }
         setNotice((code && documentRefusalMessages.get(code)) || proposalRefusal(error).text);
       }
     } finally {
@@ -3419,6 +3662,25 @@ function SkillResultCard({
     }
   }
 
+  async function reviewLocal() {
+    if (!localChoice || !localPath.trim() || busy) return;
+    setBusy(true);
+    setNotice("");
+    try {
+      const result = await docFetch(`/turns/${turnId}/local-filing`, localStart, {
+        body: { mode: localChoice, path: localPath, sha256 },
+      });
+      setLocalOperation(result.operation_id);
+    } catch {
+      setNotice("Couldn’t review this local folder. Check the linked Mac and try again.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  const operation =
+    (filed?.kind === "document_template" ? filed.operation_id : undefined) ??
+    (localOperation === undefined ? localFilingId : localOperation);
   return (
     <section className="doc-chat__proposal">
       {template && (
@@ -3563,11 +3825,56 @@ function SkillResultCard({
                 type="submit"
                 disabled={!canConfirm || busy || (publication && !password)}
               >
-                {confirmLabel}
+                {template && macFolder?.status === "ready" && !pendingKey ? "Save to Deal" : confirmLabel}
               </button>
             </form>
           )}
         </>
+      )}
+      {template && macFolder?.status === "ready" && !operation && !filed && (
+        <div className="doc-chat__proposal-foot">
+          {localChoice ? (
+            <form
+              onSubmit={(event) => {
+                event.preventDefault();
+                void reviewLocal();
+              }}
+            >
+              <label>
+                Local filename{" "}
+                <input value={localPath} onChange={(event) => setLocalPath(event.currentTarget.value)} required />
+              </label>
+              <button className="btn" type="submit" disabled={busy || !reviewed}>
+                Review local target
+              </button>
+            </form>
+          ) : (
+            <>
+              <button className="btn" type="button" disabled={busy} onClick={() => setLocalChoice("local_only")}>
+                Save to Local Folder
+              </button>
+              <button className="btn" type="button" disabled={busy || !dealName} onClick={() => setLocalChoice("both")}>
+                Save to Deal + Local Synced Folder
+              </button>
+            </>
+          )}
+        </div>
+      )}
+      {operation && (
+        <LocalFilingCard
+          key={operation}
+          id={operation}
+          reviewed={reviewed || Boolean(filed)}
+          retryApproval={combinedKey?.approval}
+          onBoth={confirm}
+          {...(macFolder?.status === "ready" && {
+            onChoosePath: (path?: string) => {
+              setLocalChoice("both");
+              setLocalPath(path ?? localPath);
+              setLocalOperation(null);
+            },
+          })}
+        />
       )}
       {notice && <p role="alert">{notice}</p>}
     </section>
@@ -5813,6 +6120,20 @@ function DocChat() {
                         }
                         storage={storage}
                         onSaved={saveConfirmation}
+                        macFolder={
+                          macStatus?.status === "mac_off" || macStatus?.status === "not_set_up"
+                            ? undefined
+                            : macStatus?.localFolder
+                        }
+                        localFilingId={turn.local_filing_id}
+                      />
+                    )}
+                    {!artifact && turn.local_filing_id && (
+                      <LocalFilingCard
+                        key={turn.local_filing_id}
+                        id={turn.local_filing_id}
+                        reviewed={false}
+                        pendingApproval={turn.approval?.id}
                       />
                     )}
                     {turn.confirmation?.kind === "knowledge_draft" ? (

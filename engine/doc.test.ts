@@ -1046,7 +1046,7 @@ test("the claim-state migration preserves old turns and enforces one queued or w
 	await old.db.query(`alter table reply_draft drop constraint reply_draft_confirmed_doc_turn_owner_fkey;
 		drop function vendor_outreach_session(uuid);
 		drop table doc_email_draft cascade;
-		drop table doc_knowledge_revision, doc_ontology_revision, doc_skill_session, doc_chat_share;
+		drop table doc_knowledge_revision, doc_ontology_revision, doc_skill_session, doc_chat_share, doc_local_filing;
 		alter table home_update drop constraint home_update_doc_child, drop constraint home_update_doc_turn;
 		drop table doc_standing_occurrence, doc_standing_job, doc_turn_attachment;
 		drop table doc_provider_thread, doc_child_job, doc_turn, doc_conversation`);

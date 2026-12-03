@@ -8,7 +8,11 @@ import { docApprovalInstalled, docFileApproval } from "./doc-approval.ts";
 import { readQuestionFile } from "./doc-attachments.ts";
 import { finishChildJob } from "./doc-child-jobs.ts";
 import { childOutcome } from "./doc-child-protocol.ts";
-import { docFileCommand } from "./doc-file-binding.ts";
+import {
+	docFileCommand,
+	docFilingCommand,
+	docInlineCommand,
+} from "./doc-file-binding.ts";
 import {
 	type DocWorkReadiness,
 	docLinkBackends,
@@ -21,6 +25,11 @@ import {
 	revokeDocLink,
 	withDocLink,
 } from "./doc-link.ts";
+import {
+	claimDocLocalFiling,
+	runDocFilingCommand,
+	startDocInlineFiling,
+} from "./doc-local-filing.ts";
 import {
 	type DocChoices,
 	defaultDocChoices,
@@ -348,6 +357,7 @@ export function claimDocLink(c: Context<WriterEnv & DatabaseEnv>) {
 			backend,
 			updateRequired,
 			installed,
+			report?.local_folder,
 		);
 		const asked = new Set(
 			c.req
@@ -538,18 +548,49 @@ export async function completeDocLink(c: Context<WriterEnv>) {
 	});
 }
 
-export async function approveDocLinkFileWrite(c: Context<WriterEnv>) {
-	const command = docFileCommand.safeParse(
-		await c.req.json().catch(() => null),
-	).data;
+export async function approveDocLinkFileWrite(
+	c: Context<WriterEnv & { Bindings: DocSkillBindings }>,
+) {
+	const body: unknown = await c.req.json().catch(() => null);
+	const command = docFileCommand.safeParse(body).data;
+	const filing = docFilingCommand.safeParse(body).data;
+	const inline = docInlineCommand.safeParse(body).data;
+	const next = z
+		.strictObject({
+			kind: z.literal("next_filing"),
+			claim_id: z.uuid().optional(),
+		})
+		.safeParse(body).data;
 	return withMac(c, async (tx, owner) => {
-		if (!command) return new Response(null, { status: 400, headers: noStore });
-		if (!supportsIsolatedPrompt(c.req.header("Doc-Link-Prompt-Boundary")))
+		if (!command && !filing && !inline && !next)
+			return new Response(null, { status: 400, headers: noStore });
+		if (
+			!supportsIsolatedPrompt(c.req.header("Doc-Link-Prompt-Boundary")) ||
+			c.req.header("Origin") !== undefined
+		)
 			return new Response(null, { status: 404, headers: noStore });
-		const action = await docFileApproval(tx, owner, command);
+		if (filing)
+			return (
+				(await runDocFilingCommand(tx, c.env, filing)) ??
+				new Response(null, { status: 404, headers: noStore })
+			);
+		if (next) {
+			const work = await claimDocLocalFiling(tx, next.claim_id);
+			return work
+				? Response.json(work, { headers: noStore })
+				: new Response(null, { status: 204, headers: noStore });
+		}
+		const action = inline
+			? await startDocInlineFiling(
+					tx,
+					inline.claim_id,
+					inline.path,
+					inline.exact_bytes,
+				)
+			: command && (await docFileApproval(tx, owner, command));
 		if (!action) return new Response(null, { status: 404, headers: noStore });
-		return command.kind === "request"
-			? Response.json(action, { status: 201, headers: noStore })
-			: new Response(null, { status: 204, headers: noStore });
+		return command?.kind === "check"
+			? new Response(null, { status: 204, headers: noStore })
+			: Response.json(action, { status: 201, headers: noStore });
 	});
 }

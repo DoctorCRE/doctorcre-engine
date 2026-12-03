@@ -4927,6 +4927,56 @@ const approval = {
   file_write: { byte_count: 12, sha256: "a".repeat(64), text: "DOC-TRACE-OK" },
 };
 
+test("Ask Doc offers an exact binary approval download and withholds approval without it", async (t) => {
+  const bytes = Buffer.from([0x50, 0x4b, 0x03, 0x04, 0x00, 0xff]);
+  let exactPreview = true;
+  const binaryApproval = {
+    ...approval,
+    target: "/fixture/marker.docx",
+    file_write: {
+      byte_count: bytes.length,
+      sha256: createHash("sha256").update(bytes).digest("hex"),
+      base64: bytes.toString("base64"),
+    },
+  };
+  const { page, origin } = await docChatFixture(t, (request) => {
+    switch (new URL(request.url).pathname) {
+      case "/api/engine/doc/conversations":
+        return Response.json({ conversations: [conversation], next_before: null });
+      case detailPath:
+        return Response.json({
+          conversation,
+          turns: [
+            {
+              ...answeredTurn,
+              idempotency_key: answeredTurn.id,
+              state: "working",
+              answer: null,
+              approval: exactPreview ? binaryApproval : { ...binaryApproval, file_write: undefined },
+            },
+          ],
+        });
+      default:
+        return Response.json({}, { status: 404 });
+    }
+  });
+
+  await page.goto(`${origin}/doc-chats?mode=live&chat=${id}`);
+  const card = page.getByRole("region", { name: "Approve Doc action" });
+  const downloadLink = card.getByRole("link", { name: "Download exact file" });
+  const [download] = await Promise.all([page.waitForEvent("download"), downloadLink.click()]);
+  assert.equal(download.suggestedFilename(), "marker.docx");
+  assert.deepEqual(await readFile(await download.path()), bytes);
+  await expect(card.getByRole("button", { name: "Approve" })).toBeEnabled();
+
+  exactPreview = false;
+  await page.reload();
+  await expect(card.getByRole("button", { name: "Approve" })).toBeDisabled();
+  await expect(card.getByRole("status")).toHaveText("The exact file preview is unavailable.");
+  await expect(card.getByRole("button", { name: "Deny" })).toBeEnabled();
+  await expect(downloadLink).toHaveCount(0);
+});
+
 test("Ask Doc shows a live action scope and keeps an approval decision over stale reads", async (t) => {
   const writes: unknown[] = [];
   let approvalRequested = false;
@@ -5031,6 +5081,33 @@ test("Settings revokes the exact Doc grant", async (t) => {
   await grants.getByRole("button", { name: "Revoke" }).click();
   await expect(grants.getByText("No active approvals.")).toBeVisible();
   assert.ok(revoked);
+});
+
+test("Settings shows the linked Mac's reported folder and refreshes after it is cleared", async (t) => {
+  const canonical_root = "/fixture/Example Synced Folder";
+  let localFolder: object | undefined = {
+    link_id: id,
+    canonical_root,
+    status: "ready",
+  };
+  const { page, origin } = await docChatFixture(
+    t,
+    (request) =>
+      new URL(request.url).pathname === "/api/engine/doc/link"
+        ? Response.json({ status: "ready", local_folder: localFolder })
+        : Response.json({}, { status: 404 }),
+    undefined,
+    { settings: true },
+  );
+
+  await page.goto(`${origin}/settings?mode=live`);
+  const card = page.getByRole("region", { name: "Doc link", exact: true });
+  await expect(card.getByText(canonical_root)).toBeVisible();
+  await expect(card.getByText("Ready", { exact: true })).toBeVisible();
+  localFolder = undefined;
+  await card.getByRole("button", { name: "Refresh Doc status" }).click();
+  await expect(card.getByText(/No synced folder reported/)).toBeVisible();
+  await expect(card.getByText(canonical_root)).toHaveCount(0);
 });
 
 const editTurnId = "00000000-0000-4000-8000-000000000031";
@@ -8476,4 +8553,283 @@ test("Why Doc acted reopens a saved reply and hides revoked sources and draft li
   await expect(page.getByText(target.label)).toHaveCount(0);
   await expect(page.locator(`a[href="${reviewHref}"]`)).toHaveCount(0);
   await expect(page.locator(`a[href="${definitionHref}"]`)).toHaveCount(0);
+});
+
+for (const scenario of ["direct", "blocked", "expired"] as const) {
+  const format = scenario === "direct" ? "docx" : "xlsx";
+  const testName =
+    scenario === "expired"
+      ? "a blocked combined save gets a fresh review after approval expires"
+      : `a filled ${format} template confirms both destinations and retries only the local save`;
+  test(testName, async (t) => {
+    const mime = `application/vnd.openxmlformats-officedocument.${format === "docx" ? "wordprocessingml.document" : "spreadsheetml.sheet"}`;
+    const bytes = filledTemplateBytes(format, mime);
+    const sha256 = createHash("sha256").update(bytes).digest("hex");
+    const name = `Example combination.${format}`;
+    const preview_href = `/api/engine/doc/turns/${answeredTurn.id}/skill-artifact/${sha256}`;
+    const proposal = {
+      kind: "document_template",
+      deal_id: deal.ref.id,
+      deal_name: deal.label,
+      template_key: "example_template",
+      format,
+      sha256,
+      preview_href,
+      name,
+      document_kind: format === "docx" ? "loi" : "other",
+      unfilled_slots: [],
+    };
+    const operation_id = "00000000-0000-4000-8000-000000000091";
+    const initialApproval = "00000000-0000-4000-8000-000000000092";
+    const freshApproval = "00000000-0000-4000-8000-000000000094";
+    const document_id = "00000000-0000-4000-8000-000000000093";
+    const root = "/fixture/Example Folder";
+    const statusPath = `/api/engine/doc/local-filing/${operation_id}`;
+    const download_href = `${statusPath}/download`;
+    const receipt = {
+      kind: proposal.kind,
+      deal_id: deal.ref.id,
+      document_id,
+      href: `/api/engine/documents/${document_id}`,
+      operation_id,
+    };
+    let starts = 0;
+    let confirms = 0;
+    let retries = 0;
+    let blocked = false;
+    let expired = false;
+    let attempt: string | undefined;
+    const status = () => ({
+      operation_id,
+      mode: "both",
+      file: { name, format, sha256, byte_count: bytes.length },
+      approval_id: starts > 1 ? freshApproval : initialApproval,
+      folder: root,
+      target: { relative_path: name, canonical_target: `${root}/${name}` },
+      download_href,
+      deal: confirms ? receipt : null,
+      local: retries
+        ? { state: "saved", receipt: { relative_path: name } }
+        : confirms
+          ? { state: "failed", reason: "write_failed" }
+          : expired
+            ? { state: "failed", reason: "claim_superseded" }
+            : { state: blocked ? "blocked_by_deal" : "review" },
+    });
+    const { page, origin } = await docChatFixture(t, async (request) => {
+      switch (new URL(request.url).pathname) {
+        case "/api/engine/doc/link":
+          return Response.json({
+            status: "ready",
+            local_folder: { link_id: id, canonical_root: root, status: "ready" },
+          });
+        case "/api/engine/doc/conversations":
+          return Response.json({ conversations: [conversation], next_before: null });
+        case detailPath:
+          return Response.json({
+            conversation,
+            turns: [
+              {
+                ...answeredTurn,
+                idempotency_key: id,
+                answer: { ...answeredTurn.answer, proposal },
+                confirmation: confirms ? receipt : null,
+                ...(starts && { local_filing_id: operation_id }),
+              },
+            ],
+          });
+        case preview_href:
+        case download_href:
+          return new Response(bytes, {
+            headers: { "content-type": mime, "content-disposition": `attachment; filename="${name}"` },
+          });
+        case `/api/engine/doc/turns/${answeredTurn.id}/local-filing`:
+          assert.deepEqual(await request.json(), { mode: "both", path: name, sha256 });
+          starts++;
+          expired = false;
+          blocked = false;
+          return Response.json({ operation_id }, { status: 201 });
+        case statusPath:
+          return Response.json(status());
+        case confirmationPath: {
+          const input = await request.json();
+          assert.deepEqual(input.edits, {
+            kind: proposal.kind,
+            deal_id: deal.ref.id,
+            sha256,
+            mode: "both",
+            approval_id: starts > 1 ? freshApproval : initialApproval,
+          });
+          if (scenario !== "direct") {
+            if (!attempt) {
+              attempt = input.idempotency_key;
+              blocked = true;
+              return Response.json({ error: "database_unavailable" }, { status: 503 });
+            }
+            if (scenario === "expired") assert.notEqual(input.idempotency_key, attempt);
+            else assert.equal(input.idempotency_key, attempt);
+          }
+          confirms++;
+          return Response.json({ result: receipt });
+        }
+        case `${statusPath}/retry`:
+          assert.deepEqual(await request.json(), {});
+          retries++;
+          return Response.json(status());
+        default:
+          return Response.json({}, { status: 404 });
+      }
+    });
+    await page.context().addCookies([
+      {
+        name: "__Host-doctorcre_session",
+        value: "synthetic-combination-session",
+        secure: true,
+        url: origin.replace("http:", "https:"),
+      },
+    ]);
+    await page.goto(`${origin}/doc-chats?mode=live&chat=${id}`);
+    await expect(page.getByRole("button", { name: "Save to Deal", exact: true })).toBeVisible();
+    await expect(page.getByRole("button", { name: "Save to Local Folder", exact: true })).toBeVisible();
+    await page.getByRole("button", { name: "Save to Deal + Local Synced Folder", exact: true }).click();
+    await page.getByRole("button", { name: "Download preview", exact: true }).click();
+    await page.getByRole("button", { name: "Review local target" }).click();
+    await page.getByText("Full path", { exact: true }).click();
+    await expect(page.getByText(`${root}/${name}`, { exact: false })).toBeVisible();
+    await page.getByRole("button", { name: "Confirm Deal and local folder" }).click();
+    if (scenario !== "direct") {
+      await expect(page.getByText("Local save blocked because the Deal filing failed.")).toBeVisible();
+      await page.reload();
+      await expect(page.getByText("Local save blocked because the Deal filing failed.")).toBeVisible();
+      await expect(page.getByRole("button", { name: "Confirm Deal and local folder" })).toHaveCount(0);
+      if (scenario === "expired") {
+        expired = true;
+        await page.reload();
+        await expect(page.getByText("This local approval has ended.", { exact: false })).toBeVisible();
+        await expect(page.getByRole("button", { name: "Retry Deal and local folder" })).toHaveCount(0);
+        await expect(page.getByRole("button", { name: "Decline local save" })).toHaveCount(0);
+        await page.getByRole("button", { name: "Review local folder again" }).click();
+        await expect(page.getByRole("textbox", { name: "Local filename" })).toHaveValue(name);
+        await expect(page.getByRole("button", { name: "Review local target" })).toBeDisabled();
+        await page.getByRole("button", { name: "Download preview", exact: true }).click();
+        await page.getByRole("button", { name: "Review local target" }).click();
+        await page.getByRole("button", { name: "Confirm Deal and local folder" }).click();
+        assert.equal(starts, 2);
+      } else {
+        await page.getByRole("button", { name: "Retry Deal and local folder" }).click();
+      }
+    }
+    await expect(page.getByText("Local folder save failed.", { exact: false })).toBeVisible();
+    const local = page.getByLabel("Local folder save");
+    await expect(local.getByRole("link", { name: "Open filed document" })).toHaveAttribute("href", receipt.href);
+    await expect(local.getByRole("link", { name: "Download", exact: true })).toHaveAttribute("href", download_href);
+    await page.reload();
+    await page.getByRole("button", { name: "Retry local save only" }).click();
+    await expect(page.getByText(`Saved to local folder · ${name}`)).toBeVisible();
+    assert.equal(confirms, 1);
+    assert.equal(retries, 1);
+  });
+}
+
+test("Ask Doc hides an offline folder and records a template's local decline", async (t) => {
+  const mime = "application/vnd.openxmlformats-officedocument.wordprocessingml.document";
+  const bytes = filledTemplateBytes("docx", mime);
+  const sha256 = createHash("sha256").update(bytes).digest("hex");
+  const name = "Example local review.docx";
+  const preview_href = `/api/engine/doc/turns/${answeredTurn.id}/skill-artifact/${sha256}`;
+  const proposal = {
+    kind: "document_template",
+    deal_id: id,
+    deal_name: "Example destination",
+    template_key: "example_template",
+    format: "docx",
+    sha256,
+    preview_href,
+    name,
+    document_kind: "loi",
+    unfilled_slots: [],
+  };
+  const operation_id = "00000000-0000-4000-8000-000000000091";
+  const approval_id = "00000000-0000-4000-8000-000000000092";
+  const root = "/fixture/Example Folder";
+  const statusPath = `/api/engine/doc/local-filing/${operation_id}`;
+  let macOnline = false;
+  let started = false;
+  let denied = 0;
+  const { page, origin } = await docChatFixture(t, async (request) => {
+    switch (new URL(request.url).pathname) {
+      case "/api/engine/doc/link":
+        return Response.json({
+          status: macOnline ? "ready" : "mac_off",
+          connected: macOnline,
+          local_folder: { link_id: id, canonical_root: root, status: "ready" },
+        });
+      case "/api/engine/doc/conversations":
+        return Response.json({ conversations: [conversation], next_before: null });
+      case detailPath:
+        return Response.json({
+          conversation,
+          turns: [
+            {
+              ...answeredTurn,
+              idempotency_key: id,
+              answer: { ...answeredTurn.answer, proposal },
+              ...(started && { local_filing_id: operation_id }),
+            },
+          ],
+        });
+      case preview_href:
+        return new Response(bytes, { headers: { "content-type": mime } });
+      case `/api/engine/doc/turns/${answeredTurn.id}/local-filing`:
+        assert.deepEqual(await request.json(), { mode: "local_only", path: name, sha256 });
+        started = true;
+        return Response.json({ operation_id }, { status: 201 });
+      case statusPath:
+        return Response.json({
+          operation_id,
+          mode: "local_only",
+          file: { name, format: "docx", sha256, byte_count: bytes.length },
+          approval_id,
+          folder: root,
+          target: { relative_path: name, canonical_target: `${root}/${name}` },
+          download_href: `${statusPath}/download`,
+          deal: null,
+          local: { state: denied ? "denied" : "review" },
+        });
+      case `/api/engine/doc/approvals/${approval_id}/decision`: {
+        const input = await request.json();
+        assert.equal(input.decision, "deny");
+        assert.match(input.idempotency_key, /^[a-f0-9-]{36}$/);
+        denied++;
+        return Response.json({ result: { id: approval_id, decision: "deny" } });
+      }
+      case confirmationPath:
+        throw Error("a local decline must not submit a Deal confirmation");
+      default:
+        return Response.json({}, { status: 404 });
+    }
+  });
+  await page.context().addCookies([
+    {
+      name: "__Host-doctorcre_session",
+      value: "synthetic-local-review-session",
+      secure: true,
+      url: origin.replace("http:", "https:"),
+    },
+  ]);
+  const url = `${origin}/doc-chats?mode=live&chat=${id}`;
+  await page.goto(url);
+  await expect(page.getByText("Doc answers when your Mac is on.")).toBeVisible();
+  await expect(page.getByRole("button", { name: "Confirm & file", exact: true })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Save to Local Folder", exact: true })).toHaveCount(0);
+  macOnline = true;
+  await page.reload();
+  await page.getByRole("button", { name: "Save to Local Folder", exact: true }).click();
+  await page.getByRole("button", { name: "Download preview", exact: true }).click();
+  await page.getByRole("button", { name: "Review local target" }).click();
+  await page.getByRole("button", { name: "Decline local save" }).click();
+  await expect(page.getByText("Local save declined.")).toBeVisible();
+  await page.reload();
+  await expect(page.getByText("Local save declined.")).toBeVisible();
+  assert.equal(denied, 1);
 });

@@ -5,6 +5,7 @@ import {
 	mkdirSync,
 	mkdtempDisposableSync,
 	readFileSync,
+	realpathSync,
 	statSync,
 	symlinkSync,
 	writeFileSync,
@@ -855,6 +856,31 @@ printf '%s\n' "$@"
 			/launchctl bootout gui\/\d+\/com\.doctorcre\.doc-link\n[\s\S]*launchctl bootstrap/,
 		);
 		assert.equal(commands.match(/launchctl bootstrap/g)?.length, 2);
+	});
+
+	test("setup chooses, preserves and clears the linked Mac's local folder", async (t) => {
+		const mac = fakeMac(t);
+		const root = join(mac.home, "Example Synced Folder");
+		const alias = join(mac.home, "Example Alias");
+		mkdirSync(root);
+		symlinkSync(root, alias);
+		const select = await mac.run(firstCredential, {
+			args: ["--local-folder", alias, engine],
+		});
+		assert.equal(select.status, 0, select.stderr);
+		const { local_folder: chosen } = await readDocLinkConfig(mac.config);
+		assert.ok(chosen);
+		assert.equal(chosen.canonical_root, realpathSync(root));
+		assert.equal((await mac.run("")).status, 0);
+		assert.deepEqual(
+			(await readDocLinkConfig(mac.config)).local_folder,
+			chosen,
+		);
+		assert.equal(
+			(await mac.run("", { args: ["--clear-local-folder", engine] })).status,
+			0,
+		);
+		assert.equal((await readDocLinkConfig(mac.config)).local_folder, null);
 	});
 
 	test("switching to Codex keeps a verified legacy credential with no new input", async (t) => {

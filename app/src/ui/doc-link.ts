@@ -2,6 +2,7 @@ import { z } from "zod";
 import {
   type DocChoice,
   type DocChoices,
+  type DocFolderPresence,
   type DocLinkProtocol,
   type DocLinkStatus,
   type DocPicker,
@@ -65,9 +66,10 @@ const docLocalFolder = z.union([
       .refine((path) => [...path].every((character) => character >= " " && character !== "\u007f")),
     status: z.enum(["ready", "root_changed", "folder_not_writable"]),
   }),
-]);
+]) satisfies z.ZodType<DocFolderPresence | { status: "unconfigured" }>;
 
 export type { DocChoice, DocPicker };
+
 export type DocLink = {
   status: DocLinkStatus;
   backend: DocProvider | null;

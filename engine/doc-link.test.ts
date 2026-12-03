@@ -229,6 +229,7 @@ async function exerciseDocLink(
 		const protocolMigration = await readSchema(
 			"add-doc-link-protocol-version.sql",
 		);
+		const folderMigration = await readSchema("add-doc-local-folder.sql");
 		const restoreProviderLink = () =>
 			db.query(`alter table next.doc_link_provider
 			add foreign key (owner_user_id) references next.doc_link on delete cascade`);
@@ -238,6 +239,7 @@ async function exerciseDocLink(
 			await db.query(await readSchema("add-doc-link-backend.sql"));
 			await db.query(readinessMigration);
 			await db.query(protocolMigration);
+			await db.query(folderMigration);
 			await restoreProviderLink();
 
 			if (scenario === "health") {
@@ -523,6 +525,7 @@ async function exerciseDocLink(
 			await db.query(await readSchema("add-doc-link-backend.sql"));
 			await db.query(readinessMigration);
 			await db.query(protocolMigration);
+			await db.query(folderMigration);
 			await restoreProviderLink();
 			const credential = await issue(first);
 			const foreign = await issue(second);
@@ -634,6 +637,7 @@ async function exerciseDocLink(
 				await db.query(await readSchema("add-doc-link-backend.sql"));
 				await db.query(readinessMigration);
 				await db.query(protocolMigration);
+				await db.query(folderMigration);
 				await restoreProviderLink();
 				const credential = randomBytes(32).toString("base64url");
 				const hash = createHash("sha256").update(credential).digest("hex");
@@ -672,6 +676,8 @@ async function exerciseDocLink(
 			await db.query(readinessMigration);
 			await db.query(readinessMigration);
 			await db.query(protocolMigration);
+			await db.query(folderMigration);
+			await db.query(folderMigration);
 			await restoreProviderLink();
 
 			assert.equal((await send({})).status, 401);
@@ -2248,6 +2254,88 @@ async function exerciseDocLink(
 				second: null,
 			},
 		});
+
+		await runSubtest(
+			t,
+			"the current Mac reports a private folder and clears it without revealing its disk identity",
+			async () => {
+				const credential = await issue(first);
+				const canonical_root = "/fixture/Example Synced Folder";
+				const localFolder = {
+					canonical_root,
+					root_revision: "r1",
+					root_identity: { device: "1", inode: "2" },
+					status: "ready",
+				};
+				const reportFolder = (
+					credential: string,
+					local_folder: typeof localFolder | null,
+				) =>
+					request(`${engineOrigin}${linkPath}/claim`, {
+						method: "POST",
+						headers: {
+							Authorization: `Bearer ${credential}`,
+							"Doc-Link-Prompt-Boundary": docLinkPromptBoundary,
+							"Content-Type": "application/json",
+						},
+						body: JSON.stringify({
+							local_folder,
+							providers: [
+								{
+									provider: "claude",
+									readiness: null,
+									models: [],
+									resets_at: null,
+								},
+							],
+						}),
+					});
+				assert.equal(
+					(await reportFolder("X".repeat(43), localFolder)).status,
+					401,
+				);
+				assert.ok(!("local_folder" in (await presence(first))));
+				assert.equal((await reportFolder(credential, localFolder)).status, 204);
+				const readFolder = async () => {
+					const response = await send(first);
+					assert.equal(response.status, 200);
+					return (await response.json<{ local_folder?: unknown }>())
+						.local_folder;
+				};
+				const projected = {
+					canonical_root,
+					status: "ready",
+					link_id: z
+						.uuid()
+						.parse(
+							(
+								await db.query(
+									"select id from next.doc_link where owner_user_id = $1",
+									[appUserId],
+								)
+							).rows[0]?.id,
+						),
+				};
+				assert.deepEqual(await readFolder(), projected);
+				assert.ok(!("local_folder" in (await presence(second))));
+				assert.equal(
+					(
+						await reportFolder(credential, {
+							...localFolder,
+							status: "root_changed",
+						})
+					).status,
+					204,
+				);
+				assert.deepEqual(await readFolder(), {
+					...projected,
+					status: "root_changed",
+				});
+				assert.equal((await reportFolder(credential, null)).status, 204);
+				assert.equal(await readFolder(), undefined);
+				assert.equal((await revoke(first)).status, 204);
+			},
+		);
 
 		await runSubtest(
 			t,

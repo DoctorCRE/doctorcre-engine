@@ -5,6 +5,7 @@ import {
 	copyFile,
 	mkdir,
 	mkdtempDisposable,
+	readdir,
 	readFile,
 	writeFile,
 } from "node:fs/promises";
@@ -15,13 +16,18 @@ import { URL } from "node:url";
 import { Hono } from "hono";
 import { sql } from "kysely";
 import { z } from "zod";
-import { prepareDocFileWrite } from "../scripts/doc-file-write.ts";
+import {
+	chooseDocLocalFolder,
+	prepareDocFileWrite,
+} from "../scripts/doc-file-write.ts";
 import { runDocLink } from "../scripts/doc-link.ts";
+import { openDocLocalWriter } from "../scripts/doc-local-writer.ts";
 import { docRoutes } from "./doc.ts";
 import {
 	type DocWorkingState,
 	projectDocWorkingState,
 } from "./doc-continuity.ts";
+import { docFileBytes, docFilingTask } from "./doc-file-binding.ts";
 import { docLinkOwnerTransaction, withDocLink } from "./doc-link.ts";
 import { docLinkPromptBoundary } from "./doc-prompt.ts";
 import {
@@ -162,9 +168,15 @@ async function approvalFixture(turn: Turn, credential: string) {
 		target: "/fixture/marker.txt",
 		limits: "Write the example marker",
 	};
+	const text = "Example marker";
+	const binding = {
+		...docFileBytes(Buffer.from(text)),
+		text,
+		file: { kind: "missing", device: "1", inode: "2" },
+	};
 	await db.query(
-		`insert into doc_approval_request (id, owner_user_id, turn_id, claim_id, capability, target, limits)
-		 values ($1, $2, $3, $4, $5, $6, $7)`,
+		`insert into doc_approval_request (id, owner_user_id, turn_id, claim_id, capability, target, limits, file_binding)
+		 values ($1, $2, $3, $4, $5, $6, $7, $8)`,
 		[
 			scope.id,
 			owner,
@@ -173,6 +185,7 @@ async function approvalFixture(turn: Turn, credential: string) {
 			scope.capability,
 			scope.target,
 			scope.limits,
+			binding,
 		],
 	);
 	return { work, scope, path: `/approvals/${scope.id}/decision` as const };
@@ -365,7 +378,10 @@ test("Doc grants belong to the deciding partner and can be revoked", async () =>
 	const send = client();
 	const foreign = client("dell");
 	const approval = { idempotency_key: randomUUID(), decision: "approve" };
-	assert.deepEqual((await chatTurn(conversation_id))?.approval, scope);
+	assert.partialDeepStrictEqual(
+		(await chatTurn(conversation_id))?.approval,
+		scope,
+	);
 	assert.deepEqual((await send("/grants", 200)).grants, []);
 	await foreign(path, 404, approval);
 	await send(path, 422, { ...approval, target: "/fixture/other.txt" });
@@ -424,6 +440,31 @@ test("Denying a Doc action closes its card without a grant", async () => {
 	);
 	assert.deepEqual((await send("/grants", 200)).grants, []);
 	assert.equal((await chatTurn(conversation_id))?.approval, undefined);
+});
+
+test("Doc refuses to approve a file whose saved preview no longer matches the exact bytes", async () => {
+	await addApprovals();
+	const credential = await issue(owner);
+	const { turn, conversation_id } = await askDoc();
+	const { scope, path } = await approvalFixture(turn, credential);
+	await db.query(
+		"update doc_approval_request set file_binding = file_binding - 'text' where id = $1",
+		[scope.id],
+	);
+	const pending = (await chatTurn(conversation_id))?.approval;
+	assert.deepEqual(pending, scope);
+	const send = client();
+	assert.equal(
+		(
+			await send(path, 409, {
+				idempotency_key: randomUUID(),
+				decision: "approve",
+			})
+		).error,
+		"doc_approval_unavailable",
+	);
+	assert.deepEqual((await send("/grants", 200)).grants, []);
+	await send(path, 200, { idempotency_key: randomUUID(), decision: "deny" });
 });
 
 for (const expiry of [
@@ -4735,4 +4776,350 @@ test("a saved draft stays in the checkpoint until approval and a superseded revi
 	const next = await continuityClaim(credential);
 	assert.equal(next.mode, "fresh");
 	assert.deepEqual(next.working_state?.pending_decisions, []);
+});
+
+if (process.platform === "darwin") {
+	test("both managed runners approve and publish exact local files through Doc Link", async () => {
+		await addApprovals();
+		for (const provider of ["claude", "codex"] as const) {
+			await using scratch = await mkdtempDisposable(
+				join(process.cwd(), ".scratch."),
+			);
+			const folderPath = join(scratch.path, "Local");
+			await mkdir(folderPath);
+			const folder = chooseDocLocalFolder(folderPath);
+			assert.ok(!("reason" in folder));
+			const journal = join(scratch.path, "Journal");
+			const codexHome = join(scratch.path, "Codex");
+			await mkdir(codexHome, { mode: 0o700 });
+			const model = provider === "claude" ? claude : codex;
+			const binary = await signedInFixture(provider, model, codexHome);
+			const credential = await issue(owner);
+			await db.query(
+				`insert into doc_model_choice (owner_user_id, first_provider) values ($1, $2)
+				on conflict (owner_user_id) do update set first_provider = excluded.first_provider,
+				first_model = null, first_effort = null, second_provider = null, second_model = null, second_effort = null`,
+				[owner, provider],
+			);
+			const { conversation_id, turn } = await askDoc();
+			const path =
+				provider === "claude" ? "Example note.txt" : "Example binary.bin";
+			const bytes =
+				provider === "claude"
+					? Buffer.from("Synthetic local note")
+					: Buffer.from([0, 1, 32, 255]);
+			const fixture =
+				provider === "claude"
+					? { path, text: bytes.toString() }
+					: { path, base64: bytes.toString("base64") };
+			const env = {
+				DATABASE_WRITER: { connectionString },
+				DATABASE: { connectionString },
+			};
+			let publication: string | undefined;
+			let completed = false;
+			let adapterError: unknown;
+			let attempts = 0;
+			const stop = Error("Fixture complete");
+			await assert.rejects(
+				runDocLink(
+					{
+						engine: "http://127.0.0.1:9",
+						credential,
+						default_backend: provider,
+						codex_home: codexHome,
+						backends: [{ backend: provider, binary }],
+						local_folder: folder,
+					},
+					{
+						now: Date.now,
+						localWriter: openDocLocalWriter(journal),
+						managedSettings: managedSettingsIn(join(scratch.path, "Managed")),
+						managedCodexPolicy: [],
+						async wait() {
+							if (adapterError) throw adapterError;
+							if ((publication && completed) || attempts++ > 4) throw stop;
+						},
+						async fetch(url, init) {
+							try {
+								const request = new Request(url, init);
+								const route = new URL(request.url).pathname.replace(
+									/^\/api\/engine\/doc(?:\/link)?/,
+									"",
+								);
+								const body =
+									request.method === "POST"
+										? ((await request
+												.clone()
+												.json()
+												.catch(() => ({}))) as {
+												kind?: string;
+												claim_id?: string;
+												operation_id?: string;
+											})
+										: {};
+								const response = await mac.request(
+									route,
+									{
+										method: request.method,
+										headers: request.headers,
+										body: await request.text(),
+									},
+									env,
+								);
+								if (
+									route === "/result" &&
+									(body.kind === "answered" || body.kind === "failed") &&
+									response.status === 204
+								)
+									completed = true;
+								if (
+									route === "/result" &&
+									body.kind === "started" &&
+									response.status === 204
+								) {
+									const proposed = await mac.request(
+										"/mcp",
+										{
+											method: "POST",
+											headers: {
+												Authorization: `Bearer ${credential}`,
+												"Doc-Claim-Id": body.claim_id ?? "",
+												"Content-Type": "application/json",
+												Accept: "application/json, text/event-stream",
+											},
+											body: JSON.stringify({
+												jsonrpc: "2.0",
+												id: 1,
+												method: "tools/call",
+												params: {
+													name: "propose_local_file",
+													arguments: fixture,
+												},
+											}),
+										},
+										env,
+									);
+									const result = await proposed.json<{
+										result?: { isError?: boolean };
+									}>();
+									assert.equal(proposed.status, 200, JSON.stringify(result));
+									assert.equal(
+										result.result?.isError,
+										false,
+										JSON.stringify(result),
+									);
+									assert.deepEqual(await readdir(folderPath), []);
+								}
+								if (
+									route === "/file-write" &&
+									body.kind === "probe_result" &&
+									response.status === 204
+								) {
+									const chat = await client()(chatPath(conversation_id), 200);
+									const scope = z
+										.object({ id: z.uuid(), operation_id: z.uuid() })
+										.parse(
+											chat.turns.find(({ id }) => id === turn.id)?.approval,
+										);
+									assert.equal(scope.operation_id, body.operation_id);
+									assert.deepEqual(await readdir(folderPath), []);
+									await client()(`/approvals/${scope.id}/decision`, 200, {
+										decision: "approve",
+										idempotency_key: randomUUID(),
+									});
+								}
+								if (
+									route === "/file-write" &&
+									body.kind === "local_result" &&
+									response.status === 204
+								)
+									publication = body.operation_id;
+								return response;
+							} catch (error) {
+								adapterError = error;
+								throw error;
+							}
+						},
+					},
+				),
+				(error) => error === stop,
+			);
+			assert.ok(publication, provider);
+			assert.equal(completed, true, provider);
+			assert.deepEqual(await readFile(join(folderPath, path)), bytes);
+			const {
+				rows: [saved],
+			} = await db.query(
+				"select deal_receipt, outcome from doc_local_filing where id = $1",
+				[publication],
+			);
+			assert.equal(saved.deal_receipt, null);
+			assert.equal(saved.outcome.receipt.sha256, docFileBytes(bytes).sha256);
+		}
+	});
+}
+
+test("identical inline proposals have independent reviews and a proved failure can be reviewed on the current claim", async () => {
+	await addApprovals();
+	const credential = await issue(owner);
+	const { turn } = await askDoc();
+	const root = "/fixture/Example Folder";
+	const identity = { device: "1", inode: "2" };
+	const revision = randomUUID();
+	const {
+		rows: [link],
+	} = await db.query<{ id: string }>(
+		`update doc_link set last_seen_at = now(), local_folder = $2
+		where owner_user_id = $1 returning id`,
+		[
+			owner,
+			{
+				canonical_root: root,
+				root_identity: identity,
+				root_revision: revision,
+				status: "ready",
+			},
+		],
+	);
+	assert.ok(link);
+	const setClaim = async () => {
+		const id = randomUUID();
+		await db.query(
+			`update doc_turn set state = 'working', claim_id = $2,
+			claim_until = now() + interval '5 minutes', claim_state = '{"prompt_released":true}'
+			where id = $1`,
+			[turn.id, id],
+		);
+		return id;
+	};
+	const sendMac = (data: object) =>
+		mac.request(
+			"/file-write",
+			{
+				method: "POST",
+				headers: {
+					Authorization: `Bearer ${credential}`,
+					"Doc-Link-Prompt-Boundary": docLinkPromptBoundary,
+				},
+				body: JSON.stringify(data),
+			},
+			{ DATABASE_WRITER: { connectionString } },
+		);
+	const partner = client();
+	const claim_id = await setClaim();
+	const path = "Example inline file.txt";
+	const text = "Exact inline contents";
+	const file = docFileBytes(Buffer.from(text));
+	const propose = async () => {
+		const response = await sendMac({
+			kind: "request",
+			claim_id,
+			path,
+			exact_bytes: { text, ...file },
+		});
+		assert.equal(response.status, 201);
+		return (await response.json<{ id: string }>()).id;
+	};
+	const review = async (operation_id: string, claim_id: string) => {
+		const probe = docFilingTask.parse(
+			await (await sendMac({ kind: "next_filing", claim_id })).json(),
+		);
+		assert.partialDeepStrictEqual(probe, {
+			kind: "probe",
+			operation_id,
+			claim_id,
+			path,
+		});
+		assert.equal(
+			(
+				await sendMac({
+					kind: "probe_result",
+					operation_id,
+					claim_id,
+					result: {
+						link_id: link.id,
+						root_revision: revision,
+						relative_path: path,
+						canonical_target: `${root}/${path}`,
+						root_identity: identity,
+						parent_identity: identity,
+						intent: { kind: "create", expected: "absent" },
+					},
+				})
+			).status,
+			204,
+		);
+		return z
+			.object({ approval_id: z.uuid() })
+			.parse(await partner(`/local-filing/${operation_id}`, 200)).approval_id;
+	};
+	const decide = (approval: string, decision: "approve" | "deny") =>
+		partner(`/approvals/${approval}/decision`, 200, {
+			decision,
+			idempotency_key: randomUUID(),
+		});
+
+	const operation_id = await propose();
+	const first = await review(operation_id, claim_id);
+	await decide(first, "approve");
+	const permit = await sendMac({
+		kind: "authorize_local",
+		operation_id,
+		claim_id,
+	});
+	assert.equal(permit.status, 200);
+	const { execution_id } = await permit.json<{ execution_id: string }>();
+	assert.equal(
+		(
+			await sendMac({
+				kind: "local_result",
+				operation_id,
+				claim_id,
+				execution_id,
+				outcome: { reason: "write_failed" },
+			})
+		).status,
+		204,
+	);
+	const second = await propose();
+	assert.notEqual(second, operation_id);
+	const secondApproval = await review(second, claim_id);
+	assert.notEqual(secondApproval, first);
+	await decide(secondApproval, "deny");
+
+	const current = await setClaim();
+	const retry = await partner(`/local-filing/${operation_id}/retry`, 200, {});
+	assert.partialDeepStrictEqual(retry, {
+		operation_id,
+		local: { state: "pending", reason: "resolving_target" },
+		file,
+	});
+	const fresh = await review(operation_id, current);
+	assert.notEqual(fresh, first);
+	assert.equal(
+		(
+			await sendMac({
+				kind: "authorize_local",
+				operation_id,
+				claim_id: current,
+			})
+		).status,
+		404,
+	);
+	await decide(fresh, "approve");
+	assert.equal(
+		(await sendMac({ kind: "authorize_local", operation_id, claim_id })).status,
+		404,
+	);
+	assert.equal(
+		(
+			await sendMac({
+				kind: "authorize_local",
+				operation_id,
+				claim_id: current,
+			})
+		).status,
+		200,
+	);
 });
