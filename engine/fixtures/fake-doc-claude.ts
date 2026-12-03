@@ -177,6 +177,15 @@ if (args.includes("auth")) {
 	if (probe) {
 		assert.ok(!("open-diagram" in servers));
 		finished({ ready: true });
+	} else if (settings.fixtureReply) {
+		emit({
+			type: "result",
+			subtype: "success",
+			is_error: false,
+			result: input.correction
+				? settings.fixtureCorrectionReply
+				: settings.fixtureReply,
+		});
 	} else if (fixture && settings.fixtureContinuity) {
 		finished(
 			await fixture.answerContinuity(

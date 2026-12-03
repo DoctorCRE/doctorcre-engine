@@ -605,7 +605,14 @@ async function serveChat(mcp: string) {
 				params: {
 					threadId: sessionId,
 					turnId,
-					item: { type: "agentMessage", text: JSON.stringify(answer) },
+					item: {
+						type: "agentMessage",
+						text: settings.fixtureReply
+							? input.correction
+								? settings.fixtureCorrectionReply
+								: settings.fixtureReply
+							: JSON.stringify(answer),
+					},
 				},
 			});
 			emit({
