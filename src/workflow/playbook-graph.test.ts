@@ -19,6 +19,8 @@ const phaseMove = randomUUID();
 const clientScoped = randomUUID();
 const importedClosed = randomUUID();
 const cutoverDeal = randomUUID();
+const legacyResearch = randomUUID();
+const legacySiteSelection = randomUUID();
 const templatePath = "/api/engine/knowledge/workflow-playbook";
 const dealPath = (deal: string) =>
 	`/api/engine/deals/${deal}/workflow-playbook`;
@@ -29,6 +31,8 @@ let leaseWorkflow: string;
 let baselineTemplate: DealPlaybook;
 let pendingOverlay: DealPlaybook;
 let pendingDetail: Awaited<ReturnType<typeof readDetail>>;
+let pendingLand: Awaited<ReturnType<typeof readDetail>>;
+let pendingLandOverlay: DealPlaybook;
 
 async function readDetail(deal: string) {
 	const response = await request(
@@ -48,6 +52,7 @@ async function readDetail(deal: string) {
 		outcome: string | null;
 		invoiced_on: string | null;
 		checklist: {
+			phases: { id: string; items: { id: string }[] }[];
 			workflow: { id: string; version: number | null; state: string };
 		};
 	}>;
@@ -59,7 +64,8 @@ before(async () => {
 		set engine.job = 'old_system';
 		insert into phase (slug, label) values ('pending', 'Prospective Client'), ('research', 'Research'),
 			('site_selection', 'Site Selection'), ('negotiation', 'Negotiating'), ('legal', 'Legal'),
-			('due_diligence', 'Due Diligence'), ('closing', 'Closing'), ('closed', 'Closed');
+			('due_diligence', 'Due Diligence'), ('closing', 'Closing'), ('closed', 'Closed'),
+			('Research', 'Research'), ('Site selection', 'Site Selection');
 		insert into deal_kind (slug, label) values ('lease', 'Lease'), ('purchase', 'Purchase'),
 			('other', 'Other'), ('land', 'Land');
 		select seed_knowledge_workflows();
@@ -73,9 +79,16 @@ before(async () => {
 			('${phaseMove}', 'Example pottery lease', 'lease', '${joe}'),
 			('${clientScoped}', 'Example recording studio lease', 'lease', '${joe}'),
 			('${importedClosed}', 'Example archived studio lease', 'lease', '${joe}'),
-			('${cutoverDeal}', 'Example telescope lease', 'lease', '${joe}');
+			('${cutoverDeal}', 'Example telescope lease', 'lease', '${joe}'),
+			('${legacyResearch}', 'Example glass studio lease', 'lease', '${joe}'),
+			('${legacySiteSelection}', 'Example dye workshop lease', 'lease', '${joe}');
 		insert into deal_phase_change (deal_id, phase, happened_at)
-			select id, 'pending', now() - interval '1 day' from deal;
+			select id, case id when '${land}' then 'closing' when '${legacyResearch}' then 'Research'
+				when '${legacySiteSelection}' then 'site_selection' else 'pending' end,
+				now() - interval '1 day' from deal;
+		insert into imported_deal_board (deal_id, phase, phase_at)
+			select deal_id, 'Site selection', happened_at from deal_phase_change
+			where deal_id = '${legacySiteSelection}';
 		insert into imported_deal_board (deal_id, phase, phase_at, closed_on)
 			select deal_id, phase, happened_at, '2026-01-03'::date from deal_phase_change
 			where deal_id = '${importedClosed}';
@@ -132,6 +145,8 @@ before(async () => {
 	`);
 	pendingDetail = await readDetail(cutoverDeal);
 	pendingOverlay = await read(dealPath(cutoverDeal));
+	pendingLand = await readDetail(land);
+	pendingLandOverlay = await read(dealPath(land));
 	await db.query(await readSchema("enforce-workflow-proposal-key.sql"));
 });
 
@@ -195,6 +210,57 @@ test("the Deal path and overlay use the same revision before and after workflow 
 	assert.equal(deal?.progress.example_key_handoff?.status, "open");
 	assert.equal(deal?.next_todo_key, "example_key_handoff");
 	assert.equal(deal?.advisories.length, 1);
+});
+
+test("a land deal uses the same baseline checklist and next step as Deal path before cutover", () => {
+	const { deal } = pendingLandOverlay;
+	assert.ok(deal);
+	assert.equal(pendingLand.checklist.workflow.state, "approval_pending");
+	assert.equal(deal.workflow, null);
+	assert.equal(deal.phase, "closing");
+	const phases = pendingLand.checklist.phases;
+	assert.equal(
+		phases.find(({ id }) => id === "closing")?.items[0]?.id,
+		"purchase_close",
+	);
+	assert.deepEqual(
+		Object.keys(deal.progress).sort(),
+		phases.flatMap(({ items }) => items.map(({ id }) => id)).sort(),
+	);
+	assert.equal(deal.progress.purchase_close?.placement.phase, "closing");
+	assert.equal(deal.next_todo_key, "purchase_close");
+});
+
+test("legacy display phases select the canonical lane while moves use the stored phase", async () => {
+	for (const example of [
+		{
+			id: legacyResearch,
+			display: "Research",
+			phase: "research",
+			from: "Research",
+			next: "representation",
+		},
+		{
+			id: legacySiteSelection,
+			display: "Site selection",
+			phase: "site_selection",
+			from: "site_selection",
+			next: "market_survey",
+		},
+	]) {
+		assert.equal((await readDetail(example.id)).phase, example.display);
+		const { deal } = await read(dealPath(example.id));
+		assert.ok(deal?.move);
+		assert.equal(deal.phase, example.phase);
+		assert.equal(deal.next_todo_key, example.next);
+		assert.equal(deal.move.from, example.from);
+		assert.deepEqual(deal.advisories, []);
+		await save(`/api/engine/deals/${example.id}/changes`, {
+			seen_change_id: deal.move.seen_change_id,
+			phase: { from: deal.move.from, to: "negotiation" },
+		});
+		assert.equal((await read(dealPath(example.id))).deal?.phase, "negotiation");
+	}
 });
 
 test("an imported closed deal with an open-looking phase cannot be moved", async () => {

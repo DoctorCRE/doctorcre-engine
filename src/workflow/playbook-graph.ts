@@ -19,7 +19,7 @@ import { answerNextRead, Refusal, refuse } from "../answer.ts";
 import { type AttachmentEnv, documentDisposition } from "../attachments.ts";
 import { activeOpenDeal } from "../deals/attention.ts";
 import { nextChecklistStep } from "../deals/checklist.ts";
-import { selectDealState } from "../deals/next-board.ts";
+import { normalizeBoardPhase, selectDealState } from "../deals/next-board.ts";
 import { planChecklist, planFactsOf } from "../deals/plan-read.ts";
 import { boardClosedOn, ENDED_PHASES } from "../deals/shared.ts";
 import { docFileBytes } from "../doc-file-binding.ts";
@@ -300,6 +300,12 @@ async function readPlaybook(
 	if (facts) {
 		const workflow =
 			facts.workflow?.state === "current" ? facts.workflow : null;
+		const checklist = planChecklist(facts);
+		const items = new Map(
+			checklist.phases.flatMap(({ items }) =>
+				items.map((item) => [item.id, item] as const),
+			),
+		);
 		const live = workflow
 			? await selectPlacements(db, {
 					keys: workflow.steps.map(({ todo_key }) => todo_key),
@@ -310,19 +316,9 @@ async function readPlaybook(
 					.execute()
 			: facts.workflow?.state === "approval_pending" && selected
 				? baseline
-						.filter(
-							(step) =>
-								step.templates.includes(selected.kind) ||
-								(!step.templates.length && facts.kind === "land"),
-						)
+						.filter((step) => items.has(step.todo_key))
 						.map(baselinePlacement)
 				: [];
-		const checklist = planChecklist(facts);
-		const items = new Map(
-			checklist.phases.flatMap(({ items }) =>
-				items.map((item) => [item.id, item] as const),
-			),
-		);
 		const kind = selected?.kind ?? "fallback";
 		const statuses: PlaybookDeal["progress"] = Object.fromEntries(
 			live.map((row) => {
@@ -348,13 +344,13 @@ async function readPlaybook(
 				];
 			}),
 		);
+		const displayPhase = normalizeBoardPhase(facts.phase) ?? "pending";
 		const phase =
 			facts.closed_on ||
 			facts.outcome === "won" ||
-			ENDED_PHASES.includes(facts.phase ?? "")
+			ENDED_PHASES.includes(displayPhase)
 				? "closed"
-				: (playbookPhases.find(({ id }) => id === facts.phase)?.id ??
-					(facts.phase === null ? "pending" : null));
+				: (playbookPhases.find(({ id }) => id === displayPhase)?.id ?? null);
 		const next = facts.can_move
 			? nextChecklistStep(checklist.phases, phase)
 			: null;
