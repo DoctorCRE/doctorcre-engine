@@ -1882,7 +1882,7 @@ async function loadRecord(id, { focusOnOpen = false, relationshipRuling = null }
     return recordId;
   };
   try {
-    const response = await fetchRead(recordRequestUrl(view.dataset, id, { people: view.dataset === 'vendors' }), { headers: { accept: "application/json" }, cache: "no-store" });
+    const response = await fetchRead(recordRequestUrl(view.dataset, id, { clientNeeds: view.dataset === "vendors" }), { headers: { accept: "application/json" }, cache: "no-store" });
     // A record read is as authoritative about the session as a list read, and
     // it stays authoritative after the panel closes or another record is
     // opened. The expiry check runs before the selection and sequence guards

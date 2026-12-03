@@ -235,8 +235,9 @@ export function tilesFrom(dataset, body) {
   return validListPayload(body, dataset) && body.tiles ? body.tiles : null;
 }
 
-export function recordRequestUrl(dataset, id, { people = false } = {}) {
-  return `${API_PREFIX}${dataset}/${id}?contract=vendor-directory.${dataset === 'clients' || people ? 'v2' : 'v1'}`;
+export function recordRequestUrl(dataset, id, { people = false, clientNeeds = false } = {}) {
+  const version = dataset === "vendors" && clientNeeds ? "v3" : dataset === "clients" || people ? "v2" : "v1";
+  return `${API_PREFIX}${dataset}/${id}?contract=vendor-directory.${version}`;
 }
 
 export function sameQuery(left, right) {

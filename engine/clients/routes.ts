@@ -2,7 +2,6 @@ import { type Context, Hono } from "hono";
 import {
 	CLIENT_SORTS,
 	type ClientQuery,
-	type Contract,
 	type Dataset,
 	DIRECTORY_CONTRACTS,
 	type DirectoryQuery,
@@ -23,6 +22,7 @@ import {
 	readNextVendorList,
 	readVendor,
 	readVendorList,
+	VENDOR_DETAIL_CONTRACTS,
 } from "../vendors/read.ts";
 import {
 	BusinessRefusal,
@@ -311,26 +311,27 @@ directory.get("/clients", (c) =>
 		return (db, stamp) => readClientList(db, viewer, query, stamp);
 	}),
 );
-type RecordRead<Db> = (
+type RecordRead<Db, Version> = (
 	db: Db,
 	viewer: string,
 	id: string,
-	contract: Contract | null,
+	contract: Version | null,
 	stamp: Stamp,
 ) => Promise<object>;
 
-async function record(
+async function record<Version extends string>(
 	c: Context<DirectoryEnv>,
 	id: string,
-	read: RecordRead<Reader>,
-	readNext?: RecordRead<NextReader>,
+	contracts: readonly Version[],
+	read: RecordRead<Reader, Version>,
+	readNext: RecordRead<NextReader, Version>,
 ) {
 	const next = c.env.DIRECTORY_READ_SCHEMA === "next" ? readNext : undefined;
 	if (!UUID.test(id) && !(next && (id.startsWith("C-") || id.startsWith("V-"))))
 		return c.json({ error: "not_found" }, 404);
 	return answer(c, (params, viewer) => {
 		checkFields(params, RECORD_FIELDS, viewer);
-		const contract = oneOf(params, "contract", DIRECTORY_CONTRACTS, null);
+		const contract = oneOf(params, "contract", contracts, null);
 		if (next)
 			return { next: (db, stamp) => next(db, viewer, id, contract, stamp) };
 		return (db, stamp) => read(db, viewer, id, contract, stamp);
@@ -341,7 +342,7 @@ async function record(
 const UUID_SEGMENT = "[0-9A-Fa-f-]+";
 
 directory.get(`/clients/:id{(?:${UUID_SEGMENT}|C-[^/]+)}`, (c) =>
-	record(c, c.req.param("id"), readClient, readNextClient),
+	record(c, c.req.param("id"), DIRECTORY_CONTRACTS, readClient, readNextClient),
 );
 directory.get("/vendors", (c) =>
 	answer(c, (params, viewer) => {
@@ -362,5 +363,11 @@ directory.get("/vendors", (c) =>
 	}),
 );
 directory.get(`/vendors/:id{(?:${UUID_SEGMENT}|V-[^/]+)}`, (c) =>
-	record(c, c.req.param("id"), readVendor, readNextVendor),
+	record(
+		c,
+		c.req.param("id"),
+		VENDOR_DETAIL_CONTRACTS,
+		readVendor,
+		readNextVendor,
+	),
 );
