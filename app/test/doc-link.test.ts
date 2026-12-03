@@ -52,3 +52,39 @@ test("Doc displays the plan reset in local time", () => {
     "Doc is paused until your Codex plan resets at 4:40 AM.",
   );
 });
+
+test("Doc link health parses version and folder independently of legacy status", async () => {
+  const base = { status: "ready", backend: "claude" };
+  const local_folder = {
+    canonical_root: "/fixture/Example Synced Folder",
+    status: "ready",
+    link_id: "00000000-0000-4000-8000-000000000104",
+  };
+  const protocol = { installed: 5, expected: 6 };
+  assert.deepEqual(await readDocLinkStatus(async () => Response.json({ ...base, protocol, local_folder })), {
+    ...base,
+    protocol,
+    localFolder: local_folder,
+  });
+  assert.deepEqual(await readDocLinkStatus(async () => Response.json(base)), base);
+  assert.deepEqual(await readDocLinkStatus(async () => Response.json({ ...base, protocol, local_folder: null })), {
+    ...base,
+    protocol,
+  });
+});
+
+test("Doc link health drops raw diagnostic fields and rejects malformed metadata", async () => {
+  const raw = "raw fixture CLI output";
+  const data = {
+    status: "unavailable",
+    backend: "codex",
+    reason: raw,
+    credential: raw,
+    protocol: { installed: raw, expected: 6 },
+    local_folder: { canonical_root: raw, status: "ready" },
+  };
+  assert.deepEqual(await readDocLinkStatus(async () => Response.json(data)), {
+    status: "unavailable",
+    backend: "codex",
+  });
+});

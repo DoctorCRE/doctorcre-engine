@@ -1272,11 +1272,15 @@ test('Home suggestion instructions submit on Enter and add a line on Shift+Enter
 });
 
 for (const available of [true, false]) test(`Home email suggestions ${available ? 'share one thread' : 'hide a missing mailbox source'}`, async t => {
-  const { page, open, state } = await dashboard(t, 390, 'light');
-  state.items = [mailCard];
+  const { page, open, state } = await dashboard(t, 390, 'light', 'UTC');
+  const why = 'The practice manager asked for the floor plan.';
+  state.items = [{ ...mailCard, why, primary_action: 'Review suggestions' }];
   if (!available) state.thread = [];
   await open('/?mode=live');
-  await page.getByRole('link', { name: mailCard.title }).click();
+  const queue = page.getByRole('region', { name: 'Action Queue', exact: true });
+  const row = queue.locator('article').filter({ has: page.getByRole('link', { name: mailCard.title, exact: true }) });
+  await row.getByText(why).waitFor();
+  await row.getByRole('link', { name: mailCard.title, exact: true }).click();
   const review = page.getByRole('region', { name: `Details for ${mailCard.title}` });
   if (available) {
     const thread = review.getByRole('region', { name: 'Email thread' });

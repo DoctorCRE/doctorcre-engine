@@ -42,8 +42,10 @@ const [file, sameFile, unfiled, differentFile] = [
 	id(26),
 	id(27),
 ];
-const search = (query: string) =>
-	get("find", query, { SEARCH_READ_SCHEMA: "next" });
+const search = (query: string, contract?: string) =>
+	get("find", new URLSearchParams(contract ? { query, contract } : { query }), {
+		SEARCH_READ_SCHEMA: "next",
+	});
 const recent = (query: string, ref?: string, user = "joe") =>
 	get(
 		"recent-activity",
@@ -178,13 +180,14 @@ after(cleanup);
 
 async function get(
 	path: string,
-	query: string,
+	query: string | URLSearchParams,
 	bindings: object,
 	ref?: string,
 	headers?: HeadersInit,
 	user = "joe",
 ) {
-	const params = new URLSearchParams({ query });
+	const params =
+		typeof query === "string" ? new URLSearchParams({ query }) : query;
 	if (ref !== undefined) params.set("ref", ref);
 	const response = await request(
 		{ user },
@@ -503,6 +506,45 @@ test("Search finds new records and shows a copied deal's current owner", async (
 test("Search finds a contact with a missing middle word and sorts by relevance", async () => {
 	assert.partialDeepStrictEqual(await search("Example Dental"), {
 		parties: [{ ref: dentalGroup }, { ref: dental }],
+	});
+});
+
+test("Headerless Search keeps the exact deal rows older Apps validate", async () => {
+	const direct = await search("Parcel Lease");
+	const linked = await search("Orchard Lead");
+	assert.ok(direct && typeof direct === "object" && "deals" in direct);
+	assert.ok(linked && typeof linked === "object" && "deals_via_link" in linked);
+	const fields = {
+		phase: null,
+		owner: "joe",
+		client_ref: clinic,
+		invoiced_on: null,
+		closed_on: null,
+		outcome: null,
+		lane: "territory",
+	};
+	assert.equal(Object.hasOwn(direct, "schema_version"), false);
+	assert.deepStrictEqual(direct.deals, [{ name: "Parcel Lease", ...fields }]);
+	assert.deepStrictEqual(linked.deals_via_link, [
+		{ name: "Orchard Clinic Lease", ...fields },
+	]);
+});
+
+test("Versioned relationship Search returns the deal ID and its own readable reference", async () => {
+	const contract = "search-relations.v1";
+	assert.partialDeepStrictEqual(await search("Parcel Lease", contract), {
+		schema_version: contract,
+		deals: [{ id: referencedDeal, ref: "D-104", client_ref: clinic }],
+	});
+	assert.partialDeepStrictEqual(await search(oldDeal, contract), {
+		deals: [{ id: copied, ref: null, client_ref: clinic }],
+	});
+	const legacy = await search("Orchard Lead");
+	assert.ok(legacy && typeof legacy === "object" && "connections" in legacy);
+	assert.ok(Array.isArray(legacy.connections) && legacy.connections.length > 0);
+	assert.partialDeepStrictEqual(await search("Orchard Lead", contract), {
+		connections: legacy.connections,
+		deals_via_link: [{ id: deal, ref: null, client_ref: clinic }],
 	});
 });
 

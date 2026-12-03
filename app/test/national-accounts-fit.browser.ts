@@ -141,7 +141,7 @@ test("on a phone each deal keeps Park in reach without hover", async (t) => {
   assert.ok(park && park.height >= 44, "Park is a full touch target");
 });
 
-for (const width of [320, 390, 820]) {
+for (const width of [320, 360, 390, 820]) {
   test(`an engine-backed account's filters fit at ${width}px on touch`, async (t) => {
     const server = await ownedFixtureServer();
     t.after(() => server.close());
@@ -164,8 +164,8 @@ for (const width of [320, 390, 820]) {
     await page.goto(`${server.origin}/deals?view=national&mode=live`);
     await page.getByRole("button", { name: new RegExp(account.account_name) }).click();
     const header = page.getByRole("region", { name: "App controls" });
-    assert.equal(await header.getByText(account.account_name, { exact: true }).count(), 1);
     await header.getByRole("heading", { name: account.account_name }).waitFor();
+    assert.equal(await page.getByText(account.account_name, { exact: true }).filter({ visible: true }).count(), 1);
 
     const tabBar = page.getByRole("navigation", { name: "Page controls" });
     const slot = tabBar.locator("#appTabsSlot");
@@ -194,6 +194,13 @@ for (const width of [320, 390, 820]) {
       );
     }
     assert.ok(openBox.x + openBox.width <= closedBox.x, "the filters sit beside each other without overlap");
+    for (const filter of [open, closed]) {
+      const unobstructed = await filter.evaluate((button) => {
+        const { left, right, top, height } = button.getBoundingClientRect();
+        return [left + 1, right - 1].every((x) => button.contains(document.elementFromPoint(x, top + height / 2)));
+      });
+      assert.equal(unobstructed, true, "the filter can be tapped across its full width");
+    }
     const { scrollWidth, clientWidth } = await slot.evaluate((element) => ({
       scrollWidth: element.scrollWidth,
       clientWidth: element.clientWidth,

@@ -9,6 +9,7 @@ before(async () => {
 	await setup();
 	// Rewind the current database to the schema the historical publications describe.
 	await db.query(`
+		alter table next.doc_link drop column protocol_version;
 		drop table next.doc_provider_thread;
 		drop trigger keep_doc_working_state on next.doc_turn;
 		drop function next.keep_doc_working_state();
