@@ -43,6 +43,7 @@ export type ClientDeal = {
 	owner: string;
 	vendors: Vendor[];
 	introductions: Introduction[];
+	introductions_change_id: number;
 };
 
 type Ref = ReturnType<typeof sql.ref>;
@@ -78,6 +79,17 @@ const introductions = sql<
 	left join app_user u on u.id = i.introduced_by_user_id
 	where i.deal_id = deals.id)`;
 
+const currentIntroductionRevision = sql`(select max(c.id)
+	from introduction i
+	join change c on c.table_name = 'introduction' and c.record = jsonb_build_object('id', i.id)
+	where i.deal_id = deals.id)`;
+
+const introductionDepartures = sql`(select old_value ->> 'deal_id' as deal_id, max(id) as change_id
+	from change
+	where table_name = 'introduction' and action in ('update', 'delete')
+		and (old_value ->> 'deal_id') is not null
+	group by old_value ->> 'deal_id')`;
+
 // The deals whose client is the client or one of its linked companies or people, open ones first.
 export async function readClientDeals(db: Transaction<DB>, client: string) {
 	const isClient = await db
@@ -94,9 +106,11 @@ export async function readClientDeals(db: Transaction<DB>, client: string) {
 	const { rows } = await sql<ClientDeal>`
 		select deals.id, deals.name, deals.client_id, deals.client_name, deals.phase, ph.label as phase_label,
 			${countsAsOpenDeal} as open, deals.closed_on, deals.owner,
-			${vendors} as vendors, ${introductions} as introductions
+			${vendors} as vendors, ${introductions} as introductions,
+			greatest(0, ${currentIntroductionRevision}, departed.change_id)::float8 as introductions_change_id
 		from ${deals}
 		left join phase ph on ph.slug = deals.phase
+		left join ${introductionDepartures} departed on departed.deal_id = deals.id::text
 		order by open desc, lower(deals.name), deals.id`.execute(db);
 	return { deals: rows };
 }
