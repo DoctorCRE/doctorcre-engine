@@ -1382,32 +1382,36 @@ test("A refused clipboard selects the Doc link code for Cmd+C", async (t) => {
   assert.equal(await settings.getByText("Press Cmd+C to copy.", { exact: true }).count(), 0);
 });
 
-test("phone notifications are available only with CARR sign-in", async (t) => {
+test("phone alerts ask the Engine for configuration in either sign-in mode", async (t) => {
   for (const signIn of ["engine", "carr"] as const) {
     const { server, context } = await app(t, { signIn });
     const page = await context.newPage();
-    const calls: string[] = [];
-    await page.route("**/mcp", async (route) => {
-      const body = route.request().postDataJSON();
-      if (body.params?.name?.includes("web-push")) {
-        calls.push(body.params.name);
-        await route.fulfill({ json: { result: { structuredContent: {} } } });
-      } else await route.continue();
+    const configMethods: string[] = [];
+    const legacyPushCalls: string[] = [];
+    page.on("request", (request) => {
+      const body = request.postData();
+      if (new URL(request.url()).pathname === "/mcp" && body?.includes("web-push")) {
+        legacyPushCalls.push(body);
+      }
+    });
+    await page.route("**/api/engine/phone-push/config", async (route) => {
+      configMethods.push(route.request().method());
+      await route.fulfill(
+        signIn === "engine"
+          ? { status: 503, json: { error: "push_not_configured" } }
+          : { status: 401, json: { error: "unauthorized" } },
+      );
     });
     await page.goto(server.origin + "/settings?mode=live");
-    if (signIn === "carr") {
-      await page
-        .getByRole("region", { name: "Phone notifications" })
-        .getByText("Phone notifications are unavailable because the public notification configuration is invalid.")
-        .waitFor();
-      assert.deepEqual(calls, ["read-web-push-config-v1"]);
-    } else {
-      await page.locator("html[data-updates-from-engine]").waitFor();
-      await page.getByRole("heading", { name: "Settings", exact: true }).waitFor();
-      await page.waitForLoadState("networkidle");
-      assert.equal(await page.locator("#phonePush").textContent(), "");
-      assert.deepEqual(calls, []);
-    }
+    const alerts = page.getByRole("region", { name: "Phone notifications" });
+    const message =
+      signIn === "engine"
+        ? "Phone notifications are unavailable until the public notification key is configured."
+        : "Session ended. Sign in again to manage this installation.";
+    await alerts.getByText(message, { exact: true }).waitFor();
+    assert.equal(await alerts.getByRole("button").count(), 0);
+    assert.deepEqual(configMethods, ["GET"]);
+    assert.deepEqual(legacyPushCalls, []);
   }
 });
 
