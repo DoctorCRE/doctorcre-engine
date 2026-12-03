@@ -38,6 +38,11 @@ export async function answerNextSave<Request extends JsonObject>(
 	status: 200 | 201 | ((result: JsonObject) => 200 | 201 | 422 | Refusal) = 200,
 	receiptArgs: (request: Request) => JsonObject = (request) => request,
 	receiptScope?: Pick<NextSave, "knowledgeItemId" | "partnerReceipt">,
+	project?: (
+		tx: Transaction<DB>,
+		request: Request,
+		result: JsonObject,
+	) => Promise<JsonObject>,
 ): Promise<Response> {
 	const correlation_id = crypto.randomUUID();
 	const refused = (refusal: Refusal) => refuse(c, refusal, correlation_id);
@@ -55,7 +60,12 @@ export async function answerNextSave<Request extends JsonObject>(
 			...receiptScope,
 		};
 		const run = () =>
-			runNextSave(writer.connectionString, save, (tx) => change(tx, request));
+			runNextSave(
+				writer.connectionString,
+				save,
+				(tx) => change(tx, request),
+				project && ((tx, result) => project(tx, request, result)),
+			);
 		const result = await run().catch(async (error: unknown) => {
 			const state = sqlState(error);
 			if (

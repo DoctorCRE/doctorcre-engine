@@ -30,10 +30,11 @@ export function runNextSave(
 	connectionString: string,
 	save: NextSave,
 	change: NextChange,
+	project?: NextChange,
 ): Promise<JsonObject> {
 	return nextTransaction(connectionString, "save", async (tx) => {
 		await stampNextSave(tx, save.stamp);
-		return saveNextChange(tx, save, change);
+		return saveNextChange(tx, save, change, project);
 	});
 }
 
@@ -41,6 +42,7 @@ export async function saveNextChange(
 	tx: Transaction<DB>,
 	save: NextSave,
 	change: NextChange,
+	project?: NextChange,
 ): Promise<JsonObject> {
 	const key = idempotencyKey(save.args);
 	const { idempotency_key: _key, ...args } = save.args;
@@ -57,7 +59,8 @@ export async function saveNextChange(
 	if (prior) {
 		if (prior.request_hash !== request_hash)
 			throw new SaveRefusal(new Refusal(409, "key_reuse"));
-		return { replayed: true, ...prior.answer };
+		const replay = { replayed: true, ...prior.answer };
+		return project ? project(tx, replay) : replay;
 	}
 	const answer = await change(tx, save.args);
 	const receipt = tx.insertInto("save_receipt").values({
@@ -79,7 +82,7 @@ export async function saveNextChange(
 	} else {
 		await receipt.execute();
 	}
-	return answer;
+	return project ? project(tx, answer) : answer;
 }
 
 export async function stampNextSave(tx: Transaction<DB>, stamp: Stamp) {

@@ -91,6 +91,7 @@ import {
 	hideMailAnswerReviewLinks,
 	projectEmailQuoteContext,
 	projectEmailQuoteContexts,
+	readCanonicalDocMail,
 	validateEmailQuoteContext,
 } from "./doc-mail.ts";
 import {
@@ -98,6 +99,7 @@ import {
 	docChoice,
 	secondOpinionChoice,
 } from "./doc-models.ts";
+import { readDocOntologyPin } from "./doc-ontology.ts";
 import { preferenceAnswer, proposeDocPreference } from "./doc-preferences.ts";
 import {
 	discardDocReuse,
@@ -117,6 +119,13 @@ import {
 	tourAskContext,
 } from "./doc-reads.ts";
 import {
+	docEvidenceAccess,
+	hasReplyBasis,
+	needsDocEvidenceAccess,
+	projectDocEvidence,
+	stripPrivateDocEvidence,
+} from "./doc-reply-evidence.ts";
+import {
 	type DocSkillBindings,
 	openDocSkillArtifact,
 } from "./doc-skill-results.ts";
@@ -129,10 +138,15 @@ import {
 import { failureKind } from "./failure.ts";
 import { DocNotices, recordDocTurnChange } from "./live/doc-notices.ts";
 import type { LiveChannelBinding } from "./live/session.ts";
-import { nextTransaction } from "./next-connection.ts";
+import {
+	nextPartnerRead,
+	nextTransaction,
+	setNextReadViewer,
+} from "./next-connection.ts";
 import type { DB } from "./next-database.d.ts";
 import { userStamp } from "./next-door.ts";
 import { ACTING_USER, stampNextSave } from "./next-save.ts";
+import { definitionIdentity } from "./ontology/connections.ts";
 import type { PartnerSessionEnv } from "./partner-session.ts";
 import type { DatabaseEnv } from "./reader.ts";
 import { isStoredText } from "./request-shape.ts";
@@ -620,7 +634,12 @@ function priorTurnBindings(
 	captured: DocObservation[] | null,
 ) {
 	const context = docContextRefs(withoutKnowledgeDraftContext(turn.context));
-	const delivered = docAnswerRefs(turn.answer.sources);
+	const sources = turn.answer.sources;
+	const delivered = docAnswerRefs(
+		Array.isArray(sources)
+			? sources.filter((source) => !isArguments(source) || !source.definition)
+			: sources,
+	);
 	return captured && context && delivered
 		? unionDocObservations(captured, context, delivered)
 		: null;
@@ -630,15 +649,24 @@ async function firstUnsafePriorTurn(
 	tx: DocTransaction,
 	owner: string,
 	bindings: (DocObservation[] | null)[],
+	turns: StoredPriorTurn[],
 ) {
 	const visible = await visibleDocSources(
 		tx,
 		owner,
 		unionDocObservations(bindings.flatMap((refs) => refs ?? [])),
 	);
-	return bindings.findIndex(
-		(refs) => !refs?.every((source) => hasDocSource(visible, source)),
-	);
+	for (const [index, refs] of bindings.entries()) {
+		const turn = turns[index];
+		if (!refs?.every((source) => hasDocSource(visible, source))) return index;
+		if (
+			turn &&
+			needsDocEvidenceAccess(turn.answer) &&
+			!(await docEvidenceAccess(tx, owner, turn)).safe
+		)
+			return index;
+	}
+	return -1;
 }
 
 export async function recentDocTurns(
@@ -657,11 +685,11 @@ export async function recentDocTurns(
 	const bindings = rows.map((turn) =>
 		priorTurnBindings(turn, parseDocObservations(turn.share_sources)),
 	);
-	const unsafe = await firstUnsafePriorTurn(tx, owner, bindings);
+	const unsafe = await firstUnsafePriorTurn(tx, owner, bindings, rows);
 	const prefix = unsafe < 0 ? rows : rows.slice(0, unsafe);
 	return prefix.slice(-12).map(({ question, answer }) => ({
 		question,
-		answer: hideMailAnswerReviewLinks(answer),
+		answer: hideMailAnswerReviewLinks(stripPrivateDocEvidence(answer)),
 	}));
 }
 
@@ -711,7 +739,9 @@ export async function docContinuityPrefix(
 				: null;
 		return {
 			...candidate,
-			answer: hideMailAnswerReviewLinks(candidate.answer),
+			answer: hideMailAnswerReviewLinks(
+				stripPrivateDocEvidence(candidate.answer),
+			),
 			observed: priorTurnBindings(candidate, captured),
 		};
 	});
@@ -719,12 +749,16 @@ export async function docContinuityPrefix(
 		tx,
 		owner,
 		candidates.map(({ observed }) => observed),
+		rows,
 	);
 	return {
 		parent_id: current.parent_id,
 		last_answered_by: rows.at(-1)?.answered_by ?? null,
 		turns: unsafe < 0 ? candidates : candidates.slice(0, unsafe),
 		complete: unsafe < 0,
+		reply_basis_turns: new Set(
+			rows.filter(({ answer }) => hasReplyBasis(answer)).map(({ id }) => id),
+		),
 	};
 }
 
@@ -886,8 +920,15 @@ function projectClauseEmailCard<T extends { subject: string; body: string }>(
 }
 
 async function projectTurnContext<
-	T extends Pick<Turn, "context"> & Partial<Pick<Turn, "answer">>,
->(tx: DocTransaction, turn: T): Promise<T> {
+	T extends Pick<Turn, "id" | "context" | "answer" | "confirmation">,
+>(tx: DocTransaction, rawTurn: T, owner?: string): Promise<T> {
+	const turn = needsDocEvidenceAccess(rawTurn.answer)
+		? await projectDocEvidence(
+				tx,
+				owner ?? (await ownerIdForProjection(tx)),
+				rawTurn,
+			)
+		: rawTurn;
 	const quote = emailQuoteContext.safeParse(turn.context).data;
 	if (quote)
 		return {
@@ -914,8 +955,16 @@ async function projectTurnContext<
 	return turn;
 }
 
+async function ownerIdForProjection(tx: DocTransaction) {
+	const {
+		rows: [actor],
+	} = await sql<{ id: string }>`select ${ACTING_USER} as id`.execute(tx);
+	if (!actor?.id) return reject(404, "not_found");
+	return actor.id;
+}
+
 async function projectTurnContexts<
-	T extends Pick<Turn, "id" | "context" | "answer">,
+	T extends Pick<Turn, "id" | "context" | "answer" | "confirmation">,
 >(
 	tx: DocTransaction,
 	turns: T[],
@@ -923,6 +972,12 @@ async function projectTurnContexts<
 	turns: T[];
 	clauseDraftComments: Map<string, ProjectedClauseDraftComment[]>;
 }> {
+	if (turns.some(({ answer }) => needsDocEvidenceAccess(answer))) {
+		const owner = await ownerIdForProjection(tx);
+		turns = await Promise.all(
+			turns.map((turn) => projectDocEvidence(tx, owner, turn)),
+		);
+	}
 	const quoted: { index: number; quote: EmailQuoteContext }[] = [];
 	const claused: { index: number; clause: DocumentClauseContext }[] = [];
 	const clauseDrafts: { index: number; draft: StoredClauseDraftContext }[] = [];
@@ -1556,6 +1611,31 @@ function shareView(
 	};
 }
 
+async function projectCitedShareMail(
+	tx: DocTransaction,
+	approved: z.infer<typeof projectedShare>,
+	recipient: string,
+) {
+	const checked = new Map<string, boolean>();
+	for (const [index, { view }] of approved.turns.entries()) {
+		for (const { ref } of view.answer.sources) {
+			if (ref.kind !== "email") continue;
+			if (!checked.has(ref.id))
+				checked.set(
+					ref.id,
+					Boolean(await readCanonicalDocMail(tx, recipient, ref.id)),
+				);
+			if (!checked.get(ref.id))
+				return {
+					turns: approved.turns.slice(0, index),
+					withheld_turn_count:
+						approved.withheld_turn_count + approved.turns.length - index,
+				};
+		}
+	}
+	return approved;
+}
+
 async function shareList(c: Context<DocEnv>, conversation?: string) {
 	if (conversation !== undefined && !isUuid(conversation))
 		return reject(404, "not_found");
@@ -1612,7 +1692,7 @@ async function previewOrCreateShare(
 			await lockChat(tx, id);
 			const recipient = await tx
 				.selectFrom("app_user")
-				.select("id")
+				.select(["id", ACTING_USER.as("sender")])
 				.where("id", "=", request.recipient_user_id)
 				.where("id", "<>", ACTING_USER)
 				.where("is_account_partner", "=", true)
@@ -1641,7 +1721,16 @@ async function previewOrCreateShare(
 			select turns, ${rows.length}::integer - jsonb_array_length(turns) as withheld_turn_count
 			from doc_share_visible_turns_v2(${history}::jsonb, ${recipient.id}::uuid) as turns
 		`.execute(tx);
-			const approved = projectedShare.parse(projection);
+			let approved = projectedShare.parse(projection);
+			if (
+				approved.turns.some(({ view }) =>
+					view.answer.sources.some(({ ref }) => ref.kind === "email"),
+				)
+			) {
+				await setNextReadViewer(tx, recipient.id);
+				approved = await projectCitedShareMail(tx, approved, recipient.id);
+				await setNextReadViewer(tx, recipient.sender);
+			}
 			const view = shareView(id, recipient.id, approved);
 			if (!("review_token" in request)) return c.json(view);
 			if (request.review_token !== view.review_token)
@@ -1676,11 +1765,17 @@ async function readOrContinueShare(
 		async (tx) => {
 			const {
 				rows: [share],
-			} = await sql`select * from read_doc_chat_share_v2(${id}::uuid)`.execute(
+			} = await sql<{
+				recipient: string;
+			}>`select *, ${ACTING_USER} as recipient from read_doc_chat_share_v2(${id}::uuid)`.execute(
 				tx,
 			);
 			if (!share) return reject(404, "not_found");
-			const approved = projectedShare.parse(share);
+			const approved = await projectCitedShareMail(
+				tx,
+				projectedShare.parse(share),
+				share.recipient,
+			);
 			const view = shareView(id, null, approved);
 			if (!request) return c.json(view);
 			if (request.review_token !== view.review_token || !approved.turns.length)
@@ -2184,6 +2279,31 @@ export function docRoutes() {
 				expire: false,
 			});
 			return reservedTurnResponse(c, result, request.knowledgeDraft);
+		})
+		.get("/turns/:id/ontology/:release/:kind/:key/:version", async (c) => {
+			const { id, release, kind, key, version } = c.req.param();
+			const pin = definitionIdentity.safeParse({
+				release_key: release,
+				kind,
+				key,
+				version: Number(version),
+			}).data;
+			if (!isUuid(id) || !pin || !/^[1-9]\d*$/.test(version))
+				return reject(404, "not_found");
+			const connection = c.env.DATABASE?.connectionString;
+			if (!connection) return reject(503, "database_unavailable");
+			const definition = await transact(
+				c,
+				(tx) =>
+					nextPartnerRead(connection, c.get("partner").slug, (reader, owner) =>
+						owner
+							? readDocOntologyPin(tx, reader, id, pin)
+							: Promise.resolve(undefined),
+					),
+				{ expire: false },
+			);
+			if (!definition) return reject(404, "not_found");
+			return c.json({ definition });
 		})
 		.get("/turns/:id/skill-artifact/:sha256", userStamp, openDocSkillArtifact)
 		.post("/turns/:id/confirmation", userStamp, confirmDocSave)

@@ -5,6 +5,7 @@ import { normalizeDocSavePlan } from "./doc-record-save.ts";
 import {
 	db,
 	docClientRequest,
+	fixtureReplyReview,
 	owner,
 	replyEmail,
 	sharedDeal,
@@ -204,6 +205,7 @@ test("unavailable clause comments still block both deal draft edits and approval
 
 test("confirming a reply and a revision preserves the exact template markers", async () => {
 	const activity = await replyEmail();
+	await fixtureReplyReview(activity);
 	const initial = { subject: fields.subject, body: fields.body };
 	const { turn } = await answeredTurn({
 		kind: "reply_draft",

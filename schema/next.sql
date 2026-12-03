@@ -11319,3 +11319,20 @@ begin
 			and proposal_partner_can_route(p, knowledge_partner()));
 	return null;
 end $$;
+
+-- Exact ontology pins. add-ontology.sql attaches the membership foreign key.
+create table if not exists doc_ontology_revision (
+	turn_id uuid not null references doc_turn on delete cascade,
+	release_key text not null,
+	kind text not null check (kind in ('concept', 'relationship', 'metric')),
+	key text not null,
+	version integer not null,
+	access_binding jsonb not null check (jsonb_typeof(access_binding) = 'array'),
+	primary key (turn_id, release_key, kind, key, version)
+);
+alter table doc_ontology_revision enable row level security;
+drop policy if exists doc_ontology_owner on doc_ontology_revision;
+create policy doc_ontology_owner on doc_ontology_revision to engine using (
+	exists (select from doc_turn t where t.id = turn_id and t.state = 'answered')
+);
+grant select, insert on doc_ontology_revision to engine;

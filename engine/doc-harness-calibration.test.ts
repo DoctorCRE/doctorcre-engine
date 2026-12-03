@@ -593,6 +593,13 @@ async function calibrate(t: TestContext, template?: string) {
 				source: mailSource,
 				subject: "Re: Tour confirmation",
 				body: "See you at 3 PM.",
+				basis: {
+					reason: "The message gives the tour time as 3 PM.",
+					evidence: [
+						{ kind: "email", id: mail },
+						{ kind: "knowledge", id: replyPlaybook, version: 1 },
+					],
+				},
 			};
 			assert.partialDeepStrictEqual(
 				await tool(request, "propose_save", draft),
@@ -604,7 +611,14 @@ async function calibrate(t: TestContext, template?: string) {
 			);
 			assert.deepEqual(await businessRows(), before);
 			assert.partialDeepStrictEqual(
-				await finish(turn, answer("Review this reply.", [mailSource], draft)),
+				await finish(
+					turn,
+					answer(
+						"Review this reply.",
+						[mailSource, `knowledge:${replyPlaybook}:1`],
+						draft,
+					),
+				),
 				{
 					proposal: {
 						kind: draft.kind,

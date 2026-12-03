@@ -2417,6 +2417,57 @@ test("Doc identifies refused reply fields and keeps edits", async (t) => {
   await expect(subject).toHaveValue("Edited subject");
 });
 
+test("Doc replaces an open reply editor with the server projection after access is refused", async (t) => {
+  const target = { ref: { kind: "email", id }, label: "Example private target", href: "/inbox" };
+  const turn = {
+    ...answeredTurn,
+    idempotency_key: id,
+    answer: {
+      ...answeredTurn.answer,
+      text: "Example private answer.",
+      sources: [target],
+      proposal: { kind: "reply_draft", target, subject: "Example private subject", body: "Example private reply." },
+    },
+  };
+  let refused = false;
+  let projected = false;
+  const { page, origin } = await docChatFixture(t, (request) => {
+    switch (new URL(request.url).pathname) {
+      case "/api/engine/doc/conversations":
+        return Response.json({ conversations: [conversation], next_before: null });
+      case detailPath:
+        projected ||= refused;
+        return Response.json({
+          conversation,
+          turns: [
+            refused
+              ? {
+                  ...turn,
+                  answer: { ...turn.answer, text: null, sources: [], proposal: null },
+                  evidence_unavailable: "source",
+                }
+              : turn,
+          ],
+        });
+      case confirmationPath:
+        refused = true;
+        return Response.json({ error: "not_found" }, { status: 404 });
+      default:
+        return Response.json({}, { status: 404 });
+    }
+  });
+  await page.goto(`${origin}/doc-chats?mode=live&chat=${id}`);
+  await expect(page.getByText("Example private answer.")).toBeVisible();
+  await page.getByLabel("Reply", { exact: true }).fill("Example edited reply.");
+  const save = page.getByRole("button", { name: "Save draft and open review" });
+  await save.click();
+  await expect(save).toHaveCount(0);
+  await expect(page.getByLabel("Reply", { exact: true })).toHaveCount(0);
+  await expect(page.getByText("Example private answer.")).toHaveCount(0);
+  await expect(page.getByText("Example private target")).toHaveCount(0);
+  await expect.poll(() => projected).toBe(true);
+});
+
 test("Recent chats pages on a phone and opens the chosen conversation", async (t) => {
   const older = { ...conversation, id: "00000000-0000-4000-8000-000000000003", title: "An older question" };
   let failOlder = true;
@@ -5693,6 +5744,15 @@ const shareId = "00000000-0000-4000-8000-000000000402";
 const sharePartnerId = "00000000-0000-4000-8000-000000000403";
 const continuedChatId = "00000000-0000-4000-8000-000000000404";
 const shareDealHref = `/deals?deal=${id}`;
+const shareKnowledgeId = "00000000-0000-4000-8000-000000000701";
+const shareKnowledgeHref = `/api/engine/knowledge/${shareKnowledgeId}/3`;
+const shareKnowledgeLink = `/knowledge?item=${shareKnowledgeId}&version=3`;
+const sharedGuidance = {
+  ref: { kind: "knowledge", id: shareKnowledgeId },
+  version: 3,
+  label: "Example tour guidance",
+  href: shareKnowledgeHref,
+};
 const shareTurn = {
   id: answeredTurn.id,
   created_at,
@@ -5711,7 +5771,7 @@ const laterShareTurn = {
   ...shareTurn,
   id: continuedChatId,
   question: "What about the later example?",
-  answer: { ...shareTurn.answer, text: "Later approved details.", sources: [] },
+  answer: { ...shareTurn.answer, text: "Later approved details.", sources: [sharedGuidance] },
 };
 const oldShareToken = "a".repeat(64);
 const currentShareToken = "b".repeat(64);
@@ -5796,6 +5856,10 @@ for (const [width, height] of [
       await confirm.click();
       await expect(dialog.getByText("The preview changed. Review it again before sharing.")).toBeVisible();
       await expect(dialog.getByText(laterShareTurn.answer.text)).toBeVisible();
+      await expect(dialog.getByRole("link", { name: sharedGuidance.label })).toHaveAttribute(
+        "href",
+        shareKnowledgeLink,
+      );
       await expect(dialog.getByText("2 turns withheld.")).toBeVisible();
       assert.deepEqual(writes.slice(1), [
         [ownerSharesPath, { recipient_user_id: sharePartnerId, review_token: oldShareToken }],
@@ -5876,7 +5940,11 @@ for (const [width, height] of [
       await expect(readOnly.getByText("1 turn withheld.")).toBeVisible();
       await expect(readOnly.getByRole("link", { name: "Example Deal" })).toHaveAttribute("href", shareDealHref);
       await expect(readOnly.getByText("Example email", { exact: true })).toBeVisible();
-      await expect(readOnly.getByRole("link")).toHaveCount(1);
+      await expect(readOnly.getByRole("link", { name: sharedGuidance.label })).toHaveAttribute(
+        "href",
+        shareKnowledgeLink,
+      );
+      await expect(readOnly.getByRole("link")).toHaveCount(2);
       await expect(page.getByLabel("Question for Doc")).toHaveCount(0);
       const proceed = readOnly.getByRole("button", { name: "Continue in my own chat" });
       await expect(readOnly.getByRole("button")).toHaveCount(1);
@@ -5884,6 +5952,7 @@ for (const [width, height] of [
       await proceed.click();
       await expect(readOnly.getByText("The copy changed. Review it again before continuing.")).toBeVisible();
       await expect(readOnly.getByText(laterShareTurn.answer.text)).toHaveCount(0);
+      await expect(readOnly.getByRole("link", { name: sharedGuidance.label })).toHaveCount(0);
       await expect(readOnly.getByText("2 turns withheld.")).toBeVisible();
       assert.deepEqual(writes, [{ review_token: oldShareToken }]);
       await proceed.click();
@@ -8332,3 +8401,79 @@ for (const kind of ["website_preview", "website_publish", "loi_comparison"] as c
     await expect(approve).toHaveCount(0);
   });
 }
+
+test("Why Doc acted reopens a saved reply and hides revoked sources and draft links", async (t) => {
+  const email = "00000000-0000-4000-8000-000000000141";
+  const draft = "00000000-0000-4000-8000-000000000151";
+  const reviewHref = `/inbox/card/reply_draft%3A${draft}`;
+  const target = {
+    ref: { kind: "email", id: email },
+    label: "Example review marker",
+    href: "/inbox/card/suggestion%3Aexample",
+  };
+  const ontology = { release_key: "example-doc-1", kind: "relationship", key: "deal_client", version: 1 };
+  const definitionHref = `/api/engine/doc/turns/${answeredTurn.id}/ontology/example-doc-1/relationship/deal_client/1`;
+  const pin = {
+    ref: { kind: "ontology", id: "example-doc-1/relationship/deal_client/1" },
+    definition: ontology,
+    label: "Deal client",
+    href: definitionHref,
+  };
+  const reason = "The message asks for an example visit.";
+  let hidden = false;
+  const { page, origin } = await docChatFixture(t, (request) => {
+    const path = new URL(request.url).pathname;
+    if (path === definitionHref)
+      return Response.json({
+        definition: { ...ontology, label: "Deal client", definition: "The original published example definition." },
+      });
+    if (path.endsWith(`/doc/conversations/${id}`))
+      return Response.json({
+        conversation,
+        turns: [
+          {
+            ...answeredTurn,
+            idempotency_key: answeredTurn.id,
+            answer: hidden
+              ? { kind: "answer", text: null, sources: [], proposal: null }
+              : { kind: "answer", text: reason, sources: [target, pin], proposal: null },
+            confirmation: hidden ? null : { kind: "reply_draft", id: draft, href: reviewHref, existing: false },
+            why_doc_acted: {
+              target: hidden ? null : target,
+              evidence: hidden ? [] : [target, pin],
+              reason: hidden ? null : reason,
+              actor_user_id: id,
+              actor_name: "Example partner",
+              confirmed_at: created_at,
+              outcome: { kind: "saved", version: 1, ...(!hidden && { id: draft, href: reviewHref }) },
+            },
+            ...(hidden && { evidence_unavailable: "source" }),
+          },
+          { ...answeredTurn, id: draft, position: 2, idempotency_key: draft },
+        ],
+        child_jobs: [],
+      });
+    if (path.endsWith("/doc/conversations")) return Response.json({ conversations: [conversation], next_before: null });
+    return Response.json({}, { status: 404 });
+  });
+  await page.goto(`${origin}/doc-chats?mode=live&chat=${id}`);
+  const disclosure = page.getByText("Why Doc acted", { exact: true });
+  await expect(disclosure).toHaveCount(1);
+  await disclosure.focus();
+  await page.keyboard.press("Enter");
+  const card = page.locator("details").filter({ has: disclosure });
+  await expect(card.getByText("Draft saved · Version 1")).toBeVisible();
+  await expect(card.getByText("Example partner", { exact: false })).toBeVisible();
+  await expect(card.getByRole("link", { name: "Open reply review" })).toHaveAttribute("href", reviewHref);
+  await card.getByRole("link", { name: "Deal client · Version 1" }).click();
+  await expect(card.getByText("The original published example definition.")).toBeVisible();
+
+  hidden = true;
+  await page.reload();
+  await disclosure.click();
+  await expect(card.getByText("Draft unavailable", { exact: false })).toBeVisible();
+  await expect(page.getByText(reason)).toHaveCount(0);
+  await expect(page.getByText(target.label)).toHaveCount(0);
+  await expect(page.locator(`a[href="${reviewHref}"]`)).toHaveCount(0);
+  await expect(page.locator(`a[href="${definitionHref}"]`)).toHaveCount(0);
+});

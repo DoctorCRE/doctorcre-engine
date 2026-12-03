@@ -74,6 +74,8 @@ Approved as recommended on 2026-11-28. Keep Home's existing sibling rule for the
 
 Approved as recommended on 2026-11-28. Keep S8 and S9 proposed for a later batch. Record a separate approval date for each slice when the owner approves it. A first release that depends on both needs an explicit owner decision. [Proposed slices](slices.md#proposed-slices-for-the-ontology)
 
+The owner approved S8 and S9 separately on 2026-12-02 and approved including both in the first release. [S8 approval](https://github.com/DoctorCRE/doctorcre-engine/issues/1889) · [S9 approval](https://github.com/DoctorCRE/doctorcre-engine/issues/1890)
+
 ## Q16 Historical definition access
 
 Approved as recommended on 2026-11-28. An exact historical definition remains available after replacement or retirement while current access allows it. Use changes to source or scope access to withhold historical evidence in the first release. A separate withdrawal action needs a further decision if that control is needed. [Approved definitions](../ontology/model.md#approved-definitions) · [Why Doc acted](flows.md#why-doc-acted-on-a-reply-draft)

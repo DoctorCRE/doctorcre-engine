@@ -35,6 +35,9 @@ The owner approved this design on 2026-11-25. Check each line on a signed-in app
 
 - [ ] **Draft a reply with Doc** on a Home email review opens Ask Doc for that exact message. If a request names only a thread with several possible messages, Doc asks which message. The partner edits the proposed reply before saving and sends it separately from the exact draft review.
 
+- [ ] An approved definition chip opens the exact version cited in the turn. It keeps opening after the active publication changes while the citation's source and scope remain accessible.
+- [ ] **Why Doc acted** opens beside a proposed or saved reply draft. It shows the records used, Doc's reason, and the outcome. A saved reply shows who confirmed it and the confirmation time. A reply with an unavailable source loses its save action. An unavailable draft loses its review link. Replies from before this feature still open.
+
 - [ ] **Ask Doc** on an eligible Home filing review carries the exact email and filing proposal. Doc can show the evidence, check a destination and link the exact review. Only the partner decides in Home. If no pending filing review exists, Doc shows the authorized subject, date and state, with a link when an exact destination is available.
 
 ## A new chat

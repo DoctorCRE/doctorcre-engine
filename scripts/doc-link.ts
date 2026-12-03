@@ -22,7 +22,11 @@ import {
 	type DocProviderReport,
 	docChoice,
 } from "../engine/doc-models.ts";
-import { docLinkPromptBoundary, macDocPrompt } from "../engine/doc-prompt.ts";
+import {
+	docLinkPromptBoundary,
+	macDocPrompt,
+	withDocPublication,
+} from "../engine/doc-prompt.ts";
 import { MAX_REPLAY_NOTICES } from "../engine/live/core.ts";
 import { docLinkProtocolVersion } from "../shared/doc.ts";
 import {
@@ -115,6 +119,7 @@ const turnClaim = z
 		claim_id: z.uuid(),
 		claim_until: z.iso.datetime({ offset: true }),
 		run_with: docChoice.optional(),
+		ontology_publication: z.json().optional(),
 		preference_details: z.array(
 			z.object({
 				key: z.string(),
@@ -1175,7 +1180,7 @@ export async function runDocLink(config: Config, runtime: LinkRuntime) {
 						config,
 						claim.claim_id,
 						JSON.stringify(turnInput),
-						macDocPrompt,
+						withDocPublication(macDocPrompt, claim.ontology_publication),
 						diagrams,
 					),
 					remainingTime,

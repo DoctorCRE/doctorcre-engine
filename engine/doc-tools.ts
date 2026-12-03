@@ -17,6 +17,8 @@ import {
 	type DocObservation,
 	docSourceKey,
 	docWorkingSource,
+	hasDocSource,
+	visibleDocSources,
 } from "./doc-continuity.ts";
 import { docEmailContext, validateDocEmail } from "./doc-email.ts";
 import {
@@ -51,10 +53,21 @@ import {
 	hideMailAnswerReviewLinks,
 	hideMailReviewLink,
 	type MailSource,
+	readCanonicalDocMail,
 	readDocFiling,
 	readDocMail,
 	readDocMailPriorities,
 } from "./doc-mail.ts";
+import {
+	canReadOntologyBinding,
+	definitionChip,
+	definitionOnlyEvidence,
+	knowledgePath,
+	type OntologyObservation,
+	ontologyKey,
+	readDocMetric,
+	readDocPaths,
+} from "./doc-ontology.ts";
 import type { DocTurnClaimState } from "./doc-queue.ts";
 import {
 	boundTourAskContext,
@@ -75,6 +88,7 @@ import {
 	docPlanLineId,
 	normalizeDocSavePlan,
 } from "./doc-record-save.ts";
+import { replyBasis, validateReplyBasis } from "./doc-reply-evidence.ts";
 import {
 	type DocSkillBindings,
 	recordSkill,
@@ -93,6 +107,12 @@ import {
 import { readNextLeadDocumentText } from "./leads/detail.ts";
 import { nextTransaction, setNextReadViewer } from "./next-connection.ts";
 import type { DB } from "./next-database.d.ts";
+import {
+	type DocPublication,
+	definitionIdentity,
+	pathKey,
+} from "./ontology/connections.ts";
+import { openDealsScope } from "./ontology/open-deals.ts";
 import { sortedHash } from "./save.ts";
 import { isArguments } from "./save-door.ts";
 import { isUuid, UUID } from "./uuid.ts";
@@ -110,6 +130,7 @@ const visualCitation = z.strictObject({
 });
 const visualSource = z.union([
 	source,
+	definitionIdentity,
 	visualCitation,
 	z.object({
 		ref: z.object({
@@ -120,7 +141,9 @@ const visualSource = z.union([
 	}),
 ]);
 const visualTitle = z.string().min(1).max(80);
-const chartUnit = z.enum(["usd", "sqft", "percent", "days"]).nullable();
+const chartUnit = z
+	.enum(["usd", "sqft", "percent", "days", "deals"])
+	.nullable();
 const month = /^\d{4}-(?:0[1-9]|1[0-2])$/;
 const day = z.iso.date();
 const diagramText = /(?:[^"()[\]{}|;#<>`@~\p{Cc}]+|"[^"#<>`\p{Cc}]+")/u.source;
@@ -296,6 +319,7 @@ const proposal = z.strictObject({
 		"new_email_revision",
 	]),
 	recipients: z.array(z.string()).optional(),
+	basis: replyBasis.optional(),
 	...revisionEdits.shape,
 	lines: docPlanInputLines.optional(),
 	source: source.optional(),
@@ -348,6 +372,7 @@ type ClaimSource =
 	| MailSource
 	| FilingSource
 	| KnowledgeEvidence;
+type OntologyChip = ReturnType<typeof definitionChip>;
 type NumericFact = { value: number; unit: z.infer<typeof chartUnit> };
 const guidanceChartUnits = new Map<string, NumericFact["unit"]>([
 	["usd", "usd"],
@@ -364,6 +389,9 @@ type ObservedKnowledge =
 
 export type DocClaimState = {
 	reads: number;
+	ontology_publication?: DocPublication;
+	ontology_observed?: OntologyObservation[];
+	ontology_citations?: Record<string, OntologyChip>;
 	knowledge_reads?: number;
 	mcp_used?: true;
 	read_source_refs?: Record<string, string[]>;
@@ -430,6 +458,10 @@ function isDocumentSource(record: ClaimSource): record is DocumentSource {
 
 function sourceKey(state: DocClaimState, value: unknown) {
 	if (typeof value === "string") return value;
+	const definition = definitionIdentity.safeParse(
+		isArguments(value) && value.definition ? value.definition : value,
+	).data;
+	if (definition) return ontologyKey(definition);
 	const ref = isArguments(value) && value.ref;
 	if (!isArguments(ref) || typeof ref.kind !== "string" || !isUuid(ref.id))
 		return;
@@ -452,9 +484,12 @@ function visualSourceKey(
 	state: DocClaimState,
 	value: z.infer<typeof visualSource>,
 ) {
-	if (typeof value === "string" || "ref" in value)
+	if (typeof value === "string" || "ref" in value || "release_key" in value)
 		return sourceKey(state, value);
-	const matches = Object.entries(state.sources).filter(
+	const matches = [
+		...Object.entries(state.sources),
+		...Object.entries(state.ontology_citations ?? {}),
+	].filter(
 		([, candidate]) =>
 			candidate.label === value.label && candidate.href === value.href,
 	);
@@ -531,13 +566,81 @@ function visualKeys(
 	});
 }
 
+type MetricReading = Extract<
+	OntologyObservation["binding"],
+	{ kind: "metric" }
+>;
+
+function metricScopeLabel(scope: MetricReading["scope"]) {
+	switch (scope.surface) {
+		case "home":
+			return "Home";
+		case "local_deals":
+			return `Local Deals (owner ${scope.owner}, shortcut ${scope.shortcut})`;
+		case "national_accounts":
+			return `National Accounts (account ${scope.account_client_id ?? "all"})`;
+	}
+}
+
+function metricReadings(state: DocClaimState, key: string) {
+	return (state.ontology_observed ?? []).flatMap(({ definition, binding }) =>
+		binding.kind === "metric" && ontologyKey(definition) === key
+			? [binding]
+			: [],
+	);
+}
+
+function metricStatement({
+	scope,
+	count,
+	parked_count,
+	business_day,
+}: MetricReading) {
+	return `${metricScopeLabel(scope)} has ${count} open ${count === 1 ? "deal" : "deals"} and ${parked_count} parked ${parked_count === 1 ? "deal" : "deals"} on ${business_day}`.toLowerCase();
+}
+
+function supportedMetricPoint(
+	readings: MetricReading[],
+	text: string,
+	block: Extract<z.infer<typeof visualsSchema>[number], { kind: "chart" }>,
+	label: string,
+	value: number,
+) {
+	if (block.unit !== "deals") return false;
+	const caption = label.toLowerCase();
+	const title = block.title.toLowerCase();
+	const parkedTitle = /\bparked\b/.test(title);
+	const parkedOnlyTitle = parkedTitle && !/\bopen\b/.test(title);
+	const line = block.chart === "line";
+	return readings.some((reading) => {
+		const scope = metricScopeLabel(reading.scope).toLowerCase();
+		const parkedLabel = caption === `${scope} parked`;
+		const matchesLabel = line
+			? title.includes(scope) &&
+				(caption === reading.business_day ||
+					caption === reading.business_day.slice(0, 7))
+			: caption === scope || caption === `${scope} open` || parkedLabel;
+		const parked = line
+			? parkedTitle
+			: parkedLabel || (caption === scope && parkedOnlyTitle);
+		return (
+			matchesLabel &&
+			text.toLowerCase().includes(metricStatement(reading)) &&
+			value === (parked ? reading.parked_count : reading.count)
+		);
+	});
+}
+
 function validateVisuals(
 	visuals: z.infer<typeof visualsSchema>,
 	state: DocClaimState,
+	text: string,
 ) {
 	function resolve(value: z.infer<typeof visualSource>, path: string) {
 		const key = visualSourceKey(state, value);
-		const record = sourceFor(state, key);
+		const record =
+			sourceFor(state, key) ??
+			(key ? state.ontology_citations?.[key] : undefined);
 		const link =
 			record &&
 			visualCitation.safeParse({ label: record.label, href: record.href });
@@ -588,6 +691,17 @@ function validateVisuals(
 							throw new DocVisualRefusal(`${pointPath}.label`);
 						const distinct = resolveSources(sources, `${pointPath}.sources`);
 						const [key] = distinct.keys();
+						const metrics = [...distinct.keys()].flatMap((key) =>
+							metricReadings(state, key),
+						);
+						if (metrics.length) {
+							if (
+								distinct.size !== 1 ||
+								!supportedMetricPoint(metrics, text, block, label, value)
+							)
+								throw new DocVisualRefusal(`${pointPath}.value`);
+							return { label, value, sources: [...distinct.values()] };
+						}
 						const facts = key && state.numeric_facts?.[key];
 						const exact =
 							distinct.size === 1 &&
@@ -650,6 +764,7 @@ function propose(payload: unknown, state: DocClaimState, context: unknown) {
 		recipients,
 		source,
 		target: ref,
+		basis,
 	} = proposal.parse(payload);
 	if (lines !== undefined || recipients !== undefined)
 		throw new Error("Invalid save proposal");
@@ -669,6 +784,7 @@ function propose(payload: unknown, state: DocClaimState, context: unknown) {
 		const target = record;
 		if (
 			kind === "reply_draft" &&
+			basis &&
 			(!state.reply_email || target.ref.id === state.reply_email) &&
 			state.exact_mail &&
 			Object.hasOwn(state.exact_mail, target.ref.id) &&
@@ -676,7 +792,7 @@ function propose(payload: unknown, state: DocClaimState, context: unknown) {
 			subject !== undefined &&
 			body !== undefined
 		)
-			return { kind, target, subject, body };
+			return { kind, target, subject, body, basis };
 		throw new Error("Invalid save proposal");
 	}
 	const target = citation(record);
@@ -915,15 +1031,26 @@ export function validateDocAnswer(
 	if (missing_keys.length)
 		throw new DocAnswerRefusal("unread_knowledge_citation", { missing_keys });
 	const validatedVisuals =
-		parsedVisuals && validateVisuals(parsedVisuals, state);
-	const cited = keys.map((key) => {
+		parsedVisuals && validateVisuals(parsedVisuals, state, text);
+	const cited = keys.flatMap((key) => {
+		if (key ? state.ontology_citations?.[key] : undefined) return [];
 		const record = sourceFor(state, key);
 		if (!record) throw new Error("Doc cited an unread record");
-		return record;
+		return [record];
 	});
+	const ontology = [
+		...new Set(
+			allKeys.flatMap((key) =>
+				key && state.ontology_citations?.[key]
+					? [state.ontology_citations[key]]
+					: [],
+			),
+		),
+	];
 	if (
 		kind === "answer" &&
 		!cited.length &&
+		!ontology.length &&
 		((proposal != null &&
 			!(
 				isArguments(proposal) &&
@@ -945,24 +1072,39 @@ export function validateDocAnswer(
 		)
 	)
 		throw new Error("A comparison needs both picked sources");
+	const delivered = [
+		...unique.map((record) =>
+			kind === "clarification" && !isKnowledgeEvidence(record)
+				? record
+				: citation(record),
+		),
+		...ontology,
+	];
+	const proposed =
+		kind === "answer" && proposal != null && !savedArtifact
+			? propose(proposal, state, context)
+			: null;
+	if (proposed?.kind === "reply_draft") {
+		const basis = validateReplyBasis(
+			proposed.basis,
+			proposed.target.ref.id,
+			delivered,
+		);
+		if (!basis) throw new DocAnswerRefusal("invalid_reply_basis", {});
+		proposed.basis = basis;
+	}
 	const caveats =
 		kind === "answer" ? requiredCaveats(text, allKeys, state) : [];
 	return {
 		kind,
 		text,
 		...(caveats.length > 0 && { caveats }),
-		sources: unique.map((record) =>
-			kind === "clarification" && !isKnowledgeEvidence(record)
-				? record
-				: citation(record),
-		),
+		sources: delivered,
 		proposal: savedArtifact
 			? savedArtifact.kind === "website_preview"
 				? null
 				: savedArtifact
-			: kind === "answer" && proposal != null
-				? propose(proposal, state, context)
-				: null,
+			: proposed,
 		...(savedArtifact?.kind === "website_preview" && {
 			artifact: savedArtifact,
 		}),
@@ -1025,21 +1167,147 @@ export async function validateDocAnswerAsync(
 		tourDeal,
 		readOnly,
 		sourceDb,
+		turnId,
 	}: {
 		question: string;
 		context: unknown;
 		tourDeal: string | undefined;
 		readOnly: boolean;
 		sourceDb?: Transaction<DB> | undefined;
+		turnId?: string | undefined;
 	},
 ) {
+	const metadata =
+		turnId && isArguments(payload) && typeof payload.text === "string"
+			? definitionOnlyEvidence(state.ontology_publication, payload.text)
+			: [];
+	const validationState =
+		turnId && metadata.length
+			? {
+					...state,
+					ontology_citations: {
+						...Object.fromEntries(
+							metadata.map(({ definition }) => [
+								ontologyKey(definition),
+								definitionChip(turnId, definition),
+							]),
+						),
+						...state.ontology_citations,
+					},
+				}
+			: state;
 	const validated = validateDocAnswer(
 		payload,
-		state,
+		validationState,
 		tourDeal,
 		readOnly,
 		context,
 	);
+	const keys = new Set(
+		validated.sources.flatMap((source) =>
+			"definition" in source ? [ontologyKey(source.definition)] : [],
+		),
+	);
+	const observed = state.ontology_observed ?? [];
+	const checked = await Promise.all(
+		observed.map(({ binding }) => canReadOntologyBinding(db, binding)),
+	);
+	if (checked.some((allowed) => !allowed))
+		throw new DocAnswerRefusal("ontology_evidence_unavailable", {});
+	const readings = [...keys].flatMap((key) => metricReadings(state, key));
+	if (readings.length) {
+		const supported = new Set(readings.map(metricStatement));
+		const statements = [
+			...validated.text
+				.toLowerCase()
+				.matchAll(
+					/\b(?:home|local deals|national accounts)\b[^.!?\n]*? has \d[^.!?\n]*? (?:open|parked) deals?[^.!?\n]*/g,
+				),
+		];
+		if (
+			!statements.length ||
+			statements.some(([claim]) => !supported.has(claim.trim()))
+		)
+			throw new DocAnswerRefusal("unmatched_metric_result", {});
+	}
+
+	const rolePaths = observed.flatMap(({ binding, definition }) =>
+		binding.kind === "path" &&
+		definition.kind === "relationship" &&
+		keys.has(ontologyKey(definition)) &&
+		(binding.path === "deal_client" || binding.path === "deal_listing_agents")
+			? [binding]
+			: [],
+	);
+	if (rolePaths.length) {
+		const matchesRole = (role: string, deal: string, target: string) =>
+			rolePaths.some(
+				({ path, start_label, targets }) =>
+					path ===
+						(role.toLowerCase().endsWith("client")
+							? "deal_client"
+							: "deal_listing_agents") &&
+					start_label?.toLowerCase() === deal.trim().toLowerCase() &&
+					(targets.length === 0
+						? /^(?:unknown|not listed|unrecorded|unassigned|blank|none)$/i.test(
+								target.trim(),
+							)
+						: targets.some(
+								({ label }) =>
+									label?.toLowerCase() === target.trim().toLowerCase(),
+							)),
+			);
+		const forward =
+			/(?:^|[.!?]\s+|\n)([^.!?\n]+?) (?:is|was) (?:the |a )?(recorded client|client|listing agent) (?:on|for|of) ([^.!?\n]+)/gi;
+		const reverse =
+			/(?:^|[.!?]\s+|\n)(?:the )?(recorded client|client|listing agent) (?:on|for|of) ([^.!?\n]+?) (?:is|was) ([^.!?\n]+)/gi;
+		const possessive =
+			/(?:^|[.!?]\s+|\n)([^.!?\n]+?)['’]s (recorded client|client|listing agent) (?:is|was) ([^.!?\n]+)/gi;
+		const assertions = [
+			...[...validated.text.matchAll(forward)].map(([, target, role, deal]) => [
+				role,
+				deal,
+				target,
+			]),
+			...[...validated.text.matchAll(reverse)].map(([, role, deal, target]) => [
+				role,
+				deal,
+				target,
+			]),
+			...[...validated.text.matchAll(possessive)].map(
+				([, deal, role, target]) => [role, deal, target],
+			),
+		];
+		if (
+			assertions.some(
+				([role = "", deal = "", target = ""]) =>
+					!matchesRole(role, deal, target),
+			)
+		)
+			throw new DocAnswerRefusal("unmatched_path_result", {});
+	}
+	if (validated.proposal?.kind === "reply_draft") {
+		const target = validated.proposal.target.ref.id;
+		const {
+			rows: [actor],
+		} = await sql<{
+			id: string;
+		}>`select nullif(current_setting('engine.user_id', true), '') as id`.execute(
+			db,
+		);
+		if (!actor?.id || !(await readCanonicalDocMail(db, actor.id, target)))
+			throw new DocAnswerRefusal("invalid_reply_basis", {});
+		const basisRefs = validated.proposal.basis.evidence.flatMap((item) =>
+			item.kind === "ontology" ? [] : [item],
+		);
+		const visible = await visibleDocSources(
+			sourceDb ?? db,
+			actor.id,
+			basisRefs,
+		);
+		if (!basisRefs.every((ref) => hasDocSource(visible, ref)))
+			throw new DocAnswerRefusal("invalid_reply_basis", {});
+	}
 	if (validated.proposal != null)
 		await enforceProposalRules(
 			db,
@@ -1113,6 +1381,28 @@ export function registerDocTools(
 	const readOnly =
 		isArguments(context) && Object.hasOwn(context, "second_opinion_of");
 	const knowledgeDraft = allowsKnowledgeDraft(context);
+	function recordOntology(observed: OntologyObservation[]) {
+		const publication = state.ontology_publication;
+		if (!turnId || !publication || !observed.length) return;
+		const definitions = [
+			...publication.paths.flatMap(({ relationship, concepts }) => [
+				relationship,
+				...concepts,
+			]),
+			...(publication.metric ? [publication.metric] : []),
+		];
+		state.ontology_observed ??= [];
+		state.ontology_citations ??= {};
+		for (const entry of observed) {
+			const key = ontologyKey(entry.definition);
+			const definition = definitions.find(
+				(definition) => ontologyKey(definition) === key,
+			);
+			if (!definition) continue;
+			state.ontology_observed.push(entry);
+			state.ontology_citations[key] = definitionChip(turnId, definition);
+		}
+	}
 	function registerSource(record: ClaimSource) {
 		const source =
 			record.ref.kind === "knowledge" && "version" in record
@@ -1483,6 +1773,7 @@ export function registerDocTools(
 								tourDeal: tour?.id,
 								readOnly,
 								sourceDb: ownerDb,
+								turnId,
 							}),
 						),
 					),
@@ -1866,15 +2157,75 @@ export function registerDocTools(
 			}),
 	);
 	server.registerTool(
+		"read_metric",
+		{
+			description:
+				"Read the approved Open deals count for Home, Local Deals, or National Accounts.",
+			inputSchema: z.strictObject({ key: z.string(), scope: openDealsScope }),
+		},
+		({ key, scope }) =>
+			read(async (db) => {
+				const result = await readDocMetric(
+					db,
+					state.ontology_publication?.metric,
+					key,
+					scope,
+				);
+				if (!result) return { status: "unavailable" };
+				recordOntology([result.evidence]);
+				return result.metric;
+			}),
+	);
+	server.registerTool(
 		"read",
 		{
 			description:
 				"Read a source returned by find, an exact comparison pick, or the exact deal:<id> for Catch me up, vendor:<id>, or reply_draft:<id> from turn context. For a new email use the exact skill record from turn context.",
-			inputSchema: z.strictObject({ source }),
+			inputSchema: z.strictObject({
+				source,
+				paths: z.array(pathKey).min(1).optional(),
+			}),
 		},
-		({ source }) =>
+		({ source, paths }) =>
 			read(async (db, evidence) => {
 				const { remember, bind, observe, incomplete } = evidence;
+				if (paths) {
+					const [kind, id] = source.split(":");
+					if (
+						(kind !== "deal" && kind !== "client") ||
+						!isUuid(id) ||
+						source !== `${kind}:${id}` ||
+						(!Object.hasOwn(state.sources, source) &&
+							!(kind === "deal" && deal === id) &&
+							!state.comparison?.some(
+								(pick) => pick.kind === kind && pick.id === id,
+							))
+					)
+						return { status: "unavailable" };
+					const members = state.ontology_publication?.paths.filter(
+						(member) =>
+							member.read_key === "read" &&
+							member.source === kind &&
+							paths.includes(member.key),
+					);
+					if (!members || members.length !== new Set(paths).size)
+						return { status: "unavailable" };
+					const record = await readDocRecordPick(db, { kind, id });
+					const result =
+						record && (await readDocPaths(db, kind, id, record.label, members));
+					if (!record || !result) return { status: "unavailable" };
+					const facts = await readRecord(db, record, evidence);
+					if (!facts) return { status: "unavailable" };
+					state.step = `Looking up ${record.label}`;
+					await captureRecordFacts(db, record, facts, evidence);
+					recordOntology(result.evidence);
+					return {
+						...remember(record),
+						...facts,
+						...result.facts,
+						path_evidence: result.evidence.map(({ definition }) => definition),
+					};
+				}
 				const tourDeal = tour ?? tourAsk;
 				if (tourDeal && source === `deal:${tourDeal.id}`) {
 					const record = await readDocRecordPick(db, tourDeal);
@@ -2124,7 +2475,22 @@ export function registerDocTools(
 					for (const match of result.playbooks ?? [])
 						for (const { item_id, version } of match.choices ?? [])
 							observe({ kind: "knowledge", id: item_id, version });
-					return result;
+					const evidence = knowledgePath(
+						state.ontology_publication,
+						"deal_follow_up_playbook",
+						filters.deal_id,
+						filters.topic,
+						(result.playbooks ?? []).flatMap(({ playbook }) =>
+							playbook ? [playbook] : [],
+						),
+					);
+					recordOntology(evidence);
+					return evidence.length
+						? {
+								...result,
+								path_evidence: evidence.map(({ definition }) => definition),
+							}
+						: result;
 				},
 				{ optional: true },
 			),
@@ -2157,7 +2523,20 @@ export function registerDocTools(
 					rememberGuidanceFacts(result.guidance ?? []);
 					if (result.guidance?.some((item) => item.overrides?.length))
 						incomplete();
-					return result;
+					const evidence = knowledgePath(
+						state.ontology_publication,
+						"deal_follow_up_guidance",
+						filters.deal_id,
+						filters.topic,
+						result.guidance ?? [],
+					);
+					recordOntology(evidence);
+					return evidence.length
+						? {
+								...result,
+								path_evidence: evidence.map(({ definition }) => definition),
+							}
+						: result;
 				},
 				{ optional: true },
 			),

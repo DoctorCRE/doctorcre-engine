@@ -25,7 +25,7 @@ export const docVisuals = z
         kind: z.literal("chart"),
         title,
         chart: z.enum(["bar", "line"]),
-        unit: z.enum(["usd", "sqft", "percent", "days"]).nullable(),
+        unit: z.enum(["usd", "sqft", "percent", "days", "deals"]).nullable(),
         points: z
           .array(z.object({ label: z.string(), value: z.number(), sources: z.array(citation) }))
           .min(1)
@@ -65,7 +65,7 @@ function SourceLinks({ sources }: { sources: Citation[] }) {
   );
 }
 
-const units = { usd: "", sqft: " sq ft", percent: "%", days: " days" };
+const units = { usd: "", sqft: " sq ft", percent: "%", days: " days", deals: " deals" };
 const number = new Intl.NumberFormat("en-US", { maximumSignificantDigits: 21 });
 const dollars = new Intl.NumberFormat("en-US", {
   style: "currency",

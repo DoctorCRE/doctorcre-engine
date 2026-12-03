@@ -364,11 +364,11 @@ flowchart LR
   center --- n3
   n4["Doc knowledge revision"]
   center --- n4
-  n5["Doc provider thread"]
+  n5["Doc ontology revision"]
   center --- n5
-  n6["Doc skill session"]
+  n6["Doc provider thread"]
   center --- n6
-  n7["Doc standing occurrence"]
+  n7["Doc skill session"]
   center --- n7
 ```
 
@@ -381,12 +381,14 @@ config:
 ---
 flowchart LR
   center["Doc turn"]
-  n0["Doc turn attachment"]
+  n0["Doc standing occurrence"]
   center --- n0
-  n1["Email (area)"]
+  n1["Doc turn attachment"]
   center --- n1
-  n2["Home and calendar (area)"]
+  n2["Email (area)"]
   center --- n2
+  n3["Home and calendar (area)"]
+  center --- n3
 ```
 
 ### Doc turn attachment
@@ -418,6 +420,23 @@ flowchart LR
   n0["Doc turn"]
   center --- n0
   n1["Knowledge (area)"]
+  center --- n1
+```
+
+### Doc ontology revision
+
+```mermaid
+---
+config:
+  layout: elk
+  flowchart:
+    htmlLabels: false
+---
+flowchart LR
+  center["Doc ontology revision"]
+  n0["Doc turn"]
+  center --- n0
+  n1["Ontology (area)"]
   center --- n1
 ```
 
@@ -519,6 +538,8 @@ flowchart LR
 | [doc_link](next.doc_link.md) (`owner_user_id`, `is_account_partner`)                                                 | [app_user](next.app_user.md) (`id`, `is_account_partner`)                                                      |
 | [doc_link_provider](next.doc_link_provider.md) (`owner_user_id`)                                                     | [doc_link](next.doc_link.md) (`owner_user_id`)                                                                 |
 | [doc_model_choice](next.doc_model_choice.md) (`owner_user_id`, `is_account_partner`)                                 | [app_user](next.app_user.md) (`id`, `is_account_partner`)                                                      |
+| [doc_ontology_revision](next.doc_ontology_revision.md) (`turn_id`)                                                   | [doc_turn](next.doc_turn.md) (`id`)                                                                            |
+| [doc_ontology_revision](next.doc_ontology_revision.md) (`release_key`, `kind`, `key`, `version`)                     | [ontology_release_revision](next.ontology_release_revision.md) (`release_key`, `kind`, `key`, `version`)       |
 | [doc_provider_thread](next.doc_provider_thread.md) (`conversation_id`, `owner_user_id`)                              | [doc_conversation](next.doc_conversation.md) (`id`, `owner_user_id`)                                           |
 | [doc_provider_thread](next.doc_provider_thread.md) (`last_synced_turn_id`, `owner_user_id`, `conversation_id`)       | [doc_turn](next.doc_turn.md) (`id`, `owner_user_id`, `conversation_id`)                                        |
 | [doc_skill_push_event](next.doc_skill_push_event.md) (`user_id`, `event_key`)                                        | [home_update](next.home_update.md) (`user_id`, `event_key`)                                                    |
@@ -550,7 +571,7 @@ flowchart LR
 
 Numbers count foreign keys between the two areas.
 
-[Changes and preferences](viewpoint-changes-preferences.md) (3) · [Deals](viewpoint-deals.md) (3) · [Email](viewpoint-email.md) (3) · [Home and calendar](viewpoint-home-calendar.md) (3) · [Knowledge](viewpoint-knowledge.md) (2) · [People](viewpoint-people.md) (2) · [Relationships](viewpoint-relationships.md) (4) · [Users and jobs](viewpoint-users-jobs.md) (8)
+[Changes and preferences](viewpoint-changes-preferences.md) (3) · [Deals](viewpoint-deals.md) (3) · [Email](viewpoint-email.md) (3) · [Home and calendar](viewpoint-home-calendar.md) (3) · [Knowledge](viewpoint-knowledge.md) (2) · [Ontology](viewpoint-ontology.md) (1) · [People](viewpoint-people.md) (2) · [Relationships](viewpoint-relationships.md) (4) · [Users and jobs](viewpoint-users-jobs.md) (8)
 
 ## Tables
 
@@ -575,6 +596,7 @@ Numbers count foreign keys between the two areas.
 - [Doc turn](next.doc_turn.md)
 - [Doc turn attachment](next.doc_turn_attachment.md)
 - [Doc knowledge revision](next.doc_knowledge_revision.md)
+- [Doc ontology revision](next.doc_ontology_revision.md)
 - [Email template](next.email_template.md)
 - [Email template part](next.email_template_part.md)
 - [Email template trigger](next.email_template_trigger.md)

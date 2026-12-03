@@ -31,7 +31,7 @@ export const openDealsScope = z.discriminatedUnion("surface", [
 	}),
 ]);
 
-type Scope = z.infer<typeof openDealsScope>;
+export type OpenDealsScope = z.infer<typeof openDealsScope>;
 
 const openDealsRevision = z.literal([1, 2]);
 type OpenDealsRevision = z.infer<typeof openDealsRevision>;
@@ -68,7 +68,7 @@ function readHomeDealCounts(
 
 async function countBoardDeals(
 	db: Transaction<DB>,
-	scope: Exclude<Scope, { surface: "home" }>,
+	scope: Exclude<OpenDealsScope, { surface: "home" }>,
 ) {
 	if (scope.surface === "national_accounts") {
 		return nextBoardQuery(db, {
@@ -156,7 +156,7 @@ export async function readOpenDealsDay(db: Transaction<DB>) {
 
 export async function readOpenDeals(
 	db: Transaction<DB>,
-	scope: Scope,
+	scope: OpenDealsScope,
 	definition: Pick<z.infer<typeof metricDefinition>, "revision" | "unit">,
 	day: Awaited<ReturnType<typeof readOpenDealsDay>>,
 	boardCounts?: { count: number; parked_count: number },
@@ -195,5 +195,21 @@ export async function readLocalOpenDeals(
 				)
 			);
 		})) ?? { status: "unavailable" as const }
+	);
+}
+
+export async function canReadOpenDealsScope(
+	db: Transaction<DB>,
+	scope: OpenDealsScope,
+) {
+	if (scope.surface !== "national_accounts" || scope.account_client_id === null)
+		return true;
+	return Boolean(
+		await db
+			.selectFrom("national_account as account")
+			.innerJoin("party", "party.id", "account.party_id")
+			.select("account.party_id")
+			.where("account.party_id", "=", scope.account_client_id)
+			.executeTakeFirst(),
 	);
 }

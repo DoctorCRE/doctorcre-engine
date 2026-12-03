@@ -489,6 +489,23 @@ async function replyEmail(conversation: string | null = null, partner = owner) {
 	return id;
 }
 
+async function fixtureReplyReview(activity: string) {
+	const existing = await db.query(
+		"select from proposal where activity_id = $1 limit 1",
+		[activity],
+	);
+	if (existing.rowCount) return;
+	const { ref } = await sharedDeal();
+	await db.query(
+		`with stamp as (select set_config('engine.job', 'old_system', true))
+		insert into proposal (kind, activity_id, activity_kind, evidence, proposed_by_job, deal_id, what, owner_party_id)
+		select 'next_step', $1, 'email', 'Example evidence', 'old_system', $2, 'Confirm the time', m.user_id
+		from stamp, email_mailbox m where m.activity_id = $1
+		and not exists (select from proposal p where p.activity_id = $1)`,
+		[activity, ref.id],
+	);
+}
+
 const jobDrafts = new Hono<NextSaveEnv>()
 	.use("*", jobStamp)
 	.route("/", replyJobs)
@@ -703,6 +720,7 @@ export {
 	exampleLead,
 	expire,
 	firstOpinion,
+	fixtureReplyReview,
 	followUp,
 	issue,
 	mac,

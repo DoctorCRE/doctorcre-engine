@@ -2246,6 +2246,10 @@ test("Brokerage knowledge synthetic trace S1–S5", async (t) => {
 			const proposal = (id: string) => ({
 				kind: "reply_draft",
 				source: `email:${id}`,
+				basis: {
+					reason: "The message calls for the approved reply template.",
+					evidence: [{ kind: "email", id }],
+				},
 				subject: rendered.subject,
 				body: rendered.body,
 			});

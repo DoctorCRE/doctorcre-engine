@@ -1,0 +1,18 @@
+flowchart TD
+	n1(["Partner opens a citation on an earlier answer"])
+	n2["Find the exact definition used then"]
+	n3{{"Can the partner still see the source and scope?"}}
+	n4(["Open the original revision"])
+	n5(["Show that the evidence is unavailable"])
+	n1 -->|Partner selects a source| n2
+	n2 -->|Original revision found| n3
+	n3 -->|Current access passes| n4
+	n3 -->|Current access fails| n5
+	class n1,n4,n5 terminal
+	class n2 step
+	class n3 gate
+	classDef stage fill:#dcebf8,stroke:#315675,color:#172939
+	classDef step fill:#edf3f8,stroke:#597187,color:#172939
+	classDef worker fill:#d7f0e8,stroke:#357369,color:#172939
+	classDef gate fill:#fff0c9,stroke:#89641f,color:#172939
+	classDef terminal fill:#f0f0f0,stroke:#666666,color:#172939

@@ -62,6 +62,16 @@ const vendorRef = recordRef.extend({ kind: z.literal("vendor") });
 const corporateVendorRef = recordRef.extend({ kind: z.literal("corporate_vendor") });
 const documentRef = recordRef.extend({ kind: z.literal("document") });
 const knowledgeRef = recordRef.extend({ kind: z.enum(["knowledge", "knowledge_source"]) });
+const ontologyRef = z.object({ kind: z.literal("ontology"), id: z.string() });
+const ontologyDefinition = z.object({
+  release_key: z.string(),
+  kind: z.enum(["concept", "relationship", "metric"]),
+  key: z.string(),
+  version: z.int().positive(),
+});
+const ontologyReadback = z.object({
+  definition: ontologyDefinition.extend({ label: z.string(), definition: z.string() }),
+});
 const pickerRecord = z.object({
   ref: recordRef.extend({ kind: z.enum(["deal", "lead", "client"]), id: z.guid().toLowerCase() }),
   label: z.string(),
@@ -147,9 +157,20 @@ const draftVersion = z.int().positive();
 const draftRequest = draftRef.extend({ version: draftVersion });
 const draftContext = draftRequest.extend({ activity_id: z.guid(), mailbox_user_id: z.guid() });
 const source = z.object({
-  ref: z.union([recordRef, draftRef, knowledgeRef, filingRef, contactRef, vendorRef, corporateVendorRef, documentRef]),
+  ref: z.union([
+    recordRef,
+    draftRef,
+    knowledgeRef,
+    filingRef,
+    contactRef,
+    vendorRef,
+    corporateVendorRef,
+    documentRef,
+    ontologyRef,
+  ]),
   label: z.string(),
   href: z.string(),
+  definition: ontologyDefinition.optional(),
   city: z.string().nullable().optional(),
   deal_count: z.int().nonnegative().optional(),
   phase: z.string().nullish(),
@@ -486,7 +507,7 @@ type SkillReceipt = z.infer<typeof skillReceipt>;
 const skillResult = z.object({ result: skillReceipt, replayed: z.literal(true).optional() });
 const answer = z.object({
   kind: z.enum(["answer", "clarification", "refusal"]),
-  text: z.string(),
+  text: z.string().nullable(),
   sources: z.array(source),
   proposal: z.union([
     proposal.nullable(),
@@ -518,6 +539,20 @@ const draftReview = z.object({
   version: draftVersion,
   current: z.enum(["pending_same", "changed", "gone"]),
 });
+const replyOutcome = z.discriminatedUnion("kind", [
+  z.object({ kind: z.literal("proposed") }),
+  z.object({ kind: z.literal("saved"), version: z.literal(1), id: z.guid().optional(), href: z.string().optional() }),
+  z.object({ kind: z.literal("existing"), id: z.guid().optional(), href: z.string().optional() }),
+]);
+const whyDocActed = z.object({
+  target: source.nullable(),
+  evidence: z.array(source),
+  reason: z.string().nullable(),
+  actor_user_id: z.guid().nullable(),
+  actor_name: z.string().nullish(),
+  confirmed_at: z.iso.datetime({ offset: true }).nullable(),
+  outcome: replyOutcome,
+});
 const chatTurn = z
   .object({
     id: z.guid(),
@@ -544,6 +579,8 @@ const chatTurn = z
     answered_model: docChoices.shape.first.nullish(),
     second_opinion_of: z.guid().nullish(),
     confirmation: confirmation.nullable(),
+    why_doc_acted: whyDocActed.optional(),
+    evidence_unavailable: z.enum(["source", "email_evidence"]).optional(),
     approval: approvalScope.nullish(),
     email_draft: docEmailDraft.nullish(),
     progress: z.object({ text: z.string(), step: z.string().nullable() }).nullish(),
@@ -595,8 +632,8 @@ const outgoingShares = incomingShares.extend({
   recipients: z.array(z.object({ id: z.guid(), name: z.string() })),
   shares: z.array(shareSummary.extend({ recipient_user_id: z.guid() })),
 });
-const sharedSource = source.pick({ ref: true, label: true, href: true }).extend({
-  ref: recordRef.extend({ kind: z.enum(["deal", "lead", "client", "contact", "email"]) }),
+const sharedSource = source.pick({ ref: true, label: true, href: true, version: true }).extend({
+  ref: z.union([recordRef.extend({ kind: z.enum(["deal", "lead", "client", "contact", "email"]) }), knowledgeRef]),
 });
 const sharedCopy = z.object({
   read_only: z.literal(true),
@@ -938,6 +975,7 @@ const sourceIcon = {
   reply_draft: icons.mail,
   knowledge: icons.deal,
   knowledge_source: icons.deal,
+  ontology: icons.deal,
   filing_review: icons.mail,
 };
 const topbar = document.getElementById("docTopbar");
@@ -1327,6 +1365,106 @@ function recordChoiceLabel<T extends { label: string; city?: string | null | und
   return `${record.label} · Option ${sameName.indexOf(record) + 1}`;
 }
 
+function OntologyChip({ item, href }: { item: AnswerSource; href: string }) {
+  const [opened, setOpened] = useState<z.infer<typeof ontologyReadback>["definition"] | "unavailable" | null>(null);
+  const pending = useRef<AbortController | undefined>(undefined);
+  useEffect(() => () => pending.current?.abort(), []);
+  if (!item.definition || !/^\/api\/engine\/doc\/turns\/[^/]+\/ontology\/[^/]+\/[^/]+\/[^/]+\/[1-9]\d*$/.test(href))
+    return <span>{item.label}</span>;
+  return (
+    <>
+      <a
+        href={href}
+        onClick={(event) => {
+          if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+          event.preventDefault();
+          pending.current?.abort();
+          const controller = new AbortController();
+          pending.current = controller;
+          setOpened(null);
+          void docFetch(href, ontologyReadback, { signal: controller.signal }).then(
+            ({ definition }) => {
+              if (!controller.signal.aborted) setOpened(definition);
+            },
+            () => {
+              if (!controller.signal.aborted) setOpened("unavailable");
+            },
+          );
+        }}
+      >
+        <Icon path={icons.deal} /> {item.label} · Version {item.definition.version}
+      </a>
+      {opened && <p role="status">{opened === "unavailable" ? "Source unavailable" : opened.definition}</p>}
+    </>
+  );
+}
+
+function ReplyExplanation({ explanation }: { explanation: z.infer<typeof whyDocActed> }) {
+  const { target, evidence, reason, actor_name, confirmed_at, outcome } = explanation;
+  const outcomeText =
+    outcome.kind === "proposed"
+      ? "Awaiting your confirmation"
+      : outcome.kind === "existing"
+        ? "Opened existing draft"
+        : `Draft saved · Version ${outcome.version}`;
+  const href = outcome.kind !== "proposed" && outcome.href ? recordHref(outcome.href) : undefined;
+  return (
+    <details className="doc-chat__proposal">
+      <summary>Why Doc acted</summary>
+      <dl>
+        <dt>Action</dt>
+        <dd>
+          {target ? (
+            <>
+              Prepare a reply to <a href={sourceHref(target)}>{target.label}</a>
+            </>
+          ) : (
+            "Source unavailable"
+          )}
+        </dd>
+        <dt>Records used</dt>
+        <dd>
+          {evidence.length ? (
+            <Sources sources={evidence} matches={false} comparisonPicks={undefined} />
+          ) : (
+            "Source unavailable"
+          )}
+        </dd>
+        {reason && (
+          <>
+            <dt>Doc’s reason</dt>
+            <dd>{reason}</dd>
+          </>
+        )}
+        {confirmed_at && (
+          <>
+            <dt>Confirmed by</dt>
+            <dd>
+              {actor_name ?? "You"} ·{" "}
+              <time dateTime={confirmed_at}>
+                {chatTimes.older.format(new Date(confirmed_at))} at {chatTimes.today.format(new Date(confirmed_at))}
+              </time>
+            </dd>
+          </>
+        )}
+        <dt>Outcome</dt>
+        <dd>
+          {outcome.kind === "proposed" && "Draft proposed · "}
+          {outcomeText}
+          {href ? (
+            <>
+              {" "}
+              · <a href={href}>Open reply review</a>
+            </>
+          ) : (
+            outcome.kind !== "proposed" && " · Draft unavailable"
+          )}
+        </dd>
+      </dl>
+    </details>
+  );
+}
+
 function Sources({
   sources,
   matches,
@@ -1353,7 +1491,17 @@ function Sources({
               : sourceLabel(item, matches ? sources : null)}
           </>
         );
-        return <li key={`${ref.kind}:${ref.id}${href}`}>{path ? <a href={path}>{chip}</a> : <span>{chip}</span>}</li>;
+        return (
+          <li key={`${ref.kind}:${ref.id}${href}`}>
+            {path && ref.kind === "ontology" ? (
+              <OntologyChip item={item} href={path} />
+            ) : path ? (
+              <a href={path}>{chip}</a>
+            ) : (
+              <span>{chip}</span>
+            )}
+          </li>
+        );
       })}
     </ul>
   );
@@ -1554,7 +1702,8 @@ function answerTable(block: string) {
   return { head: head.cells, body };
 }
 
-function DocReply({ text }: { text: string }) {
+function DocReply({ text }: { text: string | null }) {
+  if (text === null) return null;
   const blocks = [...text.matchAll(/\S.*?(?=\r?\n[ \t]*\r?\n|$)/gs)].map(({ 0: block, index }) => ({
     key: index,
     block,
@@ -3427,11 +3576,13 @@ function ProposalEditor({
   suggestion,
   storage,
   onSaved,
+  onAccessRefused,
 }: {
   turnId: string;
   suggestion: Proposal;
   storage: TextDraft;
   onSaved: (result: Confirmation) => void;
+  onAccessRefused: () => void;
 }) {
   const [draft, setDraft] = useState(() => readProposalDraft(storage, suggestion));
   const [notice, setNotice] = useState<ReturnType<typeof proposalRefusal> | null>(() =>
@@ -3486,7 +3637,15 @@ function ProposalEditor({
         location.assign(href);
     } catch (error) {
       if (controller.signal.aborted) return;
-      if (error instanceof DocRequestFailed && error.status >= 400 && error.status < 500 && error.status !== 429) {
+      if (kind === "reply_draft" && error instanceof DocRequestFailed && error.status === 404) {
+        storage.write("");
+        onAccessRefused();
+      } else if (
+        error instanceof DocRequestFailed &&
+        error.status >= 400 &&
+        error.status < 500 &&
+        error.status !== 429
+      ) {
         writeDraft({ edits });
         setNotice(proposalRefusal(error, kind === "reply_revision" ? suggestion.target.ref.id : undefined));
       } else {
@@ -5480,6 +5639,28 @@ function DocChat() {
                   if (result.kind === "reply_revision" || result.kind === "reply_draft")
                     setDraftSaveCount((count) => count + 1);
                   setTurns((rows) => rows.map((row) => (row.id === turn.id ? { ...row, confirmation: result } : row)));
+                  if (result.kind === "reply_draft" && turn.why_doc_acted && id) void load(id);
+                }
+                async function refreshRefusedReply() {
+                  saveGeneration.current += 1;
+                  setTurns((rows) =>
+                    rows.map((row) =>
+                      row.id === turn.id
+                        ? { ...row, answer: null, context: null, confirmation: null, why_doc_acted: undefined }
+                        : row,
+                    ),
+                  );
+                  if (!id) return;
+                  try {
+                    const { turns: saved } = await docFetch(conversationDetailPath(id), conversationDetail, {
+                      boundRead: true,
+                    });
+                    if (retired.current) return;
+                    const projected = saved.find((row) => row.id === turn.id);
+                    if (projected) setTurns((rows) => rows.map((row) => (row.id === turn.id ? projected : row)));
+                  } catch {
+                    // Keep the refused reply hidden if the current projection cannot be loaded.
+                  }
                 }
                 const credited = creditedModel(turn, !!opinionOf || comparedTurns.has(turn.id));
                 const offersOpinion =
@@ -5554,6 +5735,16 @@ function DocChat() {
                     {turn.answer ? (
                       <>
                         <DocReply text={turn.answer.text} />
+                        {turn.evidence_unavailable && (
+                          <p role="status">
+                            {turn.evidence_unavailable === "email_evidence"
+                              ? "Email evidence unavailable"
+                              : "Source unavailable"}
+                          </p>
+                        )}
+                        {turn.evidence_unavailable === "email_evidence" && turn.why_doc_acted?.target && (
+                          <a href={sourceHref(turn.why_doc_acted.target)}>Open the source for a fresh read</a>
+                        )}
                         {turn.state === "answered" && turn.answer.kind === "answer" && (
                           <DocVisuals blocks={turn.answer.visuals} />
                         )}
@@ -5642,9 +5833,11 @@ function DocChat() {
                           suggestion={suggestion}
                           storage={storage}
                           onSaved={saveConfirmation}
+                          onAccessRefused={() => void refreshRefusedReply()}
                         />
                       )
                     )}
+                    {!opinionOf && turn.why_doc_acted && <ReplyExplanation explanation={turn.why_doc_acted} />}
                     {id && emailDraft && draftStorage && (
                       <TurnEmailCard
                         turn={turn}

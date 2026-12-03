@@ -878,6 +878,7 @@ test("backup uses the fresh projection and settles without changing either Mac c
 			"draft_from_template",
 			"find",
 			"find_vendors",
+			"read_metric",
 			"read",
 			"mail_priorities",
 			"read_document_text",
