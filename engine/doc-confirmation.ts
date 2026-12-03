@@ -10,6 +10,7 @@ import {
 	saveKnowledgeDraftConfirmation,
 	withoutKnowledgeDraftContext,
 } from "./doc-knowledge-draft.ts";
+import { decideLocalFiling, recordDocDealRefusal } from "./doc-local-filing.ts";
 import { readCanonicalDocMail } from "./doc-mail.ts";
 import { preferenceAnswer, writeDocPreference } from "./doc-preferences.ts";
 import {
@@ -36,9 +37,13 @@ import {
 	publishDocSkillWebsite,
 	skillEdits,
 } from "./doc-skill-results.ts";
+import { failureKind } from "./failure.ts";
+import { DocNotices } from "./live/doc-notices.ts";
+import type { LiveChannelBinding } from "./live/session.ts";
+import { nextTransaction } from "./next-connection.ts";
 import type { DB } from "./next-database.d.ts";
 import { answerNextSave, type NextSaveEnv } from "./next-door.ts";
-import { ACTING_USER } from "./next-save.ts";
+import { ACTING_USER, stampNextSave } from "./next-save.ts";
 import { changePendingDraft, storeReplyDraft } from "./reply-drafts.ts";
 import { fit, isStoredText } from "./request-shape.ts";
 import { SaveRefusal } from "./save.ts";
@@ -156,7 +161,11 @@ const knowledgeConfirmation = {
 };
 
 export async function confirmDocSave(
-	c: Context<NextSaveEnv & { Bindings: DocSkillBindings }>,
+	c: Context<
+		NextSaveEnv & {
+			Bindings: DocSkillBindings & { LIVE_CHANNEL?: LiveChannelBinding };
+		}
+	>,
 ) {
 	const body = await c.req.json().catch(() => undefined);
 	const id = c.req.param("id");
@@ -170,7 +179,9 @@ export async function confirmDocSave(
 			parsed.idempotency_key.toLowerCase(),
 			parsed.edits,
 		);
-	return answerNextSave(
+	const live = new DocNotices(c.env.LIVE_CHANNEL);
+	let combined: Parameters<typeof recordDocDealRefusal>[1] | undefined;
+	const response = await answerNextSave(
 		c,
 		"doc-confirmation",
 		(body) => {
@@ -186,7 +197,7 @@ export async function confirmDocSave(
 				idempotency_key: args.idempotency_key.toLowerCase(),
 			};
 		},
-		async (tx, request) => {
+		live.watch(async (tx, request) => {
 			const { turn_id, idempotency_key, edits } = request;
 			const {
 				rows: [turn],
@@ -241,8 +252,28 @@ export async function confirmDocSave(
 				);
 			const skill = skillEdits.safeParse(edits).data;
 			if (skill?.kind === "document_template") {
+				if (skill.mode === "both")
+					combined = {
+						turn: turn_id,
+						approval: skill.approval_id,
+					};
 				const result = await fileDocTemplateArtifact(tx, c.env, turn_id, skill);
 				await completeDocArtifact(tx, turn_id);
+				if (skill.mode === "both") {
+					const local = await decideLocalFiling(
+						tx,
+						c.env,
+						skill.approval_id,
+						"approve",
+						{
+							turn: turn_id,
+							sha256: skill.sha256,
+							deal: result,
+						},
+					);
+					if (!local) return fail(409, "doc_approval_expired");
+					return confirm({ ...result, operation_id: local.operation_id });
+				}
 				return confirm(result);
 			}
 			if (skill?.kind === "loi_comparison") {
@@ -317,7 +348,7 @@ export async function confirmDocSave(
 				version: saved.version,
 				href: draftHref(id),
 			});
-		},
+		}),
 		200,
 		undefined,
 		{ partnerReceipt: true },
@@ -346,6 +377,27 @@ export async function confirmDocSave(
 			return response;
 		},
 	);
+	if (response.ok) await live.publish();
+	else if (combined && c.env.DATABASE_WRITER) {
+		const attempt = combined;
+		const refusal = new DocNotices(c.env.LIVE_CHANNEL);
+		// The failed Deal transaction has rolled back. A committed receipt still wins if the response was lost.
+		await refusal
+			.afterCommit(
+				nextTransaction(
+					c.env.DATABASE_WRITER.connectionString,
+					"save",
+					refusal.watch(async (tx) => {
+						await stampNextSave(tx, c.get("stamp"));
+						await recordDocDealRefusal(tx, attempt);
+					}),
+				),
+			)
+			.catch((error: unknown) =>
+				console.warn("doc_deal_refusal_failed", failureKind(error)),
+			);
+	}
+	return response;
 }
 
 export function undoDocSave(c: Context<NextSaveEnv>) {

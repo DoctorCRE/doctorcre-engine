@@ -42,6 +42,8 @@ The owner approved this design on 2026-11-25. Check each line on a signed-in app
 
 ## A new chat
 
+- [ ] Ask Doc what needs your attention to see your prioritized deals, follow-ups, and email reviews. Doc uses the current Attention inbox and shows who has the ball and what is overdue when the source provides those details. Each cited item opens the exact deal, follow-up, or review. The answer has no save card.
+
 - [ ] **Ask Doc for an update** in Deal Overview opens the composer for that deal and names the deal follow-up workflow. An ordinary pick supplies only the subject.
 
 - [ ] **New chat** clears the typing box and starts an empty chat. The first send creates the conversation.
@@ -98,7 +100,15 @@ Doc can use company QuickParts in deal, vendor and reply chats. Missing details 
 
 Doc can fill company Word and Excel templates on the Mac and on prepaid backup when file storage is available. The template card shows the filled file name, Word or Excel format, destination deal name, and any fields still to fill. Use **Download preview** to open the private copy for review. Word retains missing fields in red and inserts applicable clauses. Excel preserves formulas and recalculates when opened.
 
-After downloading, choose **Confirm & file** to save the file in Deal Documents. **Decline** dismisses filing in the current tab. If a confirmation response is lost, **Retry filing** uses the same confirmation, and the receipt opens the single filed document. If filing is refused, the card explains the refusal and you can dismiss it. If the backup has no file storage, Doc explains that template filling is unavailable.
+After downloading the preview, choose **Save to Deal** to file the exact document in Deal Documents. When the linked Mac is online and its synced folder is ready, **Save to Local Folder** reviews the local destination and **Save to Deal + Local Synced Folder** reviews both destinations. Enter the filename or a path under the selected folder. Review the displayed relative path and open **Full path** when needed. Confirm the destinations on that card or choose **Decline local save** to close the local request. When the local options are unavailable, **Confirm & file** saves to Deal Documents.
+
+The combined save files the Deal first. A Deal filing failure leaves the local save blocked. If the Deal filing succeeds and the Mac is offline or still verifying a write, the card shows the Deal document link and the pending local result. A local error also keeps the Deal document link. **Retry local save only** uses the original file and Deal receipt. An expired approval or a changed target requires a fresh local review. **Download** serves the exact reviewed file. When the Mac cannot safely replace an existing file, choose a new filename.
+
+If the approval expires while the Deal filing is blocked, **Review local folder again** opens a fresh review for both destinations. If **Save to Deal** completes while a combined review is open, the card shows the existing Deal receipt and closes the combined confirmation.
+
+**Decline** dismisses Deal filing in the current tab. If a Deal confirmation response is lost, **Retry filing** uses the same confirmation, and the receipt opens the single filed document. If filing is refused, the card explains the refusal and you can dismiss it. If the backup has no file storage, Doc explains that template filling is unavailable.
+
+[Local filing flow](../doc-local-filing/flows.md)
 
 ### Save shared knowledge from chat
 
@@ -141,6 +151,7 @@ Use `GET /shares` for incoming copy IDs and `GET /shares/{share_id}` for the cur
 ## Approve a Doc action
 
 - [ ] A pending action card shows the capability, exact target and limits. A file-write card shows the complete text or offers the exact binary file for review. It also shows the scope of later writes to that file. **Approve** saves a standing grant and **Deny** closes the card. If the claim is gone, the decision is refused with “Doc lost this turn; ask again”.
+- A binary file review offers **Download exact file**. When the approval cannot supply the reviewed bytes, the partner can deny it and approval is unavailable.
 - [ ] Settings lists the signed-in partner's active **Doc approvals** and lets them revoke each one.
 - [ ] Native dispatch and automatic standing-grant reuse remain closed until the relevant driver passes its live dispatch check.
 

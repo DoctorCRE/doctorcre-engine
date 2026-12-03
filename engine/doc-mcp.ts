@@ -2,8 +2,14 @@ import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import type { Context } from "hono";
 import { z } from "zod";
 import { readQuestionFile } from "./doc-attachments.ts";
+import {
+	docFileBytes,
+	docInlineBytes,
+	docInlineProposal,
+} from "./doc-file-binding.ts";
 import { withDocLink } from "./doc-link.ts";
 import { docLinkCredential } from "./doc-link-routes.ts";
+import { docLocalToolReady, startDocInlineFiling } from "./doc-local-filing.ts";
 import type { DocSkillBindings } from "./doc-skill-results.ts";
 import { withDocTools } from "./doc-tool-session.ts";
 import type { WriterEnv } from "./save.ts";
@@ -68,6 +74,32 @@ export async function docMcp(
 						claim,
 						reader.connectionString,
 						async (server, _timeout, hasQuestionFiles, markToolCall) => {
+							if (await docLocalToolReady(tx))
+								server.registerTool(
+									"propose_local_file",
+									{
+										description:
+											"Propose exact file bytes for the partner to review and save in the selected Mac folder. Supply the path and exactly one of text or base64. This requests approval only.",
+										inputSchema: docInlineProposal,
+									},
+									async ({ path, ...bytes }) => {
+										const result = await startDocInlineFiling(tx, claim, path, {
+											...bytes,
+											...docFileBytes(docInlineBytes(bytes)),
+										});
+										return {
+											isError: !result,
+											content: [
+												{
+													type: "text",
+													text: result
+														? "The file was proposed for review on the linked Mac. The partner must approve it before publication."
+														: "Local file review is unavailable for this turn.",
+												},
+											],
+										};
+									},
+								);
 							if (hasQuestionFiles)
 								server.registerTool(
 									"read_attachment",

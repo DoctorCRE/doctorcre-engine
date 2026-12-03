@@ -21,6 +21,8 @@ import { dirname, isAbsolute, join, resolve } from "node:path";
 import { createInterface } from "node:readline";
 import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath, URL } from "node:url";
+import type { DocLocalFolder } from "../engine/doc-file-binding.ts";
+import { chooseDocLocalFolder } from "./doc-file-write.ts";
 import {
 	configuredBackends,
 	docLinkConfigSchema,
@@ -459,6 +461,7 @@ async function setupConfig(
 	setup: Setup,
 	engine: string,
 	snapshot: Awaited<ReturnType<typeof readSetup>>,
+	localFolder: DocLocalFolder | null | undefined,
 ) {
 	const { codexDirectory } = snapshot;
 	const registrations = snapshot.config
@@ -494,6 +497,12 @@ async function setupConfig(
 		backends: registered,
 		...(codexDirectory && { codex_home: codexDirectory }),
 		credential: cached ?? (await readCredential()),
+		local_folder:
+			localFolder !== undefined
+				? localFolder
+				: previous?.accepted
+					? previous.config.local_folder
+					: undefined,
 	});
 	if (!config.success)
 		throw new SetupError(
@@ -519,7 +528,12 @@ async function configureLink(
 	wait: Wait,
 ) {
 	const refresh = args.length === 1 && args[0] === "--refresh";
-	const setup = refresh ? undefined : parseSetup(args);
+	const [option, path] = args;
+	const settingFolder = option === "--local-folder";
+	const clearingFolder = option === "--clear-local-folder";
+	const setup = refresh
+		? undefined
+		: parseSetup(args.slice(settingFolder ? 2 : clearingFolder ? 1 : 0));
 	const engine = setup && docLinkEngineSchema.safeParse(setup.origin);
 	if (engine && !engine.success)
 		throw new SetupError(
@@ -529,6 +543,15 @@ async function configureLink(
 	let snapshot: Awaited<ReturnType<typeof readSetup>> | undefined;
 	let changed = false;
 	try {
+		const localFolder = settingFolder
+			? chooseDocLocalFolder(path ?? "")
+			: clearingFolder
+				? null
+				: undefined;
+		if (localFolder && "reason" in localFolder)
+			throw new SetupError(
+				"Choose an existing, writable folder by its absolute path.",
+			);
 		snapshot = await readSetup(plutil, engine?.data);
 		const {
 			codexDirectory,
@@ -546,7 +569,9 @@ async function configureLink(
 			);
 		if (refresh) checkLaunchDomain(domain);
 		const config =
-			setup && engine && (await setupConfig(setup, engine.data, snapshot));
+			setup &&
+			engine &&
+			(await setupConfig(setup, engine.data, snapshot, localFolder));
 
 		await mkdir(support, { recursive: true, mode: 0o700 });
 		const info = await lstat(support);

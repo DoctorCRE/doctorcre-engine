@@ -228,14 +228,26 @@ function DocLinkSettings({ request }: { request: DocLinkRequest }) {
   );
 }
 
+const exactFilePreview = z
+  .object({
+    byte_count: z.int().nonnegative(),
+    sha256: z.string(),
+    text: z.string().optional(),
+    base64: z.base64().optional(),
+  })
+  .refine(({ text, base64 }) => (text === undefined) !== (base64 === undefined));
+
 export const approvalScope = z.object({
   id: z.guid(),
   capability: z.enum(["file_write", "command_execution", "external_change"]),
   target: z.string(),
   limits: z.string(),
-  file_write: z
-    .object({ byte_count: z.int().nonnegative(), sha256: z.string(), text: z.string().optional() })
-    .optional(),
+  file_write: exactFilePreview.optional(),
+  operation_id: z.guid().optional(),
+  file: z.object({ name: z.string(), format: z.string() }).optional(),
+  local_target: z.object({ relative_path: z.string(), canonical_target: z.string() }).optional(),
+  exact_text: z.string().optional(),
+  download_href: z.string().optional(),
 });
 export type ApprovalScope = z.infer<typeof approvalScope>;
 const capabilities: Record<ApprovalScope["capability"], string> = {
@@ -245,19 +257,44 @@ const capabilities: Record<ApprovalScope["capability"], string> = {
 };
 
 export function ApprovalDetails({ scope }: { scope: ApprovalScope }) {
+  const preview = scope.file_write;
   return (
     <>
       <p>{capabilities[scope.capability]}</p>
-      <p>{scope.target}</p>
-      {scope.file_write && (
+      {scope.local_target && scope.file ? (
         <>
           <p>
-            Write {scope.file_write.byte_count} {scope.file_write.byte_count === 1 ? "byte" : "bytes"} now.
+            {scope.file.name} · {scope.file.format}
           </p>
-          {scope.file_write.text === undefined ? (
-            <p>SHA-256 {scope.file_write.sha256}</p>
+          <p>{scope.local_target.relative_path}</p>
+          <details>
+            <summary>Full path</summary>
+            {scope.local_target.canonical_target}
+          </details>
+          {scope.exact_text !== undefined && <pre>{scope.exact_text}</pre>}
+          {scope.download_href === `/api/engine/doc/local-filing/${scope.operation_id}/download` && (
+            <a href={scope.download_href} download>
+              Download exact file
+            </a>
+          )}
+        </>
+      ) : (
+        <p>{scope.target}</p>
+      )}
+      {preview && (
+        <>
+          <p>
+            Write {preview.byte_count} {preview.byte_count === 1 ? "byte" : "bytes"} now.
+          </p>
+          {preview.base64 !== undefined ? (
+            <a
+              href={`data:application/octet-stream;base64,${preview.base64}`}
+              download={scope.target.split("/").at(-1)}
+            >
+              Download exact file
+            </a>
           ) : (
-            <p className="doc-chat__reply">{scope.file_write.text}</p>
+            <p className="doc-chat__reply">{preview.text}</p>
           )}
         </>
       )}

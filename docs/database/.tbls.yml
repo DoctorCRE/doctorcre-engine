@@ -242,6 +242,7 @@ viewpoints:
       - next.follow_up_dispatch
       - next.doc_link
       - next.doc_link_provider
+      - next.doc_local_filing
       - next.doc_model_choice
       - next.doc_provider_thread
       - next.doc_skill_session

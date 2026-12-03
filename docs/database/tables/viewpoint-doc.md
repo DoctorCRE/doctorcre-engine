@@ -252,6 +252,21 @@ flowchart LR
   center --- n0
 ```
 
+### Doc local filing
+
+```mermaid
+---
+config:
+  layout: elk
+  flowchart:
+    htmlLabels: false
+---
+flowchart LR
+  center["Doc local filing"]
+  n0["Doc turn"]
+  center --- n0
+```
+
 ### Doc model choice
 
 ```mermaid
@@ -364,11 +379,11 @@ flowchart LR
   center --- n3
   n4["Doc knowledge revision"]
   center --- n4
-  n5["Doc ontology revision"]
+  n5["Doc local filing"]
   center --- n5
-  n6["Doc provider thread"]
+  n6["Doc ontology revision"]
   center --- n6
-  n7["Doc skill session"]
+  n7["Doc provider thread"]
   center --- n7
 ```
 
@@ -381,14 +396,16 @@ config:
 ---
 flowchart LR
   center["Doc turn"]
-  n0["Doc standing occurrence"]
+  n0["Doc skill session"]
   center --- n0
-  n1["Doc turn attachment"]
+  n1["Doc standing occurrence"]
   center --- n1
-  n2["Email (area)"]
+  n2["Doc turn attachment"]
   center --- n2
-  n3["Home and calendar (area)"]
+  n3["Email (area)"]
   center --- n3
+  n4["Home and calendar (area)"]
+  center --- n4
 ```
 
 ### Doc turn attachment
@@ -537,6 +554,7 @@ flowchart LR
 | [doc_knowledge_revision](next.doc_knowledge_revision.md) (`item_id`, `version`)                                      | [knowledge_revision](next.knowledge_revision.md) (`item_id`, `version`)                                        |
 | [doc_link](next.doc_link.md) (`owner_user_id`, `is_account_partner`)                                                 | [app_user](next.app_user.md) (`id`, `is_account_partner`)                                                      |
 | [doc_link_provider](next.doc_link_provider.md) (`owner_user_id`)                                                     | [doc_link](next.doc_link.md) (`owner_user_id`)                                                                 |
+| [doc_local_filing](next.doc_local_filing.md) (`turn_id`, `owner_user_id`)                                            | [doc_turn](next.doc_turn.md) (`id`, `owner_user_id`)                                                           |
 | [doc_model_choice](next.doc_model_choice.md) (`owner_user_id`, `is_account_partner`)                                 | [app_user](next.app_user.md) (`id`, `is_account_partner`)                                                      |
 | [doc_ontology_revision](next.doc_ontology_revision.md) (`turn_id`)                                                   | [doc_turn](next.doc_turn.md) (`id`)                                                                            |
 | [doc_ontology_revision](next.doc_ontology_revision.md) (`release_key`, `kind`, `key`, `version`)                     | [ontology_release_revision](next.ontology_release_revision.md) (`release_key`, `kind`, `key`, `version`)       |
@@ -588,6 +606,7 @@ Numbers count foreign keys between the two areas.
 - [Follow up dispatch](next.follow_up_dispatch.md)
 - [Doc link](next.doc_link.md)
 - [Doc link provider](next.doc_link_provider.md)
+- [Doc local filing](next.doc_local_filing.md)
 - [Doc model choice](next.doc_model_choice.md)
 - [Doc provider thread](next.doc_provider_thread.md)
 - [Doc skill session](next.doc_skill_session.md)

@@ -534,6 +534,20 @@ test("partners see and manage prospects from Deals", async (t) => {
       assert.equal(await date.and(page.locator(":focus")).count(), 1);
 
       const input = dialog.getByRole("textbox", { name: "Add note" });
+      if (width === 1440) {
+        await input.fill("Ask about sample parking");
+        await page.route("**/draft-history-away", (route) =>
+          route.fulfill({ contentType: "text/html", body: "<title>Away</title>" }),
+        );
+        await page.goto(`${server.origin}/draft-history-away`);
+        await page.goBack();
+        await open.click();
+        assert.equal(await input.inputValue(), "Ask about sample parking");
+        await dialog.getByRole("button", { name: "Back to Deals" }).click();
+        await page.reload();
+        await open.click();
+        assert.equal(await input.inputValue(), "", "closing the prospect discards its note draft");
+      }
       await input.fill("- Ask about parking");
       await input.press("End");
       await input.press("Shift+Enter");
@@ -557,7 +571,11 @@ test("partners see and manage prospects from Deals", async (t) => {
         assert.equal(notes[0]?.summary, multiline);
         await input.press("Enter");
         await dialog.getByText("New draft", { exact: true }).waitFor();
+        assert.equal(await input.inputValue(), "");
         assert.notEqual(writeKeys[2], writeKeys[1]);
+        await page.reload();
+        await open.click();
+        assert.equal(await input.inputValue(), "", "a saved note stays clear after reload");
         await input.fill("Save refused for account");
         await input.press("Enter");
         await dialog.getByText("Your account is not set up to save prospects. Ask the app administrator.").waitFor();
@@ -599,6 +617,16 @@ test("partners see and manage prospects from Deals", async (t) => {
       await dialog.getByRole("button", { name: "Mark needs attention" }).click();
       await dialog.getByRole("button", { name: "Clear needs attention" }).waitFor();
       await drop.click();
+      if (width === 1440) {
+        await reason.fill("Needs more time");
+        await page.reload();
+        await open.click();
+        await drop.click();
+        assert.equal(await reason.inputValue(), "Needs more time");
+        await drop.click();
+        await drop.click();
+        assert.equal(await reason.inputValue(), "", "closing Drop prospect discards the reason");
+      }
       await reason.fill("No longer looking");
       await dialog.getByRole("button", { name: "Confirm drop" }).click();
       await open.waitFor({ state: "detached" });
@@ -607,6 +635,16 @@ test("partners see and manage prospects from Deals", async (t) => {
       const name = lane.getByRole("textbox", { name: "Prospect name" });
       const noteInput = lane.getByRole("textbox", { name: "Optional first note" });
       if (width === 1440) {
+        await name.fill("Sample new prospect");
+        await noteInput.fill("Ask about the sample lease");
+        await page.reload();
+        await lane.getByRole("button", { name: "Add prospect", exact: true }).click();
+        assert.equal(await name.inputValue(), "Sample new prospect");
+        assert.equal(await noteInput.inputValue(), "Ask about the sample lease");
+        await lane.getByRole("button", { name: "Cancel", exact: true }).click();
+        await lane.getByRole("button", { name: "Add prospect", exact: true }).click();
+        assert.equal(await name.inputValue(), "");
+        assert.equal(await noteInput.inputValue(), "");
         const known = lane.getByRole("button", { name: "Known Example · person" });
         await name.fill("Known");
         await known.waitFor();
@@ -658,8 +696,17 @@ test("partners see and manage prospects from Deals", async (t) => {
       await lane.getByRole("button", { name: newName }).waitFor();
       const saved = lane.getByText("Prospect saved", { exact: true });
       await saved.waitFor();
+      assert.equal(await name.inputValue(), "");
+      assert.equal(await noteInput.inputValue(), "");
       await name.focus();
       await saved.waitFor({ state: "hidden" });
+      if (width === 1440) {
+        await page.reload();
+        await lane.getByRole("button", { name: "Add prospect", exact: true }).click();
+        assert.equal(await name.inputValue(), "");
+        assert.equal(await noteInput.inputValue(), "", "a saved first note stays clear after reload");
+        await noteInput.press("Escape");
+      }
       assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
       await page.getByRole("button", { name: "All", exact: true }).click();
       await birchName.click();
@@ -797,11 +844,104 @@ test("partners see and manage prospects from Deals", async (t) => {
         .waitFor();
       assert.equal(await birchName.count(), 0);
       assert.equal(await lane.getByRole("heading", { name: "Prospects 1" }).count(), 1);
+      if (width === 1440) {
+        await page.goto(`${server.origin}/deals?mode=live&prospect=${party}`);
+        await drop.click();
+        assert.equal(await reason.inputValue(), "", "a saved drop reason stays clear when the prospect is reopened");
+        await reason.fill("Joe's unsent sample reason");
+        await input.fill("Joe's unsent sample note");
+        await page.route("**/auth/session", (route) =>
+          route.fulfill({
+            headers: { "x-doctorcre-partner-sign-in": "engine" },
+            json: { actor: { slug: "dell" }, csrf_token: "synthetic-dell-csrf" },
+          }),
+        );
+        await page.reload();
+        assert.equal(await input.inputValue(), "");
+        await drop.click();
+        assert.equal(await reason.inputValue(), "");
+      }
     } finally {
       await page.close();
     }
   }
 });
+
+const earlierName = "Example Ash Practice";
+const earlierNote = "Ask about parking";
+const newerName = "Example Cedar Practice";
+const newerNote = "Ask about a second location";
+for (const { changed, draftName, draftNote } of [
+  { changed: "both fields changed", draftName: newerName, draftNote: newerNote },
+  { changed: "only the name changed", draftName: newerName, draftNote: earlierNote },
+  { changed: "only the note changed", draftName: earlierName, draftNote: newerNote },
+]) {
+  test(`checking an earlier Add prospect save keeps the draft when ${changed}`, async (t) => {
+    const session = { actor: { slug: "joe" }, csrf_token: "synthetic-csrf" };
+    const CARR = { fetch: async () => Response.json(session) };
+    const server = await startWorkerFixture({ assets: await appAssetSnapshot(), env: { CARR } });
+    t.after(() => server.close());
+    const browser = await chromium.launch();
+    t.after(() => browser.close());
+    const page = await browser.newPage();
+    t.after(() => page.close());
+    const writes: unknown[] = [];
+    const env = {
+      GIT_SHA: "0".repeat(40),
+      APP_ENV: "fixture",
+      CARR,
+      ENGINE_ROUTING: { get: async () => "on" },
+      ENGINE: {
+        fetch: async (request: Request) => {
+          if (new URL(request.url).pathname === "/api/engine/prospects") {
+            if (request.method === "POST") {
+              writes.push(await request.json());
+              if (writes.length === 1) return Response.json({ error: "engine_unavailable" }, { status: 503 });
+              return Response.json({ party_id: party }, { status: 201 });
+            }
+            return Response.json({ prospects: [], count: 0 });
+          }
+          return Response.json({ schema_version: "local-deals-board.v2", actor: "joe", deals: [] });
+        },
+      },
+    };
+    await routeWorker(page, env);
+    await page.goto(`${server.origin}/deals?mode=live`);
+    const lane = page.locator("#prospectsLane");
+    const open = lane.getByRole("button", { name: "Add prospect", exact: true });
+    const name = lane.getByRole("textbox", { name: "Prospect name" });
+    const firstNote = lane.getByRole("textbox", { name: "Optional first note" });
+    const save = lane.getByRole("button", { name: "Save prospect" });
+    const check = lane.getByRole("button", { name: "Check outcome" });
+    async function submitDraft(prospectName: string, noteText: string) {
+      await open.click();
+      await name.fill(prospectName);
+      await firstNote.fill(noteText);
+      await lane.getByRole("button", { name: "Company", exact: true }).click();
+      await lane.getByLabel("How found").selectOption("referral");
+      await save.click();
+    }
+
+    await submitDraft(earlierName, earlierNote);
+    await check.waitFor();
+    await lane.getByRole("button", { name: "Cancel", exact: true }).click();
+    await submitDraft(draftName, draftNote);
+    await lane.getByText("Check the earlier save before sending this draft.").waitFor();
+    await check.click();
+    await settles(async () => assert.equal(await save.isEnabled(), true));
+    assert.equal(writes.length, 2);
+    assert.partialDeepStrictEqual(writes[0], { name: earlierName, note: earlierNote });
+    assert.deepEqual(writes[1], writes[0]);
+    assert.equal(await name.inputValue(), draftName);
+    assert.equal(await firstNote.inputValue(), draftNote);
+    assert.equal(await lane.getByRole("status").filter({ hasText: "Earlier prospect save confirmed." }).count(), 1);
+
+    await page.reload();
+    await open.click();
+    assert.equal(await name.inputValue(), draftName);
+    assert.equal(await firstNote.inputValue(), draftNote);
+  });
+}
 
 test("an open prospect shows a partner's new note without disturbing the draft or focus", async (t) => {
   const session = { actor: { slug: "joe" }, csrf_token: "synthetic-csrf" };

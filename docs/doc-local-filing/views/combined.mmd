@@ -1,0 +1,18 @@
+flowchart TB
+  n0["Review the filled file and choose destinations"]:::stage -->|Partner reviews the chosen destinations| n1{{"Which save does the partner confirm?"}}:::gate
+  n1 -->|Deal only| n2(["File on the Deal"]):::terminal
+  n1 -->|Local folder only| n3(["Use the local approval flow"]):::terminal
+  n1 -->|Deal and local folder| n4["File on the Deal first"]:::step
+  n4 -->|Deal filing fails| n5(["Show Deal error with zero local writes"]):::terminal
+  n4 -->|Deal receipt committed| n6{{"Can this Mac save the approved copy?"}}:::gate
+  n6 -->|Mac offline or busy| n7(["Deal saved and local save pending"]):::terminal
+  n6 -->|Path, approval or file rejected| n8(["Deal saved and local save failed"]):::terminal
+  n6 -->|Mac online and checks pass| n9(["Mac writes the verified copy once"]):::worker
+  n9 -->|Write fails| n10(["Deal saved and local write failed"]):::terminal
+  n9 -->|Local receipt recorded| n11(["Show both destinations as saved"]):::terminal
+  n9 -->|Write outcome not yet known| n12(["Deal saved and local receipt pending"]):::terminal
+  classDef stage fill:#dcebf8,stroke:#315675,color:#152d43,stroke-width:2px
+  classDef step fill:#edf3f8,stroke:#597187,color:#152d43,stroke-width:1.5px
+  classDef worker fill:#d7f0e8,stroke:#357369,color:#163d37,stroke-width:1.5px
+  classDef gate fill:#fff0c9,stroke:#89641f,color:#4c3300,stroke-width:1.5px
+  classDef terminal fill:#f0f0f0,stroke:#666666,color:#252525,stroke-width:1.3px

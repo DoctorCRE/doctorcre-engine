@@ -7,7 +7,10 @@ import { type TestContext, test } from "node:test";
 import { z } from "zod";
 import { runDocLink } from "../scripts/doc-link.ts";
 import { backends } from "../scripts/doc-link-backends.ts";
-import { docLinkProtocolVersion } from "../shared/doc.ts";
+import {
+	docLinkProtocolVersion,
+	docLinkUpdateRequiredReason,
+} from "../shared/doc.ts";
 import { dispatchDocBackup } from "./doc-backup.ts";
 import { docLinkOwnerTransaction } from "./doc-link.ts";
 import type { DocProviderReport } from "./doc-models.ts";
@@ -175,6 +178,9 @@ async function exerciseDocLink(
 				"provider",
 				"providers",
 				"readiness_code",
+				...("reason" in status && status.reason === docLinkUpdateRequiredReason
+					? ["reason"]
+					: []),
 				"resets_at",
 				"status",
 			]);
@@ -223,6 +229,7 @@ async function exerciseDocLink(
 		const protocolMigration = await readSchema(
 			"add-doc-link-protocol-version.sql",
 		);
+		const folderMigration = await readSchema("add-doc-local-folder.sql");
 		const restoreProviderLink = () =>
 			db.query(`alter table next.doc_link_provider
 			add foreign key (owner_user_id) references next.doc_link on delete cascade`);
@@ -232,6 +239,7 @@ async function exerciseDocLink(
 			await db.query(await readSchema("add-doc-link-backend.sql"));
 			await db.query(readinessMigration);
 			await db.query(protocolMigration);
+			await db.query(folderMigration);
 			await restoreProviderLink();
 
 			if (scenario === "health") {
@@ -249,22 +257,33 @@ async function exerciseDocLink(
 					models: [],
 				} as const;
 				const codex = { ...claude, provider: "codex" } as const;
-				const report = (providers: unknown[], version?: string) =>
+				const report = (
+					providers: unknown[],
+					version?: string,
+					boundary = docLinkPromptBoundary,
+				) =>
 					request(`${engineOrigin}${linkPath}/claim`, {
 						method: "POST",
 						headers: {
 							Authorization: `Bearer ${credential}`,
-							"Doc-Link-Prompt-Boundary": docLinkPromptBoundary,
+							"Doc-Link-Prompt-Boundary": boundary,
 							"Doc-Link-Backend": "claude",
 							...(version !== undefined && { "Doc-Link-Protocol": version }),
 						},
 						body: JSON.stringify({ providers }),
 					});
-				assert.equal((await report([claude])).status, 204);
-				assert.partialDeepStrictEqual(await presence(first), {
-					status: "ready",
-					protocol: { installed: 5, expected },
-				});
+				for (const [version, installed] of [
+					[undefined, 5],
+					["6", 6],
+				] as const) {
+					assert.ok(installed < expected);
+					assert.equal((await report([claude], version, "5")).status, 204);
+					assert.partialDeepStrictEqual(await presence(first), {
+						status: "unavailable",
+						reason: docLinkUpdateRequiredReason,
+						protocol: { installed, expected },
+					});
+				}
 				assert.equal(
 					(await report([claude, codex], String(expected))).status,
 					204,
@@ -506,6 +525,7 @@ async function exerciseDocLink(
 			await db.query(await readSchema("add-doc-link-backend.sql"));
 			await db.query(readinessMigration);
 			await db.query(protocolMigration);
+			await db.query(folderMigration);
 			await restoreProviderLink();
 			const credential = await issue(first);
 			const foreign = await issue(second);
@@ -617,6 +637,7 @@ async function exerciseDocLink(
 				await db.query(await readSchema("add-doc-link-backend.sql"));
 				await db.query(readinessMigration);
 				await db.query(protocolMigration);
+				await db.query(folderMigration);
 				await restoreProviderLink();
 				const credential = randomBytes(32).toString("base64url");
 				const hash = createHash("sha256").update(credential).digest("hex");
@@ -655,6 +676,8 @@ async function exerciseDocLink(
 			await db.query(readinessMigration);
 			await db.query(readinessMigration);
 			await db.query(protocolMigration);
+			await db.query(folderMigration);
+			await db.query(folderMigration);
 			await restoreProviderLink();
 
 			assert.equal((await send({})).status, 401);
@@ -1129,6 +1152,13 @@ async function exerciseDocLink(
 				(await poll(credential, { "Doc-Link-Backend": "unknown" })).status,
 				400,
 			);
+			const protocol = {
+				"Doc-Link-Protocol": String(docLinkProtocolVersion),
+			};
+			const currentVersion = {
+				installed: docLinkProtocolVersion,
+				expected: docLinkProtocolVersion,
+			};
 			for (const [readiness, code, backend] of [
 				["signed_out", "doc_signed_out", "codex"],
 				["plan_limited", "doc_plan_limit", "claude"],
@@ -1136,6 +1166,7 @@ async function exerciseDocLink(
 				assert.equal(
 					(
 						await poll(credential, {
+							...protocol,
 							"Doc-Link-Readiness": readiness,
 							"Doc-Link-Backend": backend,
 						})
@@ -1148,7 +1179,7 @@ async function exerciseDocLink(
 					readiness_code: code,
 					backend,
 					provider: backend,
-					protocol: { installed: 5, expected: docLinkProtocolVersion },
+					protocol: currentVersion,
 				});
 			}
 			await db.query(
@@ -1163,17 +1194,18 @@ async function exerciseDocLink(
 				readiness_code: "doc_mac_off",
 				backend: "claude",
 				provider: "claude",
-				protocol: { installed: 5, expected: docLinkProtocolVersion },
+				protocol: currentVersion,
 			});
 			assert.equal(
-				(await poll(credential, { "Doc-Link-Readiness": "ready" })).status,
+				(await poll(credential, { ...protocol, "Doc-Link-Readiness": "ready" }))
+					.status,
 				204,
 			);
 			assert.deepEqual(await presence(first), {
 				...status,
 				backend: "claude",
 				provider: "claude",
-				protocol: { installed: 5, expected: docLinkProtocolVersion },
+				protocol: currentVersion,
 			});
 
 			await t.test(
@@ -2222,6 +2254,88 @@ async function exerciseDocLink(
 				second: null,
 			},
 		});
+
+		await runSubtest(
+			t,
+			"the current Mac reports a private folder and clears it without revealing its disk identity",
+			async () => {
+				const credential = await issue(first);
+				const canonical_root = "/fixture/Example Synced Folder";
+				const localFolder = {
+					canonical_root,
+					root_revision: "r1",
+					root_identity: { device: "1", inode: "2" },
+					status: "ready",
+				};
+				const reportFolder = (
+					credential: string,
+					local_folder: typeof localFolder | null,
+				) =>
+					request(`${engineOrigin}${linkPath}/claim`, {
+						method: "POST",
+						headers: {
+							Authorization: `Bearer ${credential}`,
+							"Doc-Link-Prompt-Boundary": docLinkPromptBoundary,
+							"Content-Type": "application/json",
+						},
+						body: JSON.stringify({
+							local_folder,
+							providers: [
+								{
+									provider: "claude",
+									readiness: null,
+									models: [],
+									resets_at: null,
+								},
+							],
+						}),
+					});
+				assert.equal(
+					(await reportFolder("X".repeat(43), localFolder)).status,
+					401,
+				);
+				assert.ok(!("local_folder" in (await presence(first))));
+				assert.equal((await reportFolder(credential, localFolder)).status, 204);
+				const readFolder = async () => {
+					const response = await send(first);
+					assert.equal(response.status, 200);
+					return (await response.json<{ local_folder?: unknown }>())
+						.local_folder;
+				};
+				const projected = {
+					canonical_root,
+					status: "ready",
+					link_id: z
+						.uuid()
+						.parse(
+							(
+								await db.query(
+									"select id from next.doc_link where owner_user_id = $1",
+									[appUserId],
+								)
+							).rows[0]?.id,
+						),
+				};
+				assert.deepEqual(await readFolder(), projected);
+				assert.ok(!("local_folder" in (await presence(second))));
+				assert.equal(
+					(
+						await reportFolder(credential, {
+							...localFolder,
+							status: "root_changed",
+						})
+					).status,
+					204,
+				);
+				assert.deepEqual(await readFolder(), {
+					...projected,
+					status: "root_changed",
+				});
+				assert.equal((await reportFolder(credential, null)).status, 204);
+				assert.equal(await readFolder(), undefined);
+				assert.equal((await revoke(first)).status, 204);
+			},
+		);
 
 		await runSubtest(
 			t,

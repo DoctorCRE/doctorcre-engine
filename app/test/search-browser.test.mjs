@@ -620,7 +620,7 @@ for (const [width, height] of [[390, 844], [900, 700]]) {
           return { top, bottom, height };
         }));
       assert.ok(first.height >= 44 && second.height >= 44, 'each linked deal has a 44px touch target');
-      assert.ok(second.top >= first.bottom && second.top - first.bottom <= 4, 'stacked links have at most 4px of vertical gap');
+      assert.ok(second.top >= first.bottom && second.top - first.bottom <= 1, 'stacked links meet without overlapping');
     }
   });
 }

@@ -12,6 +12,11 @@ import {
 	childOutcome,
 } from "../engine/doc-child-protocol.ts";
 import {
+	docFileBytes,
+	docFilingTask,
+	docLocalFolder,
+} from "../engine/doc-file-binding.ts";
+import {
 	judgmentClaimSchema,
 	judgmentTask,
 } from "../engine/doc-judgment-prompt.ts";
@@ -30,6 +35,10 @@ import {
 import { MAX_REPLAY_NOTICES } from "../engine/live/core.ts";
 import { docLinkProtocolVersion } from "../shared/doc.ts";
 import {
+	docLocalFolderStatus,
+	resolveDocLocalTarget,
+} from "./doc-file-write.ts";
+import {
 	backends,
 	type CheckFailure,
 	cliCheckFailure,
@@ -42,6 +51,7 @@ import {
 	nativeSessionId,
 	readJson,
 } from "./doc-link-backends.ts";
+import { openDocLocalWriter } from "./doc-local-writer.ts";
 
 export const docLinkEngineSchema = z.url().refine((value) => {
 	const url = new URL(value);
@@ -53,6 +63,7 @@ export const docLinkEngineSchema = z.url().refine((value) => {
 const configFields = {
 	engine: docLinkEngineSchema,
 	credential: z.string().regex(/^[A-Za-z0-9_-]{43}$/),
+	local_folder: docLocalFolder.nullable().optional(),
 };
 const absoluteBinary = z.string().refine(isAbsolute);
 const backendName = z.custom<keyof typeof backends>(
@@ -244,6 +255,7 @@ function chatTask(
 			claimId,
 			credential: config.credential,
 			...(diagrams && { diagrams }),
+			...(config.local_folder && { localFiling: true }),
 		},
 	};
 }
@@ -340,6 +352,7 @@ type LinkRuntime = {
 	managedCodexPolicy?: string[];
 	codexCatalog?: string;
 	diagrams?: DiagramTool;
+	localWriter?: ReturnType<typeof openDocLocalWriter>;
 };
 
 export function postDocLink(
@@ -358,6 +371,88 @@ export function postDocLink(
 		redirect: "error",
 		signal: AbortSignal.timeout(10_000),
 	}).catch(() => undefined);
+}
+
+function localFilingWork(config: Config, runtime: LinkRuntime) {
+	const write = runtime.localWriter;
+	type Work = "idle" | "more" | "waiting" | "retry";
+	let running: Promise<Work> | undefined;
+	async function run(claimId?: string): Promise<Work> {
+		if (!write) return "idle";
+		const request = (body: object) =>
+			postDocLink(
+				config,
+				"file-write",
+				{
+					headers: { "Content-Type": "application/json" },
+					body: JSON.stringify(body),
+				},
+				runtime.fetch,
+			);
+		const next = await request({
+			kind: "next_filing",
+			...(claimId && { claim_id: claimId }),
+		});
+		if (!next || next.status >= 500) return "retry";
+		if (next.status !== 200) return "idle";
+		const task = docFilingTask.safeParse(
+			await next.json().catch(() => null),
+		).data;
+		if (!task) return "idle";
+		const { operation_id, claim_id } = task;
+		const ids = { operation_id, claim_id };
+		if (task.kind === "waiting_approval") return "waiting";
+		const folder = config.local_folder ?? undefined;
+		if (task.kind === "probe") {
+			const result = resolveDocLocalTarget(task.link_id, folder, task.path);
+			const response = await request({ kind: "probe_result", ...ids, result });
+			if (!response || response.status >= 500) return "retry";
+			return response.ok ? "more" : "idle";
+		}
+		let execution_id = task.execution_id;
+		let bytes: Uint8Array | undefined;
+		if (!execution_id) {
+			const file = await request({ kind: "local_bytes", ...ids });
+			if (!file || file.status >= 500) return "retry";
+			if (file.status === 200) bytes = new Uint8Array(await file.arrayBuffer());
+			const verified = bytes && docFileBytes(bytes);
+			if (
+				!verified ||
+				verified.sha256 !== task.file.sha256 ||
+				verified.byte_count !== task.file.byte_count
+			) {
+				await request({ kind: "artifact_unavailable", ...ids });
+				return "idle";
+			}
+			const permit = await request({ kind: "authorize_local", ...ids });
+			if (!permit || permit.status >= 500) return "retry";
+			if (permit.status !== 200) return "idle";
+			execution_id = z
+				.object({ execution_id: z.uuid() })
+				.safeParse(await permit.json().catch(() => null)).data?.execution_id;
+			if (!execution_id) return "idle";
+		}
+		const outcome = write(task, folder, bytes);
+		const reported = await request({
+			kind: "local_result",
+			...ids,
+			execution_id,
+			outcome,
+		});
+		if (!reported || reported.status >= 500) return "retry";
+		return reported.ok &&
+			!("reason" in outcome && outcome.reason === "receipt_pending")
+			? "more"
+			: "idle";
+	}
+	return (claimId?: string) => {
+		running ??= run(claimId)
+			.catch((): Work => "retry")
+			.finally(() => {
+				running = undefined;
+			});
+		return running;
+	};
 }
 
 function watchDocProgress(
@@ -1034,6 +1129,7 @@ function liveDocLink(
 }
 
 export async function runDocLink(config: Config, runtime: LinkRuntime) {
+	const fileLocal = localFilingWork(config, runtime);
 	const { fetch, now, wait } = runtime;
 	const signal = runtime.live?.signal;
 	let refreshing = false;
@@ -1090,12 +1186,19 @@ export async function runDocLink(config: Config, runtime: LinkRuntime) {
 			work.push("question_files", "continuity");
 		}
 		if (work.length) headers.set("Doc-Link-Work", work.join(", "));
+		const folder = config.local_folder;
 		const response = await postDocLink(
 			config,
 			"claim",
 			{
 				headers,
-				body: JSON.stringify({ providers }),
+				body: JSON.stringify({
+					providers,
+					...(folder === null && { local_folder: null }),
+					...(folder && {
+						local_folder: { ...folder, status: docLocalFolderStatus(folder) },
+					}),
+				}),
 			},
 			fetch,
 		);
@@ -1103,6 +1206,8 @@ export async function runDocLink(config: Config, runtime: LinkRuntime) {
 		if (response?.status === 401) return "unauthorized";
 		if (response?.ok) reportedProviders = providers;
 		if (response?.status === 204) {
+			const filing = await fileLocal();
+			if (filing === "more" || filing === "retry") return filing;
 			const seconds = response.headers.get("Retry-After");
 			const retryAfter = Number(seconds);
 			return seconds &&
@@ -1169,6 +1274,7 @@ export async function runDocLink(config: Config, runtime: LinkRuntime) {
 		const heartbeat = setInterval(async () => {
 			if ((!chat && allowMailTools) || (await driver.canIsolate()))
 				void postDocLink(config, "claim", {}, fetch);
+			if (chat) void fileLocal(claim.claim_id);
 		}, 10_000);
 		let turnInput = chat ? chatInput(claim) : undefined;
 		const progress = chat
@@ -1239,6 +1345,14 @@ export async function runDocLink(config: Config, runtime: LinkRuntime) {
 		};
 		try {
 			let outcome = await execute();
+			if (chat && released && runtime.localWriter) {
+				while (
+					remainingTime() > 0 &&
+					!progress?.signal.aborted &&
+					(await fileLocal(claim.claim_id)) !== "idle"
+				)
+					await wait();
+			}
 			if (
 				chat &&
 				verified &&
@@ -1437,6 +1551,9 @@ if (import.meta.main) {
 					return new WebSocket(url, { headers });
 				},
 			},
+			localWriter: openDocLocalWriter(
+				join(dirname(resolve(path)), "Local Filing"),
+			),
 			managedSettings: macManagedSettingsPaths(),
 			managedCodexPolicy: macCodexPolicyPaths(),
 			diagrams: {

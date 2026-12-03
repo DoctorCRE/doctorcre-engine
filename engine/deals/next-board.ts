@@ -601,45 +601,61 @@ export async function readLocalBoardHeadlineRows(
 		);
 	}
 	if (shortcut === "flagged") {
-		const deals = await rows
-			.select([
-				"id",
-				"attention",
-				"outcome",
-				"invoiced_on",
-				"kind",
-				"reason",
-				"renewal_lease_unrecorded",
-				"type",
-			])
-			.select((eb) =>
-				eb
-					.case()
-					.when(
-						eb.and([
-							eb("operating_state", "=", "active"),
-							eb("attention", "is", null),
-							hasForecastDate(eb.ref("board.id")),
-						]),
-					)
-					.then(
-						jsonBuildObject(
-							planFactsOf(db, eb.ref("board.id"), eb.ref("board.kind")),
-						),
-					)
-					.end()
-					.as("forecast_facts"),
-			)
-			.execute();
-		return deals.filter(({ attention, forecast_facts, ...deal }) => {
-			const flag = forecast_facts
-				? planForRead({ ...deal, ...forecast_facts, steps: [], attention })
-						.attention
-				: attention;
-			return Boolean(flag?.reason.trim());
-		});
+		return readFlaggedBoardDeals(db, { workspace: "team", account: null });
 	}
 	return rows.execute();
+}
+
+export async function readFlaggedBoardDeals(
+	db: Transaction<DB>,
+	scope: Scope,
+	owner?: string,
+) {
+	const deals = await nextBoardQuery(db, scope)
+		.clearOrderBy()
+		.clearSelect()
+		.$if(owner !== undefined, (q) => q.where("owner", "=", owner ?? ""))
+		.select([
+			"id",
+			"name",
+			"owner",
+			"phase",
+			"operating_state",
+			countsAsOpenDeal.as("open"),
+			"attention",
+			"outcome",
+			"invoiced_on",
+			"kind",
+			"reason",
+			"renewal_lease_unrecorded",
+			"type",
+		])
+		.select((eb) =>
+			eb
+				.case()
+				.when(
+					eb.and([
+						eb("operating_state", "=", "active"),
+						eb("attention", "is", null),
+						hasForecastDate(eb.ref("board.id")),
+					]),
+				)
+				.then(
+					jsonBuildObject(
+						planFactsOf(db, eb.ref("board.id"), eb.ref("board.kind")),
+					),
+				)
+				.end()
+				.as("forecast_facts"),
+		)
+		.execute();
+	return deals.flatMap(({ attention, forecast_facts, ...deal }) => {
+		const flag = forecast_facts
+			? planForRead({ ...deal, ...forecast_facts, steps: [], attention })
+					.attention
+			: attention;
+		return flag?.reason.trim() ? [{ ...deal, attention: flag }] : [];
+	});
 }
 
 const boardAccounts = (db: Transaction<DB>) =>

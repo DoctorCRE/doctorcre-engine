@@ -505,6 +505,7 @@ async function readHomeMailCards(
 	link?: HomeReviewLink,
 	preloadedDeliveries?: ReadonlyMap<string, DraftDelivery>,
 	at?: string,
+	requireMailbox = false,
 ) {
 	const cards = await readHomeReviewCards(
 		db,
@@ -513,6 +514,8 @@ async function readHomeMailCards(
 		dashboard,
 		link,
 		at,
+		undefined,
+		requireMailbox,
 	);
 	const draftIds = cards.flatMap((card) => {
 		if ("reply_draft_id" in card) return [card.reply_draft_id];
@@ -646,12 +649,13 @@ async function readHomeMailCards(
 	});
 }
 
-export async function readHomeInbox(
+async function readInboxSnapshot(
 	db: Transaction<DB>,
 	userId: string,
 	view: HomeView,
 	now: string,
 	writer?: string,
+	requireMailbox = false,
 ) {
 	const dashboard = view !== "list";
 	const day = homeDayAt(sql`${now}::timestamptz`);
@@ -798,6 +802,7 @@ export async function readHomeInbox(
 		undefined,
 		preloadedDeliveries,
 		view === "home-inbox.v6" ? now : undefined,
+		requireMailbox,
 	);
 	const attention = bundle?.attention ?? [];
 	const docAttention =
@@ -870,12 +875,22 @@ export async function readHomeInbox(
 			b.activity_at.localeCompare(a.activity_at) ||
 			a.item_id.localeCompare(b.item_id),
 	);
+	return { items, attention, today, stepRows: rows };
+}
+
+export async function readHomeInbox(
+	...args: Parameters<typeof readInboxSnapshot>
+) {
+	const [, , view] = args;
+	const { items, attention, today, stepRows } = await readInboxSnapshot(
+		...args,
+	);
 	const contract = {
 		ok: true,
 		home_mark_drop: true,
 		home_proposal_drop: true,
 	} as const;
-	if (dashboard) {
+	if (view !== "list") {
 		const cards = items.map((item) => dashboardCard(item, today));
 		const open = cards.filter((card) => !card.waiting_reason);
 		const waiting = group(cards.filter((card) => card.waiting_reason));
@@ -902,10 +917,38 @@ export async function readHomeInbox(
 			const { card, days_late } = homeCardTiming(item, today);
 			return { ...card, days_late };
 		}),
-		truncated: rows.length > LIMIT || items.length > LIMIT,
+		truncated: stepRows.length > LIMIT || items.length > LIMIT,
 		limit: LIMIT,
 		working_collapsed: true,
 	} satisfies HomeInbox<{ item_id: string }>;
+}
+
+export async function readHomeAttentionInbox(
+	db: Transaction<DB>,
+	userId: string,
+	at: string,
+) {
+	const { items, attention, today, stepRows } = await readInboxSnapshot(
+		db,
+		userId,
+		"home-inbox.v6",
+		at,
+		undefined,
+		true,
+	);
+	const buildingSteps = new Set(
+		stepRows.filter((step) => step.property_id !== null).map((step) => step.id),
+	);
+	const cards = items.flatMap((item) => {
+		const { reason, days_late } = homeCardTiming(item, today);
+		if (reason) return [];
+		const open_url =
+			item.action_id && buildingSteps.has(item.action_id)
+				? `/?card=${encodeURIComponent(item.item_id)}`
+				: item.open_url;
+		return [{ ...item, days_late, open_url }];
+	});
+	return { cards, attention };
 }
 
 export const homeInbox = new Hono<

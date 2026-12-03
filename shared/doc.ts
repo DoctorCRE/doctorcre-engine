@@ -41,6 +41,7 @@ export type DocTurn = {
 	why_doc_acted?: WhyDocActed | undefined;
 	evidence_unavailable?: "source" | "email_evidence" | undefined;
 	approval?: DocJson | undefined;
+	local_filing_id?: string | undefined;
 	email_draft?: DocJson | undefined;
 	progress?: { text: string; step: string | null } | null | undefined;
 	failure_reason?: string | null | undefined;
@@ -119,7 +120,7 @@ export type DocActionPreference =
 export type DocLinkCredential = { credential: string };
 
 // Versions through 5 were reported as the prompt boundary.
-export const docLinkProtocolVersion = 6;
+export const docLinkProtocolVersion = 7;
 export type DocLinkProtocol = { installed: number | null; expected: number };
 
 export const docLinkUpdateRequiredReason = "Update Doc on this Mac";
@@ -167,6 +168,12 @@ export type DocPicker = {
 	}[];
 };
 
+export type DocFolderPresence = {
+	link_id: string;
+	canonical_root: string;
+	status: "ready" | "root_changed" | "folder_not_writable";
+};
+
 export type DocLinkPresence = DocPicker & {
 	issued_at: string | null;
 	connected: boolean;
@@ -177,6 +184,7 @@ export type DocLinkPresence = DocPicker & {
 	provider: DocProvider | null;
 	resets_at: string | null;
 	protocol?: DocLinkProtocol;
+	local_folder?: DocFolderPresence;
 };
 
 type StandingJobDestination =

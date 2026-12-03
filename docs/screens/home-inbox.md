@@ -71,7 +71,7 @@ What the assistant could not settle alone. The goal is zero.
 ## Critical Dates · 14d
 
 - [ ] The tile renders only when upcoming critical dates exist within the next 14 days. When none are due, Home omits the tile and collapses it into the quiet Critical Dates status pill in the top utility bar.
-- [ ] Open critical dates on active deals that are still open appear from today through 14 days from today in Central time, both days included, soonest first. Each row reads "Fri, Nov 27 · Due diligence ends · Example Dental".
+- [ ] Open critical dates on active deals that are still open appear from today through 14 days from today in Central time, both days included, soonest first. Each row shows "Due diligence ends" above "Example Dental", with "Fri, Nov 27" at the right and an urgency marker at the left.
 - [ ] Clicking the tile or the top-bar status pill opens the Focus Window for upcoming critical dates. A row opens Calendar on that day. The dates match Calendar. See [Calendar](calendar.md).
 
 ## Leads
@@ -174,7 +174,7 @@ The owner sees unread Doc skill cards in Home Inbox and their Updates feed. The 
 
 ## Wiring
 
-What draws each part today. App files are in `src/ui/home/` of `DoctorCRE/doctorcre-app`, except those shown with a `js/` prefix, which are in that repo's `js/`; a verb name is an old-system tool call the app worker sends on to the engine door beside it.
+What draws each part today. App files are in `app/src/ui/home/`, except those shown with a `js/` prefix, which are in `app/js/`. A verb name is an old-system tool call the app worker sends on to the engine door beside it.
 
 | Screen part                             | App files                                                                                    | Engine doors                                                                                                       | Tables                                                                                               |
 | --------------------------------------- | -------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------ | ---------------------------------------------------------------------------------------------------- |
