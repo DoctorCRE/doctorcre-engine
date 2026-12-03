@@ -882,11 +882,39 @@ export async function readNextVendor(
 			qb.select(nextLoanPrograms.as("loan_programs")),
 		)
 		.$if(contract === V2, (qb) =>
-			qb.select((eb) =>
+			qb.select((eb) => [
 				jsonObjectFrom(loanProgramDetails(db, eb.ref("p.id"))).as(
 					"loan_program_details",
 				),
-			),
+				jsonArrayFrom(
+					eb
+						.selectFrom("space_need as need")
+						.innerJoin("deal as need_deal", "need_deal.id", "need.deal_id")
+						.leftJoin("deal_party as client", (join) =>
+							join
+								.onRef("client.deal_id", "=", "need.deal_id")
+								.on("client.role", "=", "client"),
+						)
+						.leftJoin(
+							"party as client_party",
+							"client_party.id",
+							"client.party_id",
+						)
+						.whereRef("need.vendor_id", "=", "p.id")
+						.select((needRow) => [
+							"client_party.name as client_name",
+							"need_deal.name as deal_name",
+							needRow.fn
+								.coalesce("need.must_haves", "need.name")
+								.as("description"),
+							"need.applicability",
+							"need.source_ref",
+							"need.source_revision",
+						])
+						.orderBy("need.created_at", "desc")
+						.orderBy("need.id"),
+				).as("client_needs"),
+			]),
 		)
 		.executeTakeFirst();
 	if (!record) throw new BusinessRefusal({ error: "RECORD_NOT_FOUND" });

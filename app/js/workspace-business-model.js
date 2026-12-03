@@ -613,7 +613,7 @@ export function validRecordPayload(payload, dataset, id = null, { people = false
   if (payload.partial && payload.partial.count > 1) return false;
   const record = payload.record;
   const withPeople = dataset === 'vendors' && people;
-  if (!extendedKeys(record, [...RECORD_KEYS[dataset], ...(withPeople ? ['people'] : [])], ["party_id", ...(dataset === "vendors" ? ["relationship", "loan_programs", "loan_program_details", "revision", "outreach"] : ["deal_type", "last_deal_at", "active_deals", "record_links", "practice_type", "practice_stage"])]) || typeof record.id !== "string" || !UUID.test(record.id)) return false;
+  if (!extendedKeys(record, [...RECORD_KEYS[dataset], ...(withPeople ? ['people'] : [])], ["party_id", ...(dataset === "vendors" ? ["relationship", "loan_programs", "loan_program_details", "revision", "outreach", "client_needs"] : ["deal_type", "last_deal_at", "active_deals", "record_links", "practice_type", "practice_stage"])]) || typeof record.id !== "string" || !UUID.test(record.id)) return false;
   if (record.party_id !== undefined && (typeof record.party_id !== "string" || !UUID.test(record.party_id))) return false;
   if ([record.practice_type, record.practice_stage].some(value => value != null && typeof value !== "string")) return false;
   const programs = record.loan_program_details;
@@ -622,6 +622,10 @@ export function validRecordPayload(payload, dataset, id = null, { people = false
       typeof program?.loan_program === "string" && Array.isArray(program.terms) && program.terms.every(term =>
         typeof term?.title === "string" && typeof term.item_id === "string" && Number.isInteger(term.version) && Array.isArray(term.sources) &&
         term.sources.every(source => source && (source.locator == null || typeof source.locator === "string")))))) return false;
+  const needs = record.client_needs;
+  if (needs !== undefined && (!Array.isArray(needs) || !needs.every(need =>
+    isRecord(need) && (need.client_name === null || typeof need.client_name === "string") &&
+    [need.deal_name, need.description, need.applicability, need.source_ref, need.source_revision].every(text => typeof text === "string")))) return false;
   if (!activeDealsValid(record.active_deals)) return false;
   if (withPeople && !peopleValid(record.people)) return false;
   if (directoryName(record) === null) return false;

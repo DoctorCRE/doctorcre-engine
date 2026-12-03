@@ -745,6 +745,25 @@ function partnershipHtml(record) {
     ${metrics.length ? `<div class="relationship-metrics">${metrics.map(([label, value]) => `<div class="relationship-metric"><strong>${escapeHtml(value)}</strong><span>${escapeHtml(label)}</span></div>`).join('')}</div>` : ''}
     ${contactNote ? `<p class="note-summary">${escapeHtml(contactNote)}</p>` : ''}</section>` : ''}${record.offers || record.loan_programs?.length || record.loan_program_details?.programs?.length ? `<section class="record-section"><h3>Services & products</h3>${record.offers ? `<p class="note-summary">${escapeHtml(shortNote(vendorNote(record.offers)))}</p>` : ""}${record.offers ? `<details class="record-details" data-details-key="offers"><summary>Details</summary><p class="entry-detail">${escapeHtml(vendorNote(record.offers))}</p></details>` : ''}${loanProgramsHtml(record)}</section>` : ''}${intro.length ? `<section class="record-section"><h3>Networking</h3><div class="network-grid"><div><h4>Introductions made</h4>${list('made')}</div><div><h4>Suggested introductions</h4>${list('suggested')}</div></div></section>` : ''}`;
 }
+
+function vendorClientNeedsHtml(record) {
+  if (!record.client_needs?.length) return "";
+  const needs = record.client_needs.map(need => `<li>
+    <h4>${escapeHtml(need.deal_name)}</h4>
+    ${need.client_name ? `<p>${escapeHtml(need.client_name)}</p>` : ""}
+    <p class="entry-detail">${escapeHtml(need.description)}</p>
+    <dl>
+      <div class="record-field"><dt>Why it matches</dt><dd>${escapeHtml(need.applicability)}</dd></div>
+      <div class="record-field"><dt>Source</dt><dd>${escapeHtml(need.source_ref)}</dd></div>
+      <div class="record-field"><dt>Source version</dt><dd>${escapeHtml(need.source_revision)}</dd></div>
+    </dl>
+  </li>`).join("");
+  return `<section class="record-section client-needs" aria-labelledby="vendorClientNeedsTitle">
+    <h3 id="vendorClientNeedsTitle">Approved client needs</h3>
+    <ul class="client-needs-list">${needs}</ul>
+  </section>`;
+}
+
 function capturePanelState() {
   const id = dom.panelBody.dataset.recordId;
   if (!id) return;
@@ -1587,7 +1606,7 @@ function renderRecordPanel() {
       : null;
     const stepSlot = partySavesOn() && document.documentElement.hasAttribute("data-home-today-from-engine")
       ? '<section class="record-section" data-step-slot></section>' : "";
-    dom.panelBody.innerHTML = `${stepSlot}${dataset === 'vendors' ? vendorOutreachHtml(payload.record) + vendorContactsHtml(payload.record) + conversationsHtml(payload.record) + '<section id="cardSectionSlot"></section>' + partnershipHtml(payload.record) + (partySavesOn() && sharedNotesOn() ? `<section class="record-section"><h3>Shared note</h3>${sharedNoteForm}</section>` : "") : '<section id="cardSectionSlot"></section>'}<div class="detail-columns">${sections}</div>${dataset === "clients" ? clientNote(payload.record) : ""}${referenceDetails}${activityHtml(payload.record.id)}<p class="observed">${escapeHtml(updatedLabel(payload.source?.observed_at, BUSINESS_TIME_ZONE))}</p>`;
+    dom.panelBody.innerHTML = `${stepSlot}${dataset === 'vendors' ? vendorOutreachHtml(payload.record) + vendorContactsHtml(payload.record) + conversationsHtml(payload.record) + '<section id="cardSectionSlot"></section>' + partnershipHtml(payload.record) + vendorClientNeedsHtml(payload.record) + (partySavesOn() && sharedNotesOn() ? `<section class="record-section"><h3>Shared note</h3>${sharedNoteForm}</section>` : "") : '<section id="cardSectionSlot"></section>'}<div class="detail-columns">${sections}</div>${dataset === "clients" ? clientNote(payload.record) : ""}${referenceDetails}${activityHtml(payload.record.id)}<p class="observed">${escapeHtml(updatedLabel(payload.source?.observed_at, BUSINESS_TIME_ZONE))}</p>`;
     dom.panelBody.dataset.recordId = payload.record.id;
     dom.panelBody.querySelector("#cardSectionSlot")?.replaceWith(cardSectionHost(dataset, payload.record));
     restorePanelState();
