@@ -854,8 +854,8 @@ function liveDocLink(
 				const next = pending;
 				pending = undefined;
 				if (signal.aborted || socket?.readyState !== WebSocket.OPEN) continue;
-				const recovered = await work.refresh();
-				if (next !== "drain" && !recovered) continue;
+				const shouldDrain = await work.refresh();
+				if (next !== "drain" && !shouldDrain) continue;
 				clearTimeout(leaseWake);
 				while (!signal.aborted && socket?.readyState === WebSocket.OPEN) {
 					const result = await work.claim();
@@ -900,13 +900,21 @@ export async function runDocLink(config: Config, runtime: LinkRuntime) {
 			: drivers[0];
 	if (!mailDriver) throw new Error("Choose a registered Doc link backend.");
 	const runningChildren = new Set<Promise<void>>();
+	let reportedProviders: DocProviderReport[] = [];
 	async function refresh() {
 		refreshing = true;
 		try {
 			const recovered = await Promise.all(
 				drivers.map((driver) => driver.refresh(driver === mailDriver)),
 			);
-			return recovered.includes(true);
+			return (
+				recovered.includes(true) ||
+				drivers.some(
+					(driver, index) =>
+						driver.report().unavailable_reason !==
+						reportedProviders[index]?.unavailable_reason,
+				)
+			);
 		} finally {
 			refreshing = false;
 			live?.publishReadiness();
@@ -914,6 +922,7 @@ export async function runDocLink(config: Config, runtime: LinkRuntime) {
 	}
 	const claimOne = async (): Promise<ClaimResult> => {
 		const mail = mailDriver.report();
+		const providers = drivers.map((driver) => driver.report());
 		const headers = new Headers({
 			"Content-Type": "application/json",
 			"Doc-Link-Backend": mailDriver.name,
@@ -937,14 +946,13 @@ export async function runDocLink(config: Config, runtime: LinkRuntime) {
 			"claim",
 			{
 				headers,
-				body: JSON.stringify({
-					providers: drivers.map((driver) => driver.report()),
-				}),
+				body: JSON.stringify({ providers }),
 			},
 			fetch,
 		);
 		if (signal?.aborted) return "empty";
 		if (response?.status === 401) return "unauthorized";
+		if (response?.ok) reportedProviders = providers;
 		if (response?.status === 204) {
 			const seconds = response.headers.get("Retry-After");
 			const retryAfter = Number(seconds);

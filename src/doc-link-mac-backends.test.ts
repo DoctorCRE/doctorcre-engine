@@ -13,6 +13,7 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 import { PassThrough } from "node:stream";
 import { after, before, describe, mock, test } from "node:test";
+import { setImmediate } from "node:timers/promises";
 import { z } from "zod";
 import { readDocLinkConfig, runDocLink } from "../scripts/doc-link.ts";
 import {
@@ -287,6 +288,7 @@ for (const {
 	failedCommand,
 	error,
 	reply,
+	holdsOpen,
 	check,
 	detail,
 	reason,
@@ -343,6 +345,14 @@ for (const {
 	},
 	{
 		failedCommand: "app-server",
+		reply: { id: 2, result: { account: `Bearer ${credential}` } },
+		holdsOpen: true,
+		check: "plan_check",
+		detail: { cause: "invalid_rpc_reply" },
+		reason: "Codex sent an invalid reply while checking your settings.",
+	},
+	{
+		failedCommand: "app-server",
 		check: "plan_check",
 		detail: {},
 		reason: "Codex finished without reporting your settings.",
@@ -352,6 +362,7 @@ for (const {
 	failedCommand: string;
 	error?: Partial<ExecFileException>;
 	reply?: object;
+	holdsOpen?: boolean;
 	check: string;
 	detail: object;
 	reason: string;
@@ -386,6 +397,7 @@ for (const {
 				],
 			}),
 		);
+		const signals: (NodeJS.Signals | number | undefined)[] = [];
 		t.mock.method(
 			childProcess,
 			"execFile",
@@ -412,6 +424,36 @@ for (const {
 							options.timeout,
 							failedCommand === "exec" ? 15_000 : 5_000,
 						);
+						if (holdsOpen) {
+							const close = () => {
+								stdout.end();
+								done(
+									Object.assign(new Error(secret), {
+										cmd: secret,
+										killed: true,
+										signal: "SIGKILL" as const,
+									}),
+									secret,
+									secret,
+								);
+							};
+							const kill = t.mock.method(
+								child,
+								"kill",
+								(signal?: NodeJS.Signals | number) => {
+									signals.push(signal);
+									close();
+									return true;
+								},
+							);
+							stdout.write('{"id":1,"result":{}}\n');
+							assert.equal(kill.mock.calls.length, 0);
+							stdout.write(`${JSON.stringify(reply)}\n`);
+							void setImmediate().then(() => {
+								if (!kill.mock.calls.length) close();
+							});
+							return;
+						}
 						if (reply) stdout.end(`${JSON.stringify(reply)}\n`);
 						else stdout.end(secret);
 						done(
@@ -467,6 +509,7 @@ for (const {
 		);
 		const report = docCatalogReport.parse(await requests[0]?.json());
 		assert.equal(report.providers[0]?.unavailable_reason, reason);
+		assert.deepEqual(signals, holdsOpen ? ["SIGKILL", "SIGKILL"] : []);
 		const logs = errors.mock.calls.map(({ arguments: args }) => args);
 		assert.deepEqual(
 			logs.sort(([first], [second]) =>

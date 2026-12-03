@@ -36,7 +36,10 @@ type ProcessFailure =
 
 export type CheckFailure = {
 	reason: string;
-	diagnostic?: ProcessFailure | { cause: "rpc_error"; rpc_code: number };
+	diagnostic?:
+		| ProcessFailure
+		| { cause: "rpc_error"; rpc_code: number }
+		| { cause: "invalid_rpc_reply" };
 };
 
 type SignInStatus =
@@ -797,17 +800,26 @@ function codexRequest<T>(
 		if (!child.stdout) return;
 		const lines = createInterface({ input: child.stdout });
 		lines.on("line", (line) => {
-			const value = readJson(line);
+			const value = fields.safeParse(readJson(line)).data;
+			if (!value || "method" in value) return;
 			const error = codexRequestError.safeParse(value).data?.error;
 			const response = schema.safeParse(value);
-			if (error)
+			if (error && !("result" in value))
 				resolve({
 					failure: {
 						reason: "Codex returned an error while checking your settings.",
 						diagnostic: { cause: "rpc_error", rpc_code: error.code },
 					},
 				});
-			else if (response.success) resolve({ response: response.data });
+			else if (response.success && !("error" in value))
+				resolve({ response: response.data });
+			else if (value.id === 2)
+				resolve({
+					failure: {
+						reason: "Codex sent an invalid reply while checking your settings.",
+						diagnostic: { cause: "invalid_rpc_reply" },
+					},
+				});
 			else return;
 			lines.close();
 			child.kill("SIGKILL");
