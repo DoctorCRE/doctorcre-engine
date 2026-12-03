@@ -1,0 +1,22 @@
+flowchart TD
+	n1(["Open the deal plan"])
+	n2{{"Is the approved workflow ready?"}}
+	n3(["Leave the plan as it is"])
+	n4["Read the decisions already saved"]
+	n5{{"Is there a confirmed addition?"}}
+	n6(["Keep the current progress"])
+	n7(["Record the completion or target"])
+	n1 -->|Check workflow readiness| n2
+	n2 -->|Still awaiting approval| n3
+	n2 -->|Ready| n4
+	n4 -->|Check the exact to do| n5
+	n5 -->|Evidence is incomplete| n6
+	n5 -->|Partner choice is clear| n7
+	class n1,n3,n6,n7 terminal
+	class n4 step
+	class n2,n5 gate
+	classDef stage fill:#dcebf8,stroke:#315675,color:#172939
+	classDef step fill:#edf3f8,stroke:#597187,color:#172939
+	classDef worker fill:#d7f0e8,stroke:#357369,color:#172939
+	classDef gate fill:#fff0c9,stroke:#89641f,color:#172939
+	classDef terminal fill:#f0f0f0,stroke:#666666,color:#172939

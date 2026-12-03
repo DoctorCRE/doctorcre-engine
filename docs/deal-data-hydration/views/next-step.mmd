@@ -1,0 +1,19 @@
+flowchart TD
+	n1(["Review an active deal"])
+	n2{{"Does an open step already exist?"}}
+	n3(["Keep it or ask its owner for a date"])
+	n4{{"Do the action, owner and date agree?"}}
+	n5(["Send the evidence for partner review"])
+	n6(["Show the verified dated step"])
+	n1 -->|Check the current deal| n2
+	n2 -->|Yes| n3
+	n2 -->|No| n4
+	n4 -->|One fact is unproven| n5
+	n4 -->|Exact match| n6
+	class n1,n3,n5,n6 terminal
+	class n2,n4 gate
+	classDef stage fill:#dcebf8,stroke:#315675,color:#172939
+	classDef step fill:#edf3f8,stroke:#597187,color:#172939
+	classDef worker fill:#d7f0e8,stroke:#357369,color:#172939
+	classDef gate fill:#fff0c9,stroke:#89641f,color:#172939
+	classDef terminal fill:#f0f0f0,stroke:#666666,color:#172939
