@@ -80,8 +80,9 @@ Each job logs only aggregate counts and safe errors. HTTP calls have a
 SQLite file records started and completed dates and spools incidents across
 restarts. The watchdog retries pending deliveries, checks the latest due slot
 after 30 minutes of grace, and reports disk pressure below 10% available.
-If the disk path is unavailable, the watchdog still checks the schedule and
-flushes alerts, logs `disk_error: unavailable`, and exits nonzero.
+If the disk path is unavailable or reports zero capacity, the watchdog still
+checks the schedule and flushes alerts, logs `disk_error: unavailable`, and
+exits nonzero.
 Launchd can coalesce runs after a sleeping Mac wakes. After a missed or failed
 slot, check the actual jobs and run the following with the affected Central
 date once the cause is fixed. A successful run for that date resolves its

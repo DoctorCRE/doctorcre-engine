@@ -160,6 +160,8 @@ def scan(root: Path, report: dict, now: datetime, start_on: date, disk_path: Pat
     root.mkdir(mode=0o700, parents=True, exist_ok=True)
     try:
         disk = shutil.disk_usage(disk_path or root)
+        if disk[0] == 0:
+            disk = None
     except OSError:
         disk = None
     now = now.astimezone(CENTRAL)

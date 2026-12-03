@@ -280,22 +280,29 @@ class ScheduleTests(unittest.TestCase):
         self.assertEqual([event["kind"] for event in self.events],
                          ["disk_low", "missed_run", "recovered", "disk_recovered"])
 
-    def test_missing_disk_path_still_reports_missed_slot_and_flushes_pending_alert(self):
+    def test_unavailable_disk_still_reports_missed_slot_and_flushes_pending_alert(self):
         config = {"url": "https://alerts.example.invalid/receipt"}
         previous = date(2026, 6, 19)
         due = datetime(2026, 6, 20, 3, 0, tzinfo=ZoneInfo("America/Chicago"))
-        output = StringIO()
-        with patch.object(transport, "request", side_effect=self.send):
-            self.assertEqual(schedule.run(self.root, previous, ["sh", "-c", "exit 17"], config), 17)
-            self.online = True
-            with redirect_stdout(output):
-                result = schedule.scan(self.root, config, due, previous, self.root / "missing-volume")
-        self.assertEqual([event["kind"] for event in self.events],
-                         ["job_failed", "job_failed", "missed_run"])
-        self.assertEqual(self.events[0], self.events[1])
-        self.assertEqual(self.events[2]["run_date"], DAY.isoformat())
-        self.assertEqual(json.loads(output.getvalue())["disk_error"], "unavailable")
-        self.assertEqual(result, 1)
+        cases = [("missing_path", shutil.disk_usage), ("zero_capacity", lambda _: (0, 0, 0))]
+        for case, disk_usage in cases:
+            with self.subTest(case=case):
+                root = self.root / case
+                self.events.clear()
+                self.online = False
+                output = StringIO()
+                with patch.object(transport, "request", side_effect=self.send), \
+                        patch.object(shutil, "disk_usage", side_effect=disk_usage):
+                    self.assertEqual(schedule.run(root, previous, ["sh", "-c", "exit 17"], config), 17)
+                    self.online = True
+                    with redirect_stdout(output):
+                        result = schedule.scan(root, config, due, previous, root / "backup-volume")
+                self.assertEqual([event["kind"] for event in self.events],
+                                 ["job_failed", "job_failed", "missed_run"])
+                self.assertEqual(self.events[0], self.events[1])
+                self.assertEqual(self.events[2]["run_date"], DAY.isoformat())
+                self.assertEqual(json.loads(output.getvalue())["disk_error"], "unavailable")
+                self.assertEqual(result, 1)
 
     def test_later_success_leaves_a_miss_open_until_the_actual_slot_succeeds(self):
         self.online = True
