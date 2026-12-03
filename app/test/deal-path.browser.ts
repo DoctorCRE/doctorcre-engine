@@ -242,12 +242,8 @@ test("Deal path shows an unavailable advisory and still lets the partner move", 
   );
   await path.getByRole("button", { name: "Legal", exact: true }).click();
   const ask = path.getByRole("form", { name: "Move this deal to Legal?" });
-  await ask.getByText("Workflow advisories are unavailable.", { exact: true }).waitFor();
+  await ask.getByText("Could not check playbook advisories.", { exact: true }).waitFor();
   const confirm = ask.getByRole("button", { name: "Move to Legal" });
-  assert.equal(await confirm.getAttribute("aria-disabled"), "true");
-  await ask.evaluate((form: HTMLFormElement) => form.requestSubmit());
-  assert.deepEqual(writes, []);
-  await ask.getByRole("button", { name: "Continue without advisories" }).click();
   await ask.getByLabel("What changed (optional)").fill("Example terms agreed");
   await confirm.click();
   await ask.waitFor({ state: "hidden" });

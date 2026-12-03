@@ -304,9 +304,9 @@ Coming later: when the client last opened the site, once the engine records it. 
 
 ### Deal workflow playbook
 
-Open **Deal workflow playbook** beside **Deal path** to see the Knowledge board with this deal's current phase, next step, and progress. The overlay uses the same active workflow revision as Deal path and shows the Deal path checklist before cutover. Imported phase labels appear in their matching board columns. A step shows **Evidence recorded**, **Partner checked**, **Skipped**, or **Open**. Partners can mark a partner-checked step complete, skip a step with a reason, or reopen a skipped or partner-checked step. **After close · Client / Leases ending** holds client follow-up guidance.
+Open **Deal workflow playbook** above **Deal path** to see the Knowledge board with this deal's current phase, next step, and progress. The overlay uses the same active workflow revision as Deal path and shows the Deal path checklist before cutover. Imported phase labels appear in their matching board columns. A step shows **Evidence recorded**, **Partner checked**, **Skipped**, or **Open**. Partners can mark a partner-checked step complete, skip a step with a reason, or reopen a skipped or partner-checked step. **After close · Client / Leases ending** holds client follow-up guidance.
 
-Phase moves show any open advisories they cross and ask for an optional reason. The partner can save the move with an advisory still open. On the Deals board and Deal path, the move form shows when the advisory check is loading or unavailable and lets the partner continue without the check. The move and its reason use the existing deal change door.
+Phase moves show any open advisories they cross and ask for an optional reason. The partner can save the move with an advisory still open. On the Deals board and Deal path, the move form shows when the advisory check is loading or unavailable. The partner can confirm the move while the check is pending or unavailable. The move and its reason use the existing deal change door.
 
 ## Wiring
 

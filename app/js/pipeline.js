@@ -1435,33 +1435,16 @@ async function runUndo(eventId) {
 
 function showWorkflowAdvisories(intent, host, stillOpen) {
   if (!host) return;
-  const confirm = host.closest('form')?.querySelector('button[type="submit"]');
   host.hidden = true;
   host.replaceChildren();
-  confirm?.removeAttribute('aria-disabled');
   if (!state.nextDealSaves || !state.client.getDealPlaybook) return;
   const target = COLUMNS.findIndex(({ slug }) => slug === intent.to);
   const current = COLUMNS.findIndex(({ slug }) => slug === intent.from);
   if (target <= current) return;
   const status = document.createElement('p');
   status.setAttribute('role', 'status');
-  status.textContent = 'Checking workflow advisories…';
-  const proceed = document.createElement('button');
-  proceed.type = 'button';
-  proceed.className = 'btn';
-  proceed.dataset.continueWithoutAdvisories = '';
-  proceed.textContent = 'Continue without advisories';
-  const clearChoice = () => {
-    confirm?.removeAttribute('aria-disabled');
-    if (document.activeElement === proceed) confirm?.focus();
-  };
-  proceed.addEventListener('click', () => {
-    clearChoice();
-    proceed.hidden = true;
-    status.textContent = 'You can confirm the move without an advisory check.';
-  });
-  confirm?.setAttribute('aria-disabled', 'true');
-  host.replaceChildren(status, proceed);
+  status.textContent = 'Checking playbook advisories…';
+  host.replaceChildren(status);
   host.hidden = false;
   void state.client.getDealPlaybook(intent.deal).then(({ deal, gates }) => {
     if (!stillOpen() || !status.isConnected) return;
@@ -1469,7 +1452,6 @@ function showWorkflowAdvisories(intent, host, stillOpen) {
     const warnings = deal.advisories.filter(({ target_phase }) =>
       COLUMNS.some(({ slug }, index) => slug === target_phase && index <= target));
     if (!warnings.length) {
-      clearChoice();
       host.hidden = true;
       host.replaceChildren();
       return;
@@ -1481,19 +1463,11 @@ function showWorkflowAdvisories(intent, host, stillOpen) {
       item.textContent = [label, ...missing.map(proof => proof.label)].filter(Boolean).join(' · ');
       list.append(item);
     }
-    clearChoice();
     status.textContent = 'Advisory only. You can still move this deal.';
     host.replaceChildren(status, list);
   }).catch(() => {
-    if (stillOpen() && status.isConnected && !proceed.hidden)
-      status.textContent = 'Workflow advisories are unavailable.';
+    if (stillOpen() && status.isConnected) status.textContent = 'Could not check playbook advisories.';
   });
-}
-
-function advisoryChoicePending(host) {
-  const proceed = host?.querySelector('[data-continue-without-advisories]:not([hidden])');
-  proceed?.focus();
-  return Boolean(proceed);
 }
 
 function openCompletion(intent) {
@@ -2060,6 +2034,8 @@ function placeFreshness(id) {
   const status = $('detailReadStatus');
   const heading = $(`workspace-${id}`).querySelector(':scope > .workspace-tab-heading');
   line.hidden = id === 'plan';
+  const playbook = line.querySelector('[data-deal-playbook]');
+  if (playbook) playbook.hidden = id !== 'overview';
   if (id === 'overview') $('workspace-overview').querySelector('[data-detail-read="add-critical-date"]').after(line, status);
   else if (heading) {
     heading.append(line);
@@ -2170,7 +2146,7 @@ async function movePathPhase(ask) {
   const detail = state.panelDetail;
   const intent = detail && moveIntent(detail.deal, ask.dataset.pathMove);
   const submit = ask.querySelector('button[type="submit"]');
-  if (!intent || submit.disabled || advisoryChoicePending(ask.querySelector('[data-path-advisories]'))) return;
+  if (!intent || submit.disabled) return;
   const field = name => ask.elements[name]?.value;
   submit.disabled = true;
   try {
@@ -2867,9 +2843,9 @@ function workspaceHtml(detail, engineMode = privateSession()?.engineSignIn) {
   const prospectHtml = `<div data-detail-read="prospect">${!engineSaves && controlsAvailable && prospect?.client_status === 'prospect' ? `<form id="detailInactiveForm"><p>Inactive prospects return to Leads.</p><label>Reason<input name="reason" maxlength="1000" required value="${esc(pendingProspect?.request.reason || '')}"${pendingProspect ? ' readonly' : ''}></label><button class="btn" type="submit">${pendingProspect ? 'Check outcome' : 'Mark inactive'}</button><p role="status" data-prospect-status>${pendingProspect ? 'Confirmation pending for this prospect. Check outcome to retry the same request.' : ''}</p></form>` : ''}</div>`;
   return `<section id="workspace-overview" role="tabpanel" aria-labelledby="tab-overview">${renderCriticalDates(detail, Date.now(), state.nextDealSaves && Number.isSafeInteger(d.seen), canAddCriticalDate)}
     <div data-detail-read="add-critical-date" data-available="${canAddCriticalDate}">${canAddCriticalDate ? criticalDateFormHtml() : ''}</div>
-    <div class="deal-freshness"><time id="detailUpdated" title="Last updated"></time><button class="btn icon-btn" type="button" data-refresh-detail aria-label="Refresh deal" title="Refresh">↻</button></div><p id="detailReadStatus" role="status"></p>
+    <div class="deal-freshness">${fromEngine ? `<a class="btn btn-quiet" data-deal-playbook href="/deal-workflow?deal=${encodeURIComponent(d.id)}">Deal workflow playbook</a>` : ''}<time id="detailUpdated" title="Last updated"></time><button class="btn icon-btn" type="button" data-refresh-detail aria-label="Refresh deal" title="Refresh">↻</button></div><p id="detailReadStatus" role="status"></p>
     ${fromEngine ? `<p id="detailStepStatus" role="status"></p><div class="deal-parked-line" data-detail-read="parked" data-slv-field="operating_state">${parked ? `${parkingSummary}${controlsAvailable ? `<button type="button" class="btn" data-revive="${esc(d.id)}">Revive</button>` : ''}` : ''}</div>` : ''}
-    <div data-detail-read="path" data-slv-field="phase">${dealPathHtml({ phases: COLUMNS, current: columnByValue(d.phase)?.slug ?? null, checklist: detail.checklist, showTodos: fromEngine, today, canMove: controlsAvailable && !parked, focusedItem: focusedChecklistItem(d.id) })}${fromEngine ? `<a class="btn btn-quiet" href="/deal-workflow?deal=${encodeURIComponent(d.id)}">Deal workflow playbook</a>` : ''}</div>${fromEngine ? `<div class="deal-overview-grid"><div class="deal-overview-primary">${engineMode ? '<div id="dealSinceLastVisit"></div>' : ''}${stepsHtml(`${snapshotHtml}${ownStep ? '' : dealUpdateFormHtml(false)}`)}
+    <div data-detail-read="path" data-slv-field="phase">${dealPathHtml({ phases: COLUMNS, current: columnByValue(d.phase)?.slug ?? null, checklist: detail.checklist, showTodos: fromEngine, today, canMove: controlsAvailable && !parked, focusedItem: focusedChecklistItem(d.id) })}</div>${fromEngine ? `<div class="deal-overview-grid"><div class="deal-overview-primary">${engineMode ? '<div id="dealSinceLastVisit"></div>' : ''}${stepsHtml(`${snapshotHtml}${ownStep ? '' : dealUpdateFormHtml(false)}`)}
       <div data-detail-read="overview-note" data-can-note="${Boolean(state.selfActor)}">${renderOverviewNoteForm({ note: activityNoteDrafts.get(d.id) ?? '', canNote: Boolean(state.selfActor), ports: activityPorts })}</div></div>
       <div class="deal-overview-side">
         <div data-detail-read="latest">${renderLatestActivity(detail, { planTours, ports: activityPorts })}</div>
@@ -4271,7 +4247,7 @@ function wire() {
     event.preventDefault();
     const intent = state.intent;
     const confirm = $('completionConfirm');
-    if (!intent || confirm.disabled || advisoryChoicePending($('completionAdvisories'))) return;
+    if (!intent || confirm.disabled) return;
     confirm.disabled = true;
     try {
       const outcome = await runMove(intent, {

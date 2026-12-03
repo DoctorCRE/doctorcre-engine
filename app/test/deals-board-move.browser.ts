@@ -177,42 +177,26 @@ test("dragging a card asks one short question and moves only on Move to the phas
   ]);
 });
 
-test("a forward board move waits for the advisory or an explicit choice to continue", async (t) => {
+test("a forward board move can be confirmed while advisories are loading", async (t) => {
   const { page, card, question, writes } = await openBoard(t);
-  const addressed = Promise.withResolvers<void>();
   const release = Promise.withResolvers<void>();
-  t.after(() => release.resolve());
   await page.route(
     `**/api/engine/deals/${dealId}/workflow-playbook`,
     async (route) => {
-      addressed.resolve();
       await release.promise;
-      await route.fulfill({
-        json: {
-          gates: [{ key: "example_walk", kind: "lease", label: "Example site review" }],
-          deal: {
-            kind: "lease",
-            advisories: [
-              { gate_key: "example_walk", target_phase: "legal", missing: [{ label: "Site walk recorded" }] },
-            ],
-          },
-        },
-      });
+      await route.fulfill({ json: { gates: [], deal: { advisories: [] } } });
     },
     { times: 1 },
   );
-  await card.dragTo(page.locator('.kanban-column[data-column="legal"]'));
-  await addressed.promise;
-  await question.getByText("Checking workflow advisories…", { exact: true }).waitFor();
-  const confirm = question.getByRole("button", { name: "Move to Legal" });
-  assert.equal(await confirm.getAttribute("aria-disabled"), "true");
-  await question.locator("form").evaluate((form: HTMLFormElement) => form.requestSubmit());
-  assert.deepEqual(writes, []);
-  release.resolve();
-  await question.getByText(/Site walk recorded/).waitFor();
-  await confirm.click();
-  await question.waitFor({ state: "hidden" });
-  assert.deepEqual(writes, [{ seen_change_id: 7, phase: { from: "negotiation", to: "legal" } }]);
+  try {
+    await card.dragTo(page.locator('.kanban-column[data-column="legal"]'));
+    await question.getByText("Checking playbook advisories…", { exact: true }).waitFor();
+    await question.getByRole("button", { name: "Move to Legal" }).click();
+    await question.waitFor({ state: "hidden" });
+    assert.deepEqual(writes, [{ seen_change_id: 7, phase: { from: "negotiation", to: "legal" } }]);
+  } finally {
+    release.resolve();
+  }
 });
 
 test("the keyboard move asks the same question", async (t) => {

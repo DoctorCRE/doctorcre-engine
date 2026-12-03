@@ -598,5 +598,3 @@ html:has(#workspace-tours:not([hidden]) .tour-editor) { scroll-padding-bottom: v
 
 /* A phase move is one short question; the shell sizes dialogs for wide forms. */
 .has-app-layout #completionDialog { width: min(560px, calc(100vw - 32px)); }
-
-#completionConfirm[aria-disabled="true"], .deal-path-ask button[aria-disabled="true"] { opacity: .55; }
