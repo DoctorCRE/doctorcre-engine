@@ -1,4 +1,5 @@
 import { type ReactNode, type Ref, useEffect, useId, useLayoutEffect, useRef, useState } from "react";
+import { CurrentCallStep, callStepConflict, seenCallStep } from "../call-suggestion-step.tsx";
 import { cardDueLabel } from "../card-due";
 import { centralToday } from "../central-time";
 import { type DocLinkRequest, type DocLinkStatus, readDocLinkStatus } from "../doc-link";
@@ -65,6 +66,7 @@ type State =
   | { phase: "ready" | "editing"; review: Review }
   | { phase: "submitting" | "uncertain"; review: Review; request: ReviewRequest }
   | { phase: "conflict"; review: Review; message: string }
+  | { phase: "step-conflict"; review: Review; id: string }
   | { phase: "proposal-refused"; review: Review; message: string; id: string; filing: FilingReasonRefusal | null }
   | { phase: "refused" | "done"; message: string };
 const labels: Record<Operation["verb"], string> = {
@@ -606,7 +608,28 @@ export function ReviewCard<Item extends ReviewItem>({
   }
   const canDeclineDraft = operations?.some((op) => op.verb === "dismiss-email-proposal");
   const editable =
-    !readOnly && (state.phase === "ready" || state.phase === "editing" || state.phase === "proposal-refused");
+    !readOnly &&
+    (state.phase === "ready" ||
+      state.phase === "editing" ||
+      state.phase === "proposal-refused" ||
+      state.phase === "step-conflict");
+  async function refreshCallStep() {
+    if (!client || lock.current) return;
+    lock.current = true;
+    busy?.(true);
+    setMessage("Refreshing the current next step…");
+    try {
+      const refreshed = await client.load(anchor.current);
+      if (!alive.current) return;
+      setState({ phase: "ready", review: refreshed });
+      setMessage("Your edits are kept. Review the current next step before accepting again.");
+    } catch {
+      if (alive.current) setMessage("Could not refresh the current next step. Try again.");
+    } finally {
+      lock.current = false;
+      busy?.(false);
+    }
+  }
   async function reload() {
     if (!client || lock.current) return;
     lock.current = true;
@@ -743,6 +766,19 @@ export function ReviewCard<Item extends ReviewItem>({
       }
     } catch (error) {
       if (!alive.current) return;
+      const payload = object(error) && object(error.payload) ? error.payload : null;
+      if (
+        request.verb === "decide-engine-home-proposal" &&
+        typeof request.args.id === "string" &&
+        "seen_current_step" in request.args &&
+        payload?.http_status === 409 &&
+        payload.error === "version_conflict"
+      ) {
+        setState({ phase: "step-conflict", review: detail, id: request.args.id });
+        setMessage("");
+        host.current?.focus();
+        return;
+      }
       const refusal = request.verb === "decide-engine-home-proposal" ? proposalRefusal(error) : null;
       if (refusal) {
         const { id, decision, deal_id } = request.args;
@@ -968,13 +1004,22 @@ export function ReviewCard<Item extends ReviewItem>({
               ...(ownerEdit && { owner_party_id: ownerEdit.id }),
             },
           }),
+          ...(decision === "accept" &&
+            !ownerEdit &&
+            typeof what === "string" &&
+            proposal.currentStep !== undefined && {
+              seen_current_step: seenCallStep(proposal.currentStep, what),
+            }),
         },
       },
       review,
     );
   }
   function canAcceptSuggestion(proposal: Suggestion) {
-    return proposal.canAccept && !(state.phase === "proposal-refused" && state.id === proposal.id);
+    return (
+      proposal.canAccept &&
+      !((state.phase === "proposal-refused" || state.phase === "step-conflict") && state.id === proposal.id)
+    );
   }
   function suggestionDecisions(proposal: Suggestion): readonly ("accept" | "dismiss")[] {
     if (readOnly || proposal.filingChoices) return [];
@@ -991,6 +1036,20 @@ export function ReviewCard<Item extends ReviewItem>({
               {proposal.target ? ` · ${proposal.target}` : ""}
             </h4>
             <ProposalSource proposal={proposal} />
+            {proposal.currentStep !== undefined && (
+              <CurrentCallStep
+                step={proposal.currentStep}
+                stale={state.phase === "step-conflict" && state.id === proposal.id}
+              />
+            )}
+            {state.phase === "step-conflict" && state.id === proposal.id && (
+              <>
+                <p role="alert">{callStepConflict}</p>
+                <button type="button" disabled={waiting} onClick={() => void refreshCallStep()}>
+                  Refresh current next step
+                </button>
+              </>
+            )}
             {proposal.editable ? (
               <>
                 <label>

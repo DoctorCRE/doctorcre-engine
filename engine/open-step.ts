@@ -1,8 +1,29 @@
-import { sql, type Transaction } from "kysely";
+import { type Expression, sql, type Transaction } from "kysely";
 import pg from "pg";
+import type { CallSuggestionStep } from "../shared/deals.ts";
 import { Refusal } from "./answer.ts";
 import type { DB } from "./next-database.d.ts";
 import { SaveRefusal } from "./save.ts";
+
+export const openDealStep = (
+	dealId: string | Expression<string | null>,
+	ownerId: Expression<string>,
+	callFollowUp?: Expression<boolean>,
+) => sql`from next_step existing
+	where existing.deal_id = ${dealId}::uuid and existing.owner_party_id = ${ownerId}
+		and existing.status = 'open' and existing.item_title is null and existing.property_id is null
+		${callFollowUp ? sql`and (existing.call_activity_id is not null) = (${callFollowUp})` : sql``}`;
+
+export const callSuggestionCurrentStep = (userId: string) => sql<{
+	current_step: CallSuggestionStep | null;
+} | null>`case when p.status = 'pending' and p.kind = 'next_step'
+	and p.activity_kind = 'call' and p.deal_id is not null then jsonb_build_object('current_step', (
+		select jsonb_build_object('next_step_id', existing.id, 'what', existing.what, 'due_on', existing.due_on,
+			'change_id', coalesce((select max(id) from change
+				where table_name = 'next_step' and record = jsonb_build_object('id', existing.id)), 0))
+		${openDealStep(sql.ref("p.deal_id"), sql<string>`coalesce(p.owner_party_id, ${userId}::uuid)`)}
+		order by (existing.call_activity_id is not null) desc limit 1
+	)) end`;
 
 type StepOwner = {
 	deal_id?: string | null | undefined;

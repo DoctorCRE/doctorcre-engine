@@ -1,7 +1,9 @@
 import { type Expression, sql, type Transaction } from "kysely";
+import { stepTextKey } from "../../shared/deals.ts";
 import { visibleSuggestion } from "../home-inbox-review.ts";
 import type { DB } from "../next-database.d.ts";
 import { ACTING_USER } from "../next-save.ts";
+import { openDealStep } from "../open-step.ts";
 
 export const decidableCallProposal = (userId: string | Expression<string>) =>
 	sql<boolean>`(case when p.kind = 'next_step_done' then
@@ -11,18 +13,6 @@ export const decidableCallProposal = (userId: string | Expression<string>) =>
 export const copiedCallStep = sql<boolean>`p.kind = 'next_step'
 	and p.proposed_by_job = 'old_system' and p.activity_kind in ('call', 'meeting')
 	and p.deal_id is not null`;
-
-export const stepTextKey = (what: string) =>
-	what.replace(/\s+/gu, " ").trim().toLowerCase();
-
-const openDealStep = (
-	dealId: string | Expression<string | null>,
-	ownerId: Expression<string>,
-	callFollowUp: Expression<boolean>,
-) => sql`from next_step existing
-	where existing.deal_id = ${dealId}::uuid and existing.owner_party_id = ${ownerId}
-		and (existing.call_activity_id is not null) = (${callFollowUp})
-		and existing.status = 'open' and existing.item_title is null and existing.property_id is null`;
 
 export async function lockOpenDealStep(
 	tx: Transaction<DB>,

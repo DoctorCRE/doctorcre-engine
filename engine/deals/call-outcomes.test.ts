@@ -112,7 +112,8 @@ before(async () => {
 			('${phase}', 'phase_move', '${decisionCall}', 'call', 'old_system', '${decisionDeal}', 'Move to Legal.', 'research', 'legal'),
 			('${stale}', 'phase_move', '${decisionCall}', 'call', 'old_system', '${decisionDeal}', 'Move elsewhere.', 'research', 'closing');
 		insert into next_step (id, deal_id, what, owner_party_id, due_on, call_activity_id, call_evidence_quote)
-			values ('${existingStep}', '${decisionDeal}', 'Send the plan', '${joe}', '2025-02-08', '${decisionCall}', 'Example quote');
+			values ('${existingStep}', '${decisionDeal}', 'Send the plan', '${joe}', '2025-02-07', '${decisionCall}', 'Example quote');
+		update next_step set due_on = '2025-02-08' where id = '${existingStep}';
 		insert into proposal (id, kind, activity_id, activity_kind, proposed_by_job, deal_id, what, evidence, owner_party_id, due_on)
 			values ('${assigned}', 'next_step', '${decisionCall}', 'call', 'old_system', '${decisionDeal}',
 				' SEND  THE plan. ', 'Send the plan.', '${joe}', '2025-02-09');
@@ -363,6 +364,22 @@ test("accepting a private log appends to its call and writes no shared note", as
 });
 
 test("accepting an assigned action names its same-kind conflict and keeps the existing date", async () => {
+	const {
+		rows: [version],
+	} = await db.query<{ change_id: number }>(
+		"select coalesce(max(id), 0)::int as change_id from change where table_name = 'next_step' and record = jsonb_build_object('id', $1::uuid)",
+		[existingStep],
+	);
+	assert.ok(version);
+	const current_step = {
+		next_step_id: existingStep,
+		change_id: version.change_id,
+		what: "Send the plan",
+		due_on: "2025-02-08",
+	};
+	const home = await request(`proposals/${assigned}`, "joe");
+	assert.equal(home.status, 200);
+	assert.partialDeepStrictEqual(await home.json(), { current_step });
 	const response = await decide(assigned, "accept");
 	assert.equal(response.status, 409);
 	assert.partialDeepStrictEqual(await response.json(), {
@@ -386,6 +403,7 @@ test("accepting an assigned action names its same-kind conflict and keeps the ex
 						proposal_id: assigned,
 						status: "pending",
 						accept_blocked: "open_step_exists",
+						current_step,
 					},
 				],
 			},
@@ -458,7 +476,19 @@ for (const [index, scenario] of [
 		`);
 		if (kind === "call") {
 			assert.partialDeepStrictEqual(await (await read(target)).json(), {
-				calls: [{ proposals: [{ proposal_id: action, accept_blocked: null }] }],
+				calls: [
+					{
+						proposals: [
+							{
+								proposal_id: action,
+								accept_blocked: null,
+								current_step: scenario.edits?.owner_party_id
+									? null
+									: { next_step_id: step, what },
+							},
+						],
+					},
+				],
 			});
 		}
 		const key = randomUUID();

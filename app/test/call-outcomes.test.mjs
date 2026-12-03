@@ -148,6 +148,7 @@ test('the deal call review keeps a successful call when another deal returns an 
                   status: dealId === 'deal-a' ? 'pending' : 'unexpected',
                   what: 'Review the example plan',
                   accept_blocked: 'open_step_exists',
+                  current_step: null,
                 }],
               },
             ],

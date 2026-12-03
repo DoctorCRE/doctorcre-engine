@@ -118,6 +118,8 @@ What the assistant could not settle alone. The goal is zero.
 
 Home shows call evidence to both partners. When the other partner receives an assigned follow-up, its row opens the step. Assigned suggestions and completion reviews show their step wording and keep their decision controls.
 
+When reviewing a call's next-step suggestion for a deal, Home shows the current next step. If it changes before acceptance, Home keeps the review open and offers **Refresh current next step**. The partner can review the refreshed step with their edited wording and date still in place, then choose **Accept** again.
+
 Use the existing step saves in door 18, suggestion decisions in door 21, reply delivery in door 22, and Home marks in door 24. A pending draft leads its conversation row. Any pending suggestions stay reviewable on that row. When the draft stops being pending, the next decision leads the row with any delivery state still available. While delivery is uncertain, show it in **In motion and waiting** as the system checks Sent. A newer draft or a recorded Outlook reply retires a superseded draft.
 
 ## Email and reply review

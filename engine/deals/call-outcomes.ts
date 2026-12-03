@@ -1,19 +1,20 @@
 import { Hono } from "hono";
 import { sql, type Transaction } from "kysely";
 import { jsonArrayFrom } from "kysely/helpers/postgres";
-import type {
-	CallProposalKind,
-	CallProposalStatus,
-	DealCallOutcomes,
+import {
+	type CallProposalKind,
+	type CallProposalStatus,
+	type DealCallOutcomes,
+	stepTextKey,
 } from "../../shared/deals.ts";
 import { answerNextRead, checkFields, Refusal, refuse } from "../answer.ts";
 import type { DB } from "../next-database.d.ts";
+import { callSuggestionCurrentStep } from "../open-step.ts";
 import type { DatabaseEnv } from "../reader.ts";
 import { isUuid } from "../uuid.ts";
 import {
 	decidableCallProposal,
 	openCopiedCallStepText,
-	stepTextKey,
 } from "./call-review.ts";
 
 const MAX_CALLS = 50;
@@ -35,15 +36,17 @@ async function readCallOutcomes(
 		...deal,
 		calls: calls.map((call) => ({
 			...call,
-			proposals: call.proposals.map(({ open_step_text, ...proposal }) => {
-				const acceptBlocked =
-					open_step_text !== null &&
-					proposal.what !== null &&
-					stepTextKey(open_step_text) !== stepTextKey(proposal.what)
-						? "open_step_exists"
-						: null;
-				return { ...proposal, accept_blocked: acceptBlocked };
-			}),
+			proposals: call.proposals.map(
+				({ open_step_text, step_review, ...proposal }) => {
+					const acceptBlocked =
+						open_step_text !== null &&
+						proposal.what !== null &&
+						stepTextKey(open_step_text) !== stepTextKey(proposal.what)
+							? "open_step_exists"
+							: null;
+					return { ...proposal, ...step_review, accept_blocked: acceptBlocked };
+				},
+			),
 		})),
 	};
 }
@@ -103,6 +106,7 @@ export function callOutcomeQuery(
 						"p.next_step_id",
 						"owner.slug as owner",
 						openCopiedCallStepText(userId).as("open_step_text"),
+						callSuggestionCurrentStep(userId).as("step_review"),
 					])
 					.select(({ fn }) => [
 						fn.coalesce("p.what", "step.what").as("what"),
