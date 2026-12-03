@@ -114,6 +114,34 @@ export async function withSnapshot(
 	}
 }
 
+export async function loadNextSection(url: string) {
+	const db = new pg.Client({
+		connectionString: url,
+		options: "-c search_path=next",
+	});
+	await db.connect();
+	try {
+		const [schema, attribution, ontology] = await Promise.all([
+			readFile(new URL("../schema/next.sql", import.meta.url), "utf8"),
+			readFile(
+				new URL("../schema/copy-attribution.sql", import.meta.url),
+				"utf8",
+			),
+			readFile(new URL("../schema/add-ontology.sql", import.meta.url), "utf8"),
+		]);
+		// Auth migrations in separate databases share this role.
+		await db.query(`alter default privileges revoke execute on functions from public;
+			create schema next; ${schema}; ${attribution};
+			do $$ begin
+				create role engine_partner_auth nologin;
+			exception when duplicate_object or unique_violation then null;
+			end $$`);
+		await db.query(ontology);
+	} finally {
+		await db.end();
+	}
+}
+
 async function restore(url: string) {
 	const db = new pg.Client({ connectionString: url });
 	await db.connect();

@@ -22,6 +22,32 @@ Use one fixture per workflow for the shared four-read budget, with distinct fixt
 
 Across S4–S6, exercise an explicit request and a trusted app launch that names the workflow. Each loads one playbook. Pick a deal and ask who owns it. The response uses the record and loads no playbook. Check the approved revision pinned in `doc_knowledge_revision` with the saved answer. Approve a newer revision and ask again. The new turn reads and pins the current revision while the saved answer keeps its original pin.
 
+## Run the brokerage calibration
+
+From the Engine checkout with dependencies installed and a throwaway PostgreSQL 18 server running locally, run:
+
+```sh
+node --test engine/doc-harness-calibration.test.ts
+```
+
+The test creates and drops its own fixture databases. It uses the same schema and MCP tools as the Engine check with synthetic records, scripted answers, and in-memory file storage. Set `TEST_DATABASE_URL` if the local server uses a different port or login.
+
+### Recheck the deployed rules and templates
+
+Keep a Node test entry point, its case manifest, and its results in an owner-only directory outside the public checkout. Give each case an opaque name and record its expected revision, record IDs, outcome, and template checks in the private manifest. Keep sign-in material in the existing partner and Doc link setup.
+
+Use one entry point for both targets. For example, after creating `calibration.test.mjs` in that directory, run:
+
+```sh
+DOC_CALIBRATION_TARGET=staging node --test "$HOME/.local/share/doctorcre/doc-calibration/calibration.test.mjs"
+```
+
+Repeat with `DOC_CALIBRATION_TARGET=production` for the deployed production revision. Resolve each target to its origin and credentials before opening a turn, using the intended partner's access. For each case, open a fresh chat through the signed-in App, use the Doc link to claim it, then collect the evidence from the live MCP tools. Use the supported model and prompt when checking model behavior. Use scripted tool calls to test the gate refusal and its clearing on the same claim.
+
+Compare the exact approved revisions returned for aliases and playbooks. Check that drafts and declined revisions stay hidden and historical lessons carry their label. Check the advisory refusal and its clearing after the required read, the routine answers without a refusal, and the order of matching vendors. Inspect the Word and Excel previews for expected field values and intact formulas. Try writing to a formula cell and check for `formula_cell_protected`. Check the exact source and destination on the follow-up, reply draft, and filing preview. Use approved test records on both targets and verify that the previews and pending proposals leave business records unchanged. Leave confirmation, filing, and delivery to the separate staging trace below.
+
+Exit nonzero on a mismatch. Record the deployed Engine and App revisions, model, case name, and outcome in the private report. Keep prompts, traces, source text, generated files, and record details out of public Git and CI output.
+
 ## Paired deal follow-up comparison
 
 Use these made-up cases in S8. Before running either arm, write the expected exact IDs, role assignments, facts, source links and clarification for each case. Freeze the fixtures, business day, question, app context and the relevant saved preferences. Pair three fresh claims with the map and three without it per case on one pinned model and effort. Run each claim in an independent chat with the same empty or seeded starting history. Alternate which arm goes first. Withhold only the map metadata in the baseline. Hold the base role instructions, tool definitions, projection, partner access, deadline and four-read budget fixed. Use the existing [staging run-through](#staging-run-through) for the model comparison with the same held inputs, and keep loading and access checks hermetic.
