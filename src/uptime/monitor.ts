@@ -35,7 +35,7 @@ export type StateStore = {
 };
 
 const activeIncident = (state: MonitorState) =>
-	state.incidents.find((incident) => incident.phase === "open");
+	state.incidents.find((incident) => incident.phase !== "closed");
 
 function observe(
 	previous: MonitorState | undefined,
@@ -68,20 +68,18 @@ function observe(
 		checkedAt,
 		checks,
 		streak,
-		incidents: previous?.incidents ?? [],
+		incidents: (previous?.incidents ?? []).map((incident) => {
+			if (incident.phase === "open" && !failed.length && !skipped.length)
+				return { ...incident, phase: "recovering", recovered_at: checkedAt };
+			if (incident.phase === "recovering" && failed.length) {
+				const { recovered_at: _, ...outage } = incident;
+				return { ...outage, phase: "open" };
+			}
+			return incident;
+		}),
 		delivery: "pending",
 	};
-	if (failed.length === 0 && skipped.length === 0) {
-		state.incidents = state.incidents.map((incident) =>
-			incident.phase === "open"
-				? { ...incident, phase: "recovering", recovered_at: checkedAt }
-				: incident,
-		);
-	} else if (
-		streak &&
-		streak.count >= FAILURES_TO_OPEN &&
-		!activeIncident(state)
-	) {
+	if (streak && streak.count >= FAILURES_TO_OPEN && !activeIncident(state)) {
 		state.incidents.push({
 			phase: "open",
 			id: `uptime-${slot}`,
@@ -124,7 +122,8 @@ async function deliver(
 		);
 		await store.put("uptime", state);
 	}
-	if (activeIncident(state)) return;
+	const active = activeIncident(state);
+	if (active?.phase === "open") return;
 	const recovered = state.incidents.filter(
 		(item) => item.phase === "recovering",
 	);
@@ -137,7 +136,7 @@ async function deliver(
 		);
 		return;
 	}
-	if (state.checks.some((check) => check.ok === false)) return;
+	if (state.checks.some((check) => check.ok !== true)) return;
 	await ping(
 		config,
 		fetcher,

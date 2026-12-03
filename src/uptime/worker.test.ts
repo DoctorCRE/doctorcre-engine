@@ -287,6 +287,89 @@ test("retry and recovery settle the same incident after a restart and repeated t
 	assert.deepEqual(f.unexpected, []);
 });
 
+test("a renewed outage after rejected recovery keeps the original incident", async () => {
+	const f = fixture();
+	f.upstream.health = new Response(null, { status: 503 });
+	for (const minute of [0, 1, 2]) await f.tick(minute);
+	const { active_incident: id } = await (await f.request("/healthz")).json<{
+		active_incident: string;
+	}>();
+	assert.ok(id);
+
+	f.upstream.health = Response.json({ ok: true, version: "engine-version" });
+	f.upstream.alertUnavailable = true;
+	await f.tick(3);
+	assert.match(f.attempts.at(-1) ?? "", /^RECOVERED/);
+	f.upstream.alertUnavailable = false;
+	f.upstream.health = new Response(null, { status: 503 });
+	for (const minute of [4, 5, 6]) await f.tick(minute);
+
+	const outage = await f.request("/healthz");
+	assert.equal(outage.status, 503);
+	const state = await outage.json<{ active_incident: string }>();
+	assert.equal(state.active_incident, id);
+	assert.equal(f.pings.filter((body) => body.startsWith("DOWN")).length, 1);
+
+	f.upstream.health = Response.json({ ok: true, version: "engine-version" });
+	await f.tick(7);
+	const recovery = await f.request("/healthz");
+	assert.equal(recovery.status, 200);
+	assert.deepEqual(
+		(await recovery.json<{ last_incident: unknown }>()).last_incident,
+		{ id, phase: "closed" },
+	);
+	const notices = f.pings.filter((body) => /^(DOWN|RECOVERED)/.test(body));
+	assert.equal(notices.length, 2);
+	assert.ok(notices.every((body) => body.includes(id)));
+	assert.match(notices[1] ?? "", /Recovered 2026-01-02T18:07:00\.000Z/);
+	assert.deepEqual(f.unexpected, []);
+});
+
+for (const renewedFailure of [true, false]) {
+	test(
+		renewedFailure
+			? "a skipped Engine read cannot clear a renewed failure after rejected recovery"
+			: "the quiet window defers retrying a rejected recovery until a complete sample",
+		async () => {
+			const f = fixture(Date.UTC(2026, 0, 2, 6, 55));
+			f.upstream.jobs = new Response(null, { status: 503 });
+			for (const minute of [0, 1, 2]) await f.tick(minute);
+			const { active_incident: id } = await (await f.request("/healthz")).json<{
+				active_incident: string;
+			}>();
+			assert.ok(id);
+
+			f.upstream.jobs = Response.json({ items: [], next_cursor: null });
+			f.upstream.alertUnavailable = true;
+			await f.tick(3);
+			assert.match(f.attempts.at(-1) ?? "", /^RECOVERED/);
+			f.upstream.alertUnavailable = false;
+			if (renewedFailure) {
+				f.upstream.jobs = new Response(null, { status: 503 });
+				await f.tick(4);
+			}
+
+			await f.tick(5);
+			const outage = await f.request("/healthz");
+			assert.equal(outage.status, 503);
+			const state = await outage.json<{ active_incident: string }>();
+			assert.equal(state.active_incident, id);
+			assert.equal(
+				f.attempts.filter((body) => body.startsWith("RECOVERED")).length,
+				1,
+			);
+
+			f.upstream.jobs = Response.json({ items: [], next_cursor: null });
+			await f.tick(305);
+			assert.equal((await f.request("/healthz")).status, 200);
+			const notices = f.pings.filter((body) => /^(DOWN|RECOVERED)/.test(body));
+			assert.equal(notices.length, 2);
+			assert.ok(notices.every((body) => body.includes(id)));
+			assert.deepEqual(f.unexpected, []);
+		},
+	);
+}
+
 test("the quiet window skips only the database probe and waits for a complete recovery", async () => {
 	const f = fixture(Date.UTC(2026, 0, 2, 6, 57));
 	f.upstream.jobs = new Response(null, { status: 503 });
@@ -295,7 +378,10 @@ test("the quiet window skips only the database probe and waits for a complete re
 	await f.tick(2);
 	f.upstream.jobs = Response.json({ items: [], next_cursor: null });
 	await f.tick(3);
-	assert.equal((await f.request("/healthz")).status, 503);
+	const outage = await f.request("/healthz");
+	assert.equal(outage.status, 503);
+	const state = await outage.json<{ last_incident: { phase: string } }>();
+	assert.equal(state.last_incident.phase, "open");
 	assert.equal(
 		f.calls.filter((call) => call === `${JOBS}${CADENCE}`).length,
 		3,
