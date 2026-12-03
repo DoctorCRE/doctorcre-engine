@@ -7,7 +7,10 @@ import { type TestContext, test } from "node:test";
 import { z } from "zod";
 import { runDocLink } from "../scripts/doc-link.ts";
 import { backends } from "../scripts/doc-link-backends.ts";
-import { docLinkProtocolVersion } from "../shared/doc.ts";
+import {
+	docLinkProtocolVersion,
+	docLinkUpdateRequiredReason,
+} from "../shared/doc.ts";
 import { dispatchDocBackup } from "./doc-backup.ts";
 import { docLinkOwnerTransaction } from "./doc-link.ts";
 import type { DocProviderReport } from "./doc-models.ts";
@@ -175,6 +178,9 @@ async function exerciseDocLink(
 				"provider",
 				"providers",
 				"readiness_code",
+				...("reason" in status && status.reason === docLinkUpdateRequiredReason
+					? ["reason"]
+					: []),
 				"resets_at",
 				"status",
 			]);
@@ -249,22 +255,33 @@ async function exerciseDocLink(
 					models: [],
 				} as const;
 				const codex = { ...claude, provider: "codex" } as const;
-				const report = (providers: unknown[], version?: string) =>
+				const report = (
+					providers: unknown[],
+					version?: string,
+					boundary = docLinkPromptBoundary,
+				) =>
 					request(`${engineOrigin}${linkPath}/claim`, {
 						method: "POST",
 						headers: {
 							Authorization: `Bearer ${credential}`,
-							"Doc-Link-Prompt-Boundary": docLinkPromptBoundary,
+							"Doc-Link-Prompt-Boundary": boundary,
 							"Doc-Link-Backend": "claude",
 							...(version !== undefined && { "Doc-Link-Protocol": version }),
 						},
 						body: JSON.stringify({ providers }),
 					});
-				assert.equal((await report([claude])).status, 204);
-				assert.partialDeepStrictEqual(await presence(first), {
-					status: "ready",
-					protocol: { installed: 5, expected },
-				});
+				for (const [version, installed] of [
+					[undefined, 5],
+					["6", 6],
+				] as const) {
+					assert.ok(installed < expected);
+					assert.equal((await report([claude], version, "5")).status, 204);
+					assert.partialDeepStrictEqual(await presence(first), {
+						status: "unavailable",
+						reason: docLinkUpdateRequiredReason,
+						protocol: { installed, expected },
+					});
+				}
 				assert.equal(
 					(await report([claude, codex], String(expected))).status,
 					204,
@@ -1129,6 +1146,13 @@ async function exerciseDocLink(
 				(await poll(credential, { "Doc-Link-Backend": "unknown" })).status,
 				400,
 			);
+			const protocol = {
+				"Doc-Link-Protocol": String(docLinkProtocolVersion),
+			};
+			const currentVersion = {
+				installed: docLinkProtocolVersion,
+				expected: docLinkProtocolVersion,
+			};
 			for (const [readiness, code, backend] of [
 				["signed_out", "doc_signed_out", "codex"],
 				["plan_limited", "doc_plan_limit", "claude"],
@@ -1136,6 +1160,7 @@ async function exerciseDocLink(
 				assert.equal(
 					(
 						await poll(credential, {
+							...protocol,
 							"Doc-Link-Readiness": readiness,
 							"Doc-Link-Backend": backend,
 						})
@@ -1148,7 +1173,7 @@ async function exerciseDocLink(
 					readiness_code: code,
 					backend,
 					provider: backend,
-					protocol: { installed: 5, expected: docLinkProtocolVersion },
+					protocol: currentVersion,
 				});
 			}
 			await db.query(
@@ -1163,17 +1188,18 @@ async function exerciseDocLink(
 				readiness_code: "doc_mac_off",
 				backend: "claude",
 				provider: "claude",
-				protocol: { installed: 5, expected: docLinkProtocolVersion },
+				protocol: currentVersion,
 			});
 			assert.equal(
-				(await poll(credential, { "Doc-Link-Readiness": "ready" })).status,
+				(await poll(credential, { ...protocol, "Doc-Link-Readiness": "ready" }))
+					.status,
 				204,
 			);
 			assert.deepEqual(await presence(first), {
 				...status,
 				backend: "claude",
 				provider: "claude",
-				protocol: { installed: 5, expected: docLinkProtocolVersion },
+				protocol: currentVersion,
 			});
 
 			await t.test(
