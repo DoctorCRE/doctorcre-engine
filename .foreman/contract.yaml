@@ -4,7 +4,7 @@ image: node:26.12.1-bookworm@sha256:3b764117159bda01d2396391e7789b6a9106af9729cf
 # The check and start bring PostgreSQL 18 up themselves (a no-op when it already runs) at the default TEST_DATABASE_URL, postgres://postgres@127.0.0.1:5432/postgres. Setup leaves no server running.
 setup:
   - >-
-    apt-get update && apt-get install -y --no-install-recommends locales postgresql-common &&
+    apt-get update && apt-get install -y --no-install-recommends jq locales postgresql-common &&
     sed -i 's/^# *en_US.UTF-8 UTF-8/en_US.UTF-8 UTF-8/' /etc/locale.gen && locale-gen &&
     echo 'create_main_cluster = false' >> /etc/postgresql-common/createcluster.conf &&
     /usr/share/postgresql-common/pgdg/apt.postgresql.org.sh -y && apt-get install -y --no-install-recommends postgresql-18
