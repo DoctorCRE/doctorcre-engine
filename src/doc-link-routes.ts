@@ -45,6 +45,7 @@ import {
 } from "./doc-queue.ts";
 import type { DocSkillBindings } from "./doc-skill-results.ts";
 import { DocAnswerRefusal, DocVisualRefusal } from "./doc-tools.ts";
+import { readPartnerAsks } from "./home-inbox-reviews-updates.ts";
 import { isWebSocketUpgrade } from "./live/channel.ts";
 import { DocNotices } from "./live/doc-notices.ts";
 import { connectLiveMac } from "./live/mac.ts";
@@ -197,7 +198,36 @@ export function openDocLinkSocket(c: Context<DocLinkEnv>) {
 		if (c.req.raw.method !== "GET" || !isWebSocketUpgrade(c.req.raw))
 			return c.body(null, 426, { ...noStore, Upgrade: "websocket" });
 		const binding = c.env.LIVE_CHANNEL;
-		return binding ? connectLiveMac(binding, owner, linkId) : unavailable();
+		return binding
+			? connectLiveMac(binding, owner, linkId, c.req.query("after"))
+			: unavailable();
+	});
+}
+
+export async function readDocLinkPartnerPing(
+	c: Pick<Context<DocLinkEnv>, "req" | "env" | "body" | "json">,
+) {
+	if (c.req.header("Origin") !== undefined) return c.body(null, 403, noStore);
+	return withMac(c, async (tx, owner) => {
+		const id = c.req.param("id");
+		if (!isUuid(id)) return c.body(null, 404, noStore);
+		const [ask] = await readPartnerAsks(tx, owner, { id, home: true });
+		if (!ask) return c.body(null, 404, noStore);
+		const { slug } = await tx
+			.selectFrom("app_user")
+			.select("slug")
+			.where("id", "=", ask.partner_ask.author_id)
+			.executeTakeFirstOrThrow();
+		return c.json(
+			{
+				kind: ask.partner_ask.source.kind,
+				author: slug.charAt(0).toUpperCase() + slug.slice(1),
+				message: ask.title.split("\n", 1)[0],
+				subtitle: ask.context_label ?? "",
+			},
+			200,
+			noStore,
+		);
 	});
 }
 
