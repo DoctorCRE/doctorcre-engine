@@ -1,0 +1,17 @@
+flowchart TD
+	n1(["Partner asks Doc"])
+	n2["Answer with approved counts and record paths"]
+	n3["Prepare a reply with its sources and reason"]
+	n4(["Open the exact definition"])
+	n5(["Review why Doc prepared the draft"])
+	n1 -->|Asks about deals| n2
+	n1 -->|Asks for a reply| n3
+	n2 -->|Partner opens a citation| n4
+	n3 -->|Partner opens Why Doc acted| n5
+	class n1,n4,n5 terminal
+	class n2,n3 stage
+	classDef stage fill:#dcebf8,stroke:#315675,color:#172939
+	classDef step fill:#edf3f8,stroke:#597187,color:#172939
+	classDef worker fill:#d7f0e8,stroke:#357369,color:#172939
+	classDef gate fill:#fff0c9,stroke:#89641f,color:#172939
+	classDef terminal fill:#f0f0f0,stroke:#666666,color:#172939
