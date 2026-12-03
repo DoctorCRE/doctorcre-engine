@@ -41,14 +41,14 @@ test("Vendors opens on a tile per category that opens its list, and Joe recounts
 });
 
 test("Find a vendor swaps the tiles for matches and clearing it brings them back", async (t) => {
-  const { page } = await openVendors(t, roster, { width: 1280, height: 640 });
-  await expectVendorScreen(page, screenFor(roster));
+  const { page } = await openVendors(t, roster, { width: 1280, height: 640, light: true });
+  await expectVendorScreen(page, screenFor(roster, { light: true }));
   await page.screenshot({ path: `${shots}/tiles-1280x640.png` });
   const find = page.getByPlaceholder("Find a vendor");
   await find.fill("Partner 0");
-  await expectVendorScreen(page, screenFor(roster, { view: "/vendors?q=Partner+0" }));
+  await expectVendorScreen(page, screenFor(roster, { view: "/vendors?q=Partner+0", light: true }));
   await find.fill("");
-  await expectVendorScreen(page, screenFor(roster, { afterList: true }));
+  await expectVendorScreen(page, screenFor(roster, { afterList: true, light: true }));
 });
 
 test("on a phone the tiles are two across", async (t) => {

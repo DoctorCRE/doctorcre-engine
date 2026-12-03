@@ -35,7 +35,7 @@ Things the partner has to go and do on a deal or a vendor.
 What the assistant could not settle alone. The goal is zero.
 
 - [ ] Action Queue holds every decision in [What opens and what finishes it](#what-opens-and-what-finishes-it) that is not a step to do: a reply draft or failed delivery, suggestions from a call, meeting or email, a step that may be done, a lease fact, a tour comment or shortlist change, a meeting outcome, and a stale knowledge review. An outstanding meeting outcome from an earlier day is here too.
-- [ ] Each row says the decision ("Send your reply to Dr. Lane") and the fact needed to make it ("Draft says Thursday at 2:00 works").
+- [ ] Each row says the decision ("Send your reply to Dr. Lane") and the fact needed to make it ("Draft says Thursday at 2:00 works"). Email reviews show who wrote, the subject, and the date in Central time.
 - [ ] Clicking, tapping or pressing Enter on a row shows its inline preview and available decisions. A separate **Open item** action opens the exact item for full evidence. Record links open the exact record. There is no Review button.
 
 ## In motion and waiting
