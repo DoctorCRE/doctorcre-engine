@@ -1878,6 +1878,55 @@ function tourFixture(t: TestContext, planned = false, cancellationGates?: Readon
   };
 }
 
+for (const width of [390, 1440]) {
+  test(`published website properties and tour stops follow the planner layout at ${width}px`, async (t) => {
+    const page = await tourFixture(t).open("joe", { width });
+    await page.route(`**/api/engine/deals/${dealId}/client-website`, (route) =>
+      route.fulfill({
+        json: {
+          website: { slug: "example-site", revision: 1, published_at: "2026-11-24T12:00:00Z" },
+          properties: [
+            {
+              property_id: clinic.id,
+              name: clinic.name,
+              address: clinic.address,
+              position: 1,
+              size_sf: null,
+              rate: null,
+              photo_url: null,
+            },
+          ],
+        },
+      }),
+    );
+    await page.getByRole("tab", { name: "Tours", exact: true }).click();
+    await tourButton(page, "Plan tour").click();
+    const cards = page.getByRole("list", { name: "On the client's website" });
+    await cards.getByRole("button", { name: /Example Clinic/ }).click();
+    const date = await page.getByLabel("Tour date").boundingBox();
+    const stop = await page
+      .getByRole("list", { name: "Tour stops" })
+      .getByText(/Example Clinic/)
+      .boundingBox();
+    const properties = await cards.boundingBox();
+    assert.ok(date && stop && properties);
+    if (width === 390) {
+      assert.ok(date.y + date.height <= properties.y, "the date precedes the website cards");
+      assert.ok(stop.y + stop.height <= properties.y, "the stops precede the website cards");
+      assert.equal(
+        await cards.evaluate((list) => {
+          const date = list.closest("form")?.querySelector('input[name="date"]');
+          return Boolean(date && date.compareDocumentPosition(list) & Node.DOCUMENT_POSITION_FOLLOWING);
+        }),
+        true,
+      );
+    } else {
+      assert.ok(properties.x + properties.width <= date.x, "the website cards are left of the tour");
+      assert.ok(properties.y < date.y + date.height, "the website cards and tour share the same row");
+    }
+  });
+}
+
 for (const width of [390, 1440])
   test(`Tour notes continue dash bullets at ${width}px`, async (t) => {
     const fixture = tourFixture(t);

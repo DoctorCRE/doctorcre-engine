@@ -11,11 +11,18 @@ import { doorTest } from "../test-door.ts";
 test("the site and its Tours read the same public snapshot while drafts and other sites stay private", async (t) => {
 	const fixture = doorTest();
 	await fixture.setup();
-	t.after(fixture.cleanup);
 	const { db, readerUrl, save } = fixture;
+	t.after(async () => {
+		await db.query("rollback");
+		await fixture.cleanup();
+	});
 	const migration = await readSchema("add-client-website-contents.sql");
+	await db.query("set lock_timeout = '5s'");
 	await db.query(migration);
 	await db.query(migration);
+	assert.deepEqual((await db.query("show lock_timeout")).rows, [
+		{ lock_timeout: "5s" },
+	]);
 
 	const joe = randomUUID();
 	const dell = randomUUID();
@@ -29,6 +36,8 @@ test("the site and its Tours read the same public snapshot while drafts and othe
 	const draft = randomUUID();
 	const slug = "example-site";
 	const otherSlug = "second-site";
+	const photoUrl = `/website-assets/${slug}/1/${first}/photo.webp`;
+	const draftPhotoUrl = `/website-assets/${slug}/2/${second}/draft.webp`;
 	const published = "2026-12-01T16:00:00+00:00";
 	await db.query(`begin; set local engine.job = 'old_system';
 		insert into how_found (slug, label) values ('inbound', 'Inbound');
@@ -53,13 +62,46 @@ test("the site and its Tours read the same public snapshot while drafts and othe
 	await db.query(`
 		insert into deal_client_website_revision (slug, revision) values
 			('${slug}', 1), ('${slug}', 2), ('${otherSlug}', 1), ('former-site', 1);
-		insert into deal_client_website_property (slug, revision, property_id, position, name, address, size_sf, rate, photo_url, photo_approval_ref) values
-			('${slug}', 1, '${second}', 2, 'Alphabet Center', '2 Example Way', null, null, null, null),
-			('${slug}', 1, '${first}', 1, 'Zebra Center', 'Published address', 1200, '$24/SF', '/website-assets/example-site/1/photo.webp', 'example-approval'),
-			('${slug}', 2, '${draft}', 1, 'Private Draft', '3 Example Way', null, null, null, null),
-			('${otherSlug}', 1, '${draft}', 1, 'Other Site', '3 Example Way', null, null, null, null),
-			('former-site', 1, '${draft}', 1, 'Former Client', '3 Example Way', null, null, null, null);
-		update deal_client_website_revision set published_at = '${published}' where revision = 1 and slug <> '${otherSlug}';`);
+		insert into deal_client_website_property (slug, revision, property_id, position, name, address, size_sf, rate) values
+			('${slug}', 1, '${second}', 2, 'Alphabet Center', '2 Example Way', null, null),
+			('${slug}', 1, '${first}', 1, 'Zebra Center', 'Published address', 1200, '$24/SF'),
+			('${slug}', 2, '${draft}', 1, 'Private Draft', '3 Example Way', null, null),
+			('${slug}', 2, '${second}', 2, 'Alphabet Center', '2 Example Way', null, null),
+			('${otherSlug}', 1, '${draft}', 1, 'Other Site', '3 Example Way', null, null),
+			('former-site', 1, '${draft}', 1, 'Former Client', '3 Example Way', null, null);`);
+	const approvePhoto = (
+		revision: number,
+		property: string,
+		url: string,
+		ref = "example-approval",
+	) =>
+		db.query(
+			`insert into deal_client_website_photo_approval (slug, revision, property_id, photo_url, approval_ref)
+			values ($1, $2, $3, $4, $5)`,
+			[slug, revision, property, url, ref],
+		);
+	for (const wrongPath of [
+		draftPhotoUrl,
+		`/website-assets/${slug}/2/${first}/photo.webp`,
+		`/website-assets/${slug}/1/${second}/photo.webp`,
+		`/website-assets/${otherSlug}/1/${first}/photo.webp`,
+		`/website-assets/${slug}/1/${first}/%2e%2e`,
+	]) {
+		await assert.rejects(approvePhoto(1, first, wrongPath), {
+			code: "23514",
+			constraint: "website_photo_member_path",
+		});
+	}
+	await assert.rejects(approvePhoto(1, first, photoUrl, ""), { code: "23514" });
+	await assert.rejects(
+		approvePhoto(1, draft, `/website-assets/${slug}/1/${draft}/photo.webp`),
+		{ code: "23503" },
+	);
+	await approvePhoto(1, first, photoUrl);
+	await approvePhoto(2, second, draftPhotoUrl);
+	await db.query(
+		`update deal_client_website_revision set published_at = '${published}' where revision = 1 and slug <> '${otherSlug}';`,
+	);
 
 	const { dealClientWebsiteContents, readPublishedWebsiteContents } =
 		await import("./client-website-contents.ts");
@@ -104,7 +146,7 @@ test("the site and its Tours read the same public snapshot while drafts and othe
 				address: "Published address",
 				size_sf: 1200,
 				rate: "$24/SF",
-				photo_url: "/website-assets/example-site/1/photo.webp",
+				photo_url: photoUrl,
 				position: 1,
 			},
 			{
@@ -160,6 +202,10 @@ test("the site and its Tours read the same public snapshot while drafts and othe
 			db.query("select * from deal_client_website_revision"),
 			{ code: "42501" },
 		);
+		await assert.rejects(
+			db.query("select * from deal_client_website_photo_approval"),
+			{ code: "42501" },
+		);
 	} finally {
 		await db.query("reset role");
 	}
@@ -172,7 +218,7 @@ test("the site and its Tours read the same public snapshot while drafts and othe
 	);
 	await assert.rejects(
 		db.query(
-			`update deal_client_website_property set photo_url = '/unapproved.webp' where slug = $1 and revision = 2`,
+			`delete from deal_client_website_photo_approval where slug = $1 and revision = 1`,
 			[slug],
 		),
 		{ code: "23514" },
@@ -196,8 +242,14 @@ test("the site and its Tours read the same public snapshot while drafts and othe
 	const after = await websiteRead(slug);
 	assert.equal(after?.website.revision, 2);
 	assert.deepEqual(
-		after?.properties.map((property) => property.property_id),
-		[draft],
+		after?.properties.map(({ property_id, photo_url }) => [
+			property_id,
+			photo_url,
+		]),
+		[
+			[draft, null],
+			[second, draftPhotoUrl],
+		],
 	);
 	assert.deepEqual(await (await partnerRead(deal)).json(), after);
 	const tourPath = `deals/${deal}/tours/${tour.id}`;

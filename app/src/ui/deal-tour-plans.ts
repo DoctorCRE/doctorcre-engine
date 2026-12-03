@@ -360,6 +360,7 @@ function planForm(
     let dragging: WebsiteProperty | undefined;
     const add = (property: WebsiteProperty) => addDraftStop(property, { property_id: property.property_id });
     const target = control(form, "[data-tour-destination]");
+    target.after(propertySource);
     target.ondragover = (event) => {
       if (dragging && !fields.disabled) event.preventDefault();
     };

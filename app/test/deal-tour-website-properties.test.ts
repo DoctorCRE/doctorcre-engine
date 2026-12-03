@@ -16,7 +16,7 @@ const manifest = [
     address: "2 Example Way",
     size_sf: 1200,
     rate: "$24/SF",
-    photo_url: "/website-assets/example-site/1/photo.webp",
+    photo_url: `/website-assets/example-site/1/${first}/photo.webp`,
     position: 1,
   },
   {
