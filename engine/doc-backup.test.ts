@@ -522,6 +522,30 @@ test("backup answers an unready partner's turn using Doc's read tools", async (t
 	assert.equal((await chatTurn(conversation_id))?.answered_by, "backup");
 });
 
+for (const skill of ["client_website", "compare_lois"] as const) {
+	test(`backup does not expose artifact staging for ${skill}`, async (t) => {
+		const { ref } = await sharedDeal(`Example Backup Deal for ${skill}`);
+		await client()(`/skill-sessions/deal/${ref.id}/${skill}`, 200, {
+			idempotency_key: randomUUID(),
+		});
+		const { bindings } = bucketMemory();
+		const fetch = t.mock.method(globalThis, "fetch", async () => reply());
+		await tick({ ...backupEnv, ...bindings });
+		assert.equal(fetch.mock.callCount(), 1);
+		const request = backupRequest(fetch.mock.calls[0]?.arguments[1]);
+		assert.deepEqual(JSON.parse(request.messages[0].content).turn.context, {
+			...ref,
+			skill,
+		});
+		assert.equal(
+			request.tools.some(
+				({ name }: { name: string }) => name === "stage_skill_result",
+			),
+			false,
+		);
+	});
+}
+
 for (const format of ["docx", "xlsx"] as const) {
 	test(`backup stages a ${format} preview and files it only after confirmation`, async (t) => {
 		const dealName = `Example ${format} template deal`;

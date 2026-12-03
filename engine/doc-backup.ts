@@ -120,6 +120,7 @@ async function answerTurn(
 					await client.connect(clientSide);
 					return run(client, timeout);
 				},
+				undefined,
 				templateBindings,
 			),
 		);
