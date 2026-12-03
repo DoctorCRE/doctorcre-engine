@@ -1,4 +1,4 @@
-import { test } from '@playwright/test';
+import { expect, test } from '@playwright/test';
 import { ownedServer as startFixtureServer } from '../../test/fixture-probe.ts';
 
 const origin = 'https://doctorcre-app-staging.joe-bookout-carr-us.workers.dev';
@@ -19,5 +19,17 @@ test.beforeEach(async ({ page }) => {
   });
 });
 test.afterEach(() => server?.stop());
+
+test('serves a burst of app asset requests during signed-in navigation', async ({ page }) => {
+  await page.goto('/leads');
+  const statuses = await page.evaluate(() => Promise.all(
+    Array.from({ length: 384 }, async (_, index) => {
+      const response = await fetch(`/js/market-map-shell.js?asset=${index}`);
+      await response.arrayBuffer();
+      return response.status;
+    }),
+  ));
+  expect(statuses.filter(status => status !== 200)).toEqual([]);
+});
 
 import '../staging/signed-in.spec.ts';
