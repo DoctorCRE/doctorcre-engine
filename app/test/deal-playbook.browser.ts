@@ -80,10 +80,14 @@ async function openApp(t: TestContext, mobile: boolean) {
   await page.route(/\/(mcp|api\/engine\/.*)$/, async (route) => {
     const request = route.request();
     const body = request.postData();
+    const headers = new Headers(await request.allHeaders());
+    // Intercepted loopback requests omit this browser-supplied header.
+    if (request.method() === "POST" && !headers.has("sec-fetch-site"))
+      headers.set("sec-fetch-site", "same-origin");
     const reply = await worker.fetch(
       new Request(request.url(), {
         method: request.method(),
-        headers: await request.allHeaders(),
+        headers,
         ...(body === null ? {} : { body }),
       }),
       env,
