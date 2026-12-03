@@ -12,7 +12,7 @@ import type {
   TourStop,
   TourStopList,
 } from "../../../shared/tours.ts";
-import { bindNoteBullets } from "./note-bullets";
+import { bindNoteBullets } from "./note-bullets.ts";
 
 type TourProperty = TourPropertySearch["properties"][number];
 type TourPlace = Pick<TourProperty, "address" | "name">;
@@ -42,6 +42,26 @@ const tour = planReceipt.extend({
 >;
 const propertyList = z.array(place.extend({ id: z.uuid() })) satisfies z.ZodType<TourProperty[]>;
 const matches = z.object({ properties: propertyList }) satisfies z.ZodType<TourPropertySearch>;
+const websiteProperty = place.extend({
+  property_id: z.uuid(),
+  size_sf: z.int().positive().nullable(),
+  rate: z.string().nullable(),
+  photo_url: z
+    .string()
+    .regex(/^\/[a-zA-Z0-9_~%.-][a-zA-Z0-9_~%./-]*$/)
+    .nullable(),
+  position: z.int().positive(),
+});
+const websiteContents = z.object({
+  website: z
+    .object({
+      slug: z.string(),
+      revision: z.int().positive().nullable(),
+      published_at: z.iso.datetime({ offset: true }).nullable(),
+    })
+    .nullable(),
+  properties: z.array(websiteProperty),
+});
 const meetingReceipt = z.object({ id: z.uuid(), activity_id: z.uuid() }) satisfies z.ZodType<TourCompletionReceipt>;
 const cancellationReceipt = planReceipt.extend({
   cancelled_at: z.string(),
@@ -56,10 +76,12 @@ const date = new Intl.DateTimeFormat("en-US", { dateStyle: "long", timeZone: "UT
 const happened = new Intl.DateTimeFormat("en-US", { dateStyle: "long", timeZone: "America/Chicago" });
 
 type Tour = z.infer<typeof tour>;
+type WebsiteProperty = z.infer<typeof websiteProperty>;
 type Editor = { mode: "plan" } | { mode: "edit" | "complete"; saved: Tour };
 type DraftStop = { property: TourPlace; stop: TourStop };
 type Read = <T>(schema: z.ZodType<T>, path: string, init?: RequestInit) => Promise<T>;
 const label = ({ name, address }: TourPlace) => (name ? `${name}, ${address}` : address);
+const area = new Intl.NumberFormat("en-US");
 
 function element<K extends keyof HTMLElementTagNameMap>(tag: K, ...children: (Node | string)[]) {
   const node = document.createElement(tag);
@@ -195,7 +217,7 @@ function planForm(
   read: Read,
   path: string,
   editor: Editor,
-  properties: TourProperty[],
+  source: { dealId: string; linked: TourProperty[] },
   finish: (id?: string) => void,
   dirty: () => void,
 ) {
@@ -205,12 +227,16 @@ function planForm(
   const notesField = '<label>Tour notes (optional)<textarea name="notes" rows="2"></textarea></label>';
   const form = element("form");
   form.innerHTML = `<fieldset class="tour-editor">
-    <div data-linked-properties></div>
-    <div class="tour-fields">
-      <label>${complete ? "Visit date" : "Tour date"}<input type="date" name="date" required></label>
-      ${complete ? visitTime : notesField}
+    <div data-tour-layout>
+      <div data-linked-properties></div>
+      <div data-tour-destination>
+        <div class="tour-fields">
+          <label>${complete ? "Visit date" : "Tour date"}<input type="date" name="date" required></label>
+          ${complete ? visitTime : notesField}
+        </div>
+        <ol class="tour-stops" aria-label="${complete ? "Visited properties" : "Tour stops"}"></ol>
+      </div>
     </div>
-    <ol class="tour-stops" aria-label="${complete ? "Visited properties" : "Tour stops"}"></ol>
     <div data-new-property hidden><div class="tour-fields">
       <label>New property address<input data-address></label>
       <label>Property name (optional)<input data-name></label>
@@ -246,9 +272,20 @@ function planForm(
   function isSelected(id: string) {
     return Array.from(stops.values()).some(({ stop }) => "property_id" in stop && stop.property_id === id);
   }
-  function updatePropertyChoices(id: string, selected: boolean) {
-    for (const button of form.querySelectorAll<HTMLButtonElement>(`[data-tour-property="${id}"]`)) {
-      button.disabled = selected;
+  function updatePropertyChoices() {
+    const positions = new Map<string, number>();
+    Array.from(list.children).forEach((row, index) => {
+      const stop = stops.get(row)?.stop;
+      if (stop && "property_id" in stop) positions.set(stop.property_id, index + 1);
+    });
+    for (const button of form.querySelectorAll<HTMLButtonElement>("[data-tour-property]")) {
+      const position = positions.get(button.dataset.tourProperty ?? "");
+      button.disabled = position !== undefined;
+      const number = button.querySelector("[data-stop-number]");
+      if (number) {
+        number.textContent = position === undefined ? "+ " : `Stop ${position} · `;
+        button.draggable = position === undefined;
+      }
     }
   }
   function propertyChoice(property: TourProperty, pick: () => void, prefix = "") {
@@ -274,12 +311,13 @@ function planForm(
       else row.before(other);
       if (!row.previousElementSibling) down.focus();
       if (!row.nextElementSibling) up.focus();
+      updatePropertyChoices();
       dirty();
     }
     const remove = action("Remove", () => {
       stops.delete(row);
       row.remove();
-      if (id) updatePropertyChoices(id, false);
+      updatePropertyChoices();
       dirty();
     });
     row.append(
@@ -287,7 +325,7 @@ function planForm(
     );
     stops.set(row, { property, stop });
     list.append(row);
-    if (id) updatePropertyChoices(id, true);
+    updatePropertyChoices();
     return true;
   }
   for (const stop of saved?.stops ?? []) addStop(stop, { property_id: stop.property_id });
@@ -296,18 +334,91 @@ function planForm(
     dirty();
     return true;
   }
-  if (properties.length) {
+  searchProperties(form, read, addDraftStop, propertyChoice);
+
+  const propertySource = control(form, "[data-linked-properties]");
+  function showLinkedProperties() {
+    if (saved || !source.linked.length) return;
+    const heading = "Deal properties";
     const linked = element("ul");
     linked.className = "tour-linked-properties";
-    linked.setAttribute("aria-label", "Deal properties");
-    for (const property of properties) {
+    linked.setAttribute("aria-label", heading);
+    for (const property of source.linked) {
       const button = propertyChoice(property, () => addDraftStop(property, { property_id: property.id }), "Add ");
       button.classList.add("btn-quiet");
       linked.append(element("li", button));
     }
-    control(form, "[data-linked-properties]").append(element("h3", "Deal properties"), linked);
+    propertySource.append(element("h3", heading), linked);
   }
-  searchProperties(form, read, addDraftStop, propertyChoice);
+
+  function showWebsiteProperties(properties: WebsiteProperty[]) {
+    const heading = "On the client's website";
+    const cards = element("ul");
+    cards.className = "tour-linked-properties";
+    cards.setAttribute("aria-label", heading);
+    control(form, "[data-tour-layout]").classList.add("field-grid");
+    let dragging: WebsiteProperty | undefined;
+    const add = (property: WebsiteProperty) => addDraftStop(property, { property_id: property.property_id });
+    const target = control(form, "[data-tour-destination]");
+    target.ondragover = (event) => {
+      if (dragging && !fields.disabled) event.preventDefault();
+    };
+    target.ondrop = (event) => {
+      if (!dragging || fields.disabled) return;
+      event.preventDefault();
+      add(dragging);
+      dragging = undefined;
+    };
+    for (const property of properties) {
+      const number = element("span");
+      number.dataset.stopNumber = "";
+      const button = action("", () => add(property));
+      button.classList.add("btn-quiet");
+      button.dataset.tourProperty = property.property_id;
+      button.ondragstart = (event) => {
+        if (fields.disabled || button.disabled || !event.dataTransfer) return;
+        dragging = property;
+        event.dataTransfer.effectAllowed = "copy";
+        event.dataTransfer.setData("text/plain", label(property));
+      };
+      button.ondragend = () => {
+        dragging = undefined;
+      };
+      if (property.photo_url) {
+        const image = element("img");
+        image.src = property.photo_url;
+        image.alt = "";
+        image.width = 64;
+        image.loading = "lazy";
+        image.draggable = false;
+        button.append(image, " ");
+      }
+      const size = property.size_sf ? ` · ${area.format(property.size_sf)} sq ft` : "";
+      const rate = property.rate ? ` · ${property.rate}` : "";
+      button.append(number, element("span", `${label(property)}${size}${rate}`));
+      cards.append(element("li", button));
+    }
+    propertySource.append(element("h3", heading), properties.length ? cards : element("p", "No published properties."));
+    updatePropertyChoices();
+  }
+
+  async function loadWebsiteProperties() {
+    const path = `/api/engine/deals/${encodeURIComponent(source.dealId)}/client-website`;
+    try {
+      const { website, properties } = await read(websiteContents, path);
+      if (!form.isConnected) return;
+      if (website) {
+        showWebsiteProperties(properties);
+      } else {
+        showLinkedProperties();
+        const link = element("a", "Build client website");
+        link.href = `/deals?${new URLSearchParams({ deal: source.dealId, tab: "client-portal" })}`;
+        propertySource.append(element("p", link));
+      }
+    } catch {
+      if (form.isConnected) showLinkedProperties();
+    }
+  }
 
   async function save() {
     if (fields.disabled || submit.disabled) return;
@@ -379,6 +490,7 @@ function planForm(
     void save();
   };
   control(form, "[data-back]").onclick = () => finish();
+  void loadWebsiteProperties();
   return form;
 }
 
@@ -550,8 +662,8 @@ export function mountDealTourPlans(
     function markDirty() {
       dirty = true;
     }
-    const properties = editor.mode === "plan" ? (propertyList.safeParse(options.properties).data ?? []) : [];
-    const form = planForm(read, endpoint, editor, properties, finish, markDirty);
+    const linked = propertyList.safeParse(options.properties).data ?? [];
+    const form = planForm(read, endpoint, editor, { dealId: options.dealId, linked }, finish, markDirty);
     editorForm = form;
     body.replaceChildren(form);
     if (editor.mode === "plan") {

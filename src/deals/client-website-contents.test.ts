@@ -1,0 +1,248 @@
+import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
+import { test } from "node:test";
+import { Hono } from "hono";
+import { nextTransaction } from "../next-connection.ts";
+import type { DatabaseEnv } from "../reader.ts";
+import { requireSession } from "../session.ts";
+import { readSchema } from "../test-copy.ts";
+import { doorTest } from "../test-door.ts";
+
+test("the site and its Tours read the same public snapshot while drafts and other sites stay private", async (t) => {
+	const fixture = doorTest();
+	await fixture.setup();
+	t.after(fixture.cleanup);
+	const { db, readerUrl, save } = fixture;
+	const migration = await readSchema("add-client-website-contents.sql");
+	await db.query(migration);
+	await db.query(migration);
+
+	const joe = randomUUID();
+	const dell = randomUUID();
+	const client = randomUUID();
+	const deal = randomUUID();
+	const otherDeal = randomUUID();
+	const formerDeal = randomUUID();
+	const plainDeal = randomUUID();
+	const first = randomUUID();
+	const second = randomUUID();
+	const draft = randomUUID();
+	const slug = "example-site";
+	const otherSlug = "second-site";
+	const published = "2026-12-01T16:00:00+00:00";
+	await db.query(`begin; set local engine.job = 'old_system';
+		insert into how_found (slug, label) values ('inbound', 'Inbound');
+		insert into party (id, kind, name, how_found) values
+			('${joe}', 'person', 'Example One', null), ('${dell}', 'person', 'Example Two', null),
+			('${client}', 'company', 'Example Clinic', 'inbound');
+		insert into role (slug, label) values ('client', 'Client');
+		insert into party_role (party_id, role) values ('${client}', 'client');
+		insert into app_user (id, slug) values ('${joe}', 'joe'), ('${dell}', 'dell');
+		insert into deal (id, name, owner_user_id) values
+			('${deal}', 'Example Deal', '${joe}'), ('${otherDeal}', 'Second Deal', '${joe}'),
+			('${formerDeal}', 'Former Client Deal', '${joe}'), ('${plainDeal}', 'Deal Without Website', '${joe}');
+		insert into deal_party (deal_id, party_id, role) values
+			('${deal}', '${client}', 'client'), ('${otherDeal}', '${client}', 'client');
+		insert into deal_client_website (slug, deal_id, client_party_id, password_hash) values
+			('${slug}', '${deal}', '${client}', '$2b$12$' || repeat('x', 53)),
+			('${otherSlug}', '${otherDeal}', '${client}', '$2b$12$' || repeat('x', 53)),
+			('former-site', '${formerDeal}', '${client}', '$2b$12$' || repeat('x', 53));
+		insert into property (id, address) values
+			('${first}', '1 Example Way'), ('${second}', '2 Example Way'), ('${draft}', '3 Example Way');
+		commit;`);
+	await db.query(`
+		insert into deal_client_website_revision (slug, revision) values
+			('${slug}', 1), ('${slug}', 2), ('${otherSlug}', 1), ('former-site', 1);
+		insert into deal_client_website_property (slug, revision, property_id, position, name, address, size_sf, rate, photo_url, photo_approval_ref) values
+			('${slug}', 1, '${second}', 2, 'Alphabet Center', '2 Example Way', null, null, null, null),
+			('${slug}', 1, '${first}', 1, 'Zebra Center', 'Published address', 1200, '$24/SF', '/website-assets/example-site/1/photo.webp', 'example-approval'),
+			('${slug}', 2, '${draft}', 1, 'Private Draft', '3 Example Way', null, null, null, null),
+			('${otherSlug}', 1, '${draft}', 1, 'Other Site', '3 Example Way', null, null, null, null),
+			('former-site', 1, '${draft}', 1, 'Former Client', '3 Example Way', null, null, null, null);
+		update deal_client_website_revision set published_at = '${published}' where revision = 1 and slug <> '${otherSlug}';`);
+
+	const { dealClientWebsiteContents, readPublishedWebsiteContents } =
+		await import("./client-website-contents.ts");
+	const app = new Hono<DatabaseEnv>();
+	app.use("*", requireSession);
+	app.route("/api/engine", dealClientWebsiteContents);
+	const partnerRead = (
+		id: string,
+		options: { partner?: string; signedOut?: boolean; search?: string } = {},
+	) =>
+		app.request(
+			`https://engine.example.test/api/engine/deals/${id}/client-website${options.search ?? ""}`,
+			{
+				headers: options.signedOut
+					? {}
+					: { cookie: "__Host-dealroom_session=example" },
+			},
+			{
+				DATABASE: { connectionString: readerUrl },
+				CARR: {
+					fetch: async () =>
+						Response.json({
+							actor: {
+								slug: options.partner ?? "joe",
+								display: "Example Partner",
+							},
+							csrf_token: "example",
+						}),
+				},
+			},
+		);
+	const websiteRead = (slug: string) =>
+		nextTransaction(readerUrl, "read", (tx) =>
+			readPublishedWebsiteContents(tx, { slug }),
+		);
+	const expected = {
+		website: { slug, revision: 1, published_at: published },
+		properties: [
+			{
+				property_id: first,
+				name: "Zebra Center",
+				address: "Published address",
+				size_sf: 1200,
+				rate: "$24/SF",
+				photo_url: "/website-assets/example-site/1/photo.webp",
+				position: 1,
+			},
+			{
+				property_id: second,
+				name: "Alphabet Center",
+				address: "2 Example Way",
+				size_sf: null,
+				rate: null,
+				photo_url: null,
+				position: 2,
+			},
+		],
+	};
+	for (const partner of ["joe", "dell"]) {
+		const response = await partnerRead(deal, { partner });
+		assert.equal(response.status, 200);
+		assert.equal(response.headers.get("cache-control"), "no-store");
+		assert.deepEqual(await response.json(), expected);
+	}
+	assert.deepEqual(await websiteRead(slug), expected);
+	assert.equal((await partnerRead(deal, { signedOut: true })).status, 401);
+	assert.equal((await partnerRead(randomUUID())).status, 404);
+	assert.equal(
+		(await partnerRead(deal, { search: "?revision=2" })).status,
+		400,
+	);
+	for (const id of [plainDeal, formerDeal]) {
+		assert.deepEqual(await (await partnerRead(id)).json(), {
+			website: null,
+			properties: [],
+		});
+	}
+	assert.equal(await websiteRead("former-site"), undefined);
+	assert.deepEqual(await (await partnerRead(otherDeal)).json(), {
+		website: { slug: otherSlug, revision: null, published_at: null },
+		properties: [],
+	});
+	await db.query(
+		"update deal_client_website_revision set published_at = $1 where slug = $2",
+		[published, otherSlug],
+	);
+	assert.deepEqual(
+		(await websiteRead(otherSlug))?.properties.map((property) => property.name),
+		["Other Site"],
+	);
+	await db.query(`set role engine_reader`);
+	try {
+		await assert.rejects(
+			db.query("select * from deal_client_website_property"),
+			{ code: "42501" },
+		);
+		await assert.rejects(
+			db.query("select * from deal_client_website_revision"),
+			{ code: "42501" },
+		);
+	} finally {
+		await db.query("reset role");
+	}
+	await assert.rejects(
+		db.query(
+			`update deal_client_website_property set address = 'Tampered' where slug = $1 and revision = 1`,
+			[slug],
+		),
+		{ code: "23514" },
+	);
+	await assert.rejects(
+		db.query(
+			`update deal_client_website_property set photo_url = '/unapproved.webp' where slug = $1 and revision = 2`,
+			[slug],
+		),
+		{ code: "23514" },
+	);
+
+	const makeTour = (deal: string, property_id: string) =>
+		save({ user: "joe" }, `deals/${deal}/tours`, {
+			idempotency_key: randomUUID(),
+			planned_on: "2026-12-15",
+			stops: [{ property_id }],
+		});
+	const [created, tour] = await makeTour(deal, first);
+	const [plainCreated, withoutSite] = await makeTour(plainDeal, second);
+	assert.equal(created, 201);
+	assert.equal(plainCreated, 201);
+
+	await db.query(
+		"update deal_client_website_revision set published_at = $1 where slug = $2 and revision = 2",
+		["2026-12-02T16:00:00Z", slug],
+	);
+	const after = await websiteRead(slug);
+	assert.equal(after?.website.revision, 2);
+	assert.deepEqual(
+		after?.properties.map((property) => property.property_id),
+		[draft],
+	);
+	assert.deepEqual(await (await partnerRead(deal)).json(), after);
+	const tourPath = `deals/${deal}/tours/${tour.id}`;
+	const [, plan] = await save({ user: "dell" }, tourPath, {}, "GET");
+	assert.deepEqual(plan.stops, [
+		{
+			property_id: first,
+			position: 1,
+			name: null,
+			address: "1 Example Way",
+			planned_start_time: null,
+		},
+	]);
+
+	const complete = {
+		revision: tour.revision,
+		happened_at: "2026-12-15T14:00:00-06:00",
+		visited_stops: [{ property_id: first }],
+	};
+	const [status, receipt] = await save(
+		{ user: "joe" },
+		`${tourPath}/complete`,
+		{ ...complete, idempotency_key: randomUUID() },
+	);
+	assert.equal(status, 200);
+	assert.deepEqual(
+		await save({ user: "dell" }, `${tourPath}/complete`, {
+			...complete,
+			idempotency_key: randomUUID(),
+		}),
+		[200, receipt],
+	);
+	const cancelPath = `deals/${plainDeal}/tours/${withoutSite.id}/cancel`;
+	const cancel = {
+		revision: withoutSite.revision,
+		idempotency_key: randomUUID(),
+	};
+	const [cancelled, cancellation] = await save(
+		{ user: "dell" },
+		cancelPath,
+		cancel,
+	);
+	assert.equal(cancelled, 200);
+	assert.deepEqual(await save({ user: "dell" }, cancelPath, cancel), [
+		200,
+		{ ...cancellation, replayed: true },
+	]);
+});

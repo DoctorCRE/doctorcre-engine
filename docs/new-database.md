@@ -1713,6 +1713,16 @@ Accepting `log_call` from a shared copied call still files a note on its deal or
 
 The save refuses a name reserved by another registration (`409 portal_slug_taken`), a different password for the same registration (`409 portal_password_differs`), or a new name for a deal with an active registration (`409 portal_deal_already_registered`). A missing deal or current client returns `404 portal_deal_not_found`. The database stores a bcrypt cost-12 verifier of the hex SHA-256 password digest, compatible with the copied registration. Setup registers the website's address and credential. Publishing the website remains a separate operation.
 
+### Published properties on a client website
+
+`schema/add-client-website-contents.sql` adds `deal_client_website_revision` and `deal_client_website_property` beside the website registration. The publisher records the verified release under its registered slug and increasing revision number. Each member has the canonical `property` ID, a unique position within the revision and the values displayed on the website. A photo uses a versioned App-origin path and carries the publisher's approval reference. The read includes the photo path and keeps the approval reference private. The share service retains its existing encrypted assets and site sessions.
+
+The publisher inserts a new revision and its ordered properties, then sets `published_at` after verifying the corresponding website release. A revision with no publication time is private. The database protects published revisions and their members from edits. Correcting the contents or removing a member publishes a new revision. A saved `tour_stop` continues to reference its canonical property independently of the website.
+
+The read projects the highest published revision for each active registration whose client is still linked to the deal. The signed-in `GET /api/engine/deals/{deal_id}/client-website` returns `{ website, properties }` for the requested deal. `website` contains `slug`, `revision` and `published_at`. A registered site with no published revision has null revision fields and an empty list. A deal without a current registration returns `website: null` and an empty list. Each ordered property contains `property_id`, `name`, `address`, `size_sf`, `rate`, `photo_url` and `position`. The share service can use the same projection by slug after checking its site session.
+
+The retirement integration mounts the partner read, applies the migration, and connects the publisher and approved photo delivery. Until activation, the existing planner can use its linked deal properties and address or name search.
+
 ### Open a client website
 
 `POST /api/engine/deals/{deal_id}/client-website/open` uses the signed-in session and CSRF token and returns `200 { url }` for the new tab. Either partner can request it. A deal with no active registration for its current client returns 404. The URL uses the engine's configured `CLIENT_WEBSITE_ORIGIN`. Without a valid HTTPS origin the door returns 503 `client_website_origin_unconfigured` before it issues a grant. The one-use grant expires after 60 seconds. The engine stores only its digest, tied to the website and signed-in user.
