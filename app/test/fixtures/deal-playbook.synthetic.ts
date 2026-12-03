@@ -29,8 +29,13 @@ const placement = (overrides: Partial<PlaybookPlacement> = {}): PlaybookPlacemen
 });
 const keyHandoff = placement({ phase: "pending" });
 const checklistNext = placement({
-  phase: "pending", position: 2, label: "Example site brief", owner_role: "partner",
-  subtasks: [], coaching: [], resources: [],
+  phase: "pending",
+  position: 2,
+  label: "Example site brief",
+  owner_role: "partner",
+  subtasks: [],
+  coaching: [],
+  resources: [],
 });
 const invoice = placement({ phase: "pending", label: "Example invoice", owner_role: "accounting" });
 

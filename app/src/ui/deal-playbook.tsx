@@ -58,7 +58,12 @@ function StepButton({
       )}
       <span className="playbook-step-copy">
         <span>{entry.placement.label}</span>
-        {entry.status && <small>{current && "Next step · "}{statusLabels[entry.status]}</small>}
+        {entry.status && (
+          <small>
+            {current && "Next step · "}
+            {statusLabels[entry.status]}
+          </small>
+        )}
       </span>
     </button>
   );

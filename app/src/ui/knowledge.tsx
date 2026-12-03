@@ -136,25 +136,37 @@ const revisionSchema = z.object({
   topics: z.array(z.object({ topic: z.string() })),
   sources: z.array(sourceSchema),
   scopes: z.array(z.object({ id: z.string() }).catchall(nullableText)),
-  playbook_gates: z.array(z.object({
-    key: z.string(),
-    target_phase: z.enum(playbookPhases.map(({ id }) => id)),
-    label: z.string(),
-    all_of: z.array(playbookProofSchema),
-    any_of: z.array(playbookProofSchema),
-  })).optional(),
-  steps: z.array(workflowStepSchema.extend({
-    owner_role: z.enum(["partner", "client", "counsel", "vendor", "lender", "accounting"]).optional(),
-    track: z.enum(["main", "alongside", "after_close", "conditional"]).optional(),
-    subtasks: z.array(z.string()).optional(),
-    coaching: z.array(z.string()).optional(),
-    resources: z.array(z.object({
-      title: z.string(),
-      guidance: z.string().optional(),
-      href: z.string().optional(),
-      template_key: z.string().optional(),
-    })).optional(),
-  })).optional(),
+  playbook_gates: z
+    .array(
+      z.object({
+        key: z.string(),
+        target_phase: z.enum(playbookPhases.map(({ id }) => id)),
+        label: z.string(),
+        all_of: z.array(playbookProofSchema),
+        any_of: z.array(playbookProofSchema),
+      }),
+    )
+    .optional(),
+  steps: z
+    .array(
+      workflowStepSchema.extend({
+        owner_role: z.enum(["partner", "client", "counsel", "vendor", "lender", "accounting"]).optional(),
+        track: z.enum(["main", "alongside", "after_close", "conditional"]).optional(),
+        subtasks: z.array(z.string()).optional(),
+        coaching: z.array(z.string()).optional(),
+        resources: z
+          .array(
+            z.object({
+              title: z.string(),
+              guidance: z.string().optional(),
+              href: z.string().optional(),
+              template_key: z.string().optional(),
+            }),
+          )
+          .optional(),
+      }),
+    )
+    .optional(),
 }) satisfies z.ZodType<Revision>;
 const revisionDetailSchema = z.object({
   revision: revisionSchema.extend({ latest_version: z.int().default(0) }),
@@ -320,7 +332,9 @@ function DraftEditor({
             .split(",")
             .map((topic) => topic.trim())
             .filter(Boolean),
-          ...(revision.kind === "workflow" && { steps: revision.steps?.map((step) => workflowStepSchema.parse(step)) ?? [] }),
+          ...(revision.kind === "workflow" && {
+            steps: revision.steps?.map((step) => workflowStepSchema.parse(step)) ?? [],
+          }),
         });
       }}
     >
@@ -475,20 +489,24 @@ function WorkflowReview({ revision }: { revision: Revision }) {
           <ul>
             {revision.playbook_gates?.map((gate) => (
               <li key={gate.key}>
-                <strong>{gate.label}</strong> · Before {playbookPhases.find(({ id }) => id === gate.target_phase)?.label}
-                {([["Expected evidence", gate.all_of], ["At least one of these", gate.any_of]] as const).map(
-                  ([title, proofs]) => (
-                    <WorkflowReviewList
-                      key={title}
-                      title={title}
-                      entries={proofs.map(({ label, todo_keys }) =>
-                        todo_keys.length
-                          ? `${label} · ${todo_keys.map((key) => labels.get(key) ?? words(key)).join(" or ")}`
-                          : label,
-                      )}
-                    />
-                  ),
-                )}
+                <strong>{gate.label}</strong> · Before{" "}
+                {playbookPhases.find(({ id }) => id === gate.target_phase)?.label}
+                {(
+                  [
+                    ["Expected evidence", gate.all_of],
+                    ["At least one of these", gate.any_of],
+                  ] as const
+                ).map(([title, proofs]) => (
+                  <WorkflowReviewList
+                    key={title}
+                    title={title}
+                    entries={proofs.map(({ label, todo_keys }) =>
+                      todo_keys.length
+                        ? `${label} · ${todo_keys.map((key) => labels.get(key) ?? words(key)).join(" or ")}`
+                        : label,
+                    )}
+                  />
+                ))}
               </li>
             ))}
           </ul>
@@ -503,7 +521,9 @@ function WorkflowReviewList({ title, entries }: { title: string; entries?: strin
     <>
       <h4>{title}</h4>
       <ul>
-        {entries.map((entry, index) => <li key={`${index}:${entry}`}>{entry}</li>)}
+        {[...new Set(entries)].map((entry) => (
+          <li key={entry}>{entry}</li>
+        ))}
       </ul>
     </>
   ) : null;

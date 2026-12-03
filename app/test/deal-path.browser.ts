@@ -137,8 +137,7 @@ async function openDeal(
           });
         }
         if (path === `/api/engine/deals/${dealId}`) return Response.json(deal());
-        if (path.endsWith("/workflow-playbook"))
-          return Response.json({ gates: [], deal: { advisories: [] } });
+        if (path.endsWith("/workflow-playbook")) return Response.json({ gates: [], deal: { advisories: [] } });
         if (path === "/api/engine/deals")
           return Response.json({ schema_version: "local-deals-board.v2", actor: "joe", deals: [deal()] });
         return Response.json({ error: "not_found" }, { status: 404 });

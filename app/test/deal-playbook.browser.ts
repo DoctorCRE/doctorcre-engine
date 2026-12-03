@@ -46,8 +46,11 @@ async function openApp(t: TestContext, mobile: boolean) {
         if (pathname === `${dealPath}/workflow-playbook`) return Response.json(examplePlaybook(true, status, phase));
         const action = writesPattern.exec(pathname)?.[1];
         if (request.method === "POST" && (action || pathname === `${dealPath}/changes`)) {
-          const headers = new Headers([...request.headers].filter(([name, value]) =>
-            name === "origin" || name === "sec-fetch-site" || value === session.csrf_token));
+          const headers = new Headers(
+            [...request.headers].filter(
+              ([name, value]) => name === "origin" || name === "sec-fetch-site" || value === session.csrf_token,
+            ),
+          );
           assert.equal(hasClaudeWriteProof(new Request(request.url, { headers }), new URL(request.url)), true);
           const { idempotency_key, ...body } = await request.json();
           assert.match(idempotency_key, /^[a-f0-9-]{36}$/);
@@ -82,8 +85,7 @@ async function openApp(t: TestContext, mobile: boolean) {
     const body = request.postData();
     const headers = new Headers(await request.allHeaders());
     // Intercepted loopback requests omit this browser-supplied header.
-    if (request.method() === "POST" && !headers.has("sec-fetch-site"))
-      headers.set("sec-fetch-site", "same-origin");
+    if (request.method() === "POST" && !headers.has("sec-fetch-site")) headers.set("sec-fetch-site", "same-origin");
     const reply = await worker.fetch(
       new Request(request.url(), {
         method: request.method(),
@@ -155,7 +157,7 @@ test("Deal path opens the live board and saves a skip, reopen, completion, and w
   await board.getByRole("button", { name: /Example invoice.*Evidence recorded/ }).waitFor();
   const highlighted = board.locator('button[aria-current="step"]');
   await highlighted.filter({ hasText: "Count the example keys" }).waitFor();
-  assert.match(await highlighted.innerText(), /Next step/);
+  await highlighted.getByText(/Next step/).waitFor();
   await highlighted.click();
   const inspector = page.getByRole("complementary", { name: "Count the example keys" });
   await inspector.getByRole("button", { name: "Skip", exact: true }).click();

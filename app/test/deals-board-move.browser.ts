@@ -53,8 +53,7 @@ async function openBoard(
           }
           return Response.json(reply);
         }
-        if (path.endsWith("/workflow-playbook"))
-          return Response.json({ gates: [], deal: { advisories: [] } });
+        if (path.endsWith("/workflow-playbook")) return Response.json({ gates: [], deal: { advisories: [] } });
         if (path === "/api/engine/deals") {
           if (holdBoard) await holdBoard.promise;
           return Response.json({
@@ -183,19 +182,25 @@ test("a forward board move waits for the advisory or an explicit choice to conti
   const addressed = Promise.withResolvers<void>();
   const release = Promise.withResolvers<void>();
   t.after(() => release.resolve());
-  await page.route(`**/api/engine/deals/${dealId}/workflow-playbook`, async (route) => {
-    addressed.resolve();
-    await release.promise;
-    await route.fulfill({
-      json: {
-        gates: [{ key: "example_walk", kind: "lease", label: "Example site review" }],
-        deal: {
-          kind: "lease",
-          advisories: [{ gate_key: "example_walk", target_phase: "legal", missing: [{ label: "Site walk recorded" }] }],
+  await page.route(
+    `**/api/engine/deals/${dealId}/workflow-playbook`,
+    async (route) => {
+      addressed.resolve();
+      await release.promise;
+      await route.fulfill({
+        json: {
+          gates: [{ key: "example_walk", kind: "lease", label: "Example site review" }],
+          deal: {
+            kind: "lease",
+            advisories: [
+              { gate_key: "example_walk", target_phase: "legal", missing: [{ label: "Site walk recorded" }] },
+            ],
+          },
         },
-      },
-    });
-  }, { times: 1 });
+      });
+    },
+    { times: 1 },
+  );
   await card.dragTo(page.locator('.kanban-column[data-column="legal"]'));
   await addressed.promise;
   await question.getByText("Checking workflow advisories…", { exact: true }).waitFor();
