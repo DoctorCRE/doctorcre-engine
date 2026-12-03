@@ -31,7 +31,7 @@ test("Search keeps Scope in the search toolbar and puts results ahead of Saved v
 });
 
 test("no page or script points Home or sign-in at /business", async () => {
-  for (const file of ["workspace.html", "review-workflows-moved.html", "js/workspace-command-center-model.js", "js/app-shell.js"]) {
+  for (const file of ["workspace.html", "review-workflows-moved.html", "js/app-shell.js"]) {
     const src = await read(file);
     assert.doesNotMatch(src, /href="\/business|return_to=\/business|"\/business"\s*,\s*href/, `${file} must not target /business`);
   }

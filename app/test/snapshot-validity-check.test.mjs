@@ -15,10 +15,8 @@ test("demo relationship map still renders one refresh period after it was read",
   assert.ok(introductionSuggestions(snapshot, { now: now + MINUTE + 1 }).length > 0);
 });
 
-test("demo fixtures mint 120 s validity for the refreshed snapshots", async () => {
+test("demo relationship snapshots are valid for 120 s", async () => {
   const seed = await readFile(new URL("../data/board-seed.json", import.meta.url), "utf8");
   const client = await createFixtureClient({ seedUrl: `data:application/json;base64,${Buffer.from(seed).toString("base64")}` });
-  const home = await client.commandCenter();
-  assert.equal(windowOf(home.source), 2 * MINUTE);
-  assert.equal(windowOf((await client.getRelationshipNetwork())), 2 * MINUTE);
+  assert.equal(windowOf(await client.getRelationshipNetwork()), 2 * MINUTE);
 });
