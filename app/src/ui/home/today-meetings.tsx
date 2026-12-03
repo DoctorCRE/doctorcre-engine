@@ -40,8 +40,6 @@ export function useTodayTours(enabled: boolean, today: string) {
     queryKey: homeToursQueryKey(today),
     queryFn: ({ queryKey: [, date] }) => readTours(date),
     enabled,
-    // eslint-disable-next-line no-restricted-syntax -- Tours read once a minute while visible and online, like meetings.
-    refetchInterval: () => (navigator.onLine && document.visibilityState === "visible" ? 60_000 : false),
   });
 }
 

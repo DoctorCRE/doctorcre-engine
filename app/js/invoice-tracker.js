@@ -27,7 +27,7 @@ const paymentRefusals = new Map([
   ['actor_not_provisioned', 'Your account cannot mark this invoice paid.'],
   ['database_refused_the_statement', 'This payment could not be saved.'],
 ]);
-export function mountInvoiceTracker({ document, window, client, today=localToday, intervalMs }) {
+export function mountInvoiceTracker({ document, window, client, today=localToday }) {
   const $=id=>document.getElementById(id);
   let rows=null,status='all',age=null,selected=null,opener=null,disposed=false;
   let snapshot=null, readSequence=0;
@@ -238,7 +238,7 @@ export function mountInvoiceTracker({ document, window, client, today=localToday
     }
   }
   const liveRefresh = mountLiveRefresh({ document, subscribe: subscribeLive, keys: ['invoices'], refresh });
-  const auto = mountAutoRefresh({ document, window, refresh: liveRefresh.refresh, intervalMs });
+  const auto = mountAutoRefresh({ document, window, refresh: liveRefresh.refresh, periodic: false });
   $('refreshInvoices').addEventListener('click',()=>auto.refresh());
   $('invoicePayment').addEventListener('submit',async event=>{
     event.preventDefault();const row=rows?.find(row=>row.key===selected);

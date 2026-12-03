@@ -19,8 +19,6 @@ export function useComingUpDates(enabled: boolean, today: string) {
     queryKey: ["home-coming-up"],
     queryFn: ({ signal }) => readDates(signal),
     enabled,
-    // eslint-disable-next-line no-restricted-syntax -- The critical dates read once a minute while visible and online.
-    refetchInterval: () => (navigator.onLine && document.visibilityState === "visible" ? 60_000 : false),
   });
   const rows = dates.data ? comingUp(dates.data, today) : [];
   return {

@@ -41,18 +41,13 @@ export function homeDealReviewQueryKey(today: string) {
 }
 
 export function useHomeDeals(enabled: boolean, today: string) {
-  const options = {
-    enabled,
-    // eslint-disable-next-line no-restricted-syntax -- The deals read once a minute while visible and online.
-    refetchInterval: () => (navigator.onLine && document.visibilityState === "visible" ? 60_000 : false),
-  };
   const board = useQuery({
-    ...options,
+    enabled,
     queryKey: homeDealsQueryKey(today),
     queryFn: ({ signal }) => readDeals(signal),
   });
   const review = useQuery({
-    ...options,
+    enabled,
     queryKey: homeDealReviewQueryKey(today),
     queryFn: ({ queryKey: [, week], signal }) => readDealReview(week, signal),
   });
