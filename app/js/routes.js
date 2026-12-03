@@ -115,3 +115,15 @@ export function proposalReviewHref(proposalId, dealId) {
     ? `/deals?deal=${encodeURIComponent(dealId)}&proposal=${encodeURIComponent(proposalId)}`
     : `/inbox/card/${encodeURIComponent(`suggestion:${proposalId}`)}?exact=1`;
 }
+
+export function dealsPageOrigin(view) {
+  if (!document.referrer) return null;
+  const referrer = new URL(document.referrer);
+  return referrer.origin === location.origin && referrer.pathname === '/deals'
+    && referrer.searchParams.get('view') === view ? referrer : null;
+}
+
+export function returnToDealsPage(origin) {
+  if (history.length > 1) history.back();
+  else location.replace(origin);
+}

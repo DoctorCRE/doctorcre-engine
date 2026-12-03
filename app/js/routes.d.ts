@@ -7,3 +7,5 @@ export declare const navigationItems: { label: string; href: string; secondary?:
 export declare function isRetiredPage(path: string): boolean;
 export declare function sessionReturnPath(destination: string): string | null;
 export declare function proposalReviewHref(proposalId: string, dealId?: string): string;
+export declare function dealsPageOrigin(view: string): URL | null;
+export declare function returnToDealsPage(origin: URL): void;

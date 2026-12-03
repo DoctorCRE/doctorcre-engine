@@ -117,3 +117,31 @@ export function dealStepVersion(step) {
   }
   return undefined;
 }
+
+export const nextStepKey = deal => `next-step:${deal}`;
+export const dealUpdateKey = (actor, deal) => `deal-update:${actor}:${deal}`;
+
+export function dealNoteArgs(args, seen, pending) {
+  return { ...args, seen_change_id: seen, happened_at: pending?.request.happened_at ?? new Date().toISOString() };
+}
+
+export function prepareNextStep({ detail, actor, args, reviewed }) {
+  const fromEngine = Number.isSafeInteger(args.seen_change_id);
+  const current = detail?.deal;
+  const seen = fromEngine && detail ? dealStepVersion(partnerDealStep(detail, actor)) : undefined;
+  const previous = fromEngine ? dealStepVersion(reviewed?.currentStep) : undefined;
+  if (current?.id !== args.deal || (fromEngine
+    ? !actor || seen === undefined || previous === undefined
+    : !Number.isSafeInteger(current.version) || current.version < 1)) {
+    return { status: 'failed', message: 'The current next step could not be read. Try again before saving it.' };
+  }
+  const changed = fromEngine ? previous?.next_step_id !== seen?.next_step_id || previous?.change_id !== seen?.change_id
+    : !reviewed || noteText(reviewed.next_step) !== noteText(current.next_step) ||
+      (reviewed.next_date || null) !== (current.next_date || null);
+  if (changed) {
+    const message = fromEngine ? 'The next step changed. Review it before saving again.'
+      : `Current next step: ${noteText(current.next_step) || 'None'} (${current.next_date || 'no date'}). Review before retrying.`;
+    return { status: 'conflict', message };
+  }
+  return { status: 'ready', args: fromEngine ? { ...args, seen_current_step: seen } : { ...args, base_version: current.version } };
+}

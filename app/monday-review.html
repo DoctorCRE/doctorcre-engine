@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="en">
+<html lang="en" data-first-paint>
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -12,9 +12,10 @@
 </head>
 <body class="monday-review-page">
   <div id="appShell"></div>
+  <p class="app-first-loading" role="status">Loading…</p>
   <a class="skip" href="#mondayReview">Skip to content</a>
   <main id="mondayReview" class="shell" aria-labelledby="mondayReviewTitle"></main>
   <script type="module" src="/js/app-shell.js"></script>
-  <script type="module" src="/js/pipeline.js"></script>
+  <script type="module" src="/js/ui-monday-review-page.generated.js" data-page-entry></script>
 </body>
 </html>

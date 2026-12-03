@@ -1,4 +1,5 @@
 import { type ComponentProps, type FormEvent, type RefObject, useRef, useState } from "react";
+import type { ProspectClient } from "../../js/live-client.js";
 import { FormDate } from "./form-date.tsx";
 import { submitOnEnter } from "./keyboard-input";
 import { bindNoteBullets } from "./note-bullets";
@@ -8,13 +9,8 @@ export const partners = { joe: "Joe", dell: "Dell" };
 export type Partner = keyof typeof partners;
 export const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
-type Reply =
-  | { ok: true; data: Record<string, unknown>; sent: Record<string, unknown> }
-  | { ok: false; problem: Record<string, unknown>; pending: boolean };
-export type ProspectClient = {
-  prospectRequest: (path: string, init?: RequestInit) => Promise<Response>;
-  saveProspect: (path: string, operation: string, receipt: string, args?: object) => Promise<Reply>;
-};
+export type { ProspectClient };
+
 type SaveState = { kind: "ready" | "saving" } | { kind: "refused"; problem: Record<string, unknown>; pending: boolean };
 const prospects = "/api/engine/prospects";
 

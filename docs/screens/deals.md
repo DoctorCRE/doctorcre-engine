@@ -137,6 +137,7 @@ A prospect is someone who may become a deal but is not one yet. The owner's word
 The owner's words: every Monday they went over "all the deals we had, all the potential deals that werent yet technically a deal".
 
 - [ ] Monday review opens from the Deals board on any day and covers the week that began that Monday, in Central time.
+- [ ] Monday review and the dropped prospect page load independently of the Deals board. Outside the live app, Monday review explains where to sign in and links back to Deals.
 - [ ] It covers every open deal on Local Deals and National Accounts and every prospect, whoever owns or claimed it. The board's All, Joe and Dell choice and its collapsed columns do not narrow it.
 - [ ] Order: deals by the phase each was in when the week began, in board column order, then by name; then prospects, oldest added first. Active deals and prospects that arrive during the week join just before parked deals. A phase move, a new follow-up or Needs attention never moves an item.
 - [ ] Turn into deal carries the prospect's mark for that week to the new deal, with the same reviewer and time (owner, 2026-11-19).

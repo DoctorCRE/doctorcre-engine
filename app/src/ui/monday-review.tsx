@@ -1,14 +1,14 @@
 import { type FormEvent, useCallback, useEffect, useId, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
+import type { DealStep, ReviewData, ReviewEdits, ReviewNote } from "../../js/live-client.js";
 import { pageScroller } from "../../js/touch-layout.js";
 import { FormDate } from "./form-date.tsx";
 import { mondayStepDraft } from "./monday-step-draft";
 import { privateEditorDraft } from "./private-editor-draft";
-import { NoteField, type ProspectClient, ProspectFollowUp, ProspectNote } from "./prospect-saves";
+import { NoteField, ProspectFollowUp, ProspectNote } from "./prospect-saves";
 import { refreshWhileVisible } from "./visible-refresh";
 
-type Stamp = { by: string | null; at: string | null };
-type Note = Stamp & { id: string; summary: string };
+type Stamp = Pick<ReviewNote, "by" | "at">;
 type ReviewItem = {
   kind: "deal" | "prospect";
   id: string;
@@ -19,34 +19,12 @@ type ReviewItem = {
   attention: boolean;
   step: string | null;
   due: string | null;
-  note: Note | null;
+  note: ReviewNote | null;
   reviewed: (Stamp & { id: string | null }) | null;
   seen: number | null;
   reviewVersion: number | null;
   followUps: { owner: string | null; next_step_id: string; change_id: number }[];
 };
-type DealStep = { id: string; change_id?: number | null; description: string; due_on: string | null };
-type DealEdit =
-  | { kind: "note"; text: string }
-  | { kind: "step"; text: string; due: string | null; current: DealStep | null };
-type ReviewEdits = {
-  actor: string;
-  today: string;
-  prospect: ProspectClient;
-  mark: (row: ReviewItem, confirm: boolean) => ReturnType<ProspectClient["saveProspect"]>;
-  step: (id: string) => Promise<DealStep | null>;
-  deal: (row: ReviewItem, edit: DealEdit) => Promise<{ status: string; hint?: string; message?: string } | null>;
-};
-type ReviewData = {
-  read: (signal?: AbortSignal) => Promise<{ review: unknown; canEdit: boolean }>;
-  edits: () => Promise<ReviewEdits>;
-  dealNotes: (id: string, signal: AbortSignal) => Promise<Note[]>;
-  phaseLabel: (phase: string) => string | undefined;
-  dateLabel: (date: string) => string | null;
-  timeLabel: (time: string | null) => string;
-  authorLabel: (author: string | null) => string;
-};
-
 const record = (value: unknown): value is Record<string, unknown> =>
   typeof value === "object" && value !== null && !Array.isArray(value);
 const text = (value: unknown) => (typeof value === "string" ? value : null);
@@ -105,7 +83,7 @@ function parseReview(result: unknown): ReviewItem[] {
   });
 }
 
-function Notes({ notes, data }: { notes: Note[]; data: ReviewData }) {
+function Notes({ notes, data }: { notes: ReviewNote[]; data: ReviewData }) {
   return notes.length ? (
     notes.map((note) => (
       <div key={note.id}>
@@ -122,7 +100,7 @@ function Notes({ notes, data }: { notes: Note[]; data: ReviewData }) {
 
 function DealNotes({ id, data, list, revision }: { id: string; data: ReviewData; list: boolean; revision: number }) {
   const [open, setOpen] = useState(!list);
-  const [notes, setNotes] = useState<Note[] | null>(null);
+  const [notes, setNotes] = useState<ReviewNote[] | null>(null);
   const [failedRead, setFailedRead] = useState<string | null>(null);
   const [attempt, setAttempt] = useState(0);
   const readVersion = `${revision}:${attempt}`;
