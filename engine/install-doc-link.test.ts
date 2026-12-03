@@ -560,6 +560,29 @@ describe("Doc Link setup", { concurrency: 3 }, () => {
 		);
 	});
 
+	test("refresh restores the saved link when launch fails and the engine returns 503", async (t) => {
+		const mac = fakeMac(t);
+		assert.equal((await mac.run()).status, 0);
+		const config = readFileSync(mac.config);
+		const agent = `${readFileSync(mac.agent, "utf8")}\n`;
+		writeFileSync(mac.agent, agent);
+		mac.rejectBootstrap(true);
+
+		const result = await mac.run("", {
+			args: ["--refresh"],
+			polls: [
+				[firstCredential, 204, engine],
+				[firstCredential, 503, engine],
+			],
+		});
+
+		assert.equal(result.status, 1);
+		assert.match(result.stderr, /Could not start Doc link/);
+		assert.deepEqual(readFileSync(mac.config), config);
+		assert.equal(readFileSync(mac.agent, "utf8"), agent);
+		assert.equal(readFileSync(mac.loaded, "utf8"), agent);
+	});
+
 	test("setup leaves the files alone if launchd cannot remove the old job", async (t) => {
 		const mac = fakeMac(t, { bootout: "stuck" });
 		assert.equal((await mac.run()).status, 0);

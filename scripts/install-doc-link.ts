@@ -368,10 +368,9 @@ async function restoreSetup(
 	const previous = snapshot.previousCredential;
 	const signedOut =
 		previous &&
-		!(
-			previous.accepted &&
-			(await verifiesCredential(previous.config).catch(() => false))
-		);
+		(!previous.accepted ||
+			(await verifiesCredential(previous.config).catch(() => undefined)) ===
+				false);
 	if (!changed && !signedOut) return;
 
 	const stopped = await stopLaunchAgent(snapshot.service, wait);

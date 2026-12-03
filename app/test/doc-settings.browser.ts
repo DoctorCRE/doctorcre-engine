@@ -76,7 +76,13 @@ test("Settings displays Doc link version, providers, and synced folder status", 
   await expect(section.getByText(folder.canonical_root)).toBeVisible();
   await expect(section.getByText("Ready", { exact: true })).toBeVisible();
 
-  payload = { ...health, local_folder: null };
+  const { local_folder: _folder, ...healthWithoutFolder } = health;
+  payload = healthWithoutFolder;
+  await refresh.click();
+  await expect(section.getByText(/No synced folder reported/)).toBeVisible();
+  await expect(section.getByText(/No synced folder configured/)).toHaveCount(0);
+
+  payload = { ...health, local_folder: { status: "unconfigured" } };
   await refresh.click();
   await expect(section.getByText(/No synced folder configured/)).toBeVisible();
 

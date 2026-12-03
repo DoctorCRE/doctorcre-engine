@@ -1,7 +1,11 @@
 import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
 import { type RawBuilder, sql, type Transaction } from "kysely";
 import { z } from "zod";
-import { docLinkProtocolVersion } from "../shared/doc.ts";
+import {
+	docLinkProtocolVersion,
+	docLinkUpdateRequiredReason,
+	reportedDocLinkReason,
+} from "../shared/doc.ts";
 import type { Json } from "./database.d.ts";
 import {
 	type DocLiveReady,
@@ -32,7 +36,6 @@ type DocLinkStatus =
 	| "not_set_up"
 	| "mac_off"
 	| "unavailable";
-const updateRequiredReason = "Update Doc on this Mac";
 
 export const docLinkBackends = ["claude", "codex"] as const;
 export type DocLinkBackend = (typeof docLinkBackends)[number];
@@ -101,7 +104,7 @@ export function docLinkState(
 		coalesce(selected.provider, backend) as provider,
 		to_jsonb(selected.resets_at) #>> '{}' as resets_at,
 		case when ${recentClaim} then
-			case when ${updateRequired} then ${updateRequiredReason}
+			case when ${updateRequired} then ${docLinkUpdateRequiredReason}
 				when selected.readiness = 'unavailable' then selected.unavailable_reason end
 		end as reason,
 		case
@@ -251,11 +254,12 @@ export async function docLinkPresence(
 			? "ready"
 			: link.status;
 	const providers = await readDocCatalog(tx, owner);
+	const publicReason = settings ? reportedDocLinkReason(reason) : reason;
 	return {
 		...link,
 		status,
 		readiness_code: status === "ready" ? "doc_ready" : link.readiness_code,
-		...(reason && (!settings || reason === updateRequiredReason) && { reason }),
+		...(publicReason && { reason: publicReason }),
 		connected: status !== "not_set_up" && status !== "mac_off",
 		...(settings &&
 			link.issued_at && {
@@ -265,7 +269,7 @@ export async function docLinkPresence(
 				},
 			}),
 		providers:
-			reason === updateRequiredReason
+			reason === docLinkUpdateRequiredReason
 				? providers.map((provider) => ({
 						...provider,
 						readiness: null,

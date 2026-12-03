@@ -235,6 +235,7 @@ async function exerciseDocLink(
 			await restoreProviderLink();
 
 			if (scenario === "health") {
+				await db.query(protocolMigration);
 				const credential = await issue(first);
 				const expected = docLinkProtocolVersion;
 				assert.partialDeepStrictEqual(await presence(first), {
@@ -247,6 +248,7 @@ async function exerciseDocLink(
 					resets_at: null,
 					models: [],
 				} as const;
+				const codex = { ...claude, provider: "codex" } as const;
 				const report = (providers: unknown[], version?: string) =>
 					request(`${engineOrigin}${linkPath}/claim`, {
 						method: "POST",
@@ -264,12 +266,7 @@ async function exerciseDocLink(
 					protocol: { installed: 5, expected },
 				});
 				assert.equal(
-					(
-						await report(
-							[claude, { ...claude, provider: "codex" }],
-							String(expected),
-						)
-					).status,
+					(await report([claude, codex], String(expected))).status,
 					204,
 				);
 				assert.partialDeepStrictEqual(await presence(first), {
@@ -285,6 +282,35 @@ async function exerciseDocLink(
 					protocol: { installed: expected, expected },
 				});
 
+				const choice = await request(`${appOrigin}${linkPath}/choice`, {
+					method: "POST",
+					headers: { ...first, ...proof, "Content-Type": "application/json" },
+					body: JSON.stringify({
+						idempotency_key: randomUUID(),
+						first: { provider: "codex", model: null, effort: null },
+						second: null,
+					}),
+				});
+				assert.equal(choice.status, 200);
+				const reason = backends.codex.policyMessage;
+				const blockedCodex = { ...codex, readiness: null };
+				assert.equal(
+					(
+						await report(
+							[{ ...blockedCodex, unavailable_reason: reason }],
+							String(expected),
+						)
+					).status,
+					204,
+				);
+				const diagnosed = await send(first);
+				assert.equal(diagnosed.status, 200);
+				assert.partialDeepStrictEqual(await diagnosed.json(), {
+					status: "unavailable",
+					provider: "codex",
+					reason,
+				});
+
 				const raw = `raw example CLI output with ${credential}`;
 				const rejected = await report([claude], raw);
 				assert.equal(rejected.status, 400);
@@ -294,7 +320,7 @@ async function exerciseDocLink(
 				assert.equal(
 					(
 						await report(
-							[{ ...claude, readiness: null, unavailable_reason: raw }],
+							[{ ...blockedCodex, unavailable_reason: raw }],
 							String(expected),
 						)
 					).status,
@@ -304,7 +330,7 @@ async function exerciseDocLink(
 				assert.partialDeepStrictEqual(blocked, {
 					status: "unavailable",
 					protocol: { installed: expected, expected },
-					providers: [{ provider: "claude", readiness: null }],
+					providers: [{ provider: "codex", readiness: null }],
 				});
 				assert.ok(!("local_folder" in blocked));
 				assert.ok(!JSON.stringify(blocked).includes(credential));

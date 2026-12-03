@@ -1,12 +1,13 @@
 import { z } from "zod";
-import type {
-  DocChoice,
-  DocChoices,
-  DocLinkProtocol,
-  DocLinkStatus,
-  DocPicker,
-  DocProvider,
-  DocReadinessCode,
+import {
+  type DocChoice,
+  type DocChoices,
+  type DocLinkProtocol,
+  type DocLinkStatus,
+  type DocPicker,
+  type DocProvider,
+  type DocReadinessCode,
+  reportedDocLinkReason,
 } from "../../../shared/doc.ts";
 
 // Link data is parsed on pages with a content security policy that blocks eval.
@@ -53,15 +54,18 @@ const docLinkProtocol = z.object({
   installed: z.int32().nonnegative().nullable(),
   expected: z.int32().positive(),
 }) satisfies z.ZodType<DocLinkProtocol>;
-const docLocalFolder = z.object({
-  link_id: z.uuid(),
-  canonical_root: z
-    .string()
-    .startsWith("/")
-    .max(2048)
-    .refine((path) => [...path].every((character) => character >= " " && character !== "\u007f")),
-  status: z.enum(["ready", "root_changed", "folder_not_writable"]),
-});
+const docLocalFolder = z.union([
+  z.object({ status: z.literal("unconfigured") }),
+  z.object({
+    link_id: z.uuid(),
+    canonical_root: z
+      .string()
+      .startsWith("/")
+      .max(2048)
+      .refine((path) => [...path].every((character) => character >= " " && character !== "\u007f")),
+    status: z.enum(["ready", "root_changed", "folder_not_writable"]),
+  }),
+]);
 
 export type { DocChoice, DocPicker };
 export type DocLink = {
@@ -151,8 +155,7 @@ export async function readDocLinkStatus(request: DocLinkRequest, signal?: AbortS
     const backend =
       docProvider.safeParse("provider" in data ? data.provider : "backend" in data ? data.backend : null).data ?? null;
     const resetsAt = "resets_at" in data && typeof data.resets_at === "string" ? data.resets_at : null;
-    const reason =
-      status === "unavailable" && "reason" in data && data.reason === "Update Doc on this Mac" ? data.reason : null;
+    const reason = status === "unavailable" && "reason" in data ? reportedDocLinkReason(data.reason) : undefined;
     const picker = docPicker.safeParse(data).data;
     const protocol = docLinkProtocol.safeParse("protocol" in data ? data.protocol : undefined).data;
     const localFolder = docLocalFolder.safeParse("local_folder" in data ? data.local_folder : undefined).data;

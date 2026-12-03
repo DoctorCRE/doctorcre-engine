@@ -10,6 +10,7 @@ import { join, resolve } from "node:path";
 import { createInterface } from "node:readline";
 import { fileURLToPath, URL } from "node:url";
 import { z } from "zod";
+import { docLinkManagedCodexReason } from "../shared/doc.ts";
 import {
 	type DocChoice,
 	type DocModel,
@@ -1337,7 +1338,6 @@ export const backends = {
 		personalPlanMessage: "Doc needs your own ChatGPT plan.",
 		settingsMessage:
 			"Codex could not check your settings. Fix or reset them, then rerun setup.",
-		policyMessage:
-			"Doc needs a Mac without managed Codex settings and a dedicated Codex home without config.toml, rules, or home instructions.",
+		policyMessage: docLinkManagedCodexReason,
 	},
 } satisfies Record<string, Backend>;

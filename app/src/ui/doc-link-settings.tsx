@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { flushSync } from "react-dom";
 import { createRoot } from "react-dom/client";
 import { z } from "zod";
-import type { DocLinkCredential } from "../../../shared/doc.ts";
+import { type DocLinkCredential, docLinkUpdateRequiredReason } from "../../../shared/doc.ts";
 
 import {
   type DocLink,
@@ -37,7 +37,7 @@ function DocLinkHealth({ link }: { link: DocLink }) {
   const { protocol, picker, localFolder } = link;
   const installed = protocol?.installed;
   const updateNeeded =
-    (protocol && installed != null && installed < protocol.expected) || link.reason === "Update Doc on this Mac";
+    (protocol && installed != null && installed < protocol.expected) || link.reason === docLinkUpdateRequiredReason;
   const offline = link.status === "mac_off";
   return (
     <div className="doc-link-health">
@@ -74,14 +74,14 @@ function DocLinkHealth({ link }: { link: DocLink }) {
         })}
       </ul>
       <h3>Local synced folder</h3>
-      {localFolder ? (
+      {localFolder && localFolder.status !== "unconfigured" ? (
         <>
           <p>{localFolder.canonical_root}</p>
           <p>{offline ? "Your linked Mac is offline." : folderReadiness[localFolder.status]}</p>
         </>
       ) : (
         <p>
-          {protocol && installed === protocol.expected ? "No synced folder configured." : "No synced folder reported."}{" "}
+          {localFolder?.status === "unconfigured" ? "No synced folder configured." : "No synced folder reported."}{" "}
           <a href={setupGuide}>Open Doc link setup</a> to choose a folder on your Mac.
         </p>
       )}
