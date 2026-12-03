@@ -1382,7 +1382,7 @@ test("A refused clipboard selects the Doc link code for Cmd+C", async (t) => {
   assert.equal(await settings.getByText("Press Cmd+C to copy.", { exact: true }).count(), 0);
 });
 
-test("phone alerts ask the Engine for configuration in either sign-in mode", async (t) => {
+test("phone alerts ask the Engine for configuration only when Updates uses the Engine", async (t) => {
   for (const signIn of ["engine", "carr"] as const) {
     const { server, context } = await app(t, { signIn });
     const page = await context.newPage();
@@ -1396,21 +1396,23 @@ test("phone alerts ask the Engine for configuration in either sign-in mode", asy
     });
     await page.route("**/api/engine/phone-push/config", async (route) => {
       configMethods.push(route.request().method());
-      await route.fulfill(
-        signIn === "engine"
-          ? { status: 503, json: { error: "push_not_configured" } }
-          : { status: 401, json: { error: "unauthorized" } },
-      );
+      await route.fulfill({ status: 503, json: { error: "push_not_configured" } });
     });
     await page.goto(server.origin + "/settings?mode=live");
     const alerts = page.getByRole("region", { name: "Phone notifications" });
-    const message =
-      signIn === "engine"
-        ? "Phone notifications are unavailable until the public notification key is configured."
-        : "Session ended. Sign in again to manage this installation.";
-    await alerts.getByText(message, { exact: true }).waitFor();
-    assert.equal(await alerts.getByRole("button").count(), 0);
-    assert.deepEqual(configMethods, ["GET"]);
+    if (signIn === "engine") {
+      await alerts
+        .getByText("Phone notifications are unavailable until the public notification key is configured.", {
+          exact: true,
+        })
+        .waitFor();
+      assert.equal(await alerts.getByRole("button").count(), 0);
+      assert.deepEqual(configMethods, ["GET"]);
+    } else {
+      await page.locator("#accountWorkspace", { hasText: "Joe's Workspace" }).waitFor({ state: "attached" });
+      assert.equal(await alerts.count(), 0);
+      assert.deepEqual(configMethods, []);
+    }
     assert.deepEqual(legacyPushCalls, []);
   }
 });

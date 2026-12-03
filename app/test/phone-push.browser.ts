@@ -144,7 +144,7 @@ test("real phone push startup reads authenticated configuration and stops on dis
         await page.route("**/push-test.html", (route) =>
           route.fulfill({
             contentType: "text/html",
-            body: '<div id="phonePush"></div><script type="module" src="/js/ui-phone-push.generated.js"></script>',
+            body: '<html data-deals-saves-from-engine><div id="phonePush"></div><script type="module" src="/js/ui-phone-push.generated.js"></script></html>',
           }),
         );
         await page.route("**/auth/session", (route) =>
@@ -255,7 +255,7 @@ test("fresh Updates installation activates the root worker before enrollment", a
         await page.route("**/fresh-push.html", (route) =>
           route.fulfill({
             contentType: "text/html",
-            body: '<div id="phonePush"></div><script type="module" src="/js/ui-phone-push.generated.js"></script>',
+            body: '<html data-updates-from-engine><div id="phonePush"></div><script type="module" src="/js/ui-phone-push.generated.js"></script></html>',
           }),
         );
         await page.route("**/auth/session", (route) =>

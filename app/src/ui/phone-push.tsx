@@ -273,5 +273,8 @@ async function start(element: Element) {
     if (!lifetime.signal.aborted) notice(element, "Sign in and reconnect to manage phone notifications.");
   }
 }
-const element = typeof document === "undefined" ? null : document.querySelector("#phonePush");
+const element =
+  typeof document === "undefined"
+    ? null
+    : document.querySelector("html:is([data-updates-from-engine], [data-deals-saves-from-engine]) #phonePush");
 if (element) void start(element);
