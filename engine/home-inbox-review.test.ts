@@ -1750,6 +1750,25 @@ test("Home omits callback numbers from titles built from saved proposal evidence
 	assert.equal(card?.title, "Choose the deal for Pat Example's email");
 });
 
+test("Home supplies the exact sender and subject for unfiled deal choices", async () => {
+	const { inbox: cards } = await dashboard("partner_b", "home-inbox.v6");
+	assert.ok(cards);
+	const unfiled = cards.find((card) => card.proposal_id === filingWithPhone);
+	assert.partialDeepStrictEqual(unfiled?.source_activity, {
+		kind: "email",
+		id: id(13),
+		sender: "pat@example.test",
+		sender_name: "Pat Example",
+		subject: "Floor plan",
+	});
+	const filed = cards.find((card) => card.proposal_id === otherFiling);
+	assert.deepEqual(filed?.source_activity, {
+		kind: "email",
+		id: id(11),
+		happened_at: "2026-01-03T00:00:00.000Z",
+	});
+});
+
 test("Home keeps a confirmed tour date from the saved excerpt without a summary", async () => {
 	const card = (await inbox("evidence-reviewer")).find(
 		(card) => card.reply_draft_id === tourReply,

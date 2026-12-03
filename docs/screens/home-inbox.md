@@ -36,6 +36,7 @@ What the assistant could not settle alone. The goal is zero.
 
 - [ ] Action Queue holds every decision in [What opens and what finishes it](#what-opens-and-what-finishes-it) that is not a step to do: a reply draft or failed delivery, suggestions from a call, meeting or email, a step that may be done, a lease fact, a tour comment or shortlist change, a meeting outcome, and a stale knowledge review. An outstanding meeting outcome from an earlier day is here too.
 - [ ] Each row says the decision ("Send your reply to Dr. Lane") and the fact needed to make it ("Draft says Thursday at 2:00 works").
+- [ ] When two or more unfiled emails from the same sender need a deal chosen, the Action Queue shows one sender row with the email count. The sender row is collapsed in the Home tile. Open it with a click, tap, Enter, or Space to see each email's subject, preview, and received time. Each email opens its own review, where you can file it or drop the suggestion. When only one email remains for the sender, it shows as a regular row.
 - [ ] Clicking, tapping or pressing Enter on a row shows its inline preview and available decisions. A separate **Open item** action opens the exact item for full evidence. Record links open the exact record. There is no Review button.
 
 ## In motion and waiting
