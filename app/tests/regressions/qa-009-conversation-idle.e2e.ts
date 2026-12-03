@@ -26,7 +26,10 @@ for (const viewport of [
     await expect(browser).toHaveURL("/doc-chats?mode=live&chat=11111111-1111-4111-8111-111111111111");
     await openChats();
     await expect(selected).toContainText(second);
-    if (viewport.width === 390) await screen.getByRole("button", "Close chats").tap();
+    if (viewport.width === 390) {
+      await browser.keyboard.press("Escape");
+      await expect(screen.getByRole("button", "Recent chats")).toHaveAttribute("aria-expanded", "false");
+    }
     await browser.back();
     await expect(browser).toHaveURL("/doc-chats?mode=live");
     await expect(selected).toHaveCount(0);

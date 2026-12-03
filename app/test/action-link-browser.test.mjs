@@ -43,7 +43,7 @@ test('a saved reply link reads the current draft at phone and desktop widths and
   t.after(() => browser.close());
   for (const width of [390, 1440]) {
     denied = false;
-    const page = await browser.newPage({ viewport: { width, height: 900 } });
+    const { page, close } = await browser.newRoutedPage({ viewport: { width, height: 900 } });
     try {
       page.setDefaultTimeout(5000);
       await page.route(url => url.origin !== server.origin, route => route.abort());
@@ -66,12 +66,13 @@ test('a saved reply link reads the current draft at phone and desktop widths and
             .catch(() => {});
         }),
       ]);
+      await page.waitForURL(url => url.pathname === '/public-shell/session-ended.html', { waitUntil: 'domcontentloaded' });
       await page.getByRole('heading', { name: 'Session ended', exact: true }).waitFor();
       await page.getByText(draft.body, { exact: true }).waitFor({ state: 'detached' });
       assert.equal(await send.count(), 0);
       assert.deepEqual(writes, []);
     } finally {
-      await page.close();
+      await close();
     }
   }
 });
