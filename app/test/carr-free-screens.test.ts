@@ -2,13 +2,12 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import test from "node:test";
 import worker from "../src/worker.js";
+import { legacyAsset, partnerPages } from "./fixtures/carr-free-pages.ts";
 import { FixtureHtmlRewriter } from "./fixtures/worker-html.ts";
 
 Object.defineProperty(globalThis, "HTMLRewriter", { configurable: true, value: FixtureHtmlRewriter });
 
 const origin = "https://app.example.test";
-const legacyAsset =
-  /(?:https?:)?\/\/(?:api\.doctorcre\.com|api\.practicecre\.com|dealroom\.doctorcre\.com|reports\.doctorcre\.com|[^/"'\s]*carr[^/"'\s]*\.workers\.dev)(?=[/:"'\s]|$)/i;
 
 function app() {
   const carr: string[] = [];
@@ -49,7 +48,7 @@ function app() {
 
 test("the CARR spy detects a request even when the App catches its exception", async () => {
   const { env, carr, engine } = app();
-  const url = origin + "/api/v1/fact-review/list";
+  const url = `${origin}/api/v1/fact-review/list`;
   const legacy = { ...env, PARTNER_SIGN_IN: "legacy" };
   const response = await worker.fetch(new Request(url), legacy);
   assert.equal(response.status, 503);
@@ -57,21 +56,7 @@ test("the CARR spy detects a request even when the App catches its exception", a
   assert.deepEqual(engine, []);
 });
 
-for (const [path, asset] of [
-  ["/", "/workspace.html"],
-  ["/?view=charts", "/charts.html"],
-  ["/deals", "/pipeline.html"],
-  ["/deals?view=national", "/index.html"],
-  ["/leads", "/leads.html"],
-  ["/calendar", "/calendar.html"],
-  ["/inbox", "/inbox.html"],
-  ["/invoices", "/invoices.html"],
-  ["/clients?client=C-701", "/business.html"],
-  ["/vendors?vendor=V-702", "/business.html"],
-  ["/relationships", "/relationships.html"],
-  ["/search?q=example", "/search.html"],
-  ["/doc-chats", "/doc-chats.html"],
-] as const) {
+for (const [path, asset] of partnerPages) {
   test(`${path} renders its signed-in shell without a direct CARR URL`, async (t) => {
     const outbound = t.mock.method(globalThis, "fetch", () =>
       assert.fail("An outbound request bypassed the service bindings"),
@@ -102,7 +87,7 @@ test("unsupported old URLs and stale tabs terminate before either backend is cal
     assert.deepEqual(await response.json(), { error });
   }
 
-  const staleTour = await open("/auth/session", { headers: { referer: origin + "/tours/day.html" } });
+  const staleTour = await open("/auth/session", { headers: { referer: `${origin}/tours/day.html` } });
   assert.equal(staleTour.status, 503);
   assert.deepEqual(await staleTour.json(), { error: "tour_day_moved" });
 

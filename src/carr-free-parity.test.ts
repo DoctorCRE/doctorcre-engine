@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { createHmac, randomBytes, randomUUID } from "node:crypto";
 import { registerHooks } from "node:module";
-import { after, before, test } from "node:test";
+import { after, before, mock, type TestContext, test } from "node:test";
 import appWorker from "../app/src/worker.js";
 import { withPartnerAuth } from "./partner-auth.ts";
 import { isArguments } from "./save-door.ts";
@@ -111,6 +111,9 @@ let mountEngine: (bindings: object) => {
 	fetch(request: Request): Response | Promise<Response>;
 };
 let emailLead: string;
+
+const fetchUrl = (input: Parameters<typeof fetch>[0]) =>
+	input instanceof Request ? input.url : String(input);
 
 before(async () => {
 	const hooks = registerHooks({
@@ -222,6 +225,18 @@ before(async () => {
 			values ('${current}', '${active}', 'Example plan.txt', 'deal_documents', 'example/v2', 'text/plain', repeat('b', 64), 17, 'other', 2, '${previous}');
 		commit;`);
 
+	const fixtureFetch = globalThis.fetch;
+	const keys = mock.method(
+		globalThis,
+		"fetch",
+		(input: Parameters<typeof fetch>[0], init?: RequestInit) => {
+			assert.match(
+				fetchUrl(input),
+				/^https:\/\/[a-f0-9-]{36}\.example\.cloudflareaccess\.com\/cdn-cgi\/access\/certs$/,
+			);
+			return fixtureFetch(input, init);
+		},
+	);
 	const [status, intake] = await save(
 		{ job: "mail_capture", for_user: "joe" },
 		"leads/email-intake",
@@ -261,6 +276,7 @@ before(async () => {
 		"PUT",
 	);
 	assert.equal(agendaStatus, 200, JSON.stringify(agenda));
+	keys.mock.restore();
 
 	for (const partner of ["joe", "dell"] as const) {
 		await db.query(
@@ -310,8 +326,13 @@ const files = new Map([
 
 type Command = { path: string; body?: object; partner?: Partner };
 
-function screen() {
+function screen(t: TestContext) {
 	const { calls, bindings } = carrSpy();
+	t.mock.method(globalThis, "fetch", (input: Parameters<typeof fetch>[0]) => {
+		const url = fetchUrl(input);
+		calls.push(url);
+		throw new Error(`Unexpected outbound fetch to ${url}`);
+	});
 	const engine = mountEngine({
 		...bindings,
 		...readSchemas,
@@ -357,9 +378,11 @@ function screen() {
 				get: async (key: string) => (switches.has(key) ? "on" : null),
 			},
 		};
-		const response = await appWorker.fetch(request, env);
-		assert.deepEqual(calls, [], path);
-		return response;
+		try {
+			return await appWorker.fetch(request, env);
+		} finally {
+			assert.deepEqual(calls, [], path);
+		}
 	};
 	return send;
 }
@@ -460,8 +483,8 @@ const scenarios = [
 ];
 
 for (const scenario of scenarios) {
-	test(`${scenario.group} rejects malformed input and old writes, and reports Engine outages`, async () => {
-		const send = screen();
+	test(`${scenario.group} rejects malformed input and old writes, and reports Engine outages`, async (t) => {
+		const send = screen(t);
 		assert.equal(
 			record(await result(send, scenario.invalid, 400)).error,
 			scenario.invalidError,
@@ -477,8 +500,8 @@ for (const scenario of scenarios) {
 	});
 }
 
-test("Deals preserves both partners' active and held records and deal-save receipts", async () => {
-	const send = screen();
+test("Deals preserves both partners' active and held records and deal-save receipts", async (t) => {
+	const send = screen(t);
 	for (const partner of ["joe", "dell"] as const) {
 		const board = await rpcResult(send, {
 			...rpc("deal-room-board", { workspace: "all" }),
@@ -559,8 +582,8 @@ test("Deals preserves both partners' active and held records and deal-save recei
 	});
 });
 
-test("Prospects and National Accounts read and save through the partner routes", async () => {
-	const send = screen();
+test("Prospects and National Accounts read and save through the partner routes", async (t) => {
+	const send = screen(t);
 	const prospects = record(
 		await result(send, { path: api("prospects?owner=all") }),
 	);
@@ -607,8 +630,8 @@ test("Prospects and National Accounts read and save through the partner routes",
 	});
 });
 
-test("Leads and Charts read the new workspace and keep claim, stage, link and acknowledgement saves", async () => {
-	const send = screen();
+test("Leads and Charts read the new workspace and keep claim, stage, link and acknowledgement saves", async (t) => {
+	const send = screen(t);
 	const open = async (id: string) =>
 		record(
 			(
@@ -669,7 +692,7 @@ test("Leads and Charts read the new workspace and keep claim, stage, link and ac
 
 test("Home, Calendar and mail read the partner's Today and inbox and persist decisions", async (t) => {
 	t.mock.timers.enable({ apis: ["Date"], now: calendarNow });
-	const send = screen();
+	const send = screen(t);
 	const read = async (path: string) =>
 		record(await result(send, { path: api(path) }));
 	const today = await read("home/today?owner=joe");
@@ -738,8 +761,8 @@ test("Home, Calendar and mail read the partner's Today and inbox and persist dec
 	assert.partialDeepStrictEqual(ended, { status: "done" });
 });
 
-test("Invoices keeps the chronology and shows one paid receipt after replay", async () => {
-	const send = screen();
+test("Invoices keeps the chronology and shows one paid receipt after replay", async (t) => {
+	const send = screen(t);
 	const tracker = async () => {
 		const row = rows(
 			(await rpcResult(send, rpc("read-invoice-tracker"))).entries,
@@ -755,22 +778,25 @@ test("Invoices keeps the chronology and shows one paid receipt after replay", as
 		due_on: "2026-02-06",
 		received_on: null,
 	});
-	const paid = {
-		path: api("invoices/mark-paid"),
-		body: {
-			commission_id: invoice,
-			base_version: before.base_version,
-			received_on: "2026-01-20",
-			idempotency_key: randomUUID(),
-		},
-	};
-	const receipt = record(await result(send, paid));
+	const version = before.base_version;
+	assert.ok(typeof version === "number");
+	const paid = rpc("record-commission-receipt", {
+		commission_id: invoice,
+		base_version: version,
+		received_on: "2026-01-20",
+		idempotency_key: randomUUID(),
+	});
+	const receipt = await rpcResult(send, paid);
 	assert.partialDeepStrictEqual(receipt, {
 		ok: true,
 		id: invoice,
 		received_on: "2026-01-20",
+		engine_receipt: true,
 	});
-	assert.deepEqual(await result(send, paid), { ...receipt, replayed: true });
+	assert.ok(
+		typeof receipt.base_version === "number" && receipt.base_version > version,
+	);
+	assert.deepEqual(await rpcResult(send, paid), { ...receipt, replayed: true });
 	assert.partialDeepStrictEqual(await tracker(), {
 		status: "received",
 		commission_invoiced_on: before.commission_invoiced_on,
@@ -780,8 +806,8 @@ test("Invoices keeps the chronology and shows one paid receipt after replay", as
 	});
 });
 
-test("Directory and Search keep typed links, shared relationships and activity", async () => {
-	const send = screen();
+test("Directory and Search keep typed links, shared relationships and activity", async (t) => {
+	const send = screen(t);
 	for (const [kind, id, ref] of [
 		["clients", client, "C-701"],
 		["vendors", vendor, "V-702"],
@@ -836,8 +862,8 @@ test("Directory and Search keep typed links, shared relationships and activity",
 	);
 });
 
-test("Doc keeps private conversations private and the viewer opens the requested document version", async () => {
-	const send = screen();
+test("Doc keeps private conversations private and the viewer opens the requested document version", async (t) => {
+	const send = screen(t);
 	const question = "Example private screen test";
 	const asked = record(
 		await result(
