@@ -21,6 +21,7 @@ import {
 	homeWhy,
 } from "./home-steps.ts";
 import { homeTitle, shortHomeTitle } from "./home-title.ts";
+import { stagePartnerPing } from "./live/partner-ping.ts";
 import type { DB } from "./next-database.d.ts";
 import { ACTING_USER } from "./next-save.ts";
 import { type Fitted, fitting, isUuid } from "./request-shape.ts";
@@ -461,6 +462,7 @@ export async function savePartnerAsk(
 			${source.kind === "assignment" ? source.next_step_id : null},
 			${source.kind === "assignment" ? source.change_id : null})
 	`.execute(tx);
+	await stagePartnerPing(tx, { id, recipient });
 	return id;
 }
 

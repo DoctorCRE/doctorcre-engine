@@ -1,4 +1,5 @@
 import { sql, type Transaction } from "kysely";
+import { collectPartnerPings } from "./live/partner-ping.ts";
 import { livePublishContext, publishLiveNotices } from "./live/publish.ts";
 import { changeNotices, type LiveChange } from "./live/topics.ts";
 import type { DB } from "./next-database.d.ts";
@@ -36,7 +37,7 @@ export async function nextTransaction<T>(
 	const db = connect<DB>(connectionString);
 	const settings = modes[mode];
 	const live = mode === "save" ? livePublishContext.getStore() : undefined;
-	const { result, changes } = await db
+	const { result, changes, partnerPings } = await db
 		.transaction()
 		.setIsolationLevel(settings.isolation)
 		.setAccessMode(settings.access)
@@ -63,6 +64,7 @@ export async function nextTransaction<T>(
 			return {
 				result,
 				changes: start ? await collectChanges(tx, start.id ?? "0") : [],
+				partnerPings: start ? await collectPartnerPings(tx) : [],
 			};
 		})
 		.finally(() => db.destroy());
@@ -74,7 +76,7 @@ export async function nextTransaction<T>(
 		);
 		await publishLiveNotices(
 			live,
-			changes.flatMap(changeNotices),
+			[...changes.flatMap(changeNotices), ...partnerPings],
 			replyDueAt === Infinity ? undefined : replyDueAt,
 		);
 	}
