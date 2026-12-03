@@ -1,4 +1,5 @@
 export declare const UI_SOURCE: string;
+export declare const UI_SOURCE_EXTRAS: ReadonlySet<string>;
 export declare const FORM_ENTRY: string;
 export declare const UI_ENTRIES: Record<string, string>;
 export function isUiAsset(path: string): boolean;

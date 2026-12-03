@@ -8,6 +8,11 @@ import { fileURLToPath } from "node:url";
 // bytes compiles committed bytes; React itself resolves from the lockfile's
 // install in this checkout.
 export const UI_SOURCE = "src/ui";
+export const UI_SOURCE_EXTRAS = new Set([
+  'js/boot-mode.js', 'js/business-date.js', 'js/routes.js', 'js/read-budget.mjs',
+  'js/email-action-receipt.mjs', 'js/visibility-poll.mjs', 'js/read-on-resume.mjs',
+  'js/toast.js', 'js/touch-layout.js', 'contracts/client-needs.v1.json',
+]);
 const UI_ENTRY = `${UI_SOURCE}/index.tsx`;
 const INSTALL = fileURLToPath(new URL("../", import.meta.url));
 
@@ -146,7 +151,7 @@ async function buildUi(readSource, options) {
         if (args.kind !== "entry-point" && args.namespace !== "ui-source") return undefined;
         const base = args.kind === "entry-point" ? posix.normalize(args.path)
           : posix.normalize(posix.join(posix.dirname(args.importer), args.path));
-        if (['js/boot-mode.js', 'js/business-date.js', 'js/routes.js', 'js/read-budget.mjs', 'js/email-action-receipt.mjs', 'js/visibility-poll.mjs', 'js/read-on-resume.mjs', 'js/toast.js', 'js/touch-layout.js', 'contracts/client-needs.v1.json'].includes(base)) {
+        if (UI_SOURCE_EXTRAS.has(base)) {
           const contents = await read(base);
           if (contents !== null) return { path: base, namespace: 'ui-source', pluginData: contents };
         }

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
-import { cp, mkdir, readdir, stat } from "node:fs/promises";
+import { appendFile, cp, mkdir, readdir, stat } from "node:fs/promises";
 import { join } from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
@@ -10,7 +10,7 @@ import { temporaryDirectory } from "../scripts/temp-directory.mjs";
 const run = promisify(execFile);
 const root = new URL("../", import.meta.url);
 
-test("standalone browser harnesses prepare bundles together and reuse them on a warm run", async (t) => {
+test("standalone browser suites build missing and stale bundles and reuse fresh bundles", async (t) => {
   const out = new URL("out/", root);
   await mkdir(out, { recursive: true });
   const checkout = temporaryDirectory(fileURLToPath(new URL("browser-assets-", out)), t);
@@ -18,6 +18,7 @@ test("standalone browser harnesses prepare bundles together and reuse them on a 
   const files = [
     "contracts/client-needs.v1.json",
     "js",
+    "package-lock.json",
     "scripts/chromium-safety-args.mjs",
     "scripts/fixture-server.mjs",
     "scripts/temp-directory.mjs",
@@ -42,10 +43,12 @@ test("standalone browser harnesses prepare bundles together and reuse them on a 
   const script = `
     import assert from 'node:assert/strict';
     await import('./test/browser-harness.mjs');
-    const { mountClientAnniversaries } = await import('./js/ui-client-anniversaries.generated.js');
+    const { mountClientAnniversaries, bundleRevision } = await import('./js/ui-client-anniversaries.generated.js');
     assert.equal(typeof mountClientAnniversaries, 'function');
+    assert.equal(bundleRevision ?? '', process.argv[1]);
   `;
-  const standalone = () => run(process.execPath, ["--input-type=module", "--eval", script], { cwd: checkout });
+  const standalone = (revision = "") =>
+    run(process.execPath, ["--input-type=module", "--eval", script, revision], { cwd: checkout });
   const bundles = async () => {
     const generated = (await readdir(join(checkout, "js"))).filter((name) => name.endsWith(".generated.js")).sort();
     return Promise.all(
@@ -63,4 +66,7 @@ test("standalone browser harnesses prepare bundles together and reuse them on a 
   assert.ok(before.some(({ name }) => name.startsWith("ui-shared-")));
   await standalone();
   assert.deepEqual(await bundles(), before);
+
+  await appendFile(join(checkout, "src/ui/client-anniversaries.tsx"), '\nexport const bundleRevision = "edited";\n');
+  await standalone("edited");
 });
