@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { after, before, test } from "node:test";
+import type { LivePublishEnv } from "../live/publish.ts";
 import { isArguments } from "../save-door.ts";
 import { readSchema } from "../test-copy.ts";
 import { doorTest } from "../test-door.ts";
@@ -83,13 +84,16 @@ async function change(
 	id: string,
 	user: string,
 	body: object,
-	headers: HeadersInit = {},
+	{
+		headers = {},
+		...bindings
+	}: LivePublishEnv & { headers?: HeadersInit } = {},
 ) {
 	const response = await request(
 		{ user },
 		`leads/${id}/changes`,
 		{ method: "POST", body: JSON.stringify(body), headers },
-		switched,
+		{ ...switched, ...bindings },
 	);
 	const answer: unknown = await response.json();
 	assert.ok(isArguments(answer));
@@ -150,6 +154,92 @@ test("either partner can clear shared email attention without claiming the lead"
 		200,
 	);
 	await assertState(id, false, "joe", "dell");
+});
+
+async function newEmailCount() {
+	const response = await request(
+		{ user: "joe" },
+		"leads/counts",
+		{ method: "GET" },
+		switched,
+	);
+	assert.equal(response.status, 200);
+	const body: unknown = await response.json();
+	assert.ok(isArguments(body) && typeof body.new_from_email === "number");
+	return body.new_from_email;
+}
+
+for (const status of [204, 503]) {
+	test(
+		status === 204
+			? "email acknowledgement publishes after commit and a repeat stays silent"
+			: "a failed live publish leaves email acknowledgement committed",
+		async (t) => {
+			if (status === 503) t.mock.method(console, "error", () => {});
+			const id = await emailLead();
+			const { base_version } = await open(id, "dell", "drawer");
+			const before = await newEmailCount();
+			const attempts: unknown[] = [];
+			const live: LivePublishEnv = {
+				LIVE_CHANNEL: {
+					getByName: () => ({
+						async fetch(req) {
+							attempts.push({
+								body: await req.json(),
+								count: await newEmailCount(),
+							});
+							return new Response(null, { status });
+						},
+					}),
+				},
+			};
+			const acknowledge = (user: Partner) =>
+				change(
+					id,
+					user,
+					command("acknowledge_email", user, base_version),
+					live,
+				);
+
+			assert.equal((await acknowledge("dell")).status, 200);
+			assert.deepEqual(
+				attempts,
+				Array.from({ length: status === 204 ? 1 : 3 }, () => ({
+					body: {
+						notices: [
+							{ topic: "lead", id, version: null, audience: { kind: "tabs" } },
+						],
+					},
+					count: before - 1,
+				})),
+			);
+			assert.equal(await newEmailCount(), before - 1);
+
+			attempts.length = 0;
+			assert.equal((await acknowledge("joe")).status, 200);
+			assert.deepEqual(attempts, []);
+		},
+	);
+}
+
+test("an acknowledgement rolled back after its update publishes nothing", async (t) => {
+	const id = await emailLead();
+	const { base_version } = await open(id, "dell", "drawer");
+	const fetch = t.mock.fn(async () => new Response(null, { status: 204 }));
+	await db.query("revoke insert (answer) on save_receipt from engine");
+	try {
+		const result = await change(
+			id,
+			"dell",
+			command("acknowledge_email", "dell", base_version),
+			{ LIVE_CHANNEL: { getByName: () => ({ fetch }) } },
+		);
+		assert.equal(result.status, 503);
+	} finally {
+		await db.query("grant insert (answer) on save_receipt to engine");
+	}
+	assert.equal(fetch.mock.callCount(), 0);
+	assert.equal((await open(id, "joe", "drawer")).new_from_email, true);
 });
 
 test("the drawer identifies the intake email after acknowledgement and among other correspondence", async () => {
@@ -224,7 +314,10 @@ test("email acknowledgement and claim require partner sign-in", async () => {
 	const { base_version } = await open(id, "joe", "board");
 	const acknowledgement = command("acknowledge_email", "joe", base_version);
 	for (const body of [acknowledgement, command("claim", "joe", base_version)]) {
-		assert.equal((await change(id, "joe", body, { Cookie: "" })).status, 401);
+		assert.equal(
+			(await change(id, "joe", body, { headers: { Cookie: "" } })).status,
+			401,
+		);
 		assert.equal((await change(id, "guest", body)).status, 403);
 	}
 	assert.equal((await change(id, "joe", acknowledgement)).status, 200);
