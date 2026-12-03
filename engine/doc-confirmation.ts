@@ -10,7 +10,7 @@ import {
 	saveKnowledgeDraftConfirmation,
 	withoutKnowledgeDraftContext,
 } from "./doc-knowledge-draft.ts";
-import { decideLocalFiling } from "./doc-local-filing.ts";
+import { decideLocalFiling, recordDocDealRefusal } from "./doc-local-filing.ts";
 import { readCanonicalDocMail } from "./doc-mail.ts";
 import { preferenceAnswer, writeDocPreference } from "./doc-preferences.ts";
 import {
@@ -37,11 +37,13 @@ import {
 	publishDocSkillWebsite,
 	skillEdits,
 } from "./doc-skill-results.ts";
+import { failureKind } from "./failure.ts";
 import { DocNotices } from "./live/doc-notices.ts";
 import type { LiveChannelBinding } from "./live/session.ts";
+import { nextTransaction } from "./next-connection.ts";
 import type { DB } from "./next-database.d.ts";
 import { answerNextSave, type NextSaveEnv } from "./next-door.ts";
-import { ACTING_USER } from "./next-save.ts";
+import { ACTING_USER, stampNextSave } from "./next-save.ts";
 import { changePendingDraft, storeReplyDraft } from "./reply-drafts.ts";
 import { fit, isStoredText } from "./request-shape.ts";
 import { SaveRefusal } from "./save.ts";
@@ -178,6 +180,7 @@ export async function confirmDocSave(
 			parsed.edits,
 		);
 	const live = new DocNotices(c.env.LIVE_CHANNEL);
+	let combined: Parameters<typeof recordDocDealRefusal>[1] | undefined;
 	const response = await answerNextSave(
 		c,
 		"doc-confirmation",
@@ -249,11 +252,18 @@ export async function confirmDocSave(
 				);
 			const skill = skillEdits.safeParse(edits).data;
 			if (skill?.kind === "document_template") {
+				if (skill.mode === "both")
+					combined = {
+						turn: turn_id,
+						approval: skill.approval_id,
+						sha256: skill.sha256,
+					};
 				const result = await fileDocTemplateArtifact(tx, c.env, turn_id, skill);
 				await completeDocArtifact(tx, turn_id);
 				if (skill.mode === "both") {
 					const local = await decideLocalFiling(
 						tx,
+						c.env,
 						skill.approval_id,
 						"approve",
 						{
@@ -369,6 +379,25 @@ export async function confirmDocSave(
 		},
 	);
 	if (response.ok) await live.publish();
+	else if (combined && c.env.DATABASE_WRITER) {
+		const attempt = combined;
+		const refusal = new DocNotices(c.env.LIVE_CHANNEL);
+		// The failed Deal transaction has rolled back. A committed receipt still wins if the response was lost.
+		await refusal
+			.afterCommit(
+				nextTransaction(
+					c.env.DATABASE_WRITER.connectionString,
+					"save",
+					refusal.watch(async (tx) => {
+						await stampNextSave(tx, c.get("stamp"));
+						await recordDocDealRefusal(tx, attempt);
+					}),
+				),
+			)
+			.catch((error: unknown) =>
+				console.warn("doc_deal_refusal_failed", failureKind(error)),
+			);
+	}
 	return response;
 }
 

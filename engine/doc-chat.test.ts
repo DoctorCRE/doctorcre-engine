@@ -27,7 +27,7 @@ import {
 	type DocWorkingState,
 	projectDocWorkingState,
 } from "./doc-continuity.ts";
-import { docFileBytes } from "./doc-file-binding.ts";
+import { docFileBytes, docFilingTask } from "./doc-file-binding.ts";
 import { docLinkOwnerTransaction, withDocLink } from "./doc-link.ts";
 import { docLinkPromptBoundary } from "./doc-prompt.ts";
 import {
@@ -4959,3 +4959,167 @@ if (process.platform === "darwin") {
 		}
 	});
 }
+
+test("identical inline proposals have independent reviews and a proved failure can be reviewed on the current claim", async () => {
+	await addApprovals();
+	const credential = await issue(owner);
+	const { turn } = await askDoc();
+	const root = "/fixture/Example Folder";
+	const identity = { device: "1", inode: "2" };
+	const revision = randomUUID();
+	const {
+		rows: [link],
+	} = await db.query<{ id: string }>(
+		`update doc_link set last_seen_at = now(), local_folder = $2
+		where owner_user_id = $1 returning id`,
+		[
+			owner,
+			{
+				canonical_root: root,
+				root_identity: identity,
+				root_revision: revision,
+				status: "ready",
+			},
+		],
+	);
+	assert.ok(link);
+	const setClaim = async () => {
+		const id = randomUUID();
+		await db.query(
+			`update doc_turn set state = 'working', claim_id = $2,
+			claim_until = now() + interval '5 minutes', claim_state = '{"prompt_released":true}'
+			where id = $1`,
+			[turn.id, id],
+		);
+		return id;
+	};
+	const sendMac = (data: object) =>
+		mac.request(
+			"/file-write",
+			{
+				method: "POST",
+				headers: {
+					Authorization: `Bearer ${credential}`,
+					"Doc-Link-Prompt-Boundary": docLinkPromptBoundary,
+				},
+				body: JSON.stringify(data),
+			},
+			{ DATABASE_WRITER: { connectionString } },
+		);
+	const partner = client();
+	const claim_id = await setClaim();
+	const path = "Example inline file.txt";
+	const text = "Exact inline contents";
+	const file = docFileBytes(Buffer.from(text));
+	const propose = async () => {
+		const response = await sendMac({
+			kind: "request",
+			claim_id,
+			path,
+			exact_bytes: { text, ...file },
+		});
+		assert.equal(response.status, 201);
+		return (await response.json<{ id: string }>()).id;
+	};
+	const review = async (operation_id: string, claim_id: string) => {
+		const probe = docFilingTask.parse(
+			await (await sendMac({ kind: "next_filing", claim_id })).json(),
+		);
+		assert.partialDeepStrictEqual(probe, {
+			kind: "probe",
+			operation_id,
+			claim_id,
+			path,
+		});
+		assert.equal(
+			(
+				await sendMac({
+					kind: "probe_result",
+					operation_id,
+					claim_id,
+					result: {
+						link_id: link.id,
+						root_revision: revision,
+						relative_path: path,
+						canonical_target: `${root}/${path}`,
+						root_identity: identity,
+						parent_identity: identity,
+						intent: { kind: "create", expected: "absent" },
+					},
+				})
+			).status,
+			204,
+		);
+		return z
+			.object({ approval_id: z.uuid() })
+			.parse(await partner(`/local-filing/${operation_id}`, 200)).approval_id;
+	};
+	const decide = (approval: string, decision: "approve" | "deny") =>
+		partner(`/approvals/${approval}/decision`, 200, {
+			decision,
+			idempotency_key: randomUUID(),
+		});
+
+	const operation_id = await propose();
+	const first = await review(operation_id, claim_id);
+	await decide(first, "approve");
+	const permit = await sendMac({
+		kind: "authorize_local",
+		operation_id,
+		claim_id,
+	});
+	assert.equal(permit.status, 200);
+	const { execution_id } = await permit.json<{ execution_id: string }>();
+	assert.equal(
+		(
+			await sendMac({
+				kind: "local_result",
+				operation_id,
+				claim_id,
+				execution_id,
+				outcome: { reason: "write_failed" },
+			})
+		).status,
+		204,
+	);
+	const second = await propose();
+	assert.notEqual(second, operation_id);
+	const secondApproval = await review(second, claim_id);
+	assert.notEqual(secondApproval, first);
+	await decide(secondApproval, "deny");
+
+	const current = await setClaim();
+	const retry = await partner(`/local-filing/${operation_id}/retry`, 200, {});
+	assert.partialDeepStrictEqual(retry, {
+		operation_id,
+		local: { state: "pending", reason: "resolving_target" },
+		file,
+	});
+	const fresh = await review(operation_id, current);
+	assert.notEqual(fresh, first);
+	assert.equal(
+		(
+			await sendMac({
+				kind: "authorize_local",
+				operation_id,
+				claim_id: current,
+			})
+		).status,
+		404,
+	);
+	await decide(fresh, "approve");
+	assert.equal(
+		(await sendMac({ kind: "authorize_local", operation_id, claim_id })).status,
+		404,
+	);
+	assert.equal(
+		(
+			await sendMac({
+				kind: "authorize_local",
+				operation_id,
+				claim_id: current,
+			})
+		).status,
+		200,
+	);
+});

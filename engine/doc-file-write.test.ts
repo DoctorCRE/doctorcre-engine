@@ -6,6 +6,7 @@ import { watch } from "node:fs";
 import {
 	mkdir,
 	mkdtempDisposable,
+	open,
 	readdir,
 	readFile,
 	realpath,
@@ -227,6 +228,81 @@ if (process.platform === "darwin") {
 		assert.deepEqual(restarted(uncertain, folder, bytes), {
 			reason: "receipt_pending",
 		});
+
+		const lostIntent = task("Lost journal entry.txt");
+		assert.equal(runProcess(lostIntent, "published").status, 75);
+		await unlink(join(journal, lostIntent.operation_id));
+		assert.deepEqual(restarted(lostIntent, folder), {
+			reason: "receipt_pending",
+		});
+		assert.deepEqual(await readFile(lostIntent.target.canonical_target), bytes);
+	});
+
+	test("concurrent Mac writers replay one receipt and refuse a distinct create for the same target", async () => {
+		await using scratch = await mkdtempDisposable(
+			join(tmpdir(), "doc-writer-contenders-"),
+		);
+		const journal = join(scratch.path, "Journal");
+		const folder = chooseDocLocalFolder(scratch.path);
+		assert.ok(!("reason" in folder));
+		const name = "Concurrent example.txt";
+		const target = resolveDocLocalTarget(randomUUID(), folder, name);
+		assert.ok(!("reason" in target));
+		const bytes = Buffer.from("Concurrent synthetic bytes");
+		const file = {
+			name,
+			format: "text",
+			mime_type: "text/plain",
+			...docFileBytes(bytes),
+		};
+		const operation_id = randomUUID();
+		const program = `
+			import { readFileSync } from 'node:fs';
+			import { openDocLocalWriter } from ${JSON.stringify(new URL("../scripts/doc-local-writer.ts", import.meta.url).href)};
+			const { job, folder, journal, bytes } = JSON.parse(readFileSync(0, 'utf8'));
+			console.log(JSON.stringify(openDocLocalWriter(journal)(job, folder, Buffer.from(bytes, 'base64'))));
+		`;
+		async function write(id: string, destination = target) {
+			const child = spawn(process.execPath, [
+				"--input-type=module",
+				"-e",
+				program,
+			]);
+			const output = new Response(Readable.toWeb(child.stdout)).text();
+			child.stdin.end(
+				JSON.stringify({
+					job: { operation_id: id, target: destination, file },
+					folder,
+					journal,
+					bytes: bytes.toString("base64"),
+				}),
+			);
+			assert.deepEqual(await once(child, "close"), [0, null]);
+			return JSON.parse(await output);
+		}
+		const [first, duplicate] = await Promise.all([
+			write(operation_id),
+			write(operation_id),
+		]);
+		assert.ok("receipt" in first);
+		assert.deepEqual(duplicate, first);
+		assert.deepEqual(await readFile(target.canonical_target), bytes);
+		const other = resolveDocLocalTarget(
+			target.link_id,
+			folder,
+			"Second concurrent example.txt",
+		);
+		assert.ok(!("reason" in other));
+		const results = await Promise.all([
+			write(randomUUID(), other),
+			write(randomUUID(), other),
+		]);
+		assert.equal(results.filter((result) => "receipt" in result).length, 1);
+		assert.deepEqual(
+			results.find((result) => "reason" in result),
+			{ reason: "target_conflict" },
+		);
+		assert.deepEqual(await readFile(other.canonical_target), bytes);
 	});
 
 	test("the Mac writer refuses an escaped parent, a collision and an unsafe replacement", async () => {
@@ -337,21 +413,28 @@ if (process.platform === "darwin") {
 			const watcher = watch(parent, (_event, filename) => {
 				if (filename === `.doc-${operation}.tmp`) staged.resolve();
 			});
-			const helper = spawn(join(journal, "doc-local-publish"), [
-				folder.canonical_root,
-				target.relative_path,
-				target.root_identity.device,
-				target.root_identity.inode,
-				target.parent_identity.device,
-				target.parent_identity.inode,
-				file.sha256,
-				String(file.byte_count),
-				journal,
-				operation,
-				"create",
-				parent,
-			]);
-			const output = new Response(Readable.toWeb(helper.stdout)).text();
+			await using lock = await open(join(journal, ".writer-lock"), "r+");
+			const helper = spawn(
+				join(journal, "doc-local-publish"),
+				[
+					folder.canonical_root,
+					target.relative_path,
+					target.root_identity.device,
+					target.root_identity.inode,
+					target.parent_identity.device,
+					target.parent_identity.inode,
+					file.sha256,
+					String(file.byte_count),
+					journal,
+					operation,
+					"create",
+					parent,
+				],
+				{ stdio: ["pipe", "pipe", "pipe", lock.fd] },
+			);
+			const { stdin, stdout } = helper;
+			assert.ok(stdin && stdout);
+			const output = new Response(Readable.toWeb(stdout)).text();
 			const closed = once(helper, "close");
 			try {
 				await Promise.race([
@@ -361,7 +444,7 @@ if (process.platform === "darwin") {
 					),
 				]);
 				await change();
-				helper.stdin.end(bytes);
+				stdin.end(bytes);
 				assert.deepEqual(await closed, [0, null]);
 				return (await output).trim();
 			} finally {

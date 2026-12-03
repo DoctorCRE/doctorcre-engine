@@ -3281,7 +3281,7 @@ const localFiling = localStart.extend({
   download_href: z.string(),
   local: z.discriminatedUnion("state", [
     z.object({ state: z.enum(["pending", "failed"]), reason: z.string() }),
-    z.object({ state: z.enum(["review", "denied"]) }),
+    z.object({ state: z.enum(["review", "denied", "blocked_by_deal"]) }),
     z.object({ state: z.literal("saved"), receipt: z.object({ relative_path: z.string() }) }),
   ]),
 });
@@ -3320,7 +3320,9 @@ function LocalFilingCard({
   const [notice, setNotice] = useState("");
   const [busy, setBusy] = useState(false);
   const [path, setPath] = useState("");
-  const decision = useRef<{ approval: string; idempotency_key: string } | undefined>(undefined);
+  const decision = useRef<{ approval: string; choice: "approve" | "deny"; idempotency_key: string } | undefined>(
+    undefined,
+  );
   const base = `/local-filing/${id}`;
   const state = filing?.local.state;
   useEffect(() => {
@@ -3347,22 +3349,26 @@ function LocalFilingCard({
   const reason = "reason" in local ? local.reason : undefined;
   const freshPath = reason === "target_conflict" || reason === "replace_unavailable" || reason === "path_rejected";
   const awaitingBoth = filing.mode === "both" && !deal;
-  async function approve() {
+  async function decide(choice: "approve" | "deny") {
     if (!approval_id || busy) return;
     setBusy(true);
     setNotice("");
     try {
-      if (awaitingBoth && onBoth) await onBoth(approval_id);
+      if (choice === "approve" && awaitingBoth && onBoth) await onBoth(approval_id);
       else {
-        if (decision.current?.approval !== approval_id)
-          decision.current = { approval: approval_id, idempotency_key: crypto.randomUUID() };
+        if (decision.current?.approval !== approval_id || decision.current.choice !== choice)
+          decision.current = { approval: approval_id, choice, idempotency_key: crypto.randomUUID() };
         await docFetch(`/approvals/${approval_id}/decision`, approvalReceipt, {
-          body: { decision: "approve", idempotency_key: decision.current.idempotency_key },
+          body: { decision: choice, idempotency_key: decision.current.idempotency_key },
         });
       }
       setFiling(await docFetch(base, localFiling, { boundRead: true }));
     } catch {
-      setNotice("Couldn’t confirm the local save. Check its status and try again.");
+      setNotice(
+        choice === "deny"
+          ? "Couldn’t decline the local save. Try again."
+          : "Couldn’t confirm the local save. Check its status and try again.",
+      );
     } finally {
       setBusy(false);
     }
@@ -3390,7 +3396,8 @@ function LocalFilingCard({
         <p role="status">Saved to local folder · {local.receipt.relative_path}</p>
       ) : (
         <>
-          {local.state === "review" && target && (
+          {local.state === "blocked_by_deal" && <p role="status">Local save blocked because the Deal filing failed.</p>}
+          {(local.state === "review" || local.state === "blocked_by_deal") && target && (
             <>
               <p>
                 {file.name} · {file.format.toUpperCase()}
@@ -3405,9 +3412,16 @@ function LocalFilingCard({
                 type="button"
                 className="btn btn-primary"
                 disabled={!reviewed || busy}
-                onClick={() => void approve()}
+                onClick={() => void decide("approve")}
               >
-                {awaitingBoth ? "Confirm Deal and local folder" : "Confirm local folder"}
+                {local.state === "blocked_by_deal"
+                  ? "Retry Deal and local folder"
+                  : awaitingBoth
+                    ? "Confirm Deal and local folder"
+                    : "Confirm local folder"}
+              </button>
+              <button type="button" className="btn" disabled={busy} onClick={() => void decide("deny")}>
+                Decline local save
               </button>
             </>
           )}
@@ -6094,7 +6108,11 @@ function DocChat() {
                         }
                         storage={storage}
                         onSaved={saveConfirmation}
-                        macFolder={macStatus?.localFolder}
+                        macFolder={
+                          macStatus?.status === "mac_off" || macStatus?.status === "not_set_up"
+                            ? undefined
+                            : macStatus?.localFolder
+                        }
                         localFilingId={turn.local_filing_id}
                       />
                     )}

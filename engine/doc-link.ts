@@ -60,6 +60,18 @@ type DocLinkState = {
 };
 
 const recentClaim = sql<boolean>`last_seen_at >= statement_timestamp() - interval '30 seconds'`;
+export const docLinkRecentlySeen = sql<boolean>`(${recentClaim}) is true`;
+
+export async function docLinkOnline(
+	binding: LiveChannelBinding | undefined,
+	credentialHash: string,
+	recentlySeen: boolean,
+) {
+	return (
+		recentlySeen ||
+		(binding ? await liveMacPresent(binding, credentialHash) : false)
+	);
+}
 type LiveMacGrace = { credentialHash: string } & (
 	| { ready: boolean }
 	| { readyFor: DocLiveReady }
@@ -248,14 +260,11 @@ export async function docLinkPresence(
 					.where("owner_user_id", "=", owner)
 					.executeTakeFirst()
 			: undefined;
-	const socketOpen =
-		binding &&
-		current &&
-		(await liveMacPresent(binding, current.credential_hash));
+	const online =
+		recent_claim ||
+		(current && (await docLinkOnline(binding, current.credential_hash, false)));
 	const status =
-		link.status === "mac_off" && settings && (recent_claim || socketOpen)
-			? "ready"
-			: link.status;
+		link.status === "mac_off" && settings && online ? "ready" : link.status;
 	const providers = await readDocCatalog(tx, owner);
 	const publicReason = settings ? reportedDocLinkReason(reason) : reason;
 	const folderLink =

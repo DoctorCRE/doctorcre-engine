@@ -22,11 +22,13 @@ import {
 	documentTemplateArtifact,
 	templateMime,
 } from "./doc-file-templates.ts";
+import { docLinkOnline, docLinkRecentlySeen } from "./doc-link.ts";
 import {
 	type DocSkillBindings,
 	readDocSkillBytes,
 } from "./doc-skill-results.ts";
 import { recordDocTurnChange, recordDocWorkReady } from "./live/doc-notices.ts";
+import type { LiveChannelBinding } from "./live/session.ts";
 import type { DB } from "./next-database.d.ts";
 import { ACTING_USER } from "./next-save.ts";
 import { SaveRefusal } from "./save.ts";
@@ -48,7 +50,7 @@ type Filing = {
 	approval_id: string | null;
 	deal_receipt: JsonObject | null;
 	execution_id: string | null;
-	outcome: DocLocalOutcome | null;
+	outcome: DocLocalOutcome | { reason: "blocked_by_deal" } | null;
 };
 const json = (data: unknown) => sql`${JSON.stringify(data)}::jsonb`;
 const expiry = sql`clock_timestamp() + interval '5 minutes'`;
@@ -66,8 +68,13 @@ function fail(status: 404 | 409 | 503, error: Refusal["error"]): never {
 async function link(tx: Tx) {
 	const {
 		rows: [row],
-	} = await sql<{ id: string; local_folder: unknown; online: boolean }>`
-		select id, local_folder, coalesce(last_seen_at > clock_timestamp() - interval '30 seconds', false) as online
+	} = await sql<{
+		id: string;
+		local_folder: unknown;
+		credential_hash: string;
+		recently_seen: boolean;
+	}>`
+		select id, local_folder, credential_hash, ${docLinkRecentlySeen} as recently_seen
 		from doc_link where owner_user_id = ${ACTING_USER}
 	`.execute(tx);
 	return (
@@ -170,7 +177,7 @@ async function insertFiling(
 
 export async function startDocTemplateFiling(
 	tx: Tx,
-	env: DocSkillBindings,
+	env: DocSkillBindings & { LIVE_CHANNEL?: LiveChannelBinding },
 	turn: string,
 	input: z.infer<typeof docFilingStart>,
 ) {
@@ -192,7 +199,14 @@ export async function startDocTemplateFiling(
 	if (input.mode === "both" && source.confirmation_key)
 		fail(409, "already_confirmed");
 	const mac = await link(tx);
-	if (!mac?.folder || !mac.online || mac.folder.status !== "ready")
+	if (
+		mac?.folder?.status !== "ready" ||
+		!(await docLinkOnline(
+			env.LIVE_CHANNEL,
+			mac.credential_hash,
+			mac.recently_seen,
+		))
+	)
 		fail(409, "doc_approval_unavailable");
 	const existing = (
 		await sql<Filing>`select *, expires_at > clock_timestamp() as current
@@ -205,11 +219,13 @@ export async function startDocTemplateFiling(
 		if (
 			existing.requested_path !== input.path ||
 			!existing.current ||
-			existing.outcome ||
+			(existing.outcome &&
+				(!("reason" in existing.outcome) ||
+					existing.outcome.reason !== "blocked_by_deal")) ||
 			decision?.revoked ||
 			decision?.decision === "deny"
 		)
-			await retryDocLocalFiling(tx, existing.id, input.path);
+			await retryDocLocalFiling(tx, existing.id, env.LIVE_CHANNEL, input.path);
 		return { operation_id: existing.id };
 	}
 	const { bytes } = await readDocSkillBytes(env, turn, file.sha256);
@@ -254,15 +270,6 @@ export async function startDocInlineFiling(
 		)
 	).rows[0];
 	if (!turn) return;
-	const existing = (
-		await sql<{
-			id: string;
-		}>`select id from doc_local_filing where turn_id = ${turn.id}
-		and claim_id = ${claim} and requested_path = ${path} and file ->> 'sha256' = ${inline.sha256}`.execute(
-			tx,
-		)
-	).rows[0];
-	if (existing) return { id: existing.id };
 	const name = posix.basename(path);
 	if (!name || name.length > 255) return;
 	const extension = posix.extname(name).slice(1).toLowerCase();
@@ -402,7 +409,7 @@ export async function runDocFilingCommand(
 		if (
 			!filing.outcome ||
 			("reason" in filing.outcome &&
-				filing.outcome.reason === "receipt_pending")
+				(filing.outcome.reason === "receipt_pending" || "receipt" in result))
 		)
 			await setOutcome(tx, filing, result);
 		return ok();
@@ -458,6 +465,7 @@ export async function runDocFilingCommand(
 		).rows.length
 	)
 		return;
+	if (!(await exactBytes(tx, env, filing))) return;
 	const execution_id = randomUUID();
 	await sql`update doc_local_filing set execution_id = ${execution_id} where id = ${filing.id}`.execute(
 		tx,
@@ -471,6 +479,7 @@ export async function runDocFilingCommand(
 
 export async function decideLocalFiling(
 	tx: Tx,
+	env: DocSkillBindings,
 	approvalId: string,
 	decision: "approve" | "deny",
 	both?: { turn: string; sha256: string; deal: JsonObject },
@@ -500,24 +509,52 @@ export async function decideLocalFiling(
 		tx,
 	);
 	if (!saved.rows.length) fail(409, "doc_approval_decided");
+	if (decision === "approve" && !both && !(await exactBytes(tx, env, row)))
+		fail(409, "target_changed");
 	if (decision === "approve")
 		await sql`insert into doc_grant (id, owner_user_id) values (${approvalId}, ${ACTING_USER})`.execute(
 			tx,
 		);
 	if (both)
-		await sql`update doc_local_filing set deal_receipt = ${json(both.deal)} where id = ${row.id}`.execute(
+		await sql`update doc_local_filing set deal_receipt = ${json(both.deal)}, outcome = null where id = ${row.id}`.execute(
 			tx,
 		);
 	notify(tx, row.turn_id, decision === "approve");
 	return { id: approvalId, decision, operation_id: row.id };
 }
 
-export async function readDocLocalStatus(tx: Tx, id: string) {
+export async function recordDocDealRefusal(
+	tx: Tx,
+	input: { turn: string; approval: string; sha256: string },
+) {
+	const result =
+		await sql`update doc_local_filing o set outcome = '{"reason":"blocked_by_deal"}'::jsonb
+		where o.owner_user_id = ${ACTING_USER} and o.turn_id = ${input.turn}
+		and o.approval_id = ${input.approval} and o.file ->> 'sha256' = ${input.sha256}
+		and o.mode = 'both' and o.deal_receipt is null and o.outcome is null
+		and exists (select from doc_approval_request a where a.id = o.approval_id and a.decision is null)`.execute(
+			tx,
+		);
+	if (result.numAffectedRows) notify(tx, input.turn);
+}
+
+export async function readDocLocalStatus(
+	tx: Tx,
+	id: string,
+	binding?: LiveChannelBinding,
+) {
 	const row = await getFiling(tx, id);
 	if (!row) fail(404, "not_found");
 	const approval = await grant(tx, row);
 	const mac = await link(tx);
 	const pending = (reason: string) => ({ state: "pending", reason });
+	const pendingOnMac = async (reason: string) =>
+		pending(
+			mac &&
+				(await docLinkOnline(binding, mac.credential_hash, mac.recently_seen))
+				? reason
+				: "mac_offline",
+		);
 	const failed = (reason: DocLocalFailure) => ({ state: "failed", reason });
 	const outcome = row.outcome;
 	const local =
@@ -526,7 +563,12 @@ export async function readDocLocalStatus(tx: Tx, id: string) {
 			: outcome
 				? outcome.reason === "receipt_pending"
 					? pending(outcome.reason)
-					: failed(outcome.reason)
+					: outcome.reason === "blocked_by_deal"
+						? {
+								state:
+									approval?.decision === "deny" ? "denied" : "blocked_by_deal",
+							}
+						: failed(outcome.reason)
 				: row.execution_id
 					? pending("receipt_pending")
 					: approval?.decision === "deny"
@@ -538,14 +580,12 @@ export async function readDocLocalStatus(tx: Tx, id: string) {
 								: !mac || mac.id !== row.link_id
 									? failed("claim_superseded")
 									: !row.target
-										? pending(mac.online ? "resolving_target" : "mac_offline")
+										? await pendingOnMac("resolving_target")
 										: !validTarget(row.target, mac)
 											? failed("root_changed")
 											: !approval?.decision
 												? { state: "review" }
-												: pending(
-														mac.online ? "work_in_progress" : "mac_offline",
-													);
+												: await pendingOnMac("work_in_progress");
 	return {
 		operation_id: row.id,
 		mode: row.mode,
@@ -559,7 +599,12 @@ export async function readDocLocalStatus(tx: Tx, id: string) {
 	};
 }
 
-export async function retryDocLocalFiling(tx: Tx, id: string, path?: string) {
+export async function retryDocLocalFiling(
+	tx: Tx,
+	id: string,
+	binding?: LiveChannelBinding,
+	path?: string,
+) {
 	const row = await getFiling(tx, id, true);
 	if (!row) fail(404, "not_found");
 	if (
@@ -567,18 +612,18 @@ export async function retryDocLocalFiling(tx: Tx, id: string, path?: string) {
 		(row.execution_id &&
 			(!row.outcome || row.outcome.reason === "receipt_pending"))
 	)
-		return readDocLocalStatus(tx, id);
+		return readDocLocalStatus(tx, id, binding);
 	const approval = await grant(tx, row);
 	const mac = await link(tx);
 	if (
 		!mac?.folder ||
-		!mac.online ||
 		mac.id !== row.link_id ||
-		mac.folder.status !== "ready"
+		mac.folder.status !== "ready" ||
+		!(await docLinkOnline(binding, mac.credential_hash, mac.recently_seen))
 	)
-		return readDocLocalStatus(tx, id);
+		return readDocLocalStatus(tx, id, binding);
 	if (row.mode === "both" && !row.deal_receipt && path === undefined)
-		return readDocLocalStatus(tx, id);
+		return readDocLocalStatus(tx, id, binding);
 	const stale = await staleClaim(tx, row);
 	if (
 		!path &&
@@ -591,17 +636,26 @@ export async function retryDocLocalFiling(tx: Tx, id: string, path?: string) {
 		await sql`update doc_local_filing set outcome = null, execution_id = null where id = ${id}`.execute(
 			tx,
 		);
-	} else if (!row.inline_bytes || !stale) {
+	} else {
+		const claim = row.inline_bytes
+			? (
+					await sql<{ claim_id: string }>`select t.claim_id from doc_turn t
+				where t.id = ${row.turn_id} and t.state = 'working' and ${liveWindow} for update`.execute(
+						tx,
+					)
+				).rows[0]?.claim_id
+			: randomUUID();
+		if (!claim) return readDocLocalStatus(tx, id, binding);
 		if (row.inline_bytes && approval?.decision === null)
 			await sql`update doc_approval_request set decision = 'deny' where id = ${row.approval_id} and decision is null`.execute(
 				tx,
 			);
-		await sql`update doc_local_filing set claim_id = ${row.inline_bytes ? row.claim_id : randomUUID()}, expires_at = ${expiry},
+		await sql`update doc_local_filing set claim_id = ${claim}, expires_at = ${expiry},
 			requested_path = ${path ?? row.requested_path}, target = null, approval_id = null, outcome = null, execution_id = null
 			where id = ${id}`.execute(tx);
 	}
 	notify(tx, row.turn_id, true);
-	return readDocLocalStatus(tx, id);
+	return readDocLocalStatus(tx, id, binding);
 }
 
 export async function downloadDocLocalFiling(

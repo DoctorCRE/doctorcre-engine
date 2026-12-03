@@ -10,6 +10,7 @@ import {
 	isCompleteWordDocument,
 	templateMime,
 } from "./doc-file-templates.ts";
+import { docLinkOwnerTransaction, docLinkPresence } from "./doc-link.ts";
 import { docLinkPromptBoundary } from "./doc-prompt.ts";
 import {
 	type DocSkillBindings,
@@ -47,6 +48,13 @@ import {
 } from "./test-doc-file-templates.ts";
 import worker from "./worker.ts";
 
+Object.assign(globalThis, {
+	FixedLengthStream: class extends TransformStream {
+		constructor(_length: number) {
+			super();
+		}
+	},
+});
 async function approvedClause(
 	templateKey: string,
 	slug: string,
@@ -360,13 +368,6 @@ test("Word drafting gates the read, coalesces split runs, injects clauses, and d
 	assert.equal((await get()).status, 409);
 	await assert.rejects(file(), changed);
 	files.set(stagedKey, staged);
-	Object.assign(globalThis, {
-		FixedLengthStream: class extends TransformStream {
-			constructor(_length: number) {
-				super();
-			}
-		},
-	});
 	const filed = await file();
 	assert.deepEqual(filed, await file());
 	assert.equal(filed.kind, "document_template");
@@ -503,11 +504,9 @@ test("Excel drafting returns a formula refusal without staging and serves the su
 	);
 });
 
-test("combined filing commits the Deal before local authorization and retries only the Mac leg", async () => {
+async function localTemplateFixture({ inaccessible = false } = {}) {
 	await addApprovals();
-	const {
-		ref: { id: deal_id },
-	} = await sharedDeal("Example combined filing");
+	const deal_id = inaccessible ? randomUUID() : (await sharedDeal()).ref.id;
 	const turn = randomUUID();
 	const bytes = word(documentXml(paragraph(run("Example exact file"))));
 	const { sha256, byte_count } = docFileBytes(bytes);
@@ -552,6 +551,7 @@ test("combined filing commits the Deal before local authorization and retries on
 		],
 	);
 	assert.ok(macLink);
+	const link_id = macLink.id;
 	const partner = docClientRequest("joe", connectionString, bindings);
 	const sendMac = (command: object, token = credential) =>
 		worker.request(
@@ -566,36 +566,79 @@ test("combined filing commits the Deal before local authorization and retries on
 			},
 			{ ...bindings, DATABASE_WRITER: { connectionString } },
 		);
-	const response = await partner(`/turns/${turn}/local-filing`, {
-		mode: "both",
-		path: name,
+	async function review(mode: "local_only" | "both", client = partner) {
+		const response = await client(`/turns/${turn}/local-filing`, {
+			mode,
+			path: name,
+			sha256,
+		});
+		assert.equal(response.status, 201, await response.clone().text());
+		const { operation_id } = await response.json<{ operation_id: string }>();
+		const statusPath = `/local-filing/${operation_id}`;
+		const probe = docFilingTask.parse(
+			await (await sendMac({ kind: "next_filing" })).json(),
+		);
+		assert.equal(probe.kind, "probe");
+		assert.equal(probe.operation_id, operation_id);
+		const ids = { operation_id, claim_id: probe.claim_id };
+		const target = {
+			link_id,
+			root_revision,
+			relative_path: name,
+			canonical_target: `${root}/${name}`,
+			root_identity: identity,
+			parent_identity: identity,
+			intent: { kind: "create", expected: "absent" },
+		};
+		assert.equal(
+			(await sendMac({ kind: "probe_result", ...ids, result: target })).status,
+			204,
+		);
+		const { approval_id } = await (await client(statusPath)).json<{
+			approval_id: string;
+		}>();
+		return { operation_id, statusPath, ids, target, approval_id };
+	}
+	return {
+		turn,
+		deal_id,
+		bytes,
 		sha256,
-	});
-	assert.equal(response.status, 201, await response.clone().text());
-	const { operation_id } = await response.json<{ operation_id: string }>();
-	const statusPath = `/local-filing/${operation_id}`;
-	const probe = docFilingTask.parse(
-		await (await sendMac({ kind: "next_filing" })).json(),
-	);
-	assert.equal(probe.kind, "probe");
-	assert.equal(probe.operation_id, operation_id);
-	const ids = { operation_id, claim_id: probe.claim_id };
-	const target = {
-		link_id: macLink.id,
-		root_revision,
-		relative_path: name,
-		canonical_target: `${root}/${name}`,
-		root_identity: identity,
-		parent_identity: identity,
-		intent: { kind: "create", expected: "absent" },
+		byte_count,
+		name,
+		bindings,
+		files,
+		staged,
+		stored,
+		alternate,
+		identity,
+		macLink,
+		partner,
+		sendMac,
+		review,
 	};
-	assert.equal(
-		(await sendMac({ kind: "probe_result", ...ids, result: target })).status,
-		204,
-	);
-	const { approval_id } = await (await partner(statusPath)).json<{
-		approval_id: string;
-	}>();
+}
+
+test("combined filing commits the Deal before local authorization and retries only the Mac leg", async () => {
+	const {
+		turn,
+		deal_id,
+		bytes,
+		sha256,
+		byte_count,
+		name,
+		bindings,
+		files,
+		staged,
+		stored,
+		alternate,
+		identity,
+		macLink,
+		partner,
+		sendMac,
+		review,
+	} = await localTemplateFixture();
+	const { operation_id, statusPath, ids, approval_id } = await review("both");
 	assert.equal((await sendMac({ kind: "local_bytes", ...ids })).status, 404);
 	assert.equal(
 		(await sendMac({ kind: "authorize_local", ...ids })).status,
@@ -623,6 +666,11 @@ test("combined filing commits the Deal before local authorization and retries on
 		edits: { ...confirmation.edits, deal_id: randomUUID() },
 	});
 	assert.equal(wrong.status, 409, await wrong.clone().text());
+	assert.equal((await wrong.json<{ error: string }>()).error, "target_changed");
+	assert.deepEqual(
+		(await (await partner(statusPath)).json<{ local: unknown }>()).local,
+		{ state: "blocked_by_deal" },
+	);
 	assert.equal((await sendMac({ kind: "next_filing" })).status, 204);
 	const saved = await partner(confirmPath, confirmation);
 	assert.equal(saved.status, 200, await saved.clone().text());
@@ -645,6 +693,16 @@ test("combined filing commits the Deal before local authorization and retries on
 	assert.equal(
 		(await sendMac({ kind: "local_bytes", ...ids, claim_id: randomUUID() }))
 			.status,
+		404,
+	);
+	files.delete(staged);
+	assert.equal(
+		(await sendMac({ kind: "authorize_local", ...ids })).status,
+		404,
+	);
+	files.set(staged, { ...stored, data: Buffer.alloc(byte_count) });
+	assert.equal(
+		(await sendMac({ kind: "authorize_local", ...ids })).status,
 		404,
 	);
 	files.delete(staged);
@@ -696,12 +754,38 @@ test("combined filing commits the Deal before local authorization and retries on
 		execution_id,
 		outcome: { receipt },
 	};
+	const pending = await sendMac({
+		...ack,
+		outcome: { reason: "receipt_pending" },
+	});
+	assert.equal(pending.status, 204);
+	const unrebound = await (
+		await partner(`${statusPath}/retry`, { path: "Second destination.docx" })
+	).json<{
+		target: { relative_path: string };
+		local: unknown;
+	}>();
+	assert.equal(unrebound.target.relative_path, name);
+	assert.deepEqual(unrebound.local, {
+		state: "pending",
+		reason: "receipt_pending",
+	});
+	const recover = docFilingTask.parse(
+		await (await sendMac({ kind: "next_filing" })).json(),
+	);
+	assert.equal(
+		recover.kind === "local_filing" && recover.execution_id,
+		execution_id,
+	);
+	const failure = { ...ack, outcome: { reason: "write_failed" } };
+	assert.equal((await sendMac(failure)).status, 204);
 	assert.equal(
 		(await sendMac({ ...ack, execution_id: randomUUID() })).status,
 		404,
 	);
 	assert.equal((await sendMac(ack)).status, 204);
 	assert.equal((await sendMac(ack)).status, 204);
+	assert.equal((await sendMac(failure)).status, 204);
 	const final = await (await partner(`${statusPath}/retry`, {})).json<{
 		deal: unknown;
 		local: unknown;
@@ -713,4 +797,183 @@ test("combined filing commits the Deal before local authorization and retries on
 			.rows,
 		[{ id: result.document_id }],
 	);
+});
+
+test("local-only preview loss refuses approval while denial and exact decision replay work", async () => {
+	const {
+		turn,
+		sha256,
+		name,
+		files,
+		staged,
+		stored,
+		partner,
+		sendMac,
+		review,
+	} = await localTemplateFixture();
+	const { operation_id, statusPath, ids, approval_id } =
+		await review("local_only");
+	const start = await partner(`/turns/${turn}/local-filing`, {
+		mode: "local_only",
+		path: name,
+		sha256,
+	});
+	assert.equal(start.status, 201);
+	assert.deepEqual(await start.json(), { operation_id });
+	const path = `/approvals/${approval_id}/decision`;
+	const approval = { decision: "approve", idempotency_key: randomUUID() };
+	files.delete(staged);
+	assert.equal((await partner(path, approval)).status, 409);
+	files.set(staged, { ...stored, data: Buffer.alloc(stored.data.length) });
+	assert.equal((await partner(path, approval)).status, 409);
+	assert.equal(
+		(await sendMac({ kind: "authorize_local", ...ids })).status,
+		404,
+	);
+	assert.deepEqual(
+		(await (await partner(statusPath)).json<{ local: unknown }>()).local,
+		{ state: "review" },
+	);
+	files.delete(staged);
+	const denial = { decision: "deny", idempotency_key: randomUUID() };
+	const denied = await partner(path, denial);
+	assert.equal(denied.status, 200);
+	assert.deepEqual(await denied.json(), {
+		result: { id: approval_id, decision: "deny", operation_id },
+	});
+	assert.deepEqual(await (await partner(path, denial)).json(), {
+		replayed: true,
+		result: { id: approval_id, decision: "deny", operation_id },
+	});
+
+	files.set(staged, stored);
+	const again = await review("local_only");
+	assert.equal(again.operation_id, operation_id);
+	const newPath = `/approvals/${again.approval_id}/decision`;
+	const approved = await partner(newPath, approval);
+	assert.equal(approved.status, 200);
+	const receipt = await approved.json<object>();
+	files.delete(staged);
+	assert.deepEqual(await (await partner(newPath, approval)).json(), {
+		replayed: true,
+		...receipt,
+	});
+	assert.equal(
+		(await sendMac({ kind: "authorize_local", ...again.ids })).status,
+		404,
+	);
+});
+
+test("a Deal refusal persists the blocked local leg with the Deal-only response", async (t) => {
+	for (const scenario of ["access", "storage", "commit"] as const) {
+		await t.test(scenario, async () => {
+			const {
+				turn,
+				deal_id,
+				sha256,
+				bindings,
+				files,
+				partner,
+				sendMac,
+				review,
+			} = await localTemplateFixture({
+				inaccessible: scenario === "access",
+			});
+			const { ids, statusPath, approval_id } = await review("both");
+			const path = `/turns/${turn}/confirmation`;
+			const edits = { kind: "document_template", deal_id, sha256 };
+			if (scenario === "storage") {
+				bindings.DEAL_DOCUMENTS.put = async () => {
+					throw Error("Fixture R2 failure");
+				};
+			}
+			if (scenario === "commit") {
+				await db.query(`
+					create function reject_test_filing() returns trigger language plpgsql as
+					$$ begin raise exception 'Fixture commit failure'; end $$;
+					create constraint trigger reject_test_filing after insert on document
+						deferrable initially deferred for each row execute function reject_test_filing();
+				`);
+			}
+			try {
+				const deal = await partner(path, {
+					idempotency_key: randomUUID(),
+					edits,
+				});
+				const both = await partner(path, {
+					idempotency_key: randomUUID(),
+					edits: { ...edits, mode: "both", approval_id },
+				});
+				assert.equal(deal.status, scenario === "access" ? 404 : 503);
+				assert.equal(both.status, deal.status);
+				assert.equal(
+					(await both.json<{ error: string }>()).error,
+					(await deal.json<{ error: string }>()).error,
+				);
+				assert.deepEqual(
+					(await (await partner(statusPath)).json<{ local: unknown }>()).local,
+					{ state: "blocked_by_deal" },
+				);
+				assert.equal((await sendMac({ kind: "next_filing" })).status, 204);
+				assert.equal(
+					(await sendMac({ kind: "authorize_local", ...ids })).status,
+					404,
+				);
+				assert.deepEqual(
+					(
+						await db.query("select id from document where deal_id = $1", [
+							deal_id,
+						])
+					).rows,
+					[],
+				);
+				assert.equal(files.has(`sha256/${sha256}`), scenario !== "storage");
+			} finally {
+				if (scenario === "commit")
+					await db.query("drop function reject_test_filing() cascade");
+			}
+		});
+	}
+});
+
+test("an idle live Mac can review a template while a disconnected Mac cannot start it", async () => {
+	const { turn, sha256, name, review, bindings } = await localTemplateFixture();
+	await db.query(
+		"update doc_link set last_seen_at = now() - interval '1 minute' where owner_user_id = $1",
+		[owner],
+	);
+	let online = false;
+	const LIVE_CHANNEL = {
+		getByName() {
+			return {
+				async fetch(request: Request) {
+					return new Response(null, {
+						status: request.method === "HEAD" && !online ? 404 : 204,
+					});
+				},
+			};
+		},
+	};
+	const presence = () =>
+		docLinkOwnerTransaction(connectionString, owner, (tx) =>
+			docLinkPresence(tx, owner, { liveChannel: LIVE_CHANNEL }),
+		);
+	const partner = docClientRequest("joe", connectionString, {
+		...bindings,
+		LIVE_CHANNEL,
+	});
+	assert.equal((await presence()).connected, false);
+	assert.equal(
+		(
+			await partner(`/turns/${turn}/local-filing`, {
+				mode: "local_only",
+				path: name,
+				sha256,
+			})
+		).status,
+		409,
+	);
+	online = true;
+	assert.equal((await presence()).connected, true);
+	await review("local_only", partner);
 });

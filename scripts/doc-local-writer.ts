@@ -60,7 +60,6 @@ export function openDocLocalWriter(directory: string) {
 		const hasIntent = Boolean(
 			lstatSync(join(journal, operation_id), { throwIfNoEntry: false }),
 		);
-		if (!bytes && !hasIntent) return { reason: "write_failed" };
 		if (bytes) {
 			const verified = docFileBytes(bytes);
 			if (
@@ -74,12 +73,16 @@ export function openDocLocalWriter(directory: string) {
 			folder.root_revision !== target.root_revision ||
 			!isDeepStrictEqual(folder.root_identity, target.root_identity)
 		)
-			return { reason: hasIntent ? "receipt_pending" : "root_changed" };
+			return {
+				reason: !bytes || hasIntent ? "receipt_pending" : "root_changed",
+			};
 		if (
 			join(folder.canonical_root, target.relative_path) !==
 			target.canonical_target
 		)
-			return { reason: hasIntent ? "receipt_pending" : "path_rejected" };
+			return {
+				reason: !bytes || hasIntent ? "receipt_pending" : "path_rejected",
+			};
 		if (!compiled) {
 			if (process.platform !== "darwin") return { reason: "write_failed" };
 			const pending = `${binary}.${randomUUID()}`;
@@ -95,66 +98,84 @@ export function openDocLocalWriter(directory: string) {
 				{ timeout: 20_000 },
 			);
 			if (result.status !== 0)
-				return { reason: hasIntent ? "receipt_pending" : "write_failed" };
+				return {
+					reason: !bytes || hasIntent ? "receipt_pending" : "write_failed",
+				};
 			renameSync(pending, binary);
 			compiled = true;
 		}
-		const result = spawnSync(
-			binary,
-			[
-				folder.canonical_root,
-				target.relative_path,
-				target.root_identity.device,
-				target.root_identity.inode,
-				target.parent_identity.device,
-				target.parent_identity.inode,
-				file.sha256,
-				String(file.byte_count),
-				journal,
-				operation_id,
-				bytes ? target.intent.kind : "recover",
-				dirname(target.canonical_target),
-			],
-			{ input: bytes, encoding: "utf8", timeout: 30_000 },
+		// The helper locks this descriptor. Holding it through receipt persistence also orders recovery.
+		const lock = openSync(
+			join(journal, ".writer-lock"),
+			constants.O_WRONLY | constants.O_CREAT | constants.O_NOFOLLOW,
+			0o600,
 		);
-		if (result.status !== 0) return { reason: "receipt_pending" };
-		const [status, device, inode] = result.stdout.trim().split(" ");
-		if (status !== "saved")
-			return {
-				reason: docLocalFailure.safeParse(status).data ?? "receipt_pending",
-			};
-		beforeReceipt?.();
-		const receipt = docLocalReceipt.parse({
-			operation_id,
-			link_id: target.link_id,
-			relative_path: target.relative_path,
-			sha256: file.sha256,
-			byte_count: file.byte_count,
-			saved_at: new Date().toISOString(),
-			identity: { device, inode },
-		});
-		const staged = `${receiptPath}.${randomUUID()}`;
-		const fd = openSync(staged, "wx", 0o600);
 		try {
-			writeFileSync(fd, JSON.stringify(receipt));
-			fsyncSync(fd);
+			const result = spawnSync(
+				binary,
+				[
+					folder.canonical_root,
+					target.relative_path,
+					target.root_identity.device,
+					target.root_identity.inode,
+					target.parent_identity.device,
+					target.parent_identity.inode,
+					file.sha256,
+					String(file.byte_count),
+					journal,
+					operation_id,
+					bytes ? target.intent.kind : "recover",
+					dirname(target.canonical_target),
+				],
+				{
+					input: bytes,
+					encoding: "utf8",
+					timeout: 30_000,
+					stdio: ["pipe", "pipe", "pipe", lock],
+				},
+			);
+			if (result.status !== 0) return { reason: "receipt_pending" };
+			const [status, device, inode] = result.stdout.trim().split(" ");
+			if (status === "receipt") return { receipt: readReceipt() };
+			if (status !== "saved")
+				return {
+					reason: docLocalFailure.safeParse(status).data ?? "receipt_pending",
+				};
+			beforeReceipt?.();
+			const receipt = docLocalReceipt.parse({
+				operation_id,
+				link_id: target.link_id,
+				relative_path: target.relative_path,
+				sha256: file.sha256,
+				byte_count: file.byte_count,
+				saved_at: new Date().toISOString(),
+				identity: { device, inode },
+			});
+			const staged = `${receiptPath}.${randomUUID()}`;
+			const fd = openSync(staged, "wx", 0o600);
+			try {
+				writeFileSync(fd, JSON.stringify(receipt));
+				fsyncSync(fd);
+			} finally {
+				closeSync(fd);
+			}
+			try {
+				linkSync(staged, receiptPath);
+			} catch (error) {
+				if (!lstatSync(receiptPath, { throwIfNoEntry: false })) throw error;
+			} finally {
+				unlinkSync(staged);
+			}
+			const dir = openSync(journal, constants.O_RDONLY | constants.O_DIRECTORY);
+			try {
+				fsyncSync(dir);
+			} finally {
+				closeSync(dir);
+			}
+			return { receipt: readReceipt() };
 		} finally {
-			closeSync(fd);
+			closeSync(lock);
 		}
-		try {
-			linkSync(staged, receiptPath);
-		} catch (error) {
-			if (!lstatSync(receiptPath, { throwIfNoEntry: false })) throw error;
-		} finally {
-			unlinkSync(staged);
-		}
-		const dir = openSync(journal, constants.O_RDONLY | constants.O_DIRECTORY);
-		try {
-			fsyncSync(dir);
-		} finally {
-			closeSync(dir);
-		}
-		return { receipt: readReceipt() };
 	}
 	return run;
 }

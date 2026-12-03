@@ -2335,9 +2335,13 @@ export function docRoutes() {
 			const id = c.req.param("id");
 			if (!isUuid(id)) return reject(404, "not_found");
 			return c.json(
-				await transact(c, (tx) => readDocLocalStatus(tx, id), {
-					expire: false,
-				}),
+				await transact(
+					c,
+					(tx) => readDocLocalStatus(tx, id, c.env.LIVE_CHANNEL),
+					{
+						expire: false,
+					},
+				),
 			);
 		})
 		.post("/local-filing/:id/retry", async (c) => {
@@ -2345,9 +2349,13 @@ export function docRoutes() {
 			if (!isUuid(id)) return reject(404, "not_found");
 			const input = await shareRequest(c, docFilingRetry);
 			return c.json(
-				await transact(c, (tx) => retryDocLocalFiling(tx, id, input.path), {
-					expire: false,
-				}),
+				await transact(
+					c,
+					(tx) => retryDocLocalFiling(tx, id, c.env.LIVE_CHANNEL, input.path),
+					{
+						expire: false,
+					},
+				),
 			);
 		})
 		.get("/local-filing/:id/download", (c) => {

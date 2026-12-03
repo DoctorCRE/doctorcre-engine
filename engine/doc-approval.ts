@@ -4,6 +4,7 @@ import { z } from "zod";
 import { Refusal } from "./answer.ts";
 import { type DocFileCommand, docFileBinding } from "./doc-file-binding.ts";
 import { decideLocalFiling } from "./doc-local-filing.ts";
+import type { DocSkillBindings } from "./doc-skill-results.ts";
 import { DocNotices, recordDocTurnChange } from "./live/doc-notices.ts";
 import type { LiveChannelBinding } from "./live/session.ts";
 import type { DB } from "./next-database.d.ts";
@@ -152,7 +153,9 @@ function reject(status: 404 | 409 | 503, error: Refusal["error"]): never {
 
 export async function decideDocApproval(
 	c: Context<
-		NextSaveEnv & { Bindings: { LIVE_CHANNEL?: LiveChannelBinding } },
+		NextSaveEnv & {
+			Bindings: DocSkillBindings & { LIVE_CHANNEL?: LiveChannelBinding };
+		},
 		"/approvals/:id/decision"
 	>,
 ) {
@@ -171,7 +174,7 @@ export async function decideDocApproval(
 		live.watch(async (tx, { id, decision }) => {
 			if (!(await docApprovalInstalled(tx)))
 				reject(503, "doc_approval_unavailable");
-			const filing = await decideLocalFiling(tx, id, decision);
+			const filing = await decideLocalFiling(tx, c.env, id, decision);
 			if (filing) return { result: filing };
 			const {
 				rows: [request],

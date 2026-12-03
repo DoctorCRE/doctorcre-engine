@@ -106,9 +106,13 @@ static const char *recover(int parent, const char *leaf, FILE *intent, char **ar
 static const char *publish(char **args) {
     const char *operation = args[10];
     int journal = open(args[9], O_RDONLY | O_DIRECTORY | O_NOFOLLOW);
-    if (journal < 0) return "write_failed";
-    int lock = openat(journal, ".writer-lock", O_WRONLY | O_CREAT | O_NOFOLLOW, 0600);
-    if (lock < 0 || flock(lock, LOCK_EX) != 0) return "write_failed";
+    if (journal < 0 || flock(3, LOCK_EX) != 0) return "receipt_pending";
+    char receipt[64];
+    snprintf(receipt, sizeof receipt, "%s.receipt", operation);
+    struct stat existing;
+    if (fstatat(journal, receipt, &existing, AT_SYMLINK_NOFOLLOW) == 0)
+        return "receipt";
+    if (errno != ENOENT) return "receipt_pending";
     int root = open(args[1], O_RDONLY | O_DIRECTORY | O_NOFOLLOW_ANY);
     char *leaf = NULL;
     int parent = root < 0 ? -1 : open_parent(root, strdup(args[2]), &leaf);
@@ -119,10 +123,9 @@ static const char *publish(char **args) {
         return intent ? recover(contained ? parent : -1, leaf, intent, args) : "receipt_pending";
     }
     if (errno != ENOENT) return "receipt_pending";
-    if (strcmp(args[11], "recover") == 0) return "write_failed";
+    if (strcmp(args[11], "recover") == 0) return "receipt_pending";
     if (strcmp(args[11], "replace") == 0) return "replace_unavailable";
     if (!contained) return "path_rejected";
-    struct stat existing;
     if (fstatat(parent, leaf, &existing, AT_SYMLINK_NOFOLLOW) == 0)
         return S_ISREG(existing.st_mode) ? "target_conflict" : "path_rejected";
     if (errno != ENOENT) return "write_failed";
