@@ -42,9 +42,9 @@ The knowledge tools use `mcp:read` and the same partner visibility and approved 
 - `search_knowledge` accepts Ask Doc's query, deal, concept, topic, phase, deal-kind, practice-type, kind, and lesson filters. It returns up to eight ranked cards, active concepts, the match count, and a truncation flag. Pass the partner's question as `query` to return applicable compliance rules in `advisories`, including their item IDs, revisions, and matched concepts. Read those rules before relying on the guidance.
 - `read_knowledge_items` accepts `{item_ids, deal_id?}` with one to three distinct IDs. It returns full text, typed values, evidence, any `gate_on` advisory or action markers, and `unavailable_ids` for items the partner cannot read. Historical lessons include their snapshot date when known.
 - `read_quickparts` accepts `{template_key?}`. With no key it lists loaded QuickParts and their triggers. With a key it returns one template's variants and ordered subject and body parts, including fill slots and choices.
-- `read_deal_playbook` accepts `{deal_id?}`. It returns the Knowledge board's playbook with phases, steps, subtasks, coaching, resources, and phase gates. A deal ID adds the deal's current progress and missing proof advisories.
+- `read_deal_playbook` accepts `{deal_id?}`. It returns playbook phases and the steps, subtasks, coaching, resources, and phase gates from approved workflow revisions. A deal ID adds current progress and missing proof advisories for its approved workflow. While the deal awaits its first approved revision, its progress is empty.
 
-The Knowledge board and deal overlay keep the existing workflow baseline pending approval of the matching revision. [Deal workflow playbook](screens/knowledge.md#deal-workflow-playbook)
+In the App, the Knowledge board and deal overlay use the workflow baseline pending approval of the matching revision. [Deal workflow playbook](screens/knowledge.md#deal-workflow-playbook)
 
 ## Propose and confirm a save
 

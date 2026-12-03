@@ -162,6 +162,7 @@ async function dealFacts(db: Transaction<DB>, id: string) {
 export async function readDealPlaybook(
 	db: Transaction<DB>,
 	dealId: string | null,
+	mode: "board" | "approved-only" = "board",
 ): Promise<DealPlaybook | Refusal> {
 	const {
 		rows: [viewer],
@@ -191,8 +192,9 @@ export async function readDealPlaybook(
 			revision.version !== null,
 	);
 	const baseline =
-		facts?.workflow?.state === "approval_pending" ||
-		revisions.some((revision) => revision.baseline)
+		mode === "board" &&
+		(facts?.workflow?.state === "approval_pending" ||
+			revisions.some((revision) => revision.baseline))
 			? (await sql<Baseline>`select * from workflow_baseline()`.execute(db))
 					.rows
 			: [];

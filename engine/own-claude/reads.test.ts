@@ -614,6 +614,7 @@ test("Own Claude serves the signed-in read projections and exact filed text in b
 			const privateLesson = id(55);
 			const workflowDeal = id(56);
 			const variant = id(57);
+			const pendingPurchase = id(59);
 			await db.query(`begin;
 			select set_config('engine.user_id', '${joe}', true);
 			insert into knowledge_topic (slug, label) values ('example_estuary', 'Example estuary');
@@ -653,7 +654,9 @@ test("Own Claude serves the signed-in read projections and exact filed text in b
 				on conflict do nothing;
 			insert into deal_kind (slug, label) values ('lease', 'Lease'), ('purchase', 'Purchase'), ('other', 'Other');
 			select seed_knowledge_workflows();
-			insert into deal (id, name, owner_user_id, kind) values ('${workflowDeal}', 'Example studio lease', '${joe}', 'lease');
+			insert into deal (id, name, owner_user_id, kind) values
+				('${workflowDeal}', 'Example studio lease', '${joe}', 'lease'),
+				('${pendingPurchase}', 'Example studio purchase', '${joe}', 'purchase');
 			select set_config('engine.job', '', true);
 			insert into todo (key, completion_mode) values ('example_key_count', 'partner_checked');
 			insert into playbook_step (workflow_id, version, todo_key, phase, position, label, common, subtasks, coaching, resources)
@@ -871,6 +874,7 @@ test("Own Claude serves the signed-in read projections and exact filed text in b
 				},
 			);
 			assert.doesNotMatch(JSON.stringify(playbook), /Example draft step/);
+			assert.ok(!steps.some(({ todo_key }) => todo_key === "purchase_close"));
 			const overlay = await invoke("read_deal_playbook", {
 				deal_id: workflowDeal,
 			});
@@ -878,6 +882,7 @@ test("Own Claude serves the signed-in read projections and exact filed text in b
 			assert.partialDeepStrictEqual(overlay.deal, {
 				id: workflowDeal,
 				workflow: { version: 1 },
+				progress: { example_key_count: { status: "open" } },
 				advisories: [
 					{
 						gate_key: "example_keys",
@@ -887,6 +892,20 @@ test("Own Claude serves the signed-in read projections and exact filed text in b
 					},
 				],
 			});
+			const pendingOverlay = await invoke("read_deal_playbook", {
+				deal_id: pendingPurchase,
+			});
+			assert.equal(pendingOverlay.status, "ok");
+			assert.deepEqual(pendingOverlay.steps, playbook.steps);
+			const pendingDeal = z
+				.record(z.string(), z.unknown())
+				.parse(pendingOverlay.deal);
+			assert.partialDeepStrictEqual(pendingDeal, {
+				id: pendingPurchase,
+				workflow: null,
+				next_todo_key: null,
+			});
+			assert.deepEqual(pendingDeal.progress, {});
 			assert.deepEqual(
 				await invoke("read_deal_playbook", { deal_id: id(58) }),
 				{ status: "not_found" },

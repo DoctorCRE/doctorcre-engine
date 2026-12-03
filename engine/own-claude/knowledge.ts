@@ -136,7 +136,7 @@ export async function readPlaybook(
 	{ db }: { db: Transaction<DB> },
 	{ deal_id }: z.infer<typeof dealPlaybookInput>,
 ) {
-	const playbook = await readDealPlaybook(db, deal_id ?? null);
+	const playbook = await readDealPlaybook(db, deal_id ?? null, "approved-only");
 	return playbook instanceof Refusal
 		? { status: "not_found" }
 		: { status: "ok", ...playbook };
