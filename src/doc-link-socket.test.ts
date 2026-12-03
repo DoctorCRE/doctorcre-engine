@@ -307,6 +307,41 @@ test("local readiness changes are sent without another claim and replayed on rec
 	assert.equal(link.claims.length, 2);
 });
 
+test("an idle retry reports a changed failure reason to the Engine", async (t) => {
+	const link = start(t);
+	const [socket] = link.sockets;
+	assert.ok(socket);
+	const timeout = "The sign-in check timed out after 5 seconds.";
+	const exited = "The sign-in check ended with an error.";
+	let reason = timeout;
+	t.mock.method(backends.claude, "signIn", async () => ({ reason }));
+	t.mock.method(console, "error", () => {});
+	socket.open();
+	await setImmediate();
+	assert.equal(link.claims.length, 1);
+
+	reason = exited;
+	await link.advance(30_000);
+	await link.advance(30_000);
+
+	const reports = await Promise.all(
+		link.claims.map(async (request) =>
+			docCatalogReport.parse(await request.json()),
+		),
+	);
+	assert.deepEqual(
+		reports.map(({ providers }) => [
+			providers[0]?.readiness,
+			providers[0]?.unavailable_reason,
+		]),
+		[
+			[null, timeout],
+			[null, exited],
+		],
+	);
+	assert.deepEqual(socket.sent, ["ping", "ping"]);
+});
+
 for (const { unready, checkAfter } of [
 	{ unready: "signed_out", checkAfter: 30_000 },
 	{ unready: "plan_limited", checkAfter: 300_000 },
