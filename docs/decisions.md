@@ -515,3 +515,5 @@ Doc link requires an individual plan confirmed by `claude auth status`. It refus
 **Engine source lives in `engine/` (2026-12-02).** The worker, its tests, and its generated database types live under `engine/` alongside the App in `app/`. Database schema and operator scripts stay at the repository root in `schema/` and `scripts/`. This completes the source layout approved in #12 (#1943).
 
 **Doc link reports its protocol independently of prompt support (2026-12-02).** Settings compares the last reported Mac version with the Engine version. The prompt boundary still governs what work the Mac can claim. Refresh verifies the existing link and reloads it with the saved Mac configuration. [Refresh Doc link](doc-harness/setup.md#refresh-doc-link) (#1892).
+
+**Meeting follow-ups keep the Outlook occurrence key (2026-12-03).** A job can save the occurrence key in the existing `source_ref` field. A repeat for the same meeting, deal, and assignee returns the open ordinary step and its insertion change ID. The existing save receipt answers exact retries after the step ends. [Next steps](new-database.md#18-next-steps) (#1957).

@@ -39,7 +39,7 @@ import type { StepItem } from "./home-steps.ts";
 import type { DB } from "./next-database.d.ts";
 import { answerNextSave, type NextSaveEnv } from "./next-door.ts";
 import { ACTING_USER, type Stamp, userId } from "./next-save.ts";
-import { saveOpenStep } from "./open-step.ts";
+import { openDealStep, saveOpenStep } from "./open-step.ts";
 import {
 	type Check,
 	clearable,
@@ -129,6 +129,13 @@ const NEW_STEP = {
 	),
 	call: optional(fitting({ activity_id: isUuid, evidence_quote: isText })),
 };
+
+const isMeetingRef: Check<string> = (value): value is string =>
+	typeof value === "string" &&
+	value.length === 16 &&
+	/^[0-9a-f]{16}$/.test(value);
+
+type JobStepCreateRequest = StepCreateRequest & { meeting_ref?: string };
 
 const STEP_CHANGES = {
 	idempotency_key: isUuid,
@@ -315,12 +322,43 @@ function jobStepWording(what: string): string {
 	return `Follow up on the ${match[2]} ${match[3]} meeting: ${match[1]}`;
 }
 
-// Written out, because the generated row type asks for the stamp the database sets.
+async function openMeetingStep(
+	tx: Transaction<DB>,
+	{
+		deal_id,
+		owner_party_id,
+		source_ref,
+	}: {
+		deal_id: string;
+		owner_party_id: string | null;
+		source_ref: string;
+	},
+): Promise<StepCreateReceipt | undefined> {
+	await lockSubject(tx, { kind: "deal", id: deal_id });
+	const ownerId = sql<string>`coalesce(${owner_party_id}::uuid, ${ACTING_USER})`;
+	const {
+		rows: [step],
+	} = await sql<{ next_step_id: string; change_id: string | null }>`
+		select existing.id as next_step_id, (
+			select min(id) from change where table_name = 'next_step' and action = 'insert'
+				and record = jsonb_build_object('id', existing.id)
+		) as change_id
+		${openDealStep(deal_id, ownerId, sql.lit(false))}
+		and existing.source_ref = ${source_ref}
+	`.execute(tx);
+	if (step)
+		return {
+			next_step_id: step.next_step_id,
+			change_id: step.change_id === null ? null : Number(step.change_id),
+		};
+}
+
 export async function createStep(
 	tx: Transaction<DB>,
-	request: Omit<StepCreateRequest, "idempotency_key">,
+	request: Omit<JobStepCreateRequest, "idempotency_key">,
 ): Promise<StepCreateReceipt> {
-	const { deal_id, property_id, what, item, call, replaces } = request;
+	const { deal_id, property_id, what, item, call, replaces, meeting_ref } =
+		request;
 	const { due_on, hold_until, seen_current_step, repeat_cadence } = request;
 	if (seen_current_step !== undefined) {
 		if (
@@ -342,6 +380,16 @@ export async function createStep(
 	const copiedParty = await resolveOldRole(tx, request);
 	const party_id = copiedParty ?? request.party_id;
 	const owner_party_id = (await resolveStepOwner(tx, request)) ?? null;
+	const meetingSource =
+		meeting_ref === undefined ? null : `meeting:${meeting_ref}`;
+	if (meetingSource && deal_id && !party_id && !property_id && !call) {
+		const existing = await openMeetingStep(tx, {
+			deal_id,
+			owner_party_id,
+			source_ref: meetingSource,
+		});
+		if (existing) return existing;
+	}
 	if (replaces) {
 		const subject = currentSubject(deal_id, party_id);
 		if (!subject || item || property_id)
@@ -361,7 +409,7 @@ export async function createStep(
 			item_title, item_bullets, source_ref, call_activity_id, call_evidence_quote, repeat_cadence)
 		values (now(), ${deal_id ?? null}::uuid, ${party_id ?? null}::uuid, ${property_id ?? null}::uuid, ${what},
 			${owner_party_id}::uuid, ${due_on ?? null}::date, ${hold_until ?? null}::date,
-			${item?.title ?? null}, ${JSON.stringify(item?.bullets ?? [])}::jsonb, ${item?.source_ref ?? null},
+			${item?.title ?? null}, ${JSON.stringify(item?.bullets ?? [])}::jsonb, ${item?.source_ref ?? meetingSource},
 			${call?.activity_id ?? null}::uuid, ${call?.evidence_quote ?? null}, ${repeat_cadence ?? null})
 		returning id`;
 	const { rows } = await saveOpenStep(
@@ -1106,13 +1154,24 @@ export const nextSteps = new Hono<NextSaveEnv>()
 			c,
 			"next-step-create",
 			(body) => {
-				const request: StepCreateRequest | Refusal = fit(
+				const job = c.get("stamp").job;
+				const request: JobStepCreateRequest | Refusal = fit(
 					body,
-					NEW_STEP,
+					{
+						...NEW_STEP,
+						meeting_ref: optional(
+							(value): value is string =>
+								job !== undefined && isMeetingRef(value),
+						),
+					},
 					["idempotency_key", "what"],
 					[...RECORDS, "old_role"],
 				);
 				if (request instanceof Refusal) return request;
+				if (request.meeting_ref !== undefined && request.item)
+					return new Refusal(400, "invalid_field_value", {
+						fields: ["meeting_ref", "item"],
+					});
 				if (
 					c.get("stamp").user &&
 					request.replaces &&
