@@ -107,6 +107,8 @@ const draftCard = (version: number): Card => ({
 });
 type HomeFixture = {
   cards: Card[];
+  stepOwner?: string;
+  decide?: (args: Record<string, unknown>) => void;
   attentionSweep?: { scheduled_at: string; label: string; item_count: number; item_ids: string[] };
   thread?: typeof thread;
   draft?: { version: number; subject: string; body: string } & Record<string, unknown>;
@@ -133,6 +135,14 @@ async function openHome(
   );
   await page.route("**/auth/session", (route) =>
     route.fulfill({ json: { actor: { slug: "joe" }, csrf_token: "synthetic" } }),
+  );
+  await page.route("**/api/engine/deals/step-owners", (route) =>
+    route.fulfill({
+      json: [
+        { owner_party_id: id(1), slug: "joe", label: "Joe" },
+        { owner_party_id: id(2), slug: "dell", label: "Dell" },
+      ],
+    }),
   );
   await page.route(
     (url) => url.pathname === "/" && url.searchParams.get("mode") === "live",
@@ -247,8 +257,10 @@ async function openHome(
         reason: "The manager asked.",
         evidence: "Can you send the plan?",
         due_on: "2026-11-28",
+        owner_party_id: remote.stepOwner ?? null,
       };
     if (name === "decide-engine-home-proposal") {
+      remote.decide?.(args);
       remote.cards = remote.cards.flatMap((card) => {
         const suggestions = card.suggestions?.filter((row) => row.id !== args.id);
         return suggestions?.length === 0 ? [] : [suggestions ? { ...card, suggestions } : card];
@@ -377,6 +389,28 @@ test("Finishing the last item on Home closes the pane and puts focus on a tile h
     await page.evaluate(() => `${document.activeElement?.tagName} ${document.activeElement?.textContent}`),
     /^H2 Action Queue/,
   );
+});
+
+test("Home accepts a suggested next step for the selected partner", async (t) => {
+  const title = "Send the sample floor plan";
+  const cards = [suggestion(12, title)];
+  const writes: Record<string, unknown>[] = [];
+  const page = await openHome(t, cards, { cards, stepOwner: id(1), decide: (args) => writes.push(args) });
+  await page.getByRole("link", { name: title }).click();
+  const open = pane(page, title);
+  const owner = open.getByRole("combobox", { name: "Owner", exact: true });
+  assert.equal(await owner.inputValue(), id(1));
+  await owner.selectOption({ label: "Dell" });
+  assert.equal(writes.length, 0);
+  await open.getByRole("button", { name: "Accept", exact: true }).click();
+  await open.waitFor({ state: "detached" });
+  assert.equal(writes.length, 1);
+  assert.equal(writes[0]?.decision, "accept");
+  assert.deepEqual(writes[0]?.edits, {
+    what: "Send the floor plan",
+    due_on: "2026-11-28",
+    owner_party_id: id(2),
+  });
 });
 
 for (const viewport of [
