@@ -34,6 +34,8 @@ App source came from a history-free export of `DoctorCRE/doctorcre-app`, pinned 
 
 A successful main-push `check` triggers one deploy of the checked commit. GitHub Actions publishes Engine staging, App staging, Engine production, and App production in that order. Staging must pass before production changes. The workflow records each prior Worker version. It verifies the Engine through `/health` and the App through `/app-release`, `/status`, signed-out route checks, and production Chromium smoke.
 
+App production requires one active version at 100% whose source is the checked commit or an ancestor in this repository. The publisher reads the active version and source again after upload before promoting.
+
 A failed App release restores that App Worker's prior version when the attempted version is active. A healthy Engine can stay live if it is compatible with the restored App. Durable Object migration failures require a forward fix. Foreman confirms production when both live version IDs match the verification of the merge commit or a descendant.
 
 ## How they connect

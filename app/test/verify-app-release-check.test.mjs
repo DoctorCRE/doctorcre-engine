@@ -128,7 +128,7 @@ const repo = 'Example/monorepo';
 const repository = { full_name: repo };
 
 function fixture(t) {
-  const dir = temporaryDirectory('doctorcre-cutover-', t);
+  const dir = temporaryDirectory('doctorcre-production-release-', t);
   const root = join(dir, 'repo');
   const app = join(root, 'app');
   const bin = join(dir, 'bin');
@@ -168,7 +168,7 @@ function fixture(t) {
   writeFileSync(join(app, 'scripts/build-artifact.mjs'), `
     import assert from 'node:assert/strict';
     assert.equal(process.argv[2], 'prepare-deployment');
-    for (const name of ['CLOUDFLARE_ACCOUNT_ID', 'CLOUDFLARE_API_TOKEN', 'APP_LEGACY_SOURCE_SHA', 'EXTRA_CANARY']) assert.equal(process.env[name], undefined);
+    for (const name of ['CLOUDFLARE_ACCOUNT_ID', 'CLOUDFLARE_API_TOKEN', 'EXTRA_CANARY']) assert.equal(process.env[name], undefined);
   `);
   install(root);
   git('add', '.');
@@ -237,15 +237,15 @@ if (group === 'deployments' && action === 'status') {
   const at = (version_id) => [{ version_id, percentage: 100 }];
   const state = {
     latest: run,
-    public: { service: 'doctorcre-app', environment: 'production', source_commit: legacy, provider_version_id: before },
+    public: { service: 'doctorcre-app', environment: 'production', source_commit: parent, provider_version_id: before },
     engine: { ok: true, version: before },
     traffic: at(before),
-    sources: { [before]: legacy, [another]: legacy },
+    sources: { [before]: parent, [another]: parent },
   };
   put(eventPath, { action: 'completed', repository, workflow_run: run });
   const env = {
     PATH: `${bin}:${process.env.PATH}`, HOME: dir, GITHUB_REPOSITORY: repo, GITHUB_EVENT_PATH: eventPath,
-    GITHUB_OUTPUT: output, APP_LEGACY_SOURCE_SHA: legacy, APP_LEGACY_VERSION_ID: before,
+    GITHUB_OUTPUT: output,
   };
   const providerEnv = { CLOUDFLARE_ACCOUNT_ID: 'fixture-account', CLOUDFLARE_API_TOKEN: 'fixture-token', EXTRA_CANARY: 'extra' };
   writeFileSync(trace, '');
@@ -277,51 +277,42 @@ function refuses(result, assertion) {
   assert.match(result.stderr, assertion);
 }
 
-test('read-only selection defers the frozen pair to production and first cutover publishes the exact SHA', t => {
+test('production advances from a monorepo ancestor and accepts the exact source on retry', t => {
   const f = fixture(t);
   f.save();
-  passes(f.select({ APP_LEGACY_SOURCE_SHA: '', APP_LEGACY_VERSION_ID: '' }), /needs-legacy-authorization/);
+  passes(f.select(), /disposition=eligible/);
   passes(f.select({}, ['--authorize', '--engine-source', f.parent]), /disposition=eligible/);
-  passes(f.publish({ APP_EXPECTED_SOURCE: f.legacy, APP_EXPECTED_VERSION: before }), /disposition=published/);
+  passes(f.publish({ APP_EXPECTED_SOURCE: f.parent, APP_EXPECTED_VERSION: before }), /disposition=published/);
   assert.deepEqual(f.mutations().map(args => args[1]), ['upload', 'deploy']);
   assert.ok(f.mutations()[0].includes(`GIT_SHA:${f.candidate}`));
-  passes(f.publish({ APP_LEGACY_SOURCE_SHA: '', APP_LEGACY_VERSION_ID: '' }), /disposition=already-live/);
+  f.state.public.source_commit = f.candidate;
+  f.state.public.provider_version_id = uploaded;
+  f.state.traffic = f.at(uploaded);
+  f.state.sources[uploaded] = f.candidate;
+  f.save();
+  passes(f.select(), /disposition=eligible/);
+  passes(f.publish({ APP_EXPECTED_SOURCE: f.candidate, APP_EXPECTED_VERSION: uploaded }), /disposition=already-live/);
   assert.equal(f.mutations().length, 2);
 });
 
-for (const [label, env] of [
-  ['missing SHA', { APP_LEGACY_SOURCE_SHA: '' }],
-  ['missing ID', { APP_LEGACY_VERSION_ID: '' }],
-  ['wrong SHA', { APP_LEGACY_SOURCE_SHA: '9'.repeat(40) }],
-  ['wrong ID', { APP_LEGACY_VERSION_ID: another }],
-]) {
-  test(`both App guards refuse a legacy predecessor with ${label}`, t => {
-    const f = fixture(t);
-    f.save();
-    refuses(f.select(env, ['--authorize']), /frozen legacy SHA and version/);
-    refuses(f.publish(env), /frozen legacy SHA and version/);
-    assert.deepEqual(f.mutations(), []);
-  });
-}
+test('production rejects the legacy App source even when pinned in the import', t => {
+  const f = fixture(t);
+  f.state.public.source_commit = f.legacy;
+  f.state.sources[before] = f.legacy;
+  f.save();
+  refuses(f.select(), /could not establish source ancestry/);
+  refuses(f.select({}, ['--authorize']), /could not establish source ancestry/);
+  refuses(f.publish({ APP_EXPECTED_SOURCE: f.legacy, APP_EXPECTED_VERSION: before }), /could not establish source ancestry/);
+  assert.deepEqual(f.mutations(), []);
+});
 
-test('a matching pair cannot override a known unrelated source', t => {
+test('production rejects a known source outside main', t => {
   const f = fixture(t);
   f.state.public.source_commit = f.unrelated;
   f.state.sources[before] = f.unrelated;
   f.save();
-  const env = { APP_LEGACY_SOURCE_SHA: f.unrelated };
-  refuses(f.select(env, ['--authorize']), /unrelated to main/);
-  refuses(f.publish(env), /not an ancestor/);
-  assert.deepEqual(f.mutations(), []);
-});
-
-test('a matching pair must agree with committed import provenance', t => {
-  const f = fixture(t);
-  f.state.public.source_commit = '9'.repeat(40);
-  f.state.sources[before] = '9'.repeat(40);
-  f.save();
-  refuses(f.select({ APP_LEGACY_SOURCE_SHA: '9'.repeat(40) }, ['--authorize']), /frozen legacy SHA and version/);
-  refuses(f.publish({ APP_LEGACY_SOURCE_SHA: '9'.repeat(40) }), /frozen legacy SHA and version/);
+  refuses(f.select({}, ['--authorize']), /unrelated to main/);
+  refuses(f.publish(), /not an ancestor/);
   assert.deepEqual(f.mutations(), []);
 });
 
@@ -337,22 +328,12 @@ test('split or mismatched provider traffic cannot pass production or staging', t
   assert.deepEqual(f.mutations(), []);
 });
 
-test('predecessor is re-read after upload and any change stops promotion', t => {
+test('a different active version of the same source after upload stops promotion', t => {
   const f = fixture(t);
   f.state.switchOnUpload = true;
   f.save();
-  refuses(f.publish(), /frozen legacy SHA and version/);
+  refuses(f.publish(), /predecessor changed after upload/);
   assert.deepEqual(f.mutations().map(args => args[1]), ['upload']);
-});
-
-test('a second deploy uses Git ancestry with both legacy variables absent', t => {
-  const f = fixture(t);
-  f.state.public.source_commit = f.parent;
-  f.state.sources[before] = f.parent;
-  f.save();
-  const noLegacy = { APP_LEGACY_SOURCE_SHA: '', APP_LEGACY_VERSION_ID: '' };
-  passes(f.select(noLegacy, ['--authorize']), /disposition=eligible/);
-  passes(f.publish(noLegacy), /disposition=published/);
 });
 
 test('a rerun, merge group, fork, wrong workflow and mismatched checkout are rejected', t => {
@@ -425,7 +406,7 @@ test('an older candidate is skipped when either production Worker has advanced',
   passes(f.select(), /skipped-superseded/);
   refuses(f.select({}, ['--authorize']), /superseded/);
   refuses(f.publish(), /not an ancestor/);
-  f.state.public.source_commit = f.legacy;
+  f.state.public.source_commit = f.parent;
   f.state.engine.release = f.next;
   f.save();
   passes(f.select({}, ['--engine-source', f.parent]), /skipped-superseded/);
@@ -445,7 +426,7 @@ test('staging captures the promoted ID and can restore only a version it changed
   f.save();
   const captured = f.capture('staging');
   passes(captured);
-  assert.equal(captured.output, `version=${before}\nsource=${f.legacy}\n`);
+  assert.equal(captured.output, `version=${before}\nsource=${f.parent}\n`);
   passes(f.staging({ APP_EXPECTED_VERSION: before }), new RegExp(`provider_version_id=${uploaded}`));
   passes(f.restore('staging', before, uploaded));
   assert.deepEqual(f.mutations().map(args => [args[1], args[args.indexOf('--env') + 1]]),
