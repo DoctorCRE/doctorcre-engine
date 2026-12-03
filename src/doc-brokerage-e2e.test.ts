@@ -2638,6 +2638,21 @@ test("Brokerage knowledge synthetic trace S1–S5", async (t) => {
 				kind: artifact.document_kind,
 			},
 		]);
+	const fileOnce = async (claim: Claim, artifact: typeof gridArtifact) => {
+		assert.deepEqual(await document(artifact.sha256), []);
+		const body = confirmationBody(artifact);
+		const first = await confirm(claim, body);
+		assert.deepEqual(first, {
+			result: {
+				kind: "document_template",
+				deal_id: deal,
+				document_id: first.result.document_id,
+				href: `${api}/documents/${first.result.document_id}`,
+			},
+		});
+		assert.deepEqual(await confirm(claim, body), { ...first, replayed: true });
+		await checkDocument(artifact, first.result.document_id);
+	};
 
 	await t.test("R22 download and file Excel once", async () => {
 		const path = artifactPath(gridArtifact);
@@ -2661,11 +2676,7 @@ test("Brokerage knowledge synthetic trace S1–S5", async (t) => {
 			bucket.objects.set(key, original);
 		}
 		await checkDownload(gridArtifact, original.bytes);
-		const body = confirmationBody(gridArtifact);
-		const first = await confirm(gridClaim, body);
-		const replay = await confirm(gridClaim, body);
-		assert.deepEqual(replay, { ...first, replayed: true });
-		await checkDocument(gridArtifact, first.result.document_id);
+		await fileOnce(gridClaim, gridArtifact);
 	});
 
 	await t.test("R23 stage and save the Word proposal", async () => {
@@ -2709,8 +2720,7 @@ test("Brokerage knowledge synthetic trace S1–S5", async (t) => {
 			letterArtifact,
 			stagedBytes(letterClaim, letterArtifact),
 		);
-		const filed = await confirm(letterClaim, confirmationBody(letterArtifact));
-		await checkDocument(letterArtifact, filed.result.document_id);
+		await fileOnce(letterClaim, letterArtifact);
 		assert.equal(
 			(
 				await report(

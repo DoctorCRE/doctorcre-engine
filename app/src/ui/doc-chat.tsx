@@ -435,18 +435,23 @@ const artifactFields = {
   preview_href: z.string(),
 };
 const websitePreview = z.object({ kind: z.literal("website_preview"), ...artifactFields });
+const fileArtifact = z.object({
+  ...artifactFields,
+  name: z.string(),
+  document_kind: z.string(),
+  supersedes_id: z.guid().optional(),
+});
+const fileReceipt = z.object({ deal_id: z.guid(), document_id: z.guid(), href: z.string() });
 const skillProposal = z.discriminatedUnion("kind", [
   z.object({
     kind: z.literal("website_publish"),
     ...artifactFields,
     slug: z.string().regex(/^[a-z0-9][a-z0-9-]{0,62}$/),
   }),
-  z.object({
-    kind: z.literal("loi_comparison"),
-    ...artifactFields,
-    name: z.string(),
-    document_kind: z.string(),
-    supersedes_id: z.guid().optional(),
+  fileArtifact.extend({ kind: z.literal("loi_comparison") }),
+  fileArtifact.extend({
+    kind: z.literal("document_template"),
+    format: z.enum(["docx", "xlsx"]),
   }),
 ]);
 const skillReceipt = z.discriminatedUnion("kind", [
@@ -456,7 +461,8 @@ const skillReceipt = z.discriminatedUnion("kind", [
     client_portal_url: z.string(),
     open_href: z.string(),
   }),
-  z.object({ kind: z.literal("loi_comparison"), deal_id: z.guid(), document_id: z.guid(), href: z.string() }),
+  fileReceipt.extend({ kind: z.literal("loi_comparison") }),
+  fileReceipt.extend({ kind: z.literal("document_template") }),
 ]);
 type SkillArtifact = z.infer<typeof websitePreview> | z.infer<typeof skillProposal>;
 type SkillReceipt = z.infer<typeof skillReceipt>;
@@ -3058,17 +3064,23 @@ type WebsitePreview = { kind: "closed" } | { kind: "loading" } | { kind: "failed
 
 // A srcdoc frame does not receive the artifact response's security headers.
 const websitePreviewPolicy = `<!doctype html><meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; img-src data:; base-uri 'none'; form-action 'none'"><meta name="referrer" content="no-referrer">`;
+const templateFormat = {
+  docx: { label: "Word", mime: "application/vnd.openxmlformats-officedocument.wordprocessingml.document" },
+  xlsx: { label: "Excel", mime: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" },
+};
 
 function SkillResultCard({
   turnId,
   artifact,
   receipt,
+  dealLabel,
   storage,
   onSaved,
 }: {
   turnId: string;
   artifact: SkillArtifact;
   receipt: Confirmation | null;
+  dealLabel: string | undefined;
   storage: TextDraft;
   onSaved: (result: SkillReceipt) => void;
 }) {
@@ -3077,10 +3089,21 @@ function SkillResultCard({
   const [password, setPassword] = useState("");
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState("");
+  const [decision, setDecision] = useState(() => storage.read());
   const request = useRef<AbortController | null>(null);
   const { kind, deal_id, sha256, preview_href } = artifact;
   const workbook = kind === "loi_comparison";
+  const template = kind === "document_template" ? artifact : null;
   const publication = kind === "website_publish";
+  const pendingKey = z.guid().safeParse(decision).data;
+  const canConfirm = reviewed || Boolean(template && pendingKey);
+  const confirmLabel = template
+    ? pendingKey
+      ? "Retry filing"
+      : "Confirm & file"
+    : workbook
+      ? "File comparison"
+      : "Publish";
   useEffect(() => () => request.current?.abort(), []);
 
   if (preview_href !== `${api}/turns/${turnId}/skill-artifact/${sha256}`) return null;
@@ -3119,8 +3142,8 @@ function SkillResultCard({
     }
   }
 
-  async function openWorkbook() {
-    if (request.current || artifact.kind !== "loi_comparison") return;
+  async function openFile() {
+    if (request.current || (artifact.kind !== "loi_comparison" && artifact.kind !== "document_template")) return;
     const controller = new AbortController();
     request.current = controller;
     setBusy(true);
@@ -3129,7 +3152,8 @@ function SkillResultCard({
       const response = await documentRequest(preview_href, {
         signal: AbortSignal.any([controller.signal, AbortSignal.timeout(12_000)]),
       });
-      if (!response.ok) throw Error("Workbook unavailable");
+      if (!response.ok || (template && response.headers.get("content-type") !== templateFormat[template.format].mime))
+        throw Error("File unavailable");
       const file = await response.blob();
       if (controller.signal.aborted) return;
       const href = URL.createObjectURL(file);
@@ -3140,7 +3164,13 @@ function SkillResultCard({
       }
       setReviewed(true);
     } catch {
-      if (!controller.signal.aborted) setNotice("Could not open the comparison workbook. Try again.");
+      if (!controller.signal.aborted) {
+        setNotice(
+          template
+            ? "Could not download the preview. Try again."
+            : "Could not open the comparison workbook. Try again.",
+        );
+      }
     } finally {
       request.current = null;
       if (!controller.signal.aborted) setBusy(false);
@@ -3148,12 +3178,13 @@ function SkillResultCard({
   }
 
   async function confirm() {
-    if (request.current || !reviewed || kind === "website_preview") return;
+    if (request.current || !canConfirm || kind === "website_preview") return;
     const controller = new AbortController();
     request.current = controller;
     setBusy(true);
     setNotice("");
-    const idempotency_key = z.guid().safeParse(storage.read()).data ?? crypto.randomUUID();
+    const idempotency_key = pendingKey ?? crypto.randomUUID();
+    setDecision(idempotency_key);
     storage.write(idempotency_key);
     try {
       const edits = publication ? { kind, deal_id, sha256, slug: artifact.slug, password } : { kind, deal_id, sha256 };
@@ -3168,8 +3199,13 @@ function SkillResultCard({
       onSaved(result);
       if (result.kind === "loi_comparison" && artifact.kind === "loi_comparison") download(result.href, artifact.name);
     } catch (error) {
-      if (!controller.signal.aborted)
-        setNotice(error instanceof DocRequestFailed ? proposalRefusal(error).text : saveUncertain);
+      if (!controller.signal.aborted) {
+        setNotice(
+          error instanceof DocRequestFailed && (!template || error.status < 500)
+            ? proposalRefusal(error).text
+            : saveUncertain,
+        );
+      }
     } finally {
       request.current = null;
       if (!controller.signal.aborted) setBusy(false);
@@ -3178,6 +3214,16 @@ function SkillResultCard({
 
   return (
     <section className="doc-chat__proposal">
+      {template && (
+        <>
+          <p>
+            {template.name} · {templateFormat[template.format].label}
+          </p>
+          <p className="doc-chat__proposal-for">
+            Deal Documents · <a href={`/deals?deal=${deal_id}`}>{dealLabel ?? "Open deal"}</a>
+          </p>
+        </>
+      )}
       {filed && matchesArtifactReceipt(filed, artifact) ? (
         filed.kind === "website_publish" ? (
           <>
@@ -3204,18 +3250,27 @@ function SkillResultCard({
               Open published website
             </button>
           </>
+        ) : filed.kind === "document_template" ? (
+          <p className="doc-chat__saved" data-tone="ok">
+            <Icon path={icons.check} />
+            <span>
+              Filed in Deal Documents · <a href={filed.href}>Open filed document</a>
+            </span>
+          </p>
         ) : (
           <a className="doc-chat__action" href={filed.href}>
             Open filed comparison
           </a>
         )
+      ) : template && decision === "declined" ? (
+        <p>Filing declined</p>
       ) : (
         <>
           {publication && <p>Website name · {artifact.slug}</p>}
           {workbook && <p>{artifact.name}</p>}
-          {workbook ? (
-            <button className="btn" type="button" disabled={busy} onClick={() => void openWorkbook()}>
-              Open comparison workbook
+          {workbook || template ? (
+            <button className="btn" type="button" disabled={busy} onClick={() => void openFile()}>
+              {workbook ? "Open comparison workbook" : "Download preview"}
             </button>
           ) : (
             <button
@@ -3246,6 +3301,7 @@ function SkillResultCard({
           )}
           {kind !== "website_preview" && (
             <form
+              className={template ? "doc-chat__proposal-foot" : undefined}
               onSubmit={(event) => {
                 event.preventDefault();
                 void confirm();
@@ -3265,12 +3321,25 @@ function SkillResultCard({
                   />
                 </label>
               )}
+              {template && !pendingKey && (
+                <button
+                  className="btn"
+                  type="button"
+                  disabled={busy}
+                  onClick={() => {
+                    storage.write("declined");
+                    setDecision("declined");
+                  }}
+                >
+                  Decline
+                </button>
+              )}
               <button
                 className="btn btn-primary"
                 type="submit"
-                disabled={!reviewed || busy || (publication && !password)}
+                disabled={!canConfirm || busy || (publication && !password)}
               >
-                {workbook ? "File comparison" : "Publish"}
+                {confirmLabel}
               </button>
             </form>
           )}
@@ -5327,15 +5396,12 @@ function DocChat() {
                 const answer =
                   !opinionOf && turn.state === "answered" && turn.answer?.kind === "answer" ? turn.answer : null;
                 const candidate = answer?.proposal;
-                const artifact =
-                  answer?.artifact ??
-                  (candidate?.kind === "website_publish" || candidate?.kind === "loi_comparison" ? candidate : null);
-                const suggestion =
+                const skill =
                   candidate?.kind === "website_publish" ||
                   candidate?.kind === "loi_comparison" ||
-                  candidate?.kind === "knowledge_draft"
-                    ? null
-                    : candidate;
+                  candidate?.kind === "document_template";
+                const artifact = answer?.artifact ?? (skill ? candidate : null);
+                const suggestion = skill || candidate?.kind === "knowledge_draft" ? null : candidate;
                 const storage = ready && privateDraft.current?.("doc-proposal", turn.id);
                 function saveConfirmation(result: Confirmation) {
                   saveGeneration.current += 1;
@@ -5476,6 +5542,9 @@ function DocChat() {
                         turnId={turn.id}
                         artifact={artifact}
                         receipt={turn.confirmation}
+                        dealLabel={
+                          answer?.sources.find(({ ref }) => ref.kind === "deal" && ref.id === artifact.deal_id)?.label
+                        }
                         storage={storage}
                         onSaved={saveConfirmation}
                       />

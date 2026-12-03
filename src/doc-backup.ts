@@ -44,7 +44,8 @@ type BackupConfig = {
 	writer: string;
 	live: LiveChannelBinding | undefined;
 };
-const backupPrompt = docPrompt.replace("The JSON on stdin", "The input JSON");
+const backupPrompt = `${docPrompt.replace("The JSON on stdin", "The input JSON")}
+The backup runner cannot fill Word or Excel templates because it has no template storage. Tell the partner when they ask for a filled Word document or Excel workbook.`;
 type Correction = (
 	| { fields: string[] }
 	| { error: string; [key: string]: unknown }

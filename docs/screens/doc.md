@@ -91,7 +91,9 @@ The engine checks that Doc has read each cited revision, read the rules required
 
 Doc can use company QuickParts in deal, vendor and reply chats. Missing details stay marked with `[[FILL: ...]]` and unresolved wording stays marked with `[[CHOOSE: ...]]` through editing. Mailbox approval waits until all marked slots are resolved.
 
-The engine fills company Word and Excel templates and gives the partner a private download to review before filing it in Deal Documents. Word retains missing fields in red and inserts applicable clauses. Excel preserves formulas and recalculates when opened.
+The template card shows the filled file name, Word or Excel format, and the deal where the file will go. Use **Download preview** to open the private copy for review. Word retains missing fields in red and inserts applicable clauses. Excel preserves formulas and recalculates when opened.
+
+After downloading, choose **Confirm & file** to save the file in Deal Documents. **Decline** dismisses filing in the current browser session. If a confirmation response is lost, **Retry filing** uses the same confirmation, and the receipt opens the single filed document. Filling templates is unavailable when Doc answers on backup without file storage.
 
 ### Save shared knowledge from chat
 
