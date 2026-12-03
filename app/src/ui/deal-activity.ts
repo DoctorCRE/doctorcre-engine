@@ -540,6 +540,9 @@ function openItemHtml(
     <p class="activity-meta">${item.sendMark ?? ""}${meta}</p><div class="activity-pane-body">${body}${visited}</div>${attribution}</section>`;
 }
 
+// Keep Activity schemas from probing dynamic code support under the page CSP.
+z.config({ jitless: true });
+
 const findKind = z.enum(["email", "note", "call"]);
 const findField = z.enum(["message", "earlier_text", "summary"]);
 const findItem = z.object({ activity_id: z.guid(), kind: findKind, happened_at: z.iso.datetime() });
