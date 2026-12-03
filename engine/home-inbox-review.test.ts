@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
-import { after, before, test } from "node:test";
+import { after, before, beforeEach, test } from "node:test";
 import { isArguments } from "./save-door.ts";
 import { useFixturePartners } from "./test-copy.ts";
 import { doorTest } from "./test-door.ts";
@@ -34,10 +34,19 @@ From: Example Partner
 Sent: 2026-01-02T19:00:00Z
 Could you call?`;
 
+// Door requests commit through separate connections.
+const clearFixtures =
+	"truncate party, activity, change, save_receipt restart identity cascade";
+
 before(async () => {
 	await setup();
 	await useFixturePartners(db);
-	await db.query(`begin;
+});
+
+beforeEach(async () => {
+	await db.query(`rollback;
+		begin;
+		${clearFixtures};
 		select set_config('engine.job', 'old_system', true);
 		insert into how_found (slug, label) values ('inbound', 'Inbound');
 		insert into phase (slug, label) values ('negotiation', 'Negotiating');
@@ -2386,14 +2395,11 @@ test("Mail priorities keeps two emails without conversation IDs in separate grou
 	});
 });
 
-test("Mail priorities caps inbound groups at 25 and skips snoozed cards and partner-sent mail", async (t) => {
-	const { db, request, save, setup, cleanup } = doorTest();
-	await setup();
-	await useFixturePartners(db);
-	t.after(cleanup);
+test("Mail priorities caps inbound groups at 25 and skips snoozed cards and partner-sent mail", async () => {
 	const user = { user: "partner_b" };
 	const reviewer = other;
 	await db.query(`begin;
+		${clearFixtures};
 		select set_config('engine.job', 'old_system', true);
 		insert into party (id, kind, name) values ('${reviewer}', 'person', 'Example Priority Reviewer');
 		insert into app_user (id, slug) values ('${reviewer}', 'partner_b');
