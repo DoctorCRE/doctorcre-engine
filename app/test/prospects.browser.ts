@@ -885,6 +885,82 @@ test("partners see and manage prospects from Deals", async (t) => {
   }
 });
 
+const earlierName = "Example Ash Practice";
+const earlierNote = "Ask about parking";
+const newerName = "Example Cedar Practice";
+const newerNote = "Ask about a second location";
+for (const { changed, draftName, draftNote } of [
+  { changed: "both fields changed", draftName: newerName, draftNote: newerNote },
+  { changed: "only the name changed", draftName: newerName, draftNote: earlierNote },
+  { changed: "only the note changed", draftName: earlierName, draftNote: newerNote },
+]) {
+  test(`checking an earlier Add prospect save keeps the draft when ${changed}`, async (t) => {
+    const session = { actor: { slug: "joe" }, csrf_token: "synthetic-csrf" };
+    const CARR = { fetch: async () => Response.json(session) };
+    const server = await startWorkerFixture({ assets: await appAssetSnapshot(), env: { CARR } });
+    t.after(() => server.close());
+    const browser = await chromium.launch();
+    t.after(() => browser.close());
+    const page = await browser.newPage();
+    t.after(() => page.close());
+    const writes: unknown[] = [];
+    const env = {
+      GIT_SHA: "0".repeat(40),
+      APP_ENV: "fixture",
+      CARR,
+      ENGINE_ROUTING: { get: async () => "on" },
+      ENGINE: {
+        fetch: async (request: Request) => {
+          if (new URL(request.url).pathname === "/api/engine/prospects") {
+            if (request.method === "POST") {
+              writes.push(await request.json());
+              if (writes.length === 1) return Response.json({ error: "engine_unavailable" }, { status: 503 });
+              return Response.json({ party_id: party }, { status: 201 });
+            }
+            return Response.json({ prospects: [], count: 0 });
+          }
+          return Response.json({ schema_version: "local-deals-board.v2", actor: "joe", deals: [] });
+        },
+      },
+    };
+    await routeWorker(page, env);
+    await page.goto(`${server.origin}/deals?mode=live`);
+    const lane = page.locator("#prospectsLane");
+    const open = lane.getByRole("button", { name: "Add prospect", exact: true });
+    const name = lane.getByRole("textbox", { name: "Prospect name" });
+    const firstNote = lane.getByRole("textbox", { name: "Optional first note" });
+    const save = lane.getByRole("button", { name: "Save prospect" });
+    const check = lane.getByRole("button", { name: "Check outcome" });
+    async function submitDraft(prospectName: string, noteText: string) {
+      await open.click();
+      await name.fill(prospectName);
+      await firstNote.fill(noteText);
+      await lane.getByRole("button", { name: "Company", exact: true }).click();
+      await lane.getByLabel("How found").selectOption("referral");
+      await save.click();
+    }
+
+    await submitDraft(earlierName, earlierNote);
+    await check.waitFor();
+    await lane.getByRole("button", { name: "Cancel", exact: true }).click();
+    await submitDraft(draftName, draftNote);
+    await lane.getByText("Check the earlier save before sending this draft.").waitFor();
+    await check.click();
+    await settles(async () => assert.equal(await save.isEnabled(), true));
+    assert.equal(writes.length, 2);
+    assert.partialDeepStrictEqual(writes[0], { name: earlierName, note: earlierNote });
+    assert.deepEqual(writes[1], writes[0]);
+    assert.equal(await name.inputValue(), draftName);
+    assert.equal(await firstNote.inputValue(), draftNote);
+    assert.equal(await lane.getByRole("status").filter({ hasText: "Earlier prospect save confirmed." }).count(), 1);
+
+    await page.reload();
+    await open.click();
+    assert.equal(await name.inputValue(), draftName);
+    assert.equal(await firstNote.inputValue(), draftNote);
+  });
+}
+
 test("an open prospect shows a partner's new note without disturbing the draft or focus", async (t) => {
   const session = { actor: { slug: "joe" }, csrf_token: "synthetic-csrf" };
   const CARR = { fetch: async () => Response.json(session) };

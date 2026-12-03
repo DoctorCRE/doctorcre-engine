@@ -109,7 +109,7 @@ A prospect is someone who may become a deal but is not one yet. The owner's word
 ### Adding a prospect
 
 - [ ] **+ Add prospect** at the top of the lane opens the quick add in its place, with the name focused: a name, then an optional note. Enter saves. **Cancel** or Esc closes it and puts focus back on **+ Add prospect**.
-- [ ] Browser Back and reload keep the unsaved name and note for the signed-in session. Saving or canceling clears both.
+- [ ] Browser Back and reload keep the unsaved name and note for the signed-in session. Canceling clears both. A confirmed save clears the draft only when the name and note match the confirmed request.
 - [ ] For someone new, the quick add requires one tap to choose person or company and one to choose how found (owner, 2026-11-18).
 - [ ] It is never refused because the person or practice is not a client or not in the system yet. A blank name, or a save that fails, keeps the quick add open with the typed name and note and says what is missing or what went wrong.
 - [ ] While the partner types, people and companies already in the system with that name are offered. Picking one puts it in the lane, asking how found only when it has none. Picking a prospect already in the lane adds the note to it. Picking a client who is on no deal offers Add deal for them instead.

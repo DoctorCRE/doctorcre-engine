@@ -315,8 +315,9 @@ export function AddProspect({ client, sources, refresh, addDeal, close }: AddPro
   const form = useRef<HTMLFormElement>(null);
   const nameInput = useRef<HTMLInputElement>(null);
   useEffect(() => nameInput.current?.focus(), []);
-  const save = useProspectSave(client, prospectsPath, "add", "party_id", () => {
-    if (form.current) {
+  const save = useProspectSave(client, prospectsPath, "add", "party_id", (_data, sent) => {
+    const sameProspect = picked ? picked.id === sent.party_id : name.trim() === sent.name;
+    if (form.current && sameProspect && note.trim() === (sent.note ?? "")) {
       nameDraft.write("");
       noteDraft.write("");
       setName("");
@@ -326,7 +327,7 @@ export function AddProspect({ client, sources, refresh, addDeal, close }: AddPro
       pick(undefined);
       setMatches([]);
       setMessage("Prospect saved");
-    }
+    } else if (form.current) setMessage("Earlier prospect save confirmed.");
     refresh();
   });
   useEffect(() => {
