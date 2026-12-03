@@ -39,7 +39,7 @@ import type { StepItem } from "./home-steps.ts";
 import type { DB } from "./next-database.d.ts";
 import { answerNextSave, type NextSaveEnv } from "./next-door.ts";
 import { ACTING_USER, type Stamp, userId } from "./next-save.ts";
-import { saveOpenStep } from "./open-step.ts";
+import { openDealStep, saveOpenStep } from "./open-step.ts";
 import {
 	type Check,
 	clearable,
@@ -129,6 +129,13 @@ const NEW_STEP = {
 	),
 	call: optional(fitting({ activity_id: isUuid, evidence_quote: isText })),
 };
+
+const isMeetingRef: Check<string> = (value): value is string =>
+	typeof value === "string" &&
+	value.length === 16 &&
+	/^[0-9a-f]{16}$/.test(value);
+
+type JobStepCreateRequest = StepCreateRequest & { meeting_ref?: string };
 
 const STEP_CHANGES = {
 	idempotency_key: isUuid,
@@ -239,6 +246,23 @@ export async function lockSubject(
 
 export const replacedNextStepReason = "Replaced by a new next step";
 
+async function checkReplacementVersion(
+	tx: Transaction<DB>,
+	seen: SeenStep | null,
+	currentId: string | undefined,
+) {
+	const current_version = currentId
+		? ((await latestChange(tx, "next_step", currentId)) ?? 0)
+		: null;
+	if (
+		seen?.next_step_id !== currentId ||
+		(seen && seen.change_id !== current_version)
+	)
+		throw new SaveRefusal(
+			new Refusal(409, "version_conflict", { current_version }),
+		);
+}
+
 export async function cancelCurrentStep(
 	tx: Transaction<DB>,
 	subject: CurrentSubject,
@@ -290,16 +314,7 @@ export async function cancelCurrentStep(
 			.where(openStep)
 			.forNoKeyUpdate()
 			.executeTakeFirst();
-		const current_version = current
-			? ((await latestChange(tx, "next_step", current.id)) ?? 0)
-			: null;
-		if (
-			seen?.next_step_id !== current?.id ||
-			(seen && seen.change_id !== current_version)
-		)
-			throw new SaveRefusal(
-				new Refusal(409, "version_conflict", { current_version }),
-			);
+		await checkReplacementVersion(tx, seen, current?.id);
 		if (!current) return;
 		cancel = cancel.where("id", "=", current.id);
 	}
@@ -315,12 +330,48 @@ function jobStepWording(what: string): string {
 	return `Follow up on the ${match[2]} ${match[3]} meeting: ${match[1]}`;
 }
 
-// Written out, because the generated row type asks for the stamp the database sets.
+async function openMeetingStep(
+	tx: Transaction<DB>,
+	{
+		deal_id,
+		owner_party_id,
+		source_ref,
+		seen,
+	}: {
+		deal_id: string;
+		owner_party_id: string | null;
+		source_ref: string;
+		seen: SeenStep | null | undefined;
+	},
+): Promise<StepCreateReceipt | undefined> {
+	await lockSubject(tx, { kind: "deal", id: deal_id });
+	const ownerId = sql<string>`coalesce(${owner_party_id}::uuid, ${ACTING_USER})`;
+	const {
+		rows: [step],
+	} = await sql<{ next_step_id: string; change_id: string | null }>`
+		select existing.id as next_step_id, (
+			select min(id) from change where table_name = 'next_step' and action = 'insert'
+				and record = jsonb_build_object('id', existing.id)
+		) as change_id
+		${openDealStep(deal_id, ownerId, sql.lit(false))}
+		and existing.source_ref = ${source_ref}
+		${seen === undefined ? sql`` : sql`for no key update of existing`}
+	`.execute(tx);
+	if (!step) return;
+	if (seen !== undefined)
+		await checkReplacementVersion(tx, seen, step.next_step_id);
+	return {
+		next_step_id: step.next_step_id,
+		change_id: step.change_id === null ? null : Number(step.change_id),
+	};
+}
+
 export async function createStep(
 	tx: Transaction<DB>,
-	request: Omit<StepCreateRequest, "idempotency_key">,
+	request: Omit<JobStepCreateRequest, "idempotency_key">,
 ): Promise<StepCreateReceipt> {
-	const { deal_id, property_id, what, item, call, replaces } = request;
+	const { deal_id, property_id, what, item, call, replaces, meeting_ref } =
+		request;
 	const { due_on, hold_until, seen_current_step, repeat_cadence } = request;
 	if (seen_current_step !== undefined) {
 		if (
@@ -342,6 +393,17 @@ export async function createStep(
 	const copiedParty = await resolveOldRole(tx, request);
 	const party_id = copiedParty ?? request.party_id;
 	const owner_party_id = (await resolveStepOwner(tx, request)) ?? null;
+	const meetingSource =
+		meeting_ref === undefined ? null : `meeting:${meeting_ref}`;
+	if (meetingSource && deal_id && !party_id && !property_id && !call) {
+		const existing = await openMeetingStep(tx, {
+			deal_id,
+			owner_party_id,
+			source_ref: meetingSource,
+			seen: seen_current_step,
+		});
+		if (existing) return existing;
+	}
 	if (replaces) {
 		const subject = currentSubject(deal_id, party_id);
 		if (!subject || item || property_id)
@@ -361,7 +423,7 @@ export async function createStep(
 			item_title, item_bullets, source_ref, call_activity_id, call_evidence_quote, repeat_cadence)
 		values (now(), ${deal_id ?? null}::uuid, ${party_id ?? null}::uuid, ${property_id ?? null}::uuid, ${what},
 			${owner_party_id}::uuid, ${due_on ?? null}::date, ${hold_until ?? null}::date,
-			${item?.title ?? null}, ${JSON.stringify(item?.bullets ?? [])}::jsonb, ${item?.source_ref ?? null},
+			${item?.title ?? null}, ${JSON.stringify(item?.bullets ?? [])}::jsonb, ${item?.source_ref ?? meetingSource},
 			${call?.activity_id ?? null}::uuid, ${call?.evidence_quote ?? null}, ${repeat_cadence ?? null})
 		returning id`;
 	const { rows } = await saveOpenStep(
@@ -1106,13 +1168,24 @@ export const nextSteps = new Hono<NextSaveEnv>()
 			c,
 			"next-step-create",
 			(body) => {
-				const request: StepCreateRequest | Refusal = fit(
+				const job = c.get("stamp").job;
+				const request: JobStepCreateRequest | Refusal = fit(
 					body,
-					NEW_STEP,
+					{
+						...NEW_STEP,
+						meeting_ref: optional(
+							(value): value is string =>
+								job !== undefined && isMeetingRef(value),
+						),
+					},
 					["idempotency_key", "what"],
 					[...RECORDS, "old_role"],
 				);
 				if (request instanceof Refusal) return request;
+				if (request.meeting_ref !== undefined && request.item)
+					return new Refusal(400, "invalid_field_value", {
+						fields: ["meeting_ref", "item"],
+					});
 				if (
 					c.get("stamp").user &&
 					request.replaces &&
