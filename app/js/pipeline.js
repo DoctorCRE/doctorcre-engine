@@ -2970,7 +2970,7 @@ function activityEmailHtml(detail, id) {
   // An opened email is already filed to this deal, so filing it again is never offered.
   const suggestions = detail.email_follow_ups.filter(row => row.email?.activity_id === id && row.kind !== 'file_to_deal')
     .map(row => suggestionHtml(row, today, detail.next_deal_saves, false)).join('')
-    .replace(/(id|aria-labelledby)="suggestion-/g, '$1="activity-suggestion-');
+    .replace(/(id|for|aria-labelledby)="suggestion-/g, '$1="activity-suggestion-');
   return `${suggestions ? `<ul class="deal-suggestions activity-suggestions">${suggestions}</ul>` : ''}<div data-activity-thread="${esc(id)}">${activityThreadHtml(activityThreads.get(threadKey(detail, id)))}</div>`;
 }
 function activityThreadHtml(thread) {
