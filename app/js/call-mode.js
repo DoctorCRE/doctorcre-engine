@@ -204,7 +204,7 @@ export function createCallMode(deps) {
       }
       form.reset();
       status.textContent = kind === 'call' ? 'Call saved.' : 'Meeting saved.';
-      if (deal === manualLogDeal()) $('#panelBody [data-refresh-detail]')?.click();
+      if (deal === manualLogDeal()) root.dispatchEvent(new root.defaultView.CustomEvent('doctorcre:deal-activity-saved', { detail: deal }));
     });
   }
 

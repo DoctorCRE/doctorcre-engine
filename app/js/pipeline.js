@@ -4380,6 +4380,8 @@ function wire() {
     }
 
   });
+  document.addEventListener('doctorcre:deal-activity-saved', ({ detail }) =>
+    detail === state.panelDeal && void refreshPanel({ changed: true }));
   document.addEventListener('keydown', event => {
     const more = $('panelBody')?.querySelector('.deal-path-more[open]');
     if (event.key === 'Escape' && more && !document.querySelector('dialog[open]')) {

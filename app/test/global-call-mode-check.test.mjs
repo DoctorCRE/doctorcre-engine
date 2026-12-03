@@ -117,15 +117,9 @@ test('manual Call Mode validates, guards submission and refreshes only after a c
   });
   const root = dom.window.document;
   root.getElementById('callModeDialog').showModal = function () { this.open = true; };
-  let refreshes = 0;
+  const refreshedDeals = [];
   let sessionReads = 0;
-  const refresh = root.createElement('button');
-  refresh.setAttribute('data-refresh-detail', '');
-  refresh.onclick = () => { refreshes++; };
-  const panel = root.createElement('section');
-  panel.id = 'panelBody';
-  panel.append(refresh);
-  root.body.append(panel);
+  root.addEventListener('doctorcre:deal-activity-saved', event => refreshedDeals.push(event.detail));
   const requests = [];
   let acknowledge, arrived;
   const posting = new Promise(resolve => { arrived = resolve; });
@@ -158,7 +152,7 @@ test('manual Call Mode validates, guards submission and refreshes only after a c
   submit();
   await posting;
   assert.equal(button.disabled, true);
-  assert.equal(refreshes, 0);
+  assert.deepEqual(refreshedDeals, []);
   dom.reconfigure({ url: 'https://fixture.test/deals?deal=33333333-3333-4333-8333-333333333333' });
   await call.open();
   dom.reconfigure({ url: `https://fixture.test/deals?deal=${deal}` });
@@ -174,7 +168,7 @@ test('manual Call Mode validates, guards submission and refreshes only after a c
   assert.equal(path, '/api/engine/activities');
   assert.equal(method, 'POST');
   assert.deepEqual(body, { kind: 'call', summary: 'Discussed the example lease.', about: [{ deal_id: deal }] });
-  assert.equal(refreshes, 1);
+  assert.deepEqual(refreshedDeals, [deal]);
   assert.equal(summary.value, '');
   assert.match(status.textContent, /call saved/i);
 
