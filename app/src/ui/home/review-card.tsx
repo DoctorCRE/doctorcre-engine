@@ -49,6 +49,18 @@ async function scheduleRequest(path: string, init?: RequestInit): Promise<Respon
 
 type Review = CardReview | EngineDraftReview;
 
+function keepSuggestionOwners(previous: Review, refreshed: CardReview): CardReview {
+  if (!("proposals" in previous) || !("proposals" in refreshed) || !refreshed.proposals) return refreshed;
+  return {
+    ...refreshed,
+    proposals: refreshed.proposals.map((proposal) => {
+      if (!proposal.editable || proposal.owner) return proposal;
+      const owner = previous.proposals?.find(({ id }) => id === proposal.id)?.owner;
+      return owner ? { ...proposal, owner } : proposal;
+    }),
+  };
+}
+
 type State =
   | { phase: "loading" }
   | { phase: "ready" | "editing"; review: Review }
@@ -675,7 +687,7 @@ export function ReviewCard<Item extends ReviewItem>({
         const refreshed = await client.load(result.item);
         if (!alive.current) return;
         anchor.current = result.item;
-        setState({ phase: "ready", review: refreshed });
+        setState({ phase: "ready", review: keepSuggestionOwners(detail, refreshed) });
         if (request.args.decision === "dismiss") host.current?.focus();
         setMessage(
           result.alreadyResolved
@@ -706,7 +718,7 @@ export function ReviewCard<Item extends ReviewItem>({
         const refreshed = await client.load(stays);
         if (!alive.current) return;
         anchor.current = stays;
-        setState({ phase: "ready", review: refreshed });
+        setState({ phase: "ready", review: keepSuggestionOwners(detail, refreshed) });
         setMessage(
           request.verb !== "decide-engine-home-proposal" || result.alreadyResolved
             ? ""
@@ -969,6 +981,8 @@ export function ReviewCard<Item extends ReviewItem>({
     if (!review || !form.current || !editable) return;
     const fields = new FormData(form.current);
     const what = fields.get(`${proposal.id}-what`);
+    const owner = fields.get(`${proposal.id}-owner`);
+    const ownerEdit = proposal.owner?.options.find(({ id }) => id === owner && id !== proposal.owner?.defaultId);
     const edits = decision === "accept" && proposal.editable;
     if (edits && (typeof what !== "string" || !what.trim())) {
       setMessage("Enter a next step before accepting.");
@@ -983,8 +997,15 @@ export function ReviewCard<Item extends ReviewItem>({
           ...(reason && { reason }),
           ...destination,
           idempotency_key: crypto.randomUUID(),
-          ...(edits && { edits: { what, due_on: fields.get(`${proposal.id}-date`) || null } }),
+          ...(edits && {
+            edits: {
+              what,
+              due_on: fields.get(`${proposal.id}-date`) || null,
+              ...(ownerEdit && { owner_party_id: ownerEdit.id }),
+            },
+          }),
           ...(decision === "accept" &&
+            !ownerEdit &&
             typeof what === "string" &&
             proposal.currentStep !== undefined && {
               seen_current_step: seenCallStep(proposal.currentStep, what),
@@ -1044,6 +1065,19 @@ export function ReviewCard<Item extends ReviewItem>({
                   />
                 </label>
                 <DueDate name={`${proposal.id}-date`} suggested={proposal.dueOn ?? ""} />
+                {proposal.owner && (
+                  <label>
+                    Owner
+                    <select name={`${proposal.id}-owner`} defaultValue={proposal.owner.defaultId}>
+                      {!proposal.owner.defaultId && <option value="">Suggested owner</option>}
+                      {proposal.owner.options.map(({ id, label }) => (
+                        <option key={id} value={id}>
+                          {label}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                )}
               </>
             ) : (
               proposal.what && <p>{proposal.what}</p>

@@ -48,6 +48,17 @@ before(async () => {
 			('${lender}', 'vendor', '${architect}', current_date - 1, '${open}', 'Example referral'),
 			('${architect}', 'vendor', '${lender}', null, '${open}', 'Example undated referral');
 
+		insert into how_found values ('referral', 'Referral');
+		insert into party (id, kind, name, how_found) values ('${id(103)}', 'company', 'Example Client', 'referral');
+		insert into role (slug, label) values ('client', 'Client');
+		insert into party_role (party_id, role) values ('${id(103)}', 'client');
+		insert into deal_party (deal_id, party_id, role) values ('${open}', '${id(103)}', 'client');
+		insert into space_need (deal_id, name, must_haves, vendor_id, source_ref, source_revision, applicability, created_at) values
+			('${open}', 'Client requirement', 'Example accessible suite', '${architect}', 'Example approval', 'v2', 'First office', '2026-10-02'),
+			('${closed}', 'Example expansion', null, '${architect}', 'Example memo', 'v1', 'Second office', '2026-10-01'),
+			('${open}', 'Example need for another vendor', null, '${lender}', 'Example memo', 'v1', 'First office', '2026-10-01'),
+			('${open}', 'Example ordinary search', null, null, null, null, null, '2026-10-01');
+
 		insert into activity (id, kind, happened_at, summary) values
 			('${id(601)}', 'call', now() - interval '2 days', 'Example call'),
 			('${id(602)}', 'note', now() - interval '1 day', 'Example call prep'),
@@ -82,8 +93,8 @@ async function list(query: string) {
 	return response.json();
 }
 
-async function drawer(ref: string) {
-	const response = await get(`/${ref}?contract=vendor-directory.v2`);
+async function drawer(ref: string, contract = "vendor-directory.v2") {
+	const response = await get(`/${ref}?contract=${contract}`);
 	assert.equal(response.status, 200, ref);
 	const body = await response.json();
 	assert.ok(body && typeof body === "object" && "record" in body);
@@ -140,6 +151,38 @@ test("copied vendors open directly by UUID or typed ref", async () => {
 			owner_label: "Example Dell",
 		});
 	}
+});
+
+test("v2 vendor drawers keep the record shape older App bundles read", async () => {
+	const record = await drawer("V-102");
+	assert.ok(
+		record && typeof record === "object" && !("client_needs" in record),
+	);
+});
+
+test("a v3 vendor drawer reads only its approved client needs, including through an old ref", async () => {
+	const record = await drawer("V-102", "vendor-directory.v3");
+	assert.ok(record && typeof record === "object" && "client_needs" in record);
+	assert.deepEqual(record.client_needs, [
+		{
+			client_name: "Example Client",
+			deal_name: "Example Open Deal",
+			description: "Example accessible suite",
+			applicability: "First office",
+			source_ref: "Example approval",
+			source_revision: "v2",
+		},
+		{
+			client_name: null,
+			deal_name: "Example Closed Deal",
+			description: "Example expansion",
+			applicability: "Second office",
+			source_ref: "Example memo",
+			source_revision: "v1",
+		},
+	]);
+	const { client_needs: _, ...detail } = record;
+	assert.deepEqual(detail, await drawer("V-102"));
 });
 
 test("a long-running deal only gives credit from when the vendor joins", async () => {

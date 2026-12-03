@@ -1271,15 +1271,23 @@ test('Home suggestion instructions submit on Enter and add a line on Shift+Enter
   ]);
 });
 
-for (const hasCurrentStep of [true, false]) test(`Home accepts a call suggestion ${hasCurrentStep ? 'after refreshing a conflict' : 'without a current step'}`, async t => {
+for (const scenario of ['after refreshing a conflict', 'without a current step', 'after changing its owner']) test(`Home accepts a call suggestion ${scenario}`, async t => {
   const { page, open, state } = await dashboard(t, 390, 'light');
+  const changeOwner = scenario === 'after changing its owner';
+  const staleStep = scenario === 'after refreshing a conflict';
   const proposalId = id(42);
+  const joe = id(45);
+  const dell = id(46);
+  await page.route('**/api/engine/deals/step-owners', route => route.fulfill({ json: [
+    { slug: 'joe', owner_party_id: joe, label: 'Joe' },
+    { slug: 'dell', owner_party_id: dell, label: 'Dell' },
+  ] }));
   const card = { ...mailCard, title: 'Review a call about the floor plan', source_type: 'capture_session',
     kind_label: 'Call', suggestions: [{ id: proposalId }] };
   const currentStep = { next_step_id: id(43), change_id: 41, what: 'Share the sample plan', due_on: '2026-11-08' };
   const proposal = { deal_id: id(90), what: currentStep.what, due_on: '2026-11-10', thread: undefined,
     evidence: 'Discussed next steps.', source_activity: { kind: 'call', id: id(44), happened_at: NOW.toISOString() },
-    current_step: hasCurrentStep ? currentStep : null };
+    owner_party_id: joe, current_step: staleStep || changeOwner ? currentStep : null };
   state.items = [card];
   state.proposals = { [proposalId]: proposal };
   const writes = [];
@@ -1290,8 +1298,12 @@ for (const hasCurrentStep of [true, false]) test(`Home accepts a call suggestion
       method: request.method(), headers: request.headers(), body: request.postData(),
     }), { APP_ENV: 'production', ENGINE: { fetch: async engineRequest => {
       assert.equal(new URL(engineRequest.url).pathname, `/api/engine/proposals/${proposalId}/decision`);
-      writes.push(await engineRequest.json());
-      if (hasCurrentStep && writes.length === 1) {
+      const body = await engineRequest.json();
+      writes.push(body);
+      if (body.edits?.owner_party_id === dell && body.seen_current_step != null) {
+        return Response.json({ error: 'version_conflict', current_version: null }, { status: 409 });
+      }
+      if (staleStep && writes.length === 1) {
         proposal.current_step = { ...currentStep, change_id: 42, due_on: '2026-11-09' };
         return Response.json({ error: 'version_conflict', current_version: 42 }, { status: 409 });
       }
@@ -1306,11 +1318,18 @@ for (const hasCurrentStep of [true, false]) test(`Home accepts a call suggestion
   const review = page.getByRole('region', { name: `Details for ${card.title}` });
   const draftStep = review.getByRole('textbox', { name: 'Next step', exact: true });
   const draftDate = review.getByLabel('Due date', { exact: true });
+  const owner = review.getByRole('combobox', { name: 'Owner', exact: true });
   const accept = review.getByRole('button', { name: 'Accept', exact: true });
+  assert.equal(await owner.inputValue(), joe);
+  if (changeOwner) await owner.selectOption({ label: 'Dell' });
   await draftStep.fill('  SHARE the sample plan  ');
   await draftDate.fill('2026-11-12');
+  const decision = page.waitForResponse(response =>
+    new URL(response.url()).pathname === '/mcp' &&
+    response.request().postDataJSON()?.params?.name === 'decide-engine-home-proposal');
   await accept.click();
-  if (hasCurrentStep) {
+  assert.equal((await decision).status(), staleStep ? 409 : 200);
+  if (staleStep) {
     await review.getByRole('alert').filter({ hasText: 'The deal’s next step changed before you saved.' }).waitFor();
     assert.deepEqual(writes[0].seen_current_step, { next_step_id: currentStep.next_step_id, change_id: 41 });
     assert.equal(await accept.isDisabled(), true);
@@ -1323,9 +1342,11 @@ for (const hasCurrentStep of [true, false]) test(`Home accepts a call suggestion
     await accept.click();
   }
   await row.waitFor({ state: 'detached' });
-  assert.deepEqual(writes.at(-1).seen_current_step, hasCurrentStep ? { next_step_id: currentStep.next_step_id, change_id: 42 } : null);
-  assert.deepEqual(writes.at(-1).edits, { what: '  SHARE the sample plan  ', due_on: '2026-11-12' });
-  if (hasCurrentStep) assert.notEqual(writes[0].idempotency_key, writes[1].idempotency_key);
+  const saved = writes.at(-1);
+  if (changeOwner) assert.equal(Object.hasOwn(saved, 'seen_current_step'), false);
+  else assert.deepEqual(saved.seen_current_step, staleStep ? { next_step_id: currentStep.next_step_id, change_id: 42 } : null);
+  assert.deepEqual(saved.edits, { what: '  SHARE the sample plan  ', due_on: '2026-11-12', ...(changeOwner && { owner_party_id: dell }) });
+  if (staleStep) assert.notEqual(writes[0].idempotency_key, saved.idempotency_key);
 });
 
 for (const available of [true, false]) test(`Home email suggestions ${available ? 'share one thread' : 'hide a missing mailbox source'}`, async t => {
@@ -2695,6 +2716,9 @@ test('Home keeps a filing reason through Back and reload and clears it on Cancel
   assert.equal(await selectDeal(), '');
   await reason.fill(text);
   await review.getByRole('button', { name: 'Back', exact: true }).click();
+  assert.equal(await selectDeal(), text);
+  await page.goto(new URL('/deals?mode=live', page.url()).href);
+  await page.goBack();
   assert.equal(await selectDeal(), text);
   await destination.selectOption({ label: 'Sample dental office' });
   assert.equal(await reason.inputValue(), '');

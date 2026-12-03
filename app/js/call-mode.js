@@ -131,8 +131,82 @@ export function createCallMode(deps) {
     setTimeout: deps.setTimeout || ((...a) => setTimeout(...a)),
     clearTimeout: deps.clearTimeout || ((h) => clearTimeout(h)) };
   let disposed = false;
+  let manualLog;
+  const unsettledLogs = new Map();
   const state = { callMode: { state: 'idle' }, postCall: idlePostCall(), pollTimer: null,
     tickTimer: null, contextInFlight: null, eligibility: 'unknown', eligibilityInFlight: null };
+
+  function manualLogDeal() {
+    const location = root.defaultView?.location;
+    if (location?.pathname !== '/deals') return null;
+    const deal = new URLSearchParams(location.search).get('deal');
+    return UUID.test(deal || '') ? deal : null;
+  }
+
+  function mountManualLog(dialog) {
+    const deal = manualLogDeal();
+    if (manualLog?.dataset.deal === deal) return;
+    manualLog?.remove();
+    manualLog = unsettledLogs.get(deal);
+    if (!deal || !dialog) return;
+    const actions = dialog.querySelector('.call-mode-actions');
+    if (manualLog) {
+      actions.after(manualLog);
+      return;
+    }
+    const client = deps.client();
+    if (!client?.savePartnerRecord) return;
+    const log = root.createElement('details');
+    manualLog = log;
+    log.className = 'call-mode-actions';
+    log.dataset.deal = deal;
+    log.innerHTML = `<summary>Log a call or meeting</summary>
+      <form>
+        <fieldset>
+          <label class="field">Activity type<select name="kind"><option value="call">Call</option><option value="meeting">Meeting</option></select></label>
+          <label class="field">Summary<textarea name="summary" rows="3" maxlength="10000" required></textarea></label>
+        </fieldset>
+        <button type="submit" class="primary">Save activity</button>
+        <p role="status"></p>
+      </form>`;
+    actions.after(log);
+    const form = log.querySelector('form');
+    const fields = form.querySelector('fieldset');
+    const button = form.querySelector('button');
+    const status = form.querySelector('[role="status"]');
+    let pending = false;
+    form.addEventListener('submit', async event => {
+      event.preventDefault();
+      if (disposed || button.disabled || deal !== manualLogDeal()) return;
+      const kind = form.elements.kind.value;
+      const summary = form.elements.summary.value.trim();
+      if (kind !== 'call' && kind !== 'meeting') return;
+      if (!summary) {
+        status.textContent = 'Enter a summary.';
+        form.elements.summary.focus();
+        return;
+      }
+      button.disabled = fields.disabled = true;
+      unsettledLogs.set(deal, log);
+      status.textContent = pending ? 'Checking outcome…' : 'Saving…';
+      const result = await client.savePartnerRecord('/api/engine/activities', `manual-activity:${deal}`, 'activity_id',
+        pending ? undefined : { kind, summary, about: [{ deal_id: deal }] });
+      if (disposed) return;
+      pending = Boolean(result.pending);
+      if (!pending) unsettledLogs.delete(deal);
+      button.disabled = false;
+      fields.disabled = pending;
+      button.textContent = pending ? 'Check outcome' : 'Save activity';
+      if (!result.ok) {
+        status.textContent = pending ? 'Could not confirm the save. Check its outcome before making changes.'
+          : 'Could not save this activity. Check the deal and try again.';
+        return;
+      }
+      form.reset();
+      status.textContent = kind === 'call' ? 'Call saved.' : 'Meeting saved.';
+      if (deal === manualLogDeal()) root.dispatchEvent(new root.defaultView.CustomEvent('doctorcre:deal-activity-saved', { detail: deal }));
+    });
+  }
 
   // Only a read of the companion can establish eligibility. Abort the request
   // and bound the whole response (including JSON) even if a transport hangs.
@@ -832,8 +906,9 @@ export function createCallMode(deps) {
   }
 
   async function open({ session = null, signal } = {}) {
-    if (signal?.aborted) return false;
+    if (disposed || signal?.aborted) return false;
     const dialog = $('#callModeDialog');
+    mountManualLog(dialog);
     if (dialog && typeof dialog.showModal === 'function' && !dialog.open) dialog.showModal();
     if (!await checkEligibility()) return false;
     if (signal?.aborted) { close(); return false; }
@@ -1005,6 +1080,11 @@ export function createCallMode(deps) {
   return {
     state, open, close, start, stop, refresh, refreshPostCall, render, handleClick, checkEligibility,
     startPolling, stopPolling, publishWeeklyCallContext,
-    dispose() { disposed = true; state.eligibility = 'unknown'; state.postCall = idlePostCall(); render(); state.callGeneration = (state.callGeneration || 0) + 1; retireOutcomes(); root.removeEventListener('input', questionInput); stopPolling(); if (state.tickTimer) state.tickTimer.dispose(); state.tickTimer = null; },
+    dispose() {
+      disposed = true;
+      manualLog?.remove();
+      unsettledLogs.clear();
+      state.eligibility = 'unknown'; state.postCall = idlePostCall(); render(); state.callGeneration = (state.callGeneration || 0) + 1; retireOutcomes(); root.removeEventListener('input', questionInput); stopPolling(); if (state.tickTimer) state.tickTimer.dispose(); state.tickTimer = null;
+    },
   };
 }

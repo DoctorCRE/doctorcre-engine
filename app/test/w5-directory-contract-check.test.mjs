@@ -52,6 +52,20 @@ test('directory reads can resolve an older reference to a current UUID', () => {
   }
 });
 
+test('the vendor read accepts approved needs and rejects malformed need rows', () => {
+  const payload = directoryFixture('https://example.test/api/v1/business/vendors/00000000-0000-4000-8000-000000000001');
+  const need = {
+    client_name: null, deal_name: 'Example Office', description: 'Ground floor suite',
+    applicability: 'First office', source_ref: 'Example memo', source_revision: 'v1',
+  };
+  const withNeeds = client_needs => ({ ...payload, record: { ...payload.record, client_needs } });
+  assert.equal(validRecordPayload(withNeeds([need]), 'vendors'), true);
+  assert.equal(validRecordPayload(withNeeds([]), 'vendors'), true);
+  for (const value of [null, {}, [null], [{ ...need, client_name: 12 }], [{ ...need, description: [] }]]) {
+    assert.equal(validRecordPayload(withNeeds(value), 'vendors'), false);
+  }
+});
+
 test('Quiet vendors is a filter on the same vendor list that a second press removes', () => {
   const quiet=parseViewState('/vendors','?quiet=true&owner=dell').query;
   assert.equal(quiet.quiet,'true');
