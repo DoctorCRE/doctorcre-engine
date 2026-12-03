@@ -186,6 +186,7 @@ function templateBytes(format: "xlsx" | "docx") {
 }
 
 async function seed() {
+	await db.query(`begin; ${await readSchema("copy-deal-files.sql")} commit;`);
 	await db.query(`
 		begin; set local engine.job = 'old_system';
 		create or replace function next.knowledge_business_day() returns date language sql stable return date '${today}';
@@ -267,7 +268,6 @@ async function seed() {
 		select id, field, 0, 'text', wording from email_template_variant
 		cross join (values ('subject', 'Example timeline'), ('body', 'Please review the due diligence timeline.')) as part(field, wording)
 		where template_key = 'due_diligence_timeline';
-		insert into document_kind (slug, label) values ('loi', 'LOI'), ('comparison_grid', 'Comparison grid') on conflict do nothing;
 		insert into document (id, deal_id, name, r2_key, r2_bucket, content_type, sha256, bytes, kind)
 		values ('${clauseDoc}', '${deal}', 'Example Clause.pdf', 'sha256/${clauseHash}', 'deal_documents', 'application/pdf', '${clauseHash}', 120, 'loi');
 		insert into document_extraction (id, document_id, deal_id, extracted_at, method, extractor_version, text_format_version, status, pages)
@@ -2498,12 +2498,13 @@ test("Brokerage knowledge synthetic trace S1–S5", async (t) => {
 		assert.deepEqual(artifact, {
 			kind: "document_template",
 			deal_id: deal,
+			deal_name: dealName,
 			template_key: template.key,
 			format,
 			sha256,
 			preview_href: `${api}/doc/turns/${claim.turn.id}/skill-artifact/${sha256}`,
 			name: template.file_name,
-			document_kind: template.role,
+			document_kind: format === "docx" ? "loi" : "other",
 			unfilled_slots,
 		});
 		assert.notEqual(sha256, docFileBytes(binaries[format]).sha256);
@@ -2518,7 +2519,7 @@ test("Brokerage knowledge synthetic trace S1–S5", async (t) => {
 			claim,
 			answer(
 				"Review the staged file.",
-				[dealKey, k(item("gate"))],
+				[k(item("gate"))],
 				include ? artifact : undefined,
 			),
 		);
@@ -2638,6 +2639,21 @@ test("Brokerage knowledge synthetic trace S1–S5", async (t) => {
 				kind: artifact.document_kind,
 			},
 		]);
+	const fileOnce = async (claim: Claim, artifact: typeof gridArtifact) => {
+		assert.deepEqual(await document(artifact.sha256), []);
+		const body = confirmationBody(artifact);
+		const first = await confirm(claim, body);
+		assert.deepEqual(first, {
+			result: {
+				kind: "document_template",
+				deal_id: deal,
+				document_id: first.result.document_id,
+				href: `${api}/documents/${first.result.document_id}`,
+			},
+		});
+		assert.deepEqual(await confirm(claim, body), { ...first, replayed: true });
+		await checkDocument(artifact, first.result.document_id);
+	};
 
 	await t.test("R22 download and file Excel once", async () => {
 		const path = artifactPath(gridArtifact);
@@ -2661,11 +2677,7 @@ test("Brokerage knowledge synthetic trace S1–S5", async (t) => {
 			bucket.objects.set(key, original);
 		}
 		await checkDownload(gridArtifact, original.bytes);
-		const body = confirmationBody(gridArtifact);
-		const first = await confirm(gridClaim, body);
-		const replay = await confirm(gridClaim, body);
-		assert.deepEqual(replay, { ...first, replayed: true });
-		await checkDocument(gridArtifact, first.result.document_id);
+		await fileOnce(gridClaim, gridArtifact);
 	});
 
 	await t.test("R23 stage and save the Word proposal", async () => {
@@ -2709,8 +2721,7 @@ test("Brokerage knowledge synthetic trace S1–S5", async (t) => {
 			letterArtifact,
 			stagedBytes(letterClaim, letterArtifact),
 		);
-		const filed = await confirm(letterClaim, confirmationBody(letterArtifact));
-		await checkDocument(letterArtifact, filed.result.document_id);
+		await fileOnce(letterClaim, letterArtifact);
 		assert.equal(
 			(
 				await report(
@@ -2869,6 +2880,30 @@ test("Brokerage knowledge synthetic trace S1–S5", async (t) => {
 				closingClaim,
 				answer("The closing draft is ready.", [`deal:${closing}`]),
 			);
+		},
+	);
+
+	await t.test(
+		"A previously staged grid can file against the standard kinds",
+		async () => {
+			const turn = await queue("Fill another example workbook.");
+			const claim = await claimNext(turn.turn.id);
+			await readDeal(claim);
+			await readItems(claim, [item("gate")], deal);
+			const artifact = documentTemplateArtifact.parse(
+				await call(
+					claim,
+					"draft_from_file_template",
+					templateArgs(grid.key, { ...cells, "Summary!B4": 150 }),
+				),
+			);
+			await finishArtifact(claim, artifact);
+			await db.query(
+				`update doc_turn set answer = jsonb_set(answer #- '{proposal,deal_name}',
+			'{proposal,document_kind}', '"comparison_grid"'::jsonb) where id = $1`,
+				[turn.turn.id],
+			);
+			await fileOnce(claim, artifact);
 		},
 	);
 });

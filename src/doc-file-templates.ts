@@ -522,6 +522,7 @@ const documentMetadata = {
 export const documentTemplateArtifact = z.strictObject({
 	kind: z.literal("document_template"),
 	deal_id: uuid,
+	deal_name: storedText.optional(),
 	template_key: templateKey,
 	format: documentFormat,
 	sha256: z.string().regex(/^[a-f0-9]{64}$/),
@@ -562,7 +563,7 @@ export const documentTemplateSchemaSpec = z.object({
 async function readTemplateFacts(
 	db: Transaction<DB>,
 	dealId: string,
-): Promise<DealFacts | undefined> {
+): Promise<(DealFacts & { name: string }) | undefined> {
 	const deal = await db
 		.selectFrom("deal as d")
 		.leftJoin("party as owner", "owner.id", "d.owner_user_id")
@@ -714,11 +715,16 @@ export async function draftFromFileTemplate(
 
 	const template = await db
 		.selectFrom("company_document_template")
+		.leftJoin(
+			"document_kind as file_kind",
+			"file_kind.slug",
+			"company_document_template.role",
+		)
 		.select([
 			"key",
 			"file_name",
 			"format",
-			"role",
+			"file_kind.slug as file_kind",
 			"sha256",
 			"bytes",
 			"schema_spec",
@@ -787,12 +793,13 @@ export async function draftFromFileTemplate(
 	const artifact = documentTemplateArtifact.parse({
 		kind: "document_template",
 		deal_id,
+		deal_name: facts.name,
 		template_key: template.key,
 		format,
 		sha256,
 		preview_href: `/api/engine/doc/turns/${turnId}/skill-artifact/${sha256}`,
 		name: input.name ?? template.file_name,
-		document_kind: input.document_kind ?? template.role,
+		document_kind: input.document_kind ?? template.file_kind ?? "other",
 		unfilled_slots,
 		...(input.supersedes_id && { supersedes_id: input.supersedes_id }),
 	});
