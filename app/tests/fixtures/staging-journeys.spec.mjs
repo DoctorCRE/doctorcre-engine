@@ -56,9 +56,12 @@ export async function localFixture(browser) {
   return { page: await context.newPage(), server, close };
 }
 
-async function openSavedTour(page) {
-  await page.locator('.tour-plan > summary').filter({ hasText: 'November 26, 2026' }).click();
-  await expect(page.getByRole('list', { name: 'Tour stops' }).getByRole('listitem')).toHaveText(labels);
+async function expectSavedTourOpen(page) {
+  const row = page.locator('details.tour-plan').filter({
+    has: page.locator('summary').filter({ hasText: 'November 26, 2026' }),
+  });
+  await expect(row).toHaveJSProperty('open', true);
+  await expect(row.getByRole('list', { name: 'Tour stops' }).getByRole('listitem')).toHaveText(labels);
 }
 
 test('Tour Day bookmark opens the saved itinerary on the deal', async ({ browser }) => {
@@ -67,10 +70,10 @@ test('Tour Day bookmark opens the saved itinerary on the deal', async ({ browser
     await page.goto(`/tours/day.html?deal=${deal.id}&tour=${tour.id}&mode=live`);
     await expect(page).toHaveURL(`/deals?deal=${deal.id}&tab=tours&tour=${tour.id}&mode=live`);
     await expect(page.getByRole('tab', { name: 'Tours', selected: true })).toBeVisible();
-    await openSavedTour(page);
+    await expectSavedTourOpen(page);
     await expect(page.getByText(tour.notes, { exact: true })).toBeVisible();
     await page.reload();
-    await openSavedTour(page);
+    await expectSavedTourOpen(page);
     expect(server.requests.filter(({ path }) => path.startsWith('/api/tours/'))).toEqual([]);
   } finally { await close(); }
 });
@@ -79,7 +82,7 @@ test('Discarding itinerary edits restores the saved Engine stop order', async ({
   const { page, server, close } = await localFixture(browser);
   try {
     await page.goto(`/tours/route-editor.html?deal=${deal.id}&tour=${tour.id}&mode=live`);
-    await openSavedTour(page);
+    await expectSavedTourOpen(page);
     await page.getByRole('button', { name: 'Edit tour', exact: true }).click();
     const stops = page.getByRole('list', { name: 'Tour stops' }).getByRole('listitem');
     await stops.first().getByRole('button', { name: 'Move down' }).click();
@@ -89,7 +92,7 @@ test('Discarding itinerary edits restores the saved Engine stop order', async ({
     await page.getByRole('button', { name: 'Back to tours' }).click();
     await expect(stops).toHaveText(labels);
     await page.reload();
-    await openSavedTour(page);
+    await expectSavedTourOpen(page);
     const saved = await page.request.get(tourPath);
     expect(saved.ok()).toBe(true);
     expect(await saved.json()).toEqual(tour);
