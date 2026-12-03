@@ -1,5 +1,6 @@
 import { Hono } from "hono";
 import { sql } from "kysely";
+import { type NextDealTimeline, WORKSPACES } from "../../shared/deals.ts";
 import {
 	answer,
 	answerNextRead,
@@ -20,7 +21,7 @@ import {
 	readDealActivityMatches,
 	readDealActivityMatchSource,
 } from "./activity-find.ts";
-import { readBoard, WORKSPACES } from "./board.ts";
+import { type BoardInputs, readBoard } from "./board.ts";
 import {
 	parseCalendarList,
 	readCalendarDates,
@@ -177,7 +178,7 @@ deals.get("/deals", async (c): Promise<Response> => {
 	});
 	if (refused) return refuse(c, refused);
 	const given = params.get("workspace");
-	const input = {
+	const input: BoardInputs = {
 		partner: c.get("partner").slug,
 		workspace: WORKSPACES.find((workspace) => workspace === given) ?? "all",
 		account_client_id: params.get("account_client_id"),
@@ -257,12 +258,13 @@ deals.get("/deals/:deal{.+}", async (c): Promise<Response> => {
 					return route ? [{ ...proposal, ...route }] : [];
 				});
 			}
-			return {
+			const timeline = {
 				...detail,
 				proposal_ball_holders: rows,
 				email_follow_ups: project(detail.email_follow_ups),
 				workflow_suggestions: project(detail.workflow_suggestions),
 			};
+			return timeline satisfies NextDealTimeline;
 		});
 	}
 	return answer(c, "get-deal-room", async (db) => {

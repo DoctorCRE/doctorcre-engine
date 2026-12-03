@@ -1,34 +1,5 @@
-export type MeetingQuery = { q: string; limit: number; cursor?: string };
-type Contact = { id: string; name: string; email: string | null; phone: string | null; cell: string | null };
-type Office = {
-  street_address: string;
-  city: string;
-  state: string;
-  finding_id: string;
-  source: string;
-  observed_at: string;
-  expires_on: string | null;
-};
-type Meeting = { title: string; start: string; end: string; location: string | null };
-type MeetingPerson = {
-  vendor_id: string;
-  ref: string;
-  contact: Contact | null;
-  company: { id: string; name: string } | null;
-  office: Office | null;
-  reason: string | null;
-  missing: string[];
-  possible_meetings: Meeting[];
-};
-export type MeetingPage = {
-  schema: "vendor-meetings.v1";
-  view: "research";
-  total: number;
-  items: MeetingPerson[];
-  has_more: boolean;
-  next_cursor: string | null;
-  calendar: { state: "ready" | "empty" | "partial" | "unavailable"; notes?: string[] };
-};
+import type { MeetingContact, MeetingOffice, MeetingPage, MeetingPerson } from "../../../shared/directory.ts";
+
 const missingLabels: Record<string, string> = {
   named_contact: "A named contact is needed",
   company: "Company is not recorded",
@@ -45,7 +16,7 @@ function object(value: unknown): value is Record<string, unknown> {
 }
 const text = (value: unknown): value is string => typeof value === "string";
 const nullableText = (value: unknown): value is string | null => value === null || text(value);
-function contact(value: unknown): value is Contact {
+function contact(value: unknown): value is MeetingContact {
   return (
     object(value) &&
     text(value.id) &&
@@ -55,7 +26,7 @@ function contact(value: unknown): value is Contact {
     nullableText(value.cell)
   );
 }
-function office(value: unknown): value is Office {
+function office(value: unknown): value is MeetingOffice {
   return (
     object(value) &&
     [value.street_address, value.city, value.state, value.finding_id, value.source, value.observed_at].every(
@@ -84,7 +55,7 @@ function person(value: unknown): value is MeetingPerson {
 export function parseMeetingPage(value: unknown, limit: number): MeetingPage {
   if (
     !object(value) ||
-    value.schema !== "vendor-meetings.v1" ||
+    value.schema !== ("vendor-meetings.v1" satisfies MeetingPage["schema"]) ||
     value.view !== "research" ||
     typeof value.total !== "number" ||
     !Number.isSafeInteger(value.total) ||
@@ -105,7 +76,7 @@ export function parseMeetingPage(value: unknown, limit: number): MeetingPage {
   if (state !== "ready" && state !== "empty" && state !== "partial" && state !== "unavailable")
     throw new Error("Invalid calendar state");
   return {
-    schema: "vendor-meetings.v1",
+    schema: value.schema,
     view: value.view,
     total: value.total,
     items: value.items,

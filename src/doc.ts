@@ -7,6 +7,15 @@ import {
 	type Transaction,
 } from "kysely";
 import { z } from "zod";
+import type {
+	DocConversation,
+	DocConversationDetail,
+	DocConversationList,
+	DocForkOrigin,
+	DocStandingJob,
+	DocStandingJobOccurrence,
+	DocTurn,
+} from "../shared/doc.ts";
 import {
 	answerNextRead,
 	Refusal,
@@ -85,7 +94,6 @@ import {
 	validateEmailQuoteContext,
 } from "./doc-mail.ts";
 import {
-	type DocChoice,
 	type DocProvider,
 	docChoice,
 	secondOpinionChoice,
@@ -348,10 +356,7 @@ async function parseAsk(
 	return { ...request, args: { ...args, context: parsed.data } };
 }
 
-type Conversation = {
-	id: string;
-	created_at: string;
-	title: string;
+type Conversation = Required<DocConversation> & {
 	last_message_at: string;
 	state: "working" | "waiting_ok" | null;
 };
@@ -365,25 +370,19 @@ type Turn = Pick<
 	| "context"
 	| "answer"
 	| "idempotency_key"
-> & {
-	state: "queued" | "working" | "waiting" | "failed" | "answered" | "cancelled";
-	answered_by: DocProvider | "mac" | "backup" | null;
-	answered_model: DocChoice | null;
-	second_opinion_of: string | null;
-	confirmation: JsonObject | null;
-	waiting_reason: string | null;
-	waiting_reason_code: DocReadinessCode | null;
-	waiting_provider: DocProvider | null;
-	waiting_resets_at: string | null;
-	failure_reason: string | null;
-	progress: { text: string; step: string | null } | null;
-	backend: DocLinkBackend | null;
-	draft_review: {
-		draft_id: string;
-		version: number;
-		current: "pending_same" | "changed" | "gone";
-	} | null;
-};
+> &
+	Required<Pick<DocTurn, "state" | "waiting_reason" | "draft_review">> & {
+		answered_by: DocProvider | "mac" | "backup" | null;
+		answered_model: NonNullable<DocTurn["answered_model"]> | null;
+		second_opinion_of: NonNullable<DocTurn["second_opinion_of"]> | null;
+		confirmation: JsonObject | null;
+		waiting_reason_code: DocReadinessCode | null;
+		waiting_provider: DocProvider | null;
+		waiting_resets_at: NonNullable<DocTurn["waiting_resets_at"]> | null;
+		failure_reason: NonNullable<DocTurn["failure_reason"]> | null;
+		progress: NonNullable<DocTurn["progress"]> | null;
+		backend: DocLinkBackend | null;
+	};
 
 function projectKnowledgeDraft(turn: Turn, compatible: boolean): Turn {
 	if (compatible) return turn;
@@ -505,9 +504,9 @@ const turnFields = sql`t.id, to_jsonb(t.created_at) #>> '{}' as created_at, t.po
 		and pg_input_is_valid(t.context ->> 'id', 'uuid')
 		and jsonb_typeof(t.context -> 'version') = 'number'
 	then jsonb_build_object(
-		'draft_id', t.context -> 'id',
-		'version', t.context -> 'version',
-		'current', coalesce((
+		${sql.lit("draft_id" satisfies keyof NonNullable<DocTurn["draft_review"]>)}, t.context -> 'id',
+		${sql.lit("version" satisfies keyof NonNullable<DocTurn["draft_review"]>)}, t.context -> 'version',
+		${sql.lit("current" satisfies keyof NonNullable<DocTurn["draft_review"]>)}, coalesce((
 			select case when to_jsonb(d.revision) = t.context -> 'version' then 'pending_same' else 'changed' end
 			from reply_draft d join email_mailbox m on (m.activity_id, m.user_id) = (d.email_activity_id, d.owner_user_id)
 			where d.id = (t.context ->> 'id')::uuid and d.status = 'pending'
@@ -522,7 +521,7 @@ async function listChats(
 	tx: DocTransaction,
 	before?: string,
 	requestedIds?: string,
-) {
+): Promise<DocConversationList> {
 	const ids = requestedIds?.split(",");
 	if (
 		ids &&
@@ -596,7 +595,9 @@ async function listChats(
 	`.execute(tx);
 	return {
 		conversations: rows.slice(0, chatPageSize),
-		next_before: rows[chatPageSize] ? rows[chatPageSize - 1]?.id : null,
+		next_before: rows[chatPageSize]
+			? (rows[chatPageSize - 1]?.id ?? null)
+			: null,
 	};
 }
 
@@ -1911,7 +1912,10 @@ async function changeStandingJob(c: Context<DocEnv>, rawId?: string) {
 	);
 	switch (result.kind) {
 		case "saved":
-			return c.json({ job: result.job }, id ? 200 : 201);
+			return c.json(
+				{ job: result.job satisfies DocStandingJob },
+				id ? 200 : 201,
+			);
 		case "invalid":
 			return reject(422, "invalid_field_value");
 		case "not_found":
@@ -1932,9 +1936,9 @@ export function docRoutes() {
 		})
 		.get("/standing-jobs", async (c) =>
 			c.json({
-				jobs: await transact(c, (tx) => listStandingJobs(tx), {
+				jobs: (await transact(c, (tx) => listStandingJobs(tx), {
 					expire: false,
-				}),
+				})) satisfies DocStandingJob[],
 			}),
 		)
 		.post("/standing-jobs", (c) => changeStandingJob(c))
@@ -1968,7 +1972,7 @@ export function docRoutes() {
 			);
 			if (result.kind === "reserved" || result.kind === "replayed")
 				return c.json(
-					{ occurrence: result.occurrence },
+					{ occurrence: result.occurrence satisfies DocStandingJobOccurrence },
 					result.kind === "reserved" ? 202 : 200,
 				);
 			if (result.kind === "not_found") return reject(404, "not_found");
@@ -2005,11 +2009,7 @@ export function docRoutes() {
 						rows: [chat],
 					} = await sql<
 						Conversation & {
-							forked_from: {
-								conversation_id: string;
-								turn_id: string;
-								revised_turn_id: string;
-							} | null;
+							forked_from: DocForkOrigin | null;
 						}
 					>`select ${conversationFields},
 						case when c.forked_from_turn_id is not null then jsonb_build_object(
@@ -2055,7 +2055,7 @@ export function docRoutes() {
 								...(email_draft && { email_draft }),
 							};
 						}),
-					};
+					} satisfies DocConversationDetail;
 				}),
 			);
 		})

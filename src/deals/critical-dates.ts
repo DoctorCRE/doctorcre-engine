@@ -1,5 +1,12 @@
 import { Hono } from "hono";
 import { sql, type Transaction } from "kysely";
+import {
+	CRITICAL_DATE_RESOLUTIONS,
+	type CriticalDateAddRequest,
+	type CriticalDateReceipt,
+	type CriticalDateResolveRequest,
+	type DealSaveRequest,
+} from "../../shared/deals.ts";
 import { Refusal } from "../answer.ts";
 import { isCalendarDate } from "../calendar-date.ts";
 import type { JsonObject } from "../database.d.ts";
@@ -8,14 +15,16 @@ import { answerNextSave, type NextSaveEnv } from "../next-door.ts";
 import { clearable, fit, isText, isUuid } from "../request-shape.ts";
 import { SaveRefusal } from "../save.ts";
 
-const resolutions = ["done", "dropped", "passed"] as const;
-type Resolution = (typeof resolutions)[number];
+type Resolution = CriticalDateResolveRequest["resolution"];
 const isResolution = (value: unknown): value is Resolution =>
-	resolutions.some((resolution) => resolution === value);
+	CRITICAL_DATE_RESOLUTIONS.some((resolution) => resolution === value);
 const isDueDate = (value: unknown): value is string =>
 	isCalendarDate(value) && !value.startsWith("0000-");
 
-function parseDate(deal_id: string, body: JsonObject) {
+function parseDate(
+	deal_id: string,
+	body: JsonObject,
+): Refusal | (CriticalDateAddRequest & { deal_id: string }) {
 	if (!isUuid(deal_id)) return new Refusal(404, "not_found");
 	const args = fit(
 		body,
@@ -35,7 +44,7 @@ export async function decideDate(
 	tx: Transaction<DB>,
 	id: string,
 	decision: { status: "open" } | { status: Resolution; reason: string },
-) {
+): Promise<CriticalDateReceipt> {
 	const { status } = decision;
 	const saved = await tx
 		.updateTable("critical_date")
@@ -59,12 +68,9 @@ export async function decideDate(
 
 export async function addCriticalDate(
 	tx: Transaction<DB>,
-	date: {
+	date: Omit<CriticalDateAddRequest, "idempotency_key" | "note"> & {
 		deal_id: string;
-		kind: string;
-		due_on: string;
-		source: string;
-		note?: string | null | undefined;
+		note?: CriticalDateAddRequest["note"];
 	},
 ) {
 	const { id } = await tx
@@ -92,9 +98,11 @@ export const criticalDates = new Hono<NextSaveEnv>()
 			(body) => {
 				const critical_date_id = c.req.param("id");
 				if (!isUuid(critical_date_id)) return new Refusal(404, "not_found");
-				const args = fit(body, { idempotency_key: isUuid }, [
-					"idempotency_key",
-				]);
+				const args: DealSaveRequest | Refusal = fit(
+					body,
+					{ idempotency_key: isUuid },
+					["idempotency_key"],
+				);
 				return args instanceof Refusal ? args : { ...args, critical_date_id };
 			},
 			(tx, { critical_date_id }) =>
@@ -108,7 +116,7 @@ export const criticalDates = new Hono<NextSaveEnv>()
 			(body) => {
 				const critical_date_id = c.req.param("id");
 				if (!isUuid(critical_date_id)) return new Refusal(404, "not_found");
-				const args = fit(
+				const args: CriticalDateResolveRequest | Refusal = fit(
 					body,
 					{ idempotency_key: isUuid, resolution: isResolution, reason: isText },
 					["idempotency_key", "resolution", "reason"],

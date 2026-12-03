@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { type Finding, reachability } from "./reachability.ts";
+import type { LeadFinding } from "../../shared/leads.ts";
+import { reachability } from "./reachability.ts";
 
 const lead = { base_version: 1, contact_eligible: true };
 const input = {
@@ -11,7 +12,7 @@ const input = {
 	phone: null,
 	activities: [],
 };
-const finding = (f: Partial<Finding>): Finding => ({
+const finding = (f: Partial<LeadFinding>): LeadFinding => ({
 	flag_id: "made-up-flag",
 	kind: "email",
 	found: true,

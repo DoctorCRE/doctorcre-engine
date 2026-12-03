@@ -5,7 +5,7 @@ import { init, parse } from "es-module-lexer";
 import { offlineTourShell } from "./offline-tour-shell.mjs";
 import tarStream from "tar-stream";
 import { Readable } from "node:stream";
-import { isUiAsset, UI_SOURCE, uiAssets } from "./ui-bundle.mjs";
+import { isSharedSource, isUiAsset, SHARED_SOURCE, UI_SOURCE, uiAssets } from "./ui-bundle.mjs";
 import { CARR_INTERFACE, carrInterfaceText, composeCarrInterface } from "./carr-interface.mjs";
 import { transform } from "esbuild";
 import { createHash } from "node:crypto";
@@ -238,15 +238,16 @@ export async function verifyArtifact(archive, expectedSha256 = null) {
 }
 
 async function artifactSourcePaths(root) {
-  const [paths, sourceContracts, uiPaths] = await Promise.all([
+  const [paths, sourceContracts, uiPaths, sharedPaths] = await Promise.all([
     inputPaths(root, []),
     contractPaths(root),
     walk(root, UI_SOURCE),
+    walk(root, SHARED_SOURCE),
   ]);
   return {
     paths,
     sourceContracts,
-    sourcePaths: [...new Set([...paths, ...sourceContracts, ...uiPaths])].filter(path => !isGenerated(path)).sort(),
+    sourcePaths: [...new Set([...paths, ...sourceContracts, ...uiPaths, ...sharedPaths.filter(isSharedSource)])].filter(path => !isGenerated(path)).sort(),
   };
 }
 
@@ -278,7 +279,7 @@ function readCommittedBlobs(root, commit, paths) {
     if (path.includes("\n") || path.includes("\r")) throw new Error(`invalid committed path: ${path}`);
   }
   const prefix = execFileSync("git", ["rev-parse", "--show-prefix"], { cwd: root, encoding: "utf8" }).trimEnd();
-  const input = paths.map(path => `${commit}:${prefix}${path}\n`).join("");
+  const input = paths.map(path => `${commit}:${posix.join(prefix, path)}\n`).join("");
   const output = execFileSync("git", ["cat-file", "--batch"], { cwd: root, input, maxBuffer: 256 * 1024 * 1024 });
   let offset = 0;
   for (const path of paths) {
@@ -303,9 +304,9 @@ async function verifyCommittedSource(root, archive, result = null) {
   const commit = sourceCommit(root);
   if (result.manifest.source_commit !== commit) throw new Error("artifact source commit mismatch");
   const { paths, sourceContracts, sourcePaths } = await artifactSourcePaths(root);
-  const committedPaths = execFileSync("git", ["ls-tree", "-r", "--name-only", "-z", commit, "--", "."],
+  const committedPaths = execFileSync("git", ["ls-tree", "-r", "--name-only", "-z", commit, "--", ".", SHARED_SOURCE],
     { cwd: root, encoding: "utf8" }).split("\0").filter(path => path && !isGenerated(path) && (
-      ROOT_FILES.includes(path) || isContractPath(path) || path.startsWith(UI_SOURCE + "/") || ROOT_DIRECTORIES.some(directory => path.startsWith(directory + "/"))
+      ROOT_FILES.includes(path) || isContractPath(path) || isSharedSource(path) || path.startsWith(UI_SOURCE + "/") || ROOT_DIRECTORIES.some(directory => path.startsWith(directory + "/"))
       || (!path.includes("/") && path.endsWith(".html"))
     )).sort();
   if (JSON.stringify(sourcePaths) !== JSON.stringify(committedPaths)) throw new Error("artifact source input set mismatch");

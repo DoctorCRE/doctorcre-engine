@@ -1,5 +1,16 @@
 import { Hono } from "hono";
 import { sql, type Transaction, type Updateable } from "kysely";
+import type {
+	ConvertDealProspectRequest,
+	DealChangeReceipt,
+	DealChangeRequest,
+	DealCreateRequest,
+	DealFields,
+	DealPhaseMove,
+	DealPhaseUndoReceipt,
+	DealPhaseUndoRequest,
+	MarketDealRequest,
+} from "../../shared/deals.ts";
 import { Refusal, refuse } from "../answer.ts";
 import { isCalendarDate } from "../calendar-date.ts";
 import type { JsonObject } from "../database.d.ts";
@@ -15,7 +26,6 @@ import {
 } from "../prospects/membership.ts";
 import {
 	clearable,
-	type Fitted,
 	fit,
 	fitting,
 	isAmount,
@@ -94,15 +104,18 @@ const NEW_MARKET_DEAL = {
 	market_agent_id: optional(isUuid),
 };
 
-type DealFields = Partial<Fitted<typeof DEAL_FIELDS>>;
-type PhaseMove = NonNullable<DealChanges["phase"]>;
-type DealChanges = Exclude<ReturnType<typeof parseDealChanges>, Refusal>;
+type PhaseMove = DealPhaseMove & { on: string | null; reason: string | null };
+type DealChanges = Omit<DealChangeRequest, "fields" | "phase"> & {
+	deal_id: string;
+	fields: DealFields;
+	phase: PhaseMove | null;
+};
 
 function parseDealChanges(
 	deal_id: string,
 	body: JsonObject,
 	callCapture: boolean,
-) {
+): DealChanges | Refusal {
 	if (!UUID.test(deal_id)) return new Refusal(404, "not_found");
 	const request = fit(
 		body,
@@ -120,12 +133,11 @@ function parseDealChanges(
 		});
 	if (phase && callCapture && (phase.from === null || phase.from === phase.to))
 		return new Refusal(400, "invalid_field_value", { fields: ["phase.from"] });
-	const fields: DealFields = request.fields ?? {};
 	return {
 		idempotency_key,
 		deal_id,
 		seen_change_id,
-		fields,
+		fields: request.fields ?? {},
 		phase: phase
 			? {
 					...phase,
@@ -136,7 +148,14 @@ function parseDealChanges(
 	};
 }
 
-function parseNewDeal(body: JsonObject, signedIn: boolean) {
+function parseNewDeal(
+	body: JsonObject,
+	signedIn: boolean,
+):
+	| DealCreateRequest
+	| ConvertDealProspectRequest
+	| MarketDealRequest
+	| Refusal {
 	const request =
 		signedIn && body.prospect_id !== undefined
 			? parseProspectConversion(body)
@@ -158,7 +177,9 @@ export const dealOpeningPhaseRefusal = (phase: string) =>
 		? new Refusal(400, "invalid_field_value", { fields: ["phase"] })
 		: undefined;
 
-function parseProspectConversion(body: JsonObject) {
+function parseProspectConversion(
+	body: JsonObject,
+): ConvertDealProspectRequest | Refusal {
 	const clientFields = ["client_id", "client"] as const;
 	const request = fit(
 		body,
@@ -177,7 +198,7 @@ function parseProspectConversion(body: JsonObject) {
 	return new Refusal(400, "missing_required", { fields: [...clientFields] });
 }
 
-function parseMarketDeal(body: JsonObject) {
+function parseMarketDeal(body: JsonObject): MarketDealRequest | Refusal {
 	const request = fit(
 		body,
 		NEW_MARKET_DEAL,
@@ -300,7 +321,7 @@ export async function addDeal(
 		reason,
 		market_id,
 		renews_lease_id,
-	}: Fitted<typeof NEW_DEAL>,
+	}: DealCreateRequest,
 	carryClientReview = false,
 ) {
 	const owner_id = await userId(tx, owner);
@@ -330,13 +351,13 @@ export async function addDeal(
 		deal_id,
 		change_id: (await latestChange(tx, "deal", deal_id)) ?? 0,
 		phase_changed_at,
-	};
+	} satisfies DealChangeReceipt;
 }
 
 async function saveDealChanges(
 	tx: Transaction<DB>,
 	{ deal_id, seen_change_id, fields, phase, idempotency_key }: DealChanges,
-): Promise<JsonObject> {
+): Promise<DealChangeReceipt> {
 	const { owner, ...rest } = fields;
 	const changes = owner
 		? { ...rest, owner_user_id: await userId(tx, owner) }
@@ -373,7 +394,10 @@ export async function changeDeal(
 			.set(fields)
 			.where("id", "=", deal_id)
 			.execute();
-	return { deal_id, ...(await seenAnswer(tx, "deal", deal_id, seen, unseen)) };
+	return {
+		deal_id,
+		...(await seenAnswer(tx, "deal", deal_id, seen, unseen)),
+	} satisfies DealChangeReceipt;
 }
 
 async function lockDeal(tx: Transaction<DB>, deal_id: string) {
@@ -438,10 +462,10 @@ async function undoAutomaticPhaseMove(
 		deal_id,
 		event_id,
 		base_version,
-	}: Fitted<typeof UNDO_PHASE_MOVE> & {
+	}: DealPhaseUndoRequest & {
 		deal_id: string;
 	},
-): Promise<JsonObject> {
+): Promise<DealPhaseUndoReceipt> {
 	await lockDeal(tx, deal_id);
 	const current_version = (await latestChange(tx, "deal", deal_id)) ?? 0;
 	const current = await tx

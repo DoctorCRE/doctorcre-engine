@@ -1,4 +1,5 @@
 import { sql, type Transaction } from "kysely";
+import { LEAD_COUNTS_VERSION, type LeadCounts } from "../../shared/leads.ts";
 import type { DB } from "../next-database.d.ts";
 import { STAGE_ORDER } from "./board.ts";
 import { chicagoDay } from "./follow-up-reads.ts";
@@ -9,11 +10,8 @@ const BOARD_STAGES = STAGE_ORDER.filter((stage) => stage !== "archived");
 
 // The board's New from email and Follow-up late badges, counted over the
 // leads it shows unfiltered, as the app's leadBadgeCounts did.
-export async function readLeadCounts(db: Transaction<DB>) {
-	const { rows } = await sql<{
-		new_from_email: number;
-		follow_ups_late: number;
-	}>`with late as (
+export async function readLeadCounts(db: Transaction<DB>): Promise<LeadCounts> {
+	const { rows } = await sql<Omit<LeadCounts, "schema_version">>`with late as (
 			select q.party_id from (${dueQuietSubjects(DEFAULT_CADENCE, null, "lead")}) q
 			where q.due_on < ${chicagoDay(sql`now()`)}
 		)
@@ -29,5 +27,7 @@ export async function readLeadCounts(db: Transaction<DB>) {
 			and not exists (select from active_do_not_contact dnc where dnc.party_id = r.party_id)`.execute(
 		db,
 	);
-	return { schema_version: "lead-counts.v1", ...rows[0] };
+	const [counts] = rows;
+	if (!counts) throw new Error("Lead counts query returned no row");
+	return { schema_version: LEAD_COUNTS_VERSION, ...counts };
 }

@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { flushSync } from "react-dom";
 import { createRoot } from "react-dom/client";
-import type { MeetingPage, MeetingQuery } from "./vendor-meetings-client.ts";
+import type { MeetingPage, MeetingQuery } from "../../../shared/directory.ts";
 import { parseMeetingPage, researchReason } from "./vendor-meetings-client.ts";
 
 type Options = {

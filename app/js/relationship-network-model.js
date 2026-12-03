@@ -1,4 +1,5 @@
 import { dealName } from "./pipeline-model.js";
+import { readNetworkNodeIds } from "./ui-relationship-shapes.generated.js";
 
 export const NODE_LABELS = { vendor: "Vendor", client: "Client", lead: "Lead", deal: "Deal", contact: "Contact" };
 
@@ -18,35 +19,18 @@ export const EDGE_LABELS = Object.freeze({
 });
 export { escapeText as escapeHtml } from './change-receipts.mjs';
 export function validNetwork(value) {
+  const ids = readNetworkNodeIds(value);
   if (
     value?.schema !== NETWORK_SCHEMA ||
     !Number.isFinite(Date.parse(value.observed_at)) ||
     !Number.isFinite(Date.parse(value.valid_until)) ||
     Date.parse(value.valid_until) <= Date.parse(value.observed_at) ||
-    !Array.isArray(value.nodes) ||
+    !ids ||
     !Array.isArray(value.edges) ||
     !Array.isArray(value.referrals) ||
     !Array.isArray(value.suggestions)
   )
     return false;
-  const ids = new Set();
-  for (const node of value.nodes) {
-    if (
-      !node ||
-      typeof node.id !== "string" ||
-      !node.id ||
-      ids.has(node.id) ||
-      typeof node.name !== "string" ||
-      !node.name.trim() ||
-      !["vendor", "client", "lead", "deal", "contact"].includes(node.kind) ||
-      !Array.isArray(node.verticals) ||
-      node.verticals.some((v) => typeof v !== "string") ||
-      !["territory", "owner", "summary", "contact_state"].every(
-        key => node[key] == null || typeof node[key] === "string")
-    )
-      return false;
-    ids.add(node.id);
-  }
   const edges = new Set();
   for (const edge of value.edges) {
     if (

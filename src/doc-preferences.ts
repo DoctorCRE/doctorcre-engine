@@ -1,6 +1,11 @@
 import { type Context, Hono } from "hono";
 import { sql, type Transaction } from "kysely";
 import { z } from "zod";
+import type {
+	DocActionPreference,
+	DocPreference,
+	DocPreferences,
+} from "../shared/doc.ts";
 import { Refusal, refuse } from "./answer.ts";
 import { failureKind } from "./failure.ts";
 import { nextTransaction } from "./next-connection.ts";
@@ -11,19 +16,13 @@ import type { PartnerSessionEnv } from "./partner-session.ts";
 import { fit, isUuid, orNull } from "./request-shape.ts";
 import { SaveRefusal } from "./save.ts";
 
-type DocPreference = {
+type StoredDocPreference = DocPreference & {
 	key: z.infer<typeof preferenceProposal>["key"];
-	label: string;
-	scope: "personal" | "team";
-	value: string;
-	default_value: string;
-	options: { value: string; label: string }[];
-	saved: boolean;
 	updated_at: string | null;
 };
 
 async function readDocPreferences(tx: Transaction<DB>) {
-	const { rows } = await sql<DocPreference>`
+	const { rows } = await sql<StoredDocPreference>`
 		select k.key, k.label, k.scope, coalesce(p.value, k.default_value) as value,
 			k.default_value, p.value is not null as saved, to_jsonb(p.updated_at) #>> '{}' as updated_at,
 			(select jsonb_agg(jsonb_build_object('value', o.value, 'label', o.label) order by o.position)
@@ -137,9 +136,11 @@ export async function proposeDocPreference(
 	};
 }
 
-async function listDocPreferences<T>(
+async function listDocPreferences(
 	c: Context<PartnerSessionEnv & NextSaveEnv>,
-	read: (tx: Transaction<DB>) => Promise<T>,
+	read: (
+		tx: Transaction<DB>,
+	) => Promise<DocPreference[] | DocActionPreference[]>,
 ) {
 	const writer = c.env.DATABASE_WRITER;
 	if (!writer) return refuse(c, new Refusal(503, "database_unavailable"));
@@ -152,7 +153,9 @@ async function listDocPreferences<T>(
 				return read(tx);
 			},
 		);
-		return c.json({ preferences });
+		return c.json({ preferences } satisfies DocPreferences<
+			DocPreference | DocActionPreference
+		>);
 	} catch (error) {
 		if (error instanceof SaveRefusal) return refuse(c, error.refusal);
 		console.warn("Doc preference read failed:", failureKind(error));
@@ -214,19 +217,17 @@ const actionEdit = z.strictObject({
 	action_kind: configurableAction,
 	choice: actionChoice.nullable(),
 });
-type ActionKind = z.infer<typeof configurableAction> | "send_email";
-type ActionPreference = {
-	action_kind: ActionKind;
-	choice: z.infer<typeof actionChoice>;
-	locked: boolean;
-	fixed: boolean;
-};
+type ActionKind = DocActionPreference["action_kind"];
+type ConfigurableActionPreference = Extract<
+	DocActionPreference,
+	{ fixed: false }
+>;
 const emailAction = {
 	action_kind: "send_email",
 	choice: "always_ask",
 	locked: false,
 	fixed: true,
-} satisfies ActionPreference;
+} satisfies DocActionPreference;
 
 const effectiveDocActions = sql`
 	select a.action_kind, coalesce(a.locked_choice, p.choice, 'current_rules') as choice,
@@ -235,7 +236,7 @@ const effectiveDocActions = sql`
 		and p.owner_user_id = ${ACTING_USER}`;
 
 export async function readDocActionPreferences(tx: Transaction<DB>) {
-	const { rows } = await sql<ActionPreference>`
+	const { rows } = await sql<ConfigurableActionPreference>`
 		${effectiveDocActions} order by a.action_kind
 	`.execute(tx);
 	return [...rows, emailAction];
@@ -255,7 +256,7 @@ export async function docActionAsks(
 	if (!storage?.installed) return false;
 	const {
 		rows: [policy],
-	} = await sql<ActionPreference>`
+	} = await sql<ConfigurableActionPreference>`
 		${effectiveDocActions} where a.action_kind = ${action}
 	`.execute(tx);
 	return policy?.choice !== "current_rules";
@@ -276,7 +277,7 @@ export async function setDocActionPreference(
 	await lockActionWrites(tx, action_kind);
 	const {
 		rows: [action],
-	} = await sql<ActionPreference>`
+	} = await sql<ConfigurableActionPreference>`
 		${effectiveDocActions} where a.action_kind = ${action_kind}
 	`.execute(tx);
 	if (!action) return "forbidden";

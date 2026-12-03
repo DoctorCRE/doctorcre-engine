@@ -13,9 +13,10 @@ const root = new URL("../", import.meta.url);
 test("standalone browser suites build missing and stale bundles and reuse fresh bundles", async (t) => {
   const out = new URL("out/", root);
   await mkdir(out, { recursive: true });
-  const checkout = temporaryDirectory(fileURLToPath(new URL("browser-assets-", out)), t);
+  const checkout = join(temporaryDirectory(fileURLToPath(new URL("browser-assets-", out)), t), "app");
 
   const files = [
+    "../shared",
     "contracts/client-needs.v1.json",
     "js",
     "package-lock.json",

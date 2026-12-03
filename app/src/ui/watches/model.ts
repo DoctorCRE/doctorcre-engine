@@ -1,3 +1,4 @@
+import type { DealWatch } from "../../../../shared/watches.ts";
 export type Subject = { subject_type: "deal" | "lease"; subject_id: string };
 const object = (value: unknown): value is Record<string, unknown> =>
   typeof value === "object" && value !== null && !Array.isArray(value);
@@ -48,7 +49,12 @@ function parsePolicy(value: unknown) {
   };
 }
 export type Policy = ReturnType<typeof parsePolicy>;
-function parseSingle(value: unknown, subject: Subject) {
+export type Watch = Omit<DealWatch, "subject_type" | "baseline" | "policy"> & {
+  subject_type: Subject["subject_type"];
+  policy: Policy;
+  baseline: Omit<DealWatch["baseline"], "subject_type"> & { subject_type: Subject["subject_type"] };
+};
+function parseSingle(value: unknown, subject: Subject): Watch {
   if (
     !object(value) ||
     !exact(value, [
@@ -91,20 +97,19 @@ function parseSingle(value: unknown, subject: Subject) {
     id: value.id,
     actor_id: value.actor_id,
     subject_id: value.subject_id,
-    subject_type: value.subject_type,
+    subject_type: subject.subject_type,
     state,
     policy: parsePolicy(value.policy),
     lifecycle_version: value.lifecycle_version,
     baseline: {
       schema_version: baseline.schema_version,
-      subject_type: baseline.subject_type,
+      subject_type: subject.subject_type,
       subject_id: baseline.subject_id,
       version: baseline.version,
     },
     subscribed_at: value.subscribed_at,
   };
 }
-export type Watch = ReturnType<typeof parseSingle>;
 export function parseWatch(value: unknown, subject: Subject): Watch | null {
   if (
     !object(value) ||

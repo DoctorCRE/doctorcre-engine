@@ -1,6 +1,10 @@
 import { createHash } from "node:crypto";
 import { type Context, Hono } from "hono";
 import { sql, type Transaction } from "kysely";
+import type {
+	DocumentTextRequest,
+	FiledDocumentReceipt,
+} from "../shared/documents.ts";
 import { checkFields, Refusal, refuse } from "./answer.ts";
 import { nextTransaction } from "./next-connection.ts";
 import type { DB } from "./next-database.d.ts";
@@ -43,7 +47,9 @@ const FILE_DOCUMENT = {
 	conversation_id: optional(isUuid),
 };
 
-export function documentTextRequest(params: URLSearchParams) {
+export function documentTextRequest(
+	params: URLSearchParams,
+): DocumentTextRequest | Refusal {
 	const refused = checkFields(params, ["include_extraction", "extraction_id"], {
 		vocabularies: { include_extraction: ["true"] },
 	});
@@ -609,7 +615,13 @@ async function fileDocument(
 						.where("id", "=", changed_by_user_id)
 						.executeTakeFirstOrThrow()
 				: undefined;
-			return { ...receipt, filed_by: partner?.slug ?? changed_by_job };
+			return {
+				...receipt,
+				filed_by: partner?.slug ?? changed_by_job,
+			} satisfies (
+				| FiledDocumentReceipt<"deal">
+				| FiledDocumentReceipt<"lead">
+			) & { filed_by: string | null };
 		},
 		() => status,
 	);

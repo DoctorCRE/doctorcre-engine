@@ -25,6 +25,7 @@
 import { PREFERENCES_KEY } from "./shell.js";
 import { isCalendarDay } from './calendar-model.js';
 import { partnerName } from "./visual-system.js";
+import { readSearchRecords } from "./ui-relationship-shapes.generated.js";
 
 /* -------------------------------------------------- the producer's own numbers */
 
@@ -329,10 +330,7 @@ const legacyRelationNames = {
   connections: ["from_name", "to_name"],
   lead_client_links: ["lead_name", "client_name"],
 };
-const isSearchRole = role => typeof role === "string" && Object.hasOwn(roleLabels, role);
 const recordLink = (page, key, id) => `/${page}?${new URLSearchParams({ [key]: id })}`;
-const isNamedRecord = row => nonEmptyString(row?.id) && nonEmptyString(row?.name);
-const isDealLink = row => isNamedRecord(row) && (row.ref === undefined || nonEmptyString(row.ref));
 
 function displayDealRef(ref) {
   const text = ref?.trim();
@@ -340,13 +338,7 @@ function displayDealRef(ref) {
 }
 
 export function validSearchRecords(payload) {
-  return payload?.schema_version === "search.v1"
-    && Array.isArray(payload.deals) && payload.deals.every(row => isDealLink(row)
-      && nullableString(row.phase) && nonEmptyString(row.owner))
-    && Array.isArray(payload.parties) && payload.parties.every(row => isNamedRecord(row)
-      && ["person", "company"].includes(row.kind) && nullableString(row.city) && nullableString(row.lead_id)
-      && Array.isArray(row.roles) && row.roles.every(isSearchRole)
-      && Array.isArray(row.deals) && row.deals.every(isDealLink));
+  return readSearchRecords(payload) !== null;
 }
 
 function partyLink(row) {

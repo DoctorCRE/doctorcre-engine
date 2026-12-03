@@ -1,6 +1,11 @@
 import { Hono } from "hono";
 import { sql, type Transaction } from "kysely";
 import { jsonArrayFrom } from "kysely/helpers/postgres";
+import type {
+	CallProposalKind,
+	CallProposalStatus,
+	DealCallOutcomes,
+} from "../../shared/deals.ts";
 import { answerNextRead, checkFields, Refusal, refuse } from "../answer.ts";
 import type { DB } from "../next-database.d.ts";
 import type { DatabaseEnv } from "../reader.ts";
@@ -17,7 +22,7 @@ async function readCallOutcomes(
 	db: Transaction<DB>,
 	userId: string,
 	dealId: string,
-) {
+): Promise<DealCallOutcomes | Refusal> {
 	const deal = await db
 		.selectFrom("deal")
 		.select(["id as deal_id", "name as deal_name"])
@@ -89,8 +94,8 @@ export function callOutcomeQuery(
 					)
 					.select([
 						"p.id as proposal_id",
-						"p.kind",
-						"p.status",
+						sql<CallProposalKind>`p.kind`.as("kind"),
+						sql<CallProposalStatus>`p.status`.as("status"),
 						"p.evidence",
 						"p.from_phase",
 						"p.to_phase",

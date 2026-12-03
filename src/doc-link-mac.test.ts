@@ -23,6 +23,7 @@ import {
 	runDocLink,
 } from "../scripts/doc-link.ts";
 import { backends, type LinkOutcome } from "../scripts/doc-link-backends.ts";
+import { docCatalogReport } from "./doc-models.ts";
 import { docLinkPromptBoundary, macDocPrompt } from "./doc-prompt.ts";
 import {
 	answered,
@@ -557,7 +558,7 @@ for (const [source, name, contents] of managedSources) {
 		const errors = t.mock.method(console, "error", () => {});
 		const requests = await runLink([status(401)], claude, directory);
 		assert.deepEqual(requests, [poll(null, null)]);
-		await assert.equal(errors.mock.calls.length, 1);
+		assert.equal(errors.mock.calls.length, 1);
 		assert.match(
 			String(errors.mock.calls[0]?.arguments[0]),
 			/managed Claude Code settings/i,
@@ -1006,6 +1007,50 @@ describe("Doc link job kinds", { concurrency: 2 }, () => {
 			]);
 		});
 	}
+});
+
+test("Doc link keeps the plan check failure after declining a claim", async (t) => {
+	const reason = "The Claude Code sign-in check ended with an error.";
+	let chatChecks = 0;
+	t.mock.method(
+		backends.claude,
+		"signIn",
+		async (_binary: string, tools: boolean) =>
+			tools && ++chatChecks > 1 ? { reason } : "ready",
+	);
+	const run = t.mock.method(backends.claude, "run", async () => ({
+		kind: "answered",
+		answer: { ready: true },
+	}));
+	t.mock.method(console, "error", () => {});
+	const reasons: (string | null | undefined)[] = [];
+	const completions: unknown[] = [];
+	await runDocLink(
+		{ engine, claude, credential },
+		{
+			now: () => 60_000,
+			wait: async () => assert.ok(reasons.length < 2),
+			async fetch(url, init) {
+				const request = new Request(url, init);
+				if (request.url.endsWith("/result")) {
+					completions.push(await request.json());
+					return status(204);
+				}
+				const { providers } = docCatalogReport.parse(await request.json());
+				reasons.push(providers[0]?.unavailable_reason);
+				return reasons.length === 1
+					? claimed("Question", firstClaim, 120_000, {
+							run_with: { provider: "claude", model: null, effort: null },
+						})
+					: status(401);
+			},
+		},
+	);
+	assert.equal(run.mock.calls.length, 2);
+	assert.deepEqual(completions, [
+		{ claim_id: firstClaim, kind: "startup_failed", provider: "claude" },
+	]);
+	assert.deepEqual(reasons, [undefined, reason]);
 });
 
 for (const correcting of [false, true]) {

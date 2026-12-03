@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { z } from "zod";
+import type { DocActionPreference, DocPreferences } from "../../../shared/doc.ts";
 import type { DocLinkRequest } from "./doc-link";
 
 const path = "/api/engine/doc/preferences";
@@ -12,7 +13,7 @@ const preference = z.object({
   saved: z.boolean(),
   options: z.array(z.object({ value: z.string(), label: z.string() })),
 });
-const response = z.object({ preferences: z.array(preference) });
+const response = z.object({ preferences: z.array(preference) }) satisfies z.ZodType<DocPreferences>;
 const receipt = z.object({ ok: z.literal(true) });
 type Preference = z.infer<typeof preference>;
 type Change = { key: string; value: string | null; idempotency_key: string };
@@ -171,7 +172,7 @@ export function DocPreferenceSettings({ request }: { request: DocLinkRequest }) 
 }
 
 const actionPath = "/api/engine/doc/action-preferences";
-const actionChoice = z.enum(["current_rules", "always_ask"]);
+const actionChoice = z.enum(["current_rules", "always_ask"]) satisfies z.ZodType<DocActionPreference["choice"]>;
 const configurablePreference = z.object({
   action_kind: z.enum(["filing", "next_step"]),
   choice: actionChoice,
@@ -192,7 +193,7 @@ const actionResponse = z.object({
     .array(actionPreference)
     .length(3)
     .refine((rows) => new Set(rows.map((row) => row.action_kind)).size === 3),
-});
+}) satisfies z.ZodType<DocPreferences<DocActionPreference>>;
 
 type ActionPreference = z.infer<typeof actionPreference>;
 type ActionChoice = z.infer<typeof actionChoice>;

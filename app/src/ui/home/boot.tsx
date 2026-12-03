@@ -1,3 +1,4 @@
+import type { UpdatesCount } from "../../../../shared/updates.ts";
 import type { DocLinkRequest } from "../doc-link";
 import { createDraftEdits, type ReviewDraftStore } from "./draft-edits.ts";
 import { fixtureInboxRpc } from "./fixture.tsx";
@@ -104,7 +105,7 @@ export async function bootInbox(host: HTMLElement) {
               payload.unread_count < 0
             )
               throw Error("Invalid update count.");
-            return { unread_count: payload.unread_count };
+            return { unread_count: payload.unread_count } satisfies UpdatesCount;
           },
           notificationFeed: (args: unknown = {}) => rpc("notification-feed", args),
         };

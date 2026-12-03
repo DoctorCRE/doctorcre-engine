@@ -1,26 +1,52 @@
 import { z } from "zod";
+import type {
+  CancelTourPlan,
+  CompleteTourPlan,
+  CreateTourPlan,
+  DealTours,
+  EditTourPlan,
+  TourCancellationReceipt,
+  TourCompletionReceipt,
+  TourPlanDetail,
+  TourPropertySearch,
+  TourStop,
+  TourStopList,
+} from "../../../shared/tours.ts";
 import { bindNoteBullets } from "./note-bullets";
 
-const place = z.object({ address: z.string(), name: z.string().nullable() });
+type TourProperty = TourPropertySearch["properties"][number];
+type TourPlace = Pick<TourProperty, "address" | "name">;
+const place = z.object({ address: z.string(), name: z.string().nullable() }) satisfies z.ZodType<TourPlace>;
 const plans = z.object({
   tours: z.array(z.object({ id: z.uuid(), planned_on: z.iso.date() })),
   past_tours: z.array(
     z.object({ id: z.uuid(), happened_at: z.iso.datetime({ offset: true }), properties: z.array(place) }),
   ),
-});
-const planReceipt = z.object({ id: z.uuid(), revision: z.int().positive() });
+}) satisfies z.ZodType<{
+  tours: Pick<DealTours["tours"][number], "id" | "planned_on">[];
+  past_tours: (Pick<DealTours["past_tours"][number], "id" | "happened_at"> & { properties: TourPlace[] })[];
+}>;
+const planReceipt = z.object({ id: z.uuid(), revision: z.int().positive() }) satisfies z.ZodType<
+  Pick<TourPlanDetail, "id" | "revision">
+>;
 const tour = planReceipt.extend({
   planned_on: z.iso.date(),
   notes: z.string().nullable(),
   stops: z.array(place.extend({ property_id: z.uuid() })),
   completed_activity_id: z.uuid().nullable(),
   cancelled_at: z.string().nullable(),
-});
-const propertyList = z.array(place.extend({ id: z.uuid() }));
-const matches = z.object({ properties: propertyList });
-const meetingReceipt = z.object({ id: z.uuid(), activity_id: z.uuid() });
-const cancellationReceipt = planReceipt.extend({ cancelled_at: z.string() });
-const stopList = z.object({ text: z.string() });
+}) satisfies z.ZodType<
+  Omit<TourPlanDetail, "deal_id" | "planned_start_time" | "stops"> & {
+    stops: Pick<TourPlanDetail["stops"][number], "property_id" | "name" | "address">[];
+  }
+>;
+const propertyList = z.array(place.extend({ id: z.uuid() })) satisfies z.ZodType<TourProperty[]>;
+const matches = z.object({ properties: propertyList }) satisfies z.ZodType<TourPropertySearch>;
+const meetingReceipt = z.object({ id: z.uuid(), activity_id: z.uuid() }) satisfies z.ZodType<TourCompletionReceipt>;
+const cancellationReceipt = planReceipt.extend({
+  cancelled_at: z.string(),
+}) satisfies z.ZodType<TourCancellationReceipt>;
+const stopList = z.object({ text: z.string() }) satisfies z.ZodType<TourStopList>;
 const refusal = z.object({
   error: z.string().optional(),
   rule: z.string().nullable().optional(),
@@ -31,12 +57,9 @@ const happened = new Intl.DateTimeFormat("en-US", { dateStyle: "long", timeZone:
 
 type Tour = z.infer<typeof tour>;
 type Editor = { mode: "plan" } | { mode: "edit" | "complete"; saved: Tour };
-type Place = z.infer<typeof place>;
-type Property = z.infer<typeof propertyList>[number];
-type Stop = { property_id: string } | Place;
-type DraftStop = { property: Place; stop: Stop };
+type DraftStop = { property: TourPlace; stop: TourStop };
 type Read = <T>(schema: z.ZodType<T>, path: string, init?: RequestInit) => Promise<T>;
-const label = ({ name, address }: Place) => (name ? `${name}, ${address}` : address);
+const label = ({ name, address }: TourPlace) => (name ? `${name}, ${address}` : address);
 
 function element<K extends keyof HTMLElementTagNameMap>(tag: K, ...children: (Node | string)[]) {
   const node = document.createElement(tag);
@@ -92,8 +115,8 @@ async function unavailableStopMessage(read: Read, draft: DraftStop[]) {
 function searchProperties(
   form: HTMLFormElement,
   read: Read,
-  add: (property: Place, stop: Stop) => boolean,
-  propertyChoice: (property: Property, pick: () => void) => HTMLButtonElement,
+  add: (property: TourPlace, stop: TourStop) => boolean,
+  propertyChoice: (property: TourProperty, pick: () => void) => HTMLButtonElement,
 ) {
   const query = control<HTMLInputElement>(form, "[data-query]");
   const search = control<HTMLButtonElement>(form, "[data-search]");
@@ -107,7 +130,7 @@ function searchProperties(
     noMatch.hidden = true;
     status.textContent = "";
   }
-  function pick(property: Place, stop: Stop) {
+  function pick(property: TourPlace, stop: TourStop) {
     if (!add(property, stop)) return;
     clear();
     query.value = address.value = name.value = "";
@@ -159,11 +182,12 @@ function searchProperties(
   };
 }
 
-function send<T>(read: Read, schema: z.ZodType<T>, path: string, body: object, idempotency_key: string) {
+type TourCommand = CreateTourPlan | EditTourPlan | CompleteTourPlan | CancelTourPlan;
+function send<T>(read: Read, schema: z.ZodType<T>, path: string, body: TourCommand) {
   return read(schema, path, {
     method: "POST",
     headers: { "content-type": "application/json" },
-    body: JSON.stringify({ ...body, idempotency_key }),
+    body: JSON.stringify(body),
   });
 }
 
@@ -171,7 +195,7 @@ function planForm(
   read: Read,
   path: string,
   editor: Editor,
-  properties: z.infer<typeof propertyList>,
+  properties: TourProperty[],
   finish: (id?: string) => void,
   dirty: () => void,
 ) {
@@ -212,7 +236,8 @@ function planForm(
   const stops = new Map<Element, DraftStop>();
   const attempts = new Map<string, string>();
   const submit = control<HTMLButtonElement>(form, "[type=submit]");
-  control<HTMLInputElement>(form, "[name=date]").value = saved?.planned_on ?? "";
+  const dateInput = control<HTMLInputElement>(form, "[name=date]");
+  dateInput.value = saved?.planned_on ?? "";
   if (!complete) {
     const note = control<HTMLTextAreaElement>(form, "[name=notes]");
     note.value = saved?.notes ?? "";
@@ -226,7 +251,7 @@ function planForm(
       button.disabled = selected;
     }
   }
-  function propertyChoice(property: Property, pick: () => void, prefix = "") {
+  function propertyChoice(property: TourProperty, pick: () => void, prefix = "") {
     const button = action("", pick);
     button.dataset.tourProperty = property.id;
     const caption = element("span");
@@ -236,7 +261,7 @@ function planForm(
     button.disabled = isSelected(property.id);
     return button;
   }
-  function addStop(property: Place, stop: Stop) {
+  function addStop(property: TourPlace, stop: TourStop) {
     const id = "property_id" in stop ? stop.property_id : undefined;
     if (id && isSelected(id)) return false;
     const row = element("li", label(property));
@@ -266,7 +291,7 @@ function planForm(
     return true;
   }
   for (const stop of saved?.stops ?? []) addStop(stop, { property_id: stop.property_id });
-  function addDraftStop(property: Place, stop: Stop) {
+  function addDraftStop(property: TourPlace, stop: TourStop) {
     if (!addStop(property, stop)) return false;
     dirty();
     return true;
@@ -293,31 +318,37 @@ function planForm(
     const values = new FormData(form);
     const notes = String(values.get("notes") ?? "");
     const ordered = Array.from(list.children, (row) => stops.get(row)).filter((stop) => stop !== undefined);
-    const planned_on = values.get("date");
+    const planned_on = dateInput.value;
     const selected = ordered.map(({ stop }) => stop);
-    let happened_at: string | undefined;
-    if (complete) {
+    let body:
+      | Omit<CompleteTourPlan, "idempotency_key">
+      | Omit<CreateTourPlan, "idempotency_key">
+      | Omit<EditTourPlan, "idempotency_key">;
+    if (editor.mode === "complete") {
       const [hours, minutes] = String(values.get("time")).split(":").map(Number);
       const visit = new Date(`${planned_on}T${values.get("time")}`);
       if (visit.getHours() !== hours || visit.getMinutes() !== minutes) {
         error.textContent = "Check the local visit date and time.";
         return;
       }
-      happened_at = visit.toISOString();
+      body = { revision: editor.saved.revision, happened_at: visit.toISOString(), visited_stops: selected };
+    } else {
+      const plan = { planned_on, notes: notes.trim() ? notes : null, stops: selected };
+      body =
+        editor.mode === "edit"
+          ? ({ revision: editor.saved.revision, ...plan } satisfies Omit<EditTourPlan, "idempotency_key">)
+          : plan;
     }
-    const revision = saved?.revision;
-    const body = complete
-      ? { revision, happened_at, visited_stops: selected }
-      : { revision, planned_on, notes: notes.trim() ? notes : null, stops: selected };
     const key = JSON.stringify(body);
     const idempotency_key = attempts.get(key) ?? crypto.randomUUID();
     attempts.set(key, idempotency_key);
     fields.disabled = true;
     error.textContent = "";
     try {
-      const { id } = complete
-        ? await send(read, meetingReceipt, `${path}/complete`, body, idempotency_key)
-        : await send(read, planReceipt, path, body, idempotency_key);
+      const { id } =
+        "visited_stops" in body
+          ? await send(read, meetingReceipt, `${path}/complete`, { ...body, idempotency_key })
+          : await send(read, planReceipt, path, { ...body, idempotency_key });
       finish(id);
     } catch (reason) {
       const failure = refusal.safeParse(reason).data;
@@ -432,7 +463,7 @@ function tourRow(
         for (const button of controls) button.disabled = true;
         status.textContent = "";
         try {
-          await send(read, cancellationReceipt, `${path}/cancel`, { revision: saved.revision }, key);
+          await send(read, cancellationReceipt, `${path}/cancel`, { revision: saved.revision, idempotency_key: key });
           reconcile();
         } catch (reason) {
           if (refusal.safeParse(reason).data?.error === "version_conflict") {

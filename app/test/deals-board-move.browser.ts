@@ -1,14 +1,20 @@
 import assert from "node:assert/strict";
 import test, { type TestContext } from "node:test";
+import type { DealChangeReceipt, NextDealBoard } from "../../shared/deals.ts";
 import { appAssetSnapshot } from "../scripts/fixture-app-assets.mjs";
 import { startWorkerFixture } from "../scripts/fixture-http.mjs";
 import worker from "../src/worker.js";
 import { chromium } from "./browser-harness.mjs";
 
+type BoardCard = Pick<
+  NextDealBoard["deals"][number],
+  "id" | "name" | "owner" | "phase" | "operating_state" | "seen" | "open_actions"
+>;
+
 const dealId = "00000000-0000-4000-8000-00000000d170";
 async function openBoard(
   t: TestContext,
-  extraDeals: unknown[] = [],
+  extraDeals: BoardCard[] = [],
   { keepVersionConstant = false }: { keepVersionConstant?: boolean } = {},
 ) {
   const writes: unknown[] = [];
@@ -17,7 +23,7 @@ async function openBoard(
   let holdWrite: { committed: PromiseWithResolvers<void>; release: PromiseWithResolvers<void> } | null = null;
   let holdBoard: PromiseWithResolvers<void> | null = null;
   const dealVersion = () => (keepVersionConstant ? 7 : 7 + writes.length);
-  const deal = () => ({
+  const deal = (): BoardCard => ({
     id: dealId,
     name: "Example Aspen Dental Relocation",
     owner: "dell",
@@ -38,7 +44,7 @@ async function openBoard(
           const { idempotency_key: _key, ...body } = await request.json();
           writes.push(body);
           if (typeof body.phase?.to === "string") phase = body.phase.to;
-          const reply = { deal_id: dealId, change_id: dealVersion() };
+          const reply = { deal_id: dealId, change_id: dealVersion() } satisfies DealChangeReceipt;
           if (holdWrite) {
             const pending = holdWrite;
             holdWrite = null;
@@ -56,7 +62,8 @@ async function openBoard(
             closed_deals: [],
             lost_deals: [],
             accounts: [],
-          });
+            open_session: null,
+          } satisfies Omit<NextDealBoard, "deals"> & { deals: BoardCard[] });
         }
         if (path.endsWith("/prospects")) return Response.json({ count: 0, prospects: [] });
         return Response.json({ error: "not_found" }, { status: 404 });

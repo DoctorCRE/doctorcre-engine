@@ -1,4 +1,5 @@
 import { Hono } from "hono";
+import { SEARCH_RECORDS_VERSION } from "../../shared/search.ts";
 import {
 	answer,
 	answerNextRead,
@@ -29,7 +30,7 @@ search.get("/find", async (c): Promise<Response> => {
 		);
 	if (c.env.SEARCH_READ_SCHEMA === "next") {
 		const read =
-			c.req.header("x-doctorcre-search") === "search.v1"
+			c.req.header("x-doctorcre-search") === SEARCH_RECORDS_VERSION
 				? readSearchRecords
 				: readNextFind;
 		return answerNextRead(c, "find", async (db) => await read(db, query));

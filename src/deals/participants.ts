@@ -1,5 +1,6 @@
 import { Hono } from "hono";
 import { sql, type Transaction } from "kysely";
+import type { DealParty, DealPartyRequest } from "../../shared/deals.ts";
 import { Refusal } from "../answer.ts";
 import type { JsonObject } from "../database.d.ts";
 import type { DB } from "../next-database.d.ts";
@@ -7,7 +8,10 @@ import { answerNextSave, type NextSaveEnv } from "../next-door.ts";
 import { fit, isText, isUuid } from "../request-shape.ts";
 import { SaveRefusal } from "../save.ts";
 
-function parseParticipant(deal_id: string, body: JsonObject) {
+function parseParticipant(
+	deal_id: string,
+	body: JsonObject,
+): Refusal | (DealPartyRequest & { deal_id: string }) {
 	if (!isUuid(deal_id)) return new Refusal(404, "not_found");
 	const args = fit(
 		body,
@@ -17,9 +21,10 @@ function parseParticipant(deal_id: string, body: JsonObject) {
 	return args instanceof Refusal ? args : { ...args, deal_id };
 }
 
-type DealParty = { deal_id: string; party_id: string; role: string };
-
-export function addDealParty(tx: Transaction<DB>, party: DealParty) {
+export function addDealParty(
+	tx: Transaction<DB>,
+	party: DealParty,
+): Promise<DealParty> {
 	return tx
 		.insertInto("deal_party")
 		.values({ ...party, changed_at: sql<string>`now()` })
@@ -31,7 +36,7 @@ export async function removeDealParty(
 	tx: Transaction<DB>,
 	party: DealParty,
 	changeId?: string,
-) {
+): Promise<DealParty> {
 	const { deal_id, party_id, role } = party;
 	let removal = tx
 		.deleteFrom("deal_party")

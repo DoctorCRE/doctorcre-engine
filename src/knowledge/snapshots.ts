@@ -1,5 +1,9 @@
 import { Hono } from "hono";
 import { sql, type Transaction } from "kysely";
+import type {
+	PlaybookSnapshot,
+	PlaybookSnapshotRelease,
+} from "../../shared/knowledge.ts";
 import { checkFields, Refusal, refuse } from "../answer.ts";
 import { readWorkflowGuidance, workflowPlanOf } from "../deals/plan-read.ts";
 import { nextPartnerRead } from "../next-connection.ts";
@@ -175,7 +179,7 @@ export const playbookSnapshots = new Hono<DatabaseEnv & NextSaveEnv>()
 						})),
 					)
 					.execute();
-				return { snapshot_id: id, content };
+				return { snapshot_id: id, content } satisfies PlaybookSnapshot;
 			},
 			201,
 			undefined,
@@ -207,7 +211,8 @@ export const playbookSnapshots = new Hono<DatabaseEnv & NextSaveEnv>()
 					.where("deal_id", "=", deal_id)
 					.executeTakeFirst();
 				if (!saved) throw new SaveRefusal(notFound());
-				if (saved.released_at) return { snapshot_id };
+				if (saved.released_at)
+					return { snapshot_id } satisfies PlaybookSnapshotRelease;
 				const copy = await nextPartnerRead(
 					reader.connectionString,
 					stamp.user,
@@ -219,7 +224,8 @@ export const playbookSnapshots = new Hono<DatabaseEnv & NextSaveEnv>()
 					} = await sql<{ released: boolean }>`
 					select release_playbook_snapshot(${deal_id}::uuid, ${snapshot_id}::uuid, ${copy.content}, ${copy.input_hash}) as released
 				`.execute(tx);
-					if (result?.released) return { snapshot_id };
+					if (result?.released)
+						return { snapshot_id } satisfies PlaybookSnapshotRelease;
 				}
 				throw new SaveRefusal(new Refusal(409, "preview_changed"));
 			},

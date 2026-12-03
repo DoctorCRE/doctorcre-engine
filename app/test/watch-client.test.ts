@@ -1,7 +1,9 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
+import type { DealWatchRead } from "../../shared/watches.ts";
 import { createEngineWatchClient, createWatchClient } from "../src/ui/watches/client.ts";
+import { parseWatch } from "../src/ui/watches/model.ts";
 
 const fixture: unknown = JSON.parse(readFileSync(new URL("./fixtures/watches/recorded.json", import.meta.url), "utf8"));
 const { readWithDeadline } = await import(new URL("../js/current-read.mjs", import.meta.url).href);
@@ -31,11 +33,17 @@ test("a retired session reported by the shared transport asks for sign-in", asyn
 test("engine watch route reads settings and sends each command with its original key", async () => {
   const calls: { path: string; body: Record<string, unknown> | null }[] = [];
   const recorded = JSON.parse(readFileSync(new URL("./fixtures/watches/recorded.json", import.meta.url), "utf8"));
+  const health = {
+    status: "healthy",
+    pending_count: 0,
+    last_success_at: null,
+    oldest_pending_at: null,
+  } satisfies NonNullable<DealWatchRead["health"]>;
   const request: typeof fetch = async (input, init) => {
     const body = typeof init?.body === "string" ? JSON.parse(init.body) : null;
     calls.push({ path: String(input), body });
     if (body?.base_version === 99) return Response.json({ error: "watch_stale_version" }, { status: 409 });
-    return Response.json(body ? { ...recorded, rows_changed: [0, 1] } : { watch: recorded.watch, health: null });
+    return Response.json(body ? { ...recorded, rows_changed: [0, 1] } : { watch: recorded.watch, health });
   };
   const client = createEngineWatchClient(request, readWithDeadline);
   const signal = new AbortController().signal;
@@ -76,4 +84,18 @@ test("engine request deadline returns unknown and aborts a stalled request", asy
   t.mock.timers.tick(10_000);
   assert.equal((await pending).kind, "unknown");
   assert.equal(aborted, true);
+});
+
+test("the Engine watch read refuses invalid delivery counts", async () => {
+  const watch = parseWatch(fixture, subject);
+  assert.ok(watch);
+  const client = createEngineWatchClient(
+    async () =>
+      Response.json({
+        watch,
+        health: { status: "healthy", pending_count: -1, last_success_at: null, oldest_pending_at: null },
+      }),
+    readWithDeadline,
+  );
+  assert.equal((await client("read-subject-watch-v2", subject, new AbortController().signal)).kind, "unknown");
 });

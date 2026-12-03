@@ -1,6 +1,11 @@
 import { Hono } from "hono";
 import { sql } from "kysely";
-import { BusinessRefusal, PARTNERS, refusalOf } from "../clients/read.ts";
+import { PARTNERS } from "../../shared/directory.ts";
+import {
+	RELATIONSHIP_NETWORK_CONTRACT,
+	type RelationshipNetwork,
+} from "../../shared/relationships.ts";
+import { BusinessRefusal, refusalOf } from "../clients/read.ts";
 import { checkInWording } from "../home-steps.ts";
 import { nextPartnerRead } from "../next-connection.ts";
 import { readOldRecordNames } from "../old-record-names.ts";
@@ -9,8 +14,6 @@ import { isOneOf, isUuid } from "../request-shape.ts";
 import { selectStepsWithOrigin } from "../step-origin.ts";
 import { projectNetwork, readNetwork } from "./network.ts";
 import { readNextNetwork } from "./next-network.ts";
-
-const CONTRACT = "relationship-network.v1";
 
 export const relationships = new Hono<
 	DatabaseEnv & { Bindings: { RELATIONSHIPS_READ_SCHEMA?: string } }
@@ -31,7 +34,7 @@ relationships.get("/relationships", async (c) => {
 		const activity = params.get("activity");
 		const focus = step ?? activity;
 		if (
-			params.get("contract") !== CONTRACT ||
+			params.get("contract") !== RELATIONSHIP_NETWORK_CONTRACT ||
 			[...params].length !== (focus === null ? 1 : 2) ||
 			(focus !== null && (!fromNext || !isUuid(focus)))
 		)
@@ -120,7 +123,7 @@ relationships.get("/relationships", async (c) => {
 									}
 								: null,
 						}),
-					});
+					} satisfies RelationshipNetwork);
 				},
 			);
 		}

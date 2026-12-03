@@ -1,6 +1,7 @@
 import type { ReactNode } from "react";
 import { flushSync } from "react-dom";
 import { createRoot } from "react-dom/client";
+import type { CallProposalStatus, DealCall, DealCallOutcomes } from "../../../shared/deals.ts";
 
 const partnerNames: Record<string, string> = { joe: "Joe", dell: "Dell" };
 type Payload = {
@@ -902,7 +903,7 @@ export function mountCallReview(container: HTMLElement, options: Options) {
   };
 }
 
-const engineProposalStates = {
+const engineProposalStates: Record<CallProposalStatus, string> = {
   pending: "Needs your decision",
   accepted: "Accepted",
   dismissed: "Dismissed",
@@ -918,32 +919,38 @@ function acceptanceBlock(code: unknown) {
       return null;
   }
 }
-function engineCall(value: unknown) {
+type ReviewProposal = Omit<DealCall["proposals"][number], "kind" | "accept_blocked" | "from_phase" | "next_step_id"> & {
+  kind: string;
+  block: string | null;
+};
+
+function parseReviewProposal(value: unknown): ReviewProposal {
+  const proposal = object(value);
+  const { status, accept_blocked } = proposal;
+  if (status !== "pending" && status !== "accepted" && status !== "dismissed" && status !== "superseded")
+    throw new Error("Call suggestion state unavailable");
+  return {
+    proposal_id: text(proposal.proposal_id),
+    status,
+    kind: text(proposal.kind),
+    what: optionalText(proposal.what),
+    evidence: optionalText(proposal.evidence),
+    owner: optionalText(proposal.owner),
+    due_on: optionalText(proposal.due_on),
+    to_phase: optionalText(proposal.to_phase),
+    phase_on: optionalText(proposal.phase_on),
+    block: acceptanceBlock(accept_blocked) ?? (accept_blocked == null ? null : "This suggestion cannot be accepted."),
+  };
+}
+
+function parseEngineCall(
+  value: unknown,
+): Pick<DealCall, "activity_id" | "call_date"> & { proposals: ReviewProposal[] } {
   const call = object(value);
   return {
-    id: text(call.activity_id),
-    date: text(call.call_date),
-    proposals: list(call.proposals).map((value) => {
-      const proposal = object(value);
-      const status = proposal.status;
-      if (status !== "pending" && status !== "accepted" && status !== "dismissed" && status !== "superseded")
-        throw new Error("Call suggestion state unavailable");
-      return {
-        id: text(proposal.proposal_id),
-        status,
-        statusLabel: engineProposalStates[status],
-        kind: text(proposal.kind),
-        what: optionalText(proposal.what),
-        evidence: optionalText(proposal.evidence),
-        owner: optionalText(proposal.owner),
-        due: optionalText(proposal.due_on),
-        phase: optionalText(proposal.to_phase),
-        phaseDate: optionalText(proposal.phase_on),
-        block:
-          acceptanceBlock(proposal.accept_blocked) ??
-          (proposal.accept_blocked == null ? null : "This suggestion cannot be accepted."),
-      };
-    }),
+    activity_id: text(call.activity_id),
+    call_date: text(call.call_date),
+    proposals: list(call.proposals).map(parseReviewProposal),
   };
 }
 
@@ -965,13 +972,13 @@ export function mountEngineCallReview(container: HTMLElement, options: EngineCal
   const root = createRoot(container);
   let disposed = false;
   let state: "loading" | "ready" | "saving" = "ready";
-  let calls: (ReturnType<typeof engineCall> & { dealId: string; dealName: string | null })[] = [];
+  let calls: (ReturnType<typeof parseEngineCall> & { dealId: string; dealName: string | null })[] = [];
   const actions = { accept: "Accept", dismiss: "Dismiss" };
   let pendingProposalId: string | undefined;
   let notice = "";
   let readFailed = false;
-  function title(proposal: ReturnType<typeof engineCall>["proposals"][number]) {
-    if (proposal.kind === "phase_move" && proposal.phase) return `Move to ${options.phaseLabel(proposal.phase)}`;
+  function title(proposal: ReviewProposal) {
+    if (proposal.kind === "phase_move" && proposal.to_phase) return `Move to ${options.phaseLabel(proposal.to_phase)}`;
     if (proposal.kind === "log_call") return "File a call note";
     if (proposal.kind === "next_step_done")
       return proposal.what ? `Finish next step: ${proposal.what}` : "Finish a next step";
@@ -994,20 +1001,20 @@ export function mountEngineCallReview(container: HTMLElement, options: EngineCal
         {ready && !readFailed && !calls.length && <p role="status">No recorded calls found.</p>}
         {ready && calls.length > 0 && !needsDecision && !readFailed && <p role="status">Call review complete.</p>}
         {calls.map((call) => (
-          <section key={`${call.dealId}:${call.id}`}>
+          <section key={`${call.dealId}:${call.activity_id}`}>
             <h3>
               {options.dealIds.length > 1 && call.dealName && <>{call.dealName} · </>}
-              <time dateTime={call.date}>{options.dateLabel(call.date) ?? call.date}</time>
+              <time dateTime={call.call_date}>{options.dateLabel(call.call_date) ?? call.call_date}</time>
             </h3>
             {call.proposals.length === 0 && <p>No suggestions from this call.</p>}
             {call.proposals.map((proposal) => (
-              <article key={proposal.id}>
+              <article key={proposal.proposal_id}>
                 <h4>{title(proposal)}</h4>
-                <p className="call-review-meta">{proposal.statusLabel}</p>
+                <p className="call-review-meta">{engineProposalStates[proposal.status]}</p>
                 {proposal.kind === "log_call" && proposal.what && <p>{proposal.what}</p>}
                 {proposal.owner && <p>Assigned to {partnerNames[proposal.owner] ?? proposal.owner}</p>}
-                {proposal.due && <p>Due {options.dateLabel(proposal.due) ?? proposal.due}</p>}
-                {proposal.phaseDate && <p>Effective {options.dateLabel(proposal.phaseDate) ?? proposal.phaseDate}</p>}
+                {proposal.due_on && <p>Due {options.dateLabel(proposal.due_on) ?? proposal.due_on}</p>}
+                {proposal.phase_on && <p>Effective {options.dateLabel(proposal.phase_on) ?? proposal.phase_on}</p>}
                 {proposal.evidence && <blockquote aria-label="What was said">{proposal.evidence}</blockquote>}
                 {proposal.status === "pending" && (
                   <>
@@ -1019,7 +1026,7 @@ export function mountEngineCallReview(container: HTMLElement, options: EngineCal
                           type="button"
                           className={choice === "accept" ? "primary" : undefined}
                           disabled={!ready || !!pendingProposalId || (choice === "accept" && !!proposal.block)}
-                          onClick={() => void send({ proposal_id: proposal.id, decision: choice })}
+                          onClick={() => void send({ proposal_id: proposal.proposal_id, decision: choice })}
                         >
                           {actions[choice]}
                         </button>
@@ -1054,11 +1061,12 @@ export function mountEngineCallReview(container: HTMLElement, options: EngineCal
     render();
     const results = await Promise.allSettled(
       options.dealIds.map(async (dealId) => {
-        const answer = object(await options.client.readDealCallOutcomes(dealId));
+        const value: unknown = await options.client.readDealCallOutcomes(dealId);
+        const answer: { [K in keyof DealCallOutcomes]?: unknown } = object(value);
         if (answer.deal_id !== dealId) throw new Error("Call deal does not match");
         return list(answer.calls)
           .filter((value) => !options.activityId || object(value).activity_id === options.activityId)
-          .map((value) => ({ ...engineCall(value), dealId, dealName: optionalText(answer.deal_name) }));
+          .map((value) => ({ ...parseEngineCall(value), dealId, dealName: optionalText(answer.deal_name) }));
       }),
     );
     if (disposed) return;

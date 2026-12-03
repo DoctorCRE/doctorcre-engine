@@ -1,29 +1,21 @@
 import { sql } from "kysely";
+import {
+	RELATIONSHIP_NETWORK_SCHEMA,
+	type ReferralCount,
+	type RelationshipEdge,
+	type RelationshipNetwork,
+	type RelationshipNode,
+} from "../../shared/relationships.ts";
 import { BusinessRefusal } from "../clients/read.ts";
 import type { Reader } from "../reader.ts";
 import { associations } from "../vendors/track-record.ts";
 
-// Only the fields the suggestions read; every other key passes through.
-type Node = {
-	id: string;
-	restricted?: boolean;
-	contact_state: string;
-	contact_state_until?: string | null;
+export type Snapshot = {
+	edges: RelationshipEdge[];
+	nodes: RelationshipNode[];
+	referrals: ReferralCount[];
 };
-type Edge = {
-	id: string;
-	to: string;
-	via: string | null;
-	from: string;
-	kind: string;
-	when: string | null;
-	detail: string | null;
-	summary: string | null;
-};
-type Referral = { won: number; lost: number; deals: number; node_id: string };
-export type Snapshot = { edges: Edge[]; nodes: Node[]; referrals: Referral[] };
 
-const SCHEMA = "carr-relationship-network.v1";
 // Two of the app's 60-second refreshes.
 const VALID_FOR_MS = 120_000;
 const MAX_NODES = 5000;
@@ -109,18 +101,21 @@ export const readNetwork = async (db: Reader) =>
 	(await db.selectNoFrom(network.as("snapshot")).executeTakeFirstOrThrow())
 		.snapshot;
 
-const held = (node: Node, today: string) =>
+const held = (node: RelationshipNode, today: string) =>
 	node.restricted === true ||
 	(Boolean(node.contact_state) &&
 		node.contact_state !== "active" &&
 		(!node.contact_state_until || node.contact_state_until >= today));
 
-const samePair = (a: Edge, b: Edge) =>
+const samePair = (a: RelationshipEdge, b: RelationshipEdge) =>
 	(a.from === b.from && a.to === b.to) || (a.from === b.to && a.to === b.from);
 
 // An introduction worth offering: a noted `can_introduce` link between two
 // people neither held nor already introduced, through a broker not held.
-export function projectNetwork(snapshot: Snapshot, observedAt: Date) {
+export function projectNetwork(
+	snapshot: Snapshot,
+	observedAt: Date,
+): RelationshipNetwork {
 	if (snapshot.nodes.length > MAX_NODES || snapshot.edges.length > MAX_EDGES)
 		throw new BusinessRefusal({ error: "DEPENDENCY_UNAVAILABLE" });
 	const observed_at = observedAt.toISOString();
@@ -157,7 +152,7 @@ export function projectNetwork(snapshot: Snapshot, observedAt: Date) {
 			when: edge.when,
 		}));
 	return {
-		schema: SCHEMA,
+		schema: RELATIONSHIP_NETWORK_SCHEMA,
 		observed_at,
 		valid_until: new Date(observedAt.valueOf() + VALID_FOR_MS).toISOString(),
 		...snapshot,

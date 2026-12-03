@@ -1,4 +1,12 @@
 import { z } from "zod";
+import type {
+  DocChoice,
+  DocChoices,
+  DocLinkStatus,
+  DocPicker,
+  DocProvider,
+  DocReadinessCode,
+} from "../../../shared/doc.ts";
 
 // Link data is parsed on pages with a content security policy that blocks eval.
 z.config({ jitless: true });
@@ -14,9 +22,9 @@ const docLinkMessages = {
   ready: "Doc is ready on your Mac.",
 } as const;
 
-export type DocLinkStatus = keyof typeof docLinkMessages;
+export type { DocLinkStatus };
 export const docProvider = z.enum(["claude", "codex", "grok", "gemini"]);
-export type DocProvider = z.infer<typeof docProvider>;
+export type { DocProvider };
 export const providerNames: Record<DocProvider, string> = {
   claude: "Claude Code",
   codex: "Codex",
@@ -24,8 +32,12 @@ export const providerNames: Record<DocProvider, string> = {
   gemini: "Gemini",
 };
 export const docEffort = z.enum(["minimal", "low", "medium", "high", "xhigh", "max"]);
-const docChoice = z.object({ provider: docProvider, model: z.string().nullable(), effort: docEffort.nullable() });
-export const docChoices = z.object({ first: docChoice, second: docChoice.nullable() });
+const docChoice = z.object({
+  provider: docProvider,
+  model: z.string().nullable(),
+  effort: docEffort.nullable(),
+}) satisfies z.ZodType<DocChoice>;
+export const docChoices = z.object({ first: docChoice, second: docChoice.nullable() }) satisfies z.ZodType<DocChoices>;
 const docPicker = z.object({
   choice: docChoices,
   providers: z.array(
@@ -35,9 +47,9 @@ const docPicker = z.object({
       models: z.array(z.object({ id: z.string(), label: z.string(), efforts: z.array(docEffort) })),
     }),
   ),
-});
-export type DocChoice = z.infer<typeof docChoice>;
-export type DocPicker = z.infer<typeof docPicker>;
+}) satisfies z.ZodType<DocPicker>;
+
+export type { DocChoice, DocPicker };
 export type DocLink = {
   status: DocLinkStatus;
   backend: DocProvider | null;
@@ -46,7 +58,7 @@ export type DocLink = {
   picker?: DocPicker;
 };
 
-const codeStatuses: Record<string, DocLinkStatus> = {
+const codeStatuses: Record<DocReadinessCode, DocLinkStatus> = {
   doc_not_set_up: "not_set_up",
   doc_mac_off: "mac_off",
   doc_signed_out: "signed_out",
@@ -55,8 +67,12 @@ const codeStatuses: Record<string, DocLinkStatus> = {
   doc_ready: "ready",
 };
 
+function isReadinessCode(code: unknown): code is DocReadinessCode {
+  return typeof code === "string" && Object.hasOwn(codeStatuses, code);
+}
+
 function statusForCode(code: unknown): DocLinkStatus | undefined {
-  return typeof code === "string" && Object.hasOwn(codeStatuses, code) ? codeStatuses[code] : undefined;
+  return isReadinessCode(code) ? codeStatuses[code] : undefined;
 }
 
 export function docLinkMessage(status: DocLinkStatus, backend: DocProvider | null, resetsAt?: string | null) {

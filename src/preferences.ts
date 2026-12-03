@@ -1,5 +1,11 @@
 import { Hono } from "hono";
 import { sql, type Transaction } from "kysely";
+import type {
+	DateWarningPreferences,
+	MorningSummaryPreferences,
+	Preferences,
+	SavePreferences,
+} from "../shared/updates.ts";
 import { answerNextRead, Refusal } from "./answer.ts";
 import {
 	defaultSweepTimes,
@@ -34,7 +40,7 @@ import { latestChange } from "./seen-change.ts";
 
 // A user with no row has chosen nothing and gets the engine's Central day.
 export const defaultPartnerTimeZone = "America/Chicago";
-const DEFAULTS = {
+const DEFAULTS: Omit<Preferences, "base_version"> = {
 	time_zone: defaultPartnerTimeZone,
 	quiet_from: null,
 	quiet_until: null,
@@ -45,7 +51,10 @@ const DEFAULTS = {
 const isClock = (value: unknown): value is string =>
 	typeof value === "string" && /^([01]\d|2[0-3]):[0-5]\d$/.test(value);
 
-async function readPreferences(db: Transaction<DB>, userId: string) {
+async function readPreferences(
+	db: Transaction<DB>,
+	userId: string,
+): Promise<Preferences> {
 	const { rows } = await sql<typeof DEFAULTS>`
 		select time_zone, to_char(quiet_from, 'HH24:MI') as quiet_from,
 			to_char(quiet_until, 'HH24:MI') as quiet_until, push_to_device,
@@ -95,9 +104,7 @@ function parse(body: JsonObject) {
 	return request;
 }
 
-type PreferenceSave = Exclude<ReturnType<typeof parse>, Refusal>;
-
-async function savePreferences(tx: Transaction<DB>, request: PreferenceSave) {
+async function savePreferences(tx: Transaction<DB>, request: SavePreferences) {
 	const { idempotency_key: _key, base_version, ...preference } = request;
 	const {
 		rows: [user],
@@ -203,7 +210,9 @@ const DEFAULT_OFFSETS: WarningOffsetMap = {
 	other: [...INITIAL_WARNING_OFFSETS.other],
 };
 
-function formatWarningPreference(row?: StoredWarningPreference) {
+function formatWarningPreference(
+	row?: StoredWarningPreference,
+): DateWarningPreferences {
 	return {
 		offsets: {
 			option_notice:
@@ -346,7 +355,7 @@ async function saveWarningPreferences(
 		push_to_device: current.push_to_device,
 		effective_from: effectiveFrom,
 		base_version: nextRevision,
-	};
+	} satisfies DateWarningPreferences & { ok: true };
 }
 
 const isMorningClock = (value: unknown): value is string =>
@@ -363,7 +372,9 @@ type StoredMorningSummaryPreference = {
 	time_zone: string;
 };
 
-function formatMorningSummaryPreference(row?: StoredMorningSummaryPreference) {
+function formatMorningSummaryPreference(
+	row?: StoredMorningSummaryPreference,
+): MorningSummaryPreferences {
 	return {
 		enabled: row?.enabled ?? false,
 		delivery_time: row?.delivery_time ?? DEFAULT_MORNING_DIGEST_DELIVERY_TIME,
@@ -499,7 +510,7 @@ async function saveMorningSummaryPreferences(
 		quiet_from: current.quiet_from,
 		quiet_until: current.quiet_until,
 		time_zone: current.time_zone,
-	};
+	} satisfies MorningSummaryPreferences & { ok: true };
 }
 
 export const preferences = new Hono<DatabaseEnv>()

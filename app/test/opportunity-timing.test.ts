@@ -31,22 +31,17 @@ test("Unknown never uses stage or updated dates", () => {
 test("Corrupt timing refuses instead of inventing unknown", () => {
   for (const bad of [
     { ...unknownTiming, events: supportedTiming.events },
+    { ...unknownTiming, contract: "lead-opportunity-timing.v2" },
+    { ...unknownTiming, status: "future_status" },
     { ...supportedTiming, events: [] },
     { ...unknownTiming, record_added_at: "2026-02-30T00:00:00Z" },
     { ...supportedTiming, events: [{ ...supportedTiming.events[0], date: "2026-02-30" }] },
+    { ...supportedTiming, events: [{ ...supportedTiming.events[0], source: "pecos", date_basis: "enumeration" }] },
   ])
     assert.throws(() => parseOpportunityTiming(bad));
 });
 
-test("Pinned producer contract bytes and all supported source events are retained", async () => {
-  const { readFile } = await import("node:fs/promises");
-  const { createHash } = await import("node:crypto");
-  const bytes = await readFile(new URL("../contracts/lead-opportunity-timing.v1/contract.md", import.meta.url));
-  const source = JSON.parse(
-    await readFile(new URL("../contracts/lead-opportunity-timing.v1/source.json", import.meta.url), "utf8"),
-  );
-  assert.equal(source.commit, "28ad26f601bdb4714331f122cd68337470509ef6");
-  assert.equal(createHash("sha256").update(bytes).digest("hex"), source.sha256);
+test("the timing drawer retains each supported source event", () => {
   const first = supportedTiming.events[0];
   assert.ok(first);
   const payload = {

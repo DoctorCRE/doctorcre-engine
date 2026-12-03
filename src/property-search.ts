@@ -1,5 +1,6 @@
 import { Hono } from "hono";
 import { sql } from "kysely";
+import type { TourPropertySearch } from "../shared/tours.ts";
 import { answerNextRead, checkFields, Refusal, refuse } from "./answer.ts";
 import type { DatabaseEnv } from "./reader.ts";
 import { isStoredText } from "./request-shape.ts";
@@ -17,16 +18,20 @@ export const propertySearch = new Hono<DatabaseEnv>().get(
 				c,
 				new Refusal(400, "invalid_field_value", { fields: ["query"] }),
 			);
-		return answerNextRead(c, "search-properties", async (db) => ({
-			properties: await db
-				.selectFrom("property")
-				.select(["id", "name", "address"])
-				.where(sql<boolean>`strpos(lower(name), lower(${term})) > 0
+		return answerNextRead(
+			c,
+			"search-properties",
+			async (db): Promise<TourPropertySearch> => ({
+				properties: await db
+					.selectFrom("property")
+					.select(["id", "name", "address"])
+					.where(sql<boolean>`strpos(lower(name), lower(${term})) > 0
 					or strpos(lower(address), lower(${term})) > 0`)
-				.orderBy(sql`lower(coalesce(name, address)) collate "C"`)
-				.orderBy("id")
-				.limit(25)
-				.execute(),
-		}));
+					.orderBy(sql`lower(coalesce(name, address)) collate "C"`)
+					.orderBy("id")
+					.limit(25)
+					.execute(),
+			}),
+		);
 	},
 );
