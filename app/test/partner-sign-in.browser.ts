@@ -193,6 +193,8 @@ async function app(
     readAttribution,
     documentText,
     documents = [filedDocument],
+    activities = dealDetail.activities,
+    saveActivity,
     tourDeal,
     readAnniversaries,
     tourFeedback = false,
@@ -216,6 +218,8 @@ async function app(
     readAttribution?: (request: Request) => Response | Promise<Response>;
     documentText?: string[] | "missing";
     documents?: (typeof filedDocument)[];
+    activities?: typeof dealDetail.activities;
+    saveActivity?: (request: Request) => Promise<Response>;
   } = {},
 ) {
   let unavailable = false;
@@ -428,6 +432,7 @@ async function app(
             "set-cookie": `${cookieName}=; Secure; HttpOnly; SameSite=Lax; Path=/; Max-Age=0`,
           });
         }
+        if (path === "/api/engine/activities" && input.method === "POST" && saveActivity) return saveActivity(input);
         if (path === docLink) {
           if (input.method === "POST") {
             links.set(token, "mac_off");
@@ -602,6 +607,7 @@ async function app(
         if (path === `/api/engine/deals/${dealId}`)
           return Response.json({
             ...dealDetail,
+            activities,
             email_follow_ups: [],
             ...tourDeal?.(),
           });
@@ -3030,6 +3036,53 @@ async function openRecorder(page: Page) {
   await page.locator("#callModeButton").click();
   return page.locator("#callModeDialog");
 }
+
+test("Deal Call Mode logs a meeting and checks an unconfirmed save without duplicating Activity", async (t) => {
+  const summary = "Reviewed the example floor plan.";
+  const requestBodies: unknown[] = [];
+  const activities = [...dealDetail.activities];
+  const { server, context, carrChecks } = await app(t, {
+    activities,
+    async saveActivity(request) {
+      const { idempotency_key, ...body } = await request.json();
+      assert.match(idempotency_key, /^[0-9a-f-]{36}$/);
+      assert.deepEqual(body, { kind: "meeting", summary, about: [{ deal_id: dealId }] });
+      requestBodies.push({ idempotency_key, ...body });
+      if (requestBodies.length === 1) return Response.json({ error: "invalid_field_value" }, { status: 400 });
+      if (requestBodies.length === 2) {
+        activities.push({ id: filingId, kind: body.kind, summary, occurred_at: "2026-11-24T18:00:00Z" });
+        return Response.json({ error: "internal_error" }, { status: 503 });
+      }
+      return Response.json({ activity_id: filingId }, { status: 201 });
+    },
+  });
+  const page = await context.newPage();
+  page.setDefaultTimeout(5_000);
+  await page.route("http://127.0.0.1:4682/api/state", (route) => route.fulfill({ json: { state: "idle" } }));
+  await page.goto(`${server.origin}${dealPage}&tab=activity`);
+  const activity = page.getByRole("tabpanel", { name: "Activity", exact: true });
+  await activity.getByRole("button", { name: new RegExp(callSummary) }).waitFor();
+  const dialog = await openRecorder(page);
+  await dialog.getByText("Log a call or meeting", { exact: true }).click({ timeout: 3_000 });
+  await dialog.getByLabel("Activity type").selectOption("meeting");
+  await dialog.getByLabel("Summary").fill(summary);
+  await dialog.getByRole("button", { name: "Save activity", exact: true }).click();
+  await dialog.getByText("Could not save this activity. Check the deal and try again.", { exact: true }).waitFor();
+  assert.equal(await dialog.getByLabel("Summary").inputValue(), summary);
+  await dialog.getByRole("button", { name: "Save activity", exact: true }).click();
+  await dialog.getByText(/could not confirm the save/i).waitFor();
+  assert.equal(await dialog.getByLabel("Summary").inputValue(), summary);
+  await dialog.getByRole("button", { name: "Check outcome", exact: true }).click();
+  await dialog.getByText("Meeting saved.", { exact: true }).waitFor();
+  await dialog.getByRole("button", { name: "Close Call Mode", exact: true }).click();
+  const row = activity.getByRole("button", { name: new RegExp(summary) });
+  await row.waitFor({ timeout: 3_000 });
+  assert.equal(await row.count(), 1);
+  assert.equal(requestBodies.length, 3);
+  assert.notDeepEqual(requestBodies[0], requestBodies[1]);
+  assert.deepEqual(requestBodies[1], requestBodies[2]);
+  assert.equal(carrChecks(), 0);
+});
 
 test("engine phone capture bookmark recovers the partner's recordings without calling the old service", async (t) => {
   const { server, context, carrChecks } = await app(t, { width: 390 });
