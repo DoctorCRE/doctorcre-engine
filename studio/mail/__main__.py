@@ -113,6 +113,13 @@ def attachment_routing(door, config, copied):
 
 def run_intake(config, door, *, copy=snapshot, start=start_outlook, clock=now):
     home = config.intake_state.parent
+
+    def save_agenda(payload):
+        path = home / "agenda.json"
+        if path.exists() or path.is_symlink():
+            private_file(path)
+        save(path, payload)
+
     private_directory(home)
     with locked(home / "lock") as acquired:
         if not acquired:
@@ -124,7 +131,7 @@ def run_intake(config, door, *, copy=snapshot, start=start_outlook, clock=now):
         with copy(config) as (copied, load_attachment):
             return capture(config, state, lambda: save(config.intake_state, state), door, copied,
                            observed, load_attachment, lambda: attachment_routing(door, config, copied),
-                           managed_bindings(config))
+                           managed_bindings(config), save_agenda=save_agenda)
 
 
 def run_router(config, door):
