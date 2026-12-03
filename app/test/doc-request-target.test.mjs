@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { chromium, waitForAsync } from './browser-harness.mjs';
 import { ownedFixtureServer as fixtureServer } from './fixture-probe.ts';
-import { CONVERSATION, JOE_ASK, ANSWER } from './doc-request-fixture.mjs';
+import { CONVERSATION, ANSWER } from './doc-request-fixture.mjs';
 const path = `/doc/conversations/${CONVERSATION}/turns/${ANSWER}`;
 let server;
 before(async () => { server = await fixtureServer(); });
@@ -12,6 +12,10 @@ async function open(t, { total = 60, answerAt = 59, failure = false, hold = fals
   const browser = await chromium.launch();
   t.after(() => browser.close());
   const page = await browser.newPage({ viewport: { width: 390, height: 844 } });
+  await page.route(server.origin + path, async route => route.fulfill({
+    contentType: 'text/html',
+    body: await readFile(new URL('../conversations.html', import.meta.url), 'utf8'),
+  }));
   await page.route('**/auth/session', r => r.fulfill({json: {actor: {slug: 'joe'}, csrf_token: 'synthetic'}}));
   await page.route('**/js/fixture-client.js', async r => {
     let source = await readFile(new URL('../js/fixture-client.js', import.meta.url), 'utf8');

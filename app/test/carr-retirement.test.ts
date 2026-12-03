@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { handleDoctorcreRequest } from "../src/worker.js";
+import worker from "../src/worker.js";
 
 test("the App uses PartnerApp and closes old transport paths with no CARR binding", async () => {
   const calls: string[] = [];
@@ -12,7 +12,7 @@ test("the App uses PartnerApp and closes old transport paths with no CARR bindin
       },
     },
   };
-  const ask = (path: string) => handleDoctorcreRequest(new Request(`https://app.example.test${path}`), env);
+  const ask = (path: string) => worker.fetch(new Request(`https://app.example.test${path}`), env);
   assert.equal((await ask("/auth/session")).status, 200);
   assert.equal((await ask("/pipeline/changes")).status, 200);
   for (const path of ["/api/system-work/session", "/api/call-context", "/api/post-call/sync", "/api/tours/library"]) {
@@ -25,12 +25,12 @@ test("the App uses PartnerApp and closes old transport paths with no CARR bindin
 test("the Deal Room hostname only redirects its admitted bookmarks", async () => {
   const env = { PARTNER_APP: { fetch: async () => assert.fail("bookmark used a service binding") } };
   const send = (path: string, method: string) =>
-    handleDoctorcreRequest(new Request(`https://dealroom.doctorcre.com${path}`, { method }), env);
+    worker.fetch(new Request(`https://dealroom.doctorcre.com${path}`, { method }), env);
   for (const [path, method] of [
     ["/", "GET"],
     ["/workspace.html?return_to=%2Finbox", "GET"],
     ["/deals", "HEAD"],
-  ]) {
+  ] as const) {
     const response = await send(path, method);
     assert.equal(response.status, 302);
     assert.equal(response.headers.get("location"), "https://app.doctorcre.com/deals");
@@ -40,6 +40,6 @@ test("the Deal Room hostname only redirects its admitted bookmarks", async () =>
     ["/api/v1/business/clients", "GET"],
     ["/js/app.js", "GET"],
     ["/deals", "POST"],
-  ])
+  ] as const)
     assert.equal((await send(path, method)).status, 404);
 });
