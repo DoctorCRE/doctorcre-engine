@@ -997,10 +997,10 @@ export function mountEngineCallReview(container: HTMLElement, options: EngineCal
   let calls: (ReturnType<typeof parseEngineCall> & { dealId: string; dealName: string | null })[] = [];
   const actions = { accept: "Accept", dismiss: "Dismiss" };
   const undone = new Set<string>();
+  const conflictedSteps = new Set<string>();
   let pendingProposalId: string | undefined;
   let notice = "";
   let readFailed = false;
-  let stepConflict = false;
   function title(proposal: ReviewProposal) {
     if (proposal.kind === "phase_move" && proposal.to_phase) return `Move to ${options.phaseLabel(proposal.to_phase)}`;
     if (proposal.kind === "log_call") return "File a call note";
@@ -1065,7 +1065,7 @@ export function mountEngineCallReview(container: HTMLElement, options: EngineCal
                 {proposal.status === "pending" && (
                   <>
                     {proposal.currentStep !== undefined && (
-                      <CurrentCallStep step={proposal.currentStep} stale={stepConflict} />
+                      <CurrentCallStep step={proposal.currentStep} stale={conflictedSteps.has(proposal.proposal_id)} />
                     )}
                     {proposal.block && <p>{proposal.block}</p>}
                     <div className="call-review-actions">
@@ -1075,7 +1075,9 @@ export function mountEngineCallReview(container: HTMLElement, options: EngineCal
                           type="button"
                           className={choice === "accept" ? "primary" : undefined}
                           disabled={
-                            !ready || !!pendingProposalId || (choice === "accept" && (!!proposal.block || stepConflict))
+                            !ready ||
+                            !!pendingProposalId ||
+                            (choice === "accept" && (!!proposal.block || conflictedSteps.has(proposal.proposal_id)))
                           }
                           onClick={() =>
                             void send({
@@ -1114,7 +1116,7 @@ export function mountEngineCallReview(container: HTMLElement, options: EngineCal
   async function refresh() {
     if (disposed || state === "loading" || state === "saving") return;
     state = "loading";
-    if (options.onVisibilityChange && !stepConflict) {
+    if (options.onVisibilityChange && !conflictedSteps.size) {
       calls = [];
       options.onVisibilityChange(false);
     }
@@ -1133,12 +1135,12 @@ export function mountEngineCallReview(container: HTMLElement, options: EngineCal
     calls = results.flatMap((result, index) =>
       result.status === "fulfilled"
         ? result.value
-        : stepConflict
+        : conflictedSteps.size
           ? calls.filter((call) => call.dealId === options.dealIds[index])
           : [],
     );
     readFailed = results.some((result) => result.status === "rejected");
-    if (!readFailed) stepConflict = false;
+    if (!readFailed) conflictedSteps.clear();
     state = "ready";
     options.onVisibilityChange?.(calls.length > 0);
     render();
@@ -1184,7 +1186,7 @@ export function mountEngineCallReview(container: HTMLElement, options: EngineCal
           isObject(error.payload) &&
           "current_version" in error.payload
         ) {
-          stepConflict = true;
+          conflictedSteps.add(command.proposal_id);
           notice = callStepConflict;
         } else {
           notice = acceptanceBlock(code) ?? "Could not save this decision. Check the updated call review.";
@@ -1193,7 +1195,7 @@ export function mountEngineCallReview(container: HTMLElement, options: EngineCal
     }
     if (disposed) return;
     state = "ready";
-    if (pendingProposalId || (stepConflict && !saved)) render();
+    if (pendingProposalId || (conflictedSteps.has(command.proposal_id) && !saved)) render();
     else await refresh();
     if (saved && !disposed) options.onChange?.();
   }
