@@ -700,6 +700,18 @@ describe("Foreman checks", { concurrency: 4 }, () => {
 		assert.ok(Number(timeout) >= Number(wait) + 5);
 	});
 
+	test("Foreman's contract installs jq for the Engine deploy script", async () => {
+		const contract = await readFile(
+			new URL("../.foreman/contract.yaml", import.meta.url),
+			"utf8",
+		);
+		const setup = contract.split("\nsetup:\n")[1]?.split("\nstart:\n")[0] ?? "";
+		assert.match(
+			setup,
+			/\bapt-get install -y --no-install-recommends(?: [a-z0-9-]+)* jq(?=\s|$)/u,
+		);
+	});
+
 	test("a later success can supersede a cancelled deploy", async () => {
 		const cancelled = run(target, 2, "cancelled");
 		const olderSuccess = run(target, 1, "success");
