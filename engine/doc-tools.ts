@@ -392,6 +392,7 @@ type ClaimRead = {
 	position?: number;
 	ownerDb?: Transaction<DB>;
 	skillBindings?: DocSkillBindings;
+	templateBindings?: Pick<DocSkillBindings, "DEAL_DOCUMENTS">;
 	context?: unknown;
 	question?: string;
 	readConnection: string;
@@ -1082,6 +1083,7 @@ export function registerDocTools(
 		turnId,
 		position,
 		skillBindings,
+		templateBindings = skillBindings,
 		context,
 		question = "",
 		partner,
@@ -1701,7 +1703,7 @@ export function registerDocTools(
 				});
 			},
 		);
-		if (turnId && skillBindings?.DEAL_DOCUMENTS)
+		if (turnId && templateBindings?.DEAL_DOCUMENTS)
 			server.registerTool(
 				"draft_from_file_template",
 				{
@@ -1715,7 +1717,7 @@ export function registerDocTools(
 					const result = await readTransaction((db) =>
 						draftFromFileTemplate(db, args, {
 							turnId,
-							bindings: skillBindings,
+							bindings: templateBindings,
 							state,
 							canReadDeal,
 							missingRules: (db, { concepts, ...target }) =>
